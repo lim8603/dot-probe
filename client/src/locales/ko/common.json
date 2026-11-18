@@ -50,7 +50,8 @@
   "connection": {
     "connected": "관제 서버 연결됨",
     "connecting": "관제 서버 연결 중",
-    "disconnected": "관제 서버 끊김"
+    "disconnected": "관제 서버 끊김",
+    "refused": "관제 서버 인증 거절"
   },
   "language": "언어",
   "theme": {

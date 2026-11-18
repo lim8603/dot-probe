@@ -271,8 +271,8 @@ export function parseFleetUpdate(data: unknown): FleetUpdate | null {
   return data as FleetUpdate;
 }
 
-/** WS connection state. */
-export type ConnectionStatus = 'connecting' | 'connected' | 'disconnected';
+/** WS connection state; `refused` = the fleet turned away a token fresh from a refresh, so it does not trust this console. */
+export type ConnectionStatus = 'connecting' | 'connected' | 'disconnected' | 'refused';
 
 /** Live Rewind window entry. See ADR-042. */
 export type RewindEntry = components['schemas']['RewindEntry'];

@@ -154,6 +154,7 @@ const CONN_DOT: Record<ConnectionStatus, string> = {
   connected: 'success.main',
   connecting: 'warning.main',
   disconnected: 'text.disabled',
+  refused: 'warning.main',
 };
 
 /**

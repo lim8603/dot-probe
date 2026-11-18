@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   BEARER_PREFIX,
   CLOSE_TOKEN_EXPIRED,
+  REFUSED_RETRY_MS,
   WS_SUBPROTOCOL,
   activeFleetWsUrl,
   connectFleetSocket,
@@ -45,12 +46,17 @@ class FakeSocket {
 }
 
 const dispatch = vi.fn();
+/** The fleet's `/status`, asked after a socket closes without opening; unreachable unless a test says otherwise. */
+const statusFetch = vi.fn<(url: string, init: RequestInit) => Promise<Response>>();
 
 beforeEach(() => {
   FakeSocket.instances = [];
   dispatch.mockClear();
   recoverFleetSession.mockReset();
+  statusFetch.mockReset();
+  statusFetch.mockRejectedValue(new TypeError('Failed to fetch'));
   vi.stubGlobal('WebSocket', FakeSocket);
+  vi.stubGlobal('fetch', statusFetch);
   vi.useFakeTimers();
 });
 
@@ -101,12 +107,12 @@ describe('connectFleetSocket', () => {
     cleanup();
   });
 
-  it('reconnects with the same token after an ordinary close', () => {
+  it('reconnects with the same token after an ordinary close', async () => {
     const cleanup = connectFleetSocket(dispatch, URL, () => 'tok-1');
 
     // 1006 = abnormal closure (server briefly gone), not a credential problem.
     latest().onclose?.({ code: 1006 });
-    vi.advanceTimersByTime(2000);
+    await vi.advanceTimersByTimeAsync(2000);
 
     expect(recoverFleetSession).not.toHaveBeenCalled();
     expect(FakeSocket.instances).toHaveLength(2);
@@ -152,14 +158,14 @@ describe('connectFleetSocket', () => {
   });
 
   /** A redundant pair: only the active fleet serves `/ws`. */
-  it('moves to the other fleet when a socket closes without opening, and stays on one that opened', () => {
+  it('moves to the other fleet when a socket closes without opening, and stays on one that opened', async () => {
     const pair = ['ws://fleet-a.test/ws', 'ws://fleet-b.test/ws'];
     const cleanup = connectFleetSocket(dispatch, pair, () => 'tok-1');
     expect(latest().url).toBe(pair[0]);
 
     // A refuses: the standby does not serve /ws.
     latest().onclose?.({ code: 1006 });
-    vi.advanceTimersByTime(2000);
+    await vi.advanceTimersByTimeAsync(2000);
     expect(latest().url).toBe(pair[1]);
 
     latest().onopen?.();
@@ -170,6 +176,80 @@ describe('connectFleetSocket', () => {
     latest().onclose?.({ code: 1006 });
     vi.advanceTimersByTime(2000);
     expect(latest().url).toBe(pair[1]);
+    cleanup();
+  });
+});
+
+/**
+ * A fleet that refuses the token at the handshake: the browser sees only 1006, as for a fleet that
+ * is not there, so the fleet's `/status` tells the two apart.
+ */
+describe('connectFleetSocket against a fleet that refuses the token', () => {
+  const answer = (status: number) => ({ ok: status < 300, status }) as Response;
+  const statuses = () => dispatch.mock.calls.map(([action]) => (action as { payload: unknown }).payload);
+
+  it('asks the fleet status with the same token and refreshes once on a 401', async () => {
+    statusFetch.mockResolvedValue(answer(401));
+    recoverFleetSession.mockResolvedValue('tok-2');
+    const cleanup = connectFleetSocket(dispatch, URL, () => 'tok-1');
+
+    latest().onclose?.({ code: 1006 });
+    await vi.waitFor(() => expect(FakeSocket.instances).toHaveLength(2));
+
+    expect(statusFetch).toHaveBeenCalledWith('http://fleet.test/status', {
+      headers: { Authorization: 'Bearer tok-1' },
+    });
+    expect(recoverFleetSession).toHaveBeenCalledTimes(1);
+    expect(latest().protocols).toEqual([WS_SUBPROTOCOL, `${BEARER_PREFIX}tok-2`]);
+    cleanup();
+  });
+
+  it('says refused once the fresh token is refused too, and asks again slowly without refreshing', async () => {
+    statusFetch.mockResolvedValue(answer(401));
+    let token = 'tok-1';
+    recoverFleetSession.mockImplementation(async () => {
+      token = 'tok-2';
+      return token;
+    });
+    const cleanup = connectFleetSocket(dispatch, URL, () => token);
+
+    latest().onclose?.({ code: 1006 });
+    await vi.waitFor(() => expect(FakeSocket.instances).toHaveLength(2));
+    latest().onclose?.({ code: 1006 });
+    await vi.waitFor(() => expect(statuses()).toContain('refused'));
+    expect(recoverFleetSession).toHaveBeenCalledTimes(1);
+
+    // Not after the ordinary two seconds: after the refused wait, with the same token.
+    dispatch.mockClear();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(FakeSocket.instances).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(REFUSED_RETRY_MS);
+    expect(FakeSocket.instances).toHaveLength(3);
+    expect(latest().protocols).toEqual([WS_SUBPROTOCOL, `${BEARER_PREFIX}tok-2`]);
+
+    // Refused again: still no refresh, and the status never blinks through connecting or disconnected.
+    latest().onclose?.({ code: 1006 });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(recoverFleetSession).toHaveBeenCalledTimes(1);
+    expect(statuses()).not.toContain('connecting');
+    expect(statuses()).not.toContain('disconnected');
+
+    // The keys are fixed: the socket opens and the status says connected.
+    await vi.advanceTimersByTimeAsync(REFUSED_RETRY_MS);
+    latest().onopen?.();
+    expect(statuses().at(-1)).toBe('connected');
+    cleanup();
+  });
+
+  it('keeps the ordinary retry when the fleet answers its status', async () => {
+    statusFetch.mockResolvedValue(answer(200));
+    const cleanup = connectFleetSocket(dispatch, URL, () => 'tok-1');
+
+    latest().onclose?.({ code: 1006 });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(FakeSocket.instances).toHaveLength(2);
+    expect(recoverFleetSession).not.toHaveBeenCalled();
+    expect(statuses()).not.toContain('refused');
     cleanup();
   });
 });

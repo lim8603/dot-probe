@@ -3,8 +3,15 @@ import type { AppDispatch } from '../../app/store';
 import { perfEnabled, recordWsFrame } from '../perf/framePerf';
 import { connectionStatusChanged, fleetReached, fleetUpdateReceived } from './fleetSlice';
 import { parseFleetUpdate } from './fleetTypes';
+import { fleetHttpBase } from './orderApi';
 
 const RECONNECT_DELAY_MS = 2000;
+
+/**
+ * Wait between attempts once the fleet has refused a token fresh from a refresh. A refused console
+ * stays refused until someone fixes the keys, so it asks seldom instead of every two seconds.
+ */
+export const REFUSED_RETRY_MS = 30_000;
 
 /**
  * Reads the Fleet WS URLs: one, or a redundant pair's two separated by commas (only the active fleet
@@ -56,8 +63,16 @@ export const CLOSE_TOKEN_EXPIRED = 4401;
  * Authentication does not end at the handshake: the server keeps the socket only until the
  * token's `exp` and then closes it with {@link CLOSE_TOKEN_EXPIRED}. Monitoring screens stay open
  * for hours while access tokens last 15 minutes, so on that code the client refreshes the token
- * and reconnects. Any other close means the server went away briefly, and the same token is
- * reused.
+ * and reconnects. Any other close of a socket that had opened means the server went away briefly,
+ * and the same token is reused.
+ *
+ * A token the fleet refuses at the handshake reaches the browser only as a close without a code
+ * (1006), the same as a fleet that is not there. So a socket that closes without opening asks the
+ * fleet's `/status` with the same token: a 401 there means the token is refused. The first refusal
+ * refreshes the token and reconnects at once; a fresh token refused again means the fleet does not
+ * trust this console (another signing key), which no refresh mends, so the status becomes
+ * `refused` and attempts slow to {@link REFUSED_RETRY_MS} without refreshing again until the token
+ * changes by other means.
  *
  * @param getToken - Supplies the current access token. A function rather than a value so each
  *   reconnect reads the token of that moment; a captured value would retry with a stale token
@@ -76,10 +91,55 @@ export function connectFleetSocket(
   let socket: WebSocket | null = null;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let closed = false;
+  // The token a refusal was last refreshed into; refused again, it is not refreshed a second time.
+  let refreshedOnRefusal: string | null = null;
+  // Once refused, the status says so through the slow attempts after it, rather than blinking
+  // through connecting and disconnected each time; an open socket or a fleet plainly not there ends it.
+  let refusedNow = false;
+  const report = (status: 'connecting' | 'disconnected') => {
+    if (!refusedNow) dispatch(connectionStatusChanged(status));
+  };
 
-  const retryLater = () => {
+  const retryLater = (delayMs = RECONNECT_DELAY_MS) => {
     if (closed) return;
-    reconnectTimer = setTimeout(() => open(getToken()), RECONNECT_DELAY_MS);
+    reconnectTimer = setTimeout(() => open(getToken()), delayMs);
+  };
+
+  const refreshAndOpen = () => {
+    // Shares the single-flight session recovery with REST 401s to avoid token rotation races.
+    return recoverFleetSession().then((fresh) => {
+      if (closed) return;
+      if (fresh) open(fresh);
+      else retryLater();
+      return fresh;
+    });
+  };
+
+  // A socket that never opened: a fleet that is not there, or one that refused the token.
+  const checkRefusal = async (url: string, token: string) => {
+    let refused = false;
+    try {
+      const response = await fetch(`${fleetHttpBase(url)}/status`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      refused = response.status === 401;
+    } catch {
+      // Unreachable: not a refusal.
+    }
+    if (closed) return;
+    if (!refused) {
+      refusedNow = false;
+      report('disconnected');
+      retryLater();
+      return;
+    }
+    if (token === refreshedOnRefusal) {
+      refusedNow = true;
+      dispatch(connectionStatusChanged('refused'));
+      retryLater(REFUSED_RETRY_MS);
+      return;
+    }
+    refreshedOnRefusal = (await refreshAndOpen()) ?? null;
   };
 
   const open = (token: string | null) => {
@@ -87,12 +147,12 @@ export function connectFleetSocket(
     // Never open without credentials: the server answers 401 and the attempt only spins the
     // reconnect loop.
     if (!token) {
-      dispatch(connectionStatusChanged('disconnected'));
+      report('disconnected');
       retryLater();
       return;
     }
 
-    dispatch(connectionStatusChanged('connecting'));
+    report('connecting');
     const url = candidates[next];
     let opened = false;
     socket = new WebSocket(url, [WS_SUBPROTOCOL, `${BEARER_PREFIX}${token}`]);
@@ -100,6 +160,8 @@ export function connectFleetSocket(
     socket.onopen = () => {
       if (closed) return;
       opened = true;
+      refreshedOnRefusal = null;
+      refusedNow = false;
       activeUrl = url;
       dispatch(fleetReached(url));
       dispatch(connectionStatusChanged('connected'));
@@ -125,15 +187,14 @@ export function connectFleetSocket(
     socket.onclose = (event) => {
       // After cleanup the next connection owns the status; this late close must not overwrite it.
       if (closed) return;
-      dispatch(connectionStatusChanged('disconnected'));
-      if (!opened) next = (next + 1) % candidates.length;
+      report('disconnected');
       if (event.code === CLOSE_TOKEN_EXPIRED) {
-        // Shares the single-flight session recovery with REST 401s to avoid token rotation races.
-        void recoverFleetSession().then((fresh) => {
-          if (closed) return;
-          if (fresh) open(fresh);
-          else retryLater();
-        });
+        void refreshAndOpen();
+        return;
+      }
+      if (!opened) {
+        next = (next + 1) % candidates.length;
+        void checkRefusal(url, token);
         return;
       }
       retryLater();
