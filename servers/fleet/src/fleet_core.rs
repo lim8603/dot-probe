@@ -4494,7 +4494,16 @@ struct ChargeAssignment {
     /// Sim time (ms) and `SoC` when the fleet first saw it charging, the rate
     /// it charges at is read from.
     charging_from: Option<(u64, f64)>,
+    /// Let go short of its target for work no other robot could take
+    /// (see [`FleetCore::release_charging_for_work`]): while it frees
+    /// itself, it counts for that work.
+    for_work: bool,
 }
+
+/// The least `SoC` a charging robot is let go at for work no other robot can
+/// take: well above where it is sent to charge, so a robot let go works a
+/// while before it needs a charger again rather than coming straight back.
+const WORK_FROM_CHARGE_SOC: f64 = 0.6;
 
 /// How long (sim ms) a charge is watched before its rate is read: sooner, one
 /// reading of `SoC` moves the rate by more than the charge does.
@@ -9996,6 +10005,7 @@ impl FleetCore {
         let lap = Lap::start(self.tick_times.as_ref());
         interrupts.extend(self.clear_the_way(inputs));
         interrupts.extend(self.call_back_from_wait(inputs, &left));
+        interrupts.extend(self.release_charging_for_work(inputs, &left));
         self.pace_refused(&mut dispatches);
         signals.extend(self.watch_software_updates());
         for dispatch in &mut dispatches {
@@ -10340,6 +10350,98 @@ impl FleetCore {
             }
         }
         called
+    }
+
+    /// Lets charging robots go for work no other robot took this tick: one for
+    /// each task left that no robot on its way to a wait node could take
+    /// instead (see [`Self::call_back_from_wait`]) and none already let go
+    /// for work is freeing itself to take. Of those charging with at least
+    /// [`WORK_FROM_CHARGE_SOC`] that can do the task, the fullest goes. It is
+    /// let go as a charge that reached its target is, and takes the work once
+    /// it has freed itself, before it would be sent to a wait node.
+    ///
+    /// A site's work waits otherwise while robots stand on chargers filling up
+    /// past what the work needs: with fewer chargers than robots, round the
+    /// clock, that wait is throughput lost.
+    fn release_charging_for_work(
+        &mut self,
+        inputs: &[RobotInput],
+        left: &[TaskView],
+    ) -> Vec<InterruptIntent> {
+        if left.is_empty() || self.charge_assignments.is_empty() {
+            return Vec::new();
+        }
+        let docks = self.wanted_docks();
+        let payloads = self.wanted_payloads();
+        let can = |caps: &Capabilities, task: &TaskView| {
+            task.required_capabilities
+                .iter()
+                .all(|cap| caps.has(cap.as_str()))
+        };
+        let waiting: Vec<Capabilities> = self
+            .robot_views(inputs, true)
+            .into_iter()
+            .filter(|r| self.wait_moves.contains_key(&r.robot_id))
+            .map(|r| r.capabilities)
+            .collect();
+        let mut freeing: Vec<Capabilities> = Vec::new();
+        let mut charging: Vec<(Uuid, f64, Capabilities)> = Vec::new();
+        for input in inputs {
+            let Some(cycle) = self.charge_assignments.get(&input.robot_id) else {
+                continue;
+            };
+            let caps = self.work_capabilities(input, &docks, &payloads);
+            if cycle.for_work {
+                freeing.push(caps);
+            } else if cycle.stage == ChargeStage::Charging
+                && input.battery.is_finite()
+                && input.battery >= WORK_FROM_CHARGE_SOC
+                && !input.silent
+                && !input.tripped
+            {
+                charging.push((input.robot_id, input.battery, caps));
+            }
+        }
+        // The fullest first.
+        charging.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+        let mut let_go = Vec::new();
+        for task in left {
+            if waiting.iter().any(|caps| can(caps, task)) {
+                continue;
+            }
+            if let Some(at) = freeing.iter().position(|caps| can(caps, task)) {
+                freeing.swap_remove(at);
+                continue;
+            }
+            if let Some(at) = charging.iter().position(|(_, _, caps)| can(caps, task)) {
+                let (robot, soc, _) = charging.remove(at);
+                let_go.push((robot, soc, task.task_id));
+            }
+        }
+        let now_ms = self.clock.sim_time_ms();
+        let mut interrupts = Vec::new();
+        for (robot, soc, task) in let_go {
+            let Some(cycle) = self.charge_assignments.get_mut(&robot) else {
+                continue;
+            };
+            cycle.stage = ChargeStage::Releasing;
+            cycle.releasing_since_ms = Some(now_ms);
+            cycle.for_work = true;
+            let (charger, charge_task) = (cycle.charger.clone(), cycle.charge_task);
+            let _ = self.command_charger(&charger, ChargeCommand::Idle);
+            self.charged(robot, &charger);
+            tracing::info!(
+                %robot, soc, %task, charger = %charger,
+                "a charging robot is let go for work no other robot can take",
+            );
+            interrupts.push(InterruptIntent {
+                robot_id: robot,
+                interrupt: Interrupt::CancelTask {
+                    task_id: charge_task,
+                },
+            });
+        }
+        interrupts
     }
 
     /// Whether `input`'s robot, on its way to a wait node, may be called back
@@ -11021,6 +11123,7 @@ impl FleetCore {
                 step,
                 releasing_since_ms: None,
                 charging_from: None,
+                for_work: false,
             };
             let (task_uuid, spec) = if in_place {
                 (assignment.charge_task, self.charge_task_spec(&assignment))
@@ -17320,28 +17423,38 @@ impl FleetCore {
                     && self.robot_in_service(input)
                     && self.takes_work(input.robot_id)
             })
-            .map(|input| {
-                let mut capabilities = self.usable_capabilities(input);
-                for (cap, dock) in &docks {
-                    if Self::drives_docks(input, std::iter::once(dock)) {
-                        capabilities.add(cap.clone());
-                    }
-                }
-                for (cap, payload) in &payloads {
-                    if self
-                        .payload_facts
-                        .carries(input.serial_number.as_deref(), payload)
-                    {
-                        capabilities.add(cap.clone());
-                    }
-                }
-                RobotView {
-                    robot_id: input.robot_id,
-                    capabilities,
-                    available: input.available,
-                }
+            .map(|input| RobotView {
+                robot_id: input.robot_id,
+                capabilities: self.work_capabilities(input, &docks, &payloads),
+                available: input.available,
             })
             .collect()
+    }
+
+    /// What `input`'s robot can do as work asks for it: what it may use now,
+    /// with the docks it can drive among `docks` and the payloads it carries
+    /// among `payloads`.
+    fn work_capabilities(
+        &self,
+        input: &RobotInput,
+        docks: &[(String, Dock)],
+        payloads: &[(String, String)],
+    ) -> Capabilities {
+        let mut capabilities = self.usable_capabilities(input);
+        for (cap, dock) in docks {
+            if Self::drives_docks(input, std::iter::once(dock)) {
+                capabilities.add(cap.clone());
+            }
+        }
+        for (cap, payload) in payloads {
+            if self
+                .payload_facts
+                .carries(input.serial_number.as_deref(), payload)
+            {
+                capabilities.add(cap.clone());
+            }
+        }
+        capabilities
     }
 
     /// Whether `input`'s robot is down to where it is sent to charge, on a site
@@ -20939,6 +21052,50 @@ pub(crate) mod tests {
         let d = core.begin_tick(&[charge_input(low, 0.0, 0.0, true, 0.2, vec![])]);
         assert_eq!(d.dispatches.len(), 1, "no charger: {:?}", d.dispatches);
         assert_eq!(d.dispatches[0].robot_id, low);
+    }
+
+    /// Work no other robot can take lets a charging robot go once it holds
+    /// [`WORK_FROM_CHARGE_SOC`]: its charge ends as one that reached its
+    /// target does. Below that it charges on, and with a free robot the work
+    /// goes to that one.
+    #[test]
+    fn work_no_other_robot_can_take_lets_a_charging_robot_go() {
+        let tick = |soc: f64, spare: bool| {
+            let robot = Uuid::new_v4();
+            let mut core = charge_core();
+            core.begin_tick(&[charge_input(robot, 0.0, 0.0, true, 0.2, vec![])]);
+            core.charge_assignments
+                .get_mut(&robot)
+                .expect("a charge cycle")
+                .stage = ChargeStage::Charging;
+            let (mission, _) = nav_mission_to("M");
+            core.submit_mission(mission).unwrap();
+            let mut inputs = vec![charge_input(robot, 20.0, 0.0, false, soc, vec![])];
+            if spare {
+                inputs.push(charge_input(Uuid::new_v4(), 0.0, 0.0, true, 0.8, vec![]));
+            }
+            let d = core.begin_tick(&inputs);
+            let charge_task = core.charge_assignments[&robot].charge_task;
+            let cancelled = d.interrupts.iter().any(|i| {
+                i.robot_id == robot
+                    && i.interrupt
+                        == Interrupt::CancelTask {
+                            task_id: charge_task,
+                        }
+            });
+            (cancelled, core.charge_assignments[&robot].stage)
+        };
+        assert_eq!(tick(0.7, false), (true, ChargeStage::Releasing));
+        assert_eq!(
+            tick(0.5, false),
+            (false, ChargeStage::Charging),
+            "below the floor"
+        );
+        assert_eq!(
+            tick(0.7, true),
+            (false, ChargeStage::Charging),
+            "a free robot"
+        );
     }
 
     /// [`charge_core`] with `edit` applied to its nodes and `zones` drawn.
