@@ -20,6 +20,7 @@ import type { PayloadSettleResult, RobotPayload } from './payloadMemory';
 import SelfCheckSection from './SelfCheckSection';
 import { selfCheckView } from './selfCheck';
 import DriveLimitsSection from './DriveLimitsSection';
+import LinkSection from './LinkSection';
 import type { LiveDriveLimits } from './driveLimitsLive';
 import { RobotDashboard, RobotStateChips } from './RobotDashboard';
 import { alarmGradeMark } from './robotStatus';
@@ -185,6 +186,7 @@ export default function RobotPopup({
   const folded = [
     payload && !mismatch ? t('payload.title') : null,
     checkInView ? null : t('selfCheck.title'),
+    robot.link ? t('link.title') : null,
     loadDriveLimits ? tSolution('driveLimits.live.title') : null,
     overrideWired ? t('override.use') : null,
   ].filter((name): name is string => name !== null);
@@ -350,6 +352,7 @@ export default function RobotPopup({
                   onOpenAlarms={onOpenAlarms}
                 />
               )}
+              {robot.link && <LinkSection link={robot.link} />}
               {/* Keyed apart from the self-check beside it: siblings sharing a key are duplicated on update. */}
               {loadDriveLimits && <DriveLimitsSection key={`drive-${robot.robotId}`} load={loadDriveLimits} />}
               {/*

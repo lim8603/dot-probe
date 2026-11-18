@@ -505,6 +505,31 @@
     "chip": "Self-check",
     "chipTip": "Self-check running — see the robot popup"
   },
+  "link": {
+    "title": "Wireless link",
+    "medium": {
+      "wifi": "Wi-Fi",
+      "cellular": "Cellular",
+      "unknown": "Unknown medium"
+    },
+    "signal": "Signal",
+    "signalWifi": "Signal strength from the access point (RSSI)",
+    "signalCellular": "Signal strength from the cell (RSRP)",
+    "quality": "Quality",
+    "qualityWifi": "Signal over noise (SNR)",
+    "qualityCellular": "Signal over interference and noise (SINR)",
+    "rsrq": "Received quality",
+    "rsrqHint": "Received quality of the cell's signal (RSRQ)",
+    "channel": "Channel",
+    "channelHint": "The Wi-Fi channel it is on",
+    "band": "Band",
+    "bandHint": "The cellular band it is on",
+    "errors": "Retries · failures",
+    "errorsValue": "{{retries}} · {{failures}}",
+    "movesWifi": "Access point moves",
+    "movesCellular": "Cell moves",
+    "sinceBoot": "Counted since the robot started"
+  },
   "world": {
     "reserved": "World swap pending",
     "waiting": "Waiting on",

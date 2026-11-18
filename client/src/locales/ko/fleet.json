@@ -505,6 +505,31 @@
     "chip": "점검 중",
     "chipTip": "자가 점검 진행 중 — 로봇 팝업에서 단계를 봅니다"
   },
+  "link": {
+    "title": "무선 링크",
+    "medium": {
+      "wifi": "Wi-Fi",
+      "cellular": "셀룰러",
+      "unknown": "알 수 없는 매체"
+    },
+    "signal": "신호 세기",
+    "signalWifi": "접속점에서 받은 신호 세기(RSSI)",
+    "signalCellular": "기지국에서 받은 신호 세기(RSRP)",
+    "quality": "신호 품질",
+    "qualityWifi": "잡음 대비 신호(SNR)",
+    "qualityCellular": "간섭 · 잡음 대비 신호(SINR)",
+    "rsrq": "수신 품질",
+    "rsrqHint": "기지국 신호의 수신 품질(RSRQ)",
+    "channel": "채널",
+    "channelHint": "접속한 Wi-Fi 채널",
+    "band": "대역",
+    "bandHint": "접속한 셀룰러 대역",
+    "errors": "재시도 · 실패",
+    "errorsValue": "{{retries}} · {{failures}}",
+    "movesWifi": "접속점 이동",
+    "movesCellular": "셀 이동",
+    "sinceBoot": "로봇이 켜진 뒤 누적한 횟수"
+  },
   "world": {
     "reserved": "월드 교체 대기",
     "waiting": "기다리는 것",

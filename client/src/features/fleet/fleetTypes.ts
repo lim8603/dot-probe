@@ -49,6 +49,9 @@ export type OrderLive = components['schemas']['OrderLive'];
 /** Live state of one robot (server contract). */
 export type RobotLive = components['schemas']['RobotLive'];
 
+/** A robot's wireless link (Wi-Fi or cellular) as it last read it; a value it could not read is `null`. */
+export type LinkLive = components['schemas']['LinkLive'];
+
 /**
  * A robot's self check at boot or after a charge. A finished check stays until the next one
  * starts; a robot that sends none has none. See ADR-090.
@@ -201,6 +204,8 @@ export interface Robot {
   load?: boolean | null;
   /** The robot's latest self check; `null` = it sends none (an older robot, a recorded frame). */
   selfCheck?: SelfCheckLive | null;
+  /** The robot's wireless link as it last read it; `null` = it reports none (an older robot, a recorded frame). */
+  link?: LinkLive | null;
   /** Id of the task being executed. */
   currentTask: string | null;
   /**

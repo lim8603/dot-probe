@@ -40,6 +40,11 @@ function frame(): string {
       current_task: r.status === 'Working' ? 'm-1' : null,
       status: r.status,
       route: [] as string[],
+      // The first robot reports its Wi-Fi link, so the popup's details name it; the rest report none.
+      link:
+        r === ROBOTS[0]
+          ? { medium: 'wifi', signal_dbm: -62, quality_db: 28, band: 'ch36', retries: 3, failures: 0, attach_changes: 1 }
+          : null,
     })),
     events: [
       { sim_time_ms: 4100, kind: 'MissionStarted', category: 'Mission', robot_id: ROBOTS[0].id, mission_id: 'm-1', order_id: null, severity: null, detail: null },

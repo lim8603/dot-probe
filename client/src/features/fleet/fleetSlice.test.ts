@@ -760,9 +760,15 @@ describe('fleet slice — unchanged values keep their identity', () => {
     finished: true,
     steps: [{ item: 'FirstPose', state: 'Passed', code: null, waiting_for: [], elapsed_ms: null, limit_ms: null }],
   };
-  function frame(x: number, simTimeMs: number, battery = 0.8, route = ['N-A', 'N-B']): FleetUpdate {
+  function frame(x: number, simTimeMs: number, battery = 0.8, route = ['N-A', 'N-B'], signalDbm = -62): FleetUpdate {
     const base = update(x, 0, 0, simTimeMs);
-    const one = { ...base.robots[0], battery, route: [...route], self_check: structuredClone(selfCheck) };
+    const one = {
+      ...base.robots[0],
+      battery,
+      route: [...route],
+      self_check: structuredClone(selfCheck),
+      link: { medium: 'wifi', signal_dbm: signalDbm, quality_db: 28, band: 'ch36', retries: 3, failures: null },
+    };
     const two = { ...base.robots[0], robot_id: 'robot-2', serial_number: 'AMR-002', x: 9, route: ['N-C'] };
     return {
       ...base,
@@ -797,6 +803,17 @@ describe('fleet slice — unchanged values keep their identity', () => {
     // Below the trail's minimum step, so the trail is the same array.
     expect(after.trail).toBe(before.trail);
     expect(robot(next, 'robot-2')).toBe(robot(first, 'robot-2'));
+  });
+
+  it('keeps an unchanged link as it was and takes a changed one; a robot that reports none has null', () => {
+    const first = reducer(initialState(), fleetUpdateReceived(frame(1, 1000)));
+    expect(robot(first, ROBOT)!.link).toMatchObject({ medium: 'wifi', signal_dbm: -62, failures: null });
+    expect(robot(first, 'robot-2')!.link).toBeNull();
+    const moved = reducer(first, fleetUpdateReceived(frame(1.05, 1200)));
+    expect(robot(moved, ROBOT)!.link).toBe(robot(first, ROBOT)!.link);
+    const weaker = reducer(moved, fleetUpdateReceived(frame(1.05, 1400, 0.8, ['N-A', 'N-B'], -78)));
+    expect(robot(weaker, ROBOT)).not.toBe(robot(moved, ROBOT));
+    expect(robot(weaker, ROBOT)!.link?.signal_dbm).toBe(-78);
   });
 
   it('a changed route replaces the route only', () => {

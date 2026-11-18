@@ -505,6 +505,31 @@
     "chip": "自检中",
     "chipTip": "自检进行中 — 在机器人弹窗中查看步骤"
   },
+  "link": {
+    "title": "无线链路",
+    "medium": {
+      "wifi": "Wi-Fi",
+      "cellular": "蜂窝",
+      "unknown": "未知介质"
+    },
+    "signal": "信号强度",
+    "signalWifi": "来自接入点的信号强度（RSSI）",
+    "signalCellular": "来自基站的信号强度（RSRP）",
+    "quality": "信号质量",
+    "qualityWifi": "信噪比（SNR）",
+    "qualityCellular": "信号与干扰加噪声比（SINR）",
+    "rsrq": "接收质量",
+    "rsrqHint": "基站信号的接收质量（RSRQ）",
+    "channel": "信道",
+    "channelHint": "所连接的 Wi-Fi 信道",
+    "band": "频段",
+    "bandHint": "所连接的蜂窝频段",
+    "errors": "重试 · 失败",
+    "errorsValue": "{{retries}} · {{failures}}",
+    "movesWifi": "接入点切换",
+    "movesCellular": "小区切换",
+    "sinceBoot": "机器人启动以来的累计次数"
+  },
   "world": {
     "reserved": "世界替换等待",
     "waiting": "等待中",
