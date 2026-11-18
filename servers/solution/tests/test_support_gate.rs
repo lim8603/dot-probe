@@ -347,6 +347,35 @@ mod enabled {
         let (status, again) = send(&fx.app, "POST", STAND_IN_INSTALLS, Some(body)).await;
         assert_eq!(status, StatusCode::CREATED, "{again}");
         assert_eq!(again["id"], first["id"]);
+        assert_eq!(again["service_url"], first["service_url"]);
+    }
+
+    /// Two host names get two stand-in fleets: the server counts installs at one
+    /// address as one fleet, so a shared address would let only one of their
+    /// solutions run.
+    #[tokio::test]
+    async fn stand_in_installs_of_two_host_names_reach_two_fleets() {
+        let Some((fx, _db)) = common::scratch_fixture().await else {
+            return;
+        };
+        let (status, one) = send(
+            &fx.app,
+            "POST",
+            STAND_IN_INSTALLS,
+            Some(json!({ "host_name": "stand-in-one" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{one}");
+        let (status, two) = send(
+            &fx.app,
+            "POST",
+            STAND_IN_INSTALLS,
+            Some(json!({ "host_name": "stand-in-two" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{two}");
+        assert_ne!(one["id"], two["id"]);
+        assert_ne!(one["service_url"], two["service_url"]);
     }
 
     /// An ordinary artifact that happens to sit on the stand-in's package, release

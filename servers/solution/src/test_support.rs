@@ -37,6 +37,8 @@
 //! delete, the handler answers 409 naming it, and the caller fixes its teardown
 //! order instead.
 
+use std::collections::HashMap;
+
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::{delete, post};
@@ -103,15 +105,31 @@ const STAND_IN_PACKAGE: &str = "e2e-stand-in-fleet";
 /// Signature the stand-in's artifact carries, which marks it as this route's own.
 const STAND_IN_SIGNATURE: &str = "stand-in";
 
-/// The stand-in fleet's address, started by the first call that needs it.
-static STAND_IN: tokio::sync::OnceCell<String> = tokio::sync::OnceCell::const_new();
+/// Each host name's stand-in fleet address, each started by the first call that
+/// names that host. One install is one fleet process, so two host names get two
+/// fleets: the server counts installs at one address as one fleet, and would
+/// refuse a second live solution on it.
+static STAND_INS: std::sync::LazyLock<tokio::sync::Mutex<HashMap<String, String>>> =
+    std::sync::LazyLock::new(|| tokio::sync::Mutex::new(HashMap::new()));
 
-/// A fleet install reached at the [`stand_in_fleet`], which answers every call a
-/// solution makes. A live solution needs a main install (ADR-082), and the
-/// browser suite runs without a real fleet: its live solutions name one of these.
-/// The same host name gets the same install, so a suite that runs again does not
-/// pile up rows. An ordinary artifact already on the stand-in's package, release
-/// and OS is refused (409) rather than having its installs redirected.
+/// The address of `host_name`'s stand-in fleet, started if it is not yet.
+async fn stand_in_address(host_name: &str) -> String {
+    let mut fleets = STAND_INS.lock().await;
+    if let Some(url) = fleets.get(host_name) {
+        return url.clone();
+    }
+    let url = stand_in_fleet::spawn_fleet().await.1;
+    fleets.insert(host_name.to_owned(), url.clone());
+    url
+}
+
+/// A fleet install reached at a [`stand_in_fleet`] of its own, which answers
+/// every call a solution makes. A live solution needs a main install (ADR-082),
+/// and the browser suite runs without a real fleet: its live solutions name one
+/// of these. The same host name gets the same install and fleet, so a suite that
+/// runs again does not pile up rows. An ordinary artifact already on the
+/// stand-in's package, release and OS is refused (409) rather than having its
+/// installs redirected.
 async fn stand_in_fleet_install(
     State(state): State<AppState>,
     Json(body): Json<StandInFleetInstall>,
@@ -119,9 +137,7 @@ async fn stand_in_fleet_install(
     if body.host_name.trim().is_empty() {
         return Err(ApiError::Validation("host_name is required".to_owned()));
     }
-    let url = STAND_IN
-        .get_or_init(|| async { stand_in_fleet::spawn_fleet().await.1 })
-        .await;
+    let url = stand_in_address(body.host_name.trim()).await;
     let mut tx = state.pool.begin().await?;
     let package: Uuid = sqlx::query_scalar(
         "INSERT INTO sw_packages (name, target_device_type) VALUES ($1, 'server')
@@ -170,7 +186,7 @@ async fn stand_in_fleet_install(
     )
     .bind(artifact)
     .bind(body.host_name.trim())
-    .bind(url)
+    .bind(&url)
     .bind(&body.console_url)
     .fetch_one(&mut *tx)
     .await?;
