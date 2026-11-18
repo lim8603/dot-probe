@@ -303,7 +303,9 @@ impl ServiceDemand {
     ///
     /// 1. `ProtectionTripped` — any latched protection trip, or a sensor fault.
     /// 2. `ChargerNotProgressing` — the charge-progress monitor
-    ///    produced a fault this tick.
+    ///    produced a fault this tick; `CalibrationInvalid` when that fault is
+    ///    the `SoC` running ahead of the charge, a reading not to be trusted
+    ///    rather than a charger that does not work.
     /// 3. `CalibrationInvalid` — the calibration flag set.
     /// 4. `None` — no service request.
     #[must_use]
@@ -314,8 +316,10 @@ impl ServiceDemand {
         if flags.intersects(Self::protection_trip_mask()) {
             return Self::ProtectionTripped;
         }
-        if progress_fault.is_some() {
-            return Self::ChargerNotProgressing;
+        match progress_fault {
+            Some(ChargeProgressFault::SocAhead { .. }) => return Self::CalibrationInvalid,
+            Some(_) => return Self::ChargerNotProgressing,
+            None => {}
         }
         if flags.intersects(Self::calibration_mask()) {
             return Self::CalibrationInvalid;
@@ -630,6 +634,33 @@ mod tests {
         assert_eq!(
             ChargeProgressFault::NoCurrentFlow { elapsed_ms: 1 }.grade(),
             AlarmGrade::Warning,
+        );
+        assert_eq!(
+            ChargeProgressFault::SocAhead {
+                gained: 0.05,
+                explained: 0.0
+            }
+            .grade(),
+            AlarmGrade::Warning,
+        );
+    }
+
+    #[test]
+    fn a_soc_ahead_of_the_charge_asks_for_its_calibration_not_the_charger() {
+        let ahead = Some(ChargeProgressFault::SocAhead {
+            gained: 0.05,
+            explained: 0.01,
+        });
+        assert_eq!(
+            ServiceDemand::from_signals(BmsProtectionFlags::empty(), ahead),
+            ServiceDemand::CalibrationInvalid
+        );
+        assert_eq!(
+            ServiceDemand::from_signals(
+                BmsProtectionFlags::empty(),
+                Some(ChargeProgressFault::NoCurrentFlow { elapsed_ms: 1 })
+            ),
+            ServiceDemand::ChargerNotProgressing
         );
     }
 }

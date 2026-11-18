@@ -14,6 +14,13 @@
 //!    a welded-open charge contactor, a charger cable disconnect, or an
 //!    external supply shutoff.
 //!
+//! 3. **`SoC` ahead of the charge** — within `ahead_window_ms` the `SoC` rose
+//!    more than `ahead_margin` past what the current that flowed explains,
+//!    `|pack_current_a|` integrated over the pack's `capacity_ah`; without a
+//!    capacity, it rose `soc_delta_threshold` while no current flowed at all.
+//!    Catches an estimator that jumps or runs ahead of the pack. The charge is
+//!    not the fault, so it goes on; the `SoC` it is judged by is not trusted.
+//!
 //! To avoid false positives in the CV trickle phase, stagnation
 //! detection is suppressed above `suppress_above_soc` — the top-of-
 //! charge plateau is expected to be slow.
@@ -46,7 +53,21 @@ pub struct ChargeProgressConfig {
     /// Threshold below which `|pack_current_a|` is treated as "no
     /// flow". `0.5` A.
     pub no_current_threshold_a: f32,
+    /// The pack's capacity, Ah, which turns the current that flowed into the
+    /// `SoC` it explains. `None` when the model does not say: only a rise with
+    /// no current at all is judged ahead.
+    pub capacity_ah: Option<f32>,
+    /// Window the `SoC` rise is set against the charge that flowed in.
+    /// `60_000` ms = 1 minute.
+    pub ahead_window_ms: u64,
+    /// How far the `SoC` may rise past what the charge explains within the
+    /// window. `0.02` = 2 % `SoC`.
+    pub ahead_margin: f32,
 }
+
+/// A gap between battery samples longer than this, ms, restarts the ahead
+/// window: no current was read across it, so no rise across it can be judged.
+const MAX_SAMPLE_GAP_MS: u64 = 5_000;
 
 impl Default for ChargeProgressConfig {
     fn default() -> Self {
@@ -56,13 +77,18 @@ impl Default for ChargeProgressConfig {
             suppress_above_soc: 0.95,
             no_current_window_ms: 30_000,
             no_current_threshold_a: 0.5,
+            capacity_ah: None,
+            ahead_window_ms: 60_000,
+            ahead_margin: 0.02,
         }
     }
 }
 
 /// Active fault classification. Produced by
 /// [`ChargeProgressMonitor::update`] whenever a window expires.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+///
+/// Not `Eq` nor `Hash`: [`Self::SocAhead`] carries the `SoC` it read.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ChargeProgressFault {
     /// `SoC` failed to rise by `soc_delta_threshold` within
     /// `stagnation_window_ms` — suspect degraded charger / stuck
@@ -72,6 +98,10 @@ pub enum ChargeProgressFault {
     /// `no_current_window_ms` while Charging — suspect welded-open
     /// contactor / charger off / cable disconnect.
     NoCurrentFlow { elapsed_ms: u64 },
+    /// The `SoC` rose `gained` within `ahead_window_ms` where the charge that
+    /// flowed explains `explained` (`0.0` without a capacity) — suspect an
+    /// estimator that jumped or runs ahead of the pack.
+    SocAhead { gained: f32, explained: f32 },
 }
 
 impl ChargeProgressFault {
@@ -95,6 +125,7 @@ impl ChargeProgressFault {
         match self {
             Self::SocStagnant { .. } => crate::alarm::codes::CHARGE_SOC_STAGNANT,
             Self::NoCurrentFlow { .. } => crate::alarm::codes::CHARGE_NO_CURRENT,
+            Self::SocAhead { .. } => crate::alarm::codes::CHARGE_SOC_AHEAD,
         }
     }
 }
@@ -117,7 +148,67 @@ enum TrackingState {
         /// `no_current_threshold_a`, or `entered_charging_ms` if none
         /// yet.
         last_current_flow_ms: u64,
+        /// The ahead window under way.
+        ahead: AheadWindow,
     },
+}
+
+/// The `SoC` rise and the charge that flowed in since a window began.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct AheadWindow {
+    started_ms: u64,
+    /// `SoC` when the window began.
+    base_soc: f32,
+    /// Charge that flowed in since, Ah.
+    charged_ah: f32,
+    /// Whether any sample since read current above `no_current_threshold_a`.
+    flowed: bool,
+    /// The latest sample's time, ms.
+    last_ms: u64,
+}
+
+impl AheadWindow {
+    const fn new(now_ms: u64, soc: f32) -> Self {
+        Self {
+            started_ms: now_ms,
+            base_soc: soc,
+            charged_ah: 0.0,
+            flowed: false,
+            last_ms: now_ms,
+        }
+    }
+
+    /// Takes a sample; the fault when the rise runs ahead of the charge.
+    fn sample(
+        &mut self,
+        config: &ChargeProgressConfig,
+        now_ms: u64,
+        soc: f32,
+        current_a: f32,
+    ) -> Option<ChargeProgressFault> {
+        let gap_ms = now_ms.saturating_sub(self.last_ms);
+        if gap_ms > MAX_SAMPLE_GAP_MS
+            || now_ms.saturating_sub(self.started_ms) >= config.ahead_window_ms
+        {
+            *self = Self::new(now_ms, soc);
+            return None;
+        }
+        // A gap is at most MAX_SAMPLE_GAP_MS, which f32 holds exactly.
+        #[allow(clippy::cast_precision_loss)]
+        let hours = gap_ms as f32 / 3_600_000.0;
+        // While charging the current flows into the pack whichever sign a BMS
+        // gives it.
+        self.charged_ah += current_a.abs() * hours;
+        self.flowed |= current_a.abs() >= config.no_current_threshold_a;
+        self.last_ms = now_ms;
+        let gained = soc - self.base_soc;
+        let capacity = config.capacity_ah.filter(|c| *c > 0.0);
+        let explained = capacity.map_or(0.0, |c| self.charged_ah / c);
+        let ahead_of_charge = capacity.is_some() && gained > explained + config.ahead_margin;
+        let rose_without_current = !self.flowed && gained >= config.soc_delta_threshold;
+        (ahead_of_charge || rose_without_current)
+            .then_some(ChargeProgressFault::SocAhead { gained, explained })
+    }
 }
 
 /// Progress monitor — call [`update`](Self::update) once per safety
@@ -163,6 +254,7 @@ impl ChargeProgressMonitor {
             last_soc_rise_ms,
             baseline_soc,
             last_current_flow_ms,
+            ahead,
         } = &mut self.state
         else {
             self.state = TrackingState::Tracking {
@@ -170,9 +262,11 @@ impl ChargeProgressMonitor {
                 last_soc_rise_ms: now_ms,
                 baseline_soc: soc,
                 last_current_flow_ms: now_ms,
+                ahead: AheadWindow::new(now_ms, soc),
             };
             return None;
         };
+        let ahead_fault = ahead.sample(&self.config, now_ms, soc, current);
 
         // SoC rise refreshes the stagnation baseline.
         if soc >= *baseline_soc + self.config.soc_delta_threshold {
@@ -192,6 +286,10 @@ impl ChargeProgressMonitor {
             return Some(ChargeProgressFault::NoCurrentFlow {
                 elapsed_ms: no_current_elapsed,
             });
+        }
+
+        if ahead_fault.is_some() {
+            return ahead_fault;
         }
 
         // Stagnation detection is suppressed near the top of charge
@@ -393,6 +491,105 @@ mod tests {
         // After reset, next Charging frame starts a fresh session.
         let fault_at_300k = m.update(&battery_charging(300_000, 0.5, -5.0));
         assert_eq!(fault_at_300k, None);
+    }
+
+    // ── SoC ahead of the charge ───────────────────────────────────────
+
+    /// A 100 Ah pack: 1 % `SoC` is 1 Ah, so 60 A for a minute is 1 %.
+    fn with_capacity() -> ChargeProgressMonitor {
+        ChargeProgressMonitor::new(ChargeProgressConfig {
+            capacity_ah: Some(100.0),
+            ..ChargeProgressConfig::default()
+        })
+    }
+
+    /// Feeds one sample a second from `from_s` to `to_s`, the `SoC` rising
+    /// `per_s` each second at `current_a`; the last fault seen.
+    fn charge_for(
+        m: &mut ChargeProgressMonitor,
+        (from_s, to_s): (u16, u16),
+        soc_at: impl Fn(f32) -> f32,
+        current_a: f32,
+    ) -> Option<ChargeProgressFault> {
+        let mut last = None;
+        for s in from_s..=to_s {
+            let ts_ms = u64::from(s) * 1_000;
+            last = m.update(&battery_charging(ts_ms, soc_at(f32::from(s)), current_a));
+        }
+        last
+    }
+
+    #[test]
+    fn a_soc_rising_as_the_charge_explains_is_not_ahead() {
+        let mut m = with_capacity();
+        // 60 A into 100 Ah: 1 % a minute, as the current says.
+        let fault = charge_for(&mut m, (0, 59), |s| 0.5 + s / 6_000.0, -60.0);
+        assert_eq!(fault, None);
+    }
+
+    #[test]
+    fn a_soc_jump_past_the_charge_is_ahead() {
+        let mut m = with_capacity();
+        let _ = charge_for(&mut m, (0, 20), |s| 0.5 + s / 6_000.0, -60.0);
+        // The estimate jumps 5 % in a second the current does not explain.
+        let fault = m.update(&battery_charging(
+            21_000,
+            0.5 + 21.0 / 6_000.0 + 0.05,
+            -60.0,
+        ));
+        let Some(ChargeProgressFault::SocAhead { gained, explained }) = fault else {
+            panic!("expected SocAhead, got {fault:?}");
+        };
+        assert!(
+            gained > explained + 0.02,
+            "gained {gained}, explained {explained}"
+        );
+    }
+
+    #[test]
+    fn a_soc_rising_with_no_current_is_ahead_without_a_capacity() {
+        let mut m = ChargeProgressMonitor::default();
+        let _ = m.update(&battery_charging(0, 0.5, 0.0));
+        assert_eq!(m.update(&battery_charging(1_000, 0.505, 0.0)), None);
+        let fault = m.update(&battery_charging(2_000, 0.52, 0.0));
+        assert!(matches!(fault, Some(ChargeProgressFault::SocAhead { .. })));
+    }
+
+    #[test]
+    fn a_soc_rising_with_current_is_not_judged_without_a_capacity() {
+        let mut m = ChargeProgressMonitor::default();
+        let fault = charge_for(&mut m, (0, 10), |s| 0.5 + s * 0.01, -5.0);
+        assert_eq!(fault, None);
+    }
+
+    #[test]
+    fn a_gap_in_the_samples_restarts_the_ahead_window() {
+        let mut m = with_capacity();
+        let _ = m.update(&battery_charging(0, 0.5, -60.0));
+        // Six seconds unread, the SoC 5 % on: nothing was read across the gap.
+        assert_eq!(m.update(&battery_charging(6_000, 0.55, -60.0)), None);
+        assert_eq!(m.update(&battery_charging(7_000, 0.55, -60.0)), None);
+    }
+
+    #[test]
+    fn a_rise_ahead_clears_once_the_window_moves_past_it() {
+        let mut m = with_capacity();
+        let _ = m.update(&battery_charging(0, 0.5, -60.0));
+        let jumped = m.update(&battery_charging(1_000, 0.56, -60.0));
+        assert!(matches!(jumped, Some(ChargeProgressFault::SocAhead { .. })));
+        let fault = charge_for(&mut m, (2, 61), |s| 0.56 + s / 6_000.0, -60.0);
+        assert_eq!(fault, None, "a new window starts from the jumped SoC");
+    }
+
+    #[test]
+    fn no_current_priority_over_soc_ahead() {
+        let mut m = ChargeProgressMonitor::default();
+        let _ = charge_for(&mut m, (0, 29), |s| 0.5 + s * 0.001, 0.0);
+        let fault = m.update(&battery_charging(30_000, 0.53, 0.0));
+        assert!(matches!(
+            fault,
+            Some(ChargeProgressFault::NoCurrentFlow { .. })
+        ));
     }
 
     #[test]

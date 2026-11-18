@@ -304,7 +304,9 @@ pub fn spawn_robot(
         process_config = process_config.with_field_sets(field_sets);
     }
     if factory::takes_battery_from_device(config) {
-        process_config = process_config.with_battery_from_device();
+        process_config = process_config
+            .with_battery_from_device()
+            .with_battery_capacity(factory::battery_capacity_ah(config)?);
     }
     process_config = process_config
         .with_start_warning(start_warning)

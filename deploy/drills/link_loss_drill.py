@@ -1,0 +1,562 @@
+"""The link loss drill: robots whose wireless link fades through the real Solution, fleet and robot-sim (ADR-110).
+
+A robot's link is made to fade through robot-sim's entrance (`fleet_link_lost`,
+mode silent): the connection stays, nothing passes either way, and the robot
+drives on by what it last took while the fleet hears nothing. Each scene fades
+CONDUIT-01's link at a chosen moment and reads the fleet's frames (Redis) and
+the robots' task lines (robot-sim's log):
+
+  1 moving      CONDUIT-01 N1 -> C1B through the hub CH; its link fades on the
+                way to CH and its order is cancelled while it is unheard, then
+                CONDUIT-02 is sent N3 -> C3B through CH: CONDUIT-02 keeps off CH
+                until CONDUIT-01 is heard again
+  2 dispatch    CONDUIT-01's link fades as an order for cell 1 comes in, which
+                the fleet gives it: the dispatch goes unanswered, and the order
+                is held for it, never sent to CONDUIT-02, until it is heard
+  3 working     an order per cell; CONDUIT-01's link fades while it stands at
+                its pick port: the transfer runs on, and both orders complete
+  4 on and off  an order per cell; CONDUIT-01's link fades and comes back four
+                times while it works, the last fade past the fleet's offline
+                threshold: both orders complete
+  5 back        CONDUIT-01's link fades past the offline threshold while it
+                stands idle, and an order for cell 1 comes in as the link is
+                back: for half the threshold after, while its reports settle,
+                CONDUIT-01 takes no task and its robot_comms_lost stays up,
+                cleared once and not raised again
+
+Through every scene:
+
+  - no robot ever touches another (robot-sim's collisions) and none stops on
+    its protective field (SAFETY_FIELD_*_PROTECTIVE): what an unheard robot
+    held was given to no other
+  - no task is taken twice (robot-sim's `took task` lines): work an unheard
+    robot was sent went to no other
+  - no robot that holds a task stands still 5 s past the longer of the
+    fleet's offline threshold and its drive stall timeout with no alarm
+    standing in the frame: no stop goes unexplained
+
+and a fade past the robot's keep-alive is heard as CONDUIT-01's FLEET_LINK_LOST
+once the link is back, then lowered, while a fade past the fleet's offline
+threshold raises robot_comms_lost on it, cleared once it is heard.
+
+The robots read their link off the dev field (`deploy/robot-sim/signal-dev.toml`),
+which fades no link on its own, and the fleet's frames carry what they read:
+both robots report a link before the first scene, and in scene 1 CONDUIT-02's,
+which drives on to the corners while CONDUIT-01's order is cut short, reaches
+the fleet roamed from the west access point to the east one.
+
+Needs the plaintext conduit stack started on the dev field, its order ledger
+emptied, after the curve seed went live with robots that wait where their work
+ended and payload types it declares, the fleet naming the seed's install (dev-protocol-port-fleet) when this
+host has another in use:
+
+  powershell -File deploy/seed-protocol-port.ps1 -Plaintext -Redraw -CurveDrill -WorkDone stay -DriveLimits
+  powershell -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol -ResetLedger -Signal deploy/robot-sim/signal-dev.toml -SwInstanceId <install id>
+  python deploy/drills/link_loss_drill.py
+
+The curve seed has one wait node, W1, off N3: a fleet that sends robots done
+with their work there sends the first one by N3, where the second stands idle
+with no other wait node to be moved aside to, so the robots wait where they are
+instead. An order left from an earlier run would hold a robot the same way, so
+the ledger starts empty.
+
+The drill neither starts nor stops the stack. The robots must stand idle where
+the stack starts them (N1 and N3); each scene sends them back there. Exit 0 =
+every expectation held.
+"""
+
+import argparse
+import math
+import sys
+import time
+import uuid
+from collections import defaultdict
+
+from door_drill import OPEN, RobotLog
+from drive_limits_drill import FLEET_HTTP, SOLUTION, http, token
+from pio_step_drill import Stream
+from robot_sim_orders import grpc
+
+ROBOT_SIM = "http://127.0.0.1:21111"
+NODES = {"N1": (14, 30), "N3": (14, 10), "CH": (19, 20), "N2": (18, 30), "N6": (18, 10)}
+C1, C2 = "CONDUIT-01", "CONDUIT-02"
+SEED_SOLUTION = "dev-robot-cells"
+CELLS = {C1: {"pick": "pl-1-A1", "drop": "pl-2-A1"}, C2: {"pick": "pl-3-A1", "drop": "pl-4-A1"}}
+# A robot ends a move short of a node by its arrival radius (0.2 m), m.
+AT_M = 0.35
+# Closer to the hub than this, a robot is on it or on a link into it, m.
+ON_HUB_M = 1.5
+# How far a robot standing still may seem to move, m: the simulated pose is exact.
+STILL_M = 0.01
+LINK_LOST = "FLEET_LINK_LOST"
+COMMS_LOST = "robot_comms_lost"
+PROTECTIVE = ("SAFETY_FIELD_HW_PROTECTIVE", "SAFETY_FIELD_SW_PROTECTIVE")
+# The dev field's access points (deploy/robot-sim/signal-dev.toml).
+AP_WEST, AP_EAST = "02:00:00:00:00:11", "02:00:00:00:00:12"
+
+
+class World:
+    """What the fleet's frames showed, from the drill's start on."""
+
+    def __init__(self, still_s: float):
+        self.stream = Stream()
+        self.started = time.monotonic()
+        self.still_s = still_s
+        self.robot = {}
+        self.serial_of = {}
+        self.standing: dict[tuple[str, str], str] = {}
+        self.raised: list[tuple[float, str, str, str]] = []
+        self.cleared: list[tuple[float, str, str]] = []
+        self.tasks = defaultdict(set)
+        self.task_seen: dict[tuple[str, str], float] = {}
+        self.attached: dict[str, list[str]] = defaultdict(list)
+        self.still_since: dict[str, tuple[float, float, float]] = {}
+        self.alarmed_at = 0.0
+        self.unexplained: list[tuple[float, str, float]] = []
+
+    def now(self) -> float:
+        return time.monotonic() - self.started
+
+    def say(self, what: str) -> None:
+        print(f"{self.now():6.1f} s  {what}")
+
+    def name(self, source: str) -> str:
+        return self.serial_of.get(source, source)
+
+    def pump(self) -> None:
+        t = self.now()
+        for frame in self.stream.frames():
+            if "robots" not in frame:
+                continue
+            for r in frame["robots"]:
+                serial = r.get("serial_number")
+                if not serial:
+                    continue
+                self.robot[serial] = r
+                self.serial_of[str(r["robot_id"])] = serial
+                if r.get("current_task"):
+                    task = str(r["current_task"])
+                    self.tasks[serial].add(task)
+                    self.task_seen.setdefault((serial, task), t)
+                attach = (r.get("link") or {}).get("attach_id")
+                if attach and (not self.attached[serial] or self.attached[serial][-1] != attach):
+                    self.attached[serial].append(attach)
+            now = {(a["source"], a["code"]): a.get("grade", "") for a in frame.get("alarms", [])}
+            for key in now.keys() - self.standing.keys():
+                self.raised.append((t, self.name(key[0]), key[1], now[key]))
+                self.say(f"raised {key[1]} {now[key]} on {self.name(key[0])}")
+            for key in self.standing.keys() - now.keys():
+                self.cleared.append((t, self.name(key[0]), key[1]))
+                self.say(f"cleared {key[1]} on {self.name(key[0])}")
+            self.standing = now
+            self._stops(t, frame)
+
+    def _stops(self, t: float, frame: dict) -> None:
+        """Notes a robot that holds a task and has stood `still_s` with no alarm standing.
+
+        Standing is read off the pose, not the velocity: an unheard robot's frames
+        repeat the velocity it last reported, often not zero. The quiet is counted
+        from the later of when the robot stopped and when an alarm last stood, so
+        an alarm lowered as the robot sets off again explains the stop it had.
+        """
+        if frame.get("alarms"):
+            self.alarmed_at = t
+        for r in frame["robots"]:
+            serial = r.get("serial_number")
+            if not serial:
+                continue
+            if not r.get("current_task"):
+                self.still_since.pop(serial, None)
+                continue
+            since = self.still_since.get(serial)
+            if since is None or math.hypot(r["x"] - since[1], r["y"] - since[2]) > STILL_M:
+                self.still_since[serial] = (t, r["x"], r["y"])
+                continue
+            if t - max(since[0], self.alarmed_at) >= self.still_s:
+                self.unexplained.append((t, serial, t - since[0]))
+                self.say(f"{serial} stands {t - since[0]:.0f} s on its task, "
+                         f"{self.still_s:.0f} s of it with no alarm standing")
+                self.still_since[serial] = (t, r["x"], r["y"])
+
+    def at(self, serial: str, node: str) -> bool:
+        r = self.robot.get(serial)
+        x, y = NODES[node]
+        return r is not None and math.hypot(r["x"] - x, r["y"] - y) <= AT_M
+
+    def near(self, serial: str, node: str) -> float:
+        r = self.robot[serial]
+        x, y = NODES[node]
+        return math.hypot(r["x"] - x, r["y"] - y)
+
+    def robot_id(self, serial: str) -> str:
+        return str(self.robot[serial]["robot_id"])
+
+
+class Link:
+    """CONDUIT-01's link, faded and brought back through robot-sim's entrance.
+
+    Each call logs in afresh: the drill outlasts a token, and a link left faded
+    because a token expired would spoil every scene after.
+    """
+
+    def __init__(self, w: World):
+        self.w = w
+        self.faded_at: float | None = None
+
+    def url(self) -> str:
+        return f"{ROBOT_SIM}/robots/{self.w.robot_id(C1)}/causes/fleet_link_lost"
+
+    def fade(self) -> None:
+        http("PUT", self.url(), token(), {"mode": "silent"})
+        self.faded_at = self.w.now()
+        self.w.say(f"{C1}'s link faded")
+
+    def back(self) -> None:
+        http("DELETE", self.url(), token())
+        self.w.say(f"{C1}'s link back after {self.w.now() - self.faded_at:.1f} s")
+        self.faded_at = None
+
+    def faded(self) -> bool:
+        return self.faded_at is not None
+
+    def faded_for(self) -> float:
+        return self.w.now() - self.faded_at if self.faded_at is not None else 0.0
+
+
+def move(w: World, serial: str, node: str) -> str:
+    answer = grpc("SubmitOrder", {
+        "order_source": "MES", "envelope": {"message_id": str(uuid.uuid4())},
+        "kind": "ORDER_KIND_MOVE", "dest_zone_id": node, "robot": serial,
+    })
+    if not answer.get("success"):
+        sys.exit(f"FAIL: move {serial} -> {node} refused: {answer}")
+    w.say(f"{serial} -> {node}: order {answer['orderId']}")
+    return answer["orderId"]
+
+
+def items(listing) -> list[dict]:
+    return listing.get("items", []) if isinstance(listing, dict) else listing
+
+
+def declared_payload() -> str:
+    """The first payload type the live seed solution declares.
+
+    A transport must name a type, and the fleet refuses one the solution does not
+    declare, every type when it declares none; what is carried is not this
+    drill's.
+    """
+    bearer = http("POST", f"{SOLUTION}/api/v1/auth/login",
+                  body={"username": "developer", "password": "developer"})["access_token"]
+    live = [s for s in items(http("GET", f"{SOLUTION}/api/v1/solutions?page_size=100", bearer))
+            if s.get("name") == SEED_SOLUTION and s.get("lifecycle") == "live"]
+    if not live:
+        sys.exit(f"FAIL: no live {SEED_SOLUTION}: seed it first")
+    declared = live[0].get("payload_ids") or []
+    if not declared:
+        sys.exit(f"FAIL: {SEED_SOLUTION} declares no payload type: seed it with -DriveLimits")
+    names = {p["id"]: p["name"] for p in items(http("GET", f"{SOLUTION}/api/v1/payloads?page_size=100", bearer))}
+    return names[declared[0]]
+
+
+def carry(w: World, cell: dict, payload: str) -> str:
+    """Orders a cell's pick and drop of `payload` with no robot named: the fleet picks one."""
+    answer = grpc("SubmitOrder", {
+        "order_source": "MES", "envelope": {"message_id": str(uuid.uuid4())},
+        "source_zone_id": cell["pick"], "dest_zone_id": cell["drop"], "payload_type": payload,
+        "steps": [{"kind": "STEP_PICK", "target": cell["pick"]},
+                  {"kind": "STEP_DROP", "target": cell["drop"]}],
+    })
+    if not answer.get("success"):
+        sys.exit(f"FAIL: order {cell['pick']} -> {cell['drop']} refused: {answer}")
+    w.say(f"order {answer['orderId']}: pick {cell['pick']}, drop {cell['drop']}")
+    return answer["orderId"]
+
+
+def cancel(w: World, order: str) -> None:
+    grpc("CancelOrder", {"envelope": {"message_id": str(uuid.uuid4())}, "external_id": order})
+    w.say(f"cancelled {order}")
+
+
+def settle(w: World, orders: dict[str, str], timeout_s: float, during=None) -> dict[str, str]:
+    """Pumps the frames until every order in `orders` (name -> id) ended; their states."""
+    ends: dict[str, str] = {}
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline and len(ends) < len(orders):
+        w.pump()
+        if during:
+            during()
+        for name, oid in orders.items():
+            if name not in ends:
+                state = grpc("GetOrderStatus", {"order_id": oid}).get("state")
+                if state not in OPEN:
+                    ends[name] = state
+                    w.say(f"{name} {state}")
+        time.sleep(0.5)
+    for name in orders.keys() - ends.keys():
+        ends[name] = "OPEN"
+        cancel(w, orders[name])
+        w.say(f"{name} still open after {timeout_s:.0f} s: cancelled")
+    return ends
+
+
+def hold(w: World, seconds: float) -> None:
+    until = time.monotonic() + seconds
+    while time.monotonic() < until:
+        w.pump()
+        time.sleep(0.5)
+
+
+def home(w: World, timeout_s: float) -> list[str]:
+    """Sends each robot not at its start node back there; what went wrong."""
+    orders = {s: move(w, s, n) for s, n in ((C1, "N1"), (C2, "N3")) if not w.at(s, n)}
+    ends = settle(w, orders, timeout_s)
+    return [f"back home: {s} {e}" for s, e in ends.items() if e != "ORDER_COMPLETED"]
+
+
+def collisions(bearer: str) -> list[dict]:
+    return http("GET", f"{ROBOT_SIM}/world/collisions", bearer).get("collisions", [])
+
+
+def took_twice(log: RobotLog) -> list[str]:
+    """Tasks taken more than once since the log's mark.
+
+    A robot answers a task it already holds without taking it again, so a task
+    taken twice was taken by two robots.
+    """
+    taken = defaultdict(int)
+    for _, task, what in log.lines():
+        if what == "took":
+            taken[task] += 1
+    return [f"task {t[:8]} taken {n} times" for t, n in taken.items() if n > 1]
+
+
+def raised_and_cleared(w: World, code: str, raised_from: int, cleared_from: int) -> list[str]:
+    """`code` raised on CONDUIT-01 and cleared since the marks; what was missing."""
+    if not any(who == C1 and c == code for _, who, c, _ in w.raised[raised_from:]):
+        return [f"{code} never raised on {C1}"]
+    if not any(who == C1 and c == code for _, who, c in w.cleared[cleared_from:]):
+        return [f"{code} never cleared on {C1}"]
+    return []
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--timeout", type=float, default=300, help="for each scene's orders, s")
+    args = parser.parse_args()
+    sys.stdout.reconfigure(line_buffering=True)
+    bearer = token()
+    left = http("GET", f"{FLEET_HTTP}/missions/held", bearer) or []
+    if left:
+        sys.exit(f"FAIL: {len(left)} mission(s) held from before: settle them first")
+    offline_s = float(http("GET", f"{FLEET_HTTP}/config/comms", bearer)["offline_after_secs"])
+    stall_s = float(http("GET", f"{FLEET_HTTP}/config/drive-stall", bearer)["timeout_s"])
+    # Past both the robot's keep-alive and the fleet's offline threshold.
+    long_fade_s = 2 * offline_s + 5
+    # A robot held up is first alarmed when its comms or its drive stall time out.
+    w = World(still_s=max(offline_s, stall_s) + 5)
+    log = RobotLog()
+    link = Link(w)
+    touched_before = len(collisions(bearer))
+    payload = declared_payload()
+
+    def ready() -> bool:
+        return (w.at(C1, "N1") and w.at(C2, "N3")
+                and not any(w.robot[s].get("current_task") for s in (C1, C2)))
+
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and not ready():
+        w.pump()
+        time.sleep(0.5)
+    if not ready():
+        busy = {s: w.robot.get(s, {}).get("current_task") for s in (C1, C2)}
+        sys.exit(f"FAIL: the robots do not stand idle at N1 and N3 ({busy}): "
+                 "seed -WorkDone stay and start the stack with -ResetLedger")
+    for s in (C1, C2):
+        link_now = w.robot[s].get("link") or {}
+        if link_now.get("signal_dbm") is None or link_now.get("attach_id") != AP_WEST:
+            sys.exit(f"FAIL: {s} reports no link off the dev field's west point ({link_now or 'none'}): "
+                     "start the stack with -Signal deploy/robot-sim/signal-dev.toml")
+        w.say(f"{s} link {link_now['medium']} {link_now['signal_dbm']} dBm on {link_now['attach_id']}")
+    w.say(f"offline threshold {offline_s:.0f} s; a long fade {long_fade_s:.0f} s; carrying {payload}")
+    results: list[tuple[str, list[str]]] = []
+
+    def scene(name: str, failures: list[str]) -> None:
+        if link.faded():
+            link.back()
+            failures.append("the link was still faded at the scene's end")
+        failures += took_twice(log)
+        results.append((name, failures))
+        w.say(f"scene {name}: {'PASS' if not failures else 'FAIL ' + '; '.join(failures)}")
+
+    def long_fade_over() -> None:
+        if link.faded_for() >= long_fade_s:
+            link.back()
+
+    def back_home() -> list[str]:
+        """Lets a fade still on run out, then sends the robots home."""
+        while link.faded():
+            hold(w, 0.5)
+            long_fade_over()
+        return home(w, args.timeout)
+
+    # 1 moving: CONDUIT-01 fades on its way to the hub, its order is cancelled
+    # unheard, and CONDUIT-02 is sent through the hub.
+    log.mark()
+    raised_from, cleared_from = len(w.raised), len(w.cleared)
+    attached_from = len(w.attached[C2])
+    first = move(w, C1, "C1B")
+    state = {"second": None, "on_hub": []}
+
+    def on_the_way() -> None:
+        r = w.robot.get(C1) or {}
+        if state["second"] is None and r.get("y", 30) <= 26:
+            link.fade()
+            cancel(w, first)
+            state["second"] = move(w, C2, "C3B")
+        if link.faded() and w.near(C2, "CH") < ON_HUB_M:
+            state["on_hub"].append(w.now())
+        long_fade_over()
+
+    ends = settle(w, {"first": first}, args.timeout, on_the_way)
+    f = []
+    if state["second"] is None:
+        f.append(f"{C1} never neared the hub to fade on: first order {ends['first']}")
+    else:
+        if ends["first"] != "ORDER_CANCELLED":
+            f.append(f"the cancelled order ended {ends['first']}")
+        ends = settle(w, {"second": state["second"]}, args.timeout, on_the_way)
+        if ends["second"] != "ORDER_COMPLETED":
+            f.append(f"{C2}'s order ended {ends['second']}")
+        if state["on_hub"]:
+            f.append(f"{C2} on the hub at {state['on_hub'][0]:.1f} s while {C1} was unheard")
+        hold(w, 5)
+        f += raised_and_cleared(w, LINK_LOST, raised_from, cleared_from)
+        f += raised_and_cleared(w, COMMS_LOST, raised_from, cleared_from)
+        if AP_EAST not in w.attached[C2][attached_from:]:
+            f.append(f"{C2}'s link never reached the fleet on the east point: {w.attached[C2]}")
+    f += back_home()
+    scene("1 moving", f)
+
+    # 2 dispatch: CONDUIT-01 fades as cell 1's order comes in.
+    log.mark()
+    raised_from, cleared_from = len(w.raised), len(w.cleared)
+    tasks_before = {s: set(t) for s, t in w.tasks.items()}
+    link.fade()
+    order = carry(w, CELLS[C1], payload)
+    ends = settle(w, {"order": order}, args.timeout, long_fade_over)
+    f = [] if ends["order"] == "ORDER_COMPLETED" else [f"cell 1's order ended {ends['order']}"]
+    gave = {s: w.tasks[s] - tasks_before.get(s, set()) for s in (C1, C2)}
+    if gave[C2] and not gave[C1]:
+        f.append(f"the fleet gave cell 1's order to {C2} first: the scene tested no held dispatch")
+    elif gave[C2]:
+        f.append(f"{C2} took {sorted(t[:8] for t in gave[C2])} while cell 1's order was held for {C1}")
+    hold(w, 5)
+    f += raised_and_cleared(w, COMMS_LOST, raised_from, cleared_from)
+    f += back_home()
+    scene("2 dispatch", f)
+
+    # 3 working: CONDUIT-01 fades while it stands at its pick port.
+    log.mark()
+    raised_from, cleared_from = len(w.raised), len(w.cleared)
+    orders = {s: carry(w, CELLS[s], payload) for s in (C1, C2)}
+    state = {"faded": False}
+
+    def at_the_port() -> None:
+        r = w.robot.get(C1) or {}
+        if not state["faded"] and w.at(C1, "N2") and abs(r.get("velocity", 1)) < 0.02:
+            link.fade()
+            state["faded"] = True
+        long_fade_over()
+
+    ends = settle(w, orders, args.timeout, at_the_port)
+    f = [f"{s}'s order ended {e}" for s, e in ends.items() if e != "ORDER_COMPLETED"]
+    if not state["faded"]:
+        f.append(f"{C1} never stood at its pick port to fade on")
+    else:
+        hold(w, 5)
+        f += raised_and_cleared(w, LINK_LOST, raised_from, cleared_from)
+    f += back_home()
+    scene("3 working", f)
+
+    # 4 on and off: fades of 2, 4 and 8 s and one past the offline threshold,
+    # 3 s apart, from when CONDUIT-01 first moves.
+    log.mark()
+    raised_from, cleared_from = len(w.raised), len(w.cleared)
+    orders = {s: carry(w, CELLS[s], payload) for s in (C1, C2)}
+    plan = [2.0, 4.0, 8.0, long_fade_s]
+    state = {"next_at": None, "left": list(plan)}
+
+    def on_and_off() -> None:
+        r = w.robot.get(C1) or {}
+        if state["next_at"] is None:
+            if not w.at(C1, "N1") or abs(r.get("velocity", 0)) > 0.05:
+                state["next_at"] = w.now()
+            return
+        if link.faded():
+            if link.faded_for() >= state["left"][0]:
+                link.back()
+                state["left"].pop(0)
+                state["next_at"] = w.now() + 3
+        elif state["left"] and w.now() >= state["next_at"]:
+            link.fade()
+
+    ends = settle(w, orders, args.timeout, on_and_off)
+    f = [f"{s}'s order ended {e}" for s, e in ends.items() if e != "ORDER_COMPLETED"]
+    if state["left"]:
+        f.append(f"{len(plan) - len(state['left'])} of {len(plan)} fades ran before the orders ended")
+    hold(w, 5)
+    f += raised_and_cleared(w, COMMS_LOST, raised_from, cleared_from)
+    f += back_home()
+    scene("4 on and off", f)
+
+    # 5 back: a long fade while CONDUIT-01 stands idle, and cell 1's order as
+    # the link is back.
+    log.mark()
+    raised_from, cleared_from = len(w.raised), len(w.cleared)
+    settling_s = offline_s / 2
+    link.fade()
+    while link.faded():
+        hold(w, 0.5)
+        long_fade_over()
+    back_at = w.now()
+    order = carry(w, CELLS[C1], payload)
+    hold(w, settling_s + 2)
+    ends = settle(w, {"order": order}, args.timeout)
+    f = [] if ends["order"] == "ORDER_COMPLETED" else [f"cell 1's order ended {ends['order']}"]
+    early = [(task, t) for (who, task), t in w.task_seen.items()
+             if who == C1 and back_at <= t < back_at + settling_s]
+    if early:
+        f.append(f"{C1} took task {early[0][0][:8]} {early[0][1] - back_at:.1f} s after it was heard again")
+    f += raised_and_cleared(w, COMMS_LOST, raised_from, cleared_from)
+    cleared = [t for t, who, c in w.cleared[cleared_from:] if who == C1 and c == COMMS_LOST]
+    raised = [t for t, who, c, _ in w.raised[raised_from:] if who == C1 and c == COMMS_LOST and t > back_at]
+    # Frames come each tick: a clear due half the threshold on may show up to a second early.
+    if cleared and cleared[0] < back_at + settling_s - 1.0:
+        f.append(f"{COMMS_LOST} cleared {cleared[0] - back_at:.1f} s after {C1} was heard again")
+    if raised:
+        f.append(f"{COMMS_LOST} raised again {raised[0] - back_at:.1f} s after {C1} was heard again")
+    f += back_home()
+    scene("5 back", f)
+
+    print()
+    touched = collisions(token())[touched_before:]
+    for c in touched:
+        print(f"         collision {c}")
+    protective = [(round(t), who, code) for t, who, code, _ in w.raised if code in PROTECTIVE]
+    across = []
+    if touched:
+        across.append(f"{len(touched)} collision(s)")
+    if protective:
+        across.append(f"stopped on a protective field: {protective}")
+    if w.unexplained:
+        across.append(f"stood with no alarm: {[(round(t), s, round(d)) for t, s, d in w.unexplained]}")
+    results.append(("across the scenes", across))
+    for name, failures in results:
+        print(f"| {name} | {'PASS' if not failures else 'FAIL'} | {'; '.join(failures)} |")
+    bad = sum(1 for _, failures in results if failures)
+    print("PASS" if not bad else f"{bad} check(s) failed")
+    return 0 if not bad else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
