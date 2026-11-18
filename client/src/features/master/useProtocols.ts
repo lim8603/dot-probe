@@ -23,6 +23,25 @@ export const PROTOCOL_MEDIA = ['IR', 'RF', 'NONE'] as const;
 export type ProtocolMedium = (typeof PROTOCOL_MEDIA)[number];
 export const PROTOCOL_TEMPLATES = ['transfer', 'load', 'door', 'charger', 'custom'] as const;
 export const SIGNAL_BEHAVIORS = ['LEVEL_HOLD', 'REQ', 'STATE_MIRROR', 'FAULT', 'DONT_CARE'] as const;
+/** What a signal means to the executor apart from the stages, in the contract's order. See ADR-085. */
+export const SIGNAL_ROLES = [
+  'material',
+  'pause',
+  'error',
+  'charging',
+  'door_open',
+  'door_closed',
+] as const satisfies readonly components['schemas']['SignalRole'][];
+/** What the robot does in a stage, in the order a run passes them. See ADR-085. */
+export const STAGE_ACTIONS = [
+  'dock',
+  'transfer',
+  'transfer_done',
+  'charge_connect',
+  'charge_disconnect',
+  'undock',
+  'pass',
+] as const satisfies readonly components['schemas']['StageAction'][];
 
 export const EMPTY_PROTOCOL_BODY: ProtocolBody = {
   signals: { robot_to_equipment: [], equipment_to_robot: [] },

@@ -737,7 +737,27 @@
       "bits": "Signals · bits",
       "stages": "Stage settings",
       "combo": "Signal combination",
-      "empty": "No stages"
+      "empty": "No stages",
+      "role": "Role",
+      "action": "Action",
+      "none": "None",
+      "roles": {
+        "material": "Payload present",
+        "pause": "Pause",
+        "error": "Error",
+        "charging": "Charging",
+        "door_open": "Door open",
+        "door_closed": "Door closed"
+      },
+      "actions": {
+        "dock": "Dock",
+        "transfer": "Transfer",
+        "transfer_done": "Transfer done",
+        "charge_connect": "Charge connect",
+        "charge_disconnect": "Charge disconnect",
+        "undock": "Undock",
+        "pass": "Door pass"
+      }
     }
   },
   "port": {
@@ -1247,8 +1267,6 @@
       "runModeByPromotion": "The promotion gate is what makes a solution live",
       "title": "Fixed composition",
       "count": "{{count}}",
-      "colItem": "Item",
-      "colValue": "Value",
       "background": "Background",
       "viewLineage": "View version lineage",
       "policies": "Policies & rules",
@@ -2146,6 +2164,7 @@
       "packages": "Packages",
       "releases": "Releases",
       "instances": "Installs",
+      "discovery": "Discovery",
       "updates": "Updates"
     },
     "scope": {
@@ -2211,8 +2230,6 @@
     },
     "instances": {
       "title": "Installs",
-      "viewRegistered": "Registered",
-      "viewDiscovery": "Discovered",
       "searchPlaceholder": "Find by host, machine name, or address",
       "placeholderTitle": "Select an install",
       "columns": {

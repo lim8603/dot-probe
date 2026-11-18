@@ -1,16 +1,21 @@
 import { useState, type FormEvent } from 'react';
 import { Box, Button, Divider, InputAdornment, TextField, Typography } from '@mui/material';
+import { alpha } from '@mui/material/styles';
+import { common } from '@mui/material/colors';
 import { useTranslation } from 'react-i18next';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useAppDispatch, useAppSelector } from '../../app/hooks';
 import { login } from './authSlice';
-import { fs } from '../../theme/tokens';
+import { color, fs } from '../../theme/tokens';
 
-/** Subtle pulse dots on the left brand panel. */
+/**
+ * Subtle pulse dots on the left brand panel. The panel is dark in both themes, so the dots take
+ * the dark theme's state colours.
+ */
 const PULSE_DOTS = [
-  { top: '20%', left: '62%', color: '#66BB6A', duration: '2.6s', delay: '0s' },
-  { top: '58%', left: '40%', color: '#FFB74D', duration: '3.4s', delay: '0.8s' },
-  { top: '74%', left: '74%', color: '#42A5F5', duration: '3s', delay: '1.6s' },
+  { top: '20%', left: '62%', color: color.success.dark, duration: '2.6s', delay: '0s' },
+  { top: '58%', left: '40%', color: color.warning.dark, duration: '3.4s', delay: '0.8s' },
+  { top: '74%', left: '74%', color: color['primary-light'].dark, duration: '3s', delay: '1.6s' },
 ];
 
 interface LocationState {
@@ -60,8 +65,8 @@ export default function LoginPage() {
           display: { xs: 'none', md: 'flex' },
           flexDirection: 'column',
           p: 6,
-          color: '#fff',
-          background: 'linear-gradient(150deg,#0D47A1 0%,#123772 55%,#101827 100%)',
+          color: common.white,
+          background: `linear-gradient(150deg,${color['primary-dark'].light} 0%,${color['brand-deep'].light} 55%,${color['brand-night'].light} 100%)`,
           '@keyframes drift': { from: { backgroundPosition: '0 0' }, to: { backgroundPosition: '40px 40px' } },
           '@keyframes ping': {
             '0%': { transform: 'scale(1)', opacity: 0.55 },
@@ -73,7 +78,7 @@ export default function LoginPage() {
           sx={{
             position: 'absolute',
             inset: 0,
-            backgroundImage: 'radial-gradient(rgba(255,255,255,.10) 1px, transparent 1.4px)',
+            backgroundImage: `radial-gradient(${alpha(common.white, 0.1)} 1px, transparent 1.4px)`,
             backgroundSize: '40px 40px',
             animation: 'drift 14s linear infinite',
             pointerEvents: 'none',
@@ -88,8 +93,8 @@ export default function LoginPage() {
 
         {/* Logo. */}
         <Box sx={{ position: 'relative', display: 'flex', alignItems: 'center', gap: 1.5 }}>
-          <Box sx={{ width: 34, height: 34, borderRadius: 2, bgcolor: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <Box sx={{ width: 14, height: 14, borderRadius: '50%', border: '3px solid #1565C0' }} />
+          <Box sx={{ width: 34, height: 34, borderRadius: 2, bgcolor: common.white, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <Box sx={{ width: 14, height: 14, borderRadius: '50%', border: `3px solid ${color.primary.light}` }} />
           </Box>
           <Typography sx={{ fontSize: fs.pageTitle, fontWeight: 600, letterSpacing: '.02em' }}>Probe</Typography>
         </Box>
@@ -99,11 +104,11 @@ export default function LoginPage() {
           <Typography sx={{ fontSize: 38, fontWeight: 600, lineHeight: 1.2, mb: 1.5, letterSpacing: '-.01em' }}>
             {tCommon('app.brandSub')}
           </Typography>
-          <Typography sx={{ fontSize: fs.panelTitle, lineHeight: 1.6, color: 'rgba(255,255,255,.72)', maxWidth: 380 }}>
+          <Typography sx={{ fontSize: fs.panelTitle, lineHeight: 1.6, color: alpha(common.white, 0.72), maxWidth: 380 }}>
             {t('brandTagline')}
           </Typography>
         </Box>
-        <Typography sx={{ position: 'relative', mt: 5, fontSize: fs.caption, color: 'rgba(255,255,255,.5)' }}>
+        <Typography sx={{ position: 'relative', mt: 5, fontSize: fs.caption, color: alpha(common.white, 0.5) }}>
           {t('copyright')}
         </Typography>
       </Box>
@@ -169,6 +174,7 @@ export default function LoginPage() {
           <Button
             fullWidth
             variant="outlined"
+            color="inherit"
             sx={{ py: 1.1 }}
             startIcon={<Box sx={{ width: 16, height: 16, borderRadius: 1, border: '2px solid', borderColor: 'secondary.main' }} />}
           >

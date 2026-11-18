@@ -19,6 +19,7 @@ import { useCallback, useEffect, useRef, type ReactNode } from 'react';
 import type { components } from '../../api/generatedFleet';
 import { Box, useTheme } from '@mui/material';
 import { alpha, type Theme } from '@mui/material/styles';
+import { common } from '@mui/material/colors';
 import OlMap from 'ol/Map';
 import View from 'ol/View';
 import Feature from 'ol/Feature';
@@ -506,7 +507,7 @@ const ROBOT_ARROW_PATH =
 const ROBOT_ARROW_INTRINSIC = 48;
 const ROBOT_ARROW_SRC = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(
   `<svg xmlns="http://www.w3.org/2000/svg" width="${ROBOT_ARROW_INTRINSIC}" height="${ROBOT_ARROW_INTRINSIC}" ` +
-    `viewBox="0 0 24 24"><path d="${ROBOT_ARROW_PATH}" fill="#fff"/></svg>`,
+    `viewBox="0 0 24 24"><path d="${ROBOT_ARROW_PATH}" fill="${common.white}"/></svg>`,
 )}`;
 
 /**
@@ -535,7 +536,7 @@ function robotDiscSrc(
     `<svg xmlns="http://www.w3.org/2000/svg" width="${ROBOT_DISC_GRID * 2}" height="${ROBOT_DISC_GRID * 2}" ` +
     `viewBox="0 0 ${ROBOT_DISC_GRID} ${ROBOT_DISC_GRID}">` +
     `<defs><filter id="d" x="-50%" y="-50%" width="200%" height="200%">` +
-    `<feDropShadow dx="0" dy="1" stdDeviation="2" flood-color="#000" flood-opacity="0.28"/>` +
+    `<feDropShadow dx="0" dy="1" stdDeviation="2" flood-color="${common.black}" flood-opacity="0.28"/>` +
     `</filter></defs>${halo}` +
     `<circle cx="${c}" cy="${c}" r="${radius}" fill="${fill}" stroke="${edge}" stroke-width="2"` +
     `${dashed ? ' stroke-dasharray="3 2.5"' : ''} filter="url(#d)"/>` +
@@ -563,7 +564,7 @@ function payloadBadgeSrc(
   fill: string,
   edge: string,
   glyph: readonly string[] = PACKAGE_PATHS,
-  ink = '#fff',
+  ink: string = common.white,
 ): string {
   const key = `${fill}|${edge}|${glyph[0]}|${ink}`;
   const cached = payloadBadgeCache.get(key);
@@ -1267,12 +1268,12 @@ export default function LayoutCanvas({
     layer.setStyle(
       new Style({
         stroke: new Stroke({
-          color: theme.palette.mode === 'dark' ? '#555' : '#9aa5af',
+          color: theme.palette.probe.mapPlaceholder,
           width: 2,
         }),
       }),
     );
-  }, [backgroundTiles, extent, theme.palette.mode]);
+  }, [backgroundTiles, extent, theme.palette.probe.mapPlaceholder]);
 
   // Live robot markers: updated at 5 Hz, so features are reused and only coordinates move.
   useEffect(() => {
@@ -1362,7 +1363,7 @@ export default function LayoutCanvas({
       const arrowSize = selected ? 15 : 12;
       const discSrc = robotDiscSrc(
         color,
-        dark ? 'rgba(255,255,255,.92)' : '#fff',
+        alpha(theme.palette.common.white, dark ? 0.92 : 1),
         selected ? alpha(theme.palette.primary.main, dark ? 0.35 : 0.22) : null,
         discSize / 2,
         offDuty,
@@ -1395,7 +1396,7 @@ export default function LayoutCanvas({
         }),
       ];
       const badgeSrc = marker.payloadHold
-        ? payloadBadgeSrc(theme.palette.warning.main, dark ? '#1e1e1e' : '#fff')
+        ? payloadBadgeSrc(theme.palette.warning.main, theme.palette.background.paper)
         : marker.payload === 'mismatch'
           ? payloadBadgeSrc(
               theme.palette.background.paper,
@@ -1405,10 +1406,10 @@ export default function LayoutCanvas({
             )
           : marker.payload === 'laden'
             ? payloadBadgeSrc(
-                dark ? '#90A4AE' : '#455A64',
-                dark ? '#1e1e1e' : '#fff',
+                theme.palette.probe.mapPayload,
+                theme.palette.background.paper,
                 PACKAGE_PATHS,
-                dark ? '#121212' : '#fff',
+                theme.palette.primary.contrastText,
               )
             : null;
       if (badgeSrc) {
@@ -1662,6 +1663,23 @@ export default function LayoutCanvas({
       }
     }
   }, [popupAt, popupKey, extent, bottomClearance]);
+
+  // A shown popup that grows (a fold opened, a line added) pans again. A popup attached by its
+  // bottom grows upward, so without this its head, and the close button on it, would leave the map.
+  useEffect(() => {
+    const element = popupRef.current;
+    const map = mapRef.current;
+    if (!element || !map || typeof ResizeObserver === 'undefined') return;
+    let height = element.offsetHeight;
+    const observer = new ResizeObserver(() => {
+      const grew = element.offsetHeight > height;
+      height = element.offsetHeight;
+      if (!grew || pannedForRef.current === null || map.getView().getAnimating()) return;
+      panIntoView(map, popupOverlayRef.current?.getElement(), bottomClearance);
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [extent, bottomClearance]);
 
   // Layer visibility mirrors the panel toggles.
   useEffect(() => {
@@ -2376,7 +2394,7 @@ export default function LayoutCanvas({
         position: 'absolute',
         inset: 0,
         cursor: crosshair ? 'crosshair' : 'default',
-        bgcolor: theme.palette.mode === 'dark' ? '#181c1f' : '#eef1f4',
+        bgcolor: theme.palette.probe.mapCanvas,
         // Minimap (OverviewMap): fixed bottom-left, the same surface as everything else on the map.
         '& .ol-overviewmap': {
           ...mapSurface,
@@ -2435,7 +2453,7 @@ export default function LayoutCanvas({
           borderRadius: '4px',
           border: `1px solid ${alpha(theme.palette.primary.main, 0.9)}`,
           backgroundColor: alpha(theme.palette.primary.main, 0.12),
-          boxShadow: `0 0 0 1px ${alpha(theme.palette.background.paper, 0.75)}, 0 2px 6px ${alpha('#000', 0.3)}`,
+          boxShadow: `0 0 0 1px ${alpha(theme.palette.background.paper, 0.75)}, 0 2px 6px ${alpha(theme.palette.common.black, 0.3)}`,
           cursor: 'move',
           // Deep zoom shrinks it to a few px and it vanishes (min-* beats OL's inline size).
           minWidth: 14,

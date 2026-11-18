@@ -375,13 +375,12 @@ export default function BackgroundCanvas(props: BackgroundCanvasProps) {
   useEffect(() => {
     const layers = layersRef.current;
     if (!layers) return;
-    const dark = theme.palette.mode === 'dark';
     const primary = theme.palette.primary.main;
     const paper = theme.palette.background.paper;
     const bySemantic: Record<LayerSemantic, Style> = {
-      structure: new Style({ stroke: new Stroke({ color: dark ? '#e8e8e8' : '#37474F', width: 2.5 }) }),
-      drawing: new Style({ stroke: new Stroke({ color: dark ? '#7E9AAE' : '#546E7A', width: 1.5, lineDash: [14, 6] }) }),
-      excluded: new Style({ stroke: new Stroke({ color: dark ? '#8d8d8d' : '#90A4AE', width: 1, lineDash: [2, 6] }) }),
+      structure: new Style({ stroke: new Stroke({ color: theme.palette.probe.drawingStructure, width: 2.5 }) }),
+      drawing: new Style({ stroke: new Stroke({ color: theme.palette.probe.drawingLine, width: 1.5, lineDash: [14, 6] }) }),
+      excluded: new Style({ stroke: new Stroke({ color: theme.palette.probe.drawingExcluded, width: 1, lineDash: [2, 6] }) }),
     };
     const handle = new CircleStyle({ radius: 6, fill: new Fill({ color: primary }), stroke: new Stroke({ color: paper, width: 1.5 }) });
     const selectedStyle = [
@@ -394,7 +393,7 @@ export default function BackgroundCanvas(props: BackgroundCanvasProps) {
         ? selectedStyle
         : (bySemantic[feature.get('semantic') as LayerSemantic] ?? bySemantic.drawing),
     );
-    layers.ghost.setStyle(new Style({ stroke: new Stroke({ color: dark ? '#5c6b74' : '#B0BEC5', width: 2, lineDash: [7, 5] }) }));
+    layers.ghost.setStyle(new Style({ stroke: new Stroke({ color: theme.palette.probe.drawingGhost, width: 2, lineDash: [7, 5] }) }));
 
     const label = (text: string, offsetY: number) =>
       new Text({
@@ -435,7 +434,7 @@ export default function BackgroundCanvas(props: BackgroundCanvasProps) {
           position: 'absolute',
           inset: 0,
           cursor: picking || tool === 'segment' ? 'crosshair' : 'default',
-          bgcolor: theme.palette.mode === 'dark' ? '#171717' : '#fbfcfd',
+          bgcolor: theme.palette.probe.drawingCanvas,
           // Grid paper so empty space still reads as a plane; decoration, unrelated to the 0.1 m snap grid.
           backgroundImage: `linear-gradient(${theme.palette.divider} 1px, transparent 1px), linear-gradient(90deg, ${theme.palette.divider} 1px, transparent 1px)`,
           backgroundSize: '24px 24px',

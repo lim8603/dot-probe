@@ -423,12 +423,8 @@ function UserActivityPanel({ userId }: { userId: string }) {
                 <TableCell sx={{ whiteSpace: 'nowrap' }}>
                   {formatDateTime(row.created_at)}
                 </TableCell>
-                <TableCell>
-                  <Chip
-                    variant="outlined"
-                    color={row.kind === 'login' ? 'primary' : row.kind === 'permission' ? 'error' : 'default'}
-                    label={t(`users.activity.kinds.${row.kind}`, { defaultValue: row.kind })}
-                  />
+                <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                  {t(`users.activity.kinds.${row.kind}`, { defaultValue: row.kind })}
                 </TableCell>
                 <TableCell>{actionLabel(row.action)}</TableCell>
                 <TableCell sx={{ color: 'text.secondary' }}>
@@ -787,12 +783,8 @@ export default function UsersView() {
         field: 'role',
         headerName: t('users.columns.role'),
         width: 110,
-        renderCell: (params) => (
-          <Chip
-            variant="outlined"
-            label={t(`users.roles.${String(params.value)}`, { defaultValue: String(params.value) })}
-          />
-        ),
+        // A role is plain metadata; the row's one chip is its state.
+        valueFormatter: (value: string) => t(`users.roles.${value}`, { defaultValue: value }),
       },
       {
         field: 'state',

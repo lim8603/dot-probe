@@ -1,5 +1,5 @@
 import { memo, useCallback, useMemo, useRef } from 'react';
-import { Box, ButtonBase, Stack, Tooltip, Typography, alpha, useTheme } from '@mui/material';
+import { Box, Button, IconButton, Stack, ToggleButton, ToggleButtonGroup, Tooltip, Typography, alpha, useTheme } from '@mui/material';
 import {
   History as HistoryIcon,
   Pause as PauseIcon,
@@ -17,7 +17,7 @@ import { eventRowKeys, type RewindMode, type RewindSpeed } from './fleetSlice';
 import type { FleetEvent } from './fleetTypes';
 import { eventDetail, eventHeadline } from './alarmText';
 
-/** Window length in ms the track assumes while live; display only. */
+/** Window length in ms the track assumes while live until the recording's own span is known. */
 const LIVE_TRACK_SPAN_MS = 600_000;
 
 /** `h:mm` for the track end labels (no seconds). */
@@ -34,6 +34,11 @@ export interface RewindBarProps {
   windowEndMs: number;
   /** Latest live sim time, for the "now" label and the held counter; null before the first frame. */
   liveNowMs: number | null;
+  /**
+   * Sim span the recording holds, for the track while live; null until known. It changes only
+   * when the recording is read again, so the event ticks do not move on every frame.
+   */
+  liveSpanMs?: number | null;
   /** Whether the monitoring socket is connected; when not, the live cues (green, "now", hint) are dropped. */
   connected?: boolean;
   /**
@@ -157,6 +162,7 @@ export default function RewindBar({
   windowStartMs,
   windowEndMs,
   liveNowMs,
+  liveSpanMs,
   connected = true,
   toWall,
   robotName,
@@ -178,17 +184,18 @@ export default function RewindBar({
   const offline = isLive && !connected;
   const trackRef = useRef<HTMLDivElement | null>(null);
 
-  // Window the track shows; when live it is a display window ending at "now"
-  // (the real window is read from the server on entry).
+  // Window the track shows; when live it is the recording's span ending at "now" (the exact window
+  // is read from the server on entry).
+  const liveSpan = liveSpanMs ?? LIVE_TRACK_SPAN_MS;
   const [trackStart, trackEnd] = useMemo<[number, number]>(() => {
     if (!isLive) return [windowStartMs, windowEndMs];
     const now = liveNowMs ?? 0;
-    return [Math.max(0, now - LIVE_TRACK_SPAN_MS), now];
-  }, [isLive, windowStartMs, windowEndMs, liveNowMs]);
+    return [Math.max(0, now - liveSpan), now];
+  }, [isLive, windowStartMs, windowEndMs, liveNowMs, liveSpan]);
   const span = Math.max(1, trackEnd - trackStart);
   const ratio = isLive ? 1 : Math.min(1, Math.max(0, (playheadMs - trackStart) / span));
   // Origin the event ticks are placed from: a whole live span while live, so it moves once per span.
-  const tickAnchor = isLive ? Math.floor(trackStart / LIVE_TRACK_SPAN_MS) * LIVE_TRACK_SPAN_MS : trackStart;
+  const tickAnchor = isLive ? Math.floor(trackStart / liveSpan) * liveSpan : trackStart;
   const tickKeys = useMemo(() => eventRowKeys(events), [events]);
 
   /**
@@ -449,7 +456,7 @@ export default function RewindBar({
 
       {/* ── Control row ── */}
       <Stack direction="row" alignItems="center" spacing="8px">
-        <ButtonBase
+        <IconButton
           aria-label={isLive ? t('rewind.enterPause') : mode === 'playing' ? t('rewind.pause') : t('rewind.play')}
           disabled={loading}
           onClick={() => (isLive ? onEnter() : onPlayPause())}
@@ -460,46 +467,50 @@ export default function RewindBar({
             border: isLive ? `1px solid ${theme.palette.divider}` : `1px solid ${REWIND_ACCENT}`,
             bgcolor: isLive ? 'transparent' : REWIND_ACCENT,
             color: isLive ? 'text.secondary' : 'common.white',
+            '&:hover': { bgcolor: isLive ? 'action.hover' : alpha(REWIND_ACCENT, 0.85) },
           }}
         >
           {isLive || mode === 'playing' ? <PauseIcon sx={{ fontSize: 18 }} /> : <PlayIcon sx={{ fontSize: 18 }} />}
-        </ButtonBase>
+        </IconButton>
 
-        {/* Speed, segmented; disabled while live. */}
-        <Stack
-          direction="row"
-          role="group"
+        {/* Speed, segmented; rests while live, so even the selected cell is grey then. Orange is the rewind colour. */}
+        <ToggleButtonGroup
+          exclusive
+          value={speed}
+          onChange={(_, value: RewindSpeed | null) => value !== null && onSpeed(value)}
+          disabled={isLive}
           aria-label={t('rewind.speedAria')}
           sx={{
             gap: '2px',
             p: '2px',
             borderRadius: '7px',
             bgcolor: 'probe.bgHover',
-            opacity: isLive ? 0.4 : 1,
-            pointerEvents: isLive ? 'none' : 'auto',
+            '& .MuiToggleButton-root': {
+              px: '8px',
+              py: '3px',
+              border: 0,
+              borderRadius: '5px !important',
+              fontSize: fs.tag,
+              fontWeight: 700,
+              lineHeight: 1.5,
+              fontVariantNumeric: 'tabular-nums',
+              color: 'text.secondary',
+            },
+            '& .MuiToggleButton-root.Mui-selected': {
+              color: 'common.white',
+              bgcolor: REWIND_ACCENT,
+              '&:hover': { bgcolor: alpha(REWIND_ACCENT, 0.85) },
+            },
+            '& .MuiToggleButton-root.Mui-disabled': { color: 'text.disabled' },
+            '& .MuiToggleButton-root.Mui-selected.Mui-disabled': { color: 'text.secondary', bgcolor: 'action.selected' },
           }}
         >
           {SPEEDS.map((value) => (
-            <ButtonBase
-              key={value}
-              aria-pressed={speed === value}
-              onClick={() => onSpeed(value)}
-              sx={{
-                px: '8px',
-                py: '3px',
-                borderRadius: '5px',
-                fontSize: fs.tag,
-                fontWeight: 700,
-                fontVariantNumeric: 'tabular-nums',
-                // Speed rests while live, so even the selected cell is grey; orange is the rewind color.
-                color: speed === value && !isLive ? 'common.white' : 'text.secondary',
-                bgcolor: speed === value ? (isLive ? 'action.selected' : REWIND_ACCENT) : 'transparent',
-              }}
-            >
+            <ToggleButton key={value} value={value}>
               {value}×
-            </ButtonBase>
+            </ToggleButton>
           ))}
-        </Stack>
+        </ToggleButtonGroup>
 
         {/* Mode badge */}
         <Stack
@@ -553,25 +564,14 @@ export default function RewindBar({
         <Box sx={{ flex: 1 }} />
 
         {!isLive && (
-          <ButtonBase
+          <Button
+            variant="contained"
             onClick={onExit}
-            sx={{
-              height: 30,
-              px: '13px',
-              borderRadius: '7px',
-              fontSize: fs.label,
-              fontWeight: 700,
-              color: 'primary.contrastText',
-              bgcolor: 'primary.main',
-              boxShadow: 1,
-              gap: '6px',
-              flex: 'none',
-              whiteSpace: 'nowrap',
-            }}
+            startIcon={<LiveIcon />}
+            sx={{ height: 30, flex: 'none', whiteSpace: 'nowrap' }}
           >
-            <LiveIcon sx={{ fontSize: 14 }} />
             {t('rewind.returnLive')}
-          </ButtonBase>
+          </Button>
         )}
 
         {/*
@@ -580,7 +580,7 @@ export default function RewindBar({
          */}
         {onOpenSettings && (
           <Tooltip title={t('fleetSettings.open')}>
-            <ButtonBase
+            <IconButton
               aria-label={t('fleetSettings.open')}
               data-fleet-settings
               onClick={onOpenSettings}
@@ -594,7 +594,7 @@ export default function RewindBar({
               }}
             >
               <SettingsIcon sx={{ fontSize: 16 }} />
-            </ButtonBase>
+            </IconButton>
           </Tooltip>
         )}
       </Stack>

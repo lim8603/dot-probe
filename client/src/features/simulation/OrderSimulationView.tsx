@@ -513,7 +513,7 @@ function Schedules({ snapshot }: { snapshot: SimSnapshot }) {
   const addButton = (
     <span>
       <Button
-        variant="outlined" color="inherit"
+        variant="contained"
         startIcon={<AddIcon />}
         disabled={!bound}
         onClick={() => setDialog({ open: true, row: null })}
@@ -646,8 +646,7 @@ function IdleReservations({ solutionId }: { solutionId: string }) {
       <Stack direction="row" alignItems="center" sx={{ mb: 1, gap: 1 }}>
         <Typography sx={{ fontWeight: 700, flex: 1 }}>{t('schedules.title')}</Typography>
         <Button
-          variant="outlined"
-          color="inherit"
+          variant="contained"
           startIcon={<AddIcon />}
           onClick={() => setDialog({ open: true, row: null })}
           data-testid="reservation-add"

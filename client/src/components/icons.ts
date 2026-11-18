@@ -15,6 +15,7 @@
  * directly, mixed variants come back.
  */
 import { createSvgIcon } from '@mui/material/utils';
+import { common } from '@mui/material/colors';
 import { createElement } from 'react';
 
 export type { SvgIconComponent } from '@mui/icons-material';
@@ -75,6 +76,10 @@ export {
   GridOnOutlined as GridOn,
   ExpandMoreOutlined as ExpandMore,
   FormatListBulletedOutlined as FormatListBulleted,
+  // A robot's own localization: fixed, a person's seed only, none (icon-map `pose-*`).
+  GpsFixedOutlined as GpsFixed,
+  GpsNotFixedOutlined as GpsNotFixed,
+  GpsOffOutlined as GpsOff,
   GroupOutlined as Group,
   HistoryOutlined as History,
   HourglassEmptyOutlined as HourglassEmpty,
@@ -187,8 +192,8 @@ export const OsLinux = fillIcon(
     key: 'body',
     d: 'M12 2.2c2.1 0 3.4 1.6 3.4 3.9 0 1.4.4 2.2 1.4 3.4 1.3 1.6 2 3.2 2 5 0 3.3-2.9 6.1-6.8 6.1S5.2 17.8 5.2 14.5c0-1.8.7-3.4 2-5 1-1.2 1.4-2 1.4-3.4 0-2.3 1.3-3.9 3.4-3.9Z',
   }),
-  createElement('circle', { key: 'e1', cx: 10.3, cy: 7.4, r: 1.05, fill: '#fff' }),
-  createElement('circle', { key: 'e2', cx: 13.7, cy: 7.4, r: 1.05, fill: '#fff' }),
+  createElement('circle', { key: 'e1', cx: 10.3, cy: 7.4, r: 1.05, fill: common.white }),
+  createElement('circle', { key: 'e2', cx: 13.7, cy: 7.4, r: 1.05, fill: common.white }),
   createElement('path', {
     key: 'beak',
     d: 'M12 8.6c.9 0 1.7.5 1.7 1.1s-.8 1.1-1.7 1.1-1.7-.5-1.7-1.1.8-1.1 1.7-1.1Z',

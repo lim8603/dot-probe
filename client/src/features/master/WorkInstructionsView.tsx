@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Box, Chip, Stack, Typography } from '@mui/material';
+import { Box, Stack, Typography } from '@mui/material';
 import type { GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
 import CrudTable from '../../components/CrudTable/CrudTable';
@@ -80,13 +80,15 @@ export default function WorkInstructionsView() {
         headerName: t('workInstructions.columns.name'),
         flex: 1,
         minWidth: 180,
-        // The head version `v{n}` is a grey badge next to the name instead of its own column; the badge is excluded from the accessible name.
+        // The head version `v{n}` is grey text next to the name instead of its own column, kept out of the accessible name.
         renderCell: (params) => (
           <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center', height: '100%', minWidth: 0 }}>
             <Typography noWrap sx={{ fontSize: fs.bodyStrong, fontWeight: 600, lineHeight: 1.3 }}>
               {String(params.row.name)}
             </Typography>
-            <Chip aria-hidden label={`v${String(params.row.version)}`} sx={{ height: 18, fontSize: fs.tag, fontWeight: 700, flex: 'none' }} />
+            <Typography aria-hidden component="span" sx={{ fontSize: fs.label, color: 'text.secondary', flex: 'none' }}>
+              {`v${String(params.row.version)}`}
+            </Typography>
           </Stack>
         ),
       },

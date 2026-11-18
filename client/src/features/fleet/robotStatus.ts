@@ -1,6 +1,6 @@
 import { color } from '../../theme/tokens';
 import { alarmGradeRank } from './fleetSlice';
-import type { AlarmLive, RobotStatus } from './fleetTypes';
+import type { AlarmLive, Robot, RobotStatus } from './fleetTypes';
 
 /**
  * Roster status to palette tone, the single table for every robot status chip.
@@ -132,6 +132,22 @@ export function modeIsTrustworthy(runState: string | undefined): boolean {
   return runState !== undefined;
 }
 
+/**
+ * Where the screen's knowledge of a robot's position comes from: the robot's own localization, a
+ * seed a person placed, or nothing.
+ *
+ * A seed is drawn where a person put it, so the map alone cannot tell it from a measured pose; the
+ * popup states which one it is. Only a measurement counts as localized, because only the robot's own
+ * pose lets the fleet send it work.
+ */
+export type PoseSource = 'localized' | 'seed' | 'unknown';
+
+/** The pose source of `robot`; a measurement wins over a seed. */
+export function poseSource(robot: Pick<Robot, 'livePose' | 'seedPose'>): PoseSource {
+  if (robot.livePose) return 'localized';
+  return robot.seedPose ? 'seed' : 'unknown';
+}
+
 /** The robot's highest-grade active alarm (earliest raised on a tie), or null. */
 export function robotTopAlarm(alarms: readonly AlarmLive[], robotId: string): AlarmLive | null {
   let top: AlarmLive | null = null;
@@ -142,4 +158,21 @@ export function robotTopAlarm(alarms: readonly AlarmLive[], robotId: string): Al
     if (rank > topRank || (rank === topRank && top && alarm.raised_at_ms < top.raised_at_ms)) top = alarm;
   }
   return top;
+}
+
+/**
+ * How full the gauge's arc is: the reported speed over the speed limit the robot says it drives by
+ * now, clamped to the arc.
+ *
+ * `null` = nothing to measure against (no speed, or no limit reported). The arc then stays an empty
+ * track rather than measuring against a scale made up here.
+ */
+export function speedFraction(velocity: number | null, limit: number | null): number | null {
+  if (velocity === null || limit === null || !(limit > 0)) return null;
+  return Math.min(1, Math.abs(velocity) / limit);
+}
+
+/** Speed in m/s with two decimals, unsigned: the dial reads how fast, not which way. */
+export function speedText(velocity: number | null): string {
+  return velocity === null ? '—' : Math.abs(velocity).toFixed(2);
 }

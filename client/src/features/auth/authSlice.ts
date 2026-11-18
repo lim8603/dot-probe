@@ -125,6 +125,27 @@ export const refreshSession = createAsyncThunk<AuthResult | null, void, { state:
   },
 );
 
+/**
+ * Logs out: tells the server (`POST /auth/logout`) and clears the local session at once, without
+ * waiting for the answer. The server keeps no session, so the call only lets it see the logout; a
+ * server that is down or a token that has expired must never keep a person signed in.
+ *
+ * The access token goes in an explicit header: the local session is cleared in the same tick, and
+ * a caller-set header also keeps a 401 from starting a token refresh for a session being ended.
+ */
+export const logout = createAsyncThunk<void, void, { state: { auth: AuthState } }>(
+  'auth/logout',
+  (_arg, { getState, dispatch }) => {
+    const { token } = getState().auth;
+    if (token) {
+      void apiClient
+        .post('/auth/logout', undefined, { headers: { Authorization: `Bearer ${token}` } })
+        .catch(() => undefined);
+    }
+    dispatch(authSlice.actions.loggedOut());
+  },
+);
+
 const authSlice = createSlice({
   name: 'auth',
   initialState,

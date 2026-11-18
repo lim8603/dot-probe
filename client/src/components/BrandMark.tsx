@@ -1,4 +1,5 @@
 import { Box } from '@mui/material';
+import { common } from '@mui/material/colors';
 
 /**
  * Probe brand mark: a rounded square with a white ring dot.
@@ -28,7 +29,7 @@ export default function BrandMark({ size = 30 }: { size?: number }) {
           width: dot,
           height: dot,
           borderRadius: '50%',
-          border: `${ring}px solid #fff`,
+          border: `${ring}px solid ${common.white}`,
           boxSizing: 'border-box',
         }}
       />

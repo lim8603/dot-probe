@@ -38,6 +38,7 @@ import { asStringArray } from '../master/capabilityList';
 import { narrowByOrganization } from '../master/organizationScope';
 import { usePermission } from '../auth/usePermission';
 import PromotionGatePanel from './PromotionGatePanel';
+import AdvancedToggle from '../../components/CrudTable/AdvancedToggle';
 import VersionLineagePanel from './VersionLineagePanel';
 import FormDialogFrame from '../../components/CrudForm/FormDialogFrame';
 import { StopSolutionDialog, StoppingBand, type StopMode } from './SolutionStop';
@@ -1183,6 +1184,7 @@ function CompositionTab({
 }) {
   const { t } = useTranslation('solution');
   const editable = draft !== null;
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const pinnedVersion = useMapVersion(solution.map_id, solution.map_version_id);
 
   // The overlay is the one part of the composition the solution owns and edits (ADR-020).
@@ -1234,7 +1236,7 @@ function CompositionTab({
     simulatorName(solution.sim_robot_sw_instance_id, simulators.items),
   ];
 
-  const rows: Array<{ label: string; content: React.ReactNode }> = [
+  const rows: Array<{ label: string; content: React.ReactNode; advanced?: boolean }> = [
     {
       label: t('detail.manifest.runMode'),
       content: (
@@ -1310,6 +1312,7 @@ function CompositionTab({
     },
     {
       label: t('detail.manifest.policies'),
+      advanced: true,
       content: (
         <Typography variant="body2">
           {policyCount > 0
@@ -1382,6 +1385,7 @@ function CompositionTab({
     },
     {
       label: t('detail.manifest.protocolPins'),
+      advanced: true,
       // A draft's chips stand in the same place and size as live ones but with a dashed border and
       // a "planned" tag, plus a note at the row end that promotion pins the head version: a
       // preview, not a pin. Not colour alone (WCAG). Live and retired show solid `name@v{n}`.
@@ -1424,6 +1428,7 @@ function CompositionTab({
     },
     {
       label: t('detail.manifest.workInstructions'),
+      advanced: true,
       content: (
         <MasterDeclarationRow
           lifecycle={solution.lifecycle}
@@ -1443,6 +1448,7 @@ function CompositionTab({
     },
     {
       label: t('detail.manifest.jobTemplates'),
+      advanced: true,
       content: (
         <MasterDeclarationRow
           lifecycle={solution.lifecycle}
@@ -1464,6 +1470,7 @@ function CompositionTab({
       // Payloads have no versions and so no pins; live also reads the declaration as is. The gate
       // uses this declaration to judge whether any robot can carry it and the width when loaded.
       label: t('detail.manifest.payloads'),
+      advanced: true,
       content: (
         <MasterDeclarationRow
           lifecycle={solution.lifecycle}
@@ -1479,33 +1486,33 @@ function CompositionTab({
     },
   ];
 
-  // Title plus a table header band. The detail pane is already a card, so no second border.
+  // The run mode, background, overlay and software tell solutions apart; the declarations and pins
+  // fold under one row, and a draft being edited unfolds them so every picker stays reachable.
+  const primaryRows = rows.filter((row) => !row.advanced);
+  const advancedRows = rows.filter((row) => row.advanced);
+  const showAdvanced = advancedOpen || editable;
+  const rowView = (row: (typeof rows)[number]) => (
+    <Stack key={row.label} direction="row" spacing={1.5} alignItems="center" sx={{ py: 1, borderBottom: 1, borderColor: 'divider' }}>
+      <Typography variant="body2" sx={{ width: 110, fontWeight: 600, color: 'text.secondary', flexShrink: 0 }}>
+        {row.label}
+      </Typography>
+      <Box sx={{ flex: 1, minWidth: 0 }}>{row.content}</Box>
+    </Stack>
+  );
+  // Title over label/value rows. The detail pane is already a card, so no second border.
   return (
     <Stack>
-      <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1 }}>
+      <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 0.5 }}>
         <Typography variant="subtitle2">{t('detail.manifest.title')}</Typography>
         <Chip label={t('detail.manifest.count', { count: rows.length })} color="primary" variant="outlined" sx={{ height: 20, fontSize: fs.tag, fontWeight: 700 }} />
       </Stack>
-      <Stack
-        direction="row"
-        spacing={1.5}
-        sx={{ px: 1, py: 0.75, bgcolor: 'probe.bgSubtle', borderBottom: 1, borderColor: 'divider' }}
-      >
-        <Typography variant="caption" color="text.secondary" sx={{ width: 110, flexShrink: 0 }}>
-          {t('detail.manifest.colItem')}
-        </Typography>
-        <Typography variant="caption" color="text.secondary">
-          {t('detail.manifest.colValue')}
-        </Typography>
-      </Stack>
-      {rows.map((row) => (
-        <Stack key={row.label} direction="row" spacing={1.5} alignItems="center" sx={{ px: 1, py: 1, borderBottom: 1, borderColor: 'divider' }}>
-          <Typography variant="body2" sx={{ width: 110, fontWeight: 600, color: 'text.secondary', flexShrink: 0 }}>
-            {row.label}
-          </Typography>
-          <Box sx={{ flex: 1, minWidth: 0 }}>{row.content}</Box>
-        </Stack>
-      ))}
+      {primaryRows.map(rowView)}
+      {!editable && (
+        <Box sx={{ mx: -0.75, pt: 1 }}>
+          <AdvancedToggle open={showAdvanced} count={advancedRows.length} onToggle={() => setAdvancedOpen(!advancedOpen)} />
+        </Box>
+      )}
+      {showAdvanced && advancedRows.map(rowView)}
     </Stack>
   );
 }
@@ -1804,11 +1811,8 @@ function HistoryTab({ solutionId, version }: { solutionId: string; version: numb
               <TableCell sx={{ whiteSpace: 'nowrap' }}>
                 {formatDateTime(entry.created_at)}
               </TableCell>
-              <TableCell>
-                <Chip
-                  variant="outlined"
-                  label={t(`detail.history.actions.${entry.action}`, { defaultValue: entry.action })}
-                />
+              <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                {t(`detail.history.actions.${entry.action}`, { defaultValue: entry.action })}
               </TableCell>
               <TableCell>
                 <Typography variant="body2" color="text.secondary">

@@ -395,7 +395,7 @@ export default function JobTemplatesView() {
                 ) : undefined
               }
               // The version only: how many solutions use it is the references tab's count.
-              titleAdornment={<Chip color="primary" variant="outlined" label={`v${selected.version}`} />}
+              titleAdornment={<Chip variant="outlined" label={`v${selected.version}`} />}
               subtitle={selected.description ?? undefined}
               editing={editing}
               tabs={{

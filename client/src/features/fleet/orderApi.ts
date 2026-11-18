@@ -1,5 +1,12 @@
+import type { components } from '../../api/generatedFleet';
 import { fetchWithSession } from '../../api/sessionFetch';
 import { activeFleetWsUrl } from './fleetSocket';
+
+type SubmitOrderBody = components['schemas']['SubmitOrderBody'];
+type WireReceipt = components['schemas']['SubmitOrderReceipt'];
+type OrderKind = components['schemas']['ConsoleOrderKind'];
+/** The named fields of the wire body, made required: the ones a kind cannot go without. */
+type Needs<K extends keyof SubmitOrderBody> = Required<Pick<SubmitOrderBody, K>>;
 
 /**
  * Order submission from the console to Fleet.
@@ -30,19 +37,20 @@ export interface SwUpdateOrderRequest {
 }
 
 /**
- * Wire body of `POST /orders`; one shape carries all four kinds (server `SubmitOrderBody`).
+ * Wire body of `POST /orders`, one variant per kind, built from the generated `SubmitOrderBody`.
  *
- * `kind` tells the server which fields to read, so each kind sends only its own fields. A
- * `job_template` order fills the template's placeholders (`{…}`) through `bindings`, and Fleet
- * substitutes them on admission to expand the missions.
+ * The server reads one shape for all four kinds with every field optional; `kind` tells it which
+ * to read. Each variant here requires the fields its kind needs and sends only those, so a dialog
+ * tab cannot post a kind without them. A `job_template` order fills the template's placeholders
+ * (`{…}`) through `bindings`, and Fleet substitutes them on admission to expand the missions.
  */
 export type ConsoleOrderBody =
-  | { kind: 'software_update'; release_id: string; robots: string[] }
-  | { kind: 'transport'; origin: string; destination: string; payload_type: string }
-  | { kind: 'move'; destination: string; robot?: string }
-  | { kind: 'job_template'; template_id: string; bindings: Record<string, string>; robot?: string };
+  | ({ kind: Extract<OrderKind, 'software_update'> } & Needs<'release_id' | 'robots'>)
+  | ({ kind: Extract<OrderKind, 'transport'> } & Needs<'origin' | 'destination' | 'payload_type'>)
+  | ({ kind: Extract<OrderKind, 'move'> } & Needs<'destination'> & Pick<SubmitOrderBody, 'robot'>)
+  | ({ kind: Extract<OrderKind, 'job_template'> } & Needs<'template_id' | 'bindings'> & Pick<SubmitOrderBody, 'robot'>);
 
-/** `POST /orders` response: the server's verdict on the order. */
+/** `POST /orders` response: the server's verdict on the order, in the dialog's terms. */
 export interface SubmitOrderReceipt {
   /** `true` = order admitted (missions created), `false` = rejected. */
   accepted: boolean;
@@ -51,14 +59,6 @@ export interface SubmitOrderReceipt {
   /** Number of missions created, when admitted. */
   missionCount?: number;
   /** Rejection reason name (`UnknownRobot`, `NoServicePoint`, ...), when rejected. */
-  rejection?: string;
-}
-
-/** Server response in snake_case, before mapping to {@link SubmitOrderReceipt}. */
-interface RawReceipt {
-  accepted: boolean;
-  order_id?: string;
-  mission_count?: number;
   rejection?: string;
 }
 
@@ -74,21 +74,22 @@ export async function submitOrder(
   body: ConsoleOrderBody,
   token: string,
 ): Promise<SubmitOrderReceipt> {
+  const wire: SubmitOrderBody = body;
   const response = await fetchWithSession(`${fleetHttpBase()}/orders`, token, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
+    body: JSON.stringify(wire),
   });
   if (!response.ok) {
     const detail = await response.text().catch(() => '');
     throw new Error(detail || `HTTP ${response.status}`);
   }
-  const raw = (await response.json()) as RawReceipt;
+  const raw = (await response.json()) as WireReceipt;
   return {
     accepted: raw.accepted,
-    orderId: raw.order_id,
-    missionCount: raw.mission_count,
-    rejection: raw.rejection,
+    orderId: raw.order_id ?? undefined,
+    missionCount: raw.mission_count ?? undefined,
+    rejection: raw.rejection ?? undefined,
   };
 }
 

@@ -41,6 +41,24 @@ type UpsertSwInstance = components['schemas']['UpsertSwInstance'];
 type RobotInstance = components['schemas']['RobotInstance'];
 type Equipment = components['schemas']['Equipment'];
 
+/**
+ * A pickable row in the candidate list, drawn like a table row of the other list screens: a
+ * divider under it, the selection tint when picked and the hover tint otherwise. `border: 0` clears
+ * the native button border before the divider is drawn.
+ */
+const ROW_BUTTON_SX = {
+  textAlign: 'left',
+  font: 'inherit',
+  color: 'inherit',
+  cursor: 'pointer',
+  px: 1.5,
+  py: 1,
+  border: 0,
+  borderBottom: 1,
+  borderColor: 'divider',
+  '&:hover': { bgcolor: 'action.hover' },
+} as const;
+
 /** What the approve form holds. Kind, entity and organization are decided once per host. */
 interface ApproveDraft {
   hostName: string;
@@ -76,9 +94,9 @@ type BlockedReason =
   | 'rebindTarget';
 
 interface Props {
-  /** List card header, the same title and segment row as the installed list (built once by the parent). */
+  /** List card header (title), built by the parent like the other software tabs. */
   head: ReactNode;
-  /** Approval added a ledger row; the parent reloads the installed list. */
+  /** Approval added a ledger row; the parent moves to the installed list, which reloads. */
   onApproved: () => void;
 }
 
@@ -358,7 +376,7 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
   })();
   const rebindBlocked: BlockedReason | null = approving ? 'busy' : !rebindTo ? 'rebindTarget' : null;
 
-  // Same frame as the installed list: list card on the left (segment header), detail card on the right (empty until a pick).
+  // Same frame as the installed list: list card on the left, detail card on the right (empty until a pick).
   return (
     <MasterDetailLayout
       placeholder={{
@@ -385,64 +403,54 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                 {t('software.discovery.empty')}
               </Typography>
             ) : (
-              <Stack spacing={0.75} sx={{ overflowY: 'auto', minHeight: 0 }}>
+              <Stack sx={{ overflowY: 'auto', minHeight: 0 }}>
                 {shown.map((candidate) => (
                   <Box
                     key={candidate.agent_id}
                     component="button"
                     type="button"
                     onClick={() => pick(candidate)}
-                    sx={{
-                      textAlign: 'left',
-                      font: 'inherit',
-                      cursor: 'pointer',
-                      px: 1.5,
-                      py: 1,
-                      border: '1px solid',
-                      borderColor: candidate.agent_id === selectedId ? 'primary.main' : 'divider',
-                      bgcolor: candidate.agent_id === selectedId ? 'action.selected' : 'transparent',
-                      borderRadius: 1.25,
-                    }}
+                    aria-pressed={candidate.agent_id === selectedId}
+                    sx={[ROW_BUTTON_SX, { bgcolor: candidate.agent_id === selectedId ? 'action.selected' : 'transparent' }]}
                   >
                     <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
                       <Typography sx={{ fontSize: fs.bodyStrong, fontWeight: 600 }}>
                         {candidate.host_name}
                       </Typography>
-                      <Chip
-                        variant="outlined"
-                        color={candidate.already_registered ? 'default' : 'primary'}
-                        label={t(
-                          candidate.already_registered
-                            ? 'software.discovery.registered'
-                            : 'software.discovery.unregistered',
-                        )}
-                      />
                       {/*
-                       * Which channel saw it: seen only over mDNS means broadcast is blocked, and the reverse means
-                       * multicast is blocked.
+                       * One state per row, by precedence. Cloned: the same id answered from several addresses
+                       * (machines cloned from one SSD), which blocks approval. Owned elsewhere: approving needs a
+                       * take-over. Otherwise whether the ledger already has it.
                        */}
-                      {candidate.via.map((via) => (
-                        <Chip key={via} variant="outlined" label={via} />
-                      ))}
-                      {/* Enrolled with another server: approving needs a take-over. */}
-                      {candidate.owned_elsewhere && (
-                        <Chip
-                          color="warning"
-                          label={t('software.discovery.ownedElsewhereChip', {
-                            server: candidate.owner_server_name ?? '',
-                          })}
-                        />
-                      )}
-                      {/* The same id answered from several addresses: machines cloned from one SSD. */}
-                      {candidate.clone_addresses.length > 0 && (
+                      {candidate.clone_addresses.length > 0 ? (
                         <Chip
                           color="warning"
                           label={t('software.discovery.clonedChip', {
                             count: candidate.clone_addresses.length + 1,
                           })}
                         />
+                      ) : candidate.owned_elsewhere ? (
+                        <Chip
+                          color="warning"
+                          label={t('software.discovery.ownedElsewhereChip', {
+                            server: candidate.owner_server_name ?? '',
+                          })}
+                        />
+                      ) : (
+                        <Chip
+                          variant="outlined"
+                          label={t(
+                            candidate.already_registered
+                              ? 'software.discovery.registered'
+                              : 'software.discovery.unregistered',
+                          )}
+                        />
                       )}
                     </Stack>
+                    {/*
+                     * The channel that saw it rides on the address line: seen only over mDNS means broadcast is
+                     * blocked, and the reverse means multicast is blocked.
+                     */}
                     <Typography
                       sx={{
                         fontSize: fs.help,
@@ -450,7 +458,7 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                         fontFamily: MONO_FONT,
                       }}
                     >
-                      {candidate.host_address} · {candidate.os} · agent {candidate.agent_version}
+                      {[candidate.host_address, candidate.os, `agent ${candidate.agent_version}`, ...candidate.via].join(' · ')}
                     </Typography>
                   </Box>
                 ))}
@@ -466,18 +474,8 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                 component="button"
                 type="button"
                 onClick={openManual}
-                sx={{
-                  textAlign: 'left',
-                  font: 'inherit',
-                  cursor: 'pointer',
-                  px: 1.5,
-                  py: 1.25,
-                  border: '1px dashed',
-                  borderColor: draft?.manual ? 'primary.main' : 'divider',
-                  bgcolor: draft?.manual ? 'action.selected' : 'transparent',
-                  borderRadius: 1.25,
-                  flex: 'none',
-                }}
+                aria-pressed={Boolean(draft?.manual)}
+                sx={[ROW_BUTTON_SX, { flex: 'none', bgcolor: draft?.manual ? 'action.selected' : 'transparent' }]}
               >
                 <Typography sx={{ fontSize: fs.body, fontWeight: 600 }}>
                   + {t('software.discovery.manualTitle')}
@@ -503,15 +501,7 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                 <Typography sx={{ fontSize: fs.label, color: 'text.secondary', lineHeight: 1.7 }}>
                   {t('software.discovery.clonedBody')}
                 </Typography>
-                <Box
-                  sx={{
-                    px: 1.5,
-                    py: 1,
-                    border: '1px solid',
-                    borderColor: 'divider',
-                    borderRadius: 1,
-                  }}
-                >
+                <Box>
                   <Typography
                     sx={{
                       fontSize: fs.help,
@@ -580,16 +570,7 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
 
                 {/* Hardware facts of this host. Approval does not require them; they inform the decision. */}
                 {!draft.manual && (hostInfo || hostInfoError) && (
-                  <Box
-                    sx={{
-                      px: 1.5,
-                      py: 1.25,
-                      border: '1px solid',
-                      borderColor: 'divider',
-                      borderRadius: 1,
-                      bgcolor: 'action.hover',
-                    }}
-                  >
+                  <Box>
                     <Typography sx={{ fontSize: fs.help, fontWeight: 600, color: 'probe.textFaint', mb: 0.75 }}>
                       {t('software.discovery.hostInfoTitle')}
                     </Typography>

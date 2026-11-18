@@ -20,10 +20,12 @@ import {
   Cancel as CancelOutlinedIcon,
   CheckCircle as CheckCircleOutlineIcon,
   HourglassEmpty as HourglassEmptyIcon,
+  Lock as LockIcon,
   LockOpen as LockOpenIcon,
   Schedule as ScheduleIcon,
   SwapHoriz as SwapHorizIcon,
 } from '../../components/icons';
+import RowIconButton from '../../components/CrudTable/RowIconButton';
 import { useTranslation } from 'react-i18next';
 import { useAppDispatch } from '../../app/hooks';
 import { notificationEnqueued } from '../../features/ui/uiSlice';
@@ -37,6 +39,7 @@ import { asStringArray } from '../master/capabilityList';
 import { formatDateTime } from '../../lib/dateFormat';
 import { fs } from '../../theme/tokens';
 import { errorText } from '../master/refusalText';
+import { CardRow } from '../../components/master/CardRow';
 
 type Solution = components['schemas']['Solution'];
 type PromoteOutcome = components['schemas']['PromoteOutcome'];
@@ -403,14 +406,14 @@ export default function PromotionGatePanel({
       </Stack>
 
       {/*
-       * Target summary in three fields, human-readable values only: background "name · v" (no
-       * hash), the four overlays and software names.
+       * Target summary in three property rows, human-readable values only: background "name · v"
+       * (no hash), the four overlays and software names.
        */}
       <Box>
-        <Typography variant="subtitle2" sx={{ mb: 1 }}>
+        <Typography variant="subtitle2" sx={{ mb: 0.5 }}>
           {t('gate.summary.title')}
         </Typography>
-        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(3, minmax(0, 1fr))' }, gap: 1 }}>
+        <Box>
           {[
             {
               label: t('gate.summary.background'),
@@ -437,14 +440,11 @@ export default function PromotionGatePanel({
               value: pinnedSoftware.length > 0 ? t('gate.softwareSummary', { names: pinnedSoftware.join(' · ') }) : t('gate.softwareNone'),
             },
           ].map((cell) => (
-            <Box key={cell.testId} sx={{ px: 1.5, py: 1, border: 1, borderColor: 'divider', borderRadius: 1, minWidth: 0 }}>
-              <Typography variant="caption" color="text.secondary" component="div">
-                {cell.label}
-              </Typography>
-              <Typography variant="body2" fontWeight={600} noWrap title={cell.value} data-testid={cell.testId}>
+            <CardRow key={cell.testId} label={cell.label}>
+              <Typography variant="body2" noWrap title={cell.value} sx={{ minWidth: 0 }} data-testid={cell.testId}>
                 {cell.value}
               </Typography>
-            </Box>
+            </CardRow>
           ))}
         </Box>
       </Box>
@@ -454,13 +454,7 @@ export default function PromotionGatePanel({
        * live one there is nothing to replace, so no line.
        */}
       {!isLive && (
-        <Stack
-          direction="row"
-          spacing={1}
-          alignItems="center"
-          sx={{ p: 1.25, borderRadius: 1, bgcolor: 'action.hover' }}
-          data-testid="gate-replace"
-        >
+        <Stack direction="row" spacing={1} alignItems="center" data-testid="gate-replace">
           <SwapHorizIcon fontSize="small" color="action" />
           <Typography variant="body2" color="text.secondary">
             {currentLive ? t('gate.replaceLive', { name: currentLive.name }) : t('gate.firstLive')}
@@ -487,16 +481,13 @@ export default function PromotionGatePanel({
                     data-testid={`gate-check-${row.key}`}
                     secondaryAction={
                       showWaive ? (
-                        <Button
-                          color="warning"
-                          onClick={() => setWaiving({ key: row.key, reason: '' })}
-                        >
-                          {t('gate.waive')}
-                        </Button>
+                        <RowIconButton title={t('gate.waive')} onClick={() => setWaiving({ key: row.key, reason: '' })}>
+                          <LockOpenIcon />
+                        </RowIconButton>
                       ) : waiver && canWaive ? (
-                        <Button onClick={() => void removeWaiver(row.key)}>
-                          {t('gate.unwaive')}
-                        </Button>
+                        <RowIconButton title={t('gate.unwaive')} onClick={() => void removeWaiver(row.key)}>
+                          <LockIcon />
+                        </RowIconButton>
                       ) : undefined
                     }
                   >

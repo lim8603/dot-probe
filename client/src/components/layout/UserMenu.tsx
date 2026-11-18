@@ -4,7 +4,7 @@ import { AccountCircle } from '../icons';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { useAppDispatch, useAppSelector } from '../../app/hooks';
-import { loggedOut } from '../../features/auth/authSlice';
+import { logout as logoutSession } from '../../features/auth/authSlice';
 import { bellWarningsToggled } from '../../features/ui/uiSlice';
 
 /** App bar user menu: name and role, this browser's display choices, and logout. */
@@ -21,7 +21,7 @@ export default function UserMenu() {
 
   const logout = () => {
     setAnchor(null);
-    dispatch(loggedOut());
+    void dispatch(logoutSession());
     navigate('/login', { replace: true });
   };
 

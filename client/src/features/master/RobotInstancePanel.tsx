@@ -32,7 +32,6 @@ import { useOverlayDocument } from '../layout/useOverlayDocument';
 import { isFixedKind, robotKindOf } from './robotKind';
 import { withUnit } from '../../components/master/withUnit';
 import HintLabel from '../../components/master/HintLabel';
-import { fs } from '../../theme/tokens';
 import { systemName } from '../../lib/systemNames';
 import { actionColumnWidth, fitColumns, useElementWidth } from './useElementWidth';
 
@@ -402,8 +401,9 @@ export default function RobotInstancePanel({
         sortable: false,
         renderCell: (params) => {
           const overrides = asStringArray(params.value);
+          // A fact, not a condition: text, the inherited case fainter.
           return overrides.length > 0 ? (
-            <Chip label={t('robots.instances.overridden', { count: overrides.length })} color="warning" variant="outlined" />
+            <Typography variant="caption">{t('robots.instances.overridden', { count: overrides.length })}</Typography>
           ) : (
             <Typography variant="caption" color="probe.textFaint">
               {t('robots.instances.inherited')}
@@ -421,16 +421,13 @@ export default function RobotInstancePanel({
         renderCell: (params) => {
           const pose = asSeedPose(params.value);
           return pose ? (
-            <Chip
-              label={`(${pose.x.toFixed(1)}, ${pose.y.toFixed(1)})`}
-              sx={{ height: 22, fontSize: fs.tag }}
-            />
+            <Typography variant="caption" sx={{ fontVariantNumeric: 'tabular-nums' }}>
+              {`(${pose.x.toFixed(1)}, ${pose.y.toFixed(1)})`}
+            </Typography>
           ) : (
-            <Chip
-              variant="outlined"
-              label={t('robots.instances.seedUnset')}
-              sx={{ height: 22, fontSize: fs.tag, color: 'probe.textFaint', borderStyle: 'dashed' }}
-            />
+            <Typography variant="caption" color="probe.textFaint">
+              {t('robots.instances.seedUnset')}
+            </Typography>
           );
         },
       },

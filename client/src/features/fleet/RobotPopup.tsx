@@ -1,16 +1,19 @@
-import { useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Box, Button, Divider, IconButton, Paper, Stack, Tooltip, Typography } from '@mui/material';
 import { alpha, useTheme, type Theme } from '@mui/material/styles';
 import {
   BatteryStd as BatteryIcon,
   ChevronRight as ChevronIcon,
   Close as CloseIcon,
+  ExpandMore as UnfoldedIcon,
+  GpsFixed as PoseFixedIcon,
+  GpsNotFixed as PoseSeedIcon,
+  GpsOff as PoseOffIcon,
   Inventory2 as PackageIcon,
   Map as ZoneIcon,
   MyLocation as SeedIcon,
   WarningAmber as WarningIcon,
-  Wifi as WifiIcon,
-  WifiOff as WifiOffIcon,
+  type SvgIconComponent,
 } from '../../components/icons';
 import { useTranslation } from 'react-i18next';
 
@@ -20,15 +23,20 @@ import OverrideSwitch from './OverrideSwitch';
 import PayloadSettleDialog from './PayloadSettleDialog';
 import type { PayloadSettleResult, RobotPayload } from './payloadMemory';
 import SelfCheckSection from './SelfCheckSection';
+import { selfCheckView } from './selfCheck';
 import DriveLimitsSection from './DriveLimitsSection';
 import type { LiveDriveLimits } from './driveLimitsLive';
-import { STATUS_TONE, alarmGradeMark, modeIsTrustworthy, modeMark } from './robotStatus';
+import SpeedGauge from './SpeedGauge';
+import { STATUS_TONE, alarmGradeMark, modeIsTrustworthy, modeMark, poseSource } from './robotStatus';
 import type { SolutionOverride } from './useSolutionOverrides';
 import { fs } from '../../theme/tokens';
 import { mapPopover } from '../layout/mapChrome';
 import { alarmSentence } from './alarmText';
 
 const NO_ALARMS: readonly AlarmLive[] = [];
+
+/** Height of the popup's own buttons and fold row: it is used by a finger beside the robot. */
+const TOUCH = 44;
 
 /**
  * A line waiting on a person (a held lock, a payload mismatch): a warning left edge on a light tint,
@@ -44,10 +52,73 @@ function popupNotice(theme: Theme) {
   } as const;
 }
 
+/**
+ * The speed limit the robot reports driving by, read once per robot and again when its load changes
+ * (a load picked or dropped changes the limit). The fleet keeps the limits off the fanout frame, so
+ * the gauge asks for them; `null` until read, when none is reported, or when the read fails.
+ */
+function useSpeedLimit(
+  load: ((signal: AbortSignal) => Promise<LiveDriveLimits>) | undefined,
+  readKey: string,
+): number | null {
+  const [read, setRead] = useState<{ key: string; limit: number | null } | null>(null);
+  useEffect(() => {
+    if (!load) return;
+    const controller = new AbortController();
+    load(controller.signal)
+      .then((limits) => setRead({ key: readKey, limit: limits?.axes.speed_mps?.value ?? null }))
+      .catch(() => {
+        if (!controller.signal.aborted) setRead({ key: readKey, limit: null });
+      });
+    return () => controller.abort();
+  }, [load, readKey]);
+  // A value read for the previous robot or load is not shown while the next read is on its way.
+  return load && read?.key === readKey ? read.limit : null;
+}
+
+/**
+ * One dashboard cell: a glyph and a short value that names itself ("82%", "Localized", "No alarm"),
+ * so the meaning never rests on the colour alone; the tooltip names the cell.
+ */
+function Gauge({
+  icon: Icon,
+  iconColor,
+  label,
+  value,
+  valueColor,
+  gauge,
+  valueData,
+}: {
+  icon: SvgIconComponent;
+  iconColor: string;
+  label: string;
+  value: ReactNode;
+  valueColor?: string;
+  gauge: string;
+  valueData?: Record<string, string>;
+}) {
+  return (
+    <Tooltip title={label}>
+      <Stack direction="row" alignItems="center" spacing={0.75} data-popup-gauge={gauge} sx={{ minWidth: 0, minHeight: 28 }}>
+        <Icon sx={{ fontSize: 18, color: iconColor, flex: 'none' }} />
+        <Typography
+          noWrap
+          {...valueData}
+          sx={{ fontSize: fs.panelTitle, fontWeight: 600, color: valueColor, minWidth: 0, fontVariantNumeric: 'tabular-nums' }}
+        >
+          {value}
+        </Typography>
+      </Stack>
+    </Tooltip>
+  );
+}
+
 export interface RobotPopupProps {
   robot: Robot;
-  /** Name of the zone the robot is in, looked up in the overlay; `—` when none. */
+  /** Name of the zone the robot is in, looked up in the overlay; `null` when it is in none. */
   zoneLabel: string | null;
+  /** Name of the last node of the robot's route, where it is heading; `null` when it has no route. */
+  destinationLabel?: string | null;
   /**
    * Whether there is a pose to show. `false` = not localized and no seed.
    *
@@ -107,20 +178,27 @@ export interface RobotPopupProps {
   payloadBlockedReason?: string;
   /** Where a refused settlement sends the person when the robot's work is under way, not held. */
   onOpenOrders?: () => void;
-  /** Reads the limits the robot reports it drives by; without it the section is not shown (rewind). */
+  /**
+   * Reads the limits the robot reports it drives by; without it the drive limits section is not
+   * shown and the speed gauge has no scale (rewind).
+   */
   loadDriveLimits?: (signal: AbortSignal) => Promise<LiveDriveLimits>;
 }
 
 /**
- * Popup with a robot's details on the map.
+ * A robot's dashboard on the map, read like a car's: speed, battery, localization, load and alarm at
+ * a glance, then what waits on a person, then the details folded away, then what a person can do.
  *
  * The roster holds the same values, but here they are read **together with the position**: the
  * operator should not have to find the same name again in the list to see the battery of the robot
- * stopped in that corner.
+ * stopped in that corner. It is also the screen a person holds beside the robot (a robot's own
+ * screen, a tablet), so the cells are large enough to read at arm's length and every control is a
+ * finger's height.
  */
 export default function RobotPopup({
   robot,
   zoneLabel,
+  destinationLabel = null,
   poseKnown = true,
   alarm = null,
   alarms = NO_ALARMS,
@@ -146,19 +224,24 @@ export default function RobotPopup({
   loadDriveLimits,
 }: RobotPopupProps) {
   const { t } = useTranslation('fleet');
+  const { t: tSolution } = useTranslation('solution');
   const theme = useTheme();
   const [settling, setSettling] = useState<boolean | null>(null);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const speedLimit = useSpeedLimit(
+    loadDriveLimits,
+    `${robot.robotId}:${String(robot.payloadAboard)}:${String(robot.load)}`,
+  );
   const tone = robot.status ? (STATUS_TONE[robot.status] ?? 'disabled') : 'disabled';
   const battery = robot.battery === null ? null : Math.round(robot.battery * 100);
   const batteryColor =
-    battery === null || battery >= 40
-      ? theme.palette.success.main
-      : battery >= 20
-        ? theme.palette.warning.main
-        : theme.palette.error.main;
-  // Connection is not a separate signal but derived from the roster status: a robot whose reports
-  // stopped is Offline, so that alone reads as disconnected.
-  const offline = robot.status === 'Offline';
+    battery === null
+      ? theme.palette.text.disabled
+      : battery >= 40
+        ? theme.palette.success.main
+        : battery >= 20
+          ? theme.palette.warning.main
+          : theme.palette.error.main;
   // A "manual" seen in the list must not vanish in the popup; it is the selected robot's detail and
   // states the same facts. Placed left of the status chip.
   const mark = modeIsTrustworthy(robot.runState) ? modeMark(robot.mode) : null;
@@ -175,17 +258,34 @@ export default function RobotPopup({
   const overrideWired = Boolean(onToggleOverride && onSetOverrideReason && onRevertOverride);
   const alarmMark = alarm ? alarmGradeMark(alarm.grade) : null;
   const alarmColor = alarmMark ? theme.palette[alarmMark.tone].main : theme.palette.text.secondary;
+  const pose = poseSource(robot);
+  const PoseIcon = pose === 'localized' ? PoseFixedIcon : pose === 'seed' ? PoseSeedIcon : PoseOffIcon;
+  const mismatch = payload !== null && payload.mismatch !== null;
+  // The load cell reads the fleet's memory, which is what decides the robot's next work; the sensor
+  // beside it is in the payload section.
+  const aboard = payload ? payload.aboard : (robot.payloadAboard ?? robot.load ?? null);
+  // A self-check still running or ended short of a pass explains why the robot is standing, so it
+  // stays in view; a passed check, or none, is a detail.
+  const checkInView = !['allPassed', 'unknown'].includes(selfCheckView(robot.selfCheck).headline);
+
+  // What the fold holds, named on its row so a person knows whether to open it.
+  const folded = [
+    payload && !mismatch ? t('payload.title') : null,
+    checkInView ? null : t('selfCheck.title'),
+    loadDriveLimits ? tSolution('driveLimits.live.title') : null,
+    overrideWired ? t('override.use') : null,
+  ].filter((name): name is string => name !== null);
 
   return (
-    <Paper elevation={0} sx={{ ...mapPopover, width: 240 }}>
+    <Paper elevation={0} sx={{ ...mapPopover, width: 320 }}>
       <Stack
         direction="row"
         alignItems="center"
         justifyContent="space-between"
         spacing={1}
-        sx={{ px: 1.5, py: 1.25, bgcolor: 'grey.900', color: 'common.white' }}
+        sx={{ pl: 1.5, pr: 0.75, py: 0.75, bgcolor: 'grey.900', color: 'common.white' }}
       >
-        <Typography noWrap sx={{ fontSize: fs.body, fontWeight: 700 }}>
+        <Typography noWrap sx={{ fontSize: fs.panelTitle, fontWeight: 700 }}>
           {robot.serialNumber ?? robot.robotId.slice(0, 8)}
         </Typography>
         <Stack direction="row" alignItems="center" spacing={1}>
@@ -245,46 +345,78 @@ export default function RobotPopup({
           >
             {robot.status ? t(`status.${robot.status}`) : t('status.unknown')}
           </Box>
-          <IconButton
-            onClick={onClose}
-            aria-label={t('popup.close')}
-            sx={{ color: 'inherit', p: 0.25 }}
-          >
-            <CloseIcon sx={{ fontSize: 15 }} />
+          <IconButton onClick={onClose} aria-label={t('popup.close')} sx={{ color: 'inherit', p: 0.875 }}>
+            <CloseIcon sx={{ fontSize: 18 }} />
           </IconButton>
         </Stack>
       </Stack>
       {/*
-       * Body in three groups split by rules rather than boxes: what the robot is now (alarm, stop,
-       * battery, place, link, anything waiting on a person), its details folded below, then what a
-       * person can do to it.
+       * Body in groups split by rules rather than boxes: the dashboard and what waits on a person,
+       * the details folded below, then what a person can do to the robot.
        */}
-      <Stack spacing={1.1} sx={{ p: 1.5 }}>
-        {/* Why it stopped: the most urgent standing alarm (grade text and reason). */}
+      <Stack spacing={1.25} sx={{ p: 1.5 }}>
+        <Stack direction="row" alignItems="center" spacing={1.5}>
+          <SpeedGauge velocity={robot.velocity} limit={speedLimit} />
+          <Box
+            sx={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+              columnGap: 1.25,
+              rowGap: 0.75,
+              flex: 1,
+              minWidth: 0,
+            }}
+          >
+            <Gauge
+              gauge="battery"
+              icon={BatteryIcon}
+              iconColor={batteryColor}
+              label={t('popup.battery')}
+              value={battery === null ? '—' : `${battery}%`}
+            />
+            <Gauge
+              gauge="pose"
+              icon={PoseIcon}
+              iconColor={pose === 'localized' ? theme.palette.success.main : theme.palette.warning.main}
+              label={t(`popup.poseTip.${pose}`)}
+              value={pose === 'unknown' ? t('popup.poseUnknown') : t(`popup.poseSource.${pose}`)}
+              valueData={pose === 'unknown' ? { 'data-pose-unknown': '' } : undefined}
+            />
+            <Gauge
+              gauge="load"
+              icon={mismatch ? WarningIcon : PackageIcon}
+              iconColor={mismatch ? theme.palette.warning.dark : theme.palette.text.secondary}
+              label={t('payload.title')}
+              value={
+                mismatch
+                  ? t('payload.mismatchChip')
+                  : aboard === null
+                    ? '—'
+                    : t(aboard ? 'popup.loadAboard' : 'popup.loadEmpty')
+              }
+              valueColor={mismatch ? theme.palette.warning.dark : undefined}
+            />
+            <Gauge
+              gauge="alarm"
+              icon={WarningIcon}
+              iconColor={alarmColor}
+              label={t('popup.alarm')}
+              value={alarmMark ? t(alarmMark.labelKey) : alarm ? alarm.grade : t('popup.noAlarm')}
+              valueColor={alarmMark ? alarmColor : theme.palette.text.secondary}
+            />
+          </Box>
+        </Stack>
+        {/* Why it stopped: the most urgent standing alarm in words. */}
         {alarm && (
-          <Stack direction="row" alignItems="center" spacing={0.75} data-robot-alarm sx={{ minWidth: 0 }}>
-            <Box
-              component="span"
-              sx={{
-                flex: 'none',
-                px: 0.625,
-                height: 18,
-                lineHeight: '16px',
-                borderRadius: 0.75,
-                fontSize: fs.badge,
-                fontWeight: 700,
-                color: alarmColor,
-                border: `1px solid ${alarmColor}`,
-              }}
+          <Tooltip title={alarmSentence(t, alarm.code, alarm.params, alarm.message)}>
+            <Typography
+              noWrap
+              data-robot-alarm
+              sx={{ fontSize: fs.caption, fontWeight: 600, minWidth: 0, color: alarmMark ? alarmColor : undefined }}
             >
-              {alarmMark ? t(alarmMark.labelKey) : alarm.grade}
-            </Box>
-            <Tooltip title={alarmSentence(t, alarm.code, alarm.params, alarm.message)}>
-              <Typography noWrap sx={{ fontSize: fs.caption, fontWeight: 600, minWidth: 0 }}>
-                {alarmSentence(t, alarm.code, alarm.params, alarm.message)}
-              </Typography>
-            </Tooltip>
-          </Stack>
+              {alarmSentence(t, alarm.code, alarm.params, alarm.message)}
+            </Typography>
+          </Tooltip>
         )}
         {/*
          * Only while an emergency stop is active. The standard names who can release it (VDA5050
@@ -293,8 +425,7 @@ export default function RobotPopup({
          */}
         {robot.estopRelease && (
           <Stack direction="row" alignItems="center" spacing={1}>
-            <Box sx={{ width: 15, flex: 'none' }} />
-            <Typography sx={{ fontSize: fs.caption, color: 'error.main', width: 36, flex: 'none' }}>
+            <Typography sx={{ fontSize: fs.caption, color: 'error.main', flex: 'none' }}>
               {t('popup.estop')}
             </Typography>
             <Typography noWrap sx={{ fontSize: fs.caption, fontWeight: 700, ml: 'auto', color: 'error.main' }}>
@@ -302,61 +433,21 @@ export default function RobotPopup({
             </Typography>
           </Stack>
         )}
-        <Stack direction="row" alignItems="center" spacing={1}>
-          <BatteryIcon sx={{ fontSize: 15, color: 'probe.textFaint' }} />
-          <Typography sx={{ fontSize: fs.caption, color: 'text.secondary', width: 36, flex: 'none' }}>
-            {t('popup.battery')}
-          </Typography>
-          <Box
-            sx={{
-              flex: 1,
-              height: 6,
-              borderRadius: 3,
-              bgcolor: 'action.disabledBackground',
-              overflow: 'hidden',
-            }}
-          >
-            {battery !== null && (
-              <Box sx={{ width: `${battery}%`, height: '100%', bgcolor: batteryColor }} />
-            )}
-          </Box>
-          <Typography
-            sx={{ fontSize: fs.caption, fontWeight: 600, flex: 'none', fontVariantNumeric: 'tabular-nums' }}
-          >
-            {battery === null ? '—' : `${battery}%`}
-          </Typography>
-        </Stack>
-        <Stack direction="row" alignItems="center" spacing={1}>
-          <ZoneIcon sx={{ fontSize: 15, color: 'probe.textFaint' }} />
-          <Typography sx={{ fontSize: fs.caption, color: 'text.secondary', width: 36, flex: 'none' }}>
-            {poseKnown ? t('popup.zone') : t('popup.pose')}
-          </Typography>
-          <Typography
-            noWrap
-            data-pose-unknown={poseKnown ? undefined : ''}
-            sx={{
-              fontSize: fs.caption,
-              fontWeight: 600,
-              ml: 'auto',
-              color: poseKnown ? undefined : 'warning.main',
-            }}
-          >
-            {poseKnown ? (zoneLabel ?? '—') : t('popup.poseUnknown')}
-          </Typography>
-        </Stack>
-        <Stack direction="row" alignItems="center" spacing={1}>
-          {offline ? (
-            <WifiOffIcon sx={{ fontSize: 15, color: 'error.main' }} />
-          ) : (
-            <WifiIcon sx={{ fontSize: 15, color: 'success.main' }} />
-          )}
-          <Typography sx={{ fontSize: fs.caption, color: 'text.secondary', width: 36, flex: 'none' }}>
-            {t('popup.link')}
-          </Typography>
-          <Typography sx={{ fontSize: fs.caption, fontWeight: 600, ml: 'auto' }}>
-            {offline ? t('popup.linkLost') : t('popup.linkUp')}
-          </Typography>
-        </Stack>
+        {/* Where it is and where it is heading; an unknown pose has no zone to name, and with neither
+            a zone nor a destination the line is left out rather than drawn empty. */}
+        {((poseKnown && zoneLabel) || destinationLabel) && (
+          <Stack direction="row" alignItems="center" spacing={0.75} sx={{ minWidth: 0 }}>
+            <ZoneIcon sx={{ fontSize: 15, color: 'probe.textFaint', flex: 'none' }} />
+            <Typography noWrap data-popup-where sx={{ fontSize: fs.caption, color: 'text.secondary', minWidth: 0 }}>
+              {[
+                poseKnown && zoneLabel ? `${t('popup.zone')} ${zoneLabel}` : null,
+                destinationLabel ? t('map.destination', { name: destinationLabel }) : null,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </Typography>
+          </Stack>
+        )}
         {/* Locked by a held mission: the robot takes no other work until a person acts on it there. */}
         {held && (
           <Tooltip title={onOpenHeld ? t('held.view') : ''}>
@@ -380,85 +471,138 @@ export default function RobotPopup({
             </Stack>
           </Tooltip>
         )}
-        {payload && (
+        {payload && mismatch && (
           <PayloadSection
             payload={payload}
             blockedReason={payloadBlockedReason}
             onConfirm={onSettlePayload ? setSettling : undefined}
           />
         )}
+        {checkInView && (
+          <SelfCheckSection
+            // A fold opened on one robot does not carry over to the next one picked.
+            key={robot.robotId}
+            check={robot.selfCheck}
+            robotId={robot.robotId}
+            alarms={alarms}
+            onOpenAlarms={onOpenAlarms}
+          />
+        )}
       </Stack>
-      <Divider />
-      <Stack spacing={1.1} sx={{ px: 1.5, py: 1.25 }}>
-        <SelfCheckSection
-          // A fold opened on one robot does not carry over to the next one picked.
-          key={robot.robotId}
-          check={robot.selfCheck}
-          robotId={robot.robotId}
-          alarms={alarms}
-          onOpenAlarms={onOpenAlarms}
-        />
-        {/* Keyed apart from the self-check beside it: siblings sharing a key are duplicated on update. */}
-        {loadDriveLimits && <DriveLimitsSection key={`drive-${robot.robotId}`} load={loadDriveLimits} />}
-      </Stack>
-      {(overrideWired || onStartSeeding) && (
+      {folded.length > 0 && (
         <>
           <Divider />
-          <Stack spacing={1} sx={{ p: 1.5 }}>
-            {/*
-             * Enabled is a different axis from the status chip, so it has its own row: what the robot
-             * reports (maintenance, fault) and what a person decided (enabled) stay apart so the operator
-             * knows who caused the state.
-             */}
-            {overrideWired && (
-              <Stack spacing={0.5}>
-                <OverrideSwitch
-                  enabled={inService}
-                  // Robots have no design layer (ADR-068); absent means enabled, so the design value to
-                  // revert to is always enabled.
-                  design
-                  override={override}
-                  canWrite={canOverride}
-                  blockedReason={overrideBlockedReason}
-                  busy={overrideBusy}
-                  onToggle={(next) => onToggleOverride?.(next)}
-                  onSetReason={(reason) => onSetOverrideReason?.(reason)}
-                  onRevert={() => onRevertOverride?.()}
-                />
-                {/*
-                 * A disabled robot keeps carrying its current load; without saying so the operator would
-                 * read "disabled" as "stopped".
-                 */}
-                {!inService && (
-                  <Typography sx={{ fontSize: fs.help, color: 'text.secondary' }} data-robot-off-note>
-                    {t('override.robotNote')}
-                  </Typography>
-                )}
-              </Stack>
+          <Stack
+            component="button"
+            type="button"
+            direction="row"
+            alignItems="center"
+            spacing={0.75}
+            aria-expanded={detailsOpen}
+            data-popup-details={detailsOpen ? 'open' : 'folded'}
+            onClick={() => setDetailsOpen(!detailsOpen)}
+            sx={{
+              width: '100%',
+              minHeight: TOUCH,
+              px: 1.5,
+              border: 0,
+              bgcolor: 'transparent',
+              color: 'text.secondary',
+              font: 'inherit',
+              textAlign: 'left',
+              cursor: 'pointer',
+              '&:hover': { bgcolor: 'action.hover' },
+            }}
+          >
+            {detailsOpen ? (
+              <UnfoldedIcon sx={{ fontSize: 16, flex: 'none' }} />
+            ) : (
+              <ChevronIcon sx={{ fontSize: 16, flex: 'none' }} />
             )}
-            {onStartSeeding && (
-              <Stack direction="row" spacing={0.5}>
-                <Button
-                  variant="outlined" color="inherit"
-                  fullWidth
-                  disabled={seedBusy}
-                  startIcon={<SeedIcon sx={{ fontSize: 15 }} />}
-                  onClick={onStartSeeding}
-                  sx={{ fontSize: fs.caption }}
-                >
-                  {t(hasSeed ? 'seed.reassign' : 'seed.assign')}
-                </Button>
-                {hasSeed && onClearSeed && (
-                  <Button
-                    color="inherit"
-                    disabled={seedBusy}
-                    onClick={onClearSeed}
-                    sx={{ fontSize: fs.caption, flex: 'none' }}
-                  >
-                    {t('seed.clear')}
-                  </Button>
-                )}
-              </Stack>
+            <Typography sx={{ fontSize: fs.caption, fontWeight: 600, flex: 'none' }}>{t('popup.details')}</Typography>
+            <Typography noWrap sx={{ fontSize: fs.help, color: 'probe.textFaint', minWidth: 0 }}>
+              {folded.join(' · ')}
+            </Typography>
+          </Stack>
+          {detailsOpen && (
+            <Stack spacing={1.1} sx={{ px: 1.5, pb: 1.5 }}>
+              {payload && !mismatch && (
+                <PayloadSection
+                  payload={payload}
+                  blockedReason={payloadBlockedReason}
+                  onConfirm={onSettlePayload ? setSettling : undefined}
+                />
+              )}
+              {!checkInView && (
+                <SelfCheckSection
+                  key={robot.robotId}
+                  check={robot.selfCheck}
+                  robotId={robot.robotId}
+                  alarms={alarms}
+                  onOpenAlarms={onOpenAlarms}
+                />
+              )}
+              {/* Keyed apart from the self-check beside it: siblings sharing a key are duplicated on update. */}
+              {loadDriveLimits && <DriveLimitsSection key={`drive-${robot.robotId}`} load={loadDriveLimits} />}
+              {/*
+               * Enabled is a different axis from the status chip, so it has its own row: what the robot
+               * reports (maintenance, fault) and what a person decided (enabled) stay apart so the
+               * operator knows who caused the state.
+               */}
+              {overrideWired && (
+                <Stack spacing={0.5}>
+                  <OverrideSwitch
+                    enabled={inService}
+                    // Robots have no design layer (ADR-068); absent means enabled, so the design value to
+                    // revert to is always enabled.
+                    design
+                    override={override}
+                    canWrite={canOverride}
+                    blockedReason={overrideBlockedReason}
+                    busy={overrideBusy}
+                    onToggle={(next) => onToggleOverride?.(next)}
+                    onSetReason={(reason) => onSetOverrideReason?.(reason)}
+                    onRevert={() => onRevertOverride?.()}
+                  />
+                  {/*
+                   * A disabled robot keeps carrying its current load; without saying so the operator
+                   * would read "disabled" as "stopped".
+                   */}
+                  {!inService && (
+                    <Typography sx={{ fontSize: fs.help, color: 'text.secondary' }} data-robot-off-note>
+                      {t('override.robotNote')}
+                    </Typography>
+                  )}
+                </Stack>
+              )}
+            </Stack>
+          )}
+        </>
+      )}
+      {onStartSeeding && (
+        <>
+          <Divider />
+          <Stack direction="row" spacing={0.75} sx={{ p: 1.5 }}>
+            <Button
+              variant="outlined"
+              color="inherit"
+              fullWidth
+              disabled={seedBusy}
+              startIcon={<SeedIcon sx={{ fontSize: 16 }} />}
+              onClick={onStartSeeding}
+              sx={{ minHeight: TOUCH, fontSize: fs.label }}
+            >
+              {t(hasSeed ? 'seed.reassign' : 'seed.assign')}
+            </Button>
+            {hasSeed && onClearSeed && (
+              <Button
+                color="inherit"
+                disabled={seedBusy}
+                onClick={onClearSeed}
+                sx={{ minHeight: TOUCH, fontSize: fs.label, flex: 'none' }}
+              >
+                {t('seed.clear')}
+              </Button>
             )}
           </Stack>
         </>

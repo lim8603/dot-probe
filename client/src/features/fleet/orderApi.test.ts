@@ -63,6 +63,21 @@ describe('submitSwUpdateOrder', () => {
     expect(receipt.rejection).toBe('NoServicePoint');
   });
 
+  // The generated receipt types absent fields as nullable; the dialog's receipt reads them as absent.
+  it('reads null receipt fields as absent', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({ accepted: false, order_id: null, mission_count: null, rejection: 'NoRoute' }),
+      }),
+    );
+
+    const receipt = await submitSwUpdateOrder({ releaseId: 'rel-1', robots: ['R-1'] }, 'tok');
+
+    expect(receipt).toEqual({ accepted: false, orderId: undefined, missionCount: undefined, rejection: 'NoRoute' });
+  });
+
   // Job template orders carry the template id and bindings as-is; Fleet substitutes them on admission.
   it('posts job_template with the template id and bindings', async () => {
     const fetchMock = vi.fn().mockResolvedValue({

@@ -225,6 +225,7 @@ test('solution create -> promote -> clone -> live switch + history', async ({ pa
 
   // Declarations became pins: live shows frozen `name@v{n}` instead of pickers.
   await page.getByRole('tab', { name: '구성' }).click();
+  await page.getByTestId('detail-advanced-toggle').click();
   await expect(page.getByTestId('solution-work-instructions-pinned')).toContainText(`${wiName}@v1`);
   await expect(page.getByTestId('solution-payloads-pinned')).toContainText(SEED.payload);
   // Software too: the package name gets the **latest release by registration time**.

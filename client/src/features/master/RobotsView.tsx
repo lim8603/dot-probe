@@ -349,15 +349,11 @@ export default function RobotsView() {
         renderCell: (params) => {
           const caps = asStringArray(params.value);
           if (caps.length === 0) return <Typography variant="caption" color="probe.textFaint">—</Typography>;
+          // Plain metadata, so text: the cell ellipsizes and the tooltip carries the whole list.
           return (
-            <Stack direction="row" spacing={0.5} sx={{ flexWrap: 'nowrap', overflow: 'hidden' }}>
-              {caps.slice(0, 2).map((c) => (
-                <Chip key={c} label={c} />
-              ))}
-              {caps.length > 2 && (
-                <Chip label={`+${caps.length - 2}`} variant="outlined" />
-              )}
-            </Stack>
+            <Typography noWrap title={caps.join(' · ')} sx={{ fontSize: fs.body }}>
+              {caps.join(' · ')}
+            </Typography>
           );
         },
       },
@@ -1014,6 +1010,7 @@ export default function RobotsView() {
                   : [
                       {
                         label: t('robots.detail.deviation'),
+                        advanced: true,
                         value:
                           selectedModel.path_deviation_mm == null && selectedModel.heading_deviation_deg == null
                             ? null
@@ -1024,24 +1021,28 @@ export default function RobotsView() {
                       },
                       {
                         label: t('robots.detail.curveFloor'),
+                        advanced: true,
                         value: t('robots.detail.curveFloorValue', { mm: selectedModel.curve_radius_floor_mm }),
                       },
                       {
                         label: t('robots.detail.sideMargin'),
+                        advanced: true,
                         value: t('robots.detail.sideMarginValue', { mm: selectedModel.field_side_margin_mm }),
                       },
                       {
                         label: t('robots.detail.frontMargin'),
+                        advanced: true,
                         value:
                           selectedModel.field_front_margin_mm == null
                             ? t('robots.detail.frontMarginSide')
                             : t('robots.detail.frontMarginValue', { mm: selectedModel.field_front_margin_mm }),
                       },
                     ]),
-                { label: t('robots.detail.comm'), value: selectedModel.comm },
+                { label: t('robots.detail.comm'), value: selectedModel.comm, advanced: true },
                 {
                   // Prefix: model, then global setting. When empty, say that the global value applies.
                   label: t('robots.detail.serialPrefix'),
+                  advanced: true,
                   value: selectedModel.serial_prefix ?? t('robots.detail.prefixGlobal', { prefix: globalPrefix ?? '' }),
                 },
                 ...(isFixedKind(robotKindOf(selectedModel.robot_kind))
@@ -1075,10 +1076,12 @@ export default function RobotsView() {
                 },
                 {
                   label: t('robots.columns.createdAt'),
+                  advanced: true,
                   value: formatDate(selectedModel.created_at),
                 },
                 {
                   label: t('robots.detail.updatedAt'),
+                  advanced: true,
                   value: formatDate(selectedModel.updated_at),
                 },
               ]}

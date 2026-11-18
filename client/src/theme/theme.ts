@@ -47,6 +47,14 @@ declare module '@mui/material/styles' {
     modeManual: string;
     modeMaintenance: string;
     zoneWait: string;
+    mapCanvas: string;
+    mapPlaceholder: string;
+    mapPayload: string;
+    drawingCanvas: string;
+    drawingStructure: string;
+    drawingLine: string;
+    drawingExcluded: string;
+    drawingGhost: string;
   }
   interface Palette {
     probe: ProbePalette;
@@ -177,6 +185,14 @@ function palette(mode: ThemeId) {
       modeManual: c('mode-manual'),
       modeMaintenance: c('mode-maintenance'),
       zoneWait: c('zone-wait'),
+      mapCanvas: c('map-canvas'),
+      mapPlaceholder: c('map-placeholder'),
+      mapPayload: c('map-payload'),
+      drawingCanvas: c('drawing-canvas'),
+      drawingStructure: c('drawing-structure'),
+      drawingLine: c('drawing-line'),
+      drawingExcluded: c('drawing-excluded'),
+      drawingGhost: c('drawing-ghost'),
     },
   };
 }
