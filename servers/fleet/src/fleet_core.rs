@@ -17140,6 +17140,20 @@ impl FleetCore {
         !self.chargers.is_empty() && input.battery.is_finite() && input.battery <= self.low_soc
     }
 
+    /// Whether `robot`'s failure report of `task` is a copy of one taken
+    /// already, the task no longer able to fail: a robot carries its last
+    /// failure in every state frame until its next dispatch, and a reconnect
+    /// passes it on again. The first copy did the work; another records nothing.
+    fn failure_taken_already(&self, task: Uuid, robot: Uuid) -> bool {
+        let taken = !self
+            .find_task(task)
+            .is_some_and(|t| t.state().can_transition_to(TaskState::Failed));
+        if taken {
+            tracing::info!(%task, %robot, "a failure report of a task that cannot fail now is left");
+        }
+        taken
+    }
+
     fn apply_robot_event(&mut self, event: &RobotTaskEvent) {
         let robot_uuid = event.robot_id();
         // Synthetic charge tasks belong to the energy state machine, not the
@@ -17229,6 +17243,9 @@ impl FleetCore {
                 });
             }
             RobotTaskEvent::TaskFailed { task_id, error, .. } => {
+                if self.failure_taken_already(*task_id, robot_uuid) {
+                    return;
+                }
                 if let Some(task) = self.find_task_mut(*task_id) {
                     let _ = task.fail();
                 }
@@ -29803,6 +29820,37 @@ pub(crate) mod tests {
             .id()
             .as_uuid();
         (mission, robot, task)
+    }
+
+    /// A copy of a failure the fleet already took records nothing again: a
+    /// robot carries its last failure in every state frame until its next
+    /// dispatch, and the adapter passes it on once more after a reconnect.
+    #[test]
+    fn a_failure_taken_once_is_not_recorded_again() {
+        use probe_fleet_interface::equipment::{PayloadHolder, TransferPhase};
+        let old = handshake_report(TransferPhase::After, PayloadHolder::Robot);
+        let (mut core, _host) = fail_handover("pick", Some(&old));
+        let (mission, robot, task) = held_pick(&core);
+        core.take_events();
+
+        let mut replay = loader(robot, 0.0);
+        replay.task_events.push(RobotTaskEvent::TaskFailed {
+            door: None,
+            robot_id: robot,
+            task_id: task,
+            error: "handshake failed".into(),
+            handshake: Some(old.clone()),
+            attempt: 1,
+        });
+        core.begin_tick(&[replay]);
+        core.finish_tick();
+        let again = core
+            .take_events()
+            .into_iter()
+            .filter(|e| matches!(e, ProbeEvent::TaskFailed { .. }))
+            .count();
+        assert_eq!(again, 0, "recorded once");
+        assert!(core.held().contains_key(&mission), "still held");
     }
 
     /// A late copy of the failure that held a mission, landing after a person
