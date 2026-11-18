@@ -99,6 +99,7 @@ T1b 자원 규칙이 이미 막는 것과 겹치지 않게 범위를 좁힌다.
 - **기록** = 새 칸 `shadow_paused: HashMap<Uuid, Vec<Uuid>>`(로봇 → 닿은 로봇). 기존 `paused`(구역 멈춤)와 따로 둔다 — `resume_release_drivers` 는 release 가 자란 로봇의 `paused` 만 풀기 때문에, 같은 칸이면 다음 틱에 그림자 멈춤이 풀린다.
 - **대기 기록** = `node_waits[로봇] = NodeWait { node: route[next], holders, kind: Shadow(지금 링크) }` → 고리 탐지 · 정체 알람 · 비켜 세우기가 그대로 받는다.
 - **경로가 끝나면**(`clear_route`) `shadow_paused` 에서 빼고 `released` 에 넣는다 → `release_ended_pauses` 가 Resume(지금 `paused` 와 같은 길).
+- **통신 단절**(#458 · 리뷰 2026-11-17 001 R1) = 끊김은 비켰다는 증거가 아니다 → 끊긴 로봇은 **마지막으로 들은 자리**에 몸체 · 내준 구간이 남는다(노드 점유와 같은 규칙 · 서버가 마지막 위치를 넘긴다). 멈춘 쪽이 끊기면 판정하지 않고 멈춤을 그대로 둔다(Pause 를 다시 보내지도 · Resume 하지도 않음) · 다시 들리면 그때 판정. 풀림은 새 보고가 몸체를 길 밖에 둘 때뿐.
 - **마주 들어감** = 같은 틱에 A 가 B 때문에 · B 가 A 때문에 멈춤 → 둘 다 **Warning** `traffic_shadow_head_on`(자동 해제 · 둘 중 하나가 풀리면 내림).
 - **시험(엇갈림 장면 재사용)**: B 가 교차점 앞 1.5 m 를 1 m/s 로 달리고 A 가 교차점의 링크 위에 경로 없이 섬 → B 에 Pause · `shadow_paused` · `traffic_shadow` 대기 / 같은 입력으로 한 틱 더 → Resume 없음 / A 가 링크 끝 쪽으로 비킴 → Resume / 경로가 끝나면 Resume / 마주 들어감 → 둘 다 멈춤 + Warning.
 
