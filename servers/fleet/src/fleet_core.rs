@@ -3675,9 +3675,9 @@ pub const CHARGE_TRIP_LATE_CODE: &str = "robot_charge_trip_late";
 /// timeline; it stands as no alarm, as nothing is wrong. See ADR-085.
 pub const CHARGE_HANDED_OVER_CODE: &str = "robot_charge_handed_over";
 
-/// The `SoC` below which a robot on its way to charge is taken to reach its
-/// charger too late: the robot's own danger band by default (8 %), with about
-/// five minutes of drain to spare. See [`CHARGE_TRIP_LATE_CODE`].
+/// The `SoC` (12 %) below which a robot on its way to charge is taken to reach
+/// its charger too late: about five minutes of drain above the band a robot
+/// stops in for its battery by default (8 %). See [`CHARGE_TRIP_LATE_CODE`].
 pub const TRIP_ARRIVE_FLOOR_SOC: f64 = 0.12;
 
 /// The first wait before a robot whose charge its safety policy stopped is sent
@@ -4561,7 +4561,9 @@ struct SocJump {
 /// The least `SoC` a charging robot is let go at for work no other robot can
 /// take: well above where it is sent to charge, so a robot let go works a
 /// while before it needs a charger again rather than coming straight back.
-const WORK_FROM_CHARGE_SOC: f64 = 0.6;
+/// The drive to a charger on a busy site takes longer than charging the last
+/// fifth, so a short charge costs more trips than it saves.
+const WORK_FROM_CHARGE_SOC: f64 = 0.8;
 
 /// How long (sim ms) a charge may go without its `SoC` rising by
 /// [`CHARGE_RISE_MIN`] before the fleet ends it as failed. Longer than the
@@ -10548,16 +10550,7 @@ impl FleetCore {
             let mut waiting: Vec<RobotView> = self
                 .robot_views(inputs, true)
                 .into_iter()
-                .filter(|r| self.wait_moves.get(&r.robot_id).is_some_and(|w| w.accepted))
-                // Stopped at the end of its release, it may still stand in the
-                // way it moves out of.
-                .filter(|r| !self.giving_way.contains_key(&r.robot_id))
-                .filter(|r| {
-                    inputs
-                        .iter()
-                        .find(|i| i.robot_id == r.robot_id)
-                        .is_some_and(|input| self.may_be_called_back(input))
-                })
+                .filter(|r| self.callable_from_wait(r.robot_id, inputs))
                 .collect();
             waiting.sort_unstable_by_key(|r| r.robot_id);
             for task in left {
@@ -10625,7 +10618,7 @@ impl FleetCore {
         let waiting: Vec<Capabilities> = self
             .robot_views(inputs, true)
             .into_iter()
-            .filter(|r| self.wait_moves.contains_key(&r.robot_id))
+            .filter(|r| self.callable_from_wait(r.robot_id, inputs))
             .map(|r| r.capabilities)
             .collect();
         let mut freeing: Vec<Capabilities> = Vec::new();
@@ -10686,6 +10679,21 @@ impl FleetCore {
             });
         }
         interrupts
+    }
+
+    /// Whether `robot`, on its way to a wait node, can be called back for work
+    /// now: its move is accepted, it is not giving way (stopped at the end of
+    /// its release, it may still stand in the way it moves out of), and it may
+    /// be called back from where it stands. Both calling a robot back and
+    /// letting a charging robot go for work judge by this, so neither counts
+    /// on a robot the other would not call. See ADR-095.
+    fn callable_from_wait(&self, robot: Uuid, inputs: &[RobotInput]) -> bool {
+        self.wait_moves.get(&robot).is_some_and(|w| w.accepted)
+            && !self.giving_way.contains_key(&robot)
+            && inputs
+                .iter()
+                .find(|i| i.robot_id == robot)
+                .is_some_and(|input| self.may_be_called_back(input))
     }
 
     /// Whether `input`'s robot, on its way to a wait node, may be called back
@@ -21760,17 +21768,58 @@ pub(crate) mod tests {
             });
             (cancelled, core.charge_assignments[&robot].stage)
         };
-        assert_eq!(tick(0.7, false), (true, ChargeStage::Releasing));
+        assert_eq!(tick(0.85, false), (true, ChargeStage::Releasing));
         assert_eq!(
-            tick(0.5, false),
+            tick(0.75, false),
             (false, ChargeStage::Charging),
             "below the floor"
         );
         assert_eq!(
-            tick(0.7, true),
+            tick(0.85, true),
             (false, ChargeStage::Charging),
             "a free robot"
         );
+    }
+
+    /// A robot on its way to a wait node that cannot be called back, its move
+    /// not yet accepted, counts for no work: a charging robot is let go for
+    /// the work instead. One that can be called back is called, and the
+    /// charging robot charges on.
+    #[test]
+    fn a_robot_that_cannot_be_called_back_does_not_keep_a_charging_robot_on_its_charger() {
+        let run = |accepted: bool| {
+            let (charging, moving) = (Uuid::new_v4(), Uuid::new_v4());
+            let mut core = charge_core();
+            core.begin_tick(&[charge_input(charging, 0.0, 0.0, true, 0.2, vec![])]);
+            core.charge_assignments
+                .get_mut(&charging)
+                .expect("a charge cycle")
+                .stage = ChargeStage::Charging;
+            core.wait_moves.insert(
+                moving,
+                ParkMove {
+                    task: Uuid::new_v4(),
+                    node: "A".to_owned(),
+                    accepted,
+                },
+            );
+            let (mission, _) = nav_mission_to("M");
+            core.submit_mission(mission).unwrap();
+            let d = core.begin_tick(&[
+                charge_input(charging, 20.0, 0.0, false, 0.85, vec![]),
+                charge_input(moving, 10.0, 0.0, false, 0.8, vec![]),
+            ]);
+            let charge_task = core.charge_assignments[&charging].charge_task;
+            d.interrupts.iter().any(|i| {
+                i.robot_id == charging
+                    && i.interrupt
+                        == Interrupt::CancelTask {
+                            task_id: charge_task,
+                        }
+            })
+        };
+        assert!(run(false), "not accepted: the charging robot is let go");
+        assert!(!run(true), "accepted: the robot on its way is called back");
     }
 
     /// A [`charge_core`] with `robot` charging on its charger.

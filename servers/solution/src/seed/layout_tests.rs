@@ -703,6 +703,104 @@ fn the_link_stretch_table_on_the_battery_site() {
     assert!(!spans.is_empty());
 }
 
+/// Which nodes each charger's contact interferes with on the battery site run
+/// by 200 robots. A pair with a path node means a robot charging there holds
+/// that aisle node from traffic for as long as it charges. Run with
+/// `--ignored --nocapture`.
+#[test]
+#[ignore = "measurement, prints the chargers' interfering pairs"]
+fn the_chargers_interfering_pairs_on_the_200_robot_battery_site() {
+    use crate::entities::gate_checks::Layout;
+    use probe_world::{ModelOutline, SiteLink, SiteNode, interfering_pairs};
+
+    let (spec, site, _) = battery(200);
+    let doc = overlay(&site);
+    let layout = Layout::read(doc.as_object().unwrap());
+    let side_m = 0.3;
+    let front = field_front_margin(&spec).unwrap_or(side_m);
+    let models: Vec<ModelOutline> = site
+        .models
+        .iter()
+        .map(|m| ModelOutline {
+            id: m.name.clone(),
+            length_m: m.length,
+            width_m: m.width,
+            side_margin_m: side_m,
+            front_margin_m: front,
+            turns_on_spot: true,
+        })
+        .collect();
+    let nodes: Vec<SiteNode<'_>> = layout
+        .nodes
+        .iter()
+        .filter_map(|(&id, pos)| {
+            let [x, y] = (*pos)?;
+            Some(SiteNode {
+                id,
+                x,
+                y,
+                stands: true,
+                turns: true,
+            })
+        })
+        .collect();
+    let links: Vec<SiteLink<'_>> = layout
+        .links
+        .iter()
+        .map(|l| SiteLink {
+            from: l.from,
+            to: l.to,
+            curve: l.curve.as_ref(),
+            drive: l.drive.unwrap_or_default(),
+        })
+        .collect();
+    let pairs = interfering_pairs(&nodes, &links, &models, |_, _| true);
+    let charger = |id: &str| id.contains("-CHG-");
+    let mut with_path: BTreeMap<String, Vec<(String, f64)>> = BTreeMap::new();
+    let mut with_charger = 0;
+    for p in &pairs {
+        match (charger(&p.a), charger(&p.b)) {
+            (true, true) => with_charger += 1,
+            (true, false) => with_path
+                .entry(p.a.clone())
+                .or_default()
+                .push((p.b.clone(), p.distance_m)),
+            (false, true) => with_path
+                .entry(p.b.clone())
+                .or_default()
+                .push((p.a.clone(), p.distance_m)),
+            (false, false) => {}
+        }
+    }
+    let contacts = nodes.iter().filter(|n| charger(n.id)).count();
+    println!(
+        "charger contacts {contacts} · paired with a path node {} · charger-charger pairs \
+         {with_charger} · all pairs {}",
+        with_path.len(),
+        pairs.len()
+    );
+    for (contact, partners) in with_path.iter().take(12) {
+        println!("  {contact}: {partners:?}");
+    }
+    // A robot driving an aisle link past a charger can reach a robot charging
+    // there though the two nodes stand far enough apart.
+    let spans = probe_world::interfering_link_nodes(&nodes, &links, &models, |_, _| true);
+    let mut past: BTreeMap<&str, Vec<(&str, &str)>> = BTreeMap::new();
+    for p in spans.iter().filter(|p| charger(&p.node)) {
+        past.entry(p.node.as_str())
+            .or_default()
+            .push((p.from.as_str(), p.to.as_str()));
+    }
+    println!(
+        "link-node pairs {} · charger contacts a link passes {} of {contacts}",
+        spans.len(),
+        past.len()
+    );
+    for (contact, links) in past.iter().take(12) {
+        println!("  {contact}: {links:?}");
+    }
+}
+
 /// A spec that names how many robots a bay holds lays out a process line per
 /// that many robots, side by side, and the gate passes the whole site.
 #[test]
