@@ -3675,6 +3675,18 @@ pub const CHARGE_TRIP_LATE_CODE: &str = "robot_charge_trip_late";
 /// timeline; it stands as no alarm, as nothing is wrong. See ADR-085.
 pub const CHARGE_HANDED_OVER_CODE: &str = "robot_charge_handed_over";
 
+/// A robot needs charging and has had no charge cycle for
+/// [`CHARGE_WAITING_AFTER_MS`], for none of the reasons the other charge alarms
+/// name (a payload aboard, no charger it fits, a stopped or failed charge, a
+/// fault): every charger it fits is taken (`no_free_charger`), it waits for a
+/// charger handed to it (`handed`), or it is moving aside or to a wait node
+/// (`moving_aside`). It is not wrong in itself, as chargers are fewer than
+/// robots, but a robot whose battery runs down unseen stops the line it
+/// stands in. It clears once the robot starts a charge cycle or no longer
+/// needs one. Its grade rises with the charge as [`CHARGE_HELD_LADEN_CODE`]'s
+/// does. See ADR-085.
+pub const CHARGE_WAITING_CODE: &str = "robot_charge_waiting";
+
 /// The `SoC` (12 %) below which a robot on its way to charge is taken to reach
 /// its charger too late: about five minutes of drain above the band a robot
 /// stops in for its battery by default (8 %). See [`CHARGE_TRIP_LATE_CODE`].
@@ -4645,6 +4657,17 @@ const TRIP_SWITCH_GAIN_S: f64 = 60.0;
 /// [`FleetCore::hand_over_charger`].
 const HANDOVER_MARGIN_SOC: f64 = 0.10;
 
+/// How long (sim ms) a charger handed to a robot is held for it. Past that the
+/// robot looks again, to another free charger or another hand-over: a charger
+/// it cannot start at, with a robot still standing on it, would otherwise
+/// keep it waiting while its battery runs out.
+const HANDED_HOLD_MS: u64 = 60_000;
+
+/// How long (sim ms) a robot may need charging with no charge cycle before
+/// [`CHARGE_WAITING_CODE`] stands: past the ticks between one cycle ending and
+/// the next starting.
+const CHARGE_WAITING_AFTER_MS: u64 = 60_000;
+
 /// The `SoC` a robot draining at `rate` (per sim ms) is taken to reach a
 /// charger `eta_s` seconds away with, the waits on the way allowed for.
 fn arrival_soc(soc: f64, rate: f64, eta_s: f64) -> f64 {
@@ -4918,13 +4941,17 @@ pub struct FleetCore {
     /// another is free.
     trip_left: HashMap<Uuid, ChargerId>,
     /// Chargers given up to a robot that needs one more, keyed by that robot:
-    /// held for it until it starts its cycle there or no longer needs one.
-    /// See [`hand_over_charger`](Self::hand_over_charger).
-    handed: BTreeMap<Uuid, ChargerId>,
+    /// held for it, from the sim time (ms) it was handed, until it starts a
+    /// cycle, no longer needs one or [`HANDED_HOLD_MS`] pass. See
+    /// [`hand_over_charger`](Self::hand_over_charger).
+    handed: BTreeMap<Uuid, (ChargerId, u64)>,
     /// Sim time (ms) each robot last looked for a charger to be handed, so
     /// one waiting routes to the others' chargers every [`TRIP_CHECK_MS`]
     /// rather than every tick.
     handover_checked: HashMap<Uuid, u64>,
+    /// Sim time (ms) each robot that needs charging has gone without a charge
+    /// cycle since. See [`CHARGE_WAITING_CODE`].
+    charge_waiting_since: HashMap<Uuid, u64>,
     /// The jump each robot's `SoC` made while charging, until it next charges
     /// to its target. See [`CHARGE_SOC_JUMP_CODE`].
     soc_jumps: HashMap<Uuid, SocJump>,
@@ -5396,6 +5423,7 @@ impl FleetCore {
             trip_left: HashMap::new(),
             handed: BTreeMap::new(),
             handover_checked: HashMap::new(),
+            charge_waiting_since: HashMap::new(),
             soc_jumps: HashMap::new(),
             stopped_charges: BTreeMap::new(),
             failed_charges: BTreeMap::new(),
@@ -9875,8 +9903,8 @@ impl FleetCore {
     /// Raises, for each robot, what its last charge ended on or what keeps it
     /// from any charger: [`CHARGE_STOPPED_CODE`], [`CHARGE_FAILED_CODE`],
     /// [`CHARGE_SOC_JUMP_CODE`], [`CHARGE_TRIP_LATE_CODE`],
-    /// [`PULLED_OFF_CHARGER_CODE`] and [`CHARGE_HELD_UNFIT_CODE`], and clears
-    /// each once it no longer holds. A
+    /// [`PULLED_OFF_CHARGER_CODE`], [`CHARGE_HELD_UNFIT_CODE`] and
+    /// [`CHARGE_WAITING_CODE`], and clears each once it no longer holds. A
     /// silent robot's stand as they are.
     fn signal_charge_trouble(&mut self, inputs: &[RobotInput]) {
         let now = self.clock.sim_time_ms();
@@ -9893,6 +9921,7 @@ impl FleetCore {
                 Some((step, open))
             })
             .collect();
+        let carrying = self.carrying_robots();
         for input in inputs.iter().filter(|i| !i.silent) {
             let robot = input.robot_id;
             let source = robot.to_string();
@@ -9978,9 +10007,73 @@ impl FleetCore {
             let alarm = self.trip_late_alarm(input, now);
             self.stand_alarm(CHARGE_TRIP_LATE_CODE, &source, alarm);
 
-            let alarm = self.unfit_for_chargers(input, &stands, now);
-            self.stand_alarm(CHARGE_HELD_UNFIT_CODE, &source, alarm);
+            let unfit = self.unfit_for_chargers(input, &stands, now);
+            let named = unfit.is_some() || held;
+            self.stand_alarm(CHARGE_HELD_UNFIT_CODE, &source, unfit);
+
+            let alarm = self.charge_waiting_alarm(input, named, &carrying, now);
+            self.stand_alarm(CHARGE_WAITING_CODE, &source, alarm);
         }
+    }
+
+    /// The [`CHARGE_WAITING_CODE`] alarm for `input`'s robot once it has needed
+    /// charging with no charge cycle for [`CHARGE_WAITING_AFTER_MS`], unless
+    /// another alarm already says why (`named`, a fault or a refused-work alarm
+    /// among them) or it carries a payload toward its drop.
+    fn charge_waiting_alarm(
+        &mut self,
+        input: &RobotInput,
+        named: bool,
+        carrying: &HashSet<Uuid>,
+        now: u64,
+    ) -> Option<Alarm> {
+        let robot = input.robot_id;
+        let waits = input.battery.is_finite()
+            && input.battery <= self.low_soc
+            && !input.tripped
+            && !named
+            && !self.charge_assignments.contains_key(&robot)
+            && !self.laden.contains(&robot)
+            && !carrying.contains(&robot)
+            && !self.stopped_charges.contains_key(&robot)
+            && !self.failed_charges.contains_key(&robot)
+            && !self.off_graph.contains(&robot)
+            && !self.stranded.contains(&robot);
+        if !waits {
+            self.charge_waiting_since.remove(&robot);
+            return None;
+        }
+        let since = *self.charge_waiting_since.entry(robot).or_insert(now);
+        if now.saturating_sub(since) < CHARGE_WAITING_AFTER_MS {
+            return None;
+        }
+        let source = robot.to_string();
+        let mut params = alarm_params([
+            ("battery", format!("{:.0}", input.battery * 100.0)),
+            ("waiting_s", (now.saturating_sub(since) / 1000).to_string()),
+        ]);
+        let (variant, message) = if let Some((charger, _)) = self.handed.get(&robot) {
+            params.insert("charger".to_owned(), charger.to_string());
+            (
+                "handed",
+                "the robot needs charging and waits for the charger another robot gave up to it",
+            )
+        } else if self.wait_moves.contains_key(&robot) || self.park_moves.contains_key(&robot) {
+            (
+                "moving_aside",
+                "the robot needs charging and is moving aside or to a wait node; it is called \
+                 back to charge once a charger is free",
+            )
+        } else {
+            (
+                "no_free_charger",
+                "the robot needs charging and every charger it fits is taken; it is sent to \
+                 the first one freed",
+            )
+        };
+        params.insert("variant".to_owned(), variant.to_owned());
+        let grade = self.held_charge_grade(CHARGE_WAITING_CODE, &source, input.battery);
+        Some(Alarm::new(CHARGE_WAITING_CODE, grade, message, &source, now).with_params(params))
     }
 
     /// The [`CHARGE_TRIP_LATE_CODE`] alarm for `input`'s robot while it is on
@@ -10525,6 +10618,13 @@ impl FleetCore {
     /// than by asking the scheduler: allocation may keep state, and a robot
     /// called back may still be passed over for another when it stops.
     ///
+    /// A robot that needs charging, sent aside or to wait because no charger
+    /// was free, is called back as well once one is free for it: a wait move
+    /// keeps a robot from its charge cycle until it ends, and the nearest node
+    /// that clears another robot's way can be minutes off while its battery
+    /// runs down. Its charge trip moves it out of the way as the wait move
+    /// would. See ADR-085.
+    ///
     /// A robot that drives by releases is not stopped where it is: its release
     /// is grown no further, and its move is cancelled once it stands at the end
     /// of what it was let drive, a node it faces the link it came along on, so
@@ -10563,6 +10663,26 @@ impl FleetCore {
                 };
                 picked.push(waiting.swap_remove(at).robot_id);
             }
+        }
+        if !self.wait_moves.is_empty() {
+            let carrying = self.carrying_robots();
+            let mut to_charge: Vec<Uuid> = inputs
+                .iter()
+                .filter(|input| {
+                    !picked.contains(&input.robot_id)
+                        && input.battery.is_finite()
+                        && input.battery <= self.low_soc
+                        && !input.tripped
+                        && input.reported_fault.is_clear()
+                        && !carrying.contains(&input.robot_id)
+                        && !self.charge_assignments.contains_key(&input.robot_id)
+                        && self.callable_from_wait(input.robot_id, inputs)
+                        && self.pick_free_charger(input, inputs).is_some()
+                })
+                .map(|input| input.robot_id)
+                .collect();
+            to_charge.sort_unstable();
+            picked.extend(to_charge);
         }
         self.calling_back.retain(|robot, _| picked.contains(robot));
         let mut called = Vec::new();
@@ -11541,8 +11661,11 @@ impl FleetCore {
     /// for one past the few routed, or none routed to).
     ///
     /// A charger [handed](Self::hand_over_charger) to another robot is not
-    /// free; one handed to this robot is the only one it takes, and none while
-    /// it is still being freed. A charger the robot last gave up on its way to
+    /// free. One handed to this robot is the one it takes while the robot that
+    /// gave it up still frees it; once freed but not to be started at — a
+    /// robot standing on it, its stand closed — any other free one is taken:
+    /// the hand-over is for the robot short of charge, never a reason for it
+    /// to wait. A charger the robot last gave up on its way to
     /// it is passed over while another is free, as one its last charge ended
     /// at is.
     fn pick_free_charger(
@@ -11588,16 +11711,8 @@ impl FleetCore {
             .chargers
             .iter()
             .filter_map(|c| {
-                let free = c.readout().status.is_assignable()
-                    && !self
-                        .charge_assignments
-                        .values()
-                        .any(|a| a.charger == *c.id())
-                    && !self
-                        .handed
-                        .iter()
-                        .any(|(robot, held)| *robot != input.robot_id && held == c.id());
-                if !free {
+                if !c.readout().status.is_assignable() || self.charger_held(c.id(), input.robot_id)
+                {
                     return None;
                 }
                 let step = self
@@ -11627,10 +11742,14 @@ impl FleetCore {
             (false, Some(node)) => self.time_to(input, node).unwrap_or(f64::INFINITY),
             (false, None) => f64::INFINITY,
         };
-        if let Some(held) = self.handed.get(&input.robot_id) {
-            let at = free.iter().position(|f| f.0.id() == held)?;
-            let (charger, step, here, node, _) = free.swap_remove(at);
-            return Some((charger.id().clone(), step, eta_of(here, node.as_ref())));
+        if let Some((held, _)) = self.handed.get(&input.robot_id) {
+            if let Some(at) = free.iter().position(|f| f.0.id() == held) {
+                let (charger, step, here, node, _) = free.swap_remove(at);
+                return Some((charger.id().clone(), step, eta_of(here, node.as_ref())));
+            }
+            if self.charge_assignments.values().any(|a| a.charger == *held) {
+                return None;
+            }
         }
         // The charger it stands on first; then the one it reaches soonest. The
         // few nearest by straight line are routed, as the rest are rarely
@@ -11678,6 +11797,18 @@ impl FleetCore {
                 Some(lead / travel.cruise_mps + on)
             })
             .min_by(f64::total_cmp)
+    }
+
+    /// Whether `charger` is kept from `robot`: another robot's charge cycle
+    /// holds it, or it was [handed](Self::hand_over_charger) to another robot.
+    fn charger_held(&self, charger: &ChargerId, robot: Uuid) -> bool {
+        self.charge_assignments
+            .values()
+            .any(|a| a.charger == *charger)
+            || self
+                .handed
+                .iter()
+                .any(|(taker, (held, _))| *taker != robot && held == charger)
     }
 
     /// Whether `input`'s robot can charge at a charger whose port has it run
@@ -11832,10 +11963,13 @@ impl FleetCore {
 
     /// Lets go of the chargers [handed](Self::hand_over_charger) to robots
     /// that no longer wait for them: started elsewhere, charged enough, gone
-    /// from the fleet or out of service. A robot giving up its own trip for
-    /// the one handed to it still waits.
+    /// from the fleet or out of service, or held [`HANDED_HOLD_MS`] already.
+    /// A robot giving up its own trip for the one handed to it still waits.
     fn settle_handed(&mut self, inputs: &[RobotInput]) {
         let low_soc = self.low_soc;
+        let now = self.clock.sim_time_ms();
+        self.handed
+            .retain(|_, (_, since)| now.saturating_sub(*since) < HANDED_HOLD_MS);
         let waiting: HashSet<Uuid> = inputs
             .iter()
             .filter(|input| match self.charge_assignments.get(&input.robot_id) {
@@ -11967,9 +12101,12 @@ impl FleetCore {
     /// Only a robot at [`CHARGE_HELD_DANGER_SOC`] or below takes one. Of the
     /// robots on their way — not yet at their charger, not short themselves,
     /// holding [`HANDOVER_MARGIN_SOC`] more than `taker` — whose charger
-    /// `taker` fits, the one whose charger `taker` reaches soonest gives it up,
-    /// if `taker` reaches it within `within_s` (the trip it is on, when it has
-    /// one). The charger is held for `taker` while the other robot frees it;
+    /// `taker` fits, the one whose charger `taker` reaches soonest gives it up.
+    /// A `taker` already on a trip of `within_s` seconds takes one only as a
+    /// late robot switches chargers, when it is reached clearly sooner
+    /// ([`TRIP_SWITCH_SHARE`], [`TRIP_SWITCH_GAIN_S`]): its new trip is often
+    /// late as well, and a few seconds gained would pass it from charger to
+    /// charger. The charger is held for `taker` while the other robot frees it;
     /// that robot queues again at once and, with charge to spare, takes the
     /// next free charger. Without this the order robots set off in decides who
     /// charges: one that left at 30 % keeps its charger ahead of one that came
@@ -12025,7 +12162,11 @@ impl FleetCore {
             .filter_map(|(robot, charger, node, _)| {
                 Some((robot, charger, self.time_to(taker, &node)?))
             })
-            .filter(|(.., eta)| within_s.is_none_or(|within| *eta < within))
+            .filter(|(.., eta)| {
+                within_s.is_none_or(|within| {
+                    *eta <= within * TRIP_SWITCH_SHARE && *eta <= within - TRIP_SWITCH_GAIN_S
+                })
+            })
             .min_by(|a, b| a.2.total_cmp(&b.2));
         let Some((giver, charger, eta)) = pick else {
             return Vec::new();
@@ -12033,7 +12174,7 @@ impl FleetCore {
         let Some(stop) = self.give_up_trip(giver) else {
             return Vec::new();
         };
-        self.handed.insert(taker.robot_id, charger.clone());
+        self.handed.insert(taker.robot_id, (charger.clone(), now));
         tracing::info!(
             %giver, taker = %taker.robot_id, %charger, eta_s = eta,
             "a robot on its way to charge gives its charger up to one that needs it more",
@@ -21986,10 +22127,15 @@ pub(crate) mod tests {
     /// A long line, A (0) – M (100) – B (400), with the charger `near` at A
     /// and `far` at B.
     fn trip_core() -> FleetCore {
+        trip_core_to(400.0)
+    }
+
+    /// [`trip_core`] with B, and the charger `far`, at `b_x`.
+    fn trip_core_to(b_x: f64) -> FleetCore {
         let nodes = vec![
             node("A", 0.0, 0.0),
             node("M", 100.0, 0.0),
-            node("B", 400.0, 0.0),
+            node("B", b_x, 0.0),
         ];
         let graph = RouteGraph::from_nodes_and_links(
             nodes,
@@ -22002,7 +22148,7 @@ pub(crate) mod tests {
         )
         .with_world(graph, vec![])
         .with_charger(Box::new(StubCharger::new("near", (0.0, 0.0), 7_000.0)))
-        .with_charger(Box::new(StubCharger::new("far", (400.0, 0.0), 7_000.0)))
+        .with_charger(Box::new(StubCharger::new("far", (b_x, 0.0), 7_000.0)))
         .with_energy_policy(0.3, 0.9)
     }
 
@@ -22119,6 +22265,152 @@ pub(crate) mod tests {
         };
         assert_eq!(run(0.28), (true, Some(true)));
         assert_eq!(run(0.18), (false, None), "too little to spare");
+    }
+
+    /// A robot short of charge already on its way to a charger takes another
+    /// robot's only when it reaches that one clearly sooner, as a late robot
+    /// switches chargers: a few seconds gained would pass it from charger to
+    /// charger while its battery runs down.
+    #[test]
+    fn a_robot_on_a_late_trip_takes_a_charger_only_when_clearly_sooner() {
+        let run = |b_x: f64| {
+            let (giver, taker) = (Uuid::new_v4(), Uuid::new_v4());
+            // At M, facing neither way: either trip starts with the same turn.
+            let taker_at = |available: bool| RobotInput {
+                theta: std::f64::consts::FRAC_PI_2,
+                ..charge_input(taker, 100.0, 0.0, available, 0.14, vec![])
+            };
+            let giver_at = |available: bool| RobotInput {
+                theta: std::f64::consts::PI,
+                ..charge_input(giver, 50.0, 0.0, available, 0.28, vec![])
+            };
+            let mut core = trip_core_to(b_x);
+            core.begin_tick(&[giver_at(true)]);
+            core.finish_tick();
+            core.begin_tick(&[giver_at(false), taker_at(true)]);
+            core.finish_tick();
+            assert_eq!(core.charge_assignments[&giver].charger.0, "near");
+            assert_eq!(core.charge_assignments[&taker].charger.0, "far");
+            let nav = core.charge_assignments[&giver].nav_task;
+            for robot in [giver, taker] {
+                core.charge_assignments
+                    .get_mut(&robot)
+                    .expect("a charge cycle")
+                    .stage = ChargeStage::EnRoute;
+            }
+            // 1 % a second: every trip it could make is short.
+            core.drain_rates.insert(taker, 0.000_01);
+            let d = core.begin_tick(&[giver_at(false), taker_at(false)]);
+            core.finish_tick();
+            d.interrupts.iter().any(|i| {
+                i.robot_id == giver && i.interrupt == Interrupt::CancelTask { task_id: nav }
+            })
+        };
+        assert!(run(400.0), "A 100 m off against B 300 m: handed over");
+        assert!(!run(220.0), "A 100 m off against B 120 m: kept");
+    }
+
+    /// A charger handed to a robot that, once freed, it cannot start at — a
+    /// robot standing on it — does not keep that robot from another free one.
+    #[test]
+    fn a_handed_charger_that_cannot_be_started_at_leaves_the_robot_free_to_take_another() {
+        let (taker, standing) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut core = trip_core();
+        core.handed.insert(taker, (ChargerId("near".to_owned()), 0));
+        let d = core.begin_tick(&[
+            charge_input(taker, 100.0, 0.0, true, 0.1, vec![]),
+            charge_input(standing, 0.0, 0.0, true, 0.8, vec![]),
+        ]);
+        core.finish_tick();
+        let to = d
+            .dispatches
+            .iter()
+            .find(|i| i.robot_id == taker)
+            .and_then(|i| i.spec.target.as_ref().map(TaskBinding::place));
+        assert_eq!(to, Some("B"), "{:?}", d.dispatches);
+        assert!(core.handed.is_empty());
+    }
+
+    /// A robot that needs charging, on its way to a wait node, is called back
+    /// once a charger is free for it: the wait move would keep it from its
+    /// charge cycle until it ends.
+    #[test]
+    fn a_robot_that_needs_charging_is_called_back_from_its_wait_move() {
+        let robot = Uuid::new_v4();
+        let mut core = trip_core();
+        let task = Uuid::new_v4();
+        core.wait_moves.insert(
+            robot,
+            ParkMove {
+                task,
+                node: "B".to_owned(),
+                accepted: true,
+            },
+        );
+        let d = core.begin_tick(&[charge_input(robot, 100.0, 0.0, false, 0.2, vec![])]);
+        core.finish_tick();
+        assert!(
+            d.interrupts
+                .iter()
+                .any(|i| i.robot_id == robot
+                    && i.interrupt == Interrupt::CancelTask { task_id: task }),
+            "{:?}",
+            d.interrupts
+        );
+        assert!(
+            !core.charge_assignments.contains_key(&robot),
+            "once its move ends"
+        );
+    }
+
+    /// A robot that needs charging and has had no charge cycle for
+    /// [`CHARGE_WAITING_AFTER_MS`], every charger it fits taken, stands
+    /// [`CHARGE_WAITING_CODE`] until it is sent to one; a charger handed to it
+    /// is held no longer than [`HANDED_HOLD_MS`].
+    #[test]
+    fn a_robot_that_needs_charging_with_no_charge_cycle_stands_charge_waiting() {
+        let (robot, at_near, at_far) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let mut core = trip_core();
+        core.handed.insert(robot, (ChargerId("near".to_owned()), 0));
+        let ticks = usize::try_from(CHARGE_WAITING_AFTER_MS / DEFAULT_TICK_DT_MS).expect("ticks");
+        let robots = |far_taken: bool| {
+            vec![
+                charge_input(robot, 100.0, 0.0, true, 0.1, vec![]),
+                charge_input(at_near, 0.0, 0.0, true, 0.8, vec![]),
+                charge_input(
+                    at_far,
+                    if far_taken { 400.0 } else { 160.0 },
+                    0.0,
+                    true,
+                    0.8,
+                    vec![],
+                ),
+            ]
+        };
+        for _ in 0..ticks - 1 {
+            core.begin_tick(&robots(true));
+            core.finish_tick();
+        }
+        assert!(
+            standing(&core, CHARGE_WAITING_CODE, robot).is_none(),
+            "not yet"
+        );
+        for _ in 0..2 {
+            core.begin_tick(&robots(true));
+            core.finish_tick();
+        }
+        let alarm = standing(&core, CHARGE_WAITING_CODE, robot).expect("raised");
+        assert_eq!(alarm.params["variant"], "no_free_charger");
+        assert_eq!(alarm.grade, AlarmGrade::Danger);
+        assert!(core.handed.is_empty(), "held no longer");
+
+        core.begin_tick(&robots(false));
+        core.finish_tick();
+        assert!(core.charge_assignments.contains_key(&robot));
+        assert!(
+            standing(&core, CHARGE_WAITING_CODE, robot).is_none(),
+            "sent to charge"
+        );
     }
 
     /// [`charge_core`] with `edit` applied to its nodes and `zones` drawn.
