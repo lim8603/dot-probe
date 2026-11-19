@@ -23,8 +23,8 @@ export interface NearestNode {
   left: number;
   /**
    * Radians the robot must turn to face the reference direction, counterclockwise positive, in
-   * (-π, π]. The reference is the way a link drives into the node; a node only links leave is
-   * met the way its first link drives off.
+   * (-π, π]. The reference is the way a robot faces as a link brings it into the node; a node only
+   * links leave is met the way a robot faces setting off on its first link.
    */
   turn: number;
   /** Whether the reference is a link coming in or, failing one, a link going out. */
@@ -47,7 +47,7 @@ function fold(angle: number): number {
 }
 
 /**
- * The direction a link drives at one of its ends, radians counterclockwise. A clamped curve leaves
+ * The direction a link runs at one of its ends, radians counterclockwise. A clamped curve leaves
  * its first control point toward the second and reaches its last from the one before, so the end
  * legs of the control polygon give the tangents; a straight link runs from node to node.
  */
@@ -65,6 +65,23 @@ function endDirection(
   const to = at(link.to);
   if (!from || !to || (from.x === to.x && from.y === to.y)) return null;
   return Math.atan2(to.y - from.y, to.x - from.x);
+}
+
+/**
+ * The way a robot faces at one end of a link, radians counterclockwise: the direction the link runs
+ * there turned by the link's `orientation` (a link driven in reverse adds π), or that orientation
+ * itself on a link that holds one heading in the map frame. The fleet sets a robot off by the same
+ * rule, so a person lining a robot up by hand meets the heading it will check.
+ */
+function endFacing(
+  link: OverlayLink,
+  end: 'from' | 'to',
+  at: (id: string) => { x: number; y: number } | undefined,
+): number | null {
+  const orientation = link.drive?.orientation ?? 0;
+  if (link.drive?.orientation_type === 'global') return orientation;
+  const direction = endDirection(link, end, at);
+  return direction === null ? null : direction + orientation;
 }
 
 /**
@@ -98,8 +115,8 @@ export function nearestNode(
     links
       .filter((l) => l[end] === node.id)
       .flatMap((l) => {
-        const direction = endDirection(l, end, at);
-        return direction === null ? [] : [{ turn: fold(direction - robot.theta), other: end === 'to' ? l.from : l.to }];
+        const facing = endFacing(l, end, at);
+        return facing === null ? [] : [{ turn: fold(facing - robot.theta), other: end === 'to' ? l.from : l.to }];
       });
   const incoming = candidates('to');
   const via: 'in' | 'out' = incoming.length > 0 ? 'in' : 'out';
