@@ -76,6 +76,7 @@ const TickMark = memo(function TickMark({
   isLive,
   onEnter,
   onScrub,
+  robotName,
 }: {
   event: FleetEvent;
   /** Position on the tick layer, in percent of the track width. */
@@ -85,6 +86,8 @@ const TickMark = memo(function TickMark({
   isLive: boolean;
   onEnter: (atMs?: number) => void;
   onScrub: (ms: number) => void;
+  /** Names the robots an event's values name by id. */
+  robotName?: (robotId: string) => string | null;
 }) {
   const { t } = useTranslation('fleet');
   const theme = useTheme();
@@ -106,7 +109,7 @@ const TickMark = memo(function TickMark({
             {[eventHeadline(t, event), who].filter(Boolean).join(' · ')}
           </Typography>
           <Typography sx={{ fontSize: fs.tag, opacity: 0.8, fontVariantNumeric: 'tabular-nums' }}>
-            {[clock, eventDetail(t, event)].filter(Boolean).join(' · ')}
+            {[clock, eventDetail(t, event, robotName)].filter(Boolean).join(' · ')}
           </Typography>
         </Box>
       }
@@ -402,6 +405,7 @@ export default function RewindBar({
                     isLive={isLive}
                     onEnter={onEnter}
                     onScrub={onScrub}
+                    robotName={robotName}
                   />
                 );
               })}

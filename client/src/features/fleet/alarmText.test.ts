@@ -96,6 +96,52 @@ describe('alarmSentence', () => {
     }
   });
 
+  it('words a robot late on its way to charge by why it is late, and reads an unknown reason as late alone', () => {
+    const params = { charger: 'CH-1', eta_s: '240', arrive_pct: '6', drain_pct_h: '41' };
+    for (const lng of ['ko', 'en', 'zh']) {
+      const t = tOf(lng);
+      const short = alarmSentence(t, 'robot_charge_trip_late', { ...params, reason: 'short' }, 'server words')!;
+      const stalled = alarmSentence(t, 'robot_charge_trip_late', { ...params, reason: 'stalled' }, 'server words')!;
+      const unknown = alarmSentence(t, 'robot_charge_trip_late', { ...params, reason: 'new' }, 'server words')!;
+      for (const text of [short, stalled, unknown]) {
+        expect(text).not.toBe('server words');
+        expect(text).toContain('CH-1');
+        expect(text).toContain('6%');
+        expect(text).toContain('240');
+      }
+      // Only the drain rate says why the charge falls short.
+      expect(short).toContain('41%');
+      expect(stalled).not.toContain('41%');
+      expect(new Set([short, stalled, unknown]).size).toBe(3);
+    }
+  });
+
+  it('names the robot a charger was handed over to, not its id', () => {
+    const taker = '33333333-3333-4333-8333-333333333333';
+    const params = { charger: 'CH-2', to_robot: taker };
+    const named = (id: string) => (id === taker ? 'AMR-07' : null);
+    for (const lng of ['ko', 'en', 'zh']) {
+      const text = alarmSentence(tOf(lng), 'robot_charge_handed_over', params, 'server words', named)!;
+      expect(text).toContain('AMR-07');
+      expect(text).toContain('CH-2');
+      expect(text).not.toContain(taker);
+    }
+    // A robot the roster does not know reads as its id's start, as an alarm's subject does.
+    expect(alarmSentence(tOf('en'), 'robot_charge_handed_over', params, 'x')).toContain('33333333');
+    expect(alarmSentence(tOf('en'), 'robot_charge_handed_over', params, 'x')).not.toContain(taker);
+  });
+
+  it('names a robot only where a value is its id: the same key holds a time zone on another code', () => {
+    const robot = '44444444-4444-4444-8444-444444444444';
+    const named = () => 'AMR-09';
+    expect(
+      alarmSentence(tOf('en'), 'door_left_open', { robot, task: 't', stage: '2' }, 'x', named),
+    ).toContain('AMR-09');
+    const zone = alarmSentence(tOf('en'), 'robot_utc_offset_mismatch', { robot: '+09:00', fleet: '+00:00' }, 'x', named);
+    expect(zone).toContain('+09:00');
+    expect(zone).not.toContain('AMR-09');
+  });
+
   it('says a robot lost while holding work keeps that work from other robots, and how long it has been', () => {
     for (const lng of ['ko', 'en', 'zh']) {
       const holding = alarmSentence(tOf(lng), 'robot_comms_lost', { variant: 'holding', after_min: '5' }, 'x');
