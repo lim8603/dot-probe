@@ -37,7 +37,10 @@ Through every scene:
 
 and a fade past the robot's keep-alive is heard as CONDUIT-01's FLEET_LINK_LOST
 once the link is back, then lowered, while a fade past the fleet's offline
-threshold raises robot_comms_lost on it, cleared once it is heard.
+threshold raises robot_comms_lost on it, cleared once it is heard. At the end,
+each fade of 4 s or more is one link drop in the fleet's ledger, starting and
+lasting as the fade did and carrying the link last reported, and CONDUIT-02,
+never faded, has none.
 
 The robots read their link off the dev field (`deploy/robot-sim/signal-dev.toml`),
 which fades no link on its own, and the fleet's frames carry what they read:
@@ -67,6 +70,7 @@ every expectation held.
 
 import argparse
 import math
+import subprocess
 import sys
 import time
 import uuid
@@ -93,6 +97,15 @@ COMMS_LOST = "robot_comms_lost"
 PROTECTIVE = ("SAFETY_FIELD_HW_PROTECTIVE", "SAFETY_FIELD_SW_PROTECTIVE")
 # The dev field's access points (deploy/robot-sim/signal-dev.toml).
 AP_WEST, AP_EAST = "02:00:00:00:00:11", "02:00:00:00:00:12"
+# The dev order ledger the fleet records its link drops in (run-local-stack.ps1).
+LEDGER_CONTAINER, LEDGER_DB = "probe-timescale", "probe_fleet"
+# The fleet records a gap of 3 s or more in a robot's reports; a fade this long
+# leaves one whichever way the reports either side of it fall.
+DROP_HEARD_S = 4.0
+# How far a drop's recorded start and length may sit from the fade's: the last
+# report before it and the first after it come up to a report interval apart.
+DROP_START_SLACK_S = 2.0
+DROP_LENGTH_SLACK_S = 2.5
 
 
 class World:
@@ -111,7 +124,8 @@ class World:
         self.task_seen: dict[tuple[str, str], float] = {}
         self.attached: dict[str, list[str]] = defaultdict(list)
         self.still_since: dict[str, tuple[float, float, float]] = {}
-        self.alarmed_at = 0.0
+        # When an alarm last stood on each robot, by serial.
+        self.alarmed_at: dict[str, float] = {}
         self.unexplained: list[tuple[float, str, float]] = []
 
     def now(self) -> float:
@@ -152,15 +166,18 @@ class World:
             self._stops(t, frame)
 
     def _stops(self, t: float, frame: dict) -> None:
-        """Notes a robot that holds a task and has stood `still_s` with no alarm standing.
+        """Notes a robot that holds a task and has stood `still_s` with no alarm standing
+        on it.
 
         Standing is read off the pose, not the velocity: an unheard robot's frames
         repeat the velocity it last reported, often not zero. The quiet is counted
-        from the later of when the robot stopped and when an alarm last stood, so
-        an alarm lowered as the robot sets off again explains the stop it had.
+        from the later of when the robot stopped and when an alarm last stood on it,
+        so an alarm lowered as the robot sets off again explains the stop it had. An
+        alarm on another robot explains nothing here: a robot held up behind one is
+        alarmed itself once its comms or its drive stall time out.
         """
-        if frame.get("alarms"):
-            self.alarmed_at = t
+        for alarm in frame.get("alarms", []):
+            self.alarmed_at[self.name(str(alarm.get("source")))] = t
         for r in frame["robots"]:
             serial = r.get("serial_number")
             if not serial:
@@ -172,7 +189,7 @@ class World:
             if since is None or math.hypot(r["x"] - since[1], r["y"] - since[2]) > STILL_M:
                 self.still_since[serial] = (t, r["x"], r["y"])
                 continue
-            if t - max(since[0], self.alarmed_at) >= self.still_s:
+            if t - max(since[0], self.alarmed_at.get(serial, 0.0)) >= self.still_s:
                 self.unexplained.append((t, serial, t - since[0]))
                 self.say(f"{serial} stands {t - since[0]:.0f} s on its task, "
                          f"{self.still_s:.0f} s of it with no alarm standing")
@@ -202,6 +219,10 @@ class Link:
     def __init__(self, w: World):
         self.w = w
         self.faded_at: float | None = None
+        # Each fade's wall-clock start and length, s, set against the fleet's
+        # link drops at the end.
+        self.fades: list[tuple[float, float]] = []
+        self.faded_wall = 0.0
 
     def url(self) -> str:
         return f"{ROBOT_SIM}/robots/{self.w.robot_id(C1)}/causes/fleet_link_lost"
@@ -209,10 +230,12 @@ class Link:
     def fade(self) -> None:
         http("PUT", self.url(), token(), {"mode": "silent"})
         self.faded_at = self.w.now()
+        self.faded_wall = time.time()
         self.w.say(f"{C1}'s link faded")
 
     def back(self) -> None:
         http("DELETE", self.url(), token())
+        self.fades.append((self.faded_wall, time.time() - self.faded_wall))
         self.w.say(f"{C1}'s link back after {self.w.now() - self.faded_at:.1f} s")
         self.faded_at = None
 
@@ -339,11 +362,54 @@ def raised_and_cleared(w: World, code: str, raised_from: int, cleared_from: int)
     return []
 
 
+def link_drops(robot_id: str, since: float) -> list[tuple[float, float, str, str]]:
+    """The fleet's link drops for the robot from wall-clock `since` on, from its dev
+    ledger: (start, length s, medium, access point), oldest first."""
+    query = ("SELECT extract(epoch FROM started_at), duration_ms, coalesce(medium, ''), "
+             "coalesce(attach_id, '') FROM ledger.link_drops "
+             f"WHERE robot_id = '{uuid.UUID(robot_id)}' AND started_at >= to_timestamp({since}) "
+             "ORDER BY started_at")
+    out = subprocess.run(
+        ["docker", "exec", LEDGER_CONTAINER, "psql", "-U", "probe", "-d", LEDGER_DB, "-tAF|", "-c", query],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True)
+    drops = []
+    for line in out.stdout.splitlines():
+        if line.strip():
+            start, ms, medium, attach = line.split("|")
+            drops.append((float(start), int(ms) / 1000, medium, attach))
+    return drops
+
+
+def drops_recorded(w: World, link: Link, since: float) -> list[str]:
+    """Each fade the fleet must have heard as a drop is recorded once with the link
+    last reported, and the robot never faded has none."""
+    drops = link_drops(w.robot_id(C1), since)
+    failures = []
+    for start, length in link.fades:
+        if length < DROP_HEARD_S:
+            continue
+        match = [d for d in drops if abs(d[0] - start) <= DROP_START_SLACK_S]
+        if len(match) != 1:
+            failures.append(f"a {length:.1f} s fade at {time.strftime('%H:%M:%S', time.localtime(start))} "
+                            f"is {len(match)} link drop(s)")
+            continue
+        _, recorded, medium, attach = match[0]
+        if not length - DROP_LENGTH_SLACK_S <= recorded <= length + DROP_LENGTH_SLACK_S:
+            failures.append(f"a {length:.1f} s fade recorded as {recorded:.1f} s")
+        if medium != "wifi" or attach not in (AP_WEST, AP_EAST):
+            failures.append(f"a drop recorded with link {medium or 'none'} on {attach or 'none'}")
+    w.say(f"{C1}: {len(drops)} link drop(s) recorded for {len(link.fades)} fade(s)")
+    if other := link_drops(w.robot_id(C2), since):
+        failures.append(f"{C2}, never faded, has {len(other)} link drop(s): {other}")
+    return failures
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--timeout", type=float, default=300, help="for each scene's orders, s")
     args = parser.parse_args()
     sys.stdout.reconfigure(line_buffering=True)
+    since = time.time()
     bearer = token()
     left = http("GET", f"{FLEET_HTTP}/missions/held", bearer) or []
     if left:
@@ -550,6 +616,7 @@ def main() -> int:
         across.append(f"stopped on a protective field: {protective}")
     if w.unexplained:
         across.append(f"stood with no alarm: {[(round(t), s, round(d)) for t, s, d in w.unexplained]}")
+    across += drops_recorded(w, link, since)
     results.append(("across the scenes", across))
     for name, failures in results:
         print(f"| {name} | {'PASS' if not failures else 'FAIL'} | {'; '.join(failures)} |")
