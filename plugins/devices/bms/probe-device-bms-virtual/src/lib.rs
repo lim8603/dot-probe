@@ -13,11 +13,13 @@
 //! pack and tells the supply once it is full; without one it charges only as
 //! [`VirtualBattery::set_charging`] says.
 //!
-//! Its BMS raises a protection flag while its [`BmsCause`] names a fault, and its
+//! Its BMS raises a protection flag while its [`BmsCause`] names a fault, reads its
+//! `SoC` ahead of the pack's while the cause has it jump, and reads no current with
+//! the pack gaining nothing while the cause stops the charger's current; its
 //! [`LinkCause`] makes it go silent or drop off. See ADR-101.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
 use probe_device::bms::{BmsCapability, BmsPort, BmsProtectionFlags, BmsTelemetry, ChargeState};
 use probe_device::{
@@ -39,10 +41,18 @@ pub enum BmsFault {
 }
 
 /// What a simulation does to a [`VirtualBattery`]'s BMS from outside its device
-/// thread: has it report a fault from the next frame on. A clone acts on the same
-/// BMS.
+/// thread, from the next frame on: has it report a fault, read its `SoC` ahead of
+/// the pack's, or read no current from a charger that delivers none. A clone acts
+/// on the same BMS.
 #[derive(Debug, Clone, Default)]
-pub struct BmsCause(Arc<AtomicU8>);
+pub struct BmsCause {
+    fault: Arc<AtomicU8>,
+    /// What the BMS adds to the `SoC` it reads, as `f32` bits: the pack itself,
+    /// its voltage and the current that moves it stay as they are.
+    soc_offset: Arc<AtomicU32>,
+    /// The charger powers the pack but no current flows.
+    no_current: Arc<AtomicBool>,
+}
 
 impl BmsCause {
     /// Has the BMS report `fault`, or nothing when `None`.
@@ -53,12 +63,37 @@ impl BmsCause {
             Some(BmsFault::CellVoltage) => 2,
             Some(BmsFault::SensorFault) => 3,
         };
-        self.0.store(code, Ordering::Release);
+        self.fault.store(code, Ordering::Release);
+    }
+
+    /// Has the BMS read its `SoC` `by` above the pack's (`0` for none), as an
+    /// estimate gone wrong does: the jump comes with no charge to explain it.
+    pub fn jump_soc(&self, by: f32) {
+        let by = if by.is_finite() {
+            by.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        self.soc_offset.store(by.to_bits(), Ordering::Release);
+    }
+
+    /// Stops the current a charger delivers (`true`) or lets it flow again: the
+    /// pack, still read as charging, gains nothing and the BMS reads no current.
+    pub fn stop_charge_current(&self, stopped: bool) {
+        self.no_current.store(stopped, Ordering::Release);
+    }
+
+    fn soc_offset(&self) -> f32 {
+        f32::from_bits(self.soc_offset.load(Ordering::Acquire))
+    }
+
+    fn no_current(&self) -> bool {
+        self.no_current.load(Ordering::Acquire)
     }
 
     /// The flag the fault raises in a frame, as the pack is `charging` or not.
     fn flags(&self, charging: bool) -> BmsProtectionFlags {
-        match (self.0.load(Ordering::Acquire), charging) {
+        match (self.fault.load(Ordering::Acquire), charging) {
             (1, true) => BmsProtectionFlags::CELL_OVERTEMP_CHARGE,
             (1, false) => BmsProtectionFlags::CELL_OVERTEMP_DISCHARGE,
             (2, true) => BmsProtectionFlags::CELL_OVERVOLTAGE,
@@ -217,6 +252,7 @@ impl VirtualBattery {
         // A pack held at empty or full moves no SoC: it reads the fixed current,
         // as a charger still powering a full pack does.
         let current = match self.capacity_ah {
+            _ if self.charging && self.cause.no_current() => 0.0,
             Some(capacity) if since_ms > 0 && moved.abs() > 0.0 => {
                 // A read interval in ms is small, which f32 holds exactly.
                 #[allow(clippy::cast_precision_loss)]
@@ -248,7 +284,9 @@ impl VirtualBattery {
             charge_state: ChargeState::Idle,
         });
         frame.timestamp_ms = frame.timestamp_ms.max(now);
-        frame.soc_reported = self.soc;
+        // A jump the cause adds is in the reading only: the current above and the
+        // voltage follow the pack's own SoC, so no charge explains it.
+        frame.soc_reported = (self.soc + self.cause.soc_offset()).min(1.0);
         frame.pack_voltage_v = pack_voltage;
         frame.pack_current_a = current;
         frame.charge_state = state;
@@ -302,7 +340,9 @@ impl DeviceDriver for VirtualBattery {
             }
         }
         if self.charging {
-            self.soc = (self.soc + self.charge_per_cycle).min(1.0);
+            if !self.cause.no_current() {
+                self.soc = (self.soc + self.charge_per_cycle).min(1.0);
+            }
         } else {
             let drain = match self.load.as_mut() {
                 None => self.drain_per_cycle,
@@ -612,5 +652,84 @@ mod tests {
         b.read().unwrap();
         let frame = BmsPort::latest_telemetry(&b).unwrap();
         assert!((frame.pack_current_a + PACK_CURRENT_A).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_jump_is_in_the_reading_only_and_goes_once_lifted() {
+        let cause = BmsCause::default();
+        let mut b = connected_battery(0.5, 0.001)
+            .with_capacity(100.0)
+            .with_cause(cause.clone());
+        b.set_charging(true);
+        b.read().unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        b.read().unwrap();
+        let before = BmsPort::latest_telemetry(&b).unwrap().clone();
+
+        cause.jump_soc(0.15);
+        std::thread::sleep(Duration::from_millis(20));
+        b.read().unwrap();
+        let jumped = BmsPort::latest_telemetry(&b).unwrap().clone();
+        assert!((b.soc() - 0.503).abs() < 1e-6, "the pack charges as before");
+        assert!(
+            (jumped.soc_reported - 0.653).abs() < 1e-6,
+            "{}",
+            jumped.soc_reported
+        );
+        let interval_ms = u16::try_from(jumped.timestamp_ms - before.timestamp_ms).unwrap();
+        let moved_pack = -0.1 / (f32::from(interval_ms) / 3_600_000.0);
+        assert!(
+            ((jumped.pack_current_a - moved_pack) / moved_pack).abs() < 1e-3,
+            "the current is what moved the pack, not the jump: {} A, expected {moved_pack} A",
+            jumped.pack_current_a
+        );
+        // One read's charge moves the pack 0.017 V; the jump would move it 2.5 V.
+        assert!(
+            (jumped.pack_voltage_v - before.pack_voltage_v).abs() < 0.05,
+            "the voltage follows the pack"
+        );
+
+        cause.jump_soc(0.9);
+        b.read().unwrap();
+        let capped = BmsPort::latest_telemetry(&b).unwrap().soc_reported;
+        assert!((capped - 1.0).abs() < 1e-6, "a reading caps at full");
+
+        cause.jump_soc(0.0);
+        b.read().unwrap();
+        let lifted = BmsPort::latest_telemetry(&b).unwrap().soc_reported;
+        assert!((lifted - b.soc()).abs() < 1e-6, "lifted, it reads the pack");
+    }
+
+    #[test]
+    fn a_charger_with_no_current_reads_charging_with_none_and_gains_nothing() {
+        let cause = BmsCause::default();
+        let mut b = connected_battery(0.5, 0.001)
+            .with_capacity(100.0)
+            .with_cause(cause.clone());
+        b.set_charging(true);
+        cause.stop_charge_current(true);
+        b.read().unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        b.read().unwrap();
+        let frame = BmsPort::latest_telemetry(&b).unwrap();
+        assert!((b.soc() - 0.5).abs() < 1e-6, "no charge: {}", b.soc());
+        assert_eq!(frame.charge_state, ChargeState::Charging);
+        assert!(
+            frame.pack_current_a.abs() < 1e-6,
+            "{} A",
+            frame.pack_current_a
+        );
+
+        b.set_charging(false);
+        b.read().unwrap();
+        assert!(b.soc() < 0.5, "off the charger it drains as before");
+        assert!(BmsPort::latest_telemetry(&b).unwrap().pack_current_a > 0.0);
+
+        b.set_charging(true);
+        cause.stop_charge_current(false);
+        let drained = b.soc();
+        b.read().unwrap();
+        assert!(b.soc() > drained, "lifted, the charge flows again");
+        assert!(BmsPort::latest_telemetry(&b).unwrap().pack_current_a < 0.0);
     }
 }

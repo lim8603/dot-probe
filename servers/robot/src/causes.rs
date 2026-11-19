@@ -57,6 +57,12 @@ pub enum Cause {
     Tilt(f64),
     /// The robot's link to the fleet's broker is lost, the way [`LinkLoss`] says.
     FleetLinkLost(LinkLoss),
+    /// The BMS reads its `SoC` this far, `(0, 1]`, above the pack's, with no
+    /// charge behind it.
+    SocJump(f64),
+    /// The charger powers the pack but no current flows: the BMS reads charging,
+    /// no current, and a `SoC` that does not rise.
+    ChargerNoCurrent,
 }
 
 /// How a robot's link to the fleet's broker is lost.
@@ -73,7 +79,7 @@ pub enum LinkLoss {
 }
 
 /// Every cause name, in the order a robot lists the ones it takes.
-pub const CAUSE_NAMES: [&str; 11] = [
+pub const CAUSE_NAMES: [&str; 13] = [
     "estop_pressed",
     "field_breach",
     "brake_stuck_released",
@@ -85,6 +91,8 @@ pub const CAUSE_NAMES: [&str; 11] = [
     "switch_position",
     "tilt",
     "fleet_link_lost",
+    "soc_jump",
+    "charger_no_current",
 ];
 
 /// Why a cause was not put on a robot.
@@ -171,6 +179,17 @@ impl Cause {
                     other => return Err(bad("mode", other, "cut or silent")),
                 },
             }),
+            "soc_jump" => {
+                let by = params
+                    .get("by")
+                    .and_then(Value::as_f64)
+                    .filter(|by| *by > 0.0 && *by <= 1.0)
+                    .ok_or_else(|| {
+                        CauseError::Params("`by` is a share of the charge within (0, 1]".into())
+                    })?;
+                Self::SocJump(by)
+            }
+            "charger_no_current" => Self::ChargerNoCurrent,
             other => return Err(CauseError::Unknown(other.to_owned())),
         };
         let known = cause.param_keys();
@@ -195,6 +214,8 @@ impl Cause {
             Self::SwitchPosition(_) => "switch_position",
             Self::Tilt(_) => "tilt",
             Self::FleetLinkLost(_) => "fleet_link_lost",
+            Self::SocJump(_) => "soc_jump",
+            Self::ChargerNoCurrent => "charger_no_current",
         }
     }
 
@@ -206,6 +227,7 @@ impl Cause {
             | Self::BrakeStuckReleased
             | Self::ContactorWelded
             | Self::BmsSilent
+            | Self::ChargerNoCurrent
             | Self::FleetLinkLost(LinkLoss::Cut) => json!({}),
             Self::FleetLinkLost(LinkLoss::Silent) => json!({ "mode": "silent" }),
             Self::FieldBreach(field) => json!({ "field": match field {
@@ -226,6 +248,7 @@ impl Cause {
                 SwitchPosition::Maintenance => "maintenance",
             }}),
             Self::Tilt(roll) => json!({ "roll_deg": roll }),
+            Self::SocJump(by) => json!({ "by": by }),
         }
     }
 
@@ -237,6 +260,7 @@ impl Cause {
             Self::SwitchPosition(_) => &["position"],
             Self::Tilt(_) => &["roll_deg"],
             Self::FleetLinkLost(_) => &["mode"],
+            Self::SocJump(_) => &["by"],
             _ => &[],
         }
     }
@@ -326,7 +350,7 @@ impl Causes {
             "estop_pressed" | "field_breach" => self.scanner.is_some(),
             "brake_stuck_released" => self.brake.is_some(),
             "contactor_welded" => self.contactor.is_some(),
-            "bms_fault" => self.bms.is_some(),
+            "bms_fault" | "soc_jump" | "charger_no_current" => self.bms.is_some(),
             "bms_silent" => self.links.iter().any(|d| d.role == DeviceRole::Bms),
             "device_silent" | "device_disconnected" => !self.links.is_empty(),
             "switch_position" => self.switch.is_some(),
@@ -338,7 +362,7 @@ impl Causes {
             "estop_pressed" | "field_breach" => "protective-stop device",
             "brake_stuck_released" => "brake",
             "contactor_welded" => "contactor bank",
-            "bms_fault" | "bms_silent" => "BMS",
+            "bms_fault" | "bms_silent" | "soc_jump" | "charger_no_current" => "BMS",
             "switch_position" => "operating switch",
             "tilt" => "IMU",
             "fleet_link_lost" => "relayed fleet link",
@@ -391,6 +415,18 @@ impl Causes {
             Cause::BmsFault(kind) => {
                 if let Some(bms) = &self.bms {
                     bms.set(on.then_some(*kind));
+                }
+            }
+            Cause::SocJump(by) => {
+                if let Some(bms) = &self.bms {
+                    // A share of the charge, (0, 1]: f32 holds it to the BMS's precision.
+                    #[allow(clippy::cast_possible_truncation)]
+                    bms.jump_soc(if on { *by as f32 } else { 0.0 });
+                }
+            }
+            Cause::ChargerNoCurrent => {
+                if let Some(bms) = &self.bms {
+                    bms.stop_charge_current(on);
                 }
             }
             Cause::SwitchPosition(position) => {
@@ -562,6 +598,8 @@ mod tests {
             ("switch_position", json!({ "position": "manual" })),
             ("tilt", json!({ "roll_deg": 4.5 })),
             ("fleet_link_lost", json!({})),
+            ("soc_jump", json!({ "by": 0.15 })),
+            ("charger_no_current", json!({})),
         ];
         assert_eq!(samples.len(), CAUSE_NAMES.len());
         for (name, params) in samples {
@@ -614,6 +652,19 @@ mod tests {
         ));
         assert!(matches!(
             parse("tilt", &json!([])),
+            Err(CauseError::Params(_))
+        ));
+        for by in [json!(0.0), json!(1.5), json!("0.1")] {
+            assert!(
+                matches!(
+                    parse("soc_jump", &json!({ "by": by })),
+                    Err(CauseError::Params(_))
+                ),
+                "{by}"
+            );
+        }
+        assert!(matches!(
+            parse("soc_jump", &json!({})),
             Err(CauseError::Params(_))
         ));
     }
@@ -676,6 +727,46 @@ mod tests {
         );
         board.fix("fleet_link_lost");
         assert_eq!(link.state(), LinkState::Up);
+    }
+
+    /// The two battery causes reach the BMS frame through the board's handle, and
+    /// fixing them reads the pack again.
+    #[test]
+    fn a_soc_jump_and_a_charger_with_no_current_reach_the_bms_frame() {
+        use probe_device::bms::BmsPort;
+        use probe_device::{Connectable, DeviceDriver};
+        use probe_device_bms_virtual::VirtualBattery;
+
+        let mut causes = fitted();
+        let bms = causes.bms.get_or_insert_default().clone();
+        let board = CauseBoard::new(causes);
+        assert!(board.causes().accepts().contains(&"soc_jump"));
+        assert!(board.causes().accepts().contains(&"charger_no_current"));
+        let mut battery = VirtualBattery::new("bms", 0.5, 0.01).with_cause(bms);
+        battery.connect(Duration::from_millis(1)).unwrap();
+        battery.set_charging(true);
+        let mut read = || {
+            battery.read().unwrap();
+            let frame = battery.latest_telemetry().unwrap();
+            (battery.soc(), frame.soc_reported, frame.pack_current_a)
+        };
+
+        board.put(Cause::SocJump(0.2), 0).unwrap();
+        let (pack, reading, current) = read();
+        assert!((reading - pack - 0.2).abs() < 1e-6, "{reading} over {pack}");
+        assert!(current < 0.0, "the charger's current flows");
+
+        board.put(Cause::ChargerNoCurrent, 1).unwrap();
+        let (before, _, _) = read();
+        let (after, _, current) = read();
+        assert!((after - before).abs() < 1e-6, "the pack gains nothing");
+        assert!(current.abs() < 1e-6, "{current} A");
+
+        board.fix("soc_jump");
+        board.fix("charger_no_current");
+        let (pack, reading, current) = read();
+        assert!((reading - pack).abs() < 1e-6);
+        assert!(current < 0.0);
     }
 
     #[test]
