@@ -85,6 +85,10 @@
 #
 #   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -NoPatrol -RobotModels dev-amr-charge.toml,dev-amr-charge-hang.toml
 #
+# and its charge reading run (--run 3) so:
+#
+#   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -NoPatrol -RobotModels dev-amr-charge-gauge.toml,dev-amr-charge-gauge.toml
+#
 # An outside roster: -Roster names a roster in robot-sim's own shape, one [[robots]]
 # table a robot with its id, model and start (the seed generator writes one for its
 # site, TASK-220), and the stack runs those robots instead of the two. It adds the
