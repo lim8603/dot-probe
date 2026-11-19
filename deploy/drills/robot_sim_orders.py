@@ -100,8 +100,8 @@ def handovers() -> int:
     return log.read_text(encoding="utf-8", errors="replace").count("took the handover") if log.exists() else 0
 
 
-def last_frame_robots() -> dict:
-    """The robots of the fleet's latest frame on its event stream, by serial."""
+def last_frame() -> dict:
+    """The fleet's latest frame on its event stream, `{}` before the first."""
     out = subprocess.run(
         ["docker", "exec", "probe-redis", "redis-cli", "--raw", "XREVRANGE",
          "probe:fleet:events", "+", "-", "COUNT", "50"],
@@ -110,8 +110,13 @@ def last_frame_robots() -> dict:
     for line in out.stdout.splitlines():
         line = line.strip()
         if line.startswith("{") and '"robots"' in line:
-            return {r["serial_number"]: r for r in json.loads(line)["robots"]}
+            return json.loads(line)
     return {}
+
+
+def last_frame_robots() -> dict:
+    """The robots of the fleet's latest frame on its event stream, by serial."""
+    return {r["serial_number"]: r for r in last_frame().get("robots", [])}
 
 
 def main() -> int:

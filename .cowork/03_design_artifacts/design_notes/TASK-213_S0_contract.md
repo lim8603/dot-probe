@@ -45,6 +45,8 @@
 | `fleet_link_lost` | `mode` = `cut`(기본) \| `silent`(TASK-251 B5) | `cut` = 로봇의 관제 브로커 연결을 끊고, 걸린 동안 다시 붙지 못하게 한다 · `silent` = 연결은 두고 새 연결도 받되 양쪽 모두 아무것도 흘리지 않는다(무선이 사그라든 것처럼 — 붙잡은 바이트는 다시 열리면 온전히 지나감) | 관제 쪽 통신 두절 · 로봇 쪽 링크 알람 `FLEET_LINK_LOST`(3 s · `cut` = 곧바로 알아챔 · `silent` = keepalive 로 5 – 10 s 뒤) |
 | `switch_position` | `position` = `auto` \| `manual` \| `maintenance` | 운전 스위치 위치 | 모드 전환 |
 | `tilt` | `roll_deg` | IMU 기울기 | 수평 판정 |
+| `soc_jump` | `by` = 0 초과 1 이하(SoC 몫) | BMS 가 읽는 SoC 만 `by` 만큼 높게 낸다(1 에서 막힘) · 팩의 실제 충전량 · 전압 · 전류는 그대로 — 추정이 어긋난 BMS | 충전 중 로봇 `CHARGE_SOC_AHEAD`(Warning · 모델에 `capacity_ah` 가 있을 때 · ADR-085) · 관제 `robot_charge_soc_jump`(`by` ≥ 0.10) · 충전은 이어짐 |
+| `charger_no_current` | — | 충전기가 붙어 BMS 는 충전 중으로 읽지만 전류 0 · SoC 가 오르지 않는다 | 로봇 `CHARGE_NO_CURRENT`(30 s) · 관제 `soc_not_rising`(10 분) |
 
 - `device` 이름 = 모델 파일의 장치 역할 이름(S1 이 목록을 `GET /robots` 의 「받는 원인」으로 낸다). 모델에 없는 장치 = 409.
 - 기대 판정 칸은 시험이 확인할 것이지 이 계약이 정하는 것이 아니다 — 등급 · 해제는 ADR-079 카탈로그가 정본이다.

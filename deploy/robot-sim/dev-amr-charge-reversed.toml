@@ -50,7 +50,9 @@ after_charge = ["contactor", "steer"]
 # charge target (0.9) to where it sends the robot to charge (0.3) in about three
 # minutes. Driving flat out it loses twice that, so the way to a charger near
 # its start costs a few percent, well above the battery's caution band (0.2).
-# At a charger it gains 10 % a second.
+# At a charger it gains 8.4 % a minute, below the rise the fleet takes for a
+# jump in a charge reading (10 % within a minute): from 0.3 to the target in
+# about seven minutes.
 [[devices]]
 id = "battery_main"
 type = "virtual_battery"
@@ -58,7 +60,7 @@ initial_soc = 0.32
 drain_per_cycle = 0.0003
 idle_drain_per_cycle = 0.00015
 full_draw_mps = 1.5
-charge_per_cycle = 0.005
+charge_per_cycle = 0.00007
 
 # The contactor bank: main, precharge and charge, each reporting its auxiliary
 # contact, which the check after a charge reads.

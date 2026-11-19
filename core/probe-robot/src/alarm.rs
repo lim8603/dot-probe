@@ -942,19 +942,21 @@ impl AlarmTable {
 
     /// The first raised alarm in `active` on which the robot ends a charge itself,
     /// through the charger's separation: a power alarm from Warning up, other than
-    /// the state-of-charge bands, which are why the robot charges, and a charge
+    /// the state-of-charge bands, which are why the robot charges, a charge
     /// contactor the check after a charge could not see open, which tells of no risk
-    /// and clears only once a later charge's check sees it open. A stop grade needs
-    /// no word here as well: safety opens the contactor itself. See ADR-079
-    /// Amendment 7 and ADR-090.
+    /// and clears only once a later charge's check sees it open, and a `SoC` read
+    /// ahead of the charge, which says the reading cannot be trusted, not that
+    /// charging harms the pack. A stop grade needs no word here as well: safety
+    /// opens the contactor itself. See ADR-079 Amendment 7, ADR-085 and ADR-090.
     #[must_use]
     pub fn stops_charge(&self, active: &ActiveAlarms) -> Option<AlarmCode> {
-        const CHARGES_ON: [AlarmCode; 5] = [
+        const CHARGES_ON: [AlarmCode; 6] = [
             codes::BATTERY_SOC_CAUTION,
             codes::BATTERY_SOC_WARNING,
             codes::BATTERY_SOC_DANGER,
             codes::BATTERY_SOC_EMERGENCY,
             codes::CONTACTOR_OPEN_UNCONFIRMED,
+            codes::CHARGE_SOC_AHEAD,
         ];
         active.iter().find(|&code| {
             !CHARGES_ON.contains(&code)
@@ -1404,6 +1406,18 @@ mod tests {
             table.stops_charge(&active),
             Some(codes::BMS_CALIBRATION_INVALID)
         );
+    }
+
+    /// A `SoC` read ahead of the charge is a reading not to be trusted: the charge
+    /// goes on. A charger that delivers no current still ends it.
+    #[test]
+    fn a_soc_read_ahead_of_the_charge_ends_no_charge() {
+        let table = AlarmTable::catalog();
+        let mut active = ActiveAlarms::NONE;
+        active.raise(codes::CHARGE_SOC_AHEAD);
+        assert_eq!(table.stops_charge(&active), None);
+        active.raise(codes::CHARGE_NO_CURRENT);
+        assert_eq!(table.stops_charge(&active), Some(codes::CHARGE_NO_CURRENT));
     }
 
     /// A host short of memory refuses new work only at Danger, and never ends a charge:

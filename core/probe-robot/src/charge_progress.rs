@@ -165,6 +165,10 @@ struct AheadWindow {
     flowed: bool,
     /// The latest sample's time, ms.
     last_ms: u64,
+    /// The latest sample's `SoC`: a window rolling over starts from it, so the
+    /// first sample of the next window is still set against the charge that
+    /// flowed with it.
+    last_soc: f32,
     /// The fault last found and until when, ms, it stands: a rise found just
     /// before the window rolls over would otherwise stand for one sample, too
     /// short for the alarm's debounce to let it through.
@@ -179,6 +183,7 @@ impl AheadWindow {
             charged_ah: 0.0,
             flowed: false,
             last_ms: now_ms,
+            last_soc: soc,
             held: None,
         }
     }
@@ -214,14 +219,20 @@ impl AheadWindow {
         current_a: f32,
     ) -> Option<ChargeProgressFault> {
         let gap_ms = now_ms.saturating_sub(self.last_ms);
-        if gap_ms > MAX_SAMPLE_GAP_MS
-            || now_ms.saturating_sub(self.started_ms) >= config.ahead_window_ms
-        {
+        if gap_ms > MAX_SAMPLE_GAP_MS {
             *self = Self {
                 held: self.held,
                 ..Self::new(now_ms, soc)
             };
             return None;
+        }
+        if now_ms.saturating_sub(self.started_ms) >= config.ahead_window_ms {
+            // Rolled over from the sample before, so a rise on this one is still
+            // judged: started from this one, the rise would be its base.
+            *self = Self {
+                held: self.held,
+                ..Self::new(self.last_ms, self.last_soc)
+            };
         }
         // A gap is at most MAX_SAMPLE_GAP_MS, which f32 holds exactly.
         #[allow(clippy::cast_precision_loss)]
@@ -231,6 +242,7 @@ impl AheadWindow {
         self.charged_ah += current_a.abs() * hours;
         self.flowed |= current_a.abs() >= config.no_current_threshold_a;
         self.last_ms = now_ms;
+        self.last_soc = soc;
         let gained = soc - self.base_soc;
         let capacity = config.capacity_ah.filter(|c| *c > 0.0);
         let explained = capacity.map_or(0.0, |c| self.charged_ah / c);
@@ -628,6 +640,22 @@ mod tests {
         assert!(matches!(rolled, Some(ChargeProgressFault::SocAhead { .. })));
         let cleared = m.update(&battery_charging(119_000, 0.6 + 60.0 / 6_000.0, -60.0));
         assert_eq!(cleared, None);
+    }
+
+    /// The first sample of a new window is set against the one before it: a jump
+    /// on it is not taken as the new window's base.
+    #[test]
+    fn a_rise_on_the_sample_the_window_rolls_over_on_is_ahead() {
+        let mut m = with_capacity();
+        assert_eq!(
+            charge_for(&mut m, (0, 59), |s| 0.5 + s / 6_000.0, -60.0),
+            None
+        );
+        let at_roll = m.update(&battery_charging(60_000, 0.56, -60.0));
+        assert!(
+            matches!(at_roll, Some(ChargeProgressFault::SocAhead { .. })),
+            "{at_roll:?}"
+        );
     }
 
     #[test]
