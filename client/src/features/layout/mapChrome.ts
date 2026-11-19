@@ -29,7 +29,19 @@ export function mapNotice(colorOf: (theme: Theme) => string) {
   } as const;
 }
 
-/** A card opened on a map object: the popover tier, like a menu. */
+/**
+ * CSS variable the map sets on its popup container: the height a popup can take and still sit whole
+ * on the map, clear of its margins and the band at the bottom.
+ */
+export const MAP_POPUP_MAX_HEIGHT_VAR = '--map-popup-max-height';
+
+/**
+ * A card opened on a map object: the popover tier, like a menu.
+ *
+ * It is never taller than the map. Its head (name, close) and its actions keep their height, and the
+ * part between them, wrapped in `mapPopoverScroll`, scrolls: a popup taller than the map would leave
+ * its head, and the only way to close it, off the map.
+ */
 export const mapPopover = {
   bgcolor: 'background.paper',
   border: 1,
@@ -37,4 +49,14 @@ export const mapPopover = {
   borderRadius: 1.5,
   boxShadow: shadow['shadow-popover'],
   overflow: 'hidden',
+  display: 'flex',
+  flexDirection: 'column',
+  maxHeight: `var(${MAP_POPUP_MAX_HEIGHT_VAR}, none)`,
+} as const;
+
+/** The part of a map popup that scrolls when the popup is held to the map's height. */
+export const mapPopoverScroll = {
+  minHeight: 0,
+  overflowY: 'auto',
+  overscrollBehavior: 'contain',
 } as const;
