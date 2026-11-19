@@ -71,6 +71,41 @@ describe('nearestNode', () => {
     expect(near.turn).toBeCloseTo(Math.PI / 2, 6);
   });
 
+  it('meets a link driven in reverse facing back along it, not the way it runs', () => {
+    const reverse = link('a', 'b', { drive: { orientation_type: 'tangential', orientation: Math.PI } });
+    const site = doc([node('a', 0, 0), node('b', 1, 0)], [reverse]);
+    // Facing west on b, as the robot arrives backing in: aligned.
+    const backed = nearestNode(site, { x: 1, y: 0, theta: Math.PI })!;
+    expect(backed.turn).toBeCloseTo(0, 6);
+    expect(backed.aligned).toBe(true);
+    // Facing east, the way the link runs: half a turn away.
+    const along = nearestNode(site, { x: 1, y: 0, theta: 0 })!;
+    expect(Math.abs(along.turn)).toBeCloseTo(Math.PI, 6);
+    expect(along.aligned).toBe(false);
+  });
+
+  it('meets a link that holds one heading in the map frame at that heading, whatever way it runs', () => {
+    const held = link('a', 'b', { drive: { orientation_type: 'global', orientation: Math.PI / 2 } });
+    const site = doc([node('a', 0, 0), node('b', 1, 0)], [held]);
+    const north = nearestNode(site, { x: 1, y: 0, theta: Math.PI / 2 })!;
+    expect(north.turn).toBeCloseTo(0, 6);
+    expect(north.aligned).toBe(true);
+    const east = nearestNode(site, { x: 1, y: 0, theta: 0 })!;
+    expect(east.turn).toBeCloseTo(Math.PI / 2, 6);
+    expect(east.aligned).toBe(false);
+  });
+
+  it('turns a curved link’s end tangent by its orientation too', () => {
+    const curved = link('a', 'b', {
+      trajectory: { degree: 2, knot_vector: [0, 0, 0, 1, 1, 1], control_points: [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }] },
+      drive: { orientation_type: 'tangential', orientation: Math.PI },
+    });
+    // The curve reaches b heading north; driven in reverse the robot faces south there.
+    const near = nearestNode(doc([node('a', 0, 0), node('b', 1, 1)], [curved]), { x: 1, y: 1, theta: -Math.PI / 2 })!;
+    expect(near.turn).toBeCloseTo(0, 6);
+    expect(near.aligned).toBe(true);
+  });
+
   it('leaves out what the site does not use', () => {
     const nodes = [node('a', 0, 0), node('b', 1, 0), node('c', 0.2, 0.2)];
     const links = [link('a', 'b'), link('c', 'a', { enabled: false })];

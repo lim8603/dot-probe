@@ -168,12 +168,21 @@ export function recentAlarms(
 ): StripAlarm[] {
   if (nowMs === null) return [];
   const since = nowMs - holdMs;
+  // The same alarm can reach the list twice (a frame sent again carries its events again), and two
+  // rows sharing a key are drawn as one or both: a repeat gets a running count, as timeline rows do.
+  const seen = new Map<string, number>();
   return events
     .filter((e) => isRaisedAlarm(e) && e.sim_time_ms > since && e.sim_time_ms <= nowMs)
     .sort((a, b) => b.sim_time_ms - a.sim_time_ms)
     .slice(0, limit)
-    .map((e) => ({
-      key: `${e.kind}-${e.code ?? ''}-${e.sim_time_ms}-${e.robot_id ?? ''}`,
+    .map((e) => {
+      const identity = `${e.kind}-${e.code ?? ''}-${e.sim_time_ms}-${e.robot_id ?? ''}`;
+      const n = seen.get(identity) ?? 0;
+      seen.set(identity, n + 1);
+      return { e, key: n === 0 ? identity : `${identity}#${n}` };
+    })
+    .map(({ e, key }) => ({
+      key,
       severity: severityOf(e),
       simTimeMs: e.sim_time_ms,
       robotId: e.robot_id ?? null,

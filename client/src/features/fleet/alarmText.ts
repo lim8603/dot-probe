@@ -76,25 +76,53 @@ function chargeFailReason(t: FleetT, params: Params): Params {
   };
 }
 
+/** A robot's id as the fleet writes it into a sentence value. */
+const ROBOT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Robot ids among the values, as the robots' names: an id is not something a person reads. A key
+ * does not tell an id apart (`robot` is an id on one code, a serial or a time zone on others), so
+ * only a value shaped as an id is replaced. One the roster does not know reads as its start, as an
+ * alarm's subject does.
+ */
+function robotNames(params: Params, robotName: ((robotId: string) => string | null) | undefined): Params {
+  if (!params) return params;
+  let out: Record<string, string> | null = null;
+  for (const [key, value] of Object.entries(params)) {
+    if (!ROBOT_ID.test(value)) continue;
+    out ??= { ...params };
+    out[key] = robotName?.(value) ?? value.slice(0, 8);
+  }
+  return out ?? params;
+}
+
+/** Codes whose worded variant a value other than `variant` names: the code and that value's key. */
+const VARIANT_KEYS: Readonly<Record<string, string>> = {
+  robot_charge_trip_late: 'reason',
+};
+
 /**
  * The alarm sentence in the viewer's language: the console's words for `code` filled with
  * `params`, else `fallback` (the server's sentence). A robot's own alarm whose code has no words
  * here reads as the robot wrote it.
  *
- * `params.variant` picks a worded variant of one code, as an i18next context
- * (`order_payload_held_restart_suspect`).
+ * `params.variant`, or the value `VARIANT_KEYS` names for the code, picks a worded variant of one
+ * code as an i18next context (`order_payload_held_restart_suspect`); a variant without words reads
+ * as the code's own sentence. `robotName` gives the names of the robots the values name by id.
  */
 export function alarmSentence(
   t: FleetT,
   code: string | null | undefined,
   params: Params,
   fallback: string | null | undefined,
+  robotName?: (robotId: string) => string | null,
 ): string | null {
   if (code) {
-    const timed = localTimes(params);
+    const timed = robotNames(localTimes(params), robotName);
+    const variantKey = VARIANT_KEYS[code] ?? 'variant';
     const worded = t(`alarm.message.${code}`, {
       ...(code === 'robot_charge_failed' ? chargeFailReason(t, timed) : timed),
-      context: params?.variant,
+      context: params?.[variantKey],
       defaultValue: '',
     });
     if (worded) return worded;
@@ -153,12 +181,13 @@ export function rejectionSentence(t: FleetT, reason: string | null | undefined):
 export function eventDetail(
   t: FleetT,
   event: { kind?: string; code?: string | null; params?: Params; detail?: string | null },
+  robotName?: (robotId: string) => string | null,
 ): string | null {
   if (event.kind === 'OrderRejected' && event.detail) return rejectionSentence(t, event.detail);
   if (!event.code) return event.detail ?? null;
   return event.kind?.startsWith('Mission')
     ? missionName(t, event.code, event.params, event.detail)
-    : alarmSentence(t, event.code, event.params, event.detail);
+    : alarmSentence(t, event.code, event.params, event.detail, robotName);
 }
 
 /**

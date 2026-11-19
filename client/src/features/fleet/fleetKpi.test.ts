@@ -246,6 +246,12 @@ describe('recentAlarms', () => {
     expect(new Set(keys).size).toBe(2);
   });
 
+  it('keeps the same alarm reaching the list twice apart', () => {
+    const twice = alarm(now - 10, 'Critical', 'r7');
+    const keys = recentAlarms([twice, { ...twice }], now).map((a) => a.key);
+    expect(keys).toEqual(['AlarmRaised-motor_overheat-99990-r7', 'AlarmRaised-motor_overheat-99990-r7#1']);
+  });
+
   it('shows nothing when the time is unknown (before any frame)', () => {
     expect(recentAlarms([alarm(now, 'Critical')], null)).toEqual([]);
   });

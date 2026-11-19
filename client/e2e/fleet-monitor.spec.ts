@@ -2589,7 +2589,11 @@ test('monitor - a door left open: the alarm row opens the door, which a person c
   const opsPanel = page.getByRole('region', { name: ko.ops.title });
   await page.locator('[data-chip="alarm"]').click();
   await opsPanel.locator('[data-stat="active"]').click();
-  await opsPanel.getByRole('list', { name: ko.stats.active }).getByRole('listitem').first().click();
+  const row = opsPanel.getByRole('list', { name: ko.stats.active }).getByRole('listitem').first();
+  // The alarm names the robot that left the door open by its name, not its id.
+  await expect(row).toContainText('E2E-AMR-001');
+  await expect(row).not.toContainText(READY_ROBOT.robot_id);
+  await row.click();
 
   const popup = page.locator('[data-object-popup="equipment"]');
   await expect(popup.locator('[data-door-section]')).toBeVisible();

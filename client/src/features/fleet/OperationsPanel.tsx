@@ -371,7 +371,7 @@ export default function OperationsPanel({
             timeOf(e.sim_time_ms, recordedWallMs(e)),
             eventHeadline(t, e),
             e.robot_id ? (robotName(e.robot_id) ?? e.robot_id.slice(0, 8)) : '',
-            eventDetail(t, e) ?? '',
+            eventDetail(t, e, robotName) ?? '',
           ]),
         );
     downloadCsv(`probe-${isRoster ? 'roster' : filter}.csv`, csv);
@@ -874,7 +874,7 @@ function ActiveAlarmList({
             </Stack>
             {/* Bottom line: the human-readable reason */}
             <Typography sx={{ fontSize: fs.help, color: 'text.secondary' }}>
-              {alarmSentence(t, alarm.code, alarm.params, alarm.message)}
+              {alarmSentence(t, alarm.code, alarm.params, alarm.message, robotName)}
             </Typography>
           </Stack>
         );
@@ -986,6 +986,7 @@ function Timeline({
           key={keys[index]}
           event={event}
           who={event.robot_id ? robotName(event.robot_id) : null}
+          detail={eventDetail(t, event, robotName)}
           time={timeOf(event.sim_time_ms, recordedWallMs(event))}
           last={index === events.length - 1}
         />
@@ -998,11 +999,14 @@ function Timeline({
 const TimelineRow = memo(function TimelineRow({
   event,
   who,
+  detail,
   time,
   last,
 }: {
   event: FleetEvent;
   who: string | null;
+  /** The event's detail line in the viewer's language (`eventDetail`). */
+  detail: string | null;
   time: string;
   last: boolean;
 }) {
@@ -1015,7 +1019,6 @@ const TimelineRow = memo(function TimelineRow({
   // only human-readable values remain (mission names, task content, zones, alarm text).
   const what = eventHeadline(t, event);
   const headline = [what, who].filter(Boolean).join(' · ');
-  const detail = eventDetail(t, event);
   const extra = detail && !UUID_RE.test(detail) ? detail : null;
   return (
     <Stack direction="row" spacing={1.25}>
