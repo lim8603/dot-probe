@@ -3661,6 +3661,25 @@ pub const CHARGE_FAILED_CODE: &str = "robot_charge_failed";
 /// charges to its target. See ADR-085.
 pub const CHARGE_SOC_JUMP_CODE: &str = "robot_charge_soc_jump";
 
+/// A robot on its way to charge is late: at the rate it drains it would reach
+/// its charger below [`TRIP_ARRIVE_FLOOR_SOC`] (`short`), or it has gone
+/// [`TRIP_STALL_MS`] without getting closer (`stalled`), and no free charger
+/// is reached sooner. It keeps its charger: let go, it would stand at the end
+/// of the queue again. It clears once the robot reaches the charger or its
+/// cycle ends. Its grade rises with the charge as
+/// [`CHARGE_HELD_LADEN_CODE`]'s does. See ADR-085.
+pub const CHARGE_TRIP_LATE_CODE: &str = "robot_charge_trip_late";
+
+/// A robot on its way to charge gave its charger up to one that needs it
+/// more, and queues again (see [`FleetCore::hand_over_charger`]). Noted on the
+/// timeline; it stands as no alarm, as nothing is wrong. See ADR-085.
+pub const CHARGE_HANDED_OVER_CODE: &str = "robot_charge_handed_over";
+
+/// The `SoC` below which a robot on its way to charge is taken to reach its
+/// charger too late: the robot's own danger band by default (8 %), with about
+/// five minutes of drain to spare. See [`CHARGE_TRIP_LATE_CODE`].
+pub const TRIP_ARRIVE_FLOOR_SOC: f64 = 0.12;
+
 /// The first wait before a robot whose charge its safety policy stopped is sent
 /// to charge again. See [`CHARGE_STOPPED_CODE`].
 const CHARGE_RETRY_FIRST_MS: u64 = 5 * 60 * 1000;
@@ -4510,6 +4529,8 @@ struct ChargeAssignment {
     rise_from: Option<(u64, f64)>,
     /// Sim time (ms) and `SoC` the current jump window began at.
     jump_from: Option<(u64, f64)>,
+    /// The watch on its way to the charger.
+    trip: TripWatch,
 }
 
 /// The reason a failed charge is recorded with: the robot's `error`, and for a
@@ -4580,6 +4601,84 @@ fn charge_rate(from: (u64, f64), now_ms: u64, soc: f64) -> Option<f64> {
         reason = "a charge lasts hours of ms at most, far inside f64's exact range"
     )]
     (elapsed >= CHARGE_RATE_AFTER_MS && risen > 0.0).then(|| risen / elapsed as f64)
+}
+
+/// The rate (`SoC` per sim ms) a robot is taken to drain at until its own
+/// reads: half the battery an hour, above the 0.4 robots drained at on the
+/// 200-robot site. See [`FleetCore::read_drain`].
+const DRAIN_RATE_DEFAULT: f64 = 0.5 / 3_600_000.0;
+
+/// How long (sim ms) a robot is watched off the charger before its drain
+/// rate is read: sooner, one reading of `SoC` moves the rate by more than the
+/// drain does.
+const DRAIN_READ_AFTER_MS: u64 = 60_000;
+
+/// How often (sim ms) a robot on its way to charge is judged: each judgement
+/// routes it to its charger.
+const TRIP_CHECK_MS: u64 = 5_000;
+
+/// How much longer than its route a trip to the charger is taken to last, for
+/// the waits traffic adds on the way.
+const TRIP_SLACK: f64 = 1.5;
+
+/// How long (sim ms) a robot on its way to charge may go without getting
+/// [`TRIP_STALL_GAIN_S`] closer before its trip counts as stalled: past an
+/// ordinary wait for traffic, well short of the drain to the floor.
+const TRIP_STALL_MS: u64 = 3 * 60_000;
+
+/// The seconds closer to its charger a robot must get within
+/// [`TRIP_STALL_MS`] for its trip to count as moving.
+const TRIP_STALL_GAIN_S: f64 = 30.0;
+
+/// A late robot is sent to another free charger only when that one is reached
+/// in at most this share of the time left to its own…
+const TRIP_SWITCH_SHARE: f64 = 0.75;
+
+/// …and at least this many seconds sooner: a switch costs a stop and a new
+/// route, worth it only for a clear gain.
+const TRIP_SWITCH_GAIN_S: f64 = 60.0;
+
+/// How much more charge (0.0–1.0) a robot on its way to charge must hold than
+/// one that needs its charger for it to give the charger up. See
+/// [`FleetCore::hand_over_charger`].
+const HANDOVER_MARGIN_SOC: f64 = 0.10;
+
+/// The `SoC` a robot draining at `rate` (per sim ms) is taken to reach a
+/// charger `eta_s` seconds away with, the waits on the way allowed for.
+fn arrival_soc(soc: f64, rate: f64, eta_s: f64) -> f64 {
+    soc - rate * eta_s * 1000.0 * TRIP_SLACK
+}
+
+/// Why a robot on its way to charge is late. See [`CHARGE_TRIP_LATE_CODE`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TripLate {
+    /// It would reach its charger below [`TRIP_ARRIVE_FLOOR_SOC`].
+    Short,
+    /// It has gone [`TRIP_STALL_MS`] without getting closer.
+    Stalled,
+}
+
+impl TripLate {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Short => "short",
+            Self::Stalled => "stalled",
+        }
+    }
+}
+
+/// The watch on a robot's way to its charger. See
+/// [`FleetCore::watch_charge_trip`].
+#[derive(Debug, Clone, Default)]
+struct TripWatch {
+    /// Sim ms the trip was last judged.
+    checked_ms: Option<u64>,
+    /// The fewest seconds to the charger read since it last got closer, and
+    /// when (sim ms) that was read.
+    best: Option<(u64, f64)>,
+    /// What the last judgement found: why it is late, the seconds left and the
+    /// `SoC` it would arrive with.
+    late: Option<(TripLate, f64, f64)>,
 }
 
 /// A robot whose last charge ended short, waiting to be sent to charge again.
@@ -4808,6 +4907,22 @@ pub struct FleetCore {
     /// The rate (`SoC` per sim ms) each robot charged at, as last read: what
     /// a charge just begun is taken to go at until its own rate reads.
     charge_rates: HashMap<Uuid, f64>,
+    /// The rate (`SoC` per sim ms) each robot drained at off the charger, as
+    /// last read, standing or driving. See [`read_drain`](Self::read_drain).
+    drain_rates: HashMap<Uuid, f64>,
+    /// Sim time (ms) and `SoC` each robot's current drain reading began at.
+    drain_from: HashMap<Uuid, (u64, f64)>,
+    /// The charger each robot last gave up on its way to it, passed over while
+    /// another is free.
+    trip_left: HashMap<Uuid, ChargerId>,
+    /// Chargers given up to a robot that needs one more, keyed by that robot:
+    /// held for it until it starts its cycle there or no longer needs one.
+    /// See [`hand_over_charger`](Self::hand_over_charger).
+    handed: BTreeMap<Uuid, ChargerId>,
+    /// Sim time (ms) each robot last looked for a charger to be handed, so
+    /// one waiting routes to the others' chargers every [`TRIP_CHECK_MS`]
+    /// rather than every tick.
+    handover_checked: HashMap<Uuid, u64>,
     /// The jump each robot's `SoC` made while charging, until it next charges
     /// to its target. See [`CHARGE_SOC_JUMP_CODE`].
     soc_jumps: HashMap<Uuid, SocJump>,
@@ -5274,6 +5389,11 @@ impl FleetCore {
             unstarted_on_stop: UnstartedOnStop::Cancel,
             charge_assignments: HashMap::new(),
             charge_rates: HashMap::new(),
+            drain_rates: HashMap::new(),
+            drain_from: HashMap::new(),
+            trip_left: HashMap::new(),
+            handed: BTreeMap::new(),
+            handover_checked: HashMap::new(),
             soc_jumps: HashMap::new(),
             stopped_charges: BTreeMap::new(),
             failed_charges: BTreeMap::new(),
@@ -9752,8 +9872,9 @@ impl FleetCore {
 
     /// Raises, for each robot, what its last charge ended on or what keeps it
     /// from any charger: [`CHARGE_STOPPED_CODE`], [`CHARGE_FAILED_CODE`],
-    /// [`CHARGE_SOC_JUMP_CODE`], [`PULLED_OFF_CHARGER_CODE`] and
-    /// [`CHARGE_HELD_UNFIT_CODE`], and clears each once it no longer holds. A
+    /// [`CHARGE_SOC_JUMP_CODE`], [`CHARGE_TRIP_LATE_CODE`],
+    /// [`PULLED_OFF_CHARGER_CODE`] and [`CHARGE_HELD_UNFIT_CODE`], and clears
+    /// each once it no longer holds. A
     /// silent robot's stand as they are.
     fn signal_charge_trouble(&mut self, inputs: &[RobotInput]) {
         let now = self.clock.sim_time_ms();
@@ -9852,9 +9973,48 @@ impl FleetCore {
             });
             self.stand_alarm(CHARGE_SOC_JUMP_CODE, &source, alarm);
 
+            let alarm = self.trip_late_alarm(input, now);
+            self.stand_alarm(CHARGE_TRIP_LATE_CODE, &source, alarm);
+
             let alarm = self.unfit_for_chargers(input, &stands, now);
             self.stand_alarm(CHARGE_HELD_UNFIT_CODE, &source, alarm);
         }
+    }
+
+    /// The [`CHARGE_TRIP_LATE_CODE`] alarm for `input`'s robot while it is on
+    /// its way to its charger and its last judgement found it late (see
+    /// [`watch_charge_trip`](Self::watch_charge_trip)).
+    fn trip_late_alarm(&self, input: &RobotInput, now: u64) -> Option<Alarm> {
+        let robot = input.robot_id;
+        let source = robot.to_string();
+        let cycle = self.charge_assignments.get(&robot)?;
+        if !matches!(cycle.stage, ChargeStage::Dispatching | ChargeStage::EnRoute) {
+            return None;
+        }
+        let (why, eta_s, arrive) = cycle.trip.late?;
+        let rate = self
+            .drain_rates
+            .get(&robot)
+            .copied()
+            .unwrap_or(DRAIN_RATE_DEFAULT);
+        let grade = self.held_charge_grade(CHARGE_TRIP_LATE_CODE, &source, input.battery);
+        Some(
+            Alarm::new(
+                CHARGE_TRIP_LATE_CODE,
+                grade,
+                "the robot is late on its way to charge and no free charger is reached sooner \
+                 — clear its way to the charger",
+                &source,
+                now,
+            )
+            .with_params(alarm_params([
+                ("reason", why.as_str().to_owned()),
+                ("charger", cycle.charger.to_string()),
+                ("eta_s", format!("{eta_s:.0}")),
+                ("arrive_pct", format!("{:.0}", arrive * 100.0)),
+                ("drain_pct_h", format!("{:.0}", rate * 3_600_000.0 * 100.0)),
+            ])),
+        )
     }
 
     /// The [`CHARGE_HELD_UNFIT_CODE`] alarm for `input`'s robot when it needs
@@ -10057,6 +10217,7 @@ impl FleetCore {
         // idle low-`SoC` robots. Runs before allocation so a robot just sent to
         // charge is excluded from operator work this tick.
         let lap = Lap::start(self.tick_times.as_ref());
+        self.read_drain(inputs);
         let (mut dispatches, energy_interrupts) = self.energy_tick(inputs);
         lap.end(Phase::Energy);
         self.signal_charge_held(inputs);
@@ -11054,7 +11215,6 @@ impl FleetCore {
         if self.chargers.is_empty() {
             return (dispatches, interrupts);
         }
-
         // 1) Advance existing assignments. Sorted: `HashMap` iteration order is
         // per-instance random, and the emitted charge events must not depend on
         // it (determinism gate).
@@ -11079,6 +11239,11 @@ impl FleetCore {
             }
             match assignment.stage {
                 ChargeStage::Dispatching => {
+                    let stops = self.watch_charge_trip(robot_id, input, inputs);
+                    if !stops.is_empty() {
+                        interrupts.extend(stops);
+                        continue;
+                    }
                     // (Re)emit the nav-to-dock dispatch until the robot accepts.
                     let (spec, unrouted) = self.charge_nav_spec(&assignment, robot_id, inputs);
                     if let Some(why) = unrouted {
@@ -11154,7 +11319,9 @@ impl FleetCore {
                 // `apply_charge_event`; one that never does is let go here.
                 ChargeStage::Releasing => self.watch_release(robot_id, &assignment),
                 // EnRoute waits for the arrival, in `apply_charge_event`.
-                ChargeStage::EnRoute => {}
+                ChargeStage::EnRoute => {
+                    interrupts.extend(self.watch_charge_trip(robot_id, input, inputs));
+                }
             }
         }
 
@@ -11164,7 +11331,7 @@ impl FleetCore {
         if self.reserved_world.is_some() || self.stopping || self.awaiting_handover {
             return (dispatches, interrupts);
         }
-        self.start_charge_cycles(inputs, &mut dispatches);
+        self.start_charge_cycles(inputs, &mut dispatches, &mut interrupts);
         (dispatches, interrupts)
     }
 
@@ -11172,8 +11339,17 @@ impl FleetCore {
     /// free charger is left, the lowest charge first: with fewer chargers free
     /// than robots that need one, the robot nearest running out goes. A robot
     /// between the legs of a mission, or held, may carry its payload and does
-    /// not leave for the charger with it.
-    fn start_charge_cycles(&mut self, inputs: &[RobotInput], dispatches: &mut Vec<DispatchIntent>) {
+    /// not leave for the charger with it. One with no charger free may take
+    /// the charger of a robot still on its way to it
+    /// ([`hand_over_charger`](Self::hand_over_charger)); the stops that sends
+    /// go to `interrupts`.
+    fn start_charge_cycles(
+        &mut self,
+        inputs: &[RobotInput],
+        dispatches: &mut Vec<DispatchIntent>,
+        interrupts: &mut Vec<InterruptIntent>,
+    ) {
+        self.settle_handed(inputs);
         let carrying = self.carrying_robots();
         let now = self.clock.sim_time_ms();
         let mut lowest_first: Vec<&RobotInput> = inputs.iter().collect();
@@ -11202,8 +11378,11 @@ impl FleetCore {
             }
             // None free that fits this robot — another may fit, or next tick.
             let Some((charger, step)) = self.reserve_free_charger(input, inputs) else {
+                interrupts.extend(self.hand_over_charger(input, inputs, None));
                 continue;
             };
+            self.handed.remove(&input.robot_id);
+            self.trip_left.remove(&input.robot_id);
             let (dock_node, dock_xy) = self.charger_stand(&charger, step.as_ref());
             // On the charger already: it charges there, with no drive. See ADR-095.
             let in_place = self.stands_on(input, dock_node.as_deref(), dock_xy);
@@ -11225,6 +11404,7 @@ impl FleetCore {
                 for_work: false,
                 rise_from: None,
                 jump_from: None,
+                trip: TripWatch::default(),
             };
             let (task_uuid, spec) = if in_place {
                 (assignment.charge_task, self.charge_task_spec(&assignment))
@@ -11339,6 +11519,29 @@ impl FleetCore {
         input: &RobotInput,
         inputs: &[RobotInput],
     ) -> Option<(ChargerId, Option<EquipmentStep>)> {
+        let (charger, step, _) = self.pick_free_charger(input, inputs)?;
+        // Reserve it (best-effort; a driver that rejects is skipped next tick).
+        self.charger(&charger)?
+            .set_desired(ChargeCommand::Reserve)
+            .ok()?;
+        Some((charger, step))
+    }
+
+    /// The free charger [`reserve_free_charger`](Self::reserve_free_charger)
+    /// would reserve for `input`'s robot, without reserving it: its id, the
+    /// step at its port, and the seconds the robot takes to reach it (infinite
+    /// for one past the few routed, or none routed to).
+    ///
+    /// A charger [handed](Self::hand_over_charger) to another robot is not
+    /// free; one handed to this robot is the only one it takes, and none while
+    /// it is still being freed. A charger the robot last gave up on its way to
+    /// it is passed over while another is free, as one its last charge ended
+    /// at is.
+    fn pick_free_charger(
+        &self,
+        input: &RobotInput,
+        inputs: &[RobotInput],
+    ) -> Option<(ChargerId, Option<EquipmentStep>, f64)> {
         // A charger whose stand interferes with a node another robot keeps or
         // charges at is no freer: the robot would stand short of it for as
         // long as the other stays. See ADR-105.
@@ -11381,7 +11584,11 @@ impl FleetCore {
                     && !self
                         .charge_assignments
                         .values()
-                        .any(|a| a.charger == *c.id());
+                        .any(|a| a.charger == *c.id())
+                    && !self
+                        .handed
+                        .iter()
+                        .any(|(robot, held)| *robot != input.robot_id && held == c.id());
                 if !free {
                     return None;
                 }
@@ -11405,7 +11612,18 @@ impl FleetCore {
             .iter()
             .filter_map(|waits| waits.get(&input.robot_id))
             .map(|wait| &wait.charger)
+            .chain(self.trip_left.get(&input.robot_id))
             .collect();
+        let eta_of = |here: bool, node: Option<&String>| match (here, node) {
+            (true, _) => 0.0,
+            (false, Some(node)) => self.time_to(input, node).unwrap_or(f64::INFINITY),
+            (false, None) => f64::INFINITY,
+        };
+        if let Some(held) = self.handed.get(&input.robot_id) {
+            let at = free.iter().position(|f| f.0.id() == held)?;
+            let (charger, step, here, node, _) = free.swap_remove(at);
+            return Some((charger.id().clone(), step, eta_of(here, node.as_ref())));
+        }
         // The charger it stands on first; then the one it reaches soonest. The
         // few nearest by straight line are routed, as the rest are rarely
         // sooner and each route is a search.
@@ -11415,11 +11633,7 @@ impl FleetCore {
         let routed = free.len().min(CHARGERS_ROUTED);
         let soonest: Vec<f64> = free[..routed]
             .iter()
-            .map(|(_, _, here, node, _)| match (here, node) {
-                (true, _) => 0.0,
-                (false, Some(node)) => self.time_to(input, node).unwrap_or(f64::INFINITY),
-                (false, None) => f64::INFINITY,
-            })
+            .map(|(_, _, here, node, _)| eta_of(*here, node.as_ref()))
             .collect();
         let mut order: Vec<usize> = (0..routed).collect();
         order.sort_by(|a, b| soonest[*a].total_cmp(&soonest[*b]));
@@ -11428,11 +11642,10 @@ impl FleetCore {
             .iter()
             .copied()
             .find(|i| !ended_at.contains(&free[*i].0.id()))
-            .or_else(|| order.first().copied());
-        let (charger, step, ..) = free.swap_remove(pick?);
-        // Reserve it (best-effort; a driver that rejects is skipped next tick).
-        charger.set_desired(ChargeCommand::Reserve).ok()?;
-        Some((charger.id().clone(), step))
+            .or_else(|| order.first().copied())?;
+        let eta = soonest.get(pick).copied().unwrap_or(f64::INFINITY);
+        let (charger, step, ..) = free.swap_remove(pick);
+        Some((charger.id().clone(), step, eta))
     }
 
     /// Seconds `input`'s robot takes to reach `node` by its quickest route, the
@@ -11566,6 +11779,268 @@ impl FleetCore {
             self.soc_jumps.insert(robot_id, jump);
         }
         stalled
+    }
+
+    /// Reads each robot's drain off the charger from its `SoC` over at least
+    /// [`DRAIN_READ_AFTER_MS`], standing as well as driving: a robot drains
+    /// while it waits too. A robot at its charge cycle's charger, one not
+    /// heard, or one whose `SoC` rose or cannot be read starts its reading
+    /// again.
+    fn read_drain(&mut self, inputs: &[RobotInput]) {
+        let now = self.clock.sim_time_ms();
+        for input in inputs {
+            let robot = input.robot_id;
+            let at_charger = self.charge_assignments.get(&robot).is_some_and(|cycle| {
+                matches!(cycle.stage, ChargeStage::Docking | ChargeStage::Charging)
+            });
+            if at_charger || input.silent || !input.battery.is_finite() {
+                self.drain_from.remove(&robot);
+                continue;
+            }
+            let Some(&(at, from)) = self.drain_from.get(&robot) else {
+                self.drain_from.insert(robot, (now, input.battery));
+                continue;
+            };
+            let elapsed = now.saturating_sub(at);
+            if input.battery > from {
+                self.drain_from.insert(robot, (now, input.battery));
+            } else if elapsed >= DRAIN_READ_AFTER_MS {
+                #[allow(
+                    clippy::cast_precision_loss,
+                    reason = "a reading spans minutes of ms, far inside f64's exact range"
+                )]
+                let rate = (from - input.battery) / elapsed as f64;
+                // Half the last reading and half this one: a window spent
+                // standing does not halve what the drive drains.
+                let blended = self
+                    .drain_rates
+                    .get(&robot)
+                    .map_or(rate, |last| (last + rate) / 2.0);
+                self.drain_rates.insert(robot, blended);
+                self.drain_from.insert(robot, (now, input.battery));
+            }
+        }
+    }
+
+    /// Lets go of the chargers [handed](Self::hand_over_charger) to robots
+    /// that no longer wait for them: started elsewhere, charged enough, gone
+    /// from the fleet or out of service. A robot giving up its own trip for
+    /// the one handed to it still waits.
+    fn settle_handed(&mut self, inputs: &[RobotInput]) {
+        let low_soc = self.low_soc;
+        let waiting: HashSet<Uuid> = inputs
+            .iter()
+            .filter(|input| match self.charge_assignments.get(&input.robot_id) {
+                Some(cycle) => cycle.stage == ChargeStage::Releasing,
+                None => !input.tripped && input.battery.is_finite() && input.battery <= low_soc,
+            })
+            .map(|input| input.robot_id)
+            .collect();
+        self.handed.retain(|robot, _| waiting.contains(robot));
+    }
+
+    /// Judges `input`'s robot on its way to its charger every
+    /// [`TRIP_CHECK_MS`] and returns the stops to send.
+    ///
+    /// The trip is late when the robot would reach its charger below
+    /// [`TRIP_ARRIVE_FLOOR_SOC`] at the rate it drains, with the time its route
+    /// takes stretched by [`TRIP_SLACK`] for traffic, or when it has gone
+    /// [`TRIP_STALL_MS`] without getting [`TRIP_STALL_GAIN_S`] closer. A late
+    /// robot is sent to a free charger it reaches clearly sooner, if there is
+    /// one; a short one at [`CHARGE_HELD_DANGER_SOC`] or below may take the
+    /// charger of a robot with more to spare. Otherwise it keeps its charger,
+    /// and [`CHARGE_TRIP_LATE_CODE`] says so. A robot not heard, or one no
+    /// route takes to the charger, is left to the watches that judge those.
+    /// See ADR-085.
+    fn watch_charge_trip(
+        &mut self,
+        robot_id: Uuid,
+        input: &RobotInput,
+        inputs: &[RobotInput],
+    ) -> Vec<InterruptIntent> {
+        let now = self.clock.sim_time_ms();
+        let Some(cycle) = self.charge_assignments.get(&robot_id) else {
+            return Vec::new();
+        };
+        if cycle
+            .trip
+            .checked_ms
+            .is_some_and(|at| now.saturating_sub(at) < TRIP_CHECK_MS)
+            || input.silent
+            || !input.battery.is_finite()
+        {
+            return Vec::new();
+        }
+        let Some(node) = cycle.dock_node.clone() else {
+            return Vec::new();
+        };
+        let Some(eta) = self.time_to(input, &node) else {
+            return Vec::new();
+        };
+        let rate = self
+            .drain_rates
+            .get(&robot_id)
+            .copied()
+            .unwrap_or(DRAIN_RATE_DEFAULT);
+        let arrive = arrival_soc(input.battery, rate, eta);
+        let Some(cycle) = self.charge_assignments.get_mut(&robot_id) else {
+            return Vec::new();
+        };
+        let trip = &mut cycle.trip;
+        trip.checked_ms = Some(now);
+        let stalled = match trip.best {
+            Some((_, best)) if eta <= best - TRIP_STALL_GAIN_S => {
+                trip.best = Some((now, eta));
+                false
+            }
+            Some((at, _)) => now.saturating_sub(at) >= TRIP_STALL_MS,
+            None => {
+                trip.best = Some((now, eta));
+                false
+            }
+        };
+        let late = if arrive < TRIP_ARRIVE_FLOOR_SOC {
+            Some(TripLate::Short)
+        } else if stalled {
+            Some(TripLate::Stalled)
+        } else {
+            None
+        };
+        trip.late = late.map(|why| (why, eta, arrive));
+        let Some(why) = late else {
+            return Vec::new();
+        };
+        let charger = cycle.charger.clone();
+        if let Some((sooner, _, sooner_eta)) = self.pick_free_charger(input, inputs)
+            && sooner_eta <= eta * TRIP_SWITCH_SHARE
+            && sooner_eta <= eta - TRIP_SWITCH_GAIN_S
+        {
+            tracing::warn!(
+                robot = %robot_id, %charger, %sooner, eta_s = eta, sooner_s = sooner_eta,
+                reason = why.as_str(),
+                "a robot late on its way to charge is sent to a charger it reaches sooner",
+            );
+            return self.give_up_trip(robot_id).into_iter().collect();
+        }
+        if why == TripLate::Short && input.battery <= CHARGE_HELD_DANGER_SOC {
+            let mut stops = self.hand_over_charger(input, inputs, Some(eta));
+            if !stops.is_empty() {
+                stops.extend(self.give_up_trip(robot_id));
+                return stops;
+            }
+        }
+        Vec::new()
+    }
+
+    /// Ends `robot_id`'s charge cycle on its way to the charger with no wait,
+    /// and returns the stop to send: the drive is cancelled, the cycle ends
+    /// once the robot answers, as a released charge does, and the robot queues
+    /// again at once with this charger passed over while another is free. Its
+    /// route stays until it answers, so traffic still gates it while it
+    /// stops.
+    fn give_up_trip(&mut self, robot_id: Uuid) -> Option<InterruptIntent> {
+        let now = self.clock.sim_time_ms();
+        let cycle = self.charge_assignments.get_mut(&robot_id)?;
+        cycle.stage = ChargeStage::Releasing;
+        cycle.releasing_since_ms = Some(now);
+        cycle.trip.late = None;
+        let (charger, nav_task) = (cycle.charger.clone(), cycle.nav_task);
+        let _ = self.command_charger(&charger, ChargeCommand::Idle);
+        self.trip_left.insert(robot_id, charger);
+        Some(InterruptIntent {
+            robot_id,
+            interrupt: Interrupt::CancelTask { task_id: nav_task },
+        })
+    }
+
+    /// Gives `taker`, which needs a charger more, the charger of a robot still
+    /// on its way to one, and returns the stop to send that robot.
+    ///
+    /// Only a robot at [`CHARGE_HELD_DANGER_SOC`] or below takes one. Of the
+    /// robots on their way — not yet at their charger, not short themselves,
+    /// holding [`HANDOVER_MARGIN_SOC`] more than `taker` — whose charger
+    /// `taker` fits, the one whose charger `taker` reaches soonest gives it up,
+    /// if `taker` reaches it within `within_s` (the trip it is on, when it has
+    /// one). The charger is held for `taker` while the other robot frees it;
+    /// that robot queues again at once and, with charge to spare, takes the
+    /// next free charger. Without this the order robots set off in decides who
+    /// charges: one that left at 30 % keeps its charger ahead of one that came
+    /// later at 10 %. See ADR-085.
+    fn hand_over_charger(
+        &mut self,
+        taker: &RobotInput,
+        inputs: &[RobotInput],
+        within_s: Option<f64>,
+    ) -> Vec<InterruptIntent> {
+        let now = self.clock.sim_time_ms();
+        if !taker.battery.is_finite()
+            || taker.battery > CHARGE_HELD_DANGER_SOC
+            || self.handed.contains_key(&taker.robot_id)
+            || self
+                .handover_checked
+                .get(&taker.robot_id)
+                .is_some_and(|at| now.saturating_sub(*at) < TRIP_CHECK_MS)
+        {
+            return Vec::new();
+        }
+        self.handover_checked.insert(taker.robot_id, now);
+        let (x, y) = taker.position;
+        let mut givers: Vec<(Uuid, ChargerId, String, f64)> = self
+            .charge_assignments
+            .iter()
+            .filter(|(robot, cycle)| {
+                **robot != taker.robot_id
+                    && matches!(cycle.stage, ChargeStage::Dispatching | ChargeStage::EnRoute)
+                    && !matches!(cycle.trip.late, Some((TripLate::Short, ..)))
+                    && self.charger_fits(taker, cycle.step.as_ref())
+                    && inputs.iter().any(|other| {
+                        other.robot_id == **robot
+                            && other.battery.is_finite()
+                            && other.battery >= taker.battery + HANDOVER_MARGIN_SOC
+                    })
+            })
+            .filter_map(|(robot, cycle)| {
+                let line = (cycle.dock_xy.0 - x).hypot(cycle.dock_xy.1 - y);
+                Some((
+                    *robot,
+                    cycle.charger.clone(),
+                    cycle.dock_node.clone()?,
+                    line,
+                ))
+            })
+            .collect();
+        // The few nearest by straight line are routed, as reserving does.
+        givers.sort_by(|a, b| a.3.total_cmp(&b.3).then(a.0.cmp(&b.0)));
+        let pick = givers
+            .into_iter()
+            .take(CHARGERS_ROUTED)
+            .filter_map(|(robot, charger, node, _)| {
+                Some((robot, charger, self.time_to(taker, &node)?))
+            })
+            .filter(|(.., eta)| within_s.is_none_or(|within| *eta < within))
+            .min_by(|a, b| a.2.total_cmp(&b.2));
+        let Some((giver, charger, eta)) = pick else {
+            return Vec::new();
+        };
+        let Some(stop) = self.give_up_trip(giver) else {
+            return Vec::new();
+        };
+        self.handed.insert(taker.robot_id, charger.clone());
+        tracing::info!(
+            %giver, taker = %taker.robot_id, %charger, eta_s = eta,
+            "a robot on its way to charge gives its charger up to one that needs it more",
+        );
+        self.note_event(
+            &giver.to_string(),
+            CHARGE_HANDED_OVER_CODE,
+            "Caution",
+            "the robot gave its charger up to a robot lower on charge and queues again".to_owned(),
+            alarm_params([
+                ("charger", charger.to_string()),
+                ("to_robot", taker.robot_id.to_string()),
+            ]),
+        );
+        vec![stop]
     }
 
     /// Records that `robot_id` charged to the end at `charger`, which settles
@@ -21398,6 +21873,203 @@ pub(crate) mod tests {
             core.finish_tick();
         }
         assert_eq!(jump_alarm(&core), None, "charged to its target");
+    }
+
+    /// A robot's drain off the charger is read from its `SoC` once
+    /// [`DRAIN_READ_AFTER_MS`] has passed.
+    #[test]
+    fn a_robots_drain_is_read_off_the_charger() {
+        let robot = Uuid::new_v4();
+        let mut core = charge_core();
+        let ticks = usize::try_from(DRAIN_READ_AFTER_MS / DEFAULT_TICK_DT_MS).expect("ticks") + 1;
+        for i in 0..=ticks {
+            #[allow(clippy::cast_precision_loss, reason = "a few hundred ticks")]
+            let soc = 0.8 - i as f64 * 0.000_01;
+            core.begin_tick(&[charge_input(robot, 0.0, 0.0, true, soc, vec![])]);
+            core.finish_tick();
+        }
+        #[allow(clippy::cast_precision_loss, reason = "a tick is 200 ms")]
+        let per_ms = 0.000_01 / DEFAULT_TICK_DT_MS as f64;
+        let rate = core.drain_rates[&robot];
+        assert!(
+            (rate / per_ms - 1.0).abs() < 0.05,
+            "{rate} against {per_ms}"
+        );
+    }
+
+    /// A robot that would reach its charger below [`TRIP_ARRIVE_FLOOR_SOC`]
+    /// at the rate it drains stands [`CHARGE_TRIP_LATE_CODE`] and keeps its
+    /// charger, with no sooner one free; the alarm clears once it arrives.
+    #[test]
+    fn a_robot_that_would_reach_its_charger_too_low_stands_trip_late_until_it_arrives() {
+        let robot = Uuid::new_v4();
+        let mut core = charge_core();
+        let d = core.begin_tick(&[charge_input(robot, 0.0, 0.0, true, 0.2, vec![])]);
+        let nav = d.dispatches[0].task_uuid;
+        core.finish_tick();
+        // 1 % a second: the 20 m to the charger cost more than it holds.
+        core.drain_rates.insert(robot, 0.000_01);
+        core.charge_assignments
+            .get_mut(&robot)
+            .expect("a charge cycle")
+            .stage = ChargeStage::EnRoute;
+        let d = core.begin_tick(&[charge_input(robot, 0.0, 0.0, false, 0.2, vec![])]);
+        core.finish_tick();
+        assert!(d.interrupts.is_empty(), "{:?}", d.interrupts);
+        let alarm = standing(&core, CHARGE_TRIP_LATE_CODE, robot).expect("raised");
+        assert_eq!(alarm.params["reason"], "short");
+        assert_eq!(alarm.params["charger"], "dock");
+        assert_eq!(alarm.grade, AlarmGrade::Warning);
+        assert_eq!(core.charge_assignments[&robot].stage, ChargeStage::EnRoute);
+
+        let arrived = RobotTaskEvent::TaskCompleted {
+            robot_id: robot,
+            task_id: nav,
+        };
+        core.begin_tick(&[charge_input(robot, 20.0, 0.0, false, 0.15, vec![arrived])]);
+        core.finish_tick();
+        assert!(
+            standing(&core, CHARGE_TRIP_LATE_CODE, robot).is_none(),
+            "arrived"
+        );
+    }
+
+    /// A long line, A (0) – M (100) – B (400), with the charger `near` at A
+    /// and `far` at B.
+    fn trip_core() -> FleetCore {
+        let nodes = vec![
+            node("A", 0.0, 0.0),
+            node("M", 100.0, 0.0),
+            node("B", 400.0, 0.0),
+        ];
+        let graph = RouteGraph::from_nodes_and_links(
+            nodes,
+            &[two_way("AM", "A", "M"), two_way("MB", "M", "B")].concat(),
+        );
+        FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        )
+        .with_world(graph, vec![])
+        .with_charger(Box::new(StubCharger::new("near", (0.0, 0.0), 7_000.0)))
+        .with_charger(Box::new(StubCharger::new("far", (400.0, 0.0), 7_000.0)))
+        .with_energy_policy(0.3, 0.9)
+    }
+
+    /// A robot on its way to charge that gets no closer for
+    /// [`TRIP_STALL_MS`] gives its charger up for a free one it reaches
+    /// clearly sooner: the drive is cancelled, its answer ends the cycle with
+    /// no wait, and the next cycle goes to the sooner charger.
+    #[test]
+    fn a_stalled_trip_to_charge_moves_to_a_charger_reached_sooner() {
+        let (robot, other) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut core = trip_core();
+        let d = core.begin_tick(&[
+            charge_input(robot, 90.0, 0.0, true, 0.25, vec![]),
+            charge_input(other, 0.0, 0.0, true, 0.8, vec![]),
+        ]);
+        core.finish_tick();
+        let to = d
+            .dispatches
+            .iter()
+            .find(|i| i.robot_id == robot)
+            .and_then(|i| i.spec.target.as_ref().map(TaskBinding::place));
+        assert_eq!(to, Some("B"), "the near charger is kept by the other robot");
+        let nav = core.charge_assignments[&robot].nav_task;
+        core.charge_assignments
+            .get_mut(&robot)
+            .expect("a charge cycle")
+            .stage = ChargeStage::EnRoute;
+
+        let ticks = usize::try_from((TRIP_STALL_MS + 2 * TRIP_CHECK_MS) / DEFAULT_TICK_DT_MS)
+            .expect("ticks");
+        let mut cancelled = false;
+        for _ in 0..ticks {
+            let d = core.begin_tick(&[
+                charge_input(robot, 90.0, 0.0, false, 0.25, vec![]),
+                charge_input(other, 200.0, 0.0, true, 0.8, vec![]),
+            ]);
+            core.finish_tick();
+            cancelled |= d.interrupts.iter().any(|i| {
+                i.robot_id == robot && i.interrupt == Interrupt::CancelTask { task_id: nav }
+            });
+            if cancelled {
+                break;
+            }
+        }
+        assert!(cancelled, "the stalled drive is cancelled");
+        assert_eq!(
+            core.charge_assignments[&robot].stage,
+            ChargeStage::Releasing
+        );
+
+        let answered = RobotTaskEvent::TaskFailed {
+            door: None,
+            robot_id: robot,
+            task_id: nav,
+            error: probe_fleet_interface::CANCELLED.to_owned(),
+            handshake: None,
+            attempt: 0,
+        };
+        let d = core.begin_tick(&[
+            charge_input(robot, 90.0, 0.0, true, 0.25, vec![answered]),
+            charge_input(other, 200.0, 0.0, true, 0.8, vec![]),
+        ]);
+        assert!(!core.failed_charges.contains_key(&robot), "no wait");
+        let to = d
+            .dispatches
+            .iter()
+            .find(|i| i.robot_id == robot)
+            .and_then(|i| i.spec.target.as_ref().map(TaskBinding::place));
+        assert_eq!(to, Some("A"), "{:?}", d.dispatches);
+    }
+
+    /// A robot at [`CHARGE_HELD_DANGER_SOC`] or below with no charger free
+    /// takes the charger of a robot still on its way to it that holds
+    /// [`HANDOVER_MARGIN_SOC`] more; that robot queues again with no wait.
+    /// Without that margin nothing is handed over.
+    #[test]
+    fn a_robot_low_on_charge_takes_the_charger_of_one_with_charge_to_spare() {
+        let run = |giver_soc: f64| {
+            let (giver, taker) = (Uuid::new_v4(), Uuid::new_v4());
+            let mut core = charge_core();
+            core.begin_tick(&[charge_input(giver, 0.0, 0.0, true, giver_soc, vec![])]);
+            core.finish_tick();
+            let nav = core.charge_assignments[&giver].nav_task;
+            core.charge_assignments
+                .get_mut(&giver)
+                .expect("a charge cycle")
+                .stage = ChargeStage::EnRoute;
+            let d = core.begin_tick(&[
+                charge_input(giver, 0.0, 0.0, false, giver_soc, vec![]),
+                charge_input(taker, 10.0, 0.0, true, 0.1, vec![]),
+            ]);
+            core.finish_tick();
+            let handed_over = d.interrupts.iter().any(|i| {
+                i.robot_id == giver && i.interrupt == Interrupt::CancelTask { task_id: nav }
+            });
+            if !handed_over {
+                return (false, None);
+            }
+            let answered = RobotTaskEvent::TaskFailed {
+                door: None,
+                robot_id: giver,
+                task_id: nav,
+                error: probe_fleet_interface::CANCELLED.to_owned(),
+                handshake: None,
+                attempt: 0,
+            };
+            let d = core.begin_tick(&[
+                charge_input(giver, 0.0, 0.0, true, giver_soc, vec![answered]),
+                charge_input(taker, 10.0, 0.0, true, 0.1, vec![]),
+            ]);
+            assert!(!core.failed_charges.contains_key(&giver), "no wait");
+            let sent: Vec<Uuid> = d.dispatches.iter().map(|i| i.robot_id).collect();
+            (true, Some(sent == [taker]))
+        };
+        assert_eq!(run(0.28), (true, Some(true)));
+        assert_eq!(run(0.18), (false, None), "too little to spare");
     }
 
     /// [`charge_core`] with `edit` applied to its nodes and `zones` drawn.

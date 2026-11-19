@@ -492,6 +492,7 @@ mod tests {
                         for_work: false,
                         rise_from: None,
                         jump_from: None,
+                        trip: super::super::TripWatch::default(),
                     },
                 );
                 // 0.1 % a second: 0.6 to go takes ten minutes.

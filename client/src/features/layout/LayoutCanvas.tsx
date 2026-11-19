@@ -68,7 +68,7 @@ import type { OverlayTrajectory } from './overlayTypes';
 import { ARROW_RADIUS_PX, arrowRadius, linkDrawing } from './linkGeometry';
 import { layoutIndex } from './layoutIndex';
 import { sharedLabelHead } from './mapLabels';
-import { MAP_INSET, mapSurface } from './mapChrome';
+import { MAP_INSET, MAP_POPUP_MAX_HEIGHT_VAR, mapSurface } from './mapChrome';
 import { color, fs } from '../../theme/tokens';
 import { attachMapPerf } from '../perf/framePerf';
 
@@ -1813,18 +1813,62 @@ export default function LayoutCanvas({
     }
   }, [popupAt, popupKey, extent, bottomClearance]);
 
+  // The popup is held to the height that fits between the map's pan margins and the bottom band
+  // (`mapPopover` reads it): taller, no pan could keep its head and its actions both on the map.
+  // A resized map moves the popup only on its next render, so a shown popup pans after that render;
+  // measured before it, the popup's old place gives the wrong pan.
+  useEffect(() => {
+    const element = popupRef.current;
+    const map = mapRef.current;
+    if (!element || !map) return;
+    const hold = () => {
+      const height = map.getSize()?.[1];
+      if (height === undefined) return;
+      const room = Math.max(0, Math.floor(height - 2 * POPUP_PAN_MARGIN_PX - bottomClearance));
+      element.style.setProperty(MAP_POPUP_MAX_HEIGHT_VAR, `${room}px`);
+    };
+    const settle = () => {
+      if (pannedForRef.current === null) return;
+      const view = map.getView();
+      if (view.getAnimating() || view.getInteracting()) map.once('moveend', settle);
+      else panIntoView(map, popupOverlayRef.current?.getElement(), bottomClearance);
+    };
+    const resized = () => {
+      hold();
+      map.once('postrender', settle);
+    };
+    hold();
+    map.on('change:size', resized);
+    return () => map.un('change:size', resized);
+  }, [extent, bottomClearance]);
+
   // A shown popup that grows (a fold opened, a line added) pans again. A popup attached by its
   // bottom grows upward, so without this its head, and the close button on it, would leave the map.
+  // Grown while the view moves, it pans once the move ends: a pan started then would cut it short.
   useEffect(() => {
     const element = popupRef.current;
     const map = mapRef.current;
     if (!element || !map || typeof ResizeObserver === 'undefined') return;
     let height = element.offsetHeight;
+    let waiting = false;
+    const pan = () => {
+      if (pannedForRef.current !== null) panIntoView(map, popupOverlayRef.current?.getElement(), bottomClearance);
+    };
     const observer = new ResizeObserver(() => {
       const grew = element.offsetHeight > height;
       height = element.offsetHeight;
-      if (!grew || pannedForRef.current === null || map.getView().getAnimating()) return;
-      panIntoView(map, popupOverlayRef.current?.getElement(), bottomClearance);
+      if (!grew || pannedForRef.current === null) return;
+      const view = map.getView();
+      if (!view.getAnimating() && !view.getInteracting()) {
+        pan();
+        return;
+      }
+      if (waiting) return;
+      waiting = true;
+      map.once('moveend', () => {
+        waiting = false;
+        pan();
+      });
     });
     observer.observe(element);
     return () => observer.disconnect();
