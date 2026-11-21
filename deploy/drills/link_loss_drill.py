@@ -6,10 +6,10 @@ drives on by what it last took while the fleet hears nothing. Each scene fades
 CONDUIT-01's link at a chosen moment and reads the fleet's frames (Redis) and
 the robots' task lines (robot-sim's log):
 
-  1 moving      CONDUIT-01 N1 -> C1B through the hub CH; its link fades on the
-                way to CH and its order is cancelled while it is unheard, then
-                CONDUIT-02 is sent N3 -> C3B through CH: CONDUIT-02 keeps off CH
-                until CONDUIT-01 is heard again
+  1 moving      CONDUIT-01 W2 -> C1B through N1 and the hub CH; its link fades
+                on the way from N1 to CH and its order is cancelled while it is
+                unheard, then CONDUIT-02 is sent W1 -> C3B through N3 and CH:
+                CONDUIT-02 keeps off CH until CONDUIT-01 is heard again
   2 dispatch    CONDUIT-01's link fades as an order for cell 1 comes in, which
                 the fleet gives it: the dispatch goes unanswered, and the order
                 is held for it, never sent to CONDUIT-02, until it is heard
@@ -57,15 +57,16 @@ host has another in use:
   powershell -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol -ResetLedger -Signal deploy/robot-sim/signal-dev.toml -SwInstanceId <install id>
   python deploy/drills/link_loss_drill.py
 
-The curve seed has one wait node, W1, off N3: a fleet that sends robots done
-with their work there sends the first one by N3, where the second stands idle
-with no other wait node to be moved aside to, so the robots wait where they are
-instead. An order left from an earlier run would hold a robot the same way, so
-the ledger starts empty.
+The robots wait where their work ended, so each stands where the drill last
+sent it. An order left from an earlier run would hold a robot, so the ledger
+starts empty.
 
-The drill neither starts nor stops the stack. The robots must stand idle where
-the stack starts them (N1 and N3); each scene sends them back there. Exit 0 =
-every expectation held.
+The drill neither starts nor stops the stack. The robots must stand idle when it
+starts; it sends them to the curve seed's wait nodes, CONDUIT-01 to W2 off N1 and
+CONDUIT-02 to W1 off N3, and each scene starts from there and sends them back. A
+robot standing idle in the work area, its start node too, is pushed out of the
+zone whenever the other waits on it (ADR-097): only at a wait node does it stay
+put through the other's work. Exit 0 = every expectation held.
 """
 
 import argparse
@@ -83,7 +84,7 @@ from robot_sim_orders import grpc
 
 ROBOT_SIM = "http://127.0.0.1:21111"
 NODES = {"N1": (14, 30), "N3": (14, 10), "CH": (19, 20), "N2": (18, 30), "N6": (18, 10),
-         "W1": (3, 20)}
+         "W1": (3, 20), "W2": (3, 23)}
 # How long the robots are watched after a move home ends, s: the fleet sends a
 # robot that has just arrived aside within a tick or two.
 HOME_SETTLE_S = 3.0
@@ -91,14 +92,20 @@ HOME_SETTLE_S = 3.0
 # goes back once the other has passed.
 HOME_ROUNDS = 3
 C1, C2 = "CONDUIT-01", "CONDUIT-02"
-# Each robot's start node, in the order the robots are sent home (see `home`).
-HOME_ORDER = ((C2, "N3"), (C1, "N1"))
+# Where each robot stands idle between scenes, the wait node off its cell's start
+# node, in the order the robots are sent there (see `home`).
+HOME_ORDER = ((C2, "W1"), (C1, "W2"))
+# The nodes the stack starts the robots at, home on a seed with no wait node for each.
+START_ORDER = ((C2, "N3"), (C1, "N1"))
 SEED_SOLUTION = "dev-robot-cells"
 CELLS = {C1: {"pick": "pl-1-A1", "drop": "pl-2-A1"}, C2: {"pick": "pl-3-A1", "drop": "pl-4-A1"}}
 # A robot ends a move short of a node by its arrival radius (0.2 m), m.
 AT_M = 0.35
 # Closer to the hub than this, a robot is on it or on a link into it, m.
 ON_HUB_M = 1.5
+# CONDUIT-01's link fades in scene 1 once it is this close to the hub on its way
+# in from N1, about 40 % of the way, m.
+FADE_FROM_HUB_M = 6.7
 # How far a robot standing still may seem to move, m: the simulated pose is exact.
 STILL_M = 0.01
 LINK_LOST = "FLEET_LINK_LOST"
@@ -348,37 +355,33 @@ def hold(w: World, seconds: float) -> None:
         time.sleep(0.5)
 
 
-def home(w: World, timeout_s: float) -> list[str]:
-    """Sends each robot not at its start node back there, one at a time; what went wrong.
+def home(w: World, timeout_s: float, homes=HOME_ORDER) -> list[str]:
+    """Sends each robot not at its node in `homes` there, one at a time; what went wrong.
 
-    The robots go in `HOME_ORDER`, each once the one before it has arrived. Sent
-    together, the fleet may move the one that arrives first aside for the other
-    still on its way, to W1, the seed's only wait node, a dead end reached
-    through N3; the other is then held short of N3 for it, and each round moves
-    one aside for the other again. One at a time, no robot is on its way when
-    the other arrives.
+    The robots go in the order of `homes`, each once the one before it has
+    arrived, so no robot is on its way when the other arrives.
 
     A move that completed is not enough: the fleet may still move a robot that
     has just arrived aside, and the next scene would then start from places it
     does not assume. Each robot is looked at once the frames have settled, and
     one moved aside is sent back again, in the same order, up to `HOME_ROUNDS`
-    rounds; one still away from its start node after them is a failure naming
-    where it stands.
+    rounds; one still away from its home after them is a failure naming where
+    it stands.
     """
     f = []
     for round_ in range(HOME_ROUNDS):
-        away = [s for s, n in HOME_ORDER if not w.at(s, n)]
+        away = [s for s, n in homes if not w.at(s, n)]
         if round_ > 0:
             w.say(f"home round {round_ + 1}: " + ", ".join(f"{s} at {w.where(s)}" for s in away))
-        for serial, node in HOME_ORDER:
+        for serial, node in homes:
             if serial not in away:
                 continue
             ends = settle(w, {serial: move(w, serial, node)}, timeout_s)
             f += [f"back home: {s} {e}" for s, e in ends.items() if e != "ORDER_COMPLETED"]
         hold(w, HOME_SETTLE_S)
-        if all(w.at(s, n) for s, n in HOME_ORDER):
+        if all(w.at(s, n) for s, n in homes):
             return f
-    return f + [f"back home: {s} at {w.where(s)}" for s, n in HOME_ORDER if not w.at(s, n)]
+    return f + [f"back home: {s} at {w.where(s)}" for s, n in homes if not w.at(s, n)]
 
 
 def collisions(bearer: str) -> list[dict]:
@@ -487,7 +490,7 @@ def main() -> int:
     payload = declared_payload()
 
     def ready() -> bool:
-        return (w.at(C1, "N1") and w.at(C2, "N3")
+        return (all(s in w.robot for s in (C1, C2))
                 and not any(w.robot[s].get("current_task") for s in (C1, C2)))
 
     deadline = time.monotonic() + 30
@@ -496,7 +499,7 @@ def main() -> int:
         time.sleep(0.5)
     if not ready():
         busy = {s: w.robot.get(s, {}).get("current_task") for s in (C1, C2)}
-        sys.exit(f"FAIL: the robots do not stand idle at N1 and N3 ({busy}): "
+        sys.exit(f"FAIL: the robots do not stand idle ({busy}): "
                  "seed -WorkDone stay and start the stack with -ResetLedger")
     for s in (C1, C2):
         link_now = w.robot[s].get("link") or {}
@@ -505,6 +508,9 @@ def main() -> int:
                      "start the stack with -Signal deploy/robot-sim/signal-dev.toml")
         w.say(f"{s} link {link_now['medium']} {link_now['signal_dbm']} dBm on {link_now['attach_id']}")
     w.say(f"offline threshold {offline_s:.0f} s; a long fade {long_fade_s:.0f} s; carrying {payload}")
+    away = home(w, args.timeout)
+    if away:
+        sys.exit(f"FAIL: {'; '.join(away)}: the scenes start from the wait nodes W1 and W2")
     results: list[tuple[str, list[str]]] = []
 
     def scene(name: str, failures: list[str]) -> None:
@@ -536,7 +542,7 @@ def main() -> int:
 
     def on_the_way() -> None:
         r = w.robot.get(C1) or {}
-        if state["second"] is None and r.get("y", 30) <= 26:
+        if state["second"] is None and r and w.near(C1, "CH") <= FADE_FROM_HUB_M:
             link.fade()
             cancel(w, first)
             state["second"] = move(w, C2, "C3B")
@@ -586,19 +592,21 @@ def main() -> int:
     log.mark()
     raised_from, cleared_from = len(w.raised), len(w.cleared)
     orders = {s: carry(w, CELLS[s], payload) for s in (C1, C2)}
-    state = {"faded": False}
+    state = {"faded": False, "other": False}
 
     def at_the_port() -> None:
         r = w.robot.get(C1) or {}
         if not state["faded"] and w.at(C1, "N2") and abs(r.get("velocity", 1)) < 0.02:
             link.fade()
             state["faded"] = True
+        state["other"] = state["other"] or w.at(C2, "N2")
         long_fade_over()
 
     ends = settle(w, orders, args.timeout, at_the_port)
     f = [f"{s}'s order ended {e}" for s, e in ends.items() if e != "ORDER_COMPLETED"]
     if not state["faded"]:
-        f.append(f"{C1} never stood at its pick port to fade on")
+        f.append(f"{C1} never stood at its pick port to fade on"
+                 + (f": {C2} carried cell 1's order" if state["other"] else ""))
     else:
         hold(w, 5)
         f += raised_and_cleared(w, LINK_LOST, raised_from, cleared_from)
@@ -616,7 +624,7 @@ def main() -> int:
     def on_and_off() -> None:
         r = w.robot.get(C1) or {}
         if state["next_at"] is None:
-            if not w.at(C1, "N1") or abs(r.get("velocity", 0)) > 0.05:
+            if not w.at(C1, "W2") or abs(r.get("velocity", 0)) > 0.05:
                 state["next_at"] = w.now()
             return
         if link.faded():

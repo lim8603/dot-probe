@@ -43,15 +43,18 @@
 #     C3     | (22, 17)  | (32, 17)   | (32, 7)  | 2 m    | yes
 #     C4     | (22, 23)  | (32, 23)   | (32, 33) | 3 m    | yes
 #
-#     With them comes a wait node W1 (3, 20) off cell 2's start node, outside the
-#     work area and off every corner's way: a robot standing idle in the work area
-#     that another robot waits on is pushed there, out of the zone it held (ADR-097).
+#     With them come two wait nodes outside the work area and off every corner's
+#     way, W1 (3, 20) off cell 2's start node and W2 (3, 23) off cell 1's, each a
+#     dead end: a robot standing idle in the work area that another robot waits on
+#     is pushed out of the zone it held (ADR-097), so a robot can stand idle
+#     through another's work only at a wait node.
 #
 #   - with -WorkDone wait_node or stay, the site's choice of where a robot done
 #     with its work goes (ADR-104): to the nearest free wait node, or it waits
-#     where its work ended. The one wait node W1 cannot take both robots, and the
-#     second, on its way, can find the first standing idle on the only way there;
-#     the link loss drill (deploy/drills/link_loss_drill.py) seeds stay. A live
+#     where its work ended. The charge seed's one wait node W1 cannot take both
+#     robots, and the second, on its way, can find the first standing idle on the
+#     only way there; the link loss drill (deploy/drills/link_loss_drill.py)
+#     seeds stay and sends its robots to W1 and W2 itself. A live
 #     solution takes a new -WorkDone only with -Redraw; left out, the solution
 #     keeps what it had.
 #
@@ -571,6 +574,11 @@ if ($sol.lifecycle -ne "live") {
     if ($CurveDrill -or $ChargeDrill) {
         $nodes += @{ id = "W1"; position = @{ x = 3; y = 20; theta = 0 }; service_point = $true }
         $links += & $both "N3" "W1"
+    }
+    if ($CurveDrill) {
+        # Its way from N1 passes 2.1 m from cell 1's drop dock at N5.
+        $nodes += @{ id = "W2"; position = @{ x = 3; y = 23; theta = 0 }; service_point = $true }
+        $links += & $both "N1" "W2"
     }
     if ($ChargeDrill) {
         # A charger's dock, the same shape as a conveyor's, facing the way in.

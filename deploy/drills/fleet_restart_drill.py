@@ -9,16 +9,18 @@ robot reported once. Each scene kills the fleet with one of these under way and
 starts it again (`run-local-stack.ps1 -RestartFleet`), Solution and robot-sim
 running on. The scenes need three seeds, one run each:
 
---run e, the curve seed, the robots idle at N1 and N3:
+--run e, the curve seed, each scene starting with the robots idle at its wait
+nodes, CONDUIT-01 at W2 and CONDUIT-02 at W1:
 
   1 named       CONDUIT-01 is sent cell 1's pick and drop, and while it works
                 cell 2's, named to it as well; the fleet is restarted with the
                 second not started: CONDUIT-01 carries both, CONDUIT-02, idle
-                at N3 by cell 2, takes neither
-  2 moved aside CONDUIT-02 is sent to N1, where CONDUIT-01 stands idle; the
-                fleet is restarted once CONDUIT-01 reports the move aside the
-                fleet sent it: the move goes on as the fleet's own, its route
-                held by traffic, and CONDUIT-02 reaches N1
+                at W1 by cell 2, takes neither
+  2 moved aside CONDUIT-01 is sent to N1 to stand idle there, in the work
+                area, and CONDUIT-02 to N1 after it; the fleet is restarted
+                once CONDUIT-01 reports the move aside the fleet sent it: the
+                move goes on as the fleet's own, its route held by traffic,
+                and CONDUIT-02 reaches N1
   3 giving way  the robots are sent to each other's nodes at once; the fleet is
                 restarted as soon as it cancels one robot's task to have it
                 give way: the cancel is not read as a failure, and both orders
@@ -93,8 +95,8 @@ from datetime import datetime, timezone
 from door_drill import DOOR, LEFT_OPEN, RobotLog, door
 from drive_limits_drill import FLEET_HTTP, http, token
 from link_loss_drill import (
-    C1, C2, CELLS, Link, World, carry, collisions, declared_payload, home, hold, move,
-    settle, took_twice,
+    C1, C2, CELLS, HOME_ORDER, START_ORDER, Link, World, carry, collisions, declared_payload,
+    home, hold, move, settle, took_twice,
 )
 from robot_sim_orders import REPO, STACK, grpc
 
@@ -359,6 +361,9 @@ class Drill:
         self.fleet_log = FleetLog()
         self.restarts = Restarts(self.w, self.fleet_log, args.sw_instance_id)
         self.touched_before = len(collisions(self.bearer))
+        # Only the curve seed has a wait node for each robot; on the others the
+        # robots stay at the nodes the stack starts them at.
+        self.homes = HOME_ORDER if args.run == "e" else START_ORDER
         self.results: list[tuple[str, str, list[str]]] = []
 
     def scene(self, name: str, failures: list[str], reached: bool = True) -> None:
@@ -367,7 +372,7 @@ class Drill:
         self.w.say(f"scene {name}: {verdict}" + (" " + "; ".join(failures) if failures else ""))
 
     def home(self) -> list[str]:
-        f = home(self.w, self.args.timeout)
+        f = home(self.w, self.args.timeout, self.homes)
         self.fleet_log.mark()
         return f
 
@@ -436,6 +441,8 @@ def run_e(d: Drill) -> int:
 
     # 2 moved aside: CONDUIT-01's move to a wait node goes on as the fleet's own.
     f = d.home()
+    f += completed(settle(w, {"to N1 first": move(w, C1, "N1")}, d.args.timeout))
+    d.fleet_log.mark()
     order = move(w, C2, "N1")
     m = wait_for(w, d.fleet_log, MOVED_ASIDE)
     on_it = m is not None and m.group(1) == w.robot_id(C1) and settle_until(
