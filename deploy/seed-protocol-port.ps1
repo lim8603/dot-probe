@@ -23,7 +23,7 @@
 #     medium NONE), its dock N8 (14, 32.5) off cell 1's start node: ports pl-5-A1
 #     (300 mm) and pl-5-A1-L2 (1300 mm). Only a fork works it, so it is the first
 #     robot's when the stack runs with -Fork, and no conveyor robot is sent there.
-#     The dock stands 2 m from N1, past the 1.62 m a robot loaded with -DriveLimits'
+#     The dock stands 2.5 m from N1, past the 1.62 m a robot loaded with -DriveLimits'
 #     pallet needs: turning on N1 its fields reach 1.02 m round, and on N8 its body
 #     reaches 0.6 m back. Closer, the gate holds the two as one node, and a robot
 #     on N8 cuts every way through N1.
