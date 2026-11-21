@@ -2799,6 +2799,10 @@ struct NodeHolds {
     link_partners: Arc<crate::node_pairs::LinkPartners>,
     /// Robot → its outline in `partners`; a robot not here has none known.
     outlines: HashMap<Uuid, usize>,
+    /// Node id → the robots charging in the dock it is the entry node of:
+    /// other robots may drive through it, but no release of theirs ends on it,
+    /// as a robot stood there would keep the charging one from backing out.
+    kept_clear: HashMap<String, Vec<Uuid>>,
 }
 
 /// Where a route is first held by another robot: the index to stop short of,
@@ -2989,10 +2993,91 @@ impl NodeHolds {
         }
     }
 
+    /// Takes for `robot`, charging at the contact node `node` of a charger's
+    /// dock, what it holds there: the lanes at the contact node, and the dock's
+    /// entry node kept clear rather than held. A charge lasts many minutes and
+    /// a charger's entry node may lie on a way others drive; held, it would
+    /// close that way for the whole charge. The fleet takes the entry node
+    /// before it ends the charge (see [`FleetCore::may_back_out`]). See
+    /// ADR-103.
+    fn take_charging(&mut self, node: &str, robot: Uuid, world: &WorldContext) {
+        self.take_around(node, robot, &world.lanes);
+        if let Some(entry) = world.dock_entry(node) {
+            let keepers = self.kept_clear.entry(entry.to_owned()).or_default();
+            if !keepers.contains(&robot) {
+                keepers.push(robot);
+            }
+        }
+    }
+
+    /// `end` pulled back, never below `floor`, while the route node there is
+    /// one another robot keeps clear (see [`Self::take_charging`]).
+    fn off_kept_clear(&self, route: &[String], end: usize, robot: Uuid, floor: usize) -> usize {
+        let mut end = end;
+        while end > floor && !self.keepers_of(&route[end], robot).is_empty() {
+            end -= 1;
+        }
+        end
+    }
+
+    /// `end` pulled back, never below `floor`, off the nodes beside a lane
+    /// `short_of` is held the other way (see [`Self::clear_of_lane`]) and off
+    /// nodes kept clear (see [`Self::short_of_kept_clear`]). A robot pulled
+    /// back only for a node kept clear waits for the robots keeping it.
+    fn where_to_stand(
+        &self,
+        route: &[String],
+        end: usize,
+        robot: Uuid,
+        floor: usize,
+        short_of: &mut Option<Held>,
+    ) -> usize {
+        let end = short_of
+            .as_ref()
+            .map_or(end, |held| self.clear_of_lane(route, end, held, floor));
+        let (end, kept) = self.short_of_kept_clear(route, end, robot, floor);
+        if short_of.is_none() {
+            *short_of = kept;
+        }
+        end
+    }
+
+    /// `end` pulled back off nodes kept clear (see [`Self::off_kept_clear`]),
+    /// with what the robot then waits for when it was pulled back: the robots
+    /// keeping the node past the new end clear, which the drive-stall alarm
+    /// names.
+    fn short_of_kept_clear(
+        &self,
+        route: &[String],
+        end: usize,
+        robot: Uuid,
+        floor: usize,
+    ) -> (usize, Option<Held>) {
+        let kept = self.off_kept_clear(route, end, robot, floor);
+        let held = (kept < end).then(|| Held {
+            index: kept + 1,
+            holders: self.keepers_of(&route[kept + 1], robot),
+            kind: WaitKind::Node,
+        });
+        (kept, held)
+    }
+
+    /// The robots other than `robot` that keep `node` clear.
+    fn keepers_of(&self, node: &str, robot: Uuid) -> Vec<Uuid> {
+        self.kept_clear
+            .get(node)
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|r| *r != robot)
+            .collect()
+    }
+
     /// `end` pulled back to short of where `route` past `from`, up to `end`, is
     /// first held by another robot (see [`Self::first_held`]), and off the
     /// nodes beside a lane held the other way there (see
-    /// [`Self::clear_of_lane`]). Never below `from`: a robot is not let go less
+    /// [`Self::clear_of_lane`]), and off a node another robot keeps clear (see
+    /// [`Self::off_kept_clear`]). Never below `from`: a robot is not let go less
     /// than it already may drive.
     fn short_of_others(
         &self,
@@ -3002,10 +3087,12 @@ impl NodeHolds {
         robot: Uuid,
         world: &WorldContext,
     ) -> usize {
-        self.first_held(route, from, end, robot, world)
+        let end = self
+            .first_held(route, from, end, robot, world)
             .map_or(end, |held| {
                 self.clear_of_lane(route, held.index - 1, &held, from)
-            })
+            });
+        self.off_kept_clear(route, end, robot, from)
     }
 
     /// `end` pulled back, never below `floor`, while the route node there
@@ -3542,6 +3629,11 @@ fn drive_ms(seconds: f64) -> u64 {
     let ms = (seconds.max(0.0) * 1000.0).round() as u64;
     ms
 }
+
+/// How long a charge due to end may be held for the entry node its robot backs
+/// out onto before the hold is logged (sim ms): a robot driving through the
+/// node clears it within seconds, so one held this long stands there.
+const BACK_OUT_HELD_WARN_MS: u64 = 60_000;
 
 /// Docking and undocking around a handshake a robot runs to its end after it
 /// was told to stop (sim ms), on top of the handshake's own longest run.
@@ -4952,6 +5044,10 @@ pub struct FleetCore {
     /// Sim time (ms) each robot that needs charging has gone without a charge
     /// cycle since. See [`CHARGE_WAITING_CODE`].
     charge_waiting_since: HashMap<Uuid, u64>,
+    /// Sim time (ms) since each charging robot's charge was due to end but was
+    /// held, as another robot held the entry node it backs out onto. See
+    /// [`Self::may_back_out`].
+    back_out_held_since: HashMap<Uuid, u64>,
     /// The jump each robot's `SoC` made while charging, until it next charges
     /// to its target. See [`CHARGE_SOC_JUMP_CODE`].
     soc_jumps: HashMap<Uuid, SocJump>,
@@ -5424,6 +5520,7 @@ impl FleetCore {
             handed: BTreeMap::new(),
             handover_checked: HashMap::new(),
             charge_waiting_since: HashMap::new(),
+            back_out_held_since: HashMap::new(),
             soc_jumps: HashMap::new(),
             stopped_charges: BTreeMap::new(),
             failed_charges: BTreeMap::new(),
@@ -10759,6 +10856,15 @@ impl FleetCore {
                 charging.push((input.robot_id, input.battery, caps));
             }
         }
+        // One that cannot back out now is not let go: the work would wait for
+        // it while another robot could be found. See `Self::may_back_out`.
+        if !charging.is_empty() {
+            let holds = self.holds_of_others(Uuid::nil(), inputs);
+            charging.retain(|(robot, _, _)| {
+                self.charging_dock_entry(*robot)
+                    .is_none_or(|entry| holds.holders_of(&entry, *robot).is_empty())
+            });
+        }
         // The fullest first.
         charging.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
         let mut let_go = Vec::new();
@@ -11407,34 +11513,32 @@ impl FleetCore {
                             }
                         }
                     }
-                    if self.watch_charge_progress(robot_id, input.battery, now_ms) {
-                        // Not rising: a failed charge, tried again after a wait
-                        // at another charger first. See ADR-085.
+                    // Not rising: a failed charge, tried again after a wait at
+                    // another charger first (see ADR-085). Target reached: the
+                    // completion is recorded. Either way the charger is released
+                    // and the robot stopped, once it may back out (see
+                    // `Self::may_back_out`); the assignment stays `Releasing`
+                    // so the robot's CancelTask event is absorbed by
+                    // `apply_charge_event` rather than read as a failure.
+                    let not_rising = self.watch_charge_progress(robot_id, input.battery, now_ms);
+                    if (not_rising || input.battery >= assignment.target_soc)
+                        && self.may_back_out(robot_id, inputs)
+                    {
                         let _ = self.command_charger(&assignment.charger, ChargeCommand::Idle);
                         if let Some(a) = self.charge_assignments.get_mut(&robot_id) {
                             a.stage = ChargeStage::Releasing;
                             a.releasing_since_ms = Some(now_ms);
                         }
-                        self.note_failed_charge(robot_id, &assignment.charger, CHARGE_NOT_RISING);
-                        interrupts.push(InterruptIntent {
-                            robot_id,
-                            interrupt: Interrupt::CancelTask {
-                                task_id: assignment.charge_task,
-                            },
-                        });
-                    } else if input.battery >= assignment.target_soc {
-                        self.soc_jumps.remove(&robot_id);
-                        // Target reached: release the charger, stop the robot,
-                        // and record the completion. Keep the assignment in
-                        // `Releasing` so the robot's CancelTask event is absorbed
-                        // by `apply_charge_event` rather than read as a failure.
-                        let _ = self.command_charger(&assignment.charger, ChargeCommand::Idle);
-                        let now_ms = self.clock.sim_time_ms();
-                        if let Some(a) = self.charge_assignments.get_mut(&robot_id) {
-                            a.stage = ChargeStage::Releasing;
-                            a.releasing_since_ms = Some(now_ms);
+                        if not_rising {
+                            self.note_failed_charge(
+                                robot_id,
+                                &assignment.charger,
+                                CHARGE_NOT_RISING,
+                            );
+                        } else {
+                            self.soc_jumps.remove(&robot_id);
+                            self.charged(robot_id, &assignment.charger);
                         }
-                        self.charged(robot_id, &assignment.charger);
                         interrupts.push(InterruptIntent {
                             robot_id,
                             interrupt: Interrupt::CancelTask {
@@ -13948,7 +14052,11 @@ impl FleetCore {
                 _ => at,
             };
             if let Some(node) = no_way_on {
-                holds.take_standing(node, robot, world);
+                if self.charging_at(robot, node) {
+                    holds.take_charging(node, robot, world);
+                } else {
+                    holds.take_standing(node, robot, world);
+                }
             }
             // A robot not heard from whose route ended meanwhile may drive on
             // to the end of what it was let drive.
@@ -13974,6 +14082,53 @@ impl FleetCore {
             }
         }
         holds
+    }
+
+    /// Whether `robot` stands charging at `node`, the contact node of the
+    /// charger's dock its charge cycle docked it at.
+    fn charging_at(&self, robot: Uuid, node: &str) -> bool {
+        self.charge_assignments.get(&robot).is_some_and(|a| {
+            a.stage == ChargeStage::Charging && a.dock_node.as_deref() == Some(node)
+        })
+    }
+
+    /// The entry node of the charger's dock `robot`'s charge cycle docked it
+    /// at; `None` for a robot with no cycle or at a charger with no dock.
+    fn charging_dock_entry(&self, robot: Uuid) -> Option<String> {
+        let node = self.charge_assignments.get(&robot)?.dock_node.as_deref()?;
+        self.world.as_ref()?.dock_entry(node).map(str::to_owned)
+    }
+
+    /// Whether the fleet may end `robot`'s charge now: no other robot holds
+    /// the entry node of the dock it charges in. Ended, the robot backs out
+    /// onto that node on its own, as the charger's protocol has it, with no
+    /// release to wait for, and a robot let drive through the node meanwhile
+    /// would meet it there. Held, the charge goes on and is judged again next
+    /// tick; one held past [`BACK_OUT_HELD_WARN_MS`] is logged. A robot not
+    /// charging in a dock may always end. See ADR-103.
+    fn may_back_out(&mut self, robot: Uuid, inputs: &[RobotInput]) -> bool {
+        let Some(entry) = self.charging_dock_entry(robot) else {
+            self.back_out_held_since.remove(&robot);
+            return true;
+        };
+        let holders = self
+            .holds_of_others(robot, inputs)
+            .holders_of(&entry, robot);
+        if holders.is_empty() {
+            self.back_out_held_since.remove(&robot);
+            return true;
+        }
+        let now = self.clock.sim_time_ms();
+        let since = *self.back_out_held_since.entry(robot).or_insert(now);
+        if now.saturating_sub(since) >= BACK_OUT_HELD_WARN_MS
+            && now.saturating_sub(since) < BACK_OUT_HELD_WARN_MS + self.tick_interval_ms()
+        {
+            tracing::warn!(
+                %robot, entry = %entry, ?holders, held_s = now.saturating_sub(since) / 1000,
+                "a charge due to end is held: another robot holds the entry node the robot backs out onto",
+            );
+        }
+        false
     }
 
     /// Reads where each robot in `inputs` stands on the network as the tick
@@ -14152,9 +14307,7 @@ impl FleetCore {
             }
             None => end,
         };
-        let end = short_of.as_ref().map_or(end, |held| {
-            holds.clear_of_lane(route, end, held, release.until)
-        });
+        let end = holds.where_to_stand(route, end, step.robot, release.until, &mut short_of);
         if let Some(held) = short_of {
             self.node_waits.insert(
                 step.robot,
