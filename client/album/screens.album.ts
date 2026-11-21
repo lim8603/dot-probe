@@ -69,13 +69,13 @@ async function longPressRobot(page: Page, robotId: string): Promise<void> {
 }
 
 /** Looks a seeded solution up by name, for routes that carry its id. */
-async function solutionId(page: Page, name: string = SEED.solution): Promise<string> {
+async function solutionId(page: Page, name: string = SEED.solution, lifecycle?: string): Promise<string> {
   const token = await apiToken(page.request);
   const res = await page.request.get('/api/v1/solutions?page_size=200', {
     headers: { Authorization: `Bearer ${token}` },
   });
-  const items = ((await res.json()) as { items: { id: string; name: string }[] }).items;
-  return items.find((s) => s.name === name)?.id ?? '';
+  const items = ((await res.json()) as { items: { id: string; name: string; lifecycle?: string }[] }).items;
+  return items.find((s) => s.name === name && (!lifecycle || s.lifecycle === lifecycle))?.id ?? '';
 }
 
 /**
@@ -99,7 +99,7 @@ const FAULTED_ID = SITE ? FOCUS[1].id : '22222222-2222-2222-2222-222222222222';
 async function siteOnMockFleet(page: Page): Promise<string> {
   const token = await apiToken(page.request);
   const auth = { headers: { Authorization: `Bearer ${token}` } };
-  const id = await solutionId(page, SITE_SOLUTION);
+  const id = await solutionId(page, SITE_SOLUTION, 'live');
   const solution = (await (await page.request.get(`/api/v1/solutions/${id}`, auth)).json()) as {
     fleet_sw_instance_id?: string | null;
   };
@@ -111,6 +111,37 @@ async function siteOnMockFleet(page: Page): Promise<string> {
     }
   }
   return id;
+}
+
+/** The floor the editor shots open: the reference site when its seed is in, else the demo. */
+const EDIT_SOLUTION = SITE ? SITE_SOLUTION : SEED.solution;
+const EDIT_MAP = SITE ? SITE_SOLUTION : SEED.map;
+
+/**
+ * A draft copy of the floor's live solution, for the layout editor in its editing state (a live
+ * solution opens read-only). Made once under a name of its own, so the seed loader, which finds its
+ * draft by the live solution's name, never takes this one for it.
+ */
+async function draftId(page: Page): Promise<string> {
+  const name = `${EDIT_SOLUTION} 초안`;
+  const found = await solutionId(page, name);
+  if (found) return found;
+  const live = await solutionId(page, EDIT_SOLUTION, 'live');
+  const token = await apiToken(page.request);
+  const res = await page.request.post(`/api/v1/solutions/${live}/clone`, {
+    headers: { Authorization: `Bearer ${token}` },
+    data: { name },
+  });
+  return ((await res.json()) as { id: string }).id;
+}
+
+/** The floor's background, for the background editor. */
+async function mapId(page: Page): Promise<string> {
+  const token = await apiToken(page.request);
+  const res = await page.request.get(`/api/v1/maps?filter[name]=${encodeURIComponent(EDIT_MAP)}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  return ((await res.json()) as { items: { id: string }[] }).items[0]?.id ?? '';
 }
 
 const SHOTS: Shot[] = [
@@ -161,7 +192,15 @@ const SHOTS: Shot[] = [
   { id: 'rules', group: 'other', path: '/rules' },
   { id: 'analysis', group: 'other', path: '/analysis' },
   { id: 'solutions', group: 'solution', path: '/solutions', select: { name: SEED.solution } },
-  { id: 'layout-editor', group: 'solution', path: async (page) => `/solutions/${await solutionId(page)}/layout` },
+  // Read-only: the live floor as an operator opens it.
+  { id: 'layout-editor', group: 'solution', path: async (page) => `/solutions/${await solutionId(page, EDIT_SOLUTION, 'live')}/layout` },
+  // Editing: a draft of the same floor, on the properties tab with nothing picked (the layout card).
+  {
+    id: 'layout-editor-edit',
+    group: 'solution',
+    path: async (page) => `/solutions/${await draftId(page)}/layout`,
+    steps: ['[data-testid="editor-panel-tabs"] button:has-text("속성")'],
+  },
   { id: 'sim-orders', group: 'simulation', path: '/simulation/orders' },
   { id: 'sim-robots', group: 'simulation', path: '/simulation/robots' },
   { id: 'sim-environment', group: 'simulation', path: '/simulation/environment' },
@@ -179,6 +218,7 @@ const SHOTS: Shot[] = [
   { id: 'work-instructions', group: 'master', path: '/master/work-instructions', select: { name: SEED.workInstruction } },
   { id: 'job-templates', group: 'master', path: '/master/job-templates', select: { name: SEED.jobTemplate } },
   { id: 'backgrounds', group: 'master', path: '/master/backgrounds', select: { name: SEED.map } },
+  { id: 'background-editor', group: 'master', path: async (page) => `/master/backgrounds/${await mapId(page)}/editor` },
   { id: 'sw-packages', group: 'master', path: '/master/sw-packages' },
   { id: 'settings', group: 'other', path: '/settings' },
   { id: 'login', group: 'other', path: '/login', anonymous: true },
