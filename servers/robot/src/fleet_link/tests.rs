@@ -955,6 +955,26 @@ fn a_completed_task_joins_its_missions_finished_ones() {
     );
 }
 
+/// Tasks outside any mission, such as the fleet's moves aside, do not pile up in
+/// the state frame: each frame would grow by one, past what the link carries. The
+/// last one finished stays, so a late copy of it is still answered, not taken.
+#[test]
+fn tasks_outside_any_mission_leave_only_the_last_finished_one() {
+    let on = layout("f1", 2.0);
+    let mut link = ready(&on);
+    for n in 1..=300 {
+        let to = if n % 2 == 0 { "A" } else { "B" };
+        let run = take(&mut link, &navigate(&task(n), "", &[to], &on.0));
+        assert!(link.completed(run));
+    }
+    assert_eq!(state(&link).completed_tasks, [task(300)]);
+    assert_eq!(
+        link.offer(&navigate(&task(300), "", &["A"], &on.0)),
+        Dispatch::Held,
+        "the last one offered again"
+    );
+}
+
 #[test]
 fn a_task_given_up_is_ended_once_with_its_attempt() {
     let on = layout("f1", 2.0);
