@@ -231,10 +231,11 @@ class Link:
     def __init__(self, w: World):
         self.w = w
         self.faded_at: float | None = None
-        # Each fade's wall-clock start and length, s, set against the fleet's
-        # link drops at the end.
-        self.fades: list[tuple[float, float]] = []
+        # Each fade's wall-clock start, length, s, and the access point the robot
+        # last reported before it, set against the fleet's link drops at the end.
+        self.fades: list[tuple[float, float, str | None]] = []
         self.faded_wall = 0.0
+        self.faded_on: str | None = None
 
     def url(self) -> str:
         return f"{ROBOT_SIM}/robots/{self.w.robot_id(C1)}/causes/fleet_link_lost"
@@ -243,11 +244,12 @@ class Link:
         http("PUT", self.url(), token(), {"mode": "silent"})
         self.faded_at = self.w.now()
         self.faded_wall = time.time()
+        self.faded_on = self.w.attached[C1][-1] if self.w.attached[C1] else None
         self.w.say(f"{C1}'s link faded")
 
     def back(self) -> None:
         http("DELETE", self.url(), token())
-        self.fades.append((self.faded_wall, time.time() - self.faded_wall))
+        self.fades.append((self.faded_wall, time.time() - self.faded_wall, self.faded_on))
         self.w.say(f"{C1}'s link back after {self.w.now() - self.faded_at:.1f} s")
         self.faded_at = None
 
@@ -405,22 +407,38 @@ def link_drops(robot_id: str, since: float) -> list[tuple[float, float, str, str
 
 def drops_recorded(w: World, link: Link, since: float) -> list[str]:
     """Each fade the fleet must have heard as a drop is recorded once with the link
-    last reported, and the robot never faded has none."""
+    the robot last reported before it, and no other drop is recorded.
+
+    A fade shorter than `DROP_HEARD_S` may still leave a drop, when the reports
+    either side of it fall far enough apart, so one by it is let pass; a second
+    by it, or a drop by no fade at all, is a failure.
+    """
     drops = link_drops(w.robot_id(C1), since)
     failures = []
-    for start, length in link.fades:
+    used: set[int] = set()
+    for start, length, faded_on in link.fades:
+        when = time.strftime('%H:%M:%S', time.localtime(start))
+        match = [i for i, d in enumerate(drops)
+                 if i not in used and abs(d[0] - start) <= DROP_START_SLACK_S]
+        used.update(match)
         if length < DROP_HEARD_S:
+            if len(match) > 1:
+                failures.append(f"a {length:.1f} s fade at {when} is {len(match)} link drops")
             continue
-        match = [d for d in drops if abs(d[0] - start) <= DROP_START_SLACK_S]
         if len(match) != 1:
-            failures.append(f"a {length:.1f} s fade at {time.strftime('%H:%M:%S', time.localtime(start))} "
-                            f"is {len(match)} link drop(s)")
+            failures.append(f"a {length:.1f} s fade at {when} is {len(match)} link drop(s)")
             continue
-        _, recorded, medium, attach = match[0]
+        _, recorded, medium, attach = drops[match[0]]
         if not length - DROP_LENGTH_SLACK_S <= recorded <= length + DROP_LENGTH_SLACK_S:
             failures.append(f"a {length:.1f} s fade recorded as {recorded:.1f} s")
-        if medium != "wifi" or attach not in (AP_WEST, AP_EAST):
-            failures.append(f"a drop recorded with link {medium or 'none'} on {attach or 'none'}")
+        expected = (faded_on,) if faded_on else (AP_WEST, AP_EAST)
+        if medium != "wifi" or attach not in expected:
+            failures.append(f"a drop recorded with link {medium or 'none'} on {attach or 'none'}, "
+                            f"the robot last on {faded_on or 'an unknown access point'}")
+    for i, (start, recorded, _, _) in enumerate(drops):
+        if i not in used:
+            failures.append(f"a {recorded:.1f} s link drop at "
+                            f"{time.strftime('%H:%M:%S', time.localtime(start))} matches no fade")
     w.say(f"{C1}: {len(drops)} link drop(s) recorded for {len(link.fades)} fade(s)")
     if other := link_drops(w.robot_id(C2), since):
         failures.append(f"{C2}, never faded, has {len(other)} link drop(s): {other}")
