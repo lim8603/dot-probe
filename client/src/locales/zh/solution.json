@@ -1924,7 +1924,8 @@
         "node": "节点",
         "link": "链路",
         "port": "货口",
-        "equipment": "设备"
+        "equipment": "设备",
+        "layout": "布局"
       }
     },
     "tools": {
@@ -1966,6 +1967,7 @@
       "arrivalRadius": "识别距离",
       "arrivalRadiusDefault": "默认 {{value}} m",
       "arrivalRadiusHint": "机器人被视为到达此节点的距离。留空则使用布局默认值。",
+      "layoutArrivalRadiusHint": "节点未单独设定时，机器人被视为到达节点的距离。可在节点属性中按节点单独设定。",
       "attitude": "姿态",
       "attitudeOption": {
         "forward": "前进",

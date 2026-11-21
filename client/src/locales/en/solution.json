@@ -1924,7 +1924,8 @@
         "node": "node",
         "link": "link",
         "port": "port",
-        "equipment": "equipment"
+        "equipment": "equipment",
+        "layout": "layout"
       }
     },
     "tools": {
@@ -1966,6 +1967,7 @@
       "arrivalRadius": "Arrival radius",
       "arrivalRadiusDefault": "Default {{value}} m",
       "arrivalRadiusHint": "How near a robot must come to count as at this node. Empty uses the layout default.",
+      "layoutArrivalRadiusHint": "How near a robot must come to count as at a node that sets none of its own. A node can set its own in its properties.",
       "attitude": "Attitude",
       "attitudeOption": {
         "forward": "Forward",

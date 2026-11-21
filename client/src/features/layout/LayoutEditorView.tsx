@@ -59,7 +59,7 @@ import {
   renameCommand,
   shortId,
 } from './editorCommands';
-import { EquipmentCard, LinkCard, NodeCard, PortCard, ZoneCard } from './editorCards';
+import { EquipmentCard, LayoutCard, LinkCard, NodeCard, PortCard, ZoneCard } from './editorCards';
 import { EDITOR_TOOLS, isViewTool, OVERLAY_LAYER_KEYS, type OverlayLayerKey } from './editorTools';
 import { MAP_INSET } from './mapChrome';
 import { formatCoordinate, formatScale } from './mapProjection';
@@ -1225,7 +1225,7 @@ export default function LayoutEditorView() {
           {shownTab === 'overlay' && (
           <>
           {/*
-           * All five cards share one frame (`editorCards`). With several of one kind selected, the same card
+           * All the cards share one frame (`editorCards`). With several of one kind selected, the same card
            * shows only shared values.
            */}
           {selectedNodes.length > 0 && (
@@ -1302,6 +1302,8 @@ export default function LayoutEditorView() {
             />
           )}
 
+          {/* Nothing picked: the whole layout's values, then where an item's properties will show. */}
+          {!selected && <LayoutCard doc={doc} readOnly={readOnly} run={history.run} />}
           {!selected && (
             <Stack
               alignItems="center"

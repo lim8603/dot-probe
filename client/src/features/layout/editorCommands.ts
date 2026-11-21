@@ -8,6 +8,7 @@
  * deleting a node with its links, is wrapped in a `batch` so it stays one history entry.
  */
 import type {
+  LayoutSettings,
   OverlayDocument,
   OverlayEquipment,
   OverlayLink,
@@ -72,6 +73,8 @@ export type EditorCommand =
    * to a node id (link ends, port contact nodes) are updated in the same batch by `renameCommand`.
    */
   | { kind: 'rename'; collection: CollectionKey; from: string; to: string }
+  /** A whole-layout value; `undefined` on a side means the key is absent there. */
+  | { kind: 'layout'; before: LayoutSettings; after: LayoutSettings }
   /** Several deltas from one user action (e.g. a node delete with its links); reverted in reverse order. */
   | { kind: 'batch'; commands: EditorCommand[] };
 
@@ -99,6 +102,16 @@ function poseKey(collection: PosedCollectionKey): 'position' | 'pose' {
   return collection === 'nodes' ? 'position' : 'pose';
 }
 
+/** `doc` with the layout values in `patch` written to its top level, an `undefined` one removed. */
+function withLayoutSettings(doc: OverlayDocument, patch: LayoutSettings): OverlayDocument {
+  const preserved = { ...doc.preserved };
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === undefined) delete preserved[key];
+    else preserved[key] = value;
+  }
+  return { ...doc, preserved };
+}
+
 export function applyCommand(doc: OverlayDocument, command: EditorCommand): OverlayDocument {
   switch (command.kind) {
     case 'add':
@@ -121,6 +134,8 @@ export function applyCommand(doc: OverlayDocument, command: EditorCommand): Over
       return replaceItem(doc, 'zones', command.id, (it) => ({ ...it, polygon: command.after }));
     case 'rename':
       return replaceItem(doc, command.collection, command.from, (it) => ({ ...it, id: command.to }));
+    case 'layout':
+      return withLayoutSettings(doc, command.after);
     case 'batch':
       return command.commands.reduce(applyCommand, doc);
   }
@@ -149,6 +164,8 @@ export function revertCommand(doc: OverlayDocument, command: EditorCommand): Ove
       return replaceItem(doc, 'zones', command.id, (it) => ({ ...it, polygon: command.before }));
     case 'rename':
       return replaceItem(doc, command.collection, command.to, (it) => ({ ...it, id: command.from }));
+    case 'layout':
+      return withLayoutSettings(doc, command.before);
     case 'batch':
       return [...command.commands].reverse().reduce(revertCommand, doc);
   }
@@ -191,12 +208,12 @@ export function withFollowingCurves(doc: OverlayDocument, command: EditorCommand
 
 /**
  * Whether running the command must rebuild the canvas features. Adds, deletes, renames, moves and
- * reshapes change geometry or the feature set; a property edit only restyles. Link lines are
- * rebuilt from the document on every change regardless.
+ * reshapes change geometry or the feature set; a property edit only restyles, and a layout value
+ * draws nothing. Link lines are rebuilt from the document on every change regardless.
  */
 export function affectsGeometry(command: EditorCommand): boolean {
   if (command.kind === 'batch') return command.commands.some(affectsGeometry);
-  return command.kind !== 'edit';
+  return command.kind !== 'edit' && command.kind !== 'layout';
 }
 
 /**
