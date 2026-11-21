@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Planned (#470)** — 착수 = 200z 판 뒤 · E 드릴 교통 고침(ADR-103 #470) 다음 |
+| 상태 | **Planned (#472 갱신)** — S0 설계 안(#470 · `design_notes/TASK-253_restart_state.md`) · S3 재시작 드릴 초안(Pulse `c2ab0634` · `27d0dd5d` · 판 e 첫 실행 #472) · 다음 = S1(TASK-252 S0 뒤 · 순서 = `project_state.md` 다음 시작점) |
 | Milestone | MS-005 Fleet |
 | 담당 | 관제 = Forge(메인) · 검증 = Sage · 재시작 드릴 = Pulse |
 | 근거 | 리뷰 review_2026-11-21_001 R2(지명 표식) · 확장 조사 = 세션 로그 #470 「재시작 때 잃는 것」(analyst-agent · 메인이 상위 두 건을 코드로 확인: 원장 결속 필터 `fleet_core.rs` 6241 · `is_own_task` 12624) |

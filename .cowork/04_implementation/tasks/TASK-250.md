@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#454)** — 목업 합의(Master · Lux #452) · **S1 계기판 팝업 커밋 `46e0ce50`**(Lux #454 · `lux/navmode` = `lux/cards2` 머리 위 · 미merge · tsc · eslint · vitest 622 · 화면 · e2e 미확인) · 다음 = 창 뒤 `cards2` · `navmode` 사진첩 · e2e → merge → S2 |
+| 상태 | **In Progress (#472 갱신)** — S1 – S5 merge(`565ffd11` #457 · `5f956aea` #463) · 확인 조건 ①(움직이는 로봇이 있는 실 · 데모 스택에서 1280×800 사진첩으로 따라가기 · 진행 방향 위 · 가까운 노드 띠) 확인 기록 없음 → **닫을지 판정 필요**(다음 Lux 창에서 050 스택으로 확인 뒤 Master) · Master 사진첩 댓글의 따라가기 운전 모드(자동 · 수동 · 정비) = Lux 댓글 몫(Lux 로그 007 마감) |
 | Milestone | MS-007 Solution Client |
 | 담당 | Lux(프런트엔드 좌석) · 등록 · 흐름 = Forge(메인) · 검증 = Sage |
 | 근거 | Lux 세션 로그 #452(`session_2026-11-17_002.md`) ③ — Master 제안 「로봇을 화면 중앙에 고정하고 주변을 움직이는 내비게이션 모드 · 팝업은 자동차 계기판처럼」 → 목업 두 장 → Master 「맞아 이런 느낌이야」 · 낱말 「가까운 노드」 |
