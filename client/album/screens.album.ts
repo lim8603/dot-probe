@@ -2,9 +2,9 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
 import { test, type Page } from '@playwright/test';
-import { apiToken, genericRowByName, rowByName } from '../e2e/helpers';
+import { apiToken, FLEET_WS_URL, genericRowByName, rowByName } from '../e2e/helpers';
 import { SEED } from '../e2e/seed-data';
-import { mockFleet } from './fleetMock';
+import { type MockRobot, mockFleet, SITE_SOLUTION, siteRobots } from './fleetMock';
 
 /**
  * One photograph per screen and theme, plus that screen's axe violations.
@@ -69,13 +69,48 @@ async function longPressRobot(page: Page, robotId: string): Promise<void> {
 }
 
 /** Looks a seeded solution up by name, for routes that carry its id. */
-async function solutionId(page: Page): Promise<string> {
+async function solutionId(page: Page, name: string = SEED.solution): Promise<string> {
   const token = await apiToken(page.request);
   const res = await page.request.get('/api/v1/solutions?page_size=200', {
     headers: { Authorization: `Bearer ${token}` },
   });
   const items = ((await res.json()) as { items: { id: string; name: string }[] }).items;
-  return items.find((s) => s.name === SEED.solution)?.id ?? '';
+  return items.find((s) => s.name === name)?.id ?? '';
+}
+
+/**
+ * The reference site's robots when its seed is in the e2e database, else null and the fleet
+ * screens keep the demo floor. The fleet screens then open on that site, as the console remembers
+ * a floor picked before.
+ */
+const SITE = siteRobots();
+/** The floor the console remembers (`PICKED_LIVE_KEY` in `useLiveSolutions`); the app module needs a browser. */
+const PICKED_LIVE_KEY = 'probe.fleet.pickedLive';
+const FOCUS: MockRobot[] = SITE ?? [];
+/** The working robot the popups follow, and the faulted one. */
+const WORKING = SITE ? FOCUS[0].serial : 'E2E-AMR-001';
+const FAULTED = SITE ? FOCUS[1].serial : 'E2E-AMR-002';
+const FAULTED_ID = SITE ? FOCUS[1].id : '22222222-2222-2222-2222-222222222222';
+
+/**
+ * Points the site's fleet install at the mocked fleet, as the seed points the demo's stand-in,
+ * and returns the site's solution id. Only the console address moves; the row goes back as it was.
+ */
+async function siteOnMockFleet(page: Page): Promise<string> {
+  const token = await apiToken(page.request);
+  const auth = { headers: { Authorization: `Bearer ${token}` } };
+  const id = await solutionId(page, SITE_SOLUTION);
+  const solution = (await (await page.request.get(`/api/v1/solutions/${id}`, auth)).json()) as {
+    fleet_sw_instance_id?: string | null;
+  };
+  const install = solution.fleet_sw_instance_id;
+  if (install) {
+    const row = (await (await page.request.get(`/api/v1/sw-instances/${install}`, auth)).json()) as Record<string, unknown>;
+    if (row.console_url !== FLEET_WS_URL) {
+      await page.request.put(`/api/v1/sw-instances/${install}`, { ...auth, data: { ...row, console_url: FLEET_WS_URL } });
+    }
+  }
+  return id;
 }
 
 const SHOTS: Shot[] = [
@@ -86,14 +121,14 @@ const SHOTS: Shot[] = [
     group: 'fleet',
     path: '/fleet',
     fleet: true,
-    steps: ['[data-chip="robot"]', '[role="option"]:has-text("E2E-AMR-002")'],
+    steps: ['[data-chip="robot"]', `[role="option"]:has-text("${FAULTED}")`],
   },
   {
     id: 'fleet-navigation',
     group: 'fleet',
     path: '/fleet',
     fleet: true,
-    steps: ['[data-chip="robot"]', '[role="option"]:has-text("E2E-AMR-001")', '[data-popup-follow]'],
+    steps: ['[data-chip="robot"]', `[role="option"]:has-text("${WORKING}")`, '[data-popup-follow]'],
   },
   { id: 'fleet-map-options', group: 'fleet', path: '/fleet', fleet: true, press: '[aria-label="표시 옵션"]' },
   { id: 'fleet-settings', group: 'fleet', path: '/fleet', fleet: true, press: '[data-fleet-settings]' },
@@ -105,7 +140,7 @@ const SHOTS: Shot[] = [
     path: '/fleet',
     fleet: true,
     robotScreen: true,
-    steps: ['[data-chip="robot"]', '[role="option"]:has-text("E2E-AMR-001")'],
+    steps: ['[data-chip="robot"]', `[role="option"]:has-text("${WORKING}")`],
   },
   {
     id: 'robot-screen-navigation',
@@ -113,7 +148,7 @@ const SHOTS: Shot[] = [
     path: '/fleet',
     fleet: true,
     robotScreen: true,
-    steps: ['[data-chip="robot"]', '[role="option"]:has-text("E2E-AMR-001")', '[data-popup-follow]'],
+    steps: ['[data-chip="robot"]', `[role="option"]:has-text("${WORKING}")`, '[data-popup-follow]'],
   },
   {
     id: 'robot-screen-menu',
@@ -121,7 +156,7 @@ const SHOTS: Shot[] = [
     path: '/fleet',
     fleet: true,
     robotScreen: true,
-    steps: [{ longPress: '22222222-2222-2222-2222-222222222222' }],
+    steps: [{ longPress: FAULTED_ID }],
   },
   { id: 'rules', group: 'other', path: '/rules' },
   { id: 'analysis', group: 'other', path: '/analysis' },
@@ -172,7 +207,13 @@ for (const shot of SHOTS) {
       const page = context ? await context.newPage() : signedIn;
       const misses: string[] = [];
       await page.addInitScript((mode) => localStorage.setItem('probe.themeMode', mode), theme);
-      if (shot.fleet) await mockFleet(page);
+      if (shot.fleet) {
+        await mockFleet(page, SITE ?? undefined);
+        if (SITE) {
+          const site = await siteOnMockFleet(page);
+          await page.addInitScript(([key, id]) => localStorage.setItem(key, id), [PICKED_LIVE_KEY, site] as const);
+        }
+      }
 
       const path = typeof shot.path === 'string' ? shot.path : await shot.path(page);
       await page.goto(path);

@@ -232,7 +232,7 @@ const ask = before
   ? '<strong>봐 주실 것</strong> · 고친 화면을 전후로 놓았습니다. 「바뀜」 표시가 붙은 화면부터 보시고, 눈에 걸리는 것을 화면 이름과 함께 모아 주세요.'
   : '<strong>봐 주실 것</strong> · 어느 화면 유형(관제 · 기준정보 · 다이얼로그)부터 고칠지 순서를 정해 주시고, 눈에 걸리는 것을 항목으로 모아 주세요. 고친 뒤에는 같은 자리를 다시 찍어 전후를 나란히 보여 드립니다.';
 
-const html = `<title>Probe 화면 사진첩</title>
+const html = `<title>${before ? 'Probe 화면 전후 사진첩' : 'Probe 화면 사진첩'}</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700&display=swap">
 <style>
@@ -301,7 +301,7 @@ dialog button { position: absolute; top: 8px; right: 8px; font: inherit; padding
 </style>
 <main>
   <header>
-    <h1>Probe 화면 사진첩</h1>
+    <h1>${before ? 'Probe 화면 전후 사진첩' : 'Probe 화면 사진첩'}</h1>
     <p class="lead">${lead}</p>
     <div class="ask"><p style="margin:0">${ask}</p>${summary.length ? `<ul class="points">${summary.map((s) => `<li>${esc(s)}</li>`).join('')}</ul>` : ''}</div>
   </header>
