@@ -2183,6 +2183,9 @@ export default function LayoutCanvas({
       if (!node) return undefined;
       const selected = isSelected('node', node.id);
       const pending = pendingLinkRef.current === node.id;
+      // On the monitor a node without a name shows its id: alarms place a robot by node id, and the
+      // operator has to find that node on the map. The editor shows the id in its card instead.
+      const name = node.label || (subdued ? node.id : undefined);
 
       // Zoomed out on the monitor, a node is only a dot on its links; a picked node stays whole.
       if (subdued && resolution > NODE_DOT_RESOLUTION && !selected && !pending) {
@@ -2207,7 +2210,7 @@ export default function LayoutCanvas({
             fill: new Fill({ color: theme.palette.background.paper }),
             stroke: new Stroke({ color, width: 2, lineDash: [2, 2] }),
           }),
-          text: pointLabel(offText(node.label, offLabel), offColor, theme.palette.probe.mapCanvas, undefined, selected || pending),
+          text: pointLabel(offText(name, offLabel), offColor, theme.palette.probe.mapCanvas, undefined, selected || pending),
         });
       }
 
@@ -2223,7 +2226,7 @@ export default function LayoutCanvas({
           }),
           stroke: new Stroke({ color, width: pending ? 3 : 2 }),
         }),
-        text: pointLabel(node.label, color, theme.palette.probe.mapCanvas, undefined, selected || pending),
+        text: pointLabel(name, color, theme.palette.probe.mapCanvas, undefined, selected || pending),
       });
     });
 

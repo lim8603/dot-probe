@@ -428,7 +428,7 @@ function AlarmOccupancy({
         direction="row"
         alignItems="center"
         spacing={1.1}
-        sx={{ flex: 1, minWidth: 0, px: 1.75 }}
+        sx={{ flex: 1, minWidth: 0, px: 1.75, overflow: 'hidden' }}
       >
         <Box sx={{ display: 'flex', color, flex: 'none' }}>{SEVERITY_ICON[current.severity]}</Box>
         <Box
@@ -452,8 +452,11 @@ function AlarmOccupancy({
         >
           {timeOf(current.simTimeMs)}
         </Typography>
+        {/* A site's serials run long; the name gives way with an ellipsis instead of running over the counter. */}
         {who && (
-          <Typography sx={{ fontSize: fs.label, fontWeight: 700, flex: 'none' }}>{who}</Typography>
+          <Typography noWrap sx={{ fontSize: fs.label, fontWeight: 700, flex: '0 1 auto', minWidth: 0, maxWidth: '50%' }}>
+            {who}
+          </Typography>
         )}
         <Typography noWrap sx={{ fontSize: fs.caption, color: 'text.secondary', minWidth: 0 }}>
           {eventDetail(t, current, robotName) ?? t(`event.${current.kind}`, { defaultValue: current.kind })}
