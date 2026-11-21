@@ -85,16 +85,26 @@ fn broker() -> u16 {
 struct Relay {
     port: u16,
     cut: Arc<AtomicBool>,
+    /// Whether the next connection is lost just after the broker accepted it.
+    lose_next: Arc<AtomicBool>,
     through: Arc<Mutex<Vec<TcpStream>>>,
 }
+
+/// How long a connection the relay loses stays open after the broker accepted it.
+const LOST_AFTER: Duration = Duration::from_millis(500);
 
 impl Relay {
     fn to(broker: u16) -> Self {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
         let cut = Arc::new(AtomicBool::new(false));
+        let lose_next = Arc::new(AtomicBool::new(false));
         let through = Arc::new(Mutex::new(Vec::new()));
-        let (cutting, holding) = (Arc::clone(&cut), Arc::clone(&through));
+        let (cutting, losing, holding) = (
+            Arc::clone(&cut),
+            Arc::clone(&lose_next),
+            Arc::clone(&through),
+        );
         std::thread::spawn(move || {
             for robot in listener.incoming().flatten() {
                 if cutting.load(Ordering::Acquire) {
@@ -103,6 +113,10 @@ impl Relay {
                 let Ok(broker) = TcpStream::connect(("127.0.0.1", broker)) else {
                     continue;
                 };
+                if losing.swap(false, Ordering::AcqRel) {
+                    lose(robot, broker);
+                    continue;
+                }
                 let pipe = |mut from: TcpStream, mut to: TcpStream| {
                     std::thread::spawn(move || {
                         let _ = std::io::copy(&mut from, &mut to);
@@ -114,7 +128,12 @@ impl Relay {
                 holding.lock().unwrap().extend([robot, broker]);
             }
         });
-        Self { port, cut, through }
+        Self {
+            port,
+            cut,
+            lose_next,
+            through,
+        }
     }
 
     fn cut(&self) {
@@ -127,6 +146,54 @@ impl Relay {
     fn mend(&self) {
         self.cut.store(false, Ordering::Release);
     }
+
+    /// Mends the relay with the first connection through it lost as a fading link
+    /// loses one: see [`lose`].
+    fn mend_losing_the_first_connection(&self) {
+        self.lose_next.store(true, Ordering::Release);
+        self.mend();
+    }
+}
+
+/// Relays one connection as a link that fades again just after it came back: the
+/// robot's connect reaches the broker and the broker's answer reaches the robot,
+/// but nothing the robot sends after that answer arrives, and the connection
+/// closes [`LOST_AFTER`] the answer.
+fn lose(robot: TcpStream, broker: TcpStream) {
+    use std::io::{Read, Write};
+
+    let answered = Arc::new(AtomicBool::new(false));
+    let (mut from_broker, mut to_robot) = (broker.try_clone().unwrap(), robot.try_clone().unwrap());
+    let answering = Arc::clone(&answered);
+    std::thread::spawn(move || {
+        let mut buf = [0; 4096];
+        while let Ok(n @ 1..) = from_broker.read(&mut buf) {
+            // Set before the robot can read the answer, so all it sends after is lost.
+            answering.store(true, Ordering::Release);
+            if to_robot.write_all(&buf[..n]).is_err() {
+                break;
+            }
+        }
+    });
+    let (mut from_robot, mut to_broker) = (robot.try_clone().unwrap(), broker.try_clone().unwrap());
+    let swallowing = Arc::clone(&answered);
+    std::thread::spawn(move || {
+        let mut buf = [0; 4096];
+        while let Ok(n @ 1..) = from_robot.read(&mut buf) {
+            if !swallowing.load(Ordering::Acquire) && to_broker.write_all(&buf[..n]).is_err() {
+                break;
+            }
+        }
+    });
+    std::thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !answered.load(Ordering::Acquire) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::thread::sleep(LOST_AFTER);
+        let _ = robot.shutdown(Shutdown::Both);
+        let _ = broker.shutdown(Shutdown::Both);
+    });
 }
 
 fn link_lost(state: &RobotStateUpdated) -> bool {
@@ -260,6 +327,42 @@ fn a_robot_off_its_broker_for_a_while_raises_its_link_alarm_and_lowers_it_once_b
     dispatch_once_started(&mut fleet, &here);
     await_state(&states, &mut robot, "with the task done", |s| {
         s.completed_tasks.contains(&here.task_id)
+    });
+}
+
+/// A link that fades again just after it came back loses the first frames of that
+/// connection, and with them the link alarm, though the robot lowered it on that
+/// connection and is back before raising it again: the frames of the next connection
+/// still show the fleet the link was lost.
+#[test]
+fn a_link_lost_again_as_it_comes_back_still_shows_the_fleet_its_link_was_lost() {
+    let port = broker();
+    let relay = Relay::to(port);
+    let robot_id = Uuid::new_v4();
+    let mut robot = robot_serve(robot_id, relay.port);
+
+    let mut fleet =
+        MqttConduitAdapter::connect("127.0.0.1".to_owned(), port, robot_id, Capabilities::new())
+            .unwrap();
+    let states = fleet.subscribe_state();
+    let boot = fleet
+        .subscribe_announce()
+        .expect("a conduit robot announces itself")
+        .recv_timeout(Duration::from_secs(30))
+        .expect("robot-serve's announcement")
+        .boot_id;
+    hand_over(&mut fleet, robot_id, &boot);
+    await_state(&states, &mut robot, "linked, with no link alarm", |s| {
+        s.handover.handover_boot_id.as_deref() == Some(boot.as_str()) && !link_lost(s)
+    });
+
+    relay.cut();
+    std::thread::sleep(Duration::from_secs(6));
+    let _ = states.try_iter().count();
+    relay.mend_losing_the_first_connection();
+    await_state(&states, &mut robot, "showing the link was lost", link_lost);
+    await_state(&states, &mut robot, "with the link alarm lowered", |s| {
+        !link_lost(s)
     });
 }
 

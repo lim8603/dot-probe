@@ -24,6 +24,7 @@
 //! latest notice still names the bundle; a robot on a weak wireless link gets
 //! there in the end.
 
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -394,14 +395,21 @@ struct FrameAlarms {
     unsent: ActiveAlarms,
     /// The ones the last state frame that went out carried.
     sent: ActiveAlarms,
+    /// The `unsent` alarms that the frames of the last [`UNCONFIRMED`] carried, by
+    /// when each frame went out. A link found down may have lost those frames, so
+    /// these go back into `unsent` and are reported once more: an alarm that stood
+    /// only while the link was down, such as the link's own, is lowered before
+    /// any frame could stand for it.
+    ///
+    /// The standing alarms a lost frame carried are not carried again: a frame's
+    /// alarms are the set standing as it goes out, so the next frame reports those
+    /// that still stand, and one long down, carried again, would read as standing
+    /// now.
+    unsent_sent: VecDeque<(Instant, ActiveAlarms)>,
     /// The doors left open that the frames of the last [`UNCONFIRMED`] carried,
     /// by when each frame went out. A link found down may have lost those frames,
     /// so the doors are carried again.
-    ///
-    /// The alarms a lost frame carried are not: a frame's alarms are the set
-    /// standing as it goes out, and one long down, carried again, would read as
-    /// standing now.
-    doors_sent: std::collections::VecDeque<(Instant, Vec<DoorLeftOpen>)>,
+    doors_sent: VecDeque<(Instant, Vec<DoorLeftOpen>)>,
 }
 
 impl Seat {
@@ -537,8 +545,9 @@ impl Seat {
     }
 
     /// Reports the state now, without waiting on a full request queue. The alarms
-    /// raised meanwhile are reported with it, and the next frame carries them only
-    /// if they still stand or this one could not go out.
+    /// raised meanwhile are reported with it, and a later frame carries them only
+    /// if they still stand, this one could not go out, or the link is found off its
+    /// broker before this one is known to have arrived.
     ///
     /// Off the broker the frame is not queued: queued, it would reach the fleet
     /// after the link came back and ahead of the frames that say what holds then.
@@ -559,17 +568,15 @@ impl Seat {
                 )
                 .is_ok();
         if sent {
-            held.unsent = ActiveAlarms::NONE;
-            held.sent = alarms;
-            let doors = link.doors_left_open_sent(frame.doors_left_open.len());
             let now = Instant::now();
-            while held
-                .doors_sent
-                .front()
-                .is_some_and(|(at, _)| now.duration_since(*at) > UNCONFIRMED)
-            {
-                held.doors_sent.pop_front();
+            let unsent = std::mem::replace(&mut held.unsent, ActiveAlarms::NONE);
+            held.sent = alarms;
+            forget_confirmed(&mut held.unsent_sent, now);
+            if !unsent.is_empty() {
+                held.unsent_sent.push_back((now, unsent));
             }
+            let doors = link.doors_left_open_sent(frame.doors_left_open.len());
+            forget_confirmed(&mut held.doors_sent, now);
             if !doors.is_empty() {
                 held.doors_sent.push_back((now, doors));
             }
@@ -577,12 +584,19 @@ impl Seat {
         frame
     }
 
-    /// The link was found off its broker: the doors left open that the frames of
-    /// the last [`UNCONFIRMED`] carried are carried again, as the session that
-    /// took those frames is gone and with it what it had not yet passed on.
+    /// The link was found off its broker: what the frames of the last
+    /// [`UNCONFIRMED`] carried once only, the alarms raised between frames and the
+    /// doors left open, is carried again, as the session that took those frames is
+    /// gone and with it what it had not yet passed on.
     fn link_dropped(&self) {
+        let now = Instant::now();
         let mut link = self.link();
-        let doors = std::mem::take(&mut lock(&self.alarms).doors_sent)
+        let mut held = lock(&self.alarms);
+        forget_confirmed(&mut held.unsent_sent, now);
+        for (_, alarms) in std::mem::take(&mut held.unsent_sent) {
+            held.unsent.union(&alarms);
+        }
+        let doors = std::mem::take(&mut held.doors_sent)
             .into_iter()
             .flat_map(|(_, doors)| doors)
             .collect();
@@ -1180,6 +1194,17 @@ impl Seat {
 /// What the seat locks is plain data, valid after a panic elsewhere.
 fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
     held.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Drops the entries of frames that went out more than [`UNCONFIRMED`] before
+/// `now`: a link still up since has passed them on.
+fn forget_confirmed<T>(sent: &mut VecDeque<(Instant, T)>, now: Instant) {
+    while sent
+        .front()
+        .is_some_and(|(at, _)| now.duration_since(*at) > UNCONFIRMED)
+    {
+        sent.pop_front();
+    }
 }
 
 /// How a path the robot did not fail ended.

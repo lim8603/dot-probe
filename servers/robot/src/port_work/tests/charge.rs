@@ -480,6 +480,29 @@ fn a_power_alarm_ends_the_charge_the_usual_way_out() {
     assert!(!robot.charge_closed);
 }
 
+/// A power alarm ends a charge the fleet keeps on the charger with the robot left
+/// on the contact: the contactor opens, and the robot does not drive out.
+#[test]
+fn a_power_alarm_ends_a_charge_kept_on_the_charger_with_the_robot_on_the_contact() {
+    use probe_robot::alarm::codes;
+
+    let (mut robot, step, link) = at_charger();
+    let run = charge(&mut robot, &step, &link, |r, work, powered| {
+        work.stay_on_the_charger();
+        if powered == 10 {
+            r.stops_charge = Some(codes::CHARGE_NO_CURRENT);
+        }
+    });
+    assert_eq!(run.result, Ok(()));
+    assert!(run.powered < FILLS_IN);
+    assert_eq!(
+        run.work.stopped(),
+        Some(ChargeStop::Robot(codes::CHARGE_NO_CURRENT))
+    );
+    assert_eq!(robot.legs.len(), 1, "in only: it stays");
+    assert!(!robot.charge_closed);
+}
+
 /// A robot pulled off the charger while charging ends the charge at once: the
 /// contactor opens and nothing drives.
 #[test]
