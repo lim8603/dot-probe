@@ -716,7 +716,7 @@
       "nodes": "노드",
       "ports": "포트",
       "equipments": "설비",
-      "paths": "경로·궤적"
+      "paths": "계획 경로"
     },
     "disabledTag": "사용 안 함",
     "legendTitle": "범례",
@@ -882,8 +882,8 @@
     "throughput": "오늘 완료",
     "unitOrders": "주문",
     "throughputSub": "임무 {{missions}} · 태스크 {{tasks}}",
-    "recentAlarm": "최근 알람",
-    "rotating": "최근 {{n}}건 · 순차 표시"
+    "recentAlarm": "발생 중 알람",
+    "rotating": "{{n}}건 · 순차 표시"
   },
   "severity": {
     "critical": "심각",

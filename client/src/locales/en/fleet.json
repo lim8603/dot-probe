@@ -716,7 +716,7 @@
       "nodes": "Nodes",
       "ports": "Ports",
       "equipments": "Equipment",
-      "paths": "Path & trail"
+      "paths": "Planned paths"
     },
     "disabledTag": "out of service",
     "legendTitle": "Legend",
@@ -882,8 +882,8 @@
     "throughput": "Done today",
     "unitOrders": "orders",
     "throughputSub": "{{missions}} missions · {{tasks}} tasks",
-    "recentAlarm": "Recent alarm",
-    "rotating": "{{n}} recent · rotating"
+    "recentAlarm": "Active alarm",
+    "rotating": "{{n}} active · rotating"
   },
   "severity": {
     "critical": "Critical",

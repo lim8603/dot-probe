@@ -804,7 +804,7 @@ export function severityOf(event: FleetEvent): Severity {
 /** The same three-level fold for a raw grade, as a standing alarm or a per-grade count carries it. */
 export function severityOfGrade(grade: string | null | undefined): Severity {
   const raw = (grade ?? '').toLowerCase();
-  if (raw === 'emergency' || raw === 'critical') return 'critical';
+  if (raw === 'danger' || raw === 'emergency' || raw === 'critical') return 'critical';
   if (raw === 'warning') return 'warning';
   return 'info';
 }

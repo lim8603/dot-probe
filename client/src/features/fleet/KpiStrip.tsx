@@ -419,7 +419,7 @@ function AlarmOccupancy({
         }}
       >
         <BellIcon sx={{ fontSize: 13 }} />
-        {/* The strip rotates recent alarm **events**; standing alarms are in the panel's active list. */}
+        {/* The strip rotates the standing critical alarms; every other alarm is in the panel and the bell. */}
         <span>{t('strip.recentAlarm')}</span>
       </Stack>
 

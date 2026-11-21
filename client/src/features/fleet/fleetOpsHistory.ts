@@ -280,7 +280,7 @@ export function foldSeverityCounts(summary: TimelineSummary): OpsSeverityCounts 
   for (const bucket of summary.counts) {
     if (bucket.category !== 'Alarm') continue;
     const grade = (bucket.grade ?? '').toLowerCase();
-    if (grade === 'emergency' || grade === 'critical') counts.critical += bucket.count;
+    if (grade === 'danger' || grade === 'emergency' || grade === 'critical') counts.critical += bucket.count;
     else if (grade === 'warning') counts.warning += bucket.count;
     else counts.info += bucket.count;
   }

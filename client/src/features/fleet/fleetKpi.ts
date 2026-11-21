@@ -10,8 +10,8 @@
  * Only metrics no other surface already states live here; per-status robot counts, the robot
  * total and connection state are shown elsewhere.
  */
-import { isRaisedAlarm, robotLabel, severityOf, type Severity } from './fleetSlice';
-import type { ChargerLive, FleetEvent, MissionLive, Robot, ZoneLive } from './fleetTypes';
+import { robotLabel, severityOfGrade, type Severity } from './fleetSlice';
+import type { AlarmLive, ChargerLive, MissionLive, Robot, ZoneLive } from './fleetTypes';
 
 /**
  * Standstill threshold in m/s. Real robots never report exactly 0, so a strict `=== 0` would miss
@@ -128,14 +128,6 @@ export function chargerUtilizationOf(chargers: ChargerLive[]): Ratio | null {
 
 // --- Alarms on the strip ---------------------------------------------------
 
-/**
- * How long an alarm event holds the strip, in sim ms; after that the strip returns to the KPIs.
- *
- * The strip replays recent alarm events by time rather than tracking acknowledgement, so an alarm
- * nobody acknowledges cannot occupy the screen forever. Standing alarms have their own panel.
- */
-export const ALARM_HOLD_MS = 60_000;
-
 /** Maximum alarms in the rotation; more would make one cycle too long to read anything. */
 export const ALARM_STRIP_LIMIT = 3;
 
@@ -155,41 +147,28 @@ export interface StripAlarm {
 }
 
 /**
- * Recent alarm events for the strip, newest first.
+ * The standing critical alarms the strip shows in place of the KPIs, newest first.
  *
- * `nowMs` is the latest frame time when live and the playhead during rewind, so the strip replays
- * the past along with the map.
+ * Only alarms that still stand and fold to critical (Danger and above) take the strip, and they keep
+ * it until they clear: a site of fifty robots raises warnings all the time, and a strip that showed
+ * every recent one would hide the KPIs for good. The rest stays in the operations panel and the
+ * bell. `alarms` are the frame's standing alarms, live or at the rewind playhead, so the strip
+ * replays the past along with the map.
  */
-export function recentAlarms(
-  events: FleetEvent[],
-  nowMs: number | null,
-  holdMs: number = ALARM_HOLD_MS,
-  limit: number = ALARM_STRIP_LIMIT,
-): StripAlarm[] {
-  if (nowMs === null) return [];
-  const since = nowMs - holdMs;
-  // The same alarm can reach the list twice (a frame sent again carries its events again), and two
-  // rows sharing a key are drawn as one or both: a repeat gets a running count, as timeline rows do.
-  const seen = new Map<string, number>();
-  return events
-    .filter((e) => isRaisedAlarm(e) && e.sim_time_ms > since && e.sim_time_ms <= nowMs)
-    .sort((a, b) => b.sim_time_ms - a.sim_time_ms)
+export function stripAlarms(alarms: AlarmLive[], limit: number = ALARM_STRIP_LIMIT): StripAlarm[] {
+  return alarms
+    .filter((a) => severityOfGrade(a.grade) === 'critical')
+    .sort((a, b) => b.raised_at_ms - a.raised_at_ms)
     .slice(0, limit)
-    .map((e) => {
-      const identity = `${e.kind}-${e.code ?? ''}-${e.sim_time_ms}-${e.robot_id ?? ''}`;
-      const n = seen.get(identity) ?? 0;
-      seen.set(identity, n + 1);
-      return { e, key: n === 0 ? identity : `${identity}#${n}` };
-    })
-    .map(({ e, key }) => ({
-      key,
-      severity: severityOf(e),
-      simTimeMs: e.sim_time_ms,
-      robotId: e.robot_id ?? null,
-      kind: e.kind,
-      detail: e.detail ?? null,
-      code: e.code ?? null,
-      params: e.params ?? null,
+    .map((a) => ({
+      key: `${a.code}-${a.source}`,
+      severity: 'critical' as const,
+      simTimeMs: a.raised_at_ms,
+      robotId: a.source,
+      kind: 'AlarmRaised',
+      detail: a.message,
+      code: a.code,
+      params: (a.params as Record<string, string> | null | undefined) ?? null,
     }));
 }
 

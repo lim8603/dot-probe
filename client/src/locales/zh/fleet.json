@@ -716,7 +716,7 @@
       "nodes": "节点",
       "ports": "货口",
       "equipments": "设备",
-      "paths": "路径与轨迹"
+      "paths": "计划路径"
     },
     "disabledTag": "停用",
     "legendTitle": "图例",
@@ -882,8 +882,8 @@
     "throughput": "今日完成",
     "unitOrders": "订单",
     "throughputSub": "任务 {{missions}} · 作业 {{tasks}}",
-    "recentAlarm": "最近告警",
-    "rotating": "最近 {{n}} 条 · 轮播"
+    "recentAlarm": "当前告警",
+    "rotating": "{{n}} 条 · 轮播"
   },
   "severity": {
     "critical": "严重",

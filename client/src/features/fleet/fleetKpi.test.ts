@@ -5,13 +5,12 @@ import {
   contendedZonesOf,
   lowestBatteryOf,
   missionProgressOf,
-  recentAlarms,
+  stripAlarms,
   stalledOf,
   utilizationOf,
-  ALARM_HOLD_MS,
   STALL_EPSILON,
 } from './fleetKpi';
-import type { ChargerLive, FleetEvent, MissionLive, Robot, ZoneLive } from './fleetTypes';
+import type { AlarmLive, ChargerLive, MissionLive, Robot, ZoneLive } from './fleetTypes';
 
 function robot(overrides: Partial<Robot> & Pick<Robot, 'robotId'>): Robot {
   return {
@@ -192,75 +191,54 @@ describe('chargerUtilizationOf', () => {
   });
 });
 
-function alarm(simTimeMs: number, severity: string | null, robotId: string | null = 'r1'): FleetEvent {
+function standing(raisedAtMs: number, grade: string, source = 'r1', code = 'motor_overheat'): AlarmLive {
   return {
-    sim_time_ms: simTimeMs,
-    kind: 'AlarmRaised',
-    category: 'Alarm',
-    robot_id: robotId,
-    mission_id: null,
-    order_id: null,
-    severity,
-    detail: 'motor_overheat: Motor 2 over 90 C',
-    code: 'motor_overheat',
-  };
+    code,
+    grade,
+    message: `${code}: Motor 2 over 90 C`,
+    origin: 'robot',
+    params: {},
+    raised_at_ms: raisedAtMs,
+    recovery: 'Auto',
+    source,
+  } as AlarmLive;
 }
 
-function robotEvent(simTimeMs: number): FleetEvent {
-  return { ...alarm(simTimeMs, null), kind: 'TaskStarted', category: 'Robot' };
-}
-
-describe('recentAlarms', () => {
-  const now = 100_000;
-
-  it('returns only Alarm lane events inside the window, newest first', () => {
-    const result = recentAlarms([alarm(now - 5_000, 'Critical'), alarm(now - 1_000, 'Warning'), robotEvent(now)], now);
-    expect(result.map((a) => a.severity)).toEqual(['warning', 'critical']);
+describe('stripAlarms', () => {
+  // Warnings come and go all the time on a large site; the strip is for what needs a person now.
+  it('takes only standing alarms of Danger and above, newest first', () => {
+    const result = stripAlarms([
+      standing(1_000, 'Critical', 'r1'),
+      standing(5_000, 'Warning', 'r2'),
+      standing(3_000, 'Danger', 'r3'),
+      standing(4_000, 'Caution', 'r4'),
+      standing(2_000, 'Emergency', 'r5'),
+    ]);
+    expect(result.map((a) => a.robotId)).toEqual(['r3', 'r5', 'r1']);
+    expect(result.every((a) => a.severity === 'critical')).toBe(true);
   });
 
-  // The strip folds by time so an alarm cannot occupy the screen forever.
-  it('drops alarms outside the hold window from the strip', () => {
-    expect(recentAlarms([alarm(now - ALARM_HOLD_MS - 1, 'Critical')], now)).toEqual([]);
-    expect(recentAlarms([alarm(now - ALARM_HOLD_MS + 1, 'Critical')], now)).toHaveLength(1);
-  });
-
-  // During rewind nowMs is the playhead; leaking later alarms would make the strip show the future.
-  it('does not leak alarms after the playhead', () => {
-    expect(recentAlarms([alarm(now + 1, 'Critical')], now)).toEqual([]);
+  // A standing alarm keeps the strip however long ago it rose; it leaves when it clears.
+  it('keeps an old alarm while it stands and shows nothing once none stands', () => {
+    expect(stripAlarms([standing(0, 'Critical')])).toHaveLength(1);
+    expect(stripAlarms([])).toEqual([]);
   });
 
   it('shows at most the limit', () => {
-    const many = [1, 2, 3, 4, 5].map((i) => alarm(now - i * 100, 'Critical', `r${i}`));
-    expect(recentAlarms(many, now)).toHaveLength(3);
+    const many = [1, 2, 3, 4, 5].map((i) => standing(i * 100, 'Critical', `r${i}`));
+    expect(stripAlarms(many)).toHaveLength(3);
   });
 
-  it('gives the same alarm the same key (identity across the rotation)', () => {
-    const [a] = recentAlarms([alarm(now - 10, 'Critical', 'r7')], now);
-    expect(a.key).toBe('AlarmRaised-motor_overheat-99990-r7');
-  });
-
-  // Two alarms of one robot in the same tick are two rows, not one key twice.
-  it('keeps two alarms of one robot in one tick apart', () => {
-    const other: FleetEvent = { ...alarm(now - 10, 'Warning', 'r7'), code: 'robot_comms_lost' };
-    const keys = recentAlarms([alarm(now - 10, 'Critical', 'r7'), other], now).map((a) => a.key);
+  it('gives an alarm a key that stays the same across frames and differs per robot and code', () => {
+    const [a] = stripAlarms([standing(10, 'Critical', 'r7')]);
+    expect(a.key).toBe('motor_overheat-r7');
+    const keys = stripAlarms([standing(10, 'Critical', 'r7'), standing(10, 'Critical', 'r7', 'estop_activated')]).map((x) => x.key);
     expect(new Set(keys).size).toBe(2);
   });
 
-  it('keeps the same alarm reaching the list twice apart', () => {
-    const twice = alarm(now - 10, 'Critical', 'r7');
-    const keys = recentAlarms([twice, { ...twice }], now).map((a) => a.key);
-    expect(keys).toEqual(['AlarmRaised-motor_overheat-99990-r7', 'AlarmRaised-motor_overheat-99990-r7#1']);
-  });
-
-  it('shows nothing when the time is unknown (before any frame)', () => {
-    expect(recentAlarms([alarm(now, 'Critical')], null)).toEqual([]);
-  });
-
-  // A clear closes an alarm; it is not a new one, so it must not put the strip into alarm mode.
-  it('does not show AlarmCleared on the strip', () => {
-    const cleared: FleetEvent = { ...alarm(now - 10, null), kind: 'AlarmCleared', detail: 'E-STOP' };
-    expect(recentAlarms([cleared], now)).toEqual([]);
-    expect(recentAlarms([alarm(now - 20, 'Critical'), cleared], now).map((a) => a.kind)).toEqual(['AlarmRaised']);
+  it('carries the code, values and message the strip words its sentence from', () => {
+    const [a] = stripAlarms([standing(10, 'Danger', 'r7', 'robot_comms_lost')]);
+    expect(a).toMatchObject({ code: 'robot_comms_lost', kind: 'AlarmRaised', simTimeMs: 10, detail: 'robot_comms_lost: Motor 2 over 90 C' });
   });
 });
 
