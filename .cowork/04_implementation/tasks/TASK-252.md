@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Planned (#470)** — 착수 = 200z · 리뷰 2026-11-21 001 R1 – R3 고침 뒤(순서 = `project_state.md` 다음 시작점) |
+| 상태 | **Planned (#470)** — **착수 당김(#472)** = 50 대 결함 찾기 판 뒤 · 모두 켠 기준선 판(TASK-220 S4) **앞** — 기준선 데이터가 솔루션 버전 + 적용 정책으로 닫히려면 S0 가 먼저(Master #472 「그렇게 하자」) · S1 콘솔(Lux)은 데이터 수집을 막지 않음 |
 | Milestone | MS-007 Solution Client |
 | 담당 | 계약 · Solution · 관제 = Forge(메인) · 콘솔 화면 = Lux · 검증 = Sage |
 | 근거 | 조사 = 세션 로그 #470 「옵션 ↔ GUI 조사 결과」(Master 「지금까지 옵션처리하라고 했던 게 GUI 에도 전부 반영된 것인지 조사」 → 「좋아, 신설해」) · 솔루션 정책 파서 = `servers/fleet/src/site_policy.rs` · 지금 화면 = `client/src/features/solution/SolutionDetailView.tsx`(「정책」 탭 = JSON 원문 입력) |
