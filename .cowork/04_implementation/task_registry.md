@@ -331,6 +331,7 @@
 | TASK-251 | 무선 끊김 결함 고침 · 신호강도 보고와 음영 지역 지도 (ADR-110) | MS-005 | INT-004 | 관제 = Forge · 로봇 · 계약 · robot-sim = Pulse · 레이어 = Lux · 검증 = Sage | **In Progress (#460)** — A1 – A4 · B1 – B5 · C1a · C1c Done · 남음 = C1b · C2 · D · E · 순서 = 📨 칸 | 2026-11-18 | 근거 = [TASK-251.md](tasks/TASK-251.md) |
 | TASK-252 | 현장 정책 편집기 (솔루션 정책 옵션을 콘솔에서 고른다) | MS-007 | INT-005 | 계약 · Solution · 관제 = Forge · 콘솔 = Lux · 검증 = Sage | **Planned (#470)** — 착수 = 200z · 리뷰 R1 – R3 고침 뒤 | 2026-11-21 | 근거 = [TASK-252.md](tasks/TASK-252.md) · 조사 = 세션 로그 #470 |
 | TASK-253 | 관제 재시작 때 잃는 판정 상태 복원 (리뷰 2026-11-21 001 R2 확장) | MS-005 | INT-004 | 관제 = Forge · 재시작 드릴 = Pulse · 검증 = Sage | **Planned (#470)** — 착수 = 200z · E 드릴 교통 고침 뒤 | 2026-11-21 | 근거 = [TASK-253.md](tasks/TASK-253.md) · ADR-051 개정 예정 |
+| TASK-254 | 사람 개입으로 끝나는 상황 줄이기 (정책 빈틈 · 배치 규칙 · 기계 검사) | MS-015 · MS-006 | INT-004 | 관제 · 게이트 = Forge · 시드 = Pulse · 편집기 경고 = Lux · 검증 = Sage | **Planned (#470)** — S0 논의(H-05 · 설비 이동 둘) · S1 정책 빈틈(H-04 · 06 · 17) · S2 배치 규칙 C1 – C7 · 게이트 검사 | 2026-11-21 | 근거 = [TASK-254.md](tasks/TASK-254.md) · 목록 = `design_notes/human_needed_catalog.md` |
 
 - 묶음 머리 행: 마일스톤 = `MS-NNN — 이름`, 그 안의 단계 = `MS-NNN · Phase N — 이름`. #135 뒤에 등재한 Task 는 번호 순 한 묶음이다.
 - `관련 Milestone` · `관련 Intent`: 여럿이면 ` · ` 로 잇는다. 마일스톤이 없으면 `미배정` · `횡단` · `—`.
