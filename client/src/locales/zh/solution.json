@@ -821,7 +821,7 @@
     "disabledText": "停用"
   },
   "settings": {
-    "title": "设置",
+    "title": "系统设置",
     "readOnly": "只读",
     "readOnlyBanner": "只读 — 没有编辑权限",
     "note": {
@@ -850,7 +850,7 @@
     "title": "添加个体 · {{owner}}",
     "prefix": "序列号前缀",
     "prefixHelp": "例如 TOTE-（后面接编号）",
-    "prefixDefaultHelp": "默认值在<settingsLink>设置</settingsLink>中修改 — 也可在此直接改写",
+    "prefixDefaultHelp": "默认值在<settingsLink>系统设置</settingsLink>中修改 — 也可在此直接改写",
     "prefixAsset": "资产编号前缀",
     "startNo": "起始编号",
     "startNoHelp": "输入 0001 可保留位数",

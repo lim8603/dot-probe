@@ -821,7 +821,7 @@
     "disabledText": "Not in use"
   },
   "settings": {
-    "title": "Settings",
+    "title": "System settings",
     "readOnly": "Read only",
     "readOnlyBanner": "Read only — you cannot edit these",
     "note": {
@@ -850,7 +850,7 @@
     "title": "Add units · {{owner}}",
     "prefix": "Serial prefix",
     "prefixHelp": "e.g. TOTE- (the number follows)",
-    "prefixDefaultHelp": "The default comes from <settingsLink>Settings</settingsLink> — edit it here if you like",
+    "prefixDefaultHelp": "The default comes from <settingsLink>System settings</settingsLink> — edit it here if you like",
     "prefixAsset": "Asset number prefix",
     "startNo": "Start number",
     "startNoHelp": "Type 0001 to keep the zero padding",

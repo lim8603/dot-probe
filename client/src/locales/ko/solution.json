@@ -821,7 +821,7 @@
     "disabledText": "사용 안 함"
   },
   "settings": {
-    "title": "설정",
+    "title": "시스템 설정",
     "readOnly": "읽기 전용",
     "readOnlyBanner": "읽기 전용 — 편집 권한이 없습니다",
     "note": {
@@ -850,7 +850,7 @@
     "title": "개체 추가 · {{owner}}",
     "prefix": "시리얼 접두어",
     "prefixHelp": "예: TOTE- (뒤에 번호가 붙습니다)",
-    "prefixDefaultHelp": "기본값은 <settingsLink>설정</settingsLink>에서 바꿉니다 — 여기서 고쳐 쓸 수 있습니다",
+    "prefixDefaultHelp": "기본값은 <settingsLink>시스템 설정</settingsLink>에서 바꿉니다 — 여기서 고쳐 쓸 수 있습니다",
     "prefixAsset": "자산번호 접두어",
     "startNo": "시작 번호",
     "startNoHelp": "0001 처럼 적으면 자릿수가 유지됩니다",

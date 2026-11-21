@@ -24,7 +24,7 @@ test('the prefix default in settings prefills the batch add dialog', async ({ pa
 
   try {
     await page.goto('/settings');
-    await expect(page.getByRole('heading', { name: '설정', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '시스템 설정', exact: true })).toBeVisible();
     // Exactly "로봇" (with the required mark): the charger ratio's label also starts with it.
     const robotField = page.getByRole('textbox', { name: /^로봇\s*\*?$/ });
     await expect(robotField).toHaveValue(SEEDED);
