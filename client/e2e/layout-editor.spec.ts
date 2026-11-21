@@ -877,6 +877,49 @@ test('layout editor - move lock, "enabled" and position input', async ({ page, r
 });
 
 /**
+ * The layout's arrival radius is the default of every node without its own: set with nothing
+ * picked, it becomes a new node's placeholder, undoes as one step and is saved at the overlay's
+ * top level.
+ */
+test('layout editor - the layout arrival radius is set with nothing picked and saved', async ({ page, request }) => {
+  const token = await apiToken(request);
+  const auth = { headers: { authorization: `Bearer ${token}` } };
+  const seed = await seedSolution(request, auth, 'arrival-radius');
+
+  await page.goto(`/solutions/${seed.solutionId}/layout`);
+  const canvas = page.getByTestId('layout-canvas');
+  await expect(canvas.locator('.ol-viewport canvas').first()).toBeVisible();
+  await page.getByTestId('editor-panel-tabs').getByRole('button', { name: '속성' }).click();
+
+  const layoutRadius = page.getByTestId('layout-arrival-radius');
+  await expect(page.getByTestId('layout-card')).toContainText('레이아웃');
+  await expect(layoutRadius).toHaveValue('');
+  await expect(layoutRadius).toHaveAttribute('placeholder', '기본 0.20 m');
+  await layoutRadius.fill('0.35');
+  await layoutRadius.press('Enter');
+  await expect(layoutRadius).toHaveValue('0.35');
+  await page.getByRole('button', { name: '되돌리기' }).click();
+  await expect(layoutRadius).toHaveValue('');
+  await page.getByRole('button', { name: '다시 실행' }).click();
+  await expect(layoutRadius).toHaveValue('0.35');
+
+  // A node with no radius of its own shows the layout's as its default.
+  const box = (await canvas.boundingBox())!;
+  await selectTool(page, '노드', '클릭으로 노드 배치, Esc 취소');
+  await page.mouse.click(box.x + box.width * 0.4, box.y + box.height * 0.5);
+  const nodeRadius = page.getByTestId('node-arrival-radius');
+  await expect(nodeRadius).toHaveValue('');
+  await expect(nodeRadius).toHaveAttribute('placeholder', '기본 0.35 m');
+
+  await page.getByRole('button', { name: '저장', exact: true }).click();
+  await expect(page.getByText('저장됨', { exact: true })).toBeVisible();
+  const saved = await request.get(`/api/v1/solutions/${seed.solutionId}/overlay`, auth);
+  const doc = (await saved.json()) as { data: { node_arrival_radius?: number; nodes: { arrival_radius?: number }[] } };
+  expect(doc.data.node_arrival_radius).toBe(0.35);
+  expect(doc.data.nodes[0].arrival_radius).toBeUndefined();
+});
+
+/**
  * Positive control for the Modify probe: prove first that in write mode the same drag
  * really moves a vertex. Without it, the read-only check below would pass even when the
  * probe misses (broken hook, tolerance), which makes it vacuous.

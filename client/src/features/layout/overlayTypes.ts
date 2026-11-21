@@ -364,7 +364,16 @@ export const EMPTY_OVERLAY: OverlayDocument = {
 };
 
 /** The node arrival radius a layout without its own uses, metres (probe-world `DEFAULT_NODE_ARRIVAL_RADIUS_M`). */
-const DEFAULT_ARRIVAL_RADIUS_M = 0.2;
+export const DEFAULT_ARRIVAL_RADIUS_M = 0.2;
+
+/**
+ * Values that belong to the whole layout rather than to one item. They sit at the top level of the
+ * overlay, so the editor model keeps them in `preserved`; a key set to `undefined` is left out.
+ */
+export interface LayoutSettings {
+  /** Metres within which a robot counts as at a node that sets no `arrival_radius`. See ADR-094. */
+  node_arrival_radius?: number;
+}
 
 /** Metres within which a robot counts as at nodes without their own radius in this layout. */
 export function layoutArrivalRadius(doc: OverlayDocument): number {

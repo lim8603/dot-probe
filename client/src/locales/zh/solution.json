@@ -821,7 +821,7 @@
     "disabledText": "停用"
   },
   "settings": {
-    "title": "设置",
+    "title": "系统设置",
     "readOnly": "只读",
     "readOnlyBanner": "只读 — 没有编辑权限",
     "note": {
@@ -850,7 +850,7 @@
     "title": "添加个体 · {{owner}}",
     "prefix": "序列号前缀",
     "prefixHelp": "例如 TOTE-（后面接编号）",
-    "prefixDefaultHelp": "默认值在<settingsLink>设置</settingsLink>中修改 — 也可在此直接改写",
+    "prefixDefaultHelp": "默认值在<settingsLink>系统设置</settingsLink>中修改 — 也可在此直接改写",
     "prefixAsset": "资产编号前缀",
     "startNo": "起始编号",
     "startNoHelp": "输入 0001 可保留位数",
@@ -1924,7 +1924,8 @@
         "node": "节点",
         "link": "链路",
         "port": "货口",
-        "equipment": "设备"
+        "equipment": "设备",
+        "layout": "布局"
       }
     },
     "tools": {
@@ -1966,6 +1967,7 @@
       "arrivalRadius": "识别距离",
       "arrivalRadiusDefault": "默认 {{value}} m",
       "arrivalRadiusHint": "机器人被视为到达此节点的距离。留空则使用布局默认值。",
+      "layoutArrivalRadiusHint": "节点未单独设定时，机器人被视为到达节点的距离。可在节点属性中按节点单独设定。",
       "attitude": "姿态",
       "attitudeOption": {
         "forward": "前进",

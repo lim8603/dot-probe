@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  affectsGeometry,
   applyCommand,
   deleteEquipmentCommand,
   deleteItemsCommand,
@@ -15,7 +16,15 @@ import {
   type EditorCommand,
 } from './editorCommands';
 import { curvePoints } from './linkCurves';
-import { EMPTY_OVERLAY, type OverlayDocument, type OverlayNode, type OverlayTrajectory } from './overlayTypes';
+import {
+  DEFAULT_ARRIVAL_RADIUS_M,
+  EMPTY_OVERLAY,
+  layoutArrivalRadius,
+  serializeOverlay,
+  type OverlayDocument,
+  type OverlayNode,
+  type OverlayTrajectory,
+} from './overlayTypes';
 
 const pose = (x: number, y: number, theta = 0) => ({ x, y, theta });
 const node = (id: string, x = 0, y = 0): OverlayNode => ({
@@ -331,5 +340,41 @@ describe('withFollowingCurves: a curved link follows the nodes it joins', () => 
     expect(withFollowingCurves(doc, command)).toBe(command);
     const rename: EditorCommand = { kind: 'rename', collection: 'links', from: 'curve', to: 'arc' };
     expect(withFollowingCurves(doc, rename)).toBe(rename);
+  });
+});
+
+describe('layout command: a whole-layout value', () => {
+  it('sets the layout arrival radius, keeps the other top-level keys, and undo takes it out again', () => {
+    const doc = docWith({ preserved: { site_note: 'kept' } });
+    const command: EditorCommand = {
+      kind: 'layout',
+      before: { node_arrival_radius: undefined },
+      after: { node_arrival_radius: 0.3 },
+    };
+    const applied = applyCommand(doc, command);
+    expect(applied.preserved).toEqual({ site_note: 'kept', node_arrival_radius: 0.3 });
+    expect(layoutArrivalRadius(applied)).toBe(0.3);
+    const reverted = revertCommand(applied, command);
+    expect(reverted).toEqual(doc);
+    expect('node_arrival_radius' in reverted.preserved).toBe(false);
+  });
+
+  it('clearing the value leaves the key out of the saved overlay, so the world default applies', () => {
+    const doc = docWith({ preserved: { node_arrival_radius: 0.3 } });
+    const command: EditorCommand = {
+      kind: 'layout',
+      before: { node_arrival_radius: 0.3 },
+      after: { node_arrival_radius: undefined },
+    };
+    const applied = applyCommand(doc, command);
+    expect('node_arrival_radius' in serializeOverlay(applied)).toBe(false);
+    expect(layoutArrivalRadius(applied)).toBe(DEFAULT_ARRIVAL_RADIUS_M);
+    expect(revertCommand(applied, command)).toEqual(doc);
+  });
+
+  it('draws nothing, so the canvas features are not rebuilt', () => {
+    const command: EditorCommand = { kind: 'layout', before: {}, after: { node_arrival_radius: 0.5 } };
+    expect(affectsGeometry(command)).toBe(false);
+    expect(affectsGeometry({ kind: 'batch', commands: [command] })).toBe(false);
   });
 });

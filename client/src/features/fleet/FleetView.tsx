@@ -16,6 +16,7 @@ import { currentFleetToken } from '../../api/client';
 import { WarningAmber as WarningAmberIcon } from '../../components/icons';
 import { sameRecord, useStableValue } from '../../hooks/useStableValue';
 import type { EquipmentLiveState, LiveZoneShape, RobotMarker, ZoneOccupancy } from '../layout/LayoutCanvas';
+import { sharedLabelHead } from '../layout/mapLabels';
 import { DOOR_LEFT_OPEN_CODE, confirmDoorClosed } from './doors';
 import FleetMap from './FleetMap';
 import OperationsPanel from './OperationsPanel';
@@ -718,6 +719,13 @@ export default function FleetView() {
     () => new Map(displayRobots.map((r) => [r.robotId, r.serialNumber])),
     [displayRobots],
   );
+  // The same names as the map writes them: the serial head every robot shares is left out, as the
+  // robot labels leave it out, so a zone's chip matches the marker it points at and stays short.
+  const robotMapNameById = useMemo(() => {
+    const labels = displayRobots.map((r) => [r.robotId, robotLabel(r)] as const);
+    const head = sharedLabelHead(labels.map(([, label]) => label));
+    return new Map(labels.map(([id, label]) => [id, label.slice(head.length)]));
+  }, [displayRobots]);
 
   // Zone occupancy: resolves the frame's robot ids to display names (serial first) and builds the
   // occupancy chip text here. Occupants win over reservations when a zone has both; presence is the
@@ -726,7 +734,7 @@ export default function FleetView() {
   // Zone and equipment states are derived from every 5 Hz frame but keep their identity until their
   // content changes: the map repaints both layers whenever they change.
   const zoneStatesNow = useMemo<Record<string, ZoneOccupancy>>(() => {
-    const nameOf = (id: string) => robotSerialById.get(id) ?? id.slice(0, 8);
+    const nameOf = (id: string) => robotMapNameById.get(id) ?? id.slice(0, 8);
     const out: Record<string, ZoneOccupancy> = {};
     for (const zone of displayZones) {
       const occupied = zone.occupants.length > 0;
@@ -740,7 +748,7 @@ export default function FleetView() {
       };
     }
     return out;
-  }, [displayZones, robotSerialById, t]);
+  }, [displayZones, robotMapNameById, t]);
   const zoneStates = useStableValue(zoneStatesNow, sameZoneStates);
 
   // Equipment (charger) state: maps the server's `ChargerStatus` vocabulary to canvas visual states.
@@ -767,7 +775,7 @@ export default function FleetView() {
   // Door zones the fleet draws itself: the outline rides on the frame, and each robot holding the
   // zone gets a chip, the one in it first. See ADR-102.
   const doorZonesNow = useMemo<LiveZoneShape[]>(() => {
-    const nameOf = (id: string) => robotSerialById.get(id) ?? id.slice(0, 8);
+    const nameOf = (id: string) => robotMapNameById.get(id) ?? id.slice(0, 8);
     return displayZones.flatMap((zone) => {
       if (!zone.polygon || zone.polygon.length < 3) return [];
       return [
@@ -788,7 +796,7 @@ export default function FleetView() {
         },
       ];
     });
-  }, [displayZones, robotSerialById, t]);
+  }, [displayZones, robotMapNameById, t]);
   const doorZones = useStableValue(doorZonesNow, sameLiveZones);
 
   // A person saw a door closed on site; the alarm going from the next frame says it took.

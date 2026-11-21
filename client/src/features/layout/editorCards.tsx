@@ -1,5 +1,6 @@
 /**
- * Editor property cards: node, link, zone, port and equipment share one frame.
+ * Editor property cards: node, link, zone, port and equipment share one frame, and so does the
+ * layout card that holds whole-layout values while nothing is picked.
  *
  * Frame = header (kind word, id input, `trash` at the right end) → error and warning lines (only
  * when there is a problem) → property rows (label on the left, value on the right) → identity →
@@ -64,6 +65,7 @@ import { curveFactsOf } from './linkCurves';
 import RoundCornerDialog from './RoundCornerDialog';
 import { ALIGN_HOWS, type AlignHow, alignNodesCommand } from './nodeAlignment';
 import {
+  DEFAULT_ARRIVAL_RADIUS_M,
   ZONE_TAXONOMY,
   type OverlayDocument,
   type OverlayEquipment,
@@ -164,7 +166,7 @@ export function CardFrame({
   warnings = [],
   children,
 }: {
-  kind: 'zone' | 'node' | 'link' | 'port' | 'equipment';
+  kind: 'zone' | 'node' | 'link' | 'port' | 'equipment' | 'layout';
   idValue?: string;
   onRename?: (next: string) => boolean;
   /** Whether the id just typed already exists: red border on the field and a duplicate id line. */
@@ -1881,6 +1883,45 @@ export function EquipmentCard({
           />
         </>
       )}
+    </CardFrame>
+  );
+}
+
+/* ───────────────────────── Layout ───────────────────────── */
+
+/**
+ * Whole-layout values, shown while nothing is picked. The arrival radius here is the default every
+ * node without its own uses; the node card shows it as that node's placeholder (a global default
+ * with a per-node override). Empty falls back to the world default, and zero or less clears it,
+ * as the save refuses a radius that is not positive.
+ */
+export function LayoutCard({ doc, readOnly, run }: { doc: OverlayDocument; readOnly: boolean; run: Run }) {
+  const { t } = useTranslation('solution');
+  const own = doc.preserved.node_arrival_radius;
+  const radius = typeof own === 'number' ? own : undefined;
+  const setRadius = (next: number | null) => {
+    const after = next && next > 0 ? next : undefined;
+    if (after === radius) return;
+    run({ kind: 'layout', before: { node_arrival_radius: radius }, after: { node_arrival_radius: after } });
+  };
+  return (
+    <CardFrame kind="layout" readOnly={readOnly} testId="layout-card">
+      <Row label={t('layoutEditor.properties.arrivalRadius')}>
+        <Tooltip title={t('layoutEditor.properties.layoutArrivalRadiusHint')}>
+          <span>
+            <NumberField
+              value={radius ?? null}
+              placeholder={t('layoutEditor.properties.arrivalRadiusDefault', { value: DEFAULT_ARRIVAL_RADIUS_M.toFixed(2) })}
+              unit="m"
+              min={0}
+              readOnly={readOnly}
+              testId="layout-arrival-radius"
+              ariaLabel={t('layoutEditor.properties.arrivalRadius')}
+              onCommit={setRadius}
+            />
+          </span>
+        </Tooltip>
+      </Row>
     </CardFrame>
   );
 }
