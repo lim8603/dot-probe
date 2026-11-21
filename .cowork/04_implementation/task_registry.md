@@ -330,6 +330,7 @@
 | TASK-250 | 로봇 내비게이션 모드 · 계기판 팝업 (현장 수동 투입 화면) | MS-007 | INT-005 | Lux(프런트엔드 좌석) · 등록 · 흐름 = Forge · 검증 = Sage | **In Progress (#454)** — 목업 합의(Master · Lux #452) · **S1 계기판 팝업 커밋 `46e0ce50`**(Lux #454 · `lux/navmode` = `lux/cards2` 머리 위 · 미merge · tsc · eslint · vitest 622 · 화면 · e2e 미확인) · 다음 = 창 뒤 `cards2` · `navmode` 사진첩 · e2e → merge → S2 | TASK-247 C2 | Master 제안 · 서버 계약 변경 없음(`RobotLive` velocity · theta) · 현장 = 1280×800 터치 · 근거 = [TASK-250.md](tasks/TASK-250.md) |
 | TASK-251 | 무선 끊김 결함 고침 · 신호강도 보고와 음영 지역 지도 (ADR-110) | MS-005 | INT-004 | 관제 = Forge · 로봇 · 계약 · robot-sim = Pulse · 레이어 = Lux · 검증 = Sage | **In Progress (#460)** — A1 – A4 · B1 – B5 · C1a · C1c Done · 남음 = C1b · C2 · D · E · 순서 = 📨 칸 | 2026-11-18 | 근거 = [TASK-251.md](tasks/TASK-251.md) |
 | TASK-252 | 현장 정책 편집기 (솔루션 정책 옵션을 콘솔에서 고른다) | MS-007 | INT-005 | 계약 · Solution · 관제 = Forge · 콘솔 = Lux · 검증 = Sage | **Planned (#470)** — 착수 = 200z · 리뷰 R1 – R3 고침 뒤 | 2026-11-21 | 근거 = [TASK-252.md](tasks/TASK-252.md) · 조사 = 세션 로그 #470 |
+| TASK-253 | 관제 재시작 때 잃는 판정 상태 복원 (리뷰 2026-11-21 001 R2 확장) | MS-005 | INT-004 | 관제 = Forge · 재시작 드릴 = Pulse · 검증 = Sage | **Planned (#470)** — 착수 = 200z · E 드릴 교통 고침 뒤 | 2026-11-21 | 근거 = [TASK-253.md](tasks/TASK-253.md) · ADR-051 개정 예정 |
 
 - 묶음 머리 행: 마일스톤 = `MS-NNN — 이름`, 그 안의 단계 = `MS-NNN · Phase N — 이름`. #135 뒤에 등재한 Task 는 번호 순 한 묶음이다.
 - `관련 Milestone` · `관련 Intent`: 여럿이면 ` · ` 로 잇는다. 마일스톤이 없으면 `미배정` · `횡단` · `—`.
