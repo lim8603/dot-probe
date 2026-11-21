@@ -247,10 +247,13 @@ test('layout editor - OL canvas render + background pin + status bar', async ({ 
   await expect(canvasHost).toBeVisible();
   await expect(canvasHost.locator('.ol-viewport canvas').first()).toBeVisible();
 
-  // Header: solution name + background pin + a read-only mark for the background.
+  // Header: solution name + background pin; where the background is changed is in the pin's tooltip.
   await expect(page.getByText(seed.solutionName)).toBeVisible();
-  await expect(page.getByTestId('background-pin')).toContainText(`배경 ${seed.mapName}`);
-  await expect(page.getByText('읽기 전용')).toBeVisible();
+  const backgroundPin = page.getByTestId('background-pin');
+  await expect(backgroundPin).toContainText(`배경 ${seed.mapName}`);
+  await backgroundPin.hover();
+  await expect(page.getByRole('tooltip')).toContainText('배경 업데이트');
+  await page.mouse.move(0, 0);
   // How-to text lives in the "?" guide, not the body.
   await expect(page.getByRole('button', { name: '페이지 안내' })).toBeVisible();
 
@@ -1397,12 +1400,22 @@ test.describe('layout editor - RBAC read-only', () => {
       await expect(page.getByTestId('layout-editor-locked')).toHaveText('편집 권한이 없습니다');
       await expect(page.getByRole('button', { name: '저장', exact: true })).toHaveCount(0);
 
-      // Tool rail: only view tools (select, measure) stay enabled; editing tools are locked.
+      // Tool dock: only view tools (select, measure); without permission the editing tools are not shown.
       await expect(page.getByRole('button', { name: '선택', exact: true })).toBeEnabled();
       await expect(page.getByRole('button', { name: '측정', exact: true })).toBeEnabled();
       for (const tool of ['영역 그리기', '노드', '링크', '포트', '설비', '삭제']) {
-        await expect(page.getByRole('button', { name: tool, exact: true })).toBeDisabled();
+        await expect(page.getByRole('button', { name: tool, exact: true })).toHaveCount(0);
       }
+
+      // No property panel until something is picked; then it floats over the map and closes.
+      const panel = page.getByTestId('editor-panel');
+      await expect(panel).toHaveCount(0);
+      const [zx, zy] = await worldToScreen(page, [180, 160]);
+      await page.mouse.click(zx, zy);
+      await expect(panel).toBeVisible();
+      await expect(panel.getByRole('heading', { name: '속성' })).toBeVisible();
+      await panel.getByRole('button', { name: '닫기' }).click();
+      await expect(panel).toHaveCount(0);
 
       // The canvas is locked too, apart from the tool buttons: if Modify were attached to the live
       // select tool, a vertex drag would change the document. The Modify probe test above shows

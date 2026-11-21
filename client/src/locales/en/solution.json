@@ -1874,7 +1874,7 @@
     "untitled": "Untitled solution",
     "backgroundPin": "Background {{name}} · v{{version}}",
     "backgroundPinName": "Background {{name}}",
-    "backgroundReadOnly": "Read-only",
+    "backgroundPinTip": "The background is not changed here. To move to another version, use Update background on the solution page",
     "leaveDialog": {
       "title": "Unsaved changes",
       "message": "You have unsaved changes — leaving discards them",

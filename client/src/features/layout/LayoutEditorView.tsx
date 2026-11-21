@@ -29,7 +29,7 @@ import {
   Tooltip,
   Typography,
 } from '@mui/material';
-import { Layers as LayersIcon, Lock as LockIcon, LockOpen as LockOpenIcon, PushPin as PushPinIcon, Redo as RedoIcon, Undo as UndoIcon, Visibility as VisibilityIcon, VisibilityOff as VisibilityOffIcon } from '../../components/icons';
+import { Close as CloseIcon, Layers as LayersIcon, Lock as LockIcon, LockOpen as LockOpenIcon, PushPin as PushPinIcon, Redo as RedoIcon, Undo as UndoIcon, Visibility as VisibilityIcon, VisibilityOff as VisibilityOffIcon } from '../../components/icons';
 import { useTranslation } from 'react-i18next';
 import { fs } from '../../theme/tokens';
 import { equipmentTypeName, systemName } from '../../lib/systemNames';
@@ -59,7 +59,8 @@ import {
   shortId,
 } from './editorCommands';
 import { EquipmentCard, LinkCard, NodeCard, PortCard, ZoneCard } from './editorCards';
-import { EDITOR_TOOLS, OVERLAY_LAYER_KEYS, type OverlayLayerKey } from './editorTools';
+import { EDITOR_TOOLS, isViewTool, OVERLAY_LAYER_KEYS, type OverlayLayerKey } from './editorTools';
+import { MAP_INSET } from './mapChrome';
 import { formatCoordinate, formatScale } from './mapProjection';
 import {
   type OverlayPort,
@@ -306,6 +307,7 @@ export default function LayoutEditorView() {
   const lifecycleLocked = pin.lifecycle !== null && pin.lifecycle !== 'draft';
   const readOnly = !canWrite || lifecycleLocked;
   const shownTab = readOnly ? 'overlay' : panelTab;
+  const dockTools = canWrite ? EDITOR_TOOLS : EDITOR_TOOLS.filter((entry) => isViewTool(entry.id));
 
   const doc = history.doc;
   // Selected items: every `ids` entry for a multi-selection, else the primary one. Items gone from
@@ -752,19 +754,29 @@ export default function LayoutEditorView() {
         <PageGuide page="layoutEditor" />
         <Divider orientation="vertical" flexItem sx={{ my: 1.5 }} />
         <PushPinIcon sx={{ fontSize: 15, color: 'probe.textFaint' }} />
-        {/* The background reads as name + version number; that version's short content hash goes in the tooltip. */}
-        <Tooltip title={backgroundHash ? `@${backgroundHash}` : ''}>
+        {/*
+         * The background reads as name + version number. That it is fixed here, and where it is changed,
+         * is a description and goes in the tooltip with the version's short content hash: a "read-only"
+         * word beside the pin read as if the whole editor were locked.
+         */}
+        <Tooltip
+          title={
+            <>
+              {t('layoutEditor.backgroundPinTip')}
+              {backgroundHash && (
+                <Box component="span" sx={{ display: 'block', mt: 0.5 }}>
+                  @{backgroundHash}
+                </Box>
+              )}
+            </>
+          }
+        >
           <Typography variant="body2" color="text.secondary" noWrap data-testid="background-pin">
             {backgroundVersion === null
               ? t('layoutEditor.backgroundPinName', { name: pin.mapName })
               : t('layoutEditor.backgroundPin', { name: pin.mapName, version: backgroundVersion })}
           </Typography>
         </Tooltip>
-        <Chip
-          variant="outlined"
-          label={t('layoutEditor.backgroundReadOnly')}
-          sx={{ height: 20, fontSize: fs.tag, flex: 'none' }}
-        />
         <Box sx={{ flex: 1 }} />
 
         {readOnly ? (
@@ -856,7 +868,7 @@ export default function LayoutEditorView() {
         </Alert>
       )}
 
-      <Stack direction="row" sx={{ flex: 1, minHeight: 0 }}>
+      <Stack direction="row" sx={{ flex: 1, minHeight: 0, position: 'relative' }}>
         <Box sx={{ flex: 1, minWidth: 0, position: 'relative' }}>
           {overlay.loading ? (
             <Stack alignItems="center" justifyContent="center" sx={{ height: '100%' }}>
@@ -931,7 +943,9 @@ export default function LayoutEditorView() {
           {/*
            * Tool dock floating below the canvas. It stays clear of the bottom-left minimap (168) and centres
            * in the strip to its right; the strip lets clicks through and only the dock takes them.
-           * Inspection tools (select, measure) stay live in read-only mode.
+           * Inspection tools (select, measure) stay live in read-only mode. Without write permission the
+           * editing tools are not shown at all; on a solution past draft they stay visible but disabled,
+           * and the tooltip says why.
            */}
           <Box
             sx={{
@@ -957,19 +971,32 @@ export default function LayoutEditorView() {
             }}
             data-testid="editor-tool-dock"
           >
-            {EDITOR_TOOLS.map((entry, index) => {
+            {dockTools.map((entry, index) => {
               const Icon = entry.icon;
-              const groupStart = index > 0 && EDITOR_TOOLS[index - 1].group !== entry.group;
-              const viewOnlyTool = entry.id === 'select' || entry.id === 'measure';
-              const locked = readOnly && !viewOnlyTool;
+              const groupStart = index > 0 && dockTools[index - 1].group !== entry.group;
+              const locked = readOnly && !isViewTool(entry.id);
               const active = !locked && entry.id === tool;
+              const name = t(`layoutEditor.tools.${entry.id}`);
               return (
                 <Stack key={entry.id} direction="row" alignItems="center" sx={{ gap: 0.5 }}>
                   {groupStart && <Divider orientation="vertical" flexItem sx={{ my: 0.75, mx: 0.25 }} />}
-                  <Tooltip title={`${t(`layoutEditor.tools.${entry.id}`)} (${entry.shortcut})`}>
+                  <Tooltip
+                    title={
+                      locked ? (
+                        <>
+                          {name}
+                          <Box component="span" sx={{ display: 'block', mt: 0.5 }}>
+                            {t('layoutEditor.lockedByLifecycle')}
+                          </Box>
+                        </>
+                      ) : (
+                        `${name} (${entry.shortcut})`
+                      )
+                    }
+                  >
                     <span>
                       <IconButton
-                        aria-label={t(`layoutEditor.tools.${entry.id}`)}
+                        aria-label={name}
                         // Delete is a one-shot action; the others are tools that stay on.
                         aria-pressed={entry.id === 'delete' ? undefined : active}
                         disabled={locked}
@@ -997,23 +1024,58 @@ export default function LayoutEditorView() {
           </Box>
         </Box>
 
-        {/* Property panel, shaped by the selection kind */}
+        {/*
+         * Property panel, shaped by the selection kind. Editing, it is docked beside the map. Read-only
+         * there is nothing to place, so the panel only holds properties: it floats over the map's right
+         * edge while something is picked and is gone otherwise, leaving the map the whole width. It
+         * floats rather than docks so picking never narrows the map and shifts what was just picked.
+         */}
+        {(!readOnly || selected) && (
         <Stack
           spacing={1.5}
-          sx={{
-            flex: 'none',
-            width: 348,
-            p: 2.25,
-            borderLeft: 1,
-            borderColor: 'divider',
-            bgcolor: 'background.paper',
-            overflowY: 'auto',
-          }}
+          data-testid="editor-panel"
+          sx={
+            readOnly
+              ? {
+                  position: 'absolute',
+                  top: MAP_INSET,
+                  right: MAP_INSET,
+                  zIndex: 3,
+                  width: 348,
+                  // Clear of the tool dock at the bottom.
+                  maxHeight: `calc(100% - ${MAP_INSET}px - 76px)`,
+                  p: 2,
+                  border: 1,
+                  borderColor: 'divider',
+                  borderRadius: 2,
+                  boxShadow: 3,
+                  bgcolor: 'background.paper',
+                  overflowY: 'auto',
+                }
+              : {
+                  flex: 'none',
+                  width: 348,
+                  p: 2.25,
+                  borderLeft: 1,
+                  borderColor: 'divider',
+                  bgcolor: 'background.paper',
+                  overflowY: 'auto',
+                }
+          }
         >
+          {readOnly && (
+            <Stack direction="row" alignItems="center" sx={{ mt: -0.75, mr: -1 }}>
+              <Typography variant="subtitle2" component="h2" sx={{ flex: 1 }}>
+                {t('layoutEditor.panel.overlay')}
+              </Typography>
+              <IconButton aria-label={tc('action.close')} onClick={() => setSelection(null)}>
+                <CloseIcon fontSize="small" />
+              </IconButton>
+            </Stack>
+          )}
           {/*
-           * Two panel tabs, place first (on open). Read-only there is nothing to place, and the header
-           * already says why, so the panel holds the properties alone. The mockup's policy tab is not
-           * built until its contract exists.
+           * Two panel tabs, place first (on open). The mockup's policy tab is not built until its
+           * contract exists.
            */}
           {!readOnly && (
             <ToggleButtonGroup
@@ -1245,6 +1307,7 @@ export default function LayoutEditorView() {
           </>
           )}
         </Stack>
+        )}
       </Stack>
 
       {/*

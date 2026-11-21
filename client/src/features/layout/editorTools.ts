@@ -48,6 +48,11 @@ export const EDITOR_TOOLS: EditorToolEntry[] = [
   { id: 'measure', shortcut: 'M', icon: StraightenIcon, group: 'inspect' },
 ];
 
+/** Inspection tools change nothing, so they stay live when the layout cannot be edited. */
+export function isViewTool(id: EditorToolId): boolean {
+  return id === 'select' || id === 'measure';
+}
+
 /** Overlay collections, in render order (zones at the bottom). */
 export const OVERLAY_LAYER_KEYS = ['zones', 'links', 'nodes', 'ports', 'equipments'] as const;
 
