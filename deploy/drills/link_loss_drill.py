@@ -91,6 +91,8 @@ HOME_SETTLE_S = 3.0
 # goes back once the other has passed.
 HOME_ROUNDS = 3
 C1, C2 = "CONDUIT-01", "CONDUIT-02"
+# Each robot's start node, in the order the robots are sent home (see `home`).
+HOME_ORDER = ((C2, "N3"), (C1, "N1"))
 SEED_SOLUTION = "dev-robot-cells"
 CELLS = {C1: {"pick": "pl-1-A1", "drop": "pl-2-A1"}, C2: {"pick": "pl-3-A1", "drop": "pl-4-A1"}}
 # A robot ends a move short of a node by its arrival radius (0.2 m), m.
@@ -347,28 +349,36 @@ def hold(w: World, seconds: float) -> None:
 
 
 def home(w: World, timeout_s: float) -> list[str]:
-    """Sends each robot not at its start node back there; what went wrong.
+    """Sends each robot not at its start node back there, one at a time; what went wrong.
 
-    A move that completed is not enough: the fleet may move a robot that has
-    just arrived aside to a wait node to let the other by, and the next scene
-    would then start from places it does not assume. Each robot is looked at
-    once the frames have settled, and one moved aside is sent back again, up to
-    `HOME_ROUNDS` rounds; one still away from its start node after them is a
-    failure naming where it stands.
+    The robots go in `HOME_ORDER`, each once the one before it has arrived. Sent
+    together, the fleet may move the one that arrives first aside for the other
+    still on its way, to W1, the seed's only wait node, a dead end reached
+    through N3; the other is then held short of N3 for it, and each round moves
+    one aside for the other again. One at a time, no robot is on its way when
+    the other arrives.
+
+    A move that completed is not enough: the fleet may still move a robot that
+    has just arrived aside, and the next scene would then start from places it
+    does not assume. Each robot is looked at once the frames have settled, and
+    one moved aside is sent back again, in the same order, up to `HOME_ROUNDS`
+    rounds; one still away from its start node after them is a failure naming
+    where it stands.
     """
-    starts = ((C1, "N1"), (C2, "N3"))
     f = []
     for round_ in range(HOME_ROUNDS):
-        away = [s for s, n in starts if not w.at(s, n)]
+        away = [s for s, n in HOME_ORDER if not w.at(s, n)]
         if round_ > 0:
             w.say(f"home round {round_ + 1}: " + ", ".join(f"{s} at {w.where(s)}" for s in away))
-        orders = {s: move(w, s, n) for s, n in starts if s in away}
-        ends = settle(w, orders, timeout_s)
-        f += [f"back home: {s} {e}" for s, e in ends.items() if e != "ORDER_COMPLETED"]
+        for serial, node in HOME_ORDER:
+            if serial not in away:
+                continue
+            ends = settle(w, {serial: move(w, serial, node)}, timeout_s)
+            f += [f"back home: {s} {e}" for s, e in ends.items() if e != "ORDER_COMPLETED"]
         hold(w, HOME_SETTLE_S)
-        if all(w.at(s, n) for s, n in starts):
+        if all(w.at(s, n) for s, n in HOME_ORDER):
             return f
-    return f + [f"back home: {s} at {w.where(s)}" for s, n in starts if not w.at(s, n)]
+    return f + [f"back home: {s} at {w.where(s)}" for s, n in HOME_ORDER if not w.at(s, n)]
 
 
 def collisions(bearer: str) -> list[dict]:
