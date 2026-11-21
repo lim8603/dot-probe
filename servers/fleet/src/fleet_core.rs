@@ -18516,8 +18516,9 @@ impl FleetCore {
     /// Settles each dispatch [held](Self::dispatch_unanswered) for want of an
     /// answer once its robot is heard: a robot that says it runs the work took
     /// it; one that does not, did not, and the work is offered again. A robot
-    /// still not heard keeps it. A robot no longer listed was taken off the
-    /// site: its work is offered again.
+    /// still not heard keeps it, and so does one heard again after going quiet
+    /// but not yet steadily, unless it already says it runs the work. A robot
+    /// no longer listed was taken off the site: its work is offered again.
     fn settle_unanswered(&mut self, inputs: &[RobotInput]) {
         let heard: Vec<(Uuid, Uuid, bool)> = self
             .unanswered
@@ -18528,7 +18529,9 @@ impl FleetCore {
                 };
                 let runs =
                     input.reported_executing == Some(*task) || input.reported_task == Some(*task);
-                (!input.silent).then_some((*task, *robot, runs))
+                // Heard again but not yet steadily, its reports may come from
+                // before it started the work: only being on it says anything.
+                (!input.silent && (runs || !input.settling)).then_some((*task, *robot, runs))
             })
             .collect();
         for (task, robot, runs) in heard {
@@ -20540,6 +20543,50 @@ pub(crate) mod tests {
             "off it: out again {:?}",
             d.dispatches
         );
+    }
+
+    /// A robot heard again after going quiet may speak before it has started
+    /// the work held for it: its first reports come from before. Until it is
+    /// heard steadily, being off the work says nothing, and the work stays
+    /// held; given to another it would run twice, split between two robots.
+    #[test]
+    fn work_held_for_a_robot_heard_again_waits_until_it_is_heard_steadily() {
+        let robot = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        let mut core = core_with_world();
+        let (mission, task) = nav_mission_to("B");
+        core.submit_mission(mission).unwrap();
+        core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
+        core.dispatch_unanswered(task, robot);
+        core.finish_tick();
+        let silent = RobotInput {
+            silent: true,
+            ..input(robot, 0.0, 0.0, false)
+        };
+        core.begin_tick(&[silent, input(other, 0.0, 0.0, true)]);
+        core.finish_tick();
+
+        let first_word = RobotInput {
+            settling: true,
+            ..input(robot, 0.0, 0.0, false)
+        };
+        let d = core.begin_tick(&[first_word, input(other, 0.0, 0.0, true)]);
+        assert!(
+            d.dispatches.iter().all(|d| d.task_uuid != task),
+            "still held: {:?}",
+            d.dispatches
+        );
+        core.finish_tick();
+
+        let on_it = RobotInput {
+            settling: true,
+            reported_task: Some(task),
+            reported_executing: Some(task),
+            ..input(robot, 0.0, 0.0, false)
+        };
+        let d = core.begin_tick(&[on_it, input(other, 0.0, 0.0, true)]);
+        assert!(d.dispatches.iter().all(|d| d.task_uuid != task));
+        assert_eq!(core.task_robot.get(&task), Some(&robot), "it took it");
     }
 
     /// Work a robot refuses is offered to it again only once a wait is over, the
