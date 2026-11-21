@@ -381,32 +381,56 @@ test('layout editor - unsaved changes are confirmed before leaving and "Close" r
   const token = await apiToken(request);
   const auth = { headers: { authorization: `Bearer ${token}` } };
   const seed = await seedSolution(request, auth, 'leave');
-
-  await page.goto(`/solutions/${seed.solutionId}/layout`);
+  const editorUrl = new RegExp(`/solutions/${seed.solutionId}/layout$`);
+  const detailUrl = new RegExp(`/solutions/${seed.solutionId}$`);
+  const unsaved = page.getByText('저장하지 않은 변경이 있습니다 — 나가면 사라집니다');
   const canvas = page.getByTestId('layout-canvas');
-  await expect(canvas.locator('.ol-viewport canvas').first()).toBeVisible();
 
+  // Opened from solution detail inside the app, so Back is a history move within the same page.
+  const openAndPlaceNode = async () => {
+    await page.getByRole('button', { name: '레이아웃 편집', exact: true }).click();
+    await expect(page).toHaveURL(editorUrl);
+    await expect(canvas.locator('.ol-viewport canvas').first()).toBeVisible();
+    const box = (await canvas.boundingBox())!;
+    await selectTool(page, '노드', '클릭으로 노드 배치, Esc 취소');
+    await page.mouse.click(box.x + box.width * 0.4, box.y + box.height * 0.5);
+    await expect(page.getByTestId('nodes-layer-count')).toHaveText('1');
+  };
+
+  await page.goto(`/solutions/${seed.solutionId}`);
+  await openAndPlaceNode();
   // A new node id is a kind prefix plus a serial; the status line reads that name.
-  const box = (await canvas.boundingBox())!;
-  await selectTool(page, '노드', '클릭으로 노드 배치, Esc 취소');
-  await page.mouse.click(box.x + box.width * 0.4, box.y + box.height * 0.5);
-  await expect(page.getByTestId('nodes-layer-count')).toHaveText('1');
   await expect(page.getByText('선택: 노드 "N-001"')).toBeVisible();
 
   // The editor takes the whole window: no menu or app bar to leave through.
   await expect(page.locator('[data-nav="desktop"]')).toHaveCount(0);
   await expect(page.getByRole('banner')).toHaveCount(0);
 
+  // The browser's Back asks first too; cancelling stays with the node, and asks again next time.
+  await page.goBack();
+  await expect(unsaved).toBeVisible();
+  await page.getByRole('button', { name: '취소' }).click();
+  await expect(unsaved).toBeHidden();
+  await expect(page).toHaveURL(editorUrl);
+  await expect(page.getByTestId('nodes-layer-count')).toHaveText('1');
+
   // "Close" asks first; cancelling stays.
   await page.getByTestId('layout-editor-close').click();
-  await expect(page.getByText('저장하지 않은 변경이 있습니다 — 나가면 사라집니다')).toBeVisible();
+  await expect(unsaved).toBeVisible();
   await page.getByRole('button', { name: '취소' }).click();
-  await expect(page).toHaveURL(new RegExp(`/solutions/${seed.solutionId}/layout$`));
+  await expect(page).toHaveURL(editorUrl);
 
   // Discarding returns to solution detail.
   await page.getByTestId('layout-editor-close').click();
   await page.getByTestId('layout-editor-discard').click();
-  await expect(page).toHaveURL(new RegExp(`/solutions/${seed.solutionId}$`));
+  await expect(page).toHaveURL(detailUrl);
+
+  // Back, discarding, goes on to where Back was going.
+  await openAndPlaceNode();
+  await page.goBack();
+  await expect(unsaved).toBeVisible();
+  await page.getByTestId('layout-editor-discard').click();
+  await expect(page).toHaveURL(detailUrl);
 });
 
 test('layout editor - place nodes -> connect a link -> save -> stored on the server', async ({

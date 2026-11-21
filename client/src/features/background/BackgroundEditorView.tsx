@@ -27,6 +27,7 @@ import {
   Undo as UndoIcon,
 } from '../../components/icons';
 import { createLiveValue, type LiveValue, useLiveValue } from '../../hooks/liveValue';
+import { useUnsavedBackGuard } from '../../hooks/useUnsavedBackGuard';
 import { apiClient } from '../../api/client';
 import { ApiError, type components } from '../../api/types';
 import { useAppDispatch } from '../../app/hooks';
@@ -130,8 +131,8 @@ export default function BackgroundEditorView() {
   );
 
   if (!id) return null;
-  const close = (back: Omit<BackgroundEditorReturn, 'name'>) =>
-    navigate(LIST_PATH, { state: { ...back, name: map?.name ?? '' } satisfies BackgroundEditorReturn });
+  const close = (back: Omit<BackgroundEditorReturn, 'name'>, options: { replace: boolean }) =>
+    navigate(LIST_PATH, { ...options, state: { ...back, name: map?.name ?? '' } satisfies BackgroundEditorReturn });
 
   let problem: string | null = null;
   if (versions.error || source.error) problem = t('backgrounds.editor.loadFailed');
@@ -163,7 +164,7 @@ export default function BackgroundEditorView() {
         ) : (
           <>
             <HeaderBand>
-              <Button variant="outlined" color="inherit" onClick={() => close({ selectId: id })} data-testid="background-editor-close">
+              <Button variant="outlined" color="inherit" onClick={() => close({ selectId: id }, { replace: false })} data-testid="background-editor-close">
                 {t('backgrounds.editor.close')}
               </Button>
               <Typography variant="subtitle1" component="h1" fontWeight={700} noWrap>
@@ -220,7 +221,7 @@ function EditorBody({
   baseline: BackgroundDoc;
   /** Raster (PNG): calibration only, and saving is a republish. */
   raster: boolean;
-  onClose: (back: Omit<BackgroundEditorReturn, 'name'>) => void;
+  onClose: (back: Omit<BackgroundEditorReturn, 'name'>, options: { replace: boolean }) => void;
 }) {
   const { t } = useTranslation('solution');
   const { t: tc } = useTranslation('common');
@@ -245,7 +246,8 @@ function EditorBody({
   const [cursor] = useState(() => createLiveValue<Point | null>(null));
   const [resolution, setResolution] = useState<number | undefined>(undefined);
   const [saveOpen, setSaveOpen] = useState(false);
-  const [closeOpen, setCloseOpen] = useState(false);
+  // Why the discard dialog is open: the close button, or the browser's Back.
+  const [closeBy, setCloseBy] = useState<'close' | 'back' | null>(null);
   const [saving, setSaving] = useState<string | null>(null);
   const alive = useRef(true);
   useEffect(() => {
@@ -400,9 +402,20 @@ function EditorBody({
     return () => window.removeEventListener('beforeunload', warn);
   }, [history.dirty]);
 
+  // The browser's Back asks the same question as the close button (see `useUnsavedBackGuard`).
+  const backGuard = useUnsavedBackGuard(history.dirty, () => setCloseBy('back'));
+
   const requestClose = () => {
-    if (history.dirty) setCloseOpen(true);
-    else onClose({ selectId: mapId });
+    if (history.dirty) setCloseBy('close');
+    else onClose({ selectId: mapId }, backGuard.exitOptions());
+  };
+  const stayInEditor = () => {
+    if (closeBy === 'back') backGuard.stay();
+    setCloseBy(null);
+  };
+  const discardAndLeave = () => {
+    if (closeBy === 'back') backGuard.leave();
+    else onClose({ selectId: mapId }, backGuard.exitOptions());
   };
 
   const save = async () => {
@@ -426,7 +439,7 @@ function EditorBody({
         failedText: t('backgrounds.editor.saveDialog.failed'),
       });
       dispatch(notificationEnqueued(t('backgrounds.editor.saveDialog.saved', { version: published.version_no }), 'success'));
-      onClose({ selectId: mapId, tab: 'versions' });
+      onClose({ selectId: mapId, tab: 'versions' }, backGuard.exitOptions());
     } catch (error) {
       if (!alive.current) return;
       setSaving(null);
@@ -681,7 +694,7 @@ function EditorBody({
         </DialogActions>
       </Dialog>
 
-      <Dialog open={closeOpen} onClose={() => setCloseOpen(false)} maxWidth="xs" fullWidth>
+      <Dialog open={closeBy !== null} onClose={stayInEditor} maxWidth="xs" fullWidth>
         <DialogTitle sx={{ pb: 0.5 }}>{t('backgrounds.editor.closeDialog.title')}</DialogTitle>
         <DialogContent>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
@@ -695,10 +708,10 @@ function EditorBody({
           <Typography variant="caption" color="text.secondary" sx={{ flex: 1 }} data-testid="background-close-lost">
             {t('backgrounds.editor.closeDialog.lost', { n: changes.length })}
           </Typography>
-          <Button variant="outlined" color="inherit" onClick={() => setCloseOpen(false)}>
+          <Button variant="outlined" color="inherit" onClick={stayInEditor}>
             {tc('action.cancel')}
           </Button>
-          <Button variant="contained" color="error" onClick={() => onClose({ selectId: mapId })} data-testid="background-close-discard">
+          <Button variant="contained" color="error" onClick={discardAndLeave} data-testid="background-close-discard">
             {t('backgrounds.editor.closeDialog.discard')}
           </Button>
         </DialogActions>

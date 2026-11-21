@@ -162,6 +162,14 @@ test('background editor - three calibrations + undo + close confirmation + save 
   await dialog.getByRole('button', { name: '취소' }).click();
   await expect(dialog).toBeHidden();
 
+  // The browser's Back asks the same; cancelling keeps every change and the editor.
+  await page.goBack();
+  await expect(dialog.getByTestId('background-close-lost')).toHaveText('3건이 사라집니다');
+  await dialog.getByRole('button', { name: '취소' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page).toHaveURL(new RegExp(`/master/backgrounds/${mapId}/editor$`));
+  await expect(theta).toHaveValue('-1.4');
+
   // ── Save = one v2 publish, no description field, three changes ────────────
   await save.click();
   await expect(dialog.getByTestId('background-save-outcome')).toHaveText('저장하면 v2 이 됩니다 — 저장 후에는 고칠 수 없습니다');

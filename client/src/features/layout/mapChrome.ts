@@ -40,7 +40,8 @@ export const MAP_POPUP_MAX_HEIGHT_VAR = '--map-popup-max-height';
  *
  * It is never taller than the map. Its head (name, close) and its actions keep their height, and the
  * part between them, wrapped in `mapPopoverScroll`, scrolls: a popup taller than the map would leave
- * its head, and the only way to close it, off the map.
+ * its head, and the only way to close it, off the map. On a map too low for even the head and the
+ * actions, the middle is gone and the whole card scrolls instead of clipping them.
  */
 export const mapPopover = {
   bgcolor: 'background.paper',
@@ -48,7 +49,8 @@ export const mapPopover = {
   borderColor: 'divider',
   borderRadius: 1.5,
   boxShadow: shadow['shadow-popover'],
-  overflow: 'hidden',
+  overflowX: 'hidden',
+  overflowY: 'auto',
   display: 'flex',
   flexDirection: 'column',
   maxHeight: `var(${MAP_POPUP_MAX_HEIGHT_VAR}, none)`,

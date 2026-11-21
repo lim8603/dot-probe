@@ -89,6 +89,8 @@ export type CanvasTool =
 const FIT_MARGIN_PX = 28;
 /** Gap kept between a popup panned into view and the map's edge. */
 const POPUP_PAN_MARGIN_PX = 16;
+/** Least popup height kept clear of the bottom band; below it the popup takes the band's height too. */
+const POPUP_MIN_ROOM_PX = 160;
 
 /**
  * Pans the view by the least that brings `element` inside the map, clear of the band
@@ -1859,7 +1861,9 @@ export default function LayoutCanvas({
     const hold = () => {
       const height = map.getSize()?.[1];
       if (height === undefined) return;
-      const room = Math.max(0, Math.floor(height - 2 * POPUP_PAN_MARGIN_PX - bottomClearance));
+      const full = height - 2 * POPUP_PAN_MARGIN_PX;
+      // On a low map the band would leave the popup almost no room, so it takes the band's height.
+      const room = Math.max(0, Math.floor(full - bottomClearance < POPUP_MIN_ROOM_PX ? full : full - bottomClearance));
       element.style.setProperty(MAP_POPUP_MAX_HEIGHT_VAR, `${room}px`);
     };
     const settle = () => {
