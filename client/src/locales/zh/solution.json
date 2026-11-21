@@ -1895,21 +1895,21 @@
     "conflictReload": "重新加载",
     "panel": {
       "place": "布置",
-      "overlay": "叠加层"
+      "overlay": "属性"
     },
     "moveLock": {
       "locked": "移动已锁定",
       "unlocked": "可移动",
       "lockedTip": "解锁后可拖动已放置的节点 · 设备",
       "unlockedTip": "锁定后禁止拖动 — 新放置与区域顶点编辑不受影响",
-      "placeHint": "移动已锁定 — 要移动已放置的个体，请点击上方标题栏的「移动已锁定」"
+      "placeHint": "移动已锁定 — 要移动已放置的节点和设备，请点击上方标题栏的「移动已锁定」"
     },
     "hint": {
       "drawing": "点击添加顶点，双击完成，Esc 取消",
       "node": "点击放置节点，Esc 取消",
       "link": "按 节点 → 节点 顺序点击以连接，Esc 取消",
       "port": "点击节点添加货口，Esc 取消",
-      "equipment": "点击图面放置所选个体；Esc 取消",
+      "equipment": "点击图面放置所选设备；Esc 取消",
       "measure": "点击两个点测量距离"
     },
     "status": {
@@ -1935,27 +1935,18 @@
       "link": "链路",
       "port": "货口",
       "equipment": "设备",
-      "coordinateElsewhere": "坐标系 — 在基准信息 > 背景的编辑器中校正（固定于该背景版本）",
-      "coordinate": "坐标系",
-      "measure": "测量",
-      "comingSoon": "{{name}} — 后续提供"
+      "measure": "测量"
     },
     "layers": {
-      "background": "背景图层",
-      "drawing": "图纸",
-      "walls": "墙体与结构",
-      "overlay": "叠加图层",
       "zones": "区域",
       "nodes": "节点",
       "links": "链路",
       "ports": "货口",
       "equipments": "设备",
-      "toggle": "切换{{name}}显示",
       "shown": "显示",
       "hidden": "隐藏"
     },
     "properties": {
-      "title": "属性",
       "name": "名称",
       "taxonomy": "分类",
       "vertices": "顶点数",
@@ -2051,7 +2042,7 @@
       "masterData": "基准信息",
       "equipmentType": "设备类型",
       "delete": "删除",
-      "empty": "在图面上选择个体，或选择工具开始绘制",
+      "empty": "在图面上选择对象后，其属性显示在此处",
       "instanceOpen": "打开",
       "instanceHint": "名称·类型·属性在基础数据中修改",
       "instanceGeneric": "通用类型",
@@ -2108,14 +2099,13 @@
       "safety": "安全区"
     },
     "picker": {
-      "title": "选择个体",
       "placing": "{{name}} — 请在图面上点击放置位置",
-      "loading": "正在加载个体列表…",
-      "empty": "没有已登记的个体 — 请先在基础数据中登记",
+      "loading": "正在加载设备列表…",
+      "empty": "没有已登记的设备 — 请先在基础数据中登记",
       "unplaced": "未布置",
       "placedHere": "已在本图纸",
       "placedElsewhere": "已布置于 {{name}}",
-      "tipPlacedHere": "同一个体不能放置两次",
+      "tipPlacedHere": "同一设备不能放置两次",
       "tipElsewhere": "已布置在其他解决方案中 — 若为移动设备可直接选择",
       "register": "＋ 在基础数据中登记"
     }
@@ -2710,9 +2700,9 @@
       "layoutEditor": {
         "notices": {},
         "sections": {
-          "s1": { "title": "放置", "body": "在「放置」页选择基础数据中已登记的个体，然后点击图面即放置于该处。编辑器不创建个体——新个体请在基础数据 > 设备中登记。" },
+          "s1": { "title": "放置", "body": "在「放置」页选择基础数据中已登记的设备，然后点击图面即放置于该处。编辑器不创建设备——新设备请在基础数据 > 设备中登记。" },
           "s2": { "title": "移动锁", "body": "每次打开编辑器时移动都会锁定。新放置和编辑区域顶点不受影响。要拖动已放置的节点和设备，请点击标题栏中的「移动已锁定」解锁。" },
-          "s3": { "title": "保存与离开", "body": "保存会重新写入覆盖层。有未保存的更改时，关闭、切换菜单或刷新前会询问一次。" },
+          "s3": { "title": "保存与离开", "body": "保存会重新写入图面上的区域、节点、链路、端口和设备布置。有未保存的更改时，关闭或刷新前会询问一次。" },
           "s4": { "title": "可编辑的解决方案", "body": "只能修改草稿解决方案。在线和归档的解决方案以只读方式打开——要修改请复制为新草稿。" }
         }
       },

@@ -2216,6 +2216,137 @@ fn back_out_of_a_dock() {
     }
 }
 
+/// The line and dock of [`dock_off_a_line`] with a charger at `D`, and `robot`
+/// charging there.
+fn charging_off_a_line(robot: Uuid) -> (FleetCore, RobotInput) {
+    let (nodes, links) = dock_off_a_line();
+    let mut core = Scene::new(nodes, &links, Vec::new())
+        .core()
+        .with_charger(Box::new(probe_charger::StubCharger::new(
+            "CHG",
+            (0.0, STEP),
+            7_000.0,
+        )))
+        .with_energy_policy(0.3, 0.9);
+    let mut at_charger = input(robot, 0.0, STEP, true);
+    at_charger.battery = 0.2;
+    core.begin_tick(std::slice::from_ref(&at_charger));
+    core.finish_tick();
+    let cycle = core
+        .charge_assignments
+        .get_mut(&robot)
+        .expect("a charge cycle");
+    assert_eq!(cycle.dock_node.as_deref(), Some("D"));
+    cycle.stage = ChargeStage::Charging;
+    (core, at_charger)
+}
+
+/// A robot charging in the dock at `D` keeps the dock's entry node `E` clear
+/// rather than holding it: a robot driving by on the line is let through `E`
+/// but not stopped on it. Once the charge ends, the charging robot holds `E`
+/// as any robot in a dock does, to back out onto it.
+#[test]
+fn a_robot_charging_in_a_dock_keeps_its_entry_node_clear() {
+    let (charging, passing) = (Uuid::new_v4(), Uuid::new_v4());
+    let (mut core, at_charger) = charging_off_a_line(charging);
+    let by = ["P", "E", "G"].map(str::to_owned);
+    {
+        let holds = core.node_holds(std::slice::from_ref(&at_charger), &HashMap::new());
+        let world = core.world.as_ref().expect("a world");
+        let held = holds.first_held(&by, 0, 2, passing, world);
+        assert!(held.is_none(), "{held:?}");
+        let (end, kept) = holds.short_of_kept_clear(&by, 1, passing, 0);
+        assert!(
+            end == 0
+                && kept
+                    .as_ref()
+                    .is_some_and(|h| h.index == 1 && h.holders == [charging]),
+            "waits for the charging robot: {end} {kept:?}"
+        );
+        assert_eq!(
+            holds.short_of_others(&by, 0, 2, passing, world),
+            2,
+            "through E"
+        );
+        assert_eq!(
+            holds.short_of_others(&by, 0, 1, passing, world),
+            0,
+            "not on E"
+        );
+    }
+    core.charge_assignments
+        .get_mut(&charging)
+        .expect("a charge cycle")
+        .stage = ChargeStage::Releasing;
+    let holds = core.node_holds(std::slice::from_ref(&at_charger), &HashMap::new());
+    let world = core.world.as_ref().expect("a world");
+    let held = holds.first_held(&by, 0, 2, passing, world);
+    assert!(
+        held.as_ref()
+            .is_some_and(|h| h.index == 1 && h.holders == [charging]),
+        "{held:?}"
+    );
+}
+
+/// A charge at its target is ended only once no other robot holds the dock's
+/// entry node `E`: ended, the robot backs out onto it on its own. While a
+/// robot let drive through `E` holds it, the charge goes on.
+#[test]
+fn a_charge_at_its_target_ends_once_the_entry_node_is_free() {
+    let (charging, passing, task) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    let (mut core, mut at_charger) = charging_off_a_line(charging);
+    at_charger.battery = 0.95;
+    let charge_task = core.charge_assignments[&charging].charge_task;
+    let ends = |d: &TickDecision| {
+        d.interrupts.iter().any(|i| {
+            i.robot_id == charging
+                && i.interrupt
+                    == Interrupt::CancelTask {
+                        task_id: charge_task,
+                    }
+        })
+    };
+    core.take_route(
+        passing,
+        task,
+        ["P", "E", "G"].map(str::to_owned).to_vec(),
+        (-STEP, 0.0),
+    );
+    core.releases.insert(
+        passing,
+        RouteRelease {
+            task,
+            attempt: 1,
+            until: 2,
+            revision: 1,
+            floor: 0,
+            doors: Vec::new(),
+            short_since: None,
+        },
+    );
+    let mut by = handed_over(
+        input(passing, -STEP / 2.0, 0.0, false),
+        ROUTE_WINDOW_CONTRACT,
+        &[],
+    );
+    by.route_next = Some(1);
+    by.reported_executing = Some(task);
+    let d = core.begin_tick(&[at_charger.clone(), by]);
+    core.finish_tick();
+    assert!(!ends(&d), "held while a robot drives through E");
+    assert_eq!(
+        core.charge_assignments[&charging].stage,
+        ChargeStage::Charging
+    );
+
+    core.clear_route(passing);
+    core.releases.remove(&passing);
+    let gone = input(passing, STEP, 0.0, true);
+    let d = core.begin_tick(&[at_charger, gone]);
+    core.finish_tick();
+    assert!(ends(&d), "ended once E is free: {:?}", d.interrupts);
+}
+
 /// A robot driving `P`, `E`, `D`, `G` through a dock is held short of its
 /// contact node `D` by one standing there with no way on and no port work. It
 /// is sent round by `O`, keeping off the dock's entry node `E` as well as `D`:

@@ -290,7 +290,7 @@ test('instance port protocol -> read by the editor -> save -> protocol pin row o
   const unitRow = page.getByTestId('equipment-picker-row').filter({ hasText: unitName });
   await expect(unitRow).toBeEnabled();
   await unitRow.click();
-  await expect(page.getByText('도면을 눌러 고른 개체를 놓습니다, Esc 취소')).toBeVisible();
+  await expect(page.getByText('도면을 눌러 고른 설비를 놓습니다, Esc 취소')).toBeVisible();
   await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.6);
   // The placing click's OL `singleclick` lands 250 ms later. The tool is already back to
   // "select" by then, so picking something else in between lets the late click reselect the

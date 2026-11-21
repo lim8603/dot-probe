@@ -2799,6 +2799,10 @@ struct NodeHolds {
     link_partners: Arc<crate::node_pairs::LinkPartners>,
     /// Robot → its outline in `partners`; a robot not here has none known.
     outlines: HashMap<Uuid, usize>,
+    /// Node id → the robots charging in the dock it is the entry node of:
+    /// other robots may drive through it, but no release of theirs ends on it,
+    /// as a robot stood there would keep the charging one from backing out.
+    kept_clear: HashMap<String, Vec<Uuid>>,
 }
 
 /// Where a route is first held by another robot: the index to stop short of,
@@ -2989,10 +2993,91 @@ impl NodeHolds {
         }
     }
 
+    /// Takes for `robot`, charging at the contact node `node` of a charger's
+    /// dock, what it holds there: the lanes at the contact node, and the dock's
+    /// entry node kept clear rather than held. A charge lasts many minutes and
+    /// a charger's entry node may lie on a way others drive; held, it would
+    /// close that way for the whole charge. The fleet takes the entry node
+    /// before it ends the charge (see [`FleetCore::may_back_out`]). See
+    /// ADR-103.
+    fn take_charging(&mut self, node: &str, robot: Uuid, world: &WorldContext) {
+        self.take_around(node, robot, &world.lanes);
+        if let Some(entry) = world.dock_entry(node) {
+            let keepers = self.kept_clear.entry(entry.to_owned()).or_default();
+            if !keepers.contains(&robot) {
+                keepers.push(robot);
+            }
+        }
+    }
+
+    /// `end` pulled back, never below `floor`, while the route node there is
+    /// one another robot keeps clear (see [`Self::take_charging`]).
+    fn off_kept_clear(&self, route: &[String], end: usize, robot: Uuid, floor: usize) -> usize {
+        let mut end = end;
+        while end > floor && !self.keepers_of(&route[end], robot).is_empty() {
+            end -= 1;
+        }
+        end
+    }
+
+    /// `end` pulled back, never below `floor`, off the nodes beside a lane
+    /// `short_of` is held the other way (see [`Self::clear_of_lane`]) and off
+    /// nodes kept clear (see [`Self::short_of_kept_clear`]). A robot pulled
+    /// back only for a node kept clear waits for the robots keeping it.
+    fn where_to_stand(
+        &self,
+        route: &[String],
+        end: usize,
+        robot: Uuid,
+        floor: usize,
+        short_of: &mut Option<Held>,
+    ) -> usize {
+        let end = short_of
+            .as_ref()
+            .map_or(end, |held| self.clear_of_lane(route, end, held, floor));
+        let (end, kept) = self.short_of_kept_clear(route, end, robot, floor);
+        if short_of.is_none() {
+            *short_of = kept;
+        }
+        end
+    }
+
+    /// `end` pulled back off nodes kept clear (see [`Self::off_kept_clear`]),
+    /// with what the robot then waits for when it was pulled back: the robots
+    /// keeping the node past the new end clear, which the drive-stall alarm
+    /// names.
+    fn short_of_kept_clear(
+        &self,
+        route: &[String],
+        end: usize,
+        robot: Uuid,
+        floor: usize,
+    ) -> (usize, Option<Held>) {
+        let kept = self.off_kept_clear(route, end, robot, floor);
+        let held = (kept < end).then(|| Held {
+            index: kept + 1,
+            holders: self.keepers_of(&route[kept + 1], robot),
+            kind: WaitKind::Node,
+        });
+        (kept, held)
+    }
+
+    /// The robots other than `robot` that keep `node` clear.
+    fn keepers_of(&self, node: &str, robot: Uuid) -> Vec<Uuid> {
+        self.kept_clear
+            .get(node)
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|r| *r != robot)
+            .collect()
+    }
+
     /// `end` pulled back to short of where `route` past `from`, up to `end`, is
     /// first held by another robot (see [`Self::first_held`]), and off the
     /// nodes beside a lane held the other way there (see
-    /// [`Self::clear_of_lane`]). Never below `from`: a robot is not let go less
+    /// [`Self::clear_of_lane`]), and off a node another robot keeps clear (see
+    /// [`Self::off_kept_clear`]). Never below `from`: a robot is not let go less
     /// than it already may drive.
     fn short_of_others(
         &self,
@@ -3002,10 +3087,12 @@ impl NodeHolds {
         robot: Uuid,
         world: &WorldContext,
     ) -> usize {
-        self.first_held(route, from, end, robot, world)
+        let end = self
+            .first_held(route, from, end, robot, world)
             .map_or(end, |held| {
                 self.clear_of_lane(route, held.index - 1, &held, from)
-            })
+            });
+        self.off_kept_clear(route, end, robot, from)
     }
 
     /// `end` pulled back, never below `floor`, while the route node there
@@ -3542,6 +3629,11 @@ fn drive_ms(seconds: f64) -> u64 {
     let ms = (seconds.max(0.0) * 1000.0).round() as u64;
     ms
 }
+
+/// How long a charge due to end may be held for the entry node its robot backs
+/// out onto before the hold is logged (sim ms): a robot driving through the
+/// node clears it within seconds, so one held this long stands there.
+const BACK_OUT_HELD_WARN_MS: u64 = 60_000;
 
 /// Docking and undocking around a handshake a robot runs to its end after it
 /// was told to stop (sim ms), on top of the handshake's own longest run.
@@ -4952,6 +5044,10 @@ pub struct FleetCore {
     /// Sim time (ms) each robot that needs charging has gone without a charge
     /// cycle since. See [`CHARGE_WAITING_CODE`].
     charge_waiting_since: HashMap<Uuid, u64>,
+    /// Sim time (ms) since each charging robot's charge was due to end but was
+    /// held, as another robot held the entry node it backs out onto. See
+    /// [`Self::may_back_out`].
+    back_out_held_since: HashMap<Uuid, u64>,
     /// The jump each robot's `SoC` made while charging, until it next charges
     /// to its target. See [`CHARGE_SOC_JUMP_CODE`].
     soc_jumps: HashMap<Uuid, SocJump>,
@@ -5102,6 +5198,19 @@ pub struct FleetCore {
     /// The robots [`FleetCore::reroute_blocked`] found this tick held by
     /// robots in their way with no way round them.
     no_way_round: HashSet<Uuid>,
+    /// Drives being taken back from robots held behind idle robots with
+    /// nowhere to go, by task, each with the robot it is taken from. See
+    /// [`FleetCore::take_back_behind_idle`].
+    take_backs: HashMap<Uuid, Uuid>,
+    /// Idle robots a drive was taken back from behind, each with the node it
+    /// stood on: they count as having nowhere to go (see
+    /// [`FleetCore::idle_with_nowhere`]) until they leave it or take work.
+    /// Moved aside by no one, they would no longer be tried once nobody waits
+    /// behind them, and the drive would go back to the robot it was taken from.
+    stood_in_the_way: HashMap<Uuid, String>,
+    /// Missions whose order named the robot that does them: no other robot may
+    /// take their work.
+    named_missions: HashSet<MissionId>,
     /// The costs of routes to each goal work was estimated for, by the goal
     /// and what the robot may take, kept while what is closed to them stays
     /// as it was: an allocation reads them each tick. See ADR-109.
@@ -5424,6 +5533,7 @@ impl FleetCore {
             handed: BTreeMap::new(),
             handover_checked: HashMap::new(),
             charge_waiting_since: HashMap::new(),
+            back_out_held_since: HashMap::new(),
             soc_jumps: HashMap::new(),
             stopped_charges: BTreeMap::new(),
             failed_charges: BTreeMap::new(),
@@ -5466,6 +5576,9 @@ impl FleetCore {
             yield_cancels: HashMap::new(),
             giving_way: HashMap::new(),
             no_way_round: HashSet::new(),
+            take_backs: HashMap::new(),
+            stood_in_the_way: HashMap::new(),
+            named_missions: HashSet::new(),
             route_costs: HashMap::new(),
             calling_back: HashMap::new(),
             changed_at: HashMap::new(),
@@ -7034,6 +7147,7 @@ impl FleetCore {
         for mission in gone {
             let id = mission.id();
             self.mission_robot.remove(&id);
+            self.named_missions.remove(&id);
             if let Some(unclaimed) = &mut self.unclaimed {
                 unclaimed.missions.remove(&id);
             }
@@ -7298,6 +7412,7 @@ impl FleetCore {
                 if let Some(robot_id) = pinned {
                     for mission_id in &mission_ids {
                         self.mission_robot.entry(*mission_id).or_insert(robot_id);
+                        self.named_missions.insert(*mission_id);
                     }
                 }
                 ProcessOutcome::Accepted {
@@ -10759,6 +10874,15 @@ impl FleetCore {
                 charging.push((input.robot_id, input.battery, caps));
             }
         }
+        // One that cannot back out now is not let go: the work would wait for
+        // it while another robot could be found. See `Self::may_back_out`.
+        if !charging.is_empty() {
+            let holds = self.holds_of_others(Uuid::nil(), inputs);
+            charging.retain(|(robot, _, _)| {
+                self.charging_dock_entry(*robot)
+                    .is_none_or(|entry| holds.holders_of(&entry, *robot).is_empty())
+            });
+        }
         // The fullest first.
         charging.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
         let mut let_go = Vec::new();
@@ -10898,6 +11022,7 @@ impl FleetCore {
             || self.is_cancel_answer(event)
             || self.detour_door(input, event)
             || self.reroute_answer(input, event)
+            || self.take_back_answer(input, event)
             || self.give_way_answer(input, event)
     }
 
@@ -11407,34 +11532,32 @@ impl FleetCore {
                             }
                         }
                     }
-                    if self.watch_charge_progress(robot_id, input.battery, now_ms) {
-                        // Not rising: a failed charge, tried again after a wait
-                        // at another charger first. See ADR-085.
+                    // Not rising: a failed charge, tried again after a wait at
+                    // another charger first (see ADR-085). Target reached: the
+                    // completion is recorded. Either way the charger is released
+                    // and the robot stopped, once it may back out (see
+                    // `Self::may_back_out`); the assignment stays `Releasing`
+                    // so the robot's CancelTask event is absorbed by
+                    // `apply_charge_event` rather than read as a failure.
+                    let not_rising = self.watch_charge_progress(robot_id, input.battery, now_ms);
+                    if (not_rising || input.battery >= assignment.target_soc)
+                        && self.may_back_out(robot_id, inputs)
+                    {
                         let _ = self.command_charger(&assignment.charger, ChargeCommand::Idle);
                         if let Some(a) = self.charge_assignments.get_mut(&robot_id) {
                             a.stage = ChargeStage::Releasing;
                             a.releasing_since_ms = Some(now_ms);
                         }
-                        self.note_failed_charge(robot_id, &assignment.charger, CHARGE_NOT_RISING);
-                        interrupts.push(InterruptIntent {
-                            robot_id,
-                            interrupt: Interrupt::CancelTask {
-                                task_id: assignment.charge_task,
-                            },
-                        });
-                    } else if input.battery >= assignment.target_soc {
-                        self.soc_jumps.remove(&robot_id);
-                        // Target reached: release the charger, stop the robot,
-                        // and record the completion. Keep the assignment in
-                        // `Releasing` so the robot's CancelTask event is absorbed
-                        // by `apply_charge_event` rather than read as a failure.
-                        let _ = self.command_charger(&assignment.charger, ChargeCommand::Idle);
-                        let now_ms = self.clock.sim_time_ms();
-                        if let Some(a) = self.charge_assignments.get_mut(&robot_id) {
-                            a.stage = ChargeStage::Releasing;
-                            a.releasing_since_ms = Some(now_ms);
+                        if not_rising {
+                            self.note_failed_charge(
+                                robot_id,
+                                &assignment.charger,
+                                CHARGE_NOT_RISING,
+                            );
+                        } else {
+                            self.soc_jumps.remove(&robot_id);
+                            self.charged(robot_id, &assignment.charger);
                         }
-                        self.charged(robot_id, &assignment.charger);
                         interrupts.push(InterruptIntent {
                             robot_id,
                             interrupt: Interrupt::CancelTask {
@@ -13948,7 +14071,11 @@ impl FleetCore {
                 _ => at,
             };
             if let Some(node) = no_way_on {
-                holds.take_standing(node, robot, world);
+                if self.charging_at(robot, node) {
+                    holds.take_charging(node, robot, world);
+                } else {
+                    holds.take_standing(node, robot, world);
+                }
             }
             // A robot not heard from whose route ended meanwhile may drive on
             // to the end of what it was let drive.
@@ -13974,6 +14101,53 @@ impl FleetCore {
             }
         }
         holds
+    }
+
+    /// Whether `robot` stands charging at `node`, the contact node of the
+    /// charger's dock its charge cycle docked it at.
+    fn charging_at(&self, robot: Uuid, node: &str) -> bool {
+        self.charge_assignments.get(&robot).is_some_and(|a| {
+            a.stage == ChargeStage::Charging && a.dock_node.as_deref() == Some(node)
+        })
+    }
+
+    /// The entry node of the charger's dock `robot`'s charge cycle docked it
+    /// at; `None` for a robot with no cycle or at a charger with no dock.
+    fn charging_dock_entry(&self, robot: Uuid) -> Option<String> {
+        let node = self.charge_assignments.get(&robot)?.dock_node.as_deref()?;
+        self.world.as_ref()?.dock_entry(node).map(str::to_owned)
+    }
+
+    /// Whether the fleet may end `robot`'s charge now: no other robot holds
+    /// the entry node of the dock it charges in. Ended, the robot backs out
+    /// onto that node on its own, as the charger's protocol has it, with no
+    /// release to wait for, and a robot let drive through the node meanwhile
+    /// would meet it there. Held, the charge goes on and is judged again next
+    /// tick; one held past [`BACK_OUT_HELD_WARN_MS`] is logged. A robot not
+    /// charging in a dock may always end. See ADR-103.
+    fn may_back_out(&mut self, robot: Uuid, inputs: &[RobotInput]) -> bool {
+        let Some(entry) = self.charging_dock_entry(robot) else {
+            self.back_out_held_since.remove(&robot);
+            return true;
+        };
+        let holders = self
+            .holds_of_others(robot, inputs)
+            .holders_of(&entry, robot);
+        if holders.is_empty() {
+            self.back_out_held_since.remove(&robot);
+            return true;
+        }
+        let now = self.clock.sim_time_ms();
+        let since = *self.back_out_held_since.entry(robot).or_insert(now);
+        if now.saturating_sub(since) >= BACK_OUT_HELD_WARN_MS
+            && now.saturating_sub(since) < BACK_OUT_HELD_WARN_MS + self.tick_interval_ms()
+        {
+            tracing::warn!(
+                %robot, entry = %entry, ?holders, held_s = now.saturating_sub(since) / 1000,
+                "a charge due to end is held: another robot holds the entry node the robot backs out onto",
+            );
+        }
+        false
     }
 
     /// Reads where each robot in `inputs` stands on the network as the tick
@@ -14152,9 +14326,7 @@ impl FleetCore {
             }
             None => end,
         };
-        let end = short_of.as_ref().map_or(end, |held| {
-            holds.clear_of_lane(route, end, held, release.until)
-        });
+        let end = holds.where_to_stand(route, end, step.robot, release.until, &mut short_of);
         if let Some(held) = short_of {
             self.node_waits.insert(
                 step.robot,
@@ -15190,8 +15362,10 @@ impl FleetCore {
 
     /// The nodes idle robots with no wait node to go to stand on, each with its
     /// robot, and the nodes beside them, which they hold as well: a robot that
-    /// found no free wait node when its work ended, and one in a held robot's
-    /// way that no wait node clears it for (see [`Self::push_idle_blockers`]).
+    /// found no free wait node when its work ended, one in a held robot's way
+    /// that no wait node clears it for (see [`Self::push_idle_blockers`]), and
+    /// one a drive was taken back from behind (see
+    /// [`Self::take_back_behind_idle`]).
     /// Nothing moves them until one takes work or a wait node frees, so a drive
     /// sent through them would only stand behind them, in the way of others.
     /// See ADR-104.
@@ -15206,12 +15380,17 @@ impl FleetCore {
         sorted.sort_unstable_by_key(|i| i.robot_id);
         for input in sorted {
             let robot = input.robot_id;
+            let at = world.node_at(input.position.0, input.position.1);
             let nowhere = self.unpushed.contains(&robot)
-                || (self.wait_retry.contains_key(&robot) && !self.on_a_wait_node(input));
+                || (self.wait_retry.contains_key(&robot) && !self.on_a_wait_node(input))
+                || self
+                    .stood_in_the_way
+                    .get(&robot)
+                    .is_some_and(|node| at == Some(node.as_str()));
             if !nowhere || !input.localized || !Self::park_candidate(input, &busy) {
                 continue;
             }
-            let Some(at) = world.node_at(input.position.0, input.position.1) else {
+            let Some(at) = at else {
                 continue;
             };
             for node in std::iter::once(at)
@@ -17932,6 +18111,7 @@ impl FleetCore {
             Interrupt::CancelTask { task_id } => {
                 self.reroute_cancels.remove(task_id);
                 self.yield_cancels.remove(task_id);
+                self.take_backs.remove(task_id);
                 // Only the cancel that made the change undoes it: once the
                 // task's try ended, the change stood (see
                 // `settle_course_change`), and a cancel of the task that goes
@@ -18577,6 +18757,163 @@ impl FleetCore {
         true
     }
 
+    /// Takes back the drive of each robot held behind idle robots with nowhere
+    /// to go (see [`Self::idle_with_nowhere`]) that it can neither go round
+    /// (see [`Self::reroute_blocked`]) nor wait out: the idle robots would
+    /// move once they take work, and the work they would take may be this very
+    /// drive. Taken back once it has waited past the drive-stall limit, where
+    /// it may change course (see [`Self::where_course_changes`]), it is offered
+    /// again, and as the idle robots now count as having nowhere to go, no robot
+    /// behind them is given it but they are (see [`Self::plan_route_round_idle`]).
+    ///
+    /// Only a drive whose mission has done none of its work and was not named
+    /// for its robot is taken back, and only when one of the idle robots can do
+    /// it: a robot carrying the payload, or named, is the only one that can,
+    /// and taken back with no robot to take it on, it would only go back to the
+    /// robot it came from. See ADR-104.
+    fn take_back_behind_idle(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
+        let busy = self.busy_robots();
+        let still: HashSet<Uuid> = self.world.as_ref().map_or_else(HashSet::new, |world| {
+            inputs
+                .iter()
+                .filter(|i| Self::park_candidate(i, &busy))
+                .filter(|i| {
+                    self.stood_in_the_way.get(&i.robot_id).is_some_and(|node| {
+                        world.node_at(i.position.0, i.position.1) == Some(node.as_str())
+                    })
+                })
+                .map(|i| i.robot_id)
+                .collect()
+        });
+        self.stood_in_the_way
+            .retain(|robot, _| still.contains(robot));
+        if self.no_way_round.is_empty() {
+            return Vec::new();
+        }
+        let now = self.clock.sim_time_ms();
+        let nowhere: HashSet<Uuid> = self.idle_with_nowhere(inputs).into_values().collect();
+        let views = self.robot_views(inputs, false);
+        let mut held: Vec<Uuid> = self.no_way_round.iter().copied().collect();
+        held.sort_unstable();
+        let mut cancels = Vec::new();
+        for robot in held {
+            let Some(wait) = self.node_waits.get(&robot) else {
+                continue;
+            };
+            let holders = wait.holders.clone();
+            let waited = self
+                .node_wait_since
+                .get(&robot)
+                .map_or(0, |(_, since)| now.saturating_sub(*since));
+            let (Some(task), Some(input)) = (
+                self.route_heads.get(&robot).map(|head| head.task),
+                inputs.iter().find(|i| i.robot_id == robot),
+            ) else {
+                continue;
+            };
+            if holders.is_empty()
+                || !holders.iter().all(|h| nowhere.contains(h))
+                || waited < self.drive_stall_timeout_ms
+                || self.take_backs.contains_key(&task)
+                || self.reroute_cancels.contains_key(&task)
+                || self.yield_cancels.contains_key(&task)
+                || self.laden.contains(&robot)
+                || input.reported_load == Some(true)
+            {
+                continue;
+            }
+            let Some(needs) = self.unstarted_needs(task) else {
+                continue;
+            };
+            let can = |h: &Uuid| {
+                views.iter().any(|v| {
+                    v.robot_id == *h && needs.iter().all(|cap| v.capabilities.has(cap.as_str()))
+                })
+            };
+            if !holders.iter().any(can)
+                || !self.may_change_course(input, true)
+                || self.where_course_changes(input, task) != Some(true)
+            {
+                continue;
+            }
+            tracing::info!(%robot, %task, ?holders, "a drive held behind idle robots with nowhere to go is taken back, to be offered again");
+            let world = self.world.as_ref();
+            for holder in &holders {
+                let at = inputs
+                    .iter()
+                    .find(|i| i.robot_id == *holder)
+                    .and_then(|i| world?.node_at(i.position.0, i.position.1));
+                if let Some(at) = at {
+                    self.stood_in_the_way.insert(*holder, at.to_owned());
+                }
+            }
+            self.take_backs.insert(task, robot);
+            self.note_course_change(input, Some(task));
+            cancels.push(InterruptIntent {
+                robot_id: robot,
+                interrupt: Interrupt::CancelTask { task_id: task },
+            });
+        }
+        cancels
+    }
+
+    /// What the robot that takes `task` must be able to do, for the whole of its
+    /// mission, while the mission has done none of its work and no order named
+    /// its robot; `None` otherwise, or for a task of no mission.
+    fn unstarted_needs(&self, task: Uuid) -> Option<Vec<CapabilityId>> {
+        let id = self.mission_of_task(task)?;
+        if self.named_missions.contains(&id) {
+            return None;
+        }
+        let mission = self.missions.iter().find(|m| m.id() == id)?;
+        let tasks = mission.dag().tasks();
+        if tasks.iter().any(|t| t.state() == TaskState::Completed) {
+            return None;
+        }
+        Some(
+            tasks
+                .iter()
+                .flat_map(|t| t.required_capabilities().iter().cloned())
+                .chain(self.mission_pio(mission).into_iter().map(CapabilityId::new))
+                .chain(
+                    self.mission_docks(mission)
+                        .into_iter()
+                        .map(CapabilityId::new),
+                )
+                .chain(self.mission_payload(mission).map(CapabilityId::new))
+                .collect(),
+        )
+    }
+
+    /// Takes `event`, a robot's answer to the cancel that takes its drive back
+    /// (see [`Self::take_back_behind_idle`]), and says whether it did: the task
+    /// goes out again, its mission bound to no robot. The robot stopped short of
+    /// the idle robots, so nothing of the work is done.
+    fn take_back_answer(&mut self, input: &RobotInput, event: &RobotTaskEvent) -> bool {
+        let RobotTaskEvent::TaskFailed { task_id, error, .. } = event else {
+            return false;
+        };
+        if error != probe_fleet_interface::CANCELLED
+            || !self.take_backs.contains_key(task_id)
+            || !self
+                .find_task(*task_id)
+                .is_some_and(|t| t.state().can_transition_to(TaskState::Failed))
+        {
+            return false;
+        }
+        tracing::info!(robot = %input.robot_id, task = %task_id, "the robot let its drive go to be offered again");
+        self.take_backs.remove(task_id);
+        if let Some(task) = self.find_task_mut(*task_id) {
+            task.go_again();
+        }
+        self.task_robot.remove(task_id);
+        if let Some(mission) = self.mission_of_task(*task_id) {
+            self.mission_robot.remove(&mission);
+        }
+        self.end_route(input.robot_id, *task_id);
+        true
+    }
+
     /// Takes `event`, a robot's answer to the cancel that sends its task round
     /// robots standing in its way (see [`Self::reroute_blocked`]), and says
     /// whether it did: the task goes out again, its next route kept off their
@@ -18737,6 +19074,7 @@ impl FleetCore {
             || self.route_heads.get(&robot).is_some_and(|head| {
                 self.reroute_cancels.contains_key(&head.task)
                     || self.yield_cancels.contains_key(&head.task)
+                    || self.take_backs.contains_key(&head.task)
             })
     }
 
@@ -18746,6 +19084,7 @@ impl FleetCore {
     fn clear_the_way(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
         let mut cancels = self.reroute_blocked(inputs);
         cancels.extend(self.give_way(inputs));
+        cancels.extend(self.take_back_behind_idle(inputs));
         cancels
     }
 
@@ -27255,6 +27594,130 @@ pub(crate) mod tests {
         assert_eq!(d.dispatches[0].robot_id, robot);
         assert_eq!(d.dispatches[0].spec.route, ["A", "M", "B"]);
         assert_eq!(alarm(&core), None);
+    }
+
+    /// What sets a drive held behind an idle robot apart, for
+    /// [`take_back_case`].
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    enum Case {
+        Taken,
+        Laden,
+        Named,
+        Unable,
+        Early,
+    }
+
+    /// A drive from `A` to `B` held short of `M` by an idle robot there with
+    /// nowhere to go and no way round it, as `case` sets it apart; when it is
+    /// taken back, the drives the next tick sends, each with whether it is the
+    /// one taken back, and the idle robot.
+    fn take_back_case(case: Case) -> Option<(Vec<(Uuid, bool)>, Uuid)> {
+        use probe_host_interface::{HostOrder, OrderIntent};
+        let mut core = core_with_world();
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+        core.set_host(Box::new(host.clone()));
+        host.submit(HostOrder::from_intent(
+            "MES-TB",
+            OrderIntent::Move {
+                destination: "B".to_owned(),
+                robot: None,
+            },
+        ));
+        let (driver, idle) = (Uuid::new_v4(), Uuid::new_v4());
+        let at_m = |available: bool| RobotInput {
+            serial_number: Some("R-2".to_owned()),
+            capabilities: if case == Case::Unable {
+                Capabilities::new()
+            } else {
+                nav_caps()
+            },
+            ..input(idle, 10.0, 0.0, available)
+        };
+        // Not ready for work yet, the idle robot is passed over.
+        let d = core.begin_tick(&[input(driver, 0.0, 0.0, true), at_m(false)]);
+        assert_eq!(d.dispatches.len(), 1, "{:?}", d.dispatches);
+        assert_eq!(d.dispatches[0].robot_id, driver);
+        let task = d.dispatches[0].task_uuid;
+        core.confirm_dispatch(task, driver);
+        // Held short of `M`, with no wait node for the idle robot there and
+        // no way round it.
+        core.clock.advance(DEFAULT_DRIVE_STALL_TIMEOUT_MS).unwrap();
+        let since = if case == Case::Early {
+            core.clock.sim_time_ms()
+        } else {
+            0
+        };
+        core.unpushed.insert(idle);
+        core.node_waits.insert(
+            driver,
+            NodeWait {
+                node: "M".to_owned(),
+                holders: vec![idle],
+                kind: WaitKind::Node,
+            },
+        );
+        core.node_wait_since.insert(driver, ("M".to_owned(), since));
+        core.no_way_round.insert(driver);
+        match case {
+            Case::Laden => {
+                core.laden.insert(driver);
+            }
+            Case::Named => {
+                let mission = core.mission_of_task(task).expect("a mission");
+                core.named_missions.insert(mission);
+            }
+            _ => {}
+        }
+        let at_a = RobotInput {
+            reported_executing: Some(task),
+            ..input(driver, 0.0, 0.0, false)
+        };
+        let cancels = core.take_back_behind_idle(&[at_a.clone(), at_m(true)]);
+        if cancels.is_empty() {
+            return None;
+        }
+        assert_eq!(
+            cancels.iter().map(|c| c.robot_id).collect::<Vec<_>>(),
+            [driver]
+        );
+        let let_go = RobotTaskEvent::TaskFailed {
+            door: None,
+            robot_id: driver,
+            task_id: task,
+            error: probe_fleet_interface::CANCELLED.to_owned(),
+            handshake: None,
+            attempt: 0,
+        };
+        let d = core.begin_tick(&[
+            RobotInput {
+                task_events: vec![let_go],
+                reported_executing: None,
+                ..input(driver, 0.0, 0.0, true)
+            },
+            at_m(true),
+        ]);
+        Some(
+            d.dispatches
+                .iter()
+                .map(|d| (d.robot_id, d.task_uuid == task))
+                .collect::<Vec<_>>(),
+        )
+        .map(|sent| (sent, idle))
+    }
+
+    /// A drive held behind an idle robot with nowhere to go, past the
+    /// drive-stall limit and with no way round, is taken back while nothing of
+    /// its work is done, and goes to the idle robot, whose next work it was.
+    /// One whose robot carries a payload, one an order named its robot for,
+    /// one the idle robot cannot do, and one within the limit wait instead.
+    /// See ADR-104.
+    #[test]
+    fn a_drive_held_behind_an_idle_robot_with_nowhere_to_go_is_taken_back() {
+        let (sent, idle) = take_back_case(Case::Taken).expect("taken back");
+        assert_eq!(sent, [(idle, true)], "the idle robot takes the drive");
+        for case in [Case::Laden, Case::Named, Case::Unable, Case::Early] {
+            assert!(take_back_case(case).is_none(), "{case:?} waits");
+        }
     }
 
     /// A drive that can keep off an idle robot with no wait node to go to is

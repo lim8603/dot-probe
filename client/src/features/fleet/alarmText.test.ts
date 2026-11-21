@@ -116,6 +116,28 @@ describe('alarmSentence', () => {
     }
   });
 
+  it('words a robot kept from charging by why it waits, and reads an unknown reason as waiting alone', () => {
+    const params = { battery: '14', waiting_s: '95' };
+    for (const lng of ['ko', 'en', 'zh']) {
+      const t = tOf(lng);
+      const said = (variant: string, extra: Record<string, string> = {}) =>
+        alarmSentence(t, 'robot_charge_waiting', { ...params, ...extra, variant }, 'server words')!;
+      const full = said('no_free_charger');
+      const handed = said('handed', { charger: 'CH-3' });
+      const aside = said('moving_aside');
+      const unknown = said('new');
+      for (const text of [full, handed, aside, unknown]) {
+        expect(text).not.toBe('server words');
+        expect(text).not.toContain('{{');
+        expect(text).toContain('14%');
+        expect(text).toContain('95');
+      }
+      // Only a handed charger is named.
+      expect(handed).toContain('CH-3');
+      expect(new Set([full, handed, aside, unknown]).size).toBe(4);
+    }
+  });
+
   it('names the robot a charger was handed over to, not its id', () => {
     const taker = '33333333-3333-4333-8333-333333333333';
     const params = { charger: 'CH-2', to_robot: taker };

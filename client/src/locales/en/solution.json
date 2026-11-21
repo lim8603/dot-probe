@@ -1895,21 +1895,21 @@
     "conflictReload": "Reload latest",
     "panel": {
       "place": "Place",
-      "overlay": "Overlay"
+      "overlay": "Properties"
     },
     "moveLock": {
       "locked": "Move locked",
       "unlocked": "Move unlocked",
       "lockedTip": "Unlock to drag placed nodes and equipment",
       "unlockedTip": "Lock to stop dragging — placing and editing zone vertices still work",
-      "placeHint": "Move locked — to move what is placed, press “Move locked” in the header bar"
+      "placeHint": "Move locked — to move placed nodes and equipment, press “Move locked” in the header bar"
     },
     "hint": {
       "drawing": "Click to add points, double-click to finish, Esc to cancel",
       "node": "Click to place a node, Esc to cancel",
       "link": "Click node → node to connect, Esc to cancel",
       "port": "Click a node to add a port, Esc to cancel",
-      "equipment": "Click the drawing to place the picked unit; Esc cancels",
+      "equipment": "Click the drawing to place the picked equipment; Esc cancels",
       "measure": "Click two points to measure distance"
     },
     "status": {
@@ -1935,27 +1935,18 @@
       "link": "Link",
       "port": "Port",
       "equipment": "Equipment",
-      "coordinateElsewhere": "Coordinate system — calibrated in the background editor (fixed to the published version)",
-      "coordinate": "Coordinate system",
-      "measure": "Measure",
-      "comingSoon": "{{name}} — coming later"
+      "measure": "Measure"
     },
     "layers": {
-      "background": "Background layers",
-      "drawing": "Drawing",
-      "walls": "Walls & structures",
-      "overlay": "Overlay layers",
       "zones": "Zones",
       "nodes": "Nodes",
       "links": "Links",
       "ports": "Ports",
       "equipments": "Equipment",
-      "toggle": "Toggle {{name}} visibility",
       "shown": "Shown",
       "hidden": "Hidden"
     },
     "properties": {
-      "title": "Properties",
       "name": "Name",
       "taxonomy": "Taxonomy",
       "vertices": "Vertices",
@@ -2051,7 +2042,7 @@
       "masterData": "Master data",
       "equipmentType": "Equipment type",
       "delete": "Delete",
-      "empty": "Pick something on the drawing, or pick a tool to start drawing",
+      "empty": "Pick something on the drawing to see its properties here",
       "instanceOpen": "Open",
       "instanceHint": "Name, type and properties are edited in master data",
       "instanceGeneric": "Generic type",
@@ -2108,14 +2099,13 @@
       "safety": "Safety"
     },
     "picker": {
-      "title": "Pick a unit",
       "placing": "{{name}} — click where it goes",
-      "loading": "Loading units…",
-      "empty": "No units registered — register one in master data first",
+      "loading": "Loading equipment…",
+      "empty": "No equipment registered — register some in master data first",
       "unplaced": "Unplaced",
       "placedHere": "On this drawing",
       "placedElsewhere": "Placed in {{name}}",
-      "tipPlacedHere": "The same unit cannot be placed twice",
+      "tipPlacedHere": "The same equipment cannot be placed twice",
       "tipElsewhere": "Placed in another solution — pick it anyway if it is mobile",
       "register": "+ Register in master data"
     }
@@ -2710,9 +2700,9 @@
       "layoutEditor": {
         "notices": {},
         "sections": {
-          "s1": { "title": "Place", "body": "Pick a unit registered in master data on the Place tab, then click the drawing to place it there. The editor does not create units — register new ones in Master Data > Equipment." },
+          "s1": { "title": "Place", "body": "Pick equipment registered in master data on the Place tab, then click the drawing to place it there. The editor does not create equipment — register new equipment in Master Data > Equipment." },
           "s2": { "title": "Move lock", "body": "Moving is locked every time the editor opens. Placing and editing zone vertices still work. To drag placed nodes and equipment, press “Move locked” in the header bar." },
-          "s3": { "title": "Saving and leaving", "body": "Saving writes the overlay anew. With unsaved changes you are asked once before closing, navigating away or reloading." },
+          "s3": { "title": "Saving and leaving", "body": "Saving writes the zones, nodes, links, ports and equipment placed on the drawing anew. With unsaved changes you are asked once before closing or reloading." },
           "s4": { "title": "Which solutions can be edited", "body": "Only draft solutions can be changed. Live and retired solutions open read-only — copy one to change it as a new draft." }
         }
       },

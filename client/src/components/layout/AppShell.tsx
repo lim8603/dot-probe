@@ -3,12 +3,14 @@ import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useAppSelector } from '../../app/hooks';
 import AppTopBar from './AppTopBar';
 import Breadcrumb from './Breadcrumb';
+import { isFullScreenPath } from './navConfig';
 import SideNav, { DRAWER_WIDTH, DRAWER_WIDTH_COLLAPSED } from './SideNav';
 import StatusBar from './StatusBar';
 
 /**
- * App shell layout: app bar, SideNav, breadcrumb, main outlet and status bar. The whole shell sits
- * behind login; per-route permissions are left to each route's ProtectedRoute.
+ * App shell layout: app bar, SideNav, breadcrumb, main outlet and status bar; a full-screen editor
+ * gets the window alone (see `isFullScreenPath`). The whole shell sits behind login; per-route
+ * permissions are left to each route's ProtectedRoute.
  */
 export default function AppShell() {
   const status = useAppSelector((s) => s.auth.status);
@@ -17,6 +19,14 @@ export default function AppShell() {
 
   if (status !== 'authenticated') {
     return <Navigate to="/login" state={{ from: location }} replace />;
+  }
+
+  if (isFullScreenPath(location.pathname)) {
+    return (
+      <Box component="main" sx={{ height: '100vh', overflow: 'hidden' }}>
+        <Outlet />
+      </Box>
+    );
   }
 
   const navWidth = navCollapsed ? DRAWER_WIDTH_COLLAPSED : DRAWER_WIDTH;
