@@ -283,21 +283,6 @@ test('layout editor - OL canvas render + background pin + status bar', async ({ 
   // Collapse persists in localStorage, but every test gets a fresh context from
   // `storageState`, so it does not leak into later tests; no need to restore it.
   await expect(page.getByRole('button', { name: '미니맵 펼치기' })).toBeVisible();
-
-  // The map is built once, so a language switch must still relabel the minimap button.
-  // The switch is saved on the signed-in account, so it is put back whatever happens: left on
-  // English, every later spec would open in English.
-  try {
-    await page.getByRole('button', { name: '언어 — 한국어' }).click();
-    await page.getByRole('menuitem', { name: 'English' }).click();
-    await expect(page.getByRole('button', { name: 'Expand minimap' })).toHaveAttribute('title', 'Minimap');
-  } finally {
-    const reset = await request.put('/api/v1/auth/me/language', {
-      headers: { authorization: `Bearer ${await apiToken(request)}` },
-      data: { language: 'ko' },
-    });
-    expect(reset.status(), 'language put back').toBe(204);
-  }
 });
 
 test('layout editor - draw zone -> edit properties -> save -> stored on the server', async ({ page, request }) => {
@@ -405,13 +390,17 @@ test('layout editor - unsaved changes are confirmed before leaving and "Close" r
   await expect(page.getByTestId('nodes-layer-count')).toHaveText('1');
   await expect(page.getByText('선택: 노드 "N-001"')).toBeVisible();
 
-  // Leaving through the menu asks first; cancelling stays.
-  await page.getByRole('link', { name: '관제', exact: true }).first().click();
+  // The editor takes the whole window: no menu or app bar to leave through.
+  await expect(page.locator('[data-nav="desktop"]')).toHaveCount(0);
+  await expect(page.getByRole('banner')).toHaveCount(0);
+
+  // "Close" asks first; cancelling stays.
+  await page.getByTestId('layout-editor-close').click();
   await expect(page.getByText('저장하지 않은 변경이 있습니다 — 나가면 사라집니다')).toBeVisible();
   await page.getByRole('button', { name: '취소' }).click();
   await expect(page).toHaveURL(new RegExp(`/solutions/${seed.solutionId}/layout$`));
 
-  // "Close" goes through the same confirmation and returns to solution detail.
+  // Discarding returns to solution detail.
   await page.getByTestId('layout-editor-close').click();
   await page.getByTestId('layout-editor-discard').click();
   await expect(page).toHaveURL(new RegExp(`/solutions/${seed.solutionId}$`));
@@ -613,7 +602,7 @@ test('layout editor - place ports and equipment -> save -> stored on the server'
   await expect(page.getByTestId('equipment-picker-status')).toHaveCount(0);
   await unitRow.click();
   await expect(page.getByTestId('equipment-picker-status')).toContainText(unitName);
-  await expect(page.getByText('도면을 눌러 고른 개체를 놓습니다, Esc 취소')).toBeVisible();
+  await expect(page.getByText('도면을 눌러 고른 설비를 놓습니다, Esc 취소')).toBeVisible();
   await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.7);
   await expect(page.getByTestId('equipments-layer-count')).toHaveText('1');
   // The placement is selected and the card shows the instance read-only: no name or type fields (and no explanatory sentence).
@@ -1064,11 +1053,13 @@ test('layout editor - a curved link draws along its curve, shows its length and 
 
   // On the curve: the link is picked and its card measures the curve.
   const middle = await worldToScreen(page, [200 + 200 * Math.SQRT1_2, 300 - 200 * Math.SQRT1_2]);
+  // Retries stay past OL's 250 ms double-click window: two clicks inside it zoom the map instead
+  // of selecting, and every later click then misses.
   await expect
     .poll(async () => {
       await page.mouse.click(...middle);
       return page.getByTestId('link-card').isVisible();
-    })
+    }, { intervals: [400, 600, 1000] })
     .toBe(true);
   const linkCard = page.getByTestId('link-card');
   await expect(linkCard.getByTestId('link-curve-length')).toContainText('314.16 m');
@@ -1142,11 +1133,13 @@ test('layout editor - a curved link re-pointed to another node follows it, by co
   await selectTool(page, '선택');
 
   const middle = await worldToScreen(page, [200 + 200 * Math.SQRT1_2, 300 - 200 * Math.SQRT1_2]);
+  // Retries stay past OL's 250 ms double-click window: two clicks inside it zoom the map instead
+  // of selecting, and every later click then misses.
   await expect
     .poll(async () => {
       await page.mouse.click(...middle);
       return page.getByTestId('link-card').isVisible();
-    })
+    }, { intervals: [400, 600, 1000] })
     .toBe(true);
   const linkCard = page.getByTestId('link-card');
   await linkCard.getByRole('combobox', { name: '도착 노드' }).click();
@@ -1208,11 +1201,13 @@ test('layout editor - a free curve is bent by dragging a control point, both way
 
   // The two lanes are drawn 5 px either side of the centre line; the click lands on the lower one, A → B.
   const onLink = await worldToScreen(page, [300, 300]);
+  // Retries stay past OL's 250 ms double-click window: two clicks inside it zoom the map instead
+  // of selecting, and every later click then misses.
   await expect
     .poll(async () => {
       await page.mouse.click(onLink[0], onLink[1] + 5);
       return page.getByText('선택: 링크 "A → B"').isVisible();
-    })
+    }, { intervals: [400, 600, 1000] })
     .toBe(true);
   const linkCard = page.getByTestId('link-card');
   await linkCard.getByTestId('link-free').click();
@@ -1299,11 +1294,13 @@ test('layout editor - a corner is rounded and a lane change becomes an S, and th
   // Curve the lane change Q → R from its card.
   const onQR = await worldToScreen(page, [200, 310]);
   await page.waitForTimeout(400);
+  // Retries stay past OL's 250 ms double-click window: two clicks inside it zoom the map instead
+  // of selecting, and every later click then misses.
   await expect
     .poll(async () => {
       await page.mouse.click(...onQR);
       return page.getByText('선택: 링크 "Q → R"').isVisible();
-    })
+    }, { intervals: [400, 600, 1000] })
     .toBe(true);
   await expect(linkCard.getByTestId('link-join')).toBeEnabled();
   await linkCard.getByTestId('link-join').click();

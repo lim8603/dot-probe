@@ -138,16 +138,13 @@ export default function BackgroundEditorView() {
   else if (!versions.loading && !fromVersion) problem = t('backgrounds.editor.noVersion');
 
   return (
-    <Box sx={{ p: 2, height: '100%', boxSizing: 'border-box', display: 'flex' }}>
+    <Box sx={{ height: '100%', display: 'flex' }}>
       <Stack
         data-testid="background-editor"
         sx={{
           flex: 1,
           minWidth: 0,
           minHeight: 0,
-          border: 1,
-          borderColor: 'divider',
-          borderRadius: 2.5,
           overflow: 'hidden',
           bgcolor: 'background.paper',
         }}
@@ -169,7 +166,7 @@ export default function BackgroundEditorView() {
               <Button variant="outlined" color="inherit" onClick={() => close({ selectId: id })} data-testid="background-editor-close">
                 {t('backgrounds.editor.close')}
               </Button>
-              <Typography variant="subtitle1" fontWeight={700} noWrap>
+              <Typography variant="subtitle1" component="h1" fontWeight={700} noWrap>
                 {map?.name}
               </Typography>
             </HeaderBand>
@@ -493,7 +490,7 @@ function EditorBody({
             {t('backgrounds.editor.close')}
           </Button>
         </Tooltip>
-        <Typography variant="subtitle1" fontWeight={700} noWrap>
+        <Typography variant="subtitle1" component="h1" fontWeight={700} noWrap>
           {mapName}
         </Typography>
         <Chip label={t('backgrounds.editor.from', { version: fromVersion.version_no })} data-testid="background-editor-from" />

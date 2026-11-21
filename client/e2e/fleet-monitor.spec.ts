@@ -2864,3 +2864,29 @@ test('monitor - a right click or a long press on a robot opens its menu: follow,
   await menu.getByRole('menuitem', { name: ko.seed.assign }).click();
   await expect(page.locator('[data-seed-banner]')).toContainText(other.serial_number);
 });
+
+test('monitor - the map is built once, so a language switch still relabels the minimap button', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const live = await seedLiveSolution(request, cleanup);
+  await mockFleetSocket(page, frame());
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+  await expect(page.locator('.ol-overviewmap')).toBeVisible();
+
+  // The switch is saved on the signed-in account, so it is put back whatever happens: left on
+  // English, every later spec would open in English.
+  try {
+    await page.getByRole('button', { name: '언어 — 한국어' }).click();
+    await page.getByRole('menuitem', { name: 'English' }).click();
+    await expect(page.getByRole('button', { name: 'Collapse minimap' })).toHaveAttribute('title', 'Minimap');
+  } finally {
+    const reset = await request.put('/api/v1/auth/me/language', {
+      headers: { authorization: `Bearer ${await apiToken(request)}` },
+      data: { language: 'ko' },
+    });
+    expect(reset.status(), 'language put back').toBe(204);
+  }
+});
