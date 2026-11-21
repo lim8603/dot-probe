@@ -48,7 +48,7 @@ test('the prefix default in settings prefills the batch add dialog', async ({ pa
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByText('개체 추가 · ')).toBeVisible();
     await expect(dialog.getByLabel('시리얼 접두어')).toHaveValue('e2e-RBT-');
-    await expect(dialog.getByText('기본값은 설정에서 바꿉니다', { exact: false })).toBeVisible();
+    await expect(dialog.getByText('기본값은 시스템 설정에서 바꿉니다', { exact: false })).toBeVisible();
     await dialog.getByRole('button', { name: '취소' }).click();
   } finally {
     await restore();
