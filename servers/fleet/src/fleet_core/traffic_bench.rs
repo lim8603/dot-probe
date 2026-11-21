@@ -2344,8 +2344,11 @@ fn charging_off_a_line(robot: Uuid) -> (FleetCore, RobotInput) {
 
 /// A robot charging in the dock at `D` keeps the dock's entry node `E` clear
 /// rather than holding it: a robot driving by on the line is let through `E`
-/// but not stopped on it. Once the charge ends, the charging robot holds `E`
-/// as any robot in a dock does, to back out onto it.
+/// but not stopped on it. While the charge ends and the robot still runs its
+/// charge task, it holds `E` as any robot at work in a dock does. Once the
+/// task is over and the robot stays on the contact with no route, as a robot
+/// kept on its charger or stopped there does, it keeps `E` clear again: it
+/// leaves only on the fleet's next move, which takes `E` by its release.
 #[test]
 fn a_robot_charging_in_a_dock_keeps_its_entry_node_clear() {
     let (charging, passing) = (Uuid::new_v4(), Uuid::new_v4());
@@ -2375,18 +2378,28 @@ fn a_robot_charging_in_a_dock_keeps_its_entry_node_clear() {
             "not on E"
         );
     }
-    core.charge_assignments
+    let cycle = core
+        .charge_assignments
         .get_mut(&charging)
-        .expect("a charge cycle")
-        .stage = ChargeStage::Releasing;
+        .expect("a charge cycle");
+    cycle.stage = ChargeStage::Releasing;
+    let mut ending = at_charger.clone();
+    ending.reported_executing = Some(cycle.charge_task);
+    {
+        let holds = core.node_holds(std::slice::from_ref(&ending), &HashMap::new());
+        let world = core.world.as_ref().expect("a world");
+        let held = holds.first_held(&by, 0, 2, passing, world);
+        assert!(
+            held.as_ref()
+                .is_some_and(|h| h.index == 1 && h.holders == [charging]),
+            "{held:?}"
+        );
+    }
+    core.charge_assignments.remove(&charging);
     let holds = core.node_holds(std::slice::from_ref(&at_charger), &HashMap::new());
     let world = core.world.as_ref().expect("a world");
     let held = holds.first_held(&by, 0, 2, passing, world);
-    assert!(
-        held.as_ref()
-            .is_some_and(|h| h.index == 1 && h.holders == [charging]),
-        "{held:?}"
-    );
+    assert!(held.is_none(), "stayed on the contact: {held:?}");
 }
 
 /// A charge at its target is ended only once no other robot holds the dock's

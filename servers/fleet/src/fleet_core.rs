@@ -606,6 +606,31 @@ fn body_reach(input: &RobotInput) -> f64 {
         .unwrap_or(0.0)
 }
 
+/// Whether a robot standing at `at` with its body reaching `reach` (m) stands
+/// in `polygon`: its centre inside, or within its reach of an edge, and never
+/// less than [`NODE_AT_SLACK_M`]. A node on an edge reads either way by its
+/// centre alone, while the robot standing there is read in the zone by where
+/// it reports itself, so a robot moved aside there for the zone would still
+/// hold it.
+fn stands_in(polygon: &probe_world::Polygon, at: (f64, f64), reach: f64) -> bool {
+    if polygon.contains_point(at.0, at.1) {
+        return true;
+    }
+    let margin = reach.max(NODE_AT_SLACK_M);
+    let v = &polygon.vertices;
+    (0..v.len()).any(|i| {
+        let (a, b) = (v[i], v[(i + 1) % v.len()]);
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let len2 = dx.mul_add(dx, dy * dy);
+        let t = if len2 == 0.0 {
+            0.0
+        } else {
+            (((at.0 - a[0]) * dx + (at.1 - a[1]) * dy) / len2).clamp(0.0, 1.0)
+        };
+        (at.0 - (a[0] + t * dx)).hypot(at.1 - (a[1] + t * dy)) <= margin
+    })
+}
+
 /// Whether `input`'s robot said it drives a curved link along its curve. One
 /// that did not say, an older robot among them, is taken not to: driven
 /// straight, a curve would cut across whatever lies inside it. See ADR-096.
@@ -14146,8 +14171,14 @@ impl FleetCore {
                 }
                 _ => at,
             };
+            // A robot at a dock's contact node with no route and no task, one
+            // kept on its charger or stopped there, drives out only on the
+            // fleet's next move, which takes the entry node by its release.
+            let docked_idle = route.is_none()
+                && at.is_some_and(|at| world.dock_entry(at).is_some())
+                && input.reported_executing.is_none();
             if let Some(node) = no_way_on {
-                if self.charging_at(robot, node) {
+                if self.charging_at(robot, node) || docked_idle {
                     holds.take_charging(node, robot, world);
                 } else {
                     holds.take_standing(node, robot, world);
@@ -14643,16 +14674,24 @@ impl FleetCore {
             let reach = body_reach(input);
             let waiting: Vec<Uuid> = holds.iter().map(|h| h.waiting).collect();
             let field = holds.iter().any(|h| h.field.is_some());
+            // The node it stands on frees nothing: still in the way there, it
+            // would be sent to it again every tick.
+            let standing = self
+                .world
+                .as_ref()
+                .and_then(|w| w.node_at(input.position.0, input.position.1))
+                .map(str::to_owned);
             let clears = |world: &WorldContext, n: &RouteNode| {
                 let at = (n.position.x, n.position.y);
-                holds.iter().all(|h| {
-                    !h.route.contains(&n.id)
-                        && !world.inside_a_lane_of(&n.id, &h.route)
-                        && !world.zones.iter().any(|z| {
-                            h.zones.contains(&z.id) && z.polygon.contains_point(at.0, at.1)
-                        })
-                        && h.field.is_none_or(|f| f.ahead(at, reach).is_none())
-                })
+                standing.as_deref() != Some(n.id.as_str())
+                    && holds.iter().all(|h| {
+                        !h.route.contains(&n.id)
+                            && !world.inside_a_lane_of(&n.id, &h.route)
+                            && !world.zones.iter().any(|z| {
+                                h.zones.contains(&z.id) && stands_in(&z.polygon, at, reach)
+                            })
+                            && h.field.is_none_or(|f| f.ahead(at, reach).is_none())
+                    })
             };
             let Some(node) = self
                 .free_wait_node_where(input, inputs, &off, clears)
@@ -21652,6 +21691,23 @@ pub(crate) mod tests {
                 .iter()
                 .any(|i| i.robot_id == going && matches!(i.interrupt, Interrupt::Pause))
         );
+    }
+
+    /// A node on a zone's edge is in the zone for a robot standing there,
+    /// whichever way its centre reads, and so is one its body reaches over the
+    /// edge from; one further off is not.
+    #[test]
+    fn a_robot_standing_on_or_over_a_zone_edge_stands_in_the_zone() {
+        let zone = Polygon::new(vec![[6.0, 6.0], [22.0, 6.0], [22.0, 34.0], [6.0, 34.0]]);
+        assert!(stands_in(&zone, (14.0, 20.0), 0.0));
+        assert!(stands_in(&zone, (22.0, 17.0), 0.0), "on the edge");
+        assert!(stands_in(&zone, (22.0 + 1e-9, 17.0), 0.0), "just past it");
+        assert!(
+            stands_in(&zone, (22.5, 17.0), 0.6),
+            "its body over the edge"
+        );
+        assert!(!stands_in(&zone, (22.5, 17.0), 0.3));
+        assert!(!stands_in(&zone, (32.0, 7.0), 0.6));
     }
 
     /// A robot moved aside that has turned for the move is not called back for
