@@ -362,6 +362,8 @@ struct Scene {
     laden: Vec<&'static str>,
     /// Whether a laden robot gives way.
     laden_yield: LadenYield,
+    /// Where a robot giving way or moved aside may go.
+    give_way_to: GiveWayTo,
     /// Whether the robots report bodies and speeds (see [`Self::bodied`]).
     bodied: bool,
 }
@@ -379,6 +381,7 @@ impl Scene {
             sent: Vec::new(),
             laden: Vec::new(),
             laden_yield: LadenYield::GivesWay,
+            give_way_to: GiveWayTo::FreeNode,
             bodied: false,
         }
     }
@@ -409,6 +412,12 @@ impl Scene {
     /// A site where a laden robot never gives way.
     fn laden_holding(mut self) -> Self {
         self.laden_yield = LadenYield::Holds;
+        self
+    }
+
+    /// A site where robots step aside to wait nodes only.
+    fn aside_to_wait_nodes_only(mut self) -> Self {
+        self.give_way_to = GiveWayTo::WaitNode;
         self
     }
 
@@ -451,6 +460,7 @@ impl Scene {
         core.site.work_done = self.work_done;
         core.site.reroute_after_ms = self.reroute_after_ms;
         core.site.laden_yield = self.laden_yield;
+        core.site.give_way_to = self.give_way_to;
         core
     }
 
@@ -638,9 +648,7 @@ impl Scene {
             core.finish_tick();
             for bot in &mut bots {
                 moved |= bot.drive_on();
-                if wait_nodes.contains(&bot.at) {
-                    outcome.aside.insert(bot.name);
-                }
+                outcome.note_stood(bot, &wait_nodes);
                 for event in &bot.events {
                     if let RobotTaskEvent::TaskCompleted { task_id, .. } = event
                         && let Some(name) = waiting.remove(task_id)
@@ -815,6 +823,8 @@ struct Outcome {
     clash: Option<String>,
     /// The robots that stood at a wait node; whole-tick runs only.
     aside: BTreeSet<&'static str>,
+    /// The nodes each robot stood at; whole-tick runs only.
+    stood: BTreeMap<&'static str, BTreeSet<String>>,
     /// The robots the drive shadow held paused at some tick, each with the
     /// robots it held them for.
     shadow_held: BTreeMap<&'static str, BTreeSet<&'static str>>,
@@ -822,6 +832,18 @@ struct Outcome {
 }
 
 impl Outcome {
+    /// Notes the node `bot` stands at now in [`Self::stood`], and in
+    /// [`Self::aside`] when it is one of `wait_nodes`.
+    fn note_stood(&mut self, bot: &Bot, wait_nodes: &[String]) {
+        if wait_nodes.contains(&bot.at) {
+            self.aside.insert(bot.name);
+        }
+        self.stood
+            .entry(bot.name)
+            .or_default()
+            .insert(bot.at.clone());
+    }
+
     /// Adds the robots the drive shadow holds paused now to
     /// [`Self::shadow_held`].
     fn note_shadow_held(&mut self, core: &FleetCore, bots: &[Bot]) {
@@ -1497,6 +1519,82 @@ fn facing_the_laden_one_holds() {
     }
 }
 
+/// A dead-end wait node `W` off `M`, `M` linked to `N`, and a plain hub `X`
+/// linked to both, with a plain spur off each of `N` and `X` so that every
+/// link between `M`, `N` and `X` is a lane of its own, as at a hub with
+/// corners off it: the only wait node is a pocket whose mouth is a place
+/// robots end their moves at.
+fn pocket_with_a_hub() -> (Vec<RouteNode>, Vec<RouteLink>) {
+    let nodes = vec![
+        wait_at("W", -2.0, 0.0),
+        at("M", 0.0, 0.0),
+        at("N", 0.0, 2.0),
+        at("X", 2.0, 1.0),
+        at("P", -1.0, 3.0),
+        at("Q", 3.0, 1.0),
+    ];
+    let mut links: Vec<RouteLink> = two_way("WM", "W", "M").into();
+    links.extend(two_way("MN", "M", "N"));
+    links.extend(two_way("NX", "N", "X"));
+    links.extend(two_way("XM", "X", "M"));
+    links.extend(two_way("NP", "N", "P"));
+    links.extend(two_way("XQ", "X", "Q"));
+    (nodes, links)
+}
+
+/// A robot in the pocket `W` sent out through its mouth `M` to `N` while
+/// another at `N` is sent to `M`: each waits for the other's way. Kept off
+/// the node the robot in the pocket stands on, the one at `N` would be
+/// planned the same way again, so the two are a ring for giving way, and the
+/// only wait node is the one the pocket's robot stands on. On a site that
+/// lets robots step aside to plain nodes, one steps aside off both ways and both
+/// get through; on one that keeps them to wait nodes, they wait for a person.
+/// The same holds once the second stands idle at the mouth: it is moved
+/// aside to a plain node, or the robot in the pocket waits.
+#[test]
+fn a_pocket_whose_mouth_is_another_s_end() {
+    let (nodes, links) = pocket_with_a_hub();
+    let scenes = |plain: bool| {
+        let site = |scene: Scene| {
+            if plain {
+                scene
+            } else {
+                scene.aside_to_wait_nodes_only()
+            }
+        };
+        [
+            site(Scene::new(nodes.clone(), &links, Vec::new()))
+                .sent("A", &["W", "M", "N"])
+                .sent("B", &["N", "M"]),
+            site(Scene::new(nodes.clone(), &links, Vec::new()))
+                .sent("A", &["W", "M", "N"])
+                .idle("B", "M"),
+        ]
+    };
+    for reversed in [false, true] {
+        for (i, scene) in scenes(true).into_iter().enumerate() {
+            let outcome = scene.run_whole(reversed);
+            assert!(
+                outcome.clash.is_none() && outcome.stuck.is_empty(),
+                "scene {i}: {outcome:#?}"
+            );
+            assert!(
+                outcome
+                    .stood
+                    .values()
+                    .flatten()
+                    .any(|node| ["P", "Q", "X"].contains(&node.as_str())),
+                "scene {i}: one stepped aside to a plain node: {outcome:#?}"
+            );
+        }
+        for scene in scenes(false) {
+            let outcome = scene.run_whole(reversed);
+            assert!(outcome.clash.is_none(), "{outcome:#?}");
+            assert!(outcome.stuck.contains_key("A"), "{outcome:#?}");
+        }
+    }
+}
+
 /// A ring of three robots at `A0`, `B0` and `C0` on a one-way ring, each
 /// with the next one's node next and no way round, and a dead-end wait node
 /// `W` off `A0`. The robot at `B0` set off from `W` and has driven past `A0`:
@@ -1699,11 +1797,14 @@ fn standing_at_lane_end() {
 /// with no way on and nowhere to be moved aside to, the second is sent round
 /// it by `O`, at once or after the wait the site sets. The second comes in a
 /// tick late, so the first order is the first robot's whichever is judged
-/// first.
+/// first. The site keeps robots that step aside to wait nodes, of which
+/// there are none: on one that lets them step aside to plain nodes, the
+/// first is moved off `E2` instead and nothing waits for the reroute.
 #[test]
 fn standing_at_lane_end_planned_before() {
     let (nodes, links) = entry_pair_with_a_way_round();
     let scene = Scene::new(nodes, &links, Vec::new())
+        .aside_to_wait_nodes_only()
         .idle("B", "Q")
         .idle_from("A", "P", 1)
         .order("B to E2", 0, "E2")

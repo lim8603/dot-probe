@@ -78,7 +78,8 @@ use crate::persist::{FleetPersistSnapshot, RecoveryPolicy, recovery_policy_for};
 use crate::readiness::{ClockFrame, ClockLevel, ClockTolerance, Readiness, Unready};
 use crate::robot_handover::{HandoverInput, HandoverTracker, InitIntent};
 use crate::site_policy::{
-    ChargeDone, ExceptionReport, HeldOnStop, LadenYield, SitePolicy, TargetNaming, WorkDone,
+    ChargeDone, ExceptionReport, GiveWayTo, HeldOnStop, LadenYield, SitePolicy, TargetNaming,
+    WorkDone,
 };
 use crate::task::{Task, TaskDag, TaskState};
 use crate::template::{TemplateError, TemplateRegistry};
@@ -1524,6 +1525,57 @@ impl WorldContext {
             .iter()
             .filter_map(|id| self.graph.get_node(id))
             .collect()
+    }
+
+    /// The plain nodes a robot giving way may step aside to when no wait node
+    /// is free: nodes a move may end on outside any zone routes keep out of,
+    /// but no wait node (those were tried first), no dock's contact or entry
+    /// node (where robots work and come out) and no door's side (where a
+    /// robot stands to work the door). By id, as [`Self::wait_nodes`]. See
+    /// ADR-103.
+    #[must_use]
+    pub fn yield_nodes(&self) -> Vec<&RouteNode> {
+        let entries: HashSet<&str> = self
+            .graph
+            .links()
+            .iter()
+            .filter(|l| l.enabled && Dock::of(&self.design.graph, &l.to).is_some())
+            .map(|l| l.from.as_str())
+            .collect();
+        let door_sides: HashSet<&str> = self
+            .doors
+            .iter()
+            .flat_map(|d| d.sides.iter().map(|s| s.node.as_str()))
+            .collect();
+        let mut nodes: Vec<&RouteNode> = self
+            .graph
+            .nodes()
+            .filter(|n| n.ends_moves() && !n.has_constraint(node_constraint::DOCK))
+            .filter(|n| !self.kept_out(&n.id, false))
+            .filter(|n| {
+                let id = n.id.as_str();
+                !entries.contains(id)
+                    && !door_sides.contains(id)
+                    && !self.wait_nodes.iter().any(|w| w == id)
+            })
+            .collect();
+        nodes.sort_by(|a, b| a.id.cmp(&b.id));
+        nodes
+    }
+
+    /// Whether `node` lies inside a lane one of `route`'s links runs on: a
+    /// robot standing there holds the whole lane both ways, so stepped aside
+    /// there it would still stand in that route's way. See ADR-103.
+    #[must_use]
+    pub fn inside_a_lane_of(&self, node: &str, route: &[String]) -> bool {
+        let Some(lane) = self.lanes.inner.get(node) else {
+            return false;
+        };
+        route.windows(2).any(|pair| {
+            self.lanes
+                .link(&pair[0], &pair[1])
+                .is_some_and(|(on, _)| on == *lane)
+        })
     }
 
     /// The ids of [`Self::wait_nodes`], sifted out of the graph, sorted.
@@ -9014,6 +9066,20 @@ impl FleetCore {
         off: &BTreeSet<String>,
         allowed: impl Fn(&WorldContext, &RouteNode) -> bool,
     ) -> Option<String> {
+        self.free_place_where(input, inputs, off, false, allowed)
+    }
+
+    /// As [`Self::free_wait_node_where`], among the wait nodes or, with
+    /// `plain`, among [`WorldContext::yield_nodes`], which any model may stand
+    /// on.
+    fn free_place_where(
+        &self,
+        input: &RobotInput,
+        inputs: &[RobotInput],
+        off: &BTreeSet<String>,
+        plain: bool,
+        allowed: impl Fn(&WorldContext, &RouteNode) -> bool,
+    ) -> Option<String> {
         let world = self.world.as_ref()?;
         let starts = world.starts(input);
         if starts.is_empty() {
@@ -9024,16 +9090,26 @@ impl FleetCore {
             .iter()
             .filter_map(|(node, _)| node.as_deref())
             .collect();
-        let candidates: Vec<(WaitTier, &RouteNode)> = world
-            .wait_nodes()
-            .into_iter()
-            .filter(|n| !chargers.contains(&n.id.as_str()) && allowed(world, n))
-            .filter_map(|n| {
-                world
-                    .wait_tier(n, input.model_id.as_deref())
-                    .map(|tier| (tier, n))
-            })
-            .collect();
+        let usable = |n: &&RouteNode| !chargers.contains(&n.id.as_str()) && allowed(world, n);
+        let candidates: Vec<(WaitTier, &RouteNode)> = if plain {
+            world
+                .yield_nodes()
+                .into_iter()
+                .filter(usable)
+                .map(|n| (WaitTier::Open, n))
+                .collect()
+        } else {
+            world
+                .wait_nodes()
+                .into_iter()
+                .filter(usable)
+                .filter_map(|n| {
+                    world
+                        .wait_tier(n, input.model_id.as_deref())
+                        .map(|tier| (tier, n))
+                })
+                .collect()
+        };
         // Where the robot's model may wait nowhere, the robots that keep nodes
         // need not be read: each is a lookup, for each robot judged.
         if candidates.is_empty() {
@@ -14517,8 +14593,10 @@ impl FleetCore {
     /// move, judged by traffic like any other, so an idle robot in its way is
     /// moved in turn and a row of them clears one after another; one already
     /// on its way is not moved again, and a node another robot is sent to is
-    /// never picked, so the row ends. With no such node the robot stays and
-    /// the held one waits. See ADR-097.
+    /// never picked, so the row ends. With no such wait node free and the
+    /// site's [`GiveWayTo::FreeNode`], a plain node by the same rules (see
+    /// [`WorldContext::yield_nodes`]). With none the robot stays and the held
+    /// one waits. See ADR-097 and ADR-103.
     ///
     /// Runs after allocation and leaves out the robots `given` work this tick:
     /// a robot that just let a move go, called back for work, stands where it
@@ -14565,16 +14643,25 @@ impl FleetCore {
             let reach = body_reach(input);
             let waiting: Vec<Uuid> = holds.iter().map(|h| h.waiting).collect();
             let field = holds.iter().any(|h| h.field.is_some());
-            let Some(node) = self.free_wait_node_where(input, inputs, &off, |world, n| {
+            let clears = |world: &WorldContext, n: &RouteNode| {
                 let at = (n.position.x, n.position.y);
                 holds.iter().all(|h| {
                     !h.route.contains(&n.id)
+                        && !world.inside_a_lane_of(&n.id, &h.route)
                         && !world.zones.iter().any(|z| {
                             h.zones.contains(&z.id) && z.polygon.contains_point(at.0, at.1)
                         })
                         && h.field.is_none_or(|f| f.ahead(at, reach).is_none())
                 })
-            }) else {
+            };
+            let Some(node) = self
+                .free_wait_node_where(input, inputs, &off, clears)
+                .or_else(|| {
+                    (self.site.give_way_to == GiveWayTo::FreeNode)
+                        .then(|| self.free_place_where(input, inputs, &off, true, clears))
+                        .flatten()
+                })
+            else {
                 if !self.unpushed.contains(&blocker) {
                     tracing::info!(robot = %blocker, ?waiting, field, "an idle robot in the way has no wait node to be moved aside to that clears it");
                 }
@@ -19023,12 +19110,17 @@ impl FleetCore {
             {
                 continue;
             }
-            let sent = self.reroutes.get(&task);
             if waited < self.site.reroute_after_ms
                 || self.reroute_cancels.contains_key(&task)
                 || self.yield_cancels.contains_key(&task)
-                || sent.is_some_and(|s| off.is_subset(s))
             {
+                continue;
+            }
+            // Sent round these nodes already and held by them again: going
+            // round frees nothing, so the ring is one for giving way.
+            let sent = self.reroutes.get(&task);
+            if sent.is_some_and(|s| off.is_subset(s)) {
+                self.no_way_round.insert(robot);
                 continue;
             }
             let Some(target) = self
@@ -19046,6 +19138,13 @@ impl FleetCore {
                 .filter(|node| stood_on.contains(node.as_str()))
                 .cloned()
                 .collect();
+            // Kept off nodes its route ahead never meets, the robot would be
+            // planned the same way again: no way round.
+            let ahead = self.route_ahead(input);
+            if !off.iter().any(|node| ahead.contains(node)) {
+                self.no_way_round.insert(robot);
+                continue;
+            }
             keep_off.extend(off);
             let doors = self.door_detours.get(&task).cloned().unwrap_or_default();
             let way_round = self
@@ -19165,8 +19264,10 @@ impl FleetCore {
     /// [`LadenYield`]). The wait node is one on none of the other robots'
     /// routes ahead (see [`Self::route_ahead`]), reached keeping off the nodes
     /// they hold, so the move frees their
-    /// way without crossing it. With none, the ring waits under the stall
-    /// alarm for a person.
+    /// way without crossing it, and never the node it stands on. With no
+    /// such wait node free and the site's [`GiveWayTo::FreeNode`], a plain
+    /// node by the same rules (see [`WorldContext::yield_nodes`]). With none,
+    /// the ring waits under the stall alarm for a person.
     ///
     /// A move of the fleet's own carries no work and is sent round or waited
     /// for instead. A ring whose robot was sent round or asked to give way and
@@ -19233,25 +19334,13 @@ impl FleetCore {
                 let Some(input) = inputs.iter().find(|i| i.robot_id == robot) else {
                     continue;
                 };
-                let others: Vec<&RobotInput> = inputs
-                    .iter()
-                    .filter(|i| i.robot_id != robot && ring.contains(&i.robot_id))
-                    .collect();
-                let off: BTreeSet<String> = others
-                    .iter()
-                    .flat_map(|other| self.nodes_held_ahead(other))
-                    .collect();
-                let ways: Vec<Vec<String>> =
-                    others.iter().map(|other| self.route_ahead(other)).collect();
-                let Some(node) = self.free_wait_node_where(input, inputs, &off, |_, n| {
-                    ways.iter().all(|way| !way.contains(&n.id))
-                }) else {
+                let Some((node, off)) = self.give_way_place(input, inputs, &ring) else {
                     continue;
                 };
                 if fielded.is_empty() {
-                    tracing::warn!(%robot, %task, %node, ?ring, "robots face each other with no way round: one gives way to a wait node");
+                    tracing::warn!(%robot, %task, %node, ?ring, "robots face each other with no way round: one gives way off the others' ways");
                 } else {
-                    tracing::warn!(%robot, %task, %node, ?ring, "a robot traffic holds stands in the protective field of the robot it waits for: it gives way to a wait node");
+                    tracing::warn!(%robot, %task, %node, ?ring, "a robot traffic holds stands in the protective field of the robot it waits for: it gives way off the others' ways");
                 }
                 self.note_course_change(input, Some(task));
                 self.yield_cancels.insert(task, GiveWay { node, off });
@@ -19267,6 +19356,49 @@ impl FleetCore {
             }
         }
         cancels
+    }
+
+    /// Where `input`'s robot gives way to the other robots of `ring`, with the
+    /// nodes its move keeps off, those they hold ahead: the nearest free wait
+    /// node on none of their routes ahead nor inside a lane those routes
+    /// drive, reached keeping off what they hold, and never the node it stands
+    /// on, which frees nothing; with none and the site's
+    /// [`GiveWayTo::FreeNode`], a plain node by the same rules. `None` where
+    /// it has nowhere to go.
+    fn give_way_place(
+        &mut self,
+        input: &RobotInput,
+        inputs: &[RobotInput],
+        ring: &[Uuid],
+    ) -> Option<(String, BTreeSet<String>)> {
+        let others: Vec<&RobotInput> = inputs
+            .iter()
+            .filter(|i| i.robot_id != input.robot_id && ring.contains(&i.robot_id))
+            .collect();
+        let off: BTreeSet<String> = others
+            .iter()
+            .flat_map(|other| self.nodes_held_ahead(other))
+            .collect();
+        let ways: Vec<Vec<String>> = others.iter().map(|other| self.route_ahead(other)).collect();
+        let at = self
+            .world
+            .as_ref()
+            .and_then(|w| w.node_at(input.position.0, input.position.1))
+            .map(str::to_owned);
+        let clear = |world: &WorldContext, n: &RouteNode| {
+            at.as_deref() != Some(n.id.as_str())
+                && ways
+                    .iter()
+                    .all(|way| !way.contains(&n.id) && !world.inside_a_lane_of(&n.id, way))
+        };
+        let node = self
+            .free_wait_node_where(input, inputs, &off, clear)
+            .or_else(|| {
+                (self.site.give_way_to == GiveWayTo::FreeNode)
+                    .then(|| self.free_place_where(input, inputs, &off, true, clear))
+                    .flatten()
+            })?;
+        Some((node, off))
     }
 
     /// The part of `input`'s robot's route still ahead of it: from the node it
@@ -19289,7 +19421,8 @@ impl FleetCore {
 
     /// Takes `event`, a robot's answer to the cancel that makes it give way
     /// (see [`Self::give_way`]), and says whether it was: the robot moves to
-    /// its wait node, its route kept off the nodes the robots it faced hold,
+    /// the node it gives way at, a wait node or a plain one, as a move to a
+    /// wait node, its route kept off the nodes the robots it faced hold,
     /// and its task goes out again once the move has ended. The robot stopped
     /// short of them, so nothing of the task's work is done.
     fn give_way_answer(&mut self, input: &RobotInput, event: &RobotTaskEvent) -> bool {

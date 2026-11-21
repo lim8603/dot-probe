@@ -98,11 +98,26 @@ pub enum LadenYield {
     Holds,
 }
 
+/// Where a robot giving way to others it faces steps aside to. See ADR-103.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GiveWayTo {
+    /// A wait node only: with none free, the robots wait under the stall
+    /// alarm for a person.
+    WaitNode,
+    /// A wait node first; with none free, a plain node off the others' ways
+    /// that is no dock, dock entry or door side. Robots stand on plain nodes
+    /// whenever traffic holds them, so this is no new place for one to stand.
+    #[default]
+    FreeNode,
+}
+
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Traffic {
     reroute_after_s: u64,
     laden: LadenYield,
+    give_way_to: GiveWayTo,
 }
 
 /// The site's options the fleet acts on.
@@ -136,6 +151,9 @@ pub struct SitePolicy {
     /// See [`LadenYield`]. `laden` of the document's `traffic` object.
     #[serde(skip)]
     pub laden_yield: LadenYield,
+    /// See [`GiveWayTo`]. `give_way_to` of the document's `traffic` object.
+    #[serde(skip)]
+    pub give_way_to: GiveWayTo,
 }
 
 #[derive(Deserialize)]
@@ -170,6 +188,7 @@ impl SitePolicy {
                 work_done: doc.work.when_done,
                 reroute_after_ms: doc.traffic.reroute_after_s.saturating_mul(1_000),
                 laden_yield: doc.traffic.laden,
+                give_way_to: doc.traffic.give_way_to,
                 ..doc.payload_hold
             })
             .map_err(|e| format!("policy_json: {e}"))
@@ -191,6 +210,7 @@ mod tests {
             work_done: WorkDone::WaitNode,
             reroute_after_ms: 0,
             laden_yield: LadenYield::GivesWay,
+            give_way_to: GiveWayTo::FreeNode,
         };
         assert_eq!(SitePolicy::parse("").unwrap(), defaults);
         assert_eq!(SitePolicy::parse("{}").unwrap(), defaults);
@@ -209,7 +229,7 @@ mod tests {
                 "order_targets": "id",
                 "charge": {"when_done": "stay", "low_soc": 0.2},
                 "work": {"when_done": "stay"},
-                "traffic": {"reroute_after_s": 10, "laden": "holds"},
+                "traffic": {"reroute_after_s": 10, "laden": "holds", "give_way_to": "wait_node"},
                 "payload_hold": {
                     "min_grade": "L3",
                     "exception_report": "notify",
@@ -230,6 +250,7 @@ mod tests {
                 work_done: WorkDone::Stay,
                 reroute_after_ms: 10_000,
                 laden_yield: LadenYield::Holds,
+                give_way_to: GiveWayTo::WaitNode,
             }
         );
     }
@@ -245,6 +266,7 @@ mod tests {
         assert!(SitePolicy::parse(r#"{"traffic": {"reroute_after_s": -1}}"#).is_err());
         assert!(SitePolicy::parse(r#"{"traffic": {"reroute_after_s": 2.5}}"#).is_err());
         assert!(SitePolicy::parse(r#"{"traffic": {"laden": "never"}}"#).is_err());
+        assert!(SitePolicy::parse(r#"{"traffic": {"give_way_to": "anywhere"}}"#).is_err());
         assert!(SitePolicy::parse("[1, 2]").is_err());
     }
 }
