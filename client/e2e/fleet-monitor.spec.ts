@@ -992,6 +992,38 @@ test('monitor - the popup details show the wireless link a robot reports, and no
   await expect(page.locator('[data-popup-link]')).toHaveCount(0);
 });
 
+test('monitor - on a map too low for a popup head and actions, the popup scrolls whole and both stay reachable', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const live = await seedLiveSolution(request, cleanup);
+  await mockFleetSocket(page, frame({ robots: [{ ...READY_ROBOT, ...BELOW_MIDDLE }] }));
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+  await page.locator('[data-chip="robot"]').click();
+  await page.getByRole('option').filter({ hasText: READY_ROBOT.serial_number }).click();
+  const close = page.getByRole('button', { name: ko.popup.close });
+  await expect(close).toBeVisible();
+
+  // The window shrinks under the open popup until the map is lower than the popup's head and
+  // actions together. The head, with the close button, stays on the map; the actions are a scroll
+  // away inside the popup rather than cut off.
+  await page.setViewportSize({ width: 1280, height: 420 });
+  const map = page.getByTestId('layout-canvas');
+  await expect.poll(async () => (await map.boundingBox())?.height ?? 0).toBeLessThan(260);
+  await expect
+    .poll(async () => {
+      const [mapBox, closeBox] = await Promise.all([map.boundingBox(), close.boundingBox()]);
+      if (!mapBox || !closeBox) return false;
+      return closeBox.y >= mapBox.y && closeBox.y + closeBox.height <= mapBox.y + mapBox.height;
+    })
+    .toBe(true);
+  await page.locator('[data-popup-follow]').click({ trial: true });
+  await close.click();
+  await expect(close).toHaveCount(0);
+});
+
 test('monitor - a laden robot without a sensor is marked, and confirming the same side only records it', async ({
   page,
   request,

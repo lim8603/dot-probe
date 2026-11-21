@@ -36,6 +36,7 @@ import { equipmentTypeName, systemName } from '../../lib/systemNames';
 
 import PageGuide from '../../components/layout/PageGuide';
 import { createLiveValue, type LiveValue, useLiveValue } from '../../hooks/liveValue';
+import { useUnsavedBackGuard } from '../../hooks/useUnsavedBackGuard';
 import { usePermission } from '../auth/usePermission';
 import { useAppDispatch } from '../../app/hooks';
 import { apiClient } from '../../api/client';
@@ -137,6 +138,9 @@ const TOOL_SHORTCUTS: Record<string, CanvasTool> = {
   e: 'equipment',
   m: 'measure',
 };
+
+/** `leaveTo` value for the browser's Back: there is no path, the guard knows where Back goes. */
+const LEAVE_BACK = 'back';
 
 export default function LayoutEditorView() {
   const { id } = useParams<{ id: string }>();
@@ -640,12 +644,18 @@ export default function LayoutEditorView() {
   }, [writeUnitPorts, overlay, history.doc, reset, dispatch, t]);
 
   // Leaving asks first when there are unsaved changes. The router is not a data router, so
-  // `useBlocker` is unavailable; in-app links inside the editor are intercepted on click in the
-  // capture phase instead.
+  // `useBlocker` is unavailable: in-app links inside the editor are intercepted on click in the
+  // capture phase, and the browser's Back goes through `useUnsavedBackGuard`. `leaveTo` is the
+  // path the user was going to, or `'back'` when it was Back.
   const [leaveTo, setLeaveTo] = useState<string | null>(null);
+  const backGuard = useUnsavedBackGuard(history.dirty, () => setLeaveTo(LEAVE_BACK));
   const requestLeave = (to: string) => {
     if (history.dirty) setLeaveTo(to);
-    else void navigate(to);
+    else void navigate(to, backGuard.exitOptions());
+  };
+  const stayInEditor = () => {
+    if (leaveTo === LEAVE_BACK) backGuard.stay();
+    setLeaveTo(null);
   };
   useEffect(() => {
     if (!history.dirty) return undefined;
@@ -1409,13 +1419,13 @@ export default function LayoutEditorView() {
         </Typography>
       </Stack>
 
-      <Dialog open={leaveTo !== null} onClose={() => setLeaveTo(null)} maxWidth="xs" fullWidth>
+      <Dialog open={leaveTo !== null} onClose={stayInEditor} maxWidth="xs" fullWidth>
         <DialogTitle sx={{ pb: 0.5 }}>{t('layoutEditor.leaveDialog.title')}</DialogTitle>
         <DialogContent>
           <Typography variant="body2">{t('layoutEditor.leaveDialog.message')}</Typography>
         </DialogContent>
         <DialogActions sx={{ px: 3, pb: 2 }}>
-          <Button variant="outlined" color="inherit" onClick={() => setLeaveTo(null)}>
+          <Button variant="outlined" color="inherit" onClick={stayInEditor}>
             {tc('action.cancel')}
           </Button>
           <Button
@@ -1425,7 +1435,8 @@ export default function LayoutEditorView() {
             onClick={() => {
               const to = leaveTo;
               setLeaveTo(null);
-              if (to) void navigate(to);
+              if (to === LEAVE_BACK) backGuard.leave();
+              else if (to) void navigate(to, backGuard.exitOptions());
             }}
           >
             {t('layoutEditor.leaveDialog.discard')}
