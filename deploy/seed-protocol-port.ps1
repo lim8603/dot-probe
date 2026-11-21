@@ -20,9 +20,13 @@
 #     The two start nodes are linked, so the background is one network.
 #
 #   - a two-level rack that trades no signals (the standard signal-less protocol,
-#     medium NONE), its dock N8 (14, 31.5) off cell 1's start node: ports pl-5-A1
+#     medium NONE), its dock N8 (14, 32.5) off cell 1's start node: ports pl-5-A1
 #     (300 mm) and pl-5-A1-L2 (1300 mm). Only a fork works it, so it is the first
 #     robot's when the stack runs with -Fork, and no conveyor robot is sent there.
+#     The dock stands 2 m from N1, past the 1.62 m a robot loaded with -DriveLimits'
+#     pallet needs: turning on N1 its fields reach 1.02 m round, and on N8 its body
+#     reaches 0.6 m back. Closer, the gate holds the two as one node, and a robot
+#     on N8 cuts every way through N1.
 #
 #   - with -CurveDrill, four corners off a hub CH (19, 20) both start nodes reach,
 #     each 10 m east from its start CkA, a 90 degree turn at CkC and 10 m on to CkB,
@@ -147,7 +151,7 @@ $cells = @(
 )
 # The rack's dock, north of cell 1's start node, and its two surfaces 0.4 m past
 # the contact node at the demo world's rack heights.
-$rack = @{ node = "N8"; x = 14; y = 31.5; from = "N1"; placement = "pl-5"; unit = "$name-rack"
+$rack = @{ node = "N8"; x = 14; y = 32.5; from = "N1"; placement = "pl-5"; unit = "$name-rack"
            offsets = [ordered]@{ "A1" = @{ x = 400; y = 0; z = 300 }; "A1-L2" = @{ x = 400; y = 0; z = 1300 } } }
 # The curve drill's corners (-CurveDrill): where each starts, which way it turns
 # (1 = north, -1 = south), the radius it is rounded off at (0 = square) and
