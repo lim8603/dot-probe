@@ -25,18 +25,18 @@ describe('fleetOpsHistory — foldSeverityCounts', () => {
     counts,
   });
 
-  it('folds Alarm grades exactly like severityOf (Emergency/Critical=critical, Warning=warning, rest=info)', () => {
+  it('folds Alarm grades exactly like severityOf (Danger and above=critical, Warning=warning, rest=info)', () => {
     const c = foldSeverityCounts(
       summary([
         { category: 'Alarm', grade: 'Critical', count: 2 },
         { category: 'Alarm', grade: 'Emergency', count: 1 },
         { category: 'Alarm', grade: 'Warning', count: 3 },
-        { category: 'Alarm', grade: 'Danger', count: 4 }, // severityOf → info
+        { category: 'Alarm', grade: 'Danger', count: 4 }, // → critical
         { category: 'Alarm', grade: 'Caution', count: 5 }, // → info
         { category: 'Alarm', grade: null, count: 1 }, // → info
       ]),
     );
-    expect(c).toEqual({ critical: 3, warning: 3, info: 10 });
+    expect(c).toEqual({ critical: 7, warning: 3, info: 6 });
   });
 
   it('ignores non-Alarm lanes', () => {

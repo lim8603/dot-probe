@@ -61,7 +61,7 @@ import {
   type FeedFilter,
   type RewindSpeed,
 } from './fleetSlice';
-import { computeFleetKpi, recentAlarms } from './fleetKpi';
+import { computeFleetKpi, stripAlarms } from './fleetKpi';
 import KpiStrip from './KpiStrip';
 import {
   fetchHeldMissions,
@@ -826,10 +826,8 @@ export default function FleetView() {
   );
   // The alarms' "now" is the latest frame when live and the playhead during rewind.
   const stripNowMs = frame ? rewind.playheadMs : simTimeMs;
-  const stripAlarms = useMemo(
-    () => recentAlarms(displayTimeline, stripNowMs),
-    [displayTimeline, stripNowMs],
-  );
+  // Standing critical alarms take the strip; the frame's list is the playhead's during rewind.
+  const standingCritical = useMemo(() => stripAlarms(displayAlarms), [displayAlarms]);
   const stripTimeOf = useCallback(
     (simMs: number) => {
       const wall = toWall(simMs);
@@ -1150,7 +1148,7 @@ export default function FleetView() {
               <KpiStrip
                 kpi={kpi}
                 throughput={live ? throughput : null}
-                alarms={stripAlarms}
+                alarms={standingCritical}
                 rewindAt={playClock}
                 timeOf={stripTimeOf}
                 robotName={stripRobotName}
