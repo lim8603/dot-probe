@@ -82,7 +82,11 @@ from pio_step_drill import Stream
 from robot_sim_orders import grpc
 
 ROBOT_SIM = "http://127.0.0.1:21111"
-NODES = {"N1": (14, 30), "N3": (14, 10), "CH": (19, 20), "N2": (18, 30), "N6": (18, 10)}
+NODES = {"N1": (14, 30), "N3": (14, 10), "CH": (19, 20), "N2": (18, 30), "N6": (18, 10),
+         "W1": (3, 20)}
+# How long the robots are watched after a move home ends, s: the fleet sends a
+# robot that has just arrived aside within a tick or two.
+HOME_SETTLE_S = 3.0
 C1, C2 = "CONDUIT-01", "CONDUIT-02"
 SEED_SOLUTION = "dev-robot-cells"
 CELLS = {C1: {"pick": "pl-1-A1", "drop": "pl-2-A1"}, C2: {"pick": "pl-3-A1", "drop": "pl-4-A1"}}
@@ -199,6 +203,14 @@ class World:
         r = self.robot.get(serial)
         x, y = NODES[node]
         return r is not None and math.hypot(r["x"] - x, r["y"] - y) <= AT_M
+
+    def where(self, serial: str) -> str:
+        """The node `serial` stands at, or its position where it is at none."""
+        r = self.robot.get(serial)
+        if r is None:
+            return "nowhere heard"
+        node = next((n for n in NODES if self.at(serial, n)), None)
+        return node or f"({r['x']:.1f}, {r['y']:.1f})"
 
     def near(self, serial: str, node: str) -> float:
         r = self.robot[serial]
@@ -330,10 +342,21 @@ def hold(w: World, seconds: float) -> None:
 
 
 def home(w: World, timeout_s: float) -> list[str]:
-    """Sends each robot not at its start node back there; what went wrong."""
-    orders = {s: move(w, s, n) for s, n in ((C1, "N1"), (C2, "N3")) if not w.at(s, n)}
+    """Sends each robot not at its start node back there; what went wrong.
+
+    A move that completed is not enough: the fleet may send a robot that has
+    just arrived aside to a wait node, and the next scene would then start
+    from places it does not assume. Each robot is looked at once the frames
+    have settled, and one away from its start node is a failure naming where
+    it stands.
+    """
+    starts = ((C1, "N1"), (C2, "N3"))
+    orders = {s: move(w, s, n) for s, n in starts if not w.at(s, n)}
     ends = settle(w, orders, timeout_s)
-    return [f"back home: {s} {e}" for s, e in ends.items() if e != "ORDER_COMPLETED"]
+    f = [f"back home: {s} {e}" for s, e in ends.items() if e != "ORDER_COMPLETED"]
+    hold(w, HOME_SETTLE_S)
+    f += [f"back home: {s} at {w.where(s)}" for s, n in starts if not w.at(s, n)]
+    return f
 
 
 def collisions(bearer: str) -> list[dict]:
