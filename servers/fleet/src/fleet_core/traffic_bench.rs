@@ -1595,6 +1595,41 @@ fn a_pocket_whose_mouth_is_another_s_end() {
     }
 }
 
+/// A robot sent from `Q` through the hub `X` to the pocket's mouth `M`, with
+/// another idle at `X`, in its way. The only wait node, `W`, is reached
+/// through `M` alone: moved there, the idle robot would hold the node the
+/// other drives to, then be shut in once the other stands on it. On a site
+/// that lets robots step aside to plain nodes it steps aside off the way
+/// instead, and both are free; on one that keeps them to wait nodes, `W` is
+/// still taken over the robot sent waiting for good.
+#[test]
+fn an_idle_robot_is_not_moved_aside_past_where_the_waiting_one_stops() {
+    let (nodes, links) = pocket_with_a_hub();
+    let scene = || {
+        Scene::new(nodes.clone(), &links, Vec::new())
+            .sent("B", &["Q", "X", "M"])
+            .idle("A", "X")
+    };
+    for reversed in [false, true] {
+        let outcome = scene().run_whole(reversed);
+        assert!(
+            outcome.clash.is_none() && outcome.stuck.is_empty(),
+            "{outcome:#?}"
+        );
+        assert!(
+            !outcome
+                .stood
+                .get("A")
+                .is_some_and(|nodes| nodes.contains("W")),
+            "stepped aside off the way, not past M: {outcome:#?}"
+        );
+
+        let outcome = scene().aside_to_wait_nodes_only().run_whole(reversed);
+        assert!(outcome.clash.is_none(), "{outcome:#?}");
+        assert!(!outcome.stuck.contains_key("B"), "{outcome:#?}");
+    }
+}
+
 /// A ring of three robots at `A0`, `B0` and `C0` on a one-way ring, each
 /// with the next one's node next and no way round, and a dead-end wait node
 /// `W` off `A0`. The robot at `B0` set off from `W` and has driven past `A0`:
@@ -3217,7 +3252,7 @@ fn an_undelivered_stop_of_an_ended_move_keeps_the_course_change() {
         assert!(!core.may_change_course(&turned, false));
 
         let stop = core
-            .judge_reported_task(robot, Some(old), false)
+            .judge_reported_task(robot, Some(old), false, turned.handover.heard_wall_ms)
             .expect("the ended move the robot reports is stopped");
         assert_eq!(stop.interrupt, Interrupt::CancelTask { task_id: old });
         if forgotten {

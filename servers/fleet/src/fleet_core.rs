@@ -3634,6 +3634,35 @@ const ENDED_TASK_RETENTION: usize = 4096;
 /// for a person (sim ms).
 pub const ENDED_TASK_GRACE_MS: u64 = 5_000;
 
+/// A stop the fleet told a robot for an ended task the robot reported.
+///
+/// The grace runs from the first report heard after the stop, not from the
+/// stop: a robot whose link dropped as it was told has not heard it, and
+/// until it is heard again its report is the one it sent before.
+#[derive(Debug, Clone, Copy)]
+struct EndedStop {
+    /// The robot's last-heard mark (`HandoverInput::heard_wall_ms`) when it
+    /// was told. Only compared: a newer report changes it.
+    heard: Option<i64>,
+    /// When (sim ms) the first report newer than the stop came, if one has;
+    /// the stop itself where the robot has no mark.
+    since: Option<u64>,
+}
+
+/// Whether a robot sent to wait or to step aside may reach its place past
+/// the node another robot's route ends at.
+///
+/// A place past such an end, or one only that end leads to, has the robot
+/// hold the very node the other drives to, and once the other stands there,
+/// shuts it in, to be let out only by moving the other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OthersEnds {
+    /// Keep those ends off: the place is reached without passing any.
+    KeepOff,
+    /// Take the place however it is reached.
+    Pass,
+}
+
 /// How long a robot that would otherwise stand for good, held in a ring of
 /// waits or idle in a held robot's way, stands at the node where the fleet
 /// already changed its course before it is changed there again (sim ms). A
@@ -5458,8 +5487,9 @@ pub struct FleetCore {
     /// [`ENDED_TASK_RETENTION`]): a robot still on one is told to stop rather
     /// than taken for a stranger. The ledger seeds it at a restore.
     ended_tasks: (std::collections::VecDeque<Uuid>, HashSet<Uuid>),
-    /// When (sim ms) each robot was told to stop an ended task it reported.
-    ended_stops: HashMap<(Uuid, Uuid), u64>,
+    /// Each robot told to stop an ended task it reported, with what starts
+    /// its grace.
+    ended_stops: HashMap<(Uuid, Uuid), EndedStop>,
     /// Standing active-alarm store — the robot fault axis. See ADR-054.
     ///
     /// Each tick reconciles every robot's reported alarm set into it, so it always
@@ -9077,21 +9107,84 @@ impl FleetCore {
     /// nearer that one is, so a robot waits by the work of its kind (see
     /// [`WaitTier`] and ADR-104). A charger's own place is never one: the move
     /// is there to clear the charger. Another robot is being sent to a node
-    /// when its route, of whatever work, ends there.
+    /// when its route, of whatever work, ends there; nor is one reached past
+    /// such an end (see [`OthersEnds::KeepOff`]): a robot not in the way
+    /// looks again later rather than be shut in.
     fn free_wait_node(&self, input: &RobotInput, inputs: &[RobotInput]) -> Option<String> {
-        self.free_wait_node_where(input, inputs, &BTreeSet::new(), |_, _| true)
+        self.free_wait_node_where(
+            input,
+            inputs,
+            &BTreeSet::new(),
+            OthersEnds::KeepOff,
+            |_, _| true,
+        )
     }
 
     /// [`Self::free_wait_node`] among the wait nodes `allowed` lets through,
-    /// reached keeping off the nodes `off`.
+    /// reached keeping off the nodes `off`, and the other robots' route ends
+    /// as `ends` says.
     fn free_wait_node_where(
         &self,
         input: &RobotInput,
         inputs: &[RobotInput],
         off: &BTreeSet<String>,
+        ends: OthersEnds,
         allowed: impl Fn(&WorldContext, &RouteNode) -> bool,
     ) -> Option<String> {
-        self.free_place_where(input, inputs, off, false, allowed)
+        self.free_place_where(input, inputs, off, false, ends, allowed)
+    }
+
+    /// `off` and, beyond it, the node each other robot's route ends at, but
+    /// one `input`'s robot starts from: what a move keeps off so as not to
+    /// pass another robot's route end. See [`OthersEnds`].
+    fn off_past_ends(&self, input: &RobotInput, off: &BTreeSet<String>) -> BTreeSet<String> {
+        let starts = self
+            .world
+            .as_ref()
+            .map(|world| world.starts(input))
+            .unwrap_or_default();
+        let mut kept = off.clone();
+        kept.extend(
+            self.routes
+                .iter()
+                .filter(|(robot, _)| **robot != input.robot_id)
+                .filter_map(|(_, route)| route.last())
+                .filter(|end| !starts.iter().any(|(start, _)| start == *end))
+                .cloned(),
+        );
+        kept
+    }
+
+    /// Where `input`'s robot, in other robots' way, steps aside, with the nodes
+    /// its move keeps off: a free wait node `allowed` lets through, then, on a
+    /// site that lets robots step aside to plain nodes
+    /// ([`GiveWayTo::FreeNode`]), a plain node, each first among the places
+    /// reached without passing another robot's route end and only then among
+    /// the rest. A robot shut in behind one that got through beats one left in
+    /// the way. `None` where it has nowhere to go.
+    fn aside_place(
+        &self,
+        input: &RobotInput,
+        inputs: &[RobotInput],
+        off: &BTreeSet<String>,
+        allowed: impl Fn(&WorldContext, &RouteNode) -> bool + Copy,
+    ) -> Option<(String, BTreeSet<String>)> {
+        [OthersEnds::KeepOff, OthersEnds::Pass]
+            .into_iter()
+            .find_map(|ends| {
+                let node = self
+                    .free_wait_node_where(input, inputs, off, ends, allowed)
+                    .or_else(|| {
+                        (self.site.give_way_to == GiveWayTo::FreeNode)
+                            .then(|| self.free_place_where(input, inputs, off, true, ends, allowed))
+                            .flatten()
+                    })?;
+                let off = match ends {
+                    OthersEnds::KeepOff => self.off_past_ends(input, off),
+                    OthersEnds::Pass => off.clone(),
+                };
+                Some((node, off))
+            })
     }
 
     /// As [`Self::free_wait_node_where`], among the wait nodes or, with
@@ -9103,6 +9196,7 @@ impl FleetCore {
         inputs: &[RobotInput],
         off: &BTreeSet<String>,
         plain: bool,
+        ends: OthersEnds,
         allowed: impl Fn(&WorldContext, &RouteNode) -> bool,
     ) -> Option<String> {
         let world = self.world.as_ref()?;
@@ -9167,6 +9261,14 @@ impl FleetCore {
                         .any(|partner| taken(partner))
             })
             .collect();
+        let kept;
+        let off = match ends {
+            OthersEnds::KeepOff => {
+                kept = self.off_past_ends(input, off);
+                &kept
+            }
+            OthersEnds::Pass => off,
+        };
         let starts: Vec<(&String, f64)> = starts
             .iter()
             .filter(|(start, _)| !off.contains(start))
@@ -14693,14 +14795,7 @@ impl FleetCore {
                             && h.field.is_none_or(|f| f.ahead(at, reach).is_none())
                     })
             };
-            let Some(node) = self
-                .free_wait_node_where(input, inputs, &off, clears)
-                .or_else(|| {
-                    (self.site.give_way_to == GiveWayTo::FreeNode)
-                        .then(|| self.free_place_where(input, inputs, &off, true, clears))
-                        .flatten()
-                })
-            else {
+            let Some((node, off)) = self.aside_place(input, inputs, &off, clears) else {
                 if !self.unpushed.contains(&blocker) {
                     tracing::info!(robot = %blocker, ?waiting, field, "an idle robot in the way has no wait node to be moved aside to that clears it");
                 }
@@ -15008,9 +15103,13 @@ impl FleetCore {
             let Some(other) = inputs.iter().find(|i| i.robot_id == robot) else {
                 continue;
             };
-            let Some(node) =
-                self.free_wait_node_where(other, inputs, &BTreeSet::new(), |_, n| n.id != at)
-            else {
+            let Some(node) = self.free_wait_node_where(
+                other,
+                inputs,
+                &BTreeSet::new(),
+                OthersEnds::KeepOff,
+                |_, n| n.id != at,
+            ) else {
                 continue;
             };
             tracing::info!(robot = %robot, node = %node, freed = %at, r#for = %input.robot_id, "moving an idle robot to another wait node to free one for a robot with none");
@@ -16130,7 +16229,12 @@ impl FleetCore {
                 .reported_executing
                 .filter(|task| self.reported_task_variant(input.robot_id, *task) == Some("ended"))
                 .or(input.reported_task);
-            stops.extend(self.judge_reported_task(input.robot_id, executing, input.silent));
+            stops.extend(self.judge_reported_task(
+                input.robot_id,
+                executing,
+                input.silent,
+                input.handover.heard_wall_ms,
+            ));
             self.reconcile_mission_progress(
                 input.robot_id,
                 input.reported_task,
@@ -16314,20 +16418,24 @@ impl FleetCore {
     /// Compare the task `robot_id` reports it is on with what the fleet holds,
     /// the other half of taking a robot's report back (ADR-051). The same live
     /// task, or none: nothing to do. Work that ended: the robot is told to stop,
-    /// once, and one that keeps it past [`ENDED_TASK_GRACE_MS`] is for a person.
-    /// A task the fleet does not hold, or one pinned to another robot: a
-    /// person's (`robot_task_mismatch`); the robot stays out of assignment while
-    /// it reports a task.
+    /// once, and one heard keeping it past [`ENDED_TASK_GRACE_MS`] is for a
+    /// person. A task the fleet does not hold, or one pinned to another robot:
+    /// a person's (`robot_task_mismatch`); the robot stays out of assignment
+    /// while it reports a task.
     ///
     /// A `silent` robot's report is the last it sent before it went quiet, so it
     /// is not judged until the robot is heard again: an alarm already standing
     /// stays, and a stop it could not hear is told again once it is heard, its
-    /// grace counted from then.
+    /// grace counted from then. The same holds short of the offline threshold:
+    /// the grace starts with the first report newer than the stop (`heard`, the
+    /// robot's last-heard mark), so a robot whose link dropped as it was told is
+    /// not taken for one that kept its task.
     fn judge_reported_task(
         &mut self,
         robot_id: Uuid,
         executing: Option<Uuid>,
         silent: bool,
+        heard: Option<i64>,
     ) -> Option<InterruptIntent> {
         if silent {
             self.ended_stops.retain(|(robot, _), _| *robot != robot_id);
@@ -16339,19 +16447,32 @@ impl FleetCore {
             .retain(|(robot, task), _| *robot != robot_id || Some(*task) == executing);
         let variant = executing.and_then(|task| self.reported_task_variant(robot_id, task));
         let (variant, stop) = match (variant, executing) {
-            (Some("ended"), Some(task)) => match self.ended_stops.get(&(robot_id, task)) {
+            (Some("ended"), Some(task)) => match self.ended_stops.get_mut(&(robot_id, task)) {
                 None => {
-                    self.ended_stops.insert((robot_id, task), now_ms);
+                    // With no mark to tell reports apart, the grace runs from
+                    // the stop.
+                    let since = heard.is_none().then_some(now_ms);
+                    self.ended_stops
+                        .insert((robot_id, task), EndedStop { heard, since });
                     let stop = InterruptIntent {
                         robot_id,
                         interrupt: Interrupt::CancelTask { task_id: task },
                     };
                     (None, Some(stop))
                 }
-                Some(told) if now_ms.saturating_sub(*told) > self.stop_grace_ms(robot_id, task) => {
-                    (Some("ended_kept"), None)
+                Some(told) => {
+                    if told.since.is_none() && told.heard != heard {
+                        told.since = Some(now_ms);
+                    }
+                    let since = told.since;
+                    let grace = self.stop_grace_ms(robot_id, task);
+                    match since {
+                        Some(since) if now_ms.saturating_sub(since) > grace => {
+                            (Some("ended_kept"), None)
+                        }
+                        _ => (None, None),
+                    }
                 }
-                Some(_) => (None, None),
             },
             (variant, _) => (variant, None),
         };
@@ -19402,8 +19523,9 @@ impl FleetCore {
     /// node on none of their routes ahead nor inside a lane those routes
     /// drive, reached keeping off what they hold, and never the node it stands
     /// on, which frees nothing; with none and the site's
-    /// [`GiveWayTo::FreeNode`], a plain node by the same rules. `None` where
-    /// it has nowhere to go.
+    /// [`GiveWayTo::FreeNode`], a plain node by the same rules; each first
+    /// among the places reached without passing another robot's route end (see
+    /// [`Self::aside_place`]). `None` where it has nowhere to go.
     fn give_way_place(
         &mut self,
         input: &RobotInput,
@@ -19430,14 +19552,7 @@ impl FleetCore {
                     .iter()
                     .all(|way| !way.contains(&n.id) && !world.inside_a_lane_of(&n.id, way))
         };
-        let node = self
-            .free_wait_node_where(input, inputs, &off, clear)
-            .or_else(|| {
-                (self.site.give_way_to == GiveWayTo::FreeNode)
-                    .then(|| self.free_place_where(input, inputs, &off, true, clear))
-                    .flatten()
-            })?;
-        Some((node, off))
+        self.aside_place(input, inputs, &off, clear)
     }
 
     /// The part of `input`'s robot's route still ahead of it: from the node it
@@ -20268,6 +20383,39 @@ pub(crate) mod tests {
         assert!(stop_sent(&heard, robot, ended), "told again once heard");
         assert_eq!(task_mismatch(&core, robot), None);
         for _ in 0..ticks {
+            core.begin_tick(std::slice::from_ref(&on_it));
+        }
+        assert_eq!(task_mismatch(&core, robot).as_deref(), Some("ended_kept"));
+    }
+
+    /// A robot whose link dropped as it was told to stop keeps sending
+    /// nothing new: short of the offline threshold it is not yet silent, and
+    /// its report is still the one from before the stop. It is not taken for
+    /// one that kept its task however long that lasts; the grace starts with
+    /// the first report after the stop.
+    #[test]
+    fn a_robot_unheard_since_it_was_told_to_stop_is_not_a_person_s_yet() {
+        let mut core = core_with_world();
+        let robot = Uuid::new_v4();
+        let ended = Uuid::new_v4();
+        core.note_ended_tasks([ended]);
+        let mut on_it = input(robot, 0.0, 0.0, false);
+        on_it.reported_task = Some(ended);
+        on_it.handover.heard_wall_ms = Some(1_000);
+        assert!(stop_sent(
+            &core.begin_tick(std::slice::from_ref(&on_it)),
+            robot,
+            ended
+        ));
+
+        let ticks = ENDED_TASK_GRACE_MS / DEFAULT_TICK_DT_MS + 2;
+        for _ in 0..2 * ticks {
+            core.begin_tick(std::slice::from_ref(&on_it));
+        }
+        assert_eq!(task_mismatch(&core, robot), None, "nothing heard since");
+
+        for k in 0..ticks {
+            on_it.handover.heard_wall_ms = Some(2_000 + i64::try_from(k).unwrap());
             core.begin_tick(std::slice::from_ref(&on_it));
         }
         assert_eq!(task_mismatch(&core, robot).as_deref(), Some("ended_kept"));
