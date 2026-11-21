@@ -214,7 +214,12 @@ class Restarts:
                str(REPO / "deploy" / "run-local-stack.ps1"), "-RestartFleet", "-Plaintext", "-NoPatrol"]
         if self.sw_instance_id:
             cmd += ["-SwInstanceId", self.sw_instance_id]
-        out = subprocess.run(cmd, capture_output=True, text=True, errors="replace", check=False).stdout
+        # The started fleet inherits the script's output handles: read through a
+        # pipe, the output would not end until the new fleet does.
+        out_path = STACK / f"fleet-restart-{self.count}.out"
+        with open(out_path, "wb") as out_file:
+            subprocess.run(cmd, stdout=out_file, stderr=subprocess.STDOUT, check=False)
+        out = out_path.read_text(errors="replace")
         banner = next((line.strip() for line in out.splitlines() if "restart recovery" in line), None)
         self.banners.append(banner or "")
         self.w.say(f"fleet started again: {banner or 'no recovery banner'}")
