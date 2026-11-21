@@ -62,6 +62,64 @@ class FleetLogTest(unittest.TestCase):
         self.assertEqual((m.group(1), m.group(2)), (C1_ID, TASK))
 
 
+class FleetLinesTest(unittest.TestCase):
+    """The lines the drill restarts on, as the fleet logs them: message first, fields after."""
+
+    def test_an_unanswered_dispatch_names_its_task_and_robot(self):
+        line = (f"2026-11-21T11:09:00.000001Z  WARN probe_fleet_server::fleet_core: no answer to a dispatch: "
+                f"held for the robot until it is heard task={TASK} robot={C1_ID}")
+        self.assertEqual(drill.NO_ANSWER.search(line).groups(), (TASK, C1_ID))
+
+    def test_a_door_left_open(self):
+        line = (f"2026-11-21T11:09:00.000001Z  WARN probe_fleet_server::fleet_core: a robot drove through a door "
+                f"and could not get it closed robot={C1_ID} door=pl-8 stage=2")
+        self.assertIsNotNone(drill.NOT_CLOSED.search(line))
+
+
+class ChargeFramesTest(unittest.TestCase):
+    def robot(self, x: float, y: float, battery: float, status: str = "Charging", velocity: float = 0.0,
+              task: str | None = TASK, route: list | None = None) -> dict:
+        return {"x": x, "y": y, "battery": battery, "status": status, "velocity": velocity,
+                "current_task": task, "route": route or []}
+
+    def test_charging_reads_a_rise_standing_at_the_charger(self):
+        charging = drill.Charging("CONDUIT-01")
+        self.assertFalse(charging(self.robot(12.5, 31.5, 0.300)))
+        self.assertFalse(charging(self.robot(12.5, 31.5, 0.302)))
+        self.assertTrue(charging(self.robot(12.5, 31.5, 0.306)))
+
+    def test_on_the_way_is_not_charging(self):
+        charging = drill.Charging("CONDUIT-01")
+        self.assertFalse(charging(self.robot(13.0, 30.0, 0.300, velocity=0.5)))
+        self.assertFalse(charging(self.robot(12.5, 31.5, 0.300)))
+        self.assertFalse(charging(self.robot(12.5, 31.5, 0.304)))
+
+    def test_on_its_way_to_charge_needs_a_route_to_its_charger_and_distance(self):
+        far = self.robot(3.0, 20.0, 0.29, route=["W1", "N3", "N1", "K1"])
+        self.assertTrue(drill.on_its_way_to_charge(far, "CONDUIT-01"))
+        self.assertFalse(drill.on_its_way_to_charge({**far, "x": 13.0, "y": 29.0}, "CONDUIT-01"))
+        self.assertFalse(drill.on_its_way_to_charge({**far, "route": ["W1", "N3"]}, "CONDUIT-01"))
+        self.assertFalse(drill.on_its_way_to_charge({**far, "current_task": None}, "CONDUIT-01"))
+
+
+class TookAfterTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.log = drill.RobotLog.__new__(drill.RobotLog)
+        self.log.path = pathlib.Path(self.dir.name) / "robot-sim.log"
+        self.log.at = 0
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def test_only_a_take_after_the_link_came_back_counts(self):
+        self.log.path.write_text(
+            f"2026-11-21T11:09:01.000000Z  INFO probe_robot_server::fleet_link::mqtt: fleet link: took task {TASK} (navigate)\n")
+        self.assertTrue(drill.took_after(self.log, TASK, datetime(2026, 11, 21, 11, 9, 0)))
+        self.assertFalse(drill.took_after(self.log, TASK, datetime(2026, 11, 21, 11, 9, 2)))
+        self.assertFalse(drill.took_after(self.log, "other", datetime(2026, 11, 21, 11, 9, 0)))
+
+
 class CancelledAtTest(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
