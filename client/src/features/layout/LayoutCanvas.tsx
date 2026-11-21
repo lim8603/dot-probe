@@ -537,10 +537,19 @@ const NODE_DOT_RESOLUTION = 0.125;
 /** On the monitor a zone narrower than this on screen drops its name, which would spill past it. */
 const ZONE_LABEL_MIN_PX = 56;
 
-/** Point label, placed below the marker. */
-function pointLabel(text: string | undefined, color: string, offsetY = 16): Text | undefined {
+/**
+ * Point label, placed below the marker. Overlapping labels drop out (see the declutter effect);
+ * `keep` exempts one, for what is picked: the label of the thing being worked on never disappears.
+ */
+function pointLabel(text: string | undefined, color: string, offsetY = 16, keep = false): Text | undefined {
   return text
-    ? new Text({ text, font: SMALL_LABEL_FONT, fill: new Fill({ color }), offsetY })
+    ? new Text({
+        text,
+        font: SMALL_LABEL_FONT,
+        fill: new Fill({ color }),
+        offsetY,
+        ...(keep ? { declutterMode: 'none' as const } : {}),
+      })
     : undefined;
 }
 
@@ -1525,6 +1534,7 @@ export default function LayoutCanvas({
             })(),
             color,
             selected ? 20 : 18,
+            selected,
           ),
         }),
         new Style({
@@ -1578,16 +1588,20 @@ export default function LayoutCanvas({
     // `offLabel`: when the locale changes, the label word of disabled robots must be redrawn.
   }, [selectedRobotId, theme, extent, offLabel]);
 
-  // In the fleet view, overlapping point labels (nodes, equipment, robots) are decluttered: symbols
-  // are always drawn and only labels drop out. Robot discs are obstacles, so no other label lands
-  // on them. Zone names are not decluttered; one drops only when its zone is too narrow on screen
-  // (the zone style). The editor must show everything, so decluttering is off there.
+  // Overlapping point labels (nodes, equipment, robots) are decluttered, in the editor as on the
+  // monitor: symbols are always drawn and only labels drop out, since labels piled on one another
+  // read as none. A picked item's label is kept (`pointLabel`), and zooming in brings the rest back.
+  // Robot discs are obstacles, so no other label lands on them.
+  //
+  // Zone names join in the editor only. On the monitor a zone also carries its occupancy chip,
+  // which must never drop, so there a zone name drops only when its zone is too narrow on screen
+  // (the zone style).
   useEffect(() => {
     const layers = layersRef.current;
     const robotLayer = robotLayerRef.current;
     if (!layers || !robotLayer) return;
-    const group = subdued ? 'fleet-labels' : false;
-    for (const layer of [layers.nodes, layers.equipments, robotLayer]) layer.setDeclutter(group);
+    for (const layer of [layers.nodes, layers.equipments, robotLayer]) layer.setDeclutter('map-labels');
+    layers.zones.setDeclutter(subdued ? false : 'map-labels');
   }, [subdued, extent]);
 
   // Planned route (dashed + direction marks + destination ring) and trail (solid, fading tail), for
@@ -2016,6 +2030,7 @@ export default function LayoutCanvas({
                   font: LABEL_FONT,
                   fill: new Fill({ color: offColor }),
                   overflow: true,
+                  ...(selected ? { declutterMode: 'none' as const } : {}),
                 })
               : undefined;
           })(),
@@ -2072,7 +2087,13 @@ export default function LayoutCanvas({
         fill: new Fill({ color: alpha(color, theme.palette.mode === 'dark' ? 0.16 : 0.12) }),
         stroke: new Stroke({ color: selected ? selectedColor : color, width: selected ? 3.5 : 2.5 }),
         text: name
-          ? new Text({ text: name, font: LABEL_FONT, fill: new Fill({ color }), overflow: true })
+          ? new Text({
+              text: name,
+              font: LABEL_FONT,
+              fill: new Fill({ color }),
+              overflow: true,
+              ...(selected ? { declutterMode: 'none' as const } : {}),
+            })
           : undefined,
       });
     });
@@ -2158,7 +2179,7 @@ export default function LayoutCanvas({
             fill: new Fill({ color: theme.palette.background.paper }),
             stroke: new Stroke({ color, width: 2, lineDash: [2, 2] }),
           }),
-          text: pointLabel(offText(node.label, offLabel), offColor),
+          text: pointLabel(offText(node.label, offLabel), offColor, undefined, selected || pending),
         });
       }
 
@@ -2174,7 +2195,7 @@ export default function LayoutCanvas({
           }),
           stroke: new Stroke({ color, width: pending ? 3 : 2 }),
         }),
-        text: pointLabel(node.label, color),
+        text: pointLabel(node.label, color, undefined, selected || pending),
       });
     });
 
@@ -2268,6 +2289,8 @@ export default function LayoutCanvas({
           text: pointLabel(
             offText(equipment.label ?? equipment.equipment_type, offLabel),
             offColor,
+            undefined,
+            selected,
           ),
         });
       }
@@ -2349,7 +2372,7 @@ export default function LayoutCanvas({
           fill: new Fill({ color: alpha(color, 0.3) }),
           stroke: new Stroke({ color, width: 2 }),
         }),
-        text: pointLabel(equipment.label ?? equipment.equipment_type, color),
+        text: pointLabel(equipment.label ?? equipment.equipment_type, color, undefined, selected),
       });
     });
 

@@ -179,3 +179,15 @@ export function navIconFor(pathname: string): ComponentType<SvgIconProps> | unde
   }
   return best?.Icon;
 }
+
+/**
+ * Editors that take the whole window: no app bar, menu, breadcrumb or status bar, and left only by
+ * their own close button. The map is the work surface there, and every exit goes through the editor's
+ * unsaved-changes check; the app bar's alarm bell navigates without passing it.
+ */
+const FULL_SCREEN_PATHS = [/^\/solutions\/[^/]+\/layout\/?$/, /^\/master\/backgrounds\/[^/]+\/editor\/?$/];
+
+/** Whether `pathname` is a full-screen editor. */
+export function isFullScreenPath(pathname: string): boolean {
+  return FULL_SCREEN_PATHS.some((pattern) => pattern.test(pathname));
+}

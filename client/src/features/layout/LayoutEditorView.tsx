@@ -29,7 +29,7 @@ import {
   Tooltip,
   Typography,
 } from '@mui/material';
-import { Layers as LayersIcon, Lock as LockIcon, LockOpen as LockOpenIcon, PushPin as PushPinIcon, Redo as RedoIcon, Undo as UndoIcon, VisibilityOff as VisibilityOffIcon } from '../../components/icons';
+import { Layers as LayersIcon, Lock as LockIcon, LockOpen as LockOpenIcon, PushPin as PushPinIcon, Redo as RedoIcon, Undo as UndoIcon, Visibility as VisibilityIcon, VisibilityOff as VisibilityOffIcon } from '../../components/icons';
 import { useTranslation } from 'react-i18next';
 import { fs } from '../../theme/tokens';
 import { equipmentTypeName, systemName } from '../../lib/systemNames';
@@ -59,7 +59,7 @@ import {
   shortId,
 } from './editorCommands';
 import { EquipmentCard, LinkCard, NodeCard, PortCard, ZoneCard } from './editorCards';
-import { EDITOR_TOOLS, OVERLAY_LAYER_ICONS, OVERLAY_LAYER_KEYS, type OverlayLayerKey } from './editorTools';
+import { EDITOR_TOOLS, OVERLAY_LAYER_KEYS, type OverlayLayerKey } from './editorTools';
 import { formatCoordinate, formatScale } from './mapProjection';
 import {
   type OverlayPort,
@@ -126,7 +126,7 @@ const ALL_VISIBLE: Record<OverlayLayerKey, boolean> = {
   equipments: true,
 };
 
-/** Shortcut key → tool. The locked tool (coordinate) is not listed at all. */
+/** Shortcut key → tool. */
 const TOOL_SHORTCUTS: Record<string, CanvasTool> = {
   v: 'select',
   z: 'zone',
@@ -305,6 +305,7 @@ export default function LayoutEditorView() {
   // A live or retired solution refuses edits, so it opens read-only (ADR-020).
   const lifecycleLocked = pin.lifecycle !== null && pin.lifecycle !== 'draft';
   const readOnly = !canWrite || lifecycleLocked;
+  const shownTab = readOnly ? 'overlay' : panelTab;
 
   const doc = history.doc;
   // Selected items: every `ids` entry for a multi-selection, else the primary one. Items gone from
@@ -637,7 +638,7 @@ export default function LayoutEditorView() {
   }, [writeUnitPorts, overlay, history.doc, reset, dispatch, t]);
 
   // Leaving asks first when there are unsaved changes. The router is not a data router, so
-  // `useBlocker` is unavailable; in-app links (menu, breadcrumbs) are intercepted on click in the
+  // `useBlocker` is unavailable; in-app links inside the editor are intercepted on click in the
   // capture phase instead.
   const [leaveTo, setLeaveTo] = useState<string | null>(null);
   const requestLeave = (to: string) => {
@@ -742,7 +743,7 @@ export default function LayoutEditorView() {
         >
           {tc('action.close')}
         </Button>
-        <Typography variant="subtitle1" fontWeight={700} noWrap>
+        <Typography variant="subtitle1" component="h1" fontWeight={700} noWrap>
           {pin.solutionName || t('layoutEditor.untitled')}
         </Typography>
         {pin.lifecycle && (
@@ -782,6 +783,7 @@ export default function LayoutEditorView() {
              * told by the lock icon and text; the colour stays the secondary action grey.
              */}
             <Tooltip
+              describeChild
               title={
                 moveLocked
                   ? t('layoutEditor.moveLock.lockedTip')
@@ -855,66 +857,6 @@ export default function LayoutEditorView() {
       )}
 
       <Stack direction="row" sx={{ flex: 1, minHeight: 0 }}>
-        {/*
-         * Layer rail (56): background (locked, one icon) + five overlay layers (glyph + count; click
-         * toggles visibility; name in the tooltip). The tools live in the dock below the canvas.
-         */}
-        <Stack
-          alignItems="center"
-          spacing={0.75}
-          sx={{ flex: 'none', width: 56, py: 1.5, borderRight: 1, borderColor: 'divider', bgcolor: 'background.paper', overflowY: 'auto' }}
-          data-testid="editor-layer-rail"
-        >
-          <Tooltip
-            placement="right"
-            title={`${t('layoutEditor.layers.background')} — ${t('layoutEditor.layers.drawing')} · ${t('layoutEditor.layers.walls')}`}
-          >
-            <Box sx={{ position: 'relative', width: 40, height: 40, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'text.secondary' }}>
-              <LayersIcon fontSize="small" />
-              <LockIcon sx={{ position: 'absolute', right: 4, bottom: 4, fontSize: 11, color: 'probe.textFaint' }} />
-            </Box>
-          </Tooltip>
-          <Box sx={{ width: 28, borderTop: 1, borderColor: 'divider' }} />
-          {OVERLAY_LAYER_KEYS.map((key) => {
-            const visible = visibility[key];
-            const activeLayer = selection && `${selection.kind}s` === key;
-            const Glyph = OVERLAY_LAYER_ICONS[key];
-            const name = t(`layoutEditor.layers.${key}`);
-            return (
-              <Stack key={key} alignItems="center" spacing={0.25}>
-                <Tooltip
-                  placement="right"
-                  title={`${name} ${counts[key]} · ${visible ? t('layoutEditor.layers.shown') : t('layoutEditor.layers.hidden')}`}
-                >
-                  <IconButton
-                    aria-label={t('layoutEditor.layers.toggle', { name })}
-                    aria-pressed={visible}
-                    onClick={() => setVisibility((prev) => ({ ...prev, [key]: !prev[key] }))}
-                    sx={{
-                      width: 40,
-                      height: 40,
-                      border: 1,
-                      borderColor: activeLayer ? 'primary.main' : 'divider',
-                      bgcolor: visible ? 'probe.bgSelected' : 'transparent',
-                      color: visible ? 'primary.main' : 'text.disabled',
-                    }}
-                  >
-                    {visible ? <Glyph fontSize="small" /> : <VisibilityOffIcon fontSize="small" />}
-                  </IconButton>
-                </Tooltip>
-                <Typography
-                  variant="caption"
-                  fontWeight={700}
-                  color={counts[key] > 0 ? 'text.secondary' : 'probe.textFaint'}
-                  data-testid={`${key}-layer-count`}
-                >
-                  {counts[key]}
-                </Typography>
-              </Stack>
-            );
-          })}
-        </Stack>
-
         <Box sx={{ flex: 1, minWidth: 0, position: 'relative' }}>
           {overlay.loading ? (
             <Stack alignItems="center" justifyContent="center" sx={{ height: '100%' }}>
@@ -1019,35 +961,22 @@ export default function LayoutEditorView() {
               const Icon = entry.icon;
               const groupStart = index > 0 && EDITOR_TOOLS[index - 1].group !== entry.group;
               const viewOnlyTool = entry.id === 'select' || entry.id === 'measure';
-              const locked = !entry.available || (readOnly && !viewOnlyTool);
+              const locked = readOnly && !viewOnlyTool;
               const active = !locked && entry.id === tool;
               return (
                 <Stack key={entry.id} direction="row" alignItems="center" sx={{ gap: 0.5 }}>
                   {groupStart && <Divider orientation="vertical" flexItem sx={{ my: 0.75, mx: 0.25 }} />}
-                  <Tooltip
-                    title={
-                      entry.available
-                        ? `${t(`layoutEditor.tools.${entry.id}`)} (${entry.shortcut})`
-                        : // The coordinate system is not "coming later" but belongs to another screen:
-                          // the CRS is fixed per background version (ADR-028) and the background is
-                          // read-only here, so changing it means publishing a new version in master data.
-                          entry.id === 'coordinate'
-                          ? t('layoutEditor.tools.coordinateElsewhere')
-                          : t('layoutEditor.tools.comingSoon', {
-                              name: t(`layoutEditor.tools.${entry.id}`),
-                            })
-                    }
-                  >
+                  <Tooltip title={`${t(`layoutEditor.tools.${entry.id}`)} (${entry.shortcut})`}>
                     <span>
                       <IconButton
                         aria-label={t(`layoutEditor.tools.${entry.id}`)}
-                        // Delete and coordinate are one-shot actions; the others are tools that stay on.
-                        aria-pressed={entry.id === 'delete' || entry.id === 'coordinate' ? undefined : active}
+                        // Delete is a one-shot action; the others are tools that stay on.
+                        aria-pressed={entry.id === 'delete' ? undefined : active}
                         disabled={locked}
                         color={active ? 'primary' : 'default'}
                         onClick={() => {
                           if (entry.id === 'delete') handleDelete();
-                          else if (entry.id !== 'coordinate') chooseTool(entry.id);
+                          else chooseTool(entry.id);
                         }}
                         sx={{
                           width: 36,
@@ -1082,31 +1011,31 @@ export default function LayoutEditorView() {
           }}
         >
           {/*
-           * Two panel tabs, place first (on open). The mockup's policy tab is not built until its contract
-           * exists.
+           * Two panel tabs, place first (on open). Read-only there is nothing to place, and the header
+           * already says why, so the panel holds the properties alone. The mockup's policy tab is not
+           * built until its contract exists.
            */}
-          <ToggleButtonGroup
-            exclusive
-            fullWidth
-            value={panelTab}
-            onChange={(_, next: 'place' | 'overlay' | null) => {
-              if (next) setPanelTab(next);
-            }}
-            data-testid="editor-panel-tabs"
-          >
-            <ToggleButton value="place">{t('layoutEditor.panel.place')}</ToggleButton>
-            <ToggleButton value="overlay">{t('layoutEditor.panel.overlay')}</ToggleButton>
-          </ToggleButtonGroup>
+          {!readOnly && (
+            <ToggleButtonGroup
+              exclusive
+              fullWidth
+              value={panelTab}
+              onChange={(_, next: 'place' | 'overlay' | null) => {
+                if (next) setPanelTab(next);
+              }}
+              data-testid="editor-panel-tabs"
+            >
+              <ToggleButton value="place">{t('layoutEditor.panel.place')}</ToggleButton>
+              <ToggleButton value="overlay">{t('layoutEditor.panel.overlay')}</ToggleButton>
+            </ToggleButtonGroup>
+          )}
 
           {/*
            * Place tab: pick a master data instance and click the plan to place it (the editor never creates
            * instances, ADR-062). Picking comes first.
            */}
-          {panelTab === 'place' && (
+          {shownTab === 'place' && (
             <Stack spacing={1} data-testid="equipment-picker" sx={{ flex: 1, minHeight: 0 }}>
-              <Typography variant="subtitle2" fontWeight={700}>
-                {t('layoutEditor.picker.title')}
-              </Typography>
               {/*
                * Only what matters right now: with an instance picked, where to click. How-to text lives in the
                * page guide.
@@ -1221,12 +1150,8 @@ export default function LayoutEditorView() {
             </Stack>
           )}
 
-          {panelTab === 'overlay' && (
+          {shownTab === 'overlay' && (
           <>
-          <Typography variant="overline" color="probe.textFaint">
-            {t('layoutEditor.properties.title')}
-          </Typography>
-
           {/*
            * All five cards share one frame (`editorCards`). With several of one kind selected, the same card
            * shows only shared values.
@@ -1322,21 +1247,63 @@ export default function LayoutEditorView() {
         </Stack>
       </Stack>
 
-      {/* Status bar */}
+      {/*
+       * Status bar. Left: the drawing's layers by word and count, each a show/hide toggle (words, not
+       * the tools' glyphs, so a layer is never mistaken for a tool). Right: pointer, zoom, measure and
+       * selection.
+       */}
       <Stack
         direction="row"
         alignItems="center"
         spacing={1.25}
         sx={{
           flex: 'none',
-          height: 30,
-          px: 2,
+          height: 32,
+          px: 1,
           borderTop: 1,
           borderColor: 'divider',
           bgcolor: 'action.hover',
           fontVariantNumeric: 'tabular-nums',
         }}
       >
+        <Stack direction="row" alignItems="center" spacing={0.25} data-testid="editor-layer-toggles">
+          {OVERLAY_LAYER_KEYS.map((key) => {
+            const visible = visibility[key];
+            const name = t(`layoutEditor.layers.${key}`);
+            return (
+              <Tooltip
+                key={key}
+                describeChild
+                title={visible ? t('layoutEditor.layers.shown') : t('layoutEditor.layers.hidden')}
+              >
+                <Button
+                  size="small"
+                  color="inherit"
+                  aria-pressed={visible}
+                  onClick={() => setVisibility((prev) => ({ ...prev, [key]: !prev[key] }))}
+                  startIcon={visible ? <VisibilityIcon /> : <VisibilityOffIcon />}
+                  sx={{
+                    height: 24,
+                    minWidth: 0,
+                    px: 0.75,
+                    gap: 0.5,
+                    fontSize: fs.caption,
+                    fontWeight: 400,
+                    color: visible ? 'text.secondary' : 'text.disabled',
+                    '& .MuiButton-startIcon': { mr: 0, ml: 0 },
+                    '& .MuiButton-startIcon svg': { fontSize: 15 },
+                  }}
+                >
+                  {name}
+                  <Box component="span" sx={{ fontWeight: 700 }} data-testid={`${key}-layer-count`}>
+                    {counts[key]}
+                  </Box>
+                </Button>
+              </Tooltip>
+            );
+          })}
+        </Stack>
+        <Box sx={{ flex: 1 }} />
         <Typography variant="caption" color="text.secondary" noWrap>
           <PointerReadout pointer={pointer} />
         </Typography>
