@@ -1507,10 +1507,20 @@ impl Link {
     /// Take `run` completed: its task joins the mission's finished ones, and the
     /// fleet's layout may now switch on. Returns whether it was taken: an earlier
     /// take's completion, one the robot already left, changes nothing.
+    ///
+    /// A task outside any mission, one of the fleet's own moves, belongs to no
+    /// mission's finished ones and replaces the one before: those moves share the
+    /// empty mission, and their list, grown one by one, would outgrow what a state
+    /// frame may carry and take the link down with it. The last one stays so a
+    /// late copy of its dispatch is still answered rather than taken; the fleet
+    /// takes a task's end from one frame and never takes it back.
     pub fn completed(&mut self, run: Run) -> bool {
         let on_it = self.on(run);
         if on_it {
             let done = std::mem::take(&mut self.frontier.task);
+            if self.frontier.mission.is_empty() {
+                self.frontier.completed.clear();
+            }
             self.frontier.completed.push(done);
             self.settle();
         }
