@@ -1874,7 +1874,7 @@
     "untitled": "未命名方案",
     "backgroundPin": "背景 {{name}} · v{{version}}",
     "backgroundPinName": "背景 {{name}}",
-    "backgroundReadOnly": "只读",
+    "backgroundPinTip": "此处不更改背景。要换用其他版本，请在方案详情中使用「更新背景」",
     "leaveDialog": {
       "title": "未保存的更改",
       "message": "有未保存的更改 — 离开后将丢失",

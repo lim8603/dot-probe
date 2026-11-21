@@ -425,9 +425,9 @@ test('background editor -> repin - drag an endpoint + save v2, the solution keep
   await expect.poll(() => tiles.some((url) => url.includes(`/versions/${v2}/tiles/`)), { timeout: 20_000 }).toBe(true);
   expect(tiles.filter((url) => url.includes(`/versions/${v1}/tiles/`))).toEqual([]);
 
-  // The header names the pinned version; its tooltip is that version's content hash.
+  // The header names the pinned version; its tooltip carries that version's content hash.
   const pinLabel = page.getByTestId('background-pin');
   await expect(pinLabel).toContainText('v2');
   await pinLabel.hover();
-  await expect(page.getByRole('tooltip')).toHaveText(`@${v2Hash}`);
+  await expect(page.getByRole('tooltip')).toContainText(`@${v2Hash}`);
 });

@@ -538,15 +538,35 @@ const NODE_DOT_RESOLUTION = 0.125;
 const ZONE_LABEL_MIN_PX = 56;
 
 /**
+ * Halo around a zone name, in the map canvas colour: links and arrows pass under names, and without
+ * it a line through the letters leaves the name unreadable at any zoom.
+ */
+function labelHalo(color: string): Stroke {
+  return new Stroke({ color, width: 3 });
+}
+
+/**
  * Point label, placed below the marker. Overlapping labels drop out (see the declutter effect);
  * `keep` exempts one, for what is picked: the label of the thing being worked on never disappears.
+ *
+ * The label sits on a plate of the map canvas colour (`plate`). Point labels sit where links meet
+ * at a node, and a halo alone leaves the gaps between words open, so a link or arrowhead running
+ * through a gap still cuts the name in two.
  */
-function pointLabel(text: string | undefined, color: string, offsetY = 16, keep = false): Text | undefined {
+function pointLabel(
+  text: string | undefined,
+  color: string,
+  plate: string,
+  offsetY = 16,
+  keep = false,
+): Text | undefined {
   return text
     ? new Text({
         text,
         font: SMALL_LABEL_FONT,
         fill: new Fill({ color }),
+        backgroundFill: new Fill({ color: alpha(plate, 0.85) }),
+        padding: [1, 3, 0, 3],
         offsetY,
         ...(keep ? { declutterMode: 'none' as const } : {}),
       })
@@ -1533,6 +1553,7 @@ export default function LayoutCanvas({
               return offDuty ? offText(label, offLabel) : label;
             })(),
             color,
+            theme.palette.probe.mapCanvas,
             selected ? 20 : 18,
             selected,
           ),
@@ -2029,6 +2050,7 @@ export default function LayoutCanvas({
                   text: label,
                   font: LABEL_FONT,
                   fill: new Fill({ color: offColor }),
+                  stroke: labelHalo(theme.palette.probe.mapCanvas),
                   overflow: true,
                   ...(selected ? { declutterMode: 'none' as const } : {}),
                 })
@@ -2059,6 +2081,7 @@ export default function LayoutCanvas({
                   text: name,
                   font: LABEL_FONT,
                   fill: new Fill({ color: liveColor }),
+                  stroke: labelHalo(theme.palette.probe.mapCanvas),
                   overflow: true,
                   offsetY: -9,
                 })
@@ -2091,6 +2114,7 @@ export default function LayoutCanvas({
               text: name,
               font: LABEL_FONT,
               fill: new Fill({ color }),
+              stroke: labelHalo(theme.palette.probe.mapCanvas),
               overflow: true,
               ...(selected ? { declutterMode: 'none' as const } : {}),
             })
@@ -2179,7 +2203,7 @@ export default function LayoutCanvas({
             fill: new Fill({ color: theme.palette.background.paper }),
             stroke: new Stroke({ color, width: 2, lineDash: [2, 2] }),
           }),
-          text: pointLabel(offText(node.label, offLabel), offColor, undefined, selected || pending),
+          text: pointLabel(offText(node.label, offLabel), offColor, theme.palette.probe.mapCanvas, undefined, selected || pending),
         });
       }
 
@@ -2195,7 +2219,7 @@ export default function LayoutCanvas({
           }),
           stroke: new Stroke({ color, width: pending ? 3 : 2 }),
         }),
-        text: pointLabel(node.label, color, undefined, selected || pending),
+        text: pointLabel(node.label, color, theme.palette.probe.mapCanvas, undefined, selected || pending),
       });
     });
 
@@ -2289,6 +2313,7 @@ export default function LayoutCanvas({
           text: pointLabel(
             offText(equipment.label ?? equipment.equipment_type, offLabel),
             offColor,
+            theme.palette.probe.mapCanvas,
             undefined,
             selected,
           ),
@@ -2316,6 +2341,7 @@ export default function LayoutCanvas({
             text: pointLabel(
               offText(equipment.label ?? equipment.equipment_type, leftOpenLabelRef.current),
               warn,
+              theme.palette.probe.mapCanvas,
             ),
           }),
           new Style({
@@ -2356,7 +2382,7 @@ export default function LayoutCanvas({
               ...(live === 'reserved' ? { lineDash: [3, 3] } : {}),
             }),
           }),
-          text: pointLabel(equipment.label ?? equipment.equipment_type, liveColor),
+          text: pointLabel(equipment.label ?? equipment.equipment_type, liveColor, theme.palette.probe.mapCanvas),
         });
       }
 
@@ -2372,7 +2398,7 @@ export default function LayoutCanvas({
           fill: new Fill({ color: alpha(color, 0.3) }),
           stroke: new Stroke({ color, width: 2 }),
         }),
-        text: pointLabel(equipment.label ?? equipment.equipment_type, color, undefined, selected),
+        text: pointLabel(equipment.label ?? equipment.equipment_type, color, theme.palette.probe.mapCanvas, undefined, selected),
       });
     });
 

@@ -1874,7 +1874,7 @@
     "untitled": "이름 없는 솔루션",
     "backgroundPin": "배경 {{name}} · v{{version}}",
     "backgroundPinName": "배경 {{name}}",
-    "backgroundReadOnly": "읽기 전용",
+    "backgroundPinTip": "배경은 이 화면에서 바꾸지 않습니다. 다른 버전으로 바꾸려면 솔루션 상세의 「배경 업데이트」를 씁니다",
     "leaveDialog": {
       "title": "저장하지 않은 변경",
       "message": "저장하지 않은 변경이 있습니다 — 나가면 사라집니다",
