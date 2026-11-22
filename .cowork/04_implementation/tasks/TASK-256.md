@@ -48,6 +48,8 @@ CI 를 2 주에 한 번밖에 못 돌린다(비공개 리포 · 월 2,000 분 ·
 | Actions secret · 변수 · 릴리즈 · 이슈 | `gh secret/variable/release/issue list` | 모두 0 | 재생성 때 옮길 것 없음 |
 | ADR-044 | 대조 | 유지 — 기본 브랜치 `develop` · `main` 은 1.0.0 을 위해 비워 둠 · 0.1.0 은 develop 위 태그 | S3 |
 
+| 사람 이름 · 메일 · 로컬 경로 | `git grep` | 이름 · 메일 = `.cowork/README.md` · `COMMERCIAL-LICENSE.md` · `Cargo.toml` · `client/package.json`(저작권자 · 문의처 = 의도) · 로컬 경로 `C:/Users/user/…` · `D:\GitHub\…` ≈ 50 파일(개인 정보 없음 · 결정 5 와 같은 부류) | 둔다 |
+
 
 ## 6. 끝났다고 말할 조건
 
