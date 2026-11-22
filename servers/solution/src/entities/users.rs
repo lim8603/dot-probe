@@ -130,20 +130,21 @@ pub struct CreateUser {
 }
 
 /// Body of `PUT /users/{id}`: replaces the account's fields, the password only when
-/// one is sent.
+/// one is sent. A field left out is cleared as if sent `null`, the password
+/// aside: a client sends every field it shows, or what it does not show is lost.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct UpdateUser {
     pub username: String,
     pub role: String,
     /// Optional: when present the password is rotated, when absent it is kept.
     pub password: Option<String>,
-    /// Organization label; `null` clears it.
+    /// Organization label; `null` or left out clears it.
     pub organization_id: Option<Uuid>,
-    /// `null` clears it.
+    /// `null` or left out clears it.
     #[serde(default)]
     pub contact: Option<String>,
-    /// Free-text note, at most [`NOTE_MAX_CHARS`] characters; `null` or blank
-    /// clears it.
+    /// Free-text note, at most [`NOTE_MAX_CHARS`] characters; `null`, blank or
+    /// left out clears it.
     #[serde(default)]
     pub note: Option<String>,
 }

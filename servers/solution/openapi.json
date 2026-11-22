@@ -6020,7 +6020,7 @@
       },
       "UpdateUser": {
         "type": "object",
-        "description": "Body of `PUT /users/{id}`: replaces the account's fields, the password only when\none is sent.",
+        "description": "Body of `PUT /users/{id}`: replaces the account's fields, the password only when\none is sent. A field left out is cleared as if sent `null`, the password\naside: a client sends every field it shows, or what it does not show is lost.",
         "required": [
           "username",
           "role"
@@ -6031,14 +6031,14 @@
               "string",
               "null"
             ],
-            "description": "`null` clears it."
+            "description": "`null` or left out clears it."
           },
           "note": {
             "type": [
               "string",
               "null"
             ],
-            "description": "Free-text note, at most [`NOTE_MAX_CHARS`] characters; `null` or blank\nclears it."
+            "description": "Free-text note, at most [`NOTE_MAX_CHARS`] characters; `null`, blank or\nleft out clears it."
           },
           "organization_id": {
             "type": [
@@ -6046,7 +6046,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "Organization label; `null` clears it."
+            "description": "Organization label; `null` or left out clears it."
           },
           "password": {
             "type": [

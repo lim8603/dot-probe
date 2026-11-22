@@ -3139,19 +3139,20 @@ export interface components {
         };
         /**
          * @description Body of `PUT /users/{id}`: replaces the account's fields, the password only when
-         *     one is sent.
+         *     one is sent. A field left out is cleared as if sent `null`, the password
+         *     aside: a client sends every field it shows, or what it does not show is lost.
          */
         UpdateUser: {
-            /** @description `null` clears it. */
+            /** @description `null` or left out clears it. */
             contact?: string | null;
             /**
-             * @description Free-text note, at most [`NOTE_MAX_CHARS`] characters; `null` or blank
-             *     clears it.
+             * @description Free-text note, at most [`NOTE_MAX_CHARS`] characters; `null`, blank or
+             *     left out clears it.
              */
             note?: string | null;
             /**
              * Format: uuid
-             * @description Organization label; `null` clears it.
+             * @description Organization label; `null` or left out clears it.
              */
             organization_id?: string | null;
             /** @description Optional: when present the password is rotated, when absent it is kept. */

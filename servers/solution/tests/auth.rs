@@ -430,6 +430,21 @@ async fn an_account_carries_an_optional_note() {
     let (status, body) = put(json!("   ")).await;
     assert_eq!(status, StatusCode::OK, "body = {body}");
     assert_eq!(body["note"], Value::Null, "blank is none");
+
+    // PUT replaces the account: a note left out is cleared, as `null` is.
+    let (status, body) = put(json!("night shift lead")).await;
+    assert_eq!(status, StatusCode::OK, "body = {body}");
+    assert_eq!(body["note"], "night shift lead");
+    let (status, body) = send(
+        &app,
+        "PUT",
+        &path,
+        Some(json!({ "username": username, "role": "Operator" })),
+        Some(&admin),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {body}");
+    assert_eq!(body["note"], Value::Null, "left out is cleared");
 }
 
 /// The bootstrap seeder must be a no-op while an active `Administrator`
