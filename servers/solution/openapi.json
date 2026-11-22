@@ -967,6 +967,13 @@
               "null"
             ]
           },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Free-text note, at most [`NOTE_MAX_CHARS`] characters; blank = none."
+          },
           "organization_id": {
             "type": [
               "string",
@@ -6026,6 +6033,13 @@
             ],
             "description": "`null` clears it."
           },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Free-text note, at most [`NOTE_MAX_CHARS`] characters; `null` or blank\nclears it."
+          },
           "organization_id": {
             "type": [
               "string",
@@ -6976,6 +6990,13 @@
             ],
             "format": "date-time",
             "description": "End of the auto-lock window after repeated failed logins, or the far-future\nend of an administrator's lock (`PUT /users/{id}/lock`). `null` or past = not\nlocked."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Free-text note on the account, at most [`NOTE_MAX_CHARS`] characters."
           },
           "organization_id": {
             "type": [

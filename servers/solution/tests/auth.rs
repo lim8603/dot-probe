@@ -391,6 +391,47 @@ async fn update_cannot_revive_deleted_user() {
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
+/// An account carries an optional free-text note: kept trimmed, blank or
+/// `null` as none, and refused past its length.
+#[tokio::test]
+async fn an_account_carries_an_optional_note() {
+    let Some(app) = router().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let admin = common::auth_token().await;
+    let username = common::name("note");
+    let (status, created) = send(
+        &app,
+        "POST",
+        "/api/v1/users",
+        Some(json!({
+            "username": username, "password": "pw123456", "role": "Operator",
+            "note": "  night shift lead  ",
+        })),
+        Some(&admin),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {created}");
+    assert_eq!(created["note"], "night shift lead");
+    let path = format!("/api/v1/users/{}", created["id"].as_str().unwrap());
+
+    let put = |note: Value| {
+        send(
+            &app,
+            "PUT",
+            &path,
+            Some(json!({ "username": username, "role": "Operator", "note": note })),
+            Some(&admin),
+        )
+    };
+    let (status, body) = put(json!("x".repeat(1_001))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "body = {body}");
+    let (status, body) = put(json!("   ")).await;
+    assert_eq!(status, StatusCode::OK, "body = {body}");
+    assert_eq!(body["note"], Value::Null, "blank is none");
+}
+
 /// The bootstrap seeder must be a no-op while an active `Administrator`
 /// exists; otherwise renaming the bootstrap account would let a restart
 /// silently resurrect a default-credential admin. The administrator here is

@@ -515,6 +515,8 @@ export interface components {
         /** @description Body of `POST /users`. `role` must be one the caller can assign. */
         CreateUser: {
             contact?: string | null;
+            /** @description Free-text note, at most [`NOTE_MAX_CHARS`] characters; blank = none. */
+            note?: string | null;
             /**
              * Format: uuid
              * @description Organization label; optional on the wire (see [`User::organization_id`]).
@@ -3143,6 +3145,11 @@ export interface components {
             /** @description `null` clears it. */
             contact?: string | null;
             /**
+             * @description Free-text note, at most [`NOTE_MAX_CHARS`] characters; `null` or blank
+             *     clears it.
+             */
+            note?: string | null;
+            /**
              * Format: uuid
              * @description Organization label; `null` clears it.
              */
@@ -3570,6 +3577,8 @@ export interface components {
              *     locked.
              */
             locked_until?: string | null;
+            /** @description Free-text note on the account, at most [`NOTE_MAX_CHARS`] characters. */
+            note?: string | null;
             /**
              * Format: uuid
              * @description Organization the account belongs to. Nullable in the database: the console

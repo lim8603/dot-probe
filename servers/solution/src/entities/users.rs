@@ -103,6 +103,8 @@ pub struct User {
     pub organization_id: Option<Uuid>,
     /// Free-text contact (extension, phone, mail).
     pub contact: Option<String>,
+    /// Free-text note on the account, at most [`NOTE_MAX_CHARS`] characters.
+    pub note: Option<String>,
     pub failed_login_count: i32,
     /// End of the auto-lock window after repeated failed logins, or the far-future
     /// end of an administrator's lock (`PUT /users/{id}/lock`). `null` or past = not
@@ -122,6 +124,9 @@ pub struct CreateUser {
     pub organization_id: Option<Uuid>,
     #[serde(default)]
     pub contact: Option<String>,
+    /// Free-text note, at most [`NOTE_MAX_CHARS`] characters; blank = none.
+    #[serde(default)]
+    pub note: Option<String>,
 }
 
 /// Body of `PUT /users/{id}`: replaces the account's fields, the password only when
@@ -137,6 +142,10 @@ pub struct UpdateUser {
     /// `null` clears it.
     #[serde(default)]
     pub contact: Option<String>,
+    /// Free-text note, at most [`NOTE_MAX_CHARS`] characters; `null` or blank
+    /// clears it.
+    #[serde(default)]
+    pub note: Option<String>,
 }
 
 /// Body of `PUT /users/{id}/password`: an administrator sets a new password.
@@ -198,6 +207,20 @@ fn indefinite_lock() -> DateTime<Utc> {
 
 fn tidy(value: Option<String>) -> Option<String> {
     value.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty())
+}
+
+/// The longest note an account takes, in characters.
+pub const NOTE_MAX_CHARS: usize = 1_000;
+
+/// The note as stored: trimmed, blank as none, refused past [`NOTE_MAX_CHARS`].
+fn tidy_note(value: Option<String>) -> ApiResult<Option<String>> {
+    let note = tidy(value);
+    match &note {
+        Some(text) if text.chars().count() > NOTE_MAX_CHARS => Err(ApiError::Validation(format!(
+            "note is longer than {NOTE_MAX_CHARS} characters"
+        ))),
+        _ => Ok(note),
+    }
 }
 
 async fn set_password(
@@ -384,14 +407,15 @@ async fn create(
     require_role_within_reach(&user, &body.role, "assigning")?;
     validate_username(&body.username)?;
     validate_password(&body.password)?;
+    let note = tidy_note(body.note.clone())?;
     let password_hash = hash_password(&body.password).await?;
     // The account change and its audit row commit together: user management is a
     // privilege-granting surface, so it gets the same governance trail as solution
     // lifecycle transitions.
     let mut tx = state.pool.begin().await?;
     let row = sqlx::query_as::<_, User>(
-        "INSERT INTO users (username, password_hash, role, organization_id, contact)
-         VALUES ($1, $2, $3, $4, $5)
+        "INSERT INTO users (username, password_hash, role, organization_id, contact, note)
+         VALUES ($1, $2, $3, $4, $5, $6)
          RETURNING *",
     )
     .bind(&body.username)
@@ -399,6 +423,7 @@ async fn create(
     .bind(&body.role)
     .bind(body.organization_id)
     .bind(tidy(body.contact.clone()))
+    .bind(note)
     .fetch_one(&mut *tx)
     .await?;
     audit::record(
@@ -516,6 +541,7 @@ async fn update(
             password_hash = COALESCE($4, password_hash),
             organization_id = $7,
             contact = $8,
+            note = $9,
             updated_at = now()
          WHERE id = $1 AND state <> 'Deleted'
            AND ($5::timestamptz IS NULL OR updated_at = $5)
@@ -533,6 +559,7 @@ async fn update(
     .bind(guarded_roles())
     .bind(body.organization_id)
     .bind(tidy(body.contact.clone()))
+    .bind(tidy_note(body.note.clone())?)
     .fetch_optional(&mut *tx)
     .await?;
     let Some(row) = row else {
