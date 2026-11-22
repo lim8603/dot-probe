@@ -21,10 +21,12 @@ nodes, CONDUIT-01 at W2 and CONDUIT-02 at W1:
                 once CONDUIT-01 reports the move aside the fleet sent it: the
                 move goes on as the fleet's own, its route held by traffic,
                 and CONDUIT-02 reaches N1
-  3 giving way  the robots are sent to each other's nodes at once; the fleet is
-                restarted as soon as it cancels one robot's task to have it
-                give way: the cancel is not read as a failure, and both orders
-                complete
+  3 giving way  CONDUIT-01 is sent to N3, its link fades as it takes the move,
+                and CONDUIT-02 is sent to N1; the fleet is restarted as soon as
+                it cancels CONDUIT-01's task to have it give way, and the link
+                comes back with the new run up: the cancel reaches the robot
+                after the restart and is not read as a failure, and both
+                orders complete
   4 unanswered  CONDUIT-01's link fades and an order for cell 1 comes in; the
                 fleet is restarted once it holds the unanswered dispatch for
                 CONDUIT-01, and the link comes back with the new run up: the
@@ -238,8 +240,12 @@ class AfterRestart:
         self.killed_ms = killed_ms
         self.raised_from = len(w.raised)
         self.paused: set[str] = set()
-        # Each robot's task and route in the new run's first frame that had it on one.
-        self.first_task: dict[str, tuple[str, list]] = {}
+        # Each robot's task in the new run's first frame that had it on one.
+        self.first_task: dict[str, str] = {}
+        # The tasks a frame of the new run showed each robot on with a route
+        # held. The new run takes the world in a moment after it starts, and
+        # its frames before that carry no route for any robot.
+        self.routed: dict[str, set[str]] = {}
 
     def new_run(self) -> bool:
         return self.w.wall_ms > self.killed_ms
@@ -250,8 +256,16 @@ class AfterRestart:
         for serial, r in self.w.robot.items():
             if r.get("paused"):
                 self.paused.add(serial)
-            if r.get("current_task") and serial not in self.first_task:
-                self.first_task[serial] = (str(r["current_task"]), list(r.get("route") or []))
+            task = r.get("current_task")
+            if not task:
+                continue
+            self.first_task.setdefault(serial, str(task))
+            if r.get("route"):
+                self.routed.setdefault(serial, set()).add(str(task))
+
+    def held_route(self, serial: str, task: str) -> bool:
+        """Whether a frame of the new run showed `serial` on `task` with a route held."""
+        return task in self.routed.get(serial, set())
 
     def raised(self, codes) -> list[str]:
         return [f"{code} raised on {who}" for _, who, code, _ in self.w.raised[self.raised_from:]
@@ -335,6 +349,30 @@ def cancelled_at(task: str) -> datetime | None:
         if m and m.group(2) == task:
             return datetime.fromisoformat(m.group(1)[:26])
     return None
+
+
+def fade_on_take(link: Link, robot_log: RobotLog, timeout_s: float = DECIDE_S) -> bool:
+    """Fades CONDUIT-01's link as soon as robot-sim's log, read from its mark,
+    shows a task taken; whether one was within `timeout_s`.
+
+    robot-sim's log does not name the robot, so this is called with an order
+    out for CONDUIT-01 alone: the first take is its own.
+    """
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        if robot_log.took():
+            link.fade()
+            return True
+        time.sleep(0.01)
+    return False
+
+
+def has_link(w: World) -> bool:
+    """Whether CONDUIT-01 reports a link the drill can fade."""
+    return (w.robot[C1].get("link") or {}).get("signal_dbm") is not None
+
+
+NO_LINK = f"{C1} reports no link: start the stack with -Signal deploy/robot-sim/signal-dev.toml"
 
 
 def carry_named(w: World, cell: dict, payload: str, serial: str) -> str:
@@ -505,24 +543,42 @@ def run_e(d: Drill) -> int:
         _, after = d.restart()
         ends = d.settle({"to N1": order})
         f += after.failures() + completed(ends)
-        task, route = after.first_task.get(C1, ("", []))
-        if task != aside:
+        if after.first_task.get(C1) != aside:
             d.scene("2 moved aside", f, [f"{C1} ended its move aside before the new run heard it"])
         else:
-            if not route:
+            if not after.held_route(C1, aside):
                 f.append(f"{C1} was heard on its move aside with no route held for it")
             d.scene("2 moved aside", f)
 
     # 3 giving way: the cancel that sends a robot aside is not read as a failure.
+    # The robot answers a cancel within milliseconds of the fleet deciding it,
+    # far inside the time the drill takes to read the decision, so CONDUIT-01's
+    # link is faded as it takes its move: the cancel waits in the link until the
+    # new run is up, as one sent over a fading wireless link does. What the fleet
+    # makes of not hearing it meanwhile is scene 4's, and is not counted here.
     f = d.home()
-    orders = {"to N3": move(w, C1, "N3"), "to N1": move(w, C2, "N1")}
-    m = wait_for(w, d.fleet_log, GIVES_WAY)
-    if m is None:
+    if not has_link(w):
+        d.scene("3 giving way", f, [NO_LINK])
+        return d.finish(d.home())
+    link = Link(w)
+    takes = RobotLog()
+    m = None
+    try:
+        orders = {"to N3": move(w, C1, "N3")}
+        if fade_on_take(link, takes):
+            orders["to N1"] = move(w, C2, "N1")
+            m = wait_for(w, d.fleet_log, GIVES_WAY)
+    finally:
+        if link.faded() and (m is None or m.group(1) != w.robot_id(C1)):
+            link.back()
+    if m is None or m.group(1) != w.robot_id(C1):
         ends = settle(w, orders, d.args.timeout)
-        d.scene("3 giving way", f + completed(ends), [f"no robot gave way within {DECIDE_S:.0f} s"])
+        why = (f"no robot gave way within {DECIDE_S:.0f} s" if m is None else
+               f"{w.serial_of.get(m.group(1), m.group(1))} gave way, not {C1}, whose link is held")
+        d.scene("3 giving way", f + completed(ends), [why])
     else:
         task = m.group(2)
-        killed_at, after = d.restart()
+        killed_at, after = d.restart(after_start=link.back)
         ends = d.settle(orders)
         f += after.failures() + completed(ends)
         answered = cancelled_at(task)
@@ -538,9 +594,8 @@ def run_e(d: Drill) -> int:
 
     # 4 unanswered: the dispatch held for CONDUIT-01 goes to no other robot.
     f = d.home()
-    if (w.robot[C1].get("link") or {}).get("signal_dbm") is None:
-        d.scene("4 unanswered", [], [f"{C1} reports no link: start the stack with "
-                                     "-Signal deploy/robot-sim/signal-dev.toml"])
+    if not has_link(w):
+        d.scene("4 unanswered", [], [NO_LINK])
         return d.finish(d.home())
     link = Link(w)
     taken_by_c2 = set(w.tasks[C2])
@@ -605,11 +660,10 @@ def run_charge(d: Drill) -> int:
     charging = Charging(C1)
     charged = settle_until(w, lambda: charging(w.robot[C1]), timeout_s=300)
     f += after.failures() + after.raised(CHARGE_BROKEN)
-    task, route = after.first_task.get(C1, ("", []))
-    if task != going:
+    if after.first_task.get(C1) != going:
         d.scene("5 to charge", f, [f"{C1} ended its way to K1 before the new run heard it"])
         return d.finish([])
-    if not route:
+    if not after.held_route(C1, going):
         f.append(f"{C1} was heard on its way to K1 with no route held for it")
     if not charged:
         f.append(f"{C1} never stood charging at K1 after the restart")
