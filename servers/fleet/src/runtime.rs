@@ -904,12 +904,13 @@ pub const SETTINGS_UNDELIVERED_CODE: &str = "robot_settings_undelivered";
 pub const FIELD_REACH_BEYOND_MARGIN_CODE: &str = "robot_field_reach_beyond_margin";
 
 /// A boot waiting for its solution's handover, timed on the monotonic clock.
-#[derive(Debug)]
 struct HandoverWait {
     since: std::time::Instant,
     deadline: Duration,
-    /// A boot world is there to go on with once the deadline passes.
-    boot_world: bool,
+    /// The boot world to go on with once the deadline passes. It stays out of
+    /// the fleet until then: work restored from the last run was routed on the
+    /// world the handover brings, and robots would be handed this one's layout.
+    boot_world: Option<WorldInstall>,
     overdue: bool,
 }
 
@@ -2173,11 +2174,12 @@ impl FleetRuntime {
         Ok(())
     }
 
-    /// Wait for the solution's handover before taking orders or assigning work
-    ///. Past `deadline` a fleet with a `boot_world` goes on with
-    /// it; one without raises [`HANDOVER_OVERDUE_CODE`] and keeps waiting — it
-    /// has nothing to serve with. Call before [`restore`](Self::restore).
-    pub fn await_handover(&mut self, deadline: Duration, boot_world: bool) {
+    /// Wait for the solution's handover before taking orders or assigning work.
+    /// A `boot_world` is held, not installed: past `deadline` the fleet installs
+    /// it and goes on with it, and a handover in time drops it. One without
+    /// raises [`HANDOVER_OVERDUE_CODE`] and keeps waiting — it has nothing to
+    /// serve with. Call before [`restore`](Self::restore).
+    pub fn await_handover(&mut self, deadline: Duration, boot_world: Option<WorldInstall>) {
         self.core.await_handover();
         self.handover = Some(HandoverWait {
             since: std::time::Instant::now(),
@@ -2188,13 +2190,19 @@ impl FleetRuntime {
     }
 
     /// Solution has no solution running for this fleet: stand released until
-    /// one starts, taking orders only to say so (`FleetNotReady`). A fleet no
-    /// longer waiting (it went on with its boot world) is left as it is.
+    /// one starts, taking orders only to say so (`FleetNotReady`). A boot world
+    /// held for the deadline goes in now, as no handover will bring another. A
+    /// fleet no longer waiting (it went on with its boot world) is left as it is.
     pub fn no_handover(&mut self) {
-        if self.handover.is_none() {
+        let Some(wait) = &mut self.handover else {
             return;
-        }
+        };
+        let boot = wait.boot_world.take();
         tracing::info!("no solution runs for this fleet: it stands released until one starts");
+        if let Some(boot) = boot {
+            let outcome = self.install_world(boot);
+            tracing::info!(?outcome, "the boot world is in");
+        }
         self.stop = Some(ServiceStop::Released);
         self.end_handover();
     }
@@ -2224,8 +2232,10 @@ impl FleetRuntime {
             return;
         }
         let secs = wait.deadline.as_secs();
-        if wait.boot_world {
+        if let Some(boot) = wait.boot_world.take() {
             tracing::warn!("no handover within {secs} s: going on with the boot world");
+            let outcome = self.install_world(boot);
+            tracing::info!(?outcome, "the boot world is in");
             self.end_handover();
             return;
         }
@@ -3547,7 +3557,7 @@ mod tests {
                 .count()
         };
         let mut rt = runtime();
-        rt.await_handover(Duration::from_secs(30), false);
+        rt.await_handover(Duration::from_secs(30), None);
         rt.expect_failover(crate::ledger::Failover {
             from: "host-a".to_owned(),
             to: "host-b".to_owned(),
@@ -3569,7 +3579,7 @@ mod tests {
     async fn the_handover_ends_the_wait() {
         use crate::wire::BootPhase;
         let mut rt = runtime();
-        rt.await_handover(Duration::from_secs(30), false);
+        rt.await_handover(Duration::from_secs(30), None);
         rt.tick().await;
         assert_eq!(rt.run_state().phase, BootPhase::AwaitingHandover);
 
@@ -3585,7 +3595,7 @@ mod tests {
     async fn past_the_deadline_without_a_boot_world_the_fleet_keeps_waiting_and_says_so() {
         use crate::wire::BootPhase;
         let mut rt = runtime();
-        rt.await_handover(Duration::ZERO, false);
+        rt.await_handover(Duration::ZERO, None);
         rt.tick().await;
         rt.tick().await;
         let state = rt.run_state();
@@ -3613,7 +3623,7 @@ mod tests {
     async fn no_handover_stands_the_fleet_released() {
         use crate::wire::BootPhase;
         let mut rt = runtime();
-        rt.await_handover(Duration::from_secs(30), false);
+        rt.await_handover(Duration::from_secs(30), None);
         rt.no_handover();
         let state = rt.run_state();
         assert_eq!(state.phase, BootPhase::Serving);
@@ -3623,18 +3633,51 @@ mod tests {
         assert_eq!(rt.run_state().stop_state, None);
     }
 
-    /// Past the deadline a fleet with a boot world goes on with it.
+    /// Past the deadline a fleet with a boot world installs it and goes on
+    /// with it.
     #[tokio::test]
     async fn past_the_deadline_a_boot_world_is_gone_on_with() {
         use crate::wire::BootPhase;
         let mut rt = runtime();
-        rt.install_world(demo_world("boot"));
-        rt.await_handover(Duration::ZERO, true);
+        rt.await_handover(Duration::ZERO, Some(demo_world("boot")));
         rt.tick().await;
         let state = rt.run_state();
         assert_eq!(state.phase, BootPhase::Serving);
         assert_eq!(state.serving_solution, None);
         assert_eq!(overdue_alarms(&mut rt), 0);
+        assert_eq!(rt.world_hash(), Some("boot"), "the boot world is in");
+        assert!(rt.layout().is_some(), "robots are handed its layout now");
+    }
+
+    /// With no solution to hand over, a held boot world goes in at once.
+    #[tokio::test]
+    async fn no_handover_puts_a_held_boot_world_in() {
+        let mut rt = runtime();
+        rt.await_handover(Duration::from_secs(30), Some(demo_world("boot")));
+        rt.no_handover();
+        assert_eq!(rt.world_hash(), Some("boot"));
+        assert_eq!(rt.run_state().stop_state, Some("released"));
+    }
+
+    /// While the handover may still come, a boot world stays out of the fleet:
+    /// robots are handed no layout of it, and the handover's world goes in at
+    /// once, as with no world in nothing holds a swap back.
+    #[tokio::test]
+    async fn a_boot_world_stays_out_while_the_handover_may_come() {
+        let mut rt = runtime();
+        rt.await_handover(Duration::from_secs(30), Some(demo_world("boot")));
+        rt.tick().await;
+        assert_eq!(rt.world_hash(), None);
+        assert!(rt.layout().is_none(), "no boot layout handed to robots");
+
+        assert_eq!(rt.install_world(demo_world("h1")), WorldOutcome::Installed);
+        rt.begin_service("sol-1").expect("sol-1 starts");
+        rt.tick().await;
+        assert_eq!(
+            rt.world_hash(),
+            Some("h1"),
+            "the boot world never replaces it"
+        );
     }
 
     /// An idle fleet takes the world at once; the same world again costs nothing.

@@ -66,7 +66,7 @@ use probe_fleet_server::pair::{self, PairService, PairVotes, Peers};
 use probe_fleet_server::recorder::RecorderHandle;
 use probe_fleet_server::replication::{self, SyncGuard};
 use probe_fleet_server::retention_config::RetentionConfig;
-use probe_fleet_server::runtime::{FleetRuntime, RunState};
+use probe_fleet_server::runtime::{FleetRuntime, RunState, WorldInstall};
 use probe_fleet_server::serve::{
     ConduitConnector, FleetServerHandle, ReplaySources, ServerCommand, serve, spawn_fleet_loop,
 };
@@ -1865,10 +1865,9 @@ fn init_tracing() {
     probe_tls::check_client_role(probe_tls::ROLE_FLEET);
 }
 
-/// Install the boot world — the same path a world delivered by `InitFleet`
-/// takes (ADR-039) — and say what was wired.
-fn wire_world(runtime: &mut FleetRuntime, model: &WorldModel) {
-    runtime.install_world(world_install(model, None, BOOT_WORLD_MAP));
+/// Build the boot world — installed later on the same path a world delivered
+/// by `InitFleet` takes (ADR-039) — and say what it holds.
+fn boot_world(model: &WorldModel) -> WorldInstall {
     // Ports are in the banner because nothing else would show them missing:
     // only a real run shows an unwired world, as orders naming a port coming
     // back `DestinationUnavailable`.
@@ -1886,6 +1885,7 @@ fn wire_world(runtime: &mut FleetRuntime, model: &WorldModel) {
                 .eq_ignore_ascii_case(equipment_type::CHARGER))
             .count(),
     );
+    world_install(model, None, BOOT_WORLD_MAP)
 }
 
 /// How long a boot waits for its solution's handover before it raises an alarm
@@ -1895,11 +1895,19 @@ const DEFAULT_HANDOVER_DEADLINE_SECS: u64 = 30;
 /// Fleet → Solution: forward update-ready and release signals, wired only when
 /// `FLEET_SOLUTION_SIGNAL_ADDR` names a Solution (otherwise they drop). A fleet
 /// with a Solution waits for its handover at every boot.
+///
+/// A fleet running alone installs `boot_world` at once. One with a Solution
+/// holds it until the handover deadline passes: the world the handover brings
+/// is the one work restored from the last run was routed on, and a boot world
+/// already in would take its place for robots and routes until that work ended.
 fn wire_solution(
-    runtime: FleetRuntime,
-    boot_world: bool,
+    mut runtime: FleetRuntime,
+    boot_world: Option<WorldInstall>,
 ) -> Result<FleetRuntime, Box<dyn std::error::Error + Send + Sync>> {
     let Some(tx) = spawn_signal_forwarder() else {
+        if let Some(boot) = boot_world {
+            runtime.install_world(boot);
+        }
         return Ok(runtime);
     };
     let mut runtime = runtime.with_signal_sink(tx);
@@ -1908,14 +1916,14 @@ fn wire_solution(
         DEFAULT_HANDOVER_DEADLINE_SECS,
         "seconds",
     )?;
-    runtime.await_handover(Duration::from_secs(deadline_s), boot_world);
-    let then = if boot_world {
-        ", then the boot world"
+    let then = if boot_world.is_some() {
+        "the boot world"
     } else {
-        ""
+        "alarm"
     };
+    runtime.await_handover(Duration::from_secs(deadline_s), boot_world);
     println!(
-        "boot: waiting for the solution's handover, alarm after {deadline_s} s{then} \
+        "boot: waiting for the solution's handover, {then} after {deadline_s} s \
          (FLEET_HANDOVER_DEADLINE_SECS)"
     );
     Ok(runtime)
@@ -2481,9 +2489,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         Box::new(AstarRouter::new(RouteGraph::default())),
         Box::new(BasicTrafficManager::new()),
     );
-    if let Some(model) = &world {
-        wire_world(&mut runtime, model);
-    }
+    let boot = world.as_ref().map(boot_world);
     // In-process stub robots, none unless `FLEET_STUB_ROBOTS` asks for them.
     wire_stub_robots(&mut runtime, world.as_ref())?;
 
@@ -2494,7 +2500,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     // Before the restore, so the claim window of restored work starts at the
     // handover.
-    let mut runtime = wire_solution(runtime, world.is_some())?;
+    let mut runtime = wire_solution(runtime, boot)?;
 
     let (intake, late_ledger) = order_intake(leased, &mut runtime).await?;
     let (order_host, outbox) = wire_order_host(&mut runtime, &intake);

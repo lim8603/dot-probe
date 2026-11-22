@@ -85,7 +85,7 @@ async fn nothing_to_hand_over_stands_the_fleet_released() {
         Box::new(AstarRouter::new(RouteGraph::default())),
         Box::new(BasicTrafficManager::new()),
     );
-    runtime.await_handover(Duration::from_secs(30), false);
+    runtime.await_handover(Duration::from_secs(30), None);
     let handle = spawn_fleet_loop(runtime, Duration::from_millis(20), None, None, None, None);
     let mut status = handle.status.clone();
     assert_eq!(status.borrow().phase, BootPhase::AwaitingHandover);
