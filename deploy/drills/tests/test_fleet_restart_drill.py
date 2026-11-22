@@ -168,43 +168,55 @@ class SceneVerdictTest(unittest.TestCase):
 
 
 class WayRoundTest(unittest.TestCase):
-    """The way round the door goes off and back on through the live layer, and is on again after a failed run."""
+    """The way round the door goes off and back on through the live layer: on again by every way
+    out of a run, a switch that failed half way included, and never over an operator's override."""
+
+    LINKS = "/solutions/s1/overrides/link/"
 
     def setUp(self):
         import door_drill
         self.door_drill = door_drill
         self.calls = []
         self.pending = [True, False]
+        self.standing = []
+        self.failing = set()
 
         def http(method, url, _bearer=None, body=None):
-            self.calls.append((method, url.rsplit("/api/v1", 1)[-1], body))
+            path = url.rsplit("/api/v1", 1)[-1]
+            self.calls.append((method, path, body))
+            if (method, path.rsplit("/", 1)[-1]) in self.failing:
+                raise TimeoutError("timed out")
             if url.endswith("/auth/login"):
                 return {"access_token": "t"}
             if url.endswith("/solutions?page_size=100"):
                 return {"items": [{"id": "s1", "name": "dev-robot-cells", "lifecycle": "live"}]}
             if url.endswith("/delivery"):
                 return {"pending": self.pending.pop(0) if self.pending else False}
+            if method == "GET" and url.endswith("/overrides"):
+                return self.standing
             return {}
 
-        self.patch = unittest.mock.patch.object(door_drill, "http", http)
-        self.patch.start()
+        unittest.mock.patch.object(door_drill, "http", http).start()
         unittest.mock.patch.object(door_drill.time, "sleep", lambda _s: None).start()
+        unittest.mock.patch("builtins.print").start()
 
     def tearDown(self):
         unittest.mock.patch.stopall()
 
     def writes(self):
-        return [(m, u) for m, u, _ in self.calls if m in ("PUT", "DELETE")]
+        return [(m, u.removeprefix(self.LINKS)) for m, u, _ in self.calls if m in ("PUT", "DELETE")]
+
+    def never_delivered(self):
+        self.pending = [True] * 100
+        unittest.mock.patch.object(self.door_drill.WayRound, "DELIVERY_S", 0.0).start()
 
     def test_off_waits_for_the_fleet_and_on_clears_the_override(self):
         way = self.door_drill.WayRound()
         way.off()
-        self.assertEqual(self.writes(), [("PUT", "/solutions/s1/overrides/link/L-R1-R2"),
-                                         ("PUT", "/solutions/s1/overrides/link/L-R2-R1")])
+        self.assertEqual(self.writes(), [("PUT", "L-R1-R2"), ("PUT", "L-R2-R1")])
         self.assertEqual(sum(1 for m, u, _ in self.calls if u.endswith("/delivery")), 2)
         way.on()
-        self.assertEqual(self.writes()[2:], [("DELETE", "/solutions/s1/overrides/link/L-R1-R2"),
-                                             ("DELETE", "/solutions/s1/overrides/link/L-R2-R1")])
+        self.assertEqual(self.writes()[2:], [("DELETE", "L-R1-R2"), ("DELETE", "L-R2-R1")])
 
     def test_a_failed_door_run_turns_the_way_on_again(self):
         def scene(_d):
@@ -215,6 +227,65 @@ class WayRoundTest(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 drill.run_door(None)
         self.assertEqual([m for m, _ in self.writes()], ["PUT", "PUT", "DELETE", "DELETE"])
+
+    def test_a_second_switch_that_fails_leaves_the_first_on_again(self):
+        self.failing = {("PUT", "L-R2-R1")}
+        with self.assertRaises(TimeoutError):
+            with self.door_drill.WayRound():
+                self.fail("the run went on with the way half off")
+        self.assertEqual(self.writes(), [("PUT", "L-R1-R2"), ("PUT", "L-R2-R1"),
+                                         ("DELETE", "L-R1-R2"), ("DELETE", "L-R2-R1")])
+
+    def test_a_switch_the_fleet_never_takes_is_cleared(self):
+        self.never_delivered()
+        with self.assertRaises(SystemExit):
+            with self.door_drill.WayRound():
+                self.fail("the run went on before the fleet took the way off")
+        self.assertEqual([m for m, _ in self.writes()], ["PUT", "PUT", "DELETE", "DELETE"])
+
+    def test_one_clear_that_fails_still_clears_the_other_and_fails_the_run(self):
+        self.failing = {("DELETE", "L-R1-R2")}
+        with self.assertRaises(SystemExit) as ended:
+            with self.door_drill.WayRound():
+                pass
+        self.assertIn("L-R1-R2 not cleared", str(ended.exception))
+        self.assertEqual(self.writes()[2:], [("DELETE", "L-R1-R2"), ("DELETE", "L-R2-R1")])
+
+    def test_a_clear_that_fails_does_not_hide_the_run_s_own_failure(self):
+        self.failing = {("DELETE", "L-R2-R1")}
+        with self.assertRaises(ValueError):
+            with self.door_drill.WayRound():
+                raise ValueError("a scene")
+        self.assertEqual(self.writes()[2:], [("DELETE", "L-R1-R2"), ("DELETE", "L-R2-R1")])
+
+    def test_an_operator_s_override_is_refused_before_anything_is_set(self):
+        self.standing = [{"kind": "link", "object_id": "L-R2-R1", "enabled": False, "reason": "floor repair"}]
+        with self.assertRaises(SystemExit) as ended:
+            with self.door_drill.WayRound():
+                self.fail("the run went on over the operator's override")
+        self.assertIn("operator's override", str(ended.exception))
+        self.assertIn("floor repair", str(ended.exception))
+        self.assertEqual(self.writes(), [])
+
+    def test_an_override_on_another_link_is_left_alone(self):
+        self.standing = [{"kind": "link", "object_id": "L-N1-N3", "enabled": False, "reason": "floor repair"}]
+        with self.door_drill.WayRound():
+            pass
+        self.assertEqual([u for _, u in self.writes()], ["L-R1-R2", "L-R2-R1", "L-R1-R2", "L-R2-R1"])
+
+    def test_an_override_a_killed_run_left_is_taken_as_the_drill_s_own(self):
+        self.standing = [{"kind": "link", "object_id": "L-R1-R2", "enabled": False,
+                          "reason": "door drill: the way round the door off, for the door to be the way"}]
+        with self.door_drill.WayRound():
+            pass
+        self.assertEqual(self.writes()[2:], [("DELETE", "L-R1-R2"), ("DELETE", "L-R2-R1")])
+
+    def test_the_scene_s_way_back_on_and_off_again_is_cleared_once_at_the_end(self):
+        with self.door_drill.WayRound() as way:
+            way.on()
+            way.off()
+        self.assertEqual([m for m, _ in self.writes()], ["PUT", "PUT", "DELETE", "DELETE", "PUT", "PUT",
+                                                         "DELETE", "DELETE"])
 
 
 class TookTest(unittest.TestCase):

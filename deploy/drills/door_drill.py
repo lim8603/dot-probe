@@ -190,6 +190,12 @@ class WayRound:
     robot sent round turns it on again. The switch is the operator's override
     (ADR-068), cleared at the end so the seed is left as it was drawn.
 
+    Used as a context manager, so every way out of a run clears what it set,
+    a switch that failed half way among them. An override already standing on
+    one of its links that a drill did not set is the operator's: the drill
+    refuses to start rather than overwrite or clear it. One a drill set and
+    never cleared, as a run killed outright leaves, is taken as its own.
+
     The link, not a node: the seed has no wait node, and R1 and R2 are the
     free nodes off DA and DB a robot is moved aside to. With R1 off, CONDUIT-02
     bound for DA waited on CONDUIT-01 idle at N1 with nowhere to move it; with
@@ -203,6 +209,8 @@ class WayRound:
     WEST = ("L-N1-N3", "L-N3-N1")
     # How long the fleet may take to act on a changed override, s.
     DELIVERY_S = 15.0
+    # How every override a drill sets begins its reason.
+    REASON = "door drill:"
 
     def __init__(self, links: tuple[str, ...] = ROUND, name: str = "the way round the door",
                  seed_solution: str = "dev-robot-cells"):
@@ -215,26 +223,77 @@ class WayRound:
         if not live:
             sys.exit(f"FAIL: no live {seed_solution}: seed it first")
         self.url = f"{SOLUTION}/api/v1/solutions/{live[0]}/overrides"
+        # Links this drill may have set an override on and not cleared yet.
+        self.set_on: list[str] = []
+
+    def __enter__(self) -> "WayRound":
+        self.off()
+        return self
+
+    def __exit__(self, kind, _value, _trace) -> bool:
+        left = self.clear()
+        if left and kind is None:
+            sys.exit(f"FAIL: {self.name} left off: {'; '.join(left)}")
+        return False
 
     def off(self) -> None:
-        for link in self.links:
-            http("PUT", f"{self.url}/link/{link}", self.bearer,
-                 {"enabled": False, "reason": f"door drill: {self.name} off, for the door to be the way"})
-        self._delivered("off")
+        standing = http("GET", self.url, self.bearer) or []
+        theirs = [o for o in standing
+                  if o.get("kind") == "link" and o.get("object_id") in self.links
+                  and not (o.get("reason") or "").startswith(self.REASON)]
+        if theirs:
+            sys.exit(f"FAIL: {self.name} carries an operator's override "
+                     + ", ".join(f"{o['object_id']} enabled={o['enabled']} ({o.get('reason') or 'no reason'})"
+                                 for o in theirs)
+                     + ": the drill would overwrite it; clear it in the console first")
+        try:
+            for link in self.links:
+                # Noted before the request: one that timed out may still have been saved.
+                if link not in self.set_on:
+                    self.set_on.append(link)
+                http("PUT", f"{self.url}/link/{link}", self.bearer,
+                     {"enabled": False, "reason": f"{self.REASON} {self.name} off, for the door to be the way"})
+            if not self._delivered("off"):
+                sys.exit(f"FAIL: the fleet did not take {self.name} off within {self.DELIVERY_S:.0f} s")
+        except BaseException:
+            self.clear()
+            raise
 
     def on(self) -> None:
-        for link in self.links:
-            http("DELETE", f"{self.url}/link/{link}", self.bearer)
-        self._delivered("on")
+        left = self.clear()
+        if left:
+            sys.exit(f"FAIL: {self.name} not on again: {'; '.join(left)}")
 
-    def _delivered(self, what: str) -> None:
+    def clear(self) -> list[str]:
+        """Clears every override this drill set, each on its own so one that
+        fails leaves the rest cleared; what it could not clear, said and returned."""
+        if not self.set_on:
+            return []
+        left = []
+        for link in list(self.set_on):
+            try:
+                http("DELETE", f"{self.url}/link/{link}", self.bearer)
+                self.set_on.remove(link)
+            except Exception as e:  # noqa: BLE001 - every link is tried, each failure reported
+                left.append(f"{link} not cleared ({e})")
+        if not self._delivered("on"):
+            left.append(f"the fleet did not take it within {self.DELIVERY_S:.0f} s")
+        for problem in left:
+            print(f"         FAIL: {self.name}: {problem} - clear it in the console's overrides")
+        return left
+
+    def _delivered(self, what: str) -> bool:
         deadline = time.monotonic() + self.DELIVERY_S
         while time.monotonic() < deadline:
-            if not http("GET", f"{self.url}/delivery", self.bearer).get("pending"):
+            try:
+                pending = http("GET", f"{self.url}/delivery", self.bearer).get("pending")
+            except Exception:  # noqa: BLE001 - read again until the deadline
+                pending = True
+            if not pending:
                 print(f"         {self.name} is {what}")
-                return
+                return True
             time.sleep(0.5)
-        sys.exit(f"FAIL: the fleet did not take {self.name} {what} within {self.DELIVERY_S:.0f} s")
+        return False
 
 
 def move(w: World, serial: str, node: str) -> str:
@@ -283,12 +342,8 @@ def main() -> int:
     parser.add_argument("--timeout", type=float, default=240, help="for each scene's orders, s")
     args = parser.parse_args()
     sys.stdout.reconfigure(line_buffering=True)
-    way = WayRound()
-    way.off()
-    try:
+    with WayRound() as way:
         return run(args, way)
-    finally:
-        way.on()
 
 
 def run(args, way: WayRound) -> int:
@@ -330,12 +385,8 @@ def run(args, way: WayRound) -> int:
     # 2 in turn
     w.mark()
     zone_from = len(w.in_zone)
-    west = WayRound(WayRound.WEST, "the lane west of the door")
-    west.off()
-    try:
+    with WayRound(WayRound.WEST, "the lane west of the door"):
         ends = settle(w, {C1: move(w, C1, "N1"), C2: move(w, C2, "DA")}, args.timeout)
-    finally:
-        west.on()
     f = [f"{s} {e}" for s, e in ends.items() if e != "ORDER_COMPLETED"]
     f += [f"{s} did not pass the door: {sorted(w.routes[s])}" for s in (C1, C2) if not through_door(w, s)]
     both = [t for t, inside in w.in_zone[zone_from:] if {C1, C2} <= inside]
