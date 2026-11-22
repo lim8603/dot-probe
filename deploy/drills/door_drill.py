@@ -21,6 +21,11 @@ it and reads the fleet's frames (Redis) for what happened:
                 reports the cancel only once the door is shut, and takes the new
                 task only after that
 
+A route is costed by time, the turn to set off included, so a robot facing
+away from the door would be routed round it: the drill turns R1 off for its
+run (the live layer's override), and on only once scene 4's route runs through
+the door, for the fleet to send it round.
+
 The fleet's frames carry no task events, so scenes 4 and 5 read the robots'
 task lines from robot-sim's log; CONDUIT-01 stands idle through both, so every
 task line in them is CONDUIT-02's.
@@ -49,7 +54,7 @@ import uuid
 from collections import defaultdict
 from datetime import datetime, timezone
 
-from drive_limits_drill import FLEET_HTTP, http, token
+from drive_limits_drill import FLEET_HTTP, SOLUTION, http, token
 from pio_step_drill import Stream
 from robot_sim_orders import STACK, grpc
 
@@ -173,6 +178,51 @@ def door_open(bearer: str):
     return next((d.get("open") for d in world.get("doors", []) if d["equipment_id"] == DOOR), None)
 
 
+class WayRound:
+    """The way round the door, turned off through the live layer so the door is
+    the one way between DA and DB.
+
+    A route is costed by time, the turn to set off included (ADR-109): a robot
+    standing at DA facing away from the door is routed round by R1 and R2,
+    sooner than turning back to it, and a scene that needs the door would miss
+    it. Node R1 off cuts the way round; a scene that needs a robot sent round
+    turns it on again. The switch is the operator's override (ADR-068), cleared
+    at the end so the seed is left as it was drawn.
+    """
+
+    NODE = "R1"
+    # How long the fleet may take to act on a changed override, s.
+    DELIVERY_S = 15.0
+
+    def __init__(self, seed_solution: str = "dev-robot-cells"):
+        self.bearer = http("POST", f"{SOLUTION}/api/v1/auth/login",
+                           body={"username": "developer", "password": "developer"})["access_token"]
+        listing = http("GET", f"{SOLUTION}/api/v1/solutions?page_size=100", self.bearer)
+        live = [s["id"] for s in listing.get("items", [])
+                if s.get("name") == seed_solution and s.get("lifecycle") == "live"]
+        if not live:
+            sys.exit(f"FAIL: no live {seed_solution}: seed it first")
+        self.url = f"{SOLUTION}/api/v1/solutions/{live[0]}/overrides"
+
+    def off(self) -> None:
+        http("PUT", f"{self.url}/node/{self.NODE}", self.bearer,
+             {"enabled": False, "reason": "door drill: the door is the one way between DA and DB"})
+        self._delivered("off")
+
+    def on(self) -> None:
+        http("DELETE", f"{self.url}/node/{self.NODE}", self.bearer)
+        self._delivered("on")
+
+    def _delivered(self, what: str) -> None:
+        deadline = time.monotonic() + self.DELIVERY_S
+        while time.monotonic() < deadline:
+            if not http("GET", f"{self.url}/delivery", self.bearer).get("pending"):
+                print(f"         the way round the door is {what}")
+                return
+            time.sleep(0.5)
+        sys.exit(f"FAIL: the fleet did not take the way round {what} within {self.DELIVERY_S:.0f} s")
+
+
 def move(w: World, serial: str, node: str) -> str:
     answer = grpc("SubmitOrder", {
         "order_source": "MES", "envelope": {"message_id": str(uuid.uuid4())},
@@ -219,6 +269,15 @@ def main() -> int:
     parser.add_argument("--timeout", type=float, default=240, help="for each scene's orders, s")
     args = parser.parse_args()
     sys.stdout.reconfigure(line_buffering=True)
+    way = WayRound()
+    way.off()
+    try:
+        return run(args, way)
+    finally:
+        way.on()
+
+
+def run(args, way: WayRound) -> int:
     bearer = token()
     left = http("GET", f"{FLEET_HTTP}/missions/held", bearer) or []
     if left:
@@ -303,8 +362,18 @@ def main() -> int:
     log.mark()
     raised_from = len(w.raised)
     door("PUT", "stuck_closed", bearer)
-    ends = settle(w, {C2: move(w, C2, "DB")}, args.timeout)
+    sent_round = []
+
+    def round_once_at_the_door() -> None:
+        # The way round opens only once the route runs through the door, so the
+        # fleet has it when the robot fails at the door.
+        if not sent_round and through_door(w, C2):
+            way.on()
+            sent_round.append(True)
+
+    ends = settle(w, {C2: move(w, C2, "DB")}, args.timeout, round_once_at_the_door)
     door("DELETE", "stuck_closed", bearer)
+    way.off()
     f = [] if ends[C2] == "ORDER_COMPLETED" else [f"{C2} {ends[C2]}"]
     tasks = log.lines()
     for when, task, what in tasks:
@@ -314,7 +383,9 @@ def main() -> int:
         f.append(f"{C2} reported no task failed on the door's handshake")
     elif not any(task == failed[0][1] and what == "took" for _, task, what in tasks[failed[0][0] + 1:]):
         f.append("the fleet did not send the failed task again")
-    if not round_door(w, C2):
+    if not sent_round:
+        f.append(f"{C2}'s route never ran through the door: {sorted(w.routes[C2])}")
+    elif not round_door(w, C2):
         f.append(f"{C2} was not sent round the door: {sorted(w.routes[C2])}")
     if not w.at(C2, "DB"):
         f.append(f"{C2} not at DB")

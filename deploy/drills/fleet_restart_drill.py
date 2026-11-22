@@ -96,7 +96,7 @@ import time
 import uuid
 from datetime import datetime, timezone
 
-from door_drill import DOOR, LEFT_OPEN, RobotLog, door
+from door_drill import DOOR, LEFT_OPEN, RobotLog, WayRound, door
 from drive_limits_drill import FLEET_HTTP, http, token
 from link_loss_drill import (
     C1, C2, CELLS, HOME_ORDER, START_ORDER, Link, World, carry, collisions, declared_payload,
@@ -619,6 +619,16 @@ def run_charge(d: Drill) -> int:
 
 
 def run_door(d: Drill) -> int:
+    """The door scene, with the way round the door off so DA to DB runs through it."""
+    way = WayRound()
+    way.off()
+    try:
+        return run_door_scene(d)
+    finally:
+        way.on()
+
+
+def run_door_scene(d: Drill) -> int:
     w = d.w
 
     # 8 left open: door_left_open stands again in the new run.
