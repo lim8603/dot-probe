@@ -29,6 +29,8 @@ __pycache__/
 # Imported context (local reference only, not tracked)
 .cowork/06_evolution/imported_context/
 
+# Prior IP declaration (personal record, kept only in the main checkout)
+
 # Personal notice (not tracked)
 NOTICE.md
 
