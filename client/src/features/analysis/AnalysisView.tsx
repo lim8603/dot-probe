@@ -148,7 +148,7 @@ function CountCard<C extends string>({
     <Paper variant="outlined" data-analysis-card={cardId} sx={{ borderRadius: 2.5, overflow: 'hidden', minWidth: 0 }}>
       {loading ? <LinearProgress sx={{ height: 2 }} /> : <Box sx={{ height: 2 }} />}
       <Stack direction="row" alignItems="baseline" spacing={1.5} sx={{ px: 2.5, pt: 1.75, pb: 1 }}>
-        <Tooltip title={tip} placement="top-start">
+        <Tooltip title={tip} placement="top-start" describeChild>
           <Typography component="h2" sx={{ fontSize: fs.panelTitle, fontWeight: 700 }}>
             {title}
           </Typography>
@@ -164,14 +164,14 @@ function CountCard<C extends string>({
           <Table size="small">
             <TableHead>
               <TableRow>
-                <TableCell sx={{ fontSize: fs.tableHead }}>{keyHead}</TableCell>
+                <TableCell sx={{ fontSize: fs.tableHead, whiteSpace: 'nowrap' }}>{keyHead}</TableCell>
                 {columns.map((column) => (
                   <TableCell key={column} sx={{ ...NUM_SX, fontSize: fs.tableHead }}>
                     {columnLabel(column)}
                   </TableCell>
                 ))}
                 <TableCell sx={{ ...NUM_SX, fontSize: fs.tableHead }}>{t('analysis.thisPeriod', { count: days })}</TableCell>
-                <Tooltip title={t('analysis.previousTip')}>
+                <Tooltip title={t('analysis.previousTip')} describeChild>
                   <TableCell sx={{ ...NUM_SX, fontSize: fs.tableHead }}>
                     {t('analysis.previousPeriod', { count: days })}
                   </TableCell>
@@ -182,7 +182,7 @@ function CountCard<C extends string>({
             <TableBody>
               {rows.map((row) => (
                 <TableRow key={row.key ?? ''} data-analysis-row={row.key ?? ''}>
-                  <TableCell sx={{ fontSize: fs.body }}>{labelOf(row.key)}</TableCell>
+                  <TableCell sx={{ fontSize: fs.body, whiteSpace: 'nowrap' }}>{labelOf(row.key)}</TableCell>
                   {columns.map((column) => (
                     <TableCell key={column} sx={{ ...NUM_SX, fontSize: fs.body, color: row.counts[column] ? 'text.primary' : 'text.disabled' }}>
                       {row.counts[column]}
