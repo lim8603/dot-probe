@@ -22,9 +22,10 @@ it and reads the fleet's frames (Redis) for what happened:
                 task only after that
 
 A route is costed by time, the turn to set off included, so a robot facing
-away from the door would be routed round it: the drill turns R1 off for its
-run (the live layer's override), and on only once scene 4's route runs through
-the door, for the fleet to send it round.
+away from the door would be routed round it: the drill turns the link R1 - R2
+off for its run (the live layer's override), and on only once scene 4's route
+runs through the door, for the fleet to send it round. Scene 2 turns the lane
+N1 - N3 off as well: the robot that would wait for the door goes that way.
 
 The fleet's frames carry no task events, so scenes 4 and 5 read the robots'
 task lines from robot-sim's log; CONDUIT-01 stands idle through both, so every
@@ -132,7 +133,7 @@ class RobotLog:
     """robot-sim's task lines written after the mark, as (UTC time, task, what)."""
 
     LINE = re.compile(r"^(\S+?)Z .*fleet link: "
-                      r"(?:took task (\S+) \(\w+\)(?: of mission (\S+))?|task (\S+) (done|failed: \w+))")
+                      r"(?:took task (\S+) \(\w+\)(?: of mission (\S+))?|task (\S+) (done|cancelled|failed: \w+))")
 
     def __init__(self):
         self.path = STACK / "robot-sim.log"
@@ -185,16 +186,27 @@ class WayRound:
     A route is costed by time, the turn to set off included (ADR-109): a robot
     standing at DA facing away from the door is routed round by R1 and R2,
     sooner than turning back to it, and a scene that needs the door would miss
-    it. Node R1 off cuts the way round; a scene that needs a robot sent round
-    turns it on again. The switch is the operator's override (ADR-068), cleared
-    at the end so the seed is left as it was drawn.
+    it. The link between R1 and R2 off cuts the way round; a scene that needs a
+    robot sent round turns it on again. The switch is the operator's override
+    (ADR-068), cleared at the end so the seed is left as it was drawn.
+
+    The link, not a node: the seed has no wait node, and R1 and R2 are the
+    free nodes off DA and DB a robot is moved aside to. With R1 off, CONDUIT-02
+    bound for DA waited on CONDUIT-01 idle at N1 with nowhere to move it; with
+    R2 off, the fleet moved CONDUIT-02 off N3 before letting CONDUIT-01 end at
+    DB, its one other way out.
     """
 
-    NODE = "R1"
+    ROUND = ("L-R1-R2", "L-R2-R1")
+    # The lane N1 - N3 west of the door: two robots crossing the door at once
+    # from N3 and DB, the one that waits for the door is routed this way.
+    WEST = ("L-N1-N3", "L-N3-N1")
     # How long the fleet may take to act on a changed override, s.
     DELIVERY_S = 15.0
 
-    def __init__(self, seed_solution: str = "dev-robot-cells"):
+    def __init__(self, links: tuple[str, ...] = ROUND, name: str = "the way round the door",
+                 seed_solution: str = "dev-robot-cells"):
+        self.links, self.name = links, name
         self.bearer = http("POST", f"{SOLUTION}/api/v1/auth/login",
                            body={"username": "developer", "password": "developer"})["access_token"]
         listing = http("GET", f"{SOLUTION}/api/v1/solutions?page_size=100", self.bearer)
@@ -205,22 +217,24 @@ class WayRound:
         self.url = f"{SOLUTION}/api/v1/solutions/{live[0]}/overrides"
 
     def off(self) -> None:
-        http("PUT", f"{self.url}/node/{self.NODE}", self.bearer,
-             {"enabled": False, "reason": "door drill: the door is the one way between DA and DB"})
+        for link in self.links:
+            http("PUT", f"{self.url}/link/{link}", self.bearer,
+                 {"enabled": False, "reason": f"door drill: {self.name} off, for the door to be the way"})
         self._delivered("off")
 
     def on(self) -> None:
-        http("DELETE", f"{self.url}/node/{self.NODE}", self.bearer)
+        for link in self.links:
+            http("DELETE", f"{self.url}/link/{link}", self.bearer)
         self._delivered("on")
 
     def _delivered(self, what: str) -> None:
         deadline = time.monotonic() + self.DELIVERY_S
         while time.monotonic() < deadline:
             if not http("GET", f"{self.url}/delivery", self.bearer).get("pending"):
-                print(f"         the way round the door is {what}")
+                print(f"         {self.name} is {what}")
                 return
             time.sleep(0.5)
-        sys.exit(f"FAIL: the fleet did not take the way round {what} within {self.DELIVERY_S:.0f} s")
+        sys.exit(f"FAIL: the fleet did not take {self.name} {what} within {self.DELIVERY_S:.0f} s")
 
 
 def move(w: World, serial: str, node: str) -> str:
@@ -316,7 +330,12 @@ def run(args, way: WayRound) -> int:
     # 2 in turn
     w.mark()
     zone_from = len(w.in_zone)
-    ends = settle(w, {C1: move(w, C1, "N1"), C2: move(w, C2, "DA")}, args.timeout)
+    west = WayRound(WayRound.WEST, "the lane west of the door")
+    west.off()
+    try:
+        ends = settle(w, {C1: move(w, C1, "N1"), C2: move(w, C2, "DA")}, args.timeout)
+    finally:
+        west.on()
     f = [f"{s} {e}" for s, e in ends.items() if e != "ORDER_COMPLETED"]
     f += [f"{s} did not pass the door: {sorted(w.routes[s])}" for s in (C1, C2) if not through_door(w, s)]
     both = [t for t, inside in w.in_zone[zone_from:] if {C1, C2} <= inside]
@@ -435,7 +454,7 @@ def run(args, way: WayRound) -> int:
         tasks = log.lines()
         for when, task, what in tasks:
             print(f"         {when:%H:%M:%S.%f}  task {task[:8]} {what}")
-        ended = next((i for i, (_, _, what) in enumerate(tasks) if what == "failed: cancelled"), None)
+        ended = next((i for i, (_, _, what) in enumerate(tasks) if what == "cancelled"), None)
         if ended is None:
             f.append(f"{C2} never reported the cancel")
         else:

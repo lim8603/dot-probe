@@ -199,10 +199,12 @@ class WayRoundTest(unittest.TestCase):
     def test_off_waits_for_the_fleet_and_on_clears_the_override(self):
         way = self.door_drill.WayRound()
         way.off()
-        self.assertEqual(self.writes(), [("PUT", "/solutions/s1/overrides/node/R1")])
+        self.assertEqual(self.writes(), [("PUT", "/solutions/s1/overrides/link/L-R1-R2"),
+                                         ("PUT", "/solutions/s1/overrides/link/L-R2-R1")])
         self.assertEqual(sum(1 for m, u, _ in self.calls if u.endswith("/delivery")), 2)
         way.on()
-        self.assertEqual(self.writes()[-1], ("DELETE", "/solutions/s1/overrides/node/R1"))
+        self.assertEqual(self.writes()[2:], [("DELETE", "/solutions/s1/overrides/link/L-R1-R2"),
+                                             ("DELETE", "/solutions/s1/overrides/link/L-R2-R1")])
 
     def test_a_failed_door_run_turns_the_way_on_again(self):
         def scene(_d):
@@ -212,7 +214,7 @@ class WayRoundTest(unittest.TestCase):
                 drill, "WayRound", self.door_drill.WayRound):
             with self.assertRaises(SystemExit):
                 drill.run_door(None)
-        self.assertEqual([m for m, _ in self.writes()], ["PUT", "DELETE"])
+        self.assertEqual([m for m, _ in self.writes()], ["PUT", "PUT", "DELETE", "DELETE"])
 
 
 class TookTest(unittest.TestCase):
@@ -236,6 +238,14 @@ class TookTest(unittest.TestCase):
         self.assertEqual([(t, m) for _, t, m in self.log.took()], [(TASK, mission), ("other", None)])
         self.assertEqual([(t, what) for _, t, what in self.log.lines()],
                          [(TASK, "took"), ("other", "took"), (TASK, "done")])
+
+    def test_a_cancel_reads_as_cancelled(self):
+        self.log.path.write_text(
+            f"2026-11-22T10:00:03.000000Z  INFO probe_robot_server::fleet_link::mqtt: fleet link: task {TASK} cancelled\n"
+            f"2026-11-22T10:00:04.000000Z  WARN probe_robot_server::fleet_link::mqtt: fleet link: task other "
+            f"failed: handshake\n")
+        self.assertEqual([(t, what) for _, t, what in self.log.lines()],
+                         [(TASK, "cancelled"), ("other", "failed: handshake")])
 
 
 class CancelledAtTest(unittest.TestCase):
