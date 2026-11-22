@@ -45,6 +45,22 @@ K2 and W1:
                 in the work area: the move goes on as the fleet's own, its
                 route held by traffic, and it charges at K1
 
+--run memory, the charge seed with a wait node by each charger, CONDUIT-01 a
+robot that never needs a charge, CONDUIT-02 one that charges and loses little
+standing:
+
+  7 memory      CONDUIT-02's charger at K2 gives no current; the robot stops
+                the charge and the fleet stands robot_charge_stopped, to send
+                it to charge again after a wait, to another charger first; the
+                fleet is restarted within that wait:
+    7-1 stopped        the charge is read as stopped on K2's charger
+    7-2 alarm          the new run stands it again, on the same charger
+    7-3 wait           CONDUIT-02 is not sent to charge again before the wait
+                       the ledger kept is over, from when the new run read it,
+                       and is sent within a minute of its end
+    7-4 other charger  it is sent to K1's charger, free all the while
+    7-5 cleared        a full charge there clears the alarm
+
 --run door, the door seed, the robots idle at N1 and N3:
 
   8 left open   CONDUIT-02 drives through the door pl-8, stuck open; the fleet is
@@ -80,6 +96,10 @@ on after the fleet's broker went with the fleet is what the scene shows).
   powershell -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol -ResetLedger -RobotModels dev-amr-charge.toml,dev-amr-charge.toml -SwInstanceId <install id>
   python deploy/drills/fleet_restart_drill.py --run charge --sw-instance-id <install id>
 
+  powershell -File deploy/seed-protocol-port.ps1 -Plaintext -Redraw -ChargeDrill -SecondWaitNode -WhenDone wait_node
+  powershell -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol -ResetLedger -RobotModels dev-amr.toml,dev-amr-charge-memory.toml -SwInstanceId <install id>
+  python deploy/drills/fleet_restart_drill.py --run memory --sw-instance-id <install id>
+
   powershell -File deploy/seed-protocol-port.ps1 -Plaintext -Redraw -DoorDrill
   powershell -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol -ResetLedger -SwInstanceId <install id>
   python deploy/drills/fleet_restart_drill.py --run door --sw-instance-id <install id>
@@ -104,8 +124,8 @@ from datetime import datetime, timezone
 from door_drill import DOOR, LEFT_OPEN, RobotLog, WayRound, door
 from drive_limits_drill import FLEET_HTTP, http, token
 from link_loss_drill import (
-    C1, C2, CELLS, HOME_ORDER, START_ORDER, Link, World, carry, collisions, declared_payload,
-    home, hold, move, settle, took_twice,
+    C1, C2, CELLS, HOME_ORDER, ROBOT_SIM, START_ORDER, Link, World, carry, collisions,
+    declared_payload, home, hold, move, settle, took_twice,
 )
 from robot_sim_orders import REPO, STACK, grpc
 
@@ -122,6 +142,21 @@ CANCELLED = re.compile(r"^(\S+?)Z .*fleet link: task (\S+) cancelled")
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 # The charge seed's chargers (each robot's contact node) and its wait node.
 CHARGERS = {C1: ("K1", (12.5, 31.5)), C2: ("K2", (14.0, 8.0))}
+# Each charger's placement, by its contact node, as the fleet's charge alarms
+# name it.
+CHARGER_OF = {"K1": "pl-6", "K2": "pl-7"}
+# What the memory run reads of a charge robot-sim takes the current from: the
+# robot's alarm, then the fleet's.
+NO_CURRENT = "CHARGE_NO_CURRENT"
+STOPPED = "robot_charge_stopped"
+# The SoC at or below which the memory run stops CONDUIT-02's charge: just
+# begun, so the wait after it ends with the SoC below the fleet's low SoC.
+MEMORY_START_SOC = 0.36
+# How early and how late around the end of the wait the ledger kept a robot
+# whose charge stopped may be sent to charge again, s: the end is read from
+# when the drill saw the restart through, a few seconds off the fleet's.
+SENT_EARLY_S = 30.0
+SENT_LATE_S = 60.0
 # CONDUIT-01's wait node in the charge seed, W2, the one nearest K1.
 C1_WAIT = (3.0, 23.0)
 # The charge seed's one traffic zone, z1, the work area every way from a wait
@@ -158,10 +193,15 @@ class RestartWorld(World):
         super().__init__(still_s)
         self.wall_ms = 0
         self.after: AfterRestart | None = None
+        # The parameters of each alarm the newest frame stands, by (source, code).
+        self.alarm_params: dict[tuple[str, str], dict] = {}
 
     def take(self, t: float, frame: dict) -> None:
         self.wall_ms = max(self.wall_ms, int(frame.get("wall_time_ms") or 0))
         super().take(t, frame)
+        if "robots" in frame:
+            self.alarm_params = {(str(a.get("source")), str(a.get("code"))): a.get("params") or {}
+                                 for a in frame.get("alarms", [])}
         if self.after:
             self.after.watch(frame)
 
@@ -257,6 +297,9 @@ class AfterRestart:
         # The robots the new run's traffic held each robot for, named by its
         # drive-stall alarm.
         self.held_by: dict[str, set[str]] = {}
+        # Each alarm the new run stood, by (robot, code), with its parameters
+        # the first time.
+        self.alarms_seen: dict[tuple[str, str], dict] = {}
 
     def new_run(self) -> bool:
         return self.w.wall_ms > self.killed_ms
@@ -266,6 +309,8 @@ class AfterRestart:
             return
         for a in frame.get("alarms", []):
             params = a.get("params") or {}
+            who = self.w.serial_of.get(str(a.get("source")), str(a.get("source")))
+            self.alarms_seen.setdefault((who, str(a.get("code"))), params)
             if a.get("code") == DRIVE_STALLED and str(params.get("variant", "")).startswith("traffic"):
                 holders = {h.strip() for h in str(params.get("holders", "")).split(",") if h.strip()}
                 serial = self.w.serial_of.get(str(a.get("source")), str(a.get("source")))
@@ -341,6 +386,62 @@ def in_the_way(w: World, serial: str) -> list[str]:
     return sorted(s for s, r in w.robot.items()
                   if s != serial and x0 <= r["x"] <= x1 and y0 <= r["y"] <= y1
                   and r.get("status") != "Charging")
+
+
+def sim_cause(robot_id: str, name: str, params: dict | None) -> None:
+    """Puts robot-sim's cause `name` on the robot with `params`, or fixes it
+    (`None`), logging in afresh: a run outlasts a token."""
+    url = f"{ROBOT_SIM}/robots/{robot_id}/causes/{name}"
+    if params is None:
+        http("DELETE", url, token())
+    else:
+        http("PUT", url, token(), params)
+
+
+def wait_left_s(wait_s: float, since_stop_s: float) -> float:
+    """What the ledger keeps of a charge wait when the fleet is killed: what is
+    left of it, rounded up to 10 s. The new run waits that from when it reads
+    the ledger. See ADR-051.
+    """
+    return math.ceil(max(0.0, wait_s - since_stop_s) / 10.0) * 10.0
+
+
+def charge_charger(r: dict) -> str | None:
+    """The charger a robot's task takes it to, by its route's last node; None
+    on no task or one to no charger."""
+    route = r.get("route") or []
+    return CHARGER_OF.get(route[-1]) if r.get("current_task") and route else None
+
+
+def sent_verdict(sent_at: float | None, end: float, soc_low: bool) -> tuple[list[str], list[str]]:
+    """Failures and gaps for when a robot whose charge stopped was sent to charge
+    again, `sent_at`, against the end of the wait the ledger kept, `end`, on one
+    clock, s; `soc_low` whether its SoC was below the fleet's low SoC by then.
+
+    Sent early, the restart lost the wait; never sent with the SoC low, it lost
+    the robot. A SoC that stayed above the low SoC asks for no charge, so it says
+    nothing of the wait.
+    """
+    if sent_at is None:
+        if not soc_low:
+            return [], ["its SoC stayed above the fleet's low SoC through the wait"]
+        return [f"it was not sent to charge again within {SENT_LATE_S:.0f} s of the wait's end"], []
+    if sent_at < end - SENT_EARLY_S:
+        return [f"it was sent to charge again {end - sent_at:.0f} s before the wait's end"], []
+    if sent_at > end + SENT_LATE_S:
+        return [f"it was sent to charge again {sent_at - end:.0f} s after the wait's end"], []
+    return [], []
+
+
+def charger_verdict(sent_to: str, stopped_on: str, other_free: bool) -> tuple[list[str], list[str]]:
+    """Failures and gaps for the charger a robot whose charge stopped on
+    `stopped_on` was sent to again: another one first, when one is free."""
+    if not other_free:
+        return [], [f"the other charger was taken when it was sent to {sent_to}"]
+    if sent_to == stopped_on:
+        return [f"it was sent back to {stopped_on}, the charger its charge stopped on, "
+                "with the other free"], []
+    return [], []
 
 
 class Charging:
@@ -726,8 +827,77 @@ def run_charge(d: Drill) -> int:
     if not charged:
         f.append(f"{C1} never stood charging at K1 after the restart")
     d.scene("5 to charge", f)
-    # TODO: a failed charge remembered across a restart (robot-sim's charger_no_current on
-    # CONDUIT-02's charger), once the fleet's rule for bringing one back is set.
+    return d.finish([])
+
+
+def run_memory(d: Drill) -> int:
+    """Scene 7: a charge CONDUIT-02 stopped is remembered across a restart."""
+    w = d.w
+    low = float(http("GET", f"{FLEET_HTTP}/policy/applied", token())["policy"]["charge"]["low_soc"])
+    stopped_on, other = CHARGER_OF["K2"], CHARGER_OF["K1"]
+
+    # 7-1 stopped: its charge stops on no current, and the fleet is restarted
+    # within the wait that follows.
+    charging = Charging(C2)
+    if not settle_until(w, lambda: charging(w.robot[C2]) and float(w.robot[C2]["battery"]) <= MEMORY_START_SOC,
+                        timeout_s=600):
+        d.scene("7-1 stopped", [], [f"{C2} was not seen charging at K2 at or below "
+                                    f"{MEMORY_START_SOC} within 600 s"])
+        return d.finish([])
+    robot = w.robot_id(C2)
+    sim_cause(robot, "charger_no_current", {})
+    try:
+        stood = (settle_until(w, lambda: (robot, NO_CURRENT) in w.standing, 60)
+                 and settle_until(w, lambda: (robot, STOPPED) in w.standing, 30))
+    finally:
+        sim_cause(robot, "charger_no_current", None)
+    if not stood:
+        d.scene("7-1 stopped", [f"{C2}'s charge was not read as stopped: no {NO_CURRENT} "
+                                f"then {STOPPED} within 90 s"])
+        return d.finish([])
+    stopped_at = time.monotonic()
+    params = w.alarm_params.get((robot, STOPPED), {})
+    f = [] if params.get("charger") == stopped_on else [
+        f"{STOPPED} named the charger {params.get('charger')}, not {stopped_on}"]
+    d.scene("7-1 stopped", f)
+    up: list[float] = []
+    killed_at = time.monotonic()
+    _, after = d.restart(after_start=lambda: up.append(time.monotonic()))
+    end = up[0] + wait_left_s(float(params.get("wait_s", 0)), killed_at - stopped_at)
+
+    # 7-2 alarm: the new run stands the stopped charge again, on the same charger.
+    f = after.failures()
+    seen = after.alarms_seen.get((C2, STOPPED))
+    if seen is None:
+        f.append(f"the new run did not stand {STOPPED} on {C2} within {RECLAIM_WATCH_S:.0f} s")
+    elif seen.get("charger") != stopped_on:
+        f.append(f"the new run's {STOPPED} named the charger {seen.get('charger')}, not {stopped_on}")
+    d.scene("7-2 alarm", f)
+
+    # 7-3 wait: CONDUIT-02 is sent to charge again only once the wait is over.
+    sent: dict = {}
+
+    def sent_or_over() -> bool:
+        to = charge_charger(w.robot[C2])
+        if to:
+            sent.update(at=time.monotonic(), to=to,
+                        other_free=distance(w.robot[C1], CHARGERS[C1][1]) > AT_M)
+            return True
+        return time.monotonic() > end + SENT_LATE_S
+
+    settle_until(w, sent_or_over, timeout_s=max(0.0, end + SENT_LATE_S - time.monotonic()) + 5)
+    f, gap = sent_verdict(sent.get("at"), end, float(w.robot[C2]["battery"]) < low)
+    d.scene("7-3 wait", f, gap)
+    if not sent:
+        return d.finish([])
+
+    # 7-4 other charger: sent to the other one when it was free.
+    d.scene("7-4 other charger", *charger_verdict(sent["to"], stopped_on, sent["other_free"]))
+
+    # 7-5 cleared: a full charge there clears the stopped charge.
+    cleared = settle_until(w, lambda: (robot, STOPPED) not in w.standing, timeout_s=900)
+    d.scene("7-5 cleared", [] if cleared else [
+        f"{STOPPED} still stood on {C2} 900 s after it was sent to charge again"])
     return d.finish([])
 
 
@@ -773,7 +943,7 @@ def run_door_scene(d: Drill) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--run", choices=("e", "charge", "door"), required=True,
+    parser.add_argument("--run", choices=("e", "charge", "memory", "door"), required=True,
                         help="which seed's scenes the stack is set up for")
     parser.add_argument("--timeout", type=float, default=300, help="for each scene's orders, s")
     parser.add_argument("--sw-instance-id", default="",
@@ -785,7 +955,7 @@ def main() -> int:
         sys.exit(f"FAIL: {len(left)} mission(s) held from before: settle them first")
     d = Drill(args)
     d.wait_for_robots()
-    return {"e": run_e, "charge": run_charge, "door": run_door}[args.run](d)
+    return {"e": run_e, "charge": run_charge, "memory": run_memory, "door": run_door}[args.run](d)
 
 
 if __name__ == "__main__":

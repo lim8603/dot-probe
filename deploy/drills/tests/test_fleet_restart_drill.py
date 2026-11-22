@@ -394,6 +394,42 @@ class FadeOnTakeTest(unittest.TestCase):
         self.assertEqual(link.fades, [])
 
 
+class ChargeMemoryTest(unittest.TestCase):
+    """The memory run's verdicts on the wait the ledger kept and the charger after it."""
+
+    def test_the_wait_left_is_rounded_up_to_10_s(self):
+        self.assertEqual(drill.wait_left_s(300, 21.5), 280)
+        self.assertEqual(drill.wait_left_s(300, 20.0), 280)
+        self.assertEqual(drill.wait_left_s(300, 400.0), 0)
+
+    def test_a_charge_task_is_read_by_its_routes_last_node(self):
+        robot = {"current_task": TASK, "route": ["K2", "N3", "N1", "K1"]}
+        self.assertEqual(drill.charge_charger(robot), "pl-6")
+        self.assertIsNone(drill.charge_charger({**robot, "route": ["K2", "N3", "W1"]}))
+        self.assertIsNone(drill.charge_charger({**robot, "current_task": None}))
+
+    def test_sent_early_is_the_wait_lost(self):
+        f, gap = drill.sent_verdict(sent_at=100.0, end=200.0, soc_low=True)
+        self.assertEqual(gap, [])
+        self.assertIn("100 s before", f[0])
+
+    def test_sent_around_the_end_passes(self):
+        for at in (171.0, 200.0, 259.0):
+            self.assertEqual(drill.sent_verdict(at, 200.0, True), ([], []))
+
+    def test_never_sent_fails_only_with_the_soc_low(self):
+        self.assertEqual(len(drill.sent_verdict(None, 200.0, True)[0]), 1)
+        f, gap = drill.sent_verdict(None, 200.0, False)
+        self.assertEqual(f, [])
+        self.assertEqual(len(gap), 1)
+
+    def test_another_charger_first_when_one_is_free(self):
+        self.assertEqual(drill.charger_verdict("pl-6", "pl-7", True), ([], []))
+        self.assertEqual(len(drill.charger_verdict("pl-7", "pl-7", True)[0]), 1)
+        f, gap = drill.charger_verdict("pl-7", "pl-7", False)
+        self.assertEqual((f, len(gap)), ([], 1), "a taken charger leaves it unjudged")
+
+
 class InTheWayTest(unittest.TestCase):
     """Only a robot standing in the work area other than to charge holds it."""
 
@@ -482,6 +518,20 @@ class AfterRestartTest(unittest.TestCase):
         w.stream = self.Frames([killed_run, stalled])
         w.pump()
         self.assertEqual(after.held_by, {"CONDUIT-01": {"CONDUIT-02", "CONDUIT-03"}})
+
+    def test_the_new_runs_alarms_are_kept_with_their_first_parameters(self):
+        w, after = self.watched()
+        frames = []
+        for wall_ms, charger in ((900, "pl-6"), (1_200, "pl-7"), (1_400, "pl-6")):
+            frame = self.frame(wall_ms, False, None, [])
+            frame["alarms"] = [{"source": C1_ID, "code": "robot_charge_stopped",
+                                "params": {"charger": charger, "wait_s": "300"}}]
+            frames.append(frame)
+        w.stream = self.Frames(frames)
+        w.pump()
+        self.assertEqual(after.alarms_seen[("CONDUIT-01", "robot_charge_stopped")]["charger"], "pl-7")
+        self.assertEqual(w.alarm_params[(C1_ID, "robot_charge_stopped")]["charger"], "pl-6",
+                         "the world keeps the newest frame's")
 
     def test_a_route_seen_only_on_a_later_task_is_not_held_for_the_first(self):
         w, after = self.watched()
