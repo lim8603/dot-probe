@@ -14808,8 +14808,12 @@ impl FleetCore {
             else {
                 continue;
             };
-            let Some(attempt) = self.find_task(task).map(Task::attempt) else {
-                continue;
+            // A move of the fleet's own goes out as a first attempt
+            // (`TaskSpec`'s own 0); work of a mission carries its task's.
+            let attempt = match self.find_task(task) {
+                Some(found) => found.attempt(),
+                None if self.is_own_task(input.robot_id, task) => 0,
+                None => continue,
             };
             let doors = match (self.routes.get(&input.robot_id), self.world.as_ref()) {
                 (Some(route), Some(world)) => door_spans(route, &world.door_passes(route)),
@@ -31269,6 +31273,47 @@ pub(crate) mod tests {
             Some(ChargeStage::Docking)
         );
         assert_eq!(dock_status(&core), ChargerStatus::Charging);
+    }
+
+    /// A robot that drives by releases, on its way to charge when the fleet
+    /// restarts, has what it holds of its way taken up again as its release:
+    /// with none, the fleet would never let it drive further, and it would
+    /// stand short of its charger until its battery ran out.
+    #[test]
+    fn a_robot_driving_by_releases_to_charge_has_its_release_taken_up_across_a_restart() {
+        let mut before = charge_core();
+        let robot = Uuid::new_v4();
+        let at = |x, available| {
+            handed_over(
+                charge_input(robot, x, 0.0, available, 0.2, vec![]),
+                ROUTE_WINDOW_CONTRACT,
+                &[],
+            )
+        };
+        let d = before.begin_tick(&[at(0.0, true)]);
+        let nav = d.dispatches[0].task_uuid;
+        before.confirm_dispatch(nav, robot);
+        let released = before.releases.get(&robot).cloned().expect("let drive");
+        let driving = RobotInput {
+            reported_task: Some(nav),
+            reported_executing: Some(nav),
+            route_next: Some(1),
+            released_until: Some(released.until),
+            paused: true,
+            ..at(0.0, false)
+        };
+        before.begin_tick(std::slice::from_ref(&driving));
+
+        let mut core = charge_core();
+        core.restore(through_the_ledger(&before, &[]));
+        core.begin_tick(std::slice::from_ref(&driving));
+        core.finish_tick();
+        core.begin_tick(std::slice::from_ref(&driving));
+        let taken = core.releases.get(&robot).expect("its release taken up");
+        assert_eq!(
+            (taken.task, taken.attempt),
+            (released.task, released.attempt)
+        );
     }
 
     /// A robot told to let its work go to give way, answering only after the
