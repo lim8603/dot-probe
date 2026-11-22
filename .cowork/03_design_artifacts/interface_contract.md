@@ -227,7 +227,7 @@ message InitFleetRequest {
   string solution_id = 2;
   bytes world_pack = 3;          // World Pack 바이너리
   string world_pack_hash = 4;
-  string policy_json = 5;        // 솔루션 정책 문서 · 관제는 `payload_hold` 객체를 읽는다(TASK-169 · 아래)
+  string policy_json = 5;        // 솔루션 정책 문서 · 현장 옵션 전부(아래 「현장 옵션」 표 · TASK-252)
   EnvironmentProfile profile = 6;
   repeated RobotConfig robot_configs = 7;
 }
@@ -465,13 +465,24 @@ enum OrderState {
 
 **이동은 도크 안으로 가지 않는다 (ADR-094 D12-a · #311).** 단계 없는 이동 주문의 목적지나 이동 단계가 도크의 포트 또는 접점 노드를 가리키면 `REJECTION_MOVE_INTO_DOCK`(15)으로 거절한다 — 로봇은 그 포트의 받기 · 놓기(핸드셰이크)로만 도크에 들어간다. 도크 옆에 세우려면 진입 노드로 이동한다. 받기 · 놓기 없이 작업지시만 도크의 포트를 가리키는 자리는 진입 노드에서 한다(거절하지 않는다).
 
-**현장 옵션 — `policy_json` 의 `payload_hold` (TASK-169 §6).** 모르는 키는 무시하고 없는 키는 기본값이다. 아는 키에 어휘 밖 값이 오면 `InitFleet` 이 `INVALID_ARGUMENT` 로 거절한다(오타가 기본값으로 조용히 돌지 않게).
+**현장 옵션 — `policy_json` (TASK-252 · 정본 = `probe-fleet-interface` `policy` 모듈).** 솔루션 정책 문서 하나가 현장 옵션 전부를 든다. 없는 키는 기본값이다. **Solution 은 저장 · 승격 때** 정본 어휘 밖 값 · 범위 밖 값 · 모르는 키를 `400` 으로 거절한다(어느 키인지 말한다). **관제는 인계(`InitFleet`) 때** 어휘 밖 · 범위 밖 값은 `INVALID_ARGUMENT` 로 거절하고, 모르는 키는 받되 무시한 키를 로그와 Warning 알람 `fleet_policy_keys_ignored` 로 남긴다(버전이 어긋난 Solution 과도 인계가 깨지지 않게 · 조용히 묻지는 않게). 관제가 지금 적용한 값(기본값을 채운 결과 · 출처 · 배포 조율 값)은 `GET /policy/applied`.
 
 | 키 | 값 | 기본 | 뜻 |
 |---|---|---|---|
-| `min_grade` | `L1` · `L2` · `L3` | `L2` | 운반물이 로봇 위에 그대로 있다고 사실로 인정할 최저 근거(ADR-035). `L3` 면 원인이 풀릴 때 스스로 재개 |
-| `exception_report` | `silent` · `notify` | `silent` | `notify` = 예외 대기에 들 때 `ORDER_EXCEPTION`(사유 · 운반물 위치 동봉), 다시 돌 때 `ORDER_PROCESSING` |
-| `on_stop` | `inherit` · `wait` | `inherit` | 정상 정지가 예외 대기를 기다리는가. 즉시 정지는 늘 승계 |
+| `payload_hold.min_grade` | `L1` · `L2` · `L3` | `L2` | 운반물이 로봇 위에 그대로 있다고 사실로 인정할 최저 근거(ADR-035). `L3` 면 원인이 풀릴 때 스스로 재개 |
+| `payload_hold.exception_report` | `silent` · `notify` | `silent` | `notify` = 예외 대기에 들 때 `ORDER_EXCEPTION`(사유 · 운반물 위치 동봉), 다시 돌 때 `ORDER_PROCESSING` |
+| `payload_hold.on_stop` | `inherit` · `wait` | `inherit` | 정상 정지가 예외 대기를 기다리는가. 즉시 정지는 늘 승계 |
+| `order_targets` | `id` · `auto` | `auto` | 주문이 자리를 부르는 이름 — `id` = 노드 · 포트 id 만 · `auto` = id 먼저, 없으면 그 라벨을 가진 포트 하나(ADR-037) |
+| `charge.when_done` | `wait_node` · `stay` | `wait_node` | 충전을 마치고 일이 없는 로봇이 충전기를 비우고 대기 노드로 가는가(ADR-095) |
+| `charge.low_soc` | 0 – 1 | 0.3 | 쉬는 로봇을 충전하러 보내는 충전량(이하) |
+| `charge.target_soc` | 0 – 1 · `low_soc` 보다 큼 | 0.9 | 충전을 끝내고 충전기를 놓는 충전량 |
+| `charge.release_for_work_soc` | 0 – 1 | 0.8 | 일할 로봇이 없을 때 충전 중 로봇을 그 일에 풀어 줄 최소 충전량(TASK-215 S4a) |
+| `work.when_done` | `wait_node` · `stay` | `wait_node` | 일을 마친 로봇이 그 모델이 쓸 수 있는 대기 노드로 가는가(ADR-104) |
+| `traffic.reroute_after_s` | 정수 초 ≥ 0 | 0 | 길을 막고 비킬 수 없는 로봇을 돌아가기 전에 기다리는 시간(ADR-103) |
+| `traffic.laden` | `gives_way` · `holds` | `gives_way` | 짐을 든 로봇도 마주 본 상대에게 양보하는가(ADR-103) |
+| `traffic.give_way_to` | `wait_node` · `free_node` | `free_node` | 양보 · 비켜 세우기에 빈 대기 노드가 없을 때 다른 로봇의 길 밖 일반 노드로 물러나는가(ADR-103 D5) |
+| `stop.unstarted` | `cancel` · `hold` | `cancel` | 정상 정지 때 시작하지 않은 작업 — `cancel` = 취소하고 상위에 알림 · `hold` = 다음 솔루션에 넘김 |
+| `restart.quarantine` | `on` · `off` | `on` | 관제가 두 번 잇달아 일찍 죽었을 때 그때 돌던 주문을 격리하는가. 기동 때 판단하므로 **직전 인계에 적용된 값**을 원장에서 읽는다 |
 
 ---
 
