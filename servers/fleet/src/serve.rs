@@ -64,6 +64,9 @@ pub enum ServerCommand {
         /// Reply channel.
         reply: oneshot::Sender<()>,
     },
+    /// Note the boot's crash-loop quarantine decision, made once the ledger
+    /// answered after boot.
+    BootQuarantine(crate::wire::BootQuarantineBody),
     /// Hold apart the orders the runs before kept dying with, found once the
     /// ledger answered after boot.
     Quarantine {
@@ -1513,6 +1516,7 @@ async fn apply_command(
         ServerCommand::FleetEvent { event, noted } => note_fleet_event(runtime, event, noted),
         ServerCommand::FleetCondition { code, text } => runtime.stand_fleet_alarm(code, text),
         ServerCommand::UnreadableOrders(orders) => runtime.note_unreadable_orders(orders),
+        ServerCommand::BootQuarantine(decision) => runtime.note_boot_quarantine(decision),
         ServerCommand::Quarantine { orders, reply } => {
             let _ = reply.send(runtime.quarantine_for_ledger(&orders));
         }

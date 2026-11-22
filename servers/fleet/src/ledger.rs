@@ -1179,11 +1179,17 @@ impl Ledger {
     /// [`restart_quarantine_on`]). A record that cannot be read goes by the
     /// rule for none.
     pub async fn quarantines_at_boot(&self) -> bool {
+        self.boot_quarantine().await.on
+    }
+
+    /// [`Self::quarantines_at_boot`] with what decided it (see
+    /// [`restart_quarantine`]).
+    pub async fn boot_quarantine(&self) -> crate::wire::BootQuarantineBody {
         let last = self.last_applied_policy().await.unwrap_or_else(|e| {
             tracing::warn!("order ledger: the last applied policy was not read: {e}");
             None
         });
-        restart_quarantine_on(last.as_deref())
+        restart_quarantine(last.as_deref())
     }
 
     /// Note on run `epoch`'s record that it is alive now.
@@ -1485,20 +1491,39 @@ pub const RUN_BEAT: Duration = Duration::from_secs(5);
 /// and otherwise on.
 #[must_use]
 pub fn restart_quarantine_on(last: Option<&str>) -> bool {
+    restart_quarantine(last).on
+}
+
+/// [`restart_quarantine_on`] with what decided it.
+#[must_use]
+pub fn restart_quarantine(last: Option<&str>) -> crate::wire::BootQuarantineBody {
+    use crate::wire::{BootQuarantineBody, QuarantineFrom};
     use probe_fleet_interface::policy::{PolicyDocument, Quarantine};
 
     if let Some(raw) = last.filter(|raw| crate::site_policy::sets(raw, "/restart/quarantine"))
         && let Ok((doc, _)) = PolicyDocument::parse_lenient(raw)
     {
-        return doc.restart.quarantine == Quarantine::On;
+        return BootQuarantineBody {
+            on: doc.restart.quarantine == Quarantine::On,
+            from: QuarantineFrom::Policy,
+        };
     }
-    std::env::var("FLEET_RESTART_QUARANTINE").map_or(true, |v| {
-        eprintln!(
-            "FLEET_RESTART_QUARANTINE is read only while the solution's policy does not set \
-             restart.quarantine; set it there"
-        );
-        !v.trim().eq_ignore_ascii_case("off")
-    })
+    match std::env::var("FLEET_RESTART_QUARANTINE") {
+        Ok(v) => {
+            eprintln!(
+                "FLEET_RESTART_QUARANTINE is read only while the solution's policy does not set \
+                 restart.quarantine; set it there"
+            );
+            BootQuarantineBody {
+                on: !v.trim().eq_ignore_ascii_case("off"),
+                from: QuarantineFrom::Deployment,
+            }
+        }
+        Err(_) => BootQuarantineBody {
+            on: true,
+            from: QuarantineFrom::Default,
+        },
+    }
 }
 
 /// The alarm a boot raises when the runs before it kept dying.

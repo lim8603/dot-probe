@@ -611,6 +611,8 @@ fn submit_order_doc() {}
         wire::CommsUpdate,
         wire::SwUpdateSettings,
         wire::AppliedPolicyBody,
+        wire::BootQuarantineBody,
+        wire::QuarantineFrom,
         wire::RouteCostBody,
         wire::DriveTimesBody,
         wire::BusyWeightsBody,

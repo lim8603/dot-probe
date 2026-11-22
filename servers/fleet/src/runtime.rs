@@ -766,6 +766,9 @@ pub struct FleetRuntime {
     applied_policy: Option<crate::site_policy::AppliedPolicy>,
     /// When [`applied_policy`](Self::applied_policy) was applied, Unix ms (UTC).
     policy_applied_at_ms: Option<u64>,
+    /// This boot's crash-loop quarantine decision; `None` until a ledger
+    /// answered.
+    boot_quarantine: Option<crate::wire::BootQuarantineBody>,
     /// What a graceful stop does with unstarted work where the policy does not
     /// say: the deployment's value, read once at boot.
     deployed_unstarted: UnstartedOnStop,
@@ -1122,6 +1125,7 @@ impl FleetRuntime {
             serving: None,
             applied_policy: None,
             policy_applied_at_ms: None,
+            boot_quarantine: None,
             deployed_unstarted: UnstartedOnStop::default(),
             handover: None,
             sessions: crate::service_session::Sessions::default(),
@@ -1897,7 +1901,14 @@ impl FleetRuntime {
                     cap_ms: busy.cap_ms,
                 },
             },
+            boot_quarantine: self.boot_quarantine,
         }
+    }
+
+    /// Note this boot's crash-loop quarantine decision, made on the ledger
+    /// before any hand-over, for [`Self::policy_applied`] to say.
+    pub fn note_boot_quarantine(&mut self, decision: crate::wire::BootQuarantineBody) {
+        self.boot_quarantine = Some(decision);
     }
 
     /// The policy the last hand-over brought, if one came since boot.
@@ -3755,6 +3766,7 @@ mod tests {
     #[tokio::test]
     async fn a_hand_over_applies_its_policy_and_names_what_it_ignored() {
         use crate::site_policy::AppliedPolicy;
+        use crate::wire::{BootQuarantineBody, QuarantineFrom};
         let ignored = |rt: &FleetRuntime| {
             rt.active_alarms()
                 .any(|a| a.code.as_str() == POLICY_KEYS_IGNORED_CODE)
@@ -3781,6 +3793,15 @@ mod tests {
         assert_eq!(body.stop_unstarted, UnstartedOnStop::Hold);
         assert!(body.applied_at_ms.is_some());
         assert!(body.route_cost.by_time, "the default costs routes by time");
+        assert_eq!(body.boot_quarantine, None, "no ledger answered at boot");
+
+        // The boot's decision stands beside the policy, whatever this one says.
+        let off = BootQuarantineBody {
+            on: false,
+            from: QuarantineFrom::Policy,
+        };
+        rt.note_boot_quarantine(off);
+        assert_eq!(rt.policy_applied().boot_quarantine, Some(off));
     }
 
     /// Solution has nothing to hand over: the fleet stands released and takes

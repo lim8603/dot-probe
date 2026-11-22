@@ -1199,6 +1199,17 @@
             "description": "When it was applied, Unix ms (UTC); `None` before any hand-over.",
             "minimum": 0
           },
+          "boot_quarantine": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/BootQuarantineBody",
+                "description": "Whether this run's boot held apart what the runs before it kept dying\nwith, and what said so. It is decided before any hand-over, by the\npolicy the last one brought, so it can differ from `policy`. `None`\nwhen no ledger answered at boot."
+              }
+            ]
+          },
           "ignored": {
             "type": "array",
             "items": {
@@ -1283,6 +1294,24 @@
           "serving",
           "stopping"
         ]
+      },
+      "BootQuarantineBody": {
+        "type": "object",
+        "description": "A boot's crash-loop quarantine decision.",
+        "required": [
+          "on",
+          "from"
+        ],
+        "properties": {
+          "from": {
+            "$ref": "#/components/schemas/QuarantineFrom",
+            "description": "What decided it."
+          },
+          "on": {
+            "type": "boolean",
+            "description": "Quarantine was on."
+          }
+        }
       },
       "BusyWeightsBody": {
         "type": "object",
@@ -2556,6 +2585,15 @@
         "enum": [
           "on",
           "off"
+        ]
+      },
+      "QuarantineFrom": {
+        "type": "string",
+        "description": "What decided a boot's quarantine.",
+        "enum": [
+          "policy",
+          "deployment",
+          "default"
         ]
       },
       "RedirectHeldMission": {

@@ -978,7 +978,9 @@ async fn restore_from_ledger(
 /// of the policy the last hand-over brought turns it off (see
 /// [`ledger::restart_quarantine_on`]).
 async fn quarantine_at_boot(ledger: &Ledger, runtime: &mut FleetRuntime, epoch: Uuid) {
-    if !ledger.quarantines_at_boot().await {
+    let decision = ledger.boot_quarantine().await;
+    runtime.note_boot_quarantine(decision);
+    if !decision.on {
         return;
     }
     match ledger.crash_loop_suspects(epoch).await {

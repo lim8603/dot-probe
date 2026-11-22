@@ -609,6 +609,7 @@ export interface components {
              * @description When it was applied, Unix ms (UTC); `None` before any hand-over.
              */
             applied_at_ms?: number | null;
+            boot_quarantine?: null | components["schemas"]["BootQuarantineBody"];
             /** @description Keys the policy holds that the fleet does not know, left unread. */
             ignored: string[];
             /**
@@ -656,6 +657,13 @@ export interface components {
          * @enum {string}
          */
         BootPhase: "standby" | "standby_incompatible" | "standby_manual" | "awaiting_handover" | "reclaiming" | "serving" | "stopping";
+        /** @description A boot's crash-loop quarantine decision. */
+        BootQuarantineBody: {
+            /** @description What decided it. */
+            from: components["schemas"]["QuarantineFrom"];
+            /** @description Quarantine was on. */
+            on: boolean;
+        };
         /** @description What each thing in a route's way adds, ms. */
         BusyWeightsBody: {
             /**
@@ -1409,6 +1417,11 @@ export interface components {
          * @enum {string}
          */
         Quarantine: "on" | "off";
+        /**
+         * @description What decided a boot's quarantine.
+         * @enum {string}
+         */
+        QuarantineFrom: "policy" | "deployment" | "default";
         /** @description `POST /missions/{id}/redirect` body: where the payload goes instead. */
         RedirectHeldMission: {
             /**

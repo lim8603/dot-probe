@@ -901,6 +901,7 @@ async fn the_next_boot_reads_the_solution_the_run_served() {
 #[tokio::test]
 async fn a_boot_quarantines_by_the_policy_the_last_hand_over_brought() {
     use probe_fleet_server::ledger::ServiceNote;
+    use probe_fleet_server::wire::{BootQuarantineBody, QuarantineFrom};
     let _serial = SERIAL.lock().await;
     let Some((_, pool)) = clean_ledger().await else {
         return;
@@ -938,6 +939,18 @@ async fn a_boot_quarantines_by_the_policy_the_last_hand_over_brought() {
     assert!(probe_fleet_server::ledger::restart_quarantine_on(Some(
         r#"{"restart": {"quarantine": "on"}}"#
     )));
+
+    // The decision says what made it, for the run's record to show.
+    assert_eq!(
+        ledger.boot_quarantine().await,
+        BootQuarantineBody {
+            on: false,
+            from: QuarantineFrom::Policy
+        }
+    );
+    let unset = probe_fleet_server::ledger::restart_quarantine(Some(r#"{"charge": {}}"#));
+    assert!(unset.on, "a policy that does not set it: on");
+    assert_ne!(unset.from, QuarantineFrom::Policy);
 }
 
 /// A clean stop: once the loop has closed, orders are refused as

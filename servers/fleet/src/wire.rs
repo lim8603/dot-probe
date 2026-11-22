@@ -1477,6 +1477,32 @@ pub struct AppliedPolicyBody {
     pub stop_unstarted: probe_fleet_interface::policy::UnstartedOnStop,
     /// The deployment's route-cost values (ADR-109), which no policy sets.
     pub route_cost: RouteCostBody,
+    /// Whether this run's boot held apart what the runs before it kept dying
+    /// with, and what said so. It is decided before any hand-over, by the
+    /// policy the last one brought, so it can differ from `policy`. `None`
+    /// when no ledger answered at boot.
+    pub boot_quarantine: Option<BootQuarantineBody>,
+}
+
+/// A boot's crash-loop quarantine decision.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, ToSchema)]
+pub struct BootQuarantineBody {
+    /// Quarantine was on.
+    pub on: bool,
+    /// What decided it.
+    pub from: QuarantineFrom,
+}
+
+/// What decided a boot's quarantine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum QuarantineFrom {
+    /// `restart.quarantine` of the policy the last hand-over brought.
+    Policy,
+    /// `FLEET_RESTART_QUARANTINE`, read while no policy sets it.
+    Deployment,
+    /// Neither said: on.
+    Default,
 }
 
 /// How routes are costed, as the deployment set it (`FLEET_ROUTE_BY`,
