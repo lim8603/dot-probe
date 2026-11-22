@@ -116,7 +116,10 @@ test('user CRUD, 412 conflict and soft delete', async ({ page, request, cleanup 
   await page.getByRole('combobox', { name: '역할' }).last().click();
   await expect(page.getByRole('option', { name: /개발자/ })).toHaveAttribute('aria-disabled', 'true');
   await expect(page.getByRole('option', { name: /개발자/ })).toContainText('잠김');
+  // Why it is locked is said in the open list only, not under the field all the time.
+  await expect(page.locator('[data-role-lock-note]')).toContainText('자기 등급 이하만');
   await page.getByRole('option', { name: '오퍼레이터' }).click();
+  await expect(page.getByText('자기 등급 이하만')).toHaveCount(0);
   await page.getByTestId('edit-toggle-save').click();
   await expect(page.getByText('저장되었습니다.')).toBeVisible();
   await expect(page.getByTestId('detail-editing')).toBeHidden();
