@@ -1435,6 +1435,12 @@
         "wholeSeconds": "Must be a whole number, 0 or more"
       },
       "applied": "In effect on the fleet: {{value}}",
+      "boot": "Decided at this boot: {{value}} — by {{from}}",
+      "bootFrom": {
+        "policy": "the last handover's policy",
+        "deployment": "the deployment",
+        "default": "the default"
+      },
       "appliedAt": "The fleet runs on this policy, taken over at {{time}}",
       "appliedOther": "The fleet is not running this solution, so its values are not compared",
       "appliedFailed": "Could not read the fleet's values: {{reason}}",

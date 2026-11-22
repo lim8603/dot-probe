@@ -157,6 +157,8 @@ test('policy form - a running solution sets the fleet values beside its own wher
   const { id } = await seedDraft(request, name, { traffic: { laden: 'holds' } });
   await runningOnFleet(page, id, {
     applied_at_ms: Date.UTC(2026, 10, 22, 4, 0),
+    // This boot ran by the handover before, which had quarantine off.
+    boot_quarantine: { on: false, from: 'policy' },
     ignored: ['aging'],
     // The fleet runs on the defaults: the solution's laden setting has not reached it.
     policy: FULL_DEFAULTS,
@@ -173,6 +175,11 @@ test('policy form - a running solution sets the fleet values beside its own wher
   );
   // Where both say the same, nothing is added under the row.
   await expect(row(page, 'charge.low_soc').locator('[data-policy-note]')).toHaveCount(0);
+  // The fleet holds quarantine on now, but this boot decided off from the policy before, and says so.
+  const bootNote = row(page, 'restart.quarantine').locator('[data-policy-note="boot"]');
+  await expect(bootNote).toContainText(words.options.restart.quarantine.values.off);
+  await expect(bootNote).toContainText(words.bootFrom.policy);
+  await expect(row(page, 'restart.quarantine').locator('[data-policy-note="applied"]')).toHaveCount(0);
 });
 
 test('policy form - a fleet running another solution is not compared', async ({ page, request, cleanup }) => {
