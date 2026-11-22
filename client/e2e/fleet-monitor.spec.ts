@@ -19,6 +19,10 @@ const common = JSON.parse(
   readFileSync(fileURLToPath(new URL('../src/locales/ko/common.json', import.meta.url)), 'utf8'),
 ) as typeof import('../src/locales/ko/common.json');
 
+const solutionKo = JSON.parse(
+  readFileSync(fileURLToPath(new URL('../src/locales/ko/solution.json', import.meta.url)), 'utf8'),
+) as typeof import('../src/locales/ko/solution.json');
+
 /**
  * Monitor view E2E against the real server.
  *
@@ -1000,6 +1004,47 @@ test('monitor - the popup details show the wireless link a robot reports, and no
   await page.getByRole('option').filter({ hasText: silent.serial_number }).click();
   await expect(page.locator('[data-popup-details]')).not.toContainText(ko.link.title);
   await expect(page.locator('[data-popup-link]')).toHaveCount(0);
+});
+
+test('monitor - a robot popup names the kind its master data model gives, and none for a robot not in master data', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const model = 'e2e-kind-forklift';
+  const serial = 'E2E-FL-001';
+  // Tracked before the live seed, whose reclaim then clears what an earlier run left of these too.
+  cleanup.track('robot-instances', serial);
+  cleanup.track('robot-models', model);
+  const live = await seedLiveSolution(request, cleanup);
+  const auth = { headers: { Authorization: `Bearer ${await apiToken(request)}` } };
+  const created = await request.post('/api/v1/robot-models', {
+    ...auth,
+    data: { name: model, robot_kind: 'forklift' },
+  });
+  expect(created.status()).toBe(201);
+  const { id } = (await created.json()) as { id: string };
+  const instance = await request.post('/api/v1/robot-instances', {
+    ...auth,
+    data: { model_id: id, serial_number: serial },
+  });
+  expect(instance.status()).toBe(201);
+
+  const forklift = { ...READY_ROBOT, ...BELOW_MIDDLE, serial_number: serial };
+  const unregistered = { ...FAULT_ROBOT, x: 7, y: 2.5 };
+  await mockFleetSocket(page, frame({ robots: [forklift, unregistered] }));
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+
+  await page.locator('[data-chip="robot"]').click();
+  await page.getByRole('option').filter({ hasText: serial }).click();
+  await expect(page.locator('[data-popup-kind]')).toHaveText(solutionKo.robots.kind.forklift);
+  await page.getByRole('button', { name: ko.popup.close }).click();
+
+  await page.locator('[data-chip="robot"]').click();
+  await page.getByRole('option').filter({ hasText: unregistered.serial_number }).click();
+  await expect(page.locator('[data-popup-details]')).toBeVisible();
+  await expect(page.locator('[data-popup-kind]')).toHaveCount(0);
 });
 
 test('monitor - on a map too low for a popup head and actions, the popup scrolls whole and both stay reachable', async ({

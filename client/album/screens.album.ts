@@ -5,7 +5,7 @@ import { type APIRequestContext, test, type Page } from '@playwright/test';
 import { apiToken, FLEET_WS_URL, genericRowByName, rowByName } from '../e2e/helpers';
 import { stubOrderSim } from '../e2e/orderSimStub';
 import { SEED } from '../e2e/seed-data';
-import { type MockRobot, mockFleet, SITE_SOLUTION, siteRobots } from './fleetMock';
+import { type MockRobot, mockFleet, ROBOTS, SITE_SOLUTION, siteRobots } from './fleetMock';
 
 /**
  * One photograph per screen and theme, plus that screen's axe violations.
@@ -33,14 +33,17 @@ interface Shot {
   /**
    * Several to press in turn, for a state a single press does not reach (a robot's popup). A
    * `{ longPress }` step rests a finger on that robot's marker, as a touch screen opens its menu.
+   * A `{ zoomBeside }` step zooms in beside that robot until markers draw at full size.
    */
-  steps?: Array<string | { longPress: string }>;
+  steps?: Array<string | { longPress: string } | { zoomBeside: string }>;
   fleet?: boolean;
   anonymous?: boolean;
   /** Shot as on a robot's own screen: 1280 × 800 and touch, where a person stands beside the robot. */
   robotScreen?: boolean;
   /** The order simulator answers from a stand-in, as the fleet does for `fleet` shots. */
   orderSim?: boolean;
+  /** Six of the floor's robots stand in as one of each kind but AMR, so the map shows every mark. */
+  kinds?: boolean;
 }
 
 /**
@@ -145,6 +148,76 @@ async function siteOnMockFleet(page: Page): Promise<string> {
   return id;
 }
 
+/** The kinds the kinds shot stands in, in the order they replace the floor's robots from the third. */
+const KIND_STAND_INS = ['agv', 'forklift', 'humanoid', 'quadruped', 'cobot', 'manipulator'] as const;
+const kindSerial = (kind: string) => `ALBUM-${kind.toUpperCase()}`;
+
+/**
+ * The master data the kinds shot names its robots by: a model of each kind and an instance under
+ * it. Made once and kept, as the seed is; the map reads a robot's kind through its instance's model.
+ */
+async function ensureKindRobots(page: Page): Promise<void> {
+  const auth = { headers: { Authorization: `Bearer ${await apiToken(page.request)}` } };
+  const first = async (path: string) =>
+    ((await (await page.request.get(path, auth)).json()) as { items: { id: string }[] }).items[0]?.id;
+  for (const kind of KIND_STAND_INS) {
+    const name = `album-${kind}`;
+    let model = await first(`/api/v1/robot-models?filter[name]=${encodeURIComponent(name)}`);
+    if (!model) {
+      const res = await page.request.post('/api/v1/robot-models', { ...auth, data: { name, robot_kind: kind } });
+      model = ((await res.json()) as { id: string }).id;
+    }
+    const serial = kindSerial(kind);
+    if (!(await first(`/api/v1/robot-instances?filter[serial_number]=${encodeURIComponent(serial)}`))) {
+      await page.request.post('/api/v1/robot-instances', { ...auth, data: { model_id: model, serial_number: serial } });
+    }
+  }
+}
+
+/** Metres between the robots the kinds shot lines up, wide enough for their labels. */
+const KIND_SPACING_M = 2.2;
+
+/**
+ * The floor's robots with six of them renamed to the kind stand-ins and lined up east of the third
+ * robot's spot, the working robot (an AMR) at the head of the line, so one zoomed view holds every
+ * mark. Headings differ so the notches show they turn.
+ */
+function withKinds(robots: MockRobot[]): MockRobot[] {
+  const base = robots[2] ?? robots[0];
+  return robots.map((robot, i) => {
+    if (i === 0) return { ...robot, x: base.x - KIND_SPACING_M, y: base.y, theta: 0 };
+    const kind = KIND_STAND_INS[i - 2];
+    if (!kind) return robot;
+    return { ...robot, serial: kindSerial(kind), x: base.x + (i - 2) * KIND_SPACING_M, y: base.y, theta: (i - 2) * 0.9 };
+  });
+}
+
+const KIND_ROBOTS = withKinds(SITE ?? ROBOTS);
+
+/**
+ * Centres the map a little east of a robot, zoomed until markers draw at full size, so the robot
+ * and the line beside it sit left of the popup that opens on the map's right.
+ */
+async function zoomBeside(page: Page, robotId: string): Promise<void> {
+  await page.evaluate((id) => {
+    const hook = (
+      window as unknown as {
+        __probeLayoutTest: {
+          map: { getView(): { setCenter(c: number[]): void; setResolution(r: number): void } };
+          robots: { getFeatures(): Array<{ get(key: string): unknown; getGeometry(): { getCoordinates(): number[] } }> };
+        };
+      }
+    ).__probeLayoutTest;
+    const marker = hook.robots.getFeatures().find((f) => f.get('featureId') === id);
+    if (!marker) throw new Error(`no marker for ${id}`);
+    const [x, y] = marker.getGeometry().getCoordinates();
+    const view = hook.map.getView();
+    // 0.035 m/px keeps a 1 m robot disc at its full 21 px.
+    view.setResolution(0.035);
+    view.setCenter([x + 13, y]);
+  }, robotId);
+}
+
 /** The floor the editor shots open: the reference site when its seed is in, else the demo. */
 const EDIT_SOLUTION = SITE ? SITE_SOLUTION : SEED.solution;
 const EDIT_MAP = SITE ? SITE_SOLUTION : SEED.map;
@@ -199,6 +272,19 @@ const SHOTS: Shot[] = [
     path: '/fleet',
     fleet: true,
     steps: ['[data-chip="robot"]', `[role="option"]:has-text("${WORKING}")`, '[data-popup-follow]'],
+  },
+  // One robot of each kind on the floor, the forklift picked so its popup names the kind.
+  {
+    id: 'fleet-robot-kinds',
+    group: 'fleet',
+    path: '/fleet',
+    fleet: true,
+    kinds: true,
+    steps: [
+      '[data-chip="robot"]',
+      `[role="option"]:has-text("${kindSerial('forklift')}")`,
+      { zoomBeside: KIND_ROBOTS[0].id },
+    ],
   },
   { id: 'fleet-map-options', group: 'fleet', path: '/fleet', fleet: true, press: '[aria-label="표시 옵션"]' },
   { id: 'fleet-settings', group: 'fleet', path: '/fleet', fleet: true, press: '[data-fleet-settings]' },
@@ -295,7 +381,8 @@ for (const shot of SHOTS) {
       await page.addInitScript((mode) => localStorage.setItem('probe.themeMode', mode), theme);
       if (shot.orderSim) await stubOrderSim(page);
       if (shot.fleet) {
-        await mockFleet(page, SITE ?? undefined);
+        if (shot.kinds) await ensureKindRobots(page);
+        await mockFleet(page, shot.kinds ? KIND_ROBOTS : (SITE ?? undefined));
         if (SITE) {
           const site = await siteOnMockFleet(page);
           await page.addInitScript(([key, id]) => localStorage.setItem(key, id), [PICKED_LIVE_KEY, site] as const);
@@ -316,7 +403,11 @@ for (const shot of SHOTS) {
       }
       for (const step of shot.steps ?? (shot.press ? [shot.press] : [])) {
         if (typeof step !== 'string') {
-          await longPressRobot(page, step.longPress).catch(() => misses.push(`long press ${step.longPress}`));
+          if ('zoomBeside' in step) {
+            await zoomBeside(page, step.zoomBeside).catch(() => misses.push(`zoom beside ${step.zoomBeside}`));
+          } else {
+            await longPressRobot(page, step.longPress).catch(() => misses.push(`long press ${step.longPress}`));
+          }
           await settle(page);
           continue;
         }

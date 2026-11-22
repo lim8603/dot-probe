@@ -33,7 +33,7 @@ export interface MockRobot {
 }
 
 /** The first robot is working with a Wi-Fi link; the second is the faulted one with the E-stop. */
-const ROBOTS: MockRobot[] = [
+export const ROBOTS: MockRobot[] = [
   { id: '11111111-1111-1111-1111-111111111111', serial: 'E2E-AMR-001', x: 10, y: 20, theta: 0, status: 'Working', battery: 0.82 },
   { id: '22222222-2222-2222-2222-222222222222', serial: 'E2E-AMR-002', x: -5, y: 4, theta: 1.57, status: 'Fault', battery: 0.31 },
   { id: '33333333-3333-3333-3333-333333333333', serial: 'E2E-AMR-003', x: 22, y: 8, theta: 3.14, status: 'Charging', battery: 0.45 },

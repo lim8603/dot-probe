@@ -54,6 +54,15 @@ import {
   pyramidResolutions,
 } from './mapProjection';
 import { nodeMarkerScale, robotMarkerScale } from './markerScale';
+import {
+  ROBOT_ARROW_BAR_SRC,
+  ROBOT_ARROW_SRC,
+  ROBOT_ICON_INTRINSIC,
+  robotGlyphSrc,
+  robotMarkOf,
+  robotMarkParts,
+  robotNotchSrc,
+} from './robotMark';
 import type { OverlayLayerKey } from './editorTools';
 import { readMinimapCollapsed, writeMinimapCollapsed } from './minimapPreference';
 import type {
@@ -222,6 +231,11 @@ export interface RobotMarker {
    * hold outranks: the hold already says the robot carries something and is the one to act on.
    */
   payload?: 'laden' | 'mismatch' | null;
+  /**
+   * The robot's master data `robot_kind`, which picks the marker's shape (`robotMarkOf`). `null` or
+   * absent for a robot not in master data: it draws the plain arrow.
+   */
+  kind?: string | null;
 }
 
 /** Whether two markers draw the same, field by field. */
@@ -575,22 +589,6 @@ function pointLabel(
       })
     : undefined;
 }
-
-/**
- * Robot marker = status-coloured disc + heading arrow (the mockup's `navArrow` shape).
- *
- * An SVG `Icon` because `RegularShape` cannot draw a concave polygon. A data URI rather than a
- * canvas because OL's `IconImage` cache keys on the `src` string, and a canvas would create a new
- * image per robot per frame. Width and height are explicit because without an intrinsic size the
- * browser rasterises at 300×150.
- */
-const ROBOT_ARROW_PATH =
-  'M12 3.4 19.6 20.6a.6.6 0 0 1-.83.75L12 17.9l-6.77 3.45a.6.6 0 0 1-.83-.75z';
-const ROBOT_ARROW_INTRINSIC = 48;
-const ROBOT_ARROW_SRC = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(
-  `<svg xmlns="http://www.w3.org/2000/svg" width="${ROBOT_ARROW_INTRINSIC}" height="${ROBOT_ARROW_INTRINSIC}" ` +
-    `viewBox="0 0 24 24"><path d="${ROBOT_ARROW_PATH}" fill="${common.white}"/></svg>`,
-)}`;
 
 /**
  * Disc icon: status-colour fill, white edge and shadow, plus an outer halo ring when selected.
@@ -1515,7 +1513,8 @@ export default function LayoutCanvas({
   // frame (robots with only a seed pose).
   }, [robots, extent, subdued]);
 
-  // Robot marker style: status colour and heading arrow; selection shows as a ring.
+  // Robot marker style: the disc's colour says the status, the shape on it the kind (`robotMark`), and
+  // the arrow or a notch the heading; selection shows as a ring.
   //
   // `extent` is a dependency because a new extent rebuilds the map and its layers are new objects.
   // The style was set on the old layer; without setting it again the new layer has no style and
@@ -1542,13 +1541,18 @@ export default function LayoutCanvas({
       const fullDisc = selected ? 26 : 21;
       const discSize = fullDisc * k;
       const arrowSize = (selected ? 15 : 12) * k;
+      const edge = alpha(theme.palette.common.white, dark ? 0.92 : 1);
       const discSrc = robotDiscSrc(
         color,
-        alpha(theme.palette.common.white, dark ? 0.92 : 1),
+        edge,
         selected ? alpha(theme.palette.primary.main, dark ? 0.35 : 0.22) : null,
         fullDisc / 2,
         offDuty,
       );
+      const mark = robotMarkOf(marker.kind);
+      const parts = robotMarkParts(mark, discSize);
+      // `theta` is math CCW; Icon rotation is clockwise with the shape pointing north.
+      const heading = Math.PI / 2 - marker.theta;
       const styles = [
         new Style({
           // The grid was rasterised at 2×, so one grid unit = one CSS px at full size.
@@ -1565,20 +1569,52 @@ export default function LayoutCanvas({
             selected,
           ),
         }),
-        new Style({
-          // Above the disc: with labels decluttered OL holds an image that shares a style with text
-          // until the text is drawn, so at the same z-index the disc would paint over the arrow.
-          zIndex: 1,
-          image: new Icon({
-            src: ROBOT_ARROW_SRC,
-            scale: arrowSize / ROBOT_ARROW_INTRINSIC,
-            // `theta` is math CCW; Icon rotation is clockwise with the shape pointing north.
-            rotation: Math.PI / 2 - marker.theta,
-            rotateWithView: true,
-            declutterMode: 'none',
-          }),
-        }),
       ];
+      // What sits on the disc goes above it: with labels decluttered OL holds an image that shares a
+      // style with text until the text is drawn, so at the same z-index the disc would paint over it.
+      if (parts.arrow) {
+        styles.push(
+          new Style({
+            zIndex: 1,
+            image: new Icon({
+              src: parts.arrow === 'bar' ? ROBOT_ARROW_BAR_SRC : ROBOT_ARROW_SRC,
+              scale: arrowSize / ROBOT_ICON_INTRINSIC,
+              rotation: heading,
+              rotateWithView: true,
+              declutterMode: 'none',
+            }),
+          }),
+        );
+      }
+      if (parts.notch) {
+        styles.push(
+          new Style({
+            zIndex: 1,
+            image: new Icon({
+              src: robotNotchSrc(color, edge, fullDisc / 2, ROBOT_DISC_GRID),
+              // Drawn on the disc's grid, so the disc's scale keeps it on the rim.
+              scale: 0.5 * k,
+              rotation: heading,
+              rotateWithView: true,
+              declutterMode: 'none',
+            }),
+          }),
+        );
+      }
+      const glyphSrc = parts.glyph ? robotGlyphSrc(mark) : null;
+      if (glyphSrc) {
+        styles.push(
+          new Style({
+            zIndex: 1,
+            // Upright whatever the heading or the map's turn: a turned glyph reads on its side.
+            image: new Icon({
+              src: glyphSrc,
+              scale: ((selected ? 16 : 13) * k) / ROBOT_ICON_INTRINSIC,
+              declutterMode: 'none',
+            }),
+          }),
+        );
+      }
       const badgeSrc = marker.payloadHold
         ? payloadBadgeSrc(theme.palette.warning.main, theme.palette.background.paper)
         : marker.payload === 'mismatch'

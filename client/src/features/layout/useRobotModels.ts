@@ -1,5 +1,6 @@
 /**
- * Robot models from the master data, for the wait-model chips of node and zone cards (ADR-104).
+ * Robot models from the master data: names for the wait-model chips of node and zone cards
+ * (ADR-104), kinds for the fleet map's robot marks.
  *
  * Fetched once per session. On failure the list stays empty and the cards show the stored ids as
  * they are; the next mount retries. Stored ids are never dropped for missing from the list.
@@ -14,12 +15,14 @@ type RobotModel = components['schemas']['RobotModel'];
 export interface RobotModelName {
   id: string;
   name: string;
+  /** The model's `robot_kind`. */
+  kind: string;
 }
 
 let modelsPromise: Promise<RobotModelName[]> | null = null;
 function fetchModels(): Promise<RobotModelName[]> {
   modelsPromise ??= fetchAllPages<RobotModel>('/robot-models')
-    .then((rows) => rows.map(({ id, name }) => ({ id, name })))
+    .then((rows) => rows.map(({ id, name, robot_kind }) => ({ id, name, kind: robot_kind })))
     .catch(() => {
       modelsPromise = null; // Failures are not cached; the next mount retries.
       return [];
