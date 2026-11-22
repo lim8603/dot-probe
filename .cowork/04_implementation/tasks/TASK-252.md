@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Planned (#470)** — **착수 당김(#472)** = 50 대 결함 찾기 판 뒤 · 모두 켠 기준선 판(TASK-220 S4) **앞** — 기준선 데이터가 솔루션 버전 + 적용 정책으로 닫히려면 S0 가 먼저(Master #472 「그렇게 하자」) · S1 콘솔(Lux)은 데이터 수집을 막지 않음 |
+| 상태 | **In Progress (#475) — S0 Done #475** · 다음 = S1 콘솔 폼(Lux) · S2 e2e |
 | Milestone | MS-007 Solution Client |
 | 담당 | 계약 · Solution · 관제 = Forge(메인) · 콘솔 화면 = Lux · 검증 = Sage |
 | 근거 | 조사 = 세션 로그 #470 「옵션 ↔ GUI 조사 결과」(Master 「지금까지 옵션처리하라고 했던 게 GUI 에도 전부 반영된 것인지 조사」 → 「좋아, 신설해」) · 솔루션 정책 파서 = `servers/fleet/src/site_policy.rs` · 지금 화면 = `client/src/features/solution/SolutionDetailView.tsx`(「정책」 탭 = JSON 원문 입력) |
@@ -39,6 +39,7 @@ Master 가 「옵션으로」 지시한 현장 옵션 일곱(그중 `traffic.lad
 ## 3. 조각
 
 - **S0 계약(메인)** — 설계 안 = [TASK-252_S0_contract.md](../../03_design_artifacts/design_notes/TASK-252_S0_contract.md)(#472 · 정본 = `probe-fleet-interface` · 알 수 없는 키 = 작성 때 거절 · 인계 때 받되 알림 · 충전 문턱 · 조기 종료 · `FLEET_STOP_UNSTARTED` · `FLEET_RESTART_QUARANTINE` 를 정책으로 · `GET /policy/applied` · 시드가 정책을 씀 · 판 매니페스트)
+  - **Done #475** — 계약 `probe-fleet-interface` `policy`(정본 · 엄격 / 관대 읽기 · `openapi` 선택 기능) · 관제 적용(`AppliedPolicy` · 충전 문턱 셋 · 정지 동작 · 무시한 키 알람 `fleet_policy_keys_ignored`) · 원장 `fleet_runs.applied_policy`(0018 · 다음 기동의 격리 판단) · Solution 저장 검사 422 · 게이트 `policy_valid`(막음) · `policy_keys_known`(권고) · `GET /policy/applied` · 시드 `[policy]` → 번들 → `seed_reference.py` · 조기 종료 셋 중 ③ 만(①② = TASK-215 S4b) · 판 매니페스트 도구 = Pulse(TASK-220 S4 ①) · 다듬은 것 = 설계 안 §3A · 상세 = 세션 로그 #475.
   - 정책 구조를 한 곳에서 정의한다 — 관제 `site_policy.rs` 의 어휘 · 기본값이 정본이고, Solution 저장 검사 · OpenAPI 스키마 · 콘솔 폼이 그것을 읽는다(같은 규칙을 두 번 쓰지 않는다 · 공유 크레이트로 옮기거나 스키마를 생성).
   - Solution: 정책 저장(초안 갱신 · 승격) 때 관제와 같은 파서로 검사해 어휘 밖 키 · 값을 400 으로 거절(지금은 인계 때에야 드러남) · 알 수 없는 최상위 키의 처리(거절 / 경고)도 여기서 정한다.
   - OpenAPI: `policy_json` 에 스키마(키 · 어휘 · 기본값 · 설명) → `npm run gen:api` 생성물 같은 커밋.
