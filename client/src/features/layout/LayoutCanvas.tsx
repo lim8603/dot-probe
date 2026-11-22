@@ -53,7 +53,7 @@ import {
   planFit,
   pyramidResolutions,
 } from './mapProjection';
-import { robotMarkerScale } from './robotMarkerScale';
+import { nodeMarkerScale, robotMarkerScale } from './markerScale';
 import type { OverlayLayerKey } from './editorTools';
 import { readMinimapCollapsed, writeMinimapCollapsed } from './minimapPreference';
 import type {
@@ -2204,6 +2204,11 @@ export default function LayoutCanvas({
         });
       }
 
+      // Circles shrink with the map; a picked node keeps enough size to stand out from the rest.
+      const k = nodeMarkerScale(resolution);
+      const radius = selected || pending ? Math.max(5, 8 * k) : (subdued ? 5 : 6) * k;
+      const edge = k < 1 && !selected && !pending ? 1.5 : 2;
+
       // A disabled node is a place nobody can stand, so its links and ports are unusable too (ADR-068).
       // The map draws only the node grey and dashed; links and ports get their own verdicts.
       if (!inUse('node', node.id, node.enabled)) {
@@ -2211,9 +2216,9 @@ export default function LayoutCanvas({
         return new Style({
           image: new CircleStyle({
             declutterMode: 'none',
-            radius: selected || pending ? 8 : subdued ? 5 : 6,
+            radius,
             fill: new Fill({ color: theme.palette.background.paper }),
-            stroke: new Stroke({ color, width: 2, lineDash: [2, 2] }),
+            stroke: new Stroke({ color, width: edge, lineDash: [2, 2] }),
           }),
           text: pointLabel(offText(name, offLabel), offColor, theme.palette.probe.mapCanvas, undefined, selected || pending),
         });
@@ -2224,12 +2229,12 @@ export default function LayoutCanvas({
       return new Style({
         image: new CircleStyle({
           declutterMode: 'none',
-          radius: selected || pending ? 8 : subdued ? 5 : 6,
+          radius,
           // Fleet tone: canvas-colour fill with a light border (a small circle on the ring, per the mockup).
           fill: new Fill({
             color: subdued ? theme.palette.background.paper : alpha(color, 0.25),
           }),
-          stroke: new Stroke({ color, width: pending ? 3 : 2 }),
+          stroke: new Stroke({ color, width: pending ? 3 : edge }),
         }),
         text: pointLabel(name, color, theme.palette.probe.mapCanvas, undefined, selected || pending),
       });
