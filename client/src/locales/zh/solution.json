@@ -346,6 +346,7 @@
       "usernameHelp": "用于登录的唯一名称",
       "role": "角色",
       "password": "密码",
+      "passwordConfirm": "确认密码",
       "passwordHelp": "至少 {{min}} 个字符"
     },
     "validation": {
