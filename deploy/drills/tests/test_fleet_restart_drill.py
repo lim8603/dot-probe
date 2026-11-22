@@ -154,6 +154,18 @@ class NamedGapTest(unittest.TestCase):
         self.assertTrue(self.gap([(datetime(2026, 11, 22, 9, 59, 30), self.TAKE, None)], self.TAKE))
 
 
+class SceneVerdictTest(unittest.TestCase):
+    def test_a_failure_outside_the_gap_still_fails(self):
+        self.assertEqual(drill.scene_verdict(["to N3 ORDER_FAILED"], ["the robot cancelled before the kill"]),
+                         "FAIL")
+
+    def test_a_missed_gap_with_nothing_wrong_is_not_reached(self):
+        self.assertEqual(drill.scene_verdict([], ["the robot cancelled before the kill"]), "NOT REACHED")
+
+    def test_nothing_wrong_in_the_gap_passes(self):
+        self.assertEqual(drill.scene_verdict([], []), "PASS")
+
+
 class TookTest(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
