@@ -621,12 +621,8 @@ def run_charge(d: Drill) -> int:
 
 def run_door(d: Drill) -> int:
     """The door scene, with the way round the door off so DA to DB runs through it."""
-    way = WayRound()
-    way.off()
-    try:
+    with WayRound():
         return run_door_scene(d)
-    finally:
-        way.on()
 
 
 def run_door_scene(d: Drill) -> int:
