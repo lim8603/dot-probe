@@ -1307,9 +1307,142 @@
       "empty": "No robots assigned"
     },
     "policies": {
-      "invalidJson": "Not valid JSON",
-      "liveLock": "A live solution's policies cannot be edited — clone to modify",
-      "retiredLock": "A retired solution's policies are read-only"
+      "groups": {
+        "charge": "Charging",
+        "traffic": "Work and traffic",
+        "orders": "Orders",
+        "payloadHold": "Held orders"
+      },
+      "options": {
+        "charge": {
+          "low_soc": {
+            "label": "Charge from",
+            "hint": "An idle robot at or below this charge is sent to charge"
+          },
+          "target_soc": {
+            "label": "Charge to",
+            "hint": "At this charge the robot stops charging and frees the charger. Above Charge from"
+          },
+          "release_for_work_soc": {
+            "label": "Least charge for work",
+            "hint": "When work no other robot can take is waiting, a charging robot is sent to it from this charge on"
+          },
+          "when_done": {
+            "label": "After charging, with no work",
+            "hint": "Moving to a wait node frees the charger for the next robot. A site with a charger per robot can stay",
+            "values": {
+              "wait_node": "Go to a wait node",
+              "stay": "Stay on the charger"
+            }
+          }
+        },
+        "work": {
+          "when_done": {
+            "label": "After work, with no more",
+            "hint": "Moving to a wait node keeps it out of the next robot's way at a dock entry or a lane's end",
+            "values": {
+              "wait_node": "Go to a wait node",
+              "stay": "Stay where it is"
+            }
+          }
+        },
+        "traffic": {
+          "laden": {
+            "label": "A robot carrying a payload",
+            "hint": "Whether a laden robot also gives way when robots facing each other cannot go round. Empty robots give way first. If it holds, two laden robots facing each other wait under the stall alarm for a person",
+            "values": {
+              "gives_way": "Gives way",
+              "holds": "Holds"
+            }
+          },
+          "give_way_to": {
+            "label": "Where to step aside",
+            "hint": "A free node is a node off the others' ways that is no dock, dock entry or door side. With wait nodes only, the robots wait under the stall alarm when none is free",
+            "values": {
+              "free_node": "A wait node, else a free node",
+              "wait_node": "Wait nodes only"
+            }
+          },
+          "reroute_after_s": {
+            "label": "Go round a blocked way",
+            "hint": "When a robot standing in the way cannot be moved aside, wait this long, then send the robot round it. 0 = at once"
+          }
+        },
+        "order_targets": {
+          "label": "Places in orders",
+          "hint": "Port labels change when the layout is edited, so a site wired to an upstream system (MES) is safer on IDs only",
+          "values": {
+            "auto": "ID, else port label",
+            "id": "IDs only"
+          }
+        },
+        "stop": {
+          "unstarted": {
+            "label": "Unstarted work on stop",
+            "hint": "What a graceful stop of the solution does with work not yet started",
+            "values": {
+              "cancel": "Cancel and tell the upstream",
+              "hold": "Keep and run in the next solution"
+            }
+          }
+        },
+        "restart": {
+          "quarantine": {
+            "label": "Orders across repeated restarts",
+            "hint": "If the fleet dies twice in a row right after starting, the orders under way both times are held with an alarm for a person to look at",
+            "values": {
+              "on": "Hold with an alarm",
+              "off": "Run them again"
+            }
+          }
+        },
+        "payload_hold": {
+          "min_grade": {
+            "label": "Proof a payload is aboard",
+            "hint": "The least evidence accepted that a payload is still on a robot that stopped. With the default (equipment confirmed), a person confirms the resume even once the cause clears",
+            "values": {
+              "L1": "Robot's load sensor",
+              "L2": "Handover the equipment confirmed",
+              "L3": "Inferred from the mission"
+            }
+          },
+          "exception_report": {
+            "label": "Tell the upstream about holds",
+            "hint": "Without it, the upstream sees the order processing until it ends. With it, it hears an exception on hold and processing on resume",
+            "values": {
+              "silent": "Don't tell",
+              "notify": "Tell"
+            }
+          },
+          "on_stop": {
+            "label": "Held missions on stop",
+            "hint": "If the stop does not wait, the next solution resumes or settles them",
+            "values": {
+              "inherit": "Hand to the next solution",
+              "wait": "Wait until they end"
+            }
+          }
+        }
+      },
+      "default": "Default {{value}}",
+      "unit": {
+        "percent": "%",
+        "seconds": "s"
+      },
+      "invalid": {
+        "range": "Must be between 0 and 100 %",
+        "belowTarget": "Must be below Charge to",
+        "wholeSeconds": "Must be a whole number, 0 or more"
+      },
+      "applied": "In effect on the fleet: {{value}}",
+      "appliedAt": "The fleet runs on this policy, taken over at {{time}}",
+      "appliedOther": "The fleet is not running this solution, so its values are not compared",
+      "appliedFailed": "Could not read the fleet's values: {{reason}}",
+      "ignored": "Keys the fleet left unread: {{keys}}",
+      "unknownStored": "Keys that are no option: {{keys}} — the fleet does not read them",
+      "unknownEditing": "Keys that are no option: {{keys}} — saving drops them",
+      "raw": "JSON source",
+      "refused": "Could not save: {{reason}}"
     },
     "history": {
       "time": "Time",

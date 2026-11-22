@@ -24,7 +24,7 @@ import {
   Tooltip,
   Typography,
 } from '@mui/material';
-import { Add as AddIcon, ArrowBack as ArrowBackIcon, Edit as EditIcon, Lock as LockOutlinedIcon, MoreHoriz as MoreIcon, PlayArrow as PlayArrowIcon, Stop as StopIcon } from '../../components/icons';
+import { Add as AddIcon, ArrowBack as ArrowBackIcon, Edit as EditIcon, MoreHoriz as MoreIcon, PlayArrow as PlayArrowIcon, Stop as StopIcon } from '../../components/icons';
 import { useTranslation } from 'react-i18next';
 import { errorText } from '../master/refusalText';
 import { useNavigate, useParams } from 'react-router-dom';
@@ -74,10 +74,21 @@ function HeaderAction({ reason, children }: { reason: string | null; children: R
 import { useMapVersion, useMapVersions } from './useMapVersions';
 import { useOverlayDocument } from '../layout/useOverlayDocument';
 import { type Protocol } from '../master/useProtocols';
-import { MONO_FONT } from '../../theme/theme';
 import { fs } from '../../theme/tokens';
 import { systemName } from '../../lib/systemNames';
 import CountChip from '../../components/CountChip';
+import PoliciesTab from './PoliciesTab';
+import { useAppliedPolicy } from './useAppliedPolicy';
+import {
+  policyProblems,
+  policyRefusal,
+  policyToSave,
+  policyValuesOf,
+  setPolicyCount,
+  type PolicyKey,
+  type PolicyProblem,
+  type PolicyValues,
+} from './policyForm';
 
 type Solution = components['schemas']['Solution'];
 type UpdateSolution = components['schemas']['UpdateSolution'];
@@ -96,6 +107,9 @@ type AuditEntry = components['schemas']['AuditEntry'];
  */
 type TabKey = 'composition' | 'robots' | 'policies' | 'gate' | 'history';
 
+/** One empty problem set, so the policy tab's props keep their identity between renders. */
+const NO_PROBLEMS: Partial<Record<PolicyKey, PolicyProblem>> = {};
+
 /**
  * Robot assignment row: one model plus the ids of its robot instances. The same shape for
  * draft and live and for either run mode (ADR-073: simulated and real robots differ only in
@@ -108,7 +122,8 @@ interface AssignmentRow {
 
 /**
  * Draft of the edit toggle: every value edited inside the cards. It survives tab switches, and
- * Save sends it in one go. The policy is held as typed text and parsed as JSON on save.
+ * Save sends it in one go. The policy is held as every option's value and written back as what
+ * changed (see `policyToSave`).
  */
 interface EditDraft {
   sim_order_sw_instance_id: string;
@@ -118,7 +133,7 @@ interface EditDraft {
   job_template_ids: string[];
   payload_ids: string[];
   robot_assignments: AssignmentRow[];
-  policy: string;
+  policy: PolicyValues;
 }
 
 function draftOf(solution: Solution): EditDraft {
@@ -130,7 +145,7 @@ function draftOf(solution: Solution): EditDraft {
     job_template_ids: asStringArray(solution.job_template_ids),
     payload_ids: asStringArray(solution.payload_ids),
     robot_assignments: parseAssignments(solution.robot_assignments),
-    policy: JSON.stringify(solution.policy_json ?? {}, null, 2),
+    policy: policyValuesOf(solution.policy_json),
   };
 }
 
@@ -205,12 +220,20 @@ export default function SolutionDetailView({
   const [sheetBusy, setSheetBusy] = useState(false);
   // Edit draft, together with which solution it belongs to, like the tab choice, so a copy's
   // new URL never shows another solution's draft.
-  const [edit, setEdit] = useState<{ id: string; draft: EditDraft; policyError: string | null } | null>(null);
+  // The policy's problems are what the form found or the server refused, by option; `policyRefused`
+  // is a refusal about the policy that names no option. An edit clears both.
+  const [edit, setEdit] = useState<{
+    id: string;
+    draft: EditDraft;
+    policyProblems: Partial<Record<PolicyKey, PolicyProblem>>;
+    policyRefused: string | null;
+  } | null>(null);
   const draft = edit?.id === id ? edit.draft : null;
-  const policyError = edit?.id === id ? edit.policyError : null;
+  const draftPolicyProblems = edit?.id === id ? edit.policyProblems : NO_PROBLEMS;
+  const policyRefused = edit?.id === id ? edit.policyRefused : null;
   const patchDraft = useCallback(
     (patch: Partial<EditDraft>) =>
-      setEdit((prev) => (prev ? { ...prev, draft: { ...prev.draft, ...patch }, policyError: null } : prev)),
+      setEdit((prev) => (prev ? { ...prev, draft: { ...prev.draft, ...patch }, policyProblems: NO_PROBLEMS, policyRefused: null } : prev)),
     [],
   );
 
@@ -445,7 +468,7 @@ export default function SolutionDetailView({
 
   /** Saves the definition (whole-row PUT); the only place that handles the ETag and `updateBody`. */
   const saveDefinition = useCallback(
-    (patch: Partial<UpdateSolution>, successMessage: string): Promise<boolean> => {
+    (patch: Partial<UpdateSolution>, successMessage: string, shown?: (error: unknown) => boolean): Promise<boolean> => {
       const current = solution;
       if (!current) return Promise.resolve(false);
       return act(
@@ -457,6 +480,7 @@ export default function SolutionDetailView({
           ),
         successMessage,
         'apply',
+        shown,
       );
     },
     [act, solution, etag],
@@ -466,6 +490,8 @@ export default function SolutionDetailView({
   // the names; choosing them belongs to the composition tab with the run mode.
   const simulators = useSimulatorCandidates();
   const fleetData = useFleetChoiceData(true);
+  // What the fleet acts on is asked only while the policy tab is open on a running solution.
+  const appliedPolicy = useAppliedPolicy(id, tab === 'policies' && isRunning(String(solution?.state ?? '')));
   /** A start refused because another solution runs on the same fleet, as a band under the header. */
   const [servingBand, setServingBand] = useState<string | null>(null);
 
@@ -609,7 +635,7 @@ export default function SolutionDetailView({
           ? null
           : t('detail.reasons.liveEdit')
         : t('detail.reasons.notDraft');
-  const startEdit = () => setEdit({ id, draft: draftOf(solution), policyError: null });
+  const startEdit = () => setEdit({ id, draft: draftOf(solution), policyProblems: NO_PROBLEMS, policyRefused: null });
   const cancelEdit = () => setEdit(null);
   const saveEdit = async () => {
     if (!draft) return;
@@ -617,15 +643,26 @@ export default function SolutionDetailView({
       if (await saveAssignments(draft.robot_assignments, t('detail.saved'))) setEdit(null);
       return;
     }
-    let policy: unknown;
-    try {
-      policy = JSON.parse(draft.policy) as unknown;
-    } catch {
-      // An invalid policy is reported on its own tab, even when Save was pressed on another.
-      setEdit({ id, draft, policyError: t('detail.policies.invalidJson') });
+    // A policy that cannot be saved is reported on its own tab, even when Save was pressed on another.
+    const showPolicy = (problems: Partial<Record<PolicyKey, PolicyProblem>>, refused: string | null) => {
+      setEdit({ id, draft, policyProblems: problems, policyRefused: refused });
       setTab('policies');
+    };
+    const problems = policyProblems(draft.policy);
+    if (Object.keys(problems).length > 0) {
+      showPolicy(problems, null);
       return;
     }
+    const policy = policyToSave(solution.policy_json, draft.policy);
+    // The server's refusal of the policy goes beside the option it names, not into a toast.
+    const policyRefusalShown = (error: unknown) => {
+      if (!(error instanceof ApiError)) return false;
+      const refusal = policyRefusal(error.message);
+      if (!refusal) return false;
+      if (refusal.kind === 'option') showPolicy({ [refusal.key]: refusal.problem }, null);
+      else showPolicy(NO_PROBLEMS, refusal.kind === 'unknownKeys' ? refusal.keys.join(', ') : error.message);
+      return true;
+    };
     const ok = await saveDefinition(
       {
         sim_order_sw_instance_id: draft.sim_order_sw_instance_id || null,
@@ -638,6 +675,7 @@ export default function SolutionDetailView({
         policy_json: policy,
       },
       t('detail.saved'),
+      policyRefusalShown,
     );
     if (ok) setEdit(null);
   };
@@ -905,9 +943,11 @@ export default function SolutionDetailView({
         {tab === 'policies' && (
           <PoliciesTab
             solution={solution}
-            policy={isDraft && draft ? draft.policy : null}
-            error={policyError}
-            onPolicyChange={(policy) => patchDraft({ policy })}
+            values={isDraft && draft ? draft.policy : null}
+            problems={draftPolicyProblems}
+            refused={policyRefused}
+            onChange={(key, value) => draft && patchDraft({ policy: { ...draft.policy, [key]: value } })}
+            applied={appliedPolicy}
           />
         )}
         {/*
@@ -1224,12 +1264,8 @@ function CompositionTab({
   // newest release. So a draft shows the picker, and live and retired read `name@version`,
   // the software versions the manifest requires (ADR-020).
   const swReleasePins = parseSwReleasePins(solution.sw_release_pins);
-  const policyCount = useMemo(() => {
-    const value = solution.policy_json;
-    if (Array.isArray(value)) return value.length;
-    if (value && typeof value === 'object') return Object.keys(value).length;
-    return 0;
-  }, [solution.policy_json]);
+  // Options the solution sets itself, not its document's top-level keys: one section holds several.
+  const policyCount = useMemo(() => setPolicyCount(solution.policy_json), [solution.policy_json]);
 
   const runMode = runModeOf(solution.environment_profile);
   const simNames = [
@@ -1694,59 +1730,6 @@ function RobotsTab({
         </Table>
       </Box>
     </Stack>
-  );
-}
-
-// ── Policies tab ──
-
-function PoliciesTab({
-  solution,
-  policy,
-  error,
-  onPolicyChange,
-}: {
-  solution: Solution;
-  /** Text being typed while editing a draft; `null` means read-only. */
-  policy: string | null;
-  error: string | null;
-  onPolicyChange: (policy: string) => void;
-}) {
-  const { t } = useTranslation('solution');
-
-  if (policy === null) {
-    return (
-      <Stack spacing={1.5}>
-        {solution.lifecycle !== 'draft' && (
-          <Stack direction="row" spacing={1} alignItems="center" sx={{ p: 1.25, borderRadius: 1, bgcolor: 'action.hover' }}>
-            <LockOutlinedIcon sx={{ fontSize: 15, color: 'probe.textFaint' }} />
-            <Typography variant="body2" color="text.secondary">
-              {solution.lifecycle === 'retired'
-                ? t('detail.policies.retiredLock')
-                : t('detail.policies.liveLock')}
-            </Typography>
-          </Stack>
-        )}
-        <Box component="pre" sx={{ m: 0, p: 1.5, borderRadius: 1, bgcolor: 'action.hover', fontFamily: MONO_FONT, fontSize: fs.body, overflow: 'auto' }}>
-          {JSON.stringify(solution.policy_json ?? {}, null, 2)}
-        </Box>
-      </Stack>
-    );
-  }
-
-  return (
-    <TextField
-      fullWidth
-      multiline
-      minRows={10}
-      value={policy}
-      onChange={(e) => onPolicyChange(e.target.value)}
-      error={!!error}
-      helperText={error ?? undefined}
-      slotProps={{
-        htmlInput: { 'aria-label': t('detail.tabs.policies') },
-        input: { sx: { fontFamily: MONO_FONT, fontSize: fs.body } },
-      }}
-    />
   );
 }
 

@@ -240,6 +240,13 @@ const SHOTS: Shot[] = [
     path: async (page) => `/solutions/${await draftId(page)}/layout`,
     steps: ['[data-testid="editor-panel-tabs"] button:has-text("속성")'],
   },
+  // The same draft's site options as a form being edited.
+  {
+    id: 'solution-policies',
+    group: 'solution',
+    path: async (page) => `/solutions/${await draftId(page)}`,
+    steps: ['role=tab[name="정책"]', '[data-testid="detail-edit"]'],
+  },
   { id: 'sim-orders', group: 'simulation', path: '/simulation/orders', orderSim: true },
   { id: 'sim-robots', group: 'simulation', path: '/simulation/robots' },
   { id: 'sim-environment', group: 'simulation', path: '/simulation/environment' },

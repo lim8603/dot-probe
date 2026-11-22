@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import solutionApi from '../../../../servers/solution/openapi.json' with { type: 'json' };
+import ko from '../../locales/ko/solution.json' with { type: 'json' };
+import en from '../../locales/en/solution.json' with { type: 'json' };
+import zh from '../../locales/zh/solution.json' with { type: 'json' };
 import {
   POLICY_OPTIONS,
   policyProblems,
@@ -54,6 +57,28 @@ describe('policy options', () => {
         expect(new Set(option.input.options), option.key).toEqual(new Set(p.vocabulary));
       } else {
         expect(p.vocabulary, option.key).toBeNull();
+      }
+    }
+  });
+});
+
+describe('policy option words', () => {
+  // The form looks option words up by dotted key, which the typed translator cannot check.
+  it.each([
+    ['ko', ko],
+    ['en', en],
+    ['zh', zh],
+  ])('are all in %s: each option has a name, a hint and every value word', (_lang, locale) => {
+    const options = (locale as unknown as { detail: { policies: { options: unknown } } }).detail.policies.options;
+    const at = (path: string): unknown =>
+      path.split('.').reduce<unknown>((node, part) => (node as Record<string, unknown> | undefined)?.[part], options);
+    for (const option of POLICY_OPTIONS) {
+      expect(typeof at(`${option.key}.label`), `${option.key}.label`).toBe('string');
+      expect(typeof at(`${option.key}.hint`), `${option.key}.hint`).toBe('string');
+      if (option.input.kind === 'choice') {
+        for (const word of option.input.options) {
+          expect(typeof at(`${option.key}.values.${word}`), `${option.key}.values.${word}`).toBe('string');
+        }
       }
     }
   });
