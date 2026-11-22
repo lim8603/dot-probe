@@ -1366,6 +1366,8 @@
       "model_tipping_computable": "로봇 모델 넘어짐 계산 입력",
       "battery_swap_enough": "예비 배터리 수",
       "deviation_limits_set": "이탈 문턱 입력",
+      "policy_valid": "정책 값이 어휘 · 범위 안",
+      "policy_keys_known": "정책에 모르는 키 없음",
       "live_fleet": "라이브 관제",
       "route_connected": "경로 그래프 연결",
       "links_unique": "노드쌍당 링크 하나",
@@ -1437,6 +1439,12 @@
       },
       "deviation_limits_set": {
         "pass": "주행하는 로봇 모델마다 경로 이탈 거리와 헤딩 오차가 있습니다"
+      },
+      "policy_valid": {
+        "pass": "정책의 모든 값이 관제가 받는 어휘 · 범위 안에 있습니다"
+      },
+      "policy_keys_known": {
+        "pass": "정책의 모든 키가 관제 옵션입니다"
       },
       "live_fleet": {
         "pass": "고른 관제가 이 배경의 라이브 관제가 됩니다"
@@ -2737,6 +2745,8 @@
   },
   "server": {
     "gate": {
+      "policy_invalid": "관제가 이 정책을 거절합니다: {{reason}} — 값을 고치기 전에는 관제가 인계를 받지 않습니다",
+      "policy_unknown_keys": "어떤 관제 옵션도 아닌 키가 있습니다: {{keys}} — 관제는 정책을 받지만 이 키는 읽지 않습니다",
       "job_templates_without_steps": "단계가 없는 작업양식 {{count}}개: {{names}} — 관제가 실행할 단계를 하나 이상 넣어야 이 작업양식으로 주문을 받을 수 있습니다",
       "payload_weight_missing": "무게가 없는 운반물 {{count}}개: {{names}} — 로봇은 짐의 무게로 가감속을 정하고 정격 초과도 무게로 판정합니다. 운반물 기준정보에 무게를 입력하세요",
       "payloads_not_declared": "이 솔루션이 나르는 운반물을 선언하지 않았습니다 — 구성 탭 「운반물」에서 고르세요",

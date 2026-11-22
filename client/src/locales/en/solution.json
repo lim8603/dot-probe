@@ -1366,6 +1366,8 @@
       "model_tipping_computable": "Robot model tipping inputs entered",
       "battery_swap_enough": "Spare batteries",
       "deviation_limits_set": "Deviation limits entered",
+      "policy_valid": "Policy values in vocabulary and range",
+      "policy_keys_known": "No unknown policy keys",
       "live_fleet": "Live fleet",
       "route_connected": "Route graph connected",
       "links_unique": "One link per node pair",
@@ -1437,6 +1439,12 @@
       },
       "deviation_limits_set": {
         "pass": "Every driving robot model has a path deviation distance and a heading error limit"
+      },
+      "policy_valid": {
+        "pass": "Every policy value is in the vocabulary and range the fleet accepts"
+      },
+      "policy_keys_known": {
+        "pass": "Every policy key is a fleet option"
       },
       "live_fleet": {
         "pass": "The chosen fleet becomes this background's live fleet"
@@ -2737,6 +2745,8 @@
   },
   "server": {
     "gate": {
+      "policy_invalid": "The fleet refuses this policy: {{reason}} — it will not take the handover until the value is fixed",
+      "policy_unknown_keys": "Keys that are no fleet option: {{keys}} — the fleet takes the policy but does not read them",
       "job_templates_without_steps": "{{count}} job template(s) without a step the fleet can run: {{names}} — add at least one step so orders can use it",
       "payload_weight_missing": "{{count}} payload(s) without a weight: {{names}} — a robot sets its acceleration by the load's weight and refuses an overweight load by it; enter the weight in the payload master data",
       "payloads_not_declared": "This solution declares no payloads it carries — choose them under Composition › Payloads",
