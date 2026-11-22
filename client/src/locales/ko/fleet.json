@@ -448,6 +448,43 @@
     "assigned": "배정됨",
     "unassigned": "미배정"
   },
+  "analysis": {
+    "period": "기간",
+    "days": "{{count}}일",
+    "none": "실행 중인 솔루션이 없습니다",
+    "unreachable": "관제의 주문 기록을 읽지 못했습니다: {{detail}}",
+    "ledgerOff": "관제의 주문 기록이 꺼져 있거나 닿지 않습니다",
+    "thisPeriod": "이번 {{count}}일",
+    "previousPeriod": "앞 {{count}}일",
+    "change": "차이",
+    "previousTip": "바로 앞 같은 길이의 기간",
+    "acts": {
+      "title": "사람이 끼어든 원인",
+      "tip": "멈춘 주문에 사람이 한 조치를, 주문을 멈춘 원인별로 셉니다",
+      "cause": "원인",
+      "noCause": "원인 기록 없음",
+      "empty": "이 기간에 사람이 끼어든 주문이 없습니다",
+      "resumed": "재개",
+      "settled": "정리",
+      "redirected": "다른 곳으로 보냄"
+    },
+    "unfinished": {
+      "title": "끝나지 못한 주문",
+      "tip": "완료하지 못하고 끝난 주문을 끝난 사유별로 셉니다",
+      "totals": "완료 {{completed}} · 끝나지 못함 {{unfinished}}",
+      "reason": "사유",
+      "noReason": "사유 기록 없음",
+      "empty": "이 기간에 끝나지 못한 주문이 없습니다",
+      "failed": "실패",
+      "partially_completed": "일부 완료",
+      "cancelled": "취소",
+      "deadline_exceeded": "기한 초과"
+    },
+    "reasons": {
+      "world_swap": "월드 교체",
+      "settled_by_person": "사람이 정리"
+    }
+  },
   "held": {
     "stat": "예외 대기",
     "empty": "예외 대기 주문이 없습니다",

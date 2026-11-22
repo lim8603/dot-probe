@@ -15,6 +15,7 @@ import NotificationHost from './features/ui/NotificationHost';
 import LoginPage from './features/auth/LoginPage';
 import ProtectedRoute from './features/auth/ProtectedRoute';
 import FleetView from './features/fleet/FleetView';
+import AnalysisView from './features/analysis/AnalysisView';
 import EquipmentsView from './features/master/EquipmentsView';
 import ProtocolsView from './features/master/ProtocolsView';
 import UsersView from './features/master/UsersView';
@@ -77,7 +78,7 @@ function AppRoutes() {
                 path="analysis"
                 element={
                   <ProtectedRoute permission="analysis:read">
-                    <PlaceholderView titleKey="nav.analysis" />
+                    <AnalysisView />
                   </ProtectedRoute>
                 }
               />

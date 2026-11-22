@@ -1,0 +1,319 @@
+import { useEffect, useState, type ReactNode } from 'react';
+import {
+  Box,
+  LinearProgress,
+  Paper,
+  Stack,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableRow,
+  ToggleButton,
+  ToggleButtonGroup,
+  Tooltip,
+  Typography,
+} from '@mui/material';
+import { visuallyHidden } from '@mui/utils';
+import { useTranslation } from 'react-i18next';
+
+import { currentFleetToken } from '../../api/client';
+import EmptyState from '../../components/EmptyState';
+import { fs } from '../../theme/tokens';
+import { FleetRequestError } from '../fleet/fleetRest';
+import { fleetHttpBase } from '../fleet/orderApi';
+import RunningSolutionPicker from '../fleet/RunningSolutionPicker';
+import { loadPickedLive, pickLive, savePickedLive, useLiveSolutions, type LiveSolution } from '../fleet/useLiveSolutions';
+import {
+  ACTS,
+  actRows,
+  changeText,
+  type CountRow,
+  endingTotals,
+  fetchOrderEndings,
+  MAX_ENDING_DAYS,
+  type OrderEndingTally,
+  UNFINISHED,
+  unfinishedRows,
+} from './orderEndings';
+
+/** The periods a person compares, in days. */
+const PERIODS = [1, 7, 30] as const;
+type Period = (typeof PERIODS)[number];
+
+interface Endings {
+  loading: boolean;
+  current: OrderEndingTally | null;
+  /** The doubled window, for the period before; null when it could not be read. */
+  wide: OrderEndingTally | null;
+  error: 'ledgerOff' | { detail: string } | null;
+}
+
+/**
+ * The floor's order endings over `days`, and over twice that for the period before.
+ *
+ * Read from the floor's own fleet, not the one the monitor last connected to: a site may run a
+ * fleet per floor. A failed read of the doubled window leaves the period before out rather than
+ * the whole card.
+ */
+function useOrderEndings(live: LiveSolution | null, days: Period): Endings {
+  const liveId = live?.id ?? null;
+  // Null when the floor's fleet address could not be read: another floor's fleet would answer.
+  const url = live?.consoleUrls?.[0] ?? null;
+  const floor = `${liveId}|${url}`;
+  const [result, setResult] = useState<(Omit<Endings, 'loading'> & { floor: string; days: Period }) | null>(null);
+  useEffect(() => {
+    if (!liveId || !url) return undefined;
+    let alive = true;
+    const base = fleetHttpBase(url);
+    const token = currentFleetToken() ?? '';
+    void Promise.allSettled([
+      fetchOrderEndings(base, token, days),
+      fetchOrderEndings(base, token, Math.min(days * 2, MAX_ENDING_DAYS)),
+    ]).then(([current, wide]) => {
+      if (!alive) return;
+      if (current.status === 'rejected') {
+        const reason: unknown = current.reason;
+        setResult({
+          floor: `${liveId}|${url}`,
+          days,
+          current: null,
+          wide: null,
+          error:
+            reason instanceof FleetRequestError && reason.status === 503
+              ? 'ledgerOff'
+              : { detail: reason instanceof Error ? reason.message : String(reason) },
+        });
+        return;
+      }
+      setResult({
+        floor: `${liveId}|${url}`,
+        days,
+        current: current.value,
+        wide: wide.status === 'fulfilled' ? wide.value : null,
+        error: null,
+      });
+    });
+    return () => {
+      alive = false;
+    };
+  }, [liveId, url, days]);
+
+  if (liveId && !url) return { loading: false, current: null, wide: null, error: 'ledgerOff' };
+  // While another period loads the last counts stay, labelled by their own window; another floor's
+  // counts never show under this floor's name.
+  const mine = result?.floor === floor ? result : null;
+  const fresh = mine?.days === days;
+  return {
+    loading: liveId !== null && !fresh,
+    current: mine?.current ?? null,
+    wide: mine?.wide ?? null,
+    error: fresh ? mine.error : null,
+  };
+}
+
+const NUM_SX = { textAlign: 'right', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' } as const;
+
+/** One analysis card: a titled count table, its tooltip saying what it counts. */
+function CountCard<C extends string>({
+  title,
+  tip,
+  extra,
+  keyHead,
+  labelOf,
+  columns,
+  columnLabel,
+  rows,
+  days,
+  empty,
+  loading,
+  cardId,
+}: {
+  title: string;
+  tip: string;
+  extra?: ReactNode;
+  keyHead: string;
+  labelOf: (key: string | null) => string;
+  columns: readonly C[];
+  columnLabel: (column: C) => string;
+  rows: CountRow<C>[];
+  /** The window the rows were counted over, which may lag the picked period while it loads. */
+  days: number;
+  empty: string;
+  loading: boolean;
+  cardId: string;
+}) {
+  const { t } = useTranslation('fleet');
+  return (
+    <Paper variant="outlined" data-analysis-card={cardId} sx={{ borderRadius: 2.5, overflow: 'hidden', minWidth: 0 }}>
+      {loading ? <LinearProgress sx={{ height: 2 }} /> : <Box sx={{ height: 2 }} />}
+      <Stack direction="row" alignItems="baseline" spacing={1.5} sx={{ px: 2.5, pt: 1.75, pb: 1 }}>
+        <Tooltip title={tip} placement="top-start">
+          <Typography component="h2" sx={{ fontSize: fs.panelTitle, fontWeight: 700 }}>
+            {title}
+          </Typography>
+        </Tooltip>
+        {extra}
+      </Stack>
+      {rows.length === 0 ? (
+        <Typography sx={{ px: 2.5, pb: 2.5, pt: 1, fontSize: fs.caption, color: 'text.secondary' }}>
+          {empty}
+        </Typography>
+      ) : (
+        <Box sx={{ overflowX: 'auto', px: 1, pb: 1.5 }}>
+          <Table size="small">
+            <TableHead>
+              <TableRow>
+                <TableCell sx={{ fontSize: fs.tableHead }}>{keyHead}</TableCell>
+                {columns.map((column) => (
+                  <TableCell key={column} sx={{ ...NUM_SX, fontSize: fs.tableHead }}>
+                    {columnLabel(column)}
+                  </TableCell>
+                ))}
+                <TableCell sx={{ ...NUM_SX, fontSize: fs.tableHead }}>{t('analysis.thisPeriod', { count: days })}</TableCell>
+                <Tooltip title={t('analysis.previousTip')}>
+                  <TableCell sx={{ ...NUM_SX, fontSize: fs.tableHead }}>
+                    {t('analysis.previousPeriod', { count: days })}
+                  </TableCell>
+                </Tooltip>
+                <TableCell sx={{ ...NUM_SX, fontSize: fs.tableHead }}>{t('analysis.change')}</TableCell>
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {rows.map((row) => (
+                <TableRow key={row.key ?? ''} data-analysis-row={row.key ?? ''}>
+                  <TableCell sx={{ fontSize: fs.body }}>{labelOf(row.key)}</TableCell>
+                  {columns.map((column) => (
+                    <TableCell key={column} sx={{ ...NUM_SX, fontSize: fs.body, color: row.counts[column] ? 'text.primary' : 'text.disabled' }}>
+                      {row.counts[column]}
+                    </TableCell>
+                  ))}
+                  <TableCell sx={{ ...NUM_SX, fontSize: fs.body, fontWeight: 700 }}>{row.total}</TableCell>
+                  <TableCell sx={{ ...NUM_SX, fontSize: fs.body, color: 'text.secondary' }}>{row.previous ?? '—'}</TableCell>
+                  <TableCell sx={{ ...NUM_SX, fontSize: fs.body }} data-analysis-change>
+                    {changeText(row.total, row.previous) ?? '—'}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </Box>
+      )}
+    </Paper>
+  );
+}
+
+/**
+ * Analysis: what on the floor a person can improve, read from the fleet's order record over a period
+ * beside the period just before. Each card counts one question the way the server records it, most
+ * first; nothing is weighted into a score, and a rise or fall is said in signed numbers, not colour.
+ */
+export default function AnalysisView() {
+  const { t } = useTranslation('fleet');
+  const { t: tc } = useTranslation('common');
+  const { lives } = useLiveSolutions();
+  const [pickedId, setPickedId] = useState<string | null>(loadPickedLive);
+  const [days, setDays] = useState<Period>(7);
+  const live = pickLive(lives, pickedId);
+  const endings = useOrderEndings(live, days);
+
+  const causes = t('held.causes', { returnObjects: true }) as Record<string, string>;
+  const reasons = t('analysis.reasons', { returnObjects: true }) as Record<string, string>;
+  // The server's own word where this console has none yet: a new cause still reads as something.
+  const wordOf = (key: string) => causes[key] ?? reasons[key] ?? key;
+
+  const current = endings.current;
+  const totals = current ? endingTotals(current) : null;
+  const shownDays = current?.days ?? days;
+
+  return (
+    <Stack useFlexGap spacing={2} sx={{ height: '100%', px: 3.5, pb: 2, boxSizing: 'border-box', overflow: 'auto' }}>
+      <Stack
+        direction="row"
+        spacing={2}
+        alignItems="center"
+        useFlexGap
+        sx={{ mx: -3.5, px: 3.5, py: 1.25, bgcolor: 'background.paper', borderBottom: 1, borderColor: 'divider', flex: 'none' }}
+      >
+        <Typography component="h1" sx={visuallyHidden}>
+          {tc('nav.analysis')}
+        </Typography>
+        <RunningSolutionPicker
+          options={lives}
+          value={live}
+          onChange={(picked) => {
+            const id = picked?.id ?? null;
+            savePickedLive(id);
+            setPickedId(id);
+          }}
+          barLabel={t('live.barLabel')}
+          pickLabel={t('live.pick')}
+          placeholder={t('live.none')}
+          noResults={t('live.noResults')}
+          groupOf={(option) => t(option.lifecycle === 'live' ? 'live.groupLive' : 'live.groupSimulation')}
+        />
+        <ToggleButtonGroup
+          exclusive
+          size="small"
+          value={days}
+          onChange={(_, value: Period | null) => value !== null && setDays(value)}
+          aria-label={t('analysis.period')}
+        >
+          {PERIODS.map((period) => (
+            <ToggleButton key={period} value={period} sx={{ px: 1.5, py: 0.25, fontSize: fs.label }}>
+              {t('analysis.days', { count: period })}
+            </ToggleButton>
+          ))}
+        </ToggleButtonGroup>
+      </Stack>
+
+      {!live ? (
+        <EmptyState title={t('analysis.none')} />
+      ) : endings.error ? (
+        <EmptyState
+          title={
+            endings.error === 'ledgerOff'
+              ? t('analysis.ledgerOff')
+              : t('analysis.unreachable', { detail: endings.error.detail })
+          }
+        />
+      ) : (
+        <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 460px), 1fr))', alignItems: 'start' }}>
+          <CountCard
+            cardId="acts"
+            title={t('analysis.acts.title')}
+            tip={t('analysis.acts.tip')}
+            keyHead={t('analysis.acts.cause')}
+            labelOf={(key) => (key === null ? t('analysis.acts.noCause') : wordOf(key))}
+            columns={ACTS}
+            columnLabel={(act) => t(`analysis.acts.${act}`)}
+            rows={current ? actRows(current, endings.wide) : []}
+            days={shownDays}
+            empty={t('analysis.acts.empty')}
+            loading={endings.loading}
+          />
+          <CountCard
+            cardId="unfinished"
+            title={t('analysis.unfinished.title')}
+            tip={t('analysis.unfinished.tip')}
+            extra={
+              totals && (
+                <Typography data-analysis-totals sx={{ fontSize: fs.caption, color: 'text.secondary' }}>
+                  {t('analysis.unfinished.totals', totals)}
+                </Typography>
+              )
+            }
+            keyHead={t('analysis.unfinished.reason')}
+            labelOf={(key) => (key === null ? t('analysis.unfinished.noReason') : wordOf(key))}
+            columns={UNFINISHED}
+            columnLabel={(state) => t(`analysis.unfinished.${state}`)}
+            rows={current ? unfinishedRows(current, endings.wide) : []}
+            days={shownDays}
+            empty={t('analysis.unfinished.empty')}
+            loading={endings.loading}
+          />
+        </Box>
+      )}
+    </Stack>
+  );
+}
