@@ -53,6 +53,7 @@ import {
   planFit,
   pyramidResolutions,
 } from './mapProjection';
+import { robotMarkerScale } from './robotMarkerScale';
 import type { OverlayLayerKey } from './editorTools';
 import { readMinimapCollapsed, writeMinimapCollapsed } from './minimapPreference';
 import type {
@@ -1523,7 +1524,7 @@ export default function LayoutCanvas({
   useEffect(() => {
     const layer = robotLayerRef.current;
     if (!layer) return;
-    layer.setStyle((feature) => {
+    layer.setStyle((feature, resolution) => {
       const marker = feature.get('marker') as RobotMarker | undefined;
       if (!marker) return undefined;
       // An out-of-service robot is drawn grey (ADR-068). The status is not erased (the roster still says
@@ -1535,20 +1536,23 @@ export default function LayoutCanvas({
       const color = marker.source === 'seed' ? alpha(base, 0.45) : base;
       const selected = selectedRobotId === marker.robotId;
       const dark = theme.palette.mode === 'dark';
-      // All sizes and colours follow the mockup.
-      const discSize = selected ? 26 : 21;
-      const arrowSize = selected ? 15 : 12;
+      // Sizes and colours follow the mockup at full size; the drawing is scaled, never redrawn, so the
+      // icon cache does not grow with every zoom step.
+      const k = robotMarkerScale(resolution);
+      const fullDisc = selected ? 26 : 21;
+      const discSize = fullDisc * k;
+      const arrowSize = (selected ? 15 : 12) * k;
       const discSrc = robotDiscSrc(
         color,
         alpha(theme.palette.common.white, dark ? 0.92 : 1),
         selected ? alpha(theme.palette.primary.main, dark ? 0.35 : 0.22) : null,
-        discSize / 2,
+        fullDisc / 2,
         offDuty,
       );
       const styles = [
         new Style({
-          // The grid was rasterised at 2×, so one grid unit = one CSS px.
-          image: new Icon({ src: discSrc, scale: 0.5, declutterMode: 'obstacle' }),
+          // The grid was rasterised at 2×, so one grid unit = one CSS px at full size.
+          image: new Icon({ src: discSrc, scale: 0.5 * k, declutterMode: 'obstacle' }),
           text: pointLabel(
             (() => {
               const label = marker.label.slice(robotLabelHeadRef.current.length);
@@ -1556,7 +1560,8 @@ export default function LayoutCanvas({
             })(),
             color,
             theme.palette.probe.mapCanvas,
-            selected ? 20 : 18,
+            // Just under the disc, whatever its size.
+            discSize / 2 + 7.5,
             selected,
           ),
         }),
@@ -1596,8 +1601,8 @@ export default function LayoutCanvas({
           new Style({
             image: new Icon({
               src: badgeSrc,
-              // 15 px on screen, at the disc's upper-right edge.
-              scale: 0.5,
+              // 15 px on screen at full size, at the disc's upper-right edge.
+              scale: 0.5 * k,
               displacement: [discSize / 2, discSize / 2],
               declutterMode: 'none',
             }),
