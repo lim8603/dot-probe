@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
 import { type APIRequestContext, test, type Page } from '@playwright/test';
 import { apiToken, FLEET_WS_URL, genericRowByName, rowByName } from '../e2e/helpers';
+import { stubOrderSim } from '../e2e/orderSimStub';
 import { SEED } from '../e2e/seed-data';
 import { type MockRobot, mockFleet, SITE_SOLUTION, siteRobots } from './fleetMock';
 
@@ -38,7 +39,15 @@ interface Shot {
   anonymous?: boolean;
   /** Shot as on a robot's own screen: 1280 × 800 and touch, where a person stands beside the robot. */
   robotScreen?: boolean;
+  /** The order simulator answers from a stand-in, as the fleet does for `fleet` shots. */
+  orderSim?: boolean;
 }
+
+/**
+ * A protocol the e2e database always holds (the standard library), for the protocol detail. A
+ * system row, so it is found by the name the Korean console shows for it.
+ */
+const SHOT_PROTOCOL = '프로브 표준 이재 IR';
 
 /** The robot's own screen, the size navigation mode is laid out for. */
 const ROBOT_SCREEN = { width: 1280, height: 800 };
@@ -178,6 +187,13 @@ const SHOTS: Shot[] = [
     steps: ['[data-chip="robot"]', `[role="option"]:has-text("${FAULTED}")`],
   },
   {
+    id: 'fleet-initial-pose',
+    group: 'fleet',
+    path: '/fleet',
+    fleet: true,
+    steps: ['[data-chip="robot"]', `[role="option"]:has-text("${WORKING}")`, 'role=button[name="초기 위치 지정"]'],
+  },
+  {
     id: 'fleet-navigation',
     group: 'fleet',
     path: '/fleet',
@@ -224,7 +240,7 @@ const SHOTS: Shot[] = [
     path: async (page) => `/solutions/${await draftId(page)}/layout`,
     steps: ['[data-testid="editor-panel-tabs"] button:has-text("속성")'],
   },
-  { id: 'sim-orders', group: 'simulation', path: '/simulation/orders' },
+  { id: 'sim-orders', group: 'simulation', path: '/simulation/orders', orderSim: true },
   { id: 'sim-robots', group: 'simulation', path: '/simulation/robots' },
   { id: 'sim-environment', group: 'simulation', path: '/simulation/environment' },
   { id: 'organizations', group: 'master', path: '/master/organizations', select: { name: SEED.organization } },
@@ -237,7 +253,7 @@ const SHOTS: Shot[] = [
   { id: 'equipments-add', group: 'master', path: '/master/equipments', press: 'role=button[name="추가"]' },
   { id: 'payloads', group: 'master', path: '/master/payloads', select: { name: SEED.payload } },
   { id: 'payload-tags', group: 'master', path: '/master/payload-tags' },
-  { id: 'protocols', group: 'master', path: '/master/protocols' },
+  { id: 'protocols', group: 'master', path: '/master/protocols', select: { name: SHOT_PROTOCOL } },
   { id: 'work-instructions', group: 'master', path: '/master/work-instructions', select: { name: SEED.workInstruction } },
   { id: 'job-templates', group: 'master', path: '/master/job-templates', select: { name: SEED.jobTemplate } },
   { id: 'backgrounds', group: 'master', path: '/master/backgrounds', select: { name: SEED.map } },
@@ -270,6 +286,7 @@ for (const shot of SHOTS) {
       const page = context ? await context.newPage() : signedIn;
       const misses: string[] = [];
       await page.addInitScript((mode) => localStorage.setItem('probe.themeMode', mode), theme);
+      if (shot.orderSim) await stubOrderSim(page);
       if (shot.fleet) {
         await mockFleet(page, SITE ?? undefined);
         if (SITE) {

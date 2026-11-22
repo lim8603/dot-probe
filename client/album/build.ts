@@ -51,6 +51,7 @@ const NAMES: Record<string, string> = {
   fleet: '관제',
   'fleet-order-dialog': '관제 · 새 항목 추가',
   'fleet-robot-popup': '관제 · 로봇 팝업',
+  'fleet-initial-pose': '관제 · 초기 위치 지정',
   'fleet-navigation': '관제 · 따라가기',
   'fleet-map-options': '관제 · 표시 옵션',
   'fleet-settings': '관제 · 관제 설정',
