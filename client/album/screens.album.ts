@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
-import { test, type Page } from '@playwright/test';
+import { type APIRequestContext, test, type Page } from '@playwright/test';
 import { apiToken, FLEET_WS_URL, genericRowByName, rowByName } from '../e2e/helpers';
 import { SEED } from '../e2e/seed-data';
 import { type MockRobot, mockFleet, SITE_SOLUTION, siteRobots } from './fleetMock';
@@ -93,8 +93,23 @@ const FAULTED = SITE ? FOCUS[1].serial : 'E2E-AMR-002';
 const FAULTED_ID = SITE ? FOCUS[1].id : '22222222-2222-2222-2222-222222222222';
 
 /**
+ * Puts the site's fleet install back as it was before the shot; set while a shot has it moved.
+ *
+ * Runs after each test rather than at the end of its body, so a shot that fails still puts the
+ * row back: the e2e database outlives the album, and other checks open the same site.
+ */
+let restoreSite: ((request: APIRequestContext) => Promise<void>) | null = null;
+
+test.afterEach(async ({ request }) => {
+  const restore = restoreSite;
+  restoreSite = null;
+  await restore?.(request);
+});
+
+/**
  * Points the site's fleet install at the mocked fleet, as the seed points the demo's stand-in,
- * and returns the site's solution id. Only the console address moves; the row goes back as it was.
+ * and returns the site's solution id. Only the console address moves, and only for the shot:
+ * the row goes back as it was through {@link restoreSite}.
  */
 async function siteOnMockFleet(page: Page): Promise<string> {
   const token = await apiToken(page.request);
@@ -105,9 +120,17 @@ async function siteOnMockFleet(page: Page): Promise<string> {
   };
   const install = solution.fleet_sw_instance_id;
   if (install) {
-    const row = (await (await page.request.get(`/api/v1/sw-instances/${install}`, auth)).json()) as Record<string, unknown>;
+    const url = `/api/v1/sw-instances/${install}`;
+    const row = (await (await page.request.get(url, auth)).json()) as Record<string, unknown>;
     if (row.console_url !== FLEET_WS_URL) {
-      await page.request.put(`/api/v1/sw-instances/${install}`, { ...auth, data: { ...row, console_url: FLEET_WS_URL } });
+      restoreSite = async (request) => {
+        const back = await request.put(url, {
+          headers: { Authorization: `Bearer ${await apiToken(request)}` },
+          data: row,
+        });
+        if (!back.ok()) throw new Error(`the site's fleet install was not put back: ${back.status()}`);
+      };
+      await page.request.put(url, { ...auth, data: { ...row, console_url: FLEET_WS_URL } });
     }
   }
   return id;
