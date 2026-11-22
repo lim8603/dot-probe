@@ -69,8 +69,28 @@ pub struct RobotSession {
     unsteady: bool,
     /// The report the current steady run of reports began with, while `unsteady`.
     steady_from: Option<Instant>,
+    /// How often the link was put in doubt, and how far it was heard steadily
+    /// since. See [`LinkMarks`].
+    link: LinkMarks,
     /// Gaps in the reports since the last [`Self::take_link_drops`].
     link_drops: Vec<LinkDrop>,
+}
+
+/// Counts that tell whether a robot has been heard steadily since a given doubt
+/// on its link, whenever they are read.
+///
+/// The `settling` flag says so only while it lasts: a reader that looks only
+/// now and then can miss the doubt and the steady run after it altogether, and
+/// then cannot tell a report from before the doubt from one after. These
+/// counts keep it: once `steady` has reached a doubt's number, the robot was
+/// heard steadily after that doubt.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LinkMarks {
+    /// Doubts put on the link so far ([`RobotSession::doubt_link`]), counted
+    /// from 1.
+    pub doubted: u64,
+    /// The last doubt the robot has been heard steadily since; 0 for none.
+    pub steady: u64,
 }
 
 impl std::fmt::Debug for RobotSession {
@@ -109,8 +129,15 @@ impl RobotSession {
             link_closed: false,
             unsteady: false,
             steady_from: None,
+            link: LinkMarks::default(),
             link_drops: Vec::new(),
         }
+    }
+
+    /// See [`LinkMarks`].
+    #[must_use]
+    pub fn link_marks(&self) -> LinkMarks {
+        self.link
     }
 
     /// Attach the master-data serial this robot was registered as.
@@ -173,6 +200,7 @@ impl RobotSession {
     /// answer: the link may have held it back while staying under the offline
     /// threshold, and the reports already in may predate it reaching the robot.
     pub fn doubt_link(&mut self) {
+        self.link.doubted += 1;
         self.unsteady = true;
         self.steady_from = None;
         self.snapshot.settling = !self.snapshot.silent;
@@ -207,6 +235,7 @@ impl RobotSession {
             {
                 self.unsteady = false;
                 self.steady_from = None;
+                self.link.steady = self.link.doubted;
             }
         }
         self.snapshot.settling = self.unsteady && !self.snapshot.silent;
@@ -1035,6 +1064,13 @@ mod tests {
         session.judge_silence(Instant::now(), threshold);
         session.doubt_link();
         assert!(session.snapshot().settling, "in doubt at once");
+        assert_eq!(
+            session.link_marks(),
+            LinkMarks {
+                doubted: 1,
+                steady: 0
+            }
+        );
         session.judge_silence(Instant::now(), threshold);
         assert!(
             session.snapshot().settling,
@@ -1045,9 +1081,18 @@ mod tests {
         let first = Instant::now();
         session.judge_silence(first, threshold);
         assert!(session.snapshot().settling);
+        assert_eq!(session.link_marks().steady, 0);
         report(&mut session);
         session.judge_silence(first + threshold / 2, threshold);
         assert!(!session.snapshot().settling, "steady after the doubt");
+        assert_eq!(
+            session.link_marks(),
+            LinkMarks {
+                doubted: 1,
+                steady: 1
+            },
+            "the marks keep it once the flag has cleared"
+        );
     }
 
     /// A report after a gap of the link-drop gap or more records a drop from

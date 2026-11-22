@@ -7,18 +7,68 @@
 //! instants are not kept: the clock of the process that wrote them is gone, so
 //! the watches they timed start over. See ADR-051.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use probe_charger::{ChargeCommand, ChargerId};
 use probe_fleet_interface::EquipmentStep;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::{ChargeAssignment, ChargeStage, FleetCore, ParkMove, TripWatch};
+use super::{
+    ChargeAssignment, ChargeStage, DOOR_LEFT_OPEN_CODE, DOORS_LEFT_SEEN_CAP, FleetCore, GiveWay,
+    ParkMove, TaskState, TripWatch, UnheardWay,
+};
 use crate::persist::FleetStateRow;
 
 /// The kind of row holding a robot's [`OwnMoves`].
 pub(super) const OWN_MOVE: &str = "own_move";
+
+/// The kind of row holding the work held for a robot whose dispatch had no
+/// answer ([`Unanswered`]).
+pub(super) const UNANSWERED: &str = "unanswered";
+
+/// Work held for a robot whose dispatch of it had no answer: it may have
+/// taken the work with the answer lost.
+#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
+struct Unanswered {
+    tasks: BTreeSet<Uuid>,
+}
+
+/// The kind of row holding the way a robot not heard from was let drive of a
+/// route that ended meanwhile ([`UnheardWay`]).
+pub(super) const UNHEARD_WAY: &str = "unheard_way";
+
+/// The kind of row holding the doors a robot left open ([`DoorsLeftOpen`]).
+pub(super) const DOOR_OPEN: &str = "door_open";
+
+/// The doors a robot drove through and could not get closed, whose
+/// [`DOOR_LEFT_OPEN_CODE`] stands: only the alarm says the door is open, and
+/// the robot reports it once.
+#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
+struct DoorsLeftOpen {
+    /// By door: the task it was left open on and the handshake stage.
+    doors: BTreeMap<String, (Uuid, String)>,
+}
+
+/// The kind of row holding the cancels out to a robot whose answer the fleet
+/// awaits ([`CancelMarks`]).
+pub(super) const CANCEL_MARK: &str = "cancel_mark";
+
+/// The cancels the fleet sent a robot to have it let its work go, by task,
+/// with what each was for: its answer is that, not the work failing. See
+/// ADR-103.
+#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
+struct CancelMarks {
+    /// To offer the drive again, taken back from behind idle robots.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    take_back: BTreeSet<Uuid>,
+    /// To send the task round robots in its way, with the nodes to keep off.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    reroute: BTreeMap<Uuid, BTreeSet<String>>,
+    /// To make the robot give way, with where it moves.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    give_way: BTreeMap<Uuid, GiveWay>,
+}
 
 /// The fleet's own moves of one robot: its charge cycle, its move before a
 /// swap, to a wait node or back onto the network, what it lets go of to give
@@ -99,19 +149,86 @@ impl FleetCore {
     /// brings back, one row per robot and kind, in robot then kind order.
     #[must_use]
     pub fn fleet_state_rows(&self) -> Vec<FleetStateRow> {
-        let mut rows: Vec<FleetStateRow> = self
+        fn row(robot_id: Uuid, kind: &str, body: &impl Serialize) -> Option<FleetStateRow> {
+            Some(FleetStateRow {
+                robot_id,
+                kind: kind.to_owned(),
+                body: serde_json::to_value(body).ok()?,
+            })
+        }
+        let own = self
             .own_moves()
             .into_iter()
-            .filter_map(|(robot_id, moves)| {
-                Some(FleetStateRow {
-                    robot_id,
-                    kind: OWN_MOVE.to_owned(),
-                    body: serde_json::to_value(moves).ok()?,
-                })
-            })
+            .filter_map(|(robot, moves)| row(robot, OWN_MOVE, &moves));
+        let mut unanswered: HashMap<Uuid, Unanswered> = HashMap::new();
+        for (task, robot) in &self.unanswered {
+            unanswered.entry(*robot).or_default().tasks.insert(*task);
+        }
+        let unanswered = unanswered
+            .into_iter()
+            .filter_map(|(robot, held)| row(robot, UNANSWERED, &held));
+        let cancels = self
+            .cancel_marks()
+            .into_iter()
+            .filter_map(|(robot, marks)| row(robot, CANCEL_MARK, &marks));
+        let doors = self
+            .doors_left_open()
+            .into_iter()
+            .filter_map(|(robot, doors)| row(robot, DOOR_OPEN, &doors));
+        let ways = self
+            .unheard_ways
+            .iter()
+            .filter_map(|(robot, way)| row(*robot, UNHEARD_WAY, way));
+        let mut rows: Vec<FleetStateRow> = own
+            .chain(unanswered)
+            .chain(cancels)
+            .chain(doors)
+            .chain(ways)
             .collect();
         rows.sort_unstable_by(|a, b| (a.robot_id, &a.kind).cmp(&(b.robot_id, &b.kind)));
         rows
+    }
+
+    /// The doors left open whose alarm stands, by the robot that left each.
+    /// One whose alarm names no robot is kept under the nil id.
+    fn doors_left_open(&self) -> HashMap<Uuid, DoorsLeftOpen> {
+        let mut open: HashMap<Uuid, DoorsLeftOpen> = HashMap::new();
+        for alarm in self
+            .alarms
+            .active_alarms()
+            .filter(|a| a.code.as_str() == DOOR_LEFT_OPEN_CODE)
+        {
+            let param = |name: &str| alarm.params.get(name).cloned().unwrap_or_default();
+            let robot = Uuid::parse_str(&param("robot")).unwrap_or_default();
+            let task = Uuid::parse_str(&param("task")).unwrap_or_default();
+            open.entry(robot)
+                .or_default()
+                .doors
+                .insert(alarm.source.clone(), (task, param("stage")));
+        }
+        open
+    }
+
+    /// The cancels out by robot. A cancel whose task is bound to no robot
+    /// cannot be told apart from another's answer, so it is left out.
+    fn cancel_marks(&self) -> HashMap<Uuid, CancelMarks> {
+        let mut marks: HashMap<Uuid, CancelMarks> = HashMap::new();
+        for (task, robot) in &self.take_backs {
+            marks.entry(*robot).or_default().take_back.insert(*task);
+        }
+        for (task, off) in &self.reroute_cancels {
+            if let Some(robot) = self.task_robot.get(task) {
+                let held = marks.entry(*robot).or_default();
+                held.reroute.insert(*task, off.clone());
+            }
+        }
+        for (task, way) in &self.yield_cancels {
+            if let Some(robot) = self.task_robot.get(task) {
+                let held = marks.entry(*robot).or_default();
+                held.give_way.insert(*task, way.clone());
+            }
+        }
+        marks
     }
 
     fn own_moves(&self) -> HashMap<Uuid, OwnMoves> {
@@ -160,10 +277,99 @@ impl FleetCore {
                     Ok(moves) => self.restore_own_moves(robot, moves),
                     Err(e) => tracing::warn!(%robot, "fleet state: own moves unreadable: {e}"),
                 },
+                UNANSWERED => match serde_json::from_value::<Unanswered>(row.body) {
+                    Ok(held) => self.restore_unanswered(robot, held),
+                    Err(e) => tracing::warn!(%robot, "fleet state: held work unreadable: {e}"),
+                },
+                CANCEL_MARK => match serde_json::from_value::<CancelMarks>(row.body) {
+                    Ok(marks) => self.restore_cancel_marks(robot, marks),
+                    Err(e) => tracing::warn!(%robot, "fleet state: cancels out unreadable: {e}"),
+                },
+                UNHEARD_WAY => match serde_json::from_value::<UnheardWay>(row.body) {
+                    Ok(way) => {
+                        if !self.unheard_ways.contains_key(&robot) {
+                            let deadline =
+                                (!self.awaiting_handover).then(|| self.claim_deadline_ms());
+                            self.unheard_ways.insert(robot, way);
+                            self.unheard_restored.insert(robot, deadline);
+                        }
+                    }
+                    Err(e) => tracing::warn!(%robot, "fleet state: unheard way unreadable: {e}"),
+                },
+                DOOR_OPEN => match serde_json::from_value::<DoorsLeftOpen>(row.body) {
+                    Ok(doors) => self.restore_doors_left_open(robot, doors),
+                    Err(e) => tracing::warn!(%robot, "fleet state: open doors unreadable: {e}"),
+                },
                 kind => tracing::warn!(%robot, kind, "fleet state: unknown kind passed over"),
             }
         }
         self.assert_charge_commands();
+    }
+
+    /// Hold again for `robot` the work it may have taken with its answer
+    /// lost, while the work has still not gone out. The first steady report
+    /// of the robot settles it, as any comes after the dispatch; a robot not
+    /// heard within the claim window after the hand-over is taken for gone.
+    fn restore_unanswered(&mut self, robot: Uuid, held: Unanswered) {
+        let deadline = (!self.awaiting_handover).then(|| self.claim_deadline_ms());
+        for task in held.tasks {
+            if self.unanswered.contains_key(&task)
+                || self
+                    .find_task(task)
+                    .is_none_or(|t| t.state() != TaskState::Pending)
+            {
+                continue;
+            }
+            self.unanswered.insert(task, robot);
+            self.unanswered_marks.insert(task, 0);
+            self.unanswered_restored.insert(task, deadline);
+        }
+    }
+
+    /// Raise again the alarm of each door `robot` left open, and note its
+    /// report as taken, so the robot repeating it raises nothing more. A door
+    /// whose alarm already stands is left as it is.
+    fn restore_doors_left_open(&mut self, robot: Uuid, doors: DoorsLeftOpen) {
+        let now = self.clock.sim_time_ms();
+        for (door, (task, stage)) in doors.doors {
+            let standing = self
+                .alarms
+                .active_alarms()
+                .any(|a| a.code.as_str() == DOOR_LEFT_OPEN_CODE && a.source == door);
+            if standing {
+                continue;
+            }
+            if self.doors_left_seen.len() == DOORS_LEFT_SEEN_CAP {
+                self.doors_left_seen.pop_front();
+            }
+            self.doors_left_seen.push_back((task, door.clone()));
+            let alarm = Self::door_left_open_alarm(&door, robot, task, &stage, now);
+            self.stand_alarm(DOOR_LEFT_OPEN_CODE, &door, Some(alarm));
+        }
+    }
+
+    /// Take back the cancels out to `robot` whose work is still live, so its
+    /// answer reads as what the cancel was for.
+    fn restore_cancel_marks(&mut self, robot: Uuid, marks: CancelMarks) {
+        let live = |core: &Self, task: Uuid| {
+            core.find_task(task)
+                .is_some_and(|t| t.state().can_transition_to(TaskState::Failed))
+        };
+        for task in marks.take_back {
+            if live(self, task) {
+                self.take_backs.entry(task).or_insert(robot);
+            }
+        }
+        for (task, off) in marks.reroute {
+            if live(self, task) {
+                self.reroute_cancels.entry(task).or_insert(off);
+            }
+        }
+        for (task, way) in marks.give_way {
+            if live(self, task) {
+                self.yield_cancels.entry(task).or_insert(way);
+            }
+        }
     }
 
     fn restore_own_moves(&mut self, robot: Uuid, moves: OwnMoves) {

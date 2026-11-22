@@ -2711,7 +2711,7 @@ struct RouteRelease {
 /// go. Its task ended, but the robot may not have heard it end and drives on to
 /// the end of what it was let drive; node holds keep that way until the robot
 /// is heard and no longer runs the task. See ADR-103.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 struct UnheardWay {
     task: Uuid,
     route: Vec<String>,
@@ -4275,7 +4275,7 @@ struct ParkMove {
 
 /// Where a robot that gives way moves: a wait node, reached keeping off the
 /// nodes the robots it faced hold.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 struct GiveWay {
     node: String,
     off: BTreeSet<String>,
@@ -4325,6 +4325,9 @@ pub struct RobotInput {
     /// steadily. Its report is current and read as such; it is not `available`,
     /// and its comms alarm stands until this clears.
     pub settling: bool,
+    /// Doubts on the robot's link and how far it was heard steadily since,
+    /// readable however long ago the doubt was.
+    pub link: crate::session::LinkMarks,
     /// Whether the circuit breaker has tripped this robot (excluded from dispatch).
     pub tripped: bool,
     /// The robot's latest state of charge (0.0–1.0) — drives the fleet energy
@@ -5237,12 +5240,27 @@ pub struct FleetCore {
     /// while it was not heard, held until it is heard and no longer runs that
     /// route's task.
     unheard_ways: HashMap<Uuid, UnheardWay>,
+    /// The [`unheard_ways`](Self::unheard_ways) a restart read back whose
+    /// robot has not connected since, each with the sim time (ms) past which
+    /// the way is let go; `None` until the hand-over is in.
+    unheard_restored: HashMap<Uuid, Option<u64>>,
     /// Work whose dispatch had no answer, each with the robot it went to: held
     /// for that robot, and the robot for it, until the robot is heard.
     unanswered: HashMap<Uuid, Uuid>,
     /// The [`unanswered`](Self::unanswered) work whose robot has been seen
     /// silent or settling since: only a steady report after that settles it.
     unanswered_doubted: HashSet<Uuid>,
+    /// The doubt on its robot's link each [`unanswered`](Self::unanswered)
+    /// work waits for the robot to be heard steadily after
+    /// ([`RobotInput::link`]), noted from the first report read after the
+    /// hold. 0 for work a restart read back: any steady report of the robot
+    /// postdates that dispatch.
+    unanswered_marks: HashMap<Uuid, u64>,
+    /// The [`unanswered`](Self::unanswered) work a restart read back, each
+    /// with the sim time (ms) past which its robot, not heard since, is taken
+    /// for gone and the work offered again; `None` until the hand-over is in.
+    /// A robot is not listed until it connects again.
+    unanswered_restored: HashMap<Uuid, Option<u64>>,
     /// Where each robot is on the network this tick, for the drive shadow:
     /// empty until the world's link stretch table is in. See ADR-103.
     robot_places: HashMap<Uuid, crate::drive_shadow::RobotPlaces>,
@@ -5680,8 +5698,11 @@ impl FleetCore {
             releases: HashMap::new(),
             unheard: HashSet::new(),
             unheard_ways: HashMap::new(),
+            unheard_restored: HashMap::new(),
             unanswered: HashMap::new(),
             unanswered_doubted: HashSet::new(),
+            unanswered_marks: HashMap::new(),
+            unanswered_restored: HashMap::new(),
             robot_places: HashMap::new(),
             spots: HashMap::new(),
             shadow_held: HashMap::new(),
@@ -6218,6 +6239,13 @@ impl FleetCore {
         let deadline_ms = self.claim_deadline_ms();
         if let Some(unclaimed) = &mut self.unclaimed {
             unclaimed.deadline_ms.get_or_insert(deadline_ms);
+        }
+        for deadline in self
+            .unanswered_restored
+            .values_mut()
+            .chain(self.unheard_restored.values_mut())
+        {
+            deadline.get_or_insert(deadline_ms);
         }
     }
 
@@ -8756,6 +8784,23 @@ impl FleetCore {
 
     // ── Tick (decision half) ────────────────────────────────────────────────
 
+    /// The [`DOOR_LEFT_OPEN_CODE`] against `door`, which `robot` left open
+    /// driving `task` at handshake `stage`.
+    fn door_left_open_alarm(door: &str, robot: Uuid, task: Uuid, stage: &str, now: u64) -> Alarm {
+        Alarm::new(
+            DOOR_LEFT_OPEN_CODE,
+            AlarmGrade::Warning,
+            "a robot drove through the door and could not get it closed: the door stays open until a robot gets it closed",
+            door,
+            now,
+        )
+        .with_params(alarm_params([
+            ("robot", robot.to_string()),
+            ("task", task.to_string()),
+            ("stage", stage.to_owned()),
+        ]))
+    }
+
     /// Raise [`DOOR_LEFT_OPEN_CODE`] against each door a robot reports it left
     /// open, once per report, and clear it once a task that drove through the
     /// door ends done without such a report: that robot got it closed. A task
@@ -8773,18 +8818,13 @@ impl FleetCore {
                 }
                 self.doors_left_seen.push_back(key);
                 tracing::warn!(robot = %input.robot_id, door = %report.equipment_id, stage = report.stage, "a robot drove through a door and could not get it closed");
-                let alarm = Alarm::new(
-                    DOOR_LEFT_OPEN_CODE,
-                    AlarmGrade::Warning,
-                    "a robot drove through the door and could not get it closed: the door stays open until a robot gets it closed",
+                let alarm = Self::door_left_open_alarm(
                     &report.equipment_id,
+                    input.robot_id,
+                    report.task_id,
+                    &report.stage.to_string(),
                     now,
-                )
-                .with_params(alarm_params([
-                    ("robot", input.robot_id.to_string()),
-                    ("task", report.task_id.to_string()),
-                    ("stage", report.stage.to_string()),
-                ]));
+                );
                 self.stand_alarm(DOOR_LEFT_OPEN_CODE, &report.equipment_id, Some(alarm));
             }
         }
@@ -18586,19 +18626,28 @@ impl FleetCore {
     /// the way kept for each robot heard again that no longer runs the task the
     /// way was for (see [`UnheardWay`]). A robot heard again still on that task
     /// is told to stop it ([`Self::judge_reported_task`]) and keeps the way
-    /// until it says it has.
+    /// until it says it has. A way a restart read back is kept for a robot not
+    /// connected since until the claim window after the hand-over has passed.
     fn keep_unheard_ways(&mut self, inputs: &[RobotInput]) {
+        let now = self.clock.sim_time_ms();
         self.unheard = inputs
             .iter()
             .filter(|i| i.silent)
             .map(|i| i.robot_id)
             .collect();
-        self.unheard_ways.retain(|robot, way| {
-            inputs
-                .iter()
-                .find(|i| i.robot_id == *robot)
-                .is_some_and(|i| i.silent || i.reported_executing == Some(way.task))
-        });
+        let restored = &mut self.unheard_restored;
+        self.unheard_ways.retain(
+            |robot, way| match inputs.iter().find(|i| i.robot_id == *robot) {
+                Some(input) => {
+                    restored.remove(robot);
+                    input.silent || input.reported_executing == Some(way.task)
+                }
+                None => restored
+                    .get(robot)
+                    .is_some_and(|deadline| deadline.is_none_or(|d| now < d)),
+            },
+        );
+        restored.retain(|robot, _| self.unheard_ways.contains_key(robot));
     }
 
     /// Holds work whose dispatch to `robot_id` had no answer for that robot,
@@ -18619,6 +18668,8 @@ impl FleetCore {
         tracing::warn!(task = %task_uuid, robot = %robot_id, "no answer to a dispatch: held for the robot until it is heard");
         self.unanswered.insert(task_uuid, robot_id);
         self.unanswered_doubted.remove(&task_uuid);
+        self.unanswered_marks.remove(&task_uuid);
+        self.unanswered_restored.remove(&task_uuid);
     }
 
     /// Settles each dispatch [held](Self::dispatch_unanswered) for want of an
@@ -18626,33 +18677,55 @@ impl FleetCore {
     /// it; one that does not, did not, and the work is offered again. A robot
     /// no longer listed was taken off the site: its work is offered again.
     ///
-    /// Being off the work counts only once the robot has been seen in doubt
-    /// (silent or settling) since the hold and is heard steadily after. The
-    /// missing answer puts its link in doubt, but a report taken in before
-    /// that reads steady: over a link quiet for less than the offline
-    /// threshold it says nothing of a dispatch still on its way, and the work
-    /// given to another would run twice. Being on the work counts whenever the
-    /// robot is heard.
+    /// Being off the work counts only once the robot has been heard steadily
+    /// since the doubt the missing answer put on its link: seen in doubt
+    /// (silent or settling) since the hold and heard steadily after, or with
+    /// its link's marks saying it has been, which holds however seldom the
+    /// tick reads it. A report taken in before the doubt reads steady: over a
+    /// link quiet for less than the offline threshold it says nothing of a
+    /// dispatch still on its way, and the work given to another would run
+    /// twice. Being on the work counts whenever the robot is heard.
+    ///
+    /// Work a restart read back waits for its robot to connect again, until
+    /// the claim window after the hand-over has passed.
     fn settle_unanswered(&mut self, inputs: &[RobotInput]) {
+        let now = self.clock.sim_time_ms();
         let mut heard = Vec::new();
         for (task, robot) in &self.unanswered {
             let Some(input) = inputs.iter().find(|i| i.robot_id == *robot) else {
-                heard.push((*task, *robot, false));
+                let awaited = self
+                    .unanswered_restored
+                    .get(task)
+                    .is_some_and(|deadline| deadline.is_none_or(|d| now < d));
+                if !awaited {
+                    heard.push((*task, *robot, false));
+                }
                 continue;
             };
+            if input.link.doubted > 0 {
+                self.unanswered_marks
+                    .entry(*task)
+                    .or_insert(input.link.doubted);
+            }
+            let steady_since = self
+                .unanswered_marks
+                .get(task)
+                .is_some_and(|doubt| input.link.steady >= *doubt);
             let runs =
                 input.reported_executing == Some(*task) || input.reported_task == Some(*task);
             if !input.silent && runs {
                 heard.push((*task, *robot, true));
             } else if input.silent || input.settling {
                 self.unanswered_doubted.insert(*task);
-            } else if self.unanswered_doubted.contains(task) {
+            } else if self.unanswered_doubted.contains(task) || steady_since {
                 heard.push((*task, *robot, false));
             }
         }
         for (task, robot, runs) in heard {
             self.unanswered.remove(&task);
             self.unanswered_doubted.remove(&task);
+            self.unanswered_marks.remove(&task);
+            self.unanswered_restored.remove(&task);
             if runs {
                 self.confirm_dispatch(task, robot);
             } else {
@@ -20241,6 +20314,7 @@ pub(crate) mod tests {
             available,
             silent: false,
             settling: false,
+            link: crate::session::LinkMarks::default(),
             tripped: false,
             battery: 1.0,
             position: (x, y),
@@ -20750,6 +20824,104 @@ pub(crate) mod tests {
         let d = core.begin_tick(&[on_it, input(other, 0.0, 0.0, true)]);
         assert!(d.dispatches.iter().all(|d| d.task_uuid != task));
         assert_eq!(core.task_robot.get(&task), Some(&robot), "it took it");
+    }
+
+    /// A tick that reads the robot only after its doubt has passed and it is
+    /// heard steadily again never sees it settling. Its link's marks say it
+    /// was heard steadily since the doubt the missing answer put on it, so
+    /// the work goes out again; marks from before that doubt free nothing.
+    #[test]
+    fn work_held_for_want_of_an_answer_is_freed_by_the_links_marks_however_late_it_is_read() {
+        use crate::session::LinkMarks;
+        let robot = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        let scene = || {
+            let mut core = core_with_world();
+            let (mission, task) = nav_mission_to("B");
+            core.submit_mission(mission).unwrap();
+            core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
+            core.dispatch_unanswered(task, robot);
+            core.finish_tick();
+            (core, task)
+        };
+        let marked = |doubted, steady| RobotInput {
+            link: LinkMarks { doubted, steady },
+            ..input(robot, 0.0, 0.0, true)
+        };
+
+        let (mut core, task) = scene();
+        let d = core.begin_tick(&[marked(2, 1), input(other, 0.0, 0.0, true)]);
+        assert!(
+            d.dispatches.iter().all(|d| d.task_uuid != task),
+            "steady only since an earlier doubt: {:?}",
+            d.dispatches
+        );
+        core.finish_tick();
+        let d = core.begin_tick(&[marked(2, 2), input(other, 0.0, 0.0, true)]);
+        assert!(
+            d.dispatches.iter().any(|d| d.task_uuid == task),
+            "heard steadily since its doubt: out again {:?}",
+            d.dispatches
+        );
+
+        let (mut core, task) = scene();
+        let d = core.begin_tick(&[marked(1, 1), input(other, 0.0, 0.0, true)]);
+        assert!(
+            d.dispatches.iter().any(|d| d.task_uuid == task),
+            "first read already steady since the doubt: {:?}",
+            d.dispatches
+        );
+    }
+
+    /// Work held for a robot whose dispatch had no answer stays held for it
+    /// across a restart: the new process waits for that robot to connect and
+    /// settles the work by its first steady report, which comes after the
+    /// dispatch. Not heard within the claim window after the hand-over, the
+    /// robot is taken for gone and the work goes out again.
+    #[test]
+    fn work_held_for_want_of_an_answer_stays_held_across_a_restart() {
+        let robot = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        let mut before = core_with_world();
+        let _host = with_upstream(&mut before, "MES-UNANSWERED");
+        let task = before
+            .begin_tick(&[input(robot, 0.0, 0.0, true)])
+            .dispatches[0]
+            .task_uuid;
+        before.dispatch_unanswered(task, robot);
+        before.finish_tick();
+        let restarted = || {
+            let mut core = core_with_world();
+            core.set_claim_window_ms(1_000);
+            core.restore(through_the_ledger(&before, &[]));
+            core
+        };
+
+        let mut core = restarted();
+        let d = core.begin_tick(&[input(other, 0.0, 0.0, true)]);
+        assert!(
+            d.dispatches.iter().all(|d| d.task_uuid != task),
+            "held while its robot has not connected: {:?}",
+            d.dispatches
+        );
+        core.finish_tick();
+        let d = core.begin_tick(&[input(robot, 0.0, 0.0, true), input(other, 0.0, 0.0, true)]);
+        assert!(
+            d.dispatches.iter().any(|d| d.task_uuid == task),
+            "heard off it after the restart: out again {:?}",
+            d.dispatches
+        );
+
+        let mut core = restarted();
+        tick_n(&mut core, 2, &[input(other, 0.0, 0.0, false)]);
+        assert!(core.unanswered.contains_key(&task), "within the window");
+        core.clock.advance(1_000).unwrap();
+        let d = core.begin_tick(&[input(other, 0.0, 0.0, true)]);
+        assert!(
+            d.dispatches.iter().any(|d| d.task_uuid == task),
+            "its robot never came back: out again {:?}",
+            d.dispatches
+        );
     }
 
     /// Work a robot refuses is offered to it again only once a wait is over, the
@@ -22641,6 +22813,7 @@ pub(crate) mod tests {
             available,
             silent: false,
             settling: false,
+            link: crate::session::LinkMarks::default(),
             tripped: false,
             battery,
             position: (x, y),
@@ -24584,6 +24757,36 @@ pub(crate) mod tests {
         core.keep_unheard_ways(std::slice::from_ref(&at));
         core.clear_route(robot);
         assert!(!holds_n4(&mut core, &at), "heard throughout");
+
+        // Across a restart the way is kept while the robot has not connected
+        // again, held once it is heard still on the task, and let go once the
+        // claim window after the hand-over passes without it.
+        let (mut before, robot, mut at) = scene();
+        at.silent = true;
+        before.keep_unheard_ways(std::slice::from_ref(&at));
+        before.clear_route(robot);
+        let restarted = || {
+            let (mut core, _, _) = scene();
+            core.clear_route(robot);
+            core.releases.clear();
+            core.set_claim_window_ms(1_000);
+            core.restore(through_the_ledger(&before, &[]));
+            core
+        };
+        let mut core = restarted();
+        core.keep_unheard_ways(&[]);
+        at.silent = false;
+        core.keep_unheard_ways(std::slice::from_ref(&at));
+        assert!(
+            holds_n4(&mut core, &at),
+            "restarted: heard, still on the task"
+        );
+
+        let mut core = restarted();
+        core.clock.advance(1_000).unwrap();
+        core.keep_unheard_ways(&[]);
+        core.keep_unheard_ways(std::slice::from_ref(&at));
+        assert!(!holds_n4(&mut core, &at), "restarted: not heard in time");
     }
 
     /// A robot that drives by releases, called back for work on its way to a
@@ -31068,6 +31271,52 @@ pub(crate) mod tests {
         assert_eq!(dock_status(&core), ChargerStatus::Charging);
     }
 
+    /// A robot told to let its work go to give way, answering only after the
+    /// fleet restarted, is giving way: its answer is not the work failing,
+    /// and it is moved to the wait node it was to give way at.
+    #[test]
+    fn a_cancel_to_give_way_answered_after_a_restart_is_not_a_failure() {
+        let robot = Uuid::new_v4();
+        let mut before = core_with_world();
+        let _host = with_upstream(&mut before, "MES-YIELD");
+        let work = before
+            .begin_tick(&[input(robot, 0.0, 0.0, true)])
+            .dispatches[0]
+            .task_uuid;
+        before.confirm_dispatch(work, robot);
+        let on_it = RobotInput {
+            reported_task: Some(work),
+            reported_executing: Some(work),
+            ..input(robot, 0.0, 0.0, false)
+        };
+        before.begin_tick(std::slice::from_ref(&on_it));
+        before.yield_cancels.insert(
+            work,
+            GiveWay {
+                node: "B".to_owned(),
+                off: BTreeSet::new(),
+            },
+        );
+
+        let mut core = core_with_world();
+        core.restore(through_the_ledger(&before, &[]));
+        let attempt = core.find_task_mut(work).unwrap().attempt();
+        core.begin_tick(&[RobotInput {
+            task_events: vec![RobotTaskEvent::TaskFailed {
+                robot_id: robot,
+                task_id: work,
+                attempt,
+                error: probe_fleet_interface::CANCELLED.to_owned(),
+                door: None,
+                handshake: None,
+            }],
+            ..input(robot, 0.0, 0.0, false)
+        }]);
+        assert_eq!(core.missions()[0].state(), MissionState::Running);
+        assert_eq!(core.giving_way.get(&robot), Some(&work));
+        assert!(core.wait_moves.get(&robot).is_some_and(|m| m.node == "B"));
+    }
+
     /// A fleet that restarted without a world takes the world it is handed at
     /// once, although restored work is under way: that work has no world to
     /// finish on, so waiting for it would refuse every new order meanwhile.
@@ -36403,6 +36652,56 @@ pub(crate) mod tests {
         assert_eq!(core.confirm_door_closed("DOOR-1"), Err(DoorNotLeftOpen));
         leave_open(&mut core);
         assert_eq!(standing(&core), 1, "left open again, it stands again");
+    }
+
+    /// A door left open stays so across a restart: its alarm stands again in
+    /// the new process, the robot's repeated report of it is not taken twice,
+    /// and a person who sees it closed clears it there.
+    #[test]
+    fn a_door_left_open_stays_left_open_across_a_restart() {
+        let fresh = || {
+            let mut core = FleetCore::new(
+                Box::new(GreedyScheduler::new()),
+                Box::new(AstarRouter::new(door_graph())),
+                Box::new(BasicTrafficManager::new()),
+            );
+            core.install_world(door_world("RF"));
+            core
+        };
+        let standing = |core: &FleetCore| {
+            core.active_alarms()
+                .filter(|a| a.code.as_str() == DOOR_LEFT_OPEN_CODE && a.source == "DOOR-1")
+                .count()
+        };
+        let robot_id = Uuid::new_v4();
+        let mut robot = input(robot_id, 14.0, 0.0, true);
+        robot.doors_left_open = vec![probe_fleet_interface::DoorLeftOpen {
+            task_id: Uuid::new_v4(),
+            equipment_id: "DOOR-1".to_owned(),
+            stage: 5,
+        }];
+        let mut before = fresh();
+        before.begin_tick(std::slice::from_ref(&robot));
+        before.finish_tick();
+        assert_eq!(standing(&before), 1);
+
+        let mut core = fresh();
+        core.restore(through_the_ledger(&before, &[]));
+        assert_eq!(standing(&core), 1, "it stands again");
+        core.begin_tick(std::slice::from_ref(&robot));
+        core.finish_tick();
+        let raised = core
+            .event_log()
+            .events()
+            .iter()
+            .filter(|e| {
+                matches!(e, ProbeEvent::AlarmRaised { alarm_code, .. }
+                    if alarm_code == DOOR_LEFT_OPEN_CODE)
+            })
+            .count();
+        assert_eq!(raised, 1, "the repeated report is taken once");
+        assert_eq!(core.confirm_door_closed("DOOR-1"), Ok(()));
+        assert_eq!(standing(&core), 0);
     }
 
     /// A door's zone carries its outline for the console, which has no overlay

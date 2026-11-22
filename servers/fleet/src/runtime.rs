@@ -187,6 +187,8 @@ pub struct RobotReport {
     /// When the robot was last heard, so a reader can judge its silence even
     /// when the Actor stopped publishing.
     pub heard_at: Option<Instant>,
+    /// Doubts on the robot's link and how far it was heard steadily since.
+    pub link: crate::session::LinkMarks,
 }
 
 /// A command the tick sends to a Robot Session Actor.
@@ -395,7 +397,7 @@ impl RobotActor {
                         if let Some(receipt) = self.guarded("dispatch", |actor| off_worker(|| actor.session.send_dispatch(&spec))) {
                             self.sent.push(SentDispatch { spec, receipt, ack });
                         } else {
-                            self.session.doubt_link();
+                            self.doubt_link();
                             let _ = ack.send(None);
                         }
                         self.take_answers();
@@ -478,7 +480,7 @@ impl RobotActor {
                         robot = %self.session.robot_id(), task = %dispatch.spec.task_id, error = %e,
                         "dispatch not answered",
                     );
-                    self.session.doubt_link();
+                    self.doubt_link();
                     None
                 }
             };
@@ -606,12 +608,25 @@ impl RobotActor {
             }
         }
 
+        self.publish_report();
+    }
+
+    fn publish_report(&self) {
         let report = RobotReport {
             snapshot: self.session.snapshot().clone(),
             consecutive_failures: self.session.consecutive_failures(),
             heard_at: self.session.last_heard(),
+            link: self.session.link_marks(),
         };
         let _ = self.report_tx.send(report);
+    }
+
+    /// Puts the link in doubt and publishes it before the dispatch's missing
+    /// answer goes out: the tick that hears of the missing answer then reads
+    /// a doubt at least as late as this one.
+    fn doubt_link(&mut self) {
+        self.session.doubt_link();
+        self.publish_report();
     }
 }
 
@@ -2752,6 +2767,7 @@ impl FleetRuntime {
             snapshot: session.snapshot().clone(),
             consecutive_failures: session.consecutive_failures(),
             heard_at: session.last_heard(),
+            link: session.link_marks(),
         };
         let (report_tx, report_rx) = watch::channel(initial);
         let (command_tx, command_rx) = mpsc::channel(COMMAND_BUFFER);
@@ -3159,6 +3175,7 @@ impl FleetRuntime {
                     available: report.snapshot.is_available(),
                     silent: report.snapshot.silent,
                     settling: report.snapshot.settling,
+                    link: report.link,
                     tripped: report.consecutive_failures >= self.threshold,
                     battery: report.snapshot.known_battery(),
                     position: (report.snapshot.x, report.snapshot.y),
@@ -4159,6 +4176,7 @@ mod tests {
             available: true,
             silent: false,
             settling: false,
+            link: crate::session::LinkMarks::default(),
             tripped: false,
             battery: 1.0,
             // On the demo world's `N-WH-N`: a robot off the graph gets no work.
@@ -4260,6 +4278,7 @@ mod tests {
             available: true,
             silent: false,
             settling: false,
+            link: crate::session::LinkMarks::default(),
             tripped: false,
             battery: 1.0,
             position: (14.0, 30.0),
@@ -5764,6 +5783,7 @@ mod tests {
                 snapshot: snapshot.clone(),
                 consecutive_failures: 0,
                 heard_at: Some(heard_at),
+                link: crate::session::LinkMarks::default(),
             })
             .1,
             command_tx: mpsc::channel(1).0,
