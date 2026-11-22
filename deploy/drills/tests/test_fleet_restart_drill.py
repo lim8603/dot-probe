@@ -365,6 +365,35 @@ class CancelledAtTest(unittest.TestCase):
         self.assertIsNone(drill.cancelled_at(TASK))
 
 
+class FadeOnTakeTest(unittest.TestCase):
+    """CONDUIT-01's link fades on the first take after the mark, and only then."""
+
+    class FakeLink:
+        def __init__(self):
+            self.fades = 0
+
+        def fade(self):
+            self.fades += 1
+
+    class Takes:
+        def __init__(self, reads):
+            self.reads = reads
+
+        def took(self):
+            return self.reads.pop(0) if self.reads else []
+
+    def test_fades_on_the_first_take(self):
+        link = self.FakeLink()
+        took = [(datetime(2026, 11, 22, 7, 2, 58), TASK, None)]
+        self.assertTrue(drill.fade_on_take(link, self.Takes([[], [], took]), timeout_s=5))
+        self.assertEqual(link.fades, 1)
+
+    def test_no_take_leaves_the_link_up(self):
+        link = self.FakeLink()
+        self.assertFalse(drill.fade_on_take(link, self.Takes([]), timeout_s=0.05))
+        self.assertEqual(link.fades, 0)
+
+
 class AfterRestartTest(unittest.TestCase):
     """Only frames stamped after the kill are the new run's."""
 
