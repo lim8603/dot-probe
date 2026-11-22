@@ -1612,9 +1612,13 @@ test('monitor view - initial pose is a robot popup -> map gesture, not a form', 
   await expect(banner).toBeVisible();
   await expect(banner).toContainText(READY_ROBOT.serial_number);
   await expect(banner).toContainText('위치를 클릭');
+  // The popup steps aside while placing: it would cover the map where the robot is to be put.
+  await expect(assign).toHaveCount(0);
 
   await banner.getByRole('button', { name: '취소' }).click();
   await expect(banner).toHaveCount(0);
+  // The robot is still the selected one, so its popup comes back.
+  await expect(assign).toBeVisible();
 });
 
 test('monitor view - an unlocalized robot is not placed at the origin and takes a seed as "pose unknown"', async ({

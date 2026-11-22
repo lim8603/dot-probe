@@ -975,7 +975,8 @@ export default function FleetMap({
         // Not while placing a pose: there a press on the map is the position being set.
         onRobotMenu={seeding ? undefined : (robotId, x, y) => setRobotMenu({ robotId, x, y })}
         // While following, the navigation chrome shows the robot; a popup on it would cover the way ahead.
-        popupAt={following ? null : popupAnchor}
+        // While placing a pose, the banner names the robot and the popup would cover where to click.
+        popupAt={following || seeding ? null : popupAnchor}
         popupKey={objectCard ? `${objectCard.kind}:${objectCard.id}` : selectedRobotId}
         popup={
           objectCard ? (
