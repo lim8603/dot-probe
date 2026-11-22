@@ -2573,7 +2573,8 @@ test('fleet serving no solution yet - nothing is covered', async ({ page }) => {
 
   // Judged only after the status was answered, so an absent cover is not just an unread one.
   await expect.poll(() => answered).toBeGreaterThan(0);
-  await expect(page.getByTestId('fleet-connection')).toContainText(ko.live.connectedTo.split('{{name}}')[1].trim());
+  // Served as it should be: no connection line, the picker's live chip says it.
+  await expect(page.getByTestId('fleet-connection')).toHaveCount(0);
   await expect(page.getByTestId('fleet-served-elsewhere')).toHaveCount(0);
 });
 
@@ -2586,6 +2587,8 @@ test('fleet unreachable - counts read as unknown, not zero, and adding an order 
   await expect(ops.locator('[data-stat="alarm"]')).toContainText('—');
   await expect(ops.locator('[data-stat="robot"]')).toContainText('—');
   await expect(page.locator('[data-primary-action]')).toBeDisabled();
+  // The live chip names the floor, not the link to its fleet: a lost link keeps a line of its own.
+  await expect(page.getByTestId('fleet-connection')).toBeVisible();
 });
 
 test('the all tab counts standing alarms, the same number the top bar bell shows', async ({ page }) => {

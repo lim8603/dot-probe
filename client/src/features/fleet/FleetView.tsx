@@ -1055,16 +1055,16 @@ export default function FleetView() {
   useEffect(() => {
     dispatch(servedElsewhereChanged(coveredElsewhere));
   }, [coveredElsewhere, dispatch]);
-  // Connection chip: a floor switch and an unknown console address come before the socket's state.
+  // Connection line: a floor switch and an unknown console address come before the socket's state.
+  // A floor served as it should be has no line: the picker's live chip already says so, and a line
+  // that is always there stops being read. Anything short of that keeps the line.
   const liveName = live?.name ?? '';
   const connection = useMemo(() => {
     if (switching) return { dot: CONN_DOT.connecting, text: t('live.switching', { name: liveName }) };
     if (consoleKey === '') return { dot: CONN_DOT.disconnected, text: t('live.consoleUnknown', { name: liveName }) };
     if (elsewhere) return { dot: 'warning.main', text: t('live.servingOtherShort') };
     if (fleetStopping) return { dot: 'warning.main', text: t('live.stopping') };
-    if (connectionStatus === 'connected') {
-      return { dot: CONN_DOT.connected, text: t('live.connectedTo', { name: liveName }) };
-    }
+    if (connectionStatus === 'connected') return null;
     return { dot: CONN_DOT[connectionStatus], text: t(`connection.${connectionStatus}`, { ns: 'common' }) };
   }, [switching, consoleKey, elsewhere, fleetStopping, connectionStatus, liveName, t]);
   // A floor's count in the floor list: the visible floor's from its socket frames, the others' from
@@ -1143,19 +1143,21 @@ export default function FleetView() {
              * Connection = dot plus text; a filled chip competed with the KPI strip's weight. Text keeps it from
              * relying on color alone.
              */}
-            <Stack direction="row" spacing={0.75} alignItems="center" data-testid="fleet-connection" sx={{ flex: 'none' }}>
-              <Box
-                sx={{
-                  width: 7,
-                  height: 7,
-                  borderRadius: '50%',
-                  bgcolor: connection.dot,
-                }}
-              />
-              <Typography variant="body2" color="text.secondary" noWrap data-fleet-stopping={fleetStopping || undefined}>
-                {connection.text}
-              </Typography>
-            </Stack>
+            {connection && (
+              <Stack direction="row" spacing={0.75} alignItems="center" data-testid="fleet-connection" sx={{ flex: 'none' }}>
+                <Box
+                  sx={{
+                    width: 7,
+                    height: 7,
+                    borderRadius: '50%',
+                    bgcolor: connection.dot,
+                  }}
+                />
+                <Typography variant="body2" color="text.secondary" noWrap data-fleet-stopping={fleetStopping || undefined}>
+                  {connection.text}
+                </Typography>
+              </Stack>
+            )}
             {!elsewhere && (
               <KpiStrip
                 kpi={kpi}
