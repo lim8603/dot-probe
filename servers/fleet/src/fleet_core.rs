@@ -31446,6 +31446,48 @@ pub(crate) mod tests {
         assert_eq!(dock_status(&core), ChargerStatus::Charging);
     }
 
+    /// A robot sent to charge in the tick before the fleet restarts, standing
+    /// at the start of its way with only the release its dispatch carried, is
+    /// let drive further by the new run.
+    #[test]
+    fn a_robot_sent_to_charge_just_before_a_restart_is_let_drive_after_it() {
+        let mut before = charge_core();
+        let robot = Uuid::new_v4();
+        let at = |x, available| {
+            handed_over(
+                charge_input(robot, x, 0.0, available, 0.2, vec![]),
+                ROUTE_WINDOW_CONTRACT,
+                &[],
+            )
+        };
+        let d = before.begin_tick(&[at(0.0, true)]);
+        let nav = d.dispatches[0].task_uuid;
+        let first = d.dispatches[0].spec.released_until;
+        assert_eq!(first, Some(0), "let go at first only at where it stands");
+        before.confirm_dispatch(nav, robot);
+        before.finish_tick();
+        let standing = RobotInput {
+            reported_task: Some(nav),
+            reported_executing: Some(nav),
+            route_next: Some(0),
+            released_until: Some(0),
+            ..at(0.0, false)
+        };
+
+        let mut core = charge_core();
+        core.restore(through_the_ledger(&before, &[]));
+        let mut let_on = Vec::new();
+        for _ in 0..10 {
+            let d = core.begin_tick(std::slice::from_ref(&standing));
+            core.finish_tick();
+            let_on.extend(d.interrupts.into_iter().filter(
+                |i| matches!(i.interrupt, Interrupt::Release { task_id, .. } if task_id == nav),
+            ));
+        }
+        assert!(core.releases.contains_key(&robot), "its release taken up");
+        assert!(!let_on.is_empty(), "let drive further");
+    }
+
     /// A robot that drives by releases, on its way to charge when the fleet
     /// restarts, has what it holds of its way taken up again as its release:
     /// with none, the fleet would never let it drive further, and it would
