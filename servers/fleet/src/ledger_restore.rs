@@ -106,7 +106,8 @@ const ENDED_TASK_SEED: i64 = 4096;
 /// Read everything a restore brings back and shape it for
 /// [`FleetCore::restore`](crate::FleetCore::restore): every unfinished order,
 /// the withdrawals `host_system` asked for that no tick carried out, the
-/// tasks of orders that ended lately, and the robots left carrying a payload.
+/// tasks of orders that ended lately, the robots left carrying a payload, and
+/// what the fleet had decided about its robots that no report brings back.
 /// Both restore paths read through here, so neither brings back less than the
 /// other.
 ///
@@ -145,6 +146,7 @@ pub async fn load(
         .await?;
     snapshot.laden = ledger.laden_robots().await?;
     snapshot.confirmed_empty = ledger.confirmed_empty_robots().await?;
+    snapshot.fleet_state = ledger.fleet_state().await?;
     Ok((snapshot, unreadable))
 }
 

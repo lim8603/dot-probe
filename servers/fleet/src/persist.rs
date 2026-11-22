@@ -62,6 +62,8 @@ pub struct FleetPersistSnapshot {
     pub task_robot: HashMap<Uuid, Uuid>,
     /// mission → robot pins.
     pub mission_robot: HashMap<MissionId, Uuid>,
+    /// mission → the robot its order named, whatever that robot's channel.
+    pub named: HashMap<MissionId, Uuid>,
     /// Missions held because their robot may carry the payload (TASK-169).
     pub holds: BTreeMap<MissionId, crate::payload_hold::Hold>,
     /// Held missions a person sent on to another place, under way again.
@@ -86,6 +88,24 @@ pub struct FleetPersistSnapshot {
     /// their next one. Filled in like [`withdrawals`](Self::withdrawals). See
     /// ADR-099.
     pub confirmed_empty: Vec<Uuid>,
+    /// What the fleet had decided about its robots that no robot report brings
+    /// back. Filled in like [`withdrawals`](Self::withdrawals).
+    pub fleet_state: Vec<FleetStateRow>,
+}
+
+/// One thing the fleet decided about a robot that the robot cannot say back
+/// after a restart, as `ledger.fleet_state` holds it: its own moves, the work
+/// it holds for a robot it did not hear answer, the cancels whose answer it
+/// awaits, a door left open. A robot has at most one row of each kind. See
+/// ADR-051.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FleetStateRow {
+    /// The robot it is about.
+    pub robot_id: Uuid,
+    /// What `body` holds; one of the fleet core's state kinds.
+    pub kind: String,
+    /// The state, as the fleet core shapes it for that kind.
+    pub body: serde_json::Value,
 }
 
 /// One unfinished `ledger.orders` row as a restart reads it back.
@@ -100,7 +120,8 @@ pub struct StoredOrder {
     pub record: serde_json::Value,
     /// `missions`: the order's missions.
     pub missions: serde_json::Value,
-    /// `bindings`: `{"missions": {id: robot}, "tasks": {id: robot}}`.
+    /// `bindings`: `{"missions": {id: robot}, "tasks": {id: robot}, "named":
+    /// {id: robot}}`, with holds and redirects.
     pub bindings: serde_json::Value,
 }
 
@@ -169,6 +190,9 @@ impl FleetPersistSnapshot {
                 .insert(MissionId::from_uuid(mission), robot);
         }
         self.task_robot.extend(pairs("tasks"));
+        for (mission, robot) in pairs("named") {
+            self.named.insert(MissionId::from_uuid(mission), robot);
+        }
         let holds = bindings
             .get("holds")
             .and_then(serde_json::Value::as_object)

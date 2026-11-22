@@ -59,6 +59,9 @@ enum Message {
     Act(Box<Act>),
     /// A change to what the fleet remembers aboard a robot.
     Payload(Box<PayloadRow>),
+    /// A change to what the fleet decided about a robot that no report brings
+    /// back.
+    State(Box<StateChange>),
     /// Everything sent before this belongs to finished ticks, this one the
     /// numbered tick.
     TickEnd(u64),
@@ -103,6 +106,14 @@ pub struct PayloadRow {
     pub actor: Option<Actor>,
     /// Hears once the row and the tick that carried it out are committed.
     pub done: Option<tokio::sync::oneshot::Sender<()>>,
+}
+
+/// One row of `ledger.fleet_state` as it now stands: its body, or `None` once
+/// the fleet no longer holds it.
+struct StateChange {
+    robot_id: Uuid,
+    kind: String,
+    body: Option<serde_json::Value>,
 }
 
 /// The host port the core reports through when the ledger is on.
@@ -168,6 +179,8 @@ pub struct OutboxHandle {
     backlog: Arc<AtomicUsize>,
     /// The snapshot last sent, per order.
     sent: HashMap<Uuid, Sent>,
+    /// What each fleet state row last sent hashes to, by robot and kind.
+    state_sent: HashMap<(Uuid, String), u64>,
     /// Finished orders whose final snapshot the writer committed.
     committed: mpsc::UnboundedReceiver<Uuid>,
     /// Ticks ended so far.
@@ -251,8 +264,12 @@ impl OutboxHandle {
     /// rows of those whose stamp moved (see [`wants`](Self::wants)): an order
     /// whose stamp stands is taken as it was last sent. One whose stamp moved
     /// and whose row is not among `offer.rows` stays unwritten until its row
-    /// comes: nothing says what it holds now.
+    /// comes: nothing says what it holds now. The fleet state rows that
+    /// changed go with the tick, those no longer offered as deleted.
     pub fn offer_stamped(&mut self, offer: LedgerOffer) -> u64 {
+        if let Some(state) = offer.fleet_state {
+            self.hand_over_state(state);
+        }
         let mut rows: HashMap<Uuid, OrderLedgerRow> = offer
             .rows
             .into_iter()
@@ -264,6 +281,43 @@ impl OutboxHandle {
             .map(|(order, stamp)| (order, Some(stamp), rows.remove(&order)))
             .collect();
         self.hand_over(offered.into_iter())
+    }
+
+    /// Sends the fleet state rows whose body changed since they were last
+    /// sent, and a deletion for each row last sent and no longer held. A
+    /// change that does not reach the writer is caught as the tick's end is
+    /// sent after it.
+    fn hand_over_state(&mut self, rows: Vec<crate::persist::FleetStateRow>) {
+        let mut now = HashMap::with_capacity(rows.len());
+        let mut changes = Vec::new();
+        for row in rows {
+            let key = (row.robot_id, row.kind);
+            let mut hasher = DefaultHasher::new();
+            row.body.to_string().hash(&mut hasher);
+            let digest = hasher.finish();
+            if self.state_sent.get(&key) != Some(&digest) {
+                changes.push(StateChange {
+                    robot_id: key.0,
+                    kind: key.1.clone(),
+                    body: Some(row.body),
+                });
+            }
+            now.insert(key, digest);
+        }
+        for (robot_id, kind) in self.state_sent.keys() {
+            if !now.contains_key(&(*robot_id, kind.clone())) {
+                changes.push(StateChange {
+                    robot_id: *robot_id,
+                    kind: kind.clone(),
+                    body: None,
+                });
+            }
+        }
+        self.state_sent = now;
+        for change in changes {
+            self.backlog.fetch_add(1, Ordering::Relaxed);
+            let _ = self.tx.send(Message::State(Box::new(change)));
+        }
     }
 
     /// Takes each order `offered` as held this tick, with its stamp and its row
@@ -457,6 +511,7 @@ pub fn spawn_when_connected(
             tx,
             backlog,
             sent: HashMap::new(),
+            state_sent: HashMap::new(),
             committed,
             ticks: 0,
             marks,
@@ -491,6 +546,9 @@ struct Batch {
     /// Robot payload memory changes, in the order they were made. They belong
     /// to no order, so a per-order retry commits them on their own.
     payloads: Vec<PayloadRow>,
+    /// Fleet state rows as they last stood, by robot and kind: a body to
+    /// write, or `None` to delete. They belong to no order, as payloads.
+    states: BTreeMap<(Uuid, String), Option<serde_json::Value>>,
 }
 
 impl Batch {
@@ -499,6 +557,7 @@ impl Batch {
             && self.events.is_empty()
             && self.acts.is_empty()
             && self.payloads.is_empty()
+            && self.states.is_empty()
     }
 
     fn push(&mut self, message: Message) {
@@ -538,6 +597,14 @@ impl Batch {
             Message::TickEnd(_) => {}
             Message::Act(act) => self.acts.push(*act),
             Message::Payload(row) => self.payloads.push(*row),
+            Message::State(change) => {
+                let StateChange {
+                    robot_id,
+                    kind,
+                    body,
+                } = *change;
+                self.states.insert((robot_id, kind), body);
+            }
             Message::Row(row) => {
                 let OrderLedgerRow {
                     order_id,
@@ -594,10 +661,15 @@ impl Batch {
         self.events.extend(other.events);
         self.acts.extend(other.acts);
         self.payloads.extend(other.payloads);
+        self.states.extend(other.states);
     }
 
     fn message_count(&self) -> usize {
-        self.rows.len() + self.events.len() + self.acts.len() + self.payloads.len()
+        self.rows.len()
+            + self.events.len()
+            + self.acts.len()
+            + self.payloads.len()
+            + self.states.len()
     }
 
     /// Every order this batch touches, in row order first.
@@ -623,10 +695,12 @@ impl Batch {
         }
     }
 
-    /// Split off the robot payload rows, which belong to no order.
+    /// Split off the robot payload and fleet state rows, which belong to no
+    /// order.
     fn take_payloads(&mut self) -> Self {
         Self {
             payloads: std::mem::take(&mut self.payloads),
+            states: std::mem::take(&mut self.states),
             ..Self::default()
         }
     }
@@ -742,8 +816,40 @@ async fn commit(pool: &PgPool, batch: &Batch, system: HostSystem) -> Result<Vec<
         .execute(&mut *tx)
         .await?;
     }
+    write_states(&mut tx, &batch.states).await?;
     tx.commit().await?;
     Ok(seqs)
+}
+
+/// Write each fleet state row as it last stood: its body, or deleted.
+async fn write_states(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    states: &BTreeMap<(Uuid, String), Option<serde_json::Value>>,
+) -> Result<(), sqlx::Error> {
+    for ((robot_id, kind), body) in states {
+        match body {
+            Some(body) => {
+                sqlx::query(
+                    "INSERT INTO ledger.fleet_state (robot_id, kind, body) VALUES ($1, $2, $3) \
+                     ON CONFLICT (robot_id, kind) DO UPDATE SET \
+                         body = EXCLUDED.body, updated_at = now()",
+                )
+                .bind(robot_id)
+                .bind(kind)
+                .bind(body)
+                .execute(&mut **tx)
+                .await?;
+            }
+            None => {
+                sqlx::query("DELETE FROM ledger.fleet_state WHERE robot_id = $1 AND kind = $2")
+                    .bind(robot_id)
+                    .bind(kind)
+                    .execute(&mut **tx)
+                    .await?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Publish committed reports in order, then mark them sent.
@@ -808,7 +914,7 @@ async fn flush(
                             );
                         } else {
                             tracing::error!(
-                                "order ledger: robot payload memory cannot be written and is held: {e}"
+                                "order ledger: robot payload memory or fleet state cannot be written and is held: {e}"
                             );
                         }
                         last = Some(e);
@@ -972,6 +1078,7 @@ mod tests {
             tx,
             backlog: Arc::new(AtomicUsize::new(0)),
             sent: HashMap::new(),
+            state_sent: HashMap::new(),
             committed,
             ticks: 0,
             marks,
@@ -1072,6 +1179,7 @@ mod tests {
                 .map(|(order, n)| (*order, LedgerStamp::numbered(*n)))
                 .collect(),
             rows,
+            fleet_state: None,
         }
     }
 

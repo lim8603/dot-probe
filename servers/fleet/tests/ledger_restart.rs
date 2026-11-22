@@ -1703,3 +1703,63 @@ async fn the_tasks_of_recently_finished_orders_are_read_back() {
         snapshot.ended_tasks
     );
 }
+
+/// What the fleet decided about a robot that no report brings back is written
+/// with the tick that held it, deleted once the fleet no longer holds it, and
+/// read back by a restore.
+#[tokio::test]
+async fn the_fleet_state_is_written_with_its_tick_and_read_back() {
+    use probe_fleet_server::fleet_core::LedgerOffer;
+    use probe_fleet_server::persist::FleetStateRow;
+
+    let _serial = SERIAL.lock().await;
+    let Some((_, pool)) = clean_ledger().await else {
+        return;
+    };
+    let ledger = Ledger::from_pool(pool.clone());
+    let host = QueuedHost::new("order-sim", HostSystem::Simulator);
+    let (_port, mut outbox) = ledger_outbox::spawn(&ledger, host);
+    let robot = Uuid::new_v4();
+    let row = |body: serde_json::Value| FleetStateRow {
+        robot_id: robot,
+        kind: "own_move".to_owned(),
+        body,
+    };
+    let offer = |state: Vec<FleetStateRow>| LedgerOffer {
+        fleet_state: Some(state),
+        ..LedgerOffer::default()
+    };
+    let stored = || async {
+        sqlx::query_scalar::<_, serde_json::Value>(
+            "SELECT body FROM ledger.fleet_state WHERE robot_id = $1",
+        )
+        .bind(robot)
+        .fetch_optional(&pool)
+        .await
+        .unwrap()
+    };
+
+    let first = serde_json::json!({ "wait": { "node": "W1" } });
+    outbox
+        .settle_stamped(offer(vec![row(first.clone())]), WAIT)
+        .await;
+    assert_eq!(stored().await, Some(first.clone()));
+    let (snapshot, _) = ledger_restore::load(&ledger, "simulator").await.unwrap();
+    assert!(
+        snapshot
+            .fleet_state
+            .iter()
+            .any(|r| r.robot_id == robot && r.body == first),
+        "{:?}",
+        snapshot.fleet_state
+    );
+
+    let second = serde_json::json!({ "wait": { "node": "W2" } });
+    outbox
+        .settle_stamped(offer(vec![row(second.clone())]), WAIT)
+        .await;
+    assert_eq!(stored().await, Some(second));
+
+    outbox.settle_stamped(offer(Vec::new()), WAIT).await;
+    assert_eq!(stored().await, None, "deleted once no longer held");
+}

@@ -3118,10 +3118,11 @@ impl FleetRuntime {
             .order_ledger_rows_of(&self.robot_states(), &orders)
     }
 
-    /// What this tick hands the order ledger: every order's stamp, and the
-    /// rows of the orders `wanted` picks by them. An order whose stamp stands
-    /// since its row was last handed over has that row still, so the ledger
-    /// asks only for the rest and no other row is shaped.
+    /// What this tick hands the order ledger: every order's stamp, the rows of
+    /// the orders `wanted` picks by them, and what the fleet decided about its
+    /// robots that no report brings back. An order whose stamp stands since its
+    /// row was last handed over has that row still, so the ledger asks only for
+    /// the rest and no other row is shaped.
     pub fn ledger_offer(
         &self,
         wanted: impl FnOnce(&[(Uuid, crate::fleet_core::LedgerStamp)]) -> HashSet<Uuid>,
@@ -3134,7 +3135,11 @@ impl FleetRuntime {
         } else {
             self.core.order_ledger_rows_of(&inputs, &wanted)
         };
-        crate::fleet_core::LedgerOffer { stamps, rows }
+        crate::fleet_core::LedgerOffer {
+            stamps,
+            rows,
+            fleet_state: Some(self.core.fleet_state_rows()),
+        }
     }
 
     /// Snapshot each robot Actor's latest report as a [`RobotInput`] with **no**

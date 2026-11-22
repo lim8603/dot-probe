@@ -356,6 +356,28 @@ impl Ledger {
         .await
     }
 
+    /// Every row of what the fleet decided about its robots that no robot
+    /// report brings back, by robot and kind. See ADR-051.
+    ///
+    /// # Errors
+    ///
+    /// Any database error.
+    pub async fn fleet_state(&self) -> Result<Vec<crate::persist::FleetStateRow>, sqlx::Error> {
+        let rows: Vec<(Uuid, String, serde_json::Value)> = sqlx::query_as(
+            "SELECT robot_id, kind, body FROM ledger.fleet_state ORDER BY robot_id, kind",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(robot_id, kind, body)| crate::persist::FleetStateRow {
+                robot_id,
+                kind,
+                body,
+            })
+            .collect())
+    }
+
     /// The robots whose last robot payload row is a person saying nothing is
     /// aboard. See ADR-099.
     ///

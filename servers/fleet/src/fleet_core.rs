@@ -4258,7 +4258,7 @@ pub use probe_fleet_interface::policy::UnstartedOnStop;
 /// An idle robot the fleet sends to a node outside any mission: before a
 /// reserved swap, to a node that stands on the new route network (ADR-039
 /// Amendment 4), or once charged, off its charger to a wait node (ADR-095).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 struct ParkMove {
     /// The synthetic navigate task's id.
     task: Uuid,
@@ -4591,7 +4591,8 @@ pub struct OrderLedgerRow {
     /// The order's missions as JSON, in link order.
     pub missions: serde_json::Value,
     /// `{"missions": {mission: robot}, "tasks": {task: robot}}` for the robots
-    /// that cannot recover a binding on their own (ADR-052).
+    /// that cannot recover a binding on their own (ADR-052), and `"named":
+    /// {mission: robot}` for every robot an order named.
     pub bindings: serde_json::Value,
 }
 
@@ -4630,15 +4631,25 @@ pub struct LedgerOffer {
     pub stamps: Vec<(Uuid, LedgerStamp)>,
     /// The rows of the orders asked for, oldest first.
     pub rows: Vec<OrderLedgerRow>,
+    /// Every row of what the fleet decided about its robots that no report
+    /// brings back (see [`FleetCore::fleet_state_rows`]); `None` where the
+    /// offer leaves those rows as they were.
+    pub fleet_state: Option<Vec<crate::persist::FleetStateRow>>,
 }
 
 /// An order's bindings as its ledger row keeps them: the robot of each mission
-/// and task for the robots that cannot recover a binding on their own, and the
-/// holds and redirects of its missions.
+/// and task for the robots that cannot recover a binding on their own, the
+/// robot the order named for each of its missions whatever that robot's
+/// channel, and the holds and redirects of its missions.
 #[derive(Debug, serde::Serialize)]
 struct LedgerBindings<'a> {
     missions: BTreeMap<String, String>,
     tasks: BTreeMap<String, String>,
+    /// A robot that has not started the work has nothing to report it by, so
+    /// the name is kept here rather than left to the robot. Left out when
+    /// empty, so the rows of orders that named no robot read as before.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    named: BTreeMap<String, String>,
     holds: BTreeMap<String, &'a Hold>,
     redirects: BTreeMap<String, &'a Redirect>,
 }
@@ -4665,7 +4676,8 @@ impl std::io::Write for Hashed<'_> {
 /// ```text
 /// Dispatching → EnRoute → Docking → Charging → Releasing → (done)
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 enum ChargeStage {
     /// Charger reserved; the nav-to-dock dispatch is (re)emitted until accepted.
     Dispatching,
@@ -5325,6 +5337,11 @@ pub struct FleetCore {
     /// its move: its release is grown no further, and its move is cancelled
     /// once it stands at the end of what it was let drive. See ADR-106 D3.
     calling_back: HashMap<Uuid, Uuid>,
+    /// Routes of the fleet's own moves a restart read back, by robot, each
+    /// with its task: taken back once the robot reports that task, as
+    /// [`Self::restore_routes`] takes back a mission's, since only then is it
+    /// known where the robot stands on it.
+    restored_own_routes: HashMap<Uuid, (Uuid, Vec<String>)>,
     /// Where the fleet last changed each robot's course of its own accord:
     /// once the robot has turned there, the fleet changes its course there no
     /// more until it has reached another node, but for a robot that would
@@ -5690,6 +5707,7 @@ impl FleetCore {
             named_missions: HashSet::new(),
             route_costs: HashMap::new(),
             calling_back: HashMap::new(),
+            restored_own_routes: HashMap::new(),
             changed_at: HashMap::new(),
             node_wait_since: HashMap::new(),
             doors_left_seen: std::collections::VecDeque::new(),
@@ -5816,6 +5834,7 @@ impl FleetCore {
             missions,
             task_robot,
             mission_robot,
+            named,
             holds,
             redirects,
             received,
@@ -5823,6 +5842,7 @@ impl FleetCore {
             ended_tasks,
             laden,
             confirmed_empty,
+            fleet_state,
         } = snapshot;
         self.note_ended_tasks(ended_tasks);
         self.laden.extend(laden);
@@ -5854,6 +5874,12 @@ impl FleetCore {
             .extend(missions.into_iter().filter(|m| restored.contains(&m.id())));
         self.task_robot.extend(task_robot);
         self.mission_robot.extend(mission_robot);
+        // The order's choice, not a binding a dispatch made: it stands over
+        // whatever else was read back.
+        for (mission, robot) in named {
+            self.mission_robot.insert(mission, robot);
+            self.named_missions.insert(mission);
+        }
         // A held mission stays held and its robot locked; it is not restored work
         // for a robot to reclaim.
         for (mission, hold) in holds {
@@ -5881,6 +5907,7 @@ impl FleetCore {
                 .filter(|(_, order)| order.order_id.is_none_or(|id| !held.contains(&id))),
         );
         self.watch_restored_missions(&restored);
+        self.restore_fleet_state(fleet_state);
     }
 
     /// Note the restored missions under way. The robot holds their execution
@@ -6374,6 +6401,15 @@ impl FleetCore {
                     .map(|robot| (task_id.to_string(), robot.to_string()))
             })
             .collect();
+        let named = mission_ids
+            .iter()
+            .filter(|id| self.named_missions.contains(id))
+            .filter_map(|id| {
+                self.mission_robot
+                    .get(id)
+                    .map(|robot| (id.to_string(), robot.to_string()))
+            })
+            .collect();
         // Kept whatever the robot: a restart must not unlock a robot that may
         // carry the payload.
         let holds = mission_ids
@@ -6387,6 +6423,7 @@ impl FleetCore {
         LedgerBindings {
             missions,
             tasks,
+            named,
             holds,
             redirects,
         }
@@ -6587,12 +6624,14 @@ impl FleetCore {
     pub fn register_charger(&mut self, charger: Box<dyn ChargerPort>) {
         self.chargers.push(charger);
         self.refresh_charger_stands();
+        self.assert_charge_commands();
     }
 
     /// Replace every charge station with `chargers`: a new world brings its own.
     pub fn replace_chargers(&mut self, chargers: Vec<Box<dyn ChargerPort>>) {
         self.chargers = chargers;
         self.refresh_charger_stands();
+        self.assert_charge_commands();
     }
 
     /// Works [`Self::charger_stands`] out again for the world and the chargers
@@ -7764,9 +7803,11 @@ impl FleetCore {
             // Pin before dispatch: bind the robot just before the mission is submitted,
             // so `begin_tick`'s partition sends this mission's tasks to `allocate_pinned` only.
             self.mission_robot.insert(mission_id, *robot_id);
+            self.named_missions.insert(mission_id);
             if let Err(e) = self.submit_mission(mission) {
                 tracing::warn!("software-update mission for {serial} could not start: {e}");
                 self.mission_robot.remove(&mission_id);
+                self.named_missions.remove(&mission_id);
                 continue;
             }
             mission_ids.push(mission_id);
@@ -12992,12 +13033,13 @@ impl FleetCore {
     /// holding. See ADR-051.
     ///
     /// A robot is routed when it reports a live task bound to it that has a
-    /// target, and the fleet holds no route for it. This is checked every tick,
-    /// not only after a restart: a bound drive must always have a route, or
-    /// traffic neither asks for its zones nor pauses it. The route recorded on
-    /// the task comes first, because it is the path the robot drives; another
-    /// route of the same length may cross other zones. A task stored without one
-    /// is routed again from where the robot stands.
+    /// target, or a drive of the fleet's own it holds, and the fleet holds no
+    /// route for it. This is checked every tick, not only after a restart: a
+    /// drive must always have a route, or traffic neither asks for its zones
+    /// nor pauses it. The route recorded on the task, or kept with the fleet's
+    /// own move, comes first, because it is the path the robot drives; another
+    /// route of the same length may cross other zones. A drive with none is
+    /// routed again from where the robot stands.
     ///
     /// A robot that reports holding still is taken as held by traffic, so a later
     /// grant resumes it; one with no zone left to ask for is let go at once.
@@ -13021,12 +13063,15 @@ impl FleetCore {
             let Some(task_uuid) = input.reported_task else {
                 continue;
             };
-            if self.routes.contains_key(&robot_id)
-                || self.task_robot.get(&task_uuid) != Some(&robot_id)
-            {
+            if self.routes.contains_key(&robot_id) {
                 continue;
             }
-            let Some((target, recorded)) = self.driving_task(task_uuid) else {
+            let drive = if self.task_robot.get(&task_uuid) == Some(&robot_id) {
+                self.driving_task(task_uuid)
+            } else {
+                self.own_drive_to_take_back(robot_id, task_uuid)
+            };
+            let Some((target, recorded)) = drive else {
                 continue;
             };
             let route = if recorded.is_empty() {
@@ -13067,6 +13112,7 @@ impl FleetCore {
                 }
             }
         }
+        self.drop_stale_own_routes();
         (pauses, unroutable)
     }
 
@@ -19907,6 +19953,7 @@ impl FleetCore {
 }
 
 mod congestion;
+mod restart_state;
 mod wait_rings;
 
 pub use congestion::BusyWeights;
@@ -24154,6 +24201,9 @@ pub(crate) mod tests {
         let (mut core, [_, b], mut inputs) = standing_across(-1.5);
         core.begin_tick(&inputs);
         assert!(core.shadow_paused.contains_key(&b));
+        // The move ends with its route; a move still under way with no route
+        // has its route taken back.
+        core.wait_moves.remove(&b);
         core.clear_route(b);
         assert!(!core.shadow_paused.contains_key(&b));
         inputs[1].paused = true;
@@ -30902,8 +30952,16 @@ pub(crate) mod tests {
                 }
                 stored
             });
-        let (snapshot, unreadable) = FleetPersistSnapshot::from_stored(rows);
+        let (mut snapshot, unreadable) = FleetPersistSnapshot::from_stored(rows);
         assert!(unreadable.is_empty(), "every row reads back");
+        snapshot.fleet_state = core
+            .fleet_state_rows()
+            .into_iter()
+            .map(|mut row| {
+                row.body = serde_json::from_str(&row.body.to_string()).unwrap();
+                row
+            })
+            .collect();
         snapshot
     }
 
@@ -30932,6 +30990,82 @@ pub(crate) mod tests {
         assert_eq!(core2.held(), &before);
         assert!(core2.unclaimed.is_none(), "not work to reclaim");
         assert!(!takes_new_work(&mut core2, carrier));
+    }
+
+    /// A robot the fleet moved aside to a wait node, still driving there when
+    /// the fleet restarts, is on the fleet's own move afterwards too: not a
+    /// stranger's task held for a person, and its route is held again, so
+    /// traffic holds the way it drives.
+    #[test]
+    fn a_robot_on_the_fleets_wait_move_keeps_it_across_a_restart() {
+        let (mut before, going) = on_its_way(push_core(), "B");
+        let idle = Uuid::new_v4();
+        let d = before.begin_tick(&[input(going, 0.0, 0.0, false), input(idle, 10.0, 0.0, true)]);
+        let aside = d
+            .dispatches
+            .iter()
+            .find(|d| d.robot_id == idle)
+            .expect("moved aside")
+            .task_uuid;
+        before.confirm_dispatch(aside, idle);
+        let driving = RobotInput {
+            reported_task: Some(aside),
+            reported_executing: Some(aside),
+            ..input(idle, 10.0, 0.0, false)
+        };
+        before.begin_tick(&[input(going, 0.0, 0.0, false), driving.clone()]);
+        let route = before.routes.get(&idle).cloned();
+        assert!(route.is_some(), "the move holds a route");
+
+        let mut core = push_core();
+        core.restore(through_the_ledger(&before, &[]));
+        core.begin_tick(&[driving]);
+        assert_eq!(task_mismatch(&core, idle), None);
+        assert!(core.wait_moves.get(&idle).is_some_and(|m| m.task == aside));
+        assert_eq!(core.routes.get(&idle).cloned(), route);
+    }
+
+    /// A robot on its way to charge when the fleet restarts keeps its charge
+    /// cycle: the charger is held for it again, the robot is not taken for one
+    /// on a stranger's task, and on arriving it charges.
+    #[test]
+    fn a_robot_on_its_way_to_charge_keeps_its_cycle_across_a_restart() {
+        let mut before = charge_core();
+        let robot = Uuid::new_v4();
+        let d = before.begin_tick(&[charge_input(robot, 0.0, 0.0, true, 0.2, vec![])]);
+        let nav = d.dispatches[0].task_uuid;
+        before.confirm_dispatch(nav, robot);
+        let driving = RobotInput {
+            reported_task: Some(nav),
+            reported_executing: Some(nav),
+            ..charge_input(robot, 5.0, 0.0, false, 0.2, vec![])
+        };
+        before.begin_tick(std::slice::from_ref(&driving));
+
+        let mut core = charge_core();
+        core.restore(through_the_ledger(&before, &[]));
+        assert_eq!(dock_status(&core), ChargerStatus::Reserved);
+        core.begin_tick(&[driving]);
+        assert_eq!(task_mismatch(&core, robot), None);
+        assert!(core.routes.contains_key(&robot), "its way is held again");
+
+        let arrived = charge_input(
+            robot,
+            20.0,
+            0.0,
+            false,
+            0.2,
+            vec![RobotTaskEvent::TaskCompleted {
+                robot_id: robot,
+                task_id: nav,
+            }],
+        );
+        core.begin_tick(&[arrived]);
+        assert_eq!(
+            core.charge_assignments.get(&robot).map(|a| a.stage),
+            Some(ChargeStage::Docking)
+        );
+        assert_eq!(dock_status(&core), ChargerStatus::Charging);
     }
 
     /// A fleet that restarted without a world takes the world it is handed at
@@ -31869,6 +32003,51 @@ pub(crate) mod tests {
         tick_n(&mut core, 7, &[]);
         assert_eq!(core.missions()[0].state(), MissionState::Running);
         assert_eq!(core.mission_robot.get(&mission), Some(&named));
+    }
+
+    /// The robot an order named is the order's own fact, kept whatever the
+    /// robot's channel: a conduit robot that has not started the work has
+    /// nothing to report it by, so a restart that dropped the name would hand
+    /// the work to whichever robot is free.
+    #[test]
+    fn a_conduit_robot_named_by_an_order_keeps_its_unstarted_work_across_a_restart() {
+        use probe_host_interface::{HostOrder, OrderIntent};
+
+        let conduit = |robot, serial, available| {
+            let mut i = with_serial(input(robot, 0.0, 0.0, available), serial);
+            i.capabilities.add(capability::FULL_FIDELITY_STATE);
+            i
+        };
+        let (named, other) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut before = core_with_world();
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+        before.set_host(Box::new(host.clone()));
+        host.submit(HostOrder::from_intent(
+            "MES-PIN-FF",
+            OrderIntent::Move {
+                destination: "B".to_owned(),
+                robot: Some("AMR-7".to_owned()),
+            },
+        ));
+        let inputs = [conduit(named, "AMR-7", false)];
+        before.begin_tick(&inputs);
+        before.begin_tick(&inputs);
+
+        let mut core = core_with_world();
+        core.restore(through_the_ledger(&before, &inputs));
+        let mission = core.missions()[0].id();
+        assert_eq!(core.mission_robot.get(&mission), Some(&named));
+        assert!(core.named_missions.contains(&mission));
+
+        let decision = core.begin_tick(&[
+            conduit(named, "AMR-7", false),
+            conduit(other, "AMR-9", true),
+        ]);
+        assert!(
+            decision.dispatches.is_empty(),
+            "the work waits for the robot its order named: {:?}",
+            decision.dispatches
+        );
     }
 
     /// A full-fidelity (conduit) robot's binding is **not** kept in the ledger:
