@@ -37,6 +37,18 @@ CI 를 2 주에 한 번밖에 못 돌린다(비공개 리포 · 월 2,000 분 ·
 - GitHub 비공개 취약점 신고 · 비밀 스캔 + 푸시 차단 · Dependabot(공개 리포 무료 · B29 잔여 해소).
 - 미완 보안 항목(B57 로그인 스로틀 등)은 알려진 한계로 문서에.
 
+## 5A. S0 점검 기록 (#478 · develop `9e2d1693`)
+
+| 항목 | 방법 | 결과 | 몫 |
+|---|---|---|---|
+| 비밀(이력 전체) | gitleaks 8.21.2 `git --log-opts=--all --redact`(커밋 4,066 · 4 초) · 스캐너 검증 = 표준 입력 가짜 AWS 키 → 1 건 검출 · PEM 개인 키 `-G` 이력 · 트리 0 | **0 건** | — |
+| 재직 회사명 | 이력 내용 `-G` · 커밋 메시지 `--grep` | 신고서뿐 → 추적 끊음 `5776a488` | S2 두 경로 삭제 |
+| 공개 자료 속 회사명 | 같은 검색 | `sources.toml` S-0012 = 공개 기사 제목(배터리 공장 르포) · `representative_devices_survey.md:467` = 카메라 벤더 제품명 · `MS-009` = 다른 회사 공개 제품 | 둔다(벤더 · 공개 인용 = 대상 아님 · #149 판정) |
+| 기본 계정 · 시험 비밀 | `git grep` | 기본 계정 `admin/admin` · `developer/developer`(`BOOTSTRAP_*` 로 바꿈) · `deploy/.env.example` 개발 기본값 5 개 · JWT 비밀 · OTA 서명 키는 `run-local-stack.ps1` 이 생성(저장소에 없음) | S1 README 알려진 한계 · `.env.example` 머리에 개발 전용 표시 |
+| Actions secret · 변수 · 릴리즈 · 이슈 | `gh secret/variable/release/issue list` | 모두 0 | 재생성 때 옮길 것 없음 |
+| ADR-044 | 대조 | 유지 — 기본 브랜치 `develop` · `main` 은 1.0.0 을 위해 비워 둠 · 0.1.0 은 develop 위 태그 | S3 |
+
+
 ## 6. 끝났다고 말할 조건
 
 - 공개 리포의 이력 전체에서 gitleaks = 의도된 시험 키만 · 작성자 메일 = noreply 만 · 문서 속 원본 해시 0.
