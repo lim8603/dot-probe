@@ -238,8 +238,12 @@ class AfterRestart:
         self.killed_ms = killed_ms
         self.raised_from = len(w.raised)
         self.paused: set[str] = set()
-        # Each robot's task and route in the new run's first frame that had it on one.
-        self.first_task: dict[str, tuple[str, list]] = {}
+        # Each robot's task in the new run's first frame that had it on one.
+        self.first_task: dict[str, str] = {}
+        # The tasks a frame of the new run showed each robot on with a route
+        # held. The new run takes the world in a moment after it starts, and
+        # its frames before that carry no route for any robot.
+        self.routed: dict[str, set[str]] = {}
 
     def new_run(self) -> bool:
         return self.w.wall_ms > self.killed_ms
@@ -250,8 +254,16 @@ class AfterRestart:
         for serial, r in self.w.robot.items():
             if r.get("paused"):
                 self.paused.add(serial)
-            if r.get("current_task") and serial not in self.first_task:
-                self.first_task[serial] = (str(r["current_task"]), list(r.get("route") or []))
+            task = r.get("current_task")
+            if not task:
+                continue
+            self.first_task.setdefault(serial, str(task))
+            if r.get("route"):
+                self.routed.setdefault(serial, set()).add(str(task))
+
+    def held_route(self, serial: str, task: str) -> bool:
+        """Whether a frame of the new run showed `serial` on `task` with a route held."""
+        return task in self.routed.get(serial, set())
 
     def raised(self, codes) -> list[str]:
         return [f"{code} raised on {who}" for _, who, code, _ in self.w.raised[self.raised_from:]
@@ -505,11 +517,10 @@ def run_e(d: Drill) -> int:
         _, after = d.restart()
         ends = d.settle({"to N1": order})
         f += after.failures() + completed(ends)
-        task, route = after.first_task.get(C1, ("", []))
-        if task != aside:
+        if after.first_task.get(C1) != aside:
             d.scene("2 moved aside", f, [f"{C1} ended its move aside before the new run heard it"])
         else:
-            if not route:
+            if not after.held_route(C1, aside):
                 f.append(f"{C1} was heard on its move aside with no route held for it")
             d.scene("2 moved aside", f)
 
@@ -605,11 +616,10 @@ def run_charge(d: Drill) -> int:
     charging = Charging(C1)
     charged = settle_until(w, lambda: charging(w.robot[C1]), timeout_s=300)
     f += after.failures() + after.raised(CHARGE_BROKEN)
-    task, route = after.first_task.get(C1, ("", []))
-    if task != going:
+    if after.first_task.get(C1) != going:
         d.scene("5 to charge", f, [f"{C1} ended its way to K1 before the new run heard it"])
         return d.finish([])
-    if not route:
+    if not after.held_route(C1, going):
         f.append(f"{C1} was heard on its way to K1 with no route held for it")
     if not charged:
         f.append(f"{C1} never stood charging at K1 after the restart")

@@ -391,11 +391,12 @@ class AfterRestartTest(unittest.TestCase):
         w, after = self.watched()
         w.stream = self.Frames([self.frame(900, True, TASK, ["N1", "W1"])])
         w.pump()
-        self.assertEqual((after.paused, after.first_task), (set(), {}))
+        self.assertEqual((after.paused, after.first_task, after.routed), (set(), {}, {}))
         w.stream = self.Frames([self.frame(1_200, True, TASK, [])])
         w.pump()
         self.assertEqual(after.paused, {"CONDUIT-01"})
-        self.assertEqual(after.first_task, {"CONDUIT-01": (TASK, [])})
+        self.assertEqual(after.first_task, {"CONDUIT-01": TASK})
+        self.assertFalse(after.held_route("CONDUIT-01", TASK))
 
     def test_every_frame_of_one_read_is_watched(self):
         new_run = [self.frame(1_200, True, TASK, []), self.frame(1_300, False, TASK, ["A", "W"])]
@@ -405,7 +406,26 @@ class AfterRestartTest(unittest.TestCase):
             w.stream = self.Frames(frames)
             w.pump()
             self.assertEqual(after.paused, {"CONDUIT-01"})
-            self.assertEqual(after.first_task, {"CONDUIT-01": (TASK, [])})
+            self.assertEqual(after.first_task, {"CONDUIT-01": TASK})
+
+    def test_a_route_taken_up_after_the_first_frame_is_held(self):
+        # The new run's first frames come before it takes the world in.
+        w, after = self.watched()
+        w.stream = self.Frames([self.frame(1_200, False, TASK, [])])
+        w.pump()
+        w.stream = self.Frames([self.frame(1_600, False, TASK, ["N1", "W2"])])
+        w.pump()
+        self.assertTrue(after.held_route("CONDUIT-01", TASK))
+
+    def test_a_route_seen_only_on_a_later_task_is_not_held_for_the_first(self):
+        w, after = self.watched()
+        w.stream = self.Frames([self.frame(1_200, False, TASK, []),
+                                self.frame(1_600, False, None, []),
+                                self.frame(2_000, False, "next", ["N1", "W2"])])
+        w.pump()
+        self.assertEqual(after.first_task, {"CONDUIT-01": TASK})
+        self.assertFalse(after.held_route("CONDUIT-01", TASK))
+        self.assertTrue(after.held_route("CONDUIT-01", "next"))
 
 
 if __name__ == "__main__":
