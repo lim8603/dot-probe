@@ -44,7 +44,7 @@ use std::time::{Duration, Instant};
 use probe_device_link_virtual::LinkCause;
 use probe_robot_server::assembly::{self, AssembledRobot, RobotSpec};
 use probe_robot_server::boot::Boot;
-use probe_robot_server::causes::CauseBoard;
+use probe_robot_server::causes::{CauseBoard, FleetLink};
 use probe_robot_server::dock_marker::DockMarker;
 use probe_robot_server::fleet_link::mqtt::Brokers;
 use probe_robot_server::{log_queue, rt_late, tick_report};
@@ -505,7 +505,7 @@ async fn start_robots(
 /// A relay cannot be bound.
 async fn relayed(
     mut brokers: Brokers,
-) -> Result<(Brokers, Option<(LinkCause, LinkCause)>), String> {
+) -> Result<(Brokers, Option<(FleetLink, LinkCause)>), String> {
     if !brokers
         .addrs
         .iter()
@@ -513,7 +513,7 @@ async fn relayed(
     {
         return Ok((brokers, None));
     }
-    let link = LinkCause::default();
+    let link = FleetLink::default();
     let radio = LinkCause::default();
     for (host, port) in &mut brokers.addrs {
         let upstream = (host.clone(), *port);

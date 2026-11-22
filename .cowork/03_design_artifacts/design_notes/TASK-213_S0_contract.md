@@ -42,7 +42,7 @@
 | `bms_silent` | — | BMS 프레임이 끊긴다 | BMS 무응답 |
 | `device_silent` | `device` = 장치 역할 이름 | 그 장치 읽기 = 시한 초과(`DeviceError::Timeout`) | 장치 무응답 |
 | `device_disconnected` | `device` | 그 장치 = 접속 끊김(`NotConnected`) · 재접속 시도는 실제 경로대로 | 장치 끊김 |
-| `fleet_link_lost` | `mode` = `cut`(기본) \| `silent`(TASK-251 B5) | `cut` = 로봇의 관제 브로커 연결을 끊고, 걸린 동안 다시 붙지 못하게 한다 · `silent` = 연결은 두고 새 연결도 받되 양쪽 모두 아무것도 흘리지 않는다(무선이 사그라든 것처럼 — 붙잡은 바이트는 다시 열리면 온전히 지나감) | 관제 쪽 통신 두절 · 로봇 쪽 링크 알람 `FLEET_LINK_LOST`(3 s · `cut` = 곧바로 알아챔 · `silent` = keepalive 로 5 – 10 s 뒤) |
+| `fleet_link_lost` | `mode` = `cut`(기본) \| `silent`(TASK-251 B5) \| `deaf`(#483) | `cut` = 로봇의 관제 브로커 연결을 끊고, 걸린 동안 다시 붙지 못하게 한다 · `silent` = 연결은 두고 새 연결도 받되 양쪽 모두 아무것도 흘리지 않는다(무선이 사그라든 것처럼 — 붙잡은 바이트는 다시 열리면 온전히 지나감) · `deaf` = 관제 → 로봇 쪽만 붙잡고 로봇의 보고는 관제에 닿는다(무선 하향만 사그라든 꼴 · keepalive 응답도 붙잡혀 5 – 10 s 뒤 로봇이 끊김을 알아챔) | 관제 쪽 통신 두절 · 로봇 쪽 링크 알람 `FLEET_LINK_LOST`(3 s · `cut` = 곧바로 알아챔 · `silent` = keepalive 로 5 – 10 s 뒤) |
 | `switch_position` | `position` = `auto` \| `manual` \| `maintenance` | 운전 스위치 위치 | 모드 전환 |
 | `tilt` | `roll_deg` | IMU 기울기 | 수평 판정 |
 | `soc_jump` | `by` = 0 초과 1 이하(SoC 몫) | BMS 가 읽는 SoC 만 `by` 만큼 높게 낸다(1 에서 막힘) · 팩의 실제 충전량 · 전압 · 전류는 그대로 — 추정이 어긋난 BMS | 충전 중 로봇 `CHARGE_SOC_AHEAD`(Warning · 모델에 `capacity_ah` 가 있을 때 · ADR-085) · 관제 `robot_charge_soc_jump`(`by` ≥ 0.10) · 충전은 이어짐 |
