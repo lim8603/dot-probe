@@ -346,6 +346,7 @@
       "usernameHelp": "로그인에 사용하는 고유 이름",
       "role": "역할",
       "password": "비밀번호",
+      "passwordConfirm": "비밀번호 확인",
       "passwordHelp": "{{min}}자 이상"
     },
     "validation": {

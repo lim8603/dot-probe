@@ -346,6 +346,7 @@
       "usernameHelp": "Unique name used for login",
       "role": "Role",
       "password": "Password",
+      "passwordConfirm": "Confirm password",
       "passwordHelp": "At least {{min}} characters"
     },
     "validation": {
