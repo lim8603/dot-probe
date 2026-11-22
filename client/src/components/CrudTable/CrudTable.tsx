@@ -1,4 +1,5 @@
 import { createContext, useContext, useMemo, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { Box, Button, Toolbar, Typography } from '@mui/material';
 import { Add as AddIcon, DeleteOutline as DeleteIcon, Edit as EditIcon } from '../icons';
 import RowIconButton from './RowIconButton';
@@ -123,6 +124,12 @@ export interface CrudTableProps<T extends { id: string | number }> {
   onSortModelChange?: (model: GridSortModel) => void;
   /** Toolbar slot for filter inputs and the like. */
   toolbarSlot?: ReactNode;
+  /**
+   * Where the create button goes instead of the toolbar: the tab row of a detail card, when a tab
+   * names this list. `null` while that place is not mounted yet, so the button does not show in the
+   * toolbar first and then jump. A toolbar left with nothing to show is not drawn.
+   */
+  addSlot?: HTMLElement | null;
   /** Row click; when given, rows become clickable (master-detail reference selection). */
   onRowClick?: (id: string | number) => void;
   /** Currently selected row id; highlights that row (use with `onRowClick`). */
@@ -190,6 +197,7 @@ export default function CrudTable<T extends { id: string | number }>({
   sortModel,
   onSortModelChange,
   toolbarSlot,
+  addSlot,
   onRowClick,
   selectedRowId,
   emptyTitle,
@@ -245,6 +253,14 @@ export default function CrudTable<T extends { id: string | number }>({
     deleteBlockedReason: deleteBlockedReason as RowActions['deleteBlockedReason'],
   };
 
+  const addButton = onAdd && (
+    <Button variant="contained" startIcon={<AddIcon />} onClick={onAdd} sx={{ flex: 'none', whiteSpace: 'nowrap' }}>
+      {t('action.add')}
+    </Button>
+  );
+  const addElsewhere = addSlot !== undefined;
+  const showToolbar = !addElsewhere || Boolean(title || header || toolbarSlot);
+
   return (
     <RowActionsContext.Provider value={actionsValue}>
       <Box
@@ -259,73 +275,67 @@ export default function CrudTable<T extends { id: string | number }>({
          * title wrapped per character and buttons were squashed vertically. There the header (title,
          * count, add) and the filters split into two lines.
          */}
-        <Toolbar
-          disableGutters
-          sx={{
-            // A sub-list inside a detail card aligns with the section title, no indent, whether or not
-            // it has a header (a tab may name it). The left list card (fillHeight) keeps its padding.
-            px: fillHeight ? 1 : 0,
-            justifyContent: 'space-between',
-            gap: 2,
-            ...(fillHeight && {
-              flexWrap: 'wrap',
-              rowGap: 1,
-              minHeight: 'unset',
-              py: 1,
-            }),
-          }}
-        >
-          {/* An empty cell keeps space-between right alignment for an untitled sub-list. */}
-          {title ? (
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
-              <Typography variant="h6" noWrap>
-                {title}
-              </Typography>
-              {titleBadge !== undefined && (
-                <CountChip count={titleBadge} />
-              )}
-              {titleAdornment}
-            </Box>
-          ) : header ? (
-            <Box sx={{ flex: 1, minWidth: 0 }}>{header}</Box>
-          ) : (
-            <Box />
-          )}
-          {onAdd && (
-            <Button
-              variant="contained"
-              startIcon={<AddIcon />}
-              onClick={onAdd}
-              sx={{ flex: 'none', whiteSpace: 'nowrap' }}
-            >
-              {t('action.add')}
-            </Button>
-          )}
-          {toolbarSlot && (
-            <Box
-              sx={
-                fillHeight
-                  ? {
-                      // Filters are **one line** under the header, never wrapped: the search field takes the leftover
-                      // width and combos shrink with an ellipsis (`FilterField` owns its width rules).
-                      order: 1,
-                      flexBasis: '100%',
-                      minWidth: 0,
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 1,
-                      flexWrap: 'nowrap',
-                      // Buttons never shrink. When flex squeezes a button in a narrow panel the label splits vertically
-                      // per character, and since the screen is still "drawn" tests do not catch it.
-                      '& .MuiButton-root': { flex: 'none', whiteSpace: 'nowrap' },
-                    }
-                  : { display: 'flex', alignItems: 'center', gap: 1.5, order: -1 }
-              }
-            >
-              {toolbarSlot}
-            </Box>
-          )}
-        </Toolbar>
+        {showToolbar && (
+          <Toolbar
+            disableGutters
+            sx={{
+              // A sub-list inside a detail card aligns with the section title, no indent, whether or not
+              // it has a header (a tab may name it). The left list card (fillHeight) keeps its padding.
+              px: fillHeight ? 1 : 0,
+              justifyContent: 'space-between',
+              gap: 2,
+              ...(fillHeight && {
+                flexWrap: 'wrap',
+                rowGap: 1,
+                minHeight: 'unset',
+                py: 1,
+              }),
+            }}
+          >
+            {/* An empty cell keeps space-between right alignment for an untitled sub-list. */}
+            {title ? (
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
+                <Typography variant="h6" noWrap>
+                  {title}
+                </Typography>
+                {titleBadge !== undefined && (
+                  <CountChip count={titleBadge} />
+                )}
+                {titleAdornment}
+              </Box>
+            ) : header ? (
+              <Box sx={{ flex: 1, minWidth: 0 }}>{header}</Box>
+            ) : (
+              <Box />
+            )}
+            {!addElsewhere && addButton}
+            {toolbarSlot && (
+              <Box
+                sx={
+                  fillHeight
+                    ? {
+                        // Filters are **one line** under the header, never wrapped: the search field takes the leftover
+                        // width and combos shrink with an ellipsis (`FilterField` owns its width rules).
+                        order: 1,
+                        flexBasis: '100%',
+                        minWidth: 0,
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 1,
+                        flexWrap: 'nowrap',
+                        // Buttons never shrink. When flex squeezes a button in a narrow panel the label splits vertically
+                        // per character, and since the screen is still "drawn" tests do not catch it.
+                        '& .MuiButton-root': { flex: 'none', whiteSpace: 'nowrap' },
+                      }
+                    : { display: 'flex', alignItems: 'center', gap: 1.5, order: -1 }
+                }
+              >
+                {toolbarSlot}
+              </Box>
+            )}
+          </Toolbar>
+        )}
+        {addSlot && addButton && createPortal(addButton, addSlot)}
         <DataGrid
           rows={rows as unknown as ReadonlyArray<Record<string, unknown> & { id: string | number }>}
           columns={gridColumns}

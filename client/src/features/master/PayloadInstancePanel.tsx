@@ -75,9 +75,10 @@ export default function PayloadInstancePanel({
   canWrite: boolean;
   /**
    * Set when the card's tab already names this list with its count: the list drops its own title and
-   * count, and asks the parent to re-read when its count moves so the tab stays true.
+   * count, asks the parent to re-read when its count moves so the tab stays true, and puts its add
+   * button in `addSlot` on the tab row.
    */
-  namedByTab?: { count: number; onCountDrift: () => void };
+  namedByTab?: { count: number; onCountDrift: () => void; addSlot: HTMLElement | null };
 }) {
   const { t } = useTranslation('solution');
   const { t: tc } = useTranslation('common');
@@ -328,6 +329,7 @@ export default function PayloadInstancePanel({
         loading={crud.loading}
         {...grid}
         onAdd={canWrite ? () => setBatchOpen(true) : undefined}
+        addSlot={namedByTab?.addSlot}
         onEdit={canWrite ? (id) => void edit.openEdit(id) : undefined}
         onDelete={canWrite ? (id) => void edit.openDelete(id) : undefined}
         rowActions={

@@ -95,7 +95,7 @@ test('background editor - three calibrations + undo + close confirmation + save 
   await page.getByPlaceholder('이름으로 검색…').fill(name);
   await rowByName(page, name).getByRole('gridcell', { name, exact: true }).click();
   // Detail header = "Open editor" and "New version from file" (import only).
-  await expect(page.getByRole('button', { name: '파일로 새 버전' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '파일에서 새 버전' })).toBeVisible();
   await page.getByTestId('background-open-editor').click();
 
   // ── The page is replaced by the editor; the only button is "Save", locked while nothing changed ──
