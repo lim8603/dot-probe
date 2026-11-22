@@ -179,6 +179,7 @@ flowchart LR
 
 `probe-fleet-interface-conduit` (미래 크레이트). `-vda5050` · `-stub` 형제 슬롯.
 
+후보 경합 요약: **spectra**(구조 인코딩 최적이나 유축기·구형 세단 브랜드 충돌) · **conduit**(운반체·공장/Forge 산업 바이브·`bridge`/`gateway`/`relay` 처럼 중개자 함의 없이 엔드포인트로 읽힘) · native/synapse/pulse · flux(InfluxDB 충돌) · Psionic(옛 프로젝트 이름과 겹침 · 인조크·오블리크). **최종 = `conduit`** (Master, 2026-08-21).
 
 ---
 
