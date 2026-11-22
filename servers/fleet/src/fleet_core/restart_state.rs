@@ -5,7 +5,8 @@
 //! fleet's own moves rather than a stranger's, nor what the fleet meant to do
 //! once it ends. Those are the fleet's decisions, so the fleet keeps them. Sim
 //! instants are not kept: the clock of the process that wrote them is gone, so
-//! the watches they timed start over. See ADR-051.
+//! the watches they timed start over, and a wait a robot is to sit out is kept
+//! as the time left of it. See ADR-051.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -15,8 +16,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{
-    ChargeAssignment, ChargeStage, DOOR_LEFT_OPEN_CODE, DOORS_LEFT_SEEN_CAP, FleetCore, GiveWay,
-    ParkMove, TaskState, TripWatch, UnheardWay,
+    ChargeAssignment, ChargeStage, ChargeWait, DOOR_LEFT_OPEN_CODE, DOORS_LEFT_SEEN_CAP, FleetCore,
+    GiveWay, ParkMove, SocJump, TaskState, TripWatch, UnheardWay,
 };
 use crate::persist::FleetStateRow;
 
@@ -37,6 +38,75 @@ struct Unanswered {
 /// The kind of row holding the way a robot not heard from was let drive of a
 /// route that ended meanwhile ([`UnheardWay`]).
 pub(super) const UNHEARD_WAY: &str = "unheard_way";
+
+/// The kind of row holding what the fleet remembers of a robot's last
+/// charges ([`ChargeMemory`]).
+pub(super) const CHARGE_MEMORY: &str = "charge_memory";
+
+/// The step (sim ms) the wait left before a robot is sent to charge again is
+/// kept in, rounded up: the row then changes once a step rather than every
+/// tick, and a restart can only make the robot wait longer, never send it to
+/// the charger it stopped at sooner.
+pub(super) const KEPT_WAIT_STEP_MS: u64 = 10_000;
+
+/// What the fleet remembers of a robot's last charges until it next charges
+/// to the end: the charge its safety policy stopped, the cycle that failed
+/// and the jump its `SoC` made. Without it a restart sends the robot straight
+/// back to the charger it stopped at and drops the alarm that says so. See
+/// ADR-085.
+#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
+struct ChargeMemory {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stopped: Option<KeptWait>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    failed: Option<KeptWait>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    soc_jump: Option<KeptJump>,
+}
+
+/// A [`ChargeWait`] with the wait left in place of its sim instant.
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct KeptWait {
+    charger: String,
+    reason: String,
+    /// The wait after the last end, which the next end doubles.
+    wait_ms: u64,
+    /// Sim ms left of the wait, rounded up to [`KEPT_WAIT_STEP_MS`].
+    left_ms: u64,
+}
+
+impl KeptWait {
+    fn of(wait: &ChargeWait, now_ms: u64) -> Self {
+        Self {
+            charger: wait.charger.as_str().to_owned(),
+            reason: wait.reason.clone(),
+            wait_ms: wait.wait_ms,
+            left_ms: wait
+                .next_ms
+                .saturating_sub(now_ms)
+                .div_ceil(KEPT_WAIT_STEP_MS)
+                * KEPT_WAIT_STEP_MS,
+        }
+    }
+
+    fn into_wait(self, now_ms: u64) -> ChargeWait {
+        ChargeWait {
+            charger: ChargerId(self.charger),
+            reason: self.reason,
+            wait_ms: self.wait_ms,
+            next_ms: now_ms.saturating_add(self.left_ms),
+        }
+    }
+}
+
+/// A [`SocJump`] as kept: it holds no instant.
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct KeptJump {
+    charger: String,
+    from: f64,
+    to: f64,
+    within_ms: u64,
+}
 
 /// The kind of row holding the doors a robot left open ([`DoorsLeftOpen`]).
 pub(super) const DOOR_OPEN: &str = "door_open";
@@ -179,11 +249,16 @@ impl FleetCore {
             .unheard_ways
             .iter()
             .filter_map(|(robot, way)| row(*robot, UNHEARD_WAY, way));
+        let charges = self
+            .charge_memories()
+            .into_iter()
+            .filter_map(|(robot, memory)| row(robot, CHARGE_MEMORY, &memory));
         let mut rows: Vec<FleetStateRow> = own
             .chain(unanswered)
             .chain(cancels)
             .chain(doors)
             .chain(ways)
+            .chain(charges)
             .collect();
         rows.sort_unstable_by(|a, b| (a.robot_id, &a.kind).cmp(&(b.robot_id, &b.kind)));
         rows
@@ -207,6 +282,26 @@ impl FleetCore {
                 .insert(alarm.source.clone(), (task, param("stage")));
         }
         open
+    }
+
+    fn charge_memories(&self) -> HashMap<Uuid, ChargeMemory> {
+        let now = self.clock.sim_time_ms();
+        let mut memories: HashMap<Uuid, ChargeMemory> = HashMap::new();
+        for (robot, wait) in &self.stopped_charges {
+            memories.entry(*robot).or_default().stopped = Some(KeptWait::of(wait, now));
+        }
+        for (robot, wait) in &self.failed_charges {
+            memories.entry(*robot).or_default().failed = Some(KeptWait::of(wait, now));
+        }
+        for (robot, jump) in &self.soc_jumps {
+            memories.entry(*robot).or_default().soc_jump = Some(KeptJump {
+                charger: jump.charger.as_str().to_owned(),
+                from: jump.from,
+                to: jump.to,
+                within_ms: jump.within_ms,
+            });
+        }
+        memories
     }
 
     /// The cancels out by robot. A cancel whose task is bound to no robot
@@ -300,6 +395,10 @@ impl FleetCore {
                     Ok(doors) => self.restore_doors_left_open(robot, doors),
                     Err(e) => tracing::warn!(%robot, "fleet state: open doors unreadable: {e}"),
                 },
+                CHARGE_MEMORY => match serde_json::from_value::<ChargeMemory>(row.body) {
+                    Ok(memory) => self.restore_charge_memory(robot, memory),
+                    Err(e) => tracing::warn!(%robot, "fleet state: charge memory unreadable: {e}"),
+                },
                 kind => tracing::warn!(%robot, kind, "fleet state: unknown kind passed over"),
             }
         }
@@ -345,6 +444,30 @@ impl FleetCore {
             self.doors_left_seen.push_back((task, door.clone()));
             let alarm = Self::door_left_open_alarm(&door, robot, task, &stage, now);
             self.stand_alarm(DOOR_LEFT_OPEN_CODE, &door, Some(alarm));
+        }
+    }
+
+    /// Take back what the fleet remembered of `robot`'s last charges. Its
+    /// alarms stand again from these on the next tick that hears the robot.
+    fn restore_charge_memory(&mut self, robot: Uuid, memory: ChargeMemory) {
+        let now = self.clock.sim_time_ms();
+        if let Some(wait) = memory.stopped {
+            self.stopped_charges
+                .entry(robot)
+                .or_insert_with(|| wait.into_wait(now));
+        }
+        if let Some(wait) = memory.failed {
+            self.failed_charges
+                .entry(robot)
+                .or_insert_with(|| wait.into_wait(now));
+        }
+        if let Some(jump) = memory.soc_jump {
+            self.soc_jumps.entry(robot).or_insert_with(|| SocJump {
+                charger: ChargerId(jump.charger),
+                from: jump.from,
+                to: jump.to,
+                within_ms: jump.within_ms,
+            });
         }
     }
 
