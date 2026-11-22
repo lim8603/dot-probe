@@ -156,8 +156,11 @@ class World:
     def pump(self) -> None:
         t = self.now()
         for frame in self.stream.frames():
-            if "robots" not in frame:
-                continue
+            self.take(t, frame)
+
+    def take(self, t: float, frame: dict) -> None:
+        """Takes one frame in; a read returns many, each taken in its turn."""
+        if "robots" in frame:
             for r in frame["robots"]:
                 serial = r.get("serial_number")
                 if not serial:
@@ -433,8 +436,9 @@ def drops_recorded(w: World, link: Link, since: float) -> list[str]:
     the robot last reported before it, and no other drop is recorded.
 
     A fade shorter than `DROP_HEARD_S` may still leave a drop, when the reports
-    either side of it fall far enough apart, so one by it is let pass; a second
-    by it, or a drop by no fade at all, is a failure.
+    either side of it fall far enough apart, so it may have one or none; a
+    second by it, or a drop by no fade at all, is a failure. A drop a short
+    fade left is held to the same link as any other.
     """
     drops = link_drops(w.robot_id(C1), since)
     failures = []
@@ -444,15 +448,14 @@ def drops_recorded(w: World, link: Link, since: float) -> list[str]:
         match = [i for i, d in enumerate(drops)
                  if i not in used and abs(d[0] - start) <= DROP_START_SLACK_S]
         used.update(match)
-        if length < DROP_HEARD_S:
-            if len(match) > 1:
-                failures.append(f"a {length:.1f} s fade at {when} is {len(match)} link drops")
-            continue
-        if len(match) != 1:
+        heard = length >= DROP_HEARD_S
+        if len(match) > 1 or (heard and not match):
             failures.append(f"a {length:.1f} s fade at {when} is {len(match)} link drop(s)")
             continue
+        if not match:
+            continue
         _, recorded, medium, attach = drops[match[0]]
-        if not length - DROP_LENGTH_SLACK_S <= recorded <= length + DROP_LENGTH_SLACK_S:
+        if heard and not length - DROP_LENGTH_SLACK_S <= recorded <= length + DROP_LENGTH_SLACK_S:
             failures.append(f"a {length:.1f} s fade recorded as {recorded:.1f} s")
         expected = (faded_on,) if faded_on else (AP_WEST, AP_EAST)
         if medium != "wifi" or attach not in expected:

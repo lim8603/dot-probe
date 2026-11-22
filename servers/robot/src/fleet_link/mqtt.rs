@@ -707,7 +707,13 @@ impl Seat {
         )
         .await;
         if let Dispatch::Take(job) = answer {
-            tracing::info!("fleet link: took task {} ({})", job.task_id, msg.task_type);
+            // Drills read the mission off this line to tell which order a task is of.
+            tracing::info!(
+                "fleet link: took task {} ({}) of mission {}",
+                job.task_id,
+                msg.task_type,
+                msg.mission_id
+            );
             // Before the path, so a load the fleet names holds the robot from its
             // first metre. See ADR-099.
             lock(&self.feed.drive).set_aboard(load_aboard_from_pb(msg.load.as_ref()));

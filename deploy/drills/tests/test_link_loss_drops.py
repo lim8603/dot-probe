@@ -69,6 +69,17 @@ class DropsRecorded(unittest.TestCase):
         self.assertEqual(recorded([WEST_FADE, short], [RIGHT_ROW, its_row]), [])
         self.assertEqual(recorded([WEST_FADE, short], [RIGHT_ROW]), [])
 
+    def test_a_short_fades_row_on_another_access_point_fails(self):
+        short = (START, 2.8, drill.AP_WEST)
+        wrong = (START + 0.3, 3.4, "wifi", drill.AP_EAST)
+        failures = recorded([short], [wrong])
+        self.assertTrue(any(drill.AP_EAST in f for f in failures), failures)
+
+    def test_a_short_fades_row_on_another_medium_fails(self):
+        short = (START, 2.8, drill.AP_WEST)
+        wired = (START + 0.3, 3.4, "ethernet", drill.AP_WEST)
+        self.assertTrue(recorded([short], [wired]))
+
     def test_a_fade_never_recorded_fails(self):
         self.assertTrue(recorded([WEST_FADE], []))
 

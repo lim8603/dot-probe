@@ -126,7 +126,8 @@ class World:
 class RobotLog:
     """robot-sim's task lines written after the mark, as (UTC time, task, what)."""
 
-    LINE = re.compile(r"^(\S+?)Z .*fleet link: (?:took task (\S+) \(\w+\)|task (\S+) (done|failed: \w+))")
+    LINE = re.compile(r"^(\S+?)Z .*fleet link: "
+                      r"(?:took task (\S+) \(\w+\)(?: of mission (\S+))?|task (\S+) (done|failed: \w+))")
 
     def __init__(self):
         self.path = STACK / "robot-sim.log"
@@ -135,17 +136,24 @@ class RobotLog:
     def mark(self) -> None:
         self.at = self.path.stat().st_size
 
-    def lines(self) -> list[tuple[datetime, str, str]]:
+    def _matches(self) -> list[re.Match]:
         with self.path.open("rb") as f:
             f.seek(self.at)
             text = f.read().decode("utf-8", errors="replace")
-        found = []
-        for line in text.splitlines():
-            m = self.LINE.match(line)
-            if m:
-                when = datetime.fromisoformat(m.group(1)[:26])
-                found.append((when, m.group(2) or m.group(3), "took" if m.group(2) else m.group(4)))
-        return found
+        return [m for m in map(self.LINE.match, text.splitlines()) if m]
+
+    @staticmethod
+    def _when(m: re.Match) -> datetime:
+        return datetime.fromisoformat(m.group(1)[:26])
+
+    def lines(self) -> list[tuple[datetime, str, str]]:
+        return [(self._when(m), m.group(2) or m.group(4), "took" if m.group(2) else m.group(5))
+                for m in self._matches()]
+
+    def took(self) -> list[tuple[datetime, str, str | None]]:
+        """Each take as (UTC time, task, mission); the mission is None on a line
+        written before robot-sim named it."""
+        return [(self._when(m), m.group(2), m.group(3)) for m in self._matches() if m.group(2)]
 
 
 def door(method: str, cause: str, bearer: str, body: dict | None = None) -> None:

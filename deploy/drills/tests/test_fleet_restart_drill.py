@@ -120,6 +120,63 @@ class TookAfterTest(unittest.TestCase):
         self.assertFalse(drill.took_after(self.log, "other", datetime(2026, 11, 21, 11, 9, 0)))
 
 
+class NamedGapTest(unittest.TestCase):
+    """Scene 1 is reached only with the first order under way at the kill and the second not begun."""
+
+    FIRST, SECOND = "m-first", "m-second"
+    TAKE, NEXT = "t-take", "t-next"
+    KILLED = datetime(2026, 11, 22, 10, 0, 0)
+
+    def gap(self, took, doing):
+        return drill.named_gap(took, doing, self.KILLED, {self.FIRST}, {self.SECOND})
+
+    def test_the_first_under_way_and_the_second_not_begun_is_reached(self):
+        took = [(datetime(2026, 11, 22, 9, 59, 30), self.TAKE, self.FIRST)]
+        self.assertEqual(self.gap(took, self.TAKE), [])
+
+    def test_the_second_begun_before_the_kill_is_not_reached(self):
+        took = [(datetime(2026, 11, 22, 9, 59, 30), self.TAKE, self.FIRST),
+                (datetime(2026, 11, 22, 9, 59, 58), self.NEXT, self.SECOND)]
+        gap = self.gap(took, self.NEXT)
+        self.assertTrue(any("not its first order's" in g for g in gap), gap)
+        self.assertTrue(any("taken before the kill" in g for g in gap), gap)
+
+    def test_the_second_begun_after_the_kill_is_reached(self):
+        took = [(datetime(2026, 11, 22, 9, 59, 30), self.TAKE, self.FIRST),
+                (datetime(2026, 11, 22, 10, 0, 20), self.NEXT, self.SECOND)]
+        self.assertEqual(self.gap(took, self.TAKE), [])
+
+    def test_no_task_at_the_kill_is_not_reached(self):
+        took = [(datetime(2026, 11, 22, 9, 59, 30), self.TAKE, self.FIRST)]
+        self.assertTrue(self.gap(took, None))
+
+    def test_a_take_with_no_mission_is_not_reached(self):
+        self.assertTrue(self.gap([(datetime(2026, 11, 22, 9, 59, 30), self.TAKE, None)], self.TAKE))
+
+
+class TookTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.log = drill.RobotLog.__new__(drill.RobotLog)
+        self.log.path = pathlib.Path(self.dir.name) / "robot-sim.log"
+        self.log.at = 0
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def test_a_take_names_its_mission_and_an_older_line_none(self):
+        mission = "0b5c2c4e-6c1e-4f7a-9d55-0a1d1c7e2b11"
+        self.log.path.write_text(
+            f"2026-11-22T10:00:01.000000Z  INFO probe_robot_server::fleet_link::mqtt: fleet link: "
+            f"took task {TASK} (navigate) of mission {mission}\n"
+            f"2026-11-22T10:00:02.000000Z  INFO probe_robot_server::fleet_link::mqtt: fleet link: "
+            f"took task other (pick)\n"
+            f"2026-11-22T10:00:03.000000Z  INFO probe_robot_server::fleet_link::mqtt: fleet link: task {TASK} done\n")
+        self.assertEqual([(t, m) for _, t, m in self.log.took()], [(TASK, mission), ("other", None)])
+        self.assertEqual([(t, what) for _, t, what in self.log.lines()],
+                         [(TASK, "took"), ("other", "took"), (TASK, "done")])
+
+
 class CancelledAtTest(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
@@ -157,18 +214,31 @@ class AfterRestartTest(unittest.TestCase):
             "serial_number": "CONDUIT-01", "robot_id": C1_ID, "x": 3.0, "y": 20.0,
             "paused": paused, "current_task": task, "route": route}]}
 
-    def test_the_killed_runs_last_frames_count_for_nothing(self):
+    def watched(self) -> tuple:
         w = drill.RestartWorld(60.0)
         after = drill.AfterRestart(w, killed_ms=1_000)
+        w.after = after
+        return w, after
+
+    def test_the_killed_runs_last_frames_count_for_nothing(self):
+        w, after = self.watched()
         w.stream = self.Frames([self.frame(900, True, TASK, ["N1", "W1"])])
         w.pump()
-        after.watch()
         self.assertEqual((after.paused, after.first_task), (set(), {}))
         w.stream = self.Frames([self.frame(1_200, True, TASK, [])])
         w.pump()
-        after.watch()
         self.assertEqual(after.paused, {"CONDUIT-01"})
         self.assertEqual(after.first_task, {"CONDUIT-01": (TASK, [])})
+
+    def test_every_frame_of_one_read_is_watched(self):
+        new_run = [self.frame(1_200, True, TASK, []), self.frame(1_300, False, TASK, ["A", "W"])]
+        killed_run = [self.frame(900, True, "other", ["N1", "W1"])]
+        for frames in (new_run, killed_run + new_run):
+            w, after = self.watched()
+            w.stream = self.Frames(frames)
+            w.pump()
+            self.assertEqual(after.paused, {"CONDUIT-01"})
+            self.assertEqual(after.first_task, {"CONDUIT-01": (TASK, [])})
 
 
 if __name__ == "__main__":
