@@ -2513,6 +2513,43 @@ test('fleet stopping - the connection says so and adding an order is refused wit
   await expect(page.locator('[data-primary-action]')).toBeDisabled();
 });
 
+test('fleet awaiting its handover - a connected socket still shows the wait and refuses orders until service starts', async ({
+  page,
+}) => {
+  // The socket connects either way; only the fleet's phase says whether it takes orders.
+  let phase = 'awaiting_handover';
+  await page.route(fleetRoute('status$'), (route) => {
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
+    return route.fulfill({
+      status: 200,
+      headers: CORS,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        epoch: 'e',
+        handover_overdue: false,
+        host: 'h',
+        phase,
+        version: '0',
+        active_alarms: 0,
+        ledger_stalled: false,
+        estop_latched: false,
+        serving_solution: null,
+      }),
+    });
+  });
+  await mockFleetSocket(page, frame());
+  await page.goto('/fleet');
+
+  const line = page.getByTestId('fleet-connection');
+  await expect(line).toContainText(ko.live.awaitingHandover);
+  await expect(page.locator('[data-primary-action]')).toBeDisabled();
+
+  // Service starts: the next status read clears the line and opens orders. Status is read every 15 s.
+  phase = 'serving';
+  await expect(line).toHaveCount(0, { timeout: 20_000 });
+  await expect(page.locator('[data-primary-action]')).toBeEnabled();
+});
+
 test('fleet serving another solution - map and panel are covered and adding an order is refused', async ({
   page,
 }) => {
