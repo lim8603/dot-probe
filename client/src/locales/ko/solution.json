@@ -340,7 +340,6 @@
       "username": "사용자명",
       "roleLocked": "잠김",
       "roleLockNote": "자기 등급 이하만 부여할 수 있습니다 — {{role}}로 로그인",
-      "roleReachHelp": "자기 등급 이하만 부여할 수 있습니다 (개발자는 개발자만)",
       "contact": "연락처",
       "noteHelp": "자유 형식 (선택) · {{max}}자까지",
       "note": "메모",
@@ -348,8 +347,7 @@
       "usernameHelp": "로그인에 사용하는 고유 이름",
       "role": "역할",
       "password": "비밀번호",
-      "passwordConfirm": "비밀번호 확인",
-      "passwordHelp": "{{min}}자 이상"
+      "passwordConfirm": "비밀번호 확인"
     },
     "validation": {
       "usernameRequired": "필수 항목입니다",

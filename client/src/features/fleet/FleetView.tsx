@@ -1038,6 +1038,16 @@ export default function FleetView() {
   // The fleet server itself is stopping (not a solution): it refuses new orders, so the console says so
   // before anyone meets the 503.
   const fleetStopping = Boolean(live) && !frame && connectionStatus === 'connected' && runPhase === 'stopping';
+  // The fleet answers but takes no orders: it waits for its solution's handover, or it is the standby
+  // of a redundant pair. A socket that connects says nothing about either, so the phase is read too.
+  const fleetNotTaking: 'awaiting' | 'standby' | null =
+    !live || frame || connectionStatus !== 'connected'
+      ? null
+      : runPhase === 'awaiting_handover'
+        ? 'awaiting'
+        : runPhase === 'standby' || runPhase === 'standby_incompatible' || runPhase === 'standby_manual'
+          ? 'standby'
+          : null;
   // The fleet's database is not taking writes: new orders are refused until it answers again.
   const fleetLedgerStalled = Boolean(live) && !frame && connectionStatus === 'connected' && ledgerStalled;
   // No live stream: nothing on screen is current, so an order would be sent blind.
@@ -1064,9 +1074,11 @@ export default function FleetView() {
     if (consoleKey === '') return { dot: CONN_DOT.disconnected, text: t('live.consoleUnknown', { name: liveName }) };
     if (elsewhere) return { dot: 'warning.main', text: t('live.servingOtherShort') };
     if (fleetStopping) return { dot: 'warning.main', text: t('live.stopping') };
+    if (fleetNotTaking === 'awaiting') return { dot: 'warning.main', text: t('live.awaitingHandover') };
+    if (fleetNotTaking === 'standby') return { dot: 'warning.main', text: t('live.standby') };
     if (connectionStatus === 'connected') return null;
     return { dot: CONN_DOT[connectionStatus], text: t(`connection.${connectionStatus}`, { ns: 'common' }) };
-  }, [switching, consoleKey, elsewhere, fleetStopping, connectionStatus, liveName, t]);
+  }, [switching, consoleKey, elsewhere, fleetStopping, fleetNotTaking, connectionStatus, liveName, t]);
   // A floor's count in the floor list: the visible floor's from its socket frames, the others' from
   // their fleets' `/status`; null shows nothing.
   const visibleLiveAlarms =
@@ -1328,9 +1340,13 @@ export default function FleetView() {
                   ? t('live.disconnectedNoOrders')
                   : fleetStopping
                     ? t('live.stoppingNoOrders')
-                    : fleetLedgerStalled
-                      ? t('live.ledgerStalledNoOrders')
-                      : null
+                    : fleetNotTaking === 'awaiting'
+                      ? t('live.awaitingHandoverNoOrders')
+                      : fleetNotTaking === 'standby'
+                        ? t('live.standbyNoOrders')
+                        : fleetLedgerStalled
+                          ? t('live.ledgerStalledNoOrders')
+                          : null
             }
             countsKnown={Boolean(frame) || connectionStatus === 'connected'}
             rewindAt={playClock}

@@ -1,0 +1,231 @@
+/**
+ * The site options of a solution's policy document (`policy_json`) as the console's form reads
+ * them: which options there are, how each is entered, and their defaults.
+ *
+ * The document's one definition is the server's policy contract; this table restates it for the
+ * form, and `policyForm.test.ts` holds it to the published OpenAPI schema, so an option added there
+ * fails the test until the form has it.
+ */
+
+/** Dotted path of one option in the document, as the server names it in a refusal. */
+export type PolicyKey =
+  | 'charge.low_soc'
+  | 'charge.target_soc'
+  | 'charge.release_for_work_soc'
+  | 'charge.when_done'
+  | 'work.when_done'
+  | 'traffic.laden'
+  | 'traffic.give_way_to'
+  | 'traffic.reroute_after_s'
+  | 'order_targets'
+  | 'stop.unstarted'
+  | 'restart.quarantine'
+  | 'payload_hold.min_grade'
+  | 'payload_hold.exception_report'
+  | 'payload_hold.on_stop';
+
+/**
+ * How an option is entered: one of a closed set of words, a state of charge (stored 0 – 1, shown
+ * as a percentage) or whole seconds.
+ */
+export type PolicyInput =
+  | { kind: 'choice'; options: readonly string[] }
+  | { kind: 'soc' }
+  | { kind: 'seconds' };
+
+export interface PolicyOption {
+  key: PolicyKey;
+  input: PolicyInput;
+  def: string | number;
+}
+
+/** Screen groups of options. They gather related options and do not follow the document's sections. */
+export type PolicyGroup = 'charge' | 'traffic' | 'orders' | 'payloadHold';
+
+const choice = (...options: string[]): PolicyInput => ({ kind: 'choice', options });
+
+/** Every option, in screen order within its group. */
+export const POLICY_GROUPS: readonly { group: PolicyGroup; options: readonly PolicyOption[] }[] = [
+  {
+    group: 'charge',
+    options: [
+      { key: 'charge.low_soc', input: { kind: 'soc' }, def: 0.3 },
+      { key: 'charge.target_soc', input: { kind: 'soc' }, def: 0.9 },
+      { key: 'charge.release_for_work_soc', input: { kind: 'soc' }, def: 0.8 },
+      { key: 'charge.when_done', input: choice('wait_node', 'stay'), def: 'wait_node' },
+    ],
+  },
+  {
+    group: 'traffic',
+    options: [
+      { key: 'work.when_done', input: choice('wait_node', 'stay'), def: 'wait_node' },
+      { key: 'traffic.laden', input: choice('gives_way', 'holds'), def: 'gives_way' },
+      { key: 'traffic.give_way_to', input: choice('free_node', 'wait_node'), def: 'free_node' },
+      { key: 'traffic.reroute_after_s', input: { kind: 'seconds' }, def: 0 },
+    ],
+  },
+  {
+    group: 'orders',
+    options: [
+      { key: 'order_targets', input: choice('auto', 'id'), def: 'auto' },
+      { key: 'stop.unstarted', input: choice('cancel', 'hold'), def: 'cancel' },
+      { key: 'restart.quarantine', input: choice('on', 'off'), def: 'on' },
+    ],
+  },
+  {
+    group: 'payloadHold',
+    options: [
+      { key: 'payload_hold.min_grade', input: choice('L1', 'L2', 'L3'), def: 'L2' },
+      { key: 'payload_hold.exception_report', input: choice('silent', 'notify'), def: 'silent' },
+      { key: 'payload_hold.on_stop', input: choice('inherit', 'wait'), def: 'inherit' },
+    ],
+  },
+];
+
+export const POLICY_OPTIONS: readonly PolicyOption[] = POLICY_GROUPS.flatMap((g) => g.options);
+
+const OPTION_BY_KEY = new Map(POLICY_OPTIONS.map((o) => [o.key, o]));
+
+/** Every option's value as the fleet acts on it: the document's where it says, the default where not. */
+export type PolicyValues = Record<PolicyKey, string | number>;
+
+type Doc = Record<string, unknown>;
+
+function asObject(value: unknown): Doc | null {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Doc) : null;
+}
+
+/** The value a document holds at a dotted path, or `undefined` where it says nothing. */
+function at(doc: unknown, key: string): unknown {
+  let node: unknown = doc;
+  for (const part of key.split('.')) {
+    const obj = asObject(node);
+    if (!obj || !(part in obj)) return undefined;
+    node = obj[part];
+  }
+  return node;
+}
+
+function fits(option: PolicyOption, value: unknown): value is string | number {
+  switch (option.input.kind) {
+    case 'choice':
+      return typeof value === 'string' && option.input.options.includes(value);
+    case 'soc':
+    case 'seconds':
+      return typeof value === 'number' && Number.isFinite(value);
+  }
+}
+
+/**
+ * Reads a stored document into every option's value. A key it does not set, or sets to a value
+ * this form cannot hold, reads as the default: a stored document is shown, not judged; the server
+ * judges a document as it is saved.
+ */
+export function policyValuesOf(doc: unknown): PolicyValues {
+  const values = {} as PolicyValues;
+  for (const option of POLICY_OPTIONS) {
+    const value = at(doc, option.key);
+    values[option.key] = fits(option, value) ? value : option.def;
+  }
+  return values;
+}
+
+/** Dotted paths a stored document holds that are no option, which the fleet leaves unread. */
+export function unknownPolicyKeys(doc: unknown): string[] {
+  const obj = asObject(doc);
+  if (!obj) return [];
+  const sections = new Set(POLICY_OPTIONS.map((o) => o.key.split('.')[0]));
+  const unknown: string[] = [];
+  for (const [top, value] of Object.entries(obj)) {
+    if (!sections.has(top)) {
+      unknown.push(top);
+      continue;
+    }
+    if (OPTION_BY_KEY.has(top as PolicyKey)) continue;
+    const inner = asObject(value);
+    if (!inner) continue;
+    for (const field of Object.keys(inner)) {
+      if (!OPTION_BY_KEY.has(`${top}.${field}` as PolicyKey)) unknown.push(`${top}.${field}`);
+    }
+  }
+  return unknown;
+}
+
+/** How many options a stored document sets itself, the rest being defaults. */
+export function setPolicyCount(doc: unknown): number {
+  return POLICY_OPTIONS.filter((o) => at(doc, o.key) !== undefined).length;
+}
+
+/**
+ * The document to save from the form's values.
+ *
+ * Only what changed is written: an option the stored document leaves to its default stays left
+ * out unless the form now sets another value, so saving another tab does not freeze every default
+ * into the solution. Keys that are no option are dropped, since saving refuses them.
+ */
+export function policyToSave(stored: unknown, values: PolicyValues): Doc {
+  const before = policyValuesOf(stored);
+  const out: Doc = {};
+  const put = (key: string, value: unknown) => {
+    const [top, field] = key.split('.');
+    if (field === undefined) {
+      out[top] = value;
+      return;
+    }
+    const section = asObject(out[top]) ?? {};
+    section[field] = value;
+    out[top] = section;
+  };
+  for (const option of POLICY_OPTIONS) {
+    const value = values[option.key];
+    const had = at(stored, option.key) !== undefined && fits(option, at(stored, option.key));
+    if (had || value !== before[option.key]) put(option.key, value);
+  }
+  return out;
+}
+
+/** What is wrong with one option's value, as a translation key under `detail.policies.invalid`. */
+export type PolicyProblem = 'range' | 'belowTarget' | 'wholeSeconds';
+
+/** Problems the form can see before saving, by option; empty when the values can be saved. */
+export function policyProblems(values: PolicyValues): Partial<Record<PolicyKey, PolicyProblem>> {
+  const problems: Partial<Record<PolicyKey, PolicyProblem>> = {};
+  for (const option of POLICY_OPTIONS) {
+    const value = values[option.key];
+    if (option.input.kind === 'soc' && (typeof value !== 'number' || value < 0 || value > 1)) {
+      problems[option.key] = 'range';
+    }
+    if (option.input.kind === 'seconds' && (typeof value !== 'number' || value < 0 || !Number.isInteger(value))) {
+      problems[option.key] = 'wholeSeconds';
+    }
+  }
+  const low = values['charge.low_soc'];
+  const target = values['charge.target_soc'];
+  if (!problems['charge.low_soc'] && !problems['charge.target_soc'] && Number(low) >= Number(target)) {
+    problems['charge.low_soc'] = 'belowTarget';
+  }
+  return problems;
+}
+
+/**
+ * Where a save refusal about the policy belongs.
+ *
+ * The server words a refusal `policy_json: <dotted key> <why>` for a value out of range and
+ * `policy_json: unknown keys <a, b>` for keys that are no option; anything else about the policy
+ * (a word outside an option's vocabulary) comes back as the reader's text. `null` = the refusal is
+ * not about the policy.
+ */
+export function policyRefusal(
+  message: string,
+): { kind: 'option'; key: PolicyKey; problem: PolicyProblem } | { kind: 'unknownKeys'; keys: string[] } | { kind: 'other' } | null {
+  const body = /^policy_json:\s*(.*)$/s.exec(message.trim())?.[1];
+  if (body === undefined) return null;
+  const unknown = /^unknown keys\s+(.+)$/s.exec(body);
+  if (unknown) return { kind: 'unknownKeys', keys: unknown[1].split(',').map((k) => k.trim()).filter(Boolean) };
+  const keyed = /^([a-z_]+(?:\.[a-z_]+)?)\s+(.*)$/s.exec(body);
+  if (keyed && OPTION_BY_KEY.has(keyed[1] as PolicyKey)) {
+    const key = keyed[1] as PolicyKey;
+    return { kind: 'option', key, problem: /must be below/.test(keyed[2]) ? 'belowTarget' : 'range' };
+  }
+  return { kind: 'other' };
+}

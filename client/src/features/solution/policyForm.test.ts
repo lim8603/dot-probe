@@ -1,0 +1,145 @@
+import { describe, expect, it } from 'vitest';
+import solutionApi from '../../../../servers/solution/openapi.json' with { type: 'json' };
+import {
+  POLICY_OPTIONS,
+  policyProblems,
+  policyRefusal,
+  policyToSave,
+  policyValuesOf,
+  setPolicyCount,
+  unknownPolicyKeys,
+} from './policyForm';
+
+interface Schema {
+  type?: string;
+  enum?: string[];
+  default?: unknown;
+  properties?: Record<string, Schema>;
+  oneOf?: { $ref: string }[];
+  $ref?: string;
+}
+
+const schemas = (solutionApi as unknown as { components: { schemas: Record<string, Schema> } }).components.schemas;
+
+function deref(schema: Schema): Schema {
+  const ref = schema.$ref ?? schema.oneOf?.[0]?.$ref;
+  return ref ? schemas[ref.split('/').pop()!] : schema;
+}
+
+/** Every leaf of the published policy schema with its default and, for words, its vocabulary. */
+function publishedOptions(): Map<string, { def: unknown; vocabulary: string[] | null }> {
+  const out = new Map<string, { def: unknown; vocabulary: string[] | null }>();
+  for (const [top, prop] of Object.entries(schemas.PolicyDocument.properties ?? {})) {
+    const target = deref(prop);
+    if (target.type === 'object') {
+      for (const [field, inner] of Object.entries(target.properties ?? {})) {
+        const leaf = deref(inner);
+        out.set(`${top}.${field}`, { def: inner.default, vocabulary: leaf.enum ?? null });
+      }
+    } else {
+      out.set(top, { def: prop.default, vocabulary: target.enum ?? null });
+    }
+  }
+  return out;
+}
+
+describe('policy options', () => {
+  it('match the published policy schema: every option, its default and its words', () => {
+    const published = publishedOptions();
+    expect(new Set(POLICY_OPTIONS.map((o) => o.key))).toEqual(new Set(published.keys()));
+    for (const option of POLICY_OPTIONS) {
+      const p = published.get(option.key)!;
+      expect(option.def, option.key).toEqual(p.def);
+      if (option.input.kind === 'choice') {
+        expect(new Set(option.input.options), option.key).toEqual(new Set(p.vocabulary));
+      } else {
+        expect(p.vocabulary, option.key).toBeNull();
+      }
+    }
+  });
+});
+
+describe('policyValuesOf', () => {
+  it('fills what a document leaves out with defaults', () => {
+    const values = policyValuesOf({ charge: { low_soc: 0.25 }, order_targets: 'id' });
+    expect(values['charge.low_soc']).toBe(0.25);
+    expect(values['charge.target_soc']).toBe(0.9);
+    expect(values.order_targets).toBe('id');
+    expect(values['traffic.laden']).toBe('gives_way');
+  });
+
+  it('reads a value the form cannot hold, or no document at all, as the default', () => {
+    expect(policyValuesOf({ traffic: { laden: 'sometimes' } })['traffic.laden']).toBe('gives_way');
+    expect(policyValuesOf(null)['restart.quarantine']).toBe('on');
+    expect(policyValuesOf([1, 2])['stop.unstarted']).toBe('cancel');
+  });
+});
+
+describe('unknownPolicyKeys and setPolicyCount', () => {
+  it('names keys that are no option, at either level', () => {
+    expect(unknownPolicyKeys({ charge: { low_soc: 0.2, lowsoc: 0.2 }, aging: 3, order_targets: 'id' })).toEqual([
+      'charge.lowsoc',
+      'aging',
+    ]);
+    expect(unknownPolicyKeys(null)).toEqual([]);
+  });
+
+  it('counts options a document sets, not its top-level keys', () => {
+    expect(setPolicyCount({ charge: { low_soc: 0.2, target_soc: 0.8 }, order_targets: 'id', aging: 1 })).toBe(3);
+    expect(setPolicyCount({})).toBe(0);
+  });
+});
+
+describe('policyToSave', () => {
+  it('writes only what changed onto what the document already set, dropping keys that are no option', () => {
+    const stored = { charge: { low_soc: 0.3 }, aging: 3 };
+    const values = { ...policyValuesOf(stored), 'traffic.laden': 'holds' as const };
+    expect(policyToSave(stored, values)).toEqual({ charge: { low_soc: 0.3 }, traffic: { laden: 'holds' } });
+  });
+
+  it('keeps an empty document empty when nothing changed', () => {
+    expect(policyToSave({}, policyValuesOf({}))).toEqual({});
+  });
+
+  it('writes a value set back to its default once the document had set it', () => {
+    const stored = { order_targets: 'id' };
+    expect(policyToSave(stored, { ...policyValuesOf(stored), order_targets: 'auto' })).toEqual({ order_targets: 'auto' });
+  });
+});
+
+describe('policyProblems', () => {
+  it('passes the defaults', () => {
+    expect(policyProblems(policyValuesOf({}))).toEqual({});
+  });
+
+  it('wants a state of charge within 0 – 1, whole seconds, and the start below the end', () => {
+    const base = policyValuesOf({});
+    expect(policyProblems({ ...base, 'charge.target_soc': 1.2 })).toEqual({ 'charge.target_soc': 'range' });
+    expect(policyProblems({ ...base, 'traffic.reroute_after_s': 1.5 })).toEqual({ 'traffic.reroute_after_s': 'wholeSeconds' });
+    expect(policyProblems({ ...base, 'charge.low_soc': 0.9 })).toEqual({ 'charge.low_soc': 'belowTarget' });
+  });
+});
+
+describe('policyRefusal', () => {
+  it('places a refusal the server words by key on that option', () => {
+    expect(policyRefusal('policy_json: charge.low_soc must be below charge.target_soc 0.9, got 0.95')).toEqual({
+      kind: 'option',
+      key: 'charge.low_soc',
+      problem: 'belowTarget',
+    });
+    expect(policyRefusal('policy_json: charge.target_soc must be between 0 and 1, got 2')).toEqual({
+      kind: 'option',
+      key: 'charge.target_soc',
+      problem: 'range',
+    });
+  });
+
+  it('lists unknown keys, and leaves other refusals about the policy whole', () => {
+    expect(policyRefusal('policy_json: unknown keys charge.lowsoc, aging')).toEqual({
+      kind: 'unknownKeys',
+      keys: ['charge.lowsoc', 'aging'],
+    });
+    expect(policyRefusal('policy_json: unknown variant `x`, expected `L1`')).toEqual({ kind: 'other' });
+    expect(policyRefusal('map_version_id is required')).toBeNull();
+  });
+});

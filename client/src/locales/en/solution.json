@@ -340,7 +340,6 @@
       "username": "Username",
       "roleLocked": "locked",
       "roleLockNote": "Only roles at or below your own can be assigned — signed in as {{role}}",
-      "roleReachHelp": "Only roles at or below your own can be assigned (Developer by Developers only)",
       "contact": "Contact",
       "noteHelp": "Free text (optional), up to {{max}} characters",
       "note": "Note",
@@ -348,8 +347,7 @@
       "usernameHelp": "Unique name used for login",
       "role": "Role",
       "password": "Password",
-      "passwordConfirm": "Confirm password",
-      "passwordHelp": "At least {{min}} characters"
+      "passwordConfirm": "Confirm password"
     },
     "validation": {
       "usernameRequired": "This field is required",

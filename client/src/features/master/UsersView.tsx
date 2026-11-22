@@ -6,6 +6,7 @@ import {
   Box,
   Button,
   Chip,
+  ListSubheader,
   MenuItem,
   Stack,
   Table,
@@ -255,8 +256,9 @@ function UserPermissionMatrix({ role }: { role: string }) {
 
 /**
  * Role as a select, in the add dialog and in inline card editing alike. Roles above the viewer's
- * own are listed but cannot be picked, each marked "locked" in words rather than by colour; when
- * any is locked, the line under the field says which role is signed in.
+ * own are listed but cannot be picked, each marked "locked" in words rather than by colour. Why
+ * they are locked is said at the foot of the open list, the moment a role is being chosen, not
+ * under the field all the time: a locked role cannot be picked, so the form never refuses one.
  */
 function RoleSelect({
   value,
@@ -279,14 +281,11 @@ function RoleSelect({
       label={t('users.form.role')}
       value={value}
       onChange={(event) => onChange(event.target.value as (typeof ROLES)[number])}
-      helperText={anyLocked ? t('users.form.roleLockNote', { role: selfRoleLabel }) : undefined}
-      // A half-width field wraps the note; Korean breaks between words, not inside one.
-      slotProps={{ formHelperText: { sx: { wordBreak: 'keep-all' } } }}
     >
       {ROLE_OPTION_ORDER.map((role) => {
         const locked = !withinReach(role);
         return (
-          <MenuItem key={role} value={role} disabled={locked} title={locked ? t('users.form.roleReachHelp') : undefined}>
+          <MenuItem key={role} value={role} disabled={locked}>
             {t(`users.roles.${role}`)}
             {locked && (
               <Box component="span" sx={{ ml: 0.75, fontSize: fs.badge, fontWeight: 700 }}>
@@ -296,6 +295,12 @@ function RoleSelect({
           </MenuItem>
         );
       })}
+      {anyLocked && (
+        // Korean breaks between words, not inside one, in the narrow list.
+        <ListSubheader data-role-lock-note sx={{ lineHeight: 1.5, py: 1, fontSize: fs.help, whiteSpace: 'normal', wordBreak: 'keep-all', maxWidth: 320 }}>
+          {t('users.form.roleLockNote', { role: selfRoleLabel })}
+        </ListSubheader>
+      )}
     </TextField>
   );
 }
@@ -525,7 +530,7 @@ function PasswordDialog({
             required
             autoFocus
             error={!!fieldState.error}
-            helperText={fieldState.error?.message ?? t('users.form.passwordHelp', { min: MIN_PASSWORD_LEN })}
+            helperText={fieldState.error?.message}
             slotProps={{ input: { autoComplete: 'new-password' } }}
           />
         )}
@@ -1115,7 +1120,7 @@ export default function UsersView() {
                 label={t('users.form.password')}
                 required
                 error={!!fieldState.error}
-                helperText={fieldState.error?.message ?? t('users.form.passwordHelp', { min: MIN_PASSWORD_LEN })}
+                helperText={fieldState.error?.message}
                 slotProps={{ input: { autoComplete: 'new-password' } }}
               />
             )}
