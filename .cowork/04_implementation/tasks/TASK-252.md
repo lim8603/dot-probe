@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#475) — S0 Done #475** · 다음 = S1 콘솔 폼(Lux) · S2 e2e |
+| 상태 | **In Progress (#478) — S0 Done #475 · S1 Done #477** · 다음 = S2 확인(메인 · Pulse 판) |
 | Milestone | MS-007 Solution Client |
 | 담당 | 계약 · Solution · 관제 = Forge(메인) · 콘솔 화면 = Lux · 검증 = Sage |
 | 근거 | 조사 = 세션 로그 #470 「옵션 ↔ GUI 조사 결과」(Master 「지금까지 옵션처리하라고 했던 게 GUI 에도 전부 반영된 것인지 조사」 → 「좋아, 신설해」) · 솔루션 정책 파서 = `servers/fleet/src/site_policy.rs` · 지금 화면 = `client/src/features/solution/SolutionDetailView.tsx`(「정책」 탭 = JSON 원문 입력) |
@@ -52,6 +52,7 @@ Master 가 「옵션으로」 지시한 현장 옵션 일곱(그중 `traffic.lad
   - 저장 거절(400) 사유를 칸 옆에 · 세 언어 문구.
   - 매니페스트 「정책 · 규칙 N 건」을 최상위 키가 아니라 옵션 수로.
 - **S2 확인**: e2e = 초안에서 옵션을 바꿔 저장 → 승격 → 관제가 그 값으로 인계 받음(적용 값 REST) · 어휘 밖 값 저장 거절 · vitest 폼 단위.
+  - #478: S1 에서 된 것 = 어휘 밖 값 저장 거절 · 폼 단위 vitest · 솔루션 e2e(Lux). 남은 끝에서 끝(승격 → 관제가 그 값으로 인계)은 실관제가 필요 → 메인이 Pulse 판(매니페스트가 `GET /policy/applied` 를 기록)에서 확인 · `boot_quarantine` 칸 = 리뷰 2026-11-22 002 R6 `c647eee4`.
 
 ## 4. 확인 (끝났다고 말할 조건)
 
