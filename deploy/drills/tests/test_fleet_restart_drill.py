@@ -288,6 +288,31 @@ class WayRoundTest(unittest.TestCase):
                                                          "DELETE", "DELETE"])
 
 
+class TookTwiceTest(unittest.TestCase):
+    """A task taken twice is two robots on it or work done twice, not the fleet sending it again."""
+
+    T0 = datetime(2026, 11, 22, 6, 26)
+
+    def judge(self, *events):
+        log = unittest.mock.Mock()
+        log.lines.return_value = [(self.T0, task, what) for task, what in events]
+        return drill.took_twice(log)
+
+    def test_a_task_sent_again_after_a_give_way_cancel_is_not_taken_twice(self):
+        self.assertEqual(self.judge((TASK, "took"), (TASK, "cancelled"), (TASK, "took"), (TASK, "done")), [])
+
+    def test_a_task_sent_again_after_it_failed_is_not_taken_twice(self):
+        self.assertEqual(self.judge((TASK, "took"), (TASK, "failed: blocked"), (TASK, "took")), [])
+
+    def test_a_task_taken_while_held_is_taken_twice(self):
+        self.assertEqual(self.judge((TASK, "took"), (TASK, "took")),
+                         [f"task {TASK[:8]} taken again while held"])
+
+    def test_a_task_taken_after_it_was_done_is_taken_twice(self):
+        self.assertEqual(self.judge((TASK, "took"), (TASK, "done"), (TASK, "took")),
+                         [f"task {TASK[:8]} taken again after it was done"])
+
+
 class TookTest(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()

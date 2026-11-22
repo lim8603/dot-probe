@@ -392,16 +392,29 @@ def collisions(bearer: str) -> list[dict]:
 
 
 def took_twice(log: RobotLog) -> list[str]:
-    """Tasks taken more than once since the log's mark.
+    """Tasks taken again while held, or after they were done, since the log's mark.
 
-    A robot answers a task it already holds without taking it again, so a task
-    taken twice was taken by two robots.
+    A robot answers a task it already holds without taking it again, so a take
+    while the task is held is a second robot doing the same work, and a take
+    after it was done is the work done twice. A take after the task was
+    cancelled or failed is the fleet sending it out again, as it does once a
+    robot it had give way has moved aside.
     """
-    taken = defaultdict(int)
+    held: dict[str, bool] = {}
+    done: set[str] = set()
+    wrong: dict[str, str] = {}
     for _, task, what in log.lines():
         if what == "took":
-            taken[task] += 1
-    return [f"task {t[:8]} taken {n} times" for t, n in taken.items() if n > 1]
+            if held.get(task):
+                wrong.setdefault(task, "taken again while held")
+            elif task in done:
+                wrong.setdefault(task, "taken again after it was done")
+            held[task] = True
+        else:
+            held[task] = False
+            if what == "done":
+                done.add(task)
+    return [f"task {t[:8]} {why}" for t, why in sorted(wrong.items())]
 
 
 def raised_and_cleared(w: World, code: str, raised_from: int, cleared_from: int) -> list[str]:
