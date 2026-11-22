@@ -56,7 +56,9 @@ After every restart, until the scene's work ends:
 
 and through each run no robot touches another and no task is taken twice.
 
-A scene restarted outside the gap it is for says NOT REACHED and does not pass:
+A scene restarted outside the gap it is for says NOT REACHED and does not pass,
+or FAIL when something went wrong anyway, an order lost to the restart above
+all:
 CONDUIT-01 off its first order's task at the kill, or on the second's already
 (1, read by mission from robot-sim's takes and the orders' linked missions),
 a robot that ends the move before the new run hears it (2, 5), a robot that
@@ -379,6 +381,10 @@ def named_gap(took: list[tuple[datetime, str, str | None]], doing: str | None, k
     return gap
 
 
+def scene_verdict(failures: list[str], gap: list[str]) -> str:
+    return "FAIL" if failures else ("NOT REACHED" if gap else "PASS")
+
+
 def completed(ends: dict[str, str]) -> list[str]:
     return [f"{name} {state}" for name, state in ends.items() if state != "ORDER_COMPLETED"]
 
@@ -399,10 +405,17 @@ class Drill:
         self.homes = HOME_ORDER if args.run == "e" else START_ORDER
         self.results: list[tuple[str, str, list[str]]] = []
 
-    def scene(self, name: str, failures: list[str], reached: bool = True) -> None:
-        verdict = "NOT REACHED" if not reached else ("PASS" if not failures else "FAIL")
-        self.results.append((name, verdict, failures))
-        self.w.say(f"scene {name}: {verdict}" + (" " + "; ".join(failures) if failures else ""))
+    def scene(self, name: str, failures: list[str], gap: list[str] = ()) -> None:
+        """Records a scene: FAIL on any failure, else NOT REACHED when `gap` says
+        why the restart missed the gap the scene is for, else PASS.
+
+        A failure stands even outside the gap: an order lost to a restart is
+        lost whenever the kill came.
+        """
+        verdict = scene_verdict(failures, gap)
+        said = list(failures) + [f"not reached: {g}" for g in gap]
+        self.results.append((name, verdict, said))
+        self.w.say(f"scene {name}: {verdict}" + (" " + "; ".join(said) if said else ""))
 
     def home(self) -> list[str]:
         f = home(self.w, self.args.timeout, self.homes)
@@ -472,7 +485,7 @@ def run_e(d: Drill) -> int:
     f += [f"{C2} took task {t[:8]}" for t in sorted(w.tasks[C2] - taken_by_c2)]
     gap = named_gap(d.robot_log.took(), str(doing) if doing else None, killed_at,
                     first_missions, second_missions | order_missions(second))
-    d.scene("1 named", f + gap, reached=not gap)
+    d.scene("1 named", f, gap)
 
     # 2 moved aside: CONDUIT-01's move to a wait node goes on as the fleet's own.
     f = d.home()
@@ -484,8 +497,8 @@ def run_e(d: Drill) -> int:
         w, lambda: bool(w.robot[C1].get("current_task")), ON_THE_MOVE_S)
     if not on_it:
         ends = settle(w, {"to N1": order}, d.args.timeout)
-        d.scene("2 moved aside", f + completed(ends)
-                + [f"{C1} was not heard on a move aside within {DECIDE_S:.0f} s"], reached=False)
+        d.scene("2 moved aside", f + completed(ends),
+                [f"{C1} was not heard on a move aside within {DECIDE_S:.0f} s"])
     else:
         aside = str(w.robot[C1]["current_task"])
         _, after = d.restart()
@@ -493,8 +506,7 @@ def run_e(d: Drill) -> int:
         f += after.failures() + completed(ends)
         task, route = after.first_task.get(C1, ("", []))
         if task != aside:
-            d.scene("2 moved aside", f + [f"{C1} ended its move aside before the new run heard it"],
-                    reached=False)
+            d.scene("2 moved aside", f, [f"{C1} ended its move aside before the new run heard it"])
         else:
             if not route:
                 f.append(f"{C1} was heard on its move aside with no route held for it")
@@ -506,8 +518,7 @@ def run_e(d: Drill) -> int:
     m = wait_for(w, d.fleet_log, GIVES_WAY)
     if m is None:
         ends = settle(w, orders, d.args.timeout)
-        d.scene("3 giving way", f + completed(ends) + [f"no robot gave way within {DECIDE_S:.0f} s"],
-                reached=False)
+        d.scene("3 giving way", f + completed(ends), [f"no robot gave way within {DECIDE_S:.0f} s"])
     else:
         task = m.group(2)
         killed_at, after = d.restart()
@@ -522,13 +533,13 @@ def run_e(d: Drill) -> int:
             gap.append(f"the robot cancelled {task[:8]} before the kill")
         if again is not None and again.group(2) == task:
             gap.append(f"the new run asked {task[:8]} to give way again")
-        d.scene("3 giving way", f + gap, reached=not gap)
+        d.scene("3 giving way", f, gap)
 
     # 4 unanswered: the dispatch held for CONDUIT-01 goes to no other robot.
     f = d.home()
     if (w.robot[C1].get("link") or {}).get("signal_dbm") is None:
-        d.scene("4 unanswered", [f"{C1} reports no link: start the stack with "
-                                 "-Signal deploy/robot-sim/signal-dev.toml"], reached=False)
+        d.scene("4 unanswered", [], [f"{C1} reports no link: start the stack with "
+                                     "-Signal deploy/robot-sim/signal-dev.toml"])
         return d.finish(d.home())
     link = Link(w)
     taken_by_c2 = set(w.tasks[C2])
@@ -550,8 +561,8 @@ def run_e(d: Drill) -> int:
             link.back()
     if m is None or m.group(2) != w.robot_id(C1):
         ends = settle(w, {"cell 1": order}, d.args.timeout)
-        d.scene("4 unanswered", f + completed(ends)
-                + [f"the fleet held no dispatch for {C1} within {DECIDE_S:.0f} s"], reached=False)
+        d.scene("4 unanswered", f + completed(ends),
+                [f"the fleet held no dispatch for {C1} within {DECIDE_S:.0f} s"])
     else:
         held = m.group(1)
         _, after = d.restart(after_start=link_back)
@@ -559,10 +570,9 @@ def run_e(d: Drill) -> int:
         f += after.failures() + completed(ends)
         f += [f"{C2} took task {t[:8]}" for t in sorted(w.tasks[C2] - taken_by_c2)]
         f += took_twice(scene_log)
-        reached = took_after(scene_log, held, back_at[0])
-        if not reached:
-            f.append(f"the dispatch {held[:8]} the killed run held never reached {C1} once its link was back")
-        d.scene("4 unanswered", f, reached=reached)
+        gap = [] if took_after(scene_log, held, back_at[0]) else [
+            f"the dispatch {held[:8]} the killed run held never reached {C1} once its link was back"]
+        d.scene("4 unanswered", f, gap)
     return d.finish(d.home())
 
 
@@ -573,7 +583,7 @@ def run_charge(d: Drill) -> int:
     # 6 charging: the fleet restarted with CONDUIT-01 charging at K1.
     f: list[str] = []
     if not settle_until(w, lambda: charging(w.robot[C1]), timeout_s=180):
-        d.scene("6 charging", [f"{C1} never stood charging at K1 within 180 s"], reached=False)
+        d.scene("6 charging", [], [f"{C1} never stood charging at K1 within 180 s"])
         return d.finish([])
     _, after = d.restart()
     at_w1 = settle_until(
@@ -587,7 +597,7 @@ def run_charge(d: Drill) -> int:
     # 5 to charge: CONDUIT-01's way back to K1 goes on as the fleet's own.
     f = []
     if not settle_until(w, lambda: on_its_way_to_charge(w.robot[C1], C1), timeout_s=600):
-        d.scene("5 to charge", [f"{C1} was not seen on its way to K1 within 600 s"], reached=False)
+        d.scene("5 to charge", [], [f"{C1} was not seen on its way to K1 within 600 s"])
         return d.finish([])
     going = str(w.robot[C1]["current_task"])
     _, after = d.restart()
@@ -596,7 +606,7 @@ def run_charge(d: Drill) -> int:
     f += after.failures() + after.raised(CHARGE_BROKEN)
     task, route = after.first_task.get(C1, ("", []))
     if task != going:
-        d.scene("5 to charge", f + [f"{C1} ended its way to K1 before the new run heard it"], reached=False)
+        d.scene("5 to charge", f, [f"{C1} ended its way to K1 before the new run heard it"])
         return d.finish([])
     if not route:
         f.append(f"{C1} was heard on its way to K1 with no route held for it")
@@ -623,8 +633,8 @@ def run_door(d: Drill) -> int:
     if m is None:
         door("DELETE", "stuck_open", d.bearer)
         ends = settle(w, {"to DB": order}, d.args.timeout)
-        d.scene("8 left open", f + completed(ends)
-                + [f"the fleet never heard {DOOR} left open within {DECIDE_S:.0f} s"], reached=False)
+        d.scene("8 left open", f + completed(ends),
+                [f"the fleet never heard {DOOR} left open within {DECIDE_S:.0f} s"])
         return d.finish(d.home())
     _, after = d.restart()
     stands = settle_until(w, lambda: after.new_run() and (DOOR, LEFT_OPEN) in w.standing,
