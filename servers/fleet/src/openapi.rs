@@ -262,6 +262,39 @@ fn config_drive_stall_get_doc() {}
 #[allow(dead_code, clippy::unused_unit)]
 fn config_drive_stall_put_doc() {}
 
+/// `GET /config/layout-rollout` — how the robots fetch a reserved world's
+/// layout: how many at once, and how long the swap waits for them, with the
+/// accepted ranges. Any access token reads.
+#[utoipa::path(
+    get,
+    path = "/config/layout-rollout",
+    responses(
+        (status = 200, description = "The layout rollout and its ranges.", body = wire::LayoutRolloutSettings),
+        (status = 401, description = "Missing, invalid, or non-access bearer token")
+    )
+)]
+#[allow(dead_code, clippy::unused_unit)]
+fn config_layout_rollout_get_doc() {}
+
+/// `PUT /config/layout-rollout` — set how the robots fetch a reserved layout.
+/// Administrator and above only; saved to the fleet database first, then
+/// applied on the next tick.
+#[utoipa::path(
+    put,
+    path = "/config/layout-rollout",
+    request_body = wire::LayoutRolloutSettingsUpdate,
+    responses(
+        (status = 200, description = "Updated settings (same shape as the GET).", body = wire::LayoutRolloutSettings),
+        (status = 400, description = "A value outside its range, or a malformed body"),
+        (status = 401, description = "Missing, invalid, or non-access bearer token"),
+        (status = 403, description = "Authenticated but below Administrator"),
+        (status = 500, description = "Not saved; nothing changed"),
+        (status = 503, description = "The fleet database is configured but not reached")
+    )
+)]
+#[allow(dead_code, clippy::unused_unit)]
+fn config_layout_rollout_put_doc() {}
+
 /// `PUT /config/comms` — set the offline threshold. Administrator and above
 /// only; saved to the fleet database first, then applied on the next poll.
 #[utoipa::path(
@@ -560,6 +593,8 @@ fn submit_order_doc() {}
         config_sw_update_put_doc,
         config_drive_stall_get_doc,
         config_drive_stall_put_doc,
+        config_layout_rollout_get_doc,
+        config_layout_rollout_put_doc,
         world_get_doc,
         world_withdraw_doc,
         held_missions_doc,
@@ -636,6 +671,8 @@ fn submit_order_doc() {}
         wire::SwUpdateSettingsUpdate,
         wire::DriveStallSettings,
         wire::DriveStallSettingsUpdate,
+        wire::LayoutRolloutSettings,
+        wire::LayoutRolloutSettingsUpdate,
         wire::WorldSwapStatus,
         wire::PayloadPlaceWire,
         wire::HeldMission,
@@ -703,6 +740,8 @@ mod tests {
             "SwUpdateSettingsUpdate",
             "DriveStallSettings",
             "DriveStallSettingsUpdate",
+            "LayoutRolloutSettings",
+            "LayoutRolloutSettingsUpdate",
             "WorldSwapStatus",
             "PayloadPlaceWire",
             "HeldMission",

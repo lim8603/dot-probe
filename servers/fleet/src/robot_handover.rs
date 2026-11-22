@@ -196,6 +196,13 @@ impl SettingsTracker {
         }
     }
 
+    /// Shows a robot only after `undelivered_after` from now on, as a setting
+    /// changed while the fleet runs asks; a robot already without its
+    /// settings that long is shown on its next check.
+    pub fn set_undelivered_after(&mut self, undelivered_after: Duration) {
+        self.undelivered_after = undelivered_after;
+    }
+
     /// A tracker on another pace, so a test need not wait seconds.
     #[cfg(test)]
     #[must_use]

@@ -15,6 +15,7 @@ use tokio::sync::{Mutex, MutexGuard, watch};
 
 use crate::comms_config::CommsConfig;
 use crate::drive_stall_config::DriveStallConfig;
+use crate::layout_rollout_config::LayoutRolloutConfig;
 use crate::ledger::{Intake, Ledger};
 use crate::retention_config::RetentionConfig;
 use crate::sw_update_config::SwUpdateConfig;
@@ -30,6 +31,9 @@ pub const DRIVE_STALL: &str = "drive_stall";
 
 /// Key of the two recording retention windows.
 pub const RETENTION: &str = "retention";
+
+/// Key of how the robots fetch a reserved layout.
+pub const LAYOUT_ROLLOUT: &str = "layout_rollout";
 
 /// How long a restore that could not read the database waits before trying again.
 const RESTORE_RETRY: Duration = Duration::from_secs(10);
@@ -71,6 +75,15 @@ pub struct StoredSwUpdate {
 pub struct StoredDriveStall {
     /// Seconds a robot holding a move may make no progress before its alarm.
     pub timeout_s: u64,
+}
+
+/// How the robots fetch a reserved layout, as stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredLayoutRollout {
+    /// Seconds the swap waits for the robots to hold the layout.
+    pub take_limit_s: u64,
+    /// Robots fetching at once.
+    pub fetches_at_once: u64,
 }
 
 /// The retention windows as stored.
@@ -161,6 +174,7 @@ pub fn spawn_restore(
     comms: Arc<CommsConfig>,
     sw_update: Arc<SwUpdateConfig>,
     drive_stall: Arc<DriveStallConfig>,
+    layout_rollout: Arc<LayoutRolloutConfig>,
     retention: Option<Arc<RetentionConfig>>,
 ) {
     let mut reached = match intake {
@@ -187,6 +201,7 @@ pub fn spawn_restore(
         };
         restore_sw_update(&ledger, &sw_update).await;
         restore_drive_stall(&ledger, &drive_stall).await;
+        restore_layout_rollout(&ledger, &layout_rollout).await;
         while !restore(&ledger, &comms, retention.as_deref()).await {
             tokio::time::sleep(RESTORE_RETRY).await;
         }
@@ -225,6 +240,25 @@ pub async fn restore_drive_stall(ledger: &Ledger, drive_stall: &DriveStallConfig
         Err(e) => tracing::warn!(
             "fleet settings: drive-stall limit unread ({e}); judging by {} s",
             drive_stall.timeout_s()
+        ),
+    }
+}
+
+/// Applies the saved layout rollout. One that cannot be read leaves the run on
+/// the values it has: they only pace the fetches and bound the swap's wait.
+pub async fn restore_layout_rollout(ledger: &Ledger, layout_rollout: &LayoutRolloutConfig) {
+    let _writes = write_lock().await;
+    match load::<StoredLayoutRollout>(ledger, LAYOUT_ROLLOUT).await {
+        Ok(Some(saved)) => {
+            if let Err(e) = layout_rollout.apply(saved.take_limit_s, saved.fetches_at_once) {
+                tracing::warn!("fleet settings: saved layout rollout refused ({e})");
+            }
+        }
+        Ok(None) => {}
+        Err(e) => tracing::warn!(
+            "fleet settings: layout rollout unread ({e}); {} at once, waiting {} s",
+            layout_rollout.fetches_at_once(),
+            layout_rollout.take_limit_s()
         ),
     }
 }

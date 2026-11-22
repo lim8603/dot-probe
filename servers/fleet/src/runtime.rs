@@ -53,9 +53,8 @@ use crate::estop_latch::{EstopLatch, LatchCause};
 use crate::fleet_core::{
     FleetCore, ProcessOutcome, RobotInput, TickReport, UnstartedOnStop, UpdateReadySignal,
 };
-use crate::layout_rollout::{
-    LAYOUT_FETCHES_AT_ONCE, LAYOUT_TAKE_LIMIT, LayoutRollout, RobotLayouts, RolloutPlan,
-};
+use crate::layout_rollout::{LayoutRollout, RobotLayouts, RolloutPlan};
+use crate::layout_rollout_config::LayoutRolloutConfig;
 use crate::mission::Mission;
 use crate::robot_handover::{InitIntent, SettingsNotice, SettingsTracker};
 use crate::session::RobotSession;
@@ -715,6 +714,9 @@ pub struct FleetRuntime {
     /// How long a robot holding a move may make no progress, which the REST
     /// surface writes and every tick applies.
     drive_stall: Arc<crate::drive_stall_config::DriveStallConfig>,
+    /// How many robots fetch a reserved layout at once and how long the swap
+    /// waits for them, which the REST surface writes and every tick applies.
+    layout_rollout_config: Arc<LayoutRolloutConfig>,
     /// The bundles robots fetch, which every tick keeps and the bundle listener
     /// serves.
     bundles: Arc<BundleShelf>,
@@ -948,7 +950,8 @@ pub const POLICY_KEYS_IGNORED_CODE: &str = "fleet_policy_keys_ignored";
 pub const SETTINGS_UNDELIVERED_CODE: &str = "robot_settings_undelivered";
 
 /// Alarm code of a robot that has not held the layout the fleet tells it for
-/// [`LAYOUT_TAKE_LIMIT`]: the reserved one it was told to fetch, or the current
+/// the rollout's wait ([`LayoutRolloutConfig::take_limit`]): the reserved one
+/// it was told to fetch, or the current
 /// one switched on. A `Warning`: until it matches, it gets no new work.
 pub const LAYOUT_NOT_TAKEN_CODE: &str = "robot_layout_not_taken";
 
@@ -1137,6 +1140,7 @@ impl FleetRuntime {
             comms: Arc::new(CommsConfig::default()),
             sw_update: Arc::default(),
             drive_stall: Arc::default(),
+            layout_rollout_config: Arc::default(),
             bundles: Arc::default(),
             dispatch_held: false,
             commit_wait: CommitWait::Open,
@@ -1150,7 +1154,7 @@ impl FleetRuntime {
             settings_syncs: SettingsTracker::default(),
             layout_rollout: LayoutRollout::default(),
             layout_plan: RolloutPlan::default(),
-            layout_syncs: SettingsTracker::shown_after(LAYOUT_TAKE_LIMIT),
+            layout_syncs: SettingsTracker::shown_after(LayoutRolloutConfig::default().take_limit()),
             rosters: HashMap::new(),
             catalogs: HashMap::new(),
             signal_tx: None,
@@ -2164,12 +2168,16 @@ impl FleetRuntime {
     /// ADR-087 D4.
     fn hold_swap_for_layouts(&mut self) {
         let robots = self.robot_layouts();
+        let take_limit = self.layout_rollout_config.take_limit();
+        let at_once =
+            usize::try_from(self.layout_rollout_config.fetches_at_once()).unwrap_or(usize::MAX);
+        self.layout_syncs.set_undelivered_after(take_limit);
         self.layout_plan = self.layout_rollout.plan(
             self.core.layout(),
             self.core.reserved_layout(),
             &robots,
-            LAYOUT_FETCHES_AT_ONCE,
-            LAYOUT_TAKE_LIMIT,
+            at_once,
+            take_limit,
             Instant::now(),
         );
         self.core.set_layouts_ready(self.layout_plan.swap_ready);
@@ -2177,8 +2185,8 @@ impl FleetRuntime {
 
     /// Tells each robot in the rollout the current layout and, while it is one
     /// of those fetching, the reserved one; again at the resend pace until it
-    /// holds them, and stands [`LAYOUT_NOT_TAKEN_CODE`] on one that goes
-    /// [`LAYOUT_TAKE_LIMIT`] without. The current layout counts once switched
+    /// holds them, and stands [`LAYOUT_NOT_TAKEN_CODE`] on one that goes the
+    /// rollout's wait without. The current layout counts once switched
     /// on, the reserved one once ready. Not waited on, like the handovers.
     /// See ADR-087 D4.
     ///
@@ -2848,6 +2856,12 @@ impl FleetRuntime {
     #[must_use]
     pub fn drive_stall_config(&self) -> Arc<crate::drive_stall_config::DriveStallConfig> {
         Arc::clone(&self.drive_stall)
+    }
+
+    /// The live layout rollout every tick applies; the REST surface writes it.
+    #[must_use]
+    pub fn layout_rollout_config(&self) -> Arc<LayoutRolloutConfig> {
+        Arc::clone(&self.layout_rollout_config)
     }
 
     /// The bundles robots fetch, kept by every tick; the bundle listener serves

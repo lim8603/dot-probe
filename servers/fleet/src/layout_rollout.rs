@@ -7,7 +7,8 @@
 //! connected robot holds the new layout, or until the limit has passed: one
 //! robot that cannot fetch does not hold the whole fleet's swap. A robot that
 //! does not match then stays out of new work by its readiness until it does.
-//! See ADR-087 D4.
+//! How many fetch at once and the limit are the site's
+//! ([`crate::layout_rollout_config`]). See ADR-087 D4.
 
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
@@ -15,13 +16,6 @@ use std::time::{Duration, Instant};
 use probe_fleet_interface::LayoutRef;
 use probe_world::BundleRef;
 use uuid::Uuid;
-
-/// How many robots fetch a reserved layout at once.
-pub const LAYOUT_FETCHES_AT_ONCE: usize = 4;
-
-/// How long a swap waits for the robots to hold a reserved layout, and how long
-/// a robot may go without the layout it is told before it is shown.
-pub const LAYOUT_TAKE_LIMIT: Duration = Duration::from_mins(1);
 
 /// A connected robot's layouts as it reports them. Robots that report no layout
 /// slots are left out: they drive without the check (ADR-087 D7).

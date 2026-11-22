@@ -1,5 +1,6 @@
 //! The settings an administrator changes while the fleet runs (`/config/comms`,
-//! `/config/sw-update`, `/config/drive-stall`, the retention windows): saved to the fleet database before they apply, and
+//! `/config/sw-update`, `/config/drive-stall`, `/config/layout-rollout`, the
+//! retention windows): saved to the fleet database before they apply, and
 //! applied again by the next run, which is what lets a pair's standby take over
 //! with them.
 //!
@@ -19,8 +20,9 @@ use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
 use probe_fleet_server::comms_config::CommsConfig;
 use probe_fleet_server::drive_stall_config::DriveStallConfig;
 use probe_fleet_server::fleet_settings::{
-    self, StoredComms, StoredDriveStall, StoredRetention, StoredSwUpdate,
+    self, StoredComms, StoredDriveStall, StoredLayoutRollout, StoredRetention, StoredSwUpdate,
 };
+use probe_fleet_server::layout_rollout_config::LayoutRolloutConfig;
 use probe_fleet_server::ledger::{Intake, Ledger};
 use probe_fleet_server::retention_config::RetentionConfig;
 use probe_fleet_server::serve::{ReplaySources, RunInfo, ws_router};
@@ -322,6 +324,87 @@ async fn the_drive_stall_limit_reads_for_anyone_and_changes_for_an_administrator
     assert_eq!(drive_stall.timeout_ms(), 60_000);
 }
 
+/// Anyone signed in reads how the robots fetch a reserved layout and the
+/// ranges; only an administrator changes it, and only with both values in
+/// range.
+#[tokio::test]
+async fn the_layout_rollout_reads_for_anyone_and_changes_for_an_administrator() {
+    let rollout = Arc::new(LayoutRolloutConfig::default());
+    let port = serve_run(
+        Intake::Volatile,
+        RunInfo {
+            layout_rollout: Arc::clone(&rollout),
+            ..RunInfo::default()
+        },
+    )
+    .await;
+    let at = |method, json: String, role: Option<&str>| {
+        let bearer = role.map(token);
+        async move {
+            request_at(
+                port,
+                "/config/layout-rollout",
+                method,
+                &json,
+                bearer.as_deref(),
+            )
+            .await
+        }
+    };
+
+    assert_eq!(at("GET", String::new(), None).await.0, 401);
+    let (status, body) = at("GET", String::new(), Some("Operator")).await;
+    assert_eq!(status, 200);
+    for field in [
+        "\"take_limit_s\":120",
+        "\"min_take_limit_s\":30",
+        "\"max_take_limit_s\":900",
+        "\"default_take_limit_s\":120",
+        "\"fetches_at_once\":8",
+        "\"min_fetches_at_once\":1",
+        "\"max_fetches_at_once\":32",
+        "\"default_fetches_at_once\":8",
+    ] {
+        assert!(body.contains(field), "{field} in {body}");
+    }
+
+    let both = |limit: u64, at_once: u64| {
+        format!(r#"{{"take_limit_s":{limit},"fetches_at_once":{at_once}}}"#)
+    };
+    assert_eq!(at("PUT", both(60, 4), Some("Manager")).await.0, 403);
+    for (limit, at_once) in [(29, 4), (901, 4), (60, 0), (60, 33)] {
+        assert_eq!(
+            at("PUT", both(limit, at_once), Some("Administrator"))
+                .await
+                .0,
+            400,
+            "{limit} s, {at_once} at once"
+        );
+    }
+    assert_eq!(
+        at(
+            "PUT",
+            r#"{"take_limit_s":60}"#.to_owned(),
+            Some("Administrator")
+        )
+        .await
+        .0,
+        400,
+        "both values or neither"
+    );
+    assert_eq!(
+        (rollout.take_limit_s(), rollout.fetches_at_once()),
+        (120, 8),
+        "refusals change nothing"
+    );
+
+    let (status, body) = at("PUT", both(60, 4), Some("Administrator")).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("\"take_limit_s\":60"), "{body}");
+    assert!(body.contains("\"fetches_at_once\":4"), "{body}");
+    assert_eq!((rollout.take_limit_s(), rollout.fetches_at_once()), (60, 4));
+}
+
 /// A fleet whose database is configured but not reached cannot keep the value,
 /// so it does not take it.
 #[tokio::test]
@@ -441,6 +524,42 @@ async fn a_saved_change_is_applied_by_the_next_run() {
         next_drive_stall.timeout_s(),
         90,
         "the next run judges a stalled robot by the saved limit"
+    );
+
+    let port = serve_run(
+        Intake::Ledger(ledger.clone()),
+        RunInfo {
+            layout_rollout: Arc::new(LayoutRolloutConfig::default()),
+            ..RunInfo::default()
+        },
+    )
+    .await;
+    let (status, _) = request_at(
+        port,
+        "/config/layout-rollout",
+        "PUT",
+        r#"{"take_limit_s":300,"fetches_at_once":2}"#,
+        Some(&admin),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let saved: Option<StoredLayoutRollout> =
+        fleet_settings::load(&ledger, fleet_settings::LAYOUT_ROLLOUT)
+            .await
+            .unwrap();
+    assert_eq!(
+        saved,
+        Some(StoredLayoutRollout {
+            take_limit_s: 300,
+            fetches_at_once: 2,
+        })
+    );
+    let next_rollout = LayoutRolloutConfig::default();
+    fleet_settings::restore_layout_rollout(&ledger, &next_rollout).await;
+    assert_eq!(
+        (next_rollout.take_limit_s(), next_rollout.fetches_at_once()),
+        (300, 2),
+        "the next run rolls a layout out by the saved values"
     );
 
     let dir = std::env::temp_dir().join(format!("probe-fleet-settings-{}", Uuid::new_v4()));

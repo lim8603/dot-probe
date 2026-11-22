@@ -54,6 +54,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/config/layout-rollout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `GET /config/layout-rollout` — how the robots fetch a reserved world's
+         *     layout: how many at once, and how long the swap waits for them, with the
+         *     accepted ranges. Any access token reads.
+         */
+        get: operations["config_layout_rollout_get_doc"];
+        /**
+         * `PUT /config/layout-rollout` — set how the robots fetch a reserved layout.
+         *     Administrator and above only; saved to the fleet database first, then
+         *     applied on the next tick.
+         */
+        put: operations["config_layout_rollout_put_doc"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/config/retention": {
         parameters: {
             query?: never;
@@ -1158,6 +1184,71 @@ export interface components {
          * @enum {string}
          */
         LadenYield: "gives_way" | "holds";
+        /**
+         * @description `GET /config/layout-rollout` response (also what a successful `PUT`
+         *     echoes): how the robots fetch a reserved world's layout, with the accepted
+         *     ranges.
+         */
+        LayoutRolloutSettings: {
+            /**
+             * Format: int64
+             * @description The number a fleet runs with when none was saved.
+             */
+            default_fetches_at_once: number;
+            /**
+             * Format: int64
+             * @description The wait a fleet runs with when none was saved, in seconds.
+             */
+            default_take_limit_s: number;
+            /**
+             * Format: int64
+             * @description Robots fetching the new layout at once.
+             */
+            fetches_at_once: number;
+            /**
+             * Format: int64
+             * @description Most accepted at once.
+             */
+            max_fetches_at_once: number;
+            /**
+             * Format: int64
+             * @description Longest accepted wait, in seconds.
+             */
+            max_take_limit_s: number;
+            /**
+             * Format: int64
+             * @description Fewest accepted at once.
+             */
+            min_fetches_at_once: number;
+            /**
+             * Format: int64
+             * @description Shortest accepted wait, in seconds.
+             */
+            min_take_limit_s: number;
+            /**
+             * Format: int64
+             * @description Seconds a world swap waits for the connected robots to hold the new
+             *     layout; also how long a robot may go without the layout it is told
+             *     before its alarm.
+             */
+            take_limit_s: number;
+        };
+        /**
+         * @description `PUT /config/layout-rollout` request body: both values, each within the
+         *     range the `GET` reports.
+         */
+        LayoutRolloutSettingsUpdate: {
+            /**
+             * Format: int64
+             * @description New number fetching at once.
+             */
+            fetches_at_once: number;
+            /**
+             * Format: int64
+             * @description New wait in seconds.
+             */
+            take_limit_s: number;
+        };
         /**
          * @description A robot's wireless link sample as the console shows it. A value the robot
          *     could not read is `None`.
@@ -2274,6 +2365,92 @@ export interface operations {
                 };
             };
             /** @description A value outside the range, or a malformed body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing, invalid, or non-access bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authenticated but below Administrator */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not saved; nothing changed */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The fleet database is configured but not reached */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    config_layout_rollout_get_doc: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The layout rollout and its ranges. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LayoutRolloutSettings"];
+                };
+            };
+            /** @description Missing, invalid, or non-access bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    config_layout_rollout_put_doc: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LayoutRolloutSettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description Updated settings (same shape as the GET). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LayoutRolloutSettings"];
+                };
+            };
+            /** @description A value outside its range, or a malformed body */
             400: {
                 headers: {
                     [name: string]: unknown;

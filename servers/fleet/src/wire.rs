@@ -1578,6 +1578,41 @@ pub struct DriveStallSettingsUpdate {
     pub timeout_s: u64,
 }
 
+/// `GET /config/layout-rollout` response (also what a successful `PUT`
+/// echoes): how the robots fetch a reserved world's layout, with the accepted
+/// ranges.
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct LayoutRolloutSettings {
+    /// Seconds a world swap waits for the connected robots to hold the new
+    /// layout; also how long a robot may go without the layout it is told
+    /// before its alarm.
+    pub take_limit_s: u64,
+    /// Shortest accepted wait, in seconds.
+    pub min_take_limit_s: u64,
+    /// Longest accepted wait, in seconds.
+    pub max_take_limit_s: u64,
+    /// The wait a fleet runs with when none was saved, in seconds.
+    pub default_take_limit_s: u64,
+    /// Robots fetching the new layout at once.
+    pub fetches_at_once: u64,
+    /// Fewest accepted at once.
+    pub min_fetches_at_once: u64,
+    /// Most accepted at once.
+    pub max_fetches_at_once: u64,
+    /// The number a fleet runs with when none was saved.
+    pub default_fetches_at_once: u64,
+}
+
+/// `PUT /config/layout-rollout` request body: both values, each within the
+/// range the `GET` reports.
+#[derive(Clone, Copy, Debug, serde::Deserialize, ToSchema)]
+pub struct LayoutRolloutSettingsUpdate {
+    /// New wait in seconds.
+    pub take_limit_s: u64,
+    /// New number fetching at once.
+    pub fetches_at_once: u64,
+}
+
 /// Where a fleet run stands in its boot sequence. Before the
 /// handover no order is taken; the process is not listening while it loads.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, ToSchema)]

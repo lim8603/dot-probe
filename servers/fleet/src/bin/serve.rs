@@ -1115,6 +1115,7 @@ fn spawn_settings_restore(
         std::sync::Arc::clone(&handle.comms),
         std::sync::Arc::clone(&handle.sw_update),
         std::sync::Arc::clone(&handle.drive_stall),
+        std::sync::Arc::clone(&handle.layout_rollout),
         retention.cloned(),
     );
     probe_fleet_server::estop_latch::spawn_keeper(

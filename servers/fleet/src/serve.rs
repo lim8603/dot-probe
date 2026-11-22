@@ -430,6 +430,9 @@ pub struct FleetServerHandle {
     pub sw_update: Arc<crate::sw_update_config::SwUpdateConfig>,
     /// The run's drive-stall limit, which the REST surface reads and writes.
     pub drive_stall: Arc<crate::drive_stall_config::DriveStallConfig>,
+    /// How the run's robots fetch a reserved layout, which the REST surface
+    /// reads and writes.
+    pub layout_rollout: Arc<crate::layout_rollout_config::LayoutRolloutConfig>,
     /// The run's emergency stop latch, which the REST surface releases.
     pub estop_latch: Arc<crate::estop_latch::EstopLatch>,
     /// The furthest sim time (ms) the loop has ticked to. Raised only: the sim
@@ -598,6 +601,7 @@ pub fn spawn_fleet_loop(
     let comms = runtime.comms();
     let sw_update = runtime.sw_update_config();
     let drive_stall = runtime.drive_stall_config();
+    let layout_rollout = runtime.layout_rollout_config();
     let estop_latch = runtime.estop_latch();
     let publish_status = move |runtime: &FleetRuntime| {
         status_tx.send_if_modified(|current| {
@@ -891,6 +895,7 @@ pub fn spawn_fleet_loop(
         comms,
         sw_update,
         drive_stall,
+        layout_rollout,
         estop_latch,
         reached_ms,
     }
@@ -3672,6 +3677,8 @@ pub struct RunInfo {
     pub sw_update: Arc<crate::sw_update_config::SwUpdateConfig>,
     /// The run's drive-stall limit: `/config/drive-stall`.
     pub drive_stall: Arc<crate::drive_stall_config::DriveStallConfig>,
+    /// How the run's robots fetch a reserved layout: `/config/layout-rollout`.
+    pub layout_rollout: Arc<crate::layout_rollout_config::LayoutRolloutConfig>,
     /// The run's emergency stop latch: `/estop/release`.
     pub estop_latch: Arc<crate::estop_latch::EstopLatch>,
     /// The furthest sim time (ms) the run has ticked to: which run a rewind
@@ -3689,6 +3696,7 @@ impl Default for RunInfo {
             comms: Arc::default(),
             sw_update: Arc::default(),
             drive_stall: Arc::default(),
+            layout_rollout: Arc::default(),
             estop_latch: Arc::default(),
             reached_ms: Arc::default(),
         }
@@ -3772,6 +3780,12 @@ pub fn ws_router(
             "/config/drive-stall",
             get(config_drive_stall_get_handler)
                 .put(config_drive_stall_put_handler)
+                .options(retention_preflight),
+        )
+        .route(
+            "/config/layout-rollout",
+            get(config_layout_rollout_get_handler)
+                .put(config_layout_rollout_put_handler)
                 .options(retention_preflight),
         )
         .route(
@@ -5545,6 +5559,117 @@ async fn config_drive_stall_put_handler(
     with_cors(axum::Json(drive_stall_settings_body(&state.run.drive_stall)).into_response())
 }
 
+/// The `/config/layout-rollout` body for the values the run decides by now.
+fn layout_rollout_settings_body(
+    config: &crate::layout_rollout_config::LayoutRolloutConfig,
+) -> crate::wire::LayoutRolloutSettings {
+    use crate::layout_rollout_config::{
+        DEFAULT_FETCHES_AT_ONCE, DEFAULT_TAKE_LIMIT_S, MAX_FETCHES_AT_ONCE, MAX_TAKE_LIMIT_S,
+        MIN_FETCHES_AT_ONCE, MIN_TAKE_LIMIT_S,
+    };
+    crate::wire::LayoutRolloutSettings {
+        take_limit_s: config.take_limit_s(),
+        min_take_limit_s: MIN_TAKE_LIMIT_S,
+        max_take_limit_s: MAX_TAKE_LIMIT_S,
+        default_take_limit_s: DEFAULT_TAKE_LIMIT_S,
+        fetches_at_once: config.fetches_at_once(),
+        min_fetches_at_once: MIN_FETCHES_AT_ONCE,
+        max_fetches_at_once: MAX_FETCHES_AT_ONCE,
+        default_fetches_at_once: DEFAULT_FETCHES_AT_ONCE,
+    }
+}
+
+/// Serve `GET /config/layout-rollout` — how the robots fetch a reserved layout
+/// and the accepted ranges. Any access token reads.
+async fn config_layout_rollout_get_handler(
+    State(state): State<WsState>,
+    headers: HeaderMap,
+) -> AxumResponse {
+    let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
+    if let Err(e) = state.auth.authenticate_bearer(authorization) {
+        tracing::warn!("/config/layout-rollout request refused: {e}");
+        return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response());
+    }
+    with_cors(axum::Json(layout_rollout_settings_body(&state.run.layout_rollout)).into_response())
+}
+
+/// Serve `PUT /config/layout-rollout` — set how the robots fetch a reserved
+/// layout. Administrator and above only; saved before it applies, as
+/// `PUT /config/comms`.
+async fn config_layout_rollout_put_handler(
+    State(state): State<WsState>,
+    headers: HeaderMap,
+    body: Result<
+        axum::Json<crate::wire::LayoutRolloutSettingsUpdate>,
+        axum::extract::rejection::JsonRejection,
+    >,
+) -> AxumResponse {
+    let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
+    let claims = match state.auth.authenticate_bearer(authorization) {
+        Ok(claims) => claims,
+        Err(e) => {
+            tracing::warn!("/config/layout-rollout write refused: {e}");
+            return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response());
+        }
+    };
+    if !crate::ws_auth::role_at_least_administrator(&claims.role) {
+        return with_cors(
+            (
+                StatusCode::FORBIDDEN,
+                "changing the layout rollout requires Administrator",
+            )
+                .into_response(),
+        );
+    }
+    let axum::Json(update) = match body {
+        Ok(body) => body,
+        Err(e) => return with_cors((StatusCode::BAD_REQUEST, e.body_text()).into_response()),
+    };
+    if let Err(e) = crate::layout_rollout_config::check(update.take_limit_s, update.fetches_at_once)
+    {
+        return with_cors((StatusCode::BAD_REQUEST, e.to_string()).into_response());
+    }
+    let ledger = match state.intake.current() {
+        crate::ledger::Intake::Ledger(ledger) => Some(ledger),
+        crate::ledger::Intake::Volatile => None,
+        crate::ledger::Intake::Unavailable | crate::ledger::Intake::Connecting(_) => {
+            return with_cors(
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "the fleet database is not reached; the setting could not be kept",
+                )
+                    .into_response(),
+            );
+        }
+    };
+    let _writes = crate::fleet_settings::write_lock().await;
+    if let Some(ledger) = ledger {
+        let stored = crate::fleet_settings::StoredLayoutRollout {
+            take_limit_s: update.take_limit_s,
+            fetches_at_once: update.fetches_at_once,
+        };
+        if let Err(e) =
+            crate::fleet_settings::save(&ledger, crate::fleet_settings::LAYOUT_ROLLOUT, &stored)
+                .await
+        {
+            tracing::error!("/config/layout-rollout could not persist: {e}");
+            return with_cors(
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "the layout rollout could not be saved; nothing changed",
+                )
+                    .into_response(),
+            );
+        }
+    }
+    // Checked above, so this cannot refuse.
+    let _ = state
+        .run
+        .layout_rollout
+        .apply(update.take_limit_s, update.fetches_at_once);
+    with_cors(axum::Json(layout_rollout_settings_body(&state.run.layout_rollout)).into_response())
+}
+
 /// Bearer-check a `/config/retention` request and hand back the live config, or
 /// the finished refusal (401 no token, 503 recording/config disabled). Reads
 /// take any access token — the same rule as `/timeline`.
@@ -6003,6 +6128,7 @@ pub async fn serve(
             comms: Arc::clone(&handle.comms),
             sw_update: Arc::clone(&handle.sw_update),
             drive_stall: Arc::clone(&handle.drive_stall),
+            layout_rollout: Arc::clone(&handle.layout_rollout),
             estop_latch: Arc::clone(&handle.estop_latch),
             reached_ms: Arc::clone(&handle.reached_ms),
         },
