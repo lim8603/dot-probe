@@ -228,6 +228,9 @@ export default function PayloadsView() {
   // The tab below the properties, per payload: picking another payload opens its instances.
   const [tabFor, setTabFor] = useState<{ id: string; tab: string } | null>(null);
   const tab = selectedPayload && tabFor?.id === selectedPayload.id ? tabFor.tab : 'instances';
+  // The end of the tab row, where the instances tab puts its add button (next to the tab that names
+  // the list, rather than on a row of its own under it).
+  const [tabAction, setTabAction] = useState<HTMLElement | null>(null);
 
   const tags = usePayloadTags();
   const models = useRobotModels();
@@ -635,6 +638,7 @@ export default function PayloadsView() {
             value: tab,
             onChange: (key) => setTabFor({ id: selectedPayload.id, tab: key }),
             placement: 'body',
+            trailing: <Box ref={setTabAction} sx={{ display: 'flex', flex: 'none' }} />,
             items: [
               {
                 key: 'instances',
@@ -710,7 +714,7 @@ export default function PayloadsView() {
               key={selectedPayload.id}
               payload={selectedPayload}
               canWrite={canWrite}
-              namedByTab={{ count: selectedPayload.instance_count, onCountDrift: crud.refresh }}
+              namedByTab={{ count: selectedPayload.instance_count, onCountDrift: crud.refresh, addSlot: tabAction }}
             />
           ) : (
             // Untracked type: one line of text where the instance list would be.

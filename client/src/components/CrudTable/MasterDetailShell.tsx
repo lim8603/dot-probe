@@ -101,6 +101,8 @@ export interface MasterDetailShellProps {
     onChange: (key: string) => void;
     items: { key: string; label: string; count?: number }[];
     placement?: 'header' | 'body';
+    /** End of the tab row, for the open tab's own action (its list's add button). */
+    trailing?: ReactNode;
   };
   /**
    * Editing: an "Editing" chip shows next to the title and the header edit button hides (editing
@@ -193,28 +195,37 @@ export default function MasterDetailShell({
   const hasBody = children !== undefined && children !== null && children !== false;
   const tabRow = tabs && (
     // The tab row doubles as the underline of what stands above it (a single border-bottom).
-    <Tabs
-      value={tabs.value}
-      onChange={(_, value: string) => tabs.onChange(value)}
-      sx={{ px: 1.25, minHeight: 40, borderBottom: 1, borderColor: 'divider', flex: 'none' }}
+    <Stack
+      direction="row"
+      alignItems="center"
+      spacing={1}
+      sx={{ px: 1.25, borderBottom: 1, borderColor: 'divider', flex: 'none' }}
     >
-      {tabs.items.map((item) => (
-        <Tab
-          key={item.key}
-          value={item.key}
-          data-testid={`detail-tab-${item.key}`}
-          sx={{ minHeight: 40, py: 0, fontSize: fs.label, fontWeight: 700 }}
-          label={
-            <Stack direction="row" spacing={0.75} alignItems="center">
-              <span>{item.label}</span>
-              {item.count !== undefined && (
-                <CountChip count={item.count} />
-              )}
-            </Stack>
-          }
-        />
-      ))}
-    </Tabs>
+      <Tabs
+        value={tabs.value}
+        onChange={(_, value: string) => tabs.onChange(value)}
+        sx={{ minHeight: 40, flex: 1, minWidth: 0 }}
+      >
+        {tabs.items.map((item) => (
+          <Tab
+            key={item.key}
+            value={item.key}
+            data-testid={`detail-tab-${item.key}`}
+            sx={{ minHeight: 40, py: 0, fontSize: fs.label, fontWeight: 700 }}
+            label={
+              <Stack direction="row" spacing={0.75} alignItems="center">
+                <span>{item.label}</span>
+                {item.count !== undefined && (
+                  <CountChip count={item.count} />
+                )}
+              </Stack>
+            }
+          />
+        ))}
+      </Tabs>
+      {/* Its right edge lines up with the body's and with the header's edit button. */}
+      {tabs.trailing && <Box sx={{ display: 'flex', flex: 'none', pr: 1.25 }}>{tabs.trailing}</Box>}
+    </Stack>
   );
   return (
     <Stack sx={{ height: '100%', minHeight: 0 }}>
