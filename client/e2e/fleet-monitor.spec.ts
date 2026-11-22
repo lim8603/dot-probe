@@ -2573,7 +2573,8 @@ test('fleet serving no solution yet - nothing is covered', async ({ page }) => {
 
   // Judged only after the status was answered, so an absent cover is not just an unread one.
   await expect.poll(() => answered).toBeGreaterThan(0);
-  await expect(page.getByTestId('fleet-connection')).toContainText(ko.live.connectedTo.split('{{name}}')[1].trim());
+  // Served as it should be: no connection line, the picker's live chip says it.
+  await expect(page.getByTestId('fleet-connection')).toHaveCount(0);
   await expect(page.getByTestId('fleet-served-elsewhere')).toHaveCount(0);
 });
 
@@ -2586,6 +2587,8 @@ test('fleet unreachable - counts read as unknown, not zero, and adding an order 
   await expect(ops.locator('[data-stat="alarm"]')).toContainText('—');
   await expect(ops.locator('[data-stat="robot"]')).toContainText('—');
   await expect(page.locator('[data-primary-action]')).toBeDisabled();
+  // The live chip names the floor, not the link to its fleet: a lost link keeps a line of its own.
+  await expect(page.getByTestId('fleet-connection')).toBeVisible();
 });
 
 test('the all tab counts standing alarms, the same number the top bar bell shows', async ({ page }) => {
@@ -2875,6 +2878,36 @@ test('monitor - following a robot keeps it in place, turns the map with its head
   // A robot with no position cannot be followed, and the button says so.
   socket!.send(frame({ robots: [{ ...READY_ROBOT, x: 0, y: 0, theta: 0, localized: false }] }));
   await expect(page.locator('[data-popup-follow]')).toBeDisabled();
+});
+
+test('monitor - following a robot names its operating mode, automatic included', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const live = await seedLiveSolution(request, cleanup);
+  let socket: { send(message: string): void } | null = null;
+  // `run_state` present: a frame from after the mode got an axis of its own.
+  const automatic = { ...READY_ROBOT, ...INSIDE_SITE, mode: 'Automatic', run_state: 'Idle' };
+  await page.routeWebSocket(WS_URL, (ws) => {
+    socket = ws;
+    ws.send(frame({ robots: [automatic] }));
+  });
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+  await page.locator('[data-chip="robot"]').click();
+  await page.getByRole('option').filter({ hasText: READY_ROBOT.serial_number }).click();
+  await page.locator('[data-popup-follow]').click();
+
+  const nav = page.locator('[data-navigation]');
+  const mode = nav.locator('[data-robot-mode]');
+  await expect(mode).toHaveText(ko.mode.Automatic);
+
+  // A person turns the key: the tag follows.
+  socket!.send(frame({ robots: [{ ...automatic, mode: 'Manual' }] }));
+  await expect(mode).toHaveText(ko.mode.Manual);
+  socket!.send(frame({ robots: [{ ...automatic, mode: 'Maintenance' }] }));
+  await expect(mode).toHaveText(ko.mode.Maintenance);
 });
 
 test('monitor - while following, the nearest node band says how far the node lies and how far to turn, and turns green on it', async ({

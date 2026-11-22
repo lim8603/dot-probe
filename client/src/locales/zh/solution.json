@@ -346,6 +346,7 @@
       "usernameHelp": "用于登录的唯一名称",
       "role": "角色",
       "password": "密码",
+      "passwordConfirm": "确认密码",
       "passwordHelp": "至少 {{min}} 个字符"
     },
     "validation": {
@@ -1366,6 +1367,8 @@
       "model_tipping_computable": "机器人型号倾覆计算数据已填写",
       "battery_swap_enough": "备用电池数",
       "deviation_limits_set": "偏离阈值已填写",
+      "policy_valid": "策略值在词汇与范围内",
+      "policy_keys_known": "策略中无未知键",
       "live_fleet": "实机调度",
       "route_connected": "路径图连通",
       "links_unique": "每对节点一条链路",
@@ -1437,6 +1440,12 @@
       },
       "deviation_limits_set": {
         "pass": "每个行驶的机器人型号都已填写路径偏离距离和航向误差"
+      },
+      "policy_valid": {
+        "pass": "策略的所有值都在调度可接受的词汇与范围内"
+      },
+      "policy_keys_known": {
+        "pass": "策略的所有键都是调度选项"
       },
       "live_fleet": {
         "pass": "所选调度成为该背景的实机调度"
@@ -2737,6 +2746,8 @@
   },
   "server": {
     "gate": {
+      "policy_invalid": "调度拒绝此策略：{{reason}} — 修正该值之前调度不会接受交接",
+      "policy_unknown_keys": "存在不属于任何调度选项的键：{{keys}} — 调度接收策略但不读取这些键",
       "job_templates_without_steps": "{{count}} 个作业模板没有车队可执行的步骤：{{names}} — 至少添加一个步骤，才能用它接收订单",
       "payload_weight_missing": "{{count}} 个载荷没有重量：{{names}} — 机器人按载荷重量决定加减速，并据此判断是否超载；请在载荷主数据中填写重量",
       "payloads_not_declared": "此方案未声明要搬运的载荷 — 请在“组成”页的“载荷”中选择",

@@ -8,7 +8,7 @@ repository.workspace = true
 description = "Fleet Server: orchestration domain (Mission, Task DAG, Order), tick runtime, and serve edges"
 
 [dependencies]
-probe-fleet-interface = { path = "../../ports/probe-fleet-interface" }
+probe-fleet-interface = { path = "../../ports/probe-fleet-interface", features = ["openapi"] }
 probe-orchestration = { path = "../../ports/probe-orchestration" }
 probe-charger = { path = "../../ports/probe-charger" }
 probe-host-interface = { path = "../../ports/probe-host-interface" }

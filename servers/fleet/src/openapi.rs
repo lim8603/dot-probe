@@ -193,6 +193,23 @@ fn config_comms_get_doc() {}
 #[allow(dead_code, clippy::unused_unit)]
 fn config_sw_update_get_doc() {}
 
+/// `GET /policy/applied` — the site's policy as the fleet acts on it now (every
+/// key filled in, the defaults before any hand-over), the solution that brought
+/// it and when, the keys it left unread, what a graceful stop does with
+/// unstarted work, and the deployment's route-cost values. Any access token
+/// reads.
+#[utoipa::path(
+    get,
+    path = "/policy/applied",
+    responses(
+        (status = 200, description = "The policy applied now and where it came from.", body = wire::AppliedPolicyBody),
+        (status = 401, description = "Missing, invalid, or non-access bearer token"),
+        (status = 503, description = "The fleet loop is not running")
+    )
+)]
+#[allow(dead_code, clippy::unused_unit)]
+fn policy_applied_doc() {}
+
 /// `PUT /config/sw-update` — set the software-update time limit. Administrator
 /// and above only; saved to the fleet database first, then applied on the next
 /// tick.
@@ -539,6 +556,7 @@ fn submit_order_doc() {}
         config_comms_get_doc,
         config_comms_put_doc,
         config_sw_update_get_doc,
+        policy_applied_doc,
         config_sw_update_put_doc,
         config_drive_stall_get_doc,
         config_drive_stall_put_doc,
@@ -592,6 +610,27 @@ fn submit_order_doc() {}
         wire::CommsSettings,
         wire::CommsUpdate,
         wire::SwUpdateSettings,
+        wire::AppliedPolicyBody,
+        wire::RouteCostBody,
+        wire::DriveTimesBody,
+        wire::BusyWeightsBody,
+        probe_fleet_interface::policy::PolicyDocument,
+        probe_fleet_interface::policy::PayloadHold,
+        probe_fleet_interface::policy::Charge,
+        probe_fleet_interface::policy::Work,
+        probe_fleet_interface::policy::Traffic,
+        probe_fleet_interface::policy::Stop,
+        probe_fleet_interface::policy::Restart,
+        probe_fleet_interface::policy::EvidenceGrade,
+        probe_fleet_interface::policy::ExceptionReport,
+        probe_fleet_interface::policy::HeldOnStop,
+        probe_fleet_interface::policy::TargetNaming,
+        probe_fleet_interface::policy::ChargeDone,
+        probe_fleet_interface::policy::WorkDone,
+        probe_fleet_interface::policy::LadenYield,
+        probe_fleet_interface::policy::GiveWayTo,
+        probe_fleet_interface::policy::UnstartedOnStop,
+        probe_fleet_interface::policy::Quarantine,
         wire::SwUpdateSettingsUpdate,
         wire::DriveStallSettings,
         wire::DriveStallSettingsUpdate,

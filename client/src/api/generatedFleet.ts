@@ -314,6 +314,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/policy/applied": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `GET /policy/applied` — the site's policy as the fleet acts on it now (every
+         *     key filled in, the defaults before any hand-over), the solution that brought
+         *     it and when, the keys it left unread, what a graceful stop does with
+         *     unstarted work, and the deployment's route-cost values. Any access token
+         *     reads.
+         */
+        get: operations["policy_applied_doc"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/rewind/manifest": {
         parameters: {
             query?: never;
@@ -574,6 +597,36 @@ export interface components {
             /** @description Who it is about: a robot's runtime id, an order id, or `fleet`. */
             source: string;
         };
+        /**
+         * @description `GET /policy/applied` response: the site's policy as the fleet acts on it
+         *     now, where it came from, and the deployment's route-cost values beside it.
+         *     A run's record keeps this so the run can be made again from the solution
+         *     version and these values.
+         */
+        AppliedPolicyBody: {
+            /**
+             * Format: int64
+             * @description When it was applied, Unix ms (UTC); `None` before any hand-over.
+             */
+            applied_at_ms?: number | null;
+            /** @description Keys the policy holds that the fleet does not know, left unread. */
+            ignored: string[];
+            /**
+             * @description The policy, every key filled in: the defaults until a solution hands
+             *     over.
+             */
+            policy: components["schemas"]["PolicyDocument"];
+            /** @description The deployment's route-cost values (ADR-109), which no policy sets. */
+            route_cost: components["schemas"]["RouteCostBody"];
+            /** @description The solution whose hand-over brought it; `None` before any did. */
+            solution?: string | null;
+            /**
+             * @description What a graceful stop does with unstarted work now: the policy's
+             *     `stop.unstarted` where it says, the deployment's value where it does
+             *     not.
+             */
+            stop_unstarted: components["schemas"]["UnstartedOnStop"];
+        };
         /** @description One axis's limit and what set it. */
         AxisLimitLive: {
             /**
@@ -603,6 +656,75 @@ export interface components {
          * @enum {string}
          */
         BootPhase: "standby" | "standby_incompatible" | "standby_manual" | "awaiting_handover" | "reclaiming" | "serving" | "stopping";
+        /** @description What each thing in a route's way adds, ms. */
+        BusyWeightsBody: {
+            /**
+             * Format: int32
+             * @description A robot bound for a node.
+             */
+            bound_ms: number;
+            /**
+             * Format: int32
+             * @description The most a link or node adds.
+             */
+            cap_ms: number;
+            /**
+             * Format: int32
+             * @description How long one reading is used.
+             */
+            every_ms: number;
+            /**
+             * Format: int32
+             * @description A robot driving the same way ahead.
+             */
+            following_ms: number;
+            /**
+             * Format: int32
+             * @description A robot driving the other way.
+             */
+            opposing_ms: number;
+            /**
+             * Format: int32
+             * @description A robot standing on a node or link.
+             */
+            standing_ms: number;
+            /**
+             * Format: int32
+             * @description Each turn at a zone waited for.
+             */
+            zone_turn_ms: number;
+        };
+        /** @description `charge`: when robots charge and what they do once charged. */
+        Charge: {
+            /**
+             * Format: double
+             * @description State of charge (0 – 1) at or below which an idle robot is sent to
+             *     charge.
+             * @default 0.3
+             */
+            low_soc: number;
+            /**
+             * Format: double
+             * @description The least state of charge (0 – 1) a charging robot needs to be let go
+             *     for work no other robot can take.
+             * @default 0.8
+             */
+            release_for_work_soc: number;
+            /**
+             * Format: double
+             * @description State of charge (0 – 1) at which a charge ends and the charger is let
+             *     go. Above `low_soc`.
+             * @default 0.9
+             */
+            target_soc: number;
+            /** @default wait_node */
+            when_done: components["schemas"]["ChargeDone"];
+        };
+        /**
+         * @description Where a robot goes once its charge is done and it has no work. See ADR-095.
+         * @enum {string}
+         */
+        ChargeDone: "wait_node" | "stay";
         /** @description One charge station's live state for the console's equipment status colouring. */
         ChargerLive: {
             /**
@@ -776,12 +898,42 @@ export interface components {
              */
             timeout_s: number;
         };
+        /** @description How a drive grade spends time on a route. */
+        DriveTimesBody: {
+            /**
+             * Format: int32
+             * @description Speed on a link whose limit allows it, mm/s.
+             */
+            cruise_mm_s: number;
+            /**
+             * Format: int32
+             * @description A turn's cost beyond the turning, ms.
+             */
+            stop_ms: number;
+            /**
+             * Format: int32
+             * @description Turning one radian on a node, ms.
+             */
+            turn_ms_per_rad: number;
+        };
         /**
          * @description Which timeline lane an event belongs to — the console's filter chips
          *     (all, order, mission, robot, alarm).
          * @enum {string}
          */
         EventCategory: "Order" | "Mission" | "Robot" | "Alarm" | "System";
+        /**
+         * @description The lowest evidence accepted that a held payload is still aboard (ADR-035).
+         *     Inference from the mission's progress is L3; with the default L2 a cleared
+         *     cause waits for a person to confirm the resume.
+         * @enum {string}
+         */
+        EvidenceGrade: "L1" | "L2" | "L3";
+        /**
+         * @description Whether the upstream hears that an order is held.
+         * @enum {string}
+         */
+        ExceptionReport: "silent" | "notify";
         /**
          * @description One domain event, flattened for the console timeline (`fleet.events`).
          *
@@ -910,6 +1062,11 @@ export interface components {
             /** @description Occupied/reserved zones this tick. Empty when no world is configured. */
             zones: components["schemas"]["ZoneLive"][];
         };
+        /**
+         * @description Where a robot giving way to others it faces steps aside to. See ADR-103.
+         * @enum {string}
+         */
+        GiveWayTo: "wait_node" | "free_node";
         /** @description People's acts on held orders alike. */
         HeldActCount: {
             /** @description `resumed` · `settled` · `redirected`. */
@@ -982,6 +1139,17 @@ export interface components {
             /** @description Where the payload is now. */
             place: components["schemas"]["PayloadPlaceWire"];
         };
+        /**
+         * @description What a graceful stop does with held missions.
+         * @enum {string}
+         */
+        HeldOnStop: "inherit" | "wait";
+        /**
+         * @description Whether a robot carrying a payload gives way to another it faces when
+         *     neither can go round. See ADR-103.
+         * @enum {string}
+         */
+        LadenYield: "gives_way" | "holds";
         /**
          * @description A robot's wireless link sample as the console shows it. A value the robot
          *     could not read is `None`.
@@ -1151,6 +1319,18 @@ export interface components {
             /** @description `OrderState` discriminant name. */
             state: string;
         };
+        /**
+         * @description `payload_hold`: how the fleet treats an order whose payload may still be
+         *     aboard a robot that stopped. See ADR-035.
+         */
+        PayloadHold: {
+            /** @default silent */
+            exception_report: components["schemas"]["ExceptionReport"];
+            /** @default L2 */
+            min_grade: components["schemas"]["EvidenceGrade"];
+            /** @default inherit */
+            on_stop: components["schemas"]["HeldOnStop"];
+        };
         /** @description Where a held order's payload is. */
         PayloadPlaceWire: {
             /** @description `origin` · `on_robot` · `destination` · `named` · `unknown`. */
@@ -1175,6 +1355,60 @@ export interface components {
              */
             reason_code: string;
         };
+        /** @description A solution's policy document. Every key may be left out for its default. */
+        PolicyDocument: {
+            /**
+             * @default {
+             *       "low_soc": 0.3,
+             *       "release_for_work_soc": 0.8,
+             *       "target_soc": 0.9,
+             *       "when_done": "wait_node"
+             *     }
+             */
+            charge: components["schemas"]["Charge"];
+            /** @default auto */
+            order_targets: components["schemas"]["TargetNaming"];
+            /**
+             * @default {
+             *       "exception_report": "silent",
+             *       "min_grade": "L2",
+             *       "on_stop": "inherit"
+             *     }
+             */
+            payload_hold: components["schemas"]["PayloadHold"];
+            /**
+             * @default {
+             *       "quarantine": "on"
+             *     }
+             */
+            restart: components["schemas"]["Restart"];
+            /**
+             * @default {
+             *       "unstarted": "cancel"
+             *     }
+             */
+            stop: components["schemas"]["Stop"];
+            /**
+             * @default {
+             *       "give_way_to": "free_node",
+             *       "laden": "gives_way",
+             *       "reroute_after_s": 0
+             *     }
+             */
+            traffic: components["schemas"]["Traffic"];
+            /**
+             * @default {
+             *       "when_done": "wait_node"
+             *     }
+             */
+            work: components["schemas"]["Work"];
+        };
+        /**
+         * @description Whether a fleet that died young twice in a row holds the orders that were
+         *     under way both times, for a person to look at, rather than run them again.
+         * @enum {string}
+         */
+        Quarantine: "on" | "off";
         /** @description `POST /missions/{id}/redirect` body: where the payload goes instead. */
         RedirectHeldMission: {
             /**
@@ -1183,6 +1417,14 @@ export interface components {
              *     have ended when it was held, with the payload there.
              */
             place: string;
+        };
+        /**
+         * @description `restart`: what a fleet does as it comes back up. Read at boot, before any
+         *     handover, so the fleet goes by the policy its last handover applied.
+         */
+        Restart: {
+            /** @default on */
+            quarantine: components["schemas"]["Quarantine"];
         };
         /**
          * @description `GET /config/retention` response (also the body a successful `PUT` echoes) —
@@ -1510,6 +1752,20 @@ export interface components {
          * @enum {string}
          */
         RobotStatus: "Ready" | "Working" | "Charging" | "Fault" | "Offline";
+        /**
+         * @description How routes are costed, as the deployment set it (`FLEET_ROUTE_BY`,
+         *     `FLEET_PIVOT_*`, `FLEET_STEER_*`, `FLEET_BUSY_*`).
+         */
+        RouteCostBody: {
+            /** @description What each thing in a route's way adds to a route costed by time. */
+            busy: components["schemas"]["BusyWeightsBody"];
+            /** @description Routes are costed by time; otherwise by metres. */
+            by_time: boolean;
+            /** @description A robot that turns on the spot. */
+            pivots: components["schemas"]["DriveTimesBody"];
+            /** @description A robot that steers. */
+            steers: components["schemas"]["DriveTimesBody"];
+        };
         /** @description A robot's self check as the console shows it. */
         SelfCheckLive: {
             /** @description `false` while it runs. */
@@ -1545,6 +1801,11 @@ export interface components {
              *     it. `false`: the robot is empty and takes any work.
              */
             aboard: boolean;
+        };
+        /** @description `stop`: what a graceful stop does. */
+        Stop: {
+            /** @default cancel */
+            unstarted: components["schemas"]["UnstartedOnStop"];
         };
         /**
          * @description `POST /orders` request body — an order the console operator submits. `kind`
@@ -1630,6 +1891,11 @@ export interface components {
              */
             timeout_mins: number;
         };
+        /**
+         * @description What an order may call a place by: the contract with the upstream.
+         * @enum {string}
+         */
+        TargetNaming: "id" | "auto";
         /**
          * @description One `(category, grade)` count within a day — the summary the console's
          *     severity chips fold client-side (`Alarm` category by severity).
@@ -1758,6 +2024,21 @@ export interface components {
              */
             window_to_ms: number;
         };
+        /** @description `traffic`: how robots in each other's way are settled. See ADR-103. */
+        Traffic: {
+            /** @default free_node */
+            give_way_to: components["schemas"]["GiveWayTo"];
+            /** @default gives_way */
+            laden: components["schemas"]["LadenYield"];
+            /**
+             * Format: int64
+             * @description How long (whole seconds) a robot waits for one that stands in its way
+             *     with no way on and cannot be moved aside before it is sent round that
+             *     robot: 0 = at once.
+             * @default 0
+             */
+            reroute_after_s: number;
+        };
         /**
          * @description `GET /orders/unreadable` row: an unfinished order the ledger holds whose
          *     record this fleet version cannot read, so nobody drives it.
@@ -1773,6 +2054,22 @@ export interface components {
             /** @description When it was received. */
             received_at: string;
         };
+        /**
+         * @description What a graceful stop does with work that has not started. Upstream systems
+         *     differ on what they want, so the site chooses.
+         * @enum {string}
+         */
+        UnstartedOnStop: "cancel" | "hold";
+        /** @description `work`: what a robot does once its work is done. */
+        Work: {
+            /** @default wait_node */
+            when_done: components["schemas"]["WorkDone"];
+        };
+        /**
+         * @description Where a robot goes once its work is done and it has none left. See ADR-104.
+         * @enum {string}
+         */
+        WorkDone: "wait_node" | "stay";
         /**
          * @description `GET /world` response (also the body a successful withdrawal echoes): the
          *     world the fleet runs on and the one reserved to replace it (ADR-039
@@ -2658,6 +2955,40 @@ export interface operations {
             };
             /** @description Not an unfinished order this fleet cannot read */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The fleet loop is not running */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    policy_applied_doc: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The policy applied now and where it came from. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppliedPolicyBody"];
+                };
+            };
+            /** @description Missing, invalid, or non-access bearer token */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };

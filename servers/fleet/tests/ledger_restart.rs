@@ -880,6 +880,7 @@ async fn the_next_boot_reads_the_solution_the_run_served() {
         serving_solution: Some("sol-1".to_owned()),
         stop_state: None,
         world_hash: Some("h1".to_owned()),
+        applied_policy: None,
     };
     assert!(ledger.note_service(first, &note).await.unwrap());
     assert!(
@@ -892,6 +893,51 @@ async fn the_next_boot_reads_the_solution_the_run_served() {
         previous.and_then(|p| p.serving_solution).as_deref(),
         Some("sol-1")
     );
+}
+
+/// The policy a hand-over brought is noted on the run, and a later boot reads
+/// the latest one any run noted to decide whether to quarantine: a run that
+/// died before its hand-over notes none and does not hide the one before it.
+#[tokio::test]
+async fn a_boot_quarantines_by_the_policy_the_last_hand_over_brought() {
+    use probe_fleet_server::ledger::ServiceNote;
+    let _serial = SERIAL.lock().await;
+    let Some((_, pool)) = clean_ledger().await else {
+        return;
+    };
+    let ledger = Ledger::from_pool(pool);
+    // The test database keeps other tests' runs, so "none noted" is read on the
+    // rule itself rather than on the ledger.
+    assert!(
+        probe_fleet_server::ledger::restart_quarantine_on(None),
+        "none noted: on"
+    );
+
+    let off = r#"{"restart": {"quarantine": "off"}}"#;
+    let (first, second) = (Uuid::new_v4(), Uuid::new_v4());
+    ledger.begin_run(first, "host-a", "test").await.unwrap();
+    let note = ServiceNote {
+        serving_solution: Some("sol-1".to_owned()),
+        applied_policy: Some(off.to_owned()),
+        ..ServiceNote::default()
+    };
+    assert!(ledger.note_service(first, &note).await.unwrap());
+    let unchanged = ServiceNote {
+        applied_policy: None,
+        ..note
+    };
+    assert!(ledger.note_service(first, &unchanged).await.unwrap());
+    ledger.begin_run(second, "host-a", "test").await.unwrap();
+
+    assert_eq!(
+        ledger.last_applied_policy().await.unwrap().as_deref(),
+        Some(off),
+        "kept by a later note without one, and past a run that noted none"
+    );
+    assert!(!ledger.quarantines_at_boot().await);
+    assert!(probe_fleet_server::ledger::restart_quarantine_on(Some(
+        r#"{"restart": {"quarantine": "on"}}"#
+    )));
 }
 
 /// A clean stop: once the loop has closed, orders are refused as

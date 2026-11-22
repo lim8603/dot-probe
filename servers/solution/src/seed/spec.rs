@@ -71,6 +71,11 @@ pub struct SiteSpec {
     /// Steps of the process flow the seed's order rules come from.
     #[serde(default, rename = "flow")]
     pub flows: Vec<FlowSpec>,
+    /// The solution's policy: the site options its runs go by. Left out, every
+    /// option is at its default; the bundle carries it whole either way, so the
+    /// seed's solution says what its runs ran with.
+    #[serde(default)]
+    pub policy: probe_fleet_interface::policy::PolicyDocument,
 }
 
 /// A value with the record it rests on: a number or a range, its unit, and

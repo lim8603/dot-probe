@@ -16,7 +16,7 @@ import type { AlarmLive, Robot } from './fleetTypes';
 import type { RobotPayload } from './payloadMemory';
 import type { LiveDriveLimits } from './driveLimitsLive';
 import SpeedGauge from './SpeedGauge';
-import { STATUS_TONE, alarmGradeMark, modeIsTrustworthy, modeMark, poseSource } from './robotStatus';
+import { STATUS_TONE, alarmGradeMark, modeIsTrustworthy, modeMark, soloModeMark, poseSource } from './robotStatus';
 import { fs } from '../../theme/tokens';
 
 /**
@@ -182,12 +182,21 @@ export function RobotDashboard({
  * when the mode can be trusted and is not automatic, and its status. `onDark` draws them for the
  * popup's dark head; otherwise for a light surface.
  */
-export function RobotStateChips({ robot, onDark = false }: { robot: Robot; onDark?: boolean }) {
+export function RobotStateChips({
+  robot,
+  onDark = false,
+  namesAutomatic = false,
+}: {
+  robot: Robot;
+  onDark?: boolean;
+  /** Names automatic too ({@link soloModeMark}), where this robot is the only one in view. */
+  namesAutomatic?: boolean;
+}) {
   const { t } = useTranslation('fleet');
   const theme = useTheme();
   const tone = robot.status ? (STATUS_TONE[robot.status] ?? 'disabled') : 'disabled';
   // A "manual" seen in the list must not vanish here; it states the same facts.
-  const mark = modeIsTrustworthy(robot.runState) ? modeMark(robot.mode) : null;
+  const mark = modeIsTrustworthy(robot.runState) ? (namesAutomatic ? soloModeMark : modeMark)(robot.mode) : null;
   const markColor = mark && (theme.palette.mode === 'dark' ? mark.colorDark : mark.color);
   /**
    * Whether the site keeps this robot enabled (ADR-068); `undefined` = a rewind segment recorded
@@ -198,6 +207,7 @@ export function RobotStateChips({ robot, onDark = false }: { robot: Robot; onDar
   const dashed = onDark
     ? { border: '1px dashed', borderColor: 'grey.500', color: 'grey.300' }
     : { border: '1px dashed', borderColor: 'divider', color: 'text.secondary' };
+  const outlined = { ...dashed, borderStyle: 'solid' };
   const tag = {
     px: 0.625,
     height: 18,
@@ -217,7 +227,8 @@ export function RobotStateChips({ robot, onDark = false }: { robot: Robot; onDar
       {mark && (
         <Box
           component="span"
-          sx={{ ...tag, ...(markColor ? { bgcolor: markColor, color: 'common.white' } : dashed) }}
+          data-robot-mode={robot.mode ?? undefined}
+          sx={{ ...tag, ...(markColor ? { bgcolor: markColor, color: 'common.white' } : mark.normal ? outlined : dashed) }}
         >
           {t(mark.labelKey)}
         </Box>

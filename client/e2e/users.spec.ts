@@ -50,7 +50,12 @@ test('user CRUD, 412 conflict and soft delete', async ({ page, request, cleanup 
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByText('사용자 추가')).toBeVisible();
   await dialog.getByLabel('사용자명').fill(username);
-  await dialog.getByLabel('비밀번호').fill('e2e-password');
+  await dialog.getByRole('textbox', { name: '비밀번호', exact: true }).fill('e2e-password');
+  // A slip in the confirmation is caught in the form; nothing is sent.
+  await dialog.getByRole('textbox', { name: '비밀번호 확인', exact: true }).fill('e2e-passwordx');
+  await dialog.getByRole('button', { name: '추가', exact: true }).click();
+  await expect(dialog.getByText('두 값이 다릅니다')).toBeVisible();
+  await dialog.getByRole('textbox', { name: '비밀번호 확인', exact: true }).fill('e2e-password');
   // The user form requires an organization (ADR-030). The schema is nullable, but this
   // screen's policy blocks saving without one.
   await dialog.getByLabel('조직').click();
@@ -96,18 +101,22 @@ test('user CRUD, 412 conflict and soft delete', async ({ page, request, cleanup 
   expect(putRes.status(), 'concurrent PUT succeeds').toBe(200);
 
   // Now save with stale state: a conflict toast, the draft is dropped and the card re-reads the latest.
-  await page.getByRole('radio', { name: '매니저' }).click();
+  // The list's role filter carries the same name; the card's field comes after it.
+  await page.getByRole('combobox', { name: '역할' }).last().click();
+  await page.getByRole('option', { name: '매니저' }).click();
   await page.getByTestId('edit-toggle-save').click();
   await expect(page.getByText('다른 사용자가 이 항목을 먼저 수정했습니다')).toBeVisible();
   await expect(page.getByTestId('detail-editing')).toBeHidden();
   await expect(rowByName(page, username).getByText('매니저')).toBeVisible();
 
   // Edit again and save successfully. A user can grant roles only up to their own level; in
-  // an Administrator session the Developer chip is dashed and marked locked.
+  // an Administrator session the Developer option cannot be picked and is marked locked.
   await page.getByTestId('detail-edit').click();
-  await expect(page.getByRole('radio', { name: /개발자/ })).toHaveAttribute('aria-disabled', 'true');
-  await expect(page.getByRole('radio', { name: /개발자/ })).toContainText('잠김');
-  await page.getByRole('radio', { name: '오퍼레이터' }).click();
+  // The list's role filter carries the same name; the card's field comes after it.
+  await page.getByRole('combobox', { name: '역할' }).last().click();
+  await expect(page.getByRole('option', { name: /개발자/ })).toHaveAttribute('aria-disabled', 'true');
+  await expect(page.getByRole('option', { name: /개발자/ })).toContainText('잠김');
+  await page.getByRole('option', { name: '오퍼레이터' }).click();
   await page.getByTestId('edit-toggle-save').click();
   await expect(page.getByText('저장되었습니다.')).toBeVisible();
   await expect(page.getByTestId('detail-editing')).toBeHidden();
@@ -137,7 +146,8 @@ test('the form rejects a reserved username', async ({ page }) => {
   await page.getByRole('button', { name: '추가' }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('사용자명').fill('administrator');
-  await dialog.getByLabel('비밀번호').fill('e2e-password');
+  await dialog.getByRole('textbox', { name: '비밀번호', exact: true }).fill('e2e-password');
+  await dialog.getByRole('textbox', { name: '비밀번호 확인', exact: true }).fill('e2e-password');
   await dialog.getByRole('button', { name: '추가', exact: true }).click();
   await expect(dialog.getByText(/예약된 이름/)).toBeVisible();
   await dialog.getByRole('button', { name: '취소' }).click();
@@ -186,7 +196,8 @@ test('contact, password change, lock toggle and activity', async ({ page, reques
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('사용자명').fill(username);
   await dialog.getByLabel('연락처').fill('내선 1234');
-  await dialog.getByLabel('비밀번호').fill('e2e-password');
+  await dialog.getByRole('textbox', { name: '비밀번호', exact: true }).fill('e2e-password');
+  await dialog.getByRole('textbox', { name: '비밀번호 확인', exact: true }).fill('e2e-password');
   await dialog.getByLabel('조직').click();
   await page.getByRole('option', { name: orgName }).click();
   await dialog.getByRole('button', { name: '추가', exact: true }).click();

@@ -53,6 +53,7 @@ import {
   planFit,
   pyramidResolutions,
 } from './mapProjection';
+import { nodeMarkerScale, robotMarkerScale } from './markerScale';
 import type { OverlayLayerKey } from './editorTools';
 import { readMinimapCollapsed, writeMinimapCollapsed } from './minimapPreference';
 import type {
@@ -1523,7 +1524,7 @@ export default function LayoutCanvas({
   useEffect(() => {
     const layer = robotLayerRef.current;
     if (!layer) return;
-    layer.setStyle((feature) => {
+    layer.setStyle((feature, resolution) => {
       const marker = feature.get('marker') as RobotMarker | undefined;
       if (!marker) return undefined;
       // An out-of-service robot is drawn grey (ADR-068). The status is not erased (the roster still says
@@ -1535,20 +1536,23 @@ export default function LayoutCanvas({
       const color = marker.source === 'seed' ? alpha(base, 0.45) : base;
       const selected = selectedRobotId === marker.robotId;
       const dark = theme.palette.mode === 'dark';
-      // All sizes and colours follow the mockup.
-      const discSize = selected ? 26 : 21;
-      const arrowSize = selected ? 15 : 12;
+      // Sizes and colours follow the mockup at full size; the drawing is scaled, never redrawn, so the
+      // icon cache does not grow with every zoom step.
+      const k = robotMarkerScale(resolution);
+      const fullDisc = selected ? 26 : 21;
+      const discSize = fullDisc * k;
+      const arrowSize = (selected ? 15 : 12) * k;
       const discSrc = robotDiscSrc(
         color,
         alpha(theme.palette.common.white, dark ? 0.92 : 1),
         selected ? alpha(theme.palette.primary.main, dark ? 0.35 : 0.22) : null,
-        discSize / 2,
+        fullDisc / 2,
         offDuty,
       );
       const styles = [
         new Style({
-          // The grid was rasterised at 2×, so one grid unit = one CSS px.
-          image: new Icon({ src: discSrc, scale: 0.5, declutterMode: 'obstacle' }),
+          // The grid was rasterised at 2×, so one grid unit = one CSS px at full size.
+          image: new Icon({ src: discSrc, scale: 0.5 * k, declutterMode: 'obstacle' }),
           text: pointLabel(
             (() => {
               const label = marker.label.slice(robotLabelHeadRef.current.length);
@@ -1556,7 +1560,8 @@ export default function LayoutCanvas({
             })(),
             color,
             theme.palette.probe.mapCanvas,
-            selected ? 20 : 18,
+            // Just under the disc, whatever its size.
+            discSize / 2 + 7.5,
             selected,
           ),
         }),
@@ -1596,8 +1601,8 @@ export default function LayoutCanvas({
           new Style({
             image: new Icon({
               src: badgeSrc,
-              // 15 px on screen, at the disc's upper-right edge.
-              scale: 0.5,
+              // 15 px on screen at full size, at the disc's upper-right edge.
+              scale: 0.5 * k,
               displacement: [discSize / 2, discSize / 2],
               declutterMode: 'none',
             }),
@@ -2199,6 +2204,11 @@ export default function LayoutCanvas({
         });
       }
 
+      // Circles shrink with the map; a picked node keeps enough size to stand out from the rest.
+      const k = nodeMarkerScale(resolution);
+      const radius = selected || pending ? Math.max(5, 8 * k) : (subdued ? 5 : 6) * k;
+      const edge = k < 1 && !selected && !pending ? 1.5 : 2;
+
       // A disabled node is a place nobody can stand, so its links and ports are unusable too (ADR-068).
       // The map draws only the node grey and dashed; links and ports get their own verdicts.
       if (!inUse('node', node.id, node.enabled)) {
@@ -2206,9 +2216,9 @@ export default function LayoutCanvas({
         return new Style({
           image: new CircleStyle({
             declutterMode: 'none',
-            radius: selected || pending ? 8 : subdued ? 5 : 6,
+            radius,
             fill: new Fill({ color: theme.palette.background.paper }),
-            stroke: new Stroke({ color, width: 2, lineDash: [2, 2] }),
+            stroke: new Stroke({ color, width: edge, lineDash: [2, 2] }),
           }),
           text: pointLabel(offText(name, offLabel), offColor, theme.palette.probe.mapCanvas, undefined, selected || pending),
         });
@@ -2219,12 +2229,12 @@ export default function LayoutCanvas({
       return new Style({
         image: new CircleStyle({
           declutterMode: 'none',
-          radius: selected || pending ? 8 : subdued ? 5 : 6,
+          radius,
           // Fleet tone: canvas-colour fill with a light border (a small circle on the ring, per the mockup).
           fill: new Fill({
             color: subdued ? theme.palette.background.paper : alpha(color, 0.25),
           }),
-          stroke: new Stroke({ color, width: pending ? 3 : 2 }),
+          stroke: new Stroke({ color, width: pending ? 3 : edge }),
         }),
         text: pointLabel(name, color, theme.palette.probe.mapCanvas, undefined, selected || pending),
       });

@@ -684,6 +684,31 @@
         }
       }
     },
+    "/policy/applied": {
+      "get": {
+        "tags": [],
+        "summary": "`GET /policy/applied` — the site's policy as the fleet acts on it now (every\nkey filled in, the defaults before any hand-over), the solution that brought\nit and when, the keys it left unread, what a graceful stop does with\nunstarted work, and the deployment's route-cost values. Any access token\nreads.",
+        "operationId": "policy_applied_doc",
+        "responses": {
+          "200": {
+            "description": "The policy applied now and where it came from.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppliedPolicyBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or non-access bearer token"
+          },
+          "503": {
+            "description": "The fleet loop is not running"
+          }
+        }
+      }
+    },
     "/rewind/manifest": {
       "get": {
         "tags": [],
@@ -1155,6 +1180,53 @@
           }
         }
       },
+      "AppliedPolicyBody": {
+        "type": "object",
+        "description": "`GET /policy/applied` response: the site's policy as the fleet acts on it\nnow, where it came from, and the deployment's route-cost values beside it.\nA run's record keeps this so the run can be made again from the solution\nversion and these values.",
+        "required": [
+          "policy",
+          "ignored",
+          "stop_unstarted",
+          "route_cost"
+        ],
+        "properties": {
+          "applied_at_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When it was applied, Unix ms (UTC); `None` before any hand-over.",
+            "minimum": 0
+          },
+          "ignored": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Keys the policy holds that the fleet does not know, left unread."
+          },
+          "policy": {
+            "$ref": "#/components/schemas/PolicyDocument",
+            "description": "The policy, every key filled in: the defaults until a solution hands\nover."
+          },
+          "route_cost": {
+            "$ref": "#/components/schemas/RouteCostBody",
+            "description": "The deployment's route-cost values (ADR-109), which no policy sets."
+          },
+          "solution": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The solution whose hand-over brought it; `None` before any did."
+          },
+          "stop_unstarted": {
+            "$ref": "#/components/schemas/UnstartedOnStop",
+            "description": "What a graceful stop does with unstarted work now: the policy's\n`stop.unstarted` where it says, the deployment's value where it does\nnot."
+          }
+        }
+      },
       "AxisLimitLive": {
         "type": "object",
         "description": "One axis's limit and what set it.",
@@ -1210,6 +1282,111 @@
           "reclaiming",
           "serving",
           "stopping"
+        ]
+      },
+      "BusyWeightsBody": {
+        "type": "object",
+        "description": "What each thing in a route's way adds, ms.",
+        "required": [
+          "every_ms",
+          "standing_ms",
+          "following_ms",
+          "opposing_ms",
+          "bound_ms",
+          "zone_turn_ms",
+          "cap_ms"
+        ],
+        "properties": {
+          "bound_ms": {
+            "type": "integer",
+            "format": "int32",
+            "description": "A robot bound for a node.",
+            "minimum": 0
+          },
+          "cap_ms": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The most a link or node adds.",
+            "minimum": 0
+          },
+          "every_ms": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How long one reading is used.",
+            "minimum": 0
+          },
+          "following_ms": {
+            "type": "integer",
+            "format": "int32",
+            "description": "A robot driving the same way ahead.",
+            "minimum": 0
+          },
+          "opposing_ms": {
+            "type": "integer",
+            "format": "int32",
+            "description": "A robot driving the other way.",
+            "minimum": 0
+          },
+          "standing_ms": {
+            "type": "integer",
+            "format": "int32",
+            "description": "A robot standing on a node or link.",
+            "minimum": 0
+          },
+          "zone_turn_ms": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Each turn at a zone waited for.",
+            "minimum": 0
+          }
+        }
+      },
+      "Charge": {
+        "type": "object",
+        "description": "`charge`: when robots charge and what they do once charged.",
+        "properties": {
+          "low_soc": {
+            "type": "number",
+            "format": "double",
+            "description": "State of charge (0 – 1) at or below which an idle robot is sent to\ncharge.",
+            "default": 0.3,
+            "maximum": 1,
+            "minimum": 0
+          },
+          "release_for_work_soc": {
+            "type": "number",
+            "format": "double",
+            "description": "The least state of charge (0 – 1) a charging robot needs to be let go\nfor work no other robot can take.",
+            "default": 0.8,
+            "maximum": 1,
+            "minimum": 0
+          },
+          "target_soc": {
+            "type": "number",
+            "format": "double",
+            "description": "State of charge (0 – 1) at which a charge ends and the charger is let\ngo. Above `low_soc`.",
+            "default": 0.9,
+            "maximum": 1,
+            "minimum": 0
+          },
+          "when_done": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ChargeDone",
+                "description": "See [`ChargeDone`]."
+              }
+            ],
+            "default": "wait_node"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ChargeDone": {
+        "type": "string",
+        "description": "Where a robot goes once its charge is done and it has no work. See ADR-095.",
+        "enum": [
+          "wait_node",
+          "stay"
         ]
       },
       "ChargerLive": {
@@ -1483,6 +1660,35 @@
           }
         }
       },
+      "DriveTimesBody": {
+        "type": "object",
+        "description": "How a drive grade spends time on a route.",
+        "required": [
+          "cruise_mm_s",
+          "turn_ms_per_rad",
+          "stop_ms"
+        ],
+        "properties": {
+          "cruise_mm_s": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Speed on a link whose limit allows it, mm/s.",
+            "minimum": 0
+          },
+          "stop_ms": {
+            "type": "integer",
+            "format": "int32",
+            "description": "A turn's cost beyond the turning, ms.",
+            "minimum": 0
+          },
+          "turn_ms_per_rad": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Turning one radian on a node, ms.",
+            "minimum": 0
+          }
+        }
+      },
       "EventCategory": {
         "type": "string",
         "description": "Which timeline lane an event belongs to — the console's filter chips\n(all, order, mission, robot, alarm).",
@@ -1492,6 +1698,23 @@
           "Robot",
           "Alarm",
           "System"
+        ]
+      },
+      "EvidenceGrade": {
+        "type": "string",
+        "description": "The lowest evidence accepted that a held payload is still aboard (ADR-035).\nInference from the mission's progress is L3; with the default L2 a cleared\ncause waits for a person to confirm the resume.",
+        "enum": [
+          "L1",
+          "L2",
+          "L3"
+        ]
+      },
+      "ExceptionReport": {
+        "type": "string",
+        "description": "Whether the upstream hears that an order is held.",
+        "enum": [
+          "silent",
+          "notify"
         ]
       },
       "FleetEvent": {
@@ -1727,6 +1950,14 @@
           }
         }
       },
+      "GiveWayTo": {
+        "type": "string",
+        "description": "Where a robot giving way to others it faces steps aside to. See ADR-103.",
+        "enum": [
+          "wait_node",
+          "free_node"
+        ]
+      },
       "HeldActCount": {
         "type": "object",
         "description": "People's acts on held orders alike.",
@@ -1849,6 +2080,22 @@
             "description": "Where the payload is now."
           }
         }
+      },
+      "HeldOnStop": {
+        "type": "string",
+        "description": "What a graceful stop does with held missions.",
+        "enum": [
+          "inherit",
+          "wait"
+        ]
+      },
+      "LadenYield": {
+        "type": "string",
+        "description": "Whether a robot carrying a payload gives way to another it faces when\nneither can go round. See ADR-103.",
+        "enum": [
+          "gives_way",
+          "holds"
+        ]
       },
       "LinkLive": {
         "type": "object",
@@ -2128,6 +2375,40 @@
           }
         }
       },
+      "PayloadHold": {
+        "type": "object",
+        "description": "`payload_hold`: how the fleet treats an order whose payload may still be\naboard a robot that stopped. See ADR-035.",
+        "properties": {
+          "exception_report": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ExceptionReport",
+                "description": "See [`ExceptionReport`]."
+              }
+            ],
+            "default": "silent"
+          },
+          "min_grade": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EvidenceGrade",
+                "description": "See [`EvidenceGrade`]."
+              }
+            ],
+            "default": "L2"
+          },
+          "on_stop": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HeldOnStop",
+                "description": "See [`HeldOnStop`]."
+              }
+            ],
+            "default": "inherit"
+          }
+        },
+        "additionalProperties": false
+      },
       "PayloadPlaceWire": {
         "type": "object",
         "description": "Where a held order's payload is.",
@@ -2180,6 +2461,103 @@
           }
         }
       },
+      "PolicyDocument": {
+        "type": "object",
+        "description": "A solution's policy document. Every key may be left out for its default.",
+        "properties": {
+          "charge": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Charge",
+                "description": "See [`Charge`]."
+              }
+            ],
+            "default": {
+              "low_soc": 0.3,
+              "release_for_work_soc": 0.8,
+              "target_soc": 0.9,
+              "when_done": "wait_node"
+            }
+          },
+          "order_targets": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TargetNaming",
+                "description": "See [`TargetNaming`]."
+              }
+            ],
+            "default": "auto"
+          },
+          "payload_hold": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PayloadHold",
+                "description": "See [`PayloadHold`]."
+              }
+            ],
+            "default": {
+              "exception_report": "silent",
+              "min_grade": "L2",
+              "on_stop": "inherit"
+            }
+          },
+          "restart": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Restart",
+                "description": "See [`Restart`]."
+              }
+            ],
+            "default": {
+              "quarantine": "on"
+            }
+          },
+          "stop": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Stop",
+                "description": "See [`Stop`]."
+              }
+            ],
+            "default": {
+              "unstarted": "cancel"
+            }
+          },
+          "traffic": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Traffic",
+                "description": "See [`Traffic`]."
+              }
+            ],
+            "default": {
+              "give_way_to": "free_node",
+              "laden": "gives_way",
+              "reroute_after_s": 0
+            }
+          },
+          "work": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Work",
+                "description": "See [`Work`]."
+              }
+            ],
+            "default": {
+              "when_done": "wait_node"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "Quarantine": {
+        "type": "string",
+        "description": "Whether a fleet that died young twice in a row holds the orders that were\nunder way both times, for a person to look at, rather than run them again.",
+        "enum": [
+          "on",
+          "off"
+        ]
+      },
       "RedirectHeldMission": {
         "type": "object",
         "description": "`POST /missions/{id}/redirect` body: where the payload goes instead.",
@@ -2192,6 +2570,22 @@
             "description": "A port or a route node of the running world. The order's own\ndestination completes it on arrival; any other place ends it as it would\nhave ended when it was held, with the payload there."
           }
         }
+      },
+      "Restart": {
+        "type": "object",
+        "description": "`restart`: what a fleet does as it comes back up. Read at boot, before any\nhandover, so the fleet goes by the policy its last handover applied.",
+        "properties": {
+          "quarantine": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Quarantine",
+                "description": "See [`Quarantine`]."
+              }
+            ],
+            "default": "on"
+          }
+        },
+        "additionalProperties": false
       },
       "RetentionSettings": {
         "type": "object",
@@ -2590,6 +2984,34 @@
           "Offline"
         ]
       },
+      "RouteCostBody": {
+        "type": "object",
+        "description": "How routes are costed, as the deployment set it (`FLEET_ROUTE_BY`,\n`FLEET_PIVOT_*`, `FLEET_STEER_*`, `FLEET_BUSY_*`).",
+        "required": [
+          "by_time",
+          "pivots",
+          "steers",
+          "busy"
+        ],
+        "properties": {
+          "busy": {
+            "$ref": "#/components/schemas/BusyWeightsBody",
+            "description": "What each thing in a route's way adds to a route costed by time."
+          },
+          "by_time": {
+            "type": "boolean",
+            "description": "Routes are costed by time; otherwise by metres."
+          },
+          "pivots": {
+            "$ref": "#/components/schemas/DriveTimesBody",
+            "description": "A robot that turns on the spot."
+          },
+          "steers": {
+            "$ref": "#/components/schemas/DriveTimesBody",
+            "description": "A robot that steers."
+          }
+        }
+      },
       "SelfCheckLive": {
         "type": "object",
         "description": "A robot's self check as the console shows it.",
@@ -2648,6 +3070,22 @@
             "description": "`true`: a payload is aboard, and the robot takes only work pinned to\nit. `false`: the robot is empty and takes any work."
           }
         }
+      },
+      "Stop": {
+        "type": "object",
+        "description": "`stop`: what a graceful stop does.",
+        "properties": {
+          "unstarted": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UnstartedOnStop",
+                "description": "See [`UnstartedOnStop`]."
+              }
+            ],
+            "default": "cancel"
+          }
+        },
+        "additionalProperties": false
       },
       "SubmitOrderBody": {
         "type": "object",
@@ -2791,6 +3229,14 @@
             "minimum": 0
           }
         }
+      },
+      "TargetNaming": {
+        "type": "string",
+        "description": "What an order may call a place by: the contract with the upstream.",
+        "enum": [
+          "id",
+          "auto"
+        ]
       },
       "TimelineCount": {
         "type": "object",
@@ -3009,6 +3455,38 @@
           }
         }
       },
+      "Traffic": {
+        "type": "object",
+        "description": "`traffic`: how robots in each other's way are settled. See ADR-103.",
+        "properties": {
+          "give_way_to": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GiveWayTo",
+                "description": "See [`GiveWayTo`]."
+              }
+            ],
+            "default": "free_node"
+          },
+          "laden": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LadenYield",
+                "description": "See [`LadenYield`]."
+              }
+            ],
+            "default": "gives_way"
+          },
+          "reroute_after_s": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How long (whole seconds) a robot waits for one that stands in its way\nwith no way on and cannot be moved aside before it is sent round that\nrobot: 0 = at once.",
+            "default": 0,
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
       "UnreadableOrder": {
         "type": "object",
         "description": "`GET /orders/unreadable` row: an unfinished order the ledger holds whose\nrecord this fleet version cannot read, so nobody drives it.\n`POST /orders/{id}/settle-unreadable` ends it the way a person found it.",
@@ -3036,6 +3514,38 @@
             "description": "When it was received."
           }
         }
+      },
+      "UnstartedOnStop": {
+        "type": "string",
+        "description": "What a graceful stop does with work that has not started. Upstream systems\ndiffer on what they want, so the site chooses.",
+        "enum": [
+          "cancel",
+          "hold"
+        ]
+      },
+      "Work": {
+        "type": "object",
+        "description": "`work`: what a robot does once its work is done.",
+        "properties": {
+          "when_done": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WorkDone",
+                "description": "See [`WorkDone`]."
+              }
+            ],
+            "default": "wait_node"
+          }
+        },
+        "additionalProperties": false
+      },
+      "WorkDone": {
+        "type": "string",
+        "description": "Where a robot goes once its work is done and it has none left. See ADR-104.",
+        "enum": [
+          "wait_node",
+          "stay"
+        ]
       },
       "WorldSwapStatus": {
         "type": "object",

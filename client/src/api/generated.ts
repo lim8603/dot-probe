@@ -288,6 +288,37 @@ export interface components {
             /** @description Whether a robot may declare it. */
             robot: boolean;
         };
+        /** @description `charge`: when robots charge and what they do once charged. */
+        Charge: {
+            /**
+             * Format: double
+             * @description State of charge (0 – 1) at or below which an idle robot is sent to
+             *     charge.
+             * @default 0.3
+             */
+            low_soc: number;
+            /**
+             * Format: double
+             * @description The least state of charge (0 – 1) a charging robot needs to be let go
+             *     for work no other robot can take.
+             * @default 0.8
+             */
+            release_for_work_soc: number;
+            /**
+             * Format: double
+             * @description State of charge (0 – 1) at which a charge ends and the charger is let
+             *     go. Above `low_soc`.
+             * @default 0.9
+             */
+            target_soc: number;
+            /** @default wait_node */
+            when_done: components["schemas"]["ChargeDone"];
+        };
+        /**
+         * @description Where a robot goes once its charge is done and it has no work. See ADR-095.
+         * @enum {string}
+         */
+        ChargeDone: "wait_node" | "stay";
         /**
          * @description A manually asserted check: key and verdict. Group and severity come from
          *     the catalogue, never from the caller.
@@ -462,6 +493,11 @@ export interface components {
             organization_id?: string | null;
             /** @description Declared payload types `["<uuid>", …]`. */
             payload_ids?: unknown;
+            /**
+             * @description The site's options, shaped as `PolicyDocument`. Saving refuses a value
+             *     outside its key's vocabulary or range and keys no option has; a policy
+             *     saved before that may hold either, which the promotion gate reports.
+             */
             policy_json?: unknown;
             robot_assignments?: unknown;
             /**
@@ -689,6 +725,18 @@ export interface components {
             width_mm?: number | null;
         };
         /**
+         * @description The lowest evidence accepted that a held payload is still aboard (ADR-035).
+         *     Inference from the mission's progress is L3; with the default L2 a cleared
+         *     cause waits for a person to confirm the resume.
+         * @enum {string}
+         */
+        EvidenceGrade: "L1" | "L2" | "L3";
+        /**
+         * @description Whether the upstream hears that an order is held.
+         * @enum {string}
+         */
+        ExceptionReport: "silent" | "notify";
+        /**
          * @description Axis-aligned site extent in metres. Always a **derived** value (drawing
          *     bounds through [`CrsParams`]), never client-supplied (ADR-028 §6).
          */
@@ -776,11 +824,21 @@ export interface components {
             waived_by: string;
         };
         /**
+         * @description Where a robot giving way to others it faces steps aside to. See ADR-103.
+         * @enum {string}
+         */
+        GiveWayTo: "wait_node" | "free_node";
+        /**
          * @description How a payload type is carried (ADR-074). Closed, like
          *     `TargetDeviceType`: the wire value is the code, the client renders the label.
          * @enum {string}
          */
         HandlingKind: "standard_single" | "standard_stacked" | "fork_stacked";
+        /**
+         * @description What a graceful stop does with held missions.
+         * @enum {string}
+         */
+        HeldOnStop: "inherit" | "wait";
         /** @description The latest reading of one agent host. */
         HostClock: {
             /** @description `solution`: the server keeps this clock; `site_it`: the site's IT does, it is only measured. */
@@ -1016,6 +1074,12 @@ export interface components {
          * @enum {string}
          */
         LabelRuleKind: "qr" | "barcode" | "rfid" | "nfc" | "none";
+        /**
+         * @description Whether a robot carrying a payload gives way to another it faces when
+         *     neither can go round. See ADR-103.
+         * @enum {string}
+         */
+        LadenYield: "gives_way" | "holds";
         LayerAssignment: {
             layer: string;
             semantic: components["schemas"]["LayerSemantic"];
@@ -1369,6 +1433,18 @@ export interface components {
             /** Format: int32 */
             width_mm?: number | null;
         };
+        /**
+         * @description `payload_hold`: how the fleet treats an order whose payload may still be
+         *     aboard a robot that stopped. See ADR-035.
+         */
+        PayloadHold: {
+            /** @default silent */
+            exception_report: components["schemas"]["ExceptionReport"];
+            /** @default L2 */
+            min_grade: components["schemas"]["EvidenceGrade"];
+            /** @default inherit */
+            on_stop: components["schemas"]["HeldOnStop"];
+        };
         PayloadInstance: {
             /** Format: date-time */
             created_at: string;
@@ -1441,6 +1517,54 @@ export interface components {
             payload_count: number;
             /** Format: date-time */
             updated_at: string;
+        };
+        /** @description A solution's policy document. Every key may be left out for its default. */
+        PolicyDocument: {
+            /**
+             * @default {
+             *       "low_soc": 0.3,
+             *       "release_for_work_soc": 0.8,
+             *       "target_soc": 0.9,
+             *       "when_done": "wait_node"
+             *     }
+             */
+            charge: components["schemas"]["Charge"];
+            /** @default auto */
+            order_targets: components["schemas"]["TargetNaming"];
+            /**
+             * @default {
+             *       "exception_report": "silent",
+             *       "min_grade": "L2",
+             *       "on_stop": "inherit"
+             *     }
+             */
+            payload_hold: components["schemas"]["PayloadHold"];
+            /**
+             * @default {
+             *       "quarantine": "on"
+             *     }
+             */
+            restart: components["schemas"]["Restart"];
+            /**
+             * @default {
+             *       "unstarted": "cancel"
+             *     }
+             */
+            stop: components["schemas"]["Stop"];
+            /**
+             * @default {
+             *       "give_way_to": "free_node",
+             *       "laden": "gives_way",
+             *       "reroute_after_s": 0
+             *     }
+             */
+            traffic: components["schemas"]["Traffic"];
+            /**
+             * @default {
+             *       "when_done": "wait_node"
+             *     }
+             */
+            work: components["schemas"]["Work"];
         };
         /**
          * @description A port's protocol reference — the same shape the World IR carries
@@ -1649,6 +1773,12 @@ export interface components {
             /** @description Display name for the version's source; defaults to `background.probe-vec`. */
             source_filename?: string | null;
         };
+        /**
+         * @description Whether a fleet that died young twice in a row holds the orders that were
+         *     under way both times, for a person to look at, rather than run them again.
+         * @enum {string}
+         */
+        Quarantine: "on" | "off";
         /** @description Rebind request: "this candidate is that ledger row". */
         RebindCandidate: {
             /**
@@ -1711,6 +1841,14 @@ export interface components {
          */
         RepublishVersion: {
             crs: components["schemas"]["CrsParams"];
+        };
+        /**
+         * @description `restart`: what a fleet does as it comes back up. Read at boot, before any
+         *     handover, so the fleet goes by the policy its last handover applied.
+         */
+        Restart: {
+            /** @default on */
+            quarantine: components["schemas"]["Quarantine"];
         };
         /** @description The restart option the screen sends. */
         RestartOptionRequest: {
@@ -2332,6 +2470,11 @@ export interface components {
              *     (`payload_handling_covered` and the loaded geometry envelope).
              */
             payload_ids: unknown;
+            /**
+             * @description The site's options, shaped as `PolicyDocument`. Saving refuses a value
+             *     outside its key's vocabulary or range and keys no option has; a policy
+             *     saved before that may hold either, which the promotion gate reports.
+             */
             policy_json?: unknown;
             /**
              * @description Manifest protocol pins `[{ protocol_id, version }]`, written at promotion
@@ -2505,6 +2648,11 @@ export interface components {
         StepInput: {
             parameters: unknown;
             step_type: string;
+        };
+        /** @description `stop`: what a graceful stop does. */
+        Stop: {
+            /** @default cancel */
+            unstarted: components["schemas"]["UnstartedOnStop"];
         };
         /** @description List row; one-to-one with the columns of the `sw_instances_list` view. */
         SwInstance: {
@@ -2905,6 +3053,32 @@ export interface components {
          * @enum {string}
          */
         TargetDeviceType: "server" | "robot_controller" | "charger_fw";
+        /**
+         * @description What an order may call a place by: the contract with the upstream.
+         * @enum {string}
+         */
+        TargetNaming: "id" | "auto";
+        /** @description `traffic`: how robots in each other's way are settled. See ADR-103. */
+        Traffic: {
+            /** @default free_node */
+            give_way_to: components["schemas"]["GiveWayTo"];
+            /** @default gives_way */
+            laden: components["schemas"]["LadenYield"];
+            /**
+             * Format: int64
+             * @description How long (whole seconds) a robot waits for one that stands in its way
+             *     with no way on and cannot be moved aside before it is sent round that
+             *     robot: 0 = at once.
+             * @default 0
+             */
+            reroute_after_s: number;
+        };
+        /**
+         * @description What a graceful stop does with work that has not started. Upstream systems
+         *     differ on what they want, so the site chooses.
+         * @enum {string}
+         */
+        UnstartedOnStop: "cancel" | "hold";
         /** @description Body of `PUT /simulation-jobs/{id}`. */
         UpdateSimulationJob: {
             /** Format: double */
@@ -2939,6 +3113,11 @@ export interface components {
              */
             organization_id?: string | null;
             payload_ids?: unknown;
+            /**
+             * @description The site's options, shaped as `PolicyDocument`. Saving refuses a value
+             *     outside its key's vocabulary or range and keys no option has; a policy
+             *     saved before that may hold either, which the promotion gate reports.
+             */
             policy_json?: unknown;
             robot_assignments?: unknown;
             /**
@@ -3454,6 +3633,16 @@ export interface components {
         WaiveCheck: {
             reason: string;
         };
+        /** @description `work`: what a robot does once its work is done. */
+        Work: {
+            /** @default wait_node */
+            when_done: components["schemas"]["WorkDone"];
+        };
+        /**
+         * @description Where a robot goes once its work is done and it has none left. See ADR-104.
+         * @enum {string}
+         */
+        WorkDone: "wait_node" | "stay";
         WorkInstructionPack: {
             /** Format: date-time */
             created_at: string;

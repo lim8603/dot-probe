@@ -90,6 +90,9 @@ pub struct Solution {
     /// failed `background_assembles` check. See ADR-067.
     pub world_pack_hash: Option<String>,
     pub robot_assignments: Value,
+    /// The site's options, shaped as `PolicyDocument`. Saving refuses a value
+    /// outside its key's vocabulary or range and keys no option has; a policy
+    /// saved before that may hold either, which the promotion gate reports.
     pub policy_json: Option<Value>,
     /// The SW package families this solution declares it runs on;
     /// `sw_release_pins` answers "at which version".
@@ -215,6 +218,9 @@ pub struct CreateSolution {
     pub world_pack_hash: Option<Value>,
     #[serde(default = "empty_array")]
     pub robot_assignments: Value,
+    /// The site's options, shaped as `PolicyDocument`. Saving refuses a value
+    /// outside its key's vocabulary or range and keys no option has; a policy
+    /// saved before that may hold either, which the promotion gate reports.
     pub policy_json: Option<Value>,
     pub sw_package_ids: Option<Value>,
     /// Declared work instructions and job templates `["<uuid>", …]`.
@@ -247,6 +253,9 @@ pub struct UpdateSolution {
     pub name: String,
     #[serde(default = "empty_array")]
     pub robot_assignments: Value,
+    /// The site's options, shaped as `PolicyDocument`. Saving refuses a value
+    /// outside its key's vocabulary or range and keys no option has; a policy
+    /// saved before that may hold either, which the promotion gate reports.
     pub policy_json: Option<Value>,
     pub sw_package_ids: Option<Value>,
     /// Declared work instructions, job templates and payload types. Absent =
@@ -632,6 +641,7 @@ async fn create(
         )));
     }
     reject_world_pack_hash(body.world_pack_hash.as_ref())?;
+    check_policy(body.policy_json.as_ref())?;
     reject_repeated_declarations(&[
         ("work_instruction_ids", &body.work_instruction_ids),
         ("job_template_ids", &body.job_template_ids),
@@ -703,6 +713,20 @@ async fn create(
     .await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(row)))
+}
+
+/// Checks a policy being saved against the site options' one definition
+/// ([`probe_fleet_interface::policy`]): a value outside its key's vocabulary or
+/// range, and a key no option has, are refused here and named, rather than
+/// found when the fleet takes the policy over — or, for a mistyped key, never,
+/// the site running on the default it meant to change.
+fn check_policy(policy: Option<&Value>) -> ApiResult<()> {
+    let Some(policy) = policy else {
+        return Ok(());
+    };
+    probe_fleet_interface::policy::PolicyDocument::parse_strict(&policy.to_string())
+        .map(drop)
+        .map_err(|e| ApiError::Validation(e.to_string()))
 }
 
 /// The world pack is no longer an input. A request that still carries the key
@@ -877,6 +901,7 @@ async fn update(
     require_solution_write(&user)?;
     let expected = expected_version(&headers)?;
     reject_world_pack_hash(body.world_pack_hash.as_ref())?;
+    check_policy(body.policy_json.as_ref())?;
     reject_repeated_declarations(&[
         ("work_instruction_ids", &body.work_instruction_ids),
         ("job_template_ids", &body.job_template_ids),
@@ -2118,6 +2143,9 @@ async fn field_checks(
         swap_stations: &swap_stations,
         labels_name_ports: labels_name_ports(current.policy_json.as_ref()),
     });
+    checks.extend(super::gate_checks::policy_checks(
+        current.policy_json.as_ref(),
+    ));
     // The assigned models' envelopes, loaded with what the solution declares it
     // carries, against the drawing, with the pinned background's walls for lane
     // widths nobody typed in.

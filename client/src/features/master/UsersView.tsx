@@ -6,7 +6,6 @@ import {
   Box,
   Button,
   Chip,
-  FormLabel,
   MenuItem,
   Stack,
   Table,
@@ -125,8 +124,8 @@ const PERMISSION_ROWS = Object.keys(PERMISSION_LABEL_KEYS) as Permission[];
 
 /** Columns in ascending ladder order (operator -> developer), so each role containing the ones below shows as the table's shape. */
 const ROLE_COLUMNS: readonly Role[] = [...ROLE_LADDER].reverse();
-/** Role chips follow the table's column order, mapped to the server spelling. */
-const ROLE_CHIP_ORDER = ROLE_COLUMNS.map((column) => ROLES.find((role) => normalizeRole(role) === column)!);
+/** Role options follow the table's column order, mapped to the server spelling. */
+const ROLE_OPTION_ORDER =ROLE_COLUMNS.map((column) => ROLES.find((role) => normalizeRole(role) === column)!);
 /** Role label keys written as literals over the server spelling (`users.roles.Operator`); a computed key would widen the type. */
 const ROLE_LABEL_KEYS = {
   developer: 'users.roles.Developer',
@@ -252,75 +251,49 @@ function UserPermissionMatrix({ role }: { role: string }) {
 }
 
 /**
- * Role as one row of chips. Chips above the viewer's own role are dashed and labelled "locked",
- * never color alone; when any chip is locked, a line below says which role is signed in. Used by
- * the add dialog and inline card editing.
+ * Role as a select, in the add dialog and in inline card editing alike. Roles above the viewer's
+ * own are listed but cannot be picked, each marked "locked" in words rather than by colour; when
+ * any is locked, the line under the field says which role is signed in.
  */
-function RoleChips({
+function RoleSelect({
   value,
   onChange,
   withinReach,
   selfRoleLabel,
-  dense = false,
 }: {
   value: string;
   onChange: (role: (typeof ROLES)[number]) => void;
   withinReach: (role: string) => boolean;
   selfRoleLabel: string;
-  /** Inside a card attribute cell: the chip row only, without a label. */
-  dense?: boolean;
 }) {
   const { t } = useTranslation('solution');
+  const anyLocked = ROLES.some((role) => !withinReach(role));
   return (
-    <Box>
-      {!dense && (
-        <FormLabel required component="div" sx={{ typography: 'subtitle2', mb: 0.75 }}>
-          {t('users.form.role')}
-        </FormLabel>
-      )}
-      <Stack
-        direction="row"
-        role="radiogroup"
-        aria-label={t('users.form.role')}
-        sx={{ flexWrap: 'wrap', gap: 0.75, mt: dense ? 0 : 0.5 }}
-      >
-        {ROLE_CHIP_ORDER.map((role) => {
-          const locked = !withinReach(role);
-          const active = value === role;
-          return (
-            <Chip
-              key={role}
-              size={dense ? 'small' : 'medium'}
-              role="radio"
-              aria-checked={active}
-              aria-disabled={locked}
-              clickable={!locked}
-              disabled={locked}
-              color={active ? 'primary' : 'default'}
-              variant={active ? 'filled' : 'outlined'}
-              onClick={locked ? undefined : () => onChange(role)}
-              title={locked ? t('users.form.roleReachHelp') : undefined}
-              sx={locked ? { borderStyle: 'dashed' } : undefined}
-              label={
-                <>
-                  {t(`users.roles.${role}`)}
-                  {locked && (
-                    <Box component="span" sx={{ ml: 0.75, fontSize: fs.badge, fontWeight: 700 }}>
-                      {t('users.form.roleLocked')}
-                    </Box>
-                  )}
-                </>
-              }
-            />
-          );
-        })}
-      </Stack>
-      {!dense && ROLES.some((role) => !withinReach(role)) && (
-        <Typography variant="caption" sx={{ display: 'block', mt: 0.75, fontWeight: 600, color: 'probe.textFaint' }}>
-          {t('users.form.roleLockNote', { role: selfRoleLabel })}
-        </Typography>
-      )}
-    </Box>
+    <TextField
+      select
+      fullWidth
+      required
+      label={t('users.form.role')}
+      value={value}
+      onChange={(event) => onChange(event.target.value as (typeof ROLES)[number])}
+      helperText={anyLocked ? t('users.form.roleLockNote', { role: selfRoleLabel }) : undefined}
+      // A half-width field wraps the note; Korean breaks between words, not inside one.
+      slotProps={{ formHelperText: { sx: { wordBreak: 'keep-all' } } }}
+    >
+      {ROLE_OPTION_ORDER.map((role) => {
+        const locked = !withinReach(role);
+        return (
+          <MenuItem key={role} value={role} disabled={locked} title={locked ? t('users.form.roleReachHelp') : undefined}>
+            {t(`users.roles.${role}`)}
+            {locked && (
+              <Box component="span" sx={{ ml: 0.75, fontSize: fs.badge, fontWeight: 700 }}>
+                {t('users.form.roleLocked')}
+              </Box>
+            )}
+          </MenuItem>
+        );
+      })}
+    </TextField>
   );
 }
 
@@ -635,6 +608,8 @@ export default function UsersView() {
           contact: z.string(),
           role: z.enum(ROLES),
           password: z.string(),
+          // Typed twice on create, so a slip in a field that shows only dots is caught here.
+          passwordConfirm: z.string(),
           // The schema allows a null organization, but the form requires one (see ADR-030). It is an
           // operating policy, so it lives here; a DB constraint would force every organization-less
           // inflow path to invent a sentinel organization.
@@ -675,12 +650,15 @@ export default function UsersView() {
               message: t('users.validation.passwordMax', { max: MAX_PASSWORD_BYTES }),
             });
           }
+          if (mode === 'create' && values.passwordConfirm !== values.password) {
+            ctx.addIssue({ code: 'custom', path: ['passwordConfirm'], message: t('users.password.mismatch') });
+          }
         }),
     [t, formCtx],
   );
   type FormValues = z.infer<typeof formSchema>;
   const emptyForm = useMemo<FormValues>(
-    () => ({ username: '', contact: '', role: 'Operator', password: '', organization_id: '' }),
+    () => ({ username: '', contact: '', role: 'Operator', password: '', passwordConfirm: '', organization_id: '' }),
     [],
   );
 
@@ -704,6 +682,7 @@ export default function UsersView() {
                 ? (data.role as FormValues['role'])
                 : 'Operator',
               password: '',
+              passwordConfirm: '',
               organization_id: data.organization_id ?? '',
             }
           : emptyForm,
@@ -990,7 +969,7 @@ export default function UsersView() {
                       name="role"
                       control={form.control}
                       render={({ field }) => (
-                        <RoleChips dense value={field.value} onChange={field.onChange} withinReach={withinReach} selfRoleLabel={selfRoleLabel} />
+                        <RoleSelect value={field.value} onChange={field.onChange} withinReach={withinReach} selfRoleLabel={selfRoleLabel} />
                       )}
                     />
                   ) : undefined,
@@ -1059,7 +1038,10 @@ export default function UsersView() {
         editTitle={t('users.form.editTitle')}
         onSubmit={(e) => void onSubmit(e)}
       >
-        {/* Two-column form: username | contact, role (full width), organization | initial password. */}
+        {/*
+         * Two columns, required fields first: username | role, password | its confirmation,
+         * organization; the optional contact comes last, under a rule.
+         */}
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))' }, gap: 2, alignItems: 'start' }}>
           <Controller
             name="username"
@@ -1077,23 +1059,40 @@ export default function UsersView() {
             )}
           />
           <Controller
-            name="contact"
+            name="role"
             control={form.control}
             render={({ field }) => (
+              <RoleSelect value={field.value} onChange={field.onChange} withinReach={withinReach} selfRoleLabel={selfRoleLabel} />
+            )}
+          />
+          <Controller
+            name="password"
+            control={form.control}
+            render={({ field, fieldState }) => (
               <TextField
                 {...field}
-                label={<HintLabel label={t('users.form.contact')} hint={t('users.form.contactHelp')} />}
-                slotProps={{ input: { autoComplete: 'off' } }}
+                type="password"
+                label={t('users.form.password')}
+                required
+                error={!!fieldState.error}
+                helperText={fieldState.error?.message ?? t('users.form.passwordHelp', { min: MIN_PASSWORD_LEN })}
+                slotProps={{ input: { autoComplete: 'new-password' } }}
               />
             )}
           />
           <Controller
-            name="role"
+            name="passwordConfirm"
             control={form.control}
-            render={({ field }) => (
-              <Box sx={{ gridColumn: '1 / -1' }}>
-                <RoleChips value={field.value} onChange={field.onChange} withinReach={withinReach} selfRoleLabel={selfRoleLabel} />
-              </Box>
+            render={({ field, fieldState }) => (
+              <TextField
+                {...field}
+                type="password"
+                label={t('users.form.passwordConfirm')}
+                required
+                error={!!fieldState.error}
+                helperText={fieldState.error?.message}
+                slotProps={{ input: { autoComplete: 'new-password' } }}
+              />
             )}
           />
           <Controller
@@ -1110,18 +1109,15 @@ export default function UsersView() {
               />
             )}
           />
+          <Box sx={{ gridColumn: '1 / -1', borderTop: 1, borderColor: 'divider' }} />
           <Controller
-            name="password"
+            name="contact"
             control={form.control}
-            render={({ field, fieldState }) => (
+            render={({ field }) => (
               <TextField
                 {...field}
-                type="password"
-                label={t('users.form.password')}
-                required
-                error={!!fieldState.error}
-                helperText={fieldState.error?.message ?? t('users.form.passwordHelp', { min: MIN_PASSWORD_LEN })}
-                slotProps={{ input: { autoComplete: 'new-password' } }}
+                label={<HintLabel label={t('users.form.contact')} hint={t('users.form.contactHelp')} />}
+                slotProps={{ input: { autoComplete: 'off' } }}
               />
             )}
           />

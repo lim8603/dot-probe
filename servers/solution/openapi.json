@@ -527,6 +527,54 @@
           }
         }
       },
+      "Charge": {
+        "type": "object",
+        "description": "`charge`: when robots charge and what they do once charged.",
+        "properties": {
+          "low_soc": {
+            "type": "number",
+            "format": "double",
+            "description": "State of charge (0 – 1) at or below which an idle robot is sent to\ncharge.",
+            "default": 0.3,
+            "maximum": 1,
+            "minimum": 0
+          },
+          "release_for_work_soc": {
+            "type": "number",
+            "format": "double",
+            "description": "The least state of charge (0 – 1) a charging robot needs to be let go\nfor work no other robot can take.",
+            "default": 0.8,
+            "maximum": 1,
+            "minimum": 0
+          },
+          "target_soc": {
+            "type": "number",
+            "format": "double",
+            "description": "State of charge (0 – 1) at which a charge ends and the charger is let\ngo. Above `low_soc`.",
+            "default": 0.9,
+            "maximum": 1,
+            "minimum": 0
+          },
+          "when_done": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ChargeDone",
+                "description": "See [`ChargeDone`]."
+              }
+            ],
+            "default": "wait_node"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ChargeDone": {
+        "type": "string",
+        "description": "Where a robot goes once its charge is done and it has no work. See ADR-095.",
+        "enum": [
+          "wait_node",
+          "stay"
+        ]
+      },
       "CheckInput": {
         "type": "object",
         "description": "A manually asserted check: key and verdict. Group and severity come from\nthe catalogue, never from the caller.",
@@ -879,7 +927,9 @@
           "payload_ids": {
             "description": "Declared payload types `[\"<uuid>\", …]`."
           },
-          "policy_json": {},
+          "policy_json": {
+            "description": "The site's options, shaped as `PolicyDocument`. Saving refuses a value\noutside its key's vocabulary or range and keys no option has; a policy\nsaved before that may hold either, which the promotion gate reports."
+          },
           "robot_assignments": {},
           "sim_order_sw_instance_id": {
             "type": [
@@ -1248,6 +1298,23 @@
           }
         }
       },
+      "EvidenceGrade": {
+        "type": "string",
+        "description": "The lowest evidence accepted that a held payload is still aboard (ADR-035).\nInference from the mission's progress is L3; with the default L2 a cleared\ncause waits for a person to confirm the resume.",
+        "enum": [
+          "L1",
+          "L2",
+          "L3"
+        ]
+      },
+      "ExceptionReport": {
+        "type": "string",
+        "description": "Whether the upstream hears that an order is held.",
+        "enum": [
+          "silent",
+          "notify"
+        ]
+      },
       "Extent": {
         "type": "object",
         "description": "Axis-aligned site extent in metres. Always a **derived** value (drawing\nbounds through [`CrsParams`]), never client-supplied (ADR-028 §6).",
@@ -1456,6 +1523,14 @@
           }
         }
       },
+      "GiveWayTo": {
+        "type": "string",
+        "description": "Where a robot giving way to others it faces steps aside to. See ADR-103.",
+        "enum": [
+          "wait_node",
+          "free_node"
+        ]
+      },
       "HandlingKind": {
         "type": "string",
         "description": "How a payload type is carried (ADR-074). Closed, like\n`TargetDeviceType`: the wire value is the code, the client renders the label.",
@@ -1463,6 +1538,14 @@
           "standard_single",
           "standard_stacked",
           "fork_stacked"
+        ]
+      },
+      "HeldOnStop": {
+        "type": "string",
+        "description": "What a graceful stop does with held missions.",
+        "enum": [
+          "inherit",
+          "wait"
         ]
       },
       "HostClock": {
@@ -1940,6 +2023,14 @@
           "rfid",
           "nfc",
           "none"
+        ]
+      },
+      "LadenYield": {
+        "type": "string",
+        "description": "Whether a robot carrying a payload gives way to another it faces when\nneither can go round. See ADR-103.",
+        "enum": [
+          "gives_way",
+          "holds"
         ]
       },
       "LayerAssignment": {
@@ -2570,6 +2661,40 @@
           }
         }
       },
+      "PayloadHold": {
+        "type": "object",
+        "description": "`payload_hold`: how the fleet treats an order whose payload may still be\naboard a robot that stopped. See ADR-035.",
+        "properties": {
+          "exception_report": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ExceptionReport",
+                "description": "See [`ExceptionReport`]."
+              }
+            ],
+            "default": "silent"
+          },
+          "min_grade": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EvidenceGrade",
+                "description": "See [`EvidenceGrade`]."
+              }
+            ],
+            "default": "L2"
+          },
+          "on_stop": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HeldOnStop",
+                "description": "See [`HeldOnStop`]."
+              }
+            ],
+            "default": "inherit"
+          }
+        },
+        "additionalProperties": false
+      },
       "PayloadInstance": {
         "type": "object",
         "required": [
@@ -2729,6 +2854,95 @@
             "format": "date-time"
           }
         }
+      },
+      "PolicyDocument": {
+        "type": "object",
+        "description": "A solution's policy document. Every key may be left out for its default.",
+        "properties": {
+          "charge": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Charge",
+                "description": "See [`Charge`]."
+              }
+            ],
+            "default": {
+              "low_soc": 0.3,
+              "release_for_work_soc": 0.8,
+              "target_soc": 0.9,
+              "when_done": "wait_node"
+            }
+          },
+          "order_targets": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TargetNaming",
+                "description": "See [`TargetNaming`]."
+              }
+            ],
+            "default": "auto"
+          },
+          "payload_hold": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PayloadHold",
+                "description": "See [`PayloadHold`]."
+              }
+            ],
+            "default": {
+              "exception_report": "silent",
+              "min_grade": "L2",
+              "on_stop": "inherit"
+            }
+          },
+          "restart": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Restart",
+                "description": "See [`Restart`]."
+              }
+            ],
+            "default": {
+              "quarantine": "on"
+            }
+          },
+          "stop": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Stop",
+                "description": "See [`Stop`]."
+              }
+            ],
+            "default": {
+              "unstarted": "cancel"
+            }
+          },
+          "traffic": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Traffic",
+                "description": "See [`Traffic`]."
+              }
+            ],
+            "default": {
+              "give_way_to": "free_node",
+              "laden": "gives_way",
+              "reroute_after_s": 0
+            }
+          },
+          "work": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Work",
+                "description": "See [`Work`]."
+              }
+            ],
+            "default": {
+              "when_done": "wait_node"
+            }
+          }
+        },
+        "additionalProperties": false
       },
       "PortProtocol": {
         "type": "object",
@@ -3154,6 +3368,14 @@
           }
         }
       },
+      "Quarantine": {
+        "type": "string",
+        "description": "Whether a fleet that died young twice in a row holds the orders that were\nunder way both times, for a person to look at, rather than run them again.",
+        "enum": [
+          "on",
+          "off"
+        ]
+      },
       "RebindCandidate": {
         "type": "object",
         "description": "Rebind request: \"this candidate is that ledger row\".",
@@ -3281,6 +3503,22 @@
             "$ref": "#/components/schemas/CrsParams"
           }
         }
+      },
+      "Restart": {
+        "type": "object",
+        "description": "`restart`: what a fleet does as it comes back up. Read at boot, before any\nhandover, so the fleet goes by the policy its last handover applied.",
+        "properties": {
+          "quarantine": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Quarantine",
+                "description": "See [`Quarantine`]."
+              }
+            ],
+            "default": "on"
+          }
+        },
+        "additionalProperties": false
       },
       "RestartOptionRequest": {
         "type": "object",
@@ -4506,7 +4744,9 @@
           "payload_ids": {
             "description": "Declared payload types `[\"<uuid>\", …]`: what this solution carries. Not\nversioned, so no pin: the gate reads the rows as they are\n(`payload_handling_covered` and the loaded geometry envelope)."
           },
-          "policy_json": {},
+          "policy_json": {
+            "description": "The site's options, shaped as `PolicyDocument`. Saving refuses a value\noutside its key's vocabulary or range and keys no option has; a policy\nsaved before that may hold either, which the promotion gate reports."
+          },
           "protocol_pins": {
             "description": "Manifest protocol pins `[{ protocol_id, version }]`, written at promotion\nfrom the overlay's `direct_comm` references at each protocol's head version. A\nretired solution keeps its pins so a rollback re-promotes exactly what it ran;\na draft has none (`[]`). See ADR-063."
           },
@@ -4727,6 +4967,22 @@
             "type": "string"
           }
         }
+      },
+      "Stop": {
+        "type": "object",
+        "description": "`stop`: what a graceful stop does.",
+        "properties": {
+          "unstarted": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UnstartedOnStop",
+                "description": "See [`UnstartedOnStop`]."
+              }
+            ],
+            "default": "cancel"
+          }
+        },
+        "additionalProperties": false
       },
       "SwInstance": {
         "type": "object",
@@ -5613,6 +5869,54 @@
           "charger_fw"
         ]
       },
+      "TargetNaming": {
+        "type": "string",
+        "description": "What an order may call a place by: the contract with the upstream.",
+        "enum": [
+          "id",
+          "auto"
+        ]
+      },
+      "Traffic": {
+        "type": "object",
+        "description": "`traffic`: how robots in each other's way are settled. See ADR-103.",
+        "properties": {
+          "give_way_to": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GiveWayTo",
+                "description": "See [`GiveWayTo`]."
+              }
+            ],
+            "default": "free_node"
+          },
+          "laden": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LadenYield",
+                "description": "See [`LadenYield`]."
+              }
+            ],
+            "default": "gives_way"
+          },
+          "reroute_after_s": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How long (whole seconds) a robot waits for one that stands in its way\nwith no way on and cannot be moved aside before it is sent round that\nrobot: 0 = at once.",
+            "default": 0,
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "UnstartedOnStop": {
+        "type": "string",
+        "description": "What a graceful stop does with work that has not started. Upstream systems\ndiffer on what they want, so the site chooses.",
+        "enum": [
+          "cancel",
+          "hold"
+        ]
+      },
       "UpdateSimulationJob": {
         "type": "object",
         "description": "Body of `PUT /simulation-jobs/{id}`.",
@@ -5682,7 +5986,9 @@
             "description": "Organization label; `null` clears it."
           },
           "payload_ids": {},
-          "policy_json": {},
+          "policy_json": {
+            "description": "The site's options, shaped as `PolicyDocument`. Saving refuses a value\noutside its key's vocabulary or range and keys no option has; a policy\nsaved before that may hold either, which the promotion gate reports."
+          },
           "robot_assignments": {},
           "sim_order_sw_instance_id": {
             "type": [
@@ -6815,6 +7121,30 @@
             "type": "string"
           }
         }
+      },
+      "Work": {
+        "type": "object",
+        "description": "`work`: what a robot does once its work is done.",
+        "properties": {
+          "when_done": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WorkDone",
+                "description": "See [`WorkDone`]."
+              }
+            ],
+            "default": "wait_node"
+          }
+        },
+        "additionalProperties": false
+      },
+      "WorkDone": {
+        "type": "string",
+        "description": "Where a robot goes once its work is done and it has none left. See ADR-104.",
+        "enum": [
+          "wait_node",
+          "stay"
+        ]
       },
       "WorkInstructionPack": {
         "type": "object",

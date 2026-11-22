@@ -1,128 +1,22 @@
 //! The site's options a solution sets in `InitFleet.policy_json`.
 //!
-//! The document is the solution's policy as a whole; this reads the parts the
-//! fleet acts on today, the `payload_hold`, `charge`, `work` and `traffic` objects and `order_targets`. Keys it does not know are
-//! ignored and a missing key keeps its default, so other consumers can grow the
-//! document without the fleet refusing it. A known key with a value outside its
-//! vocabulary refuses the hand-over: a typo must not quietly run the site on a
-//! default.
+//! The document, its vocabularies and defaults are defined once, in
+//! [`probe_fleet_interface::policy`]. The fleet takes a policy over leniently:
+//! keys it does not know are dropped and named, so a Solution a version apart
+//! still hands over and the site hears what was not acted on. A known key with
+//! a value outside its vocabulary or range refuses the hand-over: a typo must
+//! not quietly run the site on a default.
 
-use serde::Deserialize;
+use serde_json::Value;
 
-use crate::payload_hold::EvidenceGrade;
+pub use probe_fleet_interface::policy::{
+    Charge, ChargeDone, EvidenceGrade, ExceptionReport, GiveWayTo, HeldOnStop, LadenYield,
+    PolicyDocument, Quarantine, TargetNaming, UnstartedOnStop, WorkDone,
+};
 
-/// Whether the upstream hears that an order is held.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ExceptionReport {
-    /// It keeps seeing `Processing` until the order ends.
-    #[default]
-    Silent,
-    /// It is told `Exception` when the order is held and `Processing` when the
-    /// work resumes.
-    Notify,
-}
-
-/// What a graceful stop does with held missions.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum HeldOnStop {
-    /// The stop does not wait; the next solution resumes or settles them.
-    #[default]
-    Inherit,
-    /// The stop waits until each is resumed and done, or settled.
-    Wait,
-}
-
-/// What an order may call a place by: the contract with the upstream.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TargetNaming {
-    /// Node ids and port ids only.
-    Id,
-    /// An id first; otherwise the label of the one port that carries it.
-    ///
-    /// A label is a display name anyone editing the layout can change. Swap the
-    /// labels of two ports and an order naming one of them goes to the other
-    /// without a word, so a site wired to an MES contracts on ids.
-    #[default]
-    Auto,
-}
-
-/// Where a robot goes once its charge is done and it has no work. See ADR-095.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ChargeDone {
-    /// It leaves the charger for the nearest free wait node, so the charger is
-    /// free for the next robot.
-    #[default]
-    WaitNode,
-    /// It waits on the charger, for a site with a charger for each robot.
-    Stay,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Charge {
-    when_done: ChargeDone,
-}
-
-/// Where a robot goes once its work is done and it has none left. See ADR-104.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WorkDone {
-    /// It leaves for the nearest free wait node its model may use, so it does
-    /// not stand at a dock entry or a lane's end in the way of the next robot.
-    #[default]
-    WaitNode,
-    /// It waits where its work ended.
-    Stay,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Work {
-    when_done: WorkDone,
-}
-
-/// Whether a robot carrying a payload gives way to another it faces when
-/// neither can go round. See ADR-103.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum LadenYield {
-    /// It gives way as any robot does, after those that carry nothing.
-    #[default]
-    GivesWay,
-    /// It never gives way: two laden robots facing each other wait under the
-    /// stall alarm for a person.
-    Holds,
-}
-
-/// Where a robot giving way to others it faces steps aside to. See ADR-103.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum GiveWayTo {
-    /// A wait node only: with none free, the robots wait under the stall
-    /// alarm for a person.
-    WaitNode,
-    /// A wait node first; with none free, a plain node off the others' ways
-    /// that is no dock, dock entry or door side. Robots stand on plain nodes
-    /// whenever traffic holds them, so this is no new place for one to stand.
-    #[default]
-    FreeNode,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Traffic {
-    reroute_after_s: u64,
-    laden: LadenYield,
-    give_way_to: GiveWayTo,
-}
-
-/// The site's options the fleet acts on.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
-#[serde(default)]
+/// The site's options the fleet core acts on at every tick, read out of the
+/// document's sections into one place.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SitePolicy {
     /// The lowest evidence accepted that a held payload is still aboard (ADR-035).
     pub min_grade: EvidenceGrade,
@@ -130,15 +24,11 @@ pub struct SitePolicy {
     pub exception_report: ExceptionReport,
     /// See [`HeldOnStop`].
     pub on_stop: HeldOnStop,
-    /// See [`TargetNaming`]. A top-level key of the document, not part of
-    /// `payload_hold`.
-    #[serde(skip)]
+    /// See [`TargetNaming`].
     pub order_targets: TargetNaming,
     /// See [`ChargeDone`]. `when_done` of the document's `charge` object.
-    #[serde(skip)]
     pub charge_done: ChargeDone,
     /// See [`WorkDone`]. `when_done` of the document's `work` object.
-    #[serde(skip)]
     pub work_done: WorkDone,
     /// How long (ms) a robot waits for one that stands in its way with no way
     /// on and cannot be moved aside before it is sent round that robot: 0 =
@@ -146,53 +36,86 @@ pub struct SitePolicy {
     /// robots stand only briefly where their work ends may wait for them
     /// instead. `reroute_after_s` of the document's `traffic` object, in whole
     /// seconds. See ADR-103.
-    #[serde(skip)]
     pub reroute_after_ms: u64,
     /// See [`LadenYield`]. `laden` of the document's `traffic` object.
-    #[serde(skip)]
     pub laden_yield: LadenYield,
     /// See [`GiveWayTo`]. `give_way_to` of the document's `traffic` object.
-    #[serde(skip)]
     pub give_way_to: GiveWayTo,
 }
 
-#[derive(Deserialize)]
-struct Document {
-    #[serde(default)]
-    payload_hold: SitePolicy,
-    #[serde(default)]
-    order_targets: TargetNaming,
-    #[serde(default)]
-    charge: Charge,
-    #[serde(default)]
-    work: Work,
-    #[serde(default)]
-    traffic: Traffic,
+impl From<&PolicyDocument> for SitePolicy {
+    fn from(doc: &PolicyDocument) -> Self {
+        Self {
+            min_grade: doc.payload_hold.min_grade,
+            exception_report: doc.payload_hold.exception_report,
+            on_stop: doc.payload_hold.on_stop,
+            order_targets: doc.order_targets,
+            charge_done: doc.charge.when_done,
+            work_done: doc.work.when_done,
+            reroute_after_ms: doc.traffic.reroute_after_s.saturating_mul(1_000),
+            laden_yield: doc.traffic.laden,
+            give_way_to: doc.traffic.give_way_to,
+        }
+    }
 }
 
 impl SitePolicy {
-    /// Read the policy document. Empty text (a solution with no policy) is the
-    /// defaults.
+    /// Read the policy document leniently. Empty text (a solution with no
+    /// policy) is the defaults.
     ///
     /// # Errors
     /// The text is not a JSON object, or a known key holds a value outside its
-    /// vocabulary.
+    /// vocabulary or range.
     pub fn parse(raw: &str) -> Result<Self, String> {
-        if raw.trim().is_empty() {
-            return Ok(Self::default());
-        }
-        serde_json::from_str::<Document>(raw)
-            .map(|doc| SitePolicy {
-                order_targets: doc.order_targets,
-                charge_done: doc.charge.when_done,
-                work_done: doc.work.when_done,
-                reroute_after_ms: doc.traffic.reroute_after_s.saturating_mul(1_000),
-                laden_yield: doc.traffic.laden,
-                give_way_to: doc.traffic.give_way_to,
-                ..doc.payload_hold
-            })
-            .map_err(|e| format!("policy_json: {e}"))
+        AppliedPolicy::read(raw).map(|applied| applied.site)
     }
+}
+
+/// A policy as a hand-over brought it: the document read, the options the core
+/// acts on, the keys dropped, and which options left to a deployment value the
+/// document set itself.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AppliedPolicy {
+    /// The document, every key filled in.
+    pub document: PolicyDocument,
+    /// See [`SitePolicy`].
+    pub site: SitePolicy,
+    /// Keys the document has that the fleet does not know, as dotted paths.
+    pub ignored: Vec<String>,
+    /// Whether the document sets `stop.unstarted`: one that does not leaves it
+    /// to the fleet's deployment value while that is still read.
+    pub sets_unstarted: bool,
+    /// The text as the hand-over carried it. The run record keeps this, not
+    /// the filled-in document, so the next boot can tell an option the policy
+    /// set from one it left to its default.
+    pub source: String,
+}
+
+impl AppliedPolicy {
+    /// Read the policy text a hand-over carries. Empty text is the defaults.
+    ///
+    /// # Errors
+    /// The text is not a JSON object, or a known key holds a value outside its
+    /// vocabulary or range.
+    pub fn read(raw: &str) -> Result<Self, String> {
+        let (document, ignored) = PolicyDocument::parse_lenient(raw).map_err(|e| e.to_string())?;
+        Ok(Self {
+            site: SitePolicy::from(&document),
+            document,
+            ignored,
+            sets_unstarted: sets(raw, "/stop/unstarted"),
+            source: raw.to_owned(),
+        })
+    }
+}
+
+/// Whether the policy text sets the key at JSON `pointer`, rather than leave it
+/// to its default.
+#[must_use]
+pub fn sets(raw: &str, pointer: &str) -> bool {
+    serde_json::from_str::<Value>(raw)
+        .ok()
+        .is_some_and(|v| v.pointer(pointer).is_some())
 }
 
 #[cfg(test)]
@@ -221,15 +144,18 @@ mod tests {
         );
     }
 
+    /// Every option is read, and keys the fleet does not know are dropped and
+    /// named rather than refusing the hand-over.
     #[test]
-    fn reads_every_option_and_ignores_what_it_does_not_know() {
-        let policy = SitePolicy::parse(
+    fn reads_every_option_and_names_what_it_does_not_know() {
+        let applied = AppliedPolicy::read(
             r#"{
                 "planner": "astar",
                 "order_targets": "id",
-                "charge": {"when_done": "stay", "low_soc": 0.2},
+                "charge": {"when_done": "stay", "low_soc": 0.2, "lowsoc": 0.1},
                 "work": {"when_done": "stay"},
                 "traffic": {"reroute_after_s": 10, "laden": "holds", "give_way_to": "wait_node"},
+                "stop": {"unstarted": "hold"},
                 "payload_hold": {
                     "min_grade": "L3",
                     "exception_report": "notify",
@@ -240,7 +166,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            policy,
+            applied.site,
             SitePolicy {
                 min_grade: EvidenceGrade::L3,
                 exception_report: ExceptionReport::Notify,
@@ -253,6 +179,14 @@ mod tests {
                 give_way_to: GiveWayTo::WaitNode,
             }
         );
+        assert!((applied.document.charge.low_soc - 0.2).abs() < 1e-12);
+        assert_eq!(applied.document.stop.unstarted, UnstartedOnStop::Hold);
+        assert!(applied.sets_unstarted);
+        assert_eq!(
+            applied.ignored,
+            ["charge.lowsoc", "payload_hold.later", "planner"]
+        );
+        assert!(!AppliedPolicy::read("{}").unwrap().sets_unstarted);
     }
 
     #[test]
@@ -262,11 +196,13 @@ mod tests {
         assert!(SitePolicy::parse(r#"{"payload_hold": {"on_stop": "linger"}}"#).is_err());
         assert!(SitePolicy::parse(r#"{"order_targets": "label"}"#).is_err());
         assert!(SitePolicy::parse(r#"{"charge": {"when_done": "home"}}"#).is_err());
+        assert!(SitePolicy::parse(r#"{"charge": {"low_soc": 1.2}}"#).is_err());
         assert!(SitePolicy::parse(r#"{"work": {"when_done": "home"}}"#).is_err());
         assert!(SitePolicy::parse(r#"{"traffic": {"reroute_after_s": -1}}"#).is_err());
         assert!(SitePolicy::parse(r#"{"traffic": {"reroute_after_s": 2.5}}"#).is_err());
         assert!(SitePolicy::parse(r#"{"traffic": {"laden": "never"}}"#).is_err());
         assert!(SitePolicy::parse(r#"{"traffic": {"give_way_to": "anywhere"}}"#).is_err());
+        assert!(SitePolicy::parse(r#"{"stop": {"unstarted": "drop"}}"#).is_err());
         assert!(SitePolicy::parse("[1, 2]").is_err());
     }
 }

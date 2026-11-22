@@ -19,11 +19,13 @@ export const STATUS_TONE: Record<RobotStatus, 'success' | 'primary' | 'warning' 
 /** Mode mark: fill color for the stripe and tag, plus the label key. */
 export interface ModeMark {
   /** i18n key of the tag label (`fleet:mode.*`); a union so `t()` type-checks it. */
-  labelKey: 'mode.Manual' | 'mode.Maintenance' | 'mode.Unknown';
-  /** Fill color; `null` = dashed outline only (Unknown). */
+  labelKey: 'mode.Automatic' | 'mode.Manual' | 'mode.Maintenance' | 'mode.Unknown';
+  /** Fill color; `null` = an outline only, dashed unless `normal`. */
   color: string | null;
   /** Fill color in the dark theme. */
   colorDark: string | null;
+  /** The normal mode (automatic), named only where one robot is in view: a plain solid outline. */
+  normal?: true;
 }
 
 /**
@@ -69,6 +71,18 @@ export function modeMark(mode: string | null | undefined): ModeMark | null {
       // the dashed outline is the non-color cue (WCAG 1.4.1).
       return { labelKey: 'mode.Unknown', color: null, colorDark: null };
   }
+}
+
+/**
+ * Mode mark for a view of one robot, which names automatic as well.
+ *
+ * Beside the robot a person has to know whether it moves by itself, and with one robot in view the
+ * tag is not the noise it would be on every row of a list. Automatic stays uncolored, as the normal
+ * mode: color is kept for a person being in control ({@link modeMark}).
+ */
+export function soloModeMark(mode: string | null | undefined): ModeMark | null {
+  if (mode === 'Automatic') return { labelKey: 'mode.Automatic', color: null, colorDark: null, normal: true };
+  return modeMark(mode);
 }
 
 /** Alarm grade mark: palette tone plus the grade label key. */

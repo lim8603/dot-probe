@@ -550,7 +550,7 @@ pub async fn save_holds(ledger: &Ledger, rows: &[crate::fleet_core::OrderLedgerR
 /// The late path's crash-loop check: the orders go to the loop to be held
 /// apart, and their holds are in the ledger before intake opens.
 async fn quarantine_late(ledger: &Ledger, commands: &mpsc::Sender<ServerCommand>, epoch: Uuid) {
-    if !crate::ledger::restart_quarantine_on() {
+    if !ledger.quarantines_at_boot().await {
         return;
     }
     match ledger.crash_loop_suspects(epoch).await {

@@ -438,6 +438,9 @@ export default function RobotsView() {
   const [driveErrors, setDriveErrors] = useState<RobotDriveErrors | undefined>(undefined);
   const [tabFor, setTabFor] = useState<{ id: string; tab: string } | null>(null);
   const tab = selectedModel && tabFor?.id === selectedModel.id ? tabFor.tab : 'instances';
+  // The end of the tab row, where the instances tab puts its add button (next to the tab that names
+  // the list, rather than on a row of its own under it).
+  const [tabAction, setTabAction] = useState<HTMLElement | null>(null);
   const [previewPayloadId, setPreviewPayloadId] = useState<string | null>(null);
 
   // A driving model is edited once its overrides are read: begun on none, a save would delete them.
@@ -973,6 +976,7 @@ export default function RobotsView() {
                       value: tab,
                       onChange: (key) => setTabFor({ id: selectedModel.id, tab: key }),
                       placement: 'body',
+                      trailing: <Box ref={setTabAction} sx={{ display: 'flex', flex: 'none' }} />,
                       items: [
                         { key: 'instances', label: t('driveLimits.payload.tabInstances'), count: selectedModel.instance_count },
                         { key: 'drive', label: t('driveLimits.robot.tab') },
@@ -1145,7 +1149,7 @@ export default function RobotsView() {
                   namedByTab={
                     isFixedKind(robotKindOf(selectedModel.robot_kind))
                       ? undefined
-                      : { count: selectedModel.instance_count, onCountDrift: crud.refresh }
+                      : { count: selectedModel.instance_count, onCountDrift: crud.refresh, addSlot: tabAction }
                   }
                 />
               )}
