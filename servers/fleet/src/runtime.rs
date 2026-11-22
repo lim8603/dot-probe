@@ -2292,7 +2292,10 @@ impl FleetRuntime {
     /// A `boot_world` is held, not installed: past `deadline` the fleet installs
     /// it and goes on with it, and a handover in time drops it. One without
     /// raises [`HANDOVER_OVERDUE_CODE`] and keeps waiting — it has nothing to
-    /// serve with. Call before [`restore`](Self::restore).
+    /// serve with. So does one that restored unfinished orders: they belong to
+    /// the solution that has not handed over, and a boot world that lacks their
+    /// places would cancel them for being late. Call before
+    /// [`restore`](Self::restore).
     pub fn await_handover(&mut self, deadline: Duration, boot_world: Option<WorldInstall>) {
         self.core.await_handover();
         self.handover = Some(HandoverWait {
@@ -2305,15 +2308,19 @@ impl FleetRuntime {
 
     /// Solution has no solution running for this fleet: stand released until
     /// one starts, taking orders only to say so (`FleetNotReady`). A boot world
-    /// held for the deadline goes in now, as no handover will bring another. A
-    /// fleet no longer waiting (it went on with its boot world) is left as it is.
+    /// held for the deadline goes in now, as no handover will bring another,
+    /// unless restored orders wait for their solution's world. A fleet no
+    /// longer waiting (it went on with its boot world) is left as it is.
     pub fn no_handover(&mut self) {
+        let restored = self.active_mission_count() > 0;
         let Some(wait) = &mut self.handover else {
             return;
         };
         let boot = wait.boot_world.take();
         tracing::info!("no solution runs for this fleet: it stands released until one starts");
-        if let Some(boot) = boot {
+        if restored && boot.is_some() {
+            tracing::warn!("restored orders wait for their solution: the boot world stays out");
+        } else if let Some(boot) = boot {
             let outcome = self.install_world(boot);
             tracing::info!(?outcome, "the boot world is in");
         }
@@ -2339,6 +2346,7 @@ impl FleetRuntime {
     fn watch_boot(&mut self) {
         #[cfg(feature = "serve")]
         self.raise_failover_once_served();
+        let restored = self.active_mission_count() > 0;
         let Some(wait) = &mut self.handover else {
             return;
         };
@@ -2346,7 +2354,11 @@ impl FleetRuntime {
             return;
         }
         let secs = wait.deadline.as_secs();
-        if let Some(boot) = wait.boot_world.take() {
+        if restored && wait.boot_world.take().is_some() {
+            tracing::warn!(
+                "no handover within {secs} s, but restored orders wait for their solution: the boot world stays out"
+            );
+        } else if let Some(boot) = wait.boot_world.take() {
             tracing::warn!("no handover within {secs} s: going on with the boot world");
             let outcome = self.install_world(boot);
             tracing::info!(?outcome, "the boot world is in");
@@ -3832,6 +3844,61 @@ mod tests {
             Some("h1"),
             "the boot world never replaces it"
         );
+    }
+
+    /// A mission bound for a place the boot world does not have.
+    fn mission_to_a_solution_place() -> Mission {
+        let task = Task::new("navigate")
+            .with_capability(capability::NAVIGATION)
+            .with_target("P-OF-THE-SOLUTION");
+        Mission::new(MissionSpec::new("m"), TaskDag::new(vec![task]).unwrap())
+    }
+
+    /// Orders brought back from the ledger belong to the solution that has not
+    /// handed over yet: past the deadline the boot world stays out rather than
+    /// cancel them for places only that solution's world has, and the fleet
+    /// keeps waiting and says so.
+    #[tokio::test]
+    async fn past_the_deadline_a_boot_world_stays_out_of_restored_orders() {
+        use crate::wire::BootPhase;
+        let mut rt = runtime();
+        rt.await_handover(Duration::ZERO, Some(demo_world("boot")));
+        let mission = mission_to_a_solution_place();
+        let id = mission.id();
+        rt.submit_mission(mission).expect("restored");
+        rt.tick().await;
+        rt.tick().await;
+        assert_eq!(rt.world_hash(), None, "the boot world stays out");
+        assert!(
+            rt.missions()
+                .iter()
+                .any(|m| m.id() == id && !m.state().is_terminal()),
+            "the restored order is not cancelled"
+        );
+        let state = rt.run_state();
+        assert_eq!(state.phase, BootPhase::AwaitingHandover);
+        assert!(state.handover_overdue);
+        assert_eq!(overdue_alarms(&mut rt), 1);
+    }
+
+    /// With no solution running, restored orders keep the boot world out too:
+    /// the fleet stands released with them until their solution starts.
+    #[tokio::test]
+    async fn no_handover_keeps_a_boot_world_out_of_restored_orders() {
+        let mut rt = runtime();
+        rt.await_handover(Duration::from_secs(30), Some(demo_world("boot")));
+        let mission = mission_to_a_solution_place();
+        let id = mission.id();
+        rt.submit_mission(mission).expect("restored");
+        rt.no_handover();
+        assert_eq!(rt.world_hash(), None, "the boot world stays out");
+        assert!(
+            rt.missions()
+                .iter()
+                .any(|m| m.id() == id && !m.state().is_terminal()),
+            "the restored order is not cancelled"
+        );
+        assert_eq!(rt.run_state().stop_state, Some("released"));
     }
 
     /// An idle fleet takes the world at once; the same world again costs nothing.
