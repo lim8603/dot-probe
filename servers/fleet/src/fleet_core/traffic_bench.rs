@@ -2777,6 +2777,7 @@ fn a_robot_held_by_one_moving_aside_round_a_ring_is_sent_round() {
             task: Uuid::new_v4(),
             node: "W".to_owned(),
             accepted: true,
+            keeps_off_ends: false,
         },
     );
     for (waiting, node, holder) in [(robot, "E2", aside), (aside, "E1", robot)] {
@@ -3012,6 +3013,7 @@ fn a_ring_of_moves_to_wait_nodes_is_sent_round() {
                 task,
                 node: to.to_owned(),
                 accepted: true,
+                keeps_off_ends: false,
             },
         );
         let place = (x * STEP, y * STEP);
@@ -3112,6 +3114,7 @@ fn a_late_copy_of_a_cancel_leaves_the_move_sent_round_alone() {
                 task,
                 node: to.to_owned(),
                 accepted: true,
+                keeps_off_ends: false,
             },
         );
         let place = (x * STEP, y * STEP);
@@ -3213,6 +3216,7 @@ fn an_undelivered_stop_of_an_ended_move_keeps_the_course_change() {
                 task: old,
                 node: "Ta".to_owned(),
                 accepted: true,
+                keeps_off_ends: false,
             },
         );
         core.take_route(

@@ -4262,6 +4262,11 @@ struct ParkMove {
     node: String,
     /// Whether the robot accepted the dispatch (until then it is re-emitted).
     accepted: bool,
+    /// Whether the node was chosen as one reached without passing another
+    /// robot's route end ([`OthersEnds::KeepOff`]): re-emitted, the move keeps
+    /// off the ends held then as well. A robot moved out of the way may have
+    /// had its place chosen past such an end, and keeps to its own nodes.
+    keeps_off_ends: bool,
 }
 
 /// Where a robot that gives way moves: a wait node, reached keeping off the
@@ -8913,6 +8918,7 @@ impl FleetCore {
                         task: Uuid::new_v4(),
                         node,
                         accepted: false,
+                        keeps_off_ends: false,
                     };
                     self.park_moves.insert(input.robot_id, park.clone());
                     resend.push((input.robot_id, park));
@@ -9075,12 +9081,31 @@ impl FleetCore {
         }
         resend
             .into_iter()
-            .map(|(robot, wait)| DispatchIntent {
-                robot_id: robot,
-                task_uuid: wait.task,
-                spec: self.park_spec(&wait, robot, inputs),
+            .map(|(robot, wait)| {
+                if wait.keeps_off_ends
+                    && let Some(input) = inputs.iter().find(|i| i.robot_id == robot)
+                {
+                    self.keep_off_ends_now(input, wait.task);
+                }
+                DispatchIntent {
+                    robot_id: robot,
+                    task_uuid: wait.task,
+                    spec: self.park_spec(&wait, robot, inputs),
+                }
             })
             .collect()
+    }
+
+    /// Adds the route ends other robots hold now to what `task`'s move keeps
+    /// off. A move not taken goes out again ticks after it was chosen, and
+    /// routes that came since may end on its way. What it kept off before stays
+    /// kept off. Only for a move whose node was chosen keeping off route ends
+    /// ([`ParkMove::keeps_off_ends`]). See ADR-103 D5.
+    fn keep_off_ends_now(&mut self, input: &RobotInput, task: Uuid) {
+        let ends = self.off_past_ends(input, &BTreeSet::new());
+        if !ends.is_empty() {
+            self.reroutes.entry(task).or_default().extend(ends);
+        }
     }
 
     /// A wait move for `input`'s robot to `node`, a node chosen as one reached
@@ -9098,6 +9123,7 @@ impl FleetCore {
             task,
             node,
             accepted: false,
+            keeps_off_ends: true,
         }
     }
 
@@ -9729,6 +9755,7 @@ impl FleetCore {
                     task: Uuid::new_v4(),
                     node: to.node,
                     accepted: false,
+                    keeps_off_ends: false,
                 };
                 self.rejoin_moves.insert(robot, rejoin.clone());
                 out.extend(self.rejoin_dispatch(robot, &rejoin, inputs, &mut claimed));
@@ -14843,6 +14870,7 @@ impl FleetCore {
                     task,
                     node,
                     accepted: false,
+                    keeps_off_ends: false,
                 },
             );
             busy.insert(blocker);
@@ -19635,6 +19663,7 @@ impl FleetCore {
                 task: aside,
                 node,
                 accepted: false,
+                keeps_off_ends: false,
             },
         );
         self.giving_way.insert(input.robot_id, *task_id);
@@ -22760,6 +22789,7 @@ pub(crate) mod tests {
                     task: Uuid::new_v4(),
                     node: "A".to_owned(),
                     accepted,
+                    keeps_off_ends: false,
                 },
             );
             let (mission, _) = nav_mission_to("M");
@@ -23163,6 +23193,7 @@ pub(crate) mod tests {
                 task,
                 node: "B".to_owned(),
                 accepted: true,
+                keeps_off_ends: false,
             },
         );
         let d = core.begin_tick(&[charge_input(robot, 100.0, 0.0, false, 0.2, vec![])]);
@@ -23789,6 +23820,7 @@ pub(crate) mod tests {
                 task: wait,
                 node: "N6".to_owned(),
                 accepted: true,
+                keeps_off_ends: false,
             },
         );
         let route: Vec<String> = (0..7).map(|i| format!("N{i}")).collect();
@@ -23919,6 +23951,7 @@ pub(crate) mod tests {
                     task,
                     node: route[1].to_owned(),
                     accepted: true,
+                    keeps_off_ends: false,
                 },
             );
             core.take_route(robot, task, route.map(str::to_owned).to_vec(), (x, y));
@@ -24513,6 +24546,7 @@ pub(crate) mod tests {
                 task: wait,
                 node: "N0".to_owned(),
                 accepted: true,
+                keeps_off_ends: false,
             },
         );
         let route: Vec<String> = (0..7).rev().map(|i| format!("N{i}")).collect();
@@ -24689,6 +24723,63 @@ pub(crate) mod tests {
             route,
             Some(serde_json::json!(["S", "X", "W"])),
             "not through E, where the other robot's route ends"
+        );
+    }
+
+    /// A wait move sent again after it was not taken keeps off the route ends
+    /// other robots came to hold since it was chosen, not only the ones it was
+    /// chosen keeping off. See ADR-103 D5.
+    #[test]
+    fn a_wait_move_sent_again_keeps_off_a_route_end_that_came_since() {
+        let nodes = vec![
+            node("S", 0.0, 0.0),
+            node("E", 10.0, 0.0),
+            node("W", 20.0, 0.0),
+            node("X", 10.0, 10.0),
+            node("Y", 0.0, -10.0),
+        ];
+        let graph = RouteGraph::from_nodes_and_links(
+            nodes,
+            &[
+                two_way("SE", "S", "E"),
+                two_way("EW", "E", "W"),
+                two_way("SX", "S", "X"),
+                two_way("XW", "X", "W"),
+                two_way("YE", "Y", "E"),
+            ]
+            .concat(),
+        );
+        let mut wait = square_zone("ZW", 15.0, 25.0);
+        wait.tags = vec![probe_world::ZoneTaxonomy::Wait];
+        let mut core = FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        )
+        .with_world(graph, vec![wait]);
+        let (done, going) = (Uuid::new_v4(), Uuid::new_v4());
+        let route_of = |d: &TickDecision| {
+            d.dispatches
+                .iter()
+                .find(|d| d.robot_id == done)
+                .map(|d| (d.task_uuid, d.spec.parameters["route"].clone()))
+        };
+
+        let inputs = [input(done, 0.0, 0.0, true), input(going, 0.0, -10.0, false)];
+        let d = core.begin_tick(&inputs);
+        let (first, route) = route_of(&d).expect("sent to wait");
+        assert_eq!(route, serde_json::json!(["S", "E", "W"]), "the short way");
+        core.dispatch_not_taken(first, done);
+        core.finish_tick();
+
+        core.routes.insert(going, vec!["Y".into(), "E".into()]);
+        let d = core.begin_tick(&inputs);
+        let (again, route) = route_of(&d).expect("sent again");
+        assert_eq!(again, first, "the same move");
+        assert_eq!(
+            route,
+            serde_json::json!(["S", "X", "W"]),
+            "not through E, where a route ends now"
         );
     }
 
@@ -30661,6 +30752,7 @@ pub(crate) mod tests {
                 task,
                 node: "B".to_owned(),
                 accepted: false,
+                keeps_off_ends: false,
             },
         );
         core.take_route(
@@ -37171,6 +37263,7 @@ pub(crate) mod tests {
                     task,
                     node: "E".to_owned(),
                     accepted: true,
+                    keeps_off_ends: false,
                 },
             );
             let route = ["S0", "S", "E"].map(str::to_owned).to_vec();
@@ -38894,6 +38987,7 @@ pub(crate) mod tests {
                 task,
                 node: "B".to_owned(),
                 accepted: true,
+                keeps_off_ends: false,
             },
         );
         let driving = RobotInput {
@@ -38999,6 +39093,7 @@ pub(crate) mod tests {
                 task: first,
                 node: "B".to_owned(),
                 accepted: true,
+                keeps_off_ends: false,
             },
         );
         let back = full_fidelity(robot, 0.0);
