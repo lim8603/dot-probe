@@ -50,6 +50,8 @@ CI 를 2 주에 한 번밖에 못 돌린다(비공개 리포 · 월 2,000 분 ·
 
 | 사람 이름 · 메일 · 로컬 경로 | `git grep` | 이름 · 메일 = `.cowork/README.md` · `COMMERCIAL-LICENSE.md` · `Cargo.toml` · `client/package.json`(저작권자 · 문의처 = 의도) · 로컬 경로 `C:/Users/user/…` · `D:\GitHub\…` ≈ 50 파일(개인 정보 없음 · 결정 5 와 같은 부류) | 둔다 |
 
+**S1 진행(#478)** = 고유명 1 줄 Done · README 첫머리 고지 + 「Known limitations」(안전 기능 아님 · 개발 계정 · 개발 설정 · 로그인 스로틀 없음 = B57 · API 안정성 없음 = B86) Done · `.env.example` 개발 값 표시 Done. **S3 로 미룬 것** = `SECURITY.md` 신고 창구 문단(지금은 비공개 리포의 이슈 · 공개 때 비공개 취약점 신고로 바꿈 — 기능을 켜는 순간과 같이) · `client/package.json` 버전 0.0.0 → 0.1.0(크레이트 20 개는 이미 0.1.0 · Lux 자리라 태그 때 메인이 함께).
+
 
 ## 6. 끝났다고 말할 조건
 
