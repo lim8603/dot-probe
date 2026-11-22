@@ -315,7 +315,7 @@ const SHOTS: Shot[] = [
     steps: [{ longPress: FAULTED_ID }],
   },
   { id: 'rules', group: 'other', path: '/rules' },
-  { id: 'analysis', group: 'other', path: '/analysis' },
+  { id: 'analysis', group: 'other', path: '/analysis', fleet: true },
   { id: 'solutions', group: 'solution', path: '/solutions', select: { name: SEED.solution } },
   // Read-only: the live floor as an operator opens it.
   { id: 'layout-editor', group: 'solution', path: async (page) => `/solutions/${await solutionId(page, EDIT_SOLUTION, 'live')}/layout` },

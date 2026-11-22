@@ -448,6 +448,43 @@
     "assigned": "已分配",
     "unassigned": "未分配"
   },
+  "analysis": {
+    "period": "期间",
+    "days": "{{count}}天",
+    "none": "没有正在运行的解决方案",
+    "unreachable": "无法读取调度的订单记录：{{detail}}",
+    "ledgerOff": "调度的订单记录已关闭或无法访问",
+    "thisPeriod": "最近{{count}}天",
+    "previousPeriod": "之前{{count}}天",
+    "change": "变化",
+    "previousTip": "紧邻其前、长度相同的期间",
+    "acts": {
+      "title": "人工介入的原因",
+      "tip": "按订单暂停的原因统计人对暂停订单的处置",
+      "cause": "原因",
+      "noCause": "未记录原因",
+      "empty": "此期间没有人工介入的订单",
+      "resumed": "恢复",
+      "settled": "处理",
+      "redirected": "改送他处"
+    },
+    "unfinished": {
+      "title": "未完成的订单",
+      "tip": "按结束原因统计未完成即结束的订单",
+      "totals": "完成 {{completed}} · 未完成 {{unfinished}}",
+      "reason": "原因",
+      "noReason": "未记录原因",
+      "empty": "此期间没有未完成的订单",
+      "failed": "失败",
+      "partially_completed": "部分完成",
+      "cancelled": "取消",
+      "deadline_exceeded": "超出期限"
+    },
+    "reasons": {
+      "world_swap": "世界替换",
+      "settled_by_person": "人工处理"
+    }
+  },
   "held": {
     "stat": "异常等待",
     "empty": "没有异常等待的订单",

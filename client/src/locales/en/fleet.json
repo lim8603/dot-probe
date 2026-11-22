@@ -448,6 +448,43 @@
     "assigned": "Assigned",
     "unassigned": "Unassigned"
   },
+  "analysis": {
+    "period": "Period",
+    "days": "{{count}} d",
+    "none": "No solution is running",
+    "unreachable": "Could not read the fleet's order record: {{detail}}",
+    "ledgerOff": "The fleet's order record is off or not reached",
+    "thisPeriod": "Last {{count}} d",
+    "previousPeriod": "{{count}} d before",
+    "change": "Change",
+    "previousTip": "The period of the same length just before",
+    "acts": {
+      "title": "Why people stepped in",
+      "tip": "People's acts on held orders, counted by what held the order",
+      "cause": "Cause",
+      "noCause": "No cause recorded",
+      "empty": "No person stepped into an order in this period",
+      "resumed": "Resumed",
+      "settled": "Settled",
+      "redirected": "Sent elsewhere"
+    },
+    "unfinished": {
+      "title": "Orders that did not finish",
+      "tip": "Orders that ended without completing, counted by why they ended",
+      "totals": "Completed {{completed}} · not finished {{unfinished}}",
+      "reason": "Reason",
+      "noReason": "No reason recorded",
+      "empty": "No order ended unfinished in this period",
+      "failed": "Failed",
+      "partially_completed": "Partly done",
+      "cancelled": "Cancelled",
+      "deadline_exceeded": "Deadline exceeded"
+    },
+    "reasons": {
+      "world_swap": "World swap",
+      "settled_by_person": "Settled by a person"
+    }
+  },
   "held": {
     "stat": "Held",
     "empty": "No held orders",

@@ -155,4 +155,40 @@ export async function mockFleet(page: Page, robots: MockRobot[] = ROBOTS): Promi
     const name = new URL(route.request().url()).pathname.split('/').pop()!;
     return route.fulfill({ status: 200, headers: CORS, contentType: 'application/json', body: JSON.stringify(settings[name]) });
   });
+  // The order record the analysis screen counts: a busy week, and the doubled window that holds the
+  // week before, so every row has its change.
+  await page.route(fleetRoute('orders/endings'), (route) => {
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
+    const days = Number(new URL(route.request().url()).searchParams.get('days')) || 7;
+    return route.fulfill({ status: 200, headers: CORS, contentType: 'application/json', body: JSON.stringify(endings(days)) });
+  });
+}
+
+/**
+ * A tally shaped like `GET /orders/endings`, scaled by the window so a period and the doubled window
+ * give a period before that differs from it.
+ */
+function endings(days: number) {
+  const n = (weekly: number, growth: number) => Math.round(weekly * (days / 7) * (1 + growth * Math.log2(days / 7 + 1)));
+  return {
+    days,
+    acts: [
+      { act: 'resumed', cause: 'task_failed', count: n(12, -0.2) },
+      { act: 'settled', cause: 'task_failed', count: n(3, 0) },
+      { act: 'redirected', cause: 'task_failed', count: n(1, 0) },
+      { act: 'resumed', cause: 'emergency_stop', count: n(7, 0.3) },
+      { act: 'settled', cause: 'circuit_breaker', count: n(2, 0.5) },
+      { act: 'settled', cause: 'deadline_exceeded', count: n(1, -0.4) },
+    ],
+    endings: [
+      { state: 'completed', orders: n(860, 0) },
+      { state: 'failed', end_reason: 'task_failed', orders: n(11, 0.2) },
+      { state: 'partially_completed', end_reason: 'task_failed', orders: n(3, 0) },
+      { state: 'partially_completed', end_reason: 'settled_by_person', orders: n(5, -0.3) },
+      { state: 'cancelled', end_reason: 'settled_by_person', orders: n(4, 0) },
+      { state: 'failed', end_reason: 'emergency_stop', orders: n(2, 0.5) },
+      { state: 'cancelled', end_reason: 'upstream_cancel', cancel_kind: 'before_start', orders: n(6, 0) },
+      { state: 'deadline_exceeded', end_reason: 'deadline_exceeded', orders: n(1, 0) },
+    ],
+  };
 }
