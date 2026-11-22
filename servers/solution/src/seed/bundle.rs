@@ -45,6 +45,9 @@ pub struct Bundle {
     pub robots: Vec<Robot>,
     pub equipment_types: Vec<Named>,
     pub equipment: Vec<Unit>,
+    /// The solution's policy, every key written out. See
+    /// [`SiteSpec::policy`](super::spec::SiteSpec::policy).
+    pub policy: probe_fleet_interface::policy::PolicyDocument,
 }
 
 /// The background drawing and how the import wizard maps its layers.
@@ -385,6 +388,7 @@ pub fn bundle(
         robots,
         equipment_types: types.into_values().collect(),
         equipment,
+        policy: spec.policy,
     })
 }
 

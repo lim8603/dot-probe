@@ -309,17 +309,20 @@ def upload_release(api: Api, package: dict) -> dict:
 def solution(api: Api, seed: dict, map_row: dict, overlay: dict, assignments: list,
              install: dict, declared: list, models_changed: bool = False) -> dict:
     """The seed's solution: a draft made or found, pinned to the newest background and
-    given the overlay, the robots and the payloads it declares. A live one that holds
-    all of these is left as it is; one that differs, or whose robot models were just
+    given the overlay, the robots, the payloads it declares and the bundle's policy
+    (every site option written out, so a run's solution says what it ran with). A
+    live one that holds all of these is left as it is; one that differs, or whose robot models were just
     updated, is copied into a fresh draft of the same name, which takes over when
     promoted: promotion judges the models again and the fleet takes them at start."""
     named = [s for s in api.items("/solutions", name=seed["solution"])
              if s["name"] == seed["solution"] and s["lifecycle"] != "retired"]
     draft = next((s for s in named if s["lifecycle"] == "draft"), None)
     newest = newest_version(api, map_row)
+    policy = seed.get("policy")
     if not draft and named:
         held = named[0]
-        if not models_changed and holds(api, held, newest, overlay, assignments, declared):
+        if not models_changed and holds(api, held, newest, overlay, assignments, declared,
+                                        policy):
             print(f"  {seed['solution']} is already {held['lifecycle']} as the bundle has it;"
                   " left as it is")
             return held
@@ -331,6 +334,8 @@ def solution(api: Api, seed: dict, map_row: dict, overlay: dict, assignments: li
     owner = live_owner(api, install, None)
     if not draft:
         body = {"name": seed["solution"], "map_id": map_row["id"], "payload_ids": declared}
+        if policy is not None:
+            body["policy_json"] = policy
         if not owner:
             body["fleet_sw_instance_id"] = install["id"]
         print(f"  making solution {seed['solution']}")
@@ -341,16 +346,19 @@ def solution(api: Api, seed: dict, map_row: dict, overlay: dict, assignments: li
             "fleet_sw_instance_id": install["id"],
             "fleet_backup_sw_instance_id": draft.get("fleet_backup_sw_instance_id")})
     stale_pin = draft.get("map_version_id") != newest
-    if sorted(draft.get("payload_ids") or []) != sorted(declared) or stale_pin:
+    stale_policy = policy is not None and not same_policy(policy, draft.get("policy_json"))
+    if sorted(draft.get("payload_ids") or []) != sorted(declared) or stale_pin or stale_policy:
         # The update replaces the definition, so the rest goes back as it was.
         print(f"  declaring {len(declared)} payloads on {seed['solution']}"
-              + (" and pinning the newest background" if stale_pin else ""))
+              + (" and pinning the newest background" if stale_pin else "")
+              + (" and setting the bundle's policy" if stale_policy else ""))
         keep = ("name", "robot_assignments", "policy_json", "sw_package_ids",
                 "work_instruction_ids", "job_template_ids", "organization_id",
                 "sim_order_sw_instance_id", "sim_robot_sw_instance_id")
         api.call("PUT", f"/solutions/{draft['id']}",
                  {**{k: draft.get(k) for k in keep}, "payload_ids": declared,
-                  "map_version_id": newest})
+                  "map_version_id": newest,
+                  **({"policy_json": policy} if policy is not None else {})})
     api.call("PUT", f"/solutions/{draft['id']}/overlay", {"data": overlay})
     api.call("PUT", f"/solutions/{draft['id']}/robot-assignments",
              {"robot_assignments": assignments})
@@ -364,11 +372,19 @@ def newest_version(api: Api, map_row: dict):
     return items[0]["id"] if items else None
 
 
+def same_policy(ours: dict, theirs) -> bool:
+    """Whether a solution's policy is the bundle's, key for key both ways: a key the
+    solution holds beyond the bundle's is a difference too."""
+    return within(ours, theirs) and within(theirs, ours)
+
+
 def holds(api: Api, sol: dict, newest, overlay: dict, assignments: list,
-          declared: list) -> bool:
+          declared: list, policy: dict | None = None) -> bool:
     """Whether `sol` already pins the newest background and holds the bundle's
-    overlay, robots and payloads."""
+    overlay, robots, payloads and policy."""
     if sol.get("map_version_id") != newest:
+        return False
+    if policy is not None and not same_policy(policy, sol.get("policy_json")):
         return False
     if sorted(sol.get("payload_ids") or []) != sorted(declared):
         return False

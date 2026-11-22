@@ -69,6 +69,8 @@ pub const MODEL_TIPPING_COMPUTABLE: &str = "model_tipping_computable";
 pub const BATTERY_SWAP_ENOUGH: &str = "battery_swap_enough";
 pub const DEVIATION_LIMITS_SET: &str = "deviation_limits_set";
 pub const LIVE_FLEET: &str = "live_fleet";
+pub const POLICY_VALID: &str = "policy_valid";
+pub const POLICY_KEYS_KNOWN: &str = "policy_keys_known";
 pub const ROUTE_CONNECTED: &str = "route_connected";
 pub const LINKS_UNIQUE: &str = "links_unique";
 pub const LINK_SPEED_POSITIVE: &str = "link_speed_positive";
@@ -151,6 +153,12 @@ pub const CATALOG: &[CheckSpec] = &[
         GateSeverity::Blocking,
     ),
     spec_of(LIVE_FLEET, GateGroup::Composition, GateSeverity::Blocking),
+    spec_of(POLICY_VALID, GateGroup::Composition, GateSeverity::Blocking),
+    spec_of(
+        POLICY_KEYS_KNOWN,
+        GateGroup::Composition,
+        GateSeverity::Advisory,
+    ),
     spec_of(
         ROUTE_CONNECTED,
         GateGroup::RouteGraph,
@@ -280,6 +288,14 @@ fn position(key: &str) -> usize {
 /// Message codes a check's `detail_code` may carry (ADR-076). The client
 /// translates each under `server.<code>`; a test holds the locales to this list.
 pub mod detail_codes {
+    /// The policy holds a value outside its key's vocabulary or range, or is
+    /// no JSON object: the fleet refuses its hand-over. Params: `reason`.
+    pub const POLICY_INVALID: &str = "gate.policy_invalid";
+
+    /// The policy holds keys no fleet option has: the fleet takes it but acts
+    /// on none of them. Params: `keys`.
+    pub const POLICY_UNKNOWN_KEYS: &str = "gate.policy_unknown_keys";
+
     /// Declared job templates with no step the fleet can run. Params: `count`,
     /// `names`.
     pub const JOB_TEMPLATES_WITHOUT_STEPS: &str = "gate.job_templates_without_steps";
@@ -381,6 +397,8 @@ pub mod detail_codes {
 
     /// Every code above.
     pub const ALL: &[&str] = &[
+        POLICY_INVALID,
+        POLICY_UNKNOWN_KEYS,
         NODE_PAIRS_UNSETTLED,
         NODE_PAIRS_HELD,
         WAIT_NODES_SHORT_FOR_MODEL,

@@ -165,6 +165,53 @@ pub(crate) fn evaluate(inputs: &Inputs<'_>) -> Vec<CheckResult> {
     out
 }
 
+/// The solution's policy read as the fleet takes it over: a value outside its
+/// key's vocabulary or range fails [`cat::POLICY_VALID`], as the fleet would
+/// refuse the hand-over; keys no option has fail [`cat::POLICY_KEYS_KNOWN`],
+/// which only advises, as the fleet takes the policy and acts on none of them.
+/// A policy saved since Solution checks on saving has neither; one saved before
+/// may.
+pub(crate) fn policy_checks(policy: Option<&Value>) -> [CheckResult; 2] {
+    use probe_fleet_interface::policy::PolicyDocument;
+
+    let Some(policy) = policy else {
+        return [
+            CheckResult::passed(cat::POLICY_VALID),
+            CheckResult::passed(cat::POLICY_KEYS_KNOWN),
+        ];
+    };
+    match PolicyDocument::from_value_lenient(policy) {
+        Err(e) => {
+            let reason = e.to_string();
+            [
+                CheckResult::failed_with_code(
+                    cat::POLICY_VALID,
+                    cat::detail_codes::POLICY_INVALID,
+                    serde_json::json!({ "reason": reason }),
+                    format!("the fleet refuses this policy: {reason}"),
+                ),
+                CheckResult::skipped(cat::POLICY_KEYS_KNOWN, "the policy does not read"),
+            ]
+        }
+        Ok((_, unknown)) if unknown.is_empty() => [
+            CheckResult::passed(cat::POLICY_VALID),
+            CheckResult::passed(cat::POLICY_KEYS_KNOWN),
+        ],
+        Ok((_, unknown)) => {
+            let keys = unknown.join(", ");
+            [
+                CheckResult::passed(cat::POLICY_VALID),
+                CheckResult::failed_with_code(
+                    cat::POLICY_KEYS_KNOWN,
+                    cat::detail_codes::POLICY_UNKNOWN_KEYS,
+                    serde_json::json!({ "keys": keys }),
+                    format!("keys no fleet option has, left unread: {keys}"),
+                ),
+            ]
+        }
+    }
+}
+
 /// Assigned units across every roster row (`{ model_id, instances: [...] }`).
 fn robot_count(assignments: &Value) -> usize {
     assignments.as_array().map_or(0, |rows| {
@@ -2040,6 +2087,24 @@ mod tests {
             .into_iter()
             .find(|c| c.key == cat::PAYLOAD_HANDLING_COVERED)
             .expect("handling check")
+    }
+
+    /// A policy saved before Solution checked on saving: a value the fleet
+    /// would refuse blocks the promotion, keys no option has only advise.
+    #[test]
+    fn the_policy_is_read_as_the_fleet_takes_it_over() {
+        let none = policy_checks(None);
+        assert_eq!(status(&none, cat::POLICY_VALID), CheckStatus::Passed);
+        assert_eq!(status(&none, cat::POLICY_KEYS_KNOWN), CheckStatus::Passed);
+
+        let bad = policy_checks(Some(&json!({ "traffic": { "laden": "never" } })));
+        assert_eq!(status(&bad, cat::POLICY_VALID), CheckStatus::Failed);
+        assert_eq!(status(&bad, cat::POLICY_KEYS_KNOWN), CheckStatus::Skipped);
+
+        let typo = policy_checks(Some(&json!({ "charge": { "lowsoc": 0.2 } })));
+        assert_eq!(status(&typo, cat::POLICY_VALID), CheckStatus::Passed);
+        assert_eq!(status(&typo, cat::POLICY_KEYS_KNOWN), CheckStatus::Failed);
+        assert!(detail(&typo, cat::POLICY_KEYS_KNOWN).contains("charge.lowsoc"));
     }
 
     fn status(checks: &[CheckResult], key: &str) -> CheckStatus {
