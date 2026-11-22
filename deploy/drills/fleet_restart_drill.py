@@ -57,6 +57,8 @@ After every restart, until the scene's work ends:
 and through each run no robot touches another and no task is taken twice.
 
 A scene restarted outside the gap it is for says NOT REACHED and does not pass:
+CONDUIT-01 off its first order's task at the kill, or on the second's already
+(1, read by mission from robot-sim's takes and the orders' linked missions),
 a robot that ends the move before the new run hears it (2, 5), a robot that
 answered the cancel before the kill or is asked to give way again by the new
 run (3), a held dispatch that never reaches CONDUIT-01 once its link is back
@@ -130,31 +132,26 @@ ON_THE_MOVE_S = 5.0
 
 
 class RestartWorld(World):
-    """The frames, with the wall time of the newest one read.
+    """The frames, with the wall time of the newest one taken, each shown to the
+    restart being watched as it is taken.
 
     The fleet's event stream carries the frames of every run in order, so the
     first frames read after a restart are the killed run's last ones; only a
-    frame stamped after the kill is the new run's.
+    frame stamped after the kill is the new run's. One read returns many
+    frames: a robot paused in one and let go in the next, or its first task's
+    route, shows only to a watch that sees every frame.
     """
 
     def __init__(self, still_s: float):
         super().__init__(still_s)
         self.wall_ms = 0
+        self.after: AfterRestart | None = None
 
-    def pump(self) -> None:
-        frames = self.stream.frames
-
-        def tapped() -> list[dict]:
-            got = frames()
-            for frame in got:
-                self.wall_ms = max(self.wall_ms, int(frame.get("wall_time_ms") or 0))
-            return got
-
-        self.stream.frames = tapped
-        try:
-            super().pump()
-        finally:
-            self.stream.frames = frames
+    def take(self, t: float, frame: dict) -> None:
+        self.wall_ms = max(self.wall_ms, int(frame.get("wall_time_ms") or 0))
+        super().take(t, frame)
+        if self.after:
+            self.after.watch()
 
 
 class FleetLog:
@@ -228,7 +225,11 @@ class Restarts:
 
 
 class AfterRestart:
-    """What the new run's frames showed of the robots after a restart."""
+    """What the new run's frames showed of the robots after a restart.
+
+    Watches once set as the world's `after`, frame by frame, until the next
+    restart takes its place.
+    """
 
     def __init__(self, w: RestartWorld, killed_ms: int):
         self.w = w
@@ -276,13 +277,11 @@ def wait_for(w: World, log: FleetLog, pattern: re.Pattern) -> re.Match | None:
     return None
 
 
-def settle_until(w: World, done, timeout_s: float = 60.0, during=None) -> bool:
+def settle_until(w: World, done, timeout_s: float = 60.0) -> bool:
     """Pumps the frames until `done()` holds, up to `timeout_s`."""
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
         w.pump()
-        if during:
-            during()
         if done():
             return True
         time.sleep(0.2)
@@ -351,6 +350,35 @@ def carry_named(w: World, cell: dict, payload: str, serial: str) -> str:
     return answer["orderId"]
 
 
+def order_missions(order: str) -> set[str]:
+    """The missions the fleet links to `order`."""
+    return set(grpc("GetOrderStatus", {"order_id": order}).get("linkedMissionIds") or [])
+
+
+def named_gap(took: list[tuple[datetime, str, str | None]], doing: str | None, killed_at: datetime,
+              first: set[str], second: set[str]) -> list[str]:
+    """Why scene 1's kill missed its gap, or nothing when it did not.
+
+    The scene asks whether a named order the robot has not begun outlives a
+    restart, so the kill must find CONDUIT-01 on a task of its first order's
+    missions (`doing`, the last task its frames showed) and no task of the
+    second's taken yet. Anything less passes on the robot's own report of work
+    it already holds. `took` is robot-sim's takes as (UTC time, task, mission).
+    """
+    mission_of = {task: mission for _, task, mission in took}
+    gap = []
+    if doing is None:
+        gap.append(f"{C1} held no task at the kill")
+    elif mission_of.get(doing) is None:
+        gap.append(f"robot-sim's log names no mission for {C1}'s task {doing[:8]}")
+    elif mission_of[doing] not in first:
+        gap.append(f"{C1}'s task {doing[:8]} at the kill was not its first order's")
+    early = [task for when, task, mission in took if when <= killed_at and mission in second]
+    if early:
+        gap.append(f"the second order's task {early[0][:8]} was taken before the kill")
+    return gap
+
+
 def completed(ends: dict[str, str]) -> list[str]:
     return [f"{name} {state}" for name, state in ends.items() if state != "ORDER_COMPLETED"]
 
@@ -385,17 +413,14 @@ class Drill:
         """Restarts the fleet and watches the new run's first frames; `after_start` runs once it is up."""
         killed_at = self.restarts.now()
         after = AfterRestart(self.w, self.restarts.killed_ms)
+        self.w.after = after
         if after_start:
             after_start()
-        until = time.monotonic() + RECLAIM_WATCH_S
-        while time.monotonic() < until:
-            self.w.pump()
-            after.watch()
-            time.sleep(0.2)
+        hold(self.w, RECLAIM_WATCH_S)
         return killed_at, after
 
-    def settle(self, after: AfterRestart, orders: dict[str, str]) -> dict[str, str]:
-        return settle(self.w, orders, self.args.timeout, after.watch)
+    def settle(self, orders: dict[str, str]) -> dict[str, str]:
+        return settle(self.w, orders, self.args.timeout)
 
     def wait_for_robots(self) -> None:
         deadline = time.monotonic() + 30
@@ -438,11 +463,16 @@ def run_e(d: Drill) -> int:
     hold(w, 2.0)
     if not started:
         f.append(f"{C1} took no task of its first order")
-    _, after = d.restart()
-    ends = d.settle(after, {"first": first, "second": second})
+    first_missions, second_missions = order_missions(first), order_missions(second)
+    w.pump()
+    doing = w.robot[C1].get("current_task")
+    killed_at, after = d.restart()
+    ends = d.settle({"first": first, "second": second})
     f += after.failures() + completed(ends)
     f += [f"{C2} took task {t[:8]}" for t in sorted(w.tasks[C2] - taken_by_c2)]
-    d.scene("1 named", f)
+    gap = named_gap(d.robot_log.took(), str(doing) if doing else None, killed_at,
+                    first_missions, second_missions | order_missions(second))
+    d.scene("1 named", f + gap, reached=not gap)
 
     # 2 moved aside: CONDUIT-01's move to a wait node goes on as the fleet's own.
     f = d.home()
@@ -459,7 +489,7 @@ def run_e(d: Drill) -> int:
     else:
         aside = str(w.robot[C1]["current_task"])
         _, after = d.restart()
-        ends = d.settle(after, {"to N1": order})
+        ends = d.settle({"to N1": order})
         f += after.failures() + completed(ends)
         task, route = after.first_task.get(C1, ("", []))
         if task != aside:
@@ -481,7 +511,7 @@ def run_e(d: Drill) -> int:
     else:
         task = m.group(2)
         killed_at, after = d.restart()
-        ends = d.settle(after, orders)
+        ends = d.settle(orders)
         f += after.failures() + completed(ends)
         answered = cancelled_at(task)
         again = d.fleet_log.find(GIVES_WAY)
@@ -502,7 +532,8 @@ def run_e(d: Drill) -> int:
         return d.finish(d.home())
     link = Link(w)
     taken_by_c2 = set(w.tasks[C2])
-    d.robot_log.mark()
+    # Its own log: the run's whole one stays marked from the start for `finish`.
+    scene_log = RobotLog()
     link.fade()
     back_at: list[datetime] = []
 
@@ -524,11 +555,11 @@ def run_e(d: Drill) -> int:
     else:
         held = m.group(1)
         _, after = d.restart(after_start=link_back)
-        ends = d.settle(after, {"cell 1": order})
+        ends = d.settle({"cell 1": order})
         f += after.failures() + completed(ends)
         f += [f"{C2} took task {t[:8]}" for t in sorted(w.tasks[C2] - taken_by_c2)]
-        f += took_twice(d.robot_log)
-        reached = took_after(d.robot_log, held, back_at[0])
+        f += took_twice(scene_log)
+        reached = took_after(scene_log, held, back_at[0])
         if not reached:
             f.append(f"the dispatch {held[:8]} the killed run held never reached {C1} once its link was back")
         d.scene("4 unanswered", f, reached=reached)
@@ -547,7 +578,7 @@ def run_charge(d: Drill) -> int:
     _, after = d.restart()
     at_w1 = settle_until(
         w, lambda: distance(w.robot[C1], W1) < AT_M and not w.robot[C1].get("current_task"),
-        timeout_s=900, during=after.watch)
+        timeout_s=900)
     f += after.failures() + after.raised(CHARGE_BROKEN)
     if not at_w1:
         f.append(f"{C1} never reached W1 after its charge: at ({w.robot[C1]['x']:.1f}, {w.robot[C1]['y']:.1f})")
@@ -561,7 +592,7 @@ def run_charge(d: Drill) -> int:
     going = str(w.robot[C1]["current_task"])
     _, after = d.restart()
     charging = Charging(C1)
-    charged = settle_until(w, lambda: charging(w.robot[C1]), timeout_s=300, during=after.watch)
+    charged = settle_until(w, lambda: charging(w.robot[C1]), timeout_s=300)
     f += after.failures() + after.raised(CHARGE_BROKEN)
     task, route = after.first_task.get(C1, ("", []))
     if task != going:
@@ -597,13 +628,13 @@ def run_door(d: Drill) -> int:
         return d.finish(d.home())
     _, after = d.restart()
     stands = settle_until(w, lambda: after.new_run() and (DOOR, LEFT_OPEN) in w.standing,
-                          timeout_s=RECLAIM_WATCH_S, during=after.watch)
-    ends = d.settle(after, {"to DB": order})
+                          timeout_s=RECLAIM_WATCH_S)
+    ends = d.settle({"to DB": order})
     f += after.failures() + completed(ends)
     if not stands:
         f.append(f"{LEFT_OPEN} not standing against {DOOR} in the new run")
     door("DELETE", "stuck_open", d.bearer)
-    ends = d.settle(after, {"back to DA": move(w, C2, "DA")})
+    ends = d.settle({"back to DA": move(w, C2, "DA")})
     f += completed(ends)
     if not settle_until(w, lambda: (DOOR, LEFT_OPEN) not in w.standing, timeout_s=10):
         f.append(f"{LEFT_OPEN} still standing after a pass that closed the door")
