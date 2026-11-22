@@ -1435,6 +1435,12 @@
         "wholeSeconds": "须为 0 或以上的整数"
       },
       "applied": "管控生效值：{{value}}",
+      "boot": "本次启动时的判定：{{value}} — 依据{{from}}",
+      "bootFrom": {
+        "policy": "上次交接的策略",
+        "deployment": "部署设置",
+        "default": "默认值"
+      },
       "appliedAt": "管控正按 {{time}} 接收的策略运行",
       "appliedOther": "管控未在运行此方案，不比较生效值",
       "appliedFailed": "无法读取管控生效值：{{reason}}",

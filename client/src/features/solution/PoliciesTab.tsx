@@ -115,12 +115,19 @@ export default function PoliciesTab({
     );
   };
 
-  // The line under a row appears only when there is something to say now: the value cannot be
-  // saved, or the fleet acts on another one.
+  // Crash-loop quarantine is decided at boot from the policy of the handover before, so this run's
+  // decision may differ from the policy the fleet holds now; it is told, with what made it, under its
+  // option when it differs from the value shown.
+  const boot = applied.state === 'ok' ? applied.body.boot_quarantine : null;
+  const bootValue = boot ? (boot.on ? 'on' : 'off') : null;
+
+  // The lines under a row appear only when there is something to say now: the value cannot be
+  // saved, the fleet acts on another one, or this boot decided another one.
   const row = (option: PolicyOption) => {
     const problem = problems[option.key];
     const effect = inEffect?.[option.key];
     const differs = effect !== undefined && effect !== shown[option.key];
+    const bootDiffers = option.key === 'restart.quarantine' && boot && bootValue !== shown[option.key];
     return (
       <Box key={option.key} data-policy-row={option.key}>
         <CardRow
@@ -148,6 +155,17 @@ export default function PoliciesTab({
             {problem
               ? t(`detail.policies.invalid.${problem}`)
               : t('detail.policies.applied', { value: format(option, effect as string | number) })}
+          </Typography>
+        )}
+        {bootDiffers && boot && bootValue && (
+          <Typography
+            data-policy-note="boot"
+            sx={{ textAlign: 'right', fontSize: fs.help, color: 'warning.main' }}
+          >
+            {t('detail.policies.boot', {
+              value: format(option, bootValue),
+              from: t(`detail.policies.bootFrom.${boot.from}`),
+            })}
           </Typography>
         )}
       </Box>
