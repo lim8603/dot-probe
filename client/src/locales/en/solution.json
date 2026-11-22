@@ -342,6 +342,8 @@
       "roleLockNote": "Only roles at or below your own can be assigned — signed in as {{role}}",
       "roleReachHelp": "Only roles at or below your own can be assigned (Developer by Developers only)",
       "contact": "Contact",
+      "noteHelp": "Free text (optional), up to {{max}} characters",
+      "note": "Note",
       "contactHelp": "Extension, phone, mail — free text (optional)",
       "usernameHelp": "Unique name used for login",
       "role": "Role",
@@ -355,6 +357,7 @@
       "passwordRequired": "This field is required",
       "passwordMin": "Must be at least {{min}} characters",
       "passwordMax": "Must not exceed {{max}} bytes",
+      "noteMax": "A note is at most {{max}} characters",
       "organizationRequired": "Select an organization"
     },
     "filter": {
@@ -373,6 +376,7 @@
       "alreadyDeleted": "This account is already deleted",
       "selfBlocked": "You cannot delete or lock your own account",
       "lockedIndefinite": "Locked by administrator (indefinite)",
+      "note": "Note",
       "notLocked": "Not locked"
     },
     "actions": {

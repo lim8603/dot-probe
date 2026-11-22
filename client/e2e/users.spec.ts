@@ -191,11 +191,12 @@ test('contact, password change, lock toggle and activity', async ({ page, reques
   const orgName = await firstActiveOrganizationName(request);
   await page.goto('/master/users');
 
-  // Create, with a contact.
+  // Create, with a contact and a note of two lines.
   await page.getByRole('button', { name: '추가' }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('사용자명').fill(username);
   await dialog.getByLabel('연락처').fill('내선 1234');
+  await dialog.getByRole('textbox', { name: '메모' }).fill('야간조 교대 책임\n지게차 면허 있음');
   await dialog.getByRole('textbox', { name: '비밀번호', exact: true }).fill('e2e-password');
   await dialog.getByRole('textbox', { name: '비밀번호 확인', exact: true }).fill('e2e-password');
   await dialog.getByLabel('조직').click();
@@ -207,6 +208,9 @@ test('contact, password change, lock toggle and activity', async ({ page, reques
   await rowByName(page, username).getByRole('gridcell', { name: username, exact: true }).click();
   await expect(page.getByRole('heading', { name: username })).toBeVisible();
   await expect(page.getByText('내선 1234')).toBeVisible();
+  // The note keeps its line breaks in the card.
+  await expect(page.getByText('야간조 교대 책임')).toBeVisible();
+  await expect(page.getByText('지게차 면허 있음')).toBeVisible();
   // Fields without a contract are not drawn.
   await expect(page.locator('[data-attr-pending]')).toHaveCount(0);
 
