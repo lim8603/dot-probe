@@ -149,8 +149,18 @@ export async function mockFleet(page: Page, robots: MockRobot[] = ROBOTS): Promi
     },
     'sw-update': { timeout_mins: 20, min_timeout_mins: 5, max_timeout_mins: 240, default_timeout_mins: 20 },
     'drive-stall': { timeout_s: 30, min_timeout_s: 10, max_timeout_s: 600, default_timeout_s: 30 },
+    'layout-rollout': {
+      take_limit_s: 120,
+      min_take_limit_s: 30,
+      max_take_limit_s: 900,
+      default_take_limit_s: 120,
+      fetches_at_once: 8,
+      min_fetches_at_once: 1,
+      max_fetches_at_once: 32,
+      default_fetches_at_once: 8,
+    },
   };
-  await page.route(fleetRoute('config/(retention|comms|sw-update|drive-stall)$'), (route) => {
+  await page.route(fleetRoute('config/(retention|comms|sw-update|drive-stall|layout-rollout)$'), (route) => {
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
     const name = new URL(route.request().url()).pathname.split('/').pop()!;
     return route.fulfill({ status: 200, headers: CORS, contentType: 'application/json', body: JSON.stringify(settings[name]) });

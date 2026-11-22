@@ -120,6 +120,14 @@ export type SwUpdateSettingsUpdate = components['schemas']['SwUpdateSettingsUpda
 export type DriveStallSettings = components['schemas']['DriveStallSettings'];
 /** `PUT /config/drive-stall` request body: the new limit in seconds. */
 export type DriveStallSettingsUpdate = components['schemas']['DriveStallSettingsUpdate'];
+/**
+ * How the robots fetch a reserved world's layout: how long a swap waits for them to hold it and how
+ * many fetch at once, with the accepted ranges. The `GET /config/layout-rollout` response; `PUT`
+ * returns the same shape.
+ */
+export type LayoutRolloutSettings = components['schemas']['LayoutRolloutSettings'];
+/** `PUT /config/layout-rollout` request body: both values together. */
+export type LayoutRolloutSettingsUpdate = components['schemas']['LayoutRolloutSettingsUpdate'];
 
 /**
  * Robot entity of the fleet slice.

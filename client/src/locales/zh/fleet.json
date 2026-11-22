@@ -1073,11 +1073,24 @@
       "invalid": "必须是 {{min}}~{{max}} 之间的整数。",
       "range": "默认 {{default}} 秒 · {{min}}~{{max}} 秒"
     },
+    "takeLimit": {
+      "label": "布局接收等待时间",
+      "note": "切换到新布局时等待已连接机器人接收新布局的最长时间。在此时间内未接收的机器人会发出警告报警,接收之前不再分配新任务",
+      "invalid": "必须是 {{min}}~{{max}} 之间的整数。",
+      "range": "默认 {{default}} 秒 · {{min}}~{{max}} 秒"
+    },
+    "fetchesAtOnce": {
+      "label": "同时接收的机器人数",
+      "note": "一次接收新布局的机器人数量。无线网络繁忙时调低;机器人多导致切换缓慢时调高",
+      "invalid": "必须是 {{min}}~{{max}} 之间的整数。",
+      "range": "默认 {{default}} 台 · {{min}}~{{max}} 台"
+    },
     "unit": {
       "days": "天",
       "hours": "小时",
       "seconds": "秒",
-      "minutes": "分钟"
+      "minutes": "分钟",
+      "robots": "台"
     },
     "decrease": "减 1",
     "increase": "加 1",
@@ -1095,7 +1108,8 @@
     "save": "保存",
     "section": {
       "records": "记录保留",
-      "alarms": "报警阈值"
+      "alarms": "报警阈值",
+      "layoutRollout": "布局切换"
     },
     "inEffect": "当前值 {{applied}} {{unit}}"
   }

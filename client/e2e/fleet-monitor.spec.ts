@@ -2142,6 +2142,18 @@ const COMMS = {
   default_danger_after_mins: 5,
 };
 
+/** `GET /config/layout-rollout` at the fleet's defaults. */
+const LAYOUT_ROLLOUT = {
+  take_limit_s: 120,
+  min_take_limit_s: 30,
+  max_take_limit_s: 900,
+  default_take_limit_s: 120,
+  fetches_at_once: 8,
+  min_fetches_at_once: 1,
+  max_fetches_at_once: 32,
+  default_fetches_at_once: 8,
+};
+
 const SW_UPDATE = {
   timeout_mins: 20,
   min_timeout_mins: 5,
@@ -2157,6 +2169,16 @@ test('monitor view - rewind bar gear -> fleet settings save round trip', async (
   let retentionPut: Record<string, number> | null = null;
   let commsPut: Record<string, number> | null = null;
   let swUpdatePut: Record<string, number> | null = null;
+  let rolloutPut: Record<string, number> | null = null;
+  await page.route('**/config/layout-rollout', (route) => {
+    const req = route.request();
+    if (req.method() === 'OPTIONS') return route.fulfill(SETTINGS_PREFLIGHT);
+    if (req.method() === 'PUT') {
+      rolloutPut = req.postDataJSON() as Record<string, number>;
+      return route.fulfill(settingsReply({ ...LAYOUT_ROLLOUT, ...rolloutPut }));
+    }
+    return route.fulfill(settingsReply(LAYOUT_ROLLOUT));
+  });
   await page.route('**/config/sw-update', (route) => {
     const req = route.request();
     if (req.method() === 'OPTIONS') return route.fulfill(SETTINGS_PREFLIGHT);
@@ -2249,6 +2271,20 @@ test('monitor view - rewind bar gear -> fleet settings save round trip', async (
   await page.getByRole('button', { name: ko.fleetSettings.save }).click();
   await expect(page.locator('[data-settings-applied]')).toBeVisible();
   expect(commsPut).toEqual({ offline_after_secs: 20, danger_after_mins: 15 });
+  await expect(page.getByRole('button', { name: ko.fleetSettings.save })).toBeDisabled();
+
+  // The layout rollout: its own section, both values in one PUT even when one changed.
+  await expect(page.getByText(ko.fleetSettings.section.layoutRollout, { exact: true })).toBeVisible();
+  const takeLimit = page.locator('[data-settings-field="takeLimit"]');
+  const fetches = page.locator('[data-settings-field="fetchesAtOnce"]');
+  await expect(takeLimit).toHaveValue('120');
+  await expect(fetches).toHaveValue('8');
+  await fetches.fill('33');
+  await expect(page.getByRole('button', { name: ko.fleetSettings.save })).toBeDisabled();
+  await fetches.fill('4');
+  await page.getByRole('button', { name: ko.fleetSettings.save }).click();
+  await expect(page.locator('[data-settings-applied]')).toBeVisible();
+  expect(rolloutPut).toEqual({ take_limit_s: 120, fetches_at_once: 4 });
   await expect(page.getByRole('button', { name: ko.fleetSettings.save })).toBeDisabled();
 });
 
