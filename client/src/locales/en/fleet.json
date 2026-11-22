@@ -883,7 +883,9 @@
     "unitOrders": "orders",
     "throughputSub": "{{missions}} missions · {{tasks}} tasks",
     "recentAlarm": "Active alarm",
-    "rotating": "{{n}} active · rotating"
+    "rotating": "{{n}} active · rotating",
+    "pickRobot": "Show this robot on the map",
+    "pickNextRobot": "Show on the map · each press moves to the next robot"
   },
   "severity": {
     "critical": "Critical",

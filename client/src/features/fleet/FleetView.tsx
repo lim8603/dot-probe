@@ -964,6 +964,18 @@ export default function FleetView() {
     },
     [dispatch],
   );
+  // A robot a strip cell names: selected as from the roster, and the map moves to it. A cell that
+  // counts several walks through them, one per press, starting after the robot already selected.
+  const [robotRequest, setRobotRequest] = useState<{ robotId: string; at: number } | null>(null);
+  const pickRobotOnMap = useCallback(
+    (candidates: readonly string[]) => {
+      if (candidates.length === 0) return;
+      const robotId = candidates[(candidates.indexOf(selectedRobotId ?? '') + 1) % candidates.length];
+      handleSelectRobot(robotId);
+      setRobotRequest({ robotId, at: performance.now() });
+    },
+    [selectedRobotId, handleSelectRobot],
+  );
   const handleStatusFilter = useCallback(
     (value: string) => dispatch(statusFilterToggled(value)),
     [dispatch],
@@ -1154,6 +1166,7 @@ export default function FleetView() {
                 robotName={stripRobotName}
                 held={heldSummary}
                 onOpenHeld={openHeld}
+                onPickRobot={pickRobotOnMap}
               />
             )}
           </>
@@ -1214,6 +1227,7 @@ export default function FleetView() {
             // A door is confirmed closed now, not at a moment of the past.
             onConfirmDoorClosed={live && !frame ? confirmDoor : undefined}
             doorRequest={doorRequest}
+            robotRequest={robotRequest}
             nowMs={stripNowMs}
             onSelectRobot={handleSelectRobot}
             seeding={

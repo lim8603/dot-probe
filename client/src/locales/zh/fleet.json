@@ -883,7 +883,9 @@
     "unitOrders": "订单",
     "throughputSub": "任务 {{missions}} · 作业 {{tasks}}",
     "recentAlarm": "当前告警",
-    "rotating": "{{n}} 条 · 轮播"
+    "rotating": "{{n}} 条 · 轮播",
+    "pickRobot": "在地图上查看该机器人",
+    "pickNextRobot": "在地图上查看 · 每次点击切换到下一台"
   },
   "severity": {
     "critical": "严重",

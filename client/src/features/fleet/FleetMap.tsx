@@ -114,6 +114,11 @@ export interface FleetMapProps {
   onConfirmDoorClosed?: (doorId: string) => Promise<'confirmed' | 'notOpen'>;
   /** Picks a door on the map and moves the view to it, as an alarm row about it asks. */
   doorRequest?: { doorId: string; at: number } | null;
+  /**
+   * Moves the view to a robot picked off the map (a strip cell), once per request; the selection
+   * itself arrives through `selectedRobotId`. It competes with object picks like any other pick.
+   */
+  robotRequest?: { robotId: string; at: number } | null;
   /** Display time in sim ms (live = latest frame, rewind = playhead), for how long an alarm stood. */
   nowMs?: number | null;
   onSelectRobot: (robotId: string | null) => void;
@@ -383,6 +388,7 @@ export default function FleetMap({
   zones = NO_ZONES,
   onConfirmDoorClosed,
   doorRequest = null,
+  robotRequest = null,
   nowMs = null,
   onSelectRobot,
   seeding = null,
@@ -454,11 +460,15 @@ export default function FleetMap({
   // one wins, decided here rather than reset in an effect.
   const picked = useMemo<EditorSelection | null>(() => {
     const mapPick = objectPick && objectPick.solution === solutionId ? objectPick : null;
+    // A robot asked for later than both leaves the popup anchor to the robot.
+    if (robotRequest !== null && robotRequest.at > Math.max(mapPick?.at ?? -1, doorRequest?.at ?? -1)) {
+      return null;
+    }
     if (doorRequest !== null && (mapPick === null || doorRequest.at > mapPick.at)) {
       return { kind: 'equipment', id: doorRequest.doorId };
     }
     return mapPick?.sel ?? null;
-  }, [objectPick, solutionId, doorRequest]);
+  }, [objectPick, solutionId, doorRequest, robotRequest]);
   const canOverride = usePermission('fleet:override');
   // Permission first, then Fleet having taken the start (ADR-084): a state, so the switch stays
   // visible and says why it is disabled.
@@ -620,6 +630,16 @@ export default function FleetMap({
     const eq = doc?.equipments.find((e) => e.id === requestedDoor);
     if (eq) view?.centerOn(eq.pose.x, eq.pose.y);
   }, [requestedDoor, requestedAt, doc, view]);
+
+  // A robot a strip cell asked for comes into view once. It keeps moving after that, and the view
+  // must not chase it; a robot with no pose on the map is selected without moving the view.
+  const robotCenteredFor = useRef<number | null>(null);
+  useEffect(() => {
+    if (robotRequest === null || !view || robotCenteredFor.current === robotRequest.at) return;
+    robotCenteredFor.current = robotRequest.at;
+    const marker = robots.find((r) => r.robotId === robotRequest.robotId);
+    if (marker) view.centerOn(marker.x, marker.y);
+  }, [robotRequest, robots, view]);
 
   // Doors this console confirmed closed, with who and when: the popup's line once the alarm is gone.
   const userName = useAppSelector((s) => s.auth.user?.name ?? null);

@@ -139,6 +139,7 @@ const impactTotals = (list: ShotResult[]) =>
   );
 const IMPACT_KO: Record<string, string> = { critical: '치명', serious: '심각', moderate: '보통', minor: '경미' };
 const THEME_KO: Record<string, string> = { light: '라이트', dark: '다크' };
+const THEMES = Object.keys(THEME_KO);
 
 /** Share of differing pixels between the two runs' shots of one screen; null when one is missing or sizes differ. */
 function diffRatio(id: string, theme: string): number | null {
@@ -153,9 +154,14 @@ function diffRatio(id: string, theme: string): number | null {
   return differing / (pa.width * pa.height);
 }
 
-const ratios = new Map(ids.map((id) => [id, diffRatio(id, 'light')]));
+/**
+ * Each screen's difference in both themes. A change that shows in one theme only (a dark token,
+ * say) is still a change, so a screen counts as changed when either theme moved.
+ */
+const diffs = new Map(ids.map((id) => [id, THEMES.map((theme) => ({ theme, ratio: diffRatio(id, theme) }))]));
 const isNew = (id: string) => before !== null && !before.results.some((r) => r.id === id);
-const changed = (id: string) => (ratios.get(id) ?? 0) > CHANGED_RATIO;
+const changedThemes = (id: string) => diffs.get(id)!.filter((d) => (d.ratio ?? 0) > CHANGED_RATIO).map((d) => d.theme);
+const changed = (id: string) => changedThemes(id).length > 0;
 
 function axeLine(r: ShotResult | undefined): string {
   if (!r) return '<span class="muted">결과 없음</span>';
@@ -173,11 +179,17 @@ function figure(src: string, id: string, caption: string): string {
 function badge(id: string): string {
   if (!before) return '';
   if (isNew(id)) return '<span class="tag new">기준선 뒤에 더한 화면</span>';
-  const ratio = ratios.get(id);
-  if (ratio == null) return '<span class="tag">비교 못 함</span>';
-  return changed(id)
-    ? `<span class="tag changed">바뀜 ${(ratio * 100).toFixed(1)}%</span>`
-    : '<span class="tag">그대로</span>';
+  const themes = diffs.get(id)!;
+  const unknown = themes.filter((d) => d.ratio == null).map((d) => THEME_KO[d.theme]);
+  if (unknown.length === themes.length) return '<span class="tag">비교 못 함</span>';
+  if (changed(id)) {
+    const largest = Math.max(...themes.map((d) => d.ratio ?? 0));
+    const where = changedThemes(id).map((theme) => THEME_KO[theme]).join(' · ');
+    return `<span class="tag changed">바뀜 ${(largest * 100).toFixed(1)}% · ${where}</span>`;
+  }
+  // One theme compared the same and the other could not be compared: not enough to say unchanged.
+  if (unknown.length > 0) return `<span class="tag">비교 못 함 · ${unknown.join(' · ')}</span>`;
+  return '<span class="tag">그대로</span>';
 }
 
 function card(id: string): string {

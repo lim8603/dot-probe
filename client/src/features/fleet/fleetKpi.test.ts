@@ -141,29 +141,29 @@ describe('missionProgressOf', () => {
 });
 
 describe('stalledOf', () => {
-  it('counts only robots working while standing still', () => {
+  it('names only robots working while standing still', () => {
     expect(
       stalledOf([
         robot({ robotId: 'a', status: 'Working', velocity: 0 }),
         robot({ robotId: 'b', status: 'Working', velocity: 0.8 }),
         robot({ robotId: 'c', status: 'Ready', velocity: 0 }),
       ]),
-    ).toBe(1);
+    ).toEqual(['a']);
   });
 
   // Unknown is not zero: counting robots without a velocity as stalled would let one old frame make
   // the whole fleet look stopped.
   it('does not count robots that report no velocity', () => {
-    expect(stalledOf([robot({ robotId: 'a', status: 'Working', velocity: null })])).toBe(0);
+    expect(stalledOf([robot({ robotId: 'a', status: 'Working', velocity: null })])).toEqual([]);
   });
 
   it('below the threshold is standing, at or above it is moving', () => {
-    expect(stalledOf([robot({ robotId: 'a', status: 'Working', velocity: STALL_EPSILON / 2 })])).toBe(1);
-    expect(stalledOf([robot({ robotId: 'a', status: 'Working', velocity: STALL_EPSILON })])).toBe(0);
+    expect(stalledOf([robot({ robotId: 'a', status: 'Working', velocity: STALL_EPSILON / 2 })])).toEqual(['a']);
+    expect(stalledOf([robot({ robotId: 'a', status: 'Working', velocity: STALL_EPSILON })])).toEqual([]);
   });
 
   it('treats reversing as moving (magnitude, not sign)', () => {
-    expect(stalledOf([robot({ robotId: 'a', status: 'Working', velocity: -0.5 })])).toBe(0);
+    expect(stalledOf([robot({ robotId: 'a', status: 'Working', velocity: -0.5 })])).toEqual([]);
   });
 });
 
@@ -257,7 +257,7 @@ describe('computeFleetKpi', () => {
       utilization: { ratio: 0.5, count: 1, total: 2 },
       lowestBattery: { value: 0.3, robotId: 'a', label: 'AMR-001' },
       missionProgress: { ratio: 0.5, count: 2, total: 4 },
-      stalled: 1,
+      stalled: ['a'],
       contendedZones: 1,
       chargerUtilization: { ratio: 1, count: 1, total: 1 },
       offDuty: 0,
@@ -280,12 +280,12 @@ describe('computeFleetKpi', () => {
     expect(kpi.offDuty).toBe(1);
   });
 
-  it('survives an empty frame: ratios are null, counts are 0', () => {
+  it('survives an empty frame: ratios are null, counts are empty', () => {
     expect(computeFleetKpi([], [], [], [])).toEqual({
       utilization: null,
       lowestBattery: null,
       missionProgress: null,
-      stalled: 0,
+      stalled: [],
       contendedZones: 0,
       chargerUtilization: null,
       offDuty: 0,
