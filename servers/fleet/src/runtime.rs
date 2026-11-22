@@ -389,11 +389,11 @@ impl RobotActor {
                 // and the poll go on meanwhile.
                 cmd = self.command_rx.recv(), if self.sent.is_empty() => match cmd {
                     Some(Command::Dispatch { spec, ack }) => {
-                        match self.guarded("dispatch", |actor| off_worker(|| actor.session.send_dispatch(&spec))) {
-                            Some(receipt) => self.sent.push(SentDispatch { spec, receipt, ack }),
-                            None => {
-                                let _ = ack.send(None);
-                            }
+                        if let Some(receipt) = self.guarded("dispatch", |actor| off_worker(|| actor.session.send_dispatch(&spec))) {
+                            self.sent.push(SentDispatch { spec, receipt, ack });
+                        } else {
+                            self.session.doubt_link();
+                            let _ = ack.send(None);
                         }
                         self.take_answers();
                     }
@@ -458,6 +458,9 @@ impl RobotActor {
     }
 
     /// Hands the tick the answers come in for the dispatches this Actor sent.
+    /// A dispatch that went unanswered puts the link in doubt before the tick
+    /// hears of it, so the core holds the work until the robot is heard steadily
+    /// (see [`RobotSession::doubt_link`]).
     fn take_answers(&mut self) {
         let mut waiting = Vec::new();
         for mut dispatch in std::mem::take(&mut self.sent) {
@@ -472,6 +475,7 @@ impl RobotActor {
                         robot = %self.session.robot_id(), task = %dispatch.spec.task_id, error = %e,
                         "dispatch not answered",
                     );
+                    self.session.doubt_link();
                     None
                 }
             };

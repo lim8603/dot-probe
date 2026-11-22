@@ -167,6 +167,17 @@ impl RobotSession {
         self.last_heard
     }
 
+    /// Puts the link in doubt, as a silence does: the robot is `settling` until
+    /// its reports have kept coming steadily (see
+    /// [`judge_silence`](Self::judge_silence)). For a dispatch that had no
+    /// answer: the link may have held it back while staying under the offline
+    /// threshold, and the reports already in may predate it reaching the robot.
+    pub fn doubt_link(&mut self) {
+        self.unsteady = true;
+        self.steady_from = None;
+        self.snapshot.settling = !self.snapshot.silent;
+    }
+
     /// Marks the snapshot silent when this robot has reported before and nothing
     /// has come for `offline_after` since, or its report channel closed. The next
     /// report clears it in [`reconcile`](Self::reconcile).
@@ -997,6 +1008,46 @@ mod tests {
             "steady reports for half the threshold settle it"
         );
         assert!(session.snapshot().is_available());
+    }
+
+    /// A link put in doubt reads settling at once, though the robot was never
+    /// silent, and settles as after a silence: on reports steady for half the
+    /// threshold from the first one after the doubt.
+    #[test]
+    fn a_doubted_link_settles_only_on_steady_reports_after_the_doubt() {
+        let (mut session, _events, states) = session();
+        let threshold = Duration::from_secs(10);
+        let robot = session.robot_id();
+        let report = |session: &mut RobotSession| {
+            states
+                .send(RobotStateUpdated::new(
+                    robot,
+                    0.0,
+                    0.0,
+                    0.0,
+                    probe_fleet_interface::RobotRunState::Idle,
+                ))
+                .unwrap();
+            session.reconcile();
+        };
+
+        report(&mut session);
+        session.judge_silence(Instant::now(), threshold);
+        session.doubt_link();
+        assert!(session.snapshot().settling, "in doubt at once");
+        session.judge_silence(Instant::now(), threshold);
+        assert!(
+            session.snapshot().settling,
+            "the report from before settles nothing"
+        );
+
+        report(&mut session);
+        let first = Instant::now();
+        session.judge_silence(first, threshold);
+        assert!(session.snapshot().settling);
+        report(&mut session);
+        session.judge_silence(first + threshold / 2, threshold);
+        assert!(!session.snapshot().settling, "steady after the doubt");
     }
 
     /// A report after a gap of the link-drop gap or more records a drop from

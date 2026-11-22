@@ -5231,6 +5231,9 @@ pub struct FleetCore {
     /// Work whose dispatch had no answer, each with the robot it went to: held
     /// for that robot, and the robot for it, until the robot is heard.
     unanswered: HashMap<Uuid, Uuid>,
+    /// The [`unanswered`](Self::unanswered) work whose robot has been seen
+    /// silent or settling since: only a steady report after that settles it.
+    unanswered_doubted: HashSet<Uuid>,
     /// Where each robot is on the network this tick, for the drive shadow:
     /// empty until the world's link stretch table is in. See ADR-103.
     robot_places: HashMap<Uuid, crate::drive_shadow::RobotPlaces>,
@@ -5663,6 +5666,7 @@ impl FleetCore {
             unheard: HashSet::new(),
             unheard_ways: HashMap::new(),
             unanswered: HashMap::new(),
+            unanswered_doubted: HashSet::new(),
             robot_places: HashMap::new(),
             spots: HashMap::new(),
             shadow_held: HashMap::new(),
@@ -18511,31 +18515,41 @@ impl FleetCore {
         }
         tracing::warn!(task = %task_uuid, robot = %robot_id, "no answer to a dispatch: held for the robot until it is heard");
         self.unanswered.insert(task_uuid, robot_id);
+        self.unanswered_doubted.remove(&task_uuid);
     }
 
     /// Settles each dispatch [held](Self::dispatch_unanswered) for want of an
     /// answer once its robot is heard: a robot that says it runs the work took
     /// it; one that does not, did not, and the work is offered again. A robot
-    /// still not heard keeps it, and so does one heard again after going quiet
-    /// but not yet steadily, unless it already says it runs the work. A robot
     /// no longer listed was taken off the site: its work is offered again.
+    ///
+    /// Being off the work counts only once the robot has been seen in doubt
+    /// (silent or settling) since the hold and is heard steadily after. The
+    /// missing answer puts its link in doubt, but a report taken in before
+    /// that reads steady: over a link quiet for less than the offline
+    /// threshold it says nothing of a dispatch still on its way, and the work
+    /// given to another would run twice. Being on the work counts whenever the
+    /// robot is heard.
     fn settle_unanswered(&mut self, inputs: &[RobotInput]) {
-        let heard: Vec<(Uuid, Uuid, bool)> = self
-            .unanswered
-            .iter()
-            .filter_map(|(task, robot)| {
-                let Some(input) = inputs.iter().find(|i| i.robot_id == *robot) else {
-                    return Some((*task, *robot, false));
-                };
-                let runs =
-                    input.reported_executing == Some(*task) || input.reported_task == Some(*task);
-                // Heard again but not yet steadily, its reports may come from
-                // before it started the work: only being on it says anything.
-                (!input.silent && (runs || !input.settling)).then_some((*task, *robot, runs))
-            })
-            .collect();
+        let mut heard = Vec::new();
+        for (task, robot) in &self.unanswered {
+            let Some(input) = inputs.iter().find(|i| i.robot_id == *robot) else {
+                heard.push((*task, *robot, false));
+                continue;
+            };
+            let runs =
+                input.reported_executing == Some(*task) || input.reported_task == Some(*task);
+            if !input.silent && runs {
+                heard.push((*task, *robot, true));
+            } else if input.silent || input.settling {
+                self.unanswered_doubted.insert(*task);
+            } else if self.unanswered_doubted.contains(task) {
+                heard.push((*task, *robot, false));
+            }
+        }
         for (task, robot, runs) in heard {
             self.unanswered.remove(&task);
+            self.unanswered_doubted.remove(&task);
             if runs {
                 self.confirm_dispatch(task, robot);
             } else {
@@ -20537,10 +20551,54 @@ pub(crate) mod tests {
         core.finish_tick();
 
         let (mut core, task) = scene();
+        let doubted = RobotInput {
+            settling: true,
+            ..input(robot, 0.0, 0.0, false)
+        };
+        core.begin_tick(&[doubted, input(other, 0.0, 0.0, true)]);
+        core.finish_tick();
         let d = core.begin_tick(&[input(robot, 0.0, 0.0, true), input(other, 0.0, 0.0, true)]);
         assert!(
             d.dispatches.iter().any(|d| d.task_uuid == task),
             "off it: out again {:?}",
+            d.dispatches
+        );
+    }
+
+    /// A missing answer puts the robot's link in doubt, which its reports show
+    /// as settling once its session takes it in. A report from before that,
+    /// still steady and off the work, may predate the dispatch reaching the
+    /// robot over a link quiet for less than the offline threshold: it frees
+    /// nothing. The work goes out again only once the robot has been seen in
+    /// doubt and then heard steadily off it.
+    #[test]
+    fn work_held_for_want_of_an_answer_is_not_freed_by_a_report_from_before_the_doubt() {
+        let robot = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        let mut core = core_with_world();
+        let (mission, task) = nav_mission_to("B");
+        core.submit_mission(mission).unwrap();
+        core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
+        core.dispatch_unanswered(task, robot);
+        core.finish_tick();
+
+        let held = |d: &TickDecision| d.dispatches.iter().all(|d| d.task_uuid != task);
+        let d = core.begin_tick(&[input(robot, 0.0, 0.0, true), input(other, 0.0, 0.0, true)]);
+        assert!(held(&d), "a steady report from before: {:?}", d.dispatches);
+        core.finish_tick();
+
+        let doubted = RobotInput {
+            settling: true,
+            ..input(robot, 0.0, 0.0, false)
+        };
+        let d = core.begin_tick(&[doubted, input(other, 0.0, 0.0, true)]);
+        assert!(held(&d), "in doubt: {:?}", d.dispatches);
+        core.finish_tick();
+
+        let d = core.begin_tick(&[input(robot, 0.0, 0.0, true), input(other, 0.0, 0.0, true)]);
+        assert!(
+            d.dispatches.iter().any(|d| d.task_uuid == task),
+            "heard steadily off it: out again {:?}",
             d.dispatches
         );
     }
