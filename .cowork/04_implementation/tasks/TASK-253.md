@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Planned (#472 갱신)** — S0 설계 안(#470 · `design_notes/TASK-253_restart_state.md`) · S3 재시작 드릴 초안(Pulse `c2ab0634` · `27d0dd5d` · 판 e 첫 실행 #472) · 다음 = S1(TASK-252 S0 뒤 · 순서 = `project_state.md` 다음 시작점) |
+| 상태 | **In Progress (#480)** — S0 설계(#470) · **S1 Done #480** `8f37c65f` · `9bf56d11`(A1 – A5 · B2 · 리뷰 R2 · `ledger.fleet_state` 0019) · 다음 = Pulse 재시작 판 e · door · charge 재실행 → S2 B1 · B3 |
 | Milestone | MS-005 Fleet |
 | 담당 | 관제 = Forge(메인) · 검증 = Sage · 재시작 드릴 = Pulse |
 | 근거 | 리뷰 review_2026-11-21_001 R2(지명 표식) · 확장 조사 = 세션 로그 #470 「재시작 때 잃는 것」(analyst-agent · 메인이 상위 두 건을 코드로 확인: 원장 결속 필터 `fleet_core.rs` 6241 · `is_own_task` 12624) |
@@ -40,7 +40,8 @@
 
 - **S0 설계(메인 · 안 = [design_notes/TASK-253_restart_state.md](../../03_design_artifacts/design_notes/TASK-253_restart_state.md) #470)** — 원칙 = **접수 · 관제가 정한 사실은 원장에, 로봇이 말할 수 있는 것은 로봇 보고로**. A1 = 지명은 결속이 아니라 **주문의 사실**로 원장에 쓴다(스스로 되찾는 로봇 필터와 무관) · A2 = 관제 자신의 이동을 원장(또는 작은 표)에 쓰고 복원 · 경로 복원 대상에 넣는다(ADR-051 Am.3 「남김」을 닫는 개정) · A3 – A5 = 표식을 원장에 · B 는 묶어서 · C 는 비용 대비로 고름. ADR-051 개정(Am.N) 한 번.
 - **S1 A 묶음(메인)** — 각 항목 재시작 시험(`ledger_restart.rs` · 고치기 전 빨강) · R2 시험 초안 포함. **순서 = TASK-202 S4 다음(#475 당김)** — 드릴 빨강 = 재시작 드릴 판 e 재실행(Pulse #476 · 로그 `e10\`): 장면 2 = A2(관제 자신의 비켜 서기 이동 중 재시작 → `robot_task_mismatch` Danger · paused · 첫 프레임 경로 없음) · 장면 3 = A5(양보 취소 응답 뒤 재시작 → 새 실행이 인계 세션을 여는 순간 주문 failed/task_failed · **알람 없음** = 오더 유실 + 무언). **판 door 장면 8 = B2**(#475 · Pulse 로그 `d2\` · 문이 안 닫힌 채 `door_left_open` Warning 이 선 뒤 재시작 → 새 실행에서 알람이 다시 서지 않음 · 문은 열린 채 · `ledger.door_closures` 0 행 = 무언) — B 묶음(S2)이지만 무언정지라 S1 과 같은 조각에서 본다. **판 charge 장면 5 · 6 = A2 가 배터리 소진까지**(#476 · Pulse 로그 `c1\` · 충전 중 · 충전하러 가던 로봇이 재시작 뒤 `robot_task_mismatch` Danger · paused · 경로 없음 → 장면 5 의 C01 은 848 s 뒤 `BATTERY_SOC_EMERGENCY` · `STOP_LATCHED` = 배터리 바닥 정지).
-- **S2 B 묶음 · C 고른 것(메인)**.
+  - **S1 Done #480** — `8f37c65f` = A1(`bindings.named` · SW 업데이트 고정도 지명) · A2(`own_move` · 경로는 로봇이 그 이동을 보고할 때 `restore_routes` 가 되살림 · 충전기 명령 다시) · 새 표 `ledger.fleet_state`(0019 · 틱과 같은 트랜잭션 · outbox 의 주문 없는 행 길). `9bf56d11` = A3(`unanswered` · 재시작 뒤 첫 안정 보고로 정산 · 인계 뒤 클레임 창 상한) · A5(`cancel_mark`) · A4(`unheard_way` · 같은 상한) · B2(`door_open` · 알람 다시 · 같은 보고 한 번) · 리뷰 R2(세션 `LinkMarks` = 의심 번호 · 안정 번호 · 액터는 무응답 ack 전에 의심을 게시). 시험 = 항목마다 고치기 전 빨강 → 초록(코어 8 · 세션 1 · DB 왕복 1) · 기존 시험 하나 장면 맞춤(`a_robot_paused_for_a_body_is_resumed_once_its_route_ends` = 이동도 함께 끝나게). 코드 = 새 자식 모듈 `fleet_core/restart_state.rs`.
+- **S2 B 묶음 · C 고른 것(메인)** — 남음 = B1 `endings` · B3 충전 기억(설계 입력 = `TASK-253_B3_drill_scene.md`) · C 의 `task_doors` 거짓 `ended_kept`.
 - **S3 드릴(Pulse)** — 관제 재시작 드릴(지명 주문 · 충전 중 · 대기 노드 이동 중 · 비켜 주기 취소 직후)을 robot-sim 으로. ⑦ 충전 기억(B3) 장면 준비 = [design_notes/TASK-253_B3_drill_scene.md](../../03_design_artifacts/design_notes/TASK-253_B3_drill_scene.md)(#479 · 메인 B3 설계 입력 셋: sim 시각 `next_ms` 는 재시작에 못 남김 · 원인은 로봇을 따라감 · dev 모델 대기 중 소모).
 
 ## 4. 확인 (끝났다고 말할 조건)
