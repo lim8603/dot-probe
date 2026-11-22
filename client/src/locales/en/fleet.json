@@ -624,6 +624,7 @@
     "unknown": "Unknown"
   },
   "mode": {
+    "Automatic": "Automatic",
     "Manual": "Manual",
     "Maintenance": "Maintenance",
     "Unknown": "Unknown mode"

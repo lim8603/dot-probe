@@ -624,6 +624,7 @@
     "unknown": "未知"
   },
   "mode": {
+    "Automatic": "自动",
     "Manual": "手动",
     "Maintenance": "维护",
     "Unknown": "模式未知"
