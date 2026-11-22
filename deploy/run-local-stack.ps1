@@ -540,15 +540,19 @@ Launch "solution" (Join-Path $repo "target\debug\solution-serve.exe") $solEnv (J
 # -ResetLedger empties the dev ledger instead. (order-sim stamps each run into
 # its external ids, so those do not collide.)
 if ($ResetLedger) {
-    # Only the compose dev database: this empties every order it holds.
+    # Only the compose dev database: this empties every order it holds, and the
+    # fleet's own state about the work under those orders (ledger.fleet_state:
+    # its own moves, held work, cancels out, doors left open), which names their
+    # tasks and would otherwise come back in the new run against no order.
+    # Settings, run records, counters and people's statements stay.
     if ($ledgerDb -ne "probe_fleet" -or $ledgerUrl -notmatch '@localhost:5433/probe_fleet$') {
         Die "-ResetLedger refuses $ledgerUrl - it only empties the local dev ledger"
     }
     $gone = Ledger-Sql "SELECT count(*) FROM ledger.orders"
     if ($gone -notmatch '^\d+$') { $gone = 0 }
-    $null = docker exec $ledgerContainer psql -U probe -d $ledgerDb -v ON_ERROR_STOP=1 -qc "DO `$`$ BEGIN IF to_regclass('ledger.orders') IS NOT NULL THEN TRUNCATE ledger.orders CASCADE; END IF; END `$`$"
-    if ($LASTEXITCODE -ne 0) { Die "-ResetLedger: truncating ledger.orders on $ledgerDb failed" }
-    Warn "order ledger RESET (-ResetLedger): the whole dev ledger $ledgerDb emptied - all $gone orders, finished ones included, with their events"
+    $null = docker exec $ledgerContainer psql -U probe -d $ledgerDb -v ON_ERROR_STOP=1 -qc "DO `$`$ BEGIN IF to_regclass('ledger.orders') IS NOT NULL THEN TRUNCATE ledger.orders CASCADE; END IF; IF to_regclass('ledger.fleet_state') IS NOT NULL THEN TRUNCATE ledger.fleet_state; END IF; END `$`$"
+    if ($LASTEXITCODE -ne 0) { Die "-ResetLedger: truncating ledger.orders and ledger.fleet_state on $ledgerDb failed" }
+    Warn "order ledger RESET (-ResetLedger): the whole dev ledger $ledgerDb emptied - all $gone orders, finished ones included, with their events and the fleet's state about their work"
 } else {
     $left = Unfinished-Orders
     if ($left -gt 0) {
