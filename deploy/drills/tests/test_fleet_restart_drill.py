@@ -366,7 +366,15 @@ class CancelledAtTest(unittest.TestCase):
 
 
 class FadeOnTakeTest(unittest.TestCase):
-    """CONDUIT-01's link fades on the first take after the mark, and only then."""
+    """CONDUIT-01's link goes deaf once it takes the task the frames show it on,
+    and not on another robot's take."""
+
+    class World:
+        def __init__(self, task):
+            self.robot = {"CONDUIT-01": {"current_task": task}}
+
+        def pump(self):
+            pass
 
     class FakeLink:
         def __init__(self):
@@ -382,15 +390,25 @@ class FadeOnTakeTest(unittest.TestCase):
         def took(self):
             return self.reads.pop(0) if self.reads else []
 
-    def test_fades_on_the_first_take(self):
+    def test_fades_on_its_own_take(self):
         link = self.FakeLink()
-        took = [(datetime(2026, 11, 22, 7, 2, 58), TASK, None)]
-        self.assertTrue(drill.fade_on_take(link, self.Takes([[], [], took]), timeout_s=5))
+        at = datetime(2026, 11, 22, 7, 2, 58)
+        reads = [[], [(at, "other", None)], [(at, "other", None), (at, TASK, None)]]
+        self.assertTrue(drill.fade_on_take(self.World(TASK), link, self.Takes(reads), timeout_s=5))
         self.assertEqual(link.fades, ["deaf"], "the fleet still hears the robot")
 
-    def test_no_take_leaves_the_link_up(self):
+    def test_another_robots_take_leaves_the_link_up(self):
         link = self.FakeLink()
-        self.assertFalse(drill.fade_on_take(link, self.Takes([]), timeout_s=0.05))
+        at = datetime(2026, 11, 22, 7, 2, 58)
+        reads = [[(at, "other", None)]] * 10
+        self.assertFalse(drill.fade_on_take(self.World(TASK), link, self.Takes(reads), timeout_s=0.05))
+        self.assertEqual(link.fades, [])
+
+    def test_no_task_sent_leaves_the_link_up(self):
+        link = self.FakeLink()
+        at = datetime(2026, 11, 22, 7, 2, 58)
+        reads = [[(at, TASK, None)]] * 10
+        self.assertFalse(drill.fade_on_take(self.World(None), link, self.Takes(reads), timeout_s=0.05))
         self.assertEqual(link.fades, [])
 
 

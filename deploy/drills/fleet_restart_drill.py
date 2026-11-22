@@ -21,10 +21,10 @@ nodes, CONDUIT-01 at W2 and CONDUIT-02 at W1:
                 once CONDUIT-01 reports the move aside the fleet sent it: the
                 move goes on as the fleet's own, its route held by traffic,
                 and CONDUIT-02 reaches N1
-  3 giving way  CONDUIT-01 is sent to N3, its link goes deaf, its reports
-                still heard, as it takes the move, and CONDUIT-02 is sent to
-                N1; the fleet is restarted as soon as
-                it cancels CONDUIT-01's task to have it give way, and the link
+  3 giving way  the robots are sent to each other's nodes at once, and
+                CONDUIT-01's link goes deaf, its reports still heard, as it
+                takes its move; the fleet is restarted as soon as it cancels
+                CONDUIT-01's task to have it give way, and the link
                 comes back with the new run up: the cancel reaches the robot
                 after the restart and is not read as a failure, and both
                 orders complete
@@ -480,16 +480,20 @@ def cancelled_at(task: str) -> datetime | None:
     return None
 
 
-def fade_on_take(link: Link, robot_log: RobotLog, timeout_s: float = DECIDE_S) -> bool:
+def fade_on_take(w: World, link: Link, robot_log: RobotLog, timeout_s: float = DECIDE_S) -> bool:
     """Makes CONDUIT-01's link deaf as soon as robot-sim's log, read from its
-    mark, shows a task taken; whether one was within `timeout_s`.
+    mark, shows CONDUIT-01 taking the task the fleet's frames show it sent it;
+    whether it took one within `timeout_s`.
 
-    robot-sim's log does not name the robot, so this is called with an order
-    out for CONDUIT-01 alone: the first take is its own.
+    robot-sim's log does not name the robot, so its task is read from the
+    frames: the fleet decides a robot gives way a tick after the robot takes
+    its move, and the link must be deaf by then.
     """
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
-        if robot_log.took():
+        w.pump()
+        task = w.robot[C1].get("current_task")
+        if task and any(t == str(task) for _, t, _ in robot_log.took()):
             link.fade("deaf")
             return True
         time.sleep(0.01)
@@ -697,9 +701,10 @@ def run_e(d: Drill) -> int:
     takes = RobotLog()
     m = None
     try:
-        orders = {"to N3": move(w, C1, "N3")}
-        if fade_on_take(link, takes):
-            orders["to N1"] = move(w, C2, "N1")
+        # Both at once: once either holds its whole way the fleet has the other
+        # wait for it rather than give way.
+        orders = {"to N3": move(w, C1, "N3"), "to N1": move(w, C2, "N1")}
+        if fade_on_take(w, link, takes):
             m = wait_for(w, d.fleet_log, GIVES_WAY)
     finally:
         if link.faded() and (m is None or m.group(1) != w.robot_id(C1)):
