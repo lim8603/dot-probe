@@ -4,7 +4,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#271) — S1 · S3 Done · S2 = TASK-203 S1 · 다음 S4** |
+| 상태 | **In Progress (#478) — S1 · S3 · S4 Done · S2 = TASK-203 S1 · 다음 S5** |
 | 담당 | Forge + Lux + Sage · 로봇 쪽 = Pulse |
 | Milestone | MS-005 |
 | Intent | INT-003 · INT-004 |
@@ -42,7 +42,16 @@
   - 「짝이 같은 월드로 같은 바이트」 = S1 결정성 시험(같은 월드 → 같은 바이트)이 이미 고정.
 - 남김: 콘솔 · 원장에 레이아웃 해시를 드러내는 길은 없다(S5 콘솔 때) · 받기 알람 · 순서 = S4.
 
-### S4. 관제 판단 (D4)
+### S4. 관제 판단 (D4) — ✅ Done (#478 `e6084f63`)
+- 결과(#478):
+  - **있던 것** = 할당 가드(`readiness::judge` `Unready::Layout`) · 계약 `SyncScope::Layout` · `layout_ready` · 레이아웃 세대 · 로봇 서버의 레이아웃 sync 처리(`fleet_link.rs` `take_sync` → 받기 · 쥔 일 없을 때 켬) → 로봇 쪽 변경 없음.
+  - **판정** = `servers/fleet/src/layout_rollout.rs`(순수 · 시험 4) — 예약 레이아웃이 현재와 다르면 그것을 쥐지 않은 연결 로봇에게 한 번에 `LAYOUT_FETCHES_AT_ONCE`(4) 대씩 · 쉬는 로봇 먼저(id 순) · 받아 두면 자리가 다음으로 · 끊긴 로봇은 자리를 내줌 · 모두 쥐었거나 `LAYOUT_TAKE_LIMIT`(1 분)이 지나면 교체 허락 · 예약이 바뀌면 처음부터. 레이아웃을 보고하지 않는 로봇(D7)은 빠진다.
+  - **교체 조건 ④** = `ReservedWorld.layouts_ready` · `FleetCore::set_layouts_ready` · `try_swap_world` 가 현재 world 가 있을 때 봄 · runtime `hold_swap_for_layouts` 가 코어 틱 앞과 `install_world` 의 교체 시도 앞에서 정함(연결 로봇이 있는데 예약 즉시 교체되지 않게).
+  - **알림** = runtime `send_layouts`(`send_settings` 뒤) — 로봇마다 `SyncRobot` `Layout {current, next}`(받는 로봇에게만 `next`) · 현재 = 켬 · 예약 = 받아 둠으로 판정 · 재전송 = 설정과 같은 `SettingsTracker`(`shown_after`) · 1 분 넘게 못 맞추면 `robot_layout_not_taken`(Warning · 로봇 알람 · 해제 = 맞춤).
+  - **시험이 잡은 결함** = 교체는 코어 틱 안이라 그 틱의 「켜라」 알림이 앞 세대로 나가 로봇이 버림 → `send_layouts` 머리에서 판정을 다시(세대가 오름).
+  - **시험** = 판정 4 · runtime 1(예약 → `next` 알림 · 교체 안 됨 → 받아 둠 보고 → 교체 → `current` = 새것 · 더 높은 세대) · 관제 스위트 게이트 1,276 통과(14:21 – 14:24).
+  - **남김** = 상한 · 동시 수 = 관제 옵션(S5) · 인계(`InitRobot`)는 예약 중 새로 붙는 로봇에게 `next` 를 그대로 실음(드묾 · 동시 제한 밖) · 알람 번역 = Lux(🖌) · 짐 든 보류 로봇 재개 · 끊겼다 다시 연결 = 기존 가드 · D3 로 맞춤(실 드릴 = S6).
+- 아래는 계획 원문.
 - **순서 = TASK-252 S0 다음(Master #475)**. 근거 = 재시작 드릴 판 e(#471 · #475): world 교체 뒤 옛 레이아웃을 든 로봇이 `layout_mismatch` 로 할당에서 빠진 채 알람 없이 25 분 — 라이브 솔루션 전환에서도 같은 무언정지가 난다.
 - 로봇마다 알림 관리: 연결 때 `current` · 예약 때 `next`.
 - **받기 순서**: 동시에 받는 로봇 수 제한 · 쉬는 로봇부터.

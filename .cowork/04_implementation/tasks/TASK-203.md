@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#439) — S0 · S1 · S3 Done · S2 Done(시계 문턱 관제 옵션 남음 · 짐 = TASK-205 S3) · 리뷰 003 Done · S5 의 걸린 비상정지 표시 · 해제 Done `dffa47df`(Lux #441 · 리뷰 2026-11-11 U1)** · 남음 = S2 시계 문턱 옵션 → S4 SyncRobot `layout` → S5 나머지(투입 조건 · 프로토콜 라벨) → S6 드릴 · 문서 |
+| 상태 | **In Progress (#439) — S0 · S1 · S3 Done · S2 Done(시계 문턱 관제 옵션 남음 · 짐 = TASK-205 S3) · 리뷰 003 Done · S5 의 걸린 비상정지 표시 · 해제 Done `dffa47df`(Lux #441 · 리뷰 2026-11-11 U1)** · S4 Done #478(TASK-202 S4 와 함께 `e6084f63`) · 남음 = S2 시계 문턱 옵션 → S5 나머지(투입 조건 · 프로토콜 라벨) → S6 드릴 · 문서 |
 | 담당 | Forge + Lux + Sage · 로봇 쪽 = Pulse |
 | Milestone | MS-005 |
 | Intent | INT-003 · INT-004 |
@@ -51,7 +51,7 @@
 - 관제 비상정지 = 걸쇠 상태 · 콘솔 해제 조작(Administrator · 감사) · 걸린 동안 신고한 로봇의 InitRobot 에 실음.
 - 교통 멈춤 매 프레임 대조 · 다시 보내기(Pause · Resume 양쪽).
 
-### S4. SyncRobot 범위 `layout` (TASK-202 S4 와 함께)
+### S4. SyncRobot 범위 `layout` (TASK-202 S4 와 함께) — ✅ Done (#478 `e6084f63` · 결과 = TASK-202 §S4)
 - 예약 때 `next` · 교체 때 `current` 를 SyncRobot 으로. 받기 순서 · 교체 대기 · 상한 = TASK-202 S4 · S5.
 
 ### S5. 콘솔
