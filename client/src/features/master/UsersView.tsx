@@ -61,6 +61,9 @@ const ROLES = ['Developer', 'Administrator', 'Manager', 'Operator'] as const;
 /** Reserved usernames, same as the server (case-insensitive); checked in the form before the server's 422. */
 const RESERVED_USERNAMES = ['admin', 'administrator', 'developer', 'manager', 'operator'];
 
+/** Server limit on an account note (`NOTE_MAX_CHARS`), in characters. */
+const NOTE_MAX_CHARS = 1000;
+
 /** Server password policy (`validate_password`); both limits count bytes. */
 const MIN_PASSWORD_LEN = 8;
 const MAX_PASSWORD_BYTES = 72;
@@ -606,6 +609,11 @@ export default function UsersView() {
         .object({
           username: z.string().trim().min(1, t('users.validation.usernameRequired')),
           contact: z.string(),
+          // Counted in characters like the server, not UTF-16 units: a Korean note would otherwise
+          // be held to the same limit while an emoji counted twice.
+          note: z
+            .string()
+            .refine((value) => [...value.trim()].length <= NOTE_MAX_CHARS, t('users.validation.noteMax', { max: NOTE_MAX_CHARS })),
           role: z.enum(ROLES),
           password: z.string(),
           // Typed twice on create, so a slip in a field that shows only dots is caught here.
@@ -658,7 +666,7 @@ export default function UsersView() {
   );
   type FormValues = z.infer<typeof formSchema>;
   const emptyForm = useMemo<FormValues>(
-    () => ({ username: '', contact: '', role: 'Operator', password: '', passwordConfirm: '', organization_id: '' }),
+    () => ({ username: '', contact: '', note: '', role: 'Operator', password: '', passwordConfirm: '', organization_id: '' }),
     [],
   );
 
@@ -678,6 +686,7 @@ export default function UsersView() {
           ? {
               username: data.username,
               contact: data.contact ?? '',
+              note: data.note ?? '',
               role: (ROLES as readonly string[]).includes(data.role)
                 ? (data.role as FormValues['role'])
                 : 'Operator',
@@ -729,6 +738,7 @@ export default function UsersView() {
       const body: UpdateUser = {
         username: selected.username,
         contact: values.contact.trim() || null,
+        note: values.note.trim() || null,
         role: values.role,
         organization_id: values.organization_id,
       };
@@ -785,6 +795,7 @@ export default function UsersView() {
     const body: CreateUser = {
       username: values.username.trim(),
       contact: values.contact.trim() || null,
+      note: values.note.trim() || null,
       password: values.password,
       role: values.role,
       organization_id: values.organization_id,
@@ -942,6 +953,35 @@ export default function UsersView() {
                   />
                 ) : undefined
               }
+              extra={
+                <Box>
+                  <Typography variant="subtitle2" sx={{ mb: 0.5 }}>
+                    {t('users.detail.note')}
+                  </Typography>
+                  {editing ? (
+                    <Controller
+                      name="note"
+                      control={form.control}
+                      render={({ field, fieldState }) => (
+                        <TextField
+                          {...field}
+                          fullWidth
+                          multiline
+                          minRows={2}
+                          maxRows={6}
+                          label={<HintLabel label={t('users.form.note')} hint={t('users.form.noteHelp', { max: NOTE_MAX_CHARS })} />}
+                          error={!!fieldState.error}
+                          helperText={fieldState.error?.message}
+                        />
+                      )}
+                    />
+                  ) : (
+                    <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+                      {selected.note || '—'}
+                    </Typography>
+                  )}
+                </Box>
+              }
               attributes={[
                 {
                   label: t('users.detail.contact'),
@@ -1040,7 +1080,7 @@ export default function UsersView() {
       >
         {/*
          * Two columns, required fields first: username | role, password | its confirmation,
-         * organization; the optional contact comes last, under a rule.
+         * organization; the optional contact and note come last, under a rule.
          */}
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))' }, gap: 2, alignItems: 'start' }}>
           <Controller
@@ -1121,6 +1161,24 @@ export default function UsersView() {
               />
             )}
           />
+          <Box sx={{ gridColumn: '1 / -1' }}>
+            <Controller
+              name="note"
+              control={form.control}
+              render={({ field, fieldState }) => (
+                <TextField
+                  {...field}
+                  fullWidth
+                  multiline
+                  minRows={2}
+                  maxRows={6}
+                  label={<HintLabel label={t('users.form.note')} hint={t('users.form.noteHelp', { max: NOTE_MAX_CHARS })} />}
+                  error={!!fieldState.error}
+                  helperText={fieldState.error?.message}
+                />
+              )}
+            />
+          </Box>
         </Box>
       </CrudEditFormDialog>
 

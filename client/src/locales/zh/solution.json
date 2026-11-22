@@ -342,6 +342,8 @@
       "roleLockNote": "只能授予不高于自己的角色 — 当前以{{role}}登录",
       "roleReachHelp": "只能授予不高于自己的角色（开发者仅限开发者授予）",
       "contact": "联系方式",
+      "noteHelp": "自由填写（可选），最多 {{max}} 个字符",
+      "note": "备注",
       "contactHelp": "分机、电话、邮件等自由格式（可选）",
       "usernameHelp": "用于登录的唯一名称",
       "role": "角色",
@@ -355,6 +357,7 @@
       "passwordRequired": "此项为必填项",
       "passwordMin": "至少需要 {{min}} 个字符",
       "passwordMax": "不能超过 {{max}} 字节",
+      "noteMax": "备注最多 {{max}} 个字符",
       "organizationRequired": "请选择组织"
     },
     "filter": {
@@ -373,6 +376,7 @@
       "alreadyDeleted": "该账户已被删除",
       "selfBlocked": "不能删除或锁定自己的账户",
       "lockedIndefinite": "管理员锁定（无限期）",
+      "note": "备注",
       "notLocked": "未锁定"
     },
     "actions": {
