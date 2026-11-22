@@ -21,8 +21,9 @@ nodes, CONDUIT-01 at W2 and CONDUIT-02 at W1:
                 once CONDUIT-01 reports the move aside the fleet sent it: the
                 move goes on as the fleet's own, its route held by traffic,
                 and CONDUIT-02 reaches N1
-  3 giving way  CONDUIT-01 is sent to N3, its link fades as it takes the move,
-                and CONDUIT-02 is sent to N1; the fleet is restarted as soon as
+  3 giving way  CONDUIT-01 is sent to N3, its link goes deaf, its reports
+                still heard, as it takes the move, and CONDUIT-02 is sent to
+                N1; the fleet is restarted as soon as
                 it cancels CONDUIT-01's task to have it give way, and the link
                 comes back with the new run up: the cancel reaches the robot
                 after the restart and is not read as a failure, and both
@@ -32,15 +33,17 @@ nodes, CONDUIT-01 at W2 and CONDUIT-02 at W1:
                 CONDUIT-01, and the link comes back with the new run up: the
                 order goes to no other robot and no task is taken twice
 
---run charge, the charge seed, CONDUIT-01 a robot that charges and checks
-itself, CONDUIT-02 one whose check fails and keeps it on its charger:
+--run charge, the charge seed with a wait node by each charger, both robots
+ones that charge and check themselves, CONDUIT-01 at K1 and W2, CONDUIT-02 at
+K2 and W1:
 
   6 charging    the fleet is restarted while CONDUIT-01 charges at K1: the
                 charge runs to its end, the checks pass and CONDUIT-01 drives
-                to the wait node W1
-  5 to charge   run down again at W1, CONDUIT-01 is sent back to K1; the fleet
-                is restarted with it on the way: the move goes on as the
-                fleet's own, its route held by traffic, and it charges at K1
+                to the wait node W2
+  5 to charge   run down again at W2, CONDUIT-01 is sent back to K1; the fleet
+                is restarted with it on the way and no other robot standing
+                in the work area: the move goes on as the fleet's own, its
+                route held by traffic, and it charges at K1
 
 --run door, the door seed, the robots idle at N1 and N3:
 
@@ -73,8 +76,8 @@ on after the fleet's broker went with the fleet is what the scene shows).
   powershell -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol -ResetLedger -Signal deploy/robot-sim/signal-dev.toml -SwInstanceId <install id>
   python deploy/drills/fleet_restart_drill.py --run e --sw-instance-id <install id>
 
-  powershell -File deploy/seed-protocol-port.ps1 -Plaintext -Redraw -ChargeDrill -WhenDone wait_node
-  powershell -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol -ResetLedger -RobotModels dev-amr-charge.toml,dev-amr-charge-hang.toml -SwInstanceId <install id>
+  powershell -File deploy/seed-protocol-port.ps1 -Plaintext -Redraw -ChargeDrill -SecondWaitNode -WhenDone wait_node
+  powershell -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol -ResetLedger -RobotModels dev-amr-charge.toml,dev-amr-charge.toml -SwInstanceId <install id>
   python deploy/drills/fleet_restart_drill.py --run charge --sw-instance-id <install id>
 
   powershell -File deploy/seed-protocol-port.ps1 -Plaintext -Redraw -DoorDrill
@@ -107,6 +110,7 @@ from link_loss_drill import (
 from robot_sim_orders import REPO, STACK, grpc
 
 TASK_MISMATCH = "robot_task_mismatch"
+DRIVE_STALLED = "robot_drive_stalled"
 # What a restart in a charge must not leave: the charge stopped, failed or
 # taken for one people ended.
 CHARGE_BROKEN = ("robot_charge_stopped", "robot_charge_failed", "robot_pulled_off_charger")
@@ -118,7 +122,11 @@ CANCELLED = re.compile(r"^(\S+?)Z .*fleet link: task (\S+) cancelled")
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 # The charge seed's chargers (each robot's contact node) and its wait node.
 CHARGERS = {C1: ("K1", (12.5, 31.5)), C2: ("K2", (14.0, 8.0))}
-W1 = (3.0, 20.0)
+# CONDUIT-01's wait node in the charge seed, W2, the one nearest K1.
+C1_WAIT = (3.0, 23.0)
+# The charge seed's one traffic zone, z1, the work area every way from a wait
+# node to a charger enters, as its (x, y) corners, m.
+WORK_AREA = ((6.0, 6.0), (22.0, 34.0))
 # A robot ends a move short of a node by its arrival radius (0.2 m), m.
 AT_M = 0.35
 # How far from its charger a robot is restarted on its way there, m: it drives
@@ -155,7 +163,7 @@ class RestartWorld(World):
         self.wall_ms = max(self.wall_ms, int(frame.get("wall_time_ms") or 0))
         super().take(t, frame)
         if self.after:
-            self.after.watch()
+            self.after.watch(frame)
 
 
 class FleetLog:
@@ -246,13 +254,22 @@ class AfterRestart:
         # held. The new run takes the world in a moment after it starts, and
         # its frames before that carry no route for any robot.
         self.routed: dict[str, set[str]] = {}
+        # The robots the new run's traffic held each robot for, named by its
+        # drive-stall alarm.
+        self.held_by: dict[str, set[str]] = {}
 
     def new_run(self) -> bool:
         return self.w.wall_ms > self.killed_ms
 
-    def watch(self) -> None:
+    def watch(self, frame: dict) -> None:
         if not self.new_run():
             return
+        for a in frame.get("alarms", []):
+            params = a.get("params") or {}
+            if a.get("code") == DRIVE_STALLED and str(params.get("variant", "")).startswith("traffic"):
+                holders = {h.strip() for h in str(params.get("holders", "")).split(",") if h.strip()}
+                serial = self.w.serial_of.get(str(a.get("source")), str(a.get("source")))
+                self.held_by.setdefault(serial, set()).update(holders)
         for serial, r in self.w.robot.items():
             if r.get("paused"):
                 self.paused.add(serial)
@@ -315,6 +332,17 @@ def on_its_way_to_charge(r: dict, serial: str) -> bool:
     return bool(r.get("current_task")) and bool(route) and route[-1] == node and distance(r, at) > ON_THE_WAY_M
 
 
+def in_the_way(w: World, serial: str) -> list[str]:
+    """The other robots standing in the work area other than to charge: traffic
+    lets `serial` in only once they leave, restart or none. A robot charging at
+    its dock does not hold the zone. See ADR-103.
+    """
+    (x0, y0), (x1, y1) = WORK_AREA
+    return sorted(s for s, r in w.robot.items()
+                  if s != serial and x0 <= r["x"] <= x1 and y0 <= r["y"] <= y1
+                  and r.get("status") != "Charging")
+
+
 class Charging:
     """Whether a robot stands on its charger with its battery rising.
 
@@ -352,8 +380,8 @@ def cancelled_at(task: str) -> datetime | None:
 
 
 def fade_on_take(link: Link, robot_log: RobotLog, timeout_s: float = DECIDE_S) -> bool:
-    """Fades CONDUIT-01's link as soon as robot-sim's log, read from its mark,
-    shows a task taken; whether one was within `timeout_s`.
+    """Makes CONDUIT-01's link deaf as soon as robot-sim's log, read from its
+    mark, shows a task taken; whether one was within `timeout_s`.
 
     robot-sim's log does not name the robot, so this is called with an order
     out for CONDUIT-01 alone: the first take is its own.
@@ -361,7 +389,7 @@ def fade_on_take(link: Link, robot_log: RobotLog, timeout_s: float = DECIDE_S) -
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
         if robot_log.took():
-            link.fade()
+            link.fade("deaf")
             return True
         time.sleep(0.01)
     return False
@@ -553,9 +581,13 @@ def run_e(d: Drill) -> int:
     # 3 giving way: the cancel that sends a robot aside is not read as a failure.
     # The robot answers a cancel within milliseconds of the fleet deciding it,
     # far inside the time the drill takes to read the decision, so CONDUIT-01's
-    # link is faded as it takes its move: the cancel waits in the link until the
-    # new run is up, as one sent over a fading wireless link does. What the fleet
-    # makes of not hearing it meanwhile is scene 4's, and is not counted here.
+    # link goes deaf as it takes its move: its reports still reach the fleet,
+    # which decides on them, but the cancel waits in the link until the new run
+    # is up, as one sent over a wireless link fading on its way down does. A
+    # link faded both ways would keep the fleet from hearing the robot on its
+    # move, and the fleet has no robot it cannot hear give way. What the fleet
+    # makes of a robot that does not answer meanwhile is scene 4's, and is not
+    # counted here.
     f = d.home()
     if not has_link(w):
         d.scene("3 giving way", f, [NO_LINK])
@@ -643,22 +675,48 @@ def run_charge(d: Drill) -> int:
         return d.finish([])
     _, after = d.restart()
     at_w1 = settle_until(
-        w, lambda: distance(w.robot[C1], W1) < AT_M and not w.robot[C1].get("current_task"),
+        w, lambda: distance(w.robot[C1], C1_WAIT) < AT_M and not w.robot[C1].get("current_task"),
         timeout_s=900)
     f += after.failures() + after.raised(CHARGE_BROKEN)
     if not at_w1:
-        f.append(f"{C1} never reached W1 after its charge: at ({w.robot[C1]['x']:.1f}, {w.robot[C1]['y']:.1f})")
+        f.append(f"{C1} never reached W2 after its charge: at ({w.robot[C1]['x']:.1f}, {w.robot[C1]['y']:.1f})")
     d.scene("6 charging", f)
 
     # 5 to charge: CONDUIT-01's way back to K1 goes on as the fleet's own.
+    # The fleet is restarted only with the work area clear: a robot standing in
+    # it other than to charge, on its way to or from its charger or faulted
+    # there, holds CONDUIT-01 out of it restart or none, and the scene could not
+    # tell the restart's doing from the traffic's.
     f = []
-    if not settle_until(w, lambda: on_its_way_to_charge(w.robot[C1], C1), timeout_s=600):
+    blocked: set[str] = set()
+    blocked_since: list[float] = []
+
+    def ready() -> bool:
+        if not on_its_way_to_charge(w.robot[C1], C1):
+            return False
+        others = in_the_way(w, C1)
+        if not others:
+            return True
+        blocked.update(others)
+        blocked_since[:] = blocked_since or [time.monotonic()]
+        return time.monotonic() - blocked_since[0] > DECIDE_S
+
+    if not settle_until(w, ready, timeout_s=600):
         d.scene("5 to charge", [], [f"{C1} was not seen on its way to K1 within 600 s"])
+        return d.finish([])
+    if in_the_way(w, C1):
+        d.scene("5 to charge", [], [f"{', '.join(sorted(blocked))} stood in the work area on "
+                                    f"{C1}'s way to K1 for {DECIDE_S:.0f} s"])
         return d.finish([])
     going = str(w.robot[C1]["current_task"])
     _, after = d.restart()
     charging = Charging(C1)
     charged = settle_until(w, lambda: charging(w.robot[C1]), timeout_s=300)
+    if after.held_by.get(C1):
+        # What follows from traffic holding it is no restart's to answer for.
+        d.scene("5 to charge", after.failures(), [
+            f"the new run's traffic held {C1} for {', '.join(sorted(after.held_by[C1]))}"])
+        return d.finish([])
     f += after.failures() + after.raised(CHARGE_BROKEN)
     if after.first_task.get(C1) != going:
         d.scene("5 to charge", f, [f"{C1} ended its way to K1 before the new run heard it"])

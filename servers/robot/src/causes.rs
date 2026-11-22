@@ -76,6 +76,20 @@ pub enum LinkLoss {
     /// its keep-alive goes unanswered, and what was held back passes intact if
     /// the link comes back first, as TCP's retransmits carry it.
     Silent,
+    /// Deaf, as a wireless link whose way down to the robot fades while its way
+    /// up holds: the robot's reports reach the fleet, but nothing the fleet sends
+    /// reaches the robot, its keep-alive answers included, and what was held back
+    /// passes intact if the link comes back first.
+    Deaf,
+}
+
+/// The robot's relayed link to the fleet's broker, as the relay reads it.
+#[derive(Debug, Clone, Default)]
+pub struct FleetLink {
+    /// The cause on both ways.
+    pub both: LinkCause,
+    /// The cause on the way down to the robot alone, read over `both`.
+    pub down: LinkCause,
 }
 
 /// Every cause name, in the order a robot lists the ones it takes.
@@ -176,7 +190,8 @@ impl Cause {
                 Some(_) => match text(params, "mode")? {
                     "cut" => LinkLoss::Cut,
                     "silent" => LinkLoss::Silent,
-                    other => return Err(bad("mode", other, "cut or silent")),
+                    "deaf" => LinkLoss::Deaf,
+                    other => return Err(bad("mode", other, "cut, silent or deaf")),
                 },
             }),
             "soc_jump" => {
@@ -230,6 +245,7 @@ impl Cause {
             | Self::ChargerNoCurrent
             | Self::FleetLinkLost(LinkLoss::Cut) => json!({}),
             Self::FleetLinkLost(LinkLoss::Silent) => json!({ "mode": "silent" }),
+            Self::FleetLinkLost(LinkLoss::Deaf) => json!({ "mode": "deaf" }),
             Self::FieldBreach(field) => json!({ "field": match field {
                 Field::Protective => "protective",
                 Field::Warning => "warning",
@@ -302,7 +318,7 @@ pub struct Causes {
     pub(crate) tilt: Option<Tilt>,
     /// The robot's link to the fleet's broker, where whatever runs the robot relays
     /// that link and can cut it.
-    fleet_link: Option<LinkCause>,
+    fleet_link: Option<FleetLink>,
 }
 
 impl Causes {
@@ -325,8 +341,9 @@ impl Causes {
     }
 
     /// Takes `link` as the robot's link to the fleet's broker: whoever relays that
-    /// link cuts it while the link reads disconnected.
-    pub fn set_fleet_link(&mut self, link: LinkCause) {
+    /// link cuts it while it reads disconnected, and holds a way back while that
+    /// way reads silent.
+    pub fn set_fleet_link(&mut self, link: FleetLink) {
         self.fleet_link = Some(link);
     }
 
@@ -470,17 +487,20 @@ impl Causes {
             device.link.set(state);
         }
         if let Some(link) = &self.fleet_link {
-            let mut state = LinkState::Up;
+            let mut both = LinkState::Up;
+            let mut down = LinkState::Up;
             for standing in standing {
                 match standing.cause {
-                    Cause::FleetLinkLost(LinkLoss::Cut) => state = LinkState::Disconnected,
-                    Cause::FleetLinkLost(LinkLoss::Silent) if state == LinkState::Up => {
-                        state = LinkState::Silent;
+                    Cause::FleetLinkLost(LinkLoss::Cut) => both = LinkState::Disconnected,
+                    Cause::FleetLinkLost(LinkLoss::Silent) if both == LinkState::Up => {
+                        both = LinkState::Silent;
                     }
+                    Cause::FleetLinkLost(LinkLoss::Deaf) => down = LinkState::Silent,
                     _ => {}
                 }
             }
-            link.set(state);
+            link.both.set(both);
+            link.down.set(down);
         }
     }
 }
@@ -622,6 +642,12 @@ mod tests {
             Cause::parse("fleet_link_lost", &silent.params()).unwrap(),
             silent
         );
+        let deaf = lost(json!({ "mode": "deaf" })).unwrap();
+        assert_eq!(deaf, Cause::FleetLinkLost(LinkLoss::Deaf));
+        assert_eq!(
+            Cause::parse("fleet_link_lost", &deaf.params()).unwrap(),
+            deaf
+        );
         assert!(matches!(
             lost(json!({ "mode": "slow" })),
             Err(CauseError::Params(_))
@@ -713,20 +739,46 @@ mod tests {
     #[test]
     fn a_relayed_fleet_link_is_cut_while_the_cause_stands() {
         let mut causes = fitted();
-        let link = LinkCause::default();
+        let link = FleetLink::default();
         causes.set_fleet_link(link.clone());
         let board = CauseBoard::new(causes);
         assert!(board.causes().accepts().contains(&"fleet_link_lost"));
         board.put(Cause::FleetLinkLost(LinkLoss::Cut), 0).unwrap();
-        assert_eq!(link.state(), LinkState::Disconnected);
+        assert_eq!(link.both.state(), LinkState::Disconnected);
         board.put(Cause::DeviceSilent("bms".into()), 1).unwrap();
         assert_eq!(
-            link.state(),
+            link.both.state(),
             LinkState::Disconnected,
             "other causes leave it cut"
         );
         board.fix("fleet_link_lost");
-        assert_eq!(link.state(), LinkState::Up);
+        assert_eq!(link.both.state(), LinkState::Up);
+    }
+
+    #[test]
+    fn a_deaf_fleet_link_holds_only_the_way_down_to_the_robot() {
+        let mut causes = fitted();
+        let link = FleetLink::default();
+        causes.set_fleet_link(link.clone());
+        let board = CauseBoard::new(causes);
+        board.put(Cause::FleetLinkLost(LinkLoss::Deaf), 0).unwrap();
+        assert_eq!(
+            (link.both.state(), link.down.state()),
+            (LinkState::Up, LinkState::Silent)
+        );
+        board
+            .put(Cause::FleetLinkLost(LinkLoss::Silent), 1)
+            .unwrap();
+        assert_eq!(
+            (link.both.state(), link.down.state()),
+            (LinkState::Silent, LinkState::Up),
+            "putting the cause again replaces the deaf way"
+        );
+        board.fix("fleet_link_lost");
+        assert_eq!(
+            (link.both.state(), link.down.state()),
+            (LinkState::Up, LinkState::Up)
+        );
     }
 
     /// The two battery causes reach the BMS frame through the board's handle, and

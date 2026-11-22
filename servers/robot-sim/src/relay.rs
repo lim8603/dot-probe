@@ -9,7 +9,8 @@
 //! connection it carries and closes each new one as it comes, as a cut cable does;
 //! the robot's own reconnects find their way again once the link is fixed. While
 //! it reads silent, the relay keeps every connection and takes new ones but passes
-//! nothing either way, as a wireless link that fades does.
+//! nothing either way, as a wireless link that fades does. While only its way down
+//! to the robot reads silent, the robot's own bytes pass and the broker's are held.
 //!
 //! Only a broker on a loopback host is relayed: the robot checks the broker's
 //! certificate against the host it dials, and the relay can stand in on that host
@@ -18,6 +19,7 @@
 use std::time::Duration;
 
 use probe_device_link_virtual::{LinkCause, LinkState};
+use probe_robot_server::causes::FleetLink;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{TcpListener, TcpStream};
@@ -40,7 +42,7 @@ pub fn is_loopback(host: &str) -> bool {
 pub async fn start(
     host: &str,
     upstream: (String, u16),
-    link: LinkCause,
+    link: FleetLink,
     radio: LinkCause,
 ) -> std::io::Result<u16> {
     let listener = TcpListener::bind((host.trim_matches(['[', ']']), 0)).await?;
@@ -50,8 +52,11 @@ pub async fn start(
             let Ok((inbound, _)) = listener.accept().await else {
                 continue;
             };
-            let link = Links(link.clone(), radio.clone());
-            if link.state() == LinkState::Disconnected {
+            let link = Links {
+                link: link.clone(),
+                radio: radio.clone(),
+            };
+            if link.up() == LinkState::Disconnected {
                 drop(inbound);
                 continue;
             }
@@ -63,16 +68,30 @@ pub async fn start(
 
 /// What a relayed link reads: the causes put on it, then the wireless field.
 #[derive(Clone)]
-struct Links(LinkCause, LinkCause);
+struct Links {
+    link: FleetLink,
+    radio: LinkCause,
+}
 
 impl Links {
-    /// The worse of the two: a cut over a silence, a silence over a link up.
-    fn state(&self) -> LinkState {
-        match (self.0.state(), self.1.state()) {
-            (LinkState::Disconnected, _) | (_, LinkState::Disconnected) => LinkState::Disconnected,
-            (LinkState::Silent, _) | (_, LinkState::Silent) => LinkState::Silent,
-            (LinkState::Up, LinkState::Up) => LinkState::Up,
-        }
+    /// What the way up to the broker reads.
+    fn up(&self) -> LinkState {
+        worse(self.link.both.state(), self.radio.state())
+    }
+
+    /// What the way down to the robot reads: the way up's state, then the cause
+    /// on the way down alone.
+    fn down(&self) -> LinkState {
+        worse(self.up(), self.link.down.state())
+    }
+}
+
+/// The worse of two link states: a cut over a silence, a silence over a link up.
+fn worse(a: LinkState, b: LinkState) -> LinkState {
+    match (a, b) {
+        (LinkState::Disconnected, _) | (_, LinkState::Disconnected) => LinkState::Disconnected,
+        (LinkState::Silent, _) | (_, LinkState::Silent) => LinkState::Silent,
+        (LinkState::Up, LinkState::Up) => LinkState::Up,
     }
 }
 
@@ -84,22 +103,23 @@ async fn carry(inbound: TcpStream, (host, port): (String, u16), link: Links) {
     let (mut from_robot, mut to_robot) = inbound.into_split();
     let (mut from_broker, mut to_broker) = outbound.into_split();
     tokio::select! {
-        () = pump(&mut from_robot, &mut to_broker, &link) => {}
-        () = pump(&mut from_broker, &mut to_robot, &link) => {}
+        () = pump(&mut from_robot, &mut to_broker, || link.up()) => {}
+        () = pump(&mut from_broker, &mut to_robot, || link.down()) => {}
     }
 }
 
-/// Copies `from` to `to` until either side closes or the link is cut.
+/// Copies `from` to `to` until either side closes or the way, as `state` reads
+/// it, is cut.
 ///
-/// While the link is silent nothing is read, so what is held back passes intact
+/// While the way is silent nothing is read, so what is held back passes intact
 /// once it is up again, as TCP's retransmits carry it over a wireless link that
 /// faded and came back; the robot finds the silence by its own keep-alive. Bytes
 /// are never dropped from the middle of a stream: that would break the stream in
 /// a way no real link does.
-async fn pump(from: &mut OwnedReadHalf, to: &mut OwnedWriteHalf, link: &Links) {
+async fn pump(from: &mut OwnedReadHalf, to: &mut OwnedWriteHalf, state: impl Fn() -> LinkState) {
     let mut buf = vec![0_u8; 16 * 1024];
     loop {
-        match link.state() {
+        match state() {
             LinkState::Disconnected => return,
             LinkState::Silent => {
                 tokio::time::sleep(WATCH).await;
@@ -162,7 +182,7 @@ mod tests {
     #[tokio::test]
     async fn a_relay_carries_the_link_and_a_cut_drops_it_until_fixed() {
         let upstream = echo().await;
-        let link = LinkCause::default();
+        let link = FleetLink::default();
         let port = start(
             "127.0.0.1",
             ("127.0.0.1".into(), upstream),
@@ -175,13 +195,13 @@ mod tests {
         let mut carried = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
         assert!(round_trip(&mut carried).await, "carried");
 
-        link.set(LinkState::Disconnected);
+        link.both.set(LinkState::Disconnected);
         tokio::time::sleep(WATCH * 3).await;
         assert!(!round_trip(&mut carried).await, "dropped by the cut");
         let mut refused = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
         assert!(!round_trip(&mut refused).await, "no new link gets through");
 
-        link.set(LinkState::Up);
+        link.both.set(LinkState::Up);
         let mut again = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
         assert!(round_trip(&mut again).await, "through again once fixed");
     }
@@ -189,7 +209,7 @@ mod tests {
     #[tokio::test]
     async fn a_silent_link_holds_the_bytes_back_and_passes_them_intact_once_up() {
         let upstream = echo().await;
-        let link = LinkCause::default();
+        let link = FleetLink::default();
         let port = start(
             "127.0.0.1",
             ("127.0.0.1".into(), upstream),
@@ -201,7 +221,7 @@ mod tests {
         let mut carried = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
         assert!(round_trip(&mut carried).await, "carried");
 
-        link.set(LinkState::Silent);
+        link.both.set(LinkState::Silent);
         tokio::time::sleep(WATCH * 3).await;
         carried.write_all(b"held").await.unwrap();
         let mut buf = [0_u8; 4];
@@ -213,7 +233,7 @@ mod tests {
         );
         let mut taken = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
 
-        link.set(LinkState::Up);
+        link.both.set(LinkState::Up);
         tokio::time::timeout(Duration::from_secs(2), carried.read_exact(&mut buf))
             .await
             .expect("held bytes pass once up")
@@ -223,6 +243,74 @@ mod tests {
             round_trip(&mut taken).await,
             "a connection taken while silent"
         );
+    }
+
+    /// An upstream that hands each byte it receives to the test, and echoes it.
+    async fn recorder() -> (u16, tokio::sync::mpsc::UnboundedReceiver<u8>) {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let tx = tx.clone();
+                tokio::spawn(async move {
+                    let mut buf = [0_u8; 64];
+                    while let Ok(n) = stream.read(&mut buf).await {
+                        if n == 0 {
+                            break;
+                        }
+                        for byte in &buf[..n] {
+                            let _ = tx.send(*byte);
+                        }
+                        if stream.write_all(&buf[..n]).await.is_err() {
+                            break;
+                        }
+                    }
+                });
+            }
+        });
+        (port, rx)
+    }
+
+    #[tokio::test]
+    async fn a_deaf_link_passes_the_robots_bytes_and_holds_the_brokers_until_up() {
+        let (upstream, mut heard) = recorder().await;
+        let link = FleetLink::default();
+        let port = start(
+            "127.0.0.1",
+            ("127.0.0.1".into(), upstream),
+            link.clone(),
+            LinkCause::default(),
+        )
+        .await
+        .unwrap();
+        let mut carried = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+
+        link.down.set(LinkState::Silent);
+        tokio::time::sleep(WATCH * 3).await;
+        carried.write_all(b"held").await.unwrap();
+        let mut up = Vec::new();
+        while up.len() < 4 {
+            let byte = tokio::time::timeout(Duration::from_secs(2), heard.recv())
+                .await
+                .expect("the robot's bytes reach the broker");
+            up.push(byte.unwrap());
+        }
+        assert_eq!(up, b"held");
+        let mut buf = [0_u8; 4];
+        assert!(
+            tokio::time::timeout(WATCH * 5, carried.read_exact(&mut buf))
+                .await
+                .is_err(),
+            "nothing reaches the robot while deaf"
+        );
+
+        link.down.set(LinkState::Up);
+        tokio::time::timeout(Duration::from_secs(2), carried.read_exact(&mut buf))
+            .await
+            .expect("held bytes pass once up")
+            .unwrap();
+        assert_eq!(&buf, b"held");
     }
 
     #[test]

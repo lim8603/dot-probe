@@ -255,8 +255,9 @@ class Link:
     def url(self) -> str:
         return f"{ROBOT_SIM}/robots/{self.w.robot_id(C1)}/causes/fleet_link_lost"
 
-    def fade(self) -> None:
-        http("PUT", self.url(), token(), {"mode": "silent"})
+    def fade(self, mode: str = "silent") -> None:
+        """Fades the link both ways, or with `mode` "deaf" only on its way down to the robot."""
+        http("PUT", self.url(), token(), {"mode": mode})
         self.faded_at = self.w.now()
         self.faded_wall = time.time()
         self.faded_on = self.w.attached[C1][-1] if self.w.attached[C1] else None

@@ -370,10 +370,10 @@ class FadeOnTakeTest(unittest.TestCase):
 
     class FakeLink:
         def __init__(self):
-            self.fades = 0
+            self.fades: list[str] = []
 
-        def fade(self):
-            self.fades += 1
+        def fade(self, mode="silent"):
+            self.fades.append(mode)
 
     class Takes:
         def __init__(self, reads):
@@ -386,12 +386,33 @@ class FadeOnTakeTest(unittest.TestCase):
         link = self.FakeLink()
         took = [(datetime(2026, 11, 22, 7, 2, 58), TASK, None)]
         self.assertTrue(drill.fade_on_take(link, self.Takes([[], [], took]), timeout_s=5))
-        self.assertEqual(link.fades, 1)
+        self.assertEqual(link.fades, ["deaf"], "the fleet still hears the robot")
 
     def test_no_take_leaves_the_link_up(self):
         link = self.FakeLink()
         self.assertFalse(drill.fade_on_take(link, self.Takes([]), timeout_s=0.05))
-        self.assertEqual(link.fades, 0)
+        self.assertEqual(link.fades, [])
+
+
+class InTheWayTest(unittest.TestCase):
+    """Only a robot standing in the work area other than to charge holds it."""
+
+    def world(self, c2: dict) -> object:
+        w = drill.RestartWorld(60.0)
+        w.robot = {"CONDUIT-01": {"x": 3.0, "y": 20.0, "status": "Ready"},
+                   "CONDUIT-02": {"x": 14.0, "y": 8.0, **c2}}
+        return w
+
+    def test_a_robot_faulted_on_its_charger_is_in_the_way(self):
+        self.assertEqual(drill.in_the_way(self.world({"status": "Fault"}), "CONDUIT-01"), ["CONDUIT-02"])
+
+    def test_a_robot_charging_at_its_dock_is_not(self):
+        self.assertEqual(drill.in_the_way(self.world({"status": "Charging"}), "CONDUIT-01"), [])
+
+    def test_a_robot_outside_the_work_area_is_not(self):
+        w = self.world({"status": "Ready"})
+        w.robot["CONDUIT-02"].update(x=3.0, y=20.0)
+        self.assertEqual(drill.in_the_way(w, "CONDUIT-01"), [])
 
 
 class AfterRestartTest(unittest.TestCase):
@@ -445,6 +466,22 @@ class AfterRestartTest(unittest.TestCase):
         w.stream = self.Frames([self.frame(1_600, False, TASK, ["N1", "W2"])])
         w.pump()
         self.assertTrue(after.held_route("CONDUIT-01", TASK))
+
+    def test_the_robots_traffic_held_it_for_are_read_from_its_stall_alarm(self):
+        w, after = self.watched()
+        stalled = self.frame(1_200, False, TASK, ["W1", "N3"])
+        stalled["alarms"] = [
+            {"source": C1_ID, "code": "robot_drive_stalled", "grade": "Warning",
+             "params": {"holders": "CONDUIT-02, CONDUIT-03", "variant": "traffic", "zones": "z1"}},
+            {"source": C1_ID, "code": "robot_drive_stalled", "grade": "Warning",
+             "params": {"variant": "stuck"}},
+        ]
+        killed_run = self.frame(900, False, TASK, ["W1", "N3"])
+        killed_run["alarms"] = [{"source": C1_ID, "code": "robot_drive_stalled",
+                                 "params": {"holders": "CONDUIT-04", "variant": "traffic"}}]
+        w.stream = self.Frames([killed_run, stalled])
+        w.pump()
+        self.assertEqual(after.held_by, {"CONDUIT-01": {"CONDUIT-02", "CONDUIT-03"}})
 
     def test_a_route_seen_only_on_a_later_task_is_not_held_for_the_first(self):
         w, after = self.watched()
