@@ -53,6 +53,9 @@ use crate::estop_latch::{EstopLatch, LatchCause};
 use crate::fleet_core::{
     FleetCore, ProcessOutcome, RobotInput, TickReport, UnstartedOnStop, UpdateReadySignal,
 };
+use crate::layout_rollout::{
+    LAYOUT_FETCHES_AT_ONCE, LAYOUT_TAKE_LIMIT, LayoutRollout, RobotLayouts, RolloutPlan,
+};
 use crate::mission::Mission;
 use crate::robot_handover::{InitIntent, SettingsNotice, SettingsTracker};
 use crate::session::RobotSession;
@@ -741,6 +744,13 @@ pub struct FleetRuntime {
     settings_generation: u64,
     /// Which robots were sent settings they have not reported back yet.
     settings_syncs: SettingsTracker,
+    /// Which robots fetch the reserved layout, and whether the swap waits on
+    /// them. See ADR-087 D4.
+    layout_rollout: LayoutRollout,
+    /// The rollout's decision this tick.
+    layout_plan: RolloutPlan,
+    /// Which robots were told layouts they do not report holding yet.
+    layout_syncs: SettingsTracker,
     /// One roster per owner. A site is divided among solutions (ADR-039), so
     /// a fleet can hold several, and a whole-snapshot replacement must replace
     /// **its own** — otherwise one solution's empty roster recalls another's
@@ -921,6 +931,11 @@ pub const POLICY_KEYS_IGNORED_CODE: &str = "fleet_policy_keys_ignored";
 /// fleet's past [`SETTINGS_UNDELIVERED_AFTER`](crate::robot_handover::SETTINGS_UNDELIVERED_AFTER).
 /// A `Caution`: the robot keeps its work and runs on the values it holds.
 pub const SETTINGS_UNDELIVERED_CODE: &str = "robot_settings_undelivered";
+
+/// Alarm code of a robot that has not held the layout the fleet tells it for
+/// [`LAYOUT_TAKE_LIMIT`]: the reserved one it was told to fetch, or the current
+/// one switched on. A `Warning`: until it matches, it gets no new work.
+pub const LAYOUT_NOT_TAKEN_CODE: &str = "robot_layout_not_taken";
 
 /// Alarm code of a robot whose forward fields, as it reports their reach while
 /// it slows to stand, reach past the front margin the fleet's interference
@@ -1118,6 +1133,9 @@ impl FleetRuntime {
             declared_settings: HashMap::new(),
             settings_generation: 0,
             settings_syncs: SettingsTracker::default(),
+            layout_rollout: LayoutRollout::default(),
+            layout_plan: RolloutPlan::default(),
+            layout_syncs: SettingsTracker::shown_after(LAYOUT_TAKE_LIMIT),
             rosters: HashMap::new(),
             catalogs: HashMap::new(),
             signal_tx: None,
@@ -1183,6 +1201,7 @@ impl FleetRuntime {
             self.core.reserve_world(world.parts);
             self.reserved_hash = world.hash;
         }
+        self.hold_swap_for_layouts();
         let inputs = self.robot_states();
         if self.core.try_swap_world(&inputs) {
             self.world_hash = self.reserved_hash.take();
@@ -2091,6 +2110,129 @@ impl FleetRuntime {
                 SETTINGS_UNDELIVERED_CODE,
                 robot,
                 probe_alarm::AlarmGrade::Caution,
+                text,
+            );
+        }
+    }
+
+    /// The robots heard and past their handover that report their layouts. One
+    /// that reports no layout slot drives without the check (ADR-087 D7) and is
+    /// left out of the rollout.
+    fn robot_layouts(&self) -> Vec<RobotLayouts> {
+        self.handles
+            .iter()
+            .filter_map(|handle| {
+                let report = handle.latest_report();
+                let snapshot = &report.snapshot;
+                let handover = &snapshot.handover;
+                let slots = &handover.report;
+                if snapshot.silent
+                    || !handover.handed_over()
+                    || (slots.layout_active.is_none() && slots.layout_ready.is_none())
+                {
+                    return None;
+                }
+                Some(RobotLayouts {
+                    robot: handle.robot_id,
+                    idle: snapshot.current_task.is_none() && snapshot.reported_executing.is_none(),
+                    active: slots.layout_active.as_ref().and_then(|s| s.layout.clone()),
+                    ready: slots.layout_ready.as_ref().and_then(|s| s.layout.clone()),
+                })
+            })
+            .collect()
+    }
+
+    /// Decides which robots fetch the reserved layout and tells the core
+    /// whether the swap may come as far as their layouts go. Runs before the
+    /// core's tick, and before an install tries the swap, so a world reserved
+    /// while robots are connected never goes in ahead of their layouts. See
+    /// ADR-087 D4.
+    fn hold_swap_for_layouts(&mut self) {
+        let robots = self.robot_layouts();
+        self.layout_plan = self.layout_rollout.plan(
+            self.core.layout(),
+            self.core.reserved_layout(),
+            &robots,
+            LAYOUT_FETCHES_AT_ONCE,
+            LAYOUT_TAKE_LIMIT,
+            Instant::now(),
+        );
+        self.core.set_layouts_ready(self.layout_plan.swap_ready);
+    }
+
+    /// Tells each robot in the rollout the current layout and, while it is one
+    /// of those fetching, the reserved one; again at the resend pace until it
+    /// holds them, and stands [`LAYOUT_NOT_TAKEN_CODE`] on one that goes
+    /// [`LAYOUT_TAKE_LIMIT`] without. The current layout counts once switched
+    /// on, the reserved one once ready. Not waited on, like the handovers.
+    /// See ADR-087 D4.
+    ///
+    /// Decides the rollout again first: a swap this tick came after the first
+    /// decision, and the robots must be told the new layout under a later
+    /// generation than the one that told them to fetch it, or they leave it.
+    fn send_layouts(&mut self) {
+        self.hold_swap_for_layouts();
+        let registered: HashSet<Uuid> = self.handles.iter().map(|h| h.robot_id).collect();
+        let mut verdicts: Vec<(Uuid, bool)> = self
+            .layout_syncs
+            .retain(&registered)
+            .into_iter()
+            .map(|robot| (robot, false))
+            .collect();
+        if let Some(current) = self.core.layout().cloned() {
+            let reserved = self.core.reserved_layout().cloned();
+            let notices = self.bundles.notices();
+            let now = Instant::now();
+            for robot in self.robot_layouts() {
+                let next = reserved
+                    .as_ref()
+                    .filter(|_| self.layout_plan.fetching.contains(&robot.robot));
+                let want = format!("{}|{}", current.hash, next.map_or("", |n| n.hash.as_str()));
+                let on = robot
+                    .active
+                    .as_ref()
+                    .is_some_and(|a| a.map == current.map && a.hash == current.hash);
+                let held = if on && next.is_none_or(|n| robot.holds(n)) {
+                    want.clone()
+                } else {
+                    String::new()
+                };
+                let due = self.layout_syncs.due(robot.robot, Some(&held), &want, now);
+                verdicts.push((robot.robot, due.undelivered));
+                if !due.send {
+                    continue;
+                }
+                let Some(handle) = self.handles.iter().find(|h| h.robot_id == robot.robot) else {
+                    continue;
+                };
+                let sync = probe_fleet_interface::SyncRobot {
+                    robot_id: robot.robot,
+                    hash: want,
+                    scope: probe_fleet_interface::SyncScope::Layout {
+                        current: notices.current.clone(),
+                        next: next.and(notices.next.clone()),
+                    },
+                    fleet_epoch: self.fleet_epoch.clone(),
+                    generation: self.layout_plan.generation,
+                };
+                if let Err(e) = handle.command_tx.try_send(Command::Sync(Box::new(sync))) {
+                    tracing::warn!(robot = %robot.robot, error = %e, "layout not handed to the robot's actor; sent again later");
+                }
+            }
+        }
+        for (robot, undelivered) in verdicts {
+            let text = undelivered.then(|| {
+                (
+                    "the robot has not taken the layout the fleet tells it — it gets no new \
+                     work until it holds it; check its connection and the fleet's bundle listener"
+                        .to_owned(),
+                    std::collections::BTreeMap::new(),
+                )
+            });
+            self.core.stand_robot_alarm(
+                LAYOUT_NOT_TAKEN_CODE,
+                robot,
+                probe_alarm::AlarmGrade::Warning,
                 text,
             );
         }
@@ -3149,6 +3291,7 @@ impl FleetRuntime {
         }
 
         self.watch_boot();
+        self.hold_swap_for_layouts();
         self.core
             .set_sw_update_timeout_ms(self.sw_update.timeout_ms());
         self.core
@@ -3184,6 +3327,7 @@ impl FleetRuntime {
         let mut wedged = self.deliver_traffic(&decision.interrupts).await;
         self.send_inits(&decision.inits);
         self.send_settings();
+        self.send_layouts();
         self.judge_field_reach();
 
         let ledger_down = ledger.as_deref().is_some_and(DispatchGate::ledger_down);
@@ -6631,6 +6775,104 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS + 10)).await;
             runtime.tick().await;
         }
+    }
+
+    /// The demo site with its first route node moved: another layout.
+    fn moved_demo_world(hash: &str) -> WorldInstall {
+        let mut model = probe_world::WorldModel::from_json(include_str!(
+            "../../../deploy/examples/demo-world.ir.json"
+        ))
+        .expect("demo world");
+        model.navigation.route_nodes[0].position.y += 0.5;
+        model.build_route_graph();
+        crate::world_install::world_install(&model, Some(hash.to_owned()), "m1")
+    }
+
+    /// A reserved world with another layout waits for the connected robot to
+    /// hold it: the robot is told to fetch it, the swap comes once it reports
+    /// it ready, and it is then told the new layout as the one to switch on.
+    /// See ADR-087 D4.
+    #[tokio::test]
+    async fn a_reserved_layout_is_fetched_before_the_swap_and_switched_on_at_it() {
+        use probe_fleet_interface::{HandoverReport, LayoutRef, LayoutSlot, SyncScope};
+        use probe_world::BundleRef;
+
+        let inits = Arc::new(Mutex::new(Vec::new()));
+        let syncs = Arc::new(Mutex::new(Vec::new()));
+        let robot = Uuid::new_v4();
+        let mut runtime = runtime();
+        runtime.install_world(demo_world("h1"));
+        let old = runtime.layout().cloned().expect("a layout");
+        let inner = AnnouncingPort::new(robot, Arc::clone(&inits));
+        let state = inner.senders.0.clone();
+        runtime.register_robot(RobotSession::new(Box::new(SettingsPort {
+            inner,
+            syncs: Arc::clone(&syncs),
+        })));
+        let slot = |layout: Option<&BundleRef>| {
+            Some(LayoutSlot {
+                layout: layout.map(|l| LayoutRef {
+                    map: l.map.clone(),
+                    hash: l.hash.clone(),
+                }),
+            })
+        };
+        let report = |active: &BundleRef, ready: Option<&BundleRef>| {
+            let mut frame = probe_fleet_interface::RobotStateUpdated::new(
+                robot,
+                0.0,
+                0.0,
+                0.0,
+                probe_fleet_interface::RobotRunState::Idle,
+            );
+            frame.handover = HandoverReport {
+                boot_id: Some("boot-1".to_owned()),
+                handover_boot_id: Some("boot-1".to_owned()),
+                layout_active: slot(Some(active)),
+                layout_ready: slot(ready),
+                ..HandoverReport::default()
+            };
+            state.send(frame).unwrap();
+        };
+        let last_told = || {
+            let sync = syncs.lock().unwrap().last().cloned().expect("told");
+            let SyncScope::Layout { current, next } = sync.scope else {
+                panic!("a layout sync: {sync:?}");
+            };
+            (
+                current.map(|n| n.hash),
+                next.map(|n| n.hash),
+                sync.generation,
+            )
+        };
+
+        ticks(&mut runtime).await;
+        report(&old, None);
+        ticks(&mut runtime).await;
+        assert!(syncs.lock().unwrap().is_empty(), "it holds the current one");
+
+        let outcome = runtime.install_world(moved_demo_world("h2"));
+        assert!(
+            matches!(outcome, WorldOutcome::Reserved { .. }),
+            "waits for the robot: {outcome:?}"
+        );
+        let new = runtime.reserved_layout().cloned().expect("reserved");
+        assert_ne!(new.hash, old.hash);
+        ticks(&mut runtime).await;
+        let (current, next, fetch) = last_told();
+        assert_eq!(current, Some(old.hash.clone()));
+        assert_eq!(next, Some(new.hash.clone()), "told to fetch it");
+        assert_eq!(runtime.layout(), Some(&old), "not swapped yet");
+
+        report(&old, Some(&new));
+        ticks(&mut runtime).await;
+        assert_eq!(runtime.layout(), Some(&new), "swapped once it holds it");
+        let (current, next, switch) = last_told();
+        assert_eq!(current, Some(new.hash.clone()), "told to switch it on");
+        assert_eq!(next, None);
+        assert!(switch > fetch, "a later generation");
+
+        runtime.shutdown().await;
     }
 
     /// The model's deviation limits reach the robot: the handover carries them,

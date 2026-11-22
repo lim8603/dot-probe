@@ -186,6 +186,16 @@ impl Default for SettingsTracker {
 }
 
 impl SettingsTracker {
+    /// A tracker at the resend pace that shows a robot only after `undelivered_after`.
+    #[must_use]
+    pub fn shown_after(undelivered_after: Duration) -> Self {
+        Self {
+            pending: HashMap::new(),
+            resend_after: Duration::from_millis(RESEND_AFTER_MS),
+            undelivered_after,
+        }
+    }
+
     /// A tracker on another pace, so a test need not wait seconds.
     #[cfg(test)]
     #[must_use]

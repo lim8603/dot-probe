@@ -42,6 +42,7 @@ pub mod handover;
 pub mod health;
 pub mod host_queue;
 pub mod ids;
+pub mod layout_rollout;
 #[cfg(feature = "serve")]
 pub mod lease;
 #[cfg(feature = "serve")]

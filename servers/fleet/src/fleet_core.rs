@@ -4208,6 +4208,10 @@ struct ReservedWorld {
     world: WorldContext,
     planner: Box<dyn PlannerPort>,
     chargers: Vec<Box<dyn ChargerPort>>,
+    /// Whether the connected robots hold its layout, or the wait for them is
+    /// over: until then it waits. Judged by the runtime, which hears the
+    /// robots' layouts; ready until it says otherwise. See ADR-087 D4.
+    layouts_ready: bool,
 }
 
 /// Restored missions under way that no robot has reclaimed by reporting them
@@ -6640,6 +6644,7 @@ impl FleetCore {
             world,
             planner: parts.planner,
             chargers: parts.chargers,
+            layouts_ready: true,
         });
     }
 
@@ -6647,6 +6652,15 @@ impl FleetCore {
     /// whether there was one.
     pub fn withdraw_world(&mut self) -> bool {
         self.reserved_world.take().is_some()
+    }
+
+    /// Says whether the connected robots hold the reserved world's layout, or
+    /// the wait for them is over. While they do not, a reserved world waits
+    /// even when nothing runs on the current one.
+    pub fn set_layouts_ready(&mut self, ready: bool) {
+        if let Some(reserved) = &mut self.reserved_world {
+            reserved.layouts_ready = ready;
+        }
     }
 
     /// Whether a world swap is reserved.
@@ -6721,14 +6735,18 @@ impl FleetCore {
         }
     }
 
-    /// Put the reserved world in place if nothing runs on the current one and no
-    /// idle robot must first be moved onto the new network. Returns whether it did.
-    /// With no current world nothing runs on one, so it goes in at once: work
-    /// brought back by a restart waits on the world, not the other way round.
+    /// Put the reserved world in place if nothing runs on the current one, no
+    /// idle robot must first be moved onto the new network, and the robots hold
+    /// its layout or the wait for them is over ([`Self::set_layouts_ready`]).
+    /// Returns whether it did. With no current world nothing runs on one, so it
+    /// goes in at once: work brought back by a restart waits on the world, not
+    /// the other way round, and no robot drives a layout yet.
     pub fn try_swap_world(&mut self, inputs: &[RobotInput]) -> bool {
-        if self.reserved_world.is_none()
-            || (self.world.is_some()
-                && (!self.swap_blockers().is_empty() || self.needs_parking(inputs)))
+        let Some(layouts_ready) = self.reserved_world.as_ref().map(|r| r.layouts_ready) else {
+            return false;
+        };
+        if self.world.is_some()
+            && (!layouts_ready || !self.swap_blockers().is_empty() || self.needs_parking(inputs))
         {
             return false;
         }
