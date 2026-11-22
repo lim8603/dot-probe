@@ -7,15 +7,19 @@ import { fs } from '../../theme/tokens';
  * The one fold row of a detail card: "more properties (n)" with a chevron that points right while
  * folded and down while open. A detail keeps the few facts that tell items apart on its first
  * screen and folds the engineering ones under this row, so every detail folds the same way.
+ * What it folds may be named instead of counted, when the fold holds one thing rather than facts.
  */
 export default function AdvancedToggle({
   open,
-  count,
+  count = 0,
+  label,
   onToggle,
 }: {
   open: boolean;
   /** How many facts are folded, so the row says what it hides. */
-  count: number;
+  count?: number;
+  /** Name of the one thing folded; replaces the count. */
+  label?: string;
   onToggle: () => void;
 }) {
   const { t } = useTranslation('common');
@@ -29,7 +33,7 @@ export default function AdvancedToggle({
       data-testid="detail-advanced-toggle"
       sx={{ color: 'text.secondary', fontSize: fs.label }}
     >
-      {t('detail.advanced', { count })}
+      {label ?? t('detail.advanced', { count })}
     </Button>
   );
 }

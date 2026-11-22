@@ -1307,9 +1307,142 @@
       "empty": "尚未分配机器人"
     },
     "policies": {
-      "invalidJson": "不是有效的 JSON",
-      "liveLock": "Live 解决方案的策略不可编辑 — 请复制后修改",
-      "retiredLock": "已归档解决方案的策略为只读"
+      "groups": {
+        "charge": "充电",
+        "traffic": "作业与交通",
+        "orders": "订单",
+        "payloadHold": "异常等待"
+      },
+      "options": {
+        "charge": {
+          "low_soc": {
+            "label": "开始充电",
+            "hint": "空闲机器人的电量降到此值或以下时去充电"
+          },
+          "target_soc": {
+            "label": "结束充电",
+            "hint": "达到此电量时结束充电并让出充电桩。须高于开始充电"
+          },
+          "release_for_work_soc": {
+            "label": "投入作业最低电量",
+            "hint": "有其他机器人无法承接的作业时，充电中的机器人从此电量起被派去作业"
+          },
+          "when_done": {
+            "label": "充电后无作业时",
+            "hint": "去等待节点可让下一台机器人使用充电桩。每台机器人都有充电桩的现场可留在原处",
+            "values": {
+              "wait_node": "前往等待节点",
+              "stay": "留在充电桩"
+            }
+          }
+        },
+        "work": {
+          "when_done": {
+            "label": "作业后无作业时",
+            "hint": "去等待节点可避免在对接入口或通道尽头挡住下一台机器人",
+            "values": {
+              "wait_node": "前往等待节点",
+              "stay": "留在原处"
+            }
+          }
+        },
+        "traffic": {
+          "laden": {
+            "label": "载货的机器人",
+            "hint": "相向的机器人无路可绕时，载货机器人是否也让路。空车先让。不让路时，两台载货机器人相遇会发出拥堵报警并等待人员处理",
+            "values": {
+              "gives_way": "让路",
+              "holds": "不让路"
+            }
+          },
+          "give_way_to": {
+            "label": "避让位置",
+            "hint": "空闲节点指不在其他机器人路径上、且不是对接点、对接入口或门旁的节点。只用等待节点时，没有空闲等待节点就发出拥堵报警并等待人员处理",
+            "values": {
+              "free_node": "等待节点，没有则空闲节点",
+              "wait_node": "仅等待节点"
+            }
+          },
+          "reroute_after_s": {
+            "label": "绕开受阻路线",
+            "hint": "挡路的机器人无法被移开时，等待此时间后改走绕行路线。0 = 立即"
+          }
+        },
+        "order_targets": {
+          "label": "订单中的位置名称",
+          "hint": "端口标签会随布局编辑而变化，与上位系统（MES）对接的现场只用 ID 更安全",
+          "values": {
+            "auto": "ID，没有则端口标签",
+            "id": "仅 ID"
+          }
+        },
+        "stop": {
+          "unstarted": {
+            "label": "停止时未开始的作业",
+            "hint": "正常停止方案时如何处理尚未开始的作业",
+            "values": {
+              "cancel": "取消并通知上位",
+              "hold": "保留，在下一个方案中执行"
+            }
+          }
+        },
+        "restart": {
+          "quarantine": {
+            "label": "连续重启时进行中的订单",
+            "hint": "管控在启动后连续两次崩溃时，两次都在进行中的订单会被暂停并报警，等待人员查看",
+            "values": {
+              "on": "暂停并报警",
+              "off": "重新执行"
+            }
+          }
+        },
+        "payload_hold": {
+          "min_grade": {
+            "label": "载货确认依据",
+            "hint": "认定停下的机器人上仍有运输物的最低依据。默认（设备确认）下即使原因解除也需人员确认后才恢复",
+            "values": {
+              "L1": "机器人载货传感器",
+              "L2": "设备确认的交接",
+              "L3": "根据任务进度推断"
+            }
+          },
+          "exception_report": {
+            "label": "向上位通知异常等待",
+            "hint": "不通知时，上位系统在订单结束前一直看到处理中。通知时，异常等待时收到异常，恢复时收到处理中",
+            "values": {
+              "silent": "不通知",
+              "notify": "通知"
+            }
+          },
+          "on_stop": {
+            "label": "停止时异常等待的任务",
+            "hint": "停止不等待时，由下一个方案恢复或结算",
+            "values": {
+              "inherit": "交给下一个方案",
+              "wait": "等待其结束"
+            }
+          }
+        }
+      },
+      "default": "默认值 {{value}}",
+      "unit": {
+        "percent": "%",
+        "seconds": "秒"
+      },
+      "invalid": {
+        "range": "须在 0 – 100 % 之间",
+        "belowTarget": "须低于结束充电",
+        "wholeSeconds": "须为 0 或以上的整数"
+      },
+      "applied": "管控生效值：{{value}}",
+      "appliedAt": "管控正按 {{time}} 接收的策略运行",
+      "appliedOther": "管控未在运行此方案，不比较生效值",
+      "appliedFailed": "无法读取管控生效值：{{reason}}",
+      "ignored": "管控未读取的键：{{keys}}",
+      "unknownStored": "不是选项的键：{{keys}} — 管控不读取",
+      "unknownEditing": "不是选项的键：{{keys}} — 保存时会被移除",
+      "raw": "JSON 原文",
+      "refused": "无法保存：{{reason}}"
     },
     "history": {
       "time": "时间",

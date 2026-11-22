@@ -64,6 +64,7 @@ const NAMES: Record<string, string> = {
   solutions: '솔루션 관리',
   'layout-editor': '레이아웃 편집기 · 읽기 전용',
   'layout-editor-edit': '레이아웃 편집기 · 편집',
+  'solution-policies': '솔루션 · 정책 편집',
   'sim-orders': '시뮬레이션 · 주문',
   'sim-robots': '시뮬레이션 · 로봇',
   'sim-environment': '시뮬레이션 · 환경',
