@@ -12,6 +12,7 @@ import pathlib
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from datetime import datetime
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -164,6 +165,54 @@ class SceneVerdictTest(unittest.TestCase):
 
     def test_nothing_wrong_in_the_gap_passes(self):
         self.assertEqual(drill.scene_verdict([], []), "PASS")
+
+
+class WayRoundTest(unittest.TestCase):
+    """The way round the door goes off and back on through the live layer, and is on again after a failed run."""
+
+    def setUp(self):
+        import door_drill
+        self.door_drill = door_drill
+        self.calls = []
+        self.pending = [True, False]
+
+        def http(method, url, _bearer=None, body=None):
+            self.calls.append((method, url.rsplit("/api/v1", 1)[-1], body))
+            if url.endswith("/auth/login"):
+                return {"access_token": "t"}
+            if url.endswith("/solutions?page_size=100"):
+                return {"items": [{"id": "s1", "name": "dev-robot-cells", "lifecycle": "live"}]}
+            if url.endswith("/delivery"):
+                return {"pending": self.pending.pop(0) if self.pending else False}
+            return {}
+
+        self.patch = unittest.mock.patch.object(door_drill, "http", http)
+        self.patch.start()
+        unittest.mock.patch.object(door_drill.time, "sleep", lambda _s: None).start()
+
+    def tearDown(self):
+        unittest.mock.patch.stopall()
+
+    def writes(self):
+        return [(m, u) for m, u, _ in self.calls if m in ("PUT", "DELETE")]
+
+    def test_off_waits_for_the_fleet_and_on_clears_the_override(self):
+        way = self.door_drill.WayRound()
+        way.off()
+        self.assertEqual(self.writes(), [("PUT", "/solutions/s1/overrides/node/R1")])
+        self.assertEqual(sum(1 for m, u, _ in self.calls if u.endswith("/delivery")), 2)
+        way.on()
+        self.assertEqual(self.writes()[-1], ("DELETE", "/solutions/s1/overrides/node/R1"))
+
+    def test_a_failed_door_run_turns_the_way_on_again(self):
+        def scene(_d):
+            raise SystemExit("FAIL: a scene")
+
+        with unittest.mock.patch.object(drill, "run_door_scene", scene), unittest.mock.patch.object(
+                drill, "WayRound", self.door_drill.WayRound):
+            with self.assertRaises(SystemExit):
+                drill.run_door(None)
+        self.assertEqual([m for m, _ in self.writes()], ["PUT", "DELETE"])
 
 
 class TookTest(unittest.TestCase):
