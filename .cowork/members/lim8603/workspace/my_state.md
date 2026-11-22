@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) · solo(Forge/Lux/Sage/Pulse 겸임) |
 | 활성 Milestone | MS-007 Solution Client · MS-005 Fleet · MS-008 오더 · SW 축 · MS-015 교통 정책(#367) · MS-016 관제 계획 고도화(#434) — 현황 = [project_state.md](../../../06_evolution/project_state.md) §핵심 필드 |
-| 마지막 갱신일 | 2026-11-22 (#480 메인 세션 전환) |
-| 참조 세션 로그 | session_2026-11-22_007.md (#480) · session_2026-11-22_005.md (#478) · session_2026-11-22_001.md (#475) |
+| 마지막 갱신일 | 2026-11-22 (#482 마감) |
+| 참조 세션 로그 | session_2026-11-22_009.md (#482) · session_2026-11-22_007.md (#480) · session_2026-11-22_005.md (#478) |
 
 ---
 
@@ -22,7 +22,7 @@
 
 | 순서 | Task | 지금 |
 |---|---|---|
-| ⓪ | **미커밋 고침 하나**(장면 5 · `recover_releases` 관제 이동 release) → **TASK-253** S1 확인 마감(판 charge 재실행) → S2 → TASK-202 S5 · TASK-252 S2 → 시드 로봇 이름 `RL-001` → 모두 켠 1 배속 기준선(TASK-220 S4) → 사건 기록 묶음 API → 리뷰 R3 | `project_state.md` §다음 시작점 ⓪ – ⑥ 그대로 · #480 = TASK-253 S1(`8f37c65f` · `9bf56d11`) · 리뷰 002 일곱 건 처리 |
+| ⓪ | Lux S5 칸 merge → **TASK-253** S1 · S2 확인 마감(Pulse #483 판 결과) → S3 → TASK-252 S2 · TASK-202 S6 → 시드 로봇 이름 `RL-001` → 모두 켠 1 배속 기준선(TASK-220 S4) → 사건 기록 묶음 API → 리뷰 R3 · REQ-123 처리 | `project_state.md` §다음 시작점 ⓪ – ⑥ 그대로 · #482 = `d7aac1a3` · `bd69b335`(S2) · `673c4f1f`(TASK-202 S5) · `50285bc4` |
 | ① | **TASK-251** 관제 몫(MS-005) | A1 – A4 · C1a · C1c Done #460 · E Done #472 · 남음 = C1b(약전계 알람 · 링크 설정 = 문턱 · 끊김 간격) · C2(ADR-110 D5 10 분 분석 · 히스토그램 표 · 보존 정리 · REST) |
 | ② | **TASK-238** 배터리 판 · 나머지 | 200v 분포로 §4 에너지 확인 · 곡선 감속 · 급한 꺾임 → D3 · §4 13 · 14(14 = Master 승인 몫) |
 | ③ | **TASK-244** + **TASK-248** | Planned — 같은 창(Pulse 멈춤) · 관제 코어 파일 분리 + Cargo 피처 정리 |
@@ -40,6 +40,6 @@
 
 ## 참조 세션 로그
 
+- [session_2026-11-22_009.md](session_logs/session_2026-11-22_009.md) (#482) — 장면 5 release 고침 `d7aac1a3`(남겨진 시험이 컴파일 안 돼 바로잡음) · **TASK-253 S2** `bd69b335`(B1 · B3 · C 안 남김) · 장면 5 두 번째 빨강 = 판 배치(회귀 시험 `50285bc4`) · **TASK-202 S5** `673c4f1f`(`/config/layout-rollout` · 8 대 · 120 s) · merge 셋(Pulse `7f635b3f` · `a557c113` · Lux `91c41aaa`) · 게이트(관제 · 로봇 쪽 5,219) · REQ-123.
 - [session_2026-11-22_007.md](session_logs/session_2026-11-22_007.md) (#480) — **TASK-253 S1**(`8f37c65f` A1 · A2 · `ledger.fleet_state` 0019 · `9bf56d11` A3 – A5 · B2 · 리뷰 R2) · ADR-051 Am.5 · 리뷰 002 일곱 건 처리 · 서버 게이트(관제 1,284) · merge 셋(Lux `0fcbaa5a` · Pulse `7f92dfe1` · `1346c30f`) · Pulse 재실행 = A2 · B2 초록 · 판 charge 장면 5 빨강(관제 이동 release 미복원 · 고침 미커밋) · 메인 세션 전환.
 - [session_2026-11-22_005.md](session_logs/session_2026-11-22_005.md) (#478) — 직무발명 경계 닫힘 · TASK-256 S0 · S1 · 리뷰 2026-11-22 002(R1 `5d7a1fde` · R3 `2cf3a079` · R4 `b83db7af` · R6 `c647eee4`) · **TASK-202 S4 `e6084f63`**(레이아웃 롤아웃 · 교체 조건 ④ · 시험이 세대 결함을 잡음) · 로봇 종류 표지 결정 · Forge · Lux 세션 전환.
-- [session_2026-11-22_001.md](session_logs/session_2026-11-22_001.md) (#475) — 판 e 장면 1 = 기동 world 결함 고침 `a83b8dfa` · 리뷰 2026-11-22 001 일곱 건(R1 `33ede362` · R2 `ff57f594`) · 틱 상한 = 호스트 부하 확정 · **TASK-252 S0 Done**(`4504828f` · `9082c555`) · 사용자 메모 `b773d413` · 드릴 빨강 TASK-253 A2 · A5 · B2 → S1 당김 · TASK-202 S4 당김(Master) · REQ-122 · 세 좌석 마감.
