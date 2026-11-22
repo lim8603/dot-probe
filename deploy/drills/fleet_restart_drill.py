@@ -445,7 +445,8 @@ class Drill:
 
     def finish(self, f: list[str]) -> int:
         f += took_twice(self.robot_log)
-        touched = collisions(self.bearer)[self.touched_before:]
+        # A fresh token: a run outlasts the one the drill started with.
+        touched = collisions(token())[self.touched_before:]
         for c in touched:
             self.w.say(f"collision {c}")
         if touched:
