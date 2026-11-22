@@ -4594,8 +4594,9 @@ pub struct OrderLedgerRow {
     /// The order's missions as JSON, in link order.
     pub missions: serde_json::Value,
     /// `{"missions": {mission: robot}, "tasks": {task: robot}}` for the robots
-    /// that cannot recover a binding on their own (ADR-052), and `"named":
-    /// {mission: robot}` for every robot an order named.
+    /// that cannot recover a binding on their own (ADR-052), `"named":
+    /// {mission: robot}` for every robot an order named, and the order's
+    /// `"ending"` once a mission of it ended with others still going.
     pub bindings: serde_json::Value,
 }
 
@@ -4643,7 +4644,7 @@ pub struct LedgerOffer {
 /// An order's bindings as its ledger row keeps them: the robot of each mission
 /// and task for the robots that cannot recover a binding on their own, the
 /// robot the order named for each of its missions whatever that robot's
-/// channel, and the holds and redirects of its missions.
+/// channel, the holds and redirects of its missions, and why it began to end.
 #[derive(Debug, serde::Serialize)]
 struct LedgerBindings<'a> {
     missions: BTreeMap<String, String>,
@@ -4655,6 +4656,11 @@ struct LedgerBindings<'a> {
     named: BTreeMap<String, String>,
     holds: BTreeMap<String, &'a Hold>,
     redirects: BTreeMap<String, &'a Redirect>,
+    /// Why the order began to end and where its payload was, noted where a
+    /// mission of it ended with others still going: no robot reports why
+    /// another robot's mission ended. Left out until then.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ending: Option<&'a Ending>,
 }
 
 /// Feeds what is written to it into a hasher, to hash a value as its JSON with
@@ -5050,7 +5056,7 @@ impl FieldAhead {
 
 /// Why an order ended and where its payload is. No reason on a
 /// plain completion.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct Ending {
     reason: Option<EndReason>,
     place: PayloadPlace,
@@ -5837,8 +5843,9 @@ impl FleetCore {
     }
 
     /// Bring back the work in progress a restart read from the ledger (ADR-051,
-    /// ADR-077 ⑧): orders the tick had taken in with their missions and pins,
-    /// and orders accepted but not yet taken in, which the next tick takes in.
+    /// ADR-077 ⑧): orders the tick had taken in with their missions, pins and
+    /// why each began to end, and orders accepted but not yet taken in, which
+    /// the next tick takes in.
     /// With them come the withdrawals acknowledged before the restart, carried
     /// out by the next tick that holds their order, and the tasks of orders
     /// that ended lately.
@@ -5858,6 +5865,7 @@ impl FleetCore {
             named,
             holds,
             redirects,
+            endings,
             received,
             withdrawals,
             ended_tasks,
@@ -5886,6 +5894,19 @@ impl FleetCore {
             }
         }
         self.orders.restore(orders);
+        for (order, ending) in endings {
+            match serde_json::from_value::<Ending>(ending) {
+                Ok(ending) => {
+                    self.endings
+                        .entry(OrderId::from_uuid(order))
+                        .or_insert(ending);
+                }
+                Err(e) => tracing::warn!(
+                    %order,
+                    "order ledger: why the order began to end is unreadable: {e}"
+                ),
+            }
+        }
         let restored: HashSet<MissionId> = missions
             .iter()
             .map(Mission::id)
@@ -6454,6 +6475,7 @@ impl FleetCore {
             named,
             holds,
             redirects,
+            ending: self.endings.get(&record.order().id()),
         }
     }
 
@@ -25906,6 +25928,73 @@ pub(crate) mod tests {
         assert!(standing(&core, CHARGE_STOPPED_CODE, robot).is_none());
     }
 
+    /// A robot whose safety policy stopped its charge before the fleet
+    /// restarted waits out what was left of its wait, with its alarm standing
+    /// again, and then goes to another free charger first: sent at once to the
+    /// charger it stopped at, it would stop there again.
+    #[test]
+    fn a_stopped_charge_is_remembered_across_a_restart() {
+        let two_chargers = || {
+            charge_core().with_charger(Box::new(StubCharger::new("dock-2", (10.0, 0.0), 7_000.0)))
+        };
+        let mut before = two_chargers();
+        let robot = Uuid::new_v4();
+        let (first, charge) = charging_at_any(&mut before, robot);
+        let stopped = RobotTaskEvent::TaskFailed {
+            door: None,
+            robot_id: robot,
+            task_id: charge,
+            error: probe_fleet_interface::CHARGE_STOPPED.to_owned(),
+            handshake: None,
+            attempt: 0,
+        };
+        before.begin_tick(&[charge_input(robot, 0.0, 0.0, true, 0.2, vec![stopped])]);
+        let idle = charge_input(robot, 0.0, 0.0, true, 0.2, vec![]);
+        let waited_ms = 125_000;
+        for _ in 0..waited_ms / DEFAULT_TICK_DT_MS {
+            before.begin_tick(std::slice::from_ref(&idle));
+        }
+
+        let mut core = two_chargers();
+        core.restore(through_the_ledger(&before, &[]));
+        let step = restart_state::KEPT_WAIT_STEP_MS;
+        let left = (CHARGE_RETRY_FIRST_MS - waited_ms).div_ceil(step) * step;
+        for _ in 1..left / DEFAULT_TICK_DT_MS {
+            let d = core.begin_tick(std::slice::from_ref(&idle));
+            assert!(d.dispatches.is_empty(), "within what was left of the wait");
+        }
+        let alarm = standing(&core, CHARGE_STOPPED_CODE, robot).expect("raised again");
+        assert_eq!(alarm.params["charger"], first);
+        assert_eq!(alarm.params["wait_s"], "300");
+        let (second, _) = charging_at_any(&mut core, robot);
+        assert_ne!(second, first, "another free charger first");
+    }
+
+    /// A jump in a charging robot's `SoC` before the fleet restarted stands its
+    /// alarm again after it: the reading is still not to be trusted until the
+    /// robot charges to its target.
+    #[test]
+    fn a_soc_jump_is_remembered_across_a_restart() {
+        let robot = Uuid::new_v4();
+        let mut before = charging_core(robot);
+        for soc in [0.40, 0.52, 0.53] {
+            before.begin_tick(&[charge_input(robot, 20.0, 0.0, false, soc, vec![])]);
+            before.finish_tick();
+        }
+        let jump_alarm = |core: &FleetCore| {
+            core.active_alarms()
+                .find(|a| a.code.as_str() == CHARGE_SOC_JUMP_CODE && a.source == robot.to_string())
+                .map(|a| (a.params["from_pct"].clone(), a.params["to_pct"].clone()))
+        };
+        let jumped = jump_alarm(&before).expect("raised before");
+
+        let mut core = charge_core();
+        core.restore(through_the_ledger(&before, &[]));
+        core.begin_tick(&[charge_input(robot, 20.0, 0.0, false, 0.53, vec![])]);
+        core.finish_tick();
+        assert_eq!(jump_alarm(&core), Some(jumped));
+    }
+
     /// A robot whose charge cycle fails for a reason other than its safety
     /// policy, on the drive or at the charger, is not sent to charge again until
     /// the wait is over, the wait doubling with each failure; then it goes to
@@ -29815,6 +29904,88 @@ pub(crate) mod tests {
 
         assert!(core.held().is_empty(), "nothing to hold without a payload");
         assert_eq!(order_state(&core, "SW-FAIL"), OrderState::Failed);
+    }
+
+    /// The first of an order's missions to fail before the fleet restarts is
+    /// still why the order ended once its last one ends after the restart: no
+    /// robot reports why another robot's mission ended, so the ledger keeps it.
+    #[test]
+    fn why_an_order_began_to_fail_is_kept_across_a_restart() {
+        use probe_host_interface::{HostOrder, OrderIntent};
+
+        let mut before = core_with_service_points();
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+        before.set_host(Box::new(host.clone()));
+        host.submit(HostOrder::from_intent(
+            "SW-2",
+            OrderIntent::SoftwareUpdate {
+                release_id: "rel-9".to_owned(),
+                robots: vec!["AMR-1".to_owned(), "AMR-2".to_owned()],
+            },
+        ));
+        let (r1, r2) = (Uuid::new_v4(), Uuid::new_v4());
+        let at = |robot: Uuid, x: f64, serial: &str, task_events: Vec<RobotTaskEvent>| {
+            with_serial(
+                RobotInput {
+                    task_events,
+                    ..input(robot, x, 0.0, true)
+                },
+                serial,
+            )
+        };
+        let d = before.begin_tick(&[at(r1, 0.0, "AMR-1", vec![]), at(r2, 20.0, "AMR-2", vec![])]);
+        for sent in &d.dispatches {
+            before.confirm_dispatch(sent.task_uuid, sent.robot_id);
+        }
+        before.finish_tick();
+        let nav = d
+            .dispatches
+            .iter()
+            .find(|sent| sent.robot_id == r1)
+            .expect("AMR-1 sent")
+            .task_uuid;
+        let failed = vec![
+            RobotTaskEvent::TaskStarted {
+                robot_id: r1,
+                task_id: nav,
+            },
+            RobotTaskEvent::TaskFailed {
+                door: None,
+                robot_id: r1,
+                task_id: nav,
+                error: "blocked".into(),
+                handshake: None,
+                attempt: 0,
+            },
+        ];
+        before.begin_tick(&[at(r1, 0.0, "AMR-1", failed), at(r2, 20.0, "AMR-2", vec![])]);
+        before.finish_tick();
+        assert!(
+            !order_state(&before, "SW-2").is_terminal(),
+            "AMR-2 updates on"
+        );
+        let left = before
+            .mission_robot
+            .iter()
+            .find_map(|(mission, robot)| (*robot == r2).then_some(*mission))
+            .expect("AMR-2's mission");
+
+        let mut core = core_with_service_points();
+        core.set_host(Box::new(host.clone()));
+        core.restore(through_the_ledger(&before, &[]));
+        core.cancel_mission(left.as_uuid()).expect("cancelled");
+        core.begin_tick(&[at(r2, 20.0, "AMR-2", vec![])]);
+        core.finish_tick();
+        let report = host.status_of("SW-2").expect("a report");
+        assert!(
+            !matches!(
+                report.state,
+                HostOrderState::Received | HostOrderState::Processing
+            ),
+            "{:?}",
+            report.state
+        );
+        assert_eq!(report.end_reason, Some(HostEndReason::TaskFailed));
     }
 
     /// A robot held at service point SL for release `rel-9`, its hold task

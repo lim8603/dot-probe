@@ -68,6 +68,10 @@ pub struct FleetPersistSnapshot {
     pub holds: BTreeMap<MissionId, crate::payload_hold::Hold>,
     /// Held missions a person sent on to another place, under way again.
     pub redirects: BTreeMap<MissionId, crate::payload_hold::Redirect>,
+    /// By order: why it began to end and where its payload was, as the fleet
+    /// core shaped it, for an order whose first mission ended with others
+    /// still going.
+    pub endings: Vec<(Uuid, serde_json::Value)>,
     /// Orders accepted into the ledger that no tick took in yet, with where
     /// they came from. The next tick takes them in as if just submitted.
     pub received: Vec<(OrderSource, HostOrder)>,
@@ -96,8 +100,9 @@ pub struct FleetPersistSnapshot {
 /// One thing the fleet decided about a robot that the robot cannot say back
 /// after a restart, as `ledger.fleet_state` holds it: its own moves, the work
 /// it holds for a robot it did not hear answer, the cancels whose answer it
-/// awaits, the way it let a robot not heard from drive, a door left open. A
-/// robot has at most one row of each kind. See ADR-051.
+/// awaits, the way it let a robot not heard from drive, a door left open, what
+/// it remembers of the robot's last charges. A robot has at most one row of
+/// each kind. See ADR-051.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FleetStateRow {
     /// The robot it is about.
@@ -121,7 +126,7 @@ pub struct StoredOrder {
     /// `missions`: the order's missions.
     pub missions: serde_json::Value,
     /// `bindings`: `{"missions": {id: robot}, "tasks": {id: robot}, "named":
-    /// {id: robot}}`, with holds and redirects.
+    /// {id: robot}}`, with holds and redirects and the order's `ending`.
     pub bindings: serde_json::Value,
 }
 
@@ -158,7 +163,7 @@ impl FleetPersistSnapshot {
                 };
                 snapshot.orders.push(record);
                 snapshot.missions.extend(missions);
-                snapshot.absorb_bindings(&row.bindings);
+                snapshot.absorb_bindings(row.order_id, &row.bindings);
             } else if let Ok(order) = serde_json::from_value::<HostOrder>(row.record) {
                 snapshot
                     .received
@@ -170,7 +175,10 @@ impl FleetPersistSnapshot {
         (snapshot, unreadable)
     }
 
-    fn absorb_bindings(&mut self, bindings: &serde_json::Value) {
+    fn absorb_bindings(&mut self, order_id: Uuid, bindings: &serde_json::Value) {
+        if let Some(ending) = bindings.get("ending") {
+            self.endings.push((order_id, ending.clone()));
+        }
         let pairs = |key: &str| {
             bindings
                 .get(key)
