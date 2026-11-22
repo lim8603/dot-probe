@@ -33,15 +33,17 @@ nodes, CONDUIT-01 at W2 and CONDUIT-02 at W1:
                 CONDUIT-01, and the link comes back with the new run up: the
                 order goes to no other robot and no task is taken twice
 
---run charge, the charge seed, CONDUIT-01 a robot that charges and checks
-itself, CONDUIT-02 one whose check fails and keeps it on its charger:
+--run charge, the charge seed with a wait node by each charger, both robots
+ones that charge and check themselves, CONDUIT-01 at K1 and W2, CONDUIT-02 at
+K2 and W1:
 
   6 charging    the fleet is restarted while CONDUIT-01 charges at K1: the
                 charge runs to its end, the checks pass and CONDUIT-01 drives
-                to the wait node W1
-  5 to charge   run down again at W1, CONDUIT-01 is sent back to K1; the fleet
-                is restarted with it on the way: the move goes on as the
-                fleet's own, its route held by traffic, and it charges at K1
+                to the wait node W2
+  5 to charge   run down again at W2, CONDUIT-01 is sent back to K1; the fleet
+                is restarted with it on the way and no other robot standing
+                in the work area: the move goes on as the fleet's own, its
+                route held by traffic, and it charges at K1
 
 --run door, the door seed, the robots idle at N1 and N3:
 
@@ -74,8 +76,8 @@ on after the fleet's broker went with the fleet is what the scene shows).
   powershell -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol -ResetLedger -Signal deploy/robot-sim/signal-dev.toml -SwInstanceId <install id>
   python deploy/drills/fleet_restart_drill.py --run e --sw-instance-id <install id>
 
-  powershell -File deploy/seed-protocol-port.ps1 -Plaintext -Redraw -ChargeDrill -WhenDone wait_node
-  powershell -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol -ResetLedger -RobotModels dev-amr-charge.toml,dev-amr-charge-hang.toml -SwInstanceId <install id>
+  powershell -File deploy/seed-protocol-port.ps1 -Plaintext -Redraw -ChargeDrill -SecondWaitNode -WhenDone wait_node
+  powershell -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol -ResetLedger -RobotModels dev-amr-charge.toml,dev-amr-charge.toml -SwInstanceId <install id>
   python deploy/drills/fleet_restart_drill.py --run charge --sw-instance-id <install id>
 
   powershell -File deploy/seed-protocol-port.ps1 -Plaintext -Redraw -DoorDrill
@@ -120,9 +122,10 @@ CANCELLED = re.compile(r"^(\S+?)Z .*fleet link: task (\S+) cancelled")
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 # The charge seed's chargers (each robot's contact node) and its wait node.
 CHARGERS = {C1: ("K1", (12.5, 31.5)), C2: ("K2", (14.0, 8.0))}
-W1 = (3.0, 20.0)
-# The charge seed's one traffic zone, z1, the work area every way from W1 to a
-# charger enters, as its (x, y) corners, m.
+# CONDUIT-01's wait node in the charge seed, W2, the one nearest K1.
+C1_WAIT = (3.0, 23.0)
+# The charge seed's one traffic zone, z1, the work area every way from a wait
+# node to a charger enters, as its (x, y) corners, m.
 WORK_AREA = ((6.0, 6.0), (22.0, 34.0))
 # A robot ends a move short of a node by its arrival radius (0.2 m), m.
 AT_M = 0.35
@@ -672,18 +675,18 @@ def run_charge(d: Drill) -> int:
         return d.finish([])
     _, after = d.restart()
     at_w1 = settle_until(
-        w, lambda: distance(w.robot[C1], W1) < AT_M and not w.robot[C1].get("current_task"),
+        w, lambda: distance(w.robot[C1], C1_WAIT) < AT_M and not w.robot[C1].get("current_task"),
         timeout_s=900)
     f += after.failures() + after.raised(CHARGE_BROKEN)
     if not at_w1:
-        f.append(f"{C1} never reached W1 after its charge: at ({w.robot[C1]['x']:.1f}, {w.robot[C1]['y']:.1f})")
+        f.append(f"{C1} never reached W2 after its charge: at ({w.robot[C1]['x']:.1f}, {w.robot[C1]['y']:.1f})")
     d.scene("6 charging", f)
 
     # 5 to charge: CONDUIT-01's way back to K1 goes on as the fleet's own.
     # The fleet is restarted only with the work area clear: a robot standing in
-    # it, as CONDUIT-02 does once its check fails on its charger, holds
-    # CONDUIT-01 out of it restart or none, and the scene could not tell the
-    # restart's doing from the traffic's.
+    # it other than to charge, on its way to or from its charger or faulted
+    # there, holds CONDUIT-01 out of it restart or none, and the scene could not
+    # tell the restart's doing from the traffic's.
     f = []
     blocked: set[str] = set()
     blocked_since: list[float] = []

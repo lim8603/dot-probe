@@ -64,7 +64,10 @@
 #     the site's choice of where a charged robot goes, -WhenDone wait_node or stay
 #     (ADR-095). The robots' model declares the IR module and the charge contactor
 #     the fleet sends a robot to a direct charger with. A live solution takes a new
-#     -WhenDone only with -Redraw.
+#     -WhenDone only with -Redraw. -SecondWaitNode adds the wait node W2 off N1, so
+#     each robot has one near its charger and two charged robots do not vie for W1
+#     (the fleet restart drill's charge run); the charge-end drill's charged robot
+#     goes to W1 only without it.
 #
 #     cell | charger dock (node) | from
 #     1    | K1 (12.5, 31.5)     | N1, north-west: the other three ways are taken
@@ -124,6 +127,7 @@ param(
     [switch]$CurveDrill,                      # add the four corners the curve drill times (below)
     [switch]$DriveLimits,                     # drive facts and the payloads the drive-limits drill carries (below)
     [switch]$ChargeDrill,                     # a charger per cell and the wait node W1 (below)
+    [switch]$SecondWaitNode,                  # (with -ChargeDrill) the wait node W2 as well (below)
     [switch]$DoorDrill,                       # a door on a lane off cell 1, and a way round it (below)
     [ValidateSet("wait_node", "stay")] [string]$WhenDone = "wait_node", # (with -ChargeDrill) where a charged robot goes
     [ValidateSet("wait_node", "stay")] [string]$WorkDone, # where a robot done with its work goes; left out, as the solution has it
@@ -575,7 +579,7 @@ if ($sol.lifecycle -ne "live") {
         $nodes += @{ id = "W1"; position = @{ x = 3; y = 20; theta = 0 }; service_point = $true }
         $links += & $both "N3" "W1"
     }
-    if ($CurveDrill) {
+    if ($CurveDrill -or ($ChargeDrill -and $SecondWaitNode)) {
         # Its way from N1 passes 2.1 m from cell 1's drop dock at N5.
         $nodes += @{ id = "W2"; position = @{ x = 3; y = 23; theta = 0 }; service_point = $true }
         $links += & $both "N1" "W2"
