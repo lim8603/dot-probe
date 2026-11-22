@@ -17,6 +17,7 @@ import { WarningAmber as WarningAmberIcon } from '../../components/icons';
 import { sameRecord, useStableValue } from '../../hooks/useStableValue';
 import type { EquipmentLiveState, LiveZoneShape, RobotMarker, ZoneOccupancy } from '../layout/LayoutCanvas';
 import { sharedLabelHead } from '../layout/mapLabels';
+import { useRobotModels } from '../layout/useRobotModels';
 import { DOOR_LEFT_OPEN_CODE, confirmDoorClosed } from './doors';
 import FleetMap from './FleetMap';
 import OperationsPanel from './OperationsPanel';
@@ -257,6 +258,19 @@ export default function FleetView() {
 
   // Loads stored initial poses, including seeds set in master data.
   const seedStore = useSeedPoses(Boolean(live));
+
+  // Serial → the robot's kind, joined through its master data model; it picks the marker's shape. A
+  // robot not in master data has none and keeps the plain arrow.
+  const models = useRobotModels();
+  const kindBySerial = useMemo(() => {
+    const kindOfModel = new Map(models.map((model) => [model.id, model.kind]));
+    const kinds = new Map<string, string>();
+    for (const entry of seedStore.entries.values()) {
+      const kind = kindOfModel.get(entry.modelId);
+      if (kind) kinds.set(entry.serialNumber, kind);
+    }
+    return kinds;
+  }, [models, seedStore.entries]);
 
   // Joined by serial. Frames may arrive before seeds or after, so they are applied once both are
   // present, and skipped when unchanged; dispatching on every 5 Hz frame would keep the store churning.
@@ -676,10 +690,11 @@ export default function FleetView() {
             inService: robot.enabled !== false,
             payloadHold: heldByRobot.has(robot.robotId),
             payload: payloadMark(robotPayload(robot, displayAlarms)),
+            kind: robot.serialNumber ? (kindBySerial.get(robot.serialNumber) ?? null) : null,
           },
         ];
       }),
-    [displayRobots, heldByRobot, displayAlarms],
+    [displayRobots, heldByRobot, displayAlarms, kindBySerial],
   );
 
   // Full state for the popup; markers carry only what drawing needs, so they lack battery and mode.

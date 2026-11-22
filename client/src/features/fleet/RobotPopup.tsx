@@ -28,6 +28,7 @@ import type { SolutionOverride } from './useSolutionOverrides';
 import { fs } from '../../theme/tokens';
 import { mapPopover, mapPopoverScroll } from '../layout/mapChrome';
 import { alarmSentence } from './alarmText';
+import { ROBOT_KINDS, robotKindOf } from '../master/robotKind';
 
 const NO_ALARMS: readonly AlarmLive[] = [];
 
@@ -125,6 +126,8 @@ export interface RobotPopupProps {
   onFollow?: () => void;
   /** Why following cannot start now (no pose); the button stays visible and disabled. */
   followBlockedReason?: string;
+  /** The robot's master data `robot_kind`; nothing is shown for a robot not in master data. */
+  kind?: string | null;
 }
 
 /**
@@ -166,6 +169,7 @@ export default function RobotPopup({
   loadDriveLimits,
   onFollow,
   followBlockedReason,
+  kind,
 }: RobotPopupProps) {
   const { t } = useTranslation('fleet');
   const { t: tSolution } = useTranslation('solution');
@@ -210,9 +214,17 @@ export default function RobotPopup({
         spacing={1}
         sx={{ pl: 1.5, pr: 0.75, py: 0.75, bgcolor: 'grey.900', color: 'common.white' }}
       >
-        <Typography noWrap sx={{ fontSize: fs.panelTitle, fontWeight: 700 }}>
-          {robot.serialNumber ?? robot.robotId.slice(0, 8)}
-        </Typography>
+        <Stack direction="row" alignItems="baseline" spacing={0.75} sx={{ minWidth: 0 }}>
+          <Typography noWrap sx={{ fontSize: fs.panelTitle, fontWeight: 700 }}>
+            {robot.serialNumber ?? robot.robotId.slice(0, 8)}
+          </Typography>
+          {/* The map mark shows the kind by shape; this names it, as two arm kinds share one glyph. */}
+          {kind && (ROBOT_KINDS as readonly string[]).includes(kind) && (
+            <Typography noWrap data-popup-kind sx={{ fontSize: fs.caption, color: 'grey.400', flex: 'none' }}>
+              {tSolution(`robots.kind.${robotKindOf(kind)}`)}
+            </Typography>
+          )}
+        </Stack>
         <Stack direction="row" alignItems="center" spacing={1}>
           <RobotStateChips robot={robot} onDark />
           <IconButton onClick={onClose} aria-label={t('popup.close')} sx={{ color: 'inherit', p: 0.875 }}>

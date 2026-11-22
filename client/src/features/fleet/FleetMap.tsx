@@ -1022,6 +1022,7 @@ export default function FleetMap({
               zoneLabel={zoneLabel}
               destinationLabel={popupDestination}
               poseKnown={selectedMarker !== null}
+              kind={selectedMarker?.kind}
               alarm={selectedRobotAlarm}
               alarms={alarms}
               onOpenAlarms={onOpenAlarms}

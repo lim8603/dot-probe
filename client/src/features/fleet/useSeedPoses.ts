@@ -10,6 +10,8 @@ type UpsertRobotInstance = components['schemas']['UpsertRobotInstance'];
 /** A robot instance's stored seed pose, keyed by serial number. */
 export interface SeedPoseEntry {
   instanceId: string;
+  /** The instance's robot model, which gives the robot's kind on the map. */
+  modelId: string;
   serialNumber: string;
   pose: Pose | null;
 }
@@ -65,6 +67,7 @@ export function useSeedPoses(enabled: boolean): SeedPoseStore {
         for (const item of items) {
           collected.set(item.serial_number, {
             instanceId: item.id,
+            modelId: item.model_id,
             serialNumber: item.serial_number,
             pose: toPose(item.seed_pose),
           });
@@ -111,6 +114,7 @@ export function useSeedPoses(enabled: boolean): SeedPoseStore {
         const next = new Map(prev);
         next.set(serialNumber, {
           instanceId: saved.data.id,
+          modelId: saved.data.model_id,
           serialNumber: saved.data.serial_number,
           pose: toPose(saved.data.seed_pose),
         });
