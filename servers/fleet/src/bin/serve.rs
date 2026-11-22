@@ -346,15 +346,23 @@ fn wire_off_graph(
     Ok(())
 }
 
-/// What a graceful stop does with work that has not started:
-/// `cancel` (the default) cancels it and tells the upstream, `hold` keeps it
-/// unrun for the next solution. Upstream systems differ on which they want.
+/// What a graceful stop does with work that has not started where the
+/// solution's policy (`stop.unstarted`) does not say: `cancel` (the default)
+/// cancels it and tells the upstream, `hold` keeps it unrun for the next
+/// solution. Upstream systems differ on which they want.
 fn wire_stop_policy(
     runtime: &mut FleetRuntime,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     use probe_fleet_server::fleet_core::UnstartedOnStop;
 
-    let raw = std::env::var("FLEET_STOP_UNSTARTED").unwrap_or_else(|_| "cancel".to_owned());
+    let set = std::env::var("FLEET_STOP_UNSTARTED").ok();
+    if set.is_some() {
+        eprintln!(
+            "FLEET_STOP_UNSTARTED is read only while the solution's policy does not set \
+             stop.unstarted; set it there"
+        );
+    }
+    let raw = set.unwrap_or_else(|| "cancel".to_owned());
     let policy = match raw.as_str() {
         "cancel" => UnstartedOnStop::Cancel,
         "hold" => UnstartedOnStop::Hold,
@@ -966,9 +974,11 @@ async fn restore_from_ledger(
 }
 
 /// When the two runs before this boot died young, hold apart the orders both
-/// were moving as they died, and raise the alarm (`FLEET_RESTART_QUARANTINE`).
+/// were moving as they died, and raise the alarm — unless `restart.quarantine`
+/// of the policy the last hand-over brought turns it off (see
+/// [`ledger::restart_quarantine_on`]).
 async fn quarantine_at_boot(ledger: &Ledger, runtime: &mut FleetRuntime, epoch: Uuid) {
-    if !ledger::restart_quarantine_on() {
+    if !ledger.quarantines_at_boot().await {
         return;
     }
     match ledger.crash_loop_suspects(epoch).await {

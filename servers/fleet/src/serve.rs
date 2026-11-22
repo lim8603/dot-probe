@@ -221,6 +221,11 @@ pub enum ServerCommand {
         /// `None` for a robot this fleet does not hold.
         reply: oneshot::Sender<Option<Option<probe_fleet_interface::DriveLimitsReport>>>,
     },
+    /// The site's policy as the fleet acts on it now (`GET /policy/applied`).
+    PolicyApplied {
+        /// Reply channel.
+        reply: oneshot::Sender<crate::wire::AppliedPolicyBody>,
+    },
     /// The missions held because their robot may carry the payload.
     HeldMissions {
         /// Reply channel.
@@ -246,10 +251,10 @@ pub enum ServerCommand {
         /// The robot carrying on and the mission's order, or why not.
         reply: oneshot::Sender<Result<HeldAct<Uuid>, crate::payload_hold::HoldError>>,
     },
-    /// Apply the site's payload-hold options from `InitFleet.policy_json`.
+    /// Apply the site's policy from `InitFleet.policy_json`.
     SetSitePolicy {
-        /// The options.
-        policy: crate::site_policy::SitePolicy,
+        /// The policy as read.
+        policy: crate::site_policy::AppliedPolicy,
         /// Done.
         reply: oneshot::Sender<()>,
     },
@@ -1167,8 +1172,11 @@ async fn apply_hold_command(
 ) {
     match command {
         ServerCommand::SetSitePolicy { policy, reply } => {
-            runtime.set_site_policy(policy);
+            runtime.apply_policy(policy);
             let _ = reply.send(());
+        }
+        ServerCommand::PolicyApplied { reply } => {
+            let _ = reply.send(runtime.policy_applied());
         }
         ServerCommand::HeldMissions { reply } => {
             let _ = reply.send(runtime.held_missions());
@@ -1518,7 +1526,8 @@ async fn apply_command(
         command @ (ServerCommand::HeldMissions { .. }
         | ServerCommand::ResumeHeld { .. }
         | ServerCommand::RedirectHeld { .. }
-        | ServerCommand::SetSitePolicy { .. }) => {
+        | ServerCommand::SetSitePolicy { .. }
+        | ServerCommand::PolicyApplied { .. }) => {
             apply_hold_command(runtime, command, outbox).await;
         }
         command @ (ServerCommand::SettleHeld { .. }
@@ -3326,8 +3335,10 @@ impl FleetService for FleetGrpc {
         // and equipment under repair at that moment must come back still under repair.
         let overrides = overrides_from_wire(&req.overrides);
         let override_count = overrides.len();
-        let policy = crate::site_policy::SitePolicy::parse(&req.policy_json)
+        let policy = crate::site_policy::AppliedPolicy::read(&req.policy_json)
             .map_err(Status::invalid_argument)?;
+        let site = policy.site;
+        let ignored = policy.ignored.clone();
 
         // Every step below is judged against the session in the tick that applies
         // it: a session opened meanwhile refuses the rest of this one.
@@ -3374,7 +3385,8 @@ impl FleetService for FleetGrpc {
 
         tracing::info!(
             solution = %req.solution_id,
-            ?policy,
+            policy = ?site,
+            ?ignored,
             applied = outcome.reached + connected,
             templates = template_count,
             payloads = payload_count,
@@ -3749,6 +3761,10 @@ pub fn ws_router(
                 .options(retention_preflight),
         )
         .route(
+            "/policy/applied",
+            get(policy_applied_handler).options(retention_preflight),
+        )
+        .route(
             "/config/drive-stall",
             get(config_drive_stall_get_handler)
                 .put(config_drive_stall_put_handler)
@@ -3945,6 +3961,32 @@ async fn world_preflight() -> AxumResponse {
         )
             .into_response(),
     )
+}
+
+/// `GET /policy/applied` — the site's policy as the fleet acts on it now, where
+/// it came from, and the deployment's route-cost values. Any access token reads.
+async fn policy_applied_handler(State(state): State<WsState>, headers: HeaderMap) -> AxumResponse {
+    let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
+    if let Err(e) = state.auth.authenticate_bearer(authorization) {
+        return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response());
+    }
+    let (tx, rx) = oneshot::channel();
+    if state
+        .commands
+        .send(ServerCommand::PolicyApplied { reply: tx })
+        .await
+        .is_err()
+    {
+        return with_cors(
+            (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
+        );
+    }
+    match rx.await {
+        Ok(body) => with_cors(axum::Json(body).into_response()),
+        Err(_) => with_cors(
+            (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
+        ),
+    }
 }
 
 /// `GET /missions/held` — the missions held because their robot may carry the

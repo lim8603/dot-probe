@@ -88,13 +88,7 @@ use crate::tick_times::{Lap, Phase, TickTimes};
 /// Default Fleet tick period: 5 Hz. See ADR-015.
 pub const DEFAULT_TICK_DT_MS: u64 = 200;
 
-/// Default state of charge (0.0–1.0) at or below which an idle robot is sent to
-/// charge by the fleet energy policy.
-pub const DEFAULT_LOW_SOC: f64 = 0.3;
-
-/// Default state of charge (0.0–1.0) at which the fleet stops charging and
-/// releases the charger.
-pub const DEFAULT_TARGET_SOC: f64 = 0.9;
+pub use probe_fleet_interface::policy::{DEFAULT_LOW_SOC, DEFAULT_TARGET_SOC};
 
 /// How near (m) a robot stands to a charger with no route node to be on it,
 /// where the fleet runs without a world.
@@ -4255,17 +4249,7 @@ impl SwapBlockers {
     }
 }
 
-/// What a graceful stop does with work that has not started.
-/// Upstream systems differ on what they want, so the site chooses.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum UnstartedOnStop {
-    /// Cancel it and tell the upstream (the order ends cancelled).
-    #[default]
-    Cancel,
-    /// Keep it without running it: the fleet holds the order and runs it once
-    /// the next solution starts.
-    Hold,
-}
+pub use probe_fleet_interface::policy::UnstartedOnStop;
 
 /// An idle robot the fleet sends to a node outside any mission: before a
 /// reserved swap, to a node that stands on the new route network (ADR-039
@@ -4769,11 +4753,12 @@ struct SocJump {
 }
 
 /// The least `SoC` a charging robot is let go at for work no other robot can
-/// take: well above where it is sent to charge, so a robot let go works a
-/// while before it needs a charger again rather than coming straight back.
-/// The drive to a charger on a busy site takes longer than charging the last
-/// fifth, so a short charge costs more trips than it saves.
-const WORK_FROM_CHARGE_SOC: f64 = 0.8;
+/// take, unless the site's policy says otherwise: well above where it is sent
+/// to charge, so a robot let go works a while before it needs a charger again
+/// rather than coming straight back. The drive to a charger on a busy site
+/// takes longer than charging the last fifth, so a short charge costs more
+/// trips than it saves.
+pub use probe_fleet_interface::policy::DEFAULT_RELEASE_FOR_WORK_SOC as WORK_FROM_CHARGE_SOC;
 
 /// How long (sim ms) a charge may go without its `SoC` rising by
 /// [`CHARGE_RISE_MIN`] before the fleet ends it as failed. Longer than the
@@ -5167,6 +5152,9 @@ pub struct FleetCore {
     low_soc: f64,
     /// `SoC` at which charging stops.
     target_soc: f64,
+    /// The least `SoC` a charging robot is let go at for work no other robot
+    /// can take. See [`WORK_FROM_CHARGE_SOC`].
+    release_for_work_soc: f64,
     /// Simulation clock — the sim-time authority (ADR-015). Supports rate
     /// scaling and pause for accelerated / frozen operation.
     clock: SimClock,
@@ -5649,6 +5637,7 @@ impl FleetCore {
             failed_charges: BTreeMap::new(),
             low_soc: DEFAULT_LOW_SOC,
             target_soc: DEFAULT_TARGET_SOC,
+            release_for_work_soc: WORK_FROM_CHARGE_SOC,
             clock: SimClock::new(DeterminismLevel::FullyDeterministic, DEFAULT_TICK_DT_MS),
             world: None,
             overrides: crate::overrides::Overrides::default(),
@@ -6068,6 +6057,12 @@ impl FleetCore {
         self.unstarted_on_stop = policy;
     }
 
+    /// See [`set_unstarted_on_stop`](Self::set_unstarted_on_stop).
+    #[must_use]
+    pub fn unstarted_on_stop(&self) -> UnstartedOnStop {
+        self.unstarted_on_stop
+    }
+
     /// Stop for the solution this fleet serves. From here no order
     /// is taken (`FleetNotReady`), no new work or charge cycle starts, and a
     /// reserved world swap is withdrawn. Graceful: missions under way and charge
@@ -6227,6 +6222,12 @@ impl FleetCore {
             reserved.world.costing.times = times;
         }
         self.route_costs.clear();
+    }
+
+    /// See [`set_drive_times`](Self::set_drive_times).
+    #[must_use]
+    pub fn drive_times(&self) -> GradeTimes {
+        self.drive_times
     }
 
     /// How long (sim time) a restored mission waits for its robot to reclaim it
@@ -6993,6 +6994,14 @@ impl FleetCore {
         let low = low_soc.clamp(0.0, target).min(target - f64::EPSILON);
         self.low_soc = low.max(0.0);
         self.target_soc = target;
+    }
+
+    /// Set the site's charge thresholds from its policy: when an idle robot
+    /// goes to charge, when a charge ends, and the least charge a charging
+    /// robot is let go at for work no other robot can take.
+    pub fn set_charge_policy(&mut self, charge: &probe_fleet_interface::policy::Charge) {
+        self.set_energy_policy(charge.low_soc, charge.target_soc);
+        self.release_for_work_soc = charge.release_for_work_soc.clamp(0.0, 1.0);
     }
 
     /// Active missions.
@@ -11088,7 +11097,7 @@ impl FleetCore {
                 freeing.push(caps);
             } else if cycle.stage == ChargeStage::Charging
                 && input.battery.is_finite()
-                && input.battery >= WORK_FROM_CHARGE_SOC
+                && input.battery >= self.release_for_work_soc
                 && !input.silent
                 && !input.tripped
             {
@@ -22702,6 +22711,32 @@ pub(crate) mod tests {
             tick(0.85, true),
             (false, ChargeStage::Charging),
             "a free robot"
+        );
+    }
+
+    /// The site's policy sets the charge thresholds: the least charge a
+    /// charging robot is let go at for work goes by its
+    /// `charge.release_for_work_soc`, not the default.
+    #[test]
+    fn the_policy_sets_the_least_charge_a_robot_is_let_go_for_work_at() {
+        let robot = Uuid::new_v4();
+        let mut core = charge_core();
+        core.set_charge_policy(&probe_fleet_interface::policy::Charge {
+            release_for_work_soc: 0.7,
+            ..probe_fleet_interface::policy::Charge::default()
+        });
+        core.begin_tick(&[charge_input(robot, 0.0, 0.0, true, 0.2, vec![])]);
+        core.charge_assignments
+            .get_mut(&robot)
+            .expect("a charge cycle")
+            .stage = ChargeStage::Charging;
+        let (mission, _) = nav_mission_to("M");
+        core.submit_mission(mission).unwrap();
+        core.begin_tick(&[charge_input(robot, 20.0, 0.0, false, 0.75, vec![])]);
+        assert_eq!(
+            core.charge_assignments[&robot].stage,
+            ChargeStage::Releasing,
+            "0.75 is past the site's 0.7"
         );
     }
 

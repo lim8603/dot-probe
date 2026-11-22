@@ -1456,6 +1456,73 @@ pub struct SwUpdateSettings {
     pub default_timeout_mins: u64,
 }
 
+/// `GET /policy/applied` response: the site's policy as the fleet acts on it
+/// now, where it came from, and the deployment's route-cost values beside it.
+/// A run's record keeps this so the run can be made again from the solution
+/// version and these values.
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct AppliedPolicyBody {
+    /// The policy, every key filled in: the defaults until a solution hands
+    /// over.
+    pub policy: probe_fleet_interface::policy::PolicyDocument,
+    /// The solution whose hand-over brought it; `None` before any did.
+    pub solution: Option<String>,
+    /// When it was applied, Unix ms (UTC); `None` before any hand-over.
+    pub applied_at_ms: Option<u64>,
+    /// Keys the policy holds that the fleet does not know, left unread.
+    pub ignored: Vec<String>,
+    /// What a graceful stop does with unstarted work now: the policy's
+    /// `stop.unstarted` where it says, the deployment's value where it does
+    /// not.
+    pub stop_unstarted: probe_fleet_interface::policy::UnstartedOnStop,
+    /// The deployment's route-cost values (ADR-109), which no policy sets.
+    pub route_cost: RouteCostBody,
+}
+
+/// How routes are costed, as the deployment set it (`FLEET_ROUTE_BY`,
+/// `FLEET_PIVOT_*`, `FLEET_STEER_*`, `FLEET_BUSY_*`).
+#[derive(Clone, Copy, Debug, serde::Serialize, ToSchema)]
+pub struct RouteCostBody {
+    /// Routes are costed by time; otherwise by metres.
+    pub by_time: bool,
+    /// A robot that turns on the spot.
+    pub pivots: DriveTimesBody,
+    /// A robot that steers.
+    pub steers: DriveTimesBody,
+    /// What each thing in a route's way adds to a route costed by time.
+    pub busy: BusyWeightsBody,
+}
+
+/// How a drive grade spends time on a route.
+#[derive(Clone, Copy, Debug, serde::Serialize, ToSchema)]
+pub struct DriveTimesBody {
+    /// Speed on a link whose limit allows it, mm/s.
+    pub cruise_mm_s: u32,
+    /// Turning one radian on a node, ms.
+    pub turn_ms_per_rad: u32,
+    /// A turn's cost beyond the turning, ms.
+    pub stop_ms: u32,
+}
+
+/// What each thing in a route's way adds, ms.
+#[derive(Clone, Copy, Debug, serde::Serialize, ToSchema)]
+pub struct BusyWeightsBody {
+    /// How long one reading is used.
+    pub every_ms: u32,
+    /// A robot standing on a node or link.
+    pub standing_ms: u32,
+    /// A robot driving the same way ahead.
+    pub following_ms: u32,
+    /// A robot driving the other way.
+    pub opposing_ms: u32,
+    /// A robot bound for a node.
+    pub bound_ms: u32,
+    /// Each turn at a zone waited for.
+    pub zone_turn_ms: u32,
+    /// The most a link or node adds.
+    pub cap_ms: u32,
+}
+
 /// `PUT /config/sw-update` request body.
 #[derive(Clone, Copy, Debug, serde::Deserialize, ToSchema)]
 pub struct SwUpdateSettingsUpdate {

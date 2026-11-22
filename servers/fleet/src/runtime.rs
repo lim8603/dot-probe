@@ -761,6 +761,14 @@ pub struct FleetRuntime {
     /// since the world and job templates are one per fleet. `None` until a
     /// solution starts after boot.
     serving: Option<String>,
+    /// The policy the last hand-over brought, every key filled in. `None`
+    /// until a solution starts after boot.
+    applied_policy: Option<crate::site_policy::AppliedPolicy>,
+    /// When [`applied_policy`](Self::applied_policy) was applied, Unix ms (UTC).
+    policy_applied_at_ms: Option<u64>,
+    /// What a graceful stop does with unstarted work where the policy does not
+    /// say: the deployment's value, read once at boot.
+    deployed_unstarted: UnstartedOnStop,
     /// Set while the boot waits for its solution's handover.
     handover: Option<HandoverWait>,
     /// The service session Solution works in (ADR-084). In memory only: a
@@ -891,10 +899,20 @@ pub struct RunState {
     pub ledger_stalled: bool,
     /// The fleet holds its emergency stop until a person releases it.
     pub estop_latched: bool,
+    /// The policy text the last hand-over brought, as it came: the run record
+    /// keeps it for the next boot, which decides before any hand-over whether
+    /// to quarantine.
+    pub applied_policy: Option<String>,
 }
 
 /// Alarm code of a fleet still waiting for its handover past the deadline.
 pub const HANDOVER_OVERDUE_CODE: &str = "fleet_handover_overdue";
+
+/// Alarm code of a hand-over whose policy holds keys the fleet does not know.
+/// A `Warning` that stands until a hand-over without them: the site may believe
+/// it set an option the fleet is not acting on, as a mistyped or retired key
+/// leaves the option at its default.
+pub const POLICY_KEYS_IGNORED_CODE: &str = "fleet_policy_keys_ignored";
 
 /// Alarm code of a robot that has gone on reporting other settings than the
 /// fleet's past [`SETTINGS_UNDELIVERED_AFTER`](crate::robot_handover::SETTINGS_UNDELIVERED_AFTER).
@@ -1102,6 +1120,9 @@ impl FleetRuntime {
             signal_tx: None,
             stop: None,
             serving: None,
+            applied_policy: None,
+            policy_applied_at_ms: None,
+            deployed_unstarted: UnstartedOnStop::default(),
             handover: None,
             sessions: crate::service_session::Sessions::default(),
             #[cfg(feature = "serve")]
@@ -1665,10 +1686,18 @@ impl FleetRuntime {
             .settle_unreadable(order_id, external_id, settlement)
     }
 
-    /// What a graceful stop does with work that has not started. See
+    /// What a graceful stop does with work that has not started, as the
+    /// deployment sets it: it holds until a hand-over's policy says otherwise,
+    /// and again after one that does not say. See
     /// [`FleetCore::set_unstarted_on_stop`](crate::fleet_core::FleetCore::set_unstarted_on_stop).
     pub fn set_unstarted_on_stop(&mut self, policy: UnstartedOnStop) {
-        self.core.set_unstarted_on_stop(policy);
+        self.deployed_unstarted = policy;
+        let applied = self
+            .applied_policy
+            .as_ref()
+            .filter(|applied| applied.sets_unstarted)
+            .map(|applied| applied.document.stop.unstarted);
+        self.core.set_unstarted_on_stop(applied.unwrap_or(policy));
     }
 
     /// Resume a held mission on the same robot and clear that robot's circuit
@@ -1794,6 +1823,87 @@ impl FleetRuntime {
     /// Apply the site's payload-hold options (`InitFleet.policy_json`).
     pub fn set_site_policy(&mut self, policy: crate::site_policy::SitePolicy) {
         self.core.set_site_policy(policy);
+    }
+
+    /// Apply the policy a hand-over brought: the options the core acts on, the
+    /// charge thresholds, and what a graceful stop does with unstarted work —
+    /// the deployment's value where the policy does not say. Keys the fleet
+    /// does not know raise [`POLICY_KEYS_IGNORED_CODE`]; a policy without any
+    /// clears it.
+    pub fn apply_policy(&mut self, applied: crate::site_policy::AppliedPolicy) {
+        self.core.set_site_policy(applied.site);
+        self.core.set_charge_policy(&applied.document.charge);
+        let unstarted = if applied.sets_unstarted {
+            applied.document.stop.unstarted
+        } else {
+            self.deployed_unstarted
+        };
+        self.core.set_unstarted_on_stop(unstarted);
+        let text = (!applied.ignored.is_empty()).then(|| {
+            let keys = applied.ignored.join(", ");
+            tracing::warn!(%keys, "the solution's policy holds keys this fleet does not know: ignored");
+            (
+                format!(
+                    "The solution's policy holds keys this fleet does not know, left at their defaults: {keys}"
+                ),
+                crate::fleet_core::alarm_params([("keys", keys)]),
+            )
+        });
+        self.core.stand_fleet_alarm(POLICY_KEYS_IGNORED_CODE, text);
+        self.applied_policy = Some(applied);
+        self.policy_applied_at_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .and_then(|d| u64::try_from(d.as_millis()).ok());
+    }
+
+    /// The site's policy as the fleet acts on it now, where it came from, and
+    /// the deployment's route-cost values beside it (`GET /policy/applied`).
+    #[must_use]
+    pub fn policy_applied(&self) -> crate::wire::AppliedPolicyBody {
+        use crate::wire::{BusyWeightsBody, DriveTimesBody, RouteCostBody};
+        let drive = |t: probe_orchestration::DriveTimes| DriveTimesBody {
+            cruise_mm_s: t.cruise_mm_s,
+            turn_ms_per_rad: t.turn_ms_per_rad,
+            stop_ms: t.stop_ms,
+        };
+        let times = self.core.drive_times();
+        let busy = self.core.busy_weights();
+        crate::wire::AppliedPolicyBody {
+            policy: self
+                .applied_policy
+                .as_ref()
+                .map(|applied| applied.document)
+                .unwrap_or_default(),
+            solution: self.applied_policy.as_ref().and(self.serving.clone()),
+            applied_at_ms: self.policy_applied_at_ms,
+            ignored: self
+                .applied_policy
+                .as_ref()
+                .map(|applied| applied.ignored.clone())
+                .unwrap_or_default(),
+            stop_unstarted: self.core.unstarted_on_stop(),
+            route_cost: RouteCostBody {
+                by_time: times.by_time,
+                pivots: drive(times.pivots),
+                steers: drive(times.steers),
+                busy: BusyWeightsBody {
+                    every_ms: busy.every_ms,
+                    standing_ms: busy.standing_ms,
+                    following_ms: busy.following_ms,
+                    opposing_ms: busy.opposing_ms,
+                    bound_ms: busy.bound_ms,
+                    zone_turn_ms: busy.zone_turn_ms,
+                    cap_ms: busy.cap_ms,
+                },
+            },
+        }
+    }
+
+    /// The policy the last hand-over brought, if one came since boot.
+    #[must_use]
+    pub fn applied_policy(&self) -> Option<&crate::site_policy::AppliedPolicy> {
+        self.applied_policy.as_ref()
     }
 
     /// The held missions as the console lists them.
@@ -2303,6 +2413,10 @@ impl FleetRuntime {
             active_alarms_by_grade: crate::wire::alarms_by_grade(self.active_alarms()),
             ledger_stalled: self.ledger_stalled,
             estop_latched: self.estop_latch.is_engaged(),
+            applied_policy: self
+                .applied_policy
+                .as_ref()
+                .map(|applied| applied.source.clone()),
         }
     }
 
@@ -3619,6 +3733,42 @@ mod tests {
                 .any(|a| a.code.as_str() == HANDOVER_OVERDUE_CODE),
             "the handover clears it"
         );
+    }
+
+    /// A hand-over's policy is applied whole: keys the fleet does not know
+    /// raise the alarm until a policy without them, what a graceful stop does
+    /// with unstarted work follows the policy where it says and the
+    /// deployment's value where it does not, and the run record gets the text
+    /// as it came.
+    #[tokio::test]
+    async fn a_hand_over_applies_its_policy_and_names_what_it_ignored() {
+        use crate::site_policy::AppliedPolicy;
+        let ignored = |rt: &FleetRuntime| {
+            rt.active_alarms()
+                .any(|a| a.code.as_str() == POLICY_KEYS_IGNORED_CODE)
+        };
+        let mut rt = runtime();
+        rt.set_unstarted_on_stop(UnstartedOnStop::Hold);
+
+        let typo = r#"{"charge": {"lowsoc": 0.5}, "stop": {"unstarted": "cancel"}}"#;
+        rt.apply_policy(AppliedPolicy::read(typo).unwrap());
+        assert!(ignored(&rt), "charge.lowsoc is named");
+        assert_eq!(rt.core.unstarted_on_stop(), UnstartedOnStop::Cancel);
+        assert_eq!(rt.run_state().applied_policy.as_deref(), Some(typo));
+
+        rt.apply_policy(AppliedPolicy::read(r#"{"charge": {"low_soc": 0.5}}"#).unwrap());
+        assert!(!ignored(&rt), "cleared by a policy without unknown keys");
+        assert_eq!(
+            rt.core.unstarted_on_stop(),
+            UnstartedOnStop::Hold,
+            "not set by the policy: the deployment's value"
+        );
+        let body = rt.policy_applied();
+        assert!((body.policy.charge.low_soc - 0.5).abs() < 1e-12);
+        assert!(body.ignored.is_empty());
+        assert_eq!(body.stop_unstarted, UnstartedOnStop::Hold);
+        assert!(body.applied_at_ms.is_some());
+        assert!(body.route_cost.by_time, "the default costs routes by time");
     }
 
     /// Solution has nothing to hand over: the fleet stands released and takes

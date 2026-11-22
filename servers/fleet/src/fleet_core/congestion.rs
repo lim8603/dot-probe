@@ -157,6 +157,12 @@ impl FleetCore {
         self.busy.read_ms = None;
     }
 
+    /// See [`set_busy_weights`](Self::set_busy_weights).
+    #[must_use]
+    pub fn busy_weights(&self) -> BusyWeights {
+        self.busy.weights
+    }
+
     /// Takes a new reading of what stands in the way once the one in force is
     /// [`BusyWeights::every_ms`] old, for a world whose routes are costed by
     /// time. The estimates read off the old one are worked out again as they

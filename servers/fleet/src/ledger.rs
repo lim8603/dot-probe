@@ -1086,6 +1086,8 @@ pub struct ServiceNote {
     pub stop_state: Option<String>,
     /// The world pack it runs on.
     pub world_hash: Option<String>,
+    /// The policy text its last hand-over brought, as it came.
+    pub applied_policy: Option<String>,
 }
 
 /// [`PreviousRun`] as `begin_run` selects it.
@@ -1142,17 +1144,46 @@ impl Ledger {
     pub async fn note_service(&self, epoch: Uuid, note: &ServiceNote) -> Result<bool, sqlx::Error> {
         let noted = sqlx::query(
             "UPDATE ledger.fleet_runs \
-                SET serving_solution = $2, stop_state = $3, world_hash = $4 \
+                SET serving_solution = $2, stop_state = $3, world_hash = $4, \
+                    applied_policy = coalesce($5, applied_policy) \
               WHERE epoch = $1",
         )
         .bind(epoch)
         .bind(&note.serving_solution)
         .bind(&note.stop_state)
         .bind(&note.world_hash)
+        .bind(&note.applied_policy)
         .execute(&self.pool)
         .await?
         .rows_affected();
         Ok(noted > 0)
+    }
+
+    /// The policy text the latest run that took a hand-over noted, as it came;
+    /// `None` when no run has.
+    ///
+    /// # Errors
+    ///
+    /// Any database error.
+    pub async fn last_applied_policy(&self) -> Result<Option<String>, sqlx::Error> {
+        sqlx::query_scalar(
+            "SELECT applied_policy FROM ledger.fleet_runs \
+              WHERE applied_policy IS NOT NULL ORDER BY started_at DESC LIMIT 1",
+        )
+        .fetch_optional(&self.pool)
+        .await
+    }
+
+    /// Whether this boot quarantines what the runs before it kept dying with,
+    /// by the policy the last hand-over brought (see
+    /// [`restart_quarantine_on`]). A record that cannot be read goes by the
+    /// rule for none.
+    pub async fn quarantines_at_boot(&self) -> bool {
+        let last = self.last_applied_policy().await.unwrap_or_else(|e| {
+            tracing::warn!("order ledger: the last applied policy was not read: {e}");
+            None
+        });
+        restart_quarantine_on(last.as_deref())
     }
 
     /// Note on run `epoch`'s record that it is alive now.
@@ -1447,12 +1478,27 @@ pub const LAST_MOMENTS_SECS: f64 = 10.0;
 /// How often a run notes on its record that it is alive.
 pub const RUN_BEAT: Duration = Duration::from_secs(5);
 
-/// Whether a boot quarantines what the runs before it kept dying with;
-/// `FLEET_RESTART_QUARANTINE=off` turns it off.
+/// Whether a boot quarantines what the runs before it kept dying with, by
+/// `restart.quarantine` of the policy the last hand-over brought (`last`, the
+/// text as it came). A policy that does not set it, or none recorded, leaves it
+/// to `FLEET_RESTART_QUARANTINE` (`off` turns it off) while that is still read,
+/// and otherwise on.
 #[must_use]
-pub fn restart_quarantine_on() -> bool {
-    std::env::var("FLEET_RESTART_QUARANTINE")
-        .map_or(true, |v| !v.trim().eq_ignore_ascii_case("off"))
+pub fn restart_quarantine_on(last: Option<&str>) -> bool {
+    use probe_fleet_interface::policy::{PolicyDocument, Quarantine};
+
+    if let Some(raw) = last.filter(|raw| crate::site_policy::sets(raw, "/restart/quarantine"))
+        && let Ok((doc, _)) = PolicyDocument::parse_lenient(raw)
+    {
+        return doc.restart.quarantine == Quarantine::On;
+    }
+    std::env::var("FLEET_RESTART_QUARANTINE").map_or(true, |v| {
+        eprintln!(
+            "FLEET_RESTART_QUARANTINE is read only while the solution's policy does not set \
+             restart.quarantine; set it there"
+        );
+        !v.trim().eq_ignore_ascii_case("off")
+    })
 }
 
 /// The alarm a boot raises when the runs before it kept dying.

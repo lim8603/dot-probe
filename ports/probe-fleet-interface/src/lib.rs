@@ -12,6 +12,7 @@ pub mod equipment;
 pub mod error;
 pub mod handover;
 pub mod link_report;
+pub mod policy;
 pub mod self_check;
 pub mod state;
 pub mod types;

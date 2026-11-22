@@ -151,5 +151,6 @@ fn note_of(state: &RunState) -> ServiceNote {
         serving_solution: state.serving_solution.clone(),
         stop_state: state.stop_state.map(str::to_owned),
         world_hash: state.world_hash.clone(),
+        applied_policy: state.applied_policy.clone(),
     }
 }

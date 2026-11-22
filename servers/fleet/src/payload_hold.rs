@@ -175,19 +175,7 @@ impl Hold {
     }
 }
 
-/// The lowest evidence the site accepts as fact that the payload is still
-/// aboard (ADR-035). Inference from the mission's progress is L3; with the
-/// default L2 a cleared cause waits for a person to confirm the resume.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-pub enum EvidenceGrade {
-    /// The robot's own load sensor.
-    L1,
-    /// A handover the equipment confirmed.
-    #[default]
-    L2,
-    /// Inferred from the mission's progress.
-    L3,
-}
+pub use probe_fleet_interface::policy::EvidenceGrade;
 
 /// How a person settled a held order.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
