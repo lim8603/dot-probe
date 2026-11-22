@@ -883,7 +883,9 @@
     "unitOrders": "주문",
     "throughputSub": "임무 {{missions}} · 태스크 {{tasks}}",
     "recentAlarm": "발생 중 알람",
-    "rotating": "{{n}}건 · 순차 표시"
+    "rotating": "{{n}}건 · 순차 표시",
+    "pickRobot": "지도에서 이 로봇 보기",
+    "pickNextRobot": "지도에서 보기 · 누를 때마다 다음 로봇"
   },
   "severity": {
     "critical": "심각",

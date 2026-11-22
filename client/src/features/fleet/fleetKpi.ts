@@ -34,8 +34,8 @@ export interface FleetKpi {
   lowestBattery: { value: number; robotId: string; label: string } | null;
   /** Mission task progress: completed / total tasks; null when there are no tasks. */
   missionProgress: Ratio | null;
-  /** Robots working but standing still (stall candidates). */
-  stalled: number;
+  /** Robots working but standing still (stall candidates), by robot id; the strip counts them. */
+  stalled: string[];
   /** Zones occupied or reserved. */
   contendedZones: number;
   /** Charger utilization: charging / all chargers; null when there are none. */
@@ -111,10 +111,10 @@ export function missionProgressOf(missions: MissionLive[]): Ratio | null {
  * Robots that report no velocity are not counted: unknown is not zero. In-place work such as
  * lifting or docking also matches, so this is a count of stall **candidates**, not a verdict.
  */
-export function stalledOf(robots: Robot[]): number {
-  return fleetRobots(robots).filter(
-    (r) => r.status === 'Working' && r.velocity != null && Math.abs(r.velocity) < STALL_EPSILON,
-  ).length;
+export function stalledOf(robots: Robot[]): string[] {
+  return fleetRobots(robots)
+    .filter((r) => r.status === 'Working' && r.velocity != null && Math.abs(r.velocity) < STALL_EPSILON)
+    .map((r) => r.robotId);
 }
 
 /** Frames carry only active zones, but an empty entry is still not counted. */

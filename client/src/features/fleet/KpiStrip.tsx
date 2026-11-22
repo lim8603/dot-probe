@@ -35,7 +35,7 @@ export interface KpiStripProps {
   kpi: FleetKpi;
   /** Today's (calendar day) completions, a server-aggregated time-window KPI; omitted during rewind. */
   throughput?: TimelineThroughput | null;
-  /** Recent alarms that take over the strip, newest first; empty shows the KPIs. */
+  /** Standing critical alarms that take over the strip, newest first; empty shows the KPIs. */
   alarms: StripAlarm[];
   /** Rewind playhead label; null when live. */
   rewindAt?: string | null;
@@ -49,6 +49,11 @@ export interface KpiStripProps {
   held?: { count: number; oldestMin: number | null } | null;
   /** Opens the held list in the operations panel. */
   onOpenHeld?: () => void;
+  /**
+   * Picks a robot a cell names (lowest battery, stalled) on the map. A cell that counts several
+   * passes them all; the caller moves on to the next one on each press.
+   */
+  onPickRobot?: (candidates: readonly string[]) => void;
 }
 
 /**
@@ -58,7 +63,7 @@ export interface KpiStripProps {
  * total and connection state are shown elsewhere.
  *
  * Alarms push the KPIs aside and take their place: the metrics are always true, but an alarm needs
- * attention now. Once alarms leave the hold window the strip returns to the KPIs by itself.
+ * attention now. Once the alarms clear the strip returns to the KPIs by itself.
  */
 export default function KpiStrip({
   kpi,
@@ -69,6 +74,7 @@ export default function KpiStrip({
   robotName,
   held = null,
   onOpenHeld,
+  onPickRobot,
 }: KpiStripProps) {
   const theme = useTheme();
   const { t } = useTranslation('fleet');
@@ -82,7 +88,7 @@ export default function KpiStrip({
         : theme.palette.primary.main;
 
   const cells = useMemo(() => {
-    const base = kpiCells(kpi, theme, t);
+    const base = kpiCells(kpi, theme, t, onPickRobot);
     // Throughput is the server's "today" aggregate, a different axis from replayed frames, so the
     // card is shown only when live to avoid mixing past and today.
     if (!rewindAt && throughput) {
@@ -96,7 +102,7 @@ export default function KpiStrip({
       else base.push(cell);
     }
     return base;
-  }, [kpi, throughput, rewindAt, held, onOpenHeld, theme, t]);
+  }, [kpi, throughput, rewindAt, held, onOpenHeld, onPickRobot, theme, t]);
 
   return (
     <Stack
@@ -194,10 +200,20 @@ interface Cell {
 
 const pct = (r: Ratio) => Math.round(r.ratio * 100);
 
-function kpiCells(kpi: FleetKpi, theme: Theme, t: FleetT): Cell[] {
+function kpiCells(
+  kpi: FleetKpi,
+  theme: Theme,
+  t: FleetT,
+  onPickRobot: ((candidates: readonly string[]) => void) | undefined,
+): Cell[] {
   const dash = '—';
   const battery = kpi.lowestBattery === null ? null : Math.round(kpi.lowestBattery.value * 100);
   const batteryColor = theme.palette[batteryTone(battery)].main;
+  const lowest = kpi.lowestBattery?.robotId ?? null;
+  const stalled = kpi.stalled.length;
+  // A cell that names a robot leads to it; one that counts none has nothing to pick.
+  const pick = (candidates: readonly string[]) =>
+    onPickRobot && candidates.length > 0 ? () => onPickRobot(candidates) : undefined;
 
   return [
     {
@@ -226,17 +242,21 @@ function kpiCells(kpi: FleetKpi, theme: Theme, t: FleetT): Cell[] {
       color: battery === null ? theme.palette.text.disabled : batteryColor,
       bar: battery,
       icon: <BatteryIcon sx={{ fontSize: 13 }} />,
+      onClick: pick(lowest === null ? [] : [lowest]),
+      tip: onPickRobot && lowest !== null ? t('strip.pickRobot') : undefined,
     },
     {
       key: 'stalled',
       label: t('strip.stalled'),
-      value: String(kpi.stalled),
+      value: String(stalled),
       unit: t('strip.unitRobots'),
       // Stall candidates: in-place work such as lifting or docking also counts.
-      sub: kpi.stalled > 0 ? t('strip.stalledSub') : t('strip.noStall'),
-      color: kpi.stalled > 0 ? theme.palette.warning.dark : theme.palette.text.disabled,
+      sub: stalled > 0 ? t('strip.stalledSub') : t('strip.noStall'),
+      color: stalled > 0 ? theme.palette.warning.dark : theme.palette.text.disabled,
       bar: null,
-      icon: kpi.stalled > 0 ? <WarningIcon sx={{ fontSize: 13 }} /> : undefined,
+      icon: stalled > 0 ? <WarningIcon sx={{ fontSize: 13 }} /> : undefined,
+      onClick: pick(kpi.stalled),
+      tip: onPickRobot && stalled > 0 ? t(stalled > 1 ? 'strip.pickNextRobot' : 'strip.pickRobot') : undefined,
     },
     {
       key: 'mission',
@@ -307,6 +327,16 @@ function KpiCell({ cell, first }: { cell: Cell; first: boolean }) {
       justifyContent="center"
       onClick={cell.onClick}
       role={cell.onClick ? 'button' : undefined}
+      tabIndex={cell.onClick ? 0 : undefined}
+      onKeyDown={
+        cell.onClick
+          ? (event) => {
+              if (event.key !== 'Enter' && event.key !== ' ') return;
+              event.preventDefault();
+              cell.onClick?.();
+            }
+          : undefined
+      }
       sx={{
         gap: 0.5,
         px: 1.9,
@@ -316,6 +346,8 @@ function KpiCell({ cell, first }: { cell: Cell; first: boolean }) {
         borderLeft: first ? undefined : '1px solid',
         borderColor: 'divider',
         cursor: cell.onClick ? 'pointer' : 'default',
+        // Drawn inside the cell: the strip clips what falls outside it.
+        '&:focus-visible': { outline: `2px solid ${theme.palette.primary.main}`, outlineOffset: -2 },
         ...(cell.hot
           ? {
               bgcolor: alpha(warn, theme.palette.mode === 'dark' ? 0.16 : 0.1),

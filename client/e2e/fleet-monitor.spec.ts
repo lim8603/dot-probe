@@ -1882,6 +1882,86 @@ test('monitor header - the strip gives the slot back once the alarm clears', asy
   await expect(strip).toHaveAttribute('data-strip-mode', 'kpi');
 });
 
+test('monitor header - a cell that names robots picks them on the map, one per press', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const live = await seedLiveSolution(request, cleanup);
+  // All inside the seeded site, apart from one another: the lowest battery and two stalled robots.
+  const low = { ...FAULT_ROBOT, x: 7, y: 4 };
+  const stalledA = { ...WORKING_ROBOT, x: 3, y: 2 };
+  const stalledB = {
+    ...WORKING_ROBOT,
+    robot_id: '44444444-4444-4444-4444-444444444444',
+    serial_number: 'E2E-AMR-004',
+    battery: 0.6,
+    x: 5,
+    y: 1,
+  };
+  await mockFleetSocket(page, frame({ robots: [low, stalledA, stalledB], events: [] }));
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+  await expect(page.locator('.ol-viewport').first()).toBeVisible();
+
+  const strip = page.locator('[data-kpi-strip]');
+  await expect(strip).toHaveAttribute('data-strip-mode', 'kpi');
+  await page.locator('[data-chip="robot"]').click();
+  const selected = page.getByRole('option', { selected: true });
+  // Whether a site point is on the map now. Not the exact centre: the view moves to the robot and
+  // then on by as much as its popup needs to fit.
+  const onMap = (robot: { x: number; y: number }) =>
+    page.evaluate(([x, y]) => {
+      const map = (
+        window as unknown as {
+          __probeLayoutTest: {
+            map: { getPixelFromCoordinate(c: number[]): number[] | null; getSize(): number[] | undefined };
+          };
+        }
+      ).__probeLayoutTest.map;
+      const pixel = map.getPixelFromCoordinate([x, y]);
+      const size = map.getSize();
+      return !!pixel && !!size && pixel[0] >= 0 && pixel[1] >= 0 && pixel[0] <= size[0] && pixel[1] <= size[1];
+    }, [robot.x, robot.y] as const);
+  const shown = (robot: { x: number; y: number }) => expect.poll(() => onMap(robot)).toBe(true);
+
+  // Close in on the far corner, where none of the three is on the map.
+  await page.evaluate(() => {
+    const view = (
+      window as unknown as {
+        __probeLayoutTest: {
+          map: { getView(): { setCenter(c: number[]): void; setZoom(z: number): void; getMaxZoom(): number } };
+        };
+      }
+    ).__probeLayoutTest.map.getView();
+    view.setZoom(view.getMaxZoom());
+    view.setCenter([0, 6]);
+  });
+  // Pixels come from the last frame drawn, so the check waits for the closer view to draw.
+  for (const robot of [low, stalledA, stalledB]) await expect.poll(() => onMap(robot)).toBe(false);
+
+  await strip.locator('[data-kpi="battery"]').click();
+  await expect(selected).toContainText(low.serial_number);
+  await shown(low);
+
+  // Two stalled robots: each press moves on to the next, and the last leads back to the first.
+  const stalled = strip.locator('[data-kpi="stalled"]');
+  await stalled.click();
+  await expect(selected).toContainText(stalledA.serial_number);
+  await shown(stalledA);
+  await stalled.click();
+  await expect(selected).toContainText(stalledB.serial_number);
+  await shown(stalledB);
+  await stalled.click();
+  await expect(selected).toContainText(stalledA.serial_number);
+
+  // The cells are buttons a keyboard reaches as well.
+  await strip.locator('[data-kpi="battery"]').focus();
+  await page.keyboard.press('Enter');
+  await expect(selected).toContainText(low.serial_number);
+  await shown(low);
+});
+
 test('monitor - collapsing the operations panel gives its space to the map and keeps signals on the rail', async ({
   page,
 }) => {
