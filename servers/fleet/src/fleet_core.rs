@@ -9058,11 +9058,7 @@ impl FleetCore {
                     continue;
                 }
                 if let Some(node) = self.free_wait_node(input, inputs) {
-                    let wait = ParkMove {
-                        task: Uuid::new_v4(),
-                        node,
-                        accepted: false,
-                    };
+                    let wait = self.wait_move_keeping_off_ends(input, node);
                     self.wait_moves.insert(input.robot_id, wait.clone());
                     resend.push((input.robot_id, wait));
                 }
@@ -9076,6 +9072,24 @@ impl FleetCore {
                 spec: self.park_spec(&wait, robot, inputs),
             })
             .collect()
+    }
+
+    /// A wait move for `input`'s robot to `node`, a node chosen as one reached
+    /// without passing another robot's route end
+    /// ([`OthersEnds::KeepOff`]): its route keeps off those ends too, as a way
+    /// round does, and goes through them only where no way keeps off them.
+    /// See ADR-103 D5.
+    fn wait_move_keeping_off_ends(&mut self, input: &RobotInput, node: String) -> ParkMove {
+        let task = Uuid::new_v4();
+        let off = self.off_past_ends(input, &BTreeSet::new());
+        if !off.is_empty() {
+            self.reroutes.insert(task, off);
+        }
+        ParkMove {
+            task,
+            node,
+            accepted: false,
+        }
     }
 
     /// `robot`'s park move or wait move driven as `task`, if it is one.
@@ -15040,14 +15054,8 @@ impl FleetCore {
                 continue;
             };
             tracing::info!(robot = %input.robot_id, node = %node, "sending a robot done with its work to a wait node");
-            self.wait_moves.insert(
-                input.robot_id,
-                ParkMove {
-                    task: Uuid::new_v4(),
-                    node,
-                    accepted: false,
-                },
-            );
+            let wait = self.wait_move_keeping_off_ends(input, node);
+            self.wait_moves.insert(input.robot_id, wait);
             busy.insert(input.robot_id);
         }
     }
@@ -15117,14 +15125,8 @@ impl FleetCore {
                 continue;
             };
             tracing::info!(robot = %robot, node = %node, freed = %at, r#for = %input.robot_id, "moving an idle robot to another wait node to free one for a robot with none");
-            self.wait_moves.insert(
-                robot,
-                ParkMove {
-                    task: Uuid::new_v4(),
-                    node,
-                    accepted: false,
-                },
-            );
+            let wait = self.wait_move_keeping_off_ends(other, node);
+            self.wait_moves.insert(robot, wait);
             return Some(robot);
         }
         None
@@ -24604,6 +24606,55 @@ pub(crate) mod tests {
             .find(|d| d.robot_id == robot)
             .and_then(|d| d.spec.target.as_ref())
             .map(|t| t.place().to_owned())
+    }
+
+    /// A wait node chosen as one reached without passing another robot's
+    /// route end is driven to that way too: the move keeps off the end it was
+    /// chosen keeping off, though the way through it is shorter. See ADR-103
+    /// D5.
+    #[test]
+    fn a_wait_move_keeps_off_the_route_end_its_node_was_chosen_keeping_off() {
+        let nodes = vec![
+            node("S", 0.0, 0.0),
+            node("E", 10.0, 0.0),
+            node("W", 20.0, 0.0),
+            node("X", 10.0, 10.0),
+            node("Y", 0.0, -10.0),
+        ];
+        let graph = RouteGraph::from_nodes_and_links(
+            nodes,
+            &[
+                two_way("SE", "S", "E"),
+                two_way("EW", "E", "W"),
+                two_way("SX", "S", "X"),
+                two_way("XW", "X", "W"),
+                two_way("YE", "Y", "E"),
+            ]
+            .concat(),
+        );
+        let mut wait = square_zone("ZW", 15.0, 25.0);
+        wait.tags = vec![probe_world::ZoneTaxonomy::Wait];
+        let mut core = FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        )
+        .with_world(graph, vec![wait]);
+        let (done, going) = (Uuid::new_v4(), Uuid::new_v4());
+        core.routes.insert(going, vec!["Y".into(), "E".into()]);
+
+        let d = core.begin_tick(&[input(done, 0.0, 0.0, true), input(going, 0.0, -10.0, false)]);
+        assert_eq!(wait_target(&d, done).as_deref(), Some("W"));
+        let route = d
+            .dispatches
+            .iter()
+            .find(|d| d.robot_id == done)
+            .map(|d| d.spec.parameters["route"].clone());
+        assert_eq!(
+            route,
+            Some(serde_json::json!(["S", "X", "W"])),
+            "not through E, where the other robot's route ends"
+        );
     }
 
     /// A robot done with its work goes to a wait node: the one set aside for
