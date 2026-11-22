@@ -4,7 +4,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#478) — S1 · S3 · S4 Done · S2 = TASK-203 S1 · 다음 S5** |
+| 상태 | **In Progress (#482) — S1 · S3 · S4 Done · S2 = TASK-203 S1 · S5 서버 · 계약 · 생성물 Done #482 · 콘솔 칸 = Lux · 다음 S6** |
 | 담당 | Forge + Lux + Sage · 로봇 쪽 = Pulse |
 | Milestone | MS-005 |
 | Intent | INT-003 · INT-004 |
@@ -60,6 +60,11 @@
 - 시험: 쉬는 관제에 월드 도착 → 받기 대기 → 교체 / 상한 초과 → 교체 + 맞추지 못한 로봇 제외 · 알람 / 끊겼다 다시 연결 → 맞춤 → 할당 복귀 / 짐을 든 보류 로봇 재개는 새 참조를 켠 뒤.
 
 ### S5. 관제 옵션 (D4 · Master #263)
+- **설계 #482** — `GET` / `PUT /config/layout-rollout` 하나에 두 값: `take_limit_s`(교체가 로봇을 기다리는 상한 = 로봇이 알린 레이아웃을 못 쥔 채 경고가 서기까지) · `fetches_at_once`(한 번에 받는 로봇 수). 사슬 = `drive_stall` 선례 그대로(`layout_rollout_config.rs` 원자 값 · 범위 · `fleet_settings` 키 `layout_rollout` 저장 · 복원 · `wire` 본문 · `openapi` · 런타임은 매 틱 읽음 · 경고 추적기 시간도 매 틱 맞춤).
+  - **기본값 = 8 대 · 120 s**(지금 상수 4 대 · 60 s 에서 올림 · AI 판단 · 보고). 근거 = S1 실측 데모 꾸러미 4,650 B / 노드 27 ≈ 노드당 170 B → 노드 2,000 현장 ≈ 350 KB · 한 대 순환(알림 → 받기 · 검증 → 다음 상태 보고) ≈ 3 s 가정 → 4 대 · 60 s 면 ≈ 80 대만 받고 교체돼 나머지가 교체 뒤 한꺼번에 받으러 몰림(제한의 취지와 반대) · 8 대 · 120 s = 200 대 ≈ 75 s · 300 대 ≈ 113 s. 동시 8 × 350 KB ≈ 2.8 MB 는 제어 메시지(작음)를 밀어낼 크기가 아님.
+  - **범위** = 상한 30 – 900 s(짧으면 큰 꾸러미가 상한에 걸림 · 길면 새 솔루션 시작이 로봇을 기다리는 시간이 현장이 라인 전환을 기다릴 시간을 넘음) · 동시 1 – 32(1 = 가장 느리지만 무선을 가장 덜 씀 · 32 넘으면 제한의 뜻이 없음).
+  - 콘솔 칸 둘 = Lux(🖌 · `FleetSettings.tsx` 의 drive-stall 칸과 같은 꼴 · 서버 · 생성물 커밋 뒤 해시 알림).
+  - **결과 #482**: `layout_rollout_config.rs`(원자 값 둘 · 범위 · 시험 2) · `fleet_settings` `LAYOUT_ROLLOUT` 저장 · `restore_layout_rollout` · `wire::LayoutRolloutSettings{,Update}`(PUT 은 두 값을 함께) · `openapi`(문서 둘 · 스키마 둘 · `openapi.json` · `generatedFleet.ts` 재생성) · 런타임 = 매 틱 설정값으로 `plan()` · 경고 추적기 시간(`SettingsTracker::set_undelivered_after`) · 옛 상수 `LAYOUT_FETCHES_AT_ONCE` · `LAYOUT_TAKE_LIMIT` 지움. 시험 = 통합 2(권한 · 범위 · 한 값만 보내면 400 / DB 저장 → 다음 실행 복원).
 - 상한 시간 · 동시 받기 수 = 관제 옵션. `/config/sw-update`(결과 대기 시한)와 같은 관용구 — 관제가 저장 · `GET` / `PUT`(Administrator 이상) · OpenAPI 재생성 · `npm run gen:api`.
 - 콘솔 관제 운영 설정에 칸 둘(기존 sw-update 칸과 같은 꼴 · `frontend_ux_conventions.md` 대조). 새 화면이 아니라 칸 추가라 디자인 요청 없이 기존 관용구로(#198 방침) — 어긋나면 그때 요청.
 - 기본값 = S1 레이아웃 실측(데모 · 큰 현장 크기 가정)으로 정한다.
