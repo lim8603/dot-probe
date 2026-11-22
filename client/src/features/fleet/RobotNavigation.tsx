@@ -81,7 +81,7 @@ export default function RobotNavigation({
           <Typography noWrap sx={{ fontSize: fs.panelTitle, fontWeight: 700 }}>
             {robot.serialNumber ?? robot.robotId.slice(0, 8)}
           </Typography>
-          <RobotStateChips robot={robot} />
+          <RobotStateChips robot={robot} namesAutomatic />
         </Paper>
         <Box sx={{ flex: 1, pointerEvents: 'none' }} />
         <ToggleButtonGroup

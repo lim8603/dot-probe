@@ -623,6 +623,7 @@
     "unknown": "미상"
   },
   "mode": {
+    "Automatic": "자동",
     "Manual": "수동",
     "Maintenance": "정비",
     "Unknown": "모드 미상"

@@ -6,6 +6,7 @@ import {
   modeIsTrustworthy,
   modeMark,
   poseSource,
+  soloModeMark,
   robotTopAlarm,
   speedFraction,
   speedText,
@@ -57,6 +58,19 @@ describe('modeMark', () => {
     // `RobotModeState` is non_exhaustive; a new value must not fall through to no mark (= automatic).
     for (const mode of ['T1', 'T2', '', null, undefined]) {
       expect(modeMark(mode)?.labelKey).toBe('mode.Unknown');
+    }
+  });
+});
+
+describe('soloModeMark', () => {
+  it('names Automatic, uncolored and marked as the normal mode', () => {
+    // Beside one robot a person has to know whether it moves by itself; the tag is not noise there.
+    expect(soloModeMark('Automatic')).toEqual({ labelKey: 'mode.Automatic', color: null, colorDark: null, normal: true });
+  });
+
+  it('marks every other mode as the list does', () => {
+    for (const mode of ['Manual', 'SemiAutomatic', 'Maintenance', 'Unknown', 'Teach', null]) {
+      expect(soloModeMark(mode)).toEqual(modeMark(mode));
     }
   });
 });

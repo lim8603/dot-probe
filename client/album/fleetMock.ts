@@ -29,16 +29,15 @@ export interface MockRobot {
   y: number;
   theta: number;
   status: 'Working' | 'Fault' | 'Charging' | 'Ready';
-  mode: string;
   battery: number;
 }
 
 /** The first robot is working with a Wi-Fi link; the second is the faulted one with the E-stop. */
 const ROBOTS: MockRobot[] = [
-  { id: '11111111-1111-1111-1111-111111111111', serial: 'E2E-AMR-001', x: 10, y: 20, theta: 0, status: 'Working', mode: 'Navigating', battery: 0.82 },
-  { id: '22222222-2222-2222-2222-222222222222', serial: 'E2E-AMR-002', x: -5, y: 4, theta: 1.57, status: 'Fault', mode: 'Fault', battery: 0.31 },
-  { id: '33333333-3333-3333-3333-333333333333', serial: 'E2E-AMR-003', x: 22, y: 8, theta: 3.14, status: 'Charging', mode: 'Charging', battery: 0.45 },
-  { id: '44444444-4444-4444-4444-444444444444', serial: 'E2E-AMR-004', x: 4, y: 28, theta: -1.2, status: 'Ready', mode: 'Idle', battery: 0.93 },
+  { id: '11111111-1111-1111-1111-111111111111', serial: 'E2E-AMR-001', x: 10, y: 20, theta: 0, status: 'Working', battery: 0.82 },
+  { id: '22222222-2222-2222-2222-222222222222', serial: 'E2E-AMR-002', x: -5, y: 4, theta: 1.57, status: 'Fault', battery: 0.31 },
+  { id: '33333333-3333-3333-3333-333333333333', serial: 'E2E-AMR-003', x: 22, y: 8, theta: 3.14, status: 'Charging', battery: 0.45 },
+  { id: '44444444-4444-4444-4444-444444444444', serial: 'E2E-AMR-004', x: 4, y: 28, theta: -1.2, status: 'Ready', battery: 0.93 },
 ];
 
 /** The reference site the fleet screens show when its seed is in the e2e database. */
@@ -56,15 +55,9 @@ export function siteRobots(): MockRobot[] | null {
   const entry =
     /#\s*(\S+)\s+at\s+\S+\s*\r?\n\[\[robots\]\]\s*\r?\nid\s*=\s*"([^"]+)"[\s\S]*?start\s*=\s*\{\s*x\s*=\s*([-\d.e]+),\s*y\s*=\s*([-\d.e]+),\s*theta\s*=\s*([-\d.e]+)\s*\}/g;
   const robots = [...readFileSync(SITE_ROSTER, 'utf8').matchAll(entry)].map(([, serial, id, x, y, theta], i): MockRobot => {
-    const state: Pick<MockRobot, 'status' | 'mode'> =
-      i === 1
-        ? { status: 'Fault', mode: 'Fault' }
-        : i % 10 === 3
-          ? { status: 'Charging', mode: 'Charging' }
-          : i % 7 === 5
-            ? { status: 'Ready', mode: 'Idle' }
-            : { status: 'Working', mode: 'Navigating' };
-    return { id, serial, x: Number(x), y: Number(y), theta: Number(theta), ...state, battery: 0.3 + ((i * 37) % 65) / 100 };
+    const status: MockRobot['status'] =
+      i === 1 ? 'Fault' : i % 10 === 3 ? 'Charging' : i % 7 === 5 ? 'Ready' : 'Working';
+    return { id, serial, x: Number(x), y: Number(y), theta: Number(theta), status, battery: 0.3 + ((i * 37) % 65) / 100 };
   });
   return robots.length > 1 ? robots : null;
 }
@@ -80,7 +73,10 @@ function frame(robots: MockRobot[]): string {
       y: r.y,
       theta: r.theta,
       velocity: r.status === 'Working' ? 0.8 : 0,
-      mode: r.mode,
+      // The frame as the fleet sends it now: the operating mode and what the robot is doing are
+      // separate axes, and `run_state` being there says the mode can be trusted.
+      mode: 'Automatic',
+      run_state: r.status === 'Working' ? 'Navigating' : 'Idle',
       health: r.status === 'Fault' ? 'Critical' : 'Nominal',
       battery: r.battery,
       localized: true,

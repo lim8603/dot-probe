@@ -2880,6 +2880,36 @@ test('monitor - following a robot keeps it in place, turns the map with its head
   await expect(page.locator('[data-popup-follow]')).toBeDisabled();
 });
 
+test('monitor - following a robot names its operating mode, automatic included', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const live = await seedLiveSolution(request, cleanup);
+  let socket: { send(message: string): void } | null = null;
+  // `run_state` present: a frame from after the mode got an axis of its own.
+  const automatic = { ...READY_ROBOT, ...INSIDE_SITE, mode: 'Automatic', run_state: 'Idle' };
+  await page.routeWebSocket(WS_URL, (ws) => {
+    socket = ws;
+    ws.send(frame({ robots: [automatic] }));
+  });
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+  await page.locator('[data-chip="robot"]').click();
+  await page.getByRole('option').filter({ hasText: READY_ROBOT.serial_number }).click();
+  await page.locator('[data-popup-follow]').click();
+
+  const nav = page.locator('[data-navigation]');
+  const mode = nav.locator('[data-robot-mode]');
+  await expect(mode).toHaveText(ko.mode.Automatic);
+
+  // A person turns the key: the tag follows.
+  socket!.send(frame({ robots: [{ ...automatic, mode: 'Manual' }] }));
+  await expect(mode).toHaveText(ko.mode.Manual);
+  socket!.send(frame({ robots: [{ ...automatic, mode: 'Maintenance' }] }));
+  await expect(mode).toHaveText(ko.mode.Maintenance);
+});
+
 test('monitor - while following, the nearest node band says how far the node lies and how far to turn, and turns green on it', async ({
   page,
   request,
