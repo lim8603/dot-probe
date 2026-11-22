@@ -126,6 +126,16 @@ const ACTIVE_ALARMS = [
   },
 ];
 
+/**
+ * A robot's entry in the operations panel roster.
+ *
+ * Scoped to the panel because the KPI strip names robots too (lowest battery, stalls): a page-wide
+ * text match picks the strip cell, which selects nothing.
+ */
+function rosterRow(page: Page, serial: string) {
+  return page.getByRole('region', { name: ko.ops.title }).getByText(serial, { exact: true }).first();
+}
+
 /** Intercepts the WS and sends one frame on the first connection. */
 async function mockFleetSocket(page: Page, payload: string | null) {
   await page.routeWebSocket(WS_URL, (ws) => {
@@ -1399,13 +1409,13 @@ test('monitor view - the selected robot planned route and zone occupancy reach t
   await expect.poll(routeFeatures).toBe(0);
 
   await page.locator('[data-chip="robot"]').click();
-  await page.getByText(READY_ROBOT.serial_number, { exact: true }).first().click();
+  await rosterRow(page, READY_ROBOT.serial_number).click();
   // After selection the planned route features are drawn (the trail accumulates with movement, so one frame has none).
   await expect.poll(routeFeatures).toBeGreaterThan(0);
 
   // The new layers join the existing toggles: route and trail in display options, plus a legend.
   await page.getByRole('button', { name: '표시 옵션' }).click();
-  const pathToggle = page.getByRole('menuitem').filter({ hasText: '경로·궤적' });
+  const pathToggle = page.getByRole('menuitem').filter({ hasText: ko.map.layer.paths });
   await expect(pathToggle).toBeVisible();
   await expect(page.getByText('범례')).toBeVisible();
   await expect(page.getByText(ko.map.legend.zoneOccupied)).toBeVisible();
@@ -1590,7 +1600,7 @@ test('monitor view - initial pose is a robot popup -> map gesture, not a form', 
   await expect(page.getByRole('button', { name: '초기 위치 지정' })).toHaveCount(0);
 
   await page.locator('[data-chip="robot"]').click();
-  await page.getByText(READY_ROBOT.serial_number, { exact: true }).first().click();
+  await rosterRow(page, READY_ROBOT.serial_number).click();
 
   const assign = page.getByRole('button', { name: '초기 위치 지정' });
   await expect(assign).toBeVisible();
@@ -1619,7 +1629,7 @@ test('monitor view - an unlocalized robot is not placed at the origin and takes 
 
   // It stays in the roster: an unknown pose does not make the robot disappear.
   await page.locator('[data-chip="robot"]').click();
-  const rosterEntry = page.getByText(READY_ROBOT.serial_number, { exact: true }).first();
+  const rosterEntry = rosterRow(page, READY_ROBOT.serial_number);
   await expect(rosterEntry).toBeVisible();
   await rosterEntry.click();
 
@@ -1638,7 +1648,7 @@ test('monitor view - a localized robot shows its area instead of "pose unknown" 
   await page.goto('/fleet');
 
   await page.locator('[data-chip="robot"]').click();
-  await page.getByText(READY_ROBOT.serial_number, { exact: true }).first().click();
+  await rosterRow(page, READY_ROBOT.serial_number).click();
 
   await expect(page.getByRole('button', { name: '초기 위치 지정' })).toBeVisible();
   await expect(page.locator('[data-pose-unknown]')).toHaveCount(0);
@@ -1822,11 +1832,11 @@ test('monitor header - the strip shows only metrics no other surface shows', asy
   await expect(throughput).toContainText(ko.strip.throughput);
 });
 
-test('monitor header - an alarm takes over the strip', async ({
+test('monitor header - a standing alarm of Danger and above takes over the strip', async ({
   page,
 }) => {
-  // The default frame's alarm is `AlarmRaised`, published by `AlarmManager` (ADR-054).
-  await mockFleetSocket(page, frame());
+  // One Emergency and one Warning stand; only the Emergency folds to critical and takes the slot.
+  await mockFleetSocket(page, frame({ alarms: ACTIVE_ALARMS }));
   await page.goto('/fleet');
 
   const strip = page.locator('[data-kpi-strip]');
@@ -1834,11 +1844,42 @@ test('monitor header - an alarm takes over the strip', async ({
   await expect(strip).toContainText(ko.strip.recentAlarm);
   await expect(strip).toContainText(ko.severity.critical);
   await expect(strip).toContainText(FAULT_ROBOT.serial_number);
+  await expect(strip).not.toContainText(READY_ROBOT.serial_number);
   // The alarm lane now has several publishers (ADR-054), so no "contract pending" marker appears.
   await expect(strip).not.toContainText('계약 준비 중');
 
   // While an alarm holds the slot the KPIs step back: two things share one slot.
   await expect(strip.locator('[data-kpi="utilization"]')).toHaveCount(0);
+});
+
+test('monitor header - a raised alarm event alone leaves the KPIs on the strip', async ({
+  page,
+}) => {
+  // The default frame carries an `AlarmRaised` event but no standing alarm: the event belongs to
+  // the operations panel, and the strip keeps the KPIs.
+  await mockFleetSocket(page, frame());
+  await page.goto('/fleet');
+
+  const strip = page.locator('[data-kpi-strip]');
+  await expect(strip).toHaveAttribute('data-strip-mode', 'kpi');
+  await expect(strip.locator('[data-kpi="utilization"]')).toHaveCount(1);
+});
+
+test('monitor header - the strip gives the slot back once the alarm clears', async ({
+  page,
+}) => {
+  let socket: { send(message: string): void } | null = null;
+  await page.routeWebSocket(WS_URL, (ws) => {
+    socket = ws;
+    ws.send(frame({ alarms: ACTIVE_ALARMS }));
+  });
+  await page.goto('/fleet');
+
+  const strip = page.locator('[data-kpi-strip]');
+  await expect(strip).toHaveAttribute('data-strip-mode', 'alarm');
+  // The Emergency clears and only the Warning still stands.
+  socket!.send(frame({ sim_time_ms: 5200, alarms: [ACTIVE_ALARMS[0]] }));
+  await expect(strip).toHaveAttribute('data-strip-mode', 'kpi');
 });
 
 test('monitor - collapsing the operations panel gives its space to the map and keeps signals on the rail', async ({
@@ -2234,8 +2275,8 @@ async function mockHeld(page: Page, rows: typeof HELD_ROWS) {
 
 test('held missions - the KPI cell opens the held list under the order chip', async ({ page }) => {
   await mockHeld(page, structuredClone(HELD_ROWS));
-  // No alarm event: a recent alarm would take the strip over and hide the KPI cells.
-  await mockFleetSocket(page, frame({ events: [] }));
+  // No standing alarm: a critical one would take the strip over and hide the KPI cells.
+  await mockFleetSocket(page, frame());
   await page.goto('/fleet');
 
   const cell = page.locator('[data-kpi="held"]');
@@ -2257,8 +2298,8 @@ test('held missions - the KPI cell opens the held list under the order chip', as
 test('held missions - resuming with the cause still there takes a deliberate override', async ({ page }) => {
   const rows = structuredClone(HELD_ROWS);
   const acts = await mockHeld(page, rows);
-  // No alarm event: a recent alarm would take the strip over and hide the KPI cells.
-  await mockFleetSocket(page, frame({ events: [] }));
+  // No standing alarm: a critical one would take the strip over and hide the KPI cells.
+  await mockFleetSocket(page, frame());
   await page.goto('/fleet');
   await page.locator('[data-kpi="held"]').click();
 
@@ -2280,8 +2321,8 @@ test('held missions - resuming with the cause still there takes a deliberate ove
 
 test('held missions - settling elsewhere needs the place and sends it', async ({ page }) => {
   const acts = await mockHeld(page, structuredClone(HELD_ROWS));
-  // No alarm event: a recent alarm would take the strip over and hide the KPI cells.
-  await mockFleetSocket(page, frame({ events: [] }));
+  // No standing alarm: a critical one would take the strip over and hide the KPI cells.
+  await mockFleetSocket(page, frame());
   await page.goto('/fleet');
   await page.locator('[data-kpi="held"]').click();
 
