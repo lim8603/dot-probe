@@ -117,6 +117,24 @@ export function recordedWallMs(event: FleetEvent): number | null {
 }
 
 /**
+ * Orders events newest first on the wall clock, so a list holding an earlier run's rows keeps this
+ * run's events on top: sim time restarts with each fleet run, and an earlier run that went on for
+ * hours would otherwise sort above everything since.
+ *
+ * A row pulled from the list places itself by its recorded `wall_ms`; a live event by
+ * `wallOffsetMs`, the latest frame's wall clock minus its sim time (exact at 1x). When some event
+ * cannot be placed, sim time orders them all, which holds within one run.
+ */
+export function newestFirst(events: readonly FleetEvent[], wallOffsetMs: number | null): FleetEvent[] {
+  const keyed = events.map((event) => ({
+    event,
+    at: recordedWallMs(event) ?? (wallOffsetMs === null ? null : event.sim_time_ms + wallOffsetMs),
+  }));
+  if (keyed.some((k) => k.at === null)) return [...events].sort((a, b) => b.sim_time_ms - a.sim_time_ms);
+  return keyed.sort((a, b) => (b.at ?? 0) - (a.at ?? 0)).map((k) => k.event);
+}
+
+/**
  * `GET /config/retention`: both retention windows (history days, recording hours) and their
  * read-only bounds. See ADR-056.
  *

@@ -270,6 +270,50 @@ test('monitor view - "load more" pulls earlier records from the server', async (
   await expect(more).toHaveCount(0);
 });
 
+test("monitor view - today's records from an earlier fleet run stay below this run's events", async ({ page }) => {
+  // This run started at 20:22 and is 4.2 s in; an earlier run went on for five hours and ended at
+  // 17:42, so its row's sim time is far larger than anything this run has.
+  const start = Date.UTC(2026, 10, 21, 11, 22);
+  const earlier = {
+    id: 1,
+    wall_ms: Date.UTC(2026, 10, 21, 8, 42),
+    sim_ms: 5 * 3_600_000,
+    kind: 'AlarmRaised',
+    category: 'Alarm',
+    grade: 'Warning',
+    robot_id: null,
+    detail: 'EARLIER RUN alarm',
+  };
+  await page.route('**/timeline/list**', (route) => {
+    if (route.request().method() === 'OPTIONS') {
+      return route.fulfill({
+        status: 204,
+        headers: {
+          'access-control-allow-origin': '*',
+          'access-control-allow-headers': 'authorization',
+          'access-control-allow-methods': 'GET, OPTIONS',
+        },
+      });
+    }
+    return route.fulfill({
+      status: 200,
+      headers: { 'access-control-allow-origin': '*' },
+      contentType: 'application/json',
+      body: JSON.stringify({ window_from_ms: 0, window_to_ms: 1, rows: [earlier], next_cursor: null }),
+    });
+  });
+  await mockFleetSocket(page, frame({ wall_time_ms: start + 4200 }));
+  await page.goto('/fleet');
+
+  const opsPanel = page.getByRole('region', { name: ko.ops.title });
+  const live = opsPanel.getByText('E-STOP: operator button');
+  const old = opsPanel.getByText('EARLIER RUN alarm');
+  await expect(live).toBeVisible();
+  await expect(old).toBeVisible();
+  const [liveBox, oldBox] = await Promise.all([live.boundingBox(), old.boundingBox()]);
+  expect(liveBox!.y).toBeLessThan(oldBox!.y);
+});
+
 test('monitor view - the alarm tab "active" shows the standing active set', async ({ page }) => {
   await mockFleetSocket(page, frame({ alarms: ACTIVE_ALARMS }));
   await page.goto('/fleet');

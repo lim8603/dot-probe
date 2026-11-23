@@ -22,7 +22,7 @@ import type {
 import { loggedOut } from '../auth/authSlice';
 import { toRobotStatus } from './fleetTypes';
 import { frameAt, type RewindFrame, type RewindWindow } from './fleetRewind';
-import type { OpsSeverityCounts } from './fleetOpsHistory';
+import { newestFirst, type OpsSeverityCounts } from './fleetOpsHistory';
 
 /**
  * Fleet slice: the live monitoring state.
@@ -586,7 +586,8 @@ const fleetSlice = createSlice({
 
     /**
      * A page of today's server list arrived (ADR-056). Appends older events to `older`, dedups
-     * against the live `timeline` and existing `older`, and keeps descending order. No `next_cursor`
+     * against the live `timeline` and existing `older`, and keeps them newest first on the wall
+     * clock, as the day's list spans fleet runs whose sim clocks each start over. No `next_cursor`
      * means today's list is fully pulled (count and list match).
      */
     opsMorePageLoaded(
@@ -597,9 +598,7 @@ const fleetSlice = createSlice({
       const seen = new Set(state.timeline.map(timelineKey));
       state.opsMore.older.forEach((e) => seen.add(timelineKey(e)));
       const fresh = rows.filter((e) => !seen.has(timelineKey(e)));
-      const merged = state.opsMore.older.concat(fresh);
-      merged.sort((a, b) => b.sim_time_ms - a.sim_time_ms);
-      state.opsMore.older = merged;
+      state.opsMore.older = newestFirst(state.opsMore.older.concat(fresh), null);
       state.opsMore.nextCursor = nextCursor;
       state.opsMore.initialized = true;
       state.opsMore.exhausted = nextCursor === null;
