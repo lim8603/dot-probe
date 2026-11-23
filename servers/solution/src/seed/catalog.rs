@@ -35,6 +35,10 @@ pub const EQUIPMENT_GEOMETRY: [&str; 2] = ["width", "depth"];
 #[serde(deny_unknown_fields)]
 pub struct RobotArchetype {
     pub id: String,
+    /// Two capitals: the model's part of a robot's serial (`RL-001`). A seed's
+    /// robots are the site's physical robots, shared by every seed that runs
+    /// the model, so the serial carries no seed and no fleet size.
+    pub code: String,
     pub name: String,
     /// The name a seed gives the models it puts into the product. English, as
     /// the product stores the names it seeds; `name` is the pack's own word.
@@ -139,8 +143,18 @@ pub(crate) struct TestElementsFile {
 
 /// Checks the catalogue against the rest of the pack.
 pub(crate) fn check_catalogue(pack: &KnowledgePack, issues: &mut Vec<PackIssue>) {
+    let mut robot_codes: BTreeMap<&str, &str> = BTreeMap::new();
     for robot in pack.robots.values() {
         let at = format!("robot {}", robot.id);
+        if !is_tag_code(&robot.code, 2) {
+            issues.push(issue(&at, "`code` is not two capitals or digits"));
+        }
+        if let Some(other) = robot_codes.insert(&robot.code, &robot.id) {
+            issues.push(issue(
+                &at,
+                format!("code `{}` is `{other}`'s too", robot.code),
+            ));
+        }
         check_head(&at, &robot.id, &robot.name, &robot.statement, issues);
         check_label(&at, &robot.label, issues);
         check_industries(&at, &robot.industry, pack, issues);

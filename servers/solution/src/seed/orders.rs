@@ -100,7 +100,7 @@ pub struct Orders {
     pub left_out: Vec<String>,
 }
 
-/// The order rules of a laid-out site. `name` is the spec's.
+/// The order rules of a laid-out site.
 ///
 /// # Errors
 /// A flow step and no `order_utilization`, `order_duration` or `order_jitter`
@@ -111,7 +111,7 @@ pub struct Orders {
     clippy::cast_precision_loss,
     reason = "periods of minutes and fleets of a few hundred robots"
 )]
-pub fn orders(name: &str, spec: &SiteSpec, site: &Site) -> Result<Orders, Vec<PackIssue>> {
+pub fn orders(spec: &SiteSpec, site: &Site) -> Result<Orders, Vec<PackIssue>> {
     let mut found = Orders {
         rules: Vec::new(),
         loads: Vec::new(),
@@ -175,7 +175,8 @@ pub fn orders(name: &str, spec: &SiteSpec, site: &Site) -> Result<Orders, Vec<Pa
             name: format!("{} -> {}", pair.from.id, pair.to.id),
             origin: pair.origin.to_owned(),
             destination: pair.destination.to_owned(),
-            payload_type: format!("{name}-{}", pair.payload),
+            // The payload's pack id, as the bundle names it: no seed in it.
+            payload_type: pair.payload.to_string(),
             period_secs: period,
             jitter_secs: (period as f64 * jitter).round() as u64,
             steps: Vec::new(),

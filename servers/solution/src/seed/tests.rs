@@ -123,6 +123,7 @@ uncertain = true
 const ROBOTS: &str = r#"
 [[robot]]
 id = "roll_lift"
+code = "RL"
 name = "Roll lift carrier"
 label = "Roll lift carrier"
 size_class = "large"
@@ -961,5 +962,17 @@ fn an_equipment_code_is_three_capitals_or_digits() {
     assert_one(
         &pack_issues(equipment, "code = \"OVN\"", "code = \"OV\""),
         "`code` is not three capitals or digits",
+    );
+}
+
+#[test]
+fn a_robot_code_is_two_capitals_or_digits() {
+    assert_one(
+        &pack_issues(robots, "code = \"RL\"", "code = \"rl\""),
+        "robot roll_lift: `code` is not two capitals or digits",
+    );
+    assert_one(
+        &pack_issues(robots, "code = \"RL\"", "code = \"RLT\""),
+        "`code` is not two capitals or digits",
     );
 }

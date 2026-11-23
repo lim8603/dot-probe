@@ -96,7 +96,7 @@ fn main() -> anyhow::Result<()> {
     );
     let seed = bundle(&name, &spec, &pack, &site, (OVERLAY, BACKGROUND))
         .map_err(|i| issues("the bundle", &i))?;
-    let orders = orders(&name, &spec, &site).map_err(|i| issues("the orders", &i))?;
+    let orders = orders(&spec, &site).map_err(|i| issues("the orders", &i))?;
 
     let mut by_basis = String::new();
     for (class, n) in &spec_report.by_basis {
