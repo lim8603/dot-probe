@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#485)** — §0 Done(Lux #441) · §A 모두 Done(A1 · A3 · A7 큰 맵 확인 #485) · §B B1 · B3 · B4 · B5 Done · B2 = 공통 셸 재설계 때 · §C C1 · C2 · C3 · C4 · C6 Done · C5 남음(OrderDialog 단계 나누기 = Master 결정 대기) · §D D1 · D2 · D4 Done · D3 거절 사유 Done(나머지 필드 = 그 화면을 손질할 때) · 남은 일 = C5(Master 결정 대기) · 전후 사진첩 Master 검수 = v5 게시 #484(https://claude.ai/artifact/1gKU1Ds8VDDmnxMyggibGb · 댓글 대기) · §C C3 Done #485(Master #441 「너무 많으니 적당히 고친 후에 내가 보자」) · 대조 = Lux #465 |
+| 상태 | **Done (#485)** — Master #484 「가능한 건 전부 처리하고 닫자」 · §0 · §A · §B(B2 제외) · §C(C5 제외) · §D Done · 마감 고침 Lux `5c98939b` · `4fcf46a3` · merge `132f62e1`(접근성 치명 + 심각 238 → 37 · 같은 26 화면 136 → 15 · 사이드바 list 140 → 0 · 사진첩 v7) · **남은 것의 주인**: Master 결정 넷(휴머노이드 아이콘 · 주문 추가 첫 탭 = C5 · 로그인 별 · 「실험」 화면 = `project_state.md` ❓) · B2 = 공통 셸 재설계 때 · 남은 접근성 37(상태 칩 채움색 = 토큰 결정 · 표시 옵션 체크 칸 nested 7 = 체크 아이콘 등재 필요 · 낱개) = Lux 다음 조각(🖌) |
 | 담당 | Lux(프런트엔드 좌석 · worktree `dot-probe-lux`) · 서버 계약 조각 = 메인 · 검증 = Sage |
 | Milestone | MS-007 Solution Client |
 | Intent | INT-005 |
