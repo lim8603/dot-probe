@@ -116,16 +116,14 @@ async fn carry(inbound: TcpStream, (host, port): (String, u16), link: Links) {
 /// faded and came back; the robot finds the silence by its own keep-alive. Bytes
 /// are never dropped from the middle of a stream: that would break the stream in
 /// a way no real link does.
+///
+/// A read begun while the way was up can end after it went silent: what it brought
+/// is held until the way is up again, as bytes the link had not yet carried.
 async fn pump(from: &mut OwnedReadHalf, to: &mut OwnedWriteHalf, state: impl Fn() -> LinkState) {
     let mut buf = vec![0_u8; 16 * 1024];
     loop {
-        match state() {
-            LinkState::Disconnected => return,
-            LinkState::Silent => {
-                tokio::time::sleep(WATCH).await;
-                continue;
-            }
-            LinkState::Up => {}
+        if !until_up(&state).await {
+            return;
         }
         // A read still waiting after a watch is let go to look at the link again:
         // a TCP read is cancel-safe, so nothing is lost by it.
@@ -135,10 +133,22 @@ async fn pump(from: &mut OwnedReadHalf, to: &mut OwnedWriteHalf, state: impl Fn(
         match read {
             Ok(0) | Err(_) => return,
             Ok(n) => {
-                if to.write_all(&buf[..n]).await.is_err() {
+                if !until_up(&state).await || to.write_all(&buf[..n]).await.is_err() {
                     return;
                 }
             }
+        }
+    }
+}
+
+/// Waits while the way, as `state` reads it, is silent: true once it is up, false
+/// once it is cut.
+async fn until_up(state: &impl Fn() -> LinkState) -> bool {
+    loop {
+        match state() {
+            LinkState::Disconnected => return false,
+            LinkState::Silent => tokio::time::sleep(WATCH).await,
+            LinkState::Up => return true,
         }
     }
 }
@@ -311,6 +321,54 @@ mod tests {
             .expect("held bytes pass once up")
             .unwrap();
         assert_eq!(&buf, b"held");
+    }
+
+    /// Both ends of one loopback connection: the one dialled, the one accepted.
+    async fn connected() -> (TcpStream, TcpStream) {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let dialled = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let (accepted, _) = listener.accept().await.unwrap();
+        (dialled, accepted)
+    }
+
+    #[tokio::test]
+    async fn bytes_a_waiting_read_brings_after_the_way_goes_silent_are_held_until_up() {
+        let (mut broker, broker_side) = connected().await;
+        let (mut robot, robot_side) = connected().await;
+        let state = std::sync::Arc::new(std::sync::Mutex::new(LinkState::Up));
+        let read_state = state.clone();
+        tokio::spawn(async move {
+            let (mut from, _keep_from) = broker_side.into_split();
+            let (_keep_to, mut to) = robot_side.into_split();
+            pump(&mut from, &mut to, move || *read_state.lock().unwrap()).await;
+        });
+        // The pump is inside a read begun while the way was up.
+        tokio::time::sleep(WATCH / 2).await;
+
+        *state.lock().unwrap() = LinkState::Silent;
+        broker.write_all(b"cancel").await.unwrap();
+        let mut buf = [0_u8; 6];
+        assert!(
+            tokio::time::timeout(WATCH * 5, robot.read_exact(&mut buf))
+                .await
+                .is_err(),
+            "nothing reaches the robot while the way down is silent"
+        );
+
+        *state.lock().unwrap() = LinkState::Up;
+        tokio::time::timeout(Duration::from_secs(2), robot.read_exact(&mut buf))
+            .await
+            .expect("held bytes pass once up")
+            .unwrap();
+        assert_eq!(&buf, b"cancel");
+        let mut more = [0_u8; 1];
+        assert!(
+            tokio::time::timeout(WATCH * 3, robot.read(&mut more))
+                .await
+                .is_err(),
+            "they pass once"
+        );
     }
 
     #[test]
