@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { APIRequestContext, Page } from '@playwright/test';
-import { FLEET_WS_URL, apiToken, fleetRoute } from './helpers';
+import { DOWN_FLEET_WS_URL, FLEET_WS_URL, apiToken, fleetRoute, refuseDownFleet } from './helpers';
 import { expect, test } from './fixtures';
 
 const ko = JSON.parse(
@@ -119,8 +119,13 @@ test('policy form - a refusal naming an option is shown beside that option, on t
   await expect(page.getByTestId('edit-toggle-bar')).toBeVisible();
 });
 
-/** Serves the solution as running on the e2e fleet address, and that fleet's applied policy. */
-async function runningOnFleet(page: Page, id: string, applied: Record<string, unknown>) {
+/** Serves the solution as running on the fleet at `urls` (main first), and the e2e fleet's applied policy. */
+async function runningOnFleet(
+  page: Page,
+  id: string,
+  applied: Record<string, unknown>,
+  urls: readonly string[] = [FLEET_WS_URL],
+) {
   await page.route(new RegExp(`/api/v1/solutions/${id}$`), async (route) => {
     if (route.request().method() !== 'GET') return route.fallback();
     const response = await route.fetch();
@@ -128,7 +133,7 @@ async function runningOnFleet(page: Page, id: string, applied: Record<string, un
     return route.fulfill({ response, json: { ...body, state: 'RunningSimulation' } });
   });
   await page.route(new RegExp(`/api/v1/solutions/${id}/fleet-console$`), (route) =>
-    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ urls: [FLEET_WS_URL] }) }),
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ urls }) }),
   );
   await page.route(fleetRoute('policy/applied$'), (route) => {
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
@@ -180,6 +185,37 @@ test('policy form - a running solution sets the fleet values beside its own wher
   await expect(bootNote).toContainText(words.options.restart.quarantine.values.off);
   await expect(bootNote).toContainText(words.bootFrom.policy);
   await expect(row(page, 'restart.quarantine').locator('[data-policy-note="applied"]')).toHaveCount(0);
+});
+
+test('policy form - with the main fleet down, the backup that took over is compared', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const name = 'e2e-policy-backup';
+  cleanup.track('solutions', name);
+  await cleanup.reclaim();
+  const { id } = await seedDraft(request, name, { traffic: { laden: 'holds' } });
+  await refuseDownFleet(page);
+  await runningOnFleet(
+    page,
+    id,
+    {
+      applied_at_ms: Date.UTC(2026, 10, 22, 4, 0),
+      ignored: [],
+      policy: FULL_DEFAULTS,
+      route_cost: {},
+      solution: id,
+      stop_unstarted: 'cancel',
+    },
+    [DOWN_FLEET_WS_URL, FLEET_WS_URL],
+  );
+  await openPolicies(page, id);
+
+  await expect(page.locator('[data-policy-status="applied"]')).toBeVisible();
+  await expect(row(page, 'traffic.laden').locator('[data-policy-note="applied"]')).toContainText(
+    words.options.traffic.laden.values.gives_way,
+  );
 });
 
 test('policy form - a fleet running another solution is not compared', async ({ page, request, cleanup }) => {

@@ -2,8 +2,7 @@ import { useEffect, useState } from 'react';
 import { apiClient, currentFleetToken } from '../../api/client';
 import type { components } from '../../api/generated';
 import type { components as fleetComponents } from '../../api/generatedFleet';
-import { fleetRequest } from '../fleet/fleetRest';
-import { fleetHttpBase } from '../fleet/orderApi';
+import { askFleet, fleetRequest } from '../fleet/fleetRest';
 import { consoleUrlsOf } from '../fleet/useLiveSolutions';
 
 type FleetConsole = components['schemas']['FleetConsole'];
@@ -26,8 +25,8 @@ export type AppliedPolicy =
 
 /**
  * Reads `GET /policy/applied` from the fleet that runs `solutionId`, found through the solution's
- * `fleet-console` answer as monitoring finds it. Read once per solution and run state: the policy a
- * fleet holds changes only with a handover.
+ * `fleet-console` answer as monitoring finds it: the main first, then a backup that took the floor
+ * over. Read once per solution and run state: the policy a fleet holds changes only with a handover.
  */
 export function useAppliedPolicy(solutionId: string, running: boolean): AppliedPolicy {
   const [result, setResult] = useState<{ key: string; value: AppliedPolicy } | null>(null);
@@ -50,10 +49,14 @@ export function useAppliedPolicy(solutionId: string, running: boolean): AppliedP
         settle({ state: 'failed', reason: urls === null ? 'fleet-console' : 'token' });
         return;
       }
-      const response = await fleetRequest('/policy/applied', token, { signal }, fleetHttpBase(urls[0]));
-      const body = (await response.json()) as AppliedPolicyBody;
-      const ours = typeof body.solution === 'string' && body.solution.toLowerCase() === solutionId.toLowerCase();
-      settle(ours ? { state: 'ok', body } : { state: 'other' });
+      const isOurs = (body: AppliedPolicyBody) =>
+        typeof body.solution === 'string' && body.solution.toLowerCase() === solutionId.toLowerCase();
+      const read = async (base: string) => {
+        const response = await fleetRequest('/policy/applied', token, { signal }, base);
+        return (await response.json()) as AppliedPolicyBody;
+      };
+      const { value: body } = await askFleet(urls, read, isOurs);
+      settle(isOurs(body) ? { state: 'ok', body } : { state: 'other' });
     })().catch((error: unknown) => {
       settle({ state: 'failed', reason: error instanceof Error ? error.message : String(error) });
     });

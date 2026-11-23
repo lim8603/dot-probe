@@ -20,8 +20,7 @@ import { useTranslation } from 'react-i18next';
 import { currentFleetToken } from '../../api/client';
 import EmptyState from '../../components/EmptyState';
 import { fs } from '../../theme/tokens';
-import { FleetRequestError } from '../fleet/fleetRest';
-import { fleetHttpBase } from '../fleet/orderApi';
+import { askFleet, FleetRequestError } from '../fleet/fleetRest';
 import RunningSolutionPicker from '../fleet/RunningSolutionPicker';
 import { loadPickedLive, pickLive, savePickedLive, useLiveSolutions, type LiveSolution } from '../fleet/useLiveSolutions';
 import {
@@ -53,29 +52,37 @@ interface Endings {
  * The floor's order endings over `days`, and over twice that for the period before.
  *
  * Read from the floor's own fleet, not the one the monitor last connected to: a site may run a
- * fleet per floor. A failed read of the doubled window leaves the period before out rather than
- * the whole card.
+ * fleet per floor. Its main is asked first, then a backup that took the floor over, and the
+ * doubled window comes from whichever answered so both counts share one ledger. A failed read of
+ * the doubled window leaves the period before out rather than the whole card.
  */
 function useOrderEndings(live: LiveSolution | null, days: Period): Endings {
   const liveId = live?.id ?? null;
-  // Null when the floor's fleet address could not be read: another floor's fleet would answer.
-  const url = live?.consoleUrls?.[0] ?? null;
-  const floor = `${liveId}|${url}`;
+  // Empty when the floor's fleet address could not be read: another floor's fleet would answer.
+  const urls = live?.consoleUrls?.join('\n') ?? '';
+  const floor = `${liveId}|${urls}`;
   const [result, setResult] = useState<(Omit<Endings, 'loading'> & { floor: string; days: Period }) | null>(null);
   useEffect(() => {
-    if (!liveId || !url) return undefined;
+    if (!liveId || !urls) return undefined;
     let alive = true;
-    const base = fleetHttpBase(url);
     const token = currentFleetToken() ?? '';
-    void Promise.allSettled([
-      fetchOrderEndings(base, token, days),
-      fetchOrderEndings(base, token, Math.min(days * 2, MAX_ENDING_DAYS)),
-    ]).then(([current, wide]) => {
-      if (!alive) return;
-      if (current.status === 'rejected') {
-        const reason: unknown = current.reason;
+    const at = `${liveId}|${urls}`;
+    const both = async (base: string) => {
+      const [current, wide] = await Promise.allSettled([
+        fetchOrderEndings(base, token, days),
+        fetchOrderEndings(base, token, Math.min(days * 2, MAX_ENDING_DAYS)),
+      ]);
+      if (current.status === 'rejected') throw current.reason;
+      return { current: current.value, wide: wide.status === 'fulfilled' ? wide.value : null };
+    };
+    void askFleet(urls.split('\n'), both).then(
+      ({ value }) => {
+        if (alive) setResult({ floor: at, days, ...value, error: null });
+      },
+      (reason: unknown) => {
+        if (!alive) return;
         setResult({
-          floor: `${liveId}|${url}`,
+          floor: at,
           days,
           current: null,
           wide: null,
@@ -84,22 +91,14 @@ function useOrderEndings(live: LiveSolution | null, days: Period): Endings {
               ? 'ledgerOff'
               : { detail: reason instanceof Error ? reason.message : String(reason) },
         });
-        return;
-      }
-      setResult({
-        floor: `${liveId}|${url}`,
-        days,
-        current: current.value,
-        wide: wide.status === 'fulfilled' ? wide.value : null,
-        error: null,
-      });
-    });
+      },
+    );
     return () => {
       alive = false;
     };
-  }, [liveId, url, days]);
+  }, [liveId, urls, days]);
 
-  if (liveId && !url) return { loading: false, current: null, wide: null, error: 'ledgerOff' };
+  if (liveId && !urls) return { loading: false, current: null, wide: null, error: 'ledgerOff' };
   // While another period loads the last counts stay, labelled by their own window; another floor's
   // counts never show under this floor's name.
   const mine = result?.floor === floor ? result : null;
