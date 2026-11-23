@@ -31529,6 +31529,91 @@ pub(crate) mod tests {
         );
     }
 
+    /// A fleet restarted again before the robot on its wait move reported to
+    /// it writes the route it read back to the ledger again: the run after it
+    /// holds the way the robot was sent, not one planned anew from where the
+    /// robot stands, which may cross other zones than the robot was let into.
+    #[test]
+    fn a_kept_route_outlasts_a_second_restart_before_the_robot_reports() {
+        let (mut before, going) = on_its_way(push_core(), "B");
+        let idle = Uuid::new_v4();
+        let d = before.begin_tick(&[input(going, 0.0, 0.0, false), input(idle, 10.0, 0.0, true)]);
+        let aside = d
+            .dispatches
+            .iter()
+            .find(|d| d.robot_id == idle)
+            .expect("moved aside")
+            .task_uuid;
+        before.confirm_dispatch(aside, idle);
+        let driving = RobotInput {
+            reported_task: Some(aside),
+            reported_executing: Some(aside),
+            ..input(idle, 10.0, 0.0, false)
+        };
+        before.begin_tick(&[input(going, 0.0, 0.0, false), driving.clone()]);
+        let route = before
+            .routes
+            .get(&idle)
+            .cloned()
+            .expect("the move holds a route");
+
+        let mut between = push_core();
+        between.restore(through_the_ledger(&before, &[]));
+        between.begin_tick(&[]);
+        between.finish_tick();
+        let kept = between
+            .fleet_state_rows()
+            .into_iter()
+            .find(|row| row.robot_id == idle && row.kind == "own_move")
+            .and_then(|row| row.body.get("route").cloned());
+        assert_eq!(kept, Some(serde_json::json!([aside, route])));
+
+        let mut core = push_core();
+        core.restore(through_the_ledger(&between, &[]));
+        core.begin_tick(&[driving]);
+        assert_eq!(core.routes.get(&idle), Some(&route));
+    }
+
+    /// A robot told to stop charging just before the fleet restarts, whose
+    /// answer the restart lost, has its charger let go once the stop's bound
+    /// runs out after the restart, as it would have without one.
+    #[test]
+    fn a_stopped_charge_whose_answer_a_restart_lost_lets_the_charger_go() {
+        let robot = Uuid::new_v4();
+        let mut before = charge_core();
+        before.begin_tick(&[charge_input(robot, 0.0, 0.0, true, 0.2, vec![])]);
+        before
+            .charge_assignments
+            .get_mut(&robot)
+            .expect("a charge cycle")
+            .stage = ChargeStage::Charging;
+        let full = charge_input(robot, 20.0, 0.0, false, 0.95, vec![]);
+        before.begin_tick(std::slice::from_ref(&full));
+        assert_eq!(
+            before.charge_assignments[&robot].stage,
+            ChargeStage::Releasing
+        );
+
+        let mut core = charge_core();
+        core.restore(through_the_ledger(&before, &[]));
+        assert_eq!(
+            core.charge_assignments.get(&robot).map(|a| a.stage),
+            Some(ChargeStage::Releasing)
+        );
+        for _ in 0..(HANDSHAKE_STOP_MARGIN_MS / DEFAULT_TICK_DT_MS) {
+            core.begin_tick(std::slice::from_ref(&full));
+        }
+        assert!(
+            core.charge_assignments.contains_key(&robot),
+            "within the bound"
+        );
+        core.begin_tick(std::slice::from_ref(&full));
+        assert!(
+            !core.charge_assignments.contains_key(&robot),
+            "let go past the bound"
+        );
+    }
+
     /// A robot told to let its work go to give way, answering only after the
     /// fleet restarted, is giving way: its answer is not the work failing,
     /// and it is moved to the wait node it was to give way at.
