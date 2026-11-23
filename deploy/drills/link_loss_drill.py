@@ -108,6 +108,9 @@ ON_HUB_M = 1.5
 FADE_FROM_HUB_M = 6.7
 # How far a robot standing still may seem to move, m: the simulated pose is exact.
 STILL_M = 0.01
+# How much a standing robot's battery must rise to read as charging, 0 – 1: a
+# charge is work done standing, a stop on the way to the charger is not.
+CHARGING_RISE = 0.005
 LINK_LOST = "FLEET_LINK_LOST"
 COMMS_LOST = "robot_comms_lost"
 PROTECTIVE = ("SAFETY_FIELD_HW_PROTECTIVE", "SAFETY_FIELD_SW_PROTECTIVE")
@@ -139,7 +142,8 @@ class World:
         self.tasks = defaultdict(set)
         self.task_seen: dict[tuple[str, str], float] = {}
         self.attached: dict[str, list[str]] = defaultdict(list)
-        self.still_since: dict[str, tuple[float, float, float]] = {}
+        # When each robot holding a task stopped: (t, x, y, battery).
+        self.still_since: dict[str, tuple[float, float, float, float]] = {}
         # When an alarm last stood on each robot, by serial.
         self.alarmed_at: dict[str, float] = {}
         self.unexplained: list[tuple[float, str, float]] = []
@@ -191,7 +195,8 @@ class World:
         Standing is read off the pose, not the velocity: an unheard robot's frames
         repeat the velocity it last reported, often not zero. The quiet is counted
         from the later of when the robot stopped and when an alarm last stood on it,
-        so an alarm lowered as the robot sets off again explains the stop it had. An
+        so an alarm lowered as the robot sets off again explains the stop it had. A
+        robot whose battery rises as it stands is charging, at work, not stopped. An
         alarm on another robot explains nothing here: a robot held up behind one is
         alarmed itself once its comms or its drive stall time out.
         """
@@ -205,14 +210,16 @@ class World:
                 self.still_since.pop(serial, None)
                 continue
             since = self.still_since.get(serial)
-            if since is None or math.hypot(r["x"] - since[1], r["y"] - since[2]) > STILL_M:
-                self.still_since[serial] = (t, r["x"], r["y"])
+            battery = float(r.get("battery") or 0.0)
+            if (since is None or math.hypot(r["x"] - since[1], r["y"] - since[2]) > STILL_M
+                    or battery >= since[3] + CHARGING_RISE):
+                self.still_since[serial] = (t, r["x"], r["y"], battery)
                 continue
             if t - max(since[0], self.alarmed_at.get(serial, 0.0)) >= self.still_s:
                 self.unexplained.append((t, serial, t - since[0]))
                 self.say(f"{serial} stands {t - since[0]:.0f} s on its task, "
                          f"{self.still_s:.0f} s of it with no alarm standing")
-                self.still_since[serial] = (t, r["x"], r["y"])
+                self.still_since[serial] = (t, r["x"], r["y"], battery)
 
     def at(self, serial: str, node: str) -> bool:
         r = self.robot.get(serial)

@@ -89,6 +89,12 @@
 #
 #   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -NoPatrol -RobotModels dev-amr-charge-gauge.toml,dev-amr-charge-gauge.toml
 #
+# Where each robot starts: -RobotStarts gives x:y in metres per robot in roster
+# order, an empty entry keeping the robot's own, so a robot can wait at a node off
+# the others' ways from the start. A model that names its start still starts there.
+#
+#   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -NoPatrol -RobotModels dev-amr-charge.toml,dev-amr.toml -RobotStarts ",3:20"
+#
 # An outside roster: -Roster names a roster in robot-sim's own shape, one [[robots]]
 # table a robot with its id, model and start (the seed generator writes one for its
 # site, TASK-220), and the stack runs those robots instead of the two. It adds the
@@ -143,6 +149,7 @@ param(
     [string]$RobotEquipment = "", # (with -Conduit) the simulated equipment at every port: normal | stall:N | error:N | silent | misplaced; comma-separated, one per robot in roster order
     [switch]$Fork,        # (with -Conduit) the first robot is the fork model (deploy/robot-sim/dev-fork.toml)
     [string]$RobotModels = "", # (with -Conduit) a deploy/robot-sim model per robot in roster order, comma-separated
+    [string]$RobotStarts = "", # (with -Conduit) where each robot starts in roster order, x:y in metres, comma-separated; an empty entry keeps the robot's own
     [string]$Roster = "",  # (with -Conduit) an outside roster ([[robots]] id, model, start, body) run instead of the two dev robots
     [string]$Signal = "",  # (with -Conduit) a wireless field (deploy/robot-sim/signal-*.toml) the robots read their link from; below its drop line a robot's link fades (ADR-110)
     [string]$SwInstanceId = "", # the fleet's install on Solution's ledger (PROBE_SW_INSTANCE_ID), for a host with more than one in use
@@ -173,6 +180,21 @@ foreach ($file in $robotModelFiles) {
         Write-Host "-RobotModels: no deploy/robot-sim/$file" -ForegroundColor Red; exit 1
     }
 }
+if ($RobotStarts -and -not $Conduit) { Write-Host "-RobotStarts places the drive simulator's robots: add -Conduit" -ForegroundColor Red; exit 1 }
+if ($RobotStarts -and $Roster) { Write-Host "-Roster names each robot's start: drop -RobotStarts" -ForegroundColor Red; exit 1 }
+# Empty entries stay, so ",3:20" moves the second robot only. Each start as the
+# roster writes it, a float on either axis.
+$robotStartLines = @(($RobotStarts -split ',') | ForEach-Object {
+    $entry = $_.Trim()
+    if (-not $entry) { "" }
+    elseif ($entry -match '^(-?\d+(?:\.\d+)?)\s*:\s*(-?\d+(?:\.\d+)?)$') {
+        $x = if ($Matches[1].Contains('.')) { $Matches[1] } else { "$($Matches[1]).0" }
+        $y = if ($Matches[2].Contains('.')) { $Matches[2] } else { "$($Matches[2]).0" }
+        "start = { x = $x, y = $y }"
+    } else {
+        Write-Host "-RobotStarts: '$entry' is not x:y in metres" -ForegroundColor Red; exit 1
+    }
+})
 
 # The two virtual robots: stable ids let the fleet name them in
 # CONDUIT_MQTT_ROBOTS and the crib reference them. Each starts on a world node
@@ -184,6 +206,8 @@ $simRobots = @(
 )
 $repo = Split-Path -Parent $PSScriptRoot
 foreach ($r in $simRobots) { $r.Model = Join-Path $repo "deploy\robot-sim\dev-amr.toml"; $r.Start = "start = { x = $($r.X).0, y = $($r.Y).0 }" }
+if ($robotStartLines.Count -gt $simRobots.Count) { Write-Host "-RobotStarts: $($robotStartLines.Count) starts for $($simRobots.Count) robots" -ForegroundColor Red; exit 1 }
+for ($i = 0; $i -lt $robotStartLines.Count; $i++) { if ($robotStartLines[$i]) { $simRobots[$i].Start = $robotStartLines[$i] } }
 # An outside roster's robots, read line by line from the shape robot-sim takes: each
 # [[robots]] table's id, model, start, body, side margin and start charge, the last
 # four kept as written. The simulated world places only a robot with a body (ADR-101), so dropping
