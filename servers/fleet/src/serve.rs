@@ -4073,6 +4073,13 @@ async fn order_endings_handler(
             return with_cors((StatusCode::INTERNAL_SERVER_ERROR, "query failed").into_response());
         }
     };
+    let held_since_ms = match ledger.held_since_ms().await {
+        Ok(ms) => u64::try_from(ms).unwrap_or(0),
+        Err(e) => {
+            tracing::warn!("/orders/endings held range query failed: {e}");
+            return with_cors((StatusCode::INTERNAL_SERVER_ERROR, "query failed").into_response());
+        }
+    };
     let count = |n: i64| u64::try_from(n).unwrap_or(0);
     let act = |kind: &str| match kind {
         crate::ledger::EVENT_PAYLOAD_RESUMED => "resumed",
@@ -4081,6 +4088,7 @@ async fn order_endings_handler(
     };
     let body = crate::wire::OrderEndingTally {
         days,
+        held_since_ms,
         endings: endings
             .into_iter()
             .map(|e| crate::wire::OrderEndingCount {

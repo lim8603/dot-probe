@@ -1364,6 +1364,15 @@ export interface components {
             days: number;
             /** @description Orders that ended alike, most first. */
             endings: components["schemas"]["OrderEndingCount"][];
+            /**
+             * Format: int64
+             * @description Every order that ended from this instant on is counted, in ms since
+             *     the Unix epoch: the later of where the ledger's retention reaches and
+             *     its earliest order. A window starting before it holds only part of its
+             *     orders and counts the rest as none, so it is no whole period to
+             *     compare against.
+             */
+            held_since_ms: number;
         };
         /**
          * @description One order the fleet is carrying, as the console's order lane lists it.

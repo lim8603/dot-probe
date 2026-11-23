@@ -2454,6 +2454,7 @@
         "description": "`GET /orders/endings` response: how orders ended over the last `days`\n(TASK-169), from the order ledger.",
         "required": [
           "days",
+          "held_since_ms",
           "endings",
           "acts"
         ],
@@ -2477,6 +2478,12 @@
               "$ref": "#/components/schemas/OrderEndingCount"
             },
             "description": "Orders that ended alike, most first."
+          },
+          "held_since_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Every order that ended from this instant on is counted, in ms since\nthe Unix epoch: the later of where the ledger's retention reaches and\nits earliest order. A window starting before it holds only part of its\norders and counts the rest as none, so it is no whole period to\ncompare against.",
+            "minimum": 0
           }
         }
       },

@@ -1322,6 +1322,12 @@ pub struct HeldMissionSettled {
 pub struct OrderEndingTally {
     /// The window, in days back from now.
     pub days: u32,
+    /// Every order that ended from this instant on is counted, in ms since
+    /// the Unix epoch: the later of where the ledger's retention reaches and
+    /// its earliest order. A window starting before it holds only part of its
+    /// orders and counts the rest as none, so it is no whole period to
+    /// compare against.
+    pub held_since_ms: u64,
     /// Orders that ended alike, most first.
     pub endings: Vec<OrderEndingCount>,
     /// People's acts on held orders, by what held them.

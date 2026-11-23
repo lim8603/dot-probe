@@ -1041,6 +1041,24 @@ impl Ledger {
         ))
     }
 
+    /// The instant from which every order that ended is still in the ledger,
+    /// in ms since the Unix epoch. A tally reaching further back counts orders
+    /// it cannot see as none, so a reader must not take it for a whole window.
+    ///
+    /// # Errors
+    ///
+    /// Any database error.
+    pub async fn held_since_ms(&self) -> Result<i64, sqlx::Error> {
+        let (now_ms, earliest_ms): (i64, Option<i64>) = sqlx::query_as(
+            "SELECT (extract(epoch FROM now()) * 1000)::bigint, \
+                    (extract(epoch FROM min(received_at)) * 1000)::bigint \
+               FROM ledger.orders",
+        )
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(held_since(now_ms, self.retention_days, earliest_ms))
+    }
+
     /// Delete up to `limit` orders that finished more than the retention period
     /// ago, their events with them. An unfinished order is never touched, and
     /// neither is one with a status event the upstream was never sent: it has
@@ -1595,9 +1613,35 @@ pub fn describe_url(url: &str) -> String {
     }
 }
 
+/// See [`Ledger::held_since_ms`]: the later of two bounds. Orders that ended
+/// before the retention period may have been swept. Before the earliest order
+/// the ledger holds it may not have been recording: every order is written
+/// before it is accepted (ADR-077), so none after that one is missing. A
+/// ledger with no order vouches for nothing before now.
+fn held_since(now_ms: i64, retention_days: u32, earliest_received_ms: Option<i64>) -> i64 {
+    const DAY_MS: i64 = 86_400_000;
+    let swept_before = now_ms.saturating_sub(i64::from(retention_days).saturating_mul(DAY_MS));
+    earliest_received_ms.map_or(now_ms, |earliest| earliest.max(swept_before))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{HOST_SWITCH_CODE, PreviousRun, boot_alarms, describe_url, snake_name};
+    use super::{HOST_SWITCH_CODE, PreviousRun, boot_alarms, describe_url, held_since, snake_name};
+
+    /// A ledger running longer than its retention holds back to where the
+    /// sweep reaches; a younger one only back to its earliest order.
+    #[test]
+    fn a_ledger_holds_back_to_its_sweep_or_its_first_order() {
+        const DAY_MS: i64 = 86_400_000;
+        let now = 100 * DAY_MS;
+        assert_eq!(held_since(now, 7, Some(10 * DAY_MS)), 93 * DAY_MS);
+        assert_eq!(held_since(now, 7, Some(97 * DAY_MS)), 97 * DAY_MS);
+        assert_eq!(
+            held_since(now, 7, None),
+            now,
+            "no order vouches for nothing"
+        );
+    }
 
     const V: &str = "1.0.0";
 

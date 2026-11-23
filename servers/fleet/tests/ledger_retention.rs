@@ -347,3 +347,46 @@ async fn a_finished_order_is_answered_within_retention_only() {
         .expect("inside a month");
     assert_eq!(answer.report.order_id, new_id);
 }
+
+/// The ledger vouches for its orders only back to where its retention
+/// reaches, so a tally over twice that window is not read as two whole
+/// periods; with a longer retention it reaches back past its oldest order.
+#[tokio::test]
+async fn the_ledger_says_how_far_back_it_holds_every_order() {
+    const DAY_MS: i64 = 86_400_000;
+    /// Room for the database's clock and the test's to differ.
+    const SLACK_MS: i64 = 60_000;
+    let Some(pool) = ledger().await else {
+        return;
+    };
+    let _one_at_a_time = SWEEP.lock().await;
+    let order_id = finished_order(&pool, &external_id(), 10, true).await;
+    sqlx::query(
+        "UPDATE ledger.orders SET received_at = now() - make_interval(days => 10) \
+          WHERE order_id = $1",
+    )
+    .bind(order_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let now_ms = i64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis(),
+    )
+    .unwrap();
+
+    let week = Ledger::from_pool(pool.clone()).with_retention_days(7);
+    let held = week.held_since_ms().await.unwrap();
+    assert!(
+        (held - (now_ms - 7 * DAY_MS)).abs() < SLACK_MS,
+        "held back to the sweep, not 14 days: {held}"
+    );
+    let year = Ledger::from_pool(pool.clone()).with_retention_days(365);
+    let held = year.held_since_ms().await.unwrap();
+    assert!(
+        held <= now_ms - 10 * DAY_MS + SLACK_MS,
+        "back to its oldest order: {held}"
+    );
+}

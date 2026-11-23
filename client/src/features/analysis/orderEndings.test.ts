@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { actRows, changeText, endingTotals, type OrderEndingTally, unfinishedRows } from './orderEndings';
 
-const tally = (partial: Partial<OrderEndingTally>): OrderEndingTally => ({ days: 7, acts: [], endings: [], ...partial });
+const tally = (partial: Partial<OrderEndingTally>): OrderEndingTally => ({ days: 7, held_since_ms: 0, acts: [], endings: [], ...partial });
 
 describe('actRows', () => {
   it('groups acts by what held the order, most first, with the period before from the doubled window', () => {
