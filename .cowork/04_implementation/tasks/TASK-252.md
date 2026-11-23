@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#478) — S0 Done #475 · S1 Done #477** · 다음 = S2 확인(메인 · Pulse 판) |
+| 상태 | **Done (#485)** — S0 Done #475 · S1 Done #477 · **S2 Done #485** = 50 대 기준선 판 050b 매니페스트(`storages/bench/run-050b/manifest.json`)에서 관제 적용 정책 = 시드 솔루션 정책(같음 · `ignored` 0 · 솔루션 `58e5d3b0`) · 폼 저장은 S1 e2e |
 | Milestone | MS-007 Solution Client |
 | 담당 | 계약 · Solution · 관제 = Forge(메인) · 콘솔 화면 = Lux · 검증 = Sage |
 | 근거 | 조사 = 세션 로그 #470 「옵션 ↔ GUI 조사 결과」(Master 「지금까지 옵션처리하라고 했던 게 GUI 에도 전부 반영된 것인지 조사」 → 「좋아, 신설해」) · 솔루션 정책 파서 = `servers/fleet/src/site_policy.rs` · 지금 화면 = `client/src/features/solution/SolutionDetailView.tsx`(「정책」 탭 = JSON 원문 입력) |
