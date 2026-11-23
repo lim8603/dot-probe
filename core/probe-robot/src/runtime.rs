@@ -773,7 +773,7 @@ impl RobotRuntime {
         let moving = target.ground_speed() > 0.0;
         self.overlay = DriveOverlay {
             regen_mps2: envelope.max_regen_accel,
-            field_speed_mps: f64::INFINITY,
+            ..DriveOverlay::OPEN
         };
         let Some(fields) = self.fields.as_mut() else {
             self.speed_held = SpeedHeld::default();
@@ -857,8 +857,35 @@ impl RobotRuntime {
         (self.payload.report(), self.payload.generation())
     }
 
+    /// The top speed `safety` and the pack's derate in `envelope` leave the robot below
+    /// what its profile and payload allow, m/s; infinite where they hold it no lower.
+    ///
+    /// The product the robot drives by: the command scaled and capped by the raised
+    /// alarms' speed limit, then by the derate in the shaper. A low pack slows the
+    /// robot both ways, through its derate and through the alarm grade its charge
+    /// raises.
+    fn lowered_top(&self, safety: &SafetySpeedLimit, envelope: MotionEnvelope) -> f64 {
+        let top = self
+            .shaper
+            .profile()
+            .max_linear_speed
+            .min(envelope.max_speed);
+        let derate = if envelope.velocity_factor.is_nan() {
+            0.0
+        } else {
+            envelope.velocity_factor.clamp(0.0, 1.0)
+        };
+        let lowered = safety.apply(&VelocityCommand::new(top, 0.0)).linear * derate;
+        if lowered < top {
+            lowered
+        } else {
+            f64::INFINITY
+        }
+    }
+
     /// What the last tick drove by beside the payload limits: the battery's
-    /// regeneration limit and the speed the field sets allowed.
+    /// regeneration limit, the speed the field sets allowed and the top speed the
+    /// battery and the raised alarms left the robot.
     #[must_use]
     pub const fn drive_overlay(&self) -> DriveOverlay {
         self.overlay
@@ -1877,6 +1904,8 @@ impl RobotRuntime {
         if !fields_stepped {
             self.step_fields(&VelocityCommand::ZERO, envelope, delta_ms);
         }
+        // Standing too: a fleet plans the trip it sends the robot on before it sets off.
+        self.overlay.battery_speed_mps = self.lowered_top(&safety_limit, envelope);
         if !starting {
             self.start_warning.stand();
         }
@@ -2916,6 +2945,50 @@ mod tests {
         });
         assert!(has_caution);
         assert_eq!(rt.run_state(), RobotRunState::Navigating);
+    }
+
+    /// The speed a low pack leaves the robot is reported as the battery's, the derate
+    /// and the alarm grade its charge raises multiplied as the robot drives by them,
+    /// standing as well as driving.
+    #[test]
+    fn a_low_battery_reports_the_top_speed_it_leaves_the_robot() {
+        use probe_fleet_interface::LimitSource;
+
+        let speed = |rt: &RobotRuntime| {
+            let report = rt.drive_overlay().onto(None).expect("a speed is reported");
+            let limit = report
+                .axes
+                .get(probe_motion::drive_limits::Axis::Speed)
+                .clone()
+                .unwrap();
+            (limit.value, limit.source)
+        };
+        let mut rt = make_runtime();
+        let top = rt.shaper.profile().max_linear_speed;
+        // The pack's derate below 20 %; the caution grade the charge raises slows by 0.8 too.
+        let derated = MotionEnvelope::new(f64::INFINITY, f64::INFINITY, 0.8);
+        rt.battery = 0.18;
+        rt.tick_with_envelope(100, derated);
+        let (standing, by) = speed(&rt);
+        assert!(
+            (standing - top * 0.8 * 0.8).abs() < 1e-9,
+            "{standing} of {top}"
+        );
+        assert_eq!(by, LimitSource::Battery);
+
+        let task = TaskSpec::new(Uuid::new_v4(), "navigate");
+        rt.start_navigation(&task, vec![Waypoint::new(10.0, 0.0)])
+            .unwrap();
+        rt.tick_with_envelope(100, derated);
+        assert!((speed(&rt).0 - standing).abs() < 1e-9, "driving, the same");
+    }
+
+    /// A full pack holds the robot no lower than its profile: no battery speed.
+    #[test]
+    fn a_full_battery_reports_no_speed_of_its_own() {
+        let mut rt = make_runtime();
+        rt.tick(100);
+        assert!(rt.drive_overlay().battery_speed_mps.is_infinite());
     }
 
     // RATIONALE: `with_position` stores x/y bit-exact — getters must
