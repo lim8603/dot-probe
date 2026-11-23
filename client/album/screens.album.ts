@@ -5,7 +5,7 @@ import { type APIRequestContext, test, type Page } from '@playwright/test';
 import { apiToken, FLEET_WS_URL, genericRowByName, rowByName } from '../e2e/helpers';
 import { stubOrderSim } from '../e2e/orderSimStub';
 import { SEED } from '../e2e/seed-data';
-import { type MockRobot, mockFleet, ROBOTS, SITE_SOLUTION, siteRobots } from './fleetMock';
+import { type MockRobot, mockEndingsHeldFor, mockFleet, ROBOTS, SITE_SOLUTION, siteRobots } from './fleetMock';
 
 /**
  * One photograph per screen and theme, plus that screen's axe violations.
@@ -44,6 +44,8 @@ interface Shot {
   orderSim?: boolean;
   /** Six of the floor's robots stand in as one of each kind but AMR, so the map shows every mark. */
   kinds?: boolean;
+  /** The fleet's order record reaches back only this many days, as under a short retention. */
+  heldDays?: number;
 }
 
 /**
@@ -316,6 +318,7 @@ const SHOTS: Shot[] = [
   },
   { id: 'rules', group: 'other', path: '/rules' },
   { id: 'analysis', group: 'other', path: '/analysis', fleet: true },
+  { id: 'analysis-held', group: 'other', path: '/analysis', fleet: true, heldDays: 10 },
   { id: 'solutions', group: 'solution', path: '/solutions', select: { name: SEED.solution } },
   // Read-only: the live floor as an operator opens it.
   { id: 'layout-editor', group: 'solution', path: async (page) => `/solutions/${await solutionId(page, EDIT_SOLUTION, 'live')}/layout` },
@@ -383,6 +386,7 @@ for (const shot of SHOTS) {
       if (shot.fleet) {
         if (shot.kinds) await ensureKindRobots(page);
         await mockFleet(page, shot.kinds ? KIND_ROBOTS : (SITE ?? undefined));
+        if (shot.heldDays) await mockEndingsHeldFor(page, shot.heldDays);
         if (SITE) {
           const site = await siteOnMockFleet(page);
           await page.addInitScript(([key, id]) => localStorage.setItem(key, id), [PICKED_LIVE_KEY, site] as const);

@@ -19,6 +19,7 @@ import { useTranslation } from 'react-i18next';
 
 import { currentFleetToken } from '../../api/client';
 import EmptyState from '../../components/EmptyState';
+import { formatDateTime } from '../../lib/dateFormat';
 import { fs } from '../../theme/tokens';
 import { askFleet, FleetRequestError } from '../fleet/fleetRest';
 import RunningSolutionPicker from '../fleet/RunningSolutionPicker';
@@ -30,6 +31,7 @@ import {
   type CountRow,
   endingTotals,
   fetchOrderEndings,
+  holdsWindow,
   MAX_ENDING_DAYS,
   type OrderEndingTally,
   UNFINISHED,
@@ -43,8 +45,13 @@ type Period = (typeof PERIODS)[number];
 interface Endings {
   loading: boolean;
   current: OrderEndingTally | null;
-  /** The doubled window, for the period before; null when it could not be read. */
+  /**
+   * The doubled window, for the period before; null when it could not be read or the fleet's record
+   * does not reach back over all of it.
+   */
   wide: OrderEndingTally | null;
+  /** Where the fleet's record begins when it does not reach back over the doubled window, else null. */
+  heldFrom: number | null;
   error: 'ledgerOff' | { detail: string } | null;
 }
 
@@ -54,7 +61,8 @@ interface Endings {
  * Read from the floor's own fleet, not the one the monitor last connected to: a site may run a
  * fleet per floor. Its main is asked first, then a backup that took the floor over, and the
  * doubled window comes from whichever answered so both counts share one ledger. A failed read of
- * the doubled window leaves the period before out rather than the whole card.
+ * the doubled window leaves the period before out rather than the whole card, and so does a record
+ * that begins inside it: the orders it lacks would read as a fall to none.
  */
 function useOrderEndings(live: LiveSolution | null, days: Period): Endings {
   const liveId = live?.id ?? null;
@@ -67,13 +75,20 @@ function useOrderEndings(live: LiveSolution | null, days: Period): Endings {
     let alive = true;
     const token = currentFleetToken() ?? '';
     const at = `${liveId}|${urls}`;
+    const wideDays = Math.min(days * 2, MAX_ENDING_DAYS);
     const both = async (base: string) => {
       const [current, wide] = await Promise.allSettled([
         fetchOrderEndings(base, token, days),
-        fetchOrderEndings(base, token, Math.min(days * 2, MAX_ENDING_DAYS)),
+        fetchOrderEndings(base, token, wideDays),
       ]);
       if (current.status === 'rejected') throw current.reason;
-      return { current: current.value, wide: wide.status === 'fulfilled' ? wide.value : null };
+      const now = Date.now();
+      const whole = holdsWindow(current.value, wideDays, now);
+      return {
+        current: current.value,
+        wide: whole && wide.status === 'fulfilled' && holdsWindow(wide.value, wideDays, now) ? wide.value : null,
+        heldFrom: whole ? null : current.value.held_since_ms,
+      };
     };
     void askFleet(urls.split('\n'), both).then(
       ({ value }) => {
@@ -86,6 +101,7 @@ function useOrderEndings(live: LiveSolution | null, days: Period): Endings {
           days,
           current: null,
           wide: null,
+          heldFrom: null,
           error:
             reason instanceof FleetRequestError && reason.status === 503
               ? 'ledgerOff'
@@ -98,7 +114,7 @@ function useOrderEndings(live: LiveSolution | null, days: Period): Endings {
     };
   }, [liveId, urls, days]);
 
-  if (liveId && !urls) return { loading: false, current: null, wide: null, error: 'ledgerOff' };
+  if (liveId && !urls) return { loading: false, current: null, wide: null, heldFrom: null, error: 'ledgerOff' };
   // While another period loads the last counts stay, labelled by their own window; another floor's
   // counts never show under this floor's name.
   const mine = result?.floor === floor ? result : null;
@@ -107,6 +123,7 @@ function useOrderEndings(live: LiveSolution | null, days: Period): Endings {
     loading: liveId !== null && !fresh,
     current: mine?.current ?? null,
     wide: mine?.wide ?? null,
+    heldFrom: mine?.heldFrom ?? null,
     error: fresh ? mine.error : null,
   };
 }
@@ -264,6 +281,11 @@ export default function AnalysisView() {
             </ToggleButton>
           ))}
         </ToggleButtonGroup>
+        {endings.heldFrom !== null && (
+          <Typography data-analysis-held sx={{ fontSize: fs.caption, color: 'text.secondary' }}>
+            {t('analysis.heldFrom', { since: formatDateTime(endings.heldFrom) })}
+          </Typography>
+        )}
       </Stack>
 
       {!live ? (

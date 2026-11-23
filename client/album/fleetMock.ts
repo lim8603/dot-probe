@@ -175,6 +175,20 @@ export async function mockFleet(page: Page, robots: MockRobot[] = ROBOTS): Promi
 }
 
 /**
+ * Answers `GET /orders/endings` as {@link mockFleet} does, but with the record reaching back only
+ * `days`, so a window longer than that is no whole period. Routed after it, so it answers first.
+ */
+export async function mockEndingsHeldFor(page: Page, days: number): Promise<void> {
+  const heldSince = Date.now() - days * 86_400_000;
+  await page.route(fleetRoute('orders/endings'), (route) => {
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
+    const window = Number(new URL(route.request().url()).searchParams.get('days')) || 7;
+    const body = { ...endings(window), held_since_ms: heldSince };
+    return route.fulfill({ status: 200, headers: CORS, contentType: 'application/json', body: JSON.stringify(body) });
+  });
+}
+
+/**
  * A tally shaped like `GET /orders/endings`, scaled by the window so a period and the doubled window
  * give a period before that differs from it.
  */
@@ -182,6 +196,8 @@ function endings(days: number) {
   const n = (weekly: number, growth: number) => Math.round(weekly * (days / 7) * (1 + growth * Math.log2(days / 7 + 1)));
   return {
     days,
+    // The record reaches back past every window asked.
+    held_since_ms: 0,
     acts: [
       { act: 'resumed', cause: 'task_failed', count: n(12, -0.2) },
       { act: 'settled', cause: 'task_failed', count: n(3, 0) },
