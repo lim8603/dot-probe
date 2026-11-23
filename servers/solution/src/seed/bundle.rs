@@ -211,7 +211,10 @@ pub fn bundle(
         return Err(issues);
     }
 
-    let payload_name = |id: &str| format!("{name}-{id}");
+    // Payloads and robot models go by their pack id, with no seed in it: they
+    // are the site's physical kinds, shared by every seed, and a model shared
+    // by seeds names the same payloads in its slot whichever seed loaded last.
+    let payload_name = |id: &str| id.to_owned();
     let mut payloads = Vec::new();
     for p in &spec.payloads {
         let mut measured = |key: &str, v| {
@@ -285,9 +288,9 @@ pub fn bundle(
                     .filter(|p| p.robots.contains(&m.robot))
                     .map(|p| payload_name(&p.id))
                     .collect(),
-                name: format!("{name}-{}", m.robot),
+                name: m.robot.clone(),
                 body: json!({
-                    "name": format!("{name}-{}", m.robot),
+                    "name": m.robot,
                     "robot_type": "AMR",
                     "robot_kind": "amr",
                     "drive": "differential",
@@ -311,7 +314,7 @@ pub fn bundle(
         })
         .collect();
 
-    let robots = starts(name, spec, site);
+    let robots = starts(pack, spec, site);
 
     let mut types: BTreeMap<String, Named> = BTreeMap::new();
     let mut equipment = Vec::new();
@@ -392,10 +395,19 @@ pub fn bundle(
     })
 }
 
+/// The serial of the `n`th robot of model `robot`: its archetype's code and
+/// the number (`RL-001`), the same in every seed. Seeds share the site's
+/// robots, as a site's runs share its physical fleet, and a larger seed adds
+/// robots to the ones a smaller one ran.
+fn serial(pack: &KnowledgePack, robot: &str, n: usize) -> String {
+    let code = pack.robots.get(robot).map_or(robot, |r| r.code.as_str());
+    format!("{code}-{n:03}")
+}
+
 /// Every robot on a wait spot, facing the way it drove in: each model takes
 /// the spots in its zones first, in the order the layout numbered them, then
 /// any left.
-fn starts(name: &str, spec: &SiteSpec, site: &Site) -> Vec<Robot> {
+fn starts(pack: &KnowledgePack, spec: &SiteSpec, site: &Site) -> Vec<Robot> {
     let waits: Vec<(String, [f64; 3])> = site
         .graph
         .nodes
@@ -487,8 +499,8 @@ fn starts(name: &str, spec: &SiteSpec, site: &Site) -> Vec<Robot> {
             let m = &site.models[*mi];
             let (node, pose) = &sorted[(*spot)?];
             Some(Robot {
-                serial: format!("{name}-{}-{:03}", m.robot, k + 1),
-                model: format!("{name}-{}", m.robot),
+                serial: serial(pack, &m.robot, k + 1),
+                model: m.robot.clone(),
                 sim_model: spec
                     .fleet
                     .iter()

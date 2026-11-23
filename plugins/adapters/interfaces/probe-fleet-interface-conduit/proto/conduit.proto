@@ -438,7 +438,10 @@ enum LimitSourceKind {
   LIMIT_SOURCE_KIND_PINNED = 5;         // a number a person pinned on the payload
   LIMIT_SOURCE_KIND_TAG = 6;            // the payload's tag preset
   LIMIT_SOURCE_KIND_CALCULATED = 7;     // tipping or sliding, within the model's margin
-  LIMIT_SOURCE_KIND_BATTERY = 8;        // how hard the battery takes braking back into it
+  // The battery: on the deceleration, how hard it takes braking back into it; on
+  // the speed, how fast its derate and the alarm grade its charge raises leave
+  // the robot.
+  LIMIT_SOURCE_KIND_BATTERY = 8;
   // The speed held down so normal deceleration still ends inside every warning
   // field; the deceleration axis says what lowered it.
   LIMIT_SOURCE_KIND_SLOWING_HELD = 9;

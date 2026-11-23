@@ -477,7 +477,7 @@ pub fn lay_out(spec: &SiteSpec, pack: &KnowledgePack) -> Result<Site, Vec<PackIs
             return Ok(site);
         };
         // A rule's name does not change how often it fires.
-        let found = orders("", spec, &site)?;
+        let found = orders(spec, &site)?;
         let loads = exit_loads(&site, &found.rules, port.time);
         let busiest = |units: &[String]| {
             loads

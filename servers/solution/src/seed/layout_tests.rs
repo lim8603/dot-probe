@@ -291,6 +291,42 @@ fn the_bundle_puts_in_what_the_overlay_places() {
     }
 }
 
+/// Seeds share the site's robots, models and payloads: a robot's serial is its
+/// model's code and its number in the model, the same in every seed, so a
+/// larger seed runs a smaller one's robots and more; no name carries the seed.
+#[test]
+fn seeds_share_their_robots_models_and_payloads() {
+    let (spec, site, pack) = battery_50();
+    let small = bundle("battery-50", &spec, &pack, &site, ("o.json", "b.dxf")).unwrap();
+    let (spec, site, pack) = battery(100);
+    let large = bundle("battery-100", &spec, &pack, &site, ("o.json", "b.dxf")).unwrap();
+    let robots = |b: &super::bundle::Bundle| -> BTreeSet<(String, String)> {
+        b.robots
+            .iter()
+            .map(|r| (r.serial.clone(), r.model.clone()))
+            .collect()
+    };
+    assert!(robots(&small).is_subset(&robots(&large)));
+    assert!(robots(&small).contains(&("RL-001".to_owned(), "roll_lift".to_owned())));
+    for r in &large.robots {
+        let code = &pack.robots[&r.model].code;
+        assert!(r.serial.starts_with(&format!("{code}-")), "{}", r.serial);
+    }
+    let names = |b: &super::bundle::Bundle| -> BTreeSet<String> {
+        b.robot_models
+            .iter()
+            .map(|m| m.name.clone())
+            .chain(b.payloads.iter().map(|p| p.name.clone()))
+            .collect()
+    };
+    assert_eq!(names(&small), names(&large));
+    assert!(
+        names(&small).iter().all(|n| !n.contains("battery")),
+        "{:?}",
+        names(&small)
+    );
+}
+
 /// Every wait spot lists the models that work its zone by their stand-ins, and
 /// every robot starts on a spot that lists its model, so no robot is sent to
 /// another wait node as the seed starts. See ADR-104.
@@ -469,7 +505,7 @@ fn the_orders_run_between_ports_the_overlay_places() {
     let (spec, site, pack) = battery_50();
     let doc = overlay(&site);
     let seed = bundle("battery", &spec, &pack, &site, ("o.json", "b.dxf")).unwrap();
-    let found = orders("battery", &spec, &site).unwrap();
+    let found = orders(&spec, &site).unwrap();
     let ports: BTreeSet<&str> = doc["ports"]
         .as_array()
         .unwrap()
@@ -520,7 +556,7 @@ fn the_orders_run_between_ports_the_overlay_places() {
 )]
 fn a_models_rules_keep_its_share_of_robots_busy() {
     let (spec, site, _) = battery_50();
-    let found = orders("battery", &spec, &site).unwrap();
+    let found = orders(&spec, &site).unwrap();
     assert_eq!(found.loads.len(), site.models.len(), "every model has work");
     let mut rules = 0;
     for load in &found.loads {
@@ -541,7 +577,7 @@ fn a_models_rules_keep_its_share_of_robots_busy() {
 #[test]
 fn the_orders_read_as_the_order_simulators_schedule() {
     let (spec, site, _) = battery_50();
-    let found = orders("battery", &spec, &site).unwrap();
+    let found = orders(&spec, &site).unwrap();
     let file = serde_json::to_value(ScheduleFile {
         orders: found.rules,
     })
@@ -572,7 +608,7 @@ fn the_orders_read_as_the_order_simulators_schedule() {
 #[test]
 fn the_transfer_orders_pick_at_the_origin_and_drop_at_the_destination() {
     let (spec, site, _) = battery_50();
-    let found = orders("battery", &spec, &site).unwrap();
+    let found = orders(&spec, &site).unwrap();
     let transfers = with_transfers(&found.rules);
     assert_eq!(transfers.len(), found.rules.len());
     for (moves, transfer) in found.rules.iter().zip(&transfers) {
@@ -875,11 +911,7 @@ fn the_fleet_splits_evenly_over_the_bays() {
     let seed = bundle("battery", &spec, &pack, &site, ("o.json", "b.dxf")).unwrap();
     for m in &site.models {
         let mut starts = vec![0; site.bays];
-        for r in seed
-            .robots
-            .iter()
-            .filter(|r| r.model == format!("battery-{}", m.robot))
-        {
+        for r in seed.robots.iter().filter(|r| r.model == m.robot) {
             starts[site.wait_bays[&r.node]] += 1;
         }
         assert_eq!(starts, m.bays, "{} starts by bay", m.robot);
@@ -891,7 +923,7 @@ fn the_fleet_splits_evenly_over_the_bays() {
 #[test]
 fn every_order_rule_runs_within_one_bay() {
     let (spec, site, _) = battery_bays();
-    let found = orders("battery", &spec, &site).unwrap();
+    let found = orders(&spec, &site).unwrap();
     let bay_of_port: BTreeMap<&str, usize> = site
         .equipment
         .iter()
@@ -1154,7 +1186,7 @@ fn the_exits_follow_the_flow() {
             assert_eq!(group.wanted, each, "{name}, bay {}", group.bay);
             assert_eq!(group.units.len(), each, "{name}, bay {}", group.bay);
         }
-        let found = orders("battery", &spec, &site).unwrap();
+        let found = orders(&spec, &site).unwrap();
         let loads = exit_loads(&site, &found.rules, port.time);
         assert_eq!(loads.len(), site.bays * each, "{name}");
         for load in &loads {

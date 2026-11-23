@@ -6,6 +6,7 @@
 #
 # [[robot]]
 # id = "roll_lift"
+# code = "RL"                              # two capitals: the serial's part (RL-001)
 # name = "..."
 # label = "..."                           # English: the name a seed gives a model
 # size_class = "large"
@@ -16,6 +17,7 @@
 
 [[robot]]
 id = "small_lift"
+code = "SL"
 name = "소형 잠입 리프트 AMR"
 label = "Small under-ride lift AMR"
 size_class = "small"
@@ -27,6 +29,7 @@ values.payload = { range = { min = 600, max = 1500 }, unit = "kg", basis = { fac
 
 [[robot]]
 id = "small_conveyor_top"
+code = "CT"
 name = "소형 컨베이어 탑 AMR"
 label = "Small conveyor-top AMR"
 size_class = "small"
@@ -38,6 +41,7 @@ values.payload = { range = { min = 100, max = 400 }, unit = "kg", basis = { fact
 
 [[robot]]
 id = "medium_lift"
+code = "ML"
 name = "중형 리프트 AMR"
 label = "Medium lift AMR"
 size_class = "medium"
@@ -49,6 +53,7 @@ values.payload = { value = 2000, unit = "kg", basis = { fact = ["F-0113"] } }
 
 [[robot]]
 id = "roll_lift"
+code = "RL"
 name = "롤 운반 리프트 로봇"
 label = "Roll lift robot"
 size_class = "large"
@@ -60,6 +65,7 @@ values.payload = { value = 1000, unit = "kg", basis = { fact = ["F-0143"] } }
 
 [[robot]]
 id = "module_pack_carrier"
+code = "MP"
 name = "모듈 · 팩 운반 대형 AMR"
 label = "Module and pack carrier AMR"
 size_class = "large"
@@ -71,6 +77,7 @@ values.payload = { range = { min = 1000, max = 2500 }, unit = "kg", basis = { fa
 
 [[robot]]
 id = "pallet_forklift"
+code = "PF"
 name = "팔레트 무인 지게차"
 label = "Autonomous pallet forklift"
 size_class = "forklift"
