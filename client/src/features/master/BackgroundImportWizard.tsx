@@ -409,22 +409,18 @@ export default function BackgroundImportWizard({
   const setCrsField = (patch: Partial<CrsForm>) => setCrs((prev) => ({ ...prev, ...patch }));
   const preset = crs.custom ? undefined : UNIT_PRESETS.find((p) => p.scale === unitScale);
 
-  const fileSummary = analysis && (
-    <>
-      <Chip label={analysis.source_format} />
-      <Chip label={formatFileSize(analysis.source_size_bytes)} />
-      {!isRaster && (
-        <Chip
-          label={
-            analysis.detected_unit_scale
-              ? t('backgrounds.import.upload.detectedUnit', { scale: analysis.detected_unit_scale })
-              : t('backgrounds.import.upload.unitlessDrawing')
-          }
-        />
-      )}
-      <Chip label={t('backgrounds.import.upload.layerCount', { count: analysis.layers.length })} />
-    </>
-  );
+  const fileFacts = analysis && [
+    analysis.source_format,
+    formatFileSize(analysis.source_size_bytes),
+    ...(isRaster
+      ? []
+      : [
+          analysis.detected_unit_scale
+            ? t('backgrounds.import.upload.detectedUnit', { scale: analysis.detected_unit_scale })
+            : t('backgrounds.import.upload.unitlessDrawing'),
+        ]),
+    t('backgrounds.import.upload.layerCount', { count: analysis.layers.length }),
+  ];
 
   return (
     <Stack
@@ -453,11 +449,9 @@ export default function BackgroundImportWizard({
         <Typography variant="subtitle1" component="h2" fontWeight={700} noWrap>
           {t('backgrounds.import.title')}
         </Typography>
-        <Chip
-          label={t('backgrounds.import.targetVersion', { name: mapName, version: nextVersionNo })}
-          data-testid="background-import-target"
-          sx={{ minWidth: 0 }}
-        />
+        <Typography variant="body2" color="text.secondary" noWrap data-testid="background-import-target" sx={{ minWidth: 0 }}>
+          {t('backgrounds.import.targetVersion', { name: mapName, version: nextVersionNo })}
+        </Typography>
       </Stack>
 
       <Box sx={{ flex: 'none', px: 3, py: 2, borderBottom: 1, borderColor: 'divider' }}>
@@ -484,7 +478,7 @@ export default function BackgroundImportWizard({
                 testId="background-import-file-input"
                 error={fileError}
                 onPick={(picked) => void pickFile(picked)}
-                summary={fileSummary}
+                facts={fileFacts}
               />
               {staging && <LinearProgress />}
             </Stack>

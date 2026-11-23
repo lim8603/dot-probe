@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Box, Chip, LinearProgress, Stack, TextField, Typography } from '@mui/material';
+import { Box, LinearProgress, Stack, TextField, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import FormDialogFrame from '../../components/CrudForm/FormDialogFrame';
 import FilePickField from '../../components/master/FilePickField';
@@ -227,16 +227,12 @@ export default function BackgroundAddDialog({
             testId="background-file-input"
             error={fileError}
             onPick={(picked) => void pickFile(picked)}
-            summary={
-              analysis && (
-                <>
-                  <Chip label={analysis.source_format} />
-                  <Chip label={formatFileSize(analysis.source_size_bytes)} />
-                  <Chip
-                    label={t('backgrounds.import.upload.layerCount', { count: analysis.layers.length })}
-                  />
-                </>
-              )
+            facts={
+              analysis && [
+                analysis.source_format,
+                formatFileSize(analysis.source_size_bytes),
+                t('backgrounds.import.upload.layerCount', { count: analysis.layers.length }),
+              ]
             }
           />
           {staging && <LinearProgress />}
