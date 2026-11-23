@@ -3,12 +3,14 @@ import {
   fetchTimelineThroughput,
   foldSeverityCounts,
   getRetention,
+  newestFirst,
   opsRowToEvent,
   putRetention,
   recordedWallMs,
   timelineBaseFrom,
 } from './fleetOpsHistory';
 import type {
+  FleetEvent,
   RetentionSettings,
   TimelineRow,
   TimelineSummary,
@@ -191,5 +193,35 @@ describe('fleetOpsHistory — retention config (ADR-056)', () => {
     await expect(
       putRetention('http://host', 'tok', { ops_history_retention_days: 7, rewind_retention_hours: 12 }),
     ).rejects.toThrow('retention:403');
+  });
+});
+
+describe('fleetOpsHistory — newestFirst', () => {
+  const live = (sim: number, kind: string): FleetEvent => ({ sim_time_ms: sim, kind, category: 'Alarm' });
+  const row = (sim: number, wall: number, kind: string) => ({ ...live(sim, kind), wall_ms: wall }) as FleetEvent;
+  const kinds = (events: FleetEvent[]) => events.map((e) => e.kind);
+
+  // An earlier run went on for five hours and ended at 17:42; this run started at 20:22.
+  const START = Date.UTC(2026, 10, 21, 11, 22);
+  const earlier = row(5 * 3_600_000, Date.UTC(2026, 10, 21, 8, 42), 'earlier');
+
+  it("keeps this run's events above an earlier run's rows with a larger sim time", () => {
+    const events = [earlier, live(60_000, 'live-1'), live(120_000, 'live-2')];
+    expect(kinds(newestFirst(events, START))).toEqual(['live-2', 'live-1', 'earlier']);
+  });
+
+  it("places this run's rows by their own wall clock among its live events", () => {
+    const events = [live(120_000, 'live-2'), row(90_000, START + 90_000, 'row-90'), earlier];
+    expect(kinds(newestFirst(events, START))).toEqual(['live-2', 'row-90', 'earlier']);
+  });
+
+  it('orders rows alone by their wall clock', () => {
+    const events = [earlier, row(30_000, START + 30_000, 'row-30')];
+    expect(kinds(newestFirst(events, null))).toEqual(['row-30', 'earlier']);
+  });
+
+  it('falls back to sim time when a live event cannot be placed on the clock', () => {
+    const events = [live(60_000, 'live-1'), earlier];
+    expect(kinds(newestFirst(events, null))).toEqual(['earlier', 'live-1']);
   });
 });

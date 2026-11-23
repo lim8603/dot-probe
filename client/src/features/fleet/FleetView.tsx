@@ -99,6 +99,7 @@ import {
   fetchTimelineThroughput,
   fetchTimelineList,
   foldSeverityCounts,
+  newestFirst,
   opsRowToEvent,
 } from './fleetOpsHistory';
 import { loadPickedLive, pickLive, savePickedLive, useLiveSolutions } from './useLiveSolutions';
@@ -349,18 +350,24 @@ export default function FleetView() {
     () => (frame ? rewind.events.filter((e) => e.sim_time_ms <= rewind.playheadMs) : null),
     [frame, rewind.events, rewind.playheadMs],
   );
+  // This run's wall clock minus its sim clock, to the second so the list is not re-sorted per frame.
+  const liveWallOffsetMs =
+    wallTimeMs !== null && simTimeMs !== null && wallTimeMs > 0
+      ? Math.round((wallTimeMs - simTimeMs) / 1000) * 1000
+      : null;
   const displayTimeline = useMemo(
     // Same cap as live: a rewind window holds hundreds of events, and rendering all of them would
     // make the feed heavy (the feed shows recent ones; the timeline bar anchors the time axis).
-    // When live, older events of today pulled by "show more" follow (ADR-056), newest first; once
-    // everything is pulled, count and list match.
+    // When live, older events of today pulled by "show more" follow (ADR-056), newest first on the
+    // wall clock, since they may come from an earlier run; once everything is pulled, count and
+    // list match.
     () =>
       rewindPast
         ? [...rewindPast.slice(-TIMELINE_LIMIT)].reverse()
         : opsMore.older.length === 0
           ? timeline
-          : [...timeline, ...opsMore.older].sort((a, b) => b.sim_time_ms - a.sim_time_ms),
-    [rewindPast, timeline, opsMore.older],
+          : newestFirst([...timeline, ...opsMore.older], liveWallOffsetMs),
+    [rewindPast, timeline, opsMore.older, liveWallOffsetMs],
   );
   const hiddenAhead = rewindPast ? rewind.events.length - rewindPast.length : 0;
 
