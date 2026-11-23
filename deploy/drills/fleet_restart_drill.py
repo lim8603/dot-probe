@@ -33,9 +33,9 @@ nodes, CONDUIT-01 at W2 and CONDUIT-02 at W1:
                 CONDUIT-01, and the link comes back with the new run up: the
                 order goes to no other robot and no task is taken twice
 
---run charge, the charge seed with a wait node by each charger, both robots
-ones that charge and check themselves, CONDUIT-01 at K1 and W2, CONDUIT-02 at
-K2 and W1:
+--run charge, the charge seed with a wait node by each charger, CONDUIT-01 a
+robot that charges and checks itself at K1 and waits at W2, CONDUIT-02 one that
+never needs a charge, idle at W1 out of the work area all run:
 
   6 charging    the fleet is restarted while CONDUIT-01 charges at K1: the
                 charge runs to its end, the checks pass and CONDUIT-01 drives
@@ -46,8 +46,8 @@ K2 and W1:
                 route held by traffic, and it charges at K1
 
 --run memory, the charge seed with a wait node by each charger, CONDUIT-01 a
-robot that never needs a charge, CONDUIT-02 one that charges and loses little
-standing:
+robot that never needs a charge, idle at W2 out of the work area all run,
+CONDUIT-02 one that charges and loses little standing or driving:
 
   7 memory      CONDUIT-02's charger at K2 gives no current; the robot stops
                 the charge and the fleet stands robot_charge_stopped, to send
@@ -59,7 +59,8 @@ standing:
                        the ledger kept is over, from when the new run read it,
                        and is sent within a minute of its end
     7-4 other charger  it is sent to K1's charger, free all the while
-    7-5 cleared        a full charge there clears the alarm
+    7-5 cleared        it charges there to the fleet's target, and that full
+                       charge clears the alarm
 
 --run door, the door seed, the robots idle at N1 and N3:
 
@@ -93,22 +94,25 @@ on after the fleet's broker went with the fleet is what the scene shows).
   python deploy/drills/fleet_restart_drill.py --run e --sw-instance-id <install id>
 
   powershell -File deploy/seed-protocol-port.ps1 -Plaintext -Redraw -ChargeDrill -SecondWaitNode -WhenDone wait_node
-  powershell -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol -ResetLedger -RobotModels dev-amr-charge.toml,dev-amr-charge.toml -SwInstanceId <install id>
+  powershell -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol -ResetLedger -RobotModels dev-amr-charge.toml,dev-amr.toml -RobotStarts ",3:20" -SwInstanceId <install id>
   python deploy/drills/fleet_restart_drill.py --run charge --sw-instance-id <install id>
 
   powershell -File deploy/seed-protocol-port.ps1 -Plaintext -Redraw -ChargeDrill -SecondWaitNode -WhenDone wait_node
-  powershell -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol -ResetLedger -RobotModels dev-amr.toml,dev-amr-charge-memory.toml -SwInstanceId <install id>
+  powershell -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol -ResetLedger -RobotModels dev-amr.toml,dev-amr-charge-memory.toml -RobotStarts "3:23" -SwInstanceId <install id>
   python deploy/drills/fleet_restart_drill.py --run memory --sw-instance-id <install id>
 
   powershell -File deploy/seed-protocol-port.ps1 -Plaintext -Redraw -DoorDrill
   powershell -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol -ResetLedger -SwInstanceId <install id>
   python deploy/drills/fleet_restart_drill.py --run door --sw-instance-id <install id>
 
-Start the charge run as soon as its stack is up: the robots set off to charge
-at once. The drill kills the fleet itself, by the pid in the stack's
+Start the charge run as soon as its stack is up: CONDUIT-01 sets off to charge
+at once. The robot of a charge or memory run that never charges starts at its
+wait node (-RobotStarts); the drill refuses a run that starts it in the work
+area. The drill kills the fleet itself, by the pid in the stack's
 `stack.pids`, so the kill lands within a frame of what it waits for; the stack
 script then starts it again. The fleet's log of each run before a restart is
-kept beside it as `fleet-restart-<n>.log`. Exit 0 = every expectation held.
+kept beside it as `fleet-restart-<n>.log`, the last run's removed at the
+start. Exit 0 = every expectation held.
 """
 
 import argparse
@@ -145,6 +149,19 @@ CHARGERS = {C1: ("K1", (12.5, 31.5)), C2: ("K2", (14.0, 8.0))}
 # Each charger's placement, by its contact node, as the fleet's charge alarms
 # name it.
 CHARGER_OF = {"K1": "pl-6", "K2": "pl-7"}
+# Each charger's contact node's (x, y), by its placement.
+CHARGER_AT = {CHARGER_OF[node]: at for node, at in CHARGERS.values()}
+# The robot of a charge or memory run that never needs a charge, the wait node it
+# stands idle at all run, out of the work area, and the stack's -RobotStarts that
+# starts it there: started in the work area, it holds the other robot's way to
+# its charger restart or none.
+RESTING = {
+    "charge": (C2, "W1", (3.0, 20.0), '-RobotStarts ",3:20"'),
+    "memory": (C1, "W2", (3.0, 23.0), '-RobotStarts "3:23"'),
+}
+# How far below the fleet's charge target a robot reads charged, 0 – 1: the
+# fleet lets it go at the target, a reading or two short of it at most.
+FULL_SLACK = 0.005
 # What the memory run reads of a charge robot-sim takes the current from: the
 # robot's alarm, then the fleet's.
 NO_CURRENT = "CHARGE_NO_CURRENT"
@@ -463,6 +480,45 @@ class Charging:
         battery = float(r["battery"])
         self.lowest = battery if self.lowest is None else min(self.lowest, battery)
         return battery >= self.lowest + SOC_RISE
+
+
+class FullCharge:
+    """Whether a robot was seen at the charger `placement` charged to `target`.
+
+    Latches: the fleet lets a charged robot go, and it drives off with its
+    charge read as done; an alarm the charge clears is judged against this.
+    """
+
+    def __init__(self, placement: str, target: float):
+        self.at = CHARGER_AT[placement]
+        self.target = target
+        self.seen = False
+
+    def __call__(self, r: dict) -> bool:
+        if (not self.seen and distance(r, self.at) <= AT_M
+                and float(r.get("battery") or 0.0) >= self.target - FULL_SLACK):
+            self.seen = True
+        return self.seen
+
+
+def cleared_after_full_charge(full: FullCharge, r: dict, standing: bool) -> bool:
+    """Whether an alarm a full charge clears is down after one: an alarm gone
+    from a frame with the robot not yet charged is no clearing."""
+    return full(r) and not standing
+
+
+def resting_out_of_the_way(w: World, run: str) -> str | None:
+    """Why the run's robot that never charges cannot start where it stands, or
+    None: in the work area it holds the other robot's way to its charger."""
+    if run not in RESTING:
+        return None
+    serial, node, at, starts = RESTING[run]
+    (x0, y0), (x1, y1) = WORK_AREA
+    r = w.robot[serial]
+    if x0 <= r["x"] <= x1 and y0 <= r["y"] <= y1:
+        return (f"{serial} stands in the work area at ({r['x']:.1f}, {r['y']:.1f}): "
+                f"start the stack with {starts} to start it at {node} {at}")
+    return None
 
 
 def took_after(robot_log: RobotLog, task: str, since: datetime) -> bool:
@@ -838,7 +894,8 @@ def run_charge(d: Drill) -> int:
 def run_memory(d: Drill) -> int:
     """Scene 7: a charge CONDUIT-02 stopped is remembered across a restart."""
     w = d.w
-    low = float(http("GET", f"{FLEET_HTTP}/policy/applied", token())["policy"]["charge"]["low_soc"])
+    charge = http("GET", f"{FLEET_HTTP}/policy/applied", token())["policy"]["charge"]
+    low, target = float(charge["low_soc"]), float(charge["target_soc"])
     stopped_on, other = CHARGER_OF["K2"], CHARGER_OF["K1"]
 
     # 7-1 stopped: its charge stops on no current, and the fleet is restarted
@@ -899,10 +956,20 @@ def run_memory(d: Drill) -> int:
     # 7-4 other charger: sent to the other one when it was free.
     d.scene("7-4 other charger", *charger_verdict(sent["to"], stopped_on, sent["other_free"]))
 
-    # 7-5 cleared: a full charge there clears the stopped charge.
-    cleared = settle_until(w, lambda: (robot, STOPPED) not in w.standing, timeout_s=900)
-    d.scene("7-5 cleared", [] if cleared else [
-        f"{STOPPED} still stood on {C2} 900 s after it was sent to charge again"])
+    # 7-5 cleared: a full charge at the charger it was sent to clears the
+    # stopped charge.
+    full = FullCharge(sent["to"], target)
+    cleared = settle_until(
+        w, lambda: cleared_after_full_charge(full, w.robot[C2], (robot, STOPPED) in w.standing),
+        timeout_s=900)
+    if cleared:
+        f = []
+    elif full.seen:
+        f = [f"{STOPPED} still stood on {C2} after it charged to {target} at {sent['to']}"]
+    else:
+        f = [f"{C2} was not seen charged to {target} at {sent['to']} within 900 s: at "
+             f"({w.robot[C2]['x']:.1f}, {w.robot[C2]['y']:.1f}), battery {float(w.robot[C2]['battery']):.3f}"]
+    d.scene("7-5 cleared", f)
     return d.finish([])
 
 
@@ -958,8 +1025,15 @@ def main() -> int:
     left = http("GET", f"{FLEET_HTTP}/missions/held", token()) or []
     if left:
         sys.exit(f"FAIL: {len(left)} mission(s) held from before: settle them first")
+    # A run's fleet logs are kept by restart number: the last run's would pass
+    # for this one's past its last restart.
+    for stale in STACK.glob("fleet-restart-*"):
+        stale.unlink()
     d = Drill(args)
     d.wait_for_robots()
+    misplaced = resting_out_of_the_way(d.w, args.run)
+    if misplaced:
+        sys.exit(f"FAIL: {misplaced}")
     return {"e": run_e, "charge": run_charge, "memory": run_memory, "door": run_door}[args.run](d)
 
 

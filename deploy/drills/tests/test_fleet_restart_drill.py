@@ -447,6 +447,26 @@ class ChargeMemoryTest(unittest.TestCase):
         f, gap = drill.charger_verdict("pl-7", "pl-7", False)
         self.assertEqual((f, len(gap)), ([], 1), "a taken charger leaves it unjudged")
 
+    def test_an_alarm_gone_before_the_charge_is_full_is_no_clearing(self):
+        full = drill.FullCharge("pl-6", 0.9)
+        on_the_way = {"x": 9.57, "y": 14.03, "battery": 0.08}
+        self.assertFalse(drill.cleared_after_full_charge(full, on_the_way, standing=False))
+        at_k1_charging = {"x": 12.5, "y": 31.5, "battery": 0.6}
+        self.assertFalse(drill.cleared_after_full_charge(full, at_k1_charging, standing=False))
+
+    def test_a_full_charge_at_the_charger_sent_to_clears_it_once_the_alarm_is_down(self):
+        full = drill.FullCharge("pl-6", 0.9)
+        charged = {"x": 12.5, "y": 31.5, "battery": 0.898}
+        self.assertFalse(drill.cleared_after_full_charge(full, charged, standing=True))
+        driving_off = {"x": 13.8, "y": 30.2, "battery": 0.897}
+        self.assertTrue(drill.cleared_after_full_charge(full, driving_off, standing=False),
+                        "the charge seen full stays seen as the robot leaves")
+
+    def test_a_full_charge_at_another_charger_is_not_the_one_sent_to(self):
+        full = drill.FullCharge("pl-6", 0.9)
+        at_k2 = {"x": 14.0, "y": 8.0, "battery": 0.9}
+        self.assertFalse(drill.cleared_after_full_charge(full, at_k2, standing=False))
+
 
 class InTheWayTest(unittest.TestCase):
     """Only a robot standing in the work area other than to charge holds it."""
@@ -467,6 +487,30 @@ class InTheWayTest(unittest.TestCase):
         w = self.world({"status": "Ready"})
         w.robot["CONDUIT-02"].update(x=3.0, y=20.0)
         self.assertEqual(drill.in_the_way(w, "CONDUIT-01"), [])
+
+
+class RestingTest(unittest.TestCase):
+    """A charge or memory run refuses to start its robot that never charges in the work area."""
+
+    def world(self, c1: tuple[float, float], c2: tuple[float, float]) -> object:
+        w = drill.RestartWorld(60.0)
+        w.robot = {"CONDUIT-01": {"x": c1[0], "y": c1[1]}, "CONDUIT-02": {"x": c2[0], "y": c2[1]}}
+        return w
+
+    def test_the_memory_run_wants_conduit_01_at_w2(self):
+        why = drill.resting_out_of_the_way(self.world((14.0, 30.0), (14.0, 10.0)), "memory")
+        self.assertIn("CONDUIT-01", why)
+        self.assertIn('-RobotStarts "3:23"', why)
+        self.assertIsNone(drill.resting_out_of_the_way(self.world((3.0, 23.0), (14.0, 10.0)), "memory"))
+
+    def test_the_charge_run_wants_conduit_02_at_w1(self):
+        why = drill.resting_out_of_the_way(self.world((14.0, 30.0), (14.0, 10.0)), "charge")
+        self.assertIn("CONDUIT-02", why)
+        self.assertIsNone(drill.resting_out_of_the_way(self.world((14.0, 30.0), (3.0, 20.0)), "charge"))
+
+    def test_the_other_runs_place_no_resting_robot(self):
+        for run in ("e", "door"):
+            self.assertIsNone(drill.resting_out_of_the_way(self.world((14.0, 30.0), (14.0, 10.0)), run))
 
 
 class AfterRestartTest(unittest.TestCase):
