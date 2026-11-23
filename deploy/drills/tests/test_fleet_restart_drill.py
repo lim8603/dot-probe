@@ -489,6 +489,29 @@ class InTheWayTest(unittest.TestCase):
         self.assertEqual(drill.in_the_way(w, "CONDUIT-01"), [])
 
 
+class StillWatchTest(unittest.TestCase):
+    """A robot holding a task that stands with no alarm is noted, unless it is charging."""
+
+    def stands(self, batteries: list[float], status: str = "Charging") -> list:
+        w = drill.RestartWorld(60.0)
+        w.say = lambda _: None
+        for i, battery in enumerate(batteries):
+            w.take(i * 10.0, {"robots": [{
+                "robot_id": C1_ID, "serial_number": "CONDUIT-01", "x": 12.5, "y": 31.5,
+                "current_task": TASK, "status": status, "battery": battery}], "alarms": []})
+        return w.unexplained
+
+    def test_a_robot_charging_at_its_charger_is_at_work(self):
+        self.assertEqual(self.stands([0.30 + 0.01 * i for i in range(10)]), [])
+
+    def test_a_robot_standing_with_its_battery_flat_is_noted(self):
+        self.assertEqual(len(self.stands([0.30] * 10, status="Working")), 1)
+
+    def test_a_robot_stopped_on_its_way_to_charge_is_noted(self):
+        self.assertEqual(len(self.stands([0.08 - 0.001 * i for i in range(10)])), 1,
+                         "a falling battery is no charge")
+
+
 class RestingTest(unittest.TestCase):
     """A charge or memory run refuses to start its robot that never charges in the work area."""
 
