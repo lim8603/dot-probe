@@ -33,3 +33,46 @@ export async function fleetRequest(
   }
   return response;
 }
+
+/** Whether a failed ask leaves the next address of the floor's fleet worth asking. */
+function passesOn(error: unknown): boolean {
+  if (error instanceof FleetRequestError) return error.status >= 500;
+  // An aborted ask was called off by the screen, not failed by the fleet.
+  return !(error instanceof DOMException && error.name === 'AbortError');
+}
+
+/**
+ * Asks a floor's fleet at each of its addresses in turn, main first, and returns the first answer
+ * with the HTTP base that gave it: a backup that took the floor over keeps serving after the main
+ * fails. See ADR-082.
+ *
+ * An address that cannot be reached or answers 5xx passes the ask on; any other refusal ends it,
+ * as the next address runs the same fleet. An answer `ours` rejects (a fleet holding another
+ * solution, or none) passes it on too, and is returned when no address gives a better one.
+ *
+ * @param urls - The floor's console WS URLs, main first.
+ * @throws When no address answers: the first failure a fleet answered with (a `503` says more
+ *   than an unreachable backup), else the first failure. An abort at once.
+ */
+export async function askFleet<T>(
+  urls: readonly string[],
+  ask: (base: string) => Promise<T>,
+  ours: (value: T) => boolean = () => true,
+): Promise<{ value: T; base: string }> {
+  let foreign: { value: T; base: string } | null = null;
+  let firstError: unknown = null;
+  for (const url of urls) {
+    const base = fleetHttpBase(url);
+    try {
+      const value = await ask(base);
+      if (ours(value)) return { value, base };
+      foreign ??= { value, base };
+    } catch (error) {
+      if (!passesOn(error)) throw error;
+      const answered = error instanceof FleetRequestError;
+      if (firstError === null || (answered && !(firstError instanceof FleetRequestError))) firstError = error;
+    }
+  }
+  if (foreign) return foreign;
+  throw firstError ?? new Error('no fleet address');
+}

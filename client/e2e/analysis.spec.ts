@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { Page } from '@playwright/test';
-import { fleetRoute } from './helpers';
+import { DOWN_FLEET_WS_URL, FLEET_WS_URL, fleetRoute, refuseDownFleet } from './helpers';
 import { expect, test } from './fixtures';
 
 const ko = JSON.parse(
@@ -90,6 +90,25 @@ test('analysis - people stepping in and unfinished orders count by cause, beside
   await page.getByRole('button', { name: ko.analysis.days.replace('{{count}}', '30') }).click();
   await expect.poll(() => asked).toEqual(expect.arrayContaining([30, 60]));
   await expect(card(page, 'acts')).toContainText(ko.analysis.acts.empty);
+});
+
+test('analysis - with the main fleet down, the backup that took over is counted', async ({ page }) => {
+  await refuseDownFleet(page);
+  await page.route(/\/api\/v1\/solutions\/[^/]+\/fleet-console$/, (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ urls: [DOWN_FLEET_WS_URL, FLEET_WS_URL] }),
+    }),
+  );
+  const asked = await mockEndings(page);
+  await page.goto('/analysis');
+
+  const failed = row(page, 'acts', 'task_failed');
+  await expect(failed.locator('td').nth(4)).toHaveText('10');
+  await expect(failed.locator('[data-analysis-change]')).toHaveText('+3');
+  await expect(row(page, 'unfinished', 'task_failed').locator('[data-analysis-change]')).toHaveText('+7');
+  expect(asked).toEqual(expect.arrayContaining([7, 14]));
 });
 
 test('analysis - an order record that is off says so instead of empty cards', async ({ page }) => {

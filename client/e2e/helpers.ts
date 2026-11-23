@@ -85,6 +85,19 @@ export function fleetRoute(path: string): RegExp {
   return new RegExp(`:${E2E_FLEET_PORT}/${path}`);
 }
 
+const DOWN_FLEET_PORT = E2E_FLEET_PORT + 1;
+
+/**
+ * A main fleet that is down, to list before {@link FLEET_WS_URL} as its backup: after
+ * {@link refuseDownFleet} every request to it is refused at once, as from a host whose fleet died.
+ */
+export const DOWN_FLEET_WS_URL = `ws://127.0.0.1:${DOWN_FLEET_PORT}/ws`;
+
+/** Refuses every request to {@link DOWN_FLEET_WS_URL}. */
+export async function refuseDownFleet(page: Page): Promise<void> {
+  await page.route(new RegExp(`:${DOWN_FLEET_PORT}/`), (route) => route.abort('connectionrefused'));
+}
+
 /**
  * A fleet install reached at the stand-in fleet `solution-serve-test` runs, to name as a live
  * solution's main: a live solution needs one (ADR-082) and the suite runs without a real
