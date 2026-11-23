@@ -164,8 +164,10 @@ struct OwnMoves {
     route: Option<(Uuid, Vec<String>)>,
 }
 
-/// A charge cycle without its sim instants: the rate, rise and jump readings
-/// and the trip watch start over on the clock of the process that reads it.
+/// A charge cycle without its sim instants: the rate, rise and jump readings,
+/// the trip watch and the wait for a stopped charge to end start over on the
+/// clock of the process that reads it. The stop's answer may be what the
+/// restart lost, so that wait must run again or the charger is never let go.
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 struct KeptCharge {
     charger: String,
@@ -194,7 +196,8 @@ impl KeptCharge {
         }
     }
 
-    fn into_assignment(self) -> ChargeAssignment {
+    fn into_assignment(self, now_ms: u64) -> ChargeAssignment {
+        let releasing_since_ms = (self.stage == ChargeStage::Releasing).then_some(now_ms);
         ChargeAssignment {
             charger: ChargerId(self.charger),
             stage: self.stage,
@@ -204,7 +207,7 @@ impl KeptCharge {
             dock_node: self.dock_node,
             dock_xy: self.dock_xy,
             step: self.step,
-            releasing_since_ms: None,
+            releasing_since_ms,
             charging_from: None,
             for_work: self.for_work,
             rise_from: None,
@@ -340,11 +343,19 @@ impl FleetCore {
         robots
             .into_iter()
             .map(|robot| {
+                // A route read back but not yet taken up, as no report of the
+                // robot has named its move since, is still the way it was sent.
                 let route = self
                     .route_heads
                     .get(&robot)
                     .filter(|head| self.is_own_task(robot, head.task))
-                    .and_then(|head| Some((head.task, self.routes.get(&robot)?.clone())));
+                    .and_then(|head| Some((head.task, self.routes.get(&robot)?.clone())))
+                    .or_else(|| {
+                        self.restored_own_routes
+                            .get(&robot)
+                            .filter(|(task, _)| self.own_drive(robot, *task).is_some())
+                            .cloned()
+                    });
                 let moves = OwnMoves {
                     charge: self.charge_assignments.get(&robot).map(KeptCharge::of),
                     park: self.park_moves.get(&robot).cloned(),
@@ -497,9 +508,10 @@ impl FleetCore {
 
     fn restore_own_moves(&mut self, robot: Uuid, moves: OwnMoves) {
         if let Some(charge) = moves.charge {
+            let now = self.clock.sim_time_ms();
             self.charge_assignments
                 .entry(robot)
-                .or_insert_with(|| charge.into_assignment());
+                .or_insert_with(|| charge.into_assignment(now));
         }
         for (held, kept) in [
             (&mut self.park_moves, moves.park),
