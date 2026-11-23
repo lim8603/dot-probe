@@ -12,7 +12,8 @@ import { PNG } from 'pngjs';
  * run, referenced as `before/<file>`, and shows the counts and the accessibility totals as before
  * and after. A screen whose shots differ by more than a few stray pixels is marked as changed, so
  * the reader can go to what moved; a screen the earlier run did not have shows the after side only.
- * `--summary <text file>` puts one line per summary point above the counts.
+ * `--summary <text file>`: its first line is the conclusion the reader confirms, each further line
+ * one reason for it, all above the counts.
  *
  * Usage: `node album/build.ts <run folder> [title note] [--before <run folder>] [--summary <file>]`;
  * writes `<run folder>/index.html`.
@@ -244,9 +245,13 @@ const changedCount = ids.filter((id) => !isNew(id) && changed(id)).length;
 const lead = before
   ? `${esc(note)} · 전 = ${esc(basename(beforeDir!))} · 후 = ${esc(basename(dir))} · 화면 ${ids.length}개(바뀜 ${changedCount} · 새 화면 ${ids.filter(isNew).length}) × 라이트 · 다크 · e2e 고정 시드`
   : `${esc(note)} · 화면 ${ids.length}개 × 라이트 · 다크 · 1440 × 900 · e2e 고정 시드`;
-const ask = before
-  ? '<strong>봐 주실 것</strong> · 고친 화면을 전후로 놓았습니다. 「바뀜」 표시가 붙은 화면부터 보시고, 눈에 걸리는 것을 화면 이름과 함께 모아 주세요.'
-  : '<strong>봐 주실 것</strong> · 어느 화면 유형(관제 · 기준정보 · 다이얼로그)부터 고칠지 순서를 정해 주시고, 눈에 걸리는 것을 항목으로 모아 주세요. 고친 뒤에는 같은 자리를 다시 찍어 전후를 나란히 보여 드립니다.';
+// The page carries a diagnosis, not a request to inspect: the summary's first line is the one
+// conclusion the reader confirms, the rest are its reasons. Without a summary the shots are only
+// evidence for a diagnosis given elsewhere.
+const [conclusion, ...points] = summary;
+const ask = conclusion
+  ? `<strong>결론</strong> · ${esc(conclusion)}`
+  : '<strong>근거 사진</strong> · 판단과 결론은 이 사진첩과 함께 전한 진단에 있습니다.';
 
 const html = `<title>${before ? 'Probe 화면 전후 사진첩' : 'Probe 화면 사진첩'}</title>
 <meta name="claude:viewport-fit-sides" content="cover">
@@ -319,7 +324,7 @@ dialog button { position: absolute; top: 8px; right: 8px; font: inherit; padding
   <header>
     <h1>${before ? 'Probe 화면 전후 사진첩' : 'Probe 화면 사진첩'}</h1>
     <p class="lead">${lead}</p>
-    <div class="ask"><p style="margin:0">${ask}</p>${summary.length ? `<ul class="points">${summary.map((s) => `<li>${esc(s)}</li>`).join('')}</ul>` : ''}</div>
+    <div class="ask"><p style="margin:0">${ask}</p>${points.length ? `<ul class="points">${points.map((s) => `<li>${esc(s)}</li>`).join('')}</ul>` : ''}</div>
   </header>
   <div class="summary">
     <div class="box"><h2>코드에서 센 것 <span class="muted">${before ? `${before.count.files} → ` : ''}${count.files} 파일</span></h2><table>${head}${countTable}</table></div>
