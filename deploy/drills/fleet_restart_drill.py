@@ -929,7 +929,7 @@ def run_memory(d: Drill) -> int:
     w = d.w
     charge = http("GET", f"{FLEET_HTTP}/policy/applied", token())["policy"]["charge"]
     low, target = float(charge["low_soc"]), float(charge["target_soc"])
-    stopped_on, other = CHARGER_OF["K2"], CHARGER_OF["K1"]
+    stopped_on = CHARGER_OF["K2"]
 
     # 7-1 stopped: its charge stops on no current, and the fleet is restarted
     # within the wait that follows.
