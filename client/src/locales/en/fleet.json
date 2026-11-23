@@ -458,6 +458,7 @@
     "previousPeriod": "{{count}} d before",
     "change": "Change",
     "previousTip": "The period of the same length just before",
+    "heldFrom": "The order record starts at {{since}}, so there is no earlier period to compare",
     "acts": {
       "title": "Why people stepped in",
       "tip": "People's acts on held orders, counted by what held the order",

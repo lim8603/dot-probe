@@ -45,15 +45,18 @@ const TALLIES: Record<number, unknown> = {
   },
 };
 
-/** Answers the fleet's order endings by window; records the windows asked. */
-async function mockEndings(page: Page, status = 200): Promise<number[]> {
+/**
+ * Answers the fleet's order endings by window, its record held since `heldSince` (epoch ms, from the
+ * start of time by default); records the windows asked.
+ */
+async function mockEndings(page: Page, status = 200, heldSince = 0): Promise<number[]> {
   const asked: number[] = [];
   await page.route(fleetRoute('orders/endings'), (route) => {
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
     const days = Number(new URL(route.request().url()).searchParams.get('days'));
     asked.push(days);
     if (status !== 200) return route.fulfill({ status, headers: CORS, body: 'ledger off' });
-    const body = TALLIES[days] ?? { days, acts: [], endings: [] };
+    const body = { held_since_ms: heldSince, ...(TALLIES[days] ?? { days, acts: [], endings: [] }) };
     return route.fulfill({ status: 200, headers: CORS, contentType: 'application/json', body: JSON.stringify(body) });
   });
   return asked;
@@ -109,6 +112,26 @@ test('analysis - with the main fleet down, the backup that took over is counted'
   await expect(failed.locator('[data-analysis-change]')).toHaveText('+3');
   await expect(row(page, 'unfinished', 'task_failed').locator('[data-analysis-change]')).toHaveText('+7');
   expect(asked).toEqual(expect.arrayContaining([7, 14]));
+});
+
+test('analysis - a record that begins inside the week before is not compared against', async ({ page }) => {
+  // A seven-day retention: the fourteen-day window counts the week before's orders as none.
+  const heldSince = Date.now() - 7 * 86_400_000;
+  await mockEndings(page, 200, heldSince);
+  await page.goto('/analysis');
+
+  const failed = row(page, 'acts', 'task_failed');
+  await expect(failed.locator('td').nth(4)).toHaveText('10');
+  await expect(failed.locator('td').nth(5)).toHaveText('—');
+  await expect(failed.locator('[data-analysis-change]')).toHaveText('—');
+  await expect(row(page, 'unfinished', 'task_failed').locator('[data-analysis-change]')).toHaveText('—');
+  // A cause seen only in the uncovered week gets no row of its own.
+  await expect(row(page, 'acts', 'circuit_breaker')).toHaveCount(0);
+  // The console writes local `YYYY-MM-DD HH:mm`; the browser runs in the host's time zone.
+  const at = new Date(heldSince);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const since = `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())} ${pad(at.getHours())}:${pad(at.getMinutes())}`;
+  await expect(page.locator('[data-analysis-held]')).toHaveText(ko.analysis.heldFrom.replace('{{since}}', since));
 });
 
 test('analysis - an order record that is off says so instead of empty cards', async ({ page }) => {

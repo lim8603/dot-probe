@@ -458,6 +458,7 @@
     "previousPeriod": "앞 {{count}}일",
     "change": "차이",
     "previousTip": "바로 앞 같은 길이의 기간",
+    "heldFrom": "주문 기록이 {{since}}부터 남아 있어 앞 기간과 비교하지 않습니다",
     "acts": {
       "title": "사람이 끼어든 원인",
       "tip": "멈춘 주문에 사람이 한 조치를, 주문을 멈춘 원인별로 셉니다",

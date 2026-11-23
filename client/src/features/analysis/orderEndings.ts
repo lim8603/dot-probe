@@ -120,6 +120,24 @@ export function endingTotals(tally: OrderEndingTally): { completed: number; unfi
   return { completed, unfinished };
 }
 
+const DAY_MS = 86_400_000;
+
+/**
+ * How far before a window's start the fleet's record may begin and the window still count as whole.
+ * It absorbs the clocks of the console and the fleet disagreeing; an hour missing from a period
+ * counted in days changes no comparison a person would act on.
+ */
+const HELD_SLACK_MS = 3_600_000;
+
+/**
+ * Whether the fleet holds every order that ended in the last `days` before `nowMs`. A window that
+ * starts before `held_since_ms` counts the orders the record no longer has (or never had) as none,
+ * so its numbers are no period to compare against.
+ */
+export function holdsWindow(tally: OrderEndingTally, days: number, nowMs: number): boolean {
+  return tally.held_since_ms <= nowMs - days * DAY_MS + HELD_SLACK_MS;
+}
+
 /** The change from the period before as signed text (`+27`, `−2`, `0`), or null without one. */
 export function changeText(total: number, previous: number | null): string | null {
   if (previous === null) return null;

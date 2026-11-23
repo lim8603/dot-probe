@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { actRows, changeText, endingTotals, type OrderEndingTally, unfinishedRows } from './orderEndings';
+import { actRows, changeText, endingTotals, holdsWindow, type OrderEndingTally, unfinishedRows } from './orderEndings';
 
 const tally = (partial: Partial<OrderEndingTally>): OrderEndingTally => ({ days: 7, held_since_ms: 0, acts: [], endings: [], ...partial });
 
@@ -72,6 +72,29 @@ describe('unfinishedRows', () => {
       },
     ]);
     expect(endingTotals(current)).toEqual({ completed: 120, unfinished: 19 });
+  });
+});
+
+describe('holdsWindow', () => {
+  const DAY = 86_400_000;
+  const NOW = Date.UTC(2026, 10, 23, 12, 0);
+
+  it('holds a window the record reaches back over', () => {
+    expect(holdsWindow(tally({ held_since_ms: 0 }), 14, NOW)).toBe(true);
+    expect(holdsWindow(tally({ held_since_ms: NOW - 20 * DAY }), 14, NOW)).toBe(true);
+  });
+
+  it('does not hold a window the record begins inside of', () => {
+    // A seven-day retention against the fourteen days that hold the week before.
+    expect(holdsWindow(tally({ held_since_ms: NOW - 7 * DAY }), 14, NOW)).toBe(false);
+    // No order at all: the fleet holds from now.
+    expect(holdsWindow(tally({ held_since_ms: NOW }), 1, NOW)).toBe(false);
+  });
+
+  it('lets the two clocks disagree by under an hour', () => {
+    const edge = NOW - 14 * DAY;
+    expect(holdsWindow(tally({ held_since_ms: edge + 30 * 60_000 }), 14, NOW)).toBe(true);
+    expect(holdsWindow(tally({ held_since_ms: edge + 2 * 3_600_000 }), 14, NOW)).toBe(false);
   });
 });
 
