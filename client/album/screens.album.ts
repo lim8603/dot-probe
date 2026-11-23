@@ -425,7 +425,13 @@ for (const shot of SHOTS) {
 
       await page.screenshot({ path: join(OUT, `${shot.id}-${theme}.png`) });
       const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze();
-      const violations = axe.violations.map((v) => ({ id: v.id, impact: v.impact, nodes: v.nodes.length }));
+      // The elements too, so a count can be traced to what to fix without running axe again.
+      const violations = axe.violations.map((v) => ({
+        id: v.id,
+        impact: v.impact,
+        nodes: v.nodes.length,
+        targets: v.nodes.map((n) => ({ target: n.target.join(' '), summary: n.failureSummary ?? '' })),
+      }));
       writeFileSync(
         join(OUT, `${shot.id}-${theme}.json`),
         JSON.stringify({ id: shot.id, group: shot.group, theme, path, misses, violations }, null, 2),

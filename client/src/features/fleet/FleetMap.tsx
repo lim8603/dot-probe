@@ -1149,6 +1149,7 @@ export default function FleetMap({
           onZoomOut={view ? () => view.zoomOut() : undefined}
           bottomClearance={REWIND_BAR_PX}
           near={near}
+          destination={popupDestination}
         />
       )}
       {/*
@@ -1323,8 +1324,13 @@ export default function FleetMap({
         slotProps={{ paper: { ref: layerPanelRef, sx: { pointerEvents: 'auto' } } }}
       >
         {FLEET_LAYER_KEYS.map((key) => (
-          <MenuItem key={key} dense onClick={() => toggleLayer(key)}>
-            <Checkbox checked={visibility[key]} sx={{ mr: 0.5, p: 0.5 }} />
+          <MenuItem key={key} dense role="menuitemcheckbox" aria-checked={visibility[key]} onClick={() => toggleLayer(key)}>
+            <Checkbox
+              checked={visibility[key]}
+              tabIndex={-1}
+              slotProps={{ input: { 'aria-label': t(`map.layer.${key}`) } }}
+              sx={{ mr: 0.5, p: 0.5 }}
+            />
             <ListItemText primary={t(`map.layer.${key}`)} />
           </MenuItem>
         ))}
@@ -1333,8 +1339,13 @@ export default function FleetMap({
          * lives in the same menu.
          */}
         {onToggleEventMarks && (
-          <MenuItem dense onClick={onToggleEventMarks}>
-            <Checkbox checked={showEventMarks} sx={{ mr: 0.5, p: 0.5 }} />
+          <MenuItem dense role="menuitemcheckbox" aria-checked={showEventMarks} onClick={onToggleEventMarks}>
+            <Checkbox
+              checked={showEventMarks}
+              tabIndex={-1}
+              slotProps={{ input: { 'aria-label': t('rewind.eventMarks') } }}
+              sx={{ mr: 0.5, p: 0.5 }}
+            />
             <ListItemText primary={t('rewind.eventMarks')} />
           </MenuItem>
         )}

@@ -116,6 +116,12 @@ export function RobotDashboard({
           : theme.palette.error.main;
   const alarmMark = alarm ? alarmGradeMark(alarm.grade) : null;
   const alarmColor = alarmMark ? theme.palette[alarmMark.tone].main : theme.palette.text.secondary;
+  // The grade's word takes the text tokens: orange and red at full strength fall short of 4.5:1 on white.
+  const alarmText = !alarmMark
+    ? theme.palette.text.secondary
+    : alarmMark.tone === 'error'
+      ? theme.palette.probe.errorText
+      : theme.palette.probe.warningText;
   const pose = poseSource(robot);
   const PoseIcon = pose === 'localized' ? PoseFixedIcon : pose === 'seed' ? PoseSeedIcon : PoseOffIcon;
   const mismatch = payload !== null && payload.mismatch !== null;
@@ -170,7 +176,7 @@ export function RobotDashboard({
           iconColor={alarmColor}
           label={t('popup.alarm')}
           value={alarmMark ? t(alarmMark.labelKey) : alarm ? alarm.grade : t('popup.noAlarm')}
-          valueColor={alarmMark ? alarmColor : theme.palette.text.secondary}
+          valueColor={alarmText}
         />
       </Box>
     </Stack>

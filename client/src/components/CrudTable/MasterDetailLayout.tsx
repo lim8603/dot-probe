@@ -15,7 +15,7 @@ export interface MasterDetailLayoutProps {
   list: ReactNode;
   /** Right detail. Pass `null` when nothing is selected and `placeholder` shows instead. */
   detail: ReactNode | null;
-  placeholder: { title: string };
+  placeholder: { title: string; description?: string };
   /**
    * Optional third column: a card next to the detail. Properties of an instance with many ports
    * need a wide column of their own. Putting it inside the detail would double the border.
@@ -80,7 +80,7 @@ export default function MasterDetailLayout({
           overflow: 'hidden',
         }}
       >
-        {detail ?? <EmptyState variant="select" title={placeholder.title} icon={navIcon && createElement(navIcon)} />}
+        {detail ?? <EmptyState variant="select" title={placeholder.title} description={placeholder.description} icon={navIcon && createElement(navIcon)} />}
       </Paper>
       {aside && (
         <Paper
