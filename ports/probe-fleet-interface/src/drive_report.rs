@@ -53,7 +53,9 @@ pub enum LimitSource {
         payload: String,
         rule: motion::Rule,
     },
-    /// How hard the battery takes braking back into it.
+    /// The battery: on the deceleration, how hard it takes braking back into it;
+    /// on the speed, how fast its derate and the alarm grade its charge raises
+    /// leave the robot.
     Battery,
     /// The speed held down so normal deceleration still ends inside every
     /// warning field; the deceleration axis says what lowered it.

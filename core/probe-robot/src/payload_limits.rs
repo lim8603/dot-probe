@@ -257,6 +257,10 @@ pub struct DriveOverlay {
     /// The speed the confirmed field set allows while the robot slows as it may,
     /// m/s; infinite without field sets.
     pub field_speed_mps: f64,
+    /// The top speed the pack's derate and the raised alarms' speed limit leave
+    /// the robot, m/s; infinite where they hold it no lower. A fleet plans a
+    /// trip's time, and the charge it arrives with, by it.
+    pub battery_speed_mps: f64,
 }
 
 impl DriveOverlay {
@@ -264,11 +268,13 @@ impl DriveOverlay {
     pub const OPEN: Self = Self {
         regen_mps2: f64::INFINITY,
         field_speed_mps: f64::INFINITY,
+        battery_speed_mps: f64::INFINITY,
     };
 
     /// `report` with what this holds lower in place: the battery on the
-    /// deceleration, the field sets on the speed, whose deceleration axis says
-    /// what lowered it. `None` where nothing limits any axis.
+    /// deceleration and the speed, the field sets on the speed, whose
+    /// deceleration axis says what lowered it. `None` where nothing limits any
+    /// axis.
     #[must_use]
     pub fn onto(self, report: Option<&DriveLimitsReport>) -> Option<DriveLimitsReport> {
         use probe_fleet_interface::{LimitSource, ReportedLimit};
@@ -282,6 +288,7 @@ impl DriveOverlay {
         };
         lower(Axis::Decel, self.regen_mps2, LimitSource::Battery);
         lower(Axis::Speed, self.field_speed_mps, LimitSource::SlowingHeld);
+        lower(Axis::Speed, self.battery_speed_mps, LimitSource::Battery);
         let any = Axis::ALL.iter().any(|&axis| out.axes.get(axis).is_some());
         (report.is_some() || any).then_some(out)
     }
@@ -579,6 +586,7 @@ mod tests {
         let held = DriveOverlay {
             regen_mps2: 0.2,
             field_speed_mps: 0.3,
+            ..DriveOverlay::OPEN
         };
         let out = held.onto(Some(&report)).unwrap();
         assert_eq!(axis(&out, Axis::Decel), (0.2, LimitSource::Battery));
@@ -586,6 +594,7 @@ mod tests {
         let loose = DriveOverlay {
             regen_mps2: decel + 1.0,
             field_speed_mps: 0.5,
+            battery_speed_mps: 0.6,
         };
         let out = loose.onto(Some(&report)).unwrap();
         assert_eq!(axis(&out, Axis::Decel), (decel, by));
@@ -593,6 +602,37 @@ mod tests {
         let alone = held.onto(None).unwrap();
         assert_eq!(axis(&alone, Axis::Decel), (0.2, LimitSource::Battery));
         assert!(alone.axes.accel_mps2.is_none());
+    }
+
+    /// The battery's speed stands on the speed axis only where it is the lowest.
+    #[test]
+    fn the_battery_names_the_speed_where_it_holds_the_robot_slowest() {
+        use probe_fleet_interface::LimitSource;
+
+        let report = DriveLimitsReport::from(&limits_for(vec![payload("glass", 0.4)]).limits);
+        let speed = |overlay: DriveOverlay, report: Option<&DriveLimitsReport>| {
+            let out = overlay.onto(report).unwrap();
+            let limit = out.axes.get(Axis::Speed).clone().unwrap();
+            (limit.value, limit.source)
+        };
+        let derated = DriveOverlay {
+            battery_speed_mps: 0.25,
+            ..DriveOverlay::OPEN
+        };
+        assert_eq!(speed(derated, Some(&report)), (0.25, LimitSource::Battery));
+        assert_eq!(
+            speed(derated, None),
+            (0.25, LimitSource::Battery),
+            "with no payload"
+        );
+        let fields_lower = DriveOverlay {
+            field_speed_mps: 0.2,
+            ..derated
+        };
+        assert_eq!(
+            speed(fields_lower, Some(&report)),
+            (0.2, LimitSource::SlowingHeld)
+        );
     }
 
     #[test]
