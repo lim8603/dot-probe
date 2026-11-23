@@ -365,16 +365,19 @@ class CancelledAtTest(unittest.TestCase):
         self.assertIsNone(drill.cancelled_at(TASK))
 
 
-class FadeOnTakeTest(unittest.TestCase):
-    """CONDUIT-01's link goes deaf once it takes the task the frames show it on,
-    and not on another robot's take."""
+class FadePassingTest(unittest.TestCase):
+    """CONDUIT-01's link goes deaf once it drives on its task past Y3, up the
+    lane, and not before."""
 
     class World:
-        def __init__(self, task):
-            self.robot = {"CONDUIT-01": {"current_task": task}}
+        def __init__(self, ys, task=TASK):
+            self.ys = list(ys)
+            self.robot = {"CONDUIT-01": {"current_task": task, "y": self.ys[0]}}
 
         def pump(self):
-            pass
+            if len(self.ys) > 1:
+                self.ys.pop(0)
+            self.robot["CONDUIT-01"]["y"] = self.ys[0]
 
     class FakeLink:
         def __init__(self):
@@ -383,32 +386,22 @@ class FadeOnTakeTest(unittest.TestCase):
         def fade(self, mode="silent"):
             self.fades.append(mode)
 
-    class Takes:
-        def __init__(self, reads):
-            self.reads = reads
-
-        def took(self):
-            return self.reads.pop(0) if self.reads else []
-
-    def test_fades_on_its_own_take(self):
+    def test_fades_deaf_as_it_passes_y3(self):
         link = self.FakeLink()
-        at = datetime(2026, 11, 22, 7, 2, 58)
-        reads = [[], [(at, "other", None)], [(at, "other", None), (at, TASK, None)]]
-        self.assertTrue(drill.fade_on_take(self.World(TASK), link, self.Takes(reads), timeout_s=5))
+        y3 = drill.NODES["Y3"][1]
+        w = self.World([25.5, 27.0, 29.0, 30.6, 32.0])
+        self.assertTrue(drill.fade_passing(w, link, y3, timeout_s=5))
         self.assertEqual(link.fades, ["deaf"], "the fleet still hears the robot")
+        self.assertGreaterEqual(w.robot["CONDUIT-01"]["y"], y3)
 
-    def test_another_robots_take_leaves_the_link_up(self):
+    def test_short_of_y3_the_link_stays_up(self):
         link = self.FakeLink()
-        at = datetime(2026, 11, 22, 7, 2, 58)
-        reads = [[(at, "other", None)]] * 10
-        self.assertFalse(drill.fade_on_take(self.World(TASK), link, self.Takes(reads), timeout_s=0.05))
+        self.assertFalse(drill.fade_passing(self.World([25.5, 28.0]), link, 30.5, timeout_s=0.05))
         self.assertEqual(link.fades, [])
 
-    def test_no_task_sent_leaves_the_link_up(self):
+    def test_no_task_leaves_the_link_up(self):
         link = self.FakeLink()
-        at = datetime(2026, 11, 22, 7, 2, 58)
-        reads = [[(at, TASK, None)]] * 10
-        self.assertFalse(drill.fade_on_take(self.World(None), link, self.Takes(reads), timeout_s=0.05))
+        self.assertFalse(drill.fade_passing(self.World([31.0], task=None), link, 30.5, timeout_s=0.05))
         self.assertEqual(link.fades, [])
 
 

@@ -84,7 +84,9 @@ from robot_sim_orders import grpc
 
 ROBOT_SIM = "http://127.0.0.1:21111"
 NODES = {"N1": (14, 30), "N3": (14, 10), "CH": (19, 20), "N2": (18, 30), "N6": (18, 10),
-         "W1": (3, 20), "W2": (3, 23)}
+         "W1": (3, 20), "W2": (3, 23),
+         # The curve seed's lane with no way round (-GiveWayCorridor): its ends and middle.
+         "Y1": (3, 25.5), "Y3": (3, 30.5), "Y6": (3, 38), "YW": (5.2, 30.5)}
 # How long the robots are watched after a move home ends, s: the fleet sends a
 # robot that has just arrived aside within a tick or two.
 HOME_SETTLE_S = 3.0
@@ -283,15 +285,25 @@ class Link:
         return self.w.now() - self.faded_at if self.faded_at is not None else 0.0
 
 
-def move(w: World, serial: str, node: str) -> str:
+def try_move(w: World, serial: str, node: str) -> str | None:
+    """Sends `serial` to `node`; the order's id, or None where the fleet refuses
+    it, as it does a node the seed lacks."""
     answer = grpc("SubmitOrder", {
         "order_source": "MES", "envelope": {"message_id": str(uuid.uuid4())},
         "kind": "ORDER_KIND_MOVE", "dest_zone_id": node, "robot": serial,
     })
     if not answer.get("success"):
-        sys.exit(f"FAIL: move {serial} -> {node} refused: {answer}")
+        w.say(f"{serial} -> {node} refused: {answer}")
+        return None
     w.say(f"{serial} -> {node}: order {answer['orderId']}")
     return answer["orderId"]
+
+
+def move(w: World, serial: str, node: str) -> str:
+    order = try_move(w, serial, node)
+    if order is None:
+        sys.exit(f"FAIL: move {serial} -> {node} refused")
+    return order
 
 
 def items(listing) -> list[dict]:
