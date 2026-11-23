@@ -51,10 +51,11 @@
 #
 #   - with -GiveWayCorridor as well, a lane with no way round north from W2, six
 #     nodes Y1 (3, 25.5) to Y6 (3, 38) 2.5 m apart, and a wait node YW (5.2, 30.5)
-#     off Y3. Two robots sent from its two ends to each other's hold three nodes
-#     each, the fleet's release window, whichever is dispatched first, and meet
-#     in the middle waiting for each other: the fleet has one give way to YW
-#     (ADR-103). The restart drill's giving-way scene runs on it.
+#     off Y3. Two robots sent from its two ends past each other, Y1 to Y5 and Y6
+#     to Y2, hold three nodes each, the fleet's release window, whichever is
+#     dispatched first, and meet in the middle waiting for each other: the fleet
+#     has one give way to YW (ADR-103). The restart drill's giving-way scene runs
+#     on it.
 #
 #   - with -WorkDone wait_node or stay, the site's choice of where a robot done
 #     with its work goes (ADR-104): to the nearest free wait node, or it waits

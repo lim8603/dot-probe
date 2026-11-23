@@ -23,8 +23,8 @@ scene 3 at the lane's ends:
                 move goes on as the fleet's own, its route held by traffic,
                 and CONDUIT-02 reaches N1
   3 giving way  on the lane with no way round, CONDUIT-01 at Y1 is sent to
-                Y6 and CONDUIT-02 at Y6, once the fleet has dispatched
-                CONDUIT-01, to Y1; CONDUIT-01's link goes deaf, its reports
+                Y5 and CONDUIT-02 at Y6, once the fleet has dispatched
+                CONDUIT-01, to Y2; CONDUIT-01's link goes deaf, its reports
                 still heard, as it passes Y3 into the middle, where the two
                 wait for each other; the fleet is restarted as soon as it
                 cancels CONDUIT-01's task to have it give way, and the link
@@ -706,15 +706,15 @@ def run_giving_way(d: Drill, f: list[str]) -> None:
     link = Link(w)
     m = None
     try:
-        orders = {"to Y6": move(w, C1, "Y6")}
+        orders = {"to Y5": move(w, C1, "Y5")}
         if settle_until(w, lambda: bool(w.robot[C1].get("current_task")), timeout_s=ON_THE_MOVE_S):
-            orders["to Y1"] = move(w, C2, "Y1")
+            orders["to Y2"] = move(w, C2, "Y2")
             if fade_passing(w, link, NODES["Y3"][1]):
                 m = wait_for(w, d.fleet_log, GIVES_WAY)
     finally:
         if link.faded() and (m is None or m.group(1) != w.robot_id(C1)):
             link.back()
-    if "to Y1" not in orders:
+    if "to Y2" not in orders:
         ends = settle(w, orders, d.args.timeout)
         d.scene("3 giving way", f + completed(ends),
                 [f"the fleet did not dispatch {C1}'s move within {ON_THE_MOVE_S:.0f} s"])
@@ -800,13 +800,16 @@ def run_e(d: Drill) -> int:
     # What the fleet makes of a robot that does not answer meanwhile is scene
     # 4's, and is not counted here.
     #
-    # The robots meet on a lane with no way round, sent from its two ends to
-    # each other's: each holds the three nodes of its release window and they
-    # wait for each other in the middle, whichever the fleet dispatches first.
-    # CONDUIT-01 goes first and CONDUIT-02 once the fleet has dispatched it, so
-    # CONDUIT-02 waits from its first node and CONDUIT-01, which waits less, is
-    # the one asked. Both sent at once land in one tick or two by chance, and in
-    # two the first holds its whole way and the other waits for it.
+    # The robots meet on a lane with no way round, sent from its two ends past
+    # each other, each to the node short of the other's end: each holds the
+    # three nodes of its release window and they wait for each other in the
+    # middle, whichever the fleet dispatches first. Sent to the other's end, a
+    # robot finds the other standing idle on its way, and the fleet moves that
+    # one aside before its own order comes. CONDUIT-01 goes first and CONDUIT-02
+    # once the fleet has dispatched it, so CONDUIT-02 waits from its first node
+    # and CONDUIT-01, which waits less, is the one asked. Both sent at once land
+    # in one tick or two by chance, and in two the first holds its whole way and
+    # the other waits for it.
     f = d.home()
     if not has_link(w):
         d.scene("3 giving way", f, [NO_LINK])
