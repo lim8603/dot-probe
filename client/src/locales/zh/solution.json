@@ -455,6 +455,7 @@
       "fleet_configComms": "调度通信中断判定设置",
       "fleet_configSwUpdate": "调度软件更新结果时限设置",
       "fleet_configDriveStall": "调度行驶停滞监视时间设置",
+      "fleet_configLayoutRollout": "调度布局切换接收设置",
       "fleet_withdrawWorld": "撤回世界替换预约",
       "fleet_releaseEstop": "解除管控急停",
       "solution_confirmStop": "无调度确认的停止确认",

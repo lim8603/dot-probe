@@ -13,10 +13,12 @@ import { usePermission } from '../auth/usePermission';
 import {
   getComms,
   getDriveStall,
+  getLayoutRollout,
   getRetention,
   getSwUpdate,
   putComms,
   putDriveStall,
+  putLayoutRollout,
   putRetention,
   putSwUpdate,
 } from './fleetOpsHistory';
@@ -37,7 +39,7 @@ const LABEL_WIDTH = 200;
 const DEFAULT_DAYS = 30;
 const DEFAULT_HOURS = 24;
 
-type FieldKey = 'hist' | 'rec' | 'offline' | 'danger' | 'swUpdate' | 'driveStall';
+type FieldKey = 'hist' | 'rec' | 'offline' | 'danger' | 'swUpdate' | 'driveStall' | 'takeLimit' | 'fetchesAtOnce';
 
 export interface FleetSettingsProps {
   open: boolean;
@@ -99,6 +101,10 @@ interface Field {
  *   fleet then raises `sw_update_overdue`; the robot keeps waiting for a person.
  * - How long a robot holding a move may make no progress (default 30 seconds). The fleet then
  *   raises `robot_drive_stalled`; it clears by itself once the robot moves again.
+ * - How the robots fetch a reserved world's layout: how long a swap waits for the connected robots
+ *   to hold it (default 120 seconds; a robot still without it then raises `robot_layout_not_taken`
+ *   and takes no new work), and how many fetch at once (default 8), which bounds the wireless load.
+ *   Both go in one save.
  *
  * Administrators and above save; lower roles see the values locked. The header names the live
  * solution whose fleet is being changed.
@@ -109,7 +115,9 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
   const canEditComms = usePermission('fleet:configComms');
   const canEditSwUpdate = usePermission('fleet:configSwUpdate');
   const canEditDriveStall = usePermission('fleet:configDriveStall');
-  const canEditAny = canEditRetention || canEditComms || canEditSwUpdate || canEditDriveStall;
+  const canEditLayoutRollout = usePermission('fleet:configLayoutRollout');
+  const canEditAny =
+    canEditRetention || canEditComms || canEditSwUpdate || canEditDriveStall || canEditLayoutRollout;
 
   const [loading, setLoading] = useState(true);
   /** No connection to the fleet: nothing can be shown. */
@@ -139,6 +147,14 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
   const [driveStallRange, setDriveStallRange] = useState({ min: 10, max: 600, def: 30 });
   /** The fleet does not serve the drive-stall limit (an older fleet): its field is left out. */
   const [driveStallOff, setDriveStallOff] = useState(false);
+  const [takeLimit, setTakeLimit] = useState('120');
+  const [appliedTakeLimit, setAppliedTakeLimit] = useState(120);
+  const [takeLimitRange, setTakeLimitRange] = useState({ min: 30, max: 900, def: 120 });
+  const [fetchesAtOnce, setFetchesAtOnce] = useState('8');
+  const [appliedFetchesAtOnce, setAppliedFetchesAtOnce] = useState(8);
+  const [fetchesAtOnceRange, setFetchesAtOnceRange] = useState({ min: 1, max: 32, def: 8 });
+  /** The fleet does not serve the layout rollout (an older fleet): its section is left out. */
+  const [layoutRolloutOff, setLayoutRolloutOff] = useState(false);
   const [saving, setSaving] = useState(false);
   const [banner, setBanner] = useState<'' | 'ok' | 'fail'>('');
   const [stamp, setStamp] = useState('');
@@ -164,7 +180,8 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
       getComms(base, token),
       getSwUpdate(base, token),
       getDriveStall(base, token),
-    ]).then(([retention, comms, update, stall]) => {
+      getLayoutRollout(base, token),
+    ]).then(([retention, comms, update, stall, rollout]) => {
       if (!alive) return;
       if (comms.status === 'rejected') {
         setUnreachable(true);
@@ -201,6 +218,20 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
         setAppliedDriveStall(d.timeout_s);
         setDriveStallRange({ min: d.min_timeout_s, max: d.max_timeout_s, def: d.default_timeout_s });
       }
+      setLayoutRolloutOff(rollout.status === 'rejected');
+      if (rollout.status === 'fulfilled') {
+        const r = rollout.value;
+        setTakeLimit(String(r.take_limit_s));
+        setAppliedTakeLimit(r.take_limit_s);
+        setTakeLimitRange({ min: r.min_take_limit_s, max: r.max_take_limit_s, def: r.default_take_limit_s });
+        setFetchesAtOnce(String(r.fetches_at_once));
+        setAppliedFetchesAtOnce(r.fetches_at_once);
+        setFetchesAtOnceRange({
+          min: r.min_fetches_at_once,
+          max: r.max_fetches_at_once,
+          def: r.default_fetches_at_once,
+        });
+      }
       if (retention.status === 'fulfilled') {
         const s = retention.value;
         setHist(String(s.ops_history_retention_days));
@@ -228,19 +259,26 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
   const dangerBad = !dangerOff && bad(danger, dangerRange.min, dangerRange.max);
   const swUpdateBad = !swUpdateOff && bad(swUpdate, swUpdateRange.min, swUpdateRange.max);
   const driveStallBad = !driveStallOff && bad(driveStall, driveStallRange.min, driveStallRange.max);
-  const anyBad = histBad || recBad || offlineBad || dangerBad || swUpdateBad || driveStallBad;
+  const takeLimitBad = !layoutRolloutOff && bad(takeLimit, takeLimitRange.min, takeLimitRange.max);
+  const fetchesAtOnceBad = !layoutRolloutOff && bad(fetchesAtOnce, fetchesAtOnceRange.min, fetchesAtOnceRange.max);
+  const anyBad =
+    histBad || recBad || offlineBad || dangerBad || swUpdateBad || driveStallBad || takeLimitBad || fetchesAtOnceBad;
   const retentionDirty = !retentionOff && (num(hist) !== appliedDays || num(rec) !== appliedHours);
   const offlineDirty = num(offline) !== appliedOffline;
   const dangerDirty = !dangerOff && num(danger) !== appliedDanger;
   const swUpdateDirty = !swUpdateOff && num(swUpdate) !== appliedSwUpdate;
   const driveStallDirty = !driveStallOff && num(driveStall) !== appliedDriveStall;
+  const takeLimitDirty = !layoutRolloutOff && num(takeLimit) !== appliedTakeLimit;
+  const fetchesAtOnceDirty = !layoutRolloutOff && num(fetchesAtOnce) !== appliedFetchesAtOnce;
   const dirtyCount =
     (!retentionOff && num(hist) !== appliedDays ? 1 : 0) +
     (!retentionOff && num(rec) !== appliedHours ? 1 : 0) +
     (offlineDirty ? 1 : 0) +
     (dangerDirty ? 1 : 0) +
     (swUpdateDirty ? 1 : 0) +
-    (driveStallDirty ? 1 : 0);
+    (driveStallDirty ? 1 : 0) +
+    (takeLimitDirty ? 1 : 0) +
+    (fetchesAtOnceDirty ? 1 : 0);
   const dirty = dirtyCount > 0;
 
   const setters: Record<FieldKey, (update: (cur: string) => string) => void> = useMemo(
@@ -251,6 +289,8 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
       danger: setDanger,
       swUpdate: setSwUpdate,
       driveStall: setDriveStall,
+      takeLimit: setTakeLimit,
+      fetchesAtOnce: setFetchesAtOnce,
     }),
     [],
   );
@@ -309,6 +349,17 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
         setAppliedDriveStall(updated.timeout_s);
         setDriveStall(String(updated.timeout_s));
       }
+      // The fleet takes both rollout values in one PUT.
+      if ((takeLimitDirty || fetchesAtOnceDirty) && canEditLayoutRollout) {
+        const updated = await putLayoutRollout(base, token, {
+          take_limit_s: num(takeLimit),
+          fetches_at_once: num(fetchesAtOnce),
+        });
+        setAppliedTakeLimit(updated.take_limit_s);
+        setTakeLimit(String(updated.take_limit_s));
+        setAppliedFetchesAtOnce(updated.fetches_at_once);
+        setFetchesAtOnce(String(updated.fetches_at_once));
+      }
       const now = new Date();
       const two = (n: number) => String(n).padStart(2, '0');
       setStamp(`${two(now.getHours())}:${two(now.getMinutes())}:${two(now.getSeconds())}`);
@@ -318,7 +369,7 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
     } finally {
       setSaving(false);
     }
-  }, [canEditAny, canEditRetention, canEditComms, canEditSwUpdate, canEditDriveStall, anyBad, dirty, base, retentionDirty, offlineDirty, dangerDirty, swUpdateDirty, driveStallDirty, hist, rec, offline, danger, swUpdate, driveStall]);
+  }, [canEditAny, canEditRetention, canEditComms, canEditSwUpdate, canEditDriveStall, canEditLayoutRollout, anyBad, dirty, base, retentionDirty, offlineDirty, dangerDirty, swUpdateDirty, driveStallDirty, takeLimitDirty, fetchesAtOnceDirty, hist, rec, offline, danger, swUpdate, driveStall, takeLimit, fetchesAtOnce]);
 
   const retentionFields: Field[] = useMemo(
     () => [
@@ -357,7 +408,7 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
   /** A bounded field: its range and its invalid line both come from the fleet's own limits. */
   const bounded = (
     key: FieldKey,
-    name: 'comms' | 'commsDanger' | 'swUpdate' | 'driveStall',
+    name: 'comms' | 'commsDanger' | 'swUpdate' | 'driveStall' | 'takeLimit' | 'fetchesAtOnce',
     unit: string,
     value: string,
     applied: number,
@@ -393,6 +444,13 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
           bounded('driveStall', 'driveStall', t('fleetSettings.unit.seconds'), driveStall, appliedDriveStall, driveStallBad, driveStallRange, canEditDriveStall),
         ]),
   ];
+
+  const rolloutFields: Field[] = layoutRolloutOff
+    ? []
+    : [
+        bounded('takeLimit', 'takeLimit', t('fleetSettings.unit.seconds'), takeLimit, appliedTakeLimit, takeLimitBad, takeLimitRange, canEditLayoutRollout),
+        bounded('fetchesAtOnce', 'fetchesAtOnce', t('fleetSettings.unit.robots'), fetchesAtOnce, appliedFetchesAtOnce, fetchesAtOnceBad, fetchesAtOnceRange, canEditLayoutRollout),
+      ];
 
   // One setting per row: its name on the left (what it does and its range on hover), the stepper on
   // the right. The line under it appears only when there is something to say now: the value cannot
@@ -535,6 +593,13 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
           <Divider />
           {sectionTitle(t('fleetSettings.section.alarms'))}
           <Stack spacing={0.5}>{alarmFields.map(row)}</Stack>
+          {rolloutFields.length > 0 && (
+            <>
+              <Divider />
+              {sectionTitle(t('fleetSettings.section.layoutRollout'))}
+              <Stack spacing={0.5}>{rolloutFields.map(row)}</Stack>
+            </>
+          )}
         </>
       )}
     </FormDialogFrame>

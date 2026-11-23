@@ -82,6 +82,12 @@ export type Permission =
    */
   | 'fleet:configDriveStall'
   /**
+   * Changing how the robots fetch a reserved world's layout: how long a swap waits for them and how
+   * many fetch at once. Administrator and above, matching the fleet server's
+   * `role_at_least_administrator`. Every role reads it.
+   */
+  | 'fleet:configLayoutRollout'
+  /**
    * Withdrawing a world swap the fleet has reserved, so it keeps the current world. Administrator
    * and above, matching the fleet server's `role_at_least_administrator`. Everyone sees what the swap
    * waits on. See ADR-039 Amendment 4.
@@ -142,6 +148,7 @@ const MINIMUM_ROLE: Record<Permission, Role> = {
   'fleet:configComms': 'administrator',
   'fleet:configSwUpdate': 'administrator',
   'fleet:configDriveStall': 'administrator',
+  'fleet:configLayoutRollout': 'administrator',
   'fleet:withdrawWorld': 'administrator',
   'fleet:releaseEstop': 'administrator',
   'solution:confirmStop': 'administrator',

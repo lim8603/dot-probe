@@ -1,5 +1,5 @@
 import { fetchWithSession } from '../../api/sessionFetch';
-import type { CommsSettings, CommsUpdate, DriveStallSettings, DriveStallSettingsUpdate, FleetEvent, RetentionSettings, RetentionUpdate, SwUpdateSettings, SwUpdateSettingsUpdate, TimelineList, TimelineRow, TimelineSummary, TimelineThroughput } from './fleetTypes';
+import type { CommsSettings, CommsUpdate, DriveStallSettings, DriveStallSettingsUpdate, FleetEvent, LayoutRolloutSettings, LayoutRolloutSettingsUpdate, RetentionSettings, RetentionUpdate, SwUpdateSettings, SwUpdateSettingsUpdate, TimelineList, TimelineRow, TimelineSummary, TimelineThroughput } from './fleetTypes';
 
 /**
  * Operations panel day history, the server source of the critical/warning/info counts and the
@@ -258,6 +258,44 @@ export async function putDriveStall(
     throw new Error(`drive-stall:${response.status}`);
   }
   return (await response.json()) as DriveStallSettings;
+}
+
+/**
+ * `GET /config/layout-rollout`: how the robots fetch a reserved world's layout (how long a swap waits
+ * for them, how many fetch at once), with the accepted ranges. Any signed-in role reads it.
+ *
+ * @throws With the status code on failure (`layout-rollout:404` from a fleet older than the
+ *   setting); a refused connection has none.
+ */
+export async function getLayoutRollout(base: string, token: string): Promise<LayoutRolloutSettings> {
+  const response = await fetchWithSession(`${base}/config/layout-rollout`, token);
+  if (!response.ok) {
+    throw new Error(`layout-rollout:${response.status}`);
+  }
+  return (await response.json()) as LayoutRolloutSettings;
+}
+
+/**
+ * `PUT /config/layout-rollout`: saves both values together (Administrator and above); the next
+ * reserved world fetches by them. Returns the updated settings.
+ *
+ * @throws With the status code on failure (403 = not permitted, 400 = out of range,
+ *   503 = the fleet database is not reached).
+ */
+export async function putLayoutRollout(
+  base: string,
+  token: string,
+  body: LayoutRolloutSettingsUpdate,
+): Promise<LayoutRolloutSettings> {
+  const response = await fetchWithSession(`${base}/config/layout-rollout`, token, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) {
+    throw new Error(`layout-rollout:${response.status}`);
+  }
+  return (await response.json()) as LayoutRolloutSettings;
 }
 
 /** Today's alarm counts folded into critical, warning and info, as the chips show them. */
