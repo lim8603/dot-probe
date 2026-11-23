@@ -570,7 +570,11 @@ function WaitInForceRow({ doc, nodes }: { doc: OverlayDocument; nodes: OverlayNo
               ? t('layoutEditor.properties.waitModelsAll')
               : first.models.map(name).join(' · ')}
         </CardValue>
-        {source && <Chip size="small" variant="outlined" label={source} />}
+        {source && (
+          <Typography variant="caption" color="text.secondary" noWrap sx={{ flex: 'none' }}>
+            {source}
+          </Typography>
+        )}
       </Stack>
     </Row>
   );

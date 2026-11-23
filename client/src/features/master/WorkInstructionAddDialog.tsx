@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Chip, TextField } from '@mui/material';
+import { TextField } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import FormDialogFrame from '../../components/CrudForm/FormDialogFrame';
 import FilePickField from '../../components/master/FilePickField';
@@ -135,13 +135,7 @@ export default function WorkInstructionAddDialog({
           testId="work-instruction-file-input"
           error={fileError}
           onPick={(picked) => void pickFile(picked)}
-          summary={
-            parsed && (
-              <Chip
-                label={t('workInstructions.add.stepCount', { count: parsed.steps.length })}
-              />
-            )
-          }
+          facts={parsed && [t('workInstructions.add.stepCount', { count: parsed.steps.length })]}
         />
       )}
     </FormDialogFrame>

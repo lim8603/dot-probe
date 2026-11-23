@@ -1644,7 +1644,7 @@ function RobotsTab({
         useFlexGap
         data-testid="solution-run-mode-mirror"
       >
-        <Chip variant="outlined" label={t(`solutions.runMode.${runMode}`)} />
+        <Typography variant="body2">{t(`solutions.runMode.${runMode}`)}</Typography>
         {runMode === 'SIMULATION' && (
           <Typography variant="caption" color={simNames.length > 0 ? 'text.secondary' : 'warning.main'}>
             {simNames.length > 0 ? simNames.join(' · ') : t('detail.manifest.runModeSimulators')}

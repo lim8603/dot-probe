@@ -1,10 +1,10 @@
-import { useRef, useState, type DragEvent, type ReactNode } from 'react';
+import { useRef, useState, type DragEvent } from 'react';
 import { Alert, Box, Button, FormLabel, Stack, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import { InsertDriveFileOutlined as FileIcon, UploadFile as UploadIcon } from '../icons';
 
 /**
- * Single-file picker row: text on the left (placeholder, or the name plus `summary`) and a
+ * Single-file picker row: text on the left (placeholder, or the name plus `facts`) and a
  * pick/replace button on the right. Dropping a file on the row also picks it. The caller
  * reads, parses and validates in `onPick`. The input value is cleared each time so the same
  * file can be picked again.
@@ -15,7 +15,7 @@ export default function FilePickField({
   accept,
   file,
   fileName,
-  summary,
+  facts,
   error,
   testId,
   onPick,
@@ -27,8 +27,11 @@ export default function FilePickField({
   file: File | null;
   /** Displayed name; defaults to `file.name` (callers may show a server-parsed name). */
   fileName?: string;
-  /** One line under the name (chips, size and so on). */
-  summary?: ReactNode;
+  /**
+   * What the file holds (format, size, a count), one secondary line under the name. Plain text, not
+   * chips: these are facts about the file, with no state to colour.
+   */
+  facts?: readonly string[] | null;
   error?: string | null;
   testId?: string;
   onPick: (file: File) => void;
@@ -82,10 +85,10 @@ export default function FilePickField({
             <Typography variant="body2" fontWeight={600} sx={{ wordBreak: 'break-all' }}>
               {fileName ?? file.name}
             </Typography>
-            {summary && (
-              <Stack direction="row" spacing={0.75} sx={{ mt: 0.5 }} flexWrap="wrap" useFlexGap>
-                {summary}
-              </Stack>
+            {facts && facts.length > 0 && (
+              <Typography variant="caption" component="p" color="text.secondary" sx={{ mt: 0.25 }}>
+                {facts.join(' · ')}
+              </Typography>
             )}
           </Box>
           <Button variant="outlined" color="inherit" onClick={() => input.current?.click()}>

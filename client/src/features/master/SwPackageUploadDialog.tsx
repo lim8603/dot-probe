@@ -289,13 +289,7 @@ export default function SwPackageUploadDialog({
         file={file}
         error={fileError}
         onPick={pickFile}
-        summary={
-          file && (
-            <Typography variant="caption" color="text.secondary">
-              {formatFileSize(file.size)}
-            </Typography>
-          )
-        }
+        facts={file && [formatFileSize(file.size)]}
       />
 
       <Controller

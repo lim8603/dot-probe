@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Chip, TextField } from '@mui/material';
+import { TextField } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import FormDialogFrame from '../../components/CrudForm/FormDialogFrame';
 import FilePickField from '../../components/master/FilePickField';
@@ -147,13 +147,7 @@ export default function JobTemplateAddDialog({
           testId="job-template-file-input"
           error={fileError}
           onPick={(picked) => void pickFile(picked)}
-          summary={
-            parsed && (
-              <Chip
-                label={t('jobTemplates.steps.countCaption', { count: parsed.skeleton.length })}
-              />
-            )
-          }
+          facts={parsed && [t('jobTemplates.steps.countCaption', { count: parsed.skeleton.length })]}
         />
       )}
     </FormDialogFrame>
