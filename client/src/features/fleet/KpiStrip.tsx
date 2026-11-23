@@ -421,6 +421,7 @@ function AlarmOccupancy({
   robotName: (robotId: string) => string | null;
 }) {
   const { t } = useTranslation('fleet');
+  const theme = useTheme();
   const [cursor, setCursor] = useState(0);
 
   useEffect(() => {
@@ -431,6 +432,13 @@ function AlarmOccupancy({
 
   const current = alarms[cursor % alarms.length];
   const who = current.robotId ? (robotName(current.robotId) ?? current.robotId.slice(0, 8)) : null;
+  // The grade's words take the text tokens: the strip's own colour on its tint falls short of 4.5:1.
+  const gradeSx =
+    current.severity === 'critical'
+      ? { color: theme.palette.probe.errorText, bgcolor: theme.palette.probe.errorBg }
+      : current.severity === 'warning'
+        ? { color: theme.palette.probe.warningText, bgcolor: alpha(theme.palette.probe.warningText, 0.1) }
+        : { color: theme.palette.primary.dark, bgcolor: alpha(theme.palette.primary.main, 0.1) };
 
   return (
     <>
@@ -471,8 +479,7 @@ function AlarmOccupancy({
             px: 1,
             borderRadius: '5px',
             flex: 'none',
-            color,
-            bgcolor: alpha(color, 0.12),
+            ...gradeSx,
             fontSize: fs.badge,
             fontWeight: 800,
           }}

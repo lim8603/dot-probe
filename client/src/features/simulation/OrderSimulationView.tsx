@@ -409,7 +409,7 @@ function Reconciliation({ snapshot }: { snapshot: SimSnapshot }) {
          * that is always on becomes background.
          */}
         {unreachable > 0 && (
-          <Typography sx={{ fontSize: fs.caption, color: 'warning.main' }}>
+          <Typography sx={{ fontSize: fs.caption, color: 'probe.warningText' }}>
             {t('simulation:reconcile.unreachable', { count: unreachable })}
           </Typography>
         )}
@@ -419,7 +419,7 @@ function Reconciliation({ snapshot }: { snapshot: SimSnapshot }) {
          * would bury the signal (server `Tally::orphaned`).
          */}
         {orphaned > 0 && (
-          <Typography sx={{ fontSize: fs.caption, color: 'warning.main' }}>
+          <Typography sx={{ fontSize: fs.caption, color: 'probe.warningText' }}>
             {t('simulation:reconcile.orphaned', { count: orphaned })}
           </Typography>
         )}

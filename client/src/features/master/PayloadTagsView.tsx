@@ -162,7 +162,7 @@ export default function PayloadTagsView() {
   return (
     <Box sx={{ px: 3.5, py: 2, height: '100%', boxSizing: 'border-box' }}>
       <MasterDetailLayout
-        placeholder={{ title: t('payloadTags.detail.placeholderTitle') }}
+        placeholder={{ title: t('payloadTags.detail.placeholderTitle'), description: t('payloadTags.detail.placeholderDescription') }}
         list={
           <CrudTable
             title={t('payloadTags.title')}

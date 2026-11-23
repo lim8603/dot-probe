@@ -116,10 +116,8 @@ test('simulation is its own section: three items and their routes', async ({ pag
     ko.nav.section.system,
   ]);
 
-  // Robots also appear under master data, so pick only inside the simulation list (the list after its header).
-  const simulationList = desktopNav
-    .locator('.MuiList-root')
-    .filter({ has: page.getByText(ko.nav.section.simulation, { exact: true }) });
+  // Robots also appear under master data, so pick only inside the simulation section.
+  const simulationList = desktopNav.locator('[data-nav-section="simulation"]');
   for (const [label, path] of [
     [ko.nav.orderSim, '/simulation/orders'],
     [ko.nav.robotSim, '/simulation/robots'],

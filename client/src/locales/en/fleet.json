@@ -801,7 +801,7 @@
     "unavailable": "Unavailable",
     "robotNote": "Orders already published are not recalled — this excludes it from new assignments.",
     "offListTitle": "Switched off now",
-    "offListEmpty": "All design values",
+    "offListEmpty": "Nothing off",
     "offListCount": "{{count}} switched off",
     "offPillCount": "{{count}} disabled",
     "delivery": {
@@ -838,7 +838,13 @@
     "turnRight": "turn {{deg}}° right",
     "headingOk": "heading matches",
     "refIn": "Measured against the link in from {{other}}",
-    "refOut": "Measured against the link out to {{other}}; no link comes in"
+    "refOut": "Measured against the link out to {{other}}; no link comes in",
+    "task": {
+      "title": "Task",
+      "to": "Heading to",
+      "inPlace": "Working where it stands",
+      "none": "No task"
+    }
   },
   "popup": {
     "close": "Close",
@@ -891,7 +897,7 @@
     "now": "Now {{time}}",
     "heldSeconds": "Holding real-time frames · {{n}}s",
     "badge": {
-      "live": "Real-time · latest frame",
+      "live": "Real-time",
       "offline": "Disconnected",
       "playing": "Rewind — {{time}} · {{speed}}× playback",
       "paused": "Rewind — {{time}} · paused"

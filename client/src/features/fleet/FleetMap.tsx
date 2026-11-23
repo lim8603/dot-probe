@@ -1149,6 +1149,7 @@ export default function FleetMap({
           onZoomOut={view ? () => view.zoomOut() : undefined}
           bottomClearance={REWIND_BAR_PX}
           near={near}
+          destination={popupDestination}
         />
       )}
       {/*

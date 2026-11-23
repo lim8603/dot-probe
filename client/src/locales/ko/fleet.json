@@ -801,7 +801,7 @@
     "unavailable": "비가용",
     "robotNote": "이미 내려간 주문은 막지 못합니다 — 새 작업 할당에서만 빠집니다.",
     "offListTitle": "지금 꺼진 것",
-    "offListEmpty": "설계값 그대로",
+    "offListEmpty": "꺼진 것 없음",
     "offListCount": "지금 꺼진 것 {{count}}",
     "offPillCount": "비활성화 {{count}}건",
     "delivery": {
@@ -838,7 +838,13 @@
     "turnRight": "오른쪽으로 {{deg}}° 돌리기",
     "headingOk": "방향 맞음",
     "refIn": "들어오는 링크(← {{other}}) 방향 기준",
-    "refOut": "나가는 링크(→ {{other}}) 방향 기준 · 들어오는 링크가 없습니다"
+    "refOut": "나가는 링크(→ {{other}}) 방향 기준 · 들어오는 링크가 없습니다",
+    "task": {
+      "title": "작업",
+      "to": "목적지",
+      "inPlace": "이 자리에서 작업 중",
+      "none": "작업 없음"
+    }
   },
   "popup": {
     "close": "닫기",
@@ -891,7 +897,7 @@
     "now": "지금 {{time}}",
     "heldSeconds": "실시간 프레임 보류 {{n}}초",
     "badge": {
-      "live": "실시간 · 최신 프레임",
+      "live": "실시간",
       "offline": "연결 끊김",
       "playing": "되감기 — {{time}} · {{speed}}× 재생",
       "paused": "되감기 — {{time}} · 일시정지"
