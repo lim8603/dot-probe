@@ -4840,6 +4840,33 @@ const DRAIN_RATE_DEFAULT: f64 = 0.5 / 3_600_000.0;
 /// drain does.
 const DRAIN_READ_AFTER_MS: u64 = 60_000;
 
+/// The speed (m/s) above which a robot counts as moving for its drain
+/// reading: below the slowest an AMR drives, above what localization noise
+/// moves a standing one.
+const DRAIN_MOVING_MPS: f64 = 0.1;
+
+/// The share of a drain reading a robot may have moved and still count it as
+/// standing.
+const DRAIN_STAND_SHARE: f64 = 0.1;
+
+/// The least share of a drain reading a robot must have moved for the reading
+/// to say what it drains driving. What it drains standing is taken out first,
+/// so a window it drove only part of reads the drive alone.
+const DRAIN_DRIVE_SHARE: f64 = 0.25;
+
+/// A drain reading under way for one robot. See [`FleetCore::read_drain`].
+#[derive(Debug, Clone, Copy)]
+struct DrainReading {
+    /// Sim time (ms) and `SoC` the reading began at.
+    at: u64,
+    from: f64,
+    /// Sim time (ms) and position the robot was last heard at.
+    last_ms: u64,
+    last_xy: (f64, f64),
+    /// How long (sim ms) of the reading the robot moved.
+    moving_ms: u64,
+}
+
 /// How often (sim ms) a robot on its way to charge is judged: each judgement
 /// routes it to its charger.
 const TRIP_CHECK_MS: u64 = 5_000;
@@ -5148,8 +5175,15 @@ pub struct FleetCore {
     /// The rate (`SoC` per sim ms) each robot drained at off the charger, as
     /// last read, standing or driving. See [`read_drain`](Self::read_drain).
     drain_rates: HashMap<Uuid, f64>,
-    /// Sim time (ms) and `SoC` each robot's current drain reading began at.
-    drain_from: HashMap<Uuid, (u64, f64)>,
+    /// The rate (`SoC` per sim ms) each robot drained at standing, as last
+    /// read from a window it stood through.
+    stand_drains: HashMap<Uuid, f64>,
+    /// The rate (`SoC` per sim ms) each robot drained at driving, as last read
+    /// from a window it drove through: what a trip to the charger costs, which
+    /// a robot that stood long before it would understate by the other rates.
+    drive_drains: HashMap<Uuid, f64>,
+    /// Each robot's drain reading under way.
+    drain_from: HashMap<Uuid, DrainReading>,
     /// The charger each robot last gave up on its way to it, passed over while
     /// another is free.
     trip_left: HashMap<Uuid, ChargerId>,
@@ -5676,6 +5710,8 @@ impl FleetCore {
             charge_assignments: HashMap::new(),
             charge_rates: HashMap::new(),
             drain_rates: HashMap::new(),
+            stand_drains: HashMap::new(),
+            drive_drains: HashMap::new(),
             drain_from: HashMap::new(),
             trip_left: HashMap::new(),
             handed: BTreeMap::new(),
@@ -10580,11 +10616,7 @@ impl FleetCore {
             return None;
         }
         let (why, eta_s, arrive) = cycle.trip.late?;
-        let rate = self
-            .drain_rates
-            .get(&robot)
-            .copied()
-            .unwrap_or(DRAIN_RATE_DEFAULT);
+        let rate = self.trip_drain(robot);
         let grade = self.held_charge_grade(CHARGE_TRIP_LATE_CODE, &source, input.battery);
         Some(
             Alarm::new(
@@ -12426,6 +12458,13 @@ impl FleetCore {
     /// while it waits too. A robot at its charge cycle's charger, one not
     /// heard, or one whose `SoC` rose or cannot be read starts its reading
     /// again.
+    ///
+    /// Each reading also says how much of it the robot moved. One it stood
+    /// through reads what it drains standing; one it drove through for
+    /// [`DRAIN_DRIVE_SHARE`] or more reads what it drains driving, the
+    /// standing part taken out. Driving drains several times what standing
+    /// does, so a robot that stood long would otherwise set off on a reading
+    /// that leaves the drive out.
     fn read_drain(&mut self, inputs: &[RobotInput]) {
         let now = self.clock.sim_time_ms();
         for input in inputs {
@@ -12437,28 +12476,89 @@ impl FleetCore {
                 self.drain_from.remove(&robot);
                 continue;
             }
-            let Some(&(at, from)) = self.drain_from.get(&robot) else {
-                self.drain_from.insert(robot, (now, input.battery));
+            let fresh = DrainReading {
+                at: now,
+                from: input.battery,
+                last_ms: now,
+                last_xy: input.position,
+                moving_ms: 0,
+            };
+            let Some(reading) = self.drain_from.get_mut(&robot) else {
+                self.drain_from.insert(robot, fresh);
                 continue;
             };
-            let elapsed = now.saturating_sub(at);
-            if input.battery > from {
-                self.drain_from.insert(robot, (now, input.battery));
-            } else if elapsed >= DRAIN_READ_AFTER_MS {
-                #[allow(
-                    clippy::cast_precision_loss,
-                    reason = "a reading spans minutes of ms, far inside f64's exact range"
-                )]
-                let rate = (from - input.battery) / elapsed as f64;
-                // Half the last reading and half this one: a window spent
-                // standing does not halve what the drive drains.
-                let blended = self
-                    .drain_rates
-                    .get(&robot)
-                    .map_or(rate, |last| (last + rate) / 2.0);
-                self.drain_rates.insert(robot, blended);
-                self.drain_from.insert(robot, (now, input.battery));
+            if input.battery > reading.from {
+                *reading = fresh;
+                continue;
             }
+            let step_ms = now.saturating_sub(reading.last_ms);
+            let moved =
+                (input.position.0 - reading.last_xy.0).hypot(input.position.1 - reading.last_xy.1);
+            #[allow(
+                clippy::cast_precision_loss,
+                reason = "a tick is a few hundred ms, far inside f64's exact range"
+            )]
+            let step_secs = step_ms as f64 / 1000.0;
+            if step_ms > 0 && moved >= DRAIN_MOVING_MPS * step_secs {
+                reading.moving_ms += step_ms;
+            }
+            reading.last_ms = now;
+            reading.last_xy = input.position;
+            let elapsed = now.saturating_sub(reading.at);
+            if elapsed < DRAIN_READ_AFTER_MS {
+                continue;
+            }
+            #[allow(
+                clippy::cast_precision_loss,
+                reason = "a reading spans minutes of ms, far inside f64's exact range"
+            )]
+            let (rate, moving) = (
+                (reading.from - input.battery) / elapsed as f64,
+                reading.moving_ms as f64 / elapsed as f64,
+            );
+            *reading = fresh;
+            // Half the last reading and half this one: one window does not
+            // undo what the readings before it saw.
+            let blend = |rates: &mut HashMap<Uuid, f64>, rate: f64| {
+                let blended = rates.get(&robot).map_or(rate, |last| (last + rate) / 2.0);
+                rates.insert(robot, blended);
+            };
+            blend(&mut self.drain_rates, rate);
+            if moving < DRAIN_STAND_SHARE {
+                blend(&mut self.stand_drains, rate);
+            } else if moving >= DRAIN_DRIVE_SHARE {
+                let standing = self.stand_drains.get(&robot).copied().unwrap_or(0.0);
+                let driving = ((rate - standing * (1.0 - moving)) / moving).max(rate);
+                blend(&mut self.drive_drains, driving);
+            }
+        }
+    }
+
+    /// The rate (`SoC` per sim ms) `robot` is taken to drain at on its way to
+    /// a charger: what it drains driving once read, until then the rate read
+    /// either way or [`DRAIN_RATE_DEFAULT`], whichever is more.
+    fn trip_drain(&self, robot: Uuid) -> f64 {
+        self.drive_drains.get(&robot).copied().unwrap_or_else(|| {
+            self.drain_rates
+                .get(&robot)
+                .copied()
+                .unwrap_or(DRAIN_RATE_DEFAULT)
+                .max(DRAIN_RATE_DEFAULT)
+        })
+    }
+
+    /// How many times longer than its route's time `input`'s robot takes,
+    /// driving slower than its drive grade's cruise by the top speed it
+    /// reports, as a robot low on battery does; 1 where it reports none or
+    /// one at or above the cruise.
+    fn trip_pace(&self, input: &RobotInput) -> f64 {
+        let Some(world) = self.world.as_ref() else {
+            return 1.0;
+        };
+        let cruise = world.travel(&Reach::of(input)).cruise_mps;
+        match input.drive.top {
+            Some(top) if top > 0.0 && top < cruise => cruise / top,
+            _ => 1.0,
         }
     }
 
@@ -12486,8 +12586,9 @@ impl FleetCore {
     /// [`TRIP_CHECK_MS`] and returns the stops to send.
     ///
     /// The trip is late when the robot would reach its charger below
-    /// [`TRIP_ARRIVE_FLOOR_SOC`] at the rate it drains, with the time its route
-    /// takes stretched by [`TRIP_SLACK`] for traffic, or when it has gone
+    /// [`TRIP_ARRIVE_FLOOR_SOC`] at the rate it drains driving
+    /// ([`Self::trip_drain`]), with the time its route takes at its pace
+    /// ([`Self::trip_pace`]) stretched by [`TRIP_SLACK`] for traffic, or when it has gone
     /// [`TRIP_STALL_MS`] without getting [`TRIP_STALL_GAIN_S`] closer. A late
     /// robot is sent to a free charger it reaches clearly sooner, if there is
     /// one; a short one at [`CHARGE_HELD_DANGER_SOC`] or below may take the
@@ -12520,12 +12621,10 @@ impl FleetCore {
         let Some(eta) = self.time_to(input, &node) else {
             return Vec::new();
         };
-        let rate = self
-            .drain_rates
-            .get(&robot_id)
-            .copied()
-            .unwrap_or(DRAIN_RATE_DEFAULT);
-        let arrive = arrival_soc(input.battery, rate, eta);
+        // The stall watch keeps to the route's time, which a change of pace
+        // does not move; what the robot has on arriving goes by its pace.
+        let paced_eta = eta * self.trip_pace(input);
+        let arrive = arrival_soc(input.battery, self.trip_drain(robot_id), paced_eta);
         let Some(cycle) = self.charge_assignments.get_mut(&robot_id) else {
             return Vec::new();
         };
@@ -12549,7 +12648,7 @@ impl FleetCore {
         } else {
             None
         };
-        trip.late = late.map(|why| (why, eta, arrive));
+        trip.late = late.map(|why| (why, paced_eta, arrive));
         let Some(why) = late else {
             return Vec::new();
         };
@@ -23197,6 +23296,110 @@ pub(crate) mod tests {
             (rate / per_ms - 1.0).abs() < 0.05,
             "{rate} against {per_ms}"
         );
+    }
+
+    /// A robot that stood a while and then drove is read apart: what it
+    /// drains standing from the window it stood through, what it drains
+    /// driving from the one it drove through.
+    #[test]
+    fn what_a_robot_drains_driving_is_read_apart_from_standing() {
+        let robot = Uuid::new_v4();
+        let mut core = charge_core();
+        let window = DRAIN_READ_AFTER_MS / DEFAULT_TICK_DT_MS;
+        let (stand_step, drive_step) = (0.000_001, 0.000_02);
+        let mut soc = 0.8;
+        for _ in 0..=window {
+            soc -= stand_step;
+            core.begin_tick(&[charge_input(robot, 0.0, 0.0, true, soc, vec![])]);
+            core.finish_tick();
+        }
+        for i in 1..=window {
+            soc -= drive_step;
+            // 1 m/s, back and forth along the line.
+            #[allow(clippy::cast_precision_loss, reason = "a few hundred ticks")]
+            let x = (i % 100) as f64 * 0.2;
+            core.begin_tick(&[charge_input(robot, x, 0.0, true, soc, vec![])]);
+            core.finish_tick();
+        }
+        #[allow(clippy::cast_precision_loss, reason = "a tick is 200 ms")]
+        let per_ms = |step: f64| step / DEFAULT_TICK_DT_MS as f64;
+        let near = |rate: f64, step: f64| (rate / per_ms(step) - 1.0).abs() < 0.05;
+        let stand = core.stand_drains[&robot];
+        assert!(near(stand, stand_step), "standing {stand}");
+        let drive = core.drive_drains[&robot];
+        assert!(near(drive, drive_step), "driving {drive}");
+    }
+
+    /// A robot that stood long before it set off for its charger is judged by
+    /// what it drains driving: by what it drained standing it would reach the
+    /// charger with plenty to spare.
+    #[test]
+    fn a_robot_on_its_way_to_charge_is_judged_by_what_it_drains_driving() {
+        let robot = Uuid::new_v4();
+        let mut core = charge_core();
+        core.begin_tick(&[charge_input(robot, 0.0, 0.0, true, 0.2, vec![])]);
+        core.finish_tick();
+        core.charge_assignments
+            .get_mut(&robot)
+            .expect("a charge cycle")
+            .stage = ChargeStage::EnRoute;
+        core.drain_rates.insert(robot, 0.000_000_1);
+        core.stand_drains.insert(robot, 0.000_000_1);
+        let on_its_way = charge_input(robot, 0.0, 0.0, false, 0.2, vec![]);
+        core.begin_tick(std::slice::from_ref(&on_its_way));
+        core.finish_tick();
+        assert!(
+            standing(&core, CHARGE_TRIP_LATE_CODE, robot).is_none(),
+            "by its standing drain"
+        );
+
+        // 1 % a second driving: the 20 m to the charger cost more than it holds.
+        core.drive_drains.insert(robot, 0.000_01);
+        for _ in 0..=(TRIP_CHECK_MS / DEFAULT_TICK_DT_MS) {
+            core.begin_tick(std::slice::from_ref(&on_its_way));
+            core.finish_tick();
+        }
+        let alarm = standing(&core, CHARGE_TRIP_LATE_CODE, robot).expect("raised");
+        assert_eq!(alarm.params["reason"], "short");
+        assert_eq!(alarm.params["drain_pct_h"], "3600");
+    }
+
+    /// A robot that reports a top speed below its drive grade's cruise, as one
+    /// low on battery drives, is judged by the time the way takes at that
+    /// speed; at its cruise the same drain gets it there.
+    #[test]
+    fn a_robot_driving_slower_than_its_cruise_is_judged_at_its_pace() {
+        let late = |slower: bool| {
+            let robot = Uuid::new_v4();
+            let mut core = charge_core();
+            core.begin_tick(&[charge_input(robot, 0.0, 0.0, true, 0.2, vec![])]);
+            core.finish_tick();
+            let cycle = core
+                .charge_assignments
+                .get_mut(&robot)
+                .expect("a charge cycle");
+            cycle.stage = ChargeStage::EnRoute;
+            let dock = cycle.dock_node.clone().expect("a dock node");
+            let mut on_its_way = charge_input(robot, 0.0, 0.0, false, 0.2, vec![]);
+            let eta = core.time_to(&on_its_way, &dock).expect("a way");
+            let cruise = core
+                .world
+                .as_ref()
+                .expect("a world")
+                .travel(&Reach::of(&on_its_way))
+                .cruise_mps;
+            if slower {
+                on_its_way.drive.top = Some(cruise / 4.0);
+            }
+            // Four hundredths on the way at its cruise, slack included.
+            core.drive_drains
+                .insert(robot, 0.04 / (eta * 1000.0 * TRIP_SLACK));
+            core.begin_tick(std::slice::from_ref(&on_its_way));
+            core.finish_tick();
+            standing(&core, CHARGE_TRIP_LATE_CODE, robot).is_some()
+        };
+        assert!(!late(false), "at its cruise");
+        assert!(late(true), "at a quarter of it");
     }
 
     /// A robot that would reach its charger below [`TRIP_ARRIVE_FLOOR_SOC`]
