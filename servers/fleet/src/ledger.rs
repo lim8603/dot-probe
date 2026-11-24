@@ -1049,14 +1049,21 @@ impl Ledger {
     ///
     /// Any database error.
     pub async fn held_since_ms(&self) -> Result<i64, sqlx::Error> {
-        let (now_ms, earliest_ms): (i64, Option<i64>) = sqlx::query_as(
+        let (now_ms, earliest_ms, pruned_ms): (i64, Option<i64>, Option<i64>) = sqlx::query_as(
             "SELECT (extract(epoch FROM now()) * 1000)::bigint, \
-                    (extract(epoch FROM min(received_at)) * 1000)::bigint \
+                    (extract(epoch FROM min(received_at)) * 1000)::bigint, \
+                    (SELECT (extract(epoch FROM finished_at) * 1000)::bigint \
+                       FROM ledger.pruned_through) \
                FROM ledger.orders",
         )
         .fetch_one(&self.pool)
         .await?;
-        Ok(held_since(now_ms, self.retention_days, earliest_ms))
+        Ok(held_since(
+            now_ms,
+            self.retention_days,
+            earliest_ms,
+            pruned_ms,
+        ))
     }
 
     /// Delete up to `limit` orders that finished more than the retention period
@@ -1064,20 +1071,32 @@ impl Ledger {
     /// neither is one with a status event the upstream was never sent: it has
     /// not heard how that order ended.
     ///
+    /// The latest end it deletes raises `ledger.pruned_through` in the same
+    /// statement, so [`held_since_ms`](Self::held_since_ms) never claims an
+    /// order a sweep took, whatever retention period that sweep ran under.
+    ///
     /// # Errors
     ///
     /// Any database error; nothing is deleted then.
     pub async fn prune_finished(&self, limit: i64) -> Result<Vec<PrunedOrder>, sqlx::Error> {
         let rows: Vec<(String, String, Uuid)> = sqlx::query_as(
-            "DELETE FROM ledger.orders WHERE order_id IN ( \
-                 SELECT o.order_id FROM ledger.orders o \
-                  WHERE o.finished_at IS NOT NULL \
-                    AND o.finished_at < now() - make_interval(days => $1) \
-                    AND NOT EXISTS (SELECT 1 FROM ledger.order_events e \
-                                     WHERE e.order_id = o.order_id AND e.kind = $2 \
-                                       AND e.upstream_sent_at IS NULL) \
-                  ORDER BY o.finished_at LIMIT $3) \
-             RETURNING host_system, external_id, order_id",
+            "WITH gone AS ( \
+                 DELETE FROM ledger.orders WHERE order_id IN ( \
+                     SELECT o.order_id FROM ledger.orders o \
+                      WHERE o.finished_at IS NOT NULL \
+                        AND o.finished_at < now() - make_interval(days => $1) \
+                        AND NOT EXISTS (SELECT 1 FROM ledger.order_events e \
+                                         WHERE e.order_id = o.order_id AND e.kind = $2 \
+                                           AND e.upstream_sent_at IS NULL) \
+                      ORDER BY o.finished_at LIMIT $3) \
+                 RETURNING host_system, external_id, order_id, finished_at), \
+             mark AS ( \
+                 INSERT INTO ledger.pruned_through (only_row, finished_at) \
+                 SELECT true, max(finished_at) FROM gone HAVING count(*) > 0 \
+                 ON CONFLICT (only_row) DO UPDATE \
+                    SET finished_at = greatest(ledger.pruned_through.finished_at, \
+                                               excluded.finished_at)) \
+             SELECT host_system, external_id, order_id FROM gone",
         )
         .bind(self.retention_arg())
         .bind(EVENT_ORDER_STATUS)
@@ -1613,15 +1632,23 @@ pub fn describe_url(url: &str) -> String {
     }
 }
 
-/// See [`Ledger::held_since_ms`]: the later of two bounds. Orders that ended
-/// before the retention period may have been swept. Before the earliest order
-/// the ledger holds it may not have been recording: every order is written
-/// before it is accepted (ADR-077), so none after that one is missing. A
-/// ledger with no order vouches for nothing before now.
-fn held_since(now_ms: i64, retention_days: u32, earliest_received_ms: Option<i64>) -> i64 {
+/// See [`Ledger::held_since_ms`]: the latest of three bounds. Orders that
+/// ended before the retention period may have been swept. Orders that ended up
+/// to the latest end a sweep deleted (`pruned_through_ms`) may be gone, under
+/// whatever period that sweep ran: the period may have been raised since.
+/// Before the earliest order the ledger holds it may not have been recording:
+/// every order is written before it is accepted (ADR-077), so none after that
+/// one is missing. A ledger with no order vouches for nothing before now.
+fn held_since(
+    now_ms: i64,
+    retention_days: u32,
+    earliest_received_ms: Option<i64>,
+    pruned_through_ms: Option<i64>,
+) -> i64 {
     const DAY_MS: i64 = 86_400_000;
     let swept_before = now_ms.saturating_sub(i64::from(retention_days).saturating_mul(DAY_MS));
-    earliest_received_ms.map_or(now_ms, |earliest| earliest.max(swept_before))
+    let held = earliest_received_ms.map_or(now_ms, |earliest| earliest.max(swept_before));
+    pruned_through_ms.map_or(held, |pruned| held.max(pruned.saturating_add(1)))
 }
 
 #[cfg(test)]
@@ -1634,12 +1661,29 @@ mod tests {
     fn a_ledger_holds_back_to_its_sweep_or_its_first_order() {
         const DAY_MS: i64 = 86_400_000;
         let now = 100 * DAY_MS;
-        assert_eq!(held_since(now, 7, Some(10 * DAY_MS)), 93 * DAY_MS);
-        assert_eq!(held_since(now, 7, Some(97 * DAY_MS)), 97 * DAY_MS);
+        assert_eq!(held_since(now, 7, Some(10 * DAY_MS), None), 93 * DAY_MS);
+        assert_eq!(held_since(now, 7, Some(97 * DAY_MS), None), 97 * DAY_MS);
         assert_eq!(
-            held_since(now, 7, None),
+            held_since(now, 7, None, None),
             now,
             "no order vouches for nothing"
+        );
+    }
+
+    /// A sweep under a shorter period than today's took orders the period
+    /// would keep: the ledger holds back only past the latest it took.
+    #[test]
+    fn a_ledger_holds_back_only_past_what_a_sweep_took() {
+        const DAY_MS: i64 = 86_400_000;
+        let now = 100 * DAY_MS;
+        assert_eq!(
+            held_since(now, 30, Some(85 * DAY_MS), Some(92 * DAY_MS)),
+            92 * DAY_MS + 1
+        );
+        assert_eq!(
+            held_since(now, 30, Some(85 * DAY_MS), Some(60 * DAY_MS)),
+            85 * DAY_MS,
+            "a sweep before its first order"
         );
     }
 

@@ -118,6 +118,7 @@ async fn migrations_create_the_ledger_tables() {
             "link_drops",
             "order_events",
             "orders",
+            "pruned_through",
             "robot_counters",
             "robot_payload"
         ]

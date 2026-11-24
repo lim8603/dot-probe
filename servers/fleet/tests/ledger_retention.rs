@@ -390,3 +390,66 @@ async fn the_ledger_says_how_far_back_it_holds_every_order() {
         "back to its oldest order: {held}"
     );
 }
+
+/// A sweep under a shorter retention than today's took orders the longer one
+/// would keep: the ledger then vouches only for orders that ended after the
+/// latest it took, not back to an older order that outlived the sweep.
+#[tokio::test]
+async fn raising_the_retention_does_not_claim_what_a_sweep_took() {
+    const DAY_MS: i64 = 86_400_000;
+    const SLACK_MS: i64 = 60_000;
+    let Some(pool) = ledger().await else {
+        return;
+    };
+    let _one_at_a_time = SWEEP.lock().await;
+    // The mark this sweep raises is the database's, which the other tests
+    // read: it is put back as found.
+    let before: Option<i64> = sqlx::query_scalar(
+        "SELECT (extract(epoch FROM finished_at) * 1000)::bigint FROM ledger.pruned_through",
+    )
+    .fetch_optional(&pool)
+    .await
+    .unwrap();
+    let swept = finished_order(&pool, &external_id(), 8, true).await;
+    let open = recorded(&Ledger::from_pool(pool.clone()), &external_id()).await;
+    sqlx::query(
+        "UPDATE ledger.orders SET received_at = now() - make_interval(days => 15) \
+          WHERE order_id = ANY($1)",
+    )
+    .bind([swept, open])
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let week = Ledger::from_pool(pool.clone()).with_retention_days(7);
+    let pruned = week.prune_finished(1_000).await.unwrap();
+    let month = Ledger::from_pool(pool.clone()).with_retention_days(30);
+    let held = month.held_since_ms().await.unwrap();
+    let now_ms = i64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis(),
+    )
+    .unwrap();
+    let kept_open = exists(&pool, open).await.0;
+    match before {
+        Some(ms) => sqlx::query(
+            "UPDATE ledger.pruned_through \
+                SET finished_at = to_timestamp($1::double precision / 1000)",
+        )
+        .bind(ms),
+        None => sqlx::query("DELETE FROM ledger.pruned_through"),
+    }
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    assert!(pruned.iter().any(|p| p.order_id == swept));
+    assert!(kept_open, "an open order is kept");
+    assert!(
+        held >= now_ms - 8 * DAY_MS - SLACK_MS,
+        "an order that ended 8 days ago was swept, yet held from {} days back",
+        (now_ms - held) / DAY_MS
+    );
+}
