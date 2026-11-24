@@ -60,7 +60,7 @@ export default function AppTopBar() {
           color="inherit"
           onClick={() => dispatch(sidebarToggled())}
           sx={{ display: { md: 'none' } }}
-          aria-label="menu"
+          aria-label={t('nav.expand')}
         >
           <MenuIcon />
         </IconButton>

@@ -57,6 +57,7 @@ import { payloadMark, robotPayload } from './payloadMemory';
 import RosterChip from './RosterChip';
 import { isSelfChecking } from './selfCheck';
 import { DOOR_LEFT_OPEN_CODE } from './doors';
+import { FOCUS_RING, activateOnKey, buttonProps, moveFocusInList } from '../../components/keyboard';
 
 /** Chip order: all, orders, missions, robots, alarms. */
 const FILTERS: FeedFilter[] = ['all', 'order', 'mission', 'robot', 'alarm'];
@@ -929,11 +930,11 @@ function StatBox({
 
   return (
     <Box
-      onClick={onClick}
-      role={onClick ? 'button' : undefined}
+      {...buttonProps(onClick)}
       aria-pressed={onClick ? active : undefined}
       data-stat={stat.key}
       sx={{
+        ...FOCUS_RING,
         display: 'flex',
         flexDirection: 'column',
         alignItems: 'center',
@@ -1136,8 +1137,10 @@ function RobotRoster({
       <EmptyState variant="line" title={t('empty.rosterTitle')} />
     );
   }
+  // The list's one tab stop: the selected robot, or the first.
+  const tabStop = robots.some((r) => r.robotId === selectedRobotId) ? selectedRobotId : robots[0].robotId;
   return (
-    <Box role="listbox" aria-label={t('filter.robot')}>
+    <Box role="listbox" aria-label={t('filter.robot')} onKeyDown={(e) => moveFocusInList(e, 'option')}>
       {robots.map((robot) => {
         // A payload hold already says the robot carries something, and is the one to act on.
         const held = heldRobots.has(robot.robotId);
@@ -1155,6 +1158,7 @@ function RobotRoster({
             held={held}
             payload={held ? null : payloadMark(robotPayload(robot, alarms))}
             selected={robot.robotId === selectedRobotId}
+            tabStop={robot.robotId === tabStop}
             onSelectRobot={onSelectRobot}
             onOpenHeld={onOpenHeld}
           />
@@ -1180,6 +1184,7 @@ const RosterRow = memo(function RosterRow({
   held,
   payload,
   selected,
+  tabStop,
   onSelectRobot,
   onOpenHeld,
 }: {
@@ -1195,11 +1200,14 @@ const RosterRow = memo(function RosterRow({
   held: boolean;
   payload: ReturnType<typeof payloadMark>;
   selected: boolean;
+  /** Whether Tab lands on this row; the list's arrow keys move among the rest. */
+  tabStop: boolean;
   onSelectRobot: (robotId: string | null) => void;
   onOpenHeld: () => void;
 }) {
   const { t } = useTranslation('fleet');
   const theme = useTheme();
+  const pick = () => onSelectRobot(selected ? null : robotId);
   // Second line: the run state and pause the robot **reports itself**. A different axis from the
   // status chip, which is Fleet's roster classification (including the charging cycle). `undefined`
   // is a segment recorded before the axis split, with nothing to say.
@@ -1224,11 +1232,14 @@ const RosterRow = memo(function RosterRow({
       // in the accessibility tree, not only in styling.
       role="option"
       aria-selected={selected}
+      tabIndex={tabStop ? 0 : -1}
       direction="row"
       spacing={1.25}
       alignItems="center"
-      onClick={() => onSelectRobot(selected ? null : robotId)}
+      onClick={pick}
+      onKeyDown={(e) => activateOnKey(e, pick)}
       sx={{
+        ...FOCUS_RING,
         px: 1,
         py: 1.25,
         mb: 0.25,
@@ -1268,11 +1279,15 @@ const RosterRow = memo(function RosterRow({
               data-roster-self-check=""
             />
           )}
+          {/*
+           * A pointer's shortcut to the held list, not a button: a control inside the row's option
+           * would nest one control in another. The keyboard reaches the same list from the robot's
+           * popup and the strip's held cell.
+           */}
           {held && (
             <Tooltip title={t('held.view')}>
               <Box
                 component="span"
-                role="button"
                 data-roster-held
                 onClick={(e) => {
                   e.stopPropagation();

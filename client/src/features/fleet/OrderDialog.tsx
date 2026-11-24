@@ -35,7 +35,7 @@ import { STATUS_TONE, modeIsTrustworthy, modeMark } from './robotStatus';
 import { submitOrder, submitSwUpdateOrder } from './orderApi';
 import { rejectionSentence } from './alarmText';
 import { fs } from '../../theme/tokens';
-import { activateOnKey, moveFocusInList } from '../../components/listKeys';
+import { FOCUS_RING, activateOnKey, moveFocusInList } from '../../components/keyboard';
 
 type SwRelease = components['schemas']['SwRelease'];
 type Payload = components['schemas']['Payload'];
@@ -92,9 +92,6 @@ function FieldLabel({ text, tag }: { text: string; tag?: string }) {
 }
 
 const NO_ALARMS: AlarmLive[] = [];
-
-/** A keyboard focus mark for rows drawn from plain elements, inside the row so the list's edge does not clip it. */
-const FOCUS_RING = { '&:focus-visible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: -2 } } as const;
 
 /**
  * Roster entries as the dialog draws them (serial, status, mode, payload). A frame that only moves
@@ -635,15 +632,15 @@ function OrderDialog({
       sx={{
         p: '10px 12px',
         borderRadius: 2,
-        bgcolor: alpha(theme.palette.error.main, 0.1),
+        bgcolor: 'probe.errorBg',
         border: '1px solid',
-        borderColor: alpha(theme.palette.error.main, 0.32),
+        borderColor: 'probe.errorBorder',
       }}
     >
       {rejects.map((msg, i) => (
         <Stack key={i} direction="row" alignItems="flex-start" spacing={0.875}>
           <WarnIcon sx={{ fontSize: 14, color: 'error.main', mt: '1px', flex: 'none' }} />
-          <Typography sx={{ fontSize: fs.caption, lineHeight: 1.5, color: 'error.main' }}>{msg}</Typography>
+          <Typography sx={{ fontSize: fs.caption, lineHeight: 1.5, color: 'probe.errorText' }}>{msg}</Typography>
         </Stack>
       ))}
     </Stack>
@@ -991,7 +988,7 @@ function OrderDialog({
                   {carrySameLocation && (
                     <Stack direction="row" alignItems="center" spacing={0.75} data-order-same-location>
                       <WarnIcon sx={{ fontSize: 13, color: 'error.main', flex: 'none' }} />
-                      <Typography sx={{ fontSize: fs.help, color: 'error.main' }}>
+                      <Typography sx={{ fontSize: fs.help, color: 'probe.errorText' }}>
                         {t('order.reject.sameLocation')}
                       </Typography>
                     </Stack>

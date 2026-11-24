@@ -28,6 +28,7 @@ import {
 } from './useProtocols';
 import { MONO_FONT } from '../../theme/theme';
 import { unitAdornment } from '../../components/master/withUnit';
+import { FOCUS_RING, buttonProps } from '../../components/keyboard';
 
 /** Where a direction's signals live inside a stage: robot-to-equipment is `output`, equipment-to-robot is `expect`. */
 const STAGE_KEY: Record<Direction, 'output' | 'expect'> = {
@@ -202,15 +203,16 @@ export default function ProtocolBodyEditor({ body, onChange, system }: ProtocolB
                           <Box
                             component="td"
                             key={index}
-                            role={readOnly ? undefined : 'button'}
-                            aria-pressed={readOnly ? undefined : on}
-                            aria-label={`${signal.name} @ ${index}`}
                             data-protocol-cell={on ? 'on' : 'off'}
-                            onClick={() => toggle(direction, signal.name, index)}
                             sx={{ width: CELL, height: CELL - 6, p: 0.25, cursor: readOnly ? 'default' : 'pointer' }}
                           >
+                            {/* The button fills the cell; the cell itself keeps its place in the table. */}
                             <Box
+                              {...buttonProps(readOnly ? undefined : () => toggle(direction, signal.name, index))}
+                              aria-pressed={readOnly ? undefined : on}
+                              aria-label={`${signal.name} @ ${index}`}
                               sx={{
+                                ...FOCUS_RING,
                                 height: '100%',
                                 borderRadius: 0.5,
                                 border: 1,

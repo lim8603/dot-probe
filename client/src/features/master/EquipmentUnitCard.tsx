@@ -362,7 +362,7 @@ export default function EquipmentUnitCard({
                 {placements.join(' · ')}
               </Typography>
             ) : (
-              <Typography color="warning.main">{t('equipments.instances.unplaced')}</Typography>
+              <Typography color="probe.warningText">{t('equipments.instances.unplaced')}</Typography>
             )}
           </CardRow>
           <CardRow label={t('equipments.instances.columns.registeredAt')}>

@@ -200,7 +200,7 @@ function CountCard<C extends string>({
                 <TableRow key={row.key ?? ''} data-analysis-row={row.key ?? ''}>
                   <TableCell sx={{ fontSize: fs.body, whiteSpace: 'nowrap' }}>{labelOf(row.key)}</TableCell>
                   {columns.map((column) => (
-                    <TableCell key={column} sx={{ ...NUM_SX, fontSize: fs.body, color: row.counts[column] ? 'text.primary' : 'text.disabled' }}>
+                    <TableCell key={column} sx={{ ...NUM_SX, fontSize: fs.body, color: row.counts[column] ? 'text.primary' : 'text.secondary' }}>
                       {row.counts[column]}
                     </TableCell>
                   ))}

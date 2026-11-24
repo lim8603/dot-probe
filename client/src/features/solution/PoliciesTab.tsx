@@ -150,7 +150,7 @@ export default function PoliciesTab({
         {(problem || differs) && (
           <Typography
             data-policy-note={problem ? 'invalid' : 'applied'}
-            sx={{ textAlign: 'right', fontSize: fs.help, color: problem ? 'error.main' : 'warning.main', fontVariantNumeric: 'tabular-nums' }}
+            sx={{ textAlign: 'right', fontSize: fs.help, color: problem ? 'probe.errorText' : 'probe.warningText', fontVariantNumeric: 'tabular-nums' }}
           >
             {problem
               ? t(`detail.policies.invalid.${problem}`)
@@ -173,24 +173,24 @@ export default function PoliciesTab({
   };
 
   // Lines of the moment above the form: where the fleet's values stand, and keys nothing reads.
-  const notes: { key: string; text: string; tone: 'text.secondary' | 'warning.main' | 'error.main' }[] = [];
-  if (refused) notes.push({ key: 'refused', text: t('detail.policies.refused', { reason: refused }), tone: 'error.main' });
+  const notes: { key: string; text: string; tone: 'text.secondary' | 'probe.warningText' | 'probe.errorText' }[] = [];
+  if (refused) notes.push({ key: 'refused', text: t('detail.policies.refused', { reason: refused }), tone: 'probe.errorText' });
   if (applied.state === 'ok') {
     const at = applied.body.applied_at_ms;
     if (at != null) notes.push({ key: 'applied', text: t('detail.policies.appliedAt', { time: formatDateTime(at) }), tone: 'text.secondary' });
     if (applied.body.ignored.length > 0) {
-      notes.push({ key: 'ignored', text: t('detail.policies.ignored', { keys: applied.body.ignored.join(', ') }), tone: 'warning.main' });
+      notes.push({ key: 'ignored', text: t('detail.policies.ignored', { keys: applied.body.ignored.join(', ') }), tone: 'probe.warningText' });
     }
   } else if (applied.state === 'other') {
     notes.push({ key: 'other', text: t('detail.policies.appliedOther'), tone: 'text.secondary' });
   } else if (applied.state === 'failed') {
-    notes.push({ key: 'failed', text: t('detail.policies.appliedFailed', { reason: applied.reason }), tone: 'warning.main' });
+    notes.push({ key: 'failed', text: t('detail.policies.appliedFailed', { reason: applied.reason }), tone: 'probe.warningText' });
   }
   if (unknown.length > 0) {
     notes.push({
       key: 'unknown',
       text: t(editing ? 'detail.policies.unknownEditing' : 'detail.policies.unknownStored', { keys: unknown.join(', ') }),
-      tone: 'warning.main',
+      tone: 'probe.warningText',
     });
   }
 

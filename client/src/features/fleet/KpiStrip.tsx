@@ -208,7 +208,14 @@ function kpiCells(
 ): Cell[] {
   const dash = '—';
   const battery = kpi.lowestBattery === null ? null : Math.round(kpi.lowestBattery.value * 100);
-  const batteryColor = theme.palette[batteryTone(battery)].main;
+  // The value is text, so orange and red take the text tokens: full-strength orange is 2.7:1 on white.
+  const batteryTint = batteryTone(battery);
+  const batteryColor =
+    batteryTint === 'warning'
+      ? theme.palette.probe.warningText
+      : batteryTint === 'error'
+        ? theme.palette.probe.errorText
+        : theme.palette[batteryTint].main;
   const lowest = kpi.lowestBattery?.robotId ?? null;
   const stalled = kpi.stalled.length;
   // A cell that names a robot leads to it; one that counts none has nothing to pick.
@@ -239,7 +246,7 @@ function kpiCells(
       value: battery === null ? dash : String(battery),
       unit: battery === null ? '' : '%',
       sub: kpi.lowestBattery?.label ?? t('strip.noReport'),
-      color: battery === null ? theme.palette.text.disabled : batteryColor,
+      color: battery === null ? theme.palette.text.secondary : batteryColor,
       bar: battery,
       icon: <BatteryIcon sx={{ fontSize: 13 }} />,
       onClick: pick(lowest === null ? [] : [lowest]),
@@ -252,7 +259,7 @@ function kpiCells(
       unit: t('strip.unitRobots'),
       // Stall candidates: in-place work such as lifting or docking also counts.
       sub: stalled > 0 ? t('strip.stalledSub') : t('strip.noStall'),
-      color: stalled > 0 ? theme.palette.warning.dark : theme.palette.text.disabled,
+      color: stalled > 0 ? theme.palette.warning.dark : theme.palette.text.secondary,
       bar: null,
       icon: stalled > 0 ? <WarningIcon sx={{ fontSize: 13 }} /> : undefined,
       onClick: pick(kpi.stalled),
@@ -308,7 +315,7 @@ function heldCell(
     value: String(held.count),
     unit: t('held.kpiUnit'),
     sub: hot && held.oldestMin !== null ? t('held.kpiOldest', { min: held.oldestMin }) : hot ? '' : t('held.kpiNone'),
-    color: hot ? theme.palette.warning.dark : theme.palette.text.disabled,
+    color: hot ? theme.palette.warning.dark : theme.palette.text.secondary,
     bar: null,
     icon: hot ? <PackageIcon sx={{ fontSize: 13 }} /> : undefined,
     hot,

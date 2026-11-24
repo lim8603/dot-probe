@@ -453,7 +453,7 @@
       "fleet_override": "관제 객체 끄기 · 켜기",
       "fleet_configRetention": "관제 보존 설정",
       "fleet_configComms": "관제 통신 끊김 판정 설정",
-      "fleet_configSwUpdate": "관제 SW 업데이트 결과 시한 설정",
+      "fleet_configSwUpdate": "관제 소프트웨어 업데이트 결과 시한 설정",
       "fleet_configDriveStall": "관제 주행 정지 감시 시간 설정",
       "fleet_configLayoutRollout": "관제 레이아웃 교체 받기 설정",
       "fleet_withdrawWorld": "월드 교체 예약 철회",
@@ -892,7 +892,7 @@
       "unknown": "알 수 없음"
     },
     "rule": {
-      "vehicle_tipping": "차량 넘어짐",
+      "vehicle_tipping": "로봇 넘어짐",
       "load_tipping": "짐 넘어짐",
       "sliding": "미끄러짐",
       "unknown": "알 수 없음"
@@ -1277,7 +1277,7 @@
       "policies": "정책·규칙",
       "policyCount": "{{count}}건",
       "noPolicies": "설정된 정책이 없습니다",
-      "swPins": "SW 고정 버전",
+      "swPins": "소프트웨어 고정 버전",
       "noSwPins": "고정된 소프트웨어가 없습니다",
       "protocolPins": "규약 고정 버전",
       "noProtocolPins": "고정된 규약이 없습니다",
@@ -2105,7 +2105,7 @@
       "vertices": "정점 수",
       "constraints": "제약",
       "servicePoint": "정비 · 대기 지점",
-      "servicePointHint": "노는 로봇이 서는 자리 · SW 업데이트가 로봇을 세우는 자리 — 승격 게이트가 대기 노드로 셉니다",
+      "servicePointHint": "노는 로봇이 서는 자리 · 소프트웨어 업데이트가 로봇을 세우는 자리 — 승격 게이트가 대기 노드로 셉니다",
       "waitModels": "기다릴 수 있는 기종",
       "waitModelsNodeHint": "비우면 노드가 든 대기 구역의 값을 따르고, 구역에도 없으면 모든 기종이 기다립니다",
       "waitModelsZoneHint": "비우면 모든 기종이 기다립니다 · 따로 정한 노드는 자기 값을 따릅니다",

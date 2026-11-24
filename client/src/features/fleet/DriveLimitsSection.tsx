@@ -5,6 +5,7 @@ import { ChevronRight as FoldedIcon, ExpandMore as UnfoldedIcon } from '../../co
 import { fs } from '../../theme/tokens';
 import { DRIVE_AXES, isLoadSource, sourceLabel } from '../master/driveLimits';
 import type { LiveDriveLimits } from './driveLimitsLive';
+import { FOCUS_RING, buttonProps } from '../../components/keyboard';
 
 /** How often an unfolded section asks again: a load picked or dropped changes the limits. */
 const REFRESH_MS = 3000;
@@ -48,10 +49,9 @@ export default function DriveLimitsSection({ load }: { load: (signal: AbortSigna
         direction="row"
         alignItems="center"
         spacing={0.75}
-        role="button"
+        {...buttonProps(() => setOpen(!open))}
         aria-expanded={open}
-        onClick={() => setOpen(!open)}
-        sx={{ cursor: 'pointer' }}
+        sx={{ ...FOCUS_RING, cursor: 'pointer' }}
       >
         {/* The header has no icon by design; the gap keeps its words in line with the rows above. */}
         <Box sx={{ width: 15, flex: 'none' }} />

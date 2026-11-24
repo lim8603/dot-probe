@@ -179,7 +179,7 @@ export default function FleetCard({
             <Typography
               key={`${drift.host}/${drift.package}`}
               variant="caption"
-              color="warning.main"
+              color="probe.warningText"
               sx={{ px: 1, pt: 0.75, display: 'block' }}
               data-testid="solution-fleet-drift"
             >

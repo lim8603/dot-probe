@@ -108,7 +108,7 @@ export default function PageGuide({ page }: { page: GuidePage }) {
          * The app bar sits above the drawer (z-index), so leave its height empty: the MUI "clipped
          * drawer" idiom.
          */}
-        <Toolbar />
+        <Toolbar variant="dense" />
         <Stack
           direction="row"
           alignItems="center"

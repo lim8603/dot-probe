@@ -92,7 +92,7 @@ export default function ReferenceTable({
                 ) : outdated ? (
                   // The arrow is also spelled out; color alone never carries meaning.
                   <Tooltip title={t('references.outdatedHint', { latest })}>
-                    <Box component="span" sx={{ color: 'warning.main', fontWeight: 700 }}>
+                    <Box component="span" sx={{ color: 'probe.warningText', fontWeight: 700 }}>
                       v{row.version} ↑
                       <Box component="span" sx={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>
                         {t('references.outdated')}

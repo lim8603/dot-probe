@@ -800,20 +800,23 @@ export default function SolutionDetailView({
               </Button>
             </HeaderAction>
           )}
+          {/* The span keeps the tooltip working while an export holds the button disabled. */}
           <Tooltip title={tc('action.more')}>
-            <Button
-              variant="outlined"
-              color="inherit"
-              aria-label={tc('action.more')}
-              aria-haspopup="menu"
-              aria-expanded={moreAnchor !== null}
-              disabled={sheetBusy}
-              onClick={(e) => setMoreAnchor(e.currentTarget)}
-              data-testid="solution-more"
-              sx={{ flex: 'none', minWidth: 36, px: 0 }}
-            >
-              <MoreIcon fontSize="small" />
-            </Button>
+            <Box component="span" sx={{ display: 'inline-flex', flex: 'none' }}>
+              <Button
+                variant="outlined"
+                color="inherit"
+                aria-label={tc('action.more')}
+                aria-haspopup="menu"
+                aria-expanded={moreAnchor !== null}
+                disabled={sheetBusy}
+                onClick={(e) => setMoreAnchor(e.currentTarget)}
+                data-testid="solution-more"
+                sx={{ flex: 'none', minWidth: 36, px: 0 }}
+              >
+                <MoreIcon fontSize="small" />
+              </Button>
+            </Box>
           </Tooltip>
         </Stack>
         <Menu
