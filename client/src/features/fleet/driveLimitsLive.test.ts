@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { liveLimitsOf } from './driveLimitsLive';
+import i18n from '../../i18n';
+import { sourceLabel } from '../master/driveLimits';
+import { liveLimitsOf, sourceOfLive } from './driveLimitsLive';
+
+type SolutionT = Parameters<typeof sourceLabel>[0];
+const tOf = (lng: string) => i18n.getFixedT(lng, 'solution') as unknown as SolutionT;
 
 describe('liveLimitsOf', () => {
   it('keys the reported axes and names each source as the preview does', () => {
@@ -39,5 +44,19 @@ describe('liveLimitsOf', () => {
 
   it('reads a robot that reports nothing as no limits, not as empty ones', () => {
     expect(liveLimitsOf({ robot_id: 'r', reported: null })).toBeNull();
+  });
+});
+
+describe('sourceOfLive', () => {
+  it('tells a speed an alarm grade holds down from one the battery does, in every language', () => {
+    const alarm = sourceOfLive({ axis: 'speed_mps', value: 0.5, source: 'alarm_grade' });
+    expect(alarm).toEqual({ kind: 'alarm_grade' });
+    for (const lng of ['ko', 'en', 'zh']) {
+      const t = tOf(lng);
+      const word = sourceLabel(t, alarm);
+      expect(word).not.toBe(sourceLabel(t, { kind: 'battery' }));
+      expect(word).not.toBe(sourceLabel(t, { kind: 'unknown' }));
+      expect(word).not.toContain('driveLimits.');
+    }
   });
 });
