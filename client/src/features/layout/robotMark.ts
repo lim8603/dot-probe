@@ -90,11 +90,20 @@ export const ROBOT_ARROW_BAR_SRC = svgSrc(
     `<rect x="7.6" y="20.2" width="8.8" height="2.4" rx="1.2" fill="${common.white}"/>`,
 );
 
-/** Glyph paths of the filled MUI icons `Forklift`, `Accessibility`, `Pets` and `PrecisionManufacturing`. */
+/**
+ * Glyph paths: the filled MUI icons `Forklift`, `Pets` and `PrecisionManufacturing`, and a robot
+ * figure of our own for the humanoid. The figure is a whole body (antenna, head with a visor, torso,
+ * arms) because a robot face alone (`SmartToy`) reads as a loaf at the 13 px it is drawn at.
+ */
 const GLYPH_INNER: Record<Exclude<RobotMark, 'arrow' | 'arrowBar'>, string> = {
   fork:
     '<path d="M23 17v2h-5V3h2v14zm-6.27-1.85c.17.42.27.87.27 1.35 0 1.93-1.57 3.5-3.5 3.5-1.4 0-2.6-.82-3.16-2H6.83A2.99 2.99 0 0 1 4 20c-1.66 0-3-1.34-3-3 0-.89.39-1.69 1-2.24V10h2V4h8zM5 17c0-.55-.45-1-1-1s-1 .45-1 1 .45 1 1 1 1-.45 1-1m8.65-4-2.97-7H6v4l2.92 3zM15 16.5c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5.67 1.5 1.5 1.5 1.5-.67 1.5-1.5"/>',
-  figure: '<path d="M12 2c1.1 0 2 .9 2 2s-.9 2-2 2-2-.9-2-2 .9-2 2-2m9 7h-6v13h-2v-6h-2v6H9V9H3V7h18z"/>',
+  figure:
+    '<circle cx="12" cy="2.6" r="1.6"/><rect x="11.2" y="3.6" width="1.6" height="2.4"/>' +
+    '<path fill-rule="evenodd" d="M9.5 5.5h5a4 4 0 0 1 4 4v.5a4 4 0 0 1-4 4h-5a4 4 0 0 1-4-4v-.5a4 4 0 0 1 4-4m0 2.3a1.8 1.8 0 0 0-1.8 1.8v.3a1.8 1.8 0 0 0 1.8 1.8h5a1.8 1.8 0 0 0 1.8-1.8v-.3a1.8 1.8 0 0 0-1.8-1.8z"/>' +
+    '<circle cx="10.3" cy="9.75" r=".9"/><circle cx="13.7" cy="9.75" r=".9"/>' +
+    '<rect x="8" y="15.5" width="8" height="6.5" rx="2.2"/>' +
+    '<rect x="5" y="16" width="2.2" height="5" rx="1.1"/><rect x="16.8" y="16" width="2.2" height="5" rx="1.1"/>',
   paw:
     '<circle cx="4.5" cy="9.5" r="2.5"/><circle cx="9" cy="5.5" r="2.5"/><circle cx="15" cy="5.5" r="2.5"/>' +
     '<circle cx="19.5" cy="9.5" r="2.5"/>' +
