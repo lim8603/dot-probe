@@ -604,8 +604,23 @@ export default function OperationsPanel({
         </Stack>
       )}
 
-      {/* Feed: roster for robots, standing alarms for "active", otherwise the timeline. */}
-      <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', px: 2, py: 1.5 }}>
+      {/*
+       * Feed: roster for robots, standing alarms for "active", otherwise the timeline. It takes focus
+       * itself so a keyboard can scroll it when what it lists holds nothing to focus.
+       */}
+      <Box
+        role="region"
+        aria-label={t('ops.feed')}
+        tabIndex={0}
+        sx={{
+          flex: 1,
+          minHeight: 0,
+          overflowY: 'auto',
+          px: 2,
+          py: 1.5,
+          '&:focus-visible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: -2 },
+        }}
+      >
         {isRoster ? (
           <RobotRoster
             robots={robots}

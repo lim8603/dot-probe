@@ -432,13 +432,21 @@ function AlarmOccupancy({
 
   const current = alarms[cursor % alarms.length];
   const who = current.robotId ? (robotName(current.robotId) ?? current.robotId.slice(0, 8)) : null;
-  // The grade's words take the text tokens: the strip's own colour on its tint falls short of 4.5:1.
+  // Words take the text tokens: the strip's own colour on its tint falls short of 4.5:1.
+  const severityText = (severity: string) =>
+    severity === 'critical'
+      ? theme.palette.probe.errorText
+      : severity === 'warning'
+        ? theme.palette.probe.warningText
+        : theme.palette.mode === 'dark'
+          ? theme.palette.primary.main
+          : theme.palette.primary.dark;
   const gradeSx =
     current.severity === 'critical'
-      ? { color: theme.palette.probe.errorText, bgcolor: theme.palette.probe.errorBg }
+      ? { color: severityText('critical'), bgcolor: theme.palette.probe.errorBg }
       : current.severity === 'warning'
-        ? { color: theme.palette.probe.warningText, bgcolor: alpha(theme.palette.probe.warningText, 0.1) }
-        : { color: theme.palette.primary.dark, bgcolor: alpha(theme.palette.primary.main, 0.1) };
+        ? { color: severityText('warning'), bgcolor: alpha(theme.palette.probe.warningText, 0.1) }
+        : { color: severityText(current.severity), bgcolor: alpha(theme.palette.primary.main, 0.1) };
 
   return (
     <>
@@ -450,7 +458,7 @@ function AlarmOccupancy({
           pl: 1.6,
           pr: 1.5,
           flex: 'none',
-          color,
+          color: severityText(alarms[0].severity),
           borderRight: '1px solid',
           borderColor: alpha(color, 0.3),
           fontSize: fs.badge,

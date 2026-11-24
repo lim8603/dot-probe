@@ -38,6 +38,7 @@ declare module '@mui/material/styles' {
     textOnNeutral: string;
     textOnSuccess: string;
     warningText: string;
+    successText: string;
     errorText: string;
     errorBg: string;
     errorBorder: string;
@@ -176,6 +177,7 @@ function palette(mode: ThemeId) {
       textOnNeutral: c('text-on-neutral'),
       textOnSuccess: c('text-on-success'),
       warningText: c('warning-text'),
+      successText: c('success-text'),
       errorText: c('error-text'),
       errorBg: c('error-bg'),
       errorBorder: c('error-border'),
@@ -409,7 +411,13 @@ function controls(lang: SupportedLanguage): Theme['components'] {
           '&.MuiChip-filledSuccess': { backgroundColor: theme.palette.probe.fillSuccess, color: theme.palette.probe.textOnSuccess },
           '&.MuiChip-filledWarning': { backgroundColor: theme.palette.probe.fillWarning, color: theme.palette.warning.contrastText },
           // Selected filter chips and count badges: light primary background with a primary outline, not a fill.
-          '&.MuiChip-outlinedPrimary': { backgroundColor: theme.palette.probe.bgSelected },
+          // Dark primary text on that background reaches only 4:1, so the label takes the body text there.
+          '&.MuiChip-outlinedPrimary': {
+            backgroundColor: theme.palette.probe.bgSelected,
+            ...(theme.palette.mode === 'dark' ? { color: theme.palette.text.primary } : {}),
+          },
+          // Full-strength orange text is 2.7:1 on white; the outline keeps the orange.
+          '&.MuiChip-outlinedWarning': { color: theme.palette.probe.warningText },
         }),
         sizeSmall: { height: SZ.chip, fontSize: px(typeStyle.chip.fontSize), borderRadius: R.pill },
         labelSmall: { paddingLeft: 9, paddingRight: 9 },

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 /**
  * The map toolbar's floating panels (display options, search) are not modal: a modal's invisible
@@ -13,6 +13,22 @@ export const NON_MODAL = {
   disableEnforceFocus: true,
   sx: { pointerEvents: 'none' },
 } as const;
+
+/**
+ * A container of the panel's own, passed as the `Menu` or `Popover` `container`. A MUI modal hides
+ * every other child of its container from assistive technology; in the page body that hides the
+ * map the panel floats over while the map stays usable, and focusable controls under an
+ * `aria-hidden` root are announced nowhere. A container holding only the panel has nothing else
+ * to hide.
+ */
+export function useNonModalHost(): HTMLElement {
+  const [host] = useState(() => document.createElement('div'));
+  useEffect(() => {
+    document.body.appendChild(host);
+    return () => host.remove();
+  }, [host]);
+  return host;
+}
 
 /** Anything that can tell whether a node lies inside it, as a DOM element can. */
 interface Container {

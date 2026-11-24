@@ -33,7 +33,8 @@
     "rewindAt": "되감기 {{time}}",
     "hiddenAhead": "이 시점 이후 {{n}}건은 아직 일어나지 않음",
     "collapse": "운영 현황 접기",
-    "expand": "운영 현황 펼치기"
+    "expand": "운영 현황 펼치기",
+    "feed": "운영 현황 목록"
   },
   "live": {
     "label": "라이브",

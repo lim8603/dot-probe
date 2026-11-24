@@ -740,11 +740,12 @@ function ScheduleRow({
   onDelete: (row: SimulationReservation) => void;
 }) {
   const { t } = useTranslation('simulation');
-  // Rows that will not publish again are dimmed, so their absence from the sum is readable.
+  // Rows that will not publish again are dimmed, so their absence from the sum is readable. The
+  // dimming is the secondary text colour, not opacity: faded text falls short of 4.5:1.
   const nextDueMs = schedule.next_due_in_ms;
   const dormant = nextDueMs === null;
   return (
-    <TableRow sx={dormant ? { opacity: 0.55 } : undefined}>
+    <TableRow sx={dormant ? { '& .MuiTableCell-root, & .MuiTypography-root': { color: 'text.secondary' } } : undefined}>
       <TableCell>
         <Stack direction="row" alignItems="center" sx={{ gap: 1 }}>
           <Typography sx={{ fontSize: fs.body }}>{schedule.name}</Typography>

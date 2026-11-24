@@ -137,7 +137,7 @@ export default function RobotNavigation({
               color: 'text.secondary',
             },
             '& .MuiToggleButton-root.Mui-selected': {
-              color: 'common.white',
+              color: 'primary.contrastText',
               bgcolor: 'primary.main',
               '&:hover': { bgcolor: (theme) => alpha(theme.palette.primary.main, 0.85) },
             },
@@ -164,16 +164,21 @@ export default function RobotNavigation({
           overflow: 'hidden',
         }}
       >
+        {/* The span keeps the tooltip working while the button is disabled. */}
         <Tooltip title={t('map.zoomIn')} placement="left">
-          <IconButton onClick={onZoomIn} disabled={!onZoomIn} aria-label={t('map.zoomIn')} sx={{ width: 52, height: 52, borderRadius: 0 }}>
-            <ZoomInIcon />
-          </IconButton>
+          <span>
+            <IconButton onClick={onZoomIn} disabled={!onZoomIn} aria-label={t('map.zoomIn')} sx={{ width: 52, height: 52, borderRadius: 0 }}>
+              <ZoomInIcon />
+            </IconButton>
+          </span>
         </Tooltip>
         <Box sx={{ height: '1px', bgcolor: 'divider' }} />
         <Tooltip title={t('map.zoomOut')} placement="left">
-          <IconButton onClick={onZoomOut} disabled={!onZoomOut} aria-label={t('map.zoomOut')} sx={{ width: 52, height: 52, borderRadius: 0 }}>
-            <ZoomOutIcon />
-          </IconButton>
+          <span>
+            <IconButton onClick={onZoomOut} disabled={!onZoomOut} aria-label={t('map.zoomOut')} sx={{ width: 52, height: 52, borderRadius: 0 }}>
+              <ZoomOutIcon />
+            </IconButton>
+          </span>
         </Tooltip>
       </Paper>
 

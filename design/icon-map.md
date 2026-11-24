@@ -657,3 +657,12 @@ MUI 에 대응이 없고, 시안이 인라인 SVG 로 직접 그린다. 구현�
 | 휴머노이드 | 팔 벌리고 선 사람 + 방향 눈금 — 로봇 얼굴(`SmartToy`)은 작게 줄이면 식빵처럼 보여 뺐다 | `Accessibility` |
 | 4족 | 발자국 + 방향 눈금 | `Pets` |
 | 협동로봇 · 산업용 로봇 | 로봇팔 · 방향 없음(고정) | `PrecisionManufacturing` |
+
+## 35. 켜고 끄는 메뉴 항목의 체크 칸 (2026-11-24 Lux)
+
+**새 이름 없음.** 표시 옵션 · 사용자 메뉴처럼 메뉴 안에서 설정 하나를 켜고 끄는 항목은 입력 칸(`Checkbox`)이 아니라 그림으로 그린 칸을 쓴다(`components/CheckMenuItem.tsx`) — 항목 자체가 `menuitemcheckbox` 이고, 안에 입력 칸을 두면 조작이 둘 겹친다(axe `nested-interactive`).
+
+| 자리 | 무엇 |
+| --- | --- |
+| 켜짐 | 주색 채움 칸 안에 §2 `check`(`CheckOutlined`) 재사용 · 글자는 항목 이름 |
+| 꺼짐 | 빈 회색 외곽선 칸 · 아이콘 없음 |
