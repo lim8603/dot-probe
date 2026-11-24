@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#485)** — S0 설계(#470) · **S1 Done #480** `8f37c65f` · `9bf56d11`(A1 – A5 · B2 · 리뷰 R2 · `ledger.fleet_state` 0019) · 장면 5 고침 `d7aac1a3` · **S2 Done #482 · #485**(B1 · B3 · 리뷰 003 R1 · R2 `4eb854db`) · **S3 판 #486 = charge 5 · 6 · memory 7-1 – 7-5 · e 1 · 2 · 4 PASS** · 남음 = e 장면 3 확정적으로(Pulse) → S3 장면 표 · 문서 마감 → Done |
+| 상태 | **Done (#487)** — S0 설계(#470) · **S1 Done #480** `8f37c65f` · `9bf56d11`(A1 – A5 · B2 · 리뷰 R2 · `ledger.fleet_state` 0019) · 장면 5 고침 `d7aac1a3` · **S2 Done #482 · #485**(B1 · B3 · 리뷰 003 R1 · R2 `4eb854db`) · **S3 Done #487**(판 #486 · #488 = 장면 1 · 2 · 4 – 8 PASS · 장면 3 = 드릴에서 뺌 · 덮는 곳 = 시험대 TC-12 + 관제 단위 시험 · merge `268e912b`) · 남는 몫 = TASK-237 S4 재시작 변이 |
 | Milestone | MS-005 Fleet |
 | 담당 | 관제 = Forge(메인) · 검증 = Sage · 재시작 드릴 = Pulse |
 | 근거 | 리뷰 review_2026-11-21_001 R2(지명 표식) · 확장 조사 = 세션 로그 #470 「재시작 때 잃는 것」(analyst-agent · 메인이 상위 두 건을 코드로 확인: 원장 결속 필터 `fleet_core.rs` 6241 · `is_own_task` 12624) |
