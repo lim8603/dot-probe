@@ -3,7 +3,9 @@ use probe_motion::drive_limits::{Axes, Axis, DriveLimits};
 use uuid::Uuid;
 
 use crate::admission;
-use crate::alarm::{ActiveAlarms, AlarmCode, AlarmTable, CATALOG, StopMode, WARNING_FIELDS, codes};
+use crate::alarm::{
+    ActiveAlarms, AlarmCode, AlarmTable, BATTERY_ALARMS, CATALOG, StopMode, WARNING_FIELDS, codes,
+};
 use crate::drive::{
     SteerFault, SteerFaultDrive, VirtualDrive, WheelDrive, steering_angles, steering_still,
     steering_wheels,
@@ -865,10 +867,10 @@ impl RobotRuntime {
     /// The top speed `safety` and the pack's derate in `envelope` leave the robot below
     /// what its profile and payload allow, m/s; infinite where they hold it no lower.
     ///
-    /// The product the robot drives by: the command scaled and capped by the raised
-    /// alarms' speed limit, then by the derate in the shaper. A low pack slows the
-    /// robot both ways, through its derate and through the alarm grade its charge
-    /// raises.
+    /// The product the robot drives by: the command scaled and capped by the alarms'
+    /// speed limit, then by the derate in the shaper. A low pack slows the robot both
+    /// ways, through its derate and through the alarm grade its charge raises; given
+    /// only the battery's alarms' limit, this is the speed reported as the battery's.
     fn lowered_top(&self, safety: &SafetySpeedLimit, envelope: MotionEnvelope) -> f64 {
         let top = self
             .shaper
@@ -882,6 +884,21 @@ impl RobotRuntime {
         } else {
             f64::INFINITY
         }
+    }
+
+    /// Sets the top speeds this tick's report carries: the one the battery's own
+    /// alarms and the pack's derate leave the robot, and the one every raised
+    /// alarm (`active`, whose limit is `safety`) and the derate leave it. Standing
+    /// too: a fleet plans the trip it sends the robot on before it sets off.
+    fn report_tops(
+        &mut self,
+        active: &ActiveAlarms,
+        safety: &SafetySpeedLimit,
+        envelope: MotionEnvelope,
+    ) {
+        let battery = self.safety_speed_limit(&active.within(&BATTERY_ALARMS));
+        self.overlay.battery_speed_mps = self.lowered_top(&battery, envelope);
+        self.overlay.alarm_speed_mps = self.lowered_top(safety, envelope);
     }
 
     /// What the last tick drove by beside the payload limits: the battery's
@@ -1905,8 +1922,7 @@ impl RobotRuntime {
         if !fields_stepped {
             self.step_fields(&VelocityCommand::ZERO, envelope, delta_ms);
         }
-        // Standing too: a fleet plans the trip it sends the robot on before it sets off.
-        self.overlay.battery_speed_mps = self.lowered_top(&safety_limit, envelope);
+        self.report_tops(&active, &safety_limit, envelope);
         if !starting {
             self.start_warning.stand();
         }
@@ -2982,6 +2998,67 @@ mod tests {
             .unwrap();
         rt.tick_with_envelope(100, derated);
         assert!((speed(&rt).0 - standing).abs() < 1e-9, "driving, the same");
+    }
+
+    /// The speed an alarm other than the battery's leaves the robot is reported as
+    /// its alarm grade's, not as the battery's: a robot slowed by a lost IMU link
+    /// does not read as slowed by its pack. Beside a low pack, the lower of the two
+    /// takes the speed axis, and each is kept for its own source.
+    #[test]
+    fn an_alarm_other_than_the_battery_reports_its_own_speed() {
+        use probe_fleet_interface::LimitSource;
+
+        let speed = |rt: &RobotRuntime| {
+            let report = rt.drive_overlay().onto(None).expect("a speed is reported");
+            let limit = report
+                .axes
+                .get(probe_motion::drive_limits::Axis::Speed)
+                .clone()
+                .unwrap();
+            (limit.value, limit.source)
+        };
+        let lowered = |grade: AlarmGrade, top: f64| {
+            SafetyMonitor::speed_limit(Some(grade))
+                .apply(&VelocityCommand::new(top, 0.0))
+                .linear
+        };
+        let mut imu = ActiveAlarms::NONE;
+        imu.raise(codes::IMU_COMM_LOSS);
+
+        // A full pack: only the link's warning slows the robot.
+        let mut rt = make_runtime();
+        let top = rt.shaper.profile().max_linear_speed;
+        rt.tick_into(100, MotionEnvelope::UNRESTRICTED, &imu, |_| {});
+        let (value, by) = speed(&rt);
+        assert!(
+            (value - lowered(AlarmGrade::Warning, top)).abs() < 1e-9,
+            "{value} of {top}"
+        );
+        assert_eq!(by, LimitSource::AlarmGrade);
+        assert!(
+            rt.drive_overlay().battery_speed_mps.is_infinite(),
+            "the pack holds nothing"
+        );
+
+        // A low pack beside it: the battery keeps its own, the warning goes lower.
+        let derated = MotionEnvelope::new(f64::INFINITY, f64::INFINITY, 0.8);
+        rt.battery = 0.18;
+        rt.tick_into(100, derated, &imu, |_| {});
+        let overlay = rt.drive_overlay();
+        let battery = lowered(AlarmGrade::Caution, top) * 0.8;
+        let alarm = lowered(AlarmGrade::Warning, top) * 0.8;
+        assert!((overlay.battery_speed_mps - battery).abs() < 1e-9);
+        assert!((overlay.alarm_speed_mps - alarm).abs() < 1e-9);
+        assert_eq!(
+            speed(&rt),
+            (overlay.alarm_speed_mps, LimitSource::AlarmGrade)
+        );
+
+        // The link back, the pack's own speed is the battery's again.
+        rt.tick_into(100, derated, &ActiveAlarms::NONE, |_| {});
+        let (value, by) = speed(&rt);
+        assert!((value - battery).abs() < 1e-9, "{value} of {battery}");
+        assert_eq!(by, LimitSource::Battery);
     }
 
     /// A full pack holds the robot no lower than its profile: no battery speed.
