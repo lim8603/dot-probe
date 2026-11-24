@@ -165,14 +165,46 @@ def units(api: Api, seed: dict) -> dict:
     return made
 
 
-def payloads(api: Api, seed: dict) -> dict:
-    """Every payload's id by name, made when missing and brought to the seed's
-    values when they have changed: the gate loads robots by them."""
+def bring_shared(what: str, name: str, fields: list, update_shared: bool) -> bool:
+    """Whether to bring a row the seeds share (a payload, a robot model) to this
+    seed's values where `fields` differ: only when asked. Every solution that
+    names the row takes the change, a live one at once, so a seed loaded beside
+    another must not rewrite what the other runs with; the load stops instead."""
+    if update_shared:
+        print(f"  updating {what} {name} ({', '.join(fields)}): every solution that uses it"
+              " takes the change")
+        return True
+    sys.exit(f"{what} {name} differs from the bundle in {', '.join(fields)}: other seeds share"
+             " it, and a live solution that uses it would take the change at once. Rerun with"
+             " --update-shared to bring it to this seed's values.")
+
+
+def differing(ours, theirs, at: str = "") -> list:
+    """The paths at which `theirs` does not hold what `ours` holds, as `within`
+    judges."""
+    if isinstance(ours, dict):
+        if not isinstance(theirs, dict):
+            return [at or "."]
+        return [path for k, v in ours.items()
+                for path in (differing(v, theirs[k], f"{at}.{k}") if k in theirs
+                             else [f"{at}.{k}"])]
+    if isinstance(ours, list):
+        if not isinstance(theirs, list) or len(ours) != len(theirs):
+            return [at or "."]
+        return [path for i, (a, b) in enumerate(zip(ours, theirs))
+                for path in differing(a, b, f"{at}[{i}]")]
+    return [] if within(ours, theirs) else [at or "."]
+
+
+def payloads(api: Api, seed: dict, update_shared: bool = False) -> dict:
+    """Every payload's id by name, made when missing: the gate loads robots by
+    them. One that differs from the seed is shared with another seed and is left
+    as it is unless `update_shared` (see `bring_shared`)."""
     made = {}
     for p in seed["payloads"]:
         row = api.ensure("/payloads", "name", p["name"], p["body"])
-        if any(row.get(k) != v for k, v in p["body"].items()):
-            print(f"  updating payload {p['name']}")
+        fields = [k for k, v in p["body"].items() if row.get(k) != v]
+        if fields and bring_shared("payload", p["name"], fields, update_shared):
             row = api.call("PUT", f"/payloads/{row['id']}", p["body"])
         made[p["name"]] = row["id"]
     print(f"  {len(made)} payloads")
@@ -189,21 +221,38 @@ def swap_model_stand_ins(overlay: dict, seed: dict) -> None:
             item["wait_models"] = [ids.get(model, model) for model in item["wait_models"]]
 
 
-def robots(api: Api, seed: dict, payload_ids: dict, updated: list) -> list:
+def robots(api: Api, seed: dict, payload_ids: dict, updated: list,
+           update_shared: bool = False) -> list:
     """The robot assignments: each model's robots, made when missing. A model's
-    slots take the payloads the bundle names for it; a model that differs from the
-    bundle is updated to it, and its name added to `updated`."""
+    slots take the payloads the bundle names for it, added to those its row
+    already takes: other seeds share the model, and their payloads stay. A model
+    whose other values differ from the bundle is left as it is unless
+    `update_shared` (see `bring_shared`). A model changed here has its name added
+    to `updated`."""
     models = {}
     for m in seed["robot_models"]:
+        ours = [payload_ids[name] for name in m["payloads"]]
         body = json.loads(json.dumps(m["body"]))
-        for cell in body["payload_slots"]["cells"]:
-            cell["payload_ids"] = [payload_ids[name] for name in m["payloads"]]
-        row = api.ensure("/robot-models", "name", m["name"], body)
-        if not within(body, row):
-            print(f"  updating /robot-models {m['name']}")
-            api.call("PUT", f"/robot-models/{row['id']}", body)
-            row = api.call("GET", f"/robot-models/{row['id']}")
-            updated.append(m["name"])
+        values = json.loads(json.dumps(body))
+        row = api.find("/robot-models", "name", m["name"])
+        held = ((row or {}).get("payload_slots") or {}).get("cells") or []
+        for i, cell in enumerate(body["payload_slots"]["cells"]):
+            kept = held[i].get("payload_ids", []) if i < len(held) else []
+            cell["payload_ids"] = kept + [p for p in ours if p not in kept]
+        if row is None:
+            row = api.ensure("/robot-models", "name", m["name"], body)
+        else:
+            for cell in values["payload_slots"]["cells"]:
+                cell.pop("payload_ids", None)
+            fields = differing(values, row)
+            if fields:
+                bring_shared("/robot-models", m["name"], fields, update_shared)
+            elif not within(body, row):
+                print(f"  adding this seed's payloads to /robot-models {m['name']}")
+            if fields or not within(body, row):
+                api.call("PUT", f"/robot-models/{row['id']}", body)
+                row = api.call("GET", f"/robot-models/{row['id']}")
+                updated.append(m["name"])
         models[m["name"]] = row
         m["id"] = row["id"]
     by_model: dict[str, list] = {}
@@ -461,6 +510,9 @@ def main() -> int:
                         "(default: 127.0.0.1:21061 under the Solution URL's scheme)")
     parser.add_argument("--promote", action="store_true", help="promote the seed when it is in")
     parser.add_argument("--start", action="store_true", help="start the seed once it is live")
+    parser.add_argument("--update-shared", action="store_true",
+                        help="bring payloads and robot models other seeds share to this seed's"
+                             " values where they differ (every solution using them takes it)")
     args = parser.parse_args()
     sys.stdout.reconfigure(line_buffering=True)
 
@@ -477,9 +529,9 @@ def main() -> int:
     stand_ins = {u["stand_in"]: made[u["placement"]]["id"] for u in seed["equipment"]}
     for placement in overlay["equipments"]:
         placement["equipment_id"] = stand_ins[placement["equipment_id"]]
-    payload_ids = payloads(api, seed)
+    payload_ids = payloads(api, seed, args.update_shared)
     updated: list = []
-    assignments = robots(api, seed, payload_ids, updated)
+    assignments = robots(api, seed, payload_ids, updated, args.update_shared)
     swap_model_stand_ins(overlay, seed)
     roster(seed, args.folder)
     sol = solution(api, seed, map_row, overlay, assignments, install,
