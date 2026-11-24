@@ -49,14 +49,6 @@
 #     is pushed out of the zone it held (ADR-097), so a robot can stand idle
 #     through another's work only at a wait node.
 #
-#   - with -GiveWayCorridor as well, a lane with no way round north from W2, six
-#     nodes Y1 (3, 25.5) to Y6 (3, 38) 2.5 m apart, and a wait node YW (5.2, 30.5)
-#     off Y3. Two robots sent from its two ends past each other, Y1 to Y5 and Y6
-#     to Y2, hold three nodes each, the fleet's release window, whichever is
-#     dispatched first, and meet in the middle waiting for each other: the fleet
-#     has one give way to YW (ADR-103). The restart drill's giving-way scene runs
-#     on it.
-#
 #   - with -WorkDone wait_node or stay, the site's choice of where a robot done
 #     with its work goes (ADR-104): to the nearest free wait node, or it waits
 #     where its work ended. The charge seed's one wait node W1 cannot take both
@@ -133,7 +125,6 @@ param(
     [switch]$Plaintext,                       # the stack runs with -Plaintext (fleet gRPC over http)
     [switch]$Redraw,                          # promote this seed's layout over a live dev-robot-cells
     [switch]$CurveDrill,                      # add the four corners the curve drill times (below)
-    [switch]$GiveWayCorridor,                 # (with -CurveDrill) a lane with no way round off W2, and a wait node beside it (below)
     [switch]$DriveLimits,                     # drive facts and the payloads the drive-limits drill carries (below)
     [switch]$ChargeDrill,                     # a charger per cell and the wait node W1 (below)
     [switch]$SecondWaitNode,                  # (with -ChargeDrill) the wait node W2 as well (below)
@@ -192,8 +183,6 @@ $door = @{ placement = "pl-8"; unit = "$name-door"; comm_id = "DEV-D1"
 function Info($m) { Write-Host "[seed] $m" -ForegroundColor Cyan }
 function Ok($m)   { Write-Host "[seed] $m" -ForegroundColor Green }
 function Die($m)  { Write-Host "[seed] $m" -ForegroundColor Red; exit 1 }
-
-if ($GiveWayCorridor -and -not $CurveDrill) { Die "-GiveWayCorridor runs off the curve seed's W2: add -CurveDrill" }
 
 $headers = @{}
 
@@ -629,18 +618,6 @@ if ($sol.lifecycle -ne "live") {
         $links += & $both "R2" "DB"
         $links += & $both "DB" "N3"
         $equipments += @{ id = $door.placement; equipment_id = $units[$door.placement].id; pose = @{ x = 19; y = 24; theta = [Math]::PI / 2 } }
-    }
-    if ($GiveWayCorridor) {
-        # North from W2 out of the work area, each node 2.5 m on, a dead end but by W2;
-        # YW beside Y3 is the only wait node on the way.
-        $lane = @("W2")
-        for ($i = 1; $i -le 6; $i++) {
-            $nodes += @{ id = "Y$i"; position = @{ x = 3; y = 23 + 2.5 * $i; theta = [Math]::PI / 2 } }
-            $links += & $both $lane[-1] "Y$i"
-            $lane += "Y$i"
-        }
-        $nodes += @{ id = "YW"; position = @{ x = 5.2; y = 30.5; theta = 0 }; service_point = $true }
-        $links += & $both "Y3" "YW"
     }
     if ($CurveDrill) {
         $nodes += @{ id = "CH"; position = @{ x = 19; y = 20; theta = 0 } }

@@ -9,9 +9,8 @@ robot reported once. Each scene kills the fleet with one of these under way and
 starts it again (`run-local-stack.ps1 -RestartFleet`), Solution and robot-sim
 running on. The scenes need three seeds, one run each:
 
---run e, the curve seed with its lane with no way round, each scene starting
-with the robots idle at its wait nodes, CONDUIT-01 at W2 and CONDUIT-02 at W1,
-scene 3 at the lane's ends:
+--run e, the curve seed, each scene starting with the robots idle at its wait
+nodes, CONDUIT-01 at W2 and CONDUIT-02 at W1:
 
   1 named       CONDUIT-01 is sent cell 1's pick and drop, and while it works
                 cell 2's, named to it as well; the fleet is restarted with the
@@ -22,19 +21,20 @@ scene 3 at the lane's ends:
                 once CONDUIT-01 reports the move aside the fleet sent it: the
                 move goes on as the fleet's own, its route held by traffic,
                 and CONDUIT-02 reaches N1
-  3 giving way  on the lane with no way round, CONDUIT-01 at Y1 is sent to
-                Y5 and CONDUIT-02 at Y6, once the fleet has dispatched
-                CONDUIT-01, to Y2; CONDUIT-01's link goes deaf, its reports
-                still heard, as it passes Y3 into the middle, where the two
-                wait for each other; the fleet is restarted as soon as it
-                cancels CONDUIT-01's task to have it give way, and the link
-                comes back with the new run up: the cancel reaches the robot
-                after the restart and is not read as a failure, and both
-                orders complete
   4 unanswered  CONDUIT-01's link fades and an order for cell 1 comes in; the
                 fleet is restarted once it holds the unanswered dispatch for
                 CONDUIT-01, and the link comes back with the new run up: the
                 order goes to no other robot and no task is taken twice
+
+A robot asked to give way across a restart (3) is no scene here. The two
+robots face each other with no way round only when both take their work in one
+tick: one still idle when the other is sent stands in its way, holding the
+lane it stands in both ways, and the fleet moves it aside in that same tick,
+before the two can face (ADR-103). Orders sent through the Solution land in
+one tick by chance, so a pass or a miss would say nothing of the restart. The fleet's tests cover it instead: the
+traffic bench's facing_no_way_round (TC-12) has the two face and one give way,
+and a_cancel_to_give_way_answered_after_a_restart_is_not_a_failure has the new
+run read the robot's late answer as giving way and move it to its wait node.
 
 --run charge, the charge seed with a wait node by each charger, CONDUIT-01 a
 robot that charges and checks itself at K1 and waits at W2, CONDUIT-02 one that
@@ -86,13 +86,11 @@ or FAIL when something went wrong anyway, an order lost to the restart above
 all:
 CONDUIT-01 off its first order's task at the kill, or on the second's already
 (1, read by mission from robot-sim's takes and the orders' linked missions),
-a robot that ends the move before the new run hears it (2, 5), a robot that
-answered the cancel before the kill or is asked to give way again by the new
-run (3), a held dispatch that never reaches CONDUIT-01 once its link is back
-(4: the link's relay holds what the dead fleet sent, and whether it passes it
+a robot that ends the move before the new run hears it (2, 5), a held dispatch
+that never reaches CONDUIT-01 once its link is back (4: the link's relay holds what the dead fleet sent, and whether it passes it
 on after the fleet's broker went with the fleet is what the scene shows).
 
-  powershell -File deploy/seed-protocol-port.ps1 -Plaintext -Redraw -CurveDrill -GiveWayCorridor -WorkDone stay -DriveLimits
+  powershell -File deploy/seed-protocol-port.ps1 -Plaintext -Redraw -CurveDrill -WorkDone stay -DriveLimits
   powershell -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol -ResetLedger -Signal deploy/robot-sim/signal-dev.toml -SwInstanceId <install id>
   python deploy/drills/fleet_restart_drill.py --run e --sw-instance-id <install id>
 
@@ -131,8 +129,8 @@ from datetime import datetime, timezone
 from door_drill import DOOR, LEFT_OPEN, RobotLog, WayRound, door
 from drive_limits_drill import FLEET_HTTP, http, token
 from link_loss_drill import (
-    C1, C2, CELLS, HOME_ORDER, NODES, ROBOT_SIM, START_ORDER, Link, World, carry, collisions,
-    declared_payload, home, hold, move, settle, took_twice, try_move,
+    C1, C2, CELLS, HOME_ORDER, ROBOT_SIM, START_ORDER, Link, World, carry, collisions,
+    declared_payload, home, hold, move, settle, took_twice,
 )
 from robot_sim_orders import REPO, STACK, grpc
 
@@ -142,10 +140,8 @@ DRIVE_STALLED = "robot_drive_stalled"
 # taken for one people ended.
 CHARGE_BROKEN = ("robot_charge_stopped", "robot_charge_failed", "robot_pulled_off_charger")
 MOVED_ASIDE = re.compile(r"moving an idle robot out of the way robot=(\S+)")
-GIVES_WAY = re.compile(r"gives way off the others' ways robot=(\S+) task=(\S+)")
 NO_ANSWER = re.compile(r"no answer to a dispatch: held for the robot until it is heard task=(\S+) robot=(\S+)")
 NOT_CLOSED = re.compile(r"a robot drove through a door and could not get it closed")
-CANCELLED = re.compile(r"^(\S+?)Z .*fleet link: task (\S+) cancelled")
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 # The charge seed's chargers (each robot's contact node) and its wait node.
 CHARGERS = {C1: ("K1", (12.5, 31.5)), C2: ("K2", (14.0, 8.0))}
@@ -529,46 +525,12 @@ def took_after(robot_log: RobotLog, task: str, since: datetime) -> bool:
     return any(what == "took" and t == task and when > since for when, t, what in robot_log.lines())
 
 
-def cancelled_at(task: str) -> datetime | None:
-    """When robot-sim's log says `task` was cancelled, UTC, or None."""
-    text = (STACK / "robot-sim.log").read_bytes().decode("utf-8", errors="replace")
-    for line in text.splitlines():
-        m = CANCELLED.match(ANSI.sub("", line))
-        if m and m.group(2) == task:
-            return datetime.fromisoformat(m.group(1)[:26])
-    return None
-
-
-def fade_passing(w: World, link: Link, y: float, timeout_s: float = DECIDE_S) -> bool:
-    """Makes CONDUIT-01's link deaf once it drives on a task past `y`, north up
-    the lane; whether it did within `timeout_s`.
-
-    The fleet asks it to give way a tick after it stops in the middle of the
-    lane, so the link must be deaf by then; and not long before, as the
-    robot's keep-alive goes unanswered while deaf and the fleet reads its link
-    lost some 17 s on, after which it asks no robot it cannot hear.
-    """
-    deadline = time.monotonic() + timeout_s
-    while time.monotonic() < deadline:
-        w.pump()
-        r = w.robot[C1]
-        if r.get("current_task") and r["y"] >= y:
-            link.fade("deaf")
-            return True
-        time.sleep(0.01)
-    return False
-
-
 def has_link(w: World) -> bool:
     """Whether CONDUIT-01 reports a link the drill can fade."""
     return (w.robot[C1].get("link") or {}).get("signal_dbm") is not None
 
 
 NO_LINK = f"{C1} reports no link: start the stack with -Signal deploy/robot-sim/signal-dev.toml"
-# The giving-way scene's lane ends, in the order the robots are sent there:
-# CONDUIT-02 to the far end first, past CONDUIT-01's.
-LANE_ENDS = ((C2, "Y6"), (C1, "Y1"))
-NO_LANE = "the fleet refused a move to Y6: seed with -CurveDrill -GiveWayCorridor"
 
 
 def carry_named(w: World, cell: dict, payload: str, serial: str) -> str:
@@ -698,49 +660,6 @@ class Drill:
         return 0 if passed else 1
 
 
-def run_giving_way(d: Drill, f: list[str]) -> None:
-    """Scene 3 from the robots standing at the lane's ends, `f` what went wrong
-    getting them there."""
-    w = d.w
-    d.fleet_log.mark()
-    link = Link(w)
-    m = None
-    try:
-        orders = {"to Y5": move(w, C1, "Y5")}
-        if settle_until(w, lambda: bool(w.robot[C1].get("current_task")), timeout_s=ON_THE_MOVE_S):
-            orders["to Y2"] = move(w, C2, "Y2")
-            if fade_passing(w, link, NODES["Y3"][1]):
-                m = wait_for(w, d.fleet_log, GIVES_WAY)
-    finally:
-        if link.faded() and (m is None or m.group(1) != w.robot_id(C1)):
-            link.back()
-    if "to Y2" not in orders:
-        ends = settle(w, orders, d.args.timeout)
-        d.scene("3 giving way", f + completed(ends),
-                [f"the fleet did not dispatch {C1}'s move within {ON_THE_MOVE_S:.0f} s"])
-        return
-    if m is None or m.group(1) != w.robot_id(C1):
-        ends = settle(w, orders, d.args.timeout)
-        why = (f"no robot gave way within {DECIDE_S:.0f} s" if m is None else
-               f"{w.serial_of.get(m.group(1), m.group(1))} gave way, not {C1}, whose link is held")
-        d.scene("3 giving way", f + completed(ends), [why])
-        return
-    task = m.group(2)
-    killed_at, after = d.restart(after_start=link.back)
-    ends = d.settle(orders)
-    f += after.failures() + completed(ends)
-    answered = cancelled_at(task)
-    again = d.fleet_log.find(GIVES_WAY)
-    gap = []
-    if answered is None:
-        gap.append(f"the robot never cancelled {task[:8]}: the kill came before the cancel reached it")
-    elif answered <= killed_at:
-        gap.append(f"the robot cancelled {task[:8]} before the kill")
-    if again is not None and again.group(2) == task:
-        gap.append(f"the new run asked {task[:8]} to give way again")
-    d.scene("3 giving way", f, gap)
-
-
 def run_e(d: Drill) -> int:
     w = d.w
     payload = declared_payload()
@@ -788,39 +707,6 @@ def run_e(d: Drill) -> int:
             if not after.held_route(C1, aside):
                 f.append(f"{C1} was heard on its move aside with no route held for it")
             d.scene("2 moved aside", f)
-
-    # 3 giving way: the cancel that sends a robot aside is not read as a failure.
-    # The robot answers a cancel within milliseconds of the fleet deciding it,
-    # far inside the time the drill takes to read the decision, so CONDUIT-01's
-    # link goes deaf on its way into the middle of the lane: its reports still
-    # reach the fleet, which decides on them, but the cancel waits in the link
-    # until the new run is up, as one sent over a wireless link fading on its
-    # way down does. A link faded both ways would keep the fleet from hearing
-    # the robot on its move, and the fleet has no robot it cannot hear give way.
-    # What the fleet makes of a robot that does not answer meanwhile is scene
-    # 4's, and is not counted here.
-    #
-    # The robots meet on a lane with no way round, sent from its two ends past
-    # each other, each to the node short of the other's end: each holds the
-    # three nodes of its release window and they wait for each other in the
-    # middle, whichever the fleet dispatches first. Sent to the other's end, a
-    # robot finds the other standing idle on its way, and the fleet moves that
-    # one aside before its own order comes. CONDUIT-01 goes first and CONDUIT-02
-    # once the fleet has dispatched it, so CONDUIT-02 waits from its first node
-    # and CONDUIT-01, which waits less, is the one asked. Both sent at once land
-    # in one tick or two by chance, and in two the first holds its whole way and
-    # the other waits for it.
-    f = d.home()
-    if not has_link(w):
-        d.scene("3 giving way", f, [NO_LINK])
-        return d.finish(d.home())
-    far = try_move(w, C2, "Y6")
-    if far is None:
-        d.scene("3 giving way", f, [NO_LANE])
-    else:
-        f += completed(settle(w, {"to Y6 first": far}, d.args.timeout))
-        f += home(w, d.args.timeout, LANE_ENDS)
-        run_giving_way(d, f)
 
     # 4 unanswered: the dispatch held for CONDUIT-01 goes to no other robot.
     f = d.home()
