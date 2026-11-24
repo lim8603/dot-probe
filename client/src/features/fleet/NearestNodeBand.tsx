@@ -104,7 +104,7 @@ export default function NearestNodeBand({ near }: { near: NearestNode }) {
         <Typography
           noWrap
           data-nearest-detail
-          sx={{ fontSize: fs.body, fontVariantNumeric: 'tabular-nums', color: near.aligned ? 'success.dark' : undefined }}
+          sx={{ fontSize: fs.body, fontVariantNumeric: 'tabular-nums', color: near.aligned ? 'probe.successText' : undefined }}
         >
           {`${where} · ${heading}`}
         </Typography>

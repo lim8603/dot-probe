@@ -229,7 +229,7 @@ function UserPermissionMatrix({ role }: { role: string }) {
                             borderRadius: 1,
                             fontSize: fs.help,
                             fontWeight: 600,
-                            color: 'success.main',
+                            color: 'probe.successText',
                             bgcolor: (th) => alpha(th.palette.success.main, 0.1),
                           }
                         : { fontSize: fs.help, fontWeight: 600, color: 'text.secondary' }

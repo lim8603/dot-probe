@@ -33,7 +33,8 @@
     "rewindAt": "Rewind {{time}}",
     "hiddenAhead": "{{n}} more after this moment — not yet happened",
     "collapse": "Collapse operations panel",
-    "expand": "Expand operations panel"
+    "expand": "Expand operations panel",
+    "feed": "Operations list"
   },
   "live": {
     "label": "Live",

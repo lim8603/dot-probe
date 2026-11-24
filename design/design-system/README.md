@@ -30,7 +30,7 @@ Probe는 다중 로봇 관제(Fleet Console) 화면이다. 인상은 **촘촘하
 - 오류 배너: `error-bg` + `error-border` + `error-text` 글자 + `radius-md`, 성공 배너: `success` 8~12% + `success-border`.
 - 채움 위 글자는 항상 짝 토큰: `text-on-primary` · `text-on-error` · `text-on-success` · `text-on-warning`. 다크에서 `primary`·`error` 채움 위 글자는 흰색이 아니라 짙은 `#121212`다.
 - 다크 테마는 같은 이름의 토큰이 바뀐다: 주색 `#42A5F5`, 보조 `#26A69A`, 성공 `#66BB6A`, 경고 `#FFB74D`, 오류 `#EF5350`.
-- 대비 보정(시안과 다른 값, 모든 텍스트 쌍 4.5:1 이상): `secondary` 라이트 `#00796B`(시안 `#00897B`), `text-faint` `#737373` / `#8A8A8A`(시안 `#9E9E9E` / `#777777`), 경고 채움 위 짙은 글자, 다크 주색·오류 채움 위 짙은 글자, 옅은 바탕 위 경고·오류 글자 `warning-text` · `error-text`.
+- 대비 보정(시안과 다른 값, 모든 텍스트 쌍 4.5:1 이상): `mode-maintenance` 다크 `#546E7A`(흰 글자), `secondary` 라이트 `#00796B`(시안 `#00897B`), `text-faint` `#6B6B6B` / `#999999`(선택 행 바탕까지 · 시안 `#9E9E9E` / `#777777`), 경고 채움 위 짙은 글자, 다크 주색·오류 채움 위 짙은 글자, 옅은 바탕 위 경고·오류 글자 `warning-text` · `error-text`.
 
 ## 타이포그래피
 

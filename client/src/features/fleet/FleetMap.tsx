@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import {
   Box,
   Button,
-  Checkbox,
   Chip,
   Divider,
   IconButton,
@@ -64,7 +63,8 @@ import RobotPopup from './RobotPopup';
 import RobotNavigation, { NAVIGATION_BOTTOM_PX } from './RobotNavigation';
 import { nearestNode } from './nearestNode';
 import type { PayloadSettleResult, RobotPayload } from './payloadMemory';
-import { NON_MODAL, useCloseOnOutsidePress } from './nonModalPanel';
+import { NON_MODAL, useCloseOnOutsidePress, useNonModalHost } from './nonModalPanel';
+import CheckMenuItem from '../../components/CheckMenuItem';
 import type { LiveDriveLimits } from './driveLimitsLive';
 import type { HeldMission } from './heldApi';
 import type { AlarmLive, Robot, ZoneLive } from './fleetTypes';
@@ -431,6 +431,8 @@ export default function FleetMap({
   const [query, setQuery] = useState('');
   const layerPanelRef = useRef<HTMLDivElement | null>(null);
   const searchPanelRef = useRef<HTMLDivElement | null>(null);
+  const layerMenuHost = useNonModalHost();
+  const searchHost = useNonModalHost();
   const closeSearch = () => {
     setSearchAt(null);
     setQuery('');
@@ -1220,6 +1222,7 @@ export default function FleetMap({
       {/* Toolbar search: a popover in the same place and width as display options. */}
       <Popover
         {...NON_MODAL}
+        container={searchHost}
         open={searchAt !== null}
         anchorEl={searchAt}
         onClose={closeSearch}
@@ -1318,36 +1321,27 @@ export default function FleetMap({
       </Menu>
       <Menu
         {...NON_MODAL}
+        container={layerMenuHost}
         anchorEl={layerMenuAt}
         open={layerMenuAt !== null}
         onClose={() => setLayerMenuAt(null)}
         slotProps={{ paper: { ref: layerPanelRef, sx: { pointerEvents: 'auto' } } }}
       >
         {FLEET_LAYER_KEYS.map((key) => (
-          <MenuItem key={key} dense role="menuitemcheckbox" aria-checked={visibility[key]} onClick={() => toggleLayer(key)}>
-            <Checkbox
-              checked={visibility[key]}
-              tabIndex={-1}
-              slotProps={{ input: { 'aria-label': t(`map.layer.${key}`) } }}
-              sx={{ mr: 0.5, p: 0.5 }}
-            />
-            <ListItemText primary={t(`map.layer.${key}`)} />
-          </MenuItem>
+          <CheckMenuItem
+            key={key}
+            dense
+            checked={visibility[key]}
+            onToggle={() => toggleLayer(key)}
+            label={t(`map.layer.${key}`)}
+          />
         ))}
         {/*
          * Rewind timeline event markers: not a map layer, but the same "what to display" question, so it
          * lives in the same menu.
          */}
         {onToggleEventMarks && (
-          <MenuItem dense role="menuitemcheckbox" aria-checked={showEventMarks} onClick={onToggleEventMarks}>
-            <Checkbox
-              checked={showEventMarks}
-              tabIndex={-1}
-              slotProps={{ input: { 'aria-label': t('rewind.eventMarks') } }}
-              sx={{ mr: 0.5, p: 0.5 }}
-            />
-            <ListItemText primary={t('rewind.eventMarks')} />
-          </MenuItem>
+          <CheckMenuItem dense checked={showEventMarks} onToggle={onToggleEventMarks} label={t('rewind.eventMarks')} />
         )}
         {/*
          * Legend, together with display options: toggling things and "what does this mark mean" are two

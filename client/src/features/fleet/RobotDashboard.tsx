@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Box, Stack, Tooltip, Typography } from '@mui/material';
-import { alpha, useTheme } from '@mui/material/styles';
+import { useTheme } from '@mui/material/styles';
 import {
   BatteryStd as BatteryIcon,
   GpsFixed as PoseFixedIcon,
@@ -248,8 +248,10 @@ export function RobotStateChips({
           borderRadius: 5,
           fontSize: fs.tag,
           fontWeight: 600,
-          color: 'common.white',
-          bgcolor: alpha(tone === 'disabled' ? theme.palette.grey[500] : theme.palette[tone].main, 0.85),
+          // A solid fill with its own text token: white on a lightened fill fell short of 4.5:1.
+          ...(tone === 'disabled'
+            ? { color: theme.palette.probe.textOnNeutral, bgcolor: theme.palette.probe.fillNeutral }
+            : { color: theme.palette[tone].contrastText, bgcolor: theme.palette[tone].main }),
         }}
       >
         {robot.status ? t(`status.${robot.status}`) : t('status.unknown')}

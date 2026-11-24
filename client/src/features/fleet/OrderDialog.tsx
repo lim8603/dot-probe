@@ -35,6 +35,7 @@ import { STATUS_TONE, modeIsTrustworthy, modeMark } from './robotStatus';
 import { submitOrder, submitSwUpdateOrder } from './orderApi';
 import { rejectionSentence } from './alarmText';
 import { fs } from '../../theme/tokens';
+import { activateOnKey, moveFocusInList } from '../../components/listKeys';
 
 type SwRelease = components['schemas']['SwRelease'];
 type Payload = components['schemas']['Payload'];
@@ -92,6 +93,9 @@ function FieldLabel({ text, tag }: { text: string; tag?: string }) {
 
 const NO_ALARMS: AlarmLive[] = [];
 
+/** A keyboard focus mark for rows drawn from plain elements, inside the row so the list's edge does not clip it. */
+const FOCUS_RING = { '&:focus-visible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: -2 } } as const;
+
 /**
  * Roster entries as the dialog draws them (serial, status, mode, payload). A frame that only moves
  * robots or drains batteries leaves the lists as they were.
@@ -141,12 +145,18 @@ const RobotPinList = memo(function RobotPinList({
 }) {
   const { t } = useTranslation('fleet');
   const theme = useTheme();
+  const rows: Array<{ serial: string } | (Robot & { serialNumber: string })> = [{ serial: '' }, ...roster];
+  const noneOpen = noneBlocked === undefined;
+  // The group's one tab stop: the chosen row, or the first that can be chosen.
+  const chosen = (value !== '' || noneOpen) && rows.some((r) => ('robotId' in r ? r.serialNumber : r.serial) === value);
+  const tabStop = chosen ? value : noneOpen ? '' : (roster[0]?.serialNumber ?? '');
   return (
     <Stack spacing={0.875}>
       <FieldLabel text={label} tag={tag} />
       <Box
         role="radiogroup"
         aria-label={label}
+        onKeyDown={(e) => moveFocusInList(e, 'radio')?.click()}
         sx={{
           maxHeight: 208,
           overflowY: 'auto',
@@ -155,7 +165,7 @@ const RobotPinList = memo(function RobotPinList({
           borderRadius: 2,
         }}
       >
-        {[{ serial: '' }, ...roster].map((row) => {
+        {rows.map((row) => {
           const rowSerial = 'robotId' in row ? row.serialNumber : row.serial;
           const isNone = rowSerial === '';
           const blocked = isNone && noneBlocked !== undefined;
@@ -171,6 +181,7 @@ const RobotPinList = memo(function RobotPinList({
                 role="radio"
                 aria-checked={on}
                 aria-disabled={blocked || undefined}
+                tabIndex={rowSerial === tabStop ? 0 : -1}
                 {...{ [dataAttr]: rowSerial || 'none' }}
                 direction="row"
                 alignItems="center"
@@ -178,7 +189,9 @@ const RobotPinList = memo(function RobotPinList({
                 onClick={() => {
                   if (!blocked) onChange(rowSerial);
                 }}
+                onKeyDown={(e) => activateOnKey(e, () => !blocked && onChange(rowSerial))}
                 sx={{
+                  ...FOCUS_RING,
                   px: 1.25,
                   py: 1,
                   cursor: blocked ? 'not-allowed' : 'pointer',
@@ -260,6 +273,7 @@ function LocationSelect({
   placeholder,
   emptyHint,
   dataAttr,
+  name = placeholder,
 }: {
   value: string;
   onChange: (id: string) => void;
@@ -267,6 +281,8 @@ function LocationSelect({
   placeholder: string;
   emptyHint: string;
   dataAttr: string;
+  /** What a reader hears the field called; the label drawn above it is not tied to it. */
+  name?: string;
 }) {
   const empty = options.length === 0;
   return (
@@ -276,7 +292,10 @@ function LocationSelect({
       value={value}
       helperText={empty ? emptyHint : undefined}
       onChange={(e) => onChange(e.target.value)}
-      slotProps={{ select: { displayEmpty: true }, htmlInput: { [dataAttr]: true } }}
+      slotProps={{
+        select: { displayEmpty: true, SelectDisplayProps: { 'aria-label': name } as never },
+        htmlInput: { [dataAttr]: true },
+      }}
     >
       <MenuItem value="">
         <Typography component="span" sx={{ color: 'probe.textFaint', fontSize: fs.body }}>
@@ -696,7 +715,10 @@ function OrderDialog({
                         setReleaseId('');
                         setRejects([]);
                       }}
-                      slotProps={{ select: { displayEmpty: true }, htmlInput: { 'data-order-line': true } }}
+                      slotProps={{
+                        select: { displayEmpty: true, SelectDisplayProps: { 'aria-label': t('order.selectLine') } as never },
+                        htmlInput: { 'data-order-line': true },
+                      }}
                     >
                       <MenuItem value="">
                         <Typography component="span" sx={{ color: 'probe.textFaint', fontSize: fs.body }}>
@@ -717,7 +739,10 @@ function OrderDialog({
                         setReleaseId(e.target.value);
                         setRejects([]);
                       }}
-                      slotProps={{ select: { displayEmpty: true }, htmlInput: { 'data-order-version': true } }}
+                      slotProps={{
+                        select: { displayEmpty: true, SelectDisplayProps: { 'aria-label': t('order.selectVersion') } as never },
+                        htmlInput: { 'data-order-version': true },
+                      }}
                     >
                       <MenuItem value="">
                         <Typography component="span" sx={{ color: 'probe.textFaint', fontSize: fs.body }}>
@@ -751,7 +776,7 @@ function OrderDialog({
                         bgcolor: targets.length
                           ? alpha(theme.palette.primary.main, 0.14)
                           : 'action.hover',
-                        color: targets.length ? 'primary.main' : 'text.disabled',
+                        color: targets.length ? 'primary.main' : 'text.secondary',
                       }}
                     >
                       {t('order.targetCount', { count: targets.length })}
@@ -761,6 +786,8 @@ function OrderDialog({
                   <Box
                     role="listbox"
                     aria-label={t('order.targets')}
+                    aria-multiselectable
+                    onKeyDown={(e) => moveFocusInList(e, 'option')}
                     sx={{
                       maxHeight: 200,
                       overflowY: 'auto',
@@ -769,7 +796,7 @@ function OrderDialog({
                       borderRadius: 2,
                     }}
                   >
-                    {roster.map((robot) => {
+                    {roster.map((robot, i) => {
                       const on = targets.includes(robot.serialNumber);
                       const tone = robot.status ? (STATUS_TONE[robot.status] ?? 'disabled') : 'disabled';
                       const mark = modeIsTrustworthy(robot.runState) ? modeMark(robot.mode) : null;
@@ -780,11 +807,14 @@ function OrderDialog({
                           key={robot.robotId}
                           role="option"
                           aria-selected={on}
+                          tabIndex={i === 0 ? 0 : -1}
                           direction="row"
                           alignItems="center"
                           spacing={1.125}
                           onClick={() => toggleTarget(robot.serialNumber)}
+                          onKeyDown={(e) => activateOnKey(e, () => toggleTarget(robot.serialNumber))}
                           sx={{
+                            ...FOCUS_RING,
                             px: 1.25,
                             py: 1,
                             cursor: 'pointer',
@@ -908,6 +938,7 @@ function OrderDialog({
                     }}
                     options={locations}
                     placeholder={t('order.selectLocation')}
+                    name={t('order.move.destination')}
                     emptyHint={t('order.noLocations')}
                     dataAttr="data-order-dest"
                   />

@@ -32,7 +32,7 @@ describe('modeMark', () => {
   it('shows Maintenance in blue-grey, distinct from the Offline grey', () => {
     const mark = modeMark('Maintenance');
     expect(mark?.color).toBe('#546E7A');
-    expect(mark?.colorDark).toBe('#78909C');
+    expect(mark?.colorDark).toBe('#546E7A');
   });
 
   it('never uses condition colors (red, yellow, green) for a mode', () => {

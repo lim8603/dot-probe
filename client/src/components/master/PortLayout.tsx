@@ -193,8 +193,9 @@ export default function PortLayout({
 
   return (
     <Stack spacing={0.5} data-testid={testId} data-mode="grid">
+      {/* A group of buttons, not a `grid`: a grid must hold rows of cells and move by arrow keys. */}
       <Box
-        role="grid"
+        role="group"
         aria-label={t('cellArray.gridLabel')}
         title={showHelp ? t('cellArray.gridHelp') : undefined}
         onMouseLeave={() => {

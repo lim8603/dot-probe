@@ -33,7 +33,8 @@
     "rewindAt": "回放 {{time}}",
     "hiddenAhead": "此时刻之后还有 {{n}} 条尚未发生",
     "collapse": "收起运营状况",
-    "expand": "展开运营状况"
+    "expand": "展开运营状况",
+    "feed": "运营状况列表"
   },
   "live": {
     "label": "实时",

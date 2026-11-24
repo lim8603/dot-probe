@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Button, Checkbox, Divider, ListItemIcon, Menu, MenuItem, Typography } from '@mui/material';
+import { Button, Divider, Menu, MenuItem, Typography } from '@mui/material';
+import CheckMenuItem from '../CheckMenuItem';
 import { AccountCircle } from '../icons';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
@@ -35,17 +36,12 @@ export default function UserMenu() {
           <Typography variant="caption">{t(`roles.${user.role}`)}</Typography>
         </MenuItem>
         <Divider />
-        <MenuItem
-          role="menuitemcheckbox"
-          aria-checked={bellExcludesWarnings}
-          onClick={() => dispatch(bellWarningsToggled())}
+        <CheckMenuItem
+          checked={bellExcludesWarnings}
+          onToggle={() => dispatch(bellWarningsToggled())}
+          label={tc('app.bellExcludesWarnings')}
           data-testid="bell-excludes-warnings"
-        >
-          <ListItemIcon>
-            <Checkbox checked={bellExcludesWarnings} size="small" sx={{ p: 0 }} tabIndex={-1} disableRipple />
-          </ListItemIcon>
-          {tc('app.bellExcludesWarnings')}
-        </MenuItem>
+        />
         <Divider />
         <MenuItem onClick={logout}>{t('logout')}</MenuItem>
       </Menu>
