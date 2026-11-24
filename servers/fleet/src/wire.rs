@@ -290,8 +290,8 @@ pub struct AxisLimitLive {
     pub axis: String,
     pub value: f64,
     /// What set it: `hardware`, `site_tuning`, `gross_mass`, `pair`, `pinned`,
-    /// `tag`, `calculated`, `battery`, `slowing_held`, or `unknown` for a source
-    /// this build does not know.
+    /// `tag`, `calculated`, `battery`, `slowing_held`, `alarm_grade`, or
+    /// `unknown` for a source this build does not know.
     pub source: String,
     /// The payload, for `pair`, `pinned`, `tag` and `calculated`.
     pub payload: Option<String>,
@@ -340,6 +340,7 @@ impl DriveLimitsLive {
                     ),
                     LimitSource::Battery => ("battery", None, None, None),
                     LimitSource::SlowingHeld => ("slowing_held", None, None, None),
+                    LimitSource::AlarmGrade => ("alarm_grade", None, None, None),
                     LimitSource::Unknown => ("unknown", None, None, None),
                 };
                 Some(AxisLimitLive {

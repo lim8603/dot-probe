@@ -439,12 +439,16 @@ enum LimitSourceKind {
   LIMIT_SOURCE_KIND_TAG = 6;            // the payload's tag preset
   LIMIT_SOURCE_KIND_CALCULATED = 7;     // tipping or sliding, within the model's margin
   // The battery: on the deceleration, how hard it takes braking back into it; on
-  // the speed, how fast its derate and the alarm grade its charge raises leave
-  // the robot.
+  // the speed, how fast its derate and the grade of the alarms the battery
+  // raises (its charge, its temperature, its protection) leave the robot. A
+  // robot from before ALARM_GRADE names every alarm's grade here.
   LIMIT_SOURCE_KIND_BATTERY = 8;
   // The speed held down so normal deceleration still ends inside every warning
   // field; the deceleration axis says what lowered it.
   LIMIT_SOURCE_KIND_SLOWING_HELD = 9;
+  // The speed the grade of the robot's other raised alarms (its link, its
+  // sensors) leaves it, after its pack's derate.
+  LIMIT_SOURCE_KIND_ALARM_GRADE = 10;
 }
 
 enum CalculatedRule {

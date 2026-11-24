@@ -91,6 +91,7 @@ fn limit_to_pb(limit: &ReportedLimit) -> pb::AxisLimit {
         }
         LimitSource::Battery => Kind::Battery,
         LimitSource::SlowingHeld => Kind::SlowingHeld,
+        LimitSource::AlarmGrade => Kind::AlarmGrade,
         LimitSource::Unknown => Kind::Unspecified,
     };
     source.kind = kind.into();
@@ -129,6 +130,7 @@ fn limit_from_pb(msg: &pb::AxisLimit) -> Option<ReportedLimit> {
         }),
         Ok(Kind::Battery) => LimitSource::Battery,
         Ok(Kind::SlowingHeld) => LimitSource::SlowingHeld,
+        Ok(Kind::AlarmGrade) => LimitSource::AlarmGrade,
         Ok(Kind::Unspecified) | Err(_) => LimitSource::Unknown,
     };
     Some(ReportedLimit {
@@ -198,6 +200,15 @@ mod tests {
             };
             assert_eq!(drive_limits_from_pb(&drive_limits_to_pb(&report)), report);
         }
+        let alarmed = DriveLimitsReport {
+            axes: Axes {
+                speed_mps: Some(limit(0.6, LimitSource::AlarmGrade)),
+                ..Axes::default()
+            },
+            load_mass: None,
+            without_settings: false,
+        };
+        assert_eq!(drive_limits_from_pb(&drive_limits_to_pb(&alarmed)), alarmed);
     }
 
     /// A source this build does not know keeps its number, unnamed; a number

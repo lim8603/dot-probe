@@ -54,12 +54,19 @@ pub enum LimitSource {
         rule: motion::Rule,
     },
     /// The battery: on the deceleration, how hard it takes braking back into it;
-    /// on the speed, how fast its derate and the alarm grade its charge raises
-    /// leave the robot.
+    /// on the speed, how fast its derate and the grade of the alarms the battery
+    /// raises (its charge, its temperature, its protection) leave the robot. A
+    /// robot from before [`Self::AlarmGrade`] names every alarm's grade here.
     Battery,
     /// The speed held down so normal deceleration still ends inside every
     /// warning field; the deceleration axis says what lowered it.
     SlowingHeld,
+    /// The speed the grade of the robot's other raised alarms (its link, its
+    /// sensors) leaves it, after its pack's derate. It lasts as long as the
+    /// alarm does, so a fleet pacing a trip takes it as lasting the way: taken
+    /// as passing, a lasting one would promise a fuller battery at the end.
+    /// See ADR-099.
+    AlarmGrade,
     /// A source a newer robot names that this build does not know.
     Unknown,
 }

@@ -864,7 +864,9 @@ mod tests {
     }
 
     /// A top speed held down for the warning fields is told apart from one
-    /// that lasts the way, as the battery's.
+    /// that lasts the way, as the battery's and an alarm grade's: an alarm may
+    /// last the whole trip, and taken as passing it would promise a fuller
+    /// battery at the charger.
     #[test]
     fn a_top_held_for_the_warning_fields_is_told_apart() {
         let top = |source| {
@@ -879,6 +881,7 @@ mod tests {
         };
         assert_eq!(top(LimitSource::SlowingHeld), (Some(0.3), true));
         assert_eq!(top(LimitSource::Battery), (Some(0.3), false));
+        assert_eq!(top(LimitSource::AlarmGrade), (Some(0.3), false));
         assert!(!DriveNow::of(0.0, None).top_passing);
     }
 

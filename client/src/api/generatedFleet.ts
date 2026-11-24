@@ -668,8 +668,8 @@ export interface components {
             rule?: string | null;
             /**
              * @description What set it: `hardware`, `site_tuning`, `gross_mass`, `pair`, `pinned`,
-             *     `tag`, `calculated`, `battery`, `slowing_held`, or `unknown` for a source
-             *     this build does not know.
+             *     `tag`, `calculated`, `battery`, `slowing_held`, `alarm_grade`, or
+             *     `unknown` for a source this build does not know.
              */
             source: string;
             /** @description The tag, for `tag`. */
