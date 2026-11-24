@@ -257,10 +257,16 @@ pub struct DriveOverlay {
     /// The speed the confirmed field set holds the robot to while it slows as it
     /// may, after the pack's derate it drives by, m/s; infinite without field sets.
     pub field_speed_mps: f64,
-    /// The top speed the pack's derate and the raised alarms' speed limit leave
-    /// the robot, m/s; infinite where they hold it no lower. A fleet plans a
-    /// trip's time, and the charge it arrives with, by it.
+    /// The top speed the pack's derate and the speed limit of the battery's own
+    /// raised alarms ([`BATTERY_ALARMS`](crate::alarm::BATTERY_ALARMS)) leave the
+    /// robot, m/s; infinite where they hold it no lower. A fleet plans a trip's
+    /// time, and the charge it arrives with, by it.
     pub battery_speed_mps: f64,
+    /// The top speed the pack's derate and the speed limit of every raised alarm
+    /// leave the robot, m/s; infinite where they hold it no lower. Below the
+    /// battery's speed only while an alarm other than the battery's slows the
+    /// robot more, and reported as that alarm grade's only then.
+    pub alarm_speed_mps: f64,
 }
 
 impl DriveOverlay {
@@ -269,12 +275,16 @@ impl DriveOverlay {
         regen_mps2: f64::INFINITY,
         field_speed_mps: f64::INFINITY,
         battery_speed_mps: f64::INFINITY,
+        alarm_speed_mps: f64::INFINITY,
     };
 
     /// `report` with what this holds lower in place: the battery on the
     /// deceleration and the speed, the field sets on the speed, whose
-    /// deceleration axis says what lowered it. `None` where nothing limits any
-    /// axis.
+    /// deceleration axis says what lowered it, and the other alarms' grade on the
+    /// speed. `None` where nothing limits any axis.
+    ///
+    /// A source takes an axis only where it is strictly lower, so a speed the
+    /// battery's alarms and the robot's alarms set alike stays the battery's.
     #[must_use]
     pub fn onto(self, report: Option<&DriveLimitsReport>) -> Option<DriveLimitsReport> {
         use probe_fleet_interface::{LimitSource, ReportedLimit};
@@ -289,6 +299,7 @@ impl DriveOverlay {
         lower(Axis::Decel, self.regen_mps2, LimitSource::Battery);
         lower(Axis::Speed, self.field_speed_mps, LimitSource::SlowingHeld);
         lower(Axis::Speed, self.battery_speed_mps, LimitSource::Battery);
+        lower(Axis::Speed, self.alarm_speed_mps, LimitSource::AlarmGrade);
         let any = Axis::ALL.iter().any(|&axis| out.axes.get(axis).is_some());
         (report.is_some() || any).then_some(out)
     }
@@ -595,6 +606,7 @@ mod tests {
             regen_mps2: decel + 1.0,
             field_speed_mps: 0.5,
             battery_speed_mps: 0.6,
+            alarm_speed_mps: 0.7,
         };
         let out = loose.onto(Some(&report)).unwrap();
         assert_eq!(axis(&out, Axis::Decel), (decel, by));
@@ -633,6 +645,36 @@ mod tests {
             speed(fields_lower, Some(&report)),
             (0.2, LimitSource::SlowingHeld)
         );
+    }
+
+    /// Another alarm's grade names the speed only where it holds the robot lower
+    /// than the battery does: the battery's own alarms leave both at one speed,
+    /// which stays the battery's.
+    #[test]
+    fn an_alarm_grade_names_the_speed_only_below_the_battery() {
+        use probe_fleet_interface::LimitSource;
+
+        let speed = |overlay: DriveOverlay| {
+            let out = overlay.onto(None).unwrap();
+            let limit = out.axes.get(Axis::Speed).clone().unwrap();
+            (limit.value, limit.source)
+        };
+        let battery_alone = DriveOverlay {
+            battery_speed_mps: 0.25,
+            alarm_speed_mps: 0.25,
+            ..DriveOverlay::OPEN
+        };
+        assert_eq!(speed(battery_alone), (0.25, LimitSource::Battery));
+        let link_lower = DriveOverlay {
+            alarm_speed_mps: 0.2,
+            ..battery_alone
+        };
+        assert_eq!(speed(link_lower), (0.2, LimitSource::AlarmGrade));
+        let link_alone = DriveOverlay {
+            alarm_speed_mps: 0.5,
+            ..DriveOverlay::OPEN
+        };
+        assert_eq!(speed(link_alone), (0.5, LimitSource::AlarmGrade));
     }
 
     #[test]

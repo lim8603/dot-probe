@@ -142,6 +142,45 @@ pub const WARNING_FIELDS: [AlarmCode; 4] = [
     codes::SAFETY_FIELD_WARNING_4,
 ];
 
+/// The alarms a robot's battery raises: its charge's bands, its temperature's and
+/// its BMS's protection flags. The speed their grade leaves the robot is reported
+/// as the battery's, any other alarm's as its alarm grade's. A drive code that
+/// names the battery, such as a speed held by its regen, is not among them: its
+/// grade is the robot's, not the pack's. See ADR-099.
+pub const BATTERY_ALARMS: ActiveAlarms = ActiveAlarms::of(&[
+    codes::BATTERY_SOC_CAUTION,
+    codes::BATTERY_SOC_WARNING,
+    codes::BATTERY_SOC_DANGER,
+    codes::BATTERY_SOC_EMERGENCY,
+    codes::BATTERY_SOC_INVALID,
+    codes::BATTERY_TEMP_WARNING,
+    codes::BATTERY_TEMP_DANGER,
+    codes::BATTERY_TEMP_HIGH_EMERGENCY,
+    codes::BATTERY_TEMP_LOW_EMERGENCY,
+    codes::BATTERY_TEMP_INVALID,
+    codes::BMS_THERMAL_RUNAWAY,
+    codes::BMS_INTERNAL_FAULT,
+    codes::BMS_SHORT_CIRCUIT_DISCHARGE,
+    codes::BMS_CELL_OVERVOLTAGE,
+    codes::BMS_CELL_UNDERVOLTAGE,
+    codes::BMS_CELL_OVERTEMP_CHARGE,
+    codes::BMS_CELL_OVERTEMP_DISCHARGE,
+    codes::BMS_CELL_UNDERTEMP_CHARGE,
+    codes::BMS_CELL_UNDERTEMP_DISCHARGE,
+    codes::BMS_DISCHARGE_OVERCURRENT,
+    codes::BMS_PACK_OVERVOLTAGE,
+    codes::BMS_PACK_UNDERVOLTAGE,
+    codes::BMS_CELL_OV_WARNING,
+    codes::BMS_CELL_UV_WARNING,
+    codes::BMS_CHARGE_OVERCURRENT,
+    codes::BMS_CELL_IMBALANCE,
+    codes::BMS_COMMUNICATION_LOST,
+    codes::BMS_CALIBRATION_INVALID,
+    codes::BMS_SENSOR_FAULT,
+    codes::BMS_CHARGE_OVERCURRENT_WARNING,
+    codes::BMS_CELL_IMBALANCE_WARNING,
+]);
+
 macro_rules! catalog {
     ($(
         $(#[$doc:meta])*
@@ -636,6 +675,29 @@ pub struct ActiveAlarms {
 impl ActiveAlarms {
     pub const NONE: Self = Self { words: [0; WORDS] };
 
+    /// The set of `codes`, built at compile time.
+    #[must_use]
+    pub const fn of(codes: &[AlarmCode]) -> Self {
+        let mut words = [0; WORDS];
+        let mut i = 0;
+        while i < codes.len() {
+            let index = codes[i].index();
+            words[index / 64] |= 1 << (index % 64);
+            i += 1;
+        }
+        Self { words }
+    }
+
+    /// The alarms raised both here and in `other`.
+    #[must_use]
+    pub fn within(&self, other: &Self) -> Self {
+        let mut words = self.words;
+        for (w, o) in words.iter_mut().zip(other.words) {
+            *w &= o;
+        }
+        Self { words }
+    }
+
     pub fn raise(&mut self, code: AlarmCode) {
         self.words[code.index() / 64] |= 1 << (code.index() % 64);
     }
@@ -1047,6 +1109,23 @@ impl Default for AlarmFilter {
 mod tests {
     use super::codes::*;
     use super::*;
+
+    /// Every code the battery's readings and its BMS raise is a battery alarm, and
+    /// nothing else is: a battery code added to the catalog later is not reported
+    /// as another alarm's grade.
+    #[test]
+    fn the_battery_alarms_are_the_battery_and_bms_codes() {
+        for spec in CATALOG {
+            let battery = spec.name.starts_with("BATTERY_") || spec.name.starts_with("BMS_");
+            assert_eq!(BATTERY_ALARMS.contains(spec.code), battery, "{}", spec.name);
+        }
+        let mut raised = ActiveAlarms::NONE;
+        raised.raise(BATTERY_SOC_CAUTION);
+        raised.raise(IMU_COMM_LOSS);
+        let battery = raised.within(&BATTERY_ALARMS);
+        assert!(battery.contains(BATTERY_SOC_CAUTION));
+        assert!(!battery.contains(IMU_COMM_LOSS));
+    }
 
     #[test]
     fn each_stage_of_each_run_has_its_own_timeout_code() {
