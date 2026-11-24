@@ -254,8 +254,8 @@ pub struct DriveOverlay {
     /// How hard the battery takes braking back into it, m/s²; infinite where it
     /// takes any.
     pub regen_mps2: f64,
-    /// The speed the confirmed field set allows while the robot slows as it may,
-    /// m/s; infinite without field sets.
+    /// The speed the confirmed field set holds the robot to while it slows as it
+    /// may, after the pack's derate it drives by, m/s; infinite without field sets.
     pub field_speed_mps: f64,
     /// The top speed the pack's derate and the raised alarms' speed limit leave
     /// the robot, m/s; infinite where they hold it no lower. A fleet plans a
