@@ -5182,6 +5182,10 @@ pub struct FleetCore {
     /// from a window it drove through: what a trip to the charger costs, which
     /// a robot that stood long before it would understate by the other rates.
     drive_drains: HashMap<Uuid, f64>,
+    /// The top speed each robot was last heard to drive by that lasts its
+    /// way, as its battery or its load holds it: what its trip to a charger
+    /// is paced by. See [`read_trip_tops`](Self::read_trip_tops).
+    trip_tops: HashMap<Uuid, f64>,
     /// Each robot's drain reading under way.
     drain_from: HashMap<Uuid, DrainReading>,
     /// The charger each robot last gave up on its way to it, passed over while
@@ -5712,6 +5716,7 @@ impl FleetCore {
             drain_rates: HashMap::new(),
             stand_drains: HashMap::new(),
             drive_drains: HashMap::new(),
+            trip_tops: HashMap::new(),
             drain_from: HashMap::new(),
             trip_left: HashMap::new(),
             handed: BTreeMap::new(),
@@ -10838,6 +10843,7 @@ impl FleetCore {
         // charge is excluded from operator work this tick.
         let lap = Lap::start(self.tick_times.as_ref());
         self.read_drain(inputs);
+        self.read_trip_tops(inputs);
         let (mut dispatches, energy_interrupts) = self.energy_tick(inputs);
         lap.end(Phase::Energy);
         self.signal_charge_held(inputs);
@@ -12547,17 +12553,38 @@ impl FleetCore {
         })
     }
 
+    /// Keeps the top speed each heard robot reports while it lasts the way
+    /// ([`trip_tops`](Self::trip_tops)): one held down for the robot's
+    /// warning fields lifts as they clear and keeps the one before; a robot
+    /// that reports none lets its own go.
+    fn read_trip_tops(&mut self, inputs: &[RobotInput]) {
+        for input in inputs {
+            if input.silent || input.drive.top_passing {
+                continue;
+            }
+            match input.drive.top {
+                Some(top) => {
+                    self.trip_tops.insert(input.robot_id, top);
+                }
+                None => {
+                    self.trip_tops.remove(&input.robot_id);
+                }
+            }
+        }
+    }
+
     /// How many times longer than its route's time `input`'s robot takes,
-    /// driving slower than its drive grade's cruise by the top speed it
-    /// reports, as a robot low on battery does; 1 where it reports none or
-    /// one at or above the cruise.
+    /// driving slower than its drive grade's cruise by the top speed that
+    /// lasts its way ([`read_trip_tops`](Self::read_trip_tops)), as a robot
+    /// low on battery does; 1 where it has none or one at or above the
+    /// cruise.
     fn trip_pace(&self, input: &RobotInput) -> f64 {
         let Some(world) = self.world.as_ref() else {
             return 1.0;
         };
         let cruise = world.travel(&Reach::of(input)).cruise_mps;
-        match input.drive.top {
-            Some(top) if top > 0.0 && top < cruise => cruise / top,
+        match self.trip_tops.get(&input.robot_id) {
+            Some(&top) if top > 0.0 && top < cruise => cruise / top,
             _ => 1.0,
         }
     }
@@ -23364,42 +23391,81 @@ pub(crate) mod tests {
         assert_eq!(alarm.params["drain_pct_h"], "3600");
     }
 
+    /// Whether a robot on its way to its charger, with four hundredths to
+    /// spare at its cruise, slack included, stands [`CHARGE_TRIP_LATE_CODE`]
+    /// as it reports `top`: its share of the cruise, and whether it is held
+    /// down for the robot's warning fields.
+    fn late_reporting(top: Option<(f64, bool)>) -> bool {
+        let robot = Uuid::new_v4();
+        let mut core = charge_core();
+        core.begin_tick(&[charge_input(robot, 0.0, 0.0, true, 0.2, vec![])]);
+        core.finish_tick();
+        let cycle = core
+            .charge_assignments
+            .get_mut(&robot)
+            .expect("a charge cycle");
+        cycle.stage = ChargeStage::EnRoute;
+        let dock = cycle.dock_node.clone().expect("a dock node");
+        let mut on_its_way = charge_input(robot, 0.0, 0.0, false, 0.2, vec![]);
+        let eta = core.time_to(&on_its_way, &dock).expect("a way");
+        let cruise = core
+            .world
+            .as_ref()
+            .expect("a world")
+            .travel(&Reach::of(&on_its_way))
+            .cruise_mps;
+        if let Some((share, passing)) = top {
+            on_its_way.drive.top = Some(cruise * share);
+            on_its_way.drive.top_passing = passing;
+        }
+        core.drive_drains
+            .insert(robot, 0.04 / (eta * 1000.0 * TRIP_SLACK));
+        core.begin_tick(std::slice::from_ref(&on_its_way));
+        core.finish_tick();
+        standing(&core, CHARGE_TRIP_LATE_CODE, robot).is_some()
+    }
+
     /// A robot that reports a top speed below its drive grade's cruise, as one
     /// low on battery drives, is judged by the time the way takes at that
     /// speed; at its cruise the same drain gets it there.
     #[test]
     fn a_robot_driving_slower_than_its_cruise_is_judged_at_its_pace() {
-        let late = |slower: bool| {
-            let robot = Uuid::new_v4();
-            let mut core = charge_core();
-            core.begin_tick(&[charge_input(robot, 0.0, 0.0, true, 0.2, vec![])]);
-            core.finish_tick();
-            let cycle = core
-                .charge_assignments
-                .get_mut(&robot)
-                .expect("a charge cycle");
-            cycle.stage = ChargeStage::EnRoute;
-            let dock = cycle.dock_node.clone().expect("a dock node");
-            let mut on_its_way = charge_input(robot, 0.0, 0.0, false, 0.2, vec![]);
-            let eta = core.time_to(&on_its_way, &dock).expect("a way");
-            let cruise = core
-                .world
-                .as_ref()
-                .expect("a world")
-                .travel(&Reach::of(&on_its_way))
-                .cruise_mps;
-            if slower {
-                on_its_way.drive.top = Some(cruise / 4.0);
-            }
-            // Four hundredths on the way at its cruise, slack included.
-            core.drive_drains
-                .insert(robot, 0.04 / (eta * 1000.0 * TRIP_SLACK));
-            core.begin_tick(std::slice::from_ref(&on_its_way));
-            core.finish_tick();
-            standing(&core, CHARGE_TRIP_LATE_CODE, robot).is_some()
+        assert!(!late_reporting(None), "at its cruise");
+        assert!(late_reporting(Some((0.25, false))), "at a quarter of it");
+    }
+
+    /// A top speed held down so the robot still stops inside its warning
+    /// fields lifts as they clear: the trip is judged at the cruise, and the
+    /// alarm does not stand on the slowdown of a moment.
+    #[test]
+    fn a_robot_slowed_for_its_warning_fields_is_judged_at_its_cruise() {
+        assert!(!late_reporting(Some((0.25, true))));
+    }
+
+    /// A top held down for the warning fields over a lasting one keeps the
+    /// lasting one; a robot that reports none lets it go.
+    #[test]
+    fn a_trip_keeps_the_lasting_top_under_a_passing_one() {
+        let robot = Uuid::new_v4();
+        let mut core = charge_core();
+        let mut input = charge_input(robot, 0.0, 0.0, true, 0.6, vec![]);
+        let cruise = core
+            .world
+            .as_ref()
+            .expect("a world")
+            .travel(&Reach::of(&input))
+            .cruise_mps;
+        let mut pace = |top: Option<f64>, passing: bool| {
+            input.drive.top = top.map(|share| cruise * share);
+            input.drive.top_passing = passing;
+            core.read_trip_tops(std::slice::from_ref(&input));
+            core.trip_pace(&input)
         };
-        assert!(!late(false), "at its cruise");
-        assert!(late(true), "at a quarter of it");
+        let near = |got: f64, want: f64| (got - want).abs() < 1e-9;
+        assert!(near(pace(Some(0.2), true), 1.0), "a passing top alone");
+        assert!(near(pace(Some(0.5), false), 2.0), "a lasting top");
+        assert!(near(pace(Some(0.2), true), 2.0), "a passing top over it");
+        assert!(near(pace(None, false), 1.0), "none reported");
     }
 
     /// A robot that would reach its charger below [`TRIP_ARRIVE_FLOOR_SOC`]

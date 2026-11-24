@@ -20,7 +20,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, mpsc};
 
-use probe_fleet_interface::{DriveLimitsReport, ReportedLimit};
+use probe_fleet_interface::{DriveLimitsReport, LimitSource, ReportedLimit};
 use probe_motion::drive_limits::Axes;
 use probe_world::{RouteGraph, RouteLink, SiteLink, SiteNode, interfering_link_spans};
 
@@ -375,6 +375,10 @@ pub struct DriveNow {
     pub accel: Option<f64>,
     /// The top speed it drives by now, m/s; `None` where it does not say.
     pub top: Option<f64>,
+    /// `top` is the speed held down so the robot still stops inside its
+    /// warning fields, which lifts as they clear: it says nothing of how fast
+    /// the robot goes on its way.
+    pub top_passing: bool,
 }
 
 impl DriveNow {
@@ -393,6 +397,9 @@ impl DriveNow {
             decel: axis(|a| a.decel_mps2.as_ref()),
             accel: axis(|a| a.accel_mps2.as_ref()),
             top: axis(|a| a.speed_mps.as_ref()),
+            top_passing: limits
+                .and_then(|l| l.axes.speed_mps.as_ref())
+                .is_some_and(|l| l.source == LimitSource::SlowingHeld),
         }
     }
 
@@ -829,7 +836,6 @@ mod tests {
     /// latency no faster than its top; one that says none slows as asked.
     #[test]
     fn a_robot_reaches_by_its_own_limits() {
-        use probe_fleet_interface::LimitSource;
         let limit = |value| {
             Some(ReportedLimit {
                 value,
@@ -855,6 +861,25 @@ mod tests {
             "backing up"
         );
         assert!(DriveNow::default().reach_m(0.5, 0.6).abs() < 1e-12);
+    }
+
+    /// A top speed held down for the warning fields is told apart from one
+    /// that lasts the way, as the battery's.
+    #[test]
+    fn a_top_held_for_the_warning_fields_is_told_apart() {
+        let top = |source| {
+            let mut axes = Axes::from_fn(|_| None);
+            axes.speed_mps = Some(ReportedLimit { value: 0.3, source });
+            let report = DriveLimitsReport {
+                axes,
+                ..DriveLimitsReport::default()
+            };
+            let drive = DriveNow::of(0.0, Some(&report));
+            (drive.top, drive.top_passing)
+        };
+        assert_eq!(top(LimitSource::SlowingHeld), (Some(0.3), true));
+        assert_eq!(top(LimitSource::Battery), (Some(0.3), false));
+        assert!(!DriveNow::of(0.0, None).top_passing);
     }
 
     /// Worked out on another thread, the table comes in on a later poll.
