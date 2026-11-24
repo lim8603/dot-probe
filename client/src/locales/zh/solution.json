@@ -889,6 +889,7 @@
       "calculated": "计算 · {{rule}}",
       "battery": "电池",
       "slowing_held": "受减速限制",
+      "alarm_grade": "报警等级",
       "unknown": "未知"
     },
     "rule": {

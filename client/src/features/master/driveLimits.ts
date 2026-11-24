@@ -163,7 +163,7 @@ export function declaredFromDraft(draft: DeclaredDraft): { declared: Declared; e
 
 /** The kernel's account of where an axis's limit came from. */
 export type LimitSource =
-  | { kind: 'hardware' | 'site_tuning' | 'gross_mass' | 'battery' | 'slowing_held' | 'unknown' }
+  | { kind: 'hardware' | 'site_tuning' | 'gross_mass' | 'battery' | 'slowing_held' | 'alarm_grade' | 'unknown' }
   | { kind: 'pair' | 'pinned'; payload: string }
   | { kind: 'tag'; payload: string; tag: string }
   | { kind: 'calculated'; payload: string; rule: string };
@@ -198,6 +198,7 @@ export function sourceLabel(t: TFunction<'solution'>, source: LimitSource): stri
     case 'pinned':
     case 'battery':
     case 'slowing_held':
+    case 'alarm_grade':
       return t(`driveLimits.source.${source.kind}`);
     default:
       return t('driveLimits.source.unknown');
