@@ -204,13 +204,15 @@ export default function ProtocolBodyEditor({ body, onChange, system }: ProtocolB
                             component="td"
                             key={index}
                             data-protocol-cell={on ? 'on' : 'off'}
+                            aria-label={readOnly ? `${signal.name} @ ${index}` : undefined}
                             sx={{ width: CELL, height: CELL - 6, p: 0.25, cursor: readOnly ? 'default' : 'pointer' }}
                           >
-                            {/* The button fills the cell; the cell itself keeps its place in the table. */}
+                            {/* The button fills the cell; the cell itself keeps its place in the table.
+                                Read-only, the box has no role, so the name sits on the cell instead. */}
                             <Box
                               {...buttonProps(readOnly ? undefined : () => toggle(direction, signal.name, index))}
                               aria-pressed={readOnly ? undefined : on}
-                              aria-label={`${signal.name} @ ${index}`}
+                              aria-label={readOnly ? undefined : `${signal.name} @ ${index}`}
                               sx={{
                                 ...FOCUS_RING,
                                 height: '100%',
