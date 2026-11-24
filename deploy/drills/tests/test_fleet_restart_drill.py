@@ -4,7 +4,7 @@
 
 The drill decides when to kill the fleet from a line in its log and whether a
 scene reached its gap from robot-sim's; a line it fails to read leaves a scene
-NOT REACHED or, worse, passed on a cancel answered before the kill.
+NOT REACHED or, worse, passed on work the robot took before the kill.
 """
 
 import importlib.util
@@ -27,8 +27,6 @@ TASK = "6d90f51d-04c1-4663-b134-674c5c4216b2"
 MOVED = (f"2026-11-21T11:10:39.898722Z \x1b[32m INFO\x1b[0m \x1b[2mprobe_fleet_server::fleet_core\x1b[0m\x1b[2m:\x1b[0m "
          f"moving an idle robot out of the way \x1b[3mrobot\x1b[0m\x1b[2m=\x1b[0m{C1_ID} "
          f"\x1b[3mwaiting\x1b[0m\x1b[2m=\x1b[0m[22222222-2222-2222-2222-222222222222] \x1b[3mnode\x1b[0m\x1b[2m=\x1b[0mW1\n")
-GIVES = (f"2026-11-21T11:12:00.000001Z  WARN probe_fleet_server::fleet_core: robots face each other with no way "
-         f"round: one gives way off the others' ways robot={C1_ID} task={TASK} node=C1A ring=[]\n")
 
 
 class FleetLogTest(unittest.TestCase):
@@ -57,10 +55,9 @@ class FleetLogTest(unittest.TestCase):
         with self.path.open("a") as f:
             f.write("x" * 4096 + "\n")
         log = drill.FleetLog()
-        self.path.write_text(GIVES)
+        self.path.write_text(MOVED)
         log.restarted()
-        m = log.find(drill.GIVES_WAY)
-        self.assertEqual((m.group(1), m.group(2)), (C1_ID, TASK))
+        self.assertEqual(log.find(drill.MOVED_ASIDE).group(1), C1_ID)
 
 
 class FleetLinesTest(unittest.TestCase):
@@ -342,74 +339,6 @@ class TookTest(unittest.TestCase):
             f"failed: handshake\n")
         self.assertEqual([(t, what) for _, t, what in self.log.lines()],
                          [(TASK, "cancelled"), ("other", "failed: handshake")])
-
-
-class CancelledAtTest(unittest.TestCase):
-    def setUp(self):
-        self.dir = tempfile.TemporaryDirectory()
-        drill.STACK = pathlib.Path(self.dir.name)
-
-    def tearDown(self):
-        self.dir.cleanup()
-
-    def test_finds_the_robots_cancel_of_the_task(self):
-        (drill.STACK / "robot-sim.log").write_text(
-            f"2026-11-21T11:12:00.400000Z  INFO probe_robot_server::fleet_link::mqtt: fleet link: task "
-            f"aaaaaaaa-0000-0000-0000-000000000000 cancelled\n"
-            f"2026-11-21T11:12:01.250000Z  INFO probe_robot_server::fleet_link::mqtt: fleet link: task {TASK} cancelled\n")
-        self.assertEqual(drill.cancelled_at(TASK), datetime(2026, 11, 21, 11, 12, 1, 250000))
-
-    def test_no_cancel_is_none(self):
-        (drill.STACK / "robot-sim.log").write_text(
-            f"2026-11-21T11:12:01.250000Z  INFO probe_robot_server::fleet_link::mqtt: fleet link: task {TASK} done\n")
-        self.assertIsNone(drill.cancelled_at(TASK))
-
-
-class FadeOnTakeTest(unittest.TestCase):
-    """CONDUIT-01's link goes deaf once it takes the task the frames show it on,
-    and not on another robot's take."""
-
-    class World:
-        def __init__(self, task):
-            self.robot = {"CONDUIT-01": {"current_task": task}}
-
-        def pump(self):
-            pass
-
-    class FakeLink:
-        def __init__(self):
-            self.fades: list[str] = []
-
-        def fade(self, mode="silent"):
-            self.fades.append(mode)
-
-    class Takes:
-        def __init__(self, reads):
-            self.reads = reads
-
-        def took(self):
-            return self.reads.pop(0) if self.reads else []
-
-    def test_fades_on_its_own_take(self):
-        link = self.FakeLink()
-        at = datetime(2026, 11, 22, 7, 2, 58)
-        reads = [[], [(at, "other", None)], [(at, "other", None), (at, TASK, None)]]
-        self.assertTrue(drill.fade_on_take(self.World(TASK), link, self.Takes(reads), timeout_s=5))
-        self.assertEqual(link.fades, ["deaf"], "the fleet still hears the robot")
-
-    def test_another_robots_take_leaves_the_link_up(self):
-        link = self.FakeLink()
-        at = datetime(2026, 11, 22, 7, 2, 58)
-        reads = [[(at, "other", None)]] * 10
-        self.assertFalse(drill.fade_on_take(self.World(TASK), link, self.Takes(reads), timeout_s=0.05))
-        self.assertEqual(link.fades, [])
-
-    def test_no_task_sent_leaves_the_link_up(self):
-        link = self.FakeLink()
-        at = datetime(2026, 11, 22, 7, 2, 58)
-        reads = [[(at, TASK, None)]] * 10
-        self.assertFalse(drill.fade_on_take(self.World(None), link, self.Takes(reads), timeout_s=0.05))
-        self.assertEqual(link.fades, [])
 
 
 class ChargeMemoryTest(unittest.TestCase):
