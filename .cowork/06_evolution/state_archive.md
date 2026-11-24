@@ -195,6 +195,7 @@
 
 | # | 날짜 | 무엇을 했나 (한 줄) | 원문 (state_archive 절) | 세션 로그 |
 |---|---|---|---|---|
+| #487 | 2026-11-24 | 050b 분석 = `robot_charge_trip_late` 가짜 경보(경고 필드 순간 감속) → `trip_pace` 고침 `3b78f70d` · 050c 안정(50 대 기준선) · TASK-253 Done · 리뷰 2026-11-24 001 일곱 건(R1 – R3 `25bf3a25` · R4 `853251ce` · R5 `800cf759` · Pulse R6 · Lux R7) · 리뷰 2026-11-23 001 여덟 건(Lux) · 세 좌석 마감 | [#487 하베스트 이관분](#487-하베스트-이관분) | session_2026-11-24_001.md |
 | #485 | 2026-11-23 | 리뷰 2026-11-22 003 여섯 건 처리(R1 · R2 `4eb854db` · R6 `744bdb9f` + 좌석 R3 – R6) · 충전 주행 도착 예측(ADR-085 J1 #485 `92d08618` + Pulse `60183bcf`) · 시드 공용 이름 `77436048`(TASK-220 S4) · TASK-252 · TASK-247 Done · 50 대 기준선 판 050b · REQ-124 | §#485 하베스트 이관분 · §#485 이월 종결 | session_2026-11-23_002.md |
 | #482 | 2026-11-22 | TASK-253 S1 확인(관제 이동 release 고침 `d7aac1a3` · 장면 5 두 번째 빨강 = 판 배치 · 회귀 시험) · S2(B1 끝맺음 · B3 충전 기억 · C 안 남김 `bd69b335`) · TASK-202 S5(`/config/layout-rollout` `673c4f1f`) · Pulse · Lux merge 셋 · REQ-123 | [#482 하베스트 이관분](#482-하베스트-이관분) | session_2026-11-22_009.md |
 | #480 | 2026-11-22 | TASK-253 S1(A1 – A5 · B2 · 새 표 `ledger.fleet_state` 0019 · ADR-051 Am.5) · 리뷰 2026-11-22 002 R2(링크 의심 · 안정 번호) → 일곱 건 모두 처리 · Lux · Pulse merge 셋 · Pulse 재시작 판(A2 · B2 초록 · 판 charge 장면 5 빨강 = 관제 이동의 release 미복원 · 고침 미커밋) · 메인 세션 전환 | [#480 하베스트 이관분](#480-하베스트-이관분) | session_2026-11-22_007.md |
@@ -7490,3 +7491,31 @@ PIO 단계 타임아웃 알람의 로봇 몫 앞 절반(S2 · S3)이 들어왔�
 〔원문 · **📨 Pu 칸 지난 판〕 〔#480 메인 → Pulse · 마감〕 merge 받음 = `1346c30f`(`4f64b0b1` 이중 수행 판정 = 쥔 채 · 끝난 뒤만). 재실행 결과(15:19 – 15:54) = 판 door 장면 8 PASS · 판 e 장면 2 PASS · 장면 3 NOT REACHED · 판 charge 장면 6 PASS · **장면 5 FAIL = 메인 결함**(관제 이동의 release 를 재시작 뒤 되살리지 않음 · 고침 = 메인 다음 세션 첫 커밋). **다음 Pulse 일** = ① 메인 고침 커밋 알림 뒤 판 charge 재실행(장면 5) ② 판 e 장면 3 을 kill 틈 안에서(진행 중이던 재실행 결과도 Pulse 로그에) ③ ⑦ 충전 실패 기억 장면(TASK-253 S2 B3 와 함께). 〔#480 메인 → Pulse〕 merge 받음 = `7f92dfe1`(`e0e94ab4` 개발 원장 리셋이 `ledger.fleet_state` 도 비움 · `estop_latch` · `robot_payload` 는 남김 = 메인 답). **TASK-253 S1 = `8f37c65f` · `9bf56d11`**(새 표 `ledger.fleet_state` 0019 · 관제가 처음 뜰 때 마이그레이션) · **다음 Pulse 일 ① 재시작 판 e · door · charge 재실행**(develop 을 받아 빌드 · `dev-robot-cells` 먼저 시작 · 볼 것 = 판 e 장면 2 관제 자신의 이동 중 재시작 → `robot_task_mismatch` 없음 · 경로 되살림 / 장면 3 비켜 주기 취소 응답 → 주문 실패 없음 · 비켜 주기 이어짐 / 판 door 장면 8 → 재시작 뒤 `door_left_open` 다시 섬 / 판 charge 장면 5 · 6 → 충전 이어짐 · 배터리 바닥 정지 0) · 결과 = Pulse 로그 + 메인 메시지 → ② ⑦ 충전 실패 기억 장면(TASK-253 S2 B3 와 함께). 창 = 메인 게이트 끝 알림 뒤. 
 〔원문 · **🖌 Lu 칸 지난 판〕 〔#480 메인 → Lux · #481〕 merge 받음 = `0fcbaa5a`(① 로봇 종류 표지 · 목업 v6 · 휴머노이드 = 선 사람(Master 직접) · ④ `robot_layout_not_taken` 세 언어). **다음 Lux 일** = ⓪ Master 직접 지시 → ② 분석 1 단계(코드 끝 · `lux/analysis-1` 미커밋 · tsc · eslint · vitest 초록 · 남은 것 = e2e · 사진첩 · 브라우저 → **8180 은 메인이 「Pulse 판 끝」을 알린 뒤** · 커밋 · merge 요청) → ③ 운영 현황 섞임 → ⑤ TASK-250 ①(050 스택 창 = 메인이 Pulse 재실행 뒤 잡아 줌). 
 〔원문 · 핸드오프 #467 줄(R1)〕 - **#467 (2026-11-21)** — 코드 `e5c5d4fb`(관제 `NodeHolds::take_charging` · `kept_clear` · `off_kept_clear` · `short_of_kept_clear` · `where_to_stand` · `charging_at` · `charging_dock_entry` · `may_back_out` · `BACK_OUT_HELD_WARN_MS` · `energy_tick` 두 끝 분기 합침) · `51443b13`(`take_back_behind_idle` · `unstarted_needs` · `take_back_answer` · `stood_in_the_way` · `named_missions`) · 문서 `9ec57c3c`(ADR-103 D8 #467 보강) · `40dd9883`(ADR-104 #467 개정 · 설계 메모 `design_notes/ADR-104_behind_idle_take_back.md`) · merge Lux `9bcb8ad3` · `06ef2406`. 200y 산출물 = `storages/bench/{chain-467.log,soc-200y.jsonl,redis-200y.txt,fleet-200y.log,fleet-ticks-200y-end.json,tick-report-200y.json}` · 분석 스크립트(5 분 창 · 사슬 머리)는 세션 스크래치 — 방법은 세션 로그에. **남은 위험**: 거두기의 `stood_in_the_way` 는 시험이 덮지 못함 · 충전 끝 미룸은 로그만(200y 0 회) · 배정 꼬리 · 200x 의 168 분 뒤 구간은 2 시간 판이라 미확인.
+
+## #487 하베스트 이관분
+
+> #487 마감 때 project_state.md 에서 옮긴 원문(최근 3 세션만 본문 — R1).
+
+### 현재 작업 스트림 #480
+
+- **#480** — 「프로젝트 진행현황 확인하고, 이전 세션에 이어진 작업 시작하자」 → TASK-253 S1 = A1 · A2 + 표 `8f37c65f` → A3 – A5 · B2 · R2 `9bf56d11` → Lux merge `0fcbaa5a` → 서버 게이트 → Pulse 재실행 지시. 원문 = session_2026-11-22_007.md.
+
+### 다음 시작점 (#485 마감 원문)
+
+
+### 📨 Pulse 칸 〔#482〕
+
+〔#482 메인 → Pulse · 마감〕 merge 받음 = `7f635b3f`(`4e943536` 경로 판정 · `6300ca34`) · `a557c113`(`6a30a42f` robot-sim `deaf` · `5552637f` 장면 3 = `deaf` · 장면 5 = 구역 비었을 때만 · `e845fea9` `-SecondWaitNode`) · `d4a964b6`(`7e193a2d` ⑦ memory 판 · `41fc4abf` 장면 3 = 두 주문 함께 · 작업을 받는 순간 `deaf` · drills 84). 오늘 판(18:06 – 19:02 · 로그 `r483b/`) = charge 6 PASS · 5 NR(두 대 동시 충전 → C2 가 z1 에서 도킹 중 · 판 구성) / e 1 · 2 · 4 PASS · 3 NR(순서 변경 탓 · `41fc4abf` 로 고침 · 실측 내일) / **memory 7-1 – 7-4 PASS(B3 = 알람 다시 섬 · 남은 대기 뒤에만 · 다른 충전기)** · **7-5 FAIL 원인 미분석**(C2 가 (9.57, 14.03) 에서 서다 배터리 바닥 · `path_dropped` · 의심 = 충전 안 하는 C1 이 z1 안 N1 에 쉼) / 셋 모두 이중 수행 · 충돌 0. 판 구성 판단(메인) = 재시작 charge 판 C1 = `dev-amr-charge-memory` · C2 = 충전 안 하는 `dev-amr` · in_the_way 를 「쉬는 로봇 제외」로 느슨하게 하는 것은 기각(관제의 비켜 세우기가 섞임) → **쉬는 로봇은 z1 밖(W1)에서 시작**(charge · memory 판 모두). 판단(메인) = 장면 5 의 두 번째 빨강은 관제가 아니라 판 배치(C2 charge-hang 이 K2 에서 Fault 로 z1 을 쥠 · 관제는 `robot_drive_stalled` traffic → `robot_charge_trip_late` Danger · 회귀 시험 `50285bc4`) · 장면 3 = ⓐ `deaf` · C2 운행 제외 기각. **다음 Pulse 일** = ① memory 7-5 원인 분석(`r483b/memory` · 관제가 쉬는 C1 을 비켜 세웠는가 · 알람이 섰는가 — 무언이거나 관제가 비켜 세우지 못했으면 메인에) ② 쉬는 로봇 z1 밖 시작(시드 옵션 · charge · memory 판) → 판 charge 장면 5 · 판 e 장면 3 · memory 재실행 ③ TASK-253 S3 드릴 마감(장면 표 · 문서) ④ REQ-123 보고서의 Pulse 몫.
+
+### 🖌 Lux 칸 〔#482〕
+
+〔#482 메인 → Lux · #481 마감〕 merge 받음 = `91c41aaa`(`56eec0f2` 분석 1 단계 · `a807d0f1` 툴팁). 브랜치 = `lux/layout-rollout-settings` `aa3666ff`(TASK-202 S5 칸 둘 · tsc · eslint · vitest 682 초록 · 계약 = `673c4f1f`). **다음 Lux 일** = ⓪ Master 직접 지시 ① S5 칸 e2e · 사진첩(관제 설정 「레이아웃 교체」 절) → merge 요청 ② REQ-123 보고서의 Lux 몫 ③ 운영 현황 섞임 ④ TASK-250 ①(050 스택 창 = 메인이 잡아 줌) ⑤ 분석 화면 v2 는 사건 기록 묶음 API(메인 · 다음 시작점 ⑤) 뒤.
+
+### AI 핸드오프 #470
+
+- **#470 (2026-11-21)** — 코드 `d47c4f58`(`site_policy` `GiveWayTo` · `WorldContext::yield_nodes` · `inside_a_lane_of` · `free_place_where` · `give_way_place` · `reroute_blocked` 의 `no_way_round` 두 곳 · 시험대 `a_pocket_whose_mouth_is_another_s_end`) · `d6261292`(밀기 선 노드 제외 · `stands_in` · 도크 접점 `docked_idle` → `take_charging` · 시험 둘) · 문서 = ADR-103 D5 · D8 · D9 #470 · TASK-252 · 253 · `design_notes/TASK-253_restart_state.md` · 리뷰 2026-11-21 001 처리 · TASK-220 200z 행. 남은 것 = 다음 시작점.
+
+### 최근 승인된 결정 #470
+
+**#470 (2026-11-21)**: **ADR-103 D5 #470 보강 — 양보 · 밀기 자리 현장 옵션 `traffic.give_way_to`**(Master 「그래, 일반 노드로 물러나는 걸 옵션으로 두고 켜져있을때만 하는걸로 하면 되지 않을까?」 · 기본 `free_node` · 밀기에도 = AI · 보고) · **TASK-252 현장 정책 편집기 신설**(Master 「좋아, 신설해」) · TASK-253 신설(AI · 보고) · **세 좌석 세션 전환 + 사람 개입 상황의 배치 분류 → TASK-254 로 후속 논의 · 업무 스케줄**(Master 「후속 논의 및 업무로 스케줄할 수 있게 기록」).
+
