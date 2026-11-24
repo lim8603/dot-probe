@@ -195,6 +195,7 @@
 
 | # | 날짜 | 무엇을 했나 (한 줄) | 원문 (state_archive 절) | 세션 로그 |
 |---|---|---|---|---|
+| #491 | 2026-11-24 – 25 | 100 대 시드 재생성(RL-001) · 100b · 100c 기준선 불성립(충전기 배정 · 충전 용량) · 충전기를 도착 순서로 `40538399`(ADR-085 K1 · K2) · B161 계약 `alarm_grade` `690bea08`(ADR-099 Am.6) · 리뷰 요청 REQ-125 – 127 · Lux 휴머노이드 그림 merge | §#491 하베스트 이관분 | `session_2026-11-24_005.md` |
 | #487 | 2026-11-24 | 050b 분석 = `robot_charge_trip_late` 가짜 경보(경고 필드 순간 감속) → `trip_pace` 고침 `3b78f70d` · 050c 안정(50 대 기준선) · TASK-253 Done · 리뷰 2026-11-24 001 일곱 건(R1 – R3 `25bf3a25` · R4 `853251ce` · R5 `800cf759` · Pulse R6 · Lux R7) · 리뷰 2026-11-23 001 여덟 건(Lux) · 세 좌석 마감 | [#487 하베스트 이관분](#487-하베스트-이관분) | session_2026-11-24_001.md |
 | #485 | 2026-11-23 | 리뷰 2026-11-22 003 여섯 건 처리(R1 · R2 `4eb854db` · R6 `744bdb9f` + 좌석 R3 – R6) · 충전 주행 도착 예측(ADR-085 J1 #485 `92d08618` + Pulse `60183bcf`) · 시드 공용 이름 `77436048`(TASK-220 S4) · TASK-252 · TASK-247 Done · 50 대 기준선 판 050b · REQ-124 | §#485 하베스트 이관분 · §#485 이월 종결 | session_2026-11-23_002.md |
 | #482 | 2026-11-22 | TASK-253 S1 확인(관제 이동 release 고침 `d7aac1a3` · 장면 5 두 번째 빨강 = 판 배치 · 회귀 시험) · S2(B1 끝맺음 · B3 충전 기억 · C 안 남김 `bd69b335`) · TASK-202 S5(`/config/layout-rollout` `673c4f1f`) · Pulse · Lux merge 셋 · REQ-123 | [#482 하베스트 이관분](#482-하베스트-이관분) | session_2026-11-22_009.md |
@@ -7519,3 +7520,9 @@ PIO 단계 타임아웃 알람의 로봇 몫 앞 절반(S2 · S3)이 들어왔�
 
 **#470 (2026-11-21)**: **ADR-103 D5 #470 보강 — 양보 · 밀기 자리 현장 옵션 `traffic.give_way_to`**(Master 「그래, 일반 노드로 물러나는 걸 옵션으로 두고 켜져있을때만 하는걸로 하면 되지 않을까?」 · 기본 `free_node` · 밀기에도 = AI · 보고) · **TASK-252 현장 정책 편집기 신설**(Master 「좋아, 신설해」) · TASK-253 신설(AI · 보고) · **세 좌석 세션 전환 + 사람 개입 상황의 배치 분류 → TASK-254 로 후속 논의 · 업무 스케줄**(Master 「후속 논의 및 업무로 스케줄할 수 있게 기록」).
 
+
+## #491 하베스트 이관분
+
+AI 핸드오프 메모에서 옮김(최근 3 세션 규칙 · 원문 그대로):
+
+- **#472 (2026-11-21 – 22)** — 코드 `a9ad4052`(`OthersEnds` · `off_past_ends` · `aside_place` · `EndedStop` · 시험 `an_idle_robot_is_not_moved_aside_past_where_the_waiting_one_stops` · `a_robot_unheard_since_it_was_told_to_stop_is_not_a_person_s_yet`) · `21072496`(`settle_unanswered` = settling 이면 「하고 있다」만 · 시험 `work_held_for_a_robot_heard_again_waits_until_it_is_heard_steadily`) · 문서 = ADR-103 D5 #472 · TASK-220 S4 · 050a 행 · TASK-250 · 251 · 253 상태 · TASK-252 S0 안 · TASK-255 신설 · `design_notes/{TASK-220_sim_time_scale,TASK-252_S0_contract}.md` · `document_hygiene` §5 · REQ-121 · 판 도구 `run-one.sh`(`RUN_SEED` · `RUN_ORDERS` · `RUN_PROMOTE`) · `*-050a*`. 남은 것 = 다음 시작점.
