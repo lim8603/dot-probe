@@ -938,7 +938,8 @@ function StatBox({
       >
         {known ? stat.value : '—'}
       </Typography>
-      <Typography noWrap sx={{ fontSize: fs.badge, color: 'probe.textFaint', maxWidth: '100%' }}>
+      {/* Secondary, not faint: the tiles sit on a tinted ground where the faint grey falls short of 4.5:1. */}
+      <Typography noWrap sx={{ fontSize: fs.badge, color: 'text.secondary', maxWidth: '100%' }}>
         {stat.label}
       </Typography>
     </Box>

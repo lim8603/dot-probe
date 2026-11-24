@@ -6,6 +6,7 @@ import {
   Drawer,
   IconButton,
   List,
+  ListItem,
   ListItemButton,
   ListItemIcon,
   ListItemText,
@@ -144,17 +145,19 @@ export default function SideNav() {
             (item) => !item.permission || hasPermission(role, item.permission),
           );
           if (items.length === 0) return null;
+          // Each link in its own item: a list holds only items, so a reader can count the section.
           const rows = items.map(({ key, path, Icon }) => (
-            <NavRow
-              key={path}
-              to={path}
-              label={t(`nav.${key}`)}
-              section={t(`nav.section.${section.key}`)}
-              Icon={Icon}
-              selected={path === selectedPath}
-              collapsed={collapsed}
-              onNavigate={() => dispatch(sidebarSet(false))}
-            />
+            <ListItem key={path} disablePadding>
+              <NavRow
+                to={path}
+                label={t(`nav.${key}`)}
+                section={t(`nav.section.${section.key}`)}
+                Icon={Icon}
+                selected={path === selectedPath}
+                collapsed={collapsed}
+                onNavigate={() => dispatch(sidebarSet(false))}
+              />
+            </ListItem>
           ));
           // Collapsed to icons there are no headers, so every row shows whatever is folded.
           if (collapsed) {
@@ -167,49 +170,47 @@ export default function SideNav() {
           const open = !closedSections.includes(section.key);
           const listId = `nav-section-${section.key}`;
           return (
-            <List
-              key={section.key}
-              dense
-              disablePadding
-              sx={{ pb: 0.5 }}
-              subheader={
-                // Five sections and twenty items do not fit a 900 px screen, so a header folds its
-                // section and the choice is kept. Headers stay sticky and only the items scroll:
-                // scrolling the whole list would push the last section out of view.
-                <ListSubheader component="div" disableGutters sx={{ lineHeight: 'normal', bgcolor: 'background.paper' }}>
-                  <ButtonBase
-                    onClick={() => dispatch(navSectionToggled(section.key))}
-                    aria-expanded={open}
-                    aria-controls={listId}
+            <Box key={section.key} data-nav-section={section.key} sx={{ pb: 0.5 }}>
+              {/*
+               * Five sections and twenty items do not fit a 900 px screen, so a header folds its
+               * section and the choice is kept. Headers stay sticky and only the items scroll:
+               * scrolling the whole list would push the last section out of view. The header sits
+               * beside the list, not in it, as a list holds only its items.
+               */}
+              <ListSubheader component="div" disableGutters sx={{ lineHeight: 'normal', bgcolor: 'background.paper' }}>
+                <ButtonBase
+                  onClick={() => dispatch(navSectionToggled(section.key))}
+                  aria-expanded={open}
+                  aria-controls={listId}
+                  sx={{
+                    width: '100%',
+                    height: 28,
+                    px: 2,
+                    justifyContent: 'space-between',
+                    fontSize: fs.tableHead,
+                    fontWeight: 700,
+                    letterSpacing: '.04em',
+                    color: 'probe.textFaint',
+                    '&:hover': { color: 'text.secondary' },
+                    '&.Mui-focusVisible': { bgcolor: 'action.focus' },
+                  }}
+                >
+                  {t(`nav.section.${section.key}`)}
+                  <ExpandIcon
                     sx={{
-                      width: '100%',
-                      height: 28,
-                      px: 2,
-                      justifyContent: 'space-between',
-                      fontSize: fs.tableHead,
-                      fontWeight: 700,
-                      letterSpacing: '.04em',
-                      color: 'probe.textFaint',
-                      '&:hover': { color: 'text.secondary' },
-                      '&.Mui-focusVisible': { bgcolor: 'action.focus' },
+                      fontSize: 16,
+                      transform: open ? 'none' : 'rotate(-90deg)',
+                      transition: (theme) => theme.transitions.create('transform', { duration: theme.transitions.duration.shortest }),
                     }}
-                  >
-                    {t(`nav.section.${section.key}`)}
-                    <ExpandIcon
-                      sx={{
-                        fontSize: 16,
-                        transform: open ? 'none' : 'rotate(-90deg)',
-                        transition: (theme) => theme.transitions.create('transform', { duration: theme.transitions.duration.shortest }),
-                      }}
-                    />
-                  </ButtonBase>
-                </ListSubheader>
-              }
-            >
+                  />
+                </ButtonBase>
+              </ListSubheader>
               <Collapse in={open} timeout="auto" unmountOnExit id={listId}>
-                {rows}
+                <List dense disablePadding>
+                  {rows}
+                </List>
               </Collapse>
-            </List>
+            </Box>
           );
         })}
       </Box>

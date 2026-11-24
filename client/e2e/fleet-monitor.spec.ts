@@ -1504,7 +1504,7 @@ test('monitor view - the selected robot planned route and zone occupancy reach t
 
   // The new layers join the existing toggles: route and trail in display options, plus a legend.
   await page.getByRole('button', { name: '표시 옵션' }).click();
-  const pathToggle = page.getByRole('menuitem').filter({ hasText: ko.map.layer.paths });
+  const pathToggle = page.getByRole('menuitemcheckbox').filter({ hasText: ko.map.layer.paths });
   await expect(pathToggle).toBeVisible();
   await expect(page.getByText('범례')).toBeVisible();
   await expect(page.getByText(ko.map.legend.zoneOccupied)).toBeVisible();
@@ -1837,7 +1837,7 @@ test('monitor view - Live Rewind: enter, past-state signals, event marker toggle
   // Event markers can be turned off in display options (with 100 robots the timeline fills with markers).
   await expect(page.locator('[data-rewind-tick]')).toHaveCount(1);
   await page.getByRole('button', { name: ko.map.layers }).click();
-  await page.getByRole('menuitem', { name: ko.rewind.eventMarks }).click();
+  await page.getByRole('menuitemcheckbox', { name: ko.rewind.eventMarks }).click();
   await page.keyboard.press('Escape');
   await expect(page.locator('[data-rewind-tick]')).toHaveCount(0);
 

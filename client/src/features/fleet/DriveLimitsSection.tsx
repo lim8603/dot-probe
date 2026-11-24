@@ -63,7 +63,7 @@ export default function DriveLimitsSection({ load }: { load: (signal: AbortSigna
       {open && state && (
         <Stack spacing={0.5}>
           {'failed' in state ? (
-            <Typography sx={{ fontSize: fs.help, color: 'warning.main' }}>{t('driveLimits.live.failed')}</Typography>
+            <Typography sx={{ fontSize: fs.help, color: 'probe.warningText' }}>{t('driveLimits.live.failed')}</Typography>
           ) : limits === null ? (
             <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>{t('driveLimits.live.notReported')}</Typography>
           ) : (

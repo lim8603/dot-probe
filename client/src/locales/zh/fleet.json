@@ -801,7 +801,7 @@
     "unavailable": "不可用",
     "robotNote": "已下发的订单不会撤回 —— 仅从新的任务分配中排除。",
     "offListTitle": "当前停用",
-    "offListEmpty": "全部为设计值",
+    "offListEmpty": "无停用项",
     "offListCount": "当前停用 {{count}}",
     "offPillCount": "已停用 {{count}} 项",
     "delivery": {
@@ -838,7 +838,13 @@
     "turnRight": "向右转 {{deg}}°",
     "headingOk": "方向一致",
     "refIn": "以从 {{other}} 进入的连线方向为准",
-    "refOut": "以通往 {{other}} 的连线方向为准（没有进入的连线）"
+    "refOut": "以通往 {{other}} 的连线方向为准（没有进入的连线）",
+    "task": {
+      "title": "任务",
+      "to": "目的地",
+      "inPlace": "正在原地作业",
+      "none": "无任务"
+    }
   },
   "popup": {
     "close": "关闭",
@@ -891,7 +897,7 @@
     "now": "现在 {{time}}",
     "heldSeconds": "实时帧暂存 {{n}} 秒",
     "badge": {
-      "live": "实时 · 最新帧",
+      "live": "实时",
       "offline": "连接断开",
       "playing": "回放 — {{time}} · {{speed}}× 播放",
       "paused": "回放 — {{time}} · 已暂停"

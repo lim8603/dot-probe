@@ -968,6 +968,7 @@
     },
     "detail": {
       "placeholderTitle": "请选择行驶配置",
+      "placeholderDescription": "按货物性质（液体、易震等）命名、可挂到多个货物上的行驶限制值（各轴限制值、摩擦系数、振动频段）组合。",
       "payloadCount": "载荷 {{count}}",
       "presets": "各轴限值",
       "friction": "摩擦系数"

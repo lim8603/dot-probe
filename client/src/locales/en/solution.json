@@ -968,6 +968,7 @@
     },
     "detail": {
       "placeholderTitle": "Select a drive profile",
+      "placeholderDescription": "A named set of drive limits (per-axis limits, friction, vibration bands) for one kind of load, such as liquid or fragile, attached to many payloads.",
       "payloadCount": "Payloads {{count}}",
       "presets": "Limits by axis",
       "friction": "Friction coefficient"

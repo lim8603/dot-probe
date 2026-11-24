@@ -160,7 +160,7 @@ export default function PoliciesTab({
         {bootDiffers && boot && bootValue && (
           <Typography
             data-policy-note="boot"
-            sx={{ textAlign: 'right', fontSize: fs.help, color: 'warning.main' }}
+            sx={{ textAlign: 'right', fontSize: fs.help, color: 'probe.warningText' }}
           >
             {t('detail.policies.boot', {
               value: format(option, bootValue),

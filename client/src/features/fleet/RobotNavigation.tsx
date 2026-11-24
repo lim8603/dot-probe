@@ -12,6 +12,37 @@ import { RobotDashboard, RobotStateChips } from './RobotDashboard';
 import NearestNodeBand from './NearestNodeBand';
 import type { NearestNode } from './nearestNode';
 
+/**
+ * What the robot is doing now, between where it stands and how it is: where its route ends, or that
+ * it works where it stands, or that it has no work. The task's id is not shown: no one reads it.
+ */
+function TaskCard({ robot, destination }: { robot: Robot; destination: string | null }) {
+  const { t } = useTranslation('fleet');
+  const moving = robot.route.length > 0 && destination !== null;
+  const main = moving
+    ? destination
+    : robot.currentTask
+      ? t('nav.task.inPlace')
+      : t('nav.task.none');
+  return (
+    <Paper
+      elevation={0}
+      data-navigation-task={moving ? 'moving' : robot.currentTask ? 'in-place' : 'none'}
+      sx={{ ...mapSurface, px: 2, py: 1.25, width: 240, flex: 'none', minWidth: 0, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}
+    >
+      <Typography sx={{ fontSize: fs.label, fontWeight: 600, color: 'text.secondary' }}>
+        {moving ? t('nav.task.to') : t('nav.task.title')}
+      </Typography>
+      <Typography
+        noWrap
+        sx={{ fontSize: moving ? fs.kpi : fs.body, fontWeight: moving ? 700 : 600, lineHeight: 1.2, color: moving || robot.currentTask ? 'text.primary' : 'text.secondary' }}
+      >
+        {main}
+      </Typography>
+    </Paper>
+  );
+}
+
 /** Height of every control here: the screen is held beside the robot and worked with a finger. */
 const TOUCH = 48;
 
@@ -38,8 +69,11 @@ export default function RobotNavigation({
   onZoomOut,
   bottomClearance,
   near = null,
+  destination = null,
 }: {
   robot: Robot;
+  /** Name of the node the robot's route ends at; `null` when it has no route. */
+  destination?: string | null;
   /** The node nearest the robot and how to bring the robot onto it; `null` when the layout has none. */
   near?: NearestNode | null;
   /** Whether the robot has a position; without one the map stays where it last was, and says so. */
@@ -160,6 +194,7 @@ export default function RobotNavigation({
         )}
         <Stack direction="row" spacing={1.5} alignItems="stretch" sx={{ width: '100%', justifyContent: 'flex-end' }}>
           {poseKnown && near && <NearestNodeBand near={near} />}
+          <TaskCard robot={robot} destination={destination} />
           <Paper
             elevation={0}
             data-navigation-dashboard
