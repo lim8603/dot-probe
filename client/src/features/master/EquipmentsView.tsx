@@ -846,7 +846,7 @@ export default function EquipmentsView() {
         onClose={() => setSelectedUnit(null)}
         sx={{ '& .MuiDrawer-paper': { width: 440, maxWidth: '92vw' } }}
       >
-        <Toolbar />
+        <Toolbar variant="dense" />
         {asideAsDrawer && unitCard}
       </Drawer>
     </Box>

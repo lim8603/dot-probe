@@ -1100,8 +1100,8 @@
       "minutes": "min",
       "robots": "robots"
     },
-    "decrease": "Decrease by 1",
-    "increase": "Increase by 1",
+    "decrease": "Decrease {{name}} by 1",
+    "increase": "Increase {{name}} by 1",
     "invalid": "Must be a whole number of 1 or more.",
     "boundary": {
       "label": "“Today” boundary",

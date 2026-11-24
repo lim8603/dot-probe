@@ -28,6 +28,7 @@ import type { SolutionOverride } from './useSolutionOverrides';
 import { fs } from '../../theme/tokens';
 import { mapPopover, mapPopoverScroll } from '../layout/mapChrome';
 import { alarmSentence } from './alarmText';
+import { FOCUS_RING, buttonProps } from '../../components/keyboard';
 import { ROBOT_KINDS, robotKindOf } from '../master/robotKind';
 
 const NO_ALARMS: readonly AlarmLive[] = [];
@@ -295,9 +296,8 @@ export default function RobotPopup({
                 alignItems="center"
                 spacing={1}
                 data-popup-held={held.mission_id}
-                role={onOpenHeld ? 'button' : undefined}
-                onClick={onOpenHeld}
-                sx={{ ...popupNotice(theme), cursor: onOpenHeld ? 'pointer' : 'default' }}
+                {...buttonProps(onOpenHeld)}
+                sx={{ ...popupNotice(theme), ...FOCUS_RING, cursor: onOpenHeld ? 'pointer' : 'default' }}
               >
                 <PackageIcon sx={{ fontSize: 15, color: 'warning.dark', flex: 'none' }} />
                 <Typography sx={{ fontSize: fs.caption, fontWeight: 700, color: 'warning.dark', flex: 'none' }}>

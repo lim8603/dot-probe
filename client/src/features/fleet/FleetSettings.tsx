@@ -475,7 +475,7 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
           }
         >
           <Stack direction="row" alignItems="center" spacing={0.75}>
-            <IconButton disabled={!f.canEdit} onClick={() => bump(f.key, -1, f.min, f.max)} aria-label={t('fleetSettings.decrease')} sx={STEP_SX}>
+            <IconButton disabled={!f.canEdit} onClick={() => bump(f.key, -1, f.min, f.max)} aria-label={t('fleetSettings.decrease', { name: f.label })} sx={STEP_SX}>
               <RemoveIcon sx={{ fontSize: 16 }} />
             </IconButton>
             <TextField
@@ -498,14 +498,14 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
                 input: { endAdornment: unitAdornment(f.unit) },
               }}
             />
-            <IconButton disabled={!f.canEdit} onClick={() => bump(f.key, 1, f.min, f.max)} aria-label={t('fleetSettings.increase')} sx={STEP_SX}>
+            <IconButton disabled={!f.canEdit} onClick={() => bump(f.key, 1, f.min, f.max)} aria-label={t('fleetSettings.increase', { name: f.label })} sx={STEP_SX}>
               <AddIcon sx={{ fontSize: 16 }} />
             </IconButton>
           </Stack>
         </CardRow>
         {(f.err || changed) && (
           <Typography
-            sx={{ textAlign: 'right', fontSize: fs.help, color: f.err ? 'error.main' : 'text.secondary', fontVariantNumeric: 'tabular-nums' }}
+            sx={{ textAlign: 'right', fontSize: fs.help, color: f.err ? 'probe.errorText' : 'text.secondary', fontVariantNumeric: 'tabular-nums' }}
           >
             {f.err ? f.invalid : t('fleetSettings.inEffect', { applied: f.applied, unit: f.unit })}
           </Typography>
@@ -527,11 +527,11 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
         {t('fleetSettings.applied', { stamp })}
       </Box>
     ) : banner === 'fail' ? (
-      <Box component="span" sx={{ color: 'error.main', fontWeight: 700 }}>
+      <Box component="span" sx={{ color: 'probe.errorText', fontWeight: 700 }}>
         {t('fleetSettings.saveFailed')}
       </Box>
     ) : dirty || anyBad ? (
-      <Box component="span" sx={{ color: anyBad ? 'error.main' : 'text.secondary', fontWeight: 600 }}>
+      <Box component="span" sx={{ color: anyBad ? 'probe.errorText' : 'text.secondary', fontWeight: 600 }}>
         {anyBad ? t('fleetSettings.fixToSave') : t('fleetSettings.unsaved', { count: dirtyCount })}
       </Box>
     ) : undefined;

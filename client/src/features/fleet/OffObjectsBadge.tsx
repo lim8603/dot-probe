@@ -23,6 +23,7 @@ import {
 } from './useSolutionOverrides';
 import { fs } from '../../theme/tokens';
 import { formatDateTime } from '../../lib/dateFormat';
+import { FOCUS_RING, buttonProps } from '../../components/keyboard';
 
 export interface OffObjectsBadgeProps {
   /** Every override, including re-enabling ones; the list draws only the disabled ones. */
@@ -125,9 +126,9 @@ export default function OffObjectsBadge({
         // assists); a quiet grey dashed outline at 0, the usual state. Fleet being behind outranks
         // both, since the list then is not what robots run on.
         ...(behindKey
-          ? { color: 'error.main', border: '1px solid', borderColor: 'error.main' }
+          ? { color: 'probe.errorText', border: '1px solid', borderColor: 'error.main' }
           : off.length > 0
-            ? { color: 'warning.main', border: '1px solid', borderColor: 'warning.main' }
+            ? { color: 'probe.warningText', border: '1px solid', borderColor: 'warning.main' }
             : { color: 'text.secondary', border: '1px dashed', borderColor: 'text.disabled' }),
       }}
     >
@@ -221,16 +222,17 @@ export default function OffObjectsBadge({
                       fontSize: fs.label,
                       fontWeight: 600,
                       flex: 1,
+                      ...FOCUS_RING,
                       ...(onPick ? { cursor: 'pointer', textDecoration: 'underline' } : null),
                     }}
-                    onClick={
+                    {...buttonProps(
                       onPick
                         ? () => {
                             onPick(row.kind as OverrideKind, row.object_id);
                             setAnchor(null);
                           }
-                        : undefined
-                    }
+                        : undefined,
+                    )}
                   >
                     {nameOf(row.kind as OverrideKind, row.object_id) ?? row.object_id}
                   </Typography>

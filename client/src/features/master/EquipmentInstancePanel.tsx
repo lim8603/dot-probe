@@ -106,7 +106,7 @@ export default function EquipmentInstancePanel({
           const placements = placementsOf(params.row as Equipment);
           if (placements.length === 0) {
             return (
-              <Typography variant="body2" color="warning.main" noWrap>
+              <Typography variant="body2" color="probe.warningText" noWrap>
                 {t('equipments.instances.unplaced')}
               </Typography>
             );

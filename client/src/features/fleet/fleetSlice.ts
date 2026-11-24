@@ -22,7 +22,7 @@ import type {
 import { loggedOut } from '../auth/authSlice';
 import { toRobotStatus } from './fleetTypes';
 import { frameAt, type RewindFrame, type RewindWindow } from './fleetRewind';
-import { newestFirst, type OpsSeverityCounts } from './fleetOpsHistory';
+import { newestFirst, recordedWallMs, type OpsSeverityCounts } from './fleetOpsHistory';
 
 /**
  * Fleet slice: the live monitoring state.
@@ -412,8 +412,18 @@ const fleetSlice = createSlice({
       if (Array.isArray(alarms) && !sameJson(base.alarms, alarms)) state.alarms = alarms;
 
       if (Array.isArray(events) && events.length > 0) {
+        // A live event has only its run's sim clock, which restarts with each fleet run and runs
+        // faster than the wall at more than 1x. The frame's wall clock places it within a tick, so
+        // a list that keeps an earlier run's events, or a run at 2x, still orders and shows them by
+        // when they happened.
+        const wall = action.payload.wall_time_ms;
+        const frameWall = typeof wall === 'number' && wall > 0 ? wall : null;
+        const placed =
+          frameWall === null
+            ? events
+            : events.map((e) => (recordedWallMs(e) === null ? ({ ...e, wall_ms: frameWall } as FleetEvent) : e));
         // Newest first. The server sends a tick's events in occurrence order, so they are reversed.
-        state.timeline.unshift(...[...events].reverse());
+        state.timeline.unshift(...[...placed].reverse());
         if (state.timeline.length > TIMELINE_LIMIT) {
           state.timeline.length = TIMELINE_LIMIT;
         }

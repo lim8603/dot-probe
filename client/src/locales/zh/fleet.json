@@ -1100,8 +1100,8 @@
       "minutes": "分钟",
       "robots": "台"
     },
-    "decrease": "减 1",
-    "increase": "加 1",
+    "decrease": "{{name}} 减 1",
+    "increase": "{{name}} 加 1",
     "invalid": "必须为大于等于 1 的整数。",
     "boundary": {
       "label": "「今天」边界",

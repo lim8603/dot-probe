@@ -148,7 +148,9 @@ function palette(mode: ThemeId) {
     },
     secondary: { main: c('secondary') },
     error: { main: c('error'), contrastText: c('text-on-error') },
-    warning: { main: c('warning'), contrastText: c('text-on-warning') },
+    // `dark` is the text token, not MUI's derived shade: screens write warning words in `warning.dark`,
+    // and the derived light shade (#C46300) is 4.1:1 on white.
+    warning: { main: c('warning'), dark: c('warning-text'), contrastText: c('text-on-warning') },
     // Dark-mode success green is light (#66BB6A), so text on it is dark. Chip fills (`fill-success`) stay dark
     // green with white text in both themes.
     success: { main: c('success'), contrastText: mode === 'dark' ? '#121212' : c('text-on-success') },

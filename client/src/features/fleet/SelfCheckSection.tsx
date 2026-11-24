@@ -19,6 +19,7 @@ import { alarmSentence } from './alarmText';
 import type { AlarmLive, CheckStepLive, SelfCheckLive } from './fleetTypes';
 import { alarmGradeMark } from './robotStatus';
 import { itemKey, selfCheckView, stateKey, stepAlarm, stepWait, type CheckStateKey } from './selfCheck';
+import { FOCUS_RING, buttonProps } from '../../components/keyboard';
 
 const GLYPH: Partial<Record<CheckStateKey, ComponentType<SvgIconProps>>> = {
   Running: RunningIcon,
@@ -68,10 +69,9 @@ export default function SelfCheckSection({
         direction="row"
         alignItems="center"
         spacing={0.75}
-        role={foldable ? 'button' : undefined}
+        {...buttonProps(foldable ? () => setOpen(!open) : undefined)}
         aria-expanded={foldable ? open : undefined}
-        onClick={foldable ? () => setOpen(!open) : undefined}
-        sx={{ cursor: foldable ? 'pointer' : 'default' }}
+        sx={{ ...FOCUS_RING, cursor: foldable ? 'pointer' : 'default' }}
       >
         <SelfCheckIcon sx={{ fontSize: 15, color: 'probe.textFaint' }} />
         <Typography noWrap sx={{ fontSize: fs.caption, fontWeight: 600, color: 'text.secondary', flex: 1 }}>
@@ -186,10 +186,9 @@ function StepLine({
         <Tooltip title={onOpenAlarms ? t('selfCheck.showAlarm') : ''}>
           <Stack
             spacing={0.125}
-            role={onOpenAlarms ? 'button' : undefined}
-            onClick={onOpenAlarms}
+            {...buttonProps(onOpenAlarms)}
             data-self-check-alarm={step.code}
-            sx={{ pl: DETAIL_INDENT, cursor: onOpenAlarms ? 'pointer' : 'default' }}
+            sx={{ ...FOCUS_RING, pl: DETAIL_INDENT, cursor: onOpenAlarms ? 'pointer' : 'default' }}
           >
             {sentence && (
               <Typography sx={{ fontSize: fs.help, fontWeight: 600, lineHeight: 1.4, color: ink }}>

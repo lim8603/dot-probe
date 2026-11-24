@@ -8,6 +8,7 @@ import { fs } from '../../theme/tokens';
 import { MAP_INSET, mapNotice } from '../layout/mapChrome';
 import { usePermission } from '../auth/usePermission';
 import type { WorldSwapStatus } from './worldApi';
+import { FOCUS_RING, buttonProps } from '../../components/keyboard';
 
 /** Hashes and mission ids are long; eight characters tell them apart on screen. */
 const short = (id: string) => id.slice(0, 8);
@@ -90,9 +91,9 @@ export default function WorldSwapBand({ status, robotName, onSelectRobot, onWith
                 key={`${w.kind}-${w.id}`}
                 component="span"
                 data-world-wait={w.kind}
-                role={w.robot ? 'button' : undefined}
-                onClick={w.robot ? () => onSelectRobot(w.id) : undefined}
+                {...buttonProps(w.robot ? () => onSelectRobot(w.id) : undefined)}
                 sx={{
+                  ...FOCUS_RING,
                   display: 'inline-flex',
                   alignItems: 'center',
                   gap: 0.625,

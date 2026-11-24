@@ -254,7 +254,7 @@ function DoorSection({ door }: { door: DoorCard }) {
             <span>
               <Button
                 variant="outlined"
-                color="warning"
+                color="inherit"
                 size="small"
                 disabled={!door.onConfirm}
                 onClick={() => setConfirming(true)}

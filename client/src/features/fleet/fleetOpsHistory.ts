@@ -108,8 +108,9 @@ export function opsRowToEvent(row: TimelineRow): FleetEvent {
 }
 
 /**
- * The wall clock (epoch ms) an event pulled from the list carries, else null. Sim time restarts with
- * each fleet run, so only this places an earlier run's row on the clock.
+ * The wall clock (epoch ms) an event carries, else null: a list row's recorded one, or for a live
+ * event the wall clock of the frame it came in. Sim time restarts with each fleet run, so only this
+ * places an earlier run's event on the clock.
  */
 export function recordedWallMs(event: FleetEvent): number | null {
   const wall = (event as { wall_ms?: unknown }).wall_ms;
@@ -121,9 +122,10 @@ export function recordedWallMs(event: FleetEvent): number | null {
  * run's events on top: sim time restarts with each fleet run, and an earlier run that went on for
  * hours would otherwise sort above everything since.
  *
- * A row pulled from the list places itself by its recorded `wall_ms`; a live event by
- * `wallOffsetMs`, the latest frame's wall clock minus its sim time (exact at 1x). When some event
- * cannot be placed, sim time orders them all, which holds within one run.
+ * A row pulled from the list places itself by its recorded `wall_ms`, and a live event by the
+ * `wall_ms` its frame stamped on arrival. A live event from a frame without a wall clock falls back
+ * to `wallOffsetMs`, the latest frame's wall clock minus its sim time (exact at 1x within one run).
+ * When some event cannot be placed, sim time orders them all, which holds within one run.
  */
 export function newestFirst(events: readonly FleetEvent[], wallOffsetMs: number | null): FleetEvent[] {
   const keyed = events.map((event) => ({

@@ -239,7 +239,7 @@ export function CardFrame({
         )}
       </Stack>
       {duplicate && (
-        <Stack direction="row" alignItems="center" spacing={0.5} sx={{ color: 'error.main' }} data-testid="card-id-duplicate">
+        <Stack direction="row" alignItems="center" spacing={0.5} sx={{ color: 'probe.errorText' }} data-testid="card-id-duplicate">
           <ErrorOutlineIcon sx={{ fontSize: 14 }} />
           <Typography variant="caption" fontWeight={700} color="inherit">
             {t('layoutEditor.properties.duplicateId')}
@@ -247,7 +247,7 @@ export function CardFrame({
         </Stack>
       )}
       {warnings.map((warning) => (
-        <Stack key={warning} direction="row" alignItems="center" spacing={0.5} sx={{ color: 'warning.main' }} data-testid="card-warning">
+        <Stack key={warning} direction="row" alignItems="center" spacing={0.5} sx={{ color: 'probe.warningText' }} data-testid="card-warning">
           <WarningAmberIcon sx={{ fontSize: 14 }} />
           <Typography variant="caption" fontWeight={700} color="inherit">
             {warning}
@@ -1652,7 +1652,7 @@ export function PortCard({
         {/* Shows the difference and a way back only when it differs from the instance value. */}
         {port.enabled !== undefined && unit && (
           <>
-            <Typography variant="caption" color="warning.main" fontWeight={700}>
+            <Typography variant="caption" color="probe.warningText" fontWeight={700}>
               {t('port.useOverride', { unit: t(port.equipment_enabled === false ? 'port.useOff' : 'port.useOn') })}
             </Typography>
             <Button
@@ -1877,7 +1877,7 @@ export function EquipmentCard({
               const port = unitPorts.find((p) => keyOf(p) === key);
               if (!port) return null;
               return (
-                <Typography variant="caption" color={port.node_id ? 'text.secondary' : 'warning.main'}>
+                <Typography variant="caption" color={port.node_id ? 'text.secondary' : 'probe.warningText'}>
                   {port.node_id ? nodeName(port.node_id) : t('layoutEditor.properties.contactNodeNone')}
                 </Typography>
               );
