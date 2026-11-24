@@ -190,7 +190,12 @@ export default function RobotPopup({
   const inService = robot.enabled !== false;
   const overrideWired = Boolean(onToggleOverride && onSetOverrideReason && onRevertOverride);
   const alarmMark = alarm ? alarmGradeMark(alarm.grade) : null;
-  const alarmColor = alarmMark ? theme.palette[alarmMark.tone].main : theme.palette.text.secondary;
+  // The alarm's sentence takes the text tokens: full-strength orange is 2.7:1 on white.
+  const alarmColor = !alarmMark
+    ? theme.palette.text.secondary
+    : alarmMark.tone === 'error'
+      ? theme.palette.probe.errorText
+      : theme.palette.probe.warningText;
   const mismatch = payload !== null && payload.mismatch !== null;
   // A self-check still running or ended short of a pass explains why the robot is standing, so it
   // stays in view; a passed check, or none, is a detail.

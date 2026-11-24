@@ -606,10 +606,11 @@ export default function OperationsPanel({
 
       {/*
        * Feed: roster for robots, standing alarms for "active", otherwise the timeline. It takes focus
-       * itself so a keyboard can scroll it when what it lists holds nothing to focus.
+       * itself so a keyboard can scroll it when what it lists holds nothing to focus. A group, not a
+       * region: the panel around it is already the landmark.
        */}
       <Box
-        role="region"
+        role="group"
         aria-label={t('ops.feed')}
         tabIndex={0}
         sx={{

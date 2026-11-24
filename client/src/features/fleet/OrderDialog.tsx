@@ -715,7 +715,10 @@ function OrderDialog({
                         setReleaseId('');
                         setRejects([]);
                       }}
-                      slotProps={{ select: { displayEmpty: true }, htmlInput: { 'data-order-line': true } }}
+                      slotProps={{
+                        select: { displayEmpty: true, SelectDisplayProps: { 'aria-label': t('order.selectLine') } as never },
+                        htmlInput: { 'data-order-line': true },
+                      }}
                     >
                       <MenuItem value="">
                         <Typography component="span" sx={{ color: 'probe.textFaint', fontSize: fs.body }}>
@@ -736,7 +739,10 @@ function OrderDialog({
                         setReleaseId(e.target.value);
                         setRejects([]);
                       }}
-                      slotProps={{ select: { displayEmpty: true }, htmlInput: { 'data-order-version': true } }}
+                      slotProps={{
+                        select: { displayEmpty: true, SelectDisplayProps: { 'aria-label': t('order.selectVersion') } as never },
+                        htmlInput: { 'data-order-version': true },
+                      }}
                     >
                       <MenuItem value="">
                         <Typography component="span" sx={{ color: 'probe.textFaint', fontSize: fs.body }}>
