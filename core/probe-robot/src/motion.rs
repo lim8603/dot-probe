@@ -1017,7 +1017,7 @@ fn sanitize_accel_cap(cap: f64) -> f64 {
 /// Values above `1.0` clamp to `1.0` — safety must never amplify a
 /// commanded velocity, matching [`SafetySpeedLimit`](crate::safety::SafetySpeedLimit)'s
 /// own factor discipline.
-fn sanitize_velocity_factor(factor: f64) -> f64 {
+pub(crate) fn sanitize_velocity_factor(factor: f64) -> f64 {
     if factor.is_nan() || factor < 0.0 {
         0.0
     } else {

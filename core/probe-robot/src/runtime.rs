@@ -12,7 +12,7 @@ use crate::envelope::MotionEnvelope;
 use crate::error::RobotError;
 use crate::field_set::{FieldSetConfig, FieldSetSelector, WorkStage, cap_ground_speed};
 use crate::kinematics;
-use crate::motion::{SlideHold, VelocityShaper};
+use crate::motion::{SlideHold, VelocityShaper, sanitize_velocity_factor};
 use crate::motor::{MotorController, SteeringReadiness};
 use crate::odometry::OdometryEngine;
 use crate::path_follower::{LegDeviation, LegTuning, PathFault, PathFollower};
@@ -811,7 +811,12 @@ impl RobotRuntime {
             regen: creeping && regen_binds,
             payload: creeping && payload_binds,
         };
-        self.overlay.field_speed_mps = allowed;
+        // The shaper scales the capped target by the pack's derate, so the robot drives
+        // that much below what the set allows; the report says what it drives.
+        if allowed.is_finite() {
+            self.overlay.field_speed_mps =
+                allowed * sanitize_velocity_factor(envelope.velocity_factor);
+        }
         allowed
     }
 
@@ -870,11 +875,7 @@ impl RobotRuntime {
             .profile()
             .max_linear_speed
             .min(envelope.max_speed);
-        let derate = if envelope.velocity_factor.is_nan() {
-            0.0
-        } else {
-            envelope.velocity_factor.clamp(0.0, 1.0)
-        };
+        let derate = sanitize_velocity_factor(envelope.velocity_factor);
         let lowered = safety.apply(&VelocityCommand::new(top, 0.0)).linear * derate;
         if lowered < top {
             lowered
@@ -4979,6 +4980,36 @@ mod tests {
             !rt.active_alarms()
                 .contains(codes::SAFETY_FIELD_SET_UNCONFIRMED)
         );
+    }
+
+    /// The speed a field set holds a robot on a low pack to is reported with the
+    /// pack's derate the robot drives by: the report says no more than it drives.
+    #[test]
+    fn a_field_set_under_a_derate_reports_the_speed_the_robot_drives() {
+        use probe_fleet_interface::LimitSource;
+
+        let (mut rt, _) = field_runtime();
+        rt.battery = 0.18;
+        let derated = MotionEnvelope::new(f64::INFINITY, f64::INFINITY, 0.8);
+        let mut peak = 0.0_f64;
+        for _ in 0..200 {
+            rt.set_field_report(rt.requested_field_set(), 0);
+            rt.tick_into(20, derated, &ActiveAlarms::NONE, |_| {});
+            peak = peak.max(rt.current_velocity().ground_speed());
+        }
+        let report = rt.drive_overlay().onto(None).expect("a speed is reported");
+        let limit = report
+            .axes
+            .get(probe_motion::drive_limits::Axis::Speed)
+            .clone()
+            .unwrap();
+        assert_eq!(limit.source, LimitSource::SlowingHeld);
+        assert!((limit.value - 0.6 * 0.8).abs() < 1e-9, "{}", limit.value);
+        assert!(
+            peak <= limit.value + 1e-9,
+            "no faster than reported: {peak}"
+        );
+        assert!(peak > limit.value - 0.01, "and as fast: {peak}");
     }
 
     #[test]
