@@ -42,6 +42,7 @@ import reducer, {
 } from './fleetSlice';
 import type { FleetEvent, FleetUpdate, OrderLive } from './fleetTypes';
 import { loggedOut } from '../auth/authSlice';
+import { newestFirst, recordedWallMs } from './fleetOpsHistory';
 
 const ROBOT = 'robot-1';
 
@@ -239,6 +240,40 @@ describe('fleet slice — unified timeline', () => {
       ),
     );
     expect(state.timeline.map((e) => e.kind)).toEqual(['TaskStarted', 'MissionStarted']);
+  });
+
+  it('stamps a live event with its frame wall clock, so a restarted run orders above the run before', () => {
+    const W = Date.UTC(2026, 10, 24, 11, 0, 0);
+    // An earlier run five hours in, then the same fleet restarted: sim time is back near zero.
+    let state = reducer(
+      initialState(),
+      fleetUpdateReceived({ ...frameWith([event('Before', 'Robot', 18_000_000)], 18_000_000), wall_time_ms: W }),
+    );
+    state = reducer(
+      state,
+      fleetUpdateReceived({ ...frameWith([event('After', 'Robot', 5_000)], 5_000), wall_time_ms: W + 120_000 }),
+    );
+    expect(state.timeline.map((e) => recordedWallMs(e))).toEqual([W + 120_000, W]);
+    // An older row pulled by "show more" joins them; the newest still leads at any offset.
+    const older = { ...event('Pulled', 'Robot', 1), wall_ms: W - 60_000 } as FleetEvent;
+    const offset = W + 120_000 - 5_000;
+    expect(newestFirst([...state.timeline, older], offset).map((e) => e.kind)).toEqual(['After', 'Before', 'Pulled']);
+  });
+
+  it('orders a 2x run by arrival, not by its sim clock read as wall time', () => {
+    const W0 = Date.UTC(2026, 10, 24, 10, 0, 0);
+    // Five wall minutes into a 2x run: sim time is ten minutes.
+    const state = reducer(
+      initialState(),
+      fleetUpdateReceived({ ...frameWith([event('Early', 'Robot', 600_000)], 600_000), wall_time_ms: W0 + 300_000 }),
+    );
+    const earlierRun = { ...event('EarlierRun', 'Robot', 1), wall_ms: W0 - 600_000 } as FleetEvent;
+    // An hour later the offset has drifted an hour behind; the stamped event does not move.
+    const driftedOffset = W0 + 3_600_000 - 7_200_000;
+    expect(newestFirst([...state.timeline, earlierRun], driftedOffset).map((e) => e.kind)).toEqual([
+      'Early',
+      'EarlierRun',
+    ]);
   });
 
   it('never exceeds the timeline cap; unbounded growth on a 5 Hz channel is a leak', () => {
