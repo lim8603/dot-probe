@@ -28,7 +28,7 @@ function TaskCard({ robot, destination }: { robot: Robot; destination: string | 
     <Paper
       elevation={0}
       data-navigation-task={moving ? 'moving' : robot.currentTask ? 'in-place' : 'none'}
-      sx={{ ...mapSurface, px: 2, py: 1.25, width: 240, flex: 'none', minWidth: 0, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}
+      sx={{ ...mapSurface, px: 2, py: 1.25, flex: '0 1 240px', minWidth: 140, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}
     >
       <Typography sx={{ fontSize: fs.label, fontWeight: 600, color: 'text.secondary' }}>
         {moving ? t('nav.task.to') : t('nav.task.title')}
@@ -203,7 +203,7 @@ export default function RobotNavigation({
           <Paper
             elevation={0}
             data-navigation-dashboard
-            sx={{ ...mapSurface, px: 2, py: 1.25, width: 420, flex: 'none', maxWidth: '100%', display: 'flex', alignItems: 'center' }}
+            sx={{ ...mapSurface, px: 2, py: 1.25, flex: '0 1 420px', minWidth: 320, maxWidth: '100%', display: 'flex', alignItems: 'center' }}
           >
             <RobotDashboard robot={robot} alarm={alarm} payload={payload} loadDriveLimits={loadDriveLimits} />
           </Paper>
