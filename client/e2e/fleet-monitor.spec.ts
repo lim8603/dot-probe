@@ -2423,6 +2423,7 @@ const HELD_ROWS = [
     since_ms: 0,
     resumable: false,
     can_resume: true,
+    can_redirect: true,
   },
   {
     mission_id: 'aaaaaaaa-0000-0000-0000-000000000002',
@@ -2436,6 +2437,7 @@ const HELD_ROWS = [
     since_ms: 0,
     resumable: true,
     can_resume: false,
+    can_redirect: true,
   },
   {
     mission_id: 'aaaaaaaa-0000-0000-0000-000000000003',
@@ -2449,6 +2451,7 @@ const HELD_ROWS = [
     since_ms: 0,
     resumable: false,
     can_resume: true,
+    can_redirect: false,
   },
 ];
 
@@ -2474,7 +2477,7 @@ async function mockHeld(page: Page, rows: typeof HELD_ROWS) {
     const id = path.split('/')[2];
     acts.push({ path, body: request.postDataJSON() as unknown });
     rows.splice(rows.findIndex((r) => r.mission_id === id), 1);
-    const reply = path.endsWith('/resume')
+    const reply = path.endsWith('/resume') || path.endsWith('/redirect')
       ? { robot_id: READY_ROBOT.robot_id }
       : { place: { kind: 'named', place: 'P-7' } };
     return route.fulfill({ status: 200, headers: CORS, contentType: 'application/json', body: JSON.stringify(reply) });
@@ -2551,6 +2554,62 @@ test('held missions - settling elsewhere needs the place and sends it', async ({
   expect(acts).toEqual([
     { path: `/missions/${HELD_ROWS[1].mission_id}/settle`, body: { outcome: 'elsewhere', place: 'P-7' } },
   ]);
+});
+
+test('held missions - sending a payload elsewhere takes a place the layout has and says what arrival reports', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const live = await seedLiveSolution(request, cleanup);
+  const acts = await mockHeld(page, structuredClone(HELD_ROWS));
+  // The held order is still in the frame, so its own destination is known: n2.
+  const order = {
+    order_id: HELD_ROWS[0].order_id,
+    external_id: HELD_ROWS[0].external_id,
+    origin: 'n1',
+    destination: 'n2',
+    payload_type: 'tote',
+    priority: 0,
+    source: 'wms',
+    state: 'Active',
+    mission_ids: [HELD_ROWS[0].mission_id],
+  };
+  await mockFleetSocket(page, frame({ orders: [order] }));
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+  await page.locator('[data-kpi="held"]').click();
+
+  // A mission with a pick or drop still to do is settled, never sent elsewhere; a withdrawn order
+  // cannot resume, but its payload can still be taken somewhere.
+  await expect(page.locator(`[data-held="${HELD_ROWS[2].mission_id}"] [data-held-redirect]`)).toBeDisabled();
+  await expect(page.locator(`[data-held="${HELD_ROWS[1].mission_id}"] [data-held-redirect]`)).toBeEnabled();
+
+  await page.locator(`[data-held="${HELD_ROWS[0].mission_id}"] [data-held-redirect]`).click();
+  const dialog = page.getByRole('dialog');
+  const submit = dialog.getByRole('button', { name: ko.held.redirect.action });
+  const place = dialog.locator('[data-redirect-place]');
+  await expect(submit).toBeDisabled();
+  // A place the running layout does not have is refused before the fleet would refuse it.
+  await place.fill('n9');
+  await expect(dialog).toContainText(ko.held.redirect.unknownPlace);
+  await expect(submit).toBeDisabled();
+
+  // The order's own destination leads the suggestions and completes the order on arrival.
+  await place.fill('');
+  await expect(dialog.locator('[data-redirect-suggestion]').first()).toHaveAttribute('data-redirect-suggestion', 'n2');
+  await dialog.locator('[data-redirect-suggestion="n2"]').click();
+  const reported = dialog.locator('[data-redirect-reported]');
+  await expect(reported).toHaveAttribute('data-redirect-reported', 'completed');
+  await expect(reported).toContainText(ko.held.outcomes.completed);
+  // Anywhere else the order ends as it would have when it stopped.
+  await place.fill('n1');
+  await expect(reported).toContainText(ko.held.outcomes.mission_failed);
+  await submit.click();
+
+  await expect(dialog).toBeHidden();
+  expect(acts).toEqual([{ path: `/missions/${HELD_ROWS[0].mission_id}/redirect`, body: { place: 'n1' } }]);
+  await expect(page.locator(`[data-held="${HELD_ROWS[0].mission_id}"]`)).toHaveCount(0);
 });
 
 /** One order this fleet cannot read, shaped like `GET /orders/unreadable` (`UnreadableOrder`). */

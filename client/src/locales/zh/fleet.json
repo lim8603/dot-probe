@@ -482,6 +482,13 @@
       "cancelled": "取消",
       "deadline_exceeded": "超出期限"
     },
+    "payload": {
+      "title": "搬运物留在何处",
+      "tip": "按搬运物留下的位置统计未完成即结束的订单 — 在机器人上或未知的搬运物需要有人去查找确认",
+      "place": "留在",
+      "named": "指定位置",
+      "none": "未记录位置"
+    },
     "reasons": {
       "world_swap": "世界替换",
       "settled_by_person": "人工处理"
@@ -547,6 +554,17 @@
     "lock": "搬运物锁定",
     "view": "查看异常等待订单",
     "openInPanel": "在运营面板中打开",
+    "redirect": {
+      "action": "改送他处",
+      "cannot": "该订单仍有取货或放货步骤 — 只能处理",
+      "place": "改送位置",
+      "placeHint": "端口或节点 ID",
+      "enterPlace": "请填写改送位置",
+      "unknownPlace": "当前布局中没有该位置",
+      "route": "{{robot}} → {{place}}",
+      "routeHome": "{{robot}} → {{place}} · 原目的地",
+      "reportedOnArrival": "到达后上报为 {{outcome}}"
+    },
     "unreadable": {
       "title": "管控无法读取的记录",
       "notice": "此管控版本无法读取该订单 — 回退到能读取的版本后会自动继续运行。只有无法回退时才处理。",

@@ -482,6 +482,13 @@
       "cancelled": "Cancelled",
       "deadline_exceeded": "Deadline exceeded"
     },
+    "payload": {
+      "title": "Where payloads were left",
+      "tip": "Orders that ended without completing, counted by where their payload was left — on a robot or unknown means someone has to go and find it",
+      "place": "Left at",
+      "named": "Named place",
+      "none": "No place recorded"
+    },
     "reasons": {
       "world_swap": "World swap",
       "settled_by_person": "Settled by a person"
@@ -547,6 +554,17 @@
     "lock": "Payload hold",
     "view": "View held order",
     "openInPanel": "Open in panel",
+    "redirect": {
+      "action": "Send elsewhere",
+      "cannot": "This order still has a pick or drop to do — settle it",
+      "place": "Place to send to",
+      "placeHint": "Port or node id",
+      "enterPlace": "Enter the place to send to",
+      "unknownPlace": "The running layout has no such place",
+      "route": "{{robot}} → {{place}}",
+      "routeHome": "{{robot}} → {{place}} · its own destination",
+      "reportedOnArrival": "On arrival, reported as {{outcome}}"
+    },
     "unreadable": {
       "title": "Records this fleet cannot read",
       "notice": "This fleet version cannot read this order — going back to a version that reads it runs it again on its own. Settle it only when you cannot go back.",

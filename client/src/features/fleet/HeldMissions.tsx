@@ -19,7 +19,7 @@ import { useTranslation } from 'react-i18next';
 import { Check as CheckIcon, WarningAmber as WarningIcon } from '../../components/icons';
 import EmptyState from '../../components/EmptyState';
 import FormDialogFrame from '../../components/CrudForm/FormDialogFrame';
-import { fs } from '../../theme/tokens';
+import { fontFamily, fs } from '../../theme/tokens';
 import { useOverlayDocument } from '../layout/useOverlayDocument';
 import { localShort } from './fleetRewind';
 import type { HeldMission, SettleOutcome, UnreadableOrder } from './heldApi';
@@ -48,6 +48,10 @@ export interface HeldListProps {
   onSelectRobot: (robotId: string | null) => void;
   onResume: (missionId: string) => Promise<void>;
   onSettle: (missionId: string, outcome: SettleOutcome, place: string | null) => Promise<void>;
+  /** Sends the payload still aboard to another place on the same robot. */
+  onRedirect: (missionId: string, place: string) => Promise<void>;
+  /** The order's own destination, when the live frame still carries the order. */
+  destinationOf: (orderId: string) => string | null;
   /** Orders this fleet version cannot read; they count as held and are settled the same way. */
   unreadable: UnreadableOrder[];
   onSettleUnreadable: (orderId: string, outcome: SettleOutcome, place: string | null) => Promise<void>;
@@ -56,7 +60,7 @@ export interface HeldListProps {
 }
 
 type HeldDialog =
-  | { kind: 'resume' | 'settle'; row: HeldMission }
+  | { kind: 'resume' | 'settle' | 'redirect'; row: HeldMission }
   | { kind: 'settleUnreadable'; row: UnreadableOrder };
 
 export function HeldList({
@@ -67,6 +71,8 @@ export function HeldList({
   onSelectRobot,
   onResume,
   onSettle,
+  onRedirect,
+  destinationOf,
   unreadable,
   onSettleUnreadable,
   solutionId,
@@ -160,7 +166,29 @@ export function HeldList({
                 >
                   {t('held.settle')}
                 </Button>
-                {/* A disabled button receives no pointer events, so the span carries the tooltip. */}
+                {/*
+                 * Settling writes down what already happened; sending elsewhere gives the robot work,
+                 * so it is a button of its own rather than a fifth settle choice. A disabled button
+                 * receives no pointer events, so the span carries the tooltip.
+                 */}
+                <Tooltip placement="top" title={row.can_redirect ? '' : t('held.redirect.cannot')}>
+                  <Box component="span" sx={{ flex: 1, display: 'flex' }}>
+                    <Button
+                      fullWidth
+                      size="small"
+                      variant="outlined"
+                      color="inherit"
+                      disabled={!row.can_redirect}
+                      data-held-redirect
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setDialog({ kind: 'redirect', row });
+                      }}
+                    >
+                      {t('held.redirect.action')}
+                    </Button>
+                  </Box>
+                </Tooltip>
                 <Tooltip
                   placement="top"
                   title={row.can_resume ? '' : t('held.cannotResume', { cause: heldCause(t, row.cause) })}
@@ -202,6 +230,16 @@ export function HeldList({
           solutionId={solutionId}
           onClose={() => setDialog(null)}
           onSettle={(outcome, place) => onSettle(dialog.row.mission_id, outcome, place)}
+        />
+      )}
+      {dialog?.kind === 'redirect' && (
+        <RedirectHeldDialog
+          row={dialog.row}
+          robot={robotOf(dialog.row)}
+          destination={destinationOf(dialog.row.order_id)}
+          solutionId={solutionId}
+          onClose={() => setDialog(null)}
+          onRedirect={onRedirect}
         />
       )}
       {dialog?.kind === 'settleUnreadable' && (
@@ -348,6 +386,139 @@ function ResumeHeldDialog({
         <Alert severity="warning" icon={<WarningIcon fontSize="inherit" />} data-held-cause-active>
           {t('held.causeStillActive', { cause: heldCause(t, row.cause) })}
         </Alert>
+      )}
+    </FormDialogFrame>
+  );
+}
+
+/** Places offered as the typed place narrows them. */
+const SUGGESTED_PLACES = 6;
+
+/**
+ * Sending the payload still aboard to another place: the same robot drives there instead of
+ * finishing the leg that stopped. The place is a port or node id of the running layout; one the
+ * layout does not have is refused here, before the fleet refuses it. The person sees what the order
+ * will be reported as on arrival: completed at its own destination, otherwise what it was to end as
+ * when it stopped.
+ */
+function RedirectHeldDialog({
+  row,
+  robot,
+  destination,
+  solutionId,
+  onClose,
+  onRedirect,
+}: {
+  row: HeldMission;
+  robot: string;
+  /** The order's own destination; null when the live frame no longer carries the order. */
+  destination: string | null;
+  solutionId: string | null;
+  onClose: () => void;
+  onRedirect: (missionId: string, place: string) => Promise<void>;
+}) {
+  const { t } = useTranslation('fleet');
+  const [place, setPlace] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const overlay = useOverlayDocument(solutionId ?? undefined);
+
+  // Ports first, as a payload is usually set down at one; nodes after.
+  const places = useMemo(
+    () => [
+      ...overlay.doc.ports.map((p) => ({ id: p.id, name: p.label ?? null })),
+      ...overlay.doc.nodes.map((n) => ({ id: n.id, name: n.label ?? null })),
+    ],
+    [overlay.doc.ports, overlay.doc.nodes],
+  );
+  const typed = place.trim();
+  // Without the layout there is nothing to judge by; the fleet's own refusal then speaks.
+  const unknown = typed !== '' && places.length > 0 && !places.some((p) => p.id === typed);
+  const home = typed !== '' && typed === destination;
+  const suggestions = useMemo(() => {
+    const query = typed.toLowerCase();
+    const hits = places.filter(
+      (p) => !query || p.id.toLowerCase().includes(query) || (p.name ?? '').toLowerCase().includes(query),
+    );
+    // The order's own destination leads, as the place that completes it.
+    const own = hits.findIndex((p) => p.id === destination);
+    if (own > 0) hits.unshift(...hits.splice(own, 1));
+    return hits.slice(0, SUGGESTED_PLACES);
+  }, [places, typed, destination]);
+
+  const why = typed === '' ? t('held.redirect.enterPlace') : unknown ? t('held.redirect.unknownPlace') : null;
+  const reported = heldOutcome(t, home ? 'completed' : row.outcome);
+
+  return (
+    <FormDialogFrame
+      open
+      narrow
+      title={t('held.redirect.action')}
+      subtitle={heldSubtitle(t, row, robot)}
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (why) return;
+        setBusy(true);
+        setError(null);
+        onRedirect(row.mission_id, typed)
+          .then(onClose)
+          .catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)))
+          .finally(() => setBusy(false));
+      }}
+      onClose={onClose}
+      busy={busy}
+      submitLabel={t('held.redirect.action')}
+      submitDisabled={why !== null}
+      submitWhy={why ?? undefined}
+      banner={error ? <Alert severity="error" sx={{ mb: 2 }}>{t('held.failed', { reason: error })}</Alert> : undefined}
+    >
+      <Stack spacing={1}>
+        <TextField
+          autoFocus
+          label={t('held.redirect.place')}
+          value={place}
+          onChange={(e) => setPlace(e.target.value)}
+          error={unknown}
+          helperText={unknown ? t('held.redirect.unknownPlace') : undefined}
+          placeholder={t('held.redirect.placeHint')}
+          slotProps={{ htmlInput: { 'data-redirect-place': true, style: { fontFamily: fontFamily.mono } } }}
+        />
+        {suggestions.length > 0 && (
+          <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
+            {suggestions.map((p) => (
+              <Chip
+                key={p.id}
+                size="small"
+                variant="outlined"
+                data-redirect-suggestion={p.id}
+                label={p.name && p.name !== p.id ? `${p.id} · ${p.name}` : p.id}
+                onClick={() => setPlace(p.id)}
+              />
+            ))}
+          </Stack>
+        )}
+      </Stack>
+      {typed !== '' && !unknown && (
+        <Stack spacing={0.5} data-redirect-summary>
+          <Typography sx={{ fontSize: fs.body }}>
+            {home
+              ? t('held.redirect.routeHome', { robot, place: typed })
+              : t('held.redirect.route', { robot, place: typed })}
+          </Typography>
+          {/* Completion reads in words and a check as well as in green. */}
+          <Stack
+            direction="row"
+            spacing={0.5}
+            alignItems="center"
+            data-redirect-reported={home ? 'completed' : row.outcome}
+            sx={{ color: home ? 'probe.successText' : 'text.secondary' }}
+          >
+            {home && <CheckIcon sx={{ fontSize: 16 }} />}
+            <Typography sx={{ fontSize: fs.body, fontWeight: home ? 700 : 500 }}>
+              {t('held.redirect.reportedOnArrival', { outcome: reported })}
+            </Typography>
+          </Stack>
+        </Stack>
       )}
     </FormDialogFrame>
   );

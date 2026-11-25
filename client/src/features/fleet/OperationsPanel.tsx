@@ -175,6 +175,7 @@ export interface OperationsPanelProps {
   held?: HeldMission[] | null;
   onResumeHeld?: (missionId: string) => Promise<void>;
   onSettleHeld?: (missionId: string, outcome: SettleOutcome, place: string | null) => Promise<void>;
+  onRedirectHeld?: (missionId: string, place: string) => Promise<void>;
   /**
    * Orders this fleet version cannot read, which wait on a person like held missions and are
    * counted and listed with them. `null` = not received, or hidden as `held` is.
@@ -229,6 +230,7 @@ export default function OperationsPanel({
   held = null,
   onResumeHeld,
   onSettleHeld,
+  onRedirectHeld,
   unreadable = null,
   onSettleUnreadable,
   solutionId = null,
@@ -241,6 +243,11 @@ export default function OperationsPanel({
   // Held missions stand like active alarms: a list of what is on now, not a timeline.
   const isHeld = filter === 'order' && statusFilter === 'held' && waiting !== null;
   const heldRobots = useMemo(() => new Set((held ?? []).map((row) => row.robot_id)), [held]);
+  // A held order's own destination, which completes it when its payload is sent there.
+  const destinationOf = useMemo(() => {
+    const byOrder = new Map(orders.map((o) => [o.order_id, o.destination]));
+    return (orderId: string) => byOrder.get(orderId) ?? null;
+  }, [orders]);
 
   // Material for one-line timeline messages: "who" resolves through the roster's serial.
   const robotName = useMemo(() => {
@@ -651,6 +658,8 @@ export default function OperationsPanel({
             onSelectRobot={onSelectRobot}
             onResume={onResumeHeld ?? (() => Promise.resolve())}
             onSettle={onSettleHeld ?? (() => Promise.resolve())}
+            onRedirect={onRedirectHeld ?? (() => Promise.resolve())}
+            destinationOf={destinationOf}
             unreadable={unreadable ?? []}
             onSettleUnreadable={onSettleUnreadable ?? (() => Promise.resolve())}
             solutionId={solutionId}

@@ -67,6 +67,7 @@ import KpiStrip from './KpiStrip';
 import {
   fetchHeldMissions,
   fetchUnreadableOrders,
+  redirectHeldMission,
   resumeHeldMission,
   settleHeldMission,
   settleUnreadableOrder,
@@ -1040,6 +1041,15 @@ export default function FleetView() {
     },
     [refreshOpsCounts],
   );
+  const redirectHeld = useCallback(
+    async (missionId: string, place: string) => {
+      const token = currentFleetToken();
+      if (!token) throw new Error('no session');
+      await redirectHeldMission(missionId, place, token);
+      refreshOpsCounts();
+    },
+    [refreshOpsCounts],
+  );
   // A 404 means the order is no longer unreadable (a fleet that reads it took it back), so there is
   // nothing left to settle: the list is read again and the row leaves, as after a settle.
   const settleUnreadable = useCallback(
@@ -1410,6 +1420,7 @@ export default function FleetView() {
             held={liveHeld}
             onResumeHeld={resumeHeld}
             onSettleHeld={settleHeld}
+            onRedirectHeld={redirectHeld}
             unreadable={liveUnreadable}
             onSettleUnreadable={settleUnreadable}
             solutionId={live?.id ?? null}

@@ -99,6 +99,11 @@ const unfinishedEntries = (tally: OrderEndingTally): Counted[] =>
     .filter(({ state }) => state !== 'completed')
     .map(({ end_reason, state, orders }) => ({ key: end_reason ?? null, column: state, count: orders }));
 
+const payloadEntries = (tally: OrderEndingTally): Counted[] =>
+  tally.endings
+    .filter(({ state }) => state !== 'completed')
+    .map(({ payload, state, orders }) => ({ key: payload ?? null, column: state, count: orders }));
+
 /** People's acts on held orders by what held them. `wide` = the doubled window, or null. */
 export function actRows(current: OrderEndingTally, wide: OrderEndingTally | null): CountRow<Act>[] {
   return rows(ACTS, actEntries(current), wide ? actEntries(wide) : null);
@@ -107,6 +112,14 @@ export function actRows(current: OrderEndingTally, wide: OrderEndingTally | null
 /** Orders that did not finish, by why they ended. `wide` = the doubled window, or null. */
 export function unfinishedRows(current: OrderEndingTally, wide: OrderEndingTally | null): CountRow<Unfinished>[] {
   return rows(UNFINISHED, unfinishedEntries(current), wide ? unfinishedEntries(wide) : null);
+}
+
+/**
+ * Orders that did not finish, by where their payload was left. A payload left on a robot or nowhere
+ * known is one a person has to go and find, so those rows are what the table is for.
+ */
+export function payloadRows(current: OrderEndingTally, wide: OrderEndingTally | null): CountRow<Unfinished>[] {
+  return rows(UNFINISHED, payloadEntries(current), wide ? payloadEntries(wide) : null);
 }
 
 /** Orders that completed and orders that did not, this period. */
