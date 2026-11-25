@@ -1434,6 +1434,15 @@
           }
         }
       },
+      "CarryingLive": {
+        "type": "string",
+        "description": "Whether a robot carries a payload now, as the fleet judges it.",
+        "enum": [
+          "present",
+          "unknown",
+          "absent"
+        ]
+      },
       "Charge": {
         "type": "object",
         "description": "`charge`: when robots charge and what they do once charged.",
@@ -3022,6 +3031,17 @@
             "type": "number",
             "format": "double",
             "description": "Battery state of charge, 0.0–1.0."
+          },
+          "carrying": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CarryingLive",
+                "description": "Whether the robot carries a payload now, as the fleet judges it for its\nown decisions (charging, work): `present` on its way to a drop, held or\nleft laden; `unknown` at a pickup or in a pick or drop step, where it may\nbe either side; `absent` otherwise. This, not\n[`payload_aboard`](Self::payload_aboard), is what the robot carries\nduring an order. `None` on rewind frames recorded before this field\nexisted."
+              }
+            ]
           },
           "current_task": {
             "type": [

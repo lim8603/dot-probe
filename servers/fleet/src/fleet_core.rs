@@ -7214,23 +7214,51 @@ impl FleetCore {
         self.held.values().map(|h| h.robot).collect()
     }
 
-    /// The robots that may carry a payload: bound to an unfinished mission past
-    /// its first leg, or held.
-    fn carrying_robots(&self) -> HashSet<Uuid> {
-        let mut robots = self.held_robots();
-        robots.extend(self.laden.iter().copied());
+    /// Whether each robot carries a payload now, as the fleet judges it for its
+    /// own decisions: present for a held robot and for one a finished mission
+    /// left laden, the judgement of its unfinished mission otherwise. A robot
+    /// absent from the map carries nothing the fleet knows of. The robot's load
+    /// sensor is not read here; a disagreement with it is judged apart, as
+    /// `robot_payload_mismatch`, for robots with no work under way.
+    #[must_use]
+    pub fn payload_judgements(&self) -> HashMap<Uuid, PayloadJudgement> {
+        let rank = |j: PayloadJudgement| match j {
+            PayloadJudgement::Absent => 0,
+            PayloadJudgement::Unknown => 1,
+            PayloadJudgement::Present => 2,
+        };
+        let mut judged: HashMap<Uuid, PayloadJudgement> = HashMap::new();
         for mission in &self.missions {
             if mission.state().is_terminal() {
                 continue;
             }
-            if let Some(&robot) = self.mission_robot.get(&mission.id())
-                && crate::payload_hold::judge(mission, robot, &self.failed_unstarted).0
-                    != PayloadJudgement::Absent
-            {
-                robots.insert(robot);
+            if let Some(&robot) = self.mission_robot.get(&mission.id()) {
+                let judgement =
+                    crate::payload_hold::judge(mission, robot, &self.failed_unstarted).0;
+                let slot = judged.entry(robot).or_insert(judgement);
+                if rank(judgement) > rank(*slot) {
+                    *slot = judgement;
+                }
             }
         }
-        robots
+        for robot in self
+            .held_robots()
+            .into_iter()
+            .chain(self.laden.iter().copied())
+        {
+            judged.insert(robot, PayloadJudgement::Present);
+        }
+        judged
+    }
+
+    /// The robots that may carry a payload: bound to an unfinished mission past
+    /// its first leg, or held.
+    fn carrying_robots(&self) -> HashSet<Uuid> {
+        self.payload_judgements()
+            .into_iter()
+            .filter(|(_, judgement)| *judgement != PayloadJudgement::Absent)
+            .map(|(robot, _)| robot)
+            .collect()
     }
 
     /// The recorded event log.
@@ -28143,6 +28171,76 @@ pub(crate) mod tests {
         core.finish_tick();
         core.begin_tick(&[charge_input(carrier, 10.0, 0.0, true, 0.1, vec![])]);
         assert!(!core.charge_assignments.contains_key(&carrier));
+    }
+
+    /// A robot past the pickup of an order carries its payload, as the fleet
+    /// judges it, though the memory of payloads left between orders says
+    /// nothing of it: the console reads the judgement, not the memory. With no
+    /// pick step people load it at the pickup, so it may be either side until
+    /// the next leg drives off.
+    #[test]
+    fn a_robot_past_its_pickup_is_judged_to_carry_the_payload() {
+        let mut core = charge_core();
+        core.submit_order(transport_order(), "MES-C").unwrap();
+        let (carrier, idle) = (Uuid::new_v4(), Uuid::new_v4());
+        let d1 = core.begin_tick(&[charge_input(carrier, 0.0, 0.0, true, 0.9, vec![])]);
+        let pickup = d1.dispatches[0].task_uuid;
+        core.confirm_dispatch(pickup, carrier);
+        core.finish_tick();
+        assert_ne!(
+            core.payload_judgements().get(&carrier).copied(),
+            Some(PayloadJudgement::Present),
+            "on its way to the pickup"
+        );
+        core.begin_tick(&[charge_input(
+            carrier,
+            10.0,
+            0.0,
+            false,
+            0.9,
+            vec![
+                RobotTaskEvent::TaskStarted {
+                    robot_id: carrier,
+                    task_id: pickup,
+                },
+                RobotTaskEvent::TaskCompleted {
+                    robot_id: carrier,
+                    task_id: pickup,
+                },
+            ],
+        )]);
+        core.finish_tick();
+        assert_eq!(
+            core.payload_judgements().get(&carrier),
+            Some(&PayloadJudgement::Unknown),
+            "standing at the pickup"
+        );
+        let d2 = core.begin_tick(&[charge_input(carrier, 10.0, 0.0, true, 0.9, vec![])]);
+        let drop_leg = d2
+            .dispatches
+            .iter()
+            .find(|d| d.robot_id == carrier)
+            .expect("the next leg")
+            .task_uuid;
+        core.confirm_dispatch(drop_leg, carrier);
+        core.finish_tick();
+        core.begin_tick(&[charge_input(
+            carrier,
+            10.0,
+            0.0,
+            false,
+            0.9,
+            vec![RobotTaskEvent::TaskStarted {
+                robot_id: carrier,
+                task_id: drop_leg,
+            }],
+        )]);
+        core.finish_tick();
+        let judged = core.payload_judgements();
+        assert_eq!(judged.get(&carrier), Some(&PayloadJudgement::Present));
+        assert!(!core.remembers_payload(carrier));
+        assert_eq!(judged.get(&idle), None);
+        assert!(core.carrying_robots().contains(&carrier));
     }
 
     /// The intake seam: an order handed to the port is taken in on the tick, in

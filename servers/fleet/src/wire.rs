@@ -157,6 +157,14 @@ pub struct RobotLive {
     /// because a disagreement between them is what a person settles. `None` on
     /// rewind frames recorded before this field existed.
     pub payload_aboard: Option<bool>,
+    /// Whether the robot carries a payload now, as the fleet judges it for its
+    /// own decisions (charging, work): `present` on its way to a drop, held or
+    /// left laden; `unknown` at a pickup or in a pick or drop step, where it may
+    /// be either side; `absent` otherwise. This, not
+    /// [`payload_aboard`](Self::payload_aboard), is what the robot carries
+    /// during an order. `None` on rewind frames recorded before this field
+    /// existed.
+    pub carrying: Option<CarryingLive>,
     /// The robot's own load sensor: `Some(true)` a payload on board,
     /// `Some(false)` none, `None` when the robot reports no load sensor, so the
     /// fleet runs on its memory alone. Whether the two disagree is not judged
@@ -431,6 +439,7 @@ impl RobotLive {
             alarm_grade: None,
             route: Vec::new(),
             payload_aboard: None,
+            carrying: None,
             load: snapshot.load,
             self_check: snapshot.self_check.as_ref().map(SelfCheckLive::from_check),
             link: snapshot.link.as_ref().map(LinkLive::from_sample),
@@ -471,6 +480,38 @@ impl RobotLive {
     pub fn with_payload_aboard(mut self, aboard: bool) -> Self {
         self.payload_aboard = Some(aboard);
         self
+    }
+
+    /// Attach whether the fleet judges this robot to carry a payload now.
+    /// Builder form for the reason [`with_payload_aboard`](Self::with_payload_aboard)
+    /// is one.
+    #[must_use]
+    pub fn with_carrying(mut self, carrying: CarryingLive) -> Self {
+        self.carrying = Some(carrying);
+        self
+    }
+}
+
+/// Whether a robot carries a payload now, as the fleet judges it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CarryingLive {
+    /// On its way to the destination, held, or left laden by a finished mission.
+    Present,
+    /// At the pickup, or in a pick or drop step: it may be either side.
+    Unknown,
+    /// Not on the robot.
+    Absent,
+}
+
+impl From<crate::payload_hold::PayloadJudgement> for CarryingLive {
+    fn from(judgement: crate::payload_hold::PayloadJudgement) -> Self {
+        use crate::payload_hold::PayloadJudgement;
+        match judgement {
+            PayloadJudgement::Present => Self::Present,
+            PayloadJudgement::Unknown => Self::Unknown,
+            PayloadJudgement::Absent => Self::Absent,
+        }
     }
 }
 
@@ -1970,6 +2011,12 @@ mod tests {
         let live = RobotLive::from_snapshot(&snap, None, false).with_payload_aboard(true);
         assert_eq!(live.payload_aboard, Some(true));
         assert_eq!(live.load, Some(false));
+
+        assert_eq!(bare.carrying, None);
+        let carrying =
+            RobotLive::from_snapshot(&snap, None, false).with_carrying(CarryingLive::Unknown);
+        let json = serde_json::to_value(&carrying).expect("serializes");
+        assert_eq!(json["carrying"], "unknown");
     }
 
     #[test]

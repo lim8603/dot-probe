@@ -1007,6 +1007,7 @@ fn build_update(runtime: &FleetRuntime, sim_time_ms: u64, events: Vec<FleetEvent
     // The charge cycle lives in the core, not in a robot's reported state, so
     // the roster status has to be joined here.
     let charging: std::collections::HashSet<Uuid> = runtime.charging_robots().into_iter().collect();
+    let carrying = runtime.payload_judgements();
     let snapshots = runtime.robot_snapshots_with_serial();
     let positions: Vec<(Uuid, f64, f64)> = snapshots
         .iter()
@@ -1033,6 +1034,12 @@ fn build_update(runtime: &FleetRuntime, sim_time_ms: u64, events: Vec<FleetEvent
                 .with_alarm_grade(alarm_grade)
                 .with_enabled(in_service)
                 .with_payload_aboard(runtime.remembers_payload(snapshot.robot_id))
+                .with_carrying(
+                    carrying
+                        .get(&snapshot.robot_id)
+                        .copied()
+                        .map_or(crate::wire::CarryingLive::Absent, Into::into),
+                )
         })
         .collect();
 

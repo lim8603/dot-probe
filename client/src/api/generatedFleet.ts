@@ -728,6 +728,11 @@ export interface components {
              */
             zone_turn_ms: number;
         };
+        /**
+         * @description Whether a robot carries a payload now, as the fleet judges it.
+         * @enum {string}
+         */
+        CarryingLive: "present" | "unknown" | "absent";
         /** @description `charge`: when robots charge and what they do once charged. */
         Charge: {
             /**
@@ -1704,6 +1709,7 @@ export interface components {
              * @description Battery state of charge, 0.0–1.0.
              */
             battery: number;
+            carrying?: null | components["schemas"]["CarryingLive"];
             /**
              * Format: uuid
              * @description The task this robot is executing, if any.
