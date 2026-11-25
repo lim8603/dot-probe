@@ -876,6 +876,107 @@ test('layout editor - move lock, "enabled" and position input', async ({ page, r
   expect(doc.data.nodes[0].enabled).toBe(false);
 });
 
+/** Where node `id` stands on the canvas (world m), through the DEV test hook. */
+async function nodeAt(page: Page, id: string): Promise<[number, number]> {
+  return page.evaluate((nodeId) => {
+    const hook = (
+      window as unknown as {
+        __probeLayoutTest: {
+          nodes: { getFeatureById(id: string): { getGeometry(): { getCoordinates(): number[] } } | null };
+        };
+      }
+    ).__probeLayoutTest;
+    const [x, y] = hook.nodes.getFeatureById(nodeId)!.getGeometry().getCoordinates();
+    return [x, y] as [number, number];
+  }, id);
+}
+
+/**
+ * Field adjustment (TASK-257): sites are seldom built as drawn, so nodes are picked by a box,
+ * aligned from the tool dock, dragged together, nudged by the centimetre and the whole layout is
+ * shifted and turned by numbers, each one undo step.
+ */
+test('layout editor - field adjustment: box pick, dock align, drag together, arrow nudges, move and turn', async ({
+  page,
+  request,
+}) => {
+  const token = await apiToken(request);
+  const auth = { headers: { authorization: `Bearer ${token}` } };
+  const seed = await seedSolution(request, auth, 'field-adjust');
+  const nodes = [
+    { id: 'a', position: { x: 10, y: 10, theta: 0 }, constraints: [] },
+    { id: 'b', position: { x: 20, y: 11, theta: 0 }, constraints: [] },
+    { id: 'c', position: { x: 40, y: 30, theta: 0 }, constraints: [] },
+  ];
+  const put = await request.put(`/api/v1/solutions/${seed.solutionId}/overlay`, {
+    ...auth,
+    data: { data: { zones: [], nodes, links: [], ports: [], equipments: [] } },
+  });
+  expect(put.ok()).toBeTruthy();
+
+  await page.goto(`/solutions/${seed.solutionId}/layout`);
+  const canvas = page.getByTestId('layout-canvas');
+  await expect(canvas.locator('.ol-viewport canvas').first()).toBeVisible();
+  await selectTool(page, '선택');
+  await page.getByTestId('move-lock').click();
+  await expect(page.getByTestId('move-lock')).toHaveText('이동 가능');
+  await waitForNodeHitTestable(page, await worldToScreen(page, [10, 10]));
+  const undo = page.getByRole('button', { name: '되돌리기' });
+
+  // Shift + drag draws a box: a and b are picked, c outside it is not.
+  const corner1 = await worldToScreen(page, [5, 5]);
+  const corner2 = await worldToScreen(page, [25, 15]);
+  await page.keyboard.down('Shift');
+  await drag(page, corner1, corner2);
+  await page.keyboard.up('Shift');
+  await expect(page.getByText(/선택: 노드 2개/)).toBeVisible();
+
+  // The dock aligns them: top takes the larger y (y points up on the site).
+  await page.locator('[data-dock-align="top"]').click();
+  await expect.poll(async () => (await nodeAt(page, 'a'))[1]).toBeCloseTo(11, 6);
+
+  // Dragging one picked node moves both by the same amount; one undo takes the drag back.
+  const a0 = await nodeAt(page, 'a');
+  const b0 = await nodeAt(page, 'b');
+  const grip = await worldToScreen(page, a0);
+  await drag(page, grip, [grip[0] + 60, grip[1]]);
+  await expect.poll(async () => (await nodeAt(page, 'a'))[0]).toBeGreaterThan(a0[0] + 0.1);
+  const a1 = await nodeAt(page, 'a');
+  const b1 = await nodeAt(page, 'b');
+  expect(b1[0] - b0[0]).toBeCloseTo(a1[0] - a0[0], 6);
+  expect(await nodeAt(page, 'c')).toEqual([40, 30]);
+  await undo.click();
+  await expect.poll(async () => (await nodeAt(page, 'b'))[0]).toBeCloseTo(b0[0], 6);
+
+  // Three presses of the up arrow are 3 cm, and one undo takes the burst back.
+  for (let i = 0; i < 3; i += 1) await page.keyboard.press('ArrowUp');
+  await expect.poll(async () => (await nodeAt(page, 'a'))[1]).toBeCloseTo(11.03, 6);
+  await undo.click();
+  await expect.poll(async () => (await nodeAt(page, 'a'))[1]).toBeCloseTo(11, 6);
+
+  // With nothing picked the dialog moves the whole layout: a quarter turn about the origin, then 1 m in x.
+  await page.mouse.click(...(await worldToScreen(page, [30, 20])));
+  await expect(page.getByText(/선택: 노드/)).toHaveCount(0);
+  await page.getByTestId('editor-dock-transform').click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('레이아웃 전체');
+  await dialog.getByTestId('transform-dx').fill('1');
+  await dialog.getByTestId('transform-angle').fill('90');
+  await dialog.getByTestId('transform-pivot-origin').click();
+  await dialog.getByRole('button', { name: '적용' }).click();
+  await expect(dialog).toBeHidden();
+  await expect.poll(async () => (await nodeAt(page, 'c'))[0]).toBeCloseTo(-29, 6);
+  expect((await nodeAt(page, 'c'))[1]).toBeCloseTo(40, 6);
+
+  await page.getByRole('button', { name: '저장', exact: true }).click();
+  await expect(page.getByText('저장됨', { exact: true })).toBeVisible();
+  const saved = (await (await request.get(`/api/v1/solutions/${seed.solutionId}/overlay`, auth)).json()) as {
+    data: { nodes: { id: string; position: { x: number; y: number; theta: number } }[] };
+  };
+  const c = saved.data.nodes.find((n) => n.id === 'c')!;
+  expect(c.position).toEqual({ x: -29, y: 40, theta: 1.570796 });
+});
+
 /**
  * The layout's arrival radius is the default of every node without its own: set with nothing
  * picked, it becomes a new node's placeholder, undoes as one step and is saved at the overlay's
