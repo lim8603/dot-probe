@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Planned (#291)** |
+| 상태 | **In Progress (#495)** — A2 착수(Master → Lux 직접) · Master 결정 ④ |
 | 담당 | 화면 = Lux · 계약 조각 = Forge · 검증 = Sage |
 | Milestone | MS-007 |
 | Intent | INT-005 |
@@ -17,8 +17,8 @@
 
 | S | 무엇 | 회신 | 원래 자리 | 순서 |
 |---|---|---|---|---|
-| A1 | 예외 대기 「다시 운반」 입구 · 주문 종결 사유 통계 + 계약 `redirect` | 31(#222) | TASK-169 잔여 | **앞쪽 — TASK-211 S3 전** |
-| A2 | 예외 대기 「관제가 읽지 못한 주문」 · 정리(별도 묶음 · 확인 칸 · 알람 → 목록) | 33(#226) | TASK-193 R15 · 콘솔 | **앞쪽** |
+| A1 | 예외 대기 「다시 운반」 입구 · 주문 종결 사유 통계 + 표시 칸 `redirect: { place, by }`(다시 운반 중인 로봇 · 임무 행 · 메인 몫 · 입구 `POST /missions/{id}/redirect` · `can_redirect` · `/orders/endings` 는 이미 섰음 #495 조사) | 31(#222) | TASK-169 잔여 | **앞쪽 — TASK-211 S3 전** |
+| A2 | 예외 대기 「관제가 읽지 못한 주문」 · 정리(별도 묶음 · 확인 칸 · 알람 → 목록) · **#495 착수**(Master 가 Lux 에 직접 「A2 부터 구현 시작해」 · `lux/held-unreadable` · 계약 `/orders/unreadable` · settle-unreadable 은 이미 섰음) | 33(#226) | TASK-193 R15 · 콘솔 | **앞쪽** |
 | B0 | 짐 어긋남 알람(`robot_payload_mismatch`)에서 그 로봇 팝업 열기 — 37 의 나머지(상태 프레임 칸 · 팝업 「짐」 · 확인 대화 · 맵 배지 · 목록 칩 · 작업양식 지목 = TASK-205 S5 Done #279). #291 확인: 알람 쪽 컴포넌트에 로봇 선택 콜백이 없다(`FleetView.tsx` `onSelectRobot` = `WorldSwapBand` · `FleetMap` · `OperationsPanel` 뿐) · **이미 됨(Lux #452 대조 · #451) — 활성 알람 행을 누르면 그 로봇 팝업(짐 어긋남 포함)** | 37(#279) | TASK-205 S5 | 뒤쪽 |
 | B1 | 호스트 시계 오차 표 · 「전체 동기화」 + 계약 `stale_after_ms` · **계약 없음(Lux #452 대조 · #451) — `stale_after_ms` · 시계 오차 = 메인 몫** | 32(#222) | TASK-194 T2 | 뒤쪽 |
 | B2 | 규약 편집기 세 칸 · 포트 실행 주체 · C1 – C6 · 관제 짝 화면 · 재생 속도 라벨 · C4 「업데이트 취소」 · #291 받음 = ADR-085 편집기 칸 D13 `action` · D18 `expect_off` · D19 `role` · D11 ②-b 충전 동작 도움말 — 디자인 36 에 #273 충전 역할이 없으니 대조 · **Lux #452 대조(#451)**: C4 「업데이트 취소」 = 이미 있음(`SwUpdatesPanel` 상세 머리 + 확인 대화) · 신호 `role` · 단계 `action` 콤보 = 진행 중(Lux #452) · 남음 = `expect_off` · branches · 포트 실행 주체 · 관제 짝 화면(화면 설계감) | 36(#260 · #261) | TASK-199 · B22 | 뒤쪽 |
