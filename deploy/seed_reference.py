@@ -196,6 +196,16 @@ def differing(ours, theirs, at: str = "") -> list:
     return [] if within(ours, theirs) else [at or "."]
 
 
+def over(row, ours):
+    """`ours` laid over `row`, as an update of the row sends it: the update replaces
+    the whole row, so what the bundle does not name — a value another seed or an
+    operator set, a key of a nested map — goes back as it was. A list the bundle
+    names is taken whole."""
+    if not (isinstance(row, dict) and isinstance(ours, dict)):
+        return ours
+    return {**row, **{k: over(row.get(k), v) for k, v in ours.items()}}
+
+
 def payloads(api: Api, seed: dict, update_shared: bool = False) -> dict:
     """Every payload's id by name, made when missing: the gate loads robots by
     them. One that differs from the seed is shared with another seed and is left
@@ -203,9 +213,9 @@ def payloads(api: Api, seed: dict, update_shared: bool = False) -> dict:
     made = {}
     for p in seed["payloads"]:
         row = api.ensure("/payloads", "name", p["name"], p["body"])
-        fields = [k for k, v in p["body"].items() if row.get(k) != v]
+        fields = differing(p["body"], row)
         if fields and bring_shared("payload", p["name"], fields, update_shared):
-            row = api.call("PUT", f"/payloads/{row['id']}", p["body"])
+            row = api.call("PUT", f"/payloads/{row['id']}", over(row, p["body"]))
         made[p["name"]] = row["id"]
     print(f"  {len(made)} payloads")
     return made
@@ -250,7 +260,7 @@ def robots(api: Api, seed: dict, payload_ids: dict, updated: list,
             elif not within(body, row):
                 print(f"  adding this seed's payloads to /robot-models {m['name']}")
             if fields or not within(body, row):
-                api.call("PUT", f"/robot-models/{row['id']}", body)
+                api.call("PUT", f"/robot-models/{row['id']}", over(row, body))
                 row = api.call("GET", f"/robot-models/{row['id']}")
                 updated.append(m["name"])
         models[m["name"]] = row

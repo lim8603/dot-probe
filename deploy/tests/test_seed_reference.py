@@ -78,7 +78,24 @@ class SharedPayloads(unittest.TestCase):
         api = self.api()
         seed = {"payloads": [{"name": "glass", "body": {"name": "glass", "weight_kg": 12}}]}
         quiet(tool.payloads, api, seed, True)
-        self.assertEqual(api.writes, [("PUT", "/payloads/p1", {"name": "glass", "weight_kg": 12})])
+        self.assertEqual(api.writes, [("PUT", "/payloads/p1",
+                                       {"id": "p1", "name": "glass", "weight_kg": 12})])
+
+    def test_brought_to_the_seed_it_keeps_what_the_bundle_does_not_name(self):
+        api = FakeApi({"/payloads": [{"id": "p1", "name": "glass", "weight_kg": 10,
+                                      "tag_ids": ["t1"], "drive_limits": {"max_mps": 0.8}}]})
+        seed = {"payloads": [{"name": "glass", "body": {"name": "glass", "weight_kg": 12,
+                                                        "drive_limits": {"max_accel": 0.3}}}]}
+        quiet(tool.payloads, api, seed, True)
+        put = api.writes[0][2]
+        self.assertEqual(put["tag_ids"], ["t1"])
+        self.assertEqual(put["drive_limits"], {"max_mps": 0.8, "max_accel": 0.3})
+
+    def test_a_payload_within_float_noise_is_the_same(self):
+        api = FakeApi({"/payloads": [{"id": "p1", "name": "glass", "weight_kg": 0.1 + 0.2}]})
+        seed = {"payloads": [{"name": "glass", "body": {"name": "glass", "weight_kg": 0.3}}]}
+        quiet(tool.payloads, api, seed)
+        self.assertEqual(api.writes, [])
 
 
 class SharedModels(unittest.TestCase):
@@ -94,6 +111,17 @@ class SharedModels(unittest.TestCase):
         self.assertEqual(len(puts), 1)
         self.assertEqual(puts[0][2]["payload_slots"]["cells"][0]["payload_ids"], ["other", "p1"])
         self.assertEqual(updated, ["roll_lift"])
+
+    def test_adding_this_seeds_payloads_keeps_what_the_bundle_does_not_name(self):
+        api = FakeApi({"/robot-models": [{"id": "m1", "name": "roll_lift", **model(["other"]),
+                                          "body_mass_kg": 220, "turning_radius_mm": 800,
+                                          "drive_profile": {"linear": {"kp": 2.0}}}]})
+        quiet(tool.robots, api, seed_with(), {"glass": "p1"}, [])
+        put = next(w for w in api.writes if w[0] == "PUT")[2]
+        self.assertEqual(put["body_mass_kg"], 220)
+        self.assertEqual(put["turning_radius_mm"], 800)
+        self.assertEqual(put["drive_profile"], {"linear": {"kp": 2.0}})
+        self.assertEqual(put["payload_slots"]["cells"][0]["payload_ids"], ["other", "p1"])
 
     def test_a_model_that_already_takes_them_is_left_alone(self):
         api = self.api(["other", "p1"])
