@@ -255,7 +255,8 @@ pub struct DriveOverlay {
     /// takes any.
     pub regen_mps2: f64,
     /// The speed the confirmed field set holds the robot to while it slows as it
-    /// may, after the pack's derate it drives by, m/s; infinite without field sets.
+    /// may, after the pack's derate it drives by, m/s; infinite without field sets
+    /// and while the robot stands with nowhere to go.
     pub field_speed_mps: f64,
     /// The top speed the pack's derate and the speed limit of the battery's own
     /// raised alarms ([`BATTERY_ALARMS`](crate::alarm::BATTERY_ALARMS)) leave the
@@ -284,7 +285,9 @@ impl DriveOverlay {
     /// speed. `None` where nothing limits any axis.
     ///
     /// A source takes an axis only where it is strictly lower, so a speed the
-    /// battery's alarms and the robot's alarms set alike stays the battery's.
+    /// battery's alarms and the robot's alarms set alike stays the battery's, and
+    /// one the field sets hold the robot to alike stays the lasting one a fleet
+    /// plans a trip by.
     #[must_use]
     pub fn onto(self, report: Option<&DriveLimitsReport>) -> Option<DriveLimitsReport> {
         use probe_fleet_interface::{LimitSource, ReportedLimit};
@@ -297,9 +300,9 @@ impl DriveOverlay {
             }
         };
         lower(Axis::Decel, self.regen_mps2, LimitSource::Battery);
-        lower(Axis::Speed, self.field_speed_mps, LimitSource::SlowingHeld);
         lower(Axis::Speed, self.battery_speed_mps, LimitSource::Battery);
         lower(Axis::Speed, self.alarm_speed_mps, LimitSource::AlarmGrade);
+        lower(Axis::Speed, self.field_speed_mps, LimitSource::SlowingHeld);
         let any = Axis::ALL.iter().any(|&axis| out.axes.get(axis).is_some());
         (report.is_some() || any).then_some(out)
     }
@@ -644,6 +647,24 @@ mod tests {
         assert_eq!(
             speed(fields_lower, Some(&report)),
             (0.2, LimitSource::SlowingHeld)
+        );
+        let fields_alike = DriveOverlay {
+            field_speed_mps: 0.25,
+            ..derated
+        };
+        assert_eq!(
+            speed(fields_alike, Some(&report)),
+            (0.25, LimitSource::Battery),
+            "a tie stays the lasting speed"
+        );
+        let fields_alike_alarm = DriveOverlay {
+            field_speed_mps: 0.2,
+            alarm_speed_mps: 0.2,
+            ..derated
+        };
+        assert_eq!(
+            speed(fields_alike_alarm, None),
+            (0.2, LimitSource::AlarmGrade)
         );
     }
 
