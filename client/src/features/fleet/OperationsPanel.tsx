@@ -330,7 +330,7 @@ export default function OperationsPanel({
           { key: 'alarm', label: t('stats.alarms'), value: activeAlarms.length, action: { kind: 'chip', to: 'alarm' }, tone: activeAlarms.length > 0 ? 'error' : 'muted' },
         ];
     }
-  }, [filter, allEvents, allRobots, missions, orders, activeAlarms, severityCounts, held, t]);
+  }, [filter, allEvents, allRobots, missions, orders, activeAlarms, severityCounts, waiting, t]);
 
   const primary = PRIMARY_ACTION[filter];
   // The primary action of the all and order tabs opens the order dialog (Fleet `POST /orders`);
