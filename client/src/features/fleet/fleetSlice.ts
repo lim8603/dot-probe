@@ -22,7 +22,7 @@ import type {
 import { loggedOut } from '../auth/authSlice';
 import { toRobotStatus } from './fleetTypes';
 import { frameAt, type RewindFrame, type RewindWindow } from './fleetRewind';
-import { newestFirst, recordedWallMs, type OpsSeverityCounts } from './fleetOpsHistory';
+import { newestFirst, placedOnFrameWall, type OpsSeverityCounts } from './fleetOpsHistory';
 
 /**
  * Fleet slice: the live monitoring state.
@@ -416,12 +416,7 @@ const fleetSlice = createSlice({
         // faster than the wall at more than 1x. The frame's wall clock places it within a tick, so
         // a list that keeps an earlier run's events, or a run at 2x, still orders and shows them by
         // when they happened.
-        const wall = action.payload.wall_time_ms;
-        const frameWall = typeof wall === 'number' && wall > 0 ? wall : null;
-        const placed =
-          frameWall === null
-            ? events
-            : events.map((e) => (recordedWallMs(e) === null ? ({ ...e, wall_ms: frameWall } as FleetEvent) : e));
+        const placed = placedOnFrameWall(events, action.payload.wall_time_ms);
         // Newest first. The server sends a tick's events in occurrence order, so they are reversed.
         state.timeline.unshift(...[...placed].reverse());
         if (state.timeline.length > TIMELINE_LIMIT) {
@@ -560,9 +555,11 @@ const fleetSlice = createSlice({
      * one lever. The events are the recorded `FleetEvent`s as is, never synthesized.
      *
      * Coexists with live unshifts: merges with the current timeline, **dedups** (recent window events
-     * may overlap the first live frame), sorts by `sim_time_ms` descending and cuts to `TIMELINE_LIMIT`,
-     * so the newest (live) events stay in front. The badge (`unreadAlarms`) is not raised; history
-     * from before connecting is context, not news.
+     * may overlap the first live frame), sorts newest first on the wall clock and cuts to
+     * `TIMELINE_LIMIT`, so the newest (live) events stay in front even when the fleet restarted its sim
+     * clock inside the window; one event recorded without a wall clock sorts them all by sim time.
+     *
+     * The badge (`unreadAlarms`) is not raised; history from before connecting is context, not news.
      */
     timelineSeeded(state, action: PayloadAction<FleetEvent[]>) {
       const incoming = action.payload;
@@ -570,9 +567,7 @@ const fleetSlice = createSlice({
       const seen = new Set(state.timeline.map(timelineKey));
       const fresh = incoming.filter((e) => !seen.has(timelineKey(e)));
       if (fresh.length === 0) return;
-      const merged = state.timeline.concat(fresh);
-      merged.sort((a, b) => b.sim_time_ms - a.sim_time_ms);
-      state.timeline = merged.slice(0, TIMELINE_LIMIT);
+      state.timeline = newestFirst(state.timeline.concat(fresh), null).slice(0, TIMELINE_LIMIT);
     },
 
     /**

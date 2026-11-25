@@ -10,6 +10,7 @@ import {
   windowFromEntries,
   type RewindFrame,
 } from './fleetRewind';
+import { recordedWallMs } from './fleetOpsHistory';
 import type { FleetUpdate, RewindEntry, RewindManifest, RewindSegment } from './fleetTypes';
 
 function frameEntry(t: number, update: Partial<FleetUpdate>): RewindEntry {
@@ -58,6 +59,18 @@ describe('windowFromEntries', () => {
     expect(window.frames.map((f) => f.t)).toEqual([100, 200]);
     expect(window.events).toHaveLength(1);
     expect(window.events[0].kind).toBe('MissionStarted');
+  });
+
+  it('places each event on its frame wall clock, as a live frame does', () => {
+    const W = 1_700_000_060_000;
+    const bare = { sim_time_ms: 120_000, kind: 'MissionStarted', category: 'Mission' };
+    const stamped = { ...bare, kind: 'MissionDone', wall_ms: W - 5_000 };
+    const window = windowFromEntries([
+      frameEntry(120_000, { wall_time_ms: W, events: [bare as never, stamped as never] }),
+      // A frame recorded without a wall clock leaves its events on sim time.
+      frameEntry(130_000, { events: [{ ...bare, sim_time_ms: 130_000 } as never] }),
+    ]);
+    expect(window.events.map(recordedWallMs)).toEqual([W, W - 5_000, null]);
   });
 });
 

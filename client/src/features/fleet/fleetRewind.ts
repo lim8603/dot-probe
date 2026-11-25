@@ -1,5 +1,6 @@
 import { fetchWithSession } from '../../api/sessionFetch';
 import { color } from '../../theme/tokens';
+import { placedOnFrameWall } from './fleetOpsHistory';
 import {
   REWIND_FRAME_KIND,
   parseFleetUpdate,
@@ -93,7 +94,7 @@ export function windowFromEntries(entries: RewindEntry[], truncated = false): Re
     const update = parseFleetUpdate(parsed);
     if (!update) continue;
     frames.push({ t: entry.sim_time_ms, update });
-    if (Array.isArray(update.events)) events.push(...update.events);
+    if (Array.isArray(update.events)) events.push(...placedOnFrameWall(update.events, update.wall_time_ms));
   }
   return { frames, events, truncated };
 }
