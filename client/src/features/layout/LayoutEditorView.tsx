@@ -8,7 +8,7 @@
  * The overlay holds five kinds: zones, nodes, links, ports and equipment. Only the coordinate
  * system tool (`C`) is locked, because the CRS belongs to the background version.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom';
 import {
   Alert,
@@ -62,6 +62,7 @@ import {
 import { EquipmentCard, LayoutCard, LinkCard, NodeCard, PortCard, ZoneCard } from './editorCards';
 import { EDITOR_TOOLS, isViewTool, OVERLAY_LAYER_KEYS, type OverlayLayerKey } from './editorTools';
 import { MAP_INSET } from './mapChrome';
+import { moveItemsCommand, nudgeOf } from './nodeMoves';
 import { formatCoordinate, formatScale } from './mapProjection';
 import {
   type OverlayPort,
@@ -90,6 +91,9 @@ import LifecycleChip from '../solution/LifecycleChip';
  * equipment one at a time.
  */
 const MULTI_SELECT_KINDS: SelectionKind[] = ['zone', 'node', 'link'];
+
+/** Arrow presses closer together than this, on the same picked items, are one undo step. */
+const NUDGE_BURST_MS = 1000;
 
 /** Master data equipment instance; the editor only picks and places these (ADR-062). */
 type EquipmentUnit = components['schemas']['Equipment'];
@@ -195,6 +199,8 @@ export default function LayoutEditorView() {
   const [pickedUnit, setPickedUnit] = useState<EquipmentUnit | null>(null);
   // Move lock: locked every time the editor opens (not remembered). Placing is not blocked.
   const [moveLocked, setMoveLocked] = useState(true);
+  // The arrow-key burst under way: its merge key, the picked ids it moves and its last press.
+  const nudgeBurstRef = useRef<{ key: string; ids: string; at: number } | null>(null);
   // Port row filter in the equipment card: all, or ports without a contact node.
   const [portFilter, setPortFilter] = useState<'all' | 'noContact'>('all');
   // null = not loaded yet · [] = none, or the request failed.
@@ -572,6 +578,28 @@ export default function LayoutEditorView() {
     [history],
   );
 
+  // Several picked items dragged together: OL has moved them already, so the history only records it.
+  const handleMoveMany = useCallback(
+    (kind: PlaceKind, ids: string[], dx: number, dy: number) => {
+      const command = moveItemsCommand(history.doc, kind === 'node' ? 'nodes' : 'equipments', ids, dx, dy);
+      if (command) history.run(command, { canvasAlreadyUpdated: true });
+    },
+    [history],
+  );
+
+  // A box drawn with Shift adds the nodes inside it to the picked nodes, or picks them afresh when
+  // something else was picked. The node last in the box becomes the one the card names.
+  const selectMany = useCallback((kind: SelectionKind, ids: string[]) => {
+    setPickEnd(null);
+    setPanelTab('overlay');
+    setSelection((prev) => {
+      const kept = prev && prev.kind === kind ? (prev.ids ?? [prev.id]) : [];
+      const all = [...kept, ...ids.filter((id) => !kept.includes(id))];
+      const id = all[all.length - 1];
+      return all.length === 1 ? { kind, id } : { kind, id, ids: all };
+    });
+  }, []);
+
   const handleDelete = useCallback(() => {
     if (!selection) return;
     const command = deleteItemsCommand(history.doc, `${selection.kind}s` as const, selection.ids ?? [selection.id]);
@@ -704,13 +732,34 @@ export default function LayoutEditorView() {
         return;
       }
       if (readOnly) return;
+      // Arrow keys nudge the picked nodes (or piece of equipment): a centimetre, ten with Shift. One
+      // burst of presses is one undo step. With move lock on, the first press of a burst says why
+      // nothing moves.
+      const nudge = nudgeOf(event.key, event.shiftKey);
+      if (nudge && selection && (selection.kind === 'node' || selection.kind === 'equipment')) {
+        event.preventDefault();
+        const ids = selection.ids ?? [selection.id];
+        const now = performance.now();
+        const burst = nudgeBurstRef.current;
+        const same = burst !== null && now - burst.at < NUDGE_BURST_MS && burst.ids === ids.join(',');
+        const merge = same ? burst.key : `nudge-${now}`;
+        nudgeBurstRef.current = { key: merge, ids: ids.join(','), at: now };
+        if (moveLocked) {
+          if (!same) dispatch(notificationEnqueued(t('layoutEditor.moveLock.placeHint'), 'info'));
+          return;
+        }
+        const collection = selection.kind === 'node' ? 'nodes' : 'equipments';
+        const command = moveItemsCommand(history.doc, collection, ids, nudge.dx, nudge.dy);
+        if (command) history.run(command, { merge });
+        return;
+      }
       if (event.key === 'Delete') handleDelete();
       const shortcutTool = TOOL_SHORTCUTS[key];
       if (shortcutTool) chooseTool(shortcutTool);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [history, handleDelete, readOnly, chooseTool]);
+  }, [history, handleDelete, readOnly, chooseTool, selection, moveLocked, dispatch, t]);
 
   if (!id) return null;
 
@@ -908,6 +957,8 @@ export default function LayoutEditorView() {
               onReshapeCurve={handleReshapeCurve}
               onPlace={handlePlace}
               onMove={handleMove}
+              onSelectMany={selectMany}
+              onMoveMany={handleMoveMany}
               onLink={handleLink}
               onAddPort={handleAddPort}
               onMeasure={setMeasure}
