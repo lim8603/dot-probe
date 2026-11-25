@@ -118,6 +118,16 @@ export function recordedWallMs(event: FleetEvent): number | null {
 }
 
 /**
+ * Stamps a frame's wall clock (epoch ms) on the events it carried that hold none, so an event read
+ * from a recording orders and shows by when it happened just as a live one does. A frame without a
+ * wall clock (absent or not positive) returns its events untouched, left on sim time.
+ */
+export function placedOnFrameWall(events: readonly FleetEvent[], frameWallMs: unknown): FleetEvent[] {
+  if (typeof frameWallMs !== 'number' || frameWallMs <= 0) return [...events];
+  return events.map((e) => (recordedWallMs(e) === null ? ({ ...e, wall_ms: frameWallMs } as FleetEvent) : e));
+}
+
+/**
  * Orders events newest first on the wall clock, so a list holding an earlier run's rows keeps this
  * run's events on top: sim time restarts with each fleet run, and an earlier run that went on for
  * hours would otherwise sort above everything since.

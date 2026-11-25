@@ -43,6 +43,7 @@ import reducer, {
 import type { FleetEvent, FleetUpdate, OrderLive } from './fleetTypes';
 import { loggedOut } from '../auth/authSlice';
 import { newestFirst, recordedWallMs } from './fleetOpsHistory';
+import { windowFromEntries } from './fleetRewind';
 
 const ROBOT = 'robot-1';
 
@@ -344,6 +345,43 @@ describe('fleet slice — unified timeline', () => {
     let state = reducer(initialState(), fleetUpdateReceived(frameWith([event('Dup', 'Alarm', 1000)], 1000)));
     state = reducer(state, timelineSeeded([event('Dup', 'Alarm', 1000), event('Older', 'Robot', 900)]));
     expect(state.timeline.map((e) => e.kind)).toEqual(['Dup', 'Older']);
+  });
+
+  it('seeding orders by the wall clock, so a run restarted on a lower sim clock keeps its events on top', () => {
+    const W = 1_700_000_000_000;
+    // The fleet restarted a minute ago; the seeded window still holds the earlier run's last events.
+    let state = reducer(
+      initialState(),
+      fleetUpdateReceived({ ...frameWith([event('AfterRestart', 'Robot', 5_000)], 5_000), wall_time_ms: W }),
+    );
+    const earlierRun = { ...event('EarlierRun', 'Alarm', 18_000_000), wall_ms: W - 60_000 } as FleetEvent;
+    state = reducer(state, timelineSeeded([earlierRun]));
+    expect(state.timeline.map((e) => e.kind)).toEqual(['AfterRestart', 'EarlierRun']);
+  });
+
+  it('at 2x a seeded event sits by when it happened among rows pulled by "show more"', () => {
+    const W = 1_700_000_600_000;
+    const simNow = 1_200_000; // ten minutes of wall clock at 2x
+    // Recorded four minutes ago (eight sim minutes); the pulled row six minutes ago.
+    const seeded = windowFromEntries([
+      {
+        sim_time_ms: simNow - 480_000,
+        kind: 'Frame',
+        payload: JSON.stringify({
+          ...frameWith([event('Seeded', 'Alarm', simNow - 480_000)], simNow - 480_000),
+          wall_time_ms: W - 240_000,
+        }),
+      },
+    ]).events;
+    let state = reducer(initialState(), timelineSeeded(seeded));
+    const pulled = { ...event('Pulled', 'Alarm', 1), wall_ms: W - 360_000 } as FleetEvent;
+    state = reducer(state, opsMorePageLoaded({ rows: [pulled], nextCursor: null }));
+    const offset = W - simNow;
+    expect(newestFirst([...state.timeline, ...state.opsMore.older], offset).map((e) => e.kind)).toEqual([
+      'Seeded',
+      'Pulled',
+    ]);
+    expect(recordedWallMs(state.timeline[0])).toBe(W - 240_000);
   });
 
   it('seeding does not raise the badge; history from before connecting is context, not news', () => {
