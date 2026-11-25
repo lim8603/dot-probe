@@ -773,6 +773,7 @@ impl RobotRuntime {
         let regen_binds = held && envelope.max_regen_accel <= slowing;
         let payload_binds = held && envelope.max_decel <= slowing;
         let moving = target.ground_speed() > 0.0;
+        let still = !moving && self.stands();
         self.overlay = DriveOverlay {
             regen_mps2: envelope.max_regen_accel,
             ..DriveOverlay::OPEN
@@ -814,8 +815,11 @@ impl RobotRuntime {
             payload: creeping && payload_binds,
         };
         // The shaper scales the capped target by the pack's derate, so the robot drives
-        // that much below what the set allows; the report says what it drives.
-        if allowed.is_finite() {
+        // that much below what the set allows; the report says what it drives. A robot
+        // standing with nowhere to go drives at no speed the set holds it to: reported,
+        // the standing set's top would hide the battery's from the fleet planning its
+        // next trip.
+        if allowed.is_finite() && !still {
             self.overlay.field_speed_mps =
                 allowed * sanitize_velocity_factor(envelope.velocity_factor);
         }
@@ -5087,6 +5091,37 @@ mod tests {
             "no faster than reported: {peak}"
         );
         assert!(peak > limit.value - 0.01, "and as fast: {peak}");
+    }
+
+    /// A robot standing with field sets reports the battery's speed, not its
+    /// standing set's top: the fleet plans the trip it sends it on before it
+    /// sets off.
+    #[test]
+    fn a_standing_robot_with_field_sets_still_reports_its_battery_speed() {
+        use probe_fleet_interface::LimitSource;
+
+        let (mut rt, _) = field_runtime();
+        rt.cancel_task();
+        rt.battery = 0.18;
+        let derated = MotionEnvelope::new(f64::INFINITY, f64::INFINITY, 0.8);
+        rt.set_field_report(rt.requested_field_set(), 0);
+        rt.tick_into(100, derated, &ActiveAlarms::NONE, |_| {});
+        let overlay = rt.drive_overlay();
+        assert!(
+            overlay.field_speed_mps.is_infinite(),
+            "standing: no field speed"
+        );
+        assert!(overlay.battery_speed_mps.is_finite(), "the pack slows it");
+        let report = overlay.onto(None).expect("a speed is reported");
+        let limit = report
+            .axes
+            .get(probe_motion::drive_limits::Axis::Speed)
+            .clone()
+            .unwrap();
+        assert_eq!(
+            (limit.value, limit.source),
+            (overlay.battery_speed_mps, LimitSource::Battery)
+        );
     }
 
     #[test]
