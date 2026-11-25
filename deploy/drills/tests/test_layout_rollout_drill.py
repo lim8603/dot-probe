@@ -13,7 +13,7 @@ import sys
 import tempfile
 import unittest
 import unittest.mock
-from datetime import datetime
+from datetime import datetime, timedelta
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
@@ -37,6 +37,13 @@ def swap_line(stamp: str) -> str:
     """The fleet's swap line as it writes it: coloured stamp, level and target, fields after."""
     return (f"\x1b[2m2026-11-25T{stamp}Z\x1b[0m \x1b[32m INFO\x1b[0m \x1b[2mprobe_fleet_server::runtime\x1b[0m"
             f"\x1b[2m:\x1b[0m reserved world swapped in \x1b[3mworld\x1b[0m\x1b[2m=\x1b[0mSome(\"w2\")\n")
+
+
+def reserve_line(stamp: str) -> str:
+    """The fleet's reservation line as it writes it."""
+    return (f"\x1b[2m2026-11-25T{stamp}Z\x1b[0m \x1b[32m INFO\x1b[0m \x1b[2mprobe_fleet_server::serve\x1b[0m"
+            f"\x1b[2m:\x1b[0m InitFleet reserved its world: no new work starts, and the swap comes once "
+            f"what runs on the current one is done\n")
 
 
 class LogsTest(unittest.TestCase):
@@ -63,13 +70,14 @@ class LogsTest(unittest.TestCase):
                     + robot_line("10:01:00.300000", C2_ID, "received", NEW)
                     + robot_line("10:01:01.500000", C1_ID, "switched", NEW)
                     + robot_line("10:01:01.600000", C2_ID, "switched", NEW))
-        self.append("fleet.log", swap_line("10:01:01.400000"))
+        self.append("fleet.log", reserve_line("10:00:59.900000") + swap_line("10:01:01.400000"))
 
         lines = self.logs.layouts()
         self.assertEqual([(r, w, h) for _, r, w, h in lines], [
             (C1_ID, "received", NEW), (C2_ID, "received", NEW),
             (C1_ID, "switched", NEW), (C2_ID, "switched", NEW)], "the line before the mark is left")
         self.assertEqual(self.logs.swaps(), [datetime(2026, 11, 25, 10, 1, 1, 400000)])
+        self.assertEqual(self.logs.reservations(), [datetime(2026, 11, 25, 10, 0, 59, 900000)])
         self.assertEqual(drill.last_on(lines, C2_ID), NEW)
         self.assertEqual(drill.first(lines, C1_ID, "received", NEW), datetime(2026, 11, 25, 10, 1, 0, 100000))
         self.assertIsNone(drill.first(lines, C1_ID, "received", OLD))
@@ -78,6 +86,43 @@ class LogsTest(unittest.TestCase):
         lines = self.logs.layouts()
         self.assertEqual(drill.last_on(lines, C1_ID), OLD)
         self.assertIsNone(drill.last_on(lines, C2_ID), "another robot's line is not this one's")
+
+
+class RolloutOrderTest(unittest.TestCase):
+    """The order judged from the lines: reserve, receive, swap, switch on."""
+
+    class Quiet:
+        def say(self, _what: str) -> None:
+            pass
+
+    @staticmethod
+    def at(second: float) -> datetime:
+        return datetime(2026, 11, 25, 10, 1, 0) + timedelta(seconds=second)
+
+    def judge(self, lines, reservations=(0.5,), swapped=2.0):
+        lines = [(self.at(t), r, w, h) for t, r, w, h in lines]
+        return drill.rollout_order(self.Quiet(), lines, [self.at(t) for t in reservations],
+                                   self.at(swapped), {"C1": (C1_ID, NEW)})
+
+    def test_received_before_and_switched_after_the_swap_passes(self):
+        self.assertEqual(self.judge([(1.0, C1_ID, "received", NEW), (2.0, C1_ID, "switched", NEW)]), [])
+
+    def test_a_layout_held_already_is_switched_on_without_a_fetch(self):
+        self.assertEqual(self.judge([(2.1, C1_ID, "switched", NEW)]), [])
+
+    def test_a_layout_switched_on_before_the_swap_fails(self):
+        self.assertEqual(len(self.judge([(1.0, C1_ID, "received", NEW), (1.5, C1_ID, "switched", NEW)])), 1)
+
+    def test_a_layout_received_after_the_swap_fails(self):
+        self.assertEqual(len(self.judge([(2.5, C1_ID, "received", NEW), (2.6, C1_ID, "switched", NEW)])), 1)
+
+    def test_a_swap_without_a_reservation_before_it_fails(self):
+        failures = self.judge([(1.0, C1_ID, "received", NEW), (2.0, C1_ID, "switched", NEW)],
+                              reservations=(3.0,))
+        self.assertEqual(failures, ["the fleet swapped the world in without reserving it first"])
+
+    def test_another_robots_switch_does_not_count(self):
+        self.assertEqual(len(self.judge([(2.0, C2_ID, "switched", NEW)])), 1)
 
 
 if __name__ == "__main__":

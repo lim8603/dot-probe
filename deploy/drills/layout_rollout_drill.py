@@ -19,9 +19,11 @@ robot_layout_not_taken is raised: no robot is left on a layout the fleet no
 longer runs.
 
 The order of scene 2 is read off the logs, all stamped by the host's one clock:
-each robot's `received layout` line (robot-sim.log) comes before the fleet's
-`reserved world swapped in` (fleet.log), which comes before the robot's
-`switched layout ... on`.
+the fleet's `InitFleet reserved its world` (fleet.log) comes before its
+`reserved world swapped in`, each robot's `received layout` line (robot-sim.log)
+before the swap, and the robot's `switched layout ... on` after it. A robot that
+still holds the layout, as it does the one it last had on when the drill runs
+again straight after a run, switches it on without receiving it.
 
 Needs the plaintext conduit stack, its order ledger emptied, after the curve seed
 went live with robots that wait where their work ended and W2 where it stands:
@@ -32,10 +34,12 @@ went live with robots that wait where their work ended and W2 where it stands:
 
 The drill neither starts nor stops the stack. It redraws the solution itself
 (scene 2) and leaves it live with W2 moved: a run after it seeds again as above
-first. The robots must stand idle when it starts; it sends them to their start
-nodes, CONDUIT-01 to N1 and CONDUIT-02 to N3, which both layouts draw alike, so
-neither stands off the new one as the world swaps. Exit 0 = every expectation
-held.
+first. The robots must stand idle when it starts; between the scenes CONDUIT-02
+waits at W1, off CONDUIT-01's way and drawn alike by both layouts, and CONDUIT-01
+at N1, which both draw alike too, so neither stands off the new one as the world
+swaps. Not both at their start nodes: a robot standing idle in the work area is
+pushed out of the zone whenever the other waits on it (ADR-097), and the two
+would chase each other off N1 and N3. Exit 0 = every expectation held.
 """
 
 import argparse
@@ -47,10 +51,11 @@ import time
 from datetime import datetime
 
 from drive_limits_drill import FLEET_HTTP, http, token
-from link_loss_drill import (AT_M, C1, C2, START_ORDER, World, collisions, home, move,
-                             settle)
+from link_loss_drill import AT_M, C1, C2, World, collisions, home, move, settle
 from robot_sim_orders import REPO, STACK
 
+# Where the robots wait between the scenes, in the order they are sent there.
+HOMES = ((C2, "W1"), (C1, "N1"))
 SEED = REPO / "deploy" / "seed-protocol-port.ps1"
 SEED_FLAGS = ["-Plaintext", "-Redraw", "-CurveDrill", "-WorkDone", "stay"]
 # Where W2 stands on the seed and on the redrawn one.
@@ -63,6 +68,7 @@ class Logs:
     """robot-sim's layout lines and the fleet's swaps written after the mark."""
 
     LAYOUT = re.compile(r"^(\S+?)Z .*fleet link: robot (\S+) (received|switched) layout (\S+) ")
+    RESERVE = re.compile(r"^(\S+?)Z .*InitFleet reserved its world")
     SWAP = re.compile(r"^(\S+?)Z .*reserved world swapped in")
 
     def __init__(self):
@@ -88,6 +94,9 @@ class Logs:
         return [(self._when(m.group(1)), m.group(2), m.group(3), m.group(4))
                 for m in map(self.LAYOUT.match, self._lines(self.robot)) if m]
 
+    def reservations(self) -> list[datetime]:
+        return [self._when(m.group(1)) for m in map(self.RESERVE.match, self._lines(self.fleet)) if m]
+
     def swaps(self) -> list[datetime]:
         return [self._when(m.group(1)) for m in map(self.SWAP.match, self._lines(self.fleet)) if m]
 
@@ -99,6 +108,33 @@ def first(lines, robot: str, what: str, layout: str) -> datetime | None:
 def last_on(lines, robot: str) -> str | None:
     on = [h for _, r, w, h in lines if r == robot and w == "switched"]
     return on[-1] if on else None
+
+
+def rollout_order(w: World, lines, reservations: list[datetime], swapped: datetime,
+                  robots: dict[str, tuple[str, str]]) -> list[str]:
+    """What went wrong in the order of a rollout: the fleet reserves the new world
+    before it swaps it in, and each robot in `robots` (serial -> id, layout)
+    switches the layout on only once the world is swapped in, having received it
+    before then.
+
+    A robot need not fetch a layout it still holds: the one it last had on stays
+    held until the fleet's next notice, so a world swapped back to it straight
+    away is switched on without a fetch.
+    """
+    f = []
+    if not any(t < swapped for t in reservations):
+        f.append("the fleet swapped the world in without reserving it first")
+    for serial, (robot, layout) in robots.items():
+        got = first(lines, robot, "received", layout)
+        switched = first(lines, robot, "switched", layout)
+        stamp = lambda t: "-" if t is None else f"{t:%H:%M:%S.%f}"  # noqa: E731
+        w.say(f"{serial}: received {stamp(got) if got else 'none, held already'}, "
+              f"fleet swapped {stamp(swapped)}, switched on {stamp(switched)}")
+        if switched is None or switched < swapped:
+            f.append(f"{serial} switched the new layout on at {stamp(switched)}, not after the swap")
+        if got is not None and not got < swapped:
+            f.append(f"{serial} received the new layout at {stamp(got)}, after the swap")
+    return f
 
 
 def stands_at(w: World, serial: str, at: tuple[float, float]) -> bool:
@@ -116,7 +152,7 @@ def to_w2(w: World, timeout_s: float, at: tuple[float, float], other: tuple[floa
     w.say(f"{C1} stands at ({r['x']:.2f}, {r['y']:.2f})")
     if not stands_at(w, C1, at) or stands_at(w, C1, other):
         f.append(f"{C1} at W2 stands at ({r['x']:.2f}, {r['y']:.2f}), not {at}")
-    return f + home(w, timeout_s, START_ORDER)
+    return f + home(w, timeout_s, HOMES)
 
 
 def not_taken(w: World, raised_from: int) -> list[str]:
@@ -165,7 +201,7 @@ def main() -> int:
     before = http("GET", f"{FLEET_HTTP}/world", bearer)
     w.say(f"world {before.get('current_hash')}, reserved {before.get('reserved')}")
     raised_from = len(w.raised)
-    f += home(w, args.timeout, START_ORDER)
+    f += home(w, args.timeout, HOMES)
     f += to_w2(w, args.timeout, W2_BEFORE, W2_MOVED)
     f += not_taken(w, raised_from)
     scene("1 connect", f)
@@ -178,22 +214,21 @@ def main() -> int:
     raised_from = len(w.raised)
     w.say("redrawing the solution with W2 moved")
     seed = subprocess.run(["powershell", "-ExecutionPolicy", "Bypass", "-File", str(SEED),
-                           *SEED_FLAGS, "-MovedWaitNode"], capture_output=True, text=True)
+                           *SEED_FLAGS, "-MovedWaitNode"], capture_output=True, text=True,
+                          encoding="utf-8", errors="replace")
     if seed.returncode != 0:
         sys.exit(f"FAIL: the redraw failed: {seed.stdout[-2000:]}{seed.stderr[-2000:]}")
-    seen_reserved = False
     deadline = time.monotonic() + args.swap_timeout
     now = before
     while time.monotonic() < deadline:
         w.pump()
         now = http("GET", f"{FLEET_HTTP}/world", bearer)
-        seen_reserved |= bool(now.get("reserved"))
         if now.get("current_hash") != before.get("current_hash") and not now.get("reserved"):
             break
         time.sleep(0.5)
     else:
         f.append(f"the redrawn world did not swap in within {args.swap_timeout:.0f} s: {now}")
-    w.say(f"world {now.get('current_hash')}, a reservation seen: {seen_reserved}")
+    w.say(f"world {now.get('current_hash')}")
     lines, swaps = logs.layouts(), logs.swaps()
     new = {s: last_on(lines, ids[s]) for s in (C1, C2)}
     w.say(f"switched on: {new}")
@@ -202,14 +237,7 @@ def main() -> int:
     elif not swaps:
         f.append("the fleet logged no swap of a reserved world")
     else:
-        swapped = swaps[-1]
-        for s in (C1, C2):
-            got = first(lines, ids[s], "received", new[s])
-            switched = first(lines, ids[s], "switched", new[s])
-            w.say(f"{s}: received {got:%H:%M:%S.%f}, fleet swapped {swapped:%H:%M:%S.%f}, "
-                  f"switched on {switched:%H:%M:%S.%f}" if got and switched else f"{s}: {got} {switched}")
-            if got is None or switched is None or not got < swapped <= switched:
-                f.append(f"{s} did not fetch, then switch on after the swap")
+        f += rollout_order(w, lines, logs.reservations(), swaps[-1], {s: (ids[s], new[s]) for s in (C1, C2)})
     f += to_w2(w, args.timeout, W2_MOVED, W2_BEFORE)
     f += not_taken(w, raised_from)
     scene("2 redraw", f)
