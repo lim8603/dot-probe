@@ -2057,6 +2057,21 @@
       "unlockedTip": "锁定后禁止拖动 — 新放置与区域顶点编辑不受影响",
       "placeHint": "移动已锁定 — 要移动已放置的节点和设备，请点击上方标题栏的「移动已锁定」"
     },
+    "transform": {
+      "title": "移动 · 旋转",
+      "scopePicked": "所选节点 {{n}} 个",
+      "scopeAll": "整个布局 — 节点 {{nodes}} · 设备 {{equipments}} · 区域 {{zones}}",
+      "dx": "X 移动",
+      "dy": "Y 移动",
+      "angle": "旋转",
+      "pivot": "旋转基准",
+      "pivotCentre": "中心 {{at}}",
+      "pivotOrigin": "原点 (0, 0)",
+      "background": "背景保持不动 — 逆时针旋转为正",
+      "apply": "应用",
+      "notNumber": "请输入数字",
+      "nothing": "请输入移动或旋转值"
+    },
     "hint": {
       "drawing": "点击添加顶点，双击完成，Esc 取消",
       "node": "点击放置节点，Esc 取消",

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { applyCommand, revertCommand } from './editorCommands';
-import { moveItemsCommand, nudgeOf, NUDGE_STEP_M, NUDGE_STEP_SHIFT_M } from './nodeMoves';
+import { centreOf, moveItemsCommand, nudgeOf, NUDGE_STEP_M, NUDGE_STEP_SHIFT_M, transformCommand } from './nodeMoves';
 import { EMPTY_OVERLAY, type OverlayDocument } from './overlayTypes';
 
 const doc: OverlayDocument = {
@@ -38,6 +38,70 @@ describe('moveItemsCommand', () => {
     });
     expect(moveItemsCommand(doc, 'nodes', ['gone'], 1, 0)).toBeNull();
     expect(moveItemsCommand(doc, 'nodes', ['n1'], 0, 0)).toBeNull();
+  });
+});
+
+describe('transformCommand', () => {
+  const site: OverlayDocument = {
+    ...EMPTY_OVERLAY,
+    nodes: [
+      { id: 'a', position: { x: 2, y: 0, theta: 0 }, constraints: [] },
+      { id: 'b', position: { x: 4, y: 0, theta: Math.PI }, constraints: [] },
+      { id: 'c', position: { x: 9, y: 9, theta: 0 }, constraints: [] },
+    ],
+    links: [
+      {
+        id: 'ab',
+        from: 'a',
+        to: 'b',
+        trajectory: {
+          degree: 2,
+          knot_vector: [0, 0, 0, 1, 1, 1],
+          control_points: [
+            { x: 2, y: 0 },
+            { x: 3, y: 1 },
+            { x: 4, y: 0 },
+          ],
+        },
+      },
+    ],
+    equipments: [{ id: 'e', equipment_type: 'Charger', pose: { x: 1, y: 1, theta: 0 } }],
+    zones: [{ id: 'z', name: 'z', taxonomy: 'traffic', polygon: [[0, 0], [1, 0], [1, 1]] } as OverlayDocument['zones'][number]],
+  };
+  const quarter = { dx: 0, dy: 0, angleRad: Math.PI / 2, pivot: { x: 0, y: 0 } };
+
+  it('turns the whole layout about the pivot as one rigid step, headings and curves included, and undo restores it', () => {
+    const command = transformCommand(site, quarter, null)!;
+    const turned = applyCommand(site, command);
+    expect(positions(turned)).toEqual({
+      a: { x: 0, y: 2, theta: 1.570796 },
+      b: { x: 0, y: 4, theta: -1.570796 },
+      c: { x: -9, y: 9, theta: 1.570796 },
+    });
+    expect(turned.links[0].trajectory?.control_points).toEqual([
+      { x: 0, y: 2 },
+      { x: -1, y: 3 },
+      { x: 0, y: 4 },
+    ]);
+    expect(turned.equipments[0].pose).toEqual({ x: -1, y: 1, theta: 1.570796 });
+    expect(turned.zones[0].polygon).toEqual([[0, 0], [0, 1], [-1, 1]]);
+    expect(revertCommand(turned, command)).toEqual(site);
+  });
+
+  it('moves only the picked nodes and curves between them, leaving equipment and zones where they are', () => {
+    const shift = { dx: 0.5, dy: -0.25, angleRad: 0, pivot: { x: 0, y: 0 } };
+    const moved = applyCommand(site, transformCommand(site, shift, ['a', 'b'])!);
+    expect(positions(moved).c).toEqual({ x: 9, y: 9, theta: 0 });
+    expect(positions(moved).a).toEqual({ x: 2.5, y: -0.25, theta: 0 });
+    expect(moved.links[0].trajectory?.control_points[1]).toEqual({ x: 3.5, y: 0.75 });
+    expect(moved.equipments).toEqual(site.equipments);
+    expect(moved.zones).toEqual(site.zones);
+  });
+
+  it('is nothing for no move, and the default pivot is the middle of the picked nodes', () => {
+    expect(transformCommand(site, { dx: 0, dy: 0, angleRad: 0, pivot: { x: 0, y: 0 } }, null)).toBeNull();
+    expect(centreOf(site, ['a', 'b'])).toEqual({ x: 3, y: 0 });
+    expect(centreOf(site, null)).toEqual({ x: 5.5, y: 4.5 });
   });
 });
 

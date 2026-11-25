@@ -29,7 +29,7 @@ import {
   Tooltip,
   Typography,
 } from '@mui/material';
-import { Close as CloseIcon, Layers as LayersIcon, Lock as LockIcon, LockOpen as LockOpenIcon, PushPin as PushPinIcon, Redo as RedoIcon, Undo as UndoIcon, Visibility as VisibilityIcon, VisibilityOff as VisibilityOffIcon } from '../../components/icons';
+import { Close as CloseIcon, Layers as LayersIcon, Lock as LockIcon, LockOpen as LockOpenIcon, OpenWith as OpenWithIcon, PushPin as PushPinIcon, Redo as RedoIcon, Undo as UndoIcon, Visibility as VisibilityIcon, VisibilityOff as VisibilityOffIcon } from '../../components/icons';
 import { useTranslation } from 'react-i18next';
 import { fs } from '../../theme/tokens';
 import { equipmentTypeName, systemName } from '../../lib/systemNames';
@@ -62,7 +62,9 @@ import {
 import { EquipmentCard, LayoutCard, LinkCard, NodeCard, PortCard, ZoneCard } from './editorCards';
 import { EDITOR_TOOLS, isViewTool, OVERLAY_LAYER_KEYS, type OverlayLayerKey } from './editorTools';
 import { MAP_INSET } from './mapChrome';
-import { moveItemsCommand, nudgeOf } from './nodeMoves';
+import { ALIGN_HOWS, ALIGN_ICONS, alignNodesCommand } from './nodeAlignment';
+import { centreOf, moveItemsCommand, nudgeOf, transformCommand } from './nodeMoves';
+import TransformDialog from './TransformDialog';
 import { formatCoordinate, formatScale } from './mapProjection';
 import {
   type OverlayPort,
@@ -201,6 +203,8 @@ export default function LayoutEditorView() {
   const [moveLocked, setMoveLocked] = useState(true);
   // The arrow-key burst under way: its merge key, the picked ids it moves and its last press.
   const nudgeBurstRef = useRef<{ key: string; ids: string; at: number } | null>(null);
+  // The shift-and-turn dialog of the tool dock.
+  const [transformOpen, setTransformOpen] = useState(false);
   // Port row filter in the equipment card: all, or ports without a contact node.
   const [portFilter, setPortFilter] = useState<'all' | 'noContact'>('all');
   // null = not loaded yet · [] = none, or the request failed.
@@ -1081,9 +1085,66 @@ export default function LayoutEditorView() {
                 </Stack>
               );
             })}
+            {/*
+             * Aligning picked nodes is the edit made most on site, so it sits in the dock while two or
+             * more nodes are picked, besides the node card's align row; both run the same command.
+             */}
+            {!readOnly && selectedNodes.length >= 2 && (
+              <Stack direction="row" alignItems="center" sx={{ gap: 0.5 }} data-testid="editor-dock-align">
+                <Divider orientation="vertical" flexItem sx={{ my: 0.75, mx: 0.25 }} />
+                {ALIGN_HOWS.map((how) => {
+                  const Icon = ALIGN_ICONS[how];
+                  const name = t(`layoutEditor.properties.alignHow.${how}`);
+                  return (
+                    <Tooltip key={how} title={name}>
+                      <IconButton
+                        aria-label={name}
+                        data-dock-align={how}
+                        onClick={() => {
+                          const command = alignNodesCommand(selectedNodes, how);
+                          if (command) history.run(command);
+                        }}
+                        sx={{ width: 36, height: 36 }}
+                      >
+                        <Icon fontSize="small" />
+                      </IconButton>
+                    </Tooltip>
+                  );
+                })}
+              </Stack>
+            )}
+            {/* Shifting and turning by numbers: the picked nodes, or the whole layout with none picked. */}
+            {!readOnly && (
+              <Stack direction="row" alignItems="center" sx={{ gap: 0.5 }}>
+                <Divider orientation="vertical" flexItem sx={{ my: 0.75, mx: 0.25 }} />
+                <Tooltip title={t('layoutEditor.transform.title')}>
+                  <IconButton
+                    aria-label={t('layoutEditor.transform.title')}
+                    data-testid="editor-dock-transform"
+                    onClick={() => setTransformOpen(true)}
+                    sx={{ width: 36, height: 36 }}
+                  >
+                    <OpenWithIcon fontSize="small" />
+                  </IconButton>
+                </Tooltip>
+              </Stack>
+            )}
           </Paper>
           </Box>
         </Box>
+        {transformOpen && (
+          <TransformDialog
+            pickedCount={selectedNodes.length}
+            wholeCounts={{ nodes: doc.nodes.length, equipments: doc.equipments.length, zones: doc.zones.length }}
+            centre={centreOf(doc, selectedNodes.length > 0 ? selectedNodes.map((n) => n.id) : null)}
+            onApply={(transform) => {
+              const ids = selectedNodes.length > 0 ? selectedNodes.map((n) => n.id) : null;
+              const command = transformCommand(history.doc, transform, ids);
+              if (command) history.run(command);
+            }}
+            onClose={() => setTransformOpen(false)}
+          />
+        )}
 
         {/*
          * Property panel, shaped by the selection kind. Editing, it is docked beside the map. Read-only

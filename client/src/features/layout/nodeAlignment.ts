@@ -6,11 +6,30 @@
  * needs three or more nodes (with two, both are the ends). Nodes that do not move are left out of
  * the command, and when nothing moves the result is null so history gets no empty entry.
  */
+import {
+  AlignBottom,
+  AlignLeft,
+  AlignRight,
+  AlignTop,
+  DistributeH,
+  DistributeV,
+  type SvgIconComponent,
+} from '../../components/icons';
 import type { EditorCommand } from './editorCommands';
 import type { OverlayNode } from './overlayTypes';
 
 export const ALIGN_HOWS = ['left', 'right', 'top', 'bottom', 'distribute-h', 'distribute-v'] as const;
 export type AlignHow = (typeof ALIGN_HOWS)[number];
+
+/** The glyph of each alignment, shared by the node card's align row and the editor's tool dock. */
+export const ALIGN_ICONS: Record<AlignHow, SvgIconComponent> = {
+  left: AlignLeft,
+  right: AlignRight,
+  top: AlignTop,
+  bottom: AlignBottom,
+  'distribute-h': DistributeH,
+  'distribute-v': DistributeV,
+};
 
 export function alignNodesCommand(nodes: readonly OverlayNode[], how: AlignHow): EditorCommand | null {
   if (nodes.length < 2) return null;
