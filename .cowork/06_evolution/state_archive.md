@@ -195,6 +195,7 @@
 
 | # | 날짜 | 무엇을 했나 (한 줄) | 원문 (state_archive 절) | 세션 로그 |
 |---|---|---|---|---|
+| #493 | 2026-11-25 | 리뷰 REQ-125 – 127 처리(`45268887` · `a39c00ac` · 좌석 merge) · 충전 수지 = 에너지 충분 · 출발 잔량 가정이 원인 → 100d(0.30 – 0.90 · 2 시간) 처리량 유지 · 시드 이름 BATT · 한 시계 원칙 P6 · Master 실화면 확인 → 짐 칸 계약 `7c162929` · 진행바 10 분 원인(run 경계) · B58 앞당김 · 리뷰 요청 REQ-128 – 130 | §#493 하베스트 이관분 | session_2026-11-25_001.md |
 | #491 | 2026-11-24 – 25 | 100 대 시드 재생성(RL-001) · 100b · 100c 기준선 불성립(충전기 배정 · 충전 용량) · 충전기를 도착 순서로 `40538399`(ADR-085 K1 · K2) · B161 계약 `alarm_grade` `690bea08`(ADR-099 Am.6) · 리뷰 요청 REQ-125 – 127 · Lux 휴머노이드 그림 merge | §#491 하베스트 이관분 | `session_2026-11-24_005.md` |
 | #487 | 2026-11-24 | 050b 분석 = `robot_charge_trip_late` 가짜 경보(경고 필드 순간 감속) → `trip_pace` 고침 `3b78f70d` · 050c 안정(50 대 기준선) · TASK-253 Done · 리뷰 2026-11-24 001 일곱 건(R1 – R3 `25bf3a25` · R4 `853251ce` · R5 `800cf759` · Pulse R6 · Lux R7) · 리뷰 2026-11-23 001 여덟 건(Lux) · 세 좌석 마감 | [#487 하베스트 이관분](#487-하베스트-이관분) | session_2026-11-24_001.md |
 | #485 | 2026-11-23 | 리뷰 2026-11-22 003 여섯 건 처리(R1 · R2 `4eb854db` · R6 `744bdb9f` + 좌석 R3 – R6) · 충전 주행 도착 예측(ADR-085 J1 #485 `92d08618` + Pulse `60183bcf`) · 시드 공용 이름 `77436048`(TASK-220 S4) · TASK-252 · TASK-247 Done · 50 대 기준선 판 050b · REQ-124 | §#485 하베스트 이관분 · §#485 이월 종결 | session_2026-11-23_002.md |
@@ -7526,3 +7527,9 @@ PIO 단계 타임아웃 알람의 로봇 몫 앞 절반(S2 · S3)이 들어왔�
 AI 핸드오프 메모에서 옮김(최근 3 세션 규칙 · 원문 그대로):
 
 - **#472 (2026-11-21 – 22)** — 코드 `a9ad4052`(`OthersEnds` · `off_past_ends` · `aside_place` · `EndedStop` · 시험 `an_idle_robot_is_not_moved_aside_past_where_the_waiting_one_stops` · `a_robot_unheard_since_it_was_told_to_stop_is_not_a_person_s_yet`) · `21072496`(`settle_unanswered` = settling 이면 「하고 있다」만 · 시험 `work_held_for_a_robot_heard_again_waits_until_it_is_heard_steadily`) · 문서 = ADR-103 D5 #472 · TASK-220 S4 · 050a 행 · TASK-250 · 251 · 253 상태 · TASK-252 S0 안 · TASK-255 신설 · `design_notes/{TASK-220_sim_time_scale,TASK-252_S0_contract}.md` · `document_hygiene` §5 · REQ-121 · 판 도구 `run-one.sh`(`RUN_SEED` · `RUN_ORDERS` · `RUN_PROMOTE`) · `*-050a*`. 남은 것 = 다음 시작점.
+
+## #493 하베스트 이관분
+
+작업 스트림에서 내린 줄(project_state 는 최근 세 세션만 본문에 둔다 · R1):
+
+- **#482** — 「프로젝트 진행현황 확인하고, 이전 세션에 이어진 작업 시작하자」 → ⓪ release 고침 `d7aac1a3` → TASK-253 S2 `bd69b335` → Pulse 판 창(Master 허락) → 장면 5 = 판 배치 · 회귀 시험 `50285bc4` → 「시작해」(TASK-202 S5) `673c4f1f` → Pulse · Lux merge → 「셋다 19:00쯤 마감」 → 「메모리 넣어, 19:15 정도는 괜찮아」 → 「리뷰 요청 남기고 마감」 → REQ-123. 원문 = session_2026-11-22_009.md.
