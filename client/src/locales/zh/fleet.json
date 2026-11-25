@@ -62,9 +62,9 @@
     "servingOtherName": "运行中的方案：{{name}}",
     "servingOtherShort": "管控正在运行其他方案",
     "servingOtherNoOrders": "管控正在运行其他方案，无法发送订单",
-    "otherLiveAlarms": "其他方案告警 {{n}}",
-    "otherLiveAlarmsTip": "当前方案以外的活动告警 — 切换后查看",
-    "liveAlarms": "活动告警 {{n}} 条",
+    "otherLiveAlarms": "其他方案报警 {{n}}",
+    "otherLiveAlarmsTip": "当前方案以外的活动报警 — 切换后查看",
+    "liveAlarms": "活动报警 {{n}} 条",
     "groupLive": "在线 · 实机",
     "groupSimulation": "仿真"
   },
@@ -324,9 +324,9 @@
       "robot_charge_failed": "机器人在充电桩 {{charger}} 充电失败：{{reason}} — {{reason_check}}。{{wait_s}} 秒后会再次派去充电，优先换一个充电桩；若再次失败，等待时间加倍。机器人充满后自动解除",
       "robot_charge_failed_held": "机器人在充电桩 {{charger}} 充电失败（{{reason}}），且停在其自身不接任务的报警上 — 请到现场检查其报警和充电桩并复位。其报警解除后会再次派去充电，优先换一个充电桩。机器人充满后自动解除",
       "robot_charge_soc_jump": "机器人在充电桩 {{charger}} 充电时，电量在 {{within_s}} 秒内从 {{from_pct}}% 升到 {{to_pct}}% — 超出充电桩能达到的速度，电量读数不可信。请检查其电池管理系统（BMS）。充电继续；机器人下次充到目标电量后自动解除",
-      "robot_charge_trip_late": "前往充电的机器人将较晚到达充电桩 {{charger}}（预计 {{eta_s}} 秒后到达，到达时电量 {{arrive_pct}}%）— 请清理通往充电桩的路线。没有更快能到达的空闲充电桩，因此仍保留该充电桩。电量继续下降时告警等级会升高；机器人到达充电桩或充电周期结束后自动解除",
-      "robot_charge_trip_late_short": "按当前耗电速度（每小时 {{drain_pct_h}}%），前往充电的机器人到达充电桩 {{charger}} 时电量只剩 {{arrive_pct}}%（预计 {{eta_s}} 秒后到达）— 请清理通往充电桩的路线。没有更快能到达的空闲充电桩，因此仍保留该充电桩。电量继续下降时告警等级会升高；机器人到达充电桩或充电周期结束后自动解除",
-      "robot_charge_trip_late_stalled": "前往充电的机器人已有一段时间没有靠近充电桩 {{charger}}（预计 {{eta_s}} 秒后到达，到达时电量 {{arrive_pct}}%）— 请检查路线是否受阻，并清理通往充电桩的路线。没有更快能到达的空闲充电桩，因此仍保留该充电桩。电量继续下降时告警等级会升高；机器人到达充电桩或充电周期结束后自动解除",
+      "robot_charge_trip_late": "前往充电的机器人将较晚到达充电桩 {{charger}}（预计 {{eta_s}} 秒后到达，到达时电量 {{arrive_pct}}%）— 请清理通往充电桩的路线。没有更快能到达的空闲充电桩，因此仍保留该充电桩。电量继续下降时报警等级会升高；机器人到达充电桩或充电周期结束后自动解除",
+      "robot_charge_trip_late_short": "按当前耗电速度（每小时 {{drain_pct_h}}%），前往充电的机器人到达充电桩 {{charger}} 时电量只剩 {{arrive_pct}}%（预计 {{eta_s}} 秒后到达）— 请清理通往充电桩的路线。没有更快能到达的空闲充电桩，因此仍保留该充电桩。电量继续下降时报警等级会升高；机器人到达充电桩或充电周期结束后自动解除",
+      "robot_charge_trip_late_stalled": "前往充电的机器人已有一段时间没有靠近充电桩 {{charger}}（预计 {{eta_s}} 秒后到达，到达时电量 {{arrive_pct}}%）— 请检查路线是否受阻，并清理通往充电桩的路线。没有更快能到达的空闲充电桩，因此仍保留该充电桩。电量继续下降时报警等级会升高；机器人到达充电桩或充电周期结束后自动解除",
       "robot_charge_handed_over": "将充电桩 {{charger}} 让给电量更低的机器人 {{to_robot}}，并重新排队等待充电",
       "robot_charge_waiting": "机器人需要充电（电量 {{battery}}%），但已有 {{waiting_s}} 秒未能前往充电 — 请检查充电桩及通往充电桩的路线。电量继续下降时报警等级会升高；机器人被派去充电或不再需要充电后自动解除",
       "robot_charge_waiting_no_free_charger": "机器人需要充电（电量 {{battery}}%），但适合它的充电桩均被占用，已等待 {{waiting_s}} 秒 — 一旦有充电桩空出，会立即派它前往。若等待持续，请检查正在充电的机器人和充电桩。电量继续下降时报警等级会升高；机器人被派去充电或不再需要充电后自动解除",
@@ -933,7 +933,7 @@
     "throughput": "今日完成",
     "unitOrders": "订单",
     "throughputSub": "任务 {{missions}} · 作业 {{tasks}}",
-    "recentAlarm": "当前告警",
+    "recentAlarm": "当前报警",
     "rotating": "{{n}} 条 · 轮播",
     "pickRobot": "在地图上查看该机器人",
     "pickNextRobot": "在地图上查看 · 每次点击切换到下一台"
@@ -1071,7 +1071,7 @@
     },
     "swUpdate": {
       "label": "软件更新结果时限",
-      "note": "为软件更新停在服务点的机器人在此时间内未收到结果时发出告警。机器人在原地等待人员处理",
+      "note": "为软件更新停在服务点的机器人在此时间内未收到结果时发出报警。机器人在原地等待人员处理",
       "invalid": "必须是 {{min}}~{{max}} 之间的整数。",
       "range": "默认 {{default}} 分钟 · {{min}}~{{max}} 分钟"
     },

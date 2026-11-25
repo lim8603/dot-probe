@@ -2,6 +2,7 @@ import { Box, Paper, Stack, Tooltip, Typography } from '@mui/material';
 import { useTheme } from '@mui/material/styles';
 import { CheckCircle as AlignedIcon } from '../../components/icons';
 import { useTranslation } from 'react-i18next';
+import { Fragment } from 'react';
 
 import { fs } from '../../theme/tokens';
 import { mapSurface } from '../layout/mapChrome';
@@ -58,14 +59,15 @@ export default function NearestNodeBand({ near }: { near: NearestNode }) {
   const metres = (value: number) => Math.abs(value).toFixed(2);
   const degrees = Math.round((Math.abs(near.turn) * 180) / Math.PI);
   const where = near.onNode
-    ? t('nav.onNode')
+    ? [t('nav.onNode')]
     : [
         t(near.ahead >= 0 ? 'nav.ahead' : 'nav.behind', { m: metres(near.ahead) }),
         t(near.left >= 0 ? 'nav.toLeft' : 'nav.toRight', { m: metres(near.left) }),
-      ].join(' · ');
+      ];
   const heading = near.facing
     ? t('nav.headingOk')
     : t(near.turn > 0 ? 'nav.turnLeft' : 'nav.turnRight', { deg: degrees });
+  const parts = [...where, heading];
   return (
     <Paper
       elevation={0}
@@ -76,7 +78,8 @@ export default function NearestNodeBand({ near }: { near: NearestNode }) {
         px: 2,
         py: 1.25,
         flex: 1,
-        minWidth: 0,
+        // The distances are what a person lines the robot up by, so the cards beside give way first.
+        minWidth: 300,
         display: 'flex',
         alignItems: 'center',
         gap: 2,
@@ -101,12 +104,19 @@ export default function NearestNodeBand({ near }: { near: NearestNode }) {
           </Typography>
           {near.aligned && <AlignedIcon sx={{ color: 'success.main', fontSize: 22 }} />}
         </Stack>
+        {/* Each reading stays whole; a narrow band wraps between them rather than cutting one off. */}
         <Typography
-          noWrap
           data-nearest-detail
           sx={{ fontSize: fs.body, fontVariantNumeric: 'tabular-nums', color: near.aligned ? 'probe.successText' : undefined }}
         >
-          {`${where} · ${heading}`}
+          {parts.map((part, i) => (
+            <Fragment key={i}>
+              {i > 0 && ' · '}
+              <Box component="span" sx={{ whiteSpace: 'nowrap' }}>
+                {part}
+              </Box>
+            </Fragment>
+          ))}
         </Typography>
       </Box>
     </Paper>
