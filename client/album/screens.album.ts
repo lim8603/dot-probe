@@ -5,7 +5,7 @@ import { type APIRequestContext, test, type Page } from '@playwright/test';
 import { apiToken, FLEET_WS_URL, genericRowByName, rowByName } from '../e2e/helpers';
 import { stubOrderSim } from '../e2e/orderSimStub';
 import { SEED } from '../e2e/seed-data';
-import { type MockRobot, mockEndingsHeldFor, mockFleet, ROBOTS, SITE_SOLUTION, siteRobots } from './fleetMock';
+import { type MockRobot, mockDriveLimits, mockEndingsHeldFor, mockFleet, ROBOTS, SITE_SOLUTION, siteRobots } from './fleetMock';
 
 /**
  * One photograph per screen and theme, plus that screen's axe violations.
@@ -46,6 +46,8 @@ interface Shot {
   kinds?: boolean;
   /** The fleet's order record reaches back only this many days, as under a short retention. */
   heldDays?: number;
+  /** Robots report drive limits, one axis held down by an alarm grade. */
+  driveLimits?: boolean;
 }
 
 /**
@@ -268,6 +270,20 @@ const SHOTS: Shot[] = [
     fleet: true,
     steps: ['[data-chip="robot"]', `[role="option"]:has-text("${WORKING}")`, 'role=button[name="초기 위치 지정"]'],
   },
+  // The working robot's drive limits unfolded, its speed held down by an alarm grade.
+  {
+    id: 'fleet-drive-limits',
+    group: 'fleet',
+    path: '/fleet',
+    fleet: true,
+    driveLimits: true,
+    steps: [
+      '[data-chip="robot"]',
+      `[role="option"]:has-text("${WORKING}")`,
+      '[data-popup-details]',
+      '[data-popup-drive-limits] [aria-expanded]',
+    ],
+  },
   {
     id: 'fleet-navigation',
     group: 'fleet',
@@ -387,6 +403,7 @@ for (const shot of SHOTS) {
         if (shot.kinds) await ensureKindRobots(page);
         await mockFleet(page, shot.kinds ? KIND_ROBOTS : (SITE ?? undefined));
         if (shot.heldDays) await mockEndingsHeldFor(page, shot.heldDays);
+        if (shot.driveLimits) await mockDriveLimits(page);
         if (SITE) {
           const site = await siteOnMockFleet(page);
           await page.addInitScript(([key, id]) => localStorage.setItem(key, id), [PICKED_LIVE_KEY, site] as const);

@@ -104,6 +104,35 @@ function frame(robots: MockRobot[]): string {
 }
 
 /**
+ * Answers every robot's drive-limits read with the limits a robot reports while an alarm other
+ * than its battery's holds its speed down (source `alarm_grade`), beside the sources a robot always
+ * reports, so the popup shows that source among the usual ones.
+ */
+export async function mockDriveLimits(page: Page): Promise<void> {
+  await page.route(fleetRoute('robots/[^/]+/drive-limits$'), (route) => {
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
+    const robotId = decodeURIComponent(new URL(route.request().url()).pathname.split('/').at(-2) ?? '');
+    return route.fulfill({
+      status: 200,
+      headers: CORS,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        robot_id: robotId,
+        reported: {
+          without_settings: false,
+          axes: [
+            { axis: 'speed_mps', value: 0.6, source: 'alarm_grade' },
+            { axis: 'accel_mps2', value: 0.8, source: 'hardware' },
+            { axis: 'decel_mps2', value: 1.2, source: 'site_tuning' },
+            { axis: 'lateral_accel_mps2', value: 0.9, source: 'battery' },
+          ],
+        },
+      }),
+    });
+  });
+}
+
+/**
  * Answers the console socket with one frame and the fleet's status read with a serving run.
  * `robots` are the site's robots when the album shows the reference site, else the four above.
  */
