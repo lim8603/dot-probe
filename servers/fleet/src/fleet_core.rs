@@ -35620,6 +35620,36 @@ pub(crate) mod tests {
         assert_eq!(alarm.params["fleet"], "+09:00");
     }
 
+    /// A robot's missing fitted capability stays alarmed through a world swap:
+    /// the swap changes the layout, not what the robot announces.
+    #[test]
+    fn a_missing_capability_alarm_stands_through_a_world_swap() {
+        use probe_fleet_interface::CONTRACT_VERSION;
+        let mut core = core_at_port(equipment_port(ProtocolExecutor::Robot), vec![pinned("p-1")]);
+        let robot = Uuid::new_v4();
+        let unfitted = || {
+            handed_over(
+                rf_loader(robot, 0.0),
+                CONTRACT_VERSION,
+                &[capability::LOAD_HANDLING],
+            )
+        };
+        core.begin_tick(&[unfitted()]);
+        core.finish_tick();
+        assert!(standing(&core, CAPABILITY_MISSING_CODE, robot).is_some());
+        let (graph, zones) = line_world();
+        core.reserve_world(parts_of(graph, zones));
+        for tick in 0..4 {
+            core.begin_tick(&[unfitted()]);
+            core.finish_tick();
+            assert!(
+                standing(&core, CAPABILITY_MISSING_CODE, robot).is_some(),
+                "tick {tick} after the reservation"
+            );
+        }
+        assert!(!core.world_reserved(), "swapped");
+    }
+
     /// A PIO module on the roster that the robot does not announce keeps the
     /// work that needs it away from the robot, under an alarm; fitted, the work
     /// goes out and the alarm clears.
