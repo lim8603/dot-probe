@@ -43,10 +43,11 @@ export interface KpiStripProps {
   timeOf: (simMs: number) => string;
   robotName: (robotId: string) => string | null;
   /**
-   * Held missions waiting on a person (TASK-169): how many and the longest wait in minutes. Live
-   * only; `null` leaves the cell out.
+   * Held missions waiting on a person (TASK-169): how many and the longest wait in minutes, and how
+   * many orders this fleet cannot read, which wait on a person too. Live only; `null` leaves the cell
+   * out.
    */
-  held?: { count: number; oldestMin: number | null } | null;
+  held?: HeldSummary | null;
   /** Opens the held list in the operations panel. */
   onOpenHeld?: () => void;
   /**
@@ -298,23 +299,35 @@ function throughputCell(tp: TimelineThroughput, theme: Theme, t: FleetT): Cell {
   };
 }
 
+/** What the held cell counts: held missions with their longest wait, and unreadable orders. */
+export interface HeldSummary {
+  count: number;
+  oldestMin: number | null;
+  unreadable: number;
+}
+
 /**
- * Held missions: a count with the longest wait. A non-zero count stands out and opens the held list;
- * zero stays quiet, with no icon.
+ * Held missions and unreadable orders together: a count with the longest wait. A non-zero count
+ * stands out and opens the held list; zero stays quiet, with no icon. The longest wait is the held
+ * missions' alone, since an unreadable order has no time it stopped; with none held the line names
+ * the unreadable orders instead.
  */
-function heldCell(
-  held: { count: number; oldestMin: number | null },
-  theme: Theme,
-  t: FleetT,
-  onOpen: (() => void) | undefined,
-): Cell {
-  const hot = held.count > 0;
+function heldCell(held: HeldSummary, theme: Theme, t: FleetT, onOpen: (() => void) | undefined): Cell {
+  const total = held.count + held.unreadable;
+  const hot = total > 0;
   return {
     key: 'held',
     label: t('held.kpi'),
-    value: String(held.count),
+    value: String(total),
     unit: t('held.kpiUnit'),
-    sub: hot && held.oldestMin !== null ? t('held.kpiOldest', { min: held.oldestMin }) : hot ? '' : t('held.kpiNone'),
+    sub:
+      held.count > 0 && held.oldestMin !== null
+        ? t('held.kpiOldest', { min: held.oldestMin })
+        : held.count === 0 && held.unreadable > 0
+          ? t('held.unreadable.kpi', { n: held.unreadable })
+          : hot
+            ? ''
+            : t('held.kpiNone'),
     color: hot ? theme.palette.warning.dark : theme.palette.text.secondary,
     bar: null,
     icon: hot ? <PackageIcon sx={{ fontSize: 13 }} /> : undefined,

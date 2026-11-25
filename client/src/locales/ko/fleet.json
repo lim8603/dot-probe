@@ -546,7 +546,17 @@
     "kpiNone": "없음",
     "lock": "운반물 잠금",
     "view": "예외 대기 주문 보기",
-    "openInPanel": "운영 패널에서 열기"
+    "openInPanel": "운영 패널에서 열기",
+    "unreadable": {
+      "title": "관제가 읽지 못한 기록",
+      "notice": "이 관제 버전은 이 주문을 읽지 못합니다 — 읽을 수 있는 버전으로 되돌리면 저절로 다시 돕니다. 되돌릴 수 없을 때만 정리하세요.",
+      "received": "{{time}} 받음",
+      "robotPayload": "로봇 · 운반물",
+      "noRecord": "기록 없음 — 현장 확인",
+      "confirm": "운반물이 있는 곳을 현장에서 확인했다",
+      "confirmFirst": "운반물이 있는 곳을 현장에서 확인한 뒤 체크하세요",
+      "kpi": "읽지 못한 기록 {{n}}"
+    }
   },
   "payload": {
     "title": "짐",

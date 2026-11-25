@@ -546,7 +546,17 @@
     "kpiNone": "None",
     "lock": "Payload hold",
     "view": "View held order",
-    "openInPanel": "Open in panel"
+    "openInPanel": "Open in panel",
+    "unreadable": {
+      "title": "Records this fleet cannot read",
+      "notice": "This fleet version cannot read this order — going back to a version that reads it runs it again on its own. Settle it only when you cannot go back.",
+      "received": "received {{time}}",
+      "robotPayload": "Robot · payload",
+      "noRecord": "No record — check on site",
+      "confirm": "I checked on site where the payload is",
+      "confirmFirst": "Check on site where the payload is, then tick the box",
+      "kpi": "{{n}} unreadable"
+    }
   },
   "payload": {
     "title": "Payload",

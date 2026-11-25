@@ -66,6 +66,41 @@ export async function redirectHeldMission(missionId: string, place: string, toke
   });
 }
 
+/**
+ * `GET /orders/unreadable` row: an unfinished order whose record this fleet version cannot read, so
+ * nobody drives it. A fleet version that reads it drives it again on its own; otherwise a person
+ * settles it from what they find on site, since there is no robot, leg or payload to judge by.
+ */
+export type UnreadableOrder = components['schemas']['UnreadableOrder'];
+
+/** The alarm the fleet raises while it holds orders it cannot read; its row opens the held list. */
+export const UNREADABLE_ORDERS_CODE = 'fleet_unreadable_orders';
+
+/** The orders this fleet cannot read, oldest first; empty without an order ledger. */
+export async function fetchUnreadableOrders(token: string): Promise<UnreadableOrder[]> {
+  return (await (await send('/orders/unreadable', token)).json()) as UnreadableOrder[];
+}
+
+/**
+ * Ends an unreadable order the way a person found the payload: `delivered` completes it, anything
+ * else fails it with the reason that its record was unreadable.
+ *
+ * @throws `Error` with the server's reason: 400 for `elsewhere` without a place, 404 once it is no
+ *   longer unreadable (a fleet that reads it took it back).
+ */
+export async function settleUnreadableOrder(
+  orderId: string,
+  outcome: SettleOutcome,
+  place: string | null,
+  token: string,
+): Promise<void> {
+  await send(`/orders/${encodeURIComponent(orderId)}/settle-unreadable`, token, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(outcome === 'elsewhere' ? { outcome, place } : { outcome }),
+  });
+}
+
 /** `GET /orders/endings`: how orders ended over the last `days`, from the order ledger. */
 export type OrderEndingTally = components['schemas']['OrderEndingTally'];
 

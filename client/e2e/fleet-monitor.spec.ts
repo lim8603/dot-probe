@@ -2553,6 +2553,122 @@ test('held missions - settling elsewhere needs the place and sends it', async ({
   ]);
 });
 
+/** One order this fleet cannot read, shaped like `GET /orders/unreadable` (`UnreadableOrder`). */
+const UNREADABLE_ROWS = [
+  {
+    order_id: 'cccccccc-0000-0000-0000-000000000001',
+    external_id: 'WMS-60001',
+    host_system: 'wms-north',
+    received_at: '2026-11-25T01:02:00Z',
+  },
+];
+
+/**
+ * Serves the unreadable orders from `rows` (mutated like the server: a settled order leaves) and
+ * records every settle the console sends, answering `status` instead of 200 when given.
+ */
+async function mockUnreadable(page: Page, rows: typeof UNREADABLE_ROWS, status = 200) {
+  const acts: Array<{ path: string; body: unknown }> = [];
+  await page.route(fleetRoute('orders/'), (route) => {
+    const request = route.request();
+    if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
+    const path = new URL(request.url()).pathname;
+    if (path.endsWith('/orders/unreadable')) {
+      return route.fulfill({ status: 200, headers: CORS, contentType: 'application/json', body: JSON.stringify(rows) });
+    }
+    if (!path.endsWith('/settle-unreadable')) return route.fallback();
+    acts.push({ path, body: request.postDataJSON() as unknown });
+    rows.splice(rows.findIndex((r) => path.includes(r.order_id)), 1);
+    return status === 200
+      ? route.fulfill({ status, headers: CORS, contentType: 'application/json', body: JSON.stringify({ place: { kind: 'destination' } }) })
+      : route.fulfill({ status, headers: CORS, body: 'not an unreadable order' });
+  });
+  return acts;
+}
+
+test('held missions - an order the fleet cannot read stands apart and settles only once checked on site', async ({ page }) => {
+  await mockHeld(page, [structuredClone(HELD_ROWS[0])]);
+  const acts = await mockUnreadable(page, structuredClone(UNREADABLE_ROWS));
+  // No standing alarm: a critical one would take the strip over and hide the KPI cells.
+  await mockFleetSocket(page, frame());
+  await page.goto('/fleet');
+
+  // One held mission and one unreadable order: both wait on a person, so both are counted.
+  const cell = page.locator('[data-kpi="held"]');
+  await expect(cell).toContainText('2');
+  await cell.click();
+  const opsPanel = page.getByRole('region', { name: ko.ops.title });
+  await expect(opsPanel.locator('[data-held-badge] .MuiBadge-badge')).toHaveText('2');
+
+  // Its own group above the held rows, saying there is no robot or payload record rather than blanks.
+  const group = opsPanel.locator('[data-held-unreadable]');
+  await expect(group).toContainText(ko.held.unreadable.title);
+  await expect(group).toContainText(ko.held.unreadable.notice);
+  const row = group.locator(`[data-unreadable-order="${UNREADABLE_ROWS[0].order_id}"]`);
+  await expect(row).toContainText('WMS-60001');
+  await expect(row).toContainText('wms-north');
+  await expect(row).toContainText(ko.held.causes.unreadable_record);
+  await expect(row).toContainText(ko.held.unreadable.noRecord);
+  await expect(opsPanel.locator('[data-held]')).toHaveCount(1);
+
+  await row.locator('[data-unreadable-settle]').click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.locator('[data-settle-notice]')).toContainText(ko.held.unreadable.notice);
+  const submit = dialog.getByRole('button', { name: ko.held.settle });
+  await dialog.locator('[data-settle-option="returned_to_origin"]').click();
+  // Anything but delivered fails an unreadable order.
+  await expect(dialog.locator('[data-settle-option="returned_to_origin"]')).toContainText(ko.held.outcomes.mission_failed);
+  await dialog.locator('[data-settle-option="delivered"]').click();
+  await expect(dialog.locator('[data-settle-option="delivered"]')).toContainText(ko.held.outcomes.completed);
+  // What the person saw is the only evidence, so settling waits for the box.
+  await expect(submit).toBeDisabled();
+  await dialog.locator('[data-settle-confirm]').click();
+  await submit.click();
+
+  await expect(dialog).toBeHidden();
+  expect(acts).toEqual([
+    { path: `/orders/${UNREADABLE_ROWS[0].order_id}/settle-unreadable`, body: { outcome: 'delivered' } },
+  ]);
+  await expect(group).toHaveCount(0);
+  await expect(opsPanel.locator('[data-held-badge] .MuiBadge-badge')).toHaveText('1');
+});
+
+test('held missions - an unreadable order taken back meanwhile leaves quietly, and its alarm opens the list', async ({ page }) => {
+  await mockHeld(page, []);
+  const acts = await mockUnreadable(page, structuredClone(UNREADABLE_ROWS), 404);
+  const unreadableAlarm = {
+    code: 'fleet_unreadable_orders',
+    grade: 'Warning',
+    message: 'this fleet version cannot read 1 unfinished order',
+    raised_at_ms: 1000,
+    recovery: 'Auto',
+    origin: 'Control',
+    source: 'fleet',
+    params: { count: '1', orders: 'WMS-60001' },
+  };
+  await mockFleetSocket(page, frame({ alarms: [unreadableAlarm] }));
+  await page.goto('/fleet');
+
+  // The fleet's alarm row leads to the held list, where the orders are settled.
+  const opsPanel = page.getByRole('region', { name: ko.ops.title });
+  await page.locator('[data-chip="alarm"]').click();
+  await opsPanel.locator('[data-stat="active"]').click();
+  await opsPanel.getByRole('list', { name: ko.stats.active }).getByRole('listitem').first().click();
+  await expect(opsPanel.locator('[data-chip="order"]')).toHaveClass(/MuiChip-filled/);
+  const group = opsPanel.locator('[data-held-unreadable]');
+  await expect(group).toBeVisible();
+
+  // A fleet that reads the order took it back before the settle landed: no error, the row just goes.
+  await group.locator('[data-unreadable-settle]').click();
+  const dialog = page.getByRole('dialog');
+  await dialog.locator('[data-settle-option="unknown"]').click();
+  await dialog.locator('[data-settle-confirm]').click();
+  await dialog.getByRole('button', { name: ko.held.settle }).click();
+  await expect(dialog).toBeHidden();
+  expect(acts).toHaveLength(1);
+  await expect(group).toHaveCount(0);
+});
+
 test('held missions - a locked robot says so in the roster and its popup, and both lead to the list', async ({ page }) => {
   await mockHeld(page, structuredClone(HELD_ROWS));
   await mockFleetSocket(page, frame({ events: [] }));

@@ -66,11 +66,15 @@ import { computeFleetKpi, stripAlarms } from './fleetKpi';
 import KpiStrip from './KpiStrip';
 import {
   fetchHeldMissions,
+  fetchUnreadableOrders,
   resumeHeldMission,
   settleHeldMission,
+  settleUnreadableOrder,
   type HeldMission,
   type SettleOutcome,
+  type UnreadableOrder,
 } from './heldApi';
+import { FleetRequestError } from './fleetRest';
 import { hasRobot, oldestHeldMinutes } from './heldText';
 import WorldSwapBand from './WorldSwapBand';
 import { fetchWorldStatus, withdrawWorld, type WorldSwapStatus } from './worldApi';
@@ -117,6 +121,8 @@ interface LiveOps {
   /** Today's completions: a server aggregate over the calendar day, live only. */
   throughput?: TimelineThroughput | null;
   held?: HeldMission[] | null;
+  /** Orders this fleet version cannot read, which a person settles like held missions. */
+  unreadable?: UnreadableOrder[] | null;
   world?: WorldSwapStatus | null;
   runPhase?: FleetRunStatus['phase'] | null;
   /** The fleet's order ledger is not taking writes; orders are refused until it clears. */
@@ -473,6 +479,7 @@ export default function FleetView() {
   const ops = liveOps !== null && liveOps.floor === liveId ? liveOps : null;
   const throughput = ops?.throughput ?? null;
   const held = ops?.held ?? null;
+  const unreadable = ops?.unreadable ?? null;
   const world = ops?.world ?? null;
   const runPhase = ops?.runPhase ?? null;
   const ledgerStalled = ops?.ledgerStalled === true;
@@ -504,6 +511,9 @@ export default function FleetView() {
     fetchHeldMissions(token)
       .then((next) => put({ held: next }))
       .catch(() => put({ held: null }));
+    fetchUnreadableOrders(token)
+      .then((next) => put({ unreadable: next }))
+      .catch(() => put({ unreadable: null }));
     fetchWorldStatus(token)
       .then((next) => put({ world: next }))
       .catch(() => put({ world: null }));
@@ -672,6 +682,7 @@ export default function FleetView() {
   // Held missions are current state, not recorded for rewind: live only. Their robots are locked,
   // which the roster, the popup and the map all read from this one map.
   const liveHeld = frame || !live ? null : held;
+  const liveUnreadable = frame || !live ? null : unreadable;
   const heldByRobot = useMemo(
     () => new Map((liveHeld ?? []).filter(hasRobot).map((row) => [row.robot_id, row])),
     [liveHeld],
@@ -1029,6 +1040,21 @@ export default function FleetView() {
     },
     [refreshOpsCounts],
   );
+  // A 404 means the order is no longer unreadable (a fleet that reads it took it back), so there is
+  // nothing left to settle: the list is read again and the row leaves, as after a settle.
+  const settleUnreadable = useCallback(
+    async (orderId: string, outcome: SettleOutcome, place: string | null) => {
+      const token = currentFleetToken();
+      if (!token) throw new Error('no session');
+      try {
+        await settleUnreadableOrder(orderId, outcome, place, token);
+      } catch (err) {
+        if (!(err instanceof FleetRequestError && err.status === 404)) throw err;
+      }
+      refreshOpsCounts();
+    },
+    [refreshOpsCounts],
+  );
   const withdrawSwap = useCallback(async () => {
     const token = currentFleetToken();
     if (!token) throw new Error('no session');
@@ -1111,8 +1137,15 @@ export default function FleetView() {
     [liveId, visibleLiveAlarms, otherLiveAlarms],
   );
   const heldSummary = useMemo(
-    () => (liveHeld === null ? null : { count: liveHeld.length, oldestMin: oldestHeldMinutes(liveHeld, stripNowMs) }),
-    [liveHeld, stripNowMs],
+    () =>
+      liveHeld === null && liveUnreadable === null
+        ? null
+        : {
+            count: liveHeld?.length ?? 0,
+            oldestMin: liveHeld ? oldestHeldMinutes(liveHeld, stripNowMs) : null,
+            unreadable: liveUnreadable?.length ?? 0,
+          },
+    [liveHeld, liveUnreadable, stripNowMs],
   );
 
   return (
@@ -1377,6 +1410,8 @@ export default function FleetView() {
             held={liveHeld}
             onResumeHeld={resumeHeld}
             onSettleHeld={settleHeld}
+            unreadable={liveUnreadable}
+            onSettleUnreadable={settleUnreadable}
             solutionId={live?.id ?? null}
           />
         </Paper>

@@ -1,8 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useState, type ReactNode } from 'react';
 import {
   Alert,
   Box,
   Button,
+  Checkbox,
   Chip,
   FormControlLabel,
   Radio,
@@ -20,13 +21,18 @@ import EmptyState from '../../components/EmptyState';
 import FormDialogFrame from '../../components/CrudForm/FormDialogFrame';
 import { fs } from '../../theme/tokens';
 import { useOverlayDocument } from '../layout/useOverlayDocument';
-import type { HeldMission, SettleOutcome } from './heldApi';
+import { localShort } from './fleetRewind';
+import type { HeldMission, SettleOutcome, UnreadableOrder } from './heldApi';
 import { hasRobot, heldCause, heldMinutes, heldOutcome, heldPlace, type FleetT } from './heldText';
 
 /**
  * Held missions (TASK-169): the list under the order tab's "held" filter and the two acts on a row,
  * resume and settle. One row per mission; each act is confirmed on its own, with no bulk action,
  * because each needs someone to look at the payload first.
+ *
+ * Orders whose record this fleet version cannot read stand in a group of their own above the held
+ * rows: they come from another source, have no robot or payload judgement, and end only by a person
+ * settling them, so mixed in with held rows their empty robot and payload would read as missing.
  */
 
 const SETTLE_OUTCOMES: SettleOutcome[] = ['delivered', 'returned_to_origin', 'elsewhere', 'unknown'];
@@ -42,9 +48,16 @@ export interface HeldListProps {
   onSelectRobot: (robotId: string | null) => void;
   onResume: (missionId: string) => Promise<void>;
   onSettle: (missionId: string, outcome: SettleOutcome, place: string | null) => Promise<void>;
+  /** Orders this fleet version cannot read; they count as held and are settled the same way. */
+  unreadable: UnreadableOrder[];
+  onSettleUnreadable: (orderId: string, outcome: SettleOutcome, place: string | null) => Promise<void>;
   /** Live solution, whose ports the settle dialog suggests for "elsewhere". */
   solutionId: string | null;
 }
+
+type HeldDialog =
+  | { kind: 'resume' | 'settle'; row: HeldMission }
+  | { kind: 'settleUnreadable'; row: UnreadableOrder };
 
 export function HeldList({
   held,
@@ -54,21 +67,26 @@ export function HeldList({
   onSelectRobot,
   onResume,
   onSettle,
+  unreadable,
+  onSettleUnreadable,
   solutionId,
 }: HeldListProps) {
   const { t } = useTranslation('fleet');
   const theme = useTheme();
-  const [dialog, setDialog] = useState<{ kind: 'resume' | 'settle'; row: HeldMission } | null>(null);
+  const [dialog, setDialog] = useState<HeldDialog | null>(null);
 
   const robotOf = (row: HeldMission) =>
     hasRobot(row) ? (robotName(row.robot_id) ?? row.robot_id.slice(0, 8)) : t('held.noRobot');
 
-  if (held.length === 0) {
+  if (held.length === 0 && unreadable.length === 0) {
     return <EmptyState variant="line" title={t('held.empty')} />;
   }
 
   return (
     <>
+      {unreadable.length > 0 && (
+        <UnreadableGroup rows={unreadable} onSettle={(row) => setDialog({ kind: 'settleUnreadable', row })} />
+      )}
       <Stack spacing={1} role="list" aria-label={t('held.stat')}>
         {held.map((row) => {
           const selectable = hasRobot(row);
@@ -177,15 +195,106 @@ export function HeldList({
         />
       )}
       {dialog?.kind === 'settle' && (
-        <SettleHeldDialog
-          row={dialog.row}
-          robot={robotOf(dialog.row)}
+        <SettleDialog
+          subtitle={heldSubtitle(t, dialog.row, robotOf(dialog.row))}
+          // Delivered completes the order; anything else ends it as it would have when it stopped.
+          reportedAs={(outcome) => heldOutcome(t, outcome === 'delivered' ? 'completed' : dialog.row.outcome)}
           solutionId={solutionId}
           onClose={() => setDialog(null)}
-          onSettle={onSettle}
+          onSettle={(outcome, place) => onSettle(dialog.row.mission_id, outcome, place)}
+        />
+      )}
+      {dialog?.kind === 'settleUnreadable' && (
+        <SettleDialog
+          subtitle={[dialog.row.external_id, dialog.row.host_system, heldCause(t, UNREADABLE_CAUSE)].join(' · ')}
+          // Delivered completes the order; anything else fails it, its record being unreadable.
+          reportedAs={(outcome) => heldOutcome(t, outcome === 'delivered' ? 'completed' : 'mission_failed')}
+          solutionId={solutionId}
+          notice={t('held.unreadable.notice')}
+          confirm={t('held.unreadable.confirm')}
+          onClose={() => setDialog(null)}
+          onSettle={(outcome, place) => onSettleUnreadable(dialog.row.order_id, outcome, place)}
         />
       )}
     </>
+  );
+}
+
+/** The cause code an unreadable order is named by, the same word the order ledger ends it with. */
+const UNREADABLE_CAUSE = 'unreadable_record';
+
+/**
+ * Orders this fleet version cannot read, in a group above the held rows. A row says outright that
+ * there is no robot or payload record, rather than leaving those cells empty, and its one act is to
+ * settle it.
+ */
+function UnreadableGroup({ rows, onSettle }: { rows: UnreadableOrder[]; onSettle: (row: UnreadableOrder) => void }) {
+  const { t } = useTranslation('fleet');
+  const titleId = useId();
+  return (
+    <Box
+      role="group"
+      aria-labelledby={titleId}
+      data-held-unreadable
+      sx={{ mb: 1, p: 1.25, borderRadius: 2, border: '1px dashed', borderColor: 'warning.main' }}
+    >
+      <Stack direction="row" spacing={0.75} alignItems="center" sx={{ color: 'probe.warningText' }}>
+        <WarningIcon sx={{ fontSize: 16 }} />
+        <Typography id={titleId} sx={{ fontSize: fs.label, fontWeight: 700 }}>
+          {t('held.unreadable.title')}
+        </Typography>
+        <Typography sx={{ fontSize: fs.label, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{rows.length}</Typography>
+      </Stack>
+      <Typography sx={{ mt: 0.5, mb: 1, fontSize: fs.help, color: 'text.secondary' }}>{t('held.unreadable.notice')}</Typography>
+      <Stack spacing={1} role="list" aria-labelledby={titleId}>
+        {rows.map((row) => {
+          const received = Date.parse(row.received_at);
+          return (
+            <Stack
+              key={row.order_id}
+              role="listitem"
+              data-unreadable-order={row.order_id}
+              spacing={1.1}
+              sx={{ px: 1.5, py: 1.4, borderRadius: 2, border: '1px solid', borderColor: 'divider', bgcolor: 'background.paper' }}
+            >
+              <Stack direction="row" spacing={1} alignItems="baseline" sx={{ minWidth: 0 }}>
+                <Typography noWrap sx={{ fontSize: fs.label, fontWeight: 700, minWidth: 0 }}>
+                  {row.external_id}
+                </Typography>
+                <Typography noWrap sx={{ fontSize: fs.label, fontWeight: 600, color: 'text.secondary', minWidth: 0 }}>
+                  {row.host_system}
+                </Typography>
+                <Typography
+                  sx={{ ml: 'auto', flex: 'none', fontSize: fs.help, color: 'probe.textFaint', fontVariantNumeric: 'tabular-nums' }}
+                >
+                  {Number.isNaN(received) ? '—' : t('held.unreadable.received', { time: localShort(received) })}
+                </Typography>
+              </Stack>
+              <Box sx={{ display: 'grid', gridTemplateColumns: 'auto 1fr', columnGap: 1.5, rowGap: 0.5, alignItems: 'center' }}>
+                <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>{t('held.cause')}</Typography>
+                <Typography noWrap sx={{ fontSize: fs.help, fontWeight: 600 }}>
+                  {heldCause(t, UNREADABLE_CAUSE)}
+                </Typography>
+                <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>{t('held.unreadable.robotPayload')}</Typography>
+                <Typography noWrap sx={{ fontSize: fs.help, fontWeight: 600 }}>
+                  {t('held.unreadable.noRecord')}
+                </Typography>
+              </Box>
+              <Button
+                fullWidth
+                size="small"
+                variant="outlined"
+                color="inherit"
+                data-unreadable-settle
+                onClick={() => onSettle(row)}
+              >
+                {t('held.settle')}
+              </Button>
+            </Stack>
+          );
+        })}
+      </Stack>
+    </Box>
   );
 }
 
@@ -244,23 +353,39 @@ function ResumeHeldDialog({
   );
 }
 
-function SettleHeldDialog({
-  row,
-  robot,
+/**
+ * Settling: a person says where they found the payload and the order ends that way. The same four
+ * choices serve a held mission and an unreadable order; only what each choice is reported as differs.
+ *
+ * `confirm` adds a box the person ticks before settling, for an order with no record of where its
+ * payload went: what they saw on site is then the only evidence. It gates this button only and is
+ * not sent to the fleet.
+ */
+function SettleDialog({
+  subtitle,
+  reportedAs,
   solutionId,
+  notice,
+  confirm,
   onClose,
   onSettle,
 }: {
-  row: HeldMission;
-  robot: string;
+  subtitle: string;
+  /** What the order is reported upstream as, for each choice. */
+  reportedAs: (outcome: SettleOutcome) => string;
   solutionId: string | null;
+  /** A note above the choices. */
+  notice?: ReactNode;
+  /** The words of the box that must be ticked first; none = no box. */
+  confirm?: string;
   onClose: () => void;
-  onSettle: (missionId: string, outcome: SettleOutcome, place: string | null) => Promise<void>;
+  onSettle: (outcome: SettleOutcome, place: string | null) => Promise<void>;
 }) {
   const { t } = useTranslation('fleet');
   const theme = useTheme();
   const [choice, setChoice] = useState<SettleOutcome | null>(null);
   const [place, setPlace] = useState('');
+  const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const overlay = useOverlayDocument(choice === 'elsewhere' && solutionId ? solutionId : undefined);
@@ -274,19 +399,25 @@ function SettleHeldDialog({
   }, [overlay.doc.ports, place]);
 
   const why =
-    choice === null ? t('held.pickWhere') : choice === 'elsewhere' && !place.trim() ? t('held.enterPlace') : null;
+    choice === null
+      ? t('held.pickWhere')
+      : choice === 'elsewhere' && !place.trim()
+        ? t('held.enterPlace')
+        : confirm && !confirmed
+          ? t('held.unreadable.confirmFirst')
+          : null;
 
   return (
     <FormDialogFrame
       open
       title={t('held.settle')}
-      subtitle={heldSubtitle(t, row, robot)}
+      subtitle={subtitle}
       onSubmit={(e) => {
         e.preventDefault();
         if (choice === null || why) return;
         setBusy(true);
         setError(null);
-        onSettle(row.mission_id, choice, choice === 'elsewhere' ? place.trim() : null)
+        onSettle(choice, choice === 'elsewhere' ? place.trim() : null)
           .then(onClose)
           .catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)))
           .finally(() => setBusy(false));
@@ -298,6 +429,11 @@ function SettleHeldDialog({
       submitWhy={why ?? undefined}
       banner={error ? <Alert severity="error" sx={{ mb: 2 }}>{t('held.failed', { reason: error })}</Alert> : undefined}
     >
+      {notice && (
+        <Alert severity="warning" icon={<WarningIcon fontSize="inherit" />} data-settle-notice>
+          {notice}
+        </Alert>
+      )}
       <Typography sx={{ fontSize: fs.label, fontWeight: 700 }}>{t('held.settleQuestion')}</Typography>
       <RadioGroup
         aria-label={t('held.settleQuestion')}
@@ -307,8 +443,7 @@ function SettleHeldDialog({
       >
         {SETTLE_OUTCOMES.map((outcome) => {
           const chosen = choice === outcome;
-          // Delivered completes the order; anything else ends it as it would have when it stopped.
-          const reported = heldOutcome(t, outcome === 'delivered' ? 'completed' : row.outcome);
+          const reported = reportedAs(outcome);
           return (
             <FormControlLabel
               key={outcome}
@@ -355,6 +490,14 @@ function SettleHeldDialog({
             </Stack>
           )}
         </Stack>
+      )}
+      {confirm && (
+        <FormControlLabel
+          data-settle-confirm
+          control={<Checkbox size="small" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />}
+          label={<Typography sx={{ fontSize: fs.body }}>{confirm}</Typography>}
+          sx={{ m: 0 }}
+        />
       )}
     </FormDialogFrame>
   );
