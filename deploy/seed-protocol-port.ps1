@@ -49,6 +49,11 @@
 #     is pushed out of the zone it held (ADR-097), so a robot can stand idle
 #     through another's work only at a wait node.
 #
+#     With -MovedWaitNode, W2 stands 1 m west, at (2, 23): the same node id at
+#     other coordinates, the layout the layout rollout drill
+#     (deploy/drills/layout_rollout_drill.py) redraws the solution with to see a
+#     robot drive by the new one only once it switched it on.
+#
 #   - with -WorkDone wait_node or stay, the site's choice of where a robot done
 #     with its work goes (ADR-104): to the nearest free wait node, or it waits
 #     where its work ended. The charge seed's one wait node W1 cannot take both
@@ -129,6 +134,7 @@ param(
     [switch]$ChargeDrill,                     # a charger per cell and the wait node W1 (below)
     [switch]$SecondWaitNode,                  # (with -ChargeDrill) the wait node W2 as well (below)
     [switch]$DoorDrill,                       # a door on a lane off cell 1, and a way round it (below)
+    [switch]$MovedWaitNode,                   # (with -CurveDrill) W2 1 m west of where it stands (below)
     [ValidateSet("wait_node", "stay")] [string]$WhenDone = "wait_node", # (with -ChargeDrill) where a charged robot goes
     [ValidateSet("wait_node", "stay")] [string]$WorkDone, # where a robot done with its work goes; left out, as the solution has it
     [ValidateSet("RF", "IR")] [string]$Medium = "RF"
@@ -580,8 +586,9 @@ if ($sol.lifecycle -ne "live") {
         $links += & $both "N3" "W1"
     }
     if ($CurveDrill -or ($ChargeDrill -and $SecondWaitNode)) {
-        # Its way from N1 passes 2.1 m from cell 1's drop dock at N5.
-        $nodes += @{ id = "W2"; position = @{ x = 3; y = 23; theta = 0 }; service_point = $true }
+        # Its way from N1 passes 2.1 m from cell 1's drop dock at N5, 2.0 m moved.
+        $w2x = if ($MovedWaitNode) { 2 } else { 3 }
+        $nodes += @{ id = "W2"; position = @{ x = $w2x; y = 23; theta = 0 }; service_point = $true }
         $links += & $both "N1" "W2"
     }
     if ($ChargeDrill) {

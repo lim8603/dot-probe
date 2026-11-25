@@ -557,6 +557,14 @@ impl Seat {
         let mut held = lock(&self.alarms);
         let alarms = self.feed.reported_alarms(&mut held.unsent);
         let frame = self.feed.frame(&link, &alarms);
+        if let Some(on) = link.layout_switched() {
+            tracing::info!(
+                "fleet link: robot {} switched layout {} ({}) on",
+                link.robot_id(),
+                on.hash,
+                on.map
+            );
+        }
         let sent = *self.up.borrow()
             && self
                 .client
@@ -792,12 +800,12 @@ impl Seat {
                 link.receive_layout(&notice, &bytes)
             };
             match received {
-                Ok(switched) => {
+                Ok(_) => {
                     tracing::info!(
-                        "fleet link: received layout {} ({}){}",
+                        "fleet link: robot {} received layout {} ({})",
+                        self.robot(),
                         bundle.hash,
-                        bundle.map,
-                        if switched { ", switched on" } else { "" }
+                        bundle.map
                     );
                     self.report();
                     failed = false;

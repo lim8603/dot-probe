@@ -2139,6 +2139,66 @@ fn a_new_layout_switches_on_only_once_the_task_is_done() {
     );
 }
 
+/// A robot back on a restarted fleet, still holding a task planned on its old
+/// layout, keeps that layout on and reports the fleet's new current as received
+/// until the fleet's cancel ends the task: standing, at once; driving, once the
+/// runtime stands the robot. Switched on earlier, the held task's node ids would
+/// read the new coordinates. See ADR-087.
+#[test]
+fn a_new_layout_held_off_by_a_task_switches_on_once_a_cancel_ends_it() {
+    let old = layout("f1", 2.0);
+    let new = layout("f1", 5.0);
+    for driving in [false, true] {
+        let mut link = ready(&old);
+        let told = |link: &mut Link| link.layout_switched().map(|on| on.hash);
+        assert_eq!(told(&mut link), Some(old.0.hash.clone()));
+        let run = take(&mut link, &navigate(&task(1), MISSION, &["B"], &old.0));
+        if !driving {
+            link.path_driven(run);
+        }
+        let orders = taken(link.take_init(&pb::InitRobot {
+            layout_current: Some(notice_pb(&new.0)),
+            ..init(&boot().id.to_string(), "e2", 0)
+        }));
+        assert_eq!(orders.fetch, std::slice::from_ref(&new.0));
+        assert!(
+            !link.receive_layout(&new.0, &new.1).unwrap(),
+            "the held task keeps the old layout on"
+        );
+        let held = state(&link);
+        assert_eq!(held.layout_active.unwrap().layout, Some(layout_ref(&old.0)));
+        assert_eq!(
+            held.layout_ready.unwrap().layout,
+            Some(layout_ref(&new.0)),
+            "reported as received"
+        );
+        assert_eq!(told(&mut link), None, "nothing switched on");
+
+        let orders = link
+            .take_interrupt(&interrupt(pb::InterruptKind::CancelTask, &task(1)))
+            .unwrap();
+        assert_eq!(orders.robot.as_slice(), &[RobotOrder::CancelTask]);
+        if driving {
+            assert_eq!(orders.ended, None);
+            assert_eq!(
+                state(&link).layout_active.unwrap().layout,
+                Some(layout_ref(&old.0)),
+                "on until the robot stands"
+            );
+            assert!(link.failed(run, CANCELLED, None, None).is_some());
+        } else {
+            assert!(orders.ended.is_some());
+        }
+        assert_eq!(
+            state(&link).layout_active.unwrap().layout,
+            Some(layout_ref(&new.0)),
+            "driving: {driving}"
+        );
+        assert_eq!(told(&mut link), Some(new.0.hash.clone()));
+        assert_eq!(told(&mut link), None, "told once");
+    }
+}
+
 /// Work at a contact node the layout draws no dock at is refused before anything
 /// moves: the robot has no way into the equipment.
 #[test]

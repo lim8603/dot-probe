@@ -444,6 +444,9 @@ pub struct Link {
     handover_epoch: Option<String>,
     sync_order: SyncOrder,
     layouts: LayoutStore,
+    /// The layout switched on as [`layout_switched`](Self::layout_switched) last
+    /// told it.
+    layout_told: Option<BundleRef>,
     /// The fleet's layout notices by the bundle they name, to fetch from.
     notices: Vec<BundleNotice>,
     /// The hash of the layout update last applied.
@@ -500,6 +503,7 @@ impl Link {
             handover_epoch: None,
             sync_order: SyncOrder::default(),
             layouts: LayoutStore::new(),
+            layout_told: None,
             notices: Vec::new(),
             layout_hash: None,
             settings: None,
@@ -746,6 +750,18 @@ impl Link {
     /// whether the layout switched on changed.
     pub fn settle(&mut self) -> bool {
         self.layouts.settle(!self.frontier.task.is_empty())
+    }
+
+    /// The layout switched on, once each time it changes: a layout switches on
+    /// as it is received, as the fleet names one already received, or as a task
+    /// that held the old one on ends, and the robot's log names it whichever way.
+    pub fn layout_switched(&mut self) -> Option<BundleRef> {
+        let on = self.layouts.active();
+        if on == self.layout_told.as_ref() {
+            return None;
+        }
+        self.layout_told = on.cloned();
+        on.cloned()
     }
 
     /// Answers a dispatch, with the robot's runtime in `duty` and `alarms` raised.
