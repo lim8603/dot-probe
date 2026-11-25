@@ -34,6 +34,7 @@ import {
   holdsWindow,
   MAX_ENDING_DAYS,
   type OrderEndingTally,
+  payloadRows,
   UNFINISHED,
   unfinishedRows,
 } from './orderEndings';
@@ -237,6 +238,8 @@ export default function AnalysisView() {
   const reasons = t('analysis.reasons', { returnObjects: true }) as Record<string, string>;
   // The server's own word where this console has none yet: a new cause still reads as something.
   const wordOf = (key: string) => causes[key] ?? reasons[key] ?? key;
+  // Where a payload was left, in the held list's own words.
+  const places = t('held.places', { returnObjects: true }) as Record<string, string>;
 
   const current = endings.current;
   const totals = current ? endingTotals(current) : null;
@@ -329,6 +332,25 @@ export default function AnalysisView() {
             columns={UNFINISHED}
             columnLabel={(state) => t(`analysis.unfinished.${state}`)}
             rows={current ? unfinishedRows(current, endings.wide) : []}
+            days={shownDays}
+            empty={t('analysis.unfinished.empty')}
+            loading={endings.loading}
+          />
+          <CountCard
+            cardId="payload"
+            title={t('analysis.payload.title')}
+            tip={t('analysis.payload.tip')}
+            keyHead={t('analysis.payload.place')}
+            labelOf={(key) =>
+              key === null
+                ? t('analysis.payload.none')
+                : key === 'named'
+                  ? t('analysis.payload.named')
+                  : (places[key] ?? key)
+            }
+            columns={UNFINISHED}
+            columnLabel={(state) => t(`analysis.unfinished.${state}`)}
+            rows={current ? payloadRows(current, endings.wide) : []}
             days={shownDays}
             empty={t('analysis.unfinished.empty')}
             loading={endings.loading}

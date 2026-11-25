@@ -51,7 +51,7 @@ import type { AlarmLive, FleetEvent, MissionLive, OrderLive, Robot, RobotStatus 
 import { STATUS_TONE, alarmGradeMark, modeIsTrustworthy, modeMark, type ModeMark } from './robotStatus';
 import { alarmSentence, alarmSubject, eventDetail, eventHeadline, formatElapsed } from './alarmText';
 import { HeldList } from './HeldMissions';
-import type { HeldMission, SettleOutcome } from './heldApi';
+import { UNREADABLE_ORDERS_CODE, type HeldMission, type SettleOutcome, type UnreadableOrder } from './heldApi';
 import PayloadChip from './PayloadChip';
 import { payloadMark, robotPayload } from './payloadMemory';
 import RosterChip from './RosterChip';
@@ -175,6 +175,13 @@ export interface OperationsPanelProps {
   held?: HeldMission[] | null;
   onResumeHeld?: (missionId: string) => Promise<void>;
   onSettleHeld?: (missionId: string, outcome: SettleOutcome, place: string | null) => Promise<void>;
+  onRedirectHeld?: (missionId: string, place: string) => Promise<void>;
+  /**
+   * Orders this fleet version cannot read, which wait on a person like held missions and are
+   * counted and listed with them. `null` = not received, or hidden as `held` is.
+   */
+  unreadable?: UnreadableOrder[] | null;
+  onSettleUnreadable?: (orderId: string, outcome: SettleOutcome, place: string | null) => Promise<void>;
   /** Live solution, whose ports the settle dialog suggests for "elsewhere". */
   solutionId?: string | null;
 }
@@ -223,14 +230,24 @@ export default function OperationsPanel({
   held = null,
   onResumeHeld,
   onSettleHeld,
+  onRedirectHeld,
+  unreadable = null,
+  onSettleUnreadable,
   solutionId = null,
 }: OperationsPanelProps) {
   const { t } = useTranslation('fleet');
+  // Held missions and unreadable orders both wait on a person: one count, one list.
+  const waiting = held !== null || unreadable !== null ? (held?.length ?? 0) + (unreadable?.length ?? 0) : null;
 
   const isRoster = filter === 'robot';
   // Held missions stand like active alarms: a list of what is on now, not a timeline.
-  const isHeld = filter === 'order' && statusFilter === 'held' && held !== null;
+  const isHeld = filter === 'order' && statusFilter === 'held' && waiting !== null;
   const heldRobots = useMemo(() => new Set((held ?? []).map((row) => row.robot_id)), [held]);
+  // A held order's own destination, which completes it when its payload is sent there.
+  const destinationOf = useMemo(() => {
+    const byOrder = new Map(orders.map((o) => [o.order_id, o.destination]));
+    return (orderId: string) => byOrder.get(orderId) ?? null;
+  }, [orders]);
 
   // Material for one-line timeline messages: "who" resolves through the roster's serial.
   const robotName = useMemo(() => {
@@ -299,8 +316,8 @@ export default function OperationsPanel({
           { key: 'assigned', label: t('stats.assigned'), value: open.filter(orderIsAssigned).length, action: null, tone: 'success' },
           { key: 'unassigned', label: t('stats.unassigned'), value: open.filter((o) => !orderIsAssigned(o)).length, action: null, tone: 'error' },
         ];
-        if (held !== null) {
-          cells.push({ key: 'held', label: t('held.stat'), value: held.length, action: { kind: 'status', value: 'held' }, tone: held.length > 0 ? 'warning' : 'muted' });
+        if (waiting !== null) {
+          cells.push({ key: 'held', label: t('held.stat'), value: waiting, action: { kind: 'status', value: 'held' }, tone: waiting > 0 ? 'warning' : 'muted' });
         }
         return cells;
       }
@@ -313,7 +330,7 @@ export default function OperationsPanel({
           { key: 'alarm', label: t('stats.alarms'), value: activeAlarms.length, action: { kind: 'chip', to: 'alarm' }, tone: activeAlarms.length > 0 ? 'error' : 'muted' },
         ];
     }
-  }, [filter, allEvents, allRobots, missions, orders, activeAlarms, severityCounts, held, t]);
+  }, [filter, allEvents, allRobots, missions, orders, activeAlarms, severityCounts, waiting, t]);
 
   const primary = PRIMARY_ACTION[filter];
   // The primary action of the all and order tabs opens the order dialog (Fleet `POST /orders`);
@@ -533,9 +550,9 @@ export default function OperationsPanel({
               </Badge>
             );
           }
-          if (key === 'order' && held !== null && held.length > 0) {
+          if (key === 'order' && waiting !== null && waiting > 0) {
             return (
-              <Badge key={key} badgeContent={held.length} color="warning" overlap="circular" data-held-badge>
+              <Badge key={key} badgeContent={waiting} color="warning" overlap="circular" data-held-badge>
                 {chip}
               </Badge>
             );
@@ -641,6 +658,10 @@ export default function OperationsPanel({
             onSelectRobot={onSelectRobot}
             onResume={onResumeHeld ?? (() => Promise.resolve())}
             onSettle={onSettleHeld ?? (() => Promise.resolve())}
+            onRedirect={onRedirectHeld ?? (() => Promise.resolve())}
+            destinationOf={destinationOf}
+            unreadable={unreadable ?? []}
+            onSettleUnreadable={onSettleUnreadable ?? (() => Promise.resolve())}
             solutionId={solutionId}
           />
         ) : filter === 'alarm' && statusFilter === 'active' ? (
@@ -651,6 +672,7 @@ export default function OperationsPanel({
             selectedRobotId={selectedRobotId}
             onSelectRobot={onSelectRobot}
             onSelectDoor={onSelectDoor}
+            onOpenHeld={waiting !== null ? openHeldOrders : undefined}
           />
         ) : (
           <>
@@ -747,7 +769,8 @@ export default function OperationsPanel({
  *
  * No acknowledgement: there is no confirm button and no X. An alarm leaves by itself in the next
  * frame once its condition clears. Clicking a row selects that robot (map and roster follow), or,
- * for a door, picks the door and opens its popup.
+ * for a door, picks the door and opens its popup, or, for the fleet's unreadable orders, opens the
+ * held list where they are settled.
  */
 function ActiveAlarmList({
   alarms,
@@ -756,6 +779,7 @@ function ActiveAlarmList({
   selectedRobotId,
   onSelectRobot,
   onSelectDoor,
+  onOpenHeld,
 }: {
   alarms: AlarmLive[];
   nowMs: number | null;
@@ -763,6 +787,7 @@ function ActiveAlarmList({
   selectedRobotId: string | null;
   onSelectRobot: (robotId: string | null) => void;
   onSelectDoor?: (doorId: string) => void;
+  onOpenHeld?: () => void;
 }) {
   const { t } = useTranslation('fleet');
   const theme = useTheme();
@@ -799,7 +824,9 @@ function ActiveAlarmList({
         const pick = () =>
           alarm.code === DOOR_LEFT_OPEN_CODE && onSelectDoor
             ? onSelectDoor(alarm.source)
-            : onSelectRobot(selected ? null : alarm.source);
+            : alarm.code === UNREADABLE_ORDERS_CODE && onOpenHeld
+              ? onOpenHeld()
+              : onSelectRobot(selected ? null : alarm.source);
         return (
           <Stack
             key={`${alarm.code}@${alarm.source}@${i}`}

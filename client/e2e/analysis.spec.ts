@@ -25,8 +25,8 @@ const TALLIES: Record<number, unknown> = {
     ],
     endings: [
       { state: 'completed', orders: 120 },
-      { state: 'failed', end_reason: 'task_failed', orders: 11 },
-      { state: 'cancelled', end_reason: 'operator_cancel', cancel_kind: 'in_flight', orders: 4 },
+      { state: 'failed', end_reason: 'task_failed', payload: 'on_robot', orders: 11 },
+      { state: 'cancelled', end_reason: 'operator_cancel', cancel_kind: 'in_flight', payload: 'origin', orders: 4 },
     ],
   },
   14: {
@@ -39,8 +39,8 @@ const TALLIES: Record<number, unknown> = {
     ],
     endings: [
       { state: 'completed', orders: 250 },
-      { state: 'failed', end_reason: 'task_failed', orders: 15 },
-      { state: 'cancelled', end_reason: 'operator_cancel', cancel_kind: 'in_flight', orders: 4 },
+      { state: 'failed', end_reason: 'task_failed', payload: 'on_robot', orders: 15 },
+      { state: 'cancelled', end_reason: 'operator_cancel', cancel_kind: 'in_flight', payload: 'origin', orders: 4 },
     ],
   },
 };
@@ -87,6 +87,11 @@ test('analysis - people stepping in and unfinished orders count by cause, beside
   );
   await expect(row(page, 'unfinished', 'task_failed').locator('[data-analysis-change]')).toHaveText('+7');
   await expect(row(page, 'unfinished', 'operator_cancel')).toContainText(ko.held.causes.operator_cancel);
+  // Where the payloads were left, in the held list's words: the ones on a robot are to be found.
+  const aboard = row(page, 'payload', 'on_robot');
+  await expect(aboard).toContainText(ko.held.places.on_robot);
+  await expect(aboard.locator('[data-analysis-change]')).toHaveText('+7');
+  await expect(row(page, 'payload', 'origin')).toContainText(ko.held.places.origin);
   expect(asked).toEqual(expect.arrayContaining([7, 14]));
 
   // Another period asks its own window and the one twice as long.

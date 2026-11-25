@@ -442,23 +442,23 @@
       "solution_operate": "运行解决方案（启动/停止）",
       "solution_promote": "晋级解决方案（上线）",
       "users_manage": "管理用户",
-      "fleet_read": "查看调度",
-      "fleet_manualTask": "下达手动调度任务",
+      "fleet_read": "查看管控",
+      "fleet_manualTask": "下达手动管控任务",
       "robot_read": "查看机器人",
       "robot_manualControl": "手动控制机器人",
       "analysis_read": "查看分析",
       "solution_sw_install": "在主机上安装与更新软件",
       "solution_package_register": "登记软件包与版本",
       "solution_forceStop": "强制停止软件",
-      "fleet_override": "关闭/开启调度对象",
-      "fleet_configRetention": "调度保留设置",
-      "fleet_configComms": "调度通信中断判定设置",
-      "fleet_configSwUpdate": "调度软件更新结果时限设置",
-      "fleet_configDriveStall": "调度行驶停滞监视时间设置",
-      "fleet_configLayoutRollout": "调度布局切换接收设置",
+      "fleet_override": "关闭/开启管控对象",
+      "fleet_configRetention": "管控保留设置",
+      "fleet_configComms": "管控通信中断判定设置",
+      "fleet_configSwUpdate": "管控软件更新结果时限设置",
+      "fleet_configDriveStall": "管控行驶停滞监视时间设置",
+      "fleet_configLayoutRollout": "管控布局切换接收设置",
       "fleet_withdrawWorld": "撤回世界替换预约",
       "fleet_releaseEstop": "解除管控急停",
-      "solution_confirmStop": "无调度确认的停止确认",
+      "solution_confirmStop": "无管控确认的停止确认",
       "settings_write": "更改全局设置",
       "simulation_read": "查看模拟"
     }
@@ -1084,11 +1084,11 @@
       "none": "没有已登记的软件安装实例"
     },
     "fleet": {
-      "title": "调度",
+      "title": "管控",
       "redundancy": "冗余",
-      "slot": "调度 {{n}}",
+      "slot": "管控 {{n}}",
       "main": "主",
-      "mainOf": "将调度 {{n}} 设为主",
+      "mainOf": "将管控 {{n}} 设为主",
       "mainHint": "主 = 首次启动时处于活动状态的一方",
       "default": "服务器设置的地址",
       "choose": "请选择…",
@@ -1106,22 +1106,22 @@
         "backup": "备用"
       },
       "refusal": {
-        "fleet_in_pair_alone": "这是 {{solution}} 冗余对的{{role}}调度 — 若要单独使用，请先关闭 {{solution}} 的冗余",
-        "fleet_in_pair_alone_held": "这是冗余对 {{pair}} 的{{role}}调度 — 该对的调度仍持有租约，请先停止",
-        "fleet_in_other_pair": "该调度属于 {{solution}} 冗余对 — 不能加入其他冗余对",
-        "fleet_used_alone": "解决方案 {{solution}} 单独使用该调度 — 不能组成冗余对",
-        "fleet_same_host": "与调度 1 位于同一主机（{{host}}） — 必须位于不同主机",
-        "fleet_same_install": "与调度 1 为同一安装实例",
-        "fleet_pair_main": "该冗余对的主调度是 {{install}}",
+        "fleet_in_pair_alone": "这是 {{solution}} 冗余对的{{role}}管控 — 若要单独使用，请先关闭 {{solution}} 的冗余",
+        "fleet_in_pair_alone_held": "这是冗余对 {{pair}} 的{{role}}管控 — 该对的管控仍持有租约，请先停止",
+        "fleet_in_other_pair": "该管控属于 {{solution}} 冗余对 — 不能加入其他冗余对",
+        "fleet_used_alone": "解决方案 {{solution}} 单独使用该管控 — 不能组成冗余对",
+        "fleet_same_host": "与管控 1 位于同一主机（{{host}}） — 必须位于不同主机",
+        "fleet_same_install": "与管控 1 为同一安装实例",
+        "fleet_pair_main": "该冗余对的主管控是 {{install}}",
         "fleet_serving": "解决方案 {{solution}} 正在 {{install}} 上运行 — 请先停止该解决方案",
         "fleet_serving_stopping": "解决方案 {{solution}} 仍在 {{install}} 上停止中 — 停止完成后再启动",
-        "fleet_serving_default": "解决方案 {{solution}} 正在服务器设置地址的调度上运行 — 请先停止该解决方案",
-        "fleet_missing": "实机解决方案必须有主调度",
-        "fleet_live_reserved": "背景 {{background}} 的实机调度（{{solution}}）— 请选择其他调度"
+        "fleet_serving_default": "解决方案 {{solution}} 正在服务器设置地址的管控上运行 — 请先停止该解决方案",
+        "fleet_missing": "实机解决方案必须有主管控",
+        "fleet_live_reserved": "背景 {{background}} 的实机管控（{{solution}}）— 请选择其他管控"
       },
-      "missing": "冗余需要选择两个调度",
-      "blockedCreate": "请先修正调度字段再添加",
-      "blockedSave": "请先修正调度字段再保存",
+      "missing": "冗余需要选择两个管控",
+      "blockedCreate": "请先修正管控字段再添加",
+      "blockedSave": "请先修正管控字段再保存",
       "mode": {
         "redundant": "冗余",
         "single": "单独",
@@ -1138,21 +1138,21 @@
         "host": "主机"
       },
       "active": "当前活动",
-      "noActive": "没有调度持有租约",
+      "noActive": "没有管控持有租约",
       "swDrift": "{{host}} 运行的 {{package}} 为 {{installed}}，不是升级时固定的 {{pinned}}",
-      "change": "更改调度",
-      "changed": "已更改调度",
+      "change": "更改管控",
+      "changed": "已更改管控",
       "changeBlocked": {
         "running": "运行中无法更改 — 请先停止",
         "stopping": "停止中无法更改 — 停止完成后再更改",
         "retired": "已归档的解决方案无法更改",
         "editing": "请先完成编辑"
       },
-      "liveReservedHelp": "灰色行为其他实机解决方案的调度，不可选择",
+      "liveReservedHelp": "灰色行为其他实机解决方案的管控，不可选择",
       "origin": {
-        "inherited": "升级 · 接管 {{solution}} 的调度 · {{time}}",
-        "first": "升级 · 首个实机 — 所选调度成为该背景的实机调度 · {{time}}",
-        "default": "升级 · 未选择调度（服务器设置的地址） · {{time}}"
+        "inherited": "升级 · 接管 {{solution}} 的管控 · {{time}}",
+        "first": "升级 · 首个实机 — 所选管控成为该背景的实机管控 · {{time}}",
+        "default": "升级 · 未选择管控（服务器设置的地址） · {{time}}"
       }
     },
     "title": "解决方案管理",
@@ -1204,9 +1204,9 @@
         "follows": "随附",
         "followsValue": "背景固定 · 覆盖层 · 规则 · 仿真场景",
         "chooses": "重新选择",
-        "choosesValue": "调度 · 仿真器",
+        "choosesValue": "管控 · 仿真器",
         "unusable": "不可用",
-        "unusableValue": "{{source}} 的实机调度"
+        "unusableValue": "{{source}} 的实机管控"
       }
     }
   },
@@ -1235,8 +1235,8 @@
       "pending": "合约准备中",
       "legend": "* 合约准备中",
       "confirm": "确认停止",
-      "confirmSub": "{{name}} · 无调度确认",
-      "confirmWarn": "可能仍有调度未能清空的任务。确认会记入审计日志。",
+      "confirmSub": "{{name}} · 无管控确认",
+      "confirmWarn": "可能仍有管控未能清空的任务。确认会记入审计日志。",
       "confirmed": "已确认停止"
     },
     "cloneName": "{{name}}（副本）",
@@ -1254,7 +1254,7 @@
       "editing": "正在编辑 — 请先保存或取消",
       "running": "运行中无法晋级 — 请先停止",
       "retired": "归档的解决方案无法运行",
-      "stopping": "正在停止 — 调度完成进行中的任务后停止"
+      "stopping": "正在停止 — 管控完成进行中的任务后停止"
     },
     "referenceSheet": "导出参照表",
     "referenceSheetHint": "草稿导出的是晋级前的值",
@@ -1465,7 +1465,7 @@
         "solution.promote": "晋级（切换 Live）",
         "solution.retire": "解除 Live（被切换）",
         "solution.clone": "复制创建",
-        "solution.fleet_released": "释放调度（实机调度）"
+        "solution.fleet_released": "释放管控（实机管控）"
       }
     },
     "repin": {
@@ -1513,7 +1513,7 @@
       "deviation_limits_set": "偏离阈值已填写",
       "policy_valid": "策略值在词汇与范围内",
       "policy_keys_known": "策略中无未知键",
-      "live_fleet": "实机调度",
+      "live_fleet": "实机管控",
       "route_connected": "路径图连通",
       "links_unique": "每对节点一条链路",
       "link_speed_positive": "链路速度 > 0",
@@ -1586,13 +1586,13 @@
         "pass": "每个行驶的机器人型号都已填写路径偏离距离和航向误差"
       },
       "policy_valid": {
-        "pass": "策略的所有值都在调度可接受的词汇与范围内"
+        "pass": "策略的所有值都在管控可接受的词汇与范围内"
       },
       "policy_keys_known": {
-        "pass": "策略的所有键都是调度选项"
+        "pass": "策略的所有键都是管控选项"
       },
       "live_fleet": {
-        "pass": "所选调度成为该背景的实机调度"
+        "pass": "所选管控成为该背景的实机管控"
       },
       "links_unique": {
         "pass": "每对节点只有一条链路"
@@ -1622,7 +1622,7 @@
         "pass": "每条链路都能容纳两台最大的机器人"
       },
       "node_pairs_settled": {
-        "pass": "没有停靠或转向的机器人彼此触及安全场的节点对，或调度可将每一对一并占用"
+        "pass": "没有停靠或转向的机器人彼此触及安全场的节点对，或管控可将每一对一并占用"
       },
       "node_pairs_held_together": {
         "pass": "没有停靠或转向的机器人彼此触及安全场的节点对"
@@ -2290,14 +2290,14 @@
         "failureReason": "失败原因",
         "attemptedAt": "开始安装",
         "completedAt": "结束时间",
-        "fleet": "调度已知"
+        "fleet": "管控已知"
       },
       "fleetHeard": "已告知 · {{at}}",
-      "fleetOwed": "正在发送给调度",
+      "fleetOwed": "正在发送给管控",
       "retry": "重新安装",
       "cancel": "取消更新",
       "retryDone": "正在重新安装，结果会显示在此列表中。",
-      "cancelDone": "已取消更新，调度将让机器人恢复作业。",
+      "cancelDone": "已取消更新，管控将让机器人恢复作业。",
       "retryOnlyFailed": "只能重新安装失败的更新",
       "installingLocked": "安装中的更新不能重新安装或取消",
       "settledLocked": "此更新已经结束",
@@ -2838,7 +2838,7 @@
           },
           "s6": {
             "title": "更新失败时",
-            "body": "安装失败时，机器人停在服务点，调度画面出现报警。请重新安装或取消更新。"
+            "body": "安装失败时，机器人停在服务点，管控画面出现报警。请重新安装或取消更新。"
           }
         }
       },
@@ -2890,31 +2890,31 @@
   },
   "server": {
     "gate": {
-      "policy_invalid": "调度拒绝此策略：{{reason}} — 修正该值之前调度不会接受交接",
-      "policy_unknown_keys": "存在不属于任何调度选项的键：{{keys}} — 调度接收策略但不读取这些键",
+      "policy_invalid": "管控拒绝此策略：{{reason}} — 修正该值之前管控不会接受交接",
+      "policy_unknown_keys": "存在不属于任何管控选项的键：{{keys}} — 管控接收策略但不读取这些键",
       "job_templates_without_steps": "{{count}} 个作业模板没有车队可执行的步骤：{{names}} — 至少添加一个步骤，才能用它接收订单",
       "payload_weight_missing": "{{count}} 个载荷没有重量：{{names}} — 机器人按载荷重量决定加减速，并据此判断是否超载；请在载荷主数据中填写重量",
       "payloads_not_declared": "此方案未声明要搬运的载荷 — 请在“组成”页的“载荷”中选择",
       "payload_size_missing": "{{count}} 个载荷无法计算倾覆极限：{{names}} — 没有长、宽和高（或重心高度）时，机器人只按其他极限行驶；请在载荷主数据中填写",
       "model_stance_missing": "{{count}} 个机器人型号无法计算倾覆极限：{{names}} — 没有支撑宽度、载物面高度和车体重心高度时，机器人不计算载货侧翻极限；请在机器人型号主数据中填写",
       "no_carrying_model": "没有分配承载货物的机器人",
-      "job_templates_unusable_steps": "{{count}} 个作业模板含有调度无法执行的步骤：{{names}} — 每个步骤都需要已知的动作和目标，否则调度不会安装该模板",
-      "live_fleet_inherited": "继承当前实机解决方案 {{solution}} 的调度 {{fleet}}",
-      "live_fleet_default": "未选择调度，在服务器设置的地址上运行",
-      "live_fleet_missing": "未选择主调度 — 实机解决方案必须有主调度",
-      "live_fleet_missing_inherited": "当前实机解决方案 {{solution}} 没有主调度 — 请在停止状态下用「更改调度」选择后再升级",
-      "live_fleet_reserved": "{{host}} 是背景 {{background}} 的实机调度（{{solution}}）— 请选择其他调度",
+      "job_templates_unusable_steps": "{{count}} 个作业模板含有管控无法执行的步骤：{{names}} — 每个步骤都需要已知的动作和目标，否则管控不会安装该模板",
+      "live_fleet_inherited": "继承当前实机解决方案 {{solution}} 的管控 {{fleet}}",
+      "live_fleet_default": "未选择管控，在服务器设置的地址上运行",
+      "live_fleet_missing": "未选择主管控 — 实机解决方案必须有主管控",
+      "live_fleet_missing_inherited": "当前实机解决方案 {{solution}} 没有主管控 — 请在停止状态下用「更改管控」选择后再升级",
+      "live_fleet_reserved": "{{host}} 是背景 {{background}} 的实机管控（{{solution}}）— 请选择其他管控",
       "recorded_ports_changed": "要恢复的包中有 {{count}} 个端口此后在设备主数据中被更改：{{ports}} — 回滚按记录的包原样运行。如果现场设备确实被移动或更换，请复制后重新绘制",
       "recorded_ports_unknown": "没有可比较的记录包，未检查端口变化",
       "no_doors": "路线上没有使用门协议的设备",
       "no_door_passers": "未分配带有门介质 PIO 模块的机器人型号，没有机器人通过门",
-      "doors_misdrawn": "未按门绘制的门 {{count}} 个：{{doors}} — 在两侧各放一个由机器人执行的门端口，位于两个不同节点上并用链路相连，门放在两节点之间。调度只会打开并通过这样绘制的门，其他门会在关闭状态下被撞上",
+      "doors_misdrawn": "未按门绘制的门 {{count}} 个：{{doors}} — 在两侧各放一个由机器人执行的门端口，位于两个不同节点上并用链路相连，门放在两节点之间。管控只会打开并通过这样绘制的门，其他门会在关闭状态下被撞上",
       "door_links_unlimited": "无限速的过门链路 {{count}} 条：{{links}} — 请为链路设置使机器人扫描区域保持在门宽之内的速度",
       "door_size_missing": "缺少尺寸的门 {{count}} 个：{{doors}} — 请在门的设备类型中输入宽度（开口宽度）和深度（门扇轨迹）",
       "doors_too_narrow": "比通行机器人窄的门 {{count}} 个：{{doors}} — 门宽必须不小于载货机器人的宽度。请检查门设备类型的宽度（开口宽度）",
       "door_leaf_reaches": "停下的机器人落在门扇轨迹内的节点 {{count}} 个：{{nodes}} — 机器人在距节点到达半径处（门的一侧）停下。请将节点按所示距离移离门，若与相邻节点过近，也请稍微调整其间距",
-      "node_pairs_unsettled": "调度一并占用也无法解决的干涉节点对 {{count}} 个：{{pairs}}（间距 · 两个端口须同时作业的设备，或其中一侧停靠的机器人切断的路线 起点 ↛ 终点）— 请按其链路上最大机器人的旋转直径和侧向余量拉开两个节点",
-      "node_pairs_held": "调度作为一个节点占用的干涉节点对 {{count}} 个 — 两个节点不能同时使用，吞吐量相应下降：{{pairs}}（间距 · 型号）",
+      "node_pairs_unsettled": "管控一并占用也无法解决的干涉节点对 {{count}} 个：{{pairs}}（间距 · 两个端口须同时作业的设备，或其中一侧停靠的机器人切断的路线 起点 ↛ 终点）— 请按其链路上最大机器人的旋转直径和侧向余量拉开两个节点",
+      "node_pairs_held": "管控作为一个节点占用的干涉节点对 {{count}} 个 — 两个节点不能同时使用，吞吐量相应下降：{{pairs}}（间距 · 型号）",
       "wait_nodes_short_for_model": "可等待节点少于机器人数量的机器人型号 {{count}} 个：{{names}}（等待节点/机器人）— 请在更多等待节点或等待区域的「可等待型号」中加入该型号"
     }
   },

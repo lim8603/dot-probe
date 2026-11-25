@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
-import { actRows, changeText, endingTotals, holdsWindow, type OrderEndingTally, unfinishedRows } from './orderEndings';
+import {
+  actRows,
+  changeText,
+  endingTotals,
+  holdsWindow,
+  type OrderEndingTally,
+  payloadRows,
+  unfinishedRows,
+} from './orderEndings';
 
 const tally = (partial: Partial<OrderEndingTally>): OrderEndingTally => ({ days: 7, held_since_ms: 0, acts: [], endings: [], ...partial });
 
@@ -43,6 +51,34 @@ describe('actRows', () => {
       null,
     );
     expect(rows).toEqual([{ key: null, counts: { resumed: 2, settled: 0, redirected: 0 }, total: 3, previous: null }]);
+  });
+});
+
+describe('payloadRows', () => {
+  it('groups the orders that did not finish by where their payload was left, a place not recorded as its own row', () => {
+    const current = tally({
+      endings: [
+        { state: 'completed', payload: 'destination', orders: 120 },
+        { state: 'failed', end_reason: 'task_failed', payload: 'on_robot', orders: 6 },
+        { state: 'cancelled', end_reason: 'upstream_cancel', payload: 'on_robot', orders: 2 },
+        { state: 'failed', end_reason: 'settled_by_person', payload: 'unknown', orders: 3 },
+        { state: 'deadline_exceeded', end_reason: 'deadline_exceeded', orders: 1 },
+      ],
+    });
+    const wide = tally({
+      days: 14,
+      endings: [
+        { state: 'failed', end_reason: 'task_failed', payload: 'on_robot', orders: 10 },
+        { state: 'cancelled', end_reason: 'upstream_cancel', payload: 'on_robot', orders: 2 },
+        { state: 'failed', end_reason: 'settled_by_person', payload: 'unknown', orders: 3 },
+        { state: 'deadline_exceeded', end_reason: 'deadline_exceeded', orders: 1 },
+      ],
+    });
+    expect(payloadRows(current, wide)).toEqual([
+      { key: 'on_robot', counts: { failed: 6, partially_completed: 0, cancelled: 2, deadline_exceeded: 0 }, total: 8, previous: 4 },
+      { key: 'unknown', counts: { failed: 3, partially_completed: 0, cancelled: 0, deadline_exceeded: 0 }, total: 3, previous: 0 },
+      { key: null, counts: { failed: 0, partially_completed: 0, cancelled: 0, deadline_exceeded: 1 }, total: 1, previous: 0 },
+    ]);
   });
 });
 
