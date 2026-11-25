@@ -351,6 +351,9 @@ pub struct RobotRuntime {
     /// The task a cancel came for while the robot turned on the spot: it finishes
     /// the turn, then drops the task. See [`Self::cancel_task`].
     cancel_after_turn: Option<Uuid>,
+    /// The task a cancel came for while the robot drove: it slows to a stand as a
+    /// hold slows it, then drops the task. See [`Self::cancel_task`].
+    cancel_when_still: Option<Uuid>,
     /// The task whose path the follower holds: kept once the path is driven, so
     /// its end stays readable until the next path starts.
     path_task_id: Option<Uuid>,
@@ -523,6 +526,7 @@ impl RobotRuntime {
             measured_velocity: RobotVelocity::ZERO,
             current_task_id: None,
             cancel_after_turn: None,
+            cancel_when_still: None,
             path_task_id: None,
             early_release: None,
             pending_events: Vec::with_capacity(CATALOG.len() + PENDING_EVENTS_HEADROOM),
@@ -1113,10 +1117,11 @@ impl RobotRuntime {
         task_id: Uuid,
         waypoints: Vec<Waypoint>,
     ) -> (Result<(), RobotError>, Vec<Waypoint>) {
-        // A path that comes while a cancel waits on a turn takes over from it, as
-        // it would from the robot the cancel stood: the cancelled task ends first.
-        // The new path's first leg turns the robot from where it faces.
-        if self.cancel_after_turn.is_some()
+        // A path that comes while a cancel waits on a turn or on the robot slowing
+        // takes over from it, as it would from the robot the cancel stood: the
+        // cancelled task ends first. The new path's first leg turns the robot from
+        // where it faces.
+        if (self.cancel_after_turn.is_some() || self.cancel_when_still.is_some())
             && admission::axes(RobotRunState::Idle, self.mode, self.fault).is_ok()
         {
             self.drop_task();
@@ -1214,8 +1219,9 @@ impl RobotRuntime {
         self.work_stage = None;
         self.holds.work = false;
         self.current_task_id = None;
-        // A cancel the robot was finishing a turn for ends with the stop.
-        if let Some(task_id) = self.cancel_after_turn.take() {
+        // A cancel the robot was finishing a turn or slowing down for ends with the
+        // stop.
+        if let Some(task_id) = self.take_waiting_cancel() {
             self.pending_events
                 .push(RuntimeEvent::NavigationCancelled { task_id });
         }
@@ -1313,17 +1319,31 @@ impl RobotRuntime {
     /// A robot turning on the spot finishes the turn first and only then stands, a
     /// turn a safety pause held up included: stopped mid-turn it faces along no
     /// link, where it can set off nowhere without turning again. A cancel while it
-    /// drives a link stands it at once, and a full stop is never put off. See
-    /// ADR-106.
+    /// drives a link starts slowing it at once, at its drive profile's deceleration
+    /// as a hold does, and the task ends once it stands: a cancel is no stop, and
+    /// thrown to a stand the robot would throw its load. A full stop is never put
+    /// off. See ADR-106.
     pub fn cancel_task(&mut self) {
         if self.run == RobotRunState::Navigating
-            && self.turning_on_spot()
             && let Some(task_id) = self.current_task_id
         {
-            self.cancel_after_turn = Some(task_id);
-            return;
+            if self.turning_on_spot() {
+                self.cancel_after_turn = Some(task_id);
+                return;
+            }
+            if !self.current_velocity.is_stopped() {
+                self.cancel_when_still = Some(task_id);
+                return;
+            }
         }
         self.drop_task();
+    }
+
+    /// The task a cancel waits on a turn or on the robot slowing for, taken.
+    fn take_waiting_cancel(&mut self) -> Option<Uuid> {
+        let turn = self.cancel_after_turn.take();
+        let still = self.cancel_when_still.take();
+        turn.or(still)
     }
 
     /// Whether the follower's last command turned the robot on the spot, moving it
@@ -1337,6 +1357,7 @@ impl RobotRuntime {
     /// cancelled.
     fn drop_task(&mut self) {
         self.cancel_after_turn = None;
+        self.cancel_when_still = None;
         self.path_follower.clear();
         self.path_command = None;
         self.work_stage = None;
@@ -1842,9 +1863,9 @@ impl RobotRuntime {
             if self.stop_rises_to(due) {
                 self.start_warning.stand();
                 self.halt();
-                // A cancel the robot was finishing a turn for ends where the stop
-                // holds it.
-                if self.cancel_after_turn.is_some() {
+                // A cancel the robot was finishing a turn or slowing down for ends
+                // where the stop holds it.
+                if self.cancel_after_turn.is_some() || self.cancel_when_still.is_some() {
                     self.drop_task();
                 }
                 self.latch(due);
@@ -1878,15 +1899,13 @@ impl RobotRuntime {
             RobotRunState::Navigating => {
                 if self.step_path() {
                     // The path ended: completed, or dropped at a leg it cannot drive.
-                } else if let Some(mode) = pause_hold.or((!self.mode.is_automatic()
-                    || self.holds.fleet
-                    || self.holds.work)
-                    .then_some(StopMode::Decelerate))
+                } else if let Some(mode) =
+                    pause_hold.or(self.slows_to_stand().then_some(StopMode::Decelerate))
                 {
-                    // Paused, a person turned the operating switch off automatic, or
-                    // the fleet or the robot's own work holds it: stand still on the
-                    // path, task kept, and go on once the pause clears, the switch is
-                    // back on automatic and every hold lets it go.
+                    // Paused, the operating switch off automatic, a hold, or a cancel:
+                    // stand still on the path, task kept, and go on once the pause
+                    // clears, the switch is back on automatic and every hold lets it
+                    // go. A cancel's task ends once the robot stands.
                     match mode {
                         StopMode::Immediate => self.halt(),
                         StopMode::Decelerate => {
@@ -1941,6 +1960,16 @@ impl RobotRuntime {
         self.move_wheels(delta_ms, dt);
     }
 
+    /// Whether the robot slows to a stand on its path at its deceleration, short of
+    /// a safety pause: the operating switch is off automatic, the fleet or its own
+    /// work holds it, or a cancel waits for it to stand.
+    fn slows_to_stand(&self) -> bool {
+        !self.mode.is_automatic()
+            || self.holds.fleet
+            || self.holds.work
+            || self.cancel_when_still.is_some()
+    }
+
     /// Advances along the path and ends the task once it is complete, or at a leg
     /// the robot found it cannot drive. Returns whether the task ended.
     fn step_path(&mut self) -> bool {
@@ -1951,6 +1980,15 @@ impl RobotRuntime {
             // A cancel waits only for the turn: no leg is taken up meanwhile.
             let (x, y, theta) = (self.odometry.x(), self.odometry.y(), self.odometry.theta());
             if self.path_follower.turn_finished(x, y, theta) {
+                self.drop_task();
+                return true;
+            }
+            return false;
+        }
+        if self.cancel_when_still.is_some() {
+            // A cancel slowing the robot ends the task once it stands; no leg is
+            // taken up meanwhile, nor the path's end reached as a completion.
+            if velocity.is_stopped() {
                 self.drop_task();
                 return true;
             }
@@ -2701,6 +2739,12 @@ mod tests {
         rt.tick(100);
 
         rt.cancel_task();
+        for _ in 0..100 {
+            if rt.run_state() == RobotRunState::Idle {
+                break;
+            }
+            rt.tick(20);
+        }
         assert_eq!(rt.run_state(), RobotRunState::Idle);
         assert!(rt.current_velocity().is_stopped());
     }
@@ -2769,10 +2813,8 @@ mod tests {
         assert!(moved < 1e-6, "stood where it turned, moved {moved} m");
     }
 
-    /// A cancel while the robot drives stands it at once.
-    #[test]
-    fn a_cancel_while_driving_stands_the_robot_at_once() {
-        let mut rt = make_runtime();
+    /// A robot under way at `speed` m/s along a straight path, and its task.
+    fn under_way(rt: &mut RobotRuntime, speed: f64) -> Uuid {
         let task_id = Uuid::new_v4();
         rt.start_navigation(
             &TaskSpec::new(task_id, "navigate"),
@@ -2781,13 +2823,70 @@ mod tests {
         .unwrap();
         for _ in 0..200 {
             rt.tick(20);
-            if rt.current_velocity().linear > 0.2 {
+            if rt.current_velocity().linear > speed {
                 break;
             }
         }
-        assert!(rt.current_velocity().linear > 0.2, "under way");
+        assert!(rt.current_velocity().linear > speed, "under way");
+        task_id
+    }
+
+    /// A cancel while the robot drives slows it to a stand at its drive profile's
+    /// deceleration, on the way it drives, and names the task cancelled once it
+    /// stands: a cancel is no stop, and a robot thrown to a stand at once would
+    /// throw its load.
+    #[test]
+    fn a_cancel_while_driving_slows_the_robot_to_a_stand_at_its_deceleration() {
+        let mut rt = make_runtime();
+        let task_id = under_way(&mut rt, 0.6);
+        let profile = crate::types::DriveProfile::for_method(DriveMethod::Straight);
+        let decel = profile.linear_decel;
+        let v0 = rt.current_velocity().linear;
+        let (x0, y0) = (rt.odometry.x(), rt.odometry.y());
 
         rt.cancel_task();
+        assert_eq!(rt.run_state(), RobotRunState::Navigating, "still slowing");
+        let mut last = v0;
+        let mut ended = false;
+        for _ in 0..500 {
+            let events = rt.tick(20);
+            let v = rt.current_velocity().linear;
+            // Below the profile's least speed the shaper stands the robot.
+            let snapped = v == 0.0 && last <= profile.min_linear_speed + decel * 0.02;
+            assert!(
+                snapped || last - v <= decel * 0.02 * 1.01 + 1e-9,
+                "slowed {} m/s in a tick, past {decel} m/s2",
+                last - v
+            );
+            last = v;
+            if cancelled(&events, task_id) {
+                ended = true;
+                break;
+            }
+        }
+        assert!(ended, "cancelled once the robot stands");
+        assert_eq!(rt.run_state(), RobotRunState::Idle);
+        assert!(rt.current_velocity().is_stopped());
+        let stopping = v0 * v0 / (2.0 * decel);
+        let went = (rt.odometry.x() - x0).hypot(rt.odometry.y() - y0);
+        assert!(
+            went >= 0.9 * stopping && went <= stopping + v0 * 0.04,
+            "stood {went} m on from {v0} m/s, {stopping} m expected"
+        );
+    }
+
+    /// An emergency stop while a cancel slows the robot stops it at once, and the
+    /// cancel ends with the stop.
+    #[test]
+    fn an_emergency_stop_while_a_cancel_slows_the_robot_stops_at_once() {
+        let mut rt = make_runtime();
+        let task_id = under_way(&mut rt, 0.6);
+        rt.cancel_task();
+        rt.tick(20);
+        assert!(rt.current_velocity().linear > 0.3, "slowing");
+
+        rt.emergency_stop();
+        assert_eq!(rt.fault(), RobotFaultState::EmergencyStop);
         assert_eq!(rt.run_state(), RobotRunState::Idle);
         assert!(rt.current_velocity().is_stopped());
         assert!(cancelled(&rt.drain_events(), task_id));
@@ -6331,7 +6430,8 @@ mod tests {
 
         rt.cancel_task();
         rt.set_drive_limits(payload_limits(&rt, vec![]));
-        for _ in 0..500 {
+        // The cancel slows the robot at the payload's gentle deceleration.
+        for _ in 0..5000 {
             rt.set_field_report(rt.requested_field_set(), 0);
             rt.tick_into(
                 20,
@@ -6339,7 +6439,12 @@ mod tests {
                 &ActiveAlarms::NONE,
                 |_| {},
             );
+            if rt.run_state() == RobotRunState::Idle {
+                break;
+            }
         }
+        assert_eq!(rt.run_state(), RobotRunState::Idle, "stands");
+        rt.tick(20);
         let task = TaskSpec::new(Uuid::new_v4(), "navigate");
         rt.start_navigation(&task, vec![Waypoint::new(100.0, 0.0)])
             .unwrap();
