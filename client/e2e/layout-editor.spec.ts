@@ -923,9 +923,18 @@ test('layout editor - field adjustment: box pick, dock align, drag together, arr
   await waitForNodeHitTestable(page, await worldToScreen(page, [10, 10]));
   const undo = page.getByRole('button', { name: '되돌리기' });
 
+  // The editor opens fitted to the whole map, where these three nodes sit a few pixels apart and a
+  // box round them is too small to count as a drag: frame the nodes first.
+  await page.evaluate(() => {
+    const hook = (window as unknown as { __probeLayoutTest: { map: { getView(): { fit(extent: number[], options: object): void } } } })
+      .__probeLayoutTest;
+    hook.map.getView().fit([0, 0, 50, 40], { padding: [80, 80, 80, 80] });
+  });
+  await page.waitForTimeout(300);
+
   // Shift + drag draws a box: a and b are picked, c outside it is not.
-  const corner1 = await worldToScreen(page, [5, 5]);
-  const corner2 = await worldToScreen(page, [25, 15]);
+  const corner1 = await worldToScreen(page, [25, 15]);
+  const corner2 = await worldToScreen(page, [5, 5]);
   await page.keyboard.down('Shift');
   await drag(page, corner1, corner2);
   await page.keyboard.up('Shift');
