@@ -66,7 +66,7 @@ describe('transformCommand', () => {
       },
     ],
     equipments: [{ id: 'e', equipment_type: 'Charger', pose: { x: 1, y: 1, theta: 0 } }],
-    zones: [{ id: 'z', name: 'z', taxonomy: 'traffic', polygon: [[0, 0], [1, 0], [1, 1]] } as OverlayDocument['zones'][number]],
+    zones: [{ id: 'z', name: 'z', taxonomy: 'route', polygon: [[0, 0], [1, 0], [1, 1]] } as OverlayDocument['zones'][number]],
   };
   const quarter = { dx: 0, dy: 0, angleRad: Math.PI / 2, pivot: { x: 0, y: 0 } };
 
