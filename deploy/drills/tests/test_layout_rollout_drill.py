@@ -88,6 +88,26 @@ class LogsTest(unittest.TestCase):
         self.assertIsNone(drill.last_on(lines, C2_ID), "another robot's line is not this one's")
 
 
+class StartTest(unittest.TestCase):
+    """The robots the drill starts on: a capability the seed declares and a robot
+    does not report fails the start, naming the robot and the capability."""
+
+    def world(self, alarms):
+        w = drill.World(still_s=60)
+        w.say = lambda _what: None
+        w.take(0.0, {"robots": [{"serial_number": "C1", "robot_id": C1_ID}], "alarms": alarms})
+        return w
+
+    def test_a_capability_missing_fails_the_start_and_names_it(self):
+        w = self.world([{"source": C1_ID, "code": "robot_capability_missing", "grade": "warning",
+                         "params": {"capabilities": "charge_contactor"}}])
+        self.assertEqual(drill.missing_capabilities(w), ["C1 does not report charge_contactor"])
+
+    def test_other_alarms_do_not(self):
+        w = self.world([{"source": C1_ID, "code": "robot_layout_not_taken", "grade": "warning"}])
+        self.assertEqual(drill.missing_capabilities(w), [])
+
+
 class RolloutOrderTest(unittest.TestCase):
     """The order judged from the lines: reserve, receive, swap, switch on."""
 

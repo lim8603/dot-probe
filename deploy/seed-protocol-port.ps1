@@ -310,31 +310,36 @@ $model = Ensure "/robot-models" "name" "$name-amr" @{
     path_deviation_mm     = 500
     heading_deviation_deg = 45
 }
+# The model declares what this run's robots are fitted with, no more: the fleet
+# raises robot_capability_missing for a declared capability a robot does not
+# report, and robot-sim's dev-amr.toml fits no charge contactor. -ChargeDrill
+# adds the charger's medium and the contactor: the fleet sends a robot to a direct
+# charger only when its roster declares both and the robot reports the contactor
+# (the charge drill starts robot-sim on dev-amr-charge.toml). The model is the
+# one every run of this script shares, so a capability an earlier run declared and
+# this one does not is taken off again. Saving the model resyncs the roster of a
+# running solution's fleet, so the fleet takes the change at once.
+$fitted = @("navigation", "load_handling", $sensing, $pio)
+if ($ChargeDrill) { $fitted += @("pio_ir", "charge_contactor") }
+$fitted = @($fitted | Select-Object -Unique)
+$declared = @($model.capabilities)
+$adding = @($fitted | Where-Object { $declared -notcontains $_ })
+$dropping = @($declared | Where-Object { $fitted -notcontains $_ })
 $noLimits = ($null -eq $model.path_deviation_mm) -or ($null -eq $model.heading_deviation_deg)
-if ((@($model.capabilities) -notcontains $sensing) -or $noLimits) {
+if ($adding.Count -or $dropping.Count -or $noLimits) {
     # The update replaces the whole model, so the rest goes back as it was.
-    Info "declaring that $($model.name) senses its payload and how far it may stray"
     $body = @{}
     foreach ($field in $model.PSObject.Properties) { $body[$field.Name] = $field.Value }
-    if (@($model.capabilities) -notcontains $sensing) {
-        $body.capabilities = @(@($model.capabilities) + $sensing)
+    if ($adding.Count -or $dropping.Count) {
+        if ($adding.Count) { Info "declaring that $($model.name) fits $($adding -join ', ')" }
+        if ($dropping.Count) { Info "declaring that $($model.name) no longer fits $($dropping -join ', ')" }
+        $body.capabilities = $fitted
     }
     if ($noLimits) {
+        Info "declaring how far $($model.name) may stray"
         $body.path_deviation_mm = 500
         $body.heading_deviation_deg = 45
     }
-    $model = Api PUT "/robot-models/$($model.id)" $body
-}
-# -ChargeDrill: the fleet sends a robot to a direct charger only when its roster
-# declares the charger's medium and a charge contactor, and the robot reports the
-# contactor fitted.
-$chargeCaps = @("pio_ir", "charge_contactor")
-$missingCaps = @($chargeCaps | Where-Object { @($model.capabilities) -notcontains $_ })
-if ($ChargeDrill -and $missingCaps.Count) {
-    Info "declaring that $($model.name) fits $($missingCaps -join ' and ')"
-    $body = @{}
-    foreach ($field in $model.PSObject.Properties) { $body[$field.Name] = $field.Value }
-    $body.capabilities = @(@($model.capabilities) + $missingCaps)
     $model = Api PUT "/robot-models/$($model.id)" $body
 }
 # -DriveLimits: what the drive-limits drill carries (ADR-099). The model's tuning and

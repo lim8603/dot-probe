@@ -34,7 +34,9 @@ went live with robots that wait where their work ended and W2 where it stands:
 
 The drill neither starts nor stops the stack. It redraws the solution itself
 (scene 2) and leaves it live with W2 moved: a run after it seeds again as above
-first. The robots must stand idle when it starts; between the scenes CONDUIT-02
+first. The robots must stand idle when it starts, with no robot_capability_missing
+standing: a model that declares a capability the robots do not report, as one a
+charge drill's seed declared once did, keeps work from them. Between the scenes CONDUIT-02
 waits at W1, off CONDUIT-01's way and drawn alike by both layouts, and CONDUIT-01
 at N1, which both draw alike too, so neither stands off the new one as the world
 swaps. Not both at their start nodes: a robot standing idle in the work area is
@@ -61,6 +63,7 @@ SEED_FLAGS = ["-Plaintext", "-Redraw", "-CurveDrill", "-WorkDone", "stay"]
 # Where W2 stands on the seed and on the redrawn one.
 W2_BEFORE, W2_MOVED = (3.0, 23.0), (2.0, 23.0)
 NOT_TAKEN = "robot_layout_not_taken"
+CAPABILITY_MISSING = "robot_capability_missing"
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
@@ -155,6 +158,14 @@ def to_w2(w: World, timeout_s: float, at: tuple[float, float], other: tuple[floa
     return f + home(w, timeout_s, HOMES)
 
 
+def missing_capabilities(w: World) -> list[str]:
+    """Each robot a capability the seed's model declares is missing on: the seed
+    and the robots robot-sim runs do not match, and the drill would judge a fleet
+    that keeps work from them."""
+    return [f"{serial} does not report {params.get('capabilities', '?')}"
+            for serial, params in w.standing_of(CAPABILITY_MISSING)]
+
+
 def not_taken(w: World, raised_from: int) -> list[str]:
     return [f"{NOT_TAKEN} raised on {s} at {t:.1f} s"
             for t, s, code, _ in w.raised[raised_from:] if code == NOT_TAKEN]
@@ -184,6 +195,10 @@ def main() -> int:
         busy = {s: w.robot.get(s, {}).get("current_task") for s in (C1, C2)}
         sys.exit(f"FAIL: the robots do not stand idle ({busy}): "
                  "seed -WorkDone stay and start the stack with -ResetLedger")
+    missing = missing_capabilities(w)
+    if missing:
+        sys.exit(f"FAIL: {CAPABILITY_MISSING} stands: {'; '.join(missing)}. The seed's model "
+                 "declares what the robots are not fitted with: seed again as below")
     ids = {s: w.robot_id(s) for s in (C1, C2)}
     results: list[tuple[str, list[str]]] = []
 
