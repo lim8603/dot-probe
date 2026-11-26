@@ -5,6 +5,7 @@
  * (`bucket_ms` and `{ index, count, top_grade, event }` per bucket), so the server's buckets and
  * the ones folded here from live events draw the same way. See ADR-042.
  */
+import { recordedWallMs } from './fleetOpsHistory';
 import type { FleetEvent } from './fleetTypes';
 import { alarmGradeRank, isRaisedAlarm } from './fleetSlice';
 
@@ -42,6 +43,46 @@ function urgency(event: FleetEvent): number {
   const level = markLevel(event);
   if (level === 'alarm') return 10 + alarmGradeRank(event.severity);
   return level === 'done' ? 1 : 0;
+}
+
+/** A track's marks: buckets of `bucketMs` counted from `originMs`, on the track's axis. */
+export interface MarkTrack {
+  originMs: number;
+  bucketMs: number;
+  buckets: MarkBucket[];
+}
+
+/**
+ * The bucket grid for a track of `lengthMs` ending at `nowMs`: its origin a whole bucket at or before
+ * the track's start, and enough buckets to reach a minute past now, so live events keep landing on
+ * it until it is read again.
+ */
+export function markGrid(nowMs: number, lengthMs: number): { originMs: number; bucketMs: number; count: number } {
+  const bucketMs = markBucketMs(lengthMs);
+  const originMs = Math.floor((nowMs - lengthMs) / bucketMs) * bucketMs;
+  const count = Math.ceil((nowMs + 60_000 - originMs) / bucketMs);
+  return { originMs, bucketMs, count };
+}
+
+/**
+ * Joins two sets of buckets on one grid: counts add up, and the more urgent event, the newer of
+ * equals, stands for the bucket.
+ */
+export function mergeMarks(a: readonly MarkBucket[], b: readonly MarkBucket[]): MarkBucket[] {
+  const byIndex = new Map<number, MarkBucket>(a.map((bucket) => [bucket.index, bucket]));
+  for (const bucket of b) {
+    const held = byIndex.get(bucket.index);
+    if (!held) {
+      byIndex.set(bucket.index, bucket);
+      continue;
+    }
+    const heldRank = urgency(held.event);
+    const rank = urgency(bucket.event);
+    const at = (e: FleetEvent) => recordedWallMs(e) ?? e.sim_time_ms;
+    const lead = rank > heldRank || (rank === heldRank && at(bucket.event) > at(held.event)) ? bucket : held;
+    byIndex.set(bucket.index, { ...lead, index: bucket.index, count: held.count + bucket.count });
+  }
+  return [...byIndex.values()].sort((x, y) => x.index - y.index);
 }
 
 /** The shortest listed bucket length that cuts `spanMs` into at most `buckets` buckets. */

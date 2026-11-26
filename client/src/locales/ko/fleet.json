@@ -941,6 +941,9 @@
     "speedAria": "재생 배속",
     "scrubAria": "되감기 타임라인",
     "moreEvents": "같은 칸에 {{n}}건 더",
+    "runStarted": "{{time}} 관제 다시 시작",
+    "recordResumed": "{{time}} 기록 다시 이어짐",
+    "spanEnded": "기록이 여기서 끊깁니다 — 재생하면 다음 기록부터",
     "eventMarks": "타임라인 이벤트",
     "unavailable": "되감기를 사용할 수 없습니다 — 관제 서버에 녹화가 켜져 있지 않습니다",
     "loadFailed": "되감기 창을 불러오지 못했습니다"

@@ -21,7 +21,14 @@ import type {
 } from './fleetTypes';
 import { loggedOut } from '../auth/authSlice';
 import { toRobotStatus } from './fleetTypes';
-import { frameAt, type RewindFrame, type RewindWindow } from './fleetRewind';
+import {
+  frameAtWall,
+  playableAt,
+  spanAt,
+  type RecordedSpan,
+  type RewindFrame,
+  type RewindWindow,
+} from './fleetRewind';
 import { newestFirst, placedOnFrameWall, type OpsSeverityCounts } from './fleetOpsHistory';
 
 /**
@@ -143,17 +150,25 @@ export type RewindSpeed = 1 | 2 | 4;
  * **The modes are exclusive.** While not `live`, the screen reads replayed frames from `frames`, and
  * live frames that keep arriving only update the entities behind it. Live data is not blocked; the
  * display source switches, which is why returning to live resyncs to the latest at once.
- * `windowStartMs..windowEndMs` is the **timeline** (the recording's range from the manifest, with
- * the right end at "now" when entering), and `frames` is the **window buffer** around the playhead;
- * the full history is never loaded on the client.
+ * `windowStartMs..windowEndMs` is the **track**, a wall-clock span as long as the recording is kept
+ * and ending at "now" when entering, and `frames` is the **window buffer** around the playhead; the
+ * full history is never loaded on the client. Every time here is wall-clock epoch ms: the sim clock
+ * restarts with each fleet run, so only the wall clock lays several runs on one track.
  */
 export interface RewindState {
   mode: RewindMode;
   speed: RewindSpeed;
-  /** Playhead in sim ms; meaningless in `live` mode. */
+  /** Playhead, wall-clock epoch ms; meaningless in `live` mode. */
   playheadMs: number;
   windowStartMs: number;
   windowEndMs: number;
+  /** The stretches the recording holds on the track, oldest first; the playhead stays inside them. */
+  spans: RecordedSpan[];
+  /**
+   * Playback reached the end of a stretch with more recorded later, and paused there: the next
+   * play starts the following stretch. A run ended, or nothing was recorded for a while.
+   */
+  atSpanEnd: boolean;
   /** Frames, oldest first: the window buffer around the playhead (the display source). */
   frames: RewindFrame[];
   /** Events carried by the buffered frames, oldest first; the timeline markers. */
@@ -171,6 +186,8 @@ const initialRewind: RewindState = {
   playheadMs: 0,
   windowStartMs: 0,
   windowEndMs: 0,
+  spans: [],
+  atSpanEnd: false,
   frames: [],
   events: [],
   showEventMarks: true,
@@ -632,17 +649,21 @@ const fleetSlice = createSlice({
 
     /**
      * Manifest arrived = rewind entered (ADR-042: entering needs the **shape** of the recording, not
-     * frames). The timeline stands, **paused 6 s back from the right end** (or at the clicked track
-     * point). The frame window follows; `loading` covers the gap.
+     * frames). The track stands, **paused 6 s back from the right end** (or at the clicked track
+     * point, moved to where the recording holds it). The frame window follows; `loading` covers the
+     * gap.
      */
-    rewindEntered(state, action: PayloadAction<{ fromMs: number; toMs: number; atMs?: number }>) {
-      const { fromMs, toMs, atMs } = action.payload;
+    rewindEntered(
+      state,
+      action: PayloadAction<{ fromMs: number; toMs: number; spans: RecordedSpan[]; atMs?: number }>,
+    ) {
+      const { fromMs, toMs, spans, atMs } = action.payload;
+      const wanted = Math.min(toMs, Math.max(fromMs, atMs ?? toMs - REWIND_ENTRY_BACK_MS));
       state.rewind.windowStartMs = fromMs;
       state.rewind.windowEndMs = toMs;
-      state.rewind.playheadMs = Math.min(
-        toMs,
-        Math.max(fromMs, atMs ?? toMs - REWIND_ENTRY_BACK_MS),
-      );
+      state.rewind.spans = spans;
+      state.rewind.atSpanEnd = false;
+      state.rewind.playheadMs = playableAt(spans, wanted) ?? wanted;
       state.rewind.frames = [];
       state.rewind.events = [];
       state.rewind.mode = 'paused';
@@ -669,22 +690,33 @@ const fleetSlice = createSlice({
      * Scrubbing or an event marker click: clamped into the timeline, and playback continues if it was
      * playing. **Within 1 s of the right end it snaps to live**; keeping less than a second of past in
      * rewind mode would only make the mode signal loud while the screen equals live. Scrubbing outside
-     * the buffer is not blocked here; the player fetches the window.
+     * the buffer is not blocked here; the player fetches the window. A point where nothing was
+     * recorded moves to the start of the next recorded stretch.
      */
     rewindScrubbed(state, action: PayloadAction<number>) {
       if (state.rewind.windowEndMs === 0) return;
-      const { windowStartMs, windowEndMs } = state.rewind;
+      const { windowStartMs, windowEndMs, spans } = state.rewind;
       if (action.payload >= windowEndMs - REWIND_LIVE_SNAP_MS) {
         resetRewind(state);
         return;
       }
-      state.rewind.playheadMs = Math.min(windowEndMs, Math.max(windowStartMs, action.payload));
+      const clamped = Math.min(windowEndMs, Math.max(windowStartMs, action.payload));
+      state.rewind.playheadMs = playableAt(spans, clamped) ?? clamped;
+      state.rewind.atSpanEnd = false;
       if (state.rewind.mode === 'live') state.rewind.mode = 'paused';
     },
 
-    /** Play / pause. Pressing play at the right end resumes there, not from the start. */
+    /**
+     * Play / pause. Pressing play at the right end resumes there, not from the start; pressing it
+     * where playback paused at a stretch's end starts the next stretch.
+     */
     rewindModeSet(state, action: PayloadAction<'paused' | 'playing'>) {
       if (state.rewind.windowEndMs === 0) return;
+      if (action.payload === 'playing' && state.rewind.atSpanEnd) {
+        const next = state.rewind.spans.find((s) => s.fromMs > state.rewind.playheadMs);
+        if (next) state.rewind.playheadMs = next.fromMs;
+        state.rewind.atSpanEnd = false;
+      }
       state.rewind.mode = action.payload;
     },
 
@@ -695,15 +727,27 @@ const fleetSlice = createSlice({
     /**
      * Playback tick: advances by elapsed real time (ms) times speed. **Reaching the right end returns
      * to live automatically**: playback caught up with "now", and live already holds the latest frame.
+     * Reaching the end of a stretch with more recorded later **pauses there**: a run ended or the
+     * recording broke off, and playing on through the empty time would show a still screen as if
+     * nothing happened.
      */
     rewindAdvanced(state, action: PayloadAction<number>) {
       if (state.rewind.mode !== 'playing') return;
-      const next = state.rewind.playheadMs + action.payload * state.rewind.speed;
-      if (next >= state.rewind.windowEndMs) {
+      const { playheadMs, spans, windowEndMs } = state.rewind;
+      const next = playheadMs + action.payload * state.rewind.speed;
+      if (next >= windowEndMs) {
         resetRewind(state);
-      } else {
-        state.rewind.playheadMs = next;
+        return;
       }
+      const span = spanAt(spans, playheadMs);
+      const later = span !== null && spans.some((s) => s.fromMs > span.toMs);
+      if (span && later && next > span.toMs) {
+        state.rewind.playheadMs = span.toMs;
+        state.rewind.mode = 'paused';
+        state.rewind.atSpanEnd = true;
+        return;
+      }
+      state.rewind.playheadMs = next;
     },
 
     /** Returns to live: drops the window and switches the display source back to the fanout. */
@@ -773,7 +817,7 @@ export const robotsSelectors = robotsAdapter.getSelectors(
 export function rewindFrame(state: FleetSliceRoot): RewindFrame | null {
   const { rewind } = state.fleet;
   if (rewind.mode === 'live') return null;
-  return frameAt(rewind.frames, rewind.playheadMs);
+  return frameAtWall(rewind.frames, rewind.playheadMs);
 }
 
 /** Displayed pose: measured first, otherwise the manual seed. */

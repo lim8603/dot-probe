@@ -12,45 +12,39 @@ import { useTranslation } from 'react-i18next';
 
 import { fs } from '../../theme/tokens';
 import { MAP_INSET, mapSurface } from '../layout/mapChrome';
-import { REWIND_ACCENT, localClock, localShort, rewindClock } from './fleetRewind';
+import { REWIND_ACCENT, localClock, localShort, type RecordedSpan } from './fleetRewind';
 import type { RewindMode, RewindSpeed } from './fleetSlice';
-import type { FleetEvent } from './fleetTypes';
-import { bucketMarks, markBucketMs, type MarkBucket } from './rewindMarks';
+import type { MarkBucket, MarkTrack } from './rewindMarks';
 import { eventDetail, eventHeadline } from './alarmText';
+import { recordedWallMs } from './fleetOpsHistory';
 
-/** Window length in ms the track assumes while live until the recording's own span is known. */
+/** Track length in ms while live until the recording says how long it keeps. */
 const LIVE_TRACK_SPAN_MS = 600_000;
-
-/** `h:mm` for the track end labels (no seconds). */
-function shortClock(ms: number): string {
-  const total = Math.max(0, Math.floor(ms / 1000));
-  return `${Math.floor(total / 3600)}:${String(Math.floor((total % 3600) / 60)).padStart(2, '0')}`;
-}
 
 export interface RewindBarProps {
   mode: RewindMode;
   speed: RewindSpeed;
+  /** Playhead, wall-clock epoch ms. */
   playheadMs: number;
   windowStartMs: number;
   windowEndMs: number;
-  /** Latest live sim time, for the "now" label and the held counter; null before the first frame. */
+  /** Wall clock of the latest live frame, for the "now" label and the held counter; null before it. */
   liveNowMs: number | null;
   /**
-   * Sim span the recording holds, for the track while live; null until known. It changes only
-   * when the recording is read again, so the event ticks do not move on every frame.
+   * How long the track is while live, ms: the retention the recording keeps; null until read. It
+   * changes only when the recording is read again, so the marks do not move on every frame.
    */
-  liveSpanMs?: number | null;
+  trackLengthMs?: number | null;
+  /** The stretches the recording holds on the track; the rest is drawn as nothing recorded. */
+  spans?: RecordedSpan[];
+  /** Playback paused at the end of a stretch with more recorded later. */
+  atSpanEnd?: boolean;
   /** Whether the monitoring socket is connected; when not, the live cues (green, "now", hint) are dropped. */
   connected?: boolean;
-  /**
-   * Converts sim time to wall-clock epoch ms, so labels show local time.
-   * Returning null (wall clock unknown, old frames) falls back to the sim clock.
-   */
-  toWall?: (simMs: number) => number | null;
   /** Runtime robot_id to display name (serial) for the tooltip's "who"; UUIDs are never shown. */
   robotName?: (robotId: string) => string | null;
-  /** Events marked on the track: the window's events during rewind, the recent timeline when live. */
-  events: FleetEvent[];
+  /** Event marks on the track, folded into buckets; null draws none. */
+  marks: MarkTrack | null;
   showEventMarks: boolean;
   loading: boolean;
   /** Enters rewind from live; with `atMs`, scrubs there once the window is loaded. */
@@ -96,7 +90,7 @@ const TickMark = memo(function TickMark({
   const { t } = useTranslation('fleet');
   const theme = useTheme();
   const { event, level, count } = bucket;
-  const at = event.sim_time_ms;
+  const at = recordedWallMs(event) ?? event.sim_time_ms;
   const color =
     level === 'alarm'
       ? theme.palette.error.main
@@ -171,11 +165,12 @@ export default function RewindBar({
   windowStartMs,
   windowEndMs,
   liveNowMs,
-  liveSpanMs,
+  trackLengthMs,
+  spans = [],
+  atSpanEnd = false,
   connected = true,
-  toWall,
   robotName,
-  events,
+  marks,
   showEventMarks,
   loading,
   onEnter,
@@ -193,9 +188,9 @@ export default function RewindBar({
   const offline = isLive && !connected;
   const trackRef = useRef<HTMLDivElement | null>(null);
 
-  // Window the track shows; when live it is the recording's span ending at "now" (the exact window
-  // is read from the server on entry).
-  const liveSpan = liveSpanMs ?? LIVE_TRACK_SPAN_MS;
+  // The track is a wall-clock span: while live the retention back from now, sliding with it; in
+  // rewind the span that stood when rewind was entered.
+  const liveSpan = trackLengthMs ?? LIVE_TRACK_SPAN_MS;
   const [trackStart, trackEnd] = useMemo<[number, number]>(() => {
     if (!isLive) return [windowStartMs, windowEndMs];
     const now = liveNowMs ?? 0;
@@ -203,15 +198,21 @@ export default function RewindBar({
   }, [isLive, windowStartMs, windowEndMs, liveNowMs, liveSpan]);
   const span = Math.max(1, trackEnd - trackStart);
   const ratio = isLive ? 1 : Math.min(1, Math.max(0, (playheadMs - trackStart) / span));
-  // Origin the event ticks are placed from: a whole live span while live, so it moves once per span.
-  const tickAnchor = isLive ? Math.floor(trackStart / liveSpan) * liveSpan : trackStart;
-  const bucketMs = markBucketMs(span);
-  // While live the track slides on from the anchor for up to two spans before the anchor moves, so
-  // the buckets are folded that far once rather than again on every frame.
-  const tickEnd = isLive ? tickAnchor + 2 * liveSpan : trackEnd;
-  const buckets = useMemo(
-    () => bucketMarks(events, (e) => e.sim_time_ms, tickAnchor, tickEnd, bucketMs),
-    [events, tickAnchor, tickEnd, bucketMs],
+  // Origin the marks and stretches are placed from: the marks' grid, fixed until the recording is
+  // read again, so while live only the layer slides and nothing on it re-renders per frame.
+  const tickAnchor = marks?.originMs ?? trackStart;
+  const layerShift = `translateX(${(-(trackStart - tickAnchor) / span) * 100}%)`;
+  const pctOf = (wallMs: number) => ((wallMs - tickAnchor) / span) * 100;
+  // While live the recording runs on past its last read, so a stretch still being recorded (its end
+  // within the last minute) reaches now.
+  const lastSpanEnd = spans.length > 0 ? spans[spans.length - 1].toMs : null;
+  const liveReach = isLive ? (liveNowMs === null ? null : Math.floor(liveNowMs / 1000) * 1000) : null;
+  const drawnSpans = useMemo(
+    () =>
+      liveReach === null || lastSpanEnd === null || liveReach <= lastSpanEnd || liveReach - lastSpanEnd > 60_000
+        ? spans
+        : [...spans.slice(0, -1), { ...spans[spans.length - 1], toMs: liveReach }],
+    [spans, liveReach, lastSpanEnd],
   );
 
   /**
@@ -267,21 +268,9 @@ export default function RewindBar({
   const accent = isLive ? liveColor : REWIND_ACCENT;
   const railBg = theme.palette.probe.fillNeutral;
 
-  // Time labels use local wall time, falling back to the sim clock when the wall clock is unknown.
-  const clockOf = useCallback(
-    (simMs: number) => {
-      const wall = toWall?.(simMs) ?? null;
-      return wall !== null ? localClock(wall) : rewindClock(simMs);
-    },
-    [toWall],
-  );
-  const shortOf = useCallback(
-    (simMs: number) => {
-      const wall = toWall?.(simMs) ?? null;
-      return wall !== null ? localShort(wall) : shortClock(simMs);
-    },
-    [toWall],
-  );
+  // Every time on the bar is a wall-clock moment, read in local time.
+  const clockOf = localClock;
+  const shortOf = localShort;
 
   const badgeText = offline
     ? t('rewind.badge.offline')
@@ -337,8 +326,69 @@ export default function RewindBar({
             '&:focus-visible': { outline: `2px solid ${accent}`, outlineOffset: 2, borderRadius: '4px' },
           }}
         >
-          {/* Rail */}
-          <Box sx={{ position: 'absolute', left: 0, right: 0, top: 10, height: 6, borderRadius: '3px', bgcolor: railBg }} />
+          {/*
+           * Rail. Once the recording's stretches are known, the rail is hatched where nothing was
+           * recorded and solid where it was; a line marks where a stretch begins. The stretches sit on
+           * the marks' layer, so while live only the layer slides.
+           */}
+          <Box
+            data-rewind-rail
+            sx={{
+              position: 'absolute',
+              left: 0,
+              right: 0,
+              top: 10,
+              height: 6,
+              borderRadius: '3px',
+              overflow: 'hidden',
+              ...(drawnSpans.length === 0
+                ? { bgcolor: railBg }
+                : {
+                    background: `repeating-linear-gradient(45deg, ${alpha(theme.palette.text.disabled, 0.35)} 0 2px, transparent 2px 6px)`,
+                  }),
+            }}
+          >
+            <Box sx={{ position: 'absolute', inset: 0 }} style={{ transform: layerShift }}>
+              {drawnSpans.map((s) => (
+                <Box
+                  key={`${s.runId}:${s.fromMs}`}
+                  data-rewind-span
+                  style={{ left: `${pctOf(s.fromMs)}%`, width: `${((s.toMs - s.fromMs) / span) * 100}%` }}
+                  sx={{ position: 'absolute', top: 0, bottom: 0, bgcolor: railBg }}
+                />
+              ))}
+            </Box>
+          </Box>
+          <Box sx={{ position: 'absolute', inset: 0, zIndex: 3, pointerEvents: 'none' }} style={{ transform: layerShift }}>
+            {drawnSpans.map((s, i) => {
+              if (i === 0 || s.fromMs < trackStart || s.fromMs > trackEnd) return null;
+              const restarted = s.runId !== drawnSpans[i - 1].runId;
+              return (
+                <Tooltip
+                  key={`${s.runId}:${s.fromMs}`}
+                  placement="top"
+                  title={t(restarted ? 'rewind.runStarted' : 'rewind.recordResumed', { time: clockOf(s.fromMs) })}
+                >
+                  <Box
+                    data-rewind-run-start={restarted ? 'run' : 'resume'}
+                    style={{ left: `${pctOf(s.fromMs)}%` }}
+                    sx={{
+                      position: 'absolute',
+                      top: 3,
+                      width: 10,
+                      height: 20,
+                      transform: 'translateX(-50%)',
+                      display: 'flex',
+                      justifyContent: 'center',
+                      pointerEvents: 'auto',
+                    }}
+                  >
+                    <Box sx={{ width: 2, height: '100%', borderRadius: '1px', bgcolor: 'text.secondary' }} />
+                  </Box>
+                </Tooltip>
+              );
+            })}
+          </Box>
           {/* Played range */}
           <Box
             sx={{
@@ -400,23 +450,20 @@ export default function RewindBar({
            * layer placed from a fixed anchor and only the layer moves, so a tick re-renders when its own
            * event or label changes, not on every frame.
            */}
-          {showEventMarks && (
-            <Box
-              sx={{ position: 'absolute', inset: 0, zIndex: 4, pointerEvents: 'none' }}
-              style={{ transform: `translateX(${(-(trackStart - tickAnchor) / span) * 100}%)` }}
-            >
-              {buckets.map((bucket) => {
+          {showEventMarks && marks && (
+            <Box sx={{ position: 'absolute', inset: 0, zIndex: 4, pointerEvents: 'none' }} style={{ transform: layerShift }}>
+              {marks.buckets.map((bucket) => {
                 // A mark stands at its bucket's middle, so one bucket draws in one place whatever it holds.
-                const mid = tickAnchor + (bucket.index + 0.5) * bucketMs;
+                const mid = marks.originMs + (bucket.index + 0.5) * marks.bucketMs;
                 if (mid < trackStart || mid > trackEnd) return null;
                 const { event } = bucket;
                 return (
                   <TickMark
-                    key={`${tickAnchor}:${bucketMs}:${bucket.index}`}
+                    key={`${marks.originMs}:${marks.bucketMs}:${bucket.index}`}
                     bucket={bucket}
-                    leftPct={((mid - tickAnchor) / span) * 100}
+                    leftPct={pctOf(mid)}
                     who={event.robot_id ? (robotName?.(event.robot_id) ?? null) : null}
-                    clock={clockOf(event.sim_time_ms)}
+                    clock={clockOf(recordedWallMs(event) ?? mid)}
                     isLive={isLive}
                     onEnter={onEnter}
                     onScrub={onScrub}
@@ -579,6 +626,12 @@ export default function RewindBar({
          * into this slot. Same geometry as the live badge (height 25, radius 13).
          */}
         <Box data-rewind-off-slot sx={{ display: 'flex', alignItems: 'center', flex: 'none' }} />
+
+        {!isLive && atSpanEnd && (
+          <Typography data-rewind-span-end noWrap sx={{ fontSize: fs.label, color: 'text.secondary', minWidth: 0 }}>
+            {t('rewind.spanEnded')}
+          </Typography>
+        )}
 
         <Box sx={{ flex: 1 }} />
 

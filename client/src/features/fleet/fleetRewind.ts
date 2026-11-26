@@ -1,6 +1,7 @@
 import { fetchWithSession } from '../../api/sessionFetch';
 import { color } from '../../theme/tokens';
-import { placedOnFrameWall } from './fleetOpsHistory';
+import type { components } from '../../api/generatedFleet';
+import { opsRowToEvent, placedOnFrameWall } from './fleetOpsHistory';
 import {
   REWIND_FRAME_KIND,
   parseFleetUpdate,
@@ -9,6 +10,9 @@ import {
   type RewindEntry,
   type RewindManifest,
 } from './fleetTypes';
+import { markLevel, type MarkBucket } from './rewindMarks';
+
+type RewindMarks = components['schemas']['RewindMarks'];
 
 /**
  * Live Rewind player queries. See ADR-042.
@@ -56,8 +60,20 @@ export function localShort(epochMs: number): string {
 export interface RewindFrame {
   /** Frame sim time in ms; the stream sort key. */
   t: number;
+  /**
+   * Where the frame sits on the wall-clock track, epoch ms: its recorded wall clock, else placed
+   * from the wall-clock request that fetched it. Null only for a frame read by sim time that
+   * recorded no wall clock.
+   */
+  wall: number | null;
   /** The same frame the fanout broadcast at that moment. */
   update: FleetUpdate;
+}
+
+/** Where a wall-clock window request fell in its run: its wall clock and the sim time it maps to. */
+export interface WindowAnchor {
+  wallMs: number;
+  simMs: number;
 }
 
 /**
@@ -79,8 +95,12 @@ export interface RewindWindow {
   truncated: boolean;
 }
 
-/** Builds a window from the parseable `Frame` entries of a response. */
-export function windowFromEntries(entries: RewindEntry[], truncated = false): RewindWindow {
+/**
+ * Builds a window from the parseable `Frame` entries of a response. A frame that recorded no wall
+ * clock is placed from `anchor`, the wall-clock request's start in its run, so a recording made
+ * before frames carried one still lands on the track; read by sim time it keeps none.
+ */
+export function windowFromEntries(entries: RewindEntry[], truncated = false, anchor?: WindowAnchor): RewindWindow {
   const frames: RewindFrame[] = [];
   const events: FleetEvent[] = [];
   for (const entry of entries) {
@@ -93,57 +113,81 @@ export function windowFromEntries(entries: RewindEntry[], truncated = false): Re
     }
     const update = parseFleetUpdate(parsed);
     if (!update) continue;
-    frames.push({ t: entry.sim_time_ms, update });
-    if (Array.isArray(update.events)) events.push(...placedOnFrameWall(update.events, update.wall_time_ms));
+    const recorded = typeof update.wall_time_ms === 'number' && update.wall_time_ms > 0 ? update.wall_time_ms : null;
+    const wall = recorded ?? (anchor ? anchor.wallMs + (entry.sim_time_ms - anchor.simMs) : null);
+    frames.push({ t: entry.sim_time_ms, wall, update });
+    if (Array.isArray(update.events)) events.push(...placedOnFrameWall(update.events, wall));
   }
   return { frames, events, truncated };
 }
 
 /**
- * Time axis of the recording, the range the timeline bar draws.
- *
- * Covers only the manifest's **latest run**: the sim clock restarts with every server start, so
- * earlier runs cannot be drawn on the same axis.
+ * A stretch of the wall clock one run recorded without a break. The track draws these solid, the
+ * time between them as empty, and a line where a run begins. See ADR-042.
  */
-export interface RewindTimeline {
-  /** Earliest scrubbable sim ms. */
+export interface RecordedSpan {
+  runId: number;
+  /** Epoch ms of the first frame. */
   fromMs: number;
-  /** Right edge: "now" when a live tail exists, otherwise the end of the last sealed segment. */
+  /** Epoch ms of the last frame. */
   toMs: number;
 }
 
+/** Two segments of one run closer than this are one stretch; rotation leaves a frame's gap, not a stop. */
+const SPAN_JOIN_MS = 5_000;
+
 /**
- * Manifest to timeline. With no sealed segment but a live tail (before the first rotation after
- * startup), falls back to a display window of `fallbackSpanMs` ending now; null when neither exists.
+ * The stretches the recording holds, oldest first: the closed segments joined per run, then the run
+ * recording now up to its latest frame.
  */
-export function timelineFromManifest(
-  manifest: RewindManifest,
-  liveNowMs: number | null,
-  fallbackSpanMs: number,
-): RewindTimeline | null {
-  const latestRun = manifest.segments.reduce((max, s) => Math.max(max, s.run), 0);
-  const segments = manifest.segments.filter((s) => s.run === latestRun);
-  if (segments.length === 0) {
-    if (!manifest.has_live_tail || liveNowMs === null) return null;
-    return { fromMs: Math.max(0, liveNowMs - fallbackSpanMs), toMs: liveNowMs };
+export function recordedSpans(manifest: RewindManifest): RecordedSpan[] {
+  // A fleet older than the wall-clock track names no wall span; its segments cannot be placed.
+  const pieces: RecordedSpan[] = manifest.segments
+    .filter((s) => typeof s.wall_from_ms === 'number' && typeof s.wall_to_ms === 'number')
+    .map((s) => ({ runId: s.run_id, fromMs: s.wall_from_ms, toMs: s.wall_to_ms }));
+  const current = manifest.current_run;
+  if (current) pieces.push({ runId: current.run_id, fromMs: current.wall_from_ms, toMs: current.wall_reached_ms });
+  pieces.sort((a, b) => a.fromMs - b.fromMs);
+  const spans: RecordedSpan[] = [];
+  for (const piece of pieces) {
+    const last = spans[spans.length - 1];
+    if (last && last.runId === piece.runId && piece.fromMs <= last.toMs + SPAN_JOIN_MS) {
+      last.toMs = Math.max(last.toMs, piece.toMs);
+    } else {
+      spans.push({ ...piece });
+    }
   }
-  const fromMs = segments.reduce((min, s) => Math.min(min, s.sim_from_ms), Number.MAX_SAFE_INTEGER);
-  const sealedTo = segments.reduce((max, s) => Math.max(max, s.sim_to_ms), 0);
-  const toMs = manifest.has_live_tail && liveNowMs !== null ? Math.max(sealedTo, liveNowMs) : sealedTo;
-  return { fromMs, toMs };
+  return spans;
 }
 
 /**
- * How much sim time the recording holds right now, for the track while live: from the start of
- * the latest run's recording to now, whole seconds. The server keeps a wall-clock span, so at any
- * sim speed but 1x a fixed sim span would draw the track wider or narrower than what can be
- * rewound. Null when the manifest has nothing to measure, so the caller keeps its fallback.
+ * How long the track is, ms: the retention the server keeps, else what the recording holds now.
+ * Null when neither is known.
  */
-export function liveSpanFromManifest(manifest: RewindManifest, liveNowMs: number | null): number | null {
-  const timeline = timelineFromManifest(manifest, liveNowMs, 0);
-  if (!timeline) return null;
-  const span = Math.round((timeline.toMs - timeline.fromMs) / 1000) * 1000;
-  return span > 0 ? span : null;
+export function trackLengthMs(manifest: RewindManifest, spans: readonly RecordedSpan[], nowMs: number): number | null {
+  if (typeof manifest.retention_secs === 'number' && manifest.retention_secs > 0) return manifest.retention_secs * 1000;
+  if (spans.length === 0) return null;
+  const held = nowMs - spans[0].fromMs;
+  return held > 0 ? held : null;
+}
+
+/**
+ * Where on the recording a wall-clock moment can be played: itself when a stretch holds it,
+ * otherwise the start of the next stretch, or the end of the last one when none follows. Null when
+ * nothing is recorded.
+ */
+export function playableAt(spans: readonly RecordedSpan[], wallMs: number): number | null {
+  if (spans.length === 0) return null;
+  for (const span of spans) {
+    if (wallMs < span.fromMs) return span.fromMs;
+    if (wallMs <= span.toMs) return wallMs;
+  }
+  return spans[spans.length - 1].toMs;
+}
+
+/** The stretch that holds a wall-clock moment, if any. */
+export function spanAt(spans: readonly RecordedSpan[], wallMs: number): RecordedSpan | null {
+  return spans.find((s) => wallMs >= s.fromMs && wallMs <= s.toMs) ?? null;
 }
 
 /**
@@ -162,6 +206,8 @@ export async function fetchRewindManifest(url: string, token: string): Promise<R
     has_live_tail: Boolean(body.has_live_tail),
     default_span_secs: typeof body.default_span_secs === 'number' ? body.default_span_secs : 30,
     max_span_secs: typeof body.max_span_secs === 'number' ? body.max_span_secs : 120,
+    current_run: body.current_run ?? null,
+    retention_secs: typeof body.retention_secs === 'number' ? body.retention_secs : null,
   };
 }
 
@@ -191,6 +237,89 @@ export async function fetchRewindWindow(
   );
 }
 
+/** A wall-clock window: which run answered it, nothing when no run was recording then. */
+export interface WallWindow extends RewindWindow {
+  runId: number | null;
+}
+
+/**
+ * Fetches the window that starts at a wall-clock moment (`GET /rewind/window?at_wall_ms`). The
+ * server finds the run recording then and reads only that run, so a window never mixes two runs.
+ *
+ * @returns The window, empty with no run when nothing was recorded then.
+ * @throws On a non-2xx status; the caller shows the error state.
+ */
+export async function fetchRewindWindowAtWall(
+  url: string,
+  token: string,
+  atWallMs: number,
+  spanSecs: number,
+): Promise<WallWindow> {
+  const at = Math.max(0, Math.floor(atWallMs));
+  const query = `${url}/window?at_wall_ms=${at}&span_secs=${Math.max(1, Math.floor(spanSecs))}`;
+  const response = await fetchWithSession(query, token);
+  if (!response.ok) {
+    throw new Error(`rewind:${response.status}`);
+  }
+  const body = (await response.json()) as {
+    entries?: RewindEntry[];
+    truncated?: boolean;
+    run_id?: number | null;
+    sim_from_ms?: number | null;
+  };
+  const simFrom = typeof body.sim_from_ms === 'number' ? body.sim_from_ms : null;
+  const window = windowFromEntries(
+    Array.isArray(body.entries) ? body.entries : [],
+    Boolean(body.truncated),
+    simFrom === null ? undefined : { wallMs: at, simMs: simFrom },
+  );
+  return { ...window, runId: typeof body.run_id === 'number' ? body.run_id : null };
+}
+
+/**
+ * The events along a wall-clock track, folded by the fleet into buckets of `bucketMs` from
+ * `fromMs` (`GET /rewind/marks`), in the shape {@link bucketMarks} folds live events into.
+ *
+ * @throws On a non-2xx status (503 = the operations index is off; the caller folds what it has).
+ */
+export async function fetchRewindMarks(
+  url: string,
+  token: string,
+  fromMs: number,
+  bucketMs: number,
+  buckets: number,
+): Promise<MarkBucket[]> {
+  const from = Math.floor(fromMs);
+  const query = `${url}/marks?from_wall_ms=${from}&to_wall_ms=${from + bucketMs * buckets}&buckets=${buckets}`;
+  const response = await fetchWithSession(query, token);
+  if (!response.ok) {
+    throw new Error(`rewind:${response.status}`);
+  }
+  const body = (await response.json()) as Partial<RewindMarks>;
+  return (Array.isArray(body.buckets) ? body.buckets : []).map((b) => {
+    const event = opsRowToEvent(b.event);
+    return { index: b.index, count: b.count, level: b.top_grade ? 'alarm' : markLevel(event), event };
+  });
+}
+
+/**
+ * The frame on screen at a wall-clock playhead: the last one placed at or before it (binary search).
+ * Before the window starts it returns the first frame; null when no frame is placed.
+ */
+export function frameAtWall(frames: RewindFrame[], wallMs: number): RewindFrame | null {
+  const placed = frames.filter((f) => f.wall !== null);
+  if (placed.length === 0) return null;
+  if ((placed[0].wall as number) > wallMs) return placed[0];
+  let lo = 0;
+  let hi = placed.length - 1;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if ((placed[mid].wall as number) <= wallMs) lo = mid;
+    else hi = mid - 1;
+  }
+  return placed[lo];
+}
+
 /**
  * The frame at the playhead: the last one with `t <= playheadMs` (binary search).
  *
@@ -213,7 +342,7 @@ export function frameAt(frames: RewindFrame[], playheadMs: number): RewindFrame 
 /** Minimum movement in meters between rewind trail points, so jitter while standing adds none. */
 const REWIND_TRAIL_STEP_M = 0.15;
 
-/** One point of a robot's rewind trail: a measured pose and the frame time it was recorded at. */
+/** One point of a robot's rewind trail: a measured pose and where its frame sits on the wall-clock track. */
 export interface RewindTrailPoint {
   t: number;
   x: number;
@@ -231,11 +360,12 @@ export interface RewindTrailPoint {
 export function rewindTrailPoints(frames: RewindFrame[], robotId: string): RewindTrailPoint[] {
   const points: RewindTrailPoint[] = [];
   for (const frame of frames) {
+    if (frame.wall === null) continue;
     const robot = frame.update.robots.find((r) => r.robot_id === robotId);
     if (!robot?.localized) continue;
     const last = points[points.length - 1];
     if (last && (robot.x - last.x) ** 2 + (robot.y - last.y) ** 2 < REWIND_TRAIL_STEP_M ** 2) continue;
-    points.push({ t: frame.t, x: robot.x, y: robot.y });
+    points.push({ t: frame.wall, x: robot.x, y: robot.y });
   }
   return points;
 }
