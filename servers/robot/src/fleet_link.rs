@@ -662,10 +662,9 @@ impl Link {
             .iter()
             .find(|v| v.task_id.to_string() == self.frontier.task)
             .map(|v| v.action);
-        if verdict == Some(ReclaimAction::Cancel) && orders.ended.is_none() && !self.in_handshake()
-        {
-            orders.robot.push(RobotOrder::CancelTask);
-            orders.ended = self.abandon(CANCELLED);
+        // A pick or drop under way ends on its own; the verdict is left to it.
+        if verdict == Some(ReclaimAction::Cancel) && orders.ended.is_none() {
+            let _ = self.cancel_held(&mut orders);
         }
         if !again {
             // On a hold verdict a person decides: the robot stands, its task kept.
@@ -1344,29 +1343,7 @@ impl Link {
             Ok(pb::InterruptKind::CancelTask) => {
                 // A task the robot is not on is already gone: nothing to end.
                 if !req.task_id.is_empty() && self.frontier.task == req.task_id {
-                    // Called off, the pass ends with the robot clear of the door,
-                    // and the task with it.
-                    if let Some((run, call_off)) = &self.door
-                        && self.on(*run)
-                    {
-                        call_off.store(true, std::sync::atomic::Ordering::Release);
-                        return Ok(orders);
-                    }
-                    if self.in_handshake() {
-                        if let Some(stop) = &self.charge_stop {
-                            // The charge winds down, and the task ends as cancelled.
-                            stop.store(true, std::sync::atomic::Ordering::Release);
-                            return Ok(orders);
-                        }
-                        return Err(IN_HANDSHAKE.to_owned());
-                    }
-                    orders.robot.push(RobotOrder::CancelTask);
-                    // Driving, the robot finishes a turn on the spot it is in
-                    // before it stands, and the task ends when the runtime says it
-                    // is cancelled. See ADR-106.
-                    if !self.driving() {
-                        orders.ended = self.abandon(CANCELLED);
-                    }
+                    self.cancel_held(&mut orders).map_err(str::to_owned)?;
                 }
             }
             Ok(pb::InterruptKind::EmergencyStop) => {
@@ -1381,6 +1358,40 @@ impl Link {
             }
         }
         Ok(orders)
+    }
+
+    /// Cancels the task the robot holds, however the fleet's word to cancel came:
+    /// an interrupt or a handover's verdict.
+    ///
+    /// The task does not always end at once. Called off at a door, the pass ends
+    /// with the robot clear of the door, and the task with it. During a charge, the
+    /// charge winds down and the task ends as cancelled. Driving, the robot
+    /// finishes a turn on the spot it is in and slows to a stand, and the task ends
+    /// when the runtime says it is cancelled: ended at once, the robot would be
+    /// told it holds nothing while it still drives, and the fleet's next layout
+    /// would switch on under it. See ADR-106 and ADR-102.
+    ///
+    /// # Errors
+    /// [`IN_HANDSHAKE`] in a pick or drop handshake, which ends on its own.
+    fn cancel_held(&mut self, orders: &mut Orders) -> Result<(), &'static str> {
+        if let Some((run, call_off)) = &self.door
+            && self.on(*run)
+        {
+            call_off.store(true, std::sync::atomic::Ordering::Release);
+            return Ok(());
+        }
+        if self.in_handshake() {
+            if let Some(stop) = &self.charge_stop {
+                stop.store(true, std::sync::atomic::Ordering::Release);
+                return Ok(());
+            }
+            return Err(IN_HANDSHAKE);
+        }
+        orders.robot.push(RobotOrder::CancelTask);
+        if !self.driving() {
+            orders.ended = self.abandon(CANCELLED);
+        }
+        Ok(())
     }
 
     /// Takes the fleet's release of more of the route, a RELEASE interrupt: the

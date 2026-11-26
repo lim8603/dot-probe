@@ -1355,7 +1355,10 @@ fn a_handover_brings_the_fleets_stop_hold_and_word_on_the_task_held() {
         orders.robot,
         [RobotOrder::CancelTask, RobotOrder::Hold(false)]
     );
-    assert_eq!(orders.ended.unwrap().error, CANCELLED);
+    assert_eq!(
+        orders.ended, None,
+        "driving, the task ends once the runtime stands the robot"
+    );
 }
 
 #[test]
@@ -2887,4 +2890,68 @@ fn a_raised_alarm_carries_its_code_s_params() {
     assert!(reported(&sent, codes::HOST_MEMORY_DANGER).is_empty());
     let without = frame(&link, duty(), &alarms);
     assert!(reported(&without, codes::RT_TICKS_LATE).is_empty());
+}
+
+/// A handover from the same fleet run with a cancel verdict on the task held.
+fn cancel_verdict(task_id: &str) -> pb::InitRobot {
+    pb::InitRobot {
+        reclaim: vec![pb::ReclaimVerdict {
+            task_id: task_id.to_owned(),
+            action: pb::ReclaimAction::Cancel.into(),
+        }],
+        ..this_boot()
+    }
+}
+
+/// A handover's cancel verdict ends the task as safely as the fleet's cancel
+/// does: a driving robot stands first, and the task ends when the runtime says
+/// so.
+#[test]
+fn a_cancel_verdict_on_a_driving_robot_waits_for_it_to_stand() {
+    let on = layout("f1", 2.0);
+    let mut link = ready(&on);
+    let one = take(&mut link, &navigate(&task(1), MISSION, &["B"], &on.0));
+
+    let orders = taken(link.take_init(&cancel_verdict(&task(1))));
+    assert_eq!(orders.robot, [RobotOrder::CancelTask]);
+    assert_eq!(orders.ended, None, "the task ends once the robot stands");
+    assert_eq!(state(&link).executing_task, task(1));
+    let ended = link.failed(one, CANCELLED, None, None).unwrap();
+    assert_eq!(ended.error, CANCELLED);
+}
+
+/// A handover's cancel verdict at a door calls the pass off, as the fleet's
+/// cancel does: the robot clears the door before the task ends.
+#[test]
+fn a_cancel_verdict_at_a_door_calls_the_pass_off() {
+    let on = row("f1");
+    let mut link = ready(&on);
+    let job = job(
+        &mut link,
+        &through_doors(&["A", "B", "C"], &[door("door-1", "B", "C", "RF")], &on.0),
+    );
+    let call_off = link.begin_door(job.run).unwrap();
+
+    let orders = taken(link.take_init(&cancel_verdict(&task(1))));
+    assert_eq!((orders.robot.as_slice(), orders.ended), (&[][..], None));
+    assert!(call_off.load(std::sync::atomic::Ordering::Acquire));
+    assert_eq!(state(&link).executing_task, task(1));
+}
+
+/// A handover's cancel verdict during a charge winds the charge down, as the
+/// fleet's cancel does, instead of being left.
+#[test]
+fn a_cancel_verdict_during_a_charge_stops_it() {
+    let on = docked("f1");
+    let mut link = ready(&on);
+    let Dispatch::Take(job) = link.offer(&charge(&task(1), &on.0)) else {
+        panic!("a robot with a charge contactor takes a charge");
+    };
+    assert!(link.begin_handshake(job.run));
+    let stop = link.charge_stop();
+
+    let orders = taken(link.take_init(&cancel_verdict(&task(1))));
+    assert!(stop.load(std::sync::atomic::Ordering::Acquire));
+    assert_eq!((orders.robot.as_slice(), orders.ended), (&[][..], None));
+    link.end_handshake(job.run);
 }
