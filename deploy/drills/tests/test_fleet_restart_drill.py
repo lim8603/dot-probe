@@ -21,7 +21,15 @@ spec = importlib.util.spec_from_file_location("fleet_restart_drill", HERE.parent
 drill = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(drill)
 
-C1_ID = "11111111-1111-1111-1111-111111111111"
+
+def setUpModule():
+    # The drill's world opens the fleet's event stream; offline there is none.
+    stream = unittest.mock.patch.object(sys.modules[drill.World.__module__], "Stream")
+    stream.start()
+    unittest.addModuleCleanup(stream.stop)
+
+
+C1_ID ="11111111-1111-1111-1111-111111111111"
 TASK = "6d90f51d-04c1-4663-b134-674c5c4216b2"
 # As the fleet writes them to its log: coloured level and target, fields after the message.
 MOVED = (f"2026-11-21T11:10:39.898722Z \x1b[32m INFO\x1b[0m \x1b[2mprobe_fleet_server::fleet_core\x1b[0m\x1b[2m:\x1b[0m "
