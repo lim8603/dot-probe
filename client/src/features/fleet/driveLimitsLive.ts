@@ -6,10 +6,16 @@ type RobotDriveLimits = components['schemas']['RobotDriveLimits'];
 type AxisLimitLive = components['schemas']['AxisLimitLive'];
 
 /**
- * The robot's limits by axis as it reports them, and whether it drives without the drive settings a
- * fleet hands it, on its hardware and site tuning alone; `null` = it reports none (yet).
+ * The robot's limits by axis as it reports them, whether it drives without the drive settings a
+ * fleet hands it, on its hardware and site tuning alone, and what its hardware can do at all by axis
+ * as it announced it (the end of a gauge, never a limit; empty when it announced none); `null` = it
+ * reports no limits (yet). See ADR-099.
  */
-export type LiveDriveLimits = { axes: Partial<Record<AxisKey, AxisLimit>>; withoutSettings: boolean } | null;
+export type LiveDriveLimits = {
+  axes: Partial<Record<AxisKey, AxisLimit>>;
+  withoutSettings: boolean;
+  hardware: Partial<Record<AxisKey, number>>;
+} | null;
 
 /** One reported axis's source in the shape the console names sources in; an unknown kind stays unknown. */
 export function sourceOfLive(axis: AxisLimitLive): LimitSource {
@@ -40,8 +46,12 @@ export function liveLimitsOf(body: RobotDriveLimits): LiveDriveLimits {
   for (const axis of body.reported.axes) {
     axes[axis.axis as AxisKey] = { value: axis.value, source: sourceOfLive(axis) };
   }
+  const hardware: Partial<Record<AxisKey, number>> = {};
+  for (const ceiling of body.hardware ?? []) {
+    if (ceiling.value > 0) hardware[ceiling.axis as AxisKey] = ceiling.value;
+  }
   // A fleet older than the flag leaves it out: its robots reported only once settings were in.
-  return { axes, withoutSettings: body.reported.without_settings === true };
+  return { axes, withoutSettings: body.reported.without_settings === true, hardware };
 }
 
 /**
