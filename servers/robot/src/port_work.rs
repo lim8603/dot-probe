@@ -941,11 +941,15 @@ impl PortWork {
     /// Stops the charge once people take the robot out of automatic, and ends it
     /// once the robot has stood outside the docking tolerance at the charger for
     /// [`MOVED_OFF_MS`].
+    ///
+    /// A charge whose task the robot left, to an emergency stop, stops as people
+    /// stop it: no contactor closes for it once the stop is reset, and one that
+    /// charged lets the robot go where it stands, its steering not turned to check.
     fn watch_charge(&mut self, sensed: &Sensed<'_>) {
         let Some(watch) = self.charge else {
             return;
         };
-        if sensed.duty.mode != RobotModeState::Automatic {
+        if sensed.duty.mode != RobotModeState::Automatic || sensed.left {
             self.stop_charge(ChargeStop::Person);
         }
         // The check after the charge raised it: the charge is over, not stopped.

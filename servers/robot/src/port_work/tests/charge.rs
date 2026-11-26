@@ -1042,3 +1042,37 @@ fn a_steering_check_tells_the_safety_loop_what_it_found() {
         (None, true)
     );
 }
+
+/// A charge whose task the robot left to an emergency stop, docked at the charger
+/// before its contactor closed, is no longer the robot's: once the stop is reset,
+/// the contactor is not closed for it and the robot does not drive out.
+#[test]
+fn a_charge_on_a_task_the_robot_left_closes_no_contactor() {
+    let (mut robot, step, link) = at_charger();
+    robot.pose = DOCKED;
+    robot.left = true;
+    let run = charge(&mut robot, &step, &link, |_, _, _| {});
+    assert_eq!(run.powered, 0, "no charge");
+    assert_eq!(run.work.stopped(), Some(ChargeStop::Person));
+    assert!(robot.legs.is_empty(), "never drove");
+    assert!(!robot.charge_closed);
+}
+
+/// A charge whose task the robot left while it charged stops as one people stop:
+/// it charges no further, the steering is not turned to check it, and the robot
+/// is left where it stands.
+#[test]
+fn a_charge_left_while_it_charges_stops_and_checks_no_steering() {
+    let (mut robot, step, link) = at_charger();
+    let run = charge(&mut robot, &step, &link, |r, work, powered| {
+        work.check_steering_after_charge(STEER_LIMIT_MS);
+        if powered == 10 {
+            r.left = true;
+        }
+    });
+    assert!(run.powered < FILLS_IN, "charged no further");
+    assert_eq!(run.work.stopped(), Some(ChargeStop::Person));
+    assert_eq!(robot.steer_asks, 0);
+    assert_eq!(robot.legs.len(), 1, "in only");
+    assert!(!robot.charge_closed);
+}
