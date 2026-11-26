@@ -391,8 +391,10 @@ struct Seat {
     up: watch::Receiver<bool>,
     /// Wakes a fetch that waits out the pause its failures grew: the fleet named
     /// its bundle again, or the link is back on its broker, and the listener may
-    /// answer now, a fleet that took over among them.
-    fetch_wake: tokio::sync::Notify,
+    /// answer now, a fleet that took over among them. A count of wakes rather
+    /// than a notification: a wake while a fetch is under way, not waiting yet,
+    /// is seen as it next waits.
+    fetch_wake: watch::Sender<u64>,
 }
 
 /// The alarms the state frames answer for beyond those standing, which reach the
@@ -490,12 +492,19 @@ impl Seat {
             .await;
     }
 
+    /// Wakes every layout fetch that waits out its pause, and every one under way
+    /// as it next waits.
+    fn wake_fetches(&self) {
+        self.fetch_wake
+            .send_modify(|wakes| *wakes = wakes.wrapping_add(1));
+    }
+
     /// Announces this boot and reports the state: what the robot does on every
     /// connection.
     async fn introduce(&self) {
         let robot = self.robot();
         // Back on the broker, the bundle listener may be back too.
-        self.fetch_wake.notify_waiters();
+        self.wake_fetches();
         let _ = self
             .client
             .subscribe_many(command_filters(robot).to_vec())
@@ -672,7 +681,7 @@ impl Seat {
                 tokio::spawn(Arc::clone(self).fetch(bundle_ref(notice)));
             } else {
                 // Fetched already: named again, perhaps by a fleet that took over.
-                self.fetch_wake.notify_waiters();
+                self.wake_fetches();
             }
         }
         self.report();
@@ -799,13 +808,15 @@ impl Seat {
         let mut bytes = Vec::new();
         let mut pause = FETCH_PAUSE;
         let mut failed = false;
+        let mut wake = self.fetch_wake.subscribe();
         loop {
             if failed {
                 tokio::select! {
                     () = tokio::time::sleep(pause) => pause = (pause * 2).min(FETCH_PAUSE_MAX),
-                    () = self.fetch_wake.notified() => pause = FETCH_PAUSE,
+                    _ = wake.changed() => pause = FETCH_PAUSE,
                 }
             }
+            wake.borrow_and_update();
             let Some(notice) = self.link().fetch_next(&bundle) else {
                 return;
             };
@@ -1396,7 +1407,7 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
         alarms: Mutex::new(FrameAlarms::default()),
         counters_sent: Mutex::new(None),
         up: up_seen.clone(),
-        fetch_wake: tokio::sync::Notify::new(),
+        fetch_wake: watch::Sender::new(0),
     });
 
     let beating = Arc::clone(&seat);
