@@ -872,6 +872,7 @@
     "task": {
       "title": "작업",
       "to": "목적지",
+      "redirectTo": "다시 운반 목적지",
       "inPlace": "이 자리에서 작업 중",
       "none": "작업 없음"
     }
@@ -900,6 +901,10 @@
     "speedLimitUnknown": "로봇이 보고한 최고 속도가 없습니다",
     "speedLimitAndCeiling": "지금 제한 {{limit}} m/s(눈금) · 하드웨어 최고 {{ceiling}} m/s",
     "speedCeilingOnly": "하드웨어 최고 {{ceiling}} m/s · 로봇이 보고한 속도 제한이 없습니다",
+    "redirect": "다시 운반 · {{place}}",
+    "redirectBy": "보낸 사람 {{name}}",
+    "redirectByOther": "다른 사용자가 보냈습니다",
+    "redirectByUnknown": "보낸 사람이 기록되지 않았습니다",
     "details": "세부 정보"
   },
   "zoneState": {

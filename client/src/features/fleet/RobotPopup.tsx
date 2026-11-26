@@ -50,12 +50,27 @@ function popupNotice(theme: Theme) {
   } as const;
 }
 
+/**
+ * A redirect the robot carries out, as the popup names it.
+ *
+ * The fleet sends the sender's user id, and the user list is an administrator's read, so the console
+ * names only the signed-in person; anyone else reads as another user rather than as an id.
+ */
+export interface PopupRedirect {
+  /** The place's name, or its id when unnamed. */
+  place: string;
+  /** The signed-in person's own name, `'other'` for another account, `null` when not recorded. */
+  sender: { name: string } | 'other' | null;
+}
+
 export interface RobotPopupProps {
   robot: Robot;
   /** Name of the zone the robot is in, looked up in the overlay; `null` when it is in none. */
   zoneLabel: string | null;
   /** Name of the last node of the robot's route, where it is heading; `null` when it has no route. */
   destinationLabel?: string | null;
+  /** Where a person sent the held payload instead, while the robot carries that out. */
+  redirect?: PopupRedirect | null;
   /**
    * Whether there is a pose to show. `false` = not localized and no seed.
    *
@@ -145,6 +160,7 @@ export default function RobotPopup({
   robot,
   zoneLabel,
   destinationLabel = null,
+  redirect = null,
   poseKnown = true,
   alarm = null,
   alarms = NO_ALARMS,
@@ -272,6 +288,25 @@ export default function RobotPopup({
                 {robot.estopRelease === 'Remote' ? t('estop.Remote') : t('estop.Manual')}
               </Typography>
             </Stack>
+          )}
+          {/* Sent elsewhere by a person: the destination below is then that place, not the order's own. */}
+          {redirect && (
+            <Tooltip
+              title={
+                redirect.sender === null
+                  ? t('popup.redirectByUnknown')
+                  : redirect.sender === 'other'
+                    ? t('popup.redirectByOther')
+                    : t('popup.redirectBy', { name: redirect.sender.name })
+              }
+            >
+              <Stack direction="row" alignItems="center" spacing={0.75} data-popup-redirect sx={{ minWidth: 0 }}>
+                <PackageIcon sx={{ fontSize: 15, color: 'probe.textFaint', flex: 'none' }} />
+                <Typography noWrap sx={{ fontSize: fs.caption, fontWeight: 600, minWidth: 0 }}>
+                  {t('popup.redirect', { place: redirect.place })}
+                </Typography>
+              </Stack>
+            </Tooltip>
           )}
           {/* Where it is and where it is heading; an unknown pose has no zone to name, and with neither
               a zone nor a destination the line is left out rather than drawn empty. */}

@@ -72,6 +72,15 @@ export function plannedNode(doc: OverlayDocument, place: string): string {
 }
 
 /**
+ * A port or node id as a person reads it: the port's name, else the node's, else the id itself. A
+ * port is looked up first, as the fleet resolves a place.
+ */
+export function placeLabel(doc: OverlayDocument | null, place: string): string {
+  if (!doc) return place;
+  return doc.ports.find((p) => p.id === place)?.label ?? doc.nodes.find((n) => n.id === place)?.label ?? place;
+}
+
+/**
  * Whether sending the robot to `place` completes the order: the fleet completes it when the robot
  * ends on the node the order's own drive was planned to, so a port and its contact node, or two
  * ports on one node, are the same destination. Without the layout, only the same id is.

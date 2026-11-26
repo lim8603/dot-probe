@@ -1286,6 +1286,34 @@ test('monitor - a robot driving without drive settings shows its hardware limits
   await expect(section.locator('[data-axis="speed_mps"]')).toContainText('1.2');
 });
 
+test('monitor - a robot carrying out a redirect says where a person sent it, in its popup and when followed', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const live = await seedLiveSolution(request, cleanup);
+  await mockFleetSocket(
+    page,
+    frame({ robots: [{ ...READY_ROBOT, ...BELOW_MIDDLE, redirect: { place: 'DROP-9', by: 'another-account' } }] }),
+  );
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+  await page.locator('[data-chip="robot"]').click();
+  await page.getByRole('option').filter({ hasText: READY_ROBOT.serial_number }).click();
+
+  // A place the layout does not name reads by its id; another account reads as another user, not as its id.
+  const line = page.locator('[data-popup-redirect]');
+  await expect(line).toHaveText('다시 운반 · DROP-9');
+  await line.hover();
+  await expect(page.getByRole('tooltip')).toHaveText('다른 사용자가 보냈습니다');
+
+  await page.locator('[data-popup-follow]').click();
+  const task = page.locator('[data-navigation-task]');
+  await expect(task).toHaveAttribute('data-navigation-task', 'redirect');
+  await expect(task).toContainText('다시 운반 목적지');
+  await expect(task).toContainText('DROP-9');
+});
+
 /** A boot check waiting on two devices' first answer, with two steps still ahead. */
 const BOOT_CHECK_RUNNING = {
   occasion: 'Boot',

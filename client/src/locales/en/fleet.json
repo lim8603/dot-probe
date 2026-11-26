@@ -872,6 +872,7 @@
     "task": {
       "title": "Task",
       "to": "Heading to",
+      "redirectTo": "Sent elsewhere, heading to",
       "inPlace": "Working where it stands",
       "none": "No task"
     }
@@ -900,6 +901,10 @@
     "speedLimitUnknown": "The robot reports no top speed",
     "speedLimitAndCeiling": "Limit now {{limit}} m/s (tick) · hardware top {{ceiling}} m/s",
     "speedCeilingOnly": "Hardware top {{ceiling}} m/s · the robot reports no speed limit",
+    "redirect": "Sent elsewhere · {{place}}",
+    "redirectBy": "Sent by {{name}}",
+    "redirectByOther": "Sent by another user",
+    "redirectByUnknown": "Who sent it is not recorded",
     "details": "Details"
   },
   "zoneState": {

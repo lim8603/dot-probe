@@ -59,10 +59,10 @@ import type { OverlayDocument } from '../layout/overlayTypes';
 import { EMPTY_OVERLAY } from '../layout/overlayTypes';
 import { DEFAULT_SITE_EXTENT } from '../layout/mapProjection';
 import { OVERLAY_LAYER_KEYS, type OverlayLayerKey } from '../layout/editorTools';
-import RobotPopup from './RobotPopup';
+import RobotPopup, { type PopupRedirect } from './RobotPopup';
 import RobotNavigation, { NAVIGATION_BOTTOM_PX } from './RobotNavigation';
 import { nearestNode } from './nearestNode';
-import { pointInPolygon } from './fleetPlaces';
+import { placeLabel, pointInPolygon } from './fleetPlaces';
 import type { PayloadSettleResult, RobotPayload } from './payloadMemory';
 import { NON_MODAL, useCloseOnOutsidePress, useNonModalHost } from './nonModalPanel';
 import CheckMenuItem from '../../components/CheckMenuItem';
@@ -634,6 +634,7 @@ export default function FleetMap({
 
   // Doors this console confirmed closed, with who and when: the popup's line once the alarm is gone.
   const userName = useAppSelector((s) => s.auth.user?.name ?? null);
+  const userId = useAppSelector((s) => s.auth.user?.id ?? null);
   const [doorConfirmed, setDoorConfirmed] = useState<Record<string, { by: string; at: string }>>({});
   const robotNames = useMemo(() => new Map(robots.map((r) => [r.robotId, r.label])), [robots]);
 
@@ -752,6 +753,17 @@ export default function FleetMap({
     const lastId = selectedRobot.route[selectedRobot.route.length - 1];
     return doc.nodes.find((n) => n.id === lastId)?.label ?? lastId;
   }, [selectedRobot, doc]);
+
+  /** The redirect the selected robot carries out, named for its popup. */
+  const popupRedirect = useMemo((): PopupRedirect | null => {
+    const redirect = selectedRobot?.redirect;
+    if (!redirect) return null;
+    const by = redirect.by ?? null;
+    return {
+      place: placeLabel(doc, redirect.place),
+      sender: by === null ? null : by === userId && userName ? { name: userName } : 'other',
+    };
+  }, [selectedRobot?.redirect, doc, userId, userName]);
 
   // Planned route and trail: selected robot only, and only while the route toggle is on. The route is
   // derived anew on every frame but keeps its identity while it runs through the same points, so the
@@ -1012,6 +1024,7 @@ export default function FleetMap({
               robot={selectedRobot}
               zoneLabel={zoneLabel}
               destinationLabel={popupDestination}
+              redirect={popupRedirect}
               poseKnown={selectedMarker !== null}
               kind={selectedMarker?.kind}
               alarm={selectedRobotAlarm}
@@ -1141,6 +1154,7 @@ export default function FleetMap({
           bottomClearance={REWIND_BAR_PX}
           near={near}
           destination={popupDestination}
+          redirectPlace={popupRedirect?.place ?? null}
         />
       )}
       {/*

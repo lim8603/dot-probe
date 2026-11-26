@@ -872,6 +872,7 @@
     "task": {
       "title": "任务",
       "to": "目的地",
+      "redirectTo": "改送目的地",
       "inPlace": "正在原地作业",
       "none": "无任务"
     }
@@ -900,6 +901,10 @@
     "speedLimitUnknown": "机器人未上报最高速度",
     "speedLimitAndCeiling": "当前限速 {{limit}} m/s（刻度）· 硬件最高 {{ceiling}} m/s",
     "speedCeilingOnly": "硬件最高 {{ceiling}} m/s · 机器人未上报限速",
+    "redirect": "改送 · {{place}}",
+    "redirectBy": "发送人 {{name}}",
+    "redirectByOther": "由其他用户发送",
+    "redirectByUnknown": "未记录发送人",
     "details": "详细信息"
   },
   "zoneState": {

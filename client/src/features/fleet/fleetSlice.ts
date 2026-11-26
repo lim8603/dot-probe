@@ -405,6 +405,8 @@ const fleetSlice = createSlice({
             enabled: r.enabled ?? undefined,
             payloadAboard: r.payload_aboard ?? undefined,
             load: r.load ?? null,
+            // `undefined` (a rewind segment recorded before the field) stays apart from `null` (none).
+            redirect: keepSame(existing?.redirect, r.redirect),
             selfCheck: keepSame(existing?.selfCheck, r.self_check ?? null),
             link: keepSame(existing?.link, r.link ?? null),
             currentTask: r.current_task ?? null,
@@ -465,6 +467,7 @@ const fleetSlice = createSlice({
         enabled: existing?.enabled,
         payloadAboard: existing?.payloadAboard,
         load: existing?.load,
+        redirect: existing?.redirect,
         selfCheck: existing?.selfCheck,
         link: existing?.link,
         currentTask: existing?.currentTask ?? null,
