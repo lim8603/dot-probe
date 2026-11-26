@@ -695,8 +695,8 @@ test('monitor - the "off now" badge stays quiet normally and counts once somethi
   await expect(row).toBeVisible();
   await expect(row).toContainText(ko.override.kind.link);
 
-  // A switched-off link says what happens to robots already sent over it.
-  await row.click();
+  // A switched-off link says what happens to robots already sent over it. The row's name opens it.
+  await row.getByRole('button', { name: 'P1 → P2' }).click();
   const popup = page.locator('[data-object-popup="link"]');
   await expect(popup.locator('[data-link-off-note]')).toHaveText(ko.override.linkNote);
 });
