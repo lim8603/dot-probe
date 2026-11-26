@@ -7215,11 +7215,16 @@ impl FleetCore {
     }
 
     /// Whether each robot carries a payload now, as the fleet judges it for its
-    /// own decisions: present for a held robot and for one a finished mission
-    /// left laden, the judgement of its unfinished mission otherwise. A robot
-    /// absent from the map carries nothing the fleet knows of. The robot's load
-    /// sensor is not read here; a disagreement with it is judged apart, as
-    /// `robot_payload_mismatch`, for robots with no work under way.
+    /// own decisions: what its hold says for a held robot, present for one a
+    /// finished mission left laden, the judgement of its unfinished mission
+    /// otherwise. A robot absent from the map carries nothing the fleet knows
+    /// of. The robot's load sensor is not read here; a disagreement with it is
+    /// judged apart, as `robot_payload_mismatch`, for robots with no work under
+    /// way.
+    ///
+    /// A held mission is judged by its hold, not again from its progress: the
+    /// hold was judged on the robot's own report of the failed transfer, which
+    /// the progress alone does not hold, and the held list shows the hold.
     #[must_use]
     pub fn payload_judgements(&self) -> HashMap<Uuid, PayloadJudgement> {
         let rank = |j: PayloadJudgement| match j {
@@ -7228,37 +7233,44 @@ impl FleetCore {
             PayloadJudgement::Present => 2,
         };
         let mut judged: HashMap<Uuid, PayloadJudgement> = HashMap::new();
+        let mut note = |robot: Uuid, judgement: PayloadJudgement| {
+            let slot = judged.entry(robot).or_insert(judgement);
+            if rank(judgement) > rank(*slot) {
+                *slot = judgement;
+            }
+        };
         for mission in &self.missions {
-            if mission.state().is_terminal() {
+            if mission.state().is_terminal() || self.held.contains_key(&mission.id()) {
                 continue;
             }
             if let Some(&robot) = self.mission_robot.get(&mission.id()) {
-                let judgement =
-                    crate::payload_hold::judge(mission, robot, &self.failed_unstarted).0;
-                let slot = judged.entry(robot).or_insert(judgement);
-                if rank(judgement) > rank(*slot) {
-                    *slot = judgement;
-                }
+                note(
+                    robot,
+                    crate::payload_hold::judge(mission, robot, &self.failed_unstarted).0,
+                );
             }
         }
-        for robot in self
-            .held_robots()
-            .into_iter()
-            .chain(self.laden.iter().copied())
-        {
+        for hold in self.held.values().filter(|h| !h.robot.is_nil()) {
+            note(hold.robot, hold.judgement);
+        }
+        for &robot in &self.laden {
             judged.insert(robot, PayloadJudgement::Present);
         }
         judged
     }
 
-    /// The robots that may carry a payload: bound to an unfinished mission past
-    /// its first leg, or held.
+    /// The robots that may carry a payload or are held: bound to an unfinished
+    /// mission past its first leg, laden, or held whatever the hold judges. A
+    /// held robot takes no other work and no charge until a person settles it.
     fn carrying_robots(&self) -> HashSet<Uuid> {
-        self.payload_judgements()
+        let mut robots: HashSet<Uuid> = self
+            .payload_judgements()
             .into_iter()
             .filter(|(_, judgement)| *judgement != PayloadJudgement::Absent)
             .map(|(robot, _)| robot)
-            .collect()
+            .collect();
+        robots.extend(self.held_robots());
+        robots
     }
 
     /// The recorded event log.
@@ -9758,6 +9770,7 @@ impl FleetCore {
             _ => return,
         }
         self.rejoin_moves.remove(&robot);
+        self.note_ended_tasks([event.task_id()]);
         self.clear_route(robot);
     }
 
@@ -13403,6 +13416,7 @@ impl FleetCore {
                 }
                 let _ = self.command_charger(&charger, ChargeCommand::Idle);
                 self.charge_assignments.remove(&robot_id);
+                self.note_ended_tasks([assignment.nav_task, assignment.charge_task]);
                 self.clear_route(robot_id);
             }
             // Started / progress events for synthetic charge tasks are
@@ -19237,8 +19251,9 @@ impl FleetCore {
     }
 
     /// Whether `event` is a late copy for a task the fleet ended and holds no
-    /// more — a charge cycle let go with no answer, a move sent again under a
-    /// new id, a retired mission's step — and is left: it surfaces as no
+    /// more — a charge cycle, park, wait or rejoin move that finished or was let
+    /// go, a move sent again under a new id, a retired mission's step — and is
+    /// left: it surfaces as no
     /// mission task event. A route the robot still drives for the task ends
     /// with its completion.
     fn left_as_late(&mut self, event: &RobotTaskEvent) -> bool {
@@ -19315,6 +19330,7 @@ impl FleetCore {
                     self.wait_moves.remove(&robot_uuid);
                 }
                 self.reroutes.remove(&event.task_id());
+                self.note_ended_tasks([event.task_id()]);
                 self.clear_route(robot_uuid);
             }
             return;
@@ -24625,6 +24641,36 @@ pub(crate) mod tests {
         assert!(
             d.dispatches.iter().any(|d| d.robot_id == other),
             "the charger is free"
+        );
+    }
+
+    /// A second copy of the completion that ended the fleet's own move (MQTT
+    /// delivers at least once) is left: it surfaces as no mission task event.
+    #[test]
+    fn a_late_copy_of_a_finished_wait_moves_completion_is_no_mission_event() {
+        let mut core = wait_core();
+        let robot = Uuid::new_v4();
+        let d = core.begin_tick(&[charge_input(robot, 20.0, 0.0, true, 0.95, vec![])]);
+        let drive = d.dispatches[0].task_uuid;
+        core.confirm_dispatch(drive, robot);
+        core.finish_tick();
+        let arrived = || RobotTaskEvent::TaskCompleted {
+            robot_id: robot,
+            task_id: drive,
+        };
+        core.begin_tick(&[charge_input(robot, 10.0, 0.0, true, 0.95, vec![arrived()])]);
+        core.finish_tick();
+        core.take_events();
+
+        core.begin_tick(&[charge_input(robot, 10.0, 0.0, true, 0.95, vec![arrived()])]);
+        core.finish_tick();
+        let task = drive.to_string();
+        assert!(
+            !core.take_events().iter().any(|e| matches!(
+                e,
+                ProbeEvent::TaskCompleted { task_id, .. } if *task_id == task
+            )),
+            "the copy is left"
         );
     }
 
@@ -34852,6 +34898,29 @@ pub(crate) mod tests {
             let hold = core.held().values().next().expect("held");
             assert_eq!(hold.judgement, PayloadJudgement::Unknown, "{kind}");
             assert_eq!(hold.place, PayloadPlace::Unknown, "{kind}");
+        }
+    }
+
+    /// A held robot's frame says what its hold says of the payload, not that it
+    /// carries one: the held list and the robot tell one story. It still takes
+    /// no other work and no charge.
+    #[test]
+    fn a_held_robot_is_judged_as_its_hold_judges_the_payload() {
+        use probe_fleet_interface::equipment::{HandshakeCause, PayloadHolder, TransferPhase};
+        for kind in ["pick", "drop"] {
+            let mismatch = HandshakeFailure {
+                cause: Some(HandshakeCause::LoadMismatch),
+                ..handshake_report(TransferPhase::After, PayloadHolder::Robot)
+            };
+            let (core, _host) = fail_handover(kind, Some(&mismatch));
+            let hold = core.held().values().next().expect("held").clone();
+            assert_eq!(hold.judgement, PayloadJudgement::Unknown, "{kind}");
+            assert_eq!(
+                core.payload_judgements().get(&hold.robot),
+                Some(&PayloadJudgement::Unknown),
+                "{kind}"
+            );
+            assert!(core.carrying_robots().contains(&hold.robot), "{kind}");
         }
     }
 
