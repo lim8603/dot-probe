@@ -11,6 +11,7 @@ import { apiClient } from '../../api/client';
 import { fetchAllPages } from '../../api/pages';
 import { type components } from '../../api/types';
 import { simulatorLabel, type SwInstanceRow } from './runMode';
+import { compareNames } from '../../lib/nameOrder';
 
 type FleetPair = components['schemas']['FleetPair'];
 type Solution = components['schemas']['Solution'];
@@ -107,7 +108,7 @@ export function fleetUsage(pairs: FleetPair[], everyone: SolutionRow[], self: st
         const both = [s.fleet_sw_instance_id, s.fleet_backup_sw_instance_id];
         return both.includes(main) && both.includes(backup);
       })
-      .sort((a, b) => a.name.localeCompare(b.name));
+      .sort((a, b) => compareNames(a.name, b.name));
     const others = naming.filter((s) => s.id !== self);
     const mine = naming.length > 0 && others.length === 0 && !pair.held;
     const solution = (others[0] ?? naming[0])?.name ?? '';
@@ -115,7 +116,7 @@ export function fleetUsage(pairs: FleetPair[], everyone: SolutionRow[], self: st
     pairOf.set(backup, { pair: pair.name, isMain: false, partner: main, solution, mine });
   }
   const aloneBy = new Map<string, string>();
-  for (const s of [...solutions].sort((a, b) => a.name.localeCompare(b.name))) {
+  for (const s of [...solutions].sort((a, b) => compareNames(a.name, b.name))) {
     const install = s.fleet_sw_instance_id;
     if (s.id === self || !install || s.fleet_backup_sw_instance_id) continue;
     if (!aloneBy.has(install)) aloneBy.set(install, s.name);

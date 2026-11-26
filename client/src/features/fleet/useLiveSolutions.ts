@@ -13,6 +13,7 @@ import { fetchAllPages } from '../../api/pages';
 import type { components } from '../../api/generated';
 import { isRunning } from '../solution/solutionMeta';
 import { FLEET_WS_URLS } from './fleetSocket';
+import { compareNames } from '../../lib/nameOrder';
 
 type Solution = components['schemas']['Solution'];
 type FleetConsole = components['schemas']['FleetConsole'];
@@ -95,7 +96,7 @@ export function savePickedLive(id: string | null): void {
 /** Live ones first, then simulations; by name within each group, as the selector groups them. */
 export function byGroupThenName(a: { lifecycle: string; name: string }, b: { lifecycle: string; name: string }): number {
   const live = (s: { lifecycle: string }) => (s.lifecycle === 'live' ? 0 : 1);
-  return live(a) - live(b) || a.name.localeCompare(b.name);
+  return live(a) - live(b) || compareNames(a.name, b.name);
 }
 
 /** Loads the running solutions; `reload` refetches. */

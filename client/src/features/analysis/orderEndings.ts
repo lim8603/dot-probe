@@ -1,5 +1,6 @@
 import type { components } from '../../api/generatedFleet';
 import { fleetRequest } from '../fleet/fleetRest';
+import { compareNames } from '../../lib/nameOrder';
 
 /** `GET /orders/endings`: how orders ended over a window, and people's acts on held orders. */
 export type OrderEndingTally = components['schemas']['OrderEndingTally'];
@@ -87,7 +88,7 @@ function rows<C extends string>(
     }
   }
   return [...byKey.values()].sort(
-    (a, b) => b.total - a.total || (b.previous ?? 0) - (a.previous ?? 0) || String(a.key).localeCompare(String(b.key)),
+    (a, b) => b.total - a.total || (b.previous ?? 0) - (a.previous ?? 0) || compareNames(String(a.key), String(b.key)),
   );
 }
 

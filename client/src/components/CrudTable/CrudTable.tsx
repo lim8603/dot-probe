@@ -11,6 +11,7 @@ import {
 } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
 import CountChip from '../CountChip';
+import { nameComparator } from './columnOrder';
 
 // DataGrid slotProps accept no extra overlay props by default; module augmentation registers the
 // props our overlay takes (safer than a cast).
@@ -222,7 +223,12 @@ export default function CrudTable<T extends { id: string | number }>({
   const hasDelete = onDelete !== undefined;
   const hasRowActions = rowActions !== undefined;
   const gridColumns: GridColDef[] = useMemo(() => {
-    if (!hasEdit && !hasDelete && !hasRowActions) return columns;
+    const named = columns.map((column) =>
+      (column.type ?? 'string') === 'string' && !column.sortComparator
+        ? { ...column, sortComparator: nameComparator }
+        : column,
+    );
+    if (!hasEdit && !hasDelete && !hasRowActions) return named;
     const actionColumn: GridColDef = {
       // The last column has a name, not an empty header over the trash icons.
       field: '_actions',
@@ -239,7 +245,7 @@ export default function CrudTable<T extends { id: string | number }>({
         <RowActionsCell id={params.row.id} row={params.row as Record<string, unknown>} />
       ),
     };
-    return [...columns, actionColumn];
+    return [...named, actionColumn];
   }, [columns, hasEdit, hasDelete, hasRowActions, rowActionCount, t]);
 
   // The generic stops here: DataGrid and the context get a non-generic Record, narrowed once here

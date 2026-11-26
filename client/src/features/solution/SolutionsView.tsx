@@ -50,6 +50,7 @@ import SolutionDetailView from './SolutionDetailView';
 import { SearchField } from '../../components/master/FilterField';
 import PageGuide from '../../components/layout/PageGuide';
 import { fs } from '../../theme/tokens';
+import { compareNames } from '../../lib/nameOrder';
 
 type Solution = components['schemas']['Solution'];
 type SolutionRow = components['schemas']['SolutionRow'];
@@ -248,7 +249,7 @@ export default function SolutionsView() {
     [form, openCreate, t],
   );
   const sources = useMemo(
-    () => [...fleetData.solutions].sort((a, b) => a.name.localeCompare(b.name)),
+    () => [...fleetData.solutions].sort((a, b) => compareNames(a.name, b.name)),
     [fleetData.solutions],
   );
   const source = sources.find((row) => row.id === sourceIdValue) ?? null;
