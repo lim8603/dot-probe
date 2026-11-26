@@ -384,6 +384,18 @@ describe('fleet slice — unified timeline', () => {
     expect(recordedWallMs(state.timeline[0])).toBe(W - 240_000);
   });
 
+  it('seeding lists one recorded tick newest first, as a live frame does', () => {
+    const W = 1_700_000_001_000;
+    const tick = [event('TaskStarted', 'Mission', 1000), event('TaskCompleted', 'Mission', 1000)];
+    const seeded = windowFromEntries([
+      { sim_time_ms: 1000, kind: 'Frame', payload: JSON.stringify({ ...frameWith(tick, 1000), wall_time_ms: W }) },
+    ]).events;
+    const live = reducer(initialState(), fleetUpdateReceived({ ...frameWith(tick, 1000), wall_time_ms: W }));
+    const state = reducer(initialState(), timelineSeeded(seeded));
+    expect(state.timeline.map((e) => e.kind)).toEqual(['TaskCompleted', 'TaskStarted']);
+    expect(state.timeline.map((e) => e.kind)).toEqual(live.timeline.map((e) => e.kind));
+  });
+
   it('seeding does not raise the badge; history from before connecting is context, not news', () => {
     const state = reducer(initialState(), timelineSeeded([event('AlarmRaised', 'Alarm', 500)]));
     expect(state.timeline).toHaveLength(1);

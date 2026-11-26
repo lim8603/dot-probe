@@ -560,12 +560,16 @@ const fleetSlice = createSlice({
      * clock inside the window; one event recorded without a wall clock sorts them all by sim time.
      *
      * The badge (`unreadAlarms`) is not raised; history from before connecting is context, not news.
+     *
+     * The payload is oldest first, as a recording holds it. The events of one tick share a clock,
+     * so the stable sort keeps them as given: they are reversed first, newest on top like a live
+     * frame's.
      */
     timelineSeeded(state, action: PayloadAction<FleetEvent[]>) {
       const incoming = action.payload;
       if (!Array.isArray(incoming) || incoming.length === 0) return;
       const seen = new Set(state.timeline.map(timelineKey));
-      const fresh = incoming.filter((e) => !seen.has(timelineKey(e)));
+      const fresh = incoming.filter((e) => !seen.has(timelineKey(e))).reverse();
       if (fresh.length === 0) return;
       state.timeline = newestFirst(state.timeline.concat(fresh), null).slice(0, TIMELINE_LIMIT);
     },
