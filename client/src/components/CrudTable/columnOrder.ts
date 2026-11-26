@@ -14,5 +14,7 @@ function isEmptyCell(value: unknown): boolean {
  */
 export const nameComparator: GridComparatorFn = (a, b) => {
   if (isEmptyCell(a) || isEmptyCell(b)) return Number(isEmptyCell(a)) - Number(isEmptyCell(b));
+  // A number held in a column typed as text reads by value: as text, 1.10 would follow 1.5.
+  if (typeof a === 'number' && typeof b === 'number') return a - b;
   return compareNames(String(a), String(b));
 };

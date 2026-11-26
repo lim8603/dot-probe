@@ -15,5 +15,6 @@ describe('nameComparator', () => {
 
   it('reads a number held in a text column by its value', () => {
     expect([10, 9, 100].sort(byName)).toEqual([9, 10, 100]);
+    expect([1.1, 1.5, -5, 3].sort(byName)).toEqual([-5, 1.1, 1.5, 3]);
   });
 });
