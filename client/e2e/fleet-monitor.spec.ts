@@ -694,6 +694,11 @@ test('monitor - the "off now" badge stays quiet normally and counts once somethi
   const row = page.getByRole('listitem').filter({ hasText: '레일 교체' });
   await expect(row).toBeVisible();
   await expect(row).toContainText(ko.override.kind.link);
+
+  // A switched-off link says what happens to robots already sent over it. The row's name opens it.
+  await row.getByRole('button', { name: 'P1 → P2' }).click();
+  const popup = page.locator('[data-object-popup="link"]');
+  await expect(popup.locator('[data-link-off-note]')).toHaveText(ko.override.linkNote);
 });
 
 test('monitor - the "off now" badge says when Fleet has not applied the saved overrides yet', async ({
@@ -1207,6 +1212,7 @@ test('monitor - a robot popup reads its drive limits once for the speed gauge, a
             { axis: 'lateral_accel_mps2', value: 0.25, source: 'tag', payload: 'tote', tag: 'open-tank' },
           ],
         },
+        hardware: [{ axis: 'speed_mps', value: 1.6 }],
       }),
     });
   });
@@ -1219,7 +1225,12 @@ test('monitor - a robot popup reads its drive limits once for the speed gauge, a
   // The fleet keeps the limits off the frame: the speed gauge reads its scale on opening, and the
   // folded details ask for nothing more. The count is taken after the gauge has its scale because
   // the dev server's strict mode mounts the popup twice and may send a first, aborted read.
-  await expect(page.locator('[data-popup-speed-limit]')).toHaveAttribute('data-popup-speed-limit', '0.40');
+  const gauge = page.locator('[data-popup-speed-limit]');
+  await expect(gauge).toHaveAttribute('data-popup-speed-limit', '0.40');
+  // The arc ends at what the hardware can do; the limit stands as a tick a quarter of the way along.
+  await expect(gauge).toHaveAttribute('data-popup-speed-ceiling', '1.60');
+  await expect(gauge).toHaveAttribute('data-popup-speed-mark', '0.25');
+  await expect(gauge.locator('[data-speed-mark]')).toHaveCount(1);
   const gaugeReads = asked;
   expect(gaugeReads).toBeGreaterThanOrEqual(1);
   await page.locator('[data-popup-details]').click();
@@ -1265,6 +1276,12 @@ test('monitor - a robot driving without drive settings shows its hardware limits
   await page.locator('[data-chip="robot"]').click();
   await page.getByRole('option').filter({ hasText: READY_ROBOT.serial_number }).click();
 
+  // A fleet that leaves the hardware ceiling out: the arc ends at the limit, with no tick on it.
+  const gauge = page.locator('[data-popup-speed-limit]');
+  await expect(gauge).toHaveAttribute('data-popup-speed-limit', '1.20');
+  await expect(gauge).toHaveAttribute('data-popup-speed-ceiling', 'unknown');
+  await expect(gauge.locator('[data-speed-mark]')).toHaveCount(0);
+
   await page.locator('[data-popup-details]').click();
   const section = page.locator('[data-popup-drive-limits]');
   await section.getByRole('button', { name: '주행 제한값' }).click();
@@ -1272,6 +1289,34 @@ test('monitor - a robot driving without drive settings shows its hardware limits
     '주행 설정을 받지 않아 하드웨어 · 현장 튜닝 제한값으로 달립니다',
   );
   await expect(section.locator('[data-axis="speed_mps"]')).toContainText('1.2');
+});
+
+test('monitor - a robot carrying out a redirect says where a person sent it, in its popup and when followed', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const live = await seedLiveSolution(request, cleanup);
+  await mockFleetSocket(
+    page,
+    frame({ robots: [{ ...READY_ROBOT, ...BELOW_MIDDLE, redirect: { place: 'DROP-9', by: 'another-account' } }] }),
+  );
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+  await page.locator('[data-chip="robot"]').click();
+  await page.getByRole('option').filter({ hasText: READY_ROBOT.serial_number }).click();
+
+  // A place the layout does not name reads by its id; another account reads as another user, not as its id.
+  const line = page.locator('[data-popup-redirect]');
+  await expect(line).toHaveText('다시 운반 · DROP-9');
+  await line.hover();
+  await expect(page.getByRole('tooltip')).toHaveText('다른 사용자가 보냈습니다');
+
+  await page.locator('[data-popup-follow]').click();
+  const task = page.locator('[data-navigation-task]');
+  await expect(task).toHaveAttribute('data-navigation-task', 'redirect');
+  await expect(task).toContainText('다시 운반 목적지');
+  await expect(task).toContainText('DROP-9');
 });
 
 /** A boot check waiting on two devices' first answer, with two steps still ahead. */

@@ -13,25 +13,37 @@ import NearestNodeBand from './NearestNodeBand';
 import type { NearestNode } from './nearestNode';
 
 /**
- * What the robot is doing now, between where it stands and how it is: where its route ends, or that
- * it works where it stands, or that it has no work. The task's id is not shown: no one reads it.
+ * What the robot is doing now, between where it stands and how it is: where a person sent its payload
+ * instead, else where its route ends, or that it works where it stands, or that it has no work. The
+ * task's id is not shown: no one reads it.
  */
-function TaskCard({ robot, destination }: { robot: Robot; destination: string | null }) {
+function TaskCard({
+  robot,
+  destination,
+  redirectPlace,
+}: {
+  robot: Robot;
+  destination: string | null;
+  redirectPlace: string | null;
+}) {
   const { t } = useTranslation('fleet');
-  const moving = robot.route.length > 0 && destination !== null;
-  const main = moving
-    ? destination
-    : robot.currentTask
-      ? t('nav.task.inPlace')
-      : t('nav.task.none');
+  const redirected = redirectPlace !== null;
+  const moving = redirected || (robot.route.length > 0 && destination !== null);
+  const main = redirected
+    ? redirectPlace
+    : moving
+      ? destination
+      : robot.currentTask
+        ? t('nav.task.inPlace')
+        : t('nav.task.none');
   return (
     <Paper
       elevation={0}
-      data-navigation-task={moving ? 'moving' : robot.currentTask ? 'in-place' : 'none'}
+      data-navigation-task={redirected ? 'redirect' : moving ? 'moving' : robot.currentTask ? 'in-place' : 'none'}
       sx={{ ...mapSurface, px: 2, py: 1.25, flex: '0 1 240px', minWidth: 140, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}
     >
       <Typography sx={{ fontSize: fs.label, fontWeight: 600, color: 'text.secondary' }}>
-        {moving ? t('nav.task.to') : t('nav.task.title')}
+        {redirected ? t('nav.task.redirectTo') : moving ? t('nav.task.to') : t('nav.task.title')}
       </Typography>
       <Typography
         noWrap
@@ -70,10 +82,13 @@ export default function RobotNavigation({
   bottomClearance,
   near = null,
   destination = null,
+  redirectPlace = null,
 }: {
   robot: Robot;
   /** Name of the node the robot's route ends at; `null` when it has no route. */
   destination?: string | null;
+  /** Name of the place a person sent the robot's held payload to, while it carries that out. */
+  redirectPlace?: string | null;
   /** The node nearest the robot and how to bring the robot onto it; `null` when the layout has none. */
   near?: NearestNode | null;
   /** Whether the robot has a position; without one the map stays where it last was, and says so. */
@@ -199,7 +214,7 @@ export default function RobotNavigation({
         )}
         <Stack direction="row" spacing={1.5} alignItems="stretch" sx={{ width: '100%', justifyContent: 'flex-end' }}>
           {poseKnown && near && <NearestNodeBand near={near} />}
-          <TaskCard robot={robot} destination={destination} />
+          <TaskCard robot={robot} destination={destination} redirectPlace={redirectPlace} />
           <Paper
             elevation={0}
             data-navigation-dashboard

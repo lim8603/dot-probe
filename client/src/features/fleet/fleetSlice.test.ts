@@ -929,6 +929,21 @@ describe('fleet slice — unchanged values keep their identity', () => {
     expect(robot(weaker, ROBOT)!.link?.signal_dbm).toBe(-78);
   });
 
+  it('keeps an unchanged redirect as it was, drops it when the frame clears it, and leaves an older frame unknown', () => {
+    const sent = (simTimeMs: number, redirect: unknown): FleetUpdate => {
+      const base = frame(1, simTimeMs);
+      return { ...base, robots: [{ ...base.robots[0], redirect } as never, base.robots[1]] };
+    };
+    const first = reducer(initialState(), fleetUpdateReceived(sent(1000, { place: 'P-4', by: 'u-1' })));
+    expect(robot(first, ROBOT)!.redirect).toEqual({ place: 'P-4', by: 'u-1' });
+    const again = reducer(first, fleetUpdateReceived(sent(1200, { place: 'P-4', by: 'u-1' })));
+    expect(robot(again, ROBOT)).toBe(robot(first, ROBOT));
+    const done = reducer(again, fleetUpdateReceived(sent(1400, null)));
+    expect(robot(done, ROBOT)!.redirect).toBeNull();
+    // A rewind segment recorded before the field: not "none", just not known.
+    expect(robot(done, 'robot-2')!.redirect).toBeUndefined();
+  });
+
   it('a changed route replaces the route only', () => {
     const first = reducer(initialState(), fleetUpdateReceived(frame(1, 1000)));
     const next = reducer(first, fleetUpdateReceived(frame(1, 1200, 0.8, ['N-B'])));

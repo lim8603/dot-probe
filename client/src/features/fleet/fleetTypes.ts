@@ -52,6 +52,9 @@ export type RobotLive = components['schemas']['RobotLive'];
 /** A robot's wireless link (Wi-Fi or cellular) as it last read it; a value it could not read is `null`. */
 export type LinkLive = components['schemas']['LinkLive'];
 
+/** A redirect a robot is carrying out: where a person sent the held payload, and who. */
+export type RedirectLive = components['schemas']['RedirectLive'];
+
 /**
  * A robot's self check at boot or after a charge. A finished check stays until the next one
  * starts; a robot that sends none has none. See ADR-090.
@@ -210,6 +213,12 @@ export interface Robot {
   payloadAboard?: boolean;
   /** The robot's own load sensor; `null` = it reports none, so the fleet runs on its memory alone. */
   load?: boolean | null;
+  /**
+   * Where a person sent the held payload instead, while the robot carries that out; `null` = none.
+   * `place` is a port or node id as the person named it; `by` is the sender's user id, `null` when
+   * not known. `undefined` marks a rewind segment recorded before the field existed.
+   */
+  redirect?: RedirectLive | null;
   /** The robot's latest self check; `null` = it sends none (an older robot, a recorded frame). */
   selfCheck?: SelfCheckLive | null;
   /** The robot's wireless link as it last read it; `null` = it reports none (an older robot, a recorded frame). */

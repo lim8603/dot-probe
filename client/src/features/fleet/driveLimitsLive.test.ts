@@ -29,6 +29,7 @@ describe('liveLimitsOf', () => {
         jerk_mps3: { value: 1, source: { kind: 'unknown' } },
       },
       withoutSettings: false,
+      hardware: {},
     });
   });
 
@@ -37,9 +38,22 @@ describe('liveLimitsOf', () => {
     expect(liveLimitsOf({ robot_id: 'r', reported: { axes: hardware, without_settings: true } })).toEqual({
       axes: { speed_mps: { value: 1.2, source: { kind: 'hardware' } } },
       withoutSettings: true,
+      hardware: {},
     });
     const older = { axes: hardware } as unknown as Parameters<typeof liveLimitsOf>[0]['reported'];
     expect(liveLimitsOf({ robot_id: 'r', reported: older })?.withoutSettings).toBe(false);
+  });
+
+  it('carries what the hardware can do by axis as announced, leaving out an axis announced as nothing', () => {
+    const limits = liveLimitsOf({
+      robot_id: 'r',
+      reported: { axes: [{ axis: 'speed_mps', value: 0.6, source: 'battery' }], without_settings: false },
+      hardware: [
+        { axis: 'speed_mps', value: 2 },
+        { axis: 'accel_mps2', value: 0 },
+      ],
+    });
+    expect(limits?.hardware).toEqual({ speed_mps: 2 });
   });
 
   it('reads a robot that reports nothing as no limits, not as empty ones', () => {

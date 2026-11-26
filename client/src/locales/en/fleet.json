@@ -347,6 +347,7 @@
       "fleet_robot_pio_missing": "A pick or drop waits: its robot lacks the PIO module the port's protocol asks for — fit the module or settle the order; the payload may be aboard, so the work does not move to another robot",
       "fleet_dispatch_refused": "A robot keeps refusing work sent to it — the work waits and its order stays open; check the reason the robot gives (still starting up, not on automatic, an emergency stop or an alarm that keeps work away, its handover, its layout or what it can run) or end the order",
       "fleet_route_unavailable": "A robot's drive has no route to its target and waits — check nodes and links switched off since the order was taken; it clears once a route is found",
+      "robot_passed_switched_off": "Drove on over the switched-off link {{from}} → {{to}} — it was already on it, or too near to stop, when the link was switched off",
       "fleet_order_behind_idle": "A drive has been held for over {{limit_s}} s: every route to its target runs through {{holders}}, standing idle with no free wait node to be moved aside to. It sets off once one of them takes work or a wait node frees. If that does not come, move them or free a wait node they may use. Clears by itself once it sets off",
       "sw_update_failed": "The robot's software update failed and it stays at its service point — install again or cancel the update in Software, update history",
       "sw_update_overdue": "The robot has waited at its service point past the update time limit with no word from Solution — check Software, update history and the host agent",
@@ -830,6 +831,7 @@
     "waitingForFleet": "Waiting for Fleet to be ready.",
     "unavailable": "Unavailable",
     "robotNote": "Orders already published are not recalled — this excludes it from new assignments.",
+    "linkNote": "Robots routed over this link go another way — only one already on it, or too near to stop, drives on.",
     "offListTitle": "Switched off now",
     "offListEmpty": "Nothing off",
     "offListCount": "{{count}} switched off",
@@ -872,6 +874,7 @@
     "task": {
       "title": "Task",
       "to": "Heading to",
+      "redirectTo": "Sent elsewhere, heading to",
       "inPlace": "Working where it stands",
       "none": "No task"
     }
@@ -898,6 +901,12 @@
     "speed": "Speed",
     "speedLimit": "Top speed {{limit}} m/s · as the robot reports",
     "speedLimitUnknown": "The robot reports no top speed",
+    "speedLimitAndCeiling": "Limit now {{limit}} m/s (tick) · hardware top {{ceiling}} m/s",
+    "speedCeilingOnly": "Hardware top {{ceiling}} m/s · the robot reports no speed limit",
+    "redirect": "Sent elsewhere · {{place}}",
+    "redirectBy": "Sent by {{name}}",
+    "redirectByOther": "Sent by another user",
+    "redirectByUnknown": "Who sent it is not recorded",
     "details": "Details"
   },
   "zoneState": {

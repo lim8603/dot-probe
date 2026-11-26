@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { EMPTY_OVERLAY, type OverlayDocument, type OverlayNode } from '../layout/overlayTypes';
-import { endsAtDestination, plannedNode, standPlaces } from './fleetPlaces';
+import { endsAtDestination, placeLabel, plannedNode, standPlaces } from './fleetPlaces';
 import { toOverrideMap, type SolutionOverride } from './useSolutionOverrides';
 
 const node = (id: string, x: number, extra: Partial<OverlayNode> = {}): OverlayNode => ({
@@ -97,5 +97,18 @@ describe('plannedNode', () => {
     expect(plannedNode(doc, 'P-4')).toBe('N-4');
     expect(plannedNode(doc, 'P-off')).toBe('N-1');
     expect(plannedNode(doc, 'N-6')).toBe('N-6');
+  });
+});
+
+describe('placeLabel', () => {
+  it('names a port by its label and an unnamed place by its id', () => {
+    expect(placeLabel(doc, 'P-4')).toBe('Drop 4');
+    expect(placeLabel(doc, 'P-4b')).toBe('P-4b');
+    expect(placeLabel({ ...doc, nodes: [node('N-9', 0, { label: 'Dock' })] }, 'N-9')).toBe('Dock');
+  });
+
+  it('keeps the id when the place is not in the layout, or there is no layout', () => {
+    expect(placeLabel(doc, 'gone')).toBe('gone');
+    expect(placeLabel(null, 'P-4')).toBe('P-4');
   });
 });
