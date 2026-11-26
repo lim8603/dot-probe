@@ -11,6 +11,8 @@ import importlib.util
 import pathlib
 import sys
 import tempfile
+import threading
+import time
 import unittest
 import unittest.mock
 from datetime import datetime, timedelta
@@ -86,6 +88,73 @@ class LogsTest(unittest.TestCase):
         lines = self.logs.layouts()
         self.assertEqual(drill.last_on(lines, C1_ID), OLD)
         self.assertIsNone(drill.last_on(lines, C2_ID), "another robot's line is not this one's")
+
+
+class SwitchWaitTest(unittest.TestCase):
+    """A robot logs its switch on its state frame after the fleet's swap, a moment
+    later: scene 2 reads the logs again until both robots switched a new layout on,
+    and judges what it has once the wait runs out."""
+
+    IDS = {drill.C1: C1_ID, drill.C2: C2_ID}
+    tearDown = LogsTest.tearDown
+    append = LogsTest.append
+
+    def setUp(self):
+        LogsTest.setUp(self)
+        self.logs.mark()
+        self.append("fleet.log", reserve_line("10:01:00.000000") + swap_line("10:01:01.400000"))
+
+    def test_reads_again_until_both_robots_switched_the_new_layout_on(self):
+        later = threading.Timer(0.5, lambda: self.append(
+            "robot-sim.log", robot_line("10:01:01.500000", C1_ID, "switched", NEW)
+            + robot_line("10:01:01.600000", C2_ID, "switched", NEW)))
+        later.start()
+        try:
+            _, swaps, new = drill.switched_after_swap(self.logs, self.IDS, OLD, wait_s=10)
+        finally:
+            later.cancel()
+        self.assertEqual(new, {drill.C1: NEW, drill.C2: NEW})
+        self.assertEqual(len(swaps), 1)
+
+    def test_one_robot_still_on_the_old_layout_is_waited_for(self):
+        self.append("robot-sim.log", robot_line("10:01:01.500000", C1_ID, "switched", NEW))
+        later = threading.Timer(0.5, lambda: self.append(
+            "robot-sim.log", robot_line("10:01:01.600000", C2_ID, "switched", NEW)))
+        later.start()
+        try:
+            _, _, new = drill.switched_after_swap(self.logs, self.IDS, OLD, wait_s=10)
+        finally:
+            later.cancel()
+        self.assertEqual(new, {drill.C1: NEW, drill.C2: NEW})
+
+    def test_gives_up_once_the_wait_runs_out(self):
+        started = time.monotonic()
+        _, _, new = drill.switched_after_swap(self.logs, self.IDS, OLD, wait_s=0.5)
+        self.assertEqual(new, {drill.C1: None, drill.C2: None})
+        self.assertLess(time.monotonic() - started, 3)
+        self.assertFalse(drill.one_new_layout(new, OLD))
+
+
+class StartTest(unittest.TestCase):
+    """The robots the drill starts on: a capability the seed declares and a robot
+    does not report fails the start, naming the robot and the capability."""
+
+    def world(self, alarms):
+        # The drill's world opens the fleet's event stream; offline there is none.
+        with unittest.mock.patch.object(sys.modules[drill.World.__module__], "Stream"):
+            w = drill.World(still_s=60)
+        w.say = lambda _what: None
+        w.take(0.0, {"robots": [{"serial_number": "C1", "robot_id": C1_ID}], "alarms": alarms})
+        return w
+
+    def test_a_capability_missing_fails_the_start_and_names_it(self):
+        w = self.world([{"source": C1_ID, "code": "robot_capability_missing", "grade": "warning",
+                         "params": {"capabilities": "charge_contactor"}}])
+        self.assertEqual(drill.missing_capabilities(w), ["C1 does not report charge_contactor"])
+
+    def test_other_alarms_do_not(self):
+        w = self.world([{"source": C1_ID, "code": "robot_layout_not_taken", "grade": "warning"}])
+        self.assertEqual(drill.missing_capabilities(w), [])
 
 
 class RolloutOrderTest(unittest.TestCase):

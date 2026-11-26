@@ -34,7 +34,9 @@ went live with robots that wait where their work ended and W2 where it stands:
 
 The drill neither starts nor stops the stack. It redraws the solution itself
 (scene 2) and leaves it live with W2 moved: a run after it seeds again as above
-first. The robots must stand idle when it starts; between the scenes CONDUIT-02
+first. The robots must stand idle when it starts, with no robot_capability_missing
+standing: a model that declares a capability the robots do not report, as one a
+charge drill's seed declared once did, keeps work from them. Between the scenes CONDUIT-02
 waits at W1, off CONDUIT-01's way and drawn alike by both layouts, and CONDUIT-01
 at N1, which both draw alike too, so neither stands off the new one as the world
 swaps. Not both at their start nodes: a robot standing idle in the work area is
@@ -61,6 +63,10 @@ SEED_FLAGS = ["-Plaintext", "-Redraw", "-CurveDrill", "-WorkDone", "stay"]
 # Where W2 stands on the seed and on the redrawn one.
 W2_BEFORE, W2_MOVED = (3.0, 23.0), (2.0, 23.0)
 NOT_TAKEN = "robot_layout_not_taken"
+CAPABILITY_MISSING = "robot_capability_missing"
+# How long the robots' switch lines are read for once the fleet swapped the world
+# in, s: each robot writes its line on its next state frame, a heartbeat at most.
+SWITCH_WAIT_S = 30
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
@@ -110,6 +116,33 @@ def last_on(lines, robot: str) -> str | None:
     return on[-1] if on else None
 
 
+def one_new_layout(on: dict[str, str | None], before: str | None) -> bool:
+    """Whether every robot in `on` (serial -> layout last switched on) has one
+    layout on, the same for all, and not `before`."""
+    layouts = set(on.values())
+    return None not in layouts and len(layouts) == 1 and before not in layouts
+
+
+def switched_after_swap(logs: Logs, ids: dict[str, str], before: str | None, wait_s: float,
+                        pump=lambda: None):
+    """The layout lines, the fleet's swaps and the layout each robot (serial -> id)
+    last switched on, read again until the fleet logged a swap and every robot
+    switched one new layout on, or `wait_s` runs out.
+
+    A robot logs its switch on its first state frame after the swap reaches it, a
+    moment after the fleet logs the swap: read once, a rollout that went right
+    fails on the slower robot.
+    """
+    end = time.monotonic() + wait_s
+    while True:
+        lines, swaps = logs.layouts(), logs.swaps()
+        on = {serial: last_on(lines, robot) for serial, robot in ids.items()}
+        if (swaps and one_new_layout(on, before)) or time.monotonic() >= end:
+            return lines, swaps, on
+        pump()
+        time.sleep(0.2)
+
+
 def rollout_order(w: World, lines, reservations: list[datetime], swapped: datetime,
                   robots: dict[str, tuple[str, str]]) -> list[str]:
     """What went wrong in the order of a rollout: the fleet reserves the new world
@@ -155,6 +188,14 @@ def to_w2(w: World, timeout_s: float, at: tuple[float, float], other: tuple[floa
     return f + home(w, timeout_s, HOMES)
 
 
+def missing_capabilities(w: World) -> list[str]:
+    """Each robot a capability the seed's model declares is missing on: the seed
+    and the robots robot-sim runs do not match, and the drill would judge a fleet
+    that keeps work from them."""
+    return [f"{serial} does not report {params.get('capabilities', '?')}"
+            for serial, params in w.standing_of(CAPABILITY_MISSING)]
+
+
 def not_taken(w: World, raised_from: int) -> list[str]:
     return [f"{NOT_TAKEN} raised on {s} at {t:.1f} s"
             for t, s, code, _ in w.raised[raised_from:] if code == NOT_TAKEN]
@@ -184,6 +225,10 @@ def main() -> int:
         busy = {s: w.robot.get(s, {}).get("current_task") for s in (C1, C2)}
         sys.exit(f"FAIL: the robots do not stand idle ({busy}): "
                  "seed -WorkDone stay and start the stack with -ResetLedger")
+    missing = missing_capabilities(w)
+    if missing:
+        sys.exit(f"FAIL: {CAPABILITY_MISSING} stands: {'; '.join(missing)}. The seed's model "
+                 "declares what the robots are not fitted with: seed again as below")
     ids = {s: w.robot_id(s) for s in (C1, C2)}
     results: list[tuple[str, list[str]]] = []
 
@@ -220,19 +265,21 @@ def main() -> int:
         sys.exit(f"FAIL: the redraw failed: {seed.stdout[-2000:]}{seed.stderr[-2000:]}")
     deadline = time.monotonic() + args.swap_timeout
     now = before
+    swapped = False
     while time.monotonic() < deadline:
         w.pump()
         now = http("GET", f"{FLEET_HTTP}/world", bearer)
         if now.get("current_hash") != before.get("current_hash") and not now.get("reserved"):
+            swapped = True
             break
         time.sleep(0.5)
     else:
         f.append(f"the redrawn world did not swap in within {args.swap_timeout:.0f} s: {now}")
     w.say(f"world {now.get('current_hash')}")
-    lines, swaps = logs.layouts(), logs.swaps()
-    new = {s: last_on(lines, ids[s]) for s in (C1, C2)}
+    lines, swaps, new = switched_after_swap(logs, ids, layout_before,
+                                            SWITCH_WAIT_S if swapped else 0, w.pump)
     w.say(f"switched on: {new}")
-    if None in new.values() or len(set(new.values())) != 1 or new[C1] == layout_before:
+    if not one_new_layout(new, layout_before):
         f.append(f"the robots did not both switch a new layout on: {new}")
     elif not swaps:
         f.append("the fleet logged no swap of a reserved world")

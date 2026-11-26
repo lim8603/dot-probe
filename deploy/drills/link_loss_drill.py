@@ -137,6 +137,8 @@ class World:
         self.robot = {}
         self.serial_of = {}
         self.standing: dict[tuple[str, str], str] = {}
+        # What each standing alarm is filled with, as the last frame gave it.
+        self.params: dict[tuple[str, str], dict] = {}
         self.raised: list[tuple[float, str, str, str]] = []
         self.cleared: list[tuple[float, str, str]] = []
         self.tasks = defaultdict(set)
@@ -150,6 +152,11 @@ class World:
 
     def now(self) -> float:
         return time.monotonic() - self.started
+
+    def standing_of(self, code: str) -> list[tuple[str, dict]]:
+        """Each robot `code` stands on now, by serial, with what the alarm is filled with."""
+        return [(self.name(source), self.params.get((source, c), {}))
+                for source, c in self.standing if c == code]
 
     def say(self, what: str) -> None:
         print(f"{self.now():6.1f} s  {what}")
@@ -186,6 +193,7 @@ class World:
                 self.cleared.append((t, self.name(key[0]), key[1]))
                 self.say(f"cleared {key[1]} on {self.name(key[0])}")
             self.standing = now
+            self.params = {(a["source"], a["code"]): a.get("params") or {} for a in frame.get("alarms", [])}
             self._stops(t, frame)
 
     def _stops(self, t: float, frame: dict) -> None:
