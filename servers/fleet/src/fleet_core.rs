@@ -20006,13 +20006,13 @@ impl FleetCore {
 
     /// Turns robots off links switched off since their route was planned, or
     /// whose end node was: the graph in force no longer has a hop ahead of
-    /// them. A robot on that link, or nearer its start than it needs to stop,
-    /// drives on, and its passing is noted on the timeline once. One let drive
-    /// onto it, further off than that, has its move cancelled now: it stops on
-    /// its own deceleration and goes out again on a route the graph has. One
-    /// not yet let drive onto it is let drive no further than the node before
-    /// it, and has its move cancelled once it stands at the end of what it
-    /// holds. Work and the fleet's own moves go out again as when sent round
+    /// them. A robot on that link, or let drive onto it and nearer its start
+    /// than it needs to stop, drives on, and its passing is noted on the
+    /// timeline once. One let drive onto it, further off than that, has its
+    /// move cancelled now: it stops on its own deceleration and goes out again
+    /// on a route the graph has. One not yet let drive onto it is let drive no
+    /// further than the node before it, however near that node it is, and has
+    /// its move cancelled once it stands at the end of what it holds. Work and the fleet's own moves go out again as when sent round
     /// robots in the way; a charge trip ends as no failed charge and the robot
     /// is sent to charge again. A cancel here is no failure: nothing of the
     /// work is lost. See ADR-068.
@@ -20045,8 +20045,15 @@ impl FleetCore {
             let (from, to) = (route[start].clone(), route[end].clone());
             let speed = input.drive.speed.abs();
             let decel = input.drive.decel.unwrap_or(RELEASE_DECEL_MPS2);
+            // One never let drive past the hop's start brakes to stop there,
+            // however near it is.
+            let beyond = self
+                .releases
+                .get(&robot)
+                .filter(|release| release.task == task && drives_by_release(input))
+                .is_some_and(|release| start >= release.until);
             // A robot standing still stops short of a link it stands at.
-            if on_it || way < stopping_way_by(speed, decel) {
+            if on_it || (!beyond && way < stopping_way_by(speed, decel)) {
                 passing.insert((robot, task));
                 if !self.passing_switched_off.contains(&(robot, task)) {
                     tracing::warn!(%robot, %task, %from, %to, "a robot drives on over a link switched off ahead of it: it was on it, or too near to stop short of it");
@@ -20060,11 +20067,6 @@ impl FleetCore {
                 }
                 continue;
             }
-            let beyond = self
-                .releases
-                .get(&robot)
-                .filter(|release| release.task == task && drives_by_release(input))
-                .is_some_and(|release| start >= release.until);
             if beyond && self.where_course_changes(input, task) != Some(true) {
                 continue;
             }
@@ -36760,6 +36762,51 @@ pub(crate) mod tests {
 
         core.releases.get_mut(&robot).expect("released").until = 2;
         let decision = core.begin_tick(&[at(20.0, 3)]);
+        assert!(cancels(&decision, robot), "{:?}", decision.interrupts);
+    }
+
+    /// A robot let drive no further than the node before a switched-off link
+    /// brakes to stop there: within its stopping way of that node it is not
+    /// taken to drive on over the link, so its passing is not noted, and its
+    /// work is cancelled once it stands there.
+    #[test]
+    fn a_robot_braking_to_where_its_release_ends_is_not_noted_passing_a_switched_off_link() {
+        let mut core = detour_core();
+        let robot = Uuid::new_v4();
+        let start = handed_over(input(robot, 0.0, 0.0, true), ROUTE_WINDOW_CONTRACT, &[]);
+        let task = driving_to_c(&mut core, robot, &start);
+        core.releases.get_mut(&robot).expect("released").until = 2;
+        core.set_overrides(Overrides::from_wire([("link", "BC", false)]));
+        core.take_events();
+
+        // Heading for B, 0.5 m short of it at 0.7 m/s: inside its stopping way.
+        let braking = RobotInput {
+            route_next: Some(2),
+            reported_executing: Some(task),
+            drive: crate::drive_shadow::DriveNow {
+                speed: 0.7,
+                decel: Some(0.5),
+                ..crate::drive_shadow::DriveNow::default()
+            },
+            ..handed_over(input(robot, 19.5, 0.0, false), ROUTE_WINDOW_CONTRACT, &[])
+        };
+        let decision = core.begin_tick(std::slice::from_ref(&braking));
+        assert!(!cancels(&decision, robot), "{:?}", decision.interrupts);
+        core.finish_tick();
+        assert!(
+            !core.take_events().iter().any(|e| matches!(
+                e,
+                ProbeEvent::AlarmRaised { alarm_code, .. } if alarm_code == SWITCHED_OFF_PASSED_CODE
+            )),
+            "it stops at B and never drives onto B → C"
+        );
+
+        let standing = RobotInput {
+            route_next: Some(3),
+            reported_executing: Some(task),
+            ..handed_over(input(robot, 20.0, 0.0, false), ROUTE_WINDOW_CONTRACT, &[])
+        };
+        let decision = core.begin_tick(std::slice::from_ref(&standing));
         assert!(cancels(&decision, robot), "{:?}", decision.interrupts);
     }
 
