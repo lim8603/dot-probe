@@ -147,12 +147,16 @@ export interface FleetMapProps {
    * none. While it is on, the view rides on that robot and the navigation chrome takes the place of
    * the toolbar and the robot's popup.
    */
-  follow?: { robotId: string; headingUp: boolean } | null;
+  follow?: { robotId: string; headingUp: boolean; paused?: boolean } | null;
   /** Starts following a robot (the popup's button, a robot's menu); hidden when omitted. */
   onFollow?: (robotId: string) => void;
   onFollowHeadingUp?: (headingUp: boolean) => void;
-  /** Ends the follow: its button, a drag of the map. */
+  /** Ends the follow: its button, Esc. */
   onFollowEnd?: () => void;
+  /** A drag of the map: the view stays where the person moved it until they resume. */
+  onFollowPause?: () => void;
+  /** Brings a paused follow back onto the robot. */
+  onFollowResume?: () => void;
 }
 
 /** The two steps of the initial pose gesture: click the position, then the heading. */
@@ -393,6 +397,8 @@ export default function FleetMap({
   onFollow,
   onFollowHeadingUp,
   onFollowEnd,
+  onFollowPause,
+  onFollowResume,
 }: FleetMapProps) {
   const { t } = useTranslation('fleet');
   const { t: tc } = useTranslation('common');
@@ -500,6 +506,7 @@ export default function FleetMap({
   const followY = following && selectedMarker ? selectedMarker.y : null;
   const followTheta = following && selectedMarker ? selectedMarker.theta : 0;
   const followHeadingUp = follow?.headingUp ?? true;
+  const followPaused = following && follow?.paused === true;
   const mapFollow = useMemo<MapFollow | null>(
     () =>
       following
@@ -507,9 +514,10 @@ export default function FleetMap({
             at: followX !== null && followY !== null ? [followX, followY] : null,
             theta: followTheta,
             headingUp: followHeadingUp,
+            paused: followPaused,
           }
         : null,
-    [following, followX, followY, followTheta, followHeadingUp],
+    [following, followX, followY, followTheta, followHeadingUp, followPaused],
   );
   // The nearest node and how to bring the robot onto it, read against what the site uses now.
   const near = useMemo(
@@ -954,7 +962,8 @@ export default function FleetMap({
         routeDestLabel={routeDestLabel}
         trailLine={trailLine}
         // While following, a tap on the map is not a pick: on a touch screen held beside the robot a
-        // stray tap would end the follow. Only another robot's marker moves the selection (and ends it).
+        // stray tap, on an empty spot or on another robot, would end the follow. Following another
+        // robot goes through its menu.
         onSelect={(sel) => {
           if (following) return;
           // Competes with the robot: picking an object drops the robot selection.
@@ -962,7 +971,7 @@ export default function FleetMap({
           if (sel) onSelectRobot(null);
         }}
         onSelectRobot={(robotId) => {
-          if (following && robotId === null) return;
+          if (following) return;
           if (robotId) pickObject(null);
           onSelectRobot(robotId);
         }}
@@ -971,7 +980,7 @@ export default function FleetMap({
         onViewReady={setView}
         follow={mapFollow}
         followBottomClearance={navigationBottom}
-        onFollowBreak={onFollowEnd}
+        onFollowBreak={onFollowPause}
         // Not while placing a pose: there a press on the map is the position being set.
         onRobotMenu={seeding ? undefined : (robotId, x, y) => setRobotMenu({ robotId, x, y })}
         // While following, the navigation chrome shows the robot; a popup on it would cover the way ahead.
@@ -1146,6 +1155,8 @@ export default function FleetMap({
           headingUp={followHeadingUp}
           onHeadingUp={(next) => onFollowHeadingUp?.(next)}
           onEnd={() => onFollowEnd?.()}
+          paused={followPaused}
+          onResume={onFollowResume}
           onZoomIn={view ? () => view.zoomIn() : undefined}
           onZoomOut={view ? () => view.zoomOut() : undefined}
           bottomClearance={REWIND_BAR_PX}

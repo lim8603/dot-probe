@@ -3258,7 +3258,7 @@ function folded(angle: number): number {
   return Math.atan2(Math.sin(angle), Math.cos(angle));
 }
 
-test('monitor - following a robot keeps it in place, turns the map with its heading, and ends on a drag or Esc', async ({
+test('monitor - following a robot keeps it in place, turns the map with its heading, pauses on a drag, and ends on its button or Esc', async ({
   page,
   request,
   cleanup,
@@ -3323,11 +3323,33 @@ test('monitor - following a robot keeps it in place, turns the map with its head
   await nav.locator('[data-navigation-heading]').click();
   await expect.poll(async () => folded((await mapView(page)).rotation)).toBeCloseTo(1 - Math.PI / 2, 2);
 
-  // A drag means looking elsewhere: the follow ends and the map stands upright again.
+  // A tap on the map is no pick while following: it neither ends the follow nor pauses it.
+  await page.mouse.click(box.x + 120, box.y + 120);
+  await expect(nav).toBeVisible();
+  await expect(nav.locator('[data-navigation-resume]')).toHaveCount(0);
+
+  // A drag means looking elsewhere: the follow pauses where the person left the map, turned as it
+  // was, and a robot driving on does not pull the map back.
   await page.mouse.move(box.x + 200, box.y + 200);
   await page.mouse.down();
   await page.mouse.move(box.x + 320, box.y + 260, { steps: 6 });
   await page.mouse.up();
+  await expect(nav).toBeVisible();
+  const resume = nav.locator('[data-navigation-resume]');
+  await expect(resume).toHaveText(ko.nav.resume);
+  const left = await mapView(page);
+  expect(folded(left.rotation)).toBeCloseTo(1 - Math.PI / 2, 2);
+  socket!.send(frame({ robots: [{ ...READY_ROBOT, x: 7, y: 3.5, theta: 1 }] }));
+  await expect(nav).toBeVisible();
+  expect((await mapView(page)).x).toBeCloseTo(left.x, 2);
+
+  // One tap brings the map back onto the robot.
+  await resume.click();
+  await expect(resume).toHaveCount(0);
+  await expect.poll(async () => (await mapView(page)).x).toBeCloseTo(7, 2);
+
+  // The end button leaves the mode, and the map stands upright again.
+  await nav.locator('[data-navigation-end]').click();
   await expect(nav).toHaveCount(0);
   await expect.poll(async () => (await mapView(page)).rotation).toBeCloseTo(0, 3);
   await expect(page.getByRole('button', { name: ko.map.fit })).toBeVisible();

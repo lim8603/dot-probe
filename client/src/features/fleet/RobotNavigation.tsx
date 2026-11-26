@@ -107,8 +107,13 @@ export default function RobotNavigation({
   destination = null,
   redirectPlace = null,
   onBottomHeight,
+  paused = false,
+  onResume,
 }: {
   robot: Robot;
+  /** A drag moved the map off the robot; the follow waits for {@link onResume}. */
+  paused?: boolean;
+  onResume?: () => void;
   /** Px the bottom cards take now, measured; the map keeps the followed robot above them. */
   onBottomHeight?: (px: number) => void;
   /** Name of the node the robot's route ends at; `null` when it has no route. */
@@ -168,6 +173,17 @@ export default function RobotNavigation({
           </Typography>
           <RobotStateChips robot={robot} namesAutomatic />
         </Paper>
+        {/* The map was moved to look elsewhere: one tap brings it back onto the robot, as in a map app. */}
+        {paused && onResume && (
+          <Button
+            variant="contained"
+            onClick={onResume}
+            data-navigation-resume
+            sx={{ minHeight: TOUCH, px: 2.5, fontSize: fs.body, fontWeight: 700, flex: 'none' }}
+          >
+            {t('nav.resume')}
+          </Button>
+        )}
         <Box sx={{ flex: 1, pointerEvents: 'none' }} />
         <ToggleButtonGroup
           exclusive
