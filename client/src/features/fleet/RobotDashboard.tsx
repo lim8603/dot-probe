@@ -175,6 +175,8 @@ export function RobotDashboard({
           rowGap: 0.75,
           flex: 1,
           minWidth: 0,
+          // Beside the sentence and coordinates the cells keep their words whole; those lines give way.
+          [`@container ${DASHBOARD_CONTAINER} (min-width: ${ROOMY_PX}px)`]: { flex: '0 0 auto' },
         }}
       >
         <Gauge
@@ -223,7 +225,7 @@ export function RobotDashboard({
         sx={{
           display: 'none',
           [`@container ${DASHBOARD_CONTAINER} (min-width: ${ROOMY_PX}px)`]: { display: 'flex' },
-          flex: '1.2 1 0',
+          flex: '1 1 0',
           minWidth: 0,
         }}
       >

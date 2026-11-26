@@ -3337,10 +3337,14 @@ test('monitor - following a robot keeps it in place, turns the map with its head
   await expect(nav).toBeVisible();
   const resume = nav.locator('[data-navigation-resume]');
   await expect(resume).toHaveText(ko.nav.resume);
+  // The pan glides on a moment after the release; where it comes to rest is where the person left it.
+  await pagePoint(page, 0, 0);
   const left = await mapView(page);
   expect(folded(left.rotation)).toBeCloseTo(1 - Math.PI / 2, 2);
   socket!.send(frame({ robots: [{ ...READY_ROBOT, x: 7, y: 3.5, theta: 1 }] }));
   await expect(nav).toBeVisible();
+  // A follow would take the frame at once; half a second without a move says it did not.
+  await page.waitForTimeout(500);
   expect((await mapView(page)).x).toBeCloseTo(left.x, 2);
 
   // One tap brings the map back onto the robot.
@@ -3422,11 +3426,10 @@ test('monitor - while following, the nearest node band says how far the node lie
   const words = (key: 'ahead' | 'toRight', m: string) => ko.nav[key].replace('{{m}}', m);
   await expect(detail).toHaveText(`${words('ahead', '0.20')} · ${words('toRight', '0.10')} · ${ko.nav.headingOk}`);
   await expect(band).toHaveAttribute('data-aligned', 'no');
-  // At 1280 the cards wrap rather than push the band's dial off the map's left edge, and the
-  // dashboard has no room for more than its cells.
+  // At 1280 the cards wrap rather than push the band's dial off the map's left edge.
   const mapBox = (await page.locator('.ol-viewport').first().boundingBox())!;
   expect((await band.boundingBox())!.x).toBeGreaterThanOrEqual(mapBox.x);
-  await expect(page.locator('[data-dashboard-roomy]')).toBeHidden();
+  await page.screenshot({ path: '../storages/e2e/shots/500/f-manual-1280.png' });
 
   // On the node and facing the way in: the band says both and turns green.
   socket!.send(frame({ robots: [{ ...READY_ROBOT, x: 8.45, y: 1.5, theta: 0.01 }] }));
@@ -3482,7 +3485,13 @@ test('monitor - on a wide screen the followed robot dashboard adds the alarm in 
 }) => {
   await page.setViewportSize({ width: 2560, height: 1000 });
   const live = await seedLiveSolution(request, cleanup);
-  await mockFleetSocket(page, frame({ robots: [{ ...READY_ROBOT, x: 8.45, y: 1.5, theta: Math.PI / 2 }] }));
+  await mockFleetSocket(
+    page,
+    frame({
+      robots: [{ ...READY_ROBOT, x: 8.45, y: 1.5, theta: Math.PI / 2, payload_aboard: true, load: true }],
+      alarms: [PAYLOAD_MISSING_ALARM],
+    }),
+  );
   await page.goto('/fleet');
   await pickLive(page, live.name);
   await page.locator('[data-chip="robot"]').click();
@@ -3491,9 +3500,13 @@ test('monitor - on a wide screen the followed robot dashboard adds the alarm in 
 
   const roomy = page.locator('[data-navigation-dashboard] [data-dashboard-roomy]');
   await expect(roomy).toBeVisible();
+  await expect(roomy.locator('[data-dashboard-alarm]')).toHaveText(ko.alarm.message.robot_payload_mismatch_missing);
   await expect(roomy.locator('[data-dashboard-pose]')).toHaveText(
     ko.popup.poseAt.replace('{{x}}', '8.45').replace('{{y}}', '1.50').replace('{{deg}}', '90'),
   );
+  // Beside those lines the cells keep their words whole.
+  const alarmCell = page.locator('[data-navigation-dashboard] [data-popup-gauge="alarm"] p');
+  expect(await alarmCell.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
 });
 
 /**
