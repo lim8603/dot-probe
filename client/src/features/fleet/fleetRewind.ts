@@ -11,7 +11,7 @@ import {
   type RewindEntry,
   type RewindManifest,
 } from './fleetTypes';
-import { markLevel, type MarkBucket } from './rewindMarks';
+import { markLevel, type MarkBucket } from './fleetRewindMarks';
 
 type RewindMarks = components['schemas']['RewindMarks'];
 

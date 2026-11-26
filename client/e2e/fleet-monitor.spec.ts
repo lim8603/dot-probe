@@ -370,7 +370,7 @@ test('monitor view - the timeline is seeded from recorded history on connect', a
       payload: frame({ sim_time_ms: 3000, events: [seededAlarm] }),
     },
   ];
-  await page.route('**/rewind**', (route) => {
+  await page.route('**/rewind/**', (route) => {
     if (route.request().method() === 'OPTIONS') {
       return route.fulfill({
         status: 204,
@@ -1783,7 +1783,7 @@ test('monitor view - Live Rewind: enter, past-state signals, event marker toggle
           : [],
     }),
   }));
-  await page.route('**/rewind**', (route) => {
+  await page.route('**/rewind/**', (route) => {
     // The Authorization header triggers a preflight; the reply must match the real
     // server's OPTIONS response for the GET to pass the browser.
     if (route.request().method() === 'OPTIONS') {

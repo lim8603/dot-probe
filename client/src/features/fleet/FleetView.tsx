@@ -99,7 +99,7 @@ import {
   trailAt,
   type RecordedSpan,
 } from './fleetRewind';
-import { bucketMarks, markGrid, mergeMarks, type MarkBucket, type MarkTrack } from './rewindMarks';
+import { bucketMarks, markGrid, mergeMarks, type MarkBucket, type MarkTrack } from './fleetRewindMarks';
 import RewindBar, { RewindModeOverlay } from './RewindBar';
 import { connectFleetSocket, FLEET_WS_URLS } from './fleetSocket';
 import { useOtherLiveAlarms } from './liveAlarms';

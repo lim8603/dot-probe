@@ -14,7 +14,7 @@ import { fs } from '../../theme/tokens';
 import { MAP_INSET, mapSurface } from '../layout/mapChrome';
 import { REWIND_ACCENT, localClockFrom, type RecordedSpan } from './fleetRewind';
 import type { RewindMode, RewindSpeed } from './fleetSlice';
-import type { MarkBucket, MarkTrack } from './rewindMarks';
+import type { MarkBucket, MarkTrack } from './fleetRewindMarks';
 import { eventDetail, eventHeadline } from './alarmText';
 import { recordedWallMs } from './fleetOpsHistory';
 
