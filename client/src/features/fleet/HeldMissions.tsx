@@ -93,7 +93,11 @@ export function HeldList({
   return (
     <>
       {unreadable.length > 0 && (
-        <UnreadableGroup rows={unreadable} onSettle={(row) => setDialog({ kind: 'settleUnreadable', row })} />
+        <UnreadableGroup
+          rows={unreadable}
+          divided={held.length > 0}
+          onSettle={(row) => setDialog({ kind: 'settleUnreadable', row })}
+        />
       )}
       <Stack spacing={1} role="list" aria-label={t('held.stat')}>
         {held.map((row) => {
@@ -268,15 +272,25 @@ const UNREADABLE_CAUSE = 'unreadable_record';
  * there is no robot or payload record, rather than leaving those cells empty, and its one act is to
  * settle it.
  */
-function UnreadableGroup({ rows, onSettle }: { rows: UnreadableOrder[]; onSettle: (row: UnreadableOrder) => void }) {
+function UnreadableGroup({
+  rows,
+  divided,
+  onSettle,
+}: {
+  rows: UnreadableOrder[];
+  /** Held rows follow, so one rule parts the group from them. */
+  divided: boolean;
+  onSettle: (row: UnreadableOrder) => void;
+}) {
   const { t } = useTranslation('fleet');
   const titleId = useId();
+  // No frame round the group: its cards carry the one border, and the heading says what they are.
   return (
     <Box
       role="group"
       aria-labelledby={titleId}
       data-held-unreadable
-      sx={{ mb: 1, p: 1.25, borderRadius: 2, border: '1px dashed', borderColor: 'warning.main' }}
+      sx={divided ? { mb: 1.5, pb: 1.5, borderBottom: '1px solid', borderColor: 'divider' } : { mb: 1 }}
     >
       <Stack direction="row" spacing={0.75} alignItems="center" sx={{ color: 'probe.warningText' }}>
         <WarningIcon sx={{ fontSize: 16 }} />
