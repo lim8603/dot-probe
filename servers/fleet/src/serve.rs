@@ -222,7 +222,7 @@ pub enum ServerCommand {
     DriveLimits {
         robot_id: Uuid,
         /// `None` for a robot this fleet does not hold.
-        reply: oneshot::Sender<Option<Option<probe_fleet_interface::DriveLimitsReport>>>,
+        reply: oneshot::Sender<Option<crate::runtime::DriveLimitsRead>>,
     },
     /// The site's policy as the fleet acts on it now (`GET /policy/applied`).
     PolicyApplied {
@@ -4373,12 +4373,17 @@ async fn drive_limits_handler(
         );
     }
     match rx.await {
-        Ok(Some(reported)) => with_cors(
+        Ok(Some(read)) => with_cors(
             axum::Json(crate::wire::RobotDriveLimits {
                 robot_id,
-                reported: reported
+                reported: read
+                    .reported
                     .as_ref()
                     .map(crate::wire::DriveLimitsLive::from_report),
+                hardware: read
+                    .hardware
+                    .as_ref()
+                    .map(crate::wire::AxisCeilingLive::list),
             })
             .into_response(),
         ),

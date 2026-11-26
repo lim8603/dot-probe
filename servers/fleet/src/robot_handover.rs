@@ -340,6 +340,7 @@ mod tests {
                 capabilities: Vec::new(),
                 announced_at_ms: 0,
                 drive: None,
+                hardware: None,
             }),
             announcement,
             report: HandoverReport::default(),

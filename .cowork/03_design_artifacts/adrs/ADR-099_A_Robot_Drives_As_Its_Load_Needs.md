@@ -187,6 +187,12 @@
 - **관제의 충전 여정 속도(ADR-085 J1)** — `AlarmGrade` 는 `SlowingHeld` 처럼 건너뛰지 않고 「길 내내 가는 속도」로 받는다. 잠깐인 알람이면 예측이 그동안 비관이 되고 다음 보고로 돌아오지만, 이어지는 알람을 빼면 도착 잔량이 낙관이 된다 — 안전 쪽을 고른다.
 - **몫** = 메인(포트 · `conduit.proto` · conduit 변환 · 관제 문자열 · OpenAPI · 생성물) → Pulse(로봇 두 값 · 빨강 시험 = 통신 Warning 만 선 로봇의 속도 축 출처가 `Battery` 가 아님) · Lux(`alarm_grade` 출처 낱말 세 언어 · 칩). 옛 로봇은 계속 `Battery` 로 보낸다 — 뜻이 넓을 뿐 값은 맞다.
 
+### Am.7 (#496) — 로봇은 신고에 축별 하드웨어 상한을 싣는다 · 관제는 보이기만 한다 (좌석 논의 #493 · Pulse #494 · 메인 구현)
+- **발견(Master #493 「속도 게이지가 0.6 – 0.8 m/s 에 벌써 꽉 참」)**: 게이지 끝 = 지금 실효 제한(`reported.axes.speed_mps`)이라 제한 근처로 달리면 꽉 찬다. 보고는 축마다 가장 낮은 값 하나라 하드웨어 값이 사라지고, Solution 모델에는 최고 속도 칸이 없다.
+- **결정** — 로봇이 **연결마다 한 번 가는 신고**(`RobotAnnounce`)에 `hardware`(`AnnouncedLimits`)를 싣는다: 축 일곱(D1 의 축 그대로) · 단위의 천분의 일 정수(mm/s · mm/s² · mrad/s² · mm/s³ · 신고는 바뀜을 비교하므로 `Eq`) · 묶지 않는 축은 없음. proto = `RobotAnnounce.hardware = 9` · `AnnouncedLimits` 의 `optional uint32`. 자리가 매 프레임 `DriveLimitsReport` 가 아닌 이유 = 부팅 동안 바뀌지 않는 값 · 재연결 · 재부팅마다 다시 감. `AnnouncedDrive` 안이 아닌 이유 = 이름 없는 기구학이면 `drive` 가 없어져 상한까지 잃는다.
+- **관제는 표시 전용** — `GET /robots/{id}/drive-limits` 응답에 `hardware: [{ axis, value }]`(축 단위 그대로 · 신고 없으면 `null`)로 넘길 뿐 한계 계산 · 경로 비용 · 여정 속도에 쓰지 않는다. 쓰면 상한의 둘째 출처가 된다(상한의 주인 = 로봇 · `handover.rs` 「The hardware ceiling is the robot's own and never travels」는 관제 → 로봇 방향이라 어긋나지 않음).
+- **몫** = 메인(포트 · proto · conduit 변환 · 관제 REST · OpenAPI · 생성물 · 이 개정) → Pulse(로봇 `fleet_link.rs` 신고 자리 = `runtime.rs` `hardware_limits()` 값으로 채움 · 지금은 `None` 자리만 · 빨강 먼저) · Lux(게이지 끝 = 하드웨어 속도 · 호 위 눈금 = 지금 제한 · 툴팁 = 출처). 옛 로봇 = `hardware` 없음 → 콘솔은 지금처럼 실효 제한을 끝으로 쓴다.
+
 ## 결과
 
 - 현장은 운반물 타입과 태그만 정하면 대부분의 한계가 자동으로 정해지고, 예외만 숫자로 고정한다. 기종별 차이는 쌍 덮어쓰기 · 현장 튜닝으로 흡수한다.

@@ -273,6 +273,36 @@ pub struct RobotDriveLimits {
     pub robot_id: Uuid,
     /// `None` from a robot that does not report them.
     pub reported: Option<DriveLimitsLive>,
+    /// What the robot's hardware can do at all, as it announced it: the end of
+    /// a gauge, never a limit the fleet applies (ADR-099). `None` from a robot
+    /// that did not announce one.
+    pub hardware: Option<Vec<AxisCeilingLive>>,
+}
+
+/// One axis's hardware ceiling.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, ToSchema)]
+pub struct AxisCeilingLive {
+    /// The axis, as [`AxisLimitLive::axis`] names it.
+    pub axis: String,
+    /// In the axis's own unit (m/s, m/s², rad/s², m/s³).
+    pub value: f64,
+}
+
+impl AxisCeilingLive {
+    /// The bounded axes of `limits`, in the motion kernel's order.
+    #[must_use]
+    pub fn list(limits: &probe_fleet_interface::AnnouncedLimits) -> Vec<Self> {
+        let axes = limits.axes();
+        probe_motion::drive_limits::Axis::ALL
+            .into_iter()
+            .filter_map(|axis| {
+                Some(Self {
+                    axis: axis.name().to_owned(),
+                    value: (*axes.get(axis))?,
+                })
+            })
+            .collect()
+    }
 }
 
 /// A robot's drive limits as the console shows them.

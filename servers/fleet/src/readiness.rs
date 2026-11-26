@@ -245,6 +245,7 @@ mod tests {
                 capabilities: capabilities.iter().map(|c| (*c).to_owned()).collect(),
                 announced_at_ms: 0,
                 drive: None,
+                hardware: None,
             }),
             announcement: 1,
             report: HandoverReport::default(),

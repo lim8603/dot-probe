@@ -527,6 +527,7 @@ fn on_its_route(
             capabilities: Vec::new(),
             announced_at_ms: 0,
             drive: None,
+            hardware: None,
         });
         core.releases.insert(
             *id,

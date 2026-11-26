@@ -242,9 +242,16 @@ fn answer_drive_limits(command: ServerCommand, failed: Uuid, robot: Uuid) {
         without_settings: false,
     };
     let _ = reply.send(if robot_id == robot {
-        Some(Some(report))
+        Some(probe_fleet_server::runtime::DriveLimitsRead {
+            reported: Some(report),
+            hardware: Some(probe_fleet_interface::AnnouncedLimits {
+                speed_mmps: Some(1_500),
+                decel_mmps2: Some(800),
+                ..probe_fleet_interface::AnnouncedLimits::default()
+            }),
+        })
     } else if robot_id == failed {
-        Some(None)
+        Some(probe_fleet_server::runtime::DriveLimitsRead::default())
     } else {
         None
     });
@@ -448,12 +455,21 @@ async fn the_console_reads_a_robots_drive_limits() {
     assert_eq!(speed["tag"], "fragile");
     assert_eq!(json["reported"]["load_mass"]["kind"], "known");
     assert_eq!(json["reported"]["without_settings"], false);
+    assert_eq!(
+        json["hardware"],
+        serde_json::json!([
+            { "axis": "speed_mps", "value": 1.5 },
+            { "axis": "decel_mps2", "value": 0.8 },
+        ]),
+        "the announced ceiling, in the axes' own units"
+    );
 
     let silent = format!("/robots/{}/drive-limits", known.failed);
     let (status, body) = call(port, "GET", &silent, "", Some(&token)).await;
     assert_eq!(status, 200, "{body}");
     let json: serde_json::Value = serde_json::from_str(&body).expect("json");
     assert!(json["reported"].is_null(), "{body}");
+    assert!(json["hardware"].is_null(), "{body}");
 
     let stranger = format!("/robots/{}/drive-limits", Uuid::new_v4());
     let (status, _) = call(port, "GET", &stranger, "", Some(&token)).await;

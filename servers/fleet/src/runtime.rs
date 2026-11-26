@@ -654,6 +654,16 @@ pub struct HeldAct<T> {
     pub cause: crate::payload_hold::EndReason,
 }
 
+/// What a robot tells of the limits it drives by: what it drives by now, and
+/// the ceiling its hardware announced (shown, never limited by; ADR-099).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct DriveLimitsRead {
+    /// `None` from a robot that does not report them.
+    pub reported: Option<probe_fleet_interface::DriveLimitsReport>,
+    /// `None` from a robot that did not announce one.
+    pub hardware: Option<probe_fleet_interface::AnnouncedLimits>,
+}
+
 /// The asynchronous Fleet runtime: a shared [`FleetCore`] plus one
 /// `RobotActor` per robot, driven by a 5 Hz tick (ADR-015 §1–§5).
 #[allow(
@@ -2886,17 +2896,21 @@ impl FleetRuntime {
             .collect()
     }
 
-    /// The limits `robot` reports it drives by: `None` for a robot this fleet
-    /// does not hold, `Some(None)` for one that does not report them.
+    /// The limits `robot` reports it drives by and the hardware ceiling it
+    /// announced: `None` for a robot this fleet does not hold.
     #[must_use]
-    pub fn drive_limits_of(
-        &self,
-        robot: Uuid,
-    ) -> Option<Option<probe_fleet_interface::DriveLimitsReport>> {
-        self.handles
-            .iter()
-            .find(|h| h.robot_id == robot)
-            .map(|h| h.latest_report().snapshot.drive_limits)
+    pub fn drive_limits_of(&self, robot: Uuid) -> Option<DriveLimitsRead> {
+        self.handles.iter().find(|h| h.robot_id == robot).map(|h| {
+            let snapshot = h.latest_report().snapshot;
+            DriveLimitsRead {
+                hardware: snapshot
+                    .handover
+                    .announce
+                    .as_ref()
+                    .and_then(|announce| announce.hardware),
+                reported: snapshot.drive_limits,
+            }
+        })
     }
 
     /// Snapshots paired with the master-data serial each robot was registered
@@ -6562,6 +6576,7 @@ mod tests {
                     capabilities: vec![capability::NAVIGATION.to_owned()],
                     announced_at_ms: 0,
                     drive: None,
+                    hardware: None,
                 })
                 .unwrap();
             Self {

@@ -33413,6 +33413,7 @@ pub(crate) mod tests {
             capabilities: Vec::new(),
             announced_at_ms: 0,
             drive: None,
+            hardware: None,
         });
         robot.handover.announcement = crate::robot_handover::next_announcement();
         robot

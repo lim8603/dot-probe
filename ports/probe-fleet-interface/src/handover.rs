@@ -181,6 +181,12 @@ pub struct RobotAnnounce {
     /// takes the work.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drive: Option<AnnouncedDrive>,
+    /// What its hardware can do at all: shown, never limited by. Beside
+    /// `drive`, not in it: a robot whose kinematics this build does not know
+    /// announces no drive, and would lose its ceiling with it. `None` from a
+    /// robot that does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hardware: Option<AnnouncedLimits>,
 }
 
 /// What a robot model brings to driving: the facts the fleet plans its routes
@@ -210,6 +216,68 @@ pub struct AnnouncedDrive {
     /// One that does not, or does not say, is sent routes that start from a node.
     #[serde(default)]
     pub joins_links: bool,
+}
+
+/// What a robot's hardware can do at all, axis by axis: the ceiling its drive
+/// limits never pass. The robot alone holds its ceiling; the fleet shows it
+/// (the end of a speed gauge) and never limits by it, or it would be a second
+/// source of the ceiling. See ADR-099.
+///
+/// Whole thousandths of each axis's unit (mm/s, mm/s², mrad/s², mm/s³): the
+/// announcement is compared for change, and a float would leave it without
+/// `Eq`. `None` on an axis the robot does not bound.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AnnouncedLimits {
+    pub speed_mmps: Option<u32>,
+    pub accel_mmps2: Option<u32>,
+    pub decel_mmps2: Option<u32>,
+    pub angular_accel_mradps2: Option<u32>,
+    pub lateral_accel_mmps2: Option<u32>,
+    pub jerk_mmps3: Option<u32>,
+    pub lateral_jerk_mmps3: Option<u32>,
+}
+
+impl AnnouncedLimits {
+    /// The ceiling of `axes`, each in thousandths, rounded; an axis with no
+    /// positive, finite value is left unbounded.
+    #[must_use]
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "the value is positive, finite and capped at u32::MAX before the cast"
+    )]
+    pub fn from_axes(axes: &motion::Axes<Option<f64>>) -> Self {
+        let milli = |value: &Option<f64>| {
+            value
+                .filter(|v| v.is_finite() && *v > 0.0)
+                .map(|v| (v * 1_000.0).round().min(f64::from(u32::MAX)) as u32)
+        };
+        Self {
+            speed_mmps: milli(&axes.speed_mps),
+            accel_mmps2: milli(&axes.accel_mps2),
+            decel_mmps2: milli(&axes.decel_mps2),
+            angular_accel_mradps2: milli(&axes.angular_accel_radps2),
+            lateral_accel_mmps2: milli(&axes.lateral_accel_mps2),
+            jerk_mmps3: milli(&axes.jerk_mps3),
+            lateral_jerk_mmps3: milli(&axes.lateral_jerk_mps3),
+        }
+    }
+
+    /// The ceiling in each axis's own unit, as the motion kernel names the axes.
+    #[must_use]
+    pub fn axes(&self) -> motion::Axes<Option<f64>> {
+        let unit = |value: Option<u32>| value.map(|v| f64::from(v) / 1_000.0);
+        motion::Axes {
+            speed_mps: unit(self.speed_mmps),
+            accel_mps2: unit(self.accel_mmps2),
+            decel_mps2: unit(self.decel_mmps2),
+            angular_accel_radps2: unit(self.angular_accel_mradps2),
+            lateral_accel_mps2: unit(self.lateral_accel_mmps2),
+            jerk_mps3: unit(self.jerk_mmps3),
+            lateral_jerk_mps3: unit(self.lateral_jerk_mmps3),
+        }
+    }
 }
 
 /// How a robot's wheels move it. Only a mecanum robot travels any way while
@@ -496,6 +564,30 @@ impl SyncOrder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A ceiling announced in thousandths reads back in the axes' own units;
+    /// an axis with no positive, finite value is left unbounded.
+    #[test]
+    fn a_hardware_ceiling_round_trips_in_thousandths() {
+        let axes = motion::Axes {
+            speed_mps: Some(1.5),
+            decel_mps2: Some(0.8004),
+            jerk_mps3: Some(f64::NAN),
+            lateral_accel_mps2: Some(0.0),
+            ..motion::Axes::default()
+        };
+        let limits = AnnouncedLimits::from_axes(&axes);
+        assert_eq!(limits.speed_mmps, Some(1_500));
+        assert_eq!(limits.decel_mmps2, Some(800));
+        assert_eq!(
+            (limits.jerk_mmps3, limits.lateral_accel_mmps2),
+            (None, None)
+        );
+        let back = limits.axes();
+        assert_eq!(back.speed_mps, Some(1.5));
+        assert_eq!(back.decel_mps2, Some(0.8));
+        assert_eq!(back.accel_mps2, None);
+    }
 
     fn init(epoch: &str, layout_generation: u64) -> InitRobot {
         InitRobot {

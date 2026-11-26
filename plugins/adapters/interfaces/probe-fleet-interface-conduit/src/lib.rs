@@ -1037,6 +1037,7 @@ impl pb::conduit_server::Conduit for ConduitRobotServer {
             capabilities: Vec::new(),
             announced_at_ms: wall_clock_ms(),
             drive: None,
+            hardware: None,
         };
         let stream = tokio_stream::once(Ok(announce)).chain(tokio_stream::pending());
         Ok(tonic::Response::new(Box::pin(stream)))
@@ -1967,6 +1968,7 @@ impl Live {
             capabilities: Vec::new(),
             announced_at_ms: wall_clock_ms(),
             drive: None,
+            hardware: None,
         }
     }
 
@@ -3740,6 +3742,7 @@ mod mqtt_tracer {
             capabilities: Vec::new(),
             announced_at_ms: 0,
             drive: None,
+            hardware: None,
         });
         client
             .publish(

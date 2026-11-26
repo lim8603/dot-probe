@@ -553,6 +553,7 @@ impl Link {
             capabilities: self.identity.capabilities.clone(),
             announced_at_ms: wall_ms,
             drive: self.identity.docking.announced(),
+            hardware: None,
         })
     }
 

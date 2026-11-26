@@ -1383,6 +1383,25 @@
           }
         }
       },
+      "AxisCeilingLive": {
+        "type": "object",
+        "description": "One axis's hardware ceiling.",
+        "required": [
+          "axis",
+          "value"
+        ],
+        "properties": {
+          "axis": {
+            "type": "string",
+            "description": "The axis, as [`AxisLimitLive::axis`] names it."
+          },
+          "value": {
+            "type": "number",
+            "format": "double",
+            "description": "In the axis's own unit (m/s, m/s², rad/s², m/s³)."
+          }
+        }
+      },
       "AxisLimitLive": {
         "type": "object",
         "description": "One axis's limit and what set it.",
@@ -3227,6 +3246,16 @@
           "robot_id"
         ],
         "properties": {
+          "hardware": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/AxisCeilingLive"
+            },
+            "description": "What the robot's hardware can do at all, as it announced it: the end of\na gauge, never a limit the fleet applies (ADR-099). `None` from a robot\nthat did not announce one."
+          },
           "reported": {
             "oneOf": [
               {

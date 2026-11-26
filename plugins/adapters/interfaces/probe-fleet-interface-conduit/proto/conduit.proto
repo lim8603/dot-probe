@@ -565,6 +565,21 @@ message RobotAnnounce {
   // How its model drives (ADR-094). Absent = it does not say: the fleet leaves
   // the refusal to the robot when it takes the work.
   AnnouncedDrive drive = 8;
+  // What its hardware can do at all (ADR-099): shown, never limited by.
+  // Absent = it does not say.
+  AnnouncedLimits hardware = 9;
+}
+
+// A robot's hardware ceiling, axis by axis, in whole thousandths of each axis's
+// unit. An absent axis is one the robot does not bound.
+message AnnouncedLimits {
+  optional uint32 speed_mmps = 1;
+  optional uint32 accel_mmps2 = 2;
+  optional uint32 decel_mmps2 = 3;
+  optional uint32 angular_accel_mradps2 = 4;
+  optional uint32 lateral_accel_mmps2 = 5;
+  optional uint32 jerk_mmps3 = 6;
+  optional uint32 lateral_jerk_mmps3 = 7;
 }
 
 // What a robot model brings to driving: the facts the fleet plans its routes and

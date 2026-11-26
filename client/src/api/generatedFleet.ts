@@ -677,6 +677,16 @@ export interface components {
              */
             stop_unstarted: components["schemas"]["UnstartedOnStop"];
         };
+        /** @description One axis's hardware ceiling. */
+        AxisCeilingLive: {
+            /** @description The axis, as [`AxisLimitLive::axis`] names it. */
+            axis: string;
+            /**
+             * Format: double
+             * @description In the axis's own unit (m/s, m/s², rad/s², m/s³).
+             */
+            value: number;
+        };
         /** @description One axis's limit and what set it. */
         AxisLimitLive: {
             /**
@@ -1818,6 +1828,12 @@ export interface components {
          *     reports them, so the numbers a screen shows are the robot's own. See ADR-099.
          */
         RobotDriveLimits: {
+            /**
+             * @description What the robot's hardware can do at all, as it announced it: the end of
+             *     a gauge, never a limit the fleet applies (ADR-099). `None` from a robot
+             *     that did not announce one.
+             */
+            hardware?: components["schemas"]["AxisCeilingLive"][] | null;
             reported?: null | components["schemas"]["DriveLimitsLive"];
             /** Format: uuid */
             robot_id: string;

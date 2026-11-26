@@ -3,9 +3,9 @@
 //! ADR-088.
 
 use probe_fleet_interface::handover::{
-    AnnouncedDrive, BundleNotice, DeviationLimits, DriveSettings, HandoverReport, InitRobot,
-    Kinematics, LayoutRef, LayoutSlot, ReclaimAction, ReclaimVerdict, RobotAnnounce, RobotSettings,
-    SyncRobot, SyncScope,
+    AnnouncedDrive, AnnouncedLimits, BundleNotice, DeviationLimits, DriveSettings, HandoverReport,
+    InitRobot, Kinematics, LayoutRef, LayoutSlot, ReclaimAction, ReclaimVerdict, RobotAnnounce,
+    RobotSettings, SyncRobot, SyncScope,
 };
 use probe_fleet_interface::state::{RobotModeState, RobotRunState};
 use probe_motion::drive_limits as motion;
@@ -322,6 +322,15 @@ pub fn announce_to_pb(announce: &RobotAnnounce) -> pb::RobotAnnounce {
             follows_curves: drive.follows_curves,
             joins_links: drive.joins_links,
         }),
+        hardware: announce.hardware.map(|limits| pb::AnnouncedLimits {
+            speed_mmps: limits.speed_mmps,
+            accel_mmps2: limits.accel_mmps2,
+            decel_mmps2: limits.decel_mmps2,
+            angular_accel_mradps2: limits.angular_accel_mradps2,
+            lateral_accel_mmps2: limits.lateral_accel_mmps2,
+            jerk_mmps3: limits.jerk_mmps3,
+            lateral_jerk_mmps3: limits.lateral_jerk_mmps3,
+        }),
     }
 }
 
@@ -358,6 +367,15 @@ pub fn announce_from_pb(msg: &pb::RobotAnnounce) -> Option<RobotAnnounce> {
         capabilities: msg.capabilities.clone(),
         announced_at_ms: msg.announced_at_ms,
         drive: msg.drive.as_ref().and_then(drive_from_pb),
+        hardware: msg.hardware.as_ref().map(|limits| AnnouncedLimits {
+            speed_mmps: limits.speed_mmps,
+            accel_mmps2: limits.accel_mmps2,
+            decel_mmps2: limits.decel_mmps2,
+            angular_accel_mradps2: limits.angular_accel_mradps2,
+            lateral_accel_mmps2: limits.lateral_accel_mmps2,
+            jerk_mmps3: limits.jerk_mmps3,
+            lateral_jerk_mmps3: limits.lateral_jerk_mmps3,
+        }),
     })
 }
 
@@ -577,6 +595,7 @@ mod tests {
             capabilities: vec!["navigation".into()],
             announced_at_ms: 1_791_000_000_000,
             drive: None,
+            hardware: None,
         };
         let wire = announce_to_pb(&announce).encode_to_vec();
         assert_eq!(
@@ -597,7 +616,22 @@ mod tests {
         let wire = announce_to_pb(&driving).encode_to_vec();
         assert_eq!(
             announce_from_pb(&pb::RobotAnnounce::decode(wire.as_slice()).unwrap()),
-            Some(driving)
+            Some(driving.clone())
+        );
+
+        // The hardware ceiling travels whole, an unbounded axis included.
+        let bounded = RobotAnnounce {
+            hardware: Some(AnnouncedLimits {
+                speed_mmps: Some(1_500),
+                jerk_mmps3: Some(2_000),
+                ..AnnouncedLimits::default()
+            }),
+            ..driving
+        };
+        let wire = announce_to_pb(&bounded).encode_to_vec();
+        assert_eq!(
+            announce_from_pb(&pb::RobotAnnounce::decode(wire.as_slice()).unwrap()),
+            Some(bounded)
         );
     }
 
@@ -614,6 +648,7 @@ mod tests {
             capabilities: Vec::new(),
             announced_at_ms: 0,
             drive: None,
+            hardware: None,
         });
         msg.drive = Some(pb::AnnouncedDrive {
             kinematics: pb::Kinematics::Unspecified as i32,
