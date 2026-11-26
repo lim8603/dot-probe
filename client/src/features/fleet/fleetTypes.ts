@@ -52,6 +52,9 @@ export type RobotLive = components['schemas']['RobotLive'];
 /** A robot's wireless link (Wi-Fi or cellular) as it last read it; a value it could not read is `null`. */
 export type LinkLive = components['schemas']['LinkLive'];
 
+/** Whether a robot carries a payload now, as the fleet judges it. */
+export type CarryingLive = components['schemas']['CarryingLive'];
+
 /** A redirect a robot is carrying out: where a person sent the held payload, and who. */
 export type RedirectLive = components['schemas']['RedirectLive'];
 
@@ -211,6 +214,12 @@ export interface Robot {
    * settle it. `undefined` marks a rewind segment recorded before the field existed.
    */
   payloadAboard?: boolean;
+  /**
+   * Whether the robot carries a payload now, as the fleet judges it from its memory and the work under
+   * way; `unknown` while a pick or a drop is in hand. `undefined` marks a rewind frame recorded before
+   * the field existed.
+   */
+  carrying?: CarryingLive;
   /** The robot's own load sensor; `null` = it reports none, so the fleet runs on its memory alone. */
   load?: boolean | null;
   /**

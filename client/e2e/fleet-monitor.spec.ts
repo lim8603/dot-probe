@@ -1183,6 +1183,32 @@ test('monitor - a laden robot without a sensor is marked, and confirming the sam
   await expect(section).toHaveCount(0);
 });
 
+test('monitor - the load cell reads what the fleet judges a working robot carries, and a pick in hand is not empty', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const live = await seedLiveSolution(request, cleanup);
+  let socket: { send(message: string): void } | null = null;
+  // Work picked a payload up: the memory between orders is false, the fleet's judgement present.
+  const working = { ...READY_ROBOT, ...BELOW_MIDDLE, payload_aboard: false, load: null };
+  await page.routeWebSocket(WS_URL, (ws) => {
+    socket = ws;
+    ws.send(frame({ robots: [{ ...working, carrying: 'present' }] }));
+  });
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+  await page.locator('[data-chip="robot"]').click();
+  await page.getByRole('option').filter({ hasText: READY_ROBOT.serial_number }).click();
+
+  const cell = page.locator('[data-popup-gauge="load"]');
+  await expect(cell).toHaveText(ko.popup.loadAboard);
+  socket!.send(frame({ robots: [{ ...working, carrying: 'unknown' }] }));
+  await expect(cell).toHaveText(ko.popup.loadHandling);
+  socket!.send(frame({ robots: [{ ...working, carrying: 'absent' }] }));
+  await expect(cell).toHaveText(ko.popup.loadEmpty);
+});
+
 test('monitor - a robot popup reads its drive limits once for the speed gauge, again only unfolded, and names what set each', async ({
   page,
   request,

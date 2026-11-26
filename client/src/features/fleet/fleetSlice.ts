@@ -404,6 +404,7 @@ const fleetSlice = createSlice({
             // existed from "the site disabled it".
             enabled: r.enabled ?? undefined,
             payloadAboard: r.payload_aboard ?? undefined,
+            carrying: r.carrying ?? undefined,
             load: r.load ?? null,
             // `undefined` (a rewind segment recorded before the field) stays apart from `null` (none).
             redirect: keepSame(existing?.redirect, r.redirect),
@@ -466,6 +467,7 @@ const fleetSlice = createSlice({
         estopRelease: existing?.estopRelease ?? null,
         enabled: existing?.enabled,
         payloadAboard: existing?.payloadAboard,
+        carrying: existing?.carrying,
         load: existing?.load,
         redirect: existing?.redirect,
         selfCheck: existing?.selfCheck,

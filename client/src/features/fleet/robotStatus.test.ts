@@ -4,6 +4,7 @@ import {
   STATUS_TONE,
   alarmGradeMark,
   gaugeScale,
+  loadReading,
   modeIsTrustworthy,
   modeMark,
   poseSource,
@@ -211,6 +212,24 @@ describe('gaugeScale', () => {
   it('has no scale when neither is known', () => {
     expect(gaugeScale(null, null)).toEqual({ end: null, mark: null });
     expect(gaugeScale(0, 0)).toEqual({ end: null, mark: null });
+  });
+});
+
+describe('loadReading', () => {
+  it('reads the fleet judgement first, whatever the memory between orders says', () => {
+    // Work picked a payload up: the memory is false, the judgement present.
+    expect(loadReading('present', false)).toBe('aboard');
+    expect(loadReading('absent', true)).toBe('empty');
+  });
+
+  it('reads a pick or a drop in hand as handling, never as empty', () => {
+    expect(loadReading('unknown', false)).toBe('handling');
+  });
+
+  it('falls back to the memory or the sensor on a frame without the judgement', () => {
+    expect(loadReading(undefined, true)).toBe('aboard');
+    expect(loadReading(undefined, false)).toBe('empty');
+    expect(loadReading(undefined, null)).toBeNull();
   });
 });
 

@@ -896,6 +896,7 @@
     },
     "loadAboard": "有货",
     "loadEmpty": "无货",
+    "loadHandling": "交接中",
     "alarm": "报警",
     "noAlarm": "无报警",
     "speed": "速度",

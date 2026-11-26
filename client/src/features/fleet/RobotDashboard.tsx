@@ -16,7 +16,15 @@ import type { AlarmLive, Robot } from './fleetTypes';
 import type { RobotPayload } from './payloadMemory';
 import type { LiveDriveLimits } from './driveLimitsLive';
 import SpeedGauge from './SpeedGauge';
-import { STATUS_TONE, alarmGradeMark, modeIsTrustworthy, modeMark, soloModeMark, poseSource } from './robotStatus';
+import {
+  STATUS_TONE,
+  alarmGradeMark,
+  loadReading,
+  modeIsTrustworthy,
+  modeMark,
+  soloModeMark,
+  poseSource,
+} from './robotStatus';
 import { fs } from '../../theme/tokens';
 
 type SpeedScale = { limit: number | null; ceiling: number | null };
@@ -111,9 +119,10 @@ export function RobotDashboard({
 }) {
   const { t } = useTranslation('fleet');
   const theme = useTheme();
+  // A payload picked or dropped, or an alarm grade raised or cleared, changes the limit: read again.
   const speedScale = useSpeedScale(
     loadDriveLimits,
-    `${robot.robotId}:${String(robot.payloadAboard)}:${String(robot.load)}`,
+    [robot.robotId, robot.payloadAboard, robot.load, robot.carrying, alarm?.grade].map(String).join(':'),
   );
   const battery = robot.battery === null ? null : Math.round(robot.battery * 100);
   const batteryColor =
@@ -135,8 +144,7 @@ export function RobotDashboard({
   const pose = poseSource(robot);
   const PoseIcon = pose === 'localized' ? PoseFixedIcon : pose === 'seed' ? PoseSeedIcon : PoseOffIcon;
   const mismatch = payload !== null && payload.mismatch !== null;
-  // The load cell reads the fleet's memory, which is what decides the robot's next work.
-  const aboard = payload ? payload.aboard : (robot.payloadAboard ?? robot.load ?? null);
+  const load = loadReading(robot.carrying, payload ? payload.aboard : (robot.payloadAboard ?? robot.load ?? null));
 
   return (
     <Stack direction="row" alignItems="center" spacing={1.5} sx={{ minWidth: 0 }}>
@@ -174,10 +182,11 @@ export function RobotDashboard({
           value={
             mismatch
               ? t('payload.mismatchChip')
-              : aboard === null
+              : load === null
                 ? '—'
-                : t(aboard ? 'popup.loadAboard' : 'popup.loadEmpty')
+                : t(load === 'aboard' ? 'popup.loadAboard' : load === 'empty' ? 'popup.loadEmpty' : 'popup.loadHandling')
           }
+          valueData={{ 'data-load': mismatch ? 'mismatch' : (load ?? 'unknown') }}
           valueColor={mismatch ? theme.palette.warning.dark : undefined}
         />
         <Gauge
