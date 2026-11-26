@@ -46,7 +46,16 @@ fn rewind_manifest_doc() {}
     get,
     path = "/rewind/window",
     params(
-        ("at_ms" = u64, Query, description = "Playback head (sim ms, inclusive window start)"),
+        (
+            "at_ms" = Option<u64>,
+            Query,
+            description = "Playback head as sim ms (inclusive window start); one of this and `at_wall_ms`"
+        ),
+        (
+            "at_wall_ms" = Option<u64>,
+            Query,
+            description = "Playback head as frame wall-clock ms: names the run recording then; one of this and `at_ms`"
+        ),
         (
             "span_secs" = Option<u32>,
             Query,
@@ -57,9 +66,11 @@ fn rewind_manifest_doc() {}
         (
             status = 200,
             description = "Entries in `[at_ms, at_ms + span]`, oldest first. \
-                           `truncated` = the byte budget cut the window short.",
+                           `truncated` = the byte budget cut the window short. \
+                           A wall-clock request no run was recording at is empty.",
             body = wire::RewindWindow
         ),
+        (status = 400, description = "Neither or both of `at_ms` and `at_wall_ms`"),
         (status = 401, description = "Missing, invalid, or non-access bearer token"),
         (status = 500, description = "The recording could not be read"),
         (status = 503, description = "Rewind recording not configured")
@@ -67,6 +78,40 @@ fn rewind_manifest_doc() {}
 )]
 #[allow(dead_code, clippy::unused_unit)]
 fn rewind_window_doc() {}
+
+/// `GET /rewind/marks` — the events along a wall-clock track, in buckets
+/// (ADR-042).
+///
+/// Read from the ops-history index, so it spans every run on the track and
+/// stays the same size however long the track. Same bearer credential as the
+/// manifest.
+#[utoipa::path(
+    get,
+    path = "/rewind/marks",
+    params(
+        ("from_wall_ms" = u64, Query, description = "Track start (frame wall-clock ms, inclusive)"),
+        ("to_wall_ms" = u64, Query, description = "Track end (frame wall-clock ms, exclusive)"),
+        (
+            "buckets" = Option<u32>,
+            Query,
+            description = "Buckets across the track; absent = 500, clamped to 1..=2000"
+        )
+    ),
+    responses(
+        (
+            status = 200,
+            description = "Buckets holding events, oldest first: count, highest alarm grade, \
+                           and the event that stands for each.",
+            body = wire::RewindMarks
+        ),
+        (status = 400, description = "`to_wall_ms` is not after `from_wall_ms`"),
+        (status = 401, description = "Missing, invalid, or non-access bearer token"),
+        (status = 500, description = "The index could not be read"),
+        (status = 503, description = "Ops-history indexing not configured")
+    )
+)]
+#[allow(dead_code, clippy::unused_unit)]
+fn rewind_marks_doc() {}
 
 /// `GET /timeline/summary` — the day's counts by category/grade (ADR-056).
 ///
@@ -581,6 +626,7 @@ fn submit_order_doc() {}
     paths(
         rewind_manifest_doc,
         rewind_window_doc,
+        rewind_marks_doc,
         timeline_summary_doc,
         timeline_list_doc,
         timeline_throughput_doc,
@@ -633,8 +679,11 @@ fn submit_order_doc() {}
         wire::ChargerLive,
         wire::RewindEntry,
         wire::RewindSegment,
+        wire::RewindRun,
         wire::RewindManifest,
         wire::RewindWindow,
+        wire::RewindMarks,
+        wire::RewindMarkBucket,
         wire::TimelineCount,
         wire::TimelineSummary,
         wire::TimelineThroughput,
@@ -725,8 +774,11 @@ mod tests {
             "ChargerLive",
             "RewindEntry",
             "RewindSegment",
+            "RewindRun",
             "RewindManifest",
             "RewindWindow",
+            "RewindMarks",
+            "RewindMarkBucket",
             "TimelineCount",
             "TimelineSummary",
             "TimelineThroughput",
@@ -773,6 +825,7 @@ mod tests {
         for path in [
             "/rewind/manifest",
             "/rewind/window",
+            "/rewind/marks",
             "/timeline/summary",
             "/timeline/list",
             "/timeline/throughput",

@@ -995,8 +995,17 @@ pub struct RewindEntry {
 pub struct RewindSegment {
     /// Segment file name (opaque id; also what an operator opens in Foxglove).
     pub file: String,
-    /// Wall-clock ms when the segment was opened (from the file name).
+    /// Wall-clock ms when the segment was opened (from the file name). Not for
+    /// placing it: `wall_from_ms` is.
     pub wall_start_ms: u64,
+    /// Frame wall-clock ms of the segment's first entry: where it starts on a
+    /// wall-clock track.
+    pub wall_from_ms: u64,
+    /// Frame wall-clock ms of the segment's last entry.
+    pub wall_to_ms: u64,
+    /// The run's name: the number of the first segment it opened. It stays
+    /// when retention deletes the run's earlier segments, where `run` shifts.
+    pub run_id: u64,
     /// First entry's sim time (ms) held by this segment.
     pub sim_from_ms: u64,
     /// Last entry's sim time (ms) held by this segment.
@@ -1009,7 +1018,24 @@ pub struct RewindSegment {
     /// Recording run this segment belongs to (0-based, wall order). The sim
     /// clock restarts with the server, so sim ranges repeat across runs — a
     /// window request is resolved within the **latest** run that covers it.
+    /// Not a name: use `run_id`.
     pub run: u32,
+}
+
+/// The run recording now, as `GET /rewind/manifest` reports it: known before
+/// it has sealed a segment.
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct RewindRun {
+    /// The run's name, as its segments' `run_id` will carry it.
+    pub run_id: u64,
+    /// Frame wall-clock ms of its first frame.
+    pub wall_from_ms: u64,
+    /// Sim ms of its first frame.
+    pub sim_from_ms: u64,
+    /// Frame wall-clock ms of its latest frame.
+    pub wall_reached_ms: u64,
+    /// Sim ms of its latest frame.
+    pub sim_reached_ms: u64,
 }
 
 /// Response of `GET /rewind/manifest` — the recording's shape, not its bytes.
@@ -1024,6 +1050,11 @@ pub struct RewindManifest {
     pub default_span_secs: u32,
     /// Largest span (seconds) a `window` request may name.
     pub max_span_secs: u32,
+    /// The run recording now; `null` before its first frame.
+    pub current_run: Option<RewindRun>,
+    /// How long the recording is kept (seconds): the length of the track.
+    /// `null` when the retention setting is not served.
+    pub retention_secs: Option<u64>,
 }
 
 /// Response of `GET /rewind/window?at_ms&span_secs` — the frames and events
@@ -1038,6 +1069,38 @@ pub struct RewindWindow {
     /// again from the last entry it got instead of assuming full coverage
     /// (silent truncation reads as "nothing happened after this").
     pub truncated: bool,
+    /// The run that answered a wall-clock request; `null` where no run was
+    /// recording then, and for a sim-time request.
+    pub run_id: Option<u64>,
+    /// The sim time a wall-clock request's start fell on in that run.
+    pub sim_from_ms: Option<u64>,
+}
+
+/// Response of `GET /rewind/marks` — the events along a wall-clock track,
+/// gathered into buckets so the read stays the same size however long the
+/// track (ADR-042).
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct RewindMarks {
+    /// Wall-clock length (ms) of one bucket; bucket `i` starts at
+    /// `from_wall_ms + i * bucket_ms`.
+    pub bucket_ms: u64,
+    /// Buckets holding events, oldest first; empty ones are left out.
+    pub buckets: Vec<RewindMarkBucket>,
+}
+
+/// One bucket of [`RewindMarks`].
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct RewindMarkBucket {
+    /// 0-based bucket from the track's start.
+    pub index: u32,
+    /// Events in the bucket (`AlarmCleared` not counted).
+    pub count: u64,
+    /// Highest alarm grade in the bucket (`Caution` < `Warning` < `Danger` <
+    /// `Emergency` < `Critical`); `null` when it holds no graded alarm.
+    pub top_grade: Option<String>,
+    /// The event that stands for the bucket: the highest-graded, the latest
+    /// of them on a tie.
+    pub event: TimelineRow,
 }
 
 // ── Ops-history timeline (ADR-056) ───────────────────────────────────────────

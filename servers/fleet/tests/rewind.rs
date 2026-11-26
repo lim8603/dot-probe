@@ -569,10 +569,6 @@ async fn cross_origin_fetch_is_allowed() {
 /// Build a populated ops-history index in a fresh temp dir; returns its path.
 /// Rows are stamped at "now" so they land in today's server-local window.
 fn timeline_db_with_rows() -> std::path::PathBuf {
-    use probe_fleet_server::timeline_index::{IndexRow, TimelineIndex};
-    let dir = std::env::temp_dir().join(format!("probe-timeline-{}", Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).expect("mkdir");
-    let path = dir.join("ops_history.sqlite");
     let now = u64::try_from(
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -580,6 +576,16 @@ fn timeline_db_with_rows() -> std::path::PathBuf {
             .as_millis(),
     )
     .expect("fits u64");
+    timeline_db_at(now)
+}
+
+/// The index of [`timeline_db_with_rows`], its rows 3, 2 and 1 s before `now`:
+/// a Critical alarm, a Warning alarm and a mission event.
+fn timeline_db_at(now: u64) -> std::path::PathBuf {
+    use probe_fleet_server::timeline_index::{IndexRow, TimelineIndex};
+    let dir = std::env::temp_dir().join(format!("probe-timeline-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    let path = dir.join("ops_history.sqlite");
     let row = |off: u64, category: &str, grade: Option<&str>| IndexRow {
         wall_ms: now - off,
         sim_ms: off,
@@ -822,4 +828,144 @@ async fn retention_preflight_allows_a_cross_origin_json_put() {
             .contains("access-control-allow-methods: get, options"),
         "{replay}"
     );
+}
+
+// ── The wall-clock track (ADR-042 #496) ─────────────────────────────────────
+
+/// A window asked by wall clock names the run recording then and reads that
+/// run at the sim time it had reached; where no run was recording it is empty,
+/// and a request must name its start one way only.
+#[tokio::test]
+async fn a_wall_clock_window_names_its_run_and_reads_it() {
+    // The segments are an earlier run's: this one's first number is 9.
+    let port = serve_with(
+        Some(preloaded_stream().await),
+        Some(segment_dir("wall")),
+        None,
+        None,
+        This {
+            first_segment_seq: 9,
+            ..This::default()
+        },
+    )
+    .await;
+    let window = |query: &'static str| async move {
+        let (status, body) = http_get(
+            port,
+            &format!("/rewind/window?{query}"),
+            Some(&access_token()),
+        )
+        .await;
+        let parsed: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
+        (status, parsed)
+    };
+
+    let (status, body) = window("at_wall_ms=2100&span_secs=2").await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["run_id"], 1);
+    assert_eq!(body["sim_from_ms"], 103_000);
+    let sims: Vec<u64> = body["entries"]
+        .as_array()
+        .expect("entries")
+        .iter()
+        .map(|e| e["sim_time_ms"].as_u64().expect("sim"))
+        .collect();
+    assert_eq!(sims, [103_000], "the earlier run's, no live tail");
+
+    let (status, body) = window("at_wall_ms=50000").await;
+    assert_eq!(status, 200);
+    assert!(body["entries"].as_array().expect("entries").is_empty());
+    assert!(body["run_id"].is_null(), "no run was recording then");
+
+    let (status, _) = window("at_ms=100000&at_wall_ms=2100").await;
+    assert_eq!(status, 400, "both");
+    let (status, _) = window("span_secs=2").await;
+    assert_eq!(status, 400, "neither");
+}
+
+/// The manifest places each sealed segment on the wall clock and names its run.
+#[tokio::test]
+async fn the_manifest_places_segments_on_the_wall_clock() {
+    let port = serve_router(None, Some(segment_dir("manifest-wall"))).await;
+    let (status, body) = http_get(port, "/rewind/manifest", Some(&access_token())).await;
+    assert_eq!(status, 200, "body: {body}");
+    let parsed: serde_json::Value = serde_json::from_str(&body).expect("json");
+    let segments = parsed["segments"].as_array().expect("segments");
+    assert_eq!(
+        (
+            &segments[0]["run_id"],
+            &segments[0]["wall_from_ms"],
+            &segments[1]["wall_to_ms"]
+        ),
+        (
+            &serde_json::json!(1),
+            &serde_json::json!(1_000),
+            &serde_json::json!(2_100)
+        )
+    );
+    assert!(parsed["current_run"].is_null(), "no frame yet");
+    assert!(parsed["retention_secs"].is_null(), "no retention served");
+}
+
+/// The marks along a wall-clock track: one read in buckets, each with its
+/// count, its highest alarm grade and the event standing for it.
+#[tokio::test]
+async fn the_marks_bucket_a_wall_clock_track() {
+    let now = 1_800_000_000_000;
+    let port = serve_full(None, None, Some(timeline_db_at(now)), None).await;
+    let from = now - 4_000;
+    let (status, body) = http_get(
+        port,
+        &format!("/rewind/marks?from_wall_ms={from}&to_wall_ms={now}&buckets=2"),
+        Some(&access_token()),
+    )
+    .await;
+    assert_eq!(status, 200, "body: {body}");
+    let parsed: serde_json::Value = serde_json::from_str(&body).expect("json");
+    assert_eq!(parsed["bucket_ms"], 2_000);
+    let buckets = parsed["buckets"].as_array().expect("buckets");
+    assert_eq!(buckets.len(), 2, "{buckets:?}");
+    assert_eq!(
+        (
+            &buckets[0]["index"],
+            &buckets[0]["count"],
+            &buckets[0]["top_grade"]
+        ),
+        (
+            &serde_json::json!(0),
+            &serde_json::json!(1),
+            &serde_json::json!("Critical")
+        )
+    );
+    assert_eq!(
+        (
+            &buckets[1]["index"],
+            &buckets[1]["count"],
+            &buckets[1]["top_grade"]
+        ),
+        (
+            &serde_json::json!(1),
+            &serde_json::json!(2),
+            &serde_json::json!("Warning")
+        )
+    );
+    assert_eq!(
+        buckets[1]["event"]["grade"], "Warning",
+        "the graded event stands for it"
+    );
+
+    let (status, _) = http_get(
+        port,
+        &format!("/rewind/marks?from_wall_ms={now}&to_wall_ms={from}"),
+        Some(&access_token()),
+    )
+    .await;
+    assert_eq!(status, 400, "a track that ends before it starts");
+    let (status, _) = http_get(
+        port,
+        &format!("/rewind/marks?from_wall_ms={from}&to_wall_ms={now}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, 401);
 }
