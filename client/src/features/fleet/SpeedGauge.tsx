@@ -52,7 +52,10 @@ export default function SpeedGauge({
         : t('popup.speedLimit', { limit: knownLimit.toFixed(2) })
       : knownLimit === null
         ? t('popup.speedCeilingOnly', { ceiling: knownCeiling.toFixed(2) })
-        : t('popup.speedLimitAndCeiling', { limit: knownLimit.toFixed(2), ceiling: knownCeiling.toFixed(2) });
+        : t(mark === null ? 'popup.speedLimitAtCeiling' : 'popup.speedLimitAndCeiling', {
+            limit: knownLimit.toFixed(2),
+            ceiling: knownCeiling.toFixed(2),
+          });
   const tick = mark === null ? null : markLine(mark);
   return (
     <Tooltip title={tip}>
