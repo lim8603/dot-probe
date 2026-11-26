@@ -2481,15 +2481,7 @@ impl WorldContext {
         while reach < last && covered < need.max(f64::MIN_POSITIVE) {
             let (from, to) = (&route[reach], &route[reach + 1]);
             need = need.max(stopping_way(self.link_speed(from, to)));
-            covered += self.graph.shape(from, to).map_or_else(
-                || match (self.graph.get_node(from), self.graph.get_node(to)) {
-                    (Some(a), Some(b)) => {
-                        (a.position.x - b.position.x).hypot(a.position.y - b.position.y)
-                    }
-                    _ => 0.0,
-                },
-                |shape| shape.length,
-            );
+            covered += self.hop_m(from, to);
             reach += 1;
         }
         by_nodes.max(reach)
@@ -2619,6 +2611,28 @@ impl WorldContext {
             .and_then(|by_to| by_to.get(to))
             .copied()
             .unwrap_or(UNLIMITED_LINK_SPEED_MPS)
+    }
+
+    /// Whether the graph in force still has a link from `from` to `to`: one
+    /// switched off, or with an end node switched off, is gone from it.
+    fn drives(&self, from: &str, to: &str) -> bool {
+        self.link_speeds
+            .get(from)
+            .is_some_and(|by_to| by_to.contains_key(to))
+    }
+
+    /// The length (m) of the way from `from` to `to`: along the link's shape,
+    /// else straight; 0 between nodes the graph does not hold.
+    fn hop_m(&self, from: &str, to: &str) -> f64 {
+        self.graph.shape(from, to).map_or_else(
+            || match (self.graph.get_node(from), self.graph.get_node(to)) {
+                (Some(a), Some(b)) => {
+                    (a.position.x - b.position.x).hypot(a.position.y - b.position.y)
+                }
+                _ => 0.0,
+            },
+            |shape| shape.length,
+        )
     }
 }
 
@@ -3468,12 +3482,18 @@ fn keep_out_of_doors(end: usize, doors: &[(usize, usize)]) -> usize {
 /// How far (m) a robot at `speed` (m/s) drives before it stands, a release
 /// arriving [`RELEASE_LATENCY_MS`] late.
 fn stopping_way(speed: f64) -> f64 {
+    stopping_way_by(speed, RELEASE_DECEL_MPS2)
+}
+
+/// How far (m) a robot at `speed` (m/s) runs on before it stands, braking by
+/// `decel` (m/s²) once a word [`RELEASE_LATENCY_MS`] late reaches it.
+fn stopping_way_by(speed: f64, decel: f64) -> f64 {
     #[allow(
         clippy::cast_precision_loss,
         reason = "a latency of a few hundred ms is exact in f64"
     )]
     let late_s = RELEASE_LATENCY_MS as f64 / 1_000.0;
-    speed * speed / (2.0 * RELEASE_DECEL_MPS2) + speed * late_s
+    speed * speed / (2.0 * decel) + speed * late_s
 }
 
 /// Where a robot holding a move last made progress, and since when (sim ms).
@@ -3866,6 +3886,12 @@ pub const CHARGE_TRIP_LATE_CODE: &str = "robot_charge_trip_late";
 /// more, and queues again (see [`FleetCore::hand_over_charger`]). Noted on the
 /// timeline; it stands as no alarm, as nothing is wrong. See ADR-085.
 pub const CHARGE_HANDED_OVER_CODE: &str = "robot_charge_handed_over";
+
+/// A robot drove on over a link switched off under it, or one whose end node
+/// was: it was on it, or too near to stop short of it, when it was switched
+/// off (see [`FleetCore::steer_off_switched`]). Noted on the timeline for the
+/// person who switched it off; it stands as no alarm. See ADR-068.
+pub const SWITCHED_OFF_PASSED_CODE: &str = "robot_passed_switched_off";
 
 /// A robot needs charging and has had no charge cycle for
 /// [`CHARGE_WAITING_AFTER_MS`], for none of the reasons the other charge alarms
@@ -5410,6 +5436,12 @@ pub struct FleetCore {
     /// its move: its release is grown no further, and its move is cancelled
     /// once it stands at the end of what it was let drive. See ADR-106 D3.
     calling_back: HashMap<Uuid, Uuid>,
+    /// Charge trips cancelled to keep off a switched-off link: their end is no
+    /// failed charge, and the robot is sent to charge again at once.
+    switched_off_cancels: HashSet<Uuid>,
+    /// The robots, by task, whose driving on over a switched-off link is noted,
+    /// so it is noted once.
+    passing_switched_off: HashSet<(Uuid, Uuid)>,
     /// Routes of the fleet's own moves a restart read back, by robot, each
     /// with its task: taken back once the robot reports that task, as
     /// [`Self::restore_routes`] takes back a mission's, since only then is it
@@ -5786,6 +5818,8 @@ impl FleetCore {
             named_missions: HashSet::new(),
             route_costs: HashMap::new(),
             calling_back: HashMap::new(),
+            switched_off_cancels: HashSet::new(),
+            passing_switched_off: HashSet::new(),
             restored_own_routes: HashMap::new(),
             changed_at: HashMap::new(),
             node_wait_since: HashMap::new(),
@@ -13409,7 +13443,8 @@ impl FleetCore {
                 {
                     let noted = task_id == assignment.charge_task
                         && self.note_charge_end(robot_id, &charger, error, handshake.as_ref());
-                    if !noted && assignment.stage != ChargeStage::Releasing {
+                    let steered = self.switched_off_cancels.remove(&task_id);
+                    if !noted && !steered && assignment.stage != ChargeStage::Releasing {
                         let reason = failed_charge_reason(error, handshake.as_ref());
                         self.note_failed_charge(robot_id, &charger, &reason);
                     }
@@ -15018,6 +15053,11 @@ impl FleetCore {
                 }
             }
         };
+        // Never onto a link switched off since the route was planned: no
+        // further than the node before it (see `steer_off_switched`).
+        let end = (release.until + 1..=end)
+            .find(|&i| !world.drives(&route[i - 1], &route[i]))
+            .map_or(end, |off| end.min(off - 1));
         let end = match holds.first_held(route, release.until, end, step.robot, world) {
             Some(held) => {
                 let cut = held.index - 1;
@@ -18867,6 +18907,7 @@ impl FleetCore {
         match interrupt {
             Interrupt::CancelTask { task_id } => {
                 self.reroute_cancels.remove(task_id);
+                self.switched_off_cancels.remove(task_id);
                 self.yield_cancels.remove(task_id);
                 self.take_backs.remove(task_id);
                 // Only the cancel that made the change undoes it: once the
@@ -19916,11 +19957,129 @@ impl FleetCore {
             })
     }
 
-    /// Sends round the robots held by robots standing in their way (see
-    /// [`Self::reroute_blocked`]), then makes one robot of each ring left
-    /// with no way round give way (see [`Self::give_way`]).
+    /// Turns robots off links switched off since their route was planned, or
+    /// whose end node was: the graph in force no longer has a hop ahead of
+    /// them. A robot on that link, or nearer its start than it needs to stop,
+    /// drives on, and its passing is noted on the timeline once. One let drive
+    /// onto it, further off than that, has its move cancelled now: it stops on
+    /// its own deceleration and goes out again on a route the graph has. One
+    /// not yet let drive onto it is let drive no further than the node before
+    /// it, and has its move cancelled once it stands at the end of what it
+    /// holds. Work and the fleet's own moves go out again as when sent round
+    /// robots in the way; a charge trip ends as no failed charge and the robot
+    /// is sent to charge again. A cancel here is no failure: nothing of the
+    /// work is lost. See ADR-068.
+    fn steer_off_switched(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
+        let mut cancels = Vec::new();
+        let mut passing = HashSet::new();
+        let mut robots: Vec<&RobotInput> = inputs.iter().collect();
+        robots.sort_unstable_by_key(|input| input.robot_id);
+        for input in robots {
+            let robot = input.robot_id;
+            let Some(task) = self.route_heads.get(&robot).map(|head| head.task) else {
+                continue;
+            };
+            if self.reroute_cancels.contains_key(&task)
+                || self.yield_cancels.contains_key(&task)
+                || self.take_backs.contains_key(&task)
+                || self.switched_off_cancels.contains(&task)
+            {
+                continue;
+            }
+            let next = match self.route_progress(input) {
+                Some(RouteProgress::Next(next)) => next,
+                Some(RouteProgress::Unsaid { approaching }) => usize::from(!approaching),
+                None => continue,
+            };
+            let Some((start, end, way, on_it)) = self.switched_off_ahead(input, next) else {
+                continue;
+            };
+            let route = &self.routes[&robot];
+            let (from, to) = (route[start].clone(), route[end].clone());
+            let speed = input.drive.speed.abs();
+            let decel = input.drive.decel.unwrap_or(RELEASE_DECEL_MPS2);
+            // A robot standing still stops short of a link it stands at.
+            if on_it || way < stopping_way_by(speed, decel) {
+                passing.insert((robot, task));
+                if !self.passing_switched_off.contains(&(robot, task)) {
+                    tracing::warn!(%robot, %task, %from, %to, "a robot drives on over a link switched off ahead of it: it was on it, or too near to stop short of it");
+                    self.note_event(
+                        &robot.to_string(),
+                        SWITCHED_OFF_PASSED_CODE,
+                        "Caution",
+                        "the robot drove on over a link switched off ahead of it: it was on it, or too near to stop short of it".to_owned(),
+                        alarm_params([("from", from), ("to", to)]),
+                    );
+                }
+                continue;
+            }
+            let beyond = self
+                .releases
+                .get(&robot)
+                .filter(|release| release.task == task && drives_by_release(input))
+                .is_some_and(|release| start >= release.until);
+            if beyond && self.where_course_changes(input, task) != Some(true) {
+                continue;
+            }
+            if self.driving_task(task).is_some() || self.own_move(robot, task).is_some() {
+                self.reroute_cancels.insert(task, BTreeSet::new());
+            } else if self
+                .charge_assignments
+                .get(&robot)
+                .is_some_and(|assignment| assignment.nav_task == task)
+            {
+                self.switched_off_cancels.insert(task);
+            } else {
+                continue;
+            }
+            tracing::warn!(%robot, %task, %from, %to, "a link ahead of a robot was switched off: its move is cancelled to keep off it");
+            self.note_course_change(input, Some(task));
+            cancels.push(InterruptIntent {
+                robot_id: robot,
+                interrupt: Interrupt::CancelTask { task_id: task },
+            });
+        }
+        self.passing_switched_off = passing;
+        cancels
+    }
+
+    /// The first hop of `input`'s robot's route ahead, driving to route index
+    /// `next`, that the graph in force no longer has: its two route indices,
+    /// how far (m) the robot is from the hop's start along the route, and
+    /// whether it is on the hop already. One standing at the hop's start node
+    /// has not set off on it, whatever node it says it drives to next.
+    fn switched_off_ahead(
+        &self,
+        input: &RobotInput,
+        next: usize,
+    ) -> Option<(usize, usize, f64, bool)> {
+        let world = self.world.as_ref()?;
+        let route = self.routes.get(&input.robot_id)?;
+        let end = (next.max(1)..route.len()).find(|&i| !world.drives(&route[i - 1], &route[i]))?;
+        let start = end - 1;
+        let (x, y) = input.position;
+        if world.node_at(x, y) == Some(route[start].as_str()) {
+            return Some((start, end, 0.0, false));
+        }
+        let to_next = route
+            .get(next)
+            .and_then(|id| world.graph.get_node(id))
+            .map_or(0.0, |n| (n.position.x - x).hypot(n.position.y - y));
+        let way = to_next
+            + (next..start)
+                .map(|k| world.hop_m(&route[k], &route[k + 1]))
+                .sum::<f64>();
+        Some((start, end, way, end <= next))
+    }
+
+    /// Turns robots off links switched off ahead of them (see
+    /// [`Self::steer_off_switched`]), sends round the robots held by robots
+    /// standing in their way (see [`Self::reroute_blocked`]), then makes one
+    /// robot of each ring left with no way round give way (see
+    /// [`Self::give_way`]).
     fn clear_the_way(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
-        let mut cancels = self.reroute_blocked(inputs);
+        let mut cancels = self.steer_off_switched(inputs);
+        cancels.extend(self.reroute_blocked(inputs));
         cancels.extend(self.give_way(inputs));
         cancels.extend(self.take_back_behind_idle(inputs));
         cancels
@@ -36263,6 +36422,180 @@ pub(crate) mod tests {
                 .any(|i| i.robot_id == robot && matches!(i.interrupt, Interrupt::Resume)),
             "no release of a hold the route still needs"
         );
+    }
+
+    /// A line A – M – B – C with a way round B by P: switched off, B → C
+    /// leaves the way A – M – P – C.
+    fn detour_core() -> FleetCore {
+        let graph = RouteGraph::from_nodes_and_links(
+            vec![
+                node("A", 0.0, 0.0),
+                node("M", 10.0, 0.0),
+                node("B", 20.0, 0.0),
+                node("C", 30.0, 0.0),
+                node("P", 20.0, 10.0),
+            ],
+            &[
+                two_way("AM", "A", "M"),
+                two_way("MB", "M", "B"),
+                two_way("BC", "B", "C"),
+                two_way("MP", "M", "P"),
+                two_way("PC", "P", "C"),
+            ]
+            .concat(),
+        );
+        FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        )
+        .with_world(graph, Vec::new())
+    }
+
+    /// Dispatches `robot`, as `at` says it stands at A, to C on
+    /// [`detour_core`]'s straight way; its task.
+    fn driving_to_c(core: &mut FleetCore, robot: Uuid, at: &RobotInput) -> Uuid {
+        let (mission, task) = nav_mission_to("C");
+        core.submit_mission(mission).unwrap();
+        let decision = core.begin_tick(std::slice::from_ref(at));
+        assert!(decision.dispatches.iter().any(|d| d.task_uuid == task));
+        core.confirm_dispatch(task, robot);
+        core.finish_tick();
+        assert_eq!(core.routes[&robot], ["A", "M", "B", "C"]);
+        task
+    }
+
+    fn cancels(decision: &TickDecision, robot: Uuid) -> bool {
+        decision
+            .interrupts
+            .iter()
+            .any(|i| i.robot_id == robot && matches!(i.interrupt, Interrupt::CancelTask { .. }))
+    }
+
+    /// A link switched off ahead of a robot far enough off to stop short of it
+    /// cancels its work, which goes out again on a way round the link: the
+    /// cancel is no failure.
+    #[test]
+    fn a_link_switched_off_ahead_sends_the_work_round_it() {
+        let mut core = detour_core();
+        let robot = Uuid::new_v4();
+        let task = driving_to_c(&mut core, robot, &input(robot, 0.0, 0.0, true));
+        core.set_overrides(Overrides::from_wire([("link", "BC", false)]));
+
+        let decision = core.begin_tick(&[input(robot, 0.0, 0.0, false)]);
+        assert!(cancels(&decision, robot), "{:?}", decision.interrupts);
+        core.finish_tick();
+        core.take_events();
+
+        let mut answer = input(robot, 0.0, 0.0, true);
+        answer.task_events = vec![RobotTaskEvent::TaskFailed {
+            door: None,
+            robot_id: robot,
+            task_id: task,
+            error: probe_fleet_interface::CANCELLED.into(),
+            handshake: None,
+            attempt: 0,
+        }];
+        let mut again = None;
+        for tick in [answer, input(robot, 0.0, 0.0, true)] {
+            let decision = core.begin_tick(std::slice::from_ref(&tick));
+            again = again.or_else(|| {
+                decision
+                    .dispatches
+                    .iter()
+                    .find(|d| d.task_uuid == task)
+                    .map(|d| d.spec.route.clone())
+            });
+            core.finish_tick();
+        }
+        let route = again.expect("the work goes out again");
+        assert!(route.contains(&"P".to_owned()), "{route:?}");
+        assert!(
+            !core
+                .take_events()
+                .iter()
+                .any(|e| matches!(e, ProbeEvent::TaskFailed { .. })),
+            "a cancel to keep off a switched-off link is no failure"
+        );
+    }
+
+    /// A robot too near a switched-off link's start to stop short of it drives
+    /// on: nothing is cancelled, and its passing is noted once.
+    #[test]
+    fn a_robot_too_near_a_switched_off_link_drives_on_and_it_is_noted_once() {
+        let mut core = detour_core();
+        let robot = Uuid::new_v4();
+        let task = driving_to_c(&mut core, robot, &input(robot, 0.0, 0.0, true));
+        core.take_events();
+        // Heading for B, 0.3 m short of it at 1 m/s.
+        let near = RobotInput {
+            route_next: Some(2),
+            reported_executing: Some(task),
+            drive: crate::drive_shadow::DriveNow {
+                speed: 1.0,
+                decel: Some(0.5),
+                ..crate::drive_shadow::DriveNow::default()
+            },
+            ..input(robot, 19.7, 0.0, false)
+        };
+        core.set_overrides(Overrides::from_wire([("link", "BC", false)]));
+        for _ in 0..2 {
+            let decision = core.begin_tick(std::slice::from_ref(&near));
+            assert!(!cancels(&decision, robot), "{:?}", decision.interrupts);
+            core.finish_tick();
+        }
+        let noted = core
+            .take_events()
+            .iter()
+            .filter(|e| {
+                matches!(e, ProbeEvent::AlarmRaised { alarm_code, standing: false, .. }
+                    if alarm_code == SWITCHED_OFF_PASSED_CODE)
+            })
+            .count();
+        assert_eq!(noted, 1);
+
+        // Standing still at B, it has not set off on B → C: it is turned.
+        let standing = RobotInput {
+            route_next: Some(3),
+            ..input(robot, 20.0, 0.0, false)
+        };
+        let decision = core.begin_tick(std::slice::from_ref(&standing));
+        assert!(cancels(&decision, robot), "{:?}", decision.interrupts);
+    }
+
+    /// A robot not yet let drive onto a switched-off link is let drive no
+    /// further than the node before it, and its work is cancelled once it
+    /// stands at the end of what it holds.
+    #[test]
+    fn a_robot_not_let_onto_a_switched_off_link_is_turned_where_its_release_ends() {
+        let mut core = detour_core();
+        let robot = Uuid::new_v4();
+        let start = handed_over(input(robot, 0.0, 0.0, true), ROUTE_WINDOW_CONTRACT, &[]);
+        let task = driving_to_c(&mut core, robot, &start);
+        core.releases.get_mut(&robot).expect("released").until = 1;
+        core.set_overrides(Overrides::from_wire([("link", "BC", false)]));
+
+        let at = |x: f64, next: usize| RobotInput {
+            route_next: Some(next),
+            reported_executing: Some(task),
+            ..handed_over(input(robot, x, 0.0, false), ROUTE_WINDOW_CONTRACT, &[])
+        };
+        let decision = core.begin_tick(&[at(0.0, 1)]);
+        assert!(!cancels(&decision, robot), "{:?}", decision.interrupts);
+        assert!(
+            decision.interrupts.iter().all(|i| !matches!(
+                i.interrupt,
+                Interrupt::Release { released_until, .. } if released_until > 2
+            )),
+            "never onto B → C: {:?}",
+            decision.interrupts
+        );
+        assert!(core.releases[&robot].until <= 2);
+        core.finish_tick();
+
+        core.releases.get_mut(&robot).expect("released").until = 2;
+        let decision = core.begin_tick(&[at(20.0, 3)]);
+        assert!(cancels(&decision, robot), "{:?}", decision.interrupts);
     }
 
     /// Unbound work that the robot listed first cannot reach goes to one that
