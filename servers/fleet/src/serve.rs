@@ -251,6 +251,8 @@ pub enum ServerCommand {
         place: String,
         /// Who acts, when this fleet keeps a ledger.
         record: Option<ActRecord>,
+        /// Who sends it on: the access token's subject, shown on the robot.
+        by: String,
         /// The robot carrying on and the mission's order, or why not.
         reply: oneshot::Sender<Result<HeldAct<Uuid>, crate::payload_hold::HoldError>>,
     },
@@ -1047,6 +1049,12 @@ fn build_update(runtime: &FleetRuntime, sim_time_ms: u64, events: Vec<FleetEvent
                         .copied()
                         .map_or(crate::wire::CarryingLive::Absent, Into::into),
                 )
+                .with_redirect(runtime.redirect_of(snapshot.robot_id).map(|r| {
+                    crate::wire::RedirectLive {
+                        place: r.place.clone(),
+                        by: r.by.clone(),
+                    }
+                }))
         })
         .collect();
 
@@ -1226,9 +1234,10 @@ async fn apply_hold_command(
             mission_id,
             place,
             record,
+            by,
             reply,
         } => {
-            let done = runtime.redirect_held(mission_id, &place).await;
+            let done = runtime.redirect_held(mission_id, &place, Some(&by)).await;
             if let Ok(held) = &done {
                 hand_over_act(
                     outbox,
@@ -4265,6 +4274,7 @@ async fn redirect_held_handler(
             mission_id,
             place,
             record,
+            by: claims.sub.to_string(),
             reply: tx,
         })
         .await

@@ -1569,6 +1569,16 @@ export interface components {
              */
             place: string;
         };
+        /** @description A redirect a robot is carrying out, as its frame shows it. */
+        RedirectLive: {
+            /**
+             * @description Who sent it on: the access token's subject (a user id); `None` where
+             *     it is not known.
+             */
+            by?: string | null;
+            /** @description Where it goes, as the person named it: a port or a node. */
+            place: string;
+        };
         /**
          * @description `restart`: what a fleet does as it comes back up. Read at boot, before any
          *     handover, so the fleet goes by the policy its last handover applied.
@@ -1935,6 +1945,7 @@ export interface components {
              *     rewind frames recorded before this field existed.
              */
             payload_aboard?: boolean | null;
+            redirect?: null | components["schemas"]["RedirectLive"];
             /**
              * Format: uuid
              * @description Runtime robot id.

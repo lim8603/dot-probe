@@ -2875,6 +2875,26 @@
           }
         }
       },
+      "RedirectLive": {
+        "type": "object",
+        "description": "A redirect a robot is carrying out, as its frame shows it.",
+        "required": [
+          "place"
+        ],
+        "properties": {
+          "by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who sent it on: the access token's subject (a user id); `None` where\nit is not known."
+          },
+          "place": {
+            "type": "string",
+            "description": "Where it goes, as the person named it: a port or a node."
+          }
+        }
+      },
       "Restart": {
         "type": "object",
         "description": "`restart`: what a fleet does as it comes back up. Read at boot, before any\nhandover, so the fleet goes by the policy its last handover applied.",
@@ -3380,6 +3400,17 @@
               "null"
             ],
             "description": "Whether the fleet remembers a payload aboard this robot between orders\n(ADR-035): a robot so remembered takes only work pinned to it and does\nnot leave for a charger.\n\nThe fleet's memory, which a person can settle, kept apart from\n[`load`](Self::load), the robot's own sensor: the console shows both\nbecause a disagreement between them is what a person settles. `None` on\nrewind frames recorded before this field existed."
+          },
+          "redirect": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RedirectLive",
+                "description": "Where the robot is taking a held payload a person sent on with it\n(`POST /missions/{id}/redirect`), and who sent it; `None` for a robot\ncarrying out no redirect, and on rewind frames recorded before this\nfield existed."
+              }
+            ]
           },
           "robot_id": {
             "type": "string",

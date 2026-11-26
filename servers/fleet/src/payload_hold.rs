@@ -226,6 +226,10 @@ pub struct Redirect {
     pub place: String,
     /// The node its last leg drove to before: the order's own destination.
     pub original: Option<String>,
+    /// Who sent it on: the access token's subject. `None` where the sender is
+    /// not known, as for one sent on before this was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
 }
 
 /// The pick and drop step kinds, during which the payload is changing hands.

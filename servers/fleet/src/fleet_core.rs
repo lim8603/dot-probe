@@ -18059,7 +18059,12 @@ impl FleetCore {
     /// [`HoldError::UnknownPlace`] for a place the running world does not have
     /// or no move may end on ([`WorldContext::place_node`]);
     /// [`HoldError::NotRedirectable`] when more than one drive is left.
-    pub fn redirect_held(&mut self, mission: Uuid, place: &str) -> Result<Uuid, HoldError> {
+    pub fn redirect_held(
+        &mut self,
+        mission: Uuid,
+        place: &str,
+        by: Option<&str>,
+    ) -> Result<Uuid, HoldError> {
         let missions = self.hold_scope(MissionId::from_uuid(mission));
         let Some(&first) = missions.first() else {
             return Err(HoldError::NotHeld);
@@ -18093,6 +18098,7 @@ impl FleetCore {
                     hold,
                     place: place.to_owned(),
                     original,
+                    by: by.map(str::to_owned),
                 },
             );
         }
@@ -18102,6 +18108,13 @@ impl FleetCore {
         }
         tracing::info!(%mission, %robot, place, "held mission sent on elsewhere");
         Ok(robot)
+    }
+
+    /// Where `robot` is taking a held payload it was sent on with, and who
+    /// sent it: `None` for a robot carrying out no redirect.
+    #[must_use]
+    pub fn redirect_of(&self, robot: Uuid) -> Option<&Redirect> {
+        self.redirects.values().find(|r| r.hold.robot == robot)
     }
 
     /// The leg a held mission would be sent on with, and where it drove to: the
@@ -27892,8 +27905,16 @@ pub(crate) mod tests {
     fn a_held_mission_sent_elsewhere_ends_its_order_there() {
         let (mut core, host, carrier, mission) = held_transport();
         assert!(core.held_missions()[0].can_redirect);
-        assert_eq!(core.redirect_held(mission, "A"), Ok(carrier));
+        assert_eq!(
+            core.redirect_held(mission, "A", Some("user-7")),
+            Ok(carrier)
+        );
         assert!(core.held().is_empty(), "under way again");
+        let shown = core.redirect_of(carrier).expect("the robot carries it out");
+        assert_eq!(
+            (shown.place.as_str(), shown.by.as_deref()),
+            ("A", Some("user-7"))
+        );
         assert!(
             host.status_of("MES-H")
                 .is_none_or(|r| r.state == HostOrderState::Processing)
@@ -27910,6 +27931,10 @@ pub(crate) mod tests {
             )
         );
         assert!(core.redirects.is_empty());
+        assert!(
+            core.redirect_of(carrier).is_none(),
+            "nothing to show once there"
+        );
         assert!(takes_new_work(&mut core, carrier), "the robot is free");
     }
 
@@ -27917,7 +27942,7 @@ pub(crate) mod tests {
     #[test]
     fn a_held_mission_sent_to_its_own_destination_completes_the_order() {
         let (mut core, host, carrier, mission) = held_transport();
-        assert_eq!(core.redirect_held(mission, "B"), Ok(carrier));
+        assert_eq!(core.redirect_held(mission, "B", None), Ok(carrier));
         drive_redirect(&mut core, carrier, "B");
         assert_eq!(order_state(&core, "MES-H"), OrderState::Completed);
         let (state, _, place) = ending_of(&host);
@@ -27947,7 +27972,7 @@ pub(crate) mod tests {
         report(&mut core, carrier, Vec::new());
         let mission = core.held().keys().next().expect("held").as_uuid();
 
-        assert_eq!(core.redirect_held(mission, "M"), Ok(carrier));
+        assert_eq!(core.redirect_held(mission, "M", None), Ok(carrier));
         drive_redirect(&mut core, carrier, "M");
         assert_eq!(order_state(&core, "MES-H"), OrderState::Cancelled);
         assert_eq!(
@@ -28014,7 +28039,7 @@ pub(crate) mod tests {
         assert!(!row.can_redirect);
         let mission = Uuid::parse_str(&row.mission_id).unwrap();
         assert_eq!(
-            core.redirect_held(mission, "A"),
+            core.redirect_held(mission, "A", None),
             Err(HoldError::NotRedirectable)
         );
         assert_eq!(core.held().len(), 1, "still held");
@@ -28026,12 +28051,12 @@ pub(crate) mod tests {
     fn a_redirect_is_refused_for_an_unknown_place_or_a_mission_not_held() {
         let (mut core, _host, _carrier, mission) = held_transport();
         assert_eq!(
-            core.redirect_held(mission, "NOWHERE"),
+            core.redirect_held(mission, "NOWHERE", None),
             Err(HoldError::UnknownPlace)
         );
         assert_eq!(core.held().len(), 1, "still held");
         assert_eq!(
-            core.redirect_held(Uuid::new_v4(), "A"),
+            core.redirect_held(Uuid::new_v4(), "A", None),
             Err(HoldError::NotHeld)
         );
     }
@@ -28041,14 +28066,14 @@ pub(crate) mod tests {
     #[test]
     fn a_redirect_survives_a_restart_and_a_second_stop() {
         let (mut core1, _host, carrier, mission) = held_transport();
-        core1.redirect_held(mission, "A").unwrap();
+        core1.redirect_held(mission, "A", None).unwrap();
         let mut core2 = core_with_world();
         core2.restore(through_the_ledger(&core1, &[]));
         assert_eq!(core2.redirects, core1.redirects);
 
         let (mut core, _host, carrier2, mission) = held_transport();
         let _ = carrier;
-        core.redirect_held(mission, "A").unwrap();
+        core.redirect_held(mission, "A", None).unwrap();
         let decision = core.begin_tick(&[input(carrier2, 10.0, 0.0, true)]);
         let task_id = decision.dispatches[0].task_uuid;
         core.confirm_dispatch(task_id, carrier2);

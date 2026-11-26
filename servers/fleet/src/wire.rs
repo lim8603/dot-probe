@@ -165,6 +165,11 @@ pub struct RobotLive {
     /// during an order. `None` on rewind frames recorded before this field
     /// existed.
     pub carrying: Option<CarryingLive>,
+    /// Where the robot is taking a held payload a person sent on with it
+    /// (`POST /missions/{id}/redirect`), and who sent it; `None` for a robot
+    /// carrying out no redirect, and on rewind frames recorded before this
+    /// field existed.
+    pub redirect: Option<RedirectLive>,
     /// The robot's own load sensor: `Some(true)` a payload on board,
     /// `Some(false)` none, `None` when the robot reports no load sensor, so the
     /// fleet runs on its memory alone. Whether the two disagree is not judged
@@ -470,6 +475,7 @@ impl RobotLive {
             route: Vec::new(),
             payload_aboard: None,
             carrying: None,
+            redirect: None,
             load: snapshot.load,
             self_check: snapshot.self_check.as_ref().map(SelfCheckLive::from_check),
             link: snapshot.link.as_ref().map(LinkLive::from_sample),
@@ -509,6 +515,15 @@ impl RobotLive {
     #[must_use]
     pub fn with_payload_aboard(mut self, aboard: bool) -> Self {
         self.payload_aboard = Some(aboard);
+        self
+    }
+
+    /// Attach where the robot is taking a payload a person sent on with it.
+    /// Builder form for the reason [`with_payload_aboard`](Self::with_payload_aboard)
+    /// is one.
+    #[must_use]
+    pub fn with_redirect(mut self, redirect: Option<RedirectLive>) -> Self {
+        self.redirect = redirect;
         self
     }
 
@@ -1497,6 +1512,16 @@ pub struct HeldActCount {
     pub cause: Option<String>,
     /// How many acts.
     pub count: u64,
+}
+
+/// A redirect a robot is carrying out, as its frame shows it.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, ToSchema)]
+pub struct RedirectLive {
+    /// Where it goes, as the person named it: a port or a node.
+    pub place: String,
+    /// Who sent it on: the access token's subject (a user id); `None` where
+    /// it is not known.
+    pub by: Option<String>,
 }
 
 /// `POST /missions/{id}/redirect` body: where the payload goes instead.

@@ -1861,15 +1861,23 @@ impl FleetRuntime {
         &mut self,
         mission: Uuid,
         place: &str,
+        by: Option<&str>,
     ) -> Result<HeldAct<Uuid>, crate::payload_hold::HoldError> {
         let (order, cause) = self.held_order(mission)?;
-        let robot = self.core.redirect_held(mission, place)?;
+        let robot = self.core.redirect_held(mission, place, by)?;
         self.reset_breaker(robot).await;
         Ok(HeldAct {
             result: robot,
             order,
             cause,
         })
+    }
+
+    /// Where `robot` is taking a held payload it was sent on with, and who sent
+    /// it. See [`FleetCore::redirect_of`].
+    #[must_use]
+    pub fn redirect_of(&self, robot: Uuid) -> Option<&crate::payload_hold::Redirect> {
+        self.core.redirect_of(robot)
     }
 
     /// Apply the site's payload-hold options (`InitFleet.policy_json`).
