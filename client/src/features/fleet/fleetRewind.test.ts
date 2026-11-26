@@ -79,11 +79,14 @@ describe('timelineFromManifest', () => {
     return {
       file: `rewind-${fromMs}.mcap`,
       wall_start_ms: fromMs,
+      wall_from_ms: fromMs,
+      wall_to_ms: toMs,
       sim_from_ms: fromMs,
       sim_to_ms: toMs,
       entries: 10,
       seekable: true,
       run,
+      run_id: run,
     };
   }
   function manifest(segments: RewindSegment[], hasLiveTail: boolean): RewindManifest {
