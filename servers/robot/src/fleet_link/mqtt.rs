@@ -630,9 +630,10 @@ impl Seat {
     /// The link was found off its broker: what the frames of the last
     /// [`UNCONFIRMED`] carried once only, the alarms raised between frames and the
     /// doors left open, is carried again, as the session that took those frames is
-    /// gone and with it what it had not yet passed on.
-    fn link_dropped(&self) {
-        let now = Instant::now();
+    /// gone and with it what it had not yet passed on. `now` is when the link was
+    /// found off: the frames confirmed by then are judged from it, however late
+    /// the drop is handled.
+    fn link_dropped(&self, now: Instant) {
         let mut link = self.link();
         link.connection_lost();
         let mut held = lock(&self.alarms);
@@ -1449,6 +1450,7 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
         while let Some(inbound) = incoming.recv().await {
             match inbound {
                 Inbound::Connected => handling.introduce().await,
+                Inbound::Dropped(at) => handling.link_dropped(at),
                 Inbound::Publish(topic, payload) => {
                     if topic == topics.cmd {
                         handling.on_dispatch(&payload).await;
@@ -1465,7 +1467,6 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
     });
 
     tokio::spawn(watch_link(up_seen, seat.feed.control.clone()));
-    let dropping = Arc::clone(&seat);
 
     let addrs = brokers.addrs;
     tokio::spawn(async move {
@@ -1484,7 +1485,7 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
                 Err(e) => {
                     tracing::debug!("fleet link: broker unreachable: {e}");
                     if up.send_replace(false) {
-                        dropping.link_dropped();
+                        let _ = inbox.send(Inbound::Dropped(Instant::now()));
                     }
                     if addrs.len() > 1 {
                         eventloop.mqtt_options = options(&addrs[next]);
@@ -1525,10 +1526,14 @@ async fn watch_link(mut up: watch::Receiver<bool>, control: ControlSender) {
     }
 }
 
-/// What the event loop hands the link.
+/// What the event loop hands the link, in the order it came.
 enum Inbound {
     /// (Re)connected to a broker.
     Connected,
+    /// Found off its broker, at the instant given. Handed in order with the rest:
+    /// a handover the old connection brought, handled after the drop was marked,
+    /// would take the mark meant for the first handover of the next connection.
+    Dropped(Instant),
     Publish(String, Vec<u8>),
 }
 
