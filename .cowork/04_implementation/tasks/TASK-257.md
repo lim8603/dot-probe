@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#495)** — S0 – S4 코드(`70ecf724` · `ab0095d1`) · S5 검사 초록(tsc 0 · eslint 0 · vitest 77 파일 707 · e2e `layout-editor` 22/22 · `9abb5451` · `7c17c6ca`) · **남은 것 = 실제 편집기 화면 확인(사진첩 장면) → merge 요청**(브랜치 `lux/editor-field-adjust`) |
+| 상태 | **Done (#496)** — merge `d0d70657`(메인 #496) · 실제 편집기 화면 확인 = Lux #498 스택 창(상자 고르기 · 위 맞춤 · 이동 · 회전 대화 · 전체 90° + 1 m · 결함 없음 · `storages/e2e/shots/498/`). 〔#495〕 S0 – S4 코드(`70ecf724` · `ab0095d1`) · S5 검사 초록(tsc 0 · eslint 0 · vitest 77 파일 707 · e2e `layout-editor` 22/22 · `9abb5451` · `7c17c6ca`) |
 | Milestone | MS-007 Solution Client |
 | Intent | INT-005 |
 | 담당 | Lux(프런트엔드 좌석) · 등록 · 흐름 = Forge · 검증 = Sage |
