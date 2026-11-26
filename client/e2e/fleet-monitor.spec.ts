@@ -694,6 +694,11 @@ test('monitor - the "off now" badge stays quiet normally and counts once somethi
   const row = page.getByRole('listitem').filter({ hasText: '레일 교체' });
   await expect(row).toBeVisible();
   await expect(row).toContainText(ko.override.kind.link);
+
+  // A switched-off link says what happens to robots already sent over it.
+  await row.click();
+  const popup = page.locator('[data-object-popup="link"]');
+  await expect(popup.locator('[data-link-off-note]')).toHaveText(ko.override.linkNote);
 });
 
 test('monitor - the "off now" badge says when Fleet has not applied the saved overrides yet', async ({

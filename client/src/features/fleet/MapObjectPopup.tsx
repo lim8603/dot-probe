@@ -145,6 +145,15 @@ export default function MapObjectPopup({
           onSetReason={onSetReason}
           onRevert={onRevert}
         />
+        {/*
+         * A switched-off link turns robots already sent over it, except one on it or too near to stop;
+         * without saying so the person who switched it off for a repair would not expect one to go by.
+         */}
+        {kind === 'link' && !enabled && (
+          <Typography sx={{ fontSize: fs.help, color: 'text.secondary' }} data-link-off-note>
+            {t('override.linkNote')}
+          </Typography>
+        )}
       </Stack>
     </Paper>
   );
