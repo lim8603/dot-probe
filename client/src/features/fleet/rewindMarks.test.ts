@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { FleetEvent } from './fleetTypes';
-import { bucketMarks, markBucketMs, markLevel, MARK_BUCKETS } from './rewindMarks';
+import { bucketMarks, markBucketMs, markGrid, markLevel, mergeMarks, MARK_BUCKETS } from './rewindMarks';
 
 const ev = (kind: string, category: FleetEvent['category'], t: number, severity?: string): FleetEvent => ({
   kind,
@@ -20,6 +20,36 @@ describe('markBucketMs', () => {
   it('keeps a whole-hour length past the longest listed one', () => {
     expect(markBucketMs(60 * 86_400_000, 120)).toBe(12 * 3_600_000);
     expect(markBucketMs(61 * 86_400_000, 120)).toBe(13 * 3_600_000);
+  });
+});
+
+describe('markGrid', () => {
+  it('starts on a whole bucket at or before the track start and reaches a minute past now', () => {
+    const now = 1_700_000_123_456;
+    const grid = markGrid(now, 600_000);
+    expect(grid.bucketMs).toBe(5_000);
+    expect(grid.originMs % 5_000).toBe(0);
+    expect(grid.originMs).toBeLessThanOrEqual(now - 600_000);
+    expect(grid.originMs + grid.count * grid.bucketMs).toBeGreaterThanOrEqual(now + 60_000);
+  });
+});
+
+describe('mergeMarks', () => {
+  it('adds the counts of one bucket and keeps the more urgent event, the newer of equals', () => {
+    const fleet = [
+      { index: 1, count: 4, level: 'info' as const, event: ev('TaskStarted', 'Mission', 1_000) },
+      { index: 2, count: 2, level: 'alarm' as const, event: ev('AlarmRaised', 'Alarm', 2_000, 'Critical') },
+    ];
+    const live = [
+      { index: 1, count: 1, level: 'alarm' as const, event: ev('AlarmRaised', 'Alarm', 1_500, 'Warning') },
+      { index: 2, count: 1, level: 'alarm' as const, event: ev('AlarmRaised', 'Alarm', 2_500, 'Warning') },
+      { index: 3, count: 1, level: 'info' as const, event: ev('TaskStarted', 'Mission', 3_000) },
+    ];
+    expect(mergeMarks(fleet, live).map((b) => [b.index, b.count, b.event.severity ?? null])).toEqual([
+      [1, 5, 'Warning'],
+      [2, 3, 'Critical'],
+      [3, 1, null],
+    ]);
   });
 });
 
