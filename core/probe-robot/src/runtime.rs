@@ -1117,21 +1117,20 @@ impl RobotRuntime {
         task_id: Uuid,
         waypoints: Vec<Waypoint>,
     ) -> (Result<(), RobotError>, Vec<Waypoint>) {
-        // A path that comes while a cancel waits on a turn or on the robot slowing
-        // takes over from it, as it would from the robot the cancel stood: the
-        // cancelled task ends first. The new path's first leg turns the robot from
-        // where it faces.
-        if (self.cancel_after_turn.is_some() || self.cancel_when_still.is_some())
-            && admission::axes(RobotRunState::Idle, self.mode, self.fault).is_ok()
-        {
-            self.drop_task();
-        }
+        // A path that comes while a cancel waits on a turn takes over from it, as it
+        // would from the robot the cancel stood: the cancelled task ends first, once
+        // the path is known to be taken. The turn moves the robot nowhere, and the
+        // new path's first leg turns it from where it faces. A cancel that slows a
+        // driving robot is not taken over: ending the task there would throw the
+        // robot to a stand, so the path is refused until it stands.
+        let takes_over = self.cancel_after_turn.is_some()
+            && admission::axes(RobotRunState::Idle, self.mode, self.fault).is_ok();
         let released = self
             .early_release
             .take()
             .filter(|&(task, _)| task == task_id)
             .map(|(_, count)| count);
-        let refused = if !self.can_dispatch() {
+        let refused = if !takes_over && !self.can_dispatch() {
             Some(RobotError::NotDispatchable {
                 mode: self.mode,
                 fault: self.fault,
@@ -1154,6 +1153,9 @@ impl RobotRuntime {
             self.pending_events
                 .push(RuntimeEvent::NavigationRefused { task_id });
             return (Err(refused), waypoints);
+        }
+        if takes_over {
+            self.drop_task();
         }
         // Reset shaper to avoid stale velocity/accel from a prior navigation.
         self.shaper.stop();
@@ -2983,6 +2985,63 @@ mod tests {
         assert!(cancelled(&rt.drain_events(), task));
         assert_eq!(rt.current_task_id, Some(next));
         assert_eq!(rt.run_state(), RobotRunState::Navigating);
+    }
+
+    /// A new path while a cancel slows the robot is refused: the robot still
+    /// drives, and ending its task there would throw it to a stand. The cancel
+    /// keeps slowing it and ends the task once it stands.
+    #[test]
+    fn a_path_while_a_cancel_slows_the_robot_is_refused_and_the_robot_keeps_slowing() {
+        let mut rt = make_runtime();
+        let task = under_way(&mut rt, 0.6);
+        rt.cancel_task();
+        rt.tick(20);
+        let slowing = rt.current_velocity().linear;
+        assert!(slowing > 0.3, "slowing");
+
+        let next = Uuid::new_v4();
+        let res = rt.start_navigation(
+            &TaskSpec::new(next, "navigate"),
+            vec![Waypoint::new(20.0, 0.0)],
+        );
+        assert!(
+            matches!(res, Err(RobotError::NotDispatchable { .. })),
+            "{res:?}"
+        );
+        assert!(
+            !cancelled(&rt.drain_events(), task),
+            "the cancel still waits"
+        );
+        assert_eq!(rt.current_task_id, Some(task));
+        assert!((rt.current_velocity().linear - slowing).abs() < 1e-9);
+
+        let mut ended = false;
+        for _ in 0..500 {
+            if cancelled(&rt.tick(20), task) {
+                ended = true;
+                break;
+            }
+        }
+        assert!(ended, "cancelled once the robot stands");
+        assert!(rt.current_velocity().is_stopped());
+    }
+
+    /// A path refused while a cancel waits on a turn leaves the cancel waiting:
+    /// only a path the robot takes ends the cancelled task.
+    #[test]
+    fn a_refused_path_leaves_the_cancel_waiting_on_a_turn() {
+        let mut rt = make_runtime();
+        let task = turning(&mut rt);
+        rt.cancel_task();
+
+        let res = rt.start_navigation(&TaskSpec::new(Uuid::new_v4(), "navigate"), vec![]);
+        assert!(matches!(res, Err(RobotError::NoWaypoints)), "{res:?}");
+        assert!(
+            !cancelled(&rt.drain_events(), task),
+            "the cancel still waits"
+        );
+        assert_eq!(rt.current_task_id, Some(task));
+        assert_eq!(rt.run_state(), RobotRunState::Navigating, "still turning");
     }
 
     #[test]
