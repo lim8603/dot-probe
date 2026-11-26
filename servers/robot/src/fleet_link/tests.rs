@@ -2997,3 +2997,21 @@ fn an_emergency_stop_in_a_handshake_takes_no_work_until_the_handshake_ends() {
         Dispatch::Take(_)
     ));
 }
+
+/// The work the link tells the host it holds: the task while on it, nothing by
+/// name while a handshake it left winds down, and none once that has ended.
+#[test]
+fn the_work_the_link_holds_names_the_task_and_a_handshake_left_running() {
+    let on = layout("f1", 2.0);
+    let mut link = ready(&on);
+    assert_eq!(link.work(), None);
+    let one = take(&mut link, &navigate(&task(1), MISSION, &["B"], &on.0));
+    assert_eq!(link.work(), Some(task(1)));
+    link.path_driven(one);
+    assert!(link.begin_handshake(one));
+    link.take_interrupt(&interrupt(pb::InterruptKind::EmergencyStop, ""))
+        .unwrap();
+    assert_eq!(link.work(), Some(String::new()), "the handshake still runs");
+    link.end_handshake(one);
+    assert_eq!(link.work(), None);
+}

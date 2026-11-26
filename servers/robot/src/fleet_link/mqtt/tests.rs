@@ -365,6 +365,7 @@ fn tuned_robot_starting(
             drive_report: handle.drive_report_rx.clone(),
             field_sets: None,
             alarm_params: crate::alarm_params::AlarmParams::default(),
+            work: tokio::sync::watch::Sender::new(None),
             link: None,
         },
         Brokers {
@@ -1089,6 +1090,7 @@ fn every_frame_carries_a_danger_the_safety_loop_holds() {
         drive_report: handle.drive_report_rx.clone(),
         field_sets: None,
         alarm_params: crate::alarm_params::AlarmParams::default(),
+        work: tokio::sync::watch::Sender::new(None),
         link: None,
     };
     let code = codes::HOST_MEMORY_DANGER;

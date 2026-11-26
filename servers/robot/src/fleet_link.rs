@@ -764,6 +764,14 @@ impl Link {
         !self.frontier.task.is_empty() || self.handshake.is_some() || self.door.is_some()
     }
 
+    /// The work the robot is at, for the host's last check before it takes the
+    /// robot down: the task's id, empty for a handshake or a door pass still winding
+    /// down after its task ended, `None` for none. See [`Self::works`].
+    #[must_use]
+    pub fn work(&self) -> Option<String> {
+        self.works().then(|| self.frontier.task.clone())
+    }
+
     /// The layout switched on, once each time it changes: a layout switches on
     /// as it is received, as the fleet names one already received, or as a task
     /// that held the old one on ends, and the robot's log names it whichever way.

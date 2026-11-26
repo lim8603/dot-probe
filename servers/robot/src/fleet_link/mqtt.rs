@@ -185,6 +185,10 @@ pub struct RobotFeed {
     pub field_sets: Option<probe_robot::FieldSetConfig>,
     /// The params of the raised alarms, which the state frame carries with them.
     pub alarm_params: crate::alarm_params::AlarmParams,
+    /// The work the link holds, published as it reports, on the broker or off it,
+    /// for the host's last check before it takes the robot down. See
+    /// [`Link::work`](crate::fleet_link::Link::work).
+    pub work: watch::Sender<Option<String>>,
 }
 
 /// Counts into `book` a handshake at `step` that `ended` as a transfer when it ended
@@ -557,6 +561,14 @@ impl Seat {
         let mut held = lock(&self.alarms);
         let alarms = self.feed.reported_alarms(&mut held.unsent);
         let frame = self.feed.frame(&link, &alarms);
+        let work = link.work();
+        self.feed.work.send_if_modified(|held| {
+            let changed = *held != work;
+            if changed {
+                held.clone_from(&work);
+            }
+            changed
+        });
         if let Some(on) = link.layout_switched() {
             tracing::info!(
                 "fleet link: robot {} switched layout {} ({}) on",
