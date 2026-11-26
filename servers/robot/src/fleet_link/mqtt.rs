@@ -387,6 +387,10 @@ struct Seat {
     /// Whether the link is on its broker: while it is not, no state frame is
     /// queued.
     up: watch::Receiver<bool>,
+    /// Wakes a fetch that waits out the pause its failures grew: the fleet named
+    /// its bundle again, or the link is back on its broker, and the listener may
+    /// answer now, a fleet that took over among them.
+    fetch_wake: tokio::sync::Notify,
 }
 
 /// The alarms the state frames answer for beyond those standing, which reach the
@@ -488,6 +492,8 @@ impl Seat {
     /// connection.
     async fn introduce(&self) {
         let robot = self.robot();
+        // Back on the broker, the bundle listener may be back too.
+        self.fetch_wake.notify_waiters();
         let _ = self
             .client
             .subscribe_many(command_filters(robot).to_vec())
@@ -662,6 +668,9 @@ impl Seat {
                 );
             } else if self.link().start_fetch(notice) {
                 tokio::spawn(Arc::clone(self).fetch(bundle_ref(notice)));
+            } else {
+                // Fetched already: named again, perhaps by a fleet that took over.
+                self.fetch_wake.notify_waiters();
             }
         }
         self.report();
@@ -790,8 +799,10 @@ impl Seat {
         let mut failed = false;
         loop {
             if failed {
-                tokio::time::sleep(pause).await;
-                pause = (pause * 2).min(FETCH_PAUSE_MAX);
+                tokio::select! {
+                    () = tokio::time::sleep(pause) => pause = (pause * 2).min(FETCH_PAUSE_MAX),
+                    () = self.fetch_wake.notified() => pause = FETCH_PAUSE,
+                }
             }
             let Some(notice) = self.link().fetch_next(&bundle) else {
                 return;
@@ -1374,6 +1385,7 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
         alarms: Mutex::new(FrameAlarms::default()),
         counters_sent: Mutex::new(None),
         up: up_seen.clone(),
+        fetch_wake: tokio::sync::Notify::new(),
     });
 
     let beating = Arc::clone(&seat);
