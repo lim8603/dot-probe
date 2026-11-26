@@ -13,8 +13,9 @@ import { useTranslation } from 'react-i18next';
 import { fs } from '../../theme/tokens';
 import { MAP_INSET, mapSurface } from '../layout/mapChrome';
 import { REWIND_ACCENT, localClock, localShort, rewindClock } from './fleetRewind';
-import { eventRowKeys, type RewindMode, type RewindSpeed } from './fleetSlice';
+import type { RewindMode, RewindSpeed } from './fleetSlice';
 import type { FleetEvent } from './fleetTypes';
+import { bucketMarks, markBucketMs, type MarkBucket } from './rewindMarks';
 import { eventDetail, eventHeadline } from './alarmText';
 
 /** Window length in ms the track assumes while live until the recording's own span is known. */
@@ -67,9 +68,12 @@ export interface RewindBarProps {
 
 const SPEEDS: RewindSpeed[] = [1, 2, 4];
 
-/** One event tick on the track; its tooltip names the event, who and when. */
+/**
+ * One bucket's mark on the track. It names the bucket's most urgent event, who and when, and how
+ * many more fell in the same bucket; pressing it seeks to that event.
+ */
 const TickMark = memo(function TickMark({
-  event,
+  bucket,
   leftPct,
   who,
   clock,
@@ -78,7 +82,7 @@ const TickMark = memo(function TickMark({
   onScrub,
   robotName,
 }: {
-  event: FleetEvent;
+  bucket: MarkBucket;
   /** Position on the tick layer, in percent of the track width. */
   leftPct: number;
   who: string | null;
@@ -91,13 +95,12 @@ const TickMark = memo(function TickMark({
 }) {
   const { t } = useTranslation('fleet');
   const theme = useTheme();
+  const { event, level, count } = bucket;
   const at = event.sim_time_ms;
-  const level =
-    event.category === 'Alarm' ? 'error' : event.kind.endsWith('Completed') ? 'success' : 'info';
   const color =
-    level === 'error'
+    level === 'alarm'
       ? theme.palette.error.main
-      : level === 'success'
+      : level === 'done'
         ? theme.palette.success.main
         : theme.palette.text.secondary;
   return (
@@ -111,6 +114,9 @@ const TickMark = memo(function TickMark({
           <Typography sx={{ fontSize: fs.tag, opacity: 0.8, fontVariantNumeric: 'tabular-nums' }}>
             {[clock, eventDetail(t, event, robotName)].filter(Boolean).join(' · ')}
           </Typography>
+          {count > 1 && (
+            <Typography sx={{ fontSize: fs.tag, opacity: 0.8 }}>{t('rewind.moreEvents', { n: count - 1 })}</Typography>
+          )}
         </Box>
       }
     >
@@ -139,7 +145,7 @@ const TickMark = memo(function TickMark({
         <Box
           sx={{
             width: '2.5px',
-            height: level === 'error' ? 17 : 12,
+            height: level === 'alarm' ? 17 : 12,
             borderRadius: '2px',
             bgcolor: color,
             boxShadow: `0 0 0 1.5px ${alpha(theme.palette.background.paper, 0.96)}`,
@@ -199,7 +205,14 @@ export default function RewindBar({
   const ratio = isLive ? 1 : Math.min(1, Math.max(0, (playheadMs - trackStart) / span));
   // Origin the event ticks are placed from: a whole live span while live, so it moves once per span.
   const tickAnchor = isLive ? Math.floor(trackStart / liveSpan) * liveSpan : trackStart;
-  const tickKeys = useMemo(() => eventRowKeys(events), [events]);
+  const bucketMs = markBucketMs(span);
+  // While live the track slides on from the anchor for up to two spans before the anchor moves, so
+  // the buckets are folded that far once rather than again on every frame.
+  const tickEnd = isLive ? tickAnchor + 2 * liveSpan : trackEnd;
+  const buckets = useMemo(
+    () => bucketMarks(events, (e) => e.sim_time_ms, tickAnchor, tickEnd, bucketMs),
+    [events, tickAnchor, tickEnd, bucketMs],
+  );
 
   /**
    * Live time held back during rewind, in seconds: how much has actually elapsed since the
@@ -392,16 +405,18 @@ export default function RewindBar({
               sx={{ position: 'absolute', inset: 0, zIndex: 4, pointerEvents: 'none' }}
               style={{ transform: `translateX(${(-(trackStart - tickAnchor) / span) * 100}%)` }}
             >
-              {events.map((event, index) => {
-                const at = event.sim_time_ms;
-                if (at < trackStart || at > trackEnd) return null;
+              {buckets.map((bucket) => {
+                // A mark stands at its bucket's middle, so one bucket draws in one place whatever it holds.
+                const mid = tickAnchor + (bucket.index + 0.5) * bucketMs;
+                if (mid < trackStart || mid > trackEnd) return null;
+                const { event } = bucket;
                 return (
                   <TickMark
-                    key={tickKeys[index]}
-                    event={event}
-                    leftPct={((at - tickAnchor) / span) * 100}
+                    key={`${tickAnchor}:${bucketMs}:${bucket.index}`}
+                    bucket={bucket}
+                    leftPct={((mid - tickAnchor) / span) * 100}
                     who={event.robot_id ? (robotName?.(event.robot_id) ?? null) : null}
-                    clock={clockOf(at)}
+                    clock={clockOf(event.sim_time_ms)}
                     isLive={isLive}
                     onEnter={onEnter}
                     onScrub={onScrub}
