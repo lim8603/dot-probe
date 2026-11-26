@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) · solo(Forge/Lux/Sage/Pulse 겸임) |
 | 활성 Milestone | MS-007 Solution Client · MS-005 Fleet · MS-008 오더 · SW 축 · MS-015 교통 정책(#367) · MS-016 관제 계획 고도화(#434) — 현황 = [project_state.md](../../../06_evolution/project_state.md) §핵심 필드 |
-| 마지막 갱신일 | 2026-11-25 (#493 마감) |
-| 참조 세션 로그 | session_2026-11-25_001.md (#493) · session_2026-11-24_005.md (#491) · session_2026-11-24_001.md (#487) |
+| 마지막 갱신일 | 2026-11-26 (#496 마감) |
+| 참조 세션 로그 | session_2026-11-26_001.md (#496) · 같은 날 Pulse #497 = session_2026-11-26_002.md · Lux #498 = session_2026-11-26_003.md(REQ-130 R1 – R3 `52bb58f8` · TASK-257 Done `d0d70657` · 되감기 진행바 벽시계 트랙 · 실화면 증거 · 콘솔 결함 넷 `75895a17` · 게이지 시작 `d09a3e32` 미merge) · session_2026-11-25_001.md (#493) |
 
 ---
 
@@ -22,7 +22,7 @@
 
 | 순서 | Task | 지금 |
 |---|---|---|
-| ⓪ | **Master 실화면 지적 고치기**(#493) → 하드웨어 상한 신고 계약 · 되감기 서버 몫(벽시계 · `/rewind/marks`) · B58 · A1-3 `redirect` · 월드 교체 깜빡임(`runtime.rs` `rosters` HashMap) · BATT 개명 · 100d 판정 마무리 | `project_state.md` §다음 시작점 ① – ⑥ 그대로 · #493 = `45268887` · `a39c00ac`(REQ-125) · `7c162929`(`carrying`) · `9c903de5` · 리뷰 요청 REQ-128 – 130 · 첫 스택 창 = Pulse `90eea7e7` |
+| ⓪ | **Pulse 리뷰 2026-11-26 001 merge · B58 드릴 merge**(#496) → 100d 판정 마무리 → BATT 개명(옛 시드 행 목록 → Master) → Lux merge(게이지 · A1-3 · B58 문구) → TASK-202 S7 · 마이그레이션 개행 고정 판단. 〔#493〕 하드웨어 상한 · 되감기 · B58 · A1-3 · 깜빡임 = #496 에 모두 Done |
 | ① | **TASK-251** 관제 몫(MS-005) | A1 – A4 · C1a · C1c Done #460 · E Done #472 · 남음 = C1b(약전계 알람 · 링크 설정 = 문턱 · 끊김 간격) · C2(ADR-110 D5 10 분 분석 · 히스토그램 표 · 보존 정리 · REST) |
 | ② | **TASK-238** 배터리 판 · 나머지 | 200v 분포로 §4 에너지 확인 · 곡선 감속 · 급한 꺾임 → D3 · §4 13 · 14(14 = Master 승인 몫) |
 | ③ | **TASK-244** + **TASK-248** | Planned — 같은 창(Pulse 멈춤) · 관제 코어 파일 분리 + Cargo 피처 정리 |
