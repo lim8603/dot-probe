@@ -323,6 +323,7 @@ fn tuned_robot_starting(
             senses_load: true,
             docking,
             corner_radius: None,
+            hardware: probe_fleet_interface::AnnouncedLimits::default(),
         },
         boot,
         AlarmTable::catalog(),

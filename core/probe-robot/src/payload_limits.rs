@@ -142,6 +142,13 @@ impl DriveComposer {
         }
     }
 
+    /// What the robot's hardware can do at all, which every limit worked out stays
+    /// within.
+    #[must_use]
+    pub const fn hardware(&self) -> &Axes<Option<f64>> {
+        &self.hardware
+    }
+
     /// Takes what the fleet says is aboard as a task starts, or
     /// [`LoadAboard::Unknown`] once the robot picks or drops a payload itself: from
     /// then until its next task, the fleet's word no longer says what it carries.

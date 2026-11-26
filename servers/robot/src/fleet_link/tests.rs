@@ -1,7 +1,7 @@
 use chrono::FixedOffset;
 use probe_fleet_interface::equipment::{DoorPass, EquipmentStep, TransferDirection};
 use probe_fleet_interface::handover::BundleNotice;
-use probe_fleet_interface::handover::LINK_CONTRACT;
+use probe_fleet_interface::handover::{AnnouncedLimits, LINK_CONTRACT};
 use probe_fleet_interface::{
     BUSY, CANCELLED, EMERGENCY_STOP, INITIALIZING, LAYOUT_MISMATCH, NO_HANDOVER, NOT_AUTOMATIC,
     PATH_FAILED, PATH_REFUSED,
@@ -32,6 +32,17 @@ const MISSION: &str = "00000000-0000-0000-0000-00000000aaaa";
 /// The Solution's migrations, which write the standard protocols.
 const SEED: &str = probe_world::seeded::SOLUTION_MIGRATIONS;
 
+/// A hardware ceiling with an axis left unbounded.
+const HARDWARE: AnnouncedLimits = AnnouncedLimits {
+    speed_mmps: Some(1_500),
+    accel_mmps2: Some(800),
+    decel_mmps2: Some(1_200),
+    angular_accel_mradps2: Some(1_000),
+    lateral_accel_mmps2: None,
+    jerk_mmps3: Some(2_000),
+    lateral_jerk_mmps3: None,
+};
+
 fn boot() -> Boot {
     Boot {
         id: Uuid::from_u128(0xb007),
@@ -49,6 +60,7 @@ fn link_with(capabilities: &[&str]) -> Link {
             senses_load: true,
             docking: crate::port_work::DockingModel::default(),
             corner_radius: None,
+            hardware: HARDWARE,
         },
         boot(),
         AlarmTable::catalog(),
@@ -405,6 +417,17 @@ fn the_announcement_names_this_boot_and_the_contract() {
         ),
         (pb::Kinematics::Differential as i32, vec![], 87),
         "a differential robot with one face at the front, its depart tolerance 5 degrees"
+    );
+    let hardware = announced.hardware.expect("what its hardware can do at all");
+    assert_eq!(
+        (
+            hardware.speed_mmps,
+            hardware.decel_mmps2,
+            hardware.lateral_accel_mmps2,
+            hardware.lateral_jerk_mmps3
+        ),
+        (Some(1_500), Some(1_200), None, None),
+        "each axis as the robot bounds it, an unbounded one absent"
     );
 }
 

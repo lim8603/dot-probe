@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use probe_device::{PioCapability, PioMedium};
+use probe_fleet_interface::AnnouncedLimits;
 use probe_fleet_interface::types::{Capabilities, capability};
 use probe_robot::runtime::RobotRuntimeConfig;
 use probe_runtime::attachment_runtime::AttachmentRuntimeConfig;
@@ -192,6 +193,7 @@ pub async fn assemble(
     {
         process.check_charge_contactor_after_charges()?;
     }
+    let hardware = AnnouncedLimits::from_axes(process.drive.hardware());
     let fleet = spec.brokers.map(|brokers| {
         FleetStart::new(
             config,
@@ -199,7 +201,7 @@ pub async fn assemble(
             spec.boot,
             alarm_table.clone(),
             (fitted.pio, (set_up, set_up_door), charge, fitted.sensing),
-            docking,
+            (docking, hardware),
             (kept.dock_marker, counters),
         )
     });
@@ -498,7 +500,7 @@ impl FleetStart {
     /// The link of the robot `config` builds, `fleet` naming its id and brokers,
     /// for this `boot`; `pio` is its PIO module, if it has one, and `set_up` puts a
     /// task's port, and `set_up_door` a door on its route, in front of it when it is
-    /// simulated; `dock_marker` keeps
+    /// simulated; `hardware` is what its hardware can do at all; `dock_marker` keeps
     /// its docking across a stop and `counters` count its tasks and transfers, when it
     /// has a data directory.
     fn new(
@@ -512,7 +514,7 @@ impl FleetStart {
             Option<ChargeContactor>,
             TransferSensing,
         ),
-        docking: DockingModel,
+        (docking, hardware): (DockingModel, AnnouncedLimits),
         (dock_marker, counters): (Option<DockMarker>, Option<Arc<CounterBook>>),
     ) -> Self {
         let table = alarm_table.clone();
@@ -540,6 +542,7 @@ impl FleetStart {
                     senses_load,
                     docking: docking.clone(),
                     corner_radius,
+                    hardware,
                 },
                 boot,
                 alarm_table,
@@ -634,6 +637,46 @@ stuck_released = {stuck}
             },
             restarted_on_reset: false,
         }
+    }
+
+    /// The robot announces what its hardware can do at all, as its runtime starts
+    /// with it and works every limit out within it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_robot_announces_the_hardware_ceiling_it_drives_within() {
+        let config =
+            ModelConfig::from_toml_str(include_str!("../models/virtual_default.toml")).unwrap();
+        let spec = RobotSpec {
+            brokers: Some(Brokers {
+                addrs: vec![("127.0.0.1".to_owned(), 1883)],
+                tls: None,
+            }),
+            ..spec()
+        };
+        let robot = Box::pin(assemble(&config, spec)).await.unwrap();
+        let hardware = robot
+            .fleet
+            .as_ref()
+            .unwrap()
+            .link
+            .announcement(0)
+            .hardware
+            .expect("what its hardware can do at all");
+        let within = AnnouncedLimits::from_axes(robot.process.drive.hardware());
+        assert!(hardware.speed_mmps.is_some(), "it bounds its speed");
+        assert_eq!(
+            (
+                hardware.speed_mmps,
+                hardware.accel_mmps2,
+                hardware.decel_mmps2,
+                hardware.jerk_mmps3
+            ),
+            (
+                within.speed_mmps,
+                within.accel_mmps2,
+                within.decel_mmps2,
+                within.jerk_mmps3
+            )
+        );
     }
 
     /// A protective-stop device that reports its self test failed faults the start;
