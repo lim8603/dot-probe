@@ -616,17 +616,27 @@ mod tests {
         let wire = announce_to_pb(&driving).encode_to_vec();
         assert_eq!(
             announce_from_pb(&pb::RobotAnnounce::decode(wire.as_slice()).unwrap()),
-            Some(driving.clone())
+            Some(driving)
         );
+    }
 
-        // The hardware ceiling travels whole, an unbounded axis included.
+    /// A robot's hardware ceiling travels whole, an unbounded axis included.
+    #[test]
+    fn a_hardware_ceiling_survives_the_wire() {
         let bounded = RobotAnnounce {
+            robot_id: Uuid::new_v4(),
+            boot_id: "boot-7".into(),
+            software_version: "1.2.3".into(),
+            contract_version: CONTRACT_VERSION,
+            model: "M1".into(),
+            capabilities: Vec::new(),
+            announced_at_ms: 1_791_000_000_000,
+            drive: None,
             hardware: Some(AnnouncedLimits {
                 speed_mmps: Some(1_500),
                 jerk_mmps3: Some(2_000),
                 ..AnnouncedLimits::default()
             }),
-            ..driving
         };
         let wire = announce_to_pb(&bounded).encode_to_vec();
         assert_eq!(
