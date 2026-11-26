@@ -1308,6 +1308,12 @@ impl PortWork {
                     },
                 ));
             }
+            // A task the robot left is no longer its own to drive: refused before the
+            // drive is taken up, the robot never counts as on the dock, so no dock
+            // marker is written and the drive out after the failure is done at once.
+            Verdict::Go if sensed.left => {
+                self.drive = Some(unmoved(Progress::Failed(ActionFailure::Blocked)));
+            }
             Verdict::Go => {
                 commands.navigate = Some(self.start_drive(order, to, now));
                 // A drive in that must wait for the lift holds the robot before its
