@@ -2998,6 +2998,38 @@ fn an_emergency_stop_in_a_handshake_takes_no_work_until_the_handshake_ends() {
     ));
 }
 
+/// Back on its broker after the link dropped, the robot takes the fleet's
+/// handover whole though it comes from the same fleet run: a pause set or a hold
+/// verdict reached while it was off its broker stands it, as the fleet's pause
+/// sent meanwhile was lost with the connection. A copy on the same connection
+/// still sets no hold.
+#[test]
+fn a_handover_after_the_link_dropped_sets_the_hold_though_from_the_same_fleet_run() {
+    let on = layout("f1", 2.0);
+    for paused in [true, false] {
+        let mut link = ready(&on);
+        link.offer(&navigate(&task(1), MISSION, &["B"], &on.0));
+        let handover = || pb::InitRobot {
+            paused,
+            reclaim: vec![pb::ReclaimVerdict {
+                task_id: task(1),
+                action: if paused {
+                    pb::ReclaimAction::Continue
+                } else {
+                    pb::ReclaimAction::Hold
+                }
+                .into(),
+            }],
+            ..this_boot()
+        };
+        link.connection_lost();
+        let orders = taken(link.take_init(&handover()));
+        assert_eq!(orders.robot, [RobotOrder::Hold(true)], "paused {paused}");
+        let again = taken(link.take_init(&handover()));
+        assert!(again.robot.is_empty(), "a copy on the same connection");
+    }
+}
+
 /// A door passed counts its piece driven: standing past the door for more of the
 /// route, the robot reports itself past it, and the fleet's cancel ends the task
 /// at once instead of waiting on a runtime that has nothing left to cancel.

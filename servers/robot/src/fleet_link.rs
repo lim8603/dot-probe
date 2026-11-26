@@ -445,6 +445,9 @@ pub struct Link {
     handover_boot: Option<String>,
     /// The fleet run of the last handover taken.
     handover_epoch: Option<String>,
+    /// The link dropped off its broker since the last handover taken: the next
+    /// one is the fleet's word on all that changed meanwhile, its pause included.
+    rejoined: bool,
     sync_order: SyncOrder,
     layouts: LayoutStore,
     /// The layout switched on as [`layout_switched`](Self::layout_switched) last
@@ -504,6 +507,7 @@ impl Link {
             table,
             handover_boot: None,
             handover_epoch: None,
+            rejoined: false,
             sync_order: SyncOrder::default(),
             layouts: LayoutStore::new(),
             layout_told: None,
@@ -634,12 +638,22 @@ impl Link {
         }
     }
 
+    /// The link dropped off its broker: the next handover is taken whole. See
+    /// [`Self::take_init`].
+    pub fn connection_lost(&mut self) {
+        self.rejoined = true;
+    }
+
     /// Takes the fleet's handover when it is for this boot: the fleet's emergency
     /// stop, its hold, its word on the task the robot holds, and its layouts.
     ///
-    /// Another copy of the handover already taken, from the same fleet run, does
-    /// not set the hold again: from that handover on, only the fleet's pause and
-    /// resume move it, and a late copy would undo the pause sent after it.
+    /// Another copy of the handover already taken, from the same fleet run and on
+    /// the same connection, does not set the hold again: from that handover on,
+    /// only the fleet's pause and resume move it, and a late copy would undo the
+    /// pause sent after it. The first handover after the link dropped sets it
+    /// whatever run it is from: a pause or resume sent while the robot was off its
+    /// broker was lost, and a hold verdict on a task the fleet gave another robot
+    /// meanwhile has no other way to the robot.
     pub fn take_init(&mut self, init: &pb::InitRobot) -> Handover {
         let init = match init_from_pb(init) {
             Ok(init) => init,
@@ -649,7 +663,8 @@ impl Link {
             return Handover::OtherBoot;
         }
         let current = self.sync_order.take_init(&init);
-        let again = self.handover_epoch.as_deref() == Some(init.fleet_epoch.as_str());
+        let again = !std::mem::take(&mut self.rejoined)
+            && self.handover_epoch.as_deref() == Some(init.fleet_epoch.as_str());
         self.handover_boot = Some(init.boot_id.clone());
         self.handover_epoch = Some(init.fleet_epoch.clone());
         let mut orders = Orders::default();

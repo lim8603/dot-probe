@@ -611,6 +611,7 @@ impl Seat {
     fn link_dropped(&self) {
         let now = Instant::now();
         let mut link = self.link();
+        link.connection_lost();
         let mut held = lock(&self.alarms);
         forget_confirmed(&mut held.unsent_sent, now);
         for (_, alarms) in std::mem::take(&mut held.unsent_sent) {
