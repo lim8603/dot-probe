@@ -989,7 +989,13 @@ impl Seat {
             };
             let ended = door_work::run(robot, &leg.door, leg.through.clone(), path).await;
             drop(pio);
-            self.link().end_door(run);
+            let passed = matches!(&ended, Ok(Ok(())))
+                || matches!(&ended, Ok(Err(failure)) if failure.place == DoorPlace::After);
+            if passed {
+                self.link().door_passed(run);
+            } else {
+                self.link().end_door(run);
+            }
             match ended {
                 Err(reason) => return Err(Ending::of(reason)),
                 Ok(Ok(())) => {}

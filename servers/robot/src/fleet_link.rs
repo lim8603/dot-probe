@@ -1612,6 +1612,16 @@ impl Link {
         Some(call_off)
     }
 
+    /// Take `run` passed its door, through it or past it with the door left open:
+    /// the pass ends, and the piece through the door counts driven. The robot may
+    /// stand past the door for more of its route, its runtime idle; read as still
+    /// driving there, it would report itself in front of the door, and the fleet's
+    /// cancel would wait on a runtime with nothing to cancel.
+    pub fn door_passed(&mut self, run: Run) {
+        self.path_driven(run);
+        self.end_door(run);
+    }
+
     /// The pass of take `run` through a door is over.
     pub fn end_door(&mut self, run: Run) {
         if self.door.as_ref().is_some_and(|(on, _)| *on == run) {

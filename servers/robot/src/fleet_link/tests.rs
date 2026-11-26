@@ -2998,6 +2998,32 @@ fn an_emergency_stop_in_a_handshake_takes_no_work_until_the_handshake_ends() {
     ));
 }
 
+/// A door passed counts its piece driven: standing past the door for more of the
+/// route, the robot reports itself past it, and the fleet's cancel ends the task
+/// at once instead of waiting on a runtime that has nothing left to cancel.
+#[test]
+fn a_door_passed_counts_its_piece_driven() {
+    let on = row("f1");
+    let mut link = ready(&on);
+    let job = job(
+        &mut link,
+        &through_doors(&["A", "B", "C"], &[door("door-1", "B", "C", "RF")], &on.0),
+    );
+    let leg = &job.doors[0];
+    link.piece(job.run, Uuid::new_v4(), leg.through_route_of.clone());
+    link.begin_door(job.run).unwrap();
+    link.door_passed(job.run);
+
+    assert!(
+        frame(&link, idle_automatic(), &ActiveAlarms::NONE).route_next > Some(leg.before),
+        "past the door"
+    );
+    let orders = link
+        .take_interrupt(&interrupt(pb::InterruptKind::CancelTask, &task(1)))
+        .unwrap();
+    assert_eq!(orders.ended.map(|e| e.error), Some(CANCELLED.to_owned()));
+}
+
 /// The work the link tells the host it holds: the task while on it, nothing by
 /// name while a handshake it left winds down, and none once that has ended.
 #[test]
