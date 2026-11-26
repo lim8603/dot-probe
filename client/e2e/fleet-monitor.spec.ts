@@ -370,7 +370,7 @@ test('monitor view - the timeline is seeded from recorded history on connect', a
       payload: frame({ sim_time_ms: 3000, events: [seededAlarm] }),
     },
   ];
-  await page.route('**/rewind**', (route) => {
+  await page.route('**/rewind/**', (route) => {
     if (route.request().method() === 'OPTIONS') {
       return route.fulfill({
         status: 204,
@@ -391,17 +391,22 @@ test('monitor view - the timeline is seeded from recorded history on connect', a
           segments: [
             {
               file: 'rewind-0000000000000.mcap',
-              wall_start_ms: 0,
+              wall_start_ms: 1_700_000_003_000,
+              wall_from_ms: 1_700_000_003_000,
+              wall_to_ms: 1_700_000_004_200,
               sim_from_ms: 3000,
               sim_to_ms: 4200,
               entries: 1,
               seekable: true,
               run: 0,
+              run_id: 0,
             },
           ],
           has_live_tail: true,
           default_span_secs: 30,
           max_span_secs: 120,
+          current_run: null,
+          retention_secs: null,
         }),
       });
     }
@@ -1750,7 +1755,9 @@ test('monitor view - a localized robot shows its area instead of "pose unknown" 
 test('monitor view - Live Rewind: enter, past-state signals, event marker toggle, return to live', async ({
   page,
 }) => {
-  await mockFleetSocket(page, frame());
+  // The wall clock the run recorded on: the track is wall-clock, and the live frame is "now".
+  const W = 1_700_000_000_000;
+  await mockFleetSocket(page, frame({ wall_time_ms: W + 20_000 }));
   // Rewind window: three frames (10 s, 15 s, 20 s) with one event in the last. Entry is
   // 6 s before the right edge (= 14 s), so that event is still in the future.
   const entries = [10_000, 15_000, 20_000].map((t) => ({
@@ -1758,6 +1765,7 @@ test('monitor view - Live Rewind: enter, past-state signals, event marker toggle
     kind: 'Frame',
     payload: frame({
       sim_time_ms: t,
+      wall_time_ms: W + t,
       events:
         t === 20_000
           ? [
@@ -1775,7 +1783,7 @@ test('monitor view - Live Rewind: enter, past-state signals, event marker toggle
           : [],
     }),
   }));
-  await page.route('**/rewind**', (route) => {
+  await page.route('**/rewind/**', (route) => {
     // The Authorization header triggers a preflight; the reply must match the real
     // server's OPTIONS response for the GET to pass the browser.
     if (route.request().method() === 'OPTIONS') {
@@ -1799,17 +1807,55 @@ test('monitor view - Live Rewind: enter, past-state signals, event marker toggle
           segments: [
             {
               file: 'rewind-0000000000000.mcap',
-              wall_start_ms: 0,
+              wall_start_ms: W + 10_000,
+              wall_from_ms: W + 10_000,
+              wall_to_ms: W + 20_000,
               sim_from_ms: 10_000,
               sim_to_ms: 20_000,
               entries: entries.length,
               seekable: true,
               run: 0,
+              run_id: 0,
             },
           ],
           has_live_tail: false,
           default_span_secs: 30,
           max_span_secs: 120,
+          current_run: null,
+          retention_secs: null,
+        }),
+      });
+    }
+    // The track's marks (ADR-042 W4): one bucket, a completed mission 5 s into the recording.
+    if (path.endsWith('/rewind/marks')) {
+      const from = Number(new URL(route.request().url()).searchParams.get('from_wall_ms'));
+      const to = Number(new URL(route.request().url()).searchParams.get('to_wall_ms'));
+      const buckets = Number(new URL(route.request().url()).searchParams.get('buckets'));
+      const bucketMs = Math.ceil((to - from) / buckets);
+      const at = W + 15_000;
+      return route.fulfill({
+        status: 200,
+        headers: { 'access-control-allow-origin': '*' },
+        contentType: 'application/json',
+        body: JSON.stringify({
+          bucket_ms: bucketMs,
+          buckets: [
+            {
+              index: Math.floor((at - from) / bucketMs),
+              count: 1,
+              top_grade: null,
+              event: {
+                id: 1,
+                wall_ms: at,
+                sim_ms: 15_000,
+                kind: 'MissionCompleted',
+                category: 'Mission',
+                robot_id: null,
+                grade: null,
+                detail: null,
+              },
+            },
+          ],
         }),
       });
     }

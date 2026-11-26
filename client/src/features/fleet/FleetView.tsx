@@ -85,16 +85,21 @@ import { servedElsewhere } from './servingGate';
 import { opsPanelCollapseToggled } from '../ui/uiSlice';
 import {
   fetchRewindManifest,
-  liveSpanFromManifest,
+  fetchRewindMarks,
   fetchRewindWindow,
+  fetchRewindWindowAtWall,
   frameAt,
   localClock,
-  rewindClock,
+  localClockFrom,
+  recordedSpans,
   rewindTrailPoints,
+  spanAt,
   rewindUrlFrom,
-  timelineFromManifest,
+  trackLengthMs,
   trailAt,
+  type RecordedSpan,
 } from './fleetRewind';
+import { bucketMarks, markGrid, mergeMarks, type MarkBucket, type MarkTrack } from './fleetRewindMarks';
 import RewindBar, { RewindModeOverlay } from './RewindBar';
 import { connectFleetSocket, FLEET_WS_URLS } from './fleetSocket';
 import { useOtherLiveAlarms } from './liveAlarms';
@@ -106,6 +111,7 @@ import {
   foldSeverityCounts,
   newestFirst,
   opsRowToEvent,
+  recordedWallMs,
 } from './fleetOpsHistory';
 import { loadPickedLive, pickLive, savePickedLive, useLiveSolutions } from './useLiveSolutions';
 import RunningSolutionPicker from './RunningSolutionPicker';
@@ -115,6 +121,23 @@ import { payloadMark, robotPayload, settleRobotPayload } from './payloadMemory';
 import { fetchRobotDriveLimits } from './driveLimitsLive';
 import { toRobotStatus, type ConnectionStatus, type Pose, type Robot, type TimelineThroughput } from './fleetTypes';
 import { fs } from '../../theme/tokens';
+
+/** Track length, ms, until the recording says how long it keeps. */
+const LIVE_TRACK_FALLBACK_MS = 600_000;
+
+/**
+ * The live rewind track as last read: its length, the stretches the recording holds, the bucket
+ * grid of its marks and the fleet's buckets on it (null when the fleet could not give them).
+ */
+interface LiveTrack {
+  lengthMs: number;
+  spans: RecordedSpan[];
+  originMs: number;
+  bucketMs: number;
+  server: MarkBucket[] | null;
+  /** Wall clock the read was made at: later live events are added to the fleet's buckets. */
+  readAtMs: number;
+}
 
 /** Values the operations refresh reads from one floor's fleet, tagged with that floor. */
 interface LiveOps {
@@ -354,7 +377,7 @@ export default function FleetView() {
   // Rewind feed: events up to the playhead, newest first. The rest becomes the number in the
   // "not happened yet" (hidden-ahead) banner.
   const rewindPast = useMemo(
-    () => (frame ? rewind.events.filter((e) => e.sim_time_ms <= rewind.playheadMs) : null),
+    () => (frame ? rewind.events.filter((e) => (recordedWallMs(e) ?? -Infinity) <= rewind.playheadMs) : null),
     [frame, rewind.events, rewind.playheadMs],
   );
   // This run's wall clock minus its sim clock, to the second so the list is not re-sorted per frame.
@@ -396,12 +419,8 @@ export default function FleetView() {
     [rewind.frames, wallTimeMs, simTimeMs],
   );
 
-  /** Playhead label: local wall time first, otherwise the sim clock. */
-  const playClock = useMemo(() => {
-    if (!frame) return null;
-    const wall = toWall(rewind.playheadMs);
-    return wall !== null ? localClock(wall) : rewindClock(rewind.playheadMs);
-  }, [frame, toWall, rewind.playheadMs]);
+  /** Playhead label: the playhead is a wall-clock moment, read in local time. */
+  const playClock = frame ? localClockFrom(rewind.playheadMs, wallTimeMs ?? rewind.windowEndMs) : null;
 
   // Of a redundant pair, the fleet the socket reached; before it opens, the floor's main.
   const reachedUrl = useAppSelector((s) => s.fleet.fleetWsUrl);
@@ -437,22 +456,37 @@ export default function FleetView() {
       });
   }, [liveReady, simTimeMs, rewindUrl, dispatch]);
 
-  // The live track's span: what the recording holds now, read on connect and every 15 s while live.
-  // The server keeps a wall-clock span, so at the run's sim speed it is not a fixed ten minutes.
-  const [liveSpanMs, setLiveSpanMs] = useState<number | null>(null);
-  const readsLiveSpan = liveReady && !frame;
+  // The live track: as long as the recording is kept, on the wall clock, with the stretches it holds
+  // and the marks along it, read on connect and every 15 s while live. During rewind the last read
+  // stands, as the track does. See ADR-042.
+  const wallNowRef = useRef<number | null>(wallTimeMs);
   useEffect(() => {
-    if (!readsLiveSpan) return undefined;
+    wallNowRef.current = wallTimeMs;
+  }, [wallTimeMs]);
+  const [liveTrack, setLiveTrack] = useState<LiveTrack | null>(null);
+  const readsLiveTrack = liveReady && !frame;
+  useEffect(() => {
+    if (!readsLiveTrack) return undefined;
     let stopped = false;
     const read = () => {
       const token = currentFleetToken();
       if (!token) return;
+      const now = wallNowRef.current ?? Date.now();
       fetchRewindManifest(rewindUrl, token)
-        .then((manifest) => {
-          if (!stopped) setLiveSpanMs(liveSpanFromManifest(manifest, simTimeRef.current));
+        .then(async (manifest) => {
+          const spans = recordedSpans(manifest);
+          const lengthMs = trackLengthMs(manifest, spans, now) ?? LIVE_TRACK_FALLBACK_MS;
+          const grid = markGrid(now, lengthMs);
+          // The marks are an extra on the track: with the operations index off (503) the bar folds
+          // the events the screen holds instead.
+          const server = await fetchRewindMarks(rewindUrl, token, grid.originMs, grid.bucketMs, grid.count).catch(
+            () => null,
+          );
+          if (stopped) return;
+          setLiveTrack({ lengthMs, spans, originMs: grid.originMs, bucketMs: grid.bucketMs, server, readAtMs: now });
         })
         .catch(() => {
-          // Recording not configured (503) and the like: the bar keeps its fallback span.
+          // Recording not configured (503) and the like: the bar keeps its fallback track.
         });
     };
     read();
@@ -461,7 +495,27 @@ export default function FleetView() {
       stopped = true;
       window.clearInterval(timer);
     };
-  }, [readsLiveSpan, rewindUrl]);
+  }, [readsLiveTrack, rewindUrl]);
+
+  // The marks the bar draws: the fleet's buckets with the live events since the read added, or, when
+  // the fleet gave none, the events the screen holds folded on the same grid. Until the recording
+  // has been read the grid is the fallback track's, moved once a minute.
+  const markEvents = frame ? rewind.events : timeline;
+  const fallbackNowMs = wallTimeMs === null ? null : Math.floor(wallTimeMs / 60_000) * 60_000;
+  const trackMarks = useMemo<MarkTrack | null>(() => {
+    const grid = liveTrack ?? (fallbackNowMs === null ? null : markGrid(fallbackNowMs, LIVE_TRACK_FALLBACK_MS));
+    if (!grid) return null;
+    const server = liveTrack?.server ?? null;
+    const fresh = server ? markEvents.filter((e) => (recordedWallMs(e) ?? 0) > (liveTrack?.readAtMs ?? 0)) : markEvents;
+    const local = bucketMarks(
+      fresh,
+      (e) => recordedWallMs(e) ?? Number.NaN,
+      grid.originMs,
+      Number.MAX_SAFE_INTEGER,
+      grid.bucketMs,
+    );
+    return { originMs: grid.originMs, bucketMs: grid.bucketMs, buckets: server ? mergeMarks(server, local) : local };
+  }, [liveTrack, fallbackNowMs, markEvents]);
 
   // Today's critical / warning / info counts come from the server aggregate (ADR-056). The window
   // is a calendar day, so nothing accumulates over the session. Fetched once on connect and every
@@ -606,14 +660,15 @@ export default function FleetView() {
         .then((manifest) => {
           if (visitGenRef.current !== gen) return;
           rewindSpanSecs.current = manifest.default_span_secs;
-          // Without a sealed segment yet (before the first rotation after startup), fall back to a display
-          // window of the assumed live tail retention.
-          const timeline = timelineFromManifest(manifest, simTimeRef.current, 600_000);
-          if (!timeline) {
+          // The same track the bar drew while live: the retention back from now, on the wall clock.
+          const now = wallNowRef.current ?? Date.now();
+          const spans = recordedSpans(manifest);
+          if (spans.length === 0) {
             dispatch(rewindLoadFailed('unavailable'));
             return;
           }
-          dispatch(rewindEntered({ fromMs: timeline.fromMs, toMs: timeline.toMs, atMs }));
+          const lengthMs = trackLengthMs(manifest, spans, now) ?? LIVE_TRACK_FALLBACK_MS;
+          dispatch(rewindEntered({ fromMs: now - lengthMs, toMs: now, spans, atMs }));
         })
         .catch((error: unknown) => {
           if (visitGenRef.current !== gen) return;
@@ -626,7 +681,8 @@ export default function FleetView() {
 
   /**
    * Player prefetch: when the playhead leaves the buffer or the lead ahead of it runs thin, fetch
-   * the window around the playhead and replace the buffer wholesale (the server seeks). A repeat
+   * the window around the playhead by its wall clock and replace the buffer wholesale (the server
+   * finds the run recording then and seeks in it). A repeat
    * request for the same start is filtered by key, so a recording gap (a paused stretch) returning
    * empty responses does not cause endless refetching.
    */
@@ -638,8 +694,9 @@ export default function FleetView() {
     }
     const { frames, playheadMs, windowStartMs, windowEndMs } = rewind;
     const spanMs = rewindSpanSecs.current * 1_000;
-    const bufferFrom = frames.length > 0 ? frames[0].t : null;
-    const bufferTo = frames.length > 0 ? frames[frames.length - 1].t : null;
+    const placed = frames.filter((f) => f.wall !== null);
+    const bufferFrom = placed.length > 0 ? placed[0].wall : null;
+    const bufferTo = placed.length > 0 ? placed[placed.length - 1].wall : null;
     // When the buffer reaches the recording's right end there is nothing more ahead to fetch.
     const atEdge = bufferTo !== null && bufferTo >= windowEndMs - 1_000;
     const margin = Math.min(10_000, spanMs / 3);
@@ -649,14 +706,17 @@ export default function FleetView() {
       (atEdge || (bufferTo !== null && playheadMs + margin <= bufferTo));
     if (covered || windowFetchRef.current.inFlight) return;
     // The frame just before the playhead is the anchor; a 5 s pre-roll also covers scrubbing backward.
-    const at = Math.max(windowStartMs, playheadMs - 5_000);
+    // The pre-roll stays inside the stretch the playhead is in: before it no run was recording, and
+    // the fleet answers a window starting there with nothing.
+    const stretch = spanAt(rewind.spans, playheadMs);
+    const at = Math.max(windowStartMs, stretch?.fromMs ?? windowStartMs, playheadMs - 5_000);
     const key = Math.floor(at / 1_000);
     if (windowFetchRef.current.key === key) return;
     const token = currentFleetToken();
     if (!token) return;
     windowFetchRef.current = { key, inFlight: true };
     const gen = visitGenRef.current;
-    fetchRewindWindow(rewindUrl, token, at, rewindSpanSecs.current)
+    fetchRewindWindowAtWall(rewindUrl, token, at, rewindSpanSecs.current)
       .then((window) => {
         windowFetchRef.current.inFlight = false;
         if (visitGenRef.current === gen) dispatch(rewindWindowLoaded(window));
@@ -859,7 +919,8 @@ export default function FleetView() {
     [displayRobots, displayMissions, displayZones, displayChargers],
   );
   // The alarms' "now" is the latest frame when live and the playhead during rewind.
-  const stripNowMs = frame ? rewind.playheadMs : simTimeMs;
+  // The strips read sim time; in rewind that is the shown frame's own.
+  const stripNowMs = frame ? frame.t : simTimeMs;
   // Standing critical alarms take the strip; the frame's list is the playhead's during rewind.
   const standingCritical = useMemo(() => stripAlarms(displayAlarms), [displayAlarms]);
   const stripTimeOf = useCallback(
@@ -1334,12 +1395,13 @@ export default function FleetView() {
               playheadMs={rewind.playheadMs}
               windowStartMs={rewind.windowStartMs}
               windowEndMs={rewind.windowEndMs}
-              liveNowMs={simTimeMs}
-              liveSpanMs={liveSpanMs}
+              liveNowMs={wallTimeMs}
+              trackLengthMs={liveTrack?.lengthMs ?? null}
+              spans={frame ? rewind.spans : (liveTrack?.spans ?? [])}
+              atSpanEnd={rewind.atSpanEnd}
               connected={connectionStatus === 'connected'}
-              toWall={toWall}
               robotName={stripRobotName}
-              events={frame ? rewind.events : timeline}
+              marks={trackMarks}
               showEventMarks={rewind.showEventMarks}
               loading={rewind.loading}
               onEnter={enterRewind}

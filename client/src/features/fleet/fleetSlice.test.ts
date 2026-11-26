@@ -641,18 +641,20 @@ describe('fleet slice — standing active alarms (ADR-054)', () => {
 });
 
 describe('fleet slice — Live Rewind (player, ADR-042)', () => {
-  // Timeline = 0 s to 20 s, large enough to show the rule values (enter at -6 s, snap within 1 s).
+  // Track = 0 s to 20 s, large enough to show the rule values (enter at -6 s, snap within 1 s), all of
+  // it recorded by one run. The wall clock here counts from 0 like the sim clock, to keep the numbers short.
+  const whole = [{ runId: 1, fromMs: 0, toMs: 20_000 }];
   function loadedState(times: number[] = [0, 5_000, 10_000, 20_000]): FleetState {
-    const frames = times.map((t) => ({ t, update: update(0, 0, 0, t) }));
+    const frames = times.map((t) => ({ t, wall: t, update: update(0, 0, 0, t) }));
     let state = reducer(initialState(), rewindLoadStarted());
-    state = reducer(state, rewindEntered({ fromMs: 0, toMs: 20_000 }));
+    state = reducer(state, rewindEntered({ fromMs: 0, toMs: 20_000, spans: whole }));
     return reducer(state, rewindWindowLoaded({ frames, events: [], truncated: false }));
   }
 
   it('entry stands on the manifest timeline (right end minus 6 s, paused) and the window only fills the buffer', () => {
     // Entry needs no frames; the shape of the recording is enough (ADR-042).
     let state = reducer(initialState(), rewindLoadStarted());
-    state = reducer(state, rewindEntered({ fromMs: 0, toMs: 20_000 }));
+    state = reducer(state, rewindEntered({ fromMs: 0, toMs: 20_000, spans: whole }));
     expect(state.rewind.mode).toBe('paused');
     expect(state.rewind.windowStartMs).toBe(0);
     expect(state.rewind.windowEndMs).toBe(20_000);
@@ -660,7 +662,7 @@ describe('fleet slice — Live Rewind (player, ADR-042)', () => {
     expect(state.rewind.loading).toBe(true);
 
     // Entry by clicking the track stands at that time.
-    let clicked = reducer(initialState(), rewindEntered({ fromMs: 0, toMs: 20_000, atMs: 3_000 }));
+    let clicked = reducer(initialState(), rewindEntered({ fromMs: 0, toMs: 20_000, spans: whole, atMs: 3_000 }));
     expect(clicked.rewind.playheadMs).toBe(3_000);
     clicked = reducer(clicked, rewindWindowLoaded({ frames: [], events: [], truncated: false }));
     // An empty window is not an error; nothing was recorded in that range.
@@ -695,6 +697,32 @@ describe('fleet slice — Live Rewind (player, ADR-042)', () => {
     expect(state.rewind.mode).toBe('playing');
     state = reducer(state, rewindAdvanced(60_000)); // past the right end
     expect(state.rewind.mode).toBe('live');
+  });
+
+  it('keeps the playhead on what was recorded: a gap moves to the next stretch, play pauses at a stretch end', () => {
+    // Run 1 recorded 0 – 8 s, the fleet was down 8 – 12 s, run 2 recorded 12 – 20 s.
+    const split = [
+      { runId: 1, fromMs: 0, toMs: 8_000 },
+      { runId: 2, fromMs: 12_000, toMs: 20_000 },
+    ];
+    let state = reducer(initialState(), rewindEntered({ fromMs: 0, toMs: 20_000, spans: split, atMs: 10_000 }));
+    expect(state.rewind.playheadMs).toBe(12_000);
+    state = reducer(state, rewindScrubbed(9_000));
+    expect(state.rewind.playheadMs).toBe(12_000);
+
+    state = reducer(state, rewindScrubbed(7_000));
+    state = reducer(state, rewindModeSet('playing'));
+    state = reducer(state, rewindSpeedSet(2));
+    state = reducer(state, rewindAdvanced(1_000)); // +2 s would run past the end of run 1
+    expect(state.rewind.playheadMs).toBe(8_000);
+    expect(state.rewind.mode).toBe('paused');
+    expect(state.rewind.atSpanEnd).toBe(true);
+
+    // Playing again starts the next stretch.
+    state = reducer(state, rewindModeSet('playing'));
+    expect(state.rewind.playheadMs).toBe(12_000);
+    expect(state.rewind.atSpanEnd).toBe(false);
+    expect(state.rewind.mode).toBe('playing');
   });
 
   it('displays the replayed frame during rewind and restores live on exit', () => {
@@ -776,7 +804,7 @@ describe('fleet slice — floor switch', () => {
     state = reducer(state, opsCountsLoaded({ critical: 1, warning: 0, info: 0 }));
     state = reducer(state, opsMorePageLoaded({ rows: [event('X', 'Order', 10)], nextCursor: 5 }));
     state = reducer(state, rewindEventMarksToggled());
-    state = reducer(state, rewindEntered({ fromMs: 0, toMs: 60_000 }));
+    state = reducer(state, rewindEntered({ fromMs: 0, toMs: 60_000, spans: [{ runId: 1, fromMs: 0, toMs: 60_000 }] }));
     return state;
   }
 

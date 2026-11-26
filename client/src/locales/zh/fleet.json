@@ -940,6 +940,10 @@
     "enterPause": "暂停（进入回放）",
     "speedAria": "播放速度",
     "scrubAria": "回放时间轴",
+    "moreEvents": "此处另有 {{n}} 条",
+    "runStarted": "{{time}} 管控重新启动",
+    "recordResumed": "{{time}} 记录恢复",
+    "spanEnded": "记录在此中断 — 继续播放将从下一段记录开始",
     "eventMarks": "时间轴事件",
     "unavailable": "回放不可用 — 管控服务器未开启录制",
     "loadFailed": "加载回放窗口失败"

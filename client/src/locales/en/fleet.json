@@ -940,6 +940,10 @@
     "enterPause": "Pause (enter rewind)",
     "speedAria": "Playback speed",
     "scrubAria": "Rewind timeline",
+    "moreEvents": "{{n}} more here",
+    "runStarted": "Fleet restarted at {{time}}",
+    "recordResumed": "Recording resumed at {{time}}",
+    "spanEnded": "The recording breaks off here — play goes on from the next recording",
     "eventMarks": "Timeline events",
     "unavailable": "Rewind unavailable — recording is off on the fleet server",
     "loadFailed": "Failed to load the rewind window"

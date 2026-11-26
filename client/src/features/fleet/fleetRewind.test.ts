@@ -2,10 +2,13 @@ import { describe, expect, it } from 'vitest';
 
 import {
   frameAt,
+  frameAtWall,
+  playableAt,
+  recordedSpans,
   rewindTrailPoints,
   rewindUrlFrom,
-  liveSpanFromManifest,
-  timelineFromManifest,
+  spanAt,
+  trackLengthMs,
   trailAt,
   windowFromEntries,
   type RewindFrame,
@@ -71,79 +74,98 @@ describe('windowFromEntries', () => {
       frameEntry(130_000, { events: [{ ...bare, sim_time_ms: 130_000 } as never] }),
     ]);
     expect(window.events.map(recordedWallMs)).toEqual([W, W - 5_000, null]);
+    expect(window.frames.map((f) => f.wall)).toEqual([W, null]);
+  });
+
+  it('places a frame without a wall clock from the wall-clock request that fetched it', () => {
+    const W = 1_700_000_000_000;
+    const bare = { sim_time_ms: 52_000, kind: 'MissionStarted', category: 'Mission' };
+    const window = windowFromEntries(
+      [frameEntry(50_000, {}), frameEntry(52_000, { events: [bare as never] })],
+      false,
+      { wallMs: W, simMs: 50_000 },
+    );
+    expect(window.frames.map((f) => f.wall)).toEqual([W, W + 2_000]);
+    expect(window.events.map(recordedWallMs)).toEqual([W + 2_000]);
   });
 });
 
-describe('timelineFromManifest', () => {
-  function segment(run: number, fromMs: number, toMs: number): RewindSegment {
+describe('recorded stretches', () => {
+  const W = 1_700_000_000_000;
+  function segment(runId: number, fromMs: number, toMs: number): RewindSegment {
     return {
       file: `rewind-${fromMs}.mcap`,
       wall_start_ms: fromMs,
       wall_from_ms: fromMs,
       wall_to_ms: toMs,
-      sim_from_ms: fromMs,
-      sim_to_ms: toMs,
+      sim_from_ms: 0,
+      sim_to_ms: toMs - fromMs,
       entries: 10,
       seekable: true,
-      run,
-      run_id: run,
+      run: runId,
+      run_id: runId,
     };
   }
-  function manifest(segments: RewindSegment[], hasLiveTail: boolean): RewindManifest {
-    return {
-      segments,
-      has_live_tail: hasLiveTail,
-      default_span_secs: 30,
-      max_span_secs: 120,
-    };
+  function manifest(segments: RewindSegment[], extra: Partial<RewindManifest> = {}): RewindManifest {
+    return { segments, has_live_tail: true, default_span_secs: 30, max_span_secs: 120, ...extra };
   }
 
-  it('spans the latest run only — sim repeats across server restarts', () => {
-    // run 0 = recording from the previous server start, run 1 = the current one; they cannot share a sim axis.
-    const m = manifest([segment(0, 0, 3_600_000), segment(1, 0, 60_000)], false);
-    expect(timelineFromManifest(m, null, 600_000)).toEqual({ fromMs: 0, toMs: 60_000 });
+  it('joins one run\'s segments, keeps runs apart and ends with the run recording now', () => {
+    const m = manifest(
+      [segment(1, W, W + 300_000), segment(1, W + 300_100, W + 600_000), segment(3, W + 900_000, W + 1_200_000)],
+      {
+        current_run: {
+          run_id: 3,
+          wall_from_ms: W + 900_000,
+          sim_from_ms: 0,
+          wall_reached_ms: W + 1_260_000,
+          sim_reached_ms: 360_000,
+        },
+      },
+    );
+    expect(recordedSpans(m)).toEqual([
+      { runId: 1, fromMs: W, toMs: W + 600_000 },
+      { runId: 3, fromMs: W + 900_000, toMs: W + 1_260_000 },
+    ]);
   });
 
-  it('extends the right edge to "now" when a live tail exists', () => {
-    const m = manifest([segment(0, 10_000, 60_000)], true);
-    expect(timelineFromManifest(m, 90_000, 600_000)).toEqual({ fromMs: 10_000, toMs: 90_000 });
+  it('is as long as the retention kept, else what the recording holds', () => {
+    const m = manifest([segment(1, W, W + 600_000)]);
+    const spans = recordedSpans(m);
+    expect(trackLengthMs({ ...m, retention_secs: 86_400 }, spans, W + 600_000)).toBe(86_400_000);
+    expect(trackLengthMs(m, spans, W + 700_000)).toBe(700_000);
+    expect(trackLengthMs(manifest([]), [], W)).toBeNull();
   });
 
-  it('falls back to a display span when only the live tail exists, and null when nothing does', () => {
-    expect(timelineFromManifest(manifest([], true), 700_000, 600_000)).toEqual({
-      fromMs: 100_000,
-      toMs: 700_000,
-    });
-    expect(timelineFromManifest(manifest([], false), 700_000, 600_000)).toBeNull();
-  });
-
-  it('gives the live track the sim span the recording really holds, not a fixed ten minutes', () => {
-    // 600 s of wall clock held 321 s of sim on a slow 300-robot run.
-    const m = manifest([segment(1, 1_000_000, 1_300_000)], true);
-    expect(liveSpanFromManifest(m, 1_321_400)).toBe(321_000);
-  });
-
-  it('has no live span before anything is recorded', () => {
-    expect(liveSpanFromManifest(manifest([], true), 700_000)).toBeNull();
-    expect(liveSpanFromManifest(manifest([], false), 700_000)).toBeNull();
+  it('plays a moment a stretch holds, moves one in a gap to the next stretch, and stops at the last', () => {
+    const spans = [
+      { runId: 1, fromMs: 100, toMs: 200 },
+      { runId: 2, fromMs: 400, toMs: 500 },
+    ];
+    expect(playableAt(spans, 150)).toBe(150);
+    expect(playableAt(spans, 50)).toBe(100);
+    expect(playableAt(spans, 300)).toBe(400);
+    expect(playableAt(spans, 900)).toBe(500);
+    expect(playableAt([], 300)).toBeNull();
+    expect(spanAt(spans, 450)?.runId).toBe(2);
+    expect(spanAt(spans, 300)).toBeNull();
   });
 });
 
+const updateAt = (t: number, wall: number) => ({
+  sim_time_ms: t,
+  wall_time_ms: wall,
+  robots: [],
+  events: [],
+  missions: [],
+  orders: [],
+  zones: [],
+  chargers: [],
+  alarms: [],
+});
+
 describe('frameAt', () => {
-  const frames: RewindFrame[] = [100, 200, 300, 400].map((t) => ({
-    t,
-    update: {
-      sim_time_ms: t,
-      wall_time_ms: 0,
-      robots: [],
-      events: [],
-      missions: [],
-      orders: [],
-      zones: [],
-      chargers: [],
-      alarms: [],
-    },
-  }));
+  const frames: RewindFrame[] = [100, 200, 300, 400].map((t) => ({ t, wall: null, update: updateAt(t, 0) }));
 
   it('returns the last frame at or before the playhead', () => {
     expect(frameAt(frames, 250)?.t).toBe(200);
@@ -157,19 +179,29 @@ describe('frameAt', () => {
   });
 });
 
+describe('frameAtWall', () => {
+  const W = 1_700_000_000_000;
+  const frames: RewindFrame[] = [100, 200, 300].map((t) => ({ t, wall: W + t * 2, update: updateAt(t, W + t * 2) }));
+
+  it('finds the frame by where it sits on the wall clock', () => {
+    expect(frameAtWall(frames, W + 450)?.t).toBe(200);
+    expect(frameAtWall(frames, W + 600)?.t).toBe(300);
+    expect(frameAtWall(frames, W)?.t).toBe(100);
+  });
+
+  it('passes over frames that are not placed, and has none when nothing is', () => {
+    expect(frameAtWall([{ t: 50, wall: null, update: updateAt(50, 0) }, ...frames], W + 250)?.t).toBe(100);
+    expect(frameAtWall([{ t: 50, wall: null, update: updateAt(50, 0) }], W)).toBeNull();
+  });
+});
+
 describe('rewind trail', () => {
   const at = (t: number, robots: Array<{ id: string; x: number; y: number; localized?: boolean }>): RewindFrame => ({
     t,
+    wall: t * 10,
     update: {
-      sim_time_ms: t,
-      wall_time_ms: 0,
+      ...updateAt(t, t * 10),
       robots: robots.map((r) => ({ robot_id: r.id, x: r.x, y: r.y, localized: r.localized ?? true })),
-      events: [],
-      missions: [],
-      orders: [],
-      zones: [],
-      chargers: [],
-      alarms: [],
     } as unknown as RewindFrame['update'],
   });
   const frames = [
@@ -182,22 +214,22 @@ describe('rewind trail', () => {
     at(500, [{ id: 'a', x: 2, y: 0 }]),
   ];
 
-  it("keeps the selected robot's measured poses that moved at least the minimum step", () => {
+  it("keeps the selected robot's measured poses that moved at least the minimum step, on the wall clock", () => {
     expect(rewindTrailPoints(frames, 'a')).toEqual([
-      { t: 100, x: 0, y: 0 },
-      { t: 300, x: 1, y: 0 },
-      { t: 500, x: 2, y: 0 },
+      { t: 1_000, x: 0, y: 0 },
+      { t: 3_000, x: 1, y: 0 },
+      { t: 5_000, x: 2, y: 0 },
     ]);
   });
 
   it('cuts the trail at the playhead and draws nothing from a single point', () => {
     const points = rewindTrailPoints(frames, 'a');
-    expect(trailAt(points, 450)).toEqual([
+    expect(trailAt(points, 4_500)).toEqual([
       [0, 0],
       [1, 0],
     ]);
-    expect(trailAt(points, 9999)).toHaveLength(3);
-    expect(trailAt(points, 250)).toEqual([]);
-    expect(trailAt(rewindTrailPoints(frames, 'b'), 9999)).toEqual([]);
+    expect(trailAt(points, 99_999)).toHaveLength(3);
+    expect(trailAt(points, 2_500)).toEqual([]);
+    expect(trailAt(rewindTrailPoints(frames, 'b'), 99_999)).toEqual([]);
   });
 });
