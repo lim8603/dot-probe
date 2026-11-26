@@ -3910,6 +3910,12 @@ pub const CHARGE_WAITING_CODE: &str = "robot_charge_waiting";
 /// stops in for its battery by default (8 %). See [`CHARGE_TRIP_LATE_CODE`].
 pub const TRIP_ARRIVE_FLOOR_SOC: f64 = 0.12;
 
+/// The `SoC` a robot standing [`CHARGE_TRIP_LATE_CODE`] for a short trip must
+/// be taken to reach its charger with before the alarm clears: two hundredths
+/// above [`TRIP_ARRIVE_FLOOR_SOC`], so an estimate hovering at the floor as the
+/// robot drives on does not raise and clear it judgement after judgement.
+pub const TRIP_ARRIVE_CLEAR_SOC: f64 = TRIP_ARRIVE_FLOOR_SOC + 0.02;
+
 /// The first wait before a robot whose charge its safety policy stopped is sent
 /// to charge again. See [`CHARGE_STOPPED_CODE`].
 const CHARGE_RETRY_FIRST_MS: u64 = 5 * 60 * 1000;
@@ -4945,10 +4951,20 @@ const HANDED_HOLD_MS: u64 = 60_000;
 /// the next starting.
 const CHARGE_WAITING_AFTER_MS: u64 = 60_000;
 
-/// The `SoC` a robot draining at `rate` (per sim ms) is taken to reach a
-/// charger `eta_s` seconds away with, the waits on the way allowed for.
-fn arrival_soc(soc: f64, rate: f64, eta_s: f64) -> f64 {
-    soc - rate * eta_s * 1000.0 * TRIP_SLACK
+/// The `SoC` a robot is taken to reach a charger with whose route takes
+/// `eta_s` seconds at its cruise: the route at what it drains driving
+/// (`drive`, per sim ms), and the rest of the trip, the route's time stretched
+/// by its `pace` and by [`TRIP_SLACK`] for traffic, at what it drains standing
+/// (`stand`).
+///
+/// A battery drains for the way driven, and the time a slower pace or a wait
+/// adds costs what the robot draws standing: charged at the driving rate, the
+/// estimate came out about twice what trips spent and raised the alarm on
+/// robots that arrived with plenty.
+fn arrival_soc(soc: f64, drive: f64, stand: f64, eta_s: f64, pace: f64) -> f64 {
+    let route_ms = eta_s * 1000.0;
+    let added_ms = route_ms * (pace * TRIP_SLACK - 1.0).max(0.0);
+    soc - drive * route_ms - stand * added_ms
 }
 
 /// Why a robot on its way to charge is late. See [`CHARGE_TRIP_LATE_CODE`].
@@ -10542,6 +10558,7 @@ impl FleetCore {
             })
             .collect();
         let carrying = self.carrying_robots();
+        let on_work: HashSet<Uuid> = self.mission_robot.values().copied().collect();
         for input in inputs.iter().filter(|i| !i.silent) {
             let robot = input.robot_id;
             let source = robot.to_string();
@@ -10631,7 +10648,7 @@ impl FleetCore {
             let named = unfit.is_some() || held;
             self.stand_alarm(CHARGE_HELD_UNFIT_CODE, &source, unfit);
 
-            let alarm = self.charge_waiting_alarm(input, named, &carrying, now);
+            let alarm = self.charge_waiting_alarm(input, named, &carrying, &on_work, now);
             self.stand_alarm(CHARGE_WAITING_CODE, &source, alarm);
         }
     }
@@ -10639,12 +10656,18 @@ impl FleetCore {
     /// The [`CHARGE_WAITING_CODE`] alarm for `input`'s robot once it has needed
     /// charging with no charge cycle for [`CHARGE_WAITING_AFTER_MS`], unless
     /// another alarm already says why (`named`, a fault or a refused-work alarm
-    /// among them) or it carries a payload toward its drop.
+    /// among them), it carries a payload toward its drop, or it is on work
+    /// (`on_work`, the robots bound to a mission).
+    ///
+    /// A robot on work went below the threshold part-way through it: it takes
+    /// no new work and is sent to charge once this work ends, so it waits for
+    /// its work, not a charger, and the count starts when the work ends.
     fn charge_waiting_alarm(
         &mut self,
         input: &RobotInput,
         named: bool,
         carrying: &HashSet<Uuid>,
+        on_work: &HashSet<Uuid>,
         now: u64,
     ) -> Option<Alarm> {
         let robot = input.robot_id;
@@ -10655,6 +10678,7 @@ impl FleetCore {
             && !self.charge_assignments.contains_key(&robot)
             && !self.laden.contains(&robot)
             && !carrying.contains(&robot)
+            && !on_work.contains(&robot)
             && !self.stopped_charges.contains_key(&robot)
             && !self.failed_charges.contains_key(&robot)
             && !self.off_graph.contains(&robot)
@@ -12836,10 +12860,12 @@ impl FleetCore {
     /// [`TRIP_CHECK_MS`] and returns the stops to send.
     ///
     /// The trip is late when the robot would reach its charger below
-    /// [`TRIP_ARRIVE_FLOOR_SOC`] at the rate it drains driving
-    /// ([`Self::trip_drain`]), with the time its route takes at its pace
-    /// ([`Self::trip_pace`]) stretched by [`TRIP_SLACK`] for traffic, or when it has gone
-    /// [`TRIP_STALL_MS`] without getting [`TRIP_STALL_GAIN_S`] closer. A late
+    /// [`TRIP_ARRIVE_FLOOR_SOC`] ([`arrival_soc`]: its route at what it drains
+    /// driving, [`Self::trip_drain`], and the time its pace
+    /// ([`Self::trip_pace`]) and [`TRIP_SLACK`] for traffic add at what it
+    /// drains standing), or when it has gone [`TRIP_STALL_MS`] without getting
+    /// [`TRIP_STALL_GAIN_S`] closer. A trip judged short stays short until the
+    /// robot would arrive with [`TRIP_ARRIVE_CLEAR_SOC`]. A late
     /// robot is sent to a free charger it reaches clearly sooner, if there is
     /// one; a short one at [`CHARGE_HELD_DANGER_SOC`] or below may take the
     /// charger of a robot with more to spare. Otherwise it keeps its charger,
@@ -12876,12 +12902,20 @@ impl FleetCore {
         // charger gains it, go by its pace.
         let pace = self.trip_pace(input);
         let paced_eta = eta * pace;
-        let arrive = arrival_soc(input.battery, self.trip_drain(robot_id), paced_eta);
+        let drive = self.trip_drain(robot_id);
+        // Until its standing drain is read, the added time is costed as driven.
+        let stand = self.stand_drains.get(&robot_id).copied().unwrap_or(drive);
+        let arrive = arrival_soc(input.battery, drive, stand, eta, pace);
         let Some(cycle) = self.charge_assignments.get_mut(&robot_id) else {
             return Vec::new();
         };
         let trip = &mut cycle.trip;
         trip.checked_ms = Some(now);
+        let floor = if matches!(trip.late, Some((TripLate::Short, ..))) {
+            TRIP_ARRIVE_CLEAR_SOC
+        } else {
+            TRIP_ARRIVE_FLOOR_SOC
+        };
         let stalled = match trip.best {
             Some((_, best)) if eta <= best - TRIP_STALL_GAIN_S => {
                 trip.best = Some((now, eta));
@@ -12893,7 +12927,7 @@ impl FleetCore {
                 false
             }
         };
-        let late = if arrive < TRIP_ARRIVE_FLOOR_SOC {
+        let late = if arrive < floor {
             Some(TripLate::Short)
         } else if stalled {
             Some(TripLate::Stalled)
@@ -23966,6 +24000,79 @@ pub(crate) mod tests {
         assert_eq!(alarm.params["drain_pct_h"], "3600");
     }
 
+    /// [`charge_core`] with `robot` on its way to its charger, and the input it
+    /// reports there and the time (s) its route takes.
+    fn en_route_to_dock() -> (Uuid, FleetCore, RobotInput, f64) {
+        let robot = Uuid::new_v4();
+        let mut core = charge_core();
+        core.begin_tick(&[charge_input(robot, 0.0, 0.0, true, 0.2, vec![])]);
+        core.finish_tick();
+        let cycle = core
+            .charge_assignments
+            .get_mut(&robot)
+            .expect("a charge cycle");
+        cycle.stage = ChargeStage::EnRoute;
+        let dock = cycle.dock_node.clone().expect("a dock node");
+        let on_its_way = charge_input(robot, 0.0, 0.0, false, 0.2, vec![]);
+        let eta = core.time_to(&on_its_way, &dock).expect("a way");
+        (robot, core, on_its_way, eta)
+    }
+
+    /// A robot on its way to charge spends what it drains driving on the way
+    /// its route covers, and what it drains standing on the time the trip
+    /// takes beyond that: the slack for traffic is time stood, not driven.
+    #[test]
+    fn a_trips_slack_is_judged_at_the_standing_drain() {
+        let (robot, mut core, on_its_way, eta) = en_route_to_dock();
+        // The route costs six hundredths of the eight the robot has to spare.
+        let route = 0.06 / (eta * 1000.0);
+        core.drive_drains.insert(robot, route);
+        core.stand_drains.insert(robot, 0.000_000_1);
+        core.begin_tick(std::slice::from_ref(&on_its_way));
+        core.finish_tick();
+        assert!(
+            standing(&core, CHARGE_TRIP_LATE_CODE, robot).is_none(),
+            "the slack stood at a trickle"
+        );
+
+        core.stand_drains.insert(robot, route);
+        for _ in 0..=(TRIP_CHECK_MS / DEFAULT_TICK_DT_MS) {
+            core.begin_tick(std::slice::from_ref(&on_its_way));
+            core.finish_tick();
+        }
+        assert!(
+            standing(&core, CHARGE_TRIP_LATE_CODE, robot).is_some(),
+            "the slack stood as dear as driving"
+        );
+    }
+
+    /// A short trip's alarm clears only once the robot is taken to arrive with
+    /// [`TRIP_ARRIVE_CLEAR_SOC`] or more: an estimate hovering at
+    /// [`TRIP_ARRIVE_FLOOR_SOC`] does not raise and clear it judgement after
+    /// judgement.
+    #[test]
+    fn a_short_trips_alarm_clears_only_clear_of_the_floor() {
+        let (robot, mut core, on_its_way, eta) = en_route_to_dock();
+        // The route costs five hundredths; the slack stands at a trickle.
+        let mut judged_at = |soc: f64| {
+            core.drive_drains.insert(robot, 0.05 / (eta * 1000.0));
+            core.stand_drains.insert(robot, 0.000_000_1);
+            let input = RobotInput {
+                battery: soc,
+                ..on_its_way.clone()
+            };
+            for _ in 0..=(TRIP_CHECK_MS / DEFAULT_TICK_DT_MS) {
+                core.begin_tick(std::slice::from_ref(&input));
+                core.finish_tick();
+            }
+            standing(&core, CHARGE_TRIP_LATE_CODE, robot).is_some()
+        };
+        assert!(judged_at(0.165), "below the floor");
+        assert!(judged_at(0.18), "above the floor, short of clearing it");
+        assert!(!judged_at(0.195), "clear of it");
+        assert!(!judged_at(0.18), "above the floor once clear");
+    }
+
     /// Whether a robot on its way to its charger, with four hundredths to
     /// spare at its cruise, slack included, stands [`CHARGE_TRIP_LATE_CODE`]
     /// as it reports `top`: its share of the cruise, and whether it is held
@@ -24512,6 +24619,39 @@ pub(crate) mod tests {
         assert!(
             standing(&core, CHARGE_WAITING_CODE, robot).is_none(),
             "sent to charge"
+        );
+    }
+
+    /// A robot that drops below the charge threshold part-way through its work
+    /// stands no [`CHARGE_WAITING_CODE`], though every charger is free: it
+    /// takes no new work and is sent to charge once this work ends, so a
+    /// charger is not what it waits for.
+    #[test]
+    fn a_robot_that_needs_charging_on_its_work_stands_no_charge_waiting() {
+        let robot = Uuid::new_v4();
+        let mut core = trip_core();
+        let mission = MissionId::from_uuid(Uuid::new_v4());
+        core.mission_robot.insert(mission, robot);
+        let ticks = usize::try_from(CHARGE_WAITING_AFTER_MS / DEFAULT_TICK_DT_MS).expect("ticks");
+        for _ in 0..ticks + 2 {
+            core.begin_tick(&[charge_input(robot, 100.0, 0.0, false, 0.1, vec![])]);
+            core.finish_tick();
+        }
+        assert!(
+            core.mission_robot.contains_key(&mission),
+            "still on its work"
+        );
+        assert!(
+            standing(&core, CHARGE_WAITING_CODE, robot).is_none(),
+            "on its work"
+        );
+
+        core.mission_robot.remove(&mission);
+        core.begin_tick(&[charge_input(robot, 100.0, 0.0, true, 0.1, vec![])]);
+        core.finish_tick();
+        assert!(
+            core.charge_assignments.contains_key(&robot),
+            "sent to charge once its work ends"
         );
     }
 
