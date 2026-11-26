@@ -64,6 +64,9 @@ SEED_FLAGS = ["-Plaintext", "-Redraw", "-CurveDrill", "-WorkDone", "stay"]
 W2_BEFORE, W2_MOVED = (3.0, 23.0), (2.0, 23.0)
 NOT_TAKEN = "robot_layout_not_taken"
 CAPABILITY_MISSING = "robot_capability_missing"
+# How long the robots' switch lines are read for once the fleet swapped the world
+# in, s: each robot writes its line on its next state frame, a heartbeat at most.
+SWITCH_WAIT_S = 30
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
@@ -111,6 +114,33 @@ def first(lines, robot: str, what: str, layout: str) -> datetime | None:
 def last_on(lines, robot: str) -> str | None:
     on = [h for _, r, w, h in lines if r == robot and w == "switched"]
     return on[-1] if on else None
+
+
+def one_new_layout(on: dict[str, str | None], before: str | None) -> bool:
+    """Whether every robot in `on` (serial -> layout last switched on) has one
+    layout on, the same for all, and not `before`."""
+    layouts = set(on.values())
+    return None not in layouts and len(layouts) == 1 and before not in layouts
+
+
+def switched_after_swap(logs: Logs, ids: dict[str, str], before: str | None, wait_s: float,
+                        pump=lambda: None):
+    """The layout lines, the fleet's swaps and the layout each robot (serial -> id)
+    last switched on, read again until the fleet logged a swap and every robot
+    switched one new layout on, or `wait_s` runs out.
+
+    A robot logs its switch on its first state frame after the swap reaches it, a
+    moment after the fleet logs the swap: read once, a rollout that went right
+    fails on the slower robot.
+    """
+    end = time.monotonic() + wait_s
+    while True:
+        lines, swaps = logs.layouts(), logs.swaps()
+        on = {serial: last_on(lines, robot) for serial, robot in ids.items()}
+        if (swaps and one_new_layout(on, before)) or time.monotonic() >= end:
+            return lines, swaps, on
+        pump()
+        time.sleep(0.2)
 
 
 def rollout_order(w: World, lines, reservations: list[datetime], swapped: datetime,
@@ -235,19 +265,21 @@ def main() -> int:
         sys.exit(f"FAIL: the redraw failed: {seed.stdout[-2000:]}{seed.stderr[-2000:]}")
     deadline = time.monotonic() + args.swap_timeout
     now = before
+    swapped = False
     while time.monotonic() < deadline:
         w.pump()
         now = http("GET", f"{FLEET_HTTP}/world", bearer)
         if now.get("current_hash") != before.get("current_hash") and not now.get("reserved"):
+            swapped = True
             break
         time.sleep(0.5)
     else:
         f.append(f"the redrawn world did not swap in within {args.swap_timeout:.0f} s: {now}")
     w.say(f"world {now.get('current_hash')}")
-    lines, swaps = logs.layouts(), logs.swaps()
-    new = {s: last_on(lines, ids[s]) for s in (C1, C2)}
+    lines, swaps, new = switched_after_swap(logs, ids, layout_before,
+                                            SWITCH_WAIT_S if swapped else 0, w.pump)
     w.say(f"switched on: {new}")
-    if None in new.values() or len(set(new.values())) != 1 or new[C1] == layout_before:
+    if not one_new_layout(new, layout_before):
         f.append(f"the robots did not both switch a new layout on: {new}")
     elif not swaps:
         f.append("the fleet logged no swap of a reserved world")
