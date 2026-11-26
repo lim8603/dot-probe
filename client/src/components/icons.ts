@@ -107,6 +107,8 @@ export {
   NotificationsActiveOutlined as NotificationsActive,
   NotificationsNoneOutlined as NotificationsNone,
   OpenInNewOutlined as OpenInNew,
+  // Layout editor dock: move and turn the picked nodes or the whole layout (icon-map `move-rotate`).
+  OpenWithOutlined as OpenWith,
   PentagonOutlined as Pentagon,
   // Software instance state (icon-map): an outlined glyph, distinct from the filled `play` / `stop`
   // control buttons.

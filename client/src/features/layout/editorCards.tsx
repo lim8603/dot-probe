@@ -32,18 +32,11 @@ import {
 import { useTranslation } from 'react-i18next';
 
 import {
-  AlignBottom,
-  AlignLeft,
-  AlignRight,
-  AlignTop,
   DeleteOutline as DeleteOutlineIcon,
-  DistributeH,
-  DistributeV,
   ErrorOutline as ErrorOutlineIcon,
   Info as InfoIcon,
   MyLocation as MyLocationIcon,
   WarningAmber as WarningAmberIcon,
-  type SvgIconComponent,
 } from '../../components/icons';
 import { CardRow, CardValue } from '../../components/master/CardRow';
 import { COMBO_CHEVRON_LEFT_SX } from '../../components/master/fieldStyles';
@@ -63,7 +56,7 @@ import { contactCommand, ownerCommand } from './dockMarks';
 import { cornerPairs, freeCurveCommand, joinCommand, straightenCommand } from './curveTools';
 import { curveFactsOf } from './linkCurves';
 import RoundCornerDialog from './RoundCornerDialog';
-import { ALIGN_HOWS, type AlignHow, alignNodesCommand } from './nodeAlignment';
+import { ALIGN_HOWS, ALIGN_ICONS, type AlignHow, alignNodesCommand } from './nodeAlignment';
 import {
   DEFAULT_ARRIVAL_RADIUS_M,
   ZONE_TAXONOMY,
@@ -414,15 +407,6 @@ function enabledCommands(
   );
   return commands.length === 1 ? commands[0] : { kind: 'batch', commands };
 }
-
-const ALIGN_ICONS: Record<AlignHow, SvgIconComponent> = {
-  left: AlignLeft,
-  right: AlignRight,
-  top: AlignTop,
-  bottom: AlignBottom,
-  'distribute-h': DistributeH,
-  'distribute-v': DistributeV,
-};
 
 /** Align row for several nodes, right under the card header: six 28×28 icon buttons. */
 function AlignRow({ readOnly, onAlign }: { readOnly: boolean; onAlign: (how: AlignHow) => void }) {

@@ -33,6 +33,11 @@ import type ImageTile from 'ol/ImageTile';
 import Draw from 'ol/interaction/Draw';
 import Modify from 'ol/interaction/Modify';
 import Snap from 'ol/interaction/Snap';
+import DragBox from 'ol/interaction/DragBox';
+import DragZoom from 'ol/interaction/DragZoom';
+import Translate from 'ol/interaction/Translate';
+import Collection from 'ol/Collection';
+import { shiftKeyOnly } from 'ol/events/condition';
 import MouseWheelZoom from 'ol/interaction/MouseWheelZoom';
 import { defaults as defaultInteractions } from 'ol/interaction/defaults';
 import OverviewMap from 'ol/control/OverviewMap';
@@ -359,6 +364,10 @@ export interface LayoutCanvasProps {
   onReshapeCurve?: (linkId: string, trajectory: OverlayTrajectory) => void;
   onPlace?: (kind: PlaceKind, pose: OverlayPose) => void;
   onMove?: (kind: PlaceKind, id: string, pose: OverlayPose) => void;
+  /** Shift + drag with the select tool drew a box: the nodes inside it, to add to the selection. */
+  onSelectMany?: (kind: SelectionKind, ids: string[]) => void;
+  /** Several picked items were dragged together, each by `dx`, `dy` metres. */
+  onMoveMany?: (kind: PlaceKind, ids: string[], dx: number, dy: number) => void;
   onLink?: (from: string, to: string) => void;
   /** Port tool clicked a node: add one level to that node's stack. */
   onAddPort?: (nodeId: string) => void;
@@ -696,6 +705,8 @@ export default function LayoutCanvas({
   onReshapeCurve,
   onPlace,
   onMove,
+  onSelectMany,
+  onMoveMany,
   onLink,
   onAddPort,
   onMeasure,
@@ -781,7 +792,7 @@ export default function LayoutCanvas({
   const minimapLabelsRef = useRef(minimapLabels);
   // Set while the map is built; relabels the minimap button when the locale changes.
   const syncMinimapButtonRef = useRef<(() => void) | null>(null);
-  const handlersRef = useRef({ onSelect, onSelectRobot, onPickPoint, onDrawZone, onReshapeZone, onReshapeCurve, onPlace, onMove, onLink, onAddPort, onMeasure, onPointerMove, onResolutionChange, onViewReady, onFollowBreak, onRobotMenu });
+  const handlersRef = useRef({ onSelect, onSelectRobot, onPickPoint, onDrawZone, onReshapeZone, onReshapeCurve, onPlace, onMove, onSelectMany, onMoveMany, onLink, onAddPort, onMeasure, onPointerMove, onResolutionChange, onViewReady, onFollowBreak, onRobotMenu });
   // Whether a follow is on, read by the map's drag listener, which is attached once.
   const followingRef = useRef(false);
   useEffect(() => {
@@ -799,6 +810,8 @@ export default function LayoutCanvas({
       onReshapeCurve,
       onPlace,
       onMove,
+      onSelectMany,
+      onMoveMany,
       onLink,
       onAddPort,
       onMeasure,
@@ -823,6 +836,8 @@ export default function LayoutCanvas({
     onReshapeCurve,
     onPlace,
     onMove,
+    onSelectMany,
+    onMoveMany,
     onLink,
     onAddPort,
     onMeasure,
@@ -984,6 +999,8 @@ export default function LayoutCanvas({
       (window as unknown as { __probeLayoutTest?: unknown }).__probeLayoutTest = {
         map,
         zones: sources.zones,
+        // Lets editor E2E read where a node stands after a drag, a nudge or a turn.
+        nodes: sources.nodes,
         // Lets fleet E2E count the route and robot features actually on the canvas.
         route: sources.route,
         robots: sources.robots,
@@ -2658,7 +2675,29 @@ export default function LayoutCanvas({
     const sources = sourcesRef.current;
     if (!map || !sources) return undefined;
 
-    const interactions: (Draw | Modify | Snap)[] = [];
+    const interactions: (Draw | Modify | Snap | DragBox)[] = [];
+
+    // Shift + drag with the select tool picks every node inside the box, adding to what is picked.
+    // Picking changes nothing, so read-only mode has it too. OL's own Shift + drag zooms to a box, so
+    // that steps aside while this tool is on.
+    let boxZoom: DragZoom | undefined;
+    if (tool === 'select') {
+      const box = new DragBox({ condition: shiftKeyOnly });
+      box.on('boxend', () => {
+        const ids = sources.nodes
+          .getFeaturesInExtent(box.getGeometry().getExtent())
+          .map((feature) => feature.get('featureId') as string | undefined)
+          .filter((id): id is string => !!id);
+        if (ids.length > 0) handlersRef.current.onSelectMany?.('node', ids);
+      });
+      interactions.push(box);
+      boxZoom = map
+        .getInteractions()
+        .getArray()
+        .find((interaction): interaction is DragZoom => interaction instanceof DragZoom);
+      boxZoom?.setActive(false);
+    }
+
     const measureStyle = new Style({
       stroke: new Stroke({ color: theme.palette.text.secondary, width: 2, lineDash: [6, 6] }),
       text: new Text({
@@ -2771,8 +2810,37 @@ export default function LayoutCanvas({
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       interactions.forEach((interaction) => map.removeInteraction(interaction));
+      boxZoom?.setActive(true);
     };
   }, [tool, readOnly, moveLocked, theme, setPendingLink]);
+
+  // Dragging one of several picked nodes (or pieces of equipment) moves them all by the same amount,
+  // recorded as one step. Attached after the single-point moves above, so it sees a press on a picked
+  // item first; a press on an item not picked falls through to the single move. It is rebuilt with
+  // the features, since the collection holds the features themselves, and after the effect above so
+  // it stays in front of the interactions that effect adds.
+  useEffect(() => {
+    const map = mapRef.current;
+    const sources = sourcesRef.current;
+    if (!map || !sources || readOnly || moveLocked || tool !== 'select') return undefined;
+    if (!selection?.ids || selection.ids.length < 2) return undefined;
+    if (selection.kind !== 'node' && selection.kind !== 'equipment') return undefined;
+    const kind = selection.kind;
+    const source = kind === 'node' ? sources.nodes : sources.equipments;
+    const ids = selection.ids;
+    const features = ids.map((id) => source.getFeatureById(id)).filter((f): f is Feature => f instanceof Feature);
+    if (features.length < 2) return undefined;
+    const translate = new Translate({ features: new Collection(features), hitTolerance: 5 });
+    translate.on('translateend', (event) => {
+      const [x0, y0] = event.startCoordinate;
+      const [x1, y1] = event.coordinate;
+      handlersRef.current.onMoveMany?.(kind, ids, x1 - x0, y1 - y0);
+    });
+    map.addInteraction(translate);
+    return () => {
+      map.removeInteraction(translate);
+    };
+  }, [tool, readOnly, moveLocked, theme, selection, renderKey]);
 
   const crosshair =
     tool === 'measure' || (!readOnly && tool !== 'select');

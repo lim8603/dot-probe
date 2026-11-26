@@ -2057,6 +2057,21 @@
       "unlockedTip": "Lock to stop dragging — placing and editing zone vertices still work",
       "placeHint": "Move locked — to move placed nodes and equipment, press “Move locked” in the header bar"
     },
+    "transform": {
+      "title": "Move and turn",
+      "scopePicked": "{{n}} picked nodes",
+      "scopeAll": "Whole layout — {{nodes}} nodes · {{equipments}} equipment · {{zones}} zones",
+      "dx": "Move X",
+      "dy": "Move Y",
+      "angle": "Turn",
+      "pivot": "Turn about",
+      "pivotCentre": "Centre {{at}}",
+      "pivotOrigin": "Origin (0, 0)",
+      "background": "The background stays where it is — a positive turn is counter-clockwise",
+      "apply": "Apply",
+      "notNumber": "Enter a number",
+      "nothing": "Enter a move or a turn"
+    },
     "hint": {
       "drawing": "Click to add points, double-click to finish, Esc to cancel",
       "node": "Click to place a node, Esc to cancel",

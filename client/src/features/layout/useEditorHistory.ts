@@ -30,10 +30,12 @@ interface HistoryState {
   future: EditorCommand[];
   dirty: boolean;
   renderKey: number;
+  /** The merge key the last recorded step ran with; a run with the same key joins that step. */
+  mergeKey: string | null;
 }
 
 type HistoryAction =
-  | { type: 'run'; command: EditorCommand; canvasAlreadyUpdated: boolean }
+  | { type: 'run'; command: EditorCommand; canvasAlreadyUpdated: boolean; mergeKey: string | null }
   | { type: 'undo' }
   | { type: 'redo' }
   | { type: 'reset'; doc: OverlayDocument };
@@ -44,6 +46,7 @@ const INITIAL: HistoryState = {
   future: [],
   dirty: false,
   renderKey: 0,
+  mergeKey: null,
 };
 
 function reduce(state: HistoryState, action: HistoryAction): HistoryState {
@@ -52,7 +55,13 @@ function reduce(state: HistoryState, action: HistoryAction): HistoryState {
       // A node move takes the curved links on it along; the extended command is what is recorded,
       // so undo and redo move both.
       const command = withFollowingCurves(state.doc, action.command);
-      const past = [...state.past, command];
+      // Several presses of one burst (arrow-key nudges) are one step: undo takes the whole burst back.
+      const last = state.past.at(-1);
+      const joins = action.mergeKey !== null && action.mergeKey === state.mergeKey && last !== undefined;
+      const step: EditorCommand = joins
+        ? { kind: 'batch', commands: [...(last.kind === 'batch' ? last.commands : [last]), command] }
+        : command;
+      const past = joins ? [...state.past.slice(0, -1), step] : [...state.past, step];
       return {
         doc: applyCommand(state.doc, command),
         past: past.length > HISTORY_LIMIT ? past.slice(past.length - HISTORY_LIMIT) : past,
@@ -62,6 +71,7 @@ function reduce(state: HistoryState, action: HistoryAction): HistoryState {
           affectsGeometry(command) && !action.canvasAlreadyUpdated
             ? state.renderKey + 1
             : state.renderKey,
+        mergeKey: action.mergeKey,
       };
     }
     case 'undo': {
@@ -73,6 +83,7 @@ function reduce(state: HistoryState, action: HistoryAction): HistoryState {
         future: [command, ...state.future],
         dirty: true,
         renderKey: state.renderKey + 1,
+        mergeKey: null,
       };
     }
     case 'redo': {
@@ -84,6 +95,7 @@ function reduce(state: HistoryState, action: HistoryAction): HistoryState {
         future: rest,
         dirty: true,
         renderKey: state.renderKey + 1,
+        mergeKey: null,
       };
     }
     case 'reset':
@@ -93,6 +105,7 @@ function reduce(state: HistoryState, action: HistoryAction): HistoryState {
         future: [],
         dirty: false,
         renderKey: state.renderKey + 1,
+        mergeKey: null,
       };
   }
 }
@@ -108,8 +121,11 @@ export interface EditorHistory {
    *
    * `canvasAlreadyUpdated` = OL has already changed the features itself, so the canvas is correct
    * (`modifyend` of `Modify`); rebuilding then would cut the interaction in progress.
+   *
+   * `merge` = a key for a burst of small actions: a run whose key equals the last step's joins that
+   * step, so one undo takes the burst back. Any run without it, an undo or a redo ends the burst.
    */
-  run: (command: EditorCommand, options?: { canvasAlreadyUpdated?: boolean }) => void;
+  run: (command: EditorCommand, options?: { canvasAlreadyUpdated?: boolean; merge?: string }) => void;
   undo: () => void;
   redo: () => void;
   /** Resets to a version from the server: clears history and the dirty flag. */
@@ -120,8 +136,13 @@ export function useEditorHistory(): EditorHistory {
   const [state, dispatch] = useReducer(reduce, INITIAL);
 
   const run = useCallback(
-    (command: EditorCommand, options?: { canvasAlreadyUpdated?: boolean }) =>
-      dispatch({ type: 'run', command, canvasAlreadyUpdated: !!options?.canvasAlreadyUpdated }),
+    (command: EditorCommand, options?: { canvasAlreadyUpdated?: boolean; merge?: string }) =>
+      dispatch({
+        type: 'run',
+        command,
+        canvasAlreadyUpdated: !!options?.canvasAlreadyUpdated,
+        mergeKey: options?.merge ?? null,
+      }),
     [],
   );
   const undo = useCallback(() => dispatch({ type: 'undo' }), []);

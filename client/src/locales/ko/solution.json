@@ -2057,6 +2057,21 @@
       "unlockedTip": "잠그면 드래그 이동이 막힙니다 — 새로 놓기와 영역 꼭짓점 편집은 그대로입니다",
       "placeHint": "이동 잠김 — 놓인 노드 · 설비를 옮기려면 위 머리 띠의 「이동 잠김」을 누릅니다"
     },
+    "transform": {
+      "title": "이동 · 회전",
+      "scopePicked": "고른 노드 {{n}}개",
+      "scopeAll": "레이아웃 전체 — 노드 {{nodes}} · 설비 {{equipments}} · 구역 {{zones}}",
+      "dx": "X 이동",
+      "dy": "Y 이동",
+      "angle": "회전",
+      "pivot": "회전 기준",
+      "pivotCentre": "가운데 {{at}}",
+      "pivotOrigin": "원점 (0, 0)",
+      "background": "배경은 그대로 둡니다 — 회전은 반시계 방향이 + 입니다",
+      "apply": "적용",
+      "notNumber": "숫자를 적으세요",
+      "nothing": "이동이나 회전 값을 적으세요"
+    },
     "hint": {
       "drawing": "클릭으로 점 추가, 더블클릭으로 완성, Esc 취소",
       "node": "클릭으로 노드 배치, Esc 취소",
