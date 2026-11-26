@@ -561,6 +561,7 @@
       "placeHint": "포트 · 노드 id",
       "enterPlace": "보낼 자리를 적으세요",
       "unknownPlace": "지금 월드에 없는 자리입니다",
+      "cannotStand": "로봇이 지금 설 수 없는 자리입니다 — 사용 안 함 · 정차 금지 · 충전 전용 · 안전 영역 안",
       "route": "{{robot}} → {{place}}",
       "routeHome": "{{robot}} → {{place}} · 원래 도착지",
       "reportedOnArrival": "도착하면 상위 보고 · {{outcome}}"

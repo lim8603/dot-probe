@@ -561,6 +561,7 @@
       "placeHint": "Port or node id",
       "enterPlace": "Enter the place to send to",
       "unknownPlace": "The running layout has no such place",
+      "cannotStand": "A robot cannot stand there now — switched off, no stopping, charging only or inside a safety zone",
       "route": "{{robot}} → {{place}}",
       "routeHome": "{{robot}} → {{place}} · its own destination",
       "reportedOnArrival": "On arrival, reported as {{outcome}}"

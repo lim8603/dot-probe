@@ -21,9 +21,11 @@ import EmptyState from '../../components/EmptyState';
 import FormDialogFrame from '../../components/CrudForm/FormDialogFrame';
 import { fontFamily, fs } from '../../theme/tokens';
 import { useOverlayDocument } from '../layout/useOverlayDocument';
+import { endsAtDestination, plannedNode, standPlaces } from './fleetPlaces';
 import { localShort } from './fleetRewind';
 import type { HeldMission, SettleOutcome, UnreadableOrder } from './heldApi';
 import { hasRobot, heldCause, heldMinutes, heldOutcome, heldPlace, type FleetT } from './heldText';
+import { useSolutionOverrides } from './useSolutionOverrides';
 
 /**
  * Held missions (TASK-169): the list under the order tab's "held" filter and the two acts on a row,
@@ -396,10 +398,10 @@ const SUGGESTED_PLACES = 6;
 
 /**
  * Sending the payload still aboard to another place: the same robot drives there instead of
- * finishing the leg that stopped. The place is a port or node id of the running layout; one the
- * layout does not have is refused here, before the fleet refuses it. The person sees what the order
- * will be reported as on arrival: completed at its own destination, otherwise what it was to end as
- * when it stopped.
+ * finishing the leg that stopped. The place is a port or node id of the running layout where the
+ * fleet lets a move end; any other is refused here, before the fleet refuses it. The person sees
+ * what the order will be reported as on arrival: completed where its own destination's drive ends,
+ * otherwise what it was to end as when it stopped.
  */
 function RedirectHeldDialog({
   row,
@@ -422,19 +424,18 @@ function RedirectHeldDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const overlay = useOverlayDocument(solutionId ?? undefined);
+  const overrides = useSolutionOverrides(solutionId ?? undefined);
 
-  // Ports first, as a payload is usually set down at one; nodes after.
-  const places = useMemo(
-    () => [
-      ...overlay.doc.ports.map((p) => ({ id: p.id, name: p.label ?? null })),
-      ...overlay.doc.nodes.map((n) => ({ id: n.id, name: n.label ?? null })),
-    ],
-    [overlay.doc.ports, overlay.doc.nodes],
-  );
+  // Only where the fleet would let the robot stop: a place it refuses is not offered.
+  const places = useMemo(() => standPlaces(overlay.doc, overrides.map), [overlay.doc, overrides.map]);
   const typed = place.trim();
+  const picked = places.find((p) => p.id === typed);
   // Without the layout there is nothing to judge by; the fleet's own refusal then speaks.
-  const unknown = typed !== '' && places.length > 0 && !places.some((p) => p.id === typed);
-  const home = typed !== '' && typed === destination;
+  const judged = typed !== '' && places.length > 0 && !picked;
+  const drawn = overlay.doc.ports.some((p) => p.id === typed) || overlay.doc.nodes.some((n) => n.id === typed);
+  const refused = judged ? (drawn ? t('held.redirect.cannotStand') : t('held.redirect.unknownPlace')) : null;
+  const ownNode = destination === null ? null : plannedNode(overlay.doc, destination);
+  const home = endsAtDestination(overlay.doc, places, typed, destination);
   const suggestions = useMemo(() => {
     const query = typed.toLowerCase();
     const hits = places.filter(
@@ -442,11 +443,12 @@ function RedirectHeldDialog({
     );
     // The order's own destination leads, as the place that completes it.
     const own = hits.findIndex((p) => p.id === destination);
-    if (own > 0) hits.unshift(...hits.splice(own, 1));
+    const lead = own >= 0 ? own : hits.findIndex((p) => p.node === ownNode);
+    if (lead > 0) hits.unshift(...hits.splice(lead, 1));
     return hits.slice(0, SUGGESTED_PLACES);
-  }, [places, typed, destination]);
+  }, [places, typed, destination, ownNode]);
 
-  const why = typed === '' ? t('held.redirect.enterPlace') : unknown ? t('held.redirect.unknownPlace') : null;
+  const why = typed === '' ? t('held.redirect.enterPlace') : refused;
   const reported = heldOutcome(t, home ? 'completed' : row.outcome);
 
   return (
@@ -478,8 +480,8 @@ function RedirectHeldDialog({
           label={t('held.redirect.place')}
           value={place}
           onChange={(e) => setPlace(e.target.value)}
-          error={unknown}
-          helperText={unknown ? t('held.redirect.unknownPlace') : undefined}
+          error={refused !== null}
+          helperText={refused ?? undefined}
           placeholder={t('held.redirect.placeHint')}
           slotProps={{ htmlInput: { 'data-redirect-place': true, style: { fontFamily: fontFamily.mono } } }}
         />
@@ -498,7 +500,7 @@ function RedirectHeldDialog({
           </Stack>
         )}
       </Stack>
-      {typed !== '' && !unknown && (
+      {typed !== '' && refused === null && (
         <Stack spacing={0.5} data-redirect-summary>
           <Typography sx={{ fontSize: fs.body }}>
             {home

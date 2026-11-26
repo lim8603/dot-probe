@@ -62,6 +62,7 @@ import { OVERLAY_LAYER_KEYS, type OverlayLayerKey } from '../layout/editorTools'
 import RobotPopup from './RobotPopup';
 import RobotNavigation, { NAVIGATION_BOTTOM_PX } from './RobotNavigation';
 import { nearestNode } from './nearestNode';
+import { pointInPolygon } from './fleetPlaces';
 import type { PayloadSettleResult, RobotPayload } from './payloadMemory';
 import { NON_MODAL, useCloseOnOutsidePress, useNonModalHost } from './nonModalPanel';
 import CheckMenuItem from '../../components/CheckMenuItem';
@@ -249,18 +250,6 @@ function remainingRoute(
     }
   }
   return [[from.x, from.y], ...chain.slice(bestSegment + 1)];
-}
-
-/** Point-in-polygon by ray casting; it only places zone labels, so boundary precision does not matter. */
-function pointInPolygon(x: number, y: number, ring: number[][]): boolean {
-  let inside = false;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const [xi, yi] = ring[i];
-    const [xj, yj] = ring[j];
-    const straddles = yi > y !== yj > y;
-    if (straddles && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
-  }
-  return inside;
 }
 
 /**
