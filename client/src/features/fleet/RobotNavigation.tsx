@@ -2,6 +2,7 @@ import { Box, Button, IconButton, Paper, Stack, ToggleButton, ToggleButtonGroup,
 import { alpha } from '@mui/material/styles';
 import { Add as ZoomInIcon, Close as CloseIcon, Remove as ZoomOutIcon } from '../../components/icons';
 import { useTranslation } from 'react-i18next';
+import { Fragment } from 'react';
 
 import { fs } from '../../theme/tokens';
 import { MAP_INSET, mapNotice, mapSurface } from '../layout/mapChrome';
@@ -10,7 +11,18 @@ import type { RobotPayload } from './payloadMemory';
 import type { LiveDriveLimits } from './driveLimitsLive';
 import { RobotDashboard, RobotStateChips } from './RobotDashboard';
 import NearestNodeBand from './NearestNodeBand';
+import { modeIsTrustworthy } from './robotStatus';
 import type { NearestNode } from './nearestNode';
+
+/** A place name that may break after its hyphens and underscores first, where its parts join. */
+function breakable(text: string) {
+  return text.split(/(?<=[-_])/).map((part, i) => (
+    <Fragment key={i}>
+      {i > 0 && <wbr />}
+      {part}
+    </Fragment>
+  ));
+}
 
 /**
  * What the robot is doing now, between where it stands and how it is: where a person sent its payload
@@ -40,16 +52,24 @@ function TaskCard({
     <Paper
       elevation={0}
       data-navigation-task={redirected ? 'redirect' : moving ? 'moving' : robot.currentTask ? 'in-place' : 'none'}
-      sx={{ ...mapSurface, px: 2, py: 1.25, flex: '0 1 240px', minWidth: 140, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}
+      // The destination takes the width left over and is the largest word along the bottom; a long
+      // name wraps whole rather than losing its end, which is what tells two places apart.
+      sx={{ ...mapSurface, px: 2, py: 1.25, flex: '1 1 240px', minWidth: 140, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}
     >
       <Typography sx={{ fontSize: fs.label, fontWeight: 600, color: 'text.secondary' }}>
         {redirected ? t('nav.task.redirectTo') : moving ? t('nav.task.to') : t('nav.task.title')}
       </Typography>
       <Typography
-        noWrap
-        sx={{ fontSize: moving ? fs.kpi : fs.body, fontWeight: moving ? 700 : 600, lineHeight: 1.2, color: moving || robot.currentTask ? 'text.primary' : 'text.secondary' }}
+        data-navigation-destination
+        sx={{
+          fontSize: moving ? fs.kpi : fs.body,
+          fontWeight: moving ? 700 : 600,
+          lineHeight: 1.2,
+          overflowWrap: 'anywhere',
+          color: moving || robot.currentTask ? 'text.primary' : 'text.secondary',
+        }}
       >
-        {main}
+        {main ? breakable(main) : main}
       </Typography>
     </Paper>
   );
@@ -105,6 +125,8 @@ export default function RobotNavigation({
   bottomClearance: number;
 }) {
   const { t } = useTranslation('fleet');
+  // Only a mode the robot reports for sure folds the band: an unknown one may be a person placing it.
+  const drivesItself = modeIsTrustworthy(robot.runState) && robot.mode === 'Automatic';
   return (
     <Box data-navigation sx={{ position: 'absolute', inset: 0, pointerEvents: 'none', '& > *': { pointerEvents: 'auto' } }}>
       <Stack
@@ -213,7 +235,7 @@ export default function RobotNavigation({
           </Paper>
         )}
         <Stack direction="row" spacing={1.5} alignItems="stretch" sx={{ width: '100%', justifyContent: 'flex-end' }}>
-          {poseKnown && near && <NearestNodeBand near={near} />}
+          {poseKnown && near && <NearestNodeBand near={near} brief={drivesItself} />}
           <TaskCard robot={robot} destination={destination} redirectPlace={redirectPlace} />
           <Paper
             elevation={0}

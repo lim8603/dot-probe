@@ -3412,6 +3412,31 @@ test('monitor - while following, the nearest node band says how far the node lie
   await expect.poll(async () => (await mapView(page)).x).toBeCloseTo(8.45, 2);
   await page.screenshot({ path: '../storages/e2e/shots/navigation-turn.png' });
 
+  // Driving itself, the robot is lined up by no one: the band names the node alone, and the long
+  // destination beside it wraps whole instead of losing its end.
+  const longPlace = 'SECONDARY-BATTERY_CELL-LINE-07_OUTFEED-PORT';
+  socket!.send(
+    frame({
+      robots: [
+        {
+          ...READY_ROBOT,
+          x: 8.45,
+          y: 1.5,
+          theta: 0.5,
+          mode: 'Automatic',
+          run_state: 'Driving',
+          redirect: { place: longPlace, by: null },
+        },
+      ],
+    }),
+  );
+  await expect(band).toHaveAttribute('data-nearest-brief');
+  await expect(band).toContainText('P2');
+  await expect(detail).toHaveCount(0);
+  const destination = page.locator('[data-navigation-destination]');
+  await expect(destination).toHaveText(longPlace);
+  expect(await destination.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+
   // Without a position there is no node to read against; the lost notice speaks instead.
   socket!.send(frame({ robots: [{ ...READY_ROBOT, x: 0, y: 0, theta: 0, localized: false }] }));
   await expect(page.locator('[data-navigation-lost]')).toHaveText(ko.nav.lost);
