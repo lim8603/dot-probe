@@ -905,6 +905,7 @@
     "speedLimit": "Top speed {{limit}} m/s · as the robot reports",
     "speedLimitUnknown": "The robot reports no top speed",
     "speedLimitAndCeiling": "Limit now {{limit}} m/s (tick) · hardware top {{ceiling}} m/s",
+    "speedLimitAtCeiling": "Limit now {{limit}} m/s · hardware top {{ceiling}} m/s",
     "speedCeilingOnly": "Hardware top {{ceiling}} m/s · the robot reports no speed limit",
     "redirect": "Sent elsewhere · {{place}}",
     "redirectBy": "Sent by {{name}}",

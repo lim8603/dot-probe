@@ -41,6 +41,9 @@ export const store = configureStore({
   },
   middleware: (getDefaultMiddleware) =>
     getDefaultMiddleware().prepend(listenerMiddleware.middleware),
+  // The developer tools extension keeps a history of whole states and serializes each one; at the
+  // fleet stream's 5 Hz with a hundred robots that alone fills a tab, so a site build never offers it.
+  devTools: import.meta.env.DEV,
 });
 
 export type RootState = ReturnType<typeof store.getState>;

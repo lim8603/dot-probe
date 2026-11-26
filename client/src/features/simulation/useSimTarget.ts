@@ -3,6 +3,7 @@ import type { components } from '../../api/generated';
 import { fetchAllPages } from '../../api/pages';
 import { isRunning } from '../solution/solutionMeta';
 import { ORDER_SIM_URL, fetchOrderSimConsole } from './orderSimApi';
+import { compareNames } from '../../lib/nameOrder';
 
 type Solution = components['schemas']['Solution'];
 
@@ -45,7 +46,7 @@ export function simulationsOf(rows: readonly Pick<Solution, 'id' | 'name' | 'lif
     .map((s) => ({ s, running: isRunning(String(s.state ?? '')) }))
     .filter(({ s, running }) => running || Boolean(s.sim_order_sw_instance_id))
     .map(({ s, running }) => ({ id: s.id, name: s.name, lifecycle: s.lifecycle, running }));
-  return sims.sort((a, b) => Number(b.running) - Number(a.running) || a.name.localeCompare(b.name));
+  return sims.sort((a, b) => Number(b.running) - Number(a.running) || compareNames(a.name, b.name));
 }
 
 /**

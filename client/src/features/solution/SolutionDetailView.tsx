@@ -89,6 +89,7 @@ import {
   type PolicyProblem,
   type PolicyValues,
 } from './policyForm';
+import { compareNames } from '../../lib/nameOrder';
 
 type Solution = components['schemas']['Solution'];
 type UpdateSolution = components['schemas']['UpdateSolution'];
@@ -1606,7 +1607,7 @@ function RobotsTab({
   const assigned = new Set(rows.flatMap((row) => row.instances));
   const candidates = units
     .filter((u) => !assigned.has(u.id))
-    .sort((a, b) => modelName(a.model_id).localeCompare(modelName(b.model_id)));
+    .sort((a, b) => compareNames(modelName(a.model_id), modelName(b.model_id)));
 
   const addPicked = () => {
     if (!onRowsChange || picked.length === 0) return;
