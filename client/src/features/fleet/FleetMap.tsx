@@ -636,7 +636,6 @@ export default function FleetMap({
 
   // Doors this console confirmed closed, with who and when: the popup's line once the alarm is gone.
   const userName = useAppSelector((s) => s.auth.user?.name ?? null);
-  const userId = useAppSelector((s) => s.auth.user?.id ?? null);
   const [doorConfirmed, setDoorConfirmed] = useState<Record<string, { by: string; at: string }>>({});
   const robotNames = useMemo(() => new Map(robots.map((r) => [r.robotId, r.label])), [robots]);
 
@@ -760,12 +759,8 @@ export default function FleetMap({
   const popupRedirect = useMemo((): PopupRedirect | null => {
     const redirect = selectedRobot?.redirect;
     if (!redirect) return null;
-    const by = redirect.by ?? null;
-    return {
-      place: placeLabel(doc, redirect.place),
-      sender: by === null ? null : by === userId && userName ? { name: userName } : 'other',
-    };
-  }, [selectedRobot?.redirect, doc, userId, userName]);
+    return { place: placeLabel(doc, redirect.place), by: redirect.by ?? null };
+  }, [selectedRobot?.redirect, doc]);
 
   // Planned route and trail: selected robot only, and only while the route toggle is on. The route is
   // derived anew on every frame but keeps its identity while it runs through the same points, so the

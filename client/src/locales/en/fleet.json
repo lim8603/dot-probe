@@ -907,7 +907,7 @@
     "speedCeilingOnly": "Hardware top {{ceiling}} m/s · the robot reports no speed limit",
     "redirect": "Sent elsewhere · {{place}}",
     "redirectBy": "Sent by {{name}}",
-    "redirectByOther": "Sent by another user",
+    "unknownUser": "Unknown user",
     "redirectByUnknown": "Who sent it is not recorded",
     "details": "Details"
   },

@@ -1323,20 +1323,25 @@ test('monitor - a robot carrying out a redirect says where a person sent it, in 
   cleanup,
 }) => {
   const live = await seedLiveSolution(request, cleanup);
+  const sender = '33333333-3333-3333-3333-333333333333';
+  // Who sent it is read by id from the user list, which every signed-in role may read.
+  await page.route(`**/api/v1/users/${sender}`, (route) =>
+    route.fulfill({ json: { id: sender, username: 'kim-operator', role: 'Operator', state: 'Active' } }),
+  );
   await mockFleetSocket(
     page,
-    frame({ robots: [{ ...READY_ROBOT, ...BELOW_MIDDLE, redirect: { place: 'DROP-9', by: 'another-account' } }] }),
+    frame({ robots: [{ ...READY_ROBOT, ...BELOW_MIDDLE, redirect: { place: 'DROP-9', by: sender } }] }),
   );
   await page.goto('/fleet');
   await pickLive(page, live.name);
   await page.locator('[data-chip="robot"]').click();
   await page.getByRole('option').filter({ hasText: READY_ROBOT.serial_number }).click();
 
-  // A place the layout does not name reads by its id; another account reads as another user, not as its id.
+  // A place the layout does not name reads by its id; the sender reads by name, never by id.
   const line = page.locator('[data-popup-redirect]');
   await expect(line).toHaveText('다시 운반 · DROP-9');
   await line.hover();
-  await expect(page.getByRole('tooltip')).toHaveText('다른 사용자가 보냈습니다');
+  await expect(page.getByRole('tooltip')).toHaveText('보낸 사람 kim-operator');
 
   await page.locator('[data-popup-follow]').click();
   const task = page.locator('[data-navigation-task]');

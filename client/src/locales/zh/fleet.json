@@ -907,7 +907,7 @@
     "speedCeilingOnly": "硬件最高 {{ceiling}} m/s · 机器人未上报限速",
     "redirect": "改送 · {{place}}",
     "redirectBy": "发送人 {{name}}",
-    "redirectByOther": "由其他用户发送",
+    "unknownUser": "未知用户",
     "redirectByUnknown": "未记录发送人",
     "details": "详细信息"
   },
