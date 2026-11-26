@@ -1,6 +1,7 @@
 import { fetchWithSession } from '../../api/sessionFetch';
 import { color } from '../../theme/tokens';
 import type { components } from '../../api/generatedFleet';
+import { formatDate } from '../../lib/dateFormat';
 import { opsRowToEvent, placedOnFrameWall } from './fleetOpsHistory';
 import {
   REWIND_FRAME_KIND,
@@ -54,6 +55,17 @@ export function localClock(epochMs: number): string {
 export function localShort(epochMs: number): string {
   const date = new Date(epochMs);
   return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+}
+
+/**
+ * Epoch ms to local `HH:MM:SS` (`HH:MM` when `short`), led by its `MM-DD` when it is not on the
+ * same local date as `nowMs`. A rewind track as long as a day's retention starts on another day at
+ * the same clock time, so a clock alone would read as today.
+ */
+export function localClockFrom(epochMs: number, nowMs: number, short = false): string {
+  const clock = short ? localShort(epochMs) : localClock(epochMs);
+  const sameDay = new Date(epochMs).toDateString() === new Date(nowMs).toDateString();
+  return sameDay ? clock : `${formatDate(epochMs).slice(5)} ${clock}`;
 }
 
 /** One frame of a rewind window: the sort key and the screen state of that moment. */

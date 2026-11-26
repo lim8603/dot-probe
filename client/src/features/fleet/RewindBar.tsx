@@ -12,7 +12,7 @@ import { useTranslation } from 'react-i18next';
 
 import { fs } from '../../theme/tokens';
 import { MAP_INSET, mapSurface } from '../layout/mapChrome';
-import { REWIND_ACCENT, localClock, localShort, type RecordedSpan } from './fleetRewind';
+import { REWIND_ACCENT, localClockFrom, type RecordedSpan } from './fleetRewind';
 import type { RewindMode, RewindSpeed } from './fleetSlice';
 import type { MarkBucket, MarkTrack } from './rewindMarks';
 import { eventDetail, eventHeadline } from './alarmText';
@@ -268,9 +268,10 @@ export default function RewindBar({
   const accent = isLive ? liveColor : REWIND_ACCENT;
   const railBg = theme.palette.probe.fillNeutral;
 
-  // Every time on the bar is a wall-clock moment, read in local time.
-  const clockOf = localClock;
-  const shortOf = localShort;
+  // Every time on the bar is a wall-clock moment, read in local time, with its date when not today.
+  const today = liveNowMs ?? trackEnd;
+  const clockOf = (ms: number) => localClockFrom(ms, today);
+  const shortOf = (ms: number) => localClockFrom(ms, today, true);
 
   const badgeText = offline
     ? t('rewind.badge.offline')
@@ -348,15 +349,28 @@ export default function RewindBar({
                   }),
             }}
           >
+            {/*
+             * The stretches carry the played and held colours themselves, so a gap stays hatched:
+             * green while live; in rewind the accent up to the playhead, faint past it.
+             */}
             <Box sx={{ position: 'absolute', inset: 0 }} style={{ transform: layerShift }}>
-              {drawnSpans.map((s) => (
-                <Box
-                  key={`${s.runId}:${s.fromMs}`}
-                  data-rewind-span
-                  style={{ left: `${pctOf(s.fromMs)}%`, width: `${((s.toMs - s.fromMs) / span) * 100}%` }}
-                  sx={{ position: 'absolute', top: 0, bottom: 0, bgcolor: railBg }}
-                />
-              ))}
+              {drawnSpans.map((s) => {
+                const cut = isLive ? s.toMs : Math.min(s.toMs, Math.max(s.fromMs, playheadMs));
+                const part = (from: number, to: number, color: string, key: string) =>
+                  to > from ? (
+                    <Box
+                      key={key}
+                      style={{ left: `${pctOf(from)}%`, width: `${((to - from) / span) * 100}%` }}
+                      sx={{ position: 'absolute', top: 0, bottom: 0, bgcolor: color }}
+                    />
+                  ) : null;
+                return (
+                  <Box key={`${s.runId}:${s.fromMs}`} data-rewind-span sx={{ display: 'contents' }}>
+                    {part(s.fromMs, cut, isLive ? alpha(liveColor, dark ? 0.42 : 0.28) : REWIND_ACCENT, 'played')}
+                    {part(cut, s.toMs, alpha(REWIND_ACCENT, 0.3), 'held')}
+                  </Box>
+                );
+              })}
             </Box>
           </Box>
           <Box sx={{ position: 'absolute', inset: 0, zIndex: 3, pointerEvents: 'none' }} style={{ transform: layerShift }}>
@@ -389,9 +403,10 @@ export default function RewindBar({
               );
             })}
           </Box>
-          {/* Played range */}
+          {/* Played range: over the whole rail only while the recorded stretches are not known. */}
           <Box
             sx={{
+              display: drawnSpans.length === 0 ? 'block' : 'none',
               position: 'absolute',
               left: 0,
               width: `${ratio * 100}%`,
@@ -406,6 +421,7 @@ export default function RewindBar({
             <>
               <Box
                 sx={{
+                  display: drawnSpans.length === 0 ? 'block' : 'none',
                   position: 'absolute',
                   left: `${ratio * 100}%`,
                   right: 0,
@@ -453,9 +469,12 @@ export default function RewindBar({
           {showEventMarks && marks && (
             <Box sx={{ position: 'absolute', inset: 0, zIndex: 4, pointerEvents: 'none' }} style={{ transform: layerShift }}>
               {marks.buckets.map((bucket) => {
-                // A mark stands at its bucket's middle, so one bucket draws in one place whatever it holds.
-                const mid = marks.originMs + (bucket.index + 0.5) * marks.bucketMs;
-                if (mid < trackStart || mid > trackEnd) return null;
+                // A mark stands at its bucket's middle, so one bucket draws in one place whatever it
+                // holds; a bucket the track's ends cut stands inside the track, so the bucket still
+                // filling with what happens now is not hidden past "now".
+                const from = marks.originMs + bucket.index * marks.bucketMs;
+                if (from + marks.bucketMs <= trackStart || from >= trackEnd) return null;
+                const mid = Math.min(trackEnd, Math.max(trackStart, from + marks.bucketMs / 2));
                 const { event } = bucket;
                 return (
                   <TickMark

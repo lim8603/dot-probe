@@ -90,8 +90,10 @@ import {
   fetchRewindWindowAtWall,
   frameAt,
   localClock,
+  localClockFrom,
   recordedSpans,
   rewindTrailPoints,
+  spanAt,
   rewindUrlFrom,
   trackLengthMs,
   trailAt,
@@ -418,7 +420,7 @@ export default function FleetView() {
   );
 
   /** Playhead label: the playhead is a wall-clock moment, read in local time. */
-  const playClock = frame ? localClock(rewind.playheadMs) : null;
+  const playClock = frame ? localClockFrom(rewind.playheadMs, wallTimeMs ?? rewind.windowEndMs) : null;
 
   // Of a redundant pair, the fleet the socket reached; before it opens, the floor's main.
   const reachedUrl = useAppSelector((s) => s.fleet.fleetWsUrl);
@@ -704,7 +706,10 @@ export default function FleetView() {
       (atEdge || (bufferTo !== null && playheadMs + margin <= bufferTo));
     if (covered || windowFetchRef.current.inFlight) return;
     // The frame just before the playhead is the anchor; a 5 s pre-roll also covers scrubbing backward.
-    const at = Math.max(windowStartMs, playheadMs - 5_000);
+    // The pre-roll stays inside the stretch the playhead is in: before it no run was recording, and
+    // the fleet answers a window starting there with nothing.
+    const stretch = spanAt(rewind.spans, playheadMs);
+    const at = Math.max(windowStartMs, stretch?.fromMs ?? windowStartMs, playheadMs - 5_000);
     const key = Math.floor(at / 1_000);
     if (windowFetchRef.current.key === key) return;
     const token = currentFleetToken();
