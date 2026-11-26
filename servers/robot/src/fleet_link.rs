@@ -445,6 +445,9 @@ pub struct Link {
     handover_boot: Option<String>,
     /// The fleet run of the last handover taken.
     handover_epoch: Option<String>,
+    /// The link dropped off its broker since the last handover taken: the next
+    /// one is the fleet's word on all that changed meanwhile, its pause included.
+    rejoined: bool,
     sync_order: SyncOrder,
     layouts: LayoutStore,
     /// The layout switched on as [`layout_switched`](Self::layout_switched) last
@@ -504,6 +507,7 @@ impl Link {
             table,
             handover_boot: None,
             handover_epoch: None,
+            rejoined: false,
             sync_order: SyncOrder::default(),
             layouts: LayoutStore::new(),
             layout_told: None,
@@ -634,12 +638,22 @@ impl Link {
         }
     }
 
+    /// The link dropped off its broker: the next handover is taken whole. See
+    /// [`Self::take_init`].
+    pub fn connection_lost(&mut self) {
+        self.rejoined = true;
+    }
+
     /// Takes the fleet's handover when it is for this boot: the fleet's emergency
     /// stop, its hold, its word on the task the robot holds, and its layouts.
     ///
-    /// Another copy of the handover already taken, from the same fleet run, does
-    /// not set the hold again: from that handover on, only the fleet's pause and
-    /// resume move it, and a late copy would undo the pause sent after it.
+    /// Another copy of the handover already taken, from the same fleet run and on
+    /// the same connection, does not set the hold again: from that handover on,
+    /// only the fleet's pause and resume move it, and a late copy would undo the
+    /// pause sent after it. The first handover after the link dropped sets it
+    /// whatever run it is from: a pause or resume sent while the robot was off its
+    /// broker was lost, and a hold verdict on a task the fleet gave another robot
+    /// meanwhile has no other way to the robot.
     pub fn take_init(&mut self, init: &pb::InitRobot) -> Handover {
         let init = match init_from_pb(init) {
             Ok(init) => init,
@@ -649,7 +663,8 @@ impl Link {
             return Handover::OtherBoot;
         }
         let current = self.sync_order.take_init(&init);
-        let again = self.handover_epoch.as_deref() == Some(init.fleet_epoch.as_str());
+        let again = !std::mem::take(&mut self.rejoined)
+            && self.handover_epoch.as_deref() == Some(init.fleet_epoch.as_str());
         self.handover_boot = Some(init.boot_id.clone());
         self.handover_epoch = Some(init.fleet_epoch.clone());
         let mut orders = Orders::default();
@@ -662,10 +677,9 @@ impl Link {
             .iter()
             .find(|v| v.task_id.to_string() == self.frontier.task)
             .map(|v| v.action);
-        if verdict == Some(ReclaimAction::Cancel) && orders.ended.is_none() && !self.in_handshake()
-        {
-            orders.robot.push(RobotOrder::CancelTask);
-            orders.ended = self.abandon(CANCELLED);
+        // A pick or drop under way ends on its own; the verdict is left to it.
+        if verdict == Some(ReclaimAction::Cancel) && orders.ended.is_none() {
+            let _ = self.cancel_held(&mut orders);
         }
         if !again {
             // On a hold verdict a person decides: the robot stands, its task kept.
@@ -753,7 +767,24 @@ impl Link {
     /// Switches the fleet's layout on once the robot holds no task. Returns
     /// whether the layout switched on changed.
     pub fn settle(&mut self) -> bool {
-        self.layouts.settle(!self.frontier.task.is_empty())
+        self.layouts.settle(self.works())
+    }
+
+    /// Whether the robot is at work: on a task, or still in a handshake or a door
+    /// pass of one it left. An emergency stop ends the task at once, but its
+    /// handshake holds the PIO module, the port or the door until it has wound
+    /// down: new work would drive off under it, and a new layout switched on would
+    /// read the nodes it works at anew.
+    fn works(&self) -> bool {
+        !self.frontier.task.is_empty() || self.handshake.is_some() || self.door.is_some()
+    }
+
+    /// The work the robot is at, for the host's last check before it takes the
+    /// robot down: the task's id, empty for a handshake or a door pass still winding
+    /// down after its task ended, `None` for none. See [`Self::works`].
+    #[must_use]
+    pub fn work(&self) -> Option<String> {
+        self.works().then(|| self.frontier.task.clone())
     }
 
     /// The layout switched on, once each time it changes: a layout switches on
@@ -820,7 +851,7 @@ impl Link {
     fn job(&self, msg: &pb::DispatchRequest) -> Result<Job, String> {
         let task_id =
             Uuid::parse_str(&msg.task_id).map_err(|e| format!("task_id `{}`: {e}", msg.task_id))?;
-        if !self.frontier.task.is_empty() {
+        if self.works() {
             return Err(BUSY.to_owned());
         }
         if self.handover_boot.as_deref() != Some(self.boot.id.to_string().as_str()) {
@@ -1344,29 +1375,7 @@ impl Link {
             Ok(pb::InterruptKind::CancelTask) => {
                 // A task the robot is not on is already gone: nothing to end.
                 if !req.task_id.is_empty() && self.frontier.task == req.task_id {
-                    // Called off, the pass ends with the robot clear of the door,
-                    // and the task with it.
-                    if let Some((run, call_off)) = &self.door
-                        && self.on(*run)
-                    {
-                        call_off.store(true, std::sync::atomic::Ordering::Release);
-                        return Ok(orders);
-                    }
-                    if self.in_handshake() {
-                        if let Some(stop) = &self.charge_stop {
-                            // The charge winds down, and the task ends as cancelled.
-                            stop.store(true, std::sync::atomic::Ordering::Release);
-                            return Ok(orders);
-                        }
-                        return Err(IN_HANDSHAKE.to_owned());
-                    }
-                    orders.robot.push(RobotOrder::CancelTask);
-                    // Driving, the robot finishes a turn on the spot it is in
-                    // before it stands, and the task ends when the runtime says it
-                    // is cancelled. See ADR-106.
-                    if !self.driving() {
-                        orders.ended = self.abandon(CANCELLED);
-                    }
+                    self.cancel_held(&mut orders).map_err(str::to_owned)?;
                 }
             }
             Ok(pb::InterruptKind::EmergencyStop) => {
@@ -1381,6 +1390,40 @@ impl Link {
             }
         }
         Ok(orders)
+    }
+
+    /// Cancels the task the robot holds, however the fleet's word to cancel came:
+    /// an interrupt or a handover's verdict.
+    ///
+    /// The task does not always end at once. Called off at a door, the pass ends
+    /// with the robot clear of the door, and the task with it. During a charge, the
+    /// charge winds down and the task ends as cancelled. Driving, the robot
+    /// finishes a turn on the spot it is in and slows to a stand, and the task ends
+    /// when the runtime says it is cancelled: ended at once, the robot would be
+    /// told it holds nothing while it still drives, and the fleet's next layout
+    /// would switch on under it. See ADR-106 and ADR-102.
+    ///
+    /// # Errors
+    /// [`IN_HANDSHAKE`] in a pick or drop handshake, which ends on its own.
+    fn cancel_held(&mut self, orders: &mut Orders) -> Result<(), &'static str> {
+        if let Some((run, call_off)) = &self.door
+            && self.on(*run)
+        {
+            call_off.store(true, std::sync::atomic::Ordering::Release);
+            return Ok(());
+        }
+        if self.in_handshake() {
+            if let Some(stop) = &self.charge_stop {
+                stop.store(true, std::sync::atomic::Ordering::Release);
+                return Ok(());
+            }
+            return Err(IN_HANDSHAKE);
+        }
+        orders.robot.push(RobotOrder::CancelTask);
+        if !self.driving() {
+            orders.ended = self.abandon(CANCELLED);
+        }
+        Ok(())
     }
 
     /// Takes the fleet's release of more of the route, a RELEASE interrupt: the
@@ -1507,6 +1550,8 @@ impl Link {
         if self.handshake == Some(run) {
             self.handshake = None;
             self.charge_stop = None;
+            // One of a task left to an emergency stop held the layout off.
+            self.settle();
         }
     }
 
@@ -1582,10 +1627,22 @@ impl Link {
         Some(call_off)
     }
 
+    /// Take `run` passed its door, through it or past it with the door left open:
+    /// the pass ends, and the piece through the door counts driven. The robot may
+    /// stand past the door for more of its route, its runtime idle; read as still
+    /// driving there, it would report itself in front of the door, and the fleet's
+    /// cancel would wait on a runtime with nothing to cancel.
+    pub fn door_passed(&mut self, run: Run) {
+        self.path_driven(run);
+        self.end_door(run);
+    }
+
     /// The pass of take `run` through a door is over.
     pub fn end_door(&mut self, run: Run) {
         if self.door.as_ref().is_some_and(|(on, _)| *on == run) {
             self.door = None;
+            // One of a task left to an emergency stop held the layout off.
+            self.settle();
         }
     }
 

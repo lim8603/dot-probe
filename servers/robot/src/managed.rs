@@ -123,6 +123,12 @@ pub struct RobotSnapshot {
     /// The runtime's threads still run. False once they stopped, on a stop asked for
     /// or on their own; the values above are then the last ones they published.
     pub running: bool,
+    /// The work the fleet link holds: the task's id, empty for a handshake or a
+    /// door pass still winding down after its task ended; `None` when it holds none
+    /// or the robot has no link. The runtime stands idle through much of a task,
+    /// waiting at the end of a release, charging, or at a door or a port for its
+    /// signals, so its duty alone does not say the robot works.
+    pub link_work: Option<String>,
 }
 
 /// Where the surface reads the robot from: the live process, or a fixed snapshot in tests.
@@ -139,9 +145,18 @@ pub struct LiveRobot {
     table: AlarmTable,
     attachments: Vec<(String, SharedRuntimeMode)>,
     liveness: Liveness,
+    link_work: Option<watch::Receiver<Option<String>>>,
 }
 
 impl LiveRobot {
+    /// Reads the work the robot's fleet link holds from `work`, which the link
+    /// publishes as it reports. See [`RobotSnapshot::link_work`].
+    #[must_use]
+    pub fn with_link_work(mut self, work: watch::Receiver<Option<String>>) -> Self {
+        self.link_work = Some(work);
+        self
+    }
+
     #[must_use]
     pub fn new(
         duty: watch::Receiver<DutySample>,
@@ -158,6 +173,7 @@ impl LiveRobot {
             table,
             attachments,
             liveness,
+            link_work: None,
         }
     }
 }
@@ -183,6 +199,10 @@ impl SafetySource for LiveRobot {
                 .map(|(id, mode)| (id.clone(), mode.get()))
                 .collect(),
             running: self.liveness.is_running(),
+            link_work: self
+                .link_work
+                .as_ref()
+                .and_then(|work| work.borrow().clone()),
         }
     }
 }
@@ -258,6 +278,19 @@ pub fn judge(robot: &RobotSnapshot) -> Option<Refusal> {
             refusal::BUSY,
             ("task", String::new()),
             "the robot is carrying out a work step".to_owned(),
+            BUSY_RETRY_SECS,
+        ));
+    }
+    if let Some(task) = &robot.link_work {
+        let reason = if task.is_empty() {
+            "the robot is winding down a handshake or a door pass".to_owned()
+        } else {
+            format!("the robot's fleet link holds task {task}")
+        };
+        return Some(Refusal::new(
+            refusal::BUSY,
+            ("task", task.clone()),
+            reason,
             BUSY_RETRY_SECS,
         ));
     }
@@ -483,6 +516,7 @@ mod tests {
             critical: None,
             attachments: vec![("lift".to_owned(), RuntimeMode::Idle)],
             running: true,
+            link_work: None,
         }
     }
 
@@ -511,6 +545,38 @@ mod tests {
     #[test]
     fn an_idle_empty_robot_may_be_taken_down() {
         assert_eq!(judge(&idle()), None);
+    }
+
+    /// A robot whose fleet link holds a task, or still winds down a handshake or
+    /// a door pass of one it left, is at work though its runtime stands idle:
+    /// waiting at the end of its release, charging, or at a door or a port for
+    /// its signals.
+    #[test]
+    fn work_the_fleet_link_holds_refuses_though_the_runtime_stands_idle() {
+        let task = Uuid::new_v4().to_string();
+        for held in [task.as_str(), ""] {
+            let refusal = judge(&RobotSnapshot {
+                link_work: Some(held.to_owned()),
+                ..idle()
+            })
+            .expect("at work");
+            assert_eq!(refusal.code, refusal::BUSY);
+            assert_eq!(refusal.params.get("task").map(String::as_str), Some(held));
+        }
+
+        let (work, read) = watch::channel(Some(task.clone()));
+        let robot = LiveRobot::new(
+            watch::channel(idle().duty).1,
+            watch::channel(MotionSample::REST).1,
+            watch::channel(ActiveAlarms::NONE).1,
+            AlarmTable::catalog(),
+            Vec::new(),
+            Liveness::new(probe_runtime::thread::ShutdownSignal::new()),
+        )
+        .with_link_work(read);
+        assert_eq!(robot.snapshot().link_work, Some(task));
+        work.send_replace(None);
+        assert_eq!(robot.snapshot().link_work, None);
     }
 
     #[test]

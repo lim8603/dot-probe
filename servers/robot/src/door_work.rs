@@ -168,6 +168,12 @@ impl DoorWork {
     pub fn cycle(&mut self, sensed: &DoorSensed<'_>) -> DoorCommands {
         let now = sensed.now_ms;
         let mut commands = DoorCommands::default();
+        // A task the robot left before its pass, to an emergency stop, is no longer
+        // its own to drive: the run is called off before the door can let it in,
+        // so a reset and a door opening after it send the robot nowhere.
+        if sensed.left && self.pass.is_none() {
+            self.executor.call_off_door();
+        }
         self.watch_pass(sensed, &mut commands);
         let inputs = Inputs {
             now_ms: now,

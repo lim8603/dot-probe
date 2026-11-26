@@ -185,6 +185,10 @@ pub struct RobotFeed {
     pub field_sets: Option<probe_robot::FieldSetConfig>,
     /// The params of the raised alarms, which the state frame carries with them.
     pub alarm_params: crate::alarm_params::AlarmParams,
+    /// The work the link holds, published as it reports, on the broker or off it,
+    /// for the host's last check before it takes the robot down. See
+    /// [`Link::work`](crate::fleet_link::Link::work).
+    pub work: watch::Sender<Option<String>>,
 }
 
 /// Counts into `book` a handshake at `step` that `ended` as a transfer when it ended
@@ -383,6 +387,10 @@ struct Seat {
     /// Whether the link is on its broker: while it is not, no state frame is
     /// queued.
     up: watch::Receiver<bool>,
+    /// Wakes a fetch that waits out the pause its failures grew: the fleet named
+    /// its bundle again, or the link is back on its broker, and the listener may
+    /// answer now, a fleet that took over among them.
+    fetch_wake: tokio::sync::Notify,
 }
 
 /// The alarms the state frames answer for beyond those standing, which reach the
@@ -484,6 +492,8 @@ impl Seat {
     /// connection.
     async fn introduce(&self) {
         let robot = self.robot();
+        // Back on the broker, the bundle listener may be back too.
+        self.fetch_wake.notify_waiters();
         let _ = self
             .client
             .subscribe_many(command_filters(robot).to_vec())
@@ -557,6 +567,14 @@ impl Seat {
         let mut held = lock(&self.alarms);
         let alarms = self.feed.reported_alarms(&mut held.unsent);
         let frame = self.feed.frame(&link, &alarms);
+        let work = link.work();
+        self.feed.work.send_if_modified(|held| {
+            let changed = *held != work;
+            if changed {
+                held.clone_from(&work);
+            }
+            changed
+        });
         if let Some(on) = link.layout_switched() {
             tracing::info!(
                 "fleet link: robot {} switched layout {} ({}) on",
@@ -599,6 +617,7 @@ impl Seat {
     fn link_dropped(&self) {
         let now = Instant::now();
         let mut link = self.link();
+        link.connection_lost();
         let mut held = lock(&self.alarms);
         forget_confirmed(&mut held.unsent_sent, now);
         for (_, alarms) in std::mem::take(&mut held.unsent_sent) {
@@ -649,6 +668,9 @@ impl Seat {
                 );
             } else if self.link().start_fetch(notice) {
                 tokio::spawn(Arc::clone(self).fetch(bundle_ref(notice)));
+            } else {
+                // Fetched already: named again, perhaps by a fleet that took over.
+                self.fetch_wake.notify_waiters();
             }
         }
         self.report();
@@ -777,8 +799,10 @@ impl Seat {
         let mut failed = false;
         loop {
             if failed {
-                tokio::time::sleep(pause).await;
-                pause = (pause * 2).min(FETCH_PAUSE_MAX);
+                tokio::select! {
+                    () = tokio::time::sleep(pause) => pause = (pause * 2).min(FETCH_PAUSE_MAX),
+                    () = self.fetch_wake.notified() => pause = FETCH_PAUSE,
+                }
             }
             let Some(notice) = self.link().fetch_next(&bundle) else {
                 return;
@@ -977,7 +1001,13 @@ impl Seat {
             };
             let ended = door_work::run(robot, &leg.door, leg.through.clone(), path).await;
             drop(pio);
-            self.link().end_door(run);
+            let passed = matches!(&ended, Ok(Ok(())))
+                || matches!(&ended, Ok(Err(failure)) if failure.place == DoorPlace::After);
+            if passed {
+                self.link().door_passed(run);
+            } else {
+                self.link().end_door(run);
+            }
             match ended {
                 Err(reason) => return Err(Ending::of(reason)),
                 Ok(Ok(())) => {}
@@ -1095,13 +1125,14 @@ impl Seat {
                 self.drive_by().await;
             }
         };
+        let on_task = || lock(&self.link).on(run);
         let handshake = self
             .handshake(
                 port,
                 pio.as_mut(),
                 (step, dock),
                 (charge_stop, docked, tell),
-                stays,
+                (stays, &on_task),
             )
             .instrument(tracing::info_span!("port", robot = %self.robot(), task = %run.task));
         let (ended, ()) = tokio::join!(handshake, once_moved);
@@ -1148,7 +1179,7 @@ impl Seat {
             Option<Arc<std::sync::atomic::AtomicBool>>,
             tokio::sync::oneshot::Sender<()>,
         ),
-        stays: bool,
+        (stays, on_task): (bool, &(dyn Fn() -> bool + Send + Sync)),
     ) -> Result<(), Ending> {
         if let Some(set_up) = &port.set_up {
             set_up(step).map_err(Ending::of)?;
@@ -1176,6 +1207,7 @@ impl Seat {
             after_charge: Some(&port.after_charge),
             docked,
             payload_moves: Some(payload_moves),
+            on_task: Some(on_task),
         };
         match port_work::run(robot, step, dock, &port.docking).await {
             // A charge stopped early, by the fleet or by people, ends as cancelled.
@@ -1353,6 +1385,7 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
         alarms: Mutex::new(FrameAlarms::default()),
         counters_sent: Mutex::new(None),
         up: up_seen.clone(),
+        fetch_wake: tokio::sync::Notify::new(),
     });
 
     let beating = Arc::clone(&seat);

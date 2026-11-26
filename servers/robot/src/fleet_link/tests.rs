@@ -1355,7 +1355,10 @@ fn a_handover_brings_the_fleets_stop_hold_and_word_on_the_task_held() {
         orders.robot,
         [RobotOrder::CancelTask, RobotOrder::Hold(false)]
     );
-    assert_eq!(orders.ended.unwrap().error, CANCELLED);
+    assert_eq!(
+        orders.ended, None,
+        "driving, the task ends once the runtime stands the robot"
+    );
 }
 
 #[test]
@@ -2887,4 +2890,186 @@ fn a_raised_alarm_carries_its_code_s_params() {
     assert!(reported(&sent, codes::HOST_MEMORY_DANGER).is_empty());
     let without = frame(&link, duty(), &alarms);
     assert!(reported(&without, codes::RT_TICKS_LATE).is_empty());
+}
+
+/// A handover from the same fleet run with a cancel verdict on the task held.
+fn cancel_verdict(task_id: &str) -> pb::InitRobot {
+    pb::InitRobot {
+        reclaim: vec![pb::ReclaimVerdict {
+            task_id: task_id.to_owned(),
+            action: pb::ReclaimAction::Cancel.into(),
+        }],
+        ..this_boot()
+    }
+}
+
+/// A handover's cancel verdict ends the task as safely as the fleet's cancel
+/// does: a driving robot stands first, and the task ends when the runtime says
+/// so.
+#[test]
+fn a_cancel_verdict_on_a_driving_robot_waits_for_it_to_stand() {
+    let on = layout("f1", 2.0);
+    let mut link = ready(&on);
+    let one = take(&mut link, &navigate(&task(1), MISSION, &["B"], &on.0));
+
+    let orders = taken(link.take_init(&cancel_verdict(&task(1))));
+    assert_eq!(orders.robot, [RobotOrder::CancelTask]);
+    assert_eq!(orders.ended, None, "the task ends once the robot stands");
+    assert_eq!(state(&link).executing_task, task(1));
+    let ended = link.failed(one, CANCELLED, None, None).unwrap();
+    assert_eq!(ended.error, CANCELLED);
+}
+
+/// A handover's cancel verdict at a door calls the pass off, as the fleet's
+/// cancel does: the robot clears the door before the task ends.
+#[test]
+fn a_cancel_verdict_at_a_door_calls_the_pass_off() {
+    let on = row("f1");
+    let mut link = ready(&on);
+    let job = job(
+        &mut link,
+        &through_doors(&["A", "B", "C"], &[door("door-1", "B", "C", "RF")], &on.0),
+    );
+    let call_off = link.begin_door(job.run).unwrap();
+
+    let orders = taken(link.take_init(&cancel_verdict(&task(1))));
+    assert_eq!((orders.robot.as_slice(), orders.ended), (&[][..], None));
+    assert!(call_off.load(std::sync::atomic::Ordering::Acquire));
+    assert_eq!(state(&link).executing_task, task(1));
+}
+
+/// A handover's cancel verdict during a charge winds the charge down, as the
+/// fleet's cancel does, instead of being left.
+#[test]
+fn a_cancel_verdict_during_a_charge_stops_it() {
+    let on = docked("f1");
+    let mut link = ready(&on);
+    let Dispatch::Take(job) = link.offer(&charge(&task(1), &on.0)) else {
+        panic!("a robot with a charge contactor takes a charge");
+    };
+    assert!(link.begin_handshake(job.run));
+    let stop = link.charge_stop();
+
+    let orders = taken(link.take_init(&cancel_verdict(&task(1))));
+    assert!(stop.load(std::sync::atomic::Ordering::Acquire));
+    assert_eq!((orders.robot.as_slice(), orders.ended), (&[][..], None));
+    link.end_handshake(job.run);
+}
+
+/// An emergency stop in a handshake ends the task at once, but the handshake
+/// holds the PIO module and the port until it has wound down: until then no new
+/// work is taken, and the fleet's next layout does not switch on under it.
+#[test]
+fn an_emergency_stop_in_a_handshake_takes_no_work_until_the_handshake_ends() {
+    let on = layout("f1", 2.0);
+    let new = layout("f1", 5.0);
+    let mut link = ready(&on);
+    let one = take(&mut link, &navigate(&task(1), MISSION, &["B"], &on.0));
+    link.path_driven(one);
+    assert!(link.begin_handshake(one));
+    taken(link.take_init(&pb::InitRobot {
+        layout_current: Some(notice_pb(&new.0)),
+        ..this_boot()
+    }));
+    assert!(!link.receive_layout(&new.0, &new.1).unwrap());
+
+    let stopped = link
+        .take_interrupt(&interrupt(pb::InterruptKind::EmergencyStop, ""))
+        .unwrap();
+    assert_eq!(stopped.ended.unwrap().error, EMERGENCY_STOP);
+    assert_eq!(
+        state(&link).layout_active.unwrap().layout,
+        Some(layout_ref(&on.0)),
+        "the handshake still runs on the layout it began on"
+    );
+    assert!(
+        matches!(link.offer(&navigate(&task(2), MISSION, &["A"], &on.0)), Dispatch::Refuse(ref r) if r == BUSY),
+        "no work while the handshake winds down"
+    );
+
+    link.end_handshake(one);
+    assert_eq!(
+        state(&link).layout_active.unwrap().layout,
+        Some(layout_ref(&new.0))
+    );
+    assert!(matches!(
+        link.offer(&navigate(&task(2), MISSION, &["A"], &new.0)),
+        Dispatch::Take(_)
+    ));
+}
+
+/// Back on its broker after the link dropped, the robot takes the fleet's
+/// handover whole though it comes from the same fleet run: a pause set or a hold
+/// verdict reached while it was off its broker stands it, as the fleet's pause
+/// sent meanwhile was lost with the connection. A copy on the same connection
+/// still sets no hold.
+#[test]
+fn a_handover_after_the_link_dropped_sets_the_hold_though_from_the_same_fleet_run() {
+    let on = layout("f1", 2.0);
+    for paused in [true, false] {
+        let mut link = ready(&on);
+        link.offer(&navigate(&task(1), MISSION, &["B"], &on.0));
+        let handover = || pb::InitRobot {
+            paused,
+            reclaim: vec![pb::ReclaimVerdict {
+                task_id: task(1),
+                action: if paused {
+                    pb::ReclaimAction::Continue
+                } else {
+                    pb::ReclaimAction::Hold
+                }
+                .into(),
+            }],
+            ..this_boot()
+        };
+        link.connection_lost();
+        let orders = taken(link.take_init(&handover()));
+        assert_eq!(orders.robot, [RobotOrder::Hold(true)], "paused {paused}");
+        let again = taken(link.take_init(&handover()));
+        assert!(again.robot.is_empty(), "a copy on the same connection");
+    }
+}
+
+/// A door passed counts its piece driven: standing past the door for more of the
+/// route, the robot reports itself past it, and the fleet's cancel ends the task
+/// at once instead of waiting on a runtime that has nothing left to cancel.
+#[test]
+fn a_door_passed_counts_its_piece_driven() {
+    let on = row("f1");
+    let mut link = ready(&on);
+    let job = job(
+        &mut link,
+        &through_doors(&["A", "B", "C"], &[door("door-1", "B", "C", "RF")], &on.0),
+    );
+    let leg = &job.doors[0];
+    link.piece(job.run, Uuid::new_v4(), leg.through_route_of.clone());
+    link.begin_door(job.run).unwrap();
+    link.door_passed(job.run);
+
+    assert!(
+        frame(&link, idle_automatic(), &ActiveAlarms::NONE).route_next > Some(leg.before),
+        "past the door"
+    );
+    let orders = link
+        .take_interrupt(&interrupt(pb::InterruptKind::CancelTask, &task(1)))
+        .unwrap();
+    assert_eq!(orders.ended.map(|e| e.error), Some(CANCELLED.to_owned()));
+}
+
+/// The work the link tells the host it holds: the task while on it, nothing by
+/// name while a handshake it left winds down, and none once that has ended.
+#[test]
+fn the_work_the_link_holds_names_the_task_and_a_handshake_left_running() {
+    let on = layout("f1", 2.0);
+    let mut link = ready(&on);
+    assert_eq!(link.work(), None);
+    let one = take(&mut link, &navigate(&task(1), MISSION, &["B"], &on.0));
+    assert_eq!(link.work(), Some(task(1)));
+    link.path_driven(one);
+    assert!(link.begin_handshake(one));
+    link.take_interrupt(&interrupt(pb::InterruptKind::EmergencyStop, ""))
+        .unwrap();
+    assert_eq!(link.work(), Some(String::new()), "the handshake still runs");
+    link.end_handshake(one);
+    assert_eq!(link.work(), None);
 }

@@ -365,6 +365,7 @@ fn tuned_robot_starting(
             drive_report: handle.drive_report_rx.clone(),
             field_sets: None,
             alarm_params: crate::alarm_params::AlarmParams::default(),
+            work: tokio::sync::watch::Sender::new(None),
             link: None,
         },
         Brokers {
@@ -793,6 +794,78 @@ fn a_layout_the_handover_names_is_fetched_from_the_fleet_and_driven_on() {
     runtime.block_on(process.shutdown()).unwrap();
 }
 
+/// A layout the robot failed to fetch for a while is fetched as soon as the fleet
+/// names it again, from a fleet that took over say, not once the pause its
+/// failures grew has run out.
+#[test]
+fn a_layout_named_again_is_fetched_at_once_though_its_fetch_waits_out_a_long_pause() {
+    let port = broker();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let robot_id = Uuid::new_v4();
+    let on = layout(2.0);
+    let gone = {
+        let held = runtime
+            .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+            .unwrap();
+        held.local_addr().unwrap()
+    };
+    let files = runtime
+        .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+        .unwrap();
+    let served = files.local_addr().unwrap();
+    runtime.spawn(serve_bundle(files, on.1.clone()));
+    let process = keeping_robot_on(&runtime, robot_id, None, port, Keeps::default());
+    let mut fleet =
+        MqttConduitAdapter::connect("127.0.0.1".to_owned(), port, robot_id, Capabilities::new())
+            .unwrap();
+    let states = fleet.subscribe_state();
+    let announced = fleet
+        .subscribe_announce()
+        .unwrap()
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the robot's announcement");
+    let handover = |epoch: &str, at: std::net::SocketAddr| InitRobot {
+        robot_id,
+        boot_id: announced.boot_id.clone(),
+        fleet_epoch: epoch.into(),
+        reclaim: Vec::new(),
+        layout_current: Some(BundleNotice {
+            url: format!("http://{at}/files/v1/layout/{}", on.0.hash),
+            ..on.0.clone()
+        }),
+        layout_next: None,
+        emergency_stop: false,
+        paused: false,
+        fleet_clock_ms: 0,
+        not_ready: Vec::new(),
+        layout_generation: 0,
+        robot_settings: None,
+        robot_settings_generation: 0,
+    };
+
+    fleet.init(&handover("e1", gone)).unwrap();
+    // Failed at 0, 1, 3 and 7 s, the fetch now waits 8 s more.
+    std::thread::sleep(Duration::from_secs(8));
+    fleet.init(&handover("e2", served)).unwrap();
+    let named = std::time::Instant::now();
+    let planned = LayoutRef {
+        map: on.0.map.clone(),
+        hash: on.0.hash.clone(),
+    };
+    await_state(&states, "on the layout fetched", |s| {
+        s.handover.layout_active
+            == Some(LayoutSlot {
+                layout: Some(planned.clone()),
+            })
+    });
+    assert!(
+        named.elapsed() < Duration::from_secs(4),
+        "fetched {:?} after it was named again",
+        named.elapsed()
+    );
+    runtime.block_on(process.shutdown()).unwrap();
+}
+
 /// What `run` returns, and the top speed `motion` reported while it ran, sampled
 /// every 5 ms.
 fn top_speed_during<T>(
@@ -1089,6 +1162,7 @@ fn every_frame_carries_a_danger_the_safety_loop_holds() {
         drive_report: handle.drive_report_rx.clone(),
         field_sets: None,
         alarm_params: crate::alarm_params::AlarmParams::default(),
+        work: tokio::sync::watch::Sender::new(None),
         link: None,
     };
     let code = codes::HOST_MEMORY_DANGER;

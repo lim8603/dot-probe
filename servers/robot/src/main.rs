@@ -410,7 +410,8 @@ async fn serve(
             .map(|h| (h.attachment_id().to_owned(), h.shared_mode()))
             .collect(),
         liveness.clone(),
-    );
+    )
+    .with_link_work(robot.link_work());
     let host = HostMemory::default();
     let sender = process.async_handle.sender();
     tokio::spawn(host.clone().follow(move |status| {

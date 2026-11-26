@@ -80,9 +80,19 @@ pub struct AssembledRobot {
     /// report; `None` reports none. See ADR-110.
     link:
         Option<tokio::sync::watch::Receiver<Option<probe_fleet_interface_conduit::pb::LinkReport>>>,
+    /// The work its fleet link holds, which the link publishes as it reports;
+    /// stays `None` for a robot without a link.
+    work: tokio::sync::watch::Sender<Option<String>>,
 }
 
 impl AssembledRobot {
+    /// The work the robot's fleet link holds, for the host agent's last check
+    /// before it stops, restarts or updates the robot.
+    #[must_use]
+    pub fn link_work(&self) -> tokio::sync::watch::Receiver<Option<String>> {
+        self.work.subscribe()
+    }
+
     /// Reports the wireless link `link` reads in the state frames, from the next
     /// [`start`](Self::start) on. See ADR-110.
     pub fn reads_link(
@@ -124,6 +134,7 @@ impl AssembledRobot {
             field_sets: fleet.field_sets.map(|sets| *sets),
             alarm_params: self.alarm_params.clone(),
             link: self.link.take(),
+            work: self.work.clone(),
         };
         tracing::info!(
             "fleet link: robot {} via {:?}{}",
@@ -214,6 +225,7 @@ pub async fn assemble(
         alarm_params: crate::alarm_params::AlarmParams::default(),
         fleet,
         link: None,
+        work: tokio::sync::watch::Sender::new(None),
     })
 }
 

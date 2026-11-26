@@ -132,6 +132,8 @@ struct SimRobot {
     dock_off_m: f64,
     /// The runtime never takes a path up.
     refuses_paths: bool,
+    /// The robot's link has left the task the handshake is for.
+    left: bool,
     /// The runtime refuses every path and says so.
     refuses_aloud: bool,
     /// Paths and cancels wait this long in the command queue, in order, before the
@@ -358,6 +360,7 @@ impl SimRobot {
             stops_charge: None,
             on_dock: Vec::new(),
             on_dock_at_paths: Vec::new(),
+            left: false,
             model: DockingModel::default(),
             lift: None,
             path_cycles: 3,
@@ -484,6 +487,7 @@ impl SimRobot {
             stops_charge: self.stops_charge,
             before_entry: self.layer(self.scans, now),
             before_lift: self.layer(self.seats, now),
+            left: self.left,
         }
     }
 
@@ -822,6 +826,41 @@ fn a_pick_docks_takes_the_payload_and_comes_back_to_the_contact_node() {
     assert_eq!(robot.pose, CONTACT);
 }
 
+/// A handshake whose task the robot left to an emergency stop moves nothing once
+/// the stop is reset: no drive into the dock and no transfer, and it ends as
+/// failed where the robot stands.
+#[test]
+fn a_handshake_on_a_task_the_robot_left_moves_nothing_after_the_reset() {
+    let [transfer, _, _] = seeded_bodies();
+    let spec = port(transfer, true);
+    let mut robot = SimRobot::new(&spec, false);
+    let mut work = robot.begin(&step(&spec, TransferDirection::Receive, 0), 0);
+    let mut faulted = false;
+    robot.left = true;
+    robot.duty.fault = probe_robot::RobotFaultState::EmergencyStop;
+    let mut now = 0;
+    for _ in 0..10 {
+        assert!(robot.cycle(&mut work, now, &mut faulted).is_none());
+        now += CYCLE_MS;
+    }
+    robot.duty.fault = probe_robot::RobotFaultState::None;
+    let result = loop {
+        if let Some(result) = robot.cycle(&mut work, now, &mut faulted) {
+            break result;
+        }
+        now += CYCLE_MS;
+        assert!(now < GIVE_UP_MS, "the handshake did not end");
+    };
+
+    assert!(result.is_err(), "{result:?}");
+    assert!(robot.on_dock_at_paths.is_empty(), "never drove");
+    assert!(!robot.loaded, "nothing moved onto the robot");
+    assert!(
+        robot.material.load(Ordering::Acquire),
+        "the payload stays at the port"
+    );
+}
+
 #[test]
 fn the_robot_is_on_the_dock_from_ordering_the_drive_in_until_the_drive_out_is_done() {
     let [transfer, _, _] = seeded_bodies();
@@ -1098,6 +1137,7 @@ fn without_a_tolerance_a_dropped_dock_path_is_no_completion_wherever_the_robot_r
             stops_charge: None,
             before_entry: Layer::Unfitted,
             before_lift: Layer::Unfitted,
+            left: false,
         });
         assert_eq!(
             work.drive.unwrap().progress,
