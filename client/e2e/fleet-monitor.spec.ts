@@ -1183,6 +1183,32 @@ test('monitor - a laden robot without a sensor is marked, and confirming the sam
   await expect(section).toHaveCount(0);
 });
 
+test('monitor - the load cell reads what the fleet judges a working robot carries, and a pick in hand is not empty', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const live = await seedLiveSolution(request, cleanup);
+  let socket: { send(message: string): void } | null = null;
+  // Work picked a payload up: the memory between orders is false, the fleet's judgement present.
+  const working = { ...READY_ROBOT, ...BELOW_MIDDLE, payload_aboard: false, load: null };
+  await page.routeWebSocket(WS_URL, (ws) => {
+    socket = ws;
+    ws.send(frame({ robots: [{ ...working, carrying: 'present' }] }));
+  });
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+  await page.locator('[data-chip="robot"]').click();
+  await page.getByRole('option').filter({ hasText: READY_ROBOT.serial_number }).click();
+
+  const cell = page.locator('[data-popup-gauge="load"]');
+  await expect(cell).toHaveText(ko.popup.loadAboard);
+  socket!.send(frame({ robots: [{ ...working, carrying: 'unknown' }] }));
+  await expect(cell).toHaveText(ko.popup.loadHandling);
+  socket!.send(frame({ robots: [{ ...working, carrying: 'absent' }] }));
+  await expect(cell).toHaveText(ko.popup.loadEmpty);
+});
+
 test('monitor - a robot popup reads its drive limits once for the speed gauge, again only unfolded, and names what set each', async ({
   page,
   request,
@@ -1297,20 +1323,25 @@ test('monitor - a robot carrying out a redirect says where a person sent it, in 
   cleanup,
 }) => {
   const live = await seedLiveSolution(request, cleanup);
+  const sender = '33333333-3333-3333-3333-333333333333';
+  // Who sent it is read by id from the user list, which every signed-in role may read.
+  await page.route(`**/api/v1/users/${sender}`, (route) =>
+    route.fulfill({ json: { id: sender, username: 'kim-operator', role: 'Operator', state: 'Active' } }),
+  );
   await mockFleetSocket(
     page,
-    frame({ robots: [{ ...READY_ROBOT, ...BELOW_MIDDLE, redirect: { place: 'DROP-9', by: 'another-account' } }] }),
+    frame({ robots: [{ ...READY_ROBOT, ...BELOW_MIDDLE, redirect: { place: 'DROP-9', by: sender } }] }),
   );
   await page.goto('/fleet');
   await pickLive(page, live.name);
   await page.locator('[data-chip="robot"]').click();
   await page.getByRole('option').filter({ hasText: READY_ROBOT.serial_number }).click();
 
-  // A place the layout does not name reads by its id; another account reads as another user, not as its id.
+  // A place the layout does not name reads by its id; the sender reads by name, never by id.
   const line = page.locator('[data-popup-redirect]');
   await expect(line).toHaveText('다시 운반 · DROP-9');
   await line.hover();
-  await expect(page.getByRole('tooltip')).toHaveText('다른 사용자가 보냈습니다');
+  await expect(page.getByRole('tooltip')).toHaveText('보낸 사람 kim-operator');
 
   await page.locator('[data-popup-follow]').click();
   const task = page.locator('[data-navigation-task]');
@@ -3227,7 +3258,7 @@ function folded(angle: number): number {
   return Math.atan2(Math.sin(angle), Math.cos(angle));
 }
 
-test('monitor - following a robot keeps it in place, turns the map with its heading, and ends on a drag or Esc', async ({
+test('monitor - following a robot keeps it in place, turns the map with its heading, pauses on a drag, and ends on its button or Esc', async ({
   page,
   request,
   cleanup,
@@ -3292,11 +3323,37 @@ test('monitor - following a robot keeps it in place, turns the map with its head
   await nav.locator('[data-navigation-heading]').click();
   await expect.poll(async () => folded((await mapView(page)).rotation)).toBeCloseTo(1 - Math.PI / 2, 2);
 
-  // A drag means looking elsewhere: the follow ends and the map stands upright again.
+  // A tap on the map is no pick while following: it neither ends the follow nor pauses it.
+  await page.mouse.click(box.x + 120, box.y + 120);
+  await expect(nav).toBeVisible();
+  await expect(nav.locator('[data-navigation-resume]')).toHaveCount(0);
+
+  // A drag means looking elsewhere: the follow pauses where the person left the map, turned as it
+  // was, and a robot driving on does not pull the map back.
   await page.mouse.move(box.x + 200, box.y + 200);
   await page.mouse.down();
   await page.mouse.move(box.x + 320, box.y + 260, { steps: 6 });
   await page.mouse.up();
+  await expect(nav).toBeVisible();
+  const resume = nav.locator('[data-navigation-resume]');
+  await expect(resume).toHaveText(ko.nav.resume);
+  // The pan glides on a moment after the release; where it comes to rest is where the person left it.
+  await pagePoint(page, 0, 0);
+  const left = await mapView(page);
+  expect(folded(left.rotation)).toBeCloseTo(1 - Math.PI / 2, 2);
+  socket!.send(frame({ robots: [{ ...READY_ROBOT, x: 7, y: 3.5, theta: 1 }] }));
+  await expect(nav).toBeVisible();
+  // A follow would take the frame at once; half a second without a move says it did not.
+  await page.waitForTimeout(500);
+  expect((await mapView(page)).x).toBeCloseTo(left.x, 2);
+
+  // One tap brings the map back onto the robot.
+  await resume.click();
+  await expect(resume).toHaveCount(0);
+  await expect.poll(async () => (await mapView(page)).x).toBeCloseTo(7, 2);
+
+  // The end button leaves the mode, and the map stands upright again.
+  await nav.locator('[data-navigation-end]').click();
   await expect(nav).toHaveCount(0);
   await expect.poll(async () => (await mapView(page)).rotation).toBeCloseTo(0, 3);
   await expect(page.getByRole('button', { name: ko.map.fit })).toBeVisible();
@@ -3369,6 +3426,10 @@ test('monitor - while following, the nearest node band says how far the node lie
   const words = (key: 'ahead' | 'toRight', m: string) => ko.nav[key].replace('{{m}}', m);
   await expect(detail).toHaveText(`${words('ahead', '0.20')} · ${words('toRight', '0.10')} · ${ko.nav.headingOk}`);
   await expect(band).toHaveAttribute('data-aligned', 'no');
+  // At 1280 the cards wrap rather than push the band's dial off the map's left edge.
+  const mapBox = (await page.locator('.ol-viewport').first().boundingBox())!;
+  expect((await band.boundingBox())!.x).toBeGreaterThanOrEqual(mapBox.x);
+  await page.screenshot({ path: '../storages/e2e/shots/500/f-manual-1280.png' });
 
   // On the node and facing the way in: the band says both and turns green.
   socket!.send(frame({ robots: [{ ...READY_ROBOT, x: 8.45, y: 1.5, theta: 0.01 }] }));
@@ -3386,10 +3447,66 @@ test('monitor - while following, the nearest node band says how far the node lie
   await expect.poll(async () => (await mapView(page)).x).toBeCloseTo(8.45, 2);
   await page.screenshot({ path: '../storages/e2e/shots/navigation-turn.png' });
 
+  // Driving itself, the robot is lined up by no one: the band names the node alone, and the long
+  // destination beside it wraps whole instead of losing its end.
+  const longPlace = 'SECONDARY-BATTERY_CELL-LINE-07_OUTFEED-PORT';
+  socket!.send(
+    frame({
+      robots: [
+        {
+          ...READY_ROBOT,
+          x: 8.45,
+          y: 1.5,
+          theta: 0.5,
+          mode: 'Automatic',
+          run_state: 'Driving',
+          redirect: { place: longPlace, by: null },
+        },
+      ],
+    }),
+  );
+  await expect(band).toHaveAttribute('data-nearest-brief');
+  await expect(band).toContainText('P2');
+  await expect(detail).toHaveCount(0);
+  const destination = page.locator('[data-navigation-destination]');
+  await expect(destination).toHaveText(longPlace);
+  expect(await destination.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+
   // Without a position there is no node to read against; the lost notice speaks instead.
   socket!.send(frame({ robots: [{ ...READY_ROBOT, x: 0, y: 0, theta: 0, localized: false }] }));
   await expect(page.locator('[data-navigation-lost]')).toHaveText(ko.nav.lost);
   await expect(band).toHaveCount(0);
+});
+
+test('monitor - on a wide screen the followed robot dashboard adds the alarm in words and where the robot stands', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  await page.setViewportSize({ width: 2560, height: 1000 });
+  const live = await seedLiveSolution(request, cleanup);
+  await mockFleetSocket(
+    page,
+    frame({
+      robots: [{ ...READY_ROBOT, x: 8.45, y: 1.5, theta: Math.PI / 2, payload_aboard: true, load: true }],
+      alarms: [PAYLOAD_MISSING_ALARM],
+    }),
+  );
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+  await page.locator('[data-chip="robot"]').click();
+  await page.getByRole('option').filter({ hasText: READY_ROBOT.serial_number }).click();
+  await page.locator('[data-popup-follow]').click();
+
+  const roomy = page.locator('[data-navigation-dashboard] [data-dashboard-roomy]');
+  await expect(roomy).toBeVisible();
+  await expect(roomy.locator('[data-dashboard-alarm]')).toHaveText(ko.alarm.message.robot_payload_mismatch_missing);
+  await expect(roomy.locator('[data-dashboard-pose]')).toHaveText(
+    ko.popup.poseAt.replace('{{x}}', '8.45').replace('{{y}}', '1.50').replace('{{deg}}', '90'),
+  );
+  // Beside those lines the cells keep their words whole.
+  const alarmCell = page.locator('[data-navigation-dashboard] [data-popup-gauge="alarm"] p');
+  expect(await alarmCell.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
 });
 
 /**

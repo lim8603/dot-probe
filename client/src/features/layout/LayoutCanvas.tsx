@@ -402,7 +402,7 @@ export interface LayoutCanvasProps {
   follow?: MapFollow | null;
   /** Px the caller's own chrome covers at the bottom while following, on top of `bottomClearance`. */
   followBottomClearance?: number;
-  /** A person dragged the map with one finger or the mouse while following: the caller ends it. */
+  /** A person dragged the map with one finger or the mouse while following: the caller pauses it. */
   onFollowBreak?: () => void;
   /**
    * A robot's menu was asked for on its marker: a right click, or a long press on a touch screen.
@@ -425,7 +425,19 @@ export interface MapFollow {
   theta: number;
   /** Turn the map so the robot faces up; otherwise north stays up. */
   headingUp: boolean;
+  /**
+   * A person moved the map to look elsewhere: the view stays where they left it, turned as it was,
+   * until the follow resumes and glides back to the robot.
+   */
+  paused?: boolean;
 }
+
+/**
+ * Px a pointer may move and still be a tap. A finger on a touch screen trembles more than a mouse,
+ * and a tap read as a drag would pause a follow or drop a pick; a mouse keeps OpenLayers' one pixel.
+ */
+const TAP_TOLERANCE_PX =
+  typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches ? 8 : 1;
 
 /** Metres per pixel a follow starts at: node numbers and link arrows read at this scale. */
 const FOLLOW_RESOLUTION = 0.01;
@@ -795,6 +807,7 @@ export default function LayoutCanvas({
   const handlersRef = useRef({ onSelect, onSelectRobot, onPickPoint, onDrawZone, onReshapeZone, onReshapeCurve, onPlace, onMove, onSelectMany, onMoveMany, onLink, onAddPort, onMeasure, onPointerMove, onResolutionChange, onViewReady, onFollowBreak, onRobotMenu });
   // Whether a follow is on, read by the map's drag listener, which is attached once.
   const followingRef = useRef(false);
+  const followPausedRef = useRef(false);
   useEffect(() => {
     docRef.current = doc;
     selectedRef.current = selection;
@@ -944,6 +957,7 @@ export default function LayoutCanvas({
       // Only the follow turns the map. A person's twist (two fingers, Alt+Shift drag) would tilt it with
       // nothing on screen to turn it back, and on a touch screen a pinch twists by accident.
       interactions: defaultInteractions({ altShiftDragRotate: false, pinchRotate: false }),
+      moveTolerance: TAP_TOLERANCE_PX,
       layers: [
         tileLayer,
         placeholderLayer,
@@ -1066,10 +1080,10 @@ export default function LayoutCanvas({
       map.addOverlay(overlay);
     }
 
-    // A one-pointer drag while following means the person wants to look elsewhere: the follow ends and
-    // the same drag pans on. A pinch (two pointers) only zooms and keeps the follow.
+    // A one-pointer drag while following means the person wants to look elsewhere: the caller pauses
+    // the follow and the same drag pans on. A pinch (two pointers) only zooms and keeps the follow.
     map.on('pointerdrag', (event) => {
-      if (followingRef.current && (event.activePointers?.length ?? 1) === 1) {
+      if (followingRef.current && !followPausedRef.current && (event.activePointers?.length ?? 1) === 1) {
         handlersRef.current.onFollowBreak?.();
       }
     });
@@ -1976,7 +1990,9 @@ export default function LayoutCanvas({
   const followY = follow?.at?.[1] ?? null;
   const followTheta = follow?.theta ?? 0;
   const followHeadingUp = follow?.headingUp ?? false;
-  // The first update after a change of follow or heading glides there; the 5 Hz updates after it jump.
+  const followPaused = follow?.paused ?? false;
+  followPausedRef.current = followPaused;
+  // The first update after a change of follow, heading or pause glides there; the 5 Hz updates after it jump.
   const followGlideRef = useRef(false);
 
   // Entering a follow: padding that puts the robot low on the screen, a scale at which node numbers
@@ -2009,7 +2025,7 @@ export default function LayoutCanvas({
 
   useEffect(() => {
     followGlideRef.current = true;
-  }, [followHeadingUp]);
+  }, [followHeadingUp, followPaused]);
 
   // The latest robot pose and heading choice, and whether an update already waits for the view to
   // come to rest.
@@ -2023,9 +2039,9 @@ export default function LayoutCanvas({
   useEffect(() => {
     followLatestRef.current = { x: followX, y: followY, theta: followTheta, headingUp: followHeadingUp };
     const map = mapRef.current;
-    if (!map || !followOn) return;
+    if (!map || !followOn || followPaused) return;
     const apply = () => {
-      if (!followingRef.current || mapRef.current !== map) return;
+      if (!followingRef.current || followPausedRef.current || mapRef.current !== map) return;
       const view = map.getView();
       if (view.getAnimating() || view.getInteracting()) {
         if (!followWaitingRef.current) {
@@ -2060,7 +2076,7 @@ export default function LayoutCanvas({
       if (rotation !== current) view.setRotation(rotation);
     };
     apply();
-  }, [followOn, followX, followY, followTheta, followHeadingUp]);
+  }, [followOn, followX, followY, followTheta, followHeadingUp, followPaused]);
 
   // Layer visibility mirrors the panel toggles.
   useEffect(() => {

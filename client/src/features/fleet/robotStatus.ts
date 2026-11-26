@@ -1,6 +1,6 @@
 import { color } from '../../theme/tokens';
 import { alarmGradeRank } from './fleetSlice';
-import type { AlarmLive, Robot, RobotStatus } from './fleetTypes';
+import type { AlarmLive, CarryingLive, Robot, RobotStatus } from './fleetTypes';
 
 /**
  * Roster status to palette tone, the single table for every robot status chip.
@@ -198,6 +198,23 @@ export function gaugeScale(limit: number | null, ceiling: number | null): { end:
   const end = known(ceiling) ? (known(limit) ? Math.max(ceiling, limit) : ceiling) : known(limit) ? limit : null;
   const mark = end !== null && known(limit) && limit < end ? limit / end : null;
   return { end, mark };
+}
+
+/**
+ * What the dashboard's load cell says. The fleet's judgement of what the robot carries now comes
+ * first: its memory between orders turns false the moment work picks a payload up, so reading the
+ * memory alone showed a loaded robot as empty. `handling` = a pick or a drop in hand, where neither
+ * word is true yet. A frame recorded before the judgement reads the memory, else the robot's sensor
+ * (`fallback`); `null` = nothing known.
+ */
+export function loadReading(
+  carrying: CarryingLive | undefined,
+  fallback: boolean | null,
+): 'aboard' | 'empty' | 'handling' | null {
+  if (carrying === 'present') return 'aboard';
+  if (carrying === 'absent') return 'empty';
+  if (carrying === 'unknown') return 'handling';
+  return fallback === null ? null : fallback ? 'aboard' : 'empty';
 }
 
 /** Speed in m/s with two decimals, unsigned: the dial reads how fast, not which way. */

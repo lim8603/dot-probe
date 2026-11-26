@@ -51,10 +51,28 @@ function AlignDial({ near, color }: { near: NearestNode; color: string }) {
  * the robot by hand reads it beside the robot, since nothing on the floor shows the nodes. Once the
  * robot is within the node's arrival radius and faces the way in within the fleet's tolerance, the
  * band says both in words and turns green.
+ *
+ * `brief` = the robot drives itself: the readings change every moment and no one lines it up by
+ * them, so the band names the node alone and takes only the width of its words.
  */
-export default function NearestNodeBand({ near }: { near: NearestNode }) {
+export default function NearestNodeBand({ near, brief = false }: { near: NearestNode; brief?: boolean }) {
   const { t } = useTranslation('fleet');
   const theme = useTheme();
+  if (brief) {
+    return (
+      <Paper
+        elevation={0}
+        data-nearest-node={near.id}
+        data-nearest-brief
+        sx={{ ...mapSurface, px: 2, py: 1.25, flex: 'none', display: 'flex', flexDirection: 'column', justifyContent: 'center' }}
+      >
+        <Typography sx={{ fontSize: fs.label, fontWeight: 600, color: 'text.secondary' }}>{t('nav.nearest')}</Typography>
+        <Typography noWrap sx={{ fontSize: fs.pageTitle, fontWeight: 700, lineHeight: 1.2, fontVariantNumeric: 'tabular-nums' }}>
+          {near.label}
+        </Typography>
+      </Paper>
+    );
+  }
   const color = near.aligned ? theme.palette.success.main : theme.palette.primary.main;
   const metres = (value: number) => Math.abs(value).toFixed(2);
   const degrees = Math.round((Math.abs(near.turn) * 180) / Math.PI);
@@ -77,8 +95,9 @@ export default function NearestNodeBand({ near }: { near: NearestNode }) {
         ...mapSurface,
         px: 2,
         py: 1.25,
-        flex: 1,
-        // The distances are what a person lines the robot up by, so the cards beside give way first.
+        // The distances are what a person lines the robot up by, so the cards beside give way first;
+        // past its words the band leaves the width to the destination.
+        flex: '0 1 auto',
         minWidth: 300,
         display: 'flex',
         alignItems: 'center',

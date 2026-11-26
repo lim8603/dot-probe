@@ -30,6 +30,7 @@ import { mapPopover, mapPopoverScroll } from '../layout/mapChrome';
 import { alarmSentence } from './alarmText';
 import { FOCUS_RING, buttonProps } from '../../components/keyboard';
 import { ROBOT_KINDS, robotKindOf } from '../master/robotKind';
+import { useUserName } from '../auth/userNames';
 
 const NO_ALARMS: readonly AlarmLive[] = [];
 
@@ -50,17 +51,12 @@ function popupNotice(theme: Theme) {
   } as const;
 }
 
-/**
- * A redirect the robot carries out, as the popup names it.
- *
- * The fleet sends the sender's user id, and the user list is an administrator's read, so the console
- * names only the signed-in person; anyone else reads as another user rather than as an id.
- */
+/** A redirect the robot carries out, as the popup names it. */
 export interface PopupRedirect {
   /** The place's name, or its id when unnamed. */
   place: string;
-  /** The signed-in person's own name, `'other'` for another account, `null` when not recorded. */
-  sender: { name: string } | 'other' | null;
+  /** The sender's user id, read as a name here; `null` when the fleet did not record who. */
+  by: string | null;
 }
 
 export interface RobotPopupProps {
@@ -191,6 +187,7 @@ export default function RobotPopup({
   const { t } = useTranslation('fleet');
   const { t: tSolution } = useTranslation('solution');
   const theme = useTheme();
+  const senderName = useUserName(redirect?.by ?? null);
   const [settling, setSettling] = useState<boolean | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -293,11 +290,12 @@ export default function RobotPopup({
           {redirect && (
             <Tooltip
               title={
-                redirect.sender === null
+                redirect.by === null
                   ? t('popup.redirectByUnknown')
-                  : redirect.sender === 'other'
-                    ? t('popup.redirectByOther')
-                    : t('popup.redirectBy', { name: redirect.sender.name })
+                  : t('popup.redirectBy', {
+                      // While the name is on its way, or when it could not be read, the id is not shown.
+                      name: senderName === undefined ? '…' : (senderName ?? t('popup.unknownUser')),
+                    })
               }
             >
               <Stack direction="row" alignItems="center" spacing={0.75} data-popup-redirect sx={{ minWidth: 0 }}>

@@ -943,8 +943,8 @@ export default function FleetView() {
   // not collide with OpenLayers' pan gesture.
   const [seeding, setSeeding] = useState<{ robotId: string; label: string; anchor: Pose | null } | null>(null);
   // Navigation mode: the map rides on one robot, picked from its popup or menu. It holds while that
-  // robot stays the selected one; picking anything else ends it.
-  const [follow, setFollow] = useState<{ robotId: string; headingUp: boolean } | null>(null);
+  // robot stays the selected one; picking anything else ends it. A drag of the map pauses it.
+  const [follow, setFollow] = useState<{ robotId: string; headingUp: boolean; paused: boolean } | null>(null);
   const [seedError, setSeedError] = useState<string | null>(null);
 
   // A robot's menu starts it on a robot not yet picked, so the robot is picked with it.
@@ -1028,11 +1028,21 @@ export default function FleetView() {
   const startFollow = useCallback(
     (robotId: string) => {
       dispatch(robotSelected(robotId));
-      setFollow((current) => ({ robotId, headingUp: current?.headingUp ?? true }));
+      setFollow((current) => ({ robotId, headingUp: current?.headingUp ?? true, paused: false }));
     },
     [dispatch],
   );
   const endFollow = useCallback(() => setFollow(null), []);
+  // A drag to look elsewhere pauses the follow rather than ending it: the person beside the robot
+  // comes back with one tap, and only the end button or Esc leaves the mode.
+  const pauseFollow = useCallback(
+    () => setFollow((current) => (current && !current.paused ? { ...current, paused: true } : current)),
+    [],
+  );
+  const resumeFollow = useCallback(
+    () => setFollow((current) => (current?.paused ? { ...current, paused: false } : current)),
+    [],
+  );
   const setFollowHeadingUp = useCallback(
     (headingUp: boolean) => setFollow((current) => (current ? { ...current, headingUp } : null)),
     [],
@@ -1385,6 +1395,8 @@ export default function FleetView() {
             onFollow={startFollow}
             onFollowHeadingUp={setFollowHeadingUp}
             onFollowEnd={endFollow}
+            onFollowPause={pauseFollow}
+            onFollowResume={resumeFollow}
           />
           {/* Live Rewind: the bar is always shown, the past overlay only during rewind. */}
           {frame && playClock && <RewindModeOverlay clockText={playClock} />}

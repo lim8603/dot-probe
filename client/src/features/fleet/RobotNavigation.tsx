@@ -2,15 +2,27 @@ import { Box, Button, IconButton, Paper, Stack, ToggleButton, ToggleButtonGroup,
 import { alpha } from '@mui/material/styles';
 import { Add as ZoomInIcon, Close as CloseIcon, Remove as ZoomOutIcon } from '../../components/icons';
 import { useTranslation } from 'react-i18next';
+import { Fragment, useEffect, useRef } from 'react';
 
 import { fs } from '../../theme/tokens';
 import { MAP_INSET, mapNotice, mapSurface } from '../layout/mapChrome';
 import type { AlarmLive, Robot } from './fleetTypes';
 import type { RobotPayload } from './payloadMemory';
 import type { LiveDriveLimits } from './driveLimitsLive';
-import { RobotDashboard, RobotStateChips } from './RobotDashboard';
+import { DASHBOARD_CONTAINER, RobotDashboard, RobotStateChips } from './RobotDashboard';
 import NearestNodeBand from './NearestNodeBand';
+import { modeIsTrustworthy } from './robotStatus';
 import type { NearestNode } from './nearestNode';
+
+/** A place name that may break after its hyphens and underscores first, where its parts join. */
+function breakable(text: string) {
+  return text.split(/(?<=[-_])/).map((part, i) => (
+    <Fragment key={i}>
+      {i > 0 && <wbr />}
+      {part}
+    </Fragment>
+  ));
+}
 
 /**
  * What the robot is doing now, between where it stands and how it is: where a person sent its payload
@@ -40,16 +52,24 @@ function TaskCard({
     <Paper
       elevation={0}
       data-navigation-task={redirected ? 'redirect' : moving ? 'moving' : robot.currentTask ? 'in-place' : 'none'}
-      sx={{ ...mapSurface, px: 2, py: 1.25, flex: '0 1 240px', minWidth: 140, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}
+      // The destination takes the width left over and is the largest word along the bottom; a long
+      // name wraps whole rather than losing its end, which is what tells two places apart.
+      sx={{ ...mapSurface, px: 2, py: 1.25, flex: '1 1 240px', minWidth: 140, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}
     >
       <Typography sx={{ fontSize: fs.label, fontWeight: 600, color: 'text.secondary' }}>
         {redirected ? t('nav.task.redirectTo') : moving ? t('nav.task.to') : t('nav.task.title')}
       </Typography>
       <Typography
-        noWrap
-        sx={{ fontSize: moving ? fs.kpi : fs.body, fontWeight: moving ? 700 : 600, lineHeight: 1.2, color: moving || robot.currentTask ? 'text.primary' : 'text.secondary' }}
+        data-navigation-destination
+        sx={{
+          fontSize: moving ? fs.kpi : fs.body,
+          fontWeight: moving ? 700 : 600,
+          lineHeight: 1.2,
+          overflowWrap: 'anywhere',
+          color: moving || robot.currentTask ? 'text.primary' : 'text.secondary',
+        }}
       >
-        {main}
+        {main ? breakable(main) : main}
       </Typography>
     </Paper>
   );
@@ -58,7 +78,10 @@ function TaskCard({
 /** Height of every control here: the screen is held beside the robot and worked with a finger. */
 const TOUCH = 48;
 
-/** Px the dashboard takes at the bottom of the map, so the canvas keeps the robot above it. */
+/**
+ * Px the cards take at the bottom of the map in one row, so the canvas keeps the robot above them;
+ * the navigation reports the measured height once drawn, as a narrow map wraps them onto two rows.
+ */
 export const NAVIGATION_BOTTOM_PX = 96;
 
 /**
@@ -83,8 +106,16 @@ export default function RobotNavigation({
   near = null,
   destination = null,
   redirectPlace = null,
+  onBottomHeight,
+  paused = false,
+  onResume,
 }: {
   robot: Robot;
+  /** A drag moved the map off the robot; the follow waits for {@link onResume}. */
+  paused?: boolean;
+  onResume?: () => void;
+  /** Px the bottom cards take now, measured; the map keeps the followed robot above them. */
+  onBottomHeight?: (px: number) => void;
   /** Name of the node the robot's route ends at; `null` when it has no route. */
   destination?: string | null;
   /** Name of the place a person sent the robot's held payload to, while it carries that out. */
@@ -105,6 +136,16 @@ export default function RobotNavigation({
   bottomClearance: number;
 }) {
   const { t } = useTranslation('fleet');
+  // Only a mode the robot reports for sure folds the band: an unknown one may be a person placing it.
+  const drivesItself = modeIsTrustworthy(robot.runState) && robot.mode === 'Automatic';
+  const bottomRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const row = bottomRef.current;
+    if (!row || !onBottomHeight || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => onBottomHeight(Math.ceil(row.getBoundingClientRect().height)));
+    observer.observe(row);
+    return () => observer.disconnect();
+  }, [onBottomHeight]);
   return (
     <Box data-navigation sx={{ position: 'absolute', inset: 0, pointerEvents: 'none', '& > *': { pointerEvents: 'auto' } }}>
       <Stack
@@ -132,6 +173,17 @@ export default function RobotNavigation({
           </Typography>
           <RobotStateChips robot={robot} namesAutomatic />
         </Paper>
+        {/* The map was moved to look elsewhere: one tap brings it back onto the robot, as in a map app. */}
+        {paused && onResume && (
+          <Button
+            variant="contained"
+            onClick={onResume}
+            data-navigation-resume
+            sx={{ minHeight: TOUCH, px: 2.5, fontSize: fs.body, fontWeight: 700, flex: 'none' }}
+          >
+            {t('nav.resume')}
+          </Button>
+        )}
         <Box sx={{ flex: 1, pointerEvents: 'none' }} />
         <ToggleButtonGroup
           exclusive
@@ -212,13 +264,38 @@ export default function RobotNavigation({
             <Typography sx={{ fontSize: fs.body, fontWeight: 600 }}>{t('nav.lost')}</Typography>
           </Paper>
         )}
-        <Stack direction="row" spacing={1.5} alignItems="stretch" sx={{ width: '100%', justifyContent: 'flex-end' }}>
-          {poseKnown && near && <NearestNodeBand near={near} />}
+        {/*
+         * One row where the map is wide enough; a narrow map wraps the cards onto a second row rather
+         * than pushing the band's dial off the left edge, which is what a person lines the robot by.
+         */}
+        <Stack
+          ref={bottomRef}
+          direction="row"
+          useFlexGap
+          flexWrap="wrap"
+          spacing={1.5}
+          alignItems="stretch"
+          data-navigation-bottom
+          sx={{ width: '100%', justifyContent: 'flex-end' }}
+        >
+          {poseKnown && near && <NearestNodeBand near={near} brief={drivesItself} />}
           <TaskCard robot={robot} destination={destination} redirectPlace={redirectPlace} />
+          {/* A container: the dashboard shows more once it has the room, wherever the screen is wide. */}
           <Paper
             elevation={0}
             data-navigation-dashboard
-            sx={{ ...mapSurface, px: 2, py: 1.25, flex: '0 1 420px', minWidth: 320, maxWidth: '100%', display: 'flex', alignItems: 'center' }}
+            sx={{
+              ...mapSurface,
+              px: 2,
+              py: 1.25,
+              flex: '1 1 420px',
+              minWidth: 320,
+              maxWidth: 760,
+              display: 'flex',
+              alignItems: 'center',
+              containerType: 'inline-size',
+              containerName: DASHBOARD_CONTAINER,
+            }}
           >
             <RobotDashboard robot={robot} alarm={alarm} payload={payload} loadDriveLimits={loadDriveLimits} />
           </Paper>

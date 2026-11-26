@@ -16,8 +16,23 @@ import type { AlarmLive, Robot } from './fleetTypes';
 import type { RobotPayload } from './payloadMemory';
 import type { LiveDriveLimits } from './driveLimitsLive';
 import SpeedGauge from './SpeedGauge';
-import { STATUS_TONE, alarmGradeMark, modeIsTrustworthy, modeMark, soloModeMark, poseSource } from './robotStatus';
+import {
+  STATUS_TONE,
+  alarmGradeMark,
+  loadReading,
+  modeIsTrustworthy,
+  modeMark,
+  soloModeMark,
+  poseSource,
+} from './robotStatus';
 import { fs } from '../../theme/tokens';
+import { alarmSentence } from './alarmText';
+
+/** A heading in radians as whole degrees, −179 to 180, as a person reads a compass turn. */
+function headingDegrees(theta: number): number {
+  const deg = Math.round((theta * 180) / Math.PI) % 360;
+  return deg > 180 ? deg - 360 : deg <= -180 ? deg + 360 : deg;
+}
 
 type SpeedScale = { limit: number | null; ceiling: number | null };
 
@@ -52,6 +67,15 @@ function useSpeedScale(
   // A value read for the previous robot or load is not shown while the next read is on its way.
   return load && read?.key === readKey ? read.scale : NO_SCALE;
 }
+
+/**
+ * The CSS container a roomy dashboard sits in. Inside it, past {@link ROOMY_PX}, the dashboard adds
+ * the alarm's sentence and the robot's coordinates; anywhere else (the popup) it stays the four cells.
+ */
+export const DASHBOARD_CONTAINER = 'robot-dashboard';
+
+/** Width of the dashboard's container from which the sentence and coordinates fit beside the cells. */
+const ROOMY_PX = 640;
 
 /**
  * One dashboard cell: a glyph and a short value that names itself ("82%", "Localized", "No alarm"),
@@ -111,9 +135,10 @@ export function RobotDashboard({
 }) {
   const { t } = useTranslation('fleet');
   const theme = useTheme();
+  // A payload picked or dropped, or an alarm grade raised or cleared, changes the limit: read again.
   const speedScale = useSpeedScale(
     loadDriveLimits,
-    `${robot.robotId}:${String(robot.payloadAboard)}:${String(robot.load)}`,
+    [robot.robotId, robot.payloadAboard, robot.load, robot.carrying, alarm?.grade].map(String).join(':'),
   );
   const battery = robot.battery === null ? null : Math.round(robot.battery * 100);
   const batteryColor =
@@ -134,9 +159,10 @@ export function RobotDashboard({
       : theme.palette.probe.warningText;
   const pose = poseSource(robot);
   const PoseIcon = pose === 'localized' ? PoseFixedIcon : pose === 'seed' ? PoseSeedIcon : PoseOffIcon;
+  // The alarm in words: beside the cells where there is room, in the cell's tooltip where there is not.
+  const sentence = alarm ? alarmSentence(t, alarm.code, alarm.params, alarm.message) : null;
   const mismatch = payload !== null && payload.mismatch !== null;
-  // The load cell reads the fleet's memory, which is what decides the robot's next work.
-  const aboard = payload ? payload.aboard : (robot.payloadAboard ?? robot.load ?? null);
+  const load = loadReading(robot.carrying, payload ? payload.aboard : (robot.payloadAboard ?? robot.load ?? null));
 
   return (
     <Stack direction="row" alignItems="center" spacing={1.5} sx={{ minWidth: 0 }}>
@@ -149,6 +175,8 @@ export function RobotDashboard({
           rowGap: 0.75,
           flex: 1,
           minWidth: 0,
+          // Beside the sentence and coordinates the cells keep their words whole; those lines give way.
+          [`@container ${DASHBOARD_CONTAINER} (min-width: ${ROOMY_PX}px)`]: { flex: '0 0 auto' },
         }}
       >
         <Gauge
@@ -174,21 +202,51 @@ export function RobotDashboard({
           value={
             mismatch
               ? t('payload.mismatchChip')
-              : aboard === null
+              : load === null
                 ? '—'
-                : t(aboard ? 'popup.loadAboard' : 'popup.loadEmpty')
+                : t(load === 'aboard' ? 'popup.loadAboard' : load === 'empty' ? 'popup.loadEmpty' : 'popup.loadHandling')
           }
+          valueData={{ 'data-load': mismatch ? 'mismatch' : (load ?? 'unknown') }}
           valueColor={mismatch ? theme.palette.warning.dark : undefined}
         />
         <Gauge
           gauge="alarm"
           icon={WarningIcon}
           iconColor={alarmColor}
-          label={t('popup.alarm')}
+          label={sentence ?? t('popup.alarm')}
           value={alarmMark ? t(alarmMark.labelKey) : alarm ? alarm.grade : t('popup.noAlarm')}
           valueColor={alarmText}
         />
       </Box>
+      {/* Only with the room for it: what the alarm says in words, and where the robot stands. */}
+      <Stack
+        spacing={0.5}
+        data-dashboard-roomy
+        sx={{
+          display: 'none',
+          [`@container ${DASHBOARD_CONTAINER} (min-width: ${ROOMY_PX}px)`]: { display: 'flex' },
+          flex: '1 1 0',
+          minWidth: 0,
+        }}
+      >
+        {sentence && (
+          <Typography data-dashboard-alarm sx={{ fontSize: fs.caption, fontWeight: 600, color: alarmText }}>
+            {sentence}
+          </Typography>
+        )}
+        {robot.livePose && (
+          <Typography
+            data-dashboard-pose
+            sx={{ fontSize: fs.caption, color: 'text.secondary', fontVariantNumeric: 'tabular-nums' }}
+          >
+            {t('popup.poseAt', {
+              x: robot.livePose.x.toFixed(2),
+              y: robot.livePose.y.toFixed(2),
+              deg: headingDegrees(robot.livePose.theta),
+            })}
+          </Typography>
+        )}
+      </Stack>
     </Stack>
   );
 }

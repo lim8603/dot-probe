@@ -1,6 +1,7 @@
 import { createAsyncThunk, createSlice, type PayloadAction } from '@reduxjs/toolkit';
 import { apiClient } from '../../api/client';
 import { ApiError } from '../../api/types';
+import { forgetUserNames } from './userNames';
 import { isSupportedLanguage, type SupportedLanguage } from '../../i18n';
 import {
   normalizeRole,
@@ -142,6 +143,7 @@ export const logout = createAsyncThunk<void, void, { state: { auth: AuthState } 
         .post('/auth/logout', undefined, { headers: { Authorization: `Bearer ${token}` } })
         .catch(() => undefined);
     }
+    forgetUserNames();
     dispatch(authSlice.actions.loggedOut());
   },
 );
