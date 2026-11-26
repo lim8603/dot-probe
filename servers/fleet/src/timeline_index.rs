@@ -80,9 +80,30 @@ pub struct ListedRow {
     pub row: IndexRow,
 }
 
+/// One wall-clock bucket of a marks read: how many events fell in it, the
+/// highest alarm grade among them, and the one event that stands for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MarkBucket {
+    /// 0-based bucket from the window's start.
+    pub index: u32,
+    /// Events in the bucket, `AlarmCleared` left out.
+    pub count: u64,
+    /// Highest alarm grade in the bucket; `None` when it holds no graded alarm.
+    pub top_grade: Option<String>,
+    /// The highest-graded event, the latest of them on a tie.
+    pub event: ListedRow,
+}
+
+/// Rank of an alarm grade, lowest first; `0` for none or one not known.
+#[cfg(feature = "serve")]
+const GRADE_RANK_SQL: &str = "CASE grade WHEN 'Caution' THEN 1 WHEN 'Warning' THEN 2 \
+     WHEN 'Danger' THEN 3 WHEN 'Emergency' THEN 4 WHEN 'Critical' THEN 5 ELSE 0 END";
+
 #[cfg(feature = "serve")]
 mod store {
-    use super::{GradeCount, IndexRow, ListPage, ListedRow, Throughput};
+    use super::{
+        GRADE_RANK_SQL, GradeCount, IndexRow, ListPage, ListedRow, MarkBucket, Throughput,
+    };
     use rusqlite::{Connection, params};
 
     /// The ops-event index over a `SQLite` table (ADR-056). Holds one connection;
@@ -300,6 +321,65 @@ mod store {
                 None
             };
             Ok(ListPage { rows, next_cursor })
+        }
+
+        /// Events in `[from_ms, to_ms)` gathered into buckets of `bucket_ms`
+        /// wall time from `from_ms`: the marks a rewind track draws, one read
+        /// however long the track. Empty buckets are left out; `AlarmCleared`
+        /// rows are not counted, as in [`Self::summary`].
+        ///
+        /// # Errors
+        /// Returns the `rusqlite` error if the query fails.
+        pub fn marks(
+            &self,
+            from_ms: u64,
+            to_ms: u64,
+            bucket_ms: u64,
+        ) -> Result<Vec<MarkBucket>, rusqlite::Error> {
+            // One aggregate picks each bucket's event: SQLite takes the bare
+            // columns from the row holding the single MAX(). The key ranks by
+            // grade, then by id, which grows with time.
+            const RANK_STEP: i64 = 1_000_000_000_000_000;
+            let sql = format!(
+                "SELECT (wall_ms - ?1) / ?3 AS bucket, COUNT(*),
+                        MAX(({GRADE_RANK_SQL}) * {RANK_STEP} + id),
+                        id, wall_ms, sim_ms, kind, category, grade, robot_id, detail, code, params
+                 FROM ops_events
+                 WHERE wall_ms >= ?1 AND wall_ms < ?2 AND kind <> 'AlarmCleared'
+                 GROUP BY bucket
+                 ORDER BY bucket"
+            );
+            let mut stmt = self.conn.prepare(&sql)?;
+            let mapped = stmt.query_map(params![from_ms, to_ms, bucket_ms.max(1)], |row| {
+                let key: i64 = row.get(2)?;
+                let grade: Option<String> = row.get(8)?;
+                Ok(MarkBucket {
+                    index: u32::try_from(row.get::<_, i64>(0)?.max(0)).unwrap_or(u32::MAX),
+                    count: row.get::<_, i64>(1)?.max(0).unsigned_abs(),
+                    top_grade: if key >= RANK_STEP {
+                        grade.clone()
+                    } else {
+                        None
+                    },
+                    event: ListedRow {
+                        id: row.get(3)?,
+                        row: IndexRow {
+                            wall_ms: row.get::<_, i64>(4)?.max(0).unsigned_abs(),
+                            sim_ms: row.get::<_, i64>(5)?.max(0).unsigned_abs(),
+                            kind: row.get(6)?,
+                            category: row.get(7)?,
+                            grade,
+                            robot_id: row.get(9)?,
+                            detail: row.get(10)?,
+                            code: row.get(11)?,
+                            params: row
+                                .get::<_, Option<String>>(12)?
+                                .and_then(|raw| serde_json::from_str(&raw).ok()),
+                        },
+                    },
+                })
+            })?;
+            mapped.collect()
         }
 
         /// Drop rows older than `cutoff_ms` (wall time): the retention prune.

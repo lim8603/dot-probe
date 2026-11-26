@@ -82,8 +82,12 @@ pub enum RecorderError {
 struct OpenSegment {
     writer: mcap::Writer<BufWriter<File>>,
     part_path: PathBuf,
-    final_path: PathBuf,
+    /// `rewind-<seq>-<opened>`: the sealed name adds the run and wall span.
+    stem: String,
     opened_mono_ms: u64,
+    /// Frame wall-clock ms of the first and last entry.
+    wall_span: Option<(u64, u64)>,
+    clock: SegmentClock,
     /// kind → channel id, so repeated kinds don't re-negotiate with the writer.
     channels: HashMap<String, u16>,
     sequence: u32,
@@ -94,21 +98,140 @@ struct OpenSegment {
 /// wall clock did not jump.
 #[derive(Clone, Copy, Debug)]
 pub struct Now {
-    /// Unix epoch ms.
+    /// Unix epoch ms: the batch's frame wall clock, so the recording and the
+    /// frames it holds tell one time.
     pub wall_ms: u64,
     /// Monotonic ms since the recorder started.
     pub mono_ms: u64,
 }
 
-/// A segment file's name: `rewind-<seq>-<wall ms>.mcap`, or the older
-/// `rewind-<wall ms>.mcap`, read as sequence 0 (every such file predates the
-/// numbered ones).
+/// Name of the MCAP metadata record a sealed segment carries: its run, its
+/// wall-clock span and its wall-to-sim clock table (see [`SegmentClock`]).
+pub(crate) const SEGMENT_METADATA: &str = "probe.rewind";
+/// Least wall time (ms) between two pairs of a segment's clock table.
+pub(crate) const CLOCK_SAMPLE_MS: u64 = 1_000;
+
+/// What a segment file's name says of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SegmentName {
+    /// Order among segments; 0 for the older unnumbered ones.
+    pub seq: u64,
+    /// Wall-clock ms the segment was opened, which retention ages it by.
+    pub opened_ms: u64,
+    /// The run and the frame wall-clock span, written when the segment was
+    /// sealed; `None` for an older name or a crash leftover.
+    pub sealed: Option<SealedSpan>,
+}
+
+/// The run and wall-clock span a sealed segment's name carries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SealedSpan {
+    /// The run: the number of the first segment it opened.
+    pub run_id: u64,
+    /// Frame wall-clock ms of its first entry.
+    pub wall_from_ms: u64,
+    /// Frame wall-clock ms of its last entry.
+    pub wall_to_ms: u64,
+}
+
+/// A segment file's name: `rewind-<seq>-<opened>-r<run>-<wall from>-<wall
+/// to>.mcap` once sealed, `rewind-<seq>-<opened>.mcap` before this recorder
+/// named runs or for a crash leftover, or the older `rewind-<opened>.mcap`,
+/// read as sequence 0 (every such file predates the numbered ones).
 #[must_use]
-pub(crate) fn parse_segment_name(name: &str, suffix: &str) -> Option<(u64, u64)> {
+pub(crate) fn parse_segment_name(name: &str, suffix: &str) -> Option<SegmentName> {
     let stem = name.strip_prefix(SEGMENT_PREFIX)?.strip_suffix(suffix)?;
-    match stem.split_once('-') {
-        Some((seq, wall)) => Some((seq.parse().ok()?, wall.parse().ok()?)),
-        None => Some((0, stem.parse().ok()?)),
+    let parts: Vec<&str> = stem.split('-').collect();
+    let number = |s: &str| s.parse::<u64>().ok();
+    match parts.as_slice() {
+        [opened] => Some(SegmentName {
+            seq: 0,
+            opened_ms: number(opened)?,
+            sealed: None,
+        }),
+        [seq, opened] => Some(SegmentName {
+            seq: number(seq)?,
+            opened_ms: number(opened)?,
+            sealed: None,
+        }),
+        [seq, opened, run, from, to] => Some(SegmentName {
+            seq: number(seq)?,
+            opened_ms: number(opened)?,
+            sealed: Some(SealedSpan {
+                run_id: number(run.strip_prefix('r')?)?,
+                wall_from_ms: number(from)?,
+                wall_to_ms: number(to)?,
+            }),
+        }),
+        _ => None,
+    }
+}
+
+/// A segment's wall-to-sim clock table: `(sim ms, frame wall ms)` pairs, at
+/// least [`CLOCK_SAMPLE_MS`] of wall time apart, the last entry's pair last.
+///
+/// The sim clock advances by fixed ticks, so under load or while paused it
+/// drifts from the wall clock: a wall time is turned into the sim time a
+/// window reads by this table, not by a straight line across the segment.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SegmentClock(pub Vec<(u64, u64)>);
+
+impl SegmentClock {
+    /// Notes the pair of an appended batch. The last pair always stands for
+    /// the latest batch; it is kept, and a new last pair begun, once it lies
+    /// [`CLOCK_SAMPLE_MS`] past the pair before it.
+    pub(crate) fn note(&mut self, sim_ms: u64, wall_ms: u64) {
+        let n = self.0.len();
+        if n >= 2 && self.0[n - 1].1 < self.0[n - 2].1.saturating_add(CLOCK_SAMPLE_MS) {
+            self.0[n - 1] = (sim_ms, wall_ms);
+        } else {
+            self.0.push((sim_ms, wall_ms));
+        }
+    }
+
+    /// The table as the metadata record holds it: `sim:wall` pairs joined by
+    /// `;`.
+    #[must_use]
+    pub(crate) fn encode(&self) -> String {
+        self.0
+            .iter()
+            .map(|(sim, wall)| format!("{sim}:{wall}"))
+            .collect::<Vec<_>>()
+            .join(";")
+    }
+
+    /// Reads [`Self::encode`]'s text; `None` when any pair does not parse.
+    #[must_use]
+    pub(crate) fn decode(text: &str) -> Option<Self> {
+        if text.is_empty() {
+            return Some(Self::default());
+        }
+        text.split(';')
+            .map(|pair| {
+                let (sim, wall) = pair.split_once(':')?;
+                Some((sim.parse().ok()?, wall.parse().ok()?))
+            })
+            .collect::<Option<Vec<_>>>()
+            .map(Self)
+    }
+
+    /// The sim time at `wall_ms`: interpolated between the pairs around it,
+    /// held at the nearest end outside them. `None` for an empty table.
+    #[must_use]
+    pub(crate) fn sim_at(&self, wall_ms: u64) -> Option<u64> {
+        let first = *self.0.first()?;
+        let i = self.0.partition_point(|&(_, wall)| wall <= wall_ms);
+        if i == 0 {
+            return Some(first.0);
+        }
+        let (sim0, wall0) = self.0[i - 1];
+        let Some(&(sim1, wall1)) = self.0.get(i) else {
+            return Some(sim0);
+        };
+        let span = wall1.saturating_sub(wall0).max(1);
+        let into = wall_ms.saturating_sub(wall0).min(span);
+        let sim = u128::from(sim1.saturating_sub(sim0)) * u128::from(into) / u128::from(span);
+        Some(sim0.saturating_add(u64::try_from(sim).unwrap_or(u64::MAX)))
     }
 }
 
@@ -121,6 +244,8 @@ pub struct SegmentRecorder {
     cfg: RecorderConfig,
     open: Option<OpenSegment>,
     next_seq: u64,
+    /// This run's name: the number of the first segment it opens.
+    run_id: u64,
     /// The first reading, which retention measures the wall clock against.
     anchor: Option<Now>,
 }
@@ -139,6 +264,7 @@ impl SegmentRecorder {
             cfg,
             open: None,
             next_seq,
+            run_id: next_seq,
             anchor: None,
         })
     }
@@ -152,7 +278,7 @@ impl SegmentRecorder {
                 let name = e.file_name();
                 parse_segment_name(name.to_str()?, CLOSED_SUFFIX)
             })
-            .map(|(seq, _)| seq)
+            .map(|name| name.seq)
             .max()
     }
 
@@ -227,12 +353,23 @@ impl SegmentRecorder {
             seg.writer
                 .write_to_known_channel(&header, entry.payload.as_bytes())?;
         }
+        seg.wall_span = Some(
+            seg.wall_span
+                .map_or((wall_now_ms, wall_now_ms), |(from, to)| {
+                    (from, to.max(wall_now_ms))
+                }),
+        );
+        if let Some(last) = batch.last() {
+            seg.clock.note(last.sim_time_ms, wall_now_ms);
+        }
         Ok(())
     }
 
-    /// Seal the open segment: write the summary (the chunk index that makes it
-    /// seekable), flush, and rename `.part` → `.mcap`. The rename is the
-    /// "closed" declaration the replay side keys on.
+    /// Seal the open segment: write its run, wall span and clock table (the
+    /// [`SEGMENT_METADATA`] record), the summary (the chunk index that makes it
+    /// seekable), flush, and rename `.part` → `.mcap` under a name that carries
+    /// the run and the wall span. The rename is the "closed" declaration the
+    /// replay side keys on.
     ///
     /// # Errors
     /// On encoding or filesystem failure.
@@ -241,11 +378,25 @@ impl SegmentRecorder {
             return Ok(());
         };
         let mut writer = seg.writer;
+        let (wall_from, wall_to) = seg.wall_span.unwrap_or_default();
+        writer.write_metadata(&mcap::records::Metadata {
+            name: SEGMENT_METADATA.to_string(),
+            metadata: BTreeMap::from([
+                ("run_id".to_string(), self.run_id.to_string()),
+                ("wall_from_ms".to_string(), wall_from.to_string()),
+                ("wall_to_ms".to_string(), wall_to.to_string()),
+                ("clock".to_string(), seg.clock.encode()),
+            ]),
+        })?;
         writer.finish()?;
         let mut inner = writer.into_inner();
         inner.flush()?;
         drop(inner);
-        fs::rename(&seg.part_path, &seg.final_path)?;
+        let final_path = self.cfg.dir.join(format!(
+            "{}-r{:010}-{wall_from:013}-{wall_to:013}{CLOSED_SUFFIX}",
+            seg.stem, self.run_id
+        ));
+        fs::rename(&seg.part_path, &final_path)?;
         Ok(())
     }
 
@@ -255,15 +406,16 @@ impl SegmentRecorder {
         let stem = format!("{SEGMENT_PREFIX}{:010}-{:013}", self.next_seq, now.wall_ms);
         self.next_seq += 1;
         let part_path = self.cfg.dir.join(format!("{stem}{OPEN_SUFFIX}"));
-        let final_path = self.cfg.dir.join(format!("{stem}{CLOSED_SUFFIX}"));
         let writer = mcap::WriteOptions::new()
             .compression(Some(mcap::Compression::Zstd))
             .create(BufWriter::new(File::create(&part_path)?))?;
         self.open = Some(OpenSegment {
             writer,
             part_path,
-            final_path,
+            stem,
             opened_mono_ms: now.mono_ms,
+            wall_span: None,
+            clock: SegmentClock::default(),
             channels: HashMap::new(),
             sequence: 0,
         });
@@ -281,7 +433,8 @@ impl SegmentRecorder {
         for entry in entries.flatten() {
             let name = entry.file_name();
             let Some(name) = name.to_str() else { continue };
-            let Some((_, opened_ms)) = parse_segment_name(name, CLOSED_SUFFIX) else {
+            let Some(SegmentName { opened_ms, .. }) = parse_segment_name(name, CLOSED_SUFFIX)
+            else {
                 continue;
             };
             let retention_ms = self
@@ -301,9 +454,12 @@ impl SegmentRecorder {
     }
 }
 
+/// One tick's batch and the wall clock its frame carries.
+type Batch = (Vec<StreamEvent>, u64);
+
 /// Handle the tick loop records through — a bounded, non-blocking send.
 pub struct RecorderHandle {
-    tx: tokio::sync::mpsc::Sender<Vec<StreamEvent>>,
+    tx: tokio::sync::mpsc::Sender<Batch>,
     sealed: tokio::sync::oneshot::Receiver<()>,
     first_seq: u64,
 }
@@ -317,11 +473,12 @@ impl RecorderHandle {
         self.first_seq
     }
 
-    /// Offer one tick's batch; `false` means the recorder is backed up or
-    /// gone and this tick will be missing from the recording.
+    /// Offer one tick's batch with its frame's wall clock (`wall_ms`); `false`
+    /// means the recorder is backed up or gone and this tick will be missing
+    /// from the recording.
     #[must_use]
-    pub fn try_record(&self, batch: Vec<StreamEvent>) -> bool {
-        self.tx.try_send(batch).is_ok()
+    pub fn try_record(&self, batch: Vec<StreamEvent>, wall_ms: u64) -> bool {
+        self.tx.try_send((batch, wall_ms)).is_ok()
     }
 
     /// Stop recording and wait until the open segment is sealed.
@@ -344,15 +501,15 @@ impl RecorderHandle {
 pub fn spawn(cfg: RecorderConfig) -> Result<RecorderHandle, RecorderError> {
     let mut recorder = SegmentRecorder::new(cfg)?;
     let first_seq = recorder.next_seq;
-    let (tx, mut rx) = tokio::sync::mpsc::channel::<Vec<StreamEvent>>(RECORD_BUFFER);
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<Batch>(RECORD_BUFFER);
     let (sealed_tx, sealed) = tokio::sync::oneshot::channel();
     let started = std::time::Instant::now();
     std::thread::Builder::new()
         .name("rewind-recorder".into())
         .spawn(move || {
-            while let Some(batch) = rx.blocking_recv() {
+            while let Some((batch, wall_ms)) = rx.blocking_recv() {
                 let now = Now {
-                    wall_ms: wall_now_ms(),
+                    wall_ms,
                     mono_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
                 };
                 if let Err(e) = recorder.append(&batch, now) {
@@ -370,13 +527,6 @@ pub fn spawn(cfg: RecorderConfig) -> Result<RecorderHandle, RecorderError> {
         sealed,
         first_seq,
     })
-}
-
-/// Unix epoch ms — the same reading `build_update` stamps frames with.
-fn wall_now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
 #[cfg(test)]
@@ -437,7 +587,8 @@ mod tests {
         assert_eq!(
             names,
             vec![
-                "rewind-0000000001-0000000001000.mcap".to_string(),
+                "rewind-0000000001-0000000001000-r0000000001-0000000001000-0000000001500.mcap"
+                    .to_string(),
                 "rewind-0000000002-0000000002100.mcap.part".to_string(),
             ]
         );
@@ -469,7 +620,11 @@ mod tests {
         .expect("append");
         rec.close_segment().expect("seal");
 
-        let bytes = fs::read(dir.join("rewind-0000000001-0000000005000.mcap")).expect("read");
+        let bytes =
+            fs::read(dir.join(
+                "rewind-0000000001-0000000005000-r0000000001-0000000005000-0000000005000.mcap",
+            ))
+            .expect("read");
         let messages: Vec<_> = mcap::MessageStream::new(&bytes)
             .expect("stream")
             .collect::<Result<_, _>>()
@@ -527,8 +682,10 @@ mod tests {
         assert_eq!(
             names(&dir),
             vec![
-                "rewind-0000000001-0000010000000.mcap".to_string(),
-                "rewind-0000000002-0000006400000.mcap".to_string(),
+                "rewind-0000000001-0000010000000-r0000000001-0000010000000-0000010000000.mcap"
+                    .to_string(),
+                "rewind-0000000002-0000006400000-r0000000001-0000006400000-0000006400000.mcap"
+                    .to_string(),
             ],
             "sequence order, although the second wall stamp is an hour earlier"
         );
@@ -572,7 +729,11 @@ mod tests {
         assert!(names(&dir).contains(&"rewind-0000000008-0000000000500.mcap.part".to_string()));
         assert_eq!(
             parse_segment_name("rewind-0000000001000.mcap", CLOSED_SUFFIX),
-            Some((0, 1_000))
+            Some(SegmentName {
+                seq: 0,
+                opened_ms: 1_000,
+                sealed: None,
+            })
         );
     }
 
@@ -585,5 +746,68 @@ mod tests {
         let _rec = SegmentRecorder::new(cfg(&dir, 1_000, u64::MAX)).expect("new");
 
         assert_eq!(names(&dir), vec!["rewind-0000000000123.mcap".to_string()]);
+    }
+
+    /// A sealed segment names its run and the frame wall span of its entries,
+    /// and carries the wall-to-sim table: one pair a second at most, the last
+    /// batch's pair last, though the sim clock fell behind the wall clock.
+    #[test]
+    fn a_sealed_segment_carries_its_run_wall_span_and_clock_table() {
+        let dir = scratch("clock");
+        let mut rec = SegmentRecorder::new(cfg(&dir, u64::MAX, u64::MAX)).expect("new");
+        for (sim, wall) in [(0, 10_000), (200, 10_200), (400, 11_100), (500, 12_500)] {
+            rec.append(&[entry(sim, "Frame", "{}")], at(wall))
+                .expect("append");
+        }
+        rec.close_segment().expect("seal");
+
+        let name = &names(&dir)[0];
+        let parsed = parse_segment_name(name, CLOSED_SUFFIX).expect("parses");
+        assert_eq!(parsed.seq, 1);
+        assert_eq!(
+            parsed.sealed,
+            Some(SealedSpan {
+                run_id: 1,
+                wall_from_ms: 10_000,
+                wall_to_ms: 12_500,
+            })
+        );
+        let bytes = fs::read(dir.join(name)).expect("read");
+        let summary = mcap::Summary::read(&bytes)
+            .expect("parse")
+            .expect("summary");
+        let index = summary
+            .metadata_indexes
+            .iter()
+            .find(|m| m.name == SEGMENT_METADATA)
+            .expect("metadata index");
+        let record = mcap::read::metadata(&bytes, index).expect("metadata");
+        let clock = SegmentClock::decode(&record.metadata["clock"]).expect("clock");
+        assert_eq!(clock.0, vec![(0, 10_000), (400, 11_100), (500, 12_500)]);
+        assert_eq!(clock.sim_at(10_550), Some(200));
+        assert_eq!(clock.sim_at(9_000), Some(0), "held at the first pair");
+        assert_eq!(clock.sim_at(20_000), Some(500), "held at the last pair");
+    }
+
+    /// A recorder started again opens a new run, named by its first segment.
+    #[test]
+    fn a_restarted_recorder_names_a_new_run() {
+        let dir = scratch("runs");
+        let mut first = SegmentRecorder::new(cfg(&dir, u64::MAX, u64::MAX)).expect("first");
+        first
+            .append(&[entry(0, "Frame", "{}")], at(1_000))
+            .expect("append");
+        first.close_segment().expect("seal");
+        let mut second = SegmentRecorder::new(cfg(&dir, u64::MAX, u64::MAX)).expect("second");
+        second
+            .append(&[entry(0, "Frame", "{}")], at(9_000))
+            .expect("append");
+        second.close_segment().expect("seal");
+        let runs: Vec<u64> = names(&dir)
+            .iter()
+            .filter_map(|n| parse_segment_name(n, CLOSED_SUFFIX)?.sealed)
+            .map(|s| s.run_id)
+            .collect();
+        assert_eq!(runs, vec![1, 2]);
     }
 }

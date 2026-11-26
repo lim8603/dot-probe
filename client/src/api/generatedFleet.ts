@@ -385,6 +385,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/rewind/marks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `GET /rewind/marks` — the events along a wall-clock track, in buckets
+         *     (ADR-042).
+         * @description Read from the ops-history index, so it spans every run on the track and
+         *     stays the same size however long the track. Same bearer credential as the
+         *     manifest.
+         */
+        get: operations["rewind_marks_doc"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/rewind/window": {
         parameters: {
             query?: never;
@@ -1608,6 +1631,7 @@ export interface components {
         };
         /** @description Response of `GET /rewind/manifest` — the recording's shape, not its bytes. */
         RewindManifest: {
+            current_run?: null | components["schemas"]["RewindRun"];
             /**
              * Format: int32
              * @description Span (seconds) a `window` request gets when it names none.
@@ -1623,8 +1647,83 @@ export interface components {
              * @description Largest span (seconds) a `window` request may name.
              */
             max_span_secs: number;
+            /**
+             * Format: int64
+             * @description How long the recording is kept (seconds): the length of the track.
+             *     `null` when the retention setting is not served.
+             */
+            retention_secs?: number | null;
             /** @description Closed segments, oldest first (wall order). */
             segments: components["schemas"]["RewindSegment"][];
+        };
+        /** @description One bucket of [`RewindMarks`]. */
+        RewindMarkBucket: {
+            /**
+             * Format: int64
+             * @description Events in the bucket (`AlarmCleared` not counted).
+             */
+            count: number;
+            /**
+             * @description The event that stands for the bucket: the highest-graded, the latest
+             *     of them on a tie.
+             */
+            event: components["schemas"]["TimelineRow"];
+            /**
+             * Format: int32
+             * @description 0-based bucket from the track's start.
+             */
+            index: number;
+            /**
+             * @description Highest alarm grade in the bucket (`Caution` < `Warning` < `Danger` <
+             *     `Emergency` < `Critical`); `null` when it holds no graded alarm.
+             */
+            top_grade?: string | null;
+        };
+        /**
+         * @description Response of `GET /rewind/marks` — the events along a wall-clock track,
+         *     gathered into buckets so the read stays the same size however long the
+         *     track (ADR-042).
+         */
+        RewindMarks: {
+            /**
+             * Format: int64
+             * @description Wall-clock length (ms) of one bucket; bucket `i` starts at
+             *     `from_wall_ms + i * bucket_ms`.
+             */
+            bucket_ms: number;
+            /** @description Buckets holding events, oldest first; empty ones are left out. */
+            buckets: components["schemas"]["RewindMarkBucket"][];
+        };
+        /**
+         * @description The run recording now, as `GET /rewind/manifest` reports it: known before
+         *     it has sealed a segment.
+         */
+        RewindRun: {
+            /**
+             * Format: int64
+             * @description The run's name, as its segments' `run_id` will carry it.
+             */
+            run_id: number;
+            /**
+             * Format: int64
+             * @description Sim ms of its first frame.
+             */
+            sim_from_ms: number;
+            /**
+             * Format: int64
+             * @description Sim ms of its latest frame.
+             */
+            sim_reached_ms: number;
+            /**
+             * Format: int64
+             * @description Frame wall-clock ms of its first frame.
+             */
+            wall_from_ms: number;
+            /**
+             * Format: int64
+             * @description Frame wall-clock ms of its latest frame.
+             */
+            wall_reached_ms: number;
         };
         /**
          * @description One closed recording segment in `GET /rewind/manifest` (ADR-042) — the
@@ -1643,8 +1742,15 @@ export interface components {
              * @description Recording run this segment belongs to (0-based, wall order). The sim
              *     clock restarts with the server, so sim ranges repeat across runs — a
              *     window request is resolved within the **latest** run that covers it.
+             *     Not a name: use `run_id`.
              */
             run: number;
+            /**
+             * Format: int64
+             * @description The run's name: the number of the first segment it opened. It stays
+             *     when retention deletes the run's earlier segments, where `run` shifts.
+             */
+            run_id: number;
             /**
              * @description Whether the segment carries a summary index (chunk-seekable). A crash
              *     leftover adopted without one is still replayable, just linearly.
@@ -1662,9 +1768,21 @@ export interface components {
             sim_to_ms: number;
             /**
              * Format: int64
-             * @description Wall-clock ms when the segment was opened (from the file name).
+             * @description Frame wall-clock ms of the segment's first entry: where it starts on a
+             *     wall-clock track.
+             */
+            wall_from_ms: number;
+            /**
+             * Format: int64
+             * @description Wall-clock ms when the segment was opened (from the file name). Not for
+             *     placing it: `wall_from_ms` is.
              */
             wall_start_ms: number;
+            /**
+             * Format: int64
+             * @description Frame wall-clock ms of the segment's last entry.
+             */
+            wall_to_ms: number;
         };
         /**
          * @description Response of `GET /rewind/window?at_ms&span_secs` — the frames and events
@@ -1677,6 +1795,17 @@ export interface components {
              *     first.
              */
             entries: components["schemas"]["RewindEntry"][];
+            /**
+             * Format: int64
+             * @description The run that answered a wall-clock request; `null` where no run was
+             *     recording then, and for a sim-time request.
+             */
+            run_id?: number | null;
+            /**
+             * Format: int64
+             * @description The sim time a wall-clock request's start fell on in that run.
+             */
+            sim_from_ms?: number | null;
             /**
              * @description True when the byte budget cut the window short — the client should ask
              *     again from the last entry it got instead of assuming full coverage
@@ -3249,11 +3378,68 @@ export interface operations {
             };
         };
     };
-    rewind_window_doc: {
+    rewind_marks_doc: {
         parameters: {
             query: {
-                /** @description Playback head (sim ms, inclusive window start) */
-                at_ms: number;
+                /** @description Track start (frame wall-clock ms, inclusive) */
+                from_wall_ms: number;
+                /** @description Track end (frame wall-clock ms, exclusive) */
+                to_wall_ms: number;
+                /** @description Buckets across the track; absent = 500, clamped to 1..=2000 */
+                buckets?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Buckets holding events, oldest first: count, highest alarm grade, and the event that stands for each. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RewindMarks"];
+                };
+            };
+            /** @description `to_wall_ms` is not after `from_wall_ms` */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing, invalid, or non-access bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The index could not be read */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Ops-history indexing not configured */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    rewind_window_doc: {
+        parameters: {
+            query?: {
+                /** @description Playback head as sim ms (inclusive window start); one of this and `at_wall_ms` */
+                at_ms?: number;
+                /** @description Playback head as frame wall-clock ms: names the run recording then; one of this and `at_ms` */
+                at_wall_ms?: number;
                 /** @description Window length in seconds; absent = the manifest's `default_span_secs`, clamped to 1..=`max_span_secs` */
                 span_secs?: number;
             };
@@ -3263,7 +3449,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Entries in `[at_ms, at_ms + span]`, oldest first. `truncated` = the byte budget cut the window short. */
+            /** @description Entries in `[at_ms, at_ms + span]`, oldest first. `truncated` = the byte budget cut the window short. A wall-clock request no run was recording at is empty. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -3271,6 +3457,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["RewindWindow"];
                 };
+            };
+            /** @description Neither or both of `at_ms` and `at_wall_ms` */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Missing, invalid, or non-access bearer token */
             401: {

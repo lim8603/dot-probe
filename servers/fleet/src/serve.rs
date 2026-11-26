@@ -438,6 +438,9 @@ pub struct FleetServerHandle {
     /// The furthest sim time (ms) the loop has ticked to. Raised only: the sim
     /// clock never steps back within a run.
     pub reached_ms: Arc<std::sync::atomic::AtomicU64>,
+    /// The run's wall-to-sim clock, noted from every frame: where a rewind
+    /// window's wall time falls in this run before its segments are sealed.
+    pub clock: Arc<crate::replay::RunClock>,
 }
 
 /// Opens a conduit channel to one robot, addressed by its master-data id
@@ -618,6 +621,8 @@ pub fn spawn_fleet_loop(
     let tick_times = runtime.tick_times();
     let reached_ms = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let loop_reached = Arc::clone(&reached_ms);
+    let clock = Arc::new(crate::replay::RunClock::default());
+    let loop_clock = Arc::clone(&clock);
 
     // Decoupled publisher: own the stream in a separate task fed by a bounded
     // mpsc, so the tick loop only does a non-blocking `try_send`.
@@ -743,6 +748,7 @@ pub fn spawn_fleet_loop(
             enrich_events(&runtime, &mut fresh);
 
             let update = build_update(&runtime, report.sim_time_ms, fresh);
+            loop_clock.note(update.sim_time_ms, update.wall_time_ms);
             part.end(Phase::FanoutBuild);
             let part = Lap::start(tick_times.as_ref());
             // Serialized once for every reader of the frame: the rewind batch
@@ -794,7 +800,7 @@ pub fn spawn_fleet_loop(
                         } else {
                             std::mem::take(&mut batch)
                         };
-                        let accepted = rec.try_record(own);
+                        let accepted = rec.try_record(own, update.wall_time_ms);
                         if let Some(stalled) = recording.observe(accepted, Instant::now()) {
                             if stalled {
                                 tracing::warn!(
@@ -898,6 +904,7 @@ pub fn spawn_fleet_loop(
         layout_rollout,
         estop_latch,
         reached_ms,
+        clock,
     }
 }
 
@@ -3691,6 +3698,9 @@ pub struct RunInfo {
     /// The furthest sim time (ms) the run has ticked to: which run a rewind
     /// window's sim time names.
     pub reached_ms: Arc<std::sync::atomic::AtomicU64>,
+    /// The run's wall-to-sim clock: which run and sim time a rewind window's
+    /// wall time names.
+    pub clock: Arc<crate::replay::RunClock>,
 }
 
 impl Default for RunInfo {
@@ -3706,6 +3716,7 @@ impl Default for RunInfo {
             layout_rollout: Arc::default(),
             estop_latch: Arc::default(),
             reached_ms: Arc::default(),
+            clock: Arc::default(),
         }
     }
 }
@@ -3748,6 +3759,10 @@ pub fn ws_router(
         .route(
             "/rewind/window",
             get(rewind_window_handler).options(rewind_preflight),
+        )
+        .route(
+            "/rewind/marks",
+            get(rewind_marks_handler).options(rewind_preflight),
         )
         .route(
             "/timeline/summary",
@@ -5223,25 +5238,26 @@ async fn timeline_list_handler(
     let body = crate::wire::TimelineList {
         window_from_ms: from_ms,
         window_to_ms: to_ms,
-        rows: page
-            .rows
-            .into_iter()
-            .map(|r| crate::wire::TimelineRow {
-                id: r.id,
-                wall_ms: r.row.wall_ms,
-                sim_ms: r.row.sim_ms,
-                kind: r.row.kind,
-                category: r.row.category,
-                grade: r.row.grade,
-                robot_id: r.row.robot_id,
-                detail: r.row.detail,
-                code: r.row.code,
-                params: r.row.params,
-            })
-            .collect(),
+        rows: page.rows.into_iter().map(timeline_row).collect(),
         next_cursor: page.next_cursor,
     };
     with_cors(axum::Json(body).into_response())
+}
+
+/// An index row as the ops-history list and the rewind marks send it.
+fn timeline_row(r: crate::timeline_index::ListedRow) -> crate::wire::TimelineRow {
+    crate::wire::TimelineRow {
+        id: r.id,
+        wall_ms: r.row.wall_ms,
+        sim_ms: r.row.sim_ms,
+        kind: r.row.kind,
+        category: r.row.category,
+        grade: r.row.grade,
+        robot_id: r.row.robot_id,
+        detail: r.row.detail,
+        code: r.row.code,
+        params: r.row.params,
+    }
 }
 
 // ── Retention settings (ADR-056) ─────────────────────────────────────────────
@@ -5843,6 +5859,9 @@ async fn rewind_manifest_handler(State(state): State<WsState>, headers: HeaderMa
             .map(|s| crate::wire::RewindSegment {
                 file: s.file,
                 wall_start_ms: s.wall_start_ms,
+                wall_from_ms: s.wall_from_ms,
+                wall_to_ms: s.wall_to_ms,
+                run_id: s.run_id,
                 sim_from_ms: s.sim_from_ms,
                 sim_to_ms: s.sim_to_ms,
                 entries: s.entries,
@@ -5853,6 +5872,17 @@ async fn rewind_manifest_handler(State(state): State<WsState>, headers: HeaderMa
         has_live_tail: state.stream.is_some(),
         default_span_secs: REWIND_WINDOW_DEFAULT_SPAN_SECS,
         max_span_secs: REWIND_WINDOW_MAX_SPAN_SECS,
+        current_run: state.run.clock.view().map(|clock| crate::wire::RewindRun {
+            run_id: state.first_segment_seq,
+            wall_from_ms: clock.first.1,
+            sim_from_ms: clock.first.0,
+            wall_reached_ms: clock.latest.1,
+            sim_reached_ms: clock.latest.0,
+        }),
+        retention_secs: state
+            .retention
+            .as_ref()
+            .map(|r| r.rewind_hours().saturating_mul(3_600)),
     };
     with_cors(axum::Json(manifest).into_response())
 }
@@ -5860,11 +5890,40 @@ async fn rewind_manifest_handler(State(state): State<WsState>, headers: HeaderMa
 /// Query of `GET /rewind/window` — a playback head and an optional span.
 #[derive(serde::Deserialize)]
 struct RewindWindowQuery {
-    /// Window start (sim ms, inclusive).
-    at_ms: u64,
+    /// Window start (sim ms, inclusive), within the run [`window_source`]
+    /// resolves. One of this and `at_wall_ms`.
+    ///
+    /// [`window_source`]: crate::replay::window_source
+    at_ms: Option<u64>,
+    /// Window start as a frame wall-clock ms: names one run, whose sim time
+    /// there starts the window. One of this and `at_ms`.
+    at_wall_ms: Option<u64>,
     /// Window length (seconds); absent = [`REWIND_WINDOW_DEFAULT_SPAN_SECS`],
     /// clamped to 1..=[`REWIND_WINDOW_MAX_SPAN_SECS`].
     span_secs: Option<u32>,
+}
+
+impl RewindWindowQuery {
+    /// The window's start; `None` unless exactly one of the two is named.
+    fn start(&self) -> Option<crate::replay::WindowStart> {
+        match (self.at_ms, self.at_wall_ms) {
+            (Some(at_ms), None) => Some(crate::replay::WindowStart::Sim(at_ms)),
+            (None, Some(wall_ms)) => Some(crate::replay::WindowStart::Wall(wall_ms)),
+            _ => None,
+        }
+    }
+}
+
+/// This run as a wall-clock seek sees it; `None` before its first frame.
+fn current_run(state: &WsState) -> Option<crate::replay::CurrentRun> {
+    state
+        .run
+        .clock
+        .view()
+        .map(|clock| crate::replay::CurrentRun {
+            run_id: state.first_segment_seq,
+            clock,
+        })
 }
 
 /// Serve `GET /rewind/window` (ADR-042): the server seeks — the summary
@@ -5889,22 +5948,39 @@ async fn rewind_window_handler(
         .span_secs
         .unwrap_or(REWIND_WINDOW_DEFAULT_SPAN_SECS)
         .clamp(1, REWIND_WINDOW_MAX_SPAN_SECS);
-    let at_ms = query.at_ms;
-    let end_ms = at_ms.saturating_add(u64::from(span_secs).saturating_mul(1_000));
+    let span_ms = u64::from(span_secs).saturating_mul(1_000);
+    let Some(start) = query.start() else {
+        return with_cors(
+            (
+                StatusCode::BAD_REQUEST,
+                "name the window start by one of at_ms and at_wall_ms",
+            )
+                .into_response(),
+        );
+    };
 
     let first_seq = state.first_segment_seq;
     let reached_ms = state
         .run
         .reached_ms
         .load(std::sync::atomic::Ordering::Relaxed);
+    let current = current_run(&state);
     let closed = tokio::task::spawn_blocking(move || {
         let segments = crate::replay::scan(&dir);
-        let source = crate::replay::window_source(&segments, first_seq, reached_ms, at_ms, end_ms);
+        let (source, at_ms, seek) = crate::replay::resolve_window(
+            &segments,
+            first_seq,
+            reached_ms,
+            current.as_ref(),
+            start,
+            span_ms,
+        );
+        let end_ms = at_ms.saturating_add(span_ms);
         crate::replay::read_closed_window(&source.segments, at_ms, end_ms, REWIND_WINDOW_MAX_BYTES)
-            .map(|slice| (slice, source.live_tail))
+            .map(|slice| (slice, source.live_tail, at_ms, end_ms, seek))
     })
     .await;
-    let (mut slice, live_tail) = match closed {
+    let (mut slice, live_tail, at_ms, end_ms, seek) = match closed {
         Ok(Ok(parts)) => parts,
         Ok(Err(e)) => {
             tracing::warn!("/rewind/window read failed: {e}");
@@ -5960,8 +6036,85 @@ async fn rewind_window_handler(
             })
             .collect(),
         truncated: slice.truncated,
+        run_id: seek.map(|s| s.run_id),
+        sim_from_ms: seek.map(|s| s.sim_ms),
     };
     with_cors(axum::Json(window).into_response())
+}
+
+/// Buckets a `GET /rewind/marks` request gets when it names none.
+const REWIND_MARKS_DEFAULT_BUCKETS: u32 = 500;
+/// Most buckets a `GET /rewind/marks` request may name.
+const REWIND_MARKS_MAX_BUCKETS: u32 = 2_000;
+
+/// Query of `GET /rewind/marks` — a wall-clock track and how finely to bucket it.
+#[derive(serde::Deserialize)]
+struct RewindMarksQuery {
+    /// Track start (frame wall-clock ms, inclusive).
+    from_wall_ms: u64,
+    /// Track end (frame wall-clock ms, exclusive).
+    to_wall_ms: u64,
+    /// Buckets across the track; absent = [`REWIND_MARKS_DEFAULT_BUCKETS`],
+    /// clamped to 1..=[`REWIND_MARKS_MAX_BUCKETS`].
+    buckets: Option<u32>,
+}
+
+/// Serve `GET /rewind/marks` (ADR-042): the events along a wall-clock track in
+/// buckets, read from the ops-history index (ADR-056), which already holds
+/// every event with its frame wall clock and grade. The read is the same size
+/// however long the track, and covers every run on it.
+async fn rewind_marks_handler(
+    State(state): State<WsState>,
+    Query(query): Query<RewindMarksQuery>,
+    headers: HeaderMap,
+) -> AxumResponse {
+    let db = match timeline_gate(&state, &headers) {
+        Ok(db) => db,
+        Err(refused) => return refused,
+    };
+    let (from_ms, to_ms) = (query.from_wall_ms, query.to_wall_ms);
+    if to_ms <= from_ms {
+        return with_cors(
+            (
+                StatusCode::BAD_REQUEST,
+                "to_wall_ms must be after from_wall_ms",
+            )
+                .into_response(),
+        );
+    }
+    let buckets = query
+        .buckets
+        .unwrap_or(REWIND_MARKS_DEFAULT_BUCKETS)
+        .clamp(1, REWIND_MARKS_MAX_BUCKETS);
+    let bucket_ms = (to_ms - from_ms).div_ceil(u64::from(buckets)).max(1);
+    let marks = match tokio::task::spawn_blocking(move || {
+        crate::timeline_index::TimelineIndex::open(&db)?.marks(from_ms, to_ms, bucket_ms)
+    })
+    .await
+    {
+        Ok(Ok(marks)) => marks,
+        Ok(Err(e)) => {
+            tracing::warn!("/rewind/marks query failed: {e}");
+            return with_cors((StatusCode::INTERNAL_SERVER_ERROR, "query failed").into_response());
+        }
+        Err(e) => {
+            tracing::warn!("/rewind/marks task failed: {e}");
+            return with_cors((StatusCode::INTERNAL_SERVER_ERROR, "query failed").into_response());
+        }
+    };
+    let body = crate::wire::RewindMarks {
+        bucket_ms,
+        buckets: marks
+            .into_iter()
+            .map(|m| crate::wire::RewindMarkBucket {
+                index: m.index,
+                count: m.count,
+                top_grade: m.top_grade,
+                event: timeline_row(m.event),
+            })
+            .collect(),
+    };
+    with_cors(axum::Json(body).into_response())
 }
 
 async fn ws_handler(
@@ -6146,6 +6299,7 @@ pub async fn serve(
             layout_rollout: Arc::clone(&handle.layout_rollout),
             estop_latch: Arc::clone(&handle.estop_latch),
             reached_ms: Arc::clone(&handle.reached_ms),
+            clock: Arc::clone(&handle.clock),
         },
     );
 

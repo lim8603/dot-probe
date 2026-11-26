@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 
 use probe_event_stream::StreamEvent;
 
-use crate::recorder::RecorderError;
+use crate::recorder::{RecorderError, SegmentClock};
 
 /// Suffix a closed segment file carries (the recorder's naming).
 const CLOSED_SUFFIX: &str = ".mcap";
@@ -47,8 +47,16 @@ pub struct SegmentMeta {
     pub entries: u64,
     /// Summary present = chunk-seekable.
     pub seekable: bool,
-    /// Recording run (0-based, wall order).
+    /// Recording run (0-based, wall order). Not a name: it shifts when
+    /// retention deletes the oldest run.
     pub run: u32,
+    /// The run's name: the number of the first segment it opened. Stays when
+    /// retention deletes earlier segments.
+    pub run_id: u64,
+    /// Frame wall-clock ms of the first entry.
+    pub wall_from_ms: u64,
+    /// Frame wall-clock ms of the last entry.
+    pub wall_to_ms: u64,
 }
 
 /// A window read's result: entries oldest-first plus whether the byte budget
@@ -73,11 +81,10 @@ pub fn scan(dir: &Path) -> Vec<SegmentMeta> {
     for entry in entries.flatten() {
         let name = entry.file_name();
         let Some(name) = name.to_str() else { continue };
-        let Some((seq, wall_start_ms)) = crate::recorder::parse_segment_name(name, CLOSED_SUFFIX)
-        else {
+        let Some(parsed) = crate::recorder::parse_segment_name(name, CLOSED_SUFFIX) else {
             continue;
         };
-        match segment_meta(&entry.path(), name, seq, wall_start_ms) {
+        match segment_meta(&entry.path(), name, parsed) {
             Ok(Some(meta)) => segments.push(meta),
             Ok(None) => tracing::warn!("rewind: segment {name} holds no messages — skipped"),
             Err(e) => tracing::warn!("rewind: segment {name} unreadable ({e}) — skipped"),
@@ -85,9 +92,18 @@ pub fn scan(dir: &Path) -> Vec<SegmentMeta> {
     }
     // The sequence, not the wall clock, which may have stepped back.
     segments.sort_by_key(|s| (s.seq, s.wall_start_ms));
+    // A sealed name carries its run. An older name or a crash leftover joins
+    // the run before it unless the sim clock went back, which starts a run
+    // named by its first segment.
     let mut run = 0u32;
     for i in 0..segments.len() {
-        if i > 0 && segments[i].sim_from_ms < segments[i - 1].sim_to_ms {
+        if segments[i].run_id == 0 {
+            segments[i].run_id = match i.checked_sub(1).map(|p| &segments[p]) {
+                Some(prev) if segments[i].sim_from_ms >= prev.sim_to_ms => prev.run_id,
+                _ => segments[i].seq,
+            };
+        }
+        if i > 0 && segments[i].run_id != segments[i - 1].run_id {
             run += 1;
         }
         segments[i].run = run;
@@ -95,24 +111,31 @@ pub fn scan(dir: &Path) -> Vec<SegmentMeta> {
     segments
 }
 
-/// Read one segment's metadata from its footer; falls back to a linear scan
-/// when the summary is absent (crash-adopted file).
+/// Read one segment's metadata from its name and footer; falls back to a
+/// linear scan when the summary is absent (crash-adopted file).
+///
+/// A sealed name gives the run and the wall span. Without one the run is left
+/// `0` for [`scan`] to assign, and the wall span is the entries' own frame
+/// wall clock on a linear scan, or, from a footer, the opening time plus the
+/// sim span (an older segment, gone within the retention period).
 fn segment_meta(
     path: &Path,
     name: &str,
-    seq: u64,
-    wall_start_ms: u64,
+    parsed: crate::recorder::SegmentName,
 ) -> Result<Option<SegmentMeta>, RecorderError> {
     let mut meta = SegmentMeta {
         file: name.to_string(),
         path: path.to_path_buf(),
-        seq,
-        wall_start_ms,
+        seq: parsed.seq,
+        wall_start_ms: parsed.opened_ms,
         sim_from_ms: 0,
         sim_to_ms: 0,
         entries: 0,
         seekable: false,
         run: 0,
+        run_id: parsed.sealed.map_or(0, |s| s.run_id),
+        wall_from_ms: parsed.sealed.map_or(parsed.opened_ms, |s| s.wall_from_ms),
+        wall_to_ms: parsed.sealed.map_or(0, |s| s.wall_to_ms),
     };
     // A footer error is not a dead file: a kill-9 leftover has complete
     // flushed chunks and no footer at all — exactly what the linear fallback
@@ -136,6 +159,11 @@ fn segment_meta(
         meta.sim_to_ms = to_ns / 1_000_000;
         meta.entries = summary.stats.as_ref().map_or(0, |s| s.message_count);
         meta.seekable = true;
+        if parsed.sealed.is_none() {
+            meta.wall_to_ms = meta
+                .wall_from_ms
+                .saturating_add(meta.sim_to_ms.saturating_sub(meta.sim_from_ms));
+        }
         return Ok(Some(meta));
     }
     // No summary: read the whole file once (crash leftovers are rare and at
@@ -143,6 +171,7 @@ fn segment_meta(
     let bytes = fs::read(path)?;
     let mut count = 0u64;
     let (mut from_ns, mut to_ns) = (u64::MAX, 0u64);
+    let (mut wall_from_ns, mut wall_to_ns) = (u64::MAX, 0u64);
     for message in mcap::MessageStream::new(&bytes)? {
         // A crash can truncate the tail mid-record; everything before it is
         // still a recording — keep what parses.
@@ -150,6 +179,8 @@ fn segment_meta(
         count += 1;
         from_ns = from_ns.min(message.log_time);
         to_ns = to_ns.max(message.log_time);
+        wall_from_ns = wall_from_ns.min(message.publish_time);
+        wall_to_ns = wall_to_ns.max(message.publish_time);
     }
     if count == 0 {
         return Ok(None);
@@ -157,6 +188,10 @@ fn segment_meta(
     meta.sim_from_ms = from_ns / 1_000_000;
     meta.sim_to_ms = to_ns / 1_000_000;
     meta.entries = count;
+    if parsed.sealed.is_none() {
+        meta.wall_from_ms = wall_from_ns / 1_000_000;
+        meta.wall_to_ms = wall_to_ns / 1_000_000;
+    }
     Ok(Some(meta))
 }
 
@@ -230,6 +265,226 @@ pub fn window_source(
         .max();
     WindowSource {
         segments: earlier.into_iter().filter(|s| Some(s.run) == run).collect(),
+        live_tail: false,
+    }
+}
+
+/// Pairs [`RunClock`] keeps: a quarter of an hour at one a second, past the
+/// longest a segment stays open.
+const RUN_CLOCK_KEEP: usize = 900;
+
+/// This run's wall-to-sim clock, for the wall times its sealed segments do not
+/// hold yet: the run's first frame and the latest pairs, one a second at most.
+/// The tick loop notes every frame; the replay routes read it.
+#[derive(Debug, Default)]
+pub struct RunClock {
+    inner: std::sync::Mutex<RunClockInner>,
+}
+
+#[derive(Debug, Default)]
+struct RunClockInner {
+    first: Option<(u64, u64)>,
+    recent: SegmentClock,
+}
+
+/// This run's clock as a replay route reads it: `(sim ms, wall ms)` pairs.
+#[derive(Clone, Debug)]
+pub struct RunClockView {
+    /// The run's first frame.
+    pub first: (u64, u64),
+    /// The latest frame.
+    pub latest: (u64, u64),
+    /// The kept pairs, oldest first, the latest last.
+    pub recent: SegmentClock,
+}
+
+impl RunClock {
+    /// Notes one frame's sim and frame wall time.
+    pub fn note(&self, sim_ms: u64, wall_ms: u64) {
+        let Ok(mut inner) = self.inner.lock() else {
+            return;
+        };
+        inner.first.get_or_insert((sim_ms, wall_ms));
+        inner.recent.note(sim_ms, wall_ms);
+        let kept = inner.recent.0.len();
+        if kept > 2 * RUN_CLOCK_KEEP {
+            inner.recent.0.drain(..kept - RUN_CLOCK_KEEP);
+        }
+    }
+
+    /// The clock so far; `None` before the first frame.
+    #[must_use]
+    pub fn view(&self) -> Option<RunClockView> {
+        let inner = self.inner.lock().ok()?;
+        Some(RunClockView {
+            first: inner.first?,
+            latest: *inner.recent.0.last()?,
+            recent: inner.recent.clone(),
+        })
+    }
+}
+
+/// This run as a wall-time seek sees it.
+#[derive(Clone, Debug)]
+pub struct CurrentRun {
+    /// Its name: the number of the first segment it opens.
+    pub run_id: u64,
+    /// Its clock so far.
+    pub clock: RunClockView,
+}
+
+/// Where a wall time falls in the recording.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WallSeek {
+    /// The run that was recording then.
+    pub run_id: u64,
+    /// The sim time that run had reached then.
+    pub sim_ms: u64,
+    /// The run is this one, whose live tail goes on from its segments.
+    pub current: bool,
+}
+
+/// Find the run that was recording at `wall_ms` and the sim time it had
+/// reached then; `None` where none was (between runs, before what retention
+/// kept, ahead of now). Wall time does not repeat across runs as sim time
+/// does, so a wall time names one run; where a clock stepped back makes two
+/// claim it, the later run answers.
+///
+/// The sim time comes from a clock table, not a straight line: this run's own
+/// latest pairs where they reach, else the sealed segment holding the wall time
+/// (or the next one, across the joint between two), else, for this run, its
+/// first frame and its latest pairs.
+#[must_use]
+pub fn seek_wall(
+    segments: &[SegmentMeta],
+    current: Option<&CurrentRun>,
+    wall_ms: u64,
+) -> Option<WallSeek> {
+    let mut spans: std::collections::BTreeMap<u64, (u64, u64)> = std::collections::BTreeMap::new();
+    let mut widen = |run_id: u64, from: u64, to: u64| {
+        let span = spans.entry(run_id).or_insert((from, to));
+        *span = (span.0.min(from), span.1.max(to));
+    };
+    for s in segments {
+        widen(s.run_id, s.wall_from_ms, s.wall_to_ms);
+    }
+    if let Some(c) = current {
+        widen(c.run_id, c.clock.first.1, c.clock.latest.1);
+    }
+    let run_id = spans
+        .iter()
+        .rev()
+        .find(|(_, (from, to))| *from <= wall_ms && wall_ms <= *to)
+        .map(|(run_id, _)| *run_id)?;
+    let current = current.filter(|c| c.run_id == run_id);
+    let seek = |sim_ms| WallSeek {
+        run_id,
+        sim_ms,
+        current: current.is_some(),
+    };
+    if let Some(c) = current
+        && c.clock
+            .recent
+            .0
+            .first()
+            .is_some_and(|&(_, wall)| wall <= wall_ms)
+    {
+        return c.clock.recent.sim_at(wall_ms).map(seek);
+    }
+    if let Some(segment) = segments
+        .iter()
+        .filter(|s| s.run_id == run_id)
+        .find(|s| s.wall_to_ms >= wall_ms)
+    {
+        return segment_clock(segment)
+            .sim_at(wall_ms.max(segment.wall_from_ms))
+            .map(seek);
+    }
+    let c = current?;
+    let mut joined = SegmentClock(vec![c.clock.first]);
+    joined.0.extend(c.clock.recent.0.iter().copied());
+    joined.sim_at(wall_ms).map(seek)
+}
+
+/// A sealed segment's wall-to-sim table from its [metadata
+/// record](crate::recorder::SEGMENT_METADATA); a straight line across its sim
+/// and wall spans for one written before the table (gone within the retention
+/// period) or one that cannot be read.
+fn segment_clock(segment: &SegmentMeta) -> SegmentClock {
+    let line = || {
+        SegmentClock(vec![
+            (segment.sim_from_ms, segment.wall_from_ms),
+            (segment.sim_to_ms, segment.wall_to_ms),
+        ])
+    };
+    let Ok(bytes) = fs::read(&segment.path) else {
+        return line();
+    };
+    let Some(summary) = mcap::Summary::read(&bytes).ok().flatten() else {
+        return line();
+    };
+    summary
+        .metadata_indexes
+        .iter()
+        .find(|m| m.name == crate::recorder::SEGMENT_METADATA)
+        .and_then(|index| mcap::read::metadata(&bytes, index).ok())
+        .and_then(|record| SegmentClock::decode(record.metadata.get("clock")?))
+        .filter(|clock| !clock.0.is_empty())
+        .unwrap_or_else(line)
+}
+
+/// How a window request names its start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowStart {
+    /// A sim time, within the run [`window_source`] resolves.
+    Sim(u64),
+    /// A frame wall-clock time, which names one run ([`seek_wall`]).
+    Wall(u64),
+}
+
+/// What a window request reads: the source, the sim time it starts at, and,
+/// for a wall-clock start, where that fell. A wall time no run was recording
+/// at reads nothing.
+#[must_use]
+pub fn resolve_window(
+    segments: &[SegmentMeta],
+    first_seq: u64,
+    reached_ms: u64,
+    current: Option<&CurrentRun>,
+    start: WindowStart,
+    span_ms: u64,
+) -> (WindowSource, u64, Option<WallSeek>) {
+    let wall_ms = match start {
+        WindowStart::Sim(at_ms) => {
+            let end_ms = at_ms.saturating_add(span_ms);
+            let source = window_source(segments, first_seq, reached_ms, at_ms, end_ms);
+            return (source, at_ms, None);
+        }
+        WindowStart::Wall(wall_ms) => wall_ms,
+    };
+    match seek_wall(segments, current, wall_ms) {
+        // This run has reached the sim time its own clock gave.
+        Some(seek) if seek.current => {
+            let end_ms = seek.sim_ms.saturating_add(span_ms);
+            let reached = reached_ms.max(seek.sim_ms);
+            let source = window_source(segments, first_seq, reached, seek.sim_ms, end_ms);
+            (source, seek.sim_ms, Some(seek))
+        }
+        Some(seek) => (run_source(segments, seek.run_id), seek.sim_ms, Some(seek)),
+        None => (run_source(&[], 0), 0, None),
+    }
+}
+
+/// The sealed segments of an earlier run, which a window there reads with no
+/// live tail.
+#[must_use]
+pub fn run_source(segments: &[SegmentMeta], run_id: u64) -> WindowSource {
+    WindowSource {
+        segments: segments
+            .iter()
+            .filter(|s| s.run_id == run_id)
+            .cloned()
+            .collect(),
         live_tail: false,
     }
 }
@@ -469,6 +724,9 @@ mod tests {
             entries: 1,
             seekable: true,
             run,
+            run_id: u64::from(run) + 1,
+            wall_from_ms: sim_from_ms,
+            wall_to_ms: sim_to_ms,
         }
     }
 
@@ -584,8 +842,12 @@ mod tests {
             .expect("append");
         rec.close_segment().expect("seal");
 
+        // A crash leaves the name the segment was opened under.
+        let sealed = dir
+            .join("rewind-0000000001-0000000001000-r0000000001-0000000001000-0000000001000.mcap");
         let path = dir.join("rewind-0000000001-0000000001000.mcap");
-        let bytes = fs::read(&path).expect("read sealed");
+        let bytes = fs::read(&sealed).expect("read sealed");
+        fs::remove_file(&sealed).expect("unseal");
         let summary = mcap::Summary::read(&bytes)
             .expect("parse")
             .expect("summary");
@@ -613,5 +875,71 @@ mod tests {
         let window = read_closed_window(&segments, 0, 100, usize::MAX).expect("window");
         assert_eq!(window.entries.len(), 2);
         assert_eq!(window.entries[1].kind, "Frame");
+        assert_eq!(
+            (segments[0].wall_from_ms, segments[0].wall_to_ms),
+            (1_000, 1_000),
+            "the wall span from the entries themselves"
+        );
+        assert_eq!(segments[0].run_id, 1);
+    }
+
+    /// A wall time names the run recording then and the sim time it had
+    /// reached, by its clock table; between runs there is nothing.
+    #[test]
+    fn a_wall_time_names_its_run_and_sim_time() {
+        let dir = scratch("seek");
+        two_runs(&dir);
+        let segments = scan(&dir);
+        assert_eq!(
+            segments.iter().map(|s| s.run_id).collect::<Vec<_>>(),
+            [1, 2]
+        );
+        assert_eq!(
+            (segments[1].wall_from_ms, segments[1].wall_to_ms),
+            (9_000, 9_500)
+        );
+
+        let seek = seek_wall(&segments, None, 9_200).expect("run 2");
+        assert_eq!((seek.run_id, seek.sim_ms, seek.current), (2, 32, false));
+        let seek = seek_wall(&segments, None, 1_200).expect("run 1");
+        assert_eq!((seek.run_id, seek.sim_ms), (1, 40));
+        assert_eq!(seek_wall(&segments, None, 5_000), None, "between runs");
+        assert_eq!(
+            seek_wall(&segments, None, 20_000),
+            None,
+            "ahead of the recording"
+        );
+
+        // Sim 40 happened in both runs; the wall time read run 1's.
+        let source = run_source(&segments, 1);
+        let window = read_closed_window(&source.segments, 0, 100, usize::MAX).expect("window");
+        assert!(
+            window
+                .entries
+                .iter()
+                .all(|e| e.payload.contains("\"run\":0"))
+        );
+    }
+
+    /// This run's own latest pairs answer a wall time past its sealed segments,
+    /// though the sim clock fell behind the wall clock there.
+    #[test]
+    fn this_runs_latest_pairs_answer_past_its_seals() {
+        let earlier = [sealed(1, 0, 0, 300_000)];
+        let clock = RunClock::default();
+        clock.note(0, 1_000_000);
+        clock.note(1_000, 1_002_000);
+        clock.note(2_000, 1_004_000);
+        let current = CurrentRun {
+            run_id: 2,
+            clock: clock.view().expect("noted"),
+        };
+        let seek = seek_wall(&earlier, Some(&current), 1_003_000).expect("this run");
+        assert_eq!((seek.run_id, seek.sim_ms, seek.current), (2, 1_500, true));
+        assert_eq!(
+            seek_wall(&earlier, Some(&current), 1_005_000),
+            None,
+            "ahead of now"
+        );
     }
 }

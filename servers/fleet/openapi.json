@@ -802,6 +802,73 @@
         }
       }
     },
+    "/rewind/marks": {
+      "get": {
+        "tags": [],
+        "summary": "`GET /rewind/marks` — the events along a wall-clock track, in buckets\n(ADR-042).",
+        "description": "Read from the ops-history index, so it spans every run on the track and\nstays the same size however long the track. Same bearer credential as the\nmanifest.",
+        "operationId": "rewind_marks_doc",
+        "parameters": [
+          {
+            "name": "from_wall_ms",
+            "in": "query",
+            "description": "Track start (frame wall-clock ms, inclusive)",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "to_wall_ms",
+            "in": "query",
+            "description": "Track end (frame wall-clock ms, exclusive)",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "buckets",
+            "in": "query",
+            "description": "Buckets across the track; absent = 500, clamped to 1..=2000",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Buckets holding events, oldest first: count, highest alarm grade, and the event that stands for each.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RewindMarks"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`to_wall_ms` is not after `from_wall_ms`"
+          },
+          "401": {
+            "description": "Missing, invalid, or non-access bearer token"
+          },
+          "500": {
+            "description": "The index could not be read"
+          },
+          "503": {
+            "description": "Ops-history indexing not configured"
+          }
+        }
+      }
+    },
     "/rewind/window": {
       "get": {
         "tags": [],
@@ -812,8 +879,19 @@
           {
             "name": "at_ms",
             "in": "query",
-            "description": "Playback head (sim ms, inclusive window start)",
-            "required": true,
+            "description": "Playback head as sim ms (inclusive window start); one of this and `at_wall_ms`",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "at_wall_ms",
+            "in": "query",
+            "description": "Playback head as frame wall-clock ms: names the run recording then; one of this and `at_ms`",
+            "required": false,
             "schema": {
               "type": "integer",
               "format": "int64",
@@ -834,7 +912,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Entries in `[at_ms, at_ms + span]`, oldest first. `truncated` = the byte budget cut the window short.",
+            "description": "Entries in `[at_ms, at_ms + span]`, oldest first. `truncated` = the byte budget cut the window short. A wall-clock request no run was recording at is empty.",
             "content": {
               "application/json": {
                 "schema": {
@@ -842,6 +920,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "Neither or both of `at_ms` and `at_wall_ms`"
           },
           "401": {
             "description": "Missing, invalid, or non-access bearer token"
@@ -2881,6 +2962,17 @@
           "max_span_secs"
         ],
         "properties": {
+          "current_run": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RewindRun",
+                "description": "The run recording now; `null` before its first frame."
+              }
+            ]
+          },
           "default_span_secs": {
             "type": "integer",
             "format": "int32",
@@ -2897,6 +2989,15 @@
             "description": "Largest span (seconds) a `window` request may name.",
             "minimum": 0
           },
+          "retention_secs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How long the recording is kept (seconds): the length of the track.\n`null` when the retention setting is not served.",
+            "minimum": 0
+          },
           "segments": {
             "type": "array",
             "items": {
@@ -2906,12 +3007,115 @@
           }
         }
       },
+      "RewindMarkBucket": {
+        "type": "object",
+        "description": "One bucket of [`RewindMarks`].",
+        "required": [
+          "index",
+          "count",
+          "event"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Events in the bucket (`AlarmCleared` not counted).",
+            "minimum": 0
+          },
+          "event": {
+            "$ref": "#/components/schemas/TimelineRow",
+            "description": "The event that stands for the bucket: the highest-graded, the latest\nof them on a tie."
+          },
+          "index": {
+            "type": "integer",
+            "format": "int32",
+            "description": "0-based bucket from the track's start.",
+            "minimum": 0
+          },
+          "top_grade": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Highest alarm grade in the bucket (`Caution` < `Warning` < `Danger` <\n`Emergency` < `Critical`); `null` when it holds no graded alarm."
+          }
+        }
+      },
+      "RewindMarks": {
+        "type": "object",
+        "description": "Response of `GET /rewind/marks` — the events along a wall-clock track,\ngathered into buckets so the read stays the same size however long the\ntrack (ADR-042).",
+        "required": [
+          "bucket_ms",
+          "buckets"
+        ],
+        "properties": {
+          "bucket_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Wall-clock length (ms) of one bucket; bucket `i` starts at\n`from_wall_ms + i * bucket_ms`.",
+            "minimum": 0
+          },
+          "buckets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RewindMarkBucket"
+            },
+            "description": "Buckets holding events, oldest first; empty ones are left out."
+          }
+        }
+      },
+      "RewindRun": {
+        "type": "object",
+        "description": "The run recording now, as `GET /rewind/manifest` reports it: known before\nit has sealed a segment.",
+        "required": [
+          "run_id",
+          "wall_from_ms",
+          "sim_from_ms",
+          "wall_reached_ms",
+          "sim_reached_ms"
+        ],
+        "properties": {
+          "run_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The run's name, as its segments' `run_id` will carry it.",
+            "minimum": 0
+          },
+          "sim_from_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Sim ms of its first frame.",
+            "minimum": 0
+          },
+          "sim_reached_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Sim ms of its latest frame.",
+            "minimum": 0
+          },
+          "wall_from_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Frame wall-clock ms of its first frame.",
+            "minimum": 0
+          },
+          "wall_reached_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Frame wall-clock ms of its latest frame.",
+            "minimum": 0
+          }
+        }
+      },
       "RewindSegment": {
         "type": "object",
         "description": "One closed recording segment in `GET /rewind/manifest` (ADR-042) — the\nconsole's timeline bar is drawn from these ranges, no frames needed.",
         "required": [
           "file",
           "wall_start_ms",
+          "wall_from_ms",
+          "wall_to_ms",
+          "run_id",
           "sim_from_ms",
           "sim_to_ms",
           "entries",
@@ -2932,7 +3136,13 @@
           "run": {
             "type": "integer",
             "format": "int32",
-            "description": "Recording run this segment belongs to (0-based, wall order). The sim\nclock restarts with the server, so sim ranges repeat across runs — a\nwindow request is resolved within the **latest** run that covers it.",
+            "description": "Recording run this segment belongs to (0-based, wall order). The sim\nclock restarts with the server, so sim ranges repeat across runs — a\nwindow request is resolved within the **latest** run that covers it.\nNot a name: use `run_id`.",
+            "minimum": 0
+          },
+          "run_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The run's name: the number of the first segment it opened. It stays\nwhen retention deletes the run's earlier segments, where `run` shifts.",
             "minimum": 0
           },
           "seekable": {
@@ -2951,10 +3161,22 @@
             "description": "Last entry's sim time (ms) held by this segment.",
             "minimum": 0
           },
+          "wall_from_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Frame wall-clock ms of the segment's first entry: where it starts on a\nwall-clock track.",
+            "minimum": 0
+          },
           "wall_start_ms": {
             "type": "integer",
             "format": "int64",
-            "description": "Wall-clock ms when the segment was opened (from the file name).",
+            "description": "Wall-clock ms when the segment was opened (from the file name). Not for\nplacing it: `wall_from_ms` is.",
+            "minimum": 0
+          },
+          "wall_to_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Frame wall-clock ms of the segment's last entry.",
             "minimum": 0
           }
         }
@@ -2973,6 +3195,24 @@
               "$ref": "#/components/schemas/RewindEntry"
             },
             "description": "Entries whose `sim_time_ms` falls in `[at_ms, at_ms + span]`, oldest\nfirst."
+          },
+          "run_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The run that answered a wall-clock request; `null` where no run was\nrecording then, and for a sim-time request.",
+            "minimum": 0
+          },
+          "sim_from_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The sim time a wall-clock request's start fell on in that run.",
+            "minimum": 0
           },
           "truncated": {
             "type": "boolean",
