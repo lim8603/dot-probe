@@ -752,7 +752,16 @@ impl Link {
     /// Switches the fleet's layout on once the robot holds no task. Returns
     /// whether the layout switched on changed.
     pub fn settle(&mut self) -> bool {
-        self.layouts.settle(!self.frontier.task.is_empty())
+        self.layouts.settle(self.works())
+    }
+
+    /// Whether the robot is at work: on a task, or still in a handshake or a door
+    /// pass of one it left. An emergency stop ends the task at once, but its
+    /// handshake holds the PIO module, the port or the door until it has wound
+    /// down: new work would drive off under it, and a new layout switched on would
+    /// read the nodes it works at anew.
+    fn works(&self) -> bool {
+        !self.frontier.task.is_empty() || self.handshake.is_some() || self.door.is_some()
     }
 
     /// The layout switched on, once each time it changes: a layout switches on
@@ -819,7 +828,7 @@ impl Link {
     fn job(&self, msg: &pb::DispatchRequest) -> Result<Job, String> {
         let task_id =
             Uuid::parse_str(&msg.task_id).map_err(|e| format!("task_id `{}`: {e}", msg.task_id))?;
-        if !self.frontier.task.is_empty() {
+        if self.works() {
             return Err(BUSY.to_owned());
         }
         if self.handover_boot.as_deref() != Some(self.boot.id.to_string().as_str()) {
@@ -1518,6 +1527,8 @@ impl Link {
         if self.handshake == Some(run) {
             self.handshake = None;
             self.charge_stop = None;
+            // One of a task left to an emergency stop held the layout off.
+            self.settle();
         }
     }
 
@@ -1597,6 +1608,8 @@ impl Link {
     pub fn end_door(&mut self, run: Run) {
         if self.door.as_ref().is_some_and(|(on, _)| *on == run) {
             self.door = None;
+            // One of a task left to an emergency stop held the layout off.
+            self.settle();
         }
     }
 

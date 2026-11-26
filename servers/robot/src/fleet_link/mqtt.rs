@@ -1095,13 +1095,14 @@ impl Seat {
                 self.drive_by().await;
             }
         };
+        let on_task = || lock(&self.link).on(run);
         let handshake = self
             .handshake(
                 port,
                 pio.as_mut(),
                 (step, dock),
                 (charge_stop, docked, tell),
-                stays,
+                (stays, &on_task),
             )
             .instrument(tracing::info_span!("port", robot = %self.robot(), task = %run.task));
         let (ended, ()) = tokio::join!(handshake, once_moved);
@@ -1148,7 +1149,7 @@ impl Seat {
             Option<Arc<std::sync::atomic::AtomicBool>>,
             tokio::sync::oneshot::Sender<()>,
         ),
-        stays: bool,
+        (stays, on_task): (bool, &(dyn Fn() -> bool + Send + Sync)),
     ) -> Result<(), Ending> {
         if let Some(set_up) = &port.set_up {
             set_up(step).map_err(Ending::of)?;
@@ -1176,6 +1177,7 @@ impl Seat {
             after_charge: Some(&port.after_charge),
             docked,
             payload_moves: Some(payload_moves),
+            on_task: Some(on_task),
         };
         match port_work::run(robot, step, dock, &port.docking).await {
             // A charge stopped early, by the fleet or by people, ends as cancelled.

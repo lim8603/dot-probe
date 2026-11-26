@@ -2955,3 +2955,45 @@ fn a_cancel_verdict_during_a_charge_stops_it() {
     assert_eq!((orders.robot.as_slice(), orders.ended), (&[][..], None));
     link.end_handshake(job.run);
 }
+
+/// An emergency stop in a handshake ends the task at once, but the handshake
+/// holds the PIO module and the port until it has wound down: until then no new
+/// work is taken, and the fleet's next layout does not switch on under it.
+#[test]
+fn an_emergency_stop_in_a_handshake_takes_no_work_until_the_handshake_ends() {
+    let on = layout("f1", 2.0);
+    let new = layout("f1", 5.0);
+    let mut link = ready(&on);
+    let one = take(&mut link, &navigate(&task(1), MISSION, &["B"], &on.0));
+    link.path_driven(one);
+    assert!(link.begin_handshake(one));
+    taken(link.take_init(&pb::InitRobot {
+        layout_current: Some(notice_pb(&new.0)),
+        ..this_boot()
+    }));
+    assert!(!link.receive_layout(&new.0, &new.1).unwrap());
+
+    let stopped = link
+        .take_interrupt(&interrupt(pb::InterruptKind::EmergencyStop, ""))
+        .unwrap();
+    assert_eq!(stopped.ended.unwrap().error, EMERGENCY_STOP);
+    assert_eq!(
+        state(&link).layout_active.unwrap().layout,
+        Some(layout_ref(&on.0)),
+        "the handshake still runs on the layout it began on"
+    );
+    assert!(
+        matches!(link.offer(&navigate(&task(2), MISSION, &["A"], &on.0)), Dispatch::Refuse(ref r) if r == BUSY),
+        "no work while the handshake winds down"
+    );
+
+    link.end_handshake(one);
+    assert_eq!(
+        state(&link).layout_active.unwrap().layout,
+        Some(layout_ref(&new.0))
+    );
+    assert!(matches!(
+        link.offer(&navigate(&task(2), MISSION, &["A"], &new.0)),
+        Dispatch::Take(_)
+    ));
+}

@@ -275,6 +275,27 @@ fn a_stop_on_a_task_the_robot_left_halts_it_in_the_door() {
     assert_eq!(bench.sent.len(), 1, "never sent again");
 }
 
+/// An emergency stop that leaves the task before the door opens ends the pass
+/// there: once the stop is reset and the door opens, the robot does not drive in
+/// on a task no longer its own.
+#[test]
+fn a_robot_that_left_its_task_before_the_door_opened_never_drives_through() {
+    let mut work = start();
+    let mut bench = Bench::new(None);
+    bench.cycle(&mut work);
+    assert!(bench.sent.is_empty());
+
+    bench.emergency_stop();
+    bench.left = true;
+    bench.cycle(&mut work);
+    bench.duty.fault = RobotFaultState::None;
+    let end = bench.run_until(&mut work, |_| false);
+
+    assert!(end.finished.is_some(), "the pass ends: {:?}", end.finished);
+    assert!(bench.sent.is_empty(), "never drove in: {:?}", bench.sent);
+    assert!(!end.halted_in_door);
+}
+
 #[test]
 fn a_path_the_runtime_gives_up_halts_the_robot_in_the_door() {
     let mut work = start();

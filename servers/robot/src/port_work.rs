@@ -152,6 +152,10 @@ pub const STEER_REPORT_WAIT_MS: u64 = 1_000;
 
 /// What the robot senses on one cycle.
 #[derive(Debug, Clone, Copy)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is a reading of its own, not a mode of one thing"
+)]
 pub struct Sensed<'a> {
     /// Monotonic time, in ms.
     pub now_ms: u64,
@@ -203,6 +207,9 @@ pub struct Sensed<'a> {
     pub before_entry: Layer,
     /// The payload sensor reading once the fork is in, before it lifts.
     pub before_lift: Layer,
+    /// The robot's link has left the task the handshake is for, to an emergency
+    /// stop: nothing of the handshake may move the robot or its payload any more.
+    pub left: bool,
 }
 
 /// What the robot should do after one cycle.
@@ -1079,6 +1086,19 @@ impl PortWork {
         }
         self.event_commands(&mut commands);
         self.fork_commands(&mut commands);
+        // A task the robot left is no longer its own to work: once an emergency stop
+        // is reset, no drive, transfer or lift goes out for it. Each is taken as
+        // refused, so the handshake fails and ends where the robot stands, its
+        // lines going down as a failed one's do.
+        if sensed.left {
+            if commands.navigate.take().is_some() {
+                self.drive_refused();
+            }
+            if commands.transfer.take().is_some() {
+                self.transfer_refused();
+            }
+            commands.fork.lift = None;
+        }
         commands.stage = self.stage();
         commands
     }
@@ -2130,6 +2150,9 @@ pub struct Robot<'a> {
     /// run, or a load sensor sees the payload leave where it stood. Driving into
     /// the dock moves no payload; dropped untold, the handshake ended first.
     pub payload_moves: Option<tokio::sync::oneshot::Sender<()>>,
+    /// Whether the robot's link still holds the task the handshake is for; `None`
+    /// for a handshake no link runs, which always does.
+    pub on_task: Option<&'a (dyn Fn() -> bool + Send + Sync)>,
 }
 
 /// How a handshake ended.
@@ -2171,6 +2194,7 @@ impl<'a> Robot<'a> {
             after_charge: None,
             docked: None,
             payload_moves: None,
+            on_task: None,
         }
     }
 
@@ -2288,8 +2312,12 @@ fn sense<'a>(
     dropped: &'a [Uuid],
     missed: &'a [Uuid],
 ) -> Sensed<'a> {
+    // Asked before the duty is borrowed: the check takes the link, whose holder may
+    // be waiting to read the duty.
+    let left = robot.on_task.is_some_and(|on_task| !on_task());
     let (transfer_device, transfer, transfer_answers) = transfer_reading(robot.transfer);
     Sensed {
+        left,
         now_ms,
         pio: robot
             .pio
