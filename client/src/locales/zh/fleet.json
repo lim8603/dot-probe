@@ -561,6 +561,7 @@
       "placeHint": "端口或节点 ID",
       "enterPlace": "请填写改送位置",
       "unknownPlace": "当前布局中没有该位置",
+      "cannotStand": "机器人当前不能停在该位置 — 已停用、禁止停车、仅充电或位于安全区内",
       "route": "{{robot}} → {{place}}",
       "routeHome": "{{robot}} → {{place}} · 原目的地",
       "reportedOnArrival": "到达后上报为 {{outcome}}"
