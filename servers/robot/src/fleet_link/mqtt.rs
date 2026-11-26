@@ -492,6 +492,19 @@ impl Seat {
             .await;
     }
 
+    /// Tells the host what work `link` holds, for its last check before it takes
+    /// the robot down.
+    fn tell_work(&self, link: &Link) {
+        let work = link.work();
+        self.feed.work.send_if_modified(|held| {
+            let changed = *held != work;
+            if changed {
+                held.clone_from(&work);
+            }
+            changed
+        });
+    }
+
     /// Wakes every layout fetch that waits out its pause, and every one under way
     /// as it next waits.
     fn wake_fetches(&self) {
@@ -578,14 +591,7 @@ impl Seat {
         let mut held = lock(&self.alarms);
         let alarms = self.feed.reported_alarms(&mut held.unsent);
         let frame = self.feed.frame(&link, &alarms);
-        let work = link.work();
-        self.feed.work.send_if_modified(|held| {
-            let changed = *held != work;
-            if changed {
-                held.clone_from(&work);
-            }
-            changed
-        });
+        self.tell_work(&link);
         if let Some(on) = link.layout_switched() {
             tracing::info!(
                 "fleet link: robot {} switched layout {} ({}) on",
@@ -729,7 +735,11 @@ impl Seat {
             let alarms = self.answered_alarms();
             link.sense_load(self.feed.load().reported());
             link.sense_pose(self.feed.motion.borrow().pose);
-            link.take_dispatch(&msg, &duty, &alarms)
+            let answer = link.take_dispatch(&msg, &duty, &alarms);
+            // Before the fleet hears the task taken: from then the robot is on it,
+            // though its path has yet to start and its runtime still reads idle.
+            self.tell_work(&link);
+            answer
         };
         let (accepted, reason) = match &answer {
             Dispatch::Held | Dispatch::Take(_) => (true, String::new()),
