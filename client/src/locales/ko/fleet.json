@@ -897,6 +897,7 @@
     "loadAboard": "짐 있음",
     "loadEmpty": "짐 없음",
     "loadHandling": "주고받는 중",
+    "poseAt": "x {{x}} m · y {{y}} m · 방향 {{deg}}°",
     "alarm": "알람",
     "noAlarm": "알람 없음",
     "speed": "속도",

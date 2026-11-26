@@ -3395,6 +3395,11 @@ test('monitor - while following, the nearest node band says how far the node lie
   const words = (key: 'ahead' | 'toRight', m: string) => ko.nav[key].replace('{{m}}', m);
   await expect(detail).toHaveText(`${words('ahead', '0.20')} · ${words('toRight', '0.10')} · ${ko.nav.headingOk}`);
   await expect(band).toHaveAttribute('data-aligned', 'no');
+  // At 1280 the cards wrap rather than push the band's dial off the map's left edge, and the
+  // dashboard has no room for more than its cells.
+  const mapBox = (await page.locator('.ol-viewport').first().boundingBox())!;
+  expect((await band.boundingBox())!.x).toBeGreaterThanOrEqual(mapBox.x);
+  await expect(page.locator('[data-dashboard-roomy]')).toBeHidden();
 
   // On the node and facing the way in: the band says both and turns green.
   socket!.send(frame({ robots: [{ ...READY_ROBOT, x: 8.45, y: 1.5, theta: 0.01 }] }));
@@ -3441,6 +3446,27 @@ test('monitor - while following, the nearest node band says how far the node lie
   socket!.send(frame({ robots: [{ ...READY_ROBOT, x: 0, y: 0, theta: 0, localized: false }] }));
   await expect(page.locator('[data-navigation-lost]')).toHaveText(ko.nav.lost);
   await expect(band).toHaveCount(0);
+});
+
+test('monitor - on a wide screen the followed robot dashboard adds the alarm in words and where the robot stands', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  await page.setViewportSize({ width: 2560, height: 1000 });
+  const live = await seedLiveSolution(request, cleanup);
+  await mockFleetSocket(page, frame({ robots: [{ ...READY_ROBOT, x: 8.45, y: 1.5, theta: Math.PI / 2 }] }));
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+  await page.locator('[data-chip="robot"]').click();
+  await page.getByRole('option').filter({ hasText: READY_ROBOT.serial_number }).click();
+  await page.locator('[data-popup-follow]').click();
+
+  const roomy = page.locator('[data-navigation-dashboard] [data-dashboard-roomy]');
+  await expect(roomy).toBeVisible();
+  await expect(roomy.locator('[data-dashboard-pose]')).toHaveText(
+    ko.popup.poseAt.replace('{{x}}', '8.45').replace('{{y}}', '1.50').replace('{{deg}}', '90'),
+  );
 });
 
 /**

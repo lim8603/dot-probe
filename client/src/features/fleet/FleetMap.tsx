@@ -414,6 +414,8 @@ export default function FleetMap({
   const [layerMenuAt, setLayerMenuAt] = useState<HTMLElement | null>(null);
   // A robot's menu, opened on its marker by a right click or a long press, at the page point.
   const [robotMenu, setRobotMenu] = useState<{ robotId: string; x: number; y: number } | null>(null);
+  // What the navigation's bottom cards take; one row until they report a wrap.
+  const [navigationBottom, setNavigationBottom] = useState(NAVIGATION_BOTTOM_PX);
   const menuRobot = robotMenu ? (robots.find((r) => r.robotId === robotMenu.robotId) ?? null) : null;
   // Toolbar search shares its place with the display options menu: opening one closes the other.
   const [searchAt, setSearchAt] = useState<HTMLElement | null>(null);
@@ -973,7 +975,7 @@ export default function FleetMap({
         onPickPoint={onSeedPoint}
         onViewReady={setView}
         follow={mapFollow}
-        followBottomClearance={NAVIGATION_BOTTOM_PX}
+        followBottomClearance={navigationBottom}
         onFollowBreak={onFollowEnd}
         // Not while placing a pose: there a press on the map is the position being set.
         onRobotMenu={seeding ? undefined : (robotId, x, y) => setRobotMenu({ robotId, x, y })}
@@ -1155,6 +1157,7 @@ export default function FleetMap({
           near={near}
           destination={popupDestination}
           redirectPlace={popupRedirect?.place ?? null}
+          onBottomHeight={setNavigationBottom}
         />
       )}
       {/*

@@ -897,6 +897,7 @@
     "loadAboard": "Laden",
     "loadEmpty": "Empty",
     "loadHandling": "Handing over",
+    "poseAt": "x {{x}} m · y {{y}} m · heading {{deg}}°",
     "alarm": "Alarm",
     "noAlarm": "No alarm",
     "speed": "Speed",

@@ -897,6 +897,7 @@
     "loadAboard": "有货",
     "loadEmpty": "无货",
     "loadHandling": "交接中",
+    "poseAt": "x {{x}} m · y {{y}} m · 朝向 {{deg}}°",
     "alarm": "报警",
     "noAlarm": "无报警",
     "speed": "速度",
