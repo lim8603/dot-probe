@@ -63,8 +63,8 @@ use probe_fleet_interface::equipment::{
     DoorFailure, DoorLeftOpen, DoorPass, EquipmentStep, HandshakeFailure, TransferDirection,
 };
 use probe_fleet_interface::handover::{
-    BundleNotice, DeviationLimits, LINK_CONTRACT, ReclaimAction, RobotAnnounce, RobotSettings,
-    SyncOrder, SyncScope,
+    AnnouncedLimits, BundleNotice, DeviationLimits, LINK_CONTRACT, ReclaimAction, RobotAnnounce,
+    RobotSettings, SyncOrder, SyncScope,
 };
 use probe_fleet_interface::types::capability;
 use probe_fleet_interface::{
@@ -116,6 +116,9 @@ pub struct Identity {
     /// paths' corners are rounded off to it. `None` for a robot that turns on
     /// the spot. See [`probe_robot::corners`].
     pub corner_radius: Option<f64>,
+    /// What its hardware can do at all, as its runtime starts with it. Announced
+    /// for the fleet to show; the fleet never limits the robot by it. See ADR-099.
+    pub hardware: AnnouncedLimits,
 }
 
 /// What the robot senses for one state frame.
@@ -553,7 +556,7 @@ impl Link {
             capabilities: self.identity.capabilities.clone(),
             announced_at_ms: wall_ms,
             drive: self.identity.docking.announced(),
-            hardware: None,
+            hardware: Some(self.identity.hardware),
         })
     }
 
