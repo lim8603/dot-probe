@@ -54,7 +54,9 @@ use tokio::sync::{broadcast, mpsc, watch};
 use tracing::Instrument as _;
 use uuid::Uuid;
 
-use super::{Dispatch, Handover, Job, Link, Observed, Orders, RobotOrder, Run, bundle_ref};
+use super::{
+    Dispatch, DoorLeg, Handover, Job, Link, Observed, Orders, RobotOrder, Run, bundle_ref,
+};
 use crate::bundle_fetch;
 use crate::dock_marker::DockMarker;
 use crate::door_work::{self, DoorRobot};
@@ -1003,11 +1005,12 @@ impl Seat {
             drop(pio);
             let passed = matches!(&ended, Ok(Ok(())))
                 || matches!(&ended, Ok(Err(failure)) if failure.place == DoorPlace::After);
-            if passed {
-                self.link().door_passed(run);
+            let drives_on = if passed {
+                self.link().door_passed(run)
             } else {
                 self.link().end_door(run);
-            }
+                false
+            };
             match ended {
                 Err(reason) => return Err(Ending::of(reason)),
                 Ok(Ok(())) => {}
@@ -1035,35 +1038,43 @@ impl Seat {
             if call_off.load(std::sync::atomic::Ordering::Acquire) {
                 return Err(Ending::of(CANCELLED));
             }
-            if leg.then.is_empty() {
-                continue;
-            }
-            let path = Uuid::new_v4();
-            let released = {
-                let mut link = self.link();
-                link.piece(run, path, leg.then_route_of.clone());
-                link.released_of(&leg.then_route_of)
-            };
-            // Subscribed before the path starts: a path the runtime ends at once ends
-            // before the watcher first looks.
-            let events = self.feed.events.resubscribe();
-            let start = ControlCommand::StartNavigation {
-                task_id: path,
-                waypoints: leg.then.clone(),
-                released,
-            };
-            if self.feed.control.send(start).await.is_err() {
-                return Err(Ending::of(PATH_REFUSED));
-            }
-            self.report();
-            let marker = self.feed.dock_marker.as_ref();
-            match watch_path(&self.link, &self.feed.duty, events, run, path, marker).await {
-                Ok(Driven::Completed { .. }) => self.link().path_driven(run),
-                Ok(Driven::Left) => return Ok(()),
-                Err(e) => return Err(Ending::of(e)),
+            if !drives_on || (!leg.then.is_empty() && !self.drive_past_door(run, leg).await?) {
+                return Ok(());
             }
         }
         Ok(())
+    }
+
+    /// Drives take `run` along the route past the door of `leg`. Returns whether the
+    /// robot drove it to its end; `false` once it left the take on the way.
+    async fn drive_past_door(&self, run: Run, leg: &DoorLeg) -> Result<bool, Ending> {
+        let path = Uuid::new_v4();
+        let released = {
+            let mut link = self.link();
+            link.piece(run, path, leg.then_route_of.clone());
+            link.released_of(&leg.then_route_of)
+        };
+        // Subscribed before the path starts: a path the runtime ends at once ends
+        // before the watcher first looks.
+        let events = self.feed.events.resubscribe();
+        let start = ControlCommand::StartNavigation {
+            task_id: path,
+            waypoints: leg.then.clone(),
+            released,
+        };
+        if self.feed.control.send(start).await.is_err() {
+            return Err(Ending::of(PATH_REFUSED));
+        }
+        self.report();
+        let marker = self.feed.dock_marker.as_ref();
+        match watch_path(&self.link, &self.feed.duty, events, run, path, marker).await {
+            Ok(Driven::Completed { .. }) => {
+                self.link().path_driven(run);
+                Ok(true)
+            }
+            Ok(Driven::Left) => Ok(false),
+            Err(e) => Err(Ending::of(e)),
+        }
     }
 
     /// Drops the PIO lines a door pass left up inside the door once a person has
