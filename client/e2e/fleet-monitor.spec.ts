@@ -1207,6 +1207,7 @@ test('monitor - a robot popup reads its drive limits once for the speed gauge, a
             { axis: 'lateral_accel_mps2', value: 0.25, source: 'tag', payload: 'tote', tag: 'open-tank' },
           ],
         },
+        hardware: [{ axis: 'speed_mps', value: 1.6 }],
       }),
     });
   });
@@ -1219,7 +1220,12 @@ test('monitor - a robot popup reads its drive limits once for the speed gauge, a
   // The fleet keeps the limits off the frame: the speed gauge reads its scale on opening, and the
   // folded details ask for nothing more. The count is taken after the gauge has its scale because
   // the dev server's strict mode mounts the popup twice and may send a first, aborted read.
-  await expect(page.locator('[data-popup-speed-limit]')).toHaveAttribute('data-popup-speed-limit', '0.40');
+  const gauge = page.locator('[data-popup-speed-limit]');
+  await expect(gauge).toHaveAttribute('data-popup-speed-limit', '0.40');
+  // The arc ends at what the hardware can do; the limit stands as a tick a quarter of the way along.
+  await expect(gauge).toHaveAttribute('data-popup-speed-ceiling', '1.60');
+  await expect(gauge).toHaveAttribute('data-popup-speed-mark', '0.25');
+  await expect(gauge.locator('[data-speed-mark]')).toHaveCount(1);
   const gaugeReads = asked;
   expect(gaugeReads).toBeGreaterThanOrEqual(1);
   await page.locator('[data-popup-details]').click();
@@ -1264,6 +1270,12 @@ test('monitor - a robot driving without drive settings shows its hardware limits
   await pickLive(page, live.name);
   await page.locator('[data-chip="robot"]').click();
   await page.getByRole('option').filter({ hasText: READY_ROBOT.serial_number }).click();
+
+  // A fleet that leaves the hardware ceiling out: the arc ends at the limit, with no tick on it.
+  const gauge = page.locator('[data-popup-speed-limit]');
+  await expect(gauge).toHaveAttribute('data-popup-speed-limit', '1.20');
+  await expect(gauge).toHaveAttribute('data-popup-speed-ceiling', 'unknown');
+  await expect(gauge.locator('[data-speed-mark]')).toHaveCount(0);
 
   await page.locator('[data-popup-details]').click();
   const section = page.locator('[data-popup-drive-limits]');

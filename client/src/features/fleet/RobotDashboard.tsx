@@ -19,28 +19,38 @@ import SpeedGauge from './SpeedGauge';
 import { STATUS_TONE, alarmGradeMark, modeIsTrustworthy, modeMark, soloModeMark, poseSource } from './robotStatus';
 import { fs } from '../../theme/tokens';
 
+type SpeedScale = { limit: number | null; ceiling: number | null };
+
+const NO_SCALE: SpeedScale = { limit: null, ceiling: null };
+
 /**
- * The speed limit the robot reports driving by, read once per robot and again when its load changes
- * (a load picked or dropped changes the limit). The fleet keeps the limits off the fanout frame, so
- * the gauge asks for them; `null` until read, when none is reported, or when the read fails.
+ * The speed limit the robot reports driving by and the top speed its hardware announced, read once
+ * per robot and again when its load changes (a load picked or dropped changes the limit). The fleet
+ * keeps the limits off the fanout frame, so the gauge asks for them; each is `null` until read, when
+ * none is reported, or when the read fails.
  */
-function useSpeedLimit(
+function useSpeedScale(
   load: ((signal: AbortSignal) => Promise<LiveDriveLimits>) | undefined,
   readKey: string,
-): number | null {
-  const [read, setRead] = useState<{ key: string; limit: number | null } | null>(null);
+): SpeedScale {
+  const [read, setRead] = useState<{ key: string; scale: SpeedScale } | null>(null);
   useEffect(() => {
     if (!load) return;
     const controller = new AbortController();
     load(controller.signal)
-      .then((limits) => setRead({ key: readKey, limit: limits?.axes.speed_mps?.value ?? null }))
+      .then((limits) =>
+        setRead({
+          key: readKey,
+          scale: { limit: limits?.axes.speed_mps?.value ?? null, ceiling: limits?.hardware.speed_mps ?? null },
+        }),
+      )
       .catch(() => {
-        if (!controller.signal.aborted) setRead({ key: readKey, limit: null });
+        if (!controller.signal.aborted) setRead({ key: readKey, scale: NO_SCALE });
       });
     return () => controller.abort();
   }, [load, readKey]);
   // A value read for the previous robot or load is not shown while the next read is on its way.
-  return load && read?.key === readKey ? read.limit : null;
+  return load && read?.key === readKey ? read.scale : NO_SCALE;
 }
 
 /**
@@ -101,7 +111,7 @@ export function RobotDashboard({
 }) {
   const { t } = useTranslation('fleet');
   const theme = useTheme();
-  const speedLimit = useSpeedLimit(
+  const speedScale = useSpeedScale(
     loadDriveLimits,
     `${robot.robotId}:${String(robot.payloadAboard)}:${String(robot.load)}`,
   );
@@ -130,7 +140,7 @@ export function RobotDashboard({
 
   return (
     <Stack direction="row" alignItems="center" spacing={1.5} sx={{ minWidth: 0 }}>
-      <SpeedGauge velocity={robot.velocity} limit={speedLimit} />
+      <SpeedGauge velocity={robot.velocity} limit={speedScale.limit} ceiling={speedScale.ceiling} />
       <Box
         sx={{
           display: 'grid',

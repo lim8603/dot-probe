@@ -898,6 +898,8 @@
     "speed": "速度",
     "speedLimit": "最高速度 {{limit}} m/s · 机器人上报的值",
     "speedLimitUnknown": "机器人未上报最高速度",
+    "speedLimitAndCeiling": "当前限速 {{limit}} m/s（刻度）· 硬件最高 {{ceiling}} m/s",
+    "speedCeilingOnly": "硬件最高 {{ceiling}} m/s · 机器人未上报限速",
     "details": "详细信息"
   },
   "zoneState": {

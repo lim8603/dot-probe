@@ -175,15 +175,29 @@ export function robotTopAlarm(alarms: readonly AlarmLive[], robotId: string): Al
 }
 
 /**
- * How full the gauge's arc is: the reported speed over the speed limit the robot says it drives by
- * now, clamped to the arc.
+ * How full the gauge's arc is: the reported speed over the gauge's end ({@link gaugeScale}), clamped
+ * to the arc.
  *
- * `null` = nothing to measure against (no speed, or no limit reported). The arc then stays an empty
- * track rather than measuring against a scale made up here.
+ * `null` = nothing to measure against (no speed, or no end known). The arc then stays an empty track
+ * rather than measuring against a scale made up here.
  */
-export function speedFraction(velocity: number | null, limit: number | null): number | null {
-  if (velocity === null || limit === null || !(limit > 0)) return null;
-  return Math.min(1, Math.abs(velocity) / limit);
+export function speedFraction(velocity: number | null, end: number | null): number | null {
+  if (velocity === null || end === null || !(end > 0)) return null;
+  return Math.min(1, Math.abs(velocity) / end);
+}
+
+/**
+ * The gauge's scale: its end is what the robot's hardware can do when it announced that, else the
+ * limit it drives by now; the limit stands as a mark on the arc only when it sits below the end.
+ *
+ * `end` = `null` when neither is known. `mark` = the limit's place along the arc, 0 – 1, or `null`.
+ * A limit above the announced ceiling stretches the end rather than overflowing the arc.
+ */
+export function gaugeScale(limit: number | null, ceiling: number | null): { end: number | null; mark: number | null } {
+  const known = (value: number | null): value is number => value !== null && value > 0;
+  const end = known(ceiling) ? (known(limit) ? Math.max(ceiling, limit) : ceiling) : known(limit) ? limit : null;
+  const mark = end !== null && known(limit) && limit < end ? limit / end : null;
+  return { end, mark };
 }
 
 /** Speed in m/s with two decimals, unsigned: the dial reads how fast, not which way. */

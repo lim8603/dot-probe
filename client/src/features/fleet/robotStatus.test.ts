@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   STATUS_TONE,
   alarmGradeMark,
+  gaugeScale,
   modeIsTrustworthy,
   modeMark,
   poseSource,
@@ -164,7 +165,7 @@ describe('poseSource', () => {
 });
 
 describe('speedFraction', () => {
-  it('fills the arc by speed over the reported limit', () => {
+  it('fills the arc by speed over the gauge end', () => {
     expect(speedFraction(0.6, 1.2)).toBeCloseTo(0.5);
   });
 
@@ -180,6 +181,36 @@ describe('speedFraction', () => {
     expect(speedFraction(null, 1.2)).toBeNull();
     expect(speedFraction(0.5, null)).toBeNull();
     expect(speedFraction(0.5, 0)).toBeNull();
+  });
+});
+
+describe('gaugeScale', () => {
+  it('ends at the hardware ceiling and marks the limit below it', () => {
+    const scale = gaugeScale(0.4, 1.6);
+    expect(scale.end).toBe(1.6);
+    expect(scale.mark).toBeCloseTo(0.25);
+  });
+
+  it('ends at the limit with no mark when the robot announced no ceiling', () => {
+    expect(gaugeScale(1.2, null)).toEqual({ end: 1.2, mark: null });
+  });
+
+  it('draws no mark when the limit is the ceiling', () => {
+    expect(gaugeScale(1.6, 1.6)).toEqual({ end: 1.6, mark: null });
+  });
+
+  it('stretches the end to a limit above the ceiling rather than overflowing the arc', () => {
+    expect(gaugeScale(2, 1.6)).toEqual({ end: 2, mark: null });
+  });
+
+  it('ends at the ceiling alone when no speed limit is reported', () => {
+    expect(gaugeScale(null, 1.6)).toEqual({ end: 1.6, mark: null });
+    expect(gaugeScale(0, 1.6)).toEqual({ end: 1.6, mark: null });
+  });
+
+  it('has no scale when neither is known', () => {
+    expect(gaugeScale(null, null)).toEqual({ end: null, mark: null });
+    expect(gaugeScale(0, 0)).toEqual({ end: null, mark: null });
   });
 });
 

@@ -898,6 +898,8 @@
     "speed": "속도",
     "speedLimit": "최고 속도 {{limit}} m/s · 로봇이 보고한 값",
     "speedLimitUnknown": "로봇이 보고한 최고 속도가 없습니다",
+    "speedLimitAndCeiling": "지금 제한 {{limit}} m/s(눈금) · 하드웨어 최고 {{ceiling}} m/s",
+    "speedCeilingOnly": "하드웨어 최고 {{ceiling}} m/s · 로봇이 보고한 속도 제한이 없습니다",
     "details": "세부 정보"
   },
   "zoneState": {
