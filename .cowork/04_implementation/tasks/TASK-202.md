@@ -4,7 +4,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#485) — S1 · S3 · S4 · S5 Done(콘솔 = Lux `aa3666ff` · merge `f8e50785`) · S2 = TASK-203 S1 · 다음 S6** |
+| 상태 | **In Progress (#496) — S1 · S3 · S4 · S5 Done(콘솔 = Lux `aa3666ff` · merge `f8e50785`) · S2 = TASK-203 S1 · S6 Done(Pulse 드릴 `54861160` · `f2e734e3` · `90eea7e7` · `a73c5935` · merge `c8666795` · 스택 판 #497 장면 1 · 2 PASS 두 판) · 다음 S7 문서(메인)** |
 | 담당 | Forge + Lux + Sage · 로봇 쪽 = Pulse |
 | Milestone | MS-005 |
 | Intent | INT-003 · INT-004 |
