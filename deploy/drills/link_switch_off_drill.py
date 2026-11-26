@@ -131,15 +131,21 @@ def since(w: SwitchWorld, mark: Mark):
 
 
 def turned_off(w: SwitchWorld, mark: Mark, end: str) -> list[str]:
-    """What went wrong in scene 1: the robot must be replanned off the link."""
+    """What went wrong in scene 1: the robot must be replanned off the link.
+
+    A replan is read off the route, not the task: the fleet sends the cancelled
+    task out again as its next attempt, under the same id. Every route the robot
+    is sent on once the link is off keeps off it.
+    """
     track, routes, passed = since(w, mark)
     f = [] if end == COMPLETED else [f"the move ended {end}"]
     f += [f"{C1} drove on {LINK_ID} at ({x:.1f}, {y:.1f}), {t:.1f} s"
           for t, x, y, _ in track if on_link((x, y), *LINK)][:1]
-    f += [f"{C1} routed over {LINK_ID} on task {task}: {list(route)}"
-          for _, task, route in routes if task != mark.task and crosses(route, *LINK)]
-    if not any(task not in (None, mark.task) for *_, task in track):
-        f.append(f"{C1} took no new task after the switch: no replan")
+    f += [f"{C1} routed over {LINK_ID} after the switch: {list(route)}"
+          for _, _, route in routes if crosses(route, *LINK)]
+    if not routes:
+        f.append(f"{C1} was sent on no new route after the switch: no replan")
+    f += ended_short(track)
     if passed:
         f.append(f"{PASSED} noted {len(passed)} time(s) on a robot far from the link: {passed}")
     return f
@@ -153,12 +159,19 @@ def drove_on(w: SwitchWorld, mark: Mark, end: str) -> list[str]:
         f.append(f"{PASSED} noted {len(passed)} times, not once: {passed}")
     f += [f"{PASSED} names {p.get('from')} -> {p.get('to')}, not {LINK[0]} -> {LINK[1]}"
           for p in passed if (p.get("from"), p.get("to")) != LINK]
-    if track:
-        _, x, y, _ = track[-1]
-        n3 = NODES[LINK[1]]
-        if math.hypot(x - n3[0], y - n3[1]) > AT_M:
-            f.append(f"{C1} ended at ({x:.1f}, {y:.1f}), not at {LINK[1]}")
-    return f
+    return f + ended_short(track)
+
+
+def ended_short(track) -> list[str]:
+    """The robot's move ended away from N3, where it was sent: a completed order
+    alone does not say where it stands."""
+    if not track:
+        return [f"{C1} was not seen after the switch"]
+    _, x, y, _ = track[-1]
+    n3 = NODES[LINK[1]]
+    if math.hypot(x - n3[0], y - n3[1]) > AT_M:
+        return [f"{C1} ended at ({x:.1f}, {y:.1f}), not at {LINK[1]}"]
+    return []
 
 
 def back_on(w: SwitchWorld, mark: Mark, end: str) -> list[str]:
@@ -257,7 +270,7 @@ def main() -> int:
         """Sends CONDUIT-01 from W2 to N3 and pumps until `until` holds; the order,
         or what went wrong."""
         order = move(w, C1, LINK[1])
-        if not pump_until(w, routed_over, 15):
+        if not pump_until(w, lambda: routed_over(w), 15):
             return order, [f"{C1} was not routed over {LINK_ID}: {w.robot[C1].get('route')}"]
         if not pump_until(w, until, args.timeout):
             return order, [f"{C1} never came {why}: at ({at(w)[0]:.1f}, {at(w)[1]:.1f})"]

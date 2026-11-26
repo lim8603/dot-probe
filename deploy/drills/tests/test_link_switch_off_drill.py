@@ -92,7 +92,15 @@ class TurnedOffTest(unittest.TestCase):
 
     def test_a_robot_replanned_round_the_link_passes(self):
         self.w.take(1.0, frame(5.0, 24.0, task=REPLANNED, route=["W2", "N1", "CH", "N3"]))
-        self.w.take(9.0, frame(17.0, 24.0, task=REPLANNED, route=["W2", "N1", "CH", "N3"]))
+        self.w.take(9.0, frame(14.0, 10.0, task=None))
+        self.assertEqual(drill.turned_off(self.w, self.mark, "ORDER_COMPLETED"), [])
+
+    def test_the_same_task_sent_again_round_the_link_passes(self):
+        # The fleet sends the cancelled task out again as its next attempt, under
+        # the same id: the route is what changes.
+        self.w.take(1.0, frame(3.0, 23.0, task=None, route=["W2", "N1", "CH", "N3"]))
+        self.w.take(1.2, frame(3.0, 23.0, route=["W2", "N1", "CH", "N3"]))
+        self.w.take(9.0, frame(14.0, 10.0, task=None))
         self.assertEqual(drill.turned_off(self.w, self.mark, "ORDER_COMPLETED"), [])
 
     def test_a_robot_that_drove_the_link_fails(self):
@@ -100,12 +108,18 @@ class TurnedOffTest(unittest.TestCase):
         f = drill.turned_off(self.w, self.mark, "ORDER_COMPLETED")
         self.assertTrue(any("drove on" in x for x in f), f)
 
-    def test_a_route_still_over_the_link_on_a_new_task_fails(self):
+    def test_a_move_completed_short_of_n3_fails(self):
+        self.w.take(1.0, frame(5.0, 24.0, route=["W2", "N1", "CH", "N3"]))
+        self.w.take(9.0, frame(14.0, 30.0, task=None))
+        f = drill.turned_off(self.w, self.mark, "ORDER_COMPLETED")
+        self.assertTrue(any("not at N3" in x for x in f), f)
+
+    def test_a_route_sent_over_the_link_after_the_switch_fails(self):
         self.w.take(1.0, frame(5.0, 24.0, task=REPLANNED, route=["W2", "N1", "N3"]))
         f = drill.turned_off(self.w, self.mark, "ORDER_COMPLETED")
         self.assertTrue(any("routed" in x for x in f), f)
 
-    def test_no_new_task_is_no_replan(self):
+    def test_a_robot_left_on_its_route_is_no_replan(self):
         self.w.take(1.0, frame(5.0, 24.0, route=["W2", "N1", "N3"]))
         f = drill.turned_off(self.w, self.mark, "ORDER_COMPLETED")
         self.assertTrue(any("replan" in x for x in f), f)
