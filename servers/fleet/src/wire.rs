@@ -857,6 +857,11 @@ pub struct MissionLive {
     pub total_tasks: u32,
     /// Tasks completed so far.
     pub completed_tasks: u32,
+    /// The mission stands waiting for a robot: a task whose dependencies are
+    /// done is not yet allocated to any robot. An order becomes the fleet's
+    /// the moment it arrives, so this, not the order's state, is what an
+    /// unassigned count reads.
+    pub waiting_for_robot: bool,
 }
 
 /// One order the fleet is carrying, as the console's order lane lists it.
@@ -1175,17 +1180,23 @@ pub struct TimelineSummary {
     pub counts: Vec<TimelineCount>,
 }
 
-/// `GET /timeline/throughput` response — how much work *finished* in the day
-/// window. A time-axis KPI: unlike the frame's instant metrics it counts
-/// completion events (`OrderCompleted`/`MissionCompleted`/`TaskCompleted`) over
-/// the server-local calendar day, so it is live-only and does not follow a
-/// rewind scrub.
+/// `GET /timeline/throughput` response — how much work came in and finished
+/// in a window: the server-local calendar day, or the last `window_minutes`
+/// up to now. A time-axis KPI: unlike the frame's instant metrics it counts
+/// events (`OrderReceived` and `OrderCompleted`/`MissionCompleted`/
+/// `TaskCompleted`) over the window, so it is live-only and does not follow a
+/// rewind scrub. Orders received against orders completed over the same
+/// window tell whether the fleet keeps up with what comes in.
 #[derive(Clone, Debug, serde::Serialize, ToSchema)]
 pub struct TimelineThroughput {
-    /// Window start (Unix epoch ms) — server-local calendar-day midnight.
+    /// Window start (Unix epoch ms): the calendar day's midnight, or now less
+    /// the window's length.
     pub window_from_ms: u64,
-    /// Window end (Unix epoch ms) — the next day's midnight (exclusive).
+    /// Window end (Unix epoch ms, exclusive): the next day's midnight, or just
+    /// past now.
     pub window_to_ms: u64,
+    /// Orders the fleet took ownership of in the window.
+    pub received_orders: u64,
     /// Orders that completed in the window.
     pub completed_orders: u64,
     /// Missions that completed in the window.

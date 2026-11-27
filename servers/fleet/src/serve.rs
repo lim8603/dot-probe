@@ -1096,9 +1096,7 @@ fn build_update(runtime: &FleetRuntime, sim_time_ms: u64, events: Vec<FleetEvent
 
     FleetUpdate {
         sim_time_ms,
-        wall_time_ms: std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX)),
+        wall_time_ms: wall_now_ms(),
         robots,
         events,
         missions,
@@ -1162,7 +1160,28 @@ fn mission_live(mission: &Mission) -> MissionLive {
         state: format!("{:?}", summary.state),
         total_tasks: u32::try_from(summary.total_tasks).unwrap_or(u32::MAX),
         completed_tasks: u32::try_from(summary.completed_tasks).unwrap_or(u32::MAX),
+        waiting_for_robot: waits_for_robot(mission),
     }
+}
+
+/// Whether `mission` stands waiting for a robot: not over, with a task whose
+/// dependencies are all done still not allocated to any robot. A task waiting
+/// on an earlier one is not waiting for a robot, so a mission between its
+/// steps on one robot does not count.
+fn waits_for_robot(mission: &Mission) -> bool {
+    use crate::task::TaskState;
+    if mission.state().is_terminal() {
+        return false;
+    }
+    let tasks = mission.dag().tasks();
+    let done = |id: &crate::TaskId| {
+        tasks
+            .iter()
+            .any(|t| t.id() == *id && t.state() == TaskState::Completed)
+    };
+    tasks
+        .iter()
+        .any(|t| t.state() == TaskState::Pending && t.dependencies().iter().all(done))
 }
 
 /// A person's act on a held mission, for the ledger: who acts, and who hears
@@ -5078,15 +5097,36 @@ const TIMELINE_LIST_DEFAULT_LIMIT: u32 = 100;
 const TIMELINE_LIST_MAX_LIMIT: u32 = 500;
 
 /// Query params for `/timeline/*` — the day to read (server-local; absent or
-/// malformed = today) and, for the list, paging.
+/// malformed = today), for the throughput a rolling window instead, and, for
+/// the list, paging.
 #[derive(serde::Deserialize)]
 struct TimelineQuery {
     /// Calendar day `YYYY-MM-DD` (server local TZ). Absent or malformed = today.
     day: Option<String>,
+    /// Throughput only: count the last this many minutes up to now instead of
+    /// the day, clamped to [`THROUGHPUT_WINDOW_MINUTES`].
+    window_minutes: Option<u32>,
     /// Page cursor from a prior `/timeline/list` response (`next_cursor`).
     cursor: Option<i64>,
     /// Max rows in a page (default 100, clamped to 1..=500).
     limit: Option<u32>,
+}
+
+/// The rolling throughput window's bounds, in minutes. Below ten a few orders
+/// swing the ratio; past a day the ops history may no longer hold the start,
+/// its retention being one day at the least.
+const THROUGHPUT_WINDOW_MINUTES: std::ops::RangeInclusive<u32> = 10..=1_440;
+
+/// The last `minutes` (clamped to [`THROUGHPUT_WINDOW_MINUTES`]) up to `now_ms`,
+/// as `[from, to)`: `to` is just past now, so an event stamped this
+/// millisecond counts.
+fn rolling_window(minutes: u32, now_ms: u64) -> (u64, u64) {
+    let minutes = minutes.clamp(
+        *THROUGHPUT_WINDOW_MINUTES.start(),
+        *THROUGHPUT_WINDOW_MINUTES.end(),
+    );
+    let to = now_ms.saturating_add(1);
+    (to.saturating_sub(u64::from(minutes) * 60_000), to)
 }
 
 /// Bearer-check a `/timeline` request and hand back the index db path, or the
@@ -5108,6 +5148,16 @@ fn timeline_gate(state: &WsState, headers: &HeaderMap) -> Result<std::path::Path
                 .into_response(),
         )
     })
+}
+
+/// Now on the wall clock (Unix epoch ms): what each frame stamps its events
+/// with for the ops history, and what the rolling throughput window ends at,
+/// so the two read one clock. Wall time, not sim time: the ops history is
+/// keyed by the calendar a person reads.
+fn wall_now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
 /// The `[from, to)` wall-clock window of a calendar day in the **server's local
@@ -5178,10 +5228,11 @@ async fn timeline_summary_handler(
     with_cors(axum::Json(body).into_response())
 }
 
-/// Serve `GET /timeline/throughput` — how much work finished in the day
-/// window, a time-axis KPI counted from the same ops-history index the summary
-/// reads. Live-only: the window is the server-local calendar day, not a rewind
-/// scrub.
+/// Serve `GET /timeline/throughput` — how much work came in and finished in
+/// the day window or, with `window_minutes`, the last that many minutes: a
+/// time-axis KPI counted from the same ops-history index the summary reads.
+/// Live-only, not a rewind scrub. The rolling window reads the wall clock the
+/// frames stamp their events with, so the two windows meet.
 async fn timeline_throughput_handler(
     State(state): State<WsState>,
     Query(query): Query<TimelineQuery>,
@@ -5191,7 +5242,10 @@ async fn timeline_throughput_handler(
         Ok(db) => db,
         Err(refused) => return refused,
     };
-    let (from_ms, to_ms) = calendar_day_window(query.day.as_deref());
+    let (from_ms, to_ms) = match query.window_minutes {
+        Some(minutes) => rolling_window(minutes, wall_now_ms()),
+        None => calendar_day_window(query.day.as_deref()),
+    };
     let counts = match tokio::task::spawn_blocking(move || {
         crate::timeline_index::TimelineIndex::open(&db)?.throughput(from_ms, to_ms)
     })
@@ -5210,6 +5264,7 @@ async fn timeline_throughput_handler(
     let body = crate::wire::TimelineThroughput {
         window_from_ms: from_ms,
         window_to_ms: to_ms,
+        received_orders: counts.received_orders,
         completed_orders: counts.orders,
         completed_missions: counts.missions,
         completed_tasks: counts.tasks,
@@ -7129,6 +7184,64 @@ mod tests {
             (df, dt),
             (tf, tt),
             "absent day = today = malformed fallback"
+        );
+    }
+
+    #[test]
+    fn a_rolling_throughput_window_ends_just_past_now_and_keeps_to_its_bounds() {
+        let now = 10 * 86_400_000;
+        assert_eq!(rolling_window(60, now), (now + 1 - 3_600_000, now + 1));
+        assert_eq!(rolling_window(1, now).1 - rolling_window(1, now).0, 600_000);
+        assert_eq!(
+            rolling_window(10_000, now).1 - rolling_window(10_000, now).0,
+            86_400_000
+        );
+        assert_eq!(
+            rolling_window(60, 1_000),
+            (0, 1_001),
+            "no window before the epoch"
+        );
+    }
+
+    #[test]
+    fn a_mission_waits_for_a_robot_only_while_a_ready_task_has_none() {
+        let pick = Task::new("pick");
+        let drop = Task::new("drop").with_dependency(pick.id());
+        let (pick_id, drop_id) = (pick.id(), drop.id());
+        let mut mission = Mission::new(
+            MissionSpec::new("m"),
+            TaskDag::new(vec![pick, drop]).unwrap(),
+        );
+        mission.start().unwrap();
+        assert!(
+            mission_live(&mission).waiting_for_robot,
+            "the pick has no robot yet"
+        );
+
+        let pick = mission.dag_mut().task_mut(pick_id).unwrap();
+        pick.assign().unwrap();
+        assert!(
+            !mission_live(&mission).waiting_for_robot,
+            "the drop waits on the pick, not on a robot"
+        );
+
+        let pick = mission.dag_mut().task_mut(pick_id).unwrap();
+        pick.dispatch().unwrap();
+        pick.start().unwrap();
+        pick.complete().unwrap();
+        assert!(
+            mission_live(&mission).waiting_for_robot,
+            "the drop is ready, robotless"
+        );
+
+        let drop = mission.dag_mut().task_mut(drop_id).unwrap();
+        drop.assign().unwrap();
+        assert!(!mission_live(&mission).waiting_for_robot);
+
+        mission.cancel().unwrap();
+        assert!(
+            !mission_live(&mission).waiting_for_robot,
+            "an ended mission waits for none"
         );
     }
 

@@ -114,6 +114,7 @@ import {
   opsRowToEvent,
   recordedWallMs,
 } from './fleetOpsHistory';
+import { storeWindow, storedWindow } from './throughputWindow';
 import { loadPickedLive, pickLive, savePickedLive, useLiveSolutions } from './useLiveSolutions';
 import RunningSolutionPicker from './RunningSolutionPicker';
 import { useSeedPoses } from './useSeedPoses';
@@ -147,6 +148,8 @@ interface LiveOps {
   floor: string;
   /** Today's completions: a server aggregate over the calendar day, live only. */
   throughput?: TimelineThroughput | null;
+  /** Orders received and completed over the last `minutes`, tagged with the window it was read for. */
+  rate?: { minutes: number; counts: TimelineThroughput | null };
   held?: HeldMission[] | null;
   /** Orders this fleet version cannot read, which a person settles like held missions. */
   unreadable?: UnreadableOrder[] | null;
@@ -538,6 +541,14 @@ export default function FleetView() {
   const [liveOps, setLiveOps] = useState<LiveOps | null>(null);
   const ops = liveOps !== null && liveOps.floor === liveId ? liveOps : null;
   const throughput = ops?.throughput ?? null;
+  // The completion rate's window is this browser's choice; a read for the window chosen before does
+  // not stand for the one chosen now.
+  const [rateWindow, setRateWindow] = useState(storedWindow);
+  const rate = ops?.rate?.minutes === rateWindow ? ops.rate.counts : null;
+  const chooseRateWindow = useCallback((minutes: number) => {
+    setRateWindow(minutes);
+    storeWindow(minutes);
+  }, []);
   const held = ops?.held ?? null;
   const unreadable = ops?.unreadable ?? null;
   const world = ops?.world ?? null;
@@ -568,6 +579,10 @@ export default function FleetView() {
     fetchTimelineThroughput(opsBase, token)
       .then((next) => put({ throughput: next }))
       .catch(() => put({ throughput: null }));
+    const minutes = rateWindow;
+    fetchTimelineThroughput(opsBase, token, { windowMinutes: minutes })
+      .then((counts) => put({ rate: { minutes, counts } }))
+      .catch(() => put({ rate: { minutes, counts: null } }));
     fetchHeldMissions(token)
       .then((next) => put({ held: next }))
       .catch(() => put({ held: null }));
@@ -587,7 +602,7 @@ export default function FleetView() {
         }),
       )
       .catch(() => put({ runPhase: null, ledgerStalled: null }));
-  }, [opsBase, dispatch, shownLiveId]);
+  }, [opsBase, dispatch, shownLiveId, rateWindow]);
   useEffect(() => {
     if (!liveReady) {
       // Bump the number to discard responses still in flight, so counts arriving after leaving the
@@ -923,8 +938,8 @@ export default function FleetView() {
   // free, because there is a single display source.
   const opsPanelCollapsed = useAppSelector((s) => s.ui.opsPanelCollapsed);
   const kpi = useMemo(
-    () => computeFleetKpi(displayRobots, displayMissions, displayZones, displayChargers),
-    [displayRobots, displayMissions, displayZones, displayChargers],
+    () => computeFleetKpi(displayRobots, displayZones, displayChargers),
+    [displayRobots, displayZones, displayChargers],
   );
   // The alarms' "now" is the latest frame when live and the playhead during rewind.
   // The strips read sim time; in rewind that is the shown frame's own.
@@ -1318,6 +1333,9 @@ export default function FleetView() {
               <KpiStrip
                 kpi={kpi}
                 throughput={live ? throughput : null}
+                rate={live ? rate : null}
+                rateWindow={rateWindow}
+                onRateWindow={chooseRateWindow}
                 alarms={standingCritical}
                 rewindAt={playClock}
                 timeOf={stripTimeOf}

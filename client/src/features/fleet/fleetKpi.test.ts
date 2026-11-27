@@ -4,13 +4,12 @@ import {
   computeFleetKpi,
   contendedZonesOf,
   lowestBatteryOf,
-  missionProgressOf,
   stripAlarms,
   stalledOf,
   utilizationOf,
   STALL_EPSILON,
 } from './fleetKpi';
-import type { AlarmLive, ChargerLive, MissionLive, Robot, ZoneLive } from './fleetTypes';
+import type { AlarmLive, ChargerLive, Robot, ZoneLive } from './fleetTypes';
 
 function robot(overrides: Partial<Robot> & Pick<Robot, 'robotId'>): Robot {
   return {
@@ -27,10 +26,6 @@ function robot(overrides: Partial<Robot> & Pick<Robot, 'robotId'>): Robot {
     trail: [],
     ...overrides,
   };
-}
-
-function mission(total: number, completed: number): MissionLive {
-  return { mission_id: `m-${total}-${completed}`, state: 'Running', total_tasks: total, completed_tasks: completed };
 }
 
 function zone(occupants: string[], reserved: string[]): ZoneLive {
@@ -122,21 +117,6 @@ describe('lowestBatteryOf', () => {
 
   it('treats 0% as a value, not as missing', () => {
     expect(lowestBatteryOf([robot({ robotId: 'a', battery: 0 })])?.value).toBe(0);
-  });
-});
-
-describe('missionProgressOf', () => {
-  it('sums tasks across all missions (counts tasks, not missions)', () => {
-    expect(missionProgressOf([mission(4, 1), mission(6, 4)])).toEqual({
-      ratio: 0.5,
-      count: 5,
-      total: 10,
-    });
-  });
-
-  it('returns null without missions in progress', () => {
-    expect(missionProgressOf([])).toBeNull();
-    expect(missionProgressOf([mission(0, 0)])).toBeNull();
   });
 });
 
@@ -249,14 +229,12 @@ describe('computeFleetKpi', () => {
         robot({ robotId: 'a', serialNumber: 'AMR-001', status: 'Working', velocity: 0, battery: 0.3 }),
         robot({ robotId: 'b', serialNumber: 'AMR-002', status: 'Ready', velocity: 0, battery: 0.9 }),
       ],
-      [mission(4, 2)],
       [zone(['a'], [])],
       [charger('Charging')],
     );
     expect(kpi).toEqual({
       utilization: { ratio: 0.5, count: 1, total: 2 },
       lowestBattery: { value: 0.3, robotId: 'a', label: 'AMR-001' },
-      missionProgress: { ratio: 0.5, count: 2, total: 4 },
       stalled: ['a'],
       contendedZones: 1,
       chargerUtilization: { ratio: 1, count: 1, total: 1 },
@@ -274,17 +252,15 @@ describe('computeFleetKpi', () => {
       ],
       [],
       [],
-      [],
     );
     expect(kpi.utilization).toEqual({ ratio: 1, count: 1, total: 1 });
     expect(kpi.offDuty).toBe(1);
   });
 
   it('survives an empty frame: ratios are null, counts are empty', () => {
-    expect(computeFleetKpi([], [], [], [])).toEqual({
+    expect(computeFleetKpi([], [], [])).toEqual({
       utilization: null,
       lowestBattery: null,
-      missionProgress: null,
       stalled: [],
       contendedZones: 0,
       chargerUtilization: null,

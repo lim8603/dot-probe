@@ -39,7 +39,7 @@ import {
   eventRowKeys,
   isRaisedAlarm,
   missionIsActive,
-  orderIsAssigned,
+  orderWaitsForRobot,
   orderIsOpen,
   robotLabel,
   severityOf,
@@ -310,11 +310,13 @@ export default function OperationsPanel({
           { key: 'queued', label: t('stats.waiting'), value: missions.filter((m) => !missionIsActive(m)).length, action: null, tone: 'muted' },
         ];
       case 'order': {
-        // Assigned = orders with missions (`Processing`); unassigned = only received (`Received`).
+        // Unassigned = open orders still waiting for a robot; assigned = the rest.
         const open = orders.filter(orderIsOpen);
+        const waitingMissions = new Set(missions.filter((m) => m.waiting_for_robot).map((m) => m.mission_id));
+        const unassigned = open.filter((o) => orderWaitsForRobot(o, waitingMissions)).length;
         const cells: Stat[] = [
-          { key: 'assigned', label: t('stats.assigned'), value: open.filter(orderIsAssigned).length, action: null, tone: 'success' },
-          { key: 'unassigned', label: t('stats.unassigned'), value: open.filter((o) => !orderIsAssigned(o)).length, action: null, tone: 'error' },
+          { key: 'assigned', label: t('stats.assigned'), value: open.length - unassigned, action: null, tone: 'success' },
+          { key: 'unassigned', label: t('stats.unassigned'), value: unassigned, action: null, tone: 'error' },
         ];
         if (waiting !== null) {
           cells.push({ key: 'held', label: t('held.stat'), value: waiting, action: { kind: 'status', value: 'held' }, tone: waiting > 0 ? 'warning' : 'muted' });

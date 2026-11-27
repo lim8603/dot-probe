@@ -165,10 +165,11 @@ fn timeline_list_doc() {}
     get,
     path = "/timeline/throughput",
     params(
-        ("day" = Option<String>, Query, description = "Calendar day `YYYY-MM-DD` (server local TZ); absent or malformed = today")
+        ("day" = Option<String>, Query, description = "Calendar day `YYYY-MM-DD` (server local TZ); absent or malformed = today"),
+        ("window_minutes" = Option<u32>, Query, description = "Count the last this many minutes up to now instead of the day; clamped to 10 - 1440")
     ),
     responses(
-        (status = 200, description = "The day's completed order/mission/task counts plus the window.", body = wire::TimelineThroughput),
+        (status = 200, description = "The window's received orders and completed order/mission/task counts plus the window.", body = wire::TimelineThroughput),
         (status = 401, description = "Missing, invalid, or non-access bearer token"),
         (status = 500, description = "The ops-history query failed"),
         (status = 503, description = "Ops-history indexing not configured")
