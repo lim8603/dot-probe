@@ -41,7 +41,7 @@ export const ROBOTS: MockRobot[] = [
 ];
 
 /** The reference site the fleet screens show when its seed is in the e2e database. */
-export const SITE_SOLUTION = 'secondary_battery_050';
+export const SITE_SOLUTION = 'BATT-50';
 const SITE_ROSTER = resolve(import.meta.dirname, '..', '..', 'storages', 'e2e', 'seeds', SITE_SOLUTION, 'roster.toml');
 
 /**

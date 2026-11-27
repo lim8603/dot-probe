@@ -9,7 +9,7 @@ import { defineConfig, devices } from '@playwright/test';
  *
  * ```powershell
  * $env:BENCH_FRAMES = "..\storages\bench\frames.jsonl"
- * $env:BENCH_LIVE = "secondary_battery_300"   # floor to pick; omit for the first
+ * $env:BENCH_LIVE = "BATT-300"   # floor to pick; omit for the first
  * $env:BENCH_SECONDS = "600"
  * npm run bench
  * ```
