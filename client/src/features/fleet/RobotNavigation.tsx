@@ -52,9 +52,9 @@ function TaskCard({
     <Paper
       elevation={0}
       data-navigation-task={redirected ? 'redirect' : moving ? 'moving' : robot.currentTask ? 'in-place' : 'none'}
-      // The destination takes the width left over and is the largest word along the bottom; a long
-      // name wraps whole rather than losing its end, which is what tells two places apart.
-      sx={{ ...mapSurface, px: 2, py: 1.25, flex: '1 1 240px', minWidth: 140, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}
+      // The destination is the largest word along the bottom; a long name wraps whole rather than
+      // losing its end, which is what tells two places apart.
+      sx={{ ...mapSurface, gridArea: 'task', px: 2, py: 1.25, minWidth: 0, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}
     >
       <Typography sx={{ fontSize: fs.label, fontWeight: 600, color: 'text.secondary' }}>
         {redirected ? t('nav.task.redirectTo') : moving ? t('nav.task.to') : t('nav.task.title')}
@@ -83,6 +83,22 @@ const TOUCH = 48;
  * the navigation reports the measured height once drawn, as a narrow map wraps them onto two rows.
  */
 export const NAVIGATION_BOTTOM_PX = 96;
+
+/**
+ * The bottom cards' widths, px. They hold whatever the robot does, so switching it between manual
+ * and automatic, or an alarm coming and going, moves nothing; only the destination takes what is
+ * left, up to the row's cap.
+ */
+const NODE_PX = 340;
+const TASK_MIN_PX = 220;
+const DASHBOARD_PX = 560;
+const ROW_GAP_PX = 12;
+/** A row's least height: the band's dial and its readings wrapped onto two lines fit in it. */
+const ROW_MIN_PX = 104;
+const ROW_MAX_PX = 1400;
+const STRIP_CONTAINER = 'navigation-strip';
+const ONE_ROW_PX = NODE_PX + TASK_MIN_PX + DASHBOARD_PX + 2 * ROW_GAP_PX;
+const TWO_ROWS_PX = NODE_PX + TASK_MIN_PX + ROW_GAP_PX;
 
 /**
  * The chrome of the navigation mode, over a map that keeps the followed robot in place: a way out
@@ -251,7 +267,7 @@ export default function RobotNavigation({
 
       <Stack
         spacing={1}
-        alignItems="flex-end"
+        alignItems="center"
         sx={{ position: 'absolute', left: MAP_INSET, right: MAP_INSET, bottom: MAP_INSET + bottomClearance, pointerEvents: 'none', '& > *': { pointerEvents: 'auto' } }}
       >
         {/* Said where the eyes are: a still map must not read as a robot standing still. */}
@@ -265,41 +281,51 @@ export default function RobotNavigation({
           </Paper>
         )}
         {/*
-         * One row where the map is wide enough; a narrow map wraps the cards onto a second row rather
-         * than pushing the band's dial off the left edge, which is what a person lines the robot by.
+         * One row where the map is wide enough; a narrower map puts the dashboard under the node and
+         * the destination, and a narrow one stacks all three, rather than pushing the band's dial off
+         * the edge, which is what a person lines the robot by. The row is a container so it follows
+         * the map's width, not the screen's.
          */}
-        <Stack
-          ref={bottomRef}
-          direction="row"
-          useFlexGap
-          flexWrap="wrap"
-          spacing={1.5}
-          alignItems="stretch"
-          data-navigation-bottom
-          sx={{ width: '100%', justifyContent: 'flex-end' }}
-        >
-          {poseKnown && near && <NearestNodeBand near={near} brief={drivesItself} />}
-          <TaskCard robot={robot} destination={destination} redirectPlace={redirectPlace} />
-          {/* A container: the dashboard shows more once it has the room, wherever the screen is wide. */}
-          <Paper
-            elevation={0}
-            data-navigation-dashboard
+        <Box ref={bottomRef} data-navigation-bottom sx={{ width: '100%', maxWidth: ROW_MAX_PX, containerType: 'inline-size', containerName: STRIP_CONTAINER }}>
+          <Box
             sx={{
-              ...mapSurface,
-              px: 2,
-              py: 1.25,
-              flex: '1 1 420px',
-              minWidth: 320,
-              maxWidth: 760,
-              display: 'flex',
-              alignItems: 'center',
-              containerType: 'inline-size',
-              containerName: DASHBOARD_CONTAINER,
+              display: 'grid',
+              gap: `${ROW_GAP_PX}px`,
+              gridAutoRows: `minmax(${ROW_MIN_PX}px, auto)`,
+              gridTemplateColumns: 'minmax(0, 1fr)',
+              gridTemplateAreas: '"node" "task" "dash"',
+              [`@container ${STRIP_CONTAINER} (min-width: ${TWO_ROWS_PX}px)`]: {
+                gridTemplateColumns: `${NODE_PX}px minmax(0, 1fr)`,
+                gridTemplateAreas: '"node task" "dash dash"',
+              },
+              [`@container ${STRIP_CONTAINER} (min-width: ${ONE_ROW_PX}px)`]: {
+                gridTemplateColumns: `${NODE_PX}px minmax(${TASK_MIN_PX}px, 1fr) ${DASHBOARD_PX}px`,
+                gridTemplateAreas: '"node task dash"',
+              },
             }}
           >
-            <RobotDashboard robot={robot} alarm={alarm} payload={payload} loadDriveLimits={loadDriveLimits} />
-          </Paper>
-        </Stack>
+            <NearestNodeBand near={poseKnown ? near : null} brief={drivesItself} />
+            <TaskCard robot={robot} destination={destination} redirectPlace={redirectPlace} />
+            {/* A container: the dashboard shows more once it has the room. */}
+            <Paper
+              elevation={0}
+              data-navigation-dashboard
+              sx={{
+                ...mapSurface,
+                gridArea: 'dash',
+                px: 2,
+                py: 1.25,
+                minWidth: 0,
+                display: 'flex',
+                alignItems: 'center',
+                containerType: 'inline-size',
+                containerName: DASHBOARD_CONTAINER,
+              }}
+            >
+              <RobotDashboard robot={robot} alarm={alarm} payload={payload} loadDriveLimits={loadDriveLimits} />
+            </Paper>
+          </Box>
+        </Box>
       </Stack>
     </Box>
   );

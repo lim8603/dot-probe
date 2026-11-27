@@ -69,17 +69,26 @@ function useSpeedScale(
 }
 
 /**
- * The CSS container a roomy dashboard sits in. Inside it, past {@link ROOMY_PX}, the dashboard adds
- * the alarm's sentence and the robot's coordinates; anywhere else (the popup) it stays the four cells.
+ * The CSS container a roomy dashboard sits in. Inside it, past {@link ROOMY_PX}, a cell adds a line
+ * under its value (where the robot stands, what the alarm says); anywhere else (the popup) the four
+ * cells stay one line each.
  */
 export const DASHBOARD_CONTAINER = 'robot-dashboard';
 
-/** Width of the dashboard's container from which the sentence and coordinates fit beside the cells. */
-const ROOMY_PX = 640;
+/** Width of the dashboard's container from which the cells' second lines fit. */
+const ROOMY_PX = 440;
+
+const ROOMY = `@container ${DASHBOARD_CONTAINER} (min-width: ${ROOMY_PX}px)`;
+
+/** Px of one line under a cell's value. */
+const DETAIL_LINE_PX = 17;
 
 /**
  * One dashboard cell: a glyph and a short value that names itself ("82%", "Localized", "No alarm"),
  * so the meaning never rests on the colour alone; the tooltip names the cell.
+ *
+ * With room, the line under the value says more. It always takes `detailLines` lines, written or
+ * not, so an alarm coming or going does not change the dashboard's height.
  */
 function Gauge({
   icon: Icon,
@@ -89,6 +98,10 @@ function Gauge({
   valueColor,
   gauge,
   valueData,
+  detail = null,
+  detailLines = 1,
+  detailColor,
+  detailData,
 }: {
   icon: SvgIconComponent;
   iconColor: string;
@@ -97,18 +110,41 @@ function Gauge({
   valueColor?: string;
   gauge: string;
   valueData?: Record<string, string>;
+  detail?: string | null;
+  detailLines?: number;
+  detailColor?: string;
+  detailData?: Record<string, string>;
 }) {
   return (
     <Tooltip title={label}>
-      <Stack direction="row" alignItems="center" spacing={0.75} data-popup-gauge={gauge} sx={{ minWidth: 0, minHeight: 28 }}>
-        <Icon sx={{ fontSize: 18, color: iconColor, flex: 'none' }} />
-        <Typography
-          noWrap
-          {...valueData}
-          sx={{ fontSize: fs.panelTitle, fontWeight: 600, color: valueColor, minWidth: 0, fontVariantNumeric: 'tabular-nums' }}
-        >
-          {value}
-        </Typography>
+      <Stack direction="row" alignItems="flex-start" spacing={0.75} data-popup-gauge={gauge} sx={{ minWidth: 0 }}>
+        <Icon sx={{ fontSize: 18, color: iconColor, flex: 'none', mt: '5px' }} />
+        <Box sx={{ minWidth: 0 }}>
+          <Typography
+            noWrap
+            {...valueData}
+            sx={{ fontSize: fs.panelTitle, fontWeight: 600, lineHeight: '28px', color: valueColor, minWidth: 0, fontVariantNumeric: 'tabular-nums' }}
+          >
+            {value}
+          </Typography>
+          <Typography
+            {...detailData}
+            sx={{
+              display: 'none',
+              [ROOMY]: { display: '-webkit-box' },
+              WebkitBoxOrient: 'vertical',
+              WebkitLineClamp: detailLines,
+              overflow: 'hidden',
+              height: detailLines * DETAIL_LINE_PX,
+              fontSize: fs.caption,
+              lineHeight: `${DETAIL_LINE_PX}px`,
+              color: detailColor ?? 'text.secondary',
+              fontVariantNumeric: 'tabular-nums',
+            }}
+          >
+            {detail}
+          </Typography>
+        </Box>
       </Stack>
     </Tooltip>
   );
@@ -159,13 +195,28 @@ export function RobotDashboard({
       : theme.palette.probe.warningText;
   const pose = poseSource(robot);
   const PoseIcon = pose === 'localized' ? PoseFixedIcon : pose === 'seed' ? PoseSeedIcon : PoseOffIcon;
-  // The alarm in words: beside the cells where there is room, in the cell's tooltip where there is not.
+  // The alarm in words: under its cell where there is room, in the cell's tooltip where there is not.
   const sentence = alarm ? alarmSentence(t, alarm.code, alarm.params, alarm.message) : null;
   const mismatch = payload !== null && payload.mismatch !== null;
   const load = loadReading(robot.carrying, payload ? payload.aboard : (robot.payloadAboard ?? robot.load ?? null));
+  // A payload aboard is what a glance looks for, so it alone takes a colour; an empty robot stays faint.
+  const loadColor = mismatch
+    ? theme.palette.warning.dark
+    : load === 'aboard'
+      ? theme.palette.secondary.main
+      : load === 'empty'
+        ? theme.palette.text.disabled
+        : theme.palette.text.secondary;
+  const where = robot.livePose
+    ? t('popup.poseAt', {
+        x: robot.livePose.x.toFixed(2),
+        y: robot.livePose.y.toFixed(2),
+        deg: headingDegrees(robot.livePose.theta),
+      })
+    : null;
 
   return (
-    <Stack direction="row" alignItems="center" spacing={1.5} sx={{ minWidth: 0 }}>
+    <Stack direction="row" alignItems="center" spacing={1.5} sx={{ minWidth: 0, flex: 1 }}>
       <SpeedGauge velocity={robot.velocity} limit={speedScale.limit} ceiling={speedScale.ceiling} />
       <Box
         sx={{
@@ -175,8 +226,8 @@ export function RobotDashboard({
           rowGap: 0.75,
           flex: 1,
           minWidth: 0,
-          // Beside the sentence and coordinates the cells keep their words whole; those lines give way.
-          [`@container ${DASHBOARD_CONTAINER} (min-width: ${ROOMY_PX}px)`]: { flex: '0 0 auto' },
+          // With room, the second column takes what is left for the lines under localization and alarm.
+          [ROOMY]: { gridTemplateColumns: 'max-content minmax(0, 1fr)', columnGap: 2.5 },
         }}
       >
         <Gauge
@@ -193,11 +244,13 @@ export function RobotDashboard({
           label={t(`popup.poseTip.${pose}`)}
           value={pose === 'unknown' ? t('popup.poseUnknown') : t(`popup.poseSource.${pose}`)}
           valueData={pose === 'unknown' ? { 'data-pose-unknown': '' } : undefined}
+          detail={where}
+          detailData={{ 'data-dashboard-pose': '' }}
         />
         <Gauge
           gauge="load"
           icon={mismatch ? WarningIcon : PackageIcon}
-          iconColor={mismatch ? theme.palette.warning.dark : theme.palette.text.secondary}
+          iconColor={loadColor}
           label={t('payload.title')}
           value={
             mismatch
@@ -207,7 +260,7 @@ export function RobotDashboard({
                 : t(load === 'aboard' ? 'popup.loadAboard' : load === 'empty' ? 'popup.loadEmpty' : 'popup.loadHandling')
           }
           valueData={{ 'data-load': mismatch ? 'mismatch' : (load ?? 'unknown') }}
-          valueColor={mismatch ? theme.palette.warning.dark : undefined}
+          valueColor={mismatch || load === 'aboard' ? loadColor : undefined}
         />
         <Gauge
           gauge="alarm"
@@ -216,37 +269,12 @@ export function RobotDashboard({
           label={sentence ?? t('popup.alarm')}
           value={alarmMark ? t(alarmMark.labelKey) : alarm ? alarm.grade : t('popup.noAlarm')}
           valueColor={alarmText}
+          detail={sentence}
+          detailLines={2}
+          detailColor={alarmText}
+          detailData={{ 'data-dashboard-alarm': '' }}
         />
       </Box>
-      {/* Only with the room for it: what the alarm says in words, and where the robot stands. */}
-      <Stack
-        spacing={0.5}
-        data-dashboard-roomy
-        sx={{
-          display: 'none',
-          [`@container ${DASHBOARD_CONTAINER} (min-width: ${ROOMY_PX}px)`]: { display: 'flex' },
-          flex: '1 1 0',
-          minWidth: 0,
-        }}
-      >
-        {sentence && (
-          <Typography data-dashboard-alarm sx={{ fontSize: fs.caption, fontWeight: 600, color: alarmText }}>
-            {sentence}
-          </Typography>
-        )}
-        {robot.livePose && (
-          <Typography
-            data-dashboard-pose
-            sx={{ fontSize: fs.caption, color: 'text.secondary', fontVariantNumeric: 'tabular-nums' }}
-          >
-            {t('popup.poseAt', {
-              x: robot.livePose.x.toFixed(2),
-              y: robot.livePose.y.toFixed(2),
-              deg: headingDegrees(robot.livePose.theta),
-            })}
-          </Typography>
-        )}
-      </Stack>
     </Stack>
   );
 }
