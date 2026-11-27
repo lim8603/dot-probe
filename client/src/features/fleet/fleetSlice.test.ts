@@ -28,7 +28,7 @@ import reducer, {
   rewindWindowLoaded,
   seedPoseCleared,
   seedPoseSet,
-  orderIsAssigned,
+  orderWaitsForRobot,
   orderIsOpen,
   statusFilterToggled,
   timelineCleared,
@@ -828,14 +828,16 @@ describe('orders', () => {
   // a deny-list would silently count them as open and show orders that never end.
   it('rejected and cancelled are finished', () => {
     expect([order('Rejected'), order('Cancelled')].filter(orderIsOpen)).toHaveLength(0);
-    expect(orderIsAssigned(order('Cancelled'))).toBe(false);
   });
 
-  it('assigned = has missions (Processing), unassigned = only received (Received)', () => {
-    expect(orderIsAssigned(order('Processing'))).toBe(true);
-    expect(orderIsAssigned(order('Received'))).toBe(false);
-    // Finished orders are not asked about assignment; orderIsOpen filters them first.
-    expect(orderIsAssigned(order('Completed'))).toBe(false);
+  it('an order waits for a robot until each of its missions has one, Processing or not', () => {
+    const taken = { ...order('Processing'), mission_ids: ['m-1'] };
+    const waiting = { ...order('Processing'), mission_ids: ['m-1', 'm-2'] };
+    const pending = new Set(['m-2']);
+    expect(orderWaitsForRobot(taken, pending)).toBe(false);
+    expect(orderWaitsForRobot(waiting, pending)).toBe(true);
+    // Received has no mission yet, so no robot either.
+    expect(orderWaitsForRobot(order('Received'), pending)).toBe(true);
   });
 });
 
