@@ -64,18 +64,24 @@ function psql(sql) {
 const solutionFilter = ALL ? 'TRUE' : TEST_NAME;
 const userFilter = ALL ? "username <> 'admin'" : TEST_USER;
 const orgFilter = ALL ? 'TRUE' : TEST_ORG;
+/**
+ * Packs and backgrounds go by the same name test as solutions: a pack or a background no
+ * solution uses yet may be a person's work in progress, not a test's leftover.
+ */
+const packFilter = ALL ? 'TRUE' : TEST_NAME;
+const mapFilter = ALL ? 'TRUE' : TEST_NAME;
 
 const counts = psql(`
   SELECT (SELECT count(*) FROM solutions WHERE ${solutionFilter})
       || '|' || (SELECT count(*) FROM users WHERE ${userFilter})
-      || '|' || (SELECT count(*) FROM work_instruction_packs)
-      || '|' || (SELECT count(*) FROM maps)
+      || '|' || (SELECT count(*) FROM work_instruction_packs WHERE ${packFilter})
+      || '|' || (SELECT count(*) FROM maps WHERE ${mapFilter})
       || '|' || (SELECT count(*) FROM organizations WHERE ${orgFilter})
 `).split('|');
 
 console.log(
   `대상: 솔루션 ${counts[0]} · 사용자 ${counts[1]} · 작업지시서 ${counts[2]}` +
-    ` · 배경(고아분) ${counts[3]} 중 참조 없는 것 · 조직 ${counts[4]}`,
+    ` · 배경 ${counts[3]} 중 남는 솔루션이 쓰지 않는 것 · 조직 ${counts[4]}`,
 );
 
 if (!APPLY) {
@@ -92,11 +98,14 @@ psql(`
   DELETE FROM overlays        WHERE solution_id IN (SELECT id FROM doomed);
   DELETE FROM promotion_gates WHERE solution_id IN (SELECT id FROM doomed);
   DELETE FROM solutions       WHERE id IN (SELECT id FROM doomed);
-  DELETE FROM instruction_steps;
-  DELETE FROM work_instruction_packs;
-  -- 참조가 사라진 배경·월드팩·타일 메타
+  CREATE TEMP TABLE doomed_pack AS SELECT id FROM work_instruction_packs WHERE ${packFilter};
+  DELETE FROM instruction_steps     WHERE pack_id IN (SELECT id FROM doomed_pack);
+  DELETE FROM work_instruction_packs WHERE id IN (SELECT id FROM doomed_pack);
+  -- Backgrounds, world packs and tile metadata that no remaining solution uses.
   CREATE TEMP TABLE orphan_map AS
-    SELECT id FROM maps WHERE id NOT IN (SELECT map_id FROM solutions);
+    SELECT id FROM maps
+     WHERE ${mapFilter}
+       AND NOT EXISTS (SELECT 1 FROM solutions s WHERE s.map_id = maps.id);
   DELETE FROM map_version_jobs WHERE map_id IN (SELECT id FROM orphan_map);
   DELETE FROM map_versions     WHERE map_id IN (SELECT id FROM orphan_map);
   DELETE FROM world_packs      WHERE map_id IN (SELECT id FROM orphan_map);
