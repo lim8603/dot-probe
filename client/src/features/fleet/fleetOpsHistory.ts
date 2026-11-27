@@ -1,14 +1,12 @@
 import { fetchWithSession } from '../../api/sessionFetch';
-import type { CommsSettings, CommsUpdate, DriveStallSettings, DriveStallSettingsUpdate, FleetEvent, LayoutRolloutSettings, LayoutRolloutSettingsUpdate, RetentionSettings, RetentionUpdate, SwUpdateSettings, SwUpdateSettingsUpdate, TimelineList, TimelineRow, TimelineSummary, TimelineThroughput } from './fleetTypes';
+import type { CommsSettings, CommsUpdate, DriveStallSettings, DriveStallSettingsUpdate, FleetEvent, LayoutRolloutSettings, LayoutRolloutSettingsUpdate, RetentionSettings, RetentionUpdate, SwUpdateSettings, SwUpdateSettingsUpdate, TimelineList, TimelineRow, TimelineThroughput } from './fleetTypes';
 
 /**
- * Operations panel day history, the server source of the critical/warning/info counts and the
- * event list. See ADR-056.
+ * Operations panel day history, the server source of the event list. See ADR-056.
  *
  * Fleet writes every tick's events to a SQLite index (a second sink beside the mcap recording),
- * and these endpoints aggregate and page **today** (the server's local calendar day). The window
- * is time-based, so counts reset at midnight rather than accumulating over the session, and they
- * do not follow the rewind scrub range.
+ * and these endpoints aggregate and page **today** (the server's local calendar day) or a window
+ * up to now. They do not follow the rewind scrub range.
  */
 
 /**
@@ -18,24 +16,6 @@ import type { CommsSettings, CommsUpdate, DriveStallSettings, DriveStallSettings
  */
 export function timelineBaseFrom(wsUrl: string): string {
   return wsUrl.replace(/^ws(s?):\/\//, 'http$1://').replace(/\/ws$/, '');
-}
-
-/**
- * `GET /timeline/summary`: counts per category and grade for today (or `day=YYYY-MM-DD`).
- *
- * @throws On a non-2xx status (503 = indexing not configured; the caller picks a fallback).
- */
-export async function fetchTimelineSummary(
-  base: string,
-  token: string,
-  day?: string,
-): Promise<TimelineSummary> {
-  const query = day ? `?day=${encodeURIComponent(day)}` : '';
-  const response = await fetchWithSession(`${base}/timeline/summary${query}`, token);
-  if (!response.ok) {
-    throw new Error(`timeline:${response.status}`);
-  }
-  return (await response.json()) as TimelineSummary;
 }
 
 /**
@@ -332,31 +312,4 @@ export async function putLayoutRollout(
     throw new Error(`layout-rollout:${response.status}`);
   }
   return (await response.json()) as LayoutRolloutSettings;
-}
-
-/** Today's alarm counts folded into critical, warning and info, as the chips show them. */
-export interface OpsSeverityCounts {
-  critical: number;
-  warning: number;
-  info: number;
-}
-
-/**
- * Folds `/timeline/summary` (category, grade) buckets into critical, warning and info.
- *
- * Only the `Alarm` lane counts, and the rule must stay identical to `severityOf`:
- * `Emergency` / `Critical` = critical, `Warning` = warning, anything else (including `Danger`,
- * `Caution` and no grade) = info. The server leaves `AlarmCleared` out of the buckets, matching
- * `isRaisedAlarm`.
- */
-export function foldSeverityCounts(summary: TimelineSummary): OpsSeverityCounts {
-  const counts: OpsSeverityCounts = { critical: 0, warning: 0, info: 0 };
-  for (const bucket of summary.counts) {
-    if (bucket.category !== 'Alarm') continue;
-    const grade = (bucket.grade ?? '').toLowerCase();
-    if (grade === 'danger' || grade === 'emergency' || grade === 'critical') counts.critical += bucket.count;
-    else if (grade === 'warning') counts.warning += bucket.count;
-    else counts.info += bucket.count;
-  }
-  return counts;
 }

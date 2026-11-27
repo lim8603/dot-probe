@@ -53,7 +53,6 @@ import {
   seedPoseSet,
   timelineCleared,
   timelineSeeded,
-  opsCountsLoaded,
   opsMoreReset,
   opsMoreLoading,
   opsMorePageLoaded,
@@ -106,10 +105,8 @@ import { connectFleetSocket, FLEET_WS_URLS } from './fleetSocket';
 import { useOtherLiveAlarms } from './liveAlarms';
 import {
   timelineBaseFrom,
-  fetchTimelineSummary,
   fetchTimelineThroughput,
   fetchTimelineList,
-  foldSeverityCounts,
   newestFirst,
   opsRowToEvent,
   recordedWallMs,
@@ -220,7 +217,6 @@ export default function FleetView() {
   const liveZones = useAppSelector((s) => s.fleet.zones);
   const liveChargers = useAppSelector((s) => s.fleet.chargers);
   const liveAlarms = useAppSelector((s) => s.fleet.alarms);
-  const opsCounts = useAppSelector((s) => s.fleet.opsCounts);
   const opsMore = useAppSelector((s) => s.fleet.opsMore);
   const rewind = useAppSelector((s) => s.fleet.rewind);
   const shownLiveId = useAppSelector((s) => s.fleet.shownLiveId);
@@ -569,13 +565,6 @@ export default function FleetView() {
       if (stale()) return;
       setLiveOps((prev) => ({ ...(prev?.floor === floor ? prev : {}), ...patch, floor }));
     };
-    fetchTimelineSummary(opsBase, token)
-      .then((summary) => {
-        if (!stale()) dispatch(opsCountsLoaded(foldSeverityCounts(summary)));
-      })
-      .catch(() => {
-        if (!stale()) dispatch(opsCountsLoaded(null));
-      });
     fetchTimelineThroughput(opsBase, token)
       .then((next) => put({ throughput: next }))
       .catch(() => put({ throughput: null }));
@@ -602,13 +591,12 @@ export default function FleetView() {
         }),
       )
       .catch(() => put({ runPhase: null, ledgerStalled: null }));
-  }, [opsBase, dispatch, shownLiveId, rateWindow]);
+  }, [opsBase, shownLiveId, rateWindow]);
   useEffect(() => {
     if (!liveReady) {
       // Bump the number to discard responses still in flight, so counts arriving after leaving the
       // floor cannot overwrite the cleared value.
       opsSeqRef.current += 1;
-      dispatch(opsCountsLoaded(null));
       return undefined;
     }
     refreshOpsCounts();
@@ -1488,7 +1476,6 @@ export default function FleetView() {
             activeAlarms={displayAlarms}
             nowMs={stripNowMs}
             unreadAlarms={unreadAlarms}
-            severityCounts={frame ? null : opsCounts}
             onLoadMore={frame ? undefined : loadMoreOps}
             moreAvailable={!frame && !opsMore.exhausted}
             moreLoading={opsMore.loading}

@@ -37,16 +37,16 @@ import { downloadCsv, toCsv } from './fleetExport';
 import {
   alarmGradeRank,
   eventRowKeys,
-  isRaisedAlarm,
   missionIsActive,
   orderWaitsForRobot,
   orderIsOpen,
   robotLabel,
   severityOf,
+  severityOfGrade,
   type FeedFilter,
   type Severity,
 } from './fleetSlice';
-import { recordedWallMs, type OpsSeverityCounts } from './fleetOpsHistory';
+import { recordedWallMs } from './fleetOpsHistory';
 import type { AlarmLive, FleetEvent, MissionLive, OrderLive, Robot, RobotStatus } from './fleetTypes';
 import { STATUS_TONE, alarmGradeMark, modeIsTrustworthy, modeMark, type ModeMark } from './robotStatus';
 import { alarmSentence, alarmSubject, eventDetail, eventHeadline, formatElapsed } from './alarmText';
@@ -125,13 +125,6 @@ export interface OperationsPanelProps {
    */
   activeAlarms: AlarmLive[];
   /**
-   * Today's (calendar day) critical / warning / info counts from the server's `/timeline/summary`
-   * (ADR-056). When present the chips use them (no accumulation over the session, reset at midnight).
-   * `null` = not received, indexing not configured, or rewinding; the counts then fall back to
-   * `allEvents` (the capped buffer). "Active" (the standing set) is always live regardless.
-   */
-  severityCounts?: OpsSeverityCounts | null;
-  /**
    * "Show more" for today's list (ADR-056): pulls older events of today from the server. Hidden when
    * `undefined` (during rewind, for example); `moreAvailable` false means everything is pulled.
    */
@@ -208,7 +201,6 @@ export default function OperationsPanel({
   missions,
   orders,
   activeAlarms,
-  severityCounts = null,
   onLoadMore,
   moreAvailable = false,
   moreLoading = false,
@@ -240,6 +232,15 @@ export default function OperationsPanel({
   const waiting = held !== null || unreadable !== null ? (held?.length ?? 0) + (unreadable?.length ?? 0) : null;
 
   const isRoster = filter === 'robot';
+  // The alarm lane's cells open the standing alarms they count: all of them, or one severity.
+  const standingShown = useMemo(() => {
+    if (filter !== 'alarm' || statusFilter === null) return null;
+    if (statusFilter === 'active') return activeAlarms;
+    const severity = statusFilter;
+    return severity === 'critical' || severity === 'warning' || severity === 'info'
+      ? activeAlarms.filter((a) => severityOfGrade(a.grade) === severity)
+      : null;
+  }, [filter, statusFilter, activeAlarms]);
   // Held missions stand like active alarms: a list of what is on now, not a timeline.
   const isHeld = filter === 'order' && statusFilter === 'held' && waiting !== null;
   const heldRobots = useMemo(() => new Set((held ?? []).map((row) => row.robot_id)), [held]);
@@ -281,27 +282,20 @@ export default function OperationsPanel({
           { key: 'Offline', label: t('stats.offline'), value: byStatus('Offline'), action: { kind: 'status', value: 'Offline' }, tone: 'muted' },
         ];
       case 'alarm': {
-        // Critical, warning and info count transient timeline alarm events by severity. "Active" is a
-        // different axis: the count of the standing set (robot faults that stay until resolved), toned by
-        // its highest grade (red > yellow > none).
+        // Every cell counts the alarms standing now, like every other count on the panel: the whole
+        // set, toned by its highest grade (red > yellow > none), then each severity. A cell opens the
+        // standing alarms it counts; what was raised and cleared today stays in the event list.
         const activeTone: Stat['tone'] = activeAlarms.some((a) => alarmGradeMark(a.grade)?.tone === 'error')
           ? 'error'
           : activeAlarms.some((a) => alarmGradeMark(a.grade)?.tone === 'warning')
             ? 'warning'
             : 'muted';
-        // Critical, warning and info count **today's alarm events** by severity, sourced from the
-        // server's `/timeline/summary` (ADR-056); the window is time-based, so counts reset at midnight
-        // instead of accumulating. Without server counts (not received, indexing not configured, rewinding)
-        // they derive from `allEvents`, the capped recent buffer. "Active" is the standing set and
-        // unaffected.
-        const derived = (sev: Severity) =>
-          allEvents.filter((e) => isRaisedAlarm(e) && severityOf(e) === sev).length;
-        const sevCount = (sev: Severity) => severityCounts?.[sev] ?? derived(sev);
+        const standing = (sev: Severity) => activeAlarms.filter((a) => severityOfGrade(a.grade) === sev).length;
         return [
           { key: 'active', label: t('stats.active'), value: activeAlarms.length, action: { kind: 'status', value: 'active' }, tone: activeTone },
-          { key: 'critical', label: t('stats.critical'), value: sevCount('critical'), action: { kind: 'status', value: 'critical' }, tone: 'error' },
-          { key: 'warning', label: t('stats.warning'), value: sevCount('warning'), action: { kind: 'status', value: 'warning' }, tone: 'warning' },
-          { key: 'info', label: t('stats.info'), value: sevCount('info'), action: { kind: 'status', value: 'info' }, tone: 'primary' },
+          { key: 'critical', label: t('stats.critical'), value: standing('critical'), action: { kind: 'status', value: 'critical' }, tone: 'error' },
+          { key: 'warning', label: t('stats.warning'), value: standing('warning'), action: { kind: 'status', value: 'warning' }, tone: 'warning' },
+          { key: 'info', label: t('stats.info'), value: standing('info'), action: { kind: 'status', value: 'info' }, tone: 'primary' },
         ];
       }
       case 'mission':
@@ -332,7 +326,7 @@ export default function OperationsPanel({
           { key: 'alarm', label: t('stats.alarms'), value: activeAlarms.length, action: { kind: 'chip', to: 'alarm' }, tone: activeAlarms.length > 0 ? 'error' : 'muted' },
         ];
     }
-  }, [filter, allEvents, allRobots, missions, orders, activeAlarms, severityCounts, waiting, t]);
+  }, [filter, allRobots, missions, orders, activeAlarms, waiting, t]);
 
   const primary = PRIMARY_ACTION[filter];
   // The primary action of the all and order tabs opens the order dialog (Fleet `POST /orders`);
@@ -666,9 +660,9 @@ export default function OperationsPanel({
             onSettleUnreadable={onSettleUnreadable ?? (() => Promise.resolve())}
             solutionId={solutionId}
           />
-        ) : filter === 'alarm' && statusFilter === 'active' ? (
+        ) : standingShown !== null ? (
           <ActiveAlarmList
-            alarms={activeAlarms}
+            alarms={standingShown}
             nowMs={nowMs}
             robotName={robotName}
             selectedRobotId={selectedRobotId}

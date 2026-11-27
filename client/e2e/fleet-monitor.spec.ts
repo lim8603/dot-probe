@@ -184,42 +184,32 @@ test('monitor view - a WS frame splits into roster, timeline and stats', async (
   await expect(page.getByText(ko.stats.charging, { exact: true })).toBeVisible();
 });
 
-test('monitor view - critical/warning/info come from the server today summary', async ({ page }) => {
-  // The server `/timeline/summary` returns 7 critical for today. The live frame has only
-  // one critical alarm (timeline-derived = 1), so a chip showing 7 proves the server is the source.
-  await page.route('**/timeline/summary**', (route) => {
-    if (route.request().method() === 'OPTIONS') {
-      return route.fulfill({
-        status: 204,
-        headers: {
-          'access-control-allow-origin': '*',
-          'access-control-allow-headers': 'authorization',
-          'access-control-allow-methods': 'GET, OPTIONS',
-        },
-      });
-    }
-    return route.fulfill({
-      status: 200,
-      headers: { 'access-control-allow-origin': '*' },
-      contentType: 'application/json',
-      body: JSON.stringify({
-        window_from_ms: 0,
-        window_to_ms: 86_400_000,
-        counts: [
-          { category: 'Alarm', grade: 'Critical', count: 7 },
-          { category: 'Alarm', grade: 'Warning', count: 2 },
-        ],
-      }),
-    });
+test('monitor view - critical/warning/info count the alarms standing now, and open them', async ({ page }) => {
+  // One Emergency and one Warning stand; the frame's events also carry a Critical raised earlier,
+  // which is history, not a standing alarm.
+  let socket: { send(message: string): void } | null = null;
+  await page.routeWebSocket(WS_URL, (ws) => {
+    socket = ws;
+    ws.send(frame({ alarms: ACTIVE_ALARMS }));
   });
-  await mockFleetSocket(page, frame()); // one Critical alarm event live
   await page.goto('/fleet');
 
   const opsPanel = page.getByRole('region', { name: ko.ops.title });
   await page.locator('[data-chip="alarm"]').click();
-  // Server today-count wins over the single live timeline alarm.
-  await expect(opsPanel.locator('[data-stat="critical"]')).toContainText('7');
-  await expect(opsPanel.locator('[data-stat="warning"]')).toContainText('2');
+  await expect(opsPanel.locator('[data-stat="active"]')).toContainText('2');
+  await expect(opsPanel.locator('[data-stat="critical"]')).toContainText('1');
+  await expect(opsPanel.locator('[data-stat="warning"]')).toContainText('1');
+  await expect(opsPanel.locator('[data-stat="info"]')).toContainText('0');
+
+  // A severity cell opens the standing alarms of that severity, as "active" opens all of them.
+  await opsPanel.locator('[data-stat="warning"]').click();
+  await expect(opsPanel.getByText(ACTIVE_ALARMS[0].message)).toBeVisible();
+  await expect(opsPanel.getByText(ACTIVE_ALARMS[1].message)).toHaveCount(0);
+
+  // Once they clear, the counts go back to zero: nothing accumulates.
+  socket!.send(frame({ alarms: [] }));
+  await expect(opsPanel.locator('[data-stat="critical"]')).toContainText('0');
+  await expect(opsPanel.locator('[data-stat="warning"]')).toContainText('0');
 });
 
 test('monitor view - "load more" pulls earlier records from the server', async ({ page }) => {
@@ -423,10 +413,6 @@ test('monitor view - the timeline is seeded from recorded history on connect', a
   // The full timeline carries the pre-connect alarm: a real recorded event, not a synthesized one.
   const opsPanel = page.getByRole('region', { name: ko.ops.title });
   await expect(opsPanel.getByText('SEED: pre-connect estop')).toBeVisible();
-
-  // The alarm tab critical count includes the pre-connect alarm (counts derive from the timeline).
-  await page.locator('[data-chip="alarm"]').click();
-  await expect(opsPanel.locator('[data-stat="critical"]')).toContainText('1');
 });
 
 test('monitor view - a one-off fact reads as noted and stands as no alarm', async ({ page }) => {

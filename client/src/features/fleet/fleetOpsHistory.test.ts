@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   fetchTimelineThroughput,
-  foldSeverityCounts,
   getRetention,
   newestFirst,
   opsRowToEvent,
@@ -13,45 +12,13 @@ import type {
   FleetEvent,
   RetentionSettings,
   TimelineRow,
-  TimelineSummary,
   TimelineThroughput,
 } from './fleetTypes';
 
 const recoverFleetSession = vi.hoisted(() => vi.fn<() => Promise<string | null>>());
 vi.mock('../../api/client', () => ({ recoverFleetSession }));
 
-describe('fleetOpsHistory — foldSeverityCounts', () => {
-  const summary = (counts: TimelineSummary['counts']): TimelineSummary => ({
-    window_from_ms: 0,
-    window_to_ms: 1,
-    counts,
-  });
-
-  it('folds Alarm grades exactly like severityOf (Danger and above=critical, Warning=warning, rest=info)', () => {
-    const c = foldSeverityCounts(
-      summary([
-        { category: 'Alarm', grade: 'Critical', count: 2 },
-        { category: 'Alarm', grade: 'Emergency', count: 1 },
-        { category: 'Alarm', grade: 'Warning', count: 3 },
-        { category: 'Alarm', grade: 'Danger', count: 4 }, // → critical
-        { category: 'Alarm', grade: 'Caution', count: 5 }, // → info
-        { category: 'Alarm', grade: null, count: 1 }, // → info
-      ]),
-    );
-    expect(c).toEqual({ critical: 7, warning: 3, info: 6 });
-  });
-
-  it('ignores non-Alarm lanes', () => {
-    const c = foldSeverityCounts(
-      summary([
-        { category: 'Mission', grade: null, count: 9 },
-        { category: 'Order', grade: null, count: 7 },
-        { category: 'Alarm', grade: 'Critical', count: 1 },
-      ]),
-    );
-    expect(c).toEqual({ critical: 1, warning: 0, info: 0 });
-  });
-
+describe('fleetOpsHistory — addresses and rows', () => {
   it('derives the fleet HTTP base from the ws url (siblings of /rewind)', () => {
     expect(timelineBaseFrom('ws://host:8081/ws')).toBe('http://host:8081');
     expect(timelineBaseFrom('wss://host/ws')).toBe('https://host');
