@@ -33772,6 +33772,30 @@ pub(crate) mod tests {
         assert_eq!(core.missions()[0].state(), MissionState::Failed);
     }
 
+    /// A robot that booted again and lists the work it took before as finished
+    /// finished it: the work completes, nothing is lost.
+    #[test]
+    fn work_its_robot_booted_since_lists_as_finished_completes() {
+        let mut core = core_with_world();
+        core.set_claim_window_ms(600_000);
+        let (mission, task) = nav_mission_to("M");
+        core.submit_mission(mission).unwrap();
+        let robot = Uuid::new_v4();
+        let d1 = core.begin_tick(&[on_boot(full_fidelity(robot, 0.0), "b1", Some("b1"))]);
+        assert_eq!(d1.dispatches[0].task_uuid, task);
+        core.confirm_dispatch(task, robot);
+        core.finish_tick();
+
+        let mut finished = on_boot(back_without(robot, task, 0.0), "b2", None);
+        finished.reported_task = None;
+        finished.reported_completed = vec![task];
+        assert!(
+            released_over(&mut core, 3, &[finished]).is_empty(),
+            "nothing is lost"
+        );
+        assert_eq!(core.missions()[0].state(), MissionState::Completed);
+    }
+
     /// An announcement is answered once with the handover of its boot; a robot
     /// that reports it taken is not sent it again, and one that does not is,
     /// at the resend pace.
