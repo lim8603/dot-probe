@@ -53,22 +53,27 @@ function AlignDial({ near, color }: { near: NearestNode; color: string }) {
  * band says both in words and turns green.
  *
  * `brief` = the robot drives itself: the readings change every moment and no one lines it up by
- * them, so the band names the node alone and takes only the width of its words.
+ * them, so the band names the node alone. Without a node to name (no position, a layout with no
+ * nodes) it says so with a dash: the card keeps its place, so the cards beside it do not move.
  */
-export default function NearestNodeBand({ near, brief = false }: { near: NearestNode; brief?: boolean }) {
+export default function NearestNodeBand({ near, brief = false }: { near: NearestNode | null; brief?: boolean }) {
   const { t } = useTranslation('fleet');
   const theme = useTheme();
-  if (brief) {
+  if (brief || near === null) {
     return (
       <Paper
         elevation={0}
-        data-nearest-node={near.id}
-        data-nearest-brief
-        sx={{ ...mapSurface, px: 2, py: 1.25, flex: 'none', display: 'flex', flexDirection: 'column', justifyContent: 'center' }}
+        data-nearest-node={near?.id}
+        data-nearest-brief={near ? '' : undefined}
+        data-nearest-none={near ? undefined : ''}
+        sx={{ ...mapSurface, gridArea: 'node', px: 2, py: 1.25, minWidth: 0, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}
       >
         <Typography sx={{ fontSize: fs.label, fontWeight: 600, color: 'text.secondary' }}>{t('nav.nearest')}</Typography>
-        <Typography noWrap sx={{ fontSize: fs.pageTitle, fontWeight: 700, lineHeight: 1.2, fontVariantNumeric: 'tabular-nums' }}>
-          {near.label}
+        <Typography
+          noWrap
+          sx={{ fontSize: fs.kpi, fontWeight: 700, lineHeight: 1.2, fontVariantNumeric: 'tabular-nums', color: near ? undefined : 'text.secondary' }}
+        >
+          {near?.label ?? '—'}
         </Typography>
       </Paper>
     );
@@ -93,12 +98,10 @@ export default function NearestNodeBand({ near, brief = false }: { near: Nearest
       data-aligned={near.aligned ? 'yes' : 'no'}
       sx={{
         ...mapSurface,
+        gridArea: 'node',
         px: 2,
         py: 1.25,
-        // The distances are what a person lines the robot up by, so the cards beside give way first;
-        // past its words the band leaves the width to the destination.
-        flex: '0 1 auto',
-        minWidth: 300,
+        minWidth: 0,
         display: 'flex',
         alignItems: 'center',
         gap: 2,
