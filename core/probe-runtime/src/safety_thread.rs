@@ -516,6 +516,8 @@ pub enum DataStore {
     Counters = 1,
     /// The mark that the robot stands docked.
     DockMarker = 2,
+    /// What the robot reported of its work that must outlive the program.
+    Frontier = 4,
 }
 
 /// What a person's reset covers: the E-Stop requests made and the work faults
@@ -3754,6 +3756,10 @@ mod tests {
         inputs.set_data_store_failed(DataStore::Counters, false);
         assert!(raised(), "the dock marker still fails");
         inputs.set_data_store_failed(DataStore::DockMarker, false);
+        assert!(!raised());
+        inputs.set_data_store_failed(DataStore::Frontier, true);
+        assert!(raised(), "the kept work fails");
+        inputs.set_data_store_failed(DataStore::Frontier, false);
         assert!(!raised());
         assert_eq!(
             codes::ROBOT_DATA_STORE_FAILED.spec().grade,

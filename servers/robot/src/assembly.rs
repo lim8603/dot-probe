@@ -33,6 +33,7 @@ use crate::dock_marker::DockMarker;
 use crate::factory::{self, DeviceRole, DoorSetUp, FittedPio, PortSetUp, TransferPeer};
 use crate::fleet_link::mqtt::{Brokers, PortTools, RobotFeed};
 use crate::fleet_link::{Identity, Link};
+use crate::kept_frontier::{FrontierFile, take_back};
 use crate::lifetime;
 use crate::port_work::TransferSensing;
 use crate::port_work::{DockingModel, Fork};
@@ -114,6 +115,13 @@ impl AssembledRobot {
             return Ok(());
         };
         let process = &self.process;
+        let mut link = fleet.link;
+        let kept = fleet.kept_frontier.map(|file| {
+            let sender = process.async_handle.sender();
+            take_back(file, &mut link, move |failed| {
+                sender.set_data_store_failed(DataStore::Frontier, failed);
+            })
+        });
         let feed = RobotFeed {
             motion: process.async_handle.motion_rx.clone(),
             duty: process.async_handle.duty_rx.clone(),
@@ -128,6 +136,7 @@ impl AssembledRobot {
             senses_load: fleet.senses_load,
             port: fleet.port,
             dock_marker: fleet.dock_marker,
+            kept,
             counters: fleet.counters,
             drive: std::sync::Mutex::new(process.drive.clone()),
             drive_report: process.async_handle.drive_report_rx.clone(),
@@ -138,7 +147,7 @@ impl AssembledRobot {
         };
         tracing::info!(
             "fleet link: robot {} via {:?}{}",
-            fleet.link.robot_id(),
+            link.robot_id(),
             fleet.brokers.addrs,
             if fleet.brokers.tls.is_some() {
                 " over mutual TLS"
@@ -146,7 +155,7 @@ impl AssembledRobot {
                 " in plaintext"
             }
         );
-        crate::fleet_link::mqtt::spawn(fleet.link, feed, fleet.brokers)?;
+        crate::fleet_link::mqtt::spawn(link, feed, fleet.brokers)?;
         Ok(())
     }
 }
@@ -213,7 +222,7 @@ pub async fn assemble(
             alarm_table.clone(),
             (fitted.pio, (set_up, set_up_door), charge, fitted.sensing),
             (docking, hardware),
-            (kept.dock_marker, counters),
+            (kept.dock_marker, counters, kept.frontier),
         )
     });
     Ok(AssembledRobot {
@@ -386,6 +395,9 @@ pub struct Kept {
     pub docked_at_start: bool,
     /// The lifetime counters' writer; `None` when they cannot be kept.
     pub counter_writer: Option<CounterWriterHandle>,
+    /// What the robot reports of its work that must outlive the program; `None`
+    /// when there is no directory to keep it in.
+    pub frontier: Option<FrontierFile>,
 }
 
 /// Opens the data directory at `path`, reads the dock marker, counts this start in
@@ -404,6 +416,7 @@ pub async fn keep_lifetime(
             dock_marker: None,
             docked_at_start: false,
             counter_writer: None,
+            frontier: None,
         };
     };
     let sender = process.async_handle.sender();
@@ -412,14 +425,17 @@ pub async fn keep_lifetime(
         Err(e) => {
             sender.set_data_store_failed(DataStore::Counters, true);
             sender.set_data_store_failed(DataStore::DockMarker, true);
+            sender.set_data_store_failed(DataStore::Frontier, true);
             tracing::warn!(
-                "{e}: running without lifetime counters or a dock marker, taken to                  stand docked ({})",
+                "{e}: running without lifetime counters, a dock marker or the work it \
+                 reported, taken to stand docked ({})",
                 data_dir::ENV
             );
             return Kept {
                 dock_marker: None,
                 docked_at_start: true,
                 counter_writer: None,
+                frontier: None,
             };
         }
     };
@@ -473,6 +489,7 @@ pub async fn keep_lifetime(
         dock_marker: Some(marker),
         docked_at_start,
         counter_writer: writer,
+        frontier: Some(FrontierFile::in_dir(dir.path())),
     }
 }
 
@@ -502,6 +519,9 @@ struct FleetStart {
     dock_marker: Option<DockMarker>,
     /// The lifetime counters, when the robot keeps them.
     counters: Option<Arc<CounterBook>>,
+    /// What the robot reports of its work that must outlive the program, when it
+    /// has a data directory.
+    kept_frontier: Option<FrontierFile>,
     /// The scanner's field sets, whose reach the state frame reports; `None` for
     /// a robot without them. Boxed: the robot is held across the server's
     /// awaits, and the sets by value would swell its future.
@@ -513,8 +533,8 @@ impl FleetStart {
     /// for this `boot`; `pio` is its PIO module, if it has one, and `set_up` puts a
     /// task's port, and `set_up_door` a door on its route, in front of it when it is
     /// simulated; `hardware` is what its hardware can do at all; `dock_marker` keeps
-    /// its docking across a stop and `counters` count its tasks and transfers, when it
-    /// has a data directory.
+    /// its docking across a stop, `counters` count its tasks and transfers and
+    /// `kept_frontier` keeps the work it reported, when it has a data directory.
     fn new(
         config: &ModelConfig,
         (robot_id, brokers): (uuid::Uuid, Brokers),
@@ -527,7 +547,11 @@ impl FleetStart {
             TransferSensing,
         ),
         (docking, hardware): (DockingModel, AnnouncedLimits),
-        (dock_marker, counters): (Option<DockMarker>, Option<Arc<CounterBook>>),
+        (dock_marker, counters, kept_frontier): (
+            Option<DockMarker>,
+            Option<Arc<CounterBook>>,
+            Option<FrontierFile>,
+        ),
     ) -> Self {
         let table = alarm_table.clone();
         let senses_load = config.attachment.as_ref().is_some_and(factory::senses_load);
@@ -574,6 +598,7 @@ impl FleetStart {
             }),
             dock_marker,
             counters,
+            kept_frontier,
             // Parsed already when the robot was spawned on them.
             field_sets: config.field_sets().ok().flatten().map(Box::new),
         }

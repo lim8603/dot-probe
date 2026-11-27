@@ -158,7 +158,7 @@ fn stands(looked: std::io::Result<()>) -> bool {
     !matches!(looked, Err(e) if e.kind() == std::io::ErrorKind::NotFound)
 }
 
-async fn blocking<T: Send + 'static>(
+pub(crate) async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> std::io::Result<T> + Send + 'static,
 ) -> std::io::Result<T> {
     tokio::task::spawn_blocking(work)
@@ -169,7 +169,7 @@ async fn blocking<T: Send + 'static>(
 /// Syncs the directory entry of `file`, so that its creation or removal survives a
 /// power cut.
 #[cfg(unix)]
-fn sync_dir(file: &Path) -> std::io::Result<()> {
+pub(crate) fn sync_dir(file: &Path) -> std::io::Result<()> {
     match file.parent() {
         Some(dir) => std::fs::File::open(dir)?.sync_all(),
         None => Ok(()),
@@ -182,7 +182,7 @@ fn sync_dir(file: &Path) -> std::io::Result<()> {
     clippy::unnecessary_wraps,
     reason = "the same signature as the Unix sync, which can fail"
 )]
-fn sync_dir(_file: &Path) -> std::io::Result<()> {
+pub(crate) fn sync_dir(_file: &Path) -> std::io::Result<()> {
     Ok(())
 }
 

@@ -548,6 +548,32 @@ impl Link {
         Uuid::parse_str(&self.frontier.task).ok()
     }
 
+    /// What of the robot's report on its work must outlive the program: the mission
+    /// it is on, the tasks of it it finished and the last task it ended without
+    /// completing it. Not the task it is on: a start after a stop does not take it
+    /// up again. See [`kept_frontier`](crate::kept_frontier).
+    #[must_use]
+    pub fn kept(&self) -> pb::RobotState {
+        pb::RobotState {
+            executing_mission: self.frontier.mission.clone(),
+            completed_tasks: self.frontier.completed.clone(),
+            last_failure: self.last_failure.clone(),
+            ..pb::RobotState::default()
+        }
+    }
+
+    /// Takes back what an earlier run [`kept`](Self::kept), before the link starts:
+    /// the state frames report it again, and a late copy of the dispatch of a task
+    /// it lists as finished is answered rather than taken.
+    pub fn restore(&mut self, kept: &pb::RobotState) {
+        self.frontier = Frontier {
+            task: String::new(),
+            mission: kept.executing_mission.clone(),
+            completed: kept.completed_tasks.clone(),
+        };
+        self.last_failure.clone_from(&kept.last_failure);
+    }
+
     /// This boot, announced at `wall_ms` (Unix ms, UTC).
     #[must_use]
     pub fn announcement(&self, wall_ms: i64) -> pb::RobotAnnounce {
