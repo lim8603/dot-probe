@@ -945,8 +945,87 @@ pub struct RunState {
     pub applied_policy: Option<String>,
 }
 
-/// Alarm code of a fleet still waiting for its handover past the deadline.
+/// Alarm code of a fleet still waiting for its handover past the deadline, for
+/// no reason Solution gave.
 pub const HANDOVER_OVERDUE_CODE: &str = "fleet_handover_overdue";
+
+/// Alarm code of a fleet past its handover deadline whose install id Solution
+/// does not have.
+pub const HANDOVER_UNKNOWN_INSTALL_CODE: &str = "fleet_handover_unknown_install";
+
+/// Alarm code of a fleet past its handover deadline that gave no install id, on
+/// a host where several fleet installs are in use.
+pub const HANDOVER_AMBIGUOUS_CODE: &str = "fleet_handover_ambiguous";
+
+/// Alarm code of a fleet past its handover deadline that Solution has not
+/// answered.
+pub const HANDOVER_UNREACHABLE_CODE: &str = "fleet_handover_unreachable";
+
+/// Why a fleet still waits for its handover, as Solution's last answer to its
+/// request tells. Past the deadline the alarm names it in place of
+/// [`HANDOVER_OVERDUE_CODE`]: each asks a person for a different fix, and none
+/// clears by itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HandoverWaitReason {
+    /// Solution has no install with the id the fleet gave.
+    UnknownInstall(Uuid),
+    /// The fleet gave no install id, and several fleet installs are in use on
+    /// its host.
+    Ambiguous {
+        /// The fleet's host.
+        host: String,
+    },
+    /// Solution did not answer.
+    Unreachable,
+}
+
+/// The code of the alarm a fleet past its handover deadline stands for `reason`.
+fn waiting_alarm_code(reason: Option<&HandoverWaitReason>) -> &'static str {
+    match reason {
+        Some(HandoverWaitReason::UnknownInstall(_)) => HANDOVER_UNKNOWN_INSTALL_CODE,
+        Some(HandoverWaitReason::Ambiguous { .. }) => HANDOVER_AMBIGUOUS_CODE,
+        Some(HandoverWaitReason::Unreachable) => HANDOVER_UNREACHABLE_CODE,
+        None => HANDOVER_OVERDUE_CODE,
+    }
+}
+
+/// The alarm a fleet that has waited past its `secs` deadline stands for
+/// `reason`: its code, message and parameters.
+fn waiting_alarm(
+    reason: Option<&HandoverWaitReason>,
+    secs: u64,
+) -> (
+    &'static str,
+    String,
+    std::collections::BTreeMap<String, String>,
+) {
+    const HELD: &str = "no orders are taken and no work is assigned until then";
+    let (message, params) = match reason {
+        Some(HandoverWaitReason::UnknownInstall(install)) => (
+            format!(
+                "The install id {install} the fleet gave is not on the Solution server: no solution handed over within {secs} s — {HELD}"
+            ),
+            crate::fleet_core::alarm_params([("install", install.to_string())]),
+        ),
+        Some(HandoverWaitReason::Ambiguous { host }) => (
+            format!(
+                "Host {host} has several fleet installs in use and the Solution server cannot tell which one this is: no solution handed over within {secs} s — {HELD}"
+            ),
+            crate::fleet_core::alarm_params([("host", host.clone())]),
+        ),
+        Some(HandoverWaitReason::Unreachable) => (
+            format!(
+                "The Solution server has not answered for over {secs} s and the fleet keeps asking — {HELD}"
+            ),
+            crate::fleet_core::alarm_params([("after_s", secs.to_string())]),
+        ),
+        None => (
+            format!("The fleet has waited over {secs} s for the solution handover — {HELD}"),
+            crate::fleet_core::alarm_params([("secs", secs.to_string())]),
+        ),
+    };
+    (waiting_alarm_code(reason), message, params)
+}
 
 /// Alarm code of a hand-over whose policy holds keys the fleet does not know.
 /// A `Warning` that stands until a hand-over without them: the site may believe
@@ -980,6 +1059,8 @@ struct HandoverWait {
     /// world the handover brings, and robots would be handed this one's layout.
     boot_world: Option<WorldInstall>,
     overdue: bool,
+    /// Why Solution's last answer left the fleet waiting, if it said.
+    reason: Option<HandoverWaitReason>,
 }
 
 /// Where the fleet stands with the solution it serves after `ShutdownFleet`.
@@ -2485,7 +2566,8 @@ impl FleetRuntime {
     /// Wait for the solution's handover before taking orders or assigning work.
     /// A `boot_world` is held, not installed: past `deadline` the fleet installs
     /// it and goes on with it, and a handover in time drops it. One without
-    /// raises [`HANDOVER_OVERDUE_CODE`] and keeps waiting — it has nothing to
+    /// raises an alarm for why it still waits (see [`HandoverWaitReason`]) and
+    /// keeps waiting — it has nothing to
     /// serve with. So does one that restored unfinished orders: they belong to
     /// the solution that has not handed over, and a boot world that lacks their
     /// places would cancel them for being late. Call before
@@ -2497,7 +2579,31 @@ impl FleetRuntime {
             deadline,
             boot_world,
             overdue: false,
+            reason: None,
         });
+    }
+
+    /// Solution's last answer leaves the handover waiting, for `reason` (`None`
+    /// when it did not say why). Past the deadline the standing alarm moves to
+    /// the new reason's code. A fleet no longer waiting ignores it.
+    pub fn handover_waiting(&mut self, reason: Option<HandoverWaitReason>) {
+        let Some(wait) = &mut self.handover else {
+            return;
+        };
+        if wait.reason == reason {
+            return;
+        }
+        let was = std::mem::replace(&mut wait.reason, reason);
+        if !wait.overdue {
+            return;
+        }
+        let (code, message, params) = waiting_alarm(wait.reason.as_ref(), wait.deadline.as_secs());
+        let was = waiting_alarm_code(was.as_ref());
+        if was != code {
+            self.core.stand_fleet_alarm(was, None);
+        }
+        tracing::warn!("{message}");
+        self.core.stand_fleet_alarm(code, Some((message, params)));
     }
 
     /// Solution has no solution running for this fleet: stand released until
@@ -2530,7 +2636,8 @@ impl FleetRuntime {
                 waited_s = wait.since.elapsed().as_secs(),
                 "the handover came in after its deadline"
             );
-            self.core.stand_fleet_alarm(HANDOVER_OVERDUE_CODE, None);
+            self.core
+                .stand_fleet_alarm(waiting_alarm_code(wait.reason.as_ref()), None);
         }
         self.core.end_handover();
     }
@@ -2560,17 +2667,9 @@ impl FleetRuntime {
             return;
         }
         wait.overdue = true;
-        let message = format!(
-            "The fleet has waited over {secs} s for the solution handover — no orders are taken and no work is assigned until then"
-        );
+        let (code, message, params) = waiting_alarm(wait.reason.as_ref(), secs);
         tracing::warn!("{message}");
-        self.core.stand_fleet_alarm(
-            HANDOVER_OVERDUE_CODE,
-            Some((
-                message,
-                crate::fleet_core::alarm_params([("secs", secs.to_string())]),
-            )),
-        );
+        self.core.stand_fleet_alarm(code, Some((message, params)));
     }
 
     /// Raise `failover` once this run serves: after the handover and the
@@ -3967,6 +4066,46 @@ mod tests {
                 .any(|a| a.code.as_str() == HANDOVER_OVERDUE_CODE),
             "the handover clears it"
         );
+    }
+
+    /// Past the deadline the alarm says why the fleet still waits, one alarm
+    /// for the reason Solution gave last, moving when that reason does; the
+    /// handover clears it.
+    #[tokio::test]
+    async fn past_the_deadline_the_alarm_names_why_the_fleet_still_waits() {
+        let standing = |rt: &FleetRuntime| {
+            rt.active_alarms()
+                .map(|a| a.code.as_str().to_owned())
+                .filter(|code| code.starts_with("fleet_handover"))
+                .collect::<Vec<_>>()
+        };
+        let mut rt = runtime();
+        rt.await_handover(Duration::ZERO, None);
+        let install = Uuid::new_v4();
+        rt.handover_waiting(Some(HandoverWaitReason::UnknownInstall(install)));
+        rt.tick().await;
+        assert_eq!(standing(&rt), [HANDOVER_UNKNOWN_INSTALL_CODE]);
+        let alarm = rt
+            .active_alarms()
+            .find(|a| a.code.as_str() == HANDOVER_UNKNOWN_INSTALL_CODE)
+            .expect("standing");
+        assert_eq!(alarm.params.get("install"), Some(&install.to_string()));
+
+        rt.handover_waiting(Some(HandoverWaitReason::Unreachable));
+        assert_eq!(
+            standing(&rt),
+            [HANDOVER_UNREACHABLE_CODE],
+            "one alarm, for the reason now"
+        );
+        rt.handover_waiting(None);
+        assert_eq!(standing(&rt), [HANDOVER_OVERDUE_CODE]);
+        rt.handover_waiting(Some(HandoverWaitReason::Ambiguous {
+            host: "fleet-host".to_owned(),
+        }));
+        assert_eq!(standing(&rt), [HANDOVER_AMBIGUOUS_CODE]);
+
+        rt.begin_service("sol-1").expect("sol-1 starts");
+        assert!(standing(&rt).is_empty(), "the handover clears it");
     }
 
     /// A hand-over's policy is applied whole: keys the fleet does not know

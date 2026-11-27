@@ -196,6 +196,16 @@ async fn a_fleet_on_a_shared_host_is_known_by_its_install() {
         ),
         "{refused:?}"
     );
+    let unknown = Uuid::new_v4();
+    let refused = choose(&fx.pool, &host, Some(unknown), None).await;
+    assert!(
+        matches!(
+            refused,
+            Err(probe_solution_server::fleet_handover::ChooseError::UnknownInstall { install })
+                if install == unknown
+        ),
+        "an install the server does not have is refused, not answered with no solution: {refused:?}"
+    );
     assert!(
         second_floor
             .heard()

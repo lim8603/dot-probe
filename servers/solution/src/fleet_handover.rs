@@ -70,6 +70,15 @@ pub enum ChooseError {
          (PROBE_SW_INSTANCE_ID, which its host agent passes once Solution has sent it)"
     )]
     Ambiguous { host: String, installs: i64 },
+    /// The fleet named an install Solution's ledger does not have: one deleted,
+    /// or an id from another Solution server. No solution can choose it, so
+    /// none is handed over until the fleet names a known install; the fleet is
+    /// told so rather than stood released as if no solution ran for it.
+    #[error(
+        "install {install} is not on this Solution server — check the fleet's install here \
+         and the id its host agent passes (PROBE_SW_INSTANCE_ID)"
+    )]
+    UnknownInstall { install: Uuid },
     #[error("could not read the solutions: {0}")]
     Database(#[from] sqlx::Error),
 }
@@ -78,7 +87,7 @@ pub enum ChooseError {
 /// runs on `host`) and decide.
 ///
 /// # Errors
-/// [`ChooseError::Ambiguous`], or the database's.
+/// [`ChooseError::Ambiguous`], [`ChooseError::UnknownInstall`], or the database's.
 pub async fn choose(
     pool: &PgPool,
     host: &str,
@@ -86,6 +95,16 @@ pub async fn choose(
     last: Option<Uuid>,
 ) -> Result<Handover, ChooseError> {
     let host = host.trim();
+    if let Some(install) = install {
+        let known: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM sw_instances WHERE id = $1)")
+                .bind(install)
+                .fetch_one(pool)
+                .await?;
+        if !known {
+            return Err(ChooseError::UnknownInstall { install });
+        }
+    }
     if install.is_none() && !host.is_empty() {
         let installs: i64 = sqlx::query_scalar(
             "SELECT count(DISTINCT i.id) FROM solutions s

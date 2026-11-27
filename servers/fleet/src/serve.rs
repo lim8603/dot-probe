@@ -349,6 +349,9 @@ pub enum ServerCommand {
     },
     /// Solution has no solution running for this fleet.
     NoHandover,
+    /// Solution's last answer leaves the handover waiting, for this reason
+    /// (`None` when it did not say).
+    HandoverWaiting(Option<crate::runtime::HandoverWaitReason>),
     /// The starting solution is in place: serve it.
     BeginService {
         /// The solution starting.
@@ -1062,7 +1065,7 @@ fn build_update(runtime: &FleetRuntime, sim_time_ms: u64, events: Vec<FleetEvent
         .missions()
         .iter()
         .filter(|m| !m.state().is_terminal())
-        .map(mission_live)
+        .map(|m| mission_live(m, runtime.held().contains_key(&m.id())))
         .collect();
 
     // Terminal orders ride along (the core caps how many): the order lane must
@@ -1152,15 +1155,16 @@ fn order_live(record: &crate::order_manager::OrderRecord) -> crate::wire::OrderL
     }
 }
 
-/// Flatten an active mission for the fanout's mission lane.
-fn mission_live(mission: &Mission) -> MissionLive {
+/// Flatten an active mission for the fanout's mission lane. A `held` mission
+/// waits for a person's decision on its payload, not for a robot.
+fn mission_live(mission: &Mission, held: bool) -> MissionLive {
     let summary = mission_summary(mission);
     MissionLive {
         mission_id: summary.id,
         state: format!("{:?}", summary.state),
         total_tasks: u32::try_from(summary.total_tasks).unwrap_or(u32::MAX),
         completed_tasks: u32::try_from(summary.completed_tasks).unwrap_or(u32::MAX),
-        waiting_for_robot: waits_for_robot(mission),
+        waiting_for_robot: !held && waits_for_robot(mission),
     }
 }
 
@@ -1593,16 +1597,7 @@ async fn apply_command(
             register_robots(runtime, sessions, reply);
         }
         ServerCommand::Status { reply } => {
-            let missions = runtime
-                .missions()
-                .iter()
-                .filter(|m| !m.state().is_terminal())
-                .map(mission_summary)
-                .collect();
-            let _ = reply.send(FleetStatusSnapshot {
-                robots: runtime.robot_snapshots(),
-                missions,
-            });
+            let _ = reply.send(status_snapshot(runtime));
         }
         ServerCommand::Shutdown {
             owner,
@@ -1616,6 +1611,21 @@ async fn apply_command(
         | ServerCommand::OpenSession { .. }
         | ServerCommand::InSession { .. }) => apply_service_command(runtime, command),
         ServerCommand::NoHandover => runtime.no_handover(),
+        ServerCommand::HandoverWaiting(reason) => runtime.handover_waiting(reason),
+    }
+}
+
+/// The robots and the missions not yet over, as a `Status` command reads them.
+fn status_snapshot(runtime: &FleetRuntime) -> FleetStatusSnapshot {
+    let missions = runtime
+        .missions()
+        .iter()
+        .filter(|m| !m.state().is_terminal())
+        .map(mission_summary)
+        .collect();
+    FleetStatusSnapshot {
+        robots: runtime.robot_snapshots(),
+        missions,
     }
 }
 
@@ -7214,14 +7224,14 @@ mod tests {
         );
         mission.start().unwrap();
         assert!(
-            mission_live(&mission).waiting_for_robot,
+            mission_live(&mission, false).waiting_for_robot,
             "the pick has no robot yet"
         );
 
         let pick = mission.dag_mut().task_mut(pick_id).unwrap();
         pick.assign().unwrap();
         assert!(
-            !mission_live(&mission).waiting_for_robot,
+            !mission_live(&mission, false).waiting_for_robot,
             "the drop waits on the pick, not on a robot"
         );
 
@@ -7230,17 +7240,22 @@ mod tests {
         pick.start().unwrap();
         pick.complete().unwrap();
         assert!(
-            mission_live(&mission).waiting_for_robot,
+            mission_live(&mission, false).waiting_for_robot,
             "the drop is ready, robotless"
+        );
+
+        assert!(
+            !mission_live(&mission, true).waiting_for_robot,
+            "a held mission waits for a person, not a robot"
         );
 
         let drop = mission.dag_mut().task_mut(drop_id).unwrap();
         drop.assign().unwrap();
-        assert!(!mission_live(&mission).waiting_for_robot);
+        assert!(!mission_live(&mission, false).waiting_for_robot);
 
         mission.cancel().unwrap();
         assert!(
-            !mission_live(&mission).waiting_for_robot,
+            !mission_live(&mission, false).waiting_for_robot,
             "an ended mission waits for none"
         );
     }

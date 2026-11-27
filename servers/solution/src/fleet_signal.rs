@@ -89,6 +89,10 @@ impl FleetSignalService for FleetSignal {
                     tracing::warn!(host = %req.host, error = %e, "a booted fleet cannot be told apart from the others on its host");
                     Status::failed_precondition(e.to_string())
                 }
+                crate::fleet_handover::ChooseError::UnknownInstall { .. } => {
+                    tracing::warn!(host = %req.host, error = %e, "a booted fleet names an install this server does not have");
+                    Status::not_found(e.to_string())
+                }
                 crate::fleet_handover::ChooseError::Database(_) => Status::internal(e.to_string()),
             })?;
         tracing::info!(fleet_epoch = %req.fleet_epoch, host = %req.host, ?install, ?last, ?handover, "a booted fleet asks for its handover");

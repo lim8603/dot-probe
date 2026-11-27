@@ -9,7 +9,7 @@ use tokio::sync::{mpsc, watch};
 use uuid::Uuid;
 
 use crate::ledger::{Intake, ServiceNote};
-use crate::runtime::RunState;
+use crate::runtime::{HandoverWaitReason, RunState};
 use crate::serve::ServerCommand;
 
 const RETRY_MIN: Duration = Duration::from_secs(1);
@@ -35,7 +35,8 @@ pub struct Asker {
 /// Ask Solution at `addr` for the handover until it answers, 1 s doubling to
 /// 30 s between tries. `last_solution` is the solution the previous run served.
 /// A `HANDOVER_SENT` answer means `InitFleet` is already in; `HANDOVER_NONE`
-/// stands the fleet released.
+/// stands the fleet released. Each time the reason it is still asking changes,
+/// the runtime hears it, so an alarm past the deadline can say why.
 pub fn spawn_request(
     addr: String,
     epoch: Uuid,
@@ -46,8 +47,14 @@ pub fn spawn_request(
     tokio::spawn(async move {
         let mut delay = RETRY_MIN;
         let mut failing = false;
+        let mut told: Option<Option<HandoverWaitReason>> = None;
         loop {
-            match ask(&addr, epoch, last_solution.as_deref(), &asker).await {
+            let answer = ask(&addr, epoch, last_solution.as_deref(), &asker).await;
+            let reason = match &answer {
+                Err(e) => reason_of(e.as_ref(), &asker),
+                _ => None,
+            };
+            match answer {
                 Ok((HandoverAnswer::HandoverSent, solution)) => {
                     tracing::info!(%solution, "Solution handed the solution over");
                     return;
@@ -72,10 +79,39 @@ pub fn spawn_request(
                     failing = true;
                 }
             }
+            if told.as_ref() != Some(&reason) {
+                let _ = commands
+                    .send(ServerCommand::HandoverWaiting(reason.clone()))
+                    .await;
+                told = Some(reason);
+            }
             tokio::time::sleep(delay).await;
             delay = (delay * 2).min(RETRY_MAX);
         }
     });
+}
+
+/// Why Solution's refusal `error` leaves the fleet waiting: a gRPC status names
+/// the install or host Solution could not place; an error with none means
+/// Solution was not reached or did not answer in time. `None` for a refusal
+/// that says nothing this fleet can act on.
+fn reason_of(
+    error: &(dyn std::error::Error + Send + Sync + 'static),
+    asker: &Asker,
+) -> Option<HandoverWaitReason> {
+    let Some(status) = error.downcast_ref::<tonic::Status>() else {
+        return Some(HandoverWaitReason::Unreachable);
+    };
+    match status.code() {
+        tonic::Code::NotFound => asker.sw_instance_id.map(HandoverWaitReason::UnknownInstall),
+        tonic::Code::FailedPrecondition => Some(HandoverWaitReason::Ambiguous {
+            host: asker.host.clone(),
+        }),
+        tonic::Code::Unavailable | tonic::Code::DeadlineExceeded => {
+            Some(HandoverWaitReason::Unreachable)
+        }
+        _ => None,
+    }
 }
 
 async fn ask(
@@ -152,5 +188,56 @@ fn note_of(state: &RunState) -> ServiceNote {
         stop_state: state.stop_state.map(str::to_owned),
         world_hash: state.world_hash.clone(),
         applied_policy: state.applied_policy.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Solution's refusals name what a person must fix: an install it does not
+    /// have, a host it cannot tell apart, or no answer at all.
+    #[test]
+    fn a_refusal_names_why_the_fleet_still_waits() {
+        let install = Uuid::new_v4();
+        let asker = Asker {
+            host: "fleet-host".to_owned(),
+            pair_id: None,
+            sw_instance_id: Some(install),
+        };
+        let of = |status: tonic::Status, asker: &Asker| {
+            let error: Box<dyn std::error::Error + Send + Sync> = Box::new(status);
+            reason_of(error.as_ref(), asker)
+        };
+        assert_eq!(
+            of(tonic::Status::not_found("no such install"), &asker),
+            Some(HandoverWaitReason::UnknownInstall(install))
+        );
+        assert_eq!(
+            of(tonic::Status::failed_precondition("two installs"), &asker),
+            Some(HandoverWaitReason::Ambiguous {
+                host: "fleet-host".to_owned()
+            })
+        );
+        assert_eq!(
+            of(tonic::Status::unavailable("down"), &asker),
+            Some(HandoverWaitReason::Unreachable)
+        );
+        let timeout: Box<dyn std::error::Error + Send + Sync> = "no answer in time".into();
+        assert_eq!(
+            reason_of(timeout.as_ref(), &asker),
+            Some(HandoverWaitReason::Unreachable),
+            "not reached at all"
+        );
+        assert_eq!(of(tonic::Status::internal("database"), &asker), None);
+        let nameless = Asker {
+            sw_instance_id: None,
+            ..asker
+        };
+        assert_eq!(
+            of(tonic::Status::not_found("no such install"), &nameless),
+            None,
+            "an install the fleet never named is not one Solution lacks"
+        );
     }
 }
