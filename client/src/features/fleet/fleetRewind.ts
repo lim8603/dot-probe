@@ -223,6 +223,11 @@ export async function fetchRewindManifest(url: string, token: string): Promise<R
   };
 }
 
+/** Whether a rewind read failed because the fleet keeps no recording (503), not because it failed. */
+export function isRecordingOff(error: unknown): boolean {
+  return error instanceof Error && error.message === 'rewind:503';
+}
+
 /**
  * Fetches the window around the playhead (`GET /rewind/window`); the server does the seeking.
  *
