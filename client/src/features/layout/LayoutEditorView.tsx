@@ -710,11 +710,13 @@ export default function LayoutEditorView() {
     };
   }, [history.dirty]);
 
-  // Keyboard: tool shortcuts, delete, undo and redo.
+  // Keyboard: tool shortcuts, delete, undo and redo. A dialog, menu or list that has the focus owns
+  // its keys: an arrow pressed on a dialog's button must not nudge the layout behind it.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
+      if (target?.closest?.('[role="dialog"], [role="menu"], [role="listbox"]')) return;
       const mod = event.ctrlKey || event.metaKey;
       if (mod && event.key.toLowerCase() === 'z') {
         event.preventDefault();
