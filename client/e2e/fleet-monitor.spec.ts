@@ -2063,6 +2063,15 @@ test('monitor header - the strip shows only metrics no other surface shows', asy
   await custom.press('Enter');
   await expect(page.locator('[data-kpi="rate"]')).toContainText(label(ko.strip.minutes.replace('{{n}}', '90')));
   await expect(page.locator('[data-kpi="rate"]')).toContainText('100');
+
+  // Escape in the field closes the menu and keeps the window.
+  await page.locator('[data-kpi="rate"]').click();
+  await custom.fill('');
+  await custom.press('3');
+  await expect(custom).toHaveValue('3');
+  await custom.press('Escape');
+  await expect(custom).toBeHidden();
+  await expect(page.locator('[data-kpi="rate"]')).toContainText(label(ko.strip.minutes.replace('{{n}}', '90')));
 });
 
 test('monitor header - a standing alarm of Danger and above takes over the strip', async ({

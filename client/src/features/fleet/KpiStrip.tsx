@@ -256,8 +256,17 @@ function RateWindowMenu({
         </MenuItem>
       ))}
       <Divider />
-      {/* Keys typed here belong to the field: the menu's own type-to-select would take them. */}
-      <Stack direction="row" alignItems="center" spacing={1} sx={{ px: 1.5, py: 0.5 }} onKeyDown={(e) => e.stopPropagation()}>
+      {/* Keys typed here belong to the field: the menu's own type-to-select would take them.
+          Escape goes on up, as the menu closes on it at its root. */}
+      <Stack
+        direction="row"
+        alignItems="center"
+        spacing={1}
+        sx={{ px: 1.5, py: 0.5 }}
+        onKeyDown={(e) => {
+          if (e.key !== 'Escape') e.stopPropagation();
+        }}
+      >
         <TextField
           size="small"
           value={typed}
