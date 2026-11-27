@@ -725,6 +725,53 @@ describe('fleet slice — Live Rewind (player, ADR-042)', () => {
     expect(state.rewind.mode).toBe('playing');
   });
 
+  it('pauses at the end of the last stretch when nothing records after it, and plays on into live from there', () => {
+    // The fleet stopped recording at 8 s; the track runs on to now, 20 s.
+    const ended = [{ runId: 1, fromMs: 0, toMs: 8_000 }];
+    let state = reducer(initialState(), rewindEntered({ fromMs: 0, toMs: 20_000, spans: ended, atMs: 7_000 }));
+    state = reducer(state, rewindModeSet('playing'));
+    state = reducer(state, rewindAdvanced(1_000));
+    expect(state.rewind.playheadMs).toBe(8_000);
+    expect(state.rewind.mode).toBe('paused');
+    expect(state.rewind.atSpanEnd).toBe(true);
+    state = reducer(state, rewindModeSet('playing'));
+    expect(state.rewind.mode).toBe('live');
+  });
+
+  it('plays the run still recording on past where the manifest saw it end', () => {
+    // The manifest saw run 1 reach 18 s; it went on recording while the track was read.
+    const recording = [{ runId: 1, fromMs: 0, toMs: 18_000 }];
+    let state = reducer(
+      initialState(),
+      rewindEntered({ fromMs: 0, toMs: 20_000, spans: recording, liveRunId: 1, atMs: 17_000 }),
+    );
+    state = reducer(state, rewindModeSet('playing'));
+    state = reducer(state, rewindSpeedSet(1));
+    state = reducer(state, rewindAdvanced(1_500));
+    expect(state.rewind.playheadMs).toBe(18_500);
+    expect(state.rewind.mode).toBe('playing');
+  });
+
+  it('drops a window that lands after returning to live, or one read from another run than the playhead is in', () => {
+    const frames = [{ t: 1_000, wall: 1_000, update: update(0, 0, 0, 1_000) }];
+    let state = loadedState();
+    state = reducer(state, rewindExited());
+    state = reducer(state, rewindWindowLoaded({ frames, events: [], truncated: false }));
+    expect(state.rewind.frames).toHaveLength(0);
+
+    const split = [
+      { runId: 1, fromMs: 0, toMs: 8_000 },
+      { runId: 2, fromMs: 12_000, toMs: 20_000 },
+    ];
+    state = reducer(initialState(), rewindEntered({ fromMs: 0, toMs: 20_000, spans: split, atMs: 2_000 }));
+    state = reducer(state, rewindWindowLoaded({ frames, events: [], truncated: false, runId: 1 }));
+    expect(state.rewind.frames).toHaveLength(1);
+    // Scrubbed into run 2 while run 1's window was on its way.
+    state = reducer(state, rewindScrubbed(15_000));
+    state = reducer(state, rewindWindowLoaded({ frames, events: [], truncated: false, runId: 1 }));
+    expect(state.rewind.frames).toHaveLength(0);
+  });
+
   it('displays the replayed frame during rewind and restores live on exit', () => {
     let state = loadedState();
     state = reducer(state, rewindScrubbed(7_000));

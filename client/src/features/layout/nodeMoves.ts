@@ -8,7 +8,7 @@
  * history gets no empty entry; one result is one undo step.
  */
 import type { EditorCommand, PosedCollectionKey } from './editorCommands';
-import type { OverlayDocument, OverlayPose } from './overlayTypes';
+import type { OverlayDocument, OverlayLink, OverlayPose } from './overlayTypes';
 
 /** The pose of an item in a posed collection, or undefined when the document has no such item. */
 function poseOf(doc: OverlayDocument, collection: PosedCollectionKey, id: string): OverlayPose | undefined {
@@ -103,15 +103,26 @@ export function transformCommand(
     }
   }
   for (const link of doc.links) {
-    if (!link.trajectory || !moving.has(link.from) || !moving.has(link.to)) continue;
-    const trajectory = {
-      ...link.trajectory,
-      control_points: link.trajectory.control_points.map((p) => {
-        const [x, y] = placed(t, p.x, p.y);
-        return { ...p, x, y };
-      }),
-    };
-    commands.push({ kind: 'edit', collection: 'links', id: link.id, before: { trajectory: link.trajectory }, after: { trajectory } });
+    if (!moving.has(link.from) || !moving.has(link.to)) continue;
+    const before: Partial<OverlayLink> = {};
+    const after: Partial<OverlayLink> = {};
+    if (link.trajectory) {
+      before.trajectory = link.trajectory;
+      after.trajectory = {
+        ...link.trajectory,
+        control_points: link.trajectory.control_points.map((p) => {
+          const [x, y] = placed(t, p.x, p.y);
+          return { ...p, x, y };
+        }),
+      };
+    }
+    // A heading held in the map frame turns with the layout; one along the direction of travel
+    // already follows the link.
+    if (t.angleRad !== 0 && link.drive?.orientation_type === 'global') {
+      before.drive = link.drive;
+      after.drive = { ...link.drive, orientation: foldAngle((link.drive.orientation ?? 0) + t.angleRad) };
+    }
+    if (Object.keys(after).length > 0) commands.push({ kind: 'edit', collection: 'links', id: link.id, before, after });
   }
   if (nodeIds === null) {
     for (const equipment of doc.equipments) {

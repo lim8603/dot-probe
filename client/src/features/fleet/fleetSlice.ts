@@ -20,7 +20,7 @@ import type {
   ZoneLive,
 } from './fleetTypes';
 import { loggedOut } from '../auth/authSlice';
-import { toRobotStatus } from './fleetTypes';
+import { robotFromLive } from './fleetTypes';
 import {
   frameAtWall,
   playableAt,
@@ -165,8 +165,14 @@ export interface RewindState {
   /** The stretches the recording holds on the track, oldest first; the playhead stays inside them. */
   spans: RecordedSpan[];
   /**
-   * Playback reached the end of a stretch with more recorded later, and paused there: the next
-   * play starts the following stretch. A run ended, or nothing was recorded for a while.
+   * The run still recording when rewind was entered; `null` = none. Its last stretch runs on into
+   * live, so playback goes on past where the manifest saw it end; every other stretch ends there.
+   */
+  liveRunId: number | null;
+  /**
+   * Playback reached the end of a stretch that does not run on into live, and paused there: the
+   * next play starts the following stretch, or returns to live when none follows. A run ended, or
+   * nothing was recorded for a while.
    */
   atSpanEnd: boolean;
   /** Frames, oldest first: the window buffer around the playhead (the display source). */
@@ -187,6 +193,7 @@ const initialRewind: RewindState = {
   windowStartMs: 0,
   windowEndMs: 0,
   spans: [],
+  liveRunId: null,
   atSpanEnd: false,
   frames: [],
   events: [],
@@ -374,44 +381,23 @@ const fleetSlice = createSlice({
         const before = base.robots.entities;
         for (const r of robots) {
           const existing = before[r.robot_id];
-          // An unlocalized robot's x / y / theta are placeholders; accepting them would put a marker at
-          // the origin and let it beat the seed.
-          const livePose = !r.localized
-            ? null
-            : existing?.livePose &&
-                existing.livePose.x === r.x &&
-                existing.livePose.y === r.y &&
-                existing.livePose.theta === r.theta
+          const read = robotFromLive(r, { seedPose: existing?.seedPose ?? null, lastFrameMs: sim_time_ms, trail: [] });
+          // Parts the frame repeats unchanged keep their stored objects, so `sameRobot` can skip the write.
+          const livePose =
+            read.livePose &&
+            existing?.livePose &&
+            existing.livePose.x === read.livePose.x &&
+            existing.livePose.y === read.livePose.y &&
+            existing.livePose.theta === read.livePose.theta
               ? existing.livePose
-              : { x: r.x, y: r.y, theta: r.theta };
+              : read.livePose;
           const next: Robot = {
-            robotId: r.robot_id,
-            serialNumber: r.serial_number ?? null,
+            ...read,
             livePose,
-            seedPose: existing?.seedPose ?? null,
-            lastFrameMs: sim_time_ms,
-            status: toRobotStatus(r.status),
-            battery: r.battery,
-            velocity: typeof r.velocity === 'number' ? r.velocity : null,
-            mode: r.mode,
-            // `undefined` marks a rewind segment recorded before the axis split and is kept rather than
-            // collapsed to null; that distinction is what `modeMark` relies on.
-            runState: r.run_state ?? undefined,
-            paused: r.paused ?? undefined,
-            fault: r.fault ?? undefined,
-            estopRelease: r.estop_release ?? null,
-            // `enabled` also keeps `undefined` (ADR-068); it separates segments recorded before the field
-            // existed from "the site disabled it".
-            enabled: r.enabled ?? undefined,
-            payloadAboard: r.payload_aboard ?? undefined,
-            carrying: r.carrying ?? undefined,
-            load: r.load ?? null,
-            // `undefined` (a rewind segment recorded before the field) stays apart from `null` (none).
-            redirect: keepSame(existing?.redirect, r.redirect),
-            selfCheck: keepSame(existing?.selfCheck, r.self_check ?? null),
-            link: keepSame(existing?.link, r.link ?? null),
-            currentTask: r.current_task ?? null,
-            route: keepSame(existing?.route, Array.isArray(r.route) ? r.route : []),
+            redirect: keepSame(existing?.redirect, read.redirect),
+            selfCheck: keepSame(existing?.selfCheck, read.selfCheck),
+            link: keepSame(existing?.link, read.link),
+            route: keepSame(existing?.route, read.route),
             // The trail joins measured poses only; placeholder coordinates would draw a fake tail from the origin.
             trail: extendTrail(existing?.trail ?? [], livePose),
           };
@@ -660,13 +646,20 @@ const fleetSlice = createSlice({
      */
     rewindEntered(
       state,
-      action: PayloadAction<{ fromMs: number; toMs: number; spans: RecordedSpan[]; atMs?: number }>,
+      action: PayloadAction<{
+        fromMs: number;
+        toMs: number;
+        spans: RecordedSpan[];
+        liveRunId?: number | null;
+        atMs?: number;
+      }>,
     ) {
-      const { fromMs, toMs, spans, atMs } = action.payload;
+      const { fromMs, toMs, spans, liveRunId, atMs } = action.payload;
       const wanted = Math.min(toMs, Math.max(fromMs, atMs ?? toMs - REWIND_ENTRY_BACK_MS));
       state.rewind.windowStartMs = fromMs;
       state.rewind.windowEndMs = toMs;
       state.rewind.spans = spans;
+      state.rewind.liveRunId = liveRunId ?? null;
       state.rewind.atSpanEnd = false;
       state.rewind.playheadMs = playableAt(spans, wanted) ?? wanted;
       state.rewind.frames = [];
@@ -678,9 +671,20 @@ const fleetSlice = createSlice({
      * Window loaded: replaces the buffer around the playhead wholesale. An empty window is not an
      * error; nothing was recorded in that range (a paused sim leaves no frames), and the screen shows
      * the nearest frame.
+     *
+     * A window that lands late is dropped: once back in live it would stand as the buffer the next
+     * entry starts from, and one read from another run than the playhead is in now would show that
+     * run's robots. Dropping it empties the buffer, so the player fetches again for where it is.
      */
-    rewindWindowLoaded(state, action: PayloadAction<RewindWindow>) {
-      const { frames, events } = action.payload;
+    rewindWindowLoaded(state, action: PayloadAction<RewindWindow & { runId?: number | null }>) {
+      if (state.rewind.mode === 'live') return;
+      const { frames, events, runId } = action.payload;
+      const playingRun = spanAt(state.rewind.spans, state.rewind.playheadMs)?.runId ?? null;
+      if (runId != null && playingRun !== null && runId !== playingRun) {
+        state.rewind.frames = [];
+        state.rewind.events = [];
+        return;
+      }
       state.rewind.loading = false;
       state.rewind.frames = frames;
       state.rewind.events = events;
@@ -713,13 +717,18 @@ const fleetSlice = createSlice({
 
     /**
      * Play / pause. Pressing play at the right end resumes there, not from the start; pressing it
-     * where playback paused at a stretch's end starts the next stretch.
+     * where playback paused at a stretch's end starts the next stretch, or returns to live when
+     * nothing was recorded after it.
      */
     rewindModeSet(state, action: PayloadAction<'paused' | 'playing'>) {
       if (state.rewind.windowEndMs === 0) return;
       if (action.payload === 'playing' && state.rewind.atSpanEnd) {
         const next = state.rewind.spans.find((s) => s.fromMs > state.rewind.playheadMs);
-        if (next) state.rewind.playheadMs = next.fromMs;
+        if (!next) {
+          resetRewind(state);
+          return;
+        }
+        state.rewind.playheadMs = next.fromMs;
         state.rewind.atSpanEnd = false;
       }
       state.rewind.mode = action.payload;
@@ -732,21 +741,20 @@ const fleetSlice = createSlice({
     /**
      * Playback tick: advances by elapsed real time (ms) times speed. **Reaching the right end returns
      * to live automatically**: playback caught up with "now", and live already holds the latest frame.
-     * Reaching the end of a stretch with more recorded later **pauses there**: a run ended or the
-     * recording broke off, and playing on through the empty time would show a still screen as if
-     * nothing happened.
+     * Reaching the end of any stretch but the one still recording **pauses there**: a run ended or
+     * the recording broke off, and playing on through the empty time would show no frame at all.
      */
     rewindAdvanced(state, action: PayloadAction<number>) {
       if (state.rewind.mode !== 'playing') return;
-      const { playheadMs, spans, windowEndMs } = state.rewind;
+      const { playheadMs, spans, windowEndMs, liveRunId } = state.rewind;
       const next = playheadMs + action.payload * state.rewind.speed;
       if (next >= windowEndMs) {
         resetRewind(state);
         return;
       }
       const span = spanAt(spans, playheadMs);
-      const later = span !== null && spans.some((s) => s.fromMs > span.toMs);
-      if (span && later && next > span.toMs) {
+      const runsIntoLive = span !== null && span.runId === liveRunId && !spans.some((s) => s.fromMs > span.toMs);
+      if (span && !runsIntoLive && next > span.toMs) {
         state.rewind.playheadMs = span.toMs;
         state.rewind.mode = 'paused';
         state.rewind.atSpanEnd = true;

@@ -250,6 +250,44 @@ export interface Robot {
 }
 
 /**
+ * Reads one robot of a frame, live or recorded, into the slice's shape. Live monitoring and rewind
+ * share this one mapping, so a field the frame gains reaches both screens.
+ *
+ * What only the receiver holds comes from `held`: the operator's seed, the trail and the frame time.
+ * A field an older recorded frame lacks stays `undefined` rather than collapsing to `null`; the
+ * screen tells "recorded before the field existed" from "none" by that.
+ */
+export function robotFromLive(r: RobotLive, held: Pick<Robot, 'seedPose' | 'lastFrameMs' | 'trail'>): Robot {
+  return {
+    robotId: r.robot_id,
+    serialNumber: r.serial_number ?? null,
+    // An unlocalized robot's x / y / theta are placeholders; accepting them would put a marker at
+    // the origin and let it beat the seed.
+    livePose: r.localized ? { x: r.x, y: r.y, theta: r.theta } : null,
+    seedPose: held.seedPose,
+    lastFrameMs: held.lastFrameMs,
+    status: toRobotStatus(r.status),
+    battery: r.battery,
+    velocity: typeof r.velocity === 'number' ? r.velocity : null,
+    mode: r.mode,
+    runState: r.run_state ?? undefined,
+    paused: r.paused ?? undefined,
+    fault: r.fault ?? undefined,
+    estopRelease: r.estop_release ?? null,
+    enabled: r.enabled ?? undefined,
+    payloadAboard: r.payload_aboard ?? undefined,
+    carrying: r.carrying ?? undefined,
+    load: r.load ?? null,
+    redirect: r.redirect,
+    selfCheck: r.self_check ?? null,
+    link: r.link ?? null,
+    currentTask: r.current_task ?? null,
+    route: Array.isArray(r.route) ? r.route : [],
+    trail: held.trail,
+  };
+}
+
+/**
  * Message Fleet pushes on WS `/ws` every tick. The contract is the server schema
  * (`servers/fleet/openapi.json`, regenerated with `npm run gen:api:fleet`; ADR-025). Do not
  * mirror it by hand; the codegen drift guard catches server field changes.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseFleetUpdate, toRobotStatus } from './fleetTypes';
+import { parseFleetUpdate, robotFromLive, toRobotStatus } from './fleetTypes';
 
 const ROBOT = {
   robot_id: 'a4f0c6f2-0000-0000-0000-000000000001',
@@ -74,5 +74,53 @@ describe('toRobotStatus', () => {
     expect(toRobotStatus('Offline')).toBe('Offline');
     expect(toRobotStatus('Navigating')).toBeNull();
     expect(toRobotStatus(undefined)).toBeNull();
+  });
+});
+
+describe('robotFromLive', () => {
+  const held = { seedPose: null, lastFrameMs: 1200, trail: [] };
+
+  it('carries every state a frame holds, so a recorded frame shows what the live one did', () => {
+    const recorded = {
+      ...ROBOT,
+      localized: true,
+      run_state: 'Running',
+      paused: true,
+      fault: 'Bumper',
+      estop_release: 'Manual',
+      enabled: false,
+      payload_aboard: true,
+      carrying: 'present',
+      load: true,
+      redirect: { place: 'P-4', by: 'u-1' },
+      link: { kind: 'wifi', rssi_dbm: -61 },
+      route: ['N1', 'N2'],
+    } as unknown as Parameters<typeof robotFromLive>[0];
+    expect(robotFromLive(recorded, held)).toMatchObject({
+      livePose: { x: 1.5, y: -2, theta: 0.25 },
+      runState: 'Running',
+      paused: true,
+      fault: 'Bumper',
+      estopRelease: 'Manual',
+      enabled: false,
+      payloadAboard: true,
+      carrying: 'present',
+      load: true,
+      redirect: { place: 'P-4', by: 'u-1' },
+      link: { kind: 'wifi', rssi_dbm: -61 },
+      route: ['N1', 'N2'],
+      lastFrameMs: 1200,
+    });
+  });
+
+  it('leaves a field a frame recorded before it existed unknown, apart from none', () => {
+    const old = ROBOT as unknown as Parameters<typeof robotFromLive>[0];
+    const robot = robotFromLive(old, held);
+    expect(robot.livePose).toBeNull();
+    expect(robot.runState).toBeUndefined();
+    expect(robot.enabled).toBeUndefined();
+    expect(robot.redirect).toBeUndefined();
+    expect(robot.link).toBeNull();
+    expect('redirect' in robot).toBe(true);
   });
 });

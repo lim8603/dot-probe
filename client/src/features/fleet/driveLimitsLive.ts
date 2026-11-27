@@ -8,10 +8,11 @@ type AxisLimitLive = components['schemas']['AxisLimitLive'];
 /**
  * The robot's limits by axis as it reports them, whether it drives without the drive settings a
  * fleet hands it, on its hardware and site tuning alone, and what its hardware can do at all by axis
- * as it announced it (the end of a gauge, never a limit; empty when it announced none); `null` = it
- * reports no limits (yet). See ADR-099.
+ * as it announced it (the end of a gauge, never a limit; empty when it announced none). `reported`
+ * is false while it reports no limits but announced its hardware; `null` = neither (yet). See ADR-099.
  */
 export type LiveDriveLimits = {
+  reported: boolean;
   axes: Partial<Record<AxisKey, AxisLimit>>;
   withoutSettings: boolean;
   hardware: Partial<Record<AxisKey, number>>;
@@ -39,19 +40,24 @@ export function sourceOfLive(axis: AxisLimitLive): LimitSource {
   }
 }
 
-/** The reported axes keyed by name; axes a newer robot names that this build does not know are left out. */
+/**
+ * The reported axes keyed by name; axes a newer robot names that this build does not know are left out.
+ * The hardware is read apart from the report: a robot announces it at boot, before it reports a limit.
+ */
 export function liveLimitsOf(body: RobotDriveLimits): LiveDriveLimits {
-  if (!body.reported) return null;
-  const axes: Partial<Record<AxisKey, AxisLimit>> = {};
-  for (const axis of body.reported.axes) {
-    axes[axis.axis as AxisKey] = { value: axis.value, source: sourceOfLive(axis) };
-  }
   const hardware: Partial<Record<AxisKey, number>> = {};
   for (const ceiling of body.hardware ?? []) {
     if (ceiling.value > 0) hardware[ceiling.axis as AxisKey] = ceiling.value;
   }
+  if (!body.reported) {
+    return Object.keys(hardware).length > 0 ? { reported: false, axes: {}, withoutSettings: false, hardware } : null;
+  }
+  const axes: Partial<Record<AxisKey, AxisLimit>> = {};
+  for (const axis of body.reported.axes) {
+    axes[axis.axis as AxisKey] = { value: axis.value, source: sourceOfLive(axis) };
+  }
   // A fleet older than the flag leaves it out: its robots reported only once settings were in.
-  return { axes, withoutSettings: body.reported.without_settings === true, hardware };
+  return { reported: true, axes, withoutSettings: body.reported.without_settings === true, hardware };
 }
 
 /**

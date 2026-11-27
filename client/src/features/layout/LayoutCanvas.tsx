@@ -1015,6 +1015,8 @@ export default function LayoutCanvas({
         zones: sources.zones,
         // Lets editor E2E read where a node stands after a drag, a nudge or a turn.
         nodes: sources.nodes,
+        // And whether a node's port badge went along with it.
+        ports: sources.ports,
         // Lets fleet E2E count the route and robot features actually on the canvas.
         route: sources.route,
         robots: sources.robots,
@@ -2492,7 +2494,7 @@ export default function LayoutCanvas({
     // `extent`: same reason as the robot style effect above (a rebuilt map has new layers).
   }, [theme, doc, selection, extent, subdued, offLabel]);
 
-  // Rebuild zone, node, port and equipment features, only on renders where `renderKey` changed.
+  // Rebuild zone, node and equipment features, only on renders where `renderKey` changed.
   useEffect(() => {
     const sources = sourcesRef.current;
     if (!sources) return;
@@ -2517,22 +2519,6 @@ export default function LayoutCanvas({
         tag(new Feature(new Point([node.position.x, node.position.y])), 'node', node.id),
       ),
     );
-    // Port badges: one per node that has ports, not one per port.
-    sources.ports.clear();
-    sources.ports.addFeatures(
-      current.nodes.flatMap((node) => {
-        const onNode = current.ports.filter((p) => p.node_id === node.id);
-        if (onNode.length === 0) return [];
-        const feature = tag(
-          new Feature(new Point([node.position.x, node.position.y])),
-          'port',
-          node.id,
-        );
-        feature.set('portCount', onNode.length);
-        feature.set('unownedPorts', onNode.filter((p) => !p.equip_id).length);
-        return [feature];
-      }),
-    );
     sources.equipments.clear();
     sources.equipments.addFeatures(
       current.equipments.map((equipment) =>
@@ -2541,6 +2527,35 @@ export default function LayoutCanvas({
     );
   // `extent`: a rebuilt map has new sources, so the features must be added again.
   }, [renderKey, extent]);
+
+  // Port badges, one per node that has ports, not one per port. They sit on their node, so like the
+  // link lines they are redrawn on every change of the nodes: a drag of several nodes that the
+  // canvas already moved leaves `renderKey` as it was.
+  useEffect(() => {
+    const sources = sourcesRef.current;
+    if (!sources) return;
+    const byNode = new Map<string, OverlayDocument['ports']>();
+    for (const port of doc.ports) {
+      if (!port.node_id) continue;
+      const onNode = byNode.get(port.node_id);
+      if (onNode) onNode.push(port);
+      else byNode.set(port.node_id, [port]);
+    }
+    sources.ports.clear();
+    sources.ports.addFeatures(
+      doc.nodes.flatMap((node) => {
+        const onNode = byNode.get(node.id);
+        if (!onNode) return [];
+        const feature = new Feature(new Point([node.position.x, node.position.y]));
+        feature.setId(node.id);
+        feature.set('featureKind', 'port');
+        feature.set('featureId', node.id);
+        feature.set('portCount', onNode.length);
+        feature.set('unownedPorts', onNode.filter((p) => !p.equip_id).length);
+        return [feature];
+      }),
+    );
+  }, [doc.nodes, doc.ports, extent]);
 
   // Link lines derive from node positions, so they are redrawn on every document change. This effect
   // is what makes a dragged node's lines follow while `renderKey` stays the same. A curved link is

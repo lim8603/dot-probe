@@ -89,6 +89,7 @@ import {
   fetchRewindWindow,
   fetchRewindWindowAtWall,
   frameAt,
+  isRecordingOff,
   localClock,
   localClockFrom,
   recordedSpans,
@@ -119,7 +120,7 @@ import { useSeedPoses } from './useSeedPoses';
 import { robotTopAlarm } from './robotStatus';
 import { payloadMark, robotPayload, settleRobotPayload } from './payloadMemory';
 import { fetchRobotDriveLimits } from './driveLimitsLive';
-import { toRobotStatus, type ConnectionStatus, type Pose, type Robot, type TimelineThroughput } from './fleetTypes';
+import { robotFromLive, type ConnectionStatus, type Pose, type Robot, type TimelineThroughput } from './fleetTypes';
 import { fs } from '../../theme/tokens';
 
 /** Track length, ms, until the recording says how long it keeps. */
@@ -130,6 +131,8 @@ const LIVE_TRACK_FALLBACK_MS = 600_000;
  * grid of its marks and the fleet's buckets on it (null when the fleet could not give them).
  */
 interface LiveTrack {
+  /** The rewind address it was read from: a track read on another floor is not this floor's. */
+  url: string;
   lengthMs: number;
   spans: RecordedSpan[];
   originMs: number;
@@ -340,24 +343,14 @@ export default function FleetView() {
 
   const rewindRobots = useMemo<Robot[]>(() => {
     if (!frame) return [];
-    return frame.update.robots.map((r) => ({
-      robotId: r.robot_id,
-      serialNumber: r.serial_number ?? null,
-      livePose: r.localized ? { x: r.x, y: r.y, theta: r.theta } : null,
-      seedPose: null,
-      lastFrameMs: frame.t,
-      status: toRobotStatus(r.status),
-      battery: r.battery,
-      velocity: typeof r.velocity === 'number' ? r.velocity : null,
-      mode: r.mode,
-      // The recorded memory is shown as it was; settling it is a live act.
-      payloadAboard: r.payload_aboard ?? undefined,
-      load: r.load ?? null,
-      selfCheck: r.self_check ?? null,
-      currentTask: r.current_task ?? null,
-      route: Array.isArray(r.route) ? r.route : [],
-      trail: r.robot_id === selectedRobotId ? rewindTrail : [],
-    }));
+    // The recorded state is shown as it was, with no seed; acting on it is a live act.
+    return frame.update.robots.map((r) =>
+      robotFromLive(r, {
+        seedPose: null,
+        lastFrameMs: frame.t,
+        trail: r.robot_id === selectedRobotId ? rewindTrail : [],
+      }),
+    );
   }, [frame, selectedRobotId, rewindTrail]);
 
   const displayRobots = frame ? rewindRobots : robots;
@@ -483,10 +476,20 @@ export default function FleetView() {
             () => null,
           );
           if (stopped) return;
-          setLiveTrack({ lengthMs, spans, originMs: grid.originMs, bucketMs: grid.bucketMs, server, readAtMs: now });
+          setLiveTrack({
+            url: rewindUrl,
+            lengthMs,
+            spans,
+            originMs: grid.originMs,
+            bucketMs: grid.bucketMs,
+            server,
+            readAtMs: now,
+          });
         })
-        .catch(() => {
-          // Recording not configured (503) and the like: the bar keeps its fallback track.
+        .catch((error: unknown) => {
+          // With the recording off (503) the last read no longer stands and the bar falls back; any
+          // other failure is taken as passing and keeps the last read until the next one.
+          if (!stopped && isRecordingOff(error)) setLiveTrack(null);
         });
     };
     read();
@@ -496,6 +499,8 @@ export default function FleetView() {
       window.clearInterval(timer);
     };
   }, [readsLiveTrack, rewindUrl]);
+  // A floor switch changes the address before the next read lands; until then no track is shown.
+  const track = liveTrack?.url === rewindUrl ? liveTrack : null;
 
   // The marks the bar draws: the fleet's buckets with the live events since the read added, or, when
   // the fleet gave none, the events the screen holds folded on the same grid. Until the recording
@@ -503,10 +508,10 @@ export default function FleetView() {
   const markEvents = frame ? rewind.events : timeline;
   const fallbackNowMs = wallTimeMs === null ? null : Math.floor(wallTimeMs / 60_000) * 60_000;
   const trackMarks = useMemo<MarkTrack | null>(() => {
-    const grid = liveTrack ?? (fallbackNowMs === null ? null : markGrid(fallbackNowMs, LIVE_TRACK_FALLBACK_MS));
+    const grid = track ?? (fallbackNowMs === null ? null : markGrid(fallbackNowMs, LIVE_TRACK_FALLBACK_MS));
     if (!grid) return null;
-    const server = liveTrack?.server ?? null;
-    const fresh = server ? markEvents.filter((e) => (recordedWallMs(e) ?? 0) > (liveTrack?.readAtMs ?? 0)) : markEvents;
+    const server = track?.server ?? null;
+    const fresh = server ? markEvents.filter((e) => (recordedWallMs(e) ?? 0) > (track?.readAtMs ?? 0)) : markEvents;
     const local = bucketMarks(
       fresh,
       (e) => recordedWallMs(e) ?? Number.NaN,
@@ -515,7 +520,7 @@ export default function FleetView() {
       grid.bucketMs,
     );
     return { originMs: grid.originMs, bucketMs: grid.bucketMs, buckets: server ? mergeMarks(server, local) : local };
-  }, [liveTrack, fallbackNowMs, markEvents]);
+  }, [track, fallbackNowMs, markEvents]);
 
   // Today's critical / warning / info counts come from the server aggregate (ADR-056). The window
   // is a calendar day, so nothing accumulates over the session. Fetched once on connect and every
@@ -668,11 +673,12 @@ export default function FleetView() {
             return;
           }
           const lengthMs = trackLengthMs(manifest, spans, now) ?? LIVE_TRACK_FALLBACK_MS;
-          dispatch(rewindEntered({ fromMs: now - lengthMs, toMs: now, spans, atMs }));
+          const liveRunId = manifest.current_run?.run_id ?? null;
+          dispatch(rewindEntered({ fromMs: now - lengthMs, toMs: now, spans, liveRunId, atMs }));
         })
         .catch((error: unknown) => {
           if (visitGenRef.current !== gen) return;
-          const unavailable = error instanceof Error && error.message === 'rewind:503';
+          const unavailable = isRecordingOff(error);
           dispatch(rewindLoadFailed(unavailable ? 'unavailable' : 'error'));
         });
     },
@@ -697,8 +703,11 @@ export default function FleetView() {
     const placed = frames.filter((f) => f.wall !== null);
     const bufferFrom = placed.length > 0 ? placed[0].wall : null;
     const bufferTo = placed.length > 0 ? placed[placed.length - 1].wall : null;
-    // When the buffer reaches the recording's right end there is nothing more ahead to fetch.
-    const atEdge = bufferTo !== null && bufferTo >= windowEndMs - 1_000;
+    const stretch = spanAt(rewind.spans, playheadMs);
+    // When the buffer reaches the end of the stretch the playhead is in, there is nothing more ahead
+    // to fetch: past an earlier run's end the fleet recorded nothing until the next run began.
+    const edgeMs = Math.min(windowEndMs, stretch?.toMs ?? windowEndMs);
+    const atEdge = bufferTo !== null && bufferTo >= edgeMs - 1_000;
     const margin = Math.min(10_000, spanMs / 3);
     const covered =
       bufferFrom !== null &&
@@ -708,7 +717,6 @@ export default function FleetView() {
     // The frame just before the playhead is the anchor; a 5 s pre-roll also covers scrubbing backward.
     // The pre-roll stays inside the stretch the playhead is in: before it no run was recording, and
     // the fleet answers a window starting there with nothing.
-    const stretch = spanAt(rewind.spans, playheadMs);
     const at = Math.max(windowStartMs, stretch?.fromMs ?? windowStartMs, playheadMs - 5_000);
     const key = Math.floor(at / 1_000);
     if (windowFetchRef.current.key === key) return;
@@ -724,7 +732,7 @@ export default function FleetView() {
       .catch((error: unknown) => {
         windowFetchRef.current.inFlight = false;
         if (visitGenRef.current !== gen) return;
-        const unavailable = error instanceof Error && error.message === 'rewind:503';
+        const unavailable = isRecordingOff(error);
         dispatch(rewindLoadFailed(unavailable ? 'unavailable' : 'error'));
       });
   }, [rewind, rewindUrl, dispatch]);
@@ -1408,8 +1416,8 @@ export default function FleetView() {
               windowStartMs={rewind.windowStartMs}
               windowEndMs={rewind.windowEndMs}
               liveNowMs={wallTimeMs}
-              trackLengthMs={liveTrack?.lengthMs ?? null}
-              spans={frame ? rewind.spans : (liveTrack?.spans ?? [])}
+              trackLengthMs={track?.lengthMs ?? null}
+              spans={frame ? rewind.spans : (track?.spans ?? [])}
               atSpanEnd={rewind.atSpanEnd}
               connected={connectionStatus === 'connected'}
               robotName={stripRobotName}
