@@ -1362,6 +1362,13 @@ export interface components {
              * @description Total tasks in the DAG.
              */
             total_tasks: number;
+            /**
+             * @description The mission stands waiting for a robot: a task whose dependencies are
+             *     done is not yet allocated to any robot. An order becomes the fleet's
+             *     the moment it arrives, so this, not the order's state, is what an
+             *     unassigned count reads.
+             */
+            waiting_for_robot: boolean;
         };
         /** @description Orders that ended alike. */
         OrderEndingCount: {
@@ -2266,11 +2273,13 @@ export interface components {
             window_to_ms: number;
         };
         /**
-         * @description `GET /timeline/throughput` response — how much work *finished* in the day
-         *     window. A time-axis KPI: unlike the frame's instant metrics it counts
-         *     completion events (`OrderCompleted`/`MissionCompleted`/`TaskCompleted`) over
-         *     the server-local calendar day, so it is live-only and does not follow a
-         *     rewind scrub.
+         * @description `GET /timeline/throughput` response — how much work came in and finished
+         *     in a window: the server-local calendar day, or the last `window_minutes`
+         *     up to now. A time-axis KPI: unlike the frame's instant metrics it counts
+         *     events (`OrderReceived` and `OrderCompleted`/`MissionCompleted`/
+         *     `TaskCompleted`) over the window, so it is live-only and does not follow a
+         *     rewind scrub. Orders received against orders completed over the same
+         *     window tell whether the fleet keeps up with what comes in.
          */
         TimelineThroughput: {
             /**
@@ -2290,12 +2299,19 @@ export interface components {
             completed_tasks: number;
             /**
              * Format: int64
-             * @description Window start (Unix epoch ms) — server-local calendar-day midnight.
+             * @description Orders the fleet took ownership of in the window.
+             */
+            received_orders: number;
+            /**
+             * Format: int64
+             * @description Window start (Unix epoch ms): the calendar day's midnight, or now less
+             *     the window's length.
              */
             window_from_ms: number;
             /**
              * Format: int64
-             * @description Window end (Unix epoch ms) — the next day's midnight (exclusive).
+             * @description Window end (Unix epoch ms, exclusive): the next day's midnight, or just
+             *     past now.
              */
             window_to_ms: number;
         };
@@ -3754,6 +3770,8 @@ export interface operations {
             query?: {
                 /** @description Calendar day `YYYY-MM-DD` (server local TZ); absent or malformed = today */
                 day?: string;
+                /** @description Count the last this many minutes up to now instead of the day; clamped to 10 - 1440 */
+                window_minutes?: number;
             };
             header?: never;
             path?: never;
@@ -3761,7 +3779,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The day's completed order/mission/task counts plus the window. */
+            /** @description The window's received orders and completed order/mission/task counts plus the window. */
             200: {
                 headers: {
                     [name: string]: unknown;

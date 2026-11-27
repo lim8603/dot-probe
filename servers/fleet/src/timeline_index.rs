@@ -54,14 +54,18 @@ pub struct GradeCount {
     pub count: u64,
 }
 
-/// How much work *finished* in a window: the day's completion counts by kind
-/// (the throughput KPI). Counted from `OrderCompleted`/`MissionCompleted`/
-/// `TaskCompleted` rows, distinct from the frame's instant metrics.
+/// How much work came in and finished in a window: the completion counts by
+/// kind plus the orders received (the throughput KPI). Counted from
+/// `OrderCompleted`/`MissionCompleted`/`TaskCompleted` and `OrderReceived`
+/// rows, distinct from the frame's instant metrics.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Throughput {
     pub orders: u64,
     pub missions: u64,
     pub tasks: u64,
+    /// Orders the fleet took ownership of in the window; set against `orders`
+    /// it tells whether the fleet keeps up with what comes in.
+    pub received_orders: u64,
 }
 
 /// A page of the day's events (newest first) plus the cursor to continue.
@@ -241,9 +245,10 @@ mod store {
             rows.collect()
         }
 
-        /// Completion counts (`orders`/`missions`/`tasks`) within `[from_ms,
-        /// to_ms)`: the day's throughput. Counts the three `*Completed` kinds with
-        /// one grouped scan of the `kind` column.
+        /// Completion counts (`orders`/`missions`/`tasks`) and orders received
+        /// within `[from_ms, to_ms)`: the window's throughput. Counts the three
+        /// `*Completed` kinds and `OrderReceived` with one grouped scan of the
+        /// `kind` column.
         ///
         /// # Errors
         /// Returns the `rusqlite` error if the query fails.
@@ -251,7 +256,8 @@ mod store {
             let mut stmt = self.conn.prepare(
                 "SELECT kind, COUNT(*) FROM ops_events
                  WHERE wall_ms >= ?1 AND wall_ms < ?2
-                   AND kind IN ('OrderCompleted', 'MissionCompleted', 'TaskCompleted')
+                   AND kind IN ('OrderCompleted', 'MissionCompleted', 'TaskCompleted',
+                                'OrderReceived')
                  GROUP BY kind",
             )?;
             let rows = stmt.query_map(params![from_ms, to_ms], |row| {
@@ -267,6 +273,7 @@ mod store {
                     "OrderCompleted" => out.orders = count,
                     "MissionCompleted" => out.missions = count,
                     "TaskCompleted" => out.tasks = count,
+                    "OrderReceived" => out.received_orders = count,
                     _ => {}
                 }
             }
@@ -512,14 +519,17 @@ mod store {
         }
 
         #[test]
-        fn throughput_counts_completions_within_window() {
+        fn throughput_counts_completions_and_receipts_within_window() {
             let idx = TimelineIndex::open_in_memory().unwrap();
             idx.insert_batch(&[
+                kind_row(500, "OrderReceived"), // before the window below
                 kind_row(1_000, "OrderCompleted"),
                 kind_row(2_000, "OrderCompleted"),
                 kind_row(2_500, "MissionCompleted"),
                 kind_row(3_000, "TaskCompleted"),
-                kind_row(3_100, "OrderReceived"), // not a completion — ignored
+                kind_row(3_100, "OrderReceived"),
+                kind_row(3_200, "OrderReceived"),
+                kind_row(3_300, "OrderRejected"), // neither — ignored
                 kind_row(9_999, "OrderCompleted"), // outside the window below
             ])
             .unwrap();
@@ -527,6 +537,10 @@ mod store {
             assert_eq!(tp.orders, 2, "the 9_999 order is outside [1000,5000)");
             assert_eq!(tp.missions, 1);
             assert_eq!(tp.tasks, 1);
+            assert_eq!(
+                tp.received_orders, 2,
+                "the 500 receipt is outside [1000,5000)"
+            );
         }
 
         #[test]
