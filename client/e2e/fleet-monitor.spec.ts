@@ -3429,7 +3429,7 @@ test('monitor - while following, the nearest node band says how far the node lie
   // At 1280 the cards wrap rather than push the band's dial off the map's left edge.
   const mapBox = (await page.locator('.ol-viewport').first().boundingBox())!;
   expect((await band.boundingBox())!.x).toBeGreaterThanOrEqual(mapBox.x);
-  await page.screenshot({ path: '../storages/e2e/shots/500/f-manual-1280.png' });
+  await page.screenshot({ path: '../storages/e2e/shots/503/f-manual-1280.png' });
 
   // On the node and facing the way in: the band says both and turns green.
   socket!.send(frame({ robots: [{ ...READY_ROBOT, x: 8.45, y: 1.5, theta: 0.01 }] }));
@@ -3447,8 +3447,18 @@ test('monitor - while following, the nearest node band says how far the node lie
   await expect.poll(async () => (await mapView(page)).x).toBeCloseTo(8.45, 2);
   await page.screenshot({ path: '../storages/e2e/shots/navigation-turn.png' });
 
+  // A last turn smaller than the wobble the map ignores while driving: once the robot settles there,
+  // the map still faces it exactly rather than staying askew.
+  socket!.send(frame({ robots: [{ ...READY_ROBOT, x: 8.45, y: 1.5, theta: 0.52 }] }));
+  await expect.poll(async () => folded((await mapView(page)).rotation)).toBeCloseTo(0.52 - Math.PI / 2, 3);
+  socket!.send(frame({ robots: [{ ...READY_ROBOT, x: 8.45, y: 1.5, theta: 0.5 }] }));
+  await expect.poll(async () => folded((await mapView(page)).rotation)).toBeCloseTo(0.5 - Math.PI / 2, 3);
+
   // Driving itself, the robot is lined up by no one: the band names the node alone, and the long
   // destination beside it wraps whole instead of losing its end.
+  const dashboard = page.locator('[data-navigation-dashboard]');
+  const manualBox = (await band.boundingBox())!;
+  const manualDashboard = (await dashboard.boundingBox())!;
   const longPlace = 'SECONDARY-BATTERY_CELL-LINE-07_OUTFEED-PORT';
   socket!.send(
     frame({
@@ -3471,14 +3481,25 @@ test('monitor - while following, the nearest node band says how far the node lie
   const destination = page.locator('[data-navigation-destination]');
   await expect(destination).toHaveText(longPlace);
   expect(await destination.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  // Switching to automatic moves no card: each keeps its place and size.
+  type Box = { x: number; y: number; width: number; height: number };
+  const sameBox = (a: Box, b: Box) =>
+    Math.abs(a.x - b.x) < 1 && Math.abs(a.y - b.y) < 1 && Math.abs(a.width - b.width) < 1 && Math.abs(a.height - b.height) < 1;
+  expect(sameBox((await band.boundingBox())!, manualBox)).toBe(true);
+  expect(sameBox((await dashboard.boundingBox())!, manualDashboard)).toBe(true);
+  await page.screenshot({ path: '../storages/e2e/shots/503/i-auto-1280.png' });
 
-  // Without a position there is no node to read against; the lost notice speaks instead.
+  // Without a position there is no node to read against: the lost notice speaks, and the node card
+  // keeps its place with a dash.
   socket!.send(frame({ robots: [{ ...READY_ROBOT, x: 0, y: 0, theta: 0, localized: false }] }));
   await expect(page.locator('[data-navigation-lost]')).toHaveText(ko.nav.lost);
   await expect(band).toHaveCount(0);
+  const none = page.locator('[data-nearest-none]');
+  await expect(none).toContainText('—');
+  expect(sameBox((await none.boundingBox())!, manualBox)).toBe(true);
 });
 
-test('monitor - on a wide screen the followed robot dashboard adds the alarm in words and where the robot stands', async ({
+test('monitor - on a wide screen the followed robot cards keep fixed widths, and the dashboard says the alarm in words and where the robot stands', async ({
   page,
   request,
   cleanup,
@@ -3498,15 +3519,23 @@ test('monitor - on a wide screen the followed robot dashboard adds the alarm in 
   await page.getByRole('option').filter({ hasText: READY_ROBOT.serial_number }).click();
   await page.locator('[data-popup-follow]').click();
 
-  const roomy = page.locator('[data-navigation-dashboard] [data-dashboard-roomy]');
-  await expect(roomy).toBeVisible();
-  await expect(roomy.locator('[data-dashboard-alarm]')).toHaveText(ko.alarm.message.robot_payload_mismatch_missing);
-  await expect(roomy.locator('[data-dashboard-pose]')).toHaveText(
+  const dashboard = page.locator('[data-navigation-dashboard]');
+  // The alarm's sentence under its cell, where the robot stands under localization.
+  const alarmLine = dashboard.locator('[data-dashboard-alarm]');
+  await expect(alarmLine).toBeVisible();
+  await expect(alarmLine).toHaveText(ko.alarm.message.robot_payload_mismatch_missing);
+  await expect(dashboard.locator('[data-popup-gauge="pose"] [data-dashboard-pose]')).toHaveText(
     ko.popup.poseAt.replace('{{x}}', '8.45').replace('{{y}}', '1.50').replace('{{deg}}', '90'),
   );
-  // Beside those lines the cells keep their words whole.
-  const alarmCell = page.locator('[data-navigation-dashboard] [data-popup-gauge="alarm"] p');
+  // The cells keep their words whole.
+  const alarmCell = dashboard.locator('[data-popup-gauge="alarm"] p').first();
   expect(await alarmCell.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  // A wide map gives the cards no more than their widths: the node and the dashboard keep theirs,
+  // and the row stops at its cap rather than stretching the destination across the screen.
+  expect(Math.round((await page.locator('[data-nearest-node]').boundingBox())!.width)).toBe(340);
+  expect(Math.round((await dashboard.boundingBox())!.width)).toBe(560);
+  expect(Math.round((await page.locator('[data-navigation-bottom]').boundingBox())!.width)).toBeLessThanOrEqual(1400);
+  await page.screenshot({ path: '../storages/e2e/shots/503/j-wide-2560.png' });
 });
 
 /**

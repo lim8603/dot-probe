@@ -443,11 +443,20 @@ const TAP_TOLERANCE_PX =
 const FOLLOW_RESOLUTION = 0.01;
 
 /**
- * A heading change smaller than this (radians, about 2°) leaves the map still: a robot's reported
- * heading wobbles by a degree or so while it drives straight, and a map that wobbles with it is hard
- * to read.
+ * A heading change larger than this (radians, about 2°) turns the map at once. A smaller one is a
+ * robot's reported heading wobbling by a degree or so while it drives straight, and a map that wobbles
+ * with it is hard to read; the map takes only {@link FOLLOW_SETTLE_SHARE} of it per update, so a wobble
+ * all but cancels out while a robot that settled on a heading after a turn is faced exactly, not left
+ * up to 2° askew.
  */
 const FOLLOW_ROTATION_DEADBAND = (2 * Math.PI) / 180;
+const FOLLOW_SETTLE_SHARE = 0.2;
+
+/** Ms without a new pose after which a robot counts as settled and the map turns the rest at once. */
+const FOLLOW_SETTLE_MS = 600;
+
+/** A turn left smaller than this (radians) is done: the map stops easing toward it. */
+const FOLLOW_ROTATION_DONE = 1e-4;
 
 /**
  * Top padding while following, as a share of the map height above the bottom chrome. The view centres
@@ -2060,7 +2069,22 @@ export default function LayoutCanvas({
       const target = headingUp ? theta - Math.PI / 2 : 0;
       // The shortest way round, so a heading crossing ±180° turns the map a little, not all the way.
       const turn = Math.atan2(Math.sin(target - current), Math.cos(target - current));
-      const rotation = Math.abs(turn) > FOLLOW_ROTATION_DEADBAND || !headingUp ? current + turn : current;
+      const rotation =
+        Math.abs(turn) > FOLLOW_ROTATION_DEADBAND || !headingUp
+          ? current + turn
+          : Math.abs(turn) > FOLLOW_ROTATION_DONE
+            ? current + turn * FOLLOW_SETTLE_SHARE
+            : current;
+      // A robot that stopped sends nothing more to ease by: once updates pause, the rest is turned in one go.
+      if (headingUp && Math.abs(turn - (rotation - current)) > FOLLOW_ROTATION_DONE) {
+        settleTimer = window.setTimeout(() => {
+          if (!followingRef.current || followPausedRef.current || mapRef.current !== map) return;
+          if (view.getAnimating() || view.getInteracting() || !followLatestRef.current.headingUp) return;
+          const now = view.getRotation();
+          const exact = followLatestRef.current.theta - Math.PI / 2;
+          view.animate({ rotation: now + Math.atan2(Math.sin(exact - now), Math.cos(exact - now)), duration: 300 });
+        }, FOLLOW_SETTLE_MS);
+      }
       const center = x !== null && y !== null ? [x, y] : view.getCenter();
       if (followGlideRef.current) {
         followGlideRef.current = false;
@@ -2077,7 +2101,9 @@ export default function LayoutCanvas({
       if (center) view.setCenter(center);
       if (rotation !== current) view.setRotation(rotation);
     };
+    let settleTimer: number | undefined;
     apply();
+    return () => window.clearTimeout(settleTimer);
   }, [followOn, followX, followY, followTheta, followHeadingUp, followPaused]);
 
   // Layer visibility mirrors the panel toggles.
