@@ -30,7 +30,13 @@ function robot(overrides: Partial<Robot> & Pick<Robot, 'robotId'>): Robot {
 }
 
 function mission(total: number, completed: number): MissionLive {
-  return { mission_id: `m-${total}-${completed}`, state: 'Running', total_tasks: total, completed_tasks: completed };
+  return {
+    mission_id: `m-${total}-${completed}`,
+    state: 'Running',
+    total_tasks: total,
+    completed_tasks: completed,
+    waiting_for_robot: false,
+  };
 }
 
 function zone(occupants: string[], reserved: string[]): ZoneLive {
