@@ -133,9 +133,19 @@ fn one_simulator_runs_each_robot_of_its_roster_as_the_roster_says() {
     let failing = MODEL.replace("scenario = \"normal\"", "scenario = \"error:4\"");
     assert_ne!(failing, MODEL, "the model's equipment scenario");
     std::fs::write(dir.join("error4.toml"), failing).unwrap();
-    // A dock marker from an earlier run, which the simulator does not believe.
+    // A dock marker and kept work from an earlier run, which the simulator does not
+    // believe: the work, a task this run's fleet never gave as finished, is the state
+    // frame's `completed_tasks` (field 7) holding one id.
     std::fs::create_dir_all(dir.join("data").join(a.to_string())).unwrap();
     std::fs::write(dir.join("data").join(a.to_string()).join("docked"), b"").unwrap();
+    let stale = Uuid::new_v4().to_string();
+    let mut kept = vec![0x3a, 0x24];
+    kept.extend_from_slice(stale.as_bytes());
+    std::fs::write(
+        dir.join("data").join(a.to_string()).join("frontier.pb"),
+        kept,
+    )
+    .unwrap();
     std::fs::write(
         dir.join("roster.toml"),
         format!(
@@ -185,6 +195,12 @@ start = {{ x = 0.0, y = 5.0 }}
     assert!(
         !dir.join("data").join(a.to_string()).join("docked").exists(),
         "the last run's dock marker is forgotten"
+    );
+    let kept =
+        std::fs::read(dir.join("data").join(a.to_string()).join("frontier.pb")).unwrap_or_default();
+    assert!(
+        !kept.windows(stale.len()).any(|w| w == stale.as_bytes()),
+        "the last run's kept work is forgotten"
     );
 
     // Both robots work at once, each at its own equipment.

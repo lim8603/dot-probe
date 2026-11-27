@@ -88,6 +88,22 @@ impl FrontierFile {
             .ok()
     }
 
+    /// Removes the record an earlier run kept, as a start that begins a new world
+    /// does, and syncs the removal before returning. Nothing kept is nothing to
+    /// remove.
+    ///
+    /// # Errors
+    /// The file could not be removed, or its directory synced.
+    pub async fn forget(&self) -> std::io::Result<()> {
+        let path = self.dir.join(FILE);
+        blocking(move || match std::fs::remove_file(&path) {
+            Ok(()) => sync_dir(&path),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e),
+        })
+        .await
+    }
+
     /// Writes `record` in place of the one kept, synced to disk before returning.
     ///
     /// # Errors
@@ -208,6 +224,9 @@ mod tests {
         );
         std::fs::write(dir.join(FILE), [0xff; 7]).unwrap();
         assert_eq!(file.load(), None, "a broken record is none");
+        file.forget().await.unwrap();
+        assert!(!dir.join(FILE).exists(), "forgotten");
+        file.forget().await.unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
