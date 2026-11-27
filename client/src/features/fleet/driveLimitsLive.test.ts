@@ -28,6 +28,7 @@ describe('liveLimitsOf', () => {
         decel_mps2: { value: 0.3, source: { kind: 'tag', payload: 'tote', tag: 'open' } },
         jerk_mps3: { value: 1, source: { kind: 'unknown' } },
       },
+      reported: true,
       withoutSettings: false,
       hardware: {},
     });
@@ -36,6 +37,7 @@ describe('liveLimitsOf', () => {
   it('carries a robot driving without drive settings, and reads a fleet that leaves the flag out as with them', () => {
     const hardware = [{ axis: 'speed_mps', value: 1.2, source: 'hardware' }];
     expect(liveLimitsOf({ robot_id: 'r', reported: { axes: hardware, without_settings: true } })).toEqual({
+      reported: true,
       axes: { speed_mps: { value: 1.2, source: { kind: 'hardware' } } },
       withoutSettings: true,
       hardware: {},
@@ -58,6 +60,16 @@ describe('liveLimitsOf', () => {
 
   it('reads a robot that reports nothing as no limits, not as empty ones', () => {
     expect(liveLimitsOf({ robot_id: 'r', reported: null })).toBeNull();
+    expect(liveLimitsOf({ robot_id: 'r', reported: null, hardware: [{ axis: 'speed_mps', value: 0 }] })).toBeNull();
+  });
+
+  it('keeps the hardware a robot announced before it reports any limit, as not reported', () => {
+    expect(liveLimitsOf({ robot_id: 'r', reported: null, hardware: [{ axis: 'speed_mps', value: 1.6 }] })).toEqual({
+      reported: false,
+      axes: {},
+      withoutSettings: false,
+      hardware: { speed_mps: 1.6 },
+    });
   });
 });
 
