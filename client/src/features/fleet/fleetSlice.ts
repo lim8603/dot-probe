@@ -29,7 +29,7 @@ import {
   type RewindFrame,
   type RewindWindow,
 } from './fleetRewind';
-import { newestFirst, placedOnFrameWall, type OpsSeverityCounts } from './fleetOpsHistory';
+import { newestFirst, placedOnFrameWall } from './fleetOpsHistory';
 
 /**
  * Fleet slice: the live monitoring state.
@@ -268,13 +268,6 @@ export interface FleetState {
   /** Alarms the operator has not read yet (chip badge). */
   unreadAlarms: number;
   /**
-   * Today's (calendar day) critical / warning / info counts from the server's `/timeline/summary`
-   * (ADR-056). The window is a day, so counts reset at midnight rather than accumulating over the
-   * session. `null` = not received yet or indexing not configured (503); the panel then falls back
-   * to counting the capped `timeline`.
-   */
-  opsCounts: OpsSeverityCounts | null;
-  /**
    * Today's list extended through server-paged **show more** (ADR-056): events older than the live
    * `timeline` (last 200) back to midnight, pulled from `/timeline/list`. The panel feed merges
    * `timeline` and `older` with dedup; once everything is pulled, count and list match exactly.
@@ -326,7 +319,6 @@ const initialState: FleetState = {
   zones: [],
   chargers: [],
   alarms: [],
-  opsCounts: null,
   opsMore: initialOpsMore,
   rewind: initialRewind,
   unreadAlarms: 0,
@@ -582,15 +574,6 @@ const fleetSlice = createSlice({
       state.timeline = newestFirst(state.timeline.concat(fresh), null).slice(0, TIMELINE_LIMIT);
     },
 
-    /**
-     * Updates today's critical / warning / info counts from the server aggregate (ADR-056). `null`
-     * means indexing is not configured (503) and clears them; the panel falls back to counting the
-     * capped `timeline`.
-     */
-    opsCountsLoaded(state, action: PayloadAction<OpsSeverityCounts | null>) {
-      state.opsCounts = action.payload;
-    },
-
     /** Clears the "show more" pages (on connect or date change). */
     opsMoreReset(state) {
       state.opsMore = { ...initialOpsMore };
@@ -794,7 +777,6 @@ export const {
   alarmsAcknowledged,
   timelineCleared,
   timelineSeeded,
-  opsCountsLoaded,
   opsMoreReset,
   opsMoreLoading,
   opsMorePageLoaded,

@@ -33,7 +33,6 @@ import reducer, {
   statusFilterToggled,
   timelineCleared,
   timelineSeeded,
-  opsCountsLoaded,
   opsMorePageLoaded,
   opsMoreReset,
   TIMELINE_LIMIT,
@@ -400,14 +399,6 @@ describe('fleet slice — unified timeline', () => {
     const state = reducer(initialState(), timelineSeeded([event('AlarmRaised', 'Alarm', 500)]));
     expect(state.timeline).toHaveLength(1);
     expect(state.unreadAlarms).toBe(0);
-  });
-
-  // Today's counts come from the server aggregate.
-  it('opsCountsLoaded stores the counts for today and null clears them for the fallback', () => {
-    let state = reducer(initialState(), opsCountsLoaded({ critical: 2, warning: 1, info: 0 }));
-    expect(state.opsCounts).toEqual({ critical: 2, warning: 1, info: 0 });
-    state = reducer(state, opsCountsLoaded(null));
-    expect(state.opsCounts).toBeNull();
   });
 
   // "Show more" accumulates server pages.
@@ -850,7 +841,6 @@ describe('fleet slice — floor switch', () => {
     state = reducer(state, robotSelected(ROBOT));
     state = reducer(state, feedFilterChanged('robot'));
     state = reducer(state, statusFilterToggled('Ready'));
-    state = reducer(state, opsCountsLoaded({ critical: 1, warning: 0, info: 0 }));
     state = reducer(state, opsMorePageLoaded({ rows: [event('X', 'Order', 10)], nextCursor: 5 }));
     state = reducer(state, rewindEventMarksToggled());
     state = reducer(state, rewindEntered({ fromMs: 0, toMs: 60_000, spans: [{ runId: 1, fromMs: 0, toMs: 60_000 }] }));
@@ -876,7 +866,6 @@ describe('fleet slice — floor switch', () => {
     expect(state.simTimeMs).toBeNull();
     expect(state.fleetWsUrl).toBeNull();
     expect(state.selectedRobotId).toBeNull();
-    expect(state.opsCounts).toBeNull();
     expect(state.opsMore.older).toEqual([]);
     expect(state.opsMore.nextCursor).toBeNull();
     expect(state.rewind.mode).toBe('live');
