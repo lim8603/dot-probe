@@ -5,8 +5,8 @@ import { sharedLabelHead } from './mapLabels';
 describe('sharedLabelHead', () => {
   it('drops the site head robots share, up to its last separator', () => {
     expect(
-      sharedLabelHead(['secondary_battery_050-roll_lift-005', 'secondary_battery_050-small_lift-006']),
-    ).toBe('secondary_battery_050-');
+      sharedLabelHead(['BATT-50-roll_lift-005', 'BATT-50-small_lift-006']),
+    ).toBe('BATT-50-');
   });
 
   it('cuts at a separator, never inside a word or number', () => {

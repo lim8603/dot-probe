@@ -1,5 +1,6 @@
 import { test as base, expect, type APIRequestContext } from '@playwright/test';
-import { apiToken } from './helpers';
+import { apiToken, E2E_BASE_URL } from './helpers';
+import { SEED } from './seed-data';
 
 /**
  * Fixture that cleans up after each test.
@@ -197,9 +198,56 @@ function createCleanup(request: APIRequestContext): Cleanup {
   };
 }
 
-export const test = base.extend<{ cleanup: Cleanup }>({
+/** The floor the console remembers (`PICKED_LIVE_KEY` in `useLiveSolutions`); the app module needs a browser. */
+const PICKED_LIVE_KEY = 'probe.fleet.pickedLive';
+
+export const test = base.extend<{ cleanup: Cleanup }, { demoFloorId: string }>({
   // The second argument is positional, so its name is free. Naming it `use` as Playwright
   // does makes eslint's react-hooks rule read it as React's `use` hook and report an error.
+
+  /**
+   * The demo solution's id, looked up once per worker.
+   *
+   * Without a remembered floor the console opens the first running live solution by name, and
+   * the e2e database may hold other running solutions (a reference site seeded for the album) that
+   * sort ahead of the demo. Specs written against the demo floor would then open another floor.
+   */
+  demoFloorId: [
+    async ({ playwright }, provide) => {
+      const api = await playwright.request.newContext({ baseURL: E2E_BASE_URL });
+      try {
+        const token = await apiToken(api);
+        const params = new URLSearchParams({ page: '0', page_size: '100', 'filter[name]': SEED.solution });
+        const res = await api.get(`/api/v1/solutions?${params.toString()}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        expect(res.ok(), `solution lookup (${res.status()})`).toBeTruthy();
+        // The name filter is `ILIKE '%v%'`, so the match is made exact here.
+        const items = ((await res.json()) as { items?: { id: string; name: string }[] }).items ?? [];
+        const id = items.find((s) => s.name === SEED.solution)?.id;
+        expect(id, `the demo solution ${SEED.solution} is seeded`).toBeTruthy();
+        await provide(id!);
+      } finally {
+        await api.dispose();
+      }
+    },
+    { scope: 'worker' },
+  ],
+
+  /**
+   * Every page starts with the demo floor remembered unless the page has already picked one, so a
+   * spec that picks another floor from the selector keeps it across a reload.
+   */
+  page: async ({ page, demoFloorId }, provide) => {
+    await page.addInitScript(
+      ([key, id]) => {
+        if (localStorage.getItem(key) === null) localStorage.setItem(key, id);
+      },
+      [PICKED_LIVE_KEY, demoFloorId] as const,
+    );
+    await provide(page);
+  },
+
   cleanup: async ({ request }, provide) => {
     const cleanup = createCleanup(request);
     await provide(cleanup);
