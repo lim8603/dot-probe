@@ -39,19 +39,25 @@ export async function fetchTimelineSummary(
 }
 
 /**
- * `GET /timeline/throughput`: completed orders, missions and tasks for today (or `day`).
+ * `GET /timeline/throughput`: orders received and orders, missions and tasks completed, over today
+ * (or `day`), or over the last `windowMinutes` up to now.
  *
- * A time-window KPI aggregated by the server, unlike per-frame values. The window is a calendar
- * day, so it is live-only and does not follow the rewind scrub.
+ * A time-window KPI aggregated by the server, unlike per-frame values, so it is live-only and does
+ * not follow the rewind scrub.
  *
  * @throws On a non-2xx status (503 = indexing not configured; the caller picks a fallback).
  */
 export async function fetchTimelineThroughput(
   base: string,
   token: string,
-  day?: string,
+  scope: { day?: string; windowMinutes?: number } = {},
 ): Promise<TimelineThroughput> {
-  const query = day ? `?day=${encodeURIComponent(day)}` : '';
+  const query =
+    scope.windowMinutes !== undefined
+      ? `?window_minutes=${scope.windowMinutes}`
+      : scope.day
+        ? `?day=${encodeURIComponent(scope.day)}`
+        : '';
   const response = await fetchWithSession(`${base}/timeline/throughput${query}`, token);
   if (!response.ok) {
     throw new Error(`timeline:${response.status}`);

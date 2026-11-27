@@ -110,16 +110,18 @@ describe('fleetOpsHistory — fetchTimelineThroughput', () => {
     });
   });
 
-  it('passes an explicit day and throws on a non-ok status (503 = indexing off)', async () => {
+  it('passes an explicit day or a rolling window, and throws on a non-ok status (503 = indexing off)', async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValue({ ok: true, json: async () => throughput } as Response);
     vi.stubGlobal('fetch', fetchMock);
-    await fetchTimelineThroughput('http://host', 'tok', '2026-08-30');
+    await fetchTimelineThroughput('http://host', 'tok', { day: '2026-08-30' });
     expect(fetchMock).toHaveBeenCalledWith(
       'http://host/timeline/throughput?day=2026-08-30',
       expect.anything(),
     );
+    await fetchTimelineThroughput('http://host', 'tok', { windowMinutes: 120 });
+    expect(fetchMock).toHaveBeenLastCalledWith('http://host/timeline/throughput?window_minutes=120', expect.anything());
 
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 503 } as Response));
     await expect(fetchTimelineThroughput('http://host', 'tok')).rejects.toThrow('timeline:503');

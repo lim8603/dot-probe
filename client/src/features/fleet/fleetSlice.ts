@@ -925,11 +925,14 @@ export function orderIsOpen(order: OrderLive): boolean {
 }
 
 /**
- * Whether missions are attached = "assigned". `Received` is admitted but has no mission yet, so
- * it is "unassigned"; both map 1:1 to server states and the client infers nothing.
+ * Whether an open order stands waiting for a robot: it has no mission yet, or one of its missions
+ * (`waiting` = ids of the missions the fleet says wait for one) has a task no robot has taken.
+ * `Processing` alone does not mean a robot took it: the fleet turns an order into missions the
+ * moment it takes it in, before any robot is chosen.
  */
-export function orderIsAssigned(order: OrderLive): boolean {
-  return order.state.toLowerCase() === 'processing';
+export function orderWaitsForRobot(order: OrderLive, waiting: ReadonlySet<string>): boolean {
+  if (order.state.toLowerCase() === 'received') return true;
+  return order.mission_ids.some((id) => waiting.has(id));
 }
 
 /**

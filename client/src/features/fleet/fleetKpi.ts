@@ -11,7 +11,7 @@
  * total and connection state are shown elsewhere.
  */
 import { robotLabel, severityOfGrade, type Severity } from './fleetSlice';
-import type { AlarmLive, ChargerLive, MissionLive, Robot, ZoneLive } from './fleetTypes';
+import type { AlarmLive, ChargerLive, Robot, ZoneLive } from './fleetTypes';
 
 /**
  * Standstill threshold in m/s. Real robots never report exactly 0, so a strict `=== 0` would miss
@@ -32,8 +32,6 @@ export interface FleetKpi {
   utilization: Ratio | null;
   /** Lowest battery in the fleet and its robot; null when no robot reports a battery. */
   lowestBattery: { value: number; robotId: string; label: string } | null;
-  /** Mission task progress: completed / total tasks; null when there are no tasks. */
-  missionProgress: Ratio | null;
   /** Robots working but standing still (stall candidates), by robot id; the strip counts them. */
   stalled: string[];
   /** Zones occupied or reserved. */
@@ -93,16 +91,6 @@ export function lowestBatteryOf(robots: Robot[]): FleetKpi['lowestBattery'] {
     }
   }
   return worst;
-}
-
-export function missionProgressOf(missions: MissionLive[]): Ratio | null {
-  let completed = 0;
-  let total = 0;
-  for (const mission of missions) {
-    completed += mission.completed_tasks;
-    total += mission.total_tasks;
-  }
-  return ratio(completed, total);
 }
 
 /**
@@ -172,17 +160,11 @@ export function stripAlarms(alarms: AlarmLive[], limit: number = ALARM_STRIP_LIM
     }));
 }
 
-/** Computes every strip KPI from one moment's robots, missions, zones and chargers. */
-export function computeFleetKpi(
-  robots: Robot[],
-  missions: MissionLive[],
-  zones: ZoneLive[],
-  chargers: ChargerLive[],
-): FleetKpi {
+/** Computes every strip KPI from one moment's robots, zones and chargers. */
+export function computeFleetKpi(robots: Robot[], zones: ZoneLive[], chargers: ChargerLive[]): FleetKpi {
   return {
     utilization: utilizationOf(robots),
     lowestBattery: lowestBatteryOf(robots),
-    missionProgress: missionProgressOf(missions),
     stalled: stalledOf(robots),
     contendedZones: contendedZonesOf(zones),
     chargerUtilization: chargerUtilizationOf(chargers),
