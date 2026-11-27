@@ -1999,7 +1999,10 @@ function calmFrame() {
 }
 
 test('monitor header - the strip shows only metrics no other surface shows', async ({ page }) => {
-  // Throughput (completed today) is a server-aggregated time-axis KPI sourced from `/timeline/throughput`.
+  // Throughput (completed today) and the completion rate (over a window) are server-aggregated
+  // time-axis KPIs sourced from `/timeline/throughput`; the window asked for picks the counts.
+  const windows: string[] = [];
+  const byWindow: Record<string, [number, number]> = { '60': [8, 6], '120': [10, 5], '90': [4, 4] };
   await page.route('**/timeline/throughput**', (route) => {
     if (route.request().method() === 'OPTIONS') {
       return route.fulfill({
@@ -2011,6 +2014,9 @@ test('monitor header - the strip shows only metrics no other surface shows', asy
         },
       });
     }
+    const window = new URL(route.request().url()).searchParams.get('window_minutes');
+    if (window) windows.push(window);
+    const [received, completed] = window ? (byWindow[window] ?? [0, 0]) : [20, 12];
     return route.fulfill({
       status: 200,
       headers: { 'access-control-allow-origin': '*' },
@@ -2018,7 +2024,8 @@ test('monitor header - the strip shows only metrics no other surface shows', asy
       body: JSON.stringify({
         window_from_ms: 0,
         window_to_ms: 86_400_000,
-        completed_orders: 12,
+        received_orders: received,
+        completed_orders: completed,
         completed_missions: 15,
         completed_tasks: 40,
       }),
@@ -2039,12 +2046,37 @@ test('monitor header - the strip shows only metrics no other surface shows', asy
   await expect(battery).toContainText(FAULT_ROBOT.serial_number);
   // Stall candidate: working with speed 0.
   await expect(strip.locator('[data-kpi="stalled"]')).toContainText(ko.strip.stalledSub);
-  // Mission progress is **per task**; the panel counts only missions.
-  await expect(strip.locator('[data-kpi="mission"]')).toContainText('25');
   // Throughput (completed today) = server-aggregated time-axis KPI, a different axis from instantaneous values.
   const throughput = strip.locator('[data-kpi="throughput"]');
   await expect(throughput).toContainText('12');
   await expect(throughput).toContainText(ko.strip.throughput);
+
+  // The completion rate: orders completed of those received over the last hour by default.
+  const rate = strip.locator('[data-kpi="rate"]');
+  const label = (window: string) => ko.strip.rate.replace('{{window}}', window);
+  const hours = (n: number) => ko.strip.hours.replace('{{n}}', String(n));
+  await expect(rate).toContainText(label(hours(1)));
+  await expect(rate).toContainText('75');
+  await expect(rate).toContainText(ko.strip.rateSub.replace('{{received}}', '8').replace('{{completed}}', '6'));
+  expect(windows).toContain('60');
+
+  // Another window from the cell's menu reads the counts over it, and the browser keeps the choice.
+  await rate.click();
+  await page.locator('[data-rate-window="120"]').click();
+  await expect(rate).toContainText(label(hours(2)));
+  await expect(rate).toContainText('50');
+  await page.reload();
+  await expect(page.locator('[data-kpi="rate"]')).toContainText(label(hours(2)));
+
+  // Any other window is typed in minutes, within what the fleet accepts.
+  await page.locator('[data-kpi="rate"]').click();
+  const custom = page.locator('[data-rate-window-custom]');
+  await custom.fill('5');
+  await expect(page.getByRole('button', { name: ko.strip.rateApply })).toBeDisabled();
+  await custom.fill('90');
+  await custom.press('Enter');
+  await expect(page.locator('[data-kpi="rate"]')).toContainText(label(ko.strip.minutes.replace('{{n}}', '90')));
+  await expect(page.locator('[data-kpi="rate"]')).toContainText('100');
 });
 
 test('monitor header - a standing alarm of Danger and above takes over the strip', async ({
@@ -2241,16 +2273,21 @@ function order(externalId: string, state: string) {
   };
 }
 
-test('monitor order tab - assigned/unassigned count the real contract and the `*` marker is gone', async ({ page }) => {
+test('monitor order tab - assigned/unassigned count orders a robot took and orders still waiting for one', async ({ page }) => {
   await mockFleetSocket(
     page,
     frame({
       orders: [
         order('1', 'Processing'),
-        order('2', 'Processing'),
+        // Turned into a mission the moment it came in, but no robot took it yet.
+        { ...order('2', 'Processing'), mission_ids: ['m-2'] },
         order('3', 'Received'),
         // Finished orders stay on screen briefly but are not in the open order count.
         order('4', 'Completed'),
+      ],
+      missions: [
+        { mission_id: 'm-1', state: 'Running', total_tasks: 4, completed_tasks: 1, waiting_for_robot: false },
+        { mission_id: 'm-2', state: 'Running', total_tasks: 2, completed_tasks: 0, waiting_for_robot: true },
       ],
     }),
   );
@@ -2259,8 +2296,8 @@ test('monitor order tab - assigned/unassigned count the real contract and the `*
   const ops = page.getByRole('region', { name: ko.ops.title });
   await ops.locator('[data-chip="order"]').click();
 
-  await expect(ops.locator('[data-stat="assigned"]')).toContainText('2');
-  await expect(ops.locator('[data-stat="unassigned"]')).toContainText('1');
+  await expect(ops.locator('[data-stat="assigned"]')).toContainText('1');
+  await expect(ops.locator('[data-stat="unassigned"]')).toContainText('2');
 
   // The no-contract marker being gone from this spot is the observable result; if the
   // asterisk returns, the order axis has regressed.

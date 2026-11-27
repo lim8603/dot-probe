@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Box, Stack, Tooltip, Typography } from '@mui/material';
+import { Box, Button, Divider, Menu, MenuItem, Stack, TextField, Tooltip, Typography } from '@mui/material';
 import { alpha, useTheme, type Theme } from '@mui/material/styles';
 import {
   BatteryStd as BatteryIcon,
@@ -18,6 +18,14 @@ import { batteryTone, type Severity } from './fleetSlice';
 import type { FleetKpi, Ratio, StripAlarm } from './fleetKpi';
 import type { TimelineThroughput } from './fleetTypes';
 import { eventDetail } from './alarmText';
+import {
+  WINDOW_CHOICES,
+  WINDOW_MAX_MINUTES,
+  WINDOW_MIN_MINUTES,
+  clampWindow,
+  completionRate,
+  windowParts,
+} from './throughputWindow';
 
 /** Interval in ms before the next alarm when several rotate. */
 const ROTATE_MS = 4000;
@@ -35,6 +43,15 @@ export interface KpiStripProps {
   kpi: FleetKpi;
   /** Today's (calendar day) completions, a server-aggregated time-window KPI; omitted during rewind. */
   throughput?: TimelineThroughput | null;
+  /**
+   * Orders received and completed over the last {@link KpiStripProps.rateWindow} minutes, the
+   * completion rate's counts; `null` while not read. Like today's completions it is live only.
+   */
+  rate?: TimelineThroughput | null;
+  /** Minutes the completion rate counts over. */
+  rateWindow?: number;
+  /** Chooses another window; without it the rate's cell opens no menu. */
+  onRateWindow?: (minutes: number) => void;
   /** Standing critical alarms that take over the strip, newest first; empty shows the KPIs. */
   alarms: StripAlarm[];
   /** Rewind playhead label; null when live. */
@@ -69,6 +86,9 @@ export interface KpiStripProps {
 export default function KpiStrip({
   kpi,
   throughput = null,
+  rate = null,
+  rateWindow = 60,
+  onRateWindow,
   alarms,
   rewindAt = null,
   timeOf,
@@ -88,10 +108,14 @@ export default function KpiStrip({
         ? theme.palette.probe.fillWarning
         : theme.palette.primary.main;
 
+  const [windowMenu, setWindowMenu] = useState<HTMLElement | null>(null);
   const cells = useMemo(() => {
     const base = kpiCells(kpi, theme, t, onPickRobot);
-    // Throughput is the server's "today" aggregate, a different axis from replayed frames, so the
-    // card is shown only when live to avoid mixing past and today.
+    // The rate and today's completions are server aggregates up to now, a different axis from
+    // replayed frames, so they are shown only when live to avoid mixing past and now.
+    if (!rewindAt) {
+      base.push(rateCell(rate, rateWindow, theme, t, onRateWindow ? setWindowMenu : undefined));
+    }
     if (!rewindAt && throughput) {
       base.push(throughputCell(throughput, theme, t));
     }
@@ -103,7 +127,7 @@ export default function KpiStrip({
       else base.push(cell);
     }
     return base;
-  }, [kpi, throughput, rewindAt, held, onOpenHeld, onPickRobot, theme, t]);
+  }, [kpi, rate, rateWindow, onRateWindow, throughput, rewindAt, held, onOpenHeld, onPickRobot, theme, t]);
 
   return (
     <Stack
@@ -178,7 +202,79 @@ export default function KpiStrip({
           robotName={robotName}
         />
       )}
+      {onRateWindow && (
+        <RateWindowMenu
+          anchor={windowMenu}
+          minutes={rateWindow}
+          onClose={() => setWindowMenu(null)}
+          onChoose={(minutes) => {
+            setWindowMenu(null);
+            onRateWindow(minutes);
+          }}
+        />
+      )}
     </Stack>
+  );
+}
+
+/** "1 h" or "90 min": a window as a person reads it. */
+function windowLabel(minutes: number, t: FleetT): string {
+  const { unit, n } = windowParts(minutes);
+  return unit === 'hours' ? t('strip.hours', { n }) : t('strip.minutes', { n });
+}
+
+/**
+ * The windows the completion rate can count over: the usual ones to pick, and any other typed in
+ * minutes, kept within what the fleet accepts.
+ */
+function RateWindowMenu({
+  anchor,
+  minutes,
+  onClose,
+  onChoose,
+}: {
+  anchor: HTMLElement | null;
+  minutes: number;
+  onClose: () => void;
+  onChoose: (minutes: number) => void;
+}) {
+  const { t } = useTranslation('fleet');
+  const [typed, setTyped] = useState('');
+  const custom = Number(typed);
+  const valid = typed.trim() !== '' && Number.isFinite(custom) && custom >= WINDOW_MIN_MINUTES && custom <= WINDOW_MAX_MINUTES;
+  return (
+    <Menu
+      anchorEl={anchor}
+      open={anchor !== null}
+      onClose={onClose}
+      slotProps={{ list: { dense: true, 'aria-label': t('strip.rateTip') } }}
+      data-rate-window-menu
+    >
+      {WINDOW_CHOICES.map((choice) => (
+        <MenuItem key={choice} selected={choice === minutes} onClick={() => onChoose(choice)} data-rate-window={choice}>
+          {windowLabel(choice, t)}
+        </MenuItem>
+      ))}
+      <Divider />
+      {/* Keys typed here belong to the field: the menu's own type-to-select would take them. */}
+      <Stack direction="row" alignItems="center" spacing={1} sx={{ px: 1.5, py: 0.5 }} onKeyDown={(e) => e.stopPropagation()}>
+        <TextField
+          size="small"
+          value={typed}
+          onChange={(e) => setTyped(e.target.value.replace(/[^0-9]/g, ''))}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && valid) onChoose(clampWindow(custom));
+          }}
+          placeholder={t('strip.rateCustom')}
+          helperText={t('strip.rateRange', { min: WINDOW_MIN_MINUTES, max: WINDOW_MAX_MINUTES })}
+          slotProps={{ htmlInput: { inputMode: 'numeric', 'aria-label': t('strip.rateCustom'), 'data-rate-window-custom': '' } }}
+          sx={{ width: 120 }}
+        />
+        <Button size="small" variant="outlined" color="inherit" disabled={!valid} onClick={() => onChoose(clampWindow(custom))} sx={{ alignSelf: 'flex-start' }}>
+          {t('strip.rateApply')}
+        </Button>
+      </Stack>
+    </Menu>
   );
 }
 
@@ -194,8 +290,8 @@ interface Cell {
   icon?: ReactNode;
   /** Something waits on a person: the cell stands out (tint and underline, with its icon and words). */
   hot?: boolean;
-  /** Opens where the number is handled; the cell then says so in its tooltip. */
-  onClick?: () => void;
+  /** Opens where the number is handled, by the cell when it opens a menu; the tooltip says so. */
+  onClick?: (cell: HTMLElement) => void;
   tip?: string;
 }
 
@@ -266,18 +362,38 @@ function kpiCells(
       onClick: pick(kpi.stalled),
       tip: onPickRobot && stalled > 0 ? t(stalled > 1 ? 'strip.pickNextRobot' : 'strip.pickRobot') : undefined,
     },
-    {
-      key: 'mission',
-      label: t('strip.missionProgress'),
-      value: kpi.missionProgress ? String(pct(kpi.missionProgress)) : dash,
-      unit: kpi.missionProgress ? '%' : '',
-      sub: kpi.missionProgress
-        ? t('strip.missionProgressSub', { ...kpi.missionProgress })
-        : t('strip.noMission'),
-      color: theme.palette.secondary.main,
-      bar: kpi.missionProgress ? pct(kpi.missionProgress) : null,
-    },
   ];
+}
+
+/**
+ * Whether the fleet keeps up with what comes in: orders completed of orders received over the last
+ * `minutes`. With nothing received a rate says nothing, so it shows a dash. Orders received before
+ * the window may finish inside it, so the rate can pass 100%; the track stops full.
+ */
+function rateCell(
+  counts: TimelineThroughput | null,
+  minutes: number,
+  theme: Theme,
+  t: FleetT,
+  onOpen: ((anchor: HTMLElement) => void) | undefined,
+): Cell {
+  const ratio = counts ? completionRate(counts.received_orders, counts.completed_orders) : null;
+  const percent = ratio === null ? null : Math.round(ratio * 100);
+  return {
+    key: 'rate',
+    label: t('strip.rate', { window: windowLabel(minutes, t) }),
+    value: percent === null ? '—' : String(percent),
+    unit: percent === null ? '' : '%',
+    sub: counts
+      ? counts.received_orders > 0
+        ? t('strip.rateSub', { received: counts.received_orders, completed: counts.completed_orders })
+        : t('strip.noRate')
+      : t('strip.noReport'),
+    color: theme.palette.secondary.main,
+    bar: percent,
+    onClick: onOpen,
+    tip: onOpen ? t('strip.rateTip') : undefined,
+  };
 }
 
 /**
@@ -345,7 +461,7 @@ function KpiCell({ cell, first }: { cell: Cell; first: boolean }) {
       data-kpi={cell.key}
       data-kpi-hot={cell.hot ? true : undefined}
       justifyContent="center"
-      onClick={cell.onClick}
+      onClick={cell.onClick ? (event) => cell.onClick?.(event.currentTarget) : undefined}
       role={cell.onClick ? 'button' : undefined}
       tabIndex={cell.onClick ? 0 : undefined}
       onKeyDown={
@@ -353,7 +469,7 @@ function KpiCell({ cell, first }: { cell: Cell; first: boolean }) {
           ? (event) => {
               if (event.key !== 'Enter' && event.key !== ' ') return;
               event.preventDefault();
-              cell.onClick?.();
+              cell.onClick?.(event.currentTarget);
             }
           : undefined
       }
