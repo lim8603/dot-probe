@@ -17229,6 +17229,11 @@ impl FleetCore {
         // route goes with it, as on a `TaskCompleted` event: a robot reporting
         // over the state stream sends no such event. A held mission's late ending
         // needs none: holding the mission let go of the route already.
+        //
+        // The history hears the task end all the same, as it would from a task
+        // event: the ops history, the rewind and the day's throughput count tasks
+        // by these events whichever way the robot reports. One never seen running
+        // is noted started first, so every completed task has its start.
         for &task_uuid in completed {
             if self.take_late_ending(robot_id, task_uuid, None) {
                 changed = true;
@@ -17241,14 +17246,21 @@ impl FleetCore {
             {
                 continue;
             }
-            if self
+            let Some(was) = self
                 .find_task(task_uuid)
-                .is_some_and(|task| !task.state().is_terminal())
-                && let Some(task) = self.find_task_mut(task_uuid)
-            {
+                .map(Task::state)
+                .filter(|state| !state.is_terminal())
+            else {
+                continue;
+            };
+            if let Some(task) = self.find_task_mut(task_uuid) {
                 task.reconcile_state(TaskState::Completed);
                 self.task_robot.remove(&task_uuid);
                 self.end_route(robot_id, task_uuid);
+                if was != TaskState::InProgress {
+                    self.note_task_started(task_uuid, robot_id);
+                }
+                self.note_task_completed(task_uuid, robot_id);
                 changed = true;
             }
         }
@@ -17274,6 +17286,7 @@ impl FleetCore {
             }) && let Some(task) = self.find_task_mut(task_uuid)
             {
                 task.reconcile_state(TaskState::InProgress);
+                self.note_task_started(task_uuid, robot_id);
                 changed = true;
             }
         }
@@ -18381,11 +18394,16 @@ impl FleetCore {
             return false;
         };
         // Done is done: a person who resumes the work goes on from the next
-        // step rather than picking up again.
+        // step rather than picking up again. The history hears it done, as from
+        // any other ending step.
         if failure.is_none()
             && let Some(step) = self.find_task_mut(task)
         {
+            let news = step.state() != TaskState::Completed;
             step.reconcile_state(TaskState::Completed);
+            if news {
+                self.note_task_completed(task, robot);
+            }
         }
         tracing::info!(%robot, %task, %mission_id, ?place, "a held mission's robot ended the step it was told to stop");
         if judgement == PayloadJudgement::Absent {
@@ -19425,29 +19443,31 @@ impl FleetCore {
         }
         let robot_id = robot_uuid.to_string();
         match event {
+            // A task the robot's state report already moved there was noted then
+            // (see `reconcile_mission_progress`): the event does not note it twice.
             RobotTaskEvent::TaskStarted { task_id, .. } => {
+                let noted = self
+                    .find_task(*task_id)
+                    .is_some_and(|task| task.state() == TaskState::InProgress);
                 if let Some(task) = self.find_task_mut(*task_id) {
                     let _ = task.start();
                 }
-                let envelope = self.envelope();
-                self.append(ProbeEvent::TaskStarted {
-                    envelope,
-                    task_id: task_id.to_string(),
-                    robot_id,
-                });
+                if !noted {
+                    self.note_task_started(*task_id, robot_uuid);
+                }
             }
             RobotTaskEvent::TaskCompleted { task_id, .. } => {
+                let noted = self
+                    .find_task(*task_id)
+                    .is_some_and(|task| task.state() == TaskState::Completed);
                 if let Some(task) = self.find_task_mut(*task_id) {
                     let _ = task.complete();
                 }
                 self.task_robot.remove(task_id);
                 self.end_route(robot_uuid, *task_id);
-                let envelope = self.envelope();
-                self.append(ProbeEvent::TaskCompleted {
-                    envelope,
-                    task_id: task_id.to_string(),
-                    robot_id,
-                });
+                if !noted {
+                    self.note_task_completed(*task_id, robot_uuid);
+                }
             }
             RobotTaskEvent::TaskFailed { task_id, error, .. } => {
                 if self.failure_taken_already(*task_id, robot_uuid) {
@@ -20616,6 +20636,28 @@ impl FleetCore {
         // EventLog only rejects out-of-order sim times; the fleet emits
         // monotonically per tick, so this cannot fail in practice.
         let _ = self.event_log.append(event);
+    }
+
+    /// Notes that `robot` started task `task_uuid`, as a robot's task event
+    /// would: for a robot whose progress the fleet reads off its state report.
+    fn note_task_started(&mut self, task_uuid: Uuid, robot: Uuid) {
+        let envelope = self.envelope();
+        self.append(ProbeEvent::TaskStarted {
+            envelope,
+            task_id: task_uuid.to_string(),
+            robot_id: robot.to_string(),
+        });
+    }
+
+    /// Notes that `robot` completed task `task_uuid`, as a robot's task event
+    /// would: for a robot whose progress the fleet reads off its state report.
+    fn note_task_completed(&mut self, task_uuid: Uuid, robot: Uuid) {
+        let envelope = self.envelope();
+        self.append(ProbeEvent::TaskCompleted {
+            envelope,
+            task_id: task_uuid.to_string(),
+            robot_id: robot.to_string(),
+        });
     }
 }
 
@@ -32552,6 +32594,112 @@ pub(crate) mod tests {
         assert!(
             decision.dispatches.is_empty(),
             "an in-progress task reconstructed from a report is not re-dispatched"
+        );
+    }
+
+    /// A robot that reports its progress only on its state report still leaves
+    /// each task's start and end in the history, once each, as a robot sending
+    /// task events would: the ops history and the day's throughput count tasks
+    /// by these events.
+    #[test]
+    fn a_task_read_off_a_state_report_is_noted_started_and_completed_once() {
+        let mut core = core_with_world();
+        let robot = Uuid::new_v4();
+        let first = Task::new("navigate")
+            .with_capability(capability::NAVIGATION)
+            .with_target("A");
+        let first_id = first.id();
+        let second = Task::new("navigate")
+            .with_capability(capability::NAVIGATION)
+            .with_target("B")
+            .with_dependency(first_id);
+        let second_id = second.id();
+        let mission = Mission::new(
+            MissionSpec::new("two legs"),
+            TaskDag::new(vec![first, second]).unwrap(),
+        );
+        let mission_uuid = mission.id().as_uuid();
+        core.submit_mission(mission).unwrap();
+        let noted = |core: &FleetCore, kind: &str, task: TaskId| {
+            core.event_log()
+                .events()
+                .iter()
+                .filter(|e| match e {
+                    ProbeEvent::TaskStarted { task_id, .. }
+                    | ProbeEvent::TaskCompleted { task_id, .. } => {
+                        ProbeEvent::type_name(e) == kind && *task_id == task.to_string()
+                    }
+                    _ => false,
+                })
+                .count()
+        };
+
+        // On the first leg.
+        let mut on_first = input(robot, 0.0, 0.0, false);
+        on_first.reported_task = Some(first_id.as_uuid());
+        on_first.reported_mission = Some(mission_uuid);
+        core.begin_tick(&[on_first.clone()]);
+        core.begin_tick(&[on_first]);
+        assert_eq!(
+            noted(&core, "TaskStarted", first_id),
+            1,
+            "started once, not per report"
+        );
+        assert_eq!(noted(&core, "TaskCompleted", first_id), 0);
+
+        // The first leg done, the second finished before the fleet heard it run.
+        let mut done = input(robot, 0.0, 0.0, false);
+        done.reported_completed = vec![first_id.as_uuid(), second_id.as_uuid()];
+        done.reported_mission = Some(mission_uuid);
+        core.begin_tick(&[done.clone()]);
+        core.begin_tick(&[done]);
+        assert_eq!(noted(&core, "TaskStarted", first_id), 1);
+        assert_eq!(noted(&core, "TaskCompleted", first_id), 1, "completed once");
+        assert_eq!(
+            noted(&core, "TaskStarted", second_id),
+            1,
+            "a task never seen running is noted started before it is noted done"
+        );
+        assert_eq!(noted(&core, "TaskCompleted", second_id), 1);
+
+        // A robot that also sends task events, for a task its report moved
+        // already, adds none.
+        let third = Task::new("navigate")
+            .with_capability(capability::NAVIGATION)
+            .with_target("C");
+        let third_id = third.id();
+        let mission = Mission::new(
+            MissionSpec::new("one leg"),
+            TaskDag::new(vec![third]).unwrap(),
+        );
+        let mission_uuid = mission.id().as_uuid();
+        core.submit_mission(mission).unwrap();
+        let mut on_third = input(robot, 0.0, 0.0, false);
+        on_third.reported_task = Some(third_id.as_uuid());
+        on_third.reported_mission = Some(mission_uuid);
+        core.begin_tick(&[on_third]);
+        let event_of = |started: bool| {
+            let (robot_id, task_id) = (robot, third_id.as_uuid());
+            if started {
+                RobotTaskEvent::TaskStarted { robot_id, task_id }
+            } else {
+                RobotTaskEvent::TaskCompleted { robot_id, task_id }
+            }
+        };
+        core.apply_robot_event(&event_of(true));
+        assert_eq!(
+            noted(&core, "TaskStarted", third_id),
+            1,
+            "the event adds no second start"
+        );
+        core.apply_robot_event(&event_of(false));
+        let mut done = input(robot, 0.0, 0.0, false);
+        done.reported_completed = vec![third_id.as_uuid()];
+        core.begin_tick(&[done]);
+        assert_eq!(
+            noted(&core, "TaskCompleted", third_id),
+            1,
+            "nor the report a second end"
         );
     }
 
