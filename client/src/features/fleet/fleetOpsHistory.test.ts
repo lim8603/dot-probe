@@ -91,6 +91,7 @@ describe('fleetOpsHistory — fetchTimelineThroughput', () => {
   const throughput: TimelineThroughput = {
     window_from_ms: 0,
     window_to_ms: 1,
+    received_orders: 14,
     completed_orders: 12,
     completed_missions: 15,
     completed_tasks: 40,
