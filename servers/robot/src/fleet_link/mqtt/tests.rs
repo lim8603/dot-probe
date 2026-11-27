@@ -1548,6 +1548,7 @@ fn the_host_hears_a_task_taken_before_the_fleet_hears_its_answer() {
         counters_sent: Mutex::new(None),
         up: up_seen,
         fetch_wake: tokio::sync::watch::Sender::new(0),
+        order: tokio::sync::Mutex::new(()),
     });
 
     let task = Uuid::new_v4().to_string();
@@ -1584,5 +1585,66 @@ fn the_host_hears_a_task_taken_before_the_fleet_hears_its_answer() {
         "the answer still waits on the request queue"
     );
     answering.abort();
+    runtime.block_on(process.shutdown()).unwrap();
+}
+
+/// A cancel taken once a door pass ended, before the worker drives on past the
+/// door, ends the task where the robot stands: the worker starts no path for it.
+#[test]
+fn a_cancel_taken_after_a_door_keeps_the_robot_from_driving_on_past_it() {
+    use crate::fleet_link::tests::{Offer as _, door, interrupt, ready, row, task, through_doors};
+    use prost::Message as _;
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let _inside = runtime.enter();
+    let (process, _) = process_and_link(Uuid::new_v4(), None, |_| {});
+    runtime
+        .block_on(process.send_command(ControlCommand::Initialize))
+        .unwrap();
+    started(&runtime, &process);
+    let on = row("f1");
+    let mut link = ready(&on);
+    let job = match link.offer(&through_doors(
+        &["B", "C", "D"],
+        &[door("door-1", "B", "C", "RF")],
+        &on.0,
+    )) {
+        crate::fleet_link::Dispatch::Take(job) => *job,
+        other => panic!("expected the task taken, got {other:?}"),
+    };
+    let leg = &job.doors[0];
+    link.piece(job.run, Uuid::new_v4(), leg.through_route_of.clone());
+    link.begin_door(job.run).unwrap();
+    assert!(
+        link.door_passed(job.run),
+        "past the door, still on the task"
+    );
+
+    let (client, _eventloop) =
+        rumqttc::AsyncClient::new(rumqttc::MqttOptions::new("seat", "127.0.0.1", 1), 32);
+    let (_up, up_seen) = tokio::sync::watch::channel(false);
+    let seat = Arc::new(Seat {
+        link: Mutex::new(link),
+        client,
+        feed: feed_of(&process, Keeps::default()),
+        tls: None,
+        alarms: Mutex::new(FrameAlarms::default()),
+        counters_sent: Mutex::new(None),
+        up: up_seen,
+        fetch_wake: tokio::sync::watch::Sender::new(0),
+        order: tokio::sync::Mutex::new(()),
+    });
+    let cancel = interrupt(pb::InterruptKind::CancelTask, &task(1)).encode_to_vec();
+    runtime.block_on(seat.on_interrupt(&cancel));
+    assert!(!seat.link().on(job.run), "the cancel ended the task");
+
+    let drove_on = runtime.block_on(seat.drive_past_door(job.run, leg));
+    assert!(matches!(drove_on, Ok(false)), "no drive on past the door");
+    let mut duty = process.async_handle.duty_rx.clone();
+    let path = runtime.block_on(async {
+        tokio::time::timeout(Duration::from_secs(2), duty.wait_for(|d| d.task.is_some()))
+            .await
+            .map(|seen| seen.map(|d| d.task))
+    });
+    assert!(path.is_err(), "no path starts past the door: {path:?}");
     runtime.block_on(process.shutdown()).unwrap();
 }
