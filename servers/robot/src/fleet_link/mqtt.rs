@@ -395,6 +395,11 @@ struct Seat {
     /// than a notification: a wake while a fetch is under way, not waiting yet,
     /// is seen as it next waits.
     fetch_wake: watch::Sender<u64>,
+    /// Held while the fleet's cancel, stop or handover verdict is decided and its
+    /// commands go to the runtime, and while a task's worker decides to start a
+    /// path and starts it: a cancel decided first keeps the path from starting,
+    /// and one decided after finds it driving and stops it.
+    order: tokio::sync::Mutex<()>,
 }
 
 /// The alarms the state frames answer for beyond those standing, which reach the
@@ -698,6 +703,7 @@ impl Seat {
     }
 
     async fn on_init(self: &Arc<Self>, payload: &[u8]) {
+        let _order = self.order.lock().await;
         let taken = match pb::InitRobot::decode(payload) {
             Ok(init) => self.link().take_init(&init),
             Err(e) => Handover::Unreadable(e.to_string()),
@@ -793,6 +799,7 @@ impl Seat {
             tracing::warn!("fleet link: unreadable interrupt");
             return;
         };
+        let order = self.order.lock().await;
         let taken = self.link().take_interrupt(&req);
         let ack = match taken {
             Ok(orders) => {
@@ -809,6 +816,7 @@ impl Seat {
                 reason,
             },
         };
+        drop(order);
         self.send(interrupt_ack_topic(self.robot()), &ack).await;
     }
 
@@ -1071,8 +1079,14 @@ impl Seat {
     /// robot drove it to its end; `false` once it left the take on the way.
     async fn drive_past_door(&self, run: Run, leg: &DoorLeg) -> Result<bool, Ending> {
         let path = Uuid::new_v4();
+        let order = self.order.lock().await;
         let released = {
             let mut link = self.link();
+            // A cancel taken once the door was passed ended the task with the robot
+            // standing: nothing is left to drive.
+            if !link.on(run) {
+                return Ok(false);
+            }
             link.piece(run, path, leg.then_route_of.clone());
             link.released_of(&leg.then_route_of)
         };
@@ -1087,6 +1101,7 @@ impl Seat {
         if self.feed.control.send(start).await.is_err() {
             return Err(Ending::of(PATH_REFUSED));
         }
+        drop(order);
         self.report();
         let marker = self.feed.dock_marker.as_ref();
         match watch_path(&self.link, &self.feed.duty, events, run, path, marker).await {
@@ -1419,6 +1434,7 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
         counters_sent: Mutex::new(None),
         up: up_seen.clone(),
         fetch_wake: watch::Sender::new(0),
+        order: tokio::sync::Mutex::new(()),
     });
 
     let beating = Arc::clone(&seat);

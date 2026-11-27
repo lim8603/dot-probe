@@ -92,7 +92,7 @@ fn idle_automatic() -> DutySample {
 }
 
 /// Offers a dispatch to a robot whose runtime is ready for work with nothing raised.
-trait Offer {
+pub(super) trait Offer {
     fn offer(&mut self, msg: &pb::DispatchRequest) -> Dispatch;
 }
 
@@ -276,7 +276,7 @@ fn layout_ref(notice: &BundleNotice) -> pb::LayoutRef {
 }
 
 /// A link handed over for this boot and running on layout `on`.
-fn ready(on: &(BundleNotice, Vec<u8>)) -> Link {
+pub(super) fn ready(on: &(BundleNotice, Vec<u8>)) -> Link {
     let mut link = link();
     let orders = taken(link.take_init(&pb::InitRobot {
         layout_current: Some(notice_pb(&on.0)),
@@ -303,7 +303,7 @@ fn navigate(task: &str, mission: &str, route: &[&str], on: &BundleNotice) -> pb:
     }
 }
 
-fn task(n: u128) -> String {
+pub(super) fn task(n: u128) -> String {
     Uuid::from_u128(n).to_string()
 }
 
@@ -315,7 +315,7 @@ fn take(link: &mut Link, msg: &pb::DispatchRequest) -> Run {
     }
 }
 
-fn interrupt(kind: pb::InterruptKind, task_id: &str) -> pb::InterruptRequest {
+pub(super) fn interrupt(kind: pb::InterruptKind, task_id: &str) -> pb::InterruptRequest {
     pb::InterruptRequest {
         request_id: "r".into(),
         kind: kind.into(),
@@ -2428,7 +2428,7 @@ fn the_fleets_deviation_limits_reach_the_path_follower_in_its_units() {
 }
 
 /// Five nodes in a row, `A` to `E`, 2 m apart, linked both ways.
-fn row(map: &str) -> (BundleNotice, Vec<u8>) {
+pub(super) fn row(map: &str) -> (BundleNotice, Vec<u8>) {
     let ids = ["A", "B", "C", "D", "E"];
     let nodes = ids
         .iter()
@@ -2471,7 +2471,7 @@ fn row(map: &str) -> (BundleNotice, Vec<u8>) {
 }
 
 /// A door on the standard door's protocol over `medium`, from `before` to `after`.
-fn door(id: &str, before: &str, after: &str, medium: &str) -> DoorPass {
+pub(super) fn door(id: &str, before: &str, after: &str, medium: &str) -> DoorPass {
     let body = probe_world::seeded::standard_body("Probe standard door RF");
     DoorPass {
         equipment_id: id.into(),
@@ -2484,7 +2484,11 @@ fn door(id: &str, before: &str, after: &str, medium: &str) -> DoorPass {
     }
 }
 
-fn through_doors(route: &[&str], doors: &[DoorPass], on: &BundleNotice) -> pb::DispatchRequest {
+pub(super) fn through_doors(
+    route: &[&str],
+    doors: &[DoorPass],
+    on: &BundleNotice,
+) -> pb::DispatchRequest {
     pb::DispatchRequest {
         doors: doors_to_pb(doors),
         ..navigate(&task(1), MISSION, route, on)
