@@ -170,6 +170,9 @@ pub struct RobotFeed {
     /// The dock marker, which a path the fleet sent driven to its end removes;
     /// `None` when the robot has no data directory.
     pub dock_marker: Option<DockMarker>,
+    /// Writes what the robot reports of its work that must outlive the program;
+    /// `None` when the robot has no data directory.
+    pub kept: Option<Arc<crate::kept_frontier::FrontierKeeper>>,
     /// The lifetime counters, which count the tasks done and the transfers; `None`
     /// when the robot keeps none.
     pub counters: Option<Arc<crate::counters::CounterBook>>,
@@ -510,6 +513,14 @@ impl Seat {
         });
     }
 
+    /// Hands what of `link`'s report on its work must outlive the program to its
+    /// writer, when the robot keeps it.
+    fn keep(&self, link: &Link) {
+        if let Some(keeper) = &self.feed.kept {
+            keeper.keep(link.kept());
+        }
+    }
+
     /// Wakes every layout fetch that waits out its pause, and every one under way
     /// as it next waits.
     fn wake_fetches(&self) {
@@ -597,6 +608,7 @@ impl Seat {
         let alarms = self.feed.reported_alarms(&mut held.unsent);
         let frame = self.feed.frame(&link, &alarms);
         self.tell_work(&link);
+        self.keep(&link);
         if let Some(on) = link.layout_switched() {
             tracing::info!(
                 "fleet link: robot {} switched layout {} ({}) on",
@@ -746,6 +758,7 @@ impl Seat {
             // Before the fleet hears the task taken: from then the robot is on it,
             // though its path has yet to start and its runtime still reads idle.
             self.tell_work(&link);
+            self.keep(&link);
             answer
         };
         let (accepted, reason) = match &answer {

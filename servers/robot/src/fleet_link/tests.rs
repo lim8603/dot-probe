@@ -1089,6 +1089,51 @@ fn an_earlier_take_cannot_end_the_task_taken_again() {
     );
 }
 
+#[test]
+fn a_link_started_again_reports_the_work_kept_but_not_the_task_it_was_on() {
+    let on = layout("f1", 2.0);
+    let mut before = ready(&on);
+    let one = take(&mut before, &navigate(&task(1), MISSION, &["B"], &on.0));
+    assert!(before.completed(one));
+    take(&mut before, &navigate(&task(2), MISSION, &["A"], &on.0));
+
+    let mut after = ready(&on);
+    after.restore(&before.kept());
+    let frame = state(&after);
+    assert_eq!(
+        (
+            frame.executing_task.as_str(),
+            frame.executing_mission.as_str(),
+            frame.completed_tasks.as_slice()
+        ),
+        ("", MISSION, [task(1)].as_slice()),
+        "the finished task is reported again; the one it was on went with the stop"
+    );
+    assert_eq!(
+        after.offer(&navigate(&task(1), MISSION, &["B"], &on.0)),
+        Dispatch::Held,
+        "a late copy of the finished task is answered, not run again"
+    );
+}
+
+#[test]
+fn a_link_started_again_reports_the_task_it_ended_before() {
+    let on = layout("f1", 2.0);
+    let mut before = ready(&on);
+    let one = take(&mut before, &navigate(&task(1), MISSION, &["B"], &on.0));
+    let ended = before.failed(one, PATH_FAILED, None, None).unwrap();
+
+    let mut after = ready(&on);
+    after.restore(&before.kept());
+    let frame = state(&after);
+    assert_eq!(frame.executing_task, "");
+    assert_eq!(
+        frame.last_failure.as_ref(),
+        Some(&ended),
+        "why the task ended still reaches the fleet"
+    );
+}
+
 #[tokio::test]
 async fn a_path_that_ends_before_its_watcher_first_looks_still_ends_as_it_did() {
     use probe_robot::runtime::RuntimeEvent;

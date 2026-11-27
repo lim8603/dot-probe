@@ -432,6 +432,7 @@ async fn serve(
         (path, threads, task)
     });
     robot.start().await?;
+    let kept = robot.kept_work();
     let alarm_params = robot.alarm_params.clone();
     let process = robot.process;
     let sender = process.async_handle.sender();
@@ -453,6 +454,7 @@ async fn serve(
         g.saturating_sub(SHUTDOWN_MARGIN)
     });
     tracing::info!("shutting down (within {}s)", deadline.as_secs());
+    let began = tokio::time::Instant::now();
     match tokio::time::timeout(deadline, process.shutdown()).await {
         Ok(done) => done?,
         Err(_) => {
@@ -462,6 +464,13 @@ async fn serve(
             )
             .into());
         }
+    }
+    // A task finished just before the stop is on disk for the next start, within
+    // what is left of the deadline. See ADR-091.
+    if let Some(kept) = kept
+        && !kept.flush(deadline.saturating_sub(began.elapsed())).await
+    {
+        tracing::warn!("kept work: the newest record did not reach the disk before the stop");
     }
     if let Some((path, threads, task)) = tick_report {
         task.abort();

@@ -240,6 +240,11 @@ fn dispatch_once_started(fleet: &mut MqttConduitAdapter, task: &TaskSpec) {
 /// Starts `robot-serve` as robot `robot_id`, linked to the broker at `port`.
 fn robot_serve(robot_id: Uuid, port: u16) -> Robot {
     let data = std::env::temp_dir().join(format!("robot-serve-data-{robot_id}"));
+    robot_serve_in(robot_id, port, data)
+}
+
+/// As [`robot_serve`], keeping its data in `data`.
+fn robot_serve_in(robot_id: Uuid, port: u16, data: std::path::PathBuf) -> Robot {
     Robot(
         Command::new(env!("CARGO_BIN_EXE_robot-serve"))
             .env("ROBOT_PEER_ADDR", format!("127.0.0.1:{}", free_port()))
@@ -447,4 +452,64 @@ fn robot_serve_announces_reports_takes_its_handover_and_works_for_its_fleet() {
     await_state(&states, &mut robot, "stopped", |s| {
         s.fault == RobotFaultState::EmergencyStop
     });
+}
+
+/// A robot killed, with no shutdown, after it finished a task reports the task
+/// finished from the first frame of its next boot, to a fleet on a broker that
+/// holds nothing of the boot before: the robot keeps the work it reported in its
+/// data directory.
+#[test]
+fn a_robot_killed_after_a_task_reports_it_finished_from_its_next_boot() {
+    let port = broker();
+    let robot_id = Uuid::new_v4();
+    let mut robot = robot_serve(robot_id, port);
+    let mut fleet =
+        MqttConduitAdapter::connect("127.0.0.1".to_owned(), port, robot_id, Capabilities::new())
+            .unwrap();
+    let states = fleet.subscribe_state();
+    let boot = fleet
+        .subscribe_announce()
+        .expect("a conduit robot announces itself")
+        .recv_timeout(Duration::from_secs(30))
+        .expect("robot-serve's announcement")
+        .boot_id;
+    hand_over(&mut fleet, robot_id, &boot);
+    await_state(&states, &mut robot, "with this boot handed over", |s| {
+        s.handover.handover_boot_id.as_deref() == Some(boot.as_str())
+    });
+    let here = TaskSpec::new(Uuid::new_v4(), "navigate");
+    dispatch_once_started(&mut fleet, &here);
+    await_state(&states, &mut robot, "with the task done", |s| {
+        s.completed_tasks.contains(&here.task_id)
+    });
+    let kept = robot.1.join("frontier.pb");
+    let task = here.task_id.to_string();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !std::fs::read(&kept)
+        .is_ok_and(|bytes| bytes.windows(task.len()).any(|w| w == task.as_bytes()))
+    {
+        assert!(Instant::now() <= deadline, "the finished task is kept");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    robot.0.kill().unwrap();
+    robot.0.wait().unwrap();
+    let data = std::mem::take(&mut robot.1);
+    drop(robot);
+    drop(fleet);
+
+    let port = broker();
+    let mut robot = robot_serve_in(robot_id, port, data);
+    let fleet =
+        MqttConduitAdapter::connect("127.0.0.1".to_owned(), port, robot_id, Capabilities::new())
+            .unwrap();
+    let states = fleet.subscribe_state();
+    let first = await_state(&states, &mut robot, "from the next boot", |s| {
+        s.handover.boot_id.as_deref().is_some_and(|b| b != boot)
+    });
+    assert_eq!(
+        (first.executing_task, first.completed_tasks),
+        (None, vec![here.task_id]),
+        "the finished task, and no task the robot is on"
+    );
 }

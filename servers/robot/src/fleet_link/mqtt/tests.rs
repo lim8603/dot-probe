@@ -386,6 +386,7 @@ fn feed_of(process: &RobotProcess, keeps: Keeps) -> RobotFeed {
         senses_load: false,
         port: None,
         dock_marker: keeps.dock_marker,
+        kept: None,
         counters: keeps.counters,
         drive: Mutex::new(process.drive.clone()),
         drive_report: handle.drive_report_rx.clone(),
@@ -1272,6 +1273,7 @@ fn every_frame_carries_a_danger_the_safety_loop_holds() {
         senses_load: false,
         port: None,
         dock_marker: None,
+        kept: None,
         counters: None,
         drive: Mutex::new(process.drive.clone()),
         drive_report: handle.drive_report_rx.clone(),
@@ -1647,4 +1649,94 @@ fn a_cancel_taken_after_a_door_keeps_the_robot_from_driving_on_past_it() {
     });
     assert!(path.is_err(), "no path starts past the door: {path:?}");
     runtime.block_on(process.shutdown()).unwrap();
+}
+
+/// A task the robot finished reaches the fleet from the first frame of its next
+/// start, a new boot on a broker that holds nothing of the first: the robot keeps
+/// it on its disk.
+#[test]
+fn a_task_finished_before_a_stop_is_reported_from_the_first_frame_of_the_next_start() {
+    use crate::kept_frontier::{FrontierFile, take_back};
+    let robot_id = Uuid::new_v4();
+    let on = layout(2.0);
+    let dir = std::env::temp_dir().join(format!("probe-kept-work-restart-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = FrontierFile::in_dir(&dir);
+    let start = |runtime: &tokio::runtime::Runtime, port: u16| {
+        let inside = runtime.enter();
+        let (process, mut link) = process_and_link(robot_id, Some(&on), |_| {});
+        let mut feed = feed_of(&process, Keeps::default());
+        feed.kept = Some(Arc::new(take_back(file.clone(), &mut link, |_| {})));
+        spawn(
+            link,
+            feed,
+            Brokers {
+                addrs: vec![("127.0.0.1".to_owned(), port)],
+                tls: None,
+            },
+        )
+        .unwrap();
+        drop(inside);
+        runtime
+            .block_on(process.send_command(ControlCommand::Initialize))
+            .unwrap();
+        process
+    };
+    let task = Uuid::new_v4();
+
+    let before = tokio::runtime::Runtime::new().unwrap();
+    let port = broker();
+    let process = start(&before, port);
+    let mut fleet =
+        MqttConduitAdapter::connect("127.0.0.1".to_owned(), port, robot_id, Capabilities::new())
+            .unwrap();
+    let states = fleet.subscribe_state();
+    fleet
+        .subscribe_announce()
+        .unwrap()
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the robot's announcement");
+    started(&before, &process);
+    let planned = LayoutRef {
+        map: on.0.map.clone(),
+        hash: on.0.hash.clone(),
+    };
+    let near = TaskSpec::new(task, "navigate").with_route(vec!["A".into(), "B".into()], planned);
+    assert_eq!(fleet.dispatch(&near).unwrap(), AdapterAck::Accepted);
+    await_state(&states, "with the task done", |s| {
+        s.completed_tasks.contains(&task)
+    });
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !file
+        .load()
+        .is_some_and(|kept| kept.completed_tasks.contains(&task.to_string()))
+    {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the finished task is kept"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    before.block_on(process.shutdown()).unwrap();
+    drop(fleet);
+    drop(before);
+
+    let after = tokio::runtime::Runtime::new().unwrap();
+    let port = broker();
+    let process = start(&after, port);
+    let fleet =
+        MqttConduitAdapter::connect("127.0.0.1".to_owned(), port, robot_id, Capabilities::new())
+            .unwrap();
+    let first = fleet
+        .subscribe_state()
+        .recv_timeout(Duration::from_secs(10))
+        .expect("a frame of the next start");
+    assert_eq!(
+        (first.executing_task, first.completed_tasks),
+        (None, vec![task]),
+        "the finished task, and no task the robot is on"
+    );
+    after.block_on(process.shutdown()).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
 }

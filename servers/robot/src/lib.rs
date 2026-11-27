@@ -14,6 +14,7 @@ pub mod door_work;
 pub mod factory;
 pub mod fleet_link;
 pub mod host_memory;
+pub mod kept_frontier;
 pub mod layout_store;
 pub mod lifetime;
 pub mod log_queue;
