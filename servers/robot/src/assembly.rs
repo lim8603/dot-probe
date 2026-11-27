@@ -33,7 +33,7 @@ use crate::dock_marker::DockMarker;
 use crate::factory::{self, DeviceRole, DoorSetUp, FittedPio, PortSetUp, TransferPeer};
 use crate::fleet_link::mqtt::{Brokers, PortTools, RobotFeed};
 use crate::fleet_link::{Identity, Link};
-use crate::kept_frontier::{FrontierFile, take_back};
+use crate::kept_frontier::{FrontierFile, FrontierKeeper, take_back};
 use crate::lifetime;
 use crate::port_work::TransferSensing;
 use crate::port_work::{DockingModel, Fork};
@@ -84,6 +84,9 @@ pub struct AssembledRobot {
     /// The work its fleet link holds, which the link publishes as it reports;
     /// stays `None` for a robot without a link.
     work: tokio::sync::watch::Sender<Option<String>>,
+    /// Keeps the work the fleet link reported on disk, once the link has started
+    /// and when the robot has a data directory.
+    kept: Option<Arc<FrontierKeeper>>,
 }
 
 impl AssembledRobot {
@@ -92,6 +95,14 @@ impl AssembledRobot {
     #[must_use]
     pub fn link_work(&self) -> tokio::sync::watch::Receiver<Option<String>> {
         self.work.subscribe()
+    }
+
+    /// What keeps the work the fleet link reported on disk, for a stop asked for
+    /// to wait on before it ends; `None` before [`start`](Self::start), or for a
+    /// robot that keeps none.
+    #[must_use]
+    pub fn kept_work(&self) -> Option<Arc<FrontierKeeper>> {
+        self.kept.clone()
     }
 
     /// Reports the wireless link `link` reads in the state frames, from the next
@@ -118,10 +129,11 @@ impl AssembledRobot {
         let mut link = fleet.link;
         let kept = fleet.kept_frontier.map(|file| {
             let sender = process.async_handle.sender();
-            take_back(file, &mut link, move |failed| {
+            Arc::new(take_back(file, &mut link, move |failed| {
                 sender.set_data_store_failed(DataStore::Frontier, failed);
-            })
+            }))
         });
+        let kept_work = kept.clone();
         let feed = RobotFeed {
             motion: process.async_handle.motion_rx.clone(),
             duty: process.async_handle.duty_rx.clone(),
@@ -156,6 +168,7 @@ impl AssembledRobot {
             }
         );
         crate::fleet_link::mqtt::spawn(link, feed, fleet.brokers)?;
+        self.kept = kept_work;
         Ok(())
     }
 }
@@ -235,6 +248,7 @@ pub async fn assemble(
         fleet,
         link: None,
         work: tokio::sync::watch::Sender::new(None),
+        kept: None,
     })
 }
 

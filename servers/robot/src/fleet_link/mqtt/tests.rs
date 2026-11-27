@@ -1605,7 +1605,7 @@ fn a_task_finished_before_a_stop_is_reported_from_the_first_frame_of_the_next_st
         let inside = runtime.enter();
         let (process, mut link) = process_and_link(robot_id, Some(&on), |_| {});
         let mut feed = feed_of(&process, Keeps::default());
-        feed.kept = Some(take_back(file.clone(), &mut link, |_| {}));
+        feed.kept = Some(Arc::new(take_back(file.clone(), &mut link, |_| {})));
         spawn(
             link,
             feed,

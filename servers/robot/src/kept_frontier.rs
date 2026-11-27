@@ -124,10 +124,13 @@ impl FrontierFile {
 
 /// Keeps the record up to date: a task of its own writes each change handed to
 /// [`keep`](Self::keep), the newest one should changes come faster than the disk
-/// takes them.
+/// takes them. The task ends with the runtime, so a stop asked for waits on
+/// [`flush`](Self::flush) first.
 #[derive(Debug)]
 pub struct FrontierKeeper {
     kept: watch::Sender<pb::RobotState>,
+    /// The record last on disk; `None` until a write succeeds.
+    written: watch::Receiver<Option<pb::RobotState>>,
 }
 
 impl FrontierKeeper {
@@ -141,12 +144,14 @@ impl FrontierKeeper {
         failed: impl Fn(bool) + Send + 'static,
     ) -> Self {
         let (kept, mut seen) = watch::channel(record);
+        let (wrote, written) = watch::channel(None);
         tokio::spawn(async move {
             loop {
                 let record = seen.borrow_and_update().clone();
                 match file.save(&record).await {
                     Ok(()) => {
                         failed(false);
+                        wrote.send_replace(Some(record));
                         if seen.changed().await.is_err() {
                             return;
                         }
@@ -162,7 +167,26 @@ impl FrontierKeeper {
                 }
             }
         });
-        Self { kept }
+        Self { kept, written }
+    }
+
+    /// Waits, at most `within`, until the newest record handed to
+    /// [`keep`](Self::keep) is on disk. Returns whether it is.
+    pub async fn flush(&self, within: Duration) -> bool {
+        let mut written = self.written.clone();
+        tokio::time::timeout(within, async {
+            loop {
+                let wanted = self.kept.borrow().clone();
+                if written.borrow_and_update().as_ref() == Some(&wanted) {
+                    return true;
+                }
+                if written.changed().await.is_err() {
+                    return false;
+                }
+            }
+        })
+        .await
+        .unwrap_or(false)
     }
 
     /// Hands the writer `record`, when it differs from the last one handed.
@@ -227,6 +251,30 @@ mod tests {
         file.forget().await.unwrap();
         assert!(!dir.join(FILE).exists(), "forgotten");
         file.forget().await.unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_flush_returns_once_the_newest_record_is_on_disk_and_not_before() {
+        let dir = dir("flush");
+        let file = FrontierFile::in_dir(&dir);
+        let keeper = FrontierKeeper::start(file.clone(), record("a"), |_| {});
+        keeper.keep(record("b"));
+        keeper.keep(record("c"));
+        assert!(keeper.flush(Duration::from_secs(10)).await);
+        assert_eq!(
+            file.load(),
+            Some(record("c")),
+            "the newest record is on disk once the flush returns"
+        );
+
+        let blocked = dir.join("blocked");
+        std::fs::write(&blocked, b"").unwrap();
+        let stuck = FrontierKeeper::start(FrontierFile::in_dir(&blocked), record("a"), |_| {});
+        assert!(
+            !stuck.flush(Duration::from_millis(300)).await,
+            "a record no write can take is not on disk"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

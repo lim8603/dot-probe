@@ -172,7 +172,7 @@ pub struct RobotFeed {
     pub dock_marker: Option<DockMarker>,
     /// Writes what the robot reports of its work that must outlive the program;
     /// `None` when the robot has no data directory.
-    pub kept: Option<crate::kept_frontier::FrontierKeeper>,
+    pub kept: Option<Arc<crate::kept_frontier::FrontierKeeper>>,
     /// The lifetime counters, which count the tasks done and the transfers; `None`
     /// when the robot keeps none.
     pub counters: Option<Arc<crate::counters::CounterBook>>,
