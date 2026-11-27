@@ -272,6 +272,9 @@ export default function RewindBar({
   const today = liveNowMs ?? trackEnd;
   const clockOf = (ms: number) => localClockFrom(ms, today);
   const shortOf = (ms: number) => localClockFrom(ms, today, true);
+  // Before the first live frame the track has no clock: its ends stand at 0 ms, which local time
+  // would read as some hour of 1970.
+  const clockless = isLive && liveNowMs === null;
 
   const badgeText = offline
     ? t('rewind.badge.offline')
@@ -304,7 +307,7 @@ export default function RewindBar({
       {/* ── Track row ── */}
       <Stack direction="row" alignItems="center" spacing="10px">
         <Typography sx={{ fontSize: fs.tag, color: 'probe.textFaint', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
-          {t('rewind.windowStart', { time: shortOf(trackStart) })}
+          {clockless ? '—' : t('rewind.windowStart', { time: shortOf(trackStart) })}
         </Typography>
         <Box
           ref={trackRef}
@@ -314,7 +317,7 @@ export default function RewindBar({
           aria-valuemin={Math.floor(trackStart / 1000)}
           aria-valuemax={Math.floor(trackEnd / 1000)}
           aria-valuenow={Math.floor((isLive ? trackEnd : playheadMs) / 1000)}
-          aria-valuetext={clockOf(isLive ? trackEnd : playheadMs)}
+          aria-valuetext={clockless ? '—' : clockOf(isLive ? trackEnd : playheadMs)}
           onPointerDown={handleTrackPointerDown}
           onPointerMove={handleTrackPointerMove}
           onKeyDown={handleTrackKeyDown}
@@ -534,7 +537,7 @@ export default function RewindBar({
               whiteSpace: 'nowrap',
             }}
           >
-            {t('rewind.now', { time: shortOf(liveNowMs ?? trackEnd) })}
+            {clockless ? '—' : t('rewind.now', { time: shortOf(liveNowMs ?? trackEnd) })}
           </Typography>
         )}
       </Stack>
