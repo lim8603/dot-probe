@@ -29,7 +29,9 @@ use probe_world::{
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use uuid::Uuid;
 
-use super::{Brokers, Ending, RobotFeed, changed, count_transfer, ending_level, spawn};
+use super::{
+    Brokers, Ending, FrameAlarms, RobotFeed, Seat, changed, count_transfer, ending_level, spawn,
+};
 use crate::boot::Boot;
 use crate::counters::{CounterBook, items};
 use crate::dock_marker::DockMarker;
@@ -289,6 +291,27 @@ fn tuned_robot_starting(
     tune: impl FnOnce(&mut RobotProcessConfig),
 ) -> RobotProcess {
     let _inside = runtime.enter();
+    let (process, link) = process_and_link(robot_id, on, tune);
+    spawn(
+        link,
+        feed_of(&process, keeps),
+        Brokers {
+            addrs: vec![("127.0.0.1".to_owned(), port)],
+            tls: None,
+        },
+    )
+    .unwrap();
+    process
+}
+
+/// The robot process on stub strategies, configured by `tune` and not yet told to
+/// initialize, and its link: handed over for this boot and running on `on` when
+/// given, else waiting for the fleet's handover. Inside a runtime.
+fn process_and_link(
+    robot_id: Uuid,
+    on: Option<&(BundleNotice, Vec<u8>)>,
+    tune: impl FnOnce(&mut RobotProcessConfig),
+) -> (RobotProcess, Link) {
     let mut caps = Capabilities::new();
     caps.add(capability::NAVIGATION);
     let config = RobotRuntimeConfig::new(robot_id, caps).with_start_warning(StartWarningConfig {
@@ -345,36 +368,32 @@ fn tuned_robot_starting(
         });
         assert!(link.receive_layout(&on.0, &on.1).unwrap());
     }
+    (process, link)
+}
 
+/// What the link reads of `process` and keeps through it, keeping what `keeps`
+/// holds.
+fn feed_of(process: &RobotProcess, keeps: Keeps) -> RobotFeed {
     let handle = &process.async_handle;
-    spawn(
-        link,
-        RobotFeed {
-            motion: handle.motion_rx.clone(),
-            duty: handle.duty_rx.clone(),
-            alarms: handle.alarms_rx.clone(),
-            self_check: handle.self_check_rx.clone(),
-            events: handle.subscribe_events(),
-            control: handle.sender(),
-            transfer: None,
-            senses_load: false,
-            port: None,
-            dock_marker: keeps.dock_marker,
-            counters: keeps.counters,
-            drive: Mutex::new(process.drive.clone()),
-            drive_report: handle.drive_report_rx.clone(),
-            field_sets: None,
-            alarm_params: crate::alarm_params::AlarmParams::default(),
-            work: tokio::sync::watch::Sender::new(None),
-            link: None,
-        },
-        Brokers {
-            addrs: vec![("127.0.0.1".to_owned(), port)],
-            tls: None,
-        },
-    )
-    .unwrap();
-    process
+    RobotFeed {
+        motion: handle.motion_rx.clone(),
+        duty: handle.duty_rx.clone(),
+        alarms: handle.alarms_rx.clone(),
+        self_check: handle.self_check_rx.clone(),
+        events: handle.subscribe_events(),
+        control: handle.sender(),
+        transfer: None,
+        senses_load: false,
+        port: None,
+        dock_marker: keeps.dock_marker,
+        counters: keeps.counters,
+        drive: Mutex::new(process.drive.clone()),
+        drive_report: handle.drive_report_rx.clone(),
+        field_sets: None,
+        alarm_params: crate::alarm_params::AlarmParams::default(),
+        work: tokio::sync::watch::Sender::new(None),
+        link: None,
+    }
 }
 
 #[test]
@@ -1487,4 +1506,83 @@ fn a_cancelled_task_is_logged_at_info_and_every_failure_as_a_warning() {
     ] {
         assert_eq!(ending_level(failure), tracing::Level::WARN, "{failure}");
     }
+}
+
+/// The host hears the work the robot takes before the fleet hears it taken: the
+/// fleet may stop asking the robot for work once it has its answer, and the host
+/// must not take the robot down in between.
+///
+/// The answer waits on a request queue that is full and never drained, so the
+/// work is read while the fleet has yet to hear anything. Nothing beats state
+/// frames here, which report the work too.
+#[test]
+fn the_host_hears_a_task_taken_before_the_fleet_hears_its_answer() {
+    use prost::Message as _;
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let robot_id = Uuid::new_v4();
+    let on = layout(2.0);
+    let (process, link) = {
+        let _inside = runtime.enter();
+        process_and_link(robot_id, Some(&on), |_| {})
+    };
+    runtime
+        .block_on(process.send_command(ControlCommand::Initialize))
+        .unwrap();
+    started(&runtime, &process);
+
+    let feed = feed_of(&process, Keeps::default());
+    let mut work = feed.work.subscribe();
+    // The event loop is kept, so a request waits on the queue rather than failing.
+    let (client, _eventloop) =
+        rumqttc::AsyncClient::new(rumqttc::MqttOptions::new("seat", "127.0.0.1", 1), 1);
+    client
+        .try_publish("queued", rumqttc::QoS::AtMostOnce, false, Vec::<u8>::new())
+        .unwrap();
+    let (_up, up_seen) = tokio::sync::watch::channel(true);
+    let seat = Arc::new(Seat {
+        link: Mutex::new(link),
+        client,
+        feed,
+        tls: None,
+        alarms: Mutex::new(FrameAlarms::default()),
+        counters_sent: Mutex::new(None),
+        up: up_seen,
+        fetch_wake: tokio::sync::watch::Sender::new(0),
+    });
+
+    let task = Uuid::new_v4().to_string();
+    let dispatch = pb::DispatchRequest {
+        task_id: task.clone(),
+        task_type: "navigate".into(),
+        mission_id: Uuid::new_v4().to_string(),
+        attempt: 1,
+        route: vec!["A".into(), "B".into()],
+        layout: Some(pb::LayoutRef {
+            map: on.0.map.clone(),
+            hash: on.0.hash.clone(),
+        }),
+        ..pb::DispatchRequest::default()
+    };
+    let answering = runtime.spawn({
+        let seat = Arc::clone(&seat);
+        async move { seat.on_dispatch(&dispatch.encode_to_vec()).await }
+    });
+
+    let told = runtime.block_on(async {
+        let seen = tokio::time::timeout(Duration::from_secs(10), work.wait_for(Option::is_some));
+        seen.await
+            .ok()
+            .and_then(|seen| seen.ok().map(|work| work.clone()))
+    });
+    assert_eq!(
+        told.flatten().as_deref(),
+        Some(task.as_str()),
+        "the host hears the task before the answer goes out"
+    );
+    assert!(
+        !answering.is_finished(),
+        "the answer still waits on the request queue"
+    );
+    answering.abort();
+    runtime.block_on(process.shutdown()).unwrap();
 }
