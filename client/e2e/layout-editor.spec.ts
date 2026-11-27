@@ -891,6 +891,21 @@ async function nodeAt(page: Page, id: string): Promise<[number, number]> {
   }, id);
 }
 
+/** Where the port badge of node `id` is drawn, in world coordinates. */
+async function portBadgeAt(page: Page, id: string): Promise<[number, number]> {
+  return page.evaluate((nodeId) => {
+    const hook = (
+      window as unknown as {
+        __probeLayoutTest: {
+          ports: { getFeatureById(id: string): { getGeometry(): { getCoordinates(): number[] } } | null };
+        };
+      }
+    ).__probeLayoutTest;
+    const [x, y] = hook.ports.getFeatureById(nodeId)!.getGeometry().getCoordinates();
+    return [x, y] as [number, number];
+  }, id);
+}
+
 /**
  * Field adjustment (TASK-257): sites are seldom built as drawn, so nodes are picked by a box,
  * aligned from the tool dock, dragged together, nudged by the centimetre and the whole layout is
@@ -910,7 +925,7 @@ test('layout editor - field adjustment: box pick, dock align, drag together, arr
   ];
   const put = await request.put(`/api/v1/solutions/${seed.solutionId}/overlay`, {
     ...auth,
-    data: { data: { zones: [], nodes, links: [], ports: [], equipments: [] } },
+    data: { data: { zones: [], nodes, links: [], ports: [{ id: 'P-a', node_id: 'a' }], equipments: [] } },
   });
   expect(put.ok()).toBeTruthy();
 
@@ -954,14 +969,31 @@ test('layout editor - field adjustment: box pick, dock align, drag together, arr
   const b1 = await nodeAt(page, 'b');
   expect(b1[0] - b0[0]).toBeCloseTo(a1[0] - a0[0], 6);
   expect(await nodeAt(page, 'c')).toEqual([40, 30]);
+  // The port badge on a goes along with the drag, not left where a stood.
+  await expect.poll(async () => (await portBadgeAt(page, 'a'))[0]).toBeCloseTo(a1[0], 6);
   await undo.click();
   await expect.poll(async () => (await nodeAt(page, 'b'))[0]).toBeCloseTo(b0[0], 6);
+  await expect.poll(async () => (await portBadgeAt(page, 'a'))[0]).toBeCloseTo(a0[0], 6);
 
   // Three presses of the up arrow are 3 cm, and one undo takes the burst back.
   for (let i = 0; i < 3; i += 1) await page.keyboard.press('ArrowUp');
   await expect.poll(async () => (await nodeAt(page, 'a'))[1]).toBeCloseTo(11.03, 6);
   await undo.click();
   await expect.poll(async () => (await nodeAt(page, 'a'))[1]).toBeCloseTo(11, 6);
+
+  // Keys pressed in the open dialog stay in it: an arrow or Delete on its pivot buttons leaves the
+  // picked nodes behind it where they are.
+  await page.getByTestId('editor-dock-transform').click();
+  const picked = page.getByRole('dialog');
+  await picked.getByTestId('transform-angle').fill('90');
+  await picked.getByTestId('transform-pivot-origin').focus();
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('Delete');
+  await page.keyboard.press('Escape');
+  await expect(picked).toBeHidden();
+  expect(await nodeAt(page, 'a')).toEqual(a0);
+  await expect(page.getByText(/선택: 노드 2개/)).toBeVisible();
 
   // With nothing picked the dialog moves the whole layout: a quarter turn about the origin, then 1 m in x.
   await page.mouse.click(...(await worldToScreen(page, [30, 20])));

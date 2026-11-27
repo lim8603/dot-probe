@@ -1015,6 +1015,8 @@ export default function LayoutCanvas({
         zones: sources.zones,
         // Lets editor E2E read where a node stands after a drag, a nudge or a turn.
         nodes: sources.nodes,
+        // And whether a node's port badge went along with it.
+        ports: sources.ports,
         // Lets fleet E2E count the route and robot features actually on the canvas.
         route: sources.route,
         robots: sources.robots,
