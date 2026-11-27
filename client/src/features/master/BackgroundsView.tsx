@@ -375,6 +375,7 @@ export default function BackgroundsView() {
             const mapId = wizard.mapId;
             setWizard(null);
             crud.refresh();
+            void crud.reveal(mapId);
             selectBackground(mapId);
           }}
           onPublished={() => {
