@@ -39,6 +39,11 @@ pub struct SiteSpec {
     pub robots: u32,
     /// The random seed; the same spec and generator give the same bytes.
     pub seed: u64,
+    /// What sets this spec apart from the others of its industry and fleet
+    /// size (`single-line`), in lowercase ASCII words joined by hyphens; it
+    /// ends the seed's name. Left out by the first spec of its kind.
+    #[serde(default)]
+    pub variant: Option<String>,
     /// Values the promotion gate's geometry depends on, by name.
     #[serde(default)]
     pub geometry: BTreeMap<String, Valued>,
@@ -181,10 +186,26 @@ impl SiteSpec {
         Ok((spec, report))
     }
 
+    /// The seed's name: its industry's code, its fleet size and its variant
+    /// (`BATT-100`, `BATT-300-single-line`). The solution, its map, its fleet
+    /// package and its equipment types are named after it, and the spec's file
+    /// is too, so a seed is found by the name a person reads in the console.
+    ///
+    /// `None` when the industry is not in `pack`, which [`Self::check`] reports.
+    #[must_use]
+    pub fn name(&self, pack: &KnowledgePack) -> Option<String> {
+        let code = &pack.industries.get(&self.industry)?.code;
+        Some(match &self.variant {
+            Some(variant) => format!("{code}-{}-{variant}", self.robots),
+            None => format!("{code}-{}", self.robots),
+        })
+    }
+
     /// Checks the spec against `pack` and counts what it rests on.
     ///
     /// # Errors
-    /// Every defect found: an unknown schema or industry, no robots, a name
+    /// Every defect found: an unknown schema or industry, no robots, a variant
+    /// that is not lowercase words joined by hyphens, a name
     /// that is not `snake_case` or is both geometry and a value, a value
     /// without a number or unit, a basis that is empty or names a record the
     /// pack does not hold or whose conditions leave this site out, geometry on
@@ -208,6 +229,14 @@ impl SiteSpec {
         }
         if self.robots == 0 {
             issues.push(issue("spec", "`robots` is 0"));
+        }
+        if let Some(variant) = &self.variant
+            && !is_variant(variant)
+        {
+            issues.push(issue(
+                "spec",
+                format!("variant `{variant}` is not lowercase ASCII words joined by hyphens"),
+            ));
         }
 
         let site = Site {
@@ -474,4 +503,16 @@ fn check_spec_quantity(
     } else {
         check_quantity(at, value, range, Some(unit), issues);
     }
+}
+
+/// Whether `variant` is lowercase ASCII words of letters and digits joined by
+/// single hyphens, so the seed's name reads and sorts as one token.
+fn is_variant(variant: &str) -> bool {
+    !variant.is_empty()
+        && variant.split('-').all(|word| {
+            !word.is_empty()
+                && word
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        })
 }

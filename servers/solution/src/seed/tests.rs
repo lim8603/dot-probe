@@ -6,10 +6,12 @@ use super::spec::{BasisClass, SiteSpec};
 const VOCABULARY: &str = r#"
 [[industry]]
 id = "secondary_battery"
+code = "BATT"
 name = "Secondary battery"
 
 [[industry]]
 id = "automotive"
+code = "AUTO"
 name = "Automotive"
 
 [[process_area]]
@@ -591,8 +593,8 @@ fn vocabulary_ids_are_snake_case_and_areas_belong_to_an_industry() {
     // Records that name `automotive` then miss it too; the id's own defect is the one asked about.
     let issues = pack_issues(
         vocabulary,
-        "id = \"automotive\"\nname",
-        "id = \"Automotive\"\nname",
+        "id = \"automotive\"\ncode",
+        "id = \"Automotive\"\ncode",
     );
     assert!(
         issues
@@ -608,6 +610,22 @@ fn vocabulary_ids_are_snake_case_and_areas_belong_to_an_industry() {
     assert_one(
         &issues,
         "process area body_shop: industry `aerospace` is not in the vocabulary",
+    );
+}
+
+#[test]
+fn an_industry_code_is_four_capitals_or_digits_and_its_own() {
+    for bad in ["AUT", "AUTOS", "Auto", "1UTO"] {
+        let issues = pack_issues(vocabulary, "code = \"AUTO\"", &format!("code = \"{bad}\""));
+        assert_one(
+            &issues,
+            "industry automotive: `code` is not four capitals or digits",
+        );
+    }
+    let issues = pack_issues(vocabulary, "code = \"AUTO\"", "code = \"BATT\"");
+    assert_one(
+        &issues,
+        "industry automotive: code `BATT` is `secondary_battery`'s too",
     );
 }
 

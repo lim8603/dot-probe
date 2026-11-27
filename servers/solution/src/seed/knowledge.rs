@@ -33,7 +33,7 @@ use serde::Deserialize;
 
 use super::catalog::{
     EquipmentArchetype, EquipmentFile, RobotArchetype, RobotsFile, SiteType, SiteTypesFile,
-    TestElementKind, TestElementsFile, check_catalogue,
+    TestElementKind, TestElementsFile, check_catalogue, is_tag_code,
 };
 use toml::value::Datetime;
 
@@ -198,6 +198,9 @@ pub struct Testimony {
 #[serde(deny_unknown_fields)]
 pub struct Industry {
     pub id: String,
+    /// Four capitals or digits, unique among industries (`BATT`): the head of
+    /// the names of the seeds laid out for it (`BATT-100`).
+    pub code: String,
     pub name: String,
 }
 
@@ -398,8 +401,19 @@ impl KnowledgePack {
             .unwrap_or_default();
 
         let mut pack = Self::default();
+        let mut industry_codes: BTreeMap<String, String> = BTreeMap::new();
         for industry in vocabulary.industry {
             check_word("industry", &industry.id, &industry.name, &mut issues);
+            let at = format!("industry {}", industry.id);
+            if !is_tag_code(&industry.code, 4) {
+                issues.push(issue(&at, "`code` is not four capitals or digits"));
+            }
+            if let Some(other) = industry_codes.insert(industry.code.clone(), industry.id.clone()) {
+                issues.push(issue(
+                    &at,
+                    format!("code `{}` is `{other}`'s too", industry.code),
+                ));
+            }
             insert_unique(
                 "industry",
                 industry.id.clone(),

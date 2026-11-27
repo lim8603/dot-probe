@@ -26,8 +26,8 @@ on the same fleet address: the installs differ, the fleet process is one.
 Needs the stack up and built (the release is signed with the stack's OTA key):
 
   cargo run -p probe-solution-server --bin solution-seed -- \\
-      data/reference_seeds/secondary_battery_050.toml --out storages/seeds/secondary_battery_050
-  python deploy/seed_reference.py storages/seeds/secondary_battery_050 --promote --start
+      data/reference_seeds/BATT-50.toml --out storages/seeds/BATT-50
+  python deploy/seed_reference.py storages/seeds/BATT-50 --promote --start
 
 Exit 0 = everything put in (and promoted, started, as asked).
 """

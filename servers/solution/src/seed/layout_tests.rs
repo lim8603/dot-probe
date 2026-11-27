@@ -35,20 +35,16 @@ fn battery_50() -> (SiteSpec, Site, KnowledgePack) {
 
 /// The battery spec run by `robots` robots, nothing else changed.
 fn battery(robots: u32) -> (SiteSpec, Site, KnowledgePack) {
-    let text = std::fs::read_to_string(
-        repository().join("data/reference_seeds/secondary_battery_050.toml"),
-    )
-    .unwrap()
-    .replacen("\nrobots = 50\n", &format!("\nrobots = {robots}\n"), 1);
+    let text = std::fs::read_to_string(repository().join("data/reference_seeds/BATT-50.toml"))
+        .unwrap()
+        .replacen("\nrobots = 50\n", &format!("\nrobots = {robots}\n"), 1);
     site_from(&text)
 }
 
 /// The 300-robot spec: three bays of a hundred robots.
 fn battery_bays() -> (SiteSpec, Site, KnowledgePack) {
-    let text = std::fs::read_to_string(
-        repository().join("data/reference_seeds/secondary_battery_300.toml"),
-    )
-    .unwrap();
+    let text =
+        std::fs::read_to_string(repository().join("data/reference_seeds/BATT-300.toml")).unwrap();
     site_from(&text)
 }
 
@@ -91,11 +87,7 @@ fn the_battery_spec_lays_out_a_site_the_gate_passes() {
             serde_json::to_string_pretty(&doc).unwrap(),
         )
         .unwrap();
-        std::fs::write(
-            dir.join("layout.svg"),
-            layout_svg(&site, "secondary_battery_050"),
-        )
-        .unwrap();
+        std::fs::write(dir.join("layout.svg"), layout_svg(&site, "BATT-50")).unwrap();
         std::fs::write(dir.join("background.dxf"), &background.dxf).unwrap();
         for (name, sheet) in [
             ("background.svg", Sheet::Background),
@@ -103,7 +95,7 @@ fn the_battery_spec_lays_out_a_site_the_gate_passes() {
         ] {
             std::fs::write(
                 dir.join(name),
-                sheet_svg(&site, "secondary_battery_050", sheet, Some(&background)),
+                sheet_svg(&site, "BATT-50", sheet, Some(&background)),
             )
             .unwrap();
         }
@@ -635,10 +627,8 @@ fn the_transfer_orders_pick_at_the_origin_and_drop_at_the_destination() {
 #[test]
 fn a_flow_names_placed_equipment_and_a_spec_payload() {
     let pack = pack();
-    let text = std::fs::read_to_string(
-        repository().join("data/reference_seeds/secondary_battery_050.toml"),
-    )
-    .unwrap();
+    let text =
+        std::fs::read_to_string(repository().join("data/reference_seeds/BATT-50.toml")).unwrap();
     let issues = |from: &str, to: &str| -> Vec<String> {
         assert!(text.contains(from), "the spec has no `{from}`");
         SiteSpec::parse(&text.replacen(from, to, 1), &pack)
@@ -1158,10 +1148,8 @@ fn junctions_in_a_row_leave_a_node_between_them() {
 /// The 300-robot spec with `edit` made to its text, parsed and laid out.
 fn battery_bays_edited(edit: impl Fn(&str) -> String) -> Result<Site, Vec<String>> {
     let pack = pack();
-    let text = std::fs::read_to_string(
-        repository().join("data/reference_seeds/secondary_battery_300.toml"),
-    )
-    .unwrap();
+    let text =
+        std::fs::read_to_string(repository().join("data/reference_seeds/BATT-300.toml")).unwrap();
     let (spec, _) = SiteSpec::parse(&edit(&text), &pack)
         .map_err(|issues| issues.iter().map(ToString::to_string).collect::<Vec<_>>())?;
     lay_out(&spec, &pack).map_err(|issues| issues.iter().map(ToString::to_string).collect())
@@ -1234,4 +1222,50 @@ fn the_exit_values_come_together() {
                 && i.contains("give both or neither")),
         "{issues:?}"
     );
+}
+
+#[test]
+fn every_reference_spec_is_filed_under_the_name_it_gives_its_seed() {
+    let pack = pack();
+    let dir = repository().join("data/reference_seeds");
+    let mut seen = 0;
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().and_then(|e| e.to_str()) != Some("toml") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        let (spec, _) = SiteSpec::parse(&text, &pack)
+            .unwrap_or_else(|issues| panic!("{}: {issues:?}", path.display()));
+        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap();
+        assert_eq!(
+            spec.name(&pack).as_deref(),
+            Some(stem),
+            "{}",
+            path.display()
+        );
+        seen += 1;
+    }
+    assert!(seen >= 4, "the four battery seeds at least, found {seen}");
+}
+
+#[test]
+fn a_variant_ends_the_seed_name_and_must_be_hyphenated_lowercase_words() {
+    let pack = pack();
+    let text = std::fs::read_to_string(repository().join("data/reference_seeds/BATT-300.toml"))
+        .unwrap()
+        .replacen("\nseed = ", "\nvariant = \"single-line\"\nseed = ", 1);
+    let (spec, _) = SiteSpec::parse(&text, &pack).unwrap();
+    assert_eq!(spec.name(&pack).as_deref(), Some("BATT-300-single-line"));
+
+    for bad in ["Single-Line", "single--line", "-single", "single_line", ""] {
+        let text = text.replacen("\"single-line\"", &format!("\"{bad}\""), 1);
+        let Err(issues) = SiteSpec::parse(&text, &pack) else {
+            panic!("variant `{bad}` was taken");
+        };
+        assert!(
+            issues.iter().any(|i| i.to_string().contains("variant")),
+            "`{bad}`: {issues:?}"
+        );
+    }
 }

@@ -1,6 +1,6 @@
 """Writes a wireless field for robot-sim-serve --signal from a seed's layout.
 
-    python deploy/drills/signal_field.py storages/seeds/secondary_battery_200 \\
+    python deploy/drills/signal_field.py storages/seeds/BATT-200 \\
         --out storages/bench/signal-200.toml [--spacing 40] [--dead 3] [--seed 1]
 
 The field (ADR-110) has three parts, all drawn from the seed's `overlay.json` and

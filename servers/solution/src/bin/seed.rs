@@ -9,7 +9,7 @@
 //! promotion is the verdict, this process's checks the quick one. See ADR-100.
 //!
 //! ```text
-//! solution-seed data/reference_seeds/secondary_battery_050.toml --out storages/seeds/secondary_battery_050
+//! solution-seed data/reference_seeds/BATT-50.toml --out storages/seeds/BATT-50
 //! ```
 
 use std::fmt::Write as _;
@@ -72,16 +72,23 @@ fn main() -> anyhow::Result<()> {
         print!("{USAGE}");
         bail!("a spec and --out are needed");
     };
-    let name = spec_path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .context("the spec's file name names the seed")?
-        .to_owned();
-
     let pack = KnowledgePack::load(&pack_dir).map_err(|i| issues("the pack", &i))?;
     let text = std::fs::read_to_string(&spec_path)
         .with_context(|| format!("reading {}", spec_path.display()))?;
     let (spec, spec_report) = SiteSpec::parse(&text, &pack).map_err(|i| issues("the spec", &i))?;
+    let name = spec
+        .name(&pack)
+        .context("the spec's industry is not in the pack")?;
+    // A spec filed under another name would put a seed in under a name nobody
+    // looks for, or two specs under one.
+    let stem = spec_path.file_stem().and_then(|s| s.to_str());
+    if stem != Some(name.as_str()) {
+        bail!(
+            "the spec is named `{}.toml` by its industry, fleet size and variant; rename {}",
+            name,
+            spec_path.display()
+        );
+    }
     let params = Params::read(&spec).map_err(|i| issues("the spec", &i))?;
     let site = lay_out(&spec, &pack).map_err(|i| issues("the layout", &i))?;
     let doc = overlay(&site);
