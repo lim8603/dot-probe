@@ -103,6 +103,28 @@ describe('transformCommand', () => {
     expect(centreOf(site, ['a', 'b'])).toEqual({ x: 3, y: 0 });
     expect(centreOf(site, null)).toEqual({ x: 5.5, y: 4.5 });
   });
+
+  it('turns a heading held in the map frame with the layout, straight links included, and leaves one along the link', () => {
+    const driven: OverlayDocument = {
+      ...site,
+      links: [
+        { id: 'ab', from: 'a', to: 'b', drive: { orientation_type: 'global' } },
+        { id: 'ba', from: 'b', to: 'a', drive: { orientation: 0.5, orientation_type: 'tangential' } },
+        { id: 'bc', from: 'b', to: 'c', drive: { orientation: 1, orientation_type: 'global' } },
+      ],
+    };
+    const command = transformCommand(driven, quarter, ['a', 'b'])!;
+    const turned = applyCommand(driven, command);
+    expect(turned.links.map((l) => l.drive)).toEqual([
+      { orientation: 1.570796, orientation_type: 'global' },
+      { orientation: 0.5, orientation_type: 'tangential' },
+      // One end stays behind, so the link is not turned as a whole.
+      { orientation: 1, orientation_type: 'global' },
+    ]);
+    expect(revertCommand(turned, command)).toEqual(driven);
+    const shifted = applyCommand(driven, transformCommand(driven, { ...quarter, angleRad: 0, dx: 1 }, null)!);
+    expect(shifted.links.map((l) => l.drive)).toEqual(driven.links.map((l) => l.drive));
+  });
 });
 
 describe('nudgeOf', () => {
