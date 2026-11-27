@@ -20,7 +20,7 @@ import type {
   ZoneLive,
 } from './fleetTypes';
 import { loggedOut } from '../auth/authSlice';
-import { toRobotStatus } from './fleetTypes';
+import { robotFromLive } from './fleetTypes';
 import {
   frameAtWall,
   playableAt,
@@ -374,44 +374,23 @@ const fleetSlice = createSlice({
         const before = base.robots.entities;
         for (const r of robots) {
           const existing = before[r.robot_id];
-          // An unlocalized robot's x / y / theta are placeholders; accepting them would put a marker at
-          // the origin and let it beat the seed.
-          const livePose = !r.localized
-            ? null
-            : existing?.livePose &&
-                existing.livePose.x === r.x &&
-                existing.livePose.y === r.y &&
-                existing.livePose.theta === r.theta
+          const read = robotFromLive(r, { seedPose: existing?.seedPose ?? null, lastFrameMs: sim_time_ms, trail: [] });
+          // Parts the frame repeats unchanged keep their stored objects, so `sameRobot` can skip the write.
+          const livePose =
+            read.livePose &&
+            existing?.livePose &&
+            existing.livePose.x === read.livePose.x &&
+            existing.livePose.y === read.livePose.y &&
+            existing.livePose.theta === read.livePose.theta
               ? existing.livePose
-              : { x: r.x, y: r.y, theta: r.theta };
+              : read.livePose;
           const next: Robot = {
-            robotId: r.robot_id,
-            serialNumber: r.serial_number ?? null,
+            ...read,
             livePose,
-            seedPose: existing?.seedPose ?? null,
-            lastFrameMs: sim_time_ms,
-            status: toRobotStatus(r.status),
-            battery: r.battery,
-            velocity: typeof r.velocity === 'number' ? r.velocity : null,
-            mode: r.mode,
-            // `undefined` marks a rewind segment recorded before the axis split and is kept rather than
-            // collapsed to null; that distinction is what `modeMark` relies on.
-            runState: r.run_state ?? undefined,
-            paused: r.paused ?? undefined,
-            fault: r.fault ?? undefined,
-            estopRelease: r.estop_release ?? null,
-            // `enabled` also keeps `undefined` (ADR-068); it separates segments recorded before the field
-            // existed from "the site disabled it".
-            enabled: r.enabled ?? undefined,
-            payloadAboard: r.payload_aboard ?? undefined,
-            carrying: r.carrying ?? undefined,
-            load: r.load ?? null,
-            // `undefined` (a rewind segment recorded before the field) stays apart from `null` (none).
-            redirect: keepSame(existing?.redirect, r.redirect),
-            selfCheck: keepSame(existing?.selfCheck, r.self_check ?? null),
-            link: keepSame(existing?.link, r.link ?? null),
-            currentTask: r.current_task ?? null,
-            route: keepSame(existing?.route, Array.isArray(r.route) ? r.route : []),
+            redirect: keepSame(existing?.redirect, read.redirect),
+            selfCheck: keepSame(existing?.selfCheck, read.selfCheck),
+            link: keepSame(existing?.link, read.link),
+            route: keepSame(existing?.route, read.route),
             // The trail joins measured poses only; placeholder coordinates would draw a fake tail from the origin.
             trail: extendTrail(existing?.trail ?? [], livePose),
           };

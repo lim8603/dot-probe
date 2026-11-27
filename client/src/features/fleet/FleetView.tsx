@@ -119,7 +119,7 @@ import { useSeedPoses } from './useSeedPoses';
 import { robotTopAlarm } from './robotStatus';
 import { payloadMark, robotPayload, settleRobotPayload } from './payloadMemory';
 import { fetchRobotDriveLimits } from './driveLimitsLive';
-import { toRobotStatus, type ConnectionStatus, type Pose, type Robot, type TimelineThroughput } from './fleetTypes';
+import { robotFromLive, type ConnectionStatus, type Pose, type Robot, type TimelineThroughput } from './fleetTypes';
 import { fs } from '../../theme/tokens';
 
 /** Track length, ms, until the recording says how long it keeps. */
@@ -340,24 +340,14 @@ export default function FleetView() {
 
   const rewindRobots = useMemo<Robot[]>(() => {
     if (!frame) return [];
-    return frame.update.robots.map((r) => ({
-      robotId: r.robot_id,
-      serialNumber: r.serial_number ?? null,
-      livePose: r.localized ? { x: r.x, y: r.y, theta: r.theta } : null,
-      seedPose: null,
-      lastFrameMs: frame.t,
-      status: toRobotStatus(r.status),
-      battery: r.battery,
-      velocity: typeof r.velocity === 'number' ? r.velocity : null,
-      mode: r.mode,
-      // The recorded memory is shown as it was; settling it is a live act.
-      payloadAboard: r.payload_aboard ?? undefined,
-      load: r.load ?? null,
-      selfCheck: r.self_check ?? null,
-      currentTask: r.current_task ?? null,
-      route: Array.isArray(r.route) ? r.route : [],
-      trail: r.robot_id === selectedRobotId ? rewindTrail : [],
-    }));
+    // The recorded state is shown as it was, with no seed; acting on it is a live act.
+    return frame.update.robots.map((r) =>
+      robotFromLive(r, {
+        seedPose: null,
+        lastFrameMs: frame.t,
+        trail: r.robot_id === selectedRobotId ? rewindTrail : [],
+      }),
+    );
   }, [frame, selectedRobotId, rewindTrail]);
 
   const displayRobots = frame ? rewindRobots : robots;
