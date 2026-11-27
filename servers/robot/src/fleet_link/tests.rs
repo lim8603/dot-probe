@@ -3044,7 +3044,7 @@ fn a_door_passed_counts_its_piece_driven() {
     let leg = &job.doors[0];
     link.piece(job.run, Uuid::new_v4(), leg.through_route_of.clone());
     link.begin_door(job.run).unwrap();
-    link.door_passed(job.run);
+    assert!(link.door_passed(job.run));
 
     assert!(
         frame(&link, idle_automatic(), &ActiveAlarms::NONE).route_next > Some(leg.before),
@@ -3054,6 +3054,59 @@ fn a_door_passed_counts_its_piece_driven() {
         .take_interrupt(&interrupt(pb::InterruptKind::CancelTask, &task(1)))
         .unwrap();
     assert_eq!(orders.ended.map(|e| e.error), Some(CANCELLED.to_owned()));
+}
+
+/// A door pass whose task an emergency stop ended while the door was being opened
+/// or closed sends the robot no further: once the stop is reset, the door run's
+/// end must not start the route past the door on a task no longer the robot's.
+#[test]
+fn a_door_passed_on_a_task_left_to_an_emergency_stop_drives_no_further() {
+    let on = row("f1");
+    let mut link = ready(&on);
+    let job = job(
+        &mut link,
+        &through_doors(
+            &["A", "B", "C", "D"],
+            &[door("door-1", "B", "C", "RF")],
+            &on.0,
+        ),
+    );
+    link.piece(
+        job.run,
+        Uuid::new_v4(),
+        job.doors[0].through_route_of.clone(),
+    );
+    link.begin_door(job.run).unwrap();
+    let stopped = link
+        .take_interrupt(&interrupt(pb::InterruptKind::EmergencyStop, ""))
+        .unwrap();
+    assert_eq!(stopped.ended.unwrap().error, EMERGENCY_STOP);
+
+    assert!(!link.door_passed(job.run), "the robot left the task");
+    assert_eq!(link.work(), None, "the pass is over");
+}
+
+/// A door passed on a task the robot still holds lets it drive on past the door.
+#[test]
+fn a_door_passed_on_the_task_held_drives_on() {
+    let on = row("f1");
+    let mut link = ready(&on);
+    let job = job(
+        &mut link,
+        &through_doors(
+            &["A", "B", "C", "D"],
+            &[door("door-1", "B", "C", "RF")],
+            &on.0,
+        ),
+    );
+    link.piece(
+        job.run,
+        Uuid::new_v4(),
+        job.doors[0].through_route_of.clone(),
+    );
+    link.begin_door(job.run).unwrap();
+
+    assert!(link.door_passed(job.run));
 }
 
 /// The work the link tells the host it holds: the task while on it, nothing by

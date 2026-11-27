@@ -1632,9 +1632,17 @@ impl Link {
     /// stand past the door for more of its route, its runtime idle; read as still
     /// driving there, it would report itself in front of the door, and the fleet's
     /// cancel would wait on a runtime with nothing to cancel.
-    pub fn door_passed(&mut self, run: Run) {
+    ///
+    /// Returns whether the robot is still on the take, to drive on past the door.
+    /// A take left meanwhile, to an emergency stop, is no longer the robot's to
+    /// drive: a door run called off for it ends as passed once the door is shut
+    /// again, and a reset before then must not send the robot on.
+    #[must_use]
+    pub fn door_passed(&mut self, run: Run) -> bool {
+        let on = self.on(run);
         self.path_driven(run);
         self.end_door(run);
+        on
     }
 
     /// The pass of take `run` through a door is over.

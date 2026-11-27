@@ -20,7 +20,7 @@ use probe_robot::{RobotRunState, WorkStage};
 use probe_runtime::attachment_runtime::{Answered, AttachmentCommand};
 use probe_runtime::control_runtime::RuntimeMode;
 use probe_runtime::control_thread::DutySample;
-use probe_runtime::pio_binding::PioHeard;
+use probe_runtime::pio_binding::{PioCommand, PioHeard};
 use probe_runtime::teleop::AttachmentAction;
 use probe_runtime::write_turn::WriteTurn;
 use probe_world::protocol::{PinnedProtocol, ProtocolBody};
@@ -246,6 +246,8 @@ struct SimRobot {
     settled: bool,
     /// The work raised `PIO_HALTED_IN_DOCK`.
     halted_in_dock: bool,
+    /// What the work asked of the PIO module on its last cycle.
+    pio_out: PioCommand,
     /// The work said, on its last cycle, that the charger is left live.
     charger_live: bool,
     /// Commands sent to the transfer device, and those it has taken up.
@@ -382,6 +384,7 @@ impl SimRobot {
             stage_timeouts: Vec::new(),
             settled: false,
             halted_in_dock: false,
+            pio_out: PioCommand::default(),
             charger_live: false,
             device_sent: 0,
             device_handled: 0,
@@ -552,6 +555,7 @@ impl SimRobot {
             if commands.cancel_navigation {
                 self.queue.push_back((now + self.queue_ms, None));
             }
+            self.pio_out = commands.pio;
             self.pio.select_peer(commands.pio.peer).unwrap();
             self.pio.set_outputs(commands.pio.lines);
             if let Some(path) = commands.navigate {
@@ -828,7 +832,9 @@ fn a_pick_docks_takes_the_payload_and_comes_back_to_the_contact_node() {
 
 /// A handshake whose task the robot left to an emergency stop moves nothing once
 /// the stop is reset: no drive into the dock and no transfer, and it ends as
-/// failed where the robot stands.
+/// failed where the robot stands. The robot never counts as on the dock, so no
+/// dock marker is written for it, and its lines go down as a failed one's do
+/// rather than staying up as a halt in the dock leaves them.
 #[test]
 fn a_handshake_on_a_task_the_robot_left_moves_nothing_after_the_reset() {
     let [transfer, _, _] = seeded_bodies();
@@ -854,6 +860,8 @@ fn a_handshake_on_a_task_the_robot_left_moves_nothing_after_the_reset() {
 
     assert!(result.is_err(), "{result:?}");
     assert!(robot.on_dock_at_paths.is_empty(), "never drove");
+    assert_eq!(robot.on_dock, [false], "never on the dock");
+    assert_eq!(robot.pio_out, PioCommand::default(), "its lines are down");
     assert!(!robot.loaded, "nothing moved onto the robot");
     assert!(
         robot.material.load(Ordering::Acquire),

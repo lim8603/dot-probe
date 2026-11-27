@@ -941,11 +941,15 @@ impl PortWork {
     /// Stops the charge once people take the robot out of automatic, and ends it
     /// once the robot has stood outside the docking tolerance at the charger for
     /// [`MOVED_OFF_MS`].
+    ///
+    /// A charge whose task the robot left, to an emergency stop, stops as people
+    /// stop it: no contactor closes for it once the stop is reset, and one that
+    /// charged lets the robot go where it stands, its steering not turned to check.
     fn watch_charge(&mut self, sensed: &Sensed<'_>) {
         let Some(watch) = self.charge else {
             return;
         };
-        if sensed.duty.mode != RobotModeState::Automatic {
+        if sensed.duty.mode != RobotModeState::Automatic || sensed.left {
             self.stop_charge(ChargeStop::Person);
         }
         // The check after the charge raised it: the charge is over, not stopped.
@@ -1307,6 +1311,12 @@ impl PortWork {
                         Progress::Failed(ActionFailure::PoseTolerance)
                     },
                 ));
+            }
+            // A task the robot left is no longer its own to drive: refused before the
+            // drive is taken up, the robot never counts as on the dock, so no dock
+            // marker is written and the drive out after the failure is done at once.
+            Verdict::Go if sensed.left => {
+                self.drive = Some(unmoved(Progress::Failed(ActionFailure::Blocked)));
             }
             Verdict::Go => {
                 commands.navigate = Some(self.start_drive(order, to, now));

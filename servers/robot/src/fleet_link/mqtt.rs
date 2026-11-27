@@ -54,7 +54,9 @@ use tokio::sync::{broadcast, mpsc, watch};
 use tracing::Instrument as _;
 use uuid::Uuid;
 
-use super::{Dispatch, Handover, Job, Link, Observed, Orders, RobotOrder, Run, bundle_ref};
+use super::{
+    Dispatch, DoorLeg, Handover, Job, Link, Observed, Orders, RobotOrder, Run, bundle_ref,
+};
 use crate::bundle_fetch;
 use crate::dock_marker::DockMarker;
 use crate::door_work::{self, DoorRobot};
@@ -389,8 +391,10 @@ struct Seat {
     up: watch::Receiver<bool>,
     /// Wakes a fetch that waits out the pause its failures grew: the fleet named
     /// its bundle again, or the link is back on its broker, and the listener may
-    /// answer now, a fleet that took over among them.
-    fetch_wake: tokio::sync::Notify,
+    /// answer now, a fleet that took over among them. A count of wakes rather
+    /// than a notification: a wake while a fetch is under way, not waiting yet,
+    /// is seen as it next waits.
+    fetch_wake: watch::Sender<u64>,
 }
 
 /// The alarms the state frames answer for beyond those standing, which reach the
@@ -488,12 +492,32 @@ impl Seat {
             .await;
     }
 
+    /// Tells the host what work `link` holds, for its last check before it takes
+    /// the robot down.
+    fn tell_work(&self, link: &Link) {
+        let work = link.work();
+        self.feed.work.send_if_modified(|held| {
+            let changed = *held != work;
+            if changed {
+                held.clone_from(&work);
+            }
+            changed
+        });
+    }
+
+    /// Wakes every layout fetch that waits out its pause, and every one under way
+    /// as it next waits.
+    fn wake_fetches(&self) {
+        self.fetch_wake
+            .send_modify(|wakes| *wakes = wakes.wrapping_add(1));
+    }
+
     /// Announces this boot and reports the state: what the robot does on every
     /// connection.
     async fn introduce(&self) {
         let robot = self.robot();
         // Back on the broker, the bundle listener may be back too.
-        self.fetch_wake.notify_waiters();
+        self.wake_fetches();
         let _ = self
             .client
             .subscribe_many(command_filters(robot).to_vec())
@@ -567,14 +591,7 @@ impl Seat {
         let mut held = lock(&self.alarms);
         let alarms = self.feed.reported_alarms(&mut held.unsent);
         let frame = self.feed.frame(&link, &alarms);
-        let work = link.work();
-        self.feed.work.send_if_modified(|held| {
-            let changed = *held != work;
-            if changed {
-                held.clone_from(&work);
-            }
-            changed
-        });
+        self.tell_work(&link);
         if let Some(on) = link.layout_switched() {
             tracing::info!(
                 "fleet link: robot {} switched layout {} ({}) on",
@@ -613,9 +630,10 @@ impl Seat {
     /// The link was found off its broker: what the frames of the last
     /// [`UNCONFIRMED`] carried once only, the alarms raised between frames and the
     /// doors left open, is carried again, as the session that took those frames is
-    /// gone and with it what it had not yet passed on.
-    fn link_dropped(&self) {
-        let now = Instant::now();
+    /// gone and with it what it had not yet passed on. `now` is when the link was
+    /// found off: the frames confirmed by then are judged from it, however late
+    /// the drop is handled.
+    fn link_dropped(&self, now: Instant) {
         let mut link = self.link();
         link.connection_lost();
         let mut held = lock(&self.alarms);
@@ -670,7 +688,7 @@ impl Seat {
                 tokio::spawn(Arc::clone(self).fetch(bundle_ref(notice)));
             } else {
                 // Fetched already: named again, perhaps by a fleet that took over.
-                self.fetch_wake.notify_waiters();
+                self.wake_fetches();
             }
         }
         self.report();
@@ -718,7 +736,11 @@ impl Seat {
             let alarms = self.answered_alarms();
             link.sense_load(self.feed.load().reported());
             link.sense_pose(self.feed.motion.borrow().pose);
-            link.take_dispatch(&msg, &duty, &alarms)
+            let answer = link.take_dispatch(&msg, &duty, &alarms);
+            // Before the fleet hears the task taken: from then the robot is on it,
+            // though its path has yet to start and its runtime still reads idle.
+            self.tell_work(&link);
+            answer
         };
         let (accepted, reason) = match &answer {
             Dispatch::Held | Dispatch::Take(_) => (true, String::new()),
@@ -797,13 +819,15 @@ impl Seat {
         let mut bytes = Vec::new();
         let mut pause = FETCH_PAUSE;
         let mut failed = false;
+        let mut wake = self.fetch_wake.subscribe();
         loop {
             if failed {
                 tokio::select! {
                     () = tokio::time::sleep(pause) => pause = (pause * 2).min(FETCH_PAUSE_MAX),
-                    () = self.fetch_wake.notified() => pause = FETCH_PAUSE,
+                    _ = wake.changed() => pause = FETCH_PAUSE,
                 }
             }
+            wake.borrow_and_update();
             let Some(notice) = self.link().fetch_next(&bundle) else {
                 return;
             };
@@ -1003,11 +1027,12 @@ impl Seat {
             drop(pio);
             let passed = matches!(&ended, Ok(Ok(())))
                 || matches!(&ended, Ok(Err(failure)) if failure.place == DoorPlace::After);
-            if passed {
-                self.link().door_passed(run);
+            let drives_on = if passed {
+                self.link().door_passed(run)
             } else {
                 self.link().end_door(run);
-            }
+                false
+            };
             match ended {
                 Err(reason) => return Err(Ending::of(reason)),
                 Ok(Ok(())) => {}
@@ -1035,35 +1060,43 @@ impl Seat {
             if call_off.load(std::sync::atomic::Ordering::Acquire) {
                 return Err(Ending::of(CANCELLED));
             }
-            if leg.then.is_empty() {
-                continue;
-            }
-            let path = Uuid::new_v4();
-            let released = {
-                let mut link = self.link();
-                link.piece(run, path, leg.then_route_of.clone());
-                link.released_of(&leg.then_route_of)
-            };
-            // Subscribed before the path starts: a path the runtime ends at once ends
-            // before the watcher first looks.
-            let events = self.feed.events.resubscribe();
-            let start = ControlCommand::StartNavigation {
-                task_id: path,
-                waypoints: leg.then.clone(),
-                released,
-            };
-            if self.feed.control.send(start).await.is_err() {
-                return Err(Ending::of(PATH_REFUSED));
-            }
-            self.report();
-            let marker = self.feed.dock_marker.as_ref();
-            match watch_path(&self.link, &self.feed.duty, events, run, path, marker).await {
-                Ok(Driven::Completed { .. }) => self.link().path_driven(run),
-                Ok(Driven::Left) => return Ok(()),
-                Err(e) => return Err(Ending::of(e)),
+            if !drives_on || (!leg.then.is_empty() && !self.drive_past_door(run, leg).await?) {
+                return Ok(());
             }
         }
         Ok(())
+    }
+
+    /// Drives take `run` along the route past the door of `leg`. Returns whether the
+    /// robot drove it to its end; `false` once it left the take on the way.
+    async fn drive_past_door(&self, run: Run, leg: &DoorLeg) -> Result<bool, Ending> {
+        let path = Uuid::new_v4();
+        let released = {
+            let mut link = self.link();
+            link.piece(run, path, leg.then_route_of.clone());
+            link.released_of(&leg.then_route_of)
+        };
+        // Subscribed before the path starts: a path the runtime ends at once ends
+        // before the watcher first looks.
+        let events = self.feed.events.resubscribe();
+        let start = ControlCommand::StartNavigation {
+            task_id: path,
+            waypoints: leg.then.clone(),
+            released,
+        };
+        if self.feed.control.send(start).await.is_err() {
+            return Err(Ending::of(PATH_REFUSED));
+        }
+        self.report();
+        let marker = self.feed.dock_marker.as_ref();
+        match watch_path(&self.link, &self.feed.duty, events, run, path, marker).await {
+            Ok(Driven::Completed { .. }) => {
+                self.link().path_driven(run);
+                Ok(true)
+            }
+            Ok(Driven::Left) => Ok(false),
+            Err(e) => Err(Ending::of(e)),
+        }
     }
 
     /// Drops the PIO lines a door pass left up inside the door once a person has
@@ -1385,7 +1418,7 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
         alarms: Mutex::new(FrameAlarms::default()),
         counters_sent: Mutex::new(None),
         up: up_seen.clone(),
-        fetch_wake: tokio::sync::Notify::new(),
+        fetch_wake: watch::Sender::new(0),
     });
 
     let beating = Arc::clone(&seat);
@@ -1417,6 +1450,7 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
         while let Some(inbound) = incoming.recv().await {
             match inbound {
                 Inbound::Connected => handling.introduce().await,
+                Inbound::Dropped(at) => handling.link_dropped(at),
                 Inbound::Publish(topic, payload) => {
                     if topic == topics.cmd {
                         handling.on_dispatch(&payload).await;
@@ -1433,7 +1467,6 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
     });
 
     tokio::spawn(watch_link(up_seen, seat.feed.control.clone()));
-    let dropping = Arc::clone(&seat);
 
     let addrs = brokers.addrs;
     tokio::spawn(async move {
@@ -1452,7 +1485,7 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
                 Err(e) => {
                     tracing::debug!("fleet link: broker unreachable: {e}");
                     if up.send_replace(false) {
-                        dropping.link_dropped();
+                        let _ = inbox.send(Inbound::Dropped(Instant::now()));
                     }
                     if addrs.len() > 1 {
                         eventloop.mqtt_options = options(&addrs[next]);
@@ -1493,10 +1526,14 @@ async fn watch_link(mut up: watch::Receiver<bool>, control: ControlSender) {
     }
 }
 
-/// What the event loop hands the link.
+/// What the event loop hands the link, in the order it came.
 enum Inbound {
     /// (Re)connected to a broker.
     Connected,
+    /// Found off its broker, at the instant given. Handed in order with the rest:
+    /// a handover the old connection brought, handled after the drop was marked,
+    /// would take the mark meant for the first handover of the next connection.
+    Dropped(Instant),
     Publish(String, Vec<u8>),
 }
 
