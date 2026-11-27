@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAppDispatch } from '../app/hooks';
 import { notificationEnqueued } from '../features/ui/uiSlice';
@@ -15,6 +15,7 @@ export interface CrudQuery {
 }
 
 export interface UseCrudResourceResult<T, TUpsert> {
+  /** The page, led by rows just written in this view that the page does not hold. */
   items: T[];
   total: number;
   loading: boolean;
@@ -49,7 +50,40 @@ export interface UseCrudResourceResult<T, TUpsert> {
   update: (id: string, body: TUpsert, etag?: string | null) => Promise<T>;
   /** Conditional delete with If-Match when `etag` is given; the caller handles 412. */
   remove: (id: string, etag?: string | null) => Promise<void>;
+  /**
+   * Fetches one row and keeps it in `items` as a row just written (see {@link withKeptRows}), for a
+   * row made outside `create`, such as by an import wizard, that the view opens next.
+   */
+  reveal: (id: string) => Promise<void>;
 }
+
+/**
+ * Rows written in this view, kept for the list query they were written under. A person changing
+ * the page, sort or filters moves the list to another query and lets them go.
+ */
+interface KeptRows<T> {
+  query: CrudQuery;
+  rows: T[];
+}
+
+/**
+ * The page as shown: rows just written that the page does not hold go first, so a row created or
+ * renamed onto another page stays in view with its detail open instead of seeming to vanish. A
+ * kept row the page does hold shows from the page, which is the newer read.
+ */
+export function withKeptRows<T extends { id: string }>(page: T[], kept: T[]): T[] {
+  if (kept.length === 0) return page;
+  const onPage = new Set(page.map((row) => row.id));
+  const extra = kept.filter((row) => !onPage.has(row.id));
+  return extra.length === 0 ? page : [...extra, ...page];
+}
+
+/** Puts `row` at the front of the kept rows, replacing an older copy. */
+export function keepRow<T extends { id: string }>(kept: T[], row: T): T[] {
+  return [row, ...kept.filter((r) => r.id !== row.id)];
+}
+
+const NO_ROWS: never[] = [];
 
 const INITIAL_QUERY: CrudQuery = { page: 0, pageSize: 20, filters: {} };
 
@@ -75,8 +109,10 @@ function patchedFilters(
  * - A 412 (edit conflict) is rethrown without a toast; the form dialog shows it as the conflict
  *   banner.
  * - Any other write failure shows an error toast and is rethrown.
+ * - A row created or updated here stays in `items` until the list query changes, even when it
+ *   sorts onto another page, so the detail a view opens on it does not close by itself.
  */
-export function useCrudResource<T, TUpsert = Partial<T>>(
+export function useCrudResource<T extends { id: string }, TUpsert = Partial<T>>(
   /**
    * Resource path segment (`equipments` becomes `/api/v1/equipments`); the union catches typos at
    * compile time.
@@ -87,11 +123,19 @@ export function useCrudResource<T, TUpsert = Partial<T>>(
 ): UseCrudResourceResult<T, TUpsert> {
   const { t } = useTranslation('common');
   const dispatch = useAppDispatch();
-  const [items, setItems] = useState<T[]>([]);
+  const [pageItems, setItems] = useState<T[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
   const [query, setQuery] = useState<CrudQuery>({ ...INITIAL_QUERY, ...initialQuery });
+  const [kept, setKept] = useState<KeptRows<T>>(() => ({ query, rows: NO_ROWS }));
+  const keptRows = kept.query === query ? kept.rows : NO_ROWS;
+  const items = useMemo(() => withKeptRows(pageItems, keptRows), [pageItems, keptRows]);
+  const keep = useCallback(
+    (row: T) =>
+      setKept((prev) => ({ query, rows: keepRow(prev.query === query ? prev.rows : NO_ROWS, row) })),
+    [query],
+  );
   // The default filters are fixed at mount; anything different means a person narrowed the list.
   const [baseFilters] = useState(() => JSON.stringify(initialQuery?.filters ?? {}));
   const narrowed = JSON.stringify(query.filters) !== baseFilters;
@@ -206,24 +250,41 @@ export function useCrudResource<T, TUpsert = Partial<T>>(
       [base],
     ),
     create: useCallback(
-      (body: TUpsert) => write(() => apiClient.post<T>(base, body), t('crud.created')),
-      [base, t, write],
+      async (body: TUpsert) => {
+        const row = await write(() => apiClient.post<T>(base, body), t('crud.created'));
+        keep(row);
+        return row;
+      },
+      [base, keep, t, write],
     ),
     update: useCallback(
-      (id: string, body: TUpsert, etag?: string | null) =>
-        write(
+      async (id: string, body: TUpsert, etag?: string | null) => {
+        const row = await write(
           () => apiClient.put<T>(`${base}/${id}`, body, etag ? { ifMatch: etag } : undefined),
           t('crud.updated'),
-        ),
-      [base, t, write],
+        );
+        keep(row);
+        return row;
+      },
+      [base, keep, t, write],
     ),
     remove: useCallback(
-      (id: string, etag?: string | null) =>
-        write(
+      async (id: string, etag?: string | null) => {
+        await write(
           () => apiClient.del<void>(`${base}/${id}`, etag ? { ifMatch: etag } : undefined),
           t('crud.deleted'),
-        ),
+        );
+        setKept((prev) => ({ ...prev, rows: prev.rows.filter((row) => row.id !== id) }));
+      },
       [base, t, write],
+    ),
+    reveal: useCallback(
+      async (id: string) => {
+        // A failed read leaves the list as it is; the row still shows on its own page.
+        const row = await apiClient.get<T>(`${base}/${id}`).catch(() => null);
+        if (row) keep(row);
+      },
+      [base, keep],
     ),
   };
 }
