@@ -58,7 +58,7 @@ export interface UseCrudResourceResult<T, TUpsert> {
 }
 
 /**
- * Rows written in this view, kept for the list query they were written under. A person changing
+ * Rows created in this view, kept for the list query they were created under. A person changing
  * the page, sort or filters moves the list to another query and lets them go.
  */
 interface KeptRows<T> {
@@ -67,20 +67,42 @@ interface KeptRows<T> {
 }
 
 /**
- * The page as shown: rows just written that the page does not hold go first, so a row created or
- * renamed onto another page stays in view with its detail open instead of seeming to vanish. A
- * kept row the page does hold shows from the page, which is the newer read.
+ * Whether a row still belongs to the list's scope: the filters a view sets at mount, which name a
+ * parent or a state by its exact value (`type_id`, `payload_id`, `state`). A filter on a field the
+ * row does not carry is not judged here.
  */
-export function withKeptRows<T extends { id: string }>(page: T[], kept: T[]): T[] {
+export function inScope(row: object, scope: Record<string, string>): boolean {
+  return Object.entries(scope).every(([key, value]) => {
+    const field = (row as Record<string, unknown>)[key];
+    return field === undefined || field === null || String(field) === value;
+  });
+}
+
+/**
+ * The page as shown: rows just created that the page does not hold go first, so a row created onto
+ * another page stays in view with its detail open instead of seeming to vanish. A kept row the page
+ * does hold shows from the page, which is the newer read, and one that left the scope (an instance
+ * moved to another type) shows nowhere.
+ */
+export function withKeptRows<T extends { id: string }>(page: T[], kept: T[], scope: Record<string, string>): T[] {
   if (kept.length === 0) return page;
   const onPage = new Set(page.map((row) => row.id));
-  const extra = kept.filter((row) => !onPage.has(row.id));
+  const extra = kept.filter((row) => !onPage.has(row.id) && inScope(row, scope));
   return extra.length === 0 ? page : [...extra, ...page];
 }
 
 /** Puts `row` at the front of the kept rows, replacing an older copy. */
 export function keepRow<T extends { id: string }>(kept: T[], row: T): T[] {
   return [row, ...kept.filter((r) => r.id !== row.id)];
+}
+
+/**
+ * Swaps in the newer copy of a kept row and leaves any other row out. An edit does not start
+ * keeping a row: a row on the page that an edit sorts onto another page leaves with it, as the
+ * list is the server's.
+ */
+export function refreshKeptRow<T extends { id: string }>(kept: T[], row: T): T[] {
+  return kept.some((r) => r.id === row.id) ? kept.map((r) => (r.id === row.id ? row : r)) : kept;
 }
 
 const NO_ROWS: never[] = [];
@@ -109,8 +131,9 @@ function patchedFilters(
  * - A 412 (edit conflict) is rethrown without a toast; the form dialog shows it as the conflict
  *   banner.
  * - Any other write failure shows an error toast and is rethrown.
- * - A row created or updated here stays in `items` until the list query changes, even when it
- *   sorts onto another page, so the detail a view opens on it does not close by itself.
+ * - A row created here (or shown through `reveal`) stays in `items` until the list query changes,
+ *   even when it sorts onto another page, so the detail a view opens on it does not close by
+ *   itself. `refresh` reads the kept rows again with the page.
  */
 export function useCrudResource<T extends { id: string }, TUpsert = Partial<T>>(
   /**
@@ -128,9 +151,10 @@ export function useCrudResource<T extends { id: string }, TUpsert = Partial<T>>(
   const [loading, setLoading] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
   const [query, setQuery] = useState<CrudQuery>({ ...INITIAL_QUERY, ...initialQuery });
+  const [scope] = useState<Record<string, string>>(() => initialQuery?.filters ?? {});
   const [kept, setKept] = useState<KeptRows<T>>(() => ({ query, rows: NO_ROWS }));
   const keptRows = kept.query === query ? kept.rows : NO_ROWS;
-  const items = useMemo(() => withKeptRows(pageItems, keptRows), [pageItems, keptRows]);
+  const items = useMemo(() => withKeptRows(pageItems, keptRows, scope), [pageItems, keptRows, scope]);
   const keep = useCallback(
     (row: T) =>
       setKept((prev) => ({ query, rows: keepRow(prev.query === query ? prev.rows : NO_ROWS, row) })),
@@ -244,7 +268,17 @@ export function useCrudResource<T extends { id: string }, TUpsert = Partial<T>>(
         }),
       [],
     ),
-    refresh: useCallback(() => void load(), [load]),
+    // A view refreshes after a change made outside this hook (a type swap, a version restore), so the
+    // kept rows are read again too: a deleted one goes, and one moved out of scope stops showing.
+    refresh: useCallback(() => {
+      void load();
+      const ids = keptRows.map((row) => row.id);
+      if (ids.length === 0) return;
+      void Promise.all(ids.map((id) => apiClient.get<T>(`${base}/${id}`).catch(() => null))).then((reread) => {
+        const rows = reread.filter((row): row is Awaited<T> => row !== null) as T[];
+        setKept((prev) => (prev.query === query ? { query, rows } : prev));
+      });
+    }, [base, keptRows, load, query]),
     getForEdit: useCallback(
       (id: string) => apiClient.getWithMeta<T>(`${base}/${id}`),
       [base],
@@ -263,10 +297,13 @@ export function useCrudResource<T extends { id: string }, TUpsert = Partial<T>>(
           () => apiClient.put<T>(`${base}/${id}`, body, etag ? { ifMatch: etag } : undefined),
           t('crud.updated'),
         );
-        keep(row);
+        setKept((prev) => {
+          const rows = refreshKeptRow(prev.rows, row);
+          return rows === prev.rows ? prev : { ...prev, rows };
+        });
         return row;
       },
-      [base, keep, t, write],
+      [base, t, write],
     ),
     remove: useCallback(
       async (id: string, etag?: string | null) => {
