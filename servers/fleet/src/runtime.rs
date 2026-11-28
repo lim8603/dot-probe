@@ -89,6 +89,13 @@ const ANSWER_WAIT_LIMIT: Duration = Duration::from_secs(15);
 /// waited on again until it has caught up.
 pub const DISPATCH_COMMIT_WAIT: Duration = Duration::from_millis(250);
 
+/// How long robot commands may stay held back for the ledger before the hold
+/// stands as the stalled alarm. One slow commit holds them a tick or two and
+/// they go out once it lands, which needs no one; a ledger that keeps falling
+/// behind does. Well inside the drive stall limit, so a robot left without its
+/// command is never left standing without an alarm.
+pub const DISPATCH_HOLD_GRACE: Duration = Duration::from_secs(5);
+
 /// Whether a tick may wait on the ledger before it sends robot commands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CommitWait {
@@ -740,12 +747,18 @@ pub struct FleetRuntime {
     /// Whether the last gated tick held its robot commands back, so the change
     /// is logged once rather than every tick.
     dispatch_held: bool,
+    /// Since when robot commands have been held back for the ledger without a
+    /// break, or `None` while they flow.
+    dispatch_held_since: Option<Instant>,
+    /// How long they may stay held before the stalled alarm stands.
+    dispatch_hold_grace: Duration,
     /// Whether a tick may still wait on the ledger. Spent once a wait ended with
     /// rows unwritten; open again only once the ledger has caught up, not by a tick
     /// with nothing to send.
     commit_wait: CommitWait,
-    /// The ledger is not taking writes or robot commands wait on it: the
-    /// `fleet_ledger_stalled` alarm and `/status` read this.
+    /// The ledger is not taking writes, or robot commands have waited on it
+    /// past [`DISPATCH_HOLD_GRACE`]: the `fleet_ledger_stalled` alarm and
+    /// `/status` read this.
     ledger_stalled: bool,
     /// Capabilities master data declared, by serial number (ADR-038).
     ///
@@ -1269,6 +1282,8 @@ impl FleetRuntime {
             layout_rollout_config: Arc::default(),
             bundles: Arc::default(),
             dispatch_held: false,
+            dispatch_held_since: None,
+            dispatch_hold_grace: DISPATCH_HOLD_GRACE,
             commit_wait: CommitWait::Open,
             ledger_stalled: false,
             declared_capabilities: HashMap::new(),
@@ -3536,7 +3551,10 @@ impl FleetRuntime {
         let lap = Lap::start(self.tick_times.as_ref());
         let held = self.held_back(ledger, &decision.dispatches).await;
         lap.end(Phase::LedgerHold);
-        self.ledger_stalled = ledger_down || self.dispatch_held;
+        let held_long = self
+            .dispatch_held_since
+            .is_some_and(|since| since.elapsed() >= self.dispatch_hold_grace);
+        self.ledger_stalled = ledger_down || held_long;
         self.core.judge_ledger(self.ledger_stalled);
         self.core.judge_estop_latch(
             self.estop_latch
@@ -3897,6 +3915,11 @@ impl FleetRuntime {
             .map(|order| order.is_some_and(|order| unwritten.contains(&order)))
             .collect();
         let holding = held.contains(&true);
+        if !holding {
+            self.dispatch_held_since = None;
+        } else if self.dispatch_held_since.is_none() {
+            self.dispatch_held_since = Some(Instant::now());
+        }
         if holding != self.dispatch_held {
             if holding {
                 tracing::warn!(
@@ -5950,6 +5973,38 @@ mod tests {
             [DISPATCH_COMMIT_WAIT, Duration::ZERO],
             "the ledger has not caught up"
         );
+        rt.shutdown().await;
+    }
+
+    /// Robot commands held back for one slow commit raise nothing; held past
+    /// the grace they stand as the stalled alarm, and it clears once the
+    /// ledger holds their order.
+    #[tokio::test]
+    async fn robot_commands_held_for_the_ledger_stand_as_an_alarm_only_past_the_grace() {
+        let stalled = |runtime: &FleetRuntime| {
+            runtime
+                .active_alarms()
+                .any(|a| a.code.as_str() == crate::fleet_core::LEDGER_STALLED_CODE)
+        };
+        let mut rt = runtime_with_an_order();
+        tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS * 3)).await;
+        let mut behind = BehindGate::default();
+        rt.tick_gated(Some(&mut behind)).await;
+        assert!(rt.dispatch_held, "the order is not written yet");
+        assert!(!rt.run_state().ledger_stalled);
+        assert!(!stalled(&rt), "one held tick is no alarm");
+
+        rt.dispatch_hold_grace = Duration::ZERO;
+        rt.tick_gated(Some(&mut behind)).await;
+        assert!(rt.dispatch_held);
+        assert!(rt.run_state().ledger_stalled);
+        assert!(stalled(&rt), "held past the grace");
+
+        let mut written = LedgerGate(false);
+        rt.tick_gated(Some(&mut written)).await;
+        assert!(!rt.dispatch_held);
+        assert!(!rt.run_state().ledger_stalled);
+        assert!(!stalled(&rt));
         rt.shutdown().await;
     }
 
