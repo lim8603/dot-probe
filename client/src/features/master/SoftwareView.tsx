@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Box, Button, Chip, Stack, Tab, Tabs, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
+import { useLocation, useNavigate } from 'react-router-dom';
 import PageGuide from '../../components/layout/PageGuide';
 import { apiClient, buildPageQuery } from '../../api/client';
 import { Dns, Layers, LocalOffer, Search, SystemUpdateAlt, type SvgIconComponent } from '../../components/icons';
@@ -9,7 +10,7 @@ import SwReleasesPanel from './SwReleasesPanel';
 import SwInstancesPanel from './SwInstancesPanel';
 import SwUpdatesPanel from './SwUpdatesPanel';
 import AgentDiscoveryPanel from './AgentDiscoveryPanel';
-import { SW_TABS, type SwScope, type SwTab } from './softwareScope';
+import { SW_TABS, type SoftwareLink, type SwScope, type SwTab } from './softwareScope';
 import { fs } from '../../theme/tokens';
 
 // Tab glyphs from icon-map: `layers`, `tag`, `server`, `search`, `update`.
@@ -69,7 +70,21 @@ function useTabCounts(tab: SwTab) {
  */
 export default function SoftwareView() {
   const { t } = useTranslation('solution');
-  const [tab, setTab] = useState<SwTab>('packages');
+  const navigate = useNavigate();
+  const location = useLocation();
+  // A link from another screen opens its tab; its filter and row apply to that first visit only, so
+  // the person's own tab switch drops them.
+  const link = location.state as SoftwareLink | null;
+  const [entry, setEntry] = useState(link);
+  const [tab, setTabState] = useState<SwTab>(link?.tab ?? 'packages');
+  const setTab = useCallback((next: SwTab) => {
+    setEntry(null);
+    setTabState(next);
+  }, []);
+  // Consumed once, so a page reload does not repeat it.
+  useEffect(() => {
+    if (link) void navigate(location.pathname, { replace: true, state: null });
+  }, [link, navigate, location.pathname]);
   const [scope, setScope] = useState<SwScope>({});
   const counts = useTabCounts(tab);
 
@@ -78,7 +93,7 @@ export default function SoftwareView() {
   const drill = useCallback((next: SwTab, patch: SwScope) => {
     setScope((prev) => ({ ...prev, ...patch }));
     setTab(next);
-  }, []);
+  }, [setTab]);
 
   const chips = useMemo(() => {
     const rows: { key: string; label: string; value: string; clear: () => void }[] = [];
@@ -188,7 +203,7 @@ export default function SoftwareView() {
       <Box sx={{ flex: 1, minHeight: 0 }}>
         {tab === 'packages' && <SwPackagesPanel scope={scope} onDrill={drill} />}
         {tab === 'releases' && <SwReleasesPanel scope={scope} onDrill={drill} />}
-        {tab === 'instances' && <SwInstancesPanel scope={scope} onDrill={drill} />}
+        {tab === 'instances' && <SwInstancesPanel scope={scope} onDrill={drill} entry={entry} />}
         {tab === 'discovery' && (
           <AgentDiscoveryPanel
             head={

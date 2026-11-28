@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useAppDispatch, useAppSelector } from '../../app/hooks';
 import { feedFilterChanged, severityOfGrade, statusFilterToggled } from '../../features/fleet/fleetSlice';
+import { crashLoopCount, useCrashLoops } from '../../features/fleet/crashLoops';
 import { useAllLiveAlarmTotal } from '../../features/fleet/liveAlarms';
 import { opsPanelCollapseToggled, sidebarToggled } from '../../features/ui/uiSlice';
 import BrandMark from '../BrandMark';
@@ -30,6 +31,8 @@ export default function AppTopBar() {
   // asked instead; without that the bell read zero while a floor stood on an alarm. A fleet serving
   // another solution carries that solution's alarms, which the fleet screen covers. The user may
   // leave warnings out of the count; the tooltip then says so, so the number never reads as all.
+  // Installs in a crash loop count on top, warnings left out or not: the program that died may be the
+  // fleet itself, whose alarms then say nothing. An unanswered Solution server is named in the tooltip.
   const onFleet = useLocation().pathname.startsWith('/fleet');
   const excludeWarnings = useAppSelector((s) => s.ui.bellExcludesWarnings);
   const socketAlarms = useAppSelector((s) =>
@@ -40,8 +43,10 @@ export default function AppTopBar() {
       : 0,
   );
   const polledAlarms = useAllLiveAlarmTotal(!onFleet, excludeWarnings);
-  const bellLabel = t(excludeWarnings ? 'app.alarmsNoWarnings' : 'app.alarms');
-  const alarms = onFleet ? socketAlarms : (polledAlarms ?? 0);
+  const crashLoops = useCrashLoops();
+  const bellBase = t(excludeWarnings ? 'app.alarmsNoWarnings' : 'app.alarms');
+  const bellLabel = crashLoops.status === 'unknown' ? `${bellBase} · ${t('app.softwareUnknown')}` : bellBase;
+  const alarms = (onFleet ? socketAlarms : (polledAlarms ?? 0)) + crashLoopCount(crashLoops);
   const opsPanelCollapsed = useAppSelector((s) => s.ui.opsPanelCollapsed);
 
   // The bell goes to the "Active" filter of the alarm tab in the operations panel.

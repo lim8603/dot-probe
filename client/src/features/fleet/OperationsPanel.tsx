@@ -26,6 +26,7 @@ import {
   MoreHoriz as MoreIcon,
   Schedule as ClockIcon,
   SmartToy as RobotIcon,
+  SyncProblem as CrashLoopIcon,
   Warning as WarningIcon,
 } from '../../components/icons';
 import { useTranslation } from 'react-i18next';
@@ -57,6 +58,7 @@ import { payloadMark, robotPayload } from './payloadMemory';
 import RosterChip from './RosterChip';
 import { isSelfChecking } from './selfCheck';
 import { DOOR_LEFT_OPEN_CODE } from './doors';
+import { crashLoopCount, type CrashLoopRead } from './crashLoops';
 import { FOCUS_RING, activateOnKey, buttonProps, moveFocusInList } from '../../components/keyboard';
 
 /** Chip order: all, orders, missions, robots, alarms. */
@@ -177,6 +179,13 @@ export interface OperationsPanelProps {
   onSettleUnreadable?: (orderId: string, outcome: SettleOutcome, place: string | null) => Promise<void>;
   /** Live solution, whose ports the settle dialog suggests for "elsewhere". */
   solutionId?: string | null;
+  /**
+   * Installs the Solution server reports in a crash loop, which stand beside the fleet's alarms in
+   * the active count and list. `undefined` hides them: during rewind, which does not record them.
+   */
+  crashLoops?: CrashLoopRead;
+  /** Opens the install screen on crash-looping installs with this one picked. */
+  onOpenCrashLoop?: (installId: string) => void;
 }
 
 /**
@@ -226,12 +235,15 @@ export default function OperationsPanel({
   unreadable = null,
   onSettleUnreadable,
   solutionId = null,
+  crashLoops,
+  onOpenCrashLoop,
 }: OperationsPanelProps) {
   const { t } = useTranslation('fleet');
   // Held missions and unreadable orders both wait on a person: one count, one list.
   const waiting = held !== null || unreadable !== null ? (held?.length ?? 0) + (unreadable?.length ?? 0) : null;
 
   const isRoster = filter === 'robot';
+  const crashN = crashLoops ? crashLoopCount(crashLoops) : 0;
   // The alarm lane's cells open the standing alarms they count: all of them, or one severity.
   const standingShown = useMemo(() => {
     if (filter !== 'alarm' || statusFilter === null) return null;
@@ -285,14 +297,15 @@ export default function OperationsPanel({
         // Every cell counts the alarms standing now, like every other count on the panel: the whole
         // set, toned by its highest grade (red > yellow > none), then each severity. A cell opens the
         // standing alarms it counts; what was raised and cleared today stays in the event list.
-        const activeTone: Stat['tone'] = activeAlarms.some((a) => alarmGradeMark(a.grade)?.tone === 'error')
+        // Crash loops count in the whole set only: they carry no grade, so no severity cell holds them.
+        const activeTone: Stat['tone'] = crashN > 0 || activeAlarms.some((a) => alarmGradeMark(a.grade)?.tone === 'error')
           ? 'error'
           : activeAlarms.some((a) => alarmGradeMark(a.grade)?.tone === 'warning')
             ? 'warning'
             : 'muted';
         const standing = (sev: Severity) => activeAlarms.filter((a) => severityOfGrade(a.grade) === sev).length;
         return [
-          { key: 'active', label: t('stats.active'), value: activeAlarms.length, action: { kind: 'status', value: 'active' }, tone: activeTone },
+          { key: 'active', label: t('stats.active'), value: activeAlarms.length + crashN, action: { kind: 'status', value: 'active' }, tone: activeTone },
           { key: 'critical', label: t('stats.critical'), value: standing('critical'), action: { kind: 'status', value: 'critical' }, tone: 'error' },
           { key: 'warning', label: t('stats.warning'), value: standing('warning'), action: { kind: 'status', value: 'warning' }, tone: 'warning' },
           { key: 'info', label: t('stats.info'), value: standing('info'), action: { kind: 'status', value: 'info' }, tone: 'primary' },
@@ -323,10 +336,10 @@ export default function OperationsPanel({
           { key: 'mission', label: t('stats.missions'), value: missions.length, action: { kind: 'chip', to: 'mission' } },
           { key: 'robot', label: t('stats.robots'), value: allRobots.length, action: { kind: 'chip', to: 'robot' } },
           // Standing alarms, like the other cells here (state now, not history) and like the top bar bell.
-          { key: 'alarm', label: t('stats.alarms'), value: activeAlarms.length, action: { kind: 'chip', to: 'alarm' }, tone: activeAlarms.length > 0 ? 'error' : 'muted' },
+          { key: 'alarm', label: t('stats.alarms'), value: activeAlarms.length + crashN, action: { kind: 'chip', to: 'alarm' }, tone: activeAlarms.length + crashN > 0 ? 'error' : 'muted' },
         ];
     }
-  }, [filter, allRobots, missions, orders, activeAlarms, waiting, t]);
+  }, [filter, allRobots, missions, orders, activeAlarms, crashN, waiting, t]);
 
   const primary = PRIMARY_ACTION[filter];
   // The primary action of the all and order tabs opens the order dialog (Fleet `POST /orders`);
@@ -669,6 +682,8 @@ export default function OperationsPanel({
             onSelectRobot={onSelectRobot}
             onSelectDoor={onSelectDoor}
             onOpenHeld={waiting !== null ? openHeldOrders : undefined}
+            crashLoops={statusFilter === 'active' ? crashLoops : undefined}
+            onOpenCrashLoop={onOpenCrashLoop}
           />
         ) : (
           <>
@@ -776,6 +791,8 @@ function ActiveAlarmList({
   onSelectRobot,
   onSelectDoor,
   onOpenHeld,
+  crashLoops,
+  onOpenCrashLoop,
 }: {
   alarms: AlarmLive[];
   nowMs: number | null;
@@ -784,9 +801,16 @@ function ActiveAlarmList({
   onSelectRobot: (robotId: string | null) => void;
   onSelectDoor?: (doorId: string) => void;
   onOpenHeld?: () => void;
+  crashLoops?: CrashLoopRead;
+  onOpenCrashLoop?: (installId: string) => void;
 }) {
   const { t } = useTranslation('fleet');
   const theme = useTheme();
+  // The Solution server's part shows when it has something to say: a crash loop, or no answer.
+  const software =
+    crashLoops && (crashLoops.status === 'unknown' || (crashLoops.status === 'known' && crashLoops.installs.length > 0))
+      ? crashLoops
+      : null;
 
   // Order: highest grade first, then oldest first (earlier raised on top within a grade).
   const sorted = useMemo(
@@ -797,14 +821,14 @@ function ActiveAlarmList({
     [alarms],
   );
 
-  if (sorted.length === 0) {
+  if (sorted.length === 0 && software === null) {
     return (
       <EmptyState variant="line" title={t('alarm.empty.title')} />
     );
   }
 
-  return (
-    <Stack spacing={0.75} role="list" aria-label={t('stats.active')}>
+  const fleetList = (
+    <Stack spacing={0.75} role="list" aria-label={software ? t('alarm.software.fleetSource') : t('stats.active')}>
       {sorted.map((alarm, i) => {
         const mark = alarmGradeMark(alarm.grade);
         // Unknown grades stay neutral; color comes from the tone, meaning from the grade text.
@@ -919,6 +943,119 @@ function ActiveAlarmList({
           </Stack>
         );
       })}
+    </Stack>
+  );
+
+  if (software === null) return fleetList;
+
+  // Each part is headed by where it comes from, so a crash loop never reads as one of the fleet's own.
+  return (
+    <Stack spacing={1.5}>
+      <CrashLoopSection read={software} onOpen={onOpenCrashLoop} />
+      <Stack spacing={0.75}>
+        <SourceHeading>{t('alarm.software.fleetSource')}</SourceHeading>
+        {sorted.length > 0 ? fleetList : <EmptyState variant="line" title={t('alarm.empty.title')} />}
+      </Stack>
+    </Stack>
+  );
+}
+
+function SourceHeading({ children }: { children: ReactNode }) {
+  return (
+    <Typography component="h3" sx={{ fontSize: fs.help, fontWeight: 700, color: 'probe.textFaint' }}>
+      {children}
+    </Typography>
+  );
+}
+
+/**
+ * The Solution server's crash-looping installs, one row each, or why they are unknown.
+ *
+ * A row has no acknowledge or clear: it leaves when its install leaves the state. Pressing it opens
+ * the install screen, where "Start" runs the program again.
+ */
+function CrashLoopSection({
+  read,
+  onOpen,
+}: {
+  read: CrashLoopRead;
+  onOpen?: (installId: string) => void;
+}) {
+  const { t } = useTranslation(['fleet', 'solution']);
+  const theme = useTheme();
+  const color = theme.palette.error.main;
+  const source = t('alarm.software.source');
+
+  return (
+    <Stack spacing={0.75} data-crash-loops>
+      <SourceHeading>{source}</SourceHeading>
+      {read.status !== 'known' ? (
+        <Typography data-crash-loops-unknown sx={{ fontSize: fs.help, color: 'text.secondary' }}>
+          {t('alarm.software.unknown')}
+        </Typography>
+      ) : (
+        <Stack spacing={0.75} role="list" aria-label={source}>
+          {read.installs.map((row) => {
+            const open = () => onOpen?.(row.id);
+            return (
+              <Stack
+                key={row.id}
+                role="listitem"
+                data-crash-loop={row.id}
+                spacing={0.5}
+                tabIndex={0}
+                onClick={open}
+                onKeyDown={(e) => {
+                  if (e.target !== e.currentTarget) return;
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    open();
+                  }
+                }}
+                sx={{
+                  px: 1.25,
+                  py: 1,
+                  borderRadius: 2,
+                  cursor: 'pointer',
+                  border: '1px solid',
+                  borderColor: 'divider',
+                  bgcolor: alpha(color, 0.06),
+                  '&:hover': { bgcolor: 'action.hover' },
+                }}
+              >
+                {/* Top line: the state by word and glyph, then where it runs */}
+                <Stack direction="row" spacing={0.75} alignItems="center" sx={{ minWidth: 0 }}>
+                  <Box
+                    component="span"
+                    sx={{
+                      flex: 'none',
+                      px: 0.75,
+                      height: 18,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 0.4,
+                      borderRadius: 1,
+                      fontSize: fs.badge,
+                      fontWeight: 700,
+                      color,
+                      border: `1px solid ${color}`,
+                    }}
+                  >
+                    <CrashLoopIcon sx={{ fontSize: 12 }} />
+                    {t('solution:software.states.CrashLoop')}
+                  </Box>
+                  <Typography noWrap sx={{ fontSize: fs.label, fontWeight: 600, minWidth: 0 }}>
+                    {row.robot ? `${row.host} · ${row.robot}` : row.host}
+                  </Typography>
+                </Stack>
+                <Typography sx={{ fontSize: fs.help, color: 'text.secondary' }}>
+                  {t('alarm.software.crashLoop', { package: row.packageName, version: row.version })}
+                </Typography>
+              </Stack>
+            );
+          })}
+        </Stack>
+      )}
     </Stack>
   );
 }
