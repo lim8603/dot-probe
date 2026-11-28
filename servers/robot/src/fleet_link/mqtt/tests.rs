@@ -1623,11 +1623,11 @@ fn a_cancel_taken_after_a_door_keeps_the_robot_from_driving_on_past_it() {
     );
 
     let seat = seat_of(link, &process);
-    let cancel =interrupt(pb::InterruptKind::CancelTask, &task(1)).encode_to_vec();
+    let cancel = interrupt(pb::InterruptKind::CancelTask, &task(1)).encode_to_vec();
     runtime.block_on(seat.on_interrupt(&cancel));
     assert!(!seat.link().on(job.run), "the cancel ended the task");
 
-    let drove_on = runtime.block_on(seat.drive_past_door(job.run, leg));
+    let drove_on = runtime.block_on(seat.drive_past_door(job.run, leg, &mut None));
     assert!(matches!(drove_on, Ok(false)), "no drive on past the door");
     let mut duty = process.async_handle.duty_rx.clone();
     let path = runtime.block_on(async {
@@ -1641,13 +1641,18 @@ fn a_cancel_taken_after_a_door_keeps_the_robot_from_driving_on_past_it() {
 
 /// A seat on `link` and `process`, its client never connected.
 fn seat_of(link: Link, process: &RobotProcess) -> Arc<Seat> {
+    seat_on(link, feed_of(process, Keeps::default()))
+}
+
+/// A seat on `link` and `feed`, its client never connected.
+fn seat_on(link: Link, feed: RobotFeed) -> Arc<Seat> {
     let (client, _eventloop) =
         rumqttc::AsyncClient::new(rumqttc::MqttOptions::new("seat", "127.0.0.1", 1), 32);
     let (_up, up_seen) = tokio::sync::watch::channel(false);
     Arc::new(Seat {
         link: Mutex::new(link),
         client,
-        feed: feed_of(process, Keeps::default()),
+        feed,
         tls: None,
         alarms: Mutex::new(FrameAlarms::default()),
         counters_sent: Mutex::new(None),
@@ -1750,6 +1755,99 @@ fn a_handovers_emergency_stop_brakes_as_received_for_this_boot_only() {
         "a handover for this boot brakes the robot as received"
     );
     runtime.block_on(process.shutdown()).unwrap();
+}
+
+/// A stop asked for just after the runtime finished a task's path, before the
+/// task's worker read that end, waits until the worker has kept the task as done:
+/// the next start reports it done, not lost.
+#[test]
+fn a_stop_waits_for_the_end_of_a_path_the_worker_has_yet_to_read_and_keeps_it() {
+    use crate::kept_frontier::{FrontierFile, take_back};
+    use prost::Message as _;
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let _inside = runtime.enter();
+    let on = layout(2.0);
+    let dir = std::env::temp_dir().join(format!("probe-kept-work-unread-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = FrontierFile::in_dir(&dir);
+    let (process, mut link) = process_and_link(Uuid::new_v4(), Some(&on), |_| {});
+    let mut feed = feed_of(&process, Keeps::default());
+    let keeper = Arc::new(take_back(file.clone(), &mut link, |_| {}));
+    feed.kept = Some(Arc::clone(&keeper));
+    let seat = seat_on(link, feed);
+    runtime
+        .block_on(process.send_command(ControlCommand::Initialize))
+        .unwrap();
+    started(&runtime, &process);
+
+    let task = Uuid::new_v4();
+    let dispatch = pb::DispatchRequest {
+        task_id: task.to_string(),
+        task_type: "navigate".into(),
+        mission_id: Uuid::new_v4().to_string(),
+        attempt: 1,
+        route: vec!["A".into(), "B".into()],
+        layout: Some(pb::LayoutRef {
+            map: on.0.map.clone(),
+            hash: on.0.hash.clone(),
+        }),
+        ..pb::DispatchRequest::default()
+    }
+    .encode_to_vec();
+    let mut events = process.async_handle.subscribe_events();
+    // The task's worker is spawned on a runtime of its own, which runs only while
+    // the test drives it: until then the worker reads nothing.
+    let worker = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    worker.block_on(seat.on_dispatch(&dispatch));
+    runtime
+        .block_on(async {
+            tokio::time::timeout(Duration::from_secs(30), async {
+                loop {
+                    if let Ok(probe_robot::runtime::RuntimeEvent::NavigationCompleted { .. }) =
+                        events.recv().await
+                    {
+                        return;
+                    }
+                }
+            })
+            .await
+        })
+        .expect("the runtime finishes the path");
+
+    let stopping = runtime.spawn({
+        let keeper = Arc::clone(&keeper);
+        async move {
+            process.shutdown().await.unwrap();
+            keeper.flush(Duration::from_secs(20)).await
+        }
+    });
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(
+        !stopping.is_finished(),
+        "the stop waits for the worker to read the path's end"
+    );
+    worker
+        .block_on(tokio::time::timeout(Duration::from_secs(30), async {
+            while !stopping.is_finished() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }))
+        .expect("the stop ends once the worker runs");
+    assert!(
+        runtime.block_on(stopping).unwrap(),
+        "the newest record is on disk"
+    );
+    let kept = file.load().expect("a record kept");
+    assert_eq!(
+        kept.completed_tasks,
+        vec![task.to_string()],
+        "the task is kept as done"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// A task the robot finished reaches the fleet from the first frame of its next

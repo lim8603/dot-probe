@@ -61,6 +61,7 @@ use crate::bundle_fetch;
 use crate::dock_marker::DockMarker;
 use crate::door_work::{self, DoorRobot};
 use crate::factory::{DoorSetUp, PortSetUp};
+use crate::kept_frontier::Unsettled;
 use crate::layout_store::Dock;
 use crate::port_work::{self, ChargeStop, DockingModel, Robot};
 
@@ -521,6 +522,12 @@ impl Seat {
         }
     }
 
+    /// Counts a task's worker the writer waits for at a stop, when the robot keeps
+    /// its work.
+    fn unsettled(&self) -> Option<Unsettled> {
+        self.feed.kept.as_ref().map(|keeper| keeper.unsettled())
+    }
+
     /// Wakes every layout fetch that waits out its pause, and every one under way
     /// as it next waits.
     fn wake_fetches(&self) {
@@ -830,7 +837,10 @@ impl Seat {
                 }
             }
             self.report();
-            tokio::spawn(Arc::clone(self).run(*job, started, events));
+            // Held before the worker first runs: a stop asked for meanwhile waits
+            // for the path's end it is to read.
+            let unsettled = self.unsettled();
+            tokio::spawn(Arc::clone(self).run(*job, started, events, unsettled));
         }
     }
 
@@ -917,11 +927,16 @@ impl Seat {
     /// Carries task `job` out to its end, unless the robot leaves it first: its
     /// path, `started` already if any and watched from `events`, then the
     /// handshake at its end.
+    ///
+    /// `unsettled` is held while the worker reads what the runtime says of a path
+    /// and acts on its end, so a stop asked for keeps that end on disk; it is let
+    /// go before a door, a wait for the route's release or a handshake.
     async fn run(
         self: Arc<Self>,
         job: Job,
         started: bool,
         events: broadcast::Receiver<RuntimeEvent>,
+        mut unsettled: Option<Unsettled>,
     ) {
         let run = job.run;
         let driven = if !started {
@@ -937,6 +952,7 @@ impl Seat {
                 run,
                 job.path_id,
                 marker,
+                &mut unsettled,
             )
             .await
             {
@@ -958,12 +974,13 @@ impl Seat {
             }
         };
         let driven = match driven {
-            Ok(()) if !job.doors.is_empty() => self.pass_doors(run, &job).await,
+            Ok(()) if !job.doors.is_empty() => self.pass_doors(run, &job, &mut unsettled).await,
             driven => driven,
         };
         let ended = match (driven, job.equipment.as_ref().zip(job.dock.as_ref())) {
             // A robot that left the take while it waited has no work to do there.
             (Ok(()), Some((step, dock))) => {
+                unsettled = None;
                 if self.wait_released(run, job.last_node).await {
                     self.work_at_port(run, step, dock, job.stays).await
                 } else {
@@ -1006,6 +1023,7 @@ impl Seat {
                 );
                 if let Some(ended) = ended {
                     self.report();
+                    drop(unsettled);
                     self.send(event_topic(self.robot()), &ended).await;
                 }
             }
@@ -1037,8 +1055,14 @@ impl Seat {
     /// the robot drives on; a pass called off ends the task as cancelled once the
     /// robot stands clear of the door; one that fails ends it with the door's
     /// failure. Returns `Ok` early when the robot left the take. See ADR-102.
-    async fn pass_doors(self: &Arc<Self>, run: Run, job: &Job) -> Result<(), Ending> {
+    async fn pass_doors(
+        self: &Arc<Self>,
+        run: Run,
+        job: &Job,
+        unsettled: &mut Option<Unsettled>,
+    ) -> Result<(), Ending> {
         for leg in &job.doors {
+            *unsettled = None;
             if !self.wait_released(run, leg.after).await {
                 return Ok(());
             }
@@ -1108,7 +1132,9 @@ impl Seat {
             if call_off.load(std::sync::atomic::Ordering::Acquire) {
                 return Err(Ending::of(CANCELLED));
             }
-            if !drives_on || (!leg.then.is_empty() && !self.drive_past_door(run, leg).await?) {
+            if !drives_on
+                || (!leg.then.is_empty() && !self.drive_past_door(run, leg, unsettled).await?)
+            {
                 return Ok(());
             }
         }
@@ -1116,9 +1142,16 @@ impl Seat {
     }
 
     /// Drives take `run` along the route past the door of `leg`. Returns whether the
-    /// robot drove it to its end; `false` once it left the take on the way.
-    async fn drive_past_door(&self, run: Run, leg: &DoorLeg) -> Result<bool, Ending> {
+    /// robot drove it to its end; `false` once it left the take on the way. Holds
+    /// `unsettled` from the start, for the path's end the worker is to act on.
+    async fn drive_past_door(
+        &self,
+        run: Run,
+        leg: &DoorLeg,
+        unsettled: &mut Option<Unsettled>,
+    ) -> Result<bool, Ending> {
         let path = Uuid::new_v4();
+        *unsettled = self.unsettled();
         let order = self.order.lock().await;
         let released = {
             let mut link = self.link();
@@ -1144,7 +1177,17 @@ impl Seat {
         drop(order);
         self.report();
         let marker = self.feed.dock_marker.as_ref();
-        match watch_path(&self.link, &self.feed.duty, events, run, path, marker).await {
+        match watch_path(
+            &self.link,
+            &self.feed.duty,
+            events,
+            run,
+            path,
+            marker,
+            unsettled,
+        )
+        .await
+        {
             Ok(Driven::Completed { .. }) => {
                 self.link().path_driven(run);
                 Ok(true)
@@ -1372,6 +1415,11 @@ pub(super) fn marker_writes(link: &Link, run: Run, marker: Option<&DockMarker>) 
 /// begun: a take begins only under that lock, and its docking writes the marker
 /// after, so the count cannot be that docking's. Counted after the lock is let go,
 /// a stalled watcher could read the next docking's count and remove its marker.
+///
+/// Once the runtime is gone and every event it sent is read, the path neither ends
+/// nor fails: the process is stopping. The watch lets `unsettled` go and waits on
+/// nothing until the process ends, so no failure is made up and kept as the
+/// robot's last.
 pub(super) async fn watch_path(
     link: &Mutex<Link>,
     duty: &watch::Receiver<DutySample>,
@@ -1379,6 +1427,7 @@ pub(super) async fn watch_path(
     run: Run,
     path: Uuid,
     marker: Option<&DockMarker>,
+    unsettled: &mut Option<Unsettled>,
 ) -> Result<Driven, &'static str> {
     let started = Instant::now();
     let mut taken_up = false;
@@ -1408,7 +1457,11 @@ pub(super) async fn watch_path(
                     return Err(CANCELLED);
                 }
                 Ok(_) | Err(broadcast::error::TryRecvError::Lagged(_)) => {}
-                Err(_) => break,
+                Err(broadcast::error::TryRecvError::Closed) => {
+                    *unsettled = None;
+                    return std::future::pending().await;
+                }
+                Err(broadcast::error::TryRecvError::Empty) => break,
             }
         }
         let on_it = duty.borrow().task == Some(path);

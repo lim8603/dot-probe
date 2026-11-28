@@ -1213,7 +1213,8 @@ async fn a_path_that_ends_before_its_watcher_first_looks_still_ends_as_it_did() 
         events_tx.send(ending).unwrap();
         let link = std::sync::Mutex::new(link);
         assert_eq!(
-            super::mqtt::watch_path(&link, &duty, events, job.run, job.path_id, None).await,
+            super::mqtt::watch_path(&link, &duty, events, job.run, job.path_id, None, &mut None)
+                .await,
             expected
         );
     }
@@ -1242,7 +1243,7 @@ async fn a_path_the_runtime_takes_up_late_is_driven_not_refused() {
     });
     let link = std::sync::Mutex::new(link);
     assert_eq!(
-        super::mqtt::watch_path(&link, &duty, events, job.run, path, None).await,
+        super::mqtt::watch_path(&link, &duty, events, job.run, path, None, &mut None).await,
         Ok(super::mqtt::Driven::Completed {
             marker_writes: None
         })

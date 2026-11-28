@@ -350,7 +350,10 @@ async fn bridge_task(mut bridge: AsyncBridge, shutdown: crate::thread::ShutdownS
             }
             // Periodic: retry a held command, drain sync events → async broadcast
             _ = interval.tick() => {
-                if shutdown.is_triggered() {
+                // Ends once the control loop has ended too: an event of a tick it
+                // ran after the stop was asked for, a path it finished then among
+                // them, still reaches the subscribers.
+                if shutdown.is_triggered() && bridge.link.events.0.is_abandoned() {
                     break;
                 }
 
@@ -534,6 +537,44 @@ mod tests {
         assert!(matches!(evt, RuntimeEvent::NavigationCompleted { task_id: t } if t == task_id));
 
         shutdown.trigger();
+    }
+
+    /// An event the control loop sends after the stop was asked for, on a tick it
+    /// ran still, reaches the subscribers: the bridge ends only with the loop.
+    #[tokio::test]
+    async fn an_event_of_the_control_loops_last_tick_reaches_the_subscribers() {
+        let (link, mut ends) = control_link();
+        let shutdown = crate::thread::ShutdownSignal::new();
+        let handle = spawn(
+            AsyncBridgeConfig::default(),
+            link,
+            inputs(),
+            shutdown.clone(),
+        );
+        let mut event_rx = handle.subscribe_events();
+
+        shutdown.trigger();
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        let task_id = uuid::Uuid::new_v4();
+        ends.events
+            .push(RuntimeEvent::NavigationCompleted { task_id })
+            .unwrap();
+        drop(ends);
+
+        let evt = tokio::time::timeout(std::time::Duration::from_secs(2), event_rx.recv())
+            .await
+            .expect("the bridge passes the event on or ends");
+        assert!(
+            matches!(evt, Ok(RuntimeEvent::NavigationCompleted { task_id: t }) if t == task_id),
+            "the last tick's event, got {evt:?}"
+        );
+        assert!(
+            matches!(
+                event_rx.recv().await,
+                Err(broadcast::error::RecvError::Closed)
+            ),
+            "the bridge ends with the loop"
+        );
     }
 
     #[tokio::test]
