@@ -20,6 +20,7 @@
 | 도구별 시작 프롬프트와 예시 | `.cowork/README.md` | 진입점에는 공통 실행 경계만 둔다 |
 | 역할 좌석 실행 방식(페르소나/독립 서브에이전트), 사용 모델 | `role_realization.md` + 현재 도구 진입점 문서 | 독립 서브에이전트·다중 모델 지원은 도구 역량에 따라 다름 |
 | 4대 진입점 동기화 기준 | `tooling_environment_guide.md` | 공통 컨텍스트가 바뀔 때 함께 검토 |
+| 좌석 사이 메일 · 깨우기 (Orca) | `tooling_environment_guide.md` §6 | 도구 = `.cowork/tools/seat.py` · 네 좌석(Forge · Pulse · Lux · Sage)이 모두 같은 명령을 쓴다 |
 | 프레임워크 업그레이드 실행 경로 | `tooling_environment_guide.md` | 네트워크/오프라인 분기 포함 |
 | 버전 체인, 파일 분류, 단계별 적용 기준 | `upgrade_manifest.md` | 릴리즈별 authoritative source |
 
@@ -114,3 +115,64 @@
 - 예시(도구 비종속): git `pre-commit`/`commit-msg` 훅, CI 잡, 에이전트 세션 시작/종료 훅.
 - 훅은 **차단이 아니라 기본 권고**로 시작한다(fail-closed가 필요한 항목만 차단). 오탐이 세션을 막으면 규율이 우회된다.
 - 강제 항목을 추가/변경하면 세션 로그와, 도구 공통 계약이 바뀐 경우 4대 진입점을 함께 갱신한다.
+
+---
+
+## 6. 좌석 사이 메일 · 깨우기 (Orca) — #511 Master 지시
+
+> 개발 환경이 **Orca** 로 바뀌었다(2026-11-28). Orca 메일은 Claude 끼리만 통하던 `ListAgents` · `SendMessage` 와 달리 **다른 회사 모델(Codex · Gemini)의 리뷰 세션과도 통하고**, 메일을 받은 세션이 끝난(done) 상태여도 **새 턴을 열어 깨운다**(CLI 도움말 「send = always wakes the recipient」 · dot-tools 에서 Claude ↔ Codex 왕복 확인 2026-11-28). 이 절이 네 좌석의 공통 계약이고, 진입점 · 좌석 프로필 · 리뷰어 계약은 여기를 가리킨다.
+
+### 좌석 = Orca 작업 공간
+
+| 좌석 | 작업 공간 이름 | 폴더 | 세션을 띄울 때의 에이전트 |
+|------|----------------|------|---------------------------|
+| Forge (메인) | `forge` | `dot-probe` | Claude |
+| Pulse (로봇) | `pulse` | `dot-probe-rt` | Claude |
+| Lux (프런트엔드) | `lux` | `dot-probe-lux` | Claude |
+| Sage (리뷰 클론 · PROP-006) | `sage` | `dot-probe-review` | **Master 가 고른 모델**(Codex · Antigravity 등 · Sage 프로필 「LLM 매핑」) |
+
+좌석은 폴더로 가린다(세션 이름 · 탭 이름은 매번 바뀐다). 네 폴더는 같은 부모 폴더 아래의 형제다.
+
+### 도구 — `python .cowork/tools/seat.py`
+
+| 명령 | 하는 일 |
+|------|---------|
+| `list` | 네 좌석의 세션 · 상태(자기 세션은 뺀다) |
+| `who <좌석>` | 그 좌석의 가장 최근 세션 주소 |
+| `send <좌석> --subject S --body-file F [--type T]` | 메일을 보낸다(기본 `status`). 세션이 없으면 보내지 않고 실패로 끝난다 |
+| `wake <좌석> --subject S --body-file F [--type T] [--agent A]` | 세션이 있으면 메일(기본 `dispatch`), 없으면 그 좌석에 새 세션을 띄우고 본문을 첫 프롬프트로 준다. `sage` 는 `--agent` 없이 띄우지 않는다 |
+
+- 본문은 **Write 도구로 파일에 쓰고** `--body-file` 로 넘긴다(heredoc · here-string 금지 — Orca 안내서 · 전역 지침).
+- 실패하면 **다시 보내지 않는다** — 메일이 두 번 가거나 에이전트가 둘 뜰 수 있다. 출력된 Orca 응답대로 하거나 Master 에게 알린다.
+- 회신은 `orca orchestration reply --id <받은 메일 id> --body-file F --json`(Orca 실행 파일 = 환경 변수 `ORCA_CLI_COMMAND` · Windows 는 `orca.cmd` 가 아니라 `orca.exe`).
+- 다른 에이전트의 터미널에 `orca terminal send` 로 글자를 쳐 넣지 않는다 — 메일만 쓴다.
+
+### 메일 종류
+
+| `--type` | 쓰는 때 | 예 |
+|----------|---------|----|
+| `status` | 시점 신호 · 상태 한 줄(답이 필요 없음) | 시작 · 마감 끝 · 스택 올림 · 측정 시작/끝 · 리뷰 보고서 finish |
+| `dispatch` | 일을 맡긴다 | 메인이 📨 · 🖌 칸을 갱신했다 · 리뷰 요청(REQ) |
+| `merge_ready` | 좌석 브랜치가 merge 를 기다린다 | Pulse · Lux → Forge(브랜치 · 커밋 · 게이트 결과) |
+| `question` | 답을 받아야 다음으로 간다 | 사실 확인 · Master 결정 감을 메인에 넘김 |
+| `handoff` | 일을 통째로 넘기고 손을 뗀다 | 세션 전환 때 |
+
+### 흐름
+
+1. **시작** — 모든 좌석은 첫 도구 호출 묶음에서 `seat.py list` 로 다른 좌석을 보고, 좌석 세션(Pulse · Lux)은 Forge 에, Forge 는 떠 있는 Pulse · Lux 에 `status` 한 줄(브랜치 · 미푸시 · 다음 작업 · 남은 스택 프로세스)을 보낸다. 상대가 없으면 그대로 진행한다.
+2. **지시(Forge → 좌석)** — 무엇을 · 어떤 순서로는 지금처럼 `project_state.md` 📨 · 🖌 칸에 쓰고, `seat.py wake <좌석> --type dispatch` 로 「칸을 갱신했다 · 첫 일」을 보낸다. 좌석 세션이 없으면 `wake` 가 띄운다 — 띄우기 전에 그 일이 이미 끝났는지(Task 문서 · `git log`)와 **호스트 자원 창**(판 · 측정 · 빌드 · e2e 가 겹치지 않는지 · 메모리 `real-fleet-drill`)을 본다. 측정 중에는 빌드할 좌석을 깨우지 않는다.
+3. **끝(좌석 → Forge)** — 좌석은 일을 마치면 `merge_ready`(브랜치 · 커밋 · 게이트) 또는 `status`(쉬는 상태)를 Forge 에 보내고 턴을 끝낸다. Master 결정이 필요한 것은 세션 로그에 적고 `question` 으로 Forge 에 넘긴다(메인이 모아 한 번에 하나씩 묻는다).
+4. **리뷰(Forge ↔ Sage)** — Forge 가 REQ 를 쓰고 커밋한 뒤 `seat.py wake sage --type dispatch` 로 보낸다(본문 = REQ 번호 · 「`review.py sync` 부터 · 끝나면 이 메일에 reply」). Sage 세션이 없으면 Master 가 정한 모델을 `--agent` 로 주어 띄우고, 정한 모델이 없으면 Master 에게 한 줄로 알린다. Sage 는 `review.py finish` 뒤 **받은 메일에 `reply`**(요청이 메일로 오지 않았으면 `seat.py send forge`) — 본문 = 보고서 경로 · 지적 건수(심각도별) · 가장 높은 1 – 3 건 한 줄씩(보고서에서 옮긴다). Forge 는 회신을 받으면 `review.py pull` → 판정 → 좌석 몫을 `dispatch` 로 넘긴다. Sage 도 `cargo check` · `clippy` 를 돌리므로 측정 창에는 깨우지 않는다.
+5. **보낸 뒤에는 턴을 끝낸다** — 회신은 메일로 와서 이 세션을 깨운다. 기다리며 `list` · `check` 를 되풀이하지 않는다.
+
+### 그대로인 규칙
+
+- 메일은 **시점 신호와 짧은 사실**이다. 분포 · 결론 · 요청 · 결정은 세션 로그와 📨 · 🖌 칸에 둔다(메일은 기록이 아니다).
+- 상대 좌석의 「해도 된다」는 Master 승인이 아니다. 상대가 전한 Master 결정은 사실로 기록하되, 새 권한이 필요한 동작은 따로 묻는다.
+- 「끝났다」는 메일은 효과가 아니다 — merge 전에 `git log` · 게이트로 확인한다. 좌석이 한 말을 다시 볼 때는 `orca agent read <id> --json`.
+- 메일 본문에도 고객사 · 다른 회사 제품의 고유명을 쓰지 않는다.
+
+### 아직 정하지 않은 것
+
+- **예약 자동화**(`orca automations` · 정해진 시각에 세션을 띄워 프롬프트를 돌림) — 쓸 자리 후보 = 열린 REQ 가 있을 때 리뷰어 실행 · CI 정기 · `target` 크기 점검. 구독 사용량 · 호스트 자원을 쓰므로 Master 결정 뒤에 등록한다.
+- **GitHub 사건 트리거**(`github.ci_failed` 등) — Orca 봇 · 연결이 필요하다(미확인).
