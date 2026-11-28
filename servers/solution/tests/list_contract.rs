@@ -53,6 +53,41 @@ async fn create_equipment(app: &Router, name: &str) -> String {
     created["id"].as_str().unwrap().to_owned()
 }
 
+/// Names sort by the value of their digits across pages, as people read them:
+/// 2, 9, 10, not 10, 2, 9.
+#[tokio::test]
+async fn names_sort_by_their_numbers_across_pages() {
+    let Some(app) = router().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let prefix = format!("ns-{}", &Uuid::new_v4().to_string()[..8]);
+    for n in ["10", "2", "9"] {
+        create_equipment(&app, &format!("{prefix}-{n}")).await;
+    }
+    let mut names = Vec::new();
+    for page in 0..3 {
+        let uri = format!(
+            "/api/v1/equipments?page={page}&page_size=1&sort=name:asc&filter[name]={prefix}"
+        );
+        let (status, _, body) = send(&app, "GET", &uri, None, None).await;
+        assert_eq!(status, StatusCode::OK, "body = {body}");
+        names.push(body["items"][0]["name"].as_str().unwrap().to_owned());
+    }
+    assert_eq!(
+        names,
+        [
+            format!("{prefix}-2"),
+            format!("{prefix}-9"),
+            format!("{prefix}-10")
+        ]
+    );
+
+    let uri = format!("/api/v1/equipments?page_size=100&sort=name:desc&filter[name]={prefix}");
+    let (_, _, desc) = send(&app, "GET", &uri, None, None).await;
+    assert_eq!(desc["items"][0]["name"], format!("{prefix}-10"));
+}
+
 #[tokio::test]
 async fn pagination_sort_and_filter() {
     let Some(app) = router().await else {

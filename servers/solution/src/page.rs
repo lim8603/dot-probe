@@ -256,11 +256,11 @@ impl ListSpec {
         Ok(())
     }
 
-    fn order_by(&self, params: &PageParams) -> ApiResult<String> {
-        // Default order is `created_at`; `id` breaks ties so pages are stable under
-        // equal timestamps.
+    /// The whitelisted column `sort=` asks for and whether ascending, or `None`
+    /// for the default order.
+    fn sort_column(&self, params: &PageParams) -> ApiResult<Option<(&'static str, bool)>> {
         let Some((field, ascending)) = &params.sort else {
-            return Ok(" ORDER BY created_at ASC, id ASC".to_owned());
+            return Ok(None);
         };
         let col = if *field == "created_at" {
             "created_at"
@@ -271,9 +271,63 @@ impl ListSpec {
                 .copied()
                 .ok_or_else(|| ApiError::BadRequest(format!("unknown sort field: {field}")))?
         };
-        let dir = if *ascending { "ASC" } else { "DESC" };
-        Ok(format!(" ORDER BY {col} {dir}, id ASC"))
+        Ok(Some((col, *ascending)))
     }
+}
+
+/// The collation text columns sort in: digits by their value. Created by
+/// migration 0007.
+const NATURAL_COLLATION: &str = "probe_natural";
+
+/// The `ORDER BY` clause for `sort`, text columns in [`NATURAL_COLLATION`].
+///
+/// The default order is `created_at`; `id` breaks ties so pages are stable
+/// under equal values. A collation applies to text only: on a timestamp, a
+/// number or a uuid the database refuses it, hence `text`.
+fn order_clause(sort: Option<(&'static str, bool)>, text: bool) -> String {
+    let Some((col, ascending)) = sort else {
+        return " ORDER BY created_at ASC, id ASC".to_owned();
+    };
+    let dir = if ascending { "ASC" } else { "DESC" };
+    if text {
+        format!(" ORDER BY {col} COLLATE {NATURAL_COLLATION} {dir}, id ASC")
+    } else {
+        format!(" ORDER BY {col} {dir}, id ASC")
+    }
+}
+
+/// Which `(table, column)` pairs are text, as the catalogue answered once.
+static TEXT_COLUMNS: std::sync::LazyLock<
+    std::sync::Mutex<HashMap<(&'static str, &'static str), bool>>,
+> = std::sync::LazyLock::new(Default::default);
+
+/// Whether `col` of `table` (a table or a view) holds text, read from the
+/// catalogue and remembered: the whitelists name columns, not their types,
+/// and a type written beside each would drift from the schema.
+async fn is_text(pool: &PgPool, table: &'static str, col: &'static str) -> ApiResult<bool> {
+    let known = TEXT_COLUMNS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(&(table, col))
+        .copied();
+    if let Some(text) = known {
+        return Ok(text);
+    }
+    let bare = table.rsplit('.').next().unwrap_or(table);
+    let text: bool = sqlx::query_scalar(
+        "SELECT COALESCE(bool_or(data_type IN ('text', 'character varying', 'character')), false) \
+         FROM information_schema.columns \
+         WHERE table_schema = ANY (current_schemas(false)) AND table_name = $1 AND column_name = $2",
+    )
+    .bind(bare)
+    .bind(col)
+    .fetch_one(pool)
+    .await?;
+    TEXT_COLUMNS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert((table, col), text);
+    Ok(text)
 }
 
 /// Run the whitelisted count + select pair and wrap the rows in a [`Paged`].
@@ -301,6 +355,12 @@ where
         .checked_mul(params.page_size)
         .ok_or_else(|| ApiError::BadRequest(format!("page out of range: {}", params.page)))?;
 
+    let sort = spec.sort_column(params)?;
+    let text = match sort {
+        Some((col, _)) => is_text(pool, spec.table, col).await?,
+        None => false,
+    };
+
     let mut count_qb = QueryBuilder::<Postgres>::new("SELECT COUNT(*) FROM ");
     count_qb.push(spec.table);
     spec.push_where(&mut count_qb, params, scope)?;
@@ -309,7 +369,7 @@ where
     let mut qb = QueryBuilder::<Postgres>::new("SELECT * FROM ");
     qb.push(spec.table);
     spec.push_where(&mut qb, params, scope)?;
-    qb.push(spec.order_by(params)?);
+    qb.push(order_clause(sort, text));
     qb.push(" LIMIT ")
         .push_bind(params.page_size)
         .push(" OFFSET ")
@@ -531,7 +591,7 @@ mod tests {
             sort: Some(("evil; DROP TABLE".to_owned(), true)),
             ..PageParams::default()
         };
-        assert!(TEST_SPEC.order_by(&bad_sort).is_err());
+        assert!(TEST_SPEC.sort_column(&bad_sort).is_err());
 
         let mut qb = QueryBuilder::<Postgres>::new("SELECT 1 FROM t");
         let bad_filter = PageParams {
@@ -539,6 +599,24 @@ mod tests {
             ..PageParams::default()
         };
         assert!(TEST_SPEC.push_where(&mut qb, &bad_filter, None).is_err());
+    }
+
+    /// Text sorts in the natural collation, anything else as it is, and `id`
+    /// breaks ties either way.
+    #[test]
+    fn only_text_sorts_in_the_natural_collation() {
+        assert_eq!(
+            order_clause(Some(("name", true)), true),
+            " ORDER BY name COLLATE probe_natural ASC, id ASC"
+        );
+        assert_eq!(
+            order_clause(Some(("updated_at", false)), false),
+            " ORDER BY updated_at DESC, id ASC"
+        );
+        assert_eq!(
+            order_clause(None, false),
+            " ORDER BY created_at ASC, id ASC"
+        );
     }
 
     /// Typed exact filters: malformed uuid/bool values are a 400 instead of a
