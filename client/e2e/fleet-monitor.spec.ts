@@ -2072,6 +2072,20 @@ test('monitor header - the strip shows only metrics no other surface shows', asy
   await custom.press('Escape');
   await expect(custom).toBeHidden();
   await expect(page.locator('[data-kpi="rate"]')).toContainText(label(ko.strip.minutes.replace('{{n}}', '90')));
+
+  // Tab moves between the field and the apply button, and Tab past the button leaves the menu, as on
+  // a menu item, without choosing the typed window.
+  await page.locator('[data-kpi="rate"]').click();
+  await custom.fill('45');
+  const apply = page.getByRole('button', { name: ko.strip.rateApply });
+  await custom.press('Tab');
+  await expect(apply).toBeFocused();
+  await apply.press('Shift+Tab');
+  await expect(custom).toBeFocused();
+  await custom.press('Tab');
+  await apply.press('Tab');
+  await expect(custom).toBeHidden();
+  await expect(page.locator('[data-kpi="rate"]')).toContainText(label(ko.strip.minutes.replace('{{n}}', '90')));
 });
 
 test('monitor header - a standing alarm of Danger and above takes over the strip', async ({
