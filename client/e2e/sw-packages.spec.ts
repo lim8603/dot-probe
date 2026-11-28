@@ -271,7 +271,7 @@ test('software instance: a crash loop stands in the alarm tab under the Solution
 
 test('software instance: an unanswered crash loop ask reads as unknown, not as none', async ({ page }) => {
   await page.route(
-    (url) => url.pathname === '/api/v1/sw-instances' && url.searchParams.get('state') === 'CrashLoop',
+    (url) => url.pathname === '/api/v1/sw-instances' && url.searchParams.get('filter[state]') === 'CrashLoop',
     (route) => route.fulfill({ status: 503, body: '' }),
   );
   await page.goto('/master/users');
