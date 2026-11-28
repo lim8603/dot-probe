@@ -351,7 +351,9 @@ async fn a_resend_after_a_restart_gets_the_first_receipt() {
     let again = submit(&run(&after), transport(&ext, "B")).await;
     assert!(again.success, "{}", again.error_message);
     assert_eq!(again.order_id, first.order_id);
-    assert_eq!(after.counts(), (0, 0), "the next run hands nothing on");
+    // Unfinished, so handed on again for the tick to match against what it
+    // restored, which it takes once; not counted as a new publication.
+    assert_eq!(after.counts(), (0, 1));
     assert_eq!(orders_for(&pool, &ext).await.len(), 1);
 }
 

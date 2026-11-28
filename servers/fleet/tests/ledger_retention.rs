@@ -14,7 +14,9 @@ use std::time::Duration;
 
 use probe_fleet_server::fleet_core::OrderLedgerRow;
 use probe_fleet_server::host_queue::QueuedHost;
-use probe_fleet_server::ledger::{Admission, Ledger};
+use probe_fleet_server::ledger::{
+    Admission, EVENT_CANCEL_REQUESTED, EVENT_ORDER_STATUS, Ledger, Withdrawal,
+};
 use probe_fleet_server::order::{OrderSource, OrderState};
 use probe_fleet_server::{ledger_outbox, ledger_restore, ledger_retention};
 use probe_host_interface::{
@@ -452,4 +454,97 @@ async fn raising_the_retention_does_not_claim_what_a_sweep_took() {
         "an order that ended 8 days ago was swept, yet held from {} days back",
         (now_ms - held) / DAY_MS
     );
+}
+
+/// The same order sent again is answered under the id it is held by, open until
+/// it finishes: an open one is handed on again, a finished one never is.
+#[tokio::test]
+async fn a_resent_order_is_open_until_it_finishes() {
+    let Some(pool) = ledger().await else {
+        return;
+    };
+    let ledger = Ledger::from_pool(pool.clone());
+    let external = external_id();
+    let order_id = recorded(&ledger, &external).await;
+    let copy = HostOrder::new(external.as_str(), "A", "B", "tote").with_order_id(Uuid::new_v4());
+    let resend = || ledger.record_order(&copy, "simulator", "order_simulator", None);
+    assert_eq!(
+        resend().await.unwrap(),
+        Admission::Resubmitted {
+            order_id,
+            open: true
+        }
+    );
+
+    sqlx::query(
+        "UPDATE ledger.orders SET state = 'completed', finished_at = now() WHERE order_id = $1",
+    )
+    .bind(order_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        resend().await.unwrap(),
+        Admission::Resubmitted {
+            order_id,
+            open: false
+        }
+    );
+}
+
+/// A withdrawal request sent again adds no row: it is pending until a tick
+/// carries the first out, and then not. Another request is a new withdrawal,
+/// and an order that ended has nothing to withdraw.
+#[tokio::test]
+async fn a_withdrawal_request_sent_again_is_recognised_by_its_message_id() {
+    let Some(pool) = ledger().await else {
+        return;
+    };
+    let ledger = Ledger::from_pool(pool.clone());
+    let external = external_id();
+    let order_id = recorded(&ledger, &external).await;
+    let withdraw = |message_id: &'static str| {
+        let (ledger, external) = (ledger.clone(), external.clone());
+        async move {
+            ledger
+                .record_withdrawal("simulator", &external, message_id)
+                .await
+                .unwrap()
+        }
+    };
+    assert_eq!(withdraw("m1").await, Withdrawal::Recorded);
+    assert_eq!(withdraw("m1").await, Withdrawal::Repeated { pending: true });
+
+    sqlx::query(
+        "INSERT INTO ledger.order_events (order_id, kind, body) \
+         VALUES ($1, $2, jsonb_build_object('end_reason', 'UpstreamCancel'))",
+    )
+    .bind(order_id)
+    .bind(EVENT_ORDER_STATUS)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        withdraw("m1").await,
+        Withdrawal::Repeated { pending: false }
+    );
+    assert_eq!(withdraw("m2").await, Withdrawal::Recorded);
+    let (rows,): (i64,) = sqlx::query_as(
+        "SELECT count(*) FROM ledger.order_events WHERE order_id = $1 AND kind = $2",
+    )
+    .bind(order_id)
+    .bind(EVENT_CANCEL_REQUESTED)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(rows, 2, "one row per request");
+
+    sqlx::query(
+        "UPDATE ledger.orders SET state = 'cancelled', finished_at = now() WHERE order_id = $1",
+    )
+    .bind(order_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(withdraw("m3").await, Withdrawal::NothingOpen);
 }

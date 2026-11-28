@@ -11,7 +11,7 @@
 use std::time::Duration;
 
 use probe_fleet_server::lease::{self, HeldLease, LeaseLost, LeaseTerms, LoopBeat};
-use probe_fleet_server::ledger::{Admission, Ledger, NOT_THE_HOLDER};
+use probe_fleet_server::ledger::{Admission, Ledger, NOT_THE_HOLDER, Withdrawal};
 use tokio::sync::Mutex;
 use tokio::time::Instant;
 use uuid::Uuid;
@@ -440,11 +440,12 @@ async fn a_fenced_ledger_writes_orders_and_withdrawals_only_under_its_runs_lease
             .unwrap(),
         Admission::Recorded(_)
     ));
-    assert!(
+    assert_eq!(
         fenced
-            .record_withdrawal("simulator", &held.external_id)
+            .record_withdrawal("simulator", &held.external_id, "")
             .await
-            .unwrap()
+            .unwrap(),
+        Withdrawal::Recorded
     );
 
     // Taken on the count `a` last wrote: what `a` would acknowledge is refused.
@@ -463,7 +464,7 @@ async fn a_fenced_ledger_writes_orders_and_withdrawals_only_under_its_runs_lease
         .unwrap_err();
     assert!(refused.to_string().contains(NOT_THE_HOLDER), "{refused}");
     let refused = fenced
-        .record_withdrawal("simulator", &held.external_id)
+        .record_withdrawal("simulator", &held.external_id, "")
         .await
         .unwrap_err();
     assert!(refused.to_string().contains(NOT_THE_HOLDER), "{refused}");

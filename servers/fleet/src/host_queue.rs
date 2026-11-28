@@ -13,7 +13,7 @@
 //! [`FINISHED_KEPT`] do. With a ledger, older ones are answered from there
 //! (ADR-077 ⑧).
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use probe_host_interface::{
@@ -64,6 +64,13 @@ struct State {
     pending: Vec<HostOrder>,
     /// Withdrawals handed in, waiting for the tick to act on them (ADR-034).
     cancelling: Vec<String>,
+    /// Ledger ids handed in and not reported on yet: with `status`, every
+    /// order this run has, so one handed in again is not taken twice.
+    handed: HashSet<uuid::Uuid>,
+    /// Withdrawal requests handed in, as `(external id, message id)`, until
+    /// their order ends: a second withdrawal ends a hold the first put on, so
+    /// one request sent twice is handed in once.
+    withdrawn: HashSet<(String, String)>,
     /// Latest reported status per upstream identifier.
     status: HashMap<String, Published>,
     /// Finished orders in `status`, oldest first, as `(external id, order id)`.
@@ -82,11 +89,14 @@ impl State {
         let repeated = self.status.get(&report.external_id).is_some_and(|held| {
             held.report.order_id == report.order_id && held.report.state.is_final()
         });
+        self.handed.remove(&report.order_id);
         self.status
             .insert(report.external_id.clone(), published.clone());
         if !finished || repeated {
             return;
         }
+        self.withdrawn
+            .retain(|(external_id, _)| *external_id != report.external_id);
         self.finished
             .push_back((report.external_id.clone(), report.order_id));
         while self.finished.len() > FINISHED_KEPT {
@@ -120,11 +130,39 @@ impl QueuedHost {
         }
     }
 
-    /// Hands an order in.
+    /// Hands an order in. An order under a ledger id this run already has is
+    /// left out, and not counted: it was handed in before.
     pub fn submit(&self, order: HostOrder) {
+        if self.hand_in(order) {
+            self.lock().submitted += 1;
+        }
+    }
+
+    /// Hands in again, under its ledger id `order_id`, an order the ledger
+    /// already holds unfinished, for a resend: its first hand-in may have been
+    /// lost, when the call that wrote it ended between the commit and the
+    /// hand-in. Not counted, as the resend
+    /// is not a new publication. The tick takes a ledger id it already has, or
+    /// restored, only once.
+    pub fn submit_again(&self, order: HostOrder, order_id: uuid::Uuid) {
+        self.hand_in(order.with_order_id(order_id));
+    }
+
+    /// Queues `order` unless this run already has its ledger id. Returns
+    /// whether it was queued.
+    fn hand_in(&self, order: HostOrder) -> bool {
         let mut state = self.lock();
-        state.submitted += 1;
+        if let Some(order_id) = order.order_id {
+            let reported = state
+                .status
+                .get(&order.external_id)
+                .is_some_and(|held| held.report.order_id == order_id);
+            if reported || !state.handed.insert(order_id) {
+                return false;
+            }
+        }
         state.pending.push(order);
+        true
     }
 
     /// Hands a withdrawal in.
@@ -133,6 +171,21 @@ impl QueuedHost {
     /// `submitted` would make the reconciliation view's two sides disagree by design.
     pub fn cancel(&self, external_id: impl Into<String>) {
         self.lock().cancelling.push(external_id.into());
+    }
+
+    /// Hands in the withdrawal request `message_id` of `external_id`, once:
+    /// the same request again is left out until the order ends. An empty id
+    /// cannot be told from a new request and is always handed in.
+    pub fn cancel_request(&self, external_id: &str, message_id: &str) {
+        let mut state = self.lock();
+        if !message_id.is_empty()
+            && !state
+                .withdrawn
+                .insert((external_id.to_owned(), message_id.to_owned()))
+        {
+            return;
+        }
+        state.cancelling.push(external_id.to_owned());
     }
 
     /// The latest status the Fleet reported for `external_id`, if any.
@@ -277,6 +330,41 @@ mod tests {
         let mut port = host.clone();
         host.submit(order("O-1"));
         assert_eq!(port.poll_orders().expect("poll").len(), 1);
+    }
+
+    /// An order under a ledger id this run already has, waiting or reported on,
+    /// is handed in once and counted once.
+    #[test]
+    fn a_ledger_order_handed_in_again_is_taken_once() {
+        let host = QueuedHost::new("order-sim", HostSystem::Simulator);
+        let mut port = host.clone();
+        let id = Uuid::new_v4();
+        host.submit(order("O-1").with_order_id(id));
+        host.submit(order("O-1").with_order_id(id));
+        assert_eq!(port.poll_orders().expect("poll").len(), 1);
+        report(&host, "O-1", id, HostOrderState::Processing);
+        host.submit(order("O-1").with_order_id(id));
+        assert!(port.poll_orders().expect("poll").is_empty());
+        assert_eq!(host.counts(), (1, 0));
+    }
+
+    /// A withdrawal request sent twice is handed in once until its order ends;
+    /// another request, or one with no id, is handed in each time.
+    #[test]
+    fn a_withdrawal_request_sent_twice_is_handed_in_once() {
+        let host = QueuedHost::new("order-sim", HostSystem::Simulator);
+        let mut port = host.clone();
+        host.cancel_request("O-1", "m1");
+        host.cancel_request("O-1", "m1");
+        assert_eq!(port.poll_cancellations().expect("poll").len(), 1);
+        host.cancel_request("O-1", "m2");
+        host.cancel_request("O-1", "");
+        host.cancel_request("O-1", "");
+        assert_eq!(port.poll_cancellations().expect("poll").len(), 3);
+
+        report(&host, "O-1", Uuid::new_v4(), HostOrderState::Cancelled);
+        host.cancel_request("O-1", "m1");
+        assert_eq!(port.poll_cancellations().expect("poll").len(), 1);
     }
 
     #[test]

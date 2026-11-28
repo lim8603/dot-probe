@@ -37,6 +37,7 @@ use probe_event::ProbeEvent;
 use probe_event_stream::{EventStream, StreamEvent};
 
 use crate::fleet_core::HistorySink;
+use crate::ledger::Admission;
 use crate::mission::Mission;
 use crate::runtime::{FleetRuntime, HeldAct};
 use crate::snapshot::RobotSnapshot;
@@ -1864,6 +1865,18 @@ fn ledger_not_ready() -> SubmitOrderResponse {
     }
 }
 
+/// The refusal of an order whose external id the ledger already holds for an
+/// order with other content. The held order is untouched.
+fn external_id_conflict() -> SubmitOrderResponse {
+    SubmitOrderResponse {
+        envelope: None,
+        success: false,
+        order_id: String::new(),
+        error_message: EXTERNAL_ID_CONFLICT_MESSAGE.to_owned(),
+        rejection_reason: ProtoRejectionReason::RejectionExternalIdConflict as i32,
+    }
+}
+
 /// Map the proto priority enum onto the domain's plain ordinal.
 fn order_priority(raw: i32) -> u32 {
     u32::try_from(raw.max(0)).unwrap_or(0)
@@ -2173,19 +2186,13 @@ impl OrderService for OrderGrpc {
                     }
                 };
                 match admission {
-                    crate::ledger::Admission::Recorded(_) => self.host.submit(order),
-                    // Already held and handed on: the same receipt, nothing more.
-                    crate::ledger::Admission::Resubmitted(_) => {}
-                    crate::ledger::Admission::Conflict => {
-                        return Ok(Response::new(SubmitOrderResponse {
-                            envelope: None,
-                            success: false,
-                            order_id: String::new(),
-                            error_message: EXTERNAL_ID_CONFLICT_MESSAGE.to_owned(),
-                            rejection_reason: ProtoRejectionReason::RejectionExternalIdConflict
-                                as i32,
-                        }));
-                    }
+                    Admission::Recorded(_) => self.host.submit(order),
+                    Admission::Resubmitted {
+                        order_id,
+                        open: true,
+                    } => self.host.submit_again(order, order_id),
+                    Admission::Resubmitted { open: false, .. } => {}
+                    Admission::Conflict => return Ok(Response::new(external_id_conflict())),
                 }
             }
         }
@@ -2370,6 +2377,11 @@ impl OrderService for OrderGrpc {
         // written before it is acknowledged too, so one the ledger has no
         // unfinished row for is not on its way into the core either: queuing
         // its withdrawal would only leave it waiting there for nothing.
+        // A resend after a lost answer carries the first request's message id:
+        // it is handed in again only while no tick has carried the first out,
+        // and once per run, as a second withdrawal ends a hold the first one
+        // put on the order.
+        let message_id = req.envelope.as_ref().map_or("", |e| e.message_id.as_str());
         let open = match self.intake.current() {
             crate::ledger::Intake::Unavailable | crate::ledger::Intake::Connecting(_) => {
                 return Err(Status::unavailable(LEDGER_UNAVAILABLE_MESSAGE));
@@ -2377,8 +2389,12 @@ impl OrderService for OrderGrpc {
             crate::ledger::Intake::Volatile => true,
             crate::ledger::Intake::Ledger(ledger) => {
                 let system = probe_host_interface::HostInterfacePort::system(&self.host);
-                ledger
-                    .record_withdrawal(&crate::ledger::snake_name(&system), &req.external_id)
+                let withdrawal = ledger
+                    .record_withdrawal(
+                        &crate::ledger::snake_name(&system),
+                        &req.external_id,
+                        message_id,
+                    )
                     .await
                     .map_err(|e| {
                         tracing::warn!(
@@ -2386,11 +2402,16 @@ impl OrderService for OrderGrpc {
                             req.external_id
                         );
                         Status::unavailable(LEDGER_UNAVAILABLE_MESSAGE)
-                    })?
+                    })?;
+                matches!(
+                    withdrawal,
+                    crate::ledger::Withdrawal::Recorded
+                        | crate::ledger::Withdrawal::Repeated { pending: true }
+                )
             }
         };
         if open {
-            self.host.cancel(req.external_id);
+            self.host.cancel_request(&req.external_id, message_id);
         }
         Ok(Response::new(CancelOrderResponse {
             envelope: None,
@@ -4963,7 +4984,7 @@ async fn record_console_order(
         Ok(crate::ledger::Admission::Recorded(_)) => Ok(order),
         // The console mints a fresh external id per submission, so neither can
         // happen; each is answered as the gRPC path would.
-        Ok(crate::ledger::Admission::Resubmitted(order_id)) => {
+        Ok(crate::ledger::Admission::Resubmitted { order_id, .. }) => {
             Err(axum::Json(SubmitOrderReceipt {
                 accepted: true,
                 order_id: Some(order_id.to_string()),

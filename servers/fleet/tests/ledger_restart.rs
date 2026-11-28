@@ -710,11 +710,12 @@ async fn a_ledger_reached_late_carries_out_an_acknowledged_withdrawal() {
         )
         .await
         .unwrap();
-    assert!(
+    assert_eq!(
         ledger
-            .record_withdrawal("simulator", &withdrawn)
+            .record_withdrawal("simulator", &withdrawn, "")
             .await
-            .unwrap()
+            .unwrap(),
+        probe_fleet_server::ledger::Withdrawal::Recorded
     );
 
     let (open, gate) = watch::channel(None);

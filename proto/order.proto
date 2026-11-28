@@ -354,6 +354,11 @@ message OrderStatus {
   EquipmentFailure equipment_failure = 12;
 }
 
+// A withdrawal of an order whose payload a robot carries holds the order open
+// for a person; a second withdrawal ends that hold. So a request resent after
+// its answer was lost keeps its `envelope.message_id`: the fleet answers it as
+// the first and does not act on it twice. A new message id is a new request.
+// An empty one cannot be told from a new request.
 message CancelOrderRequest {
   probe.common.MessageEnvelope envelope = 1;
   // The upstream's own identifier — the same one it submitted under. It cannot

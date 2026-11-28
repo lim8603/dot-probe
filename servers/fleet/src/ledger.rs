@@ -283,8 +283,12 @@ impl Ledger {
     /// Record that the upstream asked to withdraw its order `external_id` from
     /// `host_system`, before the request is acknowledged: one answered before a
     /// restart still stands after it (see [`Self::pending_withdrawals`]).
-    /// `false` when no unfinished order has that id, so there is nothing to
-    /// withdraw.
+    ///
+    /// `message_id` is the request's envelope id. A request whose id this order
+    /// already has a withdrawal under is the same request sent again after its
+    /// answer was lost: it is [`Withdrawal::Repeated`] and adds nothing, so it
+    /// cannot end a hold the first one put on the order. An empty id cannot be
+    /// told from a new request and is always recorded.
     ///
     /// # Errors
     ///
@@ -294,24 +298,64 @@ impl Ledger {
         &self,
         host_system: &str,
         external_id: &str,
-    ) -> Result<bool, sqlx::Error> {
+        message_id: &str,
+    ) -> Result<Withdrawal, sqlx::Error> {
         let mut tx = self.pool.begin().await?;
         self.hold_fence(&mut tx).await?;
-        let recorded: Option<(i64,)> = sqlx::query_as(
-            "INSERT INTO ledger.order_events (order_id, kind, body, upstream_sent_at) \
-             SELECT order_id, $3, jsonb_build_object('external_id', external_id), now() \
-               FROM ledger.orders \
+        // Locked so two copies of one request arriving together are judged one
+        // after the other.
+        let open: Option<(Uuid,)> = sqlx::query_as(
+            "SELECT order_id FROM ledger.orders \
               WHERE host_system = $1 AND external_id = $2 \
                 AND finished_at IS NULL AND state <> 'rejected' \
-             RETURNING seq",
+              FOR UPDATE",
         )
         .bind(host_system)
         .bind(external_id)
-        .bind(EVENT_CANCEL_REQUESTED)
         .fetch_optional(&mut *tx)
         .await?;
+        let Some((order_id,)) = open else {
+            tx.commit().await?;
+            return Ok(Withdrawal::NothingOpen);
+        };
+        if !message_id.is_empty() {
+            // Carried out = a status after the request that ends the order, or
+            // holds it, as the upstream's cancel; as in `pending_withdrawals`.
+            let first: Option<(bool,)> = sqlx::query_as(
+                "SELECT NOT EXISTS (SELECT 1 FROM ledger.order_events s \
+                                     WHERE s.order_id = c.order_id AND s.kind = $4 \
+                                       AND s.seq > c.seq \
+                                       AND s.body->>'end_reason' = 'UpstreamCancel') \
+                   FROM ledger.order_events c \
+                  WHERE c.order_id = $1 AND c.kind = $2 AND c.body->>'message_id' = $3 \
+                  ORDER BY c.seq LIMIT 1",
+            )
+            .bind(order_id)
+            .bind(EVENT_CANCEL_REQUESTED)
+            .bind(message_id)
+            .bind(EVENT_ORDER_STATUS)
+            .fetch_optional(&mut *tx)
+            .await?;
+            if let Some((pending,)) = first {
+                tx.commit().await?;
+                return Ok(Withdrawal::Repeated { pending });
+            }
+        }
+        sqlx::query(
+            "INSERT INTO ledger.order_events (order_id, kind, body, upstream_sent_at) \
+             VALUES ($1, $2, \
+                     jsonb_strip_nulls(jsonb_build_object('external_id', $3::text, \
+                                                          'message_id', NULLIF($4, ''))), \
+                     now())",
+        )
+        .bind(order_id)
+        .bind(EVENT_CANCEL_REQUESTED)
+        .bind(external_id)
+        .bind(message_id)
+        .execute(&mut *tx)
+        .await?;
         tx.commit().await?;
-        Ok(recorded.is_some())
+        Ok(Withdrawal::Recorded)
     }
 
     /// The upstream ids of `host_system`'s unfinished orders whose withdrawal
@@ -620,13 +664,38 @@ impl Intake {
 pub enum Admission {
     /// Written now under this id; the caller hands the order to the tick.
     Recorded(Uuid),
-    /// The same order is already held under this id: answer as the first time
-    /// and hand nothing on.
-    Resubmitted(Uuid),
+    /// The same order is already held under this id: answer as the first time.
+    ///
+    /// An order not finished yet is handed on again: the first hand-on may not
+    /// have happened, when the call that wrote it ended between the commit and
+    /// the hand-on, and the tick takes a ledger id it holds only once. A
+    /// finished one is never handed on again: it would run twice.
+    Resubmitted {
+        /// The id the order is held under.
+        order_id: Uuid,
+        /// The order has not reached a final state.
+        open: bool,
+    },
     /// The external id already names an order with different content, held in
     /// any state but `rejected` until retention frees the id. Only this
     /// submission is refused; the held order is untouched.
     Conflict,
+}
+
+/// What [`Ledger::record_withdrawal`] made of a withdrawal request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Withdrawal {
+    /// Written now; the caller hands the withdrawal to the tick.
+    Recorded,
+    /// The same request is already written: answer as the first time.
+    Repeated {
+        /// No tick has carried it out yet, so it may not have reached one: the
+        /// call that wrote it can have ended before handing it on. The caller
+        /// hands it on again, once per request within a run.
+        pending: bool,
+    },
+    /// No unfinished order has that id: there is nothing to withdraw.
+    NothingOpen,
 }
 
 /// Orders that ended alike: one cell of [`Ledger::ending_tally`].
@@ -945,11 +1014,12 @@ impl Ledger {
             }
             tx.rollback().await?;
 
-            let held: Option<(Uuid, Option<serde_json::Value>)> = sqlx::query_as(
+            let held: Option<(Uuid, Option<serde_json::Value>, bool)> = sqlx::query_as(
                 "SELECT o.order_id, \
                         (SELECT e.body FROM ledger.order_events e \
                           WHERE e.order_id = o.order_id AND e.kind = $3 \
-                          ORDER BY e.seq LIMIT 1) \
+                          ORDER BY e.seq LIMIT 1), \
+                        o.finished_at IS NULL \
                    FROM ledger.orders o \
                   WHERE o.host_system = $1 AND o.external_id = $2 AND o.state <> 'rejected'",
             )
@@ -959,8 +1029,11 @@ impl Ledger {
             .fetch_optional(&self.pool)
             .await?;
             match held {
-                Some((held_id, Some(held_body))) if held_body == body => {
-                    return Ok(Admission::Resubmitted(held_id));
+                Some((held_id, Some(held_body), open)) if held_body == body => {
+                    return Ok(Admission::Resubmitted {
+                        order_id: held_id,
+                        open,
+                    });
                 }
                 Some(_) => return Ok(Admission::Conflict),
                 None => {}

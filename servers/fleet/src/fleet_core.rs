@@ -7696,6 +7696,16 @@ impl FleetCore {
             }
         };
         for host_order in polled {
+            // The intake hands a ledger order on again when a resend finds it
+            // unfinished, as its first hand-on may have been lost. One already
+            // here is the same order, not a new one under a taken id: it is left
+            // as it is, and nothing is reported for it.
+            if host_order
+                .order_id
+                .is_some_and(|id| self.holds_order_id(id))
+            {
+                continue;
+            }
             // Report the fate back to the upstream that polled us — the seam the
             // console path does **not** cross (see [`process_order`](Self::process_order)).
             // Keep the id: `process_order` consumes the order.
@@ -8322,6 +8332,19 @@ impl FleetCore {
             ));
         }
         interrupts
+    }
+
+    /// Whether the core holds the order under ledger id `order_id`, taken in or
+    /// restored and waiting to be.
+    fn holds_order_id(&self, order_id: Uuid) -> bool {
+        self.orders
+            .records()
+            .iter()
+            .any(|r| r.order().id().as_uuid() == order_id)
+            || self
+                .restored_intake
+                .iter()
+                .any(|(_, o)| o.order_id == Some(order_id))
     }
 
     /// Whether an order under `external_id` may still be on its way into the
@@ -30380,6 +30403,38 @@ pub(crate) mod tests {
         assert_eq!(core.orders()[0].order().state(), OrderState::Failed);
         let names = event_names(&core);
         assert!(names.contains(&"OrderFailed"), "got {names:?}");
+    }
+
+    /// A ledger order handed on again is the order the core already holds:
+    /// taken in once, and never refused over its own id. One restored and still
+    /// waiting for the fleet to be ready is not refused `FleetNotReady` either,
+    /// as a fresh order would be.
+    #[test]
+    fn a_ledger_order_handed_on_again_is_taken_in_once() {
+        use probe_host_interface::HostOrder;
+
+        let mut core = core_with_world();
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+        core.set_host(Box::new(host.clone()));
+        let minted = Uuid::new_v4();
+        let order = || HostOrder::new("MES-AGAIN", "M", "B", "pallet").with_order_id(minted);
+        core.restore(FleetPersistSnapshot {
+            received: vec![(OrderSource::OrderSimulator, order())],
+            ..FleetPersistSnapshot::default()
+        });
+        host.submit(order());
+        core.begin_tick(&[]);
+        assert!(host.status_of("MES-AGAIN").is_none(), "waits, not refused");
+
+        core.begin_tick(&[input(Uuid::new_v4(), 0.0, 0.0, true)]);
+        host.submit(order());
+        core.begin_tick(&[input(Uuid::new_v4(), 0.0, 0.0, true)]);
+        assert_eq!(core.orders().len(), 1, "taken in once");
+        let report = host
+            .status_of("MES-AGAIN")
+            .expect("the verdict is reported");
+        assert_eq!(report.order_id, minted);
+        assert_eq!(report.state, HostOrderState::Processing);
     }
 
     /// A `JobTemplate` order for a template the fleet was never handed is
