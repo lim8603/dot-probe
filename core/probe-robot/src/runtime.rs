@@ -764,6 +764,44 @@ impl RobotRuntime {
         }
     }
 
+    /// The follower's command `cmd` held to the safety grade's `limit`, which holds the
+    /// speed the robot cruises at and not the steps it slows down by, and whether the
+    /// limit slows the robot.
+    ///
+    /// Where a point ahead holds the command to a planned step below what the leg, its
+    /// bends and the robot's top speed allow ([`PathFollower::planned_ceiling`]), the
+    /// limit is taken at that speed and the command passes under it as it is: the step
+    /// lands on a braking curve laid by distance, and scaled down by the grade's factor
+    /// it asks for a harder slowdown than planned on the held ticks and none on the
+    /// others. Elsewhere, a turn on the spot among them, the limit applies to the
+    /// command itself.
+    ///
+    /// Whether it slows the robot is judged at the cruise as well: judged at the step,
+    /// it would read as slowing on the ticks the braking curve leaves free and not on
+    /// the held ones.
+    fn safe_command(
+        &self,
+        cmd: &VelocityCommand,
+        limit: &SafetySpeedLimit,
+    ) -> (VelocityCommand, bool) {
+        let speed = cmd.ground_speed();
+        let cruise = self.path_follower.planned_ceiling();
+        let braking = self.path_follower.planned_step().is_some();
+        if !(braking && speed > 0.0 && cruise.is_finite() && cruise > speed) {
+            let safe = limit.apply(cmd);
+            return (safe, safe.ground_speed() < speed);
+        }
+        let cruising = cmd.scaled(cruise / speed);
+        let held = limit.apply(&cruising);
+        let axis = |step: f64, top: f64| step.signum() * step.abs().min(top.abs());
+        let safe = VelocityCommand {
+            linear: axis(cmd.linear, held.linear),
+            lateral: axis(cmd.lateral, held.lateral),
+            angular: axis(cmd.angular, held.angular),
+        };
+        (safe, held.ground_speed() < cruising.ground_speed())
+    }
+
     /// Advances the field-set selection toward the motion a protective field stopped
     /// the robot in, while that stop holds it on its path; returns whether it did.
     /// See ADR-079 Am.14.
@@ -1805,8 +1843,7 @@ impl RobotRuntime {
             self.shaper
                 .set_ceiling(confirmed.unwrap_or(f64::INFINITY).min(levels_off));
         }
-        let safe = safety_limit.apply(&cmd);
-        let safety_slows = safe.ground_speed() < cmd.ground_speed();
+        let (safe, safety_slows) = self.safe_command(&cmd, safety_limit);
         let target = cap_ground_speed(&safe, field_cap);
         // A step whose target safety or the fields lowered is no step.
         let lowered = target.ground_speed() < cmd.ground_speed();
@@ -7294,6 +7331,67 @@ mod tests {
         }
         assert_eq!(end, Some(PathEnd::Done), "{attitude:?}, P {period_ms}");
         (departed.unwrap(), past)
+    }
+
+    /// A safety grade holds the speed the robot cruises at, not the steps it slows to
+    /// a stop by: under the warning grade a robot cruising at the grade's 0.7 m/s lands
+    /// on every step its braking curve plans below that, as it does with no grade,
+    /// rather than asked on each held step for half of it.
+    #[test]
+    fn a_safety_grade_holds_the_cruise_and_leaves_the_braking_curve() {
+        let run = |graded: bool| {
+            let table =
+                AlarmTable::catalog().with_grade(codes::BMS_CELL_OV_WARNING, AlarmGrade::Warning);
+            let mut rt = RobotRuntime::new(make_config().with_alarm_table(table));
+            let mut profile = *rt.shaper.profile();
+            profile.linear_jerk = 2.0;
+            rt.shaper.set_profile(profile);
+            rt.initialize().unwrap();
+            rt.start_navigation(
+                &TaskSpec::new(Uuid::nil(), "navigate"),
+                vec![Waypoint::new(8.0, 0.0)],
+            )
+            .unwrap();
+            let mut alarms = ActiveAlarms::NONE;
+            if graded {
+                alarms.raise(codes::BMS_CELL_OV_WARNING);
+            }
+            let (mut steps, mut missed) = (0, Vec::new());
+            for _ in 0..3_000 {
+                let mut done = false;
+                rt.tick_into(20, MotionEnvelope::UNRESTRICTED, &alarms, |e| {
+                    done |= matches!(e, RuntimeEvent::NavigationCompleted { .. });
+                });
+                let speed = rt.current_velocity().ground_speed();
+                // Steps down to the settling speed: the last ones close on the node
+                // at it, and the robot stands from there, the tick the path ends.
+                let settle = crate::path_follower::LegTuning::default().settle_mps;
+                if let Some((step, _)) = rt.path_follower.planned_step()
+                    && !done
+                    && step < 0.7 - 1e-6
+                    && step > settle + 1e-6
+                {
+                    steps += 1;
+                    if (speed - step).abs() > 1e-9 {
+                        missed.push((step, speed));
+                    }
+                }
+                if done {
+                    return (steps, missed);
+                }
+            }
+            panic!("the path never ended");
+        };
+        for graded in [false, true] {
+            let (steps, missed) = run(graded);
+            assert!(steps > 20, "graded {graded}: {steps} steps planned");
+            assert!(
+                missed.is_empty(),
+                "graded {graded}: {} of {steps} steps missed (planned, driven): {:?}",
+                missed.len(),
+                &missed[..missed.len().min(6)]
+            );
+        }
     }
 
     /// A safety grade that slows the robot into a band holds it at the band's low
