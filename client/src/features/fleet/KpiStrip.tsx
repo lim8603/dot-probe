@@ -257,14 +257,22 @@ function RateWindowMenu({
       ))}
       <Divider />
       {/* Keys typed here belong to the field: the menu's own type-to-select would take them.
-          Escape goes on up, as the menu closes on it at its root. */}
+          Escape goes on up, as the menu closes on it at its root, and so does a Tab that leaves the
+          row, which closes the menu as Tab on a menu item does. Tab stays in the row only between
+          the field and an enabled apply button. */}
       <Stack
         direction="row"
         alignItems="center"
         spacing={1}
         sx={{ px: 1.5, py: 0.5 }}
         onKeyDown={(e) => {
-          if (e.key !== 'Escape') e.stopPropagation();
+          if (e.key === 'Escape') return;
+          if (e.key === 'Tab') {
+            const onField = e.target instanceof HTMLInputElement;
+            const withinRow = e.shiftKey ? !onField : onField && valid;
+            if (!withinRow) return;
+          }
+          e.stopPropagation();
         }}
       >
         <TextField

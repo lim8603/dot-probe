@@ -79,6 +79,14 @@ export function inScope(row: object, scope: Record<string, string>): boolean {
 }
 
 /**
+ * The mount filters still in force: a mount filter a person changed or cleared (the user list's
+ * state filter) no longer bounds the list, so it stops judging the kept rows too.
+ */
+export function scopeInEffect(scope: Record<string, string>, filters: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(Object.entries(scope).filter(([key, value]) => filters[key] === value));
+}
+
+/**
  * The page as shown: rows just created that the page does not hold go first, so a row created onto
  * another page stays in view with its detail open instead of seeming to vanish. A kept row the page
  * does hold shows from the page, which is the newer read, and one that left the scope (an instance
@@ -105,9 +113,59 @@ export function refreshKeptRow<T extends { id: string }>(kept: T[], row: T): T[]
   return kept.some((r) => r.id === row.id) ? kept.map((r) => (r.id === row.id ? row : r)) : kept;
 }
 
+/**
+ * Lays a reread of the kept rows over the kept rows as they are now.
+ *
+ * The reread answers late, so only a row left as it was when the reread began (the same object)
+ * takes the reread copy, or goes when the server no longer has it (`null`). A row kept, edited or
+ * removed after the reread began is newer than the reread and stays as it is now.
+ *
+ * @param readFrom - The kept rows when the reread began.
+ * @param reread - The reread copy of each row in `readFrom`, `null` for a row the server no longer has.
+ */
+export function rereadKeptRows<T extends { id: string }>(
+  current: T[],
+  readFrom: T[],
+  reread: ReadonlyMap<string, T | null>,
+): T[] {
+  const before = new Map(readFrom.map((row) => [row.id, row]));
+  return current.flatMap((row) => {
+    if (before.get(row.id) !== row) return [row];
+    const fresh = reread.get(row.id);
+    return fresh ? [fresh] : [];
+  });
+}
+
 const NO_ROWS: never[] = [];
 
 const INITIAL_QUERY: CrudQuery = { page: 0, pageSize: 20, filters: {} };
+
+/**
+ * Initial list state at mount. `filters` are the list's default filters and its scope (a parent or
+ * a state by exact value). `search` holds filters a person had set, restored at mount (a name search
+ * kept across a trip to an editor): they narrow the list as the search box does, so they count as
+ * narrowed and never judge the kept rows, as the server matches a name by part, not by its exact
+ * value.
+ */
+export type InitialListQuery = Partial<CrudQuery> & { search?: Record<string, string> };
+
+/**
+ * Splits the mount state into the first query, the scope and the default filters that do not count
+ * as narrowing (kept as JSON to compare against the query's filters).
+ */
+export function initialListState(initial: InitialListQuery = {}): {
+  query: CrudQuery;
+  scope: Record<string, string>;
+  baseFilters: string;
+} {
+  const { search, ...rest } = initial;
+  const scope = rest.filters ?? {};
+  return {
+    query: { ...INITIAL_QUERY, ...rest, filters: { ...scope, ...search } },
+    scope,
+    baseFilters: JSON.stringify(scope),
+  };
+}
 
 function patchedFilters(
   prev: Record<string, string>,
@@ -141,8 +199,8 @@ export function useCrudResource<T extends { id: string }, TUpsert = Partial<T>>(
    * compile time.
    */
   resource: CrudResource,
-  /** Initial list state override (such as a default filter); read once at mount. */
-  initialQuery?: Partial<CrudQuery>,
+  /** Initial list state (see {@link InitialListQuery}); read once at mount. */
+  initialQuery?: InitialListQuery,
 ): UseCrudResourceResult<T, TUpsert> {
   const { t } = useTranslation('common');
   const dispatch = useAppDispatch();
@@ -150,18 +208,22 @@ export function useCrudResource<T extends { id: string }, TUpsert = Partial<T>>(
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
-  const [query, setQuery] = useState<CrudQuery>({ ...INITIAL_QUERY, ...initialQuery });
-  const [scope] = useState<Record<string, string>>(() => initialQuery?.filters ?? {});
+  const [initial] = useState(() => initialListState(initialQuery));
+  const { scope, baseFilters } = initial;
+  const [query, setQuery] = useState<CrudQuery>(initial.query);
   const [kept, setKept] = useState<KeptRows<T>>(() => ({ query, rows: NO_ROWS }));
   const keptRows = kept.query === query ? kept.rows : NO_ROWS;
-  const items = useMemo(() => withKeptRows(pageItems, keptRows, scope), [pageItems, keptRows, scope]);
+  const effectiveScope = useMemo(() => scopeInEffect(scope, query.filters), [scope, query.filters]);
+  const items = useMemo(
+    () => withKeptRows(pageItems, keptRows, effectiveScope),
+    [pageItems, keptRows, effectiveScope],
+  );
   const keep = useCallback(
     (row: T) =>
       setKept((prev) => ({ query, rows: keepRow(prev.query === query ? prev.rows : NO_ROWS, row) })),
     [query],
   );
   // The default filters are fixed at mount; anything different means a person narrowed the list.
-  const [baseFilters] = useState(() => JSON.stringify(initialQuery?.filters ?? {}));
   const narrowed = JSON.stringify(query.filters) !== baseFilters;
   // Only the latest request updates state, so out-of-order responses are dropped.
   const requestSeq = useRef(0);
@@ -272,11 +334,16 @@ export function useCrudResource<T extends { id: string }, TUpsert = Partial<T>>(
     // kept rows are read again too: a deleted one goes, and one moved out of scope stops showing.
     refresh: useCallback(() => {
       void load();
-      const ids = keptRows.map((row) => row.id);
-      if (ids.length === 0) return;
-      void Promise.all(ids.map((id) => apiClient.get<T>(`${base}/${id}`).catch(() => null))).then((reread) => {
-        const rows = reread.filter((row): row is Awaited<T> => row !== null) as T[];
-        setKept((prev) => (prev.query === query ? { query, rows } : prev));
+      const readFrom = keptRows;
+      if (readFrom.length === 0) return;
+      void Promise.all(
+        readFrom.map((row) => apiClient.get<T>(`${base}/${row.id}`).then(
+          (fresh): [string, T | null] => [row.id, fresh],
+          (): [string, T | null] => [row.id, null],
+        )),
+      ).then((entries) => {
+        const reread = new Map(entries);
+        setKept((prev) => (prev.query === query ? { query, rows: rereadKeptRows(prev.rows, readFrom, reread) } : prev));
       });
     }, [base, keptRows, load, query]),
     getForEdit: useCallback(

@@ -118,12 +118,12 @@ export default function BackgroundsView() {
   const navigate = useNavigate();
   const location = useLocation();
   // Returning from the editor reselects the same row (on the versions tab after a save); read once as
-  // initial state. The list is paged, so the name filter is set too: a row outside the first page
-  // could not be selected.
+  // initial state. The list is paged, so the name search is restored too: a row outside the first
+  // page could not be selected. It is a search the person can clear, not the list's scope.
   const returned = location.state as BackgroundEditorReturn | null;
   const crud = useCrudResource<BackgroundMap, UpsertMap>(
     'maps',
-    returned?.name ? { filters: { name: returned.name } } : undefined,
+    returned?.name ? { search: { name: returned.name } } : undefined,
   );
   const grid = useCrudGridModels(crud);
   const {
