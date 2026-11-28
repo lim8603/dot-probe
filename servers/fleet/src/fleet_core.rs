@@ -17301,6 +17301,9 @@ impl FleetCore {
         // by these events whichever way the robot reports. One never seen running
         // is noted started first, so every completed task has its start.
         for &task_uuid in completed {
+            // The try ended, as on a `TaskCompleted` event: a course change its
+            // cancel made stands.
+            self.settle_course_change(robot_id, task_uuid);
             if self.take_late_ending(robot_id, task_uuid, None) {
                 changed = true;
                 continue;
@@ -27790,6 +27793,23 @@ pub(crate) mod tests {
         core.confirm_dispatch(delivery, carrier);
         core.finish_tick();
         (core, host, carrier, delivery)
+    }
+
+    /// A task the robot reports done over its state stream settles the course
+    /// change its cancel made, as a `TaskCompleted` event does: a cancel of it
+    /// that goes undelivered after does not undo the change.
+    #[test]
+    fn a_task_reported_done_by_state_settles_its_course_change() {
+        let (mut core, _host, carrier, delivery) = transport_past_the_pickup();
+        core.note_course_change(&input(carrier, 20.0, 0.0, true), Some(delivery));
+        assert!(core.changed_at.contains_key(&carrier));
+
+        core.reconcile_mission_progress(carrier, None, None, &[delivery]);
+        core.interrupt_undelivered(carrier, &Interrupt::CancelTask { task_id: delivery });
+        assert!(
+            core.changed_at.contains_key(&carrier),
+            "the change stood once the task ended"
+        );
     }
 
     /// `carrier` reports `events`, the tick runs and ends.

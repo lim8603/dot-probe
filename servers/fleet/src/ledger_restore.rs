@@ -32,6 +32,71 @@ const RETRY_MIN: Duration = Duration::from_secs(1);
 /// Retry delay ceiling.
 const RETRY_MAX: Duration = Duration::from_secs(30);
 
+/// Alarm code of an order ledger the fleet reached but could not restore from,
+/// or write its held orders to, past [`STALL_ALARM_AFTER`]: intake stays closed
+/// and every order is refused until it can. Clears once intake opens.
+pub const RESTORE_STALLED_CODE: &str = "fleet_ledger_restore_stalled";
+
+/// How long a late restore may go on failing before it stands as an alarm; a
+/// passing database error is retried within it.
+const STALL_ALARM_AFTER: Duration = Duration::from_secs(30);
+
+/// A late restore's failures, raised as [`RESTORE_STALLED_CODE`] once they
+/// have lasted past [`STALL_ALARM_AFTER`].
+struct Stall<'a> {
+    commands: &'a mpsc::Sender<ServerCommand>,
+    after: Duration,
+    since: Option<std::time::Instant>,
+    raised: bool,
+}
+
+impl<'a> Stall<'a> {
+    fn new(commands: &'a mpsc::Sender<ServerCommand>) -> Self {
+        Self {
+            commands,
+            after: STALL_ALARM_AFTER,
+            since: None,
+            raised: false,
+        }
+    }
+
+    /// One more failure, of what `step` names.
+    async fn failed(&mut self, step: &str, error: &sqlx::Error) {
+        let since = *self.since.get_or_insert_with(std::time::Instant::now);
+        if self.raised || since.elapsed() < self.after {
+            return;
+        }
+        let secs = since.elapsed().as_secs();
+        let message = format!(
+            "The order ledger has failed to {step} for {secs} s — new orders are refused until \
+             it does; the fleet keeps trying ({error})"
+        );
+        let params = crate::fleet_core::alarm_params([("secs", secs.to_string())]);
+        self.raised = self
+            .commands
+            .send(ServerCommand::FleetCondition {
+                code: RESTORE_STALLED_CODE,
+                text: Some((message, params)),
+            })
+            .await
+            .is_ok();
+    }
+
+    /// The restore is through: the alarm, if raised, clears.
+    async fn cleared(&mut self) {
+        if self.raised {
+            let _ = self
+                .commands
+                .send(ServerCommand::FleetCondition {
+                    code: RESTORE_STALLED_CODE,
+                    text: None,
+                })
+                .await;
+            self.raised = false;
+        }
+    }
+}
+
 /// What a restore brought back, for the banner.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Restored {
@@ -506,6 +571,7 @@ pub async fn restore_then_open(
     }
     let mut delay = RETRY_MIN;
     let mut handed = HashSet::new();
+    let mut stall = Stall::new(&commands);
     loop {
         match restore_through(&ledger, &commands, &mut host, &mut handed).await {
             Ok(restored) => {
@@ -517,13 +583,15 @@ pub async fn restore_then_open(
                 let _ = commands
                     .send(ServerCommand::UnreadableOrders(restored.unreadable.clone()))
                     .await;
-                quarantine_late(&ledger, &commands, epoch).await;
+                quarantine_late(&ledger, &commands, epoch, &mut stall).await;
                 open.send_replace(Some(ledger));
+                stall.cleared().await;
                 return Some(restored);
             }
             Err(RestoreError::Stopped) => return None,
             Err(RestoreError::Database(e)) => {
                 tracing::warn!("order ledger: restore failed, intake stays closed; retrying: {e}");
+                stall.failed("restore the unfinished orders", &e).await;
                 tokio::time::sleep(delay).await;
                 delay = (delay * 2).min(RETRY_MAX);
             }
@@ -538,12 +606,28 @@ pub async fn restore_then_open(
 /// its own snapshot they live only in memory, and once the run takes work the
 /// next boot judges a different pair of runs and may not hold the same orders
 /// again, so a hold lost here is not put back.
+///
+/// At boot this runs before the loop and the console are up, so it only logs;
+/// the late path raises its failures through [`Stall`].
 pub async fn save_holds(ledger: &Ledger, rows: &[crate::fleet_core::OrderLedgerRow]) {
+    save_holds_watched(ledger, rows, None).await;
+}
+
+async fn save_holds_watched(
+    ledger: &Ledger,
+    rows: &[crate::fleet_core::OrderLedgerRow],
+    mut stall: Option<&mut Stall<'_>>,
+) {
     let mut delay = RETRY_MIN;
     while let Err(e) = ledger.save_snapshots(rows).await {
         tracing::warn!(
             "order ledger: the held orders were not written; retrying before going on: {e}"
         );
+        if let Some(stall) = stall.as_deref_mut() {
+            stall
+                .failed("write the orders a crash-loop check held", &e)
+                .await;
+        }
         tokio::time::sleep(delay).await;
         delay = (delay * 2).min(RETRY_MAX);
     }
@@ -551,7 +635,12 @@ pub async fn save_holds(ledger: &Ledger, rows: &[crate::fleet_core::OrderLedgerR
 
 /// The late path's crash-loop check: the orders go to the loop to be held
 /// apart, and their holds are in the ledger before intake opens.
-async fn quarantine_late(ledger: &Ledger, commands: &mpsc::Sender<ServerCommand>, epoch: Uuid) {
+async fn quarantine_late(
+    ledger: &Ledger,
+    commands: &mpsc::Sender<ServerCommand>,
+    epoch: Uuid,
+    stall: &mut Stall<'_>,
+) {
     let decision = ledger.boot_quarantine().await;
     let _ = commands.send(ServerCommand::BootQuarantine(decision)).await;
     if !decision.on {
@@ -566,7 +655,7 @@ async fn quarantine_late(ledger: &Ledger, commands: &mpsc::Sender<ServerCommand>
                 .send(ServerCommand::Quarantine { orders, reply })
                 .await;
             if let Ok(rows) = rows.await {
-                save_holds(ledger, &rows).await;
+                save_holds_watched(ledger, &rows, Some(stall)).await;
             }
             let _ = commands
                 .send(ServerCommand::FleetEvent {
@@ -582,9 +671,44 @@ async fn quarantine_late(ledger: &Ledger, commands: &mpsc::Sender<ServerCommand>
 
 #[cfg(test)]
 mod tests {
-    use super::parse_source;
+    use super::{RESTORE_STALLED_CODE, Stall, parse_source};
     use crate::ledger::snake_name;
     use crate::order::OrderSource;
+    use crate::serve::ServerCommand;
+
+    /// A late restore that keeps failing stands as one alarm once past its
+    /// grace, and clears when it goes through; within the grace nothing is
+    /// raised.
+    #[tokio::test]
+    async fn a_restore_failing_past_its_grace_stands_until_it_goes_through() {
+        let (commands, mut loop_side) = tokio::sync::mpsc::channel(8);
+        let error = sqlx::Error::PoolTimedOut;
+        let mut within = Stall::new(&commands);
+        within.failed("restore", &error).await;
+        within.cleared().await;
+        assert!(loop_side.try_recv().is_err(), "nothing within the grace");
+
+        let mut stall = Stall::new(&commands);
+        stall.after = std::time::Duration::ZERO;
+        stall.failed("restore", &error).await;
+        stall.failed("restore", &error).await;
+        assert!(matches!(
+            loop_side.try_recv(),
+            Ok(ServerCommand::FleetCondition {
+                code: RESTORE_STALLED_CODE,
+                text: Some(_)
+            })
+        ));
+        assert!(loop_side.try_recv().is_err(), "raised once");
+        stall.cleared().await;
+        assert!(matches!(
+            loop_side.try_recv(),
+            Ok(ServerCommand::FleetCondition {
+                code: RESTORE_STALLED_CODE,
+                text: None
+            })
+        ));
+    }
 
     #[test]
     fn every_stored_source_reads_back() {
