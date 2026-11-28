@@ -96,9 +96,15 @@ impl FleetSignalService for FleetSignal {
                 crate::fleet_handover::ChooseError::Database(_) => Status::internal(e.to_string()),
             })?;
         tracing::info!(fleet_epoch = %req.fleet_epoch, host = %req.host, ?install, ?last, ?handover, "a booted fleet asks for its handover");
+        // Aborted, not unavailable: this server answered and chose the
+        // solution, and its own call to the fleet failed, so the fleet must
+        // not read it as a Solution it cannot reach.
         crate::fleet_handover::hand_over(&self.pool, handover)
             .await
-            .map_err(Status::unavailable)?;
+            .map_err(|e| {
+                tracing::warn!(host = %req.host, error = %e, "the handover to a booted fleet failed");
+                Status::aborted(e)
+            })?;
         let (answer, solution_id) = match handover {
             Handover::Serve(id) | Handover::ServeAndStop(id) => {
                 (pb::HandoverAnswer::HandoverSent, id.to_string())

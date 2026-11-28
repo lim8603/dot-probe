@@ -110,6 +110,9 @@ fn reason_of(
         tonic::Code::Unavailable | tonic::Code::DeadlineExceeded => {
             Some(HandoverWaitReason::Unreachable)
         }
+        tonic::Code::Aborted => Some(HandoverWaitReason::HandoverFailed {
+            detail: status.message().to_owned(),
+        }),
         _ => None,
     }
 }
@@ -222,6 +225,13 @@ mod tests {
         assert_eq!(
             of(tonic::Status::unavailable("down"), &asker),
             Some(HandoverWaitReason::Unreachable)
+        );
+        assert_eq!(
+            of(tonic::Status::aborted("init refused"), &asker),
+            Some(HandoverWaitReason::HandoverFailed {
+                detail: "init refused".to_owned()
+            }),
+            "Solution answered: its way to the fleet failed"
         );
         let timeout: Box<dyn std::error::Error + Send + Sync> = "no answer in time".into();
         assert_eq!(

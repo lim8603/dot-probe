@@ -977,6 +977,11 @@ pub const HANDOVER_AMBIGUOUS_CODE: &str = "fleet_handover_ambiguous";
 /// answered.
 pub const HANDOVER_UNREACHABLE_CODE: &str = "fleet_handover_unreachable";
 
+/// Alarm code of a fleet past its handover deadline whose Solution answered
+/// and chose its solution, but failed to hand it over: the way from Solution
+/// to the fleet is what to check, not the fleet's way to Solution.
+pub const HANDOVER_FAILED_CODE: &str = "fleet_handover_failed";
+
 /// Why a fleet still waits for its handover, as Solution's last answer to its
 /// request tells. Past the deadline the alarm names it in place of
 /// [`HANDOVER_OVERDUE_CODE`]: each asks a person for a different fix, and none
@@ -993,6 +998,12 @@ pub enum HandoverWaitReason {
     },
     /// Solution did not answer.
     Unreachable,
+    /// Solution answered and chose the solution, and its handover to this
+    /// fleet failed.
+    HandoverFailed {
+        /// What Solution said of the failure.
+        detail: String,
+    },
 }
 
 /// The code of the alarm a fleet past its handover deadline stands for `reason`.
@@ -1001,6 +1012,7 @@ fn waiting_alarm_code(reason: Option<&HandoverWaitReason>) -> &'static str {
         Some(HandoverWaitReason::UnknownInstall(_)) => HANDOVER_UNKNOWN_INSTALL_CODE,
         Some(HandoverWaitReason::Ambiguous { .. }) => HANDOVER_AMBIGUOUS_CODE,
         Some(HandoverWaitReason::Unreachable) => HANDOVER_UNREACHABLE_CODE,
+        Some(HandoverWaitReason::HandoverFailed { .. }) => HANDOVER_FAILED_CODE,
         None => HANDOVER_OVERDUE_CODE,
     }
 }
@@ -1034,6 +1046,12 @@ fn waiting_alarm(
                 "The Solution server has not answered for over {secs} s and the fleet keeps asking — {HELD}"
             ),
             crate::fleet_core::alarm_params([("after_s", secs.to_string())]),
+        ),
+        Some(HandoverWaitReason::HandoverFailed { detail }) => (
+            format!(
+                "The Solution server chose this fleet's solution but could not hand it over ({detail}) — check that the Solution server reaches this fleet; {HELD}"
+            ),
+            crate::fleet_core::alarm_params([("detail", detail.clone())]),
         ),
         None => (
             format!("The fleet has waited over {secs} s for the solution handover — {HELD}"),
@@ -4127,6 +4145,10 @@ mod tests {
             host: "fleet-host".to_owned(),
         }));
         assert_eq!(standing(&rt), [HANDOVER_AMBIGUOUS_CODE]);
+        rt.handover_waiting(Some(HandoverWaitReason::HandoverFailed {
+            detail: "init refused".to_owned(),
+        }));
+        assert_eq!(standing(&rt), [HANDOVER_FAILED_CODE]);
 
         rt.begin_service("sol-1").expect("sol-1 starts");
         assert!(standing(&rt).is_empty(), "the handover clears it");

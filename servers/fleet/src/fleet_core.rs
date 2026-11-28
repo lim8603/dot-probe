@@ -16942,12 +16942,22 @@ impl FleetCore {
                 if out.is_empty() {
                     continue;
                 }
-                // Known = the robot is on a task of the mission, or lists a task
-                // that is out as finished. A leg it finished earlier, or the mission
-                // id alone, says nothing of the task now out.
+                // Known = the robot is on a task of the mission, lists a task that
+                // is out as finished, or reports how one ended: a failure a robot
+                // kept across a reboot comes in the frame that shows it running
+                // nothing, and the task events after this judge it by its cause.
+                // A leg it finished earlier, or the mission id alone, says
+                // nothing of the task now out.
                 let of_mission = |task: &Uuid| self.mission_of_task(*task) == Some(*mission_id);
+                let ended = |event: &RobotTaskEvent| {
+                    matches!(
+                        event,
+                        RobotTaskEvent::TaskCompleted { .. } | RobotTaskEvent::TaskFailed { .. }
+                    ) && out.contains(&event.task_id())
+                };
                 let knows = input.reported_executing.iter().any(of_mission)
-                    || input.reported_completed.iter().any(|t| out.contains(t));
+                    || input.reported_completed.iter().any(|t| out.contains(t))
+                    || input.task_events.iter().any(ended);
                 if knows {
                     continue;
                 }
@@ -19526,13 +19536,20 @@ impl FleetCore {
                     self.note_task_started(*task_id, robot_uuid);
                 }
             }
+            // A start the robot's report lost is noted ahead of the end, as the
+            // state report does, so every completed task has its start; the late
+            // start finds the task ended and notes nothing.
             RobotTaskEvent::TaskCompleted { task_id, .. } => {
+                let was = self.find_task(*task_id).map(Task::state);
                 let moved = self
                     .find_task_mut(*task_id)
                     .is_none_or(|task| task.complete().is_ok());
                 self.task_robot.remove(task_id);
                 self.end_route(robot_uuid, *task_id);
                 if moved {
+                    if was.is_some_and(|state| state != TaskState::InProgress) {
+                        self.note_task_started(*task_id, robot_uuid);
+                    }
                     self.note_task_completed(*task_id, robot_uuid);
                 }
             }
@@ -32889,6 +32906,51 @@ pub(crate) mod tests {
         assert_eq!(noted(&core, "TaskCompleted", second_id), 1);
     }
 
+    /// An end that comes before its start, for a task out with its robot, is
+    /// noted after a start of its own: the late start and the report of the end
+    /// add nothing, so the history has the task's start and end once, in order.
+    #[test]
+    fn an_end_ahead_of_its_start_is_noted_with_its_start() {
+        let mut core = core_with_world();
+        let (mission, task) = nav_mission_to("M");
+        let mission_uuid = mission.id().as_uuid();
+        core.submit_mission(mission).unwrap();
+        let robot = Uuid::new_v4();
+        core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
+        core.confirm_dispatch(task, robot);
+        core.finish_tick();
+
+        let mut ended = input(robot, 0.0, 0.0, true);
+        ended.task_events = vec![RobotTaskEvent::TaskCompleted {
+            robot_id: robot,
+            task_id: task,
+        }];
+        core.begin_tick(&[ended]);
+        core.finish_tick();
+        let mut late = input(robot, 0.0, 0.0, true);
+        late.task_events = vec![RobotTaskEvent::TaskStarted {
+            robot_id: robot,
+            task_id: task,
+        }];
+        late.reported_completed = vec![task];
+        late.reported_mission = Some(mission_uuid);
+        core.begin_tick(&[late]);
+
+        let task_id = task.to_string();
+        let kinds: Vec<&str> = core
+            .event_log()
+            .events()
+            .iter()
+            .filter(|e| match e {
+                ProbeEvent::TaskStarted { task_id: t, .. }
+                | ProbeEvent::TaskCompleted { task_id: t, .. } => *t == task_id,
+                _ => false,
+            })
+            .map(ProbeEvent::type_name)
+            .collect();
+        assert_eq!(kinds, ["TaskStarted", "TaskCompleted"]);
+    }
+
     /// What a restart reads back: the unfinished rows `core` would write to the
     /// ledger, through JSON text as the database stores them, shaped the way the
     /// ledger restore shapes them.
@@ -34104,6 +34166,36 @@ pub(crate) mod tests {
         let rebooted = [on_boot(back_without(robot, task, 0.0), "b2", None)];
         assert_eq!(released_over(&mut core, 1, &rebooted), vec![(robot, task)]);
         assert_eq!(core.missions()[0].state(), MissionState::Failed);
+    }
+
+    /// A robot back from a reboot with the failure of its work kept across it
+    /// did not lose the work: the work ends by the failure's cause, not as
+    /// lost, in the tick the failure comes in.
+    #[test]
+    fn work_whose_failure_comes_back_with_a_rebooted_robot_ends_by_its_cause() {
+        let mut core = core_with_world();
+        core.set_claim_window_ms(600_000);
+        let (mission, task) = nav_mission_to("M");
+        core.submit_mission(mission).unwrap();
+        let robot = Uuid::new_v4();
+        core.begin_tick(&[on_boot(full_fidelity(robot, 0.0), "b1", Some("b1"))]);
+        core.confirm_dispatch(task, robot);
+        core.finish_tick();
+
+        let mut rebooted = on_boot(back_without(robot, task, 0.0), "b2", None);
+        rebooted.task_events = vec![RobotTaskEvent::TaskFailed {
+            door: None,
+            robot_id: robot,
+            task_id: task,
+            error: "navigation_failed".into(),
+            handshake: None,
+            attempt: 0,
+        }];
+        core.begin_tick(&[rebooted]);
+        core.finish_tick();
+        let log = format!("{:?}", core.event_log().events());
+        assert!(!log.contains(LOST), "not ended as lost");
+        assert!(log.contains("navigation_failed"), "ended by its cause");
     }
 
     /// A robot that booted again and lists the work it took before as finished
