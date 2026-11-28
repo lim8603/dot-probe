@@ -120,7 +120,7 @@
 
 ## 6. 좌석 사이 메일 · 깨우기 (Orca) — #511 Master 지시
 
-> 개발 환경이 **Orca** 로 바뀌었다(2026-11-28). Orca 메일은 Claude 끼리만 통하던 `ListAgents` · `SendMessage` 와 달리 **다른 회사 모델(Codex · Gemini)의 리뷰 세션과도 통하고**, 메일을 받은 세션이 끝난(done) 상태여도 **새 턴을 열어 깨운다**(CLI 도움말 「send = always wakes the recipient」 · dot-tools 에서 Claude ↔ Codex 왕복 확인 2026-11-28). 이 절이 네 좌석의 공통 계약이고, 진입점 · 좌석 프로필 · 리뷰어 계약은 여기를 가리킨다.
+> 개발 환경이 **Orca** 로 바뀌었다(2026-11-28). Orca 메일은 Claude 끼리만 통하던 `ListAgents` · `SendMessage` 와 달리 **다른 회사 모델(Codex · Gemini)의 리뷰 세션과도 통하고**, 메일을 받은 세션이 끝난(done) 상태여도 **새 턴을 열어 깨운다**(CLI 도움말 「send = always wakes the recipient」 · dot-tools 에서 Claude ↔ Codex 왕복 확인 2026-11-28 · Probe 왕복 확인 #511 = Forge `seat.py wake pulse` 가 세션을 띄움 → Pulse `seat.py send forge` → 일하던 Forge 의 턴 안에 도착 → Forge `reply` 성공). 받는 세션이 일하는 중이면 메일은 그 턴 안에 끼어 들어오고, 끝난 세션이면 새 턴을 연다. 이 절이 네 좌석의 공통 계약이고, 진입점 · 좌석 프로필 · 리뷰어 계약은 여기를 가리킨다.
 
 ### 좌석 = Orca 작업 공간
 
@@ -144,7 +144,7 @@
 
 - 본문은 **Write 도구로 파일에 쓰고** `--body-file` 로 넘긴다(heredoc · here-string 금지 — Orca 안내서 · 전역 지침).
 - 실패하면 **다시 보내지 않는다** — 메일이 두 번 가거나 에이전트가 둘 뜰 수 있다. 출력된 Orca 응답대로 하거나 Master 에게 알린다.
-- 회신은 `orca orchestration reply --id <받은 메일 id> --body-file F --json`(Orca 실행 파일 = 환경 변수 `ORCA_CLI_COMMAND` · Windows 는 `orca.cmd` 가 아니라 `orca.exe`).
+- 회신은 받은 메일 끝에 붙어 오는 `[Reply: orca orchestration reply --id … --from … --body "..."]` 줄을 그대로 쓰되 `--body` 대신 `--body-file F` 를 준다(Orca 실행 파일 = 환경 변수 `ORCA_CLI_COMMAND` · Windows 는 `orca.cmd` 가 아니라 `orca.exe`). 회신도 받는 세션을 깨운다.
 - 다른 에이전트의 터미널에 `orca terminal send` 로 글자를 쳐 넣지 않는다 — 메일만 쓴다.
 
 ### 메일 종류

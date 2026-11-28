@@ -165,12 +165,16 @@ def cmd_wake(args):
     launch = ["agent", "launch", "--agent", agent, "--worktree", f"path:{seat_root(args.seat)}", "--prompt", prompt]
     if args.model:
         launch += ["--model", args.model]
-    out = orca(*launch).get("launch", {})
-    outcome = out.get("outcome", {})
-    print(
-        f"launched {agent} in {args.seat}: {outcome.get('kind')} {outcome.get('handle')} "
-        f"prompt={out.get('prompt', {}).get('outcome')}"
-    )
+    result = orca(*launch)
+    info = result.get("launch") or result
+    outcome = info.get("outcome") or {}
+    if outcome.get("kind"):
+        prompt_outcome = (info.get("prompt") or {}).get("outcome")
+        print(f"launched {agent} in {args.seat}: {outcome['kind']} {outcome.get('handle')} prompt={prompt_outcome}")
+    else:
+        # Older and newer hosts shape the receipt differently; show it rather than guess.
+        print(f"launched {agent} in {args.seat}: {json.dumps(result, ensure_ascii=False)[:800]}")
+    print("check with: python .cowork/tools/seat.py list")
 
 
 def main():
