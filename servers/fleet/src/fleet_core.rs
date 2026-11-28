@@ -4011,6 +4011,14 @@ struct UpdateWatch {
 /// Alarm code of an order ledger that is not taking writes. See ADR-077.
 pub const LEDGER_STALLED_CODE: &str = "fleet_ledger_stalled";
 
+/// Alarm code of a stored emergency stop latch the fleet has not read past its
+/// grace: nothing is dispatched or resumed until it is. See ADR-088.
+pub const ESTOP_LATCH_UNREAD_CODE: &str = "fleet_estop_latch_unread";
+
+/// Alarm code of an emergency stop engage or release the fleet database did not
+/// take: a restart now would not see it. See ADR-088.
+pub const ESTOP_LATCH_NOT_SAVED_CODE: &str = "fleet_estop_latch_not_saved";
+
 /// A history sink the tick writes every pass to, apart from the order ledger.
 /// Each is best-effort for the control loop, so it never stalls a tick, but a
 /// sink that stops taking writes stands as an alarm rather than a log line: the
@@ -10137,6 +10145,41 @@ impl FleetCore {
         };
         if let Some(t) = transition {
             self.emit_alarm_transition(t);
+        }
+    }
+
+    /// Raises [`ESTOP_LATCH_UNREAD_CODE`] while the stored emergency stop latch
+    /// is unread past its grace, and [`ESTOP_LATCH_NOT_SAVED_CODE`] while an
+    /// engage or release is not in the fleet database; clears each once it
+    /// ends. The tick is their one owner, as with [`Self::judge_ledger`].
+    pub fn judge_estop_latch(&mut self, unread: bool, not_saved: bool) {
+        for (code, on, message) in [
+            (
+                ESTOP_LATCH_UNREAD_CODE,
+                unread,
+                "the stored emergency stop latch cannot be read from the fleet database — no work \
+                 is assigned and no robot is resumed until it is; it clears once the latch is read",
+            ),
+            (
+                ESTOP_LATCH_NOT_SAVED_CODE,
+                not_saved,
+                "an emergency stop engage or release is not saved to the fleet database — a \
+                 restart now would not see it; it clears once the fleet database takes it",
+            ),
+        ] {
+            let now_ms = self.clock.sim_time_ms();
+            let transition = if on {
+                self.alarms.raise(
+                    Alarm::new(code, AlarmGrade::Warning, message, "fleet", now_ms)
+                        .with_recovery(AlarmRecovery::Auto)
+                        .with_origin(AlarmOrigin::Control),
+                )
+            } else {
+                self.alarms.clear(&AlarmCode::new(code), "fleet", now_ms)
+            };
+            if let Some(t) = transition {
+                self.emit_alarm_transition(t);
+            }
         }
     }
 

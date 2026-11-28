@@ -3933,6 +3933,7 @@ async fn status_handler(State(state): State<WsState>, headers: HeaderMap) -> Axu
             active_alarms_by_grade: run.active_alarms_by_grade,
             ledger_stalled: run.ledger_stalled,
             estop_latched: run.estop_latched,
+            estop_latch_unread: run.estop_latch_unread,
         })
         .into_response(),
     )
@@ -6443,6 +6444,7 @@ pub async fn serve_standby_status(
                 active_alarms_by_grade: crate::wire::alarms_by_grade(std::iter::empty()),
                 ledger_stalled: false,
                 estop_latched: false,
+                estop_latch_unread: false,
             })
             .into_response(),
         )
