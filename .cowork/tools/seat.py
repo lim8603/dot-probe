@@ -13,8 +13,8 @@ The four seats are sibling checkouts of one parent folder, told apart by folder 
 
 `send` wakes the receiving session: Orca starts a new turn in a chat that had finished.
 `wake` sends when the seat has a session and otherwise launches one with the body as its
-prompt. A sage session is launched only with an explicit `--agent`, because the reviewer's
-vendor is a human choice.
+prompt. The sage seat launches Codex by default: the reviewer must come from another vendor
+than the seats it reviews. `--agent` overrides the default.
 
 Nothing here retries. A failed send or launch prints what Orca said and exits non-zero;
 sending again could deliver the mail twice or start a second agent.
@@ -33,7 +33,7 @@ SEATS = {
     "lux": "dot-probe-lux",
     "sage": "dot-probe-review",
 }
-LAUNCH_AGENT = {"forge": "claude", "pulse": "claude", "lux": "claude"}
+LAUNCH_AGENT = {"forge": "claude", "pulse": "claude", "lux": "claude", "sage": "codex"}
 MAIL_TYPES = ["status", "question", "dispatch", "merge_ready", "handoff"]
 
 
@@ -159,7 +159,7 @@ def cmd_wake(args):
         return
     agent = args.agent or LAUNCH_AGENT.get(args.seat)
     if not agent:
-        sys.exit(f"seat: {args.seat} has no session and its agent is a human choice; pass --agent")
+        sys.exit(f"seat: {args.seat} has no session and no default agent; pass --agent")
     with open(args.body_file, encoding="utf-8") as f:
         prompt = f"[{args.subject}]\n\n{f.read()}"
     launch = ["agent", "launch", "--agent", agent, "--worktree", f"path:{seat_root(args.seat)}", "--prompt", prompt]

@@ -129,7 +129,7 @@
 | Forge (메인) | `forge` | `dot-probe` | Claude |
 | Pulse (로봇) | `pulse` | `dot-probe-rt` | Claude |
 | Lux (프런트엔드) | `lux` | `dot-probe-lux` | Claude |
-| Sage (리뷰 클론 · PROP-006) | `sage` | `dot-probe-review` | **Master 가 고른 모델**(Codex · Antigravity 등 · Sage 프로필 「LLM 매핑」) |
+| Sage (리뷰 클론 · PROP-006) | `sage` | `dot-probe-review` | **Codex**(Master #511 · 다른 회사 모델 · Master 가 다른 모델로 연 세션이 있으면 그 세션이 먼저) |
 
 좌석은 폴더로 가린다(세션 이름 · 탭 이름은 매번 바뀐다). 네 폴더는 같은 부모 폴더 아래의 형제다.
 
@@ -140,7 +140,7 @@
 | `list` | 네 좌석의 세션 · 상태(자기 세션은 뺀다) |
 | `who <좌석>` | 그 좌석의 가장 최근 세션 주소 |
 | `send <좌석> --subject S --body-file F [--type T]` | 메일을 보낸다(기본 `status`). 세션이 없으면 보내지 않고 실패로 끝난다 |
-| `wake <좌석> --subject S --body-file F [--type T] [--agent A]` | 세션이 있으면 메일(기본 `dispatch`), 없으면 그 좌석에 새 세션을 띄우고 본문을 첫 프롬프트로 준다. `sage` 는 `--agent` 없이 띄우지 않는다 |
+| `wake <좌석> --subject S --body-file F [--type T] [--agent A]` | 세션이 있으면 메일(기본 `dispatch`), 없으면 그 좌석에 새 세션을 띄우고 본문을 첫 프롬프트로 준다(에이전트 = 위 표 · `--agent` 로 바꿈) |
 
 - 본문은 **Write 도구로 파일에 쓰고** `--body-file` 로 넘긴다(heredoc · here-string 금지 — Orca 안내서 · 전역 지침).
 - 실패하면 **다시 보내지 않는다** — 메일이 두 번 가거나 에이전트가 둘 뜰 수 있다. 출력된 Orca 응답대로 하거나 Master 에게 알린다.
@@ -162,7 +162,7 @@
 1. **시작** — 모든 좌석은 첫 도구 호출 묶음에서 `seat.py list` 로 다른 좌석을 보고, 좌석 세션(Pulse · Lux)은 Forge 에, Forge 는 떠 있는 Pulse · Lux 에 `status` 한 줄(브랜치 · 미푸시 · 다음 작업 · 남은 스택 프로세스)을 보낸다. 상대가 없으면 그대로 진행한다.
 2. **지시(Forge → 좌석)** — 무엇을 · 어떤 순서로는 지금처럼 `project_state.md` 📨 · 🖌 칸에 쓰고, `seat.py wake <좌석> --type dispatch` 로 「칸을 갱신했다 · 첫 일」을 보낸다. 좌석 세션이 없으면 `wake` 가 띄운다 — 띄우기 전에 그 일이 이미 끝났는지(Task 문서 · `git log`)와 **호스트 자원 창**(판 · 측정 · 빌드 · e2e 가 겹치지 않는지 · 메모리 `real-fleet-drill`)을 본다. 측정 중에는 빌드할 좌석을 깨우지 않는다.
 3. **끝(좌석 → Forge)** — 좌석은 일을 마치면 `merge_ready`(브랜치 · 커밋 · 게이트) 또는 `status`(쉬는 상태)를 Forge 에 보내고 턴을 끝낸다. Master 결정이 필요한 것은 세션 로그에 적고 `question` 으로 Forge 에 넘긴다(메인이 모아 한 번에 하나씩 묻는다).
-4. **리뷰(Forge ↔ Sage)** — Forge 가 REQ 를 쓰고 커밋한 뒤 `seat.py wake sage --type dispatch` 로 보낸다(본문 = REQ 번호 · 「`review.py sync` 부터 · 끝나면 이 메일에 reply」). Sage 세션이 없으면 Master 가 정한 모델을 `--agent` 로 주어 띄우고, 정한 모델이 없으면 Master 에게 한 줄로 알린다. Sage 는 `review.py finish` 뒤 **받은 메일에 `reply`**(요청이 메일로 오지 않았으면 `seat.py send forge`) — 본문 = 보고서 경로 · 지적 건수(심각도별) · 가장 높은 1 – 3 건 한 줄씩(보고서에서 옮긴다). Forge 는 회신을 받으면 `review.py pull` → 판정 → 좌석 몫을 `dispatch` 로 넘긴다. Sage 도 `cargo check` · `clippy` 를 돌리므로 측정 창에는 깨우지 않는다.
+4. **리뷰(Forge ↔ Sage)** — Forge 가 REQ 를 쓰고 커밋한 뒤 `seat.py wake sage --type dispatch` 로 보낸다(본문 = REQ 번호 · 「`review.py sync` 부터 · 끝나면 이 메일에 reply」). Sage 세션이 없으면 `wake` 가 Codex 세션을 띄운다. Sage 는 `review.py finish` 뒤 **받은 메일에 `reply`**(요청이 메일로 오지 않았으면 `seat.py send forge`) — 본문 = 보고서 경로 · 지적 건수(심각도별) · 가장 높은 1 – 3 건 한 줄씩(보고서에서 옮긴다). Forge 는 회신을 받으면 `review.py pull` → 판정 → 좌석 몫을 `dispatch` 로 넘긴다. Sage 도 `cargo check` · `clippy` 를 돌리므로 측정 창에는 깨우지 않는다.
 5. **보낸 뒤에는 턴을 끝낸다** — 회신은 메일로 와서 이 세션을 깨운다. 기다리며 `list` · `check` 를 되풀이하지 않는다.
 
 ### 그대로인 규칙
