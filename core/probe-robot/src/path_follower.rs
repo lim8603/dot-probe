@@ -92,6 +92,9 @@ pub struct PathFollower {
     /// The speed, m/s, the last command's bound on a bend levels off at. See
     /// [`Self::levels_off_at`].
     levels_off: Cell<f64>,
+    /// The fastest, m/s, the points ahead let the robot drive a period on as of the
+    /// last command. See [`Self::braking_top`].
+    braking_top: Cell<f64>,
     /// Whether the last command found a point ahead no step the jerk allows lands
     /// on, and how many commands have. See [`Self::braking_overruns`].
     overran: Cell<bool>,
@@ -374,6 +377,16 @@ impl SlowDown {
         } else {
             self.decel
         }
+    }
+
+    /// The speed, m/s, a robot moving at `speed` reaches a period on with its
+    /// acceleration raised as far as the jerk allows: the most a tick the braking
+    /// curve leaves free lets it gain.
+    fn free_step(self, speed: f64) -> f64 {
+        (0.5 * self.jerk)
+            .mul_add(self.period_s, self.accel)
+            .mul_add(self.period_s, speed)
+            .max(0.0)
     }
 
     /// The fastest the robot may drive toward a point limited to `limit`, m/s,
@@ -814,6 +827,7 @@ impl PathFollower {
             bands: Vec::new(),
             band_blocked: Cell::new(f64::INFINITY),
             levels_off: Cell::new(f64::INFINITY),
+            braking_top: Cell::new(f64::INFINITY),
             overran: Cell::new(false),
             overruns: Cell::new(0),
             tuning: LegTuning::default(),
@@ -1001,6 +1015,22 @@ impl PathFollower {
     #[must_use]
     pub fn levels_off_at(&self) -> f64 {
         self.levels_off.get()
+    }
+
+    /// The fastest, m/s, the points ahead let the robot drive a period on as of the
+    /// last command; infinite where none it read holds the robot back.
+    ///
+    /// The command alone does not say it. On a tick the braking curve toward a point
+    /// leaves free, the robot's own state still landing on the point, the command
+    /// asks for the leg's own speed, and the next tick holds the robot back again: on
+    /// the way down to a stop it asks for cruising speed every other tick. Here such
+    /// a tick counts what the robot can reach then, the higher of the step its jerk
+    /// allows a period on and the speed a slowdown begun afresh still lands from; a
+    /// held tick counts its step. A field set picked by the command instead is the
+    /// longer one every other tick, drawn far past where the robot comes to stand.
+    #[must_use]
+    pub fn braking_top(&self) -> f64 {
+        self.braking_top.get()
     }
 
     /// `along`, the speed along the way a command comes to after its geometry,
@@ -1292,6 +1322,7 @@ impl PathFollower {
         self.goal.set(f64::INFINITY);
         self.band_blocked.set(f64::INFINITY);
         self.levels_off.set(f64::INFINITY);
+        self.braking_top.set(f64::INFINITY);
         self.overran.set(false);
         match self.turn_error(robot_x, robot_y, robot_theta) {
             Some(error) if error.abs() + self.winding_down() > self.tuning.align_rad => {
@@ -1442,6 +1473,7 @@ impl PathFollower {
         self.goal.set(f64::INFINITY);
         self.band_blocked.set(f64::INFINITY);
         self.levels_off.set(f64::INFINITY);
+        self.braking_top.set(f64::INFINITY);
         self.overran.set(false);
         let command = self.command(robot_x, robot_y, robot_theta);
         if self.overran.get() {
@@ -1764,13 +1796,22 @@ impl PathFollower {
                 blocks(limit, room);
             }
             // With no room, at or past the point, its limit is the robot's target.
+            let note = |top: f64| self.braking_top.set(self.braking_top.get().min(top));
             if !planning || room <= 0.0 {
                 let held = slow_down.within(limit, room, rate_here);
                 self.ceiling.set(self.ceiling.get().min(held));
+                note(held);
                 return held;
             }
-            match slow_down.braking(limit, room, way.ramp_rate(rate_here), speed) {
-                Braking::Free => f64::INFINITY,
+            let held = match slow_down.braking(limit, room, way.ramp_rate(rate_here), speed) {
+                Braking::Free => {
+                    note(
+                        slow_down
+                            .free_step(speed)
+                            .max(slow_down.within(limit, room, rate_here)),
+                    );
+                    return f64::INFINITY;
+                }
                 held_back @ (Braking::Step(next) | Braking::Forced(next)) => {
                     if matches!(held_back, Braking::Forced(_)) {
                         self.overran.set(true);
@@ -1788,7 +1829,9 @@ impl PathFollower {
                     self.ceiling.set(self.ceiling.get().min(held));
                     held
                 }
-            }
+            };
+            note(held);
+            held
         };
         // Whether a stop `room` ahead would hold the robot back no more than `top`:
         // a point there, or farther on, holds nothing back.

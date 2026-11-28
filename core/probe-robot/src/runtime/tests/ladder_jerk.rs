@@ -1,9 +1,10 @@
 //! A robot that speeds up and slows down under a jerk climbs and drops the forward
 //! ladder without ever driving faster than the set the scanner confirmed: an obstacle
 //! that turns up ahead, at whatever distance and whether the robot is speeding up or
-//! cruising, drops it rung by rung, and once the obstacle goes it climbs again. The
-//! scanner is a model of the simulated one: the world judges the active set's fields
-//! every 20 ms and the device reads them and writes the set asked for every 50 ms.
+//! cruising, drops it rung by rung, and once the obstacle goes it climbs again. One
+//! slowing down to stand never climbs on the way. The scanner is a model of the
+//! simulated one: the world judges the active set's fields every 20 ms and the device
+//! reads them and writes the set asked for every 50 ms.
 
 use super::*;
 use crate::field_set::{FieldSet, FieldSetSpec, Situation};
@@ -249,5 +250,108 @@ fn a_robot_under_a_jerk_never_drives_faster_than_the_set_confirmed() {
             }
         }
         assert!(run.ups >= 10, "J {jerk}: {run:?}");
+    }
+}
+
+/// How a robot on the seed ladder came to stand from 1.5 m/s: how far past where its
+/// body front stood the protective field of a confirmed forward set reached, at
+/// most, m, and the longer sets it asked for once it had begun to slow down.
+#[derive(Debug)]
+struct StandRun {
+    past_m: f64,
+    climbs: Vec<(u8, u8, f64)>,
+}
+
+/// Drives `path` from standing at the origin, heading along +x, slowing at `decel`
+/// (m/s²) under a jerk of 2 m/s³, with the simulated scanner's timing, up to where
+/// the robot first stands again.
+fn stand(path: Vec<Waypoint>, decel: f64) -> StandRun {
+    let sets = seed_ladder(2.0);
+    let mut rt = RobotRuntime::new(
+        make_config()
+            .with_velocity_limits(1.5, 3.0)
+            .with_field_sets(sets.clone())
+            .with_battery_from_device(),
+    );
+    let mut profile = DriveProfile::for_method(DriveMethod::Straight);
+    (profile.max_linear_speed, profile.linear_accel) = (1.5, 0.8);
+    (profile.linear_decel, profile.linear_jerk) = (decel, 2.0);
+    rt.shaper.set_profile(profile);
+    rt.initialize().unwrap();
+    rt.start_navigation(&TaskSpec::new(Uuid::new_v4(), "navigate"), path)
+        .unwrap();
+    let on_ladder = |id: u8| matches!(id, 1 | 4..=7);
+    let top_of = |id: u8| match id {
+        4 => 1.6,
+        5 => 0.86,
+        6 => 1.23,
+        7 => 1.52,
+        _ => 0.3,
+    };
+    let (mut active, mut asked, mut report) = (None::<u8>, None::<u8>, None::<u8>);
+    let mut reaches = Vec::new();
+    let (mut peak, mut climbs) = (0.0_f64, Vec::new());
+    for tick in 0..20_000u64 {
+        if (tick * 20) % 50 < 20 {
+            report = active;
+            active = asked;
+        }
+        rt.set_field_report(report, 0);
+        rt.tick_into(
+            20,
+            MotionEnvelope::UNRESTRICTED,
+            &ActiveAlarms::NONE,
+            |_| {},
+        );
+        let speed = rt.current_velocity().ground_speed();
+        peak = peak.max(speed);
+        let now = rt.requested_field_set();
+        if let (Some(before), Some(after)) = (asked, now)
+            && peak >= 1.4
+            && top_of(after) > top_of(before)
+        {
+            climbs.push((before, after, speed));
+        }
+        asked = now;
+        if let Some(id) = report.filter(|&id| on_ladder(id)) {
+            reaches.push(rt.x() + sets.protective_of(id).unwrap());
+        }
+        if peak >= 1.4 && speed < 1e-6 {
+            let stood = rt.x();
+            let past_m = reaches
+                .iter()
+                .map(|tip| tip - stood)
+                .fold(f64::MIN, f64::max);
+            return StandRun { past_m, climbs };
+        }
+    }
+    panic!("the robot never came to stand from 1.5 m/s");
+}
+
+/// A robot slowing to stand, at its path's end or at a node to turn on the spot,
+/// picks its set by the speed the stop ahead lets it drive this tick, not by the
+/// cruising speed asked for before the stop holds it back: it never asks for a
+/// longer set on the way down, and the field it comes in with reaches past where it
+/// stands no farther than the reach the fleet plans round it.
+#[test]
+fn a_robot_slowing_to_stand_never_asks_for_a_longer_set() {
+    let decel = 0.5;
+    let reach = seed_ladder(2.0).stand_reach_m(decel).unwrap();
+    for (name, path) in [
+        ("path's end, 9.5 m", vec![Waypoint::new(9.5, 0.0)]),
+        ("path's end, 12 m", vec![Waypoint::new(12.0, 0.0)]),
+        (
+            "turn on the spot",
+            vec![Waypoint::new(9.5, 0.0), Waypoint::new(9.5, 5.0)],
+        ),
+    ] {
+        let run = stand(path, decel);
+        println!("{name}: {run:?}, the plan allows {reach:.3} m");
+        assert!(run.climbs.is_empty(), "{name}: {run:?}");
+        assert!(
+            run.past_m <= reach + 1e-9,
+            "{name}: past the stand by {:.3} m, the plan allows {reach:.3}: {run:?}",
+            run.past_m
+        );
     }
 }

@@ -746,6 +746,24 @@ impl RobotRuntime {
         self.fields.as_ref().and_then(FieldSetSelector::requested)
     }
 
+    /// The motion the field set is picked for from the follower's command `cmd`: held
+    /// to what the points ahead let the robot drive this tick.
+    ///
+    /// Not the command itself: on a tick the braking curve leaves free the command asks
+    /// for the leg's own speed, so on the way down to a stop it asks for cruising speed
+    /// every other tick, and a set picked by it is a longer one then, drawn past where
+    /// the robot comes to stand. Where a point lets it drive at no speed the command
+    /// is left as it is: it then asks for none either, and a turn on the spot it asks
+    /// for keeps its turning set rather than the standing one.
+    fn fields_command(&self, cmd: &VelocityCommand) -> VelocityCommand {
+        let top = self.path_follower.braking_top();
+        if top > 0.0 {
+            cap_ground_speed(cmd, top)
+        } else {
+            *cmd
+        }
+    }
+
     /// Advances the field-set selection toward the motion a protective field stopped
     /// the robot in, while that stop holds it on its path; returns whether it did.
     /// See ADR-079 Am.14.
@@ -753,6 +771,7 @@ impl RobotRuntime {
         let Some(resume) = self.path_command.filter(|_| self.field_stopped) else {
             return false;
         };
+        let resume = self.fields_command(&resume);
         self.step_fields(&resume, envelope, delta_ms);
         true
     }
@@ -1773,7 +1792,8 @@ impl RobotRuntime {
         self.path_command = Some(cmd);
         // ISO 3691-4: apply proportional factor + absolute cap, then the
         // speed the confirmed field set was drawn for.
-        let field_cap = self.step_fields(&cmd, envelope, delta_ms);
+        let fields_for = self.fields_command(&cmd);
+        let field_cap = self.step_fields(&fields_for, envelope, delta_ms);
         // Rising round a bend, the robot lands on the speed its bound levels off at
         // rather than running past it. Only below that speed: no slowing is touched.
         let levels_off = self.path_follower.levels_off_at();
