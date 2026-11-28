@@ -259,6 +259,15 @@ impl ControlSender {
             .await
             .map_err(|_| CommandChannelClosed)
     }
+
+    /// Raises the E-Stop on the safety inputs now, waiting on nothing: the
+    /// safety thread brakes on it whatever the queues hold or whoever waits on
+    /// them. For a stop received before its command can wait its turn; the
+    /// [`ControlCommand::EmergencyStop`] sent later still reaches the control
+    /// thread.
+    pub fn raise_estop(&self) {
+        self.safety.request_estop();
+    }
 }
 
 /// Internal bridge task state.

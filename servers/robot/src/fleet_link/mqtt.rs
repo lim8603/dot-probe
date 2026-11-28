@@ -665,6 +665,33 @@ impl Seat {
         link.doors_left_open_again(doors);
     }
 
+    /// Raises an emergency stop the fleet sent on the safety inputs as the link
+    /// receives it.
+    ///
+    /// What the fleet sends is handled one message after another, and a handler
+    /// may wait on the runtime's command queue or on the order lock, a path past
+    /// a door holding it while its start waits for room: a stop left to its
+    /// handler would brake only once those let go. Its handler still takes it in
+    /// turn, ending the task and sending the stop's command on. A stop in a
+    /// handover counts for this boot only, as [`Link::take_init`] takes it; one
+    /// in an interrupt always does. See ADR-102.
+    fn stop_on_receipt(&self, topics: &Topics, topic: &str, payload: &[u8]) {
+        let stops = if topic == topics.interrupt {
+            pb::InterruptRequest::decode(payload).is_ok_and(|req| {
+                pb::InterruptKind::try_from(req.kind) == Ok(pb::InterruptKind::EmergencyStop)
+            })
+        } else if topic == topics.init {
+            pb::InitRobot::decode(payload).is_ok_and(|init| {
+                init.emergency_stop && init.boot_id == self.link().boot.id.to_string()
+            })
+        } else {
+            false
+        };
+        if stops {
+            self.feed.control.raise_estop();
+        }
+    }
+
     /// Carries out what the fleet asked, reports the state that follows, then
     /// the task it ended, if any.
     async fn carry_out(self: &Arc<Self>, orders: Orders) {
@@ -1498,7 +1525,9 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
     tokio::spawn(watch_link(up_seen, seat.feed.control.clone()));
 
     let addrs = brokers.addrs;
+    let receiving = Arc::clone(&seat);
     tokio::spawn(async move {
+        let topics = Topics::of(robot);
         let mut next = 1 % addrs.len();
         loop {
             match eventloop.poll().await {
@@ -1508,6 +1537,7 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
                     let _ = inbox.send(Inbound::Connected);
                 }
                 Ok(Event::Incoming(Packet::Publish(p))) => {
+                    receiving.stop_on_receipt(&topics, &p.topic, &p.payload);
                     let _ = inbox.send(Inbound::Publish(p.topic, p.payload.to_vec()));
                 }
                 Ok(_) => {}

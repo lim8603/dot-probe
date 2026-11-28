@@ -30,7 +30,8 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use uuid::Uuid;
 
 use super::{
-    Brokers, Ending, FrameAlarms, RobotFeed, Seat, changed, count_transfer, ending_level, spawn,
+    Brokers, Ending, FrameAlarms, RobotFeed, Seat, Topics, changed, count_transfer, ending_level,
+    init_topic, interrupt_topic, spawn,
 };
 use crate::boot::Boot;
 use crate::counters::{CounterBook, items};
@@ -1621,21 +1622,8 @@ fn a_cancel_taken_after_a_door_keeps_the_robot_from_driving_on_past_it() {
         "past the door, still on the task"
     );
 
-    let (client, _eventloop) =
-        rumqttc::AsyncClient::new(rumqttc::MqttOptions::new("seat", "127.0.0.1", 1), 32);
-    let (_up, up_seen) = tokio::sync::watch::channel(false);
-    let seat = Arc::new(Seat {
-        link: Mutex::new(link),
-        client,
-        feed: feed_of(&process, Keeps::default()),
-        tls: None,
-        alarms: Mutex::new(FrameAlarms::default()),
-        counters_sent: Mutex::new(None),
-        up: up_seen,
-        fetch_wake: tokio::sync::watch::Sender::new(0),
-        order: tokio::sync::Mutex::new(()),
-    });
-    let cancel = interrupt(pb::InterruptKind::CancelTask, &task(1)).encode_to_vec();
+    let seat = seat_of(link, &process);
+    let cancel =interrupt(pb::InterruptKind::CancelTask, &task(1)).encode_to_vec();
     runtime.block_on(seat.on_interrupt(&cancel));
     assert!(!seat.link().on(job.run), "the cancel ended the task");
 
@@ -1648,6 +1636,119 @@ fn a_cancel_taken_after_a_door_keeps_the_robot_from_driving_on_past_it() {
             .map(|seen| seen.map(|d| d.task))
     });
     assert!(path.is_err(), "no path starts past the door: {path:?}");
+    runtime.block_on(process.shutdown()).unwrap();
+}
+
+/// A seat on `link` and `process`, its client never connected.
+fn seat_of(link: Link, process: &RobotProcess) -> Arc<Seat> {
+    let (client, _eventloop) =
+        rumqttc::AsyncClient::new(rumqttc::MqttOptions::new("seat", "127.0.0.1", 1), 32);
+    let (_up, up_seen) = tokio::sync::watch::channel(false);
+    Arc::new(Seat {
+        link: Mutex::new(link),
+        client,
+        feed: feed_of(process, Keeps::default()),
+        tls: None,
+        alarms: Mutex::new(FrameAlarms::default()),
+        counters_sent: Mutex::new(None),
+        up: up_seen,
+        fetch_wake: tokio::sync::watch::Sender::new(0),
+        order: tokio::sync::Mutex::new(()),
+    })
+}
+
+/// Waits, at most `within`, until the safety loop holds the robot in an
+/// emergency stop. Returns whether it did.
+fn braked_within(
+    runtime: &tokio::runtime::Runtime,
+    process: &RobotProcess,
+    within: Duration,
+) -> bool {
+    let mut duty = process.async_handle.duty_rx.clone();
+    runtime.block_on(async {
+        tokio::time::timeout(
+            within,
+            duty.wait_for(|d| d.fault == probe_robot::RobotFaultState::EmergencyStop),
+        )
+        .await
+        .is_ok_and(|seen| seen.is_ok())
+    })
+}
+
+/// The fleet's emergency stop brakes the robot as the link receives it, though
+/// its handler waits on the order lock, as it does behind a path past a door
+/// whose start waits for room in the command queue.
+#[test]
+fn the_fleets_emergency_stop_brakes_as_received_while_its_handler_waits_its_turn() {
+    use crate::fleet_link::tests::{interrupt, ready, row, task};
+    use prost::Message as _;
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let _inside = runtime.enter();
+    let (process, _) = process_and_link(Uuid::new_v4(), None, |_| {});
+    runtime
+        .block_on(process.send_command(ControlCommand::Initialize))
+        .unwrap();
+    started(&runtime, &process);
+    let link = ready(&row("f1"));
+    let robot = link.robot_id();
+    let seat = seat_of(link, &process);
+
+    let held = runtime.block_on(seat.order.lock());
+    let stop = interrupt(pb::InterruptKind::EmergencyStop, &task(1)).encode_to_vec();
+    seat.stop_on_receipt(&Topics::of(robot), &interrupt_topic(robot), &stop);
+    let handling = runtime.spawn({
+        let seat = Arc::clone(&seat);
+        async move { seat.on_interrupt(&stop).await }
+    });
+    assert!(
+        braked_within(&runtime, &process, Duration::from_secs(2)),
+        "the stop brakes the robot as received"
+    );
+    assert!(!handling.is_finished(), "its handler still waits its turn");
+    drop(held);
+    runtime.block_on(handling).unwrap();
+    runtime.block_on(process.shutdown()).unwrap();
+}
+
+/// A handover's emergency stop brakes the robot as the link receives it when
+/// the handover is for this boot, and one for another boot does not.
+#[test]
+fn a_handovers_emergency_stop_brakes_as_received_for_this_boot_only() {
+    use crate::fleet_link::tests::{ready, row};
+    use prost::Message as _;
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let _inside = runtime.enter();
+    let (process, _) = process_and_link(Uuid::new_v4(), None, |_| {});
+    runtime
+        .block_on(process.send_command(ControlCommand::Initialize))
+        .unwrap();
+    started(&runtime, &process);
+    let link = ready(&row("f1"));
+    let robot = link.robot_id();
+    let this_boot = link.boot.id;
+    let seat = seat_of(link, &process);
+    let handover = |boot: Uuid| {
+        pb::InitRobot {
+            robot_id: robot.to_string(),
+            boot_id: boot.to_string(),
+            fleet_epoch: "e2".into(),
+            emergency_stop: true,
+            ..pb::InitRobot::default()
+        }
+        .encode_to_vec()
+    };
+    let topics = Topics::of(robot);
+
+    seat.stop_on_receipt(&topics, &init_topic(robot), &handover(Uuid::new_v4()));
+    assert!(
+        !braked_within(&runtime, &process, Duration::from_millis(500)),
+        "a handover for another boot stops nothing"
+    );
+    seat.stop_on_receipt(&topics, &init_topic(robot), &handover(this_boot));
+    assert!(
+        braked_within(&runtime, &process, Duration::from_secs(2)),
+        "a handover for this boot brakes the robot as received"
+    );
     runtime.block_on(process.shutdown()).unwrap();
 }
 
