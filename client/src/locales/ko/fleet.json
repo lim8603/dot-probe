@@ -108,6 +108,12 @@
     "empty": {
       "title": "활성 알람 없음"
     },
+    "software": {
+      "source": "솔루션 서버 · 소프트웨어",
+      "fleetSource": "관제",
+      "crashLoop": "{{package}} {{version}}: 거듭 죽어 다시 띄우기를 멈췄습니다 — 소프트웨어 설치본에서 「기동」하면 다시 띄웁니다",
+      "unknown": "솔루션 서버가 답하지 않아 반복 죽음 여부를 모릅니다"
+    },
     "message": {
       "RT_TICKS_LATE": "실시간 제어 주기가 계속 늦습니다(최근 {{window_s}}초 동안 늦은 작업: {{threads}} · 가장 늦게 깬 시간 {{woke_ms}} ms)",
       "BATTERY_SOC_EMERGENCY": "배터리 잔량이 비상 기준 아래입니다",

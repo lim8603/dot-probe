@@ -4,6 +4,7 @@
     "brandSub": "Fleet Console",
     "alarms": "活动报警",
     "alarmsNoWarnings": "活动报警 · 不含警告",
+    "softwareUnknown": "软件安装状态未知（Solution 服务器无应答）",
     "bellExcludesWarnings": "报警数不含警告"
   },
   "nav": {

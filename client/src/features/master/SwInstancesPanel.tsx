@@ -54,7 +54,7 @@ import {
   type SwOpsGate,
   type SwRestartPolicy,
 } from './swPackageMeta';
-import type { SwPanelProps } from './softwareScope';
+import type { SoftwareLink, SwPanelProps } from './softwareScope';
 import { FilterSelect, SearchField } from '../../components/master/FilterField';
 import { fs } from '../../theme/tokens';
 import { MONO_FONT } from '../../theme/theme';
@@ -128,15 +128,23 @@ interface InstallDraft {
  * false: writing an organization on an inheriting row would store the same fact twice, with no way
  * to tell which is true once they diverge. The server rejects it too.
  */
-export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
+export default function SwInstancesPanel({
+  scope,
+  onDrill,
+  entry = null,
+}: SwPanelProps & { entry?: SoftwareLink | null }) {
   const { t } = useTranslation(['solution', 'common']);
   // Install, start and stop change the host: Administrator and above (server `require_sw_install`).
   const canOperate = usePermission('solution:sw:install');
   // Force stop is one rung higher (Developer only): it is the one operation that skips the safety query.
   const canForceStop = usePermission('solution:forceStop');
-  const crud = useCrudResource<SwInstance, UpsertSwInstance>('sw-instances');
+  // A link that names a state opens the list narrowed to it, with its row picked; read on mount only.
+  const crud = useCrudResource<SwInstance, UpsertSwInstance>(
+    'sw-instances',
+    entry?.installState ? { search: { state: entry.installState } } : undefined,
+  );
   const grid = useCrudGridModels(crud);
-  const { selected, selectedId, toggle } = useMasterDetailSelection(crud.items);
+  const { selected, selectedId, toggle } = useMasterDetailSelection(crud.items, entry?.selectId ?? null);
   const { organizations } = useOrganizations();
 
   const [busy, setBusy] = useState(false);

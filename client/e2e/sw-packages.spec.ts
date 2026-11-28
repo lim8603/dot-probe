@@ -220,6 +220,70 @@ test('software instance: a crash loop reads as its glyph, start stands out and s
   }
 });
 
+test('software instance: a crash loop stands in the alarm tab under the Solution server and opens its install', async ({
+  page,
+  request,
+}) => {
+  test.skip(
+    !(await serverUsesFixtureKey(request)),
+    'server not started with the e2e fixture OTA_PUBLIC_KEY; see the file header',
+  );
+  const token = await developerToken(request);
+  const auth = { headers: { Authorization: `Bearer ${token!}` } };
+  const host = 'e2e-crash-loop-bell-host';
+  const seriesId = await createSeries(request, 'e2e-crash-loop-bell-pkg');
+  let instanceId: string | null = null;
+  try {
+    const releaseId = await createRelease(request, seriesId, '1.0.0');
+    const release = (await (await request.get(`/api/v1/sw-releases/${releaseId}`, auth)).json()) as {
+      artifacts: { id: string }[];
+    };
+    const created = await request.post('/api/v1/sw-instances', {
+      ...auth,
+      data: { artifact_id: release.artifacts[0].id, host_name: host, organization_id: null, state: 'CrashLoop' },
+    });
+    expect(created.status(), await created.text()).toBe(201);
+    instanceId = ((await created.json()) as { id: string }).id;
+
+    // Off the fleet view the bell is the way in: it opens the active alarms.
+    await page.goto('/master/users');
+    await page.getByTestId('appbar-alarms').click();
+    await page.waitForURL('**/fleet');
+    const section = page.locator('[data-crash-loops]');
+    await expect(section).toContainText('솔루션 서버 · 소프트웨어');
+    const row = section.locator(`[data-crash-loop="${instanceId}"]`);
+    await expect(row).toContainText(host);
+    await expect(row).toContainText('반복 죽음');
+    await expect(row).toContainText('e2e-crash-loop-bell-pkg 1.0.0');
+
+    await row.click();
+    await page.waitForURL('**/master/sw-packages');
+    await expect(page.getByRole('tab', { name: '설치본', exact: true })).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByRole('combobox', { name: '상태' })).toHaveText('반복 죽음');
+    await expect(page.getByRole('row').filter({ hasText: host })).toBeVisible();
+    // The install is picked, so its start is there without a click on the row.
+    await expect(page.getByRole('button', { name: '기동', exact: true })).toBeEnabled();
+  } finally {
+    if (instanceId) await request.delete(`/api/v1/test-support/sw-instances/${instanceId}`, auth);
+    await dropSeries(request, seriesId);
+  }
+});
+
+test('software instance: an unanswered crash loop ask reads as unknown, not as none', async ({ page }) => {
+  await page.route(
+    (url) => url.pathname === '/api/v1/sw-instances' && url.searchParams.get('filter[state]') === 'CrashLoop',
+    (route) => route.fulfill({ status: 503, body: '' }),
+  );
+  await page.goto('/master/users');
+  const bell = page.getByTestId('appbar-alarms');
+  await expect(bell).toHaveAccessibleName(/소프트웨어 설치본 상태 모름/);
+  await bell.click();
+  await page.waitForURL('**/fleet');
+  await expect(page.locator('[data-crash-loops-unknown]')).toHaveText(
+    '솔루션 서버가 답하지 않아 반복 죽음 여부를 모릅니다',
+  );
+});
+
 /** A discovery candidate as the server lists it; only the fields a test changes are passed. */
 function discoveryCandidate(agentId: string, hostName: string, extra: Record<string, unknown> = {}) {
   return {

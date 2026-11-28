@@ -9,7 +9,7 @@ import {
   Typography,
 } from '@mui/material';
 import { visuallyHidden } from '@mui/utils';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAppDispatch, useAppSelector } from '../../app/hooks';
 import { currentFleetToken } from '../../api/client';
@@ -120,6 +120,8 @@ import { payloadMark, robotPayload, settleRobotPayload } from './payloadMemory';
 import { fetchRobotDriveLimits } from './driveLimitsLive';
 import { robotFromLive, type ConnectionStatus, type Pose, type Robot, type TimelineThroughput } from './fleetTypes';
 import { fs } from '../../theme/tokens';
+import { CRASH_LOOP_STATE, useCrashLoops } from './crashLoops';
+import { SOFTWARE_PATH, type SoftwareLink } from '../master/softwareScope';
 
 /** Track length, ms, until the recording says how long it keeps. */
 const LIVE_TRACK_FALLBACK_MS = 600_000;
@@ -755,6 +757,16 @@ export default function FleetView() {
   // which the roster, the popup and the map all read from this one map.
   const liveHeld = frame || !live ? null : held;
   const liveUnreadable = frame || !live ? null : unreadable;
+  // Crash loops stand on the Solution server now, whatever floor is shown; rewind does not record them.
+  const crashLoops = useCrashLoops();
+  const navigate = useNavigate();
+  const openCrashLoop = useCallback(
+    (installId: string) => {
+      const link: SoftwareLink = { tab: 'instances', installState: CRASH_LOOP_STATE, selectId: installId };
+      void navigate(SOFTWARE_PATH, { state: link });
+    },
+    [navigate],
+  );
   const heldByRobot = useMemo(
     () => new Map((liveHeld ?? []).filter(hasRobot).map((row) => [row.robot_id, row])),
     [liveHeld],
@@ -1511,6 +1523,8 @@ export default function FleetView() {
             unreadable={liveUnreadable}
             onSettleUnreadable={settleUnreadable}
             solutionId={live?.id ?? null}
+            crashLoops={frame ? undefined : crashLoops}
+            onOpenCrashLoop={openCrashLoop}
           />
         </Paper>
         {switching && live && (

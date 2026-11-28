@@ -4,6 +4,7 @@
     "brandSub": "Fleet Console",
     "alarms": "활성 알람",
     "alarmsNoWarnings": "활성 알람 · 경고 제외",
+    "softwareUnknown": "소프트웨어 설치본 상태 모름(솔루션 서버 응답 없음)",
     "bellExcludesWarnings": "알람 수에서 경고 제외"
   },
   "nav": {

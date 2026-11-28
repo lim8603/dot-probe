@@ -4,6 +4,7 @@
     "brandSub": "Fleet Console",
     "alarms": "Active alarms",
     "alarmsNoWarnings": "Active alarms · warnings left out",
+    "softwareUnknown": "software installs unknown (no answer from the Solution server)",
     "bellExcludesWarnings": "Leave warnings out of the alarm count"
   },
   "nav": {

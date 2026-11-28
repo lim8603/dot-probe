@@ -108,6 +108,12 @@
     "empty": {
       "title": "No active alarms"
     },
+    "software": {
+      "source": "Solution server · software",
+      "fleetSource": "Fleet",
+      "crashLoop": "{{package}} {{version}}: it kept dying and is no longer restarted — Start it under Software › Installs to run it again",
+      "unknown": "The Solution server does not answer, so crash loops are unknown"
+    },
     "message": {
       "RT_TICKS_LATE": "Real-time threads keep running late (late ticks in the last {{window_s}} s: {{threads}}; latest wake-up {{woke_ms}} ms late)",
       "BATTERY_SOC_EMERGENCY": "Battery charge is below the emergency threshold",

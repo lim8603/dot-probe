@@ -24,6 +24,19 @@ export interface SwScope {
   releaseLabel?: string;
 }
 
+/** The software screen's path; it keeps its old name because links and specs point at it. */
+export const SOFTWARE_PATH = '/master/sw-packages';
+
+/**
+ * Router state that opens the software screen on one tab, for a screen elsewhere that names what to
+ * look at. The install state is a filter the person can clear, not the list's scope.
+ */
+export interface SoftwareLink {
+  tab: SwTab;
+  installState?: string;
+  selectId?: string;
+}
+
 /** Input shared by the three panels: read the scope, write it back through a drill-down. */
 export interface SwPanelProps {
   scope: SwScope;

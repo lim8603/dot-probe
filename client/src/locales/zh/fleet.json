@@ -108,6 +108,12 @@
     "empty": {
       "title": "无活动报警"
     },
+    "software": {
+      "source": "Solution 服务器 · 软件",
+      "fleetSource": "管控",
+      "crashLoop": "{{package}} {{version}}：反复崩溃，已不再重新启动 — 在 软件 › 安装 中点「启动」即可重新运行",
+      "unknown": "Solution 服务器无应答，无法得知是否有反复崩溃"
+    },
     "message": {
       "RT_TICKS_LATE": "实时线程持续超出周期（最近 {{window_s}} 秒内的延迟节拍：{{threads}}；最晚唤醒延迟 {{woke_ms}} ms）",
       "BATTERY_SOC_EMERGENCY": "电池电量低于紧急阈值",
