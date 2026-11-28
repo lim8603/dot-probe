@@ -16,6 +16,7 @@
 //! midway leaves the old record or the new one, never part of one.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use probe_fleet_interface_conduit::pb;
@@ -131,6 +132,22 @@ pub struct FrontierKeeper {
     kept: watch::Sender<pb::RobotState>,
     /// The record last on disk; `None` until a write succeeds.
     written: watch::Receiver<Option<pb::RobotState>>,
+    /// How many [`Unsettled`] are held.
+    unsettled: Arc<watch::Sender<usize>>,
+}
+
+/// Held by a task's worker while it may yet hand the keeper a record from what the
+/// runtime gave it, such as a path's end it has to read and report:
+/// [`FrontierKeeper::flush`] waits until none is held. A worker lets it go once it
+/// waits on something other than the runtime, or once the runtime is gone and
+/// everything it sent is read.
+#[derive(Debug)]
+pub struct Unsettled(Arc<watch::Sender<usize>>);
+
+impl Drop for Unsettled {
+    fn drop(&mut self) {
+        self.0.send_modify(|held| *held -= 1);
+    }
 }
 
 impl FrontierKeeper {
@@ -167,14 +184,29 @@ impl FrontierKeeper {
                 }
             }
         });
-        Self { kept, written }
+        Self {
+            kept,
+            written,
+            unsettled: Arc::new(watch::Sender::new(0)),
+        }
     }
 
-    /// Waits, at most `within`, until the newest record handed to
-    /// [`keep`](Self::keep) is on disk. Returns whether it is.
+    /// Counts a task's worker that may yet hand a record, until it is dropped.
+    #[must_use]
+    pub fn unsettled(&self) -> Unsettled {
+        self.unsettled.send_modify(|held| *held += 1);
+        Unsettled(Arc::clone(&self.unsettled))
+    }
+
+    /// Waits, at most `within`, until no [`Unsettled`] is held and the newest
+    /// record handed to [`keep`](Self::keep) is on disk. Returns whether it is.
     pub async fn flush(&self, within: Duration) -> bool {
         let mut written = self.written.clone();
+        let mut unsettled = self.unsettled.subscribe();
         tokio::time::timeout(within, async {
+            if unsettled.wait_for(|held| *held == 0).await.is_err() {
+                return false;
+            }
             loop {
                 let wanted = self.kept.borrow().clone();
                 if written.borrow_and_update().as_ref() == Some(&wanted) {
