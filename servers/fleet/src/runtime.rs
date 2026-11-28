@@ -3544,6 +3544,7 @@ impl FleetRuntime {
                 .is_some_and(|waited| waited >= self.latch_unread_grace),
             self.estop_latch.is_not_kept(),
         );
+        self.core.judge_long_waits();
         let latched = self.hold_for_latch(!decision.dispatches.is_empty());
         // Answers that came after their tick stopped waiting are the robot's word
         // all the same. The core offered their tasks again this tick; those are

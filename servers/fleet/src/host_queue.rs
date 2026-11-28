@@ -214,9 +214,15 @@ impl QueuedHost {
     ///
     /// This is what makes a lagged subscriber recoverable: the latest report per
     /// order is the whole truth about it, so re-reading beats replaying.
+    ///
+    /// In ledger order, those no ledger wrote first: an upstream cut off part
+    /// way holds every status up to the highest `seq` it got, so resuming after
+    /// that `seq` misses none of the rest.
     #[must_use]
     pub fn status_snapshot(&self) -> Vec<Published> {
-        self.lock().status.values().cloned().collect()
+        let mut snapshot: Vec<Published> = self.lock().status.values().cloned().collect();
+        snapshot.sort_by_key(|published| published.seq);
+        snapshot
     }
 
     /// Forget the status of `order_id` under `external_id`, if it is still the
@@ -346,6 +352,20 @@ mod tests {
         host.submit(order("O-1").with_order_id(id));
         assert!(port.poll_orders().expect("poll").is_empty());
         assert_eq!(host.counts(), (1, 0));
+    }
+
+    /// The snapshot comes in ledger order whatever order the statuses came in,
+    /// those no ledger wrote first.
+    #[test]
+    fn the_snapshot_is_in_ledger_order() {
+        let host = QueuedHost::new("order-sim", HostSystem::Simulator);
+        let status =
+            |id: &str| OrderStatusReport::new(id, Uuid::new_v4(), HostOrderState::Processing, 0);
+        host.publish_committed(&status("B"), 200);
+        host.publish_committed(&status("A"), 100);
+        report(&host, "V", Uuid::new_v4(), HostOrderState::Processing);
+        let order: Vec<Option<i64>> = host.status_snapshot().iter().map(|p| p.seq).collect();
+        assert_eq!(order, [None, Some(100), Some(200)]);
     }
 
     /// A withdrawal request sent twice is handed in once until its order ends;

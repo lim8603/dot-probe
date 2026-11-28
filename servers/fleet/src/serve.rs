@@ -2043,8 +2043,18 @@ impl StatusFeed {
         true
     }
 
+    /// Ends the stream as unavailable: the ledger could not be read, so the
+    /// upstream comes back with the cursor it holds.
+    async fn unread(&self) {
+        let _ = self
+            .tx
+            .send(Err(Status::unavailable(LEDGER_UNAVAILABLE_MESSAGE)))
+            .await;
+    }
+
     /// Every matching status the ledger committed after `after`, in order. A
-    /// ledger that cannot be read falls back to the snapshot.
+    /// ledger that cannot be read ends the stream ([`Self::unread`]) rather
+    /// than falling back to the snapshot, which would skip what it holds.
     async fn replay(&mut self, after: i64) -> bool {
         let Some(ledger) = self.ledger.clone() else {
             return self.snapshot().await;
@@ -2067,7 +2077,8 @@ impl StatusFeed {
                         "order statuses after {} not read from the ledger: {e}",
                         self.sent
                     );
-                    return self.snapshot().await;
+                    self.unread().await;
+                    return false;
                 }
             };
             let full = i64::try_from(page.len()).unwrap_or(i64::MAX) >= STATUS_REPLAY_PAGE;
@@ -2274,10 +2285,17 @@ impl OrderService for OrderGrpc {
         // answer for an order. The other order would drop it outright.
         let mut updates = host.subscribe_status();
         let (tx, rx) = tokio::sync::mpsc::channel(STATUS_STREAM_BUFFER);
+        // A cursor is resumed from the ledger or not at all: a snapshot in its
+        // place would skip what the ledger holds after it, and the upstream,
+        // keeping the higher `seq` it then gets, would never ask for it again.
         let ledger = match self.intake.current() {
             crate::ledger::Intake::Ledger(ledger) => Some(ledger),
+            crate::ledger::Intake::Unavailable if after > 0 => {
+                return Err(Status::unavailable(LEDGER_UNAVAILABLE_MESSAGE));
+            }
             _ => None,
         };
+        let intake = self.intake.clone();
 
         tokio::spawn(async move {
             let system =
@@ -2292,12 +2310,14 @@ impl OrderService for OrderGrpc {
             };
             let resume = match (&feed.ledger, after) {
                 (Some(ledger), after) if after > 0 => {
-                    crate::ledger_restore::resumable(ledger, after)
-                        .await
-                        .unwrap_or_else(|e| {
+                    match crate::ledger_restore::resumable(ledger, after).await {
+                        Ok(resumable) => resumable,
+                        Err(e) => {
                             tracing::warn!("order status cursor {after} not checked: {e}");
-                            false
-                        })
+                            feed.unread().await;
+                            return;
+                        }
+                    }
                 }
                 _ => false,
             };
@@ -2334,6 +2354,13 @@ impl OrderService for OrderGrpc {
                     // would make the upstream's reconciliation view undercount.
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(missed)) => {
                         tracing::warn!("order status subscriber lagged by {missed}; catching up");
+                        // A stream opened while the ledger was still being
+                        // reached replays from it once it is.
+                        if feed.ledger.is_none()
+                            && let crate::ledger::Intake::Ledger(ledger) = intake.current()
+                        {
+                            feed.ledger = Some(ledger);
+                        }
                         let caught_up = if feed.ledger.is_some() && feed.sent > 0 {
                             feed.replay(feed.sent).await
                         } else {

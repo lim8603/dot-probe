@@ -477,6 +477,43 @@ async fn without_a_ledger_an_order_is_refused_and_nothing_is_queued() {
     assert_eq!(host.counts(), (0, 0));
 }
 
+/// A stream asked to resume after a cursor is resumed from the ledger or not
+/// at all: with no ledger it is refused, and with one that cannot be read it
+/// ends unavailable, so the upstream comes back with the same cursor rather
+/// than taking a snapshot that would skip what the ledger holds after it.
+#[tokio::test]
+async fn a_cursor_the_ledger_cannot_answer_is_not_answered_with_a_snapshot() {
+    let host = QueuedHost::new("order-sim", HostSystem::Simulator);
+    let refused = OrderGrpc::new(host.clone(), Intake::Unavailable)
+        .stream_order_status(Request::new(probe_proto::order::StreamOrderStatusRequest {
+            envelope: None,
+            order_id: String::new(),
+            after_seq: 5,
+        }))
+        .await
+        .err()
+        .expect("refused");
+    assert_eq!(refused.code(), tonic::Code::Unavailable);
+
+    // Nothing listens on port 1; the cursor check fails on first use.
+    let pool = PgPoolOptions::new()
+        .acquire_timeout(Duration::from_millis(500))
+        .connect_lazy("postgresql://probe:probe@127.0.0.1:1/probe_fleet_test")
+        .unwrap();
+    let grpc = OrderGrpc::new(host, Intake::Ledger(Ledger::from_pool(pool)));
+    let mut stream = open_stream(&grpc, "", 5).await;
+    let first = tokio::time::timeout(WAIT, futures_util::StreamExt::next(&mut stream))
+        .await
+        .expect("an answer")
+        .expect("the stream says why it ends");
+    assert_eq!(
+        first
+            .expect_err("no snapshot in place of the cursor")
+            .code(),
+        tonic::Code::Unavailable
+    );
+}
+
 /// The refusal of an order the ledger cannot take: a reason the upstream acts
 /// on, not a transport error.
 fn assert_not_ready(receipt: &SubmitOrderResponse) {

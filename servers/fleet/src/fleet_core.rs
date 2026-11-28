@@ -4019,6 +4019,21 @@ pub const ESTOP_LATCH_UNREAD_CODE: &str = "fleet_estop_latch_unread";
 /// take: a restart now would not see it. See ADR-088.
 pub const ESTOP_LATCH_NOT_SAVED_CODE: &str = "fleet_estop_latch_not_saved";
 
+/// Alarm code of a stop for the solution still waiting, past
+/// [`LONG_WAIT_AFTER_MS`], on work under way, charging or robots being moved.
+/// A `Caution`: the stop ends on its own once they do; the counts say what a
+/// person may end sooner.
+pub const STOP_WAITING_CODE: &str = "fleet_stop_waiting";
+
+/// Alarm code of a reserved world still waiting, past [`LONG_WAIT_AFTER_MS`],
+/// on what runs on the current one. A `Caution`, as [`STOP_WAITING_CODE`].
+pub const WORLD_SWAP_WAITING_CODE: &str = "fleet_world_swap_waiting";
+
+/// How long a stop or a reserved world may wait on what still runs before it
+/// stands as an alarm: longer than a mission or a charge usually takes to
+/// end, so a wait past it is one a person should see.
+pub const LONG_WAIT_AFTER_MS: u64 = 10 * 60 * 1000;
+
 /// A history sink the tick writes every pass to, apart from the order ledger.
 /// Each is best-effort for the control loop, so it never stalls a tick, but a
 /// sink that stops taking writes stands as an alarm rather than a log line: the
@@ -5223,6 +5238,9 @@ pub struct FleetCore {
     /// Stopping for the solution it serves: no order is taken and
     /// no new work starts until [`resume_service`](Self::resume_service).
     stopping: bool,
+    /// Fleet sim time (ms) a stop and a reserved world began waiting on what
+    /// still runs, while they wait. See [`Self::judge_long_waits`].
+    waits_since_ms: (Option<u64>, Option<u64>),
     /// Booted and waiting for its solution's handover: robots
     /// report, nothing is taken in or assigned, and the claim window waits.
     awaiting_handover: bool,
@@ -5776,6 +5794,7 @@ impl FleetCore {
             drive_times: GradeTimes::default(),
             busy: congestion::BusyReader::default(),
             stopping: false,
+            waits_since_ms: (None, None),
             awaiting_handover: false,
             unstarted_on_stop: UnstartedOnStop::Cancel,
             charge_assignments: HashMap::new(),
@@ -10168,6 +10187,65 @@ impl FleetCore {
         };
         if let Some(t) = transition {
             self.emit_alarm_transition(t);
+        }
+    }
+
+    /// Raises [`STOP_WAITING_CODE`] while a stop has waited past
+    /// [`LONG_WAIT_AFTER_MS`] on what still runs, and
+    /// [`WORLD_SWAP_WAITING_CODE`] while a reserved world has, each with how
+    /// many missions, charging robots and robots being moved it waits on;
+    /// clears each once its wait ends.
+    pub fn judge_long_waits(&mut self) {
+        let now = self.clock.sim_time_ms();
+        let blockers = self.swap_blockers();
+        let stop_waits = self.stopping && !self.stop_drained();
+        let swap_waits = self.world_reserved() && !blockers.is_empty();
+        let (stop_since, swap_since) = &mut self.waits_since_ms;
+        let since = |waits: bool, slot: &mut Option<u64>| {
+            if waits {
+                Some(*slot.get_or_insert(now))
+            } else {
+                *slot = None;
+                None
+            }
+        };
+        let waits = [
+            (STOP_WAITING_CODE, "the stop", since(stop_waits, stop_since)),
+            (
+                WORLD_SWAP_WAITING_CODE,
+                "the reserved world",
+                since(swap_waits, swap_since),
+            ),
+        ];
+        for (code, what, since) in waits {
+            let alarm = since
+                .filter(|since| now.saturating_sub(*since) >= LONG_WAIT_AFTER_MS)
+                .map(|since| {
+                    let minutes = now.saturating_sub(since) / 60_000;
+                    let (missions, charging, moving) = (
+                        blockers.missions.len(),
+                        blockers.charging.len(),
+                        blockers.parking.len(),
+                    );
+                    Alarm::new(
+                        code,
+                        AlarmGrade::Caution,
+                        format!(
+                            "{what} has waited {minutes} min on {missions} mission(s) under way, \
+                             {charging} robot(s) charging and {moving} robot(s) being moved; it \
+                             goes on once they end"
+                        ),
+                        "fleet",
+                        since,
+                    )
+                    .with_params(alarm_params([
+                        ("minutes", minutes.to_string()),
+                        ("missions", missions.to_string()),
+                        ("charging", charging.to_string()),
+                        ("moving", moving.to_string()),
+                    ]))
+                });
+            self.stand_alarm(code, "fleet", alarm);
         }
     }
 
@@ -27827,6 +27905,38 @@ pub(crate) mod tests {
             core.changed_at.contains_key(&carrier),
             "the change stood once the task ended"
         );
+    }
+
+    /// A stop that waits on work under way stands as a caution once it has
+    /// waited long, counting what it waits on, and clears once that ends.
+    #[test]
+    fn a_stop_waiting_long_on_work_under_way_stands_until_it_drains() {
+        let (mut core, _host, carrier, delivery) = transport_past_the_pickup();
+        core.begin_stop(false);
+        let standing = |core: &FleetCore| {
+            core.active_alarms()
+                .find(|a| a.code.as_str() == STOP_WAITING_CODE)
+                .cloned()
+        };
+        core.judge_long_waits();
+        assert!(standing(&core).is_none(), "not long yet");
+
+        core.clock.advance(LONG_WAIT_AFTER_MS).unwrap();
+        core.judge_long_waits();
+        let alarm = standing(&core).expect("waited long");
+        assert_eq!(alarm.grade, AlarmGrade::Caution);
+        assert_eq!(alarm.params.get("missions"), Some(&"1".to_owned()));
+
+        report(
+            &mut core,
+            carrier,
+            vec![RobotTaskEvent::TaskCompleted {
+                robot_id: carrier,
+                task_id: delivery,
+            }],
+        );
+        core.judge_long_waits();
+        assert!(standing(&core).is_none(), "drained");
     }
 
     /// `carrier` reports `events`, the tick runs and ends.
