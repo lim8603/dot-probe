@@ -70,6 +70,11 @@ pub const DEFAULT_POLL_DT_MS: u64 = 40;
 /// them together; one not come by then is awaited across ticks.
 pub const DEFAULT_ACK_TIMEOUT_MS: u64 = 50;
 
+/// How long the stored emergency stop latch may stay unread before it stands
+/// as an alarm. A boot that reaches its database reads it within a second;
+/// this leaves room for the database to come up with the fleet.
+pub const LATCH_UNREAD_GRACE: Duration = Duration::from_secs(30);
+
 /// How long a dispatch's answer is awaited before the fleet says it is still
 /// waiting. Longer than any adapter waits on its robot (conduit MQTT: 10 s), so
 /// only an Actor stuck in its port gets here. Its work is not offered again:
@@ -701,6 +706,8 @@ pub struct FleetRuntime {
     /// Whether the last tick held its dispatches back for the latch, so the
     /// change is logged once rather than every tick.
     latch_held: bool,
+    /// How long the stored latch may stay unread before its alarm stands.
+    latch_unread_grace: Duration,
     /// Session cleanups (robot, task) a robot's actor did not take: sent again
     /// each tick until it does, since the core hands each out once and a lost
     /// one would leave the session holding a task the fleet ended.
@@ -916,6 +923,12 @@ impl FleetSignal {
 /// Where a fleet run stands, as `GET /status`, the order intake and the run
 /// record read it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each flag is a condition of its own that can stand with any other: \
+              a late handover, a stalled ledger, an engaged latch and an unread one \
+              are not states of one machine"
+)]
 pub struct RunState {
     /// Boot phase.
     pub phase: crate::wire::BootPhase,
@@ -939,6 +952,9 @@ pub struct RunState {
     pub ledger_stalled: bool,
     /// The fleet holds its emergency stop until a person releases it.
     pub estop_latched: bool,
+    /// The stored latch is not read yet, so dispatch and resume wait as if a
+    /// stop stood.
+    pub estop_latch_unread: bool,
     /// The policy text the last hand-over brought, as it came: the run record
     /// keeps it for the next boot, which decides before any hand-over whether
     /// to quarantine.
@@ -1222,6 +1238,7 @@ impl FleetRuntime {
             estop_latch,
             fleet_epoch: Uuid::new_v4().to_string(),
             latch_held: false,
+            latch_unread_grace: LATCH_UNREAD_GRACE,
             unforgotten: Vec::new(),
             awaited: HashMap::new(),
             answered_reports: Vec::new(),
@@ -2718,6 +2735,7 @@ impl FleetRuntime {
             active_alarms_by_grade: crate::wire::alarms_by_grade(self.active_alarms()),
             ledger_stalled: self.ledger_stalled,
             estop_latched: self.estop_latch.is_engaged(),
+            estop_latch_unread: self.estop_latch.is_unread(),
             applied_policy: self
                 .applied_policy
                 .as_ref()
@@ -3502,6 +3520,12 @@ impl FleetRuntime {
         lap.end(Phase::LedgerHold);
         self.ledger_stalled = ledger_down || self.dispatch_held;
         self.core.judge_ledger(self.ledger_stalled);
+        self.core.judge_estop_latch(
+            self.estop_latch
+                .unread_for()
+                .is_some_and(|waited| waited >= self.latch_unread_grace),
+            self.estop_latch.is_not_kept(),
+        );
         let latched = self.hold_for_latch(!decision.dispatches.is_empty());
         // Answers that came after their tick stopped waiting are the robot's word
         // all the same. The core offered their tasks again this tick; those are
@@ -6679,6 +6703,40 @@ mod tests {
             runtime.tick().await;
         }
         assert!(sent.lock().unwrap().iter().any(|c| c == "dispatch"));
+
+        runtime.shutdown().await;
+    }
+
+    /// A latch unread past its grace, and a latch write the database did not
+    /// take, each stand as a fleet alarm and clear once they end; the run state
+    /// tells an unread latch apart from an engaged one.
+    #[tokio::test]
+    async fn an_unread_or_unsaved_latch_stands_as_an_alarm_until_it_ends() {
+        let standing =
+            |rt: &FleetRuntime, code: &str| rt.active_alarms().any(|a| a.code.as_str() == code);
+        let unread = crate::fleet_core::ESTOP_LATCH_UNREAD_CODE;
+        let not_saved = crate::fleet_core::ESTOP_LATCH_NOT_SAVED_CODE;
+        let mut runtime = runtime();
+        runtime.estop_latch().await_stored();
+        runtime.tick().await;
+        assert!(!standing(&runtime, unread), "within its grace");
+        assert!(runtime.run_state().estop_latch_unread);
+        assert!(!runtime.run_state().estop_latched);
+
+        runtime.latch_unread_grace = Duration::ZERO;
+        runtime.tick().await;
+        assert!(standing(&runtime, unread));
+        runtime.estop_latch().mark_read();
+        runtime.tick().await;
+        assert!(!standing(&runtime, unread));
+        assert!(!runtime.run_state().estop_latch_unread);
+
+        runtime.estop_latch().note_saved(false);
+        runtime.tick().await;
+        assert!(standing(&runtime, not_saved));
+        runtime.estop_latch().note_saved(true);
+        runtime.tick().await;
+        assert!(!standing(&runtime, not_saved));
 
         runtime.shutdown().await;
     }

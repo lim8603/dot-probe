@@ -1072,6 +1072,13 @@ export interface components {
             /** @description This run's epoch: the run record's key and the `fleet-epoch` header. */
             epoch: string;
             /**
+             * @description The emergency stop latch stored in the fleet database is not read yet:
+             *     until it is, nothing is dispatched or resumed, as if a stop stood, but
+             *     no stop is sent. Past a grace it also stands as the alarm
+             *     `fleet_estop_latch_unread`.
+             */
+            estop_latch_unread: boolean;
+            /**
              * @description The fleet holds its emergency stop: nothing is dispatched or resumed and
              *     a robot reporting no emergency stop is sent one again, until an
              *     administrator releases it (`POST /estop/release`). Each robot is still

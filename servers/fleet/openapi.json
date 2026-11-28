@@ -2029,7 +2029,8 @@
           "active_alarms",
           "active_alarms_by_grade",
           "ledger_stalled",
-          "estop_latched"
+          "estop_latched",
+          "estop_latch_unread"
         ],
         "properties": {
           "active_alarms": {
@@ -2051,6 +2052,10 @@
           "epoch": {
             "type": "string",
             "description": "This run's epoch: the run record's key and the `fleet-epoch` header."
+          },
+          "estop_latch_unread": {
+            "type": "boolean",
+            "description": "The emergency stop latch stored in the fleet database is not read yet:\nuntil it is, nothing is dispatched or resumed, as if a stop stood, but\nno stop is sent. Past a grace it also stands as the alarm\n`fleet_estop_latch_unread`."
           },
           "estop_latched": {
             "type": "boolean",

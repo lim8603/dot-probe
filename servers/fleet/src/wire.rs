@@ -1839,6 +1839,12 @@ impl BootPhase {
 
 /// `GET /status`: where this fleet run stands.
 #[derive(Clone, Debug, serde::Serialize, ToSchema)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each flag is a condition of its own that can stand with any other: \
+              a late handover, a stalled ledger, an engaged latch and an unread one \
+              are not states of one machine"
+)]
 pub struct FleetRunStatus {
     /// Boot phase.
     pub phase: BootPhase,
@@ -1871,6 +1877,11 @@ pub struct FleetRunStatus {
     /// administrator releases it (`POST /estop/release`). Each robot is still
     /// released at the vehicle.
     pub estop_latched: bool,
+    /// The emergency stop latch stored in the fleet database is not read yet:
+    /// until it is, nothing is dispatched or resumed, as if a stop stood, but
+    /// no stop is sent. Past a grace it also stands as the alarm
+    /// `fleet_estop_latch_unread`.
+    pub estop_latch_unread: bool,
 }
 
 /// `alarms` counted by grade, keyed by each grade's wire name, every grade

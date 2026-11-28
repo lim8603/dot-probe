@@ -13,10 +13,15 @@
 //! never releases a stop. Until the stored latch is read, the fleet does not know
 //! whether a stop stands, so it holds as if one did: nothing is dispatched or
 //! resumed. It sends no stop for it, though: an unread latch is not a stop.
+//!
+//! Neither wait is silent: a latch still unread past a grace, and an engage or
+//! release the database has not taken, each stand as a fleet alarm until they
+//! end (`FleetCore::judge_estop_latch`).
 
 use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
@@ -80,6 +85,12 @@ pub struct EstopLatch {
     engaged: AtomicBool,
     /// The stored latch is read, or there is none to read.
     read: AtomicBool,
+    /// Monotonic time the fleet began waiting for the stored latch, while it
+    /// waits.
+    unread_since: Mutex<Option<Instant>>,
+    /// The last write of an engage or release failed and none has gone in
+    /// since: a restart now would not see it.
+    not_kept: AtomicBool,
     state: Mutex<LatchState>,
     /// Every engage and release of this run not kept yet, oldest first: each one
     /// is a row of its own, so a release made while the database was away is
@@ -93,6 +104,8 @@ impl Default for EstopLatch {
         Self {
             engaged: AtomicBool::new(false),
             read: AtomicBool::new(true),
+            unread_since: Mutex::new(None),
+            not_kept: AtomicBool::new(false),
             state: Mutex::new(LatchState::default()),
             unkept: Mutex::new(VecDeque::new()),
             changed: watch::channel(0).0,
@@ -120,9 +133,26 @@ impl EstopLatch {
         !self.read.load(Ordering::Acquire)
     }
 
+    /// How long the fleet has waited for the stored latch, while it waits.
+    #[must_use]
+    pub fn unread_for(&self) -> Option<Duration> {
+        if !self.is_unread() {
+            return None;
+        }
+        lock(&self.unread_since).map(|since| since.elapsed())
+    }
+
+    /// Whether an engage or release is not in the fleet database because its
+    /// last write failed.
+    #[must_use]
+    pub fn is_not_kept(&self) -> bool {
+        self.not_kept.load(Ordering::Acquire)
+    }
+
     /// Marks a stored latch as still to be read. Called before the fleet starts
     /// work, so its first tick already holds.
     pub fn await_stored(&self) {
+        lock(&self.unread_since).get_or_insert_with(Instant::now);
         self.read.store(false, Ordering::Release);
     }
 
@@ -186,6 +216,12 @@ impl EstopLatch {
     /// was engaged. Dispatch no longer waits on it.
     pub fn mark_read(&self) {
         self.read.store(true, Ordering::Release);
+        *lock(&self.unread_since) = None;
+    }
+
+    /// Records whether the last write of an engage or release went in.
+    pub fn note_saved(&self, saved: bool) {
+        self.not_kept.store(!saved, Ordering::Release);
     }
 
     /// Ticks once per engage and release, for the writer that keeps them.
@@ -216,16 +252,18 @@ impl EstopLatch {
     }
 
     fn unkept_lock(&self) -> std::sync::MutexGuard<'_, VecDeque<LatchState>> {
-        self.unkept
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.unkept)
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, LatchState> {
-        self.state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.state)
     }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 fn now_ms() -> u64 {
@@ -301,9 +339,11 @@ mod store {
                         tracing::error!(
                             "emergency stop latch not kept ({e}); a restart would not see it yet"
                         );
+                        latch.note_saved(false);
                         tokio::time::sleep(RETRY).await;
                         continue;
                     }
+                    latch.note_saved(true);
                     latch.kept(state.generation);
                 }
                 if changes.changed().await.is_err() {
@@ -373,6 +413,32 @@ mod tests {
         stored.restore(LatchCause::Unknown, 1);
         stored.mark_read();
         assert!(stored.holds() && stored.is_engaged());
+    }
+
+    /// The wait for the stored latch is timed from the first call to wait for
+    /// it, and ends with the read.
+    #[test]
+    fn an_unread_latch_counts_how_long_it_waited() {
+        let latch = EstopLatch::default();
+        assert_eq!(latch.unread_for(), None);
+        latch.await_stored();
+        let first = latch.unread_for().expect("waiting");
+        std::thread::sleep(Duration::from_millis(5));
+        latch.await_stored();
+        assert!(latch.unread_for().expect("still waiting") > first);
+        latch.mark_read();
+        assert_eq!(latch.unread_for(), None);
+    }
+
+    /// A failed write stands until a write goes in.
+    #[test]
+    fn a_failed_write_stands_until_one_goes_in() {
+        let latch = EstopLatch::default();
+        assert!(!latch.is_not_kept());
+        latch.note_saved(false);
+        assert!(latch.is_not_kept());
+        latch.note_saved(true);
+        assert!(!latch.is_not_kept());
     }
 
     /// Every engage and release waits to be kept on its own, in order, however
