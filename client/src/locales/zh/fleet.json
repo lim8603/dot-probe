@@ -349,6 +349,7 @@
       "fleet_handover_unknown_install": "管控提供的安装 ID {{install}} 不在 Solution 服务器中，超过时限仍未收到方案交接 — 交接前不接收订单，也不分配任务。请在 Solution 服务器上重新确认此管控的安装，并检查主机代理传递的安装 ID（PROBE_SW_INSTANCE_ID）；收到交接后自动解除",
       "fleet_handover_ambiguous": "此主机（{{host}}）上有多个使用中的管控安装，Solution 服务器无法区分是哪一个，超过时限仍未收到方案交接 — 交接前不接收订单，也不分配任务。请让主机代理传递此管控的安装 ID（PROBE_SW_INSTANCE_ID），或清理未使用安装的方案；收到交接后自动解除",
       "fleet_handover_unreachable": "无法连接 Solution 服务器，已超过 {{after_s}} 秒未收到方案交接，正在重新请求 — 交接前不接收订单，也不分配任务。请检查 Solution 服务器、网络以及管控上设置的 Solution 服务器地址；收到交接后自动解除",
+      "fleet_handover_failed": "Solution 服务器已选定此管控的方案，但未能交接给管控（{{detail}}）— 交接前不接收订单，也不分配任务。请检查的不是管控到 Solution 服务器的连接，而是 Solution 服务器到此管控的连接（Solution 服务器上登记的此管控地址、防火墙）；收到交接后自动解除",
       "fleet_port_protocol_missing": "设备端口的任务正在等待 — 端口交给机器人执行的协议在当前世界中没有协议内容。请重新发布解决方案以携带协议内容；世界包含该内容后自动解除",
       "fleet_robot_pio_missing": "取放任务正在等待 — 负责该任务的机器人缺少端口协议要求的 PIO 模块。请安装该模块或结束订单；货物可能在该机器人上，因此任务不会转交给其他机器人",
       "fleet_dispatch_refused": "机器人持续拒绝发送给它的任务 — 任务在等待，订单保持未结。请检查机器人给出的拒绝原因（仍在启动、未处于自动模式、急停或阻止任务的报警、交接、布局或可执行的任务），或结束该订单",
