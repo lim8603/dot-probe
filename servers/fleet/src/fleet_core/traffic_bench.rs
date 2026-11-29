@@ -3277,6 +3277,68 @@ fn a_charge_trip_sent_round_then_handed_over_lets_its_charger_go() {
     );
 }
 
+/// The ring of [`a_ring_of_charge_trips_is_sent_round`] where one robot has a
+/// cancel out on its trip already, to take it back: that trip is not sent
+/// round over it. A second cancel on one task would be answered once, and the
+/// first answer read as the second's.
+#[test]
+fn a_task_with_a_cancel_out_is_not_sent_round_over_it() {
+    for marked in 0..3 {
+        let sent = ring_of_charge_trips_with_a_take_back(marked);
+        assert!(sent.is_empty(), "robot {marked}: {sent:?}");
+    }
+}
+
+/// The cancels [`FleetCore::reroute_blocked`] sends in the ring of
+/// [`a_ring_of_charge_trips_is_sent_round`] when the trip of robot `marked`
+/// has a take-back cancel out, those to that trip only.
+fn ring_of_charge_trips_with_a_take_back(marked: usize) -> Vec<InterruptIntent> {
+    let (nodes, links) = ring_of_three(&["a", "b", "c"]);
+    let mut core = Scene::new(nodes, &links, Vec::new()).core();
+    let legs = [
+        ("a", "b", "Ta", 0.0, 0.0),
+        ("b", "c", "Tb", 2.0, 0.0),
+        ("c", "a", "Tc", 1.0, 2.0),
+    ];
+    let robots = [Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4()];
+    let mut inputs = Vec::new();
+    let mut marked_task = Uuid::nil();
+    for (i, (robot, (from, next, to, x, y))) in robots.iter().zip(legs).enumerate() {
+        let task = Uuid::new_v4();
+        core.charge_assignments
+            .insert(*robot, charge_trip(task, to));
+        if i == marked {
+            core.take_backs.insert(task, *robot);
+            marked_task = task;
+        }
+        let place = (x * STEP, y * STEP);
+        core.take_route(
+            *robot,
+            task,
+            [from, next, to].map(str::to_owned).to_vec(),
+            place,
+        );
+        inputs.push(input(*robot, place.0, place.1, false));
+    }
+    for (i, robot) in robots.iter().enumerate() {
+        core.node_waits.insert(
+            *robot,
+            NodeWait {
+                node: legs[(i + 1) % 3].0.to_owned(),
+                holders: vec![robots[(i + 1) % 3]],
+                kind: WaitKind::Node,
+            },
+        );
+    }
+    core.find_wait_rings(&[]);
+    core.reroute_blocked(&inputs)
+        .into_iter()
+        .filter(
+            |i| matches!(i.interrupt, Interrupt::CancelTask { task_id } if task_id == marked_task),
+        )
+        .collect()
+}
+
 /// Two robots face each other on the lane of [`entry_pair_with_spurs`] with no
 /// way round, on a site where a laden robot never gives way: `B`, laden, on its
 /// way through `E1` to `O`, and `A` on its way through `E2` to a charger by

@@ -138,6 +138,9 @@ struct CancelMarks {
     /// To make the robot give way, with where it moves.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     give_way: BTreeMap<Uuid, GiveWay>,
+    /// To steer the task off a link switched off under it.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    switched_off: BTreeSet<Uuid>,
 }
 
 /// The fleet's own moves of one robot: its charge cycle, its move before a
@@ -307,26 +310,47 @@ impl FleetCore {
         memories
     }
 
-    /// The cancels out by robot. A cancel whose task is bound to no robot
-    /// cannot be told apart from another's answer, so it is left out.
+    /// The cancels out by robot. A cancel whose task is neither bound to a
+    /// robot nor one of a robot's own moves cannot be told apart from another's
+    /// answer, so it is left out.
     fn cancel_marks(&self) -> HashMap<Uuid, CancelMarks> {
         let mut marks: HashMap<Uuid, CancelMarks> = HashMap::new();
         for (task, robot) in &self.take_backs {
             marks.entry(*robot).or_default().take_back.insert(*task);
         }
         for (task, off) in &self.reroute_cancels {
-            if let Some(robot) = self.task_robot.get(task) {
-                let held = marks.entry(*robot).or_default();
+            if let Some(robot) = self.cancel_robot(*task) {
+                let held = marks.entry(robot).or_default();
                 held.reroute.insert(*task, off.clone());
             }
         }
         for (task, way) in &self.yield_cancels {
-            if let Some(robot) = self.task_robot.get(task) {
-                let held = marks.entry(*robot).or_default();
+            if let Some(robot) = self.cancel_robot(*task) {
+                let held = marks.entry(robot).or_default();
                 held.give_way.insert(*task, way.clone());
             }
         }
+        for task in &self.switched_off_cancels {
+            if let Some(robot) = self.cancel_robot(*task) {
+                marks.entry(robot).or_default().switched_off.insert(*task);
+            }
+        }
         marks
+    }
+
+    /// The robot a cancel of `task` went to: the one its work is bound to, or
+    /// the one whose own move (charge trip, move before a swap, to a wait node
+    /// or back onto the network) it is.
+    fn cancel_robot(&self, task: Uuid) -> Option<Uuid> {
+        self.task_robot.get(&task).copied().or_else(|| {
+            self.charge_assignments
+                .keys()
+                .chain(self.park_moves.keys())
+                .chain(self.wait_moves.keys())
+                .chain(self.rejoin_moves.keys())
+                .copied()
+                .find(|robot| self.is_own_task(*robot, task))
+        })
     }
 
     fn own_moves(&self) -> HashMap<Uuid, OwnMoves> {
@@ -376,6 +400,7 @@ impl FleetCore {
     /// the core already holds for a robot is kept: a ledger reached late
     /// restores into a running fleet.
     pub(super) fn restore_fleet_state(&mut self, rows: Vec<FleetStateRow>) {
+        let mut cancels = Vec::new();
         for row in rows {
             let robot = row.robot_id;
             match row.kind.as_str() {
@@ -387,8 +412,10 @@ impl FleetCore {
                     Ok(held) => self.restore_unanswered(robot, held),
                     Err(e) => tracing::warn!(%robot, "fleet state: held work unreadable: {e}"),
                 },
+                // Read once every own move is back: a cancel out on one is
+                // live only once its move is.
                 CANCEL_MARK => match serde_json::from_value::<CancelMarks>(row.body) {
-                    Ok(marks) => self.restore_cancel_marks(robot, marks),
+                    Ok(marks) => cancels.push((robot, marks)),
                     Err(e) => tracing::warn!(%robot, "fleet state: cancels out unreadable: {e}"),
                 },
                 UNHEARD_WAY => match serde_json::from_value::<UnheardWay>(row.body) {
@@ -412,6 +439,9 @@ impl FleetCore {
                 },
                 kind => tracing::warn!(%robot, kind, "fleet state: unknown kind passed over"),
             }
+        }
+        for (robot, marks) in cancels {
+            self.restore_cancel_marks(robot, marks);
         }
         self.assert_charge_commands();
     }
@@ -482,13 +512,20 @@ impl FleetCore {
         }
     }
 
-    /// Take back the cancels out to `robot` whose work is still live, so its
-    /// answer reads as what the cancel was for.
+    /// Take back the cancels out to `robot` whose work is still live, or that
+    /// went to one of its own moves now restored, so its answer reads as what
+    /// the cancel was for.
     fn restore_cancel_marks(&mut self, robot: Uuid, marks: CancelMarks) {
         let live = |core: &Self, task: Uuid| {
             core.find_task(task)
                 .is_some_and(|t| t.state().can_transition_to(TaskState::Failed))
+                || core.is_own_task(robot, task)
         };
+        for task in marks.switched_off {
+            if live(self, task) {
+                self.switched_off_cancels.insert(task);
+            }
+        }
         for task in marks.take_back {
             if live(self, task) {
                 self.take_backs.entry(task).or_insert(robot);

@@ -9102,8 +9102,7 @@ impl FleetCore {
             for task in done.collect::<Vec<_>>() {
                 self.door_detours.remove(&task);
                 self.reroutes.remove(&task);
-                self.reroute_cancels.remove(&task);
-                self.yield_cancels.remove(&task);
+                self.forget_cancels(task);
                 for door in self.task_doors.remove(&task).unwrap_or_default() {
                     if !self.doors_left_seen.contains(&(task, door.clone())) {
                         self.stand_alarm(DOOR_LEFT_OPEN_CODE, &door, None);
@@ -11587,6 +11586,11 @@ impl FleetCore {
                 continue;
             };
             let task = self.wait_moves[&robot].task;
+            // A cancel out on the move already is answered first; the call
+            // back goes out on the move it leaves.
+            if self.cancel_out(task) {
+                continue;
+            }
             match self.where_course_changes(input, task) {
                 Some(true) => {
                     self.calling_back.remove(&robot);
@@ -17784,8 +17788,7 @@ impl FleetCore {
                 self.failed_unstarted.remove(task);
                 self.door_detours.remove(task);
                 self.reroutes.remove(task);
-                self.reroute_cancels.remove(task);
-                self.yield_cancels.remove(task);
+                self.forget_cancels(*task);
                 self.giving_way.retain(|_, held| held != task);
             }
             if !held {
@@ -18227,6 +18230,7 @@ impl FleetCore {
             if let Some(task) = self.missions[idx].dag_mut().task_mut(*task_id) {
                 let _ = task.cancel();
             }
+            self.forget_cancels(task_id.as_uuid());
         }
         let interrupts: Vec<(Uuid, Uuid)> = in_flight
             .iter()
@@ -18473,6 +18477,7 @@ impl FleetCore {
     /// Put held missions back to work: out of `held`, and every task not done
     /// back to `Pending` for the same robot.
     fn run_again(&mut self, missions: &[MissionId]) {
+        let mut spent = Vec::new();
         for &mission_id in missions {
             self.held.remove(&mission_id);
             let Some(mission) = self.missions.of_id_mut(mission_id) else {
@@ -18490,7 +18495,11 @@ impl FleetCore {
                     task.go_again();
                 }
                 self.failed_unstarted.remove(&task_id.as_uuid());
+                spent.push(task_id.as_uuid());
             }
+        }
+        for task in spent {
+            self.forget_cancels(task);
         }
     }
 
@@ -19370,10 +19379,7 @@ impl FleetCore {
     pub fn interrupt_undelivered(&mut self, robot_id: Uuid, interrupt: &Interrupt) {
         match interrupt {
             Interrupt::CancelTask { task_id } => {
-                self.reroute_cancels.remove(task_id);
-                self.switched_off_cancels.remove(task_id);
-                self.yield_cancels.remove(task_id);
-                self.take_backs.remove(task_id);
+                self.forget_cancels(*task_id);
                 // Only the cancel that made the change undoes it: once the
                 // task's try ended, the change stood (see
                 // `settle_course_change`), and a cancel of the task that goes
@@ -20065,6 +20071,7 @@ impl FleetCore {
             return false;
         }
         tracing::warn!(robot = %input.robot_id, task = %task_id, door = %door.equipment_id, stage = door.stage, "the robot could not open a door in front of it: its task goes out again round the door");
+        self.forget_cancels(*task_id);
         self.door_detours.insert(*task_id, avoid);
         if let Some(task) = self.find_task_mut(*task_id) {
             task.go_again();
@@ -20131,9 +20138,7 @@ impl FleetCore {
             if holders.is_empty()
                 || !holders.iter().all(|h| nowhere.contains(h))
                 || waited < self.drive_stall_timeout_ms
-                || self.take_backs.contains_key(&task)
-                || self.reroute_cancels.contains_key(&task)
-                || self.yield_cancels.contains_key(&task)
+                || self.cancel_out(task)
                 || self.laden.contains(&robot)
                 || input.reported_load == Some(true)
             {
@@ -20220,6 +20225,7 @@ impl FleetCore {
         }
         tracing::info!(robot = %input.robot_id, task = %task_id, "the robot let its drive go to be offered again");
         self.take_backs.remove(task_id);
+        self.forget_cancels(*task_id);
         if let Some(task) = self.find_task_mut(*task_id) {
             task.go_again();
         }
@@ -20296,6 +20302,7 @@ impl FleetCore {
         if let Some(off) = self.reroute_cancels.remove(task_id) {
             self.reroutes.insert(*task_id, off);
         }
+        self.forget_cancels(*task_id);
         if let Some(task) = self.find_task_mut(*task_id) {
             task.go_again();
         }
@@ -20387,10 +20394,7 @@ impl FleetCore {
             {
                 continue;
             }
-            if waited < self.site.reroute_after_ms
-                || self.reroute_cancels.contains_key(&task)
-                || self.yield_cancels.contains_key(&task)
-            {
+            if waited < self.site.reroute_after_ms || self.cancel_out(task) {
                 continue;
             }
             // Sent round these nodes already and held by them again: going
@@ -20439,15 +20443,37 @@ impl FleetCore {
         cancels
     }
 
+    /// Whether a cancel the fleet sent to change `task`'s course is out and
+    /// unanswered: to send it round ([`Self::reroute_cancels`]), to make it give
+    /// way ([`Self::yield_cancels`]), to take it back ([`Self::take_backs`]) or
+    /// to steer it off a switched-off link ([`Self::switched_off_cancels`]).
+    /// Every judgement that would send another goes by this one answer: one
+    /// that reads some of them sends a second cancel over the first.
+    fn cancel_out(&self, task: Uuid) -> bool {
+        self.reroute_cancels.contains_key(&task)
+            || self.yield_cancels.contains_key(&task)
+            || self.take_backs.contains_key(&task)
+            || self.switched_off_cancels.contains(&task)
+    }
+
+    /// Forgets every cancel out on `task` ([`Self::cancel_out`]): its try is
+    /// over, answered, held, stopped or sent out again. Kept, a cancel spent on
+    /// one try would be read against the next one under the same id.
+    fn forget_cancels(&mut self, task: Uuid) {
+        self.reroute_cancels.remove(&task);
+        self.yield_cancels.remove(&task);
+        self.take_backs.remove(&task);
+        self.switched_off_cancels.remove(&task);
+    }
+
     /// Whether `robot` is being sent round or asked to give way: by one of
     /// `cancels`, out this tick, or by a cancel still unanswered.
     fn being_sent_round(&self, robot: Uuid, cancels: &[InterruptIntent]) -> bool {
         cancels.iter().any(|c| c.robot_id == robot)
-            || self.route_heads.get(&robot).is_some_and(|head| {
-                self.reroute_cancels.contains_key(&head.task)
-                    || self.yield_cancels.contains_key(&head.task)
-                    || self.take_backs.contains_key(&head.task)
-            })
+            || self
+                .route_heads
+                .get(&robot)
+                .is_some_and(|head| self.cancel_out(head.task))
     }
 
     /// Turns robots off links switched off since their route was planned, or
@@ -20472,11 +20498,7 @@ impl FleetCore {
             let Some(task) = self.route_heads.get(&robot).map(|head| head.task) else {
                 continue;
             };
-            if self.reroute_cancels.contains_key(&task)
-                || self.yield_cancels.contains_key(&task)
-                || self.take_backs.contains_key(&task)
-                || self.switched_off_cancels.contains(&task)
-            {
+            if self.cancel_out(task) {
                 continue;
             }
             let next = match self.route_progress(input) {
@@ -20832,6 +20854,7 @@ impl FleetCore {
         let Some(GiveWay { node, off }) = self.yield_cancels.remove(task_id) else {
             return false;
         };
+        self.forget_cancels(*task_id);
         tracing::info!(robot = %input.robot_id, task = %task_id, %node, "the robot let its task go to give way");
         if let Some(task) = self.find_task_mut(*task_id) {
             task.go_again();
@@ -33969,6 +33992,56 @@ pub(crate) mod tests {
         assert!(core.wait_moves.get(&robot).is_some_and(|m| m.node == "B"));
     }
 
+    /// The cancels out on the fleet's own moves outlive a restart as those on
+    /// work do: a charge trip sent round, answering after the fleet restarted,
+    /// keeps its charger and fails no charge.
+    #[test]
+    fn a_cancel_out_on_a_charge_trip_outlives_a_restart() {
+        let robot = Uuid::new_v4();
+        let mut before = charge_core();
+        before.begin_tick(&[charge_input(robot, 0.0, 0.0, true, 0.2, vec![])]);
+        before.finish_tick();
+        let cycle = before
+            .charge_assignments
+            .get_mut(&robot)
+            .expect("a charge cycle");
+        cycle.stage = ChargeStage::EnRoute;
+        let trip = cycle.nav_task;
+        before.reroute_cancels.insert(trip, BTreeSet::new());
+        before.switched_off_cancels.insert(trip);
+
+        let mut core = charge_core();
+        core.restore(through_the_ledger(&before, &[]));
+        assert!(
+            core.reroute_cancels.contains_key(&trip) && core.switched_off_cancels.contains(&trip),
+            "the cancels out on the trip come back"
+        );
+        core.begin_tick(&[charge_input(
+            robot,
+            0.0,
+            0.0,
+            false,
+            0.2,
+            vec![RobotTaskEvent::TaskFailed {
+                door: None,
+                robot_id: robot,
+                task_id: trip,
+                error: probe_fleet_interface::CANCELLED.to_owned(),
+                handshake: None,
+                attempt: 0,
+            }],
+        )]);
+        core.finish_tick();
+        assert!(
+            !core.failed_charges.contains_key(&robot),
+            "no failed charge"
+        );
+        assert!(
+            core.charge_assignments.contains_key(&robot),
+            "it keeps its charger"
+        );
+    }
+
     /// A fleet that restarted without a world takes the world it is handed at
     /// once, although restored work is under way: that work has no world to
     /// finish on, so waiting for it would refuse every new order meanwhile.
@@ -36386,6 +36459,50 @@ pub(crate) mod tests {
             host.status_of("MES-H").map(|r| r.state),
             Some(HostOrderState::Cancelled),
             "the order stays open while the payload is aboard"
+        );
+    }
+
+    /// A cancel out to send a drive round or make it give way, answered after
+    /// the drive's order put it on hold, is spent with that try: once a person
+    /// sends the held mission on, the same task goes out again with no cancel
+    /// out on it. Left over, it would keep the robot from being sent round or
+    /// given way again, and read the robot's own stop of the task as an answer.
+    #[test]
+    fn a_cancel_answered_after_its_drive_was_held_does_not_outlive_the_hold() {
+        let (mut core, host, carrier, delivery) = transport_past_the_pickup();
+        report(
+            &mut core,
+            carrier,
+            vec![RobotTaskEvent::TaskStarted {
+                robot_id: carrier,
+                task_id: delivery,
+            }],
+        );
+        core.reroute_cancels.insert(delivery, BTreeSet::new());
+        core.take_backs.insert(delivery, carrier);
+        core.switched_off_cancels.insert(delivery);
+        host.cancel("MES-H");
+        report(&mut core, carrier, Vec::new());
+        report(
+            &mut core,
+            carrier,
+            vec![RobotTaskEvent::TaskFailed {
+                door: None,
+                robot_id: carrier,
+                task_id: delivery,
+                error: probe_fleet_interface::CANCELLED.into(),
+                handshake: None,
+                attempt: 0,
+            }],
+        );
+        let mission = core.held().keys().next().expect("held").as_uuid();
+        assert_eq!(core.redirect_held(mission, "A", None), Ok(carrier));
+        assert!(
+            !core.cancel_out(delivery),
+            "no cancel out on the task sent on: reroute {} take back {} switched off {}",
+            core.reroute_cancels.contains_key(&delivery),
+            core.take_backs.contains_key(&delivery),
+            core.switched_off_cancels.contains(&delivery)
         );
     }
 
