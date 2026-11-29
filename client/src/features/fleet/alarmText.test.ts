@@ -131,6 +131,36 @@ describe('alarmSentence', () => {
     }
   });
 
+  it('says the standing drain a short charge trip was judged with beside the driving one', () => {
+    const params = { charger: 'CH-1', eta_s: '240', arrive_pct: '6', drain_pct_h: '41', reason: 'short' };
+    const standing = { ko: '서 있을 때 시간당 3200%', en: '3200% an hour standing', zh: '停止时每小时 3200%' };
+    for (const lng of ['ko', 'en', 'zh'] as const) {
+      const t = tOf(lng);
+      const both = alarmSentence(t, 'robot_charge_trip_late', { ...params, stand_pct_h: '3200' }, 'server words')!;
+      const one = alarmSentence(t, 'robot_charge_trip_late', params, 'server words')!;
+      expect(both).toContain(standing[lng]);
+      expect(both).toContain('41%');
+      // An alarm without the standing rate reads one rate, and leaves no slot unfilled.
+      expect(one).toContain('41%');
+      expect(one).not.toContain(standing[lng]);
+      expect(one).not.toMatch(/\{\{|undefined/);
+    }
+    // A late trip for another reason does not name the drain at all.
+    const stalled = alarmSentence(tOf('ko'), 'robot_charge_trip_late', { ...params, stand_pct_h: '3200', reason: 'stalled' }, 'x')!;
+    expect(stalled).not.toContain('3200');
+  });
+
+  it('words a fall of charge off the charger, naming both levels and what to check, in every language', () => {
+    const check = { ko: '배터리 교환', en: 'battery swap', zh: '更换电池' };
+    for (const lng of ['ko', 'en', 'zh'] as const) {
+      const text = alarmSentence(tOf(lng), 'robot_soc_fell', { from_pct: '80', to_pct: '12' }, 'server words')!;
+      expect(text).not.toBe('server words');
+      expect(text).toContain('80%');
+      expect(text).toContain('12%');
+      expect(text).toContain(check[lng]);
+    }
+  });
+
   it('words a robot kept from charging by why it waits, and reads an unknown reason as waiting alone', () => {
     const params = { battery: '14', waiting_s: '95' };
     for (const lng of ['ko', 'en', 'zh']) {

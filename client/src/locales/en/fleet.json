@@ -331,7 +331,7 @@
       "robot_charge_failed_held": "The robot's charge at {{charger}} failed ({{reason}}) and the robot stands on an alarm of its own that refuses work — check its alarms and the charger on the spot and reset it. Once its alarm is cleared it is sent to charge again, to another charger first. It clears once the robot charges to the end",
       "robot_charge_soc_jump": "The robot's charge at {{charger}} rose from {{from_pct}}% to {{to_pct}}% within {{within_s}} s — faster than a charger delivers, so its charge reading cannot be trusted. Check its battery management (BMS). The charge goes on; it clears once the robot next charges to its target",
       "robot_charge_trip_late": "The robot on its way to charge reaches {{charger}} late (in about {{eta_s}} s, at {{arrive_pct}}% battery) — clear its way to the charger. No free charger is reached sooner, so it keeps this one. The grade rises as the battery drops; it clears once the robot reaches the charger or its charge cycle ends",
-      "robot_charge_trip_late_short": "At the rate it drains ({{drain_pct_h}}% an hour), the robot on its way to charge would reach {{charger}} at {{arrive_pct}}% battery (in about {{eta_s}} s) — clear its way to the charger. No free charger is reached sooner, so it keeps this one. The grade rises as the battery drops; it clears once the robot reaches the charger or its charge cycle ends",
+      "robot_charge_trip_late_short": "At the rate it drains ({{drain}}), the robot on its way to charge would reach {{charger}} at {{arrive_pct}}% battery (in about {{eta_s}} s) — clear its way to the charger. No free charger is reached sooner, so it keeps this one. The grade rises as the battery drops; it clears once the robot reaches the charger or its charge cycle ends",
       "robot_charge_trip_late_stalled": "The robot on its way to charge has not got closer to {{charger}} for a while (due in about {{eta_s}} s, at {{arrive_pct}}% battery) — check whether its way is blocked and clear it. No free charger is reached sooner, so it keeps this one. The grade rises as the battery drops; it clears once the robot reaches the charger or its charge cycle ends",
       "robot_charge_handed_over": "Gave charger {{charger}} up to {{to_robot}}, which is lower on battery, and waits for its turn to charge again",
       "robot_charge_waiting": "The robot needs charging (battery {{battery}}%) and has not been sent to charge for {{waiting_s}} s — check the chargers and its way to them. The grade rises as the battery drops; it clears once the robot is sent to charge or no longer needs to",
@@ -339,6 +339,7 @@
       "robot_charge_waiting_handed": "The robot needs charging (battery {{battery}}%) and has waited {{waiting_s}} s for charger {{charger}}, which another robot gave up to it — check what keeps that charger from coming free (a robot standing on it, the charger's state). If it stays taken a while, the robot looks for another free charger. The grade rises as the battery drops; it clears once the robot is sent to charge or no longer needs to",
       "robot_charge_waiting_moving_aside": "The robot needs charging (battery {{battery}}%) and has been moving aside or to a wait node for {{waiting_s}} s — it is called back to charge once a charger it fits is free. If the wait goes on, check the robots charging and the chargers. The grade rises as the battery drops; it clears once the robot is sent to charge or no longer needs to",
       "robot_pulled_off_charger": "The robot was moved off charger {{charger}} while its contacts touched — before moving a robot at a charger, take it out of automatic and wait for the charger to let it go",
+      "robot_soc_fell": "The robot's charge fell from {{from_pct}}% to {{to_pct}}% off the charger, faster than any battery drains — check on site whether it was a battery swap, a battery management (BMS) correction or a reset. The fleet reads its drain again from here",
       "robot_charge_held_unfit": "The robot needs charging (battery {{battery}}%) but no charger fits it — it lacks a charge contactor or the PIO module the chargers' protocol asks for. Fit it or correct the roster. The alarm rises as the battery falls",
       "robot_charge_held_unfit_dock": "The robot needs charging (battery {{battery}}%) but no charger fits it — it is fitted for them, but its model cannot drive into and out of any charger's dock. Check the postures the chargers' entry and back links are drawn with against how the robot drives. The alarm rises as the battery falls",
       "robot_charge_held_unfit_closed": "The robot needs charging (battery {{battery}}%) but no charger can take it — every charger it fits stands on a node switched off, drawn no-stop or inside a safety zone. Switch the node on or redraw it, or move the charger. The alarm rises as the battery falls",
@@ -381,6 +382,10 @@
     "subject": {
       "fleet": "Fleet",
       "order": "Order {{order}}"
+    },
+    "tripDrain": {
+      "one": "{{drive}}% an hour",
+      "both": "{{drive}}% an hour driving, {{stand}}% an hour standing"
     },
     "chargeFailReason": {
       "cancelled": {

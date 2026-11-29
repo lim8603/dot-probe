@@ -76,6 +76,21 @@ function chargeFailReason(t: FleetT, params: Params): Params {
   };
 }
 
+/**
+ * The drain a late charge trip was judged with, in words (`drain`): the rate on its way and, once
+ * the fleet sends it, the rate standing beside it. A standing rate read wrong (thousands of percent
+ * an hour, from a charge set back at once) makes a trip late that is not, and a person sees it
+ * only if the sentence says it. An alarm from a fleet that does not send it reads one rate.
+ */
+function tripDrain(t: FleetT, params: Params): Params {
+  if (!params?.drain_pct_h) return params;
+  const stand = params.stand_pct_h;
+  const drain = stand
+    ? t('alarm.tripDrain.both', { drive: params.drain_pct_h, stand })
+    : t('alarm.tripDrain.one', { drive: params.drain_pct_h });
+  return { ...params, drain };
+}
+
 /** A robot's id as the fleet writes it into a sentence value. */
 const ROBOT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -136,7 +151,11 @@ export function alarmSentence(
   if (code) {
     const timed = robotNames(localTimes(params), robotName);
     const worded = t(`alarm.message.${code}`, {
-      ...(code === 'robot_charge_failed' ? chargeFailReason(t, timed) : timed),
+      ...(code === 'robot_charge_failed'
+        ? chargeFailReason(t, timed)
+        : code === 'robot_charge_trip_late'
+          ? tripDrain(t, timed)
+          : timed),
       context: variantOf(code, params),
       defaultValue: '',
     });
