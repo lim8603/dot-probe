@@ -365,7 +365,8 @@ impl Ledger {
     /// The upstream ids of `host_system`'s unfinished orders whose withdrawal
     /// was asked for and not carried out: no status after the request ends the
     /// order as the upstream's cancel, and none of its missions is held for
-    /// one. A withdrawal a tick carried out is not asked again — for an order
+    /// one, nor was held for one and sent on by a person since. A withdrawal a
+    /// tick carried out is not asked again — for an order
     /// it put on hold that would end the hold a person is to settle. The hold
     /// itself says so because a site may keep the hold from the upstream
     /// (`ExceptionReport::Silent`), and then no status is written. A second
@@ -786,8 +787,10 @@ pub const EVENT_ORDER_RECEIVED: &str = "OrderReceived";
 pub const EVENT_CANCEL_REQUESTED: &str = "CancelRequested";
 
 /// Matches an order's bindings when one of its missions is held because the
-/// upstream withdrew it: the withdrawal was carried out.
-const HELD_FOR_WITHDRAWAL: &str = r#"$.holds.* ? (@.cause == "upstream_cancel")"#;
+/// upstream withdrew it, or was so held and a person has since sent it on to
+/// another place (the redirect keeps the hold it left): the withdrawal was
+/// carried out either way.
+const HELD_FOR_WITHDRAWAL: &str = r#"$ ? (exists (@.holds.* ? (@.cause == "upstream_cancel")) || exists (@.redirects.*.hold ? (@.cause == "upstream_cancel")))"#;
 
 /// A person resumed a held order (TASK-169): the event carries who.
 pub const EVENT_PAYLOAD_RESUMED: &str = "PayloadResumed";
