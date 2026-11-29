@@ -2,7 +2,6 @@
 //! process, on a robot process with stub strategies; and what makes a state frame
 //! worth sending before the next heartbeat.
 
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
@@ -97,46 +96,10 @@ fn a_frame_is_new_when_what_the_robot_does_changes_not_where_it_stands() {
     }
 }
 
-/// Starts a plaintext MQTT broker on a free loopback port and returns the port.
-fn broker() -> u16 {
-    let port = probe_fleet_interface_conduit::test_port::loopback_test_port();
-    let server = rumqttd::ServerSettings {
-        name: "v4".to_owned(),
-        listen: format!("127.0.0.1:{port}").parse().unwrap(),
-        tls: None,
-        next_connection_delay_ms: 0,
-        connections: rumqttd::ConnectionSettings {
-            connection_timeout_ms: 10_000,
-            max_payload_size: 1024 * 1024,
-            max_inflight_count: 100,
-            auth: None,
-            external_auth: None,
-            dynamic_filters: false,
-        },
-    };
-    let config = rumqttd::Config {
-        id: 0,
-        router: rumqttd::RouterConfig {
-            max_connections: 100,
-            max_outgoing_packet_count: 200,
-            max_segment_size: 104_857_600,
-            max_segment_count: 10,
-            ..Default::default()
-        },
-        v4: Some(HashMap::from([("v4".to_owned(), server)])),
-        ..Default::default()
-    };
-    let mut broker = rumqttd::Broker::new(config);
-    std::thread::spawn(move || {
-        let _ = broker.start();
-    });
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
-        assert!(Instant::now() <= deadline, "the broker did not come up");
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    port
-}
+#[path = "../../../tests/support/broker.rs"]
+mod test_broker;
+
+use test_broker::broker;
 
 fn await_state(
     states: &mpsc::Receiver<RobotStateUpdated>,

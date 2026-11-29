@@ -1,7 +1,6 @@
 //! What the simulator's integration tests share: a broker and a layout server in the
 //! test process, the simulator's process, and the fleet's seat at each robot.
 
-use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Child;
 use std::sync::mpsc;
@@ -64,46 +63,10 @@ pub fn serve_layout(bytes: Vec<u8>) -> std::net::SocketAddr {
     addr
 }
 
-/// Starts a plaintext MQTT broker on a free loopback port and returns the port.
-pub fn broker() -> u16 {
-    let port = probe_fleet_interface_conduit::test_port::loopback_test_port();
-    let server = rumqttd::ServerSettings {
-        name: "v4".to_owned(),
-        listen: format!("127.0.0.1:{port}").parse().unwrap(),
-        tls: None,
-        next_connection_delay_ms: 0,
-        connections: rumqttd::ConnectionSettings {
-            connection_timeout_ms: 10_000,
-            max_payload_size: 1024 * 1024,
-            max_inflight_count: 100,
-            auth: None,
-            external_auth: None,
-            dynamic_filters: false,
-        },
-    };
-    let config = rumqttd::Config {
-        id: 0,
-        router: rumqttd::RouterConfig {
-            max_connections: 100,
-            max_outgoing_packet_count: 200,
-            max_segment_size: 104_857_600,
-            max_segment_count: 10,
-            ..Default::default()
-        },
-        v4: Some(HashMap::from([("v4".to_owned(), server)])),
-        ..Default::default()
-    };
-    let mut broker = rumqttd::Broker::new(config);
-    std::thread::spawn(move || {
-        let _ = broker.start();
-    });
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
-        assert!(Instant::now() <= deadline, "the broker did not come up");
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    port
-}
+#[path = "../../../robot/tests/support/broker.rs"]
+mod test_broker;
+
+pub use test_broker::broker;
 
 /// The simulator's process and its files; killed and removed if a failed assertion
 /// leaves them.
