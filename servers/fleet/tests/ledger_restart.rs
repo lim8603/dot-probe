@@ -1824,6 +1824,21 @@ async fn a_restored_withdrawal_is_not_handed_in_again_by_its_resend() {
 /// time. It clears once the read comes back and the restore goes through.
 #[tokio::test]
 async fn a_late_restore_whose_read_hangs_stands_as_the_restore_alarm() {
+    a_late_restore_held_by_a_lock_on("ledger.orders").await;
+}
+
+/// [`a_late_restore_whose_read_hangs_stands_as_the_restore_alarm`] with the
+/// run's own record held up instead: the restore has not begun its read, and
+/// intake is as closed.
+#[tokio::test]
+async fn a_late_restore_whose_run_record_hangs_stands_as_the_restore_alarm() {
+    a_late_restore_held_by_a_lock_on("ledger.fleet_runs").await;
+}
+
+/// A late restore while another session holds `table`: it stands as the
+/// restore alarm once past its grace, and clears once the lock goes and the
+/// restore goes through.
+async fn a_late_restore_held_by_a_lock_on(table: &str) {
     use probe_fleet_server::ledger_restore::RESTORE_STALLED_CODE;
     use probe_fleet_server::serve::ServerCommand;
 
@@ -1833,7 +1848,7 @@ async fn a_late_restore_whose_read_hangs_stands_as_the_restore_alarm() {
     };
     let ledger = Ledger::from_pool(pool.clone());
     let mut lock = pool.begin().await.unwrap();
-    sqlx::query("LOCK TABLE ledger.orders IN ACCESS EXCLUSIVE MODE")
+    sqlx::query(&format!("LOCK TABLE {table} IN ACCESS EXCLUSIVE MODE"))
         .execute(&mut *lock)
         .await
         .unwrap();
@@ -1861,7 +1876,7 @@ async fn a_late_restore_whose_read_hangs_stands_as_the_restore_alarm() {
         }
     })
     .await
-    .expect("the hung read stands as the restore alarm");
+    .expect("the hung restore stands as the restore alarm");
 
     lock.rollback().await.unwrap();
     tokio::time::timeout(Duration::from_secs(20), async {

@@ -101,6 +101,19 @@ impl<'a> Stall<'a> {
         self.raise(message, secs).await;
     }
 
+    /// Awaits `work`, an attempt at what `step` names, looking at it every
+    /// [`STALL_LOOK_EVERY`] as [`Self::waiting`] does. Every step that keeps
+    /// intake closed goes through here: one left out stalls it unseen.
+    async fn watch<T>(&mut self, step: &str, work: impl std::future::Future<Output = T>) -> T {
+        tokio::pin!(work);
+        loop {
+            tokio::select! {
+                result = &mut work => return result,
+                () = tokio::time::sleep(STALL_LOOK_EVERY) => self.waiting(step).await,
+            }
+        }
+    }
+
     async fn raise(&mut self, message: String, secs: u64) {
         let params = crate::fleet_core::alarm_params([("secs", secs.to_string())]);
         self.raised = self
@@ -586,8 +599,13 @@ pub async fn restore_then_open(
 ) -> Option<Restored> {
     let ledger = connected.wait_for(Option::is_some).await.ok()?.clone()?;
     let host_name = crate::ledger::host_name();
-    match ledger
-        .begin_run(epoch, &host_name, env!("CARGO_PKG_VERSION"))
+    let mut stall = Stall::new(&commands);
+    stall.started();
+    match stall
+        .watch(
+            "record this run",
+            ledger.begin_run(epoch, &host_name, env!("CARGO_PKG_VERSION")),
+        )
         .await
     {
         Ok(previous) => {
@@ -608,21 +626,13 @@ pub async fn restore_then_open(
     }
     let mut delay = RETRY_MIN;
     let mut handed = HashSet::new();
-    let mut stall = Stall::new(&commands);
-    stall.started();
     loop {
-        let result = {
-            let attempt = restore_through(&ledger, &commands, &mut host, &mut handed);
-            tokio::pin!(attempt);
-            loop {
-                tokio::select! {
-                    result = &mut attempt => break result,
-                    () = tokio::time::sleep(STALL_LOOK_EVERY) => {
-                        stall.waiting("restore the unfinished orders").await;
-                    }
-                }
-            }
-        };
+        let result = stall
+            .watch(
+                "restore the unfinished orders",
+                restore_through(&ledger, &commands, &mut host, &mut handed),
+            )
+            .await;
         match result {
             Ok(restored) => {
                 if let Some((_, message, _)) =
@@ -669,7 +679,19 @@ async fn save_holds_watched(
     mut stall: Option<&mut Stall<'_>>,
 ) {
     let mut delay = RETRY_MIN;
-    while let Err(e) = ledger.save_snapshots(rows).await {
+    loop {
+        let attempt = ledger.save_snapshots(rows);
+        let result = match stall.as_deref_mut() {
+            Some(stall) => {
+                stall
+                    .watch("write the orders a crash-loop check held", attempt)
+                    .await
+            }
+            None => attempt.await,
+        };
+        let Err(e) = result else {
+            break;
+        };
         tracing::warn!(
             "order ledger: the held orders were not written; retrying before going on: {e}"
         );
@@ -691,12 +713,20 @@ async fn quarantine_late(
     epoch: Uuid,
     stall: &mut Stall<'_>,
 ) {
-    let decision = ledger.boot_quarantine().await;
+    let decision = stall
+        .watch("read the crash-loop policy", ledger.boot_quarantine())
+        .await;
     let _ = commands.send(ServerCommand::BootQuarantine(decision)).await;
     if !decision.on {
         return;
     }
-    match ledger.crash_loop_suspects(epoch).await {
+    match stall
+        .watch(
+            "find the orders of a crash loop",
+            ledger.crash_loop_suspects(epoch),
+        )
+        .await
+    {
         Ok(Some(orders)) => {
             let (code, message, params) = crate::ledger::crash_loop_alarm(orders.len());
             tracing::warn!("{message}");
