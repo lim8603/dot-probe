@@ -12,10 +12,27 @@
 const collator = new Intl.Collator('en', { numeric: true });
 
 /**
+ * Orders two strings by code point, which is the order of their UTF-8 bytes. Comparing UTF-16 code
+ * units instead would put a character past U+FFFF (a surrogate pair, from U+D800) before one at
+ * U+E000 to U+FFFF.
+ */
+function compareCodePoints(a: string, b: string): number {
+  const left = a[Symbol.iterator]();
+  const right = b[Symbol.iterator]();
+  for (;;) {
+    const x = left.next();
+    const y = right.next();
+    if (x.done || y.done) return Number(!x.done) - Number(!y.done);
+    const diff = x.value.codePointAt(0)! - y.value.codePointAt(0)!;
+    if (diff !== 0) return diff;
+  }
+}
+
+/**
  * Compares two names as a person expects to read them in a list. Names the collator holds equal
- * (`EL-OVN-01` and `EL-OVN-1`) fall back to plain code-unit order, so a sort is the same on every
- * run and in every browser.
+ * (`EL-OVN-01` and `EL-OVN-1`) fall back to code point order, as PostgreSQL breaks the same tie by
+ * their bytes, so a sort is the same on every run, in every browser and on the server.
  */
 export function compareNames(a: string, b: string): number {
-  return collator.compare(a, b) || (a < b ? -1 : a > b ? 1 : 0);
+  return collator.compare(a, b) || compareCodePoints(a, b);
 }

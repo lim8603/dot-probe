@@ -140,6 +140,27 @@ export function rereadKeptRows<T extends { id: string }>(
   });
 }
 
+/**
+ * What a reread of each kept row answered, for {@link rereadKeptRows}: the fresh copy, or `null`
+ * only when the server says the row is gone (404). A read that failed otherwise (the server down
+ * for a moment, a timeout) says nothing of the row, so it has no entry and the row stays as it is
+ * for a later reread to bring.
+ */
+export async function rereadAnswers<T>(
+  reads: ReadonlyArray<readonly [string, Promise<T>]>,
+): Promise<Map<string, T | null>> {
+  const entries = await Promise.all(
+    reads.map(([id, read]) =>
+      read.then(
+        (fresh): [string, T | null] | null => [id, fresh],
+        (error: unknown): [string, T | null] | null =>
+          error instanceof ApiError && error.status === 404 ? [id, null] : null,
+      ),
+    ),
+  );
+  return new Map(entries.filter((entry) => entry !== null));
+}
+
 const NO_ROWS: never[] = [];
 
 const INITIAL_QUERY: CrudQuery = { page: 0, pageSize: 20, filters: {} };
@@ -356,13 +377,7 @@ export function useCrudResource<T extends { id: string }, TUpsert = Partial<T>>(
       const readFrom = keptRows;
       if (readFrom.length === 0) return;
       const startedAt = ++writeClock.current;
-      void Promise.all(
-        readFrom.map((row) => apiClient.get<T>(`${base}/${row.id}`).then(
-          (fresh): [string, T | null] => [row.id, fresh],
-          (): [string, T | null] => [row.id, null],
-        )),
-      ).then((entries) => {
-        const reread = new Map(entries);
+      void rereadAnswers(readFrom.map((row) => [row.id, apiClient.get<T>(`${base}/${row.id}`)] as const)).then((reread) => {
         for (const fresh of reread.values()) if (fresh) stamp(fresh, startedAt);
         const at = (row: T) => writtenAt.current.get(row) ?? 0;
         setKept((prev) => (prev.query === query ? { query, rows: rereadKeptRows(prev.rows, reread, startedAt, at) } : prev));
