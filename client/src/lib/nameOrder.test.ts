@@ -24,6 +24,14 @@ describe('compareNames', () => {
     expect(compareNames('same', 'same')).toBe(0);
   });
 
+  it('breaks a tie by code point, as the server breaks it by UTF-8 bytes', () => {
+    // The collator holds these equal; UTF-16 code units would put the supplementary one first.
+    const bmp = 'RL️';
+    const supplementary = 'RL\u{E0100}';
+    expect([supplementary, bmp].sort(compareNames)).toEqual([bmp, supplementary]);
+    expect([bmp, supplementary].sort(compareNames)).toEqual([bmp, supplementary]);
+  });
+
   // The expected order is what PostgreSQL answered for `ORDER BY name COLLATE probe_natural`.
   it('orders names as the Solution server sorts its list pages', () => {
     const names = 'RL-10 RL-2 rl-3 RL-1 EL-OVN-01 EL-OVN-1 EL-OVN-002 BATT-100 BATT-50 batt-60 충전기 컨베이어 Charger apple Apple Zeta _x 10 9 a10 A9 가-2 가-10 Ápple apple2';
