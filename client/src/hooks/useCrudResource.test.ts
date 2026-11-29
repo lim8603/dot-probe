@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import { ApiError } from '../api/types';
 import {
   initialListState,
   inScope,
   keepRow,
   refreshKeptRow,
+  rereadAnswers,
   rereadKeptRows,
   scopeInEffect,
   withKeptRows,
@@ -144,6 +146,21 @@ describe('rereadKeptRows', () => {
     const bFirst = rereadKeptRows(rereadKeptRows([v1], readB(), 3, writtenAt), readA(), 2, writtenAt);
     expect(aFirst).toEqual([row('a', 'v3')]);
     expect(bFirst).toEqual([row('a', 'v3')]);
+  });
+
+  it('leaves a row whose reread failed for a later reread to bring, and drops only one the server says is gone', async () => {
+    const { write, writtenAt } = clock();
+    const v1 = write(row('a', 'v1'), 1);
+    const gone = write(row('gone'), 1);
+    // A (begun at 2) fails for a while; B (begun at 3) answers. A answers first.
+    const readA = await rereadAnswers([
+      ['a', Promise.reject(new ApiError(503, 'unavailable'))],
+      ['gone', Promise.reject(new ApiError(404, 'not found'))],
+    ]);
+    const afterA = rereadKeptRows([v1, gone], readA, 2, writtenAt);
+    expect(afterA).toEqual([v1]);
+    const readB = await rereadAnswers([['a', Promise.resolve(write(row('a', 'v3'), 3))]]);
+    expect(rereadKeptRows(afterA, readB, 3, writtenAt)).toEqual([row('a', 'v3')]);
   });
 
   it('does not bring back a row deleted while the reread was out', () => {
