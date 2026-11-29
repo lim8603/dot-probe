@@ -1102,6 +1102,34 @@ impl WorldContext {
         Ok(path)
     }
 
+    /// [`Self::quickest_route_for`] with nothing in the way: the route that
+    /// takes the least time to drive, and its `total_cost` is the seconds
+    /// driving it takes. What congestion adds steers the choice of route and
+    /// is not time a robot is sure to spend, so an estimate of what a trip
+    /// costs the battery reads this one. See ADR-109.
+    ///
+    /// # Errors
+    /// As [`RouteGraph::shortest_path_avoiding`].
+    pub fn drive_route_for(
+        &self,
+        origin: &str,
+        destination: &str,
+        reach: &Reach,
+    ) -> Result<PathResult, WorldError> {
+        if !self.costing.times.by_time {
+            return self.quickest_route_for(origin, destination, reach);
+        }
+        let (nodes, links) = self.closed_for(origin, destination, reach);
+        self.graph.quickest_path_avoiding(
+            origin,
+            destination,
+            &nodes,
+            &links,
+            &self.travel(reach),
+            &probe_world::Congestion::default(),
+        )
+    }
+
     /// [`Self::quickest_route_for`] from the far end of the link `way_in`,
     /// given as its `(from, to)` nodes, for a robot on that link: the turn at
     /// `to` onto the route is counted. Routes costed by time only.
@@ -12782,6 +12810,21 @@ impl FleetCore {
     /// drive to the node it sets off from counted, as work is estimated; `None`
     /// where no route reaches it.
     fn time_to(&self, input: &RobotInput, node: &str) -> Option<f64> {
+        self.time_to_by(input, node, WorldContext::quickest_route_for)
+    }
+
+    /// [`Self::time_to`] with nothing in the way: the seconds the drive takes
+    /// ([`WorldContext::drive_route_for`]).
+    fn drive_time_to(&self, input: &RobotInput, node: &str) -> Option<f64> {
+        self.time_to_by(input, node, WorldContext::drive_route_for)
+    }
+
+    fn time_to_by(
+        &self,
+        input: &RobotInput,
+        node: &str,
+        route: fn(&WorldContext, &str, &str, &Reach) -> Result<PathResult, WorldError>,
+    ) -> Option<f64> {
         let world = self.world.as_ref()?;
         let reach = Reach::of(input);
         let travel = world.travel(&reach);
@@ -12792,10 +12835,7 @@ impl FleetCore {
                 let on = if start == node {
                     0.0
                 } else {
-                    world
-                        .quickest_route_for(&start, node, &reach)
-                        .ok()?
-                        .total_cost
+                    route(world, &start, node, &reach).ok()?.total_cost
                 };
                 Some(lead / travel.cruise_mps + on)
             })
@@ -13146,9 +13186,14 @@ impl FleetCore {
         let Some(node) = cycle.dock_node.clone() else {
             return Vec::new();
         };
-        let Some(eta) = self.time_to(input, &node) else {
+        let Some(weighed) = self.time_to(input, &node) else {
             return Vec::new();
         };
+        // What the robot has on arriving and whether it gets closer go by the
+        // drive alone: what congestion adds, such as the charge left at a dock
+        // beside the way, is no time the trip is sure to take. Another charger
+        // is weighed against this one as chargers are picked, with it.
+        let eta = self.drive_time_to(input, &node).unwrap_or(weighed);
         // The stall watch keeps to the route's time, which a change of pace
         // does not move; what the robot has on arriving, and what another
         // charger gains it, go by its pace.
@@ -13192,17 +13237,17 @@ impl FleetCore {
         };
         let charger = cycle.charger.clone();
         if let Some((sooner, _, sooner_eta)) = self.pick_free_charger(input, inputs)
-            && clearly_sooner(sooner_eta * pace, paced_eta)
+            && clearly_sooner(sooner_eta * pace, weighed * pace)
         {
             tracing::warn!(
-                robot = %robot_id, %charger, %sooner, eta_s = eta, sooner_s = sooner_eta,
+                robot = %robot_id, %charger, %sooner, eta_s = weighed, sooner_s = sooner_eta,
                 reason = why.as_str(),
                 "a robot late on its way to charge is sent to a charger it reaches sooner",
             );
             return self.give_up_trip(robot_id).into_iter().collect();
         }
         if why == TripLate::Short && input.battery <= CHARGE_HELD_DANGER_SOC {
-            let mut stops = self.hand_over_charger(input, inputs, Some(eta));
+            let mut stops = self.hand_over_charger(input, inputs, Some(weighed));
             if !stops.is_empty() {
                 stops.extend(self.give_up_trip(robot_id));
                 return stops;
@@ -24492,6 +24537,50 @@ pub(crate) mod tests {
         assert!(
             standing(&core, CHARGE_TRIP_LATE_CODE, robot).is_some(),
             "the slack stood as dear as driving"
+        );
+    }
+
+    /// A robot on its way to charge is judged by the time its route takes to
+    /// drive. What congestion adds to a route, such as the charge a robot
+    /// docked beside the way has still to go, steers the choice of route and is
+    /// no time the trip is sure to take: read as driven, it raised the alarm on
+    /// robots a minute from their charger.
+    #[test]
+    fn a_trip_is_judged_by_its_drive_not_by_what_congestion_adds() {
+        let (robot, mut core, on_its_way, eta) = en_route_to_dock();
+        let dock = core.charge_assignments[&robot]
+            .dock_node
+            .clone()
+            .expect("a dock node");
+        // The drive costs two hundredths of the eight the robot has to spare.
+        core.drive_drains.insert(robot, 0.02 / (eta * 1000.0));
+        core.stand_drains.insert(robot, 0.000_000_1);
+        // A reading taken now stands for the ticks judged here.
+        core.weigh_the_way(std::slice::from_ref(&on_its_way));
+        let world = core.world.as_mut().expect("a world");
+        world.costing.busy = std::sync::Arc::new(congestion::Busyness {
+            ms: probe_orchestration::Busy::default(),
+            seconds: probe_world::Congestion {
+                nodes: std::collections::HashMap::from([(dock.clone(), 900.0)]),
+                links: std::collections::HashMap::new(),
+            },
+        });
+        assert!(
+            core.time_to(&on_its_way, &dock)
+                .is_some_and(|weighed| weighed > eta + 800.0),
+            "the route to the dock is weighed with the charge left beside it"
+        );
+        // One judgement, under the reading put in.
+        core.begin_tick(std::slice::from_ref(&on_its_way));
+        core.finish_tick();
+        assert!(
+            core.charge_assignments[&robot].trip.checked_ms.is_some(),
+            "the trip was judged"
+        );
+        assert!(
+            standing(&core, CHARGE_TRIP_LATE_CODE, robot).is_none(),
+            "the drive leaves plenty to spare: {:?}",
+            standing(&core, CHARGE_TRIP_LATE_CODE, robot).map(|a| &a.params)
         );
     }
 
