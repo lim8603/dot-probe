@@ -173,7 +173,7 @@
 | Orca 이름 | PC | 사본 | 주로 쓰는 좌석 |
 |-----------|----|------|----------------|
 | `rtpc-orca` | RT PC(리눅스 · 호스트 이름 `lim8603-K12` · SSH `rtpc` 와 같은 기계) | `/home/lim8603/src/dot-probe` | **Pulse 전용**(#277) — 다른 좌석이 쓰려면 Forge 를 거쳐 Master 에게 묻는다 |
-| `laptop` | 예비 노트북(Windows · 4 코어 · 16 GB) | `C:/Users/lim86/Sources/dot-probe` | 공용 — Sage 의 `cargo check` · `clippy` · `tsc` · Forge 의 두 호스트 이중화 드릴(TASK-211 S2) |
+| `laptop` | 예비 노트북(Windows · 4 코어 · 16 GB · cargo 1.96 · node 26 · **`protoc` 없음**(#512 Sage = 공식 배포본 33.2 를 SHA-256 확인 뒤 임시 경로 `PROTOC` 로) · Codex 없음) | `C:/Users/lim86/Sources/dot-probe` | 공용 — Sage 의 `cargo check` · `clippy` · `tsc`(#512 REQ-145 · 146 · 147 에서 첫 사용) · Forge 의 두 호스트 이중화 드릴(TASK-211 S2) |
 
 - **쓰기 전에** `seat.py hosts` 로 그 PC 에서 무엇이 도는지 본다. 다른 좌석의 터미널 · 에이전트가 돌고 있으면 그 좌석에 메일로 묻고, 겹치면 Forge 가 순서를 정한다.
 - **명령 하나 돌리기** = 터미널을 열고, 끝 표식을 찍게 하고, 읽고, 닫는다(`exit` 로 끝내면 터미널이 닫히며 출력이 사라진다 — #512 확인).
