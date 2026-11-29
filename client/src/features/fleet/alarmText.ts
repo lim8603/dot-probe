@@ -102,12 +102,28 @@ const VARIANT_KEYS: Readonly<Record<string, string>> = {
 };
 
 /**
+ * Codes with a worded variant for when a count is above zero, named after that count's key. The
+ * fleet sends the count on every raise, `0` included, so a zero keeps the code's own sentence.
+ */
+const NONZERO_VARIANTS: Readonly<Record<string, string>> = {
+  fleet_stop_waiting: 'held',
+};
+
+/** The worded variant `params` pick for `code`, as an i18next context. */
+function variantOf(code: string, params: Params): string | undefined {
+  const count = NONZERO_VARIANTS[code];
+  if (count) return Number(params?.[count]) > 0 ? count : undefined;
+  return params?.[VARIANT_KEYS[code] ?? 'variant'];
+}
+
+/**
  * The alarm sentence in the viewer's language: the console's words for `code` filled with
  * `params`, else `fallback` (the server's sentence). A robot's own alarm whose code has no words
  * here reads as the robot wrote it.
  *
- * `params.variant`, or the value `VARIANT_KEYS` names for the code, picks a worded variant of one
- * code as an i18next context (`order_payload_held_restart_suspect`); a variant without words reads
+ * `params.variant`, or the value `VARIANT_KEYS` names for the code, or a count `NONZERO_VARIANTS`
+ * names being above zero, picks a worded variant of one code as an i18next context
+ * (`order_payload_held_restart_suspect`); a variant without words reads
  * as the code's own sentence. `robotName` gives the names of the robots the values name by id.
  */
 export function alarmSentence(
@@ -119,10 +135,9 @@ export function alarmSentence(
 ): string | null {
   if (code) {
     const timed = robotNames(localTimes(params), robotName);
-    const variantKey = VARIANT_KEYS[code] ?? 'variant';
     const worded = t(`alarm.message.${code}`, {
       ...(code === 'robot_charge_failed' ? chargeFailReason(t, timed) : timed),
-      context: params?.[variantKey],
+      context: variantOf(code, params),
       defaultValue: '',
     });
     if (worded) return worded;

@@ -30,6 +30,21 @@ describe('alarmSentence', () => {
     expect(alarmSentence(tOf('ko'), 'order_payload_held', { order: 'W-1' }, 'x')).toContain('운반물을 실었을');
   });
 
+  it('words a stop waiting on held missions with their count and where a person settles them', () => {
+    const waits = { minutes: '12', missions: '2', charging: '1', moving: '0' };
+    const where = { ko: '운영 현황의 주문 · 예외 대기', en: 'Operations, Orders · Held', zh: '运营状况的订单 · 异常等待' };
+    for (const lng of ['ko', 'en', 'zh'] as const) {
+      const held = alarmSentence(tOf(lng), 'fleet_stop_waiting', { ...waits, held: '3' }, 'server text')!;
+      const plain = alarmSentence(tOf(lng), 'fleet_stop_waiting', { ...waits, held: '0' }, 'server text')!;
+      expect(held).toContain(' 3');
+      expect(held).toContain(where[lng]);
+      // A stop that does not wait on held missions reads as it did before the count.
+      expect(plain).toBe(alarmSentence(tOf(lng), 'fleet_stop_waiting', waits, 'server text'));
+      expect(plain).not.toContain(where[lng]);
+      expect(plain).not.toBe('server text');
+    }
+  });
+
   it('shows a time value in local time rather than the database UTC text', () => {
     const local = formatDateTime(new Date('2026-11-16T10:19:22.689Z'));
     const text = alarmSentence(
