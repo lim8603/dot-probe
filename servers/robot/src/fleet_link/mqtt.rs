@@ -601,12 +601,15 @@ impl Seat {
         }
     }
 
-    /// Reports the state when it says something `last`, the frame reported last,
-    /// did not, and keeps the frame reported in `last`.
+    /// Reports the state when it says something `last`, the frame that last went
+    /// out, did not, and keeps the frame in `last` once it goes out. One that could
+    /// not go out leaves `last` as it was, so the next look tries again.
     fn report_change(&self, last: &mut Option<pb::RobotState>) {
         let now = self.frame();
-        if last.as_ref().is_none_or(|last| changed(last, &now)) {
-            *last = Some(self.report());
+        if last.as_ref().is_none_or(|last| changed(last, &now))
+            && let Some(sent) = self.report()
+        {
+            *last = Some(sent);
         }
     }
 
@@ -618,7 +621,9 @@ impl Seat {
     /// Off the broker the frame is not queued: queued, it would reach the fleet
     /// after the link came back and ahead of the frames that say what holds then.
     /// The connection's first frame carries what this one would have.
-    fn report(&self) -> pb::RobotState {
+    ///
+    /// Returns the frame when it went out, `None` when it could not.
+    fn report(&self) -> Option<pb::RobotState> {
         let mut link = self.link();
         let mut held = lock(&self.alarms);
         let alarms = self.feed.reported_alarms(&mut held.unsent);
@@ -657,7 +662,7 @@ impl Seat {
                 held.doors_sent.push_back((now, doors));
             }
         }
-        frame
+        sent.then_some(frame)
     }
 
     /// The link was found off its broker: what the frames of the last
@@ -1546,7 +1551,11 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
         let mut last = None;
         loop {
             tokio::select! {
-                _ = beat.tick() => last = Some(beating.report()),
+                _ = beat.tick() => {
+                    if let Some(sent) = beating.report() {
+                        last = Some(sent);
+                    }
+                }
                 _ = poll.tick() => {
                     beating.drive_by().await;
                     beating.publish_counters(false);
