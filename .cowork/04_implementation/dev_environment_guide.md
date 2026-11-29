@@ -335,7 +335,7 @@ npm run e2e
 | Windows (이 저장소) | 축소판 게이트(§3-2 — clippy 두 갈래 · 에이전트 · `probe-system`) · e2e · 로컬 스택 | 리눅스 전용 코드의 판정 |
 | **WSL 클론** `~/src/dot-probe` | **기본 게이트**(§3-2 — `gates.py` 전부 · 워크스페이스 전체 · wasm) · 리눅스 전용 동작(OOM 점수 · PSI · systemd) · root 드릴 | 실시간 지연 측정(PREEMPT_RT 커널이 아니다) |
 | 실행 계층 `linux-build` 컨테이너 | 고정 이미지가 필요할 때의 리눅스 빌드 · 시험 · 이중화 드릴(`deploy/README.md` §Execution tier) | 매일의 게이트 |
-| RT PC | PREEMPT_RT 지연 측정 · 플랫폼 인증 · 실기 드릴(`rt_target_pc_guide.md`) | 메인의 게이트 — Pulse 전용, 쓰려면 먼저 묻는다 |
+| RT PC | PREEMPT_RT 지연 측정 · 플랫폼 인증 · 실기 드릴(`rt_target_pc_guide.md`) | 메인의 게이트(메인 = WSL 클론) — RT PC 는 Pulse 전용(#277) · 메인이 쓰려면 Master 에게 먼저 묻는다 · RT PC 에 메인 사본은 두지 않는다 |
 
 **클론 (1회)** — 원격은 GitHub 가 아니라 Windows 저장소다(인증 불필요 · 푸시 안 한 커밋도 가져온다). 푸시는 막는다.
 

@@ -468,8 +468,8 @@ SMI(System Management Interrupt) = 펌웨어가 모든 코어를 동시에 멈�
 | 무엇 | 어디 |
 |---|---|
 | 소스 (작업 사본) | `~/src/dot-probe` — 메인 디스크 |
-| 빌드 산출물 | `/data/build/target` — `CARGO_TARGET_DIR` 로 지정 · `/data/build` 에는 산출물(과 메인 게이트 작업 사본 `gate` · `gate-target`)만 |
-| 보존할 기록 · 도구 | **`~/src/dot-probe-records`**(Master 2026-10-25 · 지우지 않는다) — 측정 · 인증 원자료(`rt-baseline/` · `rt-cert/` — 이 PC 에만 있다) · 게이트 스크립트(`bin/pulse-gate.sh` · `bin/gate-run.sh`) |
+| 빌드 산출물 | `/data/build/target` — `CARGO_TARGET_DIR` 로 지정 · `/data/build` 에는 빌드 산출물만(RT PC = Pulse 전용 · #277 — 메인 게이트는 WSL 클론 = `dev_environment_guide.md` §3-3 · 옛 메인 게이트 사본 `gate` · `gate-target` 은 #515 에 정리) |
+| 보존할 기록 · 도구 | **`~/src/dot-probe-records`**(Master 2026-10-25 · 지우지 않는다) — 측정 · 인증 원자료(`rt-baseline/` · `rt-cert/` — 이 PC 에만 있다) · 게이트 스크립트(`bin/pulse-gate.sh` · 옛 메인 게이트용 `bin/gate-run.sh` 는 없어진 `/data/build/gate` 를 써서 쓰지 않는다) |
 | 일회용 파일 | **`~/src/dot-probe-temp`**(Master 2026-10-25 · 폴더째 지워도 된다) — 게이트 로그 · 임시 하네스 · 일회용 출력. 게이트 스크립트가 로그 폴더를 다시 만든다 |
 | 로봇 PC 데이터 (SQLite · InfluxDB) | `/data/db` 아래 |
 | Rust 도구 | `~/.cargo` · `~/.rustup` — rustup 이 `rust-toolchain.toml` 의 판을 설치 |
