@@ -296,6 +296,52 @@ test('equipment type and instance 2-tier: generic seed, port array, dimensions, 
 });
 
 /**
+ * A name search typed while an inline save is out still narrows the list once the save is done.
+ *
+ * The save reloads the list after it writes. That reload has to read the list under the search, not
+ * under the query the save began with: the older query, sent last, would win over the search and
+ * leave the box reading a name above every row, with a new type out of sight on a later page. The
+ * edit read the save starts with is held until the search request has gone out, so the order is the
+ * same on every run.
+ */
+test('a name search typed while an inline save is out still narrows the list', async ({ page, cleanup }) => {
+  const typeName = 'e2e-search-during-save-type';
+  cleanup.track('equipment-types', typeName);
+  await cleanup.reclaim();
+  await page.goto('/master/equipments');
+  await page.getByRole('button', { name: '추가' }).first().click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('타입 이름').fill(typeName);
+  await dialog.getByLabel('제조사').click();
+  await page.getByRole('option', { name: SEED.organization }).click();
+  await dialog.getByRole('button', { name: '추가', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByTestId('detail-editing')).toBeVisible();
+
+  let searchSent!: () => void;
+  const searched = new Promise<void>((resolve) => (searchSent = resolve));
+  page.on('request', (request) => {
+    const url = decodeURIComponent(request.url());
+    if (url.includes('/api/v1/equipment-types?') && url.includes(`filter[name]=${typeName}`)) searchSent();
+  });
+  await page.route(/\/api\/v1\/equipment-types\/[0-9a-f-]{36}$/, async (route) => {
+    if (route.request().method() === 'GET') await searched;
+    await route.continue();
+  });
+
+  const specEditor = page.getByTestId('type-spec-editor');
+  await specEditor.getByLabel('정격 출력').fill('7.5');
+  await specEditor.getByLabel('지원 로봇 전압').fill('24');
+  await page.getByTestId('edit-toggle-save').click();
+  await page.getByPlaceholder('타입 이름으로 검색…').fill(typeName);
+  await expect(page.getByText('저장되었습니다.')).toBeVisible();
+  await expect(page.getByTestId('detail-editing')).toBeHidden();
+  // The seeded charger sits on the first page of the whole list, so it shows only if the search was lost.
+  await expect(rowByName(page, typeName)).toBeVisible();
+  await expect(genericRowByName(page, '충전기')).toHaveCount(0);
+});
+
+/**
  * The cell grid is one matrix with multi-select.
  *
  * Levels are the left head column (higher levels on top) and columns the top head row;

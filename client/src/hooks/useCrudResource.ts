@@ -260,9 +260,15 @@ export function useCrudResource<T extends { id: string }, TUpsert = Partial<T>>(
     }
   }, [base, query]);
 
+  // A reload after a write or a `refresh` reads the list under the query as it is when it runs. A
+  // `load` called from a write that began a render earlier would fetch the query of that render and,
+  // being the latest request, drop the answer to a filter set while the write was out: the search box
+  // would read a name while the list showed every row.
+  const [reloads, setReloads] = useState(0);
+  const reload = useCallback(() => setReloads((n) => n + 1), []);
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, reloads]);
 
   const toast = useCallback(
     (message: string, severity: 'success' | 'error') => {
@@ -277,7 +283,7 @@ export function useCrudResource<T extends { id: string }, TUpsert = Partial<T>>(
       try {
         const result = await action();
         toast(successMessage, 'success');
-        void load();
+        reload();
         return result;
       } catch (error) {
         const conflict = error instanceof ApiError && error.status === 412;
@@ -288,7 +294,7 @@ export function useCrudResource<T extends { id: string }, TUpsert = Partial<T>>(
         throw error;
       }
     },
-    [load, t, toast],
+    [reload, t, toast],
   );
 
   return {
@@ -333,7 +339,7 @@ export function useCrudResource<T extends { id: string }, TUpsert = Partial<T>>(
     // A view refreshes after a change made outside this hook (a type swap, a version restore), so the
     // kept rows are read again too: a deleted one goes, and one moved out of scope stops showing.
     refresh: useCallback(() => {
-      void load();
+      reload();
       const readFrom = keptRows;
       if (readFrom.length === 0) return;
       void Promise.all(
@@ -345,7 +351,7 @@ export function useCrudResource<T extends { id: string }, TUpsert = Partial<T>>(
         const reread = new Map(entries);
         setKept((prev) => (prev.query === query ? { query, rows: rereadKeptRows(prev.rows, readFrom, reread) } : prev));
       });
-    }, [base, keptRows, load, query]),
+    }, [base, keptRows, query, reload]),
     getForEdit: useCallback(
       (id: string) => apiClient.getWithMeta<T>(`${base}/${id}`),
       [base],
