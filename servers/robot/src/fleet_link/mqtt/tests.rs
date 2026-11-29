@@ -1757,6 +1757,45 @@ fn a_handovers_emergency_stop_brakes_as_received_for_this_boot_only() {
     runtime.block_on(process.shutdown()).unwrap();
 }
 
+/// A handover's emergency stop for this boot brakes the robot as received though
+/// the link is held meanwhile, as it is while a layout fetched is kept: what
+/// tells this boot's handover from another's is read without waiting on it.
+#[test]
+fn a_handovers_emergency_stop_brakes_while_the_link_is_held() {
+    use crate::fleet_link::tests::{ready, row};
+    use prost::Message as _;
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let _inside = runtime.enter();
+    let (process, _) = process_and_link(Uuid::new_v4(), None, |_| {});
+    runtime
+        .block_on(process.send_command(ControlCommand::Initialize))
+        .unwrap();
+    started(&runtime, &process);
+    let link = ready(&row("f1"));
+    let robot = link.robot_id();
+    let handover = pb::InitRobot {
+        robot_id: robot.to_string(),
+        boot_id: link.boot.id.to_string(),
+        fleet_epoch: "e2".into(),
+        emergency_stop: true,
+        ..pb::InitRobot::default()
+    }
+    .encode_to_vec();
+    let seat = seat_of(link, &process);
+    let topics = Topics::of(robot);
+
+    let held = seat.link();
+    let receiving = std::thread::spawn({
+        let seat = Arc::clone(&seat);
+        move || seat.stop_on_receipt(&topics, &init_topic(robot), &handover)
+    });
+    let braked = braked_within(&runtime, &process, Duration::from_secs(2));
+    drop(held);
+    receiving.join().unwrap();
+    assert!(braked, "the stop brakes the robot while the link is held");
+    runtime.block_on(process.shutdown()).unwrap();
+}
+
 /// A stop asked for just after the runtime finished a task's path, before the
 /// task's worker read that end, waits until the worker has kept the task as done:
 /// the next start reports it done, not lost.
