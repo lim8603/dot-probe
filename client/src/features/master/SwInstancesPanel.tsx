@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Box,
@@ -145,6 +145,16 @@ export default function SwInstancesPanel({
   );
   const grid = useCrudGridModels(crud);
   const { selected, selectedId, toggle } = useMasterDetailSelection(crud.items, entry?.selectId ?? null);
+  // The link's row may sort onto a later page (the alarm tab lists every crash loop, read across all
+  // pages), and a pick resolves against the rows shown: read it by id so it stays in view with its
+  // detail open. Once, on mount, as the link is read.
+  const { reveal } = crud;
+  const linkRevealed = useRef(false);
+  useEffect(() => {
+    if (linkRevealed.current || !entry?.selectId) return;
+    linkRevealed.current = true;
+    void reveal(entry.selectId);
+  }, [entry?.selectId, reveal]);
   const { organizations } = useOrganizations();
 
   const [busy, setBusy] = useState(false);
