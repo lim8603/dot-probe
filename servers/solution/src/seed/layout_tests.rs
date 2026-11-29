@@ -41,11 +41,31 @@ fn battery(robots: u32) -> (SiteSpec, Site, KnowledgePack) {
     site_from(&text)
 }
 
-/// The 300-robot spec: three bays of a hundred robots.
+/// The 300-robot spec laid out as three bays of a hundred robots at 450 m2 a
+/// robot: the shape the bay tests read. The reference spec itself runs five
+/// bays of sixty at 675 m2 ([`the_reference_300_robot_spec_lays_out_five_bays_the_gate_passes`]).
 fn battery_bays() -> (SiteSpec, Site, KnowledgePack) {
+    site_from(&three_bays_text())
+}
+
+/// The text of [`battery_bays`]'s spec.
+fn three_bays_text() -> String {
     let text =
         std::fs::read_to_string(repository().join("data/reference_seeds/BATT-300.toml")).unwrap();
-    site_from(&text)
+    let swap = |text: String, from: &str, to: &str| {
+        assert!(text.contains(from), "the reference spec carries `{from}`");
+        text.replacen(from, to, 1)
+    };
+    let text = swap(
+        text,
+        "area_per_robot = { value = 675, unit = \"m2/robot\", basis = { assumption = \"A-163\" } }",
+        "area_per_robot = { value = 450, unit = \"m2/robot\", basis = { assumption = \"A-001\" } }",
+    );
+    swap(
+        text,
+        "bay_robots = { value = 67, unit = \"robot\", basis = { assumption = \"A-164\" } }",
+        "bay_robots = { value = 100, unit = \"robot\", basis = { assumption = \"A-160\" } }",
+    )
 }
 
 fn site_from(text: &str) -> (SiteSpec, Site, KnowledgePack) {
@@ -833,15 +853,32 @@ fn the_chargers_interfering_pairs_on_the_200_robot_battery_site() {
 fn a_spec_of_bays_lays_out_a_site_the_gate_passes() {
     let (spec, site, _) = battery_bays();
     assert_eq!(site.bays, 3);
-    let doc = overlay(&site);
-    let background = draw(&site, Params::read(&spec).unwrap().frame()).unwrap();
+    assert_gate_passes(&spec, &site);
+}
+
+/// The reference 300-robot spec lays out the 200-robot plant's lines, five of
+/// them with sixty robots each, and the gate passes the whole site.
+#[test]
+fn the_reference_300_robot_spec_lays_out_five_bays_the_gate_passes() {
+    let text =
+        std::fs::read_to_string(repository().join("data/reference_seeds/BATT-300.toml")).unwrap();
+    let (spec, site, _) = site_from(&text);
+    assert_eq!(site.bays, 5);
+    assert_gate_passes(&spec, &site);
+}
+
+/// The whole site `spec` laid out passes every layout check, with no defect
+/// and no warning.
+fn assert_gate_passes(spec: &SiteSpec, site: &Site) {
+    let doc = overlay(site);
+    let background = draw(site, Params::read(spec).unwrap().frame()).unwrap();
     let verdict = judge(
-        &site,
+        site,
         &doc,
         0.3,
         Some(&background.walls),
         &spec.payloads,
-        field_front_margin(&spec),
+        field_front_margin(spec),
     );
     assert!(
         verdict.defects().is_empty(),
@@ -1145,12 +1182,10 @@ fn junctions_in_a_row_leave_a_node_between_them() {
     assert!(found.is_empty(), "{}", found.join("\n"));
 }
 
-/// The 300-robot spec with `edit` made to its text, parsed and laid out.
+/// [`battery_bays`]'s spec with `edit` made to its text, parsed and laid out.
 fn battery_bays_edited(edit: impl Fn(&str) -> String) -> Result<Site, Vec<String>> {
     let pack = pack();
-    let text =
-        std::fs::read_to_string(repository().join("data/reference_seeds/BATT-300.toml")).unwrap();
-    let (spec, _) = SiteSpec::parse(&edit(&text), &pack)
+    let (spec, _) = SiteSpec::parse(&edit(&three_bays_text()), &pack)
         .map_err(|issues| issues.iter().map(ToString::to_string).collect::<Vec<_>>())?;
     lay_out(&spec, &pack).map_err(|issues| issues.iter().map(ToString::to_string).collect())
 }

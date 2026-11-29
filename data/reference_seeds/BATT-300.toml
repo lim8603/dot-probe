@@ -1,8 +1,9 @@
 # Reference seed spec: a single-floor secondary battery cell plant run by 300
-# robots on three process lines side by side, a hundred robots each
-# (`bay_robots`): each line is the 100-robot plant at 450 m2 a robot, with its
-# own perimeters, spine and wall pockets. The cross aisles at the ends and at
-# the zone edges no boundary equipment splits run through all three. Every
+# robots on five process lines side by side, sixty robots each (`bay_robots`
+# at most 67, as in BATT-200): the lines of the 200-robot plant, five of them,
+# at 675 m2 a robot, each line with its own perimeters, spine and wall
+# pockets. The cross aisles at the ends and at the zone edges no boundary
+# equipment splits run through all five. Every
 # value names the record of the site knowledge pack it rests on
 # (`data/site_knowledge/`); the generator lays the site out from it, the same
 # spec giving the same bytes. Format: `servers/solution/src/seed/spec.rs` and
@@ -34,8 +35,8 @@ wall_thickness = { value = 0.3, unit = "m", basis = { assumption = "A-137" } }
 
 # --- every other site value ----------------------------------------------------
 [values]
-area_per_robot = { value = 450, unit = "m2/robot", basis = { assumption = "A-001" } }
-bay_robots = { value = 100, unit = "robot", basis = { assumption = "A-160" } }
+area_per_robot = { value = 675, unit = "m2/robot", basis = { assumption = "A-163" } }
+bay_robots = { value = 67, unit = "robot", basis = { assumption = "A-164" } }
 aspect = { value = 4.5, unit = "ratio", basis = { assumption = "A-005" } }
 band_height = { value = 30, unit = "m", basis = { assumption = "A-003" } }
 band_row_min = { value = 7.5, unit = "m", basis = { assumption = "A-004" } }
