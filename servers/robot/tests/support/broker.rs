@@ -98,7 +98,7 @@ pub fn start_on(port: u16) -> bool {
 }
 
 /// Publishes `token` to [`OWNER_TOPIC`] on the broker at `port`, as an MQTT 3.1.1
-/// client does at QoS 0, and returns whether the broker took the connection. The
+/// client does at `QoS` 0, and returns whether the broker took the connection. The
 /// packets are written out here so a test crate needs no client of its own.
 fn publish(port: u16, token: &str) -> bool {
     use std::io::{Read as _, Write as _};
