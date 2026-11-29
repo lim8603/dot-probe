@@ -141,6 +141,7 @@
 | `who <좌석>` | 그 좌석의 가장 최근 세션 주소 |
 | `send <좌석> --subject S --body-file F [--type T]` | 메일을 보낸다(기본 `status`). 세션이 없으면 보내지 않고 실패로 끝난다 |
 | `wake <좌석> --subject S --body-file F [--type T] [--agent A]` | 세션이 있으면 메일(기본 `dispatch`), 없으면 그 좌석에 새 세션을 띄우고 본문을 첫 프롬프트로 준다(에이전트 = 위 표 · `--agent` 로 바꿈) |
+| `hosts` | 짝지은 다른 PC(아래 §다른 PC)마다 작업 공간 · 떠 있는 에이전트 · 터미널. 닿지 않는 PC 는 이유를 적고 넘어간다 |
 
 - 본문은 **Write 도구로 파일에 쓰고** `--body-file` 로 넘긴다(heredoc · here-string 금지 — Orca 안내서 · 전역 지침).
 - 실패하면 **다시 보내지 않는다** — 메일이 두 번 가거나 에이전트가 둘 뜰 수 있다. 출력된 Orca 응답대로 하거나 Master 에게 알린다.
@@ -164,6 +165,26 @@
 3. **끝(좌석 → Forge)** — 좌석은 일을 마치면 `merge_ready`(브랜치 · 커밋 · 게이트) 또는 `status`(쉬는 상태)를 Forge 에 보내고 턴을 끝낸다. Master 결정이 필요한 것은 세션 로그에 적고 `question` 으로 Forge 에 넘긴다(메인이 모아 한 번에 하나씩 묻는다).
 4. **리뷰(Forge ↔ Sage)** — Forge 가 REQ 를 쓰고 커밋한 뒤 `seat.py wake sage --type dispatch` 로 보낸다(본문 = REQ 번호 · 「`review.py sync` 부터 · 끝나면 이 메일에 reply」). Sage 세션이 없으면 `wake` 가 Codex 세션을 띄운다. Sage 는 `review.py finish` 뒤 **받은 메일에 `reply`**(요청이 메일로 오지 않았으면 `seat.py send forge`) — 본문 = 보고서 경로 · 지적 건수(심각도별) · 가장 높은 1 – 3 건 한 줄씩(보고서에서 옮긴다). Forge 는 회신을 받으면 `review.py pull` → 판정 → 좌석 몫을 `dispatch` 로 넘긴다. Sage 도 `cargo check` · `clippy` 를 돌리므로 측정 창에는 깨우지 않는다.
 5. **보낸 뒤에는 턴을 끝낸다** — 회신은 메일로 와서 이 세션을 깨운다. 기다리며 `list` · `check` 를 되풀이하지 않는다.
+
+### 다른 PC — 좌석이 빌려 쓰는 자원 (#512 Master)
+
+**좌석은 언제나 이 PC(개발기)에 있다.** 다른 PC 는 짝지은 Orca 서버로 붙어 있고, 각 좌석이 **자기 일에 필요할 때** 빌려 쓴다(Master #512 「배치는 지금과 같이 두고, pulse, sage 가 자기 필요에 의해 다른 pc 자원을 쓸 수 있게」). 그래서 `seat.py` 의 좌석 찾기는 다른 PC 를 보지 않는다.
+
+| Orca 이름 | PC | 사본 | 주로 쓰는 좌석 |
+|-----------|----|------|----------------|
+| `rtpc-orca` | RT PC(리눅스 · 호스트 이름 `lim8603-K12` · SSH `rtpc` 와 같은 기계) | `/home/lim8603/src/dot-probe` | **Pulse 전용**(#277) — 다른 좌석이 쓰려면 Forge 를 거쳐 Master 에게 묻는다 |
+| `laptop` | 예비 노트북(Windows · 4 코어 · 16 GB) | `C:/Users/lim86/Sources/dot-probe` | 공용 — Sage 의 `cargo check` · `clippy` · `tsc` · Forge 의 두 호스트 이중화 드릴(TASK-211 S2) |
+
+- **쓰기 전에** `seat.py hosts` 로 그 PC 에서 무엇이 도는지 본다. 다른 좌석의 터미널 · 에이전트가 돌고 있으면 그 좌석에 메일로 묻고, 겹치면 Forge 가 순서를 정한다.
+- **명령 하나 돌리기** = 터미널을 열고, 끝 표식을 찍게 하고, 읽고, 닫는다(`exit` 로 끝내면 터미널이 닫히며 출력이 사라진다 — #512 확인).
+  1. `orca terminal create --environment <서버> --worktree path:<사본> --title <좌석>-<일> --command "<명령>; echo <좌석>_DONE" --json` → `result.terminal.handle`
+  2. `orca terminal read --environment <서버> --terminal <handle> --json` 의 `tail` 에 끝 표식이 나올 때까지 읽는다(사이에 `terminal wait --for tui-idle --timeout-ms N`)
+  3. `orca terminal close --environment <서버> --terminal <handle>`
+- **그 PC 의 세션과 말하기** = `orca orchestration send --on <서버> --to <주소> …`(주소 = `hosts` 의 agent 칸). 회신은 이 PC 의 우편함으로 돌아와 보낸 세션을 깨운다. `--environment` 로 보낸 명령은 아무것도 돌려주지 않으므로 메일에 쓰지 않는다.
+- **코드는 푸시한 커밋만 있다** — 그 PC 의 사본은 빌려 쓰는 자리라 커밋 · 브랜치를 만들지 않고, `git fetch` 뒤 해시로 맞춰(`git checkout --detach <hash>`) 쓴다. 판정 · 보고에는 그 해시를 적는다.
+- **측정 창** — 다른 PC 의 빌드는 이 PC 의 판 · 측정을 흐리지 않는다. 그래서 이 PC 가 측정 중일 때 Sage 의 빌드 검사는 노트북으로 옮겨 돌릴 수 있다. RT PC 에서 Pulse 가 RT 측정 중이면 그 PC 는 비어 있지 않다.
+- **끝나면** 연 터미널을 닫고 그 PC 가 쉬는지 본다(RT PC = `uptime` · 메모리 `rt-pc-work`). 무엇을 어느 PC 에서 돌렸는지는 세션 로그에 적는다.
+- **새 PC 붙이기** = 그 PC 에서 Orca 를 켜고 `orca pair`(주소가 여럿이면 `--address <IP>`) → 이 PC 에서 `orca environment add --name <이름> --pairing-code '<링크>'` → `seat.py hosts`. 링크는 그 PC 의 터미널을 여는 권한이라 비밀번호처럼 다룬다(기록 · 메일에 남기지 않는다).
 
 ### 그대로인 규칙
 

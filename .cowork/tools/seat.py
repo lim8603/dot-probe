@@ -10,11 +10,16 @@ The four seats are sibling checkouts of one parent folder, told apart by folder 
   python .cowork/tools/seat.py who <seat>
   python .cowork/tools/seat.py send <seat> --subject S --body-file F [--type T]
   python .cowork/tools/seat.py wake <seat> --subject S --body-file F [--type T] [--agent A] [--model M]
+  python .cowork/tools/seat.py hosts
 
 `send` wakes the receiving session: Orca starts a new turn in a chat that had finished.
 `wake` sends when the seat has a session and otherwise launches one with the body as its
 prompt. The sage seat launches Codex by default: the reviewer must come from another vendor
 than the seats it reviews. `--agent` overrides the default.
+
+Seats always live on this machine. The other PCs are paired Orca servers that a seat borrows
+for its own work, so seat lookup never looks at them; `hosts` shows what each server is
+running, so a seat can see whether a PC is already busy before it starts something there.
 
 Nothing here retries. A failed send or launch prints what Orca said and exits non-zero;
 sending again could deliver the mail twice or start a second agent.
@@ -60,6 +65,29 @@ def orca(*args):
     if not reply.get("ok", False):
         sys.exit(f"seat: orca {args[0]} {args[1]} refused:\n{json.dumps(reply, ensure_ascii=False, indent=1)}")
     return reply["result"]
+
+
+def orca_soft(*args):
+    """Like `orca`, but returns (result, None) or (None, reason) instead of exiting.
+
+    A paired server that is asleep or unreachable is a normal answer for `hosts`.
+    """
+    proc = subprocess.run(
+        [orca_exe(), *args, "--json"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=90,
+    )
+    try:
+        reply = json.loads(proc.stdout)
+    except json.JSONDecodeError:
+        return None, (proc.stdout + proc.stderr).strip()[:300] or f"exit {proc.returncode}"
+    if not reply.get("ok", False):
+        err = reply.get("error") or reply
+        return None, json.dumps(err, ensure_ascii=False)[:300]
+    return reply["result"], None
 
 
 def norm(path):
@@ -135,6 +163,37 @@ def cmd_list(_args):
             print(f"       {r['address']}  {r['agent']}  {r['state']}")
 
 
+def cmd_hosts(_args):
+    """Each paired server's workspaces with the agents and terminals running in them."""
+    envs = orca("environment", "list")["environments"]
+    if not envs:
+        print("no paired Orca server (pair one: `orca pair` there, `orca environment add` here)")
+        return
+    for env in envs:
+        name = env["name"]
+        endpoint = ", ".join(e.get("endpoint", "") for e in env.get("endpoints", []))
+        print(f"{name}  {endpoint}")
+        ps, why = orca_soft("worktree", "ps", "--environment", name)
+        if why:
+            print(f"       unreachable: {why}")
+            continue
+        terms, _ = orca_soft("terminal", "list", "--environment", name)
+        by_path = {}
+        for t in (terms or {}).get("terminals", []):
+            by_path.setdefault(norm(t.get("worktreePath") or t.get("cwd")), []).append(t)
+        for ws in ps["worktrees"]:
+            agents = ws.get("agents", [])
+            running = by_path.get(norm(ws.get("path")), [])
+            if not agents and not running:
+                continue
+            print(f"       {ws.get('path')}  ({ws.get('displayName')})")
+            for a in agents:
+                print(f"         agent    {a.get('address')}  {a.get('agentType')}  {a.get('state')}")
+            for t in running:
+                title = t.get("title") or t.get("name") or ""
+                print(f"         terminal {t.get('handle') or t.get('id')}  {title}")
+
+
 def cmd_who(args):
     row = pick(args.seat)
     if not row:
@@ -184,6 +243,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("list").set_defaults(fn=cmd_list)
+    sub.add_parser("hosts").set_defaults(fn=cmd_hosts)
     w = sub.add_parser("who")
     w.add_argument("seat", choices=SEATS)
     w.set_defaults(fn=cmd_who)
