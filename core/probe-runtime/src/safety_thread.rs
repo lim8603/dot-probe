@@ -1404,23 +1404,34 @@ impl SafetyInputs {
     /// Every alarm the safety loop or the control loop raised since the last take,
     /// though it may be down again: for the fleet's state frames, so that one which
     /// stood a single cycle is still reported once. One reader takes them. Wait-free.
+    ///
+    /// Raised means risen: an alarm that stood on from before the take is not among
+    /// them. The frames carry the standing ones by [`Self::standing_now`], and one
+    /// lowered after it stood across a frame must not be carried on as raised once
+    /// more, or the next frame reads as the last and its going down waits for the
+    /// heartbeat.
     pub fn take_raised_since(&self) -> ActiveAlarms {
         self.raised_since.take()
     }
 
-    /// Adds the alarms the control loop has standing, its own raised after the
-    /// safety snapshot among them, to those [`take_raised_since`](Self::take_raised_since)
-    /// gives, and keeps them as its standing ones for [`Self::standing_now`].
-    /// Wait-free.
+    /// Keeps the alarms the control loop has standing, its own raised after the
+    /// safety snapshot among them, as its standing ones for [`Self::standing_now`],
+    /// and adds those that rose since its last tick to those
+    /// [`take_raised_since`](Self::take_raised_since) gives. Wait-free.
     pub(crate) fn note_raised(&self, alarms: &ActiveAlarms) {
-        self.raised_since.add(alarms);
+        // The control loop alone stores them, so the load is its own last tick's.
+        self.raised_since
+            .add(&alarms.without(&self.control_standing.load()));
         self.control_standing.store(alarms);
     }
 
-    /// Keeps the alarms the safety loop let through this cycle, among those raised
-    /// since the last take and as its standing ones. Wait-free.
+    /// Keeps the alarms the safety loop let through this cycle as its standing
+    /// ones, and those that rose since its last cycle among those raised since the
+    /// last take. Wait-free.
     fn note_safety_alarms(&self, alarms: &ActiveAlarms) {
-        self.raised_since.add(alarms);
+        // The safety loop alone stores them, so the load is its own last cycle's.
+        self.raised_since
+            .add(&alarms.without(&self.safety_standing.load()));
         self.safety_standing.store(alarms);
     }
 
@@ -4895,6 +4906,54 @@ mod tests {
         assert!(inputs.standing_now().contains(codes::LOCALIZATION_LOST));
         inputs.note_raised(&ActiveAlarms::NONE);
         assert!(!inputs.standing_now().contains(codes::LOCALIZATION_LOST));
+
+        shutdown.trigger();
+        handle.join().unwrap();
+    }
+
+    /// An alarm that stands on past a take is not raised since it: each loop adds
+    /// an alarm as it rises, and one that rises again after it went down.
+    #[test]
+    fn an_alarm_standing_on_past_a_take_is_not_raised_since_it() {
+        let shutdown = ShutdownSignal::new();
+        let handle = spawn(SafetyThreadConfig::default(), shutdown.clone());
+        let inputs = &handle.inputs;
+        let until = |what: &str, wanted: &dyn Fn(&ActiveAlarms) -> bool| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while !wanted(&inputs.standing_now()) {
+                assert!(std::time::Instant::now() < deadline, "{what}");
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        };
+        let danger = codes::HOST_MEMORY_DANGER;
+
+        inputs.set_host_memory(Some(AlarmGrade::Danger));
+        until("raised", &|a| a.contains(danger));
+        assert!(inputs.take_raised_since().contains(danger), "risen");
+        // Cycles go by with it standing.
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert!(!inputs.take_raised_since().contains(danger), "stood on");
+        inputs.set_host_memory(None);
+        until("down", &|a| !a.contains(danger));
+        inputs.set_host_memory(Some(AlarmGrade::Danger));
+        until("raised again", &|a| a.contains(danger));
+        assert!(inputs.take_raised_since().contains(danger), "risen again");
+
+        let mut own = ActiveAlarms::NONE;
+        own.raise(codes::LOCALIZATION_LOST);
+        inputs.note_raised(&own);
+        assert!(
+            inputs
+                .take_raised_since()
+                .contains(codes::LOCALIZATION_LOST)
+        );
+        inputs.note_raised(&own);
+        assert!(
+            !inputs
+                .take_raised_since()
+                .contains(codes::LOCALIZATION_LOST),
+            "the control loop's own stood on"
+        );
 
         shutdown.trigger();
         handle.join().unwrap();
