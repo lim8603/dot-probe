@@ -3200,6 +3200,83 @@ fn a_ring_of_charge_trips_is_sent_round() {
     assert_eq!(spec.route.last().map(String::as_str), Some(to));
 }
 
+/// The ring of [`a_ring_of_charge_trips_is_sent_round`], where the robot sent
+/// round gives its charger up to a robot lower on charge before it answers the
+/// cancel: the answer ends its cycle and frees the charger for the robot handed
+/// it, rather than sending the trip out again to a charger it no longer holds.
+#[test]
+fn a_charge_trip_sent_round_then_handed_over_lets_its_charger_go() {
+    let (nodes, links) = ring_of_three(&["a", "b", "c"]);
+    let mut core = Scene::new(nodes, &links, Vec::new()).core();
+    let legs = [
+        ("a", "b", "Ta", 0.0, 0.0),
+        ("b", "c", "Tb", 2.0, 0.0),
+        ("c", "a", "Tc", 1.0, 2.0),
+    ];
+    let robots = [Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4()];
+    let mut inputs = Vec::new();
+    for (robot, (from, next, to, x, y)) in robots.iter().zip(legs) {
+        let task = Uuid::new_v4();
+        core.charge_assignments
+            .insert(*robot, charge_trip(task, to));
+        let place = (x * STEP, y * STEP);
+        core.take_route(
+            *robot,
+            task,
+            [from, next, to].map(str::to_owned).to_vec(),
+            place,
+        );
+        inputs.push(input(*robot, place.0, place.1, false));
+    }
+    for (i, robot) in robots.iter().enumerate() {
+        core.node_waits.insert(
+            *robot,
+            NodeWait {
+                node: legs[(i + 1) % 3].0.to_owned(),
+                holders: vec![robots[(i + 1) % 3]],
+                kind: WaitKind::Node,
+            },
+        );
+    }
+    core.find_wait_rings(&[]);
+    let sent = core.reroute_blocked(&inputs);
+    let [(giver, task)] = sent
+        .iter()
+        .filter_map(|i| match i.interrupt {
+            Interrupt::CancelTask { task_id } => Some((i.robot_id, task_id)),
+            _ => None,
+        })
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one robot of the ring is sent round: {sent:?}");
+    };
+    let charger = core.charge_assignments[&giver].charger.clone();
+    let taker = Uuid::new_v4();
+    core.give_up_trip(giver).expect("the trip is given up");
+    core.handed.insert(taker, (charger.clone(), 0));
+    core.apply_robot_event(&RobotTaskEvent::TaskFailed {
+        door: None,
+        robot_id: giver,
+        task_id: task,
+        error: CANCELLED.to_owned(),
+        handshake: None,
+        attempt: 0,
+    });
+    assert!(
+        !core.charge_assignments.contains_key(&giver),
+        "the cycle it gave up ends: {:?}",
+        core.charge_assignments.get(&giver)
+    );
+    assert!(
+        !core.charger_held(&charger, taker),
+        "the charger is free for the robot handed it"
+    );
+    assert!(
+        !core.failed_charges.contains_key(&giver),
+        "no failed charge"
+    );
+}
+
 /// Two robots face each other on the lane of [`entry_pair_with_spurs`] with no
 /// way round, on a site where a laden robot never gives way: `B`, laden, on its
 /// way through `E1` to `O`, and `A` on its way through `E2` to a charger by

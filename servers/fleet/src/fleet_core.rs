@@ -13216,7 +13216,9 @@ impl FleetCore {
     /// once the robot answers, as a released charge does, and the robot queues
     /// again at once with this charger passed over while another is free. Its
     /// route stays until it answers, so traffic still gates it while it
-    /// stops.
+    /// stops. A cancel already sent to send the trip round or to give way is
+    /// answered as this one: the trip is over either way, and its charger may
+    /// already be handed to another robot.
     fn give_up_trip(&mut self, robot_id: Uuid) -> Option<InterruptIntent> {
         let now = self.clock.sim_time_ms();
         let cycle = self.charge_assignments.get_mut(&robot_id)?;
@@ -13224,6 +13226,8 @@ impl FleetCore {
         cycle.releasing_since_ms = Some(now);
         cycle.trip.late = None;
         let (charger, nav_task) = (cycle.charger.clone(), cycle.nav_task);
+        self.reroute_cancels.remove(&nav_task);
+        self.yield_cancels.remove(&nav_task);
         let _ = self.command_charger(&charger, ChargeCommand::Idle);
         self.trip_left.insert(robot_id, charger);
         Some(InterruptIntent {
@@ -13712,9 +13716,11 @@ impl FleetCore {
                 self.reached_charger(robot_id, &charger, direct);
             }
             // Let go to go round robots in its way, or to give way to them:
-            // nothing of the charge failed.
+            // nothing of the charge failed. A trip given up meanwhile is
+            // released instead.
             RobotTaskEvent::TaskFailed { error, .. }
                 if task_id == nav_task
+                    && driving
                     && error == probe_fleet_interface::CANCELLED
                     && self.reroute_cancels.contains_key(&task_id) =>
             {
@@ -13722,6 +13728,7 @@ impl FleetCore {
             }
             RobotTaskEvent::TaskFailed { error, .. }
                 if task_id == nav_task
+                    && driving
                     && error == probe_fleet_interface::CANCELLED
                     && self.yield_cancels.contains_key(&task_id) =>
             {
