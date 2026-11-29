@@ -1947,7 +1947,6 @@ fn a_task_finished_before_a_stop_is_reported_from_the_first_frame_of_the_next_st
 #[test]
 fn an_alarm_lowered_after_it_stood_across_a_frame_is_reported_down_on_the_next_look() {
     use probe_robot::alarm::codes::HOST_MEMORY_DANGER;
-    use prost::Message as _;
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let robot_id = Uuid::new_v4();
     let (process, link) = {
@@ -1959,35 +1958,8 @@ fn an_alarm_lowered_after_it_stood_across_a_frame_is_reported_down_on_the_next_l
         .unwrap();
     started(&runtime, &process);
 
-    // Never polled: each frame the link publishes stays on the queue until taken.
-    let (client, mut eventloop) =
-        rumqttc::AsyncClient::new(rumqttc::MqttOptions::new("seat", "127.0.0.1", 1), 64);
-    let (_up, up_seen) = tokio::sync::watch::channel(true);
-    let seat = Arc::new(Seat {
-        link: Mutex::new(link),
-        client,
-        feed: feed_of(&process, Keeps::default()),
-        tls: None,
-        alarms: Mutex::new(FrameAlarms::default()),
-        counters_sent: Mutex::new(None),
-        up: up_seen,
-        fetch_wake: tokio::sync::watch::Sender::new(0),
-        order: tokio::sync::Mutex::new(()),
-    });
-    let topic = super::state_topic(robot_id);
-    let mut published = || -> Vec<pb::RobotState> {
-        eventloop.clean();
-        eventloop
-            .pending
-            .drain(..)
-            .filter_map(|request| match request {
-                rumqttc::Request::Publish(p) if p.topic == topic => {
-                    Some(pb::RobotState::decode(p.payload.as_ref()).unwrap())
-                }
-                _ => None,
-            })
-            .collect()
-    };
+    let (seat, mut eventloop) = queued_seat(link, &process, 64);
+    let mut published = || published_frames(&mut eventloop, robot_id);
     let has = |frame: &pb::RobotState| frame.alarms.iter().any(|a| a.code == "HOST_MEMORY_DANGER");
     let control = process.async_handle.sender();
     // Until the safety loop, the control loop and the bridge all have it as `wanted`.
@@ -2029,4 +2001,78 @@ fn an_alarm_lowered_after_it_stood_across_a_frame_is_reported_down_on_the_next_l
         down.len()
     );
     runtime.block_on(process.shutdown()).unwrap();
+}
+
+/// A change whose state frame found the request queue full goes out on the next
+/// look once there is room, not with the next heartbeat: the frame that could not
+/// go out is not the one the fleet last heard.
+#[test]
+fn a_change_whose_frame_found_the_queue_full_goes_out_on_the_next_look() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let robot_id = Uuid::new_v4();
+    let (process, link) = {
+        let _inside = runtime.enter();
+        process_and_link(robot_id, None, |_| {})
+    };
+    runtime
+        .block_on(process.send_command(ControlCommand::Initialize))
+        .unwrap();
+    started(&runtime, &process);
+    let (seat, mut eventloop) = queued_seat(link, &process, 1);
+    let mut last = None;
+
+    seat.client
+        .try_publish("filler", rumqttc::QoS::AtMostOnce, false, Vec::<u8>::new())
+        .unwrap();
+    seat.report_change(&mut last);
+    assert!(
+        published_frames(&mut eventloop, robot_id).is_empty(),
+        "the queue was full"
+    );
+    seat.report_change(&mut last);
+    assert_eq!(
+        published_frames(&mut eventloop, robot_id).len(),
+        1,
+        "the next look, with room, sends the frame"
+    );
+    runtime.block_on(process.shutdown()).unwrap();
+}
+
+/// A seat on `link` and `process` that takes itself to be on the broker, whose
+/// client never connects: its queue holds `room` requests and is drained only by
+/// [`published_frames`].
+fn queued_seat(link: Link, process: &RobotProcess, room: usize) -> (Arc<Seat>, rumqttc::EventLoop) {
+    let (client, eventloop) =
+        rumqttc::AsyncClient::new(rumqttc::MqttOptions::new("seat", "127.0.0.1", 1), room);
+    let (_up, up_seen) = tokio::sync::watch::channel(true);
+    let seat = Arc::new(Seat {
+        link: Mutex::new(link),
+        client,
+        feed: feed_of(process, Keeps::default()),
+        tls: None,
+        alarms: Mutex::new(FrameAlarms::default()),
+        counters_sent: Mutex::new(None),
+        up: up_seen,
+        fetch_wake: tokio::sync::watch::Sender::new(0),
+        order: tokio::sync::Mutex::new(()),
+    });
+    (seat, eventloop)
+}
+
+/// Takes what waits on `eventloop`'s queue off it, leaving room, and returns the
+/// state frames of `robot` among it.
+fn published_frames(eventloop: &mut rumqttc::EventLoop, robot: Uuid) -> Vec<pb::RobotState> {
+    use prost::Message as _;
+    let topic = super::state_topic(robot);
+    eventloop.clean();
+    eventloop
+        .pending
+        .drain(..)
+        .filter_map(|request| match request {
+            rumqttc::Request::Publish(p) if p.topic == topic => {
+                Some(pb::RobotState::decode(p.payload.as_ref()).unwrap())
+            }
+            _ => None,
+        })
+        .collect()
 }
