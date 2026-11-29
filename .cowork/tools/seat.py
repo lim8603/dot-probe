@@ -281,7 +281,7 @@ def cmd_wake(args):
     if args.name:
         handle = outcome.get("handle")
         if handle:
-            rename(args.seat, handle, args.name)
+            rename(args.seat, handle.removeprefix("structured-agent-session-"), args.name)
         else:
             print(f"seat: {args.seat} not renamed: the launch receipt names no session", file=sys.stderr)
     print("check with: python .cowork/tools/seat.py list")
