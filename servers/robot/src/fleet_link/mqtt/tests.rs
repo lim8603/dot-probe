@@ -2044,6 +2044,69 @@ fn an_alarm_lowered_after_it_stood_across_a_frame_is_reported_down_on_the_next_l
     runtime.block_on(process.shutdown()).unwrap();
 }
 
+/// An alarm a frame sent at once reported raised, as an answer to the fleet sends
+/// one, is reported down on the next look once it is lowered: the look compares
+/// with that frame, the last that went out, not with the one it sent itself.
+#[test]
+fn an_alarm_a_frame_sent_at_once_reported_is_reported_down_on_the_next_look() {
+    use probe_robot::alarm::codes::HOST_MEMORY_DANGER;
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let robot_id = Uuid::new_v4();
+    let (process, link) = {
+        let _inside = runtime.enter();
+        process_and_link(robot_id, None, |_| {})
+    };
+    runtime
+        .block_on(process.send_command(ControlCommand::Initialize))
+        .unwrap();
+    started(&runtime, &process);
+
+    let (seat, mut eventloop) = queued_seat(link, &process, 64);
+    let mut published = || published_frames(&mut eventloop, robot_id);
+    let has = |frame: &pb::RobotState| frame.alarms.iter().any(|a| a.code == "HOST_MEMORY_DANGER");
+    let control = process.async_handle.sender();
+    // Until the safety loop, the control loop and the bridge all have it as `wanted`.
+    let standing = |wanted: bool| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while process
+            .async_handle
+            .alarms_rx
+            .borrow()
+            .contains(HOST_MEMORY_DANGER)
+            != wanted
+            || control.standing_now().contains(HOST_MEMORY_DANGER) != wanted
+        {
+            assert!(Instant::now() <= deadline, "the alarm never stood {wanted}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let mut last = None;
+
+    seat.report_change(&mut last);
+    assert!(
+        published().iter().all(|f| !has(f)),
+        "the look's frame, without it"
+    );
+    control.set_host_memory(Some(probe_robot::AlarmGrade::Danger));
+    standing(true);
+    seat.report();
+    assert!(
+        published().iter().any(has),
+        "the frame sent at once, with it"
+    );
+
+    control.set_host_memory(None);
+    standing(false);
+    seat.report_change(&mut last);
+    let down = published();
+    assert!(
+        !down.is_empty() && !down.iter().any(has),
+        "the next look reports it down, frames: {}",
+        down.len()
+    );
+    runtime.block_on(process.shutdown()).unwrap();
+}
+
 /// A change whose state frame found the request queue full goes out on the next
 /// look once there is room, not with the next heartbeat: the frame that could not
 /// go out is not the one the fleet last heard.
