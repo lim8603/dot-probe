@@ -394,6 +394,10 @@ struct Seat {
     /// The number of the counters' report chain row published last on this
     /// connection.
     counters_sent: Mutex<Option<u64>>,
+    /// The state frame that last went out, by whichever report sent it: a look
+    /// for a change compares with it, so a frame an answer sent at once counts as
+    /// the fleet's last word as much as one the look sent itself.
+    last_sent: Mutex<Option<pb::RobotState>>,
     /// Whether the link is on its broker: while it is not, no state frame is
     /// queued.
     up: watch::Receiver<bool>,
@@ -605,15 +609,16 @@ impl Seat {
         }
     }
 
-    /// Reports the state when it says something `last`, the frame that last went
-    /// out, did not, and keeps the frame in `last` once it goes out. One that could
-    /// not go out leaves `last` as it was, so the next look tries again.
-    fn report_change(&self, last: &mut Option<pb::RobotState>) {
+    /// Reports the state when it says something the frame that last went out did
+    /// not. One that could not go out leaves the last as it was, so the next look
+    /// tries again.
+    fn report_change(&self) {
         let now = self.frame();
-        if last.as_ref().is_none_or(|last| changed(last, &now))
-            && let Some(sent) = self.report()
-        {
-            *last = Some(sent);
+        let new = lock(&self.last_sent)
+            .as_ref()
+            .is_none_or(|last| changed(last, &now));
+        if new {
+            self.report();
         }
     }
 
@@ -626,8 +631,9 @@ impl Seat {
     /// after the link came back and ahead of the frames that say what holds then.
     /// The connection's first frame carries what this one would have.
     ///
-    /// Returns the frame when it went out, `None` when it could not.
-    fn report(&self) -> Option<pb::RobotState> {
+    /// The frame that goes out is kept as the last one sent, which the next look
+    /// for a change compares with.
+    fn report(&self) {
         let mut link = self.link();
         let mut held = lock(&self.alarms);
         let alarms = self.feed.reported_alarms(&mut held.unsent);
@@ -665,8 +671,8 @@ impl Seat {
             if !doors.is_empty() {
                 held.doors_sent.push_back((now, doors));
             }
+            *lock(&self.last_sent) = Some(frame);
         }
-        sent.then_some(frame)
     }
 
     /// The link was found off its broker: what the frames of the last
@@ -1548,6 +1554,7 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
         tls: brokers.tls.clone(),
         alarms: Mutex::new(FrameAlarms::default()),
         counters_sent: Mutex::new(None),
+        last_sent: Mutex::new(None),
         up: up_seen.clone(),
         fetch_wake: watch::Sender::new(0),
         order: tokio::sync::Mutex::new(()),
@@ -1557,18 +1564,13 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
     tokio::spawn(async move {
         let mut beat = tokio::time::interval(STATE_HEARTBEAT);
         let mut poll = tokio::time::interval(CHANGE_POLL);
-        let mut last = None;
         loop {
             tokio::select! {
-                _ = beat.tick() => {
-                    if let Some(sent) = beating.report() {
-                        last = Some(sent);
-                    }
-                }
+                _ = beat.tick() => beating.report(),
                 _ = poll.tick() => {
                     beating.drive_by().await;
                     beating.publish_counters(false);
-                    beating.report_change(&mut last);
+                    beating.report_change();
                 }
             }
         }
