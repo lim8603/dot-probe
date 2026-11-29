@@ -84,7 +84,7 @@ use probe_robot::{
     ActiveAlarms, AlarmGrade, AlarmTable, RobotFaultState, RobotModeState, RobotRunState,
 };
 use probe_runtime::control_thread::DutySample;
-use probe_world::{BUNDLE_KIND_LAYOUT, BundleRef};
+use probe_world::{BUNDLE_KIND_LAYOUT, BundleRef, LayoutBundle};
 use uuid::Uuid;
 
 use crate::boot::Boot;
@@ -758,10 +758,26 @@ impl Link {
     /// # Errors
     /// Why the bytes were not kept; the robot fetches them again.
     pub fn receive_layout(&mut self, notice: &BundleNotice, bytes: &[u8]) -> Result<bool, String> {
-        self.layouts
-            .receive(&bundle_ref(notice), bytes)
-            .map_err(|e| e.to_string())?;
-        Ok(self.settle())
+        let bundle = Self::check_layout(notice, bytes)?;
+        Ok(self.keep_layout(notice, bundle))
+    }
+
+    /// The layout the bytes fetched for `notice` hold, checked as
+    /// [`Self::receive_layout`] checks them, without the link: the link need not be
+    /// held while a whole bundle is hashed and decoded.
+    ///
+    /// # Errors
+    /// Why the bytes would not be kept; the robot fetches them again.
+    pub fn check_layout(notice: &BundleNotice, bytes: &[u8]) -> Result<LayoutBundle, String> {
+        LayoutStore::check(&bundle_ref(notice), bytes).map_err(|e| e.to_string())
+    }
+
+    /// Keeps `bundle`, checked by [`Self::check_layout`] for `notice`, then switches
+    /// the fleet's layout on if the robot holds no task. Returns whether the layout
+    /// switched on changed.
+    pub fn keep_layout(&mut self, notice: &BundleNotice, bundle: LayoutBundle) -> bool {
+        self.layouts.keep(&bundle_ref(notice), bundle);
+        self.settle()
     }
 
     /// Whether to start fetching the bundle of `notice`: the notice names where,

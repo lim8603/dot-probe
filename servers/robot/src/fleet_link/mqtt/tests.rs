@@ -1543,6 +1543,7 @@ fn the_host_hears_a_task_taken_before_the_fleet_hears_its_answer() {
         .unwrap();
     let (_up, up_seen) = tokio::sync::watch::channel(true);
     let seat = Arc::new(Seat {
+        boot_id: link.boot.id.to_string(),
         link: Mutex::new(link),
         client,
         feed,
@@ -1650,6 +1651,7 @@ fn seat_on(link: Link, feed: RobotFeed) -> Arc<Seat> {
         rumqttc::AsyncClient::new(rumqttc::MqttOptions::new("seat", "127.0.0.1", 1), 32);
     let (_up, up_seen) = tokio::sync::watch::channel(false);
     Arc::new(Seat {
+        boot_id: link.boot.id.to_string(),
         link: Mutex::new(link),
         client,
         feed,
