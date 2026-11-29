@@ -1550,6 +1550,7 @@ fn the_host_hears_a_task_taken_before_the_fleet_hears_its_answer() {
         tls: None,
         alarms: Mutex::new(FrameAlarms::default()),
         counters_sent: Mutex::new(None),
+        last_sent: Mutex::new(None),
         up: up_seen,
         fetch_wake: tokio::sync::watch::Sender::new(0),
         order: tokio::sync::Mutex::new(()),
@@ -1658,6 +1659,7 @@ fn seat_on(link: Link, feed: RobotFeed) -> Arc<Seat> {
         tls: None,
         alarms: Mutex::new(FrameAlarms::default()),
         counters_sent: Mutex::new(None),
+        last_sent: Mutex::new(None),
         up: up_seen,
         fetch_wake: tokio::sync::watch::Sender::new(0),
         order: tokio::sync::Mutex::new(()),
@@ -2018,23 +2020,22 @@ fn an_alarm_lowered_after_it_stood_across_a_frame_is_reported_down_on_the_next_l
             std::thread::sleep(Duration::from_millis(5));
         }
     };
-    let mut last = None;
 
     control.set_host_memory(Some(probe_robot::AlarmGrade::Danger));
     standing(true);
-    seat.report_change(&mut last);
+    seat.report_change();
     assert!(
         published().iter().any(has),
         "the frame that reports it raised"
     );
     // Safety cycles go by with it standing, and a look finds nothing new.
     std::thread::sleep(Duration::from_millis(200));
-    seat.report_change(&mut last);
+    seat.report_change();
     assert!(published().is_empty(), "nothing new while it stands");
 
     control.set_host_memory(None);
     standing(false);
-    seat.report_change(&mut last);
+    seat.report_change();
     let down = published();
     assert!(
         !down.is_empty() && !down.iter().any(has),
@@ -2080,9 +2081,8 @@ fn an_alarm_a_frame_sent_at_once_reported_is_reported_down_on_the_next_look() {
             std::thread::sleep(Duration::from_millis(5));
         }
     };
-    let mut last = None;
 
-    seat.report_change(&mut last);
+    seat.report_change();
     assert!(
         published().iter().all(|f| !has(f)),
         "the look's frame, without it"
@@ -2097,7 +2097,7 @@ fn an_alarm_a_frame_sent_at_once_reported_is_reported_down_on_the_next_look() {
 
     control.set_host_memory(None);
     standing(false);
-    seat.report_change(&mut last);
+    seat.report_change();
     let down = published();
     assert!(
         !down.is_empty() && !down.iter().any(has),
@@ -2123,17 +2123,16 @@ fn a_change_whose_frame_found_the_queue_full_goes_out_on_the_next_look() {
         .unwrap();
     started(&runtime, &process);
     let (seat, mut eventloop) = queued_seat(link, &process, 1);
-    let mut last = None;
 
     seat.client
         .try_publish("filler", rumqttc::QoS::AtMostOnce, false, Vec::<u8>::new())
         .unwrap();
-    seat.report_change(&mut last);
+    seat.report_change();
     assert!(
         published_frames(&mut eventloop, robot_id).is_empty(),
         "the queue was full"
     );
-    seat.report_change(&mut last);
+    seat.report_change();
     assert_eq!(
         published_frames(&mut eventloop, robot_id).len(),
         1,
@@ -2157,6 +2156,7 @@ fn queued_seat(link: Link, process: &RobotProcess, room: usize) -> (Arc<Seat>, r
         tls: None,
         alarms: Mutex::new(FrameAlarms::default()),
         counters_sent: Mutex::new(None),
+        last_sent: Mutex::new(None),
         up: up_seen,
         fetch_wake: tokio::sync::watch::Sender::new(0),
         order: tokio::sync::Mutex::new(()),
