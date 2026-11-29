@@ -92,6 +92,22 @@ if ($dockerOk) {
             elseif ($line -notmatch "healthy" -and $svc -ne "probe-grafana") { Warn $svc ($line -replace "`t", " ") }
             else { Check $svc $true (($line -split "`t")[1]) }
         }
+        # Solution's natural sort collation (migration 0007) needs a PostgreSQL built with
+        # ICU: without it the migration fails and Solution does not start. Caught here,
+        # before an upgrade, rather than by a Solution that will not come up.
+        if ($ps | Where-Object { $_ -match "^probe-postgres\t" }) {
+            # No quotes inside the arguments: Windows PowerShell drops them on the way
+            # to a native command. chr(105) is 'i', the ICU provider.
+            $icuSql = "select count(*) from pg_collation where collprovider::text = chr(105)"
+            $icu = $null
+            try {
+                $pgUser = (docker exec probe-postgres printenv POSTGRES_USER 2>$null)
+                if ($pgUser) { $icu = docker exec probe-postgres psql -U "$pgUser".Trim() -d postgres -tAc $icuSql 2>$null }
+            } catch { }
+            $icuCount = 0
+            [void][int]::TryParse("$icu".Trim(), [ref]$icuCount)
+            Check "postgres-icu" ($icuCount -gt 0) $(if ($icuCount -gt 0) { "$icuCount ICU collations" } else { "no ICU collation - Solution migration 0007 needs a PostgreSQL built with ICU" })
+        }
     }
 }
 
