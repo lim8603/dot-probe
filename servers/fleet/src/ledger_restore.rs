@@ -41,8 +41,13 @@ pub const RESTORE_STALLED_CODE: &str = "fleet_ledger_restore_stalled";
 /// passing database error is retried within it.
 const STALL_ALARM_AFTER: Duration = Duration::from_secs(30);
 
-/// A late restore's failures, raised as [`RESTORE_STALLED_CODE`] once they
-/// have lasted past [`STALL_ALARM_AFTER`].
+/// How often a restore attempt that has not come back is looked at against
+/// [`STALL_ALARM_AFTER`].
+const STALL_LOOK_EVERY: Duration = Duration::from_secs(1);
+
+/// A late restore that has not gone through, raised as [`RESTORE_STALLED_CODE`]
+/// once that has lasted past [`STALL_ALARM_AFTER`]: whether its attempts keep
+/// failing or one does not come back at all, as a read waiting on a lock.
 struct Stall<'a> {
     commands: &'a mpsc::Sender<ServerCommand>,
     after: Duration,
@@ -60,6 +65,11 @@ impl<'a> Stall<'a> {
         }
     }
 
+    /// The restore begins: its grace runs from now.
+    fn started(&mut self) {
+        self.since.get_or_insert_with(std::time::Instant::now);
+    }
+
     /// One more failure, of what `step` names.
     async fn failed(&mut self, step: &str, error: &sqlx::Error) {
         let since = *self.since.get_or_insert_with(std::time::Instant::now);
@@ -71,6 +81,27 @@ impl<'a> Stall<'a> {
             "The order ledger has failed to {step} for {secs} s — new orders are refused until \
              it does; the fleet keeps trying ({error})"
         );
+        self.raise(message, secs).await;
+    }
+
+    /// An attempt at what `step` names has not come back yet. No error came,
+    /// so nothing retries it: past the grace it stands as the alarm while the
+    /// attempt goes on. The attempt is not cut short — one cut after the tick
+    /// loop took its withdrawals would hand them again on the next one.
+    async fn waiting(&mut self, step: &str) {
+        let since = *self.since.get_or_insert_with(std::time::Instant::now);
+        if self.raised || since.elapsed() < self.after {
+            return;
+        }
+        let secs = since.elapsed().as_secs();
+        let message = format!(
+            "The order ledger has not answered for {secs} s as the fleet tries to {step} — new \
+             orders are refused until it does; the fleet keeps waiting"
+        );
+        self.raise(message, secs).await;
+    }
+
+    async fn raise(&mut self, message: String, secs: u64) {
         let params = crate::fleet_core::alarm_params([("secs", secs.to_string())]);
         self.raised = self
             .commands
@@ -498,9 +529,12 @@ pub async fn restore_at_boot(
     runtime: &mut FleetRuntime,
     host: &mut QueuedHost,
 ) -> Result<Restored, sqlx::Error> {
-    let (snapshot, unreadable) = load(ledger, &snake_name(&host.system())).await?;
+    let system = snake_name(&host.system());
+    let (snapshot, unreadable) = load(ledger, &system).await?;
+    let requests = ledger.pending_withdrawal_requests(&system).await?;
     let mut restored = counted(&snapshot, unreadable);
     runtime.restore(snapshot);
+    host.withdrawn_before(requests);
     (restored.republished, restored.announced) = announce(ledger, host).await?;
     Ok(restored)
 }
@@ -514,7 +548,9 @@ async fn restore_through(
     host: &mut QueuedHost,
     handed: &mut HashSet<String>,
 ) -> Result<Restored, RestoreError> {
-    let (mut snapshot, unreadable) = load(ledger, &snake_name(&host.system())).await?;
+    let system = snake_name(&host.system());
+    let (mut snapshot, unreadable) = load(ledger, &system).await?;
+    let requests = ledger.pending_withdrawal_requests(&system).await?;
     snapshot.withdrawals.retain(|id| !handed.contains(id));
     let withdrawals = snapshot.withdrawals.clone();
     let mut restored = counted(&snapshot, unreadable);
@@ -528,6 +564,7 @@ async fn restore_through(
         .map_err(|_| RestoreError::Stopped)?;
     applied.await.map_err(|_| RestoreError::Stopped)?;
     handed.extend(withdrawals);
+    host.withdrawn_before(requests);
     (restored.republished, restored.announced) = announce(ledger, host).await?;
     Ok(restored)
 }
@@ -572,8 +609,21 @@ pub async fn restore_then_open(
     let mut delay = RETRY_MIN;
     let mut handed = HashSet::new();
     let mut stall = Stall::new(&commands);
+    stall.started();
     loop {
-        match restore_through(&ledger, &commands, &mut host, &mut handed).await {
+        let result = {
+            let attempt = restore_through(&ledger, &commands, &mut host, &mut handed);
+            tokio::pin!(attempt);
+            loop {
+                tokio::select! {
+                    result = &mut attempt => break result,
+                    () = tokio::time::sleep(STALL_LOOK_EVERY) => {
+                        stall.waiting("restore the unfinished orders").await;
+                    }
+                }
+            }
+        };
+        match result {
             Ok(restored) => {
                 if let Some((_, message, _)) =
                     crate::ledger::unreadable_orders_alarm(&restored.unreadable)

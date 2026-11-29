@@ -10224,13 +10224,22 @@ impl FleetCore {
     /// Raises [`STOP_WAITING_CODE`] while a stop has waited past
     /// [`LONG_WAIT_AFTER_MS`] on what still runs, and
     /// [`WORLD_SWAP_WAITING_CODE`] while a reserved world has, each with how
-    /// many missions, charging robots and robots being moved it waits on;
-    /// clears each once its wait ends.
+    /// many missions, charging robots and robots being moved it waits on, and
+    /// for a stop that waits for held missions (see [`HeldOnStop::Wait`]) how
+    /// many of those, which end only once a person settles them; clears each
+    /// once its wait ends.
     pub fn judge_long_waits(&mut self) {
         let now = self.clock.sim_time_ms();
         let blockers = self.swap_blockers();
         let stop_waits = self.stopping && !self.stop_drained();
         let swap_waits = self.world_reserved() && !blockers.is_empty();
+        // Held missions hold a stop only where the site has it wait for them,
+        // and never a reserved world.
+        let held = if self.stop_waits_on_held {
+            self.held.len()
+        } else {
+            0
+        };
         let (stop_since, swap_since) = &mut self.waits_since_ms;
         let since = |waits: bool, slot: &mut Option<u64>| {
             if waits {
@@ -10241,14 +10250,20 @@ impl FleetCore {
             }
         };
         let waits = [
-            (STOP_WAITING_CODE, "the stop", since(stop_waits, stop_since)),
+            (
+                STOP_WAITING_CODE,
+                "the stop",
+                since(stop_waits, stop_since),
+                held,
+            ),
             (
                 WORLD_SWAP_WAITING_CODE,
                 "the reserved world",
                 since(swap_waits, swap_since),
+                0,
             ),
         ];
-        for (code, what, since) in waits {
+        for (code, what, since, held) in waits {
             let alarm = since
                 .filter(|since| now.saturating_sub(*since) >= LONG_WAIT_AFTER_MS)
                 .map(|since| {
@@ -10258,23 +10273,29 @@ impl FleetCore {
                         blockers.charging.len(),
                         blockers.parking.len(),
                     );
-                    Alarm::new(
-                        code,
-                        AlarmGrade::Caution,
+                    let message = if held == 0 {
                         format!(
                             "{what} has waited {minutes} min on {missions} mission(s) under way, \
                              {charging} robot(s) charging and {moving} robot(s) being moved; it \
                              goes on once they end"
-                        ),
-                        "fleet",
-                        since,
+                        )
+                    } else {
+                        format!(
+                            "{what} has waited {minutes} min on {missions} mission(s) under way, \
+                             {charging} robot(s) charging, {moving} robot(s) being moved and \
+                             {held} held mission(s); it goes on once they end, a held one once \
+                             a person settles it"
+                        )
+                    };
+                    Alarm::new(code, AlarmGrade::Caution, message, "fleet", since).with_params(
+                        alarm_params([
+                            ("minutes", minutes.to_string()),
+                            ("missions", missions.to_string()),
+                            ("charging", charging.to_string()),
+                            ("moving", moving.to_string()),
+                            ("held", held.to_string()),
+                        ]),
                     )
-                    .with_params(alarm_params([
-                        ("minutes", minutes.to_string()),
-                        ("missions", missions.to_string()),
-                        ("charging", charging.to_string()),
-                        ("moving", moving.to_string()),
-                    ]))
                 });
             self.stand_alarm(code, "fleet", alarm);
         }
@@ -28058,6 +28079,41 @@ pub(crate) mod tests {
         );
         core.judge_long_waits();
         assert!(standing(&core).is_none(), "drained");
+    }
+
+    /// A stop that waits on a held mission alone, on a site that has it wait for
+    /// held missions, stands with that mission counted and says a person ends
+    /// it: three zero counts and "it goes on once they end" would say nothing
+    /// holds the stop. It clears once the mission is settled.
+    #[test]
+    fn a_stop_waiting_long_on_a_held_mission_counts_it() {
+        let (mut core, _host, _carrier, mission) = held_transport();
+        core.set_site_policy(SitePolicy {
+            on_stop: HeldOnStop::Wait,
+            ..SitePolicy::default()
+        });
+        core.begin_stop(false);
+        core.judge_long_waits();
+        core.clock.advance(LONG_WAIT_AFTER_MS).unwrap();
+        core.judge_long_waits();
+        let alarm = core
+            .active_alarms()
+            .find(|a| a.code.as_str() == STOP_WAITING_CODE)
+            .cloned()
+            .expect("waited long");
+        assert_eq!(alarm.params.get("held"), Some(&"1".to_owned()));
+        assert!(
+            alarm.message.contains("a person settles"),
+            "{}",
+            alarm.message
+        );
+        core.settle_held(mission, &Settlement::Unknown).unwrap();
+        core.judge_long_waits();
+        assert!(
+            core.active_alarms()
+                .all(|a| a.code.as_str() != STOP_WAITING_CODE),
+            "settled"
+        );
     }
 
     /// `carrier` reports `events`, the tick runs and ends.

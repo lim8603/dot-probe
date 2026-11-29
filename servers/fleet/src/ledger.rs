@@ -320,12 +320,15 @@ impl Ledger {
         };
         if !message_id.is_empty() {
             // Carried out = a status after the request that ends the order, or
-            // holds it, as the upstream's cancel; as in `pending_withdrawals`.
+            // holds it, as the upstream's cancel, or the hold itself; as in
+            // `pending_withdrawals`.
             let first: Option<(bool,)> = sqlx::query_as(
                 "SELECT NOT EXISTS (SELECT 1 FROM ledger.order_events s \
                                      WHERE s.order_id = c.order_id AND s.kind = $4 \
                                        AND s.seq > c.seq \
                                        AND s.body->>'end_reason' = 'UpstreamCancel') \
+                        AND NOT COALESCE((SELECT o.bindings @? $5::jsonpath FROM ledger.orders o \
+                                           WHERE o.order_id = c.order_id), false) \
                    FROM ledger.order_events c \
                   WHERE c.order_id = $1 AND c.kind = $2 AND c.body->>'message_id' = $3 \
                   ORDER BY c.seq LIMIT 1",
@@ -334,6 +337,7 @@ impl Ledger {
             .bind(EVENT_CANCEL_REQUESTED)
             .bind(message_id)
             .bind(EVENT_ORDER_STATUS)
+            .bind(HELD_FOR_WITHDRAWAL)
             .fetch_optional(&mut *tx)
             .await?;
             if let Some((pending,)) = first {
@@ -360,9 +364,13 @@ impl Ledger {
 
     /// The upstream ids of `host_system`'s unfinished orders whose withdrawal
     /// was asked for and not carried out: no status after the request ends the
-    /// order as the upstream's cancel. A withdrawal a tick carried out is not
-    /// asked again — for an order it put on hold that would end the hold a
-    /// person is to settle.
+    /// order as the upstream's cancel, and none of its missions is held for
+    /// one. A withdrawal a tick carried out is not asked again — for an order
+    /// it put on hold that would end the hold a person is to settle. The hold
+    /// itself says so because a site may keep the hold from the upstream
+    /// (`ExceptionReport::Silent`), and then no status is written. A second
+    /// request taken in after the hold, and not carried out before a restart,
+    /// is not asked again either: the hold stays for a person, the safe side.
     ///
     /// # Errors
     ///
@@ -377,11 +385,45 @@ impl Ledger {
                                                 WHERE s.order_id = o.order_id AND s.kind = $3 \
                                                   AND s.seq > c.seq \
                                                   AND s.body->>'end_reason' = 'UpstreamCancel')) \
+                AND NOT COALESCE(o.bindings @? $4::jsonpath, false) \
               ORDER BY o.received_at, o.order_id",
         )
         .bind(host_system)
         .bind(EVENT_CANCEL_REQUESTED)
         .bind(EVENT_ORDER_STATUS)
+        .bind(HELD_FOR_WITHDRAWAL)
+        .fetch_all(&self.pool)
+        .await
+    }
+
+    /// The requests behind [`Self::pending_withdrawals`] that carry a message
+    /// id, as `(external_id, message_id)`: a restore hands them to the tick, so
+    /// the queue takes the same request sent again as already handed in (see
+    /// [`crate::host_queue::QueuedHost::withdrawn_before`]).
+    ///
+    /// # Errors
+    ///
+    /// Any database error.
+    pub async fn pending_withdrawal_requests(
+        &self,
+        host_system: &str,
+    ) -> Result<Vec<(String, String)>, sqlx::Error> {
+        sqlx::query_as(
+            "SELECT o.external_id, c.body->>'message_id' FROM ledger.orders o \
+               JOIN ledger.order_events c ON c.order_id = o.order_id AND c.kind = $2 \
+              WHERE o.host_system = $1 AND o.finished_at IS NULL \
+                AND c.body ? 'message_id' \
+                AND NOT EXISTS (SELECT 1 FROM ledger.order_events s \
+                                 WHERE s.order_id = o.order_id AND s.kind = $3 \
+                                   AND s.seq > c.seq \
+                                   AND s.body->>'end_reason' = 'UpstreamCancel') \
+                AND NOT COALESCE(o.bindings @? $4::jsonpath, false) \
+              ORDER BY c.seq",
+        )
+        .bind(host_system)
+        .bind(EVENT_CANCEL_REQUESTED)
+        .bind(EVENT_ORDER_STATUS)
+        .bind(HELD_FOR_WITHDRAWAL)
         .fetch_all(&self.pool)
         .await
     }
@@ -742,6 +784,10 @@ pub const EVENT_ORDER_RECEIVED: &str = "OrderReceived";
 /// Written before the request is acknowledged, as delivered: it is not a
 /// status for the upstream.
 pub const EVENT_CANCEL_REQUESTED: &str = "CancelRequested";
+
+/// Matches an order's bindings when one of its missions is held because the
+/// upstream withdrew it: the withdrawal was carried out.
+const HELD_FOR_WITHDRAWAL: &str = r#"$.holds.* ? (@.cause == "upstream_cancel")"#;
 
 /// A person resumed a held order (TASK-169): the event carries who.
 pub const EVENT_PAYLOAD_RESUMED: &str = "PayloadResumed";

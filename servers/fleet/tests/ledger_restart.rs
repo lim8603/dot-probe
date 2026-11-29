@@ -1671,6 +1671,149 @@ async fn a_withdrawal_acknowledged_before_a_restart_is_carried_out_after_it() {
     rt_b.shutdown().await;
 }
 
+/// A withdrawal a tick carried out by putting its order on hold leaves no status
+/// behind where the site does not tell the upstream of the hold. It is carried
+/// out all the same: a restart does not ask it again, and the same request sent
+/// again after its answer was lost is answered as carried out, so neither ends
+/// the hold a person is to settle. A new request is still taken in.
+#[tokio::test]
+async fn a_withdrawal_carried_out_into_a_silent_hold_is_not_asked_again() {
+    use probe_fleet_server::ledger::Withdrawal;
+
+    let _serial = SERIAL.lock().await;
+    let Some((_, pool)) = clean_ledger().await else {
+        return;
+    };
+    let ledger = Ledger::from_pool(pool.clone());
+    let left = fleet_a_goes_away(&pool, &ledger).await;
+    let withdraw = |message: &'static str| {
+        let (ledger, order) = (ledger.clone(), left.under_way.clone());
+        async move {
+            ledger
+                .record_withdrawal("simulator", &order, message)
+                .await
+                .unwrap()
+        }
+    };
+    assert_eq!(withdraw("m-1").await, Withdrawal::Recorded);
+    hold_on_a_laden_robot(&pool, left.under_way_id).await;
+
+    let (snapshot, _) = ledger_restore::load(&ledger, "simulator").await.unwrap();
+    assert!(
+        !snapshot.withdrawals.contains(&left.under_way),
+        "carried out into the hold: {:?}",
+        snapshot.withdrawals
+    );
+    assert_eq!(
+        withdraw("m-1").await,
+        Withdrawal::Repeated { pending: false },
+        "the same request again is carried out"
+    );
+    assert_eq!(withdraw("m-2").await, Withdrawal::Recorded, "a new request");
+}
+
+/// A withdrawal a restore hands to the tick counts as handed in for the run: the
+/// same request sent again after its answer was lost, before the hold the tick
+/// puts on reaches the ledger, is not handed in a second time to end that hold.
+/// A new request is.
+#[tokio::test]
+async fn a_restored_withdrawal_is_not_handed_in_again_by_its_resend() {
+    use probe_host_interface::HostInterfacePort as _;
+
+    let _serial = SERIAL.lock().await;
+    let Some((_, pool)) = clean_ledger().await else {
+        return;
+    };
+    let ledger = Ledger::from_pool(pool.clone());
+    let left = fleet_a_goes_away(&pool, &ledger).await;
+    ledger
+        .record_withdrawal("simulator", &left.under_way, "m-1")
+        .await
+        .unwrap();
+    let mut host = QueuedHost::new("order-sim", HostSystem::Simulator);
+    let mut rt = runtime(1.0);
+    rt.set_host(Box::new(host.clone()));
+    ledger_restore::restore_at_boot(&ledger, &mut rt, &mut host)
+        .await
+        .unwrap();
+    host.cancel_request(&left.under_way, "m-1");
+    host.cancel_request(&left.under_way, "m-2");
+    assert_eq!(
+        host.poll_cancellations().unwrap(),
+        std::slice::from_ref(&left.under_way),
+        "only the new request"
+    );
+    rt.shutdown().await;
+}
+
+/// A late restore whose read of the unfinished orders does not come back, as
+/// while another session holds the orders table, stands as the restore alarm
+/// once past its grace though no error ever came: intake stays closed all that
+/// time. It clears once the read comes back and the restore goes through.
+#[tokio::test]
+async fn a_late_restore_whose_read_hangs_stands_as_the_restore_alarm() {
+    use probe_fleet_server::ledger_restore::RESTORE_STALLED_CODE;
+    use probe_fleet_server::serve::ServerCommand;
+
+    let _serial = SERIAL.lock().await;
+    let Some((_, pool)) = clean_ledger().await else {
+        return;
+    };
+    let ledger = Ledger::from_pool(pool.clone());
+    let mut lock = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE ledger.orders IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    let (_connected_tx, connected) = tokio::sync::watch::channel(Some(ledger.clone()));
+    let (open, opened) = tokio::sync::watch::channel(None);
+    let (commands, mut loop_side) = tokio::sync::mpsc::channel(64);
+    let host = QueuedHost::new("order-sim", HostSystem::Simulator);
+    let restore = tokio::spawn(ledger_restore::restore_then_open(
+        connected,
+        open,
+        commands,
+        host,
+        Uuid::new_v4(),
+    ));
+    tokio::time::timeout(Duration::from_secs(45), async {
+        loop {
+            match loop_side.recv().await {
+                Some(ServerCommand::FleetCondition {
+                    code,
+                    text: Some(_),
+                }) if code == RESTORE_STALLED_CODE => break,
+                Some(_) => {}
+                None => panic!("the restore ended"),
+            }
+        }
+    })
+    .await
+    .expect("the hung read stands as the restore alarm");
+
+    lock.rollback().await.unwrap();
+    tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            match loop_side.recv().await {
+                Some(ServerCommand::Restore { reply, .. }) => {
+                    let _ = reply.send(());
+                }
+                Some(ServerCommand::FleetCondition { code, text: None })
+                    if code == RESTORE_STALLED_CODE =>
+                {
+                    break;
+                }
+                Some(_) => {}
+                None => panic!("the restore ended"),
+            }
+        }
+    })
+    .await
+    .expect("the alarm clears once the restore goes through");
+    assert!(restore.await.unwrap().is_some(), "restored");
+    assert!(opened.borrow().is_some(), "intake opens");
+}
+
 /// The tasks of recently finished orders come back at a restore, so a robot still
 /// on one is told to stop rather than taken for a stranger.
 #[tokio::test]

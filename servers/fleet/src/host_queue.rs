@@ -188,6 +188,15 @@ impl QueuedHost {
         state.cancelling.push(external_id.to_owned());
     }
 
+    /// Notes withdrawal requests, as `(external_id, message_id)`, that a
+    /// restore handed to the tick outside this queue: the same request sent
+    /// again in this run is left out as one [`Self::cancel_request`] took.
+    /// Without, a resend that comes before the tick's hold reaches the ledger
+    /// would be handed in again and end that hold.
+    pub fn withdrawn_before(&self, requests: impl IntoIterator<Item = (String, String)>) {
+        self.lock().withdrawn.extend(requests);
+    }
+
     /// The latest status the Fleet reported for `external_id`, if any.
     #[must_use]
     pub fn status_of(&self, external_id: &str) -> Option<OrderStatusReport> {
