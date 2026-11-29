@@ -12967,7 +12967,8 @@ impl FleetCore {
     /// [`DRAIN_READ_AFTER_MS`], standing as well as driving: a robot drains
     /// while it waits too. A robot at its charge cycle's charger, one not
     /// heard, or one whose `SoC` rose, fell faster than any battery drains
-    /// (noted as [`SOC_FELL_CODE`]) or cannot be read starts its reading again.
+    /// (noted as [`SOC_FELL_CODE`], unless it stands at a charger) or cannot be
+    /// read starts its reading again.
     ///
     /// Each reading also says how much of it the robot moved. One it stood
     /// through reads what it drains standing; one it drove through for
@@ -13010,7 +13011,7 @@ impl FleetCore {
             }
             if fell_faster_than_drains(reading.from - input.battery, now.saturating_sub(reading.at))
             {
-                fell.push((robot, reading.from, input.battery));
+                fell.push((robot, reading.from, input.battery, input.clone()));
                 *reading = fresh;
                 continue;
             }
@@ -13059,7 +13060,13 @@ impl FleetCore {
                 blend(&mut self.drive_drains, driving);
             }
         }
-        for (robot, from, to) in fell {
+        for (robot, from, to, input) in fell {
+            // Left at a charger once its cycle is over, the robot is on the
+            // charger still: its reading starts again, and no fall off one is
+            // noted. Looked at only for a fall, which is rare.
+            if self.stands_at_a_charger(&input) {
+                continue;
+            }
             self.note_event(
                 &robot.to_string(),
                 SOC_FELL_CODE,
@@ -13077,6 +13084,19 @@ impl FleetCore {
                 ]),
             );
         }
+    }
+
+    /// Whether `input`'s robot stands where it would charge at one of the
+    /// chargers ([`Self::charger_stand`], [`Self::stands_on`]).
+    fn stands_at_a_charger(&self, input: &RobotInput) -> bool {
+        self.chargers.iter().any(|c| {
+            let step = self
+                .world
+                .as_ref()
+                .and_then(|w| w.charger_step(c.id().as_str()).ok().flatten());
+            let (node, xy) = self.charger_stand(c.id(), step.as_ref());
+            self.stands_on(input, node.as_deref(), xy)
+        })
     }
 
     /// The rate (`SoC` per sim ms) `robot` is taken to drain at on its way to
@@ -24426,6 +24446,32 @@ pub(crate) mod tests {
             })
             .collect();
         assert_eq!(fell.len(), 1, "noted once: {fell:?}");
+    }
+
+    /// A robot left standing at a charger once its charge cycle is over is on
+    /// the charger still: a correction of its charge there is no fall off the
+    /// charger, and its reading starts again without one noted.
+    #[test]
+    fn a_fall_of_charge_at_a_charger_after_its_cycle_is_not_noted_off_it() {
+        let robot = Uuid::new_v4();
+        let mut core = charge_core();
+        let mut events = Vec::new();
+        for soc in [0.98, 0.98, 0.98, 0.80, 0.80] {
+            core.begin_tick(&[charge_input(robot, 20.0, 0.0, true, soc, vec![])]);
+            core.finish_tick();
+            events.extend(core.take_events());
+        }
+        assert!(
+            !core.charge_assignments.contains_key(&robot),
+            "no charge cycle"
+        );
+        let fell: Vec<_> = events
+            .iter()
+            .filter(|e| {
+                matches!(e, ProbeEvent::AlarmRaised { alarm_code, .. } if alarm_code == SOC_FELL_CODE)
+            })
+            .collect();
+        assert!(fell.is_empty(), "not off the charger: {fell:?}");
     }
 
     /// A robot that reports less often than the fleet ticks is read as
