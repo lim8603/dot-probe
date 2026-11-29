@@ -3091,6 +3091,262 @@ fn a_ring_of_moves_to_wait_nodes_is_sent_round() {
     );
 }
 
+/// A charge cycle on its way to a charger by `node`, driven as `task`.
+fn charge_trip(task: Uuid, node: &str) -> ChargeAssignment {
+    ChargeAssignment {
+        charger: ChargerId(format!("C{node}")),
+        stage: ChargeStage::EnRoute,
+        nav_task: task,
+        charge_task: Uuid::new_v4(),
+        target_soc: 0.9,
+        dock_node: Some(node.to_owned()),
+        dock_xy: (0.0, 0.0),
+        step: None,
+        releasing_since_ms: None,
+        charging_from: None,
+        for_work: false,
+        rise_from: None,
+        jump_from: None,
+        trip: TripWatch::default(),
+    }
+}
+
+/// The ring of [`a_ring_of_moves_to_wait_nodes_is_sent_round`] with each robot
+/// on its way to a charger: a charge trip carries no work either, so no order
+/// would end the ring. One with a way round is sent round it: it keeps its
+/// charger, and its trip goes out again under a new task id, its route kept
+/// off the node it waited for. Letting the trip go is no failed charge.
+#[test]
+fn a_ring_of_charge_trips_is_sent_round() {
+    let (nodes, links) = ring_of_three(&["a", "b", "c"]);
+    let mut core = Scene::new(nodes, &links, Vec::new()).core();
+    let legs = [
+        ("a", "b", "Ta", 0.0, 0.0),
+        ("b", "c", "Tb", 2.0, 0.0),
+        ("c", "a", "Tc", 1.0, 2.0),
+    ];
+    let robots = [Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4()];
+    let mut inputs = Vec::new();
+    for (robot, (from, next, to, x, y)) in robots.iter().zip(legs) {
+        let task = Uuid::new_v4();
+        core.charge_assignments
+            .insert(*robot, charge_trip(task, to));
+        let place = (x * STEP, y * STEP);
+        core.take_route(
+            *robot,
+            task,
+            [from, next, to].map(str::to_owned).to_vec(),
+            place,
+        );
+        inputs.push(input(*robot, place.0, place.1, false));
+    }
+    for (i, robot) in robots.iter().enumerate() {
+        core.node_waits.insert(
+            *robot,
+            NodeWait {
+                node: legs[(i + 1) % 3].0.to_owned(),
+                holders: vec![robots[(i + 1) % 3]],
+                kind: WaitKind::Node,
+            },
+        );
+    }
+    core.find_wait_rings(&[]);
+    let sent = core.reroute_blocked(&inputs);
+    let cancels: Vec<(Uuid, Uuid)> = sent
+        .iter()
+        .filter_map(|i| match i.interrupt {
+            Interrupt::CancelTask { task_id } => Some((i.robot_id, task_id)),
+            _ => None,
+        })
+        .collect();
+    let [(robot, task)] = cancels[..] else {
+        panic!("one robot of the ring is sent round: {sent:?}");
+    };
+    let i = robots
+        .iter()
+        .position(|r| *r == robot)
+        .expect("a robot of the ring");
+    assert_eq!(
+        task, core.charge_assignments[&robot].nav_task,
+        "its charge trip is let go"
+    );
+    core.apply_robot_event(&RobotTaskEvent::TaskFailed {
+        door: None,
+        robot_id: robot,
+        task_id: task,
+        error: CANCELLED.to_owned(),
+        handshake: None,
+        attempt: 0,
+    });
+    assert!(
+        !core.failed_charges.contains_key(&robot),
+        "no failed charge"
+    );
+    let again = core.charge_assignments[&robot].clone();
+    assert_eq!(
+        again.charger,
+        ChargerId(format!("C{}", legs[i].2)),
+        "it keeps its charger"
+    );
+    assert_ne!(
+        again.nav_task, task,
+        "the trip goes out again under a new id"
+    );
+    assert_eq!(again.stage, ChargeStage::Dispatching, "not yet taken again");
+    let (spec, unrouted) = core.charge_nav_spec(&again, robot, &inputs);
+    assert!(unrouted.is_none(), "{unrouted:?}");
+    let (_, next, to, _, _) = legs[i];
+    assert!(!spec.route.iter().any(|n| n == next), "{:?}", spec.route);
+    assert_eq!(spec.route.last().map(String::as_str), Some(to));
+}
+
+/// Two robots face each other on the lane of [`entry_pair_with_spurs`] with no
+/// way round, on a site where a laden robot never gives way: `B`, laden, on its
+/// way through `E1` to `O`, and `A` on its way through `E2` to a charger by
+/// `G`. The charge trip carries no work, so `A` gives way to the wait node off
+/// `E1`: its cycle ends as no failed charge, the charger is let go, and the
+/// robot moves to the wait node keeping off the nodes `B` holds. Waiting for a
+/// laden robot that waits for it, the ring would stand for good.
+#[test]
+fn a_charge_trip_facing_a_laden_robot_with_no_way_round_gives_way() {
+    let (nodes, links) = entry_pair_with_spurs(true, false);
+    let mut core = Scene::new(nodes, &links, Vec::new()).laden_holding().core();
+    let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+    let trip = Uuid::new_v4();
+    core.charge_assignments.insert(a, charge_trip(trip, "G"));
+    let a_at = (0.0, 0.0);
+    core.take_route(a, trip, ["E1", "E2", "G"].map(str::to_owned).to_vec(), a_at);
+    let (mission, work) = nav_mission_to("O");
+    core.submit_mission(mission).expect("an order");
+    let b_at = (STEP, 0.0);
+    core.take_route(b, work, ["E2", "E1", "O"].map(str::to_owned).to_vec(), b_at);
+    core.confirm_dispatch(work, b);
+    core.laden.insert(b);
+    let inputs = vec![
+        input(a, a_at.0, a_at.1, false),
+        input(b, b_at.0, b_at.1, false),
+    ];
+    for (robot, node, holder) in [(a, "E2", b), (b, "E1", a)] {
+        core.node_waits.insert(
+            robot,
+            NodeWait {
+                node: node.to_owned(),
+                holders: vec![holder],
+                kind: WaitKind::Node,
+            },
+        );
+    }
+    core.find_wait_rings(&[]);
+    let round = core.reroute_blocked(&inputs);
+    assert!(round.is_empty(), "no way round: {round:?}");
+    let sent = core.give_way(&inputs);
+    assert_eq!(
+        sent.iter()
+            .map(|i| (i.robot_id, i.interrupt.clone()))
+            .collect::<Vec<_>>(),
+        [(a, Interrupt::CancelTask { task_id: trip })],
+        "the charge trip gives way"
+    );
+    core.apply_robot_event(&RobotTaskEvent::TaskFailed {
+        door: None,
+        robot_id: a,
+        task_id: trip,
+        error: CANCELLED.to_owned(),
+        handshake: None,
+        attempt: 0,
+    });
+    assert!(!core.failed_charges.contains_key(&a), "no failed charge");
+    assert!(
+        !core.charge_assignments.contains_key(&a),
+        "the charger is let go"
+    );
+    let aside = &core.wait_moves[&a];
+    assert_eq!(aside.node, "W1", "it moves to the wait node");
+    assert!(!aside.accepted, "not yet taken");
+    assert!(
+        core.reroutes
+            .get(&aside.task)
+            .is_some_and(|off| off.contains("E2")),
+        "keeping off the node B stands at: {:?}",
+        core.reroutes.get(&aside.task)
+    );
+}
+
+/// [`a_charge_trip_facing_a_laden_robot_with_no_way_round_gives_way`] with `A`
+/// on its way to a wait node by `G` instead: it gives way the same, its move
+/// going out again under a new task id to the wait node off `E1`.
+#[test]
+fn a_move_to_a_wait_node_facing_a_laden_robot_with_no_way_round_gives_way() {
+    let (nodes, links) = entry_pair_with_spurs(true, false);
+    let mut core = Scene::new(nodes, &links, Vec::new()).laden_holding().core();
+    let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+    let moving = Uuid::new_v4();
+    core.wait_moves.insert(
+        a,
+        ParkMove {
+            task: moving,
+            node: "G".to_owned(),
+            accepted: true,
+            keeps_off_ends: false,
+        },
+    );
+    let a_at = (0.0, 0.0);
+    core.take_route(
+        a,
+        moving,
+        ["E1", "E2", "G"].map(str::to_owned).to_vec(),
+        a_at,
+    );
+    let (mission, work) = nav_mission_to("O");
+    core.submit_mission(mission).expect("an order");
+    let b_at = (STEP, 0.0);
+    core.take_route(b, work, ["E2", "E1", "O"].map(str::to_owned).to_vec(), b_at);
+    core.confirm_dispatch(work, b);
+    core.laden.insert(b);
+    let inputs = vec![
+        input(a, a_at.0, a_at.1, false),
+        input(b, b_at.0, b_at.1, false),
+    ];
+    for (robot, node, holder) in [(a, "E2", b), (b, "E1", a)] {
+        core.node_waits.insert(
+            robot,
+            NodeWait {
+                node: node.to_owned(),
+                holders: vec![holder],
+                kind: WaitKind::Node,
+            },
+        );
+    }
+    core.find_wait_rings(&[]);
+    assert!(core.reroute_blocked(&inputs).is_empty(), "no way round");
+    let sent = core.give_way(&inputs);
+    assert_eq!(
+        sent.iter()
+            .map(|i| (i.robot_id, i.interrupt.clone()))
+            .collect::<Vec<_>>(),
+        [(a, Interrupt::CancelTask { task_id: moving })],
+        "the move to a wait node gives way"
+    );
+    core.apply_robot_event(&RobotTaskEvent::TaskFailed {
+        door: None,
+        robot_id: a,
+        task_id: moving,
+        error: CANCELLED.to_owned(),
+        handshake: None,
+        attempt: 0,
+    });
+    let aside = &core.wait_moves[&a];
+    assert_ne!(aside.task, moving, "the move goes out again under a new id");
+    assert_eq!(aside.node, "W1", "to the wait node it gives way at");
+    assert!(
+        core.reroutes
+            .get(&aside.task)
+            .is_some_and(|off| off.contains("E2")),
+        "{:?}",
+        core.reroutes.get(&aside.task)
+    );
+}
+
 /// A late copy of the cancel a robot of
 /// [`a_ring_of_moves_to_wait_nodes_is_sent_round`] answered (MQTT delivers at
 /// least once) leaves the move sent again alone, whether it lands before the

@@ -9447,6 +9447,37 @@ impl FleetCore {
             .find_map(|moves| moves.get(&robot).filter(|park| park.task == task))
     }
 
+    /// Where `robot` drives as `task`: the target of its work, of its park or
+    /// wait move, or the node by the charger of its charge trip. `None` for a
+    /// drive the fleet does not route.
+    fn drive_target(&self, robot: Uuid, task: Uuid) -> Option<String> {
+        self.driving_task(task)
+            .map(|(target, _)| target)
+            .or_else(|| self.own_move(robot, task).map(|park| park.node.clone()))
+            .or_else(|| self.charge_trip_to(robot, task))
+    }
+
+    /// The node by the charger `robot` drives to as `task`, when that is its
+    /// charge trip still on its way. `None` for any other drive, and for a
+    /// trip with no node to route to.
+    fn charge_trip_to(&self, robot: Uuid, task: Uuid) -> Option<String> {
+        self.charge_assignments
+            .get(&robot)
+            .filter(|a| {
+                a.nav_task == task
+                    && matches!(a.stage, ChargeStage::Dispatching | ChargeStage::EnRoute)
+            })
+            .and_then(|a| a.dock_node.clone())
+    }
+
+    /// Whether `robot`'s drive as `task`, a drive of the fleet's own, may give
+    /// way (see [`Self::give_way`]): a charge trip or a move to a wait node. A
+    /// park move before a swap must reach the new route network.
+    fn may_give_way_off_own_drive(&self, robot: Uuid, task: Uuid) -> bool {
+        self.charge_trip_to(robot, task).is_some()
+            || self.wait_moves.get(&robot).is_some_and(|m| m.task == task)
+    }
+
     /// Whether `input`'s robot stands on one of the fleet's chargers: on one of
     /// [`Self::charger_stands`] as [`Self::stands_on`] judges it, the node the
     /// robot stands at read once for all of them.
@@ -13603,6 +13634,22 @@ impl FleetCore {
             RobotTaskEvent::TaskCompleted { .. } if task_id == nav_task => {
                 self.reached_charger(robot_id, &charger, direct);
             }
+            // Let go to go round robots in its way, or to give way to them:
+            // nothing of the charge failed.
+            RobotTaskEvent::TaskFailed { error, .. }
+                if task_id == nav_task
+                    && error == probe_fleet_interface::CANCELLED
+                    && self.reroute_cancels.contains_key(&task_id) =>
+            {
+                self.charge_trip_sent_round(robot_id, task_id);
+            }
+            RobotTaskEvent::TaskFailed { error, .. }
+                if task_id == nav_task
+                    && error == probe_fleet_interface::CANCELLED
+                    && self.yield_cancels.contains_key(&task_id) =>
+            {
+                self.charge_trip_gives_way(robot_id, &assignment);
+            }
             // The robot freed itself (the stop ack, or a nav/charge failure):
             // release the charger and end the cycle. A completion the fleet
             // decided on was recorded when it told the robot to stop; one the
@@ -13638,6 +13685,52 @@ impl FleetCore {
             // moves the charge state machine.
             _ => {}
         }
+    }
+
+    /// Takes `robot`'s answer to the cancel that sends its charge trip `task`
+    /// round robots standing in its way (see [`Self::reroute_blocked`]): it
+    /// keeps its charger, and the trip goes out again under a new task id, its
+    /// route kept off their nodes. A late copy of the answer finds the old id
+    /// ended. See ADR-103.
+    fn charge_trip_sent_round(&mut self, robot: Uuid, task: Uuid) {
+        let off = self.reroute_cancels.remove(&task).unwrap_or_default();
+        tracing::info!(%robot, %task, "the robot let its charge trip go to be sent round robots standing in its way");
+        let again = Uuid::new_v4();
+        if let Some(cycle) = self.charge_assignments.get_mut(&robot) {
+            cycle.nav_task = again;
+            cycle.stage = ChargeStage::Dispatching;
+        }
+        self.reroutes.insert(again, off);
+        self.note_ended_tasks([task]);
+        self.clear_route(robot);
+    }
+
+    /// Takes `robot`'s answer to the cancel that makes it give way off its
+    /// charge trip (see [`Self::give_way`]): the cycle ends as no failed
+    /// charge and the charger is let go, and the robot moves to the node it
+    /// gives way at as a move to a wait node, its route kept off the nodes the
+    /// robots it faced hold. It is sent to charge again once that move has
+    /// ended, to whichever charger is free then. See ADR-103.
+    fn charge_trip_gives_way(&mut self, robot: Uuid, cycle: &ChargeAssignment) {
+        let Some(GiveWay { node, off }) = self.yield_cancels.remove(&cycle.nav_task) else {
+            return;
+        };
+        tracing::info!(%robot, task = %cycle.nav_task, %node, "the robot let its charge trip go to give way");
+        let _ = self.command_charger(&cycle.charger, ChargeCommand::Idle);
+        self.charge_assignments.remove(&robot);
+        self.note_ended_tasks([cycle.nav_task, cycle.charge_task]);
+        self.clear_route(robot);
+        let aside = Uuid::new_v4();
+        self.reroutes.insert(aside, off);
+        self.wait_moves.insert(
+            robot,
+            ParkMove {
+                task: aside,
+                node,
+                accepted: false,
+                keeps_off_ends: false,
+            },
+        );
     }
 
     /// Takes back the traffic state a restart lost for robots still driving work
@@ -19547,10 +19640,7 @@ impl FleetCore {
         // A park move before a swap, or a move to a wait node, ends when the
         // robot arrives or gives up; a robot that gives up a park move is judged
         // off the graph after the swap, one that gives up a wait move is sent
-        // again from where it stands. One let go to be sent round robots in its
-        // way goes out again to the same node, its route kept off them, under a
-        // new task id: a late copy of the cancel (MQTT delivers at least once)
-        // then answers a task that ended, not the move under way again.
+        // again from where it stands.
         let own = |moves: &HashMap<Uuid, ParkMove>| {
             moves
                 .get(&robot_uuid)
@@ -19561,25 +19651,7 @@ impl FleetCore {
             return;
         }
         let (park, wait) = (own(&self.park_moves), own(&self.wait_moves));
-        if let RobotTaskEvent::TaskFailed { task_id, error, .. } = event
-            && (park || wait)
-            && error == probe_fleet_interface::CANCELLED
-            && let Some(off) = self.reroute_cancels.remove(task_id)
-        {
-            tracing::info!(robot = %robot_uuid, task = %task_id, "the robot let its move go to be sent round robots standing in its way");
-            let task = Uuid::new_v4();
-            let moves = if park {
-                &mut self.park_moves
-            } else {
-                &mut self.wait_moves
-            };
-            if let Some(again) = moves.get_mut(&robot_uuid) {
-                again.task = task;
-                again.accepted = false;
-            }
-            self.reroutes.insert(task, off);
-            self.note_ended_tasks([*task_id]);
-            self.clear_route(robot_uuid);
+        if (park || wait) && self.own_move_let_go(robot_uuid, event, park) {
             return;
         }
         if park || wait {
@@ -20010,6 +20082,50 @@ impl FleetCore {
         true
     }
 
+    /// Takes `robot`'s answer to a cancel that let its park or wait move go to
+    /// be sent round robots in its way (see [`Self::reroute_blocked`]), or its
+    /// wait move go to give way to them (see [`Self::give_way`]), and says
+    /// whether it was one. Sent round, the move goes out again to the same
+    /// node; giving way, to the node it gives way at, a wait node or a plain
+    /// one. Either way it goes under a new task id, its route kept off them: a
+    /// late copy of the cancel (MQTT delivers at least once) then answers a
+    /// task that ended, not the move under way again.
+    fn own_move_let_go(&mut self, robot: Uuid, event: &RobotTaskEvent, park: bool) -> bool {
+        let RobotTaskEvent::TaskFailed { task_id, error, .. } = event else {
+            return false;
+        };
+        if error != probe_fleet_interface::CANCELLED {
+            return false;
+        }
+        let (node, off) = if let Some(off) = self.reroute_cancels.remove(task_id) {
+            tracing::info!(%robot, task = %task_id, "the robot let its move go to be sent round robots standing in its way");
+            (None, off)
+        } else if !park && let Some(GiveWay { node, off }) = self.yield_cancels.remove(task_id) {
+            tracing::info!(%robot, task = %task_id, %node, "the robot let its move go to give way");
+            (Some(node), off)
+        } else {
+            return false;
+        };
+        let task = Uuid::new_v4();
+        let moves = if park {
+            &mut self.park_moves
+        } else {
+            &mut self.wait_moves
+        };
+        if let Some(again) = moves.get_mut(&robot) {
+            again.task = task;
+            again.accepted = false;
+            if let Some(node) = node {
+                again.node = node;
+                again.keeps_off_ends = false;
+            }
+        }
+        self.reroutes.insert(task, off);
+        self.note_ended_tasks([*task_id]);
+        self.clear_route(robot);
+        true
+    }
+
     /// Takes `event`, a robot's answer to the cancel that sends its task round
     /// robots standing in its way (see [`Self::reroute_blocked`]), and says
     /// whether it did: the task goes out again, its next route kept off their
@@ -20057,7 +20173,10 @@ impl FleetCore {
     /// wait node or a park node, is sent round the same way: it carries no
     /// work, so no new work would come to end it, and two robots on their way
     /// to wait nodes would wait for each other until some order called one
-    /// away. A robot is not sent round again at the node where the fleet last
+    /// away. A charge trip is sent round the same way: the robot keeps its
+    /// charger and drives to it again on a route kept off them, and letting
+    /// the trip go is no failed charge (see [`Self::charge_trip_sent_round`]).
+    /// A robot is not sent round again at the node where the fleet last
     /// changed its course until it has stood there
     /// [`SAME_NODE_CHANGE_AFTER_MS`] (see [`Self::may_change_course`]), and one
     /// still driving to the end of its release is sent round once it stands
@@ -20132,11 +20251,7 @@ impl FleetCore {
                 self.no_way_round.insert(robot);
                 continue;
             }
-            let Some(target) = self
-                .driving_task(task)
-                .map(|(target, _)| target)
-                .or_else(|| self.own_move(robot, task).map(|park| park.node.clone()))
-            else {
+            let Some(target) = self.drive_target(robot, task) else {
                 continue;
             };
             // Of the nodes earlier tries kept off, only those a robot still
@@ -20398,8 +20513,10 @@ impl FleetCore {
     /// node by the same rules (see [`WorldContext::yield_nodes`]). With none,
     /// the ring waits under the stall alarm for a person.
     ///
-    /// A move of the fleet's own carries no work and is sent round or waited
-    /// for instead. A ring whose robot was sent round or asked to give way and
+    /// A charge trip and a move to a wait node give way as well, ranked as work
+    /// for no order: waited for instead, a laden robot on its way into a dead
+    /// end that waits for one of them would stand for good. A park move before a swap must reach the new route network, so it
+    /// is only sent round or waited for. A ring whose robot was sent round or asked to give way and
     /// has not answered waits for it: its robots are not noted as having no way
     /// round. Runs after [`Self::reroute_blocked`]. See ADR-103.
     ///
@@ -20438,7 +20555,11 @@ impl FleetCore {
                 .filter(|robot| fielded.is_empty() || fielded.contains(robot))
                 .filter_map(|robot| {
                     let task = self.route_heads.get(robot)?.task;
-                    self.driving_task(task)?;
+                    if self.driving_task(task).is_none()
+                        && !self.may_give_way_off_own_drive(*robot, task)
+                    {
+                        return None;
+                    }
                     let laden = carrying.contains(robot);
                     if laden && self.site.laden_yield == LadenYield::Holds {
                         return None;
