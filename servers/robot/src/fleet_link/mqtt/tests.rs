@@ -1543,6 +1543,7 @@ fn the_host_hears_a_task_taken_before_the_fleet_hears_its_answer() {
         .unwrap();
     let (_up, up_seen) = tokio::sync::watch::channel(true);
     let seat = Arc::new(Seat {
+        boot_id: link.boot.id.to_string(),
         link: Mutex::new(link),
         client,
         feed,
@@ -1650,6 +1651,7 @@ fn seat_on(link: Link, feed: RobotFeed) -> Arc<Seat> {
         rumqttc::AsyncClient::new(rumqttc::MqttOptions::new("seat", "127.0.0.1", 1), 32);
     let (_up, up_seen) = tokio::sync::watch::channel(false);
     Arc::new(Seat {
+        boot_id: link.boot.id.to_string(),
         link: Mutex::new(link),
         client,
         feed,
@@ -1754,6 +1756,45 @@ fn a_handovers_emergency_stop_brakes_as_received_for_this_boot_only() {
         braked_within(&runtime, &process, Duration::from_secs(2)),
         "a handover for this boot brakes the robot as received"
     );
+    runtime.block_on(process.shutdown()).unwrap();
+}
+
+/// A handover's emergency stop for this boot brakes the robot as received though
+/// the link is held meanwhile, as it is while a layout fetched is kept: what
+/// tells this boot's handover from another's is read without waiting on it.
+#[test]
+fn a_handovers_emergency_stop_brakes_while_the_link_is_held() {
+    use crate::fleet_link::tests::{ready, row};
+    use prost::Message as _;
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let _inside = runtime.enter();
+    let (process, _) = process_and_link(Uuid::new_v4(), None, |_| {});
+    runtime
+        .block_on(process.send_command(ControlCommand::Initialize))
+        .unwrap();
+    started(&runtime, &process);
+    let link = ready(&row("f1"));
+    let robot = link.robot_id();
+    let handover = pb::InitRobot {
+        robot_id: robot.to_string(),
+        boot_id: link.boot.id.to_string(),
+        fleet_epoch: "e2".into(),
+        emergency_stop: true,
+        ..pb::InitRobot::default()
+    }
+    .encode_to_vec();
+    let seat = seat_of(link, &process);
+    let topics = Topics::of(robot);
+
+    let held = seat.link();
+    let receiving = std::thread::spawn({
+        let seat = Arc::clone(&seat);
+        move || seat.stop_on_receipt(&topics, &init_topic(robot), &handover)
+    });
+    let braked = braked_within(&runtime, &process, Duration::from_secs(2));
+    drop(held);
+    receiving.join().unwrap();
+    assert!(braked, "the stop brakes the robot while the link is held");
     runtime.block_on(process.shutdown()).unwrap();
 }
 

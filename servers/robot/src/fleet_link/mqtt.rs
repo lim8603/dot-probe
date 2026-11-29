@@ -380,6 +380,10 @@ fn wall_ms() -> i64 {
 
 /// The link and the client it speaks through, shared by the tasks that serve it.
 struct Seat {
+    /// This boot's id as a handover names it, kept apart from the link: a
+    /// handover's emergency stop is told from another boot's as it is received,
+    /// without waiting on whoever holds the link.
+    boot_id: String,
     link: Mutex<Link>,
     client: AsyncClient,
     feed: RobotFeed,
@@ -702,9 +706,8 @@ impl Seat {
                 pb::InterruptKind::try_from(req.kind) == Ok(pb::InterruptKind::EmergencyStop)
             })
         } else if topic == topics.init {
-            pb::InitRobot::decode(payload).is_ok_and(|init| {
-                init.emergency_stop && init.boot_id == self.link().boot.id.to_string()
-            })
+            pb::InitRobot::decode(payload)
+                .is_ok_and(|init| init.emergency_stop && init.boot_id == self.boot_id)
         } else {
             false
         };
@@ -910,14 +913,19 @@ impl Seat {
                 tracing::warn!("fleet link: fetching layout {}: {e}", bundle.hash);
                 continue;
             }
-            let received = {
-                let mut link = self.link();
-                // Checked again under the lock: a notice meanwhile may have let
-                // the bundle go, and one received then would be kept for nothing.
-                if link.fetch_next(&bundle).is_none() {
-                    return;
+            // Checked before the link is taken: hashing and decoding a whole bundle
+            // under it would hold up the state frames and a handover's stop.
+            let received = match Link::check_layout(&notice, &bytes) {
+                Ok(checked) => {
+                    let mut link = self.link();
+                    // Checked again under the lock: a notice meanwhile may have let
+                    // the bundle go, and one received then would be kept for nothing.
+                    if link.fetch_next(&bundle).is_none() {
+                        return;
+                    }
+                    Ok(link.keep_layout(&notice, checked))
                 }
-                link.receive_layout(&notice, &bytes)
+                Err(e) => Err(e),
             };
             match received {
                 Ok(_) => {
@@ -1533,6 +1541,7 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
     let (client, mut eventloop) = AsyncClient::new(options(first), 32);
     let (up, up_seen) = watch::channel(false);
     let seat = Arc::new(Seat {
+        boot_id: link.boot.id.to_string(),
         link: Mutex::new(link),
         client,
         feed,

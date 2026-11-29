@@ -117,6 +117,18 @@ impl LayoutStore {
     /// this build cannot read, or that is drawn for another map. Nothing is kept
     /// then; the robot fetches again.
     pub fn receive(&mut self, expected: &BundleRef, bytes: &[u8]) -> Result<(), ReceiveError> {
+        let bundle = Self::check(expected, bytes)?;
+        self.keep(expected, bundle);
+        Ok(())
+    }
+
+    /// The layout `bytes`, fetched for `expected`, hold once checked as
+    /// [`Self::receive`] checks them. It reads no store: a whole bundle is hashed
+    /// and decoded here, and whoever holds the store meanwhile need not wait.
+    ///
+    /// # Errors
+    /// As [`Self::receive`].
+    pub fn check(expected: &BundleRef, bytes: &[u8]) -> Result<LayoutBundle, ReceiveError> {
         if expected.kind != BUNDLE_KIND_LAYOUT {
             return Err(ReceiveError::NotLayout(expected.kind.clone()));
         }
@@ -135,10 +147,14 @@ impl LayoutStore {
                 got: bundle.map,
             });
         }
+        Ok(bundle)
+    }
+
+    /// Keeps `bundle`, checked by [`Self::check`] for `expected`, as received.
+    pub fn keep(&mut self, expected: &BundleRef, bundle: LayoutBundle) {
         if !self.holds(expected) {
             self.held.push((expected.clone(), bundle));
         }
-        Ok(())
     }
 
     /// Switches the fleet's `current` on when it is received and the robot holds
