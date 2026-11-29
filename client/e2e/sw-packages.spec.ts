@@ -269,6 +269,63 @@ test('software instance: a crash loop stands in the alarm tab under the Solution
   }
 });
 
+/**
+ * The alarm tab lists every crash loop, read across all pages, while the install list shows twenty
+ * rows a page. An install past the first page opens with its detail all the same.
+ */
+test('software instance: a crash loop past the first page of installs opens with its detail', async ({
+  page,
+  request,
+}) => {
+  test.skip(
+    !(await serverUsesFixtureKey(request)),
+    'server not started with the e2e fixture OTA_PUBLIC_KEY; see the file header',
+  );
+  const token = await developerToken(request);
+  const auth = { headers: { Authorization: `Bearer ${token!}` } };
+  // Fixed names, so first remove what a crashed previous run left behind.
+  const hostPrefix = 'e2e-crash-loop-page-host-';
+  const leftInstalls = (await (
+    await request.get(`/api/v1/sw-instances?page_size=100&filter[host_name]=${hostPrefix}`, auth)
+  ).json()) as { items: { id: string }[] };
+  for (const { id } of leftInstalls.items) await request.delete(`/api/v1/test-support/sw-instances/${id}`, auth);
+  const leftSeries = (await (
+    await request.get('/api/v1/sw-packages?filter[name]=e2e-crash-loop-page-pkg', auth)
+  ).json()) as { items: { id: string }[] };
+  for (const { id } of leftSeries.items) await dropSeries(request, id);
+  const seriesId = await createSeries(request, 'e2e-crash-loop-page-pkg');
+  const instanceIds: string[] = [];
+  try {
+    const releaseId = await createRelease(request, seriesId, '1.0.0');
+    const release = (await (await request.get(`/api/v1/sw-releases/${releaseId}`, auth)).json()) as {
+      artifacts: { id: string }[];
+    };
+    for (let i = 1; i <= 21; i += 1) {
+      const host = `${hostPrefix}${String(i).padStart(2, '0')}`;
+      const created = await request.post('/api/v1/sw-instances', {
+        ...auth,
+        data: { artifact_id: release.artifacts[0].id, host_name: host, organization_id: null, state: 'CrashLoop' },
+      });
+      expect(created.status(), await created.text()).toBe(201);
+      instanceIds.push(((await created.json()) as { id: string }).id);
+    }
+    // The list sorts by creation, so the last one made is on the second page.
+    const lastId = instanceIds[instanceIds.length - 1];
+
+    await page.goto('/master/users');
+    await page.getByTestId('appbar-alarms').click();
+    await page.waitForURL('**/fleet');
+    await page.locator(`[data-crash-loops] [data-crash-loop="${lastId}"]`).click();
+    await page.waitForURL('**/master/sw-packages');
+    await expect(page.getByRole('combobox', { name: '상태' })).toHaveText('반복 죽음');
+    await expect(page.getByRole('row').filter({ hasText: 'e2e-crash-loop-page-host-21' })).toBeVisible();
+    await expect(page.getByRole('button', { name: '기동', exact: true })).toBeEnabled();
+  } finally {
+    for (const id of instanceIds) await request.delete(`/api/v1/test-support/sw-instances/${id}`, auth);
+    await dropSeries(request, seriesId);
+  }
+});
+
 test('software instance: an unanswered crash loop ask reads as unknown, not as none', async ({ page }) => {
   await page.route(
     (url) => url.pathname === '/api/v1/sw-instances' && url.searchParams.get('filter[state]') === 'CrashLoop',
