@@ -129,4 +129,29 @@ describe('createCrashLoopWatch', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(watch.get()).toEqual({ status: 'pending' });
   });
+
+  it('lets an ask from before a stop end without opening a second ask beside a newer one', async () => {
+    const answers: Array<(rows: SwInstance[]) => void> = [];
+    const fetchRows = vi.fn(
+      () =>
+        new Promise<SwInstance[]>((resolve) => {
+          answers.push(resolve);
+        }),
+    );
+    const watch = createCrashLoopWatch(fetchRows, 10_000, () => false);
+    // A is out when the last listener leaves; a new listener starts B at once.
+    watch.subscribe(() => {})();
+    const off = watch.subscribe(() => {});
+    expect(fetchRows).toHaveBeenCalledTimes(2);
+    answers[0]([]);
+    await vi.advanceTimersByTimeAsync(0);
+
+    // B is still out: the next round must wait for it, or an older answer could land over a newer one.
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(fetchRows).toHaveBeenCalledTimes(2);
+    answers[1]([install('a', 'h', 'p')]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(watch.get()).toMatchObject({ status: 'known', installs: [{ id: 'a' }] });
+    off();
+  });
 });

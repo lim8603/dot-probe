@@ -115,7 +115,8 @@ export function createCrashLoopWatch(
     } catch {
       next = { status: 'unknown' };
     } finally {
-      inFlight = false;
+      // An ask from before a stop leaves the mark alone: it belongs to the ask the restart began.
+      if (asked === generation) inFlight = false;
     }
     if (asked === generation) publish(next);
   };
