@@ -98,31 +98,55 @@ describe('refreshKeptRow', () => {
 });
 
 describe('rereadKeptRows', () => {
+  // Each copy is stamped with the moment it was written, as the hook does.
+  const clock = () => {
+    const at = new Map<object, number>();
+    return {
+      write: <R extends object>(r: R, when: number) => (at.set(r, when), r),
+      writtenAt: (r: object) => at.get(r) ?? 0,
+    };
+  };
+
   it('swaps in the reread copy of a row left as it was, and drops one the server no longer has', () => {
-    const a = row('a', 'v1');
-    const gone = row('gone');
+    const { write, writtenAt } = clock();
+    const a = write(row('a', 'v1'), 1);
+    const gone = write(row('gone'), 1);
     const reread = new Map([
       ['a', row('a', 'v2')],
       ['gone', null],
     ]);
-    expect(rereadKeptRows([a, gone], [a, gone], reread)).toEqual([row('a', 'v2')]);
+    expect(rereadKeptRows([a, gone], reread, 2, writtenAt)).toEqual([row('a', 'v2')]);
   });
 
   it('keeps a row kept while the reread was out, as a background the wizard revealed', () => {
-    const a = row('a');
-    const revealed = row('b');
-    const shown = rereadKeptRows(keepRow([a], revealed), [a], new Map([['a', row('a', 'v2')]]));
+    const { write, writtenAt } = clock();
+    const a = write(row('a'), 1);
+    const revealed = write(row('b'), 3);
+    const shown = rereadKeptRows(keepRow([a], revealed), new Map([['a', row('a', 'v2')]]), 2, writtenAt);
     expect(shown.map((r) => r.id)).toEqual(['b', 'a']);
+    expect(shown[1].name).toBe('v2');
   });
 
   it('keeps an edit made while the reread was out over the older read', () => {
-    const before = row('a', 'v1');
-    const edited = refreshKeptRow([before], row('a', 'edited'));
-    expect(rereadKeptRows(edited, [before], new Map([['a', row('a', 'stale')]]))).toEqual([row('a', 'edited')]);
+    const { write, writtenAt } = clock();
+    const before = write(row('a', 'v1'), 1);
+    const edited = refreshKeptRow([before], write(row('a', 'edited'), 3));
+    expect(rereadKeptRows(edited, new Map([['a', row('a', 'stale')]]), 2, writtenAt)).toEqual([row('a', 'edited')]);
+  });
+
+  it('takes the later reread over an earlier one, in whichever order they answer', () => {
+    const { write, writtenAt } = clock();
+    const v1 = write(row('a', 'v1'), 1);
+    // A begins at 2 and B at 3, both from v1; B reads newer data.
+    const readA = () => new Map([['a', write(row('a', 'v2'), 2)]]);
+    const readB = () => new Map([['a', write(row('a', 'v3'), 3)]]);
+    const aFirst = rereadKeptRows(rereadKeptRows([v1], readA(), 2, writtenAt), readB(), 3, writtenAt);
+    const bFirst = rereadKeptRows(rereadKeptRows([v1], readB(), 3, writtenAt), readA(), 2, writtenAt);
+    expect(aFirst).toEqual([row('a', 'v3')]);
+    expect(bFirst).toEqual([row('a', 'v3')]);
   });
 
   it('does not bring back a row deleted while the reread was out', () => {
-    const a = row('a');
-    expect(rereadKeptRows([], [a], new Map([['a', row('a')]]))).toEqual([]);
+    expect(rereadKeptRows([], new Map([['a', row('a')]]), 2, () => 0)).toEqual([]);
   });
 });

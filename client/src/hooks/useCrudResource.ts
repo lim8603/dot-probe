@@ -116,21 +116,25 @@ export function refreshKeptRow<T extends { id: string }>(kept: T[], row: T): T[]
 /**
  * Lays a reread of the kept rows over the kept rows as they are now.
  *
- * The reread answers late, so only a row left as it was when the reread began (the same object)
- * takes the reread copy, or goes when the server no longer has it (`null`). A row kept, edited or
- * removed after the reread began is newer than the reread and stays as it is now.
+ * Every copy of a kept row carries the moment it was written (`writtenAt`): a keep or an edit in
+ * this view, or the reread that brought it. The reread answers late, so it replaces only a copy
+ * written before it began, or drops it when the server no longer has the row (`null`). A copy kept
+ * or edited after it began is newer and stays, and a row removed meanwhile is not in `current` to
+ * come back. Two rereads out at once settle on the one that began later, whichever answers first:
+ * the earlier one's copies were written before the later one began.
  *
- * @param readFrom - The kept rows when the reread began.
- * @param reread - The reread copy of each row in `readFrom`, `null` for a row the server no longer has.
+ * @param reread - The reread copy of each row it asked for, `null` for a row the server no longer has.
+ * @param startedAt - The moment the reread began, on the same clock as `writtenAt`.
+ * @param writtenAt - The moment a copy now kept was written.
  */
 export function rereadKeptRows<T extends { id: string }>(
   current: T[],
-  readFrom: T[],
   reread: ReadonlyMap<string, T | null>,
+  startedAt: number,
+  writtenAt: (row: T) => number,
 ): T[] {
-  const before = new Map(readFrom.map((row) => [row.id, row]));
   return current.flatMap((row) => {
-    if (before.get(row.id) !== row) return [row];
+    if (!reread.has(row.id) || writtenAt(row) > startedAt) return [row];
     const fresh = reread.get(row.id);
     return fresh ? [fresh] : [];
   });
@@ -218,10 +222,19 @@ export function useCrudResource<T extends { id: string }, TUpsert = Partial<T>>(
     () => withKeptRows(pageItems, keptRows, effectiveScope),
     [pageItems, keptRows, effectiveScope],
   );
+  // When each kept copy was written, on a clock that only counts up (see `rereadKeptRows`). A copy is
+  // stamped once, as it is made, so an updater React runs twice stamps nothing.
+  const writeClock = useRef(0);
+  const writtenAt = useRef(new WeakMap<T, number>());
+  const stamp = useCallback((row: T, at = ++writeClock.current) => {
+    writtenAt.current.set(row, at);
+  }, []);
   const keep = useCallback(
-    (row: T) =>
-      setKept((prev) => ({ query, rows: keepRow(prev.query === query ? prev.rows : NO_ROWS, row) })),
-    [query],
+    (row: T) => {
+      stamp(row);
+      setKept((prev) => ({ query, rows: keepRow(prev.query === query ? prev.rows : NO_ROWS, row) }));
+    },
+    [query, stamp],
   );
   // The default filters are fixed at mount; anything different means a person narrowed the list.
   const narrowed = JSON.stringify(query.filters) !== baseFilters;
@@ -342,6 +355,7 @@ export function useCrudResource<T extends { id: string }, TUpsert = Partial<T>>(
       reload();
       const readFrom = keptRows;
       if (readFrom.length === 0) return;
+      const startedAt = ++writeClock.current;
       void Promise.all(
         readFrom.map((row) => apiClient.get<T>(`${base}/${row.id}`).then(
           (fresh): [string, T | null] => [row.id, fresh],
@@ -349,9 +363,11 @@ export function useCrudResource<T extends { id: string }, TUpsert = Partial<T>>(
         )),
       ).then((entries) => {
         const reread = new Map(entries);
-        setKept((prev) => (prev.query === query ? { query, rows: rereadKeptRows(prev.rows, readFrom, reread) } : prev));
+        for (const fresh of reread.values()) if (fresh) stamp(fresh, startedAt);
+        const at = (row: T) => writtenAt.current.get(row) ?? 0;
+        setKept((prev) => (prev.query === query ? { query, rows: rereadKeptRows(prev.rows, reread, startedAt, at) } : prev));
       });
-    }, [base, keptRows, query, reload]),
+    }, [base, keptRows, query, reload, stamp]),
     getForEdit: useCallback(
       (id: string) => apiClient.getWithMeta<T>(`${base}/${id}`),
       [base],
@@ -370,13 +386,14 @@ export function useCrudResource<T extends { id: string }, TUpsert = Partial<T>>(
           () => apiClient.put<T>(`${base}/${id}`, body, etag ? { ifMatch: etag } : undefined),
           t('crud.updated'),
         );
+        stamp(row);
         setKept((prev) => {
           const rows = refreshKeptRow(prev.rows, row);
           return rows === prev.rows ? prev : { ...prev, rows };
         });
         return row;
       },
-      [base, t, write],
+      [base, stamp, t, write],
     ),
     remove: useCallback(
       async (id: string, etag?: string | null) => {
