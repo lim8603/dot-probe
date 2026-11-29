@@ -118,7 +118,7 @@ Master 가 직접 했다.
 
 ## 2. 원격 접속 ✅
 
-모든 작업은 Windows 개발 머신에서 SSH 로 한다. AI 세션도 같은 경로로 붙는다.
+Windows 개발 머신에서 SSH(`rtpc`) 또는 Orca(`rtpc-orca` 로 짝지은 서버 · `tooling_environment_guide.md` §6 「다른 PC」) 어느 쪽으로든 붙는다. AI 세션도 둘 중 어느 쪽이든 쓴다.
 
 ### 2-1. PC 쪽
 
