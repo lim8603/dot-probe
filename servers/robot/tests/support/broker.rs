@@ -51,10 +51,17 @@ const OWNER_TOPIC: &str = "probe-test/broker-owner";
 /// away with that process. So a port counts only once a message published to it
 /// over TCP reaches this broker's own router; otherwise another port is tried.
 pub fn broker() -> u16 {
+    broker_with(|_| ()).0
+}
+
+/// [`broker`], with `attach` given the broker before it starts, as a fleet's hub
+/// links to its own: returns the port and what `attach` made of the broker that
+/// came up.
+pub fn broker_with<T>(mut attach: impl FnMut(&rumqttd::Broker) -> T) -> (u16, T) {
     for _ in 0..ATTEMPTS {
         let port = probe_fleet_interface_conduit::test_port::loopback_test_port();
-        if start_on(port) {
-            return port;
+        if let Some(attached) = start_on_with(port, &mut attach) {
+            return (port, attached);
         }
     }
     panic!("no broker of this process came up on {ATTEMPTS} free ports");
@@ -63,7 +70,14 @@ pub fn broker() -> u16 {
 /// Starts a broker on `port` and returns whether the port is its own: a message
 /// published to the port reaches it.
 pub fn start_on(port: u16) -> bool {
+    start_on_with(port, &mut |_| ()).is_some()
+}
+
+/// [`start_on`], with `attach` given the broker before it starts; `None` when
+/// the port is not the broker's own.
+fn start_on_with<T>(port: u16, attach: &mut impl FnMut(&rumqttd::Broker) -> T) -> Option<T> {
     let mut broker = rumqttd::Broker::new(config(port));
+    let attached = attach(&broker);
     // The router runs from `new`, so the subscription stands before the port is
     // listened on.
     let (mut owner, mut heard) = broker
@@ -79,7 +93,7 @@ pub fn start_on(port: u16) -> bool {
     let deadline = Instant::now() + Duration::from_secs(5);
     while !publish(port, &token) {
         if Instant::now() > deadline {
-            return false;
+            return None;
         }
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -89,10 +103,10 @@ pub fn start_on(port: u16) -> bool {
             Ok(Some(rumqttd::Notification::Forward(forward)))
                 if forward.publish.payload.as_ref() == token.as_bytes() =>
             {
-                return true;
+                return Some(attached);
             }
             Ok(_) => {}
-            Err(_) => return false,
+            Err(_) => return None,
         }
     }
 }

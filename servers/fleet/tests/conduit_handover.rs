@@ -8,7 +8,6 @@
 // this suite failing.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use probe_fleet_interface::types::{Capabilities, capability};
@@ -22,47 +21,15 @@ use probe_traffic_basic::BasicTrafficManager;
 use probe_world::{Pose, RouteGraph, RouteLink, RouteNode};
 use uuid::Uuid;
 
-/// Starts a plaintext broker on a free loopback port with the fleet's hub linked
-/// to it, the way the fleet links its own.
+#[path = "../../robot/tests/support/broker.rs"]
+mod broker;
+
+/// Starts a plaintext broker of this test process on a free loopback port with
+/// the fleet's hub linked to it, the way the fleet links its own
+/// ([`broker::broker_with`]: a port another test process's broker took is not
+/// taken for this one).
 fn start_broker() -> (u16, ConduitHub) {
-    let port = probe_fleet_interface_conduit::test_port::loopback_test_port();
-    let server = rumqttd::ServerSettings {
-        name: "v4".to_owned(),
-        listen: format!("127.0.0.1:{port}").parse().unwrap(),
-        tls: None,
-        next_connection_delay_ms: 0,
-        connections: rumqttd::ConnectionSettings {
-            connection_timeout_ms: 10_000,
-            max_payload_size: 1024 * 1024,
-            max_inflight_count: 100,
-            auth: None,
-            external_auth: None,
-            dynamic_filters: false,
-        },
-    };
-    let config = rumqttd::Config {
-        id: 0,
-        router: rumqttd::RouterConfig {
-            max_connections: 100,
-            max_outgoing_packet_count: 200,
-            max_segment_size: 104_857_600,
-            max_segment_count: 10,
-            ..Default::default()
-        },
-        v4: Some(HashMap::from([("v4".to_owned(), server)])),
-        ..Default::default()
-    };
-    let mut broker = rumqttd::Broker::new(config);
-    let hub = ConduitHub::attach(&broker).unwrap();
-    std::thread::spawn(move || {
-        let _ = broker.start();
-    });
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
-        assert!(Instant::now() <= deadline, "broker did not come up");
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    (port, hub)
+    broker::broker_with(|broker| ConduitHub::attach(broker).unwrap())
 }
 
 fn node(id: &str, x: f64) -> RouteNode {
