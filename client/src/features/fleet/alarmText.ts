@@ -117,6 +117,24 @@ const VARIANT_KEYS: Readonly<Record<string, string>> = {
 };
 
 /**
+ * A slot the values did not fill: i18next keeps `{{name}}` as written when the value is missing,
+ * and a sentence with one in it says less than the server's own.
+ */
+const UNFILLED_SLOT = /\{\{[^}]*\}\}/;
+
+/** Values a code's sentence puts a unit after, so one that is not a number reads as the server wrote it. */
+const NUMERIC_VALUES: Readonly<Record<string, readonly string[]>> = {
+  robot_soc_fell: ['from_pct', 'to_pct'],
+};
+
+function numbersHold(code: string, params: Params): boolean {
+  return (NUMERIC_VALUES[code] ?? []).every((key) => {
+    const value = params?.[key];
+    return value !== undefined && value.trim() !== '' && Number.isFinite(Number(value));
+  });
+}
+
+/**
  * Codes with a worded variant for when a count is above zero, named after that count's key. The
  * fleet sends the count on every raise, `0` included, so a zero keeps the code's own sentence.
  */
@@ -139,7 +157,9 @@ function variantOf(code: string, params: Params): string | undefined {
  * `params.variant`, or the value `VARIANT_KEYS` names for the code, or a count `NONZERO_VARIANTS`
  * names being above zero, picks a worded variant of one code as an i18next context
  * (`order_payload_held_restart_suspect`); a variant without words reads
- * as the code's own sentence. `robotName` gives the names of the robots the values name by id.
+ * as the code's own sentence. Words that would leave a slot unfilled, or put a unit after a value
+ * that is not a number, give way to `fallback`. `robotName` gives the names of the robots the
+ * values name by id.
  */
 export function alarmSentence(
   t: FleetT,
@@ -159,7 +179,7 @@ export function alarmSentence(
       context: variantOf(code, params),
       defaultValue: '',
     });
-    if (worded) return worded;
+    if (worded && !UNFILLED_SLOT.test(worded) && numbersHold(code, params)) return worded;
   }
   return fallback ?? null;
 }

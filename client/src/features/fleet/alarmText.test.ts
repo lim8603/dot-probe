@@ -150,6 +150,22 @@ describe('alarmSentence', () => {
     expect(stalled).not.toContain('3200');
   });
 
+  it('reads the server sentence rather than a slot left unfilled', () => {
+    for (const lng of ['ko', 'en', 'zh']) {
+      const t = tOf(lng);
+      expect(alarmSentence(t, 'robot_soc_fell', { from_pct: '80' }, 'server words')).toBe('server words');
+      expect(alarmSentence(t, 'off_graph', { tolerance: '1.5', nearest: 'N-C3' }, 'server words')).toBe('server words');
+    }
+  });
+
+  it('reads the server sentence for a fall of charge whose levels are not numbers', () => {
+    for (const lng of ['ko', 'en', 'zh']) {
+      expect(alarmSentence(tOf(lng), 'robot_soc_fell', { from_pct: '80', to_pct: 'n/a' }, 'server words')).toBe(
+        'server words',
+      );
+    }
+  });
+
   it('words a fall of charge off the charger, naming both levels and what to check, in every language', () => {
     const check = { ko: '배터리 교환', en: 'battery swap', zh: '更换电池' };
     for (const lng of ['ko', 'en', 'zh'] as const) {
