@@ -3893,6 +3893,13 @@ pub const CHARGE_HANDED_OVER_CODE: &str = "robot_charge_handed_over";
 /// person who switched it off; it stands as no alarm. See ADR-068.
 pub const SWITCHED_OFF_PASSED_CODE: &str = "robot_passed_switched_off";
 
+/// A robot's `SoC` fell off the charger faster than any battery drains: by
+/// [`SOC_JUMP`] within [`SOC_JUMP_WINDOW_MS`], as a battery swap, a correction
+/// of its battery management or a reset of its state makes. Its drain reading
+/// starts again from the new level (see [`FleetCore::read_drain`]). Noted on
+/// the timeline for a person to tell which it was; it stands as no alarm.
+pub const SOC_FELL_CODE: &str = "robot_soc_fell";
+
 /// A robot needs charging and has had no charge cycle for
 /// [`CHARGE_WAITING_AFTER_MS`], for none of the reasons the other charge alarms
 /// name (a payload aboard, no charger it fits, a stopped or failed charge, a
@@ -4908,6 +4915,21 @@ const DRAIN_STAND_SHARE: f64 = 0.1;
 /// to say what it drains driving. What it drains standing is taken out first,
 /// so a window it drove only part of reads the drive alone.
 const DRAIN_DRIVE_SHARE: f64 = 0.25;
+
+/// Whether `SoC` falling by `fell` over `over_ms` (sim ms) is faster than any
+/// battery drains: by [`SOC_JUMP`] or more, at [`SOC_JUMP`] per
+/// [`SOC_JUMP_WINDOW_MS`] or faster. The same fall over a long silence is drain.
+fn fell_faster_than_drains(fell: f64, over_ms: u64) -> bool {
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "a reading spans minutes of ms, far inside f64's exact range"
+    )]
+    let (rate, jump_rate) = (
+        fell / over_ms.max(1) as f64,
+        SOC_JUMP / SOC_JUMP_WINDOW_MS as f64,
+    );
+    fell >= SOC_JUMP && rate >= jump_rate
+}
 
 /// A drain reading under way for one robot. See [`FleetCore::read_drain`].
 #[derive(Debug, Clone, Copy)]
@@ -10944,6 +10966,15 @@ impl FleetCore {
                 ("eta_s", format!("{eta_s:.0}")),
                 ("arrive_pct", format!("{:.0}", arrive * 100.0)),
                 ("drain_pct_h", format!("{:.0}", rate * 3_600_000.0 * 100.0)),
+                (
+                    "stand_pct_h",
+                    format!(
+                        "{:.0}",
+                        self.stand_drains.get(&robot).copied().unwrap_or(rate)
+                            * 3_600_000.0
+                            * 100.0
+                    ),
+                ),
             ])),
         )
     }
@@ -12895,8 +12926,8 @@ impl FleetCore {
     /// Reads each robot's drain off the charger from its `SoC` over at least
     /// [`DRAIN_READ_AFTER_MS`], standing as well as driving: a robot drains
     /// while it waits too. A robot at its charge cycle's charger, one not
-    /// heard, or one whose `SoC` rose or cannot be read starts its reading
-    /// again.
+    /// heard, or one whose `SoC` rose, fell faster than any battery drains
+    /// (noted as [`SOC_FELL_CODE`]) or cannot be read starts its reading again.
     ///
     /// Each reading also says how much of it the robot moved. One it stood
     /// through reads what it drains standing; one it drove through for
@@ -12911,6 +12942,7 @@ impl FleetCore {
     /// A robot whose reports carry no arrival mark is taken as heard each tick.
     fn read_drain(&mut self, inputs: &[RobotInput]) {
         let now = self.clock.sim_time_ms();
+        let mut fell = Vec::new();
         for input in inputs {
             let robot = input.robot_id;
             let at_charger = self.charge_assignments.get(&robot).is_some_and(|cycle| {
@@ -12933,6 +12965,12 @@ impl FleetCore {
                 continue;
             };
             if input.battery > reading.from {
+                *reading = fresh;
+                continue;
+            }
+            if fell_faster_than_drains(reading.from - input.battery, now.saturating_sub(reading.at))
+            {
+                fell.push((robot, reading.from, input.battery));
                 *reading = fresh;
                 continue;
             }
@@ -12980,6 +13018,24 @@ impl FleetCore {
                 let driving = ((rate - standing * (1.0 - moving)) / moving).max(rate);
                 blend(&mut self.drive_drains, driving);
             }
+        }
+        for (robot, from, to) in fell {
+            self.note_event(
+                &robot.to_string(),
+                SOC_FELL_CODE,
+                "Caution",
+                format!(
+                    "the robot's charge fell from {:.0} % to {:.0} % off the charger, faster than \
+                     any battery drains — a battery swap, a correction of its battery management \
+                     or a reset; its drain is read again from here",
+                    from * 100.0,
+                    to * 100.0
+                ),
+                alarm_params([
+                    ("from_pct", format!("{:.0}", from * 100.0)),
+                    ("to_pct", format!("{:.0}", to * 100.0)),
+                ]),
+            );
         }
     }
 
@@ -24280,6 +24336,44 @@ pub(crate) mod tests {
         assert!(near(stand, stand_step), "standing {stand}");
         let drive = core.drive_drains[&robot];
         assert!(near(drive, drive_step), "driving {drive}");
+    }
+
+    /// A fall of `SoC` off the charger faster than any battery drains, as a
+    /// battery swap, a correction of the robot's battery management or a reset
+    /// of its state makes, is no drain: the reading starts again from the new
+    /// level, and the fall is noted on the timeline for a person to tell which
+    /// it was. Read as drain, it would make every trip to a charger look late.
+    #[test]
+    fn a_fall_of_charge_no_battery_drains_at_is_no_drain() {
+        let robot = Uuid::new_v4();
+        let mut core = charge_core();
+        let window = DRAIN_READ_AFTER_MS / DEFAULT_TICK_DT_MS;
+        let step = 0.000_001;
+        let mut soc = 0.8;
+        let mut events = Vec::new();
+        for i in 0..=window + 10 {
+            soc -= step;
+            if i == 5 {
+                soc = 0.3;
+            }
+            core.begin_tick(&[charge_input(robot, 0.0, 0.0, true, soc, vec![])]);
+            core.finish_tick();
+            events.extend(core.take_events());
+        }
+        #[allow(clippy::cast_precision_loss, reason = "a tick is 200 ms")]
+        let per_ms = step / DEFAULT_TICK_DT_MS as f64;
+        let stand = core.stand_drains[&robot];
+        assert!(
+            (stand / per_ms - 1.0).abs() < 0.05,
+            "standing {stand} against {per_ms}"
+        );
+        let fell: Vec<_> = events
+            .iter()
+            .filter(|e| {
+                matches!(e, ProbeEvent::AlarmRaised { alarm_code, .. } if alarm_code == SOC_FELL_CODE)
+            })
+            .collect();
+        assert_eq!(fell.len(), 1, "noted once: {fell:?}");
     }
 
     /// A robot that reports less often than the fleet ticks is read as
