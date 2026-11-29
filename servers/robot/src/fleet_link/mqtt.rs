@@ -601,6 +601,15 @@ impl Seat {
         }
     }
 
+    /// Reports the state when it says something `last`, the frame reported last,
+    /// did not, and keeps the frame reported in `last`.
+    fn report_change(&self, last: &mut Option<pb::RobotState>) {
+        let now = self.frame();
+        if last.as_ref().is_none_or(|last| changed(last, &now)) {
+            *last = Some(self.report());
+        }
+    }
+
     /// Reports the state now, without waiting on a full request queue. The alarms
     /// raised meanwhile are reported with it, and a later frame carries them only
     /// if they still stand, this one could not go out, or the link is found off its
@@ -1541,10 +1550,7 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
                 _ = poll.tick() => {
                     beating.drive_by().await;
                     beating.publish_counters(false);
-                    let now = beating.frame();
-                    if last.as_ref().is_none_or(|last| changed(last, &now)) {
-                        last = Some(beating.report());
-                    }
+                    beating.report_change(&mut last);
                 }
             }
         }
