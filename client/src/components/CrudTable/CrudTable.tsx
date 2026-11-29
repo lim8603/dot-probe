@@ -11,7 +11,6 @@ import {
 } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
 import CountChip from '../CountChip';
-import { nameComparator } from './columnOrder';
 
 // DataGrid slotProps accept no extra overlay props by default; module augmentation registers the
 // props our overlay takes (safer than a cast).
@@ -120,7 +119,11 @@ export interface CrudTableProps<T extends { id: string | number }> {
   /** Controlled pagination; internal state when not given. */
   paginationModel?: GridPaginationModel;
   onPaginationModelChange?: (model: GridPaginationModel) => void;
-  /** Controlled sort. Giving `onSortModelChange` switches the grid to server sorting. */
+  /**
+   * Controlled sort. Giving `onSortModelChange` switches the grid to server sorting, which orders the
+   * whole list across pages, the numbers inside text by value. The grid then skips its own sort, so
+   * a column `sortComparator` has no effect on a server-sorted list.
+   */
   sortModel?: GridSortModel;
   onSortModelChange?: (model: GridSortModel) => void;
   /** Toolbar slot for filter inputs and the like. */
@@ -223,12 +226,7 @@ export default function CrudTable<T extends { id: string | number }>({
   const hasDelete = onDelete !== undefined;
   const hasRowActions = rowActions !== undefined;
   const gridColumns: GridColDef[] = useMemo(() => {
-    const named = columns.map((column) =>
-      (column.type ?? 'string') === 'string' && !column.sortComparator
-        ? { ...column, sortComparator: nameComparator }
-        : column,
-    );
-    if (!hasEdit && !hasDelete && !hasRowActions) return named;
+    if (!hasEdit && !hasDelete && !hasRowActions) return columns;
     const actionColumn: GridColDef = {
       // The last column has a name, not an empty header over the trash icons.
       field: '_actions',
@@ -245,7 +243,7 @@ export default function CrudTable<T extends { id: string | number }>({
         <RowActionsCell id={params.row.id} row={params.row as Record<string, unknown>} />
       ),
     };
-    return [...named, actionColumn];
+    return [...columns, actionColumn];
   }, [columns, hasEdit, hasDelete, hasRowActions, rowActionCount, t]);
 
   // The generic stops here: DataGrid and the context get a non-generic Record, narrowed once here
