@@ -2087,6 +2087,7 @@ fn queued_seat(link: Link, process: &RobotProcess, room: usize) -> (Arc<Seat>, r
         rumqttc::AsyncClient::new(rumqttc::MqttOptions::new("seat", "127.0.0.1", 1), room);
     let (_up, up_seen) = tokio::sync::watch::channel(true);
     let seat = Arc::new(Seat {
+        boot_id: link.boot.id.to_string(),
         link: Mutex::new(link),
         client,
         feed: feed_of(process, Keeps::default()),
