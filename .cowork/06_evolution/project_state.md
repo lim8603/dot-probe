@@ -19,14 +19,14 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | **MS-007 Solution Client(In Progress) · MS-005 Fleet · MS-008 오더·SW 축 · MS-015 교통 정책(#367 신설) · MS-016 관제 계획 고도화(#434 In Progress) · MS-006 현장 시뮬레이션(TASK-220 · 213 등) · MS-010 후속(TASK-206 · 207)** — 병행. 현황 · 범위 = [milestone_registry.md](../04_implementation/milestone_registry.md) |
-| 활성 Task | **#512 = 다른 PC 두 대를 Orca 서버로(`laptop` · `rtpc-orca` · 좌석은 이 PC · 빌려 쓰는 자원) · 세션 이름 규칙 · 200ab 판정 = 불성립 → 고리 고침 `c804e6c7`(ADR-103 #512) · ⑤ 잔량 점프 `a73f4d6f` · 리뷰 2026-11-29 001 – 003 처리(메인 `1da48896` · `246ed77b` · Pulse merge 셋 · Lux merge 넷) · CI 정기 → 12/1** — 상세 = 세션 로그 #512 · 다음 = 다음 시작점(200ac). 〔#508 · #507 = state_archive §#512 하베스트 이관분〕 |
-| 상태 | **Green — #512(2026-11-29)**: Windows = 관제(fmt · clippy · 35 바이너리 1,364 / 0 · DB 둘 · `a73f4d6f`) · 로봇 범위(fmt · clippy 둘 · 1,560 / 0 · Pulse merge 둘 뒤 `1b65b739`) · 클라이언트 develop(tsc · eslint · vitest 782 · `422fd6d8`) · Lux e2e 214 / 0(`lux/review-1129`) · Pulse RT PC 1,559 – 1,561 / 0. 미확인 = WSL 게이트 · macOS(12/1 정기) · Solution 스위트(이번 세션 Solution 코드 변경 없음). 〔#508 · #507 = state_archive §#512 하베스트 이관분〕 |
+| 활성 Task | **#515 = TASK-220 200 대 기준선 · 첫 300 대 판** — 200ac 불성립(⑤ 충전 여정 eta 에 혼잡 가중) → 고침 `59e2e46c` · 리뷰 004 – 006 처리(메인 R1 – R4 · Pulse · Lux merge) · 「같은 종류 훑기」 절차 신설(Master 「권장대로」) → 취소 표시 통일 `13e0208a` · **200ad = 안정 · 200 대 첫 기준선** · WSL 게이트 · 시험 브로커 포트 고침(Pulse `618aefe0` · 메인 `61fb7ad5`) · 300 대 맵 다시 그림(라인 다섯 × 60 · Master 결정 · `30e6955e`) · **300a = 불성립(보호 정지 1 · loop 넘침 9.3 %)** — 상세 = TASK-220 §안정 기준 · 세션 로그 #515 |
+| 상태 | **Green — #515(2026-11-29)**: Windows 게이트 여덟(fmt · clippy 둘 · 관제 1,369 · 워크스페이스 5,332 · tsc · eslint · vitest 786 · `62836bce`) · 관제 게이트 넷(1,372 / 0 · `13e0208a`) · **WSL 전체 11 / 11**(워크스페이스 5,350 / 0 · `3b3721a3` 계열 · 20:39) · Pulse RT PC 1,564 / 0. 미확인 = macOS(12/1 정기 CI) · conduit 크레이트 시험 브로커(TLS 겸용 · 같은 포트 모양) |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-11-29 (#512 · [세션로그](../members/lim8603/workspace/session_logs/session_2026-11-29_001.md)) — 지난 세션 = [state_archive.md §세션 색인](state_archive.md#세션-색인) |
+| 마지막 갱신일 | 2026-11-29 (#515 · [세션로그](../members/lim8603/workspace/session_logs/session_2026-11-29_004.md)) — 지난 세션 = [state_archive.md §세션 색인](state_archive.md#세션-색인) |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-11-29_001.md (#512) · session_2026-11-29_002.md (Pulse #513) · session_2026-11-29_003.md (Lux #514) · session_2026-11-28_004.md (#511) · session_2026-11-28_001.md (#508) |
+| 참조 세션 로그 | session_2026-11-29_004.md (#515) · session_2026-11-29_001.md (#512) · session_2026-11-29_002.md (Pulse #513) · session_2026-11-29_003.md (Lux #514) · session_2026-11-28_004.md (#511) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
 - `프로젝트 유형`: `Greenfield(신규)` / `Brownfield(기존)`
@@ -300,6 +300,8 @@
 ---
 
 ## 최근 승인된 결정
+
+**#515 (2026-11-29)**: **판정 뒤 「같은 종류 훑기」**(Master 「권장대로」 · TASK-220 §안정 기준 — 불성립 원인을 고친 뒤 다음 판 전에 같은 모양을 코드에서 먼저 셈 · 모양 둘 = (가) 한 용도의 값이 경보 예측에 섞임 (나) 두 장치가 같은 대상을 함께 끝내거나 바꿈) · **300 대 맵 = 200 대 라인 다섯 × 60 대 · 로봇당 675 m²**(Master 「권고대로」 · 라인 크기를 그대로 두고 라인 수만 바꿈 · A-163 · A-164) · 200ad = 200 대 첫 기준선. 묻지 않고 정한 것(보고함) = 충전 여정의 도착 예측 · 진척은 혼잡 가중 없는 주행 시간(경로 고르기 쪽 가중은 그대로) · 취소 표시 넷을 한 판단으로(`cancel_out` · `forget_cancels`) · RT PC 의 옛 메인 게이트 사본 항목 지움(Pulse 질문 · RT PC = Pulse 전용).
 
 **#512 (2026-11-29)**: **다른 PC = 좌석이 빌려 쓰는 자원**(Master 「배치는 지금과 같이 두고, pulse, sage가 자기 필요에 의해 다른 pc 자원을 쓸 수있게」 → tooling §6 「다른 PC」 · RT PC = Pulse 전용 그대로) · **세션 이름 = `<좌석> #<번호> · MS · TASK · S<n>`**(Master 「응 그렇게 해줘」 · §6 「세션 이름」) · 좌석 일 시키기(Master 「pulse, lux에게도 일시키고 …」) · Forge 세션 전환(「진행」 · 압축 대신 전환 = AI 권고). 묻지 않고 정한 것(보고함) = ADR-103 D5 #512 개정(충전 여정 · 대기 이동도 비켜 줌 · 한 대가 라인을 세우지 않음) · CI 정기 12/1 · 리뷰 001 R4 = `doctor` 검사 · 003 R1 결함 아님(Pulse 조사 · 코드 대조) · `--name` 은 Forge 만.
 
