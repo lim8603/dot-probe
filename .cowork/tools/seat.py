@@ -8,9 +8,14 @@ The four seats are sibling checkouts of one parent folder, told apart by folder 
 
   python .cowork/tools/seat.py list
   python .cowork/tools/seat.py who <seat>
-  python .cowork/tools/seat.py send <seat> --subject S --body-file F [--type T]
-  python .cowork/tools/seat.py wake <seat> --subject S --body-file F [--type T] [--agent A] [--model M]
+  python .cowork/tools/seat.py send <seat> --subject S --body-file F [--type T] [--name N]
+  python .cowork/tools/seat.py wake <seat> --subject S --body-file F [--type T] [--name N] [--agent A] [--model M]
+  python .cowork/tools/seat.py name <seat|self> N
   python .cowork/tools/seat.py hosts
+
+A seat's chat is named after the work it is on, `<Seat> #<session> · MS-NNN · TASK-NNN S<n>`
+(work outside a task by its own name, as `Pulse #513 · 대기`): `--name` renames the seat's
+chat as the mail goes out, and `name` renames one on its own, `self` the caller's.
 
 `send` wakes the receiving session: Orca starts a new turn in a chat that had finished.
 `wake` sends when the seat has a session and otherwise launches one with the body as its
@@ -151,6 +156,24 @@ def send(seat, row, args):
     )
     msg = out.get("messageId") or out.get("id") or json.dumps(out, ensure_ascii=False)
     print(f"sent to {seat} {row['address']} ({row['agent']}, was {row['state']}): {msg}")
+    if args.name:
+        rename(seat, row["address"].removeprefix("orca_session_id:"), args.name)
+
+
+def rename(seat, session, name):
+    """Names `seat`'s chat `session` after the work it is on; the caller's own chat when
+    `session` is None. A refused rename is reported, not fatal: the mail or launch it
+    follows has already gone out."""
+    args = ["chat", "rename", "--name", name]
+    if session:
+        args += ["--session", session]
+    out, why = orca_soft(*args)
+    if why:
+        print(f"seat: {seat} not renamed to {name!r}: {why}", file=sys.stderr)
+    elif not out.get("applied", True):
+        print(f"seat: {seat} rename to {name!r} not applied: {json.dumps(out, ensure_ascii=False)}", file=sys.stderr)
+    else:
+        print(f"named {seat}: {name}")
 
 
 def cmd_list(_args):
@@ -233,7 +256,23 @@ def cmd_wake(args):
     else:
         # Older and newer hosts shape the receipt differently; show it rather than guess.
         print(f"launched {agent} in {args.seat}: {json.dumps(result, ensure_ascii=False)[:800]}")
+    if args.name:
+        handle = outcome.get("handle")
+        if handle:
+            rename(args.seat, handle, args.name)
+        else:
+            print(f"seat: {args.seat} not renamed: the launch receipt names no session", file=sys.stderr)
     print("check with: python .cowork/tools/seat.py list")
+
+
+def cmd_name(args):
+    if args.seat == "self":
+        rename("self", None, args.name)
+        return
+    row = pick(args.seat)
+    if not row:
+        sys.exit(f"seat: {args.seat} has no session to name")
+    rename(args.seat, row["address"].removeprefix("orca_session_id:"), args.name)
 
 
 def main():
@@ -247,12 +286,17 @@ def main():
     w = sub.add_parser("who")
     w.add_argument("seat", choices=SEATS)
     w.set_defaults(fn=cmd_who)
+    n = sub.add_parser("name")
+    n.add_argument("seat", choices=[*SEATS, "self"])
+    n.add_argument("name")
+    n.set_defaults(fn=cmd_name)
     for name, fn in (("send", cmd_send), ("wake", cmd_wake)):
         s = sub.add_parser(name)
         s.add_argument("seat", choices=SEATS)
         s.add_argument("--subject", required=True)
         s.add_argument("--body-file", required=True)
         s.add_argument("--type", choices=MAIL_TYPES, default="status" if name == "send" else "dispatch")
+        s.add_argument("--name", help="the seat's chat name for the work this mail gives it")
         if name == "wake":
             s.add_argument("--agent")
             s.add_argument("--model")

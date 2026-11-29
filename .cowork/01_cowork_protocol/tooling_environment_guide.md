@@ -142,11 +142,21 @@
 | `send <좌석> --subject S --body-file F [--type T]` | 메일을 보낸다(기본 `status`). 세션이 없으면 보내지 않고 실패로 끝난다 |
 | `wake <좌석> --subject S --body-file F [--type T] [--agent A]` | 세션이 있으면 메일(기본 `dispatch`), 없으면 그 좌석에 새 세션을 띄우고 본문을 첫 프롬프트로 준다(에이전트 = 위 표 · `--agent` 로 바꿈) |
 | `hosts` | 짝지은 다른 PC(아래 §다른 PC)마다 작업 공간 · 떠 있는 에이전트 · 터미널. 닿지 않는 PC 는 이유를 적고 넘어간다 |
+| `name <좌석\|self> N` · `send` · `wake` 의 `--name N` | 좌석 채팅의 이름을 지금 하는 일로 바꾼다(아래 §세션 이름). `self` = 부른 세션 자신. 이름 바꾸기가 거절돼도 메일 · 기동은 이미 나간 것이라 경고만 찍는다 |
 
 - 본문은 **Write 도구로 파일에 쓰고** `--body-file` 로 넘긴다(heredoc · here-string 금지 — Orca 안내서 · 전역 지침).
 - 실패하면 **다시 보내지 않는다** — 메일이 두 번 가거나 에이전트가 둘 뜰 수 있다. 출력된 Orca 응답대로 하거나 Master 에게 알린다.
 - 회신은 받은 메일 끝에 붙어 오는 `[Reply: orca orchestration reply --id … --from … --body "..."]` 줄을 그대로 쓰되 `--body` 대신 `--body-file F` 를 준다(Orca 실행 파일 = 환경 변수 `ORCA_CLI_COMMAND` · Windows 는 `orca.cmd` 가 아니라 `orca.exe`). 회신도 받는 세션을 깨운다.
 - 다른 에이전트의 터미널에 `orca terminal send` 로 글자를 쳐 넣지 않는다 — 메일만 쓴다.
+
+### 세션 이름 (#512 Master)
+
+좌석 세션의 채팅 이름은 **지금 하는 일**을 보인다(Master #512 「각 좌석의 새로 시작되는 세션들의 세션 이름은 MS, TASK, STEP 번호 표기로, 일이 확정되거나 변경될 때마다」). 이름은 Orca 의 탭 · 사이드바 · 세션 기록 · 짝지은 휴대폰에 같이 보인다.
+
+- **형식** = `<좌석> #<세션 번호> · MS-NNN · TASK-NNN S<n>` — 예: `Lux #514 · MS-007 · TASK-214 S2` · `Pulse #515 · MS-005 · TASK-222 S7`. STEP 은 Task 문서의 하위 작업 번호(S0 · S1 …)다. 없는 칸은 뺀다. Task 밖의 일은 그 일의 이름으로 — `Forge #512 · 리뷰 2026-11-29 001 R2` · `Pulse #513 · 대기` · `Lux #514 · 리뷰 2026-11-29 002 · merge 대기`. Sage 는 세션 번호 대신 받은 REQ 번호(`Sage · REQ-148`)나 `Sage · 대기`.
+- **언제** = 일이 정해질 때 · 바뀔 때마다(시작해 일을 고른 때 · 다음 STEP 으로 넘어갈 때 · merge 요청을 보내고 기다릴 때 · 대기로 들어갈 때).
+- **누가** = ① Forge 가 좌석에 일을 보낼 때 `seat.py wake|send <좌석> … --name "<이름>"` 으로 그 좌석 이름도 바꾼다 ② 좌석이 스스로 일을 바꿀 때는 `seat.py name self "<이름>"`(= `orca chat rename --name`) ③ Forge 자신도 같다.
+- 이름은 표시일 뿐 기록이 아니다 — 무엇을 하는지의 정본은 지금처럼 📨 · 🖌 칸과 세션 로그다.
 
 ### 메일 종류
 
