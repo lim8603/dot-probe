@@ -224,7 +224,28 @@ def cmd_who(args):
     print(row["address"])
 
 
+def caller_seat():
+    """The seat this script runs in, told by its checkout's folder name; None outside one."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    top = subprocess.run(
+        ["git", "-C", here, "rev-parse", "--show-toplevel"], capture_output=True, text=True
+    ).stdout.strip()
+    folder = os.path.basename(top.replace("\\", "/").rstrip("/"))
+    return next((seat for seat, name in SEATS.items() if name == folder), None)
+
+
+def refuse_foreign_name(args):
+    """`--name` names the seat the mail goes to, which only Forge does as it hands out
+    work: from another seat it would rename Forge's chat instead of the sender's own."""
+    if args.name and caller_seat() != "forge":
+        sys.exit(
+            "seat: --name renames the seat the mail goes to, and only Forge sets another "
+            "seat's name; name your own chat with: seat.py name self \"<name>\". Nothing was sent."
+        )
+
+
 def cmd_send(args):
+    refuse_foreign_name(args)
     row = pick(args.seat)
     if not row:
         sys.exit(
@@ -235,6 +256,7 @@ def cmd_send(args):
 
 
 def cmd_wake(args):
+    refuse_foreign_name(args)
     row = pick(args.seat)
     if row:
         send(args.seat, row, args)
@@ -296,7 +318,10 @@ def main():
         s.add_argument("--subject", required=True)
         s.add_argument("--body-file", required=True)
         s.add_argument("--type", choices=MAIL_TYPES, default="status" if name == "send" else "dispatch")
-        s.add_argument("--name", help="the seat's chat name for the work this mail gives it")
+        s.add_argument(
+            "--name",
+            help="Forge only: the receiving seat's chat name for the work this mail gives it",
+        )
         if name == "wake":
             s.add_argument("--agent")
             s.add_argument("--model")
