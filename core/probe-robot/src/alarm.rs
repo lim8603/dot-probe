@@ -698,6 +698,16 @@ impl ActiveAlarms {
         Self { words }
     }
 
+    /// The alarms raised here and not in `other`.
+    #[must_use]
+    pub fn without(&self, other: &Self) -> Self {
+        let mut words = self.words;
+        for (w, o) in words.iter_mut().zip(other.words) {
+            *w &= !o;
+        }
+        Self { words }
+    }
+
     pub fn raise(&mut self, code: AlarmCode) {
         self.words[code.index() / 64] |= 1 << (code.index() % 64);
     }
