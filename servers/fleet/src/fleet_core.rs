@@ -12827,6 +12827,38 @@ impl FleetCore {
         self.time_to_by(input, node, WorldContext::drive_route_for)
     }
 
+    /// Seconds `input`'s robot takes to drive the rest of the route it was
+    /// given, where that route ends at `node`: the straight way to the route
+    /// node it drives to next, then the route as it runs, with nothing in the
+    /// way. A route sent round robots in the way, or kept off a node, is often
+    /// longer than any route a search would pick now, and the robot drives the
+    /// one it has. `None` for a robot with no route to `node`.
+    fn route_drive_secs(&mut self, input: &RobotInput, node: &str) -> Option<f64> {
+        if self
+            .routes
+            .get(&input.robot_id)
+            .and_then(|route| route.last())
+            .is_none_or(|last| last != node)
+        {
+            return None;
+        }
+        let next = match self.route_progress(input)? {
+            RouteProgress::Next(next) => next,
+            RouteProgress::Unsaid { approaching } => usize::from(!approaching),
+        };
+        let world = self.world.as_ref()?;
+        let route = self.routes.get(&input.robot_id)?;
+        let Some(ahead) = route.get(next..).filter(|rest| !rest.is_empty()) else {
+            return Some(0.0);
+        };
+        let travel = world.travel(&Reach::of(input));
+        let first = world.graph.get_node(&ahead[0])?;
+        let (x, y) = input.position;
+        let lead = (first.position.x - x).hypot(first.position.y - y);
+        let on = world.graph.time_along(ahead, &travel)?;
+        Some(lead / travel.cruise_mps + on)
+    }
+
     fn time_to_by(
         &self,
         input: &RobotInput,
@@ -13219,9 +13251,14 @@ impl FleetCore {
         };
         // What the robot has on arriving and whether it gets closer go by the
         // drive alone: what congestion adds, such as the charge left at a dock
-        // beside the way, is no time the trip is sure to take. Another charger
-        // is weighed against this one as chargers are picked, with it.
-        let eta = self.drive_time_to(input, &node).unwrap_or(weighed);
+        // beside the way, is no time the trip is sure to take. The drive is the
+        // route the robot was given, which a way round makes longer than the
+        // quickest. Another charger is weighed against this one as chargers are
+        // picked, with it.
+        let eta = self
+            .route_drive_secs(input, &node)
+            .or_else(|| self.drive_time_to(input, &node))
+            .unwrap_or(weighed);
         // The stall watch keeps to the route's time, which a change of pace
         // does not move; what the robot has on arriving, and what another
         // charger gains it, go by its pace.

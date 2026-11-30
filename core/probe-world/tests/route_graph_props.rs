@@ -570,6 +570,26 @@ fn time_takes_the_longer_way_when_it_is_quicker() {
     assert_eq!(long_wait.node_ids, ["A", "M", "D"]);
 }
 
+/// A route already given is timed as it runs, corners and slow links counted,
+/// though a quicker one exists; nodes no link joins in order have no time.
+#[test]
+fn a_given_route_is_timed_as_it_runs() {
+    let graph = slow_straight_or_round();
+    let quick_turns = TravelTime {
+        cruise_mps: 1.0,
+        turn_s_per_rad: 1.0,
+        stop_s: 2.0,
+    };
+    let ids = |nodes: &[&str]| nodes.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+    let corners = 2.0 * (2.0 + std::f64::consts::FRAC_PI_2);
+    let round = graph.time_along(&ids(&["A", "U", "V", "D"]), &quick_turns);
+    assert!(round.is_some_and(|s| close(s, 30.0 + corners)), "{round:?}");
+    let straight = graph.time_along(&ids(&["A", "M", "D"]), &quick_turns);
+    assert!(straight.is_some_and(|s| close(s, 40.0)), "{straight:?}");
+    assert_eq!(graph.time_along(&ids(&["A", "D"]), &quick_turns), None);
+    assert_eq!(graph.time_along(&ids(&["A"]), &quick_turns), Some(0.0));
+}
+
 /// `A` (0, 0) → `B` (10, 0) and `S` (10, -10) → `B`, the two ways onto `B`;
 /// from `B` to `G` (20, 10) either up to `C` (10, 10) and right, or right to
 /// `D` (20, 0) and up: as long, one right-angle corner on each beyond `B`.

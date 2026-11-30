@@ -806,6 +806,25 @@ impl RouteGraph {
         self.quickest_from(way_in.1, arrive, goal, &closed, travel, busy)
     }
 
+    /// Seconds a robot takes to drive `nodes` in order, as `travel` reads the
+    /// links and the corners between them, with nothing in the way: what a
+    /// route already given takes, where a search for the quickest might find
+    /// another. The robot's facing at the first node is not counted, as in
+    /// [`quickest_path_avoiding`](Self::quickest_path_avoiding). `None` where
+    /// no link joins two nodes next to each other.
+    #[must_use]
+    pub fn time_along(&self, nodes: &[String], travel: &TravelTime) -> Option<f64> {
+        let mut secs = 0.0;
+        let mut arrive: Option<f64> = None;
+        for pair in nodes.windows(2) {
+            let leg = self.leg_between((&pair[0], &pair[1]))?;
+            secs += arrive.map_or(0.0, |arrive| travel.corner(arrive, leg.leave));
+            secs += travel.along(leg);
+            arrive = Some(leg.arrive);
+        }
+        Some(secs)
+    }
+
     /// The leg of the link from `way.0` to `way.1`: one link per pair.
     fn leg_between(&self, way: (&str, &str)) -> Option<&Leg> {
         self.legs_out
