@@ -81,17 +81,22 @@ export function placeLabel(doc: OverlayDocument | null, place: string): string {
 }
 
 /**
- * Where a robot's route starts and ends, by node name or else id: the fleet routes a task from the
- * node the robot set out from, so the chain's first node is where this drive began and its last
- * where it goes. `from` is `null` for a route of one node, or one that ends where it began, and
- * both are `null` for no route.
+ * Where a robot's route starts and ends: the fleet routes a task from the node the robot set out
+ * from, so the chain's first node is where this drive began and its last where it goes. An end on a
+ * port's node reads as the port, which is the place a person knows; a plain node reads by its name,
+ * else its id. A route names nodes only, so a node carrying two ports reads as both. `from` is
+ * `null` for a route of one node, or one that ends where it began, and both are `null` for no route.
  */
 export function routeEnds(
   doc: OverlayDocument | null,
   route: readonly string[],
 ): { from: string | null; to: string | null } {
   if (route.length === 0) return { from: null, to: null };
-  const name = (id: string) => doc?.nodes.find((n) => n.id === id)?.label ?? id;
+  const name = (id: string) => {
+    const ports = doc?.ports.filter((p) => p.node_id === id) ?? [];
+    if (ports.length > 0) return ports.map((p) => p.label ?? p.id).join(' · ');
+    return doc?.nodes.find((n) => n.id === id)?.label ?? id;
+  };
   const first = route[0];
   const last = route[route.length - 1];
   return { from: first === last ? null : name(first), to: name(last) };
