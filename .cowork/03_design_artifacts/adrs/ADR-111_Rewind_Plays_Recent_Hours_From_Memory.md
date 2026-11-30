@@ -7,7 +7,7 @@
 관제 되감기에 ADR-003 원안의 **메모리 방식**을 옵션으로 되살린다: `rewind_source = memory` 면 보관 시간 H 안의 최근 구간 = Redis Stream(메모리), H 밖 = MCAP 파일 · `file` 이면 지금 그대로(파일이 주 · Redis = 열린 조각 꼬리). 이미 구현한 파일 방식은 지우지 않는다(Master #516 「기존꺼 지우는 설계가 아니라 옵션으로」). ADR-042 가 정한 「서버가 찾아 읽고 창만 보낸다」는 두 방식 모두 그대로.
 
 ## 상태
-**Proposed (#516)** — Master 「원안대로 되돌리는 설계안 써줘」 → 「옵션으로」 → 「설계 리뷰 요청」. Sage 설계 리뷰 = REQ-154 · 구현 = TASK-258. 승인 전 결정 대기 = 현장 기본 보관 시간 H(권고 24 시간 · §결정 D3).
+**Proposed (#516)** — Master 「원안대로 되돌리는 설계안 써줘」 → 「옵션으로」 → 「설계 리뷰 요청」. Sage 설계 리뷰 = REQ-154 · 구현 = TASK-258. **Master 결정 받음(#516)** = 메모리 보관 최대 24 시간 · 메모리를 구해 설치하는 것은 사용자(현장) 몫 · 표는 운영 문서에 · 압축은 옵션 없이 항상(AI 권고 · Master 위임). 남은 것 = Sage 설계 리뷰 처리 → Accepted.
 
 ## 날짜
 2026-11-30
@@ -66,14 +66,16 @@
 - `GET /rewind/window` 가 찾는 구간이 Redis 의 가장 오래된 항목보다 뒤면 **Redis XRANGE 만** 읽는다(파일을 열지 않음). 앞이면 파일(MCAP), 경계에 걸치면 파일 → Redis 로 잇는다(지금의 잇기를 방향만 바꿈).
 - 창 응답 계약(`RewindWindow` · `run_id` · `sim_from_ms` · `truncated`)과 진행바 · 사건 눈금(ADR-042 #464 · #496)은 두 방식 모두 그대로.
 
-### D2. (`memory`) 항목 = 틱 프레임 하나를 zstd 로 압축한 것 (권고)
+### D2. (`memory`) 항목 = 틱 프레임 하나를 zstd 로 압축한 것 — 옵션 없이 항상 (#516 · Master 위임 · AI 권고)
 - 비압축이면 300 대 2 시간 = 24 GB 라 현장 서버 메모리를 크게 먹는다. 압축하면 300 대 24 시간 ≈ 20 GB.
 - 읽기 비용 = 항목마다 압축 해제(프레임 한 장 ≈ 0.7 MB · 수 ms) — 원안의 「DB · 파일 없이 메모리에서」는 유지된다.
 - 사건(`ProbeEvent`)은 작으므로 지금처럼 그대로 넣는다.
+- **옵션으로 두지 않는다** — 끄면 메모리가 15 배(300 대 24 시간 289 GB)라 고르는 순간 메모리가 모자라는 함정이 되고, 켠 비용은 작다(발행 태스크에서 한 장 ≈ 2 ms · 읽기는 32 MB 창 하나에 수십 ms) · 옵션 하나가 시험 조합을 두 배로 늘린다. 진단에 끌 일이 생기면 그 근거로 더한다. `file` 방식의 Redis 꼬리는 지금처럼 평문.
 
 ### D3. (`memory`) 보관 시간 H 는 설정값 · 기동 때 메모리를 검사한다
 - `rewind_memory_hours`(`rewind_source` 옆 · env `REWIND_MEMORY_HOURS`) → Redis 잘라내기 기준(`XADD MINID`)과 기동 검사(`run-local-stack.ps1` 의 지금 계산을 시간 · 대수 · 압축으로)가 이 값을 읽는다. `file` 이면 지금처럼 2 × 조각(600 s). 모자라면 기동은 하고 알람 `rewind_memory_short`(Caution · 되감기 깊이가 줄 뿐 · C5) · 운영 중 가득 차면 지금처럼 `fleet_rewind_tail_stalled`(noeviction).
-- 기본값 = **결정 대기**(권고: 압축 + 현장 24 시간 · 개발 PC 2 시간 — 현장은 교대 없이 24 시간 운영이고 압축 시 300 대 ≈ 20 GB).
+- 범위 = **1 – 24 시간**(최대 24 · Master #516) · 기본 = 24(현장은 교대 없이 하루 내내 운영) · 개발 PC = env `REWIND_MEMORY_HOURS=2`.
+- **메모리를 구해 설치하는 것은 사용자(현장) 몫**(Master #516) — 관제는 담을 수 있는 만큼 담고 모자라면 알람으로 알린다. 대수 × 보관 시간별 필요 메모리 표(위 §실측)는 운영 문서(`deploy/README.md` · 배포 안내)에 옮긴다(TASK-258 S4).
 - **Redis 디스크 스냅샷(RDB)을 끈다**(`save ""`): 지금 기본(60 초에 1 만 쓰기면 저장)은 수십 GB 버퍼를 1 분마다 fork 해 메모리를 최대 두 배까지 쓴다. 버퍼는 원본이 아니고(원본 = 파일 · 원장) Redis 재시작 때 사라져도 파일이 남는다.
 
 ### D4. 파일(MCAP)은 그대로 쓴다 — H 밖 · 장기 보관 · 진단
@@ -95,7 +97,7 @@ flowchart LR
 
 **핵심 성질 — 같은 기록을 두 곳에 둔다.** 녹화기는 방식과 무관하게 모든 프레임을 MCAP 에 쓴다. 따라서 `memory` 의 Redis 는 「최근 H 시간 분의 같은 기록을 메모리에 한 벌 더」이고, 매니페스트 · 진행바 · 실행 구분(ADR-042 #464 · #496)은 파일 기준 그대로 둔다. **같은 창 요청에 두 방식의 응답이 같아야 한다**(시험 E1).
 
-**C1. 설정 계약** — `GET/PUT /config/retention` 의 본문(`wire.rs` 의 보관 설정)에 두 칸을 더한다: `rewind_source`(`"file"` | `"memory"` · 없으면 `"file"`) · `rewind_memory_hours`(1 – 168 · `memory` 일 때만 읽음). 저장 = `retention_config.json`(지금 `ops_history_retention_days` · `rewind_retention_hours` 옆) · env 기본 `REWIND_SOURCE` · `REWIND_MEMORY_HOURS` · 저장 값이 이긴다. 바꾸면 **다음 기동부터**(응답에 `applies_after_restart: true`) — 운영 중 잘라내기 기준을 늘리면 그만큼 메모리가 뒤늦게 차므로 기동 검사를 거쳐야 한다. `rewind_memory_hours` > `rewind_retention_hours` 는 거절(파일보다 메모리를 길게 둘 이유가 없다).
+**C1. 설정 계약** — `GET/PUT /config/retention` 의 본문(`wire.rs` 의 보관 설정)에 두 칸을 더한다: `rewind_source`(`"file"` | `"memory"` · 없으면 `"file"`) · `rewind_memory_hours`(1 – 24 · 기본 24 · `memory` 일 때만 읽음). 저장 = `retention_config.json`(지금 `ops_history_retention_days` · `rewind_retention_hours` 옆) · env 기본 `REWIND_SOURCE` · `REWIND_MEMORY_HOURS` · 저장 값이 이긴다. 바꾸면 **다음 기동부터**(응답에 `applies_after_restart: true`) — 운영 중 잘라내기 기준을 늘리면 그만큼 메모리가 뒤늦게 차므로 기동 검사를 거쳐야 한다. `rewind_memory_hours` > `rewind_retention_hours` 는 거절(파일보다 메모리를 길게 둘 이유가 없다).
 
 **C2. 스트림 포트** — `EventStream::read_range` 는 `since_wall_ms` 아래만 막는다(지금 실행용). 이전 실행의 창을 Redis 에서 읽으려면 위쪽도 막아야 한다(실행마다 sim 시각이 0 부터 되풀이) → `read_range_between(since_wall_ms, until_wall_ms, from_ms, to_ms, limit)` 를 더한다(기존 `read_range` = `until = u64::MAX`). `MemoryStream` · Redis 어댑터 둘 다. Redis 는 스트림 id 가 벽시계라 `XRANGE since until` 로 바로 좁힌다.
 
