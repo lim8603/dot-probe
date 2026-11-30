@@ -1784,6 +1784,67 @@ async fn a_withdrawal_carried_out_into_a_hold_since_sent_on_is_not_asked_again()
     );
 }
 
+/// The redirect of [`a_withdrawal_carried_out_into_a_hold_since_sent_on_is_not_asked_again`]
+/// stopped again on the way: the mission is held anew for the failed task, the
+/// redirect gone, and the hold still ends as the withdrawal it carried out. The
+/// withdrawal stays carried out, so a restart does not ask it again to end the
+/// new hold without a person.
+#[tokio::test]
+async fn a_withdrawal_carried_out_stays_so_once_its_redirect_is_held_again() {
+    use probe_fleet_server::ledger::Withdrawal;
+    use probe_fleet_server::payload_hold::{EndReason, Hold};
+
+    let _serial = SERIAL.lock().await;
+    let Some((_, pool)) = clean_ledger().await else {
+        return;
+    };
+    let ledger = Ledger::from_pool(pool.clone());
+    let left = fleet_a_goes_away(&pool, &ledger).await;
+    assert_eq!(
+        ledger
+            .record_withdrawal("simulator", &left.under_way, "m-1")
+            .await
+            .unwrap(),
+        Withdrawal::Recorded
+    );
+    let (mission, _) = hold_on_a_laden_robot(&pool, left.under_way_id).await;
+    let mut hold: Hold = sqlx::query_scalar::<_, serde_json::Value>(
+        "SELECT bindings->'holds'->$2 FROM ledger.orders WHERE order_id = $1",
+    )
+    .bind(left.under_way_id)
+    .bind(mission.to_string())
+    .fetch_one(&pool)
+    .await
+    .map(|v| serde_json::from_value(v).unwrap())
+    .unwrap();
+    hold.cause = EndReason::TaskFailed;
+    sqlx::query(
+        "UPDATE ledger.orders SET bindings = jsonb_set(jsonb_set(bindings, '{holds}', $2), \
+                                                      '{redirects}', '{}') \
+          WHERE order_id = $1",
+    )
+    .bind(left.under_way_id)
+    .bind(serde_json::json!({ mission.to_string(): hold }))
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let (snapshot, _) = ledger_restore::load(&ledger, "simulator").await.unwrap();
+    assert!(
+        !snapshot.withdrawals.contains(&left.under_way),
+        "carried out into the hold its redirect is held again under: {:?}",
+        snapshot.withdrawals
+    );
+    assert_eq!(
+        ledger
+            .record_withdrawal("simulator", &left.under_way, "m-1")
+            .await
+            .unwrap(),
+        Withdrawal::Repeated { pending: false },
+        "the same request again is carried out"
+    );
+}
+
 /// A withdrawal a restore hands to the tick counts as handed in for the run: the
 /// same request sent again after its answer was lost, before the hold the tick
 /// puts on reaches the ledger, is not handed in a second time to end that hold.
