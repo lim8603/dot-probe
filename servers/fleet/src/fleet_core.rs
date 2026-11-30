@@ -34042,6 +34042,52 @@ pub(crate) mod tests {
         );
     }
 
+    /// A cancel out when the fleet stopped may never have reached its robot:
+    /// the word that it was not delivered went with the run. Restored, it goes
+    /// out once more as the robot is heard, so a robot still on the task does
+    /// not leave the cancel out for good, keeping the fleet from judging the
+    /// robot again. Once sent, it is not sent a third time.
+    #[test]
+    fn a_cancel_out_restored_goes_out_again_once_its_robot_is_heard() {
+        let robot = Uuid::new_v4();
+        let mut before = charge_core();
+        before.begin_tick(&[charge_input(robot, 0.0, 0.0, true, 0.2, vec![])]);
+        before.finish_tick();
+        let cycle = before
+            .charge_assignments
+            .get_mut(&robot)
+            .expect("a charge cycle");
+        cycle.stage = ChargeStage::EnRoute;
+        let trip = cycle.nav_task;
+        before.reroute_cancels.insert(trip, BTreeSet::new());
+
+        let mut core = charge_core();
+        core.restore(through_the_ledger(&before, &[]));
+        let cancels = |decision: &TickDecision| {
+            decision
+                .interrupts
+                .iter()
+                .filter(|i| {
+                    i.robot_id == robot
+                        && matches!(i.interrupt, Interrupt::CancelTask { task_id } if task_id == trip)
+                })
+                .count()
+        };
+        let on_the_trip = || RobotInput {
+            reported_task: Some(trip),
+            reported_executing: Some(trip),
+            run_state: RobotRunState::Navigating,
+            ..charge_input(robot, 0.0, 0.0, false, 0.2, vec![])
+        };
+        let first = core.begin_tick(&[on_the_trip()]);
+        core.finish_tick();
+        assert_eq!(cancels(&first), 1, "{:?}", first.interrupts);
+        assert!(core.cancel_out(trip), "still out until answered");
+        let second = core.begin_tick(&[on_the_trip()]);
+        core.finish_tick();
+        assert_eq!(cancels(&second), 0, "{:?}", second.interrupts);
+    }
+
     /// A fleet that restarted without a world takes the world it is handed at
     /// once, although restored work is under way: that work has no world to
     /// finish on, so waiting for it would refuse every new order meanwhile.
