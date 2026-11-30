@@ -101,12 +101,32 @@ describe('plannedNode', () => {
 });
 
 describe('routeEnds', () => {
-  const named = { ...doc, nodes: [node('N-1', 0, { label: 'Infeed' }), node('N-2', 10), node('N-3', 20, { label: 'Outfeed' })] };
+  // N-1, N-3 and N-5 are plain nodes; N-2 carries an unnamed port, N-4 two ports.
+  const named: OverlayDocument = {
+    ...EMPTY_OVERLAY,
+    nodes: [
+      node('N-1', 0, { label: 'Infeed' }),
+      node('N-2', 10),
+      node('N-3', 20, { label: 'Outfeed' }),
+      node('N-4', 30),
+      node('N-5', 40),
+    ],
+    ports: [
+      { id: 'P-2', node_id: 'N-2' },
+      { id: 'P-4', node_id: 'N-4', label: 'Drop 4' },
+      { id: 'P-4b', node_id: 'N-4' },
+    ],
+  };
 
-  it('names where the drive began and where it goes, by node name or else id', () => {
-    expect(routeEnds(named, ['N-1', 'N-2', 'N-3'])).toEqual({ from: 'Infeed', to: 'Outfeed' });
-    expect(routeEnds(named, ['N-2', 'N-3'])).toEqual({ from: 'N-2', to: 'Outfeed' });
+  it('names a plain node by its name or else id', () => {
+    expect(routeEnds(named, ['N-1', 'N-5', 'N-3'])).toEqual({ from: 'Infeed', to: 'Outfeed' });
+    expect(routeEnds(named, ['N-5', 'N-3'])).toEqual({ from: 'N-5', to: 'Outfeed' });
     expect(routeEnds(null, ['N-1', 'N-3'])).toEqual({ from: 'N-1', to: 'N-3' });
+  });
+
+  it('names an end that is a port by the port, and one with two ports on its node by both', () => {
+    expect(routeEnds(named, ['N-2', 'N-3', 'N-1'])).toEqual({ from: 'P-2', to: 'Infeed' });
+    expect(routeEnds(named, ['N-1', 'N-4'])).toEqual({ from: 'Infeed', to: 'Drop 4 · P-4b' });
   });
 
   it('names no start for a route of one node or one that ends where it began, and nothing for no route', () => {

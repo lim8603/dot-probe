@@ -755,8 +755,8 @@ export default function FleetMap({
 
   /**
    * Where the selected robot's drive began and where it goes, for its popup and the follow card: the
-   * first and last route nodes by name, or id when unnamed. Unlike the map's destination chip it does
-   * not wait for the route layer to be on.
+   * first and last route nodes, a port's node by the port (see {@link routeEnds}). Unlike the map's
+   * destination chip it does not wait for the route layer to be on.
    */
   const popupRoute = useMemo(
     () => (selectedRobot && doc ? routeEnds(doc, selectedRobot.route) : { from: null, to: null }),
