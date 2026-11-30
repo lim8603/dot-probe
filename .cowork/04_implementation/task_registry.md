@@ -334,7 +334,7 @@
 | TASK-254 | 사람 개입으로 끝나는 상황 줄이기 (정책 빈틈 · 배치 규칙 · 기계 검사) | MS-015 · MS-006 | INT-004 | 관제 · 게이트 = Forge · 시드 = Pulse · 편집기 경고 = Lux · 검증 = Sage | **Planned (#470)** — S0 논의(H-05 · 설비 이동 둘) · S1 정책 빈틈(H-04 · 06 · 17) · S2 배치 규칙 C1 – C7 · 게이트 검사 | 2026-11-21 | 근거 = [TASK-254.md](tasks/TASK-254.md) · 목록 = `design_notes/human_needed_catalog.md` |
 | TASK-255 | 생산 계획에서 최적 로봇 대수를 찾는 시뮬레이션 (대수 산정 판) | MS-006 | INT-003 · INT-007 | 설계 · 실행기 · 판정 = Forge · 시드 · 주문 규칙 = Pulse · 결과 화면 = Lux · 검증 = Sage | **Planned (#472)** — 착수 = TASK-220 S4 규모 안정성 판 안정 뒤 · S0 = Master 와 하나씩(생산 계획 꼴 · 라인 정지 정의) | 2026-11-21 | 근거 = [TASK-255.md](tasks/TASK-255.md) · Master #472 「최적 대수를 구하는 것도 시뮬레이션의 큰 영역」 → 「신설하자」 |
 | TASK-257 | 레이아웃 편집기 현장 조정 (여러 노드 고르기 · 함께 옮기기 · 정렬 · 맵 전체 밀기 · 돌리기) | MS-007 | INT-005 | Lux · 등록 · 흐름 = Forge · 검증 = Sage | **Done (#496)** — merge `d0d70657` · 실제 화면 확인 Lux #498 | 2026-11-26 | 근거 = [TASK-257.md](tasks/TASK-257.md) |
-| TASK-258 | 되감기 메모리 방식 옵션 (최근 H 시간 = Redis · 오래된 구간 = 파일 · ADR-111) | MS-007 | INT-005 | Forge + Lux · 검증 = Sage | **Planned (#516)** — 설계 리뷰 REQ-154 대기 · Master 결정 받음(메모리 최대 24 h · 설치 = 사용자 몫 · 압축 항상) | 2026-11-30 | 근거 = [TASK-258.md](tasks/TASK-258.md) |
+| TASK-258 | 되감기 메모리 방식 옵션 (최근 H 시간 = Redis · 오래된 구간 = 파일 · ADR-111) | MS-007 | INT-005 | Forge + Lux · 검증 = Sage | **In Progress (#516)** — ADR-111 Accepted · 다음 = S1 기준선(300b) → S2 설정 | 2026-11-30 | 근거 = [TASK-258.md](tasks/TASK-258.md) |
 
 - 묶음 머리 행: 마일스톤 = `MS-NNN — 이름`, 그 안의 단계 = `MS-NNN · Phase N — 이름`. #135 뒤에 등재한 Task 는 번호 순 한 묶음이다.
 - `관련 Milestone` · `관련 Intent`: 여럿이면 ` · ` 로 잇는다. 마일스톤이 없으면 `미배정` · `횡단` · `—`.
