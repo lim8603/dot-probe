@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#516)** — ADR-111 Accepted(Master 「응 그렇게 해」) · 다음 = S1 기준선(300b) → S2(측정 창이 닫힌 뒤 코드) · 설계 = ADR-111 Proposed · Sage 설계 리뷰 REQ-154 → review 004 반영(설계 개정) · Master 결정(#516) = 메모리 보관 최대 24 시간 · 메모리 설치는 사용자 몫 · 표는 운영 문서에 · 압축 항상(옵션 없음) |
+| 상태 | **In Progress (#516)** — ADR-111 Accepted · 다음 = S1 기준선(300b) → S2 설정 |
 | Milestone | MS-007 Solution Client |
 | Intent | INT-005 |
 | 담당 | Forge(관제 · 스트림 어댑터 · 스택) · Lux(설정 칸 · 알람 번역) · 검증 = Sage |
