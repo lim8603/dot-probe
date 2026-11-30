@@ -3421,13 +3421,19 @@ mod test_broker {
         pub cert: PathBuf,
         pub key: PathBuf,
         pub client: Arc<rustls::ClientConfig>,
+        /// The tenant `client`'s certificate names: the broker lets it publish only
+        /// under that tenant's topics.
+        pub client_tenant: String,
     }
 
     /// How many free ports a test broker tries before the test fails.
     const ATTEMPTS: usize = 5;
 
-    /// The topic a probe publishes to, to tell a broker is this test's own.
-    const OWNER_TOPIC: &str = "probe-test/broker-owner";
+    /// The topic a probe publishes to under `tenant`, to tell a broker is this
+    /// test's own: an mTLS broker keeps each client to its own tenant's topics.
+    fn owner_topic(tenant: &str) -> String {
+        format!("/tenants/{tenant}/probe-test/broker-owner")
+    }
 
     /// Starts a v4 broker on a free loopback port, over mTLS when `tls` is given,
     /// and returns the port with the hub linked to it. Blocks until the broker
@@ -3498,8 +3504,9 @@ mod test_broker {
         let (mut owner, mut heard) = broker
             .link("probe-test-owner")
             .expect("a local link to the broker");
+        let topic = owner_topic(tls.map_or("probe-test", |t| t.client_tenant.as_str()));
         owner
-            .subscribe(OWNER_TOPIC)
+            .subscribe(topic.clone())
             .expect("the owner's subscription");
         std::thread::spawn(move || {
             let _ = broker.start();
@@ -3514,12 +3521,7 @@ mod test_broker {
             )));
         }
         let (client, mut connection) = rumqttc::Client::new(opts, 4);
-        let _ = client.publish(
-            OWNER_TOPIC,
-            QoS::AtMostOnce,
-            false,
-            token.clone().into_bytes(),
-        );
+        let _ = client.publish(topic, QoS::AtMostOnce, false, token.clone().into_bytes());
         let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
         std::thread::spawn({
             let done = Arc::clone(&done);
@@ -4564,11 +4566,13 @@ mod mqtt_mtls_tracer {
     fn broker_tls(pki: &Pki, test: &str) -> (BrokerTls, PkiDir) {
         let dir = std::env::temp_dir().join(format!("conduit-mtls-{test}-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("temp dir");
+        let probe = Uuid::new_v4();
         let tls = BrokerTls {
             ca: dir.join("ca.crt"),
             cert: dir.join("server.crt"),
             key: dir.join("server.key"),
-            client: robot_config(pki, Uuid::new_v4()),
+            client: robot_config(pki, probe),
+            client_tenant: tenant(probe),
         };
         std::fs::write(&tls.ca, &pki.ca.cert_pem).unwrap();
         std::fs::write(&tls.cert, &pki.server.cert_pem).unwrap();
