@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) · solo(Forge/Lux/Sage/Pulse 겸임) |
 | 활성 Milestone | MS-007 Solution Client · MS-005 Fleet · MS-008 오더 · SW 축 · MS-015 교통 정책(#367) · MS-016 관제 계획 고도화(#434) — 현황 = [project_state.md](../../../06_evolution/project_state.md) §핵심 필드 |
-| 마지막 갱신일 | 2026-11-29 (#515 마감) |
-| 참조 세션 로그 | session_2026-11-29_004.md (#515) · session_2026-11-29_001.md (#512) · Pulse #513 = session_2026-11-29_002.md · Lux #514 = _003.md · session_2026-11-28_004.md (#511)
+| 마지막 갱신일 | 2026-11-30 (#516 마감) |
+| 참조 세션 로그 | session_2026-11-30_001.md (#516) · session_2026-11-29_004.md (#515) · session_2026-11-29_001.md (#512) · Pulse #517 = session_2026-11-30_002.md
 
 ---
 
@@ -22,7 +22,8 @@
 
 | 순서 | Task | 지금 |
 |---|---|---|
-| ⓪ | **TASK-220 300 대** | 200ad = 200 대 첫 기준선(#515) · 300a = 불성립 → **① 보호 정지 원인**(MP-011 · 제자리 회전 중인 이웃 뒤로 꺾어 섬 · 관제 들임 판단 = 메인 · 필드 세트 = Pulse · 재현 시험) → 같은 종류 훑기 → **② 300 대 관제 loop**(넘침 9.3 % · allocate p99 410 ms) → 300b · CI 정기 12/1 |
+| ⓪ | **TASK-220 300 대** | 300a 보호 정지 = 관제 표 고침(ADR-105 #516) → **300b = 보호 정지 0**(1 차 · #516) → **① 300b 판정 마감**(④ ⑤ ② · `run-tools/judge-515/`) → **② loop**(`release_charging_for_work` 31.7 ms · `charge_signals` 18.4 · estimate p99 410) → 300c · CI 정기 12/1 |
+| ⓪' | **TASK-258 되감기 메모리 방식**(ADR-111 Accepted) | S1 = 되감기 꼬리 원인(300b 열린 조각 창 120 s 무응답 · 스택을 띄워 서버 계측) → 기준선 → S2 설정 두 칸 |
 | ① | **TASK-251** 관제 몫(MS-005) | A1 – A4 · C1a · C1c Done #460 · E Done #472 · 남음 = C1b(약전계 알람 · 링크 설정 = 문턱 · 끊김 간격) · C2(ADR-110 D5 10 분 분석 · 히스토그램 표 · 보존 정리 · REST) |
 | ② | **TASK-238** 배터리 판 · 나머지 | 200v 분포로 §4 에너지 확인 · 곡선 감속 · 급한 꺾임 → D3 · §4 13 · 14(14 = Master 승인 몫) |
 | ③ | **TASK-244** + **TASK-248** | Planned — 같은 창(Pulse 멈춤) · 관제 코어 파일 분리 + Cargo 피처 정리 |
@@ -40,6 +41,6 @@
 
 ## 참조 세션 로그
 
-- [session_2026-11-29_004.md](session_logs/session_2026-11-29_004.md) (#515) — 200ac 불성립(충전 eta 에 혼잡 가중) → `59e2e46c` · 리뷰 004 – 006 처리(메인 R1 – R4 · Pulse · Lux merge) · 「같은 종류 훑기」 절차(Master) → 취소 표시 통일 `13e0208a` · **200ad = 200 대 첫 기준선** · WSL 11 / 11 · 시험 브로커 포트(Pulse `618aefe0` · 메인 `61fb7ad5`) · 300 대 맵 라인 다섯 × 60(Master · `30e6955e`) · 300a 불성립(보호 정지 1 · loop 넘침 9.3 %)
-- [session_2026-11-29_001.md](session_logs/session_2026-11-29_001.md) (#512) — 다른 PC 두 대 Orca 서버(`laptop` · `rtpc-orca` · 좌석이 빌려 쓰는 자원) · 세션 이름 규칙 · 200ab 판정 = 불성립 → 고리 `c804e6c7`(ADR-103 #512) · 잔량 점프 `a73f4d6f` · 리뷰 001 – 003 처리 · Pulse merge 셋 · Lux merge 넷 · Forge 세션 전환
-- [session_2026-11-28_004.md](session_logs/session_2026-11-28_004.md) (#511) — 개발 환경 = Orca · 좌석 메일 · 깨우기 프로세스화(`seat.py` · `tooling_environment_guide.md` §6 · 진입점 넷 · 좌석 프로필 · `REVIEWER.md`) · 왕복 확인(Forge → Pulse 띄움 → Pulse 메일 → Forge 회신) · Sage 기본 = Codex(Master) · 메모리 정리 · 내일 = 다른 PC 세팅.
+- [session_2026-11-30_001.md](session_logs/session_2026-11-30_001.md) (#516) — 300a 보호 정지 관제 쪽(링크 × 노드 표가 달리는 로봇 필드를 옆 여유로만) → ADR-105 #516 · `7a23d647` · 리뷰 001 – 003 처리(R1 – R3 메인 · 002 Pulse · 003 Lux) · loop 세부 측정 `1aedf992` · Master 「레디스를 쓰는 이유」 → 되감기 매체 경위 정정 · **ADR-111 Accepted**(메모리 방식 옵션 · 리뷰 004 · 005) · TASK-258 · **300b = 보호 정지 0** · 되감기 꼬리 120 s 무응답
+- [session_2026-11-29_004.md](session_logs/session_2026-11-29_004.md) (#515) — 200ac 불성립 → `59e2e46c` · 리뷰 004 – 006 처리 · **200ad = 200 대 첫 기준선** · 300 대 맵 라인 다섯 × 60 · 300a 불성립(보호 정지 1 · loop 넘침 9.3 %)
+- [session_2026-11-29_001.md](session_logs/session_2026-11-29_001.md) (#512) — 다른 PC 두 대 Orca 서버 · 세션 이름 규칙 · 200ab 불성립 → 고리 `c804e6c7` · 잔량 점프 `a73f4d6f` · 리뷰 001 – 003 처리 · Forge 세션 전환
