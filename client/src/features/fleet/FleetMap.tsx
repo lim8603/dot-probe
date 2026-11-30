@@ -62,7 +62,7 @@ import { OVERLAY_LAYER_KEYS, type OverlayLayerKey } from '../layout/editorTools'
 import RobotPopup, { type PopupRedirect } from './RobotPopup';
 import RobotNavigation, { NAVIGATION_BOTTOM_PX } from './RobotNavigation';
 import { nearestNode } from './nearestNode';
-import { placeLabel, pointInPolygon } from './fleetPlaces';
+import { placeLabel, pointInPolygon, routeEnds } from './fleetPlaces';
 import type { PayloadSettleResult, RobotPayload } from './payloadMemory';
 import { NON_MODAL, useCloseOnOutsidePress, useNonModalHost } from './nonModalPanel';
 import CheckMenuItem from '../../components/CheckMenuItem';
@@ -754,14 +754,15 @@ export default function FleetMap({
   }, [selectedMarker, doc]);
 
   /**
-   * Where the selected robot is heading, for its popup: the last route node's name, or its id when
-   * unnamed. Unlike the map's destination chip it does not wait for the route layer to be on.
+   * Where the selected robot's drive began and where it goes, for its popup and the follow card: the
+   * first and last route nodes by name, or id when unnamed. Unlike the map's destination chip it does
+   * not wait for the route layer to be on.
    */
-  const popupDestination = useMemo(() => {
-    if (!selectedRobot || !doc || selectedRobot.route.length === 0) return null;
-    const lastId = selectedRobot.route[selectedRobot.route.length - 1];
-    return doc.nodes.find((n) => n.id === lastId)?.label ?? lastId;
-  }, [selectedRobot, doc]);
+  const popupRoute = useMemo(
+    () => (selectedRobot && doc ? routeEnds(doc, selectedRobot.route) : { from: null, to: null }),
+    [selectedRobot, doc],
+  );
+  const popupDestination = popupRoute.to;
 
   /** The redirect the selected robot carries out, named for its popup. */
   const popupRedirect = useMemo((): PopupRedirect | null => {
@@ -1161,6 +1162,7 @@ export default function FleetMap({
           onZoomOut={view ? () => view.zoomOut() : undefined}
           bottomClearance={REWIND_BAR_PX}
           near={near}
+          origin={popupRoute.from}
           destination={popupDestination}
           redirectPlace={popupRedirect?.place ?? null}
           onBottomHeight={setNavigationBottom}

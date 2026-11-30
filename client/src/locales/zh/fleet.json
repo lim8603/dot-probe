@@ -897,6 +897,7 @@
       "title": "任务",
       "to": "目的地",
       "redirectTo": "改送目的地",
+      "from": "从 {{place}} 出发 →",
       "inPlace": "正在原地作业",
       "none": "无任务"
     }

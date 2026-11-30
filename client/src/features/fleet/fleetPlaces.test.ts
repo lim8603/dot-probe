@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { EMPTY_OVERLAY, type OverlayDocument, type OverlayNode } from '../layout/overlayTypes';
-import { endsAtDestination, placeLabel, plannedNode, standPlaces } from './fleetPlaces';
+import { endsAtDestination, placeLabel, plannedNode, routeEnds, standPlaces } from './fleetPlaces';
 import { toOverrideMap, type SolutionOverride } from './useSolutionOverrides';
 
 const node = (id: string, x: number, extra: Partial<OverlayNode> = {}): OverlayNode => ({
@@ -97,6 +97,22 @@ describe('plannedNode', () => {
     expect(plannedNode(doc, 'P-4')).toBe('N-4');
     expect(plannedNode(doc, 'P-off')).toBe('N-1');
     expect(plannedNode(doc, 'N-6')).toBe('N-6');
+  });
+});
+
+describe('routeEnds', () => {
+  const named = { ...doc, nodes: [node('N-1', 0, { label: 'Infeed' }), node('N-2', 10), node('N-3', 20, { label: 'Outfeed' })] };
+
+  it('names where the drive began and where it goes, by node name or else id', () => {
+    expect(routeEnds(named, ['N-1', 'N-2', 'N-3'])).toEqual({ from: 'Infeed', to: 'Outfeed' });
+    expect(routeEnds(named, ['N-2', 'N-3'])).toEqual({ from: 'N-2', to: 'Outfeed' });
+    expect(routeEnds(null, ['N-1', 'N-3'])).toEqual({ from: 'N-1', to: 'N-3' });
+  });
+
+  it('names no start for a route of one node or one that ends where it began, and nothing for no route', () => {
+    expect(routeEnds(named, ['N-3'])).toEqual({ from: null, to: 'Outfeed' });
+    expect(routeEnds(named, ['N-1', 'N-2', 'N-1'])).toEqual({ from: null, to: 'Infeed' });
+    expect(routeEnds(named, [])).toEqual({ from: null, to: null });
   });
 });
 

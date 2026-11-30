@@ -897,6 +897,7 @@
       "title": "Task",
       "to": "Heading to",
       "redirectTo": "Sent elsewhere, heading to",
+      "from": "From {{place}} →",
       "inPlace": "Working where it stands",
       "none": "No task"
     }
