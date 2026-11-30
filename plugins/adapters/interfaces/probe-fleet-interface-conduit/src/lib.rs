@@ -3414,22 +3414,30 @@ mod test_broker {
     use std::path::PathBuf;
     use std::time::{Duration, Instant};
 
-    /// The listener identity of an mTLS broker and the CA its clients chain to.
+    /// The listener identity of an mTLS broker and the CA its clients chain to, with
+    /// the client identity a test dials it by.
     pub struct BrokerTls {
         pub ca: PathBuf,
         pub cert: PathBuf,
         pub key: PathBuf,
+        pub client: Arc<rustls::ClientConfig>,
     }
 
     /// Starts a v4 broker on a free loopback port, over mTLS when `tls` is given,
     /// and returns the port with the hub linked to it. Blocks until the listener
     /// accepts connections.
     pub fn start(tls: Option<&BrokerTls>) -> (u16, ConduitHub) {
+        let port = crate::test_port::loopback_test_port();
+        let hub = start_on(port, tls).expect("broker did not come up");
+        (port, hub)
+    }
+
+    /// Starts a v4 broker on `port`, over mTLS when `tls` is given, and returns the
+    /// hub linked to it once the port is its own; `None` when it is not.
+    pub fn start_on(port: u16, tls: Option<&BrokerTls>) -> Option<ConduitHub> {
         // rumqttd builds its rustls config off the process-default provider; the
         // workspace is ring-only (ADR-041), so install ring as the default here.
         let _ = rustls::crypto::ring::default_provider().install_default();
-
-        let port = crate::test_port::loopback_test_port();
 
         let path = |p: &PathBuf| p.to_string_lossy().into_owned();
         let server = rumqttd::ServerSettings {
@@ -3474,10 +3482,12 @@ mod test_broker {
 
         let deadline = Instant::now() + Duration::from_secs(5);
         while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
-            assert!(Instant::now() <= deadline, "broker did not come up");
+            if Instant::now() > deadline {
+                return None;
+            }
             std::thread::sleep(Duration::from_millis(20));
         }
-        (port, hub)
+        Some(hub)
     }
 
     /// What a bare MQTT client saw from the broker.
@@ -3521,6 +3531,22 @@ mod test_broker {
             }
         });
         (client, seen)
+    }
+
+    /// A plaintext broker is not taken to be up on a port another broker holds, as
+    /// another test process's may hold a port this one picked and let go.
+    #[test]
+    fn a_broker_is_not_taken_up_on_a_port_another_broker_holds() {
+        let (held, _other) = start(None);
+        assert!(
+            start_on(held, None).is_none(),
+            "a port the other broker holds is not this broker's"
+        );
+        assert_ne!(
+            start(None).0,
+            held,
+            "this broker comes up on a port of its own"
+        );
     }
 
     /// Waits for the state report `wanted` accepts, failing the test after 10 s.
@@ -4464,18 +4490,40 @@ mod mqtt_mtls_tracer {
     /// Start an embedded broker over mTLS: it presents the server leaf and requires
     /// a client certificate signed by the site CA.
     fn start_tls_broker(pki: &Pki, test: &str) -> (u16, ConduitHub, PkiDir) {
+        let (tls, dir) = broker_tls(pki, test);
+        let (port, hub) = test_broker::start(Some(&tls));
+        (port, hub, dir)
+    }
+
+    /// The TLS material of an mTLS broker written to a directory of its own, with a
+    /// robot's identity to dial it by.
+    fn broker_tls(pki: &Pki, test: &str) -> (BrokerTls, PkiDir) {
         let dir = std::env::temp_dir().join(format!("conduit-mtls-{test}-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("temp dir");
         let tls = BrokerTls {
             ca: dir.join("ca.crt"),
             cert: dir.join("server.crt"),
             key: dir.join("server.key"),
+            client: robot_config(pki, Uuid::new_v4()),
         };
         std::fs::write(&tls.ca, &pki.ca.cert_pem).unwrap();
         std::fs::write(&tls.cert, &pki.server.cert_pem).unwrap();
         std::fs::write(&tls.key, &pki.server.key_pem).unwrap();
-        let (port, hub) = test_broker::start(Some(&tls));
-        (port, hub, PkiDir(dir))
+        (tls, PkiDir(dir))
+    }
+
+    /// An mTLS broker is not taken to be up on a port another broker holds, as
+    /// another test process's may hold a port this one picked and let go: the hub
+    /// would be linked to a broker no client of the test reaches.
+    #[test]
+    fn an_mtls_broker_is_not_taken_up_on_a_port_another_broker_holds() {
+        let pki = issue_pki();
+        let (tls, _dir) = broker_tls(&pki, "held-port");
+        let (held, _other) = test_broker::start(None);
+        assert!(
+            test_broker::start_on(held, Some(&tls)).is_none(),
+            "a port the other broker holds is not this broker's"
+        );
     }
 
     /// Brings `robot` up over mTLS with `tls`. The runtime drives the robot's react
