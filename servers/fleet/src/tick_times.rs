@@ -106,11 +106,30 @@ pub enum Phase {
     TrafficStalls,
     /// The core's energy step: charge cycles advanced and started.
     Energy,
+    /// Within the core, after the energy step: the alarms for robots kept
+    /// waiting for a charger and for charges in trouble.
+    ChargeSignals,
+    /// Within the core: idle robots a reserved world would leave off the
+    /// network moved onto it before the swap.
+    Park,
     /// The core's reading of what stands in the way of routes, taken every
     /// few seconds.
     Congestion,
     /// The core's allocation of tasks to robots.
     Allocate,
+    /// Within the allocation: the tasks gathered and filtered, and the work
+    /// pinned to a robot given out. Each allocation part is part of
+    /// `core.allocate` too.
+    AllocateViews,
+    /// Within the allocation: unstarted work held back, the robots gathered,
+    /// and how soon each robot would finish each task estimated.
+    AllocateEstimate,
+    /// Within the allocation: the scheduler's choice.
+    AllocateSchedule,
+    /// Within the allocation: the choices turned into dispatches with their
+    /// routes, work offered elsewhere, held robots given work and what is held
+    /// back judged.
+    AllocateDispatch,
     /// The core's search for wait nodes: idle robots in the way moved aside and
     /// charged robots sent off their chargers.
     WaitNodes,
@@ -118,6 +137,19 @@ pub enum Phase {
     /// from waiting, refused dispatches paced, software updates watched and each
     /// dispatch's load set.
     CoreAfter,
+    /// Within the core's after part: the way cleared, robots turned off
+    /// switched-off links, sent round, made to give way and taken back. Each
+    /// part below is part of `core.after` too.
+    AfterClear,
+    /// Within the core's after part: robots on their way to a wait node called
+    /// back for work.
+    AfterCallBack,
+    /// Within the core's after part: charging robots let go for work no other
+    /// robot can take.
+    AfterReleaseCharging,
+    /// Within the core's after part: refused dispatches paced, software updates
+    /// watched and each dispatch's load set.
+    AfterRest,
     /// The tick holding dispatches until the ledger has their orders.
     LedgerHold,
     /// The tick waiting for the robots to answer the tasks it sent.
@@ -142,7 +174,7 @@ pub enum Phase {
 
 impl Phase {
     /// Every phase, in the order the file lists them.
-    pub const ALL: [Self; 35] = [
+    pub const ALL: [Self; 45] = [
         Self::Loop,
         Self::Commands,
         Self::Tick,
@@ -166,10 +198,20 @@ impl Phase {
         Self::TrafficRings,
         Self::TrafficStalls,
         Self::Energy,
+        Self::ChargeSignals,
+        Self::Park,
         Self::Congestion,
         Self::Allocate,
+        Self::AllocateViews,
+        Self::AllocateEstimate,
+        Self::AllocateSchedule,
+        Self::AllocateDispatch,
         Self::WaitNodes,
         Self::CoreAfter,
+        Self::AfterClear,
+        Self::AfterCallBack,
+        Self::AfterReleaseCharging,
+        Self::AfterRest,
         Self::LedgerHold,
         Self::Answers,
         Self::LedgerOffer,
@@ -207,10 +249,20 @@ impl Phase {
             Self::TrafficRings => "core.traffic.rings",
             Self::TrafficStalls => "core.traffic.stalls",
             Self::Energy => "core.energy",
+            Self::ChargeSignals => "core.charge_signals",
+            Self::Park => "core.park",
             Self::Congestion => "core.congestion",
             Self::Allocate => "core.allocate",
+            Self::AllocateViews => "core.allocate.views",
+            Self::AllocateEstimate => "core.allocate.estimate",
+            Self::AllocateSchedule => "core.allocate.schedule",
+            Self::AllocateDispatch => "core.allocate.dispatch",
             Self::WaitNodes => "core.wait_nodes",
             Self::CoreAfter => "core.after",
+            Self::AfterClear => "core.after.clear",
+            Self::AfterCallBack => "core.after.call_back",
+            Self::AfterReleaseCharging => "core.after.release_charging",
+            Self::AfterRest => "core.after.rest",
             Self::LedgerHold => "ledger_hold",
             Self::Answers => "answers",
             Self::LedgerOffer => "ledger_offer",

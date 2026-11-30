@@ -11123,6 +11123,37 @@ impl FleetCore {
         }
     }
 
+    /// The decision's last part, once work is given and idle robots have their
+    /// wait nodes: the way cleared, robots called back from waiting and off
+    /// their chargers for the work `left`, refused dispatches paced, software
+    /// updates watched and each dispatch's load set. Returns the interrupts to
+    /// deliver; dispatches and signals are added to those given.
+    fn after_allocation(
+        &mut self,
+        inputs: &[RobotInput],
+        left: &[TaskView],
+        dispatches: &mut Vec<DispatchIntent>,
+        signals: &mut Vec<UpdateReadySignal>,
+    ) -> Vec<InterruptIntent> {
+        let part = Lap::start(self.tick_times.as_ref());
+        let mut interrupts = self.clear_the_way(inputs);
+        part.end(Phase::AfterClear);
+        let part = Lap::start(self.tick_times.as_ref());
+        interrupts.extend(self.call_back_from_wait(inputs, left));
+        part.end(Phase::AfterCallBack);
+        let part = Lap::start(self.tick_times.as_ref());
+        interrupts.extend(self.release_charging_for_work(inputs, left));
+        part.end(Phase::AfterReleaseCharging);
+        let part = Lap::start(self.tick_times.as_ref());
+        self.pace_refused(dispatches);
+        signals.extend(self.watch_software_updates());
+        for dispatch in dispatches.iter_mut() {
+            dispatch.spec.load = self.load_at_start(dispatch.robot_id, dispatch.task_uuid);
+        }
+        part.end(Phase::AfterRest);
+        interrupts
+    }
+
     /// Decision half of a tick (ADR-015): advance the clock, fold robot
     /// events into the mission domain (Reconcile), arbitrate per-hop traffic for
     /// robots already en route, then allocate ready tasks to available robots
@@ -11214,12 +11245,16 @@ impl FleetCore {
         self.read_trip_tops(inputs);
         let (mut dispatches, energy_interrupts) = self.energy_tick(inputs);
         lap.end(Phase::Energy);
+        let lap = Lap::start(self.tick_times.as_ref());
         self.signal_charge_held(inputs);
         self.signal_charge_trouble(inputs);
+        lap.end(Phase::ChargeSignals);
         interrupts.extend(energy_interrupts);
         // Before a reserved swap, idle robots the new network would leave off the
         // graph are moved onto it, and the swap waits for them.
+        let lap = Lap::start(self.tick_times.as_ref());
         dispatches.extend(self.park_for_swap(inputs));
+        lap.end(Phase::Park);
 
         // After traffic has judged this tick, so the reading holds who waits
         // now, and before work is given by it.
@@ -11241,14 +11276,7 @@ impl FleetCore {
         dispatches.extend(self.send_rejoins(inputs, &given));
         lap.end(Phase::WaitNodes);
         let lap = Lap::start(self.tick_times.as_ref());
-        interrupts.extend(self.clear_the_way(inputs));
-        interrupts.extend(self.call_back_from_wait(inputs, &left));
-        interrupts.extend(self.release_charging_for_work(inputs, &left));
-        self.pace_refused(&mut dispatches);
-        signals.extend(self.watch_software_updates());
-        for dispatch in &mut dispatches {
-            dispatch.spec.load = self.load_at_start(dispatch.robot_id, dispatch.task_uuid);
-        }
+        interrupts.extend(self.after_allocation(inputs, &left, &mut dispatches, &mut signals));
         lap.end(Phase::CoreAfter);
 
         TickDecision {
@@ -11443,6 +11471,7 @@ impl FleetCore {
         // transport carries what the first leg picked up. Those tasks never
         // reach the scheduler — first-fit would hand them to whichever robot is
         // listed first, and the payload would be left behind.
+        let part = Lap::start(self.tick_times.as_ref());
         let views = if self.awaiting_handover {
             Vec::new()
         } else {
@@ -11457,7 +11486,9 @@ impl FleetCore {
             .partition(|view| self.pinned_robot(view.task_id).is_some());
         let mut allocations = self.allocate_pinned(&pinned_tasks, inputs);
         let claimed: HashSet<Uuid> = allocations.iter().map(|a| a.robot_id).collect();
+        part.end(Phase::AllocateViews);
 
+        let part = Lap::start(self.tick_times.as_ref());
         let free_tasks = self.hold_back_unstarted(free_tasks);
         let robots: Vec<RobotView> = self
             .gather_robot_views(inputs)
@@ -11475,8 +11506,12 @@ impl FleetCore {
             robots,
             estimates,
         };
+        part.end(Phase::AllocateEstimate);
+        let part = Lap::start(self.tick_times.as_ref());
         allocations.extend(self.scheduler.allocate(&context));
+        part.end(Phase::AllocateSchedule);
 
+        let part = Lap::start(self.tick_times.as_ref());
         let mut held = HeldBack {
             unroutable,
             idle,
@@ -11501,6 +11536,7 @@ impl FleetCore {
         ));
         let planned: HashSet<Uuid> = allocations.iter().map(|a| a.task_id).collect();
         self.judge_held(&held, &planned, inputs);
+        part.end(Phase::AllocateDispatch);
         let left = free_tasks
             .into_iter()
             .filter(|t| !planned.contains(&t.task_id))
