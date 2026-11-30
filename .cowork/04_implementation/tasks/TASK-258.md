@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Planned (#516)** — 설계 = ADR-111 Proposed · Sage 설계 리뷰 REQ-154 요청 · Master 결정(#516) = 메모리 보관 최대 24 시간 · 메모리 설치는 사용자 몫 · 표는 운영 문서에 · 압축 항상(옵션 없음) |
+| 상태 | **Planned (#516)** — 설계 = ADR-111 Proposed · Sage 설계 리뷰 REQ-154 → review 004 반영(설계 개정) · Master 결정(#516) = 메모리 보관 최대 24 시간 · 메모리 설치는 사용자 몫 · 표는 운영 문서에 · 압축 항상(옵션 없음) |
 | Milestone | MS-007 Solution Client |
 | Intent | INT-005 |
 | 담당 | Forge(관제 · 스트림 어댑터 · 스택) · Lux(설정 칸 · 알람 번역) · 검증 = Sage |
@@ -20,16 +20,16 @@ ADR-003 원안의 Live Rewind 는 「최근 N 분을 Redis 메모리에서 즉�
 - MCAP zstd(300a 조각 67 – 72 MB / 5 분) = 0.23 MB/s ≈ 1/15 → 압축 저장 시 300 대 24 시간 ≈ 20 GB(추정 · S2 에서 확정)
 - Redis 기본 `save 60 10000` = 큰 버퍼면 1 분마다 fork(메모리 최대 2 배) → 끔
 
-## 3. 슬라이스
+## 3. 슬라이스 (리뷰 004 반영 판 · ADR-111 §구현 분해)
 
 | | 내용 | 확인 |
 |---|---|---|
-| S0 | 설계 리뷰(Sage REQ-154) 반영 · ADR-111 Accepted(Master 결정은 #516 에 받음) | 리뷰 처리 절 |
-| S1 | 설정 `rewind_source` · `rewind_memory_hours`(C1) · 기본 `file` · openapi · 콘솔 생성물 | 설정 왕복 시험 · `file` 회귀 0 |
-| S2 | 포트 `read_range_between`(C2) · Redis 어댑터 프레임 압축(C3) | E2 · E3 · 압축률 실측으로 표 갱신 |
-| S3 | `memory` 창 읽기 · 경계 잇기 · 실패 대체(C4) | E1 · E4 |
-| S4 | 잘라내기 · 기동 검사 · 알람 `rewind_memory_short` · compose `--save ""`(C5) · **운영 문서에 대수 × 보관 시간별 메모리 표**(`deploy/README.md`) | E5 · 표 = S2 실측 압축률 |
-| S5 | 판 확인(E6 · 두 방식 창 응답 시간 · 뒤로 연속 누름) · 콘솔 설정 칸 · 알람 번역 = Lux | 판정 기록 |
+| S0 | 설계 리뷰 REQ-154 → review 2026-11-30 004 처리(R1 – R7 모두 설계 개정) · 개정 판 승인 → Accepted | 처리 절 |
+| S1 | 기준선 — 300b `rewind_probe`(서버 시간 · 바이트) + 콘솔 파싱 시간(Lux) | E7 ① |
+| S2 | 설정 활성 · 예약 · 옛 PUT · 파일 보관 하한 · 원장 저장 · 기본 `file` | E6 |
+| S3 | `redis-rewind` · 봉인 조각 복사기 · 조각 기록 · 프레임 zstd · 정리 분리 · 알람 `rewind_memory_short` | E3 · E4 · E5 |
+| S4 | 메모리 창 읽기(완전한 조각만 · 같은 예산 · 대체 · 상한) | E1 · E2 |
+| S5 | `memory` 판 · 운영 문서 표(`deploy/README.md`) · 콘솔 설정 칸 · 알람 번역 = Lux | E7 ② |
 
 ## 4. 범위 밖
 
