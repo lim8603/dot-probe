@@ -514,32 +514,42 @@ impl FleetCore {
 
     /// Take back the cancels out to `robot` whose work is still live, or that
     /// went to one of its own moves now restored, so its answer reads as what
-    /// the cancel was for.
+    /// the cancel was for. Each goes out once more as the robot is heard: it
+    /// may never have reached the robot (see
+    /// [`Self::resend_restored_cancels`]).
     fn restore_cancel_marks(&mut self, robot: Uuid, marks: CancelMarks) {
         let live = |core: &Self, task: Uuid| {
             core.find_task(task)
                 .is_some_and(|t| t.state().can_transition_to(TaskState::Failed))
                 || core.is_own_task(robot, task)
         };
+        let mut kept = Vec::new();
         for task in marks.switched_off {
             if live(self, task) {
                 self.switched_off_cancels.insert(task);
+                kept.push(task);
             }
         }
         for task in marks.take_back {
             if live(self, task) {
                 self.take_backs.entry(task).or_insert(robot);
+                kept.push(task);
             }
         }
         for (task, off) in marks.reroute {
             if live(self, task) {
                 self.reroute_cancels.entry(task).or_insert(off);
+                kept.push(task);
             }
         }
         for (task, way) in marks.give_way {
             if live(self, task) {
                 self.yield_cancels.entry(task).or_insert(way);
+                kept.push(task);
             }
+        }
+        for task in kept {
+            self.restored_cancels.insert(task, robot);
         }
     }
 

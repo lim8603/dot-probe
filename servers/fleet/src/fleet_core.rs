@@ -5531,6 +5531,9 @@ pub struct FleetCore {
     /// Charge trips cancelled to keep off a switched-off link: their end is no
     /// failed charge, and the robot is sent to charge again at once.
     switched_off_cancels: HashSet<Uuid>,
+    /// The cancels out a restart took back, by task, with the robot each went
+    /// to, still to go out once more (see [`Self::resend_restored_cancels`]).
+    restored_cancels: HashMap<Uuid, Uuid>,
     /// The robots, by task, whose driving on over a switched-off link is noted,
     /// so it is noted once.
     passing_switched_off: HashSet<(Uuid, Uuid)>,
@@ -5912,6 +5915,7 @@ impl FleetCore {
             route_costs: HashMap::new(),
             calling_back: HashMap::new(),
             switched_off_cancels: HashSet::new(),
+            restored_cancels: HashMap::new(),
             passing_switched_off: HashSet::new(),
             restored_own_routes: HashMap::new(),
             changed_at: HashMap::new(),
@@ -20456,6 +20460,42 @@ impl FleetCore {
             || self.switched_off_cancels.contains(&task)
     }
 
+    /// Sends once more each cancel a restart took back (see
+    /// [`Self::cancel_out`]) as its robot is heard, while it is still out.
+    ///
+    /// The run that sent it may have stopped before the cancel reached the
+    /// robot, and the word that it was not delivered, which lets the fleet
+    /// judge the robot again, went with that run. Left as it was, a robot still
+    /// on the task would keep the cancel out for good, and no judgement would
+    /// send it round or make it give way again. A robot no longer on the task
+    /// passes the cancel over, so one that did arrive loses nothing. One not
+    /// delivered now is forgotten as any other (see
+    /// [`Self::interrupt_undelivered`]).
+    fn resend_restored_cancels(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
+        if self.restored_cancels.is_empty() {
+            return Vec::new();
+        }
+        let mut due: Vec<(Uuid, Uuid)> = Vec::new();
+        let restored = std::mem::take(&mut self.restored_cancels);
+        for (task, robot) in restored {
+            if !self.cancel_out(task) {
+                continue;
+            }
+            if inputs.iter().any(|i| i.robot_id == robot && !i.silent) {
+                due.push((task, robot));
+            } else {
+                self.restored_cancels.insert(task, robot);
+            }
+        }
+        due.sort_unstable();
+        due.into_iter()
+            .map(|(task, robot_id)| InterruptIntent {
+                robot_id,
+                interrupt: Interrupt::CancelTask { task_id: task },
+            })
+            .collect()
+    }
+
     /// Forgets every cancel out on `task` ([`Self::cancel_out`]): its try is
     /// over, answered, held, stopped or sent out again. Kept, a cancel spent on
     /// one try would be read against the next one under the same id.
@@ -20595,7 +20635,8 @@ impl FleetCore {
     /// robot of each ring left with no way round give way (see
     /// [`Self::give_way`]).
     fn clear_the_way(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
-        let mut cancels = self.steer_off_switched(inputs);
+        let mut cancels = self.resend_restored_cancels(inputs);
+        cancels.extend(self.steer_off_switched(inputs));
         cancels.extend(self.reroute_blocked(inputs));
         cancels.extend(self.give_way(inputs));
         cancels.extend(self.take_back_behind_idle(inputs));
