@@ -623,6 +623,12 @@ fn link_poses(link: &SiteLink<'_>, from: &SiteNode<'_>, to: &SiteNode<'_>) -> Ve
 /// [`SAME_HEADING_RAD`] of it, one rectangle from end to end wide enough for
 /// the body as it faces, for the whole link; else its body at each pose, for
 /// the way from the pose before to the pose after.
+///
+/// Its fields reach the side margin past its body, and the front margin the
+/// way it travels: a robot that slows near another, as its warning fields
+/// have it do, still drives with a field set longer ahead than its sides, and
+/// one turning on the spot beside its way sweeps its corners into that set.
+/// See ADR-105.
 fn link_covers(
     poses: &[(f64, f64, f64)],
     link: &SiteLink<'_>,
@@ -637,15 +643,18 @@ fn link_covers(
         0.5 * model.width_m,
         model.side_margin_m,
     );
-    let rect = |x: f64, y: f64, heading: f64, run: f64, grow: f64| {
+    // Past the side margin, how much further its fields reach the way it
+    // travels.
+    let ahead = (model.front_margin_m - margin).max(0.0);
+    let rect = |x: f64, y: f64, heading: f64, grow: f64, reach: [f64; 4]| {
         Shape::Rect(OrientedRect::in_frame(
             x,
             y,
             heading,
-            -(l + grow),
-            run + l + grow,
-            -(w + grow),
-            w + grow,
+            -(l + grow + reach[0]),
+            l + grow + reach[1],
+            -(w + grow + reach[2]),
+            w + grow + reach[3],
         ))
     };
     if let ([(x, y, travel), (x1, y1, _)], None) = (poses, link.curve) {
@@ -656,9 +665,9 @@ fn link_covers(
             // and past its own length ahead: the rectangle along the way is the
             // one that holds it.
             let (sin, cos) = off.sin_cos();
-            let along_way = |grow: f64| {
+            let along_way = |grow: f64, further: f64| {
                 let (half_length, half_width) = (l + grow, w + grow);
-                let (ahead, aside) = (
+                let (reach, aside) = (
                     half_length * cos + half_width * sin,
                     half_length * sin + half_width * cos,
                 );
@@ -666,16 +675,16 @@ fn link_covers(
                     *x,
                     *y,
                     *travel,
-                    -ahead,
-                    run + ahead,
+                    -reach,
+                    run + reach + further,
                     -aside,
                     aside,
                 ))
             };
             let cover = Cover {
                 model: 0,
-                fields: along_way(margin),
-                body: along_way(0.0),
+                fields: along_way(margin, ahead),
+                body: along_way(0.0, 0.0),
             };
             return vec![(cover, (0.0, run))];
         }
@@ -691,8 +700,8 @@ fn link_covers(
                 let (px, py) = (x + (x1 - x) * t, y + (y1 - y) * t);
                 let cover = Cover {
                     model: 0,
-                    fields: rect(px, py, face, 0.0, margin),
-                    body: rect(px, py, face, 0.0, 0.0),
+                    fields: rect(px, py, face, margin, toward(*travel - face, ahead)),
+                    body: rect(px, py, face, 0.0, [0.0; 4]),
                 };
                 let s = run * t;
                 (cover, ((s - step).max(0.0), (s + step).min(run)))
@@ -711,10 +720,11 @@ fn link_covers(
         .iter()
         .enumerate()
         .map(|(k, (x, y, travel))| {
+            let face = facing(*travel);
             let cover = Cover {
                 model: 0,
-                fields: rect(*x, *y, facing(*travel), 0.0, margin),
-                body: rect(*x, *y, facing(*travel), 0.0, 0.0),
+                fields: rect(*x, *y, face, margin, toward(*travel - face, ahead)),
+                body: rect(*x, *y, face, 0.0, [0.0; 4]),
             };
             let before = along[k.saturating_sub(1)];
             let after = along[(k + 1).min(along.len() - 1)];
@@ -1529,6 +1539,48 @@ mod tests {
         );
         let ahead = interfering_link_nodes(&nodes, &links, &reaching, every);
         assert!(link_node(&ahead, "c0", "c1", "n").is_some(), "{ahead:?}");
+    }
+
+    /// A robot driving into a curve that turns off its lane short of a node
+    /// where another turns on the spot reaches the turning corners by its
+    /// front margin, as a robot slowing beside it drives with a field set
+    /// longer ahead than its sides: the curve and the node interfere, which by
+    /// the side margin alone they would not.
+    #[test]
+    fn a_robot_driving_past_a_turning_node_reaches_it_by_its_front_margin() {
+        let module = |front_margin_m: f64| ModelOutline {
+            id: "module".to_owned(),
+            length_m: 2.1,
+            width_m: 1.283,
+            side_margin_m: 0.3,
+            front_margin_m,
+            turns_on_spot: true,
+        };
+        let bend = Nurbs::arc([4.0, 0.0], PI, [4.0, -4.0]).unwrap();
+        let nodes = [
+            node("lane", 7.5, 0.0),
+            node("in", 4.0, 0.0),
+            node("out", 4.0, -4.0),
+            node("t", 0.0, 0.0),
+            node("dock", 0.0, 4.0),
+            node("west", -4.0, 0.0),
+        ];
+        let links = [
+            link("lane", "in"),
+            SiteLink {
+                curve: Some(&bend),
+                ..link("in", "out")
+            },
+            link("dock", "t"),
+            link("t", "west"),
+        ];
+        let by_side = interfering_link_nodes(&nodes, &links, &[module(0.3)], every);
+        assert!(
+            link_node(&by_side, "in", "out", "t").is_none(),
+            "{by_side:?}"
+        );
+        let ahead = interfering_link_nodes(&nodes, &links, &[module(0.81)], every);
+        assert!(link_node(&ahead, "in", "out", "t").is_some(), "{ahead:?}");
     }
 
     /// Lanes side by side: fields 0.95 m to the side of one carrier and the
