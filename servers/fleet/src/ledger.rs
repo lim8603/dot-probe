@@ -790,7 +790,13 @@ pub const EVENT_CANCEL_REQUESTED: &str = "CancelRequested";
 /// upstream withdrew it, or was so held and a person has since sent it on to
 /// another place (the redirect keeps the hold it left): the withdrawal was
 /// carried out either way.
-const HELD_FOR_WITHDRAWAL: &str = r#"$ ? (exists (@.holds.* ? (@.cause == "upstream_cancel")) || exists (@.redirects.*.hold ? (@.cause == "upstream_cancel")))"#;
+///
+/// A hold that ends the order as withdrawn counts too, whatever stopped the
+/// mission: a redirect stopped again on its way is held anew for the failed
+/// task, its redirect gone, and keeps the outcome of the withdrawal that first
+/// held it. Read by its cause alone, that withdrawal would be asked again
+/// after a restart and end the new hold without a person.
+const HELD_FOR_WITHDRAWAL: &str = r#"$ ? (exists (@.holds.* ? (@.cause == "upstream_cancel" || @.outcome.kind == "cancelled")) || exists (@.redirects.*.hold ? (@.cause == "upstream_cancel" || @.outcome.kind == "cancelled")))"#;
 
 /// A person resumed a held order (TASK-169): the event carries who.
 pub const EVENT_PAYLOAD_RESUMED: &str = "PayloadResumed";
