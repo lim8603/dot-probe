@@ -83,8 +83,8 @@ function chargeFailReason(t: FleetT, params: Params): Params {
  * only if the sentence says it. An alarm from a fleet that does not send it reads one rate.
  */
 function tripDrain(t: FleetT, params: Params): Params {
-  if (!params?.drain_pct_h) return params;
-  const stand = params.stand_pct_h;
+  if (!isNumber(params?.drain_pct_h)) return params;
+  const stand = isNumber(params.stand_pct_h) ? params.stand_pct_h : undefined;
   const drain = stand
     ? t('alarm.tripDrain.both', { drive: params.drain_pct_h, stand })
     : t('alarm.tripDrain.one', { drive: params.drain_pct_h });
@@ -122,16 +122,28 @@ const VARIANT_KEYS: Readonly<Record<string, string>> = {
  */
 const UNFILLED_SLOT = /\{\{[^}]*\}\}/;
 
-/** Values a code's sentence puts a unit after, so one that is not a number reads as the server wrote it. */
-const NUMERIC_VALUES: Readonly<Record<string, readonly string[]>> = {
-  robot_soc_fell: ['from_pct', 'to_pct'],
-};
+/** A slot a percent sign follows, as a sentence's words write it: `{{battery}}%`, `{{to_pct}} %`. */
+const PERCENT_SLOT = /\{\{(\w+)\}\}\s?%/g;
 
-function numbersHold(code: string, params: Params): boolean {
-  return (NUMERIC_VALUES[code] ?? []).every((key) => {
-    const value = params?.[key];
-    return value !== undefined && value.trim() !== '' && Number.isFinite(Number(value));
-  });
+function isNumber(value: string | undefined): value is string {
+  return value !== undefined && value.trim() !== '' && Number.isFinite(Number(value));
+}
+
+/**
+ * The values without the empty ones. An empty value says nothing, as a missing one does, and
+ * i18next would fill a slot with it silently; left out, the slot stays unfilled and shows.
+ */
+function withoutEmpty(params: Params): Params {
+  if (!params || !Object.values(params).includes('')) return params;
+  return Object.fromEntries(Object.entries(params).filter(([, value]) => value !== ''));
+}
+
+/**
+ * Whether every slot `words` puts a percent sign after holds a number. The slots are read from the
+ * words themselves, so a new sentence with a percent is checked without being listed here.
+ */
+function percentsHold(words: string, values: Params): boolean {
+  return [...words.matchAll(PERCENT_SLOT)].every(([, key]) => isNumber(values?.[key]));
 }
 
 /**
@@ -157,9 +169,9 @@ function variantOf(code: string, params: Params): string | undefined {
  * `params.variant`, or the value `VARIANT_KEYS` names for the code, or a count `NONZERO_VARIANTS`
  * names being above zero, picks a worded variant of one code as an i18next context
  * (`order_payload_held_restart_suspect`); a variant without words reads
- * as the code's own sentence. Words that would leave a slot unfilled, or put a unit after a value
- * that is not a number, give way to `fallback`. `robotName` gives the names of the robots the
- * values name by id.
+ * as the code's own sentence. Words that would leave a slot unfilled (an empty value counts as
+ * none), or put a percent sign after a value that is not a number, give way to `fallback`.
+ * `robotName` gives the names of the robots the values name by id.
  */
 export function alarmSentence(
   t: FleetT,
@@ -169,17 +181,19 @@ export function alarmSentence(
   robotName?: (robotId: string) => string | null,
 ): string | null {
   if (code) {
-    const timed = robotNames(localTimes(params), robotName);
-    const worded = t(`alarm.message.${code}`, {
-      ...(code === 'robot_charge_failed'
+    const timed = robotNames(localTimes(withoutEmpty(params)), robotName);
+    const values =
+      code === 'robot_charge_failed'
         ? chargeFailReason(t, timed)
         : code === 'robot_charge_trip_late'
           ? tripDrain(t, timed)
-          : timed),
-      context: variantOf(code, params),
-      defaultValue: '',
-    });
-    if (worded && !UNFILLED_SLOT.test(worded) && numbersHold(code, params)) return worded;
+          : timed;
+    const key = `alarm.message.${code}`;
+    const context = variantOf(code, params);
+    // Asked without values, i18next hands back the words with their slots as written.
+    const words = t(key, { context, defaultValue: '' });
+    const worded = t(key, { ...values, context, defaultValue: '' });
+    if (worded && !UNFILLED_SLOT.test(worded) && percentsHold(words, values)) return worded;
   }
   return fallback ?? null;
 }
