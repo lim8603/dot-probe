@@ -24835,6 +24835,67 @@ pub(crate) mod tests {
         );
     }
 
+    /// A robot sent round to its charger is judged by the way round it drives,
+    /// not by the straight way it was kept off: A (0, 0) to the charger at D
+    /// (20, 0) is 20 m straight and 220 m round by U (0, 100) and V (20, 100).
+    /// What it drains is enough for the straight way and short of the way round.
+    #[test]
+    fn a_trip_sent_round_is_judged_by_the_way_it_drives() {
+        let nodes = vec![
+            node("A", 0.0, 0.0),
+            node("D", 20.0, 0.0),
+            node("U", 0.0, 100.0),
+            node("V", 20.0, 100.0),
+        ];
+        let graph = RouteGraph::from_nodes_and_links(
+            nodes,
+            &[
+                two_way("AD", "A", "D"),
+                two_way("AU", "A", "U"),
+                two_way("UV", "U", "V"),
+                two_way("VD", "V", "D"),
+            ]
+            .concat(),
+        );
+        let late = |round: bool| {
+            let robot = Uuid::new_v4();
+            let mut core = FleetCore::new(
+                Box::new(GreedyScheduler::new()),
+                Box::new(AstarRouter::new(graph.clone())),
+                Box::new(BasicTrafficManager::new()),
+            )
+            .with_world(graph.clone(), vec![])
+            .with_charger(Box::new(StubCharger::new("dock", (20.0, 0.0), 7_000.0)))
+            .with_energy_policy(0.3, 0.9);
+            core.begin_tick(&[charge_input(robot, 0.0, 0.0, true, 0.2, vec![])]);
+            core.finish_tick();
+            assert_eq!(
+                core.routes.get(&robot).map(Vec::as_slice),
+                Some(["A".to_owned(), "D".to_owned()].as_slice()),
+                "sent the straight way"
+            );
+            if round {
+                core.routes
+                    .insert(robot, ["A", "U", "V", "D"].map(str::to_owned).to_vec());
+            }
+            core.charge_assignments
+                .get_mut(&robot)
+                .expect("a charge cycle")
+                .stage = ChargeStage::EnRoute;
+            let on_its_way = charge_input(robot, 0.0, 0.0, false, 0.2, vec![]);
+            let straight = core.drive_time_to(&on_its_way, "D").expect("a way");
+            // The straight way costs 0.04 with its slack for traffic: 0.16 left.
+            core.drive_drains
+                .insert(robot, 0.04 / (straight * 1000.0 * TRIP_SLACK));
+            core.begin_tick(std::slice::from_ref(&on_its_way));
+            core.finish_tick();
+            standing(&core, CHARGE_TRIP_LATE_CODE, robot)
+                .is_some_and(|alarm| alarm.params["reason"] == "short")
+        };
+        assert!(!late(false), "the straight way");
+        assert!(late(true), "the way round");
+    }
+
     /// A long line, A (0) – M (100) – B (400), with the charger `near` at A
     /// and `far` at B.
     fn trip_core() -> FleetCore {
