@@ -3423,17 +3423,34 @@ mod test_broker {
         pub client: Arc<rustls::ClientConfig>,
     }
 
+    /// How many free ports a test broker tries before the test fails.
+    const ATTEMPTS: usize = 5;
+
+    /// The topic a probe publishes to, to tell a broker is this test's own.
+    const OWNER_TOPIC: &str = "probe-test/broker-owner";
+
     /// Starts a v4 broker on a free loopback port, over mTLS when `tls` is given,
-    /// and returns the port with the hub linked to it. Blocks until the listener
-    /// accepts connections.
+    /// and returns the port with the hub linked to it. Blocks until the broker
+    /// answers on the port as its own; another free port is tried otherwise.
     pub fn start(tls: Option<&BrokerTls>) -> (u16, ConduitHub) {
-        let port = crate::test_port::loopback_test_port();
-        let hub = start_on(port, tls).expect("broker did not come up");
-        (port, hub)
+        for _ in 0..ATTEMPTS {
+            let port = crate::test_port::loopback_test_port();
+            if let Some(hub) = start_on(port, tls) {
+                return (port, hub);
+            }
+        }
+        panic!("no broker of this test came up on {ATTEMPTS} free ports");
     }
 
     /// Starts a v4 broker on `port`, over mTLS when `tls` is given, and returns the
     /// hub linked to it once the port is its own; `None` when it is not.
+    ///
+    /// A free port is let go before the broker binds it, and another test process
+    /// running meanwhile may take it: the broker then cannot bind, while a
+    /// connection to the port reaches the other process's broker, which goes away
+    /// with that process. So the port counts only once a message a client publishes
+    /// to it, over mTLS by `tls`'s client identity when given, reaches this broker's
+    /// own router.
     pub fn start_on(port: u16, tls: Option<&BrokerTls>) -> Option<ConduitHub> {
         // rumqttd builds its rustls config off the process-default provider; the
         // workspace is ring-only (ADR-041), so install ring as the default here.
@@ -3476,18 +3493,65 @@ mod test_broker {
 
         let mut broker = rumqttd::Broker::new(config);
         let hub = ConduitHub::attach(&broker).expect("the hub links to the broker");
+        // The router runs from `new`, so the subscription stands before the port is
+        // listened on.
+        let (mut owner, mut heard) = broker
+            .link("probe-test-owner")
+            .expect("a local link to the broker");
+        owner
+            .subscribe(OWNER_TOPIC)
+            .expect("the owner's subscription");
         std::thread::spawn(move || {
             let _ = broker.start();
         });
 
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
-            if Instant::now() > deadline {
-                return None;
-            }
-            std::thread::sleep(Duration::from_millis(20));
+        let token = Uuid::new_v4().simple().to_string();
+        let mut opts = MqttOptions::new(format!("probe-{token}"), "127.0.0.1", port);
+        opts.set_keep_alive(Duration::from_secs(5));
+        if let Some(tls) = tls {
+            opts.set_transport(Transport::tls_with_config(TlsConfiguration::Rustls(
+                Arc::clone(&tls.client),
+            )));
         }
-        Some(hub)
+        let (client, mut connection) = rumqttc::Client::new(opts, 4);
+        let _ = client.publish(
+            OWNER_TOPIC,
+            QoS::AtMostOnce,
+            false,
+            token.clone().into_bytes(),
+        );
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        std::thread::spawn({
+            let done = Arc::clone(&done);
+            move || {
+                // Dialled again after each failure, the listener not yet up among them,
+                // until the probe is over.
+                for event in connection.iter() {
+                    if done.load(std::sync::atomic::Ordering::Acquire) {
+                        break;
+                    }
+                    if event.is_err() {
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                }
+            }
+        });
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let ours = loop {
+            match heard.recv_deadline(deadline) {
+                Ok(Some(rumqttd::Notification::Forward(forward)))
+                    if forward.publish.payload.as_ref() == token.as_bytes() =>
+                {
+                    break true;
+                }
+                Ok(_) if Instant::now() < deadline => {}
+                _ => break false,
+            }
+        };
+        done.store(true, std::sync::atomic::Ordering::Release);
+        let _ = client.try_disconnect();
+        ours.then_some(hub)
     }
 
     /// What a bare MQTT client saw from the broker.
