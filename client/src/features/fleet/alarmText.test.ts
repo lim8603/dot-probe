@@ -158,6 +158,33 @@ describe('alarmSentence', () => {
     }
   });
 
+  it('reads an empty value as none, and a percent slot holds only a number, on every code', () => {
+    const jump = { charger: 'CH-1', within_s: '30', to_pct: '80' };
+    for (const lng of ['ko', 'en', 'zh']) {
+      const t = tOf(lng);
+      const said = (from: string | undefined) =>
+        alarmSentence(t, 'robot_charge_soc_jump', from === undefined ? jump : { ...jump, from_pct: from }, 'server words');
+      expect(said(undefined)).toBe('server words');
+      expect(said('')).toBe('server words');
+      expect(said('unknown')).toBe('server words');
+      // Zero is a level like any other.
+      expect(said('0')).not.toBe('server words');
+      expect(said('0')).toContain('0%');
+      // A slot without a unit takes an empty value as none too.
+      expect(alarmSentence(t, 'off_graph', { distance: '', tolerance: '1.5', nearest: 'N-C3' }, 'server words')).toBe(
+        'server words',
+      );
+      // The drain a late trip names is a percent as well.
+      const late = { charger: 'CH-1', eta_s: '240', arrive_pct: '6', reason: 'short' };
+      expect(alarmSentence(t, 'robot_charge_trip_late', { ...late, drain_pct_h: 'fast' }, 'server words')).toBe(
+        'server words',
+      );
+      expect(alarmSentence(t, 'robot_charge_trip_late', { ...late, drain_pct_h: '41', stand_pct_h: '' }, 'x')).toBe(
+        alarmSentence(t, 'robot_charge_trip_late', { ...late, drain_pct_h: '41' }, 'x'),
+      );
+    }
+  });
+
   it('reads the server sentence for a fall of charge whose levels are not numbers', () => {
     for (const lng of ['ko', 'en', 'zh']) {
       expect(alarmSentence(tOf(lng), 'robot_soc_fell', { from_pct: '80', to_pct: 'n/a' }, 'server words')).toBe(
