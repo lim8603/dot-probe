@@ -681,7 +681,12 @@ impl Seat {
     /// gone and with it what it had not yet passed on. `now` is when the link was
     /// found off: the frames confirmed by then are judged from it, however late
     /// the drop is handled.
+    ///
+    /// The frame that last went out is forgotten too: the broker the link comes
+    /// back on has heard none of the old session's, so a look for a change sends
+    /// the state again until a frame of the new session goes out.
     fn link_dropped(&self, now: Instant) {
+        *lock(&self.last_sent) = None;
         let mut link = self.link();
         link.connection_lost();
         let mut held = lock(&self.alarms);

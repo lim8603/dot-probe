@@ -2104,6 +2104,48 @@ fn a_change_whose_frame_found_the_queue_full_goes_out_on_the_next_look() {
     runtime.block_on(process.shutdown()).unwrap();
 }
 
+/// The first state frame after the link was found off its broker goes out on the next
+/// look once there is room, though nothing in it changed since the frame the last
+/// connection took: that frame left with the old session, and the broker the link is
+/// back on has heard nothing yet.
+#[test]
+fn the_first_frame_after_a_drop_that_found_the_queue_full_goes_out_on_the_next_look() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let robot_id = Uuid::new_v4();
+    let (process, link) = {
+        let _inside = runtime.enter();
+        process_and_link(robot_id, None, |_| {})
+    };
+    runtime
+        .block_on(process.send_command(ControlCommand::Initialize))
+        .unwrap();
+    started(&runtime, &process);
+    let (seat, mut eventloop) = queued_seat(link, &process, 1);
+
+    seat.report_change();
+    assert_eq!(
+        published_frames(&mut eventloop, robot_id).len(),
+        1,
+        "the last connection takes a frame"
+    );
+    seat.link_dropped(Instant::now());
+    seat.client
+        .try_publish("filler", rumqttc::QoS::AtMostOnce, false, Vec::<u8>::new())
+        .unwrap();
+    seat.report();
+    assert!(
+        published_frames(&mut eventloop, robot_id).is_empty(),
+        "the new connection's first frame found the queue full"
+    );
+    seat.report_change();
+    assert_eq!(
+        published_frames(&mut eventloop, robot_id).len(),
+        1,
+        "the next look, with room, sends the frame the new broker has yet to hear"
+    );
+    runtime.block_on(process.shutdown()).unwrap();
+}
+
 /// A seat on `link` and `process` that takes itself to be on the broker, whose
 /// client never connects: its queue holds `room` requests and is drained only by
 /// [`published_frames`].
