@@ -7,7 +7,7 @@
 관제 되감기에 ADR-003 원안의 **메모리 방식**을 옵션으로 되살린다: `rewind_source = memory` 면 보관 시간 H 안의 최근 구간 = Redis Stream(메모리), H 밖 = MCAP 파일 · `file` 이면 지금 그대로(파일이 주 · Redis = 열린 조각 꼬리). 이미 구현한 파일 방식은 지우지 않는다(Master #516 「기존꺼 지우는 설계가 아니라 옵션으로」). ADR-042 가 정한 「서버가 찾아 읽고 창만 보낸다」는 두 방식 모두 그대로.
 
 ## 상태
-**Proposed (#516)** — Master 「원안대로 되돌리는 설계안 써줘」. 승인 전 결정 대기 = 보관 시간 H 의 기본값 · 압축 저장 여부(§결정 D2 · D3).
+**Proposed (#516)** — Master 「원안대로 되돌리는 설계안 써줘」 → 「옵션으로」 → 「설계 리뷰 요청」. Sage 설계 리뷰 = REQ-154 · 구현 = TASK-258. 승인 전 결정 대기 = 현장 기본 보관 시간 H(권고 24 시간 · §결정 D3).
 
 ## 날짜
 2026-11-30
@@ -72,7 +72,7 @@
 - 사건(`ProbeEvent`)은 작으므로 지금처럼 그대로 넣는다.
 
 ### D3. (`memory`) 보관 시간 H 는 설정값 · 기동 때 메모리를 검사한다
-- `rewind_memory_hours`(`rewind_source` 옆 · env `REWIND_MEMORY_HOURS`) → Redis 잘라내기 기준(`XADD MINID`)과 기동 검사(`run-local-stack.ps1` 의 지금 계산을 시간 · 대수 · 압축으로)가 이 값을 읽는다. `file` 이면 지금처럼 2 × 조각(600 s). 모자라면 기동 거부 · 운영 중 가득 차면 지금처럼 `fleet_rewind_tail_stalled`(noeviction).
+- `rewind_memory_hours`(`rewind_source` 옆 · env `REWIND_MEMORY_HOURS`) → Redis 잘라내기 기준(`XADD MINID`)과 기동 검사(`run-local-stack.ps1` 의 지금 계산을 시간 · 대수 · 압축으로)가 이 값을 읽는다. `file` 이면 지금처럼 2 × 조각(600 s). 모자라면 기동은 하고 알람 `rewind_memory_short`(Caution · 되감기 깊이가 줄 뿐 · C5) · 운영 중 가득 차면 지금처럼 `fleet_rewind_tail_stalled`(noeviction).
 - 기본값 = **결정 대기**(권고: 압축 + 현장 24 시간 · 개발 PC 2 시간 — 현장은 교대 없이 24 시간 운영이고 압축 시 300 대 ≈ 20 GB).
 - **Redis 디스크 스냅샷(RDB)을 끈다**(`save ""`): 지금 기본(60 초에 1 만 쓰기면 저장)은 수십 GB 버퍼를 1 분마다 fork 해 메모리를 최대 두 배까지 쓴다. 버퍼는 원본이 아니고(원본 = 파일 · 원장) Redis 재시작 때 사라져도 파일이 남는다.
 
@@ -90,6 +90,52 @@ flowchart LR
   win[GET /rewind/window] -->|H 안| redis
   win -->|H 밖| mcap
 ```
+
+## 계약 · 경로 (상세)
+
+**핵심 성질 — 같은 기록을 두 곳에 둔다.** 녹화기는 방식과 무관하게 모든 프레임을 MCAP 에 쓴다. 따라서 `memory` 의 Redis 는 「최근 H 시간 분의 같은 기록을 메모리에 한 벌 더」이고, 매니페스트 · 진행바 · 실행 구분(ADR-042 #464 · #496)은 파일 기준 그대로 둔다. **같은 창 요청에 두 방식의 응답이 같아야 한다**(시험 E1).
+
+**C1. 설정 계약** — `GET/PUT /config/retention` 의 본문(`wire.rs` 의 보관 설정)에 두 칸을 더한다: `rewind_source`(`"file"` | `"memory"` · 없으면 `"file"`) · `rewind_memory_hours`(1 – 168 · `memory` 일 때만 읽음). 저장 = `retention_config.json`(지금 `ops_history_retention_days` · `rewind_retention_hours` 옆) · env 기본 `REWIND_SOURCE` · `REWIND_MEMORY_HOURS` · 저장 값이 이긴다. 바꾸면 **다음 기동부터**(응답에 `applies_after_restart: true`) — 운영 중 잘라내기 기준을 늘리면 그만큼 메모리가 뒤늦게 차므로 기동 검사를 거쳐야 한다. `rewind_memory_hours` > `rewind_retention_hours` 는 거절(파일보다 메모리를 길게 둘 이유가 없다).
+
+**C2. 스트림 포트** — `EventStream::read_range` 는 `since_wall_ms` 아래만 막는다(지금 실행용). 이전 실행의 창을 Redis 에서 읽으려면 위쪽도 막아야 한다(실행마다 sim 시각이 0 부터 되풀이) → `read_range_between(since_wall_ms, until_wall_ms, from_ms, to_ms, limit)` 를 더한다(기존 `read_range` = `until = u64::MAX`). `MemoryStream` · Redis 어댑터 둘 다. Redis 는 스트림 id 가 벽시계라 `XRANGE since until` 로 바로 좁힌다.
+
+**C3. 압축** — Redis 어댑터가 `kind == "Frame"` 의 `payload` 를 zstd(수준 3)로 압축해 넣고 읽을 때 푼다(필드 `z = 1` 로 표시 · 없으면 평문 = 옛 항목 · `file` 방식의 항목). 포트의 `StreamEvent` 는 그대로(평문) — 압축은 어댑터 안. 압축은 발행 태스크에서 한다(틱 루프 밖 · 300 대 한 장 ≈ 0.7 MB · 약 2 ms × 5/s).
+
+**C4. 창 읽기(`memory`)** — `resolve_window` 가 지금처럼 실행 · sim 구간 · 그 실행의 벽시계 범위를 정한다(파일 기준). 그다음:
+1. Redis 의 가장 오래된 항목 벽시계 `oldest`(`XINFO STREAM` 의 첫 id · 틱 밖에서 몇 초마다 읽어 둠)와 창의 벽시계 시작을 비교한다.
+2. 창 전체가 `oldest` 뒤 → **Redis 만** `read_range_between(실행 시작 벽시계, 실행 끝 벽시계 | 지금, sim 구간)`.
+3. 창이 `oldest` 를 걸침 → 앞은 파일, 뒤는 Redis(경계 = 파일 쪽 마지막 sim 시각 + 1 · 지금의 꼬리 잇기와 같은 규칙).
+4. 창이 `oldest` 앞 → 파일만(`file` 과 같음).
+5. Redis 읽기 실패 → 파일로 다시 읽음(경고 로그) — 되감기는 Redis 때문에 멈추지 않는다.
+- 응답 바이트 상한(32 MB) · `truncated` · `run_id` · `sim_from_ms` 는 그대로.
+
+**C5. 잘라내기 · 기동 검사**
+- 잘라내기 기준 = `memory` 면 `rewind_memory_hours × 3600 s`, `file` 이면 지금처럼 2 × 조각(600 s) — 어댑터의 `XADD MINID` 가 그대로 쓴다.
+- 기동 검사(관제 자신 · `run-local-stack.ps1` 은 같은 계산을 앞당겨 함): 필요량 = 대수 × 대당 압축 MB/s(표 · 실측으로 갱신) × H × 1.25 > Redis `maxmemory` 면 기동 거부가 아니라 **관제 알람 Caution `rewind_memory_short`**(H 를 다 담지 못함 · 담을 수 있는 시간 · 필요량)을 세우고 가동한다 — 되감기 깊이가 줄 뿐 관제 기능은 멀쩡하다(부하는 실패가 아니라 느려짐과 같은 결) · 넘치는 구간은 파일이 답한다.
+- 운영 중: Redis `used_memory` 를 몇 분마다 읽어 「H 를 채우기 전에 상한에 닿는다」고 보이면 같은 알람. noeviction 으로 쓰기가 실패하면 지금의 `fleet_rewind_tail_stalled`.
+- compose `redis` 에 `--save ""`(D3) · `maxmemory` 는 env 그대로.
+
+**C6. 바뀌지 않는 것** — 녹화기 · MCAP 이름 · 매니페스트 · `/rewind/marks`(운영 이력 색인) · 콘솔 재생기(창을 받는 쪽) · 원장 릴레이(D5) · `file` 방식의 전 경로.
+
+## 경계 상황
+
+| 상황 | 동작 |
+|---|---|
+| Redis 가 재시작해 비었다 | `oldest` 가 지금 → 모든 창이 파일(= `file`) · 다시 쌓이며 메모리 구간이 늘어남 |
+| 관제가 재시작했다 | Redis 의 이전 실행 항목은 남음(키 유지 · ADR-077 ⑤) → 이전 실행 창도 H 안이면 메모리(C2 위쪽 경계로 실행을 가름) |
+| `memory` ↔ `file` 을 바꿨다 | 다음 기동부터 · Redis 에 남은 평문 항목 · 압축 항목을 어댑터가 둘 다 읽음(C3 표시) |
+| Redis 가 H 를 다 담지 못한다 | 알람 `rewind_memory_short` · 담긴 만큼 메모리 · 나머지 파일 |
+| 창이 H 경계를 걸친다 | 파일 + Redis 잇기(C4-3) · 응답 하나 |
+| Redis 가 죽었다 | 창 = 파일 · 발행 실패는 지금의 `fleet_rewind_tail_stalled` |
+
+## 시험 · 확인
+
+- **E1 같은 답** — 같은 녹화를 파일 · `MemoryStream` 둘 다에 넣고, 같은 창 요청(지금 실행 · 이전 실행 · H 경계를 걸침 · 실행 경계)에 두 방식의 응답 프레임이 같다(`tests/rewind.rs`).
+- **E2 실행 가르기** — 두 실행이 sim 0 – 300 s 를 되풀이한 스트림에서 `read_range_between` 이 그 실행만 돌려준다.
+- **E3 압축 왕복** — 압축 · 평문 항목이 섞인 Redis 에서 같은 프레임을 읽는다 · 압축 항목이 평문의 1/10 이하(300 대 프레임 표본).
+- **E4 실패 대체** — Redis 읽기 실패 · 빈 Redis 에서 창 = 파일 응답과 같음.
+- **E5 메모리 알람** — `maxmemory` 를 작게 둔 스택에서 `rewind_memory_short` 가 서고 가동은 이어짐.
+- **E6 판(S5)** — 300 대 판에서 두 방식의 창 응답 시간(p50 · p95 · 뒤로 연속 누름 10 회) · Redis 메모리 = 표 ± 20 %.
 
 ## 검토한 대안
 
@@ -111,11 +157,11 @@ flowchart LR
 | 슬라이스 | 내용 |
 |---|---|
 | S0 | 압축률 실측(300a 프레임을 항목 단위로 zstd) · 표 확정 |
-| S1 | 설정 `rewind_source` · `rewind_memory_hours`(저장 · env 기본 · 화면 보관 설정 옆) · 기본 = `file`(지금 거동) |
-| S2 | `memory`: `probe-event-stream-redis` 항목 압축(프레임만) · 시험 |
-| S3 | `memory`: 창 읽기 순서(Redis 먼저 · 파일 경계 잇기) · `file` 은 지금 경로 그대로 · 시험 `tests/rewind.rs` 두 방식 |
-| S4 | 잘라내기 기준 · 기동 검사 · compose `save ""` |
-| S5 | 판에서 확인 — 두 방식의 되감기 창 응답 시간 · `memory` 의 Redis 메모리 = 표 · 콘솔 설정 칸 = Lux |
+| S1 | C1 설정 계약 · 저장 · env 기본 · 기본 = `file`(지금 거동) · openapi · 콘솔 생성물 |
+| S2 | C2 `read_range_between` · C3 어댑터 압축 · 시험 E2 · E3 |
+| S3 | C4 창 읽기(`memory`) · 실패 대체 · 시험 E1 · E4 |
+| S4 | C5 잘라내기 · 기동 검사 · 알람 `rewind_memory_short` · compose `--save ""` · 시험 E5 |
+| S5 | E6 판 · 콘솔 설정 칸 · 알람 번역 = Lux |
 
 ## 관련
 
