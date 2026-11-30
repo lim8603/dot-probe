@@ -81,6 +81,23 @@ export function placeLabel(doc: OverlayDocument | null, place: string): string {
 }
 
 /**
+ * Where a robot's route starts and ends, by node name or else id: the fleet routes a task from the
+ * node the robot set out from, so the chain's first node is where this drive began and its last
+ * where it goes. `from` is `null` for a route of one node, or one that ends where it began, and
+ * both are `null` for no route.
+ */
+export function routeEnds(
+  doc: OverlayDocument | null,
+  route: readonly string[],
+): { from: string | null; to: string | null } {
+  if (route.length === 0) return { from: null, to: null };
+  const name = (id: string) => doc?.nodes.find((n) => n.id === id)?.label ?? id;
+  const first = route[0];
+  const last = route[route.length - 1];
+  return { from: first === last ? null : name(first), to: name(last) };
+}
+
+/**
  * Whether sending the robot to `place` completes the order: the fleet completes it when the robot
  * ends on the node the order's own drive was planned to, so a port and its contact node, or two
  * ports on one node, are the same destination. Without the layout, only the same id is.

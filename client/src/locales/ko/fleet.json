@@ -897,6 +897,7 @@
       "title": "작업",
       "to": "목적지",
       "redirectTo": "다시 운반 목적지",
+      "from": "출발 {{place}} →",
       "inPlace": "이 자리에서 작업 중",
       "none": "작업 없음"
     }

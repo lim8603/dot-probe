@@ -1612,6 +1612,13 @@ test('monitor view - the selected robot planned route and zone occupancy reach t
   await expect(pathToggle).toBeVisible();
   await page.keyboard.press('Escape');
 
+  // Following the robot, its task card reads the drive from where it began to where it goes, with the
+  // destination the largest word.
+  await page.locator('[data-popup-follow]').click();
+  await expect(page.locator('[data-navigation-task]')).toHaveAttribute('data-navigation-task', 'moving');
+  await expect(page.locator('[data-navigation-origin]')).toHaveText('출발 P1 →');
+  await expect(page.locator('[data-navigation-destination]')).toHaveText('P2');
+
   await request.post(`/api/v1/solutions/${live.solutionId}/stop`, live.auth);
 });
 

@@ -26,21 +26,26 @@ function breakable(text: string) {
 
 /**
  * What the robot is doing now, between where it stands and how it is: where a person sent its payload
- * instead, else where its route ends, or that it works where it stands, or that it has no work. The
- * task's id is not shown: no one reads it.
+ * instead, else where its route ends, or that it works where it stands, or that it has no work. A
+ * drive reads from where it began to where it goes; the start sits on the small line above, as the
+ * destination is what a person beside the robot reads first. The task's id is not shown: no one
+ * reads it.
  */
 function TaskCard({
   robot,
+  origin,
   destination,
   redirectPlace,
 }: {
   robot: Robot;
+  origin: string | null;
   destination: string | null;
   redirectPlace: string | null;
 }) {
   const { t } = useTranslation('fleet');
   const redirected = redirectPlace !== null;
   const moving = redirected || (robot.route.length > 0 && destination !== null);
+  const from = moving && origin !== null && origin !== (redirected ? redirectPlace : destination) ? origin : null;
   const main = redirected
     ? redirectPlace
     : moving
@@ -56,7 +61,12 @@ function TaskCard({
       // losing its end, which is what tells two places apart.
       sx={{ ...mapSurface, gridArea: 'task', px: 2, py: 1.25, minWidth: 0, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}
     >
-      <Typography sx={{ fontSize: fs.label, fontWeight: 600, color: 'text.secondary' }}>
+      <Typography sx={{ fontSize: fs.label, fontWeight: 600, color: 'text.secondary', overflowWrap: 'anywhere' }}>
+        {from !== null && (
+          <Box component="span" data-navigation-origin>
+            {t('nav.task.from', { place: from })}{' '}
+          </Box>
+        )}
         {redirected ? t('nav.task.redirectTo') : moving ? t('nav.task.to') : t('nav.task.title')}
       </Typography>
       <Typography
@@ -120,6 +130,7 @@ export default function RobotNavigation({
   onZoomOut,
   bottomClearance,
   near = null,
+  origin = null,
   destination = null,
   redirectPlace = null,
   onBottomHeight,
@@ -132,6 +143,8 @@ export default function RobotNavigation({
   onResume?: () => void;
   /** Px the bottom cards take now, measured; the map keeps the followed robot above them. */
   onBottomHeight?: (px: number) => void;
+  /** Name of the node the robot's route starts at; `null` when it has none or ends where it began. */
+  origin?: string | null;
   /** Name of the node the robot's route ends at; `null` when it has no route. */
   destination?: string | null;
   /** Name of the place a person sent the robot's held payload to, while it carries that out. */
@@ -305,7 +318,7 @@ export default function RobotNavigation({
             }}
           >
             <NearestNodeBand near={poseKnown ? near : null} brief={drivesItself} />
-            <TaskCard robot={robot} destination={destination} redirectPlace={redirectPlace} />
+            <TaskCard robot={robot} origin={origin} destination={destination} redirectPlace={redirectPlace} />
             {/* A container: the dashboard shows more once it has the room. */}
             <Paper
               elevation={0}
