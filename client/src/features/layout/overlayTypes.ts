@@ -492,6 +492,21 @@ const PORT_KEYS = [
   'enabled',
 ];
 
+/** `direct_comm` moved to the port (ADR-063): an old placement's value is read only to drop it. */
+const EQUIPMENT_KEYS = [
+  'id',
+  'equipment_id',
+  'label',
+  'equipment_type',
+  'pose',
+  'properties',
+  'type_name',
+  'manufacturer_id',
+  'type_is_system',
+  'enabled',
+  'direct_comm',
+];
+
 function parseNode(raw: unknown): OverlayNode[] {
   if (!raw || typeof raw !== 'object') return [];
   const n = raw as Record<string, unknown>;
@@ -616,6 +631,7 @@ function parseEquipment(raw: unknown): OverlayEquipment[] {
   if (!pose) return [];
   return [
     {
+      ...unreadKeys(e, EQUIPMENT_KEYS),
       id: e.id,
       ...(equipmentId ? { equipment_id: equipmentId } : {}),
       ...parseLabel(e.label),

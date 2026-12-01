@@ -796,6 +796,13 @@
     "timeoutDefault": "Default",
     "timeoutSet": "Set",
     "timeoutSetCount": "{{count}} set",
+    "executor": "Runs the handshake",
+    "executorRobot": "Robot",
+    "executorFleet": "Fleet",
+    "executorFleetLater": "A port the fleet runs opens with the speed door link",
+    "retries": "Retries",
+    "retriesHelp": "How many times a transfer that failed before it began starts over (0 = never). Whether that is safe depends on the equipment, and it is used only with a protocol that reads the equipment's material sensor.",
+    "retriesCount": "{{count}}",
     "commIdRfOnly": "Used on an RF protocol only"
   },
   "cellArray": {

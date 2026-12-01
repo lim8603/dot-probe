@@ -1,4 +1,4 @@
-import { test as base, expect, type APIRequestContext } from '@playwright/test';
+import { test as base, expect, type APIRequestContext, type Page } from '@playwright/test';
 import { apiToken, E2E_BASE_URL } from './helpers';
 import { SEED } from './seed-data';
 
@@ -35,6 +35,28 @@ import { SEED } from './seed-data';
  * fills up again. So `auth.setup.ts` checks the endpoint before anything runs and stops the
  * whole suite when it is missing.
  */
+
+/**
+ * Console warnings that mean the page drew something wrong, though every element a spec looks at
+ * is there: React keys that collide (a row drawn twice or dropped), headings or blocks nested where
+ * HTML forbids them, and a MUI select holding a value none of its options has (the field reads
+ * blank). They print and nothing else notices, so every test fails on them.
+ */
+const DRAWN_WRONG = [
+  /Encountered two children with the same key/,
+  /cannot be a descendant of|cannot contain a nested|validateDOMNesting/,
+  /out-of-range value/,
+];
+
+function watchConsoleWarnings(page: Page): string[] {
+  const seen: string[] = [];
+  page.on('console', (message) => {
+    if (message.type() !== 'error' && message.type() !== 'warning') return;
+    const text = message.text();
+    if (DRAWN_WRONG.some((pattern) => pattern.test(text))) seen.push(text.slice(0, 300));
+  });
+  return seen;
+}
 
 /** Entities that support force delete; the path segment matches the public API. */
 export type TrackableEntity =
@@ -239,6 +261,7 @@ export const test = base.extend<{ cleanup: Cleanup }, { demoFloorId: string }>({
    * spec that picks another floor from the selector keeps it across a reload.
    */
   page: async ({ page, demoFloorId }, provide) => {
+    const warnings = watchConsoleWarnings(page);
     await page.addInitScript(
       ([key, id]) => {
         if (localStorage.getItem(key) === null) localStorage.setItem(key, id);
@@ -246,6 +269,7 @@ export const test = base.extend<{ cleanup: Cleanup }, { demoFloorId: string }>({
       [PICKED_LIVE_KEY, demoFloorId] as const,
     );
     await provide(page);
+    expect(warnings, 'React or MUI warned that the page drew something wrong').toEqual([]);
   },
 
   cleanup: async ({ request }, provide) => {

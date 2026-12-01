@@ -230,6 +230,11 @@ test('equipment type and instance 2-tier: generic seed, port array, dimensions, 
   await portDetail.getByRole('combobox', { name: '규약' }).click();
   await page.getByRole('option', { name: /프로브 표준 이재 RF/ }).click();
   await portDetail.getByLabel('통신 ID').fill('STK-A1');
+  // The robot runs the handshake; the fleet choice waits until the fleet runs a port's protocol.
+  const executor = portDetail.getByRole('radiogroup', { name: '실행 주체' });
+  await expect(executor.getByRole('radio', { name: '로봇' })).toHaveAttribute('aria-checked', 'true');
+  await expect(executor.getByRole('radio', { name: '관제' })).toBeDisabled();
+  await portDetail.getByLabel('재시도 횟수').fill('2');
   // The instance also holds direction and offset; the layout editor only reads them.
   await portDetail.getByRole('combobox', { name: '방향' }).click();
   await page.getByRole('option', { name: '입고' }).click();
@@ -259,7 +264,7 @@ test('equipment type and instance 2-tier: generic seed, port array, dimensions, 
         enabled?: boolean;
         direction?: string;
         contact_offset?: { x: number; y: number; z: number };
-        direct_comm?: { protocol_id: string };
+        direct_comm?: { protocol_id: string; executor?: string; retries?: number };
       }>;
     }>;
   };
@@ -276,6 +281,9 @@ test('equipment type and instance 2-tier: generic seed, port array, dimensions, 
     contact_offset: { x: 120, y: 0, z: 900 },
   });
   expect(edited?.ports[0].direct_comm?.protocol_id).toBeTruthy();
+  // The robot is the default and is never written; the retries are.
+  expect(edited?.ports[0].direct_comm).toMatchObject({ retries: 2 });
+  expect(edited?.ports[0].direct_comm?.executor).toBeUndefined();
   expect(unitList.items[0]).toMatchObject({ type_id: typeId, type_name: typeName, equipment_type: 'Charger', placed: false });
 
   // Delete protection: a type with instances answers 409.

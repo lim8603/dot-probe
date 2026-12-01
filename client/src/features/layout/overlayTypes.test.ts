@@ -349,6 +349,35 @@ describe('equipment placement = instance reference (ADR-062)', () => {
     expect(equipments[0]).toEqual({ id: 'pl-1', equipment_id: unitId, pose: pose(3, 4) });
     expect(equipments[1]).toMatchObject({ id: 'legacy', equipment_type: 'charger', label: '옛 충전기' });
   });
+
+  it('a roundtrip keeps a placement key it does not read and still drops the retired protocol', () => {
+    const out = serializeOverlay(
+      parseOverlay({
+        equipments: [
+          {
+            id: 'pl-1',
+            equipment_id: unitId,
+            pose: pose(3, 4),
+            label: 'STK-02',
+            from_generator: 'cell-2',
+            mount: { height_mm: 1200 },
+            direct_comm: { protocol_id: 'p-1' },
+          },
+          { id: 'legacy', equipment_type: 'charger', pose: pose(1, 1), from_generator: 'cell-3', direct_comm: { protocol_id: 'p-2' } },
+        ],
+      }),
+    );
+    const equipments = out.equipments as Record<string, unknown>[];
+    expect(equipments[0]).toEqual({
+      id: 'pl-1',
+      equipment_id: unitId,
+      pose: pose(3, 4),
+      from_generator: 'cell-2',
+      mount: { height_mm: 1200 },
+    });
+    expect(equipments[1].from_generator).toBe('cell-3');
+    expect(equipments[1], 'the protocol belongs to the port (ADR-063)').not.toHaveProperty('direct_comm');
+  });
 });
 
 describe('direct_comm (ADR-063: owned by the port)', () => {

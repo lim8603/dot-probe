@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures';
 import { fleetRoute } from './helpers';
 
 // Text comes from the bundle: hardcoding it would break the test on every translation fix,

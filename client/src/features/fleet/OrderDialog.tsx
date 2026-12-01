@@ -304,6 +304,9 @@ function LocationSelect({
           {o.label}
         </MenuItem>
       ))}
+      {/* A picked place the list no longer holds (the overlay is dropped while the dialog closes, or a
+          world swap removed it) stays readable instead of the field going blank. */}
+      {value && !options.some((o) => o.id === value) && <MenuItem value={value}>{value}</MenuItem>}
     </TextField>
   );
 }
