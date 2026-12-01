@@ -1793,7 +1793,8 @@ impl WorldContext {
                             protocol_id: dc.protocol_id.clone(),
                         })
                     })?
-                    .with_stage_timeouts(&dc.timeout_overrides),
+                    .with_stage_timeouts(&dc.timeout_overrides)
+                    .with_pause_limit(dc.pause_limit_s),
             ),
             _ => None,
         };
@@ -11421,28 +11422,38 @@ impl FleetCore {
     /// Only capabilities are judged, not whether the robot is free this tick:
     /// work an estimated robot can perform waits for it as any work waits for
     /// a robot. See ADR-109.
+    ///
+    /// Tasks at one place asking for the same capabilities get one answer, so
+    /// a backlog of waiting work costs a lookup a task, not a pass over the
+    /// estimated robots for each.
     fn unestimated_where_none_can(
         tasks: Vec<TaskView>,
         robots: &[RobotView],
         estimates: &[PlaceEstimates],
     ) -> Vec<TaskView> {
+        let by_id: HashMap<Uuid, &RobotView> = robots.iter().map(|r| (r.robot_id, r)).collect();
+        let mut by_place: HashMap<&str, &PlaceEstimates> = HashMap::new();
+        for estimate in estimates {
+            by_place.entry(estimate.place.as_str()).or_insert(estimate);
+        }
+        let mut judged: HashMap<(String, Vec<CapabilityId>), bool> = HashMap::new();
         tasks
             .into_iter()
             .map(|mut task| {
                 let none_can = task
                     .place
                     .as_deref()
-                    .and_then(|place| estimates.iter().find(|e| e.place == place))
+                    .and_then(|place| by_place.get(place))
                     .is_some_and(|estimate| {
-                        !estimate.robots.iter().any(|(robot, _)| {
-                            robots
-                                .iter()
-                                .find(|r| r.robot_id == *robot)
-                                .is_some_and(|r| {
+                        let key = (estimate.place.clone(), task.required_capabilities.clone());
+                        *judged.entry(key).or_insert_with(|| {
+                            !estimate.robots.iter().any(|(robot, _)| {
+                                by_id.get(robot).is_some_and(|r| {
                                     task.required_capabilities
                                         .iter()
                                         .all(|cap| r.capabilities.has(cap.as_str()))
                                 })
+                            })
                         })
                     });
                 if none_can {
@@ -30028,6 +30039,7 @@ pub(crate) mod tests {
             timeout_overrides: std::collections::BTreeMap::from([(1, 240)]),
             executor,
             retries: 2,
+            pause_limit_s: Some(90),
         });
         port
     }
@@ -30075,6 +30087,11 @@ pub(crate) mod tests {
         assert_eq!(step.direction, Some(TransferDirection::Receive));
         assert_eq!(step.comm_id.as_deref(), Some("RF-7"));
         assert_eq!(step.retries, 2, "the port's own retry count");
+        assert_eq!(
+            step.protocol.as_ref().and_then(|p| p.body.pause_limit_s),
+            Some(90),
+            "the port's own pause limit, written into the body it runs"
+        );
         let protocol = step.protocol.expect("the robot runs the port's protocol");
         assert_eq!(protocol.body.stages[0].timeout_s, 30);
         assert_eq!(protocol.body.stages[1].timeout_s, 240);
@@ -39703,6 +39720,7 @@ pub(crate) mod tests {
             timeout_overrides: std::collections::BTreeMap::from([(1, 90)]),
             executor: ProtocolExecutor::Robot,
             retries: 1,
+            pause_limit_s: None,
         });
         port
     }

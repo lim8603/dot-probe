@@ -170,6 +170,10 @@ pub struct PortProtocol {
     /// never written) = never. See ADR-085.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub retries: u8,
+    /// How long one pause of the equipment may hold a step up at this port, s.
+    /// Absent = the robot's own limit. See ADR-085.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pause_limit_s: Option<u32>,
 }
 
 #[allow(
@@ -384,6 +388,17 @@ fn validate_ports(ports: &[EquipmentPort]) -> Result<(), ApiError> {
         {
             return Err(ApiError::Validation(format!(
                 "ports[{i}].direct_comm.timeout_overrides[{stage}] must be at least 1 second"
+            )));
+        }
+        // A zero-second pause limit is not a shorter wait: every pause of the
+        // equipment would fail the step the moment it began.
+        if port
+            .direct_comm
+            .as_ref()
+            .is_some_and(|dc| dc.pause_limit_s == Some(0))
+        {
+            return Err(ApiError::Validation(format!(
+                "ports[{i}].direct_comm.pause_limit_s must be at least 1 second"
             )));
         }
     }
@@ -801,5 +816,34 @@ mod tests {
             serde_json::from_value(serde_json::json!({ "protocol_id": id, "executor": "fleet" }))
                 .unwrap();
         assert_eq!(serde_json::to_value(&fleet).unwrap()["executor"], "fleet");
+    }
+
+    /// A port's pause limit is kept as given, never written when unset, and a
+    /// zero-second one is refused: every pause would fail the step at once.
+    #[test]
+    fn a_port_keeps_its_pause_limit_and_refuses_zero() {
+        let port = |limit: serde_json::Value| -> EquipmentPort {
+            serde_json::from_value(serde_json::json!({
+                "id": "A1",
+                "direct_comm": { "protocol_id": Uuid::nil(), "pause_limit_s": limit },
+            }))
+            .unwrap()
+        };
+        let set = port(serde_json::json!(90));
+        assert_eq!(
+            set.direct_comm.as_ref().and_then(|dc| dc.pause_limit_s),
+            Some(90)
+        );
+        assert!(validate_ports(std::slice::from_ref(&set)).is_ok());
+        let unset = port(serde_json::Value::Null);
+        assert!(
+            serde_json::to_value(unset.direct_comm.as_ref().unwrap())
+                .unwrap()
+                .get("pause_limit_s")
+                .is_none()
+        );
+        let zero = port(serde_json::json!(0));
+        let refused = validate_ports(std::slice::from_ref(&zero)).unwrap_err();
+        assert!(refused.to_string().contains("pause_limit_s"), "{refused}");
     }
 }

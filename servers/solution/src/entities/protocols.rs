@@ -1088,6 +1088,7 @@ mod tests {
             },
             stages,
             branches: Vec::new(),
+            pause_limit_s: None,
         }
     }
 
