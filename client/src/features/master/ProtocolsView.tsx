@@ -394,14 +394,7 @@ export default function ProtocolsView() {
           </Stack>
         ),
       },
-      {
-        field: 'medium',
-        headerName: t('protocols.columns.medium'),
-        width: 70,
-        align: 'center',
-        headerAlign: 'center',
-        valueFormatter: (value: ProtocolMedium) => t(`protocols.medium.${value}`),
-      },
+      // The medium is in the filter and the detail, so the name keeps the width.
       {
         field: 'referenced_by_count',
         headerName: t('protocols.columns.references'),

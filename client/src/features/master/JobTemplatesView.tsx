@@ -314,22 +314,12 @@ export default function JobTemplatesView() {
           </Stack>
         ),
       },
+      // Steps and version live in the detail; the list gives the name its width, as work instructions do.
       {
-        field: 'mission_skeleton',
-        headerName: t('jobTemplates.columns.steps'),
-        width: 80,
-        sortable: false,
-        align: 'center',
-        headerAlign: 'center',
-        valueGetter: (value: unknown) => (Array.isArray(value) ? value.length : 0),
-      },
-      {
-        field: 'version',
-        headerName: t('jobTemplates.columns.version'),
-        width: 80,
-        align: 'center',
-        headerAlign: 'center',
-        renderCell: (params) => `v${String(params.value)}`,
+        field: 'updated_at',
+        headerName: t('jobTemplates.columns.updatedAt'),
+        width: 120,
+        valueFormatter: (value: string) => formatDate(value),
       },
     ],
     [t],
