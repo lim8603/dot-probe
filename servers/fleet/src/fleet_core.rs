@@ -10745,11 +10745,10 @@ impl FleetCore {
         for input in inputs.iter().filter(|i| !i.silent) {
             let source = input.robot_id.to_string();
             let low = input.battery.is_finite() && input.battery <= self.low_soc;
-            let grade = self.held_charge_grade(CHARGE_HELD_LADEN_CODE, &source, input.battery);
             let alarm = (low && self.laden.contains(&input.robot_id)).then(|| {
                 Alarm::new(
                     CHARGE_HELD_LADEN_CODE,
-                    grade,
+                    self.held_charge_grade(CHARGE_HELD_LADEN_CODE, &source, input.battery),
                     "the robot needs charging and carries a payload, so it is not sent \
                      to a charger — send a drop pinned to it or take the payload off",
                     &source,
@@ -10780,8 +10779,7 @@ impl FleetCore {
             AlarmGrade::Warning
         };
         self.alarms
-            .active_alarms()
-            .find(|a| a.code.as_str() == code && a.source == source)
+            .get(&AlarmCode::new(code), source)
             .map_or(grade, |a| a.grade.max(grade))
     }
 
@@ -10832,11 +10830,10 @@ impl FleetCore {
                 params
             };
 
-            let grade = self.held_charge_grade(CHARGE_STOPPED_CODE, &source, input.battery);
             let alarm = self.stopped_charges.get(&robot).map(|stopped| {
                 Alarm::new(
                     CHARGE_STOPPED_CODE,
-                    grade,
+                    self.held_charge_grade(CHARGE_STOPPED_CODE, &source, input.battery),
                     format!(
                         "the robot stopped its charge on its own safety policy — check its \
                          battery alarms and the charger; {again}"
@@ -10851,11 +10848,10 @@ impl FleetCore {
             });
             self.stand_alarm(CHARGE_STOPPED_CODE, &source, alarm);
 
-            let grade = self.held_charge_grade(CHARGE_FAILED_CODE, &source, input.battery);
             let alarm = self.failed_charges.get(&robot).map(|failed| {
                 Alarm::new(
                     CHARGE_FAILED_CODE,
-                    grade,
+                    self.held_charge_grade(CHARGE_FAILED_CODE, &source, input.battery),
                     format!(
                         "the robot's charge cycle failed — check what it failed on and the \
                          charger; {again}"

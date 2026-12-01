@@ -250,6 +250,13 @@ impl AlarmManager {
         self.active.values()
     }
 
+    /// The active alarm `code` stands as on `source`, if any: one lookup,
+    /// where a scan of [`active_alarms`](Self::active_alarms) reads them all.
+    #[must_use]
+    pub fn get(&self, code: &AlarmCode, source: &str) -> Option<&Alarm> {
+        self.active.get(&Self::key(code, source))
+    }
+
     /// Diagnostic stats for a (code, source) pair, if observed.
     ///
     /// Returns `None` if no transition has ever been emitted for this key.
@@ -464,6 +471,22 @@ mod tests {
         mgr.reconcile_source("R-09", vec![latched], 5);
         let held = mgr.active_for_source("R-09").next().unwrap();
         assert_eq!(held.recovery, crate::AlarmRecovery::Manual);
+    }
+
+    #[test]
+    fn get_finds_the_alarm_one_code_stands_as_on_one_source() {
+        let mut mgr = AlarmManager::new();
+        mgr.raise(alarm("battery_low", AlarmGrade::Warning, "R-01", 1000));
+        mgr.raise(alarm("battery_low", AlarmGrade::Danger, "R-02", 1000));
+        mgr.raise(alarm("estop", AlarmGrade::Emergency, "R-01", 1000));
+        let code = AlarmCode::new("battery_low");
+        assert_eq!(
+            mgr.get(&code, "R-02").map(|a| a.grade),
+            Some(AlarmGrade::Danger)
+        );
+        assert!(mgr.get(&code, "R-03").is_none());
+        mgr.clear(&code, "R-02", 2000);
+        assert!(mgr.get(&code, "R-02").is_none());
     }
 
     #[test]
