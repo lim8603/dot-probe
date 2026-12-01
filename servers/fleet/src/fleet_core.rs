@@ -11421,28 +11421,38 @@ impl FleetCore {
     /// Only capabilities are judged, not whether the robot is free this tick:
     /// work an estimated robot can perform waits for it as any work waits for
     /// a robot. See ADR-109.
+    ///
+    /// Tasks at one place asking for the same capabilities get one answer, so
+    /// a backlog of waiting work costs a lookup a task, not a pass over the
+    /// estimated robots for each.
     fn unestimated_where_none_can(
         tasks: Vec<TaskView>,
         robots: &[RobotView],
         estimates: &[PlaceEstimates],
     ) -> Vec<TaskView> {
+        let by_id: HashMap<Uuid, &RobotView> = robots.iter().map(|r| (r.robot_id, r)).collect();
+        let mut by_place: HashMap<&str, &PlaceEstimates> = HashMap::new();
+        for estimate in estimates {
+            by_place.entry(estimate.place.as_str()).or_insert(estimate);
+        }
+        let mut judged: HashMap<(String, Vec<CapabilityId>), bool> = HashMap::new();
         tasks
             .into_iter()
             .map(|mut task| {
                 let none_can = task
                     .place
                     .as_deref()
-                    .and_then(|place| estimates.iter().find(|e| e.place == place))
+                    .and_then(|place| by_place.get(place))
                     .is_some_and(|estimate| {
-                        !estimate.robots.iter().any(|(robot, _)| {
-                            robots
-                                .iter()
-                                .find(|r| r.robot_id == *robot)
-                                .is_some_and(|r| {
+                        let key = (estimate.place.clone(), task.required_capabilities.clone());
+                        *judged.entry(key).or_insert_with(|| {
+                            !estimate.robots.iter().any(|(robot, _)| {
+                                by_id.get(robot).is_some_and(|r| {
                                     task.required_capabilities
                                         .iter()
                                         .all(|cap| r.capabilities.has(cap.as_str()))
                                 })
+                            })
                         })
                     });
                 if none_can {
