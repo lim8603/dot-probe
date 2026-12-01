@@ -6,8 +6,9 @@
 //! off, a state-mirror signal counts only where the stage names it, and the pause
 //! and error signals are left to their roles.
 //!
-//! The body arrives resolved, with the port's timeout overrides already applied by
-//! whoever dispatched the task, so nothing here looks at the port's overrides.
+//! The body arrives resolved, with the port's timeout overrides and pause limit
+//! already written in by whoever dispatched the task, so nothing here looks at the
+//! port's own settings.
 //!
 //! # Which way a branch goes
 //!
@@ -24,6 +25,7 @@ use probe_device::pio::PioAddressError;
 use probe_device::{PioAddress, PioPeer};
 use probe_world::protocol::{PinnedProtocol, Signal, SignalRole, Stage, StageAction};
 
+use crate::executor::PAUSE_LIMIT_MS;
 use crate::plan::{Branch, Direction, Plan, PlanError, Roles, Step, StepAction};
 
 /// Why a protocol could not be turned into a plan.
@@ -254,6 +256,9 @@ impl Plan {
             steps: builder.steps(&body.stages)?,
             branches,
             retries,
+            pause_limit_ms: body
+                .pause_limit_s
+                .map_or(PAUSE_LIMIT_MS, |s| u64::from(s) * 1_000),
         };
         plan.hold_close_request();
         plan.check()?;

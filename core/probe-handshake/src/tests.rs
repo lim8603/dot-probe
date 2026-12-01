@@ -18,7 +18,7 @@ use crate::convert::ConvertError;
 use crate::dispatch;
 use crate::executor::{
     ANSWER_ROUND_TRIP_MS, ActionFailure, Cause, DriveTo, Event, Executor, Failure, Inputs, Order,
-    Outputs, Payload, Phase, Progress, Report, TransferCommand,
+    Outputs, PAUSE_LIMIT_MS, Payload, Phase, Progress, Report, TransferCommand,
 };
 use crate::plan::{Branch, Direction, Plan, PlanError, Roles, Step, StepAction};
 use crate::sim::{Scenario, SimEquipment};
@@ -100,6 +100,7 @@ fn receive_plan(retries: u8) -> Plan {
         ],
         branches: Vec::new(),
         retries,
+        pause_limit_ms: PAUSE_LIMIT_MS,
     }
 }
 
@@ -132,6 +133,7 @@ fn deliver_plan() -> Plan {
         ],
         branches: Vec::new(),
         retries: 0,
+        pause_limit_ms: PAUSE_LIMIT_MS,
     }
 }
 
