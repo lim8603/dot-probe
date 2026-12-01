@@ -92,7 +92,7 @@ pub struct EquipmentStep {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub direction: Option<TransferDirection>,
     /// The handshake the robot runs, with the port's stage timeout overrides
-    /// already written into the body. `digest` stays the pinned body's, so it
+    /// and pause limit already written into the body. `digest` stays the pinned body's, so it
     /// names the version rather than this copy.
     ///
     /// `None` when the robot runs no handshake here: the port has no protocol,
@@ -199,7 +199,8 @@ pub struct DoorPass {
     /// The route node past the door and clear of its sweep, where the robot
     /// asks it closed.
     pub after: String,
-    /// The door's protocol, with the port's stage timeout overrides written in,
+    /// The door's protocol, with the port's stage timeout overrides and pause
+    /// limit written in,
     /// as [`EquipmentStep::protocol`].
     pub protocol: PinnedProtocol,
     /// The port's PIO radio address. `None` for an infrared door.

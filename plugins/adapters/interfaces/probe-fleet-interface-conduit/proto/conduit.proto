@@ -119,7 +119,7 @@ message DoorPass {
   string port = 2;             // the door's port on the side the robot comes from
   string before = 3;           // route node in front of the door, where the robot asks it open
   string after = 4;            // route node past the door, clear of its sweep, where it asks it closed
-  ResolvedProtocol protocol = 5;  // the door's protocol, with the port's stage timeout overrides written in
+  ResolvedProtocol protocol = 5;  // the door's protocol, with the port's stage timeout overrides and pause limit written in
   string comm_id = 6;          // the port's PIO radio address; empty for an infrared door
   uint32 retries = 7;          // how many times a failure in front of the door may start over; 0 = never, at most 255
 }
@@ -239,12 +239,13 @@ message ResolvedProtocol {
   string id = 1;
   uint32 version = 2;
   // The pinned body's digest. It names the version: the body below differs from
-  // the pinned one by the port's stage timeout overrides.
+  // the pinned one by the port's stage timeout overrides and pause limit.
   string digest = 3;
   string medium = 4;         // IR or RF: the PIO module the robot talks through
   bool active_low = 5;       // signals are asserted by a low line
   // The protocol body as JSON (the Solution API's ProtocolBody: signals, stages,
-  // branches), with the port's stage timeout overrides written in.
+  // branches, pause_limit_s), with the port's stage timeout overrides and pause
+  // limit written in.
   string body = 6;
 }
 
