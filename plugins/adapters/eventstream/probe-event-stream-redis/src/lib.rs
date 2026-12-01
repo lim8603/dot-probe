@@ -20,9 +20,9 @@
 use std::time::Duration;
 
 use probe_event_stream::{EventStream, EventStreamError, StreamEvent};
-use redis::aio::ConnectionManager;
+use redis::aio::{ConnectionManager, ConnectionManagerConfig};
 use redis::streams::{StreamId, StreamRangeReply};
-use tokio::sync::OnceCell;
+use tokio::sync::Mutex;
 
 /// Redis Stream field name carrying the event discriminant.
 const FIELD_KIND: &str = "kind";
@@ -64,18 +64,95 @@ redis.call('ZREMRANGEBYSCORE', KEYS[2], '-inf', '(' .. minid)
 return added
 ";
 
+/// How long one write may wait for Redis's answer. A batch is one tick's
+/// events and frame (a few hundred KB at fleet scale), answered in
+/// milliseconds; past this the connection is taken for dead.
+const WRITE_DEADLINE: Duration = Duration::from_secs(5);
+/// How long one read page may wait for Redis's answer: up to [`READ_PAGE`]
+/// frames, tens of MB at fleet scale.
+const READ_DEADLINE: Duration = Duration::from_secs(20);
+/// How long one dial may take.
+const DIAL_DEADLINE: Duration = Duration::from_secs(5);
+
+/// One managed connection and the deadline its commands get.
+///
+/// A [`ConnectionManager`] re-dials when the socket resets or closes, but a
+/// socket that goes quiet without either leaves every command on it waiting
+/// for ever, and a command that runs past its deadline does not make the
+/// manager re-dial. A timed-out lane therefore drops its manager, and the next
+/// call dials a fresh one.
+struct Lane {
+    deadline: Duration,
+    /// The manager and the dial it came from, so a late timeout on an old
+    /// manager never drops a newer one.
+    slot: Mutex<(u64, Option<ConnectionManager>)>,
+}
+
+impl Lane {
+    fn new(deadline: Duration) -> Self {
+        Self {
+            deadline,
+            slot: Mutex::new((0, None)),
+        }
+    }
+
+    /// The lane's manager, dialled on first use or after a timeout. Cloning a
+    /// [`ConnectionManager`] is an `Arc` handle to the same socket.
+    async fn get(
+        &self,
+        client: &redis::Client,
+    ) -> Result<(u64, ConnectionManager), EventStreamError> {
+        let mut slot = self.slot.lock().await;
+        if let Some(conn) = &slot.1 {
+            return Ok((slot.0, conn.clone()));
+        }
+        let config = ConnectionManagerConfig::new()
+            .set_response_timeout(self.deadline)
+            .set_connection_timeout(DIAL_DEADLINE)
+            .set_number_of_retries(1)
+            .set_max_delay(500);
+        let conn = ConnectionManager::new_with_config(client.clone(), config)
+            .await
+            .map_err(|e| transport(&e))?;
+        slot.0 += 1;
+        slot.1 = Some(conn.clone());
+        Ok((slot.0, conn))
+    }
+
+    /// Runs `cmd` on the lane; a timeout drops the manager it ran on.
+    async fn query<T: redis::FromRedisValue>(
+        &self,
+        client: &redis::Client,
+        cmd: &redis::Cmd,
+    ) -> Result<T, EventStreamError> {
+        let (dial, mut conn) = self.get(client).await?;
+        match cmd.query_async(&mut conn).await {
+            Ok(value) => Ok(value),
+            Err(e) => {
+                if e.is_timeout() {
+                    let mut slot = self.slot.lock().await;
+                    if slot.0 == dial {
+                        slot.1 = None;
+                    }
+                }
+                Err(transport(&e))
+            }
+        }
+    }
+}
+
 /// A [`EventStream`] backed by a single Redis Stream key.
 ///
 /// The client is lazy — [`connect`](Self::connect) validates the URL but does
-/// not dial, so construction never blocks. The first operation opens **one**
-/// managed connection and caches it; a [`ConnectionManager`] multiplexes every
-/// later command over that socket **and re-dials when it drops** — a Redis
-/// restart must cost only the operations issued while it was down. A plain
-/// multiplexed connection stays broken after the server restarts, and every
-/// later read fails until this process restarts too.
+/// not dial, so construction never blocks. Writes and reads each get a
+/// [`Lane`] of their own: a page of frames read back does not hold up the
+/// tick's write behind it, and a write or read that Redis does not answer in
+/// time fails and re-dials instead of waiting for ever — a quiet socket must
+/// cost only the calls issued on it.
 pub struct RedisEventStream {
     client: redis::Client,
-    conn: OnceCell<ConnectionManager>,
+    write: Lane,
+    read: Lane,
     stream_key: String,
     seq_key: String,
     retention_ms: u64,
@@ -103,27 +180,12 @@ impl RedisEventStream {
         let stream_key = stream_key.into();
         Ok(Self {
             client,
-            conn: OnceCell::new(),
+            write: Lane::new(WRITE_DEADLINE),
+            read: Lane::new(READ_DEADLINE),
             seq_key: format!("{stream_key}:seq"),
             stream_key,
             retention_ms: u64::try_from(retention.as_millis()).unwrap_or(u64::MAX),
         })
-    }
-
-    /// The shared managed connection, opened once on first use. Cloning a
-    /// [`ConnectionManager`] is cheap (an `Arc` handle to the same socket),
-    /// so callers get an owned, command-ready connection without a new dial —
-    /// and the manager re-establishes the socket behind it if Redis restarts.
-    async fn conn(&self) -> Result<ConnectionManager, EventStreamError> {
-        let conn = self
-            .conn
-            .get_or_try_init(|| async {
-                ConnectionManager::new(self.client.clone())
-                    .await
-                    .map_err(|e| transport(&e))
-            })
-            .await?;
-        Ok(conn.clone())
     }
 }
 
@@ -161,7 +223,6 @@ impl EventStream for RedisEventStream {
         if events.is_empty() {
             return Ok(());
         }
-        let mut conn = self.conn().await?;
         // Plain EVAL: Redis caches the compiled script by its body, and sending
         // it with each batch (a few per second) spares the `script` feature.
         let mut eval = redis::cmd("EVAL");
@@ -176,10 +237,7 @@ impl EventStream for RedisEventStream {
                 .arg(&ev.kind)
                 .arg(&ev.payload);
         }
-        let _appended: i64 = eval
-            .query_async(&mut conn)
-            .await
-            .map_err(|e| transport(&e))?;
+        let _appended: i64 = self.write.query(&self.client, &eval).await?;
         Ok(())
     }
 
@@ -187,11 +245,7 @@ impl EventStream for RedisEventStream {
     /// of it only after the clock stepped back, and then only for entries
     /// already appended before the step.
     async fn clock_ms(&self) -> Result<u64, EventStreamError> {
-        let mut conn = self.conn().await?;
-        let (secs, micros): (u64, u64) = redis::cmd("TIME")
-            .query_async(&mut conn)
-            .await
-            .map_err(|e| transport(&e))?;
+        let (secs, micros): (u64, u64) = self.read.query(&self.client, &redis::cmd("TIME")).await?;
         Ok(secs.saturating_mul(1_000).saturating_add(micros / 1_000))
     }
 
@@ -208,19 +262,16 @@ impl EventStream for RedisEventStream {
         to_ms: u64,
         limit: usize,
     ) -> Result<Vec<StreamEvent>, EventStreamError> {
-        let mut conn = self.conn().await?;
         let mut newest_first = Vec::new();
         let mut end = "+".to_owned();
         'pages: loop {
-            let reply: StreamRangeReply = redis::cmd("XREVRANGE")
-                .arg(&self.stream_key)
+            let mut page = redis::cmd("XREVRANGE");
+            page.arg(&self.stream_key)
                 .arg(&end)
                 .arg(since_wall_ms)
                 .arg("COUNT")
-                .arg(READ_PAGE)
-                .query_async(&mut conn)
-                .await
-                .map_err(|e| transport(&e))?;
+                .arg(READ_PAGE);
+            let reply: StreamRangeReply = self.read.query(&self.client, &page).await?;
             let fetched = reply.ids.len();
             for entry in &reply.ids {
                 let event = decode(entry)?;
@@ -261,6 +312,13 @@ mod tests {
     fn connect_accepts_valid_url() {
         // Lazy: no connection is opened, so this succeeds even with no server.
         assert!(RedisEventStream::connect("redis://127.0.0.1:6379", "k", HOUR).is_ok());
+    }
+
+    impl RedisEventStream {
+        /// The read lane's connection, for checks straight on Redis.
+        async fn conn(&self) -> Result<ConnectionManager, EventStreamError> {
+            self.read.get(&self.client).await.map(|(_, conn)| conn)
+        }
     }
 
     /// The live Redis for these tests: `TEST_REDIS_URL`, or skip.
@@ -451,5 +509,113 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(members, ["2"]);
+    }
+
+    /// A TCP relay to Redis whose open connections can be frozen: a frozen one
+    /// stays open but carries nothing either way, the way a socket goes quiet
+    /// without a reset. Connections opened after a freeze relay normally.
+    struct Relay {
+        url: String,
+        live: std::sync::Arc<std::sync::Mutex<Vec<std::sync::Arc<std::sync::atomic::AtomicBool>>>>,
+    }
+
+    impl Relay {
+        async fn start(redis_url: &str) -> Self {
+            let upstream = redis_url
+                .trim_start_matches("redis://")
+                .trim_end_matches('/')
+                .to_owned();
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("redis://{}", listener.local_addr().unwrap());
+            let live = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let conns = std::sync::Arc::clone(&live);
+            tokio::spawn(async move {
+                while let Ok((client, _)) = listener.accept().await {
+                    let server = tokio::net::TcpStream::connect(&upstream).await.unwrap();
+                    let frozen = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                    conns.lock().unwrap().push(std::sync::Arc::clone(&frozen));
+                    let (cr, cw) = client.into_split();
+                    let (sr, sw) = server.into_split();
+                    tokio::spawn(Self::pump(cr, sw, std::sync::Arc::clone(&frozen)));
+                    tokio::spawn(Self::pump(sr, cw, frozen));
+                }
+            });
+            Self { url, live }
+        }
+
+        async fn pump(
+            mut from: tokio::net::tcp::OwnedReadHalf,
+            mut to: tokio::net::tcp::OwnedWriteHalf,
+            frozen: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        ) {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let mut buf = vec![0u8; 64 * 1024];
+            loop {
+                let Ok(n) = from.read(&mut buf).await else {
+                    return;
+                };
+                if n == 0 {
+                    return;
+                }
+                if frozen.load(std::sync::atomic::Ordering::SeqCst) {
+                    // Hold both halves open and carry nothing.
+                    std::future::pending::<()>().await;
+                }
+                if to.write_all(&buf[..n]).await.is_err() {
+                    return;
+                }
+            }
+        }
+
+        fn freeze_open_connections(&self) {
+            for conn in self.live.lock().unwrap().iter() {
+                conn.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_connection_gone_quiet_fails_the_call_and_the_next_one_dials_again() {
+        let Some(url) = redis_url() else { return };
+        // Empty the key straight on Redis, then reach it through the relay.
+        drop(fresh(&url, "quiet", HOUR).await);
+        let relay = Relay::start(&url).await;
+        let mut stream =
+            RedisEventStream::connect(&relay.url, "probe:test:eventstream:quiet", HOUR).unwrap();
+        stream.write = Lane::new(Duration::from_millis(500));
+        stream.read = Lane::new(Duration::from_millis(500));
+        stream
+            .publish(&[StreamEvent::new(1, "Frame", "{}")])
+            .await
+            .unwrap();
+        assert_eq!(stream.read_range(0, 0, u64::MAX, 0).await.unwrap().len(), 1);
+
+        relay.freeze_open_connections();
+
+        let bound = Duration::from_secs(10);
+        let publish =
+            tokio::time::timeout(bound, stream.publish(&[StreamEvent::new(2, "Frame", "{}")]))
+                .await
+                .expect("a publish on a quiet connection must fail, not wait for ever");
+        assert!(publish.is_err(), "the quiet connection took nothing");
+        let read = tokio::time::timeout(bound, stream.read_range(0, 0, u64::MAX, 0))
+            .await
+            .expect("a read on a quiet connection must fail, not wait for ever");
+        assert!(read.is_err(), "the quiet connection returned nothing");
+
+        // The next calls dial a fresh connection, which the relay carries.
+        let again =
+            tokio::time::timeout(bound, stream.publish(&[StreamEvent::new(3, "Frame", "{}")]))
+                .await
+                .expect("the next publish dials again");
+        again.unwrap();
+        let kept = tokio::time::timeout(bound, stream.read_range(0, 0, u64::MAX, 0))
+            .await
+            .expect("the next read dials again")
+            .unwrap();
+        assert_eq!(
+            kept.iter().map(|e| e.sim_time_ms).collect::<Vec<_>>(),
+            [1, 3]
+        );
     }
 }
