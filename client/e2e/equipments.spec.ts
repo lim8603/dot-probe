@@ -235,6 +235,7 @@ test('equipment type and instance 2-tier: generic seed, port array, dimensions, 
   await expect(executor.getByRole('radio', { name: '로봇' })).toHaveAttribute('aria-checked', 'true');
   await expect(executor.getByRole('radio', { name: '관제' })).toBeDisabled();
   await portDetail.getByLabel('재시도 횟수').fill('2');
+  await portDetail.getByLabel('일시정지 한도').fill('90');
   // The instance also holds direction and offset; the layout editor only reads them.
   await portDetail.getByRole('combobox', { name: '방향' }).click();
   await page.getByRole('option', { name: '입고' }).click();
@@ -264,7 +265,7 @@ test('equipment type and instance 2-tier: generic seed, port array, dimensions, 
         enabled?: boolean;
         direction?: string;
         contact_offset?: { x: number; y: number; z: number };
-        direct_comm?: { protocol_id: string; executor?: string; retries?: number };
+        direct_comm?: { protocol_id: string; executor?: string; retries?: number; pause_limit_s?: number };
       }>;
     }>;
   };
@@ -282,7 +283,7 @@ test('equipment type and instance 2-tier: generic seed, port array, dimensions, 
   });
   expect(edited?.ports[0].direct_comm?.protocol_id).toBeTruthy();
   // The robot is the default and is never written; the retries are.
-  expect(edited?.ports[0].direct_comm).toMatchObject({ retries: 2 });
+  expect(edited?.ports[0].direct_comm).toMatchObject({ retries: 2, pause_limit_s: 90 });
   expect(edited?.ports[0].direct_comm?.executor).toBeUndefined();
   expect(unitList.items[0]).toMatchObject({ type_id: typeId, type_name: typeName, equipment_type: 'Charger', placed: false });
 
