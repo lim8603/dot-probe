@@ -745,6 +745,12 @@
       "role": "Role",
       "action": "Action",
       "none": "None",
+      "cell": {
+        "on": "On",
+        "off": "Must be off",
+        "any": "Either"
+      },
+      "cellHint": "Each press turns a cell on, then must be off, then either",
       "roles": {
         "material": "Payload present",
         "pause": "Pause",
