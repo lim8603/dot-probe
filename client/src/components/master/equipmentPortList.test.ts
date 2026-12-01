@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { pickProtocol, withStageTimeouts } from './equipmentPortList';
+import { pickProtocol, withExecutor, withRetries, withStageTimeouts } from './equipmentPortList';
 
 describe('port protocol edits keep the executor and the retries', () => {
   const fleet = { protocol_id: 'p-1', executor: 'fleet' as const, timeout_overrides: { '2': 240 } };
@@ -24,5 +24,24 @@ describe('port protocol edits keep the executor and the retries', () => {
       retries: 2,
       timeout_overrides: { '3': 60 },
     });
+  });
+});
+
+describe('port executor and retries', () => {
+  const base = { protocol_id: 'p-1', timeout_overrides: { '2': 240 } };
+
+  it('writes the fleet executor and leaves the robot default unwritten', () => {
+    expect(withExecutor(base, 'fleet')).toEqual({ ...base, executor: 'fleet' });
+    expect(withExecutor({ ...base, executor: 'fleet' }, 'robot')).toEqual(base);
+  });
+
+  it('keeps a whole retry count in 0..255 and leaves zero or an empty field unwritten', () => {
+    expect(withRetries(base, '3')).toEqual({ ...base, retries: 3 });
+    expect(withRetries({ ...base, retries: 3 }, '')).toEqual(base);
+    expect(withRetries({ ...base, retries: 3 }, '0')).toEqual(base);
+    expect(withRetries(base, '2.7')).toEqual({ ...base, retries: 2 });
+    expect(withRetries(base, '999')).toEqual({ ...base, retries: 255 });
+    expect(withRetries({ ...base, retries: 3 }, '-1')).toEqual(base);
+    expect(withRetries({ ...base, retries: 3 }, 'x')).toEqual(base);
   });
 });

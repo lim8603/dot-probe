@@ -1,9 +1,17 @@
-import { MenuItem, Stack, TextField, Typography } from '@mui/material';
+import { MenuItem, Stack, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import { useTranslation } from 'react-i18next';
 
 import { type components } from '../../api/types';
-import { type PortProtocol, pickProtocol, stageTimeouts, withStageTimeouts } from './equipmentPortList';
+import {
+  type PortProtocol,
+  MAX_PORT_RETRIES,
+  pickProtocol,
+  stageTimeouts,
+  withExecutor,
+  withRetries,
+  withStageTimeouts,
+} from './equipmentPortList';
 import { type ProtocolMedium } from '../../features/master/useProtocols';
 import { fs } from '../../theme/tokens';
 import { systemName, systemStageName } from '../../lib/systemNames';
@@ -19,6 +27,11 @@ type Protocol = components['schemas']['Protocol'];
  * Each stage's timeout is edited in place: the placeholder is the protocol default, a typed
  * value highlights the row and marks it as set, and clearing the field reverts to the default.
  * See ADR-063.
+ *
+ * Who runs the handshake and how many times it may start over belong to the port too: whether a
+ * retry is safe depends on the equipment. The fleet choice stays disabled, with its reason on the
+ * button, because the fleet does not run a port's protocol yet and would carry none to the robot;
+ * a port already saved with it still shows it and can be set back. See ADR-085.
  */
 export default function PortProtocolField({
   value,
@@ -89,6 +102,54 @@ export default function PortProtocolField({
         {/* Keep references outside the catalog (another organization, deleted) as an option so saving does not drop them. */}
         {value && !protocol && <MenuItem value={value.protocol_id}>{value.protocol_id.slice(0, 8)}</MenuItem>}
       </TextField>
+
+      {value && (
+        <Stack direction="row" alignItems="center" spacing={1} useFlexGap flexWrap="wrap">
+          <Typography variant="caption" color="text.secondary" sx={{ flex: 1, minWidth: 64 }}>
+            {t('port.executor')}
+          </Typography>
+          <ToggleButtonGroup
+            exclusive
+            size="small"
+            role="radiogroup"
+            aria-label={t('port.executor')}
+            value={value.executor ?? 'robot'}
+            disabled={disabled}
+            onChange={(_, next: PortProtocol['executor'] | null) => next && onChange(withExecutor(value, next))}
+            data-testid="port-executor"
+          >
+            <ToggleButton value="robot" role="radio" aria-checked={(value.executor ?? 'robot') === 'robot'} aria-pressed={undefined}>
+              {t('port.executorRobot')}
+            </ToggleButton>
+            <Tooltip title={t('port.executorFleetLater')} describeChild>
+              {/* A disabled button fires no pointer events, so the span carries the tooltip. */}
+              <span>
+                <ToggleButton
+                  value="fleet"
+                  role="radio"
+                  aria-checked={value.executor === 'fleet'}
+                  aria-pressed={undefined}
+                  disabled
+                >
+                  {t('port.executorFleet')}
+                </ToggleButton>
+              </span>
+            </Tooltip>
+          </ToggleButtonGroup>
+          <Tooltip title={t('port.retriesHelp')} describeChild>
+            <TextField
+              type="number"
+              label={t('port.retries')}
+              placeholder="0"
+              value={value.retries ?? ''}
+              disabled={disabled}
+              slotProps={{ htmlInput: { min: 0, max: MAX_PORT_RETRIES, 'data-testid': 'port-retries' } }}
+              sx={{ width: 104, flex: 'none' }}
+              onChange={(event) => onChange(withRetries(value, event.target.value))}
+            />
+          </Tooltip>
+        </Stack>
+      )}
 
       {value && rows.length > 0 && (
         <Stack spacing={0.25} data-testid="port-protocol-timeouts">

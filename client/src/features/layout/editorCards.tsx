@@ -1454,6 +1454,18 @@ export function PortCard({
           <Row label={t('port.protocol')}>
             <CardValue>{protocolText}</CardValue>
           </Row>
+          {port.direct_comm && (
+            <Row label={t('port.executor')}>
+              <CardValue>
+                {port.direct_comm.executor === 'fleet' ? t('port.executorFleet') : t('port.executorRobot')}
+              </CardValue>
+            </Row>
+          )}
+          {port.direct_comm?.retries ? (
+            <Row label={t('port.retries')}>
+              <CardValue dim={false}>{t('port.retriesCount', { count: port.direct_comm.retries })}</CardValue>
+            </Row>
+          ) : null}
           {/* The comm id matters only with an RF protocol; with IR, facing each other is the address. */}
           {ownerMedium === 'RF' && commIdRow}
           {timeoutRows.length > 0 && (

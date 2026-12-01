@@ -796,6 +796,13 @@
     "timeoutDefault": "기본",
     "timeoutSet": "설정",
     "timeoutSetCount": "설정 {{count}}",
+    "executor": "실행 주체",
+    "executorRobot": "로봇",
+    "executorFleet": "관제",
+    "executorFleetLater": "관제가 실행하는 포트는 스피드 도어 연동과 함께 열립니다",
+    "retries": "재시도 횟수",
+    "retriesHelp": "이재 전에 실패했을 때 처음부터 다시 하는 횟수입니다(0 = 다시 하지 않음). 다시 해도 안전한지는 설비마다 다르고, 설비 자재 센서를 읽을 수 있는 규약에서만 씁니다.",
+    "retriesCount": "{{count}}회",
     "commIdRfOnly": "RF 규약일 때만 씁니다"
   },
   "cellArray": {

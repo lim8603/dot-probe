@@ -110,3 +110,24 @@ export function withStageTimeouts(value: PortProtocol, overrides: Record<string,
   delete next.timeout_overrides;
   return Object.keys(overrides).length ? { ...next, timeout_overrides: overrides } : next;
 }
+
+/** Most times a port's transfer may start over; the robot refuses an equipment block above it. */
+export const MAX_PORT_RETRIES = 255;
+
+/** The port's protocol run by `executor`; the robot is the default and is never written. */
+export function withExecutor(value: PortProtocol, executor: NonNullable<PortProtocol['executor']>): PortProtocol {
+  const next: PortProtocol = { ...value };
+  delete next.executor;
+  return executor === 'robot' ? next : { ...next, executor };
+}
+
+/**
+ * The port's protocol with the retry count typed in `raw`: a whole number capped at
+ * `MAX_PORT_RETRIES`. Zero is the default and, like an empty or unreadable field, is not written.
+ */
+export function withRetries(value: PortProtocol, raw: string): PortProtocol {
+  const next: PortProtocol = { ...value };
+  delete next.retries;
+  const count = Math.min(Math.floor(Number(raw)), MAX_PORT_RETRIES);
+  return raw.trim() && Number.isFinite(count) && count > 0 ? { ...next, retries: count } : next;
+}
