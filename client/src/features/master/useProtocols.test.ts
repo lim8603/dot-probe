@@ -1,7 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { MAX_PAGE_SIZE } from '../../api/pages';
-import { cloneBody, fetchProtocols, mapSignalNames, type ProtocolBody } from './useProtocols';
+import {
+  cloneBody,
+  cycleEquipmentCell,
+  equipmentCellOf,
+  fetchProtocols,
+  mapSignalNames,
+  type ProtocolBody,
+} from './useProtocols';
 
 /** Serves `total` protocol rows with pages clamped to the server cap. */
 function stubServer(total: number) {
@@ -82,5 +89,30 @@ describe('cloneBody', () => {
     const copy = cloneBody(template);
     copy.branches?.[0].stages[0].expect_off?.push('X');
     expect(template.branches?.[0].stages[0].expect_off).toEqual(['MAT']);
+  });
+});
+
+describe('an equipment-to-robot chart cell', () => {
+  const stage = { name: 's', output: [], expect: ['READY'], timeout_s: 10 };
+
+  it('reads on from expect, off from expect_off and anything else as either', () => {
+    const marked = { ...stage, expect_off: ['MAT'] };
+    expect(equipmentCellOf(marked, 'READY')).toBe('on');
+    expect(equipmentCellOf(marked, 'MAT')).toBe('off');
+    expect(equipmentCellOf(marked, 'PAUSE')).toBe('any');
+  });
+
+  it('turns from either to on, to off and back to either, never naming a signal in both lists', () => {
+    const on = cycleEquipmentCell(stage, 'MAT');
+    expect(on).toEqual({ ...stage, expect: ['READY', 'MAT'] });
+    const off = cycleEquipmentCell(on, 'MAT');
+    expect(off).toEqual({ ...stage, expect: ['READY'], expect_off: ['MAT'] });
+    // An emptied off list is left out, as the server never writes one.
+    expect(cycleEquipmentCell(off, 'MAT')).toEqual(stage);
+  });
+
+  it('keeps the other off signals when one leaves the list', () => {
+    const two = { ...stage, expect_off: ['MAT', 'LOAD'] };
+    expect(cycleEquipmentCell(two, 'MAT')).toEqual({ ...stage, expect_off: ['LOAD'] });
   });
 });

@@ -66,6 +66,10 @@ test('protocol master-detail - read-only standard templates, create from templat
   await detail.getByRole('button', { name: '설비 → 로봇' }).click();
   await expect(detail.locator('[data-protocol-signal="MAT"]')).toBeVisible();
   await expect(detail.locator('[data-protocol-bit="MAT"]')).toContainText('b4');
+  // The template wants the equipment's payload sensor off from the transfer on: a dashed cell with a
+  // cross, read through the legend rather than by colour.
+  await expect(detail.locator('[data-protocol-signal="MAT"] [data-protocol-cell="must-off"]').first()).toBeVisible();
+  await expect(detail.locator('[data-protocol-legend]')).toContainText('꺼져 있어야 함');
   // Standard templates can only be cloned: "Edit" is locked with a reason tooltip. Delete is
   // the single trash button at the end of the list row, and on a standard template row it is
   // **visible but disabled** (the slot is not left empty).
@@ -107,6 +111,18 @@ test('protocol master-detail - read-only standard templates, create from templat
   await expect(authoring).toBeVisible();
   await expect(page.getByTestId('edit-toggle-note')).toHaveText('고정한 솔루션이 없어 v1 제자리에서 저장됩니다');
   await expect(page.getByTestId('edit-toggle-save')).toBeDisabled();
+  // An equipment cell turns on, then must be off, then either; three presses bring it back unchanged.
+  await authoring.getByRole('button', { name: '설비 → 로봇' }).click();
+  const matCell = authoring.locator('[data-protocol-signal="MAT"] td[data-protocol-cell]').nth(1);
+  const first = await matCell.getAttribute('data-protocol-cell');
+  const seen = new Set<string | null>([first]);
+  for (let press = 0; press < 3; press += 1) {
+    await matCell.getByRole('button').click();
+    seen.add(await matCell.getAttribute('data-protocol-cell'));
+  }
+  expect([...seen].sort()).toEqual(['must-off', 'off', 'on']);
+  await expect(matCell).toHaveAttribute('data-protocol-cell', first ?? '');
+  await authoring.getByRole('button', { name: '로봇 → 설비' }).click();
   // Set the most frequently failing stage (2, equipment ready) to a field value, save, and the card returns to read-only.
   await authoring.locator('[data-protocol-stage="2"]').getByLabel('타임아웃').fill('240');
   await expect(page.getByTestId('edit-toggle-save')).toBeEnabled();

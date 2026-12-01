@@ -229,3 +229,29 @@ export function useProtocolReferences(protocolId: string | null | undefined): Pr
 export function headPinnedBy(references: ProtocolReference[], head: number): number {
   return references.filter((r) => r.lifecycle !== 'draft' && r.version === head).length;
 }
+
+/** What an equipment-to-robot signal must be in a stage: on (`expect`), off (`expect_off`) or either. */
+export type EquipmentCell = 'on' | 'off' | 'any';
+
+export function equipmentCellOf(stage: ProtocolStage, signal: string): EquipmentCell {
+  if (stage.expect.includes(signal)) return 'on';
+  return stage.expect_off?.includes(signal) ? 'off' : 'any';
+}
+
+/**
+ * The stage after its equipment-to-robot cell for `signal` is pressed: either → on → off → either.
+ *
+ * Off is what matching would not look at otherwise, such as the equipment's payload sensor. A cell
+ * holds one state, so a signal never sits in `expect` and `expect_off` at once (the server refuses
+ * that), and an emptied off list is left out as the server leaves it. See ADR-085.
+ */
+export function cycleEquipmentCell(stage: ProtocolStage, signal: string): ProtocolStage {
+  const expect = stage.expect.filter((s) => s !== signal);
+  const off = (stage.expect_off ?? []).filter((s) => s !== signal);
+  const now = equipmentCellOf(stage, signal);
+  if (now === 'any') expect.push(signal);
+  if (now === 'on') off.push(signal);
+  const next: ProtocolStage = { ...stage, expect };
+  delete next.expect_off;
+  return off.length ? { ...next, expect_off: off } : next;
+}
