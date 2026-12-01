@@ -89,8 +89,8 @@ export function portsOf(raw: unknown): EquipmentPort[] {
 
 /**
  * The port's protocol after picking `protocolId` (empty = none). A new protocol changes what stage
- * indices mean, so set timeouts are cleared; who runs the handshake and how often it may start over
- * follow from the equipment, not the protocol, so they stay.
+ * indices mean, so set timeouts are cleared; who runs the handshake, how often it may start over and
+ * how long one of its pauses may last follow from the equipment, not the protocol, so they stay.
  */
 export function pickProtocol(value: PortProtocol | null | undefined, protocolId: string): PortProtocol | null {
   if (!protocolId) return null;
@@ -98,6 +98,7 @@ export function pickProtocol(value: PortProtocol | null | undefined, protocolId:
     protocol_id: protocolId,
     ...(value?.executor ? { executor: value.executor } : {}),
     ...(value?.retries ? { retries: value.retries } : {}),
+    ...(value?.pause_limit_s ? { pause_limit_s: value.pause_limit_s } : {}),
   };
 }
 
@@ -130,4 +131,16 @@ export function withRetries(value: PortProtocol, raw: string): PortProtocol {
   delete next.retries;
   const count = Math.min(Math.floor(Number(raw)), MAX_PORT_RETRIES);
   return raw.trim() && Number.isFinite(count) && count > 0 ? { ...next, retries: count } : next;
+}
+
+/**
+ * The port's protocol with the pause limit typed in `raw`, in whole seconds. An empty or unreadable
+ * field leaves it unset, so the robot keeps its own limit; zero is not written either, as it would
+ * fail every pause the moment it began.
+ */
+export function withPauseLimit(value: PortProtocol, raw: string): PortProtocol {
+  const next: PortProtocol = { ...value };
+  delete next.pause_limit_s;
+  const seconds = Math.floor(Number(raw));
+  return raw.trim() && Number.isFinite(seconds) && seconds > 0 ? { ...next, pause_limit_s: seconds } : next;
 }

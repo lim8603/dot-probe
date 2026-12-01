@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { pickProtocol, withExecutor, withRetries, withStageTimeouts } from './equipmentPortList';
+import { pickProtocol, withExecutor, withPauseLimit, withRetries, withStageTimeouts } from './equipmentPortList';
 
 describe('port protocol edits keep the executor and the retries', () => {
   const fleet = { protocol_id: 'p-1', executor: 'fleet' as const, timeout_overrides: { '2': 240 } };
@@ -43,5 +43,22 @@ describe('port executor and retries', () => {
     expect(withRetries(base, '999')).toEqual({ ...base, retries: 255 });
     expect(withRetries({ ...base, retries: 3 }, '-1')).toEqual(base);
     expect(withRetries({ ...base, retries: 3 }, 'x')).toEqual(base);
+  });
+});
+
+describe('port pause limit', () => {
+  const base = { protocol_id: 'p-1', executor: 'fleet' as const };
+
+  it('survives picking another protocol, as the executor and the retries do', () => {
+    expect(pickProtocol({ ...base, pause_limit_s: 90 }, 'p-2')).toEqual({ protocol_id: 'p-2', executor: 'fleet', pause_limit_s: 90 });
+  });
+
+  it('keeps whole seconds of at least one and leaves an empty field unset, the robot then using its own limit', () => {
+    expect(withPauseLimit(base, '90')).toEqual({ ...base, pause_limit_s: 90 });
+    expect(withPauseLimit(base, '90.6')).toEqual({ ...base, pause_limit_s: 90 });
+    expect(withPauseLimit({ ...base, pause_limit_s: 90 }, '')).toEqual(base);
+    // Zero would fail every pause the moment it began; the server refuses it, so it is not written.
+    expect(withPauseLimit({ ...base, pause_limit_s: 90 }, '0')).toEqual(base);
+    expect(withPauseLimit({ ...base, pause_limit_s: 90 }, 'x')).toEqual(base);
   });
 });
