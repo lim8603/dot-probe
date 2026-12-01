@@ -2962,6 +2962,15 @@
             "$ref": "#/components/schemas/ProtocolExecutor",
             "description": "Who runs the handshake at this port: the robot (default, never written)\nor the Fleet. See ADR-085."
           },
+          "pause_limit_s": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How long one pause of the equipment may hold a step up at this port, s.\nAbsent = the robot's own limit. See ADR-085.",
+            "minimum": 0
+          },
           "protocol_id": {
             "type": "string",
             "format": "uuid",
@@ -3174,6 +3183,15 @@
               "$ref": "#/components/schemas/Branch"
             },
             "description": "Forks that follow `stages`. Empty on a one-way protocol."
+          },
+          "pause_limit_s": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How long one pause of the equipment may hold a step up, s; past it the\nstep times out. `None` = the robot's own limit. Set in the copy a port\nruns, from the port's own (see [`PinnedProtocol::with_pause_limit`]).",
+            "minimum": 0
           },
           "signals": {
             "$ref": "#/components/schemas/SignalMap"

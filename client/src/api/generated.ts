@@ -1579,6 +1579,12 @@ export interface components {
              */
             executor?: components["schemas"]["ProtocolExecutor"];
             /**
+             * Format: int32
+             * @description How long one pause of the equipment may hold a step up at this port, s.
+             *     Absent = the robot's own limit. See ADR-085.
+             */
+            pause_limit_s?: number | null;
+            /**
              * Format: uuid
              * @description `protocols.id` of the master data. The body is never copied here; a
              *     promotion pins it by version (ADR-063).
@@ -1676,6 +1682,13 @@ export interface components {
         ProtocolBody: {
             /** @description Forks that follow `stages`. Empty on a one-way protocol. */
             branches?: components["schemas"]["Branch"][];
+            /**
+             * Format: int32
+             * @description How long one pause of the equipment may hold a step up, s; past it the
+             *     step times out. `None` = the robot's own limit. Set in the copy a port
+             *     runs, from the port's own (see [`PinnedProtocol::with_pause_limit`]).
+             */
+            pause_limit_s?: number | null;
             signals: components["schemas"]["SignalMap"];
             /**
              * @description Stages every run passes through. On a one-way protocol this is the

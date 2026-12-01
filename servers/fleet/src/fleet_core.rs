@@ -1793,7 +1793,8 @@ impl WorldContext {
                             protocol_id: dc.protocol_id.clone(),
                         })
                     })?
-                    .with_stage_timeouts(&dc.timeout_overrides),
+                    .with_stage_timeouts(&dc.timeout_overrides)
+                    .with_pause_limit(dc.pause_limit_s),
             ),
             _ => None,
         };
@@ -30038,6 +30039,7 @@ pub(crate) mod tests {
             timeout_overrides: std::collections::BTreeMap::from([(1, 240)]),
             executor,
             retries: 2,
+            pause_limit_s: Some(90),
         });
         port
     }
@@ -30085,6 +30087,11 @@ pub(crate) mod tests {
         assert_eq!(step.direction, Some(TransferDirection::Receive));
         assert_eq!(step.comm_id.as_deref(), Some("RF-7"));
         assert_eq!(step.retries, 2, "the port's own retry count");
+        assert_eq!(
+            step.protocol.as_ref().and_then(|p| p.body.pause_limit_s),
+            Some(90),
+            "the port's own pause limit, written into the body it runs"
+        );
         let protocol = step.protocol.expect("the robot runs the port's protocol");
         assert_eq!(protocol.body.stages[0].timeout_s, 30);
         assert_eq!(protocol.body.stages[1].timeout_s, 240);
@@ -39713,6 +39720,7 @@ pub(crate) mod tests {
             timeout_overrides: std::collections::BTreeMap::from([(1, 90)]),
             executor: ProtocolExecutor::Robot,
             retries: 1,
+            pause_limit_s: None,
         });
         port
     }

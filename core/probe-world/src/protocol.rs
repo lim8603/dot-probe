@@ -204,6 +204,11 @@ pub struct ProtocolBody {
     /// Forks that follow `stages`. Empty on a one-way protocol.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub branches: Vec<Branch>,
+    /// How long one pause of the equipment may hold a step up, s; past it the
+    /// step times out. `None` = the robot's own limit. Set in the copy a port
+    /// runs, from the port's own (see [`PinnedProtocol::with_pause_limit`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pause_limit_s: Option<u32>,
 }
 
 /// Which ways a run of a protocol can move a payload. See ADR-085.
@@ -369,6 +374,18 @@ impl PinnedProtocol {
         }
         resolved
     }
+
+    /// This version as a port runs it, with the port's pause limit written into
+    /// the body; `None` leaves the body's own. `digest` stays the pinned body's.
+    /// See ADR-085.
+    #[must_use]
+    pub fn with_pause_limit(&self, seconds: Option<u32>) -> Self {
+        let mut resolved = self.clone();
+        if seconds.is_some() {
+            resolved.body.pause_limit_s = seconds;
+        }
+        resolved
+    }
 }
 
 /// SHA-256 of the body in canonical JSON (sorted keys, no whitespace), hex.
@@ -509,6 +526,20 @@ mod tests {
         assert_eq!(resolved.body.branches[1].stages[0].timeout_s, 240);
         assert_eq!(resolved.digest, pinned.digest);
         assert_eq!(pinned.with_stage_timeouts(&BTreeMap::new()), pinned);
+    }
+
+    /// A port's pause limit is written into the copy it runs, the digest still
+    /// names the pinned body, and a body without one says nothing of it on the
+    /// wire, so its digest is what it was.
+    #[test]
+    fn a_port_writes_its_pause_limit_into_the_body() {
+        let pinned = PinnedProtocol::new("p".into(), 1, "RF".into(), false, body(10));
+        let resolved = pinned.with_pause_limit(Some(90));
+        assert_eq!(resolved.body.pause_limit_s, Some(90));
+        assert_eq!(resolved.digest, pinned.digest);
+        assert_eq!(pinned.with_pause_limit(None), pinned);
+        let wire = serde_json::to_value(&pinned.body).unwrap();
+        assert!(wire.get("pause_limit_s").is_none());
     }
 
     #[test]

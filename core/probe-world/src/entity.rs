@@ -83,6 +83,10 @@ pub struct DirectComm {
     /// the equipment. 0 (the default, never written) = never. See ADR-085.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub retries: u8,
+    /// How long one pause of the equipment may hold a step up at this port, s.
+    /// `None` (never written) = the robot's own limit. See ADR-085.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pause_limit_s: Option<u32>,
 }
 
 #[allow(
