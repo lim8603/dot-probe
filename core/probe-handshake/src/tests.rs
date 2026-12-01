@@ -595,6 +595,48 @@ fn a_pause_past_its_limit_times_the_step_out() {
     assert!(!ex.step(&world.inputs(), &mut Vec::new()).paused);
 }
 
+/// The pause limit a port writes into the protocol copy it sends times a pause
+/// out at that limit; a copy that names none keeps the robot's own.
+#[test]
+fn a_ports_pause_limit_in_its_protocol_times_a_pause_out_at_it() {
+    let [transfer, _, _] = seeded_bodies();
+    let plan_with = |limit_s: Option<u32>| {
+        let protocol = pinned(transfer.clone(), "RF").with_pause_limit(limit_s);
+        let mut step = equipment_step(Some(protocol), TransferDirection::Receive);
+        step.retries = 0;
+        dispatch::plan_for(&step).unwrap().unwrap()
+    };
+
+    let script = Script {
+        pause_ms: 5_000,
+        ..Script::default()
+    };
+    let mut world = World::new(Direction::Receive, script);
+    let mut ex = Executor::new(plan_with(Some(2)), 0).unwrap();
+    world.run(&mut ex, HOUR);
+    let failure = world.finished().unwrap().unwrap_err();
+    assert_eq!(failure.cause, Cause::EquipmentDelay);
+    assert!(
+        world.events.contains(&Event::TimedOut(failure.step)),
+        "{:?}",
+        world.events
+    );
+    assert!(
+        world.now < 5_000,
+        "ended at the port's 2 s, before the pause: {} ms",
+        world.now
+    );
+
+    let script = Script {
+        pause_ms: 250_000,
+        ..Script::default()
+    };
+    let mut world = World::new(Direction::Receive, script);
+    let mut ex = Executor::new(plan_with(None), 0).unwrap();
+    world.run(&mut ex, HOUR);
+    assert_eq!(world.finished(), Some(Ok(())), "{:?}", world.events);
+}
+
 #[test]
 fn no_link_at_the_contact_node_fails_with_no_signal() {
     let mut world = World::new(Direction::Receive, Script::default());
