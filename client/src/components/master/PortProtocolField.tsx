@@ -104,8 +104,8 @@ export default function PortProtocolField({
       </TextField>
 
       {value && (
-        <Stack direction="row" alignItems="center" spacing={1} useFlexGap flexWrap="wrap">
-          <Typography variant="caption" color="text.secondary" sx={{ flex: 1, minWidth: 64 }}>
+        <Stack direction="row" alignItems="center" spacing={1}>
+          <Typography variant="caption" color="text.secondary" sx={{ flex: 1, minWidth: 0 }}>
             {t('port.executor')}
           </Typography>
           <ToggleButtonGroup
@@ -136,18 +136,34 @@ export default function PortProtocolField({
               </span>
             </Tooltip>
           </ToggleButtonGroup>
-          <Tooltip title={t('port.retriesHelp')} describeChild>
-            <TextField
-              type="number"
-              label={t('port.retries')}
-              placeholder="0"
-              value={value.retries ?? ''}
-              disabled={disabled}
-              slotProps={{ htmlInput: { min: 0, max: MAX_PORT_RETRIES, 'data-testid': 'port-retries' } }}
-              sx={{ width: 104, flex: 'none' }}
-              onChange={(event) => onChange(withRetries(value, event.target.value))}
-            />
+        </Stack>
+      )}
+
+      {value && (
+        <Stack direction="row" alignItems="center" spacing={1}>
+          {/* The help sits on the label, so typing in the field does not cover the rows below. */}
+          <Tooltip title={t('port.retriesHelp')} placement="top-start">
+            <Typography variant="caption" color="text.secondary" sx={{ flex: 1, minWidth: 0, cursor: 'help' }}>
+              {t('port.retries')}
+            </Typography>
           </Tooltip>
+          <TextField
+            type="number"
+            placeholder="0"
+            value={value.retries ?? ''}
+            disabled={disabled}
+            slotProps={{
+              htmlInput: {
+                min: 0,
+                max: MAX_PORT_RETRIES,
+                'aria-label': t('port.retries'),
+                'data-testid': 'port-retries',
+                style: { fontSize: fs.caption, padding: '3px 6px', textAlign: 'right' },
+              },
+            }}
+            sx={{ width: 92, flex: 'none' }}
+            onChange={(event) => onChange(withRetries(value, event.target.value))}
+          />
         </Stack>
       )}
 
