@@ -333,9 +333,9 @@ pub const ANSWER_ROUND_TRIP_MS: u64 = 40;
 pub const MOVE_SETTLE_MS: u64 = 1_000;
 
 /// How long one pause of the equipment may hold a step up, in ms: past it the step
-/// times out as on its own clock, with the equipment's delay for its cause. A
-/// starting value for every port until sites tell what theirs need. See ADR-085.
-// TODO: take each port's own limit once the fleet sends one.
+/// times out as on its own clock, with the equipment's delay for its cause. The
+/// limit at a port whose protocol copy names none of its own
+/// ([`Plan::pause_limit_ms`]). See ADR-085.
 pub const PAUSE_LIMIT_MS: u64 = 300_000;
 
 /// Something that happened on a cycle.
@@ -1059,7 +1059,7 @@ impl Executor {
         let paused_now =
             paused_ms + pause_from.map_or(0, |from| now.saturating_sub(from)) + self.held.ms(now);
         let paused_too_long =
-            pause_from.is_some_and(|from| now.saturating_sub(from) >= PAUSE_LIMIT_MS);
+            pause_from.is_some_and(|from| now.saturating_sub(from) >= self.plan.pause_limit_ms);
         // Driving through a door, the robot waits only on the door showing it is
         // not open: what the pass waits for gone, or the door's closed signal on
         // whether the pass names it or not. Silence is no such sign.

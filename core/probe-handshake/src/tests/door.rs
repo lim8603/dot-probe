@@ -5,14 +5,14 @@
 //! executor says the door is shut on it.
 
 use probe_device::{PioLink, PioSample};
-use probe_fleet_interface::equipment::TransferDirection;
-use probe_world::protocol::ProtocolBody;
+use probe_fleet_interface::equipment::{DoorPass, TransferDirection};
+use probe_world::protocol::{ProtocolBody, Signal, SignalRole};
 
 use super::{equipment_step, pinned};
 use crate::convert::ConvertError;
 use crate::dispatch;
 use crate::executor::{
-    ActionFailure, Cause, DriveTo, Event, Executor, Inputs, Outputs, Phase, Report,
+    ActionFailure, Cause, DriveTo, Event, Executor, Inputs, Outputs, PAUSE_LIMIT_MS, Phase, Report,
 };
 use crate::plan::{Direction, Plan, PlanError, StepAction};
 use crate::{DoorCause, Progress, SimDoor};
@@ -26,6 +26,8 @@ const R_ERROR: u8 = 1 << 7;
 // Door → robot.
 const OPENED: u8 = 1 << 1;
 const CLOSED: u8 = 1 << 2;
+/// Only on a door built to pause; the standard door has no such signal.
+const PAUSE: u8 = 1 << 5;
 
 const TICK_MS: u64 = 20;
 /// How long the robot takes to drive through, in ms of moving.
@@ -436,4 +438,55 @@ fn a_door_showing_itself_closed_while_open_stops_the_robot_until_it_clears() {
     assert!(!bench.cycle(&mut executor).door_shut);
     bench.run(&mut executor);
     assert_eq!(bench.finished(), Ok(()));
+}
+
+/// The standard door with a pause signal, as a dispatch hands it over with the
+/// port's pause limit written in.
+fn pausing_door(limit_s: Option<u32>) -> Plan {
+    let mut body = door_body();
+    body.signals.equipment_to_robot.push(Signal {
+        bit: 5,
+        name: "PAUSE".into(),
+        behavior: "FAULT".into(),
+        role: Some(SignalRole::Pause),
+    });
+    let door = DoorPass {
+        equipment_id: "door-1".into(),
+        port: "p-1".into(),
+        before: "n-1".into(),
+        after: "n-2".into(),
+        protocol: pinned(body, "RF").with_pause_limit(limit_s),
+        comm_id: Some("DOOR01".into()),
+        retries: 0,
+    };
+    dispatch::door_plan(&door).unwrap()
+}
+
+/// The pause limit a door's port writes into the protocol copy it sends times a
+/// pause in front of the door out at that limit; a copy that names none keeps
+/// the robot's own.
+#[test]
+fn a_doors_pause_limit_in_its_protocol_times_a_pause_out_at_it() {
+    for (limit_s, ends_ms) in [
+        (Some(2), 2_000..5_000),
+        (None, PAUSE_LIMIT_MS..PAUSE_LIMIT_MS + 5_000),
+    ] {
+        let plan = pausing_door(limit_s);
+        let mut executor = Executor::new(plan.clone(), 0).unwrap();
+        let mut bench = Bench::new(&plan, Some(DoorCause::StuckClosed));
+        bench.forced = PAUSE;
+
+        bench.run(&mut executor);
+        let failure = bench.finished().unwrap_err();
+        assert_eq!(
+            (failure.phase, failure.step, failure.cause),
+            (Phase::Before, 3, Cause::EquipmentDelay),
+            "{limit_s:?}"
+        );
+        assert!(
+            ends_ms.contains(&bench.now),
+            "{limit_s:?}: ended at {} ms",
+            bench.now
+        );
+    }
 }

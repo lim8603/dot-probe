@@ -182,6 +182,10 @@ pub struct Plan {
     pub branches: Vec<Branch>,
     /// How many times a failure before the transfer is retried from the start.
     pub retries: u8,
+    /// How long one pause of the equipment may hold a step up, in ms: the port's
+    /// own limit, or [`PAUSE_LIMIT_MS`](crate::executor::PAUSE_LIMIT_MS) for a port
+    /// that sets none. See ADR-085.
+    pub pause_limit_ms: u64,
 }
 
 impl Plan {
