@@ -18,7 +18,7 @@ import SwPackageUploadDialog from './SwPackageUploadDialog';
 import { formatFileSize, parseOsList } from './swPackageMeta';
 import { fs } from '../../theme/tokens';
 import { formatDate } from '../../lib/dateFormat';
-import { SwDrillCard, SwOsBadges } from './swParts';
+import { SwDrillCard } from './swParts';
 import type { SwPanelProps } from './softwareScope';
 import { SearchField } from '../../components/master/FilterField';
 
@@ -114,13 +114,7 @@ export default function SwReleasesPanel({ scope, onDrill }: SwPanelProps) {
         </Stack>
       ),
     },
-    {
-      field: 'os_list',
-      headerName: t('swPackages.columns.os'),
-      width: 76,
-      sortable: false,
-      renderCell: (params) => <SwOsBadges osList={parseOsList(String(params.value ?? ''))} />,
-    },
+    // Supported OSes are read in the detail's artifact table, so the name keeps the width.
     {
       // Every stored release passed signature verification, so this column is constant. A
       // `check-circle` icon (icon-map) with the word in a tooltip, not a text chip.

@@ -60,7 +60,8 @@ test('job template: add blank skeleton, then skeleton validation gate, Primitive
 
   await page.getByPlaceholder('이름으로 검색…').fill(name);
   await expect(rowByName(page, name)).toBeVisible();
-  await expect(rowByName(page, name)).toContainText('v2');
+  // The version is read in the detail; the list row gives the name its width.
+  await expect(rowByName(page, name)).not.toContainText('v2');
 
   // Versions tab: v2 current; restoring v1 gives v3 (a job template always gets a new
   // version) with source "restored from v1".

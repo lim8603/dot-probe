@@ -1978,7 +1978,8 @@
       "name": "名称",
       "steps": "步骤数",
       "version": "版本",
-      "createdAt": "创建时间"
+      "createdAt": "创建时间",
+      "updatedAt": "更新时间"
     },
     "form": {
       "createTitle": "添加作业模板",

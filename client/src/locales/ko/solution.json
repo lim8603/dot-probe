@@ -1978,7 +1978,8 @@
       "name": "이름",
       "steps": "스텝 수",
       "version": "버전",
-      "createdAt": "등록일"
+      "createdAt": "등록일",
+      "updatedAt": "수정일"
     },
     "form": {
       "createTitle": "작업양식 추가",

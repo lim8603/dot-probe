@@ -1978,7 +1978,8 @@
       "name": "Name",
       "steps": "Steps",
       "version": "Version",
-      "createdAt": "Created"
+      "createdAt": "Created",
+      "updatedAt": "Updated"
     },
     "form": {
       "createTitle": "Add job template",
