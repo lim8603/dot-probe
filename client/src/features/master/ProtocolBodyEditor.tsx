@@ -20,7 +20,10 @@ import {
   SIGNAL_BEHAVIORS,
   SIGNAL_ROLES,
   STAGE_ACTIONS,
+  cycleEquipmentCell,
+  equipmentCellOf,
   mapSignalNames,
+  type EquipmentCell,
   type ProtocolBody,
   type ProtocolSignal,
   type ProtocolStage,
@@ -80,6 +83,10 @@ export default function ProtocolBodyEditor({ body, onChange, system }: ProtocolB
 
   const toggle = (direction: Direction, signal: string, index: number) => {
     if (readOnly) return;
+    if (direction === 'equipment_to_robot') {
+      emit({ ...body, stages: stages.map((st, i) => (i === index ? cycleEquipmentCell(st, signal) : st)) });
+      return;
+    }
     const key = STAGE_KEY[direction];
     const current = stages[index][key];
     const next = current.includes(signal)
@@ -135,6 +142,7 @@ export default function ProtocolBodyEditor({ body, onChange, system }: ProtocolB
   const behaviorLabel = (behavior: string) => t(`protocols.behavior.${behavior}`, { defaultValue: behavior });
   const roleLabel = (role: (typeof SIGNAL_ROLES)[number]) => t(`protocols.editor.roles.${role}`);
   const actionLabel = (action: (typeof STAGE_ACTIONS)[number]) => t(`protocols.editor.actions.${action}`);
+  const cellWord = (state: EquipmentCell) => t(`protocols.editor.cell.${state}`);
   // Width that shows every stage; when the card is narrower, the bit panel wraps below.
   const sequenceWidth = Math.max(SEQUENCE_HEAD_WIDTH, LABEL_WIDTH + stages.length * CELL + 24);
   const directionLabel =
@@ -199,30 +207,45 @@ export default function ProtocolBodyEditor({ body, onChange, system }: ProtocolB
                       {stages.map((stage, index) => {
                         const on = stage[STAGE_KEY[direction]].includes(signal.name);
                         const prevOn = index > 0 && stages[index - 1][STAGE_KEY[direction]].includes(signal.name);
+                        // Only the equipment's signals can be required off; the robot's stay on or off.
+                        const mustOff =
+                          direction === 'equipment_to_robot' && equipmentCellOf(stage, signal.name) === 'off';
+                        const triState = direction === 'equipment_to_robot';
+                        const name = triState
+                          ? `${signal.name} @ ${index} · ${cellWord(on ? 'on' : mustOff ? 'off' : 'any')}`
+                          : `${signal.name} @ ${index}`;
                         return (
                           <Box
                             component="td"
                             key={index}
-                            data-protocol-cell={on ? 'on' : 'off'}
-                            aria-label={readOnly ? `${signal.name} @ ${index}` : undefined}
+                            data-protocol-cell={on ? 'on' : mustOff ? 'must-off' : 'off'}
+                            aria-label={readOnly ? name : undefined}
                             sx={{ width: CELL, height: CELL - 6, p: 0.25, cursor: readOnly ? 'default' : 'pointer' }}
                           >
                             {/* The button fills the cell; the cell itself keeps its place in the table.
-                                Read-only, the box has no role, so the name sits on the cell instead. */}
+                                Read-only, the box has no role, so the name sits on the cell instead.
+                                Three states do not fit aria-pressed, so the state is in the name. */}
                             <Box
                               {...buttonProps(readOnly ? undefined : () => toggle(direction, signal.name, index))}
-                              aria-pressed={readOnly ? undefined : on}
-                              aria-label={readOnly ? undefined : `${signal.name} @ ${index}`}
+                              aria-pressed={readOnly || triState ? undefined : on}
+                              aria-label={readOnly ? undefined : name}
                               sx={{
                                 ...FOCUS_RING,
                                 height: '100%',
                                 borderRadius: 0.5,
                                 border: 1,
-                                // First on stage = solid cell, continuing stages = light cell; off cells show only a border.
-                                borderColor: on ? 'primary.main' : 'divider',
+                                // First on stage = solid cell, continuing stages = light cell; a required-off
+                                // cell is dashed with a cross, so it does not rest on colour; either = border only.
+                                borderStyle: mustOff ? 'dashed' : 'solid',
+                                borderColor: on ? 'primary.main' : mustOff ? 'text.secondary' : 'divider',
                                 bgcolor: on ? (prevOn ? 'probe.bgSelected' : 'primary.main') : 'transparent',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
                               }}
-                            />
+                            >
+                              {mustOff && <CloseIcon sx={{ fontSize: 14, color: 'text.secondary' }} />}
+                            </Box>
                           </Box>
                         );
                       })}
@@ -230,6 +253,7 @@ export default function ProtocolBodyEditor({ body, onChange, system }: ProtocolB
                   ))}
                 </Box>
               </Box>
+              {direction === 'equipment_to_robot' && <CellLegend word={cellWord} hint={readOnly ? null : t('protocols.editor.cellHint')} />}
             </Box>
           )}
         </Panel>
@@ -400,6 +424,7 @@ export default function ProtocolBodyEditor({ body, onChange, system }: ProtocolB
             )}
             <Typography variant="caption" color="text.secondary" fontFamily={MONO_FONT} noWrap sx={{ flex: 2, minWidth: 0 }}>
               {stage.output.length ? stage.output.join(' · ') : 'OFF'} / {stage.expect.length ? stage.expect.join(' · ') : 'OFF'}
+              {stage.expect_off?.length ? ` · ${stage.expect_off.map((s) => `✕${s}`).join(' · ')}` : ''}
             </Typography>
             {/* Header reads "timeout" and values read "10 s"; the edit field carries the unit as an adornment. */}
             {readOnly ? (
@@ -420,6 +445,46 @@ export default function ProtocolBodyEditor({ body, onChange, system }: ProtocolB
           </Stack>
         ))}
       </Panel>
+    </Stack>
+  );
+}
+
+/** Swatches for the three states an equipment-to-robot cell can hold, drawn as the cells are. */
+function CellLegend({ word, hint }: { word: (state: EquipmentCell) => string; hint: string | null }) {
+  const swatch = (state: EquipmentCell) => (
+    <Box
+      sx={{
+        width: 14,
+        height: 14,
+        flex: 'none',
+        borderRadius: 0.5,
+        border: 1,
+        borderStyle: state === 'off' ? 'dashed' : 'solid',
+        borderColor: state === 'on' ? 'primary.main' : state === 'off' ? 'text.secondary' : 'divider',
+        bgcolor: state === 'on' ? 'primary.main' : 'transparent',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+      }}
+    >
+      {state === 'off' && <CloseIcon sx={{ fontSize: 10, color: 'text.secondary' }} />}
+    </Box>
+  );
+  return (
+    <Stack direction="row" alignItems="center" spacing={1.5} useFlexGap flexWrap="wrap" sx={{ pt: 1 }} data-protocol-legend>
+      {(['on', 'off', 'any'] as const).map((state) => (
+        <Stack key={state} direction="row" alignItems="center" spacing={0.5}>
+          {swatch(state)}
+          <Typography variant="caption" color="text.secondary">
+            {word(state)}
+          </Typography>
+        </Stack>
+      ))}
+      {hint && (
+        <Typography variant="caption" color="probe.textFaint">
+          {hint}
+        </Typography>
+      )}
     </Stack>
   );
 }
