@@ -259,6 +259,8 @@ export interface OverlayDirectComm {
   executor?: 'robot' | 'fleet';
   /** How many times a failure before the transfer may start over; absent = never. */
   retries?: number;
+  /** How long one pause of the equipment may hold a step up, s; absent or null = the robot's own limit. */
+  pause_limit_s?: number | null;
   protocol_name?: string;
   protocol_medium?: string;
   protocol_version?: number;
@@ -307,6 +309,9 @@ function parseDirectComm(raw: unknown): { direct_comm?: OverlayDirectComm } {
   }
   if (dc.executor === 'robot' || dc.executor === 'fleet') out.executor = dc.executor;
   if (typeof dc.retries === 'number' && Number.isInteger(dc.retries) && dc.retries > 0) out.retries = dc.retries;
+  if (typeof dc.pause_limit_s === 'number' && Number.isInteger(dc.pause_limit_s) && dc.pause_limit_s > 0) {
+    out.pause_limit_s = dc.pause_limit_s;
+  }
   if (typeof dc.protocol_name === 'string') out.protocol_name = dc.protocol_name;
   if (typeof dc.protocol_medium === 'string') out.protocol_medium = dc.protocol_medium;
   if (typeof dc.protocol_version === 'number') out.protocol_version = dc.protocol_version;

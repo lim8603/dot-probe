@@ -1466,6 +1466,11 @@ export function PortCard({
               <CardValue dim={false}>{t('port.retriesCount', { count: port.direct_comm.retries })}</CardValue>
             </Row>
           ) : null}
+          {port.direct_comm?.pause_limit_s ? (
+            <Row label={t('port.pauseLimit')}>
+              <CardValue dim={false}>{`${port.direct_comm.pause_limit_s}s`}</CardValue>
+            </Row>
+          ) : null}
           {/* The comm id matters only with an RF protocol; with IR, facing each other is the address. */}
           {ownerMedium === 'RF' && commIdRow}
           {timeoutRows.length > 0 && (

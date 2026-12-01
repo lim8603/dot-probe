@@ -803,6 +803,8 @@
     "retries": "重试次数",
     "retriesHelp": "移载开始前失败时从头重来的次数（0 = 不重试）。是否安全取决于设备，且仅在能读取设备物料传感器的协议中使用。",
     "retriesCount": "{{count}} 次",
+    "pauseLimit": "暂停上限",
+    "pauseLimitHelp": "设备发出暂停时，一个阶段可被暂停的最长时间；超过即该阶段超时。留空则使用机器人自身的上限。",
     "commIdRfOnly": "仅 RF 协议使用"
   },
   "cellArray": {
