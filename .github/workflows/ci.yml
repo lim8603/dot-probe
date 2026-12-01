@@ -165,17 +165,20 @@ jobs:
         run: cargo build --workspace
 
       - name: Test
-        run: cargo test --workspace
+        run: cargo test --workspace --no-fail-fast
 
       - name: Test (server edges)
+        # Runs after a failed `Test` too: one failing test must not hide what
+        # the edges would have found.
+        if: ${{ !cancelled() }}
         run: |
-          cargo test -p probe-fleet-server --features serve
-          cargo test -p probe-order-sim-server --features serve
+          cargo test -p probe-fleet-server --features serve --no-fail-fast
+          cargo test -p probe-order-sim-server --features serve --no-fail-fast
           # The agent's serve edge (discovery sockets, mDNS, the control surface)
           # is tested only here: its `lower_axis` suite declares
           # `required-features = ["serve"]`, so `--workspace` above does not even
           # build it.
-          cargo test -p probe-agent-server --features serve
+          cargo test -p probe-agent-server --features serve --no-fail-fast
 
   # ── Solution integration (real database) ───────────────────────────
   # The matrix above runs `cargo test --workspace`, which *reaches* the Solution
@@ -268,7 +271,7 @@ jobs:
           PROBE_TEST_MDNS: "1"
           PROBE_REQUIRE_DB: "1"
           CARGO_PROFILE_TEST_DEBUG: "0"
-        run: cargo test -p probe-solution-server --tests
+        run: cargo test -p probe-solution-server --tests --no-fail-fast
 
       # The `df` above runs before the cache restore, so it says nothing about
       # the state the linker met. This one does, and `always()` keeps it on the
