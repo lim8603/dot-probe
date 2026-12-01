@@ -11668,6 +11668,24 @@ impl FleetCore {
         if left.is_empty() || self.charge_assignments.is_empty() {
             return Vec::new();
         }
+        // Most ticks none is charging past the release mark: with work left
+        // over, one that reaches it is let go the tick it does. Nothing more
+        // is worked out then.
+        let ready = |input: &RobotInput| {
+            self.charge_assignments
+                .get(&input.robot_id)
+                .is_some_and(|cycle| {
+                    !cycle.for_work
+                        && cycle.stage == ChargeStage::Charging
+                        && input.battery.is_finite()
+                        && input.battery >= self.release_for_work_soc
+                        && !input.silent
+                        && !input.tripped
+                })
+        };
+        if !inputs.iter().any(ready) {
+            return Vec::new();
+        }
         let docks = self.wanted_docks();
         let payloads = self.wanted_payloads();
         let can = |caps: &Capabilities, task: &TaskView| {
@@ -11676,42 +11694,35 @@ impl FleetCore {
                 .all(|cap| caps.has(cap.as_str()))
         };
         let waiting: Vec<Capabilities> = self
-            .robot_views(inputs, true)
+            .robot_views_of(inputs, true, &docks, &payloads, |input| {
+                self.callable_from_wait(input.robot_id, inputs)
+            })
             .into_iter()
-            .filter(|r| self.callable_from_wait(r.robot_id, inputs))
             .map(|r| r.capabilities)
             .collect();
         let mut freeing: Vec<Capabilities> = Vec::new();
         let mut charging: Vec<(Uuid, f64, Capabilities)> = Vec::new();
         for input in inputs {
-            let Some(cycle) = self.charge_assignments.get(&input.robot_id) else {
-                continue;
-            };
-            let caps = self.work_capabilities(input, &docks, &payloads);
-            if cycle.for_work {
-                freeing.push(caps);
-            } else if cycle.stage == ChargeStage::Charging
-                && input.battery.is_finite()
-                && input.battery >= self.release_for_work_soc
-                && !input.silent
-                && !input.tripped
+            if self
+                .charge_assignments
+                .get(&input.robot_id)
+                .is_some_and(|cycle| cycle.for_work)
             {
+                freeing.push(self.work_capabilities(input, &docks, &payloads));
+            } else if ready(input) {
+                let caps = self.work_capabilities(input, &docks, &payloads);
                 charging.push((input.robot_id, input.battery, caps));
             }
         }
-        // One that cannot back out now is not let go: the work would wait for
-        // it while another robot could be found. See `Self::may_back_out`.
-        if !charging.is_empty() {
-            let holds = self.holds_of_others(Uuid::nil(), inputs);
-            charging.retain(|(robot, _, _)| {
-                self.charging_dock_entry(*robot)
-                    .is_none_or(|entry| holds.holders_of(&entry, *robot).is_empty())
-            });
-        }
         // The fullest first.
         charging.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+        // Worked out only once a charging robot would be let go.
+        let mut holds: Option<NodeHolds> = None;
         let mut let_go = Vec::new();
         for task in left {
+            if charging.is_empty() {
+                break;
+            }
             if waiting.iter().any(|caps| can(caps, task)) {
                 continue;
             }
@@ -11719,9 +11730,12 @@ impl FleetCore {
                 freeing.swap_remove(at);
                 continue;
             }
-            if let Some(at) = charging.iter().position(|(_, _, caps)| can(caps, task)) {
+            while let Some(at) = charging.iter().position(|(_, _, caps)| can(caps, task)) {
                 let (robot, soc, _) = charging.remove(at);
-                let_go.push((robot, soc, task.task_id));
+                if self.backs_out_now(robot, inputs, &mut holds) {
+                    let_go.push((robot, soc, task.task_id));
+                    break;
+                }
             }
         }
         let now_ms = self.clock.sim_time_ms();
@@ -11748,6 +11762,26 @@ impl FleetCore {
             });
         }
         interrupts
+    }
+
+    /// Whether charging `robot` can back out of its charger now. One that
+    /// cannot is not let go for work: the work would wait for it while another
+    /// robot could be found (see `Self::may_back_out`). `holds` is worked out
+    /// on first need and kept for the next robot asked about.
+    fn backs_out_now(
+        &mut self,
+        robot: Uuid,
+        inputs: &[RobotInput],
+        holds: &mut Option<NodeHolds>,
+    ) -> bool {
+        let Some(entry) = self.charging_dock_entry(robot) else {
+            return true;
+        };
+        let holds = match holds {
+            Some(holds) => holds,
+            None => holds.insert(self.holds_of_others(Uuid::nil(), inputs)),
+        };
+        holds.holders_of(&entry, robot).is_empty()
     }
 
     /// Whether `robot`, on its way to a wait node, can be called back for work
@@ -19748,14 +19782,28 @@ impl FleetCore {
     /// gathers them, and with `waiting` also those on their way to a wait node,
     /// which can be called back for it (ADR-095).
     fn robot_views(&self, inputs: &[RobotInput], waiting: bool) -> Vec<RobotView> {
+        let docks = self.wanted_docks();
+        let payloads = self.wanted_payloads();
+        self.robot_views_of(inputs, waiting, &docks, &payloads, |_| true)
+    }
+
+    /// [`robot_views`](Self::robot_views) of the robots `among` keeps, with
+    /// the docks and payloads work asks for worked out already.
+    fn robot_views_of(
+        &self,
+        inputs: &[RobotInput],
+        waiting: bool,
+        docks: &[(String, Dock)],
+        payloads: &[(String, String)],
+        among: impl Fn(&RobotInput) -> bool,
+    ) -> Vec<RobotView> {
         // A held mission's robot may carry its payload: no other work. A robot
         // a finished order left carrying takes only work pinned to it.
         let mut locked = self.held_robots();
         locked.extend(self.laden.iter().copied());
-        let docks = self.wanted_docks();
-        let payloads = self.wanted_payloads();
         inputs
             .iter()
+            .filter(|input| among(input))
             // Exclude tripped robots, any robot in a fleet-managed charge cycle
             // (it is reserved for charging, not operator work), any the site
             // has taken out of service (ADR-068), and any still running work it
@@ -19782,7 +19830,7 @@ impl FleetCore {
             })
             .map(|input| RobotView {
                 robot_id: input.robot_id,
-                capabilities: self.work_capabilities(input, &docks, &payloads),
+                capabilities: self.work_capabilities(input, docks, payloads),
                 available: input.available,
             })
             .collect()
