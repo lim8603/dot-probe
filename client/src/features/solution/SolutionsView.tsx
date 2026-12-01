@@ -235,8 +235,14 @@ export default function SolutionsView() {
    * the copy chooses its own fleet and simulators. One way in for one act.
    */
   const { openCreate } = edit;
+  /**
+   * The row a copy was opened from. The source list is read once, so a solution made a moment ago
+   * may not be in it yet; the select keeps this one as an option so the field does not go blank.
+   */
+  const [cloneSource, setCloneSource] = useState<{ id: string; name: string } | null>(null);
   const openClone = useCallback(
     (source: { id: string; name: string; organization_id?: string | null }) => {
+      setCloneSource({ id: source.id, name: source.name });
       openCreate();
       form.reset({
         ...EMPTY_FORM,
@@ -531,6 +537,9 @@ export default function SolutionsView() {
                       {row.name}
                     </MenuItem>
                   ))}
+                  {cloneSource && !sources.some((row) => row.id === cloneSource.id) && (
+                    <MenuItem value={cloneSource.id}>{cloneSource.name}</MenuItem>
+                  )}
                 </TextField>
               )}
             />
