@@ -9,6 +9,7 @@ import {
   pickProtocol,
   stageTimeouts,
   withExecutor,
+  withPauseLimit,
   withRetries,
   withStageTimeouts,
 } from './equipmentPortList';
@@ -28,8 +29,9 @@ type Protocol = components['schemas']['Protocol'];
  * value highlights the row and marks it as set, and clearing the field reverts to the default.
  * See ADR-063.
  *
- * Who runs the handshake and how many times it may start over belong to the port too: whether a
- * retry is safe depends on the equipment. The fleet choice stays disabled, with its reason on the
+ * Who runs the handshake, how many times it may start over and how long one pause of the equipment
+ * may hold a stage up belong to the port too: each depends on the equipment, not the protocol. An
+ * empty pause limit leaves the robot's own. The fleet choice stays disabled, with its reason on the
  * button, because the fleet does not run a port's protocol yet and would carry none to the robot;
  * a port already saved with it still shows it and can be set back. See ADR-085.
  */
@@ -163,6 +165,33 @@ export default function PortProtocolField({
             }}
             sx={{ width: 92, flex: 'none' }}
             onChange={(event) => onChange(withRetries(value, event.target.value))}
+          />
+        </Stack>
+      )}
+
+      {value && (
+        <Stack direction="row" alignItems="center" spacing={1}>
+          <Tooltip title={t('port.pauseLimitHelp')} placement="top-start">
+            <Typography variant="caption" color="text.secondary" sx={{ flex: 1, minWidth: 0, cursor: 'help' }}>
+              {t('port.pauseLimit')}
+            </Typography>
+          </Tooltip>
+          <TextField
+            type="number"
+            placeholder={t('port.timeoutDefault')}
+            value={value.pause_limit_s ?? ''}
+            disabled={disabled}
+            slotProps={{
+              htmlInput: {
+                min: 1,
+                'aria-label': t('port.pauseLimit'),
+                'data-testid': 'port-pause-limit',
+                style: { fontSize: fs.caption, padding: '3px 6px', textAlign: 'right' },
+              },
+              input: { endAdornment: unitAdornment('s') },
+            }}
+            sx={{ width: 92, flex: 'none' }}
+            onChange={(event) => onChange(withPauseLimit(value, event.target.value))}
           />
         </Stack>
       )}

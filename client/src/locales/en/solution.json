@@ -809,6 +809,8 @@
     "retries": "Retries",
     "retriesHelp": "How many times a transfer that failed before it began starts over (0 = never). Whether that is safe depends on the equipment, and it is used only with a protocol that reads the equipment's material sensor.",
     "retriesCount": "{{count}}",
+    "pauseLimit": "Pause limit",
+    "pauseLimitHelp": "How long one pause the equipment signals may hold a stage up; past it the stage times out. Empty uses the robot's own limit.",
     "commIdRfOnly": "Used on an RF protocol only"
   },
   "cellArray": {

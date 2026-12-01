@@ -381,6 +381,14 @@ describe('equipment placement = instance reference (ADR-062)', () => {
 });
 
 describe('direct_comm (ADR-063: owned by the port)', () => {
+  it('reads the port pause limit with the protocol reference', () => {
+    const doc = parseOverlay({
+      nodes: [{ id: 'n1', position: pose(0, 0) }],
+      ports: [{ id: 'pl-A1', node_id: 'n1', equip_id: 'pl', equipment_port_id: 'A1', direct_comm: { protocol_id: 'p-1', pause_limit_s: 90 } }],
+    });
+    expect(doc.ports[0].direct_comm).toEqual({ protocol_id: 'p-1', pause_limit_s: 90 });
+  });
+
   it('reads the port protocol reference but does not save it (the instance owns it)', () => {
     const doc = parseOverlay({
       nodes: [{ id: 'n1', position: pose(0, 0) }],
