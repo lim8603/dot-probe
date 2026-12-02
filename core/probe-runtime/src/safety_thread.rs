@@ -277,6 +277,11 @@ pub struct SafetyInputs {
     /// Whether the robot has been off its fleet's broker long enough to say so:
     /// written by the fleet link, read by the safety loop.
     fleet_link_lost: std::sync::atomic::AtomicBool,
+    /// Whether the battery's level is still awaited: set from the start on a robot
+    /// whose battery is a device, until the device gives its first frame, as the
+    /// level before it is a placeholder. Written by the process and the device's
+    /// thread, read by the control loop.
+    battery_awaited: std::sync::atomic::AtomicBool,
     /// The system panel's reset button as its last read saw it, in the low two bits: 0
     /// before a read or since the panel was lost, 1 released, 2 held. The bits above
     /// count the panel's losses, wrapping, so a reader that missed a short loss still
@@ -791,6 +796,7 @@ impl SafetyInputs {
                 data_store: std::sync::atomic::AtomicU8::new(0),
                 rt_late: std::sync::atomic::AtomicBool::new(false),
                 fleet_link_lost: std::sync::atomic::AtomicBool::new(false),
+                battery_awaited: std::sync::atomic::AtomicBool::new(false),
                 reset_button: std::sync::atomic::AtomicU8::new(0),
                 panel_fitted: std::sync::atomic::AtomicBool::new(false),
                 charge_request: std::sync::atomic::AtomicU64::new(0),
@@ -1777,6 +1783,30 @@ impl SafetyInputs {
     #[must_use]
     pub fn contactor_status(&self) -> ContactorBankStatus {
         self.contactor.peek()
+    }
+
+    /// Holds the battery's level as unknown until
+    /// [`battery_reported`](Self::battery_reported): for a battery that is a device.
+    pub(crate) fn await_battery(&self) {
+        self.battery_awaited
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    /// The battery device published its first frame. Called after the frame is
+    /// published: whoever sees the level known sees the frame.
+    pub(crate) fn battery_reported(&self) {
+        self.battery_awaited
+            .store(false, std::sync::atomic::Ordering::Release);
+    }
+
+    /// The battery's state of charge, `None` while a battery device has yet to give
+    /// its first frame. Wait-free.
+    #[must_use]
+    pub fn known_battery(&self) -> Option<f32> {
+        (!self
+            .battery_awaited
+            .load(std::sync::atomic::Ordering::Acquire))
+        .then(|| self.battery_status().preferred_soc)
     }
 
     /// Scalar reader — returns the `preferred_soc` field of the

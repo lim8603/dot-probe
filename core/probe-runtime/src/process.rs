@@ -279,6 +279,9 @@ impl RobotProcess {
             timeout_ms: sets.confirm_timeout_ms(),
             loops_ms: safety_interval_ms.saturating_add(config.control_interval_ms),
         });
+        if config.robot.battery_from_device {
+            safety_handle.inputs.await_battery();
+        }
         let battery_feed = if config.robot.battery_from_device {
             safety_feeds.take_battery()
         } else {
@@ -407,6 +410,7 @@ impl RobotProcess {
         let mut meter = crate::tally::ChargeMeter::new(self.charge_flow_a);
         let first = FirstReport::default();
         let reported = first.clone();
+        let inputs = self.safety_inputs()?;
         let publish = move |bms: &mut D| {
             if let Some(frame) = bms.latest_telemetry() {
                 let hottest_cell = frame.cell_temperatures_c.iter().copied().reduce(f32::max);
@@ -425,6 +429,7 @@ impl RobotProcess {
                     bms.capabilities(),
                 ));
                 reported.mark();
+                inputs.battery_reported();
             }
         };
         Ok((publish, first))
@@ -2815,6 +2820,47 @@ mod tests {
         assert!(alarms_until(&process, |a| !a.contains(codes::BMS_COMMUNICATION_LOST)).await);
 
         process.shutdown().await.unwrap();
+    }
+
+    /// A robot whose battery is a device reports no charge until the device has given
+    /// its first frame: the level its battery starts at is a placeholder, and a fleet
+    /// that read it would see the charge fall as the first frame came in. A simulated
+    /// battery has its level from the first tick.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_battery_device_not_yet_answered_reports_no_charge() {
+        use std::sync::atomic::Ordering::Relaxed;
+
+        let mut process = RobotProcess::spawn(
+            test_process_config().with_battery_from_device(),
+            Box::new(StubLocalization::new(Pose::ORIGIN)),
+            Box::new(StubNavigation::new()),
+            Box::new(StubPerception::new()),
+        );
+        let (bms, _soc, silent) = TestBms::new();
+        silent.store(true, Relaxed);
+        process.attach_bms(bms, bms_task()).unwrap();
+        let (from, _) = control_ticks(&process);
+        assert!(robot_until(&process, || control_ticks(&process).0 >= from + 10).await);
+        assert_eq!(process.async_handle.duty_rx.borrow().battery, None);
+
+        silent.store(false, Relaxed);
+        assert!(
+            duty_until(&process, |d| d
+                .battery
+                .is_some_and(|level| (level - 0.5).abs() < 1e-6))
+            .await,
+            "the device's level once it answers"
+        );
+        process.shutdown().await.unwrap();
+
+        let simulated = RobotProcess::spawn(
+            test_process_config(),
+            Box::new(StubLocalization::new(Pose::ORIGIN)),
+            Box::new(StubNavigation::new()),
+            Box::new(StubPerception::new()),
+        );
+        assert!(duty_until(&simulated, |d| d.battery.is_some()).await);
+        simulated.shutdown().await.unwrap();
     }
 
     /// A safety scanner on a device thread whose fields the test breaches, which
