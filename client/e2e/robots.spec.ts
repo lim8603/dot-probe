@@ -77,6 +77,12 @@ test('robot model to instance master-detail, cell array and batch add', async ({
   await expect(page.getByText('자리 1 — 한 번에 하나만 싣습니다')).toBeVisible();
   await page.getByRole('switch', { name: '다중 적재' }).click();
   await expect(page.getByTestId('cell-array-cols')).toHaveValue('2');
+  // A robot's load slots stop at four levels (and eight rows and columns); typing more holds the limit.
+  await page.getByTestId('cell-array-levels').fill('9');
+  await expect(page.getByTestId('cell-array-levels')).toHaveValue('4');
+  await expect(page.getByRole('button', { name: '단 추가' })).toBeDisabled();
+  await page.getByTestId('cell-array-levels').fill('1');
+  await expect(page.getByTestId('cell-array-levels')).toHaveValue('1');
   await page.getByRole('button', { name: 'A2', exact: true }).click();
   await page.getByLabel('별칭').fill('오른쪽');
   await page.getByRole('switch', { name: '사용' }).click();

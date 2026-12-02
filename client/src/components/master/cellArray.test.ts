@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  LOAD_SLOT_LIMITS,
+  MAX_DIM,
   cellMatrix,
+  dimLimit,
   cellsByLevel,
   defaultCellId,
   mergeSelection,
@@ -197,5 +200,18 @@ describe('flattening the grid into one matrix', () => {
   it('an additive selection keeps order without duplicates; a plain one replaces', () => {
     expect(mergeSelection(['A1', 'B1'], ['B1', 'C1'], true)).toEqual(['A1', 'B1', 'C1']);
     expect(mergeSelection(['A1', 'B1'], ['C1'], false)).toEqual(['C1']);
+  });
+});
+
+describe('dimLimit', () => {
+  it('holds a robot\'s load slots to eight rows and columns and four levels', () => {
+    expect(dimLimit('rows', LOAD_SLOT_LIMITS)).toBe(8);
+    expect(dimLimit('cols', LOAD_SLOT_LIMITS)).toBe(8);
+    expect(dimLimit('levels', LOAD_SLOT_LIMITS)).toBe(4);
+  });
+
+  it('leaves an equipment port array at the drawing limit', () => {
+    expect(dimLimit('rows')).toBe(MAX_DIM);
+    expect(dimLimit('levels')).toBe(MAX_DIM);
   });
 });
