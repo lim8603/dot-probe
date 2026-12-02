@@ -288,11 +288,14 @@ export function RobotStateChips({
   robot,
   onDark = false,
   namesAutomatic = false,
+  wrap = false,
 }: {
   robot: Robot;
   onDark?: boolean;
   /** Names automatic too ({@link soloModeMark}), where this robot is the only one in view. */
   namesAutomatic?: boolean;
+  /** Lets the marks run onto a second line on a narrow row instead of pushing the row wider. */
+  wrap?: boolean;
 }) {
   const { t } = useTranslation('fleet');
   const theme = useTheme();
@@ -320,7 +323,15 @@ export function RobotStateChips({
     whiteSpace: 'nowrap',
   } as const;
   return (
-    <Stack direction="row" alignItems="center" spacing={1} sx={{ flex: 'none' }}>
+    <Stack
+      direction="row"
+      alignItems="center"
+      spacing={1}
+      useFlexGap
+      flexWrap={wrap ? 'wrap' : 'nowrap'}
+      data-robot-state-chips
+      sx={{ flex: 'none', rowGap: 0.5 }}
+    >
       {!inService && (
         <Box component="span" data-robot-unavailable sx={{ ...tag, ...dashed }}>
           {t('override.unavailable')}

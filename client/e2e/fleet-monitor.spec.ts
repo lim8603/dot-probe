@@ -1612,9 +1612,18 @@ test('monitor view - the selected robot planned route and zone occupancy reach t
   await expect(pathToggle).toBeVisible();
   await page.keyboard.press('Escape');
 
+  // The popup head runs in two lines: the name with close, then the robot's marks below.
+  const head = page.locator('[data-popup-head]');
+  const closeBox = await head.getByRole('button').first().boundingBox();
+  const chipsBox = await head.locator('[data-robot-state-chips]').boundingBox();
+  expect(closeBox && chipsBox && chipsBox.y >= closeBox.y + closeBox.height - 1).toBe(true);
+
   // Following the robot, its task card reads the drive from where it began to where it goes, with the
-  // destination the largest word.
-  await page.locator('[data-popup-follow]').click();
+  // destination the largest word. The wheel zoom above moved the popup with its robot, and a popup
+  // keeps to its robot rather than panning back, so its foot may now sit under the rewind bar: the
+  // follow button is pressed from the keyboard.
+  await page.locator('[data-popup-follow]').focus();
+  await page.keyboard.press('Enter');
   await expect(page.locator('[data-navigation-task]')).toHaveAttribute('data-navigation-task', 'moving');
   await expect(page.locator('[data-navigation-origin]')).toHaveText('출발 P1 →');
   await expect(page.locator('[data-navigation-destination]')).toHaveText('P2');
