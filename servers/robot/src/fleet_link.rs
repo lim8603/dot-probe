@@ -69,12 +69,12 @@ use probe_fleet_interface::handover::{
 use probe_fleet_interface::types::capability;
 use probe_fleet_interface::{
     BUSY, CANCELLED, EMERGENCY_STOP, FAULT, INITIALIZING, LAYOUT_MISMATCH, NO_HANDOVER,
-    NOT_AUTOMATIC, alarm_refusal,
+    NOT_AUTOMATIC, SystemResetRefusal, SystemResetRefusalReason, alarm_refusal,
 };
 use probe_fleet_interface_conduit::{
     announce_to_pb, door_failure_to_pb, doors_from_pb, doors_left_open_to_pb, drive_limits_to_pb,
     equipment_from_pb, handshake_to_pb, init_from_pb, load_to_pb, pb, self_check_to_pb,
-    sync_from_pb,
+    sync_from_pb, system_reset_refusals_to_pb,
 };
 use probe_robot::admission::{self, Refusal};
 use probe_robot::alarm::PIO_STAGES;
@@ -151,6 +151,8 @@ pub struct Observed<'a> {
     pub alarm_params: Option<&'a crate::alarm_params::AlarmParams>,
     /// The robot's wireless link as last read; `None` when nothing reads it.
     pub link: Option<&'a pb::LinkReport>,
+    /// The robot took a system reset and its process is ending for it.
+    pub ending_for_system_reset: bool,
 }
 
 /// What the robot is to do to itself on the fleet's word.
@@ -485,6 +487,11 @@ pub struct Link {
     door: Option<(Run, std::sync::Arc<std::sync::atomic::AtomicBool>)>,
     /// Doors left open behind the robot that no state frame has carried yet.
     left_open: Vec<DoorLeftOpen>,
+    /// System resets the robot refused that no state frame has carried yet. Not
+    /// kept across a restart: the next boot numbers its own from 1.
+    reset_refusals: Vec<SystemResetRefusal>,
+    /// How many system resets this boot refused, which numbers the next.
+    resets_refused: u32,
     /// How far along the route of the take it is on the fleet lets the robot drive;
     /// `None` = the whole route, as a fleet that does not release sends it.
     released: Option<Released>,
@@ -525,6 +532,8 @@ impl Link {
             progress: None,
             door: None,
             left_open: Vec::new(),
+            reset_refusals: Vec::new(),
+            resets_refused: 0,
             released: None,
             door_spans: Vec::new(),
             last_failure: None,
@@ -644,9 +653,8 @@ impl Link {
             counters_revision: seen.counters_revision,
             last_failure: self.last_failure.clone(),
             link: seen.link.cloned(),
-            // TODO: report the runtime's system reset refusals and the ending of one it took.
-            system_reset_refusals: Vec::new(),
-            ending_for_system_reset: false,
+            system_reset_refusals: system_reset_refusals_to_pb(&self.reset_refusals),
+            ending_for_system_reset: seen.ending_for_system_reset,
         }
     }
 
@@ -1723,6 +1731,40 @@ impl Link {
     /// fleet raises a door's alarm once per task, however often it is named.
     pub fn doors_left_open_again(&mut self, doors: Vec<DoorLeftOpen>) {
         self.left_open.splice(..0, doors);
+    }
+
+    /// The robot refused a system reset a person asked for at its panel: the next
+    /// state frame names it and why, numbered after the ones this boot refused
+    /// before. See ADR-090.
+    pub fn refused_system_reset(&mut self, reason: probe_robot::system_reset::SystemResetRefusal) {
+        use probe_robot::system_reset::SystemResetRefusal as Refused;
+        self.resets_refused = self.resets_refused.saturating_add(1);
+        self.reset_refusals.push(SystemResetRefusal {
+            seq: self.resets_refused,
+            reason: match reason {
+                Refused::Moving => SystemResetRefusalReason::Moving,
+                Refused::AutomaticWithNothingToRecover => {
+                    SystemResetRefusalReason::AutomaticWithNothingToRecover
+                }
+                Refused::NoAgent => SystemResetRefusalReason::NoAgent,
+            },
+        });
+    }
+
+    /// The first `count` refused system resets went out on a state frame. Returns
+    /// them, for [`system_reset_refusals_again`](Self::system_reset_refusals_again)
+    /// should the link turn out to have dropped that frame.
+    pub fn system_reset_refusals_sent(&mut self, count: usize) -> Vec<SystemResetRefusal> {
+        self.reset_refusals
+            .drain(..count.min(self.reset_refusals.len()))
+            .collect()
+    }
+
+    /// Carries `refusals` on the next state frame again, ahead of those refused
+    /// since: the frames that took them may have been lost with the link. The
+    /// fleet notes each once by its boot and number, however often it is named.
+    pub fn system_reset_refusals_again(&mut self, refusals: Vec<SystemResetRefusal>) {
+        self.reset_refusals.splice(..0, refusals);
     }
 
     /// Take `run` drives a new piece of its route, `path` by the runtime's id, its
