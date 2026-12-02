@@ -1082,9 +1082,13 @@ mod tests {
             shutdown.clone(),
         );
 
-        // Wait until enough reads prove recovery after the error
+        // Recovery shows as reads past the failed one; a slow host only delays them,
+        // and a task that stopped reading is given up on after ten seconds.
         assert!(wait_for(|| handle.state(), DeviceState::Running, 500));
-        std::thread::sleep(Duration::from_millis(100));
+        let started = std::time::Instant::now();
+        while reads.load(Ordering::Relaxed) <= 3 && started.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
 
         let total = reads.load(Ordering::Relaxed);
         assert!(

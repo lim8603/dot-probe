@@ -816,13 +816,21 @@ fn named_pick_failing(
     // idle with no load named: only those sent from here on report after it.
     while linked.states.try_recv().is_ok() {}
     linked.await_state("idle again", |s| s.executing_task.is_none());
-    // A frame sent after that one, not one queued from before the pick began.
-    let idle = linked.await_state("a frame on", |s| s.executing_task.is_none());
-    let source = idle
-        .drive_limits
-        .as_ref()
-        .and_then(|d| d.axes.speed_mps.as_ref())
-        .map(|limit| limit.source.clone());
+    let source = |s: &RobotStateUpdated| {
+        s.drive_limits
+            .as_ref()
+            .and_then(|d| d.axes.speed_mps.as_ref())
+            .map(|limit| limit.source.clone())
+    };
+    // A frame sent after that one, not one queued from before the pick began, and
+    // one no alarm holds slower: the report names only the lowest limit, and an
+    // alarm a slow host raises beside the load, such as a device answering late,
+    // would hide the load's.
+    let idle = linked.await_state("a frame on, no alarm lowering the speed", |s| {
+        s.executing_task.is_none()
+            && source(s) != Some(probe_fleet_interface::LimitSource::AlarmGrade)
+    });
+    let source = source(&idle);
     (failure.phase, source)
 }
 
