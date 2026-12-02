@@ -16,7 +16,7 @@
 2. `.cowork/06_evolution/project_state.md` 의 **🖌 Lux 칸** — 메인이 쓰는 지시(무엇을 · 어떤 순서로).
 3. 지금 일감의 Task 문서(첫 일감 = [TASK-247](../../04_implementation/tasks/TASK-247.md)).
 4. 화면 규칙 = `.cowork/04_implementation/frontend_ux_conventions.md`(한 줄 규칙 39 · **전문**) · `design/design-protocol.md` · 아이콘 = `design/icon-map.md`.
-5. **Master 의 화면 기준** = [`master_frontend_style.md`](master_frontend_style.md) — 규칙이 왜 생겼는지 · 규칙에 아직 없는 판단 습관 · 조각을 끝내기 전에 대 볼 목록(§4). 화면 코드를 쓰기 전에 `frontend-design` 스킬을 불러오되, 프로젝트 규칙 · 토큰 · 기존 관용구가 먼저다(Master #441).
+5. **Master 의 화면 기준** = [`master_frontend_style.md`](master_frontend_style.md) — 규칙이 왜 생겼는지 · 규칙에 아직 없는 판단 습관 · 조각을 끝내기 전에 대 볼 목록(§4). 화면 코드를 쓰기 전에 **`design-probe` 스킬**(`.claude/skills/design-probe/` · 관제실 · 다크 산업 테마 · 알람 관리 · Lovable 의 다듬기 방법)을 불러오되, 프로젝트 규칙 · 토큰 · 기존 관용구가 먼저다(Master #441 · 범용 `frontend-design` 에서 바꿈 = Master #521).
 6. 빌드 · e2e = `.cowork/04_implementation/dev_environment_guide.md` §2-5(빌드 표 · e2e 를 판 스택과 따로 띄우는 법) · §4(함정).
 
 ## 행동 계약

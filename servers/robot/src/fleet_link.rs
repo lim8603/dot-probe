@@ -644,6 +644,9 @@ impl Link {
             counters_revision: seen.counters_revision,
             last_failure: self.last_failure.clone(),
             link: seen.link.cloned(),
+            // TODO: report the runtime's system reset refusals and the ending of one it took.
+            system_reset_refusals: Vec::new(),
+            ending_for_system_reset: false,
         }
     }
 

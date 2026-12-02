@@ -76,6 +76,8 @@ mod self_check;
 /// How the MQTT stand-in robot's simulated equipment behaves at a port.
 pub use probe_handshake::Scenario as EquipmentScenario;
 pub use self_check::{self_check_from_pb, self_check_to_pb};
+mod system_reset;
+pub use system_reset::system_reset_refusals_to_pb;
 
 pub mod test_port;
 
@@ -378,6 +380,9 @@ fn from_pb_state(msg: &pb::RobotState) -> RobotStateUpdated {
     state.paused = msg.paused;
     state.load = equipment::load_from_pb(msg.load);
     state.doors_left_open = equipment::doors_left_open_from_pb(&msg.doors_left_open);
+    state.system_reset_refusals =
+        system_reset::system_reset_refusals_from_pb(&msg.system_reset_refusals);
+    state.ending_for_system_reset = msg.ending_for_system_reset;
     // A frame that does not say keeps the port's defaults, as before the handover.
     if let Some(mode) = mode_from_pb(msg.mode) {
         state.mode = mode;
@@ -765,6 +770,9 @@ pub struct ConduitRobotServer {
     /// emission. Empty until [`report_alarms`](Self::report_alarms) fills it or
     /// an emergency stop latches one.
     alarms: std::sync::Arc<std::sync::Mutex<Vec<pb::Alarm>>>,
+    /// System resets refused since the last state emission, which takes them:
+    /// each rides one frame.
+    system_reset_refusals: std::sync::Arc<std::sync::Mutex<Vec<pb::SystemResetRefusal>>>,
     /// Held still by a Pause, read at each state emission.
     paused: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// Tasks this robot ended without completing, fanned out to every
@@ -797,6 +805,7 @@ impl ConduitRobotServer {
             dispatch_rx,
             progress: std::sync::Arc::new(std::sync::Mutex::new((None, Vec::new()))),
             alarms: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+            system_reset_refusals: std::sync::Arc::default(),
             paused: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             ended: tokio::sync::broadcast::channel(16).0,
             attempt: std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0)),
@@ -848,6 +857,16 @@ impl ConduitRobotServer {
         }
         // Notify the state stream without changing the executing task — an alarm
         // report is not a task transition.
+        self.executing.send_modify(|_| {});
+    }
+
+    /// Report system resets the robot refused: the next `RobotState` emission
+    /// carries them, and the frames after it do not. Called before
+    /// [`serve`](Self::serve), the first frame a subscriber gets carries them.
+    pub fn report_system_reset_refusals(&self, refusals: Vec<pb::SystemResetRefusal>) {
+        if let Ok(mut r) = self.system_reset_refusals.lock() {
+            r.extend(refusals);
+        }
         self.executing.send_modify(|_| {});
     }
 
@@ -1111,6 +1130,7 @@ impl pb::conduit_server::Conduit for ConduitRobotServer {
         let robot_id = self.robot_id;
         let progress = self.progress.clone();
         let alarms = self.alarms.clone();
+        let refusals = self.system_reset_refusals.clone();
         let paused = self.paused.clone();
         let boot_id = self.boot_id.clone();
         let handover_boot = self.handover_boot.clone();
@@ -1147,6 +1167,10 @@ impl pb::conduit_server::Conduit for ConduitRobotServer {
                     .unwrap_or_default(),
                 wall_clock_ms: Some(wall_clock_ms()),
                 layout_active: layout.clone().map(|l| pb::LayoutSlot { layout: Some(l) }),
+                system_reset_refusals: refusals
+                    .lock()
+                    .map(|mut r| std::mem::take(&mut *r))
+                    .unwrap_or_default(),
                 ..Default::default()
             })
         });
@@ -3037,6 +3061,59 @@ mod tracer {
         assert_eq!(said.route_next, Some(2));
         assert!((said.velocity - 0.5).abs() < 1e-12, "{}", said.velocity);
         assert_eq!(from_pb_state(&pb::RobotState::default()).route_next, None);
+    }
+
+    /// The system resets a robot refused, and the one it takes, reach the fleet
+    /// as the robot sent them; a frame that says nothing carries neither.
+    #[test]
+    fn a_frame_carries_system_reset_refusals_and_the_ending_both_ways() {
+        use probe_fleet_interface::{SystemResetRefusal, SystemResetRefusalReason};
+        let refusals = vec![
+            SystemResetRefusal {
+                seq: 1,
+                reason: SystemResetRefusalReason::Moving,
+            },
+            SystemResetRefusal {
+                seq: 2,
+                reason: SystemResetRefusalReason::AutomaticWithNothingToRecover,
+            },
+            SystemResetRefusal {
+                seq: 3,
+                reason: SystemResetRefusalReason::NoAgent,
+            },
+        ];
+        let said = from_pb_state(&pb::RobotState {
+            system_reset_refusals: system_reset_refusals_to_pb(&refusals),
+            ending_for_system_reset: true,
+            ..Default::default()
+        });
+        assert_eq!(said.system_reset_refusals, refusals);
+        assert!(said.ending_for_system_reset);
+        let unsaid = from_pb_state(&pb::RobotState::default());
+        assert!(unsaid.system_reset_refusals.is_empty());
+        assert!(!unsaid.ending_for_system_reset);
+    }
+
+    /// A refusal for a reason this fleet does not know, or for none, is still a
+    /// refusal: it reads as an unknown reason, not as nothing refused.
+    #[test]
+    fn an_unknown_refusal_reason_reads_as_unknown() {
+        use probe_fleet_interface::{SystemResetRefusal, SystemResetRefusalReason};
+        let said = from_pb_state(&pb::RobotState {
+            system_reset_refusals: vec![
+                pb::SystemResetRefusal { seq: 4, reason: 99 },
+                pb::SystemResetRefusal {
+                    seq: 5,
+                    reason: pb::SystemResetRefusalReason::Unspecified.into(),
+                },
+            ],
+            ..Default::default()
+        });
+        let unknown = |seq| SystemResetRefusal {
+            seq,
+            reason: SystemResetRefusalReason::Unknown,
+        };
+        assert_eq!(said.system_reset_refusals, vec![unknown(4), unknown(5)]);
     }
 
     /// A robot that takes the connection and then answers nothing.
