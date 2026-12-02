@@ -2348,11 +2348,23 @@ mod tests {
         (handle, shutdown)
     }
 
-    /// The highest commanded speed seen within `ms`, stopping early once `enough` holds.
+    /// The highest commanded speed seen within `ms` of the loop's own time, counted in
+    /// its ticks, stopping early once `enough` holds.
+    ///
+    /// A host that runs the loop late stalls it and the loop does not make the lost
+    /// time up, so a wall-clock window would hold less of the robot's driving there.
+    /// A loop that stops ticking is given up on after a minute.
     fn peak_speed(handle: &mut ControlThreadHandle, ms: u64, enough: impl Fn(f64) -> bool) -> f64 {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+        let ticks = std::sync::Arc::clone(handle.heartbeat.ticks());
+        let started = std::time::Instant::now();
+        let from = ticks.summary().ticks;
+        let period_ms = (ticks.summary().interval_us / 1_000).max(1);
+        let budget = ms / period_ms;
         let mut peak = 0.0_f64;
-        while std::time::Instant::now() < deadline && !enough(peak) {
+        while ticks.summary().ticks.saturating_sub(from) < budget
+            && started.elapsed() < std::time::Duration::from_mins(1)
+            && !enough(peak)
+        {
             if let Some(m) = link(handle).motion.latest() {
                 peak = peak.max(m.speed.abs());
             }

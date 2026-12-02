@@ -92,6 +92,48 @@ pub struct Seat {
     pub events: mpsc::Receiver<RobotTaskEvent>,
     /// The layout handed over, which every task names.
     pub layout: LayoutRef,
+    /// How the robot's own time runs against the wall clock on this host.
+    pace: Pace,
+}
+
+/// How many wall seconds a second of the robot's driving takes on this host, from
+/// the frames it sends: the distance between two frames over the speed they
+/// report is the robot's time between them. A host that runs the simulator late
+/// stalls its control loop, which does not make up the lost time, so a lane takes
+/// longer than its length at speed; the seat's waits are measured in the robot's
+/// time instead and stretch by this factor, never below the wall clock.
+#[derive(Default)]
+struct Pace {
+    /// When the last frame arrived, where it stood and the speed it reported.
+    last: Option<(Instant, f64, f64, f64)>,
+    wall_s: f64,
+    robot_s: f64,
+}
+
+impl Pace {
+    /// Below this speed in m/s a frame pair's driving time is too uncertain to count.
+    const MOVING_MPS: f64 = 0.05;
+    /// The robot's seconds of driving the factor needs before it departs from one.
+    const SETTLED_S: f64 = 1.0;
+
+    fn note(&mut self, at: Instant, state: &RobotStateUpdated) {
+        if let Some((then, x, y, v)) = self.last {
+            let speed = f64::midpoint(v.abs(), state.velocity.abs());
+            if speed >= Self::MOVING_MPS {
+                self.wall_s += at.duration_since(then).as_secs_f64();
+                self.robot_s += (state.x - x).hypot(state.y - y) / speed;
+            }
+        }
+        self.last = Some((at, state.x, state.y, state.velocity));
+    }
+
+    /// `robot_time` as the wall time it takes here.
+    fn stretch(&self, robot_time: Duration) -> Duration {
+        if self.robot_s < Self::SETTLED_S {
+            return robot_time;
+        }
+        robot_time.mul_f64((self.wall_s / self.robot_s).max(1.0))
+    }
 }
 
 impl Seat {
@@ -142,6 +184,7 @@ impl Seat {
                 map: on.map.clone(),
                 hash: on.hash.clone(),
             },
+            pace: Pace::default(),
         };
         seat.await_state(simulator, "with this boot handed over", |s| {
             s.handover.handover_boot_id.as_deref() == Some(boot.as_str())
@@ -156,27 +199,29 @@ impl Seat {
         seat
     }
 
+    /// Waits up to 30 s of the robot's time ([`Pace`]) for a frame that is `wanted`.
     pub fn await_state(
         &mut self,
         simulator: &mut Simulator,
         what: &str,
         wanted: impl Fn(&RobotStateUpdated) -> bool,
     ) -> RobotStateUpdated {
-        let deadline = Instant::now() + Duration::from_secs(30);
+        let started = Instant::now();
         loop {
             assert!(
                 simulator.child.try_wait().expect("child").is_none(),
                 "robot-sim-serve exited"
             );
             assert!(
-                Instant::now() <= deadline,
+                started.elapsed() <= self.pace.stretch(Duration::from_secs(30)),
                 "robot {}: no state {what} arrived",
                 self.id
             );
-            if let Ok(state) = self.states.recv_timeout(Duration::from_millis(200))
-                && wanted(&state)
-            {
-                return state;
+            if let Ok(state) = self.states.recv_timeout(Duration::from_millis(200)) {
+                self.pace.note(Instant::now(), &state);
+                if wanted(&state) {
+                    return state;
+                }
             }
         }
     }
@@ -198,17 +243,20 @@ impl Seat {
     }
 
     /// Waits for task `task` to end and returns how: `Ok` with the state the robot
-    /// reports done, or the failure event. Every state frame on the way is handed
-    /// to `seen`.
+    /// reports done, or the failure event, within a minute of the robot's time.
+    /// Every state frame on the way is handed to `seen`.
     pub fn ended(
         &mut self,
         simulator: &mut Simulator,
         task: Uuid,
         mut seen: impl FnMut(&RobotStateUpdated),
     ) -> Result<RobotStateUpdated, RobotTaskEvent> {
-        let deadline = Instant::now() + Duration::from_mins(1);
+        let started = Instant::now();
         loop {
-            assert!(Instant::now() <= deadline, "task {task} did not end");
+            assert!(
+                started.elapsed() <= self.pace.stretch(Duration::from_mins(1)),
+                "task {task} did not end"
+            );
             while let Ok(event) = self.events.try_recv() {
                 if matches!(&event, RobotTaskEvent::TaskFailed { task_id, .. } if *task_id == task)
                 {
