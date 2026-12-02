@@ -38,13 +38,14 @@ import { SEED } from './seed-data';
 
 /**
  * Console warnings that mean the page drew something wrong, though every element a spec looks at
- * is there: React keys that collide (a row drawn twice or dropped), headings or blocks nested where
- * HTML forbids them, and a MUI select holding a value none of its options has (the field reads
+ * is there: React keys that collide (a row drawn twice or dropped), elements nested or placed as a
+ * direct child where HTML forbids them, and a MUI select holding a value none of its options has (the field reads
  * blank). They print and nothing else notices, so every test fails on them.
  */
 const DRAWN_WRONG = [
   /Encountered two children with the same key/,
-  /cannot be a descendant of|cannot contain a nested|validateDOMNesting/,
+  // A wrong direct child (a row or text straight under a table) prints only the first phrase.
+  /cannot be a child of|cannot be a descendant of|cannot contain a nested|validateDOMNesting/,
   /out-of-range value/,
 ];
 

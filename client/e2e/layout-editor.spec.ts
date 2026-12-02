@@ -7,11 +7,10 @@
  * The seeded backgrounds have no published version, so the canvas floor has no tiles; the
  * checks cover OL drawing and editing the overlay in metre coordinates.
  */
-import { expect, test } from '@playwright/test';
 import type { APIRequestContext, Page } from '@playwright/test';
 
 import { apiToken, selectTool, waitForNodeHitTestable } from './helpers';
-import { forceDeletePath } from './fixtures';
+import { expect, forceDeletePath, test } from './fixtures';
 import { SEED } from './seed-data';
 
 interface SeedZone {
