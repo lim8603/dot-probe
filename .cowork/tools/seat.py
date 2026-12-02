@@ -51,6 +51,14 @@ SEATS = {
 }
 LAUNCH_AGENT = {"forge": "claude", "pulse": "claude", "lux": "claude", "sage": "codex"}
 CLOSED_MARK = "마감"
+
+
+def is_closed(title):
+    """Whether a chat name marks the chat closed: 마감 as the field right after the seat and
+    session number (`Forge #519 · 마감 · …`, `Sage · 마감 · …`). 마감 elsewhere in the name
+    describes the work, as in `Forge #521 · 300b 판정 마감`, and leaves the chat open."""
+    fields = [f.strip() for f in title.split("·")]
+    return len(fields) > 1 and fields[1] == CLOSED_MARK
 MAIL_TYPES = ["status", "question", "dispatch", "merge_ready", "handoff"]
 
 
@@ -140,7 +148,7 @@ def sessions(seat):
                     "state": a.get("state"),
                     "workspace": ws.get("displayName"),
                     "title": title,
-                    "closed": CLOSED_MARK in title,
+                    "closed": is_closed(title),
                     "updatedAt": listed.get(sid, {}).get("updatedAt", 0),
                 }
             )
