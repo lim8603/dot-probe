@@ -117,3 +117,12 @@ export function endsAtDestination(
   const picked = places.find((p) => p.id === place);
   return picked ? picked.node === plannedNode(doc, destination) : place === destination;
 }
+
+/**
+ * The start the follow view's task card shows above the destination, or `null` for none: only
+ * while the robot drives somewhere. Whether the start and the end are one place is settled by node
+ * in `routeEnds`; two places may share a name, so the names are not compared again here.
+ */
+export function shownOrigin(origin: string | null, moving: boolean): string | null {
+  return moving ? origin : null;
+}

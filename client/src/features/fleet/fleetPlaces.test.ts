@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { EMPTY_OVERLAY, type OverlayDocument, type OverlayNode } from '../layout/overlayTypes';
-import { endsAtDestination, placeLabel, plannedNode, routeEnds, standPlaces } from './fleetPlaces';
+import { EMPTY_OVERLAY, parseOverlay, type OverlayDocument, type OverlayNode } from '../layout/overlayTypes';
+import { endsAtDestination, placeLabel, plannedNode, routeEnds, shownOrigin, standPlaces } from './fleetPlaces';
 import { toOverrideMap, type SolutionOverride } from './useSolutionOverrides';
 
 const node = (id: string, x: number, extra: Partial<OverlayNode> = {}): OverlayNode => ({
@@ -146,5 +146,28 @@ describe('placeLabel', () => {
   it('keeps the id when the place is not in the layout, or there is no layout', () => {
     expect(placeLabel(doc, 'gone')).toBe('gone');
     expect(placeLabel(null, 'P-4')).toBe('P-4');
+  });
+});
+
+describe('shownOrigin', () => {
+  it('shows the start of a drive between two places that share a name', () => {
+    const doc = parseOverlay({
+      nodes: [
+        { id: 'N1', position: { x: 0, y: 0, theta: 0 } },
+        { id: 'N2', position: { x: 5, y: 0, theta: 0 } },
+      ],
+      ports: [
+        { id: 'P1', node_id: 'N1', label: '투입' },
+        { id: 'P2', node_id: 'N2', label: '투입' },
+      ],
+    });
+    const ends = routeEnds(doc, ['N1', 'N2']);
+    expect(ends).toEqual({ from: '투입', to: '투입' });
+    expect(shownOrigin(ends.from, true)).toBe('투입');
+  });
+
+  it('shows nothing while the robot is not driving or the route has no separate start', () => {
+    expect(shownOrigin('P1', false)).toBeNull();
+    expect(shownOrigin(null, true)).toBeNull();
   });
 });

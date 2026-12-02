@@ -12,6 +12,7 @@ import type { LiveDriveLimits } from './driveLimitsLive';
 import { DASHBOARD_CONTAINER, RobotDashboard, RobotStateChips } from './RobotDashboard';
 import NearestNodeBand from './NearestNodeBand';
 import { modeIsTrustworthy } from './robotStatus';
+import { shownOrigin } from './fleetPlaces';
 import type { NearestNode } from './nearestNode';
 
 /** A place name that may break after its hyphens and underscores first, where its parts join. */
@@ -45,7 +46,7 @@ function TaskCard({
   const { t } = useTranslation('fleet');
   const redirected = redirectPlace !== null;
   const moving = redirected || (robot.route.length > 0 && destination !== null);
-  const from = moving && origin !== null && origin !== (redirected ? redirectPlace : destination) ? origin : null;
+  const from = shownOrigin(origin, moving);
   const main = redirected
     ? redirectPlace
     : moving
