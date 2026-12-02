@@ -106,7 +106,9 @@
     "deleteTitle": "Confirm deletion",
     "deleteMessage": "Delete “{{name}}”?",
     "deleteCaption": "Deletion is refused while other data references it.",
-    "lastEdited": "Last edited: {{when}}"
+    "lastEdited": "Last edited: {{when}}",
+    "choose": "Choose…",
+    "chooseFirst": "Still to choose: {{fields}}"
   },
   "empty": {
     "title": "Nothing here yet",

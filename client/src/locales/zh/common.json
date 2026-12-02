@@ -106,7 +106,9 @@
     "deleteTitle": "确认删除",
     "deleteMessage": "确定删除“{{name}}”吗？",
     "deleteCaption": "如有其他数据引用，删除将被拒绝。",
-    "lastEdited": "最后修改：{{when}}"
+    "lastEdited": "最后修改：{{when}}",
+    "choose": "请选择…",
+    "chooseFirst": "尚未选择：{{fields}}"
   },
   "empty": {
     "title": "尚无任何项目",

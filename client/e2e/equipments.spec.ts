@@ -44,12 +44,15 @@ test('equipment type and instance 2-tier: generic seed, port array, dimensions, 
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByText('설비 타입 추가')).toBeVisible();
   await expect(dialog.getByText('타입 제원')).toHaveCount(0);
-  await expect(dialog.getByRole('combobox', { name: /종류/ })).toHaveText('충전기');
-
-  // Validation: a vendor type needs a manufacturer.
+  // Nothing is chosen for the user: kind and manufacturer start on "choose" and Add waits for both.
+  await expect(dialog.getByRole('combobox', { name: /종류/ })).toHaveText('고르기…');
   await dialog.getByLabel('타입 이름').fill(typeName);
-  await dialog.getByRole('button', { name: '추가', exact: true }).click();
-  await expect(dialog.getByText('벤더 타입은 제조사를 골라야 합니다')).toBeVisible();
+  const add = dialog.getByRole('button', { name: '추가', exact: true });
+  await expect(add).toBeDisabled();
+  await expect(dialog.getByText('아직 고르지 않은 칸: 종류 · 제조사')).toBeVisible();
+  await dialog.getByRole('combobox', { name: /종류/ }).click();
+  await page.getByRole('option', { name: '충전기', exact: true }).click();
+  await expect(dialog.getByText('아직 고르지 않은 칸: 제조사')).toBeVisible();
   // The manufacturer is an organization pick, not free text (ADR-030).
   await dialog.getByLabel('제조사').click();
   await page.getByRole('option', { name: SEED.organization }).click();
@@ -321,6 +324,8 @@ test('a name search typed while an inline save is out still narrows the list', a
   await page.getByRole('button', { name: '추가' }).first().click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('타입 이름').fill(typeName);
+  await dialog.getByRole('combobox', { name: /종류/ }).click();
+  await page.getByRole('option', { name: '충전기', exact: true }).click();
   await dialog.getByLabel('제조사').click();
   await page.getByRole('option', { name: SEED.organization }).click();
   await dialog.getByRole('button', { name: '추가', exact: true }).click();
@@ -369,6 +374,8 @@ test('cell grid: level and column heads, shift range, ctrl multi, drag area, bat
   const addDialog = page.getByRole('dialog');
   await expect(addDialog.getByText('설비 타입 추가')).toBeVisible();
   await addDialog.getByLabel('타입 이름').fill(typeName);
+  await addDialog.getByRole('combobox', { name: /종류/ }).click();
+  await page.getByRole('option', { name: '충전기', exact: true }).click();
   await addDialog.getByLabel('제조사').click();
   await page.getByRole('option', { name: SEED.organization }).click();
   await addDialog.getByRole('button', { name: '추가', exact: true }).click();

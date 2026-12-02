@@ -106,7 +106,9 @@
     "deleteTitle": "삭제 확인",
     "deleteMessage": "‘{{name}}’을(를) 삭제할까요?",
     "deleteCaption": "다른 데이터가 참조 중이면 삭제가 거부됩니다.",
-    "lastEdited": "마지막 수정: {{when}}"
+    "lastEdited": "마지막 수정: {{when}}",
+    "choose": "고르기…",
+    "chooseFirst": "아직 고르지 않은 칸: {{fields}}"
   },
   "empty": {
     "title": "아직 등록된 항목이 없습니다",

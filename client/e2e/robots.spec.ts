@@ -33,8 +33,11 @@ test('robot model to instance master-detail, cell array and batch add', async ({
   await page.getByRole('button', { name: '추가' }).click();
   await expect(dialog.getByText('로봇 모델 추가')).toBeVisible();
   await dialog.getByLabel('모델명').fill(model);
-  // Kind is a single combo, defaulting to AMR.
-  await expect(dialog.getByRole('combobox', { name: /로봇 종류/ })).toHaveText('AMR');
+  // Kind is a single combo that starts on "choose"; Add waits until it and the manufacturer are picked.
+  await expect(dialog.getByRole('combobox', { name: /로봇 종류/ })).toHaveText('고르기…');
+  await expect(dialog.getByRole('button', { name: '추가', exact: true })).toBeDisabled();
+  await dialog.getByRole('combobox', { name: /로봇 종류/ }).click();
+  await page.getByRole('option', { name: 'AMR', exact: true }).click();
   // The manufacturer is an organization pick, not free text (ADR-030).
   await dialog.getByLabel('제조사').click();
   await page.getByRole('option', { name: SEED.organization }).click();

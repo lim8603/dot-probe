@@ -196,6 +196,7 @@
       "propertiesJson": "Must be a JSON object",
       "specRequired": "This field is required",
       "specNumber": "Numbers only",
+      "kindRequired": "Pick a kind",
       "manufacturerRequired": "Pick a manufacturer for a vendor type",
       "positive": "Enter a whole number above 0"
     },
