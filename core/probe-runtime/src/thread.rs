@@ -761,8 +761,9 @@ mod tests {
         timer.wait(started);
         let after = stats.summary();
         assert_eq!(after.overruns, s.overruns, "no overrun for the pause");
-        assert_eq!(after.response.samples, 4, "no response across the pause");
-        assert!(after.response.max_us < 20_000, "{after:?}");
+        // Compared with the ticks before the pause, not with the pause's length: a
+        // host that wakes the thread late has already put that lateness in them.
+        assert_eq!(after.response, s.response, "no response across the pause");
     }
 
     /// Deadlines are arithmetic, so assert the arithmetic: measuring sleeps
