@@ -36,10 +36,10 @@ test('add background: blank v1, version table, edit description, value binding, 
 
   const dialog = page.getByRole('dialog');
 
-  // Add = source file or blank background; name and size are required.
+  // Add = one file field; with no file the background is blank, and name and size are required.
   await page.getByRole('button', { name: '추가' }).click();
   await expect(dialog.getByText('배경 추가')).toBeVisible();
-  await dialog.getByRole('radio', { name: '빈 배경' }).click();
+  await expect(dialog.getByRole('radio')).toHaveCount(0);
   // Add stays disabled until name and size are filled.
   await expect(dialog.getByRole('button', { name: '추가' })).toBeDisabled();
 
@@ -270,6 +270,13 @@ test('add background: PNG skips the mapping step and publishes with a scale', as
   // An image has no unit, so the size locks in pixels (drawing units).
   await expect(dialog.getByLabel('폭 (도면 단위)')).toHaveValue('400.0');
   await expect(dialog.getByLabel('높이 (도면 단위)')).toHaveValue('200.0');
+  // Taking the file out with its X turns the dialog back to a blank background, and picking it again returns.
+  await dialog.getByRole('button', { name: '파일 빼기' }).click();
+  await expect(dialog.getByText('site-plan.png')).toHaveCount(0);
+  await expect(dialog.getByLabel('폭 (m)')).toBeEnabled();
+  await expect(dialog.getByRole('button', { name: '추가', exact: true })).toBeVisible();
+  await dialog.getByTestId('background-file-input').setInputFiles(fixture);
+  await expect(dialog.getByLabel('폭 (도면 단위)')).toHaveValue('400.0');
   await dialog.getByRole('button', { name: '다음' }).click();
 
   // The wizard goes straight to the CRS; the stepper has no mapping step at all.

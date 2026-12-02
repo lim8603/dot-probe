@@ -92,7 +92,8 @@
     "file": {
       "pick": "파일 선택",
       "none": "선택된 파일이 없습니다",
-      "replace": "교체"
+      "replace": "교체",
+      "remove": "파일 빼기"
     },
   "crud": {
     "created": "생성되었습니다.",

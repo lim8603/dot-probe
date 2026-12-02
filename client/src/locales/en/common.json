@@ -92,7 +92,8 @@
     "file": {
       "pick": "Choose file",
       "none": "No file selected",
-      "replace": "Replace"
+      "replace": "Replace",
+      "remove": "Remove file"
     },
   "crud": {
     "created": "Created.",

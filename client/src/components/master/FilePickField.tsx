@@ -1,7 +1,7 @@
 import { useRef, useState, type DragEvent } from 'react';
-import { Alert, Box, Button, FormLabel, Stack, Typography } from '@mui/material';
+import { Alert, Box, Button, FormLabel, IconButton, Stack, Tooltip, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
-import { InsertDriveFileOutlined as FileIcon, UploadFile as UploadIcon } from '../icons';
+import { Close as CloseIcon, InsertDriveFileOutlined as FileIcon, UploadFile as UploadIcon } from '../icons';
 
 /**
  * Single-file picker row: text on the left (placeholder, or the name plus `facts`) and a
@@ -19,6 +19,7 @@ export default function FilePickField({
   error,
   testId,
   onPick,
+  onClear,
 }: {
   label: string;
   required?: boolean;
@@ -35,6 +36,8 @@ export default function FilePickField({
   error?: string | null;
   testId?: string;
   onPick: (file: File) => void;
+  /** Takes the picked file out again, with an X beside Replace; without it the file can only be replaced. */
+  onClear?: () => void;
 }) {
   const { t } = useTranslation('common');
   const input = useRef<HTMLInputElement>(null);
@@ -94,6 +97,13 @@ export default function FilePickField({
           <Button variant="outlined" color="inherit" onClick={() => input.current?.click()}>
             {t('file.replace')}
           </Button>
+          {onClear && (
+            <Tooltip title={t('file.remove')}>
+              <IconButton aria-label={t('file.remove')} onClick={onClear} data-testid={testId ? `${testId}-clear` : undefined}>
+                <CloseIcon fontSize="small" />
+              </IconButton>
+            </Tooltip>
+          )}
         </Stack>
       ) : (
         <Stack direction="row" spacing={1.5} alignItems="center" sx={rowSx} {...dropProps}>
