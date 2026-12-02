@@ -252,6 +252,37 @@ describe('alarmSentence', () => {
     expect(zone).not.toContain('AMR-09');
   });
 
+  it('says why a robot refused a system reset asked for at its panel, each reason in its own words', () => {
+    for (const lng of ['ko', 'en', 'zh']) {
+      const t = tOf(lng);
+      const plain = alarmSentence(t, 'robot_system_reset_refused', {}, 'server');
+      expect(plain).not.toBe('server');
+      const reasons = ['moving', 'automatic_with_nothing_to_recover', 'no_agent'].map((variant) =>
+        alarmSentence(t, 'robot_system_reset_refused', { variant }, 'server'),
+      );
+      for (const words of reasons) {
+        expect(words).not.toBe('server');
+        expect(words).not.toBe(plain);
+      }
+      expect(new Set(reasons).size).toBe(3);
+      // A reason the console has no words for reads as the plain sentence, not the server's English.
+      expect(alarmSentence(t, 'robot_system_reset_refused', { variant: 'unknown' }, 'server')).toBe(plain);
+      expect(alarmSentence(t, 'robot_system_reset_refused', { variant: 'brand_new' }, 'server')).toBe(plain);
+    }
+    expect(alarmSentence(tOf('ko'), 'robot_system_reset_refused', { variant: 'moving' }, 'x')).toContain('움직이는 중');
+  });
+
+  it('says a robot restarts for a system reset it took, and words its silence after one as restarting', () => {
+    for (const lng of ['ko', 'en', 'zh']) {
+      const t = tOf(lng);
+      expect(alarmSentence(t, 'robot_system_reset', {}, 'server')).not.toBe('server');
+      const restarting = alarmSentence(t, 'robot_comms_lost', { variant: 'system_reset' }, 'server');
+      expect(restarting).not.toBe('server');
+      expect(restarting).not.toBe(alarmSentence(t, 'robot_comms_lost', {}, 'server'));
+    }
+    expect(alarmSentence(tOf('ko'), 'robot_comms_lost', { variant: 'system_reset' }, 'x')).toContain('시스템 리셋');
+  });
+
   it('says a robot lost while holding work keeps that work from other robots, and how long it has been', () => {
     for (const lng of ['ko', 'en', 'zh']) {
       const holding = alarmSentence(tOf(lng), 'robot_comms_lost', { variant: 'holding', after_min: '5' }, 'x');
