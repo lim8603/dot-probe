@@ -226,30 +226,32 @@ export default function RobotPopup({
 
   return (
     <Paper elevation={0} sx={{ ...mapPopover, width: 320 }}>
+      {/*
+       * Head in two lines: the name with close, then the status, mode and unavailable marks, which
+       * wrap. A long name wraps whole rather than losing its end, and close never leaves the line.
+       */}
       <Stack
-        direction="row"
-        alignItems="center"
-        justifyContent="space-between"
-        spacing={1}
-        sx={{ pl: 1.5, pr: 0.75, py: 0.75, bgcolor: 'grey.900', color: 'common.white' }}
+        spacing={0.5}
+        data-popup-head
+        sx={{ pl: 1.5, pr: 0.75, pt: 0.75, pb: 1, bgcolor: 'grey.900', color: 'common.white' }}
       >
-        <Stack direction="row" alignItems="baseline" spacing={0.75} sx={{ minWidth: 0 }}>
-          <Typography noWrap sx={{ fontSize: fs.panelTitle, fontWeight: 700 }}>
-            {robot.serialNumber ?? robot.robotId.slice(0, 8)}
-          </Typography>
-          {/* The map mark shows the kind by shape; this names it, as two arm kinds share one glyph. */}
-          {kind && (ROBOT_KINDS as readonly string[]).includes(kind) && (
-            <Typography noWrap data-popup-kind sx={{ fontSize: fs.caption, color: 'grey.400', flex: 'none' }}>
-              {tSolution(`robots.kind.${robotKindOf(kind)}`)}
+        <Stack direction="row" alignItems="flex-start" spacing={1}>
+          <Stack direction="row" alignItems="baseline" spacing={0.75} useFlexGap flexWrap="wrap" sx={{ minWidth: 0, flex: 1, pt: 0.5 }}>
+            <Typography sx={{ fontSize: fs.panelTitle, fontWeight: 700, overflowWrap: 'anywhere', minWidth: 0 }}>
+              {robot.serialNumber ?? robot.robotId.slice(0, 8)}
             </Typography>
-          )}
-        </Stack>
-        <Stack direction="row" alignItems="center" spacing={1}>
-          <RobotStateChips robot={robot} onDark />
-          <IconButton onClick={onClose} aria-label={t('popup.close')} sx={{ color: 'inherit', p: 0.875 }}>
+            {/* The map mark shows the kind by shape; this names it, as two arm kinds share one glyph. */}
+            {kind && (ROBOT_KINDS as readonly string[]).includes(kind) && (
+              <Typography noWrap data-popup-kind sx={{ fontSize: fs.caption, color: 'grey.400', flex: 'none' }}>
+                {tSolution(`robots.kind.${robotKindOf(kind)}`)}
+              </Typography>
+            )}
+          </Stack>
+          <IconButton onClick={onClose} aria-label={t('popup.close')} sx={{ color: 'inherit', p: 0.875, flex: 'none' }}>
             <CloseIcon sx={{ fontSize: 18 }} />
           </IconButton>
         </Stack>
+        <RobotStateChips robot={robot} onDark wrap />
       </Stack>
       {/*
        * Body in groups split by rules rather than boxes: the dashboard and what waits on a person,
