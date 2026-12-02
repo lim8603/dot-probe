@@ -21,8 +21,10 @@ runs a model under deploy/robot-sim that makes its start go one way:
 
 A reset that runs the same check again is a new process: robot-sim refuses a
 system reset, so a run is repeated by starting the stack again. Each run starts
-the stack fresh, then the drill at once, so it sees the robots start:
+the stack fresh, then the drill at once, so it sees the robots start; the host
+is checked first:
 
+  python deploy/drills/drill_preflight.py --models boot-normal.toml,boot-slow-device.toml
   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol -RobotModels boot-normal.toml,boot-slow-device.toml
   python deploy/drills/boot_check_drill.py --run 1
 
