@@ -333,6 +333,35 @@ impl Causes {
         link
     }
 
+    /// The link of the device `id`, when it is a virtual device fitted here.
+    #[must_use]
+    pub fn link_of(&self, id: &str) -> Option<&LinkCause> {
+        self.links.iter().find(|d| d.id == id).map(|d| &d.link)
+    }
+
+    /// Keeps the device `id` silent for `silent` from now, as a device slow to come
+    /// up after power-on, then lets it answer; a cause put on its link meanwhile
+    /// that is not silence stays. Returns `false` when `id` is no virtual device
+    /// fitted here.
+    ///
+    /// # Errors
+    /// The thread that lets the device answer again cannot start.
+    pub(crate) fn silence_at_boot(&self, id: &str, silent: Duration) -> std::io::Result<bool> {
+        let Some(link) = self.link_of(id).cloned() else {
+            return Ok(false);
+        };
+        link.set(LinkState::Silent);
+        std::thread::Builder::new()
+            .name(format!("{id}-boot-silence"))
+            .spawn(move || {
+                std::thread::sleep(silent);
+                if link.state() == LinkState::Silent {
+                    link.set(LinkState::Up);
+                }
+            })?;
+        Ok(true)
+    }
+
     /// The handle the simulated world puts what it sees in the robot's safety
     /// fields by, when the model has a virtual scanner. See ADR-101.
     #[must_use]
