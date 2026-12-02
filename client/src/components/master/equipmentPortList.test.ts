@@ -60,5 +60,8 @@ describe('port pause limit', () => {
     // Zero would fail every pause the moment it began; the server refuses it, so it is not written.
     expect(withPauseLimit({ ...base, pause_limit_s: 90 }, '0')).toEqual(base);
     expect(withPauseLimit({ ...base, pause_limit_s: 90 }, 'x')).toEqual(base);
+    // The contract holds a 32-bit count of seconds; more would fail the whole equipment save.
+    expect(withPauseLimit(base, '4294967295')).toEqual({ ...base, pause_limit_s: 4294967295 });
+    expect(withPauseLimit(base, '4294967296')).toEqual({ ...base, pause_limit_s: 4294967295 });
   });
 });
