@@ -752,6 +752,7 @@
         "any": "상관없음"
       },
       "cellHint": "칸을 누를 때마다 켜짐 → 꺼져 있어야 함 → 상관없음",
+      "cellPicksBranch": "갈래 조건 · 켜져 있어야 함",
       "roles": {
         "material": "운반물 감지",
         "pause": "일시정지",

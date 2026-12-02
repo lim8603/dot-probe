@@ -255,3 +255,16 @@ export function cycleEquipmentCell(stage: ProtocolStage, signal: string): Protoc
   delete next.expect_off;
   return off.length ? { ...next, expect_off: off } : next;
 }
+
+/** Whether a branch's first-stage cell is held on: a signal that picks the branch must be expected there. */
+export function isBranchPick(index: number, signal: string, when: readonly string[]): boolean {
+  return index === 0 && when.includes(signal);
+}
+
+/**
+ * `cycleEquipmentCell` for a branch's own stages, leaving alone a cell that picks the branch: the
+ * server refuses a branch whose first stage does not expect every `when` signal. See ADR-085.
+ */
+export function cycleBranchCell(stage: ProtocolStage, index: number, signal: string, when: readonly string[]): ProtocolStage {
+  return isBranchPick(index, signal, when) ? stage : cycleEquipmentCell(stage, signal);
+}

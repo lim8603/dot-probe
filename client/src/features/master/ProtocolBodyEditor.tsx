@@ -20,8 +20,10 @@ import {
   SIGNAL_BEHAVIORS,
   SIGNAL_ROLES,
   STAGE_ACTIONS,
+  cycleBranchCell,
   cycleEquipmentCell,
   equipmentCellOf,
+  isBranchPick,
   mapSignalNames,
   type EquipmentCell,
   type ProtocolBody,
@@ -52,6 +54,11 @@ export interface ProtocolBodyEditorProps {
   onChange?: (next: ProtocolBody) => void;
   /** A standard template's body, whose stage names show in the viewer's language. */
   system?: boolean;
+  /**
+   * On a branch's panel, the equipment signals that pick the branch: they stay on in its first
+   * stage, held there rather than turned, since the server refuses a branch without them.
+   */
+  branchWhen?: readonly string[];
 }
 
 /**
@@ -65,7 +72,7 @@ export interface ProtocolBodyEditorProps {
  * references); the editor only makes impossible states unrepresentable, such as toggling the same
  * name twice.
  */
-export default function ProtocolBodyEditor({ body, onChange, system }: ProtocolBodyEditorProps) {
+export default function ProtocolBodyEditor({ body, onChange, system, branchWhen }: ProtocolBodyEditorProps) {
   const { t } = useTranslation('solution');
   const stageName = (name: string) => systemStageName(t, name, system);
   const readOnly = !onChange;
@@ -84,7 +91,8 @@ export default function ProtocolBodyEditor({ body, onChange, system }: ProtocolB
   const toggle = (direction: Direction, signal: string, index: number) => {
     if (readOnly) return;
     if (direction === 'equipment_to_robot') {
-      emit({ ...body, stages: stages.map((st, i) => (i === index ? cycleEquipmentCell(st, signal) : st)) });
+      const turn = (st: ProtocolStage) => (branchWhen ? cycleBranchCell(st, index, signal, branchWhen) : cycleEquipmentCell(st, signal));
+      emit({ ...body, stages: stages.map((st, i) => (i === index ? turn(st) : st)) });
       return;
     }
     const key = STAGE_KEY[direction];
@@ -211,24 +219,29 @@ export default function ProtocolBodyEditor({ body, onChange, system }: ProtocolB
                         const mustOff =
                           direction === 'equipment_to_robot' && equipmentCellOf(stage, signal.name) === 'off';
                         const triState = direction === 'equipment_to_robot';
-                        const name = triState
-                          ? `${signal.name} @ ${index} · ${cellWord(on ? 'on' : mustOff ? 'off' : 'any')}`
-                          : `${signal.name} @ ${index}`;
+                        // A signal that picks this branch is held on in its first stage.
+                        const held = triState && !!branchWhen && isBranchPick(index, signal.name, branchWhen);
+                        const name = held
+                          ? `${signal.name} @ ${index} · ${t('protocols.editor.cellPicksBranch')}`
+                          : triState
+                            ? `${signal.name} @ ${index} · ${cellWord(on ? 'on' : mustOff ? 'off' : 'any')}`
+                            : `${signal.name} @ ${index}`;
+                        const fixed = readOnly || held;
                         return (
                           <Box
                             component="td"
                             key={index}
                             data-protocol-cell={on ? 'on' : mustOff ? 'must-off' : 'off'}
-                            aria-label={readOnly ? name : undefined}
-                            sx={{ width: CELL, height: CELL - 6, p: 0.25, cursor: readOnly ? 'default' : 'pointer' }}
+                            aria-label={fixed ? name : undefined}
+                            sx={{ width: CELL, height: CELL - 6, p: 0.25, cursor: fixed ? 'default' : 'pointer' }}
                           >
                             {/* The button fills the cell; the cell itself keeps its place in the table.
                                 Read-only, the box has no role, so the name sits on the cell instead.
                                 Three states do not fit aria-pressed, so the state is in the name. */}
                             <Box
-                              {...buttonProps(readOnly ? undefined : () => toggle(direction, signal.name, index))}
-                              aria-pressed={readOnly || triState ? undefined : on}
-                              aria-label={readOnly ? undefined : name}
+                              {...buttonProps(fixed ? undefined : () => toggle(direction, signal.name, index))}
+                              aria-pressed={fixed || triState ? undefined : on}
+                              aria-label={fixed ? undefined : name}
                               sx={{
                                 ...FOCUS_RING,
                                 height: '100%',

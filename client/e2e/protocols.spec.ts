@@ -238,6 +238,20 @@ test('bidirectional protocol - common opening plus branch grids, and branches ca
   expect(made.body.branches?.map((b) => b.key).sort()).toEqual(['load', 'transfer']);
   // A branch that arrives with no stages makes the protocol invalid.
   expect(made.body.branches?.every((b) => b.stages.length > 0 && b.when.length > 0)).toBe(true);
+
+  // Editing, a signal that picks a branch is held on in the branch's first stage: the server refuses
+  // a branch whose first stage does not expect it, so the cell cannot be turned.
+  await page.getByTestId('detail-edit').click();
+  const firstBranch = page.locator('[data-protocol-editor="editable"]').nth(1);
+  await firstBranch.getByRole('button', { name: '설비 → 로봇' }).click();
+  const pick = made.body.branches![0].when[0];
+  const held = firstBranch.locator(`[data-protocol-signal="${pick}"] td[data-protocol-cell]`).first();
+  await expect(held).toHaveAttribute('data-protocol-cell', 'on');
+  await expect(held).toHaveAttribute('aria-label', new RegExp('갈래 조건'));
+  await expect(held.getByRole('button')).toHaveCount(0);
+  await held.click();
+  await expect(held).toHaveAttribute('data-protocol-cell', 'on');
+  await expect(page.getByTestId('edit-toggle-save')).toBeDisabled();
 });
 
 /**

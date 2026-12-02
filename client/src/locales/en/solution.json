@@ -752,6 +752,7 @@
         "any": "Either"
       },
       "cellHint": "Each press turns a cell on, then must be off, then either",
+      "cellPicksBranch": "Picks this branch · must be on",
       "roles": {
         "material": "Payload present",
         "pause": "Pause",
