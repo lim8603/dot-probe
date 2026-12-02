@@ -2181,34 +2181,69 @@ mod tests {
         }
     }
 
-    /// Waits up to five seconds for the raised alarms to satisfy `check`.
+    /// How long, in the robot's time, a test waits for its control loop to show an
+    /// outcome.
+    const ROBOT_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+    /// The wall time after which a control loop that stopped ticking is given up on.
+    const STALLED_WAIT: std::time::Duration = std::time::Duration::from_mins(1);
+
+    /// How many times the control loop has ticked so far, and its period.
+    fn control_ticks(process: &RobotProcess) -> (u64, std::time::Duration) {
+        let (_, stats) = process
+            .tick_stats()
+            .into_iter()
+            .find(|(name, _)| name == "ControlThread")
+            .expect("every process runs a control loop");
+        let summary = stats.summary();
+        (
+            summary.ticks,
+            std::time::Duration::from_micros(summary.interval_us),
+        )
+    }
+
+    /// Waits up to [`ROBOT_WAIT`] of the robot's time for `check`, counted in the
+    /// control loop's ticks rather than on the wall clock.
+    ///
+    /// A host that runs the loop late stalls it, and the loop does not make the
+    /// lost time up, so on a slow host the robot takes longer than its own time to
+    /// get anywhere; a wall-clock bound fails a robot that is only slow there. A
+    /// loop that stops ticking altogether is given up on after [`STALLED_WAIT`].
+    async fn robot_until(process: &RobotProcess, mut check: impl FnMut() -> bool) -> bool {
+        let started = std::time::Instant::now();
+        let (from, period) = control_ticks(process);
+        let period = if period.is_zero() {
+            std::time::Duration::from_millis(20)
+        } else {
+            period
+        };
+        let budget = u64::try_from(ROBOT_WAIT.as_micros() / period.as_micros()).unwrap_or(u64::MAX);
+        loop {
+            if check() {
+                return true;
+            }
+            let (ticks, _) = control_ticks(process);
+            if ticks.saturating_sub(from) >= budget || started.elapsed() >= STALLED_WAIT {
+                return false;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    }
+
+    /// Waits up to [`ROBOT_WAIT`] for the raised alarms to satisfy `check`.
     async fn alarms_until(
         process: &RobotProcess,
         check: impl Fn(&probe_robot::ActiveAlarms) -> bool,
     ) -> bool {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while std::time::Instant::now() < deadline {
-            if check(&process.async_handle.alarms_rx.borrow()) {
-                return true;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
-        false
+        robot_until(process, || check(&process.async_handle.alarms_rx.borrow())).await
     }
 
-    /// Waits up to five seconds for the published duty to satisfy `check`.
+    /// Waits up to [`ROBOT_WAIT`] for the published duty to satisfy `check`.
     async fn duty_until(
         process: &RobotProcess,
         check: impl Fn(&crate::control_thread::DutySample) -> bool,
     ) -> bool {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while std::time::Instant::now() < deadline {
-            if check(&process.async_handle.duty_rx.borrow()) {
-                return true;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
-        false
+        robot_until(process, || check(&process.async_handle.duty_rx.borrow())).await
     }
 
     use probe_robot::runtime::RuntimeEvent;
@@ -2227,6 +2262,8 @@ mod tests {
         pressed: std::sync::Arc<std::sync::atomic::AtomicBool>,
         /// The panel fails every read and connect while set.
         failing: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        /// How many of the panel's reads found the button held.
+        held_reads: std::sync::Arc<std::sync::atomic::AtomicU64>,
     }
 
     impl TestButton {
@@ -2260,11 +2297,16 @@ mod tests {
             if self.button.failing() {
                 return Err(TestButton::lost());
             }
-            self.inner.set_pressed(Some(
+            let pressed = self
+                .button
+                .pressed
+                .load(std::sync::atomic::Ordering::Relaxed);
+            self.inner.set_pressed(Some(pressed));
+            if pressed {
                 self.button
-                    .pressed
-                    .load(std::sync::atomic::Ordering::Relaxed),
-            ));
+                    .held_reads
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
             Ok(())
         }
         fn write(&mut self) -> Result<(), DeviceError> {
@@ -2298,10 +2340,12 @@ mod tests {
         }
     }
 
-    /// A process with a panel whose long press is 300 ms; `agent` says an agent starts
-    /// the server again. Returns the process, the button and the event receiver.
+    /// A process with a panel whose long press is `long_press_ms`; `agent` says an
+    /// agent starts the server again. Returns the process, the button and the event
+    /// receiver.
     async fn with_panel(
         agent: bool,
+        long_press_ms: u64,
     ) -> (
         RobotProcess,
         TestButton,
@@ -2309,7 +2353,7 @@ mod tests {
     ) {
         let mut process = RobotProcess::spawn(
             test_process_config().with_system_reset(crate::SystemResetConfig {
-                long_press_ms: 300,
+                long_press_ms,
                 agent,
             }),
             Box::new(StubLocalization::new(Pose::ORIGIN)),
@@ -2346,6 +2390,26 @@ mod tests {
         TestButton::set(&button.pressed, false);
     }
 
+    /// Presses the button and lets it go once the control loop has seen it held: the
+    /// panel has read it down twice, so the first read has reached the loop's inputs
+    /// (a read is counted before it is stored), and the loop has ticked twice since,
+    /// the first of which may have begun before that. A press held for a set time
+    /// instead can fall between two ticks of a loop that a slow host runs late.
+    async fn tap(process: &RobotProcess, button: &TestButton) {
+        TestButton::set(&button.pressed, true);
+        let read = robot_until(process, || {
+            button.held_reads.load(std::sync::atomic::Ordering::Relaxed) >= 2
+        })
+        .await;
+        assert!(read, "the panel never read the button held");
+        let (from, _) = control_ticks(process);
+        assert!(
+            robot_until(process, || control_ticks(process).0 >= from + 2).await,
+            "the control loop stopped"
+        );
+        TestButton::set(&button.pressed, false);
+    }
+
     /// The next system-reset event within two seconds.
     async fn system_reset_event(
         events: &mut tokio::sync::broadcast::Receiver<RuntimeEvent>,
@@ -2370,7 +2434,8 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_short_press_of_the_reset_button_resets_the_alarms() {
-        let (process, button, _events) = with_panel(true).await;
+        // The long press is far off: how long the tap is held depends on the host.
+        let (process, button, _events) = with_panel(true, 10_000).await;
         process
             .send_command(ControlCommand::EmergencyStop)
             .await
@@ -2380,7 +2445,7 @@ mod tests {
                 == probe_robot::RobotFaultState::EmergencyStop)
             .await
         );
-        press(&button, 60).await;
+        tap(&process, &button).await;
         assert!(duty_until(&process, |d| d.fault == probe_robot::RobotFaultState::None).await);
         process.shutdown().await.unwrap();
     }
@@ -2389,7 +2454,7 @@ mod tests {
     async fn a_long_press_resets_a_robot_that_needs_recovery_and_not_one_at_work_in_automatic() {
         use probe_robot::system_reset::SystemResetRefusal;
 
-        let (process, button, mut events) = with_panel(true).await;
+        let (process, button, mut events) = with_panel(true, 300).await;
         press(&button, 500).await;
         assert!(matches!(
             system_reset_event(&mut events).await,
@@ -2425,7 +2490,7 @@ mod tests {
     /// press is timed from when it is read.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_press_the_panel_lost_asks_for_nothing_once_it_is_back() {
-        let (process, button, mut events) = with_panel(true).await;
+        let (process, button, mut events) = with_panel(true, 300).await;
         process
             .send_command(ControlCommand::EmergencyStop)
             .await
@@ -2460,7 +2525,7 @@ mod tests {
     async fn a_robot_no_agent_would_start_again_refuses_a_system_reset() {
         use probe_robot::system_reset::SystemResetRefusal;
 
-        let (process, button, mut events) = with_panel(false).await;
+        let (process, button, mut events) = with_panel(false, 300).await;
         process
             .send_command(ControlCommand::EmergencyStop)
             .await
@@ -2697,7 +2762,13 @@ mod tests {
         let stats = process.tick_stats();
         let names: Vec<&str> = stats.iter().map(|(name, _)| name.as_str()).collect();
         assert_eq!(names, ["SafetyThread", "ControlThread", "bms"]);
-        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert!(
+            robot_until(&process, || stats
+                .iter()
+                .all(|(_, ticks)| ticks.summary().ticks > 3))
+            .await,
+            "every thread ticks"
+        );
         // A live thread's tick can land between the counters a summary reads one
         // by one, so they are compared once every thread has stopped.
         process.shutdown().await.unwrap();
@@ -2886,16 +2957,12 @@ mod tests {
         }
     }
 
-    /// Waits up to five seconds for the commanded speed to satisfy `check`.
+    /// Waits up to [`ROBOT_WAIT`] for the commanded speed to satisfy `check`.
     async fn speed_until(process: &RobotProcess, check: impl Fn(f64) -> bool) -> bool {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while std::time::Instant::now() < deadline {
-            if check(process.async_handle.motion_rx.borrow().speed) {
-                return true;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
-        false
+        robot_until(process, || {
+            check(process.async_handle.motion_rx.borrow().speed)
+        })
+        .await
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -4196,18 +4263,15 @@ mod tests {
         }
     }
 
+    /// Waits up to [`ROBOT_WAIT`] for the fault axis to satisfy `check`.
     async fn fault_until(
         process: &RobotProcess,
         check: impl Fn(probe_robot::RobotFaultState) -> bool,
     ) -> bool {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while std::time::Instant::now() < deadline {
-            if check(process.async_handle.duty_rx.borrow().fault) {
-                return true;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
-        false
+        robot_until(process, || {
+            check(process.async_handle.duty_rx.borrow().fault)
+        })
+        .await
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -4593,14 +4657,7 @@ mod tests {
             .send_command(ControlCommand::Initialize)
             .await
             .unwrap();
-        let mut duty = process.async_handle.duty_rx.clone();
-        tokio::time::timeout(
-            std::time::Duration::from_secs(5),
-            duty.wait_for(|d| d.run == probe_robot::RobotRunState::Idle),
-        )
-        .await
-        .unwrap()
-        .unwrap();
+        assert!(duty_until(process, |d| d.run == probe_robot::RobotRunState::Idle).await);
         process
             .send_command(ControlCommand::StartNavigation {
                 task_id: uuid::Uuid::new_v4(),

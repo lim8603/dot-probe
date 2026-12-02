@@ -490,3 +490,55 @@ fn a_doors_pause_limit_in_its_protocol_times_a_pause_out_at_it() {
         );
     }
 }
+
+/// A pause in front of the door that the robot sees end only once it has lasted the
+/// port's limit times the step out on that cycle, though the door opens with it;
+/// one seen gone a cycle sooner lets the robot through.
+#[test]
+fn a_pause_seen_ending_once_past_a_doors_limit_still_times_the_step_out() {
+    for (paused_ms, past) in [(2_000, true), (2_000 - TICK_MS, false)] {
+        let plan = pausing_door(Some(2));
+        let mut executor = Executor::new(plan.clone(), 0).unwrap();
+        let mut bench = Bench::new(&plan, Some(DoorCause::StuckClosed));
+        bench.forced = PAUSE;
+        // Each step times its own pause: find the cycle where the step the stuck
+        // door holds up first showed it.
+        let mut shown: Option<(Option<u16>, u64)> = None;
+        while bench.now < 500 {
+            let now = bench.now;
+            let out = bench.cycle(&mut executor);
+            if out.paused && shown.is_none_or(|(step, _)| step != out.step) {
+                shown = Some((out.step, now));
+            }
+        }
+        let (_, from) = shown.expect("the door paused");
+        while bench.now < from + paused_ms {
+            bench.cycle(&mut executor);
+        }
+        bench.forced = 0;
+        bench.door.set_cause(None);
+        let released = bench.now;
+
+        bench.run(&mut executor);
+        if past {
+            let failure = bench.finished().unwrap_err();
+            assert_eq!(
+                (failure.phase, failure.cause),
+                (Phase::Before, Cause::EquipmentDelay),
+                "{paused_ms} ms"
+            );
+            assert!(
+                bench.events.contains(&Event::TimedOut(failure.step)),
+                "{:?}",
+                bench.events
+            );
+            assert!(
+                bench.now - released <= 10 * TICK_MS,
+                "over as the pause was seen gone, not on the step's own timeout: {} ms on",
+                bench.now - released
+            );
+        } else {
+            assert_eq!(bench.finished(), Ok(()), "{paused_ms} ms");
+        }
+    }
+}
