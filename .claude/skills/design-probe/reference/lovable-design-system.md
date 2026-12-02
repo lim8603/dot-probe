@@ -1,4 +1,4 @@
-<!-- Upstream: https://github.com/deepparser/skills/tree/main/design-lovable (commit 7f1e1891c5eb, MIT License, copied 2026-12-02). Reference only: the control-room-design skill borrows its methods, not its values. The frontmatter is removed so this file is not loaded as a skill. -->
+<!-- Upstream: https://github.com/deepparser/skills/tree/main/design-lovable (commit 7f1e1891c5eb, MIT License, copied 2026-12-02). Reference only: the design-probe skill borrows its methods, not its values. The frontmatter is removed so this file is not loaded as a skill. -->
 
 
 # Lovable Design System Skill
