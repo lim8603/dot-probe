@@ -88,7 +88,11 @@ export default function OrganizationsView() {
   const canWrite = usePermission('solution:write');
   const crud = useCrudResource<Organization, UpsertOrganization>('organizations');
   const grid = useCrudGridModels(crud);
-  const { selected, selectedId, toggle } = useMasterDetailSelection(crud.items);
+  const { selected: listSelected, selectedId, toggle, select } = useMasterDetailSelection(crud.items);
+  // A freshly added organization opens its card even when it is outside the current filter or page.
+  // Once it shows up in the list, the list row (newer) wins.
+  const [created, setCreated] = useState<Organization | null>(null);
+  const selected = listSelected ?? (created && selectedId === created.id ? created : null);
 
   const formSchema = useMemo(
     () =>
@@ -243,8 +247,21 @@ export default function OrganizationsView() {
     description: values.description.trim() || null,
     state: values.state,
   });
+  // Add asks for a code as well as a name, so a new organization is told apart from its first day;
+  // the card keeps an older organization without one editable. The added organization is selected.
   const onSubmit = form.handleSubmit(async (values) => {
-    await edit.submit(bodyOf(values));
+    if (!values.code.trim()) {
+      form.setError('code', { message: t('organizations.validation.required') });
+      return;
+    }
+    try {
+      const row = await crud.create(bodyOf(values));
+      edit.closeDialog();
+      setCreated(row);
+      select(row.id);
+    } catch {
+      // `useCrudResource` shows the failure; the dialog stays open.
+    }
   });
   const saveInline = form.handleSubmit(async (values) => {
     if (!selected) return;
@@ -494,10 +511,13 @@ export default function OrganizationsView() {
         <Controller
           name="code"
           control={form.control}
-          render={({ field }) => (
+          render={({ field, fieldState }) => (
             <TextField
               {...field}
               label={<HintLabel label={t('organizations.form.code')} hint={t('organizations.form.codeHelper')} />}
+              required
+              error={!!fieldState.error}
+              helperText={fieldState.error?.message}
             />
           )}
         />
@@ -521,16 +541,7 @@ export default function OrganizationsView() {
             />
           )}
         />
-        <Controller
-          name="state"
-          control={form.control}
-          render={({ field }) => (
-            <TextField {...field} select label={t('organizations.form.state')}>
-              <MenuItem value="Active">{t('organizations.states.Active')}</MenuItem>
-              <MenuItem value="Inactive">{t('organizations.states.Inactive')}</MenuItem>
-            </TextField>
-          )}
-        />
+        {/* A new organization starts active; its state is changed on the card. */}
       </CrudEditFormDialog>
 
       <CrudConfirmDeleteDialog edit={edit} />

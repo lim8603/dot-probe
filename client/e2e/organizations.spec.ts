@@ -30,25 +30,29 @@ test('organization CRUD: required check, create, edit, delete, label binding', a
   await expect(page.getByRole('heading', { name: '조직', exact: true })).toBeVisible();
   const dialog = page.getByRole('dialog');
 
-  // Name-required check.
+  // Name and code are required; the state is not asked, as a new organization starts active.
   await page.getByRole('button', { name: '추가' }).click();
   await expect(dialog.getByText('조직 추가')).toBeVisible();
+  await expect(dialog.getByLabel('상태')).toHaveCount(0);
   await dialog.getByRole('button', { name: '추가', exact: true }).click();
   await expect(dialog.getByText('필수 항목입니다')).toBeVisible();
-
-  // Create (name, code, location).
   await dialog.getByRole('textbox', { name: '이름', exact: true }).fill(name);
+  await dialog.getByRole('button', { name: '추가', exact: true }).click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByText('필수 항목입니다')).toBeVisible();
+
+  // Create (name, code, location): the added organization is selected and its card opens.
   await dialog.getByLabel('코드').fill(code);
   await dialog.getByLabel('위치').fill('경기 이천 · 3동');
   await dialog.getByRole('button', { name: '추가', exact: true }).click();
   await expect(dialog).toBeHidden();
+  await expect(page.getByTestId('detail-edit')).toBeVisible();
 
   await page.getByPlaceholder('이름으로 검색…').fill(name);
   await expect(rowByName(page, name)).toBeVisible();
 
   // Edit (rename). Editing happens inside the card, so the row has no edit icon.
   await expect(rowByName(page, name).getByRole('button', { name: '편집' })).toHaveCount(0);
-  await rowByName(page, name).click();
   await page.getByTestId('detail-edit').click();
   await expect(page.getByTestId('detail-editing')).toBeVisible();
   await page.getByRole('textbox', { name: '이름', exact: true }).fill(renamed);
@@ -103,11 +107,13 @@ test('organization label threading: stats, delete refusal reason, switch to inac
   const dialog = page.getByRole('dialog');
   await page.getByRole('button', { name: '추가' }).click();
   await dialog.getByRole('textbox', { name: '이름', exact: true }).fill(orgName);
+  await dialog.getByLabel('코드').fill('E2E-THREAD');
   await dialog.getByRole('button', { name: '추가', exact: true }).click();
   await expect(dialog).toBeHidden();
 
+  // The added organization is already selected.
   await page.getByPlaceholder('이름으로 검색…').fill(orgName);
-  await rowByName(page, orgName).click();
+  await expect(rowByName(page, orgName)).toBeVisible();
   // No stats before a selection; "this organization's data" appears once the detail opens.
   await expect(page.getByText('이 조직의 데이터')).toBeVisible();
   // Every stat card shows even at 0: without the card, "none yet" and "could not count" look
