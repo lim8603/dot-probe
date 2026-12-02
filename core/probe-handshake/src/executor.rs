@@ -1050,16 +1050,21 @@ impl Executor {
             return self.fail(inputs, seen, index, Cause::RobotAction, events);
         }
 
-        // The equipment's pause stops the step's clock.
+        // The equipment's pause stops the step's clock. A pause is measured from the
+        // cycle that first sees it to the cycle that sees it gone, and held to the
+        // limit by that same length: one the robot sees end only past the limit
+        // was too long, though it is over now.
+        let mut pause_ended_ms = 0;
         if seen.link_up && seen.bits & self.plan.roles.pause != 0 {
             pause_from.get_or_insert(now);
         } else if let Some(from) = pause_from.take() {
-            paused_ms += now.saturating_sub(from);
+            pause_ended_ms = now.saturating_sub(from);
+            paused_ms += pause_ended_ms;
         }
         let paused_now =
             paused_ms + pause_from.map_or(0, |from| now.saturating_sub(from)) + self.held.ms(now);
-        let paused_too_long =
-            pause_from.is_some_and(|from| now.saturating_sub(from) >= self.plan.pause_limit_ms);
+        let paused_too_long = pause_ended_ms >= self.plan.pause_limit_ms
+            || pause_from.is_some_and(|from| now.saturating_sub(from) >= self.plan.pause_limit_ms);
         // Driving through a door, the robot waits only on the door showing it is
         // not open: what the pass waits for gone, or the door's closed signal on
         // whether the pass names it or not. Silence is no such sign.

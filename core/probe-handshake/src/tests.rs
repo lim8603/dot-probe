@@ -639,6 +639,59 @@ fn a_ports_pause_limit_in_its_protocol_times_a_pause_out_at_it() {
     assert_eq!(world.finished(), Some(Ok(())), "{:?}", world.events);
 }
 
+/// A pause the robot sees end only once it has lasted the port's limit times the
+/// step out all the same: the cycle that sees the pause gone measures it to that
+/// cycle, as the step's clock does, and holds it to the limit. A pause seen gone a
+/// cycle sooner is within it.
+#[test]
+fn a_pause_seen_ending_once_past_its_limit_still_times_the_step_out() {
+    let [transfer, _, _] = seeded_bodies();
+    let protocol = pinned(transfer, "RF").with_pause_limit(Some(2));
+    let mut step = equipment_step(Some(protocol), TransferDirection::Receive);
+    step.retries = 0;
+    let plan = dispatch::plan_for(&step).unwrap().unwrap();
+
+    for (pause_ms, past) in [(2_000, true), (2_000 - TICK_MS, false)] {
+        let script = Script {
+            pause_ms: HOUR,
+            ..Script::default()
+        };
+        let mut world = World::new(Direction::Receive, script);
+        let mut ex = Executor::new(plan.clone(), 0).unwrap();
+        // Each step times its own pause: find the cycle where the step the pause
+        // holds up first showed it, then end the equipment's pause `pause_ms` on.
+        let mut shown: Option<(Option<u16>, u64)> = None;
+        let mut out = ex.step(&world.inputs(), &mut world.events);
+        while world.now < 500 {
+            if out.paused && shown.is_none_or(|(step, _)| step != out.step) {
+                shown = Some((out.step, world.now));
+            }
+            world.apply(&out);
+            world.advance();
+            out = ex.step(&world.inputs(), &mut world.events);
+        }
+        let (_, from) = shown.expect("the equipment paused");
+        world.script.pause_ms = from + pause_ms - world.pause_from.unwrap();
+        while !ex.is_over() && world.now < HOUR {
+            world.apply(&out);
+            world.advance();
+            out = ex.step(&world.inputs(), &mut world.events);
+        }
+        let finished = world.finished().unwrap();
+        if past {
+            let failure = finished.unwrap_err();
+            assert_eq!(failure.cause, Cause::EquipmentDelay, "{pause_ms} ms");
+            assert!(
+                world.events.contains(&Event::TimedOut(failure.step)),
+                "{:?}",
+                world.events
+            );
+        } else {
+            assert_eq!(finished, Ok(()), "{pause_ms} ms: {:?}", world.events);
+        }
+    }
+}
+
 #[test]
 fn no_link_at_the_contact_node_fails_with_no_signal() {
     let mut world = World::new(Direction::Receive, Script::default());
