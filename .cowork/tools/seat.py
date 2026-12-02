@@ -16,6 +16,12 @@ The four seats are sibling checkouts of one parent folder, told apart by folder 
 A seat's chat is named after the work it is on, `<Seat> #<session> · MS-NNN · TASK-NNN S<n>`
 (work outside a task by its own name, as `Pulse #513 · 대기`): `--name` renames the seat's
 chat as the mail goes out, and `name` renames one on its own, `self` the caller's.
+A chat that will not be used again puts 마감 right after its number, as
+`Forge #519 · 마감 · MS-006 · TASK-220`.
+
+A chat whose name carries 마감 is closed: `send` and `wake` never pick it. `wake` mails the
+newest open session and launches a new one only when every session of the seat is closed;
+`send` refuses when only closed sessions remain, so the mail is not lost in a closed chat.
 
 `send` wakes the receiving session: Orca starts a new turn in a chat that had finished.
 `wake` sends when the seat has a session and otherwise launches one with the body as its
@@ -44,6 +50,7 @@ SEATS = {
     "sage": "dot-probe-review",
 }
 LAUNCH_AGENT = {"forge": "claude", "pulse": "claude", "lux": "claude", "sage": "codex"}
+CLOSED_MARK = "마감"
 MAIL_TYPES = ["status", "question", "dispatch", "merge_ready", "handoff"]
 
 
@@ -112,11 +119,11 @@ def sessions(seat):
     """Agent sessions in a seat's workspace, newest first, never including the caller's own.
 
     `worktree ps` gives the mail address (a chat id or a terminal handle); `agent list`
-    gives the last update time, joined on the Orca session id.
+    gives the last update time and the chat name, joined on the Orca session id.
     """
     root = norm(seat_root(seat))
     me = os.environ.get("ORCA_AGENT_SESSION_ID", "")
-    updated = {a["orcaSessionId"]: a.get("updatedAt", 0) for a in orca("agent", "list")["agents"]}
+    listed = {a["orcaSessionId"]: a for a in orca("agent", "list")["agents"]}
     rows = []
     for ws in orca("worktree", "ps")["worktrees"]:
         if norm(ws.get("path")) != root:
@@ -125,13 +132,16 @@ def sessions(seat):
             sid = a.get("orcaSessionId") or ""
             if not a.get("address") or sid == me:
                 continue
+            title = listed.get(sid, {}).get("title") or ""
             rows.append(
                 {
                     "address": a["address"],
                     "agent": a.get("agentType"),
                     "state": a.get("state"),
                     "workspace": ws.get("displayName"),
-                    "updatedAt": updated.get(sid, 0),
+                    "title": title,
+                    "closed": CLOSED_MARK in title,
+                    "updatedAt": listed.get(sid, {}).get("updatedAt", 0),
                 }
             )
     rows.sort(key=lambda r: r["updatedAt"], reverse=True)
@@ -139,10 +149,11 @@ def sessions(seat):
 
 
 def pick(seat):
-    rows = sessions(seat)
+    """The seat's newest open session, or None when it has none or every one is closed."""
+    rows = [r for r in sessions(seat) if not r["closed"]]
     if len(rows) > 1:
-        others = ", ".join(f"{r['address']} ({r['agent']}, {r['state']})" for r in rows[1:])
-        print(f"seat: {seat} has {len(rows)} sessions; using the newest. Others: {others}", file=sys.stderr)
+        others = ", ".join(f"{r['address']} ({r['agent']}, {r['state']}, {r['title']!r})" for r in rows[1:])
+        print(f"seat: {seat} has {len(rows)} open sessions; using the newest. Others: {others}", file=sys.stderr)
     return rows[0] if rows else None
 
 
@@ -183,7 +194,8 @@ def cmd_list(_args):
         if not rows:
             print("       (no session)")
         for r in rows:
-            print(f"       {r['address']}  {r['agent']}  {r['state']}")
+            mark = "closed" if r["closed"] else "open  "
+            print(f"       {r['address']}  {r['agent']}  {r['state']}  {mark}  {r['title']}")
 
 
 def cmd_hosts(_args):
@@ -220,7 +232,7 @@ def cmd_hosts(_args):
 def cmd_who(args):
     row = pick(args.seat)
     if not row:
-        sys.exit(f"seat: {args.seat} has no session")
+        sys.exit(f"seat: {args.seat} has no open session")
     print(row["address"])
 
 
@@ -249,8 +261,8 @@ def cmd_send(args):
     row = pick(args.seat)
     if not row:
         sys.exit(
-            f"seat: {args.seat} has no session; the mail was not sent. "
-            f"Leave it in the session log, or ask the main session to wake the seat."
+            f"seat: {args.seat} has no open session; the mail was not sent. "
+            f"Forge starts one with: seat.py wake {args.seat} (other seats: leave it in the session log)."
         )
     send(args.seat, row, args)
 
@@ -293,7 +305,7 @@ def cmd_name(args):
         return
     row = pick(args.seat)
     if not row:
-        sys.exit(f"seat: {args.seat} has no session to name")
+        sys.exit(f"seat: {args.seat} has no open session to name")
     rename(args.seat, row["address"].removeprefix("orca_session_id:"), args.name)
 
 
