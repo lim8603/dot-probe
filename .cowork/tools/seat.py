@@ -42,6 +42,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 
 SEATS = {
     "forge": "dot-probe",
@@ -165,14 +166,34 @@ def pick(seat):
     return rows[0] if rows else None
 
 
+def body_with_develop(path):
+    """The mail body, with `develop = <hash>` added when Forge sends it, so the seat
+    branches from the commit the instruction was written against."""
+    with open(path, encoding="utf-8") as f:
+        body = f.read()
+    if caller_seat() != "forge":
+        return body
+    here = os.path.dirname(os.path.abspath(__file__))
+    head = subprocess.run(
+        ["git", "-C", here, "rev-parse", "--short=8", "develop"], capture_output=True, text=True
+    ).stdout.strip()
+    return f"{body.rstrip()}\n\ndevelop = {head}\n" if head else body
+
+
 def send(seat, row, args):
-    out = orca(
-        "orchestration", "send",
-        "--to", row["address"],
-        "--type", args.type,
-        "--subject", args.subject,
-        "--body-file", args.body_file,
-    )
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".txt", delete=False) as f:
+        f.write(body_with_develop(args.body_file))
+        body_file = f.name
+    try:
+        out = orca(
+            "orchestration", "send",
+            "--to", row["address"],
+            "--type", args.type,
+            "--subject", args.subject,
+            "--body-file", body_file,
+        )
+    finally:
+        os.unlink(body_file)
     msg = out.get("messageId") or out.get("id") or json.dumps(out, ensure_ascii=False)
     print(f"sent to {seat} {row['address']} ({row['agent']}, was {row['state']}): {msg}")
     if args.name:
@@ -284,8 +305,7 @@ def cmd_wake(args):
     agent = args.agent or LAUNCH_AGENT.get(args.seat)
     if not agent:
         sys.exit(f"seat: {args.seat} has no session and no default agent; pass --agent")
-    with open(args.body_file, encoding="utf-8") as f:
-        prompt = f"[{args.subject}]\n\n{f.read()}"
+    prompt = f"[{args.subject}]\n\n{body_with_develop(args.body_file)}"
     launch = ["agent", "launch", "--agent", agent, "--worktree", f"path:{seat_root(args.seat)}", "--prompt", prompt]
     if args.model:
         launch += ["--model", args.model]
