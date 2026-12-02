@@ -194,8 +194,9 @@ pub struct DutySample {
     /// not lost it since. A runtime that does not wait for a first pose counts as
     /// localized from the start.
     pub localized: bool,
-    /// The battery's state of charge, in `[0.0, 1.0]`; `None` before the first
-    /// tick, when nothing has been read.
+    /// The battery's state of charge, in `[0.0, 1.0]`; `None` until it is known:
+    /// before the first tick, and on a robot whose battery is a device until the
+    /// device gives its first frame.
     pub battery: Option<f32>,
     /// The task whose path the runtime holds and the index of the waypoint it
     /// drives to next, kept once the path is driven
@@ -793,7 +794,7 @@ fn control_loop(
 
             // 6. Publish the latest motion, raised alarms and duty
             let localized = (pose.found() || pose_timeout_ms.is_none()) && !verdict.lost;
-            let battery = safety_inputs.battery_status().preferred_soc;
+            let battery = safety_inputs.known_battery();
             publish_state(&mut ends, &runtime, &safety_inputs, (localized, battery));
 
             // 7. Read the navigation output (not consumed yet)
@@ -1093,7 +1094,7 @@ fn publish_state(
     ends: &mut LoopEnds,
     runtime: &RobotRuntime,
     safety: &crate::safety_thread::SafetyInputs,
-    (localized, battery): (bool, f32),
+    (localized, battery): (bool, Option<f32>),
 ) {
     safety.note_raised(runtime.active_alarms());
     ends.motion.send_latest(MotionSample {
@@ -1119,7 +1120,7 @@ fn publish_state(
         held: runtime.is_held(),
         mode: runtime.mode(),
         localized,
-        battery: Some(battery),
+        battery,
         path: runtime.path_progress(),
         steer_check: runtime.steer_check(),
     });
@@ -1622,7 +1623,7 @@ mod tests {
             let mut alarms = ActiveAlarms::NONE;
             alarms.set(LOCALIZATION_DEGRADED, up);
             rt.tick_into(20, MotionEnvelope::FULL_STOP, &alarms, |_| {});
-            publish_state(&mut ends, &rt, &safety, (true, 0.8));
+            publish_state(&mut ends, &rt, &safety, (true, Some(0.8)));
         }
         assert!(safety.take_raised_since().contains(LOCALIZATION_DEGRADED));
         assert!(
@@ -1706,7 +1707,7 @@ mod tests {
                     &ActiveAlarms::NONE,
                     |_| {},
                 );
-                publish_state(&mut ends, rt, &inputs, (true, 0.8));
+                publish_state(&mut ends, rt, &inputs, (true, Some(0.8)));
             });
         };
         let reported = |link: &mut ControlLink| {
