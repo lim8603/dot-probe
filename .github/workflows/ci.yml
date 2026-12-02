@@ -88,8 +88,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     # A test that hangs would otherwise run to GitHub's 360-minute default, and
     # the macOS leg bills 10x. Bounds sit above the slowest runs measured
-    # (Windows 44, Linux 26 minutes; macOS ran past 25, its slow runner
-    # stretching the robot drills about tenfold). A Windows run with no
+    # (Windows 44, Linux 26 minutes; macOS ran past 40 with the robot drills,
+    # which it no longer runs, see the Test step). A Windows run with no
     # cache took longer than 60, and a cancelled run saves no cache, so every
     # later one starts cold again: its bound leaves room for a cold build.
     timeout-minutes: ${{ matrix.os == 'macos-latest' && 40 || matrix.os == 'windows-latest' && 90 || 60 }}
@@ -164,8 +164,14 @@ jobs:
       - name: Build
         run: cargo build --workspace
 
+      # macOS skips the robot and robot-sim suites. The robot software runs on
+      # Linux on the vehicle and the simulator runs on the server PC, so macOS
+      # is never a target for them, while their drills run about twice as slow
+      # on the macOS runner and alone pushed the leg past its time bound. The
+      # Build step above still compiles both crates there, and the Linux and
+      # Windows legs run their suites.
       - name: Test
-        run: cargo test --workspace --no-fail-fast
+        run: cargo test --workspace --no-fail-fast ${{ matrix.os == 'macos-latest' && '--exclude probe-robot-server --exclude probe-robot-sim-server' || '' }}
 
       - name: Test (server edges)
         # Runs after a failed `Test` too: one failing test must not hide what
