@@ -1,0 +1,73 @@
+import { describe, expect, it } from 'vitest';
+
+import type { components } from '../../api/types';
+import { addNtpServer, blockersOf, changesOf, clockBadge, draftOf, toleranceOf } from './settingsDraft';
+
+type HostClock = components['schemas']['HostClock'];
+
+const values = {
+  'batch.default_prefix.robot': 'RBT-',
+  'batch.default_prefix.equipment': 'EQ-',
+  'batch.default_prefix.payload': 'PL-',
+  'gate.charger_ratio': 0.3,
+};
+const clocks = { source: 'ntp', ntp_servers: ['10.0.0.1'], warn_ms: 1000, error_ms: 5000, hosts: [] };
+
+describe('settings draft', () => {
+  it('reads the clock values from the host clocks answer, which fills the server defaults', () => {
+    const draft = draftOf(values, clocks);
+    expect(draft).toMatchObject({ ratio: '30', source: 'ntp', ntpServers: ['10.0.0.1'], warnMs: '1000', errorMs: '5000', serverName: '' });
+    expect(draftOf(values, null)).toMatchObject({ source: 'self', ntpServers: [], warnMs: '1000', errorMs: '5000' });
+  });
+
+  it('sends only what changed, the NTP servers before the source and tolerances as numbers', () => {
+    const base = draftOf(values, { ...clocks, source: 'self', ntp_servers: [] });
+    const draft = { ...base, source: 'ntp' as const, ntpServers: ['10.0.0.9'], warnMs: '500', serverName: ' sol-01 ' };
+    expect(changesOf(draft, base)).toEqual([
+      { key: 'server.name', value: 'sol-01' },
+      { key: 'clock.ntp_servers', value: ['10.0.0.9'] },
+      { key: 'clock.source', value: 'ntp' },
+      { key: 'clock.warn_ms', value: 500 },
+    ]);
+    expect(changesOf(base, base)).toEqual([]);
+  });
+
+  it('holds the save for a touched value the server would refuse, naming the category it sits in', () => {
+    const base = draftOf(values, clocks);
+    // A server name never stored does not lock the save while it is left alone.
+    expect(blockersOf(base, base)).toEqual([]);
+    expect(blockersOf({ ...base, serverName: '   ' }, base)).toEqual([{ category: 'general', reason: 'serverNameEmpty' }]);
+    expect(blockersOf({ ...base, serverName: 'n'.repeat(81) }, base)).toEqual([{ category: 'general', reason: 'serverNameLong' }]);
+    expect(blockersOf({ ...base, ntpServers: [] }, base)).toEqual([{ category: 'clock', reason: 'ntpEmpty' }]);
+    expect(blockersOf({ ...base, warnMs: '1.5' }, base)).toEqual([{ category: 'clock', reason: 'tolerance' }]);
+    expect(blockersOf({ ...base, warnMs: '6000' }, base)).toEqual([{ category: 'clock', reason: 'toleranceOrder' }]);
+    expect(blockersOf({ ...base, prefixes: { ...base.prefixes, 'batch.default_prefix.robot': ' ' } }, base)).toEqual([
+      { category: 'general', reason: 'prefixEmpty' },
+    ]);
+  });
+
+  it('takes a tolerance as a whole number of milliseconds up to an hour', () => {
+    expect(toleranceOf('1000')).toBe(1000);
+    expect(toleranceOf('3600000')).toBe(3600000);
+    for (const bad of ['', '0', '-1', '1.5', '3600001', 'x']) expect(toleranceOf(bad)).toBeNull();
+  });
+});
+
+describe('addNtpServer', () => {
+  it('adds a trimmed server once, without spaces, up to eight', () => {
+    expect(addNtpServer(['a'], ' b ')).toEqual({ list: ['a', 'b'] });
+    expect(addNtpServer(['a'], ' ')).toEqual({ refused: 'empty' });
+    expect(addNtpServer(['a'], 'b c')).toEqual({ refused: 'space' });
+    expect(addNtpServer(['a'], 'a')).toEqual({ refused: 'duplicate' });
+    expect(addNtpServer(['1', '2', '3', '4', '5', '6', '7', '8'], '9')).toEqual({ refused: 'full' });
+  });
+});
+
+describe('clockBadge', () => {
+  const host = (level: string) => ({ level }) as HostClock;
+  it('counts hosts at warning or error and names the worse one present', () => {
+    expect(clockBadge([host('ok'), host('warn')])).toEqual({ count: 1, worst: 'warn' });
+    expect(clockBadge([host('warn'), host('error'), host('ok')])).toEqual({ count: 2, worst: 'error' });
+    expect(clockBadge([host('ok')])).toEqual({ count: 0, worst: null });
+  });
+});

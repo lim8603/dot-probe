@@ -54,3 +54,80 @@ test('the prefix default in settings prefills the batch add dialog', async ({ pa
     await restore();
   }
 });
+
+test('time sync sits in its own category: the source, the NTP servers and the tolerances share one save with General', async ({
+  page,
+  request,
+}) => {
+  const token = await apiToken(request);
+  const auth = { headers: { Authorization: `Bearer ${token}` } };
+  const restore = async () => {
+    await request.put('/api/v1/settings/clock.source', { ...auth, data: { value: 'self' } });
+    await request.put('/api/v1/settings/clock.ntp_servers', { ...auth, data: { value: [] } });
+    await request.put('/api/v1/settings/clock.warn_ms', { ...auth, data: { value: 1000 } });
+    await request.put('/api/v1/settings/clock.error_ms', { ...auth, data: { value: 5000 } });
+    await request.put(`/api/v1/settings/${KEY}`, { ...auth, data: { value: SEEDED } });
+  };
+  await restore();
+
+  try {
+    await page.goto('/settings');
+    const save = page.getByRole('button', { name: '저장' });
+    const note = page.locator('[data-settings-note]');
+    await page.locator('[data-settings-category="clock"]').click();
+    await expect(page).toHaveURL(/tab=clock/);
+    // With this server's clock as the reference, the field says there is none from outside.
+    await expect(page.locator('[data-settings-no-reference]')).toHaveText('외부 기준 없음');
+
+    // Following an outside NTP with no address would leave the host with none: save waits.
+    await page.getByRole('radio', { name: '외부 NTP' }).click();
+    await expect(note).toHaveText('외부 NTP 를 쓰려면 주소를 하나 이상 넣으세요');
+    await expect(save).toBeDisabled();
+    const ntp = page.getByRole('textbox', { name: 'NTP 주소 추가' });
+    await ntp.fill('10.0.0.1');
+    await ntp.press('Enter');
+    await expect(page.locator('[data-settings-ntp-server="10.0.0.1"]')).toBeVisible();
+    await ntp.fill('10.0.0.1');
+    await ntp.press('Enter');
+    await expect(page.getByText('이미 있는 주소입니다')).toBeVisible();
+    // Past two the rest fold into "+n"; opening it lets a folded server be taken out.
+    for (const server of ['10.0.0.2', '10.0.0.3']) {
+      await ntp.fill(server);
+      await ntp.press('Enter');
+    }
+    const third = page.locator('[data-settings-ntp-server="10.0.0.3"]');
+    await expect(third).toHaveCount(0);
+    await page.locator('[data-settings-ntp-more]').click();
+    await third.locator('.MuiChip-deleteIcon').click();
+    await expect(third).toHaveCount(0);
+    await expect(page.locator('[data-settings-ntp-server]')).toHaveCount(2);
+    await ntp.fill('');
+
+    // The warning threshold must stay under the error one.
+    const warn = page.getByRole('textbox', { name: '경고' });
+    await warn.fill('6000');
+    await expect(note).toHaveText('경고 문턱이 오류 문턱보다 작아야 합니다');
+    await warn.fill('500');
+
+    // A field left empty in General holds the save here too, named by its category.
+    await page.locator('[data-settings-category="general"]').click();
+    const robot = page.getByRole('textbox', { name: /^로봇\s*\*?$/ });
+    await robot.fill('');
+    await page.locator('[data-settings-category="clock"]').click();
+    await expect(note).toHaveText('일반 — 빈 접두어는 저장할 수 없습니다');
+    await page.locator('[data-settings-category="general"]').click();
+    await robot.fill(SEEDED);
+
+    await expect(save).toBeEnabled();
+    await save.click();
+    await expect(page.getByText('설정을 저장했습니다.')).toBeVisible();
+    const clocks = (await (await request.get('/api/v1/host-clocks', auth)).json()) as {
+      source: string;
+      ntp_servers: string[];
+      warn_ms: number;
+    };
+    expect(clocks).toMatchObject({ source: 'ntp', ntp_servers: ['10.0.0.1', '10.0.0.2'], warn_ms: 500 });
+  } finally {
+    await restore();
+  }
+});

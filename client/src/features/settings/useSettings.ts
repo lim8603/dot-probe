@@ -11,6 +11,15 @@ export const SETTING_KEYS = {
   batchPrefixPayload: 'batch.default_prefix.payload',
   /** Ratio for the `chargers_enough` promotion gate check (0..=1). */
   gateChargerRatio: 'gate.charger_ratio',
+  /** What another server's scan shows for a host enrolled here. */
+  serverName: 'server.name',
+  /** `ntp` or `self`: what the server's host keeps time by (ADR-080). */
+  clockSource: 'clock.source',
+  /** The site NTP servers followed when the source is `ntp`. */
+  clockNtpServers: 'clock.ntp_servers',
+  /** Host clock offset, ms, at which a host reads as a warning, and as an error. */
+  clockWarnMs: 'clock.warn_ms',
+  clockErrorMs: 'clock.error_ms',
 } as const;
 
 export type BatchKind = 'robot' | 'equipment' | 'payload';

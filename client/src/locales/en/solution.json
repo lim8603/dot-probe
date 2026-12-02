@@ -846,7 +846,13 @@
     "readOnly": "Read only",
     "readOnlyBanner": "Read only — you cannot edit these",
     "note": {
-      "empty": "An empty prefix cannot be saved"
+      "prefixEmpty": "An empty prefix cannot be saved",
+      "serverNameEmpty": "The server name cannot be empty",
+      "serverNameLong": "The server name takes up to {{max}} characters",
+      "ratio": "The charger ratio must be a number from 0 to 100",
+      "ntpEmpty": "Add at least one address to follow an outside NTP",
+      "tolerance": "Tolerances must be whole numbers from 1 to 3,600,000 ms",
+      "toleranceOrder": "The warning threshold must be below the error threshold"
     },
     "batchPrefix": {
       "title": "Default prefixes for batch creation",
@@ -863,6 +869,48 @@
     "preview": "e.g. {{sample}}",
     "save": "Save",
     "saved": "Settings saved.",
+    "category": {
+      "label": "Settings categories",
+      "general": "General",
+      "clock": "Time sync",
+      "badge": {
+        "warn": "{{count}} hosts at warning",
+        "error": "{{count}} hosts at error or warning"
+      }
+    },
+    "server": {
+      "title": "This server",
+      "name": "Server name",
+      "namePlaceholder": "e.g. probe-sol-01"
+    },
+    "clock": {
+      "readFailed": "Could not read the host clocks: {{detail}}",
+      "source": {
+        "title": "Time reference",
+        "ntp": "Outside NTP",
+        "self": "This server's clock",
+        "reference": "Reference",
+        "noReference": "No outside reference"
+      },
+      "ntp": {
+        "label": "NTP servers ({{count}} / {{max}})",
+        "placeholder": "Type an address, then Enter",
+        "add": "Add an NTP server",
+        "refused": {
+          "empty": "Type an address",
+          "space": "An address cannot hold a space",
+          "duplicate": "That address is already listed",
+          "full": "Up to {{max}} addresses"
+        }
+      },
+      "tolerance": {
+        "title": "Tolerance",
+        "warnMs": "Warning",
+        "errorMs": "Error",
+        "range": "A whole number from 1 to {{max}} ms",
+        "order": "Must be above the warning threshold"
+      }
+    },
     "validation": {
       "required": "This field is required"
     }
@@ -2916,6 +2964,18 @@
           "s5": {
             "title": "Promotion gate ratio",
             "body": "\"Chargers per robot\" feeds the gate's charger check. Fewer chargers than ⌈ratio × assigned robots⌉ is recorded as advisory; it does not block promotion. The 30% default comes from field experience: 70% of the robots keep working while the other 30% can charge at once."
+          },
+          "s6": {
+            "title": "Server name",
+            "body": "What another Solution server's scan of the site shows for a host enrolled here. It cannot be empty and takes up to 80 characters."
+          },
+          "s7": {
+            "title": "Time reference",
+            "body": "With an outside NTP the server's host follows the site NTP servers listed (up to 8); with this server's clock it is its own reference. Either way the server gives time to the hosts it keeps. No outside reference stays in view while it is so."
+          },
+          "s8": {
+            "title": "Tolerance",
+            "body": "A host clock off this server's by the warning threshold counts as a warning, by the error threshold as an error, from the next reading (within a minute). The count on Time sync is the hosts at warning or error."
           }
         }
       }

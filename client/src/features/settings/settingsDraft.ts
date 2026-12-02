@@ -1,0 +1,160 @@
+import type { components } from '../../api/types';
+import { SETTING_KEYS } from './useSettings';
+
+type HostClocks = components['schemas']['HostClocks'];
+type HostClock = components['schemas']['HostClock'];
+
+/** The settings screen's categories, in the order the left list shows them. */
+export const SETTINGS_CATEGORIES = ['general', 'clock'] as const;
+export type SettingsCategory = (typeof SETTINGS_CATEGORIES)[number];
+
+/** `ntp`: the server's host follows the site NTP servers; `self`: its own clock is the reference. */
+export type ClockSource = 'ntp' | 'self';
+
+/** Limits the server checks on save (`entities::settings`). */
+export const MAX_NTP_SERVERS = 8;
+export const MAX_SERVER_NAME = 80;
+export const MAX_TOLERANCE_MS = 3_600_000;
+
+/** What the server applies when a clock row is missing. */
+const DEFAULT_WARN_MS = 1_000;
+const DEFAULT_ERROR_MS = 5_000;
+
+export const PREFIX_KEYS = [
+  SETTING_KEYS.batchPrefixRobot,
+  SETTING_KEYS.batchPrefixEquipment,
+  SETTING_KEYS.batchPrefixPayload,
+] as const;
+
+/**
+ * Every value the screen edits, as typed. Both categories share one draft, so moving between them
+ * keeps what was typed and one save sends whatever changed in either.
+ */
+export interface SettingsDraft {
+  prefixes: Record<string, string>;
+  serverName: string;
+  /** Charger ratio in percent, as typed. */
+  ratio: string;
+  source: ClockSource;
+  ntpServers: string[];
+  warnMs: string;
+  errorMs: string;
+}
+
+/** The server holds 0..=1 and the screen shows a percentage. */
+export function ratioToDraft(value: unknown): string {
+  return typeof value === 'number' ? String(Math.round(value * 100)) : '';
+}
+
+export function draftToRatio(draft: string): number | null {
+  const percent = Number(draft.trim());
+  if (draft.trim() === '' || !Number.isFinite(percent) || percent < 0 || percent > 100) return null;
+  return percent / 100;
+}
+
+/** A tolerance as the server takes it: a whole number of milliseconds, 1 to an hour. */
+export function toleranceOf(draft: string): number | null {
+  const ms = Number(draft.trim());
+  return draft.trim() !== '' && Number.isInteger(ms) && ms >= 1 && ms <= MAX_TOLERANCE_MS ? ms : null;
+}
+
+/**
+ * The draft as saved. The clock values come from `GET /host-clocks` when it has answered: it fills
+ * the server's defaults for rows never written, which `GET /settings` leaves out.
+ */
+export function draftOf(values: Record<string, unknown>, clocks: HostClocks | null): SettingsDraft {
+  const text = (key: string) => (typeof values[key] === 'string' ? (values[key] as string) : '');
+  const listed = values[SETTING_KEYS.clockNtpServers];
+  const savedSource = clocks?.source ?? values[SETTING_KEYS.clockSource];
+  return {
+    prefixes: Object.fromEntries(PREFIX_KEYS.map((key) => [key, text(key)])),
+    serverName: text(SETTING_KEYS.serverName),
+    ratio: ratioToDraft(values[SETTING_KEYS.gateChargerRatio]),
+    source: savedSource === 'ntp' ? 'ntp' : 'self',
+    ntpServers:
+      clocks?.ntp_servers ?? (Array.isArray(listed) ? listed.filter((s): s is string => typeof s === 'string') : []),
+    warnMs: String(clocks?.warn_ms ?? values[SETTING_KEYS.clockWarnMs] ?? DEFAULT_WARN_MS),
+    errorMs: String(clocks?.error_ms ?? values[SETTING_KEYS.clockErrorMs] ?? DEFAULT_ERROR_MS),
+  };
+}
+
+const sameList = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((s, i) => s === b[i]);
+
+/**
+ * The settings to write, in the order they are sent: the NTP servers go before the source, so a
+ * switch to `ntp` never names an empty or stale list.
+ */
+export function changesOf(draft: SettingsDraft, base: SettingsDraft): Array<{ key: string; value: unknown }> {
+  const out: Array<{ key: string; value: unknown }> = [];
+  for (const key of PREFIX_KEYS) {
+    const typed = draft.prefixes[key] ?? '';
+    if (typed !== (base.prefixes[key] ?? '')) out.push({ key, value: typed.trim() });
+  }
+  if (draft.serverName !== base.serverName) out.push({ key: SETTING_KEYS.serverName, value: draft.serverName.trim() });
+  if (draft.ratio !== base.ratio) {
+    const ratio = draftToRatio(draft.ratio);
+    if (ratio !== null) out.push({ key: SETTING_KEYS.gateChargerRatio, value: ratio });
+  }
+  if (!sameList(draft.ntpServers, base.ntpServers)) out.push({ key: SETTING_KEYS.clockNtpServers, value: draft.ntpServers });
+  if (draft.source !== base.source) out.push({ key: SETTING_KEYS.clockSource, value: draft.source });
+  for (const [key, typed, was] of [
+    [SETTING_KEYS.clockWarnMs, draft.warnMs, base.warnMs],
+    [SETTING_KEYS.clockErrorMs, draft.errorMs, base.errorMs],
+  ] as const) {
+    const ms = toleranceOf(typed);
+    if (typed !== was && ms !== null) out.push({ key, value: ms });
+  }
+  return out;
+}
+
+/** Why save is held, named by the category the field sits in so a person on the other one finds it. */
+export interface SaveBlocker {
+  category: SettingsCategory;
+  reason: 'prefixEmpty' | 'serverNameEmpty' | 'serverNameLong' | 'ratio' | 'ntpEmpty' | 'tolerance' | 'toleranceOrder';
+}
+
+/**
+ * What holds the save. A value the person did not touch never blocks it, so a row the server has
+ * never stored (an empty server name) does not lock the other categories.
+ */
+export function blockersOf(draft: SettingsDraft, base: SettingsDraft): SaveBlocker[] {
+  const out: SaveBlocker[] = [];
+  if (PREFIX_KEYS.some((key) => !(draft.prefixes[key] ?? '').trim())) out.push({ category: 'general', reason: 'prefixEmpty' });
+  if (draft.serverName !== base.serverName) {
+    if (!draft.serverName.trim()) out.push({ category: 'general', reason: 'serverNameEmpty' });
+    else if (draft.serverName.trim().length > MAX_SERVER_NAME) out.push({ category: 'general', reason: 'serverNameLong' });
+  }
+  if (draft.ratio !== base.ratio && draftToRatio(draft.ratio) === null) out.push({ category: 'general', reason: 'ratio' });
+  const sourceTouched = draft.source !== base.source || !sameList(draft.ntpServers, base.ntpServers);
+  // The server takes an empty list with `ntp`, which leaves the host with no outside reference.
+  if (sourceTouched && draft.source === 'ntp' && draft.ntpServers.length === 0) {
+    out.push({ category: 'clock', reason: 'ntpEmpty' });
+  }
+  if (draft.warnMs !== base.warnMs || draft.errorMs !== base.errorMs) {
+    const warn = toleranceOf(draft.warnMs);
+    const error = toleranceOf(draft.errorMs);
+    if (warn === null || error === null) out.push({ category: 'clock', reason: 'tolerance' });
+    else if (warn >= error) out.push({ category: 'clock', reason: 'toleranceOrder' });
+  }
+  return out;
+}
+
+/** Why a typed NTP server was not added; the list as it would be otherwise. */
+export type NtpAdd = { list: string[] } | { refused: 'empty' | 'space' | 'duplicate' | 'full' };
+
+/** Adds one NTP server as typed, by the rules the server checks on save. */
+export function addNtpServer(list: readonly string[], raw: string): NtpAdd {
+  const server = raw.trim();
+  if (!server) return { refused: 'empty' };
+  if (/\s/.test(server)) return { refused: 'space' };
+  if (list.includes(server)) return { refused: 'duplicate' };
+  if (list.length >= MAX_NTP_SERVERS) return { refused: 'full' };
+  return { list: [...list, server] };
+}
+
+/** The count on the clock category: hosts at warning or error, and the worse of the two present. */
+export function clockBadge(hosts: readonly HostClock[]): { count: number; worst: 'error' | 'warn' | null } {
+  const off = hosts.filter((h) => h.level === 'error' || h.level === 'warn');
+  const worst = off.some((h) => h.level === 'error') ? 'error' : off.length > 0 ? 'warn' : null;
+  return { count: off.length, worst };
+}
