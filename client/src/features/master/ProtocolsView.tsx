@@ -666,6 +666,7 @@ export default function ProtocolsView() {
                       <ProtocolBodyEditor
                         key={`${selected.id}@${selected.version}#${branch.key}`}
                         body={{ signals: current.body.signals, stages: branch.stages }}
+                        branchWhen={branch.when}
                         system={selected.is_system}
                         onChange={
                           editing

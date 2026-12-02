@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MAX_PAGE_SIZE } from '../../api/pages';
 import {
   cloneBody,
+  cycleBranchCell,
   cycleEquipmentCell,
   equipmentCellOf,
   fetchProtocols,
@@ -114,5 +115,18 @@ describe('an equipment-to-robot chart cell', () => {
   it('keeps the other off signals when one leaves the list', () => {
     const two = { ...stage, expect_off: ['MAT', 'LOAD'] };
     expect(cycleEquipmentCell(two, 'MAT')).toEqual({ ...stage, expect_off: ['LOAD'] });
+  });
+});
+
+describe('a branch stage cell', () => {
+  const first = { name: 's0', output: [], expect: ['L_REQ'], timeout_s: 10 };
+
+  it('keeps a signal that picks the branch on in its first stage, so the save is not refused', () => {
+    expect(cycleBranchCell(first, 0, 'L_REQ', ['L_REQ'])).toBe(first);
+  });
+
+  it('turns every other cell as a shared stage does', () => {
+    expect(cycleBranchCell(first, 0, 'MAT', ['L_REQ'])).toEqual({ ...first, expect: ['L_REQ', 'MAT'] });
+    expect(cycleBranchCell(first, 1, 'L_REQ', ['L_REQ'])).toEqual({ ...first, expect: [], expect_off: ['L_REQ'] });
   });
 });

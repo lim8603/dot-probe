@@ -133,14 +133,17 @@ export function withRetries(value: PortProtocol, raw: string): PortProtocol {
   return raw.trim() && Number.isFinite(count) && count > 0 ? { ...next, retries: count } : next;
 }
 
+/** Longest pause limit the contract can hold: an unsigned 32-bit count of seconds. */
+export const MAX_PAUSE_LIMIT_S = 4_294_967_295;
+
 /**
- * The port's protocol with the pause limit typed in `raw`, in whole seconds. An empty or unreadable
- * field leaves it unset, so the robot keeps its own limit; zero is not written either, as it would
- * fail every pause the moment it began.
+ * The port's protocol with the pause limit typed in `raw`, in whole seconds capped at
+ * `MAX_PAUSE_LIMIT_S`. An empty or unreadable field leaves it unset, so the robot keeps its own
+ * limit; zero is not written either, as it would fail every pause the moment it began.
  */
 export function withPauseLimit(value: PortProtocol, raw: string): PortProtocol {
   const next: PortProtocol = { ...value };
   delete next.pause_limit_s;
-  const seconds = Math.floor(Number(raw));
+  const seconds = Math.min(Math.floor(Number(raw)), MAX_PAUSE_LIMIT_S);
   return raw.trim() && Number.isFinite(seconds) && seconds > 0 ? { ...next, pause_limit_s: seconds } : next;
 }

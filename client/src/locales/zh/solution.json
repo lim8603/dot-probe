@@ -752,6 +752,7 @@
         "any": "不限"
       },
       "cellHint": "每按一次依次切换：开 → 必须为关 → 不限",
+      "cellPicksBranch": "分支条件 · 必须为开",
       "roles": {
         "material": "运载物检测",
         "pause": "暂停",

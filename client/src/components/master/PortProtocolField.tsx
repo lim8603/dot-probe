@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { type components } from '../../api/types';
 import {
   type PortProtocol,
+  MAX_PAUSE_LIMIT_S,
   MAX_PORT_RETRIES,
   pickProtocol,
   stageTimeouts,
@@ -184,6 +185,7 @@ export default function PortProtocolField({
             slotProps={{
               htmlInput: {
                 min: 1,
+                max: MAX_PAUSE_LIMIT_S,
                 'aria-label': t('port.pauseLimit'),
                 'data-testid': 'port-pause-limit',
                 style: { fontSize: fs.caption, padding: '3px 6px', textAlign: 'right' },
