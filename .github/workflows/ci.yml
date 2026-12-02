@@ -176,15 +176,22 @@ jobs:
       - name: Test (server edges)
         # Runs after a failed `Test` too: one failing test must not hide what
         # the edges would have found.
+        # Each package runs whatever the one before it did, and the step fails if
+        # any did: `--no-fail-fast` covers one cargo call only, bash `-e` would
+        # stop at the first failing call, and pwsh would report the last call's
+        # exit code alone. Bash on every runner keeps one rule for all three.
         if: ${{ !cancelled() }}
+        shell: bash
         run: |
-          cargo test -p probe-fleet-server --features serve --no-fail-fast
-          cargo test -p probe-order-sim-server --features serve --no-fail-fast
+          status=0
+          cargo test -p probe-fleet-server --features serve --no-fail-fast || status=1
+          cargo test -p probe-order-sim-server --features serve --no-fail-fast || status=1
           # The agent's serve edge (discovery sockets, mDNS, the control surface)
           # is tested only here: its `lower_axis` suite declares
           # `required-features = ["serve"]`, so `--workspace` above does not even
           # build it.
-          cargo test -p probe-agent-server --features serve --no-fail-fast
+          cargo test -p probe-agent-server --features serve --no-fail-fast || status=1
+          exit $status
 
   # ── Solution integration (real database) ───────────────────────────
   # The matrix above runs `cargo test --workspace`, which *reaches* the Solution
