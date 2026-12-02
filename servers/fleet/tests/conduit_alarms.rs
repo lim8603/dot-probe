@@ -3,15 +3,19 @@
 //! A conduit robot reports a graded alarm **with its recovery kind** over a real
 //! gRPC hop to its adapter. Folded into a `FleetCore`, that report raises a
 //! standing active alarm and the robot's roster grade; a later empty report
-//! clears it, and the fleet emits `AlarmCleared`.
+//! clears it, and the fleet emits `AlarmCleared`. A system reset the robot
+//! refused rides the same hop to the fleet's timeline, as a note and no alarm.
 
 use probe_alarm::AlarmGrade;
 use probe_fleet_interface::state::AlarmRecovery;
 use probe_fleet_interface::types::Capabilities;
-use probe_fleet_interface::{FleetInterfacePort, RobotRunState};
+use probe_fleet_interface::{
+    FleetInterfacePort, RobotRunState, SystemResetRefusal, SystemResetRefusalReason,
+};
 use probe_fleet_interface_conduit::pb;
 use probe_fleet_interface_conduit::{ConduitAdapter, ConduitRobotServer};
-use probe_fleet_server::fleet_core::{FleetCore, RobotInput};
+use probe_fleet_server::fleet_core::{FleetCore, RobotInput, SYSTEM_RESET_REFUSED_CODE};
+use probe_fleet_server::snapshot::{BootRefusal, RobotSnapshot};
 
 use probe_event::ProbeEvent;
 use probe_router_astar::AstarRouter;
@@ -69,6 +73,8 @@ fn input_with_alarms(
         reported_fault,
         reported_load: None,
         doors_left_open: Vec::new(),
+        system_reset_refusals: Vec::new(),
+        ending_for_system_reset: false,
         field_violation: false,
         automatic: true,
         longer_side_m: None,
@@ -168,4 +174,79 @@ fn a_conduit_robot_alarm_raises_then_clears_through_the_fleet() {
     );
     assert_eq!(fleet.active_alarms().count(), 0, "the standing set emptied");
     assert_eq!(fleet.robot_alarm_grade(robot_id), None);
+}
+
+#[test]
+fn a_refused_system_reset_reaches_the_timeline_over_the_conduit() {
+    // 1. A conduit robot that refused a system reset for want of an agent: one
+    //    frame carries it, over a real gRPC hop.
+    let boot = tokio::runtime::Runtime::new().unwrap();
+    let robot_id = Uuid::new_v4();
+    let (addr, boot_id) = boot.block_on(async {
+        let server = ConduitRobotServer::new(robot_id);
+        let boot_id = server.boot_id().to_owned();
+        server.report_system_reset_refusals(vec![pb::SystemResetRefusal {
+            seq: 1,
+            reason: pb::SystemResetRefusalReason::NoAgent.into(),
+        }]);
+        let addr = server.serve("127.0.0.1:0".parse().unwrap()).await.unwrap();
+        (addr, boot_id)
+    });
+    let adapter = ConduitAdapter::connect(format!("http://{addr}"), robot_id, Capabilities::new())
+        .expect("adapter connects to the loopback conduit robot");
+    let states = adapter.subscribe_state();
+    let report = recv_matching(&states, "the refusal", |s| {
+        !s.system_reset_refusals.is_empty()
+    });
+
+    // 2. The snapshot holds it, with the boot of its frame, past a later frame
+    //    that does not carry it. The robot's next frame is a heartbeat away, as
+    //    long as the hold, so the later frame is this one without the refusal.
+    let mut snapshot = RobotSnapshot::initial(robot_id);
+    snapshot.apply_state(&report);
+    let mut later = report.clone();
+    later.system_reset_refusals.clear();
+    snapshot.apply_state(&later);
+    assert_eq!(
+        snapshot.system_reset_refusals,
+        vec![BootRefusal {
+            boot_id: Some(boot_id),
+            refusal: SystemResetRefusal {
+                seq: 1,
+                reason: SystemResetRefusalReason::NoAgent,
+            },
+        }]
+    );
+    drop(adapter);
+
+    // 3. The fleet notes it on the timeline once, however many ticks read the
+    //    held report, and no alarm stands.
+    let mut fleet = core();
+    for _ in 0..2 {
+        let mut input = input_with_alarms(robot_id, Vec::new());
+        input
+            .system_reset_refusals
+            .clone_from(&snapshot.system_reset_refusals);
+        fleet.begin_tick(&[input]);
+        fleet.finish_tick();
+    }
+    let noted: Vec<_> = fleet
+        .event_log()
+        .events()
+        .iter()
+        .filter_map(|e| match e {
+            ProbeEvent::AlarmRaised {
+                alarm_code,
+                source,
+                params,
+                standing,
+                ..
+            } if alarm_code == SYSTEM_RESET_REFUSED_CODE && *source == robot_id.to_string() => {
+                Some((params.get("variant").cloned(), *standing))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(noted, vec![(Some("no_agent".to_owned()), false)]);
+    assert_eq!(fleet.active_alarms().count(), 0, "no alarm stands");
 }

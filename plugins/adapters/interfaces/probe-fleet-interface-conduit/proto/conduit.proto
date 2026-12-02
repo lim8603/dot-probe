@@ -359,6 +359,37 @@ message RobotState {
   // The robot's wireless link as it last read it. Absent on a robot that does not
   // read its link. See ADR-110.
   LinkReport link = 31;
+  // System resets a person asked for at the robot's panel and the robot refused
+  // since its last frame. Each rides one frame, and again after a frame that was
+  // dropped, as doors_left_open does: an event, not state, which the fleet notes
+  // on its timeline once per boot_id and seq. Not an alarm: nothing the robot
+  // reads would show it over.
+  repeated SystemResetRefusal system_reset_refusals = 32;
+  // The robot took a system reset and its process is ending, for its agent to
+  // start it again. Carried in every frame from that moment until the process
+  // ends, so the frame the fleet hears last says why the robot went silent.
+  bool ending_for_system_reset = 33;
+}
+
+// A system reset the robot refused.
+message SystemResetRefusal {
+  // Counts the refusals of this boot, from 1: with boot_id, what tells a frame
+  // that repeats one from a new one.
+  uint32 seq = 1;
+  SystemResetRefusalReason reason = 2;
+}
+
+// Why the robot refused a system reset. A fleet reads a value it does not know
+// as an unknown reason, not as no refusal.
+enum SystemResetRefusalReason {
+  SYSTEM_RESET_REFUSAL_REASON_UNSPECIFIED = 0;
+  // It is moving: ending its process would stop it abruptly.
+  SYSTEM_RESET_REFUSAL_REASON_MOVING = 1;
+  // It is in automatic, past start-up, with nothing to recover from: a person
+  // turns the key out of automatic first, which hands its work back on purpose.
+  SYSTEM_RESET_REFUSAL_REASON_AUTOMATIC_WITH_NOTHING_TO_RECOVER = 2;
+  // No agent would start its process again: it would stay off.
+  SYSTEM_RESET_REFUSAL_REASON_NO_AGENT = 3;
 }
 
 // A robot's wireless link, read as one sample: Wi-Fi and cellular in the same

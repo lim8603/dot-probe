@@ -312,6 +312,8 @@ fn robot_input(
         reported_fault: snapshot.fault,
         reported_load: snapshot.load,
         doors_left_open: snapshot.doors_left_open.clone(),
+        system_reset_refusals: snapshot.system_reset_refusals.clone(),
+        ending_for_system_reset: snapshot.ending_for_system_reset,
         field_violation: snapshot.field_violation,
         automatic: snapshot.mode.is_automatic(),
         longer_side_m: None,
