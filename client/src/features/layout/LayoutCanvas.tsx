@@ -41,7 +41,7 @@ import { shiftKeyOnly } from 'ol/events/condition';
 import MouseWheelZoom from 'ol/interaction/MouseWheelZoom';
 import { defaults as defaultInteractions } from 'ol/interaction/defaults';
 import OverviewMap from 'ol/control/OverviewMap';
-import Overlay from 'ol/Overlay';
+import Overlay, { type Positioning } from 'ol/Overlay';
 import { unByKey } from 'ol/Observable';
 import { Circle as CircleStyle, Fill, Icon, RegularShape, Stroke, Style, Text } from 'ol/style';
 import type { Extent } from 'ol/extent';
@@ -130,6 +130,34 @@ function panIntoView(map: OlMap, element: HTMLElement | undefined, bottomClearan
   const pixel = map.getPixelFromCoordinate(center);
   const next = map.getCoordinateFromPixel([pixel[0] + dx, pixel[1] + dy]);
   map.getView().animate({ center: next, duration: 200 });
+}
+
+/** Gap between a popup's corner and its target. */
+const POPUP_TARGET_GAP_PX = 14;
+
+/**
+ * The side a popup attaches to, flipped by where its target sits on the map: a fixed side would put
+ * the popup off the canvas for targets near an edge, and the edges (origin, wall docks) are where
+ * people look often.
+ */
+function popupSide(pixel: number[], size: number[]): { positioning: Positioning; offset: [number, number] } {
+  const right = pixel[0] > size[0] * 0.6;
+  const bottom = pixel[1] > size[1] * 0.5;
+  const g = POPUP_TARGET_GAP_PX;
+  return {
+    positioning: bottom ? (right ? 'bottom-right' : 'bottom-left') : right ? 'top-right' : 'top-left',
+    offset: [right ? -g : g, bottom ? -g : g],
+  };
+}
+
+/**
+ * How far an edge range `lo..hi` must move to sit inside `min..max`; where it cannot fit, `lo`
+ * (the top or left, where a popup names what it shows) wins.
+ */
+function nudgeInto(lo: number, hi: number, min: number, max: number): number {
+  if (lo < min) return min - lo;
+  if (hi > max) return Math.max(max - hi, min - lo);
+  return 0;
 }
 
 /** Minimap box size; the CSS and the overview resolution calculation read the same constant. */
@@ -1901,19 +1929,14 @@ export default function LayoutCanvas({
     }
     const pixel = map?.getPixelFromCoordinate(popupAt);
     const size = map?.getSize();
+    // A target that moves without changing sides keeps the slide that holds the popup on the map;
+    // resetting it here would make the popup jump for a frame on every robot update.
     if (pixel && size) {
-      const right = pixel[0] > size[0] * 0.6;
-      const bottom = pixel[1] > size[1] * 0.5;
-      overlay.setPositioning(
-        bottom
-          ? right
-            ? 'bottom-right'
-            : 'bottom-left'
-          : right
-            ? 'top-right'
-            : 'top-left',
-      );
-      overlay.setOffset([right ? -14 : 14, bottom ? -14 : 14]);
+      const side = popupSide(pixel, size);
+      if (overlay.getPositioning() !== side.positioning || pannedForRef.current !== popupKey) {
+        overlay.setPositioning(side.positioning);
+        overlay.setOffset(side.offset);
+      }
     }
     overlay.setPosition(popupAt);
     if (popupKey !== pannedForRef.current) {
@@ -1994,6 +2017,51 @@ export default function LayoutCanvas({
     });
     observer.observe(element);
     return () => observer.disconnect();
+  }, [extent, bottomClearance]);
+
+  // A shown popup stays on the map, clear of its margins and the bottom band, while the view moves
+  // under it (a wheel zoom, a drag, a follow). The pans above happen only when it opens or grows, so
+  // a zoom could carry it off the edge or under the rewind bar, out of reach of the pointer. On every
+  // frame it takes the side its target now calls for and, if it still overruns, slides by the
+  // overrun alone: the view itself never moves, so the person's zoom stands.
+  useEffect(() => {
+    const map = mapRef.current;
+    const overlay = popupOverlayRef.current;
+    if (!map || !overlay) return;
+    let frame = 0;
+    const keep = () => {
+      frame = 0;
+      const element = overlay.getElement();
+      const at = overlay.getPosition();
+      const target = map.getTargetElement();
+      const size = map.getSize();
+      if (!element || !at || !target || !size) return;
+      const side = popupSide(map.getPixelFromCoordinate(at), size);
+      if (overlay.getPositioning() !== side.positioning) {
+        overlay.setPositioning(side.positioning);
+        overlay.setOffset(side.offset);
+        frame = requestAnimationFrame(keep);
+        return;
+      }
+      // The slide already applied, read back from the offset, so the box is measured as if unslid.
+      const [ox, oy] = overlay.getOffset();
+      const slidX = ox - side.offset[0];
+      const slidY = oy - side.offset[1];
+      const box = target.getBoundingClientRect();
+      const pop = element.getBoundingClientRect();
+      const m = POPUP_PAN_MARGIN_PX;
+      const dx = nudgeInto(pop.left - slidX, pop.right - slidX, box.left + m, box.right - m);
+      const dy = nudgeInto(pop.top - slidY, pop.bottom - slidY, box.top + m, box.bottom - m - bottomClearance);
+      if (dx !== slidX || dy !== slidY) overlay.setOffset([side.offset[0] + dx, side.offset[1] + dy]);
+    };
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(keep);
+    };
+    map.on('postrender', schedule);
+    return () => {
+      map.un('postrender', schedule);
+      if (frame) cancelAnimationFrame(frame);
+    };
   }, [extent, bottomClearance]);
 
   const followOn = follow !== null;
