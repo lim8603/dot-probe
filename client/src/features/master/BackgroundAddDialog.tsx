@@ -3,7 +3,6 @@ import { Box, LinearProgress, Stack, TextField, Typography } from '@mui/material
 import { useTranslation } from 'react-i18next';
 import FormDialogFrame from '../../components/CrudForm/FormDialogFrame';
 import FilePickField from '../../components/master/FilePickField';
-import SourceChoice from '../../components/master/SourceChoice';
 import { apiClient } from '../../api/client';
 import { type components } from '../../api/types';
 import { useAppDispatch } from '../../app/hooks';
@@ -37,11 +36,11 @@ export interface StagedBackground {
 /**
  * "+ Add" dialog for backgrounds; it also covers file import.
  *
- * The first field picks the source: file or blank background. For a file, the dialog stages it
- * here and fills the size from the analysis, read-only; "Next" creates the background record and
- * the import wizard continues with layer mapping, coordinate system and publishing. For a blank
- * background, the user types W x H in metres and "Add" creates the background plus an empty v1
- * frame. The description belongs to the background itself, not to a version (ADR-065).
+ * One file field decides the source. A picked file is staged here and fills the size from the
+ * analysis, read-only; "Next" creates the background record and the import wizard continues with
+ * layer mapping, coordinate system and publishing. With no file (or one taken out with its X) the
+ * background is blank: the user types W x H in metres and "Add" creates the background plus an
+ * empty v1 frame. The description belongs to the background itself, not to a version (ADR-065).
  *
  * Origin and scale are not asked here: a blank background is a frame at origin (0, 0) in metre
  * units, and calibration is the background editor's job.
@@ -64,13 +63,14 @@ export default function BackgroundAddDialog({
   const dispatch = useAppDispatch();
   const orgs = useOrganizations();
 
-  const [source, setSource] = useState<'file' | 'blank'>('file');
   const [name, setName] = useState('');
   const [organizationId, setOrganizationId] = useState('');
   const [description, setDescription] = useState('');
   const [width, setWidth] = useState('');
   const [height, setHeight] = useState('');
   const [file, setFile] = useState<File | null>(null);
+  // A file picked (even while its analysis is under way) makes this an import; none, a blank background.
+  const source: 'file' | 'blank' = file ? 'file' : 'blank';
   const [analysis, setAnalysis] = useState<ImportAnalysis | null>(null);
   const [staging, setStaging] = useState(false);
   const [fileError, setFileError] = useState<string | null>(null);
@@ -103,6 +103,12 @@ export default function BackgroundAddDialog({
     } finally {
       setStaging(false);
     }
+  };
+
+  const clearFile = () => {
+    setFile(null);
+    setAnalysis(null);
+    setFileError(null);
   };
 
   // Size comes from the analysis and is read-only: drawing bounding box times the detected unit (source units when none).
@@ -175,25 +181,6 @@ export default function BackgroundAddDialog({
       submitDisabled={!canSubmit}
       footerCaption={source === 'file' ? t('backgrounds.add.fileFoot') : t('backgrounds.add.blankFoot')}
     >
-      {/* Source: file or blank background. Only the fields below change with the choice. */}
-      <SourceChoice
-        label={t('backgrounds.add.source')}
-        value={source}
-        onChange={setSource}
-        options={[
-          {
-            key: 'file',
-            label: t('backgrounds.add.sourceFile'),
-            help: t('backgrounds.add.sourceFileHelp'),
-          },
-          {
-            key: 'blank',
-            label: t('backgrounds.add.sourceBlank'),
-            help: t('backgrounds.add.sourceBlankHelp'),
-          },
-        ]}
-      />
-
       <TextField
         label={t('backgrounds.form.name')}
         value={name}
@@ -216,27 +203,27 @@ export default function BackgroundAddDialog({
         placeholder={t('backgrounds.form.descriptionPlaceholder')}
       />
 
-      {source === 'file' ? (
-        <Stack spacing={1}>
-          <FilePickField
-            label={t('backgrounds.add.file')}
-            required
-            accept=".dxf,.png"
-            file={analysis ? file : null}
-            fileName={analysis?.source_filename}
-            testId="background-file-input"
-            error={fileError}
-            onPick={(picked) => void pickFile(picked)}
-            facts={
-              analysis && [
-                analysis.source_format,
-                formatFileSize(analysis.source_size_bytes),
-                t('backgrounds.import.upload.layerCount', { count: analysis.layers.length }),
-              ]
-            }
-          />
-          {staging && <LinearProgress />}
-          {/* Size is set by the file (corrections belong to the wizard's coordinate-system step); same two fields as a blank background. */}
+      <Stack spacing={1}>
+        <FilePickField
+          label={t('backgrounds.add.file')}
+          accept=".dxf,.png"
+          file={analysis ? file : null}
+          fileName={analysis?.source_filename}
+          testId="background-file-input"
+          error={fileError}
+          onPick={(picked) => void pickFile(picked)}
+          onClear={clearFile}
+          facts={
+            analysis && [
+              analysis.source_format,
+              formatFileSize(analysis.source_size_bytes),
+              t('backgrounds.import.upload.layerCount', { count: analysis.layers.length }),
+            ]
+          }
+        />
+        {staging && <LinearProgress />}
+        {source === 'file' ? (
+          // Size is set by the file (corrections belong to the wizard's coordinate-system step); same two fields as a blank background.
           <Stack spacing={0.5}>
             <Box sx={{ display: 'flex', gap: 1.5 }}>
               <TextField
@@ -258,29 +245,29 @@ export default function BackgroundAddDialog({
               </Typography>
             )}
           </Stack>
-        </Stack>
-      ) : (
-        <Box sx={{ display: 'flex', gap: 1.5 }}>
-          <TextField
-            {...sizeLabel(t('backgrounds.add.width'), 'm')}
-            value={width}
-            onChange={(e) => setWidth(e.target.value)}
-            required
-            fullWidth
-            error={submitted && widthBad}
-            helperText={submitted && widthBad ? t('backgrounds.add.validation.positive') : undefined}
-          />
-          <TextField
-            {...sizeLabel(t('backgrounds.add.height'), 'm')}
-            value={height}
-            onChange={(e) => setHeight(e.target.value)}
-            required
-            fullWidth
-            error={submitted && heightBad}
-            helperText={submitted && heightBad ? t('backgrounds.add.validation.positive') : undefined}
-          />
-        </Box>
-      )}
+        ) : (
+          <Box sx={{ display: 'flex', gap: 1.5 }}>
+            <TextField
+              {...sizeLabel(t('backgrounds.add.width'), 'm')}
+              value={width}
+              onChange={(e) => setWidth(e.target.value)}
+              required
+              fullWidth
+              error={submitted && widthBad}
+              helperText={submitted && widthBad ? t('backgrounds.add.validation.positive') : undefined}
+            />
+            <TextField
+              {...sizeLabel(t('backgrounds.add.height'), 'm')}
+              value={height}
+              onChange={(e) => setHeight(e.target.value)}
+              required
+              fullWidth
+              error={submitted && heightBad}
+              helperText={submitted && heightBad ? t('backgrounds.add.validation.positive') : undefined}
+            />
+          </Box>
+        )}
+      </Stack>
     </FormDialogFrame>
   );
 }

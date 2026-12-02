@@ -125,7 +125,6 @@ test('organization label threading: stats, delete refusal reason, switch to inac
   // Attach the label to a background, through Add with a blank background.
   await page.goto('/master/backgrounds');
   await page.getByRole('button', { name: '추가' }).click();
-  await dialog.getByRole('radio', { name: '빈 배경' }).click();
   await dialog.getByRole('textbox', { name: '이름', exact: true }).fill(mapName);
   await dialog.getByLabel('조직').click();
   await page.getByRole('option', { name: orgName }).click();

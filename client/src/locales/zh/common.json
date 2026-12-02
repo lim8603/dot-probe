@@ -92,7 +92,8 @@
     "file": {
       "pick": "选择文件",
       "none": "未选择文件",
-      "replace": "替换"
+      "replace": "替换",
+      "remove": "移除文件"
     },
   "crud": {
     "created": "已创建。",
