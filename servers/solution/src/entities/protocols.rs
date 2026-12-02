@@ -250,8 +250,14 @@ fn validate_medium_fits(medium: &str, body: &ProtocolBody) -> ApiResult<()> {
 pub(crate) const MAX_RUN_STAGES: usize = 16;
 
 /// Body rules — every bit unique and within the byte, every name unique
-/// within its direction, every stage naming only signals the map defines.
+/// within its direction, every stage naming only signals the map defines, and
+/// no pause limit: that is a port's, written into the copy the port runs.
 pub(crate) fn validate_body(body: &ProtocolBody) -> ApiResult<()> {
+    if body.pause_limit_s.is_some() {
+        return Err(validation(
+            "pause_limit_s is set on the equipment port that runs the protocol, not in the protocol",
+        ));
+    }
     let robot_names = validate_direction(&body.signals.robot_to_equipment, "robot_to_equipment")?;
     let equipment_names =
         validate_direction(&body.signals.equipment_to_robot, "equipment_to_robot")?;
@@ -1131,6 +1137,18 @@ mod tests {
             role: Some(SignalRole::Error),
         });
         b
+    }
+
+    /// The pause limit belongs to a port; an authored body that names one,
+    /// even 0 s, is refused rather than carried to every port that runs it.
+    #[test]
+    fn an_authored_body_names_no_pause_limit() {
+        let mut limited = with_roles();
+        limited.pause_limit_s = Some(0);
+        let refused = validate_body(&limited).unwrap_err();
+        assert!(refused.to_string().contains("pause_limit_s"), "{refused}");
+        limited.pause_limit_s = Some(90);
+        assert!(validate_body(&limited).is_err());
     }
 
     /// A role is how the executor finds the payload sensor and the fault
