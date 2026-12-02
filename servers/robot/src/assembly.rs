@@ -87,6 +87,12 @@ pub struct AssembledRobot {
     /// Keeps the work the fleet link reported on disk, once the link has started
     /// and when the robot has a data directory.
     kept: Option<Arc<FrontierKeeper>>,
+    /// Set once the robot takes a system reset and its process ends for it, which
+    /// its fleet link reports on every state frame from then on.
+    pub system_reset: Arc<std::sync::atomic::AtomicBool>,
+    /// Turns true once the fleet link sent a state frame saying the robot ends for
+    /// a system reset; `None` before the link starts and for a robot without one.
+    pub system_reset_told: Option<tokio::sync::watch::Receiver<bool>>,
 }
 
 impl AssembledRobot {
@@ -134,6 +140,7 @@ impl AssembledRobot {
             }))
         });
         let kept_work = kept.clone();
+        let (ending_told, told) = tokio::sync::watch::channel(false);
         let feed = RobotFeed {
             motion: process.async_handle.motion_rx.clone(),
             duty: process.async_handle.duty_rx.clone(),
@@ -156,6 +163,8 @@ impl AssembledRobot {
             alarm_params: self.alarm_params.clone(),
             link: self.link.take(),
             work: self.work.clone(),
+            ending_for_system_reset: Arc::clone(&self.system_reset),
+            ending_told,
         };
         tracing::info!(
             "fleet link: robot {} via {:?}{}",
@@ -169,6 +178,7 @@ impl AssembledRobot {
         );
         crate::fleet_link::mqtt::spawn(link, feed, fleet.brokers)?;
         self.kept = kept_work;
+        self.system_reset_told = Some(told);
         Ok(())
     }
 }
@@ -249,6 +259,8 @@ pub async fn assemble(
         link: None,
         work: tokio::sync::watch::Sender::new(None),
         kept: None,
+        system_reset: Arc::default(),
+        system_reset_told: None,
     })
 }
 

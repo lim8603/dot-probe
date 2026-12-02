@@ -157,7 +157,8 @@ pub struct RobotFeed {
     pub alarms: watch::Receiver<ActiveAlarms>,
     /// The start-up check, which stands until a check after a charge starts.
     pub self_check: watch::Receiver<SelfCheck>,
-    /// The runtime's events, for a task's path ending.
+    /// The runtime's events, for a task's path ending and the system resets the
+    /// robot refuses.
     pub events: broadcast::Receiver<RuntimeEvent>,
     pub control: ControlSender,
     /// The transfer device; `None` on a robot without one.
@@ -195,6 +196,14 @@ pub struct RobotFeed {
     /// for the host's last check before it takes the robot down. See
     /// [`Link::work`](crate::fleet_link::Link::work).
     pub work: watch::Sender<Option<String>>,
+    /// Set once the robot takes a system reset and its process ends for it, by
+    /// what ends the process: a reset that finds a stop already under way, such
+    /// as an update's, is not why the robot goes silent. Every state frame from
+    /// then on says so.
+    pub ending_for_system_reset: Arc<std::sync::atomic::AtomicBool>,
+    /// Set once a state frame saying so went out, for the process to wait on
+    /// before it ends.
+    pub ending_told: watch::Sender<bool>,
 }
 
 /// Counts into `book` a handshake at `step` that `ended` as a transfer when it ended
@@ -267,6 +276,9 @@ impl RobotFeed {
             counters_revision: self.counters.as_ref().and_then(|book| book.head_seq()),
             alarm_params: Some(&self.alarm_params),
             link: link_now.as_ref(),
+            ending_for_system_reset: self
+                .ending_for_system_reset
+                .load(std::sync::atomic::Ordering::Acquire),
         };
         link.state(&seen, wall_ms())
     }
@@ -439,6 +451,9 @@ struct FrameAlarms {
     /// by when each frame went out. A link found down may have lost those frames,
     /// so the doors are carried again.
     doors_sent: VecDeque<(Instant, Vec<DoorLeftOpen>)>,
+    /// The refused system resets that the frames of the last [`UNCONFIRMED`]
+    /// carried, by when each frame went out, carried again as the doors are.
+    refusals_sent: VecDeque<(Instant, Vec<probe_fleet_interface::SystemResetRefusal>)>,
 }
 
 impl Seat {
@@ -671,6 +686,14 @@ impl Seat {
             if !doors.is_empty() {
                 held.doors_sent.push_back((now, doors));
             }
+            let refusals = link.system_reset_refusals_sent(frame.system_reset_refusals.len());
+            forget_confirmed(&mut held.refusals_sent, now);
+            if !refusals.is_empty() {
+                held.refusals_sent.push_back((now, refusals));
+            }
+            if frame.ending_for_system_reset {
+                self.feed.ending_told.send_replace(true);
+            }
             *lock(&self.last_sent) = Some(frame);
         }
     }
@@ -699,6 +722,19 @@ impl Seat {
             .flat_map(|(_, doors)| doors)
             .collect();
         link.doors_left_open_again(doors);
+        let refusals = std::mem::take(&mut held.refusals_sent)
+            .into_iter()
+            .flat_map(|(_, refusals)| refusals)
+            .collect();
+        link.system_reset_refusals_again(refusals);
+    }
+
+    /// Takes in what the runtime reports that the state frames carry as it comes:
+    /// a system reset the robot refused.
+    fn heard(&self, event: &RuntimeEvent) {
+        if let RuntimeEvent::SystemResetRefused { reason } = event {
+            self.link().refused_system_reset(*reason);
+        }
     }
 
     /// Raises an emergency stop the fleet sent on the safety inputs as the link
@@ -1581,6 +1617,8 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
         }
     });
 
+    tokio::spawn(hear(Arc::clone(&seat), seat.feed.events.resubscribe()));
+
     // What the fleet sends is handled in order on a task of its own, so the
     // event loop keeps polling while an answer waits for the request queue.
     let (inbox, mut incoming) = mpsc::unbounded_channel::<Inbound>();
@@ -1640,6 +1678,20 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
         }
     });
     Ok(())
+}
+
+/// Hands `seat` the runtime's events as they come, for as long as the runtime
+/// sends them.
+async fn hear(seat: Arc<Seat>, mut events: broadcast::Receiver<RuntimeEvent>) {
+    loop {
+        match events.recv().await {
+            Ok(event) => seat.heard(&event),
+            Err(broadcast::error::RecvError::Lagged(missed)) => {
+                tracing::warn!("fleet link: {missed} runtime events went by unheard");
+            }
+            Err(broadcast::error::RecvError::Closed) => return,
+        }
+    }
 }
 
 /// Raises `FLEET_LINK_LOST` once the link has been off its broker for

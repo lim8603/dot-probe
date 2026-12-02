@@ -358,6 +358,8 @@ fn feed_of(process: &RobotProcess, keeps: Keeps) -> RobotFeed {
         alarm_params: crate::alarm_params::AlarmParams::default(),
         work: tokio::sync::watch::Sender::new(None),
         link: None,
+        ending_for_system_reset: Arc::default(),
+        ending_told: tokio::sync::watch::Sender::new(false),
     }
 }
 
@@ -1245,6 +1247,8 @@ fn every_frame_carries_a_danger_the_safety_loop_holds() {
         alarm_params: crate::alarm_params::AlarmParams::default(),
         work: tokio::sync::watch::Sender::new(None),
         link: None,
+        ending_for_system_reset: Arc::default(),
+        ending_told: tokio::sync::watch::Sender::new(false),
     };
     let code = codes::HOST_MEMORY_DANGER;
     // The bridge's task has run its first poll by then.
@@ -2185,4 +2189,65 @@ fn published_frames(eventloop: &mut rumqttc::EventLoop, robot: Uuid) -> Vec<pb::
             _ => None,
         })
         .collect()
+}
+
+/// A system reset the robot refuses reaches the fleet on the next frame and on no
+/// frame after, and again on the first frame after the link was found down, as
+/// that frame may have been lost; from a reset it takes, every frame says the
+/// robot is ending for it.
+#[test]
+fn a_refused_system_reset_is_carried_again_after_a_drop_and_a_taken_one_on_every_frame() {
+    use probe_robot::runtime::RuntimeEvent;
+    use probe_robot::system_reset::SystemResetRefusal;
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let robot_id = Uuid::new_v4();
+    let (process, link) = {
+        let _inside = runtime.enter();
+        process_and_link(robot_id, None, |_| {})
+    };
+    runtime
+        .block_on(process.send_command(ControlCommand::Initialize))
+        .unwrap();
+    started(&runtime, &process);
+    let (seat, mut eventloop) = queued_seat(link, &process, 64);
+    let mut published = || published_frames(&mut eventloop, robot_id);
+    let refusals = |frames: &[pb::RobotState]| -> Vec<(u32, pb::SystemResetRefusalReason)> {
+        frames
+            .iter()
+            .flat_map(|frame| &frame.system_reset_refusals)
+            .map(|refusal| (refusal.seq, refusal.reason()))
+            .collect()
+    };
+    let refused = [(
+        1,
+        pb::SystemResetRefusalReason::AutomaticWithNothingToRecover,
+    )];
+
+    seat.heard(&RuntimeEvent::SystemResetRefused {
+        reason: SystemResetRefusal::AutomaticWithNothingToRecover,
+    });
+    seat.report_change();
+    assert_eq!(refusals(&published()), refused, "the next look sends it");
+    seat.report();
+    assert!(refusals(&published()).is_empty(), "on no frame after");
+
+    seat.link_dropped(Instant::now());
+    seat.report();
+    assert_eq!(refusals(&published()), refused, "again after the drop");
+
+    assert!(!*seat.feed.ending_told.borrow());
+    seat.feed
+        .ending_for_system_reset
+        .store(true, std::sync::atomic::Ordering::Release);
+    seat.report_change();
+    seat.report();
+    let ending = published();
+    assert_eq!(
+        ending.len(),
+        2,
+        "the look sends the change, the beat one more"
+    );
+    assert!(ending.iter().all(|frame| frame.ending_for_system_reset));
+    assert!(*seat.feed.ending_told.borrow(), "the process may end");
+    runtime.block_on(process.shutdown()).unwrap();
 }

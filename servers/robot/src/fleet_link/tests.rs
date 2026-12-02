@@ -127,6 +127,7 @@ fn frame_with(
             counters_revision: None,
             alarm_params,
             link: None,
+            ending_for_system_reset: false,
         },
         WALL_MS,
     )
@@ -489,6 +490,7 @@ fn the_state_frame_reports_the_local_offset_in_use_when_it_is_sent() {
                 counters_revision: None,
                 alarm_params: None,
                 link: None,
+                ending_for_system_reset: false,
             },
             WALL_MS,
         )
@@ -1817,6 +1819,7 @@ fn the_state_frame_names_the_route_node_driven_to_next_and_the_speed_measured() 
             counters_revision: None,
             alarm_params: None,
             link: None,
+            ending_for_system_reset: false,
         },
         WALL_MS,
     );
@@ -2690,6 +2693,88 @@ fn a_door_left_open_rides_the_next_frame_out_once() {
     assert_eq!(again, ["door-1", "door-2"]);
 }
 
+/// A system reset the robot refused rides the state frames until one goes out,
+/// numbered from 1 in its boot, and again ahead of later ones after a frame that
+/// was lost. Neither the refusals nor the ending for a reset outlast the process.
+#[test]
+fn a_refused_system_reset_rides_the_next_frame_out_once_and_no_boot_after() {
+    use probe_fleet_interface::{SystemResetRefusal, SystemResetRefusalReason};
+    use probe_robot::system_reset::SystemResetRefusal as Refused;
+
+    let mut link = link();
+    link.refused_system_reset(Refused::Moving);
+    let frame = state(&link);
+    assert_eq!(
+        frame.system_reset_refusals,
+        probe_fleet_interface_conduit::system_reset_refusals_to_pb(&[SystemResetRefusal {
+            seq: 1,
+            reason: SystemResetRefusalReason::Moving,
+        }])
+    );
+    assert!(!frame.ending_for_system_reset);
+    assert_eq!(
+        state(&link).system_reset_refusals.len(),
+        1,
+        "until one goes out"
+    );
+    let sent = link.system_reset_refusals_sent(frame.system_reset_refusals.len());
+    assert!(state(&link).system_reset_refusals.is_empty());
+
+    // The link found down after that frame went out: it is carried again, ahead
+    // of one refused since.
+    link.refused_system_reset(Refused::NoAgent);
+    link.system_reset_refusals_again(sent);
+    let again: Vec<_> = state(&link)
+        .system_reset_refusals
+        .into_iter()
+        .map(|refusal| (refusal.seq, refusal.reason()))
+        .collect();
+    assert_eq!(
+        again,
+        [
+            (1, pb::SystemResetRefusalReason::Moving),
+            (2, pb::SystemResetRefusalReason::NoAgent)
+        ]
+    );
+
+    let kept = link.kept();
+    assert!(kept.system_reset_refusals.is_empty() && !kept.ending_for_system_reset);
+    let mut next_boot =
+        super::Link::new(link.identity.clone(), Boot::start(), AlarmTable::catalog());
+    next_boot.restore(&kept);
+    let first = state(&next_boot);
+    assert!(first.system_reset_refusals.is_empty() && !first.ending_for_system_reset);
+}
+
+/// From the moment the robot takes a system reset every state frame says it is
+/// ending for one, so the frame the fleet hears last tells why it went silent.
+#[test]
+fn every_frame_after_a_system_reset_is_taken_says_the_robot_is_ending_for_it() {
+    let link = link();
+    let frame = |ending: bool| {
+        link.state(
+            &Observed {
+                pose: Pose::new(1.0, 2.0, 0.5),
+                velocity: RobotVelocity::ZERO,
+                duty: duty(),
+                alarms: &ActiveAlarms::default(),
+                load: Some(true),
+                utc_offset_s: 0,
+                self_check: None,
+                drive: None,
+                field_stand_reach_m: None,
+                counters_revision: None,
+                alarm_params: None,
+                link: None,
+                ending_for_system_reset: ending,
+            },
+            WALL_MS,
+        )
+    };
+    assert!(!frame(false).ending_for_system_reset);
+    assert!(frame(true).ending_for_system_reset);
+}
+
 /// A release of more of task `task`'s route, up to its node `until`, numbered
 /// `revision` within try `attempt`.
 fn release(task: &str, attempt: u32, revision: u32, until: u32) -> pb::InterruptRequest {
@@ -2901,6 +2986,7 @@ fn the_frame_carries_the_field_reach_rounded_up() {
                 counters_revision: None,
                 alarm_params: None,
                 link: None,
+                ending_for_system_reset: false,
             },
             WALL_MS,
         )
