@@ -241,6 +241,8 @@ pub fn state_to_robot_state_updated(state: &Vda5050State, robot_id: Uuid) -> Rob
 
     RobotStateUpdated {
         doors_left_open: Vec::new(),
+        system_reset_refusals: Vec::new(),
+        ending_for_system_reset: false,
         robot_id,
         x,
         y,

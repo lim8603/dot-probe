@@ -1,5 +1,5 @@
 ---
-name: control-room-design
+name: design-probe
 description: Probe 콘솔(관제 · 지도 · 알람 · 설비 · 기준정보 화면)의 화면 설계 · 다듬기 스킬 — Lux 좌석의 프런트엔드 디자인 스킬. Industrial SCADA Dashboard · Dark Industrial Theme · Mission Critical Monitoring · Control Room UI · Battery Manufacturing Execution System · Real-time Equipment Monitoring · OpenLayers Factory Map · ECharts KPI Visualization · Alarm Management Panel · 24/7 NOC Style Interface · Large Screen Operations Center · Multi-monitor Control Room. client/ 의 화면 · 조각을 새로 만들거나 고치거나 검수할 때, 사진첩을 찍기 전에 먼저 불러온다.
 ---
 

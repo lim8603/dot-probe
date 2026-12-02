@@ -376,14 +376,13 @@ impl PinnedProtocol {
     }
 
     /// This version as a port runs it, with the port's pause limit written into
-    /// the body; `None` leaves the body's own. `digest` stays the pinned body's.
-    /// See ADR-085.
+    /// the body. The port is the only source: `None` clears any limit the
+    /// pinned body names, so the robot runs its own. `digest` stays the pinned
+    /// body's. See ADR-085.
     #[must_use]
     pub fn with_pause_limit(&self, seconds: Option<u32>) -> Self {
         let mut resolved = self.clone();
-        if seconds.is_some() {
-            resolved.body.pause_limit_s = seconds;
-        }
+        resolved.body.pause_limit_s = seconds;
         resolved
     }
 }
@@ -540,6 +539,21 @@ mod tests {
         assert_eq!(pinned.with_pause_limit(None), pinned);
         let wire = serde_json::to_value(&pinned.body).unwrap();
         assert!(wire.get("pause_limit_s").is_none());
+    }
+
+    /// The port is the only source of the limit: a pinned body that names one,
+    /// such as an authored body that got past the master-data check, does not
+    /// reach a port that left its own empty.
+    #[test]
+    fn a_port_without_a_limit_runs_the_robots_own_whatever_the_body_says() {
+        let mut authored = body(10);
+        authored.pause_limit_s = Some(2);
+        let pinned = PinnedProtocol::new("p".into(), 1, "RF".into(), false, authored);
+        assert_eq!(pinned.with_pause_limit(None).body.pause_limit_s, None);
+        assert_eq!(
+            pinned.with_pause_limit(Some(90)).body.pause_limit_s,
+            Some(90)
+        );
     }
 
     #[test]

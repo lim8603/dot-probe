@@ -247,6 +247,12 @@ impl ReportedAlarm {
 ///
 /// Contains the current pose, velocity, battery, and operating mode.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each flag is a separate fact the robot reports (localized, paused, \
+              a protective field breached, ending for a system reset); one state \
+              enum over them would have to enumerate their product"
+)]
 pub struct RobotStateUpdated {
     pub robot_id: Uuid,
     /// 2D position x (meters).
@@ -382,6 +388,15 @@ pub struct RobotStateUpdated {
     /// fleet turns into the door's own alarm. See ADR-102.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub doors_left_open: Vec<DoorLeftOpen>,
+    /// System resets a person asked for at the robot's panel and the robot
+    /// refused, in this frame: an event, not state, which the fleet notes once
+    /// per boot and [`seq`](crate::SystemResetRefusal::seq).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub system_reset_refusals: Vec<crate::SystemResetRefusal>,
+    /// The robot took a system reset and its process is ending, for its agent to
+    /// start it again: what a silence after this frame means.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ending_for_system_reset: bool,
     /// The robot's own load sensor: `Some(true)` a payload on board,
     /// `Some(false)` none, `None` not reported. After a reset this is how the
     /// Fleet learns whether a failed transfer left the payload on the robot.
@@ -455,6 +470,8 @@ impl RobotStateUpdated {
             released_until: None,
             alarms: Vec::new(),
             doors_left_open: Vec::new(),
+            system_reset_refusals: Vec::new(),
+            ending_for_system_reset: false,
             load: None,
             self_check: None,
             drive_limits: None,

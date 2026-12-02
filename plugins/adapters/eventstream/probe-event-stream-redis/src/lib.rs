@@ -15,6 +15,12 @@
 //! re-published ledger row therefore lands once while its first copy is
 //! retained.
 //!
+//! The same script holds the publish invariant of [`EventStream::publish`] in
+//! Redis itself, with the hash `<key>:head`: a write that timed out can still
+//! land after a later one, so an entry without a `seq` that would step back in
+//! sim time within its run, or that comes from an earlier run, is dropped
+//! rather than appended out of order.
+//!
 //! No TLS — plaintext to an on-prem Redis.
 
 use std::time::Duration;
@@ -39,20 +45,40 @@ const READ_PAGE: usize = 256;
 /// Appends a batch, skipping every `seq` the companion set still holds, and
 /// trims both keys to the retention window by Redis's own clock.
 ///
-/// `KEYS[1]` = stream, `KEYS[2]` = seq set; `ARGV[1]` = retention ms, then per
-/// event `seq` (`""` = none), `sim`, `kind`, `payload`. Returns the entries
-/// appended.
+/// It also keeps the publish invariant readers rely on: an entry without a
+/// `seq` whose `sim` is below the last one appended in its run, or that comes
+/// from a run older than the latest, is dropped. Such an entry is a batch that
+/// timed out on a dropped connection and reached Redis after a later one; its
+/// tick was already given up, and appended it would end a newest-first read
+/// before the newer entries behind it.
+///
+/// `KEYS[1]` = stream, `KEYS[2]` = seq set, `KEYS[3]` = head hash (`run`, `sim`
+/// of the last entry without a `seq`); `ARGV[1]` = retention ms, `ARGV[2]` =
+/// the producer run's mark, then per event `seq` (`""` = none), `sim`, `kind`,
+/// `payload`. Returns the entries appended.
 const APPEND_ONCE: &str = r"
 local now = redis.call('TIME')
 local oldest = tonumber(now[1]) * 1000 + math.floor(tonumber(now[2]) / 1000) - tonumber(ARGV[1])
 local minid = string.format('%.0f', math.max(oldest, 0))
+local run = tonumber(ARGV[2])
+local head_run = tonumber(redis.call('HGET', KEYS[3], 'run') or '-1')
+local head_sim = tonumber(redis.call('HGET', KEYS[3], 'sim') or '-1')
+if run > head_run then
+  head_run = run
+  head_sim = -1
+end
+local stale_run = run < head_run
 local added = 0
-for i = 2, #ARGV, 4 do
+for i = 3, #ARGV, 4 do
   local seq = ARGV[i]
   if seq == '' then
-    redis.call('XADD', KEYS[1], 'MINID', minid, '*',
-      'kind', ARGV[i + 2], 'payload', ARGV[i + 3], 'sim', ARGV[i + 1])
-    added = added + 1
+    local sim = tonumber(ARGV[i + 1])
+    if not stale_run and sim >= head_sim then
+      redis.call('XADD', KEYS[1], 'MINID', minid, '*',
+        'kind', ARGV[i + 2], 'payload', ARGV[i + 3], 'sim', ARGV[i + 1])
+      head_sim = sim
+      added = added + 1
+    end
   elseif not redis.call('ZSCORE', KEYS[2], seq) then
     local id = redis.call('XADD', KEYS[1], 'MINID', minid, '*',
       'kind', ARGV[i + 2], 'payload', ARGV[i + 3], 'sim', ARGV[i + 1], 'seq', seq)
@@ -61,6 +87,9 @@ for i = 2, #ARGV, 4 do
   end
 end
 redis.call('ZREMRANGEBYSCORE', KEYS[2], '-inf', '(' .. minid)
+if not stale_run then
+  redis.call('HSET', KEYS[3], 'run', string.format('%.0f', head_run), 'sim', string.format('%.0f', head_sim))
+end
 return added
 ";
 
@@ -155,7 +184,12 @@ pub struct RedisEventStream {
     read: Lane,
     stream_key: String,
     seq_key: String,
+    head_key: String,
     retention_ms: u64,
+    /// This producer run's mark: Redis's clock in µs at its first append. A later
+    /// run, as after a restart, gets a higher one, so the append script can
+    /// drop a late write of an earlier run.
+    run: tokio::sync::OnceCell<u64>,
 }
 
 fn transport(e: &redis::RedisError) -> EventStreamError {
@@ -183,9 +217,18 @@ impl RedisEventStream {
             write: Lane::new(WRITE_DEADLINE),
             read: Lane::new(READ_DEADLINE),
             seq_key: format!("{stream_key}:seq"),
+            head_key: format!("{stream_key}:head"),
             stream_key,
             retention_ms: u64::try_from(retention.as_millis()).unwrap_or(u64::MAX),
+            run: tokio::sync::OnceCell::new(),
         })
+    }
+
+    /// Redis's `TIME` in µs. Below 2^53 for centuries, so the append script's
+    /// Lua numbers hold it exactly.
+    async fn clock_us(&self) -> Result<u64, EventStreamError> {
+        let (secs, micros): (u64, u64) = self.read.query(&self.client, &redis::cmd("TIME")).await?;
+        Ok(secs.saturating_mul(1_000_000).saturating_add(micros))
     }
 }
 
@@ -225,12 +268,15 @@ impl EventStream for RedisEventStream {
         }
         // Plain EVAL: Redis caches the compiled script by its body, and sending
         // it with each batch (a few per second) spares the `script` feature.
+        let run = *self.run.get_or_try_init(|| self.clock_us()).await?;
         let mut eval = redis::cmd("EVAL");
         eval.arg(APPEND_ONCE)
-            .arg(2)
+            .arg(3)
             .arg(&self.stream_key)
             .arg(&self.seq_key)
-            .arg(self.retention_ms);
+            .arg(&self.head_key)
+            .arg(self.retention_ms)
+            .arg(run);
         for ev in events {
             eval.arg(ev.seq.map(|s| s.to_string()).unwrap_or_default())
                 .arg(ev.sim_time_ms)
@@ -245,8 +291,7 @@ impl EventStream for RedisEventStream {
     /// of it only after the clock stepped back, and then only for entries
     /// already appended before the step.
     async fn clock_ms(&self) -> Result<u64, EventStreamError> {
-        let (secs, micros): (u64, u64) = self.read.query(&self.client, &redis::cmd("TIME")).await?;
-        Ok(secs.saturating_mul(1_000).saturating_add(micros / 1_000))
+        Ok(self.clock_us().await? / 1_000)
     }
 
     /// Scans newest first from the end of the stream down to `since_wall_ms`,
@@ -345,6 +390,7 @@ mod tests {
         let (): () = redis::cmd("DEL")
             .arg(&stream.stream_key)
             .arg(&stream.seq_key)
+            .arg(&stream.head_key)
             .query_async(&mut conn)
             .await
             .unwrap();
@@ -469,6 +515,68 @@ mod tests {
         let run = second.read_range(started, 0, u64::MAX, 0).await.unwrap();
         assert_eq!(run.len(), 1);
         assert_eq!(run[0].payload, "{\"run\":2}");
+    }
+
+    #[tokio::test]
+    async fn a_frame_applied_late_after_a_newer_one_does_not_hide_it() {
+        let Some(url) = redis_url() else { return };
+        let stream = fresh(&url, "late", HOUR).await;
+        // A batch that timed out on a dropped connection lands after the next
+        // tick's batch, sent on a fresh one.
+        stream
+            .publish(&[StreamEvent::new(200, "Frame", "{\"tick\":2}")])
+            .await
+            .unwrap();
+        stream
+            .publish(&[StreamEvent::new(100, "Frame", "{\"tick\":1}")])
+            .await
+            .unwrap();
+
+        let window = stream.read_range(0, 150, 250, 0).await.unwrap();
+        assert_eq!(
+            window.iter().map(|e| e.sim_time_ms).collect::<Vec<_>>(),
+            [200]
+        );
+        let all = stream.read_range(0, 0, u64::MAX, 0).await.unwrap();
+        assert_eq!(
+            all.iter().map(|e| e.sim_time_ms).collect::<Vec<_>>(),
+            [200],
+            "the late frame of a tick already given up is dropped"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_late_frame_of_an_earlier_run_is_dropped() {
+        let Some(url) = redis_url() else { return };
+        let first = fresh(&url, "late-run", HOUR).await;
+        first
+            .publish(&[StreamEvent::new(5_000, "Frame", "{\"run\":1}")])
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(5)).await;
+
+        let second =
+            RedisEventStream::connect(&url, "probe:test:eventstream:late-run", HOUR).unwrap();
+        let started = second.clock_ms().await.unwrap();
+        second
+            .publish(&[StreamEvent::new(10, "Frame", "{\"run\":2}")])
+            .await
+            .unwrap();
+        // The earlier run's write lands after the next run began.
+        first
+            .publish(&[StreamEvent::new(6_000, "Frame", "{\"run\":1}")])
+            .await
+            .unwrap();
+        second
+            .publish(&[StreamEvent::new(20, "Frame", "{\"run\":2}")])
+            .await
+            .unwrap();
+
+        let run = second.read_range(started, 0, u64::MAX, 0).await.unwrap();
+        assert_eq!(
+            run.iter().map(|e| e.sim_time_ms).collect::<Vec<_>>(),
+            [10, 20]
+        );
     }
 
     #[tokio::test]

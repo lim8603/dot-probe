@@ -15,6 +15,7 @@ pub mod link_report;
 pub mod policy;
 pub mod self_check;
 pub mod state;
+pub mod system_reset;
 pub mod types;
 
 pub use adapter::{DispatchReceipt, FleetInterfacePort};
@@ -41,6 +42,7 @@ pub use state::{
     AlarmCategory, AlarmGrade, AlarmRecovery, EmergencyStopRelease, ReportedAlarm, RobotFaultState,
     RobotModeState, RobotRunState, RobotStateUpdated, RobotTaskEvent,
 };
+pub use system_reset::{SystemResetRefusal, SystemResetRefusalReason};
 pub use types::{
     AdapterAck, Capabilities, CapabilityId, HOST_EXTRA_KEY, Interrupt, LoadAboard, TaskBinding,
     TaskSpec, capability,

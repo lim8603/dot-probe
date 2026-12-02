@@ -3,7 +3,7 @@
 use probe_fleet_interface::{
     BUSY, DoorLeftOpen, DriveLimitsReport, EMERGENCY_STOP, EmergencyStopRelease, FAULT,
     INITIALIZING, NO_HANDOVER, NOT_AUTOMATIC, ReportedAlarm, RobotFaultState, RobotModeState,
-    RobotRunState, RobotStateUpdated, SelfCheck, alarm_refusal,
+    RobotRunState, RobotStateUpdated, SelfCheck, SystemResetRefusal, alarm_refusal,
 };
 use std::time::{Duration, Instant};
 
@@ -19,6 +19,16 @@ use crate::robot_handover::HandoverInput;
 /// than a tick, an alarm a single report carried still reaches the fleet's
 /// alarms once, raised and then cleared.
 pub const BRIEF_ALARM_HOLD: Duration = Duration::from_secs(1);
+
+/// A system reset a robot refused, with the boot whose frame carried it: the
+/// robot counts its refusals per boot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BootRefusal {
+    /// The boot of the frame that carried it; `None` from a robot that does not
+    /// announce itself.
+    pub boot_id: Option<String>,
+    pub refusal: SystemResetRefusal,
+}
 
 /// The latest server-side view of a robot, folded from each state report the session drains.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -168,6 +178,21 @@ pub struct RobotSnapshot {
     /// [`doors_left_open`](Self::doors_left_open), each with when it came.
     #[serde(skip)]
     door_reports: Vec<(DoorLeftOpen, Instant)>,
+    /// The system resets the robot reported it refused in its reports of the
+    /// last [`BRIEF_ALARM_HOLD`], each with the boot of the frame that carried
+    /// it, held as [`doors_left_open`](Self::doors_left_open) are. The fleet
+    /// notes each once.
+    #[serde(skip)]
+    pub system_reset_refusals: Vec<BootRefusal>,
+    /// [`system_reset_refusals`](Self::system_reset_refusals), each with when it
+    /// came.
+    #[serde(skip)]
+    refusal_reports: Vec<(BootRefusal, Instant)>,
+    /// Whether the latest report said the robot took a system reset and its
+    /// process is ending, replaced on every fold. A silence that follows it is
+    /// the restart.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ending_for_system_reset: bool,
     /// The robot's own load sensor as its latest report gives it: `Some(true)` a
     /// payload on board, `Some(false)` none, `None` not reported. Replaced on
     /// every fold.
@@ -243,6 +268,9 @@ impl RobotSnapshot {
             brief_alarms: Vec::new(),
             doors_left_open: Vec::new(),
             door_reports: Vec::new(),
+            system_reset_refusals: Vec::new(),
+            refusal_reports: Vec::new(),
+            ending_for_system_reset: false,
             load: None,
             self_check: None,
             drive_limits: None,
@@ -316,6 +344,7 @@ impl RobotSnapshot {
         self.drive_limits.clone_from(&state.drive_limits);
         self.field_stand_reach_m = state.field_stand_reach_m;
         self.link.clone_from(&state.link);
+        self.ending_for_system_reset = state.ending_for_system_reset;
         // The robot's current alarm set is its latest assertion of what is active,
         // and the fleet reconciles it against its `AlarmManager` each tick. An empty
         // list means "no active alarms now", a real fact the reconcile must see (it
@@ -324,6 +353,15 @@ impl RobotSnapshot {
         for door in &state.doors_left_open {
             if !self.door_reports.iter().any(|(held, _)| held == door) {
                 self.door_reports.push((door.clone(), now));
+            }
+        }
+        for refusal in &state.system_reset_refusals {
+            let heard = BootRefusal {
+                boot_id: state.handover.boot_id.clone(),
+                refusal: *refusal,
+            };
+            if !self.refusal_reports.iter().any(|(held, _)| *held == heard) {
+                self.refusal_reports.push((heard, now));
             }
         }
         self.fold_alarms(&state.alarms, now);
@@ -357,6 +395,13 @@ impl RobotSnapshot {
         self.door_reports
             .retain(|(_, came)| now.saturating_duration_since(*came) < BRIEF_ALARM_HOLD);
         self.doors_left_open = self.door_reports.iter().map(|(d, _)| d.clone()).collect();
+        self.refusal_reports
+            .retain(|(_, came)| now.saturating_duration_since(*came) < BRIEF_ALARM_HOLD);
+        self.system_reset_refusals = self
+            .refusal_reports
+            .iter()
+            .map(|(r, _)| r.clone())
+            .collect();
         self.reported_alarms.clone_from(&self.frame_alarms);
         for (alarm, _) in &self.brief_alarms {
             self.reported_alarms.push(alarm.clone());
@@ -596,6 +641,42 @@ mod tests {
         assert_eq!(s.doors_left_open, vec![left]);
         s.expire_brief_alarms(Instant::now() + BRIEF_ALARM_HOLD);
         assert!(s.doors_left_open.is_empty());
+    }
+
+    /// A refused system reset that one frame carried is still there, with that
+    /// frame's boot, for a tick to read after later frames that do not carry it;
+    /// held once however many frames repeat it, and let go after the hold. The
+    /// ending of a system reset is the latest frame's.
+    #[test]
+    fn a_system_reset_refusal_is_held_until_a_tick_takes_it() {
+        use probe_fleet_interface::SystemResetRefusalReason;
+        let mut s = RobotSnapshot::initial(Uuid::new_v4());
+        let refusal = SystemResetRefusal {
+            seq: 1,
+            reason: SystemResetRefusalReason::Moving,
+        };
+        let mut frame = state(RobotRunState::Navigating, 0.9);
+        frame.handover.boot_id = Some("boot-1".to_owned());
+        let mut refused = frame.clone();
+        refused.system_reset_refusals = vec![refusal];
+        s.apply_state(&refused);
+        s.apply_state(&refused);
+        s.apply_state(&frame);
+        let held = BootRefusal {
+            boot_id: Some("boot-1".to_owned()),
+            refusal,
+        };
+        assert_eq!(s.system_reset_refusals, vec![held]);
+        s.expire_brief_alarms(Instant::now() + BRIEF_ALARM_HOLD);
+        assert!(s.system_reset_refusals.is_empty());
+
+        assert!(!s.ending_for_system_reset);
+        let mut ending = frame.clone();
+        ending.ending_for_system_reset = true;
+        s.apply_state(&ending);
+        assert!(s.ending_for_system_reset);
+        s.apply_state(&frame);
+        assert!(!s.ending_for_system_reset, "the latest frame's");
     }
 
     /// A normal report: automatic key, no fault, the given run state.

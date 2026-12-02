@@ -3851,6 +3851,12 @@ pub struct DoorNotLeftOpen;
 /// [`crate::snapshot::BRIEF_ALARM_HOLD`], so a short memory is enough.
 const DOORS_LEFT_SEEN_CAP: usize = 256;
 
+/// How many system resets, refused and taken, the fleet remembers having noted,
+/// so a report a robot's frames repeat is noted once. A robot repeats a refusal
+/// for [`crate::snapshot::BRIEF_ALARM_HOLD`] and an ending until its process
+/// ends, so a short memory is enough.
+const SYSTEM_RESETS_SEEN_CAP: usize = 256;
+
 /// A robot a finished order left carrying its payload is down to the charge at
 /// which the fleet sends a robot to charge, and is not sent: it does not dock at
 /// a charger with a payload aboard. A drop pinned to it, or a person taking the
@@ -3875,6 +3881,18 @@ pub const CHARGE_STOPPED_CODE: &str = "robot_charge_stopped";
 /// the timeline so the operator sees how often it happens on site. Nothing
 /// later would clear it, so it stands as no alarm. See ADR-085.
 pub const PULLED_OFF_CHARGER_CODE: &str = "robot_pulled_off_charger";
+
+/// A person held the reset button on the robot's panel for a system reset and
+/// the robot refused it, for the reason its `variant` names. Noted on the
+/// timeline so the operator sees why the robot did not restart. Nothing later
+/// would clear it, so it stands as no alarm. See ADR-090.
+pub const SYSTEM_RESET_REFUSED_CODE: &str = "robot_system_reset_refused";
+
+/// The robot took a system reset a person asked for at its panel: its process
+/// ends for its agent to start it again. Noted on the timeline once per boot, so
+/// the silence and the start-up check that follow read as asked for. Nothing
+/// later would clear it, so it stands as no alarm. See ADR-090.
+pub const SYSTEM_RESET_CODE: &str = "robot_system_reset";
 
 /// A robot needs charging and no charger of the world can take it: each is
 /// worked over the robot's own PIO module, and the robot lacks a charge
@@ -4504,6 +4522,13 @@ pub struct RobotInput {
     /// in recent frames: the same report may come on more than one tick. See
     /// ADR-102.
     pub doors_left_open: Vec<probe_fleet_interface::DoorLeftOpen>,
+    /// The system resets the robot reported it refused, in recent frames, each
+    /// with the boot of the frame that carried it: the same report may come on
+    /// more than one tick. See ADR-090.
+    pub system_reset_refusals: Vec<crate::snapshot::BootRefusal>,
+    /// Whether the robot's latest report said it took a system reset and its
+    /// process is ending. Kept while it is silent: it is what the silence means.
+    pub ending_for_system_reset: bool,
     /// Whether the robot reports a protective field breached: it stands until
     /// the field stays clear. An observation, not a fault. See ADR-097.
     pub field_violation: bool,
@@ -5553,6 +5578,11 @@ pub struct FleetCore {
     node_wait_since: HashMap<Uuid, (String, u64)>,
     /// The doors left open the fleet has taken, as (task, door), oldest first.
     doors_left_seen: std::collections::VecDeque<(Uuid, String)>,
+    /// The refused system resets the fleet has noted, as (robot, boot, seq),
+    /// oldest first.
+    refusals_seen: std::collections::VecDeque<(Uuid, Option<String>, u32)>,
+    /// The system resets the fleet has noted, as (robot, boot), oldest first.
+    resets_seen: std::collections::VecDeque<(Uuid, Option<String>)>,
     /// Failed tasks the robot failed before reporting it had started them: the
     /// leg did not move, which the payload judgement needs.
     failed_unstarted: HashSet<Uuid>,
@@ -5922,6 +5952,8 @@ impl FleetCore {
             changed_at: HashMap::new(),
             node_wait_since: HashMap::new(),
             doors_left_seen: std::collections::VecDeque::new(),
+            refusals_seen: std::collections::VecDeque::new(),
+            resets_seen: std::collections::VecDeque::new(),
             failed_unstarted: HashSet::new(),
             endings: HashMap::new(),
             site: SitePolicy::default(),
@@ -9053,6 +9085,52 @@ impl FleetCore {
 
     // ── Tick (decision half) ────────────────────────────────────────────────
 
+    /// Notes each system reset a robot reports it refused, once per robot, boot
+    /// and refusal, and each it reports it took, once per robot and boot.
+    fn note_system_resets(&mut self, inputs: &[RobotInput]) {
+        for input in inputs {
+            let robot = input.robot_id;
+            for heard in &input.system_reset_refusals {
+                let key = (robot, heard.boot_id.clone(), heard.refusal.seq);
+                if self.refusals_seen.contains(&key) {
+                    continue;
+                }
+                if self.refusals_seen.len() == SYSTEM_RESETS_SEEN_CAP {
+                    self.refusals_seen.pop_front();
+                }
+                self.refusals_seen.push_back(key);
+                let reason = heard.refusal.reason.name();
+                tracing::info!(%robot, reason, "the robot refused a system reset asked for at its panel");
+                self.note_event(
+                    &robot.to_string(),
+                    SYSTEM_RESET_REFUSED_CODE,
+                    "Caution",
+                    format!("the robot refused a system reset asked for at its panel: {reason}"),
+                    alarm_params([("variant", reason.to_owned())]),
+                );
+            }
+            if !input.ending_for_system_reset {
+                continue;
+            }
+            let key = (robot, input.handover.report.boot_id.clone());
+            if self.resets_seen.contains(&key) {
+                continue;
+            }
+            if self.resets_seen.len() == SYSTEM_RESETS_SEEN_CAP {
+                self.resets_seen.pop_front();
+            }
+            self.resets_seen.push_back(key);
+            tracing::warn!(%robot, "the robot took a system reset asked for at its panel and restarts");
+            self.note_event(
+                &robot.to_string(),
+                SYSTEM_RESET_CODE,
+                "Caution",
+                "the robot took a system reset asked for at its panel and restarts".to_owned(),
+                BTreeMap::new(),
+            );
+        }
+    }
+
     /// The [`DOOR_LEFT_OPEN_CODE`] against `door`, which `robot` left open
     /// driving `task` at handshake `stage`.
     fn door_left_open_alarm(door: &str, robot: Uuid, task: Uuid, stage: &str, now: u64) -> Alarm {
@@ -10426,6 +10504,10 @@ impl FleetCore {
     /// to another robot risks a collision or the same work done twice. A person
     /// decides, by cancelling the order or taking the robot out of service. Once
     /// it holds nothing the alarm falls back to Warning.
+    ///
+    /// A robot whose last report said it took a system reset is restarting: its
+    /// Warning says so. It still stands, since the restart may fail, and work
+    /// held past the danger threshold still turns it Danger.
     fn detect_comms_lost(&mut self, inputs: &[RobotInput]) {
         let now_ms = self.clock.sim_time_ms();
         let code = AlarmCode::new(COMMS_LOST_CODE);
@@ -10458,6 +10540,15 @@ impl FleetCore {
                         ("variant", "holding".to_owned()),
                         ("after_min", after_min),
                     ]))
+                } else if input.ending_for_system_reset {
+                    Alarm::new(
+                        COMMS_LOST_CODE,
+                        AlarmGrade::Warning,
+                        "no report from the robot since it took a system reset at its panel — it reports again once its agent starts it; if it does not, check its agent and power; its work waits for it",
+                        &source,
+                        now_ms,
+                    )
+                    .with_params(alarm_params([("variant", "system_reset".to_owned())]))
                 } else {
                     Alarm::new(
                         COMMS_LOST_CODE,
@@ -11187,6 +11278,7 @@ impl FleetCore {
         // then check each report against the alarms⟺fault invariant (ADR-055).
         self.fold_reported_alarms(inputs);
         self.watch_doors(inputs);
+        self.note_system_resets(inputs);
         self.detect_state_mismatches(inputs);
         part.end(Phase::ReportsAlarms);
         let part = Lap::start(self.tick_times.as_ref());
@@ -21594,6 +21686,8 @@ pub(crate) mod tests {
             reported_fault: RobotFaultState::None,
             reported_load: None,
             doors_left_open: Vec::new(),
+            system_reset_refusals: Vec::new(),
+            ending_for_system_reset: false,
             field_violation: false,
             automatic: true,
             longer_side_m: None,
@@ -22440,6 +22534,153 @@ pub(crate) mod tests {
             "holds nothing"
         );
         assert_eq!(core.robot_of_task(task), Some(holder), "the work stays");
+    }
+
+    /// The timeline notes of `wanted` about `robot`, each by its params. Every one
+    /// must stand as no alarm.
+    fn noted(core: &FleetCore, wanted: &str, robot: Uuid) -> Vec<BTreeMap<String, String>> {
+        core.event_log()
+            .events()
+            .iter()
+            .filter_map(|e| match e {
+                ProbeEvent::AlarmRaised {
+                    alarm_code,
+                    source,
+                    params,
+                    standing,
+                    ..
+                } if alarm_code == wanted && *source == robot.to_string() => {
+                    assert!(!standing, "{wanted} stands as no alarm");
+                    Some(params.clone())
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// `robot` on `boot`, its frames carrying the refusal `seq` for `reason`.
+    fn refusing(
+        robot: Uuid,
+        boot: &str,
+        seq: u32,
+        reason: probe_fleet_interface::SystemResetRefusalReason,
+    ) -> RobotInput {
+        let mut said = input(robot, 5.0, 0.0, true);
+        said.handover.report.boot_id = Some(boot.to_owned());
+        said.system_reset_refusals = vec![crate::snapshot::BootRefusal {
+            boot_id: Some(boot.to_owned()),
+            refusal: probe_fleet_interface::SystemResetRefusal { seq, reason },
+        }];
+        said
+    }
+
+    /// A refused system reset is noted once, with its reason, however many ticks
+    /// see it; another refusal of the boot, or the same count on a later boot, is
+    /// a new one. None stands as an alarm.
+    #[test]
+    fn a_refused_system_reset_is_noted_once_with_its_reason_and_stands_as_no_alarm() {
+        use probe_fleet_interface::SystemResetRefusalReason as Reason;
+        let mut core = core_with_world();
+        let robot = Uuid::new_v4();
+        for _ in 0..2 {
+            core.begin_tick(&[refusing(robot, "b1", 1, Reason::Moving)]);
+            core.finish_tick();
+        }
+        let notes = noted(&core, SYSTEM_RESET_REFUSED_CODE, robot);
+        assert_eq!(notes.len(), 1, "noted once");
+        assert_eq!(notes[0]["variant"], "moving");
+
+        core.begin_tick(&[refusing(robot, "b1", 2, Reason::Unknown)]);
+        core.finish_tick();
+        core.begin_tick(&[refusing(robot, "b2", 1, Reason::NoAgent)]);
+        core.finish_tick();
+        let variants: Vec<String> = noted(&core, SYSTEM_RESET_REFUSED_CODE, robot)
+            .into_iter()
+            .map(|mut params| params.remove("variant").unwrap_or_default())
+            .collect();
+        assert_eq!(variants, ["moving", "unknown", "no_agent"]);
+        assert!(
+            !core
+                .active_alarms()
+                .any(|a| a.code.as_str() == SYSTEM_RESET_REFUSED_CODE),
+            "no alarm stands"
+        );
+    }
+
+    /// A system reset the robot took is noted once per boot however many frames
+    /// carry its ending, and again for a later boot's. None stands as an alarm.
+    #[test]
+    fn a_system_reset_is_noted_once_per_boot() {
+        let mut core = core_with_world();
+        let robot = Uuid::new_v4();
+        let on = |boot: &str, ending: bool| {
+            let mut said = input(robot, 5.0, 0.0, true);
+            said.handover.report.boot_id = Some(boot.to_owned());
+            said.ending_for_system_reset = ending;
+            said
+        };
+        core.begin_tick(&[on("b1", false)]);
+        core.finish_tick();
+        assert!(noted(&core, SYSTEM_RESET_CODE, robot).is_empty());
+        for _ in 0..3 {
+            core.begin_tick(&[on("b1", true)]);
+            core.finish_tick();
+        }
+        assert_eq!(noted(&core, SYSTEM_RESET_CODE, robot).len(), 1, "once");
+        core.begin_tick(&[on("b2", false)]);
+        core.finish_tick();
+        core.begin_tick(&[on("b2", true)]);
+        core.finish_tick();
+        assert_eq!(noted(&core, SYSTEM_RESET_CODE, robot).len(), 2, "per boot");
+        assert!(
+            !core
+                .active_alarms()
+                .any(|a| a.code.as_str() == SYSTEM_RESET_CODE),
+            "no alarm stands"
+        );
+    }
+
+    /// A robot silent after its last report said it took a system reset keeps
+    /// its comms alarm, read as the restart: the restart may fail. One past the
+    /// danger threshold while it holds work reads as holding work first.
+    #[test]
+    fn a_robot_silent_after_a_system_reset_reads_as_restarting_and_still_alarms() {
+        let mut core = core_with_world();
+        core.set_comms_danger_after_ms(1_000);
+        let (mission, task) = nav_mission_to("B");
+        core.submit_mission(mission).unwrap();
+        let holder = Uuid::new_v4();
+        let idle = Uuid::new_v4();
+        let decision =
+            core.begin_tick(&[input(holder, 0.0, 0.0, true), input(idle, 5.0, 0.0, false)]);
+        assert_eq!(decision.dispatches.len(), 1, "{decision:?}");
+        core.confirm_dispatch(task, holder);
+        core.finish_tick();
+
+        let restarting = |robot| {
+            let mut quiet = silent(robot);
+            quiet.ending_for_system_reset = true;
+            quiet
+        };
+        let read = |core: &FleetCore, robot| {
+            comms_lost_alarm(core, robot).map(|a| (a.grade, a.params.get("variant").cloned()))
+        };
+        let restart = Some((AlarmGrade::Warning, Some("system_reset".to_owned())));
+        core.begin_tick(&[restarting(holder), restarting(idle)]);
+        core.finish_tick();
+        assert_eq!(read(&core, idle), restart);
+        assert_eq!(read(&core, holder), restart, "early");
+
+        let ticks = usize::try_from(1_000 / DEFAULT_TICK_DT_MS).expect("a small count");
+        for _ in 0..ticks {
+            core.begin_tick(&[restarting(holder), restarting(idle)]);
+            core.finish_tick();
+        }
+        assert_eq!(
+            read(&core, holder),
+            Some((AlarmGrade::Danger, Some("holding".to_owned())))
+        );
+        assert_eq!(read(&core, idle), restart, "holds nothing");
     }
 
     /// The robot may be carrying the load, so its mission is not handed to a
@@ -24093,6 +24334,8 @@ pub(crate) mod tests {
             reported_fault: RobotFaultState::None,
             reported_load: None,
             doors_left_open: Vec::new(),
+            system_reset_refusals: Vec::new(),
+            ending_for_system_reset: false,
             field_violation: false,
             automatic: true,
             longer_side_m: None,
