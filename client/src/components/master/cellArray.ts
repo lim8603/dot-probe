@@ -55,6 +55,17 @@ export const EMPTY_CELL_ARRAY: CellArray = { rows: 0, cols: 0, levels: 0, mode: 
 /** Largest dimension the UI draws; the server has no limit, but thumbnails stop being readable beyond it. */
 export const MAX_DIM = 26;
 
+/** One limit per axis; an axis left out takes `MAX_DIM`. */
+export type DimLimits = Partial<Record<'rows' | 'cols' | 'levels', number>>;
+
+/** A robot's load slots: a deck holds at most eight rows and columns, stacked four high. */
+export const LOAD_SLOT_LIMITS: DimLimits = { rows: 8, cols: 8, levels: 4 };
+
+/** The largest count `dim` may take under `limits`. */
+export function dimLimit(dim: 'rows' | 'cols' | 'levels', limits?: DimLimits): number {
+  return Math.min(limits?.[dim] ?? MAX_DIM, MAX_DIM);
+}
+
 /** Row letters in spreadsheet order: `0 -> A`, `25 -> Z`, `26 -> AA`. */
 export function rowLetters(index: number): string {
   let i = index;

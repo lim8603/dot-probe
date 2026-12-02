@@ -28,6 +28,7 @@ import PickOrTypeField from '../../components/master/PickOrTypeField';
 import {
   type CellArray,
   EMPTY_CELL_ARRAY,
+  LOAD_SLOT_LIMITS,
   fromDims,
   parseCellArray,
   serializeCellArray,
@@ -612,7 +613,7 @@ export default function RobotsView() {
             <Controller
               name="payload_slots"
               control={form.control}
-              render={({ field }) => <CellArrayField value={field.value} onChange={field.onChange} />}
+              render={({ field }) => <CellArrayField value={field.value} onChange={field.onChange} limits={LOAD_SLOT_LIMITS} />}
             />
           ) : (
             <Typography variant="caption" color="text.secondary">
