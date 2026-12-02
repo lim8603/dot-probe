@@ -12,7 +12,8 @@ import { useTranslation } from 'react-i18next';
 import { Add, Close, Remove } from '../icons';
 import {
   type CellArray,
-  MAX_DIM,
+  type DimLimits,
+  dimLimit,
   resizeCellArray,
   resizeList,
   setCellMode,
@@ -42,12 +43,15 @@ export default function CellArrayField({
   onChange,
   readOnly = false,
   cellKind = 'slot',
+  limits,
 }: {
   value: CellArray;
   onChange?: (next: CellArray) => void;
   readOnly?: boolean;
   /** `port` = equipment type port array, which also declares direction and offset. */
   cellKind?: 'slot' | 'port';
+  /** Per-axis upper bounds below the drawing limit, such as a robot's load slots. */
+  limits?: DimLimits;
 }) {
   const { t } = useTranslation('solution');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -75,7 +79,7 @@ export default function CellArrayField({
       return;
     }
     const next = { rows: value.rows, cols: value.cols, levels: value.levels };
-    next[dim] = Math.max(0, Math.min(MAX_DIM, Math.floor(raw)));
+    next[dim] = Math.max(0, Math.min(dimLimit(dim, limits), Math.floor(raw)));
     // Zero applies to all three axes: the server rejects a declaration with no cells.
     if (next[dim] === 0) onChange(resizeCellArray(value, 0, 0, 0));
     else if (value.rows === 0 || value.cols === 0 || value.levels === 0) {
@@ -137,7 +141,7 @@ export default function CellArrayField({
               <IconButton
                 aria-label={isList ? t('cellArray.add.ports') : t(`cellArray.add.${dim}`)}
                 onClick={() => setDim(dim, value[dim] + 1)}
-                disabled={value[dim] >= MAX_DIM}
+                disabled={value[dim] >= dimLimit(dim, limits)}
                 sx={{ borderRadius: 0 }}
               >
                 <Add fontSize="inherit" />
