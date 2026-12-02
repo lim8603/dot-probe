@@ -496,6 +496,7 @@ pub fn attach_devices(
                 expected: "a protective-stop device",
             });
         }
+        silence_at_boot(device, &causes)?;
     }
     if !on_main_contactor.is_empty() && !roles.contains(&DeviceRole::Contactor) {
         tracing::warn!(
@@ -517,6 +518,41 @@ pub fn attach_devices(
         sensing,
         work_until,
     })
+}
+
+/// Keeps a virtual device silent for the model's `silent_at_boot_s` (1 to 600) from
+/// its fitting, as a device slow to come up after power-on: the robot waits for it
+/// within its first-answer time and faults once that has passed. See ADR-090.
+///
+/// # Errors
+/// The key out of range or on a device that is not virtual, or the thread that lets
+/// the device answer again unable to start.
+fn silence_at_boot(section: &DeviceSection, causes: &Causes) -> Result<(), FactoryError> {
+    const KEY: &str = "silent_at_boot_s";
+    if !section.params.contains_key(KEY) {
+        return Ok(());
+    }
+    let seconds = u64::try_from(int_param(section, KEY, 0, 1..=600)?).unwrap_or(600);
+    let not_virtual = || FactoryError::InvalidParam {
+        device: section.id.clone(),
+        key: KEY,
+        expected: "a virtual device",
+    };
+    #[cfg(feature = "virtual")]
+    {
+        let silenced = causes
+            .silence_at_boot(&section.id, std::time::Duration::from_secs(seconds))
+            .map_err(|e| FactoryError::Attach {
+                device: section.id.clone(),
+                reason: format!("cannot time its boot silence: {e}"),
+            })?;
+        if silenced { Ok(()) } else { Err(not_virtual()) }
+    }
+    #[cfg(not(feature = "virtual"))]
+    {
+        let _ = (causes, seconds);
+        Err(not_virtual())
+    }
 }
 
 /// A payload sensor looking from the entry node, simulated.
@@ -2136,6 +2172,42 @@ type = \"virtual_imu\"
             .unwrap_err(),
             FactoryError::Attach { .. }
         ));
+    }
+
+    /// A virtual device the model keeps silent at boot answers no request for that
+    /// many seconds from its fitting and then answers, as a device slow to come up
+    /// after power-on; the key is a virtual device's, and 1 to 600 s.
+    #[cfg(feature = "virtual")]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_device_silent_at_boot_answers_once_its_seconds_are_up() {
+        use probe_device_link_virtual::LinkState;
+        let fit = |devices: &str| {
+            let cfg = model(devices, None);
+            let mut process = spawn(&cfg);
+            attach_devices(&mut process, &cfg).map(|fitted| fitted.causes)
+        };
+        let started = std::time::Instant::now();
+        let causes = fit(&format!("{BRAKE}silent_at_boot_s = 1\n")).unwrap();
+        let link = causes.link_of("brake").expect("the brake's link");
+        assert_eq!(link.state(), LinkState::Silent);
+        while link.state() == LinkState::Silent {
+            assert!(started.elapsed() < STUCK_AFTER, "it never answered");
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert_eq!(link.state(), LinkState::Up);
+        assert!(started.elapsed() >= std::time::Duration::from_secs(1));
+
+        let unsilenced = fit(BRAKE).unwrap();
+        assert_eq!(unsilenced.link_of("brake").unwrap().state(), LinkState::Up);
+        for seconds in [0, 601] {
+            assert!(matches!(
+                fit(&format!("{BRAKE}silent_at_boot_s = {seconds}\n")).unwrap_err(),
+                FactoryError::InvalidParam {
+                    key: "silent_at_boot_s",
+                    ..
+                }
+            ));
+        }
     }
 
     #[cfg(feature = "virtual")]

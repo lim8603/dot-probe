@@ -90,6 +90,9 @@ work_share = 0.5
 # contactor is reported closed. Past it the robot faults until restarted.
 # first_answer_s = 60
 # power = "control"
+# Any virtual device: answers nothing for this many seconds from start (1 to 600),
+# as a device slow to come up; within first_answer_s the robot waits for it.
+# silent_at_boot_s = 10
 
 # An IMU on a robot standing level and still, read by the localization; it declares
 # an accelerometer and orientation, no gyroscope.
