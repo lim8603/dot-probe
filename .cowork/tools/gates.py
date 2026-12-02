@@ -16,11 +16,17 @@ cargo 는 첫 실패 바이너리에서 멈추므로 `--no-fail-fast` 도 늘 �
   손으로 `cargo test --workspace` 를 돌리면 위 DB URL 이 빠져 Solution 스위트가
   `PROBE_REQUIRE_DB` 방어 단언으로 전부 실패한다(#401 · 304 건) — 늘 이 도구로.
 
+- rust 게이트를 돌리면 로봇 쪽 시험(`ROBOT_TEST_ROOTS`)에 develop 이후 **새로 들어온 줄**의 벽시계
+  기다림(`Instant::now() +` 기한 · `tokio::time::timeout(` · 고정 잠 바로 뒤의 단언)을 경고로 보인다
+  (coding_convention §시간 「시험의 기다림」 · 판정은 바꾸지 않음). 기존 줄은 보지 않는다 — 폴링 잠이
+  많아 소음이 된다. 일부러 벽시계로 기다리는 줄은 그 줄이나 바로 윗줄 주석에 `wall clock` 을 쓴다.
+
 쓰는 법 (저장소 루트):
   python .cowork/tools/gates.py                      # 전부
   python .cowork/tools/gates.py --only fmt,clippy    # 고른 것만
   python .cowork/tools/gates.py --skip client        # 묶음 이름으로 빼기
   python .cowork/tools/gates.py --list
+  python .cowork/tools/gates.py --wall-clock [--base develop] [--head <커밋>]   # 벽시계 경고만
 하나라도 실패하면 종료 코드 1.
 """
 
@@ -157,13 +163,126 @@ def leftover_scratch(url):
     return None
 
 
+# 로봇 쪽 시험이 사는 곳 — coding_convention §시간 「시험의 기다림」 의 범위.
+ROBOT_TEST_ROOTS = ("core/probe-runtime/", "core/probe-robot/", "servers/robot/", "servers/robot-sim/")
+WALL_DEADLINE = re.compile(r"Instant::now\(\)\s*(\+|\.checked_add)")
+WALL_TIMEOUT = re.compile(r"\btokio::time::timeout\(")
+FIXED_SLEEP = re.compile(r"\b(?:std::thread|thread|tokio::time)::sleep\(")
+HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+
+
+def git(*args):
+    """git 출력 — 실패하면 None."""
+    proc = subprocess.run(["git", *args], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    return proc.stdout if proc.returncode == 0 else None
+
+
+def test_from(path, head):
+    """`path` 에서 시험 코드가 시작하는 줄(1 부터) — `tests/` 아래나 `tests.rs` 는 1, 아니면 첫
+    `#[cfg(test)]` 줄, 없으면 None. `head` 가 None 이면 작업 트리의 파일을 읽는다."""
+    if "/tests/" in path or path.endswith("tests.rs"):
+        return 1
+    if head is None:
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                text = f.read()
+        except OSError:
+            return None
+    else:
+        text = git("show", f"{head}:{path}")
+        if text is None:
+            return None
+    for number, line in enumerate(text.splitlines(), 1):
+        if line.strip().startswith("#[cfg(test)]"):
+            return number
+    return None
+
+
+def wall_clock_waits(base="develop", head=None):
+    """로봇 쪽 시험에 `base` 이후 새로 들어온 벽시계 기다림 — (파일, 줄, 까닭, 본문) 목록, 확인할 수 없으면 None.
+
+    `head` 가 None 이면 작업 트리(커밋 전 변경 포함)를 `base` 와의 갈림점에 대어 본다.
+    """
+    fork = git("merge-base", base, head or "HEAD")
+    if fork is None:
+        return None
+    args = ["diff", "-U0", "--no-color", fork.strip()] + ([head] if head else []) + ["--", *ROBOT_TEST_ROOTS]
+    diff = git(*args)
+    if diff is None:
+        return None
+    found = []
+    path = start = None
+    added = []  # 이 덩어리에 들어온 (줄 번호, 본문)
+
+    def judge():
+        for i, (number, text) in enumerate(added):
+            if start is None or number < start:
+                continue
+            before = added[i - 1][1] if i > 0 and added[i - 1][0] == number - 1 else ""
+            if "wall clock" in text.lower() or "wall clock" in before.lower():
+                continue
+            reason = None
+            if WALL_DEADLINE.search(text):
+                reason = "벽시계 기한"
+            elif WALL_TIMEOUT.search(text):
+                reason = "벽시계 timeout"
+            elif FIXED_SLEEP.search(text):
+                after = next((t for n, t in added[i + 1:] if t.strip()), "")
+                if after.strip().startswith("assert"):
+                    reason = "고정 잠 뒤 단언"
+            if reason:
+                found.append((path, number, reason, text.strip()))
+
+    for line in diff.splitlines():
+        if line.startswith("+++ "):
+            judge()
+            added = []
+            name = line[4:]
+            path = name[2:] if name.startswith("b/") else None
+            start = test_from(path, head) if path and path.endswith(".rs") else None
+        elif line.startswith("@@"):
+            judge()
+            added = []
+            m = HUNK.match(line)
+            number = int(m.group(1)) if m else 0
+        elif line.startswith("+") and path:
+            added.append((number, line[1:]))
+            number += 1
+    judge()
+    return found
+
+
+def report_wall_clock(base, head=None):
+    """`wall_clock_waits` 를 경고 줄로 보인다. 판정은 바꾸지 않는다."""
+    found = wall_clock_waits(base, head)
+    if found is None:
+        print(f"  ? 로봇 시험의 벽시계 기다림 — 확인 불가(git 이 `{base}` 와의 갈림점을 못 찾음)")
+    elif found:
+        print(f"  ! 로봇 시험에 새로 들어온 벽시계 기다림 {len(found)} 곳(경고 · coding_convention §시간 「시험의 기다림」"
+              " · 일부러면 주석에 `wall clock`):")
+        for path, number, reason, text in found[:10]:
+            print(f"      {path}:{number} {reason} · {text[:100]}")
+        if len(found) > 10:
+            print(f"      … {len(found) - 10} 곳 더")
+    return found
+
+
 def main():
     parser = argparse.ArgumentParser(description="로컬 게이트를 돌리고 게이트마다 판정한다")
     parser.add_argument("--only", help="쉼표로 가른 게이트 · 묶음 이름")
     parser.add_argument("--skip", help="쉼표로 가른 게이트 · 묶음 이름")
     parser.add_argument("--logs", default=os.path.join("target", "gates"))
     parser.add_argument("--list", action="store_true")
+    parser.add_argument("--wall-clock", action="store_true", help="로봇 시험의 벽시계 기다림 경고만 보인다")
+    parser.add_argument("--base", default="develop", help="벽시계 경고가 대어 보는 브랜치 · 커밋")
+    parser.add_argument("--head", help="벽시계 경고가 보는 커밋(없으면 작업 트리)")
     args = parser.parse_args()
+
+    if args.wall_clock:
+        found = report_wall_clock(args.base, args.head)
+        if found == []:
+            print("  · 로봇 시험에 새로 들어온 벽시계 기다림 없음")
+        return 0
 
     if args.list:
         for name, group, cmd, cwd, _ in GATES:
@@ -207,6 +326,8 @@ def main():
             names = r["counts"][3] if r["counts"] else []
             listed = (": " + ", ".join(names[:10]) + (" …" if len(names) > 10 else "")) if names else ""
             print(f"  ✗ {r['name']} — {r['log']}{listed}")
+    if any(g[1] == "rust" for g in gates):
+        report_wall_clock(args.base)
     if any(r["name"] == "test-solution" for r in results):
         left = leftover_scratch(env["TEST_DATABASE_URL"])
         if left is None:
