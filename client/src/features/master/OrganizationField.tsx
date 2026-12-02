@@ -1,4 +1,5 @@
 import { MenuItem, TextField } from '@mui/material';
+import { CHOOSE_SELECT_SLOT_PROPS, chooseOption } from '../../components/master/chooseOption';
 import { useTranslation } from 'react-i18next';
 import { COMBO_CHEVRON_LEFT_SX } from '../../components/master/fieldStyles';
 import { FilterSelect } from '../../components/master/FilterField';
@@ -51,6 +52,7 @@ export function OrganizationSelect({
   hint,
 }: OrganizationSelectProps) {
   const { t } = useTranslation('solution');
+  const { t: tc } = useTranslation('common');
   const options = activeOrganizations(organizations, value);
   const name = label ?? t('organizations.field.label');
 
@@ -63,7 +65,9 @@ export function OrganizationSelect({
       slotProps={
         inRow
           ? { select: { displayEmpty: true, inputProps: { 'aria-label': name } } }
-          : undefined
+          : required
+            ? CHOOSE_SELECT_SLOT_PROPS
+            : undefined
       }
       required={required}
       disabled={disabled}
@@ -74,9 +78,10 @@ export function OrganizationSelect({
     >
       {/*
        * The empty option stays even when required; without it the first organization would look
-       * selected and a value the user never chose would be saved. Validation reports the missing value.
+       * selected and a value the user never chose would be saved. Required, it reads "choose" and
+       * cannot be picked back; validation reports the missing value.
        */}
-      <MenuItem value="">{t('organizations.field.unassigned')}</MenuItem>
+      {required ? chooseOption(tc('crud.choose')) : <MenuItem value="">{t('organizations.field.unassigned')}</MenuItem>}
       {options.map((org) => (
         <MenuItem key={org.id} value={org.id}>
           {org.name}
@@ -149,6 +154,7 @@ export function ManufacturerSelect({
   helperText,
 }: ManufacturerSelectProps) {
   const { t } = useTranslation('solution');
+  const { t: tc } = useTranslation('common');
   const options = activeOrganizations(organizations, value);
 
   return (
@@ -156,6 +162,7 @@ export function ManufacturerSelect({
       select
       fullWidth
       label={t('organizations.field.manufacturerLabel')}
+      slotProps={required ? CHOOSE_SELECT_SLOT_PROPS : undefined}
       required={required}
       disabled={disabled}
       error={error}
@@ -163,7 +170,8 @@ export function ManufacturerSelect({
       value={value ?? ''}
       onChange={(e) => onChange(e.target.value === '' ? null : e.target.value)}
     >
-      <MenuItem value="">{t('organizations.field.manufacturerUnassigned')}</MenuItem>
+      {/* Required, the empty option reads "choose" as on the organization select. */}
+      {required ? chooseOption(tc('crud.choose')) : <MenuItem value="">{t('organizations.field.manufacturerUnassigned')}</MenuItem>}
       {options.map((org) => (
         <MenuItem key={org.id} value={org.id}>
           {org.name}

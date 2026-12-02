@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from 'react';
-import { Controller, useForm } from 'react-hook-form';
+import { Controller, useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import {
@@ -18,6 +18,7 @@ import {
   Typography,
 } from '@mui/material';
 import type { GridColDef } from '@mui/x-data-grid';
+import { CHOOSE_SELECT_SLOT_PROPS, chooseOption } from '../../components/master/chooseOption';
 import { useTranslation } from 'react-i18next';
 import CrudTable from '../../components/CrudTable/CrudTable';
 import PageGuide from '../../components/layout/PageGuide';
@@ -77,7 +78,7 @@ const EMPTY_FORM: FormValues = {
   name: '',
   organization_id: '',
   medium: 'RF',
-  template_id: 'custom',
+  template_id: '',
   active_low: false,
 };
 
@@ -156,7 +157,7 @@ export default function ProtocolsView() {
         name: z.string().trim().min(1, t('protocols.validation.required')),
         organization_id: z.string().min(1, t('protocols.validation.required')),
         medium: z.string().refine((v) => (PROTOCOL_MEDIA as readonly string[]).includes(v)),
-        template_id: z.string(),
+        template_id: z.string().min(1, t('protocols.validation.required')),
         active_low: z.boolean(),
       }),
     [t],
@@ -173,7 +174,7 @@ export default function ProtocolsView() {
         name: data?.name ?? '',
         organization_id: data?.organization_id ?? '',
         medium: data?.medium ?? 'RF',
-        template_id: 'custom',
+        template_id: '',
         active_low: data?.active_low ?? false,
       });
       setBody(data ? cloneBody(data.body) : cloneBody(EMPTY_PROTOCOL_BODY));
@@ -262,6 +263,14 @@ export default function ProtocolsView() {
       throw error;
     }
   };
+
+  // Nothing is chosen for the user: a template and an owner start empty and Add waits for both.
+  const [templateValue, organizationValue] = useWatch({ control: form.control, name: ['template_id', 'organization_id'] });
+  const unchosen = [
+    !templateValue ? t('protocols.form.template') : null,
+    !organizationValue ? t('organizations.field.label') : null,
+  ].filter((name): name is string => name !== null);
+  const createBlocked = unchosen.length ? tc('crud.chooseFirst', { fields: unchosen.join(' · ') }) : undefined;
 
   /** Picking a starting template in the create dialog copies its body, direction, medium and polarity. */
   const pickTemplate = (templateId: string) => {
@@ -687,13 +696,22 @@ export default function ProtocolsView() {
         createTitle={t('protocols.form.createTitle')}
         editTitle={t('protocols.form.createTitle')}
         onSubmit={(e) => void onSubmit(e)}
+        blockedReason={createBlocked}
         narrow
       >
         <Controller
           name="template_id"
           control={form.control}
           render={({ field }) => (
-            <TextField {...field} select label={t('protocols.form.template')} onChange={(e) => pickTemplate(e.target.value)}>
+            <TextField
+              {...field}
+              select
+              required
+              label={t('protocols.form.template')}
+              onChange={(e) => pickTemplate(e.target.value)}
+              slotProps={CHOOSE_SELECT_SLOT_PROPS}
+            >
+              {chooseOption(tc('crud.choose'))}
               <MenuItem value="custom">{t('protocols.template.custom')}</MenuItem>
               {systemTemplates.map((p) => (
                 <MenuItem key={p.id} value={p.id}>

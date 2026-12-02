@@ -15,6 +15,7 @@ import {
   Typography,
 } from '@mui/material';
 import type { GridColDef } from '@mui/x-data-grid';
+import { CHOOSE_SELECT_SLOT_PROPS, chooseOption } from '../../components/master/chooseOption';
 import { useTranslation } from 'react-i18next';
 import CrudTable from '../../components/CrudTable/CrudTable';
 import PageGuide from '../../components/layout/PageGuide';
@@ -69,7 +70,8 @@ interface ModelFormValues {
   /** Manufacturer is an organization (see ADR-030): a registry reference, not a free string. */
   manufacturer_id: string;
   /** One of the seven kinds; its family decides the instance fields and the allowed drives. */
-  robot_kind: RobotKind;
+  /** Empty only in the add dialog, until a kind is chosen. */
+  robot_kind: RobotKind | '';
   /** Drive, from the set the kind's family allows. Locked and empty for the fixed family. */
   drive: string;
   /** Multi-load; when off, the model has one load slot (no cell array). */
@@ -120,7 +122,7 @@ const DEFAULT_FIELD_SIDE_MARGIN_MM = 300;
 const EMPTY_FORM: ModelFormValues = {
   name: '',
   manufacturer_id: '',
-  robot_kind: 'amr',
+  robot_kind: '',
   drive: '',
   multi_load: false,
   capabilities: [],
@@ -198,7 +200,7 @@ export default function RobotsView() {
       .object({
         name: z.string().trim().min(1, t('robots.validation.required')),
         manufacturer_id: z.string().trim().min(1, t('robots.validation.required')),
-        robot_kind: z.enum(ROBOT_KINDS),
+        robot_kind: z.enum([...ROBOT_KINDS, ''] as const).refine((v) => v !== '', t('robots.validation.required')),
         drive: z.string(),
         multi_load: z.boolean(),
         capabilities: z.array(z.string()),
@@ -258,11 +260,18 @@ export default function RobotsView() {
     defaultValues: EMPTY_FORM,
   });
   const kindInForm = useWatch({ control: form.control, name: 'robot_kind' });
+  const manufacturerInForm = useWatch({ control: form.control, name: 'manufacturer_id' });
+  // Nothing is chosen for the user: manufacturer and kind start empty and Add waits for both.
+  const unchosen = [
+    !manufacturerInForm ? t('organizations.field.manufacturerLabel') : null,
+    !kindInForm ? t('robots.form.kind') : null,
+  ].filter((name): name is string => name !== null);
+  const createBlocked = unchosen.length ? tc('crud.chooseFirst', { fields: unchosen.join(' · ') }) : undefined;
   const multiLoadInForm = useWatch({ control: form.control, name: 'multi_load' });
   // The lists (kinds, drives, batteries, comms) come from the server catalog; the client keeps no copy.
   const catalog = useRobotCatalog();
   const globalPrefix = useBatchPrefix('robot');
-  const driveOptions = drivesFor(catalog, kindInForm);
+  const driveOptions = kindInForm ? drivesFor(catalog, kindInForm) : [];
   const driveInForm = useWatch({ control: form.control, name: 'drive' });
 
   // Manufacturer is a second role in the organization registry (see ADR-030), so the organization
@@ -286,7 +295,7 @@ export default function RobotsView() {
       form.reset({
         name: data?.name ?? '',
         manufacturer_id: data?.manufacturer_id ?? '',
-        robot_kind: robotKindOf(data?.robot_kind),
+        robot_kind: data ? robotKindOf(data.robot_kind) : '',
         drive: data?.drive ?? '',
         multi_load: data?.multi_load ?? false,
         capabilities: asStringArray(data?.capabilities),
@@ -369,13 +378,15 @@ export default function RobotsView() {
   );
 
   const bodyOf = (values: ModelFormValues): UpsertRobotModel => {
-    const fixed = isFixedKind(values.robot_kind);
+    // Validation has refused an empty kind before a body is built.
+    const kind = robotKindOf(values.robot_kind);
+    const fixed = isFixedKind(kind);
     return {
       name: values.name,
       manufacturer_id: values.manufacturer_id,
-      robot_kind: values.robot_kind,
+      robot_kind: kind,
       // Drive only within the kind's allowed set; changing kind drops a drive outside it (fixed: none).
-      drive: drivesFor(catalog, values.robot_kind).includes(values.drive) ? values.drive : null,
+      drive: drivesFor(catalog, kind).includes(values.drive) ? values.drive : null,
       multi_load: values.multi_load,
       capabilities: mergeCapabilities(originalCapabilities, values.capabilities),
       capability_params: values.capabilityParamsJson.trim()
@@ -456,7 +467,7 @@ export default function RobotsView() {
   const saveInline = form.handleSubmit(async (values) => {
     if (!selectedModel) return;
     // A model that does not drive keeps the drive facts it had; the tab is not shown for it.
-    const drives = !isFixedKind(values.robot_kind) && driveDraft !== null;
+    const drives = !isFixedKind(robotKindOf(values.robot_kind)) && driveDraft !== null;
     const drive = drives ? robotDriveBody(driveDraft) : null;
     if (drive && 'errors' in drive) {
       setDriveErrors(drive.errors);
@@ -556,7 +567,9 @@ export default function RobotsView() {
               label={t('robots.form.kind')}
               required
               fullWidth
+              slotProps={CHOOSE_SELECT_SLOT_PROPS}
             >
+              {chooseOption(tc('crud.choose'))}
               {ROBOT_KINDS.map((kind) => (
                 <MenuItem key={kind} value={kind}>
                   {t(`robots.kind.${kind}`)}
@@ -664,7 +677,7 @@ export default function RobotsView() {
             )}
           />
           )}
-          {isFixedKind(kindInForm) && (
+          {isFixedKind(robotKindOf(kindInForm)) && (
           <Controller
             name="reach_mm"
             control={form.control}
@@ -755,7 +768,7 @@ export default function RobotsView() {
             )}
           />
         </Box>
-        {!isFixedKind(kindInForm) && (
+        {!isFixedKind(robotKindOf(kindInForm)) && (
           <Box sx={{ display: 'flex', gap: 1.5 }}>
             <Controller
               name="path_deviation_mm"
@@ -1114,7 +1127,7 @@ export default function RobotsView() {
                     {detailFields}
                   </Stack>
                   {/* Editing has no tabs: the card's one save covers the drive facts too, so they follow the form. */}
-                  {!isFixedKind(kindInForm) && driveDraft && (
+                  {!isFixedKind(robotKindOf(kindInForm)) && driveDraft && (
                     <Box sx={{ mt: 2, pt: 0.5, borderTop: 1, borderColor: 'divider' }}>
                       <RobotDrivePanel
                         model={selectedModel}
@@ -1163,6 +1176,7 @@ export default function RobotsView() {
         createTitle={t('robots.form.createTitle')}
         editTitle={t('robots.form.editTitle')}
         onSubmit={(e) => void onSubmit(e)}
+        blockedReason={createBlocked}
         narrow
       >
         {requiredFields}

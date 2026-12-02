@@ -14,6 +14,7 @@ import {
   Typography,
 } from '@mui/material';
 import type { GridColDef } from '@mui/x-data-grid';
+import { CHOOSE_SELECT_SLOT_PROPS, chooseOption } from '../../components/master/chooseOption';
 import { useTranslation } from 'react-i18next';
 import CrudTable from '../../components/CrudTable/CrudTable';
 import PageGuide from '../../components/layout/PageGuide';
@@ -364,7 +365,7 @@ export default function EquipmentsView() {
     () =>
       z.object({
         name: z.string().trim().min(1, t('equipments.validation.nameRequired')),
-        kind: z.string().min(1),
+        kind: z.string().min(1, t('equipments.validation.kindRequired')),
         // New types are vendor types; generic (system) types are only seeded.
         manufacturer_id: z.string().min(1, t('equipments.validation.manufacturerRequired')),
       }),
@@ -372,12 +373,19 @@ export default function EquipmentsView() {
   );
   const createForm = useForm<CreateValues>({
     resolver: zodResolver(createSchema),
-    defaultValues: { name: '', kind: 'Charger', manufacturer_id: '' },
+    defaultValues: { name: '', kind: '', manufacturer_id: '' },
   });
+  // Nothing is chosen for the user: kind and manufacturer start empty and Add waits for both.
+  const [createKind, createManufacturer] = useWatch({ control: createForm.control, name: ['kind', 'manufacturer_id'] });
+  const unchosen = [
+    !createKind ? t('equipments.form.kind') : null,
+    !createManufacturer ? t('organizations.field.manufacturerLabel') : null,
+  ].filter((name): name is string => name !== null);
+  const createBlocked = unchosen.length ? tc('crud.chooseFirst', { fields: unchosen.join(' · ') }) : undefined;
   const openCreate = () => {
     setEditingFor(null);
     edit.openCreate();
-    createForm.reset({ name: '', kind: kindOptions[0], manufacturer_id: '' });
+    createForm.reset({ name: '', kind: '', manufacturer_id: '' });
   };
   // Select the new row and open its card in edit mode for dimensions, ports and spec. `useCrudResource` shows the failure toast.
   const onCreate = createForm.handleSubmit(async (values) => {
@@ -792,6 +800,7 @@ export default function EquipmentsView() {
         createTitle={t('equipments.form.createTitle')}
         editTitle={t('equipments.form.editTitle')}
         onSubmit={(e) => void onCreate(e)}
+        blockedReason={createBlocked}
         narrow
       >
         <Controller
@@ -812,7 +821,15 @@ export default function EquipmentsView() {
           name="kind"
           control={createForm.control}
           render={({ field }) => (
-            <TextField {...field} select fullWidth label={t('equipments.form.kind')} required>
+            <TextField
+              {...field}
+              select
+              fullWidth
+              label={t('equipments.form.kind')}
+              required
+              slotProps={CHOOSE_SELECT_SLOT_PROPS}
+            >
+              {chooseOption(tc('crud.choose'))}
               {kindOptions.map((kind) => (
                 <MenuItem key={kind} value={kind}>
                   {kindLabel(kind)}

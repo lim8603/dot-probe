@@ -196,6 +196,7 @@
       "propertiesJson": "JSON 객체 형식이어야 합니다",
       "specRequired": "필수 항목입니다",
       "specNumber": "숫자만 입력할 수 있습니다",
+      "kindRequired": "종류를 골라야 합니다",
       "manufacturerRequired": "벤더 타입은 제조사를 골라야 합니다",
       "positive": "0보다 큰 정수를 입력하세요"
     },
