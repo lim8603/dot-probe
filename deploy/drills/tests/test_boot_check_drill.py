@@ -108,6 +108,40 @@ class OrdersTest(unittest.TestCase):
         self.assertEqual(fleet.calls[:2], [("SubmitOrder",), ("CancelOrder", "A")])
 
 
+class States:
+    """An order service whose status reads give `states` in turn, the last one
+    from then on."""
+
+    def __init__(self, *states: str):
+        self.states = list(states)
+        self.reads = 0
+
+    def __call__(self, method: str, body: dict) -> dict:
+        if method != "GetOrderStatus":
+            return {}
+        self.reads += 1
+        return {"state": self.states.pop(0) if len(self.states) > 1 else self.states[0]}
+
+
+class CloseTest(unittest.TestCase):
+    def close(self, service: States) -> dict:
+        with unittest.mock.patch.object(drill, "grpc", service), \
+                unittest.mock.patch.object(drill, "time", Clock()), \
+                unittest.mock.patch("builtins.print"):
+            return drill.close(["A"])
+
+    def test_an_order_in_exception_is_read_on_until_it_ends(self):
+        service = States("ORDER_EXCEPTION", "ORDER_EXCEPTION", "ORDER_CANCELLED")
+        self.assertEqual(self.close(service), {})
+        self.assertEqual(service.reads, 3)
+
+    def test_an_order_left_in_exception_stays_open(self):
+        self.assertEqual(self.close(States("ORDER_EXCEPTION")), {"A": "ORDER_EXCEPTION"})
+
+    def test_a_state_the_drill_does_not_know_stays_open(self):
+        self.assertEqual(self.close(States("ORDER_SOMETHING_NEW")), {"A": "ORDER_SOMETHING_NEW"})
+
+
 def frame(alarms: list[tuple[str, str]], steps: list[dict] | None = None) -> dict:
     """A fleet frame of CONDUIT-02 faulted after its start-up check, its alarms by
     code and grade, each raised in this frame."""

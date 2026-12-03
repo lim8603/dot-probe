@@ -31,6 +31,8 @@ import time
 import uuid
 from pathlib import Path
 
+from robot_sim_orders import ENDED
+
 REPO = Path(__file__).resolve().parents[2]
 FLEET = "127.0.0.1:21061"
 CERTS = REPO / "deploy" / "certs"
@@ -38,7 +40,6 @@ CSV = REPO / "storages" / "local-stack" / "curve-drill.csv"
 # A robot that shifted more than this between two frames was moving, m. The
 # frames carry no speed for a conduit robot, so motion is read off its position.
 MOVING = 0.002
-OPEN = ("ORDER_RECEIVED", "ORDER_PROCESSING")
 
 
 def grpc(method: str, body: dict) -> dict:
@@ -95,7 +96,7 @@ def main() -> int:
     while True:
         time.sleep(2)
         state = grpc("GetOrderStatus", {"order_id": order}).get("state", "ORDER_RECEIVED")
-        if state not in OPEN:
+        if state in ENDED:
             break
         if time.monotonic() > deadline:
             # Left open, it would hold the robot and the next order would wait behind it.

@@ -57,7 +57,7 @@ from datetime import datetime, timezone
 
 from drive_limits_drill import FLEET_HTTP, SOLUTION, http, token
 from pio_step_drill import Stream
-from robot_sim_orders import STACK, grpc
+from robot_sim_orders import ENDED, STACK, grpc
 
 ROBOT_SIM = "http://127.0.0.1:21111"
 DOOR = "pl-8"
@@ -68,7 +68,6 @@ NODES = {"N1": (14, 30), "N3": (14, 10), "DA": (19, 27), "DW1": (19, 25), "DW2":
 C1, C2 = "CONDUIT-01", "CONDUIT-02"
 # A robot ends a move short of a node by its arrival radius (0.2 m), m.
 AT_M = 0.35
-OPEN = ("ORDER_RECEIVED", "ORDER_PROCESSING", None)
 
 
 class World:
@@ -318,7 +317,7 @@ def settle(w: World, orders: dict[str, str], timeout_s: float, during=None) -> d
         for name, oid in orders.items():
             if name not in ends:
                 state = grpc("GetOrderStatus", {"order_id": oid}).get("state")
-                if state not in OPEN:
+                if state in ENDED:
                     ends[name] = state
                     w.say(f"{name} {state}")
         time.sleep(0.5)

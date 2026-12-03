@@ -75,6 +75,14 @@ def stack(*flags: str) -> None:
         )
 
 
+# The order states nothing follows (proto/order.proto `OrderState`). Any other,
+# ORDER_EXCEPTION among them and one a drill does not know, is still open.
+ENDED = frozenset({
+    "ORDER_COMPLETED", "ORDER_PARTIALLY_COMPLETED", "ORDER_FAILED", "ORDER_REJECTED",
+    "ORDER_CANCELLED", "ORDER_DEADLINE_EXCEEDED",
+})
+
+
 def grpc(method: str, body: dict) -> dict:
     out = subprocess.run(
         ["grpcurl", "-plaintext", "-max-time", "10", "-import-path", str(REPO / "proto"),
@@ -165,7 +173,7 @@ def main() -> int:
 
     def ended():
         statuses = [grpc("GetOrderStatus", {"order_id": oid}) for _, oid in orders]
-        open_ = [s for s in statuses if s.get("state", "ORDER_RECEIVED") in ("ORDER_RECEIVED", "ORDER_PROCESSING")]
+        open_ = [s for s in statuses if s.get("state") not in ENDED]
         return None if open_ else statuses
 
     statuses = wait("the orders ended", ended, 240)

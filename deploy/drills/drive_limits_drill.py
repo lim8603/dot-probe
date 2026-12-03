@@ -32,7 +32,7 @@ import time
 import urllib.request
 import uuid
 
-from robot_sim_orders import CELLS, grpc, handovers, last_frame_robots, stack, wait
+from robot_sim_orders import CELLS, ENDED, grpc, handovers, last_frame_robots, stack, wait
 
 SOLUTION = "http://127.0.0.1:8080"
 FLEET_HTTP = "http://127.0.0.1:8081"
@@ -127,7 +127,7 @@ def main() -> int:
                 laden = now
                 if not seen or seen[-1][1] != mass:
                     seen.append((time.monotonic() - started, mass, now))
-            if status.get("state") not in ("ORDER_RECEIVED", "ORDER_PROCESSING", None):
+            if status.get("state") in ENDED:
                 break
             # A robot that faults holds its order rather than end it.
             faulted = [s for s, r in last_frame_robots().items() if r.get("fault") == "Fault"]

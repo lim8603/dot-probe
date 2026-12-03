@@ -64,7 +64,7 @@ import uuid
 
 from drive_limits_drill import FLEET_HTTP, http, token
 from pio_step_drill import Stream
-from robot_sim_orders import CELLS, grpc
+from robot_sim_orders import CELLS, ENDED, grpc
 
 # How long a robot that must get no work is watched, s.
 NO_WORK_S = 60
@@ -361,7 +361,8 @@ def main() -> int:
 def close(taken: list[str]) -> dict[str, str | None]:
     """Cancels each of the orders `taken` and waits a minute for all to end; returns the
     ones still open by their state, none when every one ended. A cancel that
-    fails leaves its order to be read as still open."""
+    fails leaves its order to be read as still open, as does a state that is not
+    one of [`ENDED`]."""
     for order in taken:
         try:
             grpc("CancelOrder", {"envelope": {"message_id": str(uuid.uuid4())}, "external_id": order})
@@ -375,7 +376,7 @@ def close(taken: list[str]) -> dict[str, str | None]:
                 state = grpc("GetOrderStatus", {"order_id": order}).get("state")
             except Exception:  # noqa: BLE001 - an unread state counts as open
                 state = None
-            if state in ("ORDER_RECEIVED", "ORDER_PROCESSING", None):
+            if state not in ENDED:
                 left[order] = state
         if not left or time.monotonic() >= open_until:
             return left

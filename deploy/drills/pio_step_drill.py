@@ -50,7 +50,7 @@ import time
 import uuid
 
 from drive_limits_drill import FLEET_HTTP, http, token
-from robot_sim_orders import CELLS, grpc
+from robot_sim_orders import CELLS, ENDED, grpc
 
 STREAM = "probe:fleet:events"
 # How long an alarm that should stand is watched for not clearing, s.
@@ -213,7 +213,7 @@ def main() -> int:
                         f"{end.get('place')} · resumable {end.get('resumable')}")
             else:
                 status = grpc("GetOrderStatus", {"order_id": oid})
-                open_ = status.get("state") in ("ORDER_RECEIVED", "ORDER_PROCESSING", None)
+                open_ = status.get("state") not in ENDED
                 end = None if open_ else status
                 if end:
                     say(f"{serial} order {status.get('state')} · {status.get('equipmentFailure')} · "
