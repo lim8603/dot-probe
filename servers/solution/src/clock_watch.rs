@@ -98,8 +98,11 @@ async fn resync_off_host(id: Uuid, host: &str, address: &str, token: Option<&str
         }
         last.insert(id, now);
     }
-    match crate::time_roles::resync(address, token).await {
-        Ok(_) => tracing::warn!(%host, "host clock past the error tolerance: resynced it"),
+    let outcome = crate::time_roles::resync(address, token)
+        .await
+        .and_then(|reply| crate::time_roles::refused(&reply).map_or(Ok(()), Err));
+    match outcome {
+        Ok(()) => tracing::warn!(%host, "host clock past the error tolerance: resynced it"),
         Err(fault) => tracing::error!(
             %host,
             code = fault.code,

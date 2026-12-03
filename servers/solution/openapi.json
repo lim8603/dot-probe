@@ -1557,17 +1557,12 @@
       },
       "HostClock": {
         "type": "object",
-        "description": "The latest reading of one agent host.",
+        "description": "One agent host the server keeps and its latest reading. A host never\nmeasured yet, as one that has not answered since it was approved, comes\nwith the reading fields `null` and `stale` set, so its time role fault shows.",
         "required": [
           "instance_id",
           "host_name",
           "solution_host",
           "clock_management",
-          "offset_ms",
-          "rtt_ms",
-          "level",
-          "level_since",
-          "measured_at",
           "stale"
         ],
         "properties": {
@@ -1591,22 +1586,34 @@
             "description": "The agent's `sw_instances` row."
           },
           "level": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "description": "`ok`, `warn` or `error` against the tolerance when it was measured."
           },
           "level_since": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time"
           },
           "measured_at": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time",
             "description": "When this reading was taken. A host that stopped answering keeps its last one."
           },
           "offset_ms": {
-            "type": "number",
+            "type": [
+              "number",
+              "null"
+            ],
             "format": "double",
-            "description": "Host minus server, milliseconds; positive when the host is ahead."
+            "description": "Host minus server, milliseconds; positive when the host is ahead. `null`\nuntil first measured."
           },
           "robot_serial": {
             "type": [
@@ -1616,7 +1623,10 @@
             "description": "The robot this host is, when it is one."
           },
           "rtt_ms": {
-            "type": "number",
+            "type": [
+              "number",
+              "null"
+            ],
             "format": "double",
             "description": "Round trip on the wire, milliseconds. The offset is off by at most half of it."
           },
@@ -1626,7 +1636,7 @@
           },
           "stale": {
             "type": "boolean",
-            "description": "The reading is older than `stale_after_ms` by the server's clock: the host\nhas stopped answering and `offset_ms` and `level` are its last. Judged\nhere, since the screen's own clock is one of the clocks being compared."
+            "description": "The reading is older than `stale_after_ms` by the server's clock, or\nthere is none: the host is not answering, and `offset_ms` and `level`\nare its last if any. Judged here, since the screen's own clock is one\nof the clocks being compared."
           },
           "time_role_error": {
             "type": [
