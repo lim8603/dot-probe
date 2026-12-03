@@ -52,7 +52,9 @@ and run 3 on the seed with -CurveDrill applied:
 
 The drill reads the fleet's frames (Redis) from --since back (the stack's start;
 120 s ago by default), orders a pick and a drop per cell, and watches each robot
-until its expectations are settled. Exit 0 = every expectation held.
+until its expectations are settled. However it ends, it cancels every order it
+took and waits a minute for each to end. Exit 0 = every order was taken and
+ended, and every expectation held.
 """
 
 import argparse
@@ -68,6 +70,8 @@ from robot_sim_orders import CELLS, grpc
 NO_WORK_S = 60
 WAITING = "DevicesAnswer"
 NO_ANSWER = "DEVICE_NO_ANSWER_AT_BOOT"
+SELF_TEST = "SafetySelfTest"
+SELF_TEST_FAILED = "SAFETY_SELF_TEST_FAILED"
 UNCONFIRMED = "BRAKE_REENGAGE_UNCONFIRMED"
 RELEASE_TEST = "BrakeReleaseTest"
 # How far a robot goes from where it left start-up before it has driven away, m.
@@ -102,6 +106,8 @@ class Robot:
         self.statuses: list[str] = []
         self.frame: dict = {}
         self.alarms: set[str] = set()
+        # Each alarm's grade as a frame last showed it standing.
+        self.grades: dict[str, str] = {}
         # The brake release test's step each time it changed, after start-up too:
         # an unconfirmed test turns passed once a later release and engage are seen.
         self.release_states: list[str] = []
@@ -170,8 +176,9 @@ class Robot:
                     self.task_while_starting.append(now)
         if self.robot_id is None:
             return
-        self.alarms = {a.get("code") for a in frame.get("alarms", [])
-                       if a.get("source") in (self.robot_id, self.serial)}
+        mine = [a for a in frame.get("alarms", []) if a.get("source") in (self.robot_id, self.serial)]
+        self.alarms = {a.get("code") for a in mine}
+        self.grades.update((a.get("code"), a.get("grade")) for a in mine)
         if UNCONFIRMED in self.alarms and self.unconfirmed_seen_at is None:
             self.unconfirmed_seen_at = now
         if self.unconfirmed_seen_at is not None and self.unconfirmed_gone_at is None \
@@ -238,8 +245,14 @@ def judge(robot: Robot) -> list[str]:
             failed.append(f"{NO_ANSWER} never raised")
         if NO_ANSWER not in robot.standing():
             failed.append(f"{NO_ANSWER} not standing at the end (the late answer cleared it?)")
-    if robot.kind == "self_test_fails" and not robot.raised:
-        failed.append("no alarm raised")
+    if robot.kind == "self_test_fails":
+        end = (robot.finished_check or {}).get(SELF_TEST)
+        if end != ("Failed", SELF_TEST_FAILED):
+            failed.append(f"start-up check ended its {SELF_TEST} as {end}, not failed")
+        if SELF_TEST_FAILED not in robot.raised:
+            failed.append(f"{SELF_TEST_FAILED} never raised")
+        elif robot.grades.get(SELF_TEST_FAILED) != "Critical":
+            failed.append(f"{SELF_TEST_FAILED} graded {robot.grades.get(SELF_TEST_FAILED)}, not Critical")
     if robot.kind in ("brake_unconfirmed", "brake_tested"):
         if robot.started_at is None:
             failed.append("never left start-up")
@@ -310,19 +323,69 @@ def main() -> int:
     left = http("GET", f"{FLEET_HTTP}/missions/held", token()) or []
     if left:
         sys.exit(f"FAIL: {len(left)} mission(s) held from before: settle them, then run again")
-    submitted = []
-    for body, told in orders(args.run):
-        answer = grpc("SubmitOrder", {
-            "order_source": "MES",
-            "envelope": {"message_id": str(uuid.uuid4())},
-            **body,
-        })
-        if not answer.get("success"):
-            sys.exit(f"FAIL: order ({told}) refused: {answer}")
-        submitted.append(answer["orderId"])
-        say(f"order {answer['orderId']}: {told}")
+    submitted: list[str] = []
+    try:
+        for body, told in orders(args.run):
+            answer = grpc("SubmitOrder", {
+                "order_source": "MES",
+                "envelope": {"message_id": str(uuid.uuid4())},
+                **body,
+            })
+            if not answer.get("success"):
+                print(f"FAIL: order ({told}) refused: {answer}")
+                return 1
+            submitted.append(answer["orderId"])
+            say(f"order {answer['orderId']}: {told}")
+        watch(robots, stream, started, args.timeout, say)
+    finally:
+        # Its orders end with the drill however it ends, so the next run starts
+        # with none of them open: a stack stopped under one leaves its mission held.
+        left_open = close(submitted)
+        if left_open:
+            print(f"FAIL: its orders still open a minute after the cancel: {left_open}")
+    if left_open:
+        return 1
 
-    deadline = started + args.timeout
+    failed = 0
+    for robot in robots.values():
+        print(f"{robot.serial} ({robot.kind}): steps {dict((k, sorted(v)) for k, v in robot.steps_seen.items())} "
+              f"waiting for {sorted(robot.waiting_for)} · statuses {robot.statuses} · raised {sorted(robot.raised)}"
+              f" · {RELEASE_TEST} {robot.release_states}")
+        for what in judge(robot):
+            failed += 1
+            print(f"FAIL {robot.serial} ({robot.kind}): {what}")
+    print("PASS" if failed == 0 else f"{failed} failed")
+    return 0 if failed == 0 else 1
+
+
+def close(taken: list[str]) -> dict[str, str | None]:
+    """Cancels each of the orders `taken` and waits a minute for all to end; returns the
+    ones still open by their state, none when every one ended. A cancel that
+    fails leaves its order to be read as still open."""
+    for order in taken:
+        try:
+            grpc("CancelOrder", {"envelope": {"message_id": str(uuid.uuid4())}, "external_id": order})
+        except Exception as e:  # noqa: BLE001 - every order is still cancelled and read
+            print(f"cancel of {order} failed: {e}")
+    open_until = time.monotonic() + 60
+    while True:
+        left = {}
+        for order in taken:
+            try:
+                state = grpc("GetOrderStatus", {"order_id": order}).get("state")
+            except Exception:  # noqa: BLE001 - an unread state counts as open
+                state = None
+            if state in ("ORDER_RECEIVED", "ORDER_PROCESSING", None):
+                left[order] = state
+        if not left or time.monotonic() >= open_until:
+            return left
+        time.sleep(1)
+
+
+def watch(robots: dict[str, Robot], stream: Stream, started: float, timeout: float, say) -> None:
+    """Reads the fleet's frames into `robots` until each has settled or `timeout`
+    s have passed since `started` (monotonic, s), saying what changes."""
+    deadline = started + timeout
     while time.monotonic() < deadline:
         now = time.monotonic() - started
         for frame in stream.frames():
@@ -349,30 +412,6 @@ def main() -> int:
         if all(settled(robot, now) for robot in robots.values()):
             break
         time.sleep(0.5)
-
-    # Its orders end with the drill, so the next run starts with none of them open:
-    # a stack stopped under one leaves its mission held.
-    for order in submitted:
-        grpc("CancelOrder", {"envelope": {"message_id": str(uuid.uuid4())}, "external_id": order})
-    open_until = time.monotonic() + 60
-    while time.monotonic() < open_until:
-        states = [grpc("GetOrderStatus", {"order_id": order}).get("state") for order in submitted]
-        if all(state not in ("ORDER_RECEIVED", "ORDER_PROCESSING", None) for state in states):
-            break
-        time.sleep(1)
-    else:
-        print(f"its orders still open a minute after the cancel: {states}")
-
-    failed = 0
-    for robot in robots.values():
-        print(f"{robot.serial} ({robot.kind}): steps {dict((k, sorted(v)) for k, v in robot.steps_seen.items())} "
-              f"waiting for {sorted(robot.waiting_for)} · statuses {robot.statuses} · raised {sorted(robot.raised)}"
-              f" · {RELEASE_TEST} {robot.release_states}")
-        for what in judge(robot):
-            failed += 1
-            print(f"FAIL {robot.serial} ({robot.kind}): {what}")
-    print("PASS" if failed == 0 else f"{failed} failed")
-    return 0 if failed == 0 else 1
 
 
 if __name__ == "__main__":
