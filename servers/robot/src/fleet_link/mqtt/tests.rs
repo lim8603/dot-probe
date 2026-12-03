@@ -1522,6 +1522,7 @@ fn the_host_hears_a_task_taken_before_the_fleet_hears_its_answer() {
         fetch_wake: tokio::sync::watch::Sender::new(0),
         order: tokio::sync::Mutex::new(()),
         ending: Mutex::new(EndingMark::default()),
+        connection: std::sync::atomic::AtomicU64::new(0),
     });
 
     let task = Uuid::new_v4().to_string();
@@ -1632,6 +1633,7 @@ fn seat_on(link: Link, feed: RobotFeed) -> Arc<Seat> {
         fetch_wake: tokio::sync::watch::Sender::new(0),
         order: tokio::sync::Mutex::new(()),
         ending: Mutex::new(EndingMark::default()),
+        connection: std::sync::atomic::AtomicU64::new(0),
     })
 }
 
@@ -2172,6 +2174,7 @@ fn queued_seat(link: Link, process: &RobotProcess, room: usize) -> (Arc<Seat>, r
         fetch_wake: tokio::sync::watch::Sender::new(0),
         order: tokio::sync::Mutex::new(()),
         ending: Mutex::new(EndingMark::default()),
+        connection: std::sync::atomic::AtomicU64::new(0),
     });
     (seat, eventloop)
 }
@@ -2330,12 +2333,21 @@ fn a_frame_ending_for_a_system_reset_frees_the_end_once_the_broker_has_it() {
     );
     assert!(!told(), "queued is not with the broker");
 
-    seat.link_dropped(Instant::now());
+    // The event loop is on the next broker before the inputs' task has handled
+    // the drop of the last one.
+    seat.connected();
     seat.report();
     assert_eq!(
         queued(),
         ["frame ending=true".to_owned(), format!("subscribe {mark}")],
         "the next connection's frame is marked anew"
+    );
+    seat.link_dropped(Instant::now());
+    seat.report();
+    assert_eq!(
+        queued(),
+        ["frame ending=true".to_owned()],
+        "the last connection's drop, handled late, keeps this one's mark"
     );
     seat.acknowledged(&Packet::PubAck(PubAck::new(1)), 1);
     seat.acknowledged(&four(), 1);

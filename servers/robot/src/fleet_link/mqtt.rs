@@ -424,9 +424,13 @@ struct Seat {
     /// path and starts it: a cancel decided first keeps the path from starting,
     /// and one decided after finds it driving and stops it.
     order: tokio::sync::Mutex<()>,
-    /// How far this connection's broker is known to have taken a frame saying the
-    /// robot ends for a system reset.
+    /// How far a connection's broker is known to have taken a frame saying the
+    /// robot ends for a system reset, with the connection it holds for.
     ending: Mutex<EndingMark>,
+    /// Counts the connections to a broker, the event loop's at each one's start:
+    /// what holds for one connection holds for none after it, however late the
+    /// inputs' task handles the drop between them.
+    connection: std::sync::atomic::AtomicU64,
 }
 
 /// How far the broker the link is on has taken a state frame saying the robot ends
@@ -434,14 +438,24 @@ struct Seat {
 /// broker before it ends. See [`Seat::acknowledged`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 enum EndingMark {
-    /// No such frame queued on this connection.
+    /// No such frame queued yet.
     #[default]
     Unmarked,
-    /// One queued, and behind it a subscription to [`ending_topic`] as its mark.
-    Marked,
-    /// The mark's subscription acknowledged: the broker has the frames before it,
-    /// once none of them waits for its own acknowledgement.
-    Answered,
+    /// One queued on the connection numbered, and behind it a subscription to
+    /// [`ending_topic`] as its mark.
+    Marked(u64),
+    /// The mark's subscription acknowledged on the connection numbered: its broker
+    /// has the frames before it, once none of them waits for its own
+    /// acknowledgement.
+    Answered(u64),
+}
+
+impl EndingMark {
+    /// Whether the connection numbered `now` holds a mark: one of an earlier
+    /// connection went with it.
+    fn holds_on(self, now: u64) -> bool {
+        matches!(self, Self::Marked(on) | Self::Answered(on) if on == now)
+    }
 }
 
 /// The alarms the state frames answer for beyond those standing, which reach the
@@ -533,6 +547,17 @@ impl Seat {
         self.link().robot_id()
     }
 
+    /// Counts a new connection to a broker: the event loop's, as it starts.
+    fn connected(&self) {
+        self.connection
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    }
+
+    /// The number of the connection the link is on.
+    fn connection(&self) -> u64 {
+        self.connection.load(std::sync::atomic::Ordering::Acquire)
+    }
+
     /// Marks a frame saying the robot ends for a system reset, the first one queued
     /// on this connection: a subscription to [`ending_topic`] behind it. The event
     /// loop writes requests in the order they were queued and the broker answers a
@@ -540,14 +565,15 @@ impl Seat {
     /// follows the frame's arrival. One that cannot be queued is tried again on the
     /// next frame.
     fn mark_ending(&self, robot: Uuid) {
+        let now = self.connection();
         let mut mark = lock(&self.ending);
-        if *mark == EndingMark::Unmarked
+        if !mark.holds_on(now)
             && self
                 .client
                 .try_subscribe(ending_topic(robot), QoS::AtMostOnce)
                 .is_ok()
         {
-            *mark = EndingMark::Marked;
+            *mark = EndingMark::Marked(now);
         }
     }
 
@@ -558,15 +584,18 @@ impl Seat {
     /// The mark is told from the subscription every connection makes by its one
     /// filter. The connection's own subscription has four.
     fn acknowledged(&self, packet: &Packet, inflight: u16) {
+        let now = self.connection();
         let mut mark = lock(&self.ending);
         match packet {
-            Packet::SubAck(ack) if *mark == EndingMark::Marked && ack.return_codes.len() == 1 => {
-                *mark = EndingMark::Answered;
+            Packet::SubAck(ack)
+                if *mark == EndingMark::Marked(now) && ack.return_codes.len() == 1 =>
+            {
+                *mark = EndingMark::Answered(now);
             }
             Packet::SubAck(_) | Packet::PubAck(_) => {}
             _ => return,
         }
-        if *mark == EndingMark::Answered && inflight == 0 {
+        if *mark == EndingMark::Answered(now) && inflight == 0 {
             self.feed.ending_told.send_replace(true);
         }
     }
@@ -766,7 +795,6 @@ impl Seat {
     /// the state again until a frame of the new session goes out.
     fn link_dropped(&self, now: Instant) {
         *lock(&self.last_sent) = None;
-        *lock(&self.ending) = EndingMark::Unmarked;
         let mut link = self.link();
         link.connection_lost();
         let mut held = lock(&self.alarms);
@@ -1657,6 +1685,7 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
         fetch_wake: watch::Sender::new(0),
         order: tokio::sync::Mutex::new(()),
         ending: Mutex::new(EndingMark::default()),
+        connection: std::sync::atomic::AtomicU64::new(0),
     });
 
     let beating = Arc::clone(&seat);
@@ -1713,6 +1742,7 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
             match eventloop.poll().await {
                 Ok(Event::Incoming(Packet::ConnAck(_))) => {
                     tracing::info!("fleet link: connected");
+                    receiving.connected();
                     up.send_replace(true);
                     let _ = inbox.send(Inbound::Connected);
                 }
