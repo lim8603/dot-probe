@@ -118,6 +118,7 @@ export {
   PushPinOutlined as PushPin,
   RadioButtonUncheckedOutlined as RadioButtonUnchecked,
   RedoOutlined as Redo,
+  RefreshOutlined as Refresh, // icon-map `refresh`.
   RemoveOutlined as Remove,
   RepeatOutlined as Repeat,
   RestoreOutlined as Restore,

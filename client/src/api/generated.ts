@@ -876,8 +876,24 @@ export interface components {
             rtt_ms: number;
             /** @description This server runs on this host; it serves time to the others (ADR-080). */
             solution_host: boolean;
-            /** @description Why the host has not taken its time role, when it has not. */
+            /**
+             * @description The reading is older than `stale_after_ms` by the server's clock: the host
+             *     has stopped answering and `offset_ms` and `level` are its last. Judged
+             *     here, since the screen's own clock is one of the clocks being compared.
+             */
+            stale: boolean;
+            /**
+             * @description Why the host has not taken its time role, when it has not, in the server's
+             *     or the agent's words.
+             */
             time_role_error?: string | null;
+            /**
+             * @description The same, as one of `server_host_unknown`, `server_host_loopback`,
+             *     `agent_unreachable`, `agent_owned_elsewhere`, `agent_call_failed` or
+             *     `agent_refused`, for a screen to word. `null` with a `time_role_error`
+             *     only until the server next tries the host, within a measuring round.
+             */
+            time_role_error_code?: string | null;
             /** @description What the time service follows, in its own words. */
             time_source?: string | null;
             /** @description The host's time service says it is synchronised; `null` until first read. */
@@ -896,6 +912,11 @@ export interface components {
             ntp_servers: string[];
             /** @description `clock.source`: `ntp` or `self`. */
             source: string;
+            /**
+             * Format: int64
+             * @description How old a reading is when it counts as `stale`: three measuring rounds.
+             */
+            stale_after_ms: number;
             /**
              * Format: int64
              * @description `clock.warn_ms`.
@@ -3038,6 +3059,11 @@ export interface components {
             ok: boolean;
             /** @description Why not, in the tool's or the agent's words. */
             reason: string;
+            /**
+             * @description Why not, as one of the time fault codes; `null` when it went through,
+             *     and on results recorded before the codes.
+             */
+            reason_code?: string | null;
             source?: string | null;
             synced?: boolean | null;
         };

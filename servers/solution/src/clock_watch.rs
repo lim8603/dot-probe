@@ -100,9 +100,10 @@ async fn resync_off_host(id: Uuid, host: &str, address: &str, token: Option<&str
     }
     match crate::time_roles::resync(address, token).await {
         Ok(_) => tracing::warn!(%host, "host clock past the error tolerance: resynced it"),
-        Err(e) => tracing::error!(
+        Err(fault) => tracing::error!(
             %host,
-            error = %e,
+            code = fault.code,
+            error = %fault.detail,
             "host clock past the error tolerance: the resync failed"
         ),
     }

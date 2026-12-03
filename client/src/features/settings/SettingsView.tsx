@@ -33,6 +33,7 @@ import {
   withSaved,
 } from './settingsDraft';
 import ClockSettings from './ClockSettings';
+import HostClockTable from './HostClockTable';
 import { unitAdornment } from '../../components/master/withUnit';
 import { RIGHT_INPUT } from '../../components/master/fieldStyles';
 import { fs, size } from '../../theme/tokens';
@@ -268,6 +269,9 @@ export default function SettingsView() {
                 </>
               )}
               {draft && category === 'clock' && <ClockSettings draft={draft} onChange={patch} readOnly={locked} />}
+              {draft && category === 'clock' && (
+                <HostClockTable clocks={hostClocks.clocks} canWrite={canWrite} onChanged={hostClocks.refresh} />
+              )}
             </Stack>
             <Divider />
             <Stack direction="row" alignItems="center" spacing={2} sx={{ px: 3, py: 1.5, bgcolor: 'probe.bgSubtle' }}>

@@ -37,8 +37,14 @@ pub struct HostClock {
     pub time_synced: Option<bool>,
     /// What the time service follows, in its own words.
     pub time_source: Option<String>,
-    /// Why the host has not taken its time role, when it has not.
+    /// Why the host has not taken its time role, when it has not, in the server's
+    /// or the agent's words.
     pub time_role_error: Option<String>,
+    /// The same, as one of `server_host_unknown`, `server_host_loopback`,
+    /// `agent_unreachable`, `agent_owned_elsewhere`, `agent_call_failed` or
+    /// `agent_refused`, for a screen to word. `null` with a `time_role_error`
+    /// only until the server next tries the host, within a measuring round.
+    pub time_role_error_code: Option<String>,
     /// Host minus server, milliseconds; positive when the host is ahead.
     pub offset_ms: f64,
     /// Round trip on the wire, milliseconds. The offset is off by at most half of it.
@@ -48,6 +54,10 @@ pub struct HostClock {
     pub level_since: DateTime<Utc>,
     /// When this reading was taken. A host that stopped answering keeps its last one.
     pub measured_at: DateTime<Utc>,
+    /// The reading is older than `stale_after_ms` by the server's clock: the host
+    /// has stopped answering and `offset_ms` and `level` are its last. Judged
+    /// here, since the screen's own clock is one of the clocks being compared.
+    pub stale: bool,
 }
 
 /// Every host's reading with the tolerance they are judged by and how the server keeps time.
@@ -61,6 +71,8 @@ pub struct HostClocks {
     pub warn_ms: u64,
     /// `clock.error_ms`.
     pub error_ms: u64,
+    /// How old a reading is when it counts as `stale`: three measuring rounds.
+    pub stale_after_ms: u64,
     /// Worst first, then by host name.
     pub hosts: Vec<HostClock>,
 }
@@ -157,20 +169,29 @@ async fn set_management(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// How old a reading is when it counts as stale: three measuring rounds, so one
+/// late or missed round does not flag a host that still answers.
+const STALE_AFTER: std::time::Duration = crate::clock_watch::MEASURE_INTERVAL.saturating_mul(3);
+
 async fn list(State(state): State<AppState>) -> ApiResult<Json<HostClocks>> {
     let (warn_ms, error_ms) = clock_tolerance(&state.pool).await?;
     let (source, ntp_servers) = crate::entities::settings::clock_source(&state.pool).await?;
+    let stale_after_ms = u64::try_from(STALE_AFTER.as_millis()).unwrap_or(u64::MAX);
+    // `measured_at` is stamped by the database's `now()`, so staleness is judged
+    // by the same clock.
     let hosts = sqlx::query_as::<_, HostClock>(
         "SELECT c.instance_id, si.host_name, si.host_kind, ri.serial_number AS robot_serial,
                 si.solution_host, si.clock_management,
-                si.time_synced, si.time_source, si.time_role_error,
-                c.offset_ms, c.rtt_ms, c.level, c.level_since, c.measured_at
+                si.time_synced, si.time_source, si.time_role_error, si.time_role_error_code,
+                c.offset_ms, c.rtt_ms, c.level, c.level_since, c.measured_at,
+                c.measured_at < now() - $1 * interval '1 millisecond' AS stale
            FROM host_clock_readings c
            JOIN sw_instances si ON si.id = c.instance_id
            LEFT JOIN robot_instances ri ON ri.id = si.robot_instance_id
           ORDER BY CASE c.level WHEN 'error' THEN 0 WHEN 'warn' THEN 1 ELSE 2 END,
                    si.host_name",
     )
+    .bind(i64::try_from(stale_after_ms).unwrap_or(i64::MAX))
     .fetch_all(&state.pool)
     .await?;
     Ok(Json(HostClocks {
@@ -178,6 +199,7 @@ async fn list(State(state): State<AppState>) -> ApiResult<Json<HostClocks>> {
         ntp_servers,
         warn_ms,
         error_ms,
+        stale_after_ms,
         hosts,
     }))
 }

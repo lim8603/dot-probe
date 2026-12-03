@@ -152,6 +152,14 @@ async fn role_error(pool: &PgPool, id: Uuid) -> Option<String> {
         .unwrap()
 }
 
+async fn role_error_code(pool: &PgPool, id: Uuid) -> Option<String> {
+    sqlx::query_scalar("SELECT time_role_error_code FROM sw_instances WHERE id = $1")
+        .bind(id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
 // One scenario on one database: the server id and the server-host mark are per database.
 #[allow(clippy::too_many_lines)]
 #[tokio::test]
@@ -204,6 +212,10 @@ async fn the_server_host_serves_the_others_follow_it_and_sync_all_reaches_every_
             .contains("127.0.0.1"),
         "the reason names the unreachable address"
     );
+    assert_eq!(
+        role_error_code(pool, other_row).await.as_deref(),
+        Some("server_host_loopback")
+    );
 
     // A server host on the site network: the others follow it and only it.
     sqlx::query("UPDATE sw_instances SET solution_host = false WHERE id = $1")
@@ -232,6 +244,7 @@ async fn the_server_host_serves_the_others_follow_it_and_sync_all_reaches_every_
         })
     );
     assert_eq!(role_error(pool, other_row).await, None);
+    assert_eq!(role_error_code(pool, other_row).await, None);
 
     // A role already taken is not sent again; site IT's clock is never touched.
     let sent = other.time.roles.lock().unwrap().len();
@@ -273,6 +286,11 @@ async fn the_server_host_serves_the_others_follow_it_and_sync_all_reaches_every_
     assert!(of(other_row).unwrap().ok);
     assert_eq!(of(other_row).unwrap().offset_ms, Some(0.5));
     assert!(!of(site).unwrap().ok, "unreachable is a result, not a gap");
+    assert_eq!(of(other_row).unwrap().reason_code, None);
+    assert_eq!(
+        of(site).unwrap().reason_code.as_deref(),
+        Some("agent_unreachable")
+    );
     assert!(of(server_row).is_none(), "site IT is not part of it");
     assert_eq!(
         time_roles::latest_run(pool).await.unwrap().unwrap().id,
@@ -298,5 +316,9 @@ async fn the_server_host_serves_the_others_follow_it_and_sync_all_reaches_every_
             .unwrap()
             .contains("the other site"),
         "the command was refused by the host"
+    );
+    assert_eq!(
+        role_error_code(pool, other_row).await.as_deref(),
+        Some("agent_owned_elsewhere")
     );
 }

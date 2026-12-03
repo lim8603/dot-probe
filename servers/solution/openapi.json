@@ -1567,7 +1567,8 @@
           "rtt_ms",
           "level",
           "level_since",
-          "measured_at"
+          "measured_at",
+          "stale"
         ],
         "properties": {
           "clock_management": {
@@ -1623,12 +1624,23 @@
             "type": "boolean",
             "description": "This server runs on this host; it serves time to the others (ADR-080)."
           },
+          "stale": {
+            "type": "boolean",
+            "description": "The reading is older than `stale_after_ms` by the server's clock: the host\nhas stopped answering and `offset_ms` and `level` are its last. Judged\nhere, since the screen's own clock is one of the clocks being compared."
+          },
           "time_role_error": {
             "type": [
               "string",
               "null"
             ],
-            "description": "Why the host has not taken its time role, when it has not."
+            "description": "Why the host has not taken its time role, when it has not, in the server's\nor the agent's words."
+          },
+          "time_role_error_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The same, as one of `server_host_unknown`, `server_host_loopback`,\n`agent_unreachable`, `agent_owned_elsewhere`, `agent_call_failed` or\n`agent_refused`, for a screen to word. `null` with a `time_role_error`\nonly until the server next tries the host, within a measuring round."
           },
           "time_source": {
             "type": [
@@ -1654,6 +1666,7 @@
           "ntp_servers",
           "warn_ms",
           "error_ms",
+          "stale_after_ms",
           "hosts"
         ],
         "properties": {
@@ -1680,6 +1693,12 @@
           "source": {
             "type": "string",
             "description": "`clock.source`: `ntp` or `self`."
+          },
+          "stale_after_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How old a reading is when it counts as `stale`: three measuring rounds.",
+            "minimum": 0
           },
           "warn_ms": {
             "type": "integer",
@@ -5811,6 +5830,13 @@
           "reason": {
             "type": "string",
             "description": "Why not, in the tool's or the agent's words."
+          },
+          "reason_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why not, as one of the time fault codes; `null` when it went through,\nand on results recorded before the codes."
           },
           "source": {
             "type": [

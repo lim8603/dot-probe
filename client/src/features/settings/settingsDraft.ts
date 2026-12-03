@@ -187,9 +187,43 @@ export function addNtpServer(list: readonly string[], raw: string): NtpAdd {
   return { list: [...list, server] };
 }
 
-/** The count on the clock category: hosts at warning or error, and the worse of the two present. */
+/**
+ * The count on the clock category: hosts at warning or error, and the worse of the two present.
+ *
+ * A stale host counts as a warning whatever its last level: it has stopped answering, and its last
+ * "ok" would otherwise read as fine while nothing is measured. Its last "error" is not current
+ * either, so only a fresh error makes the badge an error.
+ */
 export function clockBadge(hosts: readonly HostClock[]): { count: number; worst: 'error' | 'warn' | null } {
-  const off = hosts.filter((h) => h.level === 'error' || h.level === 'warn');
-  const worst = off.some((h) => h.level === 'error') ? 'error' : off.length > 0 ? 'warn' : null;
+  const off = hosts.filter((h) => h.stale || h.level === 'error' || h.level === 'warn');
+  const worst = off.some((h) => !h.stale && h.level === 'error') ? 'error' : off.length > 0 ? 'warn' : null;
   return { count: off.length, worst };
+}
+
+/** The server's codes for a host that has no time role or failed a sync (ADR-080). */
+export const TIME_FAULT_CODES = [
+  'server_host_unknown',
+  'server_host_loopback',
+  'agent_unreachable',
+  'agent_owned_elsewhere',
+  'agent_call_failed',
+  'agent_refused',
+] as const;
+export type TimeFaultCode = (typeof TIME_FAULT_CODES)[number];
+
+/** A code the screen words; an unknown or missing one falls back to the server's own words. */
+export function timeFaultCode(code: string | null | undefined): TimeFaultCode | null {
+  return TIME_FAULT_CODES.find((known) => known === code) ?? null;
+}
+
+/** A clock offset with its sign always shown (host ahead = +), whole milliseconds. */
+export function formatOffset(ms: number): string {
+  const whole = Math.round(ms);
+  const sign = whole > 0 ? '+' : whole < 0 ? '−' : '±';
+  return `${sign}${Math.abs(whole).toLocaleString('en-US')} ms`;
+}
+
+/** Sync results with the failures first, as those are what a person reads the list for. */
+export function failuresFirst<T extends { ok: boolean; host_name: string }>(results: readonly T[]): T[] {
+  return [...results].sort((a, b) => Number(a.ok) - Number(b.ok) || a.host_name.localeCompare(b.host_name));
 }

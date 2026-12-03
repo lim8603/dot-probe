@@ -1,7 +1,18 @@
 import { describe, expect, it } from 'vitest';
 
 import type { components } from '../../api/types';
-import { addNtpServer, blockersOf, changesOf, clockBadge, draftOf, toleranceOf, withSaved } from './settingsDraft';
+import {
+  addNtpServer,
+  blockersOf,
+  changesOf,
+  clockBadge,
+  draftOf,
+  failuresFirst,
+  formatOffset,
+  timeFaultCode,
+  toleranceOf,
+  withSaved,
+} from './settingsDraft';
 
 type HostClock = components['schemas']['HostClock'];
 
@@ -11,7 +22,7 @@ const values = {
   'batch.default_prefix.payload': 'PL-',
   'gate.charger_ratio': 0.3,
 };
-const clocks = { source: 'ntp', ntp_servers: ['10.0.0.1'], warn_ms: 1000, error_ms: 5000, hosts: [] };
+const clocks = { source: 'ntp', ntp_servers: ['10.0.0.1'], warn_ms: 1000, error_ms: 5000, stale_after_ms: 180_000, hosts: [] };
 
 describe('settings draft', () => {
   it('reads the clock values from the host clocks answer, which fills the server defaults', () => {
@@ -101,10 +112,43 @@ describe('addNtpServer', () => {
 });
 
 describe('clockBadge', () => {
-  const host = (level: string) => ({ level }) as HostClock;
+  const host = (level: string, stale = false) => ({ level, stale }) as HostClock;
   it('counts hosts at warning or error and names the worse one present', () => {
     expect(clockBadge([host('ok'), host('warn')])).toEqual({ count: 1, worst: 'warn' });
     expect(clockBadge([host('warn'), host('error'), host('ok')])).toEqual({ count: 2, worst: 'error' });
     expect(clockBadge([host('ok')])).toEqual({ count: 0, worst: null });
+  });
+
+  /** A host that stopped answering keeps its last level; a stalled "ok" must not read as fine. */
+  it('counts a stale host as a warning whatever its last level', () => {
+    expect(clockBadge([host('ok', true)])).toEqual({ count: 1, worst: 'warn' });
+    expect(clockBadge([host('error', true), host('ok')])).toEqual({ count: 1, worst: 'warn' });
+    expect(clockBadge([host('error', true), host('error')])).toEqual({ count: 2, worst: 'error' });
+  });
+});
+
+describe('time fault codes and sync results', () => {
+  it('words only the codes it knows; anything else falls back to the server words', () => {
+    expect(timeFaultCode('agent_unreachable')).toBe('agent_unreachable');
+    expect(timeFaultCode('something_new')).toBeNull();
+    expect(timeFaultCode(null)).toBeNull();
+  });
+
+  it('lists failures first, then by host name', () => {
+    const r = (host_name: string, ok: boolean) => ({ host_name, ok });
+    expect(failuresFirst([r('b', true), r('c', false), r('a', true), r('a', false)])).toEqual([
+      r('a', false),
+      r('c', false),
+      r('a', true),
+      r('b', true),
+    ]);
+  });
+});
+
+describe('formatOffset', () => {
+  it('always shows the sign, ahead as plus, in whole milliseconds', () => {
+    expect(formatOffset(12.4)).toBe('+12 ms');
+    expect(formatOffset(-1500)).toBe('−1,500 ms');
+    expect(formatOffset(0.2)).toBe('±0 ms');
   });
 });
