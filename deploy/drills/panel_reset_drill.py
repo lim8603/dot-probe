@@ -59,6 +59,9 @@ SYSTEM_RESET_EXIT = 75
 # How long the drill holds CONDUIT-02's button, s: past its 2 s long press.
 HELD_S = 3
 MOVE_TO = "CH"
+AUTOMATIC = "automatic_with_nothing_to_recover"
+# The timeline notes the scenes ask for, each once, by code, robot and reason.
+EXPECTED = ((REFUSED, C2, AUTOMATIC), (REFUSED, C2, "moving"), (TAKEN, C1, None))
 
 
 class Fleet:
@@ -101,10 +104,34 @@ class Fleet:
             time.sleep(0.2)
         return False
 
-    def noted(self, code: str, serial: str, variant: str | None = None) -> list[float]:
+    def noted(self, code: str, serial: str, variant: str | None = None, since: float = 0.0) -> list[float]:
+        """When `code` was noted for `serial` (with `variant`, when given), from
+        `since` s on."""
         robot = self.ids.get(serial)
         return [at for at, c, source, v in self.notes
-                if c == code and source == robot and (variant is None or v == variant)]
+                if c == code and source == robot and (variant is None or v == variant) and at >= since]
+
+
+def judge_notes(notes: list[tuple[float, str, str, str | None]], ids: dict[str, str],
+                pressed: dict[str, float]) -> list[str]:
+    """What failed in the fleet's timeline `notes` (s, code, robot id, variant), none
+    when it holds exactly [`EXPECTED`], each once and each refusal from the press
+    that asked for it on (`pressed`, s by reason). `ids` names each serial's robot."""
+    serial_of = {robot: serial for serial, robot in ids.items()}
+    failed = []
+    counted: dict[tuple, int] = {}
+    for at, code, source, variant in notes:
+        key = (code, serial_of.get(source, source), variant)
+        if key not in EXPECTED:
+            failed.append(f"{code} {variant or ''} for {key[1]} at {at:.1f} s: no scene asked for it")
+        elif code == REFUSED and at < pressed.get(variant, float("inf")):
+            failed.append(f"{code} {variant} for {key[1]} at {at:.1f} s, before its press")
+        else:
+            counted[key] = counted.get(key, 0) + 1
+    for key in EXPECTED:
+        if counted.get(key, 0) != 1:
+            failed.append(f"{key[0]} {key[2] or ''} for {key[1]} noted {counted.get(key, 0)} times, not once")
+    return failed
 
 
 def run_robot_of_its_own() -> subprocess.Popen:
@@ -146,6 +173,8 @@ def main() -> int:
     robot = run_robot_of_its_own()
     print(f"{fleet.now():6.1f} s  {C1} started as a robot server of its own (pid {robot.pid})")
     orders: list[str] = []
+    # When each press of CONDUIT-02's began, by the reason it is to be refused for.
+    pressed: dict[str, float] = {}
     try:
         idle = lambda: (fleet.frames.get(C2, {}).get("run_state") == "Idle"  # noqa: E731
                         and not fleet.frames[C2].get("current_task"))
@@ -154,8 +183,9 @@ def main() -> int:
             return 1
 
         # (2) Idle in automatic, nothing to recover.
+        pressed[AUTOMATIC] = fleet.now()
         hold_reset(fleet, C2)
-        if not fleet.until(lambda: fleet.noted(REFUSED, C2, "automatic_with_nothing_to_recover"), 15):
+        if not fleet.until(lambda: fleet.noted(REFUSED, C2, AUTOMATIC, pressed[AUTOMATIC]), 15):
             failed.append("(2) no refusal for automatic with nothing to recover")
 
         # (1) Moving.
@@ -173,8 +203,9 @@ def main() -> int:
             if not fleet.until(moving, 60):
                 failed.append(f"(1) {C2} never drove: {fleet.frames.get(C2)}")
             else:
+                pressed["moving"] = fleet.now()
                 hold_reset(fleet, C2)
-                if not fleet.until(lambda: fleet.noted(REFUSED, C2, "moving"), 15):
+                if not fleet.until(lambda: fleet.noted(REFUSED, C2, "moving", pressed["moving"]), 15):
                     failed.append("(1) no refusal for moving")
 
         # (3) Taken while starting up.
@@ -195,17 +226,10 @@ def main() -> int:
         elif lost() != "system_reset":
             failed.append(f"(3) {COMMS_LOST} for {C1} says {lost()!r}, not 'system_reset'")
 
-        # Each noted once: a refusal is a frame's once, a reset a boot's.
+        # Each noted once and nothing else: a refusal is a frame's once, a reset a
+        # boot's; a note that comes late is read for a few seconds more.
         fleet.until(lambda: False, 5)
-        for code_, serial, variant in [(REFUSED, C2, "automatic_with_nothing_to_recover"),
-                                       (REFUSED, C2, "moving"), (TAKEN, C1, None)]:
-            times = fleet.noted(code_, serial, variant)
-            if len(times) > 1:
-                failed.append(f"{code_} {variant or ''} for {serial} noted {len(times)} times")
-        others = [n for n in fleet.notes if n[2] not in (fleet.ids.get(C1), fleet.ids.get(C2))
-                  or (n[1] == REFUSED and n[2] == fleet.ids.get(C1))]
-        if others:
-            failed.append(f"notes no scene asked for: {others}")
+        failed.extend(judge_notes(fleet.notes, fleet.ids, pressed))
     finally:
         if robot.poll() is None:
             robot.kill()
