@@ -16,17 +16,31 @@ use probe_device::{
 use probe_device_link_virtual::LinkCause;
 
 /// The reset button of a [`VirtualSystemPanel`], held outside its device thread.
+///
+/// One press holds it at a time: a press while another holds it is refused, so two
+/// hands never let go of each other's press and turn a long press short. A press
+/// lets the button go as it ends, one given up on the way too.
 #[derive(Debug, Clone, Default)]
 pub struct PanelButton(Arc<AtomicBool>);
 
 impl PanelButton {
-    /// Holds the button down.
-    pub fn press(&self) {
-        self.0.store(true, Ordering::Release);
+    /// Holds the button down until the returned press ends; `None` while another
+    /// press holds it.
+    #[must_use]
+    pub fn press(&self) -> Option<Press> {
+        self.0
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .ok()
+            .map(|_| Press(Arc::clone(&self.0)))
     }
+}
 
-    /// Lets the button go.
-    pub fn release(&self) {
+/// A press of a [`PanelButton`]: the button is let go as it is dropped.
+#[derive(Debug)]
+pub struct Press(Arc<AtomicBool>);
+
+impl Drop for Press {
+    fn drop(&mut self) {
         self.0.store(false, Ordering::Release);
     }
 }
@@ -137,13 +151,25 @@ mod tests {
         assert_eq!(panel.reset_pressed(), None, "nothing read yet");
         panel.read().unwrap();
         assert_eq!(panel.reset_pressed(), Some(false));
-        button.press();
+        let press = button.press().expect("the first press holds it");
         assert_eq!(panel.reset_pressed(), Some(false), "until the next read");
         panel.read().unwrap();
         assert_eq!(panel.reset_pressed(), Some(true));
-        button.release();
+        drop(press);
         panel.read().unwrap();
         assert_eq!(panel.reset_pressed(), Some(false));
+    }
+
+    #[test]
+    fn one_press_holds_the_button_at_a_time() {
+        let button = PanelButton::default();
+        let first = button.press().expect("free");
+        assert!(
+            button.clone().press().is_none(),
+            "another hand finds it held"
+        );
+        drop(first);
+        assert!(button.press().is_some(), "let go, it takes a press again");
     }
 
     #[test]
