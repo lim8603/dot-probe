@@ -52,16 +52,17 @@ const READ_PAGE: usize = 256;
 /// tick was already given up, and appended it would end a newest-first read
 /// before the newer entries behind it.
 ///
-/// `KEYS[1]` = stream, `KEYS[2]` = seq set, `KEYS[3]` = head hash (`run`, `sim`
-/// of the last entry without a `seq`); `ARGV[1]` = retention ms, `ARGV[2]` =
-/// the producer run's mark, then per event `seq` (`""` = none), `sim`, `kind`,
-/// `payload`. Returns the entries appended.
+/// `KEYS[1]` = stream, `KEYS[2]` = seq set, `KEYS[3]` = head hash (`gen`, `sim`
+/// of the last entry without a `seq`, beside the `runs` counter the marks come
+/// from); `ARGV[1]` = retention ms, `ARGV[2]` = the producer run's mark, then
+/// per event `seq` (`""` = none), `sim`, `kind`, `payload`. Returns the entries
+/// appended.
 const APPEND_ONCE: &str = r"
 local now = redis.call('TIME')
 local oldest = tonumber(now[1]) * 1000 + math.floor(tonumber(now[2]) / 1000) - tonumber(ARGV[1])
 local minid = string.format('%.0f', math.max(oldest, 0))
 local run = tonumber(ARGV[2])
-local head_run = tonumber(redis.call('HGET', KEYS[3], 'run') or '-1')
+local head_run = tonumber(redis.call('HGET', KEYS[3], 'gen') or '-1')
 local head_sim = tonumber(redis.call('HGET', KEYS[3], 'sim') or '-1')
 if run > head_run then
   head_run = run
@@ -88,7 +89,7 @@ for i = 3, #ARGV, 4 do
 end
 redis.call('ZREMRANGEBYSCORE', KEYS[2], '-inf', '(' .. minid)
 if not stale_run then
-  redis.call('HSET', KEYS[3], 'run', string.format('%.0f', head_run), 'sim', string.format('%.0f', head_sim))
+  redis.call('HSET', KEYS[3], 'gen', string.format('%.0f', head_run), 'sim', string.format('%.0f', head_sim))
 end
 return added
 ";
@@ -186,9 +187,14 @@ pub struct RedisEventStream {
     seq_key: String,
     head_key: String,
     retention_ms: u64,
-    /// This producer run's mark: Redis's clock in µs at its first append. A later
-    /// run, as after a restart, gets a higher one, so the append script can
-    /// drop a late write of an earlier run.
+    /// This producer run's mark, counted up in the head hash at its first
+    /// append. A later run, as after a restart, gets a higher one, so the append
+    /// script can drop a late write of an earlier run.
+    ///
+    /// A count and not a clock: Redis's clock can step back between two runs,
+    /// and a later run marked lower would lose every frame it appends. The
+    /// counter sits in the head hash itself so it cannot go missing while the
+    /// head it orders stays.
     run: tokio::sync::OnceCell<u64>,
 }
 
@@ -230,6 +236,16 @@ impl RedisEventStream {
         let (secs, micros): (u64, u64) = self.read.query(&self.client, &redis::cmd("TIME")).await?;
         Ok(secs.saturating_mul(1_000_000).saturating_add(micros))
     }
+
+    /// Counts up the head hash's `runs` and returns the new count, this
+    /// producer run's mark.
+    async fn next_run(&self) -> Result<u64, EventStreamError> {
+        let mut incr = redis::cmd("HINCRBY");
+        incr.arg(&self.head_key).arg("runs").arg(1);
+        let run: i64 = self.write.query(&self.client, &incr).await?;
+        u64::try_from(run)
+            .map_err(|_| EventStreamError::Codec(format!("run counter went negative: {run}")))
+    }
 }
 
 /// One stream entry back as a [`StreamEvent`].
@@ -268,7 +284,7 @@ impl EventStream for RedisEventStream {
         }
         // Plain EVAL: Redis caches the compiled script by its body, and sending
         // it with each batch (a few per second) spares the `script` feature.
-        let run = *self.run.get_or_try_init(|| self.clock_us()).await?;
+        let run = *self.run.get_or_try_init(|| self.next_run()).await?;
         let mut eval = redis::cmd("EVAL");
         eval.arg(APPEND_ONCE)
             .arg(3)
@@ -542,6 +558,37 @@ mod tests {
             all.iter().map(|e| e.sim_time_ms).collect::<Vec<_>>(),
             [200],
             "the late frame of a tick already given up is dropped"
+        );
+    }
+
+    /// A run that started after Redis's clock stepped back keeps its frames,
+    /// though the run before it was marked when the clock was ahead.
+    #[tokio::test]
+    async fn a_run_after_the_clock_stepped_back_keeps_its_frames() {
+        let Some(url) = redis_url() else { return };
+        let stream = fresh(&url, "clock-back", HOUR).await;
+        let ahead_us = stream.clock_us().await.unwrap() + 3_600_000_000;
+        let mut conn = stream.conn().await.unwrap();
+        let (): () = redis::cmd("HSET")
+            .arg(&stream.head_key)
+            .arg("run")
+            .arg(ahead_us)
+            .arg("sim")
+            .arg(9_000)
+            .query_async(&mut conn)
+            .await
+            .unwrap();
+        stream
+            .publish(&[
+                StreamEvent::new(10, "Frame", "{}"),
+                StreamEvent::new(20, "Frame", "{}"),
+            ])
+            .await
+            .unwrap();
+        let kept = stream.read_range(0, 0, u64::MAX, 0).await.unwrap();
+        assert_eq!(
+            kept.iter().map(|e| e.sim_time_ms).collect::<Vec<_>>(),
+            [10, 20]
         );
     }
 
