@@ -278,3 +278,108 @@ test('the save after a cut one starts from what the cut one wrote', async ({ pag
     await restore();
   }
 });
+
+/**
+ * The host clock table, on answers set here: the e2e database has no measured host. A stale
+ * reading reads "stale", a time role fault reads by its code, site IT and the time server are left
+ * out of syncing, and a sync-all shows its failures first.
+ */
+test('the host clock table words stale readings and fault codes, and syncs with a result', async ({ page }) => {
+  const at = '2026-12-03T09:00:00Z';
+  const host = (name: string, over: Record<string, unknown>) => ({
+    instance_id: `00000000-0000-4000-8000-${name.padStart(12, '0').slice(-12)}`,
+    host_name: name,
+    host_kind: 'Robot',
+    robot_serial: null,
+    solution_host: false,
+    clock_management: 'solution',
+    time_synced: true,
+    time_source: 'sol-01',
+    time_role_error: null,
+    time_role_error_code: null,
+    offset_ms: 3,
+    rtt_ms: 2,
+    level: 'ok',
+    level_since: at,
+    measured_at: at,
+    stale: false,
+    ...over,
+  });
+  const hosts = [
+    host('sol01', {
+      host_kind: 'Server',
+      solution_host: true,
+      time_source: 'ntp.site.local',
+      time_role_error: 'only known by 127.0.0.1',
+      time_role_error_code: 'server_host_loopback',
+    }),
+    host('r022', { robot_serial: 'SN-0022', offset_ms: -1500, level: 'warn' }),
+    host('r018', { offset_ms: 12, stale: true }),
+    host('hq01', { host_kind: 'Server', clock_management: 'site_it', time_synced: false }),
+  ];
+  await page.route('**/api/v1/host-clocks', (route) =>
+    route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({ source: 'self', ntp_servers: [], warn_ms: 1000, error_ms: 5000, stale_after_ms: 180_000, hosts }),
+    }),
+  );
+  await page.route('**/api/v1/host-clocks/sync/latest', (route) => route.fulfill({ status: 404, body: '{}' }));
+  const syncBodies: unknown[] = [];
+  await page.route('**/api/v1/host-clocks/sync', (route) => {
+    syncBodies.push(route.request().postDataJSON());
+    return route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({
+        id: '00000000-0000-4000-8000-00000000aaaa',
+        started_at: at,
+        finished_at: at,
+        results: [
+          { instance_id: hosts[1].instance_id, host_name: 'r022', ok: true, reason: 'ok', source: 'chrony · sol01', offset_ms: -4 },
+          { instance_id: hosts[2].instance_id, host_name: 'r018', ok: false, reason: 'dial tcp: i/o timeout', reason_code: 'agent_unreachable' },
+        ],
+      }),
+    });
+  });
+  const managed: string[] = [];
+  await page.route('**/api/v1/host-clocks/*/management', (route) => {
+    managed.push(`${new URL(route.request().url()).pathname} ${JSON.stringify(route.request().postDataJSON())}`);
+    return route.fulfill({ status: 204 });
+  });
+
+  await page.goto('/settings?tab=clock');
+  const table = page.locator('[data-settings-host-clocks]');
+  const row = (name: string) => table.locator(`[data-host-clock="${name}"]`);
+
+  // A stalled reading says so, and counts toward the badge with the warning.
+  await expect(row('r018')).toContainText('낡음');
+  await expect(row('r018')).not.toContainText('정상');
+  await expect(page.locator('[data-settings-clock-badge="warn"]')).toHaveText('2');
+  // The fault is worded by its code; the server's words stay behind it.
+  await expect(row('sol01').locator('[data-host-role-error="server_host_loopback"]')).toContainText('루프백');
+  await expect(row('r022')).toContainText('−1,500 ms');
+  await expect(row('hq01')).toContainText('미동기');
+
+  // The time server and a site IT host are left out of syncing.
+  await expect(row('sol01').getByRole('button', { name: '시간 서버 — 맞추는 대상이 아닙니다' })).toBeDisabled();
+  await expect(row('hq01').getByRole('button', { name: '현장 IT 가 관리 — 맞추기에서 빠집니다' })).toBeDisabled();
+
+  // Who keeps a clock is written at once.
+  await row('r022').getByRole('combobox', { name: '관리 — r022' }).click();
+  await page.getByRole('option', { name: '현장 IT' }).click();
+  await expect.poll(() => managed).toEqual([`/api/v1/host-clocks/${hosts[1].instance_id}/management {"mode":"site_it"}`]);
+
+  // Sync all: the confirm counts the hosts it sets and names the ones left out; the result puts the failure first.
+  await table.getByRole('button', { name: '전체 동기화' }).click();
+  const confirm = page.getByRole('dialog');
+  await expect(confirm).toContainText('호스트 2대의 시계를');
+  await expect(confirm).toContainText('현장 IT 관리 1대는 빠집니다 — hq01');
+  await confirm.getByRole('button', { name: '동기화', exact: true }).click();
+  const result = page.locator('[data-settings-sync-result]');
+  await expect(result).toBeVisible();
+  await expect(result.locator('[data-sync-result]').first()).toHaveAttribute('data-sync-result', 'r018');
+  await expect(result.locator('[data-sync-result="r018"]')).toContainText('에이전트가 답하지 않습니다');
+  await expect(result.locator('[data-sync-result="r022"]')).toContainText('−4 ms');
+  expect(syncBodies).toEqual([{ instance_ids: [] }]);
+  await page.getByRole('button', { name: '닫기' }).click();
+  await expect(table.getByRole('button', { name: '마지막 결과 · 실패 1' })).toBeVisible();
+});

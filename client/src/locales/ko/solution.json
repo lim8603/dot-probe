@@ -909,6 +909,82 @@
         "errorMs": "오류",
         "range": "1 – {{max}} ms 사이 정수",
         "order": "경고 문턱보다 커야 합니다"
+      },
+      "hosts": {
+        "title": "호스트 시계",
+        "meta": "1분마다 잼 · {{count}}대",
+        "empty": "아직 잰 호스트가 없습니다 — 에이전트가 붙으면 1분 안에 나타납니다",
+        "col": {
+          "level": "수준",
+          "host": "호스트",
+          "offset": "오차",
+          "rtt": "왕복",
+          "service": "시간 서비스",
+          "management": "관리",
+          "measured": "잰 때",
+          "action": "액션"
+        },
+        "level": {
+          "ok": "정상",
+          "warn": "경고",
+          "error": "오류",
+          "stale": "낡음"
+        },
+        "since": "{{time}}부터",
+        "staleSince": "{{time}} 뒤로 답이 없음",
+        "staleHint": "{{time}} 뒤로 이 호스트의 답이 없습니다 — 오차와 수준은 마지막 값입니다",
+        "timeServer": "시간 서버",
+        "kind": {
+          "Server": "서버",
+          "Robot": "로봇",
+          "Equipment": "설비"
+        },
+        "synced": "동기 · {{source}}",
+        "syncedNoSource": "동기",
+        "unsynced": "미동기",
+        "management": {
+          "label": "관리",
+          "solution": "서버가 맞춤",
+          "site_it": "현장 IT"
+        },
+        "reason": {
+          "server_host_unknown": "이 서버가 어느 호스트인지 몰라 시간 서버 역할을 정하지 못했습니다",
+          "server_host_loopback": "루프백 주소로만 알려져 시간 서버 역할을 받지 못했습니다",
+          "agent_unreachable": "에이전트가 답하지 않습니다",
+          "agent_owned_elsewhere": "다른 서버가 관리하는 에이전트입니다",
+          "agent_call_failed": "에이전트 호출이 실패했습니다",
+          "agent_refused": "에이전트가 요청을 받지 않았습니다"
+        },
+        "syncAll": "전체 동기화",
+        "syncing": "동기화 중…",
+        "syncOne": "{{name}} 다시 맞추기",
+        "blockedServer": "시간 서버 — 맞추는 대상이 아닙니다",
+        "blockedSite": "현장 IT 가 관리 — 맞추기에서 빠집니다",
+        "running": "호스트가 모두 답할 때까지 기다립니다",
+        "confirm": {
+          "allText": "호스트 {{count}}대의 시계를 이 서버 시계에 맞춥니다. 모두 답할 때까지 수 초에서 수십 초 걸립니다.",
+          "oneText": "이 호스트의 시계를 이 서버 시계에 맞춥니다.",
+          "excluded": "현장 IT 관리 {{count}}대는 빠집니다 — {{names}}",
+          "run": "동기화",
+          "cancel": "취소"
+        },
+        "result": {
+          "title": "동기화 결과",
+          "meta": "{{time}} · 성공 {{ok}} · 실패 {{failed}}",
+          "last": "마지막 결과 · 실패 {{count}}",
+          "lastOk": "마지막 결과 · 모두 성공",
+          "ok": "성공",
+          "failed": "실패",
+          "col": {
+            "result": "결과",
+            "host": "호스트",
+            "reason": "사유 · 기준",
+            "offset": "맞춘 뒤 오차"
+          },
+          "close": "닫기"
+        },
+        "managementFailed": "관리 방식을 바꾸지 못했습니다: {{detail}}",
+        "syncFailed": "동기화를 마치지 못했습니다: {{detail}}"
       }
     },
     "validation": {

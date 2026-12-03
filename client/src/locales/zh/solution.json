@@ -909,6 +909,82 @@
         "errorMs": "错误",
         "range": "1 – {{max}} ms 之间的整数",
         "order": "必须大于警告阈值"
+      },
+      "hosts": {
+        "title": "主机时钟",
+        "meta": "每分钟测量 · {{count}} 台",
+        "empty": "尚无已测量的主机：代理接入后一分钟内出现",
+        "col": {
+          "level": "级别",
+          "host": "主机",
+          "offset": "偏差",
+          "rtt": "往返",
+          "service": "时间服务",
+          "management": "管理",
+          "measured": "测量时间",
+          "action": "操作"
+        },
+        "level": {
+          "ok": "正常",
+          "warn": "警告",
+          "error": "错误",
+          "stale": "过时"
+        },
+        "since": "自 {{time}}",
+        "staleSince": "自 {{time}} 起无应答",
+        "staleHint": "自 {{time}} 起该主机无应答：偏差和级别为最后的值",
+        "timeServer": "时间服务器",
+        "kind": {
+          "Server": "服务器",
+          "Robot": "机器人",
+          "Equipment": "设备"
+        },
+        "synced": "已同步 · {{source}}",
+        "syncedNoSource": "已同步",
+        "unsynced": "未同步",
+        "management": {
+          "label": "管理",
+          "solution": "本服务器",
+          "site_it": "现场 IT"
+        },
+        "reason": {
+          "server_host_unknown": "本服务器不知道自己是哪台主机，未能设定时间服务器角色",
+          "server_host_loopback": "仅以回环地址为人所知，未获得时间服务器角色",
+          "agent_unreachable": "代理无应答",
+          "agent_owned_elsewhere": "该代理由其他服务器管理",
+          "agent_call_failed": "调用代理失败",
+          "agent_refused": "代理拒绝了请求"
+        },
+        "syncAll": "全部同步",
+        "syncing": "同步中…",
+        "syncOne": "重新同步 {{name}}",
+        "blockedServer": "时间服务器：不是同步对象",
+        "blockedSite": "由现场 IT 管理：不参与同步",
+        "running": "等待所有主机应答",
+        "confirm": {
+          "allText": "将 {{count}} 台主机的时钟对准本服务器时钟。全部应答需要数秒到数十秒。",
+          "oneText": "将此主机的时钟对准本服务器时钟。",
+          "excluded": "由现场 IT 管理的 {{count}} 台不参与：{{names}}",
+          "run": "同步",
+          "cancel": "取消"
+        },
+        "result": {
+          "title": "同步结果",
+          "meta": "{{time}} · 成功 {{ok}} · 失败 {{failed}}",
+          "last": "最近结果 · 失败 {{count}}",
+          "lastOk": "最近结果 · 全部成功",
+          "ok": "成功",
+          "failed": "失败",
+          "col": {
+            "result": "结果",
+            "host": "主机",
+            "reason": "原因 · 来源",
+            "offset": "同步后偏差"
+          },
+          "close": "关闭"
+        },
+        "managementFailed": "未能更改管理方式：{{detail}}",
+        "syncFailed": "同步未完成：{{detail}}"
       }
     },
     "validation": {

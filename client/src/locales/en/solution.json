@@ -909,6 +909,82 @@
         "errorMs": "Error",
         "range": "A whole number from 1 to {{max}} ms",
         "order": "Must be above the warning threshold"
+      },
+      "hosts": {
+        "title": "Host clocks",
+        "meta": "Measured every minute · {{count}} hosts",
+        "empty": "No host measured yet: one appears within a minute of its agent joining",
+        "col": {
+          "level": "Level",
+          "host": "Host",
+          "offset": "Offset",
+          "rtt": "Round trip",
+          "service": "Time service",
+          "management": "Managed by",
+          "measured": "Measured",
+          "action": "Actions"
+        },
+        "level": {
+          "ok": "OK",
+          "warn": "Warning",
+          "error": "Error",
+          "stale": "Stale"
+        },
+        "since": "since {{time}}",
+        "staleSince": "no answer since {{time}}",
+        "staleHint": "No answer from this host since {{time}}: the offset and level are its last",
+        "timeServer": "Time server",
+        "kind": {
+          "Server": "Server",
+          "Robot": "Robot",
+          "Equipment": "Equipment"
+        },
+        "synced": "Synced · {{source}}",
+        "syncedNoSource": "Synced",
+        "unsynced": "Not synced",
+        "management": {
+          "label": "Managed by",
+          "solution": "This server",
+          "site_it": "Site IT"
+        },
+        "reason": {
+          "server_host_unknown": "This server does not know which host it is, so no time server role was set",
+          "server_host_loopback": "Known only by a loopback address, so it took no time server role",
+          "agent_unreachable": "The agent does not answer",
+          "agent_owned_elsewhere": "The agent is managed by another server",
+          "agent_call_failed": "The call to the agent failed",
+          "agent_refused": "The agent refused the request"
+        },
+        "syncAll": "Sync all",
+        "syncing": "Syncing…",
+        "syncOne": "Sync {{name}} again",
+        "blockedServer": "Time server: not a host to sync",
+        "blockedSite": "Managed by site IT: left out of syncing",
+        "running": "Waiting for every host to answer",
+        "confirm": {
+          "allText": "Sets the clocks of {{count}} hosts to this server's clock. It takes seconds to tens of seconds for all to answer.",
+          "oneText": "Sets this host's clock to this server's clock.",
+          "excluded": "{{count}} hosts managed by site IT are left out: {{names}}",
+          "run": "Sync",
+          "cancel": "Cancel"
+        },
+        "result": {
+          "title": "Sync results",
+          "meta": "{{time}} · {{ok}} succeeded · {{failed}} failed",
+          "last": "Last result · {{count}} failed",
+          "lastOk": "Last result · all succeeded",
+          "ok": "Succeeded",
+          "failed": "Failed",
+          "col": {
+            "result": "Result",
+            "host": "Host",
+            "reason": "Reason · source",
+            "offset": "Offset after"
+          },
+          "close": "Close"
+        },
+        "managementFailed": "Could not change who manages it: {{detail}}",
+        "syncFailed": "The sync did not finish: {{detail}}"
       }
     },
     "validation": {
