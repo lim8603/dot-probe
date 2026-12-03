@@ -486,7 +486,7 @@ fn refused(error: &CauseError) -> Response {
     let status = match error {
         CauseError::Unknown(_) => StatusCode::NOT_FOUND,
         CauseError::Params(_) => StatusCode::UNPROCESSABLE_ENTITY,
-        CauseError::NoDevice(_) => StatusCode::CONFLICT,
+        CauseError::NoDevice(_) | CauseError::Busy(_) => StatusCode::CONFLICT,
     };
     (status, error.to_string()).into_response()
 }

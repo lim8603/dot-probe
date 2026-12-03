@@ -118,13 +118,16 @@ pub enum CauseError {
     Params(String),
     /// The robot's model has no device the cause acts on.
     NoDevice(String),
+    /// The device is held by another act: a press while another holds the panel's
+    /// button.
+    Busy(String),
 }
 
 impl std::fmt::Display for CauseError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Unknown(name) => write!(f, "no cause `{name}`"),
-            Self::Params(why) | Self::NoDevice(why) => f.write_str(why),
+            Self::Params(why) | Self::NoDevice(why) | Self::Busy(why) => f.write_str(why),
         }
     }
 }
@@ -380,9 +383,14 @@ impl Causes {
             .name("panel-reset-hold".into())
             .spawn(move || {
                 std::thread::sleep(from);
-                button.press();
+                let Some(press) = button.press() else {
+                    tracing::warn!(
+                        "panel: another press held the button when the model's was due; not made"
+                    );
+                    return;
+                };
                 std::thread::sleep(held);
-                button.release();
+                drop(press);
             })?;
         Ok(true)
     }
@@ -640,17 +648,21 @@ impl CauseBoard {
     }
 
     /// A person holding the panel's reset button down for `held` and letting it go:
-    /// held past the panel's long press, the release asks for a system reset.
+    /// held past the panel's long press, the release asks for a system reset. Given
+    /// up before its time, the press lets the button go then.
     ///
     /// # Errors
-    /// [`CauseError::NoDevice`] when the robot's model has no system panel.
+    /// [`CauseError::NoDevice`] when the robot's model has no system panel;
+    /// [`CauseError::Busy`] while another press holds the button.
     pub async fn reset_held(&self, held: Duration) -> Result<(), CauseError> {
         let button = self.causes.panel.as_ref().ok_or_else(|| {
             CauseError::NoDevice("the robot's model has no system panel to reset at".into())
         })?;
-        button.press();
+        let press = button.press().ok_or_else(|| {
+            CauseError::Busy("another press holds the panel's reset button".into())
+        })?;
         tokio::time::sleep(held).await;
-        button.release();
+        drop(press);
         Ok(())
     }
 
@@ -1057,6 +1069,50 @@ type = "virtual_indicator"
         assert!(
             system_reset_asked(&mut events).await.is_none(),
             "the short press asked for none"
+        );
+    }
+
+    /// A press while another holds the panel's button is refused and takes nothing
+    /// from it: the long press still asks for its system reset as it is let go.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_press_while_another_holds_the_button_is_refused() {
+        let (process, board) = robot_of(&panel_model(""));
+        settled(&process).await;
+        let board = std::sync::Arc::new(board);
+        let mut events = process.async_handle.subscribe_events();
+        let holding = std::sync::Arc::clone(&board);
+        let long = tokio::spawn(async move { holding.reset_held(Duration::from_secs(3)).await });
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(
+            matches!(board.reset().await, Err(CauseError::Busy(_))),
+            "the short press finds the button held"
+        );
+        long.await.unwrap().unwrap();
+        let asked = system_reset_asked(&mut events).await;
+        assert!(
+            matches!(asked, Some(RuntimeEvent::SystemResetRefused { .. })),
+            "{asked:?}"
+        );
+    }
+
+    /// A press given up before its time lets the button go: the next press is timed
+    /// from its own start, not the given-up one's.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_press_given_up_lets_the_button_go() {
+        let (process, board) = robot_of(&panel_model(""));
+        settled(&process).await;
+        let mut events = process.async_handle.subscribe_events();
+        let given_up = tokio::time::timeout(
+            Duration::from_millis(500),
+            board.reset_held(Duration::from_secs(3)),
+        )
+        .await;
+        assert!(given_up.is_err(), "given up while held");
+        tokio::time::sleep(Duration::from_millis(1_500)).await;
+        board.reset().await.unwrap();
+        assert!(
+            system_reset_asked(&mut events).await.is_none(),
+            "neither press was a long one"
         );
     }
 
