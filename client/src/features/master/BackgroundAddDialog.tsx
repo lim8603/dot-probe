@@ -71,8 +71,13 @@ export default function BackgroundAddDialog({
   const [file, setFile] = useState<File | null>(null);
   // A file picked (even while its analysis is under way) makes this an import; none, a blank background.
   const source: 'file' | 'blank' = file ? 'file' : 'blank';
-  const [analysis, setAnalysis] = useState<ImportAnalysis | null>(null);
+  // An analysis is kept with the file it was asked for and counts only while that file is the one
+  // picked, so a late answer can never stand for another file.
+  const [analyzed, setAnalyzed] = useState<{ file: File; analysis: ImportAnalysis } | null>(null);
+  const analysis = analyzed && analyzed.file === file ? analyzed.analysis : null;
   const [staging, setStaging] = useState(false);
+  // Every pick and every removal moves this on; an answer to an older request is dropped.
+  const request = useRef(0);
   const [fileError, setFileError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [submitted, setSubmitted] = useState(false);
@@ -89,26 +94,32 @@ export default function BackgroundAddDialog({
       setFileError(t('backgrounds.import.errors.tooLarge'));
       return;
     }
+    const at = ++request.current;
+    const current = () => alive.current && at === request.current;
     setFileError(null);
     setFile(picked);
     setStaging(true);
     try {
       const body = new FormData();
       body.set('file', picked);
-      setAnalysis(await apiClient.postForm<ImportAnalysis>('/map-imports', body));
+      const answer = await apiClient.postForm<ImportAnalysis>('/map-imports', body);
+      if (current()) setAnalyzed({ file: picked, analysis: answer });
     } catch (error) {
+      if (!current()) return;
       setFile(null);
-      setAnalysis(null);
+      setAnalyzed(null);
       setFileError(error instanceof Error ? error.message : String(error));
     } finally {
-      setStaging(false);
+      if (current()) setStaging(false);
     }
   };
 
   const clearFile = () => {
+    request.current += 1;
     setFile(null);
-    setAnalysis(null);
+    setAnalyzed(null);
     setFileError(null);
+    setStaging(false);
   };
 
   // Size comes from the analysis and is read-only: drawing bounding box times the detected unit (source units when none).
@@ -207,8 +218,9 @@ export default function BackgroundAddDialog({
         <FilePickField
           label={t('backgrounds.add.file')}
           accept=".dxf,.png"
-          file={analysis ? file : null}
-          fileName={analysis?.source_filename}
+          // The file shows from the pick, so its X also cancels an analysis still under way.
+          file={file}
+          fileName={analysis?.source_filename ?? file?.name}
           testId="background-file-input"
           error={fileError}
           onPick={(picked) => void pickFile(picked)}
