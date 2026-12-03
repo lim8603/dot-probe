@@ -1009,6 +1009,11 @@ type = "virtual_indicator"
         ) + "\n[system_panel]\nlong_press_s = 1\n"
     }
 
+    /// `model` declared simulated: the drill keys of its devices take effect only so.
+    fn simulated(model: &str) -> String {
+        format!("{model}\n[simulation]\nlevel = \"localization\"\n")
+    }
+
     /// The next system reset the robot is asked for, taken or refused, within ten
     /// seconds; `None` when none comes.
     async fn system_reset_asked(
@@ -1060,15 +1065,38 @@ type = "virtual_indicator"
     /// asks for a system reset with nobody pressing from outside.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_reset_the_model_holds_at_boot_asks_for_a_system_reset_on_its_release() {
-        let (process, _board) = robot_of(&panel_model(
+        let (process, _board) = robot_of(&simulated(&panel_model(
             "reset_held_from_s = 1\nreset_held_for_s = 2\n",
-        ));
+        )));
         let mut events = process.async_handle.subscribe_events();
         let asked = system_reset_asked(&mut events).await;
         assert!(
             matches!(asked, Some(RuntimeEvent::SystemResetRefused { .. })),
             "{asked:?}"
         );
+    }
+
+    /// The hold at boot is a drill's: a model not declared simulated refuses it, as
+    /// one driving a robot of its own whose panel nobody drills; its panel without
+    /// the keys is fitted as ever.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_reset_held_at_boot_is_a_simulated_model_s_only() {
+        let fit = |model: String| {
+            let config = ModelConfig::from_toml_str(&model).unwrap();
+            let (mut process, _) =
+                crate::assembly::spawn_robot(&config, uuid::Uuid::new_v4(), false).unwrap();
+            crate::assembly::attach_devices(&mut process, &config).map(|_| ())
+        };
+        let keys = "reset_held_from_s = 1\nreset_held_for_s = 2\n";
+        assert!(matches!(
+            fit(panel_model(keys)),
+            Err(crate::factory::FactoryError::InvalidParam {
+                key: "reset_held_from_s",
+                ..
+            })
+        ));
+        assert!(fit(simulated(&panel_model(keys))).is_ok());
+        assert!(fit(panel_model("")).is_ok());
     }
 
     /// The hold at boot is a virtual panel's, both keys together, from 0 to 600 s
@@ -1082,7 +1110,7 @@ type = "virtual_indicator"
             "reset_held_from_s = 1\nreset_held_for_s = 0\n",
             "reset_held_from_s = 1\nreset_held_for_s = 61\n",
         ] {
-            let config = ModelConfig::from_toml_str(&panel_model(keys)).unwrap();
+            let config = ModelConfig::from_toml_str(&simulated(&panel_model(keys))).unwrap();
             let (mut process, _) =
                 crate::assembly::spawn_robot(&config, uuid::Uuid::new_v4(), false).unwrap();
             assert!(

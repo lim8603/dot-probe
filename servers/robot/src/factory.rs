@@ -496,8 +496,9 @@ pub fn attach_devices(
                 expected: "a protective-stop device",
             });
         }
-        silence_at_boot(device, &causes)?;
-        hold_reset_at_boot(device, &causes)?;
+        let simulated = config.simulation.is_some();
+        silence_at_boot(device, &causes, simulated)?;
+        hold_reset_at_boot(device, &causes, simulated)?;
     }
     if !on_main_contactor.is_empty() && !roles.contains(&DeviceRole::Contactor) {
         tracing::warn!(
@@ -523,15 +524,27 @@ pub fn attach_devices(
 
 /// Keeps a virtual device silent for the model's `silent_at_boot_s` (1 to 600) from
 /// its fitting, as a device slow to come up after power-on: the robot waits for it
-/// within its first-answer time and faults once that has passed. See ADR-090.
+/// within its first-answer time and faults once that has passed. A drill's key, on a
+/// model `simulated` only. See ADR-090.
 ///
 /// # Errors
-/// The key out of range or on a device that is not virtual, or the thread that lets
-/// the device answer again unable to start.
-fn silence_at_boot(section: &DeviceSection, causes: &Causes) -> Result<(), FactoryError> {
+/// The key out of range, on a model not declared simulated or on a device that is not
+/// virtual, or the thread that lets the device answer again unable to start.
+fn silence_at_boot(
+    section: &DeviceSection,
+    causes: &Causes,
+    simulated: bool,
+) -> Result<(), FactoryError> {
     const KEY: &str = "silent_at_boot_s";
     if !section.params.contains_key(KEY) {
         return Ok(());
+    }
+    if !simulated {
+        return Err(FactoryError::InvalidParam {
+            device: section.id.clone(),
+            key: KEY,
+            expected: "a model that declares [simulation]",
+        });
     }
     let seconds = u64::try_from(int_param(section, KEY, 0, 1..=600)?).unwrap_or(600);
     let not_virtual = || FactoryError::InvalidParam {
@@ -558,13 +571,19 @@ fn silence_at_boot(section: &DeviceSection, causes: &Causes) -> Result<(), Facto
 
 /// Holds a virtual system panel's reset button from the model's `reset_held_from_s`
 /// (0 to 600) after its fitting for `reset_held_for_s` (1 to 60) and lets it go, as
-/// a person at the robot would: a drill's long press with nobody at the panel. See
-/// ADR-090.
+/// a person at the robot would: a drill's long press with nobody at the panel, on a
+/// model `simulated` only. A robot driven for real takes a system reset from it, and
+/// with it ends its process. See ADR-090.
 ///
 /// # Errors
-/// One key without the other, either out of range or on a device that is not a
-/// virtual system panel, or the thread that holds the button unable to start.
-fn hold_reset_at_boot(section: &DeviceSection, causes: &Causes) -> Result<(), FactoryError> {
+/// One key without the other, either out of range, on a model not declared simulated
+/// or on a device that is not a virtual system panel, or the thread that holds the
+/// button unable to start.
+fn hold_reset_at_boot(
+    section: &DeviceSection,
+    causes: &Causes,
+    simulated: bool,
+) -> Result<(), FactoryError> {
     const FROM: &str = "reset_held_from_s";
     const FOR: &str = "reset_held_for_s";
     let (from_given, for_given) = (
@@ -585,6 +604,9 @@ fn hold_reset_at_boot(section: &DeviceSection, causes: &Causes) -> Result<(), Fa
             missing,
             "given with the other of reset_held_from_s and reset_held_for_s",
         ));
+    }
+    if !simulated {
+        return Err(invalid(FROM, "a model that declares [simulation]"));
     }
     let from = u64::try_from(int_param(section, FROM, 0, 0..=600)?).unwrap_or(0);
     let held = u64::try_from(int_param(section, FOR, 0, 1..=60)?).unwrap_or(1);
@@ -2241,11 +2263,23 @@ type = \"virtual_imu\"
     #[tokio::test(flavor = "multi_thread")]
     async fn a_device_silent_at_boot_answers_once_its_seconds_are_up() {
         use probe_device_link_virtual::LinkState;
-        let fit = |devices: &str| {
-            let cfg = model(devices, None);
+        // A drill's key: only on a model declared simulated.
+        let fit_on = |devices: &str, simulation: &str| {
+            let cfg = ModelConfig::from_toml_str(&format!(
+                "[robot]\nname = \"m\"\n{NO_SELF_TEST}{simulation}{devices}"
+            ))
+            .unwrap();
             let mut process = spawn(&cfg);
             attach_devices(&mut process, &cfg).map(|fitted| fitted.causes)
         };
+        let fit = |devices: &str| fit_on(devices, "[simulation]\nlevel = \"localization\"\n");
+        assert!(matches!(
+            fit_on(&format!("{BRAKE}silent_at_boot_s = 1\n"), "").unwrap_err(),
+            FactoryError::InvalidParam {
+                key: "silent_at_boot_s",
+                ..
+            }
+        ));
         let started = std::time::Instant::now();
         let causes = fit(&format!("{BRAKE}silent_at_boot_s = 1\n")).unwrap();
         let link = causes.link_of("brake").expect("the brake's link");
