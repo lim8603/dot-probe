@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { apiToken, rowByName } from './helpers';
 import { expect, test } from './fixtures';
@@ -347,4 +348,60 @@ test('add background: PNG skips the mapping step and publishes with a scale', as
   expect(republished.items[0].tile_count).toBeGreaterThan(0);
 
   await request.delete(`/api/v1/maps/${maps.items[0].id}`, auth);
+});
+
+/**
+ * An analysis answer belongs to the file it was asked for. A file taken out and replaced while its
+ * analysis was still under way must not lend that late answer to the next file: "Next" waits for the
+ * answer of the file now picked, and the size and name shown are that file's.
+ */
+test('add background: a late analysis of a file taken out is not used for the next file', async ({ page }) => {
+  const png = readFileSync(fileURLToPath(new URL('fixtures/site-plan.png', import.meta.url)));
+  const dxf = readFileSync(fileURLToPath(new URL('fixtures/site-plan.dxf', import.meta.url)));
+  const releases = new Map<string, () => void>();
+  await page.route('**/api/v1/map-imports', async (route) => {
+    const body = route.request().postDataBuffer()?.toString('latin1') ?? '';
+    const held = ['b-plan.dxf', 'c-plan.png'].find((name) => body.includes(`filename="${name}"`));
+    if (!held) return route.continue();
+    const response = await route.fetch();
+    await new Promise<void>((release) => releases.set(held, release));
+    await route.fulfill({ response });
+  });
+  // Resolves once the browser has the held answer, so what follows is checked after it landed.
+  const release = async (name: string) => {
+    await expect.poll(() => releases.has(name)).toBe(true);
+    const landed = page.waitForResponse(
+      (r) =>
+        r.url().endsWith('/map-imports') &&
+        (r.request().postDataBuffer()?.toString('latin1') ?? '').includes(`filename="${name}"`),
+    );
+    releases.get(name)?.();
+    await landed;
+  };
+
+  await page.goto('/master/backgrounds');
+  const dialog = page.getByRole('dialog');
+  await page.getByRole('button', { name: '추가' }).click();
+  await dialog.getByRole('textbox', { name: '이름', exact: true }).fill('e2e-late-analysis');
+  const input = dialog.getByTestId('background-file-input');
+  const next = dialog.getByRole('button', { name: '다음' });
+
+  // A is analysed; B is picked and its analysis held; B is taken out while A's answer still shows.
+  await input.setInputFiles({ name: 'a-plan.png', mimeType: 'image/png', buffer: png });
+  await expect(dialog.getByText('a-plan.png')).toBeVisible();
+  await input.setInputFiles({ name: 'b-plan.dxf', mimeType: 'application/dxf', buffer: dxf });
+  await expect.poll(() => releases.has('b-plan.dxf')).toBe(true);
+  await dialog.getByRole('button', { name: '파일 빼기' }).click();
+
+  // C is picked and held too; B's late answer lands first and must not stand for C.
+  await input.setInputFiles({ name: 'c-plan.png', mimeType: 'image/png', buffer: png });
+  await release('b-plan.dxf');
+  await expect(dialog.getByText('b-plan.dxf')).toHaveCount(0);
+  await expect(next).toBeDisabled();
+
+  await release('c-plan.png');
+  await expect(dialog.getByText('c-plan.png')).toBeVisible();
+  await expect(dialog.getByLabel('폭 (도면 단위)')).toHaveValue('400.0');
+  await expect(next).toBeEnabled();
+  await dialog.getByRole('button', { name: '취소' }).click();
 });
