@@ -1206,7 +1206,8 @@ use std::sync::{Arc, PoisonError};
 
 use prost::Message as _;
 use rumqttc::{
-    AsyncClient, Event, MqttOptions, Packet, QoS, SubscribeFilter, TlsConfiguration, Transport,
+    AsyncClient, Event, EventLoop, MqttOptions, Packet, QoS, SubscribeFilter, TlsConfiguration,
+    Transport,
 };
 
 /// The broker tenant of a robot: its id without hyphens.
@@ -2148,6 +2149,32 @@ pub fn robot_mqtt_options(
     opts
 }
 
+/// How long a robot keeps dialling its brokers before its first connection
+/// counts as failed.
+const FIRST_DIAL_PATIENCE: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Subscribes `client` to `commands` and drives `eventloop` until the broker
+/// acknowledges the subscription.
+async fn subscribed(
+    client: &AsyncClient,
+    eventloop: &mut EventLoop,
+    commands: &[SubscribeFilter],
+) -> Result<(), AdapterError> {
+    client
+        .subscribe_many(commands.to_vec())
+        .await
+        .map_err(|e| AdapterError::NotConnected(format!("subscribe: {e}")))?;
+    loop {
+        let event = eventloop
+            .poll()
+            .await
+            .map_err(|e| AdapterError::NotConnected(format!("connect: {e}")))?;
+        if let Event::Incoming(Packet::SubAck(_)) = event {
+            return Ok(());
+        }
+    }
+}
+
 impl MqttConduitRobot {
     /// A fresh idle robot that accepts dispatches.
     #[must_use]
@@ -2316,8 +2343,9 @@ impl MqttConduitRobot {
     ///
     /// # Errors
     ///
-    /// Returns [`AdapterError::NotConnected`] if the broker is unreachable or the
-    /// subscription fails.
+    /// Returns [`AdapterError::NotConnected`] if the broker does not acknowledge
+    /// the subscription within ten seconds of dialling, as
+    /// [`serve_any`](Self::serve_any) does.
     pub async fn serve(self, broker_host: String, broker_port: u16) -> Result<(), AdapterError> {
         self.serve_any(vec![(broker_host, broker_port)], None).await
     }
@@ -2328,8 +2356,9 @@ impl MqttConduitRobot {
     ///
     /// # Errors
     ///
-    /// Returns [`AdapterError::NotConnected`] if the broker is unreachable, the
-    /// TLS handshake fails, or the subscription fails.
+    /// Returns [`AdapterError::NotConnected`] if the broker does not acknowledge
+    /// the subscription within ten seconds of dialling, a refused TLS handshake
+    /// among the causes, as [`serve_any`](Self::serve_any) does.
     pub async fn serve_mtls(
         self,
         broker_host: String,
@@ -2342,13 +2371,14 @@ impl MqttConduitRobot {
 
     /// Like [`serve`](Self::serve), over mTLS when `tls` is given, to the first
     /// of `brokers` (a redundant fleet pair's two). Only the active
-    /// fleet opens its broker, so when the connection drops the robot dials the
-    /// next broker in turn until one takes it.
+    /// fleet opens its broker, so when the connection drops, or the first dial
+    /// does not take, the robot dials the next broker in turn until one takes it.
     ///
     /// # Errors
     ///
-    /// Returns [`AdapterError::NotConnected`] if `brokers` is empty, the first
-    /// broker is unreachable, the TLS handshake fails, or the subscription fails.
+    /// Returns [`AdapterError::NotConnected`] if `brokers` is empty, or if no
+    /// broker acknowledges the subscription within ten seconds of dialling. A
+    /// broker that refuses the TLS handshake looks the same from here.
     pub async fn serve_any(
         self,
         brokers: Vec<(String, u16)>,
@@ -2357,25 +2387,35 @@ impl MqttConduitRobot {
         let robot_id = self.robot_id;
         let options =
             move |broker: &(String, u16)| robot_mqtt_options(robot_id, broker, tls.as_ref());
-        let first = brokers
-            .first()
-            .ok_or_else(|| AdapterError::NotConnected("no broker address".to_owned()))?;
-        let (client, mut eventloop) = AsyncClient::new(options(first), 32);
-
-        let commands = command_filters(robot_id);
-        client
-            .subscribe_many(commands.clone())
-            .await
-            .map_err(|e| AdapterError::NotConnected(format!("subscribe: {e}")))?;
-        loop {
-            let event = eventloop
-                .poll()
-                .await
-                .map_err(|e| AdapterError::NotConnected(format!("connect: {e}")))?;
-            if let Event::Incoming(Packet::SubAck(_)) = event {
-                break;
-            }
+        if brokers.is_empty() {
+            return Err(AdapterError::NotConnected("no broker address".to_owned()));
         }
+        let commands = command_filters(robot_id);
+        // A broker that is up can still drop a dial before the subscription
+        // lands, so the first connection is dialled again, through the brokers in
+        // turn, as every later one is.
+        let deadline = tokio::time::Instant::now() + FIRST_DIAL_PATIENCE;
+        let mut at = 0;
+        let (client, mut eventloop) = loop {
+            let (client, mut eventloop) = AsyncClient::new(options(&brokers[at]), 32);
+            let failure = match tokio::time::timeout_at(
+                deadline,
+                subscribed(&client, &mut eventloop, &commands),
+            )
+            .await
+            {
+                Ok(Ok(())) => break (client, eventloop),
+                Ok(Err(e)) => e,
+                Err(_) => AdapterError::NotConnected(format!(
+                    "no subscription acknowledged within {FIRST_DIAL_PATIENCE:?}"
+                )),
+            };
+            if tokio::time::Instant::now() >= deadline {
+                return Err(failure);
+            }
+            at = (at + 1) % brokers.len();
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        };
 
         let reactor = Arc::new(Reactor {
             client: client.clone(),
@@ -2434,7 +2474,7 @@ impl MqttConduitRobot {
         });
 
         tokio::spawn(async move {
-            let mut next = 1 % brokers.len();
+            let mut next = (at + 1) % brokers.len();
             loop {
                 match eventloop.poll().await {
                     Ok(Event::Incoming(Packet::ConnAck(_))) => {
@@ -3881,6 +3921,23 @@ mod mqtt_tracer {
     /// Start an embedded plaintext broker on a free port and return the port.
     fn start_broker() -> u16 {
         test_broker::start(None).0
+    }
+
+    /// A robot dialling before its broker is up keeps dialling and connects once
+    /// the broker comes up, as a robot powered on before its fleet does.
+    #[test]
+    fn a_robot_up_before_its_broker_connects_once_the_broker_is_up() {
+        let port = crate::test_port::loopback_test_port();
+        let robot = MqttConduitRobot::new(Uuid::new_v4());
+        let boot = tokio::runtime::Runtime::new().unwrap();
+        let dialling = boot.spawn(robot.serve("127.0.0.1".to_owned(), port));
+        // Longer than the two seconds a Windows host takes to refuse a dial, so
+        // the first dial has failed before the broker is up.
+        std::thread::sleep(Duration::from_secs(3));
+        let _hub = test_broker::start_on(port, None).expect("the broker on the free port");
+        boot.block_on(dialling)
+            .unwrap()
+            .expect("the robot connects once the broker is up");
     }
 
     /// A stream nobody reads does not cut the robot off: an announcement that comes
