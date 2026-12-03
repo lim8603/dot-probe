@@ -41,18 +41,63 @@ pub struct Host {
     pub owner_token: Option<String>,
 }
 
+/// Why a host has no time role, or why it failed a sync-all.
+///
+/// `code` is one of [`FAULT_CODES`], fixed so a screen can word it in its own
+/// language; `detail` is the server's or the agent's own text, kept beside it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TimeFault {
+    pub code: &'static str,
+    pub detail: String,
+}
+
+/// Every code a [`TimeFault`] carries.
+pub const FAULT_CODES: [&str; 6] = [
+    "server_host_unknown",
+    "server_host_loopback",
+    "agent_unreachable",
+    "agent_owned_elsewhere",
+    "agent_call_failed",
+    "agent_refused",
+];
+
+impl TimeFault {
+    fn new(code: &'static str, detail: impl Into<String>) -> Self {
+        debug_assert!(FAULT_CODES.contains(&code), "{code}");
+        Self {
+            code,
+            detail: detail.into(),
+        }
+    }
+
+    /// A command the agent did not run: another server owns the host, or the
+    /// call failed on the way.
+    fn from_status(status: &tonic::Status) -> Self {
+        let code = if status.code() == tonic::Code::PermissionDenied {
+            "agent_owned_elsewhere"
+        } else {
+            "agent_call_failed"
+        };
+        Self::new(code, status.message())
+    }
+
+    fn unreachable() -> Self {
+        Self::new("agent_unreachable", "the agent cannot be reached")
+    }
+}
+
 /// The role `host` should have, or why it has none.
 ///
 /// # Errors
 ///
-/// A reason when a follower cannot be pointed anywhere: the server's host is not known yet,
+/// A fault when a follower cannot be pointed anywhere: the server's host is not known yet,
 /// or only by a loopback address the others cannot reach.
 pub fn role_for(
     host: &Host,
     source: &str,
     ntp_servers: &[String],
     server_host: Option<&str>,
-) -> Result<Option<Role>, String> {
+) -> Result<Option<Role>, TimeFault> {
     if host.clock_management != "solution" {
         return Ok(None);
     }
@@ -68,16 +113,21 @@ pub fn role_for(
         }));
     }
     let server = server_host.ok_or_else(|| {
-        "the server's own host is not known yet: approve the agent on this server's machine"
-            .to_owned()
+        TimeFault::new(
+            "server_host_unknown",
+            "the server's own host is not known yet: approve the agent on this server's machine",
+        )
     })?;
     if server
         .parse::<std::net::IpAddr>()
         .is_ok_and(|ip| ip.is_loopback())
     {
-        return Err(format!(
-            "the server's host is known only as {server}, which other hosts cannot reach: \
-             approve its agent from a scan over the site network"
+        return Err(TimeFault::new(
+            "server_host_loopback",
+            format!(
+                "the server's host is known only as {server}, which other hosts cannot reach: \
+                 approve its agent from a scan over the site network"
+            ),
         ));
     }
     Ok(Some(Role {
@@ -113,10 +163,10 @@ async fn send_role(
     address: &str,
     token: Option<&str>,
     role: &Role,
-) -> Result<pb::TimeReply, String> {
+) -> Result<pb::TimeReply, TimeFault> {
     let mut client = connect_to(address, token)
         .await
-        .ok_or_else(|| "the agent cannot be reached".to_owned())?;
+        .ok_or_else(TimeFault::unreachable)?;
     client
         .set_time_role(pb::TimeRoleRequest {
             envelope: None,
@@ -126,30 +176,32 @@ async fn send_role(
         })
         .await
         .map(tonic::Response::into_inner)
-        .map_err(|e| e.message().to_owned())
+        .map_err(|e| TimeFault::from_status(&e))
 }
 
 async fn record_role(
     pool: &PgPool,
     id: Uuid,
     role: Option<&Role>,
-    error: Option<&str>,
+    fault: Option<&TimeFault>,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "UPDATE sw_instances
-            SET time_role = COALESCE($2, time_role), time_role_error = $3
+            SET time_role = COALESCE($2, time_role), time_role_error = $3,
+                time_role_error_code = $4
           WHERE id = $1",
     )
     .bind(id)
     .bind(role.map(|r| serde_json::to_value(r).unwrap_or_default()))
-    .bind(error)
+    .bind(fault.map(|f| f.detail.as_str()))
+    .bind(fault.map(|f| f.code))
     .execute(pool)
     .await?;
     Ok(())
 }
 
 /// Brings every kept host to its role; `force` sends even to hosts that already took it.
-/// Returns what each host came to: `(id, error)` with `None` = the role stands.
+/// Returns what each host came to: `(id, fault)` with `None` = the role stands.
 ///
 /// # Errors
 ///
@@ -157,7 +209,7 @@ async fn record_role(
 pub async fn push_roles(
     pool: &PgPool,
     force: bool,
-) -> Result<Vec<(Uuid, Option<String>)>, sqlx::Error> {
+) -> Result<Vec<(Uuid, Option<TimeFault>)>, sqlx::Error> {
     push_roles_to(pool, force, None).await
 }
 
@@ -166,7 +218,7 @@ async fn push_roles_to(
     pool: &PgPool,
     force: bool,
     only: Option<&[Uuid]>,
-) -> Result<Vec<(Uuid, Option<String>)>, sqlx::Error> {
+) -> Result<Vec<(Uuid, Option<TimeFault>)>, sqlx::Error> {
     let (source, ntp_servers) = clock_source(pool).await?;
     let all = hosts(pool).await?;
     let server_host = all
@@ -182,12 +234,12 @@ async fn push_roles_to(
     {
         match role_for(&host, &source, &ntp_servers, server_host.as_deref()) {
             Ok(None) => {}
-            Err(reason) => {
-                if host.time_role_error.as_deref() != Some(reason.as_str()) {
-                    tracing::warn!(host = %host.host_name, %reason, "cannot point this host's time service");
+            Err(fault) => {
+                if host.time_role_error.as_deref() != Some(fault.detail.as_str()) {
+                    tracing::warn!(host = %host.host_name, reason = %fault.detail, "cannot point this host's time service");
                 }
-                record_role(pool, host.id, None, Some(&reason)).await?;
-                outcomes.push((host.id, Some(reason)));
+                record_role(pool, host.id, None, Some(&fault)).await?;
+                outcomes.push((host.id, Some(fault)));
             }
             Ok(Some(role)) => {
                 let taken = host
@@ -212,24 +264,24 @@ async fn push_roles_to(
         .collect()
         .await;
     for (host, role, reply) in replies {
-        let error = match reply {
+        let fault = match reply {
             Ok(r) if r.ok => None,
-            Ok(r) => Some(r.reason),
+            Ok(r) => Some(TimeFault::new("agent_refused", r.reason)),
             Err(e) => Some(e),
         };
-        if let Some(e) = &error
-            && host.time_role_error.as_deref() != Some(e.as_str())
+        if let Some(f) = &fault
+            && host.time_role_error.as_deref() != Some(f.detail.as_str())
         {
-            tracing::warn!(host = %host.host_name, error = %e, "the host did not take its time role");
+            tracing::warn!(host = %host.host_name, error = %f.detail, "the host did not take its time role");
         }
         record_role(
             pool,
             host.id,
-            error.is_none().then_some(&role),
-            error.as_deref(),
+            fault.is_none().then_some(&role),
+            fault.as_ref(),
         )
         .await?;
-        outcomes.push((host.id, error));
+        outcomes.push((host.id, fault));
     }
     Ok(outcomes)
 }
@@ -297,6 +349,9 @@ pub struct SyncResult {
     pub ok: bool,
     /// Why not, in the tool's or the agent's words.
     pub reason: String,
+    /// Why not, as one of the time fault codes; `null` when it went through,
+    /// and on results recorded before the codes.
+    pub reason_code: Option<String>,
     pub synced: Option<bool>,
     pub source: Option<String>,
     /// How far off the service still says it is, when it says.
@@ -338,10 +393,10 @@ pub async fn sync_all(
     .fetch_all(pool)
     .await?;
 
-    let mut results: Vec<(Uuid, Result<pb::TimeReply, String>)> = Vec::new();
-    for (id, error) in &roles {
-        if let Some(e) = error {
-            results.push((*id, Err(e.clone())));
+    let mut results: Vec<(Uuid, Result<pb::TimeReply, TimeFault>)> = Vec::new();
+    for (id, fault) in &roles {
+        if let Some(f) = fault {
+            results.push((*id, Err(f.clone())));
         }
     }
     let roles = &roles;
@@ -367,18 +422,25 @@ pub async fn sync_all(
     }
 
     for (id, reply) in &results {
-        let (ok, reason, status) = match reply {
-            Ok(r) => (r.ok, r.reason.clone(), r.status.clone()),
-            Err(e) => (false, e.clone(), None),
+        let (ok, reason, code, status) = match reply {
+            Ok(r) => (
+                r.ok,
+                r.reason.clone(),
+                (!r.ok).then_some("agent_refused"),
+                r.status.clone(),
+            ),
+            Err(f) => (false, f.detail.clone(), Some(f.code), None),
         };
         sqlx::query(
-            "INSERT INTO clock_sync_results (run_id, instance_id, ok, reason, synced, source, offset_ms)
-             VALUES ($1, $2, $3, $4, $5, $6, $7)",
+            "INSERT INTO clock_sync_results
+                    (run_id, instance_id, ok, reason, reason_code, synced, source, offset_ms)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
         )
         .bind(run)
         .bind(id)
         .bind(ok)
         .bind(&reason)
+        .bind(code)
         .bind(status.as_ref().map(|s| s.synced))
         .bind(status.as_ref().map(|s| s.source.clone()))
         .bind(status.as_ref().and_then(|s| s.offset_ms))
@@ -392,15 +454,15 @@ pub async fn sync_all(
     run_by_id(pool, run).await?.ok_or(sqlx::Error::RowNotFound)
 }
 
-pub(crate) async fn resync(address: &str, token: Option<&str>) -> Result<pb::TimeReply, String> {
+pub(crate) async fn resync(address: &str, token: Option<&str>) -> Result<pb::TimeReply, TimeFault> {
     let mut client = connect_to(address, token)
         .await
-        .ok_or_else(|| "the agent cannot be reached".to_owned())?;
+        .ok_or_else(TimeFault::unreachable)?;
     client
         .resync_time(pb::ResyncTimeRequest { envelope: None })
         .await
         .map(tonic::Response::into_inner)
-        .map_err(|e| e.message().to_owned())
+        .map_err(|e| TimeFault::from_status(&e))
 }
 
 /// The most recent sync-all with its results, `None` before the first.
@@ -439,7 +501,8 @@ async fn run_by_id(pool: &PgPool, id: Uuid) -> Result<Option<SyncRun>, sqlx::Err
         return Ok(None);
     };
     let results = sqlx::query_as::<_, SyncResult>(
-        "SELECT r.instance_id, si.host_name, r.ok, r.reason, r.synced, r.source, r.offset_ms
+        "SELECT r.instance_id, si.host_name, r.ok, r.reason, r.reason_code,
+                r.synced, r.source, r.offset_ms
            FROM clock_sync_results r JOIN sw_instances si ON si.id = r.instance_id
           WHERE r.run_id = $1
           ORDER BY r.ok, si.host_name",

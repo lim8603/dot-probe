@@ -256,3 +256,46 @@ async fn who_keeps_a_host_clock_is_set_per_host_and_the_source_is_a_setting() {
     .await;
     assert_eq!(status, 422, "a host with a space is refused: {body}");
 }
+
+#[tokio::test]
+async fn a_reading_not_renewed_for_three_rounds_is_stale() {
+    let Some(fx) = fixture().await else { return };
+    let id = seed_agent(&fx, "127.0.0.1:1").await;
+    let reading = Reading {
+        offset_ms: 1.0,
+        rtt_ms: 1.0,
+    };
+    clock_watch::record(&fx.pool, id, reading, "ok")
+        .await
+        .unwrap();
+    let stale = |list: &serde_json::Value| {
+        list["hosts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|h| h["instance_id"] == id.to_string())
+            .expect("our host")["stale"]
+            .clone()
+    };
+
+    let (_, list) = common::send(&fx.app, "GET", "/api/v1/host-clocks", None).await;
+    assert_eq!(list["stale_after_ms"], 180_000, "{list}");
+    assert_eq!(stale(&list), false, "a fresh reading");
+
+    sqlx::query(
+        "UPDATE host_clock_readings SET measured_at = now() - interval '4 minutes'
+          WHERE instance_id = $1",
+    )
+    .bind(id)
+    .execute(&fx.pool)
+    .await
+    .unwrap();
+    let (_, list) = common::send(&fx.app, "GET", "/api/v1/host-clocks", None).await;
+    assert_eq!(stale(&list), true, "the host stopped answering");
+
+    clock_watch::record(&fx.pool, id, reading, "ok")
+        .await
+        .unwrap();
+    let (_, list) = common::send(&fx.app, "GET", "/api/v1/host-clocks", None).await;
+    assert_eq!(stale(&list), false, "answering again");
+}
