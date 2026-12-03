@@ -619,7 +619,9 @@ if ($Conduit) {
     }
     # Not $fork: PowerShell names are case-blind, so that would assign a path to
     # the -Fork switch and stop the script.
-    $files = if ($Fork) { @("dev-fork.toml") } else { $robotModelFiles }
+    # @() round it: an `if` hands a one-file list on as the bare string, and
+    # indexing that picks a character, not the file.
+    $files = @(if ($Fork) { "dev-fork.toml" } else { $robotModelFiles })
     # Not $roster: names are case-blind, so that would assign to the string -Roster
     # parameter and join the lines into one.
     $rosterLines = @("data_dir = 'robot-sim-data'", "", "[fleet]", "brokers = ['127.0.0.1:1883']")
@@ -638,6 +640,8 @@ if ($Conduit) {
         $r = $simRobots[$i]
         $chosen = if ($i -lt $files.Count) { Join-Path $repo "deploy\robot-sim\$($files[$i])" } else { $r.Model }
         $model = SimModel $chosen $i
+        # The summary at the end names the model the robot runs.
+        $r.Model = $chosen
         $rosterLines += @("", "[[robots]]", "id = '$($r.Id)'", "model = $(TomlString $model)")
         if ($r.Start -and -not (ModelStarts $model)) { $rosterLines += $r.Start }
         if ($r.Body) { $rosterLines += $r.Body }
