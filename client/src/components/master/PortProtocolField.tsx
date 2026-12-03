@@ -18,6 +18,7 @@ import { type ProtocolMedium } from '../../features/master/useProtocols';
 import { fs } from '../../theme/tokens';
 import { systemName, systemStageName } from '../../lib/systemNames';
 import { unitAdornment } from './withUnit';
+import { moveFocusInList } from '../keyboard';
 
 type Protocol = components['schemas']['Protocol'];
 
@@ -119,6 +120,7 @@ export default function PortProtocolField({
             value={value.executor ?? 'robot'}
             disabled={disabled}
             onChange={(_, next: PortProtocol['executor'] | null) => next && onChange(withExecutor(value, next))}
+            onKeyDown={(event) => moveFocusInList(event, 'radio')?.click()}
             data-testid="port-executor"
           >
             <ToggleButton value="robot" role="radio" aria-checked={(value.executor ?? 'robot') === 'robot'} aria-pressed={undefined}>

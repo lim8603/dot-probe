@@ -3,6 +3,7 @@ import { Alert, Box, Chip, List, ListItemButton, ListItemText, Typography } from
 import { useTranslation } from 'react-i18next';
 import FormDialogFrame from '../CrudForm/FormDialogFrame';
 import { Check } from '../icons';
+import { moveFocusInList } from '../keyboard';
 import { fs } from '../../theme/tokens';
 
 export interface SwapOption {
@@ -79,8 +80,14 @@ export default function TypeSwapDialog({
           {emptyText}
         </Alert>
       ) : (
-        <List disablePadding sx={{ border: 1, borderColor: 'divider', borderRadius: 1 }}>
-          {options.map((option) => {
+        <List
+          disablePadding
+          role="radiogroup"
+          aria-label={subtitle}
+          onKeyDown={(event) => moveFocusInList(event, 'radio')?.click()}
+          sx={{ border: 1, borderColor: 'divider', borderRadius: 1 }}
+        >
+          {options.map((option, index) => {
             const on = option.id === picked;
             return (
               <ListItemButton
@@ -89,6 +96,8 @@ export default function TypeSwapDialog({
                 onClick={() => setPicked(option.id)}
                 role="radio"
                 aria-checked={on}
+                // One tab stop: the picked choice, or the first while none is.
+                tabIndex={on || (picked === null && index === 0) ? 0 : -1}
                 sx={{ py: 0.75 }}
               >
                 <ListItemText

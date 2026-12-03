@@ -32,6 +32,28 @@ describe('settings draft', () => {
     expect(changesOf(base, base)).toEqual([]);
   });
 
+  /** Writes land one by one; a later one failing must not leave `ntp` naming no server. */
+  it('turning NTP off writes the source before the list', () => {
+    const base = draftOf(values, clocks);
+    const draft = { ...base, source: 'self' as const, ntpServers: [] };
+    expect(changesOf(draft, base).map((c) => c.key)).toEqual(['clock.source', 'clock.ntp_servers']);
+  });
+
+  /** After every single write the stored warning stays under the stored error. */
+  it('orders the tolerance writes so warning stays under error at each step', () => {
+    const base = draftOf(values, clocks);
+    // Raised past the old error: the error goes first, (1000, 10000) then (6000, 10000).
+    expect(changesOf({ ...base, warnMs: '6000', errorMs: '10000' }, base)).toEqual([
+      { key: 'clock.error_ms', value: 10000 },
+      { key: 'clock.warn_ms', value: 6000 },
+    ]);
+    // Lowered under the old warning: the warning goes first, (500, 5000) then (500, 800).
+    expect(changesOf({ ...base, warnMs: '500', errorMs: '800' }, base)).toEqual([
+      { key: 'clock.warn_ms', value: 500 },
+      { key: 'clock.error_ms', value: 800 },
+    ]);
+  });
+
   it('holds the save for a touched value the server would refuse, naming the category it sits in', () => {
     const base = draftOf(values, clocks);
     // A server name never stored does not lock the save while it is left alone.
