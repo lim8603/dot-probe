@@ -979,7 +979,7 @@
     "play": "播放",
     "pause": "暂停",
     "enterPause": "暂停（进入回放）",
-    "speedAria": "播放速度",
+    "speedLabel": "播放速度",
     "scrubAria": "回放时间轴",
     "moreEvents": "此处另有 {{n}} 条",
     "runStarted": "{{time}} 管控重新启动",

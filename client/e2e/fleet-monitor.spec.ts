@@ -1951,6 +1951,9 @@ test('monitor view - Live Rewind: enter, past-state signals, event marker toggle
   const bar = page.locator('[data-rewind-bar]');
   await expect(bar).toBeVisible();
   await expect(bar.getByText(ko.rewind.badge.live)).toBeVisible();
+  // "1× 2× 4×" alone reads as the simulation rate: a visible label names it, and names the group.
+  await expect(bar.getByText(ko.rewind.speedLabel, { exact: true })).toBeVisible();
+  await expect(bar.getByRole('group', { name: ko.rewind.speedLabel })).toBeVisible();
 
   // Pause -> enter rewind. Three past-state signals appear together: the pill on top of the
   // map, the operations header indicator and the hidden-ahead banner (one future event).
