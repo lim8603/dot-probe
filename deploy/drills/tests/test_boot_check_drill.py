@@ -4,7 +4,9 @@
 
 An order the drill took and left open holds a robot into the next run, so every
 order it took is cancelled and seen ended however the run ends, and one that does
-not end fails the drill.
+not end fails the drill. A scanner's failed self test passes only on what says
+so: its start-up step failed and its own alarm raised at Critical, not on any
+fault.
 """
 
 import importlib.util
@@ -104,6 +106,44 @@ class OrdersTest(unittest.TestCase):
             code, _ = run(fleet, "--run", "3")
         self.assertEqual(code, 0)
         self.assertEqual(fleet.calls[:2], [("SubmitOrder",), ("CancelOrder", "A")])
+
+
+def frame(alarms: list[tuple[str, str]], steps: list[dict] | None = None) -> dict:
+    """A fleet frame of CONDUIT-02 faulted after its start-up check, its alarms by
+    code and grade, each raised in this frame."""
+    robot = {"serial_number": "CONDUIT-02", "robot_id": "r2", "status": "Fault", "run_state": "Idle"}
+    if steps is not None:
+        robot["self_check"] = {"occasion": "Boot", "finished": True, "steps": steps}
+    return {
+        "robots": [robot],
+        "alarms": [{"source": "r2", "code": code, "grade": grade} for code, grade in alarms],
+        "events": [{"kind": "AlarmRaised", "robot_id": "r2", "code": code} for code, _ in alarms],
+    }
+
+
+def verdict(*frames: dict) -> list[str]:
+    """What the drill finds failed for a scanner whose self test fails, over `frames`."""
+    robot = drill.Robot("CONDUIT-02", "self_test_fails")
+    for at, each in enumerate(frames):
+        robot.take(each, float(at))
+    return drill.judge(robot)
+
+
+class SelfTestFailsTest(unittest.TestCase):
+    FAILED_STEP = [{"item": "SafetySelfTest", "state": "Failed", "code": "SAFETY_SELF_TEST_FAILED"}]
+
+    def test_a_fault_on_another_alarm_does_not_pass(self):
+        self.assertTrue(verdict(frame([("DEVICE_NO_ANSWER_AT_BOOT", "Critical")])))
+
+    def test_the_scanner_failing_its_self_test_passes(self):
+        self.assertEqual(verdict(frame([("SAFETY_SELF_TEST_FAILED", "Critical"), ("CRITICAL_FAULT", "Critical")],
+                                       self.FAILED_STEP)), [])
+
+    def test_the_alarm_without_the_failed_step_does_not_pass(self):
+        self.assertTrue(verdict(frame([("SAFETY_SELF_TEST_FAILED", "Critical")])))
+
+    def test_the_alarm_below_critical_does_not_pass(self):
+        self.assertTrue(verdict(frame([("SAFETY_SELF_TEST_FAILED", "Warning")], self.FAILED_STEP)))
 
 
 if __name__ == "__main__":

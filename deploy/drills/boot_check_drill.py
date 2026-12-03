@@ -70,6 +70,8 @@ from robot_sim_orders import CELLS, grpc
 NO_WORK_S = 60
 WAITING = "DevicesAnswer"
 NO_ANSWER = "DEVICE_NO_ANSWER_AT_BOOT"
+SELF_TEST = "SafetySelfTest"
+SELF_TEST_FAILED = "SAFETY_SELF_TEST_FAILED"
 UNCONFIRMED = "BRAKE_REENGAGE_UNCONFIRMED"
 RELEASE_TEST = "BrakeReleaseTest"
 # How far a robot goes from where it left start-up before it has driven away, m.
@@ -104,6 +106,8 @@ class Robot:
         self.statuses: list[str] = []
         self.frame: dict = {}
         self.alarms: set[str] = set()
+        # Each alarm's grade as a frame last showed it standing.
+        self.grades: dict[str, str] = {}
         # The brake release test's step each time it changed, after start-up too:
         # an unconfirmed test turns passed once a later release and engage are seen.
         self.release_states: list[str] = []
@@ -172,8 +176,9 @@ class Robot:
                     self.task_while_starting.append(now)
         if self.robot_id is None:
             return
-        self.alarms = {a.get("code") for a in frame.get("alarms", [])
-                       if a.get("source") in (self.robot_id, self.serial)}
+        mine = [a for a in frame.get("alarms", []) if a.get("source") in (self.robot_id, self.serial)]
+        self.alarms = {a.get("code") for a in mine}
+        self.grades.update((a.get("code"), a.get("grade")) for a in mine)
         if UNCONFIRMED in self.alarms and self.unconfirmed_seen_at is None:
             self.unconfirmed_seen_at = now
         if self.unconfirmed_seen_at is not None and self.unconfirmed_gone_at is None \
@@ -240,8 +245,14 @@ def judge(robot: Robot) -> list[str]:
             failed.append(f"{NO_ANSWER} never raised")
         if NO_ANSWER not in robot.standing():
             failed.append(f"{NO_ANSWER} not standing at the end (the late answer cleared it?)")
-    if robot.kind == "self_test_fails" and not robot.raised:
-        failed.append("no alarm raised")
+    if robot.kind == "self_test_fails":
+        end = (robot.finished_check or {}).get(SELF_TEST)
+        if end != ("Failed", SELF_TEST_FAILED):
+            failed.append(f"start-up check ended its {SELF_TEST} as {end}, not failed")
+        if SELF_TEST_FAILED not in robot.raised:
+            failed.append(f"{SELF_TEST_FAILED} never raised")
+        elif robot.grades.get(SELF_TEST_FAILED) != "Critical":
+            failed.append(f"{SELF_TEST_FAILED} graded {robot.grades.get(SELF_TEST_FAILED)}, not Critical")
     if robot.kind in ("brake_unconfirmed", "brake_tested"):
         if robot.started_at is None:
             failed.append("never left start-up")
