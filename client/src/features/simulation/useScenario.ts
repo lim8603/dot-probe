@@ -8,6 +8,28 @@ export type SimulationJob = components['schemas']['SimulationJob'];
 export type SimulationReservation = components['schemas']['SimulationReservation'];
 export type UpsertReservation = components['schemas']['UpsertSimulationReservation'];
 
+/**
+ * A stored row as its own save body. PUT replaces the whole row, so a change to one field sends
+ * every other field back as it was, the ones no screen edits (`steps`, `extra_json`, `limit`)
+ * included; leaving them out would delete them. `position: null` keeps the row where it is.
+ */
+export function bodyOf(row: SimulationReservation): UpsertReservation {
+  return {
+    name: row.name,
+    origin: row.origin,
+    destination: row.destination,
+    payload_type: row.payload_type,
+    period_secs: row.period_secs,
+    jitter_secs: row.jitter_secs,
+    priority: row.priority,
+    paused: row.paused,
+    limit: row.limit ?? null,
+    extra_json: row.extra_json ?? null,
+    steps: row.steps ?? [],
+    position: null,
+  };
+}
+
 export interface ScenarioState {
   /** Active job of the bound solution; the first row added creates one when absent. */
   job: SimulationJob | null;
