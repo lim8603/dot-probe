@@ -817,6 +817,36 @@ mod writer_tests {
             }
         }
     }
+
+    /// Wraps `clock` to count the readings taken from it.
+    ///
+    /// The writer anchors on its first reading and prunes at startup before
+    /// its second, so a test that moves the clock waits for two readings
+    /// first; otherwise the move can land before the anchor and become it.
+    fn counted(
+        clock: impl Fn() -> Now + Send + 'static,
+    ) -> (impl Fn() -> Now + Send + 'static, Arc<AtomicU64>) {
+        let reads = Arc::new(AtomicU64::new(0));
+        let r = Arc::clone(&reads);
+        let read = move || {
+            let now = clock();
+            r.fetch_add(1, Ordering::Release);
+            now
+        };
+        (read, reads)
+    }
+
+    /// Waits until `reads` reaches `n`, failing the test after five seconds.
+    fn wait_for_reads(reads: &AtomicU64, n: u64) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while reads.load(Ordering::Acquire) < n {
+            assert!(
+                Instant::now() < deadline,
+                "the writer never read its clock {n} times"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
     use std::sync::Arc;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{Duration, Instant};
@@ -906,14 +936,16 @@ mod writer_tests {
         // the startup sweep keeps both rows — proving the later drop is the idle
         // periodic prune, not startup. prune_interval 0 → every wake re-checks.
         let clock = Arc::new(AtomicU64::new(10_000));
+        let (read, reads) = counted(steady(&clock));
         let _handle = spawn_with(
             &path,
             Arc::new(AtomicU64::new(50_000)),
             Duration::from_millis(10),
             0,
-            steady(&clock),
+            read,
         )
         .unwrap();
+        wait_for_reads(&reads, 2);
         assert_eq!(
             wait_for_count(&path, 2),
             2,
@@ -941,17 +973,19 @@ mod writer_tests {
         }
         let wall = Arc::new(AtomicU64::new(100_000));
         let w = Arc::clone(&wall);
+        let (read, reads) = counted(move || Now {
+            wall_ms: w.load(Ordering::Relaxed),
+            mono_ms: 100_000,
+        });
         let _handle = spawn_with(
             &path,
             Arc::new(AtomicU64::new(3_600_000)),
             Duration::from_millis(10),
             0,
-            move || Now {
-                wall_ms: w.load(Ordering::Relaxed),
-                mono_ms: 100_000,
-            },
+            read,
         )
         .unwrap();
+        wait_for_reads(&reads, 2);
         assert_eq!(wait_for_count(&path, 2), 2);
         wall.store(100_000 + 86_400_000, Ordering::Relaxed);
         std::thread::sleep(Duration::from_millis(200));
