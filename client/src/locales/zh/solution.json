@@ -846,7 +846,13 @@
     "readOnly": "只读",
     "readOnlyBanner": "只读 — 没有编辑权限",
     "note": {
-      "empty": "前缀为空时无法保存"
+      "prefixEmpty": "前缀为空时无法保存",
+      "serverNameEmpty": "服务器名称不能为空",
+      "serverNameLong": "服务器名称最多 {{max}} 个字符",
+      "ratio": "充电桩比例必须是 0 – 100 之间的数字",
+      "ntpEmpty": "使用外部 NTP 时请至少添加一个地址",
+      "tolerance": "容差必须是 1 – 3,600,000 ms 之间的整数",
+      "toleranceOrder": "警告阈值必须小于错误阈值"
     },
     "batchPrefix": {
       "title": "批量添加前缀默认值",
@@ -863,6 +869,48 @@
     "preview": "例如 {{sample}}",
     "save": "保存",
     "saved": "设置已保存。",
+    "category": {
+      "label": "设置分类",
+      "general": "常规",
+      "clock": "时间同步",
+      "badge": {
+        "warn": "警告主机 {{count}} 台",
+        "error": "错误 · 警告主机 {{count}} 台"
+      }
+    },
+    "server": {
+      "title": "本服务器",
+      "name": "服务器名称",
+      "namePlaceholder": "例：probe-sol-01"
+    },
+    "clock": {
+      "readFailed": "无法读取主机时钟：{{detail}}",
+      "source": {
+        "title": "时间基准",
+        "ntp": "外部 NTP",
+        "self": "本服务器时钟",
+        "reference": "基准",
+        "noReference": "无外部基准"
+      },
+      "ntp": {
+        "label": "NTP 地址（{{count}} / {{max}}）",
+        "placeholder": "输入地址后按 Enter",
+        "add": "添加 NTP 地址",
+        "refused": {
+          "empty": "请输入地址",
+          "space": "地址中不能有空格",
+          "duplicate": "该地址已存在",
+          "full": "最多 {{max}} 个地址"
+        }
+      },
+      "tolerance": {
+        "title": "容差",
+        "warnMs": "警告",
+        "errorMs": "错误",
+        "range": "1 – {{max}} ms 之间的整数",
+        "order": "必须大于警告阈值"
+      }
+    },
     "validation": {
       "required": "此项为必填项"
     }
@@ -2916,6 +2964,18 @@
           "s5": {
             "title": "晋级门禁比例",
             "body": "「充电器与机器人比例」是晋级门禁充电器检查使用的值。充电器数少于 ⌈比例 × 分配机器人数⌉ 时记录为提示，不阻止晋级。 默认 30% 源自现场经验：70% 的机器人持续工作，其余 30% 可同时充电。"
+          },
+          "s6": {
+            "title": "服务器名称",
+            "body": "其他 Solution 服务器扫描现场时，以此名称显示在本服务器注册的主机。不能为空，最多 80 个字符。"
+          },
+          "s7": {
+            "title": "时间基准",
+            "body": "选「外部 NTP」时本服务器主机跟随所填写的现场 NTP 地址（最多 8 个）；选「本服务器时钟」时以自身时钟为基准。无论哪种，本服务器都为其管理的主机提供时间。没有外部基准时会一直显示。"
+          },
+          "s8": {
+            "title": "容差",
+            "body": "主机时钟与本服务器时钟相差达到警告阈值记为警告，达到错误阈值记为错误，从下一次测量（一分钟内）起生效。「时间同步」上的数字是警告或错误的主机数。"
           }
         }
       }

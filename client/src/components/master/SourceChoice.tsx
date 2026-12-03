@@ -1,4 +1,5 @@
 import { ToggleButton, ToggleButtonGroup, Tooltip } from '@mui/material';
+import { moveFocusInList } from '../keyboard';
 
 export interface SourceOption<K extends string> {
   key: K;
@@ -31,6 +32,7 @@ export default function SourceChoice<K extends string>({
       aria-label={label}
       value={value}
       onChange={(_, next: K | null) => next && onChange(next)}
+      onKeyDown={(event) => moveFocusInList(event, 'radio')?.click()}
     >
       {options.map((option) => {
         const button = (
@@ -40,6 +42,7 @@ export default function SourceChoice<K extends string>({
             role="radio"
             aria-checked={value === option.key}
             aria-pressed={undefined}
+            tabIndex={value === option.key ? 0 : -1}
           >
             {option.label}
           </ToggleButton>

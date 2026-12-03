@@ -1,0 +1,88 @@
+# The boot-check drill's robot (deploy/drills/boot_check_drill.py --run 3, TASK-206 S6):
+# a robot with release-switch brakes and an IMU that runs the brake release test at
+# start, but with no load sensor to tell it carries nothing: the test does not run,
+# BRAKE_REENGAGE_UNCONFIRMED (Warning) stands, the robot still takes work, and the
+# warning goes once its first drive away and stop release the brakes and engage
+# them again. boot-brake-tested.toml is the same robot with a conveyor that senses
+# its load. See ADR-090.
+
+[robot]
+name = "boot-brake-unconfirmed"
+control_interval_ms = 20
+
+[self_test]
+brake = "feedback"
+level_limit_deg = 2.0
+brake_release_test = true
+main_contactor = "none"
+localization_motion = "none"
+
+# The pose is simulated and always found; the roster sets where each robot starts.
+[simulation]
+level = "localization"
+
+[algorithms.localization]
+type = "reflector"
+
+[algorithms.navigation]
+type = "stub"
+
+[algorithms.perception]
+type = "stub"
+
+[[devices]]
+id = "battery_main"
+type = "virtual_battery"
+initial_soc = 0.85
+drain_per_cycle = 0.00001
+idle_drain_per_cycle = 0.000001
+full_draw_mps = 1.5
+
+# The protective-stop device: E-Stop, fields and field sets; its self test passes.
+[[devices]]
+id = "scanner_front"
+type = "virtual_safety_scanner"
+
+[[devices]]
+id = "operating_switch"
+type = "virtual_operating_switch"
+position = "automatic"
+
+# One brake per drive wheel with release switches: held standing, released to drive.
+[[devices]]
+id = "brake"
+type = "virtual_brake"
+brakes = 2
+transition_cycles = 2
+
+# Level and still: the release test reads the robot's stand from it.
+[[devices]]
+id = "imu"
+type = "virtual_imu"
+
+[safety_fields]
+speed_guard = "software"
+
+[safety_fields.sizing]
+reaction_s = 0.3
+brake_decel_mps2 = 1.0
+supplement_m = 0.15
+obstacle_speed_mps = 0.0
+warning_reaction_s = 0.15
+normal_decel_mps2 = 0.5
+creep_speed_mps = 0.3
+min_band_m = 0.3
+max_reach_m = 10.0
+max_warnings = 10
+
+[[safety_fields.sets]]
+id = 0
+max_speed_mps = 0.3
+protective_m = 0.3
+situations = ["standing", "reverse", "rotate"]
+
+[[safety_fields.sets]]
+id = 1
+max_speed_mps = 0.8
+protective_m = 0.75
+situations = ["forward"]

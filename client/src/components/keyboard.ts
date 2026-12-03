@@ -11,27 +11,34 @@ export const FOCUS_RING = {
   '&:focus-visible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: -2 },
 } as const;
 
+const LIST_KEYS = ['ArrowDown', 'ArrowUp', 'Home', 'End'];
+
 /**
  * Arrow-key movement among the items of a radio group or list box, so the group needs one tab stop
  * rather than one per row. Put it on the group's `onKeyDown`.
  *
- * Down and Up move one item, Home and End to the ends; items marked `aria-disabled` are skipped.
- * Returns the item focus moved to, or null when the key is not one of these.
+ * Down and Up move one item, Home and End to the ends; in a radio group Right and Left move too, as a
+ * row of choices is a radio group as well. Disabled items are skipped. Returns the item focus moved
+ * to, or null when the key is not one of these.
  */
 export function moveFocusInList(event: KeyboardEvent<HTMLElement>, itemRole: 'radio' | 'option'): HTMLElement | null {
-  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return null;
+  const keys = itemRole === 'radio' ? [...LIST_KEYS, 'ArrowRight', 'ArrowLeft'] : LIST_KEYS;
+  if (!keys.includes(event.key)) return null;
   const items = Array.from(
-    event.currentTarget.querySelectorAll<HTMLElement>(`[role="${itemRole}"]:not([aria-disabled="true"])`),
+    event.currentTarget.querySelectorAll<HTMLElement>(
+      `[role="${itemRole}"]:not([aria-disabled="true"]):not(:disabled)`,
+    ),
   );
   if (items.length === 0) return null;
   event.preventDefault();
   const at = items.indexOf(document.activeElement as HTMLElement);
+  const forward = event.key === 'ArrowDown' || event.key === 'ArrowRight';
   const next =
     event.key === 'Home'
       ? 0
       : event.key === 'End'
         ? items.length - 1
-        : event.key === 'ArrowDown'
+        : forward
           ? Math.min(items.length - 1, at + 1)
           : Math.max(0, at - 1);
   items[next].focus();

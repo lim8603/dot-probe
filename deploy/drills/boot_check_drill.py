@@ -18,6 +18,23 @@ runs a model under deploy/robot-sim that makes its start go one way:
                                                  not clear, and no work
            CONDUIT-02 boot-self-test-fails.toml (c) its scanner fails its self
                                                  test: a fault and no work
+  --run 3  CONDUIT-01 boot-brake-unconfirmed.toml (d) no load sensor, so its brake
+                                                 release test does not run:
+                                                 BRAKE_REENGAGE_UNCONFIRMED stands
+                                                 as a warning, it still takes a
+                                                 move, and the warning goes once
+                                                 that drive releases the brakes
+                                                 and its stop engages them again
+           CONDUIT-02 boot-brake-tested.toml (d) the same robot with a load
+                                                 sensor: its brakes release and
+                                                 engage again at start, and the
+                                                 warning is never raised
+
+Run 3 orders CONDUIT-01 a move, pinned to it, from its start node N1 to the hub
+CH the seed's -CurveDrill adds: a move never goes into a dock, and without it the
+seed's only other node is N3, where CONDUIT-02 stands with no work. A robot
+started on a link facing across it stays stranded there, so the move starts at a
+node.
 
 A reset that runs the same check again is a new process: robot-sim refuses a
 system reset, so a run is repeated by starting the stack again. Each run starts
@@ -28,9 +45,16 @@ is checked first:
   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol -RobotModels boot-normal.toml,boot-slow-device.toml
   python deploy/drills/boot_check_drill.py --run 1
 
+and run 3 on the seed with -CurveDrill applied:
+
+  powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol -RobotModels boot-brake-unconfirmed.toml,boot-brake-tested.toml
+  python deploy/drills/boot_check_drill.py --run 3
+
 The drill reads the fleet's frames (Redis) from --since back (the stack's start;
 120 s ago by default), orders a pick and a drop per cell, and watches each robot
-until its expectations are settled. Exit 0 = every expectation held.
+until its expectations are settled. However it ends, it cancels every order it
+took and waits a minute for each to end. Exit 0 = every order was taken and
+ended, and every expectation held.
 """
 
 import argparse
@@ -46,10 +70,19 @@ from robot_sim_orders import CELLS, grpc
 NO_WORK_S = 60
 WAITING = "DevicesAnswer"
 NO_ANSWER = "DEVICE_NO_ANSWER_AT_BOOT"
+SELF_TEST = "SafetySelfTest"
+SELF_TEST_FAILED = "SAFETY_SELF_TEST_FAILED"
+UNCONFIRMED = "BRAKE_REENGAGE_UNCONFIRMED"
+RELEASE_TEST = "BrakeReleaseTest"
+# How far a robot goes from where it left start-up before it has driven away, m.
+MOVED_M = 0.5
+# The node run 3's move goes to.
+MOVE_TO = "CH"
 
 RUNS = {
     1: {"CONDUIT-01": "normal", "CONDUIT-02": "slow"},
     2: {"CONDUIT-01": "dead", "CONDUIT-02": "self_test_fails"},
+    3: {"CONDUIT-01": "brake_unconfirmed", "CONDUIT-02": "brake_tested"},
 }
 
 
@@ -73,6 +106,16 @@ class Robot:
         self.statuses: list[str] = []
         self.frame: dict = {}
         self.alarms: set[str] = set()
+        # Each alarm's grade as a frame last showed it standing.
+        self.grades: dict[str, str] = {}
+        # The brake release test's step each time it changed, after start-up too:
+        # an unconfirmed test turns passed once a later release and engage are seen.
+        self.release_states: list[str] = []
+        self.left_from = None
+        self.moved_at = None
+        self.stopped_at = None
+        self.unconfirmed_seen_at = None
+        self.unconfirmed_gone_at = None
 
     def starting(self, robot: dict) -> bool:
         check = robot.get("self_check") or {}
@@ -80,7 +123,11 @@ class Robot:
         return robot.get("run_state") == "Initializing" or boot_open
 
     def take(self, frame: dict, now: float) -> None:
-        for robot in frame.get("robots", []):
+        # The stream carries the fleet's alarm, order and mission records between
+        # its frames; only a frame says what stands.
+        if "robots" not in frame:
+            return
+        for robot in frame["robots"]:
             if robot.get("serial_number") != self.serial:
                 continue
             status = robot.get("status")
@@ -105,10 +152,23 @@ class Robot:
                 if check.get("finished") and self.finished_check is None:
                     self.finished_check = {s.get("item"): (s.get("state"), s.get("code"))
                                            for s in check.get("steps", [])}
+            for step in check.get("steps", []):
+                if step.get("item") == RELEASE_TEST and \
+                        (not self.release_states or self.release_states[-1] != step.get("state")):
+                    self.release_states.append(step.get("state"))
             if self.starting(robot):
                 self.starting_until = now
             elif self.started_at is None and robot.get("run_state") not in (None, "Initializing"):
                 self.started_at = now
+                self.left_from = (robot.get("x"), robot.get("y"))
+            if self.left_from is not None and None not in self.left_from:
+                away = ((robot.get("x", 0) - self.left_from[0]) ** 2
+                        + (robot.get("y", 0) - self.left_from[1]) ** 2) ** 0.5
+                if self.moved_at is None and away > MOVED_M:
+                    self.moved_at = now
+                elif self.moved_at is not None and self.stopped_at is None \
+                        and robot.get("run_state") == "Idle" and not robot.get("current_task"):
+                    self.stopped_at = now
             if robot.get("current_task"):
                 if self.task_at is None:
                     self.task_at = now
@@ -116,8 +176,14 @@ class Robot:
                     self.task_while_starting.append(now)
         if self.robot_id is None:
             return
-        self.alarms = {a.get("code") for a in frame.get("alarms", [])
-                       if a.get("source") in (self.robot_id, self.serial)}
+        mine = [a for a in frame.get("alarms", []) if a.get("source") in (self.robot_id, self.serial)]
+        self.alarms = {a.get("code") for a in mine}
+        self.grades.update((a.get("code"), a.get("grade")) for a in mine)
+        if UNCONFIRMED in self.alarms and self.unconfirmed_seen_at is None:
+            self.unconfirmed_seen_at = now
+        if self.unconfirmed_seen_at is not None and self.unconfirmed_gone_at is None \
+                and UNCONFIRMED not in self.alarms:
+            self.unconfirmed_gone_at = now
         for event in frame.get("events", []):
             if event.get("robot_id") not in (self.robot_id, self.serial):
                 continue
@@ -136,6 +202,12 @@ def settled(robot: Robot, now: float) -> bool:
         return robot.task_at is not None
     if robot.kind == "slow":
         return robot.started_at is not None and (robot.task_at is not None or now - robot.started_at > 30)
+    if robot.kind == "brake_unconfirmed":
+        # A few seconds past its stop, so a warning that comes back is seen.
+        return robot.stopped_at is not None and robot.unconfirmed_gone_at is not None \
+            and now - max(robot.stopped_at, robot.unconfirmed_gone_at) > 5
+    if robot.kind == "brake_tested":
+        return robot.started_at is not None and now - robot.started_at > 15
     return robot.first_seen is not None and now - robot.first_seen > NO_WORK_S
 
 
@@ -173,9 +245,60 @@ def judge(robot: Robot) -> list[str]:
             failed.append(f"{NO_ANSWER} never raised")
         if NO_ANSWER not in robot.standing():
             failed.append(f"{NO_ANSWER} not standing at the end (the late answer cleared it?)")
-    if robot.kind == "self_test_fails" and not robot.raised:
-        failed.append("no alarm raised")
+    if robot.kind == "self_test_fails":
+        end = (robot.finished_check or {}).get(SELF_TEST)
+        if end != ("Failed", SELF_TEST_FAILED):
+            failed.append(f"start-up check ended its {SELF_TEST} as {end}, not failed")
+        if SELF_TEST_FAILED not in robot.raised:
+            failed.append(f"{SELF_TEST_FAILED} never raised")
+        elif robot.grades.get(SELF_TEST_FAILED) != "Critical":
+            failed.append(f"{SELF_TEST_FAILED} graded {robot.grades.get(SELF_TEST_FAILED)}, not Critical")
+    if robot.kind in ("brake_unconfirmed", "brake_tested"):
+        if robot.started_at is None:
+            failed.append("never left start-up")
+        if robot.frame.get("status") == "Fault" or "Fault" in robot.statuses:
+            failed.append(f"faulted: statuses {robot.statuses}")
+    if robot.kind == "brake_unconfirmed":
+        end = (robot.finished_check or {}).get(RELEASE_TEST)
+        if end != ("Unconfirmed", UNCONFIRMED):
+            failed.append(f"start-up check ended its {RELEASE_TEST} as {end}, not unconfirmed")
+        if robot.unconfirmed_seen_at is None:
+            failed.append(f"{UNCONFIRMED} never standing")
+        elif robot.moved_at is not None and robot.unconfirmed_seen_at > robot.moved_at:
+            failed.append(f"{UNCONFIRMED} first standing at {robot.unconfirmed_seen_at:.1f} s, after it drove away")
+        if robot.task_at is None:
+            failed.append("never took the move with the warning standing")
+        if robot.moved_at is None:
+            failed.append("never drove away")
+        if robot.stopped_at is None:
+            failed.append("never stopped after driving away")
+        if robot.unconfirmed_gone_at is None:
+            failed.append(f"{UNCONFIRMED} still standing at the end")
+        elif robot.moved_at is not None and robot.unconfirmed_gone_at < robot.moved_at:
+            failed.append(f"{UNCONFIRMED} gone at {robot.unconfirmed_gone_at:.1f} s, before it drove away")
+        elif UNCONFIRMED in robot.standing():
+            failed.append(f"{UNCONFIRMED} standing again at the end")
+        if robot.release_states[-1:] != ["Passed"]:
+            failed.append(f"{RELEASE_TEST} went {robot.release_states}, not on to Passed")
+    if robot.kind == "brake_tested":
+        end = (robot.finished_check or {}).get(RELEASE_TEST)
+        if end is None or end[0] != "Passed":
+            failed.append(f"start-up check ended its {RELEASE_TEST} as {end}, not passed")
+        if UNCONFIRMED in robot.raised or robot.unconfirmed_seen_at is not None:
+            failed.append(f"{UNCONFIRMED} raised")
     return failed
+
+
+def orders(run: int) -> list[tuple[dict, str]]:
+    """What the drill orders in `run`, each with how it is told."""
+    if run == 3:
+        return [({"kind": "ORDER_KIND_MOVE", "dest_zone_id": MOVE_TO, "robot": "CONDUIT-01"},
+                 f"move CONDUIT-01 to {MOVE_TO}")]
+    return [({"source_zone_id": cell["pick"], "dest_zone_id": cell["drop"],
+              "payload_type": "drill-pallet",
+              "steps": [{"kind": "STEP_PICK", "target": cell["pick"]},
+                        {"kind": "STEP_DROP", "target": cell["drop"]}]},
+             f"pick {cell['pick']}, drop {cell['drop']}") for cell in CELLS]
 
 
 def main() -> int:
@@ -200,28 +323,84 @@ def main() -> int:
     left = http("GET", f"{FLEET_HTTP}/missions/held", token()) or []
     if left:
         sys.exit(f"FAIL: {len(left)} mission(s) held from before: settle them, then run again")
-    submitted = []
-    for cell in CELLS:
-        answer = grpc("SubmitOrder", {
-            "order_source": "MES",
-            "envelope": {"message_id": str(uuid.uuid4())},
-            "source_zone_id": cell["pick"], "dest_zone_id": cell["drop"],
-            "payload_type": "drill-pallet",
-            "steps": [{"kind": "STEP_PICK", "target": cell["pick"]},
-                      {"kind": "STEP_DROP", "target": cell["drop"]}],
-        })
-        if not answer.get("success"):
-            sys.exit(f"FAIL: order {cell['pick']} -> {cell['drop']} refused: {answer}")
-        submitted.append(answer["orderId"])
-        say(f"order {answer['orderId']}: pick {cell['pick']}, drop {cell['drop']}")
+    submitted: list[str] = []
+    try:
+        for body, told in orders(args.run):
+            answer = grpc("SubmitOrder", {
+                "order_source": "MES",
+                "envelope": {"message_id": str(uuid.uuid4())},
+                **body,
+            })
+            if not answer.get("success"):
+                print(f"FAIL: order ({told}) refused: {answer}")
+                return 1
+            submitted.append(answer["orderId"])
+            say(f"order {answer['orderId']}: {told}")
+        watch(robots, stream, started, args.timeout, say)
+    finally:
+        # Its orders end with the drill however it ends, so the next run starts
+        # with none of them open: a stack stopped under one leaves its mission held.
+        left_open = close(submitted)
+        if left_open:
+            print(f"FAIL: its orders still open a minute after the cancel: {left_open}")
+    if left_open:
+        return 1
 
-    deadline = started + args.timeout
+    failed = 0
+    for robot in robots.values():
+        print(f"{robot.serial} ({robot.kind}): steps {dict((k, sorted(v)) for k, v in robot.steps_seen.items())} "
+              f"waiting for {sorted(robot.waiting_for)} · statuses {robot.statuses} · raised {sorted(robot.raised)}"
+              f" · {RELEASE_TEST} {robot.release_states}")
+        for what in judge(robot):
+            failed += 1
+            print(f"FAIL {robot.serial} ({robot.kind}): {what}")
+    print("PASS" if failed == 0 else f"{failed} failed")
+    return 0 if failed == 0 else 1
+
+
+def close(taken: list[str]) -> dict[str, str | None]:
+    """Cancels each of the orders `taken` and waits a minute for all to end; returns the
+    ones still open by their state, none when every one ended. A cancel that
+    fails leaves its order to be read as still open."""
+    for order in taken:
+        try:
+            grpc("CancelOrder", {"envelope": {"message_id": str(uuid.uuid4())}, "external_id": order})
+        except Exception as e:  # noqa: BLE001 - every order is still cancelled and read
+            print(f"cancel of {order} failed: {e}")
+    open_until = time.monotonic() + 60
+    while True:
+        left = {}
+        for order in taken:
+            try:
+                state = grpc("GetOrderStatus", {"order_id": order}).get("state")
+            except Exception:  # noqa: BLE001 - an unread state counts as open
+                state = None
+            if state in ("ORDER_RECEIVED", "ORDER_PROCESSING", None):
+                left[order] = state
+        if not left or time.monotonic() >= open_until:
+            return left
+        time.sleep(1)
+
+
+def watch(robots: dict[str, Robot], stream: Stream, started: float, timeout: float, say) -> None:
+    """Reads the fleet's frames into `robots` until each has settled or `timeout`
+    s have passed since `started` (monotonic, s), saying what changes."""
+    deadline = started + timeout
     while time.monotonic() < deadline:
         now = time.monotonic() - started
         for frame in stream.frames():
             for robot in robots.values():
-                before = (robot.started_at, robot.task_at, set(robot.raised), len(robot.statuses))
+                before = (robot.started_at, robot.task_at, set(robot.raised), len(robot.statuses),
+                          robot.moved_at, robot.stopped_at, robot.unconfirmed_gone_at, len(robot.release_states))
                 robot.take(frame, now)
+                if robot.moved_at != before[4]:
+                    say(f"{robot.serial} drove away")
+                if robot.stopped_at != before[5]:
+                    say(f"{robot.serial} stopped at ({robot.frame.get('x'):.2f}, {robot.frame.get('y'):.2f})")
+                if robot.unconfirmed_gone_at != before[6]:
+                    say(f"{robot.serial} {UNCONFIRMED} gone")
+                if len(robot.release_states) != before[7]:
+                    say(f"{robot.serial} {RELEASE_TEST} {robot.release_states[-1]}")
                 if robot.started_at != before[0]:
                     say(f"{robot.serial} left start-up")
                 if robot.task_at != before[1]:
@@ -233,29 +412,6 @@ def main() -> int:
         if all(settled(robot, now) for robot in robots.values()):
             break
         time.sleep(0.5)
-
-    # Its orders end with the drill, so the next run starts with none of them open:
-    # a stack stopped under one leaves its mission held.
-    for order in submitted:
-        grpc("CancelOrder", {"envelope": {"message_id": str(uuid.uuid4())}, "external_id": order})
-    open_until = time.monotonic() + 60
-    while time.monotonic() < open_until:
-        states = [grpc("GetOrderStatus", {"order_id": order}).get("state") for order in submitted]
-        if all(state not in ("ORDER_RECEIVED", "ORDER_PROCESSING", None) for state in states):
-            break
-        time.sleep(1)
-    else:
-        print(f"its orders still open a minute after the cancel: {states}")
-
-    failed = 0
-    for robot in robots.values():
-        print(f"{robot.serial} ({robot.kind}): steps {dict((k, sorted(v)) for k, v in robot.steps_seen.items())} "
-              f"waiting for {sorted(robot.waiting_for)} · statuses {robot.statuses} · raised {sorted(robot.raised)}")
-        for what in judge(robot):
-            failed += 1
-            print(f"FAIL {robot.serial} ({robot.kind}): {what}")
-    print("PASS" if failed == 0 else f"{failed} failed")
-    return 0 if failed == 0 else 1
 
 
 if __name__ == "__main__":
