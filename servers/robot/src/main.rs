@@ -487,13 +487,13 @@ async fn serve(
     Ok(())
 }
 
-/// How long a process ending for a system reset waits for its fleet link to send a
-/// frame that says so; a link off its broker sends none.
+/// How long a process ending for a system reset waits for its fleet link's broker to
+/// have a frame that says so; a link off its broker sends none.
 const ENDING_TOLD_WAIT: Duration = Duration::from_secs(1);
 
-/// Waits up to [`ENDING_TOLD_WAIT`] for the fleet link, when the robot has one, to
-/// send a state frame saying the robot ends for a system reset, so the frame its
-/// fleet hears last tells why it went silent. Without it the fleet still raises
+/// Waits up to [`ENDING_TOLD_WAIT`] for the fleet link's broker, when the robot has
+/// a link, to have a state frame saying the robot ends for a system reset, so the
+/// frame its fleet hears last tells why it went silent. Without it the fleet still raises
 /// the robot's lost link.
 async fn told_ending(told: Option<tokio::sync::watch::Receiver<bool>>) {
     let Some(mut told) = told else {
