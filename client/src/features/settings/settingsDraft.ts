@@ -81,8 +81,11 @@ export function draftOf(values: Record<string, unknown>, clocks: HostClocks | nu
 const sameList = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((s, i) => s === b[i]);
 
 /**
- * The settings to write, in the order they are sent: the NTP servers go before the source, so a
- * switch to `ntp` never names an empty or stale list.
+ * The settings to write, in the order they are sent.
+ *
+ * They land one PUT at a time and a failed one stops the rest, so every prefix of the list must
+ * leave settings the server can run on. Turning NTP on writes the servers before the source and
+ * turning it off writes the source first, so `ntp` never names an empty or stale list.
  */
 export function changesOf(draft: SettingsDraft, base: SettingsDraft): Array<{ key: string; value: unknown }> {
   const out: Array<{ key: string; value: unknown }> = [];
@@ -95,15 +98,20 @@ export function changesOf(draft: SettingsDraft, base: SettingsDraft): Array<{ ke
     const ratio = draftToRatio(draft.ratio);
     if (ratio !== null) out.push({ key: SETTING_KEYS.gateChargerRatio, value: ratio });
   }
-  if (!sameList(draft.ntpServers, base.ntpServers)) out.push({ key: SETTING_KEYS.clockNtpServers, value: draft.ntpServers });
-  if (draft.source !== base.source) out.push({ key: SETTING_KEYS.clockSource, value: draft.source });
-  for (const [key, typed, was] of [
-    [SETTING_KEYS.clockWarnMs, draft.warnMs, base.warnMs],
-    [SETTING_KEYS.clockErrorMs, draft.errorMs, base.errorMs],
-  ] as const) {
-    const ms = toleranceOf(typed);
-    if (typed !== was && ms !== null) out.push({ key, value: ms });
-  }
+  const list = sameList(draft.ntpServers, base.ntpServers)
+    ? []
+    : [{ key: SETTING_KEYS.clockNtpServers, value: draft.ntpServers }];
+  const source = draft.source === base.source ? [] : [{ key: SETTING_KEYS.clockSource, value: draft.source }];
+  out.push(...(draft.source === 'ntp' ? [...list, ...source] : [...source, ...list]));
+  const warn = toleranceOf(draft.warnMs);
+  const error = toleranceOf(draft.errorMs);
+  const warnWrite = draft.warnMs !== base.warnMs && warn !== null ? [{ key: SETTING_KEYS.clockWarnMs, value: warn }] : [];
+  const errorWrite =
+    draft.errorMs !== base.errorMs && error !== null ? [{ key: SETTING_KEYS.clockErrorMs, value: error }] : [];
+  // The warning goes first unless it would reach the error still stored; then the error moves up first.
+  const storedError = toleranceOf(base.errorMs);
+  const errorFirst = warn !== null && storedError !== null && warn >= storedError;
+  out.push(...(errorFirst ? [...errorWrite, ...warnWrite] : [...warnWrite, ...errorWrite]));
   return out;
 }
 

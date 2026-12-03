@@ -131,3 +131,81 @@ test('time sync sits in its own category: the source, the NTP servers and the to
     await restore();
   }
 });
+
+type Clocks = { source: string; ntp_servers: string[]; warn_ms: number; error_ms: number };
+
+/**
+ * Settings are written one PUT at a time. With the second clock PUT refused, what the first one
+ * left must still be a pair the server can run on: no outside NTP naming no server, and no
+ * warning at or past the error.
+ */
+test('a save cut after its first clock write leaves the clock settings consistent', async ({ page, request }) => {
+  const token = await apiToken(request);
+  const auth = { headers: { Authorization: `Bearer ${token}` } };
+  const put = (key: string, value: unknown) => request.put(`/api/v1/settings/${key}`, { ...auth, data: { value } });
+  const read = async () => (await (await request.get('/api/v1/host-clocks', auth)).json()) as Clocks;
+  const restore = async () => {
+    await put('clock.source', 'self');
+    await put('clock.ntp_servers', []);
+    await put('clock.warn_ms', 1000);
+    await put('clock.error_ms', 5000);
+  };
+  let clockPuts = 0;
+  await page.route('**/api/v1/settings/clock.*', async (route) => {
+    if (route.request().method() === 'PUT' && ++clockPuts === 2) {
+      await route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"e2e refusal"}' });
+      return;
+    }
+    await route.continue();
+  });
+  await restore();
+
+  try {
+    // Outside NTP with one server, turned to this server's clock with the server taken out.
+    await put('clock.ntp_servers', ['10.0.0.1']);
+    await put('clock.source', 'ntp');
+    await page.goto('/settings?tab=clock');
+    await page.locator('[data-settings-ntp-server="10.0.0.1"] .MuiChip-deleteIcon').click();
+    await page.getByRole('radio', { name: '이 서버 시계' }).click();
+    await page.getByRole('button', { name: '저장' }).click();
+    await expect(page.getByText(/요청이 실패했습니다/)).toBeVisible();
+    const afterSource = await read();
+    expect({ source: afterSource.source, none: afterSource.ntp_servers.length === 0 }).not.toEqual({
+      source: 'ntp',
+      none: true,
+    });
+
+    // Both tolerances raised, the new warning past the old error.
+    await restore();
+    clockPuts = 0;
+    await page.goto('/settings?tab=clock');
+    await page.getByRole('textbox', { name: '경고' }).fill('6000');
+    await page.getByRole('textbox', { name: '오류' }).fill('10000');
+    await page.getByRole('button', { name: '저장' }).click();
+    await expect(page.getByText(/요청이 실패했습니다/)).toBeVisible();
+    const afterTolerance = await read();
+    expect(afterTolerance.warn_ms).toBeLessThan(afterTolerance.error_ms);
+  } finally {
+    await page.unroute('**/api/v1/settings/clock.*');
+    await restore();
+  }
+});
+
+test('the time source moves with the arrow keys, as a radio group does', async ({ page }) => {
+  await page.goto('/settings?tab=clock');
+  const ntp = page.getByRole('radio', { name: '외부 NTP' });
+  const self = page.getByRole('radio', { name: '이 서버 시계' });
+  // The group is one tab stop, on the picked choice.
+  const picked = (await ntp.getAttribute('aria-checked')) === 'true' ? ntp : self;
+  const other = picked === ntp ? self : ntp;
+  await expect(picked).toHaveAttribute('tabindex', '0');
+  await expect(other).toHaveAttribute('tabindex', '-1');
+
+  await picked.focus();
+  await page.keyboard.press(picked === ntp ? 'ArrowRight' : 'ArrowLeft');
+  await expect(other).toBeFocused();
+  await expect(other).toHaveAttribute('aria-checked', 'true');
+  await page.keyboard.press(picked === ntp ? 'ArrowLeft' : 'ArrowRight');
+  await expect(picked).toBeFocused();
+  await expect(picked).toHaveAttribute('aria-checked', 'true');
+});

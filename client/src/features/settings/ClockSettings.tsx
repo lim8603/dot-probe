@@ -3,6 +3,7 @@ import { Box, Chip, Stack, TextField, ToggleButton, ToggleButtonGroup, Tooltip, 
 import { alpha } from '@mui/material/styles';
 import { useTranslation } from 'react-i18next';
 import { Cancel, WarningAmber } from '../../components/icons';
+import { moveFocusInList } from '../../components/keyboard';
 import { RIGHT_INPUT } from '../../components/master/fieldStyles';
 import { unitAdornment } from '../../components/master/withUnit';
 import { MONO_FONT } from '../../theme/theme';
@@ -72,9 +73,17 @@ export default function ClockSettings({
             value={draft.source}
             disabled={readOnly}
             onChange={(_, next: ClockSource | null) => next && onChange({ source: next })}
+            onKeyDown={(event) => moveFocusInList(event, 'radio')?.click()}
           >
             {(['ntp', 'self'] as const).map((source) => (
-              <ToggleButton key={source} value={source} role="radio" aria-checked={draft.source === source} aria-pressed={undefined}>
+              <ToggleButton
+                key={source}
+                value={source}
+                role="radio"
+                aria-checked={draft.source === source}
+                aria-pressed={undefined}
+                tabIndex={draft.source === source ? 0 : -1}
+              >
                 {t(`settings.clock.source.${source}`)}
               </ToggleButton>
             ))}
