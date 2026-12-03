@@ -4,7 +4,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#519)** — S0 – S4b · S1c Done · **S5 Done(대조 #519 — 진행 단계 칸 = #327 `7fccf764` · 번역 다섯 = 세 언어 · 리셋 직후 = 관제가 초기화 중 · 고장 로봇에 일을 주지 않음 `snapshot.rs` `not_ready`)** · **S5b Done #521**(`bdb554f1` · `10f40a99` · `3000634a`) · 남음 = S6 드릴(Pulse · 패널 긴 누름 왕복 포함) · S6 드릴(Pulse) |
+| 상태 | **In Progress (#525)** — S0 – S4b · S1c Done · **S5 Done(대조 #519 — 진행 단계 칸 = #327 `7fccf764` · 번역 다섯 = 세 언어 · 리셋 직후 = 관제가 초기화 중 · 고장 로봇에 일을 주지 않음 `snapshot.rs` `not_ready`)** · **S5b Done #521**(`bdb554f1` · `10f40a99` · `3000634a`) · **S6 (가) – (라) PASS #522 · #526**(판 1 · 2 · 3 · 3 = 브레이크 재체결 미확인 경고가 첫 출발 뒤 첫 정지에서 사라짐 · merge `f50f37ca`) · 남음 = S6 패널 긴 누름 → 관제 타임라인 왕복(Pulse) · 리뷰 2026-12-03 002 R2 · R3 · R5(Pulse) |
 | 담당 | Forge + Sage · 로봇 쪽 = Pulse |
 | Milestone | MS-005 · MS-010 |
 | Intent | INT-003 |
