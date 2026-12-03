@@ -77,10 +77,10 @@ import time
 import uuid
 from collections import defaultdict
 
-from door_drill import OPEN, RobotLog
+from door_drill import RobotLog
 from drive_limits_drill import FLEET_HTTP, SOLUTION, http, token
 from pio_step_drill import Stream
-from robot_sim_orders import grpc
+from robot_sim_orders import ENDED, grpc
 
 ROBOT_SIM = "http://127.0.0.1:21111"
 NODES = {"N1": (14, 30), "N3": (14, 10), "CH": (19, 20), "N2": (18, 30), "N6": (18, 10),
@@ -356,7 +356,7 @@ def settle(w: World, orders: dict[str, str], timeout_s: float, during=None) -> d
         for name, oid in orders.items():
             if name not in ends:
                 state = grpc("GetOrderStatus", {"order_id": oid}).get("state")
-                if state not in OPEN:
+                if state in ENDED:
                     ends[name] = state
                     w.say(f"{name} {state}")
         time.sleep(0.5)
