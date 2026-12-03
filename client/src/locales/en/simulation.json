@@ -17,20 +17,17 @@
     "groupIdle": "Waiting"
   },
   "runBar": {
-    "elapsed": "Elapsed",
-    "speed": "Sim speed",
-    "nextDue": "Next publish",
-    "running": "Running",
     "stopped": "Stopped",
     "start": "Start",
     "stop": "Stop",
     "reset": "Reset",
     "controlFailed": "Control request failed",
-    "notStartedBySolution": "No solution has started this simulator yet — start one in simulation mode"
+    "notStartedBySolution": "No solution has started this simulator yet — start one in simulation mode",
+    "runningAt": "Running · {{rate}}×",
+    "elapsedAt": "Elapsed {{time}}"
   },
   "reconcile": {
     "title": "Reconciliation",
-    "hint": "Sent orders ↔ fleet",
     "published": "Published",
     "accepted": "Accepted",
     "rejected": "Rejected",
@@ -39,42 +36,53 @@
     "failed": "Failed",
     "deadline_exceeded": "Deadline exceeded",
     "inFlight": "{{count}} in flight",
-    "unreachable": "{{count}} unreachable — the request never arrived; the fleet did not judge them",
-    "orphaned": "{{count}} orders lost to a fleet restart"
+    "unreachable": "Unreachable {{count}}",
+    "orphaned": "{{count}} orders lost to a fleet restart",
+    "unreachableHint": "Not rejected by the fleet: the request never reached it"
   },
   "schedules": {
     "defaultJobName": "Default scenario",
     "title": "Reservations",
     "paused": "Paused",
-    "summary": "{{total}} reservations · {{active}} active · ~{{perHour}}/h",
     "col": {
-      "name": "Name · station",
-      "route": "From → to",
+      "name": "Reservation",
       "period": "Period",
       "next": "Next",
-      "published": "Published"
+      "action": "Actions"
     },
     "empty": {
       "title": "No reservations",
       "body": "With no reservations nothing is published — start a solution in simulation to load its scenario.",
       "boundBody": "Starting publishes nothing yet. Add a reservation row first."
     },
-    "add": "Add row",
+    "add": "Add",
     "addUnbound": "Editing opens once a solution binds this simulator — start a simulation solution.",
-    "edit": "Edit {{name}}",
-    "delete": "Delete {{name}}"
+    "delete": "Delete {{name}}",
+    "all": "All reservations",
+    "allSub": "Active {{active}} / {{total}} · {{perHour}} per hour",
+    "search": "Name · origin · destination",
+    "filter": {
+      "label": "Reservation state",
+      "all": "All",
+      "active": "Active",
+      "paused": "Paused"
+    },
+    "noMatch": "No reservation matches",
+    "foot": "Expected {{perHour}} per hour · next publish {{next}}",
+    "footIdle": "Expected {{perHour}} per hour",
+    "pause": "Pause {{name}}",
+    "resume": "Resume {{name}}"
   },
   "recent": {
-    "title": "Recent publications",
-    "count": "{{count}}",
+    "title": "Publications",
     "empty": "No orders published yet",
     "col": {
       "time": "Time",
       "order": "Order",
       "schedule": "Reservation",
-      "route": "From → to",
       "result": "Result",
-      "action": "Action"
+      "action": "Action",
+      "reason": "Reason"
     },
     "withdraw": "Cancel",
     "withdrawing": "Cancelling…",
@@ -82,6 +90,21 @@
       "forbidden": "Not permitted",
       "refused": "Fleet declined",
       "unreachable": "Fleet unreachable"
+    },
+    "filterLabel": "Result",
+    "reasonLabel": "Rejection reason",
+    "noMatch": "No publication matches",
+    "group": {
+      "all": "All",
+      "in_flight": "In progress",
+      "completed": "Completed",
+      "rejected": "Rejected",
+      "cancelled": "Cancelled",
+      "failed": "Failed",
+      "deadline_exceeded": "Deadline exceeded",
+      "exception": "Awaiting exception",
+      "unreachable": "Unreachable",
+      "orphaned": "Lost to restart"
     }
   },
   "result": {
@@ -104,7 +127,6 @@
   },
   "missionCount": "{{count}} missions",
   "reasons": {
-    "title": "By rejection reason",
     "destination_unavailable": "Destination unavailable",
     "no_route": "No route",
     "no_capable_robot": "No capable robot",
@@ -140,5 +162,27 @@
     "cancel": "Cancel",
     "save": "Save",
     "add": "Add"
+  },
+  "title": "Virtual orders",
+  "detail": {
+    "none": "None",
+    "route": "Origin → destination",
+    "period": "Period",
+    "next": "Next publish",
+    "published": "Published",
+    "limit": "Publish limit",
+    "unlimited": "Unlimited",
+    "payload": "Payload",
+    "priority": "Priority",
+    "reservations": "Reservations",
+    "active": "Active",
+    "perHour": "Expected per hour",
+    "inflow": "Inflow by destination",
+    "count": "{{count}}",
+    "stateActive": "Active",
+    "stateDone": "Finished",
+    "pause": "Pause",
+    "resume": "Resume",
+    "edit": "Edit"
   }
 }

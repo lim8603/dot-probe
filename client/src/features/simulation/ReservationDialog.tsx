@@ -11,13 +11,24 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { components } from '../../api/generated';
+import { fetchAllPages } from '../../api/pages';
+import PickOrTypeField from '../../components/master/PickOrTypeField';
+import { useOverlayDocument } from '../layout/useOverlayDocument';
 import type { SimulationReservation, UpsertReservation } from './useScenario';
 import { fs } from '../../theme/tokens';
 
+type Payload = components['schemas']['Payload'];
+
 /**
  * Add or edit dialog for a reservation row.
+ *
+ * Origin, destination and payload are picked from the solution's map (its zones and equipment,
+ * the places a transport order names) and the payload master data, each with a typed entry for a
+ * value the lists do not hold: a solution whose map is not drawn yet can still be given a
+ * reservation. A new row starts with nothing picked.
  *
  * The mock-up's job template and work instruction publish modes and the deadline are ahead
  * of the contract: `steps` is in the contract but has no editing UI yet. On edit the
@@ -26,6 +37,7 @@ import { fs } from '../../theme/tokens';
  */
 export default function ReservationDialog({
   open,
+  solutionId,
   row,
   saving,
   error,
@@ -33,6 +45,8 @@ export default function ReservationDialog({
   onClose,
 }: {
   open: boolean;
+  /** Solution whose map gives the places; nothing is read while the dialog is closed. */
+  solutionId: string | undefined;
   /** `null` adds a row. */
   row: SimulationReservation | null;
   saving: boolean;
@@ -41,6 +55,26 @@ export default function ReservationDialog({
   onClose: () => void;
 }) {
   const { t } = useTranslation('simulation');
+  const overlay = useOverlayDocument(open ? solutionId : undefined);
+  const places = useMemo(
+    () => [...overlay.doc.zones.map((z) => z.id), ...overlay.doc.equipments.map((e) => e.id)],
+    [overlay.doc],
+  );
+  const [payloads, setPayloads] = useState<string[]>([]);
+  useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    fetchAllPages<Payload>('/payloads', { sort: 'name:asc' })
+      .then((rows) => {
+        if (alive) setPayloads(rows.map((p) => p.name));
+      })
+      .catch(() => {
+        if (alive) setPayloads([]);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [open]);
   return (
     <Dialog open={open} onClose={saving ? undefined : onClose} maxWidth="sm" fullWidth>
       <DialogTitle>
@@ -53,6 +87,8 @@ export default function ReservationDialog({
       <ReservationForm
         key={open ? (row?.id ?? 'new') : 'closed'}
         row={row}
+        places={places}
+        payloads={payloads}
         saving={saving}
         error={error}
         onSave={onSave}
@@ -64,18 +100,23 @@ export default function ReservationDialog({
 
 function ReservationForm({
   row,
+  places,
+  payloads,
   saving,
   error,
   onSave,
   onClose,
 }: {
   row: SimulationReservation | null;
+  places: readonly string[];
+  payloads: readonly string[];
   saving: boolean;
   error: string | null;
   onSave: (body: UpsertReservation) => void;
   onClose: () => void;
 }) {
   const { t } = useTranslation('simulation');
+  const { t: tc } = useTranslation('common');
   const [name, setName] = useState(row?.name ?? '');
   const [origin, setOrigin] = useState(row?.origin ?? '');
   const [destination, setDestination] = useState(row?.destination ?? '');
@@ -122,18 +163,22 @@ function ReservationForm({
             onChange={(e) => setName(e.target.value)}
             autoFocus
           />
-          <Stack direction="row" sx={{ gap: 2 }}>
-            <TextField
-              fullWidth
+          <Stack direction="row" sx={{ gap: 2, alignItems: 'flex-start' }}>
+            <PickOrTypeField
               label={t('dialog.origin')}
               value={origin}
-              onChange={(e) => setOrigin(e.target.value)}
+              onChange={setOrigin}
+              options={places}
+              chooseText={tc('crud.choose')}
+              testId="reservation-origin"
             />
-            <TextField
-              fullWidth
+            <PickOrTypeField
               label={t('dialog.destination')}
               value={destination}
-              onChange={(e) => setDestination(e.target.value)}
+              onChange={setDestination}
+              options={places}
+              chooseText={tc('crud.choose')}
+              testId="reservation-destination"
             />
           </Stack>
           <Stack direction="row" sx={{ gap: 2 }}>
@@ -155,12 +200,14 @@ function ReservationForm({
               slotProps={{ htmlInput: { inputMode: 'numeric' } }}
             />
           </Stack>
-          <Stack direction="row" sx={{ gap: 2 }}>
-            <TextField
-              fullWidth
+          <Stack direction="row" sx={{ gap: 2, alignItems: 'flex-start' }}>
+            <PickOrTypeField
               label={t('dialog.payload')}
               value={payloadType}
-              onChange={(e) => setPayloadType(e.target.value)}
+              onChange={setPayloadType}
+              options={payloads}
+              chooseText={tc('crud.choose')}
+              testId="reservation-payload"
             />
             <TextField
               fullWidth

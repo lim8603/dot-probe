@@ -200,42 +200,27 @@ export function inFlight(tally: Tally): number {
 }
 
 /**
- * Distribution per reason, zero reasons dropped, largest first.
- *
- * Tolerates a missing `by_reason`: against an older order-sim an empty distribution is
- * correct, but losing the whole screen is not; one derived value must not blank the
- * console because of version skew.
- */
-export function rejectionBars(tally: Tally): [RejectionReason, number][] {
-  const byReason = tally.by_reason ?? ({} as Partial<RejectionTally>);
-  return REJECTION_REASONS.map(
-    (reason) => [reason, byReason[reason] ?? 0] as [RejectionReason, number],
-  )
-    .filter(([, count]) => count > 0)
-    .sort((a, b) => b[1] - a[1]);
-}
-
-/**
  * Expected publishes per hour, counting active schedules only.
  *
  * Paused or exhausted rows left in the sum would make "this is what goes out on start" a
  * lie. When this number exceeds throughput the queue diverges; the total row shows that
  * before the run starts.
  */
-export function ordersPerHour(schedules: ScheduleView[]): number {
-  return schedules
-    .filter((s) => s.next_due_in_ms !== null && s.period_secs > 0)
-    .reduce((sum, s) => sum + 3600 / s.period_secs, 0);
+export function ordersPerHour(items: readonly HourlyItem[]): number {
+  return items.filter((s) => s.active && s.period_secs > 0).reduce((sum, s) => sum + 3600 / s.period_secs, 0);
 }
+
+/** What the hourly sums read from a reservation list item. */
+type HourlyItem = { active: boolean; period_secs: number; destination: string };
 
 /**
  * Inflow per destination (per hour): load on a merge point is invisible when spread over
  * schedule rows.
  */
-export function inflowByDestination(schedules: ScheduleView[]): [string, number][] {
+export function inflowByDestination(items: readonly HourlyItem[]): [string, number][] {
   const map = new Map<string, number>();
-  for (const s of schedules) {
-    if (s.next_due_in_ms === null || s.period_secs <= 0) continue;
+  for (const s of items) {
+    if (!s.active || s.period_secs <= 0) continue;
     map.set(s.destination, (map.get(s.destination) ?? 0) + 3600 / s.period_secs);
   }
   return [...map.entries()].sort((a, b) => b[1] - a[1]);
@@ -313,6 +298,144 @@ export function resultTone(
     default:
       return 'info';
   }
+}
+
+/**
+ * The publication log's result filter. Received and processing read as one "in flight" and a
+ * partial completion as completed, so the chips stay few; a refusal at send time sits with the
+ * fleet's rejections, as both read "rejected" in the log.
+ */
+export type ResultGroup =
+  | 'in_flight'
+  | 'completed'
+  | 'rejected'
+  | 'cancelled'
+  | 'failed'
+  | 'deadline_exceeded'
+  | 'exception'
+  | 'unreachable'
+  | 'orphaned';
+
+/** The order the result chips stand in. */
+export const RESULT_GROUPS: readonly ResultGroup[] = [
+  'in_flight',
+  'completed',
+  'rejected',
+  'cancelled',
+  'failed',
+  'deadline_exceeded',
+  'exception',
+  'unreachable',
+  'orphaned',
+] as const;
+
+export function resultGroup(outcome: OrderOutcome): ResultGroup {
+  if (outcome.kind === 'refused') return 'rejected';
+  if (outcome.kind === 'unreachable') return 'unreachable';
+  switch (outcome.state) {
+    case 'received':
+    case 'processing':
+      return 'in_flight';
+    case 'partially_completed':
+      return 'completed';
+    default:
+      return outcome.state;
+  }
+}
+
+/**
+ * The result a tally cell filters the log by. `published` counts every publication, so it
+ * clears the filter; `accepted` keeps counting after an order ends, and what it points at in
+ * the log is the part still running.
+ */
+export function tallyFilter(cell: TallyCellKey): ResultGroup | null {
+  if (cell === 'published') return null;
+  if (cell === 'accepted') return 'in_flight';
+  return cell;
+}
+
+/** Rejection reasons among the given publications, those that occurred only, largest first. */
+export function rejectionCounts(publications: readonly Publication[]): [RejectionReason, number][] {
+  const counts = new Map<RejectionReason, number>();
+  for (const p of publications) {
+    if (p.outcome.kind === 'accepted' && p.outcome.state === 'rejected' && p.outcome.reason) {
+      counts.set(p.outcome.reason, (counts.get(p.outcome.reason) ?? 0) + 1);
+    }
+  }
+  return REJECTION_REASONS.filter((reason) => counts.has(reason))
+    .map((reason) => [reason, counts.get(reason) ?? 0] as [RejectionReason, number])
+    .sort((a, b) => b[1] - a[1]);
+}
+
+/**
+ * One line of the reservation list, from the simulator's run row when it runs or from the
+ * stored row alone before the start.
+ *
+ * `row` is the stored row the line edits; a run row that drifted from the store between a push
+ * and a poll has none, and its actions are left out until the next poll (see `editableRowAt`).
+ */
+export interface ReservationItem<T> {
+  name: string;
+  origin: string;
+  destination: string;
+  payload_type: string;
+  period_secs: number;
+  jitter_secs: number;
+  priority: number;
+  limit: number | null;
+  paused: boolean;
+  /** Publications so far; `null` before the start. */
+  published: number | null;
+  /** Sim ms until the next publication; `null` when it will not publish again or before the start. */
+  nextDueMs: number | null;
+  /** Whether it publishes: not paused, and while running not exhausted. */
+  active: boolean;
+  row: T | null;
+}
+
+export function runItems<T extends { name: string }>(
+  schedules: readonly ScheduleView[],
+  rows: readonly T[] | null,
+): ReservationItem<T>[] {
+  return schedules.map((s, i) => ({
+    ...s,
+    published: s.published,
+    nextDueMs: s.next_due_in_ms,
+    active: s.next_due_in_ms !== null,
+    row: rows ? editableRowAt(s, rows, i) : null,
+  }));
+}
+
+type StoredRow = Omit<ScheduleView, 'published' | 'next_due_in_ms' | 'limit'> & { limit?: number | null };
+
+export function storedItems<T extends StoredRow>(rows: readonly T[]): ReservationItem<T>[] {
+  return rows.map((row) => ({
+    name: row.name,
+    origin: row.origin,
+    destination: row.destination,
+    payload_type: row.payload_type,
+    period_secs: row.period_secs,
+    jitter_secs: row.jitter_secs,
+    priority: row.priority,
+    limit: row.limit ?? null,
+    paused: row.paused,
+    published: null,
+    nextDueMs: null,
+    active: !row.paused,
+    row,
+  }));
+}
+
+/** Search over the name and both ends, ignoring case. */
+export function matchesQuery(item: { name: string; origin: string; destination: string }, query: string): boolean {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  return [item.name, item.origin, item.destination].some((text) => text.toLowerCase().includes(q));
+}
+
+/** `150s`, or `150s ±10` with jitter. */
+export function periodText(periodSecs: number, jitterSecs: number): string {
+  return jitterSecs > 0 ? `${periodSecs}s ±${jitterSecs}` : `${periodSecs}s`;
 }
 
 /** One tally cell; only counters in the contract become cells. */

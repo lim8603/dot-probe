@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { MenuItem, Stack, TextField } from '@mui/material';
 import { useTranslation } from 'react-i18next';
+import { CHOOSE_SELECT_SLOT_PROPS, chooseOption } from './chooseOption';
 
 const CUSTOM = '__custom__';
 
@@ -17,6 +18,7 @@ export default function PickOrTypeField({
   placeholder,
   disabled,
   testId,
+  chooseText,
 }: {
   label: string;
   value: string;
@@ -25,6 +27,11 @@ export default function PickOrTypeField({
   placeholder?: string;
   disabled?: boolean;
   testId?: string;
+  /**
+   * For a required field: the empty option reads as this faint "choose" line and cannot be picked
+   * back, in place of the "none" option.
+   */
+  chooseText?: string;
 }) {
   const { t } = useTranslation('common');
   const inList = value === '' || options.includes(value);
@@ -41,6 +48,7 @@ export default function PickOrTypeField({
         disabled={disabled}
         fullWidth
         inputProps={{ 'data-testid': testId }}
+        slotProps={chooseText ? CHOOSE_SELECT_SLOT_PROPS : undefined}
         onChange={(event) => {
           if (event.target.value === CUSTOM) {
             setCustom(true);
@@ -51,9 +59,13 @@ export default function PickOrTypeField({
           onChange(event.target.value);
         }}
       >
-        <MenuItem value="">
-          <em>{t('pickOrType.none')}</em>
-        </MenuItem>
+        {chooseText ? (
+          chooseOption(chooseText)
+        ) : (
+          <MenuItem value="">
+            <em>{t('pickOrType.none')}</em>
+          </MenuItem>
+        )}
         {options.map((option) => (
           <MenuItem key={option} value={option}>
             {option}

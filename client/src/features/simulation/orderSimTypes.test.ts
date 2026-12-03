@@ -6,14 +6,23 @@ import {
   inflowByDestination,
   isWithdrawable,
   nextDueWallMs,
+  matchesQuery,
   ordersPerHour,
-  rejectionBars,
+  periodText,
+  rejectionCounts,
+  resultGroup,
   resultKey,
   resultTone,
+  runItems,
+  storedItems,
   tallyCells,
+  tallyFilter,
   REJECTION_REASONS,
+  RESULT_GROUPS,
   type OrderOutcome,
   type OrderProgress,
+  type Publication,
+  type RejectionReason,
   type ScheduleView,
   type Tally,
 } from './orderSimTypes';
@@ -113,32 +122,45 @@ describe('tally', () => {
   });
 });
 
-describe('rejection distribution by reason', () => {
-  /** Zero reasons are not drawn: six empty bars would bury the one real rejection. */
+function publication(outcome: OrderOutcome, over: Partial<Publication> = {}): Publication {
+  return {
+    external_id: 'OSIM-000001',
+    schedule: '북측 창고',
+    origin: 'N-WH-N',
+    destination: 'N-SHIP',
+    payload_type: 'tote',
+    sim_time_ms: 0,
+    wall_time_ms: 0,
+    outcome,
+    ...over,
+  };
+}
+
+const rejectedFor = (reason: RejectionReason): OrderOutcome => ({
+  kind: 'accepted',
+  order_id: 'o',
+  state: 'rejected',
+  reason,
+});
+
+describe('rejection reasons in the log', () => {
+  /** Zero reasons get no chip: six empty chips would bury the one real rejection. */
   it('only reasons that occurred, largest first', () => {
-    const bars = rejectionBars(
-      tally({
-        rejected: 6,
-        by_reason: {
-          fleet_not_ready: 0,
-          external_id_conflict: 1,
-          queue_overflow: 0,
-          destination_unavailable: 2,
-          no_route: 3,
-          no_capable_robot: 0,
-          position_unknown: 0,
-        },
-      }),
-    );
-    expect(bars).toEqual([
-      ['no_route', 3],
-      ['destination_unavailable', 2],
-      ['external_id_conflict', 1],
+    const log = [
+      rejectedFor('no_route'),
+      rejectedFor('destination_unavailable'),
+      rejectedFor('no_route'),
+      { kind: 'accepted', order_id: 'o', state: 'completed' } as OrderOutcome,
+      { kind: 'refused', message: 'bad request' } as OrderOutcome,
+    ].map((outcome) => publication(outcome));
+    expect(rejectionCounts(log)).toEqual([
+      ['no_route', 2],
+      ['destination_unavailable', 1],
     ]);
   });
 
-  it('no rejections means no bars', () => {
-    expect(rejectionBars(tally())).toEqual([]);
+  it('no rejections means no chips', () => {
+    expect(rejectionCounts([])).toEqual([]);
   });
 
   /**
@@ -185,7 +207,7 @@ describe('schedule totals', () => {
       schedule({ period_secs: 180 }), // 20/h
       schedule({ period_secs: 300, next_due_in_ms: null }), // paused or exhausted
     ];
-    expect(Math.round(ordersPerHour(schedules))).toBe(44);
+    expect(Math.round(ordersPerHour(runItems(schedules, null)))).toBe(44);
   });
 
   /** Shared destinations are normal: load on a merge point is spread over the rows. */
@@ -195,13 +217,13 @@ describe('schedule totals', () => {
       schedule({ destination: 'N-SHIP', period_secs: 180 }),
       schedule({ destination: 'N-WH-N', period_secs: 300 }),
     ];
-    const inflow = inflowByDestination(schedules);
+    const inflow = inflowByDestination(runItems(schedules, null));
     expect(inflow.map(([d]) => d)).toEqual(['N-SHIP', 'N-WH-N']);
     expect(Math.round(inflow[0][1])).toBe(44);
   });
 
   it('schedules that will not publish are left out of inflow', () => {
-    expect(inflowByDestination([schedule({ next_due_in_ms: null })])).toEqual([]);
+    expect(inflowByDestination(runItems([schedule({ next_due_in_ms: null })], null))).toEqual([]);
   });
 });
 
@@ -298,5 +320,94 @@ describe('editable row matching', () => {
 
   it('does not attach to a row missing from the DB (just deleted)', () => {
     expect(editableRowAt(schedule({ name: '1번 포트' }), [], 0)).toBeNull();
+  });
+});
+
+describe('result filter', () => {
+  const accepted = (state: OrderProgress): OrderOutcome => ({ kind: 'accepted', order_id: 'o', state });
+
+  it('received and processing read as one in-flight group, a partial completion as completed', () => {
+    expect(resultGroup(accepted('received'))).toBe('in_flight');
+    expect(resultGroup(accepted('processing'))).toBe('in_flight');
+    expect(resultGroup(accepted('partially_completed'))).toBe('completed');
+  });
+
+  /** Both read "rejected" in the log, so one chip finds both. */
+  it('a refusal at send time sits with the fleet rejections', () => {
+    expect(resultGroup({ kind: 'refused', message: 'x' })).toBe('rejected');
+    expect(resultGroup(accepted('rejected'))).toBe('rejected');
+  });
+
+  it('every outcome lands in a listed group', () => {
+    const states: OrderProgress[] = [
+      'received',
+      'processing',
+      'exception',
+      'completed',
+      'partially_completed',
+      'failed',
+      'rejected',
+      'cancelled',
+      'deadline_exceeded',
+      'orphaned',
+    ];
+    for (const state of states) expect(RESULT_GROUPS).toContain(resultGroup(accepted(state)));
+    expect(RESULT_GROUPS).toContain(resultGroup({ kind: 'unreachable', message: 'x' }));
+  });
+
+  /** Published counts everything; accepted keeps counting after an order ends. */
+  it('a tally cell filters by its own result, published clears and accepted points at in-flight', () => {
+    expect(tallyFilter('published')).toBeNull();
+    expect(tallyFilter('accepted')).toBe('in_flight');
+    expect(tallyFilter('rejected')).toBe('rejected');
+    expect(tallyFilter('deadline_exceeded')).toBe('deadline_exceeded');
+    for (const cell of tallyCells(tally())) {
+      const group = tallyFilter(cell.key);
+      if (group !== null) expect(RESULT_GROUPS).toContain(group);
+    }
+  });
+});
+
+describe('reservation list items', () => {
+  it('a run row is active while it will publish again and edits the stored row of the same name', () => {
+    const stored = [{ name: '북측 창고' }, { name: '회수 라인' }];
+    const items = runItems(
+      [schedule(), schedule({ name: '회수 라인', paused: true, next_due_in_ms: null, published: 4 })],
+      stored,
+    );
+    expect(items.map((i) => [i.active, i.row?.name ?? null, i.published])).toEqual([
+      [true, '북측 창고', 0],
+      [false, '회수 라인', 4],
+    ]);
+  });
+
+  /** A run row that drifted from the store keeps no actions until the next poll. */
+  it('a run row with no matching stored row edits nothing', () => {
+    expect(runItems([schedule()], [{ name: '다른 예약' }])[0].row).toBeNull();
+    expect(runItems([schedule()], null)[0].row).toBeNull();
+  });
+
+  it('a stored row before the start has no run facts and is active unless paused', () => {
+    const items = storedItems([
+      { ...schedule({ name: 'A' }), limit: undefined },
+      { ...schedule({ name: 'B', paused: true }) },
+    ]);
+    expect(items.map((i) => [i.name, i.active, i.published, i.nextDueMs, i.limit])).toEqual([
+      ['A', true, null, null, null],
+      ['B', false, null, null, null],
+    ]);
+  });
+
+  it('search looks at the name and both ends, ignoring case', () => {
+    const item = { name: 'North Warehouse', origin: 'N-WH-N', destination: 'N-SHIP' };
+    expect(matchesQuery(item, '')).toBe(true);
+    expect(matchesQuery(item, 'north')).toBe(true);
+    expect(matchesQuery(item, 'ship')).toBe(true);
+    expect(matchesQuery(item, 'dock')).toBe(false);
+  });
+
+  it('the period carries its jitter only when there is one', () => {
+    expect(periodText(150, 0)).toBe('150s');
+    expect(periodText(150, 10)).toBe('150s ±10');
   });
 });
