@@ -52,6 +52,10 @@ const READ_PAGE: usize = 256;
 /// tick was already given up, and appended it would end a newest-first read
 /// before the newer entries behind it.
 ///
+/// Each append also lifts the `runs` counter to at least its own mark, so a
+/// head hash wiped under a running producer does not hand the next producer a
+/// mark below it.
+///
 /// `KEYS[1]` = stream, `KEYS[2]` = seq set, `KEYS[3]` = head hash (`gen`, `sim`
 /// of the last entry without a `seq`, beside the `runs` counter the marks come
 /// from); `ARGV[1]` = retention ms, `ARGV[2]` = the producer run's mark, then
@@ -90,6 +94,9 @@ end
 redis.call('ZREMRANGEBYSCORE', KEYS[2], '-inf', '(' .. minid)
 if not stale_run then
   redis.call('HSET', KEYS[3], 'gen', string.format('%.0f', head_run), 'sim', string.format('%.0f', head_sim))
+  if tonumber(redis.call('HGET', KEYS[3], 'runs') or '0') < run then
+    redis.call('HSET', KEYS[3], 'runs', string.format('%.0f', run))
+  end
 end
 return added
 ";
@@ -558,6 +565,44 @@ mod tests {
             all.iter().map(|e| e.sim_time_ms).collect::<Vec<_>>(),
             [200],
             "the late frame of a tick already given up is dropped"
+        );
+    }
+
+    /// A producer that comes after the head hash was wiped under a running one
+    /// still gets a higher mark than it, and keeps its frames.
+    #[tokio::test]
+    async fn a_run_after_the_head_was_wiped_under_a_running_one_keeps_its_frames() {
+        let Some(url) = redis_url() else { return };
+        let first = fresh(&url, "wiped-head", HOUR).await;
+        first
+            .publish(&[StreamEvent::new(5_000, "Frame", "{\"run\":1}")])
+            .await
+            .unwrap();
+        let mut conn = first.conn().await.unwrap();
+        let (): () = redis::cmd("DEL")
+            .arg(&first.head_key)
+            .query_async(&mut conn)
+            .await
+            .unwrap();
+        first
+            .publish(&[StreamEvent::new(6_000, "Frame", "{\"run\":1}")])
+            .await
+            .unwrap();
+
+        let second =
+            RedisEventStream::connect(&url, "probe:test:eventstream:wiped-head", HOUR).unwrap();
+        let started = second.clock_ms().await.unwrap();
+        second
+            .publish(&[
+                StreamEvent::new(10, "Frame", "{\"run\":2}"),
+                StreamEvent::new(20, "Frame", "{\"run\":2}"),
+            ])
+            .await
+            .unwrap();
+        let run = second.read_range(started, 0, u64::MAX, 0).await.unwrap();
+        assert_eq!(
+            run.iter().map(|e| e.sim_time_ms).collect::<Vec<_>>(),
+            [10, 20]
         );
     }
 
