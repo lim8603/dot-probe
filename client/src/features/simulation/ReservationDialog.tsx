@@ -169,7 +169,7 @@ function ReservationForm({
               value={origin}
               onChange={setOrigin}
               options={places}
-              chooseText={tc('choose')}
+              chooseText={tc('crud.choose')}
               testId="reservation-origin"
             />
             <PickOrTypeField
@@ -177,7 +177,7 @@ function ReservationForm({
               value={destination}
               onChange={setDestination}
               options={places}
-              chooseText={tc('choose')}
+              chooseText={tc('crud.choose')}
               testId="reservation-destination"
             />
           </Stack>
@@ -206,7 +206,7 @@ function ReservationForm({
               value={payloadType}
               onChange={setPayloadType}
               options={payloads}
-              chooseText={tc('choose')}
+              chooseText={tc('crud.choose')}
               testId="reservation-payload"
             />
             <TextField

@@ -23,96 +23,117 @@ const common = JSON.parse(
  * contract -> derivation -> screen path runs in the browser without another server.
  */
 
+/** Fills a picked-or-typed field through its typed entry, for a value its list does not hold. */
+async function typeIn(page: Page, label: string, value: string) {
+  await page.getByRole('combobox', { name: new RegExp(`^${label}`) }).click();
+  await page.getByRole('option', { name: common.pickOrType.custom }).click();
+  await page.getByLabel(common.pickOrType.customLabel.replace('{{label}}', label)).fill(value);
+}
+
 test('order sim - the reservation list shows totals, countdowns and paused rows together', async ({ page }) => {
   await stubOrderSim(page);
   await page.goto('/simulation/orders');
 
-  const schedules = page.getByRole('table').first();
-  await expect(schedules.getByText('북측 창고', { exact: true })).toBeVisible();
+  const list = page.getByTestId('reservation-list');
+  await expect(list.getByText('북측 창고', { exact: true })).toBeVisible();
 
-  // Totals = 3 reservations, **2 active** (paused excluded), 44 per hour (24 + 20).
-  // Counting a paused row would make "this much goes out once started" false.
-  await expect(page.getByText(/예약 3건/)).toBeVisible();
-  await expect(page.getByText(/활성 2/)).toBeVisible();
-  await expect(page.getByText(/시간당 예상 44건/)).toBeVisible();
+  // Totals = 3 reservations, **2 active** (paused excluded), 44 per hour (24 + 20), on the
+  // "All reservations" line and in its properties. Counting a paused row would make "this much
+  // goes out once started" false.
+  await expect(list.locator('[data-reservation="__all"]')).toContainText('활성 2 / 3 · 시간당 44건');
+  const properties = page.getByTestId('reservation-properties');
+  await expect(properties).toContainText(`${sim.detail.reservations}3건`);
+  await expect(properties).toContainText(`${sim.detail.perHour}44건`);
 
   // Inflow per destination: the load at a merge point is spread across rows and only shows when summed.
-  await expect(page.getByText(/N-SHIP 44\/h/)).toBeVisible();
+  await expect(properties).toContainText('N-SHIP 44/h');
 
   // Countdown is sim ms / rate (10x): 90,000 -> 9 s.
-  const north = schedules.getByRole('row').filter({ hasText: '북측 창고' });
+  const north = list.locator('[data-reservation="북측 창고"]');
   await expect(north).toContainText('00:09');
   // A row that will not publish again has no countdown; one ticking toward 0 reads as about to fire.
-  const paused = schedules.getByRole('row').filter({ hasText: '회수 라인' });
+  const paused = list.locator('[data-reservation="회수 라인"]');
   await expect(paused).toContainText('—');
+
+  // The search and the state chips narrow the list; "All reservations" stays on top.
+  await list.getByRole('textbox', { name: sim.schedules.search }).fill('회수');
+  await expect(north).toHaveCount(0);
+  await expect(paused).toBeVisible();
+  await list.getByRole('textbox', { name: sim.schedules.search }).fill('');
+  await list.getByRole('button', { name: sim.schedules.filter.paused, exact: true }).click();
+  await expect(north).toHaveCount(0);
+  await expect(paused).toBeVisible();
+  await expect(list.locator('[data-reservation="__all"]')).toBeVisible();
 });
 
-test('order sim - all seven reconciliation cells are real values and rejections split by reason', async ({ page }) => {
+test('order sim - a picked reservation shows its properties and only its publications', async ({ page }) => {
   await stubOrderSim(page);
   await page.goto('/simulation/orders');
 
-  const reconcile = page.getByText(sim.reconcile.title, { exact: true }).locator('..').locator('..');
-  await expect(reconcile).toContainText('25');
-  await expect(reconcile).toContainText('24');
+  const detail = page.getByTestId('reservation-detail');
+  const log = page.getByTestId('publication-log');
+  // All reservations: every publication, with the reservation column.
+  await expect(detail.getByRole('heading', { name: sim.schedules.all })).toBeVisible();
+  await expect(log.getByRole('columnheader', { name: sim.recent.col.schedule })).toBeVisible();
+  await expect(log.locator('[data-publication]')).toHaveCount(5);
 
+  await page.getByTestId('reservation-list').locator('[data-reservation="북측 창고"]').click();
+  await expect(detail.getByRole('heading', { name: '북측 창고' })).toBeVisible();
+  await expect(page.getByTestId('reservation-properties')).toContainText('N-WH-N → N-SHIP');
+  await expect(log.locator('[data-publication]')).toHaveCount(3);
+  await expect(log.getByRole('columnheader', { name: sim.recent.col.schedule })).toHaveCount(0);
+  await expect(log.locator('[data-publication="OSIM-000024"]')).toHaveCount(0);
+});
+
+test('order sim - all seven reconciliation cells are real values and a count filters the log', async ({ page }) => {
+  await stubOrderSim(page);
+  await page.goto('/simulation/orders');
+
+  const strip = page.getByTestId('order-sim-reconcile');
   // Cells without a contract are not rendered, so no `*` marker may appear.
-  await expect(reconcile.getByText('*', { exact: true })).toHaveCount(0);
-
+  await expect(strip.getByText('*', { exact: true })).toHaveCount(0);
+  await expect(strip.locator('[data-tally="published"]')).toHaveText(`${sim.reconcile.published}25`);
   // Failed is a real zero: `OrderFailed` is actually published.
-  const failedCell = reconcile
-    .locator('div')
-    .filter({ hasText: new RegExp(`^${sim.reconcile.failed}0$`) })
-    .first();
-  await expect(failedCell).toBeVisible();
-
-  // Deadline exceeded is a separate cell from failed: the mission did not fail, the
-  // payload overran its exposure window. Keeping them apart lets reconciliation point at the difference.
-  const deadlineCell = reconcile
-    .locator('div')
-    .filter({ hasText: new RegExp(`^${sim.reconcile.deadline_exceeded}2$`) })
-    .first();
-  await expect(deadlineCell).toBeVisible();
-
-  // Per-reason breakdown: only reasons that occurred, most frequent first. Five zero rows
-  // would bury the two that actually happened.
-  await expect(reconcile.getByText(sim.reasons.title, { exact: true })).toBeVisible();
-  await expect(reconcile.getByText(sim.reasons.destination_unavailable)).toBeVisible();
-  await expect(reconcile.getByText(sim.reasons.no_route)).toBeVisible();
-  await expect(reconcile.getByText(sim.reasons.position_unknown)).toHaveCount(0);
+  await expect(strip.locator('[data-tally="failed"]')).toHaveText(`${sim.reconcile.failed}0`);
+  // Deadline exceeded is a separate cell from failed: the mission did not fail, the payload overran
+  // its exposure window. Keeping them apart lets reconciliation point at the difference.
+  await expect(strip.locator('[data-tally="deadline_exceeded"]')).toHaveText(`${sim.reconcile.deadline_exceeded}2`);
 
   // Unreachable differs from rejected: nobody judged the order.
-  await expect(reconcile.getByText(/도달 실패 1건/)).toBeVisible();
-
+  await expect(strip.getByText(/도달 실패 1건/)).toBeVisible();
   // Orphaned is a restart symptom, not a permanent cell: the line shows only when non-zero.
-  await expect(reconcile.getByText(/재시작으로 잃은 주문 1건/)).toBeVisible();
+  await expect(strip.getByText(/재시작으로 잃은 주문 1건/)).toBeVisible();
+
+  // Pressing "rejected" filters the log to rejections and opens their reasons; only reasons that
+  // occurred get a chip.
+  const log = page.getByTestId('publication-log');
+  await strip.locator('[data-tally="rejected"]').click();
+  await expect(strip.locator('[data-tally="rejected"]')).toHaveAttribute('aria-pressed', 'true');
+  await expect(log.locator('[data-publication]')).toHaveCount(1);
+  await expect(log.locator('[data-publication="OSIM-000022"]')).toBeVisible();
+  await expect(page.getByRole('group', { name: sim.recent.reasonLabel })).toContainText(sim.reasons.destination_unavailable);
+  await expect(page.getByRole('group', { name: sim.recent.reasonLabel })).not.toContainText(sim.reasons.position_unknown);
+  // Pressing it again shows every publication.
+  await strip.locator('[data-tally="rejected"]').click();
+  await expect(log.locator('[data-publication]')).toHaveCount(5);
 });
 
 test('order sim - recent publications state the outcome in text (not by colour alone)', async ({ page }) => {
   await stubOrderSim(page);
   await page.goto('/simulation/orders');
 
-  const recent = page.getByRole('table').last();
+  const recent = page.getByTestId('publication-log');
   await expect(recent.getByText('OSIM-000025')).toBeVisible();
-  await expect(recent.getByRole('row').filter({ hasText: 'OSIM-000025' })).toContainText(
-    sim.result.processing,
-  );
-  await expect(recent.getByRole('row').filter({ hasText: 'OSIM-000024' })).toContainText(
-    sim.result.completed,
-  );
+  await expect(recent.locator('[data-publication="OSIM-000025"]')).toContainText(sim.result.processing);
+  await expect(recent.locator('[data-publication="OSIM-000024"]')).toContainText(sim.result.completed);
   // If not-judged and rejected used the same text, reconciliation would lie.
-  await expect(recent.getByRole('row').filter({ hasText: 'OSIM-000023' })).toContainText(
-    sim.result.unreachable,
-  );
+  await expect(recent.locator('[data-publication="OSIM-000023"]')).toContainText(sim.result.unreachable);
 
-  // Rejections carry the **reason** in text: drilling down from "rejected 3" to this row
-  // must show why, not just point at it.
-  await expect(recent.getByRole('row').filter({ hasText: 'OSIM-000022' })).toContainText(
-    sim.reasons.destination_unavailable,
-  );
+  // Rejections carry the **reason** in text: drilling down from "rejected 3" to this row must show
+  // why, not just point at it.
+  await expect(recent.locator('[data-publication="OSIM-000022"]')).toContainText(sim.reasons.destination_unavailable);
   // Cancellations say **where the load is**: in a transfer, the payload's location decides the next move.
-  await expect(recent.getByRole('row').filter({ hasText: 'OSIM-000021' })).toContainText(
-    sim.cancelKind.in_flight,
-  );
+  await expect(recent.locator('[data-publication="OSIM-000021"]')).toContainText(sim.cancelKind.in_flight);
 });
 
 test('order sim - when the simulator dies the numbers stay and the page says they are stale', async ({ page }) => {
@@ -146,8 +167,8 @@ test('order sim - when the simulator dies the numbers stay and the page says the
   await expect(page.getByText(sim.conn.stale, { exact: true })).toBeVisible();
   await expect(page.getByText(sim.conn.live, { exact: true })).toHaveCount(0);
   // The numbers stay: a cleared page is indistinguishable from "0 orders".
-  await expect(page.getByRole('table').first()).toContainText('북측 창고');
-  await expect(page.getByText(/예약 3건/)).toBeVisible();
+  await expect(page.getByTestId('reservation-list')).toContainText('북측 창고');
+  await expect(page.getByTestId('order-sim-reconcile').locator('[data-tally="published"]')).toContainText('25');
 });
 
 test('order sim - never reaching the simulator shows an empty state with the reason', async ({ page }) => {
@@ -171,10 +192,15 @@ test.describe('reservation editing surface', () => {
     await stubOrderSim(page);
     await page.goto('/simulation/orders');
 
-    await expect(page.getByRole('table').first().getByText('북측 창고')).toBeVisible();
+    await expect(page.getByTestId('reservation-list').getByText('북측 창고')).toBeVisible();
     await expect(page.getByTestId('reservation-add')).toBeDisabled();
-    // No row actions (edit/delete) either: disabled icons would read as clickable.
-    await expect(page.getByRole('button', { name: /편집$/ })).toHaveCount(0);
+    // No row actions (pause/delete) nor edit either: disabled icons would read as clickable.
+    await page.getByTestId('reservation-list').locator('[data-reservation="북측 창고"]').click();
+    await expect(page.getByRole('button', { name: sim.detail.edit, exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: sim.schedules.pause.replace('{{name}}', '북측 창고') })).toHaveCount(0);
+    const detail = page.getByTestId('reservation-detail');
+    await expect(detail.getByRole('button', { name: sim.detail.pause, exact: true })).toHaveCount(0);
+    await expect(detail.getByRole('button', { name: sim.detail.resume, exact: true })).toHaveCount(0);
     await expect(page.getByRole('button', { name: /삭제$/ })).toHaveCount(0);
   });
 
@@ -211,10 +237,13 @@ test.describe('reservation editing surface', () => {
     await expect(add).toBeEnabled();
     await add.click();
 
+    // A new row starts with nothing picked, and add waits for the required fields.
+    await expect(page.getByRole('combobox', { name: new RegExp(`^${sim.dialog.origin}`) })).toContainText(common.crud.choose);
+    await expect(page.getByRole('button', { name: sim.dialog.add, exact: true })).toBeDisabled();
     await page.getByLabel(sim.dialog.name).fill('e2e-편집표면');
-    await page.getByLabel(sim.dialog.origin).fill('N-WH-N');
-    await page.getByLabel(sim.dialog.destination).fill('N-SHIP');
-    await page.getByLabel(sim.dialog.payload).fill('pallet');
+    await typeIn(page, sim.dialog.origin, 'N-WH-N');
+    await typeIn(page, sim.dialog.destination, 'N-SHIP');
+    await typeIn(page, sim.dialog.payload, 'pallet');
     await page.getByLabel(sim.dialog.period).fill('600');
     await page.getByRole('button', { name: sim.dialog.add, exact: true }).click();
 
@@ -299,7 +328,7 @@ test('order sim run bar - connection and run state are separate chips and only t
 
   // Connection and run state are **different facts**; both are needed to tell dead from stopped.
   await expect(page.getByText(sim.conn.live, { exact: true })).toBeVisible();
-  await expect(page.getByText(sim.runBar.running, { exact: true })).toBeVisible();
+  await expect(page.getByTestId('order-sim-run-state')).toHaveText(sim.runBar.runningAt.replace('{{rate}}', '10'));
   // While running there is stop but no start: the available action reflects the current state.
   await expect(page.getByRole('button', { name: sim.runBar.stop, exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: sim.runBar.start, exact: true })).toHaveCount(0);
@@ -463,15 +492,15 @@ test('order sim picker - a waiting simulation opens on its reservations, edited 
   const picker = page.getByRole('combobox', { name: sim.picker.pick });
   await picker.click();
   await page.getByRole('option', { name: draftName }).click();
-  const idle = page.getByTestId('idle-reservations');
+  const idle = page.getByTestId('reservation-list');
   await expect(idle.getByText(sim.schedules.empty.title)).toBeVisible();
   const readBefore = read;
 
   await idle.getByTestId('reservation-add').click();
   await page.getByLabel(sim.dialog.name).fill('e2e-대기편집');
-  await page.getByLabel(sim.dialog.origin).fill('N-WH-N');
-  await page.getByLabel(sim.dialog.destination).fill('N-SHIP');
-  await page.getByLabel(sim.dialog.payload).fill('pallet');
+  await typeIn(page, sim.dialog.origin, 'N-WH-N');
+  await typeIn(page, sim.dialog.destination, 'N-SHIP');
+  await typeIn(page, sim.dialog.payload, 'pallet');
   await page.getByLabel(sim.dialog.period).fill('300');
   await page.getByRole('button', { name: sim.dialog.add, exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -484,8 +513,20 @@ test('order sim picker - a waiting simulation opens on its reservations, edited 
     await request.get(`/api/v1/simulation-jobs?filter[solution_id]=${solutionId}`, auth)
   ).json()) as { items: { id: string; active: boolean }[] };
   const active = jobs.items.find((j) => j.active);
-  const rows = (await (await request.get(`/api/v1/simulation-jobs/${active!.id}/reservations`, auth)).json()) as {
-    name: string;
-  }[];
-  expect(rows.map((r) => r.name)).toContain('e2e-대기편집');
+  const readRows = async () =>
+    (await (await request.get(`/api/v1/simulation-jobs/${active!.id}/reservations`, auth)).json()) as {
+      name: string;
+      paused: boolean;
+      period_secs: number;
+    }[];
+  expect((await readRows()).map((r) => r.name)).toContain('e2e-대기편집');
+
+  // Pausing from the detail saves the row with only `paused` changed.
+  const line = idle.locator('[data-reservation="e2e-대기편집"]');
+  await line.click();
+  await page.getByTestId('reservation-detail').getByRole('button', { name: sim.detail.pause, exact: true }).click();
+  await expect(line).toContainText(sim.schedules.paused);
+  await expect(page.getByTestId('reservation-detail').getByRole('button', { name: sim.detail.resume, exact: true })).toBeVisible();
+  const saved = (await readRows()).find((r) => r.name === 'e2e-대기편집');
+  expect(saved).toMatchObject({ paused: true, period_secs: 300 });
 });
