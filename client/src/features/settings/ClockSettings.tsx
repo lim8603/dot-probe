@@ -104,7 +104,12 @@ export default function ClockSettings({
             // A server typed and left without Enter is added rather than dropped.
             onBlur={add}
             slotProps={{
-              htmlInput: { 'aria-label': t('settings.clock.ntp.add'), 'data-settings-ntp-input': true, style: { fontFamily: MONO_FONT } },
+              // Addresses are typed in the mono face; the placeholder is prose and keeps the body face.
+              htmlInput: {
+                'aria-label': t('settings.clock.ntp.add'),
+                'data-settings-ntp-input': true,
+                style: typed ? { fontFamily: MONO_FONT } : undefined,
+              },
               input: {
                 sx: unfolded ? { flexWrap: 'wrap', py: 0.5 } : undefined,
                 startAdornment: (

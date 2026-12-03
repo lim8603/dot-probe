@@ -122,7 +122,7 @@ export default function SettingsView() {
 
   return (
     <Box sx={{ px: 3.5, py: 2, height: '100%', boxSizing: 'border-box', overflow: 'auto' }}>
-      <Paper variant="outlined" sx={{ minHeight: 640, display: 'flex', flexDirection: 'column', borderRadius: 2.5 }}>
+      <Paper variant="outlined" sx={{ minHeight: 640, display: 'flex', flexDirection: 'column', borderRadius: 2.5, overflow: 'hidden' }}>
         <Box sx={{ px: 3, pt: 2.5, pb: 2 }}>
           <Stack direction="row" alignItems="center" spacing={1}>
             <Typography variant="h5" component="h1">
