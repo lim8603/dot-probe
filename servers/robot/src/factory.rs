@@ -497,6 +497,7 @@ pub fn attach_devices(
             });
         }
         silence_at_boot(device, &causes)?;
+        hold_reset_at_boot(device, &causes)?;
     }
     if !on_main_contactor.is_empty() && !roles.contains(&DeviceRole::Contactor) {
         tracing::warn!(
@@ -552,6 +553,65 @@ fn silence_at_boot(section: &DeviceSection, causes: &Causes) -> Result<(), Facto
     {
         let _ = (causes, seconds);
         Err(not_virtual())
+    }
+}
+
+/// Holds a virtual system panel's reset button from the model's `reset_held_from_s`
+/// (0 to 600) after its fitting for `reset_held_for_s` (1 to 60) and lets it go, as
+/// a person at the robot would: a drill's long press with nobody at the panel. See
+/// ADR-090.
+///
+/// # Errors
+/// One key without the other, either out of range or on a device that is not a
+/// virtual system panel, or the thread that holds the button unable to start.
+fn hold_reset_at_boot(section: &DeviceSection, causes: &Causes) -> Result<(), FactoryError> {
+    const FROM: &str = "reset_held_from_s";
+    const FOR: &str = "reset_held_for_s";
+    let (from_given, for_given) = (
+        section.params.contains_key(FROM),
+        section.params.contains_key(FOR),
+    );
+    if !from_given && !for_given {
+        return Ok(());
+    }
+    let invalid = |key: &'static str, expected: &'static str| FactoryError::InvalidParam {
+        device: section.id.clone(),
+        key,
+        expected,
+    };
+    if !from_given || !for_given {
+        let missing = if from_given { FOR } else { FROM };
+        return Err(invalid(
+            missing,
+            "given with the other of reset_held_from_s and reset_held_for_s",
+        ));
+    }
+    let from = u64::try_from(int_param(section, FROM, 0, 0..=600)?).unwrap_or(0);
+    let held = u64::try_from(int_param(section, FOR, 0, 1..=60)?).unwrap_or(1);
+    if section.kind != "virtual_system_panel" {
+        return Err(invalid(FROM, "a virtual system panel"));
+    }
+    #[cfg(feature = "virtual")]
+    {
+        let held = causes
+            .hold_reset_at_boot(
+                std::time::Duration::from_secs(from),
+                std::time::Duration::from_secs(held),
+            )
+            .map_err(|e| FactoryError::Attach {
+                device: section.id.clone(),
+                reason: format!("cannot time its reset hold: {e}"),
+            })?;
+        if held {
+            Ok(())
+        } else {
+            Err(invalid(FROM, "a virtual system panel"))
+        }
+    }
+    #[cfg(not(feature = "virtual"))]
+    {
+        let _ = (causes, from, held);
+        Err(invalid(FROM, "a virtual system panel"))
     }
 }
 
