@@ -105,7 +105,8 @@
       "exception": "异常等待",
       "unreachable": "未送达",
       "orphaned": "因重启丢失"
-    }
+    },
+    "sameName": "有 {{count}} 个同名预约，其发布记录一并显示：发布记录只用名称标识预约"
   },
   "result": {
     "received": "已接收",
@@ -161,7 +162,8 @@
     "paused": "以暂停状态添加",
     "cancel": "取消",
     "save": "保存",
-    "add": "添加"
+    "add": "添加",
+    "nameTaken": "已有同名预约：发布记录无法区分两者"
   },
   "title": "虚拟订单",
   "detail": {

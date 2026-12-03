@@ -530,3 +530,171 @@ test('order sim picker - a waiting simulation opens on its reservations, edited 
   const saved = (await readRows()).find((r) => r.name === 'e2e-대기편집');
   expect(saved).toMatchObject({ paused: true, period_secs: 300 });
 });
+
+/** One run row of `/state`, for scenes that need their own list. */
+function runRow(name: string, over: Record<string, unknown> = {}) {
+  return {
+    name,
+    origin: 'N-WH-N',
+    destination: 'N-SHIP',
+    payload_type: 'pallet',
+    period_secs: 150,
+    jitter_secs: 0,
+    priority: 0,
+    limit: null,
+    paused: false,
+    published: 1,
+    next_due_in_ms: 90_000,
+    ...over,
+  };
+}
+
+/** One publication of `/state`. */
+function published(id: string, schedule: string, outcome: Record<string, unknown>) {
+  const at = Date.UTC(2026, 7, 1, 9, 0, 0);
+  return {
+    external_id: id,
+    schedule,
+    origin: 'N-WH-N',
+    destination: 'N-SHIP',
+    payload_type: 'pallet',
+    sim_time_ms: 0,
+    wall_time_ms: at,
+    outcome,
+  };
+}
+
+test.describe('order sim review 2026-12-03 003', () => {
+  test('two reservations of one name: the second picked opens and edits the second', async ({ page }) => {
+    const solutionId = '0d000000-0000-4000-8000-00000000000d';
+    const stored = (id: string, origin: string, position: number) => ({
+      id,
+      job_id: 'job-dup',
+      name: '같은 이름',
+      origin,
+      destination: 'N-SHIP',
+      payload_type: 'pallet',
+      period_secs: 150,
+      jitter_secs: 0,
+      priority: 0,
+      paused: false,
+      limit: null,
+      position,
+      version: 1,
+      steps: [],
+      extra_json: null,
+      created_at: '2026-08-01T00:00:00Z',
+      updated_at: '2026-08-01T00:00:00Z',
+    });
+    await stubOrderSim(page, {
+      boundTo: solutionId,
+      over: { schedules: [runRow('같은 이름', { origin: 'ORIGIN-A' }), runRow('같은 이름', { origin: 'ORIGIN-B' })], recent: [] },
+    });
+    await page.route(/\/api\/v1\/simulation-jobs\?/, (route) =>
+      route.fulfill({
+        contentType: 'application/json',
+        body: JSON.stringify({ items: [{ id: 'job-dup', active: true, solution_id: solutionId, name: 'dup' }], total: 1, page: 0, page_size: 100 }),
+      }),
+    );
+    await page.route('**/api/v1/simulation-jobs/job-dup/reservations', (route) =>
+      route.fulfill({ contentType: 'application/json', body: JSON.stringify([stored('a', 'ORIGIN-A', 0), stored('b', 'ORIGIN-B', 1)]) }),
+    );
+    const puts: string[] = [];
+    await page.route('**/api/v1/simulation-reservations/*', (route) => {
+      puts.push(new URL(route.request().url()).pathname);
+      return route.fulfill({ contentType: 'application/json', body: '{}' });
+    });
+    await page.goto('/simulation/orders');
+
+    const list = page.getByTestId('reservation-list');
+    const rows = list.locator('[data-reservation="같은 이름"]');
+    await expect(rows).toHaveCount(2);
+    await rows.nth(1).click();
+    await expect(page.getByTestId('reservation-properties')).toContainText('ORIGIN-B');
+    await expect(list.locator('tr.Mui-selected')).toHaveCount(1);
+    await page.getByTestId('reservation-detail').getByRole('button', { name: sim.detail.pause, exact: true }).click();
+    await expect.poll(() => puts).toEqual(['/api/v1/simulation-reservations/b']);
+    // The log names a reservation only by name, so it says the two share their publications.
+    await expect(page.getByTestId('same-name-note')).toBeVisible();
+  });
+
+  test('a tally count filters the log by what it counts', async ({ page }) => {
+    await stubOrderSim(page, {
+      over: {
+        recent: [
+          published('OSIM-A', '북측 창고', { kind: 'accepted', order_id: 'a', state: 'completed' }),
+          published('OSIM-B', '북측 창고', { kind: 'accepted', order_id: 'b', state: 'partially_completed' }),
+          published('OSIM-C', '북측 창고', { kind: 'refused', message: 'bad request' }),
+          published('OSIM-D', '북측 창고', { kind: 'accepted', order_id: 'd', state: 'processing' }),
+        ],
+      },
+    });
+    await page.goto('/simulation/orders');
+    const strip = page.getByTestId('order-sim-reconcile');
+    const log = page.getByTestId('publication-log');
+    const shown = () => log.locator('[data-publication]').evaluateAll((rows) => rows.map((r) => r.getAttribute('data-publication')));
+
+    // Accepted counts every order the fleet took, finished or not.
+    await strip.locator('[data-tally="accepted"]').click();
+    await expect.poll(shown).toEqual(['OSIM-A', 'OSIM-B', 'OSIM-D']);
+    // Completed counts whole completions; a partial one has its own counter.
+    await strip.locator('[data-tally="completed"]').click();
+    await expect.poll(shown).toEqual(['OSIM-A']);
+    // Rejected counts the fleet's rejections, not a refusal at send time.
+    await strip.locator('[data-tally="rejected"]').click();
+    await expect(log.locator('[data-publication]')).toHaveCount(0);
+  });
+
+  test('the paused filter shows paused reservations, not finished ones', async ({ page }) => {
+    await stubOrderSim(page, {
+      over: {
+        schedules: [
+          runRow('멈춘 예약', { paused: true, next_due_in_ms: null }),
+          runRow('끝난 예약', { limit: 1, published: 1, next_due_in_ms: null }),
+          runRow('도는 예약'),
+        ],
+        recent: [],
+      },
+    });
+    await page.goto('/simulation/orders');
+    const list = page.getByTestId('reservation-list');
+    await list.getByRole('button', { name: sim.schedules.filter.paused, exact: true }).click();
+    await expect(list.locator('[data-reservation="멈춘 예약"]')).toBeVisible();
+    await expect(list.locator('[data-reservation="끝난 예약"]')).toHaveCount(0);
+    await expect(list.locator('[data-reservation="도는 예약"]')).toHaveCount(0);
+  });
+
+  test('a reservation line is picked from the keyboard', async ({ page }) => {
+    await stubOrderSim(page);
+    await page.goto('/simulation/orders');
+    const list = page.getByTestId('reservation-list');
+    const detail = page.getByTestId('reservation-detail');
+    await list.locator('[data-reservation="남측 창고"]').focus();
+    await page.keyboard.press('Enter');
+    await expect(detail.getByRole('heading', { name: '남측 창고' })).toBeVisible();
+    await list.locator('[data-reservation="__all"]').focus();
+    await page.keyboard.press(' ');
+    await expect(detail.getByRole('heading', { name: sim.schedules.all })).toBeVisible();
+  });
+
+  test('turning rejected on again from the strip starts with every reason', async ({ page }) => {
+    await stubOrderSim(page, {
+      over: {
+        recent: [
+          published('OSIM-R1', '북측 창고', { kind: 'accepted', order_id: 'r1', state: 'rejected', reason: 'destination_unavailable' }),
+          published('OSIM-R2', '북측 창고', { kind: 'accepted', order_id: 'r2', state: 'rejected', reason: 'no_route' }),
+        ],
+      },
+    });
+    await page.goto('/simulation/orders');
+    const strip = page.getByTestId('order-sim-reconcile');
+    const log = page.getByTestId('publication-log');
+    const rejected = strip.locator('[data-tally="rejected"]');
+    await rejected.click();
+    await page.getByRole('group', { name: sim.recent.reasonLabel }).getByRole('button', { name: new RegExp(sim.reasons.no_route) }).click();
+    await expect(log.locator('[data-publication]')).toHaveCount(1);
+    await rejected.click();
+    await rejected.click();
+    await expect(log.locator('[data-publication]')).toHaveCount(2);
+  });
+});

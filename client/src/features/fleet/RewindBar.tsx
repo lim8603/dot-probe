@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useRef } from 'react';
+import { memo, useCallback, useId, useMemo, useRef } from 'react';
 import { Box, Button, IconButton, Stack, ToggleButton, ToggleButtonGroup, Tooltip, Typography, alpha, useTheme } from '@mui/material';
 import {
   History as HistoryIcon,
@@ -181,6 +181,7 @@ export default function RewindBar({
   onOpenSettings,
 }: RewindBarProps) {
   const { t } = useTranslation('fleet');
+  const speedLabelId = useId();
   const theme = useTheme();
   const dark = theme.palette.mode === 'dark';
   const isLive = mode === 'live';
@@ -561,13 +562,23 @@ export default function RewindBar({
           {isLive || mode === 'playing' ? <PauseIcon sx={{ fontSize: 18 }} /> : <PlayIcon sx={{ fontSize: 18 }} />}
         </IconButton>
 
-        {/* Speed, segmented; rests while live, so even the selected cell is grey then. Orange is the rewind colour. */}
+        {/*
+         * Speed, segmented; rests while live, so even the selected cell is grey then. Orange is the
+         * rewind colour. The label says it is playback speed, as "1× 2× 4×" alone reads as the
+         * simulation rate.
+         */}
+        <Typography
+          id={speedLabelId}
+          sx={{ fontSize: fs.tag, fontWeight: 600, color: 'probe.textFaint', whiteSpace: 'nowrap' }}
+        >
+          {t('rewind.speedLabel')}
+        </Typography>
         <ToggleButtonGroup
           exclusive
           value={speed}
           onChange={(_, value: RewindSpeed | null) => value !== null && onSpeed(value)}
           disabled={isLive}
-          aria-label={t('rewind.speedAria')}
+          aria-labelledby={speedLabelId}
           sx={{
             gap: '2px',
             p: '2px',
