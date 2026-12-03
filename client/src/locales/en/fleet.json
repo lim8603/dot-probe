@@ -979,7 +979,7 @@
     "play": "Play",
     "pause": "Pause",
     "enterPause": "Pause (enter rewind)",
-    "speedAria": "Playback speed",
+    "speedLabel": "Playback speed",
     "scrubAria": "Rewind timeline",
     "moreEvents": "{{n}} more here",
     "runStarted": "Fleet restarted at {{time}}",

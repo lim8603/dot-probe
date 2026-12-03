@@ -979,7 +979,7 @@
     "play": "재생",
     "pause": "일시정지",
     "enterPause": "일시정지 (되감기 진입)",
-    "speedAria": "재생 배속",
+    "speedLabel": "재생 속도",
     "scrubAria": "되감기 타임라인",
     "moreEvents": "같은 칸에 {{n}}건 더",
     "runStarted": "{{time}} 관제 다시 시작",
