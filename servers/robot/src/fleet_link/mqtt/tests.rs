@@ -29,8 +29,8 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use uuid::Uuid;
 
 use super::{
-    Brokers, Ending, FrameAlarms, RobotFeed, Seat, Topics, changed, count_transfer, ending_level,
-    init_topic, interrupt_topic, spawn,
+    Brokers, Ending, EndingMark, FrameAlarms, RobotFeed, Seat, Topics, changed, count_transfer,
+    ending_level, init_topic, interrupt_topic, spawn,
 };
 use crate::boot::Boot;
 use crate::counters::{CounterBook, items};
@@ -1521,6 +1521,7 @@ fn the_host_hears_a_task_taken_before_the_fleet_hears_its_answer() {
         up: up_seen,
         fetch_wake: tokio::sync::watch::Sender::new(0),
         order: tokio::sync::Mutex::new(()),
+        ending: Mutex::new(EndingMark::default()),
     });
 
     let task = Uuid::new_v4().to_string();
@@ -1630,6 +1631,7 @@ fn seat_on(link: Link, feed: RobotFeed) -> Arc<Seat> {
         up: up_seen,
         fetch_wake: tokio::sync::watch::Sender::new(0),
         order: tokio::sync::Mutex::new(()),
+        ending: Mutex::new(EndingMark::default()),
     })
 }
 
@@ -2169,6 +2171,7 @@ fn queued_seat(link: Link, process: &RobotProcess, room: usize) -> (Arc<Seat>, r
         up: up_seen,
         fetch_wake: tokio::sync::watch::Sender::new(0),
         order: tokio::sync::Mutex::new(()),
+        ending: Mutex::new(EndingMark::default()),
     });
     (seat, eventloop)
 }
@@ -2248,6 +2251,155 @@ fn a_refused_system_reset_is_carried_again_after_a_drop_and_a_taken_one_on_every
         "the look sends the change, the beat one more"
     );
     assert!(ending.iter().all(|frame| frame.ending_for_system_reset));
-    assert!(*seat.feed.ending_told.borrow(), "the process may end");
+    runtime.block_on(process.shutdown()).unwrap();
+}
+
+/// A frame saying the robot ends for a system reset frees the process to end only
+/// once the broker has it: queued, the event loop may not have written it yet. The
+/// first such frame on a connection is followed by a one-filter subscription as its
+/// mark; once that is acknowledged and no publish waits for its own, the broker has
+/// the frame. A link found down before then marks the next connection's frame anew.
+#[test]
+fn a_frame_ending_for_a_system_reset_frees_the_end_once_the_broker_has_it() {
+    use rumqttc::{Packet, PubAck, QoS, Request, SubAck, SubscribeReasonCode};
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let robot_id = Uuid::new_v4();
+    let (process, link) = {
+        let _inside = runtime.enter();
+        process_and_link(robot_id, None, |_| {})
+    };
+    runtime
+        .block_on(process.send_command(ControlCommand::Initialize))
+        .unwrap();
+    started(&runtime, &process);
+    let (seat, mut eventloop) = queued_seat(link, &process, 64);
+    let state = super::state_topic(robot_id);
+    let mark = super::ending_topic(robot_id);
+    // What waits on the queue, in order: a state frame by whether it says the robot
+    // ends, a subscription by its filters.
+    let mut queued = || -> Vec<String> {
+        use prost::Message as _;
+        eventloop.clean();
+        eventloop
+            .pending
+            .drain(..)
+            .filter_map(|request| match request {
+                Request::Publish(p) if p.topic == state => {
+                    let frame = pb::RobotState::decode(p.payload.as_ref()).unwrap();
+                    Some(format!("frame ending={}", frame.ending_for_system_reset))
+                }
+                Request::Subscribe(s) => Some(format!(
+                    "subscribe {}",
+                    s.filters
+                        .iter()
+                        .map(|f| f.path.as_str())
+                        .collect::<Vec<_>>()
+                        .join(",")
+                )),
+                _ => None,
+            })
+            .collect()
+    };
+    let told = || *seat.feed.ending_told.borrow();
+    let four = || {
+        Packet::SubAck(SubAck::new(
+            1,
+            vec![SubscribeReasonCode::Success(QoS::AtLeastOnce); 4],
+        ))
+    };
+    let one = || {
+        Packet::SubAck(SubAck::new(
+            2,
+            vec![SubscribeReasonCode::Success(QoS::AtMostOnce)],
+        ))
+    };
+
+    seat.feed
+        .ending_for_system_reset
+        .store(true, std::sync::atomic::Ordering::Release);
+    seat.report();
+    seat.report();
+    assert_eq!(
+        queued(),
+        [
+            "frame ending=true".to_owned(),
+            format!("subscribe {mark}"),
+            "frame ending=true".to_owned(),
+        ],
+        "the first frame is marked, once"
+    );
+    assert!(!told(), "queued is not with the broker");
+
+    seat.link_dropped(Instant::now());
+    seat.report();
+    assert_eq!(
+        queued(),
+        ["frame ending=true".to_owned(), format!("subscribe {mark}")],
+        "the next connection's frame is marked anew"
+    );
+    seat.acknowledged(&Packet::PubAck(PubAck::new(1)), 1);
+    seat.acknowledged(&four(), 1);
+    assert!(
+        !told(),
+        "a frame's ack and the connection's own subscription are not the mark"
+    );
+    seat.acknowledged(&one(), 1);
+    assert!(!told(), "a frame still waits for its ack");
+    seat.acknowledged(&Packet::PubAck(PubAck::new(3)), 0);
+    assert!(told(), "the broker has every frame up to the mark");
+    runtime.block_on(process.shutdown()).unwrap();
+}
+
+/// On a broker, a robot ending for a system reset is freed to end once the broker
+/// has the frame saying so, and the fleet hears it.
+#[test]
+fn a_robot_ending_for_a_system_reset_is_freed_once_its_broker_has_the_frame() {
+    let port = broker();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let robot_id = Uuid::new_v4();
+    let (process, link) = {
+        let _inside = runtime.enter();
+        process_and_link(robot_id, None, |_| {})
+    };
+    let feed = feed_of(&process, Keeps::default());
+    let ending = Arc::clone(&feed.ending_for_system_reset);
+    let mut told = feed.ending_told.subscribe();
+    {
+        let _inside = runtime.enter();
+        spawn(
+            link,
+            feed,
+            Brokers {
+                addrs: vec![("127.0.0.1".to_owned(), port)],
+                tls: None,
+            },
+        )
+        .unwrap();
+    }
+    let fleet =
+        MqttConduitAdapter::connect("127.0.0.1".to_owned(), port, robot_id, Capabilities::new())
+            .unwrap();
+    let states = fleet.subscribe_state();
+    fleet
+        .subscribe_announce()
+        .unwrap()
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the robot's announcement");
+    runtime
+        .block_on(process.send_command(ControlCommand::Initialize))
+        .unwrap();
+    started(&runtime, &process);
+    assert!(!*told.borrow());
+
+    ending.store(true, std::sync::atomic::Ordering::Release);
+    runtime
+        .block_on(async {
+            tokio::time::timeout(Duration::from_secs(30), told.wait_for(|told| *told)).await
+        })
+        .expect("the broker took the frame saying the robot ends")
+        .unwrap();
+    await_state(&states, "saying the robot ends", |s| {
+        s.ending_for_system_reset
+    });
     runtime.block_on(process.shutdown()).unwrap();
 }

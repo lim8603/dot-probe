@@ -38,7 +38,7 @@ use probe_fleet_interface::{
 use probe_fleet_interface_conduit::{
     STATE_HEARTBEAT, ack_topic, announce_topic, cmd_topic, command_filters, counters_topic,
     event_topic, init_topic, interrupt_ack_topic, interrupt_topic, load_aboard_from_pb, pb,
-    robot_mqtt_options, state_topic, sync_topic,
+    robot_mqtt_options, state_topic, sync_topic, tenant,
 };
 use probe_robot::ActiveAlarms;
 use probe_robot::runtime::RuntimeEvent;
@@ -201,7 +201,7 @@ pub struct RobotFeed {
     /// as an update's, is not why the robot goes silent. Every state frame from
     /// then on says so.
     pub ending_for_system_reset: Arc<std::sync::atomic::AtomicBool>,
-    /// Set once a state frame saying so went out, for the process to wait on
+    /// Set once the broker has a state frame saying so, for the process to wait on
     /// before it ends.
     pub ending_told: watch::Sender<bool>,
 }
@@ -424,6 +424,24 @@ struct Seat {
     /// path and starts it: a cancel decided first keeps the path from starting,
     /// and one decided after finds it driving and stops it.
     order: tokio::sync::Mutex<()>,
+    /// How far this connection's broker is known to have taken a frame saying the
+    /// robot ends for a system reset.
+    ending: Mutex<EndingMark>,
+}
+
+/// How far the broker the link is on has taken a state frame saying the robot ends
+/// for a system reset. A queued frame is not one it has: the process waits for the
+/// broker before it ends. See [`Seat::acknowledged`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum EndingMark {
+    /// No such frame queued on this connection.
+    #[default]
+    Unmarked,
+    /// One queued, and behind it a subscription to [`ending_topic`] as its mark.
+    Marked,
+    /// The mark's subscription acknowledged: the broker has the frames before it,
+    /// once none of them waits for its own acknowledgement.
+    Answered,
 }
 
 /// The alarms the state frames answer for beyond those standing, which reach the
@@ -513,6 +531,44 @@ impl Seat {
 
     fn robot(&self) -> Uuid {
         self.link().robot_id()
+    }
+
+    /// Marks a frame saying the robot ends for a system reset, the first one queued
+    /// on this connection: a subscription to [`ending_topic`] behind it. The event
+    /// loop writes requests in the order they were queued and the broker answers a
+    /// connection's packets in the order they came, so the mark's acknowledgement
+    /// follows the frame's arrival. One that cannot be queued is tried again on the
+    /// next frame.
+    fn mark_ending(&self, robot: Uuid) {
+        let mut mark = lock(&self.ending);
+        if *mark == EndingMark::Unmarked
+            && self
+                .client
+                .try_subscribe(ending_topic(robot), QoS::AtMostOnce)
+                .is_ok()
+        {
+            *mark = EndingMark::Marked;
+        }
+    }
+
+    /// Takes an acknowledgement the broker sent, with `inflight` publishes still
+    /// waiting for theirs: once the ending's mark is acknowledged and none waits,
+    /// the broker has the frame saying the robot ends, and the process may end.
+    ///
+    /// The mark is told from the subscription every connection makes by its one
+    /// filter. The connection's own subscription has four.
+    fn acknowledged(&self, packet: &Packet, inflight: u16) {
+        let mut mark = lock(&self.ending);
+        match packet {
+            Packet::SubAck(ack) if *mark == EndingMark::Marked && ack.return_codes.len() == 1 => {
+                *mark = EndingMark::Answered;
+            }
+            Packet::SubAck(_) | Packet::PubAck(_) => {}
+            _ => return,
+        }
+        if *mark == EndingMark::Answered && inflight == 0 {
+            self.feed.ending_told.send_replace(true);
+        }
     }
 
     /// Publishes `msg` on `topic`, queued behind what went before: an answer or
@@ -692,7 +748,7 @@ impl Seat {
                 held.refusals_sent.push_back((now, refusals));
             }
             if frame.ending_for_system_reset {
-                self.feed.ending_told.send_replace(true);
+                self.mark_ending(link.robot_id());
             }
             *lock(&self.last_sent) = Some(frame);
         }
@@ -710,6 +766,7 @@ impl Seat {
     /// the state again until a frame of the new session goes out.
     fn link_dropped(&self, now: Instant) {
         *lock(&self.last_sent) = None;
+        *lock(&self.ending) = EndingMark::Unmarked;
         let mut link = self.link();
         link.connection_lost();
         let mut held = lock(&self.alarms);
@@ -1599,6 +1656,7 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
         up: up_seen.clone(),
         fetch_wake: watch::Sender::new(0),
         order: tokio::sync::Mutex::new(()),
+        ending: Mutex::new(EndingMark::default()),
     });
 
     let beating = Arc::clone(&seat);
@@ -1662,6 +1720,9 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
                     receiving.stop_on_receipt(&topics, &p.topic, &p.payload);
                     let _ = inbox.send(Inbound::Publish(p.topic, p.payload.to_vec()));
                 }
+                Ok(Event::Incoming(ack @ (Packet::SubAck(_) | Packet::PubAck(_)))) => {
+                    receiving.acknowledged(&ack, eventloop.state.inflight());
+                }
                 Ok(_) => {}
                 Err(e) => {
                     tracing::debug!("fleet link: broker unreachable: {e}");
@@ -1678,6 +1739,12 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
         }
     });
     Ok(())
+}
+
+/// The topic a link subscribes to behind a frame saying the robot ends for a
+/// system reset, as that frame's mark: nothing is published on it.
+fn ending_topic(robot: Uuid) -> String {
+    format!("/tenants/{}/conduit/ending", tenant(robot))
 }
 
 /// Hands `seat` the runtime's events as they come, for as long as the runtime
