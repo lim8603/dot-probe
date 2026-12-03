@@ -39,6 +39,7 @@ export default function ReservationDialog({
   open,
   solutionId,
   row,
+  takenNames,
   saving,
   error,
   onSave,
@@ -49,6 +50,11 @@ export default function ReservationDialog({
   solutionId: string | undefined;
   /** `null` adds a row. */
   row: SimulationReservation | null;
+  /**
+   * Names the other reservations hold. A publication names its reservation only by name, so a
+   * second one of the same name would mix the two in the log.
+   */
+  takenNames: readonly string[];
   saving: boolean;
   error: string | null;
   onSave: (body: UpsertReservation) => void;
@@ -87,6 +93,7 @@ export default function ReservationDialog({
       <ReservationForm
         key={open ? (row?.id ?? 'new') : 'closed'}
         row={row}
+        takenNames={takenNames}
         places={places}
         payloads={payloads}
         saving={saving}
@@ -100,6 +107,7 @@ export default function ReservationDialog({
 
 function ReservationForm({
   row,
+  takenNames,
   places,
   payloads,
   saving,
@@ -108,6 +116,7 @@ function ReservationForm({
   onClose,
 }: {
   row: SimulationReservation | null;
+  takenNames: readonly string[];
   places: readonly string[];
   payloads: readonly string[];
   saving: boolean;
@@ -134,6 +143,7 @@ function ReservationForm({
     !name.trim() || !origin.trim() || !destination.trim() || !payloadType.trim();
   const badPeriod = !Number.isFinite(period) || period <= 0;
   const badJitter = !Number.isFinite(jitter) || jitter < 0;
+  const nameTaken = takenNames.includes(name.trim());
 
   const submit = () => {
     onSave({
@@ -161,6 +171,8 @@ function ReservationForm({
             label={t('dialog.name')}
             value={name}
             onChange={(e) => setName(e.target.value)}
+            error={nameTaken}
+            helperText={nameTaken ? t('dialog.nameTaken') : undefined}
             autoFocus
           />
           <Stack direction="row" sx={{ gap: 2, alignItems: 'flex-start' }}>
@@ -239,7 +251,7 @@ function ReservationForm({
         <Button
           onClick={submit}
           variant="contained"
-          disabled={saving || incomplete || badPeriod || badJitter}
+          disabled={saving || incomplete || nameTaken || badPeriod || badJitter}
         >
           {row ? t('dialog.save') : t('dialog.add')}
         </Button>

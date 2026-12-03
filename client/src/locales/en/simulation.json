@@ -105,7 +105,8 @@
       "exception": "Awaiting exception",
       "unreachable": "Unreachable",
       "orphaned": "Lost to restart"
-    }
+    },
+    "sameName": "{{count}} reservations share this name, so their publications show together: the log names a reservation only by its name"
   },
   "result": {
     "received": "Received",
@@ -161,7 +162,8 @@
     "paused": "Add as paused",
     "cancel": "Cancel",
     "save": "Save",
-    "add": "Add"
+    "add": "Add",
+    "nameTaken": "A reservation of this name exists: the log could not tell the two apart"
   },
   "title": "Virtual orders",
   "detail": {

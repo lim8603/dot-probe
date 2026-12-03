@@ -32,7 +32,7 @@ import {
   WarningAmber as UnreachableIcon,
   DoDisturbOn as WithdrawIcon,
 } from '../../components/icons';
-import { useState, type ReactNode } from 'react';
+import { useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import EmptyState from '../../components/EmptyState';
 import MasterDetailLayout from '../../components/CrudTable/MasterDetailLayout';
@@ -42,6 +42,7 @@ import ConfirmDeleteDialog from '../../components/CrudForm/ConfirmDeleteDialog';
 import RowIconButton from '../../components/CrudTable/RowIconButton';
 import { localClock } from '../fleet/fleetRewind';
 import { fs } from '../../theme/tokens';
+import { FOCUS_RING, activateOnKey } from '../../components/keyboard';
 import { useOrderSim, useRunControl, useWithdraw, type OrderSimState, type WithdrawError } from './useOrderSim';
 import ReservationDialog from './ReservationDialog';
 import { useSimTarget } from './useSimTarget';
@@ -63,7 +64,8 @@ import {
   runItems,
   storedItems,
   tallyCells,
-  tallyFilter,
+  logMatches,
+  onRejections,
   type OrderOutcome,
   type Publication,
   type RejectionReason,
@@ -71,6 +73,7 @@ import {
   type ResultGroup,
   type ResultKey,
   type SimSnapshot,
+  type LogFilter,
   type TallyCellKey,
 } from './orderSimTypes';
 
@@ -115,6 +118,19 @@ const GROUP_LABEL: Record<ResultGroup, `recent.group.${ResultGroup}`> = {
 type StateFilter = 'all' | 'active' | 'paused';
 const STATE_FILTERS: readonly StateFilter[] = ['all', 'active', 'paused'] as const;
 
+/**
+ * How the publication log is narrowed, shared by the tally strip and the log's own chips. Any new
+ * filter starts with every rejection reason, wherever it was picked.
+ */
+interface LogState {
+  filter: LogFilter | null;
+  reason: RejectionReason | null;
+  onFilter: (next: LogFilter | null) => void;
+  onReason: (next: RejectionReason | null) => void;
+}
+
+const NO_LOG: LogState = { filter: null, reason: null, onFilter: () => undefined, onReason: () => undefined };
+
 /** The running simulator a board reads run facts and the log from; absent before the start. */
 interface Run {
   url: string;
@@ -135,7 +151,17 @@ export default function OrderSimulationView() {
   const { t } = useTranslation(['simulation']);
   const target = useSimTarget();
   const { snapshot, error, loading } = useOrderSim(target.url);
-  const [filter, setFilter] = useState<ResultGroup | null>(null);
+  const [filter, setFilter] = useState<LogFilter | null>(null);
+  const [reason, setReason] = useState<RejectionReason | null>(null);
+  const log: LogState = {
+    filter,
+    reason,
+    onFilter: (next) => {
+      setFilter(next);
+      setReason(null);
+    },
+    onReason: setReason,
+  };
   // The simulator reports a binding to another solution than the picked one: its schedules and
   // tally are not this solution's, so they are not shown as if they were.
   const elsewhere =
@@ -163,7 +189,7 @@ export default function OrderSimulationView() {
     return (
       <Frame head={head(<Chip size="small" variant="outlined" label={t('simulation:picker.groupIdle')} />)}>
         <Body>
-          <Board key={target.picked.id} solutionId={target.picked.id} run={null} filter={null} onFilter={() => undefined} />
+          <Board key={target.picked.id} solutionId={target.picked.id} run={null} log={NO_LOG} />
         </Body>
       </Frame>
     );
@@ -225,14 +251,13 @@ export default function OrderSimulationView() {
   const run = { url: target.url, snapshot };
   return (
     <Frame head={head(<RunStatus snapshot={snapshot} error={error} />, <RunControls url={target.url} snapshot={snapshot} />)}>
-      <Strip snapshot={snapshot} filter={filter} onFilter={setFilter} />
+      <Strip snapshot={snapshot} log={log} />
       <Body>
         <Board
           key={snapshot.solution_id ?? 'unbound'}
           solutionId={snapshot.solution_id}
           run={run}
-          filter={filter}
-          onFilter={setFilter}
+          log={log}
         />
       </Body>
     </Frame>
@@ -403,15 +428,7 @@ function RunControls({ url, snapshot }: Run) {
  * standing counts but symptoms (a send that reached nobody, a fleet restart), so they show only
  * when present.
  */
-function Strip({
-  snapshot,
-  filter,
-  onFilter,
-}: {
-  snapshot: SimSnapshot;
-  filter: ResultGroup | null;
-  onFilter: (next: ResultGroup | null) => void;
-}) {
+function Strip({ snapshot, log }: { snapshot: SimSnapshot; log: LogState }) {
   const { t } = useTranslation(['simulation']);
   const { unreachable, orphaned } = snapshot.tally;
   return (
@@ -438,8 +455,8 @@ function Strip({
       </Typography>
       <Stack direction="row" alignItems="center" sx={{ flex: 1, minWidth: 0, flexWrap: 'wrap', columnGap: 1, rowGap: 0.5 }}>
         {tallyCells(snapshot.tally).map((cell) => {
-          const group = tallyFilter(cell.key);
-          const on = group !== null && group === filter;
+          const readOnly = cell.key === 'published';
+          const on = log.filter?.by === 'tally' && log.filter.cell === cell.key;
           const content = (
             <>
               <Typography component="span" sx={{ fontSize: fs.caption, color: on ? 'primary.main' : 'text.secondary' }}>
@@ -465,7 +482,7 @@ function Strip({
             bgcolor: on ? 'probe.bgSelected' : 'transparent',
             whiteSpace: 'nowrap',
           } as const;
-          return group === null ? (
+          return readOnly ? (
             <Box key={cell.key} data-tally={cell.key} sx={sx}>
               {content}
             </Box>
@@ -474,7 +491,7 @@ function Strip({
               key={cell.key}
               data-tally={cell.key}
               aria-pressed={on}
-              onClick={() => onFilter(on ? null : group)}
+              onClick={() => log.onFilter(on ? null : { by: 'tally', cell: cell.key })}
               sx={{ ...sx, '&:hover': { bgcolor: 'action.hover' }, '&:focus-visible': { outline: '2px solid', outlineColor: 'primary.main' } }}
             >
               {content}
@@ -521,13 +538,11 @@ function Strip({
 function Board({
   solutionId,
   run,
-  filter,
-  onFilter,
+  log,
 }: {
   solutionId: string | undefined;
   run: Run | null;
-  filter: ResultGroup | null;
-  onFilter: (next: ResultGroup | null) => void;
+  log: LogState;
 }) {
   const scenario = useScenario(solutionId);
   const bound = run ? Boolean(run.snapshot.solution_id) : true;
@@ -539,9 +554,12 @@ function Board({
   const [doomed, setDoomed] = useState<SimulationReservation | null>(null);
   const [saving, setSaving] = useState(false);
 
-  // A picked line that is gone (deleted, renamed) falls back to all.
-  const selected = picked === null ? null : (items.find((i) => i.name === picked) ?? null);
-  const shown = items.filter((i) => matchesQuery(i, query) && (state === 'all' || (state === 'active') === i.active));
+  // A picked line that is gone (deleted) falls back to all.
+  const selected = picked === null ? null : (items.find((i) => i.key === picked) ?? null);
+  // Paused is what a person paused; a line that published up to its limit is neither active nor paused.
+  const shown = items.filter(
+    (i) => matchesQuery(i, query) && (state === 'all' || (state === 'active' ? i.active : i.paused)),
+  );
 
   const save = async (body: UpsertReservation) => {
     setSaving(true);
@@ -575,7 +593,7 @@ function Board({
             shown={shown}
             loading={!run && scenario.loading && scenario.rows.length === 0}
             run={run}
-            picked={selected?.name ?? null}
+            picked={selected?.key ?? null}
             onPick={setPicked}
             query={query}
             onQuery={setQuery}
@@ -586,13 +604,14 @@ function Board({
             {...actions}
           />
         }
-        detail={<ReservationDetail item={selected} items={items} run={run} filter={filter} onFilter={onFilter} {...actions} />}
+        detail={<ReservationDetail item={selected} items={items} run={run} log={log} {...actions} />}
         placeholder={{ title: '' }}
       />
       <ReservationDialog
         open={dialog.open}
         solutionId={solutionId}
         row={dialog.row}
+        takenNames={items.filter((i) => i.row?.id !== dialog.row?.id).map((i) => i.name)}
         saving={saving}
         error={dialog.open ? scenario.error : null}
         onSave={(body) => void save(body)}
@@ -615,6 +634,22 @@ interface RowActions {
   onEdit: (row: SimulationReservation) => void;
   onDelete: (row: SimulationReservation) => void;
   onTogglePaused: (row: SimulationReservation) => void;
+}
+
+/**
+ * Props that make a list row pickable from the keyboard as well as by a click: a tab stop, Enter
+ * and Space as a click, and `aria-current` on the picked one. A key pressed on a button inside the
+ * row stays that button's.
+ */
+function pickable(onPick: () => void, current: boolean) {
+  return {
+    tabIndex: 0,
+    'aria-current': current ? ('true' as const) : undefined,
+    onClick: onPick,
+    onKeyDown: (event: KeyboardEvent<HTMLElement>) => {
+      if (event.target === event.currentTarget) activateOnKey(event, onPick);
+    },
+  };
 }
 
 /** Sim ms to the next publication as a wall-clock countdown; the rate is applied here, not hidden. */
@@ -645,7 +680,7 @@ function ReservationList({
   loading: boolean;
   run: Run | null;
   picked: string | null;
-  onPick: (name: string | null) => void;
+  onPick: (key: string | null) => void;
   query: string;
   onQuery: (query: string) => void;
   state: StateFilter;
@@ -737,9 +772,9 @@ function ReservationList({
               <TableRow
                 hover
                 selected={picked === null}
-                onClick={() => onPick(null)}
+                {...pickable(() => onPick(null), picked === null)}
                 data-reservation="__all"
-                sx={{ cursor: 'pointer' }}
+                sx={{ ...FOCUS_RING, cursor: 'pointer' }}
               >
                 <TableCell>
                   <Typography sx={{ fontSize: fs.body, fontWeight: 600 }}>{t('schedules.all')}</Typography>
@@ -755,11 +790,11 @@ function ReservationList({
               </TableRow>
               {shown.map((item) => (
                 <ReservationRow
-                  key={item.name}
+                  key={item.key}
                   item={item}
                   run={run}
-                  picked={picked === item.name}
-                  onPick={() => onPick(item.name)}
+                  picked={picked === item.key}
+                  onPick={() => onPick(item.key)}
                   canEdit={canEdit}
                   onDelete={onDelete}
                   onTogglePaused={onTogglePaused}
@@ -808,9 +843,10 @@ function ReservationRow({
     <TableRow
       hover
       selected={picked}
-      onClick={onPick}
+      {...pickable(onPick, picked)}
       data-reservation={item.name}
       sx={{
+        ...FOCUS_RING,
         cursor: 'pointer',
         ...(item.active ? {} : { '& .MuiTableCell-root, & .MuiTypography-root': { color: 'text.secondary' } }),
       }}
@@ -876,8 +912,7 @@ function ReservationDetail({
   item,
   items,
   run,
-  filter,
-  onFilter,
+  log,
   canEdit,
   onEdit,
   onTogglePaused,
@@ -885,8 +920,7 @@ function ReservationDetail({
   item: ReservationItem<SimulationReservation> | null;
   items: ReservationItem<SimulationReservation>[];
   run: Run | null;
-  filter: ResultGroup | null;
-  onFilter: (next: ResultGroup | null) => void;
+  log: LogState;
 }) {
   const { t } = useTranslation('simulation');
   const row = canEdit ? (item?.row ?? null) : null;
@@ -974,7 +1008,12 @@ function ReservationDetail({
         {properties}
       </Box>
       {run && (
-        <PublicationLog run={run} schedule={item?.name ?? null} filter={filter} onFilter={onFilter} />
+        <PublicationLog
+          run={run}
+          schedule={item?.name ?? null}
+          sameName={item ? items.filter((i) => i.name === item.name).length : 0}
+          log={log}
+        />
       )}
     </Stack>
   );
@@ -989,49 +1028,52 @@ function ReservationDetail({
 function PublicationLog({
   run,
   schedule,
-  filter,
-  onFilter,
+  sameName,
+  log,
 }: {
   run: Run;
   schedule: string | null;
-  filter: ResultGroup | null;
-  onFilter: (next: ResultGroup | null) => void;
+  /** Lines sharing the picked one's name; a publication names its reservation only by name. */
+  sameName: number;
+  log: LogState;
 }) {
   const { t } = useTranslation('simulation');
   const { pending, failed, withdraw } = useWithdraw(run.url);
-  const [reason, setReason] = useState<RejectionReason | null>(null);
+  const { filter, reason } = log;
   const scoped = schedule === null ? run.snapshot.recent : run.snapshot.recent.filter((p) => p.schedule === schedule);
   const counts = new Map<ResultGroup, number>();
   for (const p of scoped) counts.set(resultGroup(p.outcome), (counts.get(resultGroup(p.outcome)) ?? 0) + 1);
-  const inGroup = filter === null ? scoped : scoped.filter((p) => resultGroup(p.outcome) === filter);
-  const reasons = filter === 'rejected' ? rejectionCounts(inGroup) : [];
+  const inGroup = filter === null ? scoped : scoped.filter((p) => logMatches(filter, p.outcome));
+  const reasons = onRejections(filter) ? rejectionCounts(inGroup) : [];
   const activeReason = reasons.some(([r]) => r === reason) ? reason : null;
   const rows =
     activeReason === null
       ? inGroup
       : inGroup.filter((p) => p.outcome.kind === 'accepted' && p.outcome.reason === activeReason);
-  const groups = RESULT_GROUPS.filter((g) => (counts.get(g) ?? 0) > 0 || g === filter);
-  const pick = (next: ResultGroup | null) => {
-    setReason(null);
-    onFilter(next);
-  };
+  const picked = filter?.by === 'result' ? filter.group : null;
+  const groups = RESULT_GROUPS.filter((g) => (counts.get(g) ?? 0) > 0 || g === picked);
 
   return (
     <Stack sx={{ flex: 1, minHeight: 0 }} component="section" aria-label={t('recent.title')}>
+      {sameName > 1 && (
+        <Typography data-testid="same-name-note" sx={{ px: 2.5, pt: 1.25, fontSize: fs.caption, color: 'probe.warningText' }}>
+          {t('recent.sameName', { count: sameName })}
+        </Typography>
+      )}
       <Stack direction="row" alignItems="center" sx={{ gap: 1, px: 2.5, py: 1.25, flexWrap: 'wrap' }}>
         <Typography variant="h6" component="h3" sx={{ fontSize: fs.panelTitle }}>
           {t('recent.title')}
         </Typography>
         <Chip size="small" label={rows.length} sx={{ fontVariantNumeric: 'tabular-nums' }} />
         <Stack direction="row" sx={{ gap: 0.5, ml: 'auto', flexWrap: 'wrap', justifyContent: 'flex-end' }} role="group" aria-label={t('recent.filterLabel')}>
-          <FilterChip on={filter === null} label={t('recent.group.all')} count={scoped.length} onClick={() => pick(null)} />
+          <FilterChip on={filter === null} label={t('recent.group.all')} count={scoped.length} onClick={() => log.onFilter(null)} />
           {groups.map((g) => (
             <FilterChip
               key={g}
-              on={filter === g}
+              on={picked === g}
               label={t(GROUP_LABEL[g])}
               count={counts.get(g) ?? 0}
-              onClick={() => pick(filter === g ? null : g)}
+              onClick={() => log.onFilter(picked === g ? null : { by: 'result', group: g })}
               group={g}
             />
           ))}
@@ -1045,7 +1087,7 @@ function PublicationLog({
               on={activeReason === r}
               label={t(`reasons.${r}`)}
               count={n}
-              onClick={() => setReason(activeReason === r ? null : r)}
+              onClick={() => log.onReason(activeReason === r ? null : r)}
             />
           ))}
         </Stack>

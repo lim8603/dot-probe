@@ -16,7 +16,9 @@ import {
   runItems,
   storedItems,
   tallyCells,
-  tallyFilter,
+  tallyCounts,
+  logMatches,
+  onRejections,
   REJECTION_REASONS,
   RESULT_GROUPS,
   type OrderOutcome,
@@ -355,42 +357,75 @@ describe('result filter', () => {
     expect(RESULT_GROUPS).toContain(resultGroup({ kind: 'unreachable', message: 'x' }));
   });
 
-  /** Published counts everything; accepted keeps counting after an order ends. */
-  it('a tally cell filters by its own result, published clears and accepted points at in-flight', () => {
-    expect(tallyFilter('published')).toBeNull();
-    expect(tallyFilter('accepted')).toBe('in_flight');
-    expect(tallyFilter('rejected')).toBe('rejected');
-    expect(tallyFilter('deadline_exceeded')).toBe('deadline_exceeded');
-    for (const cell of tallyCells(tally())) {
-      const group = tallyFilter(cell.key);
-      if (group !== null) expect(RESULT_GROUPS).toContain(group);
-    }
+  /** A cell's count and the log it opens mean the same thing, by the server's `Tally` rules. */
+  it('a tally cell takes the publications its count counts', () => {
+    const outcomes: OrderOutcome[] = [
+      accepted('completed'),
+      accepted('partially_completed'),
+      { kind: 'refused', message: 'x' },
+      accepted('processing'),
+      accepted('rejected'),
+    ];
+    const take = (cell: Parameters<typeof tallyCounts>[0]) =>
+      outcomes.map((o, i) => (tallyCounts(cell, o) ? i : -1)).filter((i) => i >= 0);
+    expect(take('published')).toEqual([0, 1, 2, 3, 4]);
+    // Accepted keeps an order after it ends; a refusal at send time was never accepted.
+    expect(take('accepted')).toEqual([0, 1, 3, 4]);
+    // A partial completion has its own counter.
+    expect(take('completed')).toEqual([0]);
+    // The fleet's rejection only, not the refusal.
+    expect(take('rejected')).toEqual([4]);
+    expect(logMatches({ by: 'tally', cell: 'completed' }, accepted('partially_completed'))).toBe(false);
+    expect(logMatches({ by: 'result', group: 'completed' }, accepted('partially_completed'))).toBe(true);
+  });
+
+  it('the reason chips open on rejections from either the strip or the chips', () => {
+    expect(onRejections({ by: 'tally', cell: 'rejected' })).toBe(true);
+    expect(onRejections({ by: 'result', group: 'rejected' })).toBe(true);
+    expect(onRejections({ by: 'tally', cell: 'accepted' })).toBe(false);
+    expect(onRejections(null)).toBe(false);
   });
 });
 
 describe('reservation list items', () => {
   it('a run row is active while it will publish again and edits the stored row of the same name', () => {
-    const stored = [{ name: '북측 창고' }, { name: '회수 라인' }];
+    const stored = [
+      { id: 'n', name: '북측 창고' },
+      { id: 'r', name: '회수 라인' },
+    ];
     const items = runItems(
       [schedule(), schedule({ name: '회수 라인', paused: true, next_due_in_ms: null, published: 4 })],
       stored,
     );
-    expect(items.map((i) => [i.active, i.row?.name ?? null, i.published])).toEqual([
-      [true, '북측 창고', 0],
-      [false, '회수 라인', 4],
+    expect(items.map((i) => [i.key, i.active, i.row?.name ?? null, i.published])).toEqual([
+      ['n', true, '북측 창고', 0],
+      ['r', false, '회수 라인', 4],
+    ]);
+  });
+
+  /** Names are not unique: two lines of one name keep their own keys and stored rows. */
+  it('two run rows of one name are told apart by their stored rows', () => {
+    const stored = [
+      { id: 'a', name: '같은 이름' },
+      { id: 'b', name: '같은 이름' },
+    ];
+    const items = runItems([schedule({ name: '같은 이름' }), schedule({ name: '같은 이름' })], stored);
+    expect(items.map((i) => [i.key, i.row?.id])).toEqual([
+      ['a', 'a'],
+      ['b', 'b'],
     ]);
   });
 
   /** A run row that drifted from the store keeps no actions until the next poll. */
-  it('a run row with no matching stored row edits nothing', () => {
-    expect(runItems([schedule()], [{ name: '다른 예약' }])[0].row).toBeNull();
+  it('a run row with no matching stored row edits nothing and is keyed by its place', () => {
+    expect(runItems([schedule()], [{ id: 'x', name: '다른 예약' }])[0]).toMatchObject({ key: '#0', row: null });
     expect(runItems([schedule()], null)[0].row).toBeNull();
   });
 
   it('a stored row before the start has no run facts and is active unless paused', () => {
     const items = storedItems([
-      { ...schedule({ name: 'A' }), limit: undefined },
-      { ...schedule({ name: 'B', paused: true }) },
+      { ...schedule({ name: 'A' }), id: 'a', limit: undefined },
+      { ...schedule({ name: 'B', paused: true }), id: 'b' },
     ]);
     expect(items.map((i) => [i.name, i.active, i.published, i.nextDueMs, i.limit])).toEqual([
       ['A', true, null, null, null],

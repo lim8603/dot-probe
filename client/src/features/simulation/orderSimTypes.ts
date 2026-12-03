@@ -344,14 +344,27 @@ export function resultGroup(outcome: OrderOutcome): ResultGroup {
 }
 
 /**
- * The result a tally cell filters the log by. `published` counts every publication, so it
- * clears the filter; `accepted` keeps counting after an order ends, and what it points at in
- * the log is the part still running.
+ * Whether a publication is one a tally cell counts, by the server's own rule (`Tally`): accepted
+ * keeps counting an order after it ends, completed leaves out a partial completion, and rejected is
+ * the fleet's rejection, not a refusal at send time. Pressing a cell shows the recent part of its
+ * count, so the cell and the log never mean two things.
  */
-export function tallyFilter(cell: TallyCellKey): ResultGroup | null {
-  if (cell === 'published') return null;
-  if (cell === 'accepted') return 'in_flight';
-  return cell;
+export function tallyCounts(cell: TallyCellKey, outcome: OrderOutcome): boolean {
+  if (cell === 'published') return true;
+  if (outcome.kind !== 'accepted') return false;
+  return cell === 'accepted' || outcome.state === cell;
+}
+
+/** What the log is narrowed by: a tally cell's count or a result chip. */
+export type LogFilter = { by: 'tally'; cell: TallyCellKey } | { by: 'result'; group: ResultGroup };
+
+export function logMatches(filter: LogFilter, outcome: OrderOutcome): boolean {
+  return filter.by === 'tally' ? tallyCounts(filter.cell, outcome) : resultGroup(outcome) === filter.group;
+}
+
+/** Whether the filter is on rejections, which opens the reason chips. */
+export function onRejections(filter: LogFilter | null): boolean {
+  return filter !== null && (filter.by === 'tally' ? filter.cell === 'rejected' : filter.group === 'rejected');
 }
 
 /** Rejection reasons among the given publications, those that occurred only, largest first. */
@@ -375,6 +388,11 @@ export function rejectionCounts(publications: readonly Publication[]): [Rejectio
  * and a poll has none, and its actions are left out until the next poll (see `editableRowAt`).
  */
 export interface ReservationItem<T> {
+  /**
+   * What tells lines apart: the stored row's id, or the run row's place while it has no stored row.
+   * Names are not unique, so a pick by name would open another reservation of the same name.
+   */
+  key: string;
   name: string;
   origin: string;
   destination: string;
@@ -393,23 +411,28 @@ export interface ReservationItem<T> {
   row: T | null;
 }
 
-export function runItems<T extends { name: string }>(
+export function runItems<T extends { id: string; name: string }>(
   schedules: readonly ScheduleView[],
   rows: readonly T[] | null,
 ): ReservationItem<T>[] {
-  return schedules.map((s, i) => ({
-    ...s,
-    published: s.published,
-    nextDueMs: s.next_due_in_ms,
-    active: s.next_due_in_ms !== null,
-    row: rows ? editableRowAt(s, rows, i) : null,
-  }));
+  return schedules.map((s, i) => {
+    const row = rows ? editableRowAt(s, rows, i) : null;
+    return {
+      ...s,
+      key: row ? row.id : `#${i}`,
+      published: s.published,
+      nextDueMs: s.next_due_in_ms,
+      active: s.next_due_in_ms !== null,
+      row,
+    };
+  });
 }
 
-type StoredRow = Omit<ScheduleView, 'published' | 'next_due_in_ms' | 'limit'> & { limit?: number | null };
+type StoredRow = Omit<ScheduleView, 'published' | 'next_due_in_ms' | 'limit'> & { id: string; limit?: number | null };
 
 export function storedItems<T extends StoredRow>(rows: readonly T[]): ReservationItem<T>[] {
   return rows.map((row) => ({
+    key: row.id,
     name: row.name,
     origin: row.origin,
     destination: row.destination,

@@ -158,6 +158,8 @@ export async function stubOrderSim(
     empty?: boolean;
     /** No solution has started the simulator yet (ADR-070): the shape of a shipped build right after boot. */
     unstarted?: boolean;
+    /** Fields put over the answer, for a scene that needs its own schedules, log or tally. */
+    over?: Record<string, unknown>;
   } = {},
 ) {
   await page.route('**/state', (route) => {
@@ -193,7 +195,7 @@ export async function stubOrderSim(
       status: 200,
       headers: { 'access-control-allow-origin': '*' },
       contentType: 'application/json',
-      body: JSON.stringify(options.empty ? { ...bound, schedules: [], recent: [] } : bound),
+      body: JSON.stringify({ ...(options.empty ? { ...bound, schedules: [], recent: [] } : bound), ...options.over }),
     });
   });
 }
