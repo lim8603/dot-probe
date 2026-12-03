@@ -10,7 +10,7 @@ The four seats are sibling checkouts of one parent folder, told apart by folder 
   python .cowork/tools/seat.py who <seat>
   python .cowork/tools/seat.py send <seat> --subject S --body-file F [--type T] [--name N]
   python .cowork/tools/seat.py wake <seat> --subject S --body-file F [--type T] [--name N] [--agent A] [--model M]
-  python .cowork/tools/seat.py name <seat|self> N
+  python .cowork/tools/seat.py name <seat|self> N [--session ID]
   python .cowork/tools/seat.py hosts
 
 A seat's chat is named after the work it is on, `<Seat> #<session> · MS-NNN · TASK-NNN S<n>`
@@ -59,7 +59,10 @@ def is_closed(title):
     session number (`Forge #519 · 마감 · …`, `Sage · 마감 · …`). 마감 elsewhere in the name
     describes the work, as in `Forge #521 · 300b 판정 마감`, and leaves the chat open."""
     fields = [f.strip() for f in title.split("·")]
-    return len(fields) > 1 and fields[1] == CLOSED_MARK
+    if len(fields) > 1 and fields[1] == CLOSED_MARK:
+        return True
+    # `Lux #523 마감 · …`: the mark written onto the number without its own field.
+    return fields[0].split()[-1:] == [CLOSED_MARK]
 MAIL_TYPES = ["status", "question", "dispatch", "merge_ready", "handoff"]
 
 
@@ -331,10 +334,18 @@ def cmd_name(args):
     if args.seat == "self":
         rename("self", None, args.name)
         return
-    row = pick(args.seat)
-    if not row:
+    if args.session:
+        rename(args.seat, args.session.removeprefix("orca_session_id:"), args.name)
+        return
+    # The newest open session may be a successor a session manager just launched,
+    # not the chat meant: with more than one open, name none and ask for the id.
+    rows = [r for r in sessions(args.seat) if not r["closed"]]
+    if not rows:
         sys.exit(f"seat: {args.seat} has no open session to name")
-    rename(args.seat, row["address"].removeprefix("orca_session_id:"), args.name)
+    if len(rows) > 1:
+        listed = "; ".join(f"{r['address']} ({r['state']}, {r['title']!r})" for r in rows)
+        sys.exit(f"seat: {args.seat} has {len(rows)} open sessions; name one with --session <id>: {listed}")
+    rename(args.seat, rows[0]["address"].removeprefix("orca_session_id:"), args.name)
 
 
 def main():
@@ -351,6 +362,7 @@ def main():
     n = sub.add_parser("name")
     n.add_argument("seat", choices=[*SEATS, "self"])
     n.add_argument("name")
+    n.add_argument("--session", help="the chat to name, as `list` prints it; needed when the seat has more than one open")
     n.set_defaults(fn=cmd_name)
     for name, fn in (("send", cmd_send), ("wake", cmd_wake)):
         s = sub.add_parser(name)
