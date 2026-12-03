@@ -362,6 +362,31 @@ impl Causes {
         Ok(true)
     }
 
+    /// Holds the panel's reset button from `from` after now for `held` and lets it
+    /// go, as a person at the robot would. Returns `false` when the robot has no
+    /// virtual panel.
+    ///
+    /// # Errors
+    /// The thread that holds the button cannot start.
+    pub(crate) fn hold_reset_at_boot(
+        &self,
+        from: Duration,
+        held: Duration,
+    ) -> std::io::Result<bool> {
+        let Some(button) = self.panel.clone() else {
+            return Ok(false);
+        };
+        std::thread::Builder::new()
+            .name("panel-reset-hold".into())
+            .spawn(move || {
+                std::thread::sleep(from);
+                button.press();
+                std::thread::sleep(held);
+                button.release();
+            })?;
+        Ok(true)
+    }
+
     /// The handle the simulated world puts what it sees in the robot's safety
     /// fields by, when the model has a virtual scanner. See ADR-101.
     #[must_use]
@@ -611,11 +636,20 @@ impl CauseBoard {
     /// # Errors
     /// [`CauseError::NoDevice`] when the robot's model has no system panel.
     pub async fn reset(&self) -> Result<(), CauseError> {
+        self.reset_held(RESET_PRESS).await
+    }
+
+    /// A person holding the panel's reset button down for `held` and letting it go:
+    /// held past the panel's long press, the release asks for a system reset.
+    ///
+    /// # Errors
+    /// [`CauseError::NoDevice`] when the robot's model has no system panel.
+    pub async fn reset_held(&self, held: Duration) -> Result<(), CauseError> {
         let button = self.causes.panel.as_ref().ok_or_else(|| {
             CauseError::NoDevice("the robot's model has no system panel to reset at".into())
         })?;
         button.press();
-        tokio::time::sleep(RESET_PRESS).await;
+        tokio::time::sleep(held).await;
         button.release();
         Ok(())
     }
@@ -894,6 +928,7 @@ mod on_a_robot {
     use std::time::Duration;
 
     use probe_robot::alarm::{AlarmCode, codes};
+    use probe_robot::runtime::RuntimeEvent;
     use probe_runtime::RobotProcess;
     use probe_runtime::config::ModelConfig;
 
@@ -963,6 +998,98 @@ type = "virtual_indicator"
 
     fn raised(process: &RobotProcess, code: AlarmCode) -> bool {
         process.async_handle.alarms_rx.borrow().contains(code)
+    }
+
+    /// [`MODEL`] with the panel's long press at one second and its panel section
+    /// carrying `panel_keys`.
+    fn panel_model(panel_keys: &str) -> String {
+        MODEL.replace(
+            "type = \"virtual_system_panel\"\n",
+            &format!("type = \"virtual_system_panel\"\n{panel_keys}"),
+        ) + "\n[system_panel]\nlong_press_s = 1\n"
+    }
+
+    /// The next system reset the robot is asked for, taken or refused, within ten
+    /// seconds; `None` when none comes.
+    async fn system_reset_asked(
+        events: &mut tokio::sync::broadcast::Receiver<RuntimeEvent>,
+    ) -> Option<RuntimeEvent> {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                match events.recv().await {
+                    Ok(
+                        event @ (RuntimeEvent::SystemResetRequested
+                        | RuntimeEvent::SystemResetRefused { .. }),
+                    ) => return Some(event),
+                    Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
+                }
+            }
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+
+    /// A reset held past the panel's long press asks for a system reset as it is let
+    /// go, which this robot refuses, as no agent would start it again; a short one
+    /// asks for none.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_reset_held_past_the_long_press_asks_for_a_system_reset() {
+        let (process, board) = robot_of(&panel_model(""));
+        settled(&process).await;
+        let mut events = process.async_handle.subscribe_events();
+        board.reset().await.unwrap();
+        board
+            .reset_held(Duration::from_millis(1_500))
+            .await
+            .unwrap();
+        let asked = system_reset_asked(&mut events).await;
+        assert!(
+            matches!(asked, Some(RuntimeEvent::SystemResetRefused { .. })),
+            "{asked:?}"
+        );
+        assert!(
+            system_reset_asked(&mut events).await.is_none(),
+            "the short press asked for none"
+        );
+    }
+
+    /// A model can hold the panel's reset button from some seconds after start for
+    /// some seconds, as a person would at the robot: let go past the long press, it
+    /// asks for a system reset with nobody pressing from outside.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_reset_the_model_holds_at_boot_asks_for_a_system_reset_on_its_release() {
+        let (process, _board) = robot_of(&panel_model(
+            "reset_held_from_s = 1\nreset_held_for_s = 2\n",
+        ));
+        let mut events = process.async_handle.subscribe_events();
+        let asked = system_reset_asked(&mut events).await;
+        assert!(
+            matches!(asked, Some(RuntimeEvent::SystemResetRefused { .. })),
+            "{asked:?}"
+        );
+    }
+
+    /// The hold at boot is a virtual panel's, both keys together, from 0 to 600 s
+    /// after start and held 1 to 60 s.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_reset_held_at_boot_needs_both_keys_in_range() {
+        for keys in [
+            "reset_held_from_s = 1\n",
+            "reset_held_for_s = 2\n",
+            "reset_held_from_s = 601\nreset_held_for_s = 2\n",
+            "reset_held_from_s = 1\nreset_held_for_s = 0\n",
+            "reset_held_from_s = 1\nreset_held_for_s = 61\n",
+        ] {
+            let config = ModelConfig::from_toml_str(&panel_model(keys)).unwrap();
+            let (mut process, _) =
+                crate::assembly::spawn_robot(&config, uuid::Uuid::new_v4(), false).unwrap();
+            assert!(
+                crate::assembly::attach_devices(&mut process, &config).is_err(),
+                "{keys}"
+            );
+        }
     }
 
     /// Waits up to `seconds` for `holds`.

@@ -15,10 +15,12 @@
 //! 127.0.0.1. See ADR-029.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::{Path, State};
+use axum::extract::rejection::QueryRejection;
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header::AUTHORIZATION};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
@@ -152,7 +154,7 @@ impl AppState {
 }
 
 /// The router: `GET /robots`, `GET /robots/{robot_id}/causes`,
-/// `PUT` and `DELETE /robots/{robot_id}/causes/{cause}`, `POST /robots/{robot_id}/reset`,
+/// `PUT` and `DELETE /robots/{robot_id}/causes/{cause}`, `POST /robots/{robot_id}/reset` (`?held_s=`),
 /// for the doors of `doors`, `GET /world/doors` and `PUT` and
 /// `DELETE /world/doors/{equipment_id}/causes/{cause}`, and `GET /world/collisions`.
 ///
@@ -327,19 +329,54 @@ async fn fix_cause(
     with_cors(StatusCode::NO_CONTENT.into_response())
 }
 
-/// A person's reset at the robot's panel.
+/// How long a reset holds the panel's button, when it says.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ResetHold {
+    /// Seconds, more than 0 and at most [`MOST_HELD_S`]; left out, the short press of
+    /// an alarm reset.
+    held_s: Option<f64>,
+}
+
+/// The longest a reset holds the panel's button, s: past any long press a model
+/// sets (60 s at most).
+const MOST_HELD_S: f64 = 60.0;
+
+/// A person's reset at the robot's panel: a short press, or with `held_s` the button
+/// held that long, which past the panel's long press asks for a system reset.
 async fn reset(
     State(state): State<AppState>,
     Path(robot_id): Path<String>,
+    asked: Result<Query<ResetHold>, QueryRejection>,
     headers: HeaderMap,
 ) -> Response {
     if let Err(denial) = state.verifier.authorize(&headers) {
         return with_cors(denial.response());
     }
+    let held = match asked {
+        Ok(Query(ResetHold { held_s: None })) => None,
+        Ok(Query(ResetHold { held_s: Some(s) })) if s > 0.0 && s <= MOST_HELD_S => {
+            Some(Duration::from_secs_f64(s))
+        }
+        Ok(_) => {
+            return with_cors(
+                (
+                    StatusCode::BAD_REQUEST,
+                    format!("held_s is seconds, more than 0 and at most {MOST_HELD_S}"),
+                )
+                    .into_response(),
+            );
+        }
+        Err(rejection) => return with_cors(rejection.into_response()),
+    };
     let Some(robot) = state.robot(&robot_id) else {
         return with_cors(no_robot());
     };
-    with_cors(match robot.board.reset().await {
+    let pressed = match held {
+        Some(held) => robot.board.reset_held(held).await,
+        None => robot.board.reset().await,
+    };
+    with_cors(match pressed {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => refused(&e),
     })
@@ -686,6 +723,30 @@ mod tests {
         ] {
             let (status, _) = call(&app, method, uri, auth, body).await;
             assert_eq!(status, expected, "{method} {uri} {body}");
+        }
+    }
+
+    /// A reset held for `held_s` takes seconds more than 0 and at most 60 under that
+    /// name and nothing else, and goes on to the robot's panel.
+    #[tokio::test]
+    async fn a_held_reset_takes_seconds_more_than_0_and_up_to_60() {
+        let (app, id, _robot) = app();
+        let developer = token("Administrator", "fleet_access");
+        let auth = Some(developer.as_str());
+        for (query, expected) in [
+            ("held_s=12", StatusCode::CONFLICT),
+            ("held_s=60", StatusCode::CONFLICT),
+            ("held_s=0", StatusCode::BAD_REQUEST),
+            ("held_s=61", StatusCode::BAD_REQUEST),
+            ("held_s=long", StatusCode::BAD_REQUEST),
+            ("hold_s=12", StatusCode::BAD_REQUEST),
+        ] {
+            let uri = format!("/robots/{id}/reset?{query}");
+            let (status, _) = call(&app, "POST", &uri, auth, "").await;
+            assert_eq!(
+                status, expected,
+                "{query}: past the query, a robot without a panel"
+            );
         }
     }
 

@@ -150,6 +150,7 @@ param(
     [switch]$Fork,        # (with -Conduit) the first robot is the fork model (deploy/robot-sim/dev-fork.toml)
     [string]$RobotModels = "", # (with -Conduit) a deploy/robot-sim model per robot in roster order, comma-separated
     [string]$RobotStarts = "", # (with -Conduit) where each robot starts in roster order, x:y in metres, comma-separated; an empty entry keeps the robot's own
+    [switch]$FirstRobotOutside, # (with -Conduit) the fleet waits for the first robot but robot-sim does not run it: a drill runs it as a robot server of its own
     [string]$Roster = "",  # (with -Conduit) an outside roster ([[robots]] id, model, start, body) run instead of the two dev robots
     [string]$Signal = "",  # (with -Conduit) a wireless field (deploy/robot-sim/signal-*.toml) the robots read their link from; below its drop line a robot's link fades (ADR-110)
     [string]$SwInstanceId = "", # the fleet's install on Solution's ledger (PROBE_SW_INSTANCE_ID), for a host with more than one in use
@@ -172,6 +173,7 @@ if ($Fork -and $RobotModels) { Write-Host "-Fork and -RobotModels both pick the 
 if ($Roster -and -not $Conduit) { Write-Host "-Roster runs the drive simulator's robots: add -Conduit" -ForegroundColor Red; exit 1 }
 if ($Signal -and -not $Conduit) { Write-Host "-Signal is read by the drive simulator's robots: add -Conduit" -ForegroundColor Red; exit 1 }
 if ($Signal -and -not (Test-Path $Signal)) { Write-Host "-Signal: no file $Signal" -ForegroundColor Red; exit 1 }
+if ($FirstRobotOutside -and ($Roster -or -not $Conduit)) { Write-Host "-FirstRobotOutside takes one of the two dev robots out of robot-sim: -Conduit without -Roster" -ForegroundColor Red; exit 1 }
 if ($Roster -and ($Fork -or $RobotModels)) { Write-Host "-Roster names each robot's model: drop -Fork and -RobotModels" -ForegroundColor Red; exit 1 }
 # A comma list reaches -File as one string.
 $robotModelFiles = @($RobotModels -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
@@ -638,6 +640,9 @@ if ($Conduit) {
     }
     for ($i = 0; $i -lt $simRobots.Count; $i++) {
         $r = $simRobots[$i]
+        # Still on the fleet's list of conduit robots: the drill that runs it
+        # connects it under the same id.
+        if ($FirstRobotOutside -and $i -eq 0) { $r.Outside = $true; continue }
         $chosen = if ($i -lt $files.Count) { Join-Path $repo "deploy\robot-sim\$($files[$i])" } else { $r.Model }
         $model = SimModel $chosen $i
         # The summary at the end names the model the robot runs.
@@ -708,6 +713,7 @@ Write-Host "  Solution  $scheme`://127.0.0.1:8080"
 Write-Host "  Fleet     $scheme`://127.0.0.1:21061 (gRPC) · $ws`://127.0.0.1:8081/ws"
 if ($Conduit) {
     foreach ($r in $simRobots | Select-Object -First 10) {
+        if ($r.Outside) { Write-Host "  robot $($r.Id) not in robot-sim: the fleet waits for it on broker 127.0.0.1:1883"; continue }
         Write-Host "  robot $($r.Id) $(Split-Path -Leaf $r.Model) $($r.Start) → broker 127.0.0.1:1883 (fleet-embedded)"
     }
     if ($simRobots.Count -gt 10) { Write-Host "  … and $($simRobots.Count - 10) more (roster: $runtime\robot-sim-roster.toml)" }
