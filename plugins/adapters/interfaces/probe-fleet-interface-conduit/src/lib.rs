@@ -2153,6 +2153,13 @@ pub fn robot_mqtt_options(
 /// counts as failed.
 const FIRST_DIAL_PATIENCE: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// How long one dial may take to get its subscription acknowledged before the
+/// robot moves on to the next broker. A broker can take the connection and then
+/// say nothing, and the client bounds only the connection itself, so without
+/// this a mute first broker would use up the whole patience and its live pair
+/// would never be dialled.
+const DIAL_ATTEMPT_PATIENCE: std::time::Duration = std::time::Duration::from_secs(4);
+
 /// Subscribes `client` to `commands` and drives `eventloop` until the broker
 /// acknowledges the subscription.
 async fn subscribed(
@@ -2398,8 +2405,9 @@ impl MqttConduitRobot {
         let mut at = 0;
         let (client, mut eventloop) = loop {
             let (client, mut eventloop) = AsyncClient::new(options(&brokers[at]), 32);
+            let attempt_ends = deadline.min(tokio::time::Instant::now() + DIAL_ATTEMPT_PATIENCE);
             let failure = match tokio::time::timeout_at(
-                deadline,
+                attempt_ends,
                 subscribed(&client, &mut eventloop, &commands),
             )
             .await
@@ -2407,7 +2415,8 @@ impl MqttConduitRobot {
                 Ok(Ok(())) => break (client, eventloop),
                 Ok(Err(e)) => e,
                 Err(_) => AdapterError::NotConnected(format!(
-                    "no subscription acknowledged within {FIRST_DIAL_PATIENCE:?}"
+                    "{}:{} took the dial but did not acknowledge the subscription",
+                    brokers[at].0, brokers[at].1
                 )),
             };
             if tokio::time::Instant::now() >= deadline {
@@ -3923,21 +3932,87 @@ mod mqtt_tracer {
         test_broker::start(None).0
     }
 
-    /// A robot dialling before its broker is up keeps dialling and connects once
-    /// the broker comes up, as a robot powered on before its fleet does.
+    /// Relays bytes both ways between `a` and `b` until either side closes.
+    fn relay(a: std::net::TcpStream, b: std::net::TcpStream) {
+        let pairs = [(a.try_clone().unwrap(), b.try_clone().unwrap()), (b, a)];
+        for (mut from, mut to) in pairs {
+            std::thread::spawn(move || {
+                let _ = std::io::copy(&mut from, &mut to);
+                let _ = to.shutdown(std::net::Shutdown::Both);
+            });
+        }
+    }
+
+    /// A loopback listener in front of the broker on `broker` that closes the
+    /// first connection as soon as it takes it and relays every later one.
+    /// Returns its port and the count of connections it took.
+    fn dropping_first_dial(broker: u16) -> (u16, Arc<std::sync::atomic::AtomicUsize>) {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let taken = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = Arc::clone(&taken);
+        std::thread::spawn(move || {
+            for dialled in listener.incoming().flatten() {
+                if count.fetch_add(1, Ordering::SeqCst) == 0 {
+                    drop(dialled);
+                } else if let Ok(upstream) = std::net::TcpStream::connect(("127.0.0.1", broker)) {
+                    relay(dialled, upstream);
+                }
+            }
+        });
+        (port, taken)
+    }
+
+    /// A loopback listener that accepts every MQTT connection and never
+    /// acknowledges a subscription. Returns its port.
+    fn mute_broker() -> u16 {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for mut dialled in listener.incoming().flatten() {
+                std::thread::spawn(move || {
+                    let mut buf = [0_u8; 1024];
+                    if dialled.read(&mut buf).unwrap_or(0) == 0 {
+                        return;
+                    }
+                    // CONNACK: session not present, connection accepted.
+                    let _ = dialled.write_all(&[0x20, 0x02, 0x00, 0x00]);
+                    while dialled.read(&mut buf).unwrap_or(0) > 0 {}
+                });
+            }
+        });
+        port
+    }
+
+    /// A robot whose first dial the broker drops dials again and connects.
     #[test]
-    fn a_robot_up_before_its_broker_connects_once_the_broker_is_up() {
-        let port = crate::test_port::loopback_test_port();
+    fn a_robot_whose_first_dial_is_dropped_dials_again() {
+        let (port, taken) = dropping_first_dial(start_broker());
         let robot = MqttConduitRobot::new(Uuid::new_v4());
         let boot = tokio::runtime::Runtime::new().unwrap();
-        let dialling = boot.spawn(robot.serve("127.0.0.1".to_owned(), port));
-        // Longer than the two seconds a Windows host takes to refuse a dial, so
-        // the first dial has failed before the broker is up.
-        std::thread::sleep(Duration::from_secs(3));
-        let _hub = test_broker::start_on(port, None).expect("the broker on the free port");
-        boot.block_on(dialling)
-            .unwrap()
-            .expect("the robot connects once the broker is up");
+        boot.block_on(robot.serve("127.0.0.1".to_owned(), port))
+            .expect("the robot connects on a later dial");
+        assert!(
+            taken.load(Ordering::SeqCst) >= 2,
+            "the first dial was dropped"
+        );
+    }
+
+    /// A robot whose first broker takes the connection but never acknowledges
+    /// the subscription moves on to the second broker and connects there.
+    #[test]
+    fn a_robot_moves_on_from_a_broker_that_never_acknowledges_its_subscription() {
+        let mute = mute_broker();
+        let live = start_broker();
+        let robot = MqttConduitRobot::new(Uuid::new_v4());
+        let boot = tokio::runtime::Runtime::new().unwrap();
+        let brokers = vec![
+            ("127.0.0.1".to_owned(), mute),
+            ("127.0.0.1".to_owned(), live),
+        ];
+        boot.block_on(robot.serve_any(brokers, None))
+            .expect("the robot connects through the second broker");
     }
 
     /// A stream nobody reads does not cut the robot off: an announcement that comes
