@@ -180,5 +180,52 @@ class SelfTestFailsTest(unittest.TestCase):
         self.assertTrue(verdict(frame([("SAFETY_SELF_TEST_FAILED", "Warning")], self.FAILED_STEP)))
 
 
+UNCONFIRMED_STEP = [{"item": "BrakeReleaseTest", "state": "Unconfirmed", "code": "BRAKE_REENGAGE_UNCONFIRMED"}]
+
+
+def drive(warning_until: int, grade: str = "Warning") -> list[dict]:
+    """CONDUIT-01's frames from start: two standing with the release test
+    unconfirmed, driving away from 3 to 5, standing at 6 and 7, then driving again
+    at 8. Its warning stands at `grade` in the frames before `warning_until`."""
+    frames = []
+    for at in range(9):
+        moving = 3 <= at <= 5 or at == 8
+        x = {0: 0.0, 1: 0.0, 2: 0.0, 3: 0.4, 4: 1.0, 5: 1.6, 6: 1.8, 7: 1.8, 8: 2.2}[at]
+        robot = {"serial_number": "CONDUIT-01", "robot_id": "r1", "status": "Ready",
+                 "run_state": "Navigating" if moving else "Idle", "x": x, "y": 0.0,
+                 "velocity": 0.5 if moving else 0.0, "current_task": "t" if at >= 2 else None,
+                 "self_check": {"occasion": "Boot", "finished": True, "steps": UNCONFIRMED_STEP
+                                if at < 6 else [{**UNCONFIRMED_STEP[0], "state": "Passed"}]}}
+        alarms = [{"source": "r1", "code": "BRAKE_REENGAGE_UNCONFIRMED", "grade": grade}] if at < warning_until else []
+        frames.append({"robots": [robot], "alarms": alarms, "events": []})
+    return frames
+
+
+def brake_verdict(frames: list[dict]) -> list[str]:
+    """What the drill finds failed for the robot whose release test did not run,
+    every frame read in one go."""
+    robot = drill.Robot("CONDUIT-01", "brake_unconfirmed")
+    for each in frames:
+        robot.take(each, 1.0)
+    return drill.judge(robot)
+
+
+class BrakeUnconfirmedTest(unittest.TestCase):
+    def test_the_warning_going_at_the_first_stop_passes(self):
+        self.assertEqual(brake_verdict(drive(warning_until=6)), [])
+
+    def test_the_warning_going_a_frame_after_the_first_stop_passes(self):
+        self.assertEqual(brake_verdict(drive(warning_until=7)), [])
+
+    def test_the_warning_going_while_it_drives_fails(self):
+        self.assertTrue(brake_verdict(drive(warning_until=5)))
+
+    def test_the_warning_going_only_once_it_drives_again_fails(self):
+        self.assertTrue(brake_verdict(drive(warning_until=8)))
+
+    def test_the_warning_at_another_grade_fails(self):
+        self.assertTrue(brake_verdict(drive(warning_until=6, grade="Caution")))
+
+
 if __name__ == "__main__":
     unittest.main()

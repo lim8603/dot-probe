@@ -76,6 +76,8 @@ UNCONFIRMED = "BRAKE_REENGAGE_UNCONFIRMED"
 RELEASE_TEST = "BrakeReleaseTest"
 # How far a robot goes from where it left start-up before it has driven away, m.
 MOVED_M = 0.5
+# Below this speed a robot that drove stands, m/s: its brakes engage.
+STILL_MPS = 0.01
 # The node run 3's move goes to.
 MOVE_TO = "CH"
 
@@ -116,6 +118,14 @@ class Robot:
         self.stopped_at = None
         self.unconfirmed_seen_at = None
         self.unconfirmed_gone_at = None
+        # The same moments as the robot's frames counted from its start: the frames
+        # of one read share its time, and only their order tells them apart.
+        self.frames_seen = 0
+        self.moved_frame = None
+        self.first_stop = None
+        self.driving_again = None
+        self.unconfirmed_seen_frame = None
+        self.unconfirmed_gone_frame = None
 
     def starting(self, robot: dict) -> bool:
         check = robot.get("self_check") or {}
@@ -139,6 +149,7 @@ class Robot:
                 continue
             self.robot_id = robot["robot_id"]
             self.frame = robot
+            self.frames_seen += 1
             if self.first_seen is None:
                 self.first_seen = now
             if not self.statuses or self.statuses[-1] != status:
@@ -164,11 +175,15 @@ class Robot:
             if self.left_from is not None and None not in self.left_from:
                 away = ((robot.get("x", 0) - self.left_from[0]) ** 2
                         + (robot.get("y", 0) - self.left_from[1]) ** 2) ** 0.5
+                speed = abs(robot.get("velocity") or 0.0)
                 if self.moved_at is None and away > MOVED_M:
                     self.moved_at = now
-                elif self.moved_at is not None and self.stopped_at is None \
-                        and robot.get("run_state") == "Idle" and not robot.get("current_task"):
+                    self.moved_frame = self.frames_seen
+                elif self.moved_at is not None and self.stopped_at is None and speed < STILL_MPS:
                     self.stopped_at = now
+                    self.first_stop = self.frames_seen
+                elif self.first_stop is not None and self.driving_again is None and speed >= STILL_MPS:
+                    self.driving_again = self.frames_seen
             if robot.get("current_task"):
                 if self.task_at is None:
                     self.task_at = now
@@ -181,9 +196,11 @@ class Robot:
         self.grades.update((a.get("code"), a.get("grade")) for a in mine)
         if UNCONFIRMED in self.alarms and self.unconfirmed_seen_at is None:
             self.unconfirmed_seen_at = now
+            self.unconfirmed_seen_frame = self.frames_seen
         if self.unconfirmed_seen_at is not None and self.unconfirmed_gone_at is None \
                 and UNCONFIRMED not in self.alarms:
             self.unconfirmed_gone_at = now
+            self.unconfirmed_gone_frame = self.frames_seen
         for event in frame.get("events", []):
             if event.get("robot_id") not in (self.robot_id, self.serial):
                 continue
@@ -264,8 +281,10 @@ def judge(robot: Robot) -> list[str]:
             failed.append(f"start-up check ended its {RELEASE_TEST} as {end}, not unconfirmed")
         if robot.unconfirmed_seen_at is None:
             failed.append(f"{UNCONFIRMED} never standing")
-        elif robot.moved_at is not None and robot.unconfirmed_seen_at > robot.moved_at:
+        elif robot.moved_frame is not None and robot.unconfirmed_seen_frame > robot.moved_frame:
             failed.append(f"{UNCONFIRMED} first standing at {robot.unconfirmed_seen_at:.1f} s, after it drove away")
+        elif robot.grades.get(UNCONFIRMED) != "Warning":
+            failed.append(f"{UNCONFIRMED} graded {robot.grades.get(UNCONFIRMED)}, not Warning")
         if robot.task_at is None:
             failed.append("never took the move with the warning standing")
         if robot.moved_at is None:
@@ -274,8 +293,10 @@ def judge(robot: Robot) -> list[str]:
             failed.append("never stopped after driving away")
         if robot.unconfirmed_gone_at is None:
             failed.append(f"{UNCONFIRMED} still standing at the end")
-        elif robot.moved_at is not None and robot.unconfirmed_gone_at < robot.moved_at:
-            failed.append(f"{UNCONFIRMED} gone at {robot.unconfirmed_gone_at:.1f} s, before it drove away")
+        elif robot.first_stop is not None and robot.unconfirmed_gone_frame < robot.first_stop:
+            failed.append(f"{UNCONFIRMED} gone at {robot.unconfirmed_gone_at:.1f} s, before its first stop")
+        elif robot.driving_again is not None and robot.unconfirmed_gone_frame >= robot.driving_again:
+            failed.append(f"{UNCONFIRMED} gone at {robot.unconfirmed_gone_at:.1f} s, only once it drove again")
         elif UNCONFIRMED in robot.standing():
             failed.append(f"{UNCONFIRMED} standing again at the end")
         if robot.release_states[-1:] != ["Passed"]:
