@@ -115,6 +115,33 @@ export function changesOf(draft: SettingsDraft, base: SettingsDraft): Array<{ ke
   return out;
 }
 
+/**
+ * The base once one write of `changesOf` went through: that setting takes the draft's value and the
+ * rest stay. A save cut halfway leaves its earlier writes on the server, so the next save must
+ * start from them; a field turned back to its old value is then a change to write again.
+ */
+export function withSaved(base: SettingsDraft, draft: SettingsDraft, key: string): SettingsDraft {
+  if ((PREFIX_KEYS as readonly string[]).includes(key)) {
+    return { ...base, prefixes: { ...base.prefixes, [key]: draft.prefixes[key] ?? '' } };
+  }
+  switch (key) {
+    case SETTING_KEYS.serverName:
+      return { ...base, serverName: draft.serverName };
+    case SETTING_KEYS.gateChargerRatio:
+      return { ...base, ratio: draft.ratio };
+    case SETTING_KEYS.clockNtpServers:
+      return { ...base, ntpServers: draft.ntpServers };
+    case SETTING_KEYS.clockSource:
+      return { ...base, source: draft.source };
+    case SETTING_KEYS.clockWarnMs:
+      return { ...base, warnMs: draft.warnMs };
+    case SETTING_KEYS.clockErrorMs:
+      return { ...base, errorMs: draft.errorMs };
+    default:
+      return base;
+  }
+}
+
 /** Why save is held, named by the category the field sits in so a person on the other one finds it. */
 export interface SaveBlocker {
   category: SettingsCategory;
