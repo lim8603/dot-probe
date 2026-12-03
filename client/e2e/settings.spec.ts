@@ -209,3 +209,72 @@ test('the time source moves with the arrow keys, as a radio group does', async (
   await expect(picked).toBeFocused();
   await expect(picked).toHaveAttribute('aria-checked', 'true');
 });
+
+/**
+ * A save cut halfway leaves the writes that went through on the server. The next save on the same
+ * screen must start from those, so a field turned back to its old value is written back too.
+ */
+test('the save after a cut one starts from what the cut one wrote', async ({ page, request }) => {
+  const token = await apiToken(request);
+  const auth = { headers: { Authorization: `Bearer ${token}` } };
+  const put = (key: string, value: unknown) => request.put(`/api/v1/settings/${key}`, { ...auth, data: { value } });
+  const read = async () => (await (await request.get('/api/v1/host-clocks', auth)).json()) as Clocks;
+  const restore = async () => {
+    await put('clock.source', 'self');
+    await put('clock.ntp_servers', []);
+    await put('clock.warn_ms', 1000);
+    await put('clock.error_ms', 5000);
+  };
+  // The first PUT of the named key is refused once; every later one goes through.
+  let refuse: string | null = null;
+  await page.route('**/api/v1/settings/clock.*', async (route) => {
+    if (route.request().method() === 'PUT' && refuse && route.request().url().endsWith(`/${refuse}`)) {
+      refuse = null;
+      await route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"e2e refusal"}' });
+      return;
+    }
+    await route.continue();
+  });
+  await restore();
+  const save = page.getByRole('button', { name: '저장' });
+
+  try {
+    // 1000/5000 → 4000/7000 with the error refused leaves 4000/5000; then 1000/2000 on the same screen.
+    refuse = 'clock.error_ms';
+    await page.goto('/settings?tab=clock');
+    const warn = page.getByRole('textbox', { name: '경고' });
+    const error = page.getByRole('textbox', { name: '오류' });
+    await warn.fill('4000');
+    await error.fill('7000');
+    await save.click();
+    await expect(page.getByText(/요청이 실패했습니다/)).toBeVisible();
+    expect(await read()).toMatchObject({ warn_ms: 4000, error_ms: 5000 });
+    await warn.fill('1000');
+    await error.fill('2000');
+    await save.click();
+    await expect(page.getByText('설정을 저장했습니다.')).toBeVisible();
+    expect(await read()).toMatchObject({ warn_ms: 1000, error_ms: 2000 });
+
+    // Self with none → NTP 10.0.0.1 with the source refused leaves the list written; taking it back
+    // out on the same screen writes the empty list too.
+    await restore();
+    refuse = 'clock.source';
+    await page.goto('/settings?tab=clock');
+    await page.getByRole('radio', { name: '외부 NTP' }).click();
+    const ntp = page.getByRole('textbox', { name: 'NTP 주소 추가' });
+    await ntp.fill('10.0.0.1');
+    await ntp.press('Enter');
+    await save.click();
+    await expect(page.getByText(/요청이 실패했습니다/)).toBeVisible();
+    expect(await read()).toMatchObject({ source: 'self', ntp_servers: ['10.0.0.1'] });
+    await page.locator('[data-settings-ntp-server="10.0.0.1"] .MuiChip-deleteIcon').click();
+    await page.getByRole('radio', { name: '이 서버 시계' }).click();
+    await expect(save).toBeEnabled();
+    await save.click();
+    await expect(page.getByText('설정을 저장했습니다.')).toBeVisible();
+    expect(await read()).toMatchObject({ source: 'self', ntp_servers: [] });
+  } finally {
+    await page.unroute('**/api/v1/settings/clock.*');
+    await restore();
+  }
+});

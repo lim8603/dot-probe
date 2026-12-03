@@ -30,6 +30,7 @@ import {
   clockBadge,
   draftOf,
   draftToRatio,
+  withSaved,
 } from './settingsDraft';
 import ClockSettings from './ClockSettings';
 import { unitAdornment } from '../../components/master/withUnit';
@@ -105,10 +106,17 @@ export default function SettingsView() {
       : '';
 
   const onSave = async () => {
-    if (!draft) return;
+    if (!draft || !base) return;
     setBusy(true);
+    // Each write that goes through moves the base, so a failure later in the list leaves the base on
+    // what the server now holds.
+    let saved = base;
     try {
-      for (const { key, value } of changes) await settings.save(key, value);
+      for (const { key, value } of changes) {
+        await settings.save(key, value);
+        saved = withSaved(saved, draft, key);
+        setBase(saved);
+      }
       setBase(draft);
       hostClocks.refresh();
       dispatch(notificationEnqueued(t('settings.saved'), 'success'));
