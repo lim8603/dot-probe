@@ -385,6 +385,25 @@ fn chain_row_to_pb(row: &probe_recording::ChainRow) -> pb::CounterChainRow {
     }
 }
 
+/// Logs a handover of this boot taken, with the fleet's word on whether it gives
+/// the robot work: a robot standing with nothing to do says why on its own log, in
+/// the fleet's reason codes, as the console and the fleet's alarms do.
+///
+/// Logged as information, not a warning: nearly every boot takes its handover
+/// with a reason standing, the layout that handover itself brings, which clears
+/// once the robot switches it on. What needs a person the fleet raises as an
+/// alarm of its own.
+fn log_readiness(not_ready: &[String]) {
+    if not_ready.is_empty() {
+        tracing::info!("fleet link: took the handover of this boot; the fleet gives it work");
+    } else {
+        tracing::info!(
+            "fleet link: took the handover of this boot; the fleet gives it no work yet: {}",
+            not_ready.join(", ")
+        );
+    }
+}
+
 /// The robot's wall clock, Unix ms, UTC.
 fn wall_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
@@ -917,12 +936,18 @@ impl Seat {
     async fn on_init(self: &Arc<Self>, payload: &[u8]) {
         let _order = self.order.lock().await;
         let taken = match pb::InitRobot::decode(payload) {
-            Ok(init) => self.link().take_init(&init),
+            Ok(init) => {
+                let mut link = self.link();
+                let taken = link.take_init(&init);
+                if matches!(taken, Handover::Taken(_)) {
+                    log_readiness(link.not_ready());
+                }
+                taken
+            }
             Err(e) => Handover::Unreadable(e.to_string()),
         };
         match taken {
             Handover::Taken(orders) => {
-                tracing::info!("fleet link: took the handover of this boot");
                 self.carry_out(orders).await;
             }
             Handover::OtherBoot => tracing::debug!("fleet link: left a handover of another boot"),

@@ -450,6 +450,10 @@ pub struct Link {
     /// The link dropped off its broker since the last handover taken: the next
     /// one is the fleet's word on all that changed meanwhile, its pause included.
     rejoined: bool,
+    /// Why the fleet gives the robot no work, as reason codes, from the last
+    /// handover of this boot; empty = ready. The fleet judges it on every frame but
+    /// tells the robot only in a handover, so this is its word as of then.
+    not_ready: Vec<String>,
     sync_order: SyncOrder,
     layouts: LayoutStore,
     /// The layout switched on as [`layout_switched`](Self::layout_switched) last
@@ -515,6 +519,7 @@ impl Link {
             handover_boot: None,
             handover_epoch: None,
             rejoined: false,
+            not_ready: Vec::new(),
             sync_order: SyncOrder::default(),
             layouts: LayoutStore::new(),
             layout_told: None,
@@ -675,6 +680,13 @@ impl Link {
         }
     }
 
+    /// Why the fleet gives the robot no work, as the last handover of this boot
+    /// said; empty = ready, or no handover yet.
+    #[must_use]
+    pub fn not_ready(&self) -> &[String] {
+        &self.not_ready
+    }
+
     /// The link dropped off its broker: the next handover is taken whole. See
     /// [`Self::take_init`].
     pub fn connection_lost(&mut self) {
@@ -704,6 +716,7 @@ impl Link {
             && self.handover_epoch.as_deref() == Some(init.fleet_epoch.as_str());
         self.handover_boot = Some(init.boot_id.clone());
         self.handover_epoch = Some(init.fleet_epoch.clone());
+        self.not_ready.clone_from(&init.not_ready);
         let mut orders = Orders::default();
         if init.emergency_stop {
             orders.robot.push(RobotOrder::EmergencyStop);

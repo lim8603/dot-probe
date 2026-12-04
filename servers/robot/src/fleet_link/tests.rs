@@ -657,6 +657,34 @@ fn only_the_handover_of_this_boot_is_taken_and_reported_back() {
     assert_eq!(state(&link).handover_boot_id, boot().id.to_string());
 }
 
+/// The fleet's reasons for giving the robot no work are kept from each handover of
+/// this boot, the next one's replacing them; another boot's leaves them as they are.
+#[test]
+fn the_reasons_the_fleet_gives_no_work_are_kept_from_each_handover() {
+    let mut link = link();
+    assert!(link.not_ready().is_empty(), "no handover yet");
+    let refused = pb::InitRobot {
+        not_ready: vec!["layout_mismatch".into(), "clock_off".into()],
+        ..this_boot()
+    };
+    taken(link.take_init(&refused));
+    assert_eq!(link.not_ready(), ["layout_mismatch", "clock_off"]);
+
+    let other = pb::InitRobot {
+        not_ready: Vec::new(),
+        ..init("an-old-boot", "e1", 0)
+    };
+    assert_eq!(link.take_init(&other), Handover::OtherBoot);
+    assert_eq!(
+        link.not_ready(),
+        ["layout_mismatch", "clock_off"],
+        "another boot's handover is left"
+    );
+
+    taken(link.take_init(&this_boot()));
+    assert!(link.not_ready().is_empty(), "ready from the next handover");
+}
+
 #[test]
 fn an_update_is_taken_only_after_the_handover_from_its_fleet_run_and_newer() {
     let mut link = link();
