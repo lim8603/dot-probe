@@ -1397,6 +1397,28 @@ fn interrupts_cancel_stop_and_hold() {
     );
 }
 
+/// A speed cap is a kind this robot does not take: refused as unknown, so the
+/// fleet learns it was not carried out, and the robot keeps its task and holds
+/// no cap.
+#[test]
+fn a_speed_cap_is_refused_as_an_unknown_kind() {
+    let on = layout("f1", 2.0);
+    let mut link = ready(&on);
+    take(&mut link, &navigate(&task(1), MISSION, &["B"], &on.0));
+    let cap = pb::InterruptRequest {
+        attempt: 1,
+        revision: 1,
+        speed_cap_mmps: Some(300),
+        ..interrupt(pb::InterruptKind::SpeedCap, &task(1))
+    };
+    assert_eq!(
+        link.take_interrupt(&cap).unwrap_err(),
+        "unknown interrupt kind"
+    );
+    assert_eq!(state(&link).executing_task, task(1));
+    assert_eq!(state(&link).speed_cap, None);
+}
+
 #[test]
 fn a_handover_brings_the_fleets_stop_hold_and_word_on_the_task_held() {
     let on = layout("f1", 2.0);

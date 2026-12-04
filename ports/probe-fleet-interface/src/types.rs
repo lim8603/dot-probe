@@ -627,6 +627,23 @@ pub enum Interrupt {
         revision: u32,
         released_until: u32,
     },
+    /// Holds the robot's speed to at most `speed_cap_mmps` while it drives
+    /// `task_id`'s route; `None` lifts the cap, `Some(0)` stands it on the path,
+    /// slowing as it normally does. A flow cap, not a stop: the robot keeps its
+    /// task and run state and still stops where its release ends.
+    ///
+    /// Numbered as [`Self::Release`] is, apart from it: a robot drops a cap for
+    /// another try of the task or one whose `revision` is not above the one it
+    /// holds, and the fleet sends the latest again until the robot echoes it.
+    /// mm/s in whole numbers so the enum keeps `Eq`. Sent only to a robot that
+    /// speaks [`SPEED_CAP_CONTRACT`](crate::handover::SPEED_CAP_CONTRACT). See
+    /// ADR-103.
+    SpeedCap {
+        task_id: Uuid,
+        attempt: u32,
+        revision: u32,
+        speed_cap_mmps: Option<u32>,
+    },
 }
 
 #[cfg(test)]

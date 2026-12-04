@@ -97,7 +97,7 @@ fn all_interrupts_to_instant_actions_roundtrip() {
     ];
 
     for (expected_type, interrupt) in interrupts {
-        let ia = interrupt_to_instant_actions(&interrupt, header());
+        let ia = interrupt_to_instant_actions(&interrupt, header()).unwrap();
         let json = serde_json::to_string(&ia).unwrap();
         assert!(
             json.contains(expected_type),

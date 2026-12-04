@@ -120,17 +120,23 @@ fn host_extra_parameters(task: &TaskSpec) -> Vec<ActionParameter> {
 }
 
 /// Convert a Probe [`Interrupt`] into [`Vda5050InstantActions`].
+///
+/// Returns `None` for a speed cap, which the caller refuses rather than sends.
+/// VDA5050 caps a vehicle by the `maximumSpeed` of the edges an order update
+/// releases, not by an instant action; paused in its place, the vehicle would
+/// stand while the fleet takes it to be driving. See ADR-103.
 #[must_use]
 pub fn interrupt_to_instant_actions(
     interrupt: &Interrupt,
     header: Vda5050Header,
-) -> Vda5050InstantActions {
+) -> Option<Vda5050InstantActions> {
     // VDA5050 keys `actionStates` by `actionId`, so a repeated interrupt with
     // a reused id (two Pauses in one connection) can be silently deduplicated
     // by the vehicle — every emission mints a fresh id.
     let nonce = Uuid::new_v4().simple().to_string();
     let nonce = &nonce[..8];
     let (action_type, action_id) = match interrupt {
+        Interrupt::SpeedCap { .. } => return None,
         Interrupt::CancelTask { task_id } => (
             "cancelOrder",
             format!("IA-cancel-{}-{nonce}", &task_id.to_string()[..8]),
@@ -144,7 +150,7 @@ pub fn interrupt_to_instant_actions(
         _ => ("startPause", format!("IA-unknown-interrupt-{nonce}")),
     };
 
-    Vda5050InstantActions {
+    Some(Vda5050InstantActions {
         header,
         instant_actions: vec![Vda5050Action {
             action_type: action_type.into(),
@@ -152,7 +158,7 @@ pub fn interrupt_to_instant_actions(
             blocking_type: BlockingType::Hard,
             action_parameters: vec![],
         }],
-    }
+    })
 }
 
 /// Convert Probe [`RobotModeState`] to the VDA5050 [`OperatingMode`] field.
@@ -282,6 +288,7 @@ pub fn state_to_robot_state_updated(state: &Vda5050State, robot_id: Uuid) -> Rob
         // the fleet reads such a robot's way from its position.
         route_next: None,
         released_until: None,
+        speed_cap: None,
         // No graded alarm list from VDA5050 (ADR-054 D4): the protocol carries only
         // two error levels (WARNING/FATAL) and no recovery kind, so it cannot express
         // the grade + `AlarmRecovery` the alarm axis needs. The one bit it does carry
@@ -492,7 +499,8 @@ mod tests {
     fn interrupt_cancel_to_instant_action() {
         let tid = Uuid::new_v4();
         let ia =
-            interrupt_to_instant_actions(&Interrupt::CancelTask { task_id: tid }, sample_header());
+            interrupt_to_instant_actions(&Interrupt::CancelTask { task_id: tid }, sample_header())
+                .unwrap();
         assert_eq!(ia.instant_actions.len(), 1);
         assert_eq!(ia.instant_actions[0].action_type, "cancelOrder");
     }
@@ -504,8 +512,24 @@ mod tests {
             (Interrupt::Resume, "stopPause"),
             (Interrupt::EmergencyStop, "emergencyStop"),
         ] {
-            let ia = interrupt_to_instant_actions(&interrupt, sample_header());
+            let ia = interrupt_to_instant_actions(&interrupt, sample_header()).unwrap();
             assert_eq!(ia.instant_actions[0].action_type, expected_type);
+        }
+    }
+
+    /// A speed cap, a lifted one or one of 0 alike, makes no instant action:
+    /// above all no `startPause`, which would stand the vehicle while the fleet
+    /// takes it to be driving.
+    #[test]
+    fn a_speed_cap_is_refused_rather_than_paused() {
+        for speed_cap_mmps in [Some(600), Some(0), None] {
+            let cap = Interrupt::SpeedCap {
+                task_id: Uuid::new_v4(),
+                attempt: 1,
+                revision: 1,
+                speed_cap_mmps,
+            };
+            assert!(interrupt_to_instant_actions(&cap, sample_header()).is_none());
         }
     }
 
@@ -513,8 +537,8 @@ mod tests {
     fn instant_action_ids_unique_per_emission() {
         // A vehicle keys actionStates by actionId — a second Pause reusing the
         // first one's id can be swallowed as a duplicate.
-        let a = interrupt_to_instant_actions(&Interrupt::Pause, sample_header());
-        let b = interrupt_to_instant_actions(&Interrupt::Pause, sample_header());
+        let a = interrupt_to_instant_actions(&Interrupt::Pause, sample_header()).unwrap();
+        let b = interrupt_to_instant_actions(&Interrupt::Pause, sample_header()).unwrap();
         assert_ne!(
             a.instant_actions[0].action_id,
             b.instant_actions[0].action_id

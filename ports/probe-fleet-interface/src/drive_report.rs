@@ -67,6 +67,9 @@ pub enum LimitSource {
     /// as passing, a lasting one would promise a fuller battery at the end.
     /// See ADR-099.
     AlarmGrade,
+    /// The fleet's flow cap: the [`Interrupt::SpeedCap`](crate::Interrupt::SpeedCap)
+    /// the robot holds. See ADR-103.
+    FleetTraffic,
     /// A source a newer robot names that this build does not know.
     Unknown,
 }

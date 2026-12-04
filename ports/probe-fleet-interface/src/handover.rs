@@ -40,10 +40,17 @@ pub const REJOIN_CONTRACT: u32 = 5;
 /// ADR-110.
 pub const LINK_CONTRACT: u32 = 6;
 
+/// The first conduit contract version whose robots take
+/// [`Interrupt::SpeedCap`](crate::Interrupt::SpeedCap) and echo the cap they
+/// hold ([`RobotStateUpdated::speed_cap`](crate::RobotStateUpdated::speed_cap)).
+/// An older robot refuses the kind as one it does not know, so the fleet sends
+/// it none and the robot drives as before. See ADR-103.
+pub const SPEED_CAP_CONTRACT: u32 = 7;
+
 /// The conduit contract versions a fleet of this build gives work to: from the
 /// first with the handover up to the newest it knows. A robot announcing
 /// another is not given work. See ADR-088.
-pub const ACCEPTED_CONTRACTS: RangeInclusive<u32> = 2..=LINK_CONTRACT;
+pub const ACCEPTED_CONTRACTS: RangeInclusive<u32> = 2..=SPEED_CAP_CONTRACT;
 
 /// How far from the node a rejoin may start, m: the fleet asks for one no farther,
 /// and the robot refuses one farther from where it stands as it takes it

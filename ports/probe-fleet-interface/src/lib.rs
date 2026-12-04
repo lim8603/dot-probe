@@ -34,13 +34,14 @@ pub use handover::{
     Kinematics, LAYOUT_MISMATCH, LINK_CONTRACT, LayoutRef, LayoutSlot, NO_HANDOVER, NOT_AUTOMATIC,
     PATH_DROPPED, PATH_FAILED, PATH_REFUSED, REJOIN_CONTRACT, REJOIN_MAX_OFF_AXIS_RAD,
     REJOIN_NEEDS_TURN, REJOIN_OUT_OF_REACH, REJOIN_REACH_M, ROUTE_WINDOW_CONTRACT, ReclaimAction,
-    ReclaimVerdict, RobotAnnounce, RobotSettings, SyncOrder, SyncRobot, SyncScope, alarm_refusal,
+    ReclaimVerdict, RobotAnnounce, RobotSettings, SPEED_CAP_CONTRACT, SyncOrder, SyncRobot,
+    SyncScope, alarm_refusal,
 };
 pub use link_report::{LinkMedium, LinkSample};
 pub use self_check::{CheckItem, CheckOccasion, CheckStep, CheckStepState, SelfCheck};
 pub use state::{
     AlarmCategory, AlarmGrade, AlarmRecovery, EmergencyStopRelease, ReportedAlarm, RobotFaultState,
-    RobotModeState, RobotRunState, RobotStateUpdated, RobotTaskEvent,
+    RobotModeState, RobotRunState, RobotStateUpdated, RobotTaskEvent, SpeedCapHeld,
 };
 pub use system_reset::{SystemResetRefusal, SystemResetRefusalReason};
 pub use types::{

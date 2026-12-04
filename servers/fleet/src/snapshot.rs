@@ -3,7 +3,7 @@
 use probe_fleet_interface::{
     BUSY, DoorLeftOpen, DriveLimitsReport, EMERGENCY_STOP, EmergencyStopRelease, FAULT,
     INITIALIZING, NO_HANDOVER, NOT_AUTOMATIC, ReportedAlarm, RobotFaultState, RobotModeState,
-    RobotRunState, RobotStateUpdated, SelfCheck, SystemResetRefusal, alarm_refusal,
+    RobotRunState, RobotStateUpdated, SelfCheck, SpeedCapHeld, SystemResetRefusal, alarm_refusal,
 };
 use std::time::{Duration, Instant};
 
@@ -156,6 +156,10 @@ pub struct RobotSnapshot {
     /// every fold. `None` when it does not say. See ADR-103.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub released_until: Option<u32>,
+    /// The flow cap the robot says it holds for that task, replaced on every
+    /// fold. `None` when it holds none or does not say. See ADR-103.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed_cap: Option<SpeedCapHeld>,
     /// The robot's **current** active-alarm set, the detail behind
     /// [`fault`](Self::fault): the latest report's, and for
     /// [`BRIEF_ALARM_HOLD`] one an earlier report carried that a later one
@@ -263,6 +267,7 @@ impl RobotSnapshot {
             reported_completed: Vec::new(),
             route_next: None,
             released_until: None,
+            speed_cap: None,
             reported_alarms: Vec::new(),
             frame_alarms: Vec::new(),
             brief_alarms: Vec::new(),
@@ -339,6 +344,7 @@ impl RobotSnapshot {
         self.reported_completed.clone_from(&state.completed_tasks);
         self.route_next = state.route_next;
         self.released_until = state.released_until;
+        self.speed_cap = state.speed_cap;
         self.load = state.load;
         self.self_check.clone_from(&state.self_check);
         self.drive_limits.clone_from(&state.drive_limits);

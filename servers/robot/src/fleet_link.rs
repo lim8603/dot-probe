@@ -660,6 +660,8 @@ impl Link {
             link: seen.link.cloned(),
             system_reset_refusals: system_reset_refusals_to_pb(&self.reset_refusals),
             ending_for_system_reset: seen.ending_for_system_reset,
+            // It takes no speed cap, so it holds none.
+            speed_cap: None,
         }
     }
 
@@ -1451,7 +1453,9 @@ impl Link {
             Ok(pb::InterruptKind::Pause) => orders.robot.push(RobotOrder::Hold(true)),
             Ok(pb::InterruptKind::Resume) => orders.robot.push(RobotOrder::Hold(false)),
             Ok(pb::InterruptKind::Release) => return self.take_release(req),
-            Ok(pb::InterruptKind::Unspecified) | Err(_) => {
+            // This robot announces a contract before the speed cap, so a fleet
+            // sends it none; one that does learns the cap was not taken.
+            Ok(pb::InterruptKind::SpeedCap | pb::InterruptKind::Unspecified) | Err(_) => {
                 return Err("unknown interrupt kind".to_owned());
             }
         }

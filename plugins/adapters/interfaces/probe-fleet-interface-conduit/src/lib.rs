@@ -31,7 +31,7 @@ use std::sync::{Mutex, mpsc};
 use probe_fleet_interface::error::AdapterError;
 use probe_fleet_interface::state::{
     AlarmCategory, AlarmGrade, AlarmRecovery, EmergencyStopRelease, ReportedAlarm, RobotFaultState,
-    RobotRunState, RobotStateUpdated, RobotTaskEvent,
+    RobotRunState, RobotStateUpdated, RobotTaskEvent, SpeedCapHeld,
 };
 use probe_fleet_interface::types::{
     AdapterAck, Capabilities, Interrupt, LoadAboard, TaskBinding, TaskSpec, capability,
@@ -340,6 +340,10 @@ fn from_pb_state(msg: &pb::RobotState) -> RobotStateUpdated {
         .collect();
     state.route_next = msg.route_next;
     state.released_until = msg.released_until;
+    state.speed_cap = msg.speed_cap.map(|held| SpeedCapHeld {
+        revision: held.revision,
+        speed_mmps: held.speed_mmps,
+    });
     if let Some(v) = &msg.velocity {
         state.velocity = v.vx.hypot(v.vy);
     }
@@ -452,6 +456,18 @@ fn to_pb_interrupt(interrupt: &Interrupt) -> Option<pb::InterruptRequest> {
             req.revision = *revision;
             req.released_until = *released_until;
             pb::InterruptKind::Release
+        }
+        Interrupt::SpeedCap {
+            task_id,
+            attempt,
+            revision,
+            speed_cap_mmps,
+        } => {
+            req.task_id = task_id.to_string();
+            req.attempt = *attempt;
+            req.revision = *revision;
+            req.speed_cap_mmps = *speed_cap_mmps;
+            pb::InterruptKind::SpeedCap
         }
         _ => return None,
     };
@@ -1000,8 +1016,14 @@ impl pb::conduit_server::Conduit for ConduitRobotServer {
                 self.executing.send_modify(|_| {});
                 true
             }
-            // This stand-in robot drives no route, so it holds no release to grow.
-            Ok(pb::InterruptKind::Release | pb::InterruptKind::Unspecified) | Err(_) => false,
+            // This stand-in robot drives no route, so it holds no release to grow
+            // and no cap to drive by.
+            Ok(
+                pb::InterruptKind::Release
+                | pb::InterruptKind::SpeedCap
+                | pb::InterruptKind::Unspecified,
+            )
+            | Err(_) => false,
         };
         Ok(tonic::Response::new(pb::InterruptAck {
             request_id: req.request_id,
@@ -1375,11 +1397,15 @@ impl DispatchAcks {
 }
 
 /// Whether the fleet waits for the robot's answer to `interrupt` over MQTT. It
-/// does not for a release: one goes out at every node a robot passes, and the
-/// robot's state frame says what it holds, so the fleet reads that and sends the
-/// latest again while the robot holds less (ADR-103).
+/// does not for a release or a speed cap: one goes out at every node a robot
+/// passes or each time the cap moves, and the robot's state frame says what it
+/// holds, so the fleet reads that and sends the latest again while the robot
+/// holds an older one (ADR-103).
 fn awaits_ack(interrupt: &Interrupt) -> bool {
-    !matches!(interrupt, Interrupt::Release { .. })
+    !matches!(
+        interrupt,
+        Interrupt::Release { .. } | Interrupt::SpeedCap { .. }
+    )
 }
 
 /// Drops the answers no one waits for any more: those to releases, and late ones
@@ -1936,8 +1962,10 @@ impl Live {
                 self.paused = false;
                 Ok(None)
             }
-            // This stand-in robot drives no route, so it holds no release to grow.
+            // This stand-in robot drives no route, so it holds no release to grow
+            // and no cap to drive by.
             Ok(pb::InterruptKind::Release) => Err("release not taken by this robot".to_owned()),
+            Ok(pb::InterruptKind::SpeedCap) => Err("speed cap not taken by this robot".to_owned()),
             Ok(pb::InterruptKind::Unspecified) | Err(_) => Err("unknown interrupt kind".to_owned()),
         }
     }
@@ -3110,6 +3138,52 @@ mod tracer {
         assert_eq!(said.route_next, Some(2));
         assert!((said.velocity - 0.5).abs() < 1e-12, "{}", said.velocity);
         assert_eq!(from_pb_state(&pb::RobotState::default()).route_next, None);
+    }
+
+    /// A speed cap goes out with its task, try, revision and speed, a lifted cap
+    /// apart from a cap of 0, and the fleet does not wait for the robot's answer.
+    #[test]
+    fn a_speed_cap_goes_out_numbered_with_its_speed() {
+        let task_id = Uuid::new_v4();
+        let cap = |speed_cap_mmps| Interrupt::SpeedCap {
+            task_id,
+            attempt: 2,
+            revision: 5,
+            speed_cap_mmps,
+        };
+        for speed in [Some(600), Some(0), None] {
+            let req = to_pb_interrupt(&cap(speed)).unwrap();
+            assert_eq!(req.kind(), pb::InterruptKind::SpeedCap);
+            assert_eq!(req.task_id, task_id.to_string());
+            assert_eq!((req.attempt, req.revision), (2, 5));
+            assert_eq!(req.speed_cap_mmps, speed);
+            assert_eq!(req.released_until, 0);
+        }
+        assert!(!awaits_ack(&cap(Some(600))));
+        assert!(awaits_ack(&Interrupt::Pause));
+    }
+
+    /// The cap a robot echoes reaches the fleet as it said it: a lifted cap stays
+    /// told from no word on a cap at all.
+    #[test]
+    fn the_speed_cap_a_robot_holds_reaches_the_fleet() {
+        let held = |speed_mmps| pb::RobotState {
+            speed_cap: Some(pb::SpeedCapHeld {
+                revision: 3,
+                speed_mmps,
+            }),
+            ..Default::default()
+        };
+        for speed in [Some(600), Some(0), None] {
+            assert_eq!(
+                from_pb_state(&held(speed)).speed_cap,
+                Some(SpeedCapHeld {
+                    revision: 3,
+                    speed_mmps: speed,
+                })
+            );
+        }
+        assert_eq!(from_pb_state(&pb::RobotState::default()).speed_cap, None);
     }
 
     /// The system resets a robot refused, and the one it takes, reach the fleet
