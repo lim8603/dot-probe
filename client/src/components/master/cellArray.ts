@@ -29,10 +29,18 @@ export interface Cell {
   contact_offset?: ContactOffset | null;
   /** Whether the equipment senses a payload at this port (ADR-085); port cells only. */
   senses_payload?: boolean;
+  /**
+   * Robot slots only: the payload types this slot takes, by payload id. Empty or missing
+   * means any payload. See ADR-086.
+   */
+  payload_ids?: string[];
 }
 
-/** Port values a cell carries; the same set `updateCell` may change. */
-export type CellPortValues = Pick<Cell, 'label' | 'enabled' | 'direction' | 'contact_offset' | 'senses_payload'>;
+/** Values a cell carries besides its key and position; the same set `updateCell` may change. */
+export type CellPortValues = Pick<
+  Cell,
+  'label' | 'enabled' | 'direction' | 'contact_offset' | 'senses_payload' | 'payload_ids'
+>;
 
 /** `grid` = rows x columns x levels, `list` = one by one. */
 export type CellMode = 'grid' | 'list';
@@ -141,6 +149,10 @@ function asNonNegativeInt(value: unknown): number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : 0;
 }
 
+function asIdList(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string' && v !== '') : [];
+}
+
 /**
  * Parses server JSON into an array.
  *
@@ -174,6 +186,7 @@ export function parseCellArray(value: unknown): CellArray {
         direction: isPortDirection(c.direction) ? c.direction : null,
         contact_offset: offsetOf(c.contact_offset),
         senses_payload: c.senses_payload === true,
+        payload_ids: asIdList(c.payload_ids),
       });
     }
   }
@@ -193,6 +206,7 @@ function carry(cell: Cell, old: Cell, keepId: boolean): Cell {
     direction: old.direction ?? null,
     contact_offset: old.contact_offset ?? null,
     senses_payload: old.senses_payload ?? false,
+    payload_ids: old.payload_ids ?? [],
   };
 }
 
@@ -243,11 +257,49 @@ export function setCellMode(prev: CellArray, mode: CellMode): CellArray {
   };
 }
 
-/** Updates one cell's label, enabled flag, direction, offset or payload sensing; key and position stay. */
+/** Updates one cell's values; key and position stay. */
 export function updateCell(arr: CellArray, id: string, patch: Partial<CellPortValues>): CellArray {
   return {
     ...arr,
     cells: arr.cells.map((c) => (c.id === id ? { ...c, ...patch } : c)),
+  };
+}
+
+/**
+ * The payload ids a robot's enabled slots take between them, or `null` when they take any.
+ *
+ * Mirrors the server's `CellArray::accepted_payloads`: an enabled slot naming none takes any
+ * payload, a disabled slot takes nothing, and no enabled slot at all takes nothing.
+ */
+export function acceptedPayloads(arr: CellArray): string[] | null {
+  const ids: string[] = [];
+  for (const cell of arr.cells) {
+    if (!cell.enabled) continue;
+    const own = cell.payload_ids ?? [];
+    if (own.length === 0) return null;
+    for (const id of own) if (!ids.includes(id)) ids.push(id);
+  }
+  return ids;
+}
+
+/**
+ * The one slot a model has with multi-load off.
+ *
+ * A single slot is kept as it is. Several collapse into `A1`, which takes what the model
+ * took before so turning the switch off does not widen or empty what the robot may carry.
+ */
+export function singleLoadSlot(arr: CellArray): CellArray {
+  if (arr.rows === 1 && arr.cols === 1 && arr.levels === 1 && arr.cells.length === 1) return arr;
+  const one = fromDims(1, 1, 1);
+  if (arr.cells.length === 0) return one;
+  const accepted = acceptedPayloads(arr);
+  return {
+    ...one,
+    cells: one.cells.map((cell) => ({
+      ...cell,
+      enabled: accepted === null || accepted.length > 0,
+      payload_ids: accepted ?? [],
+    })),
   };
 }
 
@@ -281,17 +333,20 @@ export function serializeCellArray(arr: CellArray): CellArrayJson {
     cols: arr.cols,
     levels: arr.levels,
     ...(arr.mode === 'list' ? { mode: 'list' as const } : {}),
-    cells: arr.cells.map(({ id, row, col, level, label, enabled, direction, contact_offset, senses_payload }) => ({
-      id,
-      row,
-      col,
-      level,
-      ...(label ? { label } : {}),
-      enabled,
-      ...(direction ? { direction } : {}),
-      ...(contact_offset ? { contact_offset } : {}),
-      ...(senses_payload ? { senses_payload } : {}),
-    })),
+    cells: arr.cells.map(
+      ({ id, row, col, level, label, enabled, direction, contact_offset, senses_payload, payload_ids }) => ({
+        id,
+        row,
+        col,
+        level,
+        ...(label ? { label } : {}),
+        enabled,
+        ...(direction ? { direction } : {}),
+        ...(contact_offset ? { contact_offset } : {}),
+        ...(senses_payload ? { senses_payload } : {}),
+        ...(payload_ids && payload_ids.length > 0 ? { payload_ids } : {}),
+      }),
+    ),
   };
 }
 

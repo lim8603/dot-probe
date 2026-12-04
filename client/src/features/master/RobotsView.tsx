@@ -29,9 +29,10 @@ import {
   type CellArray,
   EMPTY_CELL_ARRAY,
   LOAD_SLOT_LIMITS,
-  fromDims,
   parseCellArray,
+  resizeCellArray,
   serializeCellArray,
+  singleLoadSlot,
   summarizeCellArray,
 } from '../../components/master/cellArray';
 import RobotInstancePanel from './RobotInstancePanel';
@@ -414,9 +415,9 @@ export default function RobotsView() {
       field_front_margin_mm: fixed ? null : optionalInt(values.field_front_margin_mm),
       comm: values.comm.trim() || null,
       serial_prefix: values.serial_prefix.trim() || null,
-      // Multi-load off means one slot, sent as a 1x1x1 cell array.
+      // Multi-load off means one slot, sent as a 1x1x1 cell array that keeps what the slots took.
       payload_slots: serializeCellArray(
-        values.multi_load ? values.payload_slots : fromDims(1, 1, 1),
+        values.multi_load ? values.payload_slots : singleLoadSlot(values.payload_slots),
       ) as unknown as UpsertRobotModel['payload_slots'],
     };
   };
@@ -598,9 +599,11 @@ export default function RobotsView() {
                       checked={field.value}
                       onChange={(e) => {
                         field.onChange(e.target.checked);
-                        // Turning it on with fewer than two slots (empty, or the single-load 1x1) starts at 1x2, the smallest multi-load shape.
-                        if (e.target.checked && summarizeCellArray(form.getValues('payload_slots')).count < 2) {
-                          form.setValue('payload_slots', fromDims(1, 2, 1));
+                        // Turning it on with fewer than two slots (empty, or the single-load 1x1) grows to 1x2, the
+                        // smallest multi-load shape; the slot it had keeps its values.
+                        const slots = form.getValues('payload_slots');
+                        if (e.target.checked && summarizeCellArray(slots).count < 2) {
+                          form.setValue('payload_slots', resizeCellArray(slots, 1, 2, 1));
                         }
                       }}
                     />
