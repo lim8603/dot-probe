@@ -962,7 +962,7 @@
         "blockedSite": "由现场 IT 管理：不参与同步",
         "running": "等待所有主机应答",
         "confirm": {
-          "allText": "将 {{count}} 台主机的时钟对准本服务器时钟。全部应答需要数秒到数十秒。",
+          "allText": "将本服务器管理的所有主机（含时间服务器及尚未测量的主机）的时钟对准本服务器时钟。全部应答需要数秒到数十秒。",
           "oneText": "将此主机的时钟对准本服务器时钟。",
           "excluded": "由现场 IT 管理的 {{count}} 台不参与：{{names}}",
           "run": "同步",
@@ -973,6 +973,8 @@
           "meta": "{{time}} · 成功 {{ok}} · 失败 {{failed}}",
           "last": "最近结果 · 失败 {{count}}",
           "lastOk": "最近结果 · 全部成功",
+          "lastRunning": "最近同步 · 未完成",
+          "metaRunning": "{{time}} 开始 · 未完成 · 成功 {{ok}} · 失败 {{failed}}",
           "ok": "成功",
           "failed": "失败",
           "col": {

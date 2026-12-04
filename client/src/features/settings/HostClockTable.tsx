@@ -79,9 +79,13 @@ export default function HostClockTable({
   }, []);
 
   const hosts = clocks?.hosts ?? [];
-  const targets = hosts.filter((h) => h.clock_management === 'solution' && !h.solution_host);
+  // A sync-all sends no list, and the server takes every host it keeps, the time server first and
+  // hosts not measured yet included; only those handed to site IT stay out.
+  const managed = hosts.filter((h) => h.clock_management === 'solution');
   const excluded = hosts.filter((h) => h.clock_management === 'site_it');
   const latestFailed = latest ? latest.results.filter((r) => !r.ok).length : 0;
+  // A run with no end is still going, or ended without writing it; its results are not the whole.
+  const latestOpen = latest !== null && !latest.finished_at;
 
   const fail = (key: 'managementFailed' | 'syncFailed', error: unknown) => {
     const detail = error instanceof Error ? error.message : String(error);
@@ -128,16 +132,18 @@ export default function HostClockTable({
         </Typography>
         {latest && (
           <Button size="small" variant="text" onClick={() => setShowResult(true)} data-settings-sync-latest>
-            {latestFailed > 0
-              ? t('settings.clock.hosts.result.last', { count: latestFailed })
-              : t('settings.clock.hosts.result.lastOk')}
+            {latestOpen
+              ? t('settings.clock.hosts.result.lastRunning')
+              : latestFailed > 0
+                ? t('settings.clock.hosts.result.last', { count: latestFailed })
+                : t('settings.clock.hosts.result.lastOk')}
           </Button>
         )}
         {canWrite && (
           <Button
             variant="contained"
             startIcon={<Refresh />}
-            disabled={running || targets.length === 0}
+            disabled={running || managed.length === 0}
             onClick={() => setConfirm('all')}
           >
             {running ? t('settings.clock.hosts.syncing') : t('settings.clock.hosts.syncAll')}
@@ -205,7 +211,7 @@ export default function HostClockTable({
         <DialogContent>
           <Typography sx={{ fontSize: fs.body }}>
             {confirm === 'all'
-              ? t('settings.clock.hosts.confirm.allText', { count: targets.length })
+              ? t('settings.clock.hosts.confirm.allText')
               : t('settings.clock.hosts.confirm.oneText')}
           </Typography>
           {confirm === 'all' && excluded.length > 0 && (
@@ -249,7 +255,8 @@ function HostRow({
   const site = host.clock_management === 'site_it';
   const tone = host.stale ? 'text.secondary' : host.level === 'error' ? 'error.main' : host.level === 'warn' ? 'probe.warningText' : 'text.primary';
   const fault = timeFaultCode(host.time_role_error_code);
-  const roleError = fault ? t(`settings.clock.hosts.reason.${fault}`) : host.time_role_error;
+  // Site IT keeps the clock, so the host has no time role and a fault left from before is not current.
+  const roleError = site ? null : fault ? t(`settings.clock.hosts.reason.${fault}`) : host.time_role_error;
   const blocked = host.solution_host
     ? t('settings.clock.hosts.blockedServer')
     : site
@@ -402,7 +409,7 @@ function SyncResultDialog({ open, run, onClose }: { open: boolean; run: SyncRun;
         <Stack direction="row" alignItems="baseline" spacing={1}>
           <span>{t('settings.clock.hosts.result.title')}</span>
           <Typography component="span" variant="caption" color="text.secondary">
-            {t('settings.clock.hosts.result.meta', {
+            {t(run.finished_at ? 'settings.clock.hosts.result.meta' : 'settings.clock.hosts.result.metaRunning', {
               time: clockOf(run.finished_at ?? run.started_at),
               ok,
               failed: run.results.length - ok,
