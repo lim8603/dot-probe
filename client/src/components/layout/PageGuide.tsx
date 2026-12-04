@@ -20,7 +20,8 @@ export type GuidePage =
   | 'software'
   | 'solutions'
   | 'layoutEditor'
-  | 'settings';
+  | 'settings'
+  | 'fleetPairs';
 
 interface GuideSection {
   title: string;

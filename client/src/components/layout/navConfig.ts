@@ -6,6 +6,7 @@ import {
   Bookmarks,
   Build,
   Compare,
+  Dns,
   FormatListBulleted,
   Group,
   Inventory2,
@@ -57,7 +58,8 @@ export type NavKey =
   | 'workInstructions'
   | 'jobTemplates'
   | 'swPackages'
-  | 'settings';
+  | 'settings'
+  | 'fleetPairs';
 
 export interface NavItem {
   /** `common:nav.<key>` label key. */
@@ -166,7 +168,12 @@ export const NAV_SECTIONS: NavSection[] = [
     // System: Solution server global settings. Anyone may open it; the page gates changes with
     // `settings:write` (read-only below administrator).
     key: 'system',
-    items: [{ key: 'settings', path: '/settings', Icon: Settings }],
+    items: [
+      { key: 'settings', path: '/settings', Icon: Settings },
+      // A pair is chosen by several solutions, not owned by one, so it is not reached from a
+      // solution's detail. See ADR-082.
+      { key: 'fleetPairs', path: '/fleet-pairs', permission: 'solution:read', Icon: Dns },
+    ],
   },
 ];
 
