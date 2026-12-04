@@ -208,7 +208,8 @@ docker compose exec timescale psql -U probe -d postgres -c 'CREATE DATABASE prob
 | WSL 클론 | `~/…/target` | — | 20 GB(§3-3) |
 
 - 한 Windows 안에서 좌석끼리 `CARGO_TARGET_DIR` 을 함께 쓰지 않는다 — 소스 경로가 달라 산출물이 겹치지 않고(크기는 그대로) 빌드 잠금만 서로 기다린다.
-- **측정 창(메인 판 · Pulse 지연 · RT 측정) 동안 Lux 는 무거운 실행(cargo · vite · tsc · eslint · vitest · e2e · 브라우저 · npm)을 하지 않는다** — `client/` 의 `.ts` · `.tsx` 편집 · 읽기 · git 브랜치 · 커밋은 된다(편집과 증분 타입 검사는 짧은 순간 부하 · 이 호스트 32 코어 · Master #439 「클라이언트 수정은 메인 흐름과 별개로」) · `.rs` 쓰기는 그대로 금지(rust-analyzer · cargo check · 전역 지침) · 창의 시작 · 끝은 메인이 「멈춤」 · 「재개」로 알린다(#439). 메인 · Pulse 의 빌드도 측정 창에는 하지 않는다(전역 지침 · 메모리 `real-fleet-drill`).
+- **측정 창(메인 판 · Pulse 지연 · RT 측정) 동안 Lux 는 무거운 실행(cargo · vite · tsc · eslint · vitest · e2e · 브라우저 · npm)을 하지 않는다** — `client/` 의 `.ts` · `.tsx` 편집 · 읽기 · git 브랜치 · 커밋은 된다(편집과 증분 타입 검사는 짧은 순간 부하 · 이 호스트 32 코어 · Master #439 「클라이언트 수정은 메인 흐름과 별개로」) · `.rs` 쓰기는 그대로 금지 · 창의 시작 · 끝은 메인이 「멈춤」 · 「재개」로 알린다(#439). 메인 · Pulse 의 빌드도 측정 창에는 하지 않는다.
+- **측정 창에는 어느 좌석도 `.rs` 파일을 어디에도 쓰지 않는다** — 스크래치패드 초안도 편집기가 열어 rust-analyzer · cargo check 가 돌고 호스트 전체가 늦어진다(#388 에 스크래치패드 `.rs` 로 RT 초과 2). 그동안은 문서 · 설계만, 코드 초안은 측정이 끝난 뒤에 쓴다.
 
 **Lux 의 e2e 는 판 스택과 따로 띄운다** — 판 스택이 8080 · 27420 · 27421 · 5173 · 개발 DB(`probe_solution`)를 쓰고, e2e 가 개발 DB 에 남긴 솔루션이 첫 화면을 차지한 일이 있었다(B147 ⑥).
 
@@ -440,6 +441,7 @@ wasm-pack build core/probe-world --target web --features wasm && wasm-pack build
 | perl 로 한글 리터럴 | `use utf8` 없이 이중 인코딩 — 컴파일 · 단위 테스트는 모른다 | `use utf8` · 또는 Python |
 | `Cargo.toml` 은 CRLF | `\n` 앵커 정규식이 0건 치환에 exit 0 | `\r?\n` 으로 잡고 개행을 보존 |
 | Windows Python `write_text` | LF 파일이 통째 CRLF 로 바뀐다 | `read_bytes().decode()` / `write_bytes(s.encode())` 또는 `open(…, newline="")` |
+| 긴 편집을 셸 heredoc 으로 | 본문 한 곳이 셸에 걸려 통째 실패 · 텍스트 모드 쓰기로 CRLF | 치환이 셋을 넘거나 블록이 길면 Write 로 만든 스크립트 파일을 실행하고, 파이썬은 바이트(`'rb'` · `'wb'`)로 읽고 쓴다(앵커마다 일치 1회 단언). Claude Code 에서는 heredoc 본문 40줄 초과를 PreToolUse 훅이 막는다(#353 · #356) |
 | Rust 문자열의 `\` 줄 이음을 셸 heredoc 으로 넣음 | 백슬래시 · 줄바꿈이 빠져 한 줄 + 긴 공백(컴파일 통과 · 문구만 망가짐) | Edit 또는 파일로 쓴 스크립트에서 넣는다. 커밋 전 `git diff -U0 \| grep -nE '^\+.*"[^"]*[^ ] {6,}[^ ][^"]*"'` |
 | `git ls-files '<dir>/*.md'` | `*` 가 `/` 를 건너 하위 폴더 파일까지 잡는다 | 일괄 치환 전 대상 목록을 눈으로 확인 |
 
