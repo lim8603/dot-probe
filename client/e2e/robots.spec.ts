@@ -234,3 +234,76 @@ test('robot model to instance master-detail, cell array and batch add', async ({
   await page.getByRole('dialog').getByRole('button', { name: '삭제' }).click();
   await expect(rowByName(page, model)).toHaveCount(0);
 });
+
+/**
+ * Saving a model from its card keeps what each slot takes (ADR-086 D1): the form does not
+ * edit slot payload types yet, so every path through it must carry them as read.
+ */
+test('saving a robot model keeps the payload types its slots take', async ({ page, request, cleanup }) => {
+  const single = 'e2e-amr-slot-one';
+  const multi = 'e2e-amr-slot-two';
+  cleanup.track('robot-models', single);
+  cleanup.track('robot-models', multi);
+  await cleanup.reclaim();
+  const token = await apiToken(request);
+  const auth = { headers: { Authorization: `Bearer ${token}` } };
+  const payloadRes = await request.get(`/api/v1/payloads?filter[name]=${encodeURIComponent(SEED.payload)}`, auth);
+  const payloadId = ((await payloadRes.json()) as { items: Array<{ id: string }> }).items[0].id;
+  // The card's form requires a manufacturer before it saves.
+  const orgRes = await request.get(`/api/v1/organizations?filter[name]=${encodeURIComponent(SEED.organization)}`, auth);
+  const manufacturerId = ((await orgRes.json()) as { items: Array<{ id: string }> }).items[0].id;
+  const slot = (id: string, col: number) => ({ id, row: 0, col, level: 0, enabled: true, payload_ids: [payloadId] });
+  for (const [name, multiLoad, cells] of [
+    [single, false, [slot('A1', 0)]],
+    [multi, true, [slot('A1', 0), slot('A2', 1)]],
+  ] as const) {
+    const res = await request.post('/api/v1/robot-models', {
+      ...auth,
+      data: {
+        name,
+        robot_kind: 'amr',
+        manufacturer_id: manufacturerId,
+        multi_load: multiLoad,
+        payload_slots: { rows: 1, cols: cells.length, levels: 1, cells },
+      },
+    });
+    expect(res.status()).toBe(201);
+  }
+  type Slots = { rows: number; cols: number; levels: number; cells: Array<{ id: string; payload_ids?: string[] }> };
+  const slotsOf = async (name: string) => {
+    const res = await request.get(`/api/v1/robot-models?filter[name]=${encodeURIComponent(name)}`, auth);
+    return ((await res.json()) as { items: Array<{ payload_slots: Slots }> }).items[0].payload_slots;
+  };
+  const editAndSave = async (name: string, change: () => Promise<void>) => {
+    // Clicking the selected row again clears the selection, so pick the model only when another is open.
+    if (!(await page.getByRole('heading', { name }).isVisible())) {
+      await page.getByPlaceholder('모델명으로 검색…').fill(name);
+      await rowByName(page, name).click();
+    }
+    await expect(page.getByRole('heading', { name })).toBeVisible();
+    await page.getByTestId('detail-edit').click();
+    await expect(page.getByTestId('detail-editing')).toBeVisible();
+    await change();
+    await page.getByTestId('edit-toggle-save').click();
+    await expect(page.getByTestId('detail-editing')).toBeHidden();
+  };
+  await page.goto('/master/robots');
+
+  // An edit that does not touch the slots leaves them as they were.
+  await editAndSave(single, () => page.getByLabel('폭 W (mm)').fill('901'));
+  expect((await slotsOf(single)).cells).toEqual([expect.objectContaining({ id: 'A1', payload_ids: [payloadId] })]);
+
+  // Turning multi-load on grows the one slot; the slot it had keeps its payload types.
+  await editAndSave(single, () => page.getByRole('switch', { name: '다중 적재' }).click());
+  const grown = await slotsOf(single);
+  expect(grown.cells.map((c) => [c.id, c.payload_ids ?? []])).toEqual([
+    ['A1', [payloadId]],
+    ['A2', []],
+  ]);
+
+  // Turning it off leaves one slot that takes what the model took.
+  await editAndSave(multi, () => page.getByRole('switch', { name: '다중 적재' }).click());
+  const collapsed = await slotsOf(multi);
+  expect(collapsed).toMatchObject({ rows: 1, cols: 1, levels: 1 });
+  expect(collapsed.cells).toEqual([expect.objectContaining({ id: 'A1', payload_ids: [payloadId] })]);
+});

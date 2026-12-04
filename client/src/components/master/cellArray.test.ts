@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   LOAD_SLOT_LIMITS,
   MAX_DIM,
+  acceptedPayloads,
   cellMatrix,
   dimLimit,
   cellsByLevel,
@@ -17,6 +18,7 @@ import {
   rowLetters,
   serializeCellArray,
   setCellMode,
+  singleLoadSlot,
   summarizeCellArray,
   updateCell,
 } from './cellArray';
@@ -99,6 +101,62 @@ describe('cellArray', () => {
     expect(json.cells[0]).toMatchObject({ id: 'A1', senses_payload: true });
     expect(json.cells[1]).not.toHaveProperty('senses_payload');
     expect(json.cells[2]).not.toHaveProperty('senses_payload');
+  });
+
+  // A robot slot names the payload types it takes; saving a model must not forget them.
+  it('carries slot payload types through read, resize, mode switch and save, and sends them only when set', () => {
+    const pallet = '11111111-1111-4111-8111-111111111111';
+    const tray = '22222222-2222-4222-8222-222222222222';
+    const read = parseCellArray({
+      rows: 1,
+      cols: 2,
+      levels: 1,
+      cells: [
+        { id: 'A1', row: 0, col: 0, level: 0, payload_ids: [pallet, tray] },
+        { id: 'A2', row: 0, col: 1, level: 0, payload_ids: [7, '', pallet] },
+      ],
+    });
+    expect(read.cells[0].payload_ids).toEqual([pallet, tray]);
+    expect(read.cells[1].payload_ids, 'only non-empty strings are ids').toEqual([pallet]);
+
+    const grown = resizeCellArray(read, 1, 3, 1);
+    expect(grown.cells[0].payload_ids).toEqual([pallet, tray]);
+    expect(grown.cells[2].payload_ids ?? []).toEqual([]);
+    expect(setCellMode(grown, 'list').cells[0].payload_ids).toEqual([pallet, tray]);
+
+    const json = serializeCellArray(grown);
+    expect(json.cells[0]).toMatchObject({ id: 'A1', payload_ids: [pallet, tray] });
+    expect(json.cells[1]).toMatchObject({ id: 'A2', payload_ids: [pallet] });
+    // Empty means any payload, which the server writes as a missing field.
+    expect(json.cells[2]).not.toHaveProperty('payload_ids');
+  });
+
+  it('reads the payload types a robot takes as the server does: an enabled slot naming none takes any', () => {
+    const pallet = '11111111-1111-4111-8111-111111111111';
+    const tray = '22222222-2222-4222-8222-222222222222';
+    let arr = updateCell(fromDims(1, 3, 1), 'A1', { payload_ids: [pallet] });
+    expect(acceptedPayloads(arr), 'A2 and A3 name none').toBeNull();
+    arr = updateCell(arr, 'A2', { payload_ids: [tray, pallet] });
+    arr = updateCell(arr, 'A3', { enabled: false });
+    expect(acceptedPayloads(arr)).toEqual([pallet, tray]);
+    expect(acceptedPayloads(updateCell(fromDims(1, 1, 1), 'A1', { enabled: false })), 'no usable slot').toEqual([]);
+  });
+
+  // Turning multi-load off leaves one slot; it keeps what the model took.
+  it('collapses to one slot without losing the payload types the model took', () => {
+    const pallet = '11111111-1111-4111-8111-111111111111';
+    const tray = '22222222-2222-4222-8222-222222222222';
+    const one = updateCell(fromDims(1, 1, 1), 'A1', { label: '데크', payload_ids: [pallet] });
+    expect(singleLoadSlot(one)).toEqual(one);
+    expect(singleLoadSlot(fromDims(0, 0, 0))).toEqual(fromDims(1, 1, 1));
+
+    let many = updateCell(fromDims(2, 1, 1), 'A1', { payload_ids: [pallet] });
+    many = updateCell(many, 'B1', { payload_ids: [tray] });
+    const collapsed = singleLoadSlot(many);
+    expect(collapsed).toMatchObject({ rows: 1, cols: 1, levels: 1 });
+    expect(collapsed.cells).toHaveLength(1);
+    expect(collapsed.cells[0]).toMatchObject({ id: 'A1', enabled: true, payload_ids: [pallet, tray] });
+    expect(singleLoadSlot(updateCell(many, 'B1', { payload_ids: [] })).cells[0].payload_ids ?? []).toEqual([]);
   });
 
   // Port cells declare direction and offset, which registration copies to the instance's ports.
