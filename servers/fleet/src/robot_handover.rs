@@ -274,11 +274,13 @@ struct Sent {
 }
 
 /// Per robot, which announcement was answered and when a handover last went
-/// out; and which robots were told once that they never announced.
+/// out; and which robots were told once that they never announced, or that
+/// they report no layout.
 #[derive(Debug, Default)]
 pub struct HandoverTracker {
     sent: HashMap<Uuid, Sent>,
     warned_unannounced: HashSet<Uuid>,
+    warned_no_layout: HashSet<Uuid>,
 }
 
 impl HandoverTracker {
@@ -317,11 +319,28 @@ impl HandoverTracker {
         input.announce.is_none() && self.warned_unannounced.insert(robot)
     }
 
+    /// Whether to warn that `robot`, heard on this connection and past its
+    /// handover, reports no layout slot at all: once per connection. Such a
+    /// robot predates the layout bundle, so it is dispatched without the layout
+    /// check and left out of the rollout (ADR-087 D7). A slot reported empty is
+    /// a robot that holds no layout yet, which the check covers.
+    pub fn warn_no_layout(&mut self, robot: Uuid, input: &HandoverInput, heard: bool) -> bool {
+        if !heard {
+            self.warned_no_layout.remove(&robot);
+            return false;
+        }
+        input.handed_over()
+            && input.report.layout_active.is_none()
+            && input.report.layout_ready.is_none()
+            && self.warned_no_layout.insert(robot)
+    }
+
     /// Forgets robots no longer registered.
     pub fn retain(&mut self, robots: &HashSet<Uuid>) {
         self.sent.retain(|robot, _| robots.contains(robot));
         self.warned_unannounced
             .retain(|robot| robots.contains(robot));
+        self.warned_no_layout.retain(|robot| robots.contains(robot));
     }
 }
 
@@ -424,6 +443,30 @@ mod tests {
             "back on a new connection"
         );
         assert!(!tracker.warn_unannounced(robot, &announced("b", 1), true));
+    }
+
+    /// A robot past its handover whose frame carries no layout slot is warned of
+    /// once per connection; one that reports a slot, even an empty one, is not.
+    #[test]
+    fn a_robot_reporting_no_layout_slot_is_warned_of_once_per_connection() {
+        let robot = Uuid::new_v4();
+        let mut tracker = HandoverTracker::default();
+        let input = reporting(announced("b", 1), "b", Some("b"));
+        assert!(
+            !tracker.warn_no_layout(robot, &announced("b", 1), true),
+            "not handed over yet"
+        );
+        assert!(tracker.warn_no_layout(robot, &input, true));
+        assert!(!tracker.warn_no_layout(robot, &input, true));
+        assert!(!tracker.warn_no_layout(robot, &input, false), "silent");
+        assert!(
+            tracker.warn_no_layout(robot, &input, true),
+            "back on a new connection"
+        );
+
+        let mut empty = input.clone();
+        empty.report.layout_active = Some(probe_fleet_interface::LayoutSlot::default());
+        assert!(!tracker.warn_no_layout(Uuid::new_v4(), &empty, true));
     }
 
     /// Settings the robot does not hold yet go out at once and again at the
