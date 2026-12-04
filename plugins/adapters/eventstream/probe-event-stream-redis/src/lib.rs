@@ -101,6 +101,28 @@ end
 return added
 ";
 
+/// Counts up the head hash's `runs` and returns the new count, a producer run's
+/// mark.
+///
+/// A missing counter starts from Redis's `TIME` in µs, not from zero. The head
+/// hash can be wiped under a running producer, and a write that producer sent
+/// before the wipe can land after the next run's first one; a counter started
+/// from zero would mark the next run below that write, which would then pass
+/// for the newer run and drop the next run's frames for good. Started from the
+/// clock, a mark taken after a wipe is above every mark taken before it, unless
+/// Redis's clock also stepped back across the wipe by more than the time
+/// between them.
+///
+/// `KEYS[1]` = head hash. Returns the mark.
+const NEXT_RUN: &str = r"
+if not redis.call('HGET', KEYS[1], 'runs') then
+  local now = redis.call('TIME')
+  local us = tonumber(now[1]) * 1000000 + tonumber(now[2])
+  redis.call('HSET', KEYS[1], 'runs', string.format('%.0f', us))
+end
+return redis.call('HINCRBY', KEYS[1], 'runs', 1)
+";
+
 /// How long one write may wait for Redis's answer. A batch is one tick's
 /// events and frame (a few hundred KB at fleet scale), answered in
 /// milliseconds; past this the connection is taken for dead.
@@ -200,8 +222,9 @@ pub struct RedisEventStream {
     ///
     /// A count and not a clock: Redis's clock can step back between two runs,
     /// and a later run marked lower would lose every frame it appends. The
-    /// counter sits in the head hash itself so it cannot go missing while the
-    /// head it orders stays.
+    /// clock only starts the count when the counter is missing (see
+    /// [`NEXT_RUN`]). The counter sits in the head hash itself so it cannot go
+    /// missing while the head it orders stays.
     run: tokio::sync::OnceCell<u64>,
 }
 
@@ -244,12 +267,11 @@ impl RedisEventStream {
         Ok(secs.saturating_mul(1_000_000).saturating_add(micros))
     }
 
-    /// Counts up the head hash's `runs` and returns the new count, this
-    /// producer run's mark.
+    /// This producer run's mark, from [`NEXT_RUN`].
     async fn next_run(&self) -> Result<u64, EventStreamError> {
-        let mut incr = redis::cmd("HINCRBY");
-        incr.arg(&self.head_key).arg("runs").arg(1);
-        let run: i64 = self.write.query(&self.client, &incr).await?;
+        let mut eval = redis::cmd("EVAL");
+        eval.arg(NEXT_RUN).arg(1).arg(&self.head_key);
+        let run: i64 = self.write.query(&self.client, &eval).await?;
         u64::try_from(run)
             .map_err(|_| EventStreamError::Codec(format!("run counter went negative: {run}")))
     }
@@ -603,6 +625,52 @@ mod tests {
         assert_eq!(
             run.iter().map(|e| e.sim_time_ms).collect::<Vec<_>>(),
             [10, 20]
+        );
+    }
+
+    /// A run that started after the head hash was wiped is marked above every
+    /// run before the wipe, so a write of such a run that lands late is dropped
+    /// rather than taken for a newer run.
+    #[tokio::test]
+    async fn a_late_write_of_a_run_from_before_the_head_was_wiped_is_dropped() {
+        let Some(url) = redis_url() else { return };
+        let first = fresh(&url, "wiped-head-late", HOUR).await;
+        first
+            .publish(&[StreamEvent::new(5_000, "Frame", "{\"run\":1}")])
+            .await
+            .unwrap();
+        let mut conn = first.conn().await.unwrap();
+        let (): () = redis::cmd("DEL")
+            .arg(&first.head_key)
+            .query_async(&mut conn)
+            .await
+            .unwrap();
+
+        let second =
+            RedisEventStream::connect(&url, "probe:test:eventstream:wiped-head-late", HOUR)
+                .unwrap();
+        let started = second.clock_ms().await.unwrap();
+        second
+            .publish(&[StreamEvent::new(10, "Frame", "{\"run\":2}")])
+            .await
+            .unwrap();
+        // The earlier run's write, sent before the wipe, lands after the next
+        // run's first one.
+        first
+            .publish(&[StreamEvent::new(6_000, "Frame", "{\"run\":1}")])
+            .await
+            .unwrap();
+        second
+            .publish(&[StreamEvent::new(20, "Frame", "{\"run\":2}")])
+            .await
+            .unwrap();
+
+        let run = second.read_range(started, 0, u64::MAX, 0).await.unwrap();
+        assert_eq!(
+            run.iter()
+                .map(|e| (e.sim_time_ms, e.payload.as_str()))
+                .collect::<Vec<_>>(),
+            [(10, "{\"run\":2}"), (20, "{\"run\":2}")]
         );
     }
 
