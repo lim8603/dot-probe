@@ -1377,6 +1377,7 @@
           "held",
           "generation",
           "standby_db",
+          "used_by",
           "updated_at"
         ],
         "properties": {
@@ -1454,6 +1455,13 @@
           "updated_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "used_by": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PairUser"
+            },
+            "description": "The solutions that run on this pair, by name: those not retired whose\nfleet and backup are the pair's two installs. A pair is not removed while\nthis is not empty; one made through this API names none."
           }
         }
       },
@@ -2555,6 +2563,23 @@
             "items": {
               "$ref": "#/components/schemas/InstructionStep"
             }
+          }
+        }
+      },
+      "PairUser": {
+        "type": "object",
+        "description": "A solution that runs on a fleet pair.",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
           }
         }
       },

@@ -794,6 +794,12 @@ export interface components {
             standby_db: string;
             /** Format: date-time */
             updated_at: string;
+            /**
+             * @description The solutions that run on this pair, by name: those not retired whose
+             *     fleet and backup are the pair's two installs. A pair is not removed while
+             *     this is not empty; one made through this API names none.
+             */
+            used_by: components["schemas"]["PairUser"][];
         };
         /** @description One fleet install off its pinned release (see [`Solution::fleet_sw_drift`]). */
         FleetSwDrift: {
@@ -1395,6 +1401,12 @@ export interface components {
         PackDetail: {
             pack: components["schemas"]["WorkInstructionPack"];
             steps: components["schemas"]["InstructionStep"][];
+        };
+        /** @description A solution that runs on a fleet pair. */
+        PairUser: {
+            /** Format: uuid */
+            id: string;
+            name: string;
         };
         Payload: {
             /**

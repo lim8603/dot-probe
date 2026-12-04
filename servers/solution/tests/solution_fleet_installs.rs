@@ -297,6 +297,70 @@ async fn redundancy_makes_one_pair_record_that_another_solution_shares() {
     assert_eq!(status, StatusCode::CONFLICT, "body = {body}");
 }
 
+/// A pair names the solutions that run on it, by name, in its read and its list
+/// row: the same solutions that keep it from being removed. A retired solution
+/// no longer counts, and a pair made by hand names none.
+#[tokio::test]
+async fn a_pair_names_the_solutions_that_run_on_it() {
+    let Some(fx) = fixture().await else { return };
+    let map_id = seed_map(&fx).await;
+    let sims = common::seed_simulators(&fx.pool).await;
+    let (main, main_host) = seed_fleet(&fx, "fleet-a").await;
+    let (backup, backup_host) = seed_fleet(&fx, "fleet-b").await;
+    let first = created(&fx, body(map_id, sims, Some(main), Some(backup))).await;
+    let second = created(&fx, body(map_id, sims, Some(main), Some(backup))).await;
+    let (pair, ..) = pair_of(&fx, main).await.expect("the save made the pair");
+
+    let users = |pair: &Value| -> Vec<Value> {
+        pair["used_by"]
+            .as_array()
+            .unwrap_or_else(|| panic!("used_by is a list: {pair}"))
+            .clone()
+    };
+    let mut both = [&first, &second]
+        .map(|s| json!({ "id": s["id"], "name": s["name"] }))
+        .to_vec();
+    both.sort_by_key(|u| u["name"].as_str().unwrap().to_owned());
+
+    let (status, read) = send(&fx.app, "GET", &format!("/api/v1/fleet-pairs/{pair}"), None).await;
+    assert_eq!(status, StatusCode::OK, "body = {read}");
+    assert_eq!(users(&read), both);
+    let (status, list) = send(&fx.app, "GET", "/api/v1/fleet-pairs", None).await;
+    assert_eq!(status, StatusCode::OK, "body = {list}");
+    let row = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == json!(pair))
+        .expect("listed");
+    assert_eq!(users(row), both);
+
+    sqlx::query("UPDATE solutions SET lifecycle = 'retired' WHERE id = $1::uuid")
+        .bind(first["id"].as_str().unwrap())
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    let (_, read) = send(&fx.app, "GET", &format!("/api/v1/fleet-pairs/{pair}"), None).await;
+    assert_eq!(
+        users(&read),
+        [json!({ "id": second["id"], "name": second["name"] })]
+    );
+
+    let (status, by_hand) = send(
+        &fx.app,
+        "POST",
+        "/api/v1/fleet-pairs",
+        Some(json!({
+            "name": name("by-hand"),
+            "main_host": format!("{main_host}-x"),
+            "backup_host": format!("{backup_host}-x"),
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {by_hand}");
+    assert_eq!(users(&by_hand), Vec::<Value>::new());
+}
+
 /// A backup without a main, or the main as its own backup, is a malformed choice.
 #[tokio::test]
 async fn a_backup_needs_a_different_main() {
