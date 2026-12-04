@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#355) — S1 · S2 · S3 Done**(S3 `6ab41af8` 접수 · 배정 판정 · ADR-086 Am.1 라이브 운반물 이름 고정 · 다음 = S4 · S5 · S6 종류 없는 주문 · S7) · 〔#338〕(`94d9c7af` · 0107 · S2 = `6a02bc93` TASK-230 S2 와 같은 계약 — 선언 운반물 카탈로그 · `RobotConfig` 정격 · 슬롯 이름) · (#528 대조: S3 Done · S7 슬롯 종류 칸은 S1 계약 `94d9c7af` 로 풀림) |
+| 상태 | **In Progress (#355) — S1 · S2 · S3 Done**(S3 `6ab41af8` 접수 · 배정 판정 · ADR-086 Am.1 라이브 운반물 이름 고정 · 다음 = S4 · S5 · S6 종류 없는 주문 · S7) · 〔#338〕(`94d9c7af` · 0107 · S2 = `6a02bc93` TASK-230 S2 와 같은 계약 — 선언 운반물 카탈로그 · `RobotConfig` 정격 · 슬롯 이름) · (#528 대조: S3 Done · S7 슬롯 종류 칸 Done(Lux `0370355d` · merge `20845e0b` · 저장 때 `payload_ids` 유실 고침 `4d34d4f6` 함께) · S7 작업양식 운반물 칸 = S4 계약 뒤) |
 | 담당 | Forge + Lux + Sage |
 | Milestone | MS-008 · MS-007 |
 | Intent | INT-002 · INT-006 |
