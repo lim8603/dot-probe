@@ -554,6 +554,10 @@ impl FleetCore {
     }
 
     fn restore_own_moves(&mut self, robot: Uuid, moves: OwnMoves) {
+        if !self.own_moves_restored.contains_key(&robot) {
+            let deadline = (!self.awaiting_handover).then(|| self.claim_deadline_ms());
+            self.own_moves_restored.insert(robot, deadline);
+        }
         if let Some(charge) = moves.charge {
             let now = self.clock.sim_time_ms();
             self.charge_assignments

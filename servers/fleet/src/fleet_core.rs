@@ -5463,6 +5463,11 @@ pub struct FleetCore {
     /// robot has not connected since, each with the sim time (ms) past which
     /// the way is let go; `None` until the hand-over is in.
     unheard_restored: HashMap<Uuid, Option<u64>>,
+    /// The robots a restart read back the fleet's own moves of (see
+    /// [`FleetCore::settle_restored_own_moves`]) that have not connected
+    /// since, each with the sim time (ms) past which the moves are let go;
+    /// `None` until the hand-over is in.
+    own_moves_restored: HashMap<Uuid, Option<u64>>,
     /// Work whose dispatch had no answer, each with the robot it went to: held
     /// for that robot, and the robot for it, until the robot is heard.
     unanswered: HashMap<Uuid, Uuid>,
@@ -5550,9 +5555,16 @@ pub struct FleetCore {
     /// sets off from the wait node. Offered while it moves, it would go back to
     /// the robot where it faced the other, and the two would face again.
     giving_way: HashMap<Uuid, Uuid>,
+    /// Robots on a move to give way, of whatever work they let go, each with
+    /// the move's task. See [`FleetCore::gave_way_in_vain`].
+    aside_moves: HashMap<Uuid, Uuid>,
     /// The robots [`FleetCore::reroute_blocked`] found this tick held by
     /// robots in their way with no way round them.
     no_way_round: HashSet<Uuid>,
+    /// The rings [`FleetCore::give_way`] found this tick with no robot that
+    /// can give way: none moves first, so each robot's stall alarm stands at
+    /// once, not once the drive-stall limit has passed.
+    rings_with_no_way_aside: BTreeSet<Vec<Uuid>>,
     /// Drives being taken back from robots held behind idle robots with
     /// nowhere to go, by task, each with the robot it is taken from. See
     /// [`FleetCore::take_back_behind_idle`].
@@ -5936,6 +5948,7 @@ impl FleetCore {
             unheard: HashSet::new(),
             unheard_ways: HashMap::new(),
             unheard_restored: HashMap::new(),
+            own_moves_restored: HashMap::new(),
             unanswered: HashMap::new(),
             unanswered_doubted: HashSet::new(),
             unanswered_marks: HashMap::new(),
@@ -5959,7 +5972,9 @@ impl FleetCore {
             reroute_cancels: HashMap::new(),
             yield_cancels: HashMap::new(),
             giving_way: HashMap::new(),
+            aside_moves: HashMap::new(),
             no_way_round: HashSet::new(),
+            rings_with_no_way_aside: BTreeSet::new(),
             take_backs: HashMap::new(),
             stood_in_the_way: HashMap::new(),
             named_missions: HashSet::new(),
@@ -6501,6 +6516,7 @@ impl FleetCore {
             .unanswered_restored
             .values_mut()
             .chain(self.unheard_restored.values_mut())
+            .chain(self.own_moves_restored.values_mut())
         {
             deadline.get_or_insert(deadline_ms);
         }
@@ -11275,6 +11291,7 @@ impl FleetCore {
         let lap = Lap::start(self.tick_times.as_ref());
         let part = Lap::start(self.tick_times.as_ref());
         self.keep_unheard_ways(inputs);
+        self.settle_restored_own_moves(inputs);
         self.settle_unanswered(inputs);
         // Handovers are answered even while the clock is paused: a robot that
         // connects then still learns the fleet's state, and why it is given no
@@ -14114,6 +14131,7 @@ impl FleetCore {
                 keeps_off_ends: false,
             },
         );
+        self.aside_moves.insert(robot, aside);
     }
 
     /// Takes back the traffic state a restart lost for robots still driving work
@@ -14352,6 +14370,16 @@ impl FleetCore {
             .collect();
     }
 
+    /// The robots of this tick's rings that are rings no robot can give way
+    /// in (see [`Self::give_way`]).
+    fn in_rings_with_no_way_aside(&self) -> HashSet<Uuid> {
+        self.traffic_rings
+            .iter()
+            .filter(|(_, ring)| self.rings_with_no_way_aside.contains(*ring))
+            .map(|(robot, _)| *robot)
+            .collect()
+    }
+
     /// Whether `a` and `b` are in one ring of this tick's waits: each waits,
     /// through any robots between, for the other.
     fn same_ring(&self, a: Uuid, b: Uuid) -> bool {
@@ -14389,6 +14417,10 @@ impl FleetCore {
     /// this tick (`let_go`) starts its watch over: it stands a moment longer
     /// before it sets off, with no hold left to name, and a wait that ended
     /// just short of the limit would raise the alarm with no reason.
+    ///
+    /// A robot of a ring no robot can give way in (see [`Self::give_way`])
+    /// stalls at once: nothing the fleet does moves it, and the limit would
+    /// only keep the stop silent.
     fn watch_drive_stalls(&mut self, inputs: &[RobotInput], let_go: &[Uuid]) {
         let now_ms = self.clock.sim_time_ms();
         let names: HashMap<Uuid, String> = inputs
@@ -14403,6 +14435,7 @@ impl FleetCore {
             .collect();
         let mut stalled = Vec::new();
         let mut lower = Vec::new();
+        let no_way_aside = self.in_rings_with_no_way_aside();
         for input in inputs {
             let robot = input.robot_id;
             let watched = self.routes.contains_key(&robot)
@@ -14436,7 +14469,9 @@ impl FleetCore {
             {
                 *watch = here;
                 lower.push(robot);
-            } else if now_ms.saturating_sub(watch.since_ms) >= self.drive_stall_timeout_ms {
+            } else if now_ms.saturating_sub(watch.since_ms) >= self.drive_stall_timeout_ms
+                || no_way_aside.contains(&robot)
+            {
                 stalled.push(robot);
             } else {
                 lower.push(robot);
@@ -14603,7 +14638,8 @@ impl FleetCore {
     /// waits: the ring's robots by name, and what each waits for by kind
     /// (`node`, `lane`, `shadow`, `zone`, or `reserved` = a zone a robot was let into and
     /// has not entered), name and holders. None of them moves first, so the
-    /// operator moves one or cancels its work.
+    /// operator moves one or cancels its work. A ring no robot can give way
+    /// in says so (`give_way` = `none`): its alarm stands before the limit.
     fn ring_stall_text(
         &self,
         ring: &[Uuid],
@@ -14635,15 +14671,19 @@ impl FleetCore {
             }
         }
         waits.sort_unstable();
-        (
-            "the robot holds a move but has not moved past the drive-stall limit: it waits in a ring of robots each waiting for the next, so none moves first — move one of them or cancel its work",
-            alarm_params([
-                ("limit_s", limit_s),
-                ("variant", "traffic_ring".to_owned()),
-                ("ring", robots.join(", ")),
-                ("waits", waits.join("; ")),
-            ]),
-        )
+        let mut params = alarm_params([
+            ("limit_s", limit_s),
+            ("variant", "traffic_ring".to_owned()),
+            ("ring", robots.join(", ")),
+            ("waits", waits.join("; ")),
+        ]);
+        let message = if self.rings_with_no_way_aside.contains(ring) {
+            params.insert("give_way".to_owned(), "none".to_owned());
+            "the robot holds a move but waits in a ring of robots each waiting for the next, and none of them can give way off the others' ways, so none moves first — move one of them or cancel its work"
+        } else {
+            "the robot holds a move but has not moved past the drive-stall limit: it waits in a ring of robots each waiting for the next, so none moves first — move one of them or cancel its work"
+        };
+        (message, params)
     }
 
     /// Send the hold again to a robot whose report disagrees with it (ADR-088
@@ -19844,6 +19884,69 @@ impl FleetCore {
         restored.retain(|robot, _| self.unheard_ways.contains_key(robot));
     }
 
+    /// Lets go the fleet's own moves a restart read back (a charge cycle, a
+    /// move before a swap, to a wait node or back onto the network, and the
+    /// work held while it gives way or is called back) of each robot not
+    /// connected since, once the claim window after the hand-over has passed,
+    /// with the cancels out on them and the charger. A robot that never comes
+    /// back, as one of an earlier run the fleet no longer has, would otherwise
+    /// hold them for good, and with them every stop and world swap (see
+    /// [`Self::swap_blockers`]). A robot heard within the window is judged as
+    /// any other. Its orders are not touched here: the restored work of a
+    /// robot that never reclaims it ends as unclaimed and is reported (see
+    /// [`Self::settle_unclaimed_work`]). See ADR-051.
+    fn settle_restored_own_moves(&mut self, inputs: &[RobotInput]) {
+        if self.own_moves_restored.is_empty() {
+            return;
+        }
+        let now = self.clock.sim_time_ms();
+        let mut gone = Vec::new();
+        self.own_moves_restored.retain(|robot, deadline| {
+            if inputs.iter().any(|i| i.robot_id == *robot) {
+                return false;
+            }
+            if deadline.is_none_or(|d| now < d) {
+                return true;
+            }
+            gone.push(*robot);
+            false
+        });
+        gone.sort_unstable();
+        for robot in gone {
+            tracing::warn!(%robot, "a robot not heard since the restart did not come back within the claim window: the fleet's own moves for it are let go");
+            self.let_own_moves_go(robot);
+        }
+    }
+
+    /// Lets go every own move of `robot`, which is not heard, and what hangs
+    /// on them: the charger its charge cycle holds, the cancels out on their
+    /// tasks and the route kept for them.
+    fn let_own_moves_go(&mut self, robot: Uuid) {
+        let mut tasks: Vec<Uuid> = [&self.park_moves, &self.wait_moves, &self.rejoin_moves]
+            .iter()
+            .filter_map(|moves| moves.get(&robot).map(|m| m.task))
+            .collect();
+        if let Some(cycle) = self.charge_assignments.remove(&robot) {
+            let _ = self.command_charger(&cycle.charger, ChargeCommand::Idle);
+            tasks.extend([cycle.nav_task, cycle.charge_task]);
+        }
+        self.park_moves.remove(&robot);
+        self.wait_moves.remove(&robot);
+        self.rejoin_moves.remove(&robot);
+        self.giving_way.remove(&robot);
+        self.aside_moves.remove(&robot);
+        self.calling_back.remove(&robot);
+        self.restored_own_routes.remove(&robot);
+        for task in &tasks {
+            self.reroute_cancels.remove(task);
+            self.yield_cancels.remove(task);
+            self.take_backs.remove(task);
+            self.switched_off_cancels.remove(task);
+            self.restored_cancels.remove(task);
+        }
+        self.note_ended_tasks(tasks);
+    }
+
     /// Holds work whose dispatch to `robot_id` had no answer for that robot,
     /// with the route taken for it, until the robot is heard (see
     /// [`Self::settle_unanswered`]). No answer is no word either way: the
@@ -20607,6 +20710,7 @@ impl FleetCore {
             if let Some(node) = node {
                 again.node = node;
                 again.keeps_off_ends = false;
+                self.aside_moves.insert(robot, task);
             }
         }
         self.reroutes.insert(task, off);
@@ -21069,10 +21173,13 @@ impl FleetCore {
     fn give_way(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
         let moves = &self.wait_moves;
         self.giving_way.retain(|robot, _| moves.contains_key(robot));
+        self.aside_moves
+            .retain(|robot, task| moves.get(robot).is_some_and(|m| m.task == *task));
         let rings: BTreeSet<Vec<Uuid>> = self.traffic_rings.values().cloned().collect();
         let now = self.clock.sim_time_ms();
         let carrying = self.carrying_robots();
         let mut cancels = Vec::new();
+        let mut stood = BTreeSet::new();
         for ring in rings {
             // The robots traffic holds inside the field of a robot stopped on it:
             // only they can free it, and no way round frees the stopped one.
@@ -21090,6 +21197,16 @@ impl FleetCore {
                 .iter()
                 .any(|robot| self.being_sent_round(*robot, &cancels))
             {
+                continue;
+            }
+            // One of the ring gave way and its move is held where it was asked:
+            // the ring stands with that move in it, and asking again would send
+            // a move held the same way, round and round.
+            if ring
+                .iter()
+                .any(|robot| self.gave_way_in_vain(*robot, inputs))
+            {
+                stood.insert(ring);
                 continue;
             }
             let mut ranked: Vec<(YieldRank, Uuid)> = ring
@@ -21129,6 +21246,10 @@ impl FleetCore {
                 let Some((node, off)) = self.give_way_place(input, inputs, &ring) else {
                     continue;
                 };
+                if self.way_out_held_by(input, inputs, &node, &off, &ring) {
+                    tracing::debug!(%robot, %node, ?ring, "a robot of a ring would give way on a move the others hold where it stands");
+                    continue;
+                }
                 if fielded.is_empty() {
                     tracing::warn!(%robot, %task, %node, ?ring, "robots face each other with no way round: one gives way off the others' ways");
                 } else {
@@ -21144,10 +21265,80 @@ impl FleetCore {
                 break;
             }
             if !asked {
-                tracing::debug!(?ring, "robots face each other and none can give way");
+                stood.insert(ring);
             }
         }
+        for ring in stood.difference(&self.rings_with_no_way_aside) {
+            tracing::warn!(robots = ?ring, "robots wait for each other in a ring and none can give way: the ring stands for a person");
+        }
+        self.rings_with_no_way_aside = stood;
         cancels
+    }
+
+    /// Whether `robot` is on a move to give way (see [`Self::give_way`]) and
+    /// still stands at the node where it was asked to: the move never set off.
+    /// A restart forgets such moves: the robot is then judged as any other.
+    fn gave_way_in_vain(&self, robot: Uuid, inputs: &[RobotInput]) -> bool {
+        let aside = self.aside_moves.get(&robot);
+        if self
+            .wait_moves
+            .get(&robot)
+            .is_none_or(|m| aside != Some(&m.task))
+        {
+            return false;
+        }
+        let (Some(input), Some(change), Some(world)) = (
+            inputs.iter().find(|i| i.robot_id == robot),
+            self.changed_at.get(&robot),
+            self.world.as_ref(),
+        ) else {
+            return false;
+        };
+        world.node_at(input.position.0, input.position.1) == Some(change.node.as_str())
+    }
+
+    /// Whether `input`'s robot, moving to `node` keeping off `off`, would be
+    /// held where it stands by a robot of `ring`: its way there leaves by a
+    /// node one of them holds, or along a lane one of them holds the other way
+    /// or stands in (see [`NodeHolds::first_held`]). The nodes `off` keeps it
+    /// off are only the nodes they hold, not their lanes. Giving way there
+    /// frees nothing: the move waits for the robots it gives way to, and the
+    /// ring stands again with it in it.
+    fn way_out_held_by(
+        &mut self,
+        input: &RobotInput,
+        inputs: &[RobotInput],
+        node: &str,
+        off: &BTreeSet<String>,
+        ring: &[Uuid],
+    ) -> bool {
+        let robot = input.robot_id;
+        let Some(world) = self.world.as_ref() else {
+            return false;
+        };
+        let reach = Reach::of(input);
+        let Some(route) = world
+            .starts(input)
+            .into_iter()
+            .filter(|(start, _)| start != node)
+            .filter_map(|(start, lead)| {
+                let path = world.route_keeping_off(&start, node, &reach, off).ok()?;
+                Some((lead + path.total_cost, path.node_ids))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, route)| route)
+        else {
+            return false;
+        };
+        let holds = self.holds_of_others(robot, inputs);
+        let Some(world) = self.world.as_ref() else {
+            return false;
+        };
+        holds
+            .first_held(&route, 0, route.len().saturating_sub(1), robot, world)
+            .is_some_and(|held| {
+                held.index == 1 && held.holders.iter().any(|holder| ring.contains(holder))
+            })
     }
 
     /// Where `input`'s robot gives way to the other robots of `ring`, with the
@@ -21244,6 +21435,7 @@ impl FleetCore {
             },
         );
         self.giving_way.insert(input.robot_id, *task_id);
+        self.aside_moves.insert(input.robot_id, aside);
         true
     }
 
@@ -34482,6 +34674,65 @@ pub(crate) mod tests {
         core.restore(through_the_ledger(&between, &[]));
         core.begin_tick(&[driving]);
         assert_eq!(core.routes.get(&idle), Some(&route));
+    }
+
+    /// A restart reads back the fleet's own moves of robots that never come
+    /// back, as robots of an earlier run the fleet no longer has: a charge trip
+    /// and a move to a wait node. They hold a stop and a world swap until the
+    /// claim window after the hand-over has passed with no word from either
+    /// robot; then they are let go, the charger with them. A robot heard within
+    /// the window keeps its move.
+    #[test]
+    fn own_moves_a_restart_read_back_for_robots_not_heard_are_let_go_after_the_claim_window() {
+        let (charging, waiting, back) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let mut before = charge_core();
+        before.begin_tick(&[charge_input(charging, 0.0, 0.0, true, 0.2, vec![])]);
+        assert!(before.charge_assignments.contains_key(&charging));
+        for robot in [waiting, back] {
+            before.wait_moves.insert(
+                robot,
+                ParkMove {
+                    task: Uuid::new_v4(),
+                    node: "B".to_owned(),
+                    accepted: true,
+                    keeps_off_ends: false,
+                },
+            );
+        }
+
+        let mut core = charge_core();
+        core.set_claim_window_ms(10 * DEFAULT_TICK_DT_MS);
+        core.await_handover();
+        core.restore(through_the_ledger(&before, &[]));
+        core.end_handover();
+        core.begin_stop(false);
+        let heard = [input(back, 10.0, 0.0, false)];
+        core.begin_tick(&heard);
+        core.finish_tick();
+        assert!(!core.stop_drained(), "held within the window");
+        for _ in 0..10 {
+            core.begin_tick(&heard);
+            core.finish_tick();
+        }
+        assert!(!core.charge_assignments.contains_key(&charging));
+        assert!(!core.wait_moves.contains_key(&waiting));
+        assert!(
+            core.wait_moves.contains_key(&back),
+            "a robot heard keeps its move"
+        );
+        core.wait_moves.remove(&back);
+        assert!(
+            core.swap_blockers().is_empty(),
+            "{:?}",
+            core.swap_blockers()
+        );
+        assert!(core.stop_drained());
+        assert!(
+            core.fleet_state_rows()
+                .iter()
+                .all(|row| row.robot_id != charging && row.robot_id != waiting),
+            "nor are they written back"
+        );
     }
 
     /// A robot told to stop charging just before the fleet restarts, whose
