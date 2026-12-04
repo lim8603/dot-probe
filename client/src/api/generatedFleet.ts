@@ -1553,7 +1553,8 @@ export interface components {
              * @default {
              *       "give_way_to": "free_node",
              *       "laden": "gives_way",
-             *       "reroute_after_s": 0
+             *       "reroute_after_s": 0,
+             *       "speed_cap": "off"
              *     }
              */
             traffic: components["schemas"]["Traffic"];
@@ -2094,6 +2095,15 @@ export interface components {
              */
             aboard: boolean;
         };
+        /**
+         * @description Whether the fleet slows a robot held short of another's way so it comes to
+         *     the end of what it was let drive about when the other clears it, rather
+         *     than drive there at full speed and stand. Off, robots drive as they did:
+         *     the release alone stops them. Only robots that take a speed cap are slowed.
+         *     See ADR-103.
+         * @enum {string}
+         */
+        SpeedCapMode: "off" | "on";
         /** @description `stop`: what a graceful stop does. */
         Stop: {
             /** @default cancel */
@@ -2339,6 +2349,8 @@ export interface components {
              * @default 0
              */
             reroute_after_s: number;
+            /** @default off */
+            speed_cap: components["schemas"]["SpeedCapMode"];
         };
         /**
          * @description `GET /orders/unreadable` row: an unfinished order the ledger holds whose

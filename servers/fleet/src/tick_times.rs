@@ -97,6 +97,9 @@ pub enum Phase {
     TrafficVerdicts,
     /// Within the traffic step: the robots the drive shadow holds paused.
     TrafficShadowPause,
+    /// Within the traffic step: the speed caps worked out for the robots held
+    /// short of another's way, and those the robots did not get sent again.
+    SpeedCap,
     /// Within the traffic step: holds sent again to robots that do not hold
     /// still, and releases sent again.
     TrafficReassert,
@@ -174,7 +177,7 @@ pub enum Phase {
 
 impl Phase {
     /// Every phase, in the order the file lists them.
-    pub const ALL: [Self; 45] = [
+    pub const ALL: [Self; 46] = [
         Self::Loop,
         Self::Commands,
         Self::Tick,
@@ -194,6 +197,7 @@ impl Phase {
         Self::TrafficTurns,
         Self::TrafficVerdicts,
         Self::TrafficShadowPause,
+        Self::SpeedCap,
         Self::TrafficReassert,
         Self::TrafficRings,
         Self::TrafficStalls,
@@ -245,6 +249,7 @@ impl Phase {
             Self::TrafficTurns => "core.traffic.turns",
             Self::TrafficVerdicts => "core.traffic.verdicts",
             Self::TrafficShadowPause => "core.traffic.shadow_pause",
+            Self::SpeedCap => "core.traffic.speed_cap",
             Self::TrafficReassert => "core.traffic.reassert",
             Self::TrafficRings => "core.traffic.rings",
             Self::TrafficStalls => "core.traffic.stalls",

@@ -11,7 +11,7 @@ use serde_json::Value;
 
 pub use probe_fleet_interface::policy::{
     Charge, ChargeDone, EvidenceGrade, ExceptionReport, GiveWayTo, HeldOnStop, LadenYield,
-    PolicyDocument, Quarantine, TargetNaming, UnstartedOnStop, WorkDone,
+    PolicyDocument, Quarantine, SpeedCapMode, TargetNaming, UnstartedOnStop, WorkDone,
 };
 
 /// The site's options the fleet core acts on at every tick, read out of the
@@ -41,6 +41,8 @@ pub struct SitePolicy {
     pub laden_yield: LadenYield,
     /// See [`GiveWayTo`]. `give_way_to` of the document's `traffic` object.
     pub give_way_to: GiveWayTo,
+    /// See [`SpeedCapMode`]. `speed_cap` of the document's `traffic` object.
+    pub speed_cap: SpeedCapMode,
 }
 
 impl From<&PolicyDocument> for SitePolicy {
@@ -55,6 +57,7 @@ impl From<&PolicyDocument> for SitePolicy {
             reroute_after_ms: doc.traffic.reroute_after_s.saturating_mul(1_000),
             laden_yield: doc.traffic.laden,
             give_way_to: doc.traffic.give_way_to,
+            speed_cap: doc.traffic.speed_cap,
         }
     }
 }
@@ -134,6 +137,7 @@ mod tests {
             reroute_after_ms: 0,
             laden_yield: LadenYield::GivesWay,
             give_way_to: GiveWayTo::FreeNode,
+            speed_cap: SpeedCapMode::Off,
         };
         assert_eq!(SitePolicy::parse("").unwrap(), defaults);
         assert_eq!(SitePolicy::parse("{}").unwrap(), defaults);
@@ -154,7 +158,12 @@ mod tests {
                 "order_targets": "id",
                 "charge": {"when_done": "stay", "low_soc": 0.2, "lowsoc": 0.1},
                 "work": {"when_done": "stay"},
-                "traffic": {"reroute_after_s": 10, "laden": "holds", "give_way_to": "wait_node"},
+                "traffic": {
+                    "reroute_after_s": 10,
+                    "laden": "holds",
+                    "give_way_to": "wait_node",
+                    "speed_cap": "on"
+                },
                 "stop": {"unstarted": "hold"},
                 "payload_hold": {
                     "min_grade": "L3",
@@ -177,6 +186,7 @@ mod tests {
                 reroute_after_ms: 10_000,
                 laden_yield: LadenYield::Holds,
                 give_way_to: GiveWayTo::WaitNode,
+                speed_cap: SpeedCapMode::On,
             }
         );
         assert!((applied.document.charge.low_soc - 0.2).abs() < 1e-12);
@@ -202,6 +212,7 @@ mod tests {
         assert!(SitePolicy::parse(r#"{"traffic": {"reroute_after_s": 2.5}}"#).is_err());
         assert!(SitePolicy::parse(r#"{"traffic": {"laden": "never"}}"#).is_err());
         assert!(SitePolicy::parse(r#"{"traffic": {"give_way_to": "anywhere"}}"#).is_err());
+        assert!(SitePolicy::parse(r#"{"traffic": {"speed_cap": "fast"}}"#).is_err());
         assert!(SitePolicy::parse(r#"{"stop": {"unstarted": "drop"}}"#).is_err());
         assert!(SitePolicy::parse("[1, 2]").is_err());
     }
