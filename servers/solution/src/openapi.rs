@@ -73,6 +73,7 @@ use crate::entities::{
         settings::Setting,
         settings::SetSetting,
         fleet_pairs::FleetPair,
+        fleet_pairs::PairUser,
         fleet_pairs::CreateFleetPair,
         fleet_pairs::SetPairDatabases,
         crate::fleet_pair_databases::HostDatabase,

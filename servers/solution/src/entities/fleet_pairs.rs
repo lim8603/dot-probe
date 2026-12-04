@@ -12,6 +12,8 @@
 //! witness rejoins an old primary onto the other host's with them
 //! ([`crate::fleet_pair_databases`]). Reads show the URLs with the password masked.
 
+use std::collections::HashMap;
+
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::{get, put};
@@ -53,7 +55,18 @@ pub struct FleetPair {
     /// takes the first lease. `None` for a pair made through this API. See ADR-082.
     pub main_install_id: Option<Uuid>,
     pub backup_install_id: Option<Uuid>,
+    /// The solutions that run on this pair, by name: those not retired whose
+    /// fleet and backup are the pair's two installs. A pair is not removed while
+    /// this is not empty; one made through this API names none.
+    pub used_by: Vec<PairUser>,
     pub updated_at: DateTime<Utc>,
+}
+
+/// A solution that runs on a fleet pair.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct PairUser {
+    pub id: Uuid,
+    pub name: String,
 }
 
 /// Body of a new pair.
@@ -80,6 +93,13 @@ pub fn routes() -> Router<AppState> {
         .route("/fleet-pairs/{id}", get(one).delete(remove))
         .route("/fleet-pairs/{id}/databases", put(set_databases))
 }
+
+/// Each pair's users as `(pair id, solution id, solution name)` rows: the one
+/// rule both the reads and [`remove`] go by. Append a `WHERE` on `p.id` to narrow it.
+const USERS: &str = "SELECT p.id, s.id, s.name FROM fleet_pairs p
+                       JOIN solutions s ON s.lifecycle <> 'retired'
+                        AND s.fleet_sw_instance_id IN (p.main_install_id, p.backup_install_id)
+                        AND s.fleet_backup_sw_instance_id IN (p.main_install_id, p.backup_install_id)";
 
 const COLUMNS: &str = "id, name, main_host, backup_host, holder_epoch IS NOT NULL AS held, holder_host, \
                        generation, standby_db, main_db, backup_db, main_install_id, backup_install_id, \
@@ -108,8 +128,8 @@ fn masked(database: Option<HostDatabase>) -> Option<HostDatabase> {
     })
 }
 
-impl From<Row> for FleetPair {
-    fn from(row: Row) -> Self {
+impl FleetPair {
+    fn new(row: Row, used_by: Vec<PairUser>) -> Self {
         Self {
             id: row.id,
             name: row.name,
@@ -123,9 +143,25 @@ impl From<Row> for FleetPair {
             backup_db: masked(parse_database(row.backup_db.as_ref())),
             main_install_id: row.main_install_id,
             backup_install_id: row.backup_install_id,
+            used_by,
             updated_at: row.updated_at,
         }
     }
+}
+
+/// The users of every pair, or of the one `id` names, by pair, each list in name order.
+async fn users(pool: &sqlx::PgPool, id: Option<Uuid>) -> ApiResult<HashMap<Uuid, Vec<PairUser>>> {
+    let rows: Vec<(Uuid, Uuid, String)> = sqlx::query_as(&format!(
+        "{USERS} WHERE $1::uuid IS NULL OR p.id = $1 ORDER BY s.name, s.id"
+    ))
+    .bind(id)
+    .fetch_all(pool)
+    .await?;
+    let mut by_pair: HashMap<Uuid, Vec<PairUser>> = HashMap::new();
+    for (pair, id, name) in rows {
+        by_pair.entry(pair).or_default().push(PairUser { id, name });
+    }
+    Ok(by_pair)
 }
 
 async fn list(State(state): State<AppState>) -> ApiResult<Json<Vec<FleetPair>>> {
@@ -133,16 +169,25 @@ async fn list(State(state): State<AppState>) -> ApiResult<Json<Vec<FleetPair>>> 
         sqlx::query_as::<_, Row>(&format!("SELECT {COLUMNS} FROM fleet_pairs ORDER BY name"))
             .fetch_all(&state.pool)
             .await?;
-    Ok(Json(rows.into_iter().map(FleetPair::from).collect()))
+    let mut users = users(&state.pool, None).await?;
+    Ok(Json(
+        rows.into_iter()
+            .map(|row| {
+                let used_by = users.remove(&row.id).unwrap_or_default();
+                FleetPair::new(row, used_by)
+            })
+            .collect(),
+    ))
 }
 
 async fn fetch(pool: &sqlx::PgPool, id: Uuid) -> ApiResult<FleetPair> {
-    sqlx::query_as::<_, Row>(&format!("SELECT {COLUMNS} FROM fleet_pairs WHERE id = $1"))
+    let row = sqlx::query_as::<_, Row>(&format!("SELECT {COLUMNS} FROM fleet_pairs WHERE id = $1"))
         .bind(id)
         .fetch_optional(pool)
         .await?
-        .map(FleetPair::from)
-        .ok_or(ApiError::NotFound)
+        .ok_or(ApiError::NotFound)?;
+    let used_by = users(pool, Some(id)).await?.remove(&id).unwrap_or_default();
+    Ok(FleetPair::new(row, used_by))
 }
 
 async fn one(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<Json<FleetPair>> {
@@ -178,7 +223,7 @@ async fn create(
     .bind(backup_host)
     .fetch_one(&state.pool)
     .await?;
-    Ok((StatusCode::CREATED, Json(row.into())))
+    Ok((StatusCode::CREATED, Json(FleetPair::new(row, Vec::new()))))
 }
 
 /// A host's new database setting, validated; a masked URL that matches the stored
@@ -272,18 +317,12 @@ async fn remove(
         Some(false) => {}
     }
     // A solution save would only make the pair again.
-    let user_of_pair: Option<String> = sqlx::query_scalar(
-        "SELECT s.name FROM solutions s JOIN fleet_pairs p ON p.id = $1
-          WHERE s.lifecycle <> 'retired'
-            AND s.fleet_sw_instance_id IN (p.main_install_id, p.backup_install_id)
-            AND s.fleet_backup_sw_instance_id IN (p.main_install_id, p.backup_install_id)
-          ORDER BY s.name
-          LIMIT 1",
-    )
-    .bind(id)
-    .fetch_optional(&mut *tx)
-    .await?;
-    if let Some(solution) = user_of_pair {
+    let user_of_pair: Option<(Uuid, Uuid, String)> =
+        sqlx::query_as(&format!("{USERS} WHERE p.id = $1 ORDER BY s.name LIMIT 1"))
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    if let Some((_, _, solution)) = user_of_pair {
         return Err(ApiError::Conflict(format!(
             "solution {solution} runs on this pair — turn its redundancy off first"
         )));
