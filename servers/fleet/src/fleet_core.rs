@@ -4509,8 +4509,13 @@ pub struct RobotInput {
     /// `AlarmManager` (new codes raise, dropped codes clear), so the robot stays
     /// the authority on its own alarms. Empty when the robot has none. See ADR-054.
     pub reported_alarms: Vec<ReportedAlarm>,
+    /// The alarms the robot's latest report carried, without the ones
+    /// [`reported_alarms`](Self::reported_alarms) holds on after a later report
+    /// dropped them. A held alarm is not what the robot said with the fault of
+    /// that report, so the fault is checked against these.
+    pub frame_alarms: Vec<ReportedAlarm>,
     /// The robot's reported fault axis (`RobotStateUpdated::fault`), paired with
-    /// [`reported_alarms`](Self::reported_alarms) so the fleet can check the
+    /// [`frame_alarms`](Self::frame_alarms) so the fleet can check the
     /// invariant the contract only *declares* — alarms non-empty ⟺ fault ≠ None
     /// (ADR-055). A report that breaks it (healthy yet alarming, or faulted
     /// with no alarm) is a `robot_state_mismatch` the control plane raises.
@@ -9299,7 +9304,7 @@ impl FleetCore {
         let now_ms = self.clock.sim_time_ms();
         for input in inputs {
             let source = input.robot_id.to_string();
-            let has_alarms = input.reported_alarms.iter().any(|a| {
+            let has_alarms = input.frame_alarms.iter().any(|a| {
                 matches!(
                     a.grade,
                     WireAlarmGrade::Emergency | WireAlarmGrade::Critical
@@ -21788,6 +21793,7 @@ pub(crate) mod tests {
             reported_mission: None,
             reported_completed: Vec::new(),
             reported_alarms: Vec::new(),
+            frame_alarms: Vec::new(),
             reported_fault: RobotFaultState::None,
             reported_load: None,
             doors_left_open: Vec::new(),
@@ -21903,6 +21909,7 @@ pub(crate) mod tests {
         // robot reads healthy (fault = None) — healthy, yet an e-stop alarm.
         let mut inconsistent = input(robot, 0.0, 0.0, true);
         inconsistent.reported_alarms = vec![estop()];
+        inconsistent.frame_alarms = vec![estop()];
         inconsistent.reported_fault = RobotFaultState::None;
         core.begin_tick(&[inconsistent]);
 
@@ -21923,6 +21930,7 @@ pub(crate) mod tests {
         // A self-consistent later report (alarm AND fault together) retires it.
         let mut consistent = input(robot, 0.0, 0.0, true);
         consistent.reported_alarms = vec![estop()];
+        consistent.frame_alarms = vec![estop()];
         consistent.reported_fault = RobotFaultState::EmergencyStop;
         core.begin_tick(&[consistent]);
         assert!(
@@ -21939,6 +21947,7 @@ pub(crate) mod tests {
             grade: WireAlarmGrade::Danger,
             ..estop()
         }];
+        paused.frame_alarms = paused.reported_alarms.clone();
         paused.reported_fault = RobotFaultState::None;
         core.begin_tick(&[paused]);
         assert!(
@@ -21946,6 +21955,43 @@ pub(crate) mod tests {
                 .active_alarms()
                 .any(|a| a.code.as_str() == MISMATCH_CODE),
             "a pausing alarm with no fault is consistent"
+        );
+    }
+
+    /// An alarm the fleet holds on after the robot dropped it is not what the
+    /// robot reported with its fault: a robot that clears its e-stop and its
+    /// fault in one report does not read as one that contradicts itself while
+    /// the dropped alarm is held.
+    #[test]
+    fn an_alarm_held_after_the_robot_dropped_it_is_not_a_mismatch() {
+        let estop = ReportedAlarm {
+            code: "estop_activated".into(),
+            grade: WireAlarmGrade::Emergency,
+            message: "E-stop".into(),
+            recovery: WireAlarmRecovery::Manual,
+            blocks_work: None,
+            category: None,
+            params: std::collections::BTreeMap::new(),
+        };
+        let mut core = core_with_world();
+        let robot = Uuid::new_v4();
+
+        let mut stopped = input(robot, 0.0, 0.0, true);
+        stopped.reported_alarms = vec![estop.clone()];
+        stopped.frame_alarms = vec![estop.clone()];
+        stopped.reported_fault = RobotFaultState::EmergencyStop;
+        core.begin_tick(&[stopped]);
+
+        let mut reset = input(robot, 0.0, 0.0, true);
+        reset.reported_alarms = vec![estop];
+        reset.reported_fault = RobotFaultState::None;
+        core.begin_tick(&[reset]);
+
+        assert!(
+            !core
+                .active_alarms()
+                .any(|a| a.code.as_str() == MISMATCH_CODE),
+            "a held alarm is not checked against the fault of a later report"
         );
     }
 
@@ -24436,6 +24482,7 @@ pub(crate) mod tests {
             reported_mission: None,
             reported_completed: Vec::new(),
             reported_alarms: Vec::new(),
+            frame_alarms: Vec::new(),
             reported_fault: RobotFaultState::None,
             reported_load: None,
             doors_left_open: Vec::new(),
