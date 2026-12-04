@@ -1442,7 +1442,7 @@
           },
           "source": {
             "type": "string",
-            "description": "What set it: `hardware`, `site_tuning`, `gross_mass`, `pair`, `pinned`,\n`tag`, `calculated`, `battery`, `slowing_held`, `alarm_grade`, or\n`unknown` for a source this build does not know."
+            "description": "What set it: `hardware`, `site_tuning`, `gross_mass`, `pair`, `pinned`,\n`tag`, `calculated`, `battery`, `slowing_held`, `alarm_grade`,\n`fleet_traffic` (the fleet's flow cap), or `unknown` for a source this\nbuild does not know."
           },
           "tag": {
             "type": [

@@ -372,6 +372,11 @@ pub struct RobotStateUpdated {
     /// ADR-103.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub released_until: Option<u32>,
+    /// The flow cap the robot holds for that task: the last
+    /// [`Interrupt::SpeedCap`](crate::Interrupt::SpeedCap) it took. `None` when
+    /// it holds none, or on a robot that does not say. See ADR-103.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed_cap: Option<SpeedCapHeld>,
     /// The robot's **current** active-alarm set (ADR-054): the detail behind
     /// [`fault`](Self::fault).
     ///
@@ -468,6 +473,7 @@ impl RobotStateUpdated {
             completed_tasks: Vec::new(),
             route_next: None,
             released_until: None,
+            speed_cap: None,
             alarms: Vec::new(),
             doors_left_open: Vec::new(),
             system_reset_refusals: Vec::new(),
@@ -490,6 +496,18 @@ impl RobotStateUpdated {
         );
         self.battery = battery.clamp(0.0, 1.0);
     }
+}
+
+/// The flow cap a robot holds for its executing task, as its state frame echoes
+/// it: the last [`Interrupt::SpeedCap`](crate::Interrupt::SpeedCap) it took,
+/// whether the cap binds its speed or not. See ADR-103.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpeedCapHeld {
+    /// The revision of that cap, within the task's try.
+    pub revision: u32,
+    /// mm/s. `None` = that revision lifted the cap.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed_mmps: Option<u32>,
 }
 
 // ── RobotTaskEvent ──────────────────────────────────────────────────────

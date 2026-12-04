@@ -219,7 +219,7 @@ pub fn judge_payload(expected: Option<bool>, sensed: Option<bool>) -> Option<Unr
 mod tests {
     use probe_fleet_interface::{
         CONTRACT_VERSION, DOORS_CONTRACT, HandoverReport, LINK_CONTRACT, LayoutRef, LayoutSlot,
-        REJOIN_CONTRACT, ROUTE_WINDOW_CONTRACT, RobotAnnounce,
+        REJOIN_CONTRACT, ROUTE_WINDOW_CONTRACT, RobotAnnounce, SPEED_CAP_CONTRACT,
         capability::{LOAD_HANDLING, NAVIGATION, PIO_RF},
     };
     use uuid::Uuid;
@@ -295,10 +295,11 @@ mod tests {
             ROUTE_WINDOW_CONTRACT,
             REJOIN_CONTRACT,
             LINK_CONTRACT,
+            SPEED_CAP_CONTRACT,
         ] {
             assert!(judged(&announced(version, &[])).takes_work(), "{version}");
         }
-        for version in [1, LINK_CONTRACT + 1] {
+        for version in [1, SPEED_CAP_CONTRACT + 1] {
             let readiness = judged(&announced(version, &[]));
             assert_eq!(readiness.unready, [Unready::Contract(version)]);
             assert_eq!(readiness.unready[0].code(), CONTRACT_UNSUPPORTED);

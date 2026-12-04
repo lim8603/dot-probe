@@ -789,6 +789,7 @@ Zone/Corridor 진입 요청에 대한 응답.
 | `Interrupt::Pause` | `startPause` instant action | probe-adapter-vda5050 |
 | `Interrupt::Resume` | `stopPause` instant action | probe-adapter-vda5050 |
 | `Interrupt::EmergencyStop` | E-Stop (safety mechanism) | probe-adapter-vda5050 |
+| `Interrupt::SpeedCap` | **없음** — `interrupt_to_instant_actions` 가 `None` 을 돌려 보내지 않는다(일시정지로 바꾸면 무언정지). VDA5050 의 상한 = 새로 내주는 엣지의 `maximumSpeed`(order update · ADR-103 D12) | probe-adapter-vda5050 |
 | `TaskSpec` | VDA5050 `order` (nodes + edges + actions) | probe-adapter-vda5050 |
 | `RobotStateUpdated` | VDA5050 `state` (파싱·변환) | probe-adapter-vda5050 |
 | `RobotTaskEvent` | VDA5050 `state.actionStates` (파싱) | probe-adapter-vda5050 |
@@ -865,6 +866,29 @@ conduit 은 VDA5050 이 아닌 Probe 의 공개 로봇 채널(L0)이다. **정�
 | 꾸러미 리스너가 없는 관제(알림 `url` 빈 값) | 로봇은 받으러 가지 않는다. 이미 보관한 해시면 켠다 |
 
 섞인 버전이 없어지면(첫 실현장 전) 「레이아웃을 모르는 로봇」 갈래를 걷는다(ADR-087 D7).
+
+### 4.8 conduit — 경로 창 · 흐름 상한 인터럽트 (ADR-103)
+
+정본은 `conduit.proto` 다. 두 인터럽트 모두 **관제가 로봇의 답(`InterruptAck`)을 기다리지 않는다** — 로봇이 상태 프레임에 쥔 것을 메아리로 싣고, 관제는 그것이 모자라거나 낡았으면 최신 것을 다시 보낸다(MQTT 가 잃거나 겹쳐 보내도 해가 없다). 계약 판 = `RobotAnnounce.contract_version` · 상수 = `ports/probe-fleet-interface/src/handover.rs`.
+
+| 종류 · 칸 | 뜻 |
+|-----------|-----|
+| `RELEASE = 5` · `InterruptRequest.released_until`(6) | `task_id` 의 경로를 그 번호 노드까지 더 가도록 허락한다. 계약 4(`ROUTE_WINDOW_CONTRACT`) 이상 |
+| `SPEED_CAP = 6` · `InterruptRequest.speed_cap_mmps`(7 · `optional uint32`) | `task_id` 의 경로를 가는 동안 속도를 그 값 이하로 묶는다 — mm/s 정수 · **0 = 경로 위에서 정상 감속으로 섬 · 없음 = 상한을 풂**. 정지가 아니라 흐름 값이다: 작업 · 런 상태를 그대로 두고, 로봇은 상한과 자기 한계의 최솟값으로 달리며(더 빨라지지 않음), release 가 끝나는 자리에서는 그대로 선다. 계약 7(`SPEED_CAP_CONTRACT`) 이상 |
+| `InterruptRequest.attempt`(4) · `revision`(5) | RELEASE · SPEED_CAP 공통 규칙 — 다른 시도의 것은 버리고, 개정 번호는 시도 안에서 1 부터 자라기만 한다. **두 종류는 번호를 따로 센다**. 쥔 개정보다 높지 않은 상한은 말없이 버린다 |
+| `RobotState.released_until`(28) | RELEASE 메아리 — 쥔 허락의 끝 노드 번호 |
+| `RobotState.speed_cap`(34) = `SpeedCapHeld {revision(1), optional speed_mmps(2)}` | SPEED_CAP 메아리 — 실행 중인 작업에 대해 마지막으로 받은 상한을 받은 그대로(묶였든 아니든). `speed_mmps` 없음 = 그 개정이 상한을 풂 · **메시지 없음 = 쥔 상한 없음 또는 말하지 않는 로봇**. 관제는 다시 시작한 뒤 이 개정에서 번호를 잇는다 |
+| `LimitSourceKind.LIMIT_SOURCE_KIND_FLEET_TRAFFIC = 11` | 상한이 속도 축을 묶을 때의 주행 한계 출처(`drive_limits.speed_mps.source`) — 포트 `LimitSource::FleetTraffic` · 관제 DTO `fleet_traffic` |
+
+**로봇 쪽 규칙**(계약 7 · 규약이 정하지 않은 자리를 안전한 쪽으로): 무선이 끊기거나 새 말이 오래 없어도 마지막 상한을 쥔다(만료로 풀지 않음) · 안정적으로 낼 수 없이 낮은 상한은 0 으로 읽고 선다 · 작업이 끝나거나 취소되거나 재부팅하면 버리고 새 작업은 상한 없이 시작한다 · Pause 와는 따로 쥐고 최솟값으로 합친다. 상세 = [T8 설계](design_notes/TASK-134_T8_speed_cap.md) §4.3.
+
+**섞인 버전**
+
+| 조합 | 동작 |
+|------|------|
+| 계약 6 이하 로봇 + 새 관제 | **상한을 받지 않는다** — 관제는 보내지 않고(지금처럼 base 끝에 섬), 보내더라도 로봇은 모르는 종류로 거절한다(`"unknown interrupt kind"`) |
+| 계약 7 로봇 + 옛 관제(받는 범위 `2..=6`) | 계약 밖이라 일을 받지 않는다(`contract_unsupported`) |
+| VDA5050 로봇 | 보내지 않는다 — 매퍼가 거절한다(§4.5). 엣지 `maximumSpeed` 매핑은 order update 가 선 뒤 |
 
 ---
 

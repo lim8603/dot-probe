@@ -369,6 +369,19 @@ message RobotState {
   // start it again. Carried in every frame from that moment until the process
   // ends, so the frame the fleet hears last says why the robot went silent.
   bool ending_for_system_reset = 33;
+  // The SPEED_CAP the robot holds for its executing task, the last it took, as
+  // it took it, whether the cap binds its speed or not. The fleet reads it to
+  // know a cap arrived and sends the latest again while this is older, and after
+  // a restart numbers its next cap on from it. Absent when the robot holds none
+  // for its task, or on a robot that does not say. See ADR-103.
+  SpeedCapHeld speed_cap = 34;
+}
+
+// A flow cap a robot holds: the SPEED_CAP it took last for its executing task.
+message SpeedCapHeld {
+  uint32 revision = 1;
+  // mm/s. Absent = that revision lifted the cap.
+  optional uint32 speed_mmps = 2;
 }
 
 // A system reset the robot refused.
@@ -481,6 +494,8 @@ enum LimitSourceKind {
   // The speed the grade of the robot's other raised alarms (its link, its
   // sensors) leaves it, after its pack's derate.
   LIMIT_SOURCE_KIND_ALARM_GRADE = 10;
+  // The fleet's flow cap: the SPEED_CAP the robot holds. See ADR-103.
+  LIMIT_SOURCE_KIND_FLEET_TRAFFIC = 11;
 }
 
 enum CalculatedRule {
@@ -823,15 +838,18 @@ enum AlarmCategory {
 
 message InterruptRequest {
   // uuid, fresh per interrupt — correlates the reply over MQTT's pub/sub (gRPC
-  // replies synchronously). Only a cancel and a release name a task, so the task
-  // id cannot.
+  // replies synchronously). Only a cancel, a release and a speed cap name a task,
+  // so the task id cannot.
   string request_id = 1;
   InterruptKind kind = 2;
-  string task_id = 3;  // uuid — the task to cancel or release; empty for the other kinds
-  // RELEASE only: the try of the task the release is for. A robot on another try
-  // drops it, so a late release of an earlier try does not let a new one on.
+  // uuid — the task to cancel, release or cap; empty for the other kinds
+  string task_id = 3;
+  // RELEASE and SPEED_CAP only: the try of the task the interrupt is for. A robot
+  // on another try drops it, so a late one of an earlier try does not reach a new
+  // one.
   uint32 attempt = 4;
-  // RELEASE only: numbered from 1 within the try, and only ever growing.
+  // RELEASE and SPEED_CAP only: numbered from 1 within the try, and only ever
+  // growing. Each kind is numbered apart from the other.
   uint32 revision = 5;
   // RELEASE only: the index in the dispatch's `route` the robot may now drive up
   // to. A robot drops one no further than it holds, so a lost or repeated release
@@ -840,6 +858,9 @@ message InterruptRequest {
   // the reply; it reads RobotState.released_until and sends the latest again while
   // that is short of it.
   uint32 released_until = 6;
+  // SPEED_CAP only: the speed the robot drives `task_id`'s route at most, mm/s.
+  // 0 = stand on the path, slowing as it normally does. Absent = no cap.
+  optional uint32 speed_cap_mmps = 7;
 }
 
 enum InterruptKind {
@@ -859,6 +880,17 @@ enum InterruptKind {
   RESUME = 4;
   // Let the robot drive `task_id`'s route on, up to `released_until` (ADR-103).
   RELEASE = 5;
+  // Hold the robot's speed to at most `speed_cap_mmps` while it drives `task_id`'s
+  // route, or lift the cap where that is absent. A flow cap, not a stop: the robot
+  // keeps its task and run state, drives by the lower of the cap and its own
+  // limits, slows onto it as it normally does, and still stops where its release
+  // ends.
+  // A cap for another try, or one whose revision is not above the one it holds,
+  // is dropped as a release is. The robot keeps the last cap through a lost link
+  // and lets it go with the task. The fleet does not wait for the reply; it reads
+  // RobotState.speed_cap and sends the latest again while that is older. Sent only
+  // to a robot that announces contract 7 or later. See ADR-103.
+  SPEED_CAP = 6;
 }
 
 message InterruptAck {
