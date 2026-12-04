@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#296)** |
+| 상태 | **In Progress (#296)** — S0 · S1 Done(#298 `fbea0af0` · `bd2f17ea` · #528 대조) · 다음 = S2 기동 |
 | 담당 | Forge + Sage · 가상 로봇 조립(로봇 서버 라이브러리) = Pulse 와 경계 협의 |
 | Milestone | MS-006 |
 | Intent | INT-002 · INT-003 |

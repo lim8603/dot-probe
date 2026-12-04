@@ -2,7 +2,6 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#478)** — 직무발명 경계 닫힘 · S0 착수(신고서 추적 끊음) |
 | Milestone | MS-008 오더 · SW 축(공개 · 배포 형상) |
 | 근거 | Master #475 「`.cowork` 는 공개, A 방식으로 전환」 → 일곱 항목 결정 → 「다듬고 싶은 것은 권고대로 기록해 두자 · 직무발명 경계는 다음 세션에서 재논의」 · 선례 = dot-logger 공개 전환(2026-11-21 · 절차 원문 = RT PC dot-logger `imported_context/github_private_to_public_procedure_2026-11-21.md`) · 세션 로그 #475 |
 

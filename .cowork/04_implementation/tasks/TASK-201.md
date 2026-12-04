@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#355) — S1 · S2 · S3 Done**(S3 `6ab41af8` 접수 · 배정 판정 · ADR-086 Am.1 라이브 운반물 이름 고정 · 다음 = S4 · S5 · S6 종류 없는 주문 · S7) · 〔#338〕(`94d9c7af` · 0107 · S2 = `6a02bc93` TASK-230 S2 와 같은 계약 — 선언 운반물 카탈로그 · `RobotConfig` 정격 · 슬롯 이름) · 다음 = S3 관제 판정 |
+| 상태 | **In Progress (#355) — S1 · S2 · S3 Done**(S3 `6ab41af8` 접수 · 배정 판정 · ADR-086 Am.1 라이브 운반물 이름 고정 · 다음 = S4 · S5 · S6 종류 없는 주문 · S7) · 〔#338〕(`94d9c7af` · 0107 · S2 = `6a02bc93` TASK-230 S2 와 같은 계약 — 선언 운반물 카탈로그 · `RobotConfig` 정격 · 슬롯 이름) · (#528 대조: S3 Done · S7 슬롯 종류 칸은 S1 계약 `94d9c7af` 로 풀림) |
 | 담당 | Forge + Lux + Sage |
 | Milestone | MS-008 · MS-007 |
 | Intent | INT-002 · INT-006 |
@@ -39,7 +39,7 @@
 - `deploy/seed-protocol-port.ps1` 이 운반물을 선언 · 주문 예시 `payload_type` · order-sim 예약 · 데모 시드 · e2e · 관제 시험의 `payload_type` 대조.
 
 ### S7. 화면
-- 로봇 모델 슬롯의 종류 고르기 + 「모든 슬롯 같게」 · 작업양식 칸 · 거절 사유 번역. 디자인 요청은 S1 ~ S4 계약이 선 뒤.
+- 로봇 모델 슬롯의 종류 고르기 + 「모든 슬롯 같게」 · 작업양식 칸 · 거절 사유 번역. 슬롯 종류 고르기 · 「모든 슬롯 같게」는 S1 계약(`94d9c7af` · 슬롯 `payload_ids`)으로 풀림 · 작업양식 칸은 S4 계약 뒤(#528 대조).
 
 ## 게이트
 - `gates.py`(client 포함 — S7) + `cargo test --workspace --no-fail-fast` · e2e(주문 거절 · 시드 영향).
