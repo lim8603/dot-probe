@@ -150,3 +150,15 @@ test('back and forward are disabled with nowhere to go', async ({ page }) => {
   await forward.click();
   await page.waitForURL('**/master/users');
 });
+
+// The e2e console is the Vite development build, where React leaves a timing measure on every
+// component render; the browser never drops them, so a long session must clear them itself.
+test('the development build clears the timing measures renders leave behind', async ({ page }) => {
+  test.setTimeout(60_000);
+  await page.goto('/master/robots');
+  await expect(page.getByRole('heading', { name: '로봇', exact: true })).toBeVisible();
+  await page.evaluate(() => performance.measure('e2e-sweep-probe'));
+  await expect
+    .poll(() => page.evaluate(() => performance.getEntriesByName('e2e-sweep-probe').length), { timeout: 30_000 })
+    .toBe(0);
+});
