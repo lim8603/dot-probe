@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#362)** — ADR-102 Accepted · S1 계약 `7a73835b` · S2 · S3 Pulse merge `4c909a12` · S4 관제 `25c53999` · `e0ae0ac8` · `69c026c9` · S5 게이트 문 검사 넷 · 번역 `1ff05935` · Pulse 실제 스택 드릴 PASS merge `2ee35c6b`(#360) · **S5c 사람 해제 · 문 점유 Done #362**(관제 `972f396e` · 콘솔 `24592489`) · 남음 = e2e 문 시나리오 하나(실행 기록 없음) → Done 판정 · 시드 판정 목록(`LAYOUT_CHECKS`)의 문 검사 = TASK-220 S1b |
+| 상태 | **Done (#528)** — ADR-102 Accepted · S1 계약 `7a73835b` · S2 · S3 Pulse merge `4c909a12` · S4 관제 `25c53999` · `e0ae0ac8` · `69c026c9` · S5 게이트 문 검사 넷 · 번역 `1ff05935` · Pulse 실제 스택 드릴 PASS merge `2ee35c6b`(#360) · **S5c 사람 해제 · 문 점유 Done #362**(관제 `972f396e` · 콘솔 `24592489`) · e2e 문 시나리오 = `fleet-monitor.spec.ts` 「a door left open」(`24592489` 에 함께 들어감 · Lux 전체 e2e 218 통과 #527 · #528 대조) · 시드 판정 목록(`LAYOUT_CHECKS`)의 문 검사 = TASK-220 S1b 몫 |
 | 담당 | Forge + Sage · 로봇 쪽 Pulse |
 | Milestone | MS-006 |
 | Intent | INT-002 · INT-003 |
@@ -45,6 +45,6 @@
 |---|---|
 | S5a 문 검사 | `gate_doors.rs` 검사 넷(`door_drawn` · `door_links_speed_limited` = 경로 그래프 · `door_wide_enough` · `door_leaf_clear` = 기하 · 모두 차단 · 문구 코드 일곱) · `dock_shape` 문 포트 제외 · 오버레이 보강 `protocol_template` · 배정 모델의 PIO 모듈(`RobotEnvelope.pio`) · 배치별 설비 타입 치수(`placement_sizes`) · 로캘 ko · en · zh. 규칙 = ADR-102 D7 구현 기록 |
 | S5b 번역 | 관제 알람 `door_left_open`(값 robot · task · stage) 콘솔 문구 ko · en · zh |
-| S5c 사람 해제 · 문 점유 | **Done #362**(e2e 대기) `972f396e` · `24592489` · 〔#360〕 **디자인 요청 42**(#360) — 알람 행에 조작을 붙인 선례가 없고 문 구역(`door:<id>`)은 레이아웃 구역이 아니라 지금 화면에 안 나온다(날 id 가 새지는 않음). 관제 입구(사람 해제)는 회신과 함께 |
+| S5c 사람 해제 · 문 점유 | **Done #362**(e2e `24592489` · 전체 e2e 218 통과 #527) `972f396e` · `24592489` · 〔#360〕 **디자인 요청 42**(#360) — 알람 행에 조작을 붙인 선례가 없고 문 구역(`door:<id>`)은 레이아웃 구역이 아니라 지금 화면에 안 나온다(날 id 가 새지는 않음). 관제 입구(사람 해제)는 회신과 함께 |
 
 - 판단: 한 검사에 여러 사유를 담으면 문구 코드 하나로 번역할 수 없어(콘솔은 값을 이어 붙이기만 한다) 규칙마다 검사를 갈랐다. 시드 생성기 판정 목록(`LAYOUT_CHECKS`)에는 넣지 않음 — 시드에 문이 없으면 넷 다 「건너뜀」이고 그 시험은 전부 통과를 요구한다 → TASK-220 S1b(시드 스피드 도어)에서 함께.
