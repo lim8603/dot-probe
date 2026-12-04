@@ -928,11 +928,13 @@
           "ok": "정상",
           "warn": "경고",
           "error": "오류",
-          "stale": "낡음"
+          "stale": "낡음",
+          "unmeasured": "아직 재지 못함"
         },
         "since": "{{time}}부터",
         "staleSince": "{{time}} 뒤로 답이 없음",
         "staleHint": "{{time}} 뒤로 이 호스트의 답이 없습니다 — 오차와 수준은 마지막 값입니다",
+        "unmeasuredHint": "승인된 뒤로 이 호스트가 아직 한 번도 답하지 않았습니다 — 답이 오면 오차와 수준이 나옵니다",
         "timeServer": "시간 서버",
         "kind": {
           "Server": "서버",

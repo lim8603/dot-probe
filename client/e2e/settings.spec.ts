@@ -281,8 +281,9 @@ test('the save after a cut one starts from what the cut one wrote', async ({ pag
 
 /**
  * The host clock table, on answers set here: the e2e database has no measured host. A stale
- * reading reads "stale", a time role fault reads by its code, site IT and the time server are left
- * out of syncing, and a sync-all shows its failures first.
+ * reading reads "stale", a host never measured reads so with empty reading cells, a time role fault
+ * reads by its code, site IT and the time server are left out of syncing, and a sync-all shows its
+ * failures first.
  */
 test('the host clock table words stale readings and fault codes, and syncs with a result', async ({ page }) => {
   const at = '2026-12-03T09:00:00Z';
@@ -317,6 +318,19 @@ test('the host clock table words stale readings and fault codes, and syncs with 
     host('r018', { offset_ms: 12, stale: true }),
     // Handed to site IT after a time role fault: the fault is the server's role, no longer current.
     host('hq01', { host_kind: 'Server', clock_management: 'site_it', time_synced: false, time_role_error: 'old', time_role_error_code: 'agent_unreachable' }),
+    // Approved but never answered: no reading at all, listed stale so its fault shows.
+    host('r031', {
+      time_synced: null,
+      time_source: null,
+      time_role_error: 'dial tcp: i/o timeout',
+      time_role_error_code: 'agent_unreachable',
+      offset_ms: null,
+      rtt_ms: null,
+      level: null,
+      level_since: null,
+      measured_at: null,
+      stale: true,
+    }),
   ];
   await page.route('**/api/v1/host-clocks', (route) =>
     route.fulfill({
@@ -354,7 +368,13 @@ test('the host clock table words stale readings and fault codes, and syncs with 
   // A stalled reading says so, and counts toward the badge with the warning.
   await expect(row('r018')).toContainText('낡음');
   await expect(row('r018')).not.toContainText('정상');
-  await expect(page.locator('[data-settings-clock-badge="warn"]')).toHaveText('2');
+  // A host never measured says so in a word of its own, its reading cells empty, not a zero or 1970.
+  await expect(row('r031')).toContainText('아직 재지 못함');
+  await expect(row('r031')).not.toContainText('낡음');
+  await expect(row('r031')).not.toContainText('ms');
+  await expect(row('r031').locator('[data-host-measured]')).toHaveText('—');
+  await expect(row('r031').locator('[data-host-role-error="agent_unreachable"]')).toBeVisible();
+  await expect(page.locator('[data-settings-clock-badge="warn"]')).toHaveText('3');
   // The fault is worded by its code; the server's words stay behind it.
   await expect(row('sol01').locator('[data-host-role-error="server_host_loopback"]')).toContainText('루프백');
   await expect(row('r022')).toContainText('−1,500 ms');

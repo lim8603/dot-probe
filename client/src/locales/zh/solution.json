@@ -928,11 +928,13 @@
           "ok": "正常",
           "warn": "警告",
           "error": "错误",
-          "stale": "过时"
+          "stale": "过时",
+          "unmeasured": "尚未测量"
         },
         "since": "自 {{time}}",
         "staleSince": "自 {{time}} 起无应答",
         "staleHint": "自 {{time}} 起该主机无应答：偏差和级别为最后的值",
+        "unmeasuredHint": "该主机自批准以来尚未应答：应答后才显示偏差和级别",
         "timeServer": "时间服务器",
         "kind": {
           "Server": "服务器",

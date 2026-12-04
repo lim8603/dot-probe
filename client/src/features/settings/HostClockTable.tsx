@@ -24,7 +24,7 @@ import { apiClient } from '../../api/client';
 import type { components } from '../../api/types';
 import { useAppDispatch } from '../../app/hooks';
 import RowIconButton from '../../components/CrudTable/RowIconButton';
-import { Cancel, CheckCircle, Dns, History, Refresh, WarningAmber } from '../../components/icons';
+import { Cancel, CheckCircle, Dns, HelpOutline, History, Refresh, WarningAmber } from '../../components/icons';
 import { MONO_FONT } from '../../theme/theme';
 import { fs } from '../../theme/tokens';
 import { localClock } from '../fleet/fleetRewind';
@@ -36,7 +36,8 @@ type HostClock = components['schemas']['HostClock'];
 type SyncRun = components['schemas']['SyncRun'];
 type SyncResult = components['schemas']['SyncResult'];
 
-const clockOf = (iso: string) => localClock(new Date(iso).getTime());
+/** A time not yet known, as a host never measured has, reads as a dash rather than the epoch. */
+const clockOf = (iso: string | null | undefined) => (iso ? localClock(new Date(iso).getTime()) : '—');
 
 /**
  * Every agent host's clock against this server's, with who keeps it and the sync actions
@@ -286,13 +287,13 @@ function HostRow({
         align="right"
         sx={{ verticalAlign: 'top', fontSize: fs.body, fontWeight: 600, color: tone, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}
       >
-        {formatOffset(host.offset_ms)}
+        {host.offset_ms == null ? '—' : formatOffset(host.offset_ms)}
       </TableCell>
       <TableCell
         align="right"
         sx={{ verticalAlign: 'top', fontSize: fs.body, color: host.stale ? 'text.secondary' : 'text.primary', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}
       >
-        {`${Math.round(host.rtt_ms)} ms`}
+        {host.rtt_ms == null ? '—' : `${Math.round(host.rtt_ms)} ms`}
       </TableCell>
       <TableCell sx={{ verticalAlign: 'top', pl: 4 }}>
         <Typography
@@ -337,6 +338,7 @@ function HostRow({
       </TableCell>
       <TableCell
         align="right"
+        data-host-measured
         sx={{ verticalAlign: 'top', fontSize: fs.caption, color: host.stale ? 'probe.warningText' : 'text.secondary', fontVariantNumeric: 'tabular-nums' }}
       >
         {clockOf(host.measured_at)}
@@ -358,10 +360,19 @@ function HostRow({
 
 /**
  * The level, by icon and word as well as colour. A stale reading says "stale" with when the host
- * last answered, never its last level, which would look current.
+ * last answered, never its last level, which would look current. A host with no reading at all is
+ * also stale, but says "not measured yet" in a word of its own: it has never answered, so there
+ * is no last answer to date and nothing that once worked to look for.
  */
 function Level({ host }: { host: HostClock }) {
   const { t } = useTranslation('solution');
+  if (!host.measured_at) {
+    return (
+      <Tooltip title={t('settings.clock.hosts.unmeasuredHint')}>
+        <Chip size="small" variant="outlined" icon={<HelpOutline />} label={t('settings.clock.hosts.level.unmeasured')} />
+      </Tooltip>
+    );
+  }
   if (host.stale) {
     return (
       <Tooltip title={t('settings.clock.hosts.staleHint', { time: clockOf(host.measured_at) })}>
@@ -392,9 +403,11 @@ function Level({ host }: { host: HostClock }) {
           label={t(`settings.clock.hosts.level.${level}`)}
         />
       )}
-      <Typography sx={{ fontSize: fs.help, color: 'text.secondary', whiteSpace: 'nowrap' }}>
-        {t('settings.clock.hosts.since', { time: clockOf(host.level_since) })}
-      </Typography>
+      {host.level_since && (
+        <Typography sx={{ fontSize: fs.help, color: 'text.secondary', whiteSpace: 'nowrap' }}>
+          {t('settings.clock.hosts.since', { time: clockOf(host.level_since) })}
+        </Typography>
+      )}
     </Stack>
   );
 }

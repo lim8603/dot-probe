@@ -928,11 +928,13 @@
           "ok": "OK",
           "warn": "Warning",
           "error": "Error",
-          "stale": "Stale"
+          "stale": "Stale",
+          "unmeasured": "Not measured yet"
         },
         "since": "since {{time}}",
         "staleSince": "no answer since {{time}}",
         "staleHint": "No answer from this host since {{time}}: the offset and level are its last",
+        "unmeasuredHint": "This host has not answered once since it was approved: the offset and level show when it does",
         "timeServer": "Time server",
         "kind": {
           "Server": "Server",
