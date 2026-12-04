@@ -3511,13 +3511,14 @@
       },
       "RobotStatus": {
         "type": "string",
-        "description": "What a robot is doing, as the console roster groups it.\n\nThe console names four operator-facing states (ready, working, charging,\nfault); [`Offline`](RobotStatus::Offline) is the fifth the fleet actually\ndistinguishes — a robot that is not communicating has not \"failed\", and\nfolding it into ready or fault would misreport a dead session.\n\n**The operating mode is not in here.** Folding it in (mode outranking fault\noutranking activity) collapses two facts the operator needs at once: a robot\nsomeone holds *while it carries a task* would lose the word for what it is\ndoing. The console draws them as two marks instead (a band and a tag for the\nmode, the chip for this value), so precedence is carried by placement. The\nmode itself rides the frame as [`RobotLive::mode`].",
+        "description": "What a robot is doing, as the console roster groups it.\n\nThe console names four operator-facing states (ready, working, charging,\nfault); [`Offline`](RobotStatus::Offline) is the fifth the fleet actually\ndistinguishes — a robot that is not communicating has not \"failed\", and\nfolding it into ready or fault would misreport a dead session.\n[`Starting`](RobotStatus::Starting) is the same kind of distinction: a robot\nstill starting up is neither ready for work nor failed.\n\n**The operating mode is not in here.** Folding it in (mode outranking fault\noutranking activity) collapses two facts the operator needs at once: a robot\nsomeone holds *while it carries a task* would lose the word for what it is\ndoing. The console draws them as two marks instead (a band and a tag for the\nmode, the chip for this value), so precedence is carried by placement. The\nmode itself rides the frame as [`RobotLive::mode`].",
         "enum": [
           "Ready",
           "Working",
           "Charging",
           "Fault",
-          "Offline"
+          "Offline",
+          "Starting"
         ]
       },
       "RouteCostBody": {

@@ -34,6 +34,8 @@ use crate::snapshot::RobotSnapshot;
 /// fault); [`Offline`](RobotStatus::Offline) is the fifth the fleet actually
 /// distinguishes — a robot that is not communicating has not "failed", and
 /// folding it into ready or fault would misreport a dead session.
+/// [`Starting`](RobotStatus::Starting) is the same kind of distinction: a robot
+/// still starting up is neither ready for work nor failed.
 ///
 /// **The operating mode is not in here.** Folding it in (mode outranking fault
 /// outranking activity) collapses two facts the operator needs at once: a robot
@@ -54,6 +56,10 @@ pub enum RobotStatus {
     /// We are not hearing from this robot: it never reported, or it has been
     /// quiet past the offline threshold.
     Offline,
+    /// Reporting, but still starting up (its boot self-checks): it takes no
+    /// work yet, so calling it ready would offer the operator a robot the
+    /// fleet will not assign.
+    Starting,
 }
 
 /// One robot's live state in a fanout update (`fleet.robots.positions`).
@@ -562,9 +568,10 @@ impl From<crate::payload_hold::PayloadJudgement> for CarryingLive {
 
 /// Map a snapshot (+ charge-cycle membership) onto the roster vocabulary.
 ///
-/// **Precedence: not communicating → abnormality → activity.** Everything below
-/// the first line is the last thing we were told, and a faulted robot that also
-/// happens to be docked is a fault first.
+/// **Precedence: not communicating → abnormality → starting up → activity.**
+/// Everything below the first line is the last thing we were told, and a
+/// faulted robot that also happens to be docked is a fault first. A robot
+/// starting up has no activity yet that the roster could name.
 ///
 /// The operating mode is deliberately absent — it is its own axis and the
 /// console draws it as its own mark ([`RobotStatus`] doc). Assignment does not
@@ -578,6 +585,8 @@ fn roster_status(snapshot: &RobotSnapshot, charging: bool) -> RobotStatus {
         RobotStatus::Offline
     } else if !snapshot.fault.is_clear() {
         RobotStatus::Fault
+    } else if snapshot.run_state == probe_fleet_interface::RobotRunState::Initializing {
+        RobotStatus::Starting
     } else if charging {
         RobotStatus::Charging
     } else if snapshot.current_task.is_some() {
@@ -2121,6 +2130,24 @@ mod tests {
     #[test]
     fn fault_wins_over_charging() {
         let snap = faulted_snapshot(0.5);
+        assert_eq!(
+            RobotLive::from_snapshot(&snap, None, true).status,
+            RobotStatus::Fault
+        );
+    }
+
+    /// A robot still starting up takes no work, so the roster does not call it
+    /// ready; a fault it reports while starting is a fault first.
+    #[test]
+    fn a_robot_starting_up_reads_starting_until_a_fault() {
+        let snap = snapshot(RobotRunState::Initializing, 0.9);
+        assert_eq!(
+            RobotLive::from_snapshot(&snap, None, false).status,
+            RobotStatus::Starting
+        );
+
+        let mut snap = snapshot(RobotRunState::Initializing, 0.9);
+        snap.fault = RobotFaultState::Fault;
         assert_eq!(
             RobotLive::from_snapshot(&snap, None, true).status,
             RobotStatus::Fault

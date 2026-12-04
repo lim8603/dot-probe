@@ -2031,6 +2031,8 @@ export interface components {
          *     fault); [`Offline`](RobotStatus::Offline) is the fifth the fleet actually
          *     distinguishes — a robot that is not communicating has not "failed", and
          *     folding it into ready or fault would misreport a dead session.
+         *     [`Starting`](RobotStatus::Starting) is the same kind of distinction: a robot
+         *     still starting up is neither ready for work nor failed.
          *
          *     **The operating mode is not in here.** Folding it in (mode outranking fault
          *     outranking activity) collapses two facts the operator needs at once: a robot
@@ -2040,7 +2042,7 @@ export interface components {
          *     mode itself rides the frame as [`RobotLive::mode`].
          * @enum {string}
          */
-        RobotStatus: "Ready" | "Working" | "Charging" | "Fault" | "Offline";
+        RobotStatus: "Ready" | "Working" | "Charging" | "Fault" | "Offline" | "Starting";
         /**
          * @description How routes are costed, as the deployment set it (`FLEET_ROUTE_BY`,
          *     `FLEET_PIVOT_*`, `FLEET_STEER_*`, `FLEET_BUSY_*`).
