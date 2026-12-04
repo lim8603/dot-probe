@@ -2909,16 +2909,31 @@ impl FleetRuntime {
     /// Fidelity is the (robot, adapter) pair's, not the model's, so a
     /// declaration that names none does not take it away; the fleet's watch
     /// on lost work and its recovery key on it. See ADR-052.
+    ///
+    /// The channel limit cuts what the declaration claims, never what the
+    /// adapter reports: a conduit adapter reports full fidelity without
+    /// naming the channel, and a declaration that does not name it either
+    /// would otherwise strip that fidelity, leaving the robot's word that it
+    /// holds nothing unread.
     fn declared_on_channel(declared: &Capabilities, reported: &Capabilities) -> Capabilities {
+        let fidelity: Vec<&str> = reported
+            .entries
+            .iter()
+            .map(probe_fleet_interface::CapabilityId::as_str)
+            .filter(|id| {
+                capability::definition(id)
+                    .is_some_and(|def| def.grain == capability::Grain::Fidelity)
+            })
+            .collect();
         let mut caps = declared.clone();
-        for id in &reported.entries {
-            if capability::definition(id.as_str())
-                .is_some_and(|def| def.grain == capability::Grain::Fidelity)
-            {
-                caps.add(id.as_str());
-            }
+        for &id in &fidelity {
+            caps.add(id);
         }
-        capability::within_channel(caps)
+        let mut caps = capability::within_channel(caps);
+        for id in fidelity {
+            caps.add(id);
+        }
+        caps
     }
 
     /// Register a robot, spawning its Actor task. Returns the robot id.
@@ -5691,6 +5706,39 @@ mod tests {
         assert!(
             input.capabilities.has(capability::LOAD_HANDLING),
             "the declaration in force"
+        );
+
+        runtime.shutdown().await;
+    }
+
+    /// A conduit adapter reports its fidelity but not the channel's name, and
+    /// a declaration may name neither: the fidelity stays all the same, while
+    /// the conduit tier the declaration claims without the channel goes.
+    #[tokio::test]
+    async fn a_declaration_without_the_channel_keeps_the_fidelity_the_adapter_reports() {
+        let mut reported = nav_caps();
+        reported.add(capability::FULL_FIDELITY_STATE);
+        let mut runtime = runtime();
+        runtime.apply_robot_roster(
+            "sol-1",
+            declare(
+                "SL-003",
+                None,
+                &[capability::NAVIGATION, capability::DAG_EXECUTION],
+            ),
+            None,
+        );
+        let adapter = StubAdapter::new(StubAdapterConfig::new(Uuid::new_v4(), reported, 1));
+        runtime.register_robot(RobotSession::new(Box::new(adapter)).with_serial_number("SL-003"));
+
+        let input = &runtime.robot_states()[0];
+        assert!(
+            input.capabilities.has(capability::FULL_FIDELITY_STATE),
+            "the fidelity the adapter reports"
+        );
+        assert!(
+            !input.capabilities.has(capability::DAG_EXECUTION),
+            "no conduit tier without the channel"
         );
 
         runtime.shutdown().await;

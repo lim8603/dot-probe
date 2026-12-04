@@ -4645,9 +4645,10 @@ pub struct TickDecision {
     /// Robots whose held work resumed by itself this tick: clear their circuit
     /// breakers.
     pub resumed: Vec<Uuid>,
-    /// Tasks the fleet ended this tick for a robot that no longer holds them, as
-    /// `(robot, task)`: the robot's session forgets each, or the robot would read
-    /// as busy with work it does not have.
+    /// Tasks a robot no longer holds that its session still remembers, as
+    /// `(robot, task)`: work the fleet ended this tick, or a task that is not
+    /// the robot's live work. The robot's session forgets each, or the robot
+    /// would read as busy with work it does not have.
     pub released: Vec<(Uuid, Uuid)>,
     /// Handovers to send, at most one per robot. The runtime completes each into
     /// an `InitRobot`. See ADR-088.
@@ -4871,6 +4872,20 @@ struct ChargeAssignment {
     jump_from: Option<(u64, f64)>,
     /// The watch on its way to the charger.
     trip: TripWatch,
+}
+
+impl ChargeAssignment {
+    /// The cycle's task the robot took and is to be on now: the drive once it
+    /// is accepted, the charge once that is. `None` while a dispatch waits to
+    /// be taken, or while the robot frees itself from a charge it was told to
+    /// stop, whose own watch lets the charger go.
+    fn out(&self) -> Option<Uuid> {
+        match self.stage {
+            ChargeStage::EnRoute => Some(self.nav_task),
+            ChargeStage::Charging => Some(self.charge_task),
+            ChargeStage::Dispatching | ChargeStage::Docking | ChargeStage::Releasing => None,
+        }
+    }
 }
 
 /// The reason a failed charge is recorded with: the robot's `error`, and for a
@@ -5693,7 +5708,7 @@ pub struct FleetCore {
     /// cannot hold it, so its loss is known without waiting out the claim
     /// window.
     task_boot: HashMap<Uuid, String>,
-    /// Tasks ended this tick for a robot that no longer holds them, handed out
+    /// Tasks a robot no longer holds that its session is to forget, handed out
     /// in [`TickDecision::released`].
     forgotten: Vec<(Uuid, Uuid)>,
     /// Orders accepted from the upstream system and their link to missions.
@@ -17406,13 +17421,20 @@ impl FleetCore {
         let mut stops = Vec::new();
         for input in inputs {
             self.take_own_task_endings(input);
+            let remembered = match self.memory_not_held(input) {
+                Some(task) => {
+                    self.forgotten.push((input.robot_id, task));
+                    None
+                }
+                None => input.reported_task,
+            };
             // Work the fleet ended that the robot still runs, such as a cancel it
             // is carrying out through a door, shows only in its raw report: the
             // fleet let go of its own memory of the task when it ended it.
             let executing = input
                 .reported_executing
                 .filter(|task| self.reported_task_variant(input.robot_id, *task) == Some("ended"))
-                .or(input.reported_task);
+                .or(remembered);
             stops.extend(self.judge_reported_task(
                 input.robot_id,
                 executing,
@@ -17430,6 +17452,28 @@ impl FleetCore {
         self.watch_lost_work(inputs);
         self.watch_lost_moves(inputs);
         stops
+    }
+
+    /// The task the robot's session remembers it on that the robot is not on
+    /// and that is not its live work: one that ended, one the fleet does not
+    /// hold, or one another robot holds. Such a task is to be forgotten, not
+    /// judged as the robot's report.
+    ///
+    /// The session's memory stands for the robot's word only where the robot
+    /// cannot say it holds nothing. A robot whose state is full fidelity, heard
+    /// saying it runs no such task, has none: it may have rebooted without it,
+    /// or been cancelled off a task it no longer held, and either way no ending
+    /// of the task will come to clear the memory. Left standing, the memory
+    /// would tell the robot to stop work it does not have, raise
+    /// `robot_task_mismatch` and keep it busy for good. The robot's own live
+    /// work is left to [`Self::watch_lost_work`] and its claim window.
+    fn memory_not_held(&self, input: &RobotInput) -> Option<Uuid> {
+        let task = input.reported_task?;
+        (!input.silent
+            && input.capabilities.has(capability::FULL_FIDELITY_STATE)
+            && input.reported_executing != Some(task)
+            && self.reported_task_variant(input.robot_id, task).is_some())
+        .then_some(task)
     }
 
     /// End the work a robot came back without (ADR-088): a mission bound to a
@@ -17510,6 +17554,11 @@ impl FleetCore {
         let own: HashSet<Uuid> = [&self.wait_moves, &self.park_moves, &self.rejoin_moves]
             .into_iter()
             .flat_map(|moves| moves.values().map(|m| m.task))
+            .chain(
+                self.charge_assignments
+                    .values()
+                    .flat_map(|cycle| [cycle.nav_task, cycle.charge_task]),
+            )
             .collect();
         let bound = &self.task_robot;
         self.task_boot
@@ -17533,7 +17582,9 @@ impl FleetCore {
     /// it took the move on. Left taken, the move would keep the robot busy for
     /// good, and keep back the work of a robot giving way (see
     /// [`Self::held_for_giving_way`]). The old id is noted ended, so a late
-    /// report of it is told to stop.
+    /// report of it is told to stop. A charge cycle's drive or charge lost the
+    /// same way is taken back by [`Self::lost_charge`]: left taken, it would
+    /// keep the charger as well.
     ///
     /// A move the robot drives by releases with no route the fleet holds for
     /// it is sent again at once, as lost the other way: its robot stands at the
@@ -17555,6 +17606,11 @@ impl FleetCore {
             let Some(task) = [&self.wait_moves, &self.park_moves, &self.rejoin_moves]
                 .into_iter()
                 .find_map(|moves| moves.get(&robot).filter(|m| m.accepted).map(|m| m.task))
+                .or_else(|| {
+                    self.charge_assignments
+                        .get(&robot)
+                        .and_then(ChargeAssignment::out)
+                })
             else {
                 continue;
             };
@@ -17588,8 +17644,11 @@ impl FleetCore {
         }
         self.lost_moves.retain(|robot, _| seen.contains(robot));
         for (robot, task) in lost {
-            tracing::warn!(%robot, %task, "the robot came back without the fleet's move: it is sent again");
             self.lost_moves.remove(&robot);
+            if self.lost_charge(robot, task) {
+                continue;
+            }
+            tracing::warn!(%robot, %task, "the robot came back without the fleet's move: it is sent again");
             let again = Uuid::new_v4();
             for moves in [
                 &mut self.wait_moves,
@@ -17607,6 +17666,43 @@ impl FleetCore {
             self.note_ended_tasks([task]);
             self.clear_route(robot);
         }
+    }
+
+    /// Takes back the charge cycle task `robot` came back without, if `task`
+    /// is one, and says whether it was. A drive to the charger goes out again
+    /// under a new id, the charger kept, as a trip sent round does. A charge
+    /// lost at the charger ends the cycle: the charger is told to stand idle
+    /// before anything else, for the robot that rebooted on it is part way
+    /// through a handshake it cannot pick up, and the energy policy starts a
+    /// fresh cycle from where the robot stands.
+    fn lost_charge(&mut self, robot: Uuid, task: Uuid) -> bool {
+        let Some(cycle) = self
+            .charge_assignments
+            .get(&robot)
+            .filter(|cycle| cycle.out() == Some(task))
+            .cloned()
+        else {
+            return false;
+        };
+        if task == cycle.nav_task {
+            tracing::warn!(%robot, %task, "the robot came back without its drive to charge: it is sent again");
+            if let Some(cycle) = self.charge_assignments.get_mut(&robot) {
+                cycle.nav_task = Uuid::new_v4();
+                cycle.stage = ChargeStage::Dispatching;
+            }
+            if let Some(off) = self.reroutes.remove(&task) {
+                let again = self.charge_assignments[&robot].nav_task;
+                self.reroutes.insert(again, off);
+            }
+            self.note_ended_tasks([task]);
+        } else {
+            tracing::warn!(%robot, %task, charger = %cycle.charger, "the robot came back without its charge: the charger is let go and the charge starts afresh");
+            let _ = self.command_charger(&cycle.charger, ChargeCommand::Idle);
+            self.charge_assignments.remove(&robot);
+            self.note_ended_tasks([cycle.nav_task, cycle.charge_task]);
+        }
+        self.clear_route(robot);
+        true
     }
 
     /// Compare the task `robot_id` reports it is on with what the fleet holds,
@@ -25926,6 +26022,99 @@ pub(crate) mod tests {
         assert_eq!(d6.dispatches.len(), 1);
         assert_eq!(d6.dispatches[0].robot_id, other);
         assert_eq!(dock_status(&core), ChargerStatus::Reserved);
+    }
+
+    /// A robot rebooted on its way to charge comes back without the drive:
+    /// the fleet does not keep the charger for a drive no robot runs. The lost
+    /// drive is let go and the robot, still low, is sent to charge afresh.
+    #[test]
+    fn a_robot_rebooted_on_its_way_to_charge_is_sent_again() {
+        let mut core = charge_core();
+        let robot = Uuid::new_v4();
+        let low = |available: bool| {
+            let mut input = charge_input(robot, 0.0, 0.0, available, 0.2, vec![]);
+            input.capabilities.add(capability::FULL_FIDELITY_STATE);
+            input
+        };
+        let d1 = core.begin_tick(&[on_boot(low(true), "b1", Some("b1"))]);
+        assert_eq!(d1.dispatches.len(), 1);
+        let nav_task = d1.dispatches[0].task_uuid;
+        core.confirm_dispatch(nav_task, robot);
+        core.finish_tick();
+
+        let mut back = on_boot(low(false), "b2", None);
+        back.reported_task = Some(nav_task);
+        back.reported_executing = None;
+        let mut released = Vec::new();
+        let mut sent = Vec::new();
+        for _ in 0..5 {
+            let decision = core.begin_tick(std::slice::from_ref(&back));
+            released.extend(decision.released);
+            sent.extend(decision.dispatches.into_iter().map(|d| d.task_uuid));
+            core.finish_tick();
+            if !released.is_empty() {
+                back.reported_task = None;
+                back.available = true;
+            }
+        }
+        assert_eq!(
+            released,
+            vec![(robot, nav_task)],
+            "the lost drive is let go"
+        );
+        assert!(
+            sent.iter().any(|task| *task != nav_task),
+            "the robot is sent to charge again"
+        );
+    }
+
+    /// A robot rebooted on its charger comes back without the charge: the
+    /// charger is told to stand idle first, and the cycle ends, to start
+    /// afresh from where the robot stands.
+    #[test]
+    fn a_robot_rebooted_on_its_charger_has_the_charger_stood_down_first() {
+        let mut core = charge_core();
+        let robot = Uuid::new_v4();
+        let at = |x: f64, available: bool, events: Vec<RobotTaskEvent>| {
+            let mut input = charge_input(robot, x, 0.0, available, 0.2, events);
+            input.capabilities.add(capability::FULL_FIDELITY_STATE);
+            on_boot(input, "b1", Some("b1"))
+        };
+        let d1 = core.begin_tick(&[at(0.0, true, vec![])]);
+        let nav_task = d1.dispatches[0].task_uuid;
+        core.confirm_dispatch(nav_task, robot);
+        core.finish_tick();
+        let arrived = RobotTaskEvent::TaskCompleted {
+            robot_id: robot,
+            task_id: nav_task,
+        };
+        let d2 = core.begin_tick(&[at(20.0, true, vec![arrived])]);
+        let charge_task = d2.dispatches[0].task_uuid;
+        core.confirm_dispatch(charge_task, robot);
+        core.finish_tick();
+        let mut on_it = at(20.0, false, vec![]);
+        on_it.reported_executing = Some(charge_task);
+        on_it.reported_task = Some(charge_task);
+        core.begin_tick(std::slice::from_ref(&on_it));
+        core.finish_tick();
+        assert_eq!(dock_status(&core), ChargerStatus::Charging);
+
+        let mut back = on_boot(on_it, "b2", None);
+        back.reported_executing = None;
+        let decision = core.begin_tick(std::slice::from_ref(&back));
+        core.finish_tick();
+        assert_ne!(
+            dock_status(&core),
+            ChargerStatus::Charging,
+            "the charger is stood down"
+        );
+        let next = core.begin_tick(std::slice::from_ref(&back));
+        core.finish_tick();
+        assert!(
+            decision.released.contains(&(robot, charge_task))
+                || next.released.contains(&(robot, charge_task)),
+            "the lost charge is let go"
+        );
     }
 
     /// A charger a robot stands on is not free for another, though no cycle of
@@ -35350,6 +35539,100 @@ pub(crate) mod tests {
             "nothing is lost"
         );
         assert_eq!(core.missions()[0].state(), MissionState::Completed);
+    }
+
+    /// A robot back without its work, the work cancelled before the fleet
+    /// judges it lost, holds nothing to stop: the robot only ever got the
+    /// cancel of a task it was not on, so no ending of it comes. The fleet's
+    /// memory of the task is let go, no alarm stands for it, and the robot
+    /// takes work again, though it still names the cancelled mission.
+    #[test]
+    fn cancelled_work_its_robot_came_back_without_is_forgotten() {
+        let mut core = core_with_world();
+        core.set_claim_window_ms(600_000);
+        let (mission, task) = nav_mission_to("M");
+        let mission_uuid = mission.id().as_uuid();
+        core.submit_mission(mission).unwrap();
+        let robot = Uuid::new_v4();
+        core.begin_tick(&[full_fidelity(robot, 0.0)]);
+        core.confirm_dispatch(task, robot);
+        core.finish_tick();
+
+        let mut back = back_without(robot, task, 0.0);
+        back.available = false;
+        back.reported_mission = Some(mission_uuid);
+        assert!(released_over(&mut core, 3, std::slice::from_ref(&back)).is_empty());
+        core.cancel_mission(mission_uuid).unwrap();
+
+        assert_eq!(
+            released_over(&mut core, 1, std::slice::from_ref(&back)),
+            vec![(robot, task)],
+            "the memory of the task is let go"
+        );
+        for _ in 0..=(ENDED_TASK_GRACE_MS / DEFAULT_TICK_DT_MS) {
+            assert!(!stop_sent(
+                &core.begin_tick(std::slice::from_ref(&back)),
+                robot,
+                task
+            ));
+            core.finish_tick();
+        }
+        assert_eq!(task_mismatch(&core, robot), None);
+
+        let mut free = full_fidelity(robot, 0.0);
+        free.reported_mission = Some(mission_uuid);
+        let (next, _) = nav_mission_to("A");
+        core.submit_mission(next).unwrap();
+        assert_eq!(
+            core.begin_tick(&[free]).dispatches.len(),
+            1,
+            "it takes work again"
+        );
+    }
+
+    /// A robot that reports running nothing, while the fleet remembers it on
+    /// a task that ended, is not on that task: a robot started afresh after
+    /// its work was cancelled. It is not told to stop, no alarm stands, and
+    /// the memory is let go.
+    #[test]
+    fn a_robot_running_nothing_is_not_held_to_an_ended_task_the_fleet_remembers() {
+        let mut core = core_with_world();
+        let robot = Uuid::new_v4();
+        let ended = Uuid::new_v4();
+        core.note_ended_tasks([ended]);
+        let mut fresh = on_boot(full_fidelity(robot, 0.0), "b3", Some("b3"));
+        fresh.available = false;
+        fresh.reported_task = Some(ended);
+
+        let first = core.begin_tick(std::slice::from_ref(&fresh));
+        assert!(!stop_sent(&first, robot, ended));
+        assert_eq!(first.released, vec![(robot, ended)]);
+        for _ in 0..=(ENDED_TASK_GRACE_MS / DEFAULT_TICK_DT_MS) {
+            core.begin_tick(std::slice::from_ref(&fresh));
+        }
+        assert_eq!(task_mismatch(&core, robot), None);
+    }
+
+    /// A robot whose state is full fidelity and that reports running a task
+    /// that ended is on it: it is told to stop, then is a person's.
+    #[test]
+    fn a_full_fidelity_robot_still_on_ended_work_is_told_to_stop_then_a_person() {
+        let mut core = core_with_world();
+        let robot = Uuid::new_v4();
+        let ended = Uuid::new_v4();
+        core.note_ended_tasks([ended]);
+        let mut on_it = full_fidelity(robot, 0.0);
+        on_it.available = false;
+        on_it.reported_task = Some(ended);
+        on_it.reported_executing = Some(ended);
+
+        let first = core.begin_tick(std::slice::from_ref(&on_it));
+        assert!(stop_sent(&first, robot, ended), "the robot is told to stop");
+        assert!(first.released.is_empty(), "the robot is on it");
+        for _ in 0..=(ENDED_TASK_GRACE_MS / DEFAULT_TICK_DT_MS) {
+            core.begin_tick(std::slice::from_ref(&on_it));
+        }
+        assert_eq!(task_mismatch(&core, robot).as_deref(), Some("ended_kept"));
     }
 
     /// An announcement is answered once with the handover of its boot; a robot
