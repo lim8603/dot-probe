@@ -265,6 +265,11 @@ export function updateCell(arr: CellArray, id: string, patch: Partial<CellPortVa
   };
 }
 
+/** Gives every slot, disabled ones too, the same payload types; each cell gets its own copy. */
+export function setAllPayloads(arr: CellArray, ids: string[]): CellArray {
+  return { ...arr, cells: arr.cells.map((c) => ({ ...c, payload_ids: [...ids] })) };
+}
+
 /**
  * The payload ids a robot's enabled slots take between them, or `null` when they take any.
  *

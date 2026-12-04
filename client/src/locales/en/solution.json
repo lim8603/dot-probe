@@ -503,6 +503,8 @@
     "detail": {
       "dims": "Size W × D × H",
       "maxPayload": "Max payload",
+      "acceptedPayloads": "Accepted payloads",
+      "carriesNone": "Carries none",
       "battery": "Battery",
       "comm": "Comms",
       "serialPrefix": "Serial prefix",
@@ -839,7 +841,10 @@
     "label": "Label",
     "labelHelp": "The key stays visible; the label is a secondary name",
     "enabled": "In use",
-    "disabledText": "Not in use"
+    "disabledText": "Not in use",
+    "payloads": "Accepted payloads",
+    "anyPayload": "Any payload",
+    "sameForAll": "Same for every slot"
   },
   "settings": {
     "title": "System settings",
