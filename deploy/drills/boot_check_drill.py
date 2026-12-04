@@ -108,8 +108,9 @@ class Robot:
         self.statuses: list[str] = []
         self.frame: dict = {}
         self.alarms: set[str] = set()
-        # Each alarm's grade as a frame last showed it standing.
-        self.grades: dict[str, str] = {}
+        # Every grade each alarm stood at in a frame: one standing at another grade
+        # for a while fails, even when a later frame shows the right one.
+        self.grades: dict[str, set[str]] = {}
         # The brake release test's step each time it changed, after start-up too:
         # an unconfirmed test turns passed once a later release and engage are seen.
         self.release_states: list[str] = []
@@ -193,7 +194,8 @@ class Robot:
             return
         mine = [a for a in frame.get("alarms", []) if a.get("source") in (self.robot_id, self.serial)]
         self.alarms = {a.get("code") for a in mine}
-        self.grades.update((a.get("code"), a.get("grade")) for a in mine)
+        for alarm in mine:
+            self.grades.setdefault(alarm.get("code"), set()).add(alarm.get("grade"))
         if UNCONFIRMED in self.alarms and self.unconfirmed_seen_at is None:
             self.unconfirmed_seen_at = now
             self.unconfirmed_seen_frame = self.frames_seen
@@ -268,8 +270,9 @@ def judge(robot: Robot) -> list[str]:
             failed.append(f"start-up check ended its {SELF_TEST} as {end}, not failed")
         if SELF_TEST_FAILED not in robot.raised:
             failed.append(f"{SELF_TEST_FAILED} never raised")
-        elif robot.grades.get(SELF_TEST_FAILED) != "Critical":
-            failed.append(f"{SELF_TEST_FAILED} graded {robot.grades.get(SELF_TEST_FAILED)}, not Critical")
+        elif robot.grades.get(SELF_TEST_FAILED) != {"Critical"}:
+            failed.append(f"{SELF_TEST_FAILED} graded {sorted(map(str, robot.grades.get(SELF_TEST_FAILED, ())))}, "
+                          "not Critical alone")
     if robot.kind in ("brake_unconfirmed", "brake_tested"):
         if robot.started_at is None:
             failed.append("never left start-up")
@@ -283,8 +286,9 @@ def judge(robot: Robot) -> list[str]:
             failed.append(f"{UNCONFIRMED} never standing")
         elif robot.moved_frame is not None and robot.unconfirmed_seen_frame > robot.moved_frame:
             failed.append(f"{UNCONFIRMED} first standing at {robot.unconfirmed_seen_at:.1f} s, after it drove away")
-        elif robot.grades.get(UNCONFIRMED) != "Warning":
-            failed.append(f"{UNCONFIRMED} graded {robot.grades.get(UNCONFIRMED)}, not Warning")
+        elif robot.grades.get(UNCONFIRMED) != {"Warning"}:
+            failed.append(f"{UNCONFIRMED} graded {sorted(map(str, robot.grades.get(UNCONFIRMED, ())))}, "
+                          "not Warning alone")
         if robot.task_at is None:
             failed.append("never took the move with the warning standing")
         if robot.moved_at is None:
