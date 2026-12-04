@@ -2716,6 +2716,65 @@
       }
     }
   },
+  "fleetPairs": {
+    "title": "Fleet pairs",
+    "empty": "No fleet pairs",
+    "columns": {
+      "name": "Name",
+      "hosts": "Main · backup",
+      "holder": "Holder",
+      "standbyDb": "Standby DB"
+    },
+    "holder": {
+      "main": "Main · {{host}}",
+      "backup": "Backup · {{host}}",
+      "other": "Outside the pair · {{host}}",
+      "none": "Nobody holds it",
+      "noneLast": "Nobody holds it · last {{host}}"
+    },
+    "standby": {
+      "unknown": "Unknown",
+      "synchronous": "Synchronous",
+      "behind": "Behind",
+      "labelled": "Standby DB {{state}}",
+      "hint": "The other host's database as the lease holder last reported it: only a synchronous standby takes over on its own"
+    },
+    "side": {
+      "main": "Main",
+      "backup": "Backup"
+    },
+    "detail": {
+      "placeholderTitle": "Pick a fleet pair",
+      "holder": "Holder",
+      "generation": "Generation",
+      "holds": "Holds",
+      "host": "Host",
+      "install": "Install",
+      "db": "DB URL",
+      "dbLabel": {
+        "main": "Main DB URL",
+        "backup": "Backup DB URL"
+      },
+      "dbInvalid": "Must start with postgres:// or postgresql://",
+      "usedBy": "Solutions on this pair",
+      "none": "None"
+    },
+    "add": {
+      "title": "Add fleet pair",
+      "submit": "Add",
+      "name": "Name",
+      "nameTaken": "This name is taken",
+      "mainHost": "Main host",
+      "backupHost": "Backup host",
+      "sameHost": "Main and backup must be different hosts"
+    },
+    "deleteBlocked": {
+      "usedBy": "Solution {{name}} runs on this pair — turn its redundancy off first",
+      "held": "A fleet of this pair holds the lease — stop the pair first"
+    },
+    "deleteRefused": "This pair came into use meanwhile — the list was read again",
+    "gone": "This pair was removed meanwhile — the list was read again"
+  },
   "guide": {
     "title": "Page guide",
     "open": "Page guide",
@@ -3020,6 +3079,27 @@
           "s2": { "title": "Move lock", "body": "Moving is locked every time the editor opens. Placing and editing zone vertices still work. To drag placed nodes and equipment, press “Move locked” in the header bar." },
           "s3": { "title": "Saving and leaving", "body": "Saving writes the zones, nodes, links, ports and equipment placed on the drawing anew. With unsaved changes you are asked once before closing or reloading." },
           "s4": { "title": "Which solutions can be edited", "body": "Only draft solutions can be changed. Live and retired solutions open read-only — copy one to change it as a new draft." }
+        }
+      },
+      "fleetPairs": {
+        "notices": {},
+        "sections": {
+          "s1": {
+            "title": "What it is",
+            "body": "Two fleets bound as one pair, so one takes over when the other stops. This server is the witness that gives the lease to one side only. A pair belongs to no single solution: several may choose the same two installs."
+          },
+          "s2": {
+            "title": "Holder · standby DB",
+            "body": "The holder is the host with the lease now. The standby DB is the other host's database as the holder last reported it; only a synchronous standby takes over on its own."
+          },
+          "s3": {
+            "title": "Removing",
+            "body": "A pair cannot be removed while a solution runs on it or its fleet holds the lease. Turn the solution's redundancy off or stop the pair first."
+          },
+          "s4": {
+            "title": "Permission",
+            "body": "Adding, removing and setting DB URLs take Administrator or above. Passwords show as ***; saving one unchanged keeps the stored password."
+          }
         }
       },
       "settings": {

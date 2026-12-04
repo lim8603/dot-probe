@@ -29,6 +29,7 @@ import BackgroundsView from './features/master/BackgroundsView';
 import JobTemplatesView from './features/master/JobTemplatesView';
 import SolutionsView from './features/solution/SolutionsView';
 import OrderSimulationView from './features/simulation/OrderSimulationView';
+import FleetPairsView from './features/settings/FleetPairsView';
 import SettingsView from './features/settings/SettingsView';
 // Only the editors use OpenLayers; loading these routes lazily keeps the map engine out of
 // the monitoring and master data bundles.
@@ -255,6 +256,14 @@ function AppRoutes() {
                 }
               />
               <Route path="settings" element={<SettingsView />} />
+              <Route
+                path="fleet-pairs"
+                element={
+                  <ProtectedRoute permission="solution:read">
+                    <FleetPairsView />
+                  </ProtectedRoute>
+                }
+              />
             </Route>
             <Route path="*" element={<Navigate to="/fleet" replace />} />
           </Routes>

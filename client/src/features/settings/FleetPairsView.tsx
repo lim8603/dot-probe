@@ -1,0 +1,447 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Box, Chip, Link, Stack, TextField, Typography } from '@mui/material';
+import type { GridColDef } from '@mui/x-data-grid';
+import { Link as RouterLink } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
+import { apiClient } from '../../api/client';
+import { ApiError, type components } from '../../api/types';
+import { useAppDispatch } from '../../app/hooks';
+import CrudTable from '../../components/CrudTable/CrudTable';
+import MasterDetailLayout from '../../components/CrudTable/MasterDetailLayout';
+import MasterDetailShell from '../../components/CrudTable/MasterDetailShell';
+import ConfirmDeleteDialog from '../../components/CrudForm/ConfirmDeleteDialog';
+import FormDialogFrame from '../../components/CrudForm/FormDialogFrame';
+import EditToggleBar from '../../components/master/EditToggleBar';
+import PageGuide from '../../components/layout/PageGuide';
+import { WarningAmber } from '../../components/icons';
+import { useMasterDetailSelection } from '../../hooks/useMasterDetailSelection';
+import { MONO_FONT } from '../../theme/theme';
+import { fs } from '../../theme/tokens';
+import { usePermission } from '../auth/usePermission';
+import { notificationEnqueued } from '../ui/uiSlice';
+import { databaseBody, holderOf, isDatabaseUrl, sameHost, standbyOf, type PairSide } from './fleetPairs';
+
+type FleetPair = components['schemas']['FleetPair'];
+
+interface DbDraft {
+  main: string;
+  backup: string;
+}
+
+/**
+ * The redundant fleet pairs this server witnesses: who holds each pair's lease, how its standby
+ * database stands, the solutions that run on it and each host's ledger database. See ADR-082.
+ *
+ * A pair belongs to no one solution (several may choose the same two installs), so it sits under
+ * System rather than in a solution's detail. Adding, removing and setting databases put software
+ * on hosts and take the install permission; without it those controls are hidden. A pair a solution
+ * runs on, or whose fleet holds the lease, cannot be removed: the server refuses, and the row says
+ * why before it does.
+ */
+export default function FleetPairsView() {
+  const { t } = useTranslation('solution');
+  const dispatch = useAppDispatch();
+  const canWrite = usePermission('solution:sw:install');
+
+  const [pairs, setPairs] = useState<FleetPair[]>([]);
+  const [loading, setLoading] = useState(true);
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      setPairs(await apiClient.get<FleetPair[]>('/fleet-pairs'));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+  useEffect(() => {
+    void load();
+  }, [load]);
+  const { selected, selectedId, toggle, select } = useMasterDetailSelection(pairs);
+  const replace = (pair: FleetPair) => setPairs((prev) => prev.map((p) => (p.id === pair.id ? pair : p)));
+
+  const deleteBlocked = useCallback(
+    (pair: FleetPair) =>
+      pair.used_by.length > 0
+        ? t('fleetPairs.deleteBlocked.usedBy', { name: pair.used_by[0].name })
+        : pair.held
+          ? t('fleetPairs.deleteBlocked.held')
+          : null,
+    [t],
+  );
+
+  // Databases, edited inside the detail card.
+  const [draft, setDraft] = useState<DbDraft | null>(null);
+  const [editingFor, setEditingFor] = useState<string | null>(null);
+  const [dbErrors, setDbErrors] = useState<Record<PairSide, boolean>>({ main: false, backup: false });
+  const [saving, setSaving] = useState(false);
+  const editing = !!selected && editingFor === selected.id && draft !== null;
+  const beginEdit = (pair: FleetPair) => {
+    setDraft({ main: pair.main_db?.url ?? '', backup: pair.backup_db?.url ?? '' });
+    setDbErrors({ main: false, backup: false });
+    setEditingFor(pair.id);
+  };
+  const cancelEdit = () => {
+    setEditingFor(null);
+    setDraft(null);
+  };
+  const save = async () => {
+    if (!selected || !draft) return;
+    const errors = { main: !isDatabaseUrl(draft.main), backup: !isDatabaseUrl(draft.backup) };
+    setDbErrors(errors);
+    if (errors.main || errors.backup) return;
+    setSaving(true);
+    try {
+      replace(await apiClient.put<FleetPair>(`/fleet-pairs/${selected.id}/databases`, databaseBody(draft)));
+      cancelEdit();
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) {
+        dispatch(notificationEnqueued(t('fleetPairs.gone'), 'warning'));
+        cancelEdit();
+        void load();
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // Adding.
+  const [adding, setAdding] = useState(false);
+  const [add, setAdd] = useState({ name: '', main: '', backup: '' });
+  const [addBusy, setAddBusy] = useState(false);
+  const [nameTaken, setNameTaken] = useState(false);
+  const sameHosts = sameHost(add.main, add.backup);
+  const addReady = !!add.name.trim() && !!add.main.trim() && !!add.backup.trim() && !sameHosts;
+  const openAdd = () => {
+    cancelEdit();
+    setAdd({ name: '', main: '', backup: '' });
+    setNameTaken(false);
+    setAdding(true);
+  };
+  const submitAdd = async () => {
+    if (!addReady) return;
+    setAddBusy(true);
+    try {
+      const pair = await apiClient.post<FleetPair>('/fleet-pairs', {
+        name: add.name.trim(),
+        main_host: add.main.trim(),
+        backup_host: add.backup.trim(),
+      });
+      setPairs((prev) => [...prev, pair].sort((a, b) => a.name.localeCompare(b.name)));
+      setAdding(false);
+      select(pair.id);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409) setNameTaken(true);
+    } finally {
+      setAddBusy(false);
+    }
+  };
+
+  // Removing.
+  const [deleting, setDeleting] = useState<FleetPair | null>(null);
+  const [removing, setRemoving] = useState(false);
+  const confirmDelete = async () => {
+    if (!deleting) return;
+    setRemoving(true);
+    try {
+      await apiClient.del(`/fleet-pairs/${deleting.id}`);
+      setPairs((prev) => prev.filter((p) => p.id !== deleting.id));
+      if (editingFor === deleting.id) cancelEdit();
+    } catch (error) {
+      // A solution saved or a fleet took the lease since the list was read: read it again so the
+      // row says why.
+      if (error instanceof ApiError && error.status === 409) {
+        dispatch(notificationEnqueued(t('fleetPairs.deleteRefused'), 'warning'));
+        void load();
+      }
+    } finally {
+      setRemoving(false);
+      setDeleting(null);
+    }
+  };
+
+  const columns: GridColDef<FleetPair>[] = useMemo(
+    () => [
+      // The list fits its fixed width with the row actions; the generation, which tells no pair from
+      // another, is read in the detail.
+      { field: 'name', headerName: t('fleetPairs.columns.name'), flex: 1, minWidth: 88 },
+      {
+        field: 'main_host',
+        headerName: t('fleetPairs.columns.hosts'),
+        flex: 1.1,
+        minWidth: 104,
+        sortable: false,
+        renderCell: ({ row }) => (
+          <Stack
+            justifyContent="center"
+            sx={{ height: '100%', minWidth: 0, fontFamily: MONO_FONT, fontSize: fs.help, lineHeight: 1.35 }}
+          >
+            <Typography noWrap sx={{ font: 'inherit', fontWeight: 600 }}>
+              {row.main_host}
+            </Typography>
+            <Typography noWrap sx={{ font: 'inherit', color: 'text.secondary' }}>
+              {row.backup_host}
+            </Typography>
+          </Stack>
+        ),
+      },
+      {
+        field: 'holder_host',
+        headerName: t('fleetPairs.columns.holder'),
+        flex: 1.1,
+        minWidth: 104,
+        sortable: false,
+        renderCell: ({ row }) => <Holder pair={row} />,
+      },
+      {
+        field: 'standby_db',
+        headerName: t('fleetPairs.columns.standbyDb'),
+        width: 82,
+        sortable: false,
+        renderCell: ({ row }) => <StandbyChip state={row.standby_db} />,
+      },
+    ],
+    [t],
+  );
+
+  return (
+    <Box sx={{ px: 3.5, py: 2, height: '100%', boxSizing: 'border-box' }}>
+      <MasterDetailLayout
+        placeholder={{ title: t('fleetPairs.detail.placeholderTitle') }}
+        list={
+          <CrudTable
+            title={t('fleetPairs.title')}
+            titleAdornment={<PageGuide page="fleetPairs" />}
+            titleBadge={pairs.length}
+            fillHeight
+            columns={columns as GridColDef[]}
+            rows={pairs}
+            loading={loading}
+            onRowClick={toggle}
+            selectedRowId={selectedId}
+            emptyTitle={t('fleetPairs.empty')}
+            onAdd={canWrite ? openAdd : undefined}
+            onDelete={
+              canWrite
+                ? (id) => {
+                    const pair = pairs.find((p) => p.id === id);
+                    if (pair) setDeleting(pair);
+                  }
+                : undefined
+            }
+            deleteBlockedReason={(row) => deleteBlocked(row as FleetPair)}
+          />
+        }
+        detail={
+          selected ? (
+            <Box data-fleet-pair-detail sx={{ height: '100%', minHeight: 0 }}>
+              <MasterDetailShell
+                title={selected.name}
+                titleAdornment={<StandbyChip state={selected.standby_db} labelled />}
+                editing={editing}
+                onEdit={canWrite ? () => beginEdit(selected) : undefined}
+                attributes={[
+                  { label: t('fleetPairs.detail.holder'), value: <Holder pair={selected} last /> },
+                  { label: t('fleetPairs.detail.generation'), value: String(selected.generation) },
+                ]}
+                footer={editing ? <EditToggleBar onCancel={cancelEdit} onSave={() => void save()} saving={saving} /> : undefined}
+              >
+                <Stack spacing={2}>
+                  <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 1.5 }}>
+                    {(['main', 'backup'] as const).map((side) => (
+                      <SideCard
+                        key={side}
+                        pair={selected}
+                        side={side}
+                        draft={editing ? draft[side] : undefined}
+                        error={dbErrors[side]}
+                        onDraft={(value) => {
+                          setDraft((prev) => (prev ? { ...prev, [side]: value } : prev));
+                          setDbErrors((prev) => ({ ...prev, [side]: false }));
+                        }}
+                      />
+                    ))}
+                  </Box>
+                  <Stack spacing={0.75} data-pair-users>
+                    <Typography sx={{ fontSize: fs.body, fontWeight: 600, color: 'text.secondary' }}>
+                      {t('fleetPairs.detail.usedBy')}
+                    </Typography>
+                    {selected.used_by.length === 0 ? (
+                      <Typography sx={{ fontSize: fs.body, color: 'probe.textFaint' }}>{t('fleetPairs.detail.none')}</Typography>
+                    ) : (
+                      <Stack direction="row" useFlexGap sx={{ flexWrap: 'wrap', columnGap: 1.5, rowGap: 0.5 }}>
+                        {selected.used_by.map((user) => (
+                          <Link key={user.id} component={RouterLink} to={`/solutions/${user.id}`} underline="hover" sx={{ fontSize: fs.body }}>
+                            {user.name}
+                          </Link>
+                        ))}
+                      </Stack>
+                    )}
+                  </Stack>
+                </Stack>
+              </MasterDetailShell>
+            </Box>
+          ) : null
+        }
+      />
+
+      <FormDialogFrame
+        open={adding}
+        title={t('fleetPairs.add.title')}
+        onSubmit={(e) => {
+          e.preventDefault();
+          void submitAdd();
+        }}
+        onClose={() => setAdding(false)}
+        busy={addBusy}
+        submitLabel={t('fleetPairs.add.submit')}
+        submitDisabled={!addReady}
+        narrow
+      >
+        <TextField
+          label={t('fleetPairs.add.name')}
+          required
+          autoFocus
+          value={add.name}
+          error={nameTaken}
+          helperText={nameTaken ? t('fleetPairs.add.nameTaken') : undefined}
+          onChange={(e) => {
+            setAdd({ ...add, name: e.target.value });
+            setNameTaken(false);
+          }}
+        />
+        <TextField
+          label={t('fleetPairs.add.mainHost')}
+          required
+          value={add.main}
+          onChange={(e) => setAdd({ ...add, main: e.target.value })}
+          slotProps={{ htmlInput: { spellCheck: false, style: { fontFamily: MONO_FONT } } }}
+        />
+        <TextField
+          label={t('fleetPairs.add.backupHost')}
+          required
+          value={add.backup}
+          error={sameHosts}
+          helperText={sameHosts ? t('fleetPairs.add.sameHost') : undefined}
+          onChange={(e) => setAdd({ ...add, backup: e.target.value })}
+          slotProps={{ htmlInput: { spellCheck: false, style: { fontFamily: MONO_FONT } } }}
+        />
+      </FormDialogFrame>
+
+      <ConfirmDeleteDialog
+        open={deleting !== null}
+        targetName={deleting?.name ?? ''}
+        onConfirm={() => void confirmDelete()}
+        onClose={() => setDeleting(null)}
+        deleting={removing}
+      />
+    </Box>
+  );
+}
+
+/**
+ * Who holds the lease, by role and host. With `last`, a pair nobody holds also names who held it
+ * last, which is where it starts again.
+ */
+function Holder({ pair, last = false }: { pair: FleetPair; last?: boolean }) {
+  const { t } = useTranslation('solution');
+  const holder = holderOf(pair);
+  if (holder.side === null) {
+    return (
+      <Typography noWrap sx={{ fontSize: fs.body, color: 'probe.textFaint', lineHeight: 'inherit', alignSelf: 'center' }}>
+        {last && holder.lastHost ? t('fleetPairs.holder.noneLast', { host: holder.lastHost }) : t('fleetPairs.holder.none')}
+      </Typography>
+    );
+  }
+  return (
+    <Typography noWrap sx={{ fontSize: fs.body, fontWeight: 600, lineHeight: 'inherit', alignSelf: 'center' }}>
+      {t(`fleetPairs.holder.${holder.side}`, { host: holder.host })}
+    </Typography>
+  );
+}
+
+/**
+ * How the holder last reported the other host's database. Only a synchronous standby takes over on
+ * its own, so "behind" is the one that warns; the word always stands with the colour. The warning
+ * icon shows only in the labelled form: the list column is too narrow for it and the word.
+ */
+function StandbyChip({ state, labelled = false }: { state: string; labelled?: boolean }) {
+  const { t } = useTranslation('solution');
+  const known = standbyOf(state);
+  const word = t(`fleetPairs.standby.${known}`);
+  return (
+    <Chip
+      size="small"
+      variant="outlined"
+      color={known === 'synchronous' ? 'success' : known === 'behind' ? 'warning' : 'default'}
+      icon={labelled && known === 'behind' ? <WarningAmber /> : undefined}
+      label={labelled ? t('fleetPairs.standby.labelled', { state: word }) : word}
+      title={t('fleetPairs.standby.hint')}
+    />
+  );
+}
+
+/** One host of the pair: its install, whether it holds the lease and its ledger database. */
+function SideCard({
+  pair,
+  side,
+  draft,
+  error,
+  onDraft,
+}: {
+  pair: FleetPair;
+  side: PairSide;
+  /** The database URL being edited; `undefined` reads. */
+  draft: string | undefined;
+  error: boolean;
+  onDraft: (value: string) => void;
+}) {
+  const { t } = useTranslation('solution');
+  const host = side === 'main' ? pair.main_host : pair.backup_host;
+  const install = side === 'main' ? pair.main_install_id : pair.backup_install_id;
+  const db = side === 'main' ? pair.main_db : pair.backup_db;
+  const holds = holderOf(pair).side === side;
+  const mono = { fontFamily: MONO_FONT, fontSize: fs.help, overflowWrap: 'anywhere' } as const;
+  return (
+    <Stack
+      data-pair-side={side}
+      spacing={1.25}
+      sx={{ p: 1.5, border: 1, borderColor: 'divider', borderRadius: 1, minWidth: 0 }}
+    >
+      <Stack direction="row" alignItems="center" spacing={1}>
+        <Typography sx={{ fontSize: fs.body, fontWeight: 600 }}>{t(`fleetPairs.side.${side}`)}</Typography>
+        {holds && <Chip size="small" color="primary" label={t('fleetPairs.detail.holds')} />}
+      </Stack>
+      <Box sx={{ display: 'grid', gridTemplateColumns: '72px minmax(0, 1fr)', columnGap: 1.5, rowGap: 1, alignItems: 'center' }}>
+        <Typography sx={{ fontSize: fs.help, color: 'text.secondary' }}>{t('fleetPairs.detail.host')}</Typography>
+        <Typography sx={{ ...mono, fontWeight: 600 }}>{host}</Typography>
+        <Typography sx={{ fontSize: fs.help, color: 'text.secondary' }}>{t('fleetPairs.detail.install')}</Typography>
+        <Typography data-pair-install sx={{ ...mono, color: install ? 'text.primary' : 'probe.textFaint' }}>
+          {install ?? t('fleetPairs.detail.none')}
+        </Typography>
+        <Typography sx={{ fontSize: fs.help, color: 'text.secondary' }}>{t('fleetPairs.detail.db')}</Typography>
+        {draft === undefined ? (
+          <Typography data-pair-db sx={{ ...mono, color: db ? 'text.primary' : 'probe.textFaint' }}>
+            {db?.url ?? '—'}
+          </Typography>
+        ) : (
+          <TextField
+            size="small"
+            fullWidth
+            value={draft}
+            error={error}
+            helperText={error ? t('fleetPairs.detail.dbInvalid') : undefined}
+            placeholder="postgres://"
+            onChange={(e) => onDraft(e.target.value)}
+            slotProps={{
+              htmlInput: {
+                'aria-label': t(`fleetPairs.detail.dbLabel.${side}`),
+                spellCheck: false,
+                style: { fontFamily: MONO_FONT, fontSize: fs.help },
+              },
+            }}
+          />
+        )}
+      </Box>
+    </Stack>
+  );
+}
