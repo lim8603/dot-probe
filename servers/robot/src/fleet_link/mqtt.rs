@@ -458,6 +458,15 @@ impl EndingMark {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Run once by [`Seat::report`] between queuing a frame and marking it, for a
+    /// test to bring what may happen there about, such as the event loop on the
+    /// next broker.
+    static AFTER_QUEUED: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 /// The alarms the state frames answer for beyond those standing, which reach the
 /// link through the control loop and the bridge cycles after the safety loop
 /// raised them.
@@ -564,16 +573,21 @@ impl Seat {
     /// connection's packets in the order they came, so the mark's acknowledgement
     /// follows the frame's arrival. One that cannot be queued is tried again on the
     /// next frame.
-    fn mark_ending(&self, robot: Uuid) {
-        let now = self.connection();
+    ///
+    /// `queued_on` is the connection numbered before the frame was queued, not as
+    /// it is marked: a new clean session in between drops the frame, and a mark
+    /// held for the new connection would let its broker answer for a frame it
+    /// never had. A mark for an earlier connection is never answered, and the new
+    /// connection's next frame is marked anew.
+    fn mark_ending(&self, robot: Uuid, queued_on: u64) {
         let mut mark = lock(&self.ending);
-        if !mark.holds_on(now)
+        if !mark.holds_on(queued_on)
             && self
                 .client
                 .try_subscribe(ending_topic(robot), QoS::AtMostOnce)
                 .is_ok()
         {
-            *mark = EndingMark::Marked(now);
+            *mark = EndingMark::Marked(queued_on);
         }
     }
 
@@ -748,6 +762,7 @@ impl Seat {
                 on.map
             );
         }
+        let queued_on = self.connection();
         let sent = *self.up.borrow()
             && self
                 .client
@@ -758,6 +773,8 @@ impl Seat {
                     frame.encode_to_vec(),
                 )
                 .is_ok();
+        #[cfg(test)]
+        AFTER_QUEUED.with_borrow_mut(|hook| hook.take().map(|hook| hook()));
         if sent {
             let now = Instant::now();
             let unsent = std::mem::replace(&mut held.unsent, ActiveAlarms::NONE);
@@ -777,7 +794,7 @@ impl Seat {
                 held.refusals_sent.push_back((now, refusals));
             }
             if frame.ending_for_system_reset {
-                self.mark_ending(link.robot_id());
+                self.mark_ending(link.robot_id(), queued_on);
             }
             *lock(&self.last_sent) = Some(frame);
         }

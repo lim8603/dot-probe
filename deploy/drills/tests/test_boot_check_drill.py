@@ -179,6 +179,11 @@ class SelfTestFailsTest(unittest.TestCase):
     def test_the_alarm_below_critical_does_not_pass(self):
         self.assertTrue(verdict(frame([("SAFETY_SELF_TEST_FAILED", "Warning")], self.FAILED_STEP)))
 
+    def test_the_alarm_below_critical_before_it_turns_critical_does_not_pass(self):
+        self.assertTrue(verdict(frame([("SAFETY_SELF_TEST_FAILED", "Warning")], self.FAILED_STEP),
+                                frame([("SAFETY_SELF_TEST_FAILED", "Critical"), ("CRITICAL_FAULT", "Critical")],
+                                      self.FAILED_STEP)))
+
 
 UNCONFIRMED_STEP = [{"item": "BrakeReleaseTest", "state": "Unconfirmed", "code": "BRAKE_REENGAGE_UNCONFIRMED"}]
 
@@ -225,6 +230,11 @@ class BrakeUnconfirmedTest(unittest.TestCase):
 
     def test_the_warning_at_another_grade_fails(self):
         self.assertTrue(brake_verdict(drive(warning_until=6, grade="Caution")))
+
+    def test_the_warning_at_another_grade_when_it_drives_away_fails(self):
+        frames = drive(warning_until=6, grade="Caution")
+        frames[5]["alarms"][0]["grade"] = "Warning"
+        self.assertTrue(brake_verdict(frames))
 
 
 if __name__ == "__main__":

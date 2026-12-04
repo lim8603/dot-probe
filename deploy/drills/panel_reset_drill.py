@@ -41,7 +41,7 @@ from pathlib import Path
 
 from boot_check_drill import close
 from drive_limits_drill import FLEET_HTTP, http, token
-from pio_step_drill import Stream
+from pio_step_drill import Stream, entry
 from robot_sim_orders import grpc
 
 REPO = Path(__file__).resolve().parents[2]
@@ -74,14 +74,16 @@ class Fleet:
         self.frames: dict[str, dict] = {}
         self.ids: dict[str, str] = {}
         self.standing: dict[str, dict[str, dict]] = {}
-        # (s since the start, code, robot id, variant), in the order noted.
-        self.notes: list[tuple[float, str, str, str | None]] = []
+        # (s since the start when read, code, robot id, variant, stream entry), in
+        # the order noted. The read time only tells the log; what came before a
+        # press is told by the entry, as a note read late was still added early.
+        self.notes: list[tuple[float, str, str, str | None, str]] = []
 
     def now(self) -> float:
         return time.monotonic() - self.started
 
     def read(self) -> None:
-        for record in self.stream.frames():
+        for at, record in self.stream.records():
             if "robots" in record:
                 for robot in record["robots"]:
                     self.frames[robot.get("serial_number")] = robot
@@ -91,7 +93,7 @@ class Fleet:
                     self.standing.setdefault(alarm.get("source"), {})[alarm.get("code")] = alarm
             elif record.get("type") == "AlarmRaised" and record.get("alarm_code") in (REFUSED, TAKEN):
                 variant = (record.get("params") or {}).get("variant")
-                self.notes.append((self.now(), record["alarm_code"], record.get("source"), variant))
+                self.notes.append((self.now(), record["alarm_code"], record.get("source"), variant, at))
                 print(f"{self.now():6.1f} s  noted {record['alarm_code']} {variant or ''} for {record.get('source')}")
 
     def until(self, holds, within: float) -> bool:
@@ -104,28 +106,31 @@ class Fleet:
             time.sleep(0.2)
         return False
 
-    def noted(self, code: str, serial: str, variant: str | None = None, since: float = 0.0) -> list[float]:
-        """When `code` was noted for `serial` (with `variant`, when given), from
-        `since` s on."""
+    def noted(self, code: str, serial: str, variant: str | None = None, since: str = "0-0") -> list[float]:
+        """When `code` was noted for `serial` (with `variant`, when given), in the
+        stream after entry `since`."""
         robot = self.ids.get(serial)
-        return [at for at, c, source, v in self.notes
-                if c == code and source == robot and (variant is None or v == variant) and at >= since]
+        return [at for at, c, source, v, added in self.notes
+                if c == code and source == robot and (variant is None or v == variant)
+                and entry(added) > entry(since)]
 
 
-def judge_notes(notes: list[tuple[float, str, str, str | None]], ids: dict[str, str],
-                pressed: dict[str, float]) -> list[str]:
-    """What failed in the fleet's timeline `notes` (s, code, robot id, variant), none
-    when it holds exactly [`EXPECTED`], each once and each refusal from the press
-    that asked for it on (`pressed`, s by reason). `ids` names each serial's robot."""
+def judge_notes(notes: list[tuple[float, str, str, str | None, str]], ids: dict[str, str],
+                pressed: dict[str, str]) -> list[str]:
+    """What failed in the fleet's timeline `notes` (s read, code, robot id, variant,
+    stream entry), none when it holds exactly [`EXPECTED`], each once and each
+    refusal added to the stream after the press that asked for it (`pressed`, the
+    stream's newest entry as the press began, by reason). `ids` names each serial's
+    robot."""
     serial_of = {robot: serial for serial, robot in ids.items()}
     failed = []
     counted: dict[tuple, int] = {}
-    for at, code, source, variant in notes:
+    for at, code, source, variant, added in notes:
         key = (code, serial_of.get(source, source), variant)
         if key not in EXPECTED:
             failed.append(f"{code} {variant or ''} for {key[1]} at {at:.1f} s: no scene asked for it")
-        elif code == REFUSED and at < pressed.get(variant, float("inf")):
-            failed.append(f"{code} {variant} for {key[1]} at {at:.1f} s, before its press")
+        elif code == REFUSED and (variant not in pressed or entry(added) <= entry(pressed[variant])):
+            failed.append(f"{code} {variant} for {key[1]} read at {at:.1f} s, added to the stream before its press")
         else:
             counted[key] = counted.get(key, 0) + 1
     for key in EXPECTED:
@@ -157,8 +162,11 @@ def run_robot_of_its_own() -> subprocess.Popen:
     return subprocess.Popen([str(ROBOT_SERVER), str(model)], env=env, stdout=log, stderr=subprocess.STDOUT)
 
 
-def hold_reset(fleet: Fleet, serial: str) -> None:
-    """Holds `serial`'s panel button for [`HELD_S`] through robot-sim and lets it go."""
+def hold_reset(fleet: Fleet, serial: str, reason: str, pressed: dict) -> None:
+    """Holds `serial`'s panel button for [`HELD_S`] through robot-sim and lets it go,
+    noting in `pressed` the stream's newest entry as the press began, by the `reason`
+    it is to be refused for."""
+    pressed[reason] = fleet.stream.newest()
     http("POST", f"{ROBOT_SIM}/robots/{fleet.ids[serial]}/reset?held_s={HELD_S}", token())
     print(f"{fleet.now():6.1f} s  {serial}'s reset button held {HELD_S} s and let go")
 
@@ -173,8 +181,9 @@ def main() -> int:
     robot = run_robot_of_its_own()
     print(f"{fleet.now():6.1f} s  {C1} started as a robot server of its own (pid {robot.pid})")
     orders: list[str] = []
-    # When each press of CONDUIT-02's began, by the reason it is to be refused for.
-    pressed: dict[str, float] = {}
+    # The stream's newest entry as each press of CONDUIT-02's began, by the reason
+    # it is to be refused for.
+    pressed: dict[str, str] = {}
     try:
         idle = lambda: (fleet.frames.get(C2, {}).get("run_state") == "Idle"  # noqa: E731
                         and not fleet.frames[C2].get("current_task"))
@@ -183,8 +192,7 @@ def main() -> int:
             return 1
 
         # (2) Idle in automatic, nothing to recover.
-        pressed[AUTOMATIC] = fleet.now()
-        hold_reset(fleet, C2)
+        hold_reset(fleet, C2, AUTOMATIC, pressed)
         if not fleet.until(lambda: fleet.noted(REFUSED, C2, AUTOMATIC, pressed[AUTOMATIC]), 15):
             failed.append("(2) no refusal for automatic with nothing to recover")
 
@@ -203,8 +211,7 @@ def main() -> int:
             if not fleet.until(moving, 60):
                 failed.append(f"(1) {C2} never drove: {fleet.frames.get(C2)}")
             else:
-                pressed["moving"] = fleet.now()
-                hold_reset(fleet, C2)
+                hold_reset(fleet, C2, "moving", pressed)
                 if not fleet.until(lambda: fleet.noted(REFUSED, C2, "moving", pressed["moving"]), 15):
                     failed.append("(1) no refusal for moving")
 

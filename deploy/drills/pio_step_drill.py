@@ -86,7 +86,7 @@ class Stream:
     """The fleet's frames from where the stream stood when made, in order."""
 
     def __init__(self):
-        self.last = self._newest() or "0-0"
+        self.last = self.newest()
 
     @staticmethod
     def _range(*args: str) -> list[str]:
@@ -95,12 +95,14 @@ class Stream:
             capture_output=True, text=True, encoding="utf-8", errors="replace", check=True)
         return out.stdout.splitlines()
 
-    def _newest(self) -> str | None:
+    def newest(self) -> str:
+        """The entry the stream holds last, as Redis numbered it: what the fleet
+        adds from now on comes after it, read or not."""
         lines = self._range("XREVRANGE", STREAM, "+", "-", "COUNT", "1")
-        return lines[0].strip() if lines else None
+        return lines[0].strip() if lines else "0-0"
 
-    def frames(self) -> list[dict]:
-        """Every frame since the last call."""
+    def records(self) -> list[tuple[str, dict]]:
+        """Every record since the last call, each with its entry."""
         found = []
         lines = self._range("XRANGE", STREAM, f"({self.last}", "+", "COUNT", "2000")
         for i, line in enumerate(lines):
@@ -108,8 +110,18 @@ class Stream:
             if re.fullmatch(r"\d+-\d+", line):
                 self.last = line
             elif line == "payload" and i + 1 < len(lines) and lines[i + 1].startswith("{"):
-                found.append(json.loads(lines[i + 1]))
+                found.append((self.last, json.loads(lines[i + 1])))
         return found
+
+    def frames(self) -> list[dict]:
+        """Every record since the last call."""
+        return [record for _, record in self.records()]
+
+
+def entry(id_: str) -> tuple[int, int]:
+    """A stream entry's place, ordered as the stream ordered its entries."""
+    ms, seq = id_.split("-")
+    return int(ms), int(seq)
 
 
 class Watch:

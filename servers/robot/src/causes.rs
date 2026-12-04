@@ -32,6 +32,11 @@ use crate::factory::DeviceRole;
 /// and well short of the long press that would ask for a system reset.
 pub const RESET_PRESS: Duration = Duration::from_millis(300);
 
+/// How long a press, let go, waits for the panel to read its release: many of the
+/// panel's cycles. A panel not read in that time is not being read, and the next
+/// press finds the button busy instead.
+const RELEASE_READ_WITHIN: Duration = Duration::from_secs(1);
+
 /// A cause inside a robot's body.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Cause {
@@ -651,18 +656,31 @@ impl CauseBoard {
     /// held past the panel's long press, the release asks for a system reset. Given
     /// up before its time, the press lets the button go then.
     ///
+    /// Returns once the panel has read the button let go, so a press made next is
+    /// one of its own, not this one held on; a panel not read within
+    /// [`RELEASE_READ_WITHIN`] leaves the next press busy.
+    ///
     /// # Errors
     /// [`CauseError::NoDevice`] when the robot's model has no system panel;
-    /// [`CauseError::Busy`] while another press holds the button.
+    /// [`CauseError::Busy`] while another press holds the button or the panel has yet
+    /// to read the last one let go.
     pub async fn reset_held(&self, held: Duration) -> Result<(), CauseError> {
         let button = self.causes.panel.as_ref().ok_or_else(|| {
             CauseError::NoDevice("the robot's model has no system panel to reset at".into())
         })?;
         let press = button.press().ok_or_else(|| {
-            CauseError::Busy("another press holds the panel's reset button".into())
+            CauseError::Busy(
+                "another press holds the panel's reset button, or the panel has yet to read \
+                 the last one let go"
+                    .into(),
+            )
         })?;
         tokio::time::sleep(held).await;
         drop(press);
+        let deadline = tokio::time::Instant::now() + RELEASE_READ_WITHIN;
+        while button.release_unread() && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
         Ok(())
     }
 
@@ -1069,6 +1087,22 @@ type = "virtual_indicator"
         assert!(
             system_reset_asked(&mut events).await.is_none(),
             "the short press asked for none"
+        );
+    }
+
+    /// Two short presses one after the other are two short presses: the second is
+    /// not made before the panel has read the first let go, so the two are never read
+    /// as one held past the long press.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn two_short_presses_one_after_the_other_ask_for_no_system_reset() {
+        let (process, board) = robot_of(&panel_model(""));
+        settled(&process).await;
+        let mut events = process.async_handle.subscribe_events();
+        board.reset_held(Duration::from_millis(700)).await.unwrap();
+        board.reset_held(Duration::from_millis(700)).await.unwrap();
+        assert!(
+            system_reset_asked(&mut events).await.is_none(),
+            "neither press was a long one"
         );
     }
 
