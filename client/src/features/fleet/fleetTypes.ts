@@ -16,7 +16,7 @@ export type PoseSource = 'live' | 'seed' | 'unknown';
 /** Roster status, decided by the server (`roster_status` in `wire.rs`); the client only displays it. */
 export type RobotStatus = components['schemas']['RobotStatus'];
 
-const ROBOT_STATUSES: readonly RobotStatus[] = ['Ready', 'Working', 'Charging', 'Fault', 'Offline'];
+const ROBOT_STATUSES: readonly RobotStatus[] = ['Ready', 'Working', 'Charging', 'Fault', 'Offline', 'Starting'];
 
 /**
  * Passes known roster status strings and maps anything else to null (unknown).

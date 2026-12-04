@@ -1355,13 +1355,18 @@ test('monitor - a robot checking itself is marked in the roster, and its popup s
   const live = await seedLiveSolution(request, cleanup);
   await mockFleetSocket(
     page,
-    frame({ robots: [{ ...READY_ROBOT, ...INSIDE_SITE, self_check: BOOT_CHECK_RUNNING }, FAULT_ROBOT] }),
+    frame({
+      robots: [{ ...READY_ROBOT, ...INSIDE_SITE, status: 'Starting', self_check: BOOT_CHECK_RUNNING }, FAULT_ROBOT],
+    }),
   );
   await page.goto('/fleet');
   await pickLive(page, live.name);
 
   await page.locator('[data-chip="robot"]').click();
   const row = page.getByRole('option').filter({ hasText: READY_ROBOT.serial_number });
+  // Still booting, it takes no work: its status says so, never "ready".
+  await expect(row).toContainText(ko.status.Starting);
+  await expect(row).not.toContainText(ko.status.Ready);
   await expect(row.locator('[data-roster-self-check]')).toHaveText(ko.selfCheck.chip);
   // A robot that sends no check carries no chip.
   const other = page.getByRole('option').filter({ hasText: FAULT_ROBOT.serial_number });
