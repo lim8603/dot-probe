@@ -2362,6 +2362,57 @@ fn a_frame_ending_for_a_system_reset_frees_the_end_once_the_broker_has_it() {
     runtime.block_on(process.shutdown()).unwrap();
 }
 
+/// A frame ending for a system reset queued on one connection and marked once the
+/// event loop is on the next: a clean session drops what the last one had not
+/// written, so the next broker may answer the mark without ever having the frame.
+/// The mark holds for the connection the frame was queued on, and the next
+/// connection's frame is marked anew.
+#[test]
+fn a_frame_queued_before_a_new_connection_is_not_told_by_that_connections_mark() {
+    use rumqttc::{Packet, QoS, SubAck, SubscribeReasonCode};
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let robot_id = Uuid::new_v4();
+    let (process, link) = {
+        let _inside = runtime.enter();
+        process_and_link(robot_id, None, |_| {})
+    };
+    runtime
+        .block_on(process.send_command(ControlCommand::Initialize))
+        .unwrap();
+    started(&runtime, &process);
+    let (seat, mut eventloop) = queued_seat(link, &process, 64);
+    let told = || *seat.feed.ending_told.borrow();
+    let mark_answered = || {
+        Packet::SubAck(SubAck::new(
+            2,
+            vec![SubscribeReasonCode::Success(QoS::AtMostOnce)],
+        ))
+    };
+    seat.feed
+        .ending_for_system_reset
+        .store(true, std::sync::atomic::Ordering::Release);
+
+    let next = Arc::clone(&seat);
+    super::AFTER_QUEUED.with_borrow_mut(|hook| *hook = Some(Box::new(move || next.connected())));
+    seat.report();
+    // The new clean session drops the frame; the mark goes out on it all the same.
+    assert_eq!(published_frames(&mut eventloop, robot_id).len(), 1);
+    seat.acknowledged(&mark_answered(), 0);
+    assert!(
+        !told(),
+        "the next broker answered a mark for a frame it never had"
+    );
+
+    seat.report();
+    assert_eq!(published_frames(&mut eventloop, robot_id).len(), 1);
+    seat.acknowledged(&mark_answered(), 0);
+    assert!(
+        told(),
+        "the next connection's own frame is marked and answered"
+    );
+    runtime.block_on(process.shutdown()).unwrap();
+}
+
 /// On a broker, a robot ending for a system reset is freed to end once the broker
 /// has the frame saying so, and the fleet hears it.
 #[test]
