@@ -24,7 +24,7 @@ import { apiClient } from '../../api/client';
 import type { components } from '../../api/types';
 import { useAppDispatch } from '../../app/hooks';
 import RowIconButton from '../../components/CrudTable/RowIconButton';
-import { Cancel, CheckCircle, Dns, History, Refresh, WarningAmber } from '../../components/icons';
+import { Cancel, CheckCircle, Dns, HelpOutline, History, Refresh, WarningAmber } from '../../components/icons';
 import { MONO_FONT } from '../../theme/theme';
 import { fs } from '../../theme/tokens';
 import { localClock } from '../fleet/fleetRewind';
@@ -36,7 +36,8 @@ type HostClock = components['schemas']['HostClock'];
 type SyncRun = components['schemas']['SyncRun'];
 type SyncResult = components['schemas']['SyncResult'];
 
-const clockOf = (iso: string) => localClock(new Date(iso).getTime());
+/** A time not yet known, as a host never measured has, reads as a dash rather than the epoch. */
+const clockOf = (iso: string | null | undefined) => (iso ? localClock(new Date(iso).getTime()) : '—');
 
 /**
  * Every agent host's clock against this server's, with who keeps it and the sync actions
@@ -79,9 +80,13 @@ export default function HostClockTable({
   }, []);
 
   const hosts = clocks?.hosts ?? [];
-  const targets = hosts.filter((h) => h.clock_management === 'solution' && !h.solution_host);
+  // A sync-all sends no list, and the server takes every host it keeps, the time server first and
+  // hosts not measured yet included; only those handed to site IT stay out.
+  const managed = hosts.filter((h) => h.clock_management === 'solution');
   const excluded = hosts.filter((h) => h.clock_management === 'site_it');
   const latestFailed = latest ? latest.results.filter((r) => !r.ok).length : 0;
+  // A run with no end is still going, or ended without writing it; its results are not the whole.
+  const latestOpen = latest !== null && !latest.finished_at;
 
   const fail = (key: 'managementFailed' | 'syncFailed', error: unknown) => {
     const detail = error instanceof Error ? error.message : String(error);
@@ -128,16 +133,18 @@ export default function HostClockTable({
         </Typography>
         {latest && (
           <Button size="small" variant="text" onClick={() => setShowResult(true)} data-settings-sync-latest>
-            {latestFailed > 0
-              ? t('settings.clock.hosts.result.last', { count: latestFailed })
-              : t('settings.clock.hosts.result.lastOk')}
+            {latestOpen
+              ? t('settings.clock.hosts.result.lastRunning')
+              : latestFailed > 0
+                ? t('settings.clock.hosts.result.last', { count: latestFailed })
+                : t('settings.clock.hosts.result.lastOk')}
           </Button>
         )}
         {canWrite && (
           <Button
             variant="contained"
             startIcon={<Refresh />}
-            disabled={running || targets.length === 0}
+            disabled={running || managed.length === 0}
             onClick={() => setConfirm('all')}
           >
             {running ? t('settings.clock.hosts.syncing') : t('settings.clock.hosts.syncAll')}
@@ -205,7 +212,7 @@ export default function HostClockTable({
         <DialogContent>
           <Typography sx={{ fontSize: fs.body }}>
             {confirm === 'all'
-              ? t('settings.clock.hosts.confirm.allText', { count: targets.length })
+              ? t('settings.clock.hosts.confirm.allText')
               : t('settings.clock.hosts.confirm.oneText')}
           </Typography>
           {confirm === 'all' && excluded.length > 0 && (
@@ -249,7 +256,8 @@ function HostRow({
   const site = host.clock_management === 'site_it';
   const tone = host.stale ? 'text.secondary' : host.level === 'error' ? 'error.main' : host.level === 'warn' ? 'probe.warningText' : 'text.primary';
   const fault = timeFaultCode(host.time_role_error_code);
-  const roleError = fault ? t(`settings.clock.hosts.reason.${fault}`) : host.time_role_error;
+  // Site IT keeps the clock, so the host has no time role and a fault left from before is not current.
+  const roleError = site ? null : fault ? t(`settings.clock.hosts.reason.${fault}`) : host.time_role_error;
   const blocked = host.solution_host
     ? t('settings.clock.hosts.blockedServer')
     : site
@@ -279,13 +287,13 @@ function HostRow({
         align="right"
         sx={{ verticalAlign: 'top', fontSize: fs.body, fontWeight: 600, color: tone, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}
       >
-        {formatOffset(host.offset_ms)}
+        {host.offset_ms == null ? '—' : formatOffset(host.offset_ms)}
       </TableCell>
       <TableCell
         align="right"
         sx={{ verticalAlign: 'top', fontSize: fs.body, color: host.stale ? 'text.secondary' : 'text.primary', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}
       >
-        {`${Math.round(host.rtt_ms)} ms`}
+        {host.rtt_ms == null ? '—' : `${Math.round(host.rtt_ms)} ms`}
       </TableCell>
       <TableCell sx={{ verticalAlign: 'top', pl: 4 }}>
         <Typography
@@ -330,6 +338,7 @@ function HostRow({
       </TableCell>
       <TableCell
         align="right"
+        data-host-measured
         sx={{ verticalAlign: 'top', fontSize: fs.caption, color: host.stale ? 'probe.warningText' : 'text.secondary', fontVariantNumeric: 'tabular-nums' }}
       >
         {clockOf(host.measured_at)}
@@ -351,10 +360,19 @@ function HostRow({
 
 /**
  * The level, by icon and word as well as colour. A stale reading says "stale" with when the host
- * last answered, never its last level, which would look current.
+ * last answered, never its last level, which would look current. A host with no reading at all is
+ * also stale, but says "not measured yet" in a word of its own: it has never answered, so there
+ * is no last answer to date and nothing that once worked to look for.
  */
 function Level({ host }: { host: HostClock }) {
   const { t } = useTranslation('solution');
+  if (!host.measured_at) {
+    return (
+      <Tooltip title={t('settings.clock.hosts.unmeasuredHint')}>
+        <Chip size="small" variant="outlined" icon={<HelpOutline />} label={t('settings.clock.hosts.level.unmeasured')} />
+      </Tooltip>
+    );
+  }
   if (host.stale) {
     return (
       <Tooltip title={t('settings.clock.hosts.staleHint', { time: clockOf(host.measured_at) })}>
@@ -385,9 +403,11 @@ function Level({ host }: { host: HostClock }) {
           label={t(`settings.clock.hosts.level.${level}`)}
         />
       )}
-      <Typography sx={{ fontSize: fs.help, color: 'text.secondary', whiteSpace: 'nowrap' }}>
-        {t('settings.clock.hosts.since', { time: clockOf(host.level_since) })}
-      </Typography>
+      {host.level_since && (
+        <Typography sx={{ fontSize: fs.help, color: 'text.secondary', whiteSpace: 'nowrap' }}>
+          {t('settings.clock.hosts.since', { time: clockOf(host.level_since) })}
+        </Typography>
+      )}
     </Stack>
   );
 }
@@ -402,7 +422,7 @@ function SyncResultDialog({ open, run, onClose }: { open: boolean; run: SyncRun;
         <Stack direction="row" alignItems="baseline" spacing={1}>
           <span>{t('settings.clock.hosts.result.title')}</span>
           <Typography component="span" variant="caption" color="text.secondary">
-            {t('settings.clock.hosts.result.meta', {
+            {t(run.finished_at ? 'settings.clock.hosts.result.meta' : 'settings.clock.hosts.result.metaRunning', {
               time: clockOf(run.finished_at ?? run.started_at),
               ok,
               failed: run.results.length - ok,

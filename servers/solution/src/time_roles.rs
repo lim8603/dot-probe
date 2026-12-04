@@ -233,6 +233,10 @@ async fn push_roles_to(
         .filter(|h| only.is_none_or(|ids| ids.contains(&h.id)))
     {
         match role_for(&host, &source, &ntp_servers, server_host.as_deref()) {
+            // No role to take, so no fault left from taking one.
+            Ok(None) if host.time_role_error.is_some() => {
+                record_role(pool, host.id, None, None).await?;
+            }
             Ok(None) => {}
             Err(fault) => {
                 if host.time_role_error.as_deref() != Some(fault.detail.as_str()) {
@@ -385,34 +389,32 @@ pub async fn sync_all(
             .fetch_one(pool)
             .await?;
     let roles = push_roles_to(pool, true, only).await?;
-    let addresses: Vec<(Uuid, String, bool, Option<String>)> = sqlx::query_as(
-        "SELECT id, host_address, solution_host, agent_owner_token
-           FROM sw_instances WHERE id = ANY($1)",
-    )
-    .bind(roles.iter().map(|(id, _)| *id).collect::<Vec<_>>())
-    .fetch_all(pool)
-    .await?;
-
     let mut results: Vec<(Uuid, Result<pb::TimeReply, TimeFault>)> = Vec::new();
     for (id, fault) in &roles {
         if let Some(f) = fault {
             results.push((*id, Err(f.clone())));
         }
     }
-    let roles = &roles;
-    let ready = |server: bool| {
-        addresses
-            .iter()
-            .filter(move |(id, _, s, _)| {
-                *s == server && roles.iter().any(|(r, e)| r == id && e.is_none())
-            })
-            .cloned()
-            .collect::<Vec<_>>()
-    };
-    for group in [ready(true), ready(false)] {
+    let ready: Vec<Uuid> = roles
+        .iter()
+        .filter(|(_, fault)| fault.is_none())
+        .map(|(id, _)| *id)
+        .collect();
+    for server in [true, false] {
+        // Read again before each group: a host handed to the site's IT while the
+        // server's host resynced is only measured from then on (ADR-080).
+        let group: Vec<(Uuid, String, Option<String>)> = sqlx::query_as(
+            "SELECT id, host_address, agent_owner_token
+               FROM sw_instances
+              WHERE id = ANY($1) AND solution_host = $2 AND clock_management = 'solution'",
+        )
+        .bind(&ready)
+        .bind(server)
+        .fetch_all(pool)
+        .await?;
         let replies: Vec<_> =
             futures_util::stream::iter(group)
-                .map(|(id, address, _, token)| async move {
+                .map(|(id, address, token)| async move {
                     (id, resync(&address, token.as_deref()).await)
                 })
                 .buffer_unordered(PARALLEL)
@@ -426,7 +428,7 @@ pub async fn sync_all(
             Ok(r) => (
                 r.ok,
                 r.reason.clone(),
-                (!r.ok).then_some("agent_refused"),
+                refused(r).map(|f| f.code),
                 r.status.clone(),
             ),
             Err(f) => (false, f.detail.clone(), Some(f.code), None),
@@ -452,6 +454,12 @@ pub async fn sync_all(
         .execute(pool)
         .await?;
     run_by_id(pool, run).await?.ok_or(sqlx::Error::RowNotFound)
+}
+
+/// The fault in a reply the agent answered but did not carry out: its time
+/// service refused or did not settle. `None` when it went through.
+pub(crate) fn refused(reply: &pb::TimeReply) -> Option<TimeFault> {
+    (!reply.ok).then(|| TimeFault::new("agent_refused", reply.reason.clone()))
 }
 
 pub(crate) async fn resync(address: &str, token: Option<&str>) -> Result<pb::TimeReply, TimeFault> {
@@ -521,8 +529,27 @@ async fn run_by_id(pool: &PgPool, id: Uuid) -> Result<Option<SyncRun>, sqlx::Err
 
 #[cfg(test)]
 mod tests {
-    use super::{Host, Role, address_only, role_for};
+    use super::{Host, Role, address_only, refused, role_for};
+    use probe_proto::agent as pb;
     use uuid::Uuid;
+
+    #[test]
+    fn a_reply_the_agent_did_not_carry_out_is_a_refusal() {
+        let reply = |ok: bool| pb::TimeReply {
+            envelope: None,
+            ok,
+            reason: if ok {
+                String::new()
+            } else {
+                "chronyc failed".to_owned()
+            },
+            status: None,
+        };
+        assert_eq!(refused(&reply(true)), None);
+        let fault = refused(&reply(false)).expect("a refusal");
+        assert_eq!(fault.code, "agent_refused");
+        assert_eq!(fault.detail, "chronyc failed");
+    }
 
     fn host(server: bool, management: &str) -> Host {
         Host {

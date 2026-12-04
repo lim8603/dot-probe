@@ -18,7 +18,9 @@ import PageGuide from '../../components/layout/PageGuide';
 import { useAppDispatch } from '../../app/hooks';
 import { notificationEnqueued } from '../ui/uiSlice';
 import { usePermission } from '../auth/usePermission';
-import { type BatchKind, SETTING_KEYS, useSettings } from './useSettings';
+import { type BatchKind, type Setting, SETTING_KEYS, useSettings } from './useSettings';
+import { apiClient } from '../../api/client';
+import type { HostClocks } from './useHostClocks';
 import { useHostClocks } from './useHostClocks';
 import {
   type SettingsCategory,
@@ -124,6 +126,17 @@ export default function SettingsView() {
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       dispatch(notificationEnqueued(tc('crud.failed', { detail }), 'error'));
+      // A write the server took may have lost only its answer, so what failed is not known from here:
+      // the base becomes what the server holds, read again. Unread, it stays on the writes answered.
+      try {
+        const [rows, clocks] = await Promise.all([
+          apiClient.get<Setting[]>('/settings'),
+          apiClient.get<HostClocks>('/host-clocks'),
+        ]);
+        setBase(draftOf(Object.fromEntries(rows.map((r) => [r.key, r.value])), clocks));
+      } catch {
+        // The answered writes already moved the base.
+      }
     } finally {
       setBusy(false);
     }

@@ -281,8 +281,9 @@ test('the save after a cut one starts from what the cut one wrote', async ({ pag
 
 /**
  * The host clock table, on answers set here: the e2e database has no measured host. A stale
- * reading reads "stale", a time role fault reads by its code, site IT and the time server are left
- * out of syncing, and a sync-all shows its failures first.
+ * reading reads "stale", a host never measured reads so with empty reading cells, a time role fault
+ * reads by its code, site IT and the time server are left out of syncing, and a sync-all shows its
+ * failures first.
  */
 test('the host clock table words stale readings and fault codes, and syncs with a result', async ({ page }) => {
   const at = '2026-12-03T09:00:00Z';
@@ -315,7 +316,21 @@ test('the host clock table words stale readings and fault codes, and syncs with 
     }),
     host('r022', { robot_serial: 'SN-0022', offset_ms: -1500, level: 'warn' }),
     host('r018', { offset_ms: 12, stale: true }),
-    host('hq01', { host_kind: 'Server', clock_management: 'site_it', time_synced: false }),
+    // Handed to site IT after a time role fault: the fault is the server's role, no longer current.
+    host('hq01', { host_kind: 'Server', clock_management: 'site_it', time_synced: false, time_role_error: 'old', time_role_error_code: 'agent_unreachable' }),
+    // Approved but never answered: no reading at all, listed stale so its fault shows.
+    host('r031', {
+      time_synced: null,
+      time_source: null,
+      time_role_error: 'dial tcp: i/o timeout',
+      time_role_error_code: 'agent_unreachable',
+      offset_ms: null,
+      rtt_ms: null,
+      level: null,
+      level_since: null,
+      measured_at: null,
+      stale: true,
+    }),
   ];
   await page.route('**/api/v1/host-clocks', (route) =>
     route.fulfill({
@@ -353,11 +368,18 @@ test('the host clock table words stale readings and fault codes, and syncs with 
   // A stalled reading says so, and counts toward the badge with the warning.
   await expect(row('r018')).toContainText('낡음');
   await expect(row('r018')).not.toContainText('정상');
-  await expect(page.locator('[data-settings-clock-badge="warn"]')).toHaveText('2');
+  // A host never measured says so in a word of its own, its reading cells empty, not a zero or 1970.
+  await expect(row('r031')).toContainText('아직 재지 못함');
+  await expect(row('r031')).not.toContainText('낡음');
+  await expect(row('r031')).not.toContainText('ms');
+  await expect(row('r031').locator('[data-host-measured]')).toHaveText('—');
+  await expect(row('r031').locator('[data-host-role-error="agent_unreachable"]')).toBeVisible();
+  await expect(page.locator('[data-settings-clock-badge="warn"]')).toHaveText('3');
   // The fault is worded by its code; the server's words stay behind it.
   await expect(row('sol01').locator('[data-host-role-error="server_host_loopback"]')).toContainText('루프백');
   await expect(row('r022')).toContainText('−1,500 ms');
   await expect(row('hq01')).toContainText('미동기');
+  await expect(row('hq01').locator('[data-host-role-error]')).toHaveCount(0);
 
   // The time server and a site IT host are left out of syncing.
   await expect(row('sol01').getByRole('button', { name: '시간 서버 — 맞추는 대상이 아닙니다' })).toBeDisabled();
@@ -371,7 +393,10 @@ test('the host clock table words stale readings and fault codes, and syncs with 
   // Sync all: the confirm counts the hosts it sets and names the ones left out; the result puts the failure first.
   await table.getByRole('button', { name: '전체 동기화' }).click();
   const confirm = page.getByRole('dialog');
-  await expect(confirm).toContainText('호스트 2대의 시계를');
+  // An empty list asks the server for every host it keeps, the time server and hosts not yet measured
+  // included, so the confirm does not count the table's rows.
+  await expect(confirm).toContainText('이 서버가 관리하는 호스트 모두');
+  await expect(confirm).not.toContainText('호스트 2대');
   await expect(confirm).toContainText('현장 IT 관리 1대는 빠집니다 — hq01');
   await confirm.getByRole('button', { name: '동기화', exact: true }).click();
   const result = page.locator('[data-settings-sync-result]');
@@ -382,4 +407,67 @@ test('the host clock table words stale readings and fault codes, and syncs with 
   expect(syncBodies).toEqual([{ instance_ids: [] }]);
   await page.getByRole('button', { name: '닫기' }).click();
   await expect(table.getByRole('button', { name: '마지막 결과 · 실패 1' })).toBeVisible();
+});
+
+/** A sync still running, or one that never wrote its end, says so rather than "all succeeded". */
+test('a last sync that has not finished reads as not finished', async ({ page }) => {
+  await page.route('**/api/v1/host-clocks/sync/latest', (route) =>
+    route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({ id: '00000000-0000-4000-8000-00000000bbbb', started_at: '2026-12-03T09:00:00Z', finished_at: null, results: [] }),
+    }),
+  );
+  await page.goto('/settings?tab=clock');
+  const link = page.locator('[data-settings-sync-latest]');
+  await expect(link).toContainText('끝나지 않음');
+  await expect(link).not.toContainText('모두 성공');
+  await link.click();
+  await expect(page.getByRole('dialog')).toContainText('끝나지 않음');
+});
+
+/**
+ * A write the server took whose answer was lost reads as a failure in the browser. The next save
+ * must start from what the server holds, read again, not from the base before the cut save.
+ */
+test('a save whose answer was lost starts the next one from the server values', async ({ page, request }) => {
+  const token = await apiToken(request);
+  const auth = { headers: { Authorization: `Bearer ${token}` } };
+  const put = (key: string, value: unknown) => request.put(`/api/v1/settings/${key}`, { ...auth, data: { value } });
+  const read = async () => (await (await request.get('/api/v1/host-clocks', auth)).json()) as Clocks;
+  const restore = async () => {
+    await put('clock.warn_ms', 1000);
+    await put('clock.error_ms', 5000);
+  };
+  // The warning write reaches the server, and only its answer is cut.
+  let cut = true;
+  await page.route('**/api/v1/settings/clock.warn_ms', async (route) => {
+    if (route.request().method() === 'PUT' && cut) {
+      cut = false;
+      await route.fetch();
+      await route.abort('connectionreset');
+      return;
+    }
+    await route.continue();
+  });
+  await restore();
+  const save = page.getByRole('button', { name: '저장' });
+
+  try {
+    await page.goto('/settings?tab=clock');
+    const warn = page.getByRole('textbox', { name: '경고' });
+    const error = page.getByRole('textbox', { name: '오류' });
+    await warn.fill('4000');
+    await error.fill('7000');
+    await save.click();
+    await expect(page.getByText(/요청이 실패했습니다/)).toBeVisible();
+    expect(await read()).toMatchObject({ warn_ms: 4000, error_ms: 5000 });
+    await warn.fill('1000');
+    await error.fill('2000');
+    await save.click();
+    await expect(page.getByText('설정을 저장했습니다.')).toBeVisible();
+    expect(await read()).toMatchObject({ warn_ms: 1000, error_ms: 2000 });
+  } finally {
+    await page.unroute('**/api/v1/settings/clock.warn_ms');
+    await restore();
+  }
 });

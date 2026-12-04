@@ -841,7 +841,11 @@ export interface components {
          * @enum {string}
          */
         HeldOnStop: "inherit" | "wait";
-        /** @description The latest reading of one agent host. */
+        /**
+         * @description One agent host the server keeps and its latest reading. A host never
+         *     measured yet, as one that has not answered since it was approved, comes
+         *     with the reading fields `null` and `stale` set, so its time role fault shows.
+         */
         HostClock: {
             /** @description `solution`: the server keeps this clock; `site_it`: the site's IT does, it is only measured. */
             clock_management: string;
@@ -854,32 +858,34 @@ export interface components {
              */
             instance_id: string;
             /** @description `ok`, `warn` or `error` against the tolerance when it was measured. */
-            level: string;
+            level?: string | null;
             /** Format: date-time */
-            level_since: string;
+            level_since?: string | null;
             /**
              * Format: date-time
              * @description When this reading was taken. A host that stopped answering keeps its last one.
              */
-            measured_at: string;
+            measured_at?: string | null;
             /**
              * Format: double
-             * @description Host minus server, milliseconds; positive when the host is ahead.
+             * @description Host minus server, milliseconds; positive when the host is ahead. `null`
+             *     until first measured.
              */
-            offset_ms: number;
+            offset_ms?: number | null;
             /** @description The robot this host is, when it is one. */
             robot_serial?: string | null;
             /**
              * Format: double
              * @description Round trip on the wire, milliseconds. The offset is off by at most half of it.
              */
-            rtt_ms: number;
+            rtt_ms?: number | null;
             /** @description This server runs on this host; it serves time to the others (ADR-080). */
             solution_host: boolean;
             /**
-             * @description The reading is older than `stale_after_ms` by the server's clock: the host
-             *     has stopped answering and `offset_ms` and `level` are its last. Judged
-             *     here, since the screen's own clock is one of the clocks being compared.
+             * @description The reading is older than `stale_after_ms` by the server's clock, or
+             *     there is none: the host is not answering, and `offset_ms` and `level`
+             *     are its last if any. Judged here, since the screen's own clock is one
+             *     of the clocks being compared.
              */
             stale: boolean;
             /**

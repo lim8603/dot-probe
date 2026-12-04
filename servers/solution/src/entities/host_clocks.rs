@@ -19,7 +19,9 @@ use crate::auth::{AuthUser, require_sw_install};
 use crate::entities::settings::clock_tolerance;
 use crate::error::{ApiError, ApiResult};
 
-/// The latest reading of one agent host.
+/// One agent host the server keeps and its latest reading. A host never
+/// measured yet, as one that has not answered since it was approved, comes
+/// with the reading fields `null` and `stale` set, so its time role fault shows.
 #[derive(Debug, Serialize, FromRow, ToSchema)]
 pub struct HostClock {
     /// The agent's `sw_instances` row.
@@ -45,18 +47,20 @@ pub struct HostClock {
     /// `agent_refused`, for a screen to word. `null` with a `time_role_error`
     /// only until the server next tries the host, within a measuring round.
     pub time_role_error_code: Option<String>,
-    /// Host minus server, milliseconds; positive when the host is ahead.
-    pub offset_ms: f64,
+    /// Host minus server, milliseconds; positive when the host is ahead. `null`
+    /// until first measured.
+    pub offset_ms: Option<f64>,
     /// Round trip on the wire, milliseconds. The offset is off by at most half of it.
-    pub rtt_ms: f64,
+    pub rtt_ms: Option<f64>,
     /// `ok`, `warn` or `error` against the tolerance when it was measured.
-    pub level: String,
-    pub level_since: DateTime<Utc>,
+    pub level: Option<String>,
+    pub level_since: Option<DateTime<Utc>>,
     /// When this reading was taken. A host that stopped answering keeps its last one.
-    pub measured_at: DateTime<Utc>,
-    /// The reading is older than `stale_after_ms` by the server's clock: the host
-    /// has stopped answering and `offset_ms` and `level` are its last. Judged
-    /// here, since the screen's own clock is one of the clocks being compared.
+    pub measured_at: Option<DateTime<Utc>>,
+    /// The reading is older than `stale_after_ms` by the server's clock, or
+    /// there is none: the host is not answering, and `offset_ms` and `level`
+    /// are its last if any. Judged here, since the screen's own clock is one
+    /// of the clocks being compared.
     pub stale: bool,
 }
 
@@ -154,8 +158,13 @@ async fn set_management(
             CLOCK_MANAGEMENT.join(" / ")
         )));
     }
+    // A clock handed to the site's IT has no time role, so no fault in taking one.
     let updated = sqlx::query(
-        "UPDATE sw_instances SET clock_management = $2, updated_at = now()
+        "UPDATE sw_instances
+            SET clock_management = $2, updated_at = now(),
+                time_role_error = CASE WHEN $2 = 'site_it' THEN NULL ELSE time_role_error END,
+                time_role_error_code =
+                    CASE WHEN $2 = 'site_it' THEN NULL ELSE time_role_error_code END
           WHERE id = $1 AND agent_id IS NOT NULL",
     )
     .bind(instance_id)
@@ -179,16 +188,18 @@ async fn list(State(state): State<AppState>) -> ApiResult<Json<HostClocks>> {
     let stale_after_ms = u64::try_from(STALE_AFTER.as_millis()).unwrap_or(u64::MAX);
     // `measured_at` is stamped by the database's `now()`, so staleness is judged
     // by the same clock.
+    // Every host with an agent, measured or not; one never measured sorts with the errors.
     let hosts = sqlx::query_as::<_, HostClock>(
-        "SELECT c.instance_id, si.host_name, si.host_kind, ri.serial_number AS robot_serial,
+        "SELECT si.id AS instance_id, si.host_name, si.host_kind, ri.serial_number AS robot_serial,
                 si.solution_host, si.clock_management,
                 si.time_synced, si.time_source, si.time_role_error, si.time_role_error_code,
                 c.offset_ms, c.rtt_ms, c.level, c.level_since, c.measured_at,
-                c.measured_at < now() - $1 * interval '1 millisecond' AS stale
-           FROM host_clock_readings c
-           JOIN sw_instances si ON si.id = c.instance_id
+                COALESCE(c.measured_at < now() - $1 * interval '1 millisecond', true) AS stale
+           FROM sw_instances si
+           LEFT JOIN host_clock_readings c ON c.instance_id = si.id
            LEFT JOIN robot_instances ri ON ri.id = si.robot_instance_id
-          ORDER BY CASE c.level WHEN 'error' THEN 0 WHEN 'warn' THEN 1 ELSE 2 END,
+          WHERE si.agent_id IS NOT NULL OR c.instance_id IS NOT NULL
+          ORDER BY CASE c.level WHEN 'error' THEN 0 WHEN 'warn' THEN 2 WHEN 'ok' THEN 3 ELSE 1 END,
                    si.host_name",
     )
     .bind(i64::try_from(stale_after_ms).unwrap_or(i64::MAX))

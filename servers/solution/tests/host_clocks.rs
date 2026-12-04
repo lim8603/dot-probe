@@ -299,3 +299,51 @@ async fn a_reading_not_renewed_for_three_rounds_is_stale() {
     let (_, list) = common::send(&fx.app, "GET", "/api/v1/host-clocks", None).await;
     assert_eq!(stale(&list), false, "answering again");
 }
+
+#[tokio::test]
+async fn a_host_never_measured_is_listed_stale_with_its_time_role_fault() {
+    let Some(fx) = fixture().await else { return };
+    let id = seed_agent(&fx, "127.0.0.1:1").await;
+    sqlx::query(
+        "UPDATE sw_instances SET time_role_error = 'the agent cannot be reached',
+                time_role_error_code = 'agent_unreachable'
+          WHERE id = $1",
+    )
+    .bind(id)
+    .execute(&fx.pool)
+    .await
+    .unwrap();
+    let ours = |list: &serde_json::Value| {
+        list["hosts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|h| h["instance_id"] == id.to_string())
+            .unwrap_or_else(|| panic!("our host is listed: {list}"))
+            .clone()
+    };
+
+    let (_, list) = common::send(&fx.app, "GET", "/api/v1/host-clocks", None).await;
+    let row = ours(&list);
+    assert_eq!(row["stale"], true);
+    assert!(
+        row["level"].is_null() && row["measured_at"].is_null(),
+        "{row}"
+    );
+    assert_eq!(row["time_role_error_code"], "agent_unreachable");
+
+    // Handed to the site's IT, the host has no time role and so no fault in one.
+    let uri = format!("/api/v1/host-clocks/{id}/management");
+    let (status, body) = common::send(
+        &fx.app,
+        "PUT",
+        &uri,
+        Some(serde_json::json!({ "mode": "site_it" })),
+    )
+    .await;
+    assert_eq!(status, 204, "{body}");
+    let (_, list) = common::send(&fx.app, "GET", "/api/v1/host-clocks", None).await;
+    let row = ours(&list);
+    assert!(row["time_role_error"].is_null(), "{row}");
+    assert!(row["time_role_error_code"].is_null(), "{row}");
+}

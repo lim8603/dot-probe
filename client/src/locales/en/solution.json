@@ -928,11 +928,13 @@
           "ok": "OK",
           "warn": "Warning",
           "error": "Error",
-          "stale": "Stale"
+          "stale": "Stale",
+          "unmeasured": "Not measured yet"
         },
         "since": "since {{time}}",
         "staleSince": "no answer since {{time}}",
         "staleHint": "No answer from this host since {{time}}: the offset and level are its last",
+        "unmeasuredHint": "This host has not answered once since it was approved: the offset and level show when it does",
         "timeServer": "Time server",
         "kind": {
           "Server": "Server",
@@ -962,7 +964,7 @@
         "blockedSite": "Managed by site IT: left out of syncing",
         "running": "Waiting for every host to answer",
         "confirm": {
-          "allText": "Sets the clocks of {{count}} hosts to this server's clock. It takes seconds to tens of seconds for all to answer.",
+          "allText": "Sets the clocks of every host this server keeps, the time server and hosts not yet measured included, to this server's clock. It takes seconds to tens of seconds for all to answer.",
           "oneText": "Sets this host's clock to this server's clock.",
           "excluded": "{{count}} hosts managed by site IT are left out: {{names}}",
           "run": "Sync",
@@ -973,6 +975,8 @@
           "meta": "{{time}} · {{ok}} succeeded · {{failed}} failed",
           "last": "Last result · {{count}} failed",
           "lastOk": "Last result · all succeeded",
+          "lastRunning": "Last sync · not finished",
+          "metaRunning": "Started {{time}} · not finished · {{ok}} succeeded · {{failed}} failed",
           "ok": "Succeeded",
           "failed": "Failed",
           "col": {
