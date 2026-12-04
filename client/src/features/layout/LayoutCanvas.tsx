@@ -553,6 +553,7 @@ function statusColor(theme: Theme, status: RobotMarkerStatus | null): string {
     Charging: theme.palette.warning.main,
     Fault: theme.palette.error.main,
     Offline: theme.palette.text.disabled,
+    Starting: theme.palette.text.disabled,
   };
   return status ? map[status] : theme.palette.text.disabled;
 }

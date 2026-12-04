@@ -14,6 +14,9 @@ import {
   speedText,
 } from './robotStatus';
 import type { AlarmLive } from './fleetTypes';
+import en from '../../locales/en/fleet.json';
+import ko from '../../locales/ko/fleet.json';
+import zh from '../../locales/zh/fleet.json';
 
 describe('modeMark', () => {
   it('shows no mark for Automatic', () => {
@@ -117,8 +120,22 @@ describe('STATUS_TONE', () => {
       'Fault',
       'Offline',
       'Ready',
+      'Starting',
       'Working',
     ]);
+  });
+
+  it('does not tone a robot still starting up as one ready for work, nor as a fault', () => {
+    expect(STATUS_TONE.Starting).not.toBe(STATUS_TONE.Ready);
+    expect(STATUS_TONE.Starting).not.toBe(STATUS_TONE.Fault);
+  });
+
+  it('names every status in each language', () => {
+    for (const [lang, bundle] of Object.entries({ ko, en, zh })) {
+      for (const status of Object.keys(STATUS_TONE)) {
+        expect(bundle.status, `${lang} status.${status}`).toHaveProperty(status);
+      }
+    }
   });
 });
 

@@ -722,6 +722,7 @@
     "Charging": "充电中",
     "Fault": "故障",
     "Offline": "离线",
+    "Starting": "启动中",
     "unknown": "未知"
   },
   "mode": {

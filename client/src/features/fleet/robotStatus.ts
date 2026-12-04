@@ -7,6 +7,10 @@ import type { AlarmLive, CarryingLive, Robot, RobotStatus } from './fleetTypes';
  *
  * This axis covers **activity and fault** only. Operating mode has its own mark (stripe and tag,
  * {@link modeMark}) because both are true at once: "manual and moving" cannot fit in one chip.
+ *
+ * A robot still starting up is neutral, as an out-of-service one is on the map: it takes no work
+ * until its boot self-checks finish, so the green of Ready would offer it, and it is not abnormal,
+ * so no condition colour fits. Its word, not its colour, tells it from Offline.
  */
 export const STATUS_TONE: Record<RobotStatus, 'success' | 'primary' | 'warning' | 'error' | 'disabled'> = {
   Ready: 'success',
@@ -14,6 +18,7 @@ export const STATUS_TONE: Record<RobotStatus, 'success' | 'primary' | 'warning' 
   Charging: 'warning',
   Fault: 'error',
   Offline: 'disabled',
+  Starting: 'disabled',
 };
 
 /** Mode mark: fill color for the stripe and tag, plus the label key. */

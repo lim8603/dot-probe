@@ -72,6 +72,7 @@ describe('toRobotStatus', () => {
   it('passes known values and maps the rest to null', () => {
     expect(toRobotStatus('Working')).toBe('Working');
     expect(toRobotStatus('Offline')).toBe('Offline');
+    expect(toRobotStatus('Starting')).toBe('Starting');
     expect(toRobotStatus('Navigating')).toBeNull();
     expect(toRobotStatus(undefined)).toBeNull();
   });

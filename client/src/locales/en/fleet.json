@@ -722,6 +722,7 @@
     "Charging": "Charging",
     "Fault": "Fault",
     "Offline": "Offline",
+    "Starting": "Starting",
     "unknown": "Unknown"
   },
   "mode": {

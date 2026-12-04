@@ -722,6 +722,7 @@
     "Charging": "충전중",
     "Fault": "오류",
     "Offline": "오프라인",
+    "Starting": "기동중",
     "unknown": "미상"
   },
   "mode": {
