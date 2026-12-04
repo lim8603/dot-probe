@@ -4,7 +4,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#496) — S1 · S3 · S4 · S5 Done(콘솔 = Lux `aa3666ff` · merge `f8e50785`) · S2 = TASK-203 S1 · S6 Done(Pulse 드릴 `54861160` · `f2e734e3` · `90eea7e7` · `a73c5935` · merge `c8666795` · 스택 판 #497 장면 1 · 2 PASS 두 판) · 다음 S7 문서(메인)** |
+| 상태 | **Done (#528)** — S1 · S3 · S4 · S5 Done(콘솔 = Lux `aa3666ff` · merge `f8e50785`) · S2 = TASK-203 S1 · S6 Done(Pulse 드릴 · merge `c8666795` · 스택 판 #497 장면 1 · 2 PASS) · S7 문서 Done #528(`interface_contract.md` §3.3.1 꾸러미 받기 · §4.7 conduit 레이아웃 · 섞인 버전 · `deploy/README.md` · `dev_environment_guide.md` §2-6 · D7 「레이아웃 칸 없는 로봇」 연결마다 경고 `272c1db4`) |
 | 담당 | Forge + Lux + Sage · 로봇 쪽 = Pulse |
 | Milestone | MS-005 |
 | Intent | INT-003 · INT-004 |

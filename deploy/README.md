@@ -150,6 +150,10 @@ or `::`; in a redundant pair each fleet names its own). Over TLS it requires
 (Organization = the robot's tenant); a service certificate gets 403. `Range`
 resumes a broken fetch. A standby fleet does not open it.
 
+현장 운영(포트 · 환경 변수 · 인증서 · 방화벽)은 아래 [로봇용 꾸러미 리스너](#로봇용-꾸러미-리스너--관제-adr-087)
+절, 계약은 `interface_contract.md` §3.3.1 · §4.7 이다. 예약 · 받기 · 교체 · 켜기를 끝에서 끝으로 보는 드릴 =
+`deploy/drills/layout_rollout_drill.py`(평문 conduit 스택 · 준비 명령은 파일 머리).
+
 #### Equipment ports end to end (ADR-085)
 
 A pick at a port where the robot runs the port's protocol needs a world that
@@ -778,6 +782,37 @@ TLS 로 띄우면서 이 값을 빼면, 주소가 루프백이 아닌 한 Soluti
 | 관제 번들 파일 | **로봇**(`robot-<id>.crt`)만 |
 
 로봇 인증서 · 역할 없는 인증서 · 다른 종류의 인증서는 위 어느 서비스 표면에서도 거절된다.
+
+### 로봇용 꾸러미 리스너 — 관제 (ADR-087)
+
+로봇은 주행할 레이아웃을 관제의 이 리스너에서 받는다(`GET /files/v1/{kind}/{sha256}` · 계약 =
+`interface_contract.md` §3.3.1). 콘솔 HTTP · WebSocket 과 따로 열리고, 아래 변수가 없으면 열리지 않는다.
+열리지 않은 관제는 인계에 주소 없는 알림을 싣는다 — 로봇은 이미 들고 있는 레이아웃만 켤 수 있어, 다른
+솔루션을 시작하거나 월드를 다시 그리면 새 레이아웃을 받지 못하고 할당에서 빠진다(`robot_layout_not_taken`).
+**현장 관제에는 연다.**
+
+| 변수 | 뜻 |
+|------|-----|
+| `CONDUIT_FILES_LISTEN` | 바인드 주소 `host:port`(예 `0.0.0.0:8443`). 없으면 리스너를 열지 않는다 |
+| `CONDUIT_FILES_URL` | 로봇이 닿는 기본 주소(예 `https://fleet-a.site:8443`). 없으면 바인드 주소를 그대로 쓴다 · `0.0.0.0` · `::` 에 바인드하면 **필수** · 리스너의 스킴(TLS = `https`)과 다르면 기동 거절 |
+| `PROBE_TLS_CERT` / `PROBE_TLS_KEY` | 관제의 다른 리스너와 같은 서버 신원 |
+| `PROBE_TLS_CLIENT_CA` | **필수** — 로봇 인증서를 낸 사이트 CA(브로커와 같은 값). TLS 인데 없으면 관제가 기동을 거절한다 |
+
+- **포트** — 고정 기본값은 없다(로컬 스택 = 8443). 새 리스너는 동적 포트 범위 아래(32768 미만 ·
+  `dev_environment_guide.md` §4 「동적 포트 범위」)에 둔다.
+- **인증서** — 로봇은 브로커에 쓰는 그 인증서(`PROBE_TLS_CA` + `robot-<id>.crt` / `.key`)로 받는다. 따로
+  낼 것은 없다. 로봇은 관제의 서버 인증서를 **`CONDUIT_FILES_URL` 의 호스트 이름으로 검증**하므로 서버
+  인증서를 낼 때 그 이름(또는 IP)을 `--host` 에 넣는다(위 §인증서 발급 — `--host` 없이 낸 인증서는
+  `localhost` · `127.0.0.1` 만 이름 짓는다). 로봇을 이름 짓지 않는 인증서(서비스 · 역할 인증서)는 403,
+  인증서 없음 · 다른 CA 는 TLS 단계에서 끊긴다.
+- **방화벽** — 로봇 → 관제 호스트의 그 포트(TCP) 인바운드를 연다. 관제는 방화벽 규칙을 만들지 않는다 —
+  설치 절차의 몫이다. 이중화 짝이면 두 관제 호스트에서 모두 열고 관제마다 자기 `CONDUIT_FILES_URL` 을
+  준다. 대기 관제는 리스를 쥐기 전에는 리스너를 열지 않고, 로봇은 활성 관제의 알림에 실린 주소로 받는다.
+- **확인** — 관제 기동 출력 `bundle files for robots on <주소>, fetched at <기본 주소> (CONDUIT_FILES_LISTEN)`
+  · 로봇 로그 `fleet link: robot <id> received layout <해시> (<지도>)` · 받기 실패는
+  `fleet link: fetching layout <해시>: …`(1 s 에서 두 배씩 30 s 간격으로 다시 시도한다).
+- **교체 옵션** — 한 번에 받는 로봇 수 · 교체가 로봇을 기다리는 상한 = 콘솔 관제 설정 「레이아웃 교체」
+  (`GET` / `PUT /config/layout-rollout` · 기본 8 대 · 120 s).
 
 ### 웹 클라이언트도 함께 옮겨야 한다 (#130)
 
