@@ -388,12 +388,17 @@ fn chain_row_to_pb(row: &probe_recording::ChainRow) -> pb::CounterChainRow {
 /// Logs a handover of this boot taken, with the fleet's word on whether it gives
 /// the robot work: a robot standing with nothing to do says why on its own log, in
 /// the fleet's reason codes, as the console and the fleet's alarms do.
+///
+/// Logged as information, not a warning: nearly every boot takes its handover
+/// with a reason standing, the layout that handover itself brings, which clears
+/// once the robot switches it on. What needs a person the fleet raises as an
+/// alarm of its own.
 fn log_readiness(not_ready: &[String]) {
     if not_ready.is_empty() {
         tracing::info!("fleet link: took the handover of this boot; the fleet gives it work");
     } else {
-        tracing::warn!(
-            "fleet link: took the handover of this boot; the fleet gives it no work: {}",
+        tracing::info!(
+            "fleet link: took the handover of this boot; the fleet gives it no work yet: {}",
             not_ready.join(", ")
         );
     }
