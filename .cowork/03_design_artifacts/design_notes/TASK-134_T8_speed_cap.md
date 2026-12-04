@@ -3,7 +3,7 @@
 | 항목 | 내용 |
 |---|---|
 | 상위 | [MS-015](../../04_implementation/milestones/MS-015_Traffic_Policy.md) T8(31행) · 순서 8(43행) · [ADR-103](../adrs/ADR-103_Traffic_Holds_Nodes_And_Links_Released_In_A_Window.md) D4(94 – 106행) · 후속 후보 「흐름」(338행) · Master 선례(328행) · 근거 = [TASK-134_T1c_drive_shadow.md](TASK-134_T1c_drive_shadow.md) |
-| 상태 | **초안 — Master 승인 대기**(알고리즘 방향은 승인 대상 · §8 질문 하나). 승인 뒤 ADR-103 개정(D4 「흐름 상한」 절 · 계약 7) |
+| 상태 | **승인 (#528 Master 「이대로 승인」)** — §8 Q1 그대로 · ADR-103 **D12** 로 옮김 · 다음 = S0 계약(conduit 칸 · 포트 변이 · Pulse 와 맞춤) · `run_shares` M1 · 기준선 |
 | 끝났다고 말할 조건(MS-015) | 같은 주행에서 정지 · 재출발 수가 줄고 처리량이 는다 · 로봇 쪽 = 속도 상한 계약 칸 |
 
 기호: **base** = 로봇이 받은 release 끝까지의 길(ADR-103 D2) · **holder** = 로봇의 창을 막은 로봇(`NodeWait.holders`) · **상한** = 이 문서가 새로 만드는 관제 속도 상한(링크 속도 상한 · 로봇 자신의 한계와 다른 것).
