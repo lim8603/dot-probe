@@ -212,7 +212,7 @@ service FleetService {
   rpc GetRunBundle(GetRunBundleRequest) returns (RunBundleResponse);
   rpc ListRunBundles(ListRunBundlesRequest) returns (ListRunBundlesResponse);
 
-  // Work Instruction Pack (솔루션 서버에서 가져와 캐시)
+  // Work Instruction Pack — 관제는 지금 UNIMPLEMENTED 로 답한다(§3.3.1 「작업지시서 팩」)
   rpc FetchWorkInstructionPack(FetchPackRequest) returns (FetchPackResponse);
 }
 ```
@@ -240,7 +240,7 @@ message RobotConfig {
   map<string, string> capability_params = 5;
 }
 
-// Work Instruction Pack 캐시 (Fleet ↔ Solution)
+// Work Instruction Pack (Fleet ↔ Solution · 초안 — 구현 없음, §3.3.1)
 message FetchPackRequest {
   probe.common.MessageEnvelope envelope = 1;
   string pack_id = 2;
@@ -255,32 +255,54 @@ message FetchPackResponse {
 }
 ```
 
-#### 3.3.1 Work Instruction Pack 다운로드 (Fleet HTTP → Robot)
+#### 3.3.1 꾸러미 받기 (Fleet HTTPS → Robot · ADR-087 · TASK-202)
 
-Fleet 서버가 로봇에 Work Instruction Pack을 제공하기 위한 HTTP 엔드포인트. MQTT 메시지 크기 제한(256KB)을 우회하며, VDA5050의 맵 다운로드(`downloadMap`)와 동일한 패턴을 따른다.
+관제가 주인인 기준정보를 로봇이 **해시 주소로 받는 통로 하나**다. 꾸러미의 정체성 = `{kind, map, hash}`(`hash` = 꾸러미 바이트의 SHA-256 소문자 16진). 내용 주소라 무효화가 없다 — 바뀌면 새 해시다. **알림과 해시는 conduit 인계로**(§4.7), **바이트는 이 리스너로** 간다. MQTT 브로커 한도를 피하고 무선에서 이어 받기 위해서다(VDA5050 `downloadMap` 과 같은 모양). 첫 소비자는 레이아웃이고, 작업지시서 팩은 같은 받기 층의 다음 소비자다(아래 「작업지시서 팩」 · 예정).
 
 | Method | Path | 설명 |
 |--------|------|------|
-| GET | `https://{fleet-host}:{port}/files/v1/work-instructions/{packHash}` | Pack 다운로드 (해시 기반) |
+| GET | `{base}/files/v1/{kind}/{sha256}` | 꾸러미 바이트. `{base}` = 관제가 알림에 싣는 주소(아래 「리스너」) |
 
-**흐름:**
-
-1. Fleet가 `dispatch(TaskSpec)`으로 로봇에 Task를 전달할 때, `pack_id` + `pack_hash` + `download_url`을 포함
-2. 로봇이 `download_url`로 HTTP GET 요청
-3. Fleet가 로컬 캐시를 확인:
-   - **캐시 HIT** (pack_hash 일치) → 즉시 응답
-   - **캐시 MISS** → Solution 서버에 gRPC `FetchWorkInstructionPack` 호출 → 수신 → 캐시 저장 → 응답
-4. 로봇이 수신한 Pack의 SHA-256 해시를 검증
-5. 해시 일치 → 실행 / 불일치 → 안전 중단 + 재시도 (BR-ROB-06)
-
-**캐시 정책:**
+**리스너** — `servers/fleet/src/bundle_files.rs` · 배선 = `servers/fleet/src/bin/serve.rs` `wire_bundle_files`
 
 | 항목 | 값 |
 |------|-----|
-| 캐시 키 | `pack_hash` (SHA-256) — 내용 주소 기반 |
-| 무효화 | 불필요 (Pack은 Approved 후 불변, 새 버전 = 새 해시) |
-| 퇴출 | LRU + 용량 제한 (설정 가능) 또는 TTL (예: 30일 미사용 시 삭제) |
-| 사전 캐시 | Fleet 기동(InitFleet) 시 Solution에서 활성 Pack 목록을 미리 fetch (선택) |
+| 자리 | 콘솔 HTTP(JWT)와 **따로 연 로봇용 리스너**. `CONDUIT_FILES_LISTEN`(바인드 주소 · 예 `0.0.0.0:8443`)이 있을 때만 연다 |
+| 여는 때 | 리스를 쥔 뒤 — 이중화 짝의 대기 관제는 열지 않는다. 기본 URL 은 첫 인계보다 먼저 정한다 |
+| 전송 | 다른 리스너와 같은 규칙(`PROBE_TLS_CERT` · `PROBE_TLS_KEY` · 출하 빌드는 TLS 필수) + **`PROBE_TLS_CLIENT_CA` 필수** — TLS 인데 클라이언트 CA 가 없으면 기동을 거절한다. 평문은 `insecure-plaintext` 개발 빌드뿐이고 인증서 판정이 없다 |
+| 로봇 확인 | 클라이언트 인증서 subject 의 **첫 Organization 이 32 자리 소문자 16 진(로봇 테넌트)** 인 것만 받는다(`probe_tls::robot_tenant_of` — 브로커와 같은 규칙). 서비스 인증서 = **403** · 인증서 없음 · 다른 CA = TLS 핸드셰이크에서 끊긴다(응답 없음) |
+| `{base}` | `CONDUIT_FILES_URL` 이 있으면 그 값(리스너와 다른 스킴이면 기동 거절) · 없으면 바인드 주소 그대로 · `0.0.0.0` · `::` 바인드에 URL 이 없으면 기동 거절(로봇이 닿을 주소를 모른다) · 리스너를 열지 않은 관제는 알림의 `url` 을 빈 값으로 싣는다 |
+
+**응답**
+
+| 요청 | 상태 | 헤더 · 본문 |
+|------|------|------------|
+| 들고 있는 꾸러미 | 200 | `Content-Type: application/octet-stream` · `ETag: "<sha256>"` · `Cache-Control: public, max-age=31536000, immutable` · `Accept-Ranges: bytes` |
+| `Range` 한 구간(`bytes=a-b` · 끝 열림 `a-` · 접미 `-n`) | 206 | `Content-Range: bytes a-b/<길이>` · 끝을 넘는 `b` 는 마지막 바이트로 자른다 |
+| 시작이 끝을 넘는 `Range` · `-0` | 416 | `Content-Range: bytes */<길이>` · 본문 없음 |
+| 여러 구간 · 다른 단위 · 못 읽는 `Range` | 200 | 전체(RFC 9110 이 무시를 허용한다) |
+| 들고 있지 않은 `kind` · 해시 | **404** | 「들고 있지 않음」 — 교체로 내려간 옛 해시도 여기다 |
+| 로봇을 이름 짓지 않는 인증서 | 403 | — |
+
+**관제가 들고 있는 것(선반 · `servers/fleet/src/bundle_shelf.rs`)** — **현재 레이아웃과 예약 레이아웃 둘만**이다. 바이트는 해시마다 한 번 설치한 월드에서 다시 만든다(직렬화가 결정적이라 보관하지 않는다 · ADR-087 D2). 요청은 관제 루프를 거치지 않고 선반에서 바로 답한다. 런타임이 매 틱 인계를 보내기 전에 선반을 갱신하므로 예약 레이아웃은 그것을 알리는 인계보다 먼저 선반에 오른다. 교체가 끝나면 옛 현재는 선반에서 빠져 404 가 된다.
+
+**`kind` 목록**
+
+| `kind` | 내용 | 형식 | 상태 |
+|--------|------|------|------|
+| `layout` | 한 지도의 경로망 — 지도 id · 좌표계 · 노드 · 링크(구역 · 설비 · 포트 · 규약은 넣지 않는다) | JSON · `format = "probe.layout.v2"` · `frame = "cad"`(`probe-world::layout_bundle` · ADR-094) | **구현**(TASK-202) |
+| 작업지시서 팩 | — | — | **예정** — 같은 받기 층의 다음 소비자. `kind` 이름 · 알림 자리 · 누가 언제 바꾸게 하는가는 그 꾸러미의 ADR 이 정한다(ADR-087 D1 · D9) |
+| 측위 맵 | — | — | **예정**(ADR-031 · 이월 B14) |
+
+**로봇이 받는 법(로봇 서버 · `servers/robot/src/bundle_fetch.rs` · `fleet_link/mqtt.rs`)**
+
+1. 알림의 `url` 로 `GET`. 로봇의 상호 TLS 는 브로커에 쓰는 것과 같은 자료다(`PROBE_TLS_CA` · `PROBE_TLS_CLIENT_CERT` · `PROBE_TLS_CLIENT_KEY`). `https` URL 은 그 자료가 있어야 하고, 자료를 든 로봇은 `http` 로 받지 않는다. 서버 인증서는 URL 의 호스트 이름으로 검증한다.
+2. 연결 · 핸드셰이크 · 응답 머리가 5 s 안에 오지 않거나 본문이 10 s 동안 한 바이트도 오지 않으면 그 시도를 멈춘다. 받은 바이트는 남겨 두고 다음 시도는 `Range: bytes=<받은 길이>-` 로 이어 받는다. 206 의 `Content-Range` 가 이어지지 않거나 200 이 오거나 알림의 `size` 를 넘으면 처음부터 받는다.
+3. 다 받으면 **SHA-256 = 알림 `hash`** · `kind = layout` · 형식을 읽을 수 있음 · 꾸러미의 `map` = 알림 `map` 일 때만 보관한다. 아니면 버리고 다시 받는다.
+4. 실패하면 1 s 쉬고 다시, 실패마다 두 배로 30 s 까지. 새 알림이 오면 바로 다시 시도한다. 관제가 그 꾸러미를 더 이상 알리지 않으면 받기를 그만둔다. 활성 관제가 바뀌면 그 관제의 알림에 실린 새 `url` 로 받는다(이중화 · ADR-081).
+5. 켜기 · 보고는 §4.7.
+
+**작업지시서 팩(예정)** — 옛 초안(세션 #006 · SRC-IC-009)은 `GET /files/v1/work-instructions/{packHash}` · 디스패치에 `download_url` · 캐시 MISS 때 관제가 Solution 에서 gRPC `FetchWorkInstructionPack` 으로 받아 LRU · TTL 캐시 · `InitFleet` 때 사전 캐시를 그렸다. **지금 구현에는 이 흐름이 없다** — 관제의 `FetchWorkInstructionPack` 은 `UNIMPLEMENTED`(「work instruction packs are distributed by the Solution server」)로 답하고(`servers/fleet/src/serve.rs`), 선반은 레이아웃만 든다. 팩이 이 층에 오를 때 정할 것 = `kind` 이름 · 바이트의 원천(관제가 만드는가 · Solution 에서 받는가)과 보관 · 퇴출 · 알림 자리(인계 범위) · 바꾸는 시점의 주인. 받기 · 검증 · 이어 받기 · 로봇 확인은 위 규칙을 그대로 쓴다.
 
 ### 3.4 ~~SimulationService~~ (퇴역 · #215 PROP-003 D5)
 
@@ -784,6 +806,66 @@ Zone/Corridor 진입 요청에 대한 응답.
 | TLS | 운영 환경 필수 (CON-TLS) |
 | 인증 | 사용자명/비밀번호 또는 클라이언트 인증서 |
 
+### 4.7 conduit — 레이아웃 꾸러미 알림 · 보고 · 디스패치 참조 (ADR-052 · ADR-087 · ADR-088)
+
+conduit 은 VDA5050 이 아닌 Probe 의 공개 로봇 채널(L0)이다. **정본 = `plugins/adapters/interfaces/probe-fleet-interface-conduit/proto/conduit.proto`** — 이 절은 레이아웃 꾸러미에 닿는 칸만 적는다. 바이트를 받는 HTTPS 는 §3.3.1.
+
+**전송** — MQTT 는 로봇 테넌트 아래 토픽 `/tenants/{로봇 id · 하이픈 없는 32 자리}/conduit/{leaf}`(브로커가 인증서의 Organization 으로 가둔다 · ADR-053), gRPC 는 같은 메시지의 `Conduit` 서비스다(관제가 로봇에 붙고 · 로봇이 `StreamAnnounce` 로 알리고 · 관제가 `Init` · `Sync` 를 부른다). 토픽 이름은 conduit 어댑터의 `*_topic` 함수가 정본이다.
+
+| leaf | 방향 | retained | 레이아웃 몫 |
+|------|------|----------|-------------|
+| `announce` | 로봇 → 관제 | 예 | 연결 · 부팅마다. 관제는 모든 알림에 인계 전체(`init`)로 답한다 |
+| `init` | 관제 → 로봇 | 아니오 | `InitRobot.layout_current` · `layout_next` · `layout_generation` |
+| `sync` | 관제 → 로봇 | 아니오 | `SyncRobot` 범위 `layout` = `LayoutSync {current, next}` |
+| `state` | 로봇 → 관제 | 예 | `RobotState.layout_active`(18) · `layout_ready`(19) |
+| `cmd` | 관제 → 로봇 | — | `DispatchRequest.route`(10) · `layout`(11) |
+| `ack` | 로봇 → 관제 | — | `DispatchAck.reason = "layout_mismatch"` |
+
+`init` · `sync` 를 retained 로 두지 않는 이유 = 로봇은 연결마다 알리고 관제는 알림마다 인계 전체로 답하므로, 돌아온 로봇은 그때의 최신 인계를 받는다(ADR-087 D3 초안의 「retained 알림 토픽」은 ADR-088 의 인계로 대체됐다).
+
+**메시지**
+
+| 메시지 · 칸 | 뜻 |
+|-------------|-----|
+| `BundleNotice {kind, map, hash, size, url}` | 꾸러미 알림. `kind` = `"layout"` · `hash` = 바이트의 SHA-256(16 진) · `size` = 바이트 수 · `url` = `{base}/files/v1/{kind}/{hash}`(§3.3.1). **`url` 이 빈 값** = 꾸러미 리스너를 열지 않은 관제 — 로봇은 받으러 가지 않고 이미 들고 있는 것만 켤 수 있다 |
+| `InitRobot.layout_current`(5) | 켤 레이아웃 — 쥔 일이 없을 때 켠다 |
+| `InitRobot.layout_next`(6) | 받아 검증만 하고 켜지 않을 레이아웃(예약). 인계는 관제 선반이 든 `current` · `next` 를 그대로 싣는다 |
+| `InitRobot.layout_generation`(11) | 인계가 실은 레이아웃 범위의 세대 — 지금 0. 같은 범위의 `SyncRobot` 은 이보다 높은 세대만 적용된다 |
+| `SyncRobot {hash, layout: LayoutSync, fleet_epoch, generation}` | 운행 중의 레이아웃 변경. 로봇은 **그 부팅의 인계를 받은 뒤 · 같은 관제 실행(`fleet_epoch`) · 쥔 세대보다 높을 때만** 적용하고, 범위의 마지막과 같은 `hash` 면 할 일이 없다. 관제의 `hash` = `"<current 해시>|<next 해시>"` |
+| `RobotState.layout_active`(18) · `layout_ready`(19) | 켠 것 · 받아 검증했지만 켜지 않은 것. 각 `LayoutSlot { LayoutRef layout }` — **메시지가 없음 = 그 칸을 모르는 로봇**, **메시지는 있고 `layout` 이 없음 = 아직 아무것도 없는 로봇**. 빈 `hash` 의 `LayoutRef` 는 「없음」으로 읽는다 |
+| `DispatchRequest.route`(10) | 관제가 허락한 경로의 노드 id 목록. 좌표는 싣지 않는다 — 좌표의 원천은 로봇이 켠 레이아웃 하나다. 주행하지 않는 태스크는 빈 목록 |
+| `DispatchRequest.layout`(11) | 그 경로를 짠 레이아웃 `LayoutRef {map, hash}`. 없음 = 레이아웃을 이름 짓지 않는 관제 |
+| `DispatchAck.reason` | `"layout_mismatch"` = 켠 레이아웃과 참조가 다름 · 경로의 노드가 레이아웃에 없음 · 경로가 있는데 참조가 없음. `"no_handover"` = 이 부팅의 인계를 아직 받지 않음 |
+
+**로봇의 켜기 · 보고**(로봇 서버 `servers/robot/src/layout_store.rs` · `fleet_link.rs`)
+
+- 인계 · `sync` 의 알림마다 아직 들고 있지 않은 `current` · `next` 를 받으러 간다(`current` 먼저 · §3.3.1). 보관하는 것 = 켠 것 · `current` · `next` 뿐 — 알림에서 빠진 꾸러미는 버린다.
+- **켜기 = 관제의 `current` 를 받아 두었고 로봇이 쥔 일이 없을 때.** 일은 태스크뿐 아니라 끝난 태스크의 핸드셰이크 · 문 통과가 아직 장치를 쥔 동안도 포함한다. 옛 레이아웃으로 받은 태스크를 쥔 채 돌아온 로봇은 새 `current` 를 받아 두기만 하고, 그 일이 없어진 뒤 켠다(ADR-087 D3 · #265). `next` 는 켜지 않는다.
+- `layout_ready` 로 보고하는 것 = 일 때문에 아직 켜지 못한 `current`, 아니면 받아 둔 `next`.
+- 디스패치 대조 — 참조가 켠 것과 다르면 · 경로 노드가 레이아웃에 없으면 · 경로가 있는데 참조가 없으면 `layout_mismatch` 로 거절한다. 설비 작업은 접점 노드의 도킹(진입 · 반대 링크)을 켠 레이아웃에서 읽으므로 레이아웃이 없거나 도킹을 그리지 않으면 거절한다. 경로도 설비도 없는 태스크는 참조만 본다.
+
+**관제의 판단**(`servers/fleet/src/readiness.rs` · `layout_rollout.rs` · `runtime.rs`)
+
+- **할당 가드** — `layout_active` 칸을 보고하는 로봇이 관제의 현재 레이아웃(`map` · `hash`)을 켜지 않았으면 할당에서 뺀다(새 미션 · 보류 미션 재개 모두). 인계의 `not_ready` 에 `layout_mismatch` 가 실린다.
+- **받기 순서** — 예약 레이아웃이 현재와 다르면 그것을 쥐지 않은 연결 로봇에게 `next` 를 알린다. 한 번에 `fetches_at_once` 대 · 쉬는 로봇 먼저(같으면 id 순). 받아 두면 자리가 다음으로 넘어간다. 예약이 바뀌면 처음부터.
+- **교체 대기**(ADR-039 Am.4 조건 ④) — 연결 로봇이 모두 예약을 쥐었거나 `take_limit_s` 가 지나면 교체를 허락한다. 교체 틱의 알림은 받기를 알린 것보다 높은 세대로 다시 나간다.
+- **옵션** = `GET` / `PUT /config/layout-rollout` — `take_limit_s` 기본 120 (30 – 900) · `fetches_at_once` 기본 8 (1 – 32) · 관제가 저장하고 매 틱 읽는다.
+- **알람** — 알린 레이아웃(켤 `current` · 받을 `next`)을 `take_limit_s` 동안 쥐지 못한 로봇에 `robot_layout_not_taken`(Warning · 로봇 알람). 맞추면 내려간다. 현재 레이아웃을 켜지 못한 동안은 위 할당 가드로 새 일을 받지 않는다.
+- 거절이 이어지는 경우 — 로봇이 `layout_mismatch` 로 거절한 일은 기다렸다 다시 보내고, 10 s 넘게 거절이 이어지면 `fleet_dispatch_refused` 가 선다(인계 · 받기 중의 짧은 거절은 알람 없음).
+
+**섞인 버전**(ADR-087 D7 · ADR-086)
+
+레이아웃 칸은 계약 판(`RobotAnnounce.contract_version`)이 아니라 **칸이 있느냐**로 가른다. 모르는 칸은 protobuf 규칙대로 무시된다.
+
+| 조합 | 동작 |
+|------|------|
+| **옛 로봇 + 새 관제** — 상태에 `layout_active` · `layout_ready` 메시지가 없다 | 「레이아웃을 모르는 로봇」. 할당 가드가 레이아웃을 판정하지 않고(대조 없이 디스패치) · 받기 순서와 교체 대기에서 빠지며 · `robot_layout_not_taken` 도 서지 않는다. 인계를 받은 뒤 연결마다 한 번 관제 로그에 경고(「the robot reports no layout …」 · `servers/fleet/src/robot_handover.rs` `warn_no_layout`)를 남긴다. 디스패치의 `route` · `layout` 과 인계의 알림은 그대로 실리지만 그 로봇은 모르는 칸으로 무시한다 |
+| 칸은 보고하지만 아무것도 없음(`LayoutSlot` 안에 `layout` 없음) | 「아직 아무것도 없는 로봇」 — 판정 대상이다. 관제의 현재와 다르므로 할당에서 빠지고 받기 대상이 된다 |
+| **새 로봇 + 옛 관제** — 알림이 없거나 디스패치에 `layout` 이 없다 | 로봇에 켠 레이아웃이 없다. 경로가 있는 디스패치 = `layout_mismatch` 거절 · 설비 작업 = 도킹을 읽을 수 없어 거절 · 경로도 설비도 없는 태스크만 받는다(ADR-087 D7 · ADR-094 정정과 같다) |
+| 꾸러미 리스너가 없는 관제(알림 `url` 빈 값) | 로봇은 받으러 가지 않는다. 이미 보관한 해시면 켠다 |
+
+섞인 버전이 없어지면(첫 실현장 전) 「레이아웃을 모르는 로봇」 갈래를 걷는다(ADR-087 D7).
+
 ---
 
 ## 5. REST API 계약 (클라이언트 ↔ 서버)
@@ -1241,5 +1323,6 @@ pub fn find_route(world: &JsValue, from_node: &str, to_node: &str) -> JsValue;
 | SRC-IC-006 | 도메인 모델 컨텍스트 간 관계 | `domain_model.md` §4.1 | §1.1 프로토콜 맵 |
 | SRC-IC-007 | MQTT 토픽 구조 결정 | 세션 #006 논의 | §4.1 |
 | SRC-IC-008 | REST + WebSocket + .proto SSOT 전략 | 세션 #006 논의 (OQ-DM-003 해소) | §1.2, §5, §6 |
-| SRC-IC-009 | Work Instruction Pack Fleet 중계 + 캐시 전략 | 세션 #006 논의 | §3.3.1 |
+| SRC-IC-009 | Work Instruction Pack Fleet 중계 + 캐시 전략 (초안 · 구현 없음 — SRC-IC-011 이 받기 층으로 일반화) | 세션 #006 논의 | §3.3.1 「작업지시서 팩」 |
 | SRC-IC-010 | Probe 확장 worldSync 토픽 | 세션 #006 논의, `domain_model.md` §4.1 World→Robot OHS | §4.2 |
+| SRC-IC-011 | 해시 주소 꾸러미 받기 · 레이아웃 알림 · 보고 · 디스패치 참조 · 섞인 버전 | ADR-087 · ADR-088 · ADR-094 · TASK-202 | §3.3.1 · §4.7 |

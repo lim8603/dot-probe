@@ -232,6 +232,22 @@ npm run e2e
 
 `probe_solution_e2e` 는 한 번 만든다: `docker compose exec postgres psql -U probe -d postgres -c 'CREATE DATABASE probe_solution_e2e OWNER probe;'`.
 
+### 2-6. 로컬 스택의 로봇 링크 — 브로커 · 꾸러미 리스너 (ADR-053 · ADR-087 · TASK-202)
+
+`deploy/run-local-stack.ps1 -Conduit` 이 관제(`Get-FleetEnv`)와 robot-sim 명단에 넣는 값이다. 현장 설정 = `deploy/README.md` §로봇용 꾸러미 리스너 · 계약 = `interface_contract.md` §3.3.1 · §4.7.
+
+| 무엇 | 값 | 비고 |
+|---|---|---|
+| conduit 브로커(관제 내장) | `CONDUIT_MQTT_LISTEN=127.0.0.1:1883` | robot-sim 명단 `[fleet] brokers = ['127.0.0.1:1883']` |
+| 꾸러미 리스너 | `CONDUIT_FILES_LISTEN=127.0.0.1:8443` | `CONDUIT_FILES_URL` 은 넣지 않는다 → 기본 주소 = 바인드 주소(`https://127.0.0.1:8443` · `-Plaintext` 면 `http://`) · 인계의 `url` = `<기본 주소>/files/v1/layout/<sha256>` |
+| 관제 서버 인증서 | `PROBE_TLS_CERT` · `PROBE_TLS_KEY` = `deploy/certs/server.crt` / `.key` · `PROBE_TLS_CLIENT_CA` = `deploy/certs/ca.crt` | `-Plaintext` 면 셋 다 없다(평문 빌드 · 인증서 판정 없음). 서버 인증서는 `--host localhost --host 127.0.0.1` 로 낸 것이어야 로봇의 호스트 이름 검증을 지난다 |
+| 로봇 인증서 | 명단(`storages/local-stack/robot-sim-roster.toml`)의 `ca` = `deploy/certs/ca.crt` · 로봇마다 `cert` / `key` = `deploy/certs/robot-<하이픈 없는 id>.crt` / `.key` | 브로커 접속과 꾸러미 받기가 **같은 인증서**를 쓴다. 없으면 스크립트가 `deploy/certs/ca.key` 로 발급하고, `ca.key` 도 없으면 멈춘다 |
+
+- 확인 = `storages/local-stack/fleet.log` 의 `bundle files for robots on 127.0.0.1:8443, fetched at https://127.0.0.1:8443 (CONDUIT_FILES_LISTEN)` · `robot-sim.log` 의 `fleet link: robot <id> received layout <해시> (<지도>)`.
+- 끝에서 끝 드릴 = `deploy/drills/layout_rollout_drill.py`(평문 conduit 스택 · 장면 1 연결 → 받기 → 디스패치 · 장면 2 다시 그림 → 예약 → 받기 → 교체 → 켜기 · 준비 명령은 파일 머리).
+- 손으로 받아 볼 때는 로봇 인증서로(Python `ssl` · `deploy/certs/ca.crt` + `robot-<id>.crt` / `.key`) — 서비스 인증서(`fleet-client.crt` 등)는 403 이다. Windows curl 은 PEM 키를 못 읽는다(§4 「mTLS 로컬 스택 API 를 셸로 부름」).
+- 기동 거절 셋(의도) — TLS 인데 `PROBE_TLS_CLIENT_CA` 없음 · `CONDUIT_FILES_LISTEN` 이 `0.0.0.0` · `::` 인데 `CONDUIT_FILES_URL` 없음 · `CONDUIT_FILES_URL` 의 스킴이 리스너와 다름(TLS 인데 `http://`).
+
 ---
 
 ## 3. 검증 — "현재처럼" 이 됐는가

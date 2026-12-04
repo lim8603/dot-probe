@@ -17761,6 +17761,15 @@ impl FleetCore {
                     "the robot does not announce itself: it runs without a handover",
                 );
             }
+            if self
+                .handovers
+                .warn_no_layout(input.robot_id, handover, heard)
+            {
+                tracing::warn!(
+                    robot = %input.robot_id,
+                    "the robot reports no layout: it is dispatched without the layout check and left out of the rollout",
+                );
+            }
             if !self.handovers.due(input.robot_id, handover, heard, now) {
                 continue;
             }
