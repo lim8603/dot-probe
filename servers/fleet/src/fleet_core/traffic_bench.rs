@@ -640,7 +640,10 @@ impl Scene {
                     {
                         bot.let_go(released_until as usize);
                     }
-                    Interrupt::CancelTask { task_id } => bot.cancel(task_id),
+                    Interrupt::CancelTask { task_id } => {
+                        *outcome.cancels.entry(bot.name).or_default() += 1;
+                        bot.cancel(task_id);
+                    }
                     ref other => bot.hear(other),
                 }
             }
@@ -828,6 +831,8 @@ struct Outcome {
     /// The robots the drive shadow held paused at some tick, each with the
     /// robots it held them for.
     shadow_held: BTreeMap<&'static str, BTreeSet<&'static str>>,
+    /// The cancels the fleet sent each robot; whole-tick runs only.
+    cancels: BTreeMap<&'static str, u32>,
     ticks: u32,
 }
 
@@ -3703,4 +3708,217 @@ fn a_robot_turned_for_a_change_at_a_node_is_not_changed_there_again() {
     };
     core.forget_course_changes(std::slice::from_ref(&elsewhere));
     assert!(core.may_change_course(&elsewhere, false));
+}
+
+/// A loop off `N3` by `SD0`: from `SD0` two lanes run west and cross at no
+/// node, `SDA0` to `SDA1` and `SDB0` to `SDB1`, and meet again at `SD1`. Every
+/// node of the loop but `SD0` joins two links only, so the loop is one two-way
+/// lane and `SD0` its only way out. Wait nodes `W1` off `N3` and `W2` off `N1`,
+/// up the way past `N3`.
+fn loop_lane() -> (Vec<RouteNode>, Vec<RouteLink>) {
+    let nodes = vec![
+        node("N3", 14.0, 10.0),
+        node("N1", 14.0, 30.0),
+        RouteNode {
+            service_point: true,
+            ..node("W1", 3.0, 20.0)
+        },
+        RouteNode {
+            service_point: true,
+            ..node("W2", 3.0, 23.0)
+        },
+        node("SD0", 12.0, 3.0),
+        node("SD1", 1.0, 3.0),
+        node("SDA0", 10.0, 5.0),
+        node("SDA1", 3.0, 1.0),
+        node("SDB0", 10.0, 1.0),
+        node("SDB1", 3.0, 5.0),
+    ];
+    let mut links = Vec::new();
+    for (a, b) in [
+        ("N3", "N1"),
+        ("N3", "W1"),
+        ("N1", "W2"),
+        ("N3", "SD0"),
+        ("SD0", "SDA0"),
+        ("SDA0", "SDA1"),
+        ("SDA1", "SD1"),
+        ("SD0", "SDB0"),
+        ("SDB0", "SDB1"),
+        ("SDB1", "SD1"),
+    ] {
+        links.extend(two_way(&format!("{a}{b}"), a, b));
+    }
+    (nodes, links)
+}
+
+/// Two robots sent at once into the loop of [`loop_lane`], each to stand inside
+/// it where the other drives through: `A` from `SD0` to `SDA1`, `B` from `SD1`
+/// to `SDB0`. Each waits for the other, a ring with no way round. Every way out
+/// of the loop from `SDA0` runs the lane against the way `B` holds it, so a move
+/// aside for `A` would wait for `B` where it stands and the ring would stand
+/// again, with `A` asked to give way once more each time, round and round, and
+/// never moving. `B` leaves the loop the way `A` drives it: it gives way, once,
+/// and both get through.
+#[test]
+fn a_robot_whose_way_aside_the_ring_holds_is_not_asked_to_give_way() {
+    let (nodes, links) = loop_lane();
+    let scene = Scene::new(nodes, &links, Vec::new())
+        .bodied()
+        .sent("A", &["SD0", "SDA0", "SDA1"])
+        .sent("B", &["SD1", "SDB1", "SDB0"]);
+    for reversed in [false, true] {
+        let outcome = scene.run_whole(reversed);
+        assert!(
+            outcome.clash.is_none() && outcome.stuck.is_empty(),
+            "{outcome:#?}"
+        );
+        assert_eq!(
+            outcome.cancels,
+            BTreeMap::from([("B", 1)]),
+            "B alone gives way, once: {outcome:#?}"
+        );
+    }
+}
+
+/// Two robots facing each other on the lane of [`entry_pair`] with no way round
+/// and work under way, `A` on its way through `E2` to `G` and `B` through `E1`
+/// to `O`, on a site that steps aside to wait nodes only, with none: neither can
+/// give way. The ring stands for a person, and each robot's stall alarm names
+/// it at once, not once the drive-stall limit has passed: nothing the fleet
+/// does would move either.
+#[test]
+fn a_ring_none_can_give_way_in_raises_its_stall_alarm_at_once() {
+    let (nodes, links) = entry_pair();
+    let mut core = Scene::new(nodes, &links, Vec::new())
+        .aside_to_wait_nodes_only()
+        .core();
+    let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+    let (a_at, b_at) = ((0.0, 0.0), (STEP, 0.0));
+    for (robot, at, route, target) in [
+        (a, a_at, ["E1", "E2", "G"], "G"),
+        (b, b_at, ["E2", "E1", "O"], "O"),
+    ] {
+        let (mission, work) = nav_mission_to(target);
+        core.submit_mission(mission).expect("an order");
+        core.take_route(robot, work, route.map(str::to_owned).to_vec(), at);
+        core.confirm_dispatch(work, robot);
+    }
+    let inputs = vec![
+        input(a, a_at.0, a_at.1, false),
+        input(b, b_at.0, b_at.1, false),
+    ];
+    for (robot, node, holder) in [(a, "E2", b), (b, "E1", a)] {
+        core.node_waits.insert(
+            robot,
+            NodeWait {
+                node: node.to_owned(),
+                holders: vec![holder],
+                kind: WaitKind::Node,
+            },
+        );
+    }
+    core.find_wait_rings(&inputs);
+    assert!(core.reroute_blocked(&inputs).is_empty(), "no way round");
+    assert!(core.give_way(&inputs).is_empty(), "nowhere to give way to");
+    core.watch_drive_stalls(&inputs, &[]);
+    for robot in [a, b] {
+        let alarm = core
+            .active_alarms()
+            .find(|alarm| {
+                alarm.code.as_str() == DRIVE_STALLED_CODE && alarm.source == robot.to_string()
+            })
+            .expect("the stall alarm stands at once");
+        assert_eq!(alarm.grade, AlarmGrade::Warning);
+        assert_eq!(
+            alarm.params.get("variant").map(String::as_str),
+            Some("traffic_ring")
+        );
+        assert_eq!(
+            alarm.params.get("give_way").map(String::as_str),
+            Some("none")
+        );
+    }
+}
+
+/// [`a_move_to_a_wait_node_facing_a_laden_robot_with_no_way_round_gives_way`]
+/// once `A` has given way: its move to `W1` is held where it was asked, in a
+/// ring with `B` again. Asked to give way once more it would only be sent
+/// another move held the same way, so it is not: the ring stands under the
+/// stall alarm, at once. Once `A` has left the node, it may be asked again.
+#[test]
+fn a_move_to_give_way_held_where_it_was_asked_is_not_sent_again() {
+    let (nodes, links) = entry_pair_with_spurs(true, false);
+    let mut core = Scene::new(nodes, &links, Vec::new()).laden_holding().core();
+    let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+    let moving = Uuid::new_v4();
+    core.wait_moves.insert(
+        a,
+        ParkMove {
+            task: moving,
+            node: "G".to_owned(),
+            accepted: true,
+            keeps_off_ends: false,
+        },
+    );
+    let a_at = (0.0, 0.0);
+    core.take_route(
+        a,
+        moving,
+        ["E1", "E2", "G"].map(str::to_owned).to_vec(),
+        a_at,
+    );
+    let (mission, work) = nav_mission_to("O");
+    core.submit_mission(mission).expect("an order");
+    let b_at = (STEP, 0.0);
+    core.take_route(b, work, ["E2", "E1", "O"].map(str::to_owned).to_vec(), b_at);
+    core.confirm_dispatch(work, b);
+    core.laden.insert(b);
+    let inputs = vec![
+        input(a, a_at.0, a_at.1, false),
+        input(b, b_at.0, b_at.1, false),
+    ];
+    let held = |core: &mut FleetCore, a_node: &str| {
+        for (robot, node, holder) in [(a, a_node, b), (b, "E1", a)] {
+            core.node_waits.insert(
+                robot,
+                NodeWait {
+                    node: node.to_owned(),
+                    holders: vec![holder],
+                    kind: WaitKind::Node,
+                },
+            );
+        }
+        core.find_wait_rings(&inputs);
+        assert!(core.reroute_blocked(&inputs).is_empty(), "no way round");
+    };
+    held(&mut core, "E2");
+    let sent = core.give_way(&inputs);
+    assert_eq!(sent.len(), 1, "A gives way: {sent:?}");
+    core.apply_robot_event(&RobotTaskEvent::TaskFailed {
+        door: None,
+        robot_id: a,
+        task_id: moving,
+        error: CANCELLED.to_owned(),
+        handshake: None,
+        attempt: 0,
+    });
+    let aside = core.wait_moves[&a].task;
+    core.take_route(a, aside, ["E1", "W1"].map(str::to_owned).to_vec(), a_at);
+    held(&mut core, "W1");
+    assert!(
+        core.give_way(&inputs).is_empty(),
+        "the move held where it was asked is not sent again"
+    );
+    core.watch_drive_stalls(&inputs, &[]);
+    for robot in [a, b] {
+        assert!(
+            core.active_alarms().any(|alarm| {
+                alarm.code.as_str() == DRIVE_STALLED_CODE
+                    && alarm.source == robot.to_string()
+                    && alarm.params.get("give_way").map(String::as_str) == Some("none")
+            }),
+            "the ring stands under the stall alarm"
+        );
+    }
 }
