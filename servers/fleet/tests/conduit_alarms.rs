@@ -65,6 +65,7 @@ fn input_with_alarms(
         route_next: None,
         drive: probe_fleet_server::drive_shadow::DriveNow::default(),
         released_until: None,
+        speed_cap: None,
         theta: 0.0,
         run_state: RobotRunState::Idle,
         reported_mission: None,

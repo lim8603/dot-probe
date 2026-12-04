@@ -1,0 +1,642 @@
+use probe_fleet_interface::{LINK_CONTRACT, SPEED_CAP_CONTRACT, SpeedCapHeld};
+use probe_router_astar::AstarRouter;
+use probe_scheduler_greedy::GreedyScheduler;
+use probe_traffic_basic::BasicTrafficManager;
+use probe_world::{RouteGraph, RouteLink, RouteNode};
+
+use std::sync::Arc;
+
+use super::super::tests::{crossing, handed_over, input, link, node};
+use super::super::{DEFAULT_TICK_DT_MS, ParkMove, RouteRelease, TickDecision};
+use super::*;
+use crate::drive_shadow::DriveNow;
+use crate::site_policy::SitePolicy;
+use crate::tick_times::Phase;
+
+/// The caps sent to `robot`, as (number, mm/s).
+fn caps(d: &TickDecision, robot: Uuid) -> Vec<(u32, Option<u32>)> {
+    d.interrupts
+        .iter()
+        .filter(|i| i.robot_id == robot)
+        .filter_map(|i| match i.interrupt {
+            Interrupt::SpeedCap {
+                revision,
+                speed_cap_mmps,
+                ..
+            } => Some((revision, speed_cap_mmps)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Whether any cap went out.
+fn any_cap(d: &TickDecision) -> bool {
+    d.interrupts
+        .iter()
+        .any(|i| matches!(i.interrupt, Interrupt::SpeedCap { .. }))
+}
+
+/// The interrupts other than caps, in the order they went out.
+fn not_caps(d: &TickDecision) -> Vec<(Uuid, Interrupt)> {
+    d.interrupts
+        .iter()
+        .filter(|i| !matches!(i.interrupt, Interrupt::SpeedCap { .. }))
+        .map(|i| (i.robot_id, i.interrupt.clone()))
+        .collect()
+}
+
+/// The site's speed cap, `on` or off.
+fn capping(core: &mut FleetCore, on: bool) {
+    core.set_site_policy(SitePolicy {
+        speed_cap: if on {
+            SpeedCapMode::On
+        } else {
+            SpeedCapMode::Off
+        },
+        ..SitePolicy::default()
+    });
+}
+
+/// The cap (mm/s) a robot `base` m short of the end of its release needs to
+/// reach it as a holder `way` m from clearing at `speed` m/s clears it, a
+/// release's latency later.
+fn cap_for(base: f64, way: f64, speed: f64) -> u32 {
+    #[allow(clippy::cast_precision_loss, reason = "a few hundred ms")]
+    let late_s = RELEASE_LATENCY_MS as f64 / 1_000.0;
+    mmps(base / (way / speed + late_s))
+}
+
+fn core_on(nodes: Vec<RouteNode>, links: &[RouteLink]) -> FleetCore {
+    let graph = RouteGraph::from_nodes_and_links(nodes, links);
+    FleetCore::new(
+        Box::new(GreedyScheduler::new()),
+        Box::new(AstarRouter::new(graph.clone())),
+        Box::new(BasicTrafficManager::new()),
+    )
+    .with_world(graph, Vec::new())
+}
+
+/// `robot` on move `task` of the fleet's own along `route`, let drive to
+/// `route[until]`, at `at` driving at `speed` to `route[next]`, speaking
+/// `contract`.
+fn driving(
+    core: &mut FleetCore,
+    (robot, task): (Uuid, Uuid),
+    route: &[&str],
+    (until, next): (usize, usize),
+    at: (f64, f64),
+    speed: f64,
+    contract: u32,
+) -> RobotInput {
+    let route: Vec<String> = route.iter().map(|n| (*n).to_owned()).collect();
+    core.wait_moves.insert(
+        robot,
+        ParkMove {
+            task,
+            node: route.last().expect("a node").clone(),
+            accepted: true,
+            keeps_off_ends: false,
+        },
+    );
+    core.take_route(robot, task, route, at);
+    core.releases.insert(
+        robot,
+        RouteRelease {
+            task,
+            attempt: 0,
+            until,
+            revision: 1,
+            floor: 0,
+            doors: Vec::new(),
+            short_since: None,
+        },
+    );
+    RobotInput {
+        reported_task: Some(task),
+        reported_executing: Some(task),
+        route_next: Some(next),
+        released_until: Some(until),
+        drive: DriveNow {
+            speed,
+            ..DriveNow::default()
+        },
+        ..handed_over(input(robot, at.0, at.1, false), contract, &[])
+    }
+}
+
+const LINE: [&str; 10] = ["N0", "N1", "N2", "N3", "N4", "N5", "N6", "N7", "N8", "N9"];
+
+/// A one-way line of ten nodes 4 m apart from `N0` at x = 0, with `ahead` at
+/// x = 14 on its way to `N4` at `ahead_speed`, let drive to `N7`, and `behind`
+/// at x = 2 on its way to `N1` at 1 m/s, let drive to it, speaking
+/// `contract`. The site's speed cap is on.
+fn following(contract: u32, ahead_speed: f64) -> (FleetCore, [Uuid; 2], Vec<RobotInput>) {
+    let ids = [
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+    ];
+    following_of(ids, contract, ahead_speed)
+}
+
+/// [`following`] of robots `ahead` and `behind` on moves `ahead_task` and
+/// `behind_task`.
+fn following_of(
+    [ahead, behind, ahead_task, behind_task]: [Uuid; 4],
+    contract: u32,
+    ahead_speed: f64,
+) -> (FleetCore, [Uuid; 2], Vec<RobotInput>) {
+    let nodes = (0..10)
+        .map(|i| node(&format!("N{i}"), 4.0 * f64::from(i), 0.0))
+        .collect();
+    let links: Vec<RouteLink> = (0..9)
+        .map(|i| link(&format!("L{i}"), &format!("N{i}"), &format!("N{}", i + 1)))
+        .collect();
+    let mut core = core_on(nodes, &links);
+    capping(&mut core, true);
+    let inputs = vec![
+        driving(
+            &mut core,
+            (ahead, ahead_task),
+            &LINE,
+            (7, 4),
+            (14.0, 0.0),
+            ahead_speed,
+            SPEED_CAP_CONTRACT,
+        ),
+        driving(
+            &mut core,
+            (behind, behind_task),
+            &LINE,
+            (1, 1),
+            (2.0, 0.0),
+            1.0,
+            contract,
+        ),
+    ];
+    (core, [ahead, behind], inputs)
+}
+
+/// The cap `behind` of [`following`] needs at the start: held short of `N3`,
+/// which `ahead` holds until it reaches `N4`, 2 m on, it is let drive to
+/// `N2`, 6 m on.
+fn following_cap(ahead_speed: f64) -> u32 {
+    cap_for(6.0, 2.0, ahead_speed)
+}
+
+/// A robot following another, held short of the node the other drives on
+/// from, is capped so it reaches the end of its release as the other lets
+/// that node go; the robot ahead, held by none, is not.
+#[test]
+fn a_robot_following_another_is_capped_to_reach_its_release_end_as_the_way_clears() {
+    let (mut core, [ahead, behind], inputs) = following(SPEED_CAP_CONTRACT, 0.5);
+    let d = core.begin_tick(&inputs);
+    let wait = &core.node_waits[&behind];
+    assert_eq!(
+        (wait.node.as_str(), wait.holders.as_slice(), &wait.kind),
+        ("N3", &[ahead][..], &WaitKind::Node)
+    );
+    assert_eq!(core.releases[&behind].until, 2);
+    assert_eq!(following_cap(0.5), 1_304);
+    assert_eq!(caps(&d, behind), [(1, Some(1_304))], "{:?}", d.interrupts);
+    assert!(caps(&d, ahead).is_empty());
+}
+
+/// A robot held short of a node another robot crosses on another way is
+/// capped as that one lets the node go, reaching the node past it.
+#[test]
+fn a_robot_held_short_of_a_node_another_crosses_is_capped() {
+    let nodes = vec![
+        node("W0", 0.0, 0.0),
+        node("W1", 4.0, 0.0),
+        node("X", 8.0, 0.0),
+        node("E1", 12.0, 0.0),
+        node("S0", 8.0, -8.0),
+        node("S1", 8.0, -4.0),
+        node("N1", 8.0, 4.0),
+        node("N2", 8.0, 8.0),
+    ];
+    let links = [
+        link("a", "W0", "W1"),
+        link("b", "W1", "X"),
+        link("c", "X", "E1"),
+        link("d", "S0", "S1"),
+        link("e", "S1", "X"),
+        link("f", "X", "N1"),
+        link("g", "N1", "N2"),
+    ];
+    let mut core = core_on(nodes, &links);
+    capping(&mut core, true);
+    let (crossing_robot, held) = (Uuid::new_v4(), Uuid::new_v4());
+    let inputs = vec![
+        driving(
+            &mut core,
+            (crossing_robot, Uuid::new_v4()),
+            &["S0", "S1", "X", "N1", "N2"],
+            (4, 2),
+            (8.0, -2.0),
+            1.0,
+            SPEED_CAP_CONTRACT,
+        ),
+        driving(
+            &mut core,
+            (held, Uuid::new_v4()),
+            &["W0", "W1", "X", "E1"],
+            (1, 1),
+            (2.0, 0.0),
+            1.0,
+            SPEED_CAP_CONTRACT,
+        ),
+    ];
+    let d = core.begin_tick(&inputs);
+    let wait = &core.node_waits[&held];
+    assert_eq!(
+        (wait.node.as_str(), wait.holders.as_slice()),
+        ("X", &[crossing_robot][..])
+    );
+    assert_eq!(core.releases[&held].until, 1, "short of the crossing");
+    assert_eq!(
+        caps(&d, held),
+        [(1, Some(cap_for(2.0, 6.0, 1.0)))],
+        "{:?}",
+        d.interrupts
+    );
+    assert!(caps(&d, crossing_robot).is_empty());
+}
+
+/// The crossing links of [`crossing`] with both robots speaking
+/// [`SPEED_CAP_CONTRACT`] and the site's speed cap on.
+fn crossing_capped(b_y: f64) -> (FleetCore, [Uuid; 2], Vec<RobotInput>) {
+    let (mut core, robots, mut inputs) = crossing(b_y, false);
+    capping(&mut core, true);
+    for robot in &mut inputs {
+        robot
+            .handover
+            .announce
+            .as_mut()
+            .expect("announced")
+            .contract_version = SPEED_CAP_CONTRACT;
+    }
+    (core, robots, inputs)
+}
+
+/// A robot held short of a link another passes too close across is capped as
+/// that one clears the stretch of its way that comes too close: here, let
+/// drive no further than where it stands, it creeps at the floor. Once the
+/// other stands, it is not capped.
+#[test]
+fn a_robot_held_short_of_a_link_another_passes_across_is_capped() {
+    let (mut core, [a, b], inputs) = crossing_capped(-6.0);
+    let d = core.begin_tick(&inputs);
+    let wait = core.node_waits[&a].clone();
+    assert_eq!(
+        wait.kind,
+        WaitKind::Shadow(("A0".to_owned(), "A1".to_owned()))
+    );
+    assert_eq!(wait.holders, [b]);
+    assert_eq!(caps(&d, a), [(1, Some(mmps(CAP_FLOOR_MPS)))]);
+    let world = core.world.as_ref().expect("a world");
+    let outline = core.robot_places[&a].outline;
+    let clears = core
+        .clears_in(world, &wait, outline, &inputs[1], 0.0)
+        .expect("it clears");
+    // At 4 m along its link it is 6 m from the crossing, at 1 m/s, and its
+    // body reaches 0.6 m behind it.
+    assert!(clears > 6.6, "past the crossing: {clears}");
+
+    let (mut core, [a, _], mut inputs) = crossing_capped(-6.0);
+    inputs[1].drive.speed = 0.0;
+    let d = core.begin_tick(&inputs);
+    assert!(matches!(core.node_waits[&a].kind, WaitKind::Shadow(_)));
+    assert!(caps(&d, a).is_empty(), "{:?}", d.interrupts);
+}
+
+/// A robot held by one that stands, or by one gone silent, is not capped: it
+/// cannot tell when the way clears, and stands at the end of its release as
+/// it does with no cap.
+#[test]
+fn a_robot_held_by_one_standing_or_silent_is_not_capped() {
+    let (mut core, [ahead, behind], inputs) = following(SPEED_CAP_CONTRACT, 0.0);
+    let d = core.begin_tick(&inputs);
+    assert_eq!(core.node_waits[&behind].holders, [ahead]);
+    assert!(!any_cap(&d), "{:?}", d.interrupts);
+
+    let (mut core, [ahead, behind], mut inputs) = following(SPEED_CAP_CONTRACT, 0.5);
+    inputs[0].silent = true;
+    let d = core.begin_tick(&inputs);
+    assert_eq!(core.node_waits[&behind].holders, [ahead]);
+    assert!(!any_cap(&d), "{:?}", d.interrupts);
+}
+
+/// A robot gone silent is sent no cap.
+#[test]
+fn a_silent_robot_is_sent_no_cap() {
+    let (mut core, [_, behind], mut inputs) = following(SPEED_CAP_CONTRACT, 0.5);
+    inputs[1].silent = true;
+    let d = core.begin_tick(&inputs);
+    assert!(caps(&d, behind).is_empty(), "{:?}", d.interrupts);
+}
+
+/// A robot that does not speak the speed cap contract is never sent a cap,
+/// and is let drive as one that does.
+#[test]
+fn a_robot_of_an_older_contract_is_sent_no_cap() {
+    let (mut core, [_, behind], inputs) = following(LINK_CONTRACT, 0.5);
+    let older = core.begin_tick(&inputs);
+    assert!(!any_cap(&older), "{:?}", older.interrupts);
+    assert_eq!(core.releases[&behind].until, 2, "let drive all the same");
+    assert!(!takes_speed_cap(&inputs[1]));
+    assert!(takes_speed_cap(&inputs[0]));
+}
+
+/// With the site's speed cap off, a tick sends what it sent before there was
+/// one: the same releases and holds, in the same order, and no cap.
+#[test]
+fn with_the_speed_cap_off_a_tick_sends_what_it_did_without_one() {
+    let ids = [
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+    ];
+    let (mut on, _, inputs) = following_of(ids, SPEED_CAP_CONTRACT, 0.5);
+    let (mut off, _, _) = following_of(ids, SPEED_CAP_CONTRACT, 0.5);
+    capping(&mut off, false);
+    let with = on.begin_tick(&inputs);
+    let without = off.begin_tick(&inputs);
+    assert!(any_cap(&with));
+    assert!(!any_cap(&without), "{:?}", without.interrupts);
+    assert_eq!(not_caps(&with), not_caps(&without));
+    assert!(!not_caps(&without).is_empty(), "the release grows");
+    assert!(off.speed_caps.is_empty());
+}
+
+/// Two robots each paused for the other's body on its way are left as they
+/// were: paused under a warning, with no cap.
+#[test]
+fn two_robots_facing_each_other_are_not_capped() {
+    let (mut core, [a, b], mut inputs) = crossing_capped(-1.0);
+    core.releases.get_mut(&a).unwrap().until = 1;
+    inputs[0].released_until = Some(1);
+    inputs[0].position = (9.0, 0.0);
+    inputs[0].drive.speed = 1.0;
+    let d = core.begin_tick(&inputs);
+    assert!(
+        super::super::tests::sent_to(&d, a, &Interrupt::Pause)
+            && super::super::tests::sent_to(&d, b, &Interrupt::Pause),
+        "{:?}",
+        d.interrupts
+    );
+    assert!(!any_cap(&d), "{:?}", d.interrupts);
+}
+
+/// A cap no longer needed is lifted only once it has gone unneeded for two
+/// seconds on end: needed again before then, it stands as it was, sent no
+/// more.
+#[test]
+fn a_cap_is_lifted_once_unneeded_for_two_seconds() {
+    let (mut core, [_, behind], mut inputs) = following(SPEED_CAP_CONTRACT, 0.5);
+    let d = core.begin_tick(&inputs);
+    assert_eq!(caps(&d, behind), [(1, Some(following_cap(0.5)))]);
+    inputs[1].speed_cap = Some(SpeedCapHeld {
+        revision: 1,
+        speed_mmps: Some(following_cap(0.5)),
+    });
+
+    inputs[0].drive.speed = 0.0;
+    for _ in 0..5 {
+        let d = core.begin_tick(&inputs);
+        assert!(caps(&d, behind).is_empty(), "{:?}", d.interrupts);
+    }
+    inputs[0].drive.speed = 0.5;
+    let d = core.begin_tick(&inputs);
+    assert!(caps(&d, behind).is_empty(), "needed again, it stands");
+
+    inputs[0].drive.speed = 0.0;
+    let per_lift = CAP_LIFT_AFTER_MS / DEFAULT_TICK_DT_MS;
+    for _ in 0..per_lift {
+        let d = core.begin_tick(&inputs);
+        assert!(caps(&d, behind).is_empty(), "{:?}", d.interrupts);
+    }
+    let d = core.begin_tick(&inputs);
+    assert_eq!(caps(&d, behind), [(2, None)], "lifted");
+    inputs[1].speed_cap = Some(SpeedCapHeld {
+        revision: 2,
+        speed_mmps: None,
+    });
+    let d = core.begin_tick(&inputs);
+    assert!(caps(&d, behind).is_empty());
+}
+
+/// A lower cap goes out at once; a higher one a second after the last at the
+/// soonest; a change too small to matter not at all.
+#[test]
+fn a_cap_goes_down_at_once_and_up_once_a_second() {
+    let (mut core, [_, behind], mut inputs) = following(SPEED_CAP_CONTRACT, 0.5);
+    let d = core.begin_tick(&inputs);
+    assert_eq!(caps(&d, behind), [(1, Some(following_cap(0.5)))]);
+    let held = |inputs: &mut [RobotInput], revision, speed| {
+        inputs[1].speed_cap = Some(SpeedCapHeld {
+            revision,
+            speed_mmps: Some(speed),
+        });
+    };
+    held(&mut inputs, 1, following_cap(0.5));
+
+    inputs[0].drive.speed = 0.6;
+    let per_raise = CAP_RAISE_EVERY_MS / DEFAULT_TICK_DT_MS;
+    for _ in 1..per_raise {
+        let d = core.begin_tick(&inputs);
+        assert!(caps(&d, behind).is_empty(), "{:?}", d.interrupts);
+    }
+    let d = core.begin_tick(&inputs);
+    assert_eq!(caps(&d, behind), [(2, Some(following_cap(0.6)))]);
+    held(&mut inputs, 2, following_cap(0.6));
+
+    inputs[0].drive.speed = 0.4;
+    let d = core.begin_tick(&inputs);
+    assert_eq!(caps(&d, behind), [(3, Some(following_cap(0.4)))], "at once");
+    held(&mut inputs, 3, following_cap(0.4));
+
+    inputs[0].drive.speed = 0.41;
+    for _ in 0..=per_raise {
+        let d = core.begin_tick(&inputs);
+        assert!(caps(&d, behind).is_empty(), "too small a change");
+    }
+}
+
+/// A robot that says it holds an older cap than the latest, or none, is sent
+/// the latest again a second after it first says so and once a second after;
+/// once it holds it, no more.
+#[test]
+fn a_cap_the_robot_did_not_get_is_sent_again() {
+    let (mut core, [_, behind], mut inputs) = following(SPEED_CAP_CONTRACT, 0.5);
+    let cap = following_cap(0.5);
+    let d = core.begin_tick(&inputs);
+    assert_eq!(caps(&d, behind), [(1, Some(cap))]);
+    let per_resend = HOLD_RESEND_EVERY_MS / DEFAULT_TICK_DT_MS;
+    for _ in 0..per_resend {
+        let d = core.begin_tick(&inputs);
+        assert!(caps(&d, behind).is_empty(), "{:?}", d.interrupts);
+    }
+    let d = core.begin_tick(&inputs);
+    assert_eq!(
+        caps(&d, behind),
+        [(1, Some(cap))],
+        "the latest, its number kept"
+    );
+    for _ in 1..per_resend {
+        let d = core.begin_tick(&inputs);
+        assert!(caps(&d, behind).is_empty(), "{:?}", d.interrupts);
+    }
+    let d = core.begin_tick(&inputs);
+    assert_eq!(caps(&d, behind), [(1, Some(cap))], "and at that pace");
+
+    inputs[1].speed_cap = Some(SpeedCapHeld {
+        revision: 1,
+        speed_mmps: Some(cap),
+    });
+    for _ in 0..=2 * per_resend {
+        let d = core.begin_tick(&inputs);
+        assert!(caps(&d, behind).is_empty(), "{:?}", d.interrupts);
+    }
+}
+
+/// After a fleet restart the fleet takes up the cap the robot says it holds
+/// and numbers on past it: with the speed cap on it moves the cap from there,
+/// and with it off it lifts it.
+#[test]
+fn a_restarted_fleet_numbers_on_from_the_cap_the_robot_holds() {
+    let held = Some(SpeedCapHeld {
+        revision: 4,
+        speed_mmps: Some(900),
+    });
+    let (mut core, [_, behind], mut inputs) = following(SPEED_CAP_CONTRACT, 0.5);
+    inputs[1].speed_cap = held;
+    let d = core.begin_tick(&inputs);
+    assert_eq!(caps(&d, behind), [(5, Some(following_cap(0.5)))]);
+
+    let (mut core, [_, behind], mut inputs) = following(SPEED_CAP_CONTRACT, 0.5);
+    capping(&mut core, false);
+    inputs[1].speed_cap = held;
+    for _ in 0..CAP_LIFT_AFTER_MS / DEFAULT_TICK_DT_MS {
+        let d = core.begin_tick(&inputs);
+        assert!(caps(&d, behind).is_empty(), "{:?}", d.interrupts);
+    }
+    let d = core.begin_tick(&inputs);
+    assert_eq!(caps(&d, behind), [(5, None)], "lifted");
+
+    // What a robot says it holds for another task is not taken up: the tick
+    // reads the waits with no cap, then the cap step reads a robot that names
+    // another task.
+    let (mut core, [_, behind], mut inputs) = following(SPEED_CAP_CONTRACT, 0.5);
+    capping(&mut core, false);
+    core.begin_tick(&inputs);
+    capping(&mut core, true);
+    inputs[1].speed_cap = held;
+    inputs[1].reported_executing = Some(Uuid::new_v4());
+    let sent = core.cap_speeds(&inputs);
+    assert!(
+        matches!(
+            sent.as_slice(),
+            [InterruptIntent {
+                interrupt: Interrupt::SpeedCap { revision: 1, .. },
+                ..
+            }]
+        ),
+        "{sent:?}"
+    );
+    assert_eq!(sent[0].robot_id, behind);
+}
+
+/// A cap goes with the try of the task it was for: a new release starts the
+/// numbering again with no cap.
+#[test]
+fn a_cap_goes_with_its_try() {
+    let (mut core, [_, behind], inputs) = following(SPEED_CAP_CONTRACT, 0.5);
+    core.begin_tick(&inputs);
+    assert_eq!(core.speed_caps[&behind].revision, 1);
+    core.releases.get_mut(&behind).expect("a release").attempt = 1;
+    core.begin_tick(&inputs);
+    let cap = &core.speed_caps[&behind];
+    assert_eq!(
+        (cap.attempt, cap.revision),
+        (1, 1),
+        "numbered from the start"
+    );
+}
+
+/// What the speed cap step costs at its most: 300 robots in 30 one-way lines
+/// of ten, each but the first of a line following the one ahead three nodes
+/// on, so 270 are held short of another's node and capped every tick. Prints
+/// the step's spread over the ticks.
+#[test]
+#[ignore = "prints timings"]
+fn speed_caps_of_300_robots_in_lines() {
+    use crate::tick_times::TickTimes;
+    const LINES: u32 = 30;
+    const PER_LINE: usize = 10;
+    const NODES: u32 = 40;
+    let mut nodes = Vec::new();
+    let mut links = Vec::new();
+    for l in 0..LINES {
+        let y = 20.0 * f64::from(l);
+        for i in 0..NODES {
+            nodes.push(node(&format!("L{l}N{i}"), 4.0 * f64::from(i), y));
+            if i > 0 {
+                links.push(link(
+                    &format!("L{l}-{i}"),
+                    &format!("L{l}N{}", i - 1),
+                    &format!("L{l}N{i}"),
+                ));
+            }
+        }
+    }
+    let mut core = core_on(nodes, &links);
+    capping(&mut core, true);
+    let mut inputs = Vec::new();
+    for l in 0..LINES {
+        let y = 20.0 * f64::from(l);
+        for j in 0..PER_LINE {
+            let from = 3 * j;
+            let route: Vec<String> = (from..NODES as usize)
+                .map(|i| format!("L{l}N{i}"))
+                .collect();
+            let route: Vec<&str> = route.iter().map(String::as_str).collect();
+            #[allow(clippy::cast_precision_loss, reason = "a few dozen nodes")]
+            let x = 4.0 * from as f64 + 2.0;
+            inputs.push(driving(
+                &mut core,
+                (Uuid::new_v4(), Uuid::new_v4()),
+                &route,
+                (1, 1),
+                (x, y),
+                0.5,
+                SPEED_CAP_CONTRACT,
+            ));
+        }
+    }
+    let times = Arc::new(TickTimes::new(std::time::Duration::from_millis(200)));
+    core.begin_tick(&inputs);
+    core.set_tick_times(Arc::clone(&times));
+    for _ in 0..100 {
+        core.begin_tick(&inputs);
+    }
+    let step = times.summary(Phase::SpeedCap).exec;
+    let ms = |us: u64| std::time::Duration::from_micros(us).as_secs_f64() * 1e3;
+    let capped = core
+        .speed_caps
+        .values()
+        .filter(|cap| cap.holds_a_cap())
+        .count();
+    eprintln!(
+        "speed cap step, {} robots, {} held short, {capped} capped: p50 {:.3} ms · p99 {:.3} ms · max {:.3} ms",
+        inputs.len(),
+        core.node_waits.len(),
+        ms(step.p50_us),
+        ms(step.p99_us),
+        ms(step.max_us)
+    );
+    assert_eq!(capped, LINES as usize * (PER_LINE - 1), "every follower");
+}

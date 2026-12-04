@@ -128,6 +128,22 @@ pub enum GiveWayTo {
     FreeNode,
 }
 
+/// Whether the fleet slows a robot held short of another's way so it comes to
+/// the end of what it was let drive about when the other clears it, rather
+/// than drive there at full speed and stand. Off, robots drive as they did:
+/// the release alone stops them. Only robots that take a speed cap are slowed.
+/// See ADR-103.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub enum SpeedCapMode {
+    /// The fleet sends no speed cap.
+    #[default]
+    Off,
+    /// The fleet caps the speed of a robot held short of another's way.
+    On,
+}
+
 /// What a graceful stop does with work that has not started. Upstream systems
 /// differ on what they want, so the site chooses.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -239,6 +255,8 @@ pub struct Traffic {
     pub laden: LadenYield,
     /// See [`GiveWayTo`].
     pub give_way_to: GiveWayTo,
+    /// See [`SpeedCapMode`].
+    pub speed_cap: SpeedCapMode,
 }
 
 /// `stop`: what a graceful stop does.
@@ -296,7 +314,10 @@ const KNOWN_KEYS: &[(&str, &[&str])] = &[
         &["when_done", "low_soc", "target_soc", "release_for_work_soc"],
     ),
     ("work", &["when_done"]),
-    ("traffic", &["reroute_after_s", "laden", "give_way_to"]),
+    (
+        "traffic",
+        &["reroute_after_s", "laden", "give_way_to", "speed_cap"],
+    ),
     ("stop", &["unstarted"]),
     ("restart", &["quarantine"]),
 ];
@@ -435,7 +456,7 @@ mod tests {
         "order_targets": "id",
         "charge": {"when_done": "stay", "low_soc": 0.2, "target_soc": 0.95, "release_for_work_soc": 0.7},
         "work": {"when_done": "stay"},
-        "traffic": {"reroute_after_s": 10, "laden": "holds", "give_way_to": "wait_node"},
+        "traffic": {"reroute_after_s": 10, "laden": "holds", "give_way_to": "wait_node", "speed_cap": "on"},
         "stop": {"unstarted": "hold"},
         "restart": {"quarantine": "off"}
     }"#;
@@ -449,6 +470,7 @@ mod tests {
         assert!(close(defaults.charge.release_for_work_soc, 0.8));
         assert_eq!(defaults.stop.unstarted, UnstartedOnStop::Cancel);
         assert_eq!(defaults.restart.quarantine, Quarantine::On);
+        assert_eq!(defaults.traffic.speed_cap, SpeedCapMode::Off);
         assert_eq!(PolicyDocument::parse_strict("").unwrap(), defaults);
         assert_eq!(PolicyDocument::parse_strict(" {} ").unwrap(), defaults);
         assert_eq!(
@@ -487,6 +509,7 @@ mod tests {
                     reroute_after_s: 10,
                     laden: LadenYield::Holds,
                     give_way_to: GiveWayTo::WaitNode,
+                    speed_cap: SpeedCapMode::On,
                 },
                 stop: Stop {
                     unstarted: UnstartedOnStop::Hold,
@@ -540,6 +563,7 @@ mod tests {
             r#"{"traffic": {"reroute_after_s": 2.5}}"#,
             r#"{"traffic": {"laden": "never"}}"#,
             r#"{"traffic": {"give_way_to": "anywhere"}}"#,
+            r#"{"traffic": {"speed_cap": true}}"#,
             r#"{"stop": {"unstarted": "drop"}}"#,
             r#"{"restart": {"quarantine": true}}"#,
             r#"{"charge": "stay"}"#,

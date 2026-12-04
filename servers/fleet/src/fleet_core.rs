@@ -4483,6 +4483,9 @@ pub struct RobotInput {
     /// of the node it may drive up to. `None` when it does not say. See
     /// ADR-103.
     pub released_until: Option<usize>,
+    /// The flow cap the robot says it holds for that task. `None` when it
+    /// holds none or does not say. See ADR-103.
+    pub speed_cap: Option<probe_fleet_interface::SpeedCapHeld>,
     /// The robot's latest heading (rad): turning on the spot is progress too.
     pub theta: f64,
     /// What the robot reports it is doing. One working at a place stands
@@ -5608,6 +5611,10 @@ pub struct FleetCore {
     /// Since when (sim ms) each robot held short of another's node or lane has
     /// waited at that node.
     node_wait_since: HashMap<Uuid, (String, u64)>,
+    /// The flow cap the fleet holds each robot that takes one to, for the try
+    /// of the task its release is for: dropped with that release. See
+    /// [`speed_cap`].
+    speed_caps: HashMap<Uuid, speed_cap::FlowCap>,
     /// The doors left open the fleet has taken, as (task, door), oldest first.
     doors_left_seen: std::collections::VecDeque<(Uuid, String)>,
     /// The refused system resets the fleet has noted, as (robot, boot, seq),
@@ -5986,6 +5993,7 @@ impl FleetCore {
             restored_own_routes: HashMap::new(),
             changed_at: HashMap::new(),
             node_wait_since: HashMap::new(),
+            speed_caps: HashMap::new(),
             doors_left_seen: std::collections::VecDeque::new(),
             refusals_seen: std::collections::VecDeque::new(),
             resets_seen: std::collections::VecDeque::new(),
@@ -13360,8 +13368,8 @@ impl FleetCore {
 
     /// Keeps the top speed each heard robot reports while it lasts the way
     /// ([`trip_tops`](Self::trip_tops)): one held down for the robot's
-    /// warning fields lifts as they clear and keeps the one before; a robot
-    /// that reports none lets its own go.
+    /// warning fields or by the fleet's flow cap lifts of itself and keeps the
+    /// one before; a robot that reports none lets its own go.
     fn read_trip_tops(&mut self, inputs: &[RobotInput]) {
         for input in inputs {
             if input.silent || input.drive.top_passing {
@@ -15158,6 +15166,7 @@ impl FleetCore {
                 Phase::TrafficTurns,
                 Phase::TrafficVerdicts,
                 Phase::TrafficShadowPause,
+                Phase::SpeedCap,
             ] {
                 Lap::start(self.tick_times.as_ref()).end(part);
             }
@@ -15234,6 +15243,9 @@ impl FleetCore {
         let lap = Lap::start(self.tick_times.as_ref());
         interrupts.extend(self.pause_shadowed(inputs));
         lap.end(Phase::TrafficShadowPause);
+        let lap = Lap::start(self.tick_times.as_ref());
+        interrupts.extend(self.cap_speeds(inputs));
+        lap.end(Phase::SpeedCap);
         interrupts
     }
 
@@ -21681,6 +21693,7 @@ impl FleetCore {
 
 mod congestion;
 mod restart_state;
+mod speed_cap;
 mod wait_rings;
 
 pub use congestion::BusyWeights;
@@ -21980,6 +21993,7 @@ pub(crate) mod tests {
             route_next: None,
             drive: crate::drive_shadow::DriveNow::default(),
             released_until: None,
+            speed_cap: None,
             theta: 0.0,
             run_state: RobotRunState::Idle,
             reported_mission: None,
@@ -24669,6 +24683,7 @@ pub(crate) mod tests {
             route_next: None,
             drive: crate::drive_shadow::DriveNow::default(),
             released_until: None,
+            speed_cap: None,
             theta: 0.0,
             run_state: RobotRunState::Idle,
             reported_mission: None,
@@ -26835,7 +26850,7 @@ pub(crate) mod tests {
     /// carriers on them that drive by releases: `a` at `A0` to drive to `A1`,
     /// let on no further yet, and `b` at `b_y` along the second, on its way to
     /// `B1` and let on to it, or with `b_idle`, standing there with no route.
-    fn crossing(b_y: f64, b_idle: bool) -> (FleetCore, [Uuid; 2], Vec<RobotInput>) {
+    pub(super) fn crossing(b_y: f64, b_idle: bool) -> (FleetCore, [Uuid; 2], Vec<RobotInput>) {
         crossing_with(b_y, b_idle, Vec::new(), Vec::new())
     }
 
@@ -35126,6 +35141,7 @@ pub(crate) mod tests {
             Phase::TrafficTurns,
             Phase::TrafficVerdicts,
             Phase::TrafficShadowPause,
+            Phase::SpeedCap,
             Phase::TrafficReassert,
             Phase::TrafficRings,
             Phase::TrafficStalls,
@@ -35200,7 +35216,7 @@ pub(crate) mod tests {
         (after, task, route)
     }
 
-    fn sent_to(decision: &TickDecision, robot: Uuid, kind: &Interrupt) -> bool {
+    pub(super) fn sent_to(decision: &TickDecision, robot: Uuid, kind: &Interrupt) -> bool {
         decision
             .interrupts
             .iter()

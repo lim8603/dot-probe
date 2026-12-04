@@ -304,6 +304,7 @@ fn robot_input(
         released_until: snapshot
             .released_until
             .and_then(|n| usize::try_from(n).ok()),
+        speed_cap: snapshot.speed_cap,
         theta: snapshot.theta,
         run_state: snapshot.run_state,
         reported_mission: snapshot.reported_mission,
