@@ -47,7 +47,7 @@ export function useRobotModels(refresh?: unknown): RobotModel[] {
   return useRowsFor<RobotModel>('/robot-models', allRows, refresh) ?? NO_ROWS;
 }
 
-/** Every payload type, for picking what a robot model's limits are previewed with. */
+/** Every payload type, sorted by name. */
 export function usePayloads(refresh?: unknown): Payload[] {
   return useRowsFor<Payload>('/payloads', allRows, refresh) ?? NO_ROWS;
 }

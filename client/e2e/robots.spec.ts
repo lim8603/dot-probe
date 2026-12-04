@@ -307,3 +307,101 @@ test('saving a robot model keeps the payload types its slots take', async ({ pag
   expect(collapsed).toMatchObject({ rows: 1, cols: 1, levels: 1 });
   expect(collapsed.cells).toEqual([expect.objectContaining({ id: 'A1', payload_ids: [payloadId] })]);
 });
+
+/**
+ * Each slot names the payload types it takes (ADR-086 D1): empty takes any, one pick can be
+ * copied to every slot, and the factsheet reads what the model takes between its slots.
+ */
+test('picking the payload types each robot model slot takes', async ({ page, request, cleanup }) => {
+  const single = 'e2e-amr-pick-one';
+  const multi = 'e2e-amr-pick-two';
+  cleanup.track('robot-models', single);
+  cleanup.track('robot-models', multi);
+  await cleanup.reclaim();
+  const token = await apiToken(request);
+  const auth = { headers: { Authorization: `Bearer ${token}` } };
+  const payloadRes = await request.get(`/api/v1/payloads?filter[name]=${encodeURIComponent(SEED.payload)}`, auth);
+  const payloadId = ((await payloadRes.json()) as { items: Array<{ id: string }> }).items[0].id;
+  const orgRes = await request.get(`/api/v1/organizations?filter[name]=${encodeURIComponent(SEED.organization)}`, auth);
+  const manufacturerId = ((await orgRes.json()) as { items: Array<{ id: string }> }).items[0].id;
+  for (const [name, cols] of [
+    [single, 1],
+    [multi, 2],
+  ] as const) {
+    const res = await request.post('/api/v1/robot-models', {
+      ...auth,
+      data: {
+        name,
+        robot_kind: 'amr',
+        manufacturer_id: manufacturerId,
+        multi_load: cols > 1,
+        payload_slots: {
+          rows: 1,
+          cols,
+          levels: 1,
+          cells: Array.from({ length: cols }, (_, col) => ({ id: `A${col + 1}`, row: 0, col, level: 0 })),
+        },
+      },
+    });
+    expect(res.status()).toBe(201);
+  }
+  const payloadsOf = async (name: string) => {
+    const res = await request.get(`/api/v1/robot-models?filter[name]=${encodeURIComponent(name)}`, auth);
+    const slots = ((await res.json()) as { items: Array<{ payload_slots: { cells: Array<{ id: string; payload_ids?: string[] }> } }> })
+      .items[0].payload_slots;
+    return slots.cells.map((c) => [c.id, c.payload_ids ?? []]);
+  };
+  const open = async (name: string) => {
+    await page.getByPlaceholder('모델명으로 검색…').fill(name);
+    await rowByName(page, name).click();
+    await expect(page.getByRole('heading', { name })).toBeVisible();
+  };
+  const save = async () => {
+    await page.getByTestId('edit-toggle-save').click();
+    await expect(page.getByTestId('detail-editing')).toBeHidden();
+  };
+  const picker = page.getByRole('combobox', { name: '받는 운반물' });
+  const accepted = page.getByTestId('robot-accepted-payloads');
+  await page.goto('/master/robots');
+
+  // A single-load model shows its one slot's field without the cell grid; empty reads as any payload.
+  await open(single);
+  await expect(accepted).toHaveText('모든 운반물');
+  await page.getByTestId('detail-edit').click();
+  await expect(page.getByText('자리 1 — 한 번에 하나만 싣습니다')).toBeVisible();
+  await expect(picker).toHaveAttribute('placeholder', '모든 운반물');
+  await picker.click();
+  await page.getByRole('option', { name: SEED.payload }).click();
+  await save();
+  expect(await payloadsOf(single)).toEqual([['A1', [payloadId]]]);
+  await expect(accepted).toHaveText(SEED.payload);
+
+  // A multi-load slot takes a pick, and one button copies it to every slot.
+  await open(multi);
+  await page.getByTestId('detail-edit').click();
+  await expect(page.getByTestId('detail-editing')).toBeVisible();
+  await page.getByRole('button', { name: 'A1', exact: true }).click();
+  await picker.click();
+  await page.getByRole('option', { name: SEED.payload }).click();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: '모든 자리에 같게' }).click();
+  await save();
+  expect(await payloadsOf(multi)).toEqual([
+    ['A1', [payloadId]],
+    ['A2', [payloadId]],
+  ]);
+  await expect(accepted).toHaveText(SEED.payload);
+
+  // Clearing one slot lets the model take any payload again.
+  await page.getByTestId('detail-edit').click();
+  await page.getByRole('button', { name: 'A2', exact: true }).click();
+  await picker.focus();
+  await page.keyboard.press('Backspace');
+  await expect(picker).toHaveAttribute('placeholder', '모든 운반물');
+  await save();
+  expect(await payloadsOf(multi)).toEqual([
+    ['A1', [payloadId]],
+    ['A2', []],
+  ]);
+  await expect(accepted).toHaveText('모든 운반물');
+});

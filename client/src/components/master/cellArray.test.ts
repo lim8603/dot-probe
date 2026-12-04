@@ -17,6 +17,7 @@ import {
   resizeList,
   rowLetters,
   serializeCellArray,
+  setAllPayloads,
   setCellMode,
   singleLoadSlot,
   summarizeCellArray,
@@ -140,6 +141,16 @@ describe('cellArray', () => {
     arr = updateCell(arr, 'A3', { enabled: false });
     expect(acceptedPayloads(arr)).toEqual([pallet, tray]);
     expect(acceptedPayloads(updateCell(fromDims(1, 1, 1), 'A1', { enabled: false })), 'no usable slot').toEqual([]);
+  });
+
+  it('gives every slot the same payload types, disabled ones too, without sharing one list', () => {
+    const pallet = '11111111-1111-4111-8111-111111111111';
+    const arr = updateCell(fromDims(1, 3, 1), 'A3', { enabled: false, payload_ids: ['x'] });
+    const same = setAllPayloads(arr, [pallet]);
+    expect(same.cells.map((c) => c.payload_ids)).toEqual([[pallet], [pallet], [pallet]]);
+    expect(same.cells[2].enabled).toBe(false);
+    expect(same.cells[0].payload_ids).not.toBe(same.cells[1].payload_ids);
+    expect(setAllPayloads(same, []).cells.every((c) => c.payload_ids?.length === 0)).toBe(true);
   });
 
   // Turning multi-load off leaves one slot; it keeps what the model took.

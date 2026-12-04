@@ -503,6 +503,8 @@
     "detail": {
       "dims": "치수 W × D × H",
       "maxPayload": "최대 적재",
+      "acceptedPayloads": "받는 운반물",
+      "carriesNone": "싣지 않음",
       "battery": "배터리",
       "comm": "통신",
       "serialPrefix": "시리얼 접두어",
@@ -839,7 +841,10 @@
     "label": "별칭",
     "labelHelp": "키는 그대로 보이고 별칭은 보조 표시입니다",
     "enabled": "사용",
-    "disabledText": "사용 안 함"
+    "disabledText": "사용 안 함",
+    "payloads": "받는 운반물",
+    "anyPayload": "모든 운반물",
+    "sameForAll": "모든 자리에 같게"
   },
   "settings": {
     "title": "시스템 설정",

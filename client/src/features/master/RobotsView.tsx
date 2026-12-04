@@ -29,12 +29,15 @@ import {
   type CellArray,
   EMPTY_CELL_ARRAY,
   LOAD_SLOT_LIMITS,
+  acceptedPayloads,
   parseCellArray,
   resizeCellArray,
   serializeCellArray,
   singleLoadSlot,
   summarizeCellArray,
+  updateCell,
 } from '../../components/master/cellArray';
+import SlotPayloadField, { type PayloadOption } from '../../components/master/SlotPayloadField';
 import RobotInstancePanel from './RobotInstancePanel';
 import { useCrudResource } from '../../hooks/useCrudResource';
 import { useCrudEditDialog } from '../../hooks/useCrudEditDialog';
@@ -161,6 +164,22 @@ function fmtDim(model: RobotModel): string | null {
   const dims = [model.width_mm, model.depth_mm, model.height_mm];
   if (dims.every((d) => d == null)) return null;
   return dims.map((d) => (d == null ? '—' : String(d))).join(' × ') + ' mm';
+}
+
+/**
+ * What a model takes between its enabled slots, read as the fleet reads it: one slot naming
+ * none takes any payload, and no usable slot carries nothing. See ADR-086.
+ */
+function AcceptedPayloads({ slots, payloads }: { slots: CellArray; payloads: readonly PayloadOption[] }) {
+  const { t } = useTranslation('solution');
+  const ids = acceptedPayloads(slots);
+  const text =
+    ids === null
+      ? t('cellArray.anyPayload')
+      : ids.length === 0
+        ? t('robots.detail.carriesNone')
+        : ids.map((id) => payloads.find((p) => p.id === id)?.name ?? id.slice(0, 8)).join(' · ');
+  return <span data-testid="robot-accepted-payloads">{text}</span>;
 }
 
 /**
@@ -616,12 +635,37 @@ export default function RobotsView() {
             <Controller
               name="payload_slots"
               control={form.control}
-              render={({ field }) => <CellArrayField value={field.value} onChange={field.onChange} limits={LOAD_SLOT_LIMITS} />}
+              render={({ field }) => (
+                <CellArrayField
+                  value={field.value}
+                  onChange={field.onChange}
+                  limits={LOAD_SLOT_LIMITS}
+                  payloadOptions={payloads}
+                />
+              )}
             />
           ) : (
-            <Typography variant="caption" color="text.secondary">
-              {t('robots.form.singleLoad')}
-            </Typography>
+            <Stack spacing={1}>
+              <Typography variant="caption" color="text.secondary">
+                {t('robots.form.singleLoad')}
+              </Typography>
+              {/* The one slot has no grid to pick it from, so its payload field stands on its own. */}
+              <Controller
+                name="payload_slots"
+                control={form.control}
+                render={({ field }) => {
+                  const one = singleLoadSlot(field.value);
+                  const cell = one.cells[0];
+                  return (
+                    <SlotPayloadField
+                      value={cell.payload_ids ?? []}
+                      options={payloads}
+                      onChange={(next) => field.onChange(updateCell(one, cell.id, { payload_ids: next }))}
+                    />
+                  );
+                }}
+              />
+            </Stack>
           )}
         </Box>
         {/* Drive from the kind's allowed set; locked for the fixed family, with the reason in a tooltip. */}
@@ -1015,6 +1059,10 @@ export default function RobotsView() {
                   label: t('robots.detail.maxPayload'),
                   value: selectedModel.max_payload_kg == null ? null : `${selectedModel.max_payload_kg} kg`,
                 },
+                {
+                  label: t('robots.detail.acceptedPayloads'),
+                  value: <AcceptedPayloads slots={selectedSlots} payloads={payloads} />,
+                },
                 { label: t('robots.detail.battery'), value: selectedModel.battery },
                 {
                   label: t('robots.detail.batteryCycle'),
@@ -1113,7 +1161,7 @@ export default function RobotsView() {
                       {t('robots.detail.slots')}
                     </Typography>
                     {summarizeCellArray(selectedSlots).count > 0 ? (
-                      <CellArrayField key={selectedModel.id} value={selectedSlots} readOnly />
+                      <CellArrayField key={selectedModel.id} value={selectedSlots} readOnly payloadOptions={payloads} />
                     ) : (
                       <Typography variant="caption" color="probe.textFaint">
                         {t('robots.detail.noSlots')}

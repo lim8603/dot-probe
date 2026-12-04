@@ -503,6 +503,8 @@
     "detail": {
       "dims": "尺寸 W × D × H",
       "maxPayload": "最大载重",
+      "acceptedPayloads": "可装载荷",
+      "carriesNone": "不装载",
       "battery": "电池",
       "comm": "通信",
       "serialPrefix": "序列号前缀",
@@ -839,7 +841,10 @@
     "label": "别名",
     "labelHelp": "键保持可见，别名为辅助名称",
     "enabled": "使用",
-    "disabledText": "停用"
+    "disabledText": "停用",
+    "payloads": "可装载荷",
+    "anyPayload": "任意载荷",
+    "sameForAll": "所有载货位相同"
   },
   "settings": {
     "title": "系统设置",

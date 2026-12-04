@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  Button,
   Chip,
   FormControlLabel,
   IconButton,
@@ -16,12 +17,14 @@ import {
   dimLimit,
   resizeCellArray,
   resizeList,
+  setAllPayloads,
   setCellMode,
   summarizeCellArray,
   updateCell,
 } from './cellArray';
 import PortLayout from './PortLayout';
 import { PortDirectionField, PortOffsetField } from './portFields';
+import SlotPayloadField, { type PayloadOption } from './SlotPayloadField';
 
 const DIMS = ['rows', 'cols', 'levels'] as const;
 type Dim = (typeof DIMS)[number];
@@ -35,8 +38,8 @@ type Dim = (typeof DIMS)[number];
  * strikethrough and text, because hatching alone reads as a grey tile at 24px.
  *
  * `cellKind="port"` edits an equipment type's port array: each cell also declares direction
- * and offset, copied to an instance's ports when it is registered. Robot load slots have no
- * such values. See ADR-066.
+ * and offset, copied to an instance's ports when it is registered. Robot load slots instead
+ * name the payload types they take when `payloadOptions` is given. See ADR-066, ADR-086.
  */
 export default function CellArrayField({
   value,
@@ -44,6 +47,7 @@ export default function CellArrayField({
   readOnly = false,
   cellKind = 'slot',
   limits,
+  payloadOptions,
 }: {
   value: CellArray;
   onChange?: (next: CellArray) => void;
@@ -52,6 +56,8 @@ export default function CellArrayField({
   cellKind?: 'slot' | 'port';
   /** Per-axis upper bounds below the drawing limit, such as a robot's load slots. */
   limits?: DimLimits;
+  /** Payload types a load slot may name; slots show no payload field without it. */
+  payloadOptions?: readonly PayloadOption[];
 }) {
   const { t } = useTranslation('solution');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -65,6 +71,10 @@ export default function CellArrayField({
   /** Applies the same values to every picked cell. */
   const patchSelected = (next: Parameters<typeof updateCell>[2]) =>
     onChange?.(selectedIds.reduce((arr, id) => updateCell(arr, id, next), value));
+  const payloadKey = (id: string) => JSON.stringify(value.cells.find((c) => c.id === id)?.payload_ids ?? []);
+  const payloadsMixed = many && new Set(selectedIds.map(payloadKey)).size > 1;
+  /** Whether every slot already names what the representative slot names. */
+  const payloadsUniform = selected !== null && new Set(value.cells.map((c) => payloadKey(c.id))).size === 1;
   const editable = !readOnly && !!onChange;
   const isPort = cellKind === 'port';
   const isList = value.mode === 'list';
@@ -225,6 +235,26 @@ export default function CellArrayField({
                 }
                 label={t('port.sensesPayload')}
               />
+            </Stack>
+          )}
+          {!isPort && payloadOptions && (
+            <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+              <SlotPayloadField
+                value={selected.payload_ids ?? []}
+                options={payloadOptions}
+                mixed={payloadsMixed}
+                readOnly={!editable}
+                onChange={(next) => patchSelected({ payload_ids: next })}
+              />
+              {editable && value.cells.length > 1 && (
+                <Button
+                  size="small"
+                  disabled={payloadsMixed || payloadsUniform}
+                  onClick={() => onChange?.(setAllPayloads(value, selected.payload_ids ?? []))}
+                >
+                  {t('cellArray.sameForAll')}
+                </Button>
+              )}
             </Stack>
           )}
         </Stack>
