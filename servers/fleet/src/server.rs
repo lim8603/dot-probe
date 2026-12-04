@@ -309,6 +309,7 @@ fn robot_input(
         reported_mission: snapshot.reported_mission,
         reported_completed: snapshot.reported_completed.clone(),
         reported_alarms: snapshot.reported_alarms.clone(),
+        frame_alarms: snapshot.frame_alarms().to_vec(),
         reported_fault: snapshot.fault,
         reported_load: snapshot.load,
         doors_left_open: snapshot.doors_left_open.clone(),

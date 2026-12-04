@@ -391,6 +391,13 @@ impl RobotSnapshot {
         self.expire_brief_alarms(now);
     }
 
+    /// The alarms the latest report carried, without the ones held after a
+    /// later report dropped them.
+    #[must_use]
+    pub fn frame_alarms(&self) -> &[ReportedAlarm] {
+        &self.frame_alarms
+    }
+
     /// Lets go of the alarms and door reports held past [`BRIEF_ALARM_HOLD`]
     /// and sets [`reported_alarms`](Self::reported_alarms) to the latest
     /// report's and the held ones. The session calls it on every drain, so a
