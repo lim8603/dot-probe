@@ -1040,6 +1040,7 @@
       "battery": "배터리",
       "slowing_held": "감속에 묶임",
       "alarm_grade": "알람 등급",
+      "fleet_traffic": "관제 교통 상한",
       "unknown": "알 수 없음"
     },
     "rule": {
