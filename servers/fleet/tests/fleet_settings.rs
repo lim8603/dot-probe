@@ -1,6 +1,6 @@
 //! The settings an administrator changes while the fleet runs (`/config/comms`,
-//! `/config/sw-update`, `/config/drive-stall`, `/config/layout-rollout`, the
-//! retention windows): saved to the fleet database before they apply, and
+//! `/config/sw-update`, `/config/drive-stall`, `/config/layout-rollout`,
+//! `/config/clock-tolerance`, the retention windows): saved to the fleet database before they apply, and
 //! applied again by the next run, which is what lets a pair's standby take over
 //! with them.
 //!
@@ -17,10 +17,12 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
+use probe_fleet_server::clock_tolerance_config::ClockToleranceConfig;
 use probe_fleet_server::comms_config::CommsConfig;
 use probe_fleet_server::drive_stall_config::DriveStallConfig;
 use probe_fleet_server::fleet_settings::{
-    self, StoredComms, StoredDriveStall, StoredLayoutRollout, StoredRetention, StoredSwUpdate,
+    self, StoredClockTolerance, StoredComms, StoredDriveStall, StoredLayoutRollout,
+    StoredRetention, StoredSwUpdate,
 };
 use probe_fleet_server::layout_rollout_config::LayoutRolloutConfig;
 use probe_fleet_server::ledger::{Intake, Ledger};
@@ -324,6 +326,60 @@ async fn the_drive_stall_limit_reads_for_anyone_and_changes_for_an_administrator
     assert_eq!(drive_stall.timeout_ms(), 60_000);
 }
 
+#[tokio::test]
+async fn the_clock_tolerance_reads_for_anyone_and_changes_for_an_administrator() {
+    let tolerance = Arc::new(ClockToleranceConfig::default());
+    let port = serve_run(
+        Intake::Volatile,
+        RunInfo {
+            clock_tolerance: Arc::clone(&tolerance),
+            ..RunInfo::default()
+        },
+    )
+    .await;
+    let at = |method, json: String, role: Option<&str>| {
+        let bearer = role.map(token);
+        async move {
+            request_at(
+                port,
+                "/config/clock-tolerance",
+                method,
+                &json,
+                bearer.as_deref(),
+            )
+            .await
+        }
+    };
+
+    assert_eq!(at("GET", String::new(), None).await.0, 401);
+    let (status, body) = at("GET", String::new(), Some("Operator")).await;
+    assert_eq!(status, 200);
+    for field in [
+        "\"warn_ms\":1000",
+        "\"error_ms\":5000",
+        "\"min_ms\":100",
+        "\"max_ms\":3600000",
+        "\"default_warn_ms\":1000",
+        "\"default_error_ms\":5000",
+    ] {
+        assert!(body.contains(field), "{field} in {body}");
+    }
+
+    let both = |warn: u64, error: u64| format!(r#"{{"warn_ms":{warn},"error_ms":{error}}}"#);
+    assert_eq!(at("PUT", both(500, 2_000), Some("Manager")).await.0, 403);
+    for (warn, error) in [(99, 5_000), (1_000, 3_600_001), (5_001, 5_000)] {
+        assert_eq!(
+            at("PUT", both(warn, error), Some("Administrator")).await.0,
+            400,
+            "{warn} / {error}"
+        );
+    }
+    let (status, body) = at("PUT", both(500, 2_000), Some("Administrator")).await;
+    assert_eq!(status, 200, "{body}");
+    let kept = tolerance.tolerance();
+    assert_eq!((kept.warn_ms, kept.error_ms), (500, 2_000));
+}
+
 /// Anyone signed in reads how the robots fetch a reserved layout and the
 /// ranges; only an administrator changes it, and only with both values in
 /// range.
@@ -560,6 +616,36 @@ async fn a_saved_change_is_applied_by_the_next_run() {
         (next_rollout.take_limit_s(), next_rollout.fetches_at_once()),
         (300, 2),
         "the next run rolls a layout out by the saved values"
+    );
+
+    let port = serve_run(Intake::Ledger(ledger.clone()), RunInfo::default()).await;
+    let (status, _) = request_at(
+        port,
+        "/config/clock-tolerance",
+        "PUT",
+        r#"{"warn_ms":2000,"error_ms":20000}"#,
+        Some(&admin),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let saved: Option<StoredClockTolerance> =
+        fleet_settings::load(&ledger, fleet_settings::CLOCK_TOLERANCE)
+            .await
+            .unwrap();
+    assert_eq!(
+        saved,
+        Some(StoredClockTolerance {
+            warn_ms: 2_000,
+            error_ms: 20_000,
+        })
+    );
+    let next_tolerance = ClockToleranceConfig::default();
+    fleet_settings::restore_clock_tolerance(&ledger, &next_tolerance).await;
+    let restored = next_tolerance.tolerance();
+    assert_eq!(
+        (restored.warn_ms, restored.error_ms),
+        (2_000, 20_000),
+        "the next run judges robot clocks by the saved thresholds"
     );
 
     let dir = std::env::temp_dir().join(format!("probe-fleet-settings-{}", Uuid::new_v4()));

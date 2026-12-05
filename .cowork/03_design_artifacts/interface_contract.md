@@ -854,6 +854,7 @@ conduit 은 VDA5050 이 아닌 Probe 의 공개 로봇 채널(L0)이다. **정�
 - **알람** — 알린 레이아웃(켤 `current` · 받을 `next`)을 `take_limit_s` 동안 쥐지 못한 로봇에 `robot_layout_not_taken`(Warning · 로봇 알람). 맞추면 내려간다. 현재 레이아웃을 켜지 못한 동안은 위 할당 가드로 새 일을 받지 않는다.
 - 거절이 이어지는 경우 — 로봇이 `layout_mismatch` 로 거절한 일은 기다렸다 다시 보내고, 10 s 넘게 거절이 이어지면 `fleet_dispatch_refused` 가 선다(인계 · 받기 중의 짧은 거절은 알람 없음).
 - **콘솔 프레임** — `RobotLive.intake` = 지금 새 일을 못 받는 이유(ADR-088 D2). `refused` 는 사유 낱말 목록이다. 먼저 로봇 상태 사유가 많아야 하나(`silent` · `settling` · `no_handover` · `initializing` · `not_automatic` · `emergency_stop` · `fault` · `alarm:<코드>`) 오고, 이어서 관제 판정(`contract_unsupported` · `layout_mismatch` · `clock_off` · `payload_mismatch`)이 온다. 비어 있으면 막는 것이 없다. 쥔 작업은 사유가 아니며(그 작업 때문에 알람 사유가 가려지지 않는다), 운영 투입 해제(`enabled`)는 자기 칸에 있다. `missing_capabilities` = 로스터에는 있는데 신고에 없는 부착물 능력(그 능력이 필요한 일만 제외). `not_judged` = 관제가 판정할 입력이 없는 항목(`contract` · `layout` · `clock` · `payload` · `capabilities`) — `refused` 에 없다고 맞음이 아니다. 계약 · 부착물 능력은 로봇의 신고가, 레이아웃은 관제가 든 레이아웃과 로봇이 알리는 레이아웃이, 시간은 프레임의 시각이, 짐은 읽히는 적재 센서가 있고 하는 일이 없어야 판정한다. 첫 판정 전에는 다섯 다. `contract_version` = 이번 부팅의 신고 계약 판 · `null` = 신고 없는 로봇(인계도 판정하지 않음). `intake` 자체의 `null` = 칸이 생기기 전의 되감기 프레임.
+- **시계 문턱** = `GET` / `PUT /config/clock-tolerance`(관리자 이상이 바꾼다) — `warn_ms` 기본 1000 · `error_ms` 기본 5000(솔루션의 호스트 허용 오차와 같은 값 · 둘 다 100 – 3600000 · `warn_ms` ≤ `error_ms`). 관제가 저장하고 다음 틱부터 그 값으로 판정한다. 오류 문턱이 3 분 이어지면 `clock_off`(ADR-088 D3).
 
 **섞인 버전**(ADR-087 D7 · ADR-086)
 

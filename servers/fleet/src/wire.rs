@@ -1869,6 +1869,35 @@ pub struct LayoutRolloutSettingsUpdate {
     pub fetches_at_once: u64,
 }
 
+/// `GET /config/clock-tolerance` response (also what a successful `PUT`
+/// echoes): how far a robot's clock may stand from the fleet's, either way,
+/// with the accepted range.
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct ClockToleranceSettings {
+    /// Past this the robot is reported and keeps its work, ms.
+    pub warn_ms: u64,
+    /// Past this for three minutes on end the robot is given no new work, ms.
+    pub error_ms: u64,
+    /// Smallest accepted threshold, ms.
+    pub min_ms: u64,
+    /// Largest accepted threshold, ms.
+    pub max_ms: u64,
+    /// The warning threshold a fleet runs with when none was saved, ms.
+    pub default_warn_ms: u64,
+    /// The error threshold a fleet runs with when none was saved, ms.
+    pub default_error_ms: u64,
+}
+
+/// `PUT /config/clock-tolerance` request body: both thresholds, each within the
+/// range the `GET` reports, the warning one not past the error one.
+#[derive(Clone, Copy, Debug, serde::Deserialize, ToSchema)]
+pub struct ClockToleranceSettingsUpdate {
+    /// New warning threshold, ms.
+    pub warn_ms: u64,
+    /// New error threshold, ms.
+    pub error_ms: u64,
+}
+
 /// Where a fleet run stands in its boot sequence. Before the
 /// handover no order is taken; the process is not listening while it loads.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, ToSchema)]

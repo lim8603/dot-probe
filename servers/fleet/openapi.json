@@ -10,6 +10,70 @@
     "version": "0.1.0"
   },
   "paths": {
+    "/config/clock-tolerance": {
+      "get": {
+        "tags": [],
+        "summary": "`GET /config/clock-tolerance` — how far a robot's clock may stand from the\nfleet's before it is reported and before it is given no new work, with the\naccepted range. Any access token reads.",
+        "operationId": "config_clock_tolerance_get_doc",
+        "responses": {
+          "200": {
+            "description": "The clock thresholds and their range.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClockToleranceSettings"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or non-access bearer token"
+          }
+        }
+      },
+      "put": {
+        "tags": [],
+        "summary": "`PUT /config/clock-tolerance` — set the robot clock thresholds. Administrator\nand above only; saved to the fleet database first, then applied on the next\ntick.",
+        "operationId": "config_clock_tolerance_put_doc",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClockToleranceSettingsUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated settings (same shape as the GET).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClockToleranceSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A threshold outside the range, the warning one past the error one, or a malformed body"
+          },
+          "401": {
+            "description": "Missing, invalid, or non-access bearer token"
+          },
+          "403": {
+            "description": "Authenticated but below Administrator"
+          },
+          "500": {
+            "description": "Not saved; nothing changed"
+          },
+          "503": {
+            "description": "The fleet database is configured but not reached"
+          }
+        }
+      }
+    },
     "/config/comms": {
       "get": {
         "tags": [],
@@ -1676,6 +1740,78 @@
               "type": "string"
             },
             "description": "The devices not answered yet, by their names in the robot's model."
+          }
+        }
+      },
+      "ClockToleranceSettings": {
+        "type": "object",
+        "description": "`GET /config/clock-tolerance` response (also what a successful `PUT`\nechoes): how far a robot's clock may stand from the fleet's, either way,\nwith the accepted range.",
+        "required": [
+          "warn_ms",
+          "error_ms",
+          "min_ms",
+          "max_ms",
+          "default_warn_ms",
+          "default_error_ms"
+        ],
+        "properties": {
+          "default_error_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The error threshold a fleet runs with when none was saved, ms.",
+            "minimum": 0
+          },
+          "default_warn_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The warning threshold a fleet runs with when none was saved, ms.",
+            "minimum": 0
+          },
+          "error_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Past this for three minutes on end the robot is given no new work, ms.",
+            "minimum": 0
+          },
+          "max_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Largest accepted threshold, ms.",
+            "minimum": 0
+          },
+          "min_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Smallest accepted threshold, ms.",
+            "minimum": 0
+          },
+          "warn_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Past this the robot is reported and keeps its work, ms.",
+            "minimum": 0
+          }
+        }
+      },
+      "ClockToleranceSettingsUpdate": {
+        "type": "object",
+        "description": "`PUT /config/clock-tolerance` request body: both thresholds, each within the\nrange the `GET` reports, the warning one not past the error one.",
+        "required": [
+          "warn_ms",
+          "error_ms"
+        ],
+        "properties": {
+          "error_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "New error threshold, ms.",
+            "minimum": 0
+          },
+          "warn_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "New warning threshold, ms.",
+            "minimum": 0
           }
         }
       },

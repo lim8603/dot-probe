@@ -4,6 +4,32 @@
  */
 
 export interface paths {
+    "/config/clock-tolerance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `GET /config/clock-tolerance` — how far a robot's clock may stand from the
+         *     fleet's before it is reported and before it is given no new work, with the
+         *     accepted range. Any access token reads.
+         */
+        get: operations["config_clock_tolerance_get_doc"];
+        /**
+         * `PUT /config/clock-tolerance` — set the robot clock thresholds. Administrator
+         *     and above only; saved to the fleet database first, then applied on the next
+         *     tick.
+         */
+        put: operations["config_clock_tolerance_put_doc"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/config/comms": {
         parameters: {
             query?: never;
@@ -842,6 +868,59 @@ export interface components {
             state: string;
             /** @description The devices not answered yet, by their names in the robot's model. */
             waiting_for: string[];
+        };
+        /**
+         * @description `GET /config/clock-tolerance` response (also what a successful `PUT`
+         *     echoes): how far a robot's clock may stand from the fleet's, either way,
+         *     with the accepted range.
+         */
+        ClockToleranceSettings: {
+            /**
+             * Format: int64
+             * @description The error threshold a fleet runs with when none was saved, ms.
+             */
+            default_error_ms: number;
+            /**
+             * Format: int64
+             * @description The warning threshold a fleet runs with when none was saved, ms.
+             */
+            default_warn_ms: number;
+            /**
+             * Format: int64
+             * @description Past this for three minutes on end the robot is given no new work, ms.
+             */
+            error_ms: number;
+            /**
+             * Format: int64
+             * @description Largest accepted threshold, ms.
+             */
+            max_ms: number;
+            /**
+             * Format: int64
+             * @description Smallest accepted threshold, ms.
+             */
+            min_ms: number;
+            /**
+             * Format: int64
+             * @description Past this the robot is reported and keeps its work, ms.
+             */
+            warn_ms: number;
+        };
+        /**
+         * @description `PUT /config/clock-tolerance` request body: both thresholds, each within the
+         *     range the `GET` reports, the warning one not past the error one.
+         */
+        ClockToleranceSettingsUpdate: {
+            /**
+             * Format: int64
+             * @description New error threshold, ms.
+             */
+            error_ms: number;
+            /**
+             * Format: int64
+             * @description New warning threshold, ms.
+             */
+            warn_ms: number;
         };
         /**
          * @description `GET /config/comms` response (also what a successful `PUT` echoes): how long
@@ -2481,6 +2560,92 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    config_clock_tolerance_get_doc: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The clock thresholds and their range. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClockToleranceSettings"];
+                };
+            };
+            /** @description Missing, invalid, or non-access bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    config_clock_tolerance_put_doc: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClockToleranceSettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description Updated settings (same shape as the GET). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClockToleranceSettings"];
+                };
+            };
+            /** @description A threshold outside the range, the warning one past the error one, or a malformed body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing, invalid, or non-access bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authenticated but below Administrator */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not saved; nothing changed */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The fleet database is configured but not reached */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     config_comms_get_doc: {
         parameters: {
             query?: never;
