@@ -169,6 +169,50 @@ describe('pollEvery', () => {
     expect(signals).toHaveLength(1);
   });
 
+  it('brings the next read forward when asked soon, never beside one still open', async () => {
+    vi.useFakeTimers();
+    const left = new AbortController();
+    const starts: number[] = [];
+    let open = 0;
+    let most = 0;
+    const poll = pollEvery(10_000, left.signal, async (signal) => {
+      starts.push(Date.now());
+      open += 1;
+      most = Math.max(most, open);
+      try {
+        await answerAfter(4_000, signal);
+      } finally {
+        open -= 1;
+      }
+    });
+    // Three asks while the first read is out: one more read, as soon as it lands.
+    await vi.advanceTimersByTimeAsync(1_000);
+    poll.soon();
+    poll.soon();
+    await vi.advanceTimersByTimeAsync(1_000);
+    poll.soon();
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(starts.map((at) => at - starts[0])).toEqual([0, 4_000]);
+    // An ask between reads starts one at once, and the pace runs on from it.
+    await vi.advanceTimersByTimeAsync(5_000);
+    poll.soon();
+    await vi.advanceTimersByTimeAsync(10_100);
+    left.abort();
+    expect(most).toBe(1);
+    expect(starts.map((at) => at - starts[0])).toEqual([0, 4_000, 9_000, 19_000]);
+  });
+
+  it('starts nothing when asked soon after the caller left', async () => {
+    vi.useFakeTimers();
+    const left = new AbortController();
+    const round = vi.fn(() => Promise.resolve());
+    const poll = pollEvery(3_000, left.signal, round);
+    left.abort();
+    poll.soon();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(round).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps asking after a round that throws', async () => {
     vi.useFakeTimers();
     const left = new AbortController();

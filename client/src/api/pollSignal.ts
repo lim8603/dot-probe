@@ -54,16 +54,22 @@ export function timedOut(signal: AbortSignal): boolean {
  * answers frees the next round at the deadline. A round that rejects is the caller's to report;
  * the polling goes on. `now: false` waits one period before the first round, for a screen that has
  * just read once on its own.
+ *
+ * A caller that learns something changed (a new alarm) calls {@link Poll.soon} rather than reading
+ * on its own: a read beside the polled one would stack on a slow server and race it for the screen.
  */
 export function pollEvery(
   periodMs: number,
   left: AbortSignal,
   round: (signal: AbortSignal) => Promise<unknown>,
   { now = true }: { now?: boolean } = {},
-): void {
+): Poll {
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let open = false;
+  let again = false;
   const run = () => {
     if (left.aborted) return;
+    open = true;
     // The pace runs on the monotonic clock: a wall clock set back mid-round would hold the next
     // round back by as much, and every read on it would stand still unsaid.
     const startedAt = performance.now();
@@ -78,14 +84,38 @@ export function pollEvery(
       .catch(() => undefined)
       .finally(() => {
         clear();
+        open = false;
         if (left.aborted) return;
         const rest = startedAt + periodMs - performance.now();
-        // A round that took its whole period starts the next one at once, not a timer tick later.
-        if (rest > 0) timer = setTimeout(run, rest);
-        else run();
+        // A round that took its whole period, or was asked for while open, starts the next one at
+        // once, not a timer tick later.
+        if (again || rest <= 0) {
+          again = false;
+          run();
+        } else timer = setTimeout(run, rest);
       });
   };
   left.addEventListener('abort', () => clearTimeout(timer), { once: true });
   if (now) run();
   else timer = setTimeout(run, periodMs);
+  return {
+    soon: () => {
+      if (left.aborted) return;
+      if (open) {
+        again = true;
+        return;
+      }
+      clearTimeout(timer);
+      run();
+    },
+  };
+}
+
+/** A running {@link pollEvery}. */
+export interface Poll {
+  /**
+   * Starts the next round now, or as soon as the open one settles; asks made while a round is open
+   * add one round between them.
+   */
+  soon(): void;
 }
