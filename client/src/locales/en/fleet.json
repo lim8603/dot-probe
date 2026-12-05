@@ -384,6 +384,8 @@
       "robot_drive_stalled_traffic_no_wait_node": "The robot has stood for over {{limit_s}} s: {{holders}} stand in its way, idle, with no free wait node to be moved aside to, and it has no way round them. It moves on once one of them takes work or a wait node frees. If that does not come, move them or free a wait node they may use. Clears by itself once the robot moves again",
       "robot_drive_stalled_traffic_ring": "The robot has stood for over {{limit_s}} s in a ring of robots, {{ring}}, each waiting for the next, so none can move first — move one of them or cancel its work. Clears by itself once the robot moves again",
       "traffic_shadow_head_on": "The robot and {{holders}} each stand on the way the other was let drive, so traffic paused both — traffic should have kept them apart. Check where they are. Clears by itself once either sets off again",
+      "traffic_speed_cap_unheeded": "The robot does not say it took the traffic cap the fleet sent, so traffic caps its speed no more — check the robot's link and software. The alarm clears when the robot reconnects or says it holds the latest cap",
+      "traffic_speed_cap_unheeded_over_speed": "The robot says it holds a traffic cap of {{cap_mps}} m/s yet drives at {{speed_mps}} m/s, so traffic caps its speed no more — check the robot's software. The alarm clears when the robot reconnects",
       "robot_stranded_on_link": "The robot stands on a link, off any node, facing no way a link it stands on drives (nearest node {{nearest}}) — it does not turn mid-link. Turn it or move it to a node; clears by itself then"
     },
     "subject": {
