@@ -17,6 +17,7 @@ export type PolicyKey =
   | 'traffic.laden'
   | 'traffic.give_way_to'
   | 'traffic.reroute_after_s'
+  | 'traffic.speed_cap'
   | 'order_targets'
   | 'stop.unstarted'
   | 'restart.quarantine'
@@ -62,6 +63,7 @@ export const POLICY_GROUPS: readonly { group: PolicyGroup; options: readonly Pol
       { key: 'traffic.laden', input: choice('gives_way', 'holds'), def: 'gives_way' },
       { key: 'traffic.give_way_to', input: choice('free_node', 'wait_node'), def: 'free_node' },
       { key: 'traffic.reroute_after_s', input: { kind: 'seconds' }, def: 0 },
+      { key: 'traffic.speed_cap', input: choice('off', 'on'), def: 'off' },
     ],
   },
   {

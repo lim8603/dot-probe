@@ -1519,6 +1519,14 @@
           "reroute_after_s": {
             "label": "Go round a blocked way",
             "hint": "When a robot standing in the way cannot be moved aside, wait this long, then send the robot round it. 0 = at once"
+          },
+          "speed_cap": {
+            "label": "Slow robots held up",
+            "hint": "When on, the fleet slows a robot held up by the one ahead so it reaches the end of its release about when the way clears. Applies to robots on fleet contract 7 or later. When off, robots drive to the end of their release and stand, as before",
+            "values": {
+              "on": "On",
+              "off": "Off"
+            }
           }
         },
         "order_targets": {

@@ -31,7 +31,9 @@ export default defineConfig({
     ...devices['Desktop Chrome'],
     baseURL: process.env.BENCH_BASE_URL ?? 'http://localhost:4173',
     viewport: { width: 1920, height: 1080 },
-    launchOptions: { args: ['--js-flags=--expose-gc'] },
+    // Without precise memory info Chromium rounds and caches `performance.memory`, so every heap
+    // reading of a run came back the same.
+    launchOptions: { args: ['--js-flags=--expose-gc', '--enable-precise-memory-info'] },
   },
   webServer: process.env.BENCH_BASE_URL
     ? undefined
