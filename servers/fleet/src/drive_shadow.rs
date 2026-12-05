@@ -375,9 +375,10 @@ pub struct DriveNow {
     pub accel: Option<f64>,
     /// The top speed it drives by now, m/s; `None` where it does not say.
     pub top: Option<f64>,
-    /// `top` is the speed held down so the robot still stops inside its
-    /// warning fields, which lifts as they clear: it says nothing of how fast
-    /// the robot goes on its way.
+    /// `top` is held down for a while and lifts of itself: so the robot
+    /// still stops inside its warning fields, until they clear, or by the
+    /// fleet's own flow cap, until the way ahead clears. It says nothing of how
+    /// fast the robot goes on its way.
     pub top_passing: bool,
 }
 
@@ -399,7 +400,12 @@ impl DriveNow {
             top: axis(|a| a.speed_mps.as_ref()),
             top_passing: limits
                 .and_then(|l| l.axes.speed_mps.as_ref())
-                .is_some_and(|l| l.source == LimitSource::SlowingHeld),
+                .is_some_and(|l| {
+                    matches!(
+                        l.source,
+                        LimitSource::SlowingHeld | LimitSource::FleetTraffic
+                    )
+                }),
         }
     }
 
@@ -863,10 +869,10 @@ mod tests {
         assert!(DriveNow::default().reach_m(0.5, 0.6).abs() < 1e-12);
     }
 
-    /// A top speed held down for the warning fields is told apart from one
-    /// that lasts the way, as the battery's and an alarm grade's: an alarm may
-    /// last the whole trip, and taken as passing it would promise a fuller
-    /// battery at the charger.
+    /// A top speed held down for the warning fields or by the fleet's flow cap
+    /// is told apart from one that lasts the way, as the battery's and an alarm
+    /// grade's: an alarm may last the whole trip, and taken as passing it would
+    /// promise a fuller battery at the charger.
     #[test]
     fn a_top_held_for_the_warning_fields_is_told_apart() {
         let top = |source| {
@@ -880,6 +886,7 @@ mod tests {
             (drive.top, drive.top_passing)
         };
         assert_eq!(top(LimitSource::SlowingHeld), (Some(0.3), true));
+        assert_eq!(top(LimitSource::FleetTraffic), (Some(0.3), true));
         assert_eq!(top(LimitSource::Battery), (Some(0.3), false));
         assert_eq!(top(LimitSource::AlarmGrade), (Some(0.3), false));
         assert!(!DriveNow::of(0.0, None).top_passing);

@@ -2849,7 +2849,8 @@
             "default": {
               "give_way_to": "free_node",
               "laden": "gives_way",
-              "reroute_after_s": 0
+              "reroute_after_s": 0,
+              "speed_cap": "off"
             }
           },
           "work": {
@@ -3608,6 +3609,14 @@
           }
         }
       },
+      "SpeedCapMode": {
+        "type": "string",
+        "description": "Whether the fleet slows a robot held short of another's way so it comes to\nthe end of what it was let drive about when the other clears it, rather\nthan drive there at full speed and stand. Off, robots drive as they did:\nthe release alone stops them. Only robots that take a speed cap are slowed.\nSee ADR-103.",
+        "enum": [
+          "off",
+          "on"
+        ]
+      },
       "Stop": {
         "type": "object",
         "description": "`stop`: what a graceful stop does.",
@@ -4027,6 +4036,15 @@
             "description": "How long (whole seconds) a robot waits for one that stands in its way\nwith no way on and cannot be moved aside before it is sent round that\nrobot: 0 = at once.",
             "default": 0,
             "minimum": 0
+          },
+          "speed_cap": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SpeedCapMode",
+                "description": "See [`SpeedCapMode`]."
+              }
+            ],
+            "default": "off"
           }
         },
         "additionalProperties": false

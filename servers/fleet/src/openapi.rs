@@ -718,6 +718,7 @@ fn submit_order_doc() {}
         probe_fleet_interface::policy::WorkDone,
         probe_fleet_interface::policy::LadenYield,
         probe_fleet_interface::policy::GiveWayTo,
+        probe_fleet_interface::policy::SpeedCapMode,
         probe_fleet_interface::policy::UnstartedOnStop,
         probe_fleet_interface::policy::Quarantine,
         wire::SwUpdateSettingsUpdate,

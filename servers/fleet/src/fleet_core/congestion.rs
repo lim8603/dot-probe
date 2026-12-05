@@ -86,7 +86,7 @@ pub(super) struct BusyReader {
 }
 
 /// A speed (m/s) below which a robot counts as standing.
-const STANDING_MPS: f64 = 0.05;
+pub(super) const STANDING_MPS: f64 = 0.05;
 
 /// Milliseconds a place adds, summed as robots are read and capped at the end.
 #[derive(Default)]
