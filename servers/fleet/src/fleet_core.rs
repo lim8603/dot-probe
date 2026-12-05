@@ -7289,6 +7289,13 @@ impl FleetCore {
         self.laden.contains(&robot)
     }
 
+    /// The fleet's judgement of what `robot` reports against what the fleet
+    /// holds, for the fanout; `None` before the first. See [`crate::readiness`].
+    #[must_use]
+    pub fn readiness_of(&self, robot: Uuid) -> Option<&Readiness> {
+        self.readiness.get(&robot)
+    }
+
     /// The planned node chain for a robot's in-flight routed task, for the fanout.
     #[must_use]
     pub fn route_of(&self, robot_id: Uuid) -> Option<&[String]> {

@@ -26,7 +26,8 @@ use uuid::Uuid;
 use probe_event::ProbeEvent;
 use probe_fleet_interface::SelfCheck;
 
-use crate::snapshot::RobotSnapshot;
+use crate::readiness::Readiness;
+use crate::snapshot::{NotReady, RobotSnapshot};
 
 /// What a robot is doing, as the console roster groups it.
 ///
@@ -201,6 +202,29 @@ pub struct RobotLive {
     /// before this field existed. For the screen and the dead-spot map only.
     /// See ADR-110.
     pub link: Option<LinkLive>,
+    /// Why the fleet gives the robot no new work, for its detail. `None` only
+    /// on rewind frames recorded before this field existed. See ADR-088.
+    pub intake: Option<IntakeLive>,
+}
+
+/// What keeps new work from a robot, as the fleet judges its intake.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, ToSchema)]
+pub struct IntakeLive {
+    /// Reason codes, in the words the handover and a robot's own refusals use;
+    /// empty where none holds. First at most one of the robot's state:
+    /// `silent`, `settling`, `no_handover`, `initializing`, `not_automatic`,
+    /// `emergency_stop`, `fault` or `alarm:<code>`. Then each of the fleet's
+    /// findings: `contract_unsupported`, `layout_mismatch`, `clock_off`,
+    /// `payload_mismatch`. A task the robot holds is no reason.
+    pub refused: Vec<String>,
+    /// Fitted capabilities the roster gives the robot and its announcement does
+    /// not list: only work that needs one is kept from it.
+    pub missing_capabilities: Vec<String>,
+    /// The conduit contract version the robot announced for this boot. `None`
+    /// from a robot that announces none, whose handover, contract and fitted
+    /// capabilities are not judged. Layout, clock and payload are judged on
+    /// what a robot reports, announced or not.
+    pub contract_version: Option<u32>,
 }
 
 /// A robot's wireless link sample as the console shows it. A value the robot
@@ -497,7 +521,29 @@ impl RobotLive {
             load: snapshot.load,
             self_check: snapshot.self_check.as_ref().map(SelfCheckLive::from_check),
             link: snapshot.link.as_ref().map(LinkLive::from_sample),
+            intake: Some(IntakeLive {
+                refused: snapshot.unfit().iter().map(NotReady::code).collect(),
+                missing_capabilities: Vec::new(),
+                contract_version: snapshot
+                    .handover
+                    .announce
+                    .as_ref()
+                    .map(|announce| announce.contract_version),
+            }),
         }
+    }
+
+    /// Attach the fleet's findings on what the robot reports. Builder form for
+    /// the reason the alarm grade is one: the judgement lives in
+    /// [`crate::fleet_core`].
+    #[must_use]
+    pub fn with_readiness(mut self, readiness: Option<&Readiness>) -> Self {
+        if let (Some(intake), Some(readiness)) = (self.intake.as_mut(), readiness) {
+            let found = readiness.unready.iter().map(|u| u.code().to_owned());
+            intake.refused.extend(found);
+            intake.missing_capabilities.clone_from(&readiness.missing);
+        }
+        self
     }
 
     /// Attach whether the site has this robot in service (ADR-068). Builder form
@@ -2065,6 +2111,52 @@ mod tests {
         assert_eq!(live(Some(None)), None, "lifted");
         assert_eq!(live(Some(Some(1_250))), Some(1.25));
         assert_eq!(live(None), None, "says none");
+    }
+
+    /// Why the fleet gives a robot no new work reaches the frame in the words
+    /// the handover uses: what the robot's state says first, then each of the
+    /// fleet's findings. The task the robot holds is no reason, and hides none.
+    #[test]
+    fn why_a_robot_is_given_no_work_reaches_the_wire() {
+        use crate::readiness::{Readiness, Unready};
+        use probe_fleet_interface::{AlarmRecovery, ReportedAlarm, RobotModeState};
+
+        let mut snap = RobotSnapshot::initial(Uuid::new_v4());
+        snap.mode = RobotModeState::Automatic;
+        snap.current_task = Some(Uuid::new_v4());
+        let intake = |snap: &RobotSnapshot, readiness: Option<&Readiness>| {
+            RobotLive::from_snapshot(snap, None, false)
+                .with_readiness(readiness)
+                .intake
+                .expect("a live row carries it")
+        };
+        let held_by_nothing = intake(&snap, None);
+        assert_eq!(held_by_nothing.refused, Vec::<String>::new());
+        assert_eq!(held_by_nothing.contract_version, None, "never announced");
+
+        snap.reported_alarms = vec![ReportedAlarm {
+            code: "LOCALIZATION_LOST".into(),
+            grade: probe_fleet_interface::AlarmGrade::Warning,
+            message: String::new(),
+            recovery: AlarmRecovery::Auto,
+            blocks_work: Some(true),
+            category: None,
+            params: BTreeMap::new(),
+        }];
+        assert_eq!(intake(&snap, None).refused, ["alarm:LOCALIZATION_LOST"]);
+
+        snap.mode = RobotModeState::Manual;
+        let findings = Readiness {
+            unready: vec![Unready::Layout, Unready::Clock(7_000)],
+            missing: vec!["charge_contactor".into()],
+            ..Readiness::default()
+        };
+        let held = intake(&snap, Some(&findings));
+        assert_eq!(
+            held.refused,
+            ["not_automatic", "layout_mismatch", "clock_off"]
+        );
+        assert_eq!(held.missing_capabilities, ["charge_contactor"]);
     }
 
     /// A robot's drive limits read on the wire axis by axis in the kernel's

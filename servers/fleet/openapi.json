@@ -2307,6 +2307,39 @@
           "wait"
         ]
       },
+      "IntakeLive": {
+        "type": "object",
+        "description": "What keeps new work from a robot, as the fleet judges its intake.",
+        "required": [
+          "refused",
+          "missing_capabilities"
+        ],
+        "properties": {
+          "contract_version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The conduit contract version the robot announced for this boot. `None`\nfrom a robot that announces none, whose handover, contract and fitted\ncapabilities are not judged. Layout, clock and payload are judged on\nwhat a robot reports, announced or not.",
+            "minimum": 0
+          },
+          "missing_capabilities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Fitted capabilities the roster gives the robot and its announcement does\nnot list: only work that needs one is kept from it."
+          },
+          "refused": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Reason codes, in the words the handover and a robot's own refusals use;\nempty where none holds. First at most one of the robot's state:\n`silent`, `settling`, `no_handover`, `initializing`, `not_automatic`,\n`emergency_stop`, `fault` or `alarm:<code>`. Then each of the fleet's\nfindings: `contract_unsupported`, `layout_mismatch`, `clock_off`,\n`payload_mismatch`. A task the robot holds is no reason."
+          }
+        }
+      },
       "LadenYield": {
         "type": "string",
         "description": "Whether a robot carrying a payload gives way to another it faces when\nneither can go round. See ADR-103.",
@@ -3382,6 +3415,17 @@
               "null"
             ],
             "description": "Reported abnormality (`RobotFaultState` discriminant name). `None` on\nrewind frames recorded before this field existed."
+          },
+          "intake": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/IntakeLive",
+                "description": "Why the fleet gives the robot no new work, for its detail. `None` only\non rewind frames recorded before this field existed. See ADR-088."
+              }
+            ]
           },
           "link": {
             "oneOf": [

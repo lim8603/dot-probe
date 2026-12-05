@@ -1224,6 +1224,31 @@ export interface components {
          * @enum {string}
          */
         HeldOnStop: "inherit" | "wait";
+        /** @description What keeps new work from a robot, as the fleet judges its intake. */
+        IntakeLive: {
+            /**
+             * Format: int32
+             * @description The conduit contract version the robot announced for this boot. `None`
+             *     from a robot that announces none, whose handover, contract and fitted
+             *     capabilities are not judged. Layout, clock and payload are judged on
+             *     what a robot reports, announced or not.
+             */
+            contract_version?: number | null;
+            /**
+             * @description Fitted capabilities the roster gives the robot and its announcement does
+             *     not list: only work that needs one is kept from it.
+             */
+            missing_capabilities: string[];
+            /**
+             * @description Reason codes, in the words the handover and a robot's own refusals use;
+             *     empty where none holds. First at most one of the robot's state:
+             *     `silent`, `settling`, `no_handover`, `initializing`, `not_automatic`,
+             *     `emergency_stop`, `fault` or `alarm:<code>`. Then each of the fleet's
+             *     findings: `contract_unsupported`, `layout_mismatch`, `clock_off`,
+             *     `payload_mismatch`. A task the robot holds is no reason.
+             */
+            refused: string[];
+        };
         /**
          * @description Whether a robot carrying a payload gives way to another it faces when
          *     neither can go round. See ADR-103.
@@ -1920,6 +1945,7 @@ export interface components {
              *     rewind frames recorded before this field existed.
              */
             fault?: string | null;
+            intake?: null | components["schemas"]["IntakeLive"];
             link?: null | components["schemas"]["LinkLive"];
             /**
              * @description The robot's own load sensor: `Some(true)` a payload on board,
