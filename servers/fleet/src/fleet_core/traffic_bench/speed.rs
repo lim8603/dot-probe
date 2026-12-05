@@ -90,6 +90,7 @@ impl Rolling {
             speed: self.speed,
             decel: Some(ACCEL),
             accel: Some(ACCEL),
+            jerk: None,
             top: Some(binds.unwrap_or(self.top)),
             top_passing: binds.is_some(),
         };

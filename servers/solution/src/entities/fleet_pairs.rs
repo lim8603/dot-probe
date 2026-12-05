@@ -27,7 +27,9 @@ use uuid::Uuid;
 use crate::app::AppState;
 use crate::auth::{AuthUser, require_sw_install};
 use crate::error::{ApiError, ApiResult};
-use crate::fleet_pair_databases::{HostDatabase, is_postgres_url, mask_password, parse_database};
+use crate::fleet_pair_databases::{
+    HostDatabase, is_postgres_url, mask_password, parse_database, shows_a_mask,
+};
 
 /// A redundant fleet pair and where its lease stands.
 #[derive(Debug, Serialize, ToSchema)]
@@ -79,12 +81,31 @@ pub struct CreateFleetPair {
 
 /// Body of `PUT /fleet-pairs/{id}/databases`: each host's ledger database.
 ///
-/// Replaces both; an omitted host is cleared. A URL sent back as a read shows it
-/// (password `***`) keeps the stored password.
+/// Sets the hosts it names: one left out keeps what is stored, `null` clears
+/// it. A caller sends only what it changes, so it does not put back what
+/// another has set since it read the pair. A URL sent back as a read shows it
+/// (password `***`) keeps the stored password; one showing `***` that is not
+/// what the stored setting reads as is refused (422).
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct SetPairDatabases {
-    pub main: Option<HostDatabase>,
-    pub backup: Option<HostDatabase>,
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<HostDatabase>)]
+    pub main: Option<Option<HostDatabase>>,
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<HostDatabase>)]
+    pub backup: Option<Option<HostDatabase>>,
+}
+
+/// Tells an explicit `null` (`Some(None)`) from an absent key (`None`, via
+/// `default`).
+// The three states (absent, null, value) are the contract; serde has no other
+// shape for them.
+#[allow(clippy::option_option)]
+fn present<'de, D>(deserializer: D) -> Result<Option<Option<HostDatabase>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<HostDatabase>::deserialize(deserializer).map(Some)
 }
 
 pub fn routes() -> Router<AppState> {
@@ -238,11 +259,16 @@ fn incoming(
     };
     let trimmed = new.url.trim().to_owned();
     new.url = trimmed;
-    if let Some(stored) = parse_database(stored)
-        && new.url != stored.url
-        && new.url == mask_password(&stored.url)
-    {
-        new.url = stored.url;
+    match parse_database(stored) {
+        Some(stored) if new.url == stored.url => {}
+        Some(stored) if new.url == mask_password(&stored.url) => new.url = stored.url,
+        _ if shows_a_mask(&new.url) => {
+            return Err(ApiError::Validation(format!(
+                "the {host} host's database URL shows a masked password that is not the \
+                 stored one: enter the password"
+            )));
+        }
+        _ => {}
     }
     if !is_postgres_url(&new.url) {
         return Err(ApiError::Validation(format!(
@@ -254,7 +280,7 @@ fn incoming(
     })?))
 }
 
-/// Sets both hosts' databases.
+/// Sets the databases of the hosts the body names.
 async fn set_databases(
     State(state): State<AppState>,
     user: AuthUser,
@@ -267,25 +293,31 @@ async fn set_databases(
             .bind(id)
             .fetch_optional(&state.pool)
             .await?;
-    let main = incoming(
-        "main",
-        body.main,
-        stored.as_ref().and_then(|s| s.0.as_ref()),
-    )?;
-    let backup = incoming(
-        "backup",
-        body.backup,
-        stored.as_ref().and_then(|s| s.1.as_ref()),
-    )?;
-    if stored.is_none() {
+    let Some((stored_main, stored_backup)) = stored else {
         return Err(ApiError::NotFound);
-    }
+    };
+    let main = body
+        .main
+        .map(|new| incoming("main", new, stored_main.as_ref()))
+        .transpose()?;
+    let backup = body
+        .backup
+        .map(|new| incoming("backup", new, stored_backup.as_ref()))
+        .transpose()?;
+    // A host left out is not written at all, so a save of it running beside this
+    // one stands.
     let updated = sqlx::query(
-        "UPDATE fleet_pairs SET main_db = $2, backup_db = $3, updated_at = now() WHERE id = $1",
+        "UPDATE fleet_pairs
+            SET main_db = CASE WHEN $2 THEN $3 ELSE main_db END,
+                backup_db = CASE WHEN $4 THEN $5 ELSE backup_db END,
+                updated_at = now()
+          WHERE id = $1",
     )
     .bind(id)
-    .bind(main)
-    .bind(backup)
+    .bind(main.is_some())
+    .bind(main.flatten())
+    .bind(backup.is_some())
+    .bind(backup.flatten())
     .execute(&state.pool)
     .await?;
     if updated.rows_affected() == 0 {

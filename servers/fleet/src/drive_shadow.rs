@@ -373,6 +373,9 @@ pub struct DriveNow {
     pub decel: Option<f64>,
     /// The acceleration it speeds up by, m/s²; `None` where it does not say.
     pub accel: Option<f64>,
+    /// The jerk its acceleration builds up and dies away at, m/s³; `None`
+    /// where it does not say.
+    pub jerk: Option<f64>,
     /// The top speed it drives by now, m/s; `None` where it does not say.
     pub top: Option<f64>,
     /// `top` is held down for a while and lifts of itself: so the robot
@@ -397,6 +400,7 @@ impl DriveNow {
             speed,
             decel: axis(|a| a.decel_mps2.as_ref()),
             accel: axis(|a| a.accel_mps2.as_ref()),
+            jerk: axis(|a| a.jerk_mps3.as_ref()),
             top: axis(|a| a.speed_mps.as_ref()),
             top_passing: limits
                 .and_then(|l| l.axes.speed_mps.as_ref())
@@ -410,13 +414,16 @@ impl DriveNow {
     }
 
     /// How far the robot covers before it stands, m: going on for
-    /// `latency_s`, speeding up all that while as hard as it may up to its top,
-    /// then slowing at its deceleration, or at `decel` where it does not say.
+    /// `latency_s`, speeding up all that while as hard as it may, up to its top
+    /// where that lasts the way, then slowing at its deceleration, or at
+    /// `decel` where it does not say. A top held down for a while may lift
+    /// within the latency, the fleet's own cap on this very tick.
     #[must_use]
     pub fn reach_m(&self, decel: f64, latency_s: f64) -> f64 {
         let gained = self.speed.abs() + self.accel.unwrap_or(0.0) * latency_s.max(0.0);
         let speed = self
             .top
+            .filter(|_| !self.top_passing)
             .map_or(gained, |top| gained.min(top.max(self.speed.abs())));
         reach_m(speed, self.decel.unwrap_or(decel), latency_s)
     }
@@ -890,6 +897,24 @@ mod tests {
         assert_eq!(top(LimitSource::Battery), (Some(0.3), false));
         assert_eq!(top(LimitSource::AlarmGrade), (Some(0.3), false));
         assert!(!DriveNow::of(0.0, None).top_passing);
+    }
+
+    /// A top held down for a while may lift while the robot goes on, as the
+    /// fleet lifts its own cap on the tick the shadow is read for: the reach
+    /// does not count on it.
+    #[test]
+    fn the_reach_does_not_count_on_a_top_that_lifts() {
+        let mut drive = DriveNow {
+            speed: 0.3,
+            decel: Some(0.8),
+            accel: Some(0.5),
+            top: Some(0.3),
+            top_passing: true,
+            ..DriveNow::default()
+        };
+        assert!((drive.reach_m(0.5, 0.4) - reach_m(0.5, 0.8, 0.4)).abs() < 1e-9);
+        drive.top_passing = false;
+        assert!((drive.reach_m(0.5, 0.4) - reach_m(0.3, 0.8, 0.4)).abs() < 1e-9);
     }
 
     /// Worked out on another thread, the table comes in on a later poll.

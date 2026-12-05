@@ -76,6 +76,7 @@ fn input_with_alarms(
         reported_load: None,
         doors_left_open: Vec::new(),
         system_reset_refusals: Vec::new(),
+        heard: true,
         ending_for_system_reset: false,
         field_violation: false,
         automatic: true,

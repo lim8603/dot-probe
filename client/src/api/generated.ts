@@ -2226,8 +2226,11 @@ export interface components {
         /**
          * @description Body of `PUT /fleet-pairs/{id}/databases`: each host's ledger database.
          *
-         *     Replaces both; an omitted host is cleared. A URL sent back as a read shows it
-         *     (password `***`) keeps the stored password.
+         *     Sets the hosts it names: one left out keeps what is stored, `null` clears
+         *     it. A caller sends only what it changes, so it does not put back what
+         *     another has set since it read the pair. A URL sent back as a read shows it
+         *     (password `***`) keeps the stored password; one showing `***` that is not
+         *     what the stored setting reads as is refused (422).
          */
         SetPairDatabases: {
             backup?: null | components["schemas"]["HostDatabase"];
