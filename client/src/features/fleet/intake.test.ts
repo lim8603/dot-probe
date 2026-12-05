@@ -6,7 +6,7 @@ const rowOf = (view: ReturnType<typeof intakeView>, item: string) => view.rows.f
 
 describe('intakeView', () => {
   it('reads a robot nothing holds back as meeting every item', () => {
-    const view = intakeView({ refused: [], missing_capabilities: [], contract_version: 7 });
+    const view = intakeView({ refused: [], missing_capabilities: [], not_judged: [], contract_version: 7 });
     expect(view.headline).toBe('met');
     expect(view.rows.map((r) => r.item)).toEqual([...INTAKE_ITEMS]);
     expect(view.rows.every((r) => r.state === 'met')).toBe(true);
@@ -17,6 +17,7 @@ describe('intakeView', () => {
     const view = intakeView({
       refused: ['alarm:motor_overheat', 'layout_mismatch', 'clock_off'],
       missing_capabilities: [],
+      not_judged: [],
       contract_version: 7,
     });
     expect(view.headline).toBe('refused');
@@ -28,7 +29,12 @@ describe('intakeView', () => {
   });
 
   it('does not judge the contract or the fitted capabilities of a robot that announced nothing', () => {
-    const view = intakeView({ refused: ['payload_mismatch'], missing_capabilities: [], contract_version: null });
+    const view = intakeView({
+      refused: ['payload_mismatch'],
+      missing_capabilities: [],
+      not_judged: ['contract', 'capabilities'],
+      contract_version: null,
+    });
     expect(rowOf(view, 'contract').state).toBe('notJudged');
     expect(rowOf(view, 'capabilities').state).toBe('notJudged');
     expect(rowOf(view, 'payload').state).toBe('unmet');
@@ -36,13 +42,18 @@ describe('intakeView', () => {
   });
 
   it('keeps the robot in work when only fitted capabilities are missing, naming them', () => {
-    const view = intakeView({ refused: [], missing_capabilities: ['lift', 'clamp'], contract_version: 7 });
+    const view = intakeView({
+      refused: [],
+      missing_capabilities: ['lift', 'clamp'],
+      not_judged: [],
+      contract_version: 7,
+    });
     expect(view.headline).toBe('partial');
     expect(rowOf(view, 'capabilities')).toMatchObject({ state: 'unmet', capabilities: ['lift', 'clamp'] });
   });
 
   it('shows a reason this build does not know rather than dropping it, and counts it as a refusal', () => {
-    const view = intakeView({ refused: ['battery_low'], missing_capabilities: [], contract_version: 7 });
+    const view = intakeView({ refused: ['battery_low'], missing_capabilities: [], not_judged: [], contract_version: 7 });
     expect(view.headline).toBe('refused');
     expect(view.unknown).toEqual(['battery_low']);
     expect(view.rows.every((r) => r.state === 'met')).toBe(true);
