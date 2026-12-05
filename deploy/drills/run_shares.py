@@ -13,7 +13,10 @@ time to the next frame (capped at 2 s):
 Also counts how often working robots stood on a route and set off again: per
 robot-hour on a route, the times a robot went from standing (|v| <= 0.05 m/s) to
 moving after it had already moved on the same task, so leaving the place a task
-starts at does not count. Where the frames carry the fleet's flow cap, it gives
+starts at does not count. Each is split by what the stand showed: the fleet held
+the robot paused, else it turned on the spot (its heading moved more than
+TURNED_RAD), else neither, which is where waiting on traffic falls; each with the
+median length of the stand. Where the frames carry the fleet's flow cap, it gives
 the share of moving time spent under one.
 
 Also lists the junction zones (taxonomy route) the standing stalled robots were
@@ -23,6 +26,8 @@ usage: run_shares.py <dump> <overlay.json>
 """
 import collections
 import json
+import math
+import statistics
 import sys
 from pathlib import Path
 
@@ -30,6 +35,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fleet_frames_from_redis import entries  # noqa: E402
 
 MOVE_V = 0.05
+TURNED_RAD = 0.35
 dump, overlay_path = sys.argv[1], sys.argv[2]
 
 
@@ -74,9 +80,10 @@ share = collections.Counter()
 stall_zone = collections.Counter()
 ring_seen = collections.OrderedDict()
 working_s = 0.0
-# Per robot on a route: [task, whether it has moved on it, whether it moves now].
+# Per robot on a route, on the task it drives: whether it has moved on it, and
+# the stand it is in, if any.
 drives = {}
-restarts = 0
+stands = collections.defaultdict(list)
 on_route_s = moving_s = capped_s = 0.0
 for fr, nxt in zip(frames, frames[1:]):
     dt = min((nxt["wall_time_ms"] - fr["wall_time_ms"]) / 1000.0, 2.0)
@@ -91,16 +98,27 @@ for fr, nxt in zip(frames, frames[1:]):
         task = r.get("current_task")
         if task and r.get("route"):
             drive = drives.get(r["robot_id"])
-            if drive is None or drive[0] != task:
-                drive = drives[r["robot_id"]] = [task, False, False]
+            if drive is None or drive["task"] != task:
+                drive = drives[r["robot_id"]] = {"task": task, "moved": False, "stand": None}
             on_route_s += dt
+            theta = r.get("theta") or 0.0
             if moving:
-                restarts += drive[1] and not drive[2]
-                drive[1] = True
+                stand = drive["stand"]
+                if drive["moved"] and stand:
+                    kind = "paused" if stand["paused"] else "turned" if stand["turned"] else "neither"
+                    stands[kind].append(stand["s"])
+                drive["moved"], drive["stand"] = True, None
                 moving_s += dt
                 if r.get("speed_cap_mps") is not None:
                     capped_s += dt
-            drive[2] = moving
+            else:
+                stand = drive["stand"]
+                if stand is None:
+                    stand = drive["stand"] = {"theta": theta, "turned": False, "paused": False, "s": 0.0}
+                turn = math.remainder(theta - stand["theta"], math.tau)
+                stand["turned"] |= abs(turn) > TURNED_RAD
+                stand["paused"] |= bool(r.get("paused"))
+                stand["s"] += dt
         if moving:
             share["moving"] += dt
             continue
@@ -128,9 +146,16 @@ print(f"working robot time {working_s:.0f} robot-s")
 for name, secs in share.most_common():
     print(f"  {name:22s} {secs:9.0f} s  {100 * secs / working_s:5.1f} %")
 if on_route_s:
+    hours = on_route_s / 3600
+    restarts = sum(len(v) for v in stands.values())
     print(f"on a route {on_route_s:.0f} robot-s  stood and set off again {restarts} times  "
-          f"= {restarts / (on_route_s / 3600):.1f} per robot-hour  "
+          f"= {restarts / hours:.1f} per robot-hour  "
           f"moving under a flow cap {100 * capped_s / max(moving_s, 1e-9):.1f} % of {moving_s:.0f} s")
+    for kind in ("neither", "turned", "paused"):
+        lengths = stands.get(kind, [])
+        median = statistics.median(lengths) if lengths else 0.0
+        print(f"  {kind:8s} {len(lengths):6d}  = {len(lengths) / hours:6.1f} per robot-hour  "
+              f"stand p50 {median:5.1f} s  total {sum(lengths):8.0f} s")
 print("standing under a stall alarm, by junction zone within 15 m (top 15):")
 for (variant, zid), secs in stall_zone.most_common(15):
     box = boxes.get(zid)
