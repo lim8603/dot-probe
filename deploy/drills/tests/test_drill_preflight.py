@@ -1,0 +1,90 @@
+"""Checks the drill preflight's reading of the solutions table, offline.
+
+    python deploy/drills/tests/test_drill_preflight.py
+
+Every redraw retires the solution it replaces under the same name, so the table
+holds many of one name. The preflight must point at the one in use: told to
+start a retired one, the Solution refuses it (409).
+"""
+
+import importlib.util
+import pathlib
+import unittest
+import unittest.mock
+
+HERE = pathlib.Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location("drill_preflight", HERE.parent / "drill_preflight.py")
+preflight = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(preflight)
+
+INSTALL = "inst-1"
+
+
+def row(sid: str, name: str, state: str, lifecycle: str) -> list[str]:
+    return [sid, name, state, INSTALL, lifecycle]
+
+
+class Recorded(preflight.Report):
+    def __init__(self):
+        super().__init__()
+        self.lines: list[tuple[str, str, str]] = []
+
+    def ok(self, what: str) -> None:
+        self.lines.append(("ok", what, ""))
+
+    def warn(self, what: str, fix: str) -> None:
+        super().warn(what, fix)
+        self.lines.append(("warn", what, fix))
+
+    def stop(self, what: str, fix: str) -> None:
+        super().stop(what, fix)
+        self.lines.append(("stop", what, fix))
+
+
+def check(rows: list[list[str]]) -> Recorded:
+    report = Recorded()
+    with unittest.mock.patch.object(preflight, "sql", return_value=rows):
+        preflight.solutions(report, "dev-robot-cells")
+    return report
+
+
+class Solutions(unittest.TestCase):
+    def test_the_live_one_is_named_past_retired_ones_of_its_name(self):
+        report = check([
+            row("retired-a", "dev-robot-cells", "Stopped", "retired"),
+            row("live-b", "dev-robot-cells", "Stopped", "live"),
+            row("retired-c", "dev-robot-cells", "Stopped", "retired"),
+        ])
+        warned = [fix for kind, _, fix in report.lines if kind == "warn"]
+        self.assertEqual(len(warned), 1, report.lines)
+        self.assertIn("/solutions/live-b/start", warned[0])
+
+    def test_a_running_live_one_passes(self):
+        report = check([
+            row("retired-a", "dev-robot-cells", "Stopped", "retired"),
+            row("live-b", "dev-robot-cells", "Running(Live)", "live"),
+        ])
+        self.assertEqual(report.stops + report.warnings, 0, report.lines)
+
+    def test_every_one_retired_asks_for_a_seed_not_a_start(self):
+        report = check([
+            row("retired-a", "dev-robot-cells", "Stopped", "retired"),
+            row("retired-b", "dev-robot-cells", "Stopped", "retired"),
+        ])
+        self.assertEqual(report.stops, 1, report.lines)
+        fixes = " ".join(fix for _, _, fix in report.lines)
+        self.assertIn("seed-protocol-port.ps1", fixes)
+        self.assertNotIn("/start", fixes)
+
+    def test_a_draft_left_by_a_redraw_is_named_when_none_is_live(self):
+        report = check([
+            row("retired-a", "dev-robot-cells", "Stopped", "retired"),
+            row("draft-b", "dev-robot-cells", "Stopped", "draft"),
+        ])
+        fixes = " ".join(fix for _, _, fix in report.lines)
+        self.assertNotIn("retired-a", fixes)
+        self.assertIn("seed-protocol-port.ps1", fixes)
+
+
+if __name__ == "__main__":
+    unittest.main()
