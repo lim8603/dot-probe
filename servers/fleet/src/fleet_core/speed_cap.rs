@@ -49,9 +49,14 @@ pub(super) const UNECHOED_AFTER_MS: u64 = 3_000;
 /// How far (m/s) over the cap it says it holds a robot may drive.
 const OVER_MARGIN_MPS: f64 = 0.1;
 
-/// How long (sim ms) a robot may stay over its cap past the time its
-/// deceleration takes to bring it down.
+/// How long (sim ms) a robot may stay over its cap past the time slowing onto
+/// it takes.
 const OVER_AFTER_MS: u64 = 1_000;
+
+/// A time (sim ms) between two reports of a robot from which what it did
+/// before the gap no longer counts against it: the report that ends it may
+/// have waited on the link, and the cap sent with it.
+const REPORT_GAP_MS: u64 = 3_000;
 
 /// The deceleration (m/s²) taken for a robot that says none: low, so that one
 /// slowing gently is not taken to ignore its cap.
@@ -113,6 +118,9 @@ pub(super) struct FlowCap {
     /// Since when (sim ms) the robot has driven over the cap it says it holds,
     /// and how long (ms) it may, to slow onto it.
     over: Option<(u64, u64)>,
+    /// The last-heard mark of the latest report the robot's heeding was judged
+    /// on, and when (sim ms) that report was first read.
+    judged: Option<(Option<i64>, u64)>,
 }
 
 impl FlowCap {
@@ -127,6 +135,7 @@ impl FlowCap {
             behind_since: None,
             unsaid: None,
             over: None,
+            judged: None,
         }
     }
 
@@ -192,14 +201,36 @@ impl FlowCap {
         held.is_some_and(|held| held.revision >= self.revision)
     }
 
+    /// Whether the report marked `heard`, read at `now`, is one the robot's
+    /// heeding has not been judged on. The counts against the robot start
+    /// again where it came [`REPORT_GAP_MS`] or more after the one before.
+    fn new_report(&mut self, heard: Option<i64>, now: u64) -> bool {
+        if self.judged.is_some_and(|(mark, _)| mark == heard) {
+            return false;
+        }
+        if self
+            .judged
+            .is_some_and(|(_, at)| now.saturating_sub(at) >= REPORT_GAP_MS)
+        {
+            self.unheard();
+        }
+        self.judged = Some((heard, now));
+        true
+    }
+
     /// How the robot, heard on the task at `now` saying it holds `held` and
-    /// driving as `drive` says, is found not to heed its caps, if it is.
+    /// driving as `drive` says in the report marked `heard`, is found not to
+    /// heed its caps, if it is. A report read again finds nothing.
     fn heeding(
         &mut self,
         held: Option<SpeedCapHeld>,
         drive: DriveNow,
+        heard: Option<i64>,
         now: u64,
     ) -> Option<Unheeding> {
+        if !self.new_report(heard, now) {
+            return None;
+        }
         let said = held.map_or(0, |held| held.revision);
         if self.unsaid.is_some_and(|(revision, _)| said >= revision) {
             self.unsaid = None;
@@ -223,13 +254,9 @@ impl FlowCap {
             self.over = None;
             return None;
         };
-        let (since, allowed) = *self.over.get_or_insert_with(|| {
-            let decel = drive.decel.unwrap_or(ASSUMED_DECEL_MPS2);
-            // A few seconds at most: a robot's speed over a deceleration.
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            let slowing_ms = ((speed - cap) / decel * 1_000.0).round() as u64;
-            (now, OVER_AFTER_MS.saturating_add(slowing_ms))
-        });
+        let (since, allowed) = *self
+            .over
+            .get_or_insert_with(|| (now, OVER_AFTER_MS.saturating_add(slowing_ms(drive, cap))));
         (now.saturating_sub(since) > allowed).then_some(Unheeding::Over { cap, speed })
     }
 
@@ -268,6 +295,32 @@ impl FlowCap {
     }
 }
 
+/// How long (ms) at most a robot driving as `drive` says takes to slow to
+/// `cap` (m/s). Under a jerk limit one still speeding up first lets that
+/// acceleration die away, gaining speed meanwhile, and its deceleration then
+/// builds up and dies away, never reaching its most on a small change.
+fn slowing_ms(drive: DriveNow, cap: f64) -> u64 {
+    let decel = drive.decel.unwrap_or(ASSUMED_DECEL_MPS2);
+    let speed = drive.speed.abs();
+    let seconds = drive.jerk.map_or_else(
+        || (speed - cap).max(0.0) / decel,
+        |jerk| {
+            let accel = drive.accel.unwrap_or(0.0);
+            let change = (speed + accel * accel / (2.0 * jerk) - cap).max(0.0);
+            let slowing = if change >= decel * decel / jerk {
+                change / decel + decel / jerk
+            } else {
+                2.0 * (change / jerk).sqrt()
+            };
+            accel / jerk + slowing
+        },
+    );
+    // A speed over a deceleration and a jerk: seconds, far inside `u64`.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let ms = (seconds * 1_000.0).round() as u64;
+    ms
+}
+
 /// `mps` as whole mm/s.
 fn mmps(mps: f64) -> u32 {
     // A cap is a positive speed of a few m/s at most.
@@ -294,8 +347,9 @@ impl FleetCore {
     /// lifted.
     ///
     /// A robot that does not say it holds a cap for [`UNECHOED_AFTER_MS`], or
-    /// drives over one it says it holds past the time it takes to slow, stands
-    /// under [`SPEED_CAP_UNHEEDED_CODE`] and is treated as one with no cap: what
+    /// drives over one it says it holds past the time it takes to slow, as its
+    /// reports go on saying (see [`FlowCap::new_report`]), stands under
+    /// [`SPEED_CAP_UNHEEDED_CODE`] and is treated as one with no cap: what
     /// it holds is lifted at once. It is not paused, as its release ends where
     /// it stands all the same. That ends when it connects anew, or, where it
     /// had not said it held a cap, once it says it holds the latest. See
@@ -353,7 +407,7 @@ impl FleetCore {
                 .or_insert_with(|| FlowCap::new(task, attempt));
             cap.take_up(held);
             let found = if on_task {
-                cap.heeding(held, input.drive, now)
+                cap.heeding(held, input.drive, input.handover.heard_wall_ms, now)
             } else {
                 cap.unheard();
                 None
