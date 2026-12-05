@@ -14,12 +14,21 @@ import { apiToken, loginAsAdmin } from '../e2e/helpers';
  * is restamped to the send time so the status bar's latency reads as on a live fleet. The fleet's
  * REST surface is answered too, as an idle serving fleet (see `answerFleetRest`).
  *
+ * With `BENCH_LIVE_FLEET=1` nothing is replayed or answered: the console connects to the fleet the
+ * picked floor's install names, as on site, and the report counts the frames that fleet sent.
+ *
  * Every minute the page runs a full garbage collection and the heap is read: the meter's own
  * heap column includes garbage not yet collected, which cannot tell a leak from a high
  * allocation rate. A click on the map every few seconds feeds the interaction latency.
  */
 
 const FRAMES = process.env.BENCH_FRAMES;
+/**
+ * `1` measures the console against a fleet that is really serving rather than a replay: nothing is
+ * intercepted, the console connects to the picked floor's fleet as on site, and the frames it
+ * receives are counted in place of the frames sent. Needs `BENCH_LIVE` to pick that floor.
+ */
+const LIVE_FLEET = process.env.BENCH_LIVE_FLEET === '1';
 const SECONDS = Number(process.env.BENCH_SECONDS ?? 600);
 const HZ = Number(process.env.BENCH_HZ ?? 5);
 const LIVE = process.env.BENCH_LIVE;
@@ -160,43 +169,72 @@ async function gcHeapMb(page: Page): Promise<number | null> {
   });
 }
 
-test('console keeps up with a replayed fleet stream', async ({ page }) => {
-  test.skip(!FRAMES, 'set BENCH_FRAMES to a recording (deploy/drills/fleet_frames_from_redis.py)');
-  test.setTimeout((WARMUP_S + SECONDS + 180) * 1000);
-
-  const frames = await readFrames(FRAMES!);
-  expect(frames.length, 'recording has frames').toBeGreaterThan(0);
-  const robots = (JSON.parse(frames[0]) as { robots?: unknown[] }).robots?.length ?? 0;
-
-  let sent = 0;
-  let timer: ReturnType<typeof setInterval> | null = null;
-  await page.routeWebSocket(/\/ws(\?.*)?$/, (ws) => {
-    if (timer) clearInterval(timer);
-    timer = setInterval(() => {
-      const frame = frames[sent % frames.length].replace(WALL_TIME, `"wall_time_ms":${Date.now()}`);
-      ws.send(frame);
-      sent += 1;
-    }, 1000 / HZ);
-    ws.onClose(() => {
-      if (timer) clearInterval(timer);
-      timer = null;
+/** Counts the fleet frames the page receives and the robots in the first, on a real fleet's socket. */
+function countFleetFrames(page: Page): { frames: () => number; robots: () => number; url: () => string | null } {
+  let frames = 0;
+  let robots = 0;
+  let url: string | null = null;
+  page.on('websocket', (ws) => {
+    if (!FLEET_SOCKET.test(ws.url())) return;
+    url = ws.url();
+    ws.on('framereceived', ({ payload }) => {
+      if (frames === 0 && typeof payload === 'string') {
+        robots = (JSON.parse(payload) as { robots?: unknown[] }).robots?.length ?? 0;
+      }
+      frames += 1;
     });
   });
+  return { frames: () => frames, robots: () => robots, url: () => url };
+}
+
+const FLEET_SOCKET = /\/ws(\?.*)?$/;
+
+test('console keeps up with a replayed fleet stream', async ({ page }) => {
+  test.skip(
+    !FRAMES && !LIVE_FLEET,
+    'set BENCH_FRAMES to a recording (deploy/drills/fleet_frames_from_redis.py), or BENCH_LIVE_FLEET=1',
+  );
+  test.skip(LIVE_FLEET && !LIVE, 'BENCH_LIVE_FLEET needs BENCH_LIVE, the floor whose fleet to measure against');
+  test.setTimeout((WARMUP_S + SECONDS + 180) * 1000);
+
+  // Replay: the frames go out from the recording. Live: the fleet sends them and they are counted.
+  let sent = 0;
+  let robots = 0;
+  const received = LIVE_FLEET ? countFleetFrames(page) : null;
+  if (!LIVE_FLEET) {
+    const frames = await readFrames(FRAMES!);
+    expect(frames.length, 'recording has frames').toBeGreaterThan(0);
+    robots = (JSON.parse(frames[0]) as { robots?: unknown[] }).robots?.length ?? 0;
+    let timer: ReturnType<typeof setInterval> | null = null;
+    await page.routeWebSocket(FLEET_SOCKET, (ws) => {
+      if (timer) clearInterval(timer);
+      timer = setInterval(() => {
+        const frame = frames[sent % frames.length].replace(WALL_TIME, `"wall_time_ms":${Date.now()}`);
+        ws.send(frame);
+        sent += 1;
+      }, 1000 / HZ);
+      ws.onClose(() => {
+        if (timer) clearInterval(timer);
+        timer = null;
+      });
+    });
+  }
+  const streamed = () => (received ? received.frames() : sent);
 
   await loginAsAdmin(page);
   const liveId = LIVE ? await liveIdOf(page, LIVE) : null;
   if (liveId) await page.evaluate((v) => localStorage.setItem('probe.fleet.pickedLive', v), liveId);
   const unanswered = new Set<string>();
-  await answerFleetRest(page, new URL(page.url()).origin, liveId, unanswered);
+  if (!LIVE_FLEET) await answerFleetRest(page, new URL(page.url()).origin, liveId, unanswered);
   await page.goto('/fleet?perf');
   // A floor served as it should be shows no connection line, so wait for the socket's frames.
-  await expect.poll(() => sent, { timeout: 30_000 }).toBeGreaterThan(0);
+  await expect.poll(streamed, { timeout: 30_000 }).toBeGreaterThan(0);
   await page.waitForFunction(() => 'gc' in window && '__probePerf' in window);
 
   if (FILTER) await page.locator(`[data-chip="${FILTER}"]`).click();
   await page.waitForTimeout(WARMUP_S * 1000);
   await page.evaluate(() => (window as unknown as { __probePerf: { reset: () => void } }).__probePerf.reset());
-  const sentAtStart = sent;
+  const sentAtStart = streamed();
 
   const map = page.locator('canvas').first();
   const box = await map.boundingBox();
@@ -216,16 +254,21 @@ test('console keeps up with a replayed fleet stream', async ({ page }) => {
   const report = await page.evaluate(
     () => (window as unknown as { __probePerf: { report: () => unknown } }).__probePerf.report(),
   );
+  // Frames that reached the page in the measured window: sent by the replay, or received from the fleet.
+  const inWindow = streamed() - sentAtStart;
+  if (received) robots = received.robots();
   const result = {
     bench: {
-      frames: FRAMES,
+      mode: LIVE_FLEET ? 'live' : 'replay',
+      frames: LIVE_FLEET ? null : FRAMES,
+      fleetSocket: received?.url() ?? null,
       robots,
-      hz: HZ,
+      hz: LIVE_FLEET ? null : HZ,
       seconds: SECONDS,
-      sent: sent - sentAtStart,
+      sent: inWindow,
       live: LIVE ?? null,
       filter: FILTER ?? null,
-      fleetRestUnanswered: [...unanswered].sort(),
+      fleetRestUnanswered: LIVE_FLEET ? null : [...unanswered].sort(),
     },
     gcHeapMb: heap,
     report,
@@ -235,6 +278,6 @@ test('console keeps up with a replayed fleet stream', async ({ page }) => {
 
   const s = (report as { summary: Record<string, { p50?: number; p95?: number } | number | null> }).summary;
   console.log(
-    JSON.stringify({ out: OUT, robots, sent: sent - sentAtStart, apply: s.apply, fps: s.fps, longTask: s.longTask, interaction: s.interaction, gcHeapMb: heap }),
+    JSON.stringify({ out: OUT, robots, sent: inWindow, apply: s.apply, fps: s.fps, longTask: s.longTask, interaction: s.interaction, gcHeapMb: heap }),
   );
 });

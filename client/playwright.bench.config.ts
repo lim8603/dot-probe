@@ -14,6 +14,17 @@ import { defineConfig, devices } from '@playwright/test';
  * npm run bench
  * ```
  *
+ * Against a fleet that is really serving (a drill stack), nothing is replayed: the console connects
+ * to the fleet of the floor it picks, and the Solution server is the stack's.
+ *
+ * ```powershell
+ * $env:BENCH_LIVE_FLEET = "1"
+ * $env:BENCH_LIVE = "BATT-50"
+ * $env:VITE_API_PROXY_TARGET = "http://127.0.0.1:8080"
+ * $env:E2E_ADMIN_USERNAME = "..."; $env:E2E_ADMIN_PASSWORD = "..."
+ * npm run bench
+ * ```
+ *
  * The build under test is `vite preview` on 4173, built first; a server already on that port is
  * reused, so rebuild after changing the client. Headless Chromium runs with `--expose-gc` so the
  * bench can read the heap after a full collection rather than with garbage still in it.
