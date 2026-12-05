@@ -664,6 +664,7 @@ fn submit_order_doc() {}
         wire::SelfCheckLive,
         wire::CheckStepLive,
         wire::LinkLive,
+        wire::IntakeLive,
         wire::RobotDriveLimits,
         wire::RedirectLive,
         wire::AxisCeilingLive,

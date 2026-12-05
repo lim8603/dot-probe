@@ -1016,7 +1016,11 @@ fn enrich_events(runtime: &FleetRuntime, events: &mut [FleetEvent]) {
 /// zone occupancy computed from those same poses (a second read could show a
 /// robot outside the zone its marker stands in), the charge-cycle join, and
 /// each robot's planned route.
-fn build_update(runtime: &FleetRuntime, sim_time_ms: u64, events: Vec<FleetEvent>) -> FleetUpdate {
+pub(crate) fn build_update(
+    runtime: &FleetRuntime,
+    sim_time_ms: u64,
+    events: Vec<FleetEvent>,
+) -> FleetUpdate {
     // The charge cycle lives in the core, not in a robot's reported state, so
     // the roster status has to be joined here.
     let charging: std::collections::HashSet<Uuid> = runtime.charging_robots().into_iter().collect();
@@ -1046,6 +1050,7 @@ fn build_update(runtime: &FleetRuntime, sim_time_ms: u64, events: Vec<FleetEvent
                 .with_route(route)
                 .with_alarm_grade(alarm_grade)
                 .with_enabled(in_service)
+                .with_readiness(runtime.readiness_of(snapshot.robot_id))
                 .with_payload_aboard(runtime.remembers_payload(snapshot.robot_id))
                 .with_carrying(
                     carrying

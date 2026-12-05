@@ -3119,6 +3119,13 @@ impl FleetRuntime {
         self.core.remembers_payload(robot)
     }
 
+    /// The fleet's judgement of what a robot reports, for the console. See
+    /// [`FleetCore::readiness_of`].
+    #[must_use]
+    pub fn readiness_of(&self, robot: Uuid) -> Option<&crate::readiness::Readiness> {
+        self.core.readiness_of(robot)
+    }
+
     /// Whether each robot carries a payload now, for the console. See
     /// [`FleetCore::payload_judgements`].
     #[must_use]
@@ -7057,6 +7064,39 @@ mod tests {
                 .expect("the actor holds the channel");
             assert_eq!(got, row(seq));
         }
+        runtime.shutdown().await;
+    }
+
+    /// The fleet's findings on a robot reach its row of the console frame.
+    #[cfg(feature = "serve")]
+    #[tokio::test]
+    async fn the_fleets_findings_on_a_robot_reach_the_console_frame() {
+        let mut runtime = runtime();
+        runtime.register_robot(RobotSession::new(Box::new(AnnouncingPort::new(
+            Uuid::new_v4(),
+            Arc::new(Mutex::new(Vec::new())),
+        ))));
+
+        let mut refused = Vec::new();
+        for _ in 0..10 {
+            tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS + 10)).await;
+            runtime.tick().await;
+            let frame = crate::serve::build_update(&runtime, 0, Vec::new());
+            let intake = frame.robots[0].intake.clone().expect("a live frame");
+            refused = intake.refused;
+            if refused
+                .iter()
+                .any(|r| r == crate::readiness::CONTRACT_UNSUPPORTED)
+            {
+                break;
+            }
+        }
+        assert!(
+            refused
+                .iter()
+                .any(|r| r == crate::readiness::CONTRACT_UNSUPPORTED),
+            "the announced contract is one the fleet gives no work: {refused:?}"
+        );
         runtime.shutdown().await;
     }
 

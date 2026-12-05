@@ -499,6 +499,22 @@ impl RobotSnapshot {
     /// this, in [`crate::readiness`].
     #[must_use]
     pub fn not_ready(&self) -> Option<NotReady> {
+        self.state_refusal()
+            .or_else(|| self.current_task.map(|_| NotReady::Busy))
+            .or_else(|| self.blocking_alarm())
+    }
+
+    /// Why this robot is not fit for new work: [`Self::not_ready`] without the
+    /// task it holds, which is no failing of its own and would hide an alarm
+    /// that keeps work away.
+    #[must_use]
+    pub fn unfit(&self) -> Option<NotReady> {
+        self.state_refusal().or_else(|| self.blocking_alarm())
+    }
+
+    /// The first refusal of the fleet's own reasons and of the robot's start,
+    /// mode and fault.
+    fn state_refusal(&self) -> Option<NotReady> {
         if self.silent {
             return Some(NotReady::Silent);
         }
@@ -514,12 +530,11 @@ impl RobotSnapshot {
         if !self.mode.is_automatic() {
             return Some(NotReady::NotAutomatic);
         }
-        if !self.fault.is_clear() {
-            return Some(NotReady::Fault(self.fault));
-        }
-        if self.current_task.is_some() {
-            return Some(NotReady::Busy);
-        }
+        (!self.fault.is_clear()).then_some(NotReady::Fault(self.fault))
+    }
+
+    /// The highest-graded alarm the robot says keeps work away.
+    fn blocking_alarm(&self) -> Option<NotReady> {
         self.reported_alarms
             .iter()
             .filter(|alarm| alarm.refuses_work())
