@@ -218,8 +218,8 @@ enum Command {
     /// A traffic hold (pause or resume) the core decided, sent like
     /// [`Command::Interrupt`]. Kept apart so a hold the core decides tick after
     /// tick is queued once while the robot does not answer: see
-    /// [`TrafficQueued`].
-    Traffic(Interrupt),
+    /// [`TrafficQueue`]. Carries the number the queue gave it.
+    Traffic(u64, Interrupt),
     /// Clear the circuit breaker: held work resumed on this robot.
     ResetBreaker,
     /// Forget a task the fleet ended for a robot that no longer holds it.
@@ -232,26 +232,66 @@ enum Command {
     Shutdown,
 }
 
-/// The last traffic hold queued to a robot's Actor and not yet taken by it.
+/// The traffic holds queued to one robot's Actor, shared by the tick that
+/// queues them and the Actor that takes them.
 ///
 /// The core decides a pause again on every tick a robot it holds is not seen
 /// holding still, and a robot that does not answer is not seen at all. Its
 /// Actor takes one interrupt per answer deadline, so without this its queue
 /// filled within seconds, the tick then waited on the full queue, and the robot
 /// was sent the whole backlog at once when it answered again. A hold equal to
-/// the one already waiting is not queued again; the queue keeps its order, so a
-/// pause is still not overtaken by a later resume or dispatch.
-type TrafficQueued = Arc<Mutex<Option<Interrupt>>>;
+/// the last one queued and not yet taken is not queued again; the queue keeps
+/// its order, so a pause is still not overtaken by a later resume or dispatch.
+///
+/// Holds are numbered so that only what the queue really holds counts as
+/// waiting: a hold is marked waiting once it is in the queue and only if the
+/// Actor has not already taken it, and taking one clears every hold queued
+/// before it, equal or not.
+#[derive(Debug, Default)]
+struct TrafficQueue {
+    /// The number of the last hold queued, from 1.
+    queued: u64,
+    /// The number of the last hold the Actor took.
+    taken: u64,
+    /// The last hold queued and not yet taken, with its number.
+    waiting: Option<(u64, Interrupt)>,
+}
 
-/// Clears `queued` once the Actor takes `taken`, so the next equal hold the
-/// core decides is queued again. A different hold queued behind it is kept.
-fn took_traffic(queued: &Mutex<Option<Interrupt>>, taken: &Interrupt) {
-    let mut queued = queued
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if queued.as_ref() == Some(taken) {
-        *queued = None;
+/// Shared between a robot's handle and its Actor.
+type TrafficQueued = Arc<Mutex<TrafficQueue>>;
+
+impl TrafficQueue {
+    /// The number for `hold`, or `None` when the same hold is already waiting.
+    fn number(&mut self, hold: &Interrupt) -> Option<u64> {
+        if self.waiting.as_ref().is_some_and(|(_, w)| w == hold) {
+            return None;
+        }
+        self.queued += 1;
+        Some(self.queued)
     }
+
+    /// Marks hold `number` waiting once it is in the queue, unless the Actor
+    /// already took it.
+    fn queued(&mut self, number: u64, hold: Interrupt) {
+        if number > self.taken {
+            self.waiting = Some((number, hold));
+        }
+    }
+
+    /// The Actor took hold `number`, and so every hold queued before it.
+    fn took(&mut self, number: u64) {
+        self.taken = self.taken.max(number);
+        if self.waiting.as_ref().is_some_and(|(n, _)| *n <= number) {
+            self.waiting = None;
+        }
+    }
+}
+
+/// Locks a robot's traffic queue; a panic elsewhere leaves its numbers usable.
+fn traffic_queue(queue: &Mutex<TrafficQueue>) -> std::sync::MutexGuard<'_, TrafficQueue> {
+    queue
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// A dispatch an Actor took whose answer has not come back yet.
@@ -445,9 +485,17 @@ impl RobotActor {
                         self.take_answers();
                     }
                     Some(Command::Interrupt(interrupt)) => self.send_interrupt(interrupt),
-                    Some(Command::Traffic(interrupt)) => {
-                        took_traffic(&self.traffic_queued, &interrupt);
-                        self.send_interrupt(interrupt);
+                    Some(Command::Traffic(number, interrupt)) => {
+                        traffic_queue(&self.traffic_queued).took(number);
+                        // The latch may have come after the resume was queued, while
+                        // this Actor waited on an answer: it is handed back like one
+                        // the tick held under the latch.
+                        if matches!(interrupt, Interrupt::Resume) && self.latch.holds() {
+                            let robot_id = self.session.robot_id();
+                            let _ = self.undelivered_tx.send((robot_id, interrupt));
+                        } else {
+                            self.send_interrupt(interrupt);
+                        }
                     }
                     Some(Command::ResetBreaker) => self.session.reset_failures(),
                     Some(Command::ForgetTask(task)) => self.session.forget_task(task),
@@ -3911,26 +3959,23 @@ impl FleetRuntime {
                 continue;
             };
             // The same hold already waiting in the robot's queue goes out as it is.
-            let before = {
-                let mut queued = queued
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if queued.as_ref() == Some(&intent.interrupt) {
-                    continue;
-                }
-                queued.replace(intent.interrupt.clone())
+            let Some(number) = traffic_queue(&queued).number(&intent.interrupt) else {
+                continue;
             };
             let sent = if wedged.contains(&intent.robot_id) {
                 Err("the robot's command channel is full")
             } else {
                 match command_tx
                     .send_timeout(
-                        Command::Traffic(intent.interrupt.clone()),
+                        Command::Traffic(number, intent.interrupt.clone()),
                         INTERRUPT_SEND_TIMEOUT,
                     )
                     .await
                 {
-                    Ok(()) => Ok(()),
+                    Ok(()) => {
+                        traffic_queue(&queued).queued(number, intent.interrupt.clone());
+                        Ok(())
+                    }
                     Err(mpsc::error::SendTimeoutError::Timeout(_)) => {
                         wedged.push(intent.robot_id);
                         Err("the robot's command channel is full")
@@ -3941,9 +3986,6 @@ impl FleetRuntime {
                 }
             };
             if let Err(why) = sent {
-                *queued
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner) = before;
                 tracing::warn!(
                     robot = %intent.robot_id, interrupt = ?intent.interrupt,
                     "traffic interrupt not delivered ({why}); decided again next tick",
@@ -6316,6 +6358,37 @@ mod tests {
         ));
     }
 
+    /// The robot's handle and its traffic queue read as a test channel: every
+    /// traffic hold queued since the last read, with its number.
+    fn traffic_runtime() -> (FleetRuntime, Uuid, mpsc::Receiver<Command>, TrafficQueued) {
+        let robot_id = Uuid::new_v4();
+        let mut runtime = runtime();
+        runtime.register_robot(RobotSession::new(Box::new(StubAdapter::new(
+            StubAdapterConfig::new(robot_id, nav_caps(), 7),
+        ))));
+        let (tx, rx) = mpsc::channel(COMMAND_BUFFER);
+        runtime.handles[0].command_tx = tx;
+        let queue = Arc::clone(&runtime.handles[0].traffic_queued);
+        (runtime, robot_id, rx, queue)
+    }
+
+    fn holds(rx: &mut mpsc::Receiver<Command>) -> Vec<(u64, Interrupt)> {
+        let mut out = Vec::new();
+        while let Ok(command) = rx.try_recv() {
+            if let Command::Traffic(number, interrupt) = command {
+                out.push((number, interrupt));
+            }
+        }
+        out
+    }
+
+    fn hold(robot_id: Uuid, interrupt: Interrupt) -> [crate::fleet_core::InterruptIntent; 1] {
+        [crate::fleet_core::InterruptIntent {
+            robot_id,
+            interrupt,
+        }]
+    }
+
     /// A hold decided tick after tick for a robot whose Actor has not taken it
     /// yet is queued once, so a robot that does not answer neither fills its
     /// queue nor is sent the backlog when it answers. A different hold is still
@@ -6323,56 +6396,128 @@ mod tests {
     /// is queued again.
     #[tokio::test]
     async fn a_hold_decided_again_is_queued_once_until_the_actor_takes_it() {
-        let robot_id = Uuid::new_v4();
-        let mut runtime = runtime();
-        runtime.register_robot(RobotSession::new(Box::new(StubAdapter::new(
-            StubAdapterConfig::new(robot_id, nav_caps(), 7),
-        ))));
-        let (tx, mut rx) = mpsc::channel(COMMAND_BUFFER);
-        runtime.handles[0].command_tx = tx;
-        let intent = |interrupt| crate::fleet_core::InterruptIntent {
-            robot_id,
-            interrupt,
-        };
-        let queued = |rx: &mut mpsc::Receiver<Command>| {
-            let mut out = Vec::new();
-            while let Ok(command) = rx.try_recv() {
-                if let Command::Traffic(interrupt) = command {
-                    out.push(interrupt);
-                }
-            }
-            out
-        };
-
+        let (mut runtime, robot, mut rx, queue) = traffic_runtime();
         for _ in 0..3 * COMMAND_BUFFER {
             assert!(
                 runtime
-                    .deliver_traffic(&[intent(Interrupt::Pause)])
+                    .deliver_traffic(&hold(robot, Interrupt::Pause))
                     .await
                     .is_empty()
             );
         }
-        assert_eq!(queued(&mut rx), vec![Interrupt::Pause]);
+        assert_eq!(holds(&mut rx), vec![(1, Interrupt::Pause)]);
         assert!(runtime.undelivered_rx.try_recv().is_err());
 
         // Not yet taken: a resume and a pause go in behind it, in order.
-        runtime.deliver_traffic(&[intent(Interrupt::Resume)]).await;
-        runtime.deliver_traffic(&[intent(Interrupt::Pause)]).await;
-        runtime.deliver_traffic(&[intent(Interrupt::Pause)]).await;
-        assert_eq!(queued(&mut rx), vec![Interrupt::Resume, Interrupt::Pause]);
+        runtime
+            .deliver_traffic(&hold(robot, Interrupt::Resume))
+            .await;
+        runtime
+            .deliver_traffic(&hold(robot, Interrupt::Pause))
+            .await;
+        runtime
+            .deliver_traffic(&hold(robot, Interrupt::Pause))
+            .await;
+        assert_eq!(
+            holds(&mut rx),
+            vec![(2, Interrupt::Resume), (3, Interrupt::Pause)]
+        );
+
+        // Taking the first pause leaves the equal pause queued after it waiting.
+        traffic_queue(&queue).took(1);
+        runtime
+            .deliver_traffic(&hold(robot, Interrupt::Pause))
+            .await;
+        assert!(holds(&mut rx).is_empty());
 
         // Taken: the same hold decided again is queued again.
-        took_traffic(&runtime.handles[0].traffic_queued, &Interrupt::Pause);
-        runtime.deliver_traffic(&[intent(Interrupt::Pause)]).await;
-        assert_eq!(queued(&mut rx), vec![Interrupt::Pause]);
+        traffic_queue(&queue).took(3);
+        runtime
+            .deliver_traffic(&hold(robot, Interrupt::Pause))
+            .await;
+        assert_eq!(holds(&mut rx), vec![(4, Interrupt::Pause)]);
+    }
 
-        // A hold that could not be queued leaves nothing behind to hold back the next.
+    /// The Actor may take the waiting pause while a later hold waits on a full
+    /// queue and fails: the pause no longer counts as waiting, so the core's next
+    /// pause is queued instead of being held back by one already gone.
+    #[tokio::test]
+    async fn a_pause_taken_while_a_later_hold_fails_is_queued_again() {
+        let (mut runtime, robot, mut rx, queue) = traffic_runtime();
+        runtime
+            .deliver_traffic(&hold(robot, Interrupt::Pause))
+            .await;
+        assert_eq!(holds(&mut rx), vec![(1, Interrupt::Pause)]);
+
+        let (full_tx, mut full_rx) = mpsc::channel(1);
+        full_tx.try_send(Command::ResetBreaker).unwrap();
+        runtime.handles[0].command_tx = full_tx;
+        let taking = {
+            let queue = Arc::clone(&queue);
+            tokio::spawn(async move {
+                tokio::time::sleep(INTERRUPT_SEND_TIMEOUT / 4).await;
+                traffic_queue(&queue).took(1);
+            })
+        };
+        assert_eq!(
+            runtime
+                .deliver_traffic(&hold(robot, Interrupt::Resume))
+                .await,
+            vec![robot]
+        );
+        taking.await.unwrap();
+        assert!(matches!(
+            runtime.undelivered_rx.try_recv(),
+            Ok((_, Interrupt::Resume))
+        ));
+
+        let _ = full_rx.try_recv();
+        runtime
+            .deliver_traffic(&hold(robot, Interrupt::Pause))
+            .await;
+        assert!(matches!(
+            full_rx.try_recv(),
+            Ok(Command::Traffic(_, Interrupt::Pause))
+        ));
+
+        // A hold that could not be queued is not waiting either.
         let (closed_tx, closed_rx) = mpsc::channel(1);
         drop(closed_rx);
-        took_traffic(&runtime.handles[0].traffic_queued, &Interrupt::Pause);
+        traffic_queue(&queue).took(u64::MAX - 1);
         runtime.handles[0].command_tx = closed_tx;
-        runtime.deliver_traffic(&[intent(Interrupt::Pause)]).await;
-        assert!(runtime.handles[0].traffic_queued.lock().unwrap().is_none());
+        runtime
+            .deliver_traffic(&hold(robot, Interrupt::Pause))
+            .await;
+        assert!(traffic_queue(&queue).waiting.is_none());
+    }
+
+    /// A resume queued before the latch came, taken by the Actor once the latch
+    /// stands, is not sent but handed back, as one the tick held under it.
+    #[tokio::test]
+    async fn a_resume_queued_before_the_latch_is_held_back_once_it_stands() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let robot_id = Uuid::new_v4();
+        let mut runtime = runtime();
+        runtime.register_robot(RobotSession::new(Box::new(DeafPort::new(
+            robot_id,
+            Arc::clone(&sent),
+        ))));
+        runtime.estop_latch().engage(LatchCause::Unknown);
+        runtime.handles[0]
+            .command_tx
+            .send(Command::Traffic(1, Interrupt::Resume))
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS * 3)).await;
+        let under = sent.lock().unwrap().clone();
+        assert!(!under.iter().any(|c| c == "Resume"), "{under:?}");
+        let mut handed_back = false;
+        while let Ok((robot, interrupt)) = runtime.undelivered_rx.try_recv() {
+            handed_back |= robot == robot_id && interrupt == Interrupt::Resume;
+        }
+        assert!(handed_back);
+
+        runtime.shutdown().await;
     }
 
     /// A session cleanup the actor did not take is sent again once its queue

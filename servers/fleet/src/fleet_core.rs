@@ -5722,6 +5722,12 @@ pub struct FleetCore {
     /// that move's id and the sim time that was first seen: each move gets a
     /// claim window of its own. See [`watch_lost_moves`](Self::watch_lost_moves).
     lost_moves: HashMap<Uuid, (Uuid, u64)>,
+    /// Robots seen last tick driving a move of the fleet's own by releases
+    /// with no route the fleet holds, with that move. Such a move is sent
+    /// again only when the next tick still finds it so: the tick that reads a
+    /// robot's first report after a restart takes its route back only after
+    /// the lost moves are watched. See [`watch_lost_moves`](Self::watch_lost_moves).
+    routeless_moves: HashMap<Uuid, Uuid>,
     /// Which announcement each robot was answered for. See ADR-088.
     handovers: HandoverTracker,
     /// The boot each robot last reported running.
@@ -6051,6 +6057,7 @@ impl FleetCore {
             unequipped: HashSet::new(),
             lost_work: HashMap::new(),
             lost_moves: HashMap::new(),
+            routeless_moves: HashMap::new(),
             handovers: HandoverTracker::default(),
             robot_boot: HashMap::new(),
             laden: HashSet::new(),
@@ -17701,10 +17708,14 @@ impl FleetCore {
     /// keep the charger as well.
     ///
     /// A move the robot drives by releases with no route the fleet holds for
-    /// it is sent again at once, as lost the other way: its robot stands at the
-    /// end of what it was let on, and with no route traffic lets it no
-    /// further, waits for nothing and raises no stall, so it would stand there
-    /// for good. Sent again, the move is routed afresh from where it stands.
+    /// it is sent again, as lost the other way: its robot stands at the end of
+    /// what it was let on, and with no route traffic lets it no further, waits
+    /// for nothing and raises no stall, so it would stand there for good. Sent
+    /// again, the move is routed afresh from where it stands. It is sent again
+    /// only when a whole tick has not given it a route: this runs before the
+    /// tick takes routes back ([`Self::restore_routes`]), and on a robot's first
+    /// report after a restart that is what gives the move its kept route under
+    /// its own id, the robot's release with it.
     fn watch_lost_moves(&mut self, inputs: &[RobotInput]) {
         if self.awaiting_handover {
             return;
@@ -17712,6 +17723,7 @@ impl FleetCore {
         let now = self.clock.sim_time_ms();
         let mut seen = HashSet::new();
         let mut lost = Vec::new();
+        let mut routeless_now = HashMap::new();
         for input in inputs
             .iter()
             .filter(|i| !i.silent && i.capabilities.has(capability::FULL_FIDELITY_STATE))
@@ -17733,8 +17745,12 @@ impl FleetCore {
                 && drives_by_release(input)
                 && !self.routes.contains_key(&robot);
             if routeless {
-                tracing::warn!(%robot, %task, "the robot drives the fleet's move with no route the fleet holds for it");
-                lost.push((robot, task));
+                if self.routeless_moves.get(&robot) == Some(&task) {
+                    tracing::warn!(%robot, %task, "the robot drives the fleet's move with no route the fleet holds for it");
+                    lost.push((robot, task));
+                } else {
+                    routeless_now.insert(robot, task);
+                }
                 continue;
             }
             if input.reported_executing == Some(task) || input.reported_completed.contains(&task) {
@@ -17757,6 +17773,7 @@ impl FleetCore {
             }
         }
         self.lost_moves.retain(|robot, _| seen.contains(robot));
+        self.routeless_moves = routeless_now;
         for (robot, task) in lost {
             self.lost_moves.remove(&robot);
             if self.lost_charge(robot, task) {
@@ -18004,7 +18021,10 @@ impl FleetCore {
                 robot_id: input.robot_id,
                 boot_id: announce.boot_id.clone(),
                 reclaim,
-                paused: self.paused.contains(&input.robot_id),
+                // The robot takes the handover whole and lets go of a pause it
+                // does not name, so a pause of the drive shadow is named too.
+                paused: self.paused.contains(&input.robot_id)
+                    || self.shadow_paused.contains_key(&input.robot_id),
                 not_ready: self
                     .readiness
                     .get(&input.robot_id)
@@ -34861,6 +34881,47 @@ pub(crate) mod tests {
         );
     }
 
+    /// A robot that reports in full, driving by releases to charge when the
+    /// fleet restarts, keeps the drive it holds: the first report after the
+    /// restart takes its kept route and release back under the drive's own id,
+    /// not sends the drive again as one driven with no route.
+    #[test]
+    fn a_full_report_driving_to_charge_keeps_its_drive_across_a_restart() {
+        let mut before = charge_core();
+        let robot = Uuid::new_v4();
+        let at = |x, available| {
+            let mut input = handed_over(
+                charge_input(robot, x, 0.0, available, 0.2, vec![]),
+                ROUTE_WINDOW_CONTRACT,
+                &[],
+            );
+            input.capabilities.add(capability::FULL_FIDELITY_STATE);
+            input
+        };
+        let d = before.begin_tick(&[at(0.0, true)]);
+        let nav = d.dispatches[0].task_uuid;
+        before.confirm_dispatch(nav, robot);
+        let released = before.releases.get(&robot).cloned().expect("let drive");
+        let driving = RobotInput {
+            reported_task: Some(nav),
+            reported_executing: Some(nav),
+            route_next: Some(1),
+            released_until: Some(released.until),
+            ..at(0.0, false)
+        };
+        before.begin_tick(std::slice::from_ref(&driving));
+
+        let mut core = charge_core();
+        core.restore(through_the_ledger(&before, &[]));
+        let mut sent = Vec::new();
+        for _ in 0..3 {
+            sent.extend(core.begin_tick(std::slice::from_ref(&driving)).dispatches);
+            core.finish_tick();
+        }
+        assert!(!sent.iter().any(|d| d.robot_id == robot), "{sent:?}");
+        assert_eq!(core.releases.get(&robot).map(|r| r.task), Some(nav));
+    }
+
     /// A fleet restarted again before the robot on its wait move reported to
     /// it writes the route it read back to the ledger again: the run after it
     /// holds the way the robot was sent, not one planned anew from where the
@@ -36173,6 +36234,25 @@ pub(crate) mod tests {
             core.begin_tick(std::slice::from_ref(&on_it));
         }
         assert_eq!(task_mismatch(&core, robot).as_deref(), Some("ended_kept"));
+    }
+
+    /// A robot the drive shadow holds paused is handed over paused: the robot
+    /// takes the handover whole, and one that names no pause would let the
+    /// shadow's pause go and drive on toward the robot it was held for.
+    #[test]
+    fn a_robot_the_shadow_holds_is_handed_over_paused() {
+        let mut core = core_with_world();
+        let robot = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        let announced = announcing(on_boot(input(robot, 0.0, 0.0, true), "b1", None), "b1");
+        core.shadow_paused.insert(robot, vec![other]);
+        let inits = core.plan_handovers(std::slice::from_ref(&announced));
+        assert_eq!(inits.len(), 1);
+        assert!(inits[0].paused, "the shadow's pause is named");
+
+        let mut core = core_with_world();
+        let inits = core.plan_handovers(std::slice::from_ref(&announced));
+        assert!(!inits[0].paused, "a robot nothing holds is not");
     }
 
     /// An announcement is answered once with the handover of its boot; a robot
@@ -43923,11 +44003,12 @@ pub(crate) mod tests {
     }
 
     /// A robot driving a move of the fleet's own by releases, the fleet holding
-    /// no route for it, is sent the move again at once under a new id, routed
-    /// afresh: left as it was, it would stand at the end of what it was let on
-    /// with no stall raised.
+    /// no route for it, has the move routed again under its own id. Only a move
+    /// that a whole tick leaves with no route is sent again under a new id,
+    /// routed afresh: left as it was, it would stand at the end of what it was
+    /// let on with no stall raised.
     #[test]
-    fn a_move_driven_with_no_route_held_is_sent_again() {
+    fn a_move_driven_with_no_route_held_is_routed_or_sent_again() {
         let mut core = core_with_world();
         let robot = Uuid::new_v4();
         let task = Uuid::new_v4();
@@ -43948,6 +44029,19 @@ pub(crate) mod tests {
             ..handed_over(full_fidelity(robot, 0.0), ROUTE_WINDOW_CONTRACT, &[])
         };
         let mut sent = tick(&mut core, std::slice::from_ref(&driving)).dispatches;
+        sent.extend(tick(&mut core, std::slice::from_ref(&driving)).dispatches);
+        assert_eq!(
+            core.wait_moves[&robot].task, task,
+            "routed under its own id"
+        );
+        assert!(core.routes.contains_key(&robot), "routed again");
+        assert!(!sent.iter().any(|d| d.robot_id == robot), "{sent:?}");
+
+        // Seen with no route on two ticks running, it is sent again.
+        core.routes.remove(&robot);
+        sent = tick(&mut core, std::slice::from_ref(&driving)).dispatches;
+        core.routes.remove(&robot);
+        sent.extend(tick(&mut core, std::slice::from_ref(&driving)).dispatches);
         sent.extend(tick(&mut core, std::slice::from_ref(&driving)).dispatches);
         let again = core.wait_moves[&robot].task;
         assert_ne!(again, task, "sent again under a new id");
