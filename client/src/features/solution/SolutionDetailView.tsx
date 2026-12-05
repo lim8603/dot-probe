@@ -54,7 +54,7 @@ import { fleetSummary, isChoiceRefusal, servingText, useFleetChoiceData, type fl
 import { downloadBlob, fileNameSafe } from '../../components/master/downloadFile';
 import { originLabel } from '../../components/master/versionRows';
 import { originOf } from '../master/mapVersionJobs';
-import { pollSignal } from '../../api/pollSignal';
+import { pollEvery } from '../../api/pollSignal';
 
 /** How often a stopping solution is read again, ms. */
 const STOPPING_POLL_MS = 5_000;
@@ -532,14 +532,16 @@ export default function SolutionDetailView({
   useEffect(() => {
     if (!stoppingNow) return undefined;
     const left = new AbortController();
-    const timer = setInterval(() => {
-      setNow(Date.now());
-      void load(pollSignal(STOPPING_POLL_MS, left.signal));
-    }, STOPPING_POLL_MS);
-    return () => {
-      left.abort();
-      clearInterval(timer);
-    };
+    pollEvery(
+      STOPPING_POLL_MS,
+      left.signal,
+      (signal) => {
+        setNow(Date.now());
+        return load(signal);
+      },
+      { now: false },
+    );
+    return () => left.abort();
   }, [stoppingNow, load]);
 
   if (loadError) {

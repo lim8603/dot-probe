@@ -13,7 +13,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAppDispatch, useAppSelector } from '../../app/hooks';
 import { currentFleetToken } from '../../api/client';
-import { pollSignal } from '../../api/pollSignal';
+import { pollEvery, pollSignal } from '../../api/pollSignal';
 import { WarningAmber as WarningAmberIcon } from '../../components/icons';
 import { sameRecord, useStableValue } from '../../hooks/useStableValue';
 import type { EquipmentLiveState, LiveZoneShape, RobotMarker, ZoneOccupancy } from '../layout/LayoutCanvas';
@@ -468,12 +468,11 @@ export default function FleetView() {
   useEffect(() => {
     if (!readsLiveTrack) return undefined;
     const left = new AbortController();
-    const read = () => {
+    const read = (signal: AbortSignal) => {
       const token = currentFleetToken();
-      if (!token) return;
+      if (!token) return Promise.resolve();
       const now = wallNowRef.current ?? Date.now();
-      const signal = pollSignal(LIVE_READ_PERIOD_MS, left.signal);
-      fetchRewindManifest(rewindUrl, token, { signal })
+      return fetchRewindManifest(rewindUrl, token, { signal })
         .then(async (manifest) => {
           const spans = recordedSpans(manifest);
           const lengthMs = trackLengthMs(manifest, spans, now) ?? LIVE_TRACK_FALLBACK_MS;
@@ -500,12 +499,8 @@ export default function FleetView() {
           if (!left.signal.aborted && isRecordingOff(error)) setLiveTrack(null);
         });
     };
-    read();
-    const timer = window.setInterval(read, LIVE_READ_PERIOD_MS);
-    return () => {
-      left.abort();
-      window.clearInterval(timer);
-    };
+    pollEvery(LIVE_READ_PERIOD_MS, left.signal, read);
+    return () => left.abort();
   }, [readsLiveTrack, rewindUrl]);
   // A floor switch changes the address before the next read lands; until then no track is shown.
   const track = liveTrack?.url === rewindUrl ? liveTrack : null;
@@ -561,12 +556,13 @@ export default function FleetView() {
   const ledgerStalled = ops?.ledgerStalled === true;
   const estopLatched = ops?.estopLatched === true;
   // Periodic and alarm-triggered refreshes may overlap; a late response to an earlier request would
-  // overwrite newer counts, so each request is numbered and only the latest is applied.
+  // overwrite newer counts, so each request is numbered and only the latest is applied. A round
+  // settles when all of its reads have, so the periodic one never stacks on itself.
   const opsSeqRef = useRef(0);
-  const refreshOpsCounts = useCallback(() => {
+  const refreshOpsCounts = useCallback((signal: AbortSignal = pollSignal(LIVE_READ_PERIOD_MS)) => {
     const token = currentFleetToken();
     // The slice's floor: equal to the pick once the switch has landed, and a stable dependency.
-    if (!token || !shownLiveId) return;
+    if (!token || !shownLiveId) return Promise.resolve();
     const floor = shownLiveId;
     const seq = ++opsSeqRef.current;
     const stale = () => seq !== opsSeqRef.current;
@@ -574,33 +570,35 @@ export default function FleetView() {
       if (stale()) return;
       setLiveOps((prev) => ({ ...(prev?.floor === floor ? prev : {}), ...patch, floor }));
     };
-    const init = { signal: pollSignal(LIVE_READ_PERIOD_MS) };
-    fetchTimelineThroughput(opsBase, token, {}, init)
-      .then((next) => put({ throughput: next }))
-      .catch(() => put({ throughput: null }));
+    const init = { signal };
     const minutes = rateWindow;
-    fetchTimelineThroughput(opsBase, token, { windowMinutes: minutes }, init)
-      .then((counts) => put({ rate: { minutes, counts } }))
-      .catch(() => put({ rate: { minutes, counts: null } }));
-    fetchHeldMissions(token, init)
-      .then((next) => put({ held: next }))
-      .catch(() => put({ held: null }));
-    fetchUnreadableOrders(token, init)
-      .then((next) => put({ unreadable: next }))
-      .catch(() => put({ unreadable: null }));
-    fetchWorldStatus(token, init)
-      .then((next) => put({ world: next }))
-      .catch(() => put({ world: null }));
-    fetchFleetRunStatus(token, undefined, init)
-      .then((next) =>
-        put({
-          runPhase: next.phase,
-          ledgerStalled: next.ledger_stalled,
-          estopLatched: next.estop_latched,
-          serving: next.serving_solution ?? null,
-        }),
-      )
-      .catch(() => put({ runPhase: null, ledgerStalled: null }));
+    return Promise.allSettled([
+      fetchTimelineThroughput(opsBase, token, {}, init)
+        .then((next) => put({ throughput: next }))
+        .catch(() => put({ throughput: null })),
+      fetchTimelineThroughput(opsBase, token, { windowMinutes: minutes }, init)
+        .then((counts) => put({ rate: { minutes, counts } }))
+        .catch(() => put({ rate: { minutes, counts: null } })),
+      fetchHeldMissions(token, init)
+        .then((next) => put({ held: next }))
+        .catch(() => put({ held: null })),
+      fetchUnreadableOrders(token, init)
+        .then((next) => put({ unreadable: next }))
+        .catch(() => put({ unreadable: null })),
+      fetchWorldStatus(token, init)
+        .then((next) => put({ world: next }))
+        .catch(() => put({ world: null })),
+      fetchFleetRunStatus(token, undefined, init)
+        .then((next) =>
+          put({
+            runPhase: next.phase,
+            ledgerStalled: next.ledger_stalled,
+            estopLatched: next.estop_latched,
+            serving: next.serving_solution ?? null,
+          }),
+        )
+        .catch(() => put({ runPhase: null, ledgerStalled: null })),
+    ]);
   }, [opsBase, shownLiveId, rateWindow]);
   useEffect(() => {
     if (!liveReady) {
@@ -609,14 +607,14 @@ export default function FleetView() {
       opsSeqRef.current += 1;
       return undefined;
     }
-    refreshOpsCounts();
-    const timer = setInterval(refreshOpsCounts, LIVE_READ_PERIOD_MS);
-    return () => clearInterval(timer);
+    const left = new AbortController();
+    pollEvery(LIVE_READ_PERIOD_MS, left.signal, refreshOpsCounts);
+    return () => left.abort();
   }, [liveReady, refreshOpsCounts, dispatch]);
   // A new alarm (unread count rising) triggers an immediate recount instead of waiting 15 s.
   const prevUnreadRef = useRef(0);
   useEffect(() => {
-    if (unreadAlarms > prevUnreadRef.current) refreshOpsCounts();
+    if (unreadAlarms > prevUnreadRef.current) void refreshOpsCounts();
     prevUnreadRef.current = unreadAlarms;
   }, [unreadAlarms, refreshOpsCounts]);
 
@@ -1131,7 +1129,7 @@ export default function FleetView() {
       const token = currentFleetToken();
       if (!token) throw new Error('no session');
       await resumeHeldMission(missionId, token);
-      refreshOpsCounts();
+      void refreshOpsCounts();
     },
     [refreshOpsCounts],
   );
@@ -1140,7 +1138,7 @@ export default function FleetView() {
       const token = currentFleetToken();
       if (!token) throw new Error('no session');
       await settleHeldMission(missionId, outcome, place, token);
-      refreshOpsCounts();
+      void refreshOpsCounts();
     },
     [refreshOpsCounts],
   );
@@ -1149,7 +1147,7 @@ export default function FleetView() {
       const token = currentFleetToken();
       if (!token) throw new Error('no session');
       await redirectHeldMission(missionId, place, token);
-      refreshOpsCounts();
+      void refreshOpsCounts();
     },
     [refreshOpsCounts],
   );
@@ -1164,7 +1162,7 @@ export default function FleetView() {
       } catch (err) {
         if (!(err instanceof FleetRequestError && err.status === 404)) throw err;
       }
-      refreshOpsCounts();
+      void refreshOpsCounts();
     },
     [refreshOpsCounts],
   );
@@ -1172,13 +1170,13 @@ export default function FleetView() {
     const token = currentFleetToken();
     if (!token) throw new Error('no session');
     await withdrawWorld(token);
-    refreshOpsCounts();
+    void refreshOpsCounts();
   }, [refreshOpsCounts]);
   const releaseEstop = useCallback(async () => {
     const token = currentFleetToken();
     if (!token) throw new Error('no session');
     await releaseFleetEstop(token);
-    refreshOpsCounts();
+    void refreshOpsCounts();
   }, [refreshOpsCounts]);
   // The KPI cell opens the held list: the order lane, its held filter, the panel expanded.
   const openHeld = useCallback(() => {

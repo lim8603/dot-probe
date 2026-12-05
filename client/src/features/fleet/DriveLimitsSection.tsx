@@ -6,7 +6,7 @@ import { fs } from '../../theme/tokens';
 import { DRIVE_AXES, isLoadSource, sourceLabel } from '../master/driveLimits';
 import type { LiveDriveLimits } from './driveLimitsLive';
 import { FOCUS_RING, buttonProps } from '../../components/keyboard';
-import { pollSignal } from '../../api/pollSignal';
+import { pollEvery } from '../../api/pollSignal';
 
 /** How often an unfolded section asks again: a load picked or dropped changes the limits. */
 const REFRESH_MS = 3000;
@@ -24,19 +24,15 @@ export default function DriveLimitsSection({ load }: { load: (signal: AbortSigna
 
   useEffect(() => {
     if (!open) return;
-    const controller = new AbortController();
-    const read = () =>
-      void load(pollSignal(REFRESH_MS, controller.signal))
+    const left = new AbortController();
+    pollEvery(REFRESH_MS, left.signal, (signal) =>
+      load(signal)
         .then((limits) => setState({ limits }))
         .catch(() => {
-          if (!controller.signal.aborted) setState({ failed: true });
-        });
-    read();
-    const timer = window.setInterval(read, REFRESH_MS);
-    return () => {
-      controller.abort();
-      window.clearInterval(timer);
-    };
+          if (!left.signal.aborted) setState({ failed: true });
+        }),
+    );
+    return () => left.abort();
   }, [open, load]);
 
   const Chevron = open ? UnfoldedIcon : FoldedIcon;
