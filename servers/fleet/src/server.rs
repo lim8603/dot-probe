@@ -290,6 +290,7 @@ fn robot_input(
         available: snapshot.is_available(),
         silent: snapshot.silent,
         settling: snapshot.settling,
+        heard: snapshot.reported,
         link: crate::session::LinkMarks::default(),
         tripped: session.consecutive_failures() >= threshold,
         battery: snapshot.known_battery(),
