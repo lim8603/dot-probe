@@ -28,17 +28,23 @@ const FINDINGS = {
 
 const ALARM_PREFIX = 'alarm:';
 
+/** The items the fleet can say it has no input to judge; the robot's own state is always judged. */
+export const JUDGED_ITEMS = ['contract', 'layout', 'clock', 'payload', 'capabilities'] as const;
+export type JudgedItem = (typeof JUDGED_ITEMS)[number];
+
 /**
- * Where an item stands. `notJudged` is the fleet's own word for a robot that announced nothing:
- * its contract and fitted capabilities are not looked at, which is not the same as meeting them.
+ * Where an item stands. `notJudged` = the fleet has no input to judge the item on (no announcement,
+ * no layout on either side, no clock in the frame, no readable load sensor or work under way), so
+ * nothing speaks for or against it; it is not the same as meeting it.
  */
 export type IntakeState = 'met' | 'unmet' | 'notJudged';
 
 /**
  * The section's header word. `partial` = nothing holds the robot back, but work that needs a fitted
- * capability its announcement lacks is kept from it; the rest still comes.
+ * capability its announcement lacks is kept from it; the rest still comes. `unjudged` = nothing
+ * holds it back and nothing is missing, but some items were not judged, so it is not all met.
  */
-export type IntakeHeadline = 'met' | 'refused' | 'partial';
+export type IntakeHeadline = 'met' | 'refused' | 'partial' | 'unjudged';
 
 export interface IntakeRow {
   item: IntakeItem;
@@ -56,6 +62,11 @@ export interface IntakeView {
   rows: IntakeRow[];
   /** Reason codes this build does not know, shown as they came rather than dropped. */
   unknown: string[];
+  /**
+   * Every judged item is not judged, as before the fleet's first judgement: one line says so
+   * rather than a reason on each row.
+   */
+  nothingJudged: boolean;
 }
 
 const row = (item: IntakeItem, state: IntakeState = 'met'): IntakeRow => ({
@@ -70,16 +81,14 @@ const row = (item: IntakeItem, state: IntakeState = 'met'): IntakeRow => ({
  * What the popup shows of a robot's intake: one row per item, met or not and why.
  *
  * A reason this build cannot place still keeps work from the robot, so it counts toward `refused`
- * and is listed apart; dropping it would show a refused robot as ready.
+ * and is listed apart; dropping it would show a refused robot as ready. A finding outranks not
+ * judged on the same item. A frame from before the fleet sent `not_judged` reads as judging all.
  */
 export function intakeView(intake: IntakeLive): IntakeView {
   const rows = new Map<IntakeItem, IntakeRow>(INTAKE_ITEMS.map((item) => [item, row(item)]));
   const unknown: string[] = [];
-  const announced = intake.contract_version != null;
-  if (!announced) {
-    rows.set('contract', row('contract', 'notJudged'));
-    rows.set('capabilities', row('capabilities', 'notJudged'));
-  }
+  const notJudged = JUDGED_ITEMS.filter((item) => (intake.not_judged ?? []).includes(item));
+  for (const item of notJudged) rows.set(item, row(item, 'notJudged'));
   for (const reason of intake.refused) {
     if (reason.startsWith(ALARM_PREFIX)) {
       rows.set('robot', { ...row('robot', 'unmet'), reason: 'alarm', alarmCode: reason.slice(ALARM_PREFIX.length) });
@@ -97,6 +106,17 @@ export function intakeView(intake: IntakeLive): IntakeView {
     rows.set('capabilities', { ...row('capabilities', 'unmet'), capabilities: [...intake.missing_capabilities] });
   }
   const headline: IntakeHeadline =
-    intake.refused.length > 0 ? 'refused' : intake.missing_capabilities.length > 0 ? 'partial' : 'met';
-  return { headline, rows: INTAKE_ITEMS.map((item) => rows.get(item)!), unknown };
+    intake.refused.length > 0
+      ? 'refused'
+      : intake.missing_capabilities.length > 0
+        ? 'partial'
+        : notJudged.length > 0
+          ? 'unjudged'
+          : 'met';
+  return {
+    headline,
+    rows: INTAKE_ITEMS.map((item) => rows.get(item)!),
+    unknown,
+    nothingJudged: notJudged.length === JUDGED_ITEMS.length,
+  };
 }

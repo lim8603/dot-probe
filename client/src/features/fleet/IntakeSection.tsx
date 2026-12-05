@@ -37,8 +37,9 @@ const UNMET_INK = 'warning.dark';
  * what holds it back.
  *
  * Every item is listed, met or not, so a person reads what was looked at as well as what failed.
- * An item the fleet does not judge for a robot that announced nothing is drawn as not judged, never
- * as met. An `alarm:<code>` reason takes its colour and sentence from the standing alarm: the
+ * An item the fleet has no input to judge is drawn as not judged, never as met, with the input it
+ * lacks; the section then folds, since a working robot's payload is never judged and a popup open
+ * on every such robot would bury the ones held back. An `alarm:<code>` reason takes its colour and sentence from the standing alarm: the
  * alarm's grade is the one owner of how serious it is. Whether a person has taken the robot out of
  * service is the enabled row's to say, not this section's. See ADR-088.
  */
@@ -58,10 +59,9 @@ export default function IntakeSection({
   const { t } = useTranslation('fleet');
   const [open, setOpen] = useState(false);
   const view = intakeView(intake);
-  const foldable = view.headline === 'met';
+  const foldable = view.headline === 'met' || view.headline === 'unjudged';
   const showList = !foldable || open;
   const Chevron = open ? UnfoldedIcon : FoldedIcon;
-  const announced = intake.contract_version != null;
   return (
     <Stack spacing={0.75} data-popup-intake={view.headline}>
       <Stack
@@ -82,7 +82,7 @@ export default function IntakeSection({
             fontSize: fs.help,
             fontWeight: 700,
             whiteSpace: 'nowrap',
-            color: view.headline === 'met' ? 'text.primary' : UNMET_INK,
+            color: foldable ? 'text.primary' : UNMET_INK,
           }}
         >
           {t(`intake.headline.${view.headline}`)}
@@ -95,7 +95,8 @@ export default function IntakeSection({
             <IntakeLine
               key={row.item}
               row={row}
-              version={row.item === 'contract' && announced ? intake.contract_version : null}
+              version={row.item === 'contract' ? intake.contract_version : null}
+              why={!view.nothingJudged}
               alarm={stepAlarm(alarms, robotId, row.alarmCode)}
               onOpenAlarms={onOpenAlarms}
             />
@@ -111,9 +112,9 @@ export default function IntakeSection({
               </Typography>
             </Stack>
           ))}
-          {!announced && (
-            <Typography sx={{ fontSize: fs.help, fontWeight: 600, color: 'text.secondary' }}>
-              {t('intake.notAnnounced')}
+          {view.nothingJudged && (
+            <Typography data-intake-nothing-judged sx={{ fontSize: fs.help, fontWeight: 600, color: 'text.secondary' }}>
+              {t('intake.nothingJudged')}
             </Typography>
           )}
         </Stack>
@@ -122,16 +123,19 @@ export default function IntakeSection({
   );
 }
 
-/** One item: glyph, name and state on a line, then the reason it is unmet. */
+/** One item: glyph, name and state on a line, then the reason it is unmet or not judged. */
 function IntakeLine({
   row,
   version,
+  why,
   alarm,
   onOpenAlarms,
 }: {
   row: IntakeRow;
   /** The announced contract version, shown on the contract row. */
   version: number | null | undefined;
+  /** Whether a row not judged names the input it lacks; off when no item is judged yet. */
+  why: boolean;
   alarm: AlarmLive | null;
   onOpenAlarms?: () => void;
 }) {
@@ -147,7 +151,11 @@ function IntakeLine({
           ? 'error.main'
           : UNMET_INK;
   const reasonText =
-    row.item === 'capabilities' && row.state === 'unmet'
+    row.state === 'notJudged'
+      ? why && row.item !== 'robot'
+        ? t(`intake.notJudgedWhy.${row.item}`)
+        : null
+      : row.item === 'capabilities' && row.state === 'unmet'
       ? t('intake.capabilitiesMissing', { list: row.capabilities.join(' · ') })
       : row.reason && row.reason !== 'alarm'
         ? t(`intake.reason.${row.reason}`)
@@ -176,7 +184,16 @@ function IntakeLine({
         </Typography>
       </Stack>
       {reasonText && (
-        <Typography sx={{ pl: DETAIL_INDENT, fontSize: fs.help, fontWeight: 600, lineHeight: 1.4, color: ink }}>
+        <Typography
+          sx={{
+            pl: DETAIL_INDENT,
+            fontSize: fs.help,
+            fontWeight: 600,
+            lineHeight: 1.4,
+            // The faint ink marks the state word; a whole sentence in it would not read.
+            color: row.state === 'notJudged' ? 'text.secondary' : ink,
+          }}
+        >
           {reasonText}
         </Typography>
       )}

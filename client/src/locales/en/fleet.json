@@ -646,7 +646,8 @@
     "headline": {
       "met": "All met",
       "refused": "No new work",
-      "partial": "Some work held"
+      "partial": "Some work held",
+      "unjudged": "Some not judged"
     },
     "state": {
       "met": "Met",
@@ -676,7 +677,14 @@
     },
     "contractVersion": "v{{version}}",
     "capabilitiesMissing": "Not announced: {{list}} · only work that needs one is held",
-    "notAnnounced": "Not judged: the robot announced nothing",
+    "notJudgedWhy": {
+      "contract": "Not judged: the robot announced nothing",
+      "layout": "Not judged: no layout on the fleet or the robot",
+      "clock": "Not judged: the robot reports no time",
+      "payload": "Not judged: no readable load sensor, or work under way",
+      "capabilities": "Not judged: the robot announced nothing"
+    },
+    "nothingJudged": "No item judged yet: the fleet has no input to judge on",
     "unknownReason": "Unknown reason"
   },
   "selfCheck": {
