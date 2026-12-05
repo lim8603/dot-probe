@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) · solo(Forge/Lux/Sage/Pulse 겸임) |
 | 활성 Milestone | MS-007 Solution Client · MS-005 Fleet · MS-008 오더 · SW 축 · MS-015 교통 정책(#367) · MS-016 관제 계획 고도화(#434) — 현황 = [project_state.md](../../../06_evolution/project_state.md) §핵심 필드 |
-| 마지막 갱신일 | 2026-12-03 (#525 마감) |
-| 참조 세션 로그 | session_2026-12-03_001.md (#525) · session_2026-12-02_001.md (#521) · session_2026-12-01_001.md (#519) · Pulse #526 = session_2026-12-03_003.md · Lux #527 = session_2026-12-03_002.md |
+| 마지막 갱신일 | 2026-12-05 (#528 마감) |
+| 참조 세션 로그 | session_2026-12-04_001.md (#528) · session_2026-12-03_001.md (#525) · session_2026-12-02_001.md (#521) · session_2026-12-01_001.md (#519) · Pulse #526 = session_2026-12-03_003.md · Lux #527 = session_2026-12-03_002.md |
 
 ---
 
@@ -22,9 +22,9 @@
 
 | 순서 | Task | 지금 |
 |---|---|---|
-| ⓪ | **리뷰 005 · 006 처리** | 005 = 서버 R1 · R3 · R4 · R8 브랜치 `forge/host-clock-review-005` `834fe1f3` · **R7(Redis 머리 지워진 뒤 새 생산자 밀림) = 내 몫 · 미착수** · Lux R4 표 → 함께 merge → 처리 절 · 006 = Pulse 넷 → 처리 절 |
+| ⓪ | **TASK-134 T8 흐름 상한** | S0 계약 `47d348fa` · S1 관제 `6c8ba1f2`(정책 기본 꺼짐 · 계약 7 로봇에만) Done #528 · S2 로봇 = Pulse · 다음 메인 = S1b 시험대 속도 모드 또는 S3(S2 merge 뒤 · 알람 `traffic_speed_cap_unheeded` · 드릴) · 설계 = `design_notes/TASK-134_T8_speed_cap.md` |
 | ⓪' | **TASK-258 되감기 메모리 방식**(ADR-111 Accepted) | S1 기준선 = 300c `rewind_probe`(닫힌 조각 177.8 – 297.2 ms · 라이브 꼬리 540 ms · 126.6 MB = 바이트 예산 밖 · `judge-300c.md`) + 콘솔 파싱 시간(Lux) → S2 설정 두 칸 |
-| ⓪'' | **Lux 계약 셋 · 관제 관찰 셋 · estimate p99** | 관제 짝 `used_by` · 짝 업그레이드 · 가상 주문 계약 · 관찰 ① `Starting` ② 배터리 「모름」 계약(관제 + Lux · 분석 = 세션 로그 #525) ③ dev 멈춤 · estimate p99 409.6 ms(300c 다음 줄일 자리 1 순위) · `witness` 시험 흔들림 |
+| ⓪'' | **관제 결함 이월 · 관찰** | B167(차선 중간 reset 로봇 미배정 · b6bd6faf 에서 재현 안 됨 · 진단 미완) · B168(막다른 차선 마주 보기 · 비켜설 자리 = 대기 노드뿐) · Pulse 0.2 s paused=False 깜빡임(관제가 Resume 보냈는지 미확인 · --run 3 에서 가름) · estimate p99 409.6 ms(300c 다음 줄일 자리 1 순위) · `witness` 시험 흔들림 |
 | ① | **TASK-251** 관제 몫(MS-005) | A1 – A4 · C1a · C1c Done #460 · E Done #472 · 남음 = C1b(약전계 알람 · 링크 설정 = 문턱 · 끊김 간격) · C2(ADR-110 D5 10 분 분석 · 히스토그램 표 · 보존 정리 · REST) |
 | ② | **TASK-238** 배터리 판 · 나머지 | 200v 분포로 §4 에너지 확인 · 곡선 감속 · 급한 꺾임 → D3 · §4 13 · 14(14 = Master 승인 몫) |
 | ③ | **TASK-244** + **TASK-248** | Planned — 같은 창(Pulse 멈춤) · 관제 코어 파일 분리 + Cargo 피처 정리 |
@@ -42,6 +42,6 @@
 
 ## 참조 세션 로그
 
+- [session_2026-12-04_001.md](session_logs/session_2026-12-04_001.md) (#528) — 리뷰 005 · 006 끝 · 닫기 먼저(TASK-202 · 214 · 234 · 250 Done) · 장면 ③ 관제 결함(재부팅 로봇의 잃은 일 · 충전 여정) · **T8 승인 → ADR-103 D12 · S0 계약 · S1 관제 상한** · robot_state_mismatch 리셋 Danger · 비켜서기 되풀이 · 낡은 own_move(정지 · 교체 막음) · 규칙 이관(진입점 넷) · B167 · B168
 - [session_2026-12-03_001.md](session_logs/session_2026-12-03_001.md) (#525) — **CI 빨강 둘 해소**(conduit 첫 다이얼 재시도 · timeline 기준점 기다림 · macOS · linux 초록) · 리뷰 001 – 006(REQ-159 – 163 · 지적 35 중 23 고침) · **TASK-206 Done**(B165) · **300c = 안정**(loop 8.72 → 5.02 %) · 계약 ⑥-1 · ⑥-2 + Lux ⑥ S3 · ⑦ · Redis 실행 표지 = 카운터
 - [session_2026-12-01_001.md](session_logs/session_2026-12-01_001.md) (#519) — **300b = 안정 · 300 대 첫 기준선** · 저녁 = estimate 317 → 49 ms · CI `--no-fail-fast` · **TASK-222 Done**(S7 세 좌석) · TASK-206 S5 대조 끝 · Lux merge 넷 · CI 다시 = macOS 실패 다섯(Pulse)(분석 에이전트 마감) · 되감기 꼬리 정지 원인 = 응답 기한 없는 Redis 연결 → `e7090f96`(빨강 먼저) · loop 고침 `d102f25a`(충전 풀기) · `d0b46a89`(충전 알람 등급 키 조회) · CI 정기 `46646898385`
-- [session_2026-11-30_001.md](session_logs/session_2026-11-30_001.md) (#516) — 300a 보호 정지 관제 쪽(링크 × 노드 표가 달리는 로봇 필드를 옆 여유로만) → ADR-105 #516 · `7a23d647` · 리뷰 001 – 003 처리(R1 – R3 메인 · 002 Pulse · 003 Lux) · loop 세부 측정 `1aedf992` · Master 「레디스를 쓰는 이유」 → 되감기 매체 경위 정정 · **ADR-111 Accepted**(메모리 방식 옵션 · 리뷰 004 · 005) · TASK-258 · **300b = 보호 정지 0** · 되감기 꼬리 120 s 무응답
