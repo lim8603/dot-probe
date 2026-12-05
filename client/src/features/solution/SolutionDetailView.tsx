@@ -54,6 +54,10 @@ import { fleetSummary, isChoiceRefusal, servingText, useFleetChoiceData, type fl
 import { downloadBlob, fileNameSafe } from '../../components/master/downloadFile';
 import { originLabel } from '../../components/master/versionRows';
 import { originOf } from '../master/mapVersionJobs';
+import { pollSignal } from '../../api/pollSignal';
+
+/** How often a stopping solution is read again, ms. */
+const STOPPING_POLL_MS = 5_000;
 
 const SHEET_FORMATS = ['json', 'csv', 'xlsx'] as const;
 type SheetFormat = (typeof SHEET_FORMATS)[number];
@@ -275,16 +279,17 @@ export default function SolutionDetailView({
     idRef.current = id;
   }, [id]);
 
-  const load = useCallback(async () => {
+  /** Reads the solution; a read cut off by `signal` keeps the last one on screen. */
+  const load = useCallback(async (signal?: AbortSignal) => {
     try {
-      const { data, etag: nextEtag } = await apiClient.getWithMeta<Solution>(`/solutions/${id}`);
+      const { data, etag: nextEtag } = await apiClient.getWithMeta<Solution>(`/solutions/${id}`, { signal });
       if (idRef.current !== id) return null;
       setSolution(data);
       setEtag(nextEtag);
       setLoadError(null);
       return data;
     } catch (error) {
-      if (idRef.current === id) {
+      if (idRef.current === id && !signal?.aborted) {
         setLoadError(error instanceof Error ? error.message : String(error));
       }
       return null;
@@ -526,11 +531,15 @@ export default function SolutionDetailView({
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!stoppingNow) return undefined;
+    const left = new AbortController();
     const timer = setInterval(() => {
       setNow(Date.now());
-      void load();
-    }, 5_000);
-    return () => clearInterval(timer);
+      void load(pollSignal(STOPPING_POLL_MS, left.signal));
+    }, STOPPING_POLL_MS);
+    return () => {
+      left.abort();
+      clearInterval(timer);
+    };
   }, [stoppingNow, load]);
 
   if (loadError) {

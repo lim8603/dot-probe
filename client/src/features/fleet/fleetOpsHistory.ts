@@ -1,4 +1,4 @@
-import { fetchWithSession } from '../../api/sessionFetch';
+import { fetchWithSession, type SessionRequestInit } from '../../api/sessionFetch';
 import type { CommsSettings, CommsUpdate, DriveStallSettings, DriveStallSettingsUpdate, FleetEvent, LayoutRolloutSettings, LayoutRolloutSettingsUpdate, RetentionSettings, RetentionUpdate, SwUpdateSettings, SwUpdateSettingsUpdate, TimelineList, TimelineRow, TimelineThroughput } from './fleetTypes';
 
 /**
@@ -31,6 +31,7 @@ export async function fetchTimelineThroughput(
   base: string,
   token: string,
   scope: { day?: string; windowMinutes?: number } = {},
+  init: SessionRequestInit = {},
 ): Promise<TimelineThroughput> {
   const query =
     scope.windowMinutes !== undefined
@@ -38,7 +39,7 @@ export async function fetchTimelineThroughput(
       : scope.day
         ? `?day=${encodeURIComponent(scope.day)}`
         : '';
-  const response = await fetchWithSession(`${base}/timeline/throughput${query}`, token);
+  const response = await fetchWithSession(`${base}/timeline/throughput${query}`, token, init);
   if (!response.ok) {
     throw new Error(`timeline:${response.status}`);
   }

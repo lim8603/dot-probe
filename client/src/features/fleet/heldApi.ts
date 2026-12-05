@@ -1,4 +1,5 @@
 import type { components } from '../../api/generatedFleet';
+import type { SessionRequestInit } from '../../api/sessionFetch';
 import { fleetRequest as send } from './fleetRest';
 
 /**
@@ -17,8 +18,8 @@ export type SettleOutcome = 'delivered' | 'returned_to_origin' | 'elsewhere' | '
 export const NIL_ROBOT = '00000000-0000-0000-0000-000000000000';
 
 /** The missions held right now. */
-export async function fetchHeldMissions(token: string): Promise<HeldMission[]> {
-  return (await (await send('/missions/held', token)).json()) as HeldMission[];
+export async function fetchHeldMissions(token: string, init: SessionRequestInit = {}): Promise<HeldMission[]> {
+  return (await (await send('/missions/held', token, init)).json()) as HeldMission[];
 }
 
 /**
@@ -77,8 +78,8 @@ export type UnreadableOrder = components['schemas']['UnreadableOrder'];
 export const UNREADABLE_ORDERS_CODE = 'fleet_unreadable_orders';
 
 /** The orders this fleet cannot read, oldest first; empty without an order ledger. */
-export async function fetchUnreadableOrders(token: string): Promise<UnreadableOrder[]> {
-  return (await (await send('/orders/unreadable', token)).json()) as UnreadableOrder[];
+export async function fetchUnreadableOrders(token: string, init: SessionRequestInit = {}): Promise<UnreadableOrder[]> {
+  return (await (await send('/orders/unreadable', token, init)).json()) as UnreadableOrder[];
 }
 
 /**

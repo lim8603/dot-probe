@@ -1,4 +1,4 @@
-import { fetchWithSession } from '../../api/sessionFetch';
+import { fetchWithSession, type SessionRequestInit } from '../../api/sessionFetch';
 import { color } from '../../theme/tokens';
 import type { components } from '../../api/generatedFleet';
 import { formatDate } from '../../lib/dateFormat';
@@ -207,8 +207,12 @@ export function spanAt(spans: readonly RecordedSpan[], wallMs: number): Recorded
  *
  * @throws On a non-2xx status (503 = recording not configured; the caller tells it apart).
  */
-export async function fetchRewindManifest(url: string, token: string): Promise<RewindManifest> {
-  const response = await fetchWithSession(`${url}/manifest`, token);
+export async function fetchRewindManifest(
+  url: string,
+  token: string,
+  init: SessionRequestInit = {},
+): Promise<RewindManifest> {
+  const response = await fetchWithSession(`${url}/manifest`, token, init);
   if (!response.ok) {
     throw new Error(`rewind:${response.status}`);
   }
@@ -305,10 +309,11 @@ export async function fetchRewindMarks(
   fromMs: number,
   bucketMs: number,
   buckets: number,
+  init: SessionRequestInit = {},
 ): Promise<MarkBucket[]> {
   const from = Math.floor(fromMs);
   const query = `${url}/marks?from_wall_ms=${from}&to_wall_ms=${from + bucketMs * buckets}&buckets=${buckets}`;
-  const response = await fetchWithSession(query, token);
+  const response = await fetchWithSession(query, token, init);
   if (!response.ok) {
     throw new Error(`rewind:${response.status}`);
   }
