@@ -15,6 +15,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { apiClient } from '../../api/client';
 import type { components } from '../../api/generated';
+import { pollSignal, timedOut } from '../../api/pollSignal';
 import { ApiError } from '../../api/types';
 
 export type SolutionOverride = components['schemas']['SolutionOverride'];
@@ -270,7 +271,7 @@ export function useSolutionOverrides(solutionId: string | undefined): SolutionOv
           { signal },
         );
       } catch {
-        if (signal?.aborted) return;
+        if (signal?.aborted && !timedOut(signal)) return;
       }
       setDeliveryRead((prev) => nextDeliveryRead(prev, answer));
     },
@@ -286,8 +287,12 @@ export function useSolutionOverrides(solutionId: string | undefined): SolutionOv
   const polls = pollsDelivery(deliveryRead);
   useEffect(() => {
     if (!polls) return;
-    const timer = window.setInterval(() => void fetchDelivery(), DELIVERY_POLL_MS);
-    return () => window.clearInterval(timer);
+    const left = new AbortController();
+    const timer = window.setInterval(() => void fetchDelivery(pollSignal(DELIVERY_POLL_MS, left.signal)), DELIVERY_POLL_MS);
+    return () => {
+      left.abort();
+      window.clearInterval(timer);
+    };
   }, [polls, fetchDelivery]);
 
   /** Wraps one write: locks only that object, then switches to the server's rows. */

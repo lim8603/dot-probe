@@ -4,8 +4,8 @@ import { defineConfig, devices } from '@playwright/test';
  * Console bench: replays a recorded fleet stream into the production build and saves what each
  * frame cost (the `?perf` meter's report). Not part of `npm run e2e`.
  *
- * Needs the Solution server running (login and the live solution list are real; only the fleet
- * socket is replayed) and a recording made by `deploy/drills/fleet_frames_from_redis.py`:
+ * Needs the Solution server running (login and the live solution list are real; the fleet socket is
+ * replayed and the fleet's REST answered) and a recording made by `deploy/drills/fleet_frames_from_redis.py`:
  *
  * ```powershell
  * $env:BENCH_FRAMES = "..\storages\bench\frames.jsonl"

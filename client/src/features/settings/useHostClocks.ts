@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { apiClient } from '../../api/client';
+import { pollSignal } from '../../api/pollSignal';
 import type { components } from '../../api/types';
 
 export type HostClocks = components['schemas']['HostClocks'];
@@ -25,22 +26,22 @@ export function useHostClocks(): HostClocksLookup {
   const [tick, setTick] = useState(0);
 
   useEffect(() => {
-    let cancelled = false;
+    const left = new AbortController();
     const read = () =>
       apiClient
-        .get<HostClocks>('/host-clocks')
+        .get<HostClocks>('/host-clocks', { signal: pollSignal(HOST_CLOCKS_POLL_MS, left.signal) })
         .then((answer) => {
-          if (cancelled) return;
+          if (left.signal.aborted) return;
           setClocks(answer);
           setError(null);
         })
         .catch((reason: unknown) => {
-          if (!cancelled) setError(reason instanceof Error ? reason.message : String(reason));
+          if (!left.signal.aborted) setError(reason instanceof Error ? reason.message : String(reason));
         });
     void read();
     const timer = setInterval(() => void read(), HOST_CLOCKS_POLL_MS);
     return () => {
-      cancelled = true;
+      left.abort();
       clearInterval(timer);
     };
   }, [tick]);

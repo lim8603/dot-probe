@@ -1,4 +1,5 @@
 import type { components } from '../../api/generatedFleet';
+import type { SessionRequestInit } from '../../api/sessionFetch';
 import { fleetRequest } from './fleetRest';
 
 /**
@@ -8,8 +9,8 @@ import { fleetRequest } from './fleetRest';
 export type WorldSwapStatus = components['schemas']['WorldSwapStatus'];
 
 /** The world the fleet runs on and the one reserved to replace it. */
-export async function fetchWorldStatus(token: string): Promise<WorldSwapStatus> {
-  return (await (await fleetRequest('/world', token)).json()) as WorldSwapStatus;
+export async function fetchWorldStatus(token: string, init: SessionRequestInit = {}): Promise<WorldSwapStatus> {
+  return (await (await fleetRequest('/world', token, init)).json()) as WorldSwapStatus;
 }
 
 /** Drops the reserved world; the fleet keeps the current one (Administrator and above). */

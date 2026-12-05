@@ -13,6 +13,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAppDispatch, useAppSelector } from '../../app/hooks';
 import { currentFleetToken } from '../../api/client';
+import { pollSignal } from '../../api/pollSignal';
 import { WarningAmber as WarningAmberIcon } from '../../components/icons';
 import { sameRecord, useStableValue } from '../../hooks/useStableValue';
 import type { EquipmentLiveState, LiveZoneShape, RobotMarker, ZoneOccupancy } from '../layout/LayoutCanvas';
@@ -125,6 +126,9 @@ import { SOFTWARE_PATH, type SoftwareLink } from '../master/softwareScope';
 
 /** Track length, ms, until the recording says how long it keeps. */
 const LIVE_TRACK_FALLBACK_MS = 600_000;
+
+/** How often the live track and the operations counts are read again, ms. */
+const LIVE_READ_PERIOD_MS = 15_000;
 
 /**
  * The live rewind track as last read: its length, the stretches the recording holds, the bucket
@@ -461,22 +465,23 @@ export default function FleetView() {
   const readsLiveTrack = liveReady && !frame;
   useEffect(() => {
     if (!readsLiveTrack) return undefined;
-    let stopped = false;
+    const left = new AbortController();
     const read = () => {
       const token = currentFleetToken();
       if (!token) return;
       const now = wallNowRef.current ?? Date.now();
-      fetchRewindManifest(rewindUrl, token)
+      const signal = pollSignal(LIVE_READ_PERIOD_MS, left.signal);
+      fetchRewindManifest(rewindUrl, token, { signal })
         .then(async (manifest) => {
           const spans = recordedSpans(manifest);
           const lengthMs = trackLengthMs(manifest, spans, now) ?? LIVE_TRACK_FALLBACK_MS;
           const grid = markGrid(now, lengthMs);
           // The marks are an extra on the track: with the operations index off (503) the bar folds
           // the events the screen holds instead.
-          const server = await fetchRewindMarks(rewindUrl, token, grid.originMs, grid.bucketMs, grid.count).catch(
-            () => null,
-          );
-          if (stopped) return;
+          const server = await fetchRewindMarks(rewindUrl, token, grid.originMs, grid.bucketMs, grid.count, {
+            signal,
+          }).catch(() => null);
+          if (left.signal.aborted) return;
           setLiveTrack({
             url: rewindUrl,
             lengthMs,
@@ -490,13 +495,13 @@ export default function FleetView() {
         .catch((error: unknown) => {
           // With the recording off (503) the last read no longer stands and the bar falls back; any
           // other failure is taken as passing and keeps the last read until the next one.
-          if (!stopped && isRecordingOff(error)) setLiveTrack(null);
+          if (!left.signal.aborted && isRecordingOff(error)) setLiveTrack(null);
         });
     };
     read();
-    const timer = window.setInterval(read, 15_000);
+    const timer = window.setInterval(read, LIVE_READ_PERIOD_MS);
     return () => {
-      stopped = true;
+      left.abort();
       window.clearInterval(timer);
     };
   }, [readsLiveTrack, rewindUrl]);
@@ -567,23 +572,24 @@ export default function FleetView() {
       if (stale()) return;
       setLiveOps((prev) => ({ ...(prev?.floor === floor ? prev : {}), ...patch, floor }));
     };
-    fetchTimelineThroughput(opsBase, token)
+    const init = { signal: pollSignal(LIVE_READ_PERIOD_MS) };
+    fetchTimelineThroughput(opsBase, token, {}, init)
       .then((next) => put({ throughput: next }))
       .catch(() => put({ throughput: null }));
     const minutes = rateWindow;
-    fetchTimelineThroughput(opsBase, token, { windowMinutes: minutes })
+    fetchTimelineThroughput(opsBase, token, { windowMinutes: minutes }, init)
       .then((counts) => put({ rate: { minutes, counts } }))
       .catch(() => put({ rate: { minutes, counts: null } }));
-    fetchHeldMissions(token)
+    fetchHeldMissions(token, init)
       .then((next) => put({ held: next }))
       .catch(() => put({ held: null }));
-    fetchUnreadableOrders(token)
+    fetchUnreadableOrders(token, init)
       .then((next) => put({ unreadable: next }))
       .catch(() => put({ unreadable: null }));
-    fetchWorldStatus(token)
+    fetchWorldStatus(token, init)
       .then((next) => put({ world: next }))
       .catch(() => put({ world: null }));
-    fetchFleetRunStatus(token)
+    fetchFleetRunStatus(token, undefined, init)
       .then((next) =>
         put({
           runPhase: next.phase,
@@ -602,7 +608,7 @@ export default function FleetView() {
       return undefined;
     }
     refreshOpsCounts();
-    const timer = setInterval(refreshOpsCounts, 15_000);
+    const timer = setInterval(refreshOpsCounts, LIVE_READ_PERIOD_MS);
     return () => clearInterval(timer);
   }, [liveReady, refreshOpsCounts, dispatch]);
   // A new alarm (unread count rising) triggers an immediate recount instead of waiting 15 s.

@@ -6,6 +6,7 @@ import { fs } from '../../theme/tokens';
 import { DRIVE_AXES, isLoadSource, sourceLabel } from '../master/driveLimits';
 import type { LiveDriveLimits } from './driveLimitsLive';
 import { FOCUS_RING, buttonProps } from '../../components/keyboard';
+import { pollSignal } from '../../api/pollSignal';
 
 /** How often an unfolded section asks again: a load picked or dropped changes the limits. */
 const REFRESH_MS = 3000;
@@ -25,7 +26,7 @@ export default function DriveLimitsSection({ load }: { load: (signal: AbortSigna
     if (!open) return;
     const controller = new AbortController();
     const read = () =>
-      void load(controller.signal)
+      void load(pollSignal(REFRESH_MS, controller.signal))
         .then((limits) => setState({ limits }))
         .catch(() => {
           if (!controller.signal.aborted) setState({ failed: true });

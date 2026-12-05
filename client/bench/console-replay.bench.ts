@@ -11,7 +11,8 @@ import { apiToken, loginAsAdmin } from '../e2e/helpers';
  * Frames go out at a fixed rate (the fanout's 5 Hz by default), not at the recording's own
  * spacing: the rewind recording keeps frames unevenly (200 – 1000 ms apart), and the load under
  * test is the live stream's. The recording loops when it runs out. Each frame's `wall_time_ms`
- * is restamped to the send time so the status bar's latency reads as on a live fleet.
+ * is restamped to the send time so the status bar's latency reads as on a live fleet. The fleet's
+ * REST surface is answered too, as an idle serving fleet (see `answerFleetRest`).
  *
  * Every minute the page runs a full garbage collection and the heap is read: the meter's own
  * heap column includes garbage not yet collected, which cannot tell a leak from a high
@@ -28,6 +29,14 @@ const FILTER = process.env.BENCH_FILTER;
 const OUT =
   process.env.BENCH_OUT ??
   resolve('..', 'storages', 'bench', `console-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
+
+/** Seconds into the measured window at which to save a heap snapshot next to `OUT` (`120,480`). */
+const SNAPSHOTS = new Set(
+  (process.env.BENCH_SNAPSHOTS ?? '')
+    .split(',')
+    .map((s) => Number(s.trim()))
+    .filter((n) => Number.isInteger(n) && n > 0),
+);
 
 /** Seconds of stream before the measured window, so first-frame setup is not measured. */
 const WARMUP_S = 10;
@@ -52,6 +61,73 @@ async function liveIdOf(page: Page, name: string): Promise<string> {
   const hit = items.find((s) => s.name === name);
   expect(hit, `no solution named ${name}`).toBeDefined();
   return hit!.id;
+}
+
+/** Writes a heap snapshot (DevTools format, taken after a full collection) to `path`. */
+async function saveHeapSnapshot(page: Page, path: string): Promise<void> {
+  const cdp = await page.context().newCDPSession(page);
+  const chunks: string[] = [];
+  cdp.on('HeapProfiler.addHeapSnapshotChunk', (e) => chunks.push(e.chunk));
+  await cdp.send('HeapProfiler.enable');
+  await cdp.send('HeapProfiler.takeHeapSnapshot', { reportProgress: false });
+  await cdp.detach();
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, chunks.join(''));
+}
+
+/**
+ * Answers the fleet's REST surface (every request off the console's own origin) as a fleet serving
+ * the floor with nothing held would: on site the console's polls get answers, and a fleet that
+ * takes the connection without answering leaves every poll open, which is a different load than
+ * the one under test. Paths with no canned answer get a 404 and are listed in the report.
+ */
+async function answerFleetRest(page: Page, consoleOrigin: string, servingId: string | null, unanswered: Set<string>) {
+  const json = (body: unknown) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+  const cors = {
+    'access-control-allow-origin': '*',
+    'access-control-allow-headers': 'authorization, content-type',
+    'access-control-allow-methods': 'GET, POST, PUT, OPTIONS',
+  };
+  await page.route(
+    (url) => url.protocol.startsWith('http') && url.origin !== consoleOrigin,
+    async (route) => {
+      const request = route.request();
+      if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+      const now = Date.now();
+      const path = new URL(request.url()).pathname;
+      const bodies: Record<string, unknown> = {
+        '/status': {
+          phase: 'serving',
+          epoch: 'bench',
+          host: 'bench',
+          version: 'bench',
+          handover_overdue: false,
+          active_alarms: 0,
+          active_alarms_by_grade: {},
+          ledger_stalled: false,
+          estop_latched: false,
+          estop_latch_unread: false,
+          serving_solution: servingId,
+        },
+        '/missions/held': [],
+        '/orders/unreadable': [],
+        '/world': { reserved: false, blocking_missions: [], charging_robots: [], parking_robots: [] },
+        '/timeline/throughput': {
+          window_from_ms: now - 3_600_000,
+          window_to_ms: now,
+          received_orders: 0,
+          completed_orders: 0,
+          completed_missions: 0,
+          completed_tasks: 0,
+        },
+        '/rewind/manifest': { segments: [], has_live_tail: false, default_span_secs: 600, max_span_secs: 3600 },
+        '/rewind/marks': { bucket_ms: 1000, buckets: [] },
+      };
+      if (path in bodies) return route.fulfill({ ...json(bodies[path]), headers: cors });
+      unanswered.add(`${request.method()} ${path}`);
+      return route.fulfill({ status: 404, headers: cors, body: '' });
+    },
+  );
 }
 
 async function gcHeapMb(page: Page): Promise<number | null> {
@@ -87,10 +163,10 @@ test('console keeps up with a replayed fleet stream', async ({ page }) => {
   });
 
   await loginAsAdmin(page);
-  if (LIVE) {
-    const id = await liveIdOf(page, LIVE);
-    await page.evaluate((v) => localStorage.setItem('probe.fleet.pickedLive', v), id);
-  }
+  const liveId = LIVE ? await liveIdOf(page, LIVE) : null;
+  if (liveId) await page.evaluate((v) => localStorage.setItem('probe.fleet.pickedLive', v), liveId);
+  const unanswered = new Set<string>();
+  await answerFleetRest(page, new URL(page.url()).origin, liveId, unanswered);
   await page.goto('/fleet?perf');
   // A floor served as it should be shows no connection line, so wait for the socket's frames.
   await expect.poll(() => sent, { timeout: 30_000 }).toBeGreaterThan(0);
@@ -113,13 +189,23 @@ test('console keeps up with a replayed fleet stream', async ({ page }) => {
       await page.keyboard.press('Escape');
     }
     if (t % 60 === 0) heap.push({ t, mb: await gcHeapMb(page) });
+    if (SNAPSHOTS.has(t)) await saveHeapSnapshot(page, OUT.replace(/\.json$/, `.t${t}.heapsnapshot`));
   }
 
   const report = await page.evaluate(
     () => (window as unknown as { __probePerf: { report: () => unknown } }).__probePerf.report(),
   );
   const result = {
-    bench: { frames: FRAMES, robots, hz: HZ, seconds: SECONDS, sent: sent - sentAtStart, live: LIVE ?? null, filter: FILTER ?? null },
+    bench: {
+      frames: FRAMES,
+      robots,
+      hz: HZ,
+      seconds: SECONDS,
+      sent: sent - sentAtStart,
+      live: LIVE ?? null,
+      filter: FILTER ?? null,
+      fleetRestUnanswered: [...unanswered].sort(),
+    },
     gcHeapMb: heap,
     report,
   };
