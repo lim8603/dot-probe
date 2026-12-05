@@ -2790,7 +2790,8 @@
       "held": "A fleet of this pair holds the lease — stop the pair first"
     },
     "deleteRefused": "This pair came into use meanwhile — the list was read again",
-    "gone": "This pair was removed meanwhile — the list was read again"
+    "gone": "This pair was removed meanwhile — the list was read again",
+    "maskRefusedAway": "The database save for pair “{{name}}” was refused — a masked password (***) cannot be saved. Edit that pair again and type the password"
   },
   "guide": {
     "title": "Page guide",
