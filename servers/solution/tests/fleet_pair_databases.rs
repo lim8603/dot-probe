@@ -33,6 +33,18 @@ async fn new_pair(app: &axum::Router, main_host: &str, backup_host: &str) -> Str
     pair["id"].as_str().unwrap().to_owned()
 }
 
+/// The URL stored in `column` of pair `id`, if one is set.
+async fn stored(fx: &common::Fixture, id: &str, column: &str) -> Option<String> {
+    let value: Option<Value> = sqlx::query_scalar(&format!(
+        "SELECT {column} FROM fleet_pairs WHERE id = $1::uuid"
+    ))
+    .bind(id)
+    .fetch_one(&fx.pool)
+    .await
+    .unwrap();
+    value.and_then(|v| v["url"].as_str().map(str::to_owned))
+}
+
 const MAIN_URL: &str = "postgres://probe:secret-a@db-a:5432/fleet";
 const BACKUP_URL: &str = "postgresql://probe:secret-b@db-b:5432/fleet";
 
@@ -94,17 +106,59 @@ async fn the_databases_are_kept_and_read_back_without_passwords() {
         .await
         .unwrap();
     assert_eq!(stored["url"], MAIN_URL);
+}
 
-    // An omitted host is cleared.
-    let (status, cleared) = send(
-        &fx.app,
-        "PUT",
-        &uri,
-        Some(json!({ "main": { "url": MAIN_URL } })),
-    )
-    .await;
+/// A save names the hosts it changes: one left out keeps what is stored, as
+/// set by another since the page was read, and `null` clears one.
+#[tokio::test]
+async fn a_host_left_out_of_a_save_keeps_its_database() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let id = new_pair(&fx.app, &name("keep-a"), &name("keep-b")).await;
+    let uri = format!("/api/v1/fleet-pairs/{id}/databases");
+    let put = |body: Value| send(&fx.app, "PUT", &uri, Some(body));
+
+    let (status, _) = put(json!({ "backup": { "url": BACKUP_URL } })).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, pair) = put(json!({ "main": { "url": MAIN_URL } })).await;
+    assert_eq!(status, StatusCode::OK, "{pair}");
+    assert_eq!(
+        stored(&fx, &id, "backup_db").await,
+        Some(BACKUP_URL.to_owned())
+    );
+    assert_eq!(stored(&fx, &id, "main_db").await, Some(MAIN_URL.to_owned()));
+
+    let (status, cleared) = put(json!({ "backup": null })).await;
     assert_eq!(status, StatusCode::OK);
     assert!(cleared["backup_db"].is_null(), "{cleared}");
+    assert_eq!(stored(&fx, &id, "main_db").await, Some(MAIN_URL.to_owned()));
+}
+
+/// A URL that shows a password as a read does, but not as what is stored now
+/// reads, would store the mask as the password: it is refused.
+#[tokio::test]
+async fn a_masked_password_that_matches_nothing_stored_is_refused() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let id = new_pair(&fx.app, &name("mask-a"), &name("mask-b")).await;
+    let uri = format!("/api/v1/fleet-pairs/{id}/databases");
+    let put = |body: Value| send(&fx.app, "PUT", &uri, Some(body));
+    let (status, read) = put(both()).await;
+    assert_eq!(status, StatusCode::OK, "{read}");
+    let moved = "postgres://probe:secret-c@db-c:5432/fleet";
+    let (status, _) = put(json!({ "main": { "url": moved } })).await;
+    assert_eq!(status, StatusCode::OK);
+
+    for url in [
+        read["main_db"]["url"].as_str().unwrap(),
+        "postgres://db-a/fleet?user=probe&password=***",
+    ] {
+        let (status, reply) = put(json!({ "main": { "url": url } })).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{url}: {reply}");
+        assert_eq!(stored(&fx, &id, "main_db").await, Some(moved.to_owned()));
+    }
 }
 
 #[tokio::test]
