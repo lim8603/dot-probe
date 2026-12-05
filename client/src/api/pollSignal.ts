@@ -64,7 +64,9 @@ export function pollEvery(
   let timer: ReturnType<typeof setTimeout> | undefined;
   const run = () => {
     if (left.aborted) return;
-    const startedAt = Date.now();
+    // The pace runs on the monotonic clock: a wall clock set back mid-round would hold the next
+    // round back by as much, and every read on it would stand still unsaid.
+    const startedAt = performance.now();
     const { signal, clear } = roundSignal(periodMs, left);
     let settled: Promise<unknown>;
     try {
@@ -77,7 +79,7 @@ export function pollEvery(
       .finally(() => {
         clear();
         if (left.aborted) return;
-        const rest = startedAt + periodMs - Date.now();
+        const rest = startedAt + periodMs - performance.now();
         // A round that took its whole period starts the next one at once, not a timer tick later.
         if (rest > 0) timer = setTimeout(run, rest);
         else run();

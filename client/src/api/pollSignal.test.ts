@@ -128,6 +128,19 @@ describe('pollEvery', () => {
     expect(starts.map((at) => at - starts[0])).toEqual([0, 10_000, 20_000]);
   });
 
+  it('keeps its pace when the wall clock is set back between rounds', async () => {
+    vi.useFakeTimers();
+    const left = new AbortController();
+    const round = vi.fn((signal: AbortSignal) => answerAfter(1_000, signal));
+    pollEvery(3_000, left.signal, round);
+    await vi.advanceTimersByTimeAsync(500);
+    // The PC's clock is set back an hour while the first read is out.
+    vi.setSystemTime(Date.now() - 3_600_000);
+    await vi.advanceTimersByTimeAsync(2_600);
+    left.abort();
+    expect(round).toHaveBeenCalledTimes(2);
+  });
+
   it('waits a period before the first read when asked to', async () => {
     vi.useFakeTimers();
     const left = new AbortController();
