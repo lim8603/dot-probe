@@ -30,6 +30,8 @@ export interface MockRobot {
   theta: number;
   status: 'Working' | 'Fault' | 'Charging' | 'Ready';
   battery: number;
+  /** The fleet's flow cap the robot holds (m/s); `0` stands it, absent = none. */
+  speedCapMps?: number;
 }
 
 /** The first robot is working with a Wi-Fi link; the second is the faulted one with the E-stop. */
@@ -48,7 +50,8 @@ const SITE_ROSTER = resolve(import.meta.dirname, '..', '..', 'storages', 'e2e', 
  * The site's robots from the roster `seed_reference.py` writes (`# <serial> at <place>` above each
  * `[[robots]]` entry), standing where they start, or null when the seed is not there. States follow
  * the robot's place in the roster so every run draws the same floor: mostly working, some idle, a
- * few charging, and the second robot faulted.
+ * few charging, and the second robot faulted. Some working robots hold the fleet's flow cap, one
+ * in three of them a cap of zero, as robots following another do.
  */
 export function siteRobots(): MockRobot[] | null {
   if (!existsSync(SITE_ROSTER)) return null;
@@ -57,7 +60,17 @@ export function siteRobots(): MockRobot[] | null {
   const robots = [...readFileSync(SITE_ROSTER, 'utf8').matchAll(entry)].map(([, serial, id, x, y, theta], i): MockRobot => {
     const status: MockRobot['status'] =
       i === 1 ? 'Fault' : i % 10 === 3 ? 'Charging' : i % 7 === 5 ? 'Ready' : 'Working';
-    return { id, serial, x: Number(x), y: Number(y), theta: Number(theta), status, battery: 0.3 + ((i * 37) % 65) / 100 };
+    const cap = status !== 'Working' ? undefined : i % 6 === 2 ? 0.6 : i % 6 === 4 ? 0 : undefined;
+    return {
+      id,
+      serial,
+      x: Number(x),
+      y: Number(y),
+      theta: Number(theta),
+      status,
+      battery: 0.3 + ((i * 37) % 65) / 100,
+      ...(cap === undefined ? {} : { speedCapMps: cap }),
+    };
   });
   return robots.length > 1 ? robots : null;
 }
@@ -72,7 +85,7 @@ function frame(robots: MockRobot[]): string {
       x: r.x,
       y: r.y,
       theta: r.theta,
-      velocity: r.status === 'Working' ? 0.8 : 0,
+      velocity: r.status === 'Working' ? Math.min(0.8, r.speedCapMps ?? 0.8) : 0,
       // The frame as the fleet sends it now: the operating mode and what the robot is doing are
       // separate axes, and `run_state` being there says the mode can be trusted.
       mode: 'Automatic',
@@ -83,6 +96,7 @@ function frame(robots: MockRobot[]): string {
       current_task: r.status === 'Working' ? `m-${working.indexOf(r) + 1}` : null,
       status: r.status,
       route: [] as string[],
+      speed_cap_mps: r.speedCapMps ?? null,
       // The first robot reports its Wi-Fi link, so the popup's details name it; the rest report none.
       link:
         r === robots[0]
@@ -133,12 +147,19 @@ export async function mockDriveLimits(page: Page): Promise<void> {
 }
 
 /**
- * Answers the console socket with one frame and the fleet's status read with a serving run.
- * `robots` are the site's robots when the album shows the reference site, else the four above.
+ * Answers the console socket as a serving fleet does, a frame every tick, and the fleet's status
+ * read with a serving run. A socket that went quiet after one frame would put the fleet's
+ * no-answer line on every shot. The events ride the first frame only, so the timeline does not
+ * repeat them. `robots` are the site's robots when the album shows the reference site, else the
+ * four above.
  */
 export async function mockFleet(page: Page, robots: MockRobot[] = ROBOTS): Promise<void> {
+  const first = frame(robots);
+  const next = JSON.stringify({ ...(JSON.parse(first) as object), events: [] });
   await page.routeWebSocket(FLEET_WS_URL, (ws) => {
-    ws.send(frame(robots));
+    ws.send(first);
+    const timer = setInterval(() => ws.send(next), 1_000);
+    ws.onClose(() => clearInterval(timer));
   });
   await page.route(fleetRoute('status$'), (route) => {
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });

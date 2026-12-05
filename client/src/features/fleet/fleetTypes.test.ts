@@ -124,4 +124,12 @@ describe('robotFromLive', () => {
     expect(robot.link).toBeNull();
     expect('redirect' in robot).toBe(true);
   });
+
+  it('keeps a flow cap of zero, which stands the robot, apart from no cap', () => {
+    const at = (speed_cap_mps: number | null) =>
+      robotFromLive({ ...ROBOT, speed_cap_mps } as unknown as Parameters<typeof robotFromLive>[0], held).speedCapMps;
+    expect(at(0.6)).toBe(0.6);
+    expect(at(0)).toBe(0);
+    expect(at(null)).toBeNull();
+  });
 });

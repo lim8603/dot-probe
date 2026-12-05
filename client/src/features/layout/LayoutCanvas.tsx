@@ -269,6 +269,12 @@ export interface RobotMarker {
    * absent for a robot not in master data: it draws the plain arrow.
    */
   kind?: string | null;
+  /**
+   * The fleet's flow cap the robot holds: `slowed` while it drives under it, `stood` while a cap of
+   * zero holds it. A corner badge opposite the payload's, as the two say different things; the popup
+   * says it in words.
+   */
+  speedCap?: 'slowed' | 'stood' | null;
 }
 
 /** Whether two markers draw the same, field by field. */
@@ -692,30 +698,36 @@ const PACKAGE_PATHS = [
 ];
 /** Glyph of `alert-triangle` (`WarningAmberOutlined`), the mismatch mark. */
 const ALERT_PATHS = ['M12 5.99 19.53 19H4.47zM12 2 1 21h22zm1 14h-2v2h2zm0-6h-2v4h2z'];
-const PAYLOAD_BADGE_GRID = 30;
-const payloadBadgeCache = new Map<string, string>();
+/** Glyph of `speed` (`SpeedOutlined`), the fleet's flow cap mark. */
+const SPEED_PATHS = [
+  'm20.38 8.57-1.23 1.85a8 8 0 0 1-.22 7.58H5.07A8 8 0 0 1 15.58 6.85l1.85-1.23A10 10 0 0 0 3.35 19a2 2 0 0 0 1.72 1h13.85a2 2 0 0 0 1.74-1 10 10 0 0 0-.27-10.44z',
+  'M10.59 15.41a2 2 0 0 0 2.83 0l5.66-8.49-8.49 5.66a2 2 0 0 0 0 2.83',
+];
+const CORNER_BADGE_GRID = 30;
+const cornerBadgeCache = new Map<string, string>();
 
 /**
  * A robot's corner badge: a glyph on a rounded square. A payload hold is `package` on warning, a
  * remembered payload `package` on blue-grey, a payload mismatch `alert-triangle` outlined in warning.
+ * The flow cap is `speed` outlined in info while it slows the robot and filled while it stands it.
  */
-function payloadBadgeSrc(
+function cornerBadgeSrc(
   fill: string,
   edge: string,
   glyph: readonly string[] = PACKAGE_PATHS,
   ink: string = common.white,
 ): string {
   const key = `${fill}|${edge}|${glyph[0]}|${ink}`;
-  const cached = payloadBadgeCache.get(key);
+  const cached = cornerBadgeCache.get(key);
   if (cached) return cached;
-  const g = PAYLOAD_BADGE_GRID;
+  const g = CORNER_BADGE_GRID;
   const svg =
     `<svg xmlns="http://www.w3.org/2000/svg" width="${g}" height="${g}" viewBox="0 0 ${g} ${g}">` +
     `<rect x="1.5" y="1.5" width="${g - 3}" height="${g - 3}" rx="8" fill="${fill}" stroke="${edge}" stroke-width="3"/>` +
     `<g transform="translate(6 6) scale(0.75)">${glyph.map((d) => `<path d="${d}" fill="${ink}"/>`).join('')}</g>` +
     `</svg>`;
   const src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
-  payloadBadgeCache.set(key, src);
+  cornerBadgeCache.set(key, src);
   return src;
 }
 
@@ -1687,16 +1699,16 @@ export default function LayoutCanvas({
         );
       }
       const badgeSrc = marker.payloadHold
-        ? payloadBadgeSrc(theme.palette.warning.main, theme.palette.background.paper)
+        ? cornerBadgeSrc(theme.palette.warning.main, theme.palette.background.paper)
         : marker.payload === 'mismatch'
-          ? payloadBadgeSrc(
+          ? cornerBadgeSrc(
               theme.palette.background.paper,
               theme.palette.warning.dark,
               ALERT_PATHS,
               theme.palette.warning.dark,
             )
           : marker.payload === 'laden'
-            ? payloadBadgeSrc(
+            ? cornerBadgeSrc(
                 theme.palette.probe.mapPayload,
                 theme.palette.background.paper,
                 PACKAGE_PATHS,
@@ -1711,6 +1723,25 @@ export default function LayoutCanvas({
               // 15 px on screen at full size, at the disc's upper-right edge.
               scale: 0.5 * k,
               displacement: [discSize / 2, discSize / 2],
+              declutterMode: 'none',
+            }),
+            zIndex: 1,
+          }),
+        );
+      }
+      if (marker.speedCap) {
+        const info = theme.palette.info;
+        const paper = theme.palette.background.paper;
+        styles.push(
+          new Style({
+            image: new Icon({
+              src:
+                marker.speedCap === 'stood'
+                  ? cornerBadgeSrc(info.main, paper, SPEED_PATHS, info.contrastText)
+                  : cornerBadgeSrc(paper, info.main, SPEED_PATHS, info.main),
+              scale: 0.5 * k,
+              // The disc's upper-left edge, clear of the payload badge on the right.
+              displacement: [-discSize / 2, discSize / 2],
               declutterMode: 'none',
             }),
             zIndex: 1,

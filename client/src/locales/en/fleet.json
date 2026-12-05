@@ -915,6 +915,9 @@
     "battery": "Battery",
     "zone": "Zone",
     "estop": "E-Stop",
+    "speedCap": "Fleet traffic cap",
+    "speedCapValue": "{{mps}} m/s",
+    "speedCapStood": "Stopped · cap 0",
     "poseUnknown": "Pose unknown",
     "poseSource": {
       "localized": "Localized",

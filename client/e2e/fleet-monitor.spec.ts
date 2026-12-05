@@ -1060,6 +1060,36 @@ test('monitor - the popup details show the wireless link a robot reports, and no
   await expect(page.locator('[data-popup-link]')).toHaveCount(0);
 });
 
+test('monitor - a robot popup says the flow cap the fleet holds it to, a cap of zero as standing, and nothing without one', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const live = await seedLiveSolution(request, cleanup);
+  const slowed = { ...READY_ROBOT, ...BELOW_MIDDLE, speed_cap_mps: 0.6 };
+  const stood = { ...FAULT_ROBOT, x: 7, y: 2.5, speed_cap_mps: 0 };
+  const free = { ...READY_ROBOT, robot_id: 'c0ffee00-0000-4000-8000-000000000003', serial_number: 'AMR-FREE', x: 3, y: 2.5, speed_cap_mps: null };
+  await mockFleetSocket(page, frame({ robots: [slowed, stood, free] }));
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+
+  const pick = async (serial: string) => {
+    await page.locator('[data-chip="robot"]').click();
+    await page.getByRole('option').filter({ hasText: serial }).click();
+  };
+  const row = page.locator('[data-popup-speed-cap]');
+  await pick(slowed.serial_number);
+  await expect(row).toContainText(ko.popup.speedCap);
+  await expect(row).toContainText('0.60 m/s');
+  await page.getByRole('button', { name: ko.popup.close }).click();
+  await pick(stood.serial_number);
+  await expect(row).toContainText(ko.popup.speedCapStood);
+  await page.getByRole('button', { name: ko.popup.close }).click();
+  await pick(free.serial_number);
+  await expect(page.locator('[data-popup-details]')).toBeVisible();
+  await expect(row).toHaveCount(0);
+});
+
 test('monitor - a robot popup names the kind its master data model gives, and none for a robot not in master data', async ({
   page,
   request,

@@ -915,6 +915,9 @@
     "battery": "电量",
     "zone": "区域",
     "estop": "急停",
+    "speedCap": "管控交通限速",
+    "speedCapValue": "{{mps}} m/s",
+    "speedCapStood": "停止 · 上限 0",
     "poseUnknown": "位置未知",
     "poseSource": {
       "localized": "已定位",

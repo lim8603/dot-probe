@@ -451,6 +451,7 @@ const fleetSlice = createSlice({
         paused: existing?.paused,
         fault: existing?.fault,
         estopRelease: existing?.estopRelease ?? null,
+        speedCapMps: existing?.speedCapMps ?? null,
         enabled: existing?.enabled,
         payloadAboard: existing?.payloadAboard,
         carrying: existing?.carrying,

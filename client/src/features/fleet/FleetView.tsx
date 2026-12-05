@@ -118,6 +118,7 @@ import RunningSolutionPicker from './RunningSolutionPicker';
 import { useSeedPoses } from './useSeedPoses';
 import { robotTopAlarm } from './robotStatus';
 import { payloadMark, robotPayload, settleRobotPayload } from './payloadMemory';
+import { speedCapMark } from './speedCap';
 import { fetchRobotDriveLimits } from './driveLimitsLive';
 import { robotFromLive, type ConnectionStatus, type Pose, type Robot, type TimelineThroughput } from './fleetTypes';
 import { fs } from '../../theme/tokens';
@@ -800,6 +801,7 @@ export default function FleetView() {
             payloadHold: heldByRobot.has(robot.robotId),
             payload: payloadMark(robotPayload(robot, displayAlarms)),
             kind: robot.serialNumber ? (kindBySerial.get(robot.serialNumber) ?? null) : null,
+            speedCap: speedCapMark(robot.speedCapMps),
           },
         ];
       }),
