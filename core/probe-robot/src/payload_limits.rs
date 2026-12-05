@@ -275,6 +275,8 @@ pub struct DriveOverlay {
     /// battery's speed only while an alarm other than the battery's slows the
     /// robot more, and reported as that alarm grade's only then.
     pub alarm_speed_mps: f64,
+    /// The fleet's flow cap the robot holds, m/s; infinite without one.
+    pub fleet_speed_mps: f64,
 }
 
 impl DriveOverlay {
@@ -284,17 +286,20 @@ impl DriveOverlay {
         field_speed_mps: f64::INFINITY,
         battery_speed_mps: f64::INFINITY,
         alarm_speed_mps: f64::INFINITY,
+        fleet_speed_mps: f64::INFINITY,
     };
 
     /// `report` with what this holds lower in place: the battery on the
     /// deceleration and the speed, the field sets on the speed, whose
-    /// deceleration axis says what lowered it, and the other alarms' grade on the
-    /// speed. `None` where nothing limits any axis.
+    /// deceleration axis says what lowered it, the other alarms' grade on the
+    /// speed, and the fleet's flow cap on the speed. `None` where nothing limits
+    /// any axis.
     ///
     /// A source takes an axis only where it is strictly lower, so a speed the
     /// battery's alarms and the robot's alarms set alike stays the battery's, and
     /// one the field sets hold the robot to alike stays the lasting one a fleet
-    /// plans a trip by.
+    /// plans a trip by. The fleet's cap comes last: a speed the robot holds to
+    /// anyway is not one the fleet's traffic set.
     #[must_use]
     pub fn onto(self, report: Option<&DriveLimitsReport>) -> Option<DriveLimitsReport> {
         use probe_fleet_interface::{LimitSource, ReportedLimit};
@@ -310,6 +315,7 @@ impl DriveOverlay {
         lower(Axis::Speed, self.battery_speed_mps, LimitSource::Battery);
         lower(Axis::Speed, self.alarm_speed_mps, LimitSource::AlarmGrade);
         lower(Axis::Speed, self.field_speed_mps, LimitSource::SlowingHeld);
+        lower(Axis::Speed, self.fleet_speed_mps, LimitSource::FleetTraffic);
         let any = Axis::ALL.iter().any(|&axis| out.axes.get(axis).is_some());
         (report.is_some() || any).then_some(out)
     }
@@ -586,6 +592,43 @@ mod tests {
         }
     }
 
+    /// The fleet's flow cap names the speed only where it holds the robot lower
+    /// than anything else does: a speed the robot holds to anyway stays its own.
+    #[test]
+    fn the_fleet_cap_names_the_speed_only_where_it_is_lowest() {
+        use probe_fleet_interface::LimitSource;
+
+        let speed = |overlay: DriveOverlay| {
+            let out = overlay.onto(None).unwrap();
+            let limit = out.axes.get(Axis::Speed).clone().unwrap();
+            (limit.value, limit.source)
+        };
+        let alarm = DriveOverlay {
+            alarm_speed_mps: 0.5,
+            ..DriveOverlay::OPEN
+        };
+        for (cap, expected) in [
+            (0.3, (0.3, LimitSource::FleetTraffic)),
+            (0.0, (0.0, LimitSource::FleetTraffic)),
+            (0.5, (0.5, LimitSource::AlarmGrade)),
+            (0.8, (0.5, LimitSource::AlarmGrade)),
+        ] {
+            let overlay = DriveOverlay {
+                fleet_speed_mps: cap,
+                ..alarm
+            };
+            assert_eq!(speed(overlay), expected, "a cap of {cap}");
+        }
+        assert_eq!(
+            speed(DriveOverlay {
+                fleet_speed_mps: 0.4,
+                ..DriveOverlay::OPEN
+            }),
+            (0.4, LimitSource::FleetTraffic),
+            "alone"
+        );
+    }
+
     /// The report names the battery on the deceleration and the field sets on the
     /// speed only where they hold the axis lower; with nothing to report, nothing.
     #[test]
@@ -617,6 +660,7 @@ mod tests {
             field_speed_mps: 0.5,
             battery_speed_mps: 0.6,
             alarm_speed_mps: 0.7,
+            fleet_speed_mps: 0.8,
         };
         let out = loose.onto(Some(&report)).unwrap();
         assert_eq!(axis(&out, Axis::Decel), (decel, by));

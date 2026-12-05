@@ -1,7 +1,7 @@
 use chrono::FixedOffset;
 use probe_fleet_interface::equipment::{DoorPass, EquipmentStep, TransferDirection};
 use probe_fleet_interface::handover::BundleNotice;
-use probe_fleet_interface::handover::{AnnouncedLimits, LINK_CONTRACT};
+use probe_fleet_interface::handover::{AnnouncedLimits, SPEED_CAP_CONTRACT};
 use probe_fleet_interface::{
     BUSY, CANCELLED, EMERGENCY_STOP, INITIALIZING, LAYOUT_MISMATCH, NO_HANDOVER, NOT_AUTOMATIC,
     PATH_FAILED, PATH_REFUSED,
@@ -402,8 +402,8 @@ fn the_announcement_names_this_boot_and_the_contract() {
     assert_eq!(announced.robot_id, ROBOT.to_string());
     assert_eq!(announced.boot_id, boot().id.to_string());
     assert_eq!(
-        announced.contract_version, LINK_CONTRACT,
-        "it drives a route only as far as released, and a rejoin"
+        announced.contract_version, SPEED_CAP_CONTRACT,
+        "it drives a route only as far as released, a rejoin, and the fleet's speed cap"
     );
     assert_eq!(announced.model, "virtual-amr");
     assert_eq!(announced.capabilities, ["navigation", "pio_rf"]);
@@ -1397,26 +1397,106 @@ fn interrupts_cancel_stop_and_hold() {
     );
 }
 
-/// A speed cap is a kind this robot does not take: refused as unknown, so the
-/// fleet learns it was not carried out, and the robot keeps its task and holds
-/// no cap.
+/// A flow cap for task `task`, numbered `revision` within try `attempt`: mm/s, or
+/// lifted where `mmps` is `None`.
+fn speed_cap(task: &str, attempt: u32, revision: u32, mmps: Option<u32>) -> pb::InterruptRequest {
+    pb::InterruptRequest {
+        attempt,
+        revision,
+        speed_cap_mmps: mmps,
+        ..interrupt(pb::InterruptKind::SpeedCap, task)
+    }
+}
+
+/// The fleet's flow cap is taken for the task the robot is on and echoed as
+/// taken, a cap of 0 too: the robot keeps its task and slows on its path. A
+/// lift is a cap like any other, numbered on.
 #[test]
-fn a_speed_cap_is_refused_as_an_unknown_kind() {
+fn a_speed_cap_is_taken_for_the_take_and_echoed() {
+    let on = layout("f1", 2.0);
+    let mut link = ready(&on);
+    let run = take(&mut link, &navigate(&task(1), MISSION, &["B"], &on.0));
+    assert_eq!(state(&link).speed_cap, None, "a task starts with no cap");
+
+    for (revision, mmps) in [(1, Some(300)), (2, Some(0)), (3, None)] {
+        let orders = link
+            .take_interrupt(&speed_cap(&task(1), 2, revision, mmps))
+            .unwrap();
+        assert_eq!(
+            orders.robot,
+            [RobotOrder::SpeedCap {
+                take: run.number,
+                cap_mmps: mmps
+            }]
+        );
+        assert_eq!(
+            state(&link).speed_cap,
+            Some(pb::SpeedCapHeld {
+                revision,
+                speed_mmps: mmps
+            })
+        );
+        assert_eq!(state(&link).executing_task, task(1));
+    }
+}
+
+/// A cap for another task or try is refused, and a repeat or an older number is
+/// dropped without a word: a late cap never undoes a newer one.
+#[test]
+fn a_speed_cap_holds_only_for_its_try_and_only_grows_in_number() {
     let on = layout("f1", 2.0);
     let mut link = ready(&on);
     take(&mut link, &navigate(&task(1), MISSION, &["B"], &on.0));
-    let cap = pb::InterruptRequest {
-        attempt: 1,
-        revision: 1,
-        speed_cap_mmps: Some(300),
-        ..interrupt(pb::InterruptKind::SpeedCap, &task(1))
-    };
+    let held = Some(pb::SpeedCapHeld {
+        revision: 2,
+        speed_mmps: Some(400),
+    });
+    link.take_interrupt(&speed_cap(&task(1), 2, 2, Some(400)))
+        .unwrap();
+
+    for (other, why) in [
+        (speed_cap(&task(9), 2, 3, Some(100)), "another task"),
+        (speed_cap(&task(1), 1, 3, Some(100)), "an earlier try"),
+        (speed_cap("", 2, 3, Some(100)), "no task"),
+    ] {
+        assert!(link.take_interrupt(&other).is_err(), "{why}");
+        assert_eq!(state(&link).speed_cap, held, "{why} leaves the cap");
+    }
+    for (again, why) in [
+        (speed_cap(&task(1), 2, 2, Some(400)), "a repeat"),
+        (speed_cap(&task(1), 2, 1, None), "an older number"),
+    ] {
+        let orders = link.take_interrupt(&again).unwrap();
+        assert!(orders.robot.is_empty(), "{why} is dropped: {orders:?}");
+        assert_eq!(state(&link).speed_cap, held, "{why} leaves the cap");
+    }
+}
+
+/// The cap belongs to the task: once it ends the robot says it holds none, and
+/// the next task starts with none, its caps numbered from its own first.
+#[test]
+fn a_speed_cap_ends_with_its_task() {
+    let on = layout("f1", 2.0);
+    let mut link = ready(&on);
+    let run = take(&mut link, &navigate(&task(1), MISSION, &["B"], &on.0));
+    link.take_interrupt(&speed_cap(&task(1), 2, 5, Some(0)))
+        .unwrap();
+    assert!(link.completed(run));
+    assert_eq!(state(&link).speed_cap, None, "no task, no cap");
+
+    let next = take(&mut link, &navigate(&task(2), MISSION, &["B"], &on.0));
+    assert_eq!(state(&link).speed_cap, None, "a new task starts with none");
+    let orders = link
+        .take_interrupt(&speed_cap(&task(2), 2, 1, Some(500)))
+        .unwrap();
     assert_eq!(
-        link.take_interrupt(&cap).unwrap_err(),
-        "unknown interrupt kind"
+        orders.robot,
+        [RobotOrder::SpeedCap {
+            take: next.number,
+            cap_mmps: Some(500)
+        }],
+        "numbered anew for the new task"
     );
-    assert_eq!(state(&link).executing_task, task(1));
-    assert_eq!(state(&link).speed_cap, None);
 }
 
 #[test]

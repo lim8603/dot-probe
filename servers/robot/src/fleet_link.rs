@@ -63,8 +63,8 @@ use probe_fleet_interface::equipment::{
     DoorFailure, DoorLeftOpen, DoorPass, EquipmentStep, HandshakeFailure, TransferDirection,
 };
 use probe_fleet_interface::handover::{
-    AnnouncedLimits, BundleNotice, DeviationLimits, LINK_CONTRACT, ReclaimAction, RobotAnnounce,
-    RobotSettings, SyncOrder, SyncScope,
+    AnnouncedLimits, BundleNotice, DeviationLimits, ReclaimAction, RobotAnnounce, RobotSettings,
+    SPEED_CAP_CONTRACT, SyncOrder, SyncScope,
 };
 use probe_fleet_interface::types::capability;
 use probe_fleet_interface::{
@@ -170,6 +170,9 @@ pub enum RobotOrder {
     /// Drive the first `count` waypoints of the piece the runtime knows by `path`.
     /// See ADR-103.
     Release { path: Uuid, count: usize },
+    /// Drive the fleet task taken as the `take`-th at most `cap_mmps` mm/s, or
+    /// with no cap where it is `None`. See ADR-103.
+    SpeedCap { take: u64, cap_mmps: Option<u32> },
 }
 
 /// What a message from the fleet asks the robot to do now.
@@ -358,6 +361,15 @@ struct Released {
     revision: u32,
 }
 
+/// The fleet's flow cap the robot holds for the task it is on. See ADR-103.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct HeldCap {
+    /// The cap's number within the try, counted apart from the releases'.
+    revision: u32,
+    /// mm/s; `None` = that revision lifted the cap.
+    speed_mmps: Option<u32>,
+}
+
 /// How many waypoints of a piece, whose waypoints stand for the route's nodes
 /// `route_of` ([`Job::route_of`]), lie within a release up to the route's node
 /// `until`. The waypoints run in route order, and a corner's rounding starts short
@@ -499,6 +511,9 @@ pub struct Link {
     /// How far along the route of the take it is on the fleet lets the robot drive;
     /// `None` = the whole route, as a fleet that does not release sends it.
     released: Option<Released>,
+    /// The fleet's flow cap last taken for the task the robot is on; `None` until
+    /// one comes. A new task starts with none.
+    speed_cap: Option<HeldCap>,
     /// The route indices of the node before and the node past each door on the
     /// route of the take it is on: no release may end between them.
     door_spans: Vec<(u32, u32)>,
@@ -540,6 +555,7 @@ impl Link {
             reset_refusals: Vec::new(),
             resets_refused: 0,
             released: None,
+            speed_cap: None,
             door_spans: Vec::new(),
             last_failure: None,
         }
@@ -595,7 +611,7 @@ impl Link {
             robot_id: self.identity.robot_id,
             boot_id: self.boot.id.to_string(),
             software_version: env!("CARGO_PKG_VERSION").to_owned(),
-            contract_version: LINK_CONTRACT,
+            contract_version: SPEED_CAP_CONTRACT,
             model: self.identity.model.clone(),
             capabilities: self.identity.capabilities.clone(),
             announced_at_ms: wall_ms,
@@ -660,8 +676,13 @@ impl Link {
             link: seen.link.cloned(),
             system_reset_refusals: system_reset_refusals_to_pb(&self.reset_refusals),
             ending_for_system_reset: seen.ending_for_system_reset,
-            // It takes no speed cap, so it holds none.
-            speed_cap: None,
+            speed_cap: self
+                .speed_cap
+                .filter(|_| !self.frontier.task.is_empty())
+                .map(|held| pb::SpeedCapHeld {
+                    revision: held.revision,
+                    speed_mmps: held.speed_mmps,
+                }),
         }
     }
 
@@ -891,6 +912,7 @@ impl Link {
                 // task, from a frame that carried why it ended.
                 self.last_failure = None;
                 self.released = job.released.map(|until| Released { until, revision: 0 });
+                self.speed_cap = None;
                 self.door_spans = job
                     .doors
                     .iter()
@@ -1453,9 +1475,8 @@ impl Link {
             Ok(pb::InterruptKind::Pause) => orders.robot.push(RobotOrder::Hold(true)),
             Ok(pb::InterruptKind::Resume) => orders.robot.push(RobotOrder::Hold(false)),
             Ok(pb::InterruptKind::Release) => return self.take_release(req),
-            // This robot announces a contract before the speed cap, so a fleet
-            // sends it none; one that does learns the cap was not taken.
-            Ok(pb::InterruptKind::SpeedCap | pb::InterruptKind::Unspecified) | Err(_) => {
+            Ok(pb::InterruptKind::SpeedCap) => return self.take_speed_cap(req),
+            Ok(pb::InterruptKind::Unspecified) | Err(_) => {
                 return Err("unknown interrupt kind".to_owned());
             }
         }
@@ -1535,6 +1556,41 @@ impl Link {
                 count: released_count(&progress.route_of, req.released_until),
             });
         }
+        Ok(orders)
+    }
+
+    /// Takes the fleet's flow cap, a SPEED_CAP interrupt: the robot drives the
+    /// task it is on at most that fast, or with no cap where the cap is absent.
+    /// Numbered as a release is, apart from the releases: a cap for another task
+    /// or another try is refused, and one numbered no higher than the cap held is
+    /// dropped without a word, so a late cap never undoes a newer one. The robot
+    /// keeps the cap until the fleet lifts it or the task ends, through a lost
+    /// link too. See ADR-103.
+    ///
+    /// # Errors
+    /// The cap is for a task or try the robot is not on.
+    fn take_speed_cap(&mut self, req: &pb::InterruptRequest) -> Result<Orders, String> {
+        let mut orders = Orders::default();
+        if req.task_id.is_empty()
+            || self.frontier.task != req.task_id
+            || req.attempt != self.attempt
+        {
+            return Err("speed cap: not for the task and try the robot is on".to_owned());
+        }
+        if self
+            .speed_cap
+            .is_some_and(|held| req.revision <= held.revision)
+        {
+            return Ok(orders);
+        }
+        self.speed_cap = Some(HeldCap {
+            revision: req.revision,
+            speed_mmps: req.speed_cap_mmps,
+        });
+        orders.robot.push(RobotOrder::SpeedCap {
+            take: self.takes,
+            cap_mmps: req.speed_cap_mmps,
+        });
         Ok(orders)
     }
 
