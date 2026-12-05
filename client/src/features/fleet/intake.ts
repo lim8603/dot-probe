@@ -36,16 +36,25 @@ export type JudgedItem = (typeof JUDGED_ITEMS)[number];
 /**
  * Where an item stands. `notJudged` = the fleet has no input to judge the item on (no announcement,
  * no layout on either side, no clock in the frame, no readable load sensor or work under way), so
- * nothing speaks for or against it; it is not the same as meeting it.
+ * nothing speaks for or against it; it is not the same as meeting it. `unconfirmed` = no finding is
+ * on the item, but the frame cannot vouch that it was judged and met: see {@link UnconfirmedBy}.
  */
-export type IntakeState = 'met' | 'unmet' | 'notJudged';
+export type IntakeState = 'met' | 'unmet' | 'notJudged' | 'unconfirmed';
+
+/**
+ * Why items with no finding are not confirmed met. `oldFleet` = the frame is from a fleet that did not
+ * yet list the items it left unjudged, so silence is no judgement. `unknownReason` = a reason this
+ * build cannot place may belong to any item, the robot's own state included.
+ */
+export type UnconfirmedBy = 'oldFleet' | 'unknownReason';
 
 /**
  * The section's header word. `partial` = nothing holds the robot back, but work that needs a fitted
  * capability its announcement lacks is kept from it; the rest still comes. `unjudged` = nothing
  * holds it back and nothing is missing, but some items were not judged, so it is not all met.
+ * `unconfirmed` = the same, but on a frame that cannot say which items were judged.
  */
-export type IntakeHeadline = 'met' | 'refused' | 'partial' | 'unjudged';
+export type IntakeHeadline = 'met' | 'refused' | 'partial' | 'unjudged' | 'unconfirmed';
 
 export interface IntakeRow {
   item: IntakeItem;
@@ -68,6 +77,8 @@ export interface IntakeView {
    * rather than a reason on each row.
    */
   nothingJudged: boolean;
+  /** Why the items with no finding are drawn unconfirmed rather than met; `null` when they are met. */
+  unconfirmed: UnconfirmedBy | null;
 }
 
 const row = (item: IntakeItem, state: IntakeState = 'met'): IntakeRow => ({
@@ -83,7 +94,9 @@ const row = (item: IntakeItem, state: IntakeState = 'met'): IntakeRow => ({
  *
  * A reason this build cannot place still keeps work from the robot, so it counts toward `refused`
  * and is listed apart; dropping it would show a refused robot as ready. A finding outranks not
- * judged on the same item. A frame from before the fleet sent `not_judged` reads as judging all.
+ * judged on the same item. An item is drawn met only when the frame vouches for it: a frame from
+ * before the fleet sent `not_judged` leaves every judged item without a finding unconfirmed, and a
+ * reason this build cannot place leaves every row without a finding unconfirmed, the robot's too.
  */
 export function intakeView(intake: IntakeLive): IntakeView {
   const rows = new Map<IntakeItem, IntakeRow>(INTAKE_ITEMS.map((item) => [item, row(item)]));
@@ -106,6 +119,12 @@ export function intakeView(intake: IntakeLive): IntakeView {
   if (intake.missing_capabilities.length > 0) {
     rows.set('capabilities', { ...row('capabilities', 'unmet'), capabilities: [...intake.missing_capabilities] });
   }
+  const unconfirmed: UnconfirmedBy | null =
+    unknown.length > 0 ? 'unknownReason' : intake.not_judged === undefined ? 'oldFleet' : null;
+  if (unconfirmed) {
+    const open: readonly IntakeItem[] = unconfirmed === 'unknownReason' ? INTAKE_ITEMS : JUDGED_ITEMS;
+    for (const item of open) if (rows.get(item)!.state === 'met') rows.set(item, row(item, 'unconfirmed'));
+  }
   const headline: IntakeHeadline =
     intake.refused.length > 0
       ? 'refused'
@@ -113,11 +132,14 @@ export function intakeView(intake: IntakeLive): IntakeView {
         ? 'partial'
         : notJudged.length > 0
           ? 'unjudged'
-          : 'met';
+          : unconfirmed
+            ? 'unconfirmed'
+            : 'met';
   return {
     headline,
     rows: INTAKE_ITEMS.map((item) => rows.get(item)!),
     unknown,
     nothingJudged: notJudged.length === JUDGED_ITEMS.length,
+    unconfirmed,
   };
 }

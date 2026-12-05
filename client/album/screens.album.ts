@@ -118,7 +118,11 @@ const STOOD_ID = STOOD_ROBOT?.id ?? '11111111-1111-1111-1111-111111111111';
 /** A robot the fleet keeps from new work by a finding rather than by its own state. */
 const HELD_ROBOT = FOCUS.find((r) => r.intake) ?? { serial: 'E2E-AMR-004', id: '44444444-4444-4444-4444-444444444444' };
 /** An idle robot the fleet judges on every item and finds all met. */
-const IDLE = FOCUS.find((r) => r.status === 'Ready' && !r.intake)?.serial ?? 'E2E-AMR-003';
+const IDLE = FOCUS.find((r) => r.status === 'Ready' && !r.intake && !r.oldFleet)?.serial ?? 'E2E-AMR-003';
+/** An idle robot held by a reason this console does not know; the demo floor has none. */
+const UNKNOWN_REASON = FOCUS.find((r) => r.intake?.refused.includes('battery_low'))?.serial ?? HELD_ROBOT.serial;
+/** An idle robot whose fleet does not list what it left unjudged; the demo floor has none. */
+const OLD_FLEET = FOCUS.find((r) => r.oldFleet)?.serial ?? IDLE;
 
 /**
  * Puts the site's fleet install back as it was before the shot; set while a shot has it moved.
@@ -326,6 +330,27 @@ const SHOTS: Shot[] = [
     steps: [
       '[data-chip="robot"]',
       `[role="option"]:has-text("${IDLE}")`,
+      '[data-popup-details]',
+      '[data-popup-intake] [aria-expanded]',
+    ],
+  },
+  // Items the frame cannot vouch for are unconfirmed, not met: beside a reason this console does
+  // not know, and on a fleet that does not list what it left unjudged.
+  {
+    id: 'fleet-intake-unknown',
+    group: 'fleet',
+    path: '/fleet',
+    fleet: true,
+    steps: ['[data-chip="robot"]', `[role="option"]:has-text("${UNKNOWN_REASON}")`],
+  },
+  {
+    id: 'fleet-intake-unconfirmed',
+    group: 'fleet',
+    path: '/fleet',
+    fleet: true,
+    steps: [
+      '[data-chip="robot"]',
+      `[role="option"]:has-text("${OLD_FLEET}")`,
       '[data-popup-details]',
       '[data-popup-intake] [aria-expanded]',
     ],

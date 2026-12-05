@@ -1090,7 +1090,7 @@ test('monitor - a robot popup says the flow cap the fleet holds it to, a cap of 
   await expect(row).toHaveCount(0);
 });
 
-test('monitor - a robot popup says item by item why the fleet gives it no new work and what it could not judge, folds an intake met where judged and shows none without one', async ({
+test('monitor - a robot popup says item by item why the fleet gives it no new work and what it could not judge, folds an intake met where judged, confirms nothing an old fleet or an unknown reason leaves open and shows none without one', async ({
   page,
   request,
   cleanup,
@@ -1123,7 +1123,24 @@ test('monitor - a robot popup says item by item why the fleet gives it no new wo
     y: 3.5,
     intake: { refused: [], missing_capabilities: [], not_judged: ['payload'], contract_version: 3 },
   };
-  await mockFleetSocket(page, frame({ robots: [held, clear, before, working] }));
+  // A fleet from before `not_judged`: silence on an item is no judgement of it.
+  const oldFleet = {
+    ...READY_ROBOT,
+    robot_id: 'c0ffee00-0000-4000-8000-000000000007',
+    serial_number: 'AMR-LEGACY',
+    x: 7,
+    y: 3.5,
+    intake: { refused: [], missing_capabilities: [], contract_version: 3 },
+  };
+  const odd = {
+    ...READY_ROBOT,
+    robot_id: 'c0ffee00-0000-4000-8000-000000000008',
+    serial_number: 'AMR-ODD',
+    x: 5,
+    y: 2.5,
+    intake: { refused: ['battery_low'], missing_capabilities: [], not_judged: ['payload'], contract_version: 3 },
+  };
+  await mockFleetSocket(page, frame({ robots: [held, clear, before, working, oldFleet, odd] }));
   await page.goto('/fleet');
   await pickLive(page, live.name);
 
@@ -1171,6 +1188,33 @@ test('monitor - a robot popup says item by item why the fleet gives it no new wo
   await unjudged.getByRole('button').click();
   await expect(unjudged.locator('[data-intake-item="payload"][data-intake-state="notJudged"]')).toContainText(
     ko.intake.notJudgedWhy.payload,
+  );
+  await page.getByRole('button', { name: ko.popup.close }).click();
+
+  // An old fleet's silence is not met: the items it may have skipped are unconfirmed, the robot's
+  // own state stays met, and one line says why.
+  await pick(oldFleet.serial_number);
+  await page.locator('[data-popup-details]').click();
+  const unconfirmed = page.locator('[data-popup-intake="unconfirmed"]');
+  await expect(unconfirmed).toContainText(ko.intake.headline.unconfirmed);
+  await unconfirmed.getByRole('button').click();
+  await expect(unconfirmed.locator('[data-intake-item="robot"][data-intake-state="met"]')).toBeVisible();
+  await expect(unconfirmed.locator('[data-intake-state="unconfirmed"]')).toHaveCount(5);
+  await expect(unconfirmed.locator('[data-intake-item="clock"]')).toContainText(ko.intake.state.unconfirmed);
+  await expect(unconfirmed.locator('[data-intake-unconfirmed="oldFleet"]')).toHaveText(
+    ko.intake.unconfirmedWhy.oldFleet,
+  );
+  await page.getByRole('button', { name: ko.popup.close }).click();
+
+  // A reason this build cannot place may be any item's, the robot's too: nothing is drawn met.
+  await pick(odd.serial_number);
+  const oddIntake = page.locator('[data-popup-intake="refused"]');
+  await expect(oddIntake.locator('[data-intake-unknown="battery_low"]')).toBeVisible();
+  await expect(oddIntake.locator('[data-intake-item="robot"][data-intake-state="unconfirmed"]')).toBeVisible();
+  await expect(oddIntake.locator('[data-intake-item="payload"][data-intake-state="notJudged"]')).toBeVisible();
+  await expect(oddIntake.locator('[data-intake-state="met"]')).toHaveCount(0);
+  await expect(oddIntake.locator('[data-intake-unconfirmed="unknownReason"]')).toHaveText(
+    ko.intake.unconfirmedWhy.unknownReason,
   );
   await page.getByRole('button', { name: ko.popup.close }).click();
 

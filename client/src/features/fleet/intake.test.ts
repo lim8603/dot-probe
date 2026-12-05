@@ -79,11 +79,30 @@ describe('intakeView', () => {
     expect(held.headline).toBe('refused');
   });
 
-  it('reads a frame from before the list existed as judging every item', () => {
-    const view = intakeView({ refused: [], missing_capabilities: [], contract_version: 7 } as unknown as Parameters<
-      typeof intakeView
-    >[0]);
-    expect(view.headline).toBe('met');
+  it('does not confirm an item met on a frame from before the fleet listed what it did not judge', () => {
+    const old = (refused: string[], missing: string[]) =>
+      intakeView({ refused, missing_capabilities: missing, contract_version: 7 } as unknown as Parameters<
+        typeof intakeView
+      >[0]);
+    const clear = old([], []);
+    expect(clear.headline).toBe('unconfirmed');
+    expect(clear.unconfirmed).toBe('oldFleet');
+    // The robot's own state is always judged; every other item may have been skipped unsaid.
+    expect(rowOf(clear, 'robot').state).toBe('met');
+    for (const item of ['contract', 'layout', 'clock', 'payload', 'capabilities']) {
+      expect(rowOf(clear, item).state, item).toBe('unconfirmed');
+    }
+    expect(clear.nothingJudged).toBe(false);
+    // A finding still stands on its row, and a refusal or missing capability still leads the header.
+    const held = old(['layout_mismatch'], ['lift']);
+    expect(held.headline).toBe('refused');
+    expect(rowOf(held, 'layout').state).toBe('unmet');
+    expect(rowOf(held, 'capabilities').state).toBe('unmet');
+    expect(rowOf(held, 'clock').state).toBe('unconfirmed');
+    expect(old([], ['lift']).headline).toBe('partial');
+    // An empty list on a newer frame is a judgement of every item.
+    const judged = intakeView({ refused: [], missing_capabilities: [], not_judged: [], contract_version: 7 });
+    expect(judged.unconfirmed).toBeNull();
   });
 
   it('keeps the robot in work when only fitted capabilities are missing, naming them', () => {
@@ -108,7 +127,23 @@ describe('intakeView', () => {
     const view = intakeView({ refused: ['battery_low'], missing_capabilities: [], not_judged: [], contract_version: 7 });
     expect(view.headline).toBe('refused');
     expect(view.unknown).toEqual(['battery_low']);
-    expect(view.rows.every((r) => r.state === 'met')).toBe(true);
+  });
+
+  it('confirms no item met beside a reason this build cannot place, as it may belong to any of them', () => {
+    const view = intakeView({
+      refused: ['battery_low', 'layout_mismatch'],
+      missing_capabilities: [],
+      not_judged: ['payload'],
+      contract_version: 7,
+    });
+    expect(view.unconfirmed).toBe('unknownReason');
+    expect(rowOf(view, 'robot').state).toBe('unconfirmed');
+    expect(rowOf(view, 'clock').state).toBe('unconfirmed');
+    expect(rowOf(view, 'contract').state).toBe('unconfirmed');
+    // What the fleet did say stands: a finding stays unmet and an item it did not judge stays so.
+    expect(rowOf(view, 'layout').state).toBe('unmet');
+    expect(rowOf(view, 'payload').state).toBe('notJudged');
+    expect(view.rows.some((r) => r.state === 'met')).toBe(false);
   });
 });
 
@@ -121,9 +156,11 @@ describe('intake words', () => {
         'intake.unknownReason',
         'intake.capabilitiesMissing',
         'intake.nothingJudged',
-        ...['met', 'refused', 'partial', 'unjudged'].map((h) => `intake.headline.${h}`),
+        'intake.unconfirmedWhy.oldFleet',
+        'intake.unconfirmedWhy.unknownReason',
+        ...['met', 'refused', 'partial', 'unjudged', 'unconfirmed'].map((h) => `intake.headline.${h}`),
         ...['contract', 'layout', 'clock', 'payload', 'capabilities'].map((item) => `intake.notJudgedWhy.${item}`),
-        ...['met', 'unmet', 'notJudged'].map((s) => `intake.state.${s}`),
+        ...['met', 'unmet', 'notJudged', 'unconfirmed'].map((s) => `intake.state.${s}`),
         ...INTAKE_ITEMS.map((item) => `intake.item.${item}`),
         ...ROBOT_REASONS.map((r) => `intake.reason.${r}`),
         ...['contract_unsupported', 'layout_mismatch', 'clock_off', 'payload_mismatch'].map((r) => `intake.reason.${r}`),

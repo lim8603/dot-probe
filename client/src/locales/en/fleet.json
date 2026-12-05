@@ -649,12 +649,14 @@
       "met": "All met",
       "refused": "No new work",
       "partial": "Some work held",
-      "unjudged": "Some not judged"
+      "unjudged": "Some not judged",
+      "unconfirmed": "Some unconfirmed"
     },
     "state": {
       "met": "Met",
       "unmet": "Off",
-      "notJudged": "Not judged"
+      "notJudged": "Not judged",
+      "unconfirmed": "Unconfirmed"
     },
     "item": {
       "robot": "Robot state",
@@ -688,6 +690,10 @@
       "capabilities": "Not judged: the robot announced nothing"
     },
     "nothingJudged": "No item judged yet: the fleet has no input to judge on",
+    "unconfirmedWhy": {
+      "oldFleet": "This fleet does not list what it left unjudged, so an item with no finding is not confirmed met",
+      "unknownReason": "The unknown reason may belong to any item, so an item with no finding is not confirmed met"
+    },
     "unknownReason": "Unknown reason"
   },
   "selfCheck": {
