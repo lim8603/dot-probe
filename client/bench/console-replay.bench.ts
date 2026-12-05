@@ -75,6 +75,17 @@ async function saveHeapSnapshot(page: Page, path: string): Promise<void> {
   await writeFile(path, chunks.join(''));
 }
 
+/** The drive axes a robot reports; the console's list loads the world kernel, which Node does not. */
+const BENCH_AXES = [
+  'speed_mps',
+  'accel_mps2',
+  'decel_mps2',
+  'angular_accel_radps2',
+  'lateral_accel_mps2',
+  'jerk_mps3',
+  'lateral_jerk_mps3',
+];
+
 /**
  * Answers the fleet's REST surface (every request off the console's own origin) as a fleet serving
  * the floor with nothing held would: on site the console's polls get answers, and a fleet that
@@ -122,8 +133,18 @@ async function answerFleetRest(page: Page, consoleOrigin: string, servingId: str
         },
         '/rewind/manifest': { segments: [], has_live_tail: false, default_span_secs: 600, max_span_secs: 3600 },
         '/rewind/marks': { bucket_ms: 1000, buckets: [] },
+        '/rewind/window': { entries: [], truncated: false, run_id: null, sim_from_ms: null },
+        '/timeline/list': { window_from_ms: now - 86_400_000, window_to_ms: now, rows: [], next_cursor: null },
       };
       if (path in bodies) return route.fulfill({ ...json(bodies[path]), headers: cors });
+      const limitsOf = /^\/robots\/([^/]+)\/drive-limits$/.exec(path)?.[1];
+      if (limitsOf) {
+        // A robot that announced its hardware and reports the site's tuning holding every axis.
+        const hardware = BENCH_AXES.map((axis, i) => ({ axis, value: 2 + i * 0.5 }));
+        const axes = hardware.map((h) => ({ axis: h.axis, value: h.value * 0.75, source: 'site_tuning' }));
+        const body = { robot_id: limitsOf, hardware, reported: { axes, without_settings: false, load_mass: null } };
+        return route.fulfill({ ...json(body), headers: cors });
+      }
       unanswered.add(`${request.method()} ${path}`);
       return route.fulfill({ status: 404, headers: cors, body: '' });
     },

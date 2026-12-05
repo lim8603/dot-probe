@@ -91,6 +91,12 @@ pub struct RobotLive {
     pub localized: bool,
     /// Linear velocity (m/s).
     pub velocity: f64,
+    /// The fleet's flow cap (m/s) as the robot says it holds it for the task it
+    /// executes, `0` where the cap stands it on its way. `None` where it holds
+    /// none or does not say, and on rewind frames recorded before this field
+    /// existed. The robot's word, which may trail what the fleet last sent. See
+    /// ADR-103.
+    pub speed_cap_mps: Option<f64>,
     /// Reported operating mode (`RobotModeState` discriminant name).
     pub mode: String,
     /// What the robot is doing (`RobotRunState` discriminant name).
@@ -467,6 +473,10 @@ impl RobotLive {
             theta: snapshot.theta,
             localized: snapshot.localized,
             velocity: snapshot.velocity,
+            speed_cap_mps: snapshot
+                .speed_cap
+                .and_then(|held| held.speed_mmps)
+                .map(|mmps| f64::from(mmps) / 1_000.0),
             mode: format!("{:?}", snapshot.mode),
             run_state: Some(format!("{:?}", snapshot.run_state)),
             paused: Some(snapshot.paused),
@@ -2031,6 +2041,30 @@ mod tests {
             RobotLive::from_snapshot(&snap, None, false).self_check,
             None
         );
+    }
+
+    /// The flow cap a robot says it holds reaches the frame in m/s, a cap that
+    /// stands it told apart from none, and follows what it says.
+    #[test]
+    fn the_speed_cap_a_robot_holds_reaches_the_wire() {
+        use probe_fleet_interface::SpeedCapHeld;
+
+        let mut snap = RobotSnapshot::initial(Uuid::new_v4());
+        let mut state =
+            RobotStateUpdated::new(snap.robot_id, 1.0, 2.0, 0.5, RobotRunState::Navigating);
+        let mut live = |held: Option<Option<u32>>| {
+            state.speed_cap = held.map(|speed_mmps| SpeedCapHeld {
+                revision: 3,
+                speed_mmps,
+            });
+            snap.apply_state(&state);
+            RobotLive::from_snapshot(&snap, None, false).speed_cap_mps
+        };
+        assert_eq!(live(Some(Some(600))), Some(0.6));
+        assert_eq!(live(Some(Some(0))), Some(0.0), "held standing");
+        assert_eq!(live(Some(None)), None, "lifted");
+        assert_eq!(live(Some(Some(1_250))), Some(1.25));
+        assert_eq!(live(None), None, "says none");
     }
 
     /// A robot's drive limits read on the wire axis by axis in the kernel's

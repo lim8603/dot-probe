@@ -1995,6 +1995,15 @@ export interface components {
              *     falls back to the runtime id.
              */
             serial_number?: string | null;
+            /**
+             * Format: double
+             * @description The fleet's flow cap (m/s) as the robot says it holds it for the task it
+             *     executes, `0` where the cap stands it on its way. `None` where it holds
+             *     none or does not say, and on rewind frames recorded before this field
+             *     existed. The robot's word, which may trail what the fleet last sent. See
+             *     ADR-103.
+             */
+            speed_cap_mps?: number | null;
             /** @description Roster status the console groups by. */
             status: components["schemas"]["RobotStatus"];
             /**
