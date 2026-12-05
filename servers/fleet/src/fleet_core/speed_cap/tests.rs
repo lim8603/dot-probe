@@ -7,7 +7,7 @@ use probe_world::{RouteGraph, RouteLink, RouteNode};
 use std::sync::Arc;
 
 use super::super::tests::{crossing, handed_over, input, link, node};
-use super::super::{DEFAULT_TICK_DT_MS, ParkMove, RouteRelease, TickDecision};
+use super::super::{AlarmGrade, DEFAULT_TICK_DT_MS, ParkMove, RouteRelease, TickDecision};
 use super::*;
 use crate::drive_shadow::DriveNow;
 use crate::site_policy::SitePolicy;
@@ -565,6 +565,131 @@ fn a_cap_goes_with_its_try() {
         (1, 1),
         "numbered from the start"
     );
+}
+
+/// The grade and variant of the alarm that `robot` does not heed its caps.
+fn unheeded(core: &FleetCore, robot: Uuid) -> Option<(AlarmGrade, Option<String>)> {
+    core.active_alarms()
+        .find(|a| a.code.as_str() == SPEED_CAP_UNHEEDED_CODE && a.source == robot.to_string())
+        .map(|a| (a.grade, a.params.get("variant").cloned()))
+}
+
+/// What a robot says it holds: the cap numbered `revision`.
+const fn holding(revision: u32, speed_mmps: Option<u32>) -> SpeedCapHeld {
+    SpeedCapHeld {
+        revision,
+        speed_mmps,
+    }
+}
+
+/// A robot that goes three seconds without saying it holds the cap sent is
+/// alarmed, not paused, and treated as one with no cap: its cap is lifted at
+/// once and no other is sent. Once it says it holds the lift the alarm clears
+/// and it is capped again.
+#[test]
+fn a_robot_that_does_not_say_it_holds_its_cap_is_alarmed_and_left_uncapped() {
+    let (mut core, [_, behind], mut inputs) = following(SPEED_CAP_CONTRACT, 0.5);
+    let cap = following_cap(0.5);
+    let d = core.begin_tick(&inputs);
+    assert_eq!(caps(&d, behind), [(1, Some(cap))]);
+    for _ in 0..UNECHOED_AFTER_MS / DEFAULT_TICK_DT_MS {
+        core.begin_tick(&inputs);
+        assert_eq!(unheeded(&core, behind), None);
+    }
+    let d = core.begin_tick(&inputs);
+    assert_eq!(unheeded(&core, behind), Some((AlarmGrade::Warning, None)));
+    assert_eq!(caps(&d, behind), [(2, None)], "lifted at once");
+    assert!(
+        !super::super::tests::sent_to(&d, behind, &Interrupt::Pause),
+        "{:?}",
+        d.interrupts
+    );
+
+    let mut lifts = 0;
+    for _ in 0..3 * HOLD_RESEND_EVERY_MS / DEFAULT_TICK_DT_MS {
+        let d = core.begin_tick(&inputs);
+        let sent = caps(&d, behind);
+        assert!(sent.iter().all(|cap| *cap == (2, None)), "{sent:?}");
+        lifts += sent.len();
+        assert!(unheeded(&core, behind).is_some());
+    }
+    assert!(
+        lifts >= 2,
+        "the lift is sent until the robot says it holds it"
+    );
+
+    inputs[1].speed_cap = Some(holding(2, None));
+    let d = core.begin_tick(&inputs);
+    assert_eq!(unheeded(&core, behind), None);
+    assert_eq!(caps(&d, behind), [(3, Some(cap))], "capped again");
+}
+
+/// A robot that says it holds its cap and still drives over it once it has had
+/// the time to slow, and a second more, is alarmed and left uncapped until it
+/// connects anew: that it holds what is sent says nothing of whether it heeds
+/// it.
+#[test]
+fn a_robot_driving_over_the_cap_it_holds_is_alarmed_until_it_connects_anew() {
+    let (mut core, [_, behind], mut inputs) = following(SPEED_CAP_CONTRACT, 0.2);
+    let cap = following_cap(0.2);
+    assert!(cap < 700, "well under the robot's 1 m/s: {cap}");
+    core.begin_tick(&inputs);
+    inputs[1].speed_cap = Some(holding(1, Some(cap)));
+    // Slowing from 1 m/s takes it over a second at the deceleration assumed.
+    for _ in 0..2_000 / DEFAULT_TICK_DT_MS {
+        core.begin_tick(&inputs);
+        assert_eq!(unheeded(&core, behind), None, "still within its time");
+    }
+    let mut lifted = false;
+    for _ in 0..2_000 / DEFAULT_TICK_DT_MS {
+        let d = core.begin_tick(&inputs);
+        lifted |= caps(&d, behind).contains(&(2, None));
+    }
+    assert!(lifted);
+    let alarmed = Some((AlarmGrade::Warning, Some("over_speed".to_owned())));
+    assert_eq!(unheeded(&core, behind), alarmed);
+
+    inputs[1].speed_cap = Some(holding(2, None));
+    for _ in 0..3 * HOLD_RESEND_EVERY_MS / DEFAULT_TICK_DT_MS {
+        let d = core.begin_tick(&inputs);
+        assert!(caps(&d, behind).is_empty(), "{:?}", d.interrupts);
+    }
+    assert_eq!(unheeded(&core, behind), alarmed);
+
+    inputs[1].handover.announcement += 1;
+    let d = core.begin_tick(&inputs);
+    assert_eq!(unheeded(&core, behind), None);
+    assert_eq!(caps(&d, behind), [(3, Some(cap))]);
+}
+
+/// A robot slowing onto the cap it holds at its deceleration is not alarmed,
+/// nor one the fleet does not hear while it has not said it holds its cap.
+#[test]
+fn a_robot_slowing_onto_its_cap_or_unheard_is_not_alarmed() {
+    let (mut core, [_, behind], mut inputs) = following(SPEED_CAP_CONTRACT, 0.2);
+    let cap = following_cap(0.2);
+    core.begin_tick(&inputs);
+    inputs[1].speed_cap = Some(holding(1, Some(cap)));
+    inputs[1].drive.decel = Some(0.2);
+    let onto = f64::from(cap) / 1_000.0;
+    #[allow(clippy::cast_precision_loss, reason = "a tick of a few hundred ms")]
+    let step = 0.2 * DEFAULT_TICK_DT_MS as f64 / 1_000.0;
+    for _ in 0..6_000 / DEFAULT_TICK_DT_MS {
+        inputs[1].drive.speed = (inputs[1].drive.speed - step).max(onto);
+        core.begin_tick(&inputs);
+        assert_eq!(unheeded(&core, behind), None);
+    }
+
+    let (mut core, [_, behind], mut inputs) = following(SPEED_CAP_CONTRACT, 0.5);
+    core.begin_tick(&inputs);
+    let most = UNECHOED_AFTER_MS / DEFAULT_TICK_DT_MS;
+    for silent in [false, true, false] {
+        inputs[1].silent = silent;
+        for _ in 1..most {
+            core.begin_tick(&inputs);
+            assert_eq!(unheeded(&core, behind), None);
+        }
+    }
 }
 
 /// What the speed cap step costs at its most: 300 robots in 30 one-way lines

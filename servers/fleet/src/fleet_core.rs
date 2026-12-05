@@ -4021,6 +4021,12 @@ pub const DRIVE_STALLED_CODE: &str = "robot_drive_stalled";
 /// traffic was to keep apart. Cleared once either is resumed. See ADR-103.
 pub const SHADOW_HEAD_ON_CODE: &str = "traffic_shadow_head_on";
 
+/// Alarm code standing, as a warning, on a robot that does not heed the speed
+/// caps traffic sends it: it does not say it holds one, or drives over the one
+/// it says it holds. Traffic caps it no more for as long as it stands. See
+/// ADR-103.
+pub const SPEED_CAP_UNHEEDED_CODE: &str = "traffic_speed_cap_unheeded";
+
 /// How long a robot holding a move may make no progress before
 /// [`DRIVE_STALLED_CODE`] stands, unless the site sets another.
 pub const DEFAULT_DRIVE_STALL_TIMEOUT_MS: u64 = crate::drive_stall_config::DEFAULT_TIMEOUT_S * 1000;
@@ -5624,6 +5630,9 @@ pub struct FleetCore {
     /// of the task its release is for: dropped with that release. See
     /// [`speed_cap`].
     speed_caps: HashMap<Uuid, speed_cap::FlowCap>,
+    /// The robots under [`SPEED_CAP_UNHEEDED_CODE`], past their tasks: for the
+    /// connection each was found out on.
+    cap_unheeded: HashMap<Uuid, speed_cap::Unheeded>,
     /// The doors left open the fleet has taken, as (task, door), oldest first.
     doors_left_seen: std::collections::VecDeque<(Uuid, String)>,
     /// The refused system resets the fleet has noted, as (robot, boot, seq),
@@ -6003,6 +6012,7 @@ impl FleetCore {
             changed_at: HashMap::new(),
             node_wait_since: HashMap::new(),
             speed_caps: HashMap::new(),
+            cap_unheeded: HashMap::new(),
             doors_left_seen: std::collections::VecDeque::new(),
             refusals_seen: std::collections::VecDeque::new(),
             resets_seen: std::collections::VecDeque::new(),
