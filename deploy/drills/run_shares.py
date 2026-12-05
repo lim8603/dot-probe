@@ -10,6 +10,12 @@ time to the next frame (capped at 2 s):
   warning_field     standing under warning-field alarms only
   no_alarm          standing with no alarm of its own
 
+Also counts how often working robots stood on a route and set off again: per
+robot-hour on a route, the times a robot went from standing (|v| <= 0.05 m/s) to
+moving after it had already moved on the same task, so leaving the place a task
+starts at does not count. Where the frames carry the fleet's flow cap, it gives
+the share of moving time spent under one.
+
 Also lists the junction zones (taxonomy route) the standing stalled robots were
 in or nearest to, and where each ring of waiting robots stood.
 
@@ -68,6 +74,10 @@ share = collections.Counter()
 stall_zone = collections.Counter()
 ring_seen = collections.OrderedDict()
 working_s = 0.0
+# Per robot on a route: [task, whether it has moved on it, whether it moves now].
+drives = {}
+restarts = 0
+on_route_s = moving_s = capped_s = 0.0
 for fr, nxt in zip(frames, frames[1:]):
     dt = min((nxt["wall_time_ms"] - fr["wall_time_ms"]) / 1000.0, 2.0)
     by_robot = collections.defaultdict(list)
@@ -77,7 +87,21 @@ for fr, nxt in zip(frames, frames[1:]):
         if r.get("status") != "Working":
             continue
         working_s += dt
-        if abs(r.get("velocity") or 0.0) > MOVE_V:
+        moving = abs(r.get("velocity") or 0.0) > MOVE_V
+        task = r.get("current_task")
+        if task and r.get("route"):
+            drive = drives.get(r["robot_id"])
+            if drive is None or drive[0] != task:
+                drive = drives[r["robot_id"]] = [task, False, False]
+            on_route_s += dt
+            if moving:
+                restarts += drive[1] and not drive[2]
+                drive[1] = True
+                moving_s += dt
+                if r.get("speed_cap_mps") is not None:
+                    capped_s += dt
+            drive[2] = moving
+        if moving:
             share["moving"] += dt
             continue
         alarms = by_robot.get(r["robot_id"], [])
@@ -103,6 +127,10 @@ for fr, nxt in zip(frames, frames[1:]):
 print(f"working robot time {working_s:.0f} robot-s")
 for name, secs in share.most_common():
     print(f"  {name:22s} {secs:9.0f} s  {100 * secs / working_s:5.1f} %")
+if on_route_s:
+    print(f"on a route {on_route_s:.0f} robot-s  stood and set off again {restarts} times  "
+          f"= {restarts / (on_route_s / 3600):.1f} per robot-hour  "
+          f"moving under a flow cap {100 * capped_s / max(moving_s, 1e-9):.1f} % of {moving_s:.0f} s")
 print("standing under a stall alarm, by junction zone within 15 m (top 15):")
 for (variant, zid), secs in stall_zone.most_common(15):
     box = boxes.get(zid)
