@@ -73,6 +73,11 @@
 #     solution takes a new -WorkDone only with -Redraw; left out, the solution
 #     keeps what it had.
 #
+#   - with -SpeedCap on or off, whether the fleet caps a robot held short of
+#     another's way so it follows rather than stands (traffic.speed_cap, ADR-103);
+#     the rest of the traffic policy as the solution has it. The fleet takes it as
+#     the solution starts, so a live solution takes a new one only with -Redraw.
+#
 #   - with -ChargeDrill, a charger per cell for the charge-end drill (deploy/drills/
 #     charge_end_drill.py): a dock off each start node whose port runs the standard
 #     charger protocol (medium IR), the wait node W1 a charged robot is sent to, and
@@ -148,6 +153,7 @@ param(
     [switch]$ShadowDrill,                     # two lanes off cell 2 that cross with no node (below)
     [ValidateSet("wait_node", "stay")] [string]$WhenDone = "wait_node", # (with -ChargeDrill) where a charged robot goes
     [ValidateSet("wait_node", "stay")] [string]$WorkDone, # where a robot done with its work goes; left out, as the solution has it
+    [ValidateSet("on", "off")] [string]$SpeedCap, # whether the fleet caps a robot held short of another's way; left out, as the solution has it
     [ValidateSet("RF", "IR")] [string]$Medium = "RF"
 )
 
@@ -721,18 +727,24 @@ if ($sol.lifecycle -ne "live") {
     Api PUT "/solutions/$($sol.id)/robot-assignments" @{
         robot_assignments = @(@{ model_id = $model.id; instances = @($fleetRobots | ForEach-Object { $_.id }) })
     } | Out-Null
-    if ($DriveLimits -or $ChargeDrill -or $WorkDone) {
+    if ($DriveLimits -or $ChargeDrill -or $WorkDone -or $SpeedCap) {
         # The definition is replaced whole: the rest goes back as read.
         $s = Api GET "/solutions/$($sol.id)"
         $payloadIds = if ($DriveLimits) { @($drivePayloads | ForEach-Object { $_.id }) } else { @($s.payload_ids) }
         $policy = $s.policy_json
-        if ($ChargeDrill -or $WorkDone) {
+        if ($ChargeDrill -or $WorkDone -or $SpeedCap) {
             # Where a charged robot goes (ADR-095) and where one done with its work
             # goes (ADR-104); the rest of the policy as it was.
             $merged = [ordered]@{}
             if ($policy) { foreach ($field in $policy.PSObject.Properties) { $merged[$field.Name] = $field.Value } }
             if ($ChargeDrill) { $merged.charge = @{ when_done = $WhenDone } }
             if ($WorkDone) { $merged.work = @{ when_done = $WorkDone } }
+            if ($SpeedCap) {
+                $traffic = [ordered]@{}
+                if ($merged.traffic) { foreach ($field in $merged.traffic.PSObject.Properties) { $traffic[$field.Name] = $field.Value } }
+                $traffic.speed_cap = $SpeedCap
+                $merged.traffic = $traffic
+            }
             $policy = $merged
         }
         Api PUT "/solutions/$($sol.id)" @{
@@ -750,6 +762,7 @@ if ($sol.lifecycle -ne "live") {
         if ($DriveLimits) { Info "$solName declares $(@($drivePayloads).Count) payloads" }
         if ($ChargeDrill) { Info "$solName sends a charged robot to: $WhenDone" }
         if ($WorkDone) { Info "$solName sends a robot done with its work to: $WorkDone" }
+        if ($SpeedCap) { Info "$solName has the fleet's speed cap $SpeedCap" }
     }
     # The live solution this one displaces lets go of the fleet first: it drains its
     # work and the fleet releases it.
