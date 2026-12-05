@@ -161,6 +161,7 @@
   "status": {
     "robots": "{{online}} 台机器人在线 · {{charging}} 台充电中",
     "latency": "延迟 {{ms}}ms",
+    "latencyUnknown": "延迟 —",
     "build": "v{{version}} · {{clock}}"
   },
   "pickOrType": {

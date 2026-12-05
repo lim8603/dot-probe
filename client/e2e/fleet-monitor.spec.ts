@@ -147,6 +147,20 @@ async function mockFleetSocket(page: Page, payload: string | null) {
   });
 }
 
+/**
+ * Intercepts the WS and sends a frame every 200 ms, as a serving fleet does, while `speaking` says
+ * so. A test that waits longer than the console's silence threshold needs this: a socket left quiet
+ * reads as a fleet that stopped answering.
+ */
+async function tickingFleetSocket(page: Page, speaking: () => boolean = () => true) {
+  await page.routeWebSocket(WS_URL, (ws) => {
+    const timer = setInterval(() => {
+      if (speaking()) ws.send(frame({ wall_time_ms: Date.now() }));
+    }, 200);
+    ws.onClose(() => clearInterval(timer));
+  });
+}
+
 test('monitor view - a WS frame splits into roster, timeline and stats', async ({ page }) => {
   await mockFleetSocket(page, frame());
   await page.goto('/fleet');
@@ -3030,7 +3044,8 @@ test('fleet awaiting its handover - a connected socket still shows the wait and 
       }),
     });
   });
-  await mockFleetSocket(page, frame());
+  // The wait for the next status read outlasts the silence threshold, so the fleet keeps ticking.
+  await tickingFleetSocket(page);
   await page.goto('/fleet');
 
   const line = page.getByTestId('fleet-connection');
@@ -3110,6 +3125,47 @@ test('fleet serving no solution yet - nothing is covered', async ({ page }) => {
   // Served as it should be: no connection line, the picker's live chip says it.
   await expect(page.getByTestId('fleet-connection')).toHaveCount(0);
   await expect(page.getByTestId('fleet-served-elsewhere')).toHaveCount(0);
+});
+
+test('fleet quiet on an open socket - the line says it is not answering, and clears when frames return', async ({ page }) => {
+  await page.route(fleetRoute('status$'), (route) => {
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
+    return route.fulfill({
+      status: 200,
+      headers: CORS,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        epoch: 'e',
+        handover_overdue: false,
+        host: 'h',
+        phase: 'serving',
+        version: '0',
+        active_alarms: 0,
+        ledger_stalled: false,
+        estop_latched: false,
+        serving_solution: null,
+      }),
+    });
+  });
+  // A fleet ticks every 200 ms; `speaking` false stands for a loop that stopped while the process
+  // keeps the socket open.
+  let speaking = true;
+  await tickingFleetSocket(page, () => speaking);
+  await page.goto('/fleet');
+
+  const line = page.getByTestId('fleet-connection');
+  const latency = page.getByTestId('status-latency');
+  await expect(latency).toContainText('ms');
+  await expect(line).toHaveCount(0);
+
+  speaking = false;
+  const quiet = ko.live.fleetSilent.split(' · ')[0];
+  await expect(line).toContainText(quiet, { timeout: 10_000 });
+  await expect(latency).toHaveText(common.status.latencyUnknown);
+
+  speaking = true;
+  await expect(line).toHaveCount(0);
+  await expect(latency).toContainText('ms');
 });
 
 test('fleet unreachable - counts read as unknown, not zero, and adding an order is refused', async ({ page }) => {

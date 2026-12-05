@@ -57,6 +57,7 @@
     "estopReleaseLine": "관제의 비상정지 유지를 풉니다. 할당과 재개가 다시 시작됩니다. 비상정지가 걸린 로봇은 로봇에서 따로 해제해야 움직입니다.",
     "estopReleaseFailed": "해제하지 못했습니다 — {{reason}}",
     "switching": "{{name}} 관제에 붙는 중…",
+    "fleetSilent": "관제 서버 응답 없음 · {{s}}초째",
     "consoleUnknown": "{{name}} 관제 주소를 읽지 못함",
     "servingOther": "이 관제는 지금 다른 솔루션을 실행 중입니다",
     "servingOtherName": "실행 중인 솔루션: {{name}}",

@@ -57,6 +57,7 @@
     "estopReleaseLine": "Ends the fleet's hold on its emergency stop. Assigning and resuming start again. A robot whose own emergency stop is set moves only once it is released at the vehicle.",
     "estopReleaseFailed": "Could not release — {{reason}}",
     "switching": "Connecting to the {{name}} fleet…",
+    "fleetSilent": "Fleet server not answering · {{s}} s",
     "consoleUnknown": "Could not read where the {{name}} fleet is",
     "servingOther": "This fleet is running another solution now",
     "servingOtherName": "Running: {{name}}",
