@@ -1717,6 +1717,170 @@ mod tests {
         assert!(rt.drive_overlay().fleet_speed_mps.is_infinite());
     }
 
+    /// Starts a 30 m path on a fresh runtime that gives the start warning by
+    /// `warning`, and drives it at its cruise speed, past the first start's
+    /// warning; returns the runtime and a sender of commands to it.
+    fn cruising(
+        warning: probe_robot::StartWarningConfig,
+    ) -> (RobotRuntime, impl FnMut(&mut RobotRuntime, ControlCommand)) {
+        use probe_robot::types::Waypoint;
+        let config = test_config().robot_config.with_start_warning(warning);
+        let mut rt = RobotRuntime::new(config);
+        rt.initialize().unwrap();
+        let (inputs, _feeds) = crate::safety_thread::SafetyInputs::new(1.0);
+        let (mut goals, goal_reader) = rtrb::RingBuffer::new(8);
+        let (mut retire, retired_reader) = rtrb::RingBuffer::new(8);
+        let mut clears = inputs.estop_clears();
+        let mut send = move |rt: &mut RobotRuntime, cmd| {
+            let _keep = (&goal_reader, &retired_reader);
+            handle_command(rt, cmd, &mut goals, &mut retire, &inputs, &mut clears);
+        };
+        send(
+            &mut rt,
+            ControlCommand::StartNavigation {
+                task_id: uuid::Uuid::new_v4(),
+                waypoints: vec![Waypoint::new(30.0, 0.0)],
+                released: None,
+            },
+        );
+        for _ in 0..100 {
+            let _ = rt.tick(100);
+        }
+        assert!(rt.current_velocity().linear > 0.3, "cruising");
+        (rt, send)
+    }
+
+    /// A robot stood on its path by a cap of 0 for longer than the standstill
+    /// that calls for the start warning gives the warning, still, before it moves
+    /// on once the cap lifts, as after a pause; a short stand moves on at once.
+    #[test]
+    fn a_long_stand_on_a_cap_of_0_is_warned_before_the_robot_moves_on() {
+        use probe_device::IndicatorMode;
+        let (mut rt, mut send) = cruising(probe_robot::StartWarningConfig::default());
+
+        send(
+            &mut rt,
+            ControlCommand::SpeedCap {
+                take: 1,
+                cap_mmps: Some(0),
+            },
+        );
+        for _ in 0..40 {
+            let _ = rt.tick(100);
+        }
+        assert!(rt.current_velocity().is_stopped());
+        send(
+            &mut rt,
+            ControlCommand::SpeedCap {
+                take: 1,
+                cap_mmps: None,
+            },
+        );
+        let _ = rt.tick(100);
+        let _ = rt.tick(100);
+        assert!(
+            !rt.current_velocity().is_stopped(),
+            "a short stand: on at once"
+        );
+
+        send(
+            &mut rt,
+            ControlCommand::SpeedCap {
+                take: 1,
+                cap_mmps: Some(0),
+            },
+        );
+        for _ in 0..200 {
+            let _ = rt.tick(100);
+        }
+        let stood_at = rt.x();
+        send(
+            &mut rt,
+            ControlCommand::SpeedCap {
+                take: 1,
+                cap_mmps: None,
+            },
+        );
+        let mut warned = 0;
+        for _ in 0..15 {
+            let _ = rt.tick(100);
+            if rt.indicator_mode() == IndicatorMode::StartWarning {
+                warned += 1;
+            }
+        }
+        assert!(warned >= 10, "warned before it moved on: {warned} ticks");
+        assert!((rt.x() - stood_at).abs() < 1e-6, "still while it warns");
+        for _ in 0..20 {
+            let _ = rt.tick(100);
+        }
+        assert!(rt.x() > stood_at + 0.1, "on once warned: {}", rt.x());
+    }
+
+    /// A cap below the profile's least speed, one the robot cannot hold steadily,
+    /// reads as 0 and stands it; one at or above it is driven at.
+    #[test]
+    fn a_fleet_speed_cap_below_the_least_speed_stands_the_robot() {
+        let (mut rt, mut send) = cruising(test_config().robot_config.start_warning);
+        send(
+            &mut rt,
+            ControlCommand::SpeedCap {
+                take: 1,
+                cap_mmps: Some(30),
+            },
+        );
+        for _ in 0..50 {
+            let _ = rt.tick(100);
+        }
+        let stood_at = rt.x();
+        for _ in 0..20 {
+            let _ = rt.tick(100);
+        }
+        assert!((rt.x() - stood_at).abs() < 1e-6, "stands below 0.05 m/s");
+        assert!(
+            rt.drive_overlay().fleet_speed_mps.abs() < 1e-12,
+            "said as 0"
+        );
+
+        send(
+            &mut rt,
+            ControlCommand::SpeedCap {
+                take: 1,
+                cap_mmps: Some(60),
+            },
+        );
+        for _ in 0..50 {
+            let _ = rt.tick(100);
+        }
+        let speed = rt.current_velocity().linear;
+        assert!((speed - 0.06).abs() < 1e-6, "driven at the cap: {speed}");
+    }
+
+    /// The fleet's cap and its pause hold apart: a cap that comes during a pause
+    /// holds once the pause lifts, and the pause still stands a capped robot.
+    #[test]
+    fn a_fleet_speed_cap_and_a_pause_hold_apart() {
+        let (mut rt, mut send) = cruising(test_config().robot_config.start_warning);
+        send(&mut rt, ControlCommand::Hold(true));
+        send(
+            &mut rt,
+            ControlCommand::SpeedCap {
+                take: 1,
+                cap_mmps: Some(200),
+            },
+        );
+        for _ in 0..50 {
+            let _ = rt.tick(100);
+        }
+        assert!(rt.current_velocity().is_stopped(), "the pause stands it");
+        send(&mut rt, ControlCommand::Hold(false));
+        let mut top: f64 = 0.0;
+        for _ in 0..100 {
+            let _ = rt.tick(100);
+            top = top.max(rt.current_velocity().linear);
+        }
+        assert!(top > 0.1 && top <= 0.2 + 1e-6, "on, under the cap: {top}");
+    }
+
     /// An alarm the control loop raises for one tick and drops is still in the
     /// raised-since set the fleet's next frame takes, once.
     #[test]

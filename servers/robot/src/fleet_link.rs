@@ -1559,7 +1559,7 @@ impl Link {
         Ok(orders)
     }
 
-    /// Takes the fleet's flow cap, a SPEED_CAP interrupt: the robot drives the
+    /// Takes the fleet's flow cap, a `SPEED_CAP` interrupt: the robot drives the
     /// task it is on at most that fast, or with no cap where the cap is absent.
     /// Numbered as a release is, apart from the releases: a cap for another task
     /// or another try is refused, and one numbered no higher than the cap held is

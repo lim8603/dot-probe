@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use probe_fleet_interface::types::{AdapterAck, Capabilities, Interrupt, TaskSpec};
 use probe_fleet_interface::{
     FleetInterfacePort, INITIALIZING, InitRobot, NO_HANDOVER, RobotFaultState, RobotStateUpdated,
-    handover::LINK_CONTRACT,
+    handover::SPEED_CAP_CONTRACT,
 };
 use probe_fleet_interface_conduit::MqttConduitAdapter;
 use uuid::Uuid;
@@ -351,7 +351,7 @@ fn robot_serve_announces_reports_takes_its_handover_and_works_for_its_fleet() {
         .recv_timeout(Duration::from_secs(30))
         .expect("robot-serve's announcement");
     assert_eq!(announced.robot_id, robot_id);
-    assert_eq!(announced.contract_version, LINK_CONTRACT);
+    assert_eq!(announced.contract_version, SPEED_CAP_CONTRACT);
     assert!(announced.capabilities.iter().any(|c| c == "navigation"));
     let boot = announced.boot_id;
 

@@ -316,7 +316,7 @@ async fn serve_counted(
     peer: SocketAddr,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let counter_writer = robot.counter_writer.take();
-    let served = serve(robot, peer).await;
+    let served = Box::pin(serve(robot, peer)).await;
     if let Some(writer) = counter_writer {
         writer.join().await;
     }
