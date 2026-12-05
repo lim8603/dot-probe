@@ -68,63 +68,87 @@ class LatchedTest(unittest.TestCase):
 
 class RebootedTest(unittest.TestCase):
     def test_work_ended_by_the_fleet_and_the_robot_free_passes(self):
-        self.assertEqual(drill.judge_reboot("ORDER_FAILED", False, True), [])
-        self.assertEqual(drill.judge_reboot("ORDER_COMPLETED", False, True), [])
+        self.assertEqual(drill.judge_reboot("ORDER_FAILED", False, True, True), [])
+        self.assertEqual(drill.judge_reboot("ORDER_COMPLETED", False, True, True), [])
 
     def test_work_held_for_a_person_passes_with_the_robot_held(self):
-        self.assertEqual(drill.judge_reboot("ORDER_PROCESSING", True, False), [])
+        self.assertEqual(drill.judge_reboot("ORDER_PROCESSING", True, False, None), [])
 
     def test_an_order_left_open_fails_though_an_alarm_stands(self):
-        failed = drill.judge_reboot("ORDER_PROCESSING", False, False)
+        failed = drill.judge_reboot("ORDER_PROCESSING", False, False, None)
         self.assertEqual(len(failed), 2)
         self.assertIn("neither ended", failed[0])
 
     def test_a_cancelled_order_fails(self):
-        failed = drill.judge_reboot("ORDER_CANCELLED", False, True)
+        failed = drill.judge_reboot("ORDER_CANCELLED", False, True, True)
         self.assertEqual(len(failed), 1)
 
     def test_a_robot_left_on_ended_work_fails(self):
-        failed = drill.judge_reboot("ORDER_FAILED", False, False)
+        failed = drill.judge_reboot("ORDER_FAILED", False, False, None)
         self.assertEqual(len(failed), 1)
         self.assertIn("does not take work again", failed[0])
+
+    def test_a_robot_standing_ready_that_refuses_new_work_fails(self):
+        failed = drill.judge_reboot("ORDER_FAILED", False, True, False)
+        self.assertEqual(len(failed), 1)
+        self.assertIn("did not carry out a new order", failed[0])
 
 
 class LostPauseTest(unittest.TestCase):
     # dropped, paused while deaf, pauses sent while deaf, stood after, let go, resumes, apart
     LOST = dict(dropped=True, paused_deaf=False, pauses_deaf=4)
+    # pauses sent once heard again, frames moved while to stand paused
+    HELD = dict(resent=1, moved=0)
 
     def test_a_lost_pause_sent_again_and_held_passes(self):
-        self.assertEqual(drill.judge_lost_pause(**self.LOST, stood_after=1.8, let_go=0, resumes=0, apart=2.0), [])
+        self.assertEqual(drill.judge_lost_pause(**self.LOST, stood_after=1.8, let_go=0, resumes=0, apart=2.0,
+                                                **self.HELD), [])
+
+    def test_a_lost_pause_not_sent_again_fails(self):
+        failed = drill.judge_lost_pause(**self.LOST, stood_after=1.8, let_go=0, resumes=0, apart=2.0,
+                                        resent=0, moved=0)
+        self.assertEqual(len(failed), 1)
+        self.assertIn("not sent again", failed[0])
+
+    def test_a_robot_paused_by_its_flag_alone_moving_on_fails(self):
+        failed = drill.judge_lost_pause(**self.LOST, stood_after=1.8, let_go=0, resumes=0, apart=2.0,
+                                        resent=1, moved=120)
+        self.assertEqual(len(failed), 1)
+        self.assertIn("moved in 120 frames", failed[0])
 
     def test_a_pause_heard_late_on_a_link_that_stayed_up_fails(self):
-        failed = drill.judge_lost_pause(False, False, 4, 1.8, 0, 0, 2.0)
+        failed = drill.judge_lost_pause(False, False, 4, 1.8, 0, 0, 2.0, **self.HELD)
         self.assertEqual(len(failed), 1)
         self.assertIn("came late, not lost", failed[0])
 
     def test_a_robot_that_stood_while_deaf_lost_nothing(self):
-        failed = drill.judge_lost_pause(True, True, 4, 0.1, 0, 0, 2.0)
+        failed = drill.judge_lost_pause(True, True, 4, 0.1, 0, 0, 2.0, **self.HELD)
         self.assertEqual(len(failed), 1)
         self.assertIn("no pause was lost", failed[0])
 
     def test_no_pause_sent_while_deaf_fails(self):
-        failed = drill.judge_lost_pause(True, False, 0, 1.8, 0, 0, 2.0)
+        failed = drill.judge_lost_pause(True, False, 0, 1.8, 0, 0, 2.0, **self.HELD)
         self.assertEqual(len(failed), 1)
         self.assertIn("shadow never reached", failed[0])
 
     def test_no_pause_after_hearing_again_fails(self):
-        failed = drill.judge_lost_pause(**self.LOST, stood_after=None, let_go=0, resumes=0, apart=None)
+        failed = drill.judge_lost_pause(**self.LOST, stood_after=None, let_go=0, resumes=0, apart=None,
+                                        **self.HELD)
         self.assertEqual(len(failed), 1)
-        self.assertIn("not sent again", failed[0])
+        self.assertIn("not standing paused", failed[0])
 
     def test_a_pause_let_go_fails_and_says_whose_doing(self):
-        by_fleet = drill.judge_lost_pause(**self.LOST, stood_after=1.8, let_go=1, resumes=1, apart=2.0)
+        by_fleet = drill.judge_lost_pause(**self.LOST, stood_after=1.8, let_go=1, resumes=1, apart=2.0,
+                                          **self.HELD)
         self.assertEqual(len(by_fleet), 1)
         self.assertIn("the fleet sending Resume 1 times", by_fleet[0])
-        by_robot = drill.judge_lost_pause(**self.LOST, stood_after=1.8, let_go=1, resumes=0, apart=2.0)
+        by_robot = drill.judge_lost_pause(**self.LOST, stood_after=1.8, let_go=1, resumes=0, apart=2.0,
+                                          **self.HELD)
         self.assertIn("with no Resume from the fleet", by_robot[0])
 
     def test_standing_too_near_the_stopped_robot_fails(self):
-        failed = drill.judge_lost_pause(**self.LOST, stood_after=1.8, let_go=0, resumes=0, apart=0.6)
+        failed = drill.judge_lost_pause(**self.LOST, stood_after=1.8, let_go=0, resumes=0, apart=0.6,
+                                        **self.HELD)
         self.assertEqual(len(failed), 1)
         self.assertIn("nearer than", failed[0])
 

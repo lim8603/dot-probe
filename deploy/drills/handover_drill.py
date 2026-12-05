@@ -110,6 +110,8 @@ STILL_MPS = 0.02
 REBOOT_SETTLE_S = 120
 # How long a rebooted robot whose work ended is given to stand ready again, s.
 FREE_WITHIN_S = 30
+# How long a rebooted robot standing ready is given to carry out a new order, s.
+WORK_AGAIN_S = 240
 # The live layout as the seed draws it, the run 3 lanes added with -ShadowDrill.
 SEED = REPO / "deploy" / "seed-protocol-port.ps1"
 SEED_ARGS = ["-Plaintext", "-Redraw", "-CurveDrill", "-WorkDone", "stay", "-DriveLimits"]
@@ -330,15 +332,18 @@ def run_robot_of_its_own(fresh: bool, boot: int) -> subprocess.Popen:
     return subprocess.Popen([str(ROBOT_SERVER), str(model)], env=env, stdout=log, stderr=subprocess.STDOUT)
 
 
-def judge_reboot(state: str | None, held: bool, free: bool) -> list[str]:
+def judge_reboot(state: str | None, held: bool, free: bool, worked: bool | None) -> list[str]:
     """What failed in scene (3), the fleet's word on the work of a robot rebooted
     mid-task (ADR-088).
 
     The order completes (sent again), fails reported upstream as work the robot
-    came back without, or is held for a person (`held`); then the robot takes
-    work again (`free`: ready, holding no task), unless it is held with the work.
-    An order still open is the fleet saying nothing, whatever alarm stands: a
-    drive stall says the robot stands, not what became of its work.
+    came back without, or is held for a person (`held`, read by the order's id);
+    then the robot takes work again, unless it is held with the work: it stands
+    ready holding no task (`free`), and a new order sent it then completes
+    (`worked`; `None` when none was sent). Standing ready says nothing of work a
+    robot would refuse. An order still open is the fleet saying nothing,
+    whatever alarm stands: a drive stall says the robot stands, not what became
+    of its work.
     """
     failed = []
     if held:
@@ -348,6 +353,8 @@ def judge_reboot(state: str | None, held: bool, free: bool) -> list[str]:
                       f"neither ended by the fleet nor held for a person")
     if not free:
         failed.append(f"(3) {C1} does not take work again: not ready, or a task still on it")
+    elif not worked:
+        failed.append(f"(3) {C1} stands ready but did not carry out a new order within {WORK_AGAIN_S} s")
     return failed
 
 
@@ -383,10 +390,17 @@ def run_rebooted(w: World) -> list[str]:
                 break
             time.sleep(1)
         free = until(w, idle, FREE_WITHIN_S)
+        worked = None
+        if free and not held:
+            # Somewhere it does not stand, so the order needs it to drive: N1 once
+            # the first order took it to CH, else CH.
+            again_to = "N1" if state == "ORDER_COMPLETED" else MOVE_TO
+            worked = drive(w, C1, again_to, WORK_AGAIN_S)
+            w.say(f"{C1} sent to {again_to} after the reboot: {'done' if worked else 'not done'}")
         r = w.robot.get(C1, {})
         w.say(f"{C1}'s order {state} · held {held} · alarms on it {alarms_on(w, C1)} · "
               f"the fleet shows it {r.get('status')} on task {r.get('current_task')}")
-        failed += judge_reboot(state, held, free)
+        failed += judge_reboot(state, held, free, worked)
     finally:
         left = close(orders)
         if left:
@@ -537,17 +551,20 @@ class Interrupts:
 
 
 def judge_lost_pause(dropped: bool, paused_deaf: bool, pauses_deaf: int, stood_after: float | None,
-                     let_go: int, resumes: int, apart: float | None) -> list[str]:
+                     let_go: int, resumes: int, apart: float | None, *, resent: int, moved: int) -> list[str]:
     """What failed in scene (2), a pause lost on its way to the robot (ADR-103).
 
     The pause must have been lost: the fleet sent one while the robot heard
     nothing (`pauses_deaf`), the robot did not stand meanwhile (`paused_deaf`)
     and its link dropped (`dropped`), for bytes held across a link that stays up
-    reach it late but whole. Then the robot stands paused within
-    PAUSED_WITHIN_S s of hearing again (`stood_after`), does not let the pause go
-    while it stays paused for HOLD_PAUSED_S s (`let_go`; `resumes`, the Resumes
-    the fleet sent meanwhile, say whose doing a pause let go is), and stands no
-    nearer the stopped robot than APART_M (`apart`).
+    reach it late but whole. Then the fleet sends the pause again once the robot
+    hears (`resent`, the pauses sent within PAUSED_WITHIN_S s of it), and the
+    robot stands paused within that time (`stood_after`: paused and still, not
+    paused alone, for a flag says nothing of the wheels). It stays so for
+    HOLD_PAUSED_S s: it does not let the pause go (`let_go`; `resumes`, the
+    Resumes the fleet sent meanwhile, say whose doing a pause let go is), does
+    not move (`moved`, the frames it moved in), and stands no nearer the stopped
+    robot than APART_M (`apart`).
     """
     failed = []
     if paused_deaf:
@@ -556,13 +573,17 @@ def judge_lost_pause(dropped: bool, paused_deaf: bool, pauses_deaf: int, stood_a
         failed.append(f"(2) the fleet sent {C2} no pause while it heard nothing: its shadow never reached {C1}")
     if not dropped:
         failed.append(f"(2) {C2}'s link never dropped: a pause held for it came late, not lost")
-    if stood_after is None:
-        failed.append(f"(2) {C2} not paused within {PAUSED_WITHIN_S} s of hearing again: "
+    if not resent:
+        failed.append(f"(2) the fleet sent {C2} no pause within {PAUSED_WITHIN_S} s of hearing again: "
                       f"the lost pause was not sent again")
+    if stood_after is None:
+        failed.append(f"(2) {C2} not standing paused within {PAUSED_WITHIN_S} s of hearing again")
         return failed
     if let_go:
         by = f"the fleet sending Resume {resumes} times" if resumes else "with no Resume from the fleet"
         failed.append(f"(2) {C2} let its pause go {let_go} times within {HOLD_PAUSED_S} s, {by}")
+    if moved:
+        failed.append(f"(2) {C2} moved in {moved} frames of the {HOLD_PAUSED_S} s it was to stand paused")
     if apart is not None and apart < APART_M:
         failed.append(f"(2) {C2} stood {apart:.2f} m from {C1}, nearer than {APART_M} m")
     return failed
@@ -725,7 +746,7 @@ def run_lost_pause(w: World, sw_instance_id: str | None) -> list[str]:
         again = time.monotonic()
         w.say(f"{C2} hears again at ({at(w, C2)[0]:.2f}, {at(w, C2)[1]:.2f})")
         first = stood_after = apart = None
-        let_go, was = 0, False
+        let_go, moved, was = 0, 0, False
         while True:
             now = time.monotonic()
             if first is None and now > again + PAUSED_WITHIN_S:
@@ -735,22 +756,27 @@ def run_lost_pause(w: World, sw_instance_id: str | None) -> list[str]:
             w.pump()
             dropped |= LINK_LOST in alarms_on(w, C2)
             paused = bool(w.robot[C2].get("paused"))
-            if paused and first is None:
+            if paused and first is None and stands(w, C2):
                 first, stood_after = now, now - again
                 w.say(f"{C2} paused {stood_after:.1f} s after hearing again at "
                       f"({at(w, C2)[0]:.2f}, {at(w, C2)[1]:.2f})")
             elif first is not None and was and not paused:
                 let_go += 1
                 w.say(f"{C2} let its pause go at ({at(w, C2)[0]:.2f}, {at(w, C2)[1]:.2f})")
+            if first is not None and not stands(w, C2):
+                moved += 1
             was = paused
             time.sleep(0.05)
         if first is not None:
             apart = distance(at(w, C2), stopped_at)
         pauses = heard.sent(PAUSE, deaf_from, again)
+        resent = heard.sent(PAUSE, again, again + PAUSED_WITHIN_S)
         resumes = heard.sent(RESUME, first, first + HOLD_PAUSED_S) if first is not None else 0
         w.say(f"while deaf: {pauses} pauses sent, paused {paused_deaf}, link dropped {dropped}; "
-              f"after: let go {let_go}, {resumes} resumes sent, {apart} m apart")
-        failed += judge_lost_pause(dropped, paused_deaf, pauses, stood_after, let_go, resumes, apart)
+              f"after: {resent} pauses sent, let go {let_go}, moved in {moved} frames, "
+              f"{resumes} resumes sent, {apart} m apart")
+        failed += judge_lost_pause(dropped, paused_deaf, pauses, stood_after, let_go, resumes, apart,
+                                   resent=resent, moved=moved)
     finally:
         # Each step is tried whatever the one before did, the layout drawn back last.
         try:
