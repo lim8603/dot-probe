@@ -15,7 +15,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { apiClient } from '../../api/client';
 import type { components } from '../../api/generated';
-import { pollSignal, timedOut } from '../../api/pollSignal';
+import { pollEvery, timedOut } from '../../api/pollSignal';
 import { ApiError } from '../../api/types';
 
 export type SolutionOverride = components['schemas']['SolutionOverride'];
@@ -288,11 +288,8 @@ export function useSolutionOverrides(solutionId: string | undefined): SolutionOv
   useEffect(() => {
     if (!polls) return;
     const left = new AbortController();
-    const timer = window.setInterval(() => void fetchDelivery(pollSignal(DELIVERY_POLL_MS, left.signal)), DELIVERY_POLL_MS);
-    return () => {
-      left.abort();
-      window.clearInterval(timer);
-    };
+    pollEvery(DELIVERY_POLL_MS, left.signal, fetchDelivery, { now: false });
+    return () => left.abort();
   }, [polls, fetchDelivery]);
 
   /** Wraps one write: locks only that object, then switches to the server's rows. */

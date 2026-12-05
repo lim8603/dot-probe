@@ -34,6 +34,8 @@ export interface MockRobot {
   speedCapMps?: number;
   /** Why the fleet gives the robot no new work; absent = nothing holds it back. */
   intake?: { refused: string[]; missing_capabilities: string[]; not_judged?: string[] };
+  /** The robot's frames come from a fleet that does not yet list what it left unjudged. */
+  oldFleet?: true;
 }
 
 /** The contract version every mock robot announces. */
@@ -66,7 +68,8 @@ const SITE_ROSTER = resolve(import.meta.dirname, '..', '..', 'storages', 'e2e', 
  * the robot's place in the roster so every run draws the same floor: mostly working, some idle, a
  * few charging, and the second robot faulted. Some working robots hold the fleet's flow cap, one
  * in three of them a cap of zero, as robots following another do. The first idle robot is kept
- * from new work by a layout it has not taken and lacks a fitted capability the roster gives it.
+ * from new work by a layout it has not taken and lacks a fitted capability the roster gives it; a
+ * later idle one by a reason this console does not know, and another reads from an older fleet.
  */
 export function siteRobots(): MockRobot[] | null {
   if (!existsSync(SITE_ROSTER)) return null;
@@ -86,6 +89,8 @@ export function siteRobots(): MockRobot[] | null {
       battery: 0.3 + ((i * 37) % 65) / 100,
       ...(cap === undefined ? {} : { speedCapMps: cap }),
       ...(i === 5 ? { intake: { refused: ['layout_mismatch'], missing_capabilities: ['lift'] } } : {}),
+      ...(i === 19 ? { intake: { refused: ['battery_low'], missing_capabilities: [] } } : {}),
+      ...(i === 26 ? { oldFleet: true as const } : {}),
     };
   });
   return robots.length > 1 ? robots : null;
@@ -118,7 +123,7 @@ function frame(robots: MockRobot[]): string {
       intake: {
         refused: r.status === 'Fault' ? ['emergency_stop'] : [],
         missing_capabilities: [],
-        not_judged: r.status === 'Working' ? ['payload'] : [],
+        ...(r.oldFleet ? {} : { not_judged: r.status === 'Working' ? ['payload'] : [] }),
         ...r.intake,
         contract_version: CONTRACT_VERSION,
       },

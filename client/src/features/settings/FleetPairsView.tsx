@@ -19,14 +19,32 @@ import { MONO_FONT } from '../../theme/theme';
 import { fs } from '../../theme/tokens';
 import { usePermission } from '../auth/usePermission';
 import { notificationEnqueued } from '../ui/uiSlice';
-import { databaseBody, holderOf, isDatabaseUrl, sameHost, standbyOf, type PairSide } from './fleetPairs';
+import {
+  databaseBody,
+  holderOf,
+  isDatabaseUrl,
+  rebaseDraft,
+  sameHost,
+  showsMask,
+  standbyOf,
+  type PairDatabases,
+  type PairSide,
+} from './fleetPairs';
 
 type FleetPair = components['schemas']['FleetPair'];
 
-interface DbDraft {
-  main: string;
-  backup: string;
+/**
+ * A field the server refused for its masked password: `now` = the URL stored now, read again after
+ * the refusal ('' = none), or `undefined` when it could not be read.
+ */
+interface MaskRefusal {
+  now: string | undefined;
 }
+
+const databasesOf = (pair: FleetPair): PairDatabases => ({
+  main: pair.main_db?.url ?? '',
+  backup: pair.backup_db?.url ?? '',
+});
 
 /**
  * The redundant fleet pairs this server witnesses: who holds each pair's lease, how its standby
@@ -37,9 +55,14 @@ interface DbDraft {
  * on hosts and take the install permission; without it those controls are hidden. A pair a solution
  * runs on, or whose fleet holds the lease, cannot be removed: the server refuses, and the row says
  * why before it does.
+ *
+ * A database save sends only the fields the edit changed, so it does not put back what another
+ * has set since. A field whose masked password the server refuses (edited around the mask, or
+ * changed elsewhere since it was read) keeps what was typed and says the stored URL now.
  */
 export default function FleetPairsView() {
   const { t } = useTranslation('solution');
+  const { t: tc } = useTranslation('common');
   const dispatch = useAppDispatch();
   const canWrite = usePermission('solution:sw:install');
 
@@ -70,14 +93,20 @@ export default function FleetPairsView() {
   );
 
   // Databases, edited inside the detail card.
-  const [draft, setDraft] = useState<DbDraft | null>(null);
+  const [draft, setDraft] = useState<PairDatabases | null>(null);
+  // What the edit compares against to tell the fields changed: the values read when it began, or
+  // when the pair was read again mid-edit.
+  const [base, setBase] = useState<PairDatabases>({ main: '', backup: '' });
   const [editingFor, setEditingFor] = useState<string | null>(null);
   const [dbErrors, setDbErrors] = useState<Record<PairSide, boolean>>({ main: false, backup: false });
+  const [refused, setRefused] = useState<Record<PairSide, MaskRefusal | null>>({ main: null, backup: null });
   const [saving, setSaving] = useState(false);
   const editing = !!selected && editingFor === selected.id && draft !== null;
   const beginEdit = (pair: FleetPair) => {
-    setDraft({ main: pair.main_db?.url ?? '', backup: pair.backup_db?.url ?? '' });
+    setDraft(databasesOf(pair));
+    setBase(databasesOf(pair));
     setDbErrors({ main: false, backup: false });
+    setRefused({ main: null, backup: null });
     setEditingFor(pair.id);
   };
   const cancelEdit = () => {
@@ -89,19 +118,62 @@ export default function FleetPairsView() {
     const errors = { main: !isDatabaseUrl(draft.main), backup: !isDatabaseUrl(draft.backup) };
     setDbErrors(errors);
     if (errors.main || errors.backup) return;
+    const body = databaseBody(draft, base);
+    // Nothing changed: nothing to write.
+    if (body.main === undefined && body.backup === undefined) {
+      cancelEdit();
+      return;
+    }
+    const id = selected.id;
     setSaving(true);
     try {
-      replace(await apiClient.put<FleetPair>(`/fleet-pairs/${selected.id}/databases`, databaseBody(draft)));
+      replace(await apiClient.put<FleetPair>(`/fleet-pairs/${id}/databases`, body));
       cancelEdit();
     } catch (error) {
+      const masked = (['main', 'backup'] as const).filter((side) => {
+        const sent = body[side];
+        return sent ? showsMask(sent.url) : false;
+      });
       if (error instanceof ApiError && error.status === 404) {
         dispatch(notificationEnqueued(t('fleetPairs.gone'), 'warning'));
         cancelEdit();
         void load();
+      } else if (error instanceof ApiError && error.status === 422 && masked.length > 0) {
+        await refuseMasked(id, draft, masked);
+      } else {
+        const detail = error instanceof Error ? error.message : String(error);
+        dispatch(notificationEnqueued(tc('crud.failed', { detail }), 'error'));
       }
     } finally {
       setSaving(false);
     }
+  };
+  // The server took the stored URL as changed since it was read, or the edit kept a mask around a new
+  // address. The pair is read again: untouched fields follow what is stored now, the refused ones
+  // keep what was typed and say what is stored now, so the person types the password over it.
+  const refuseMasked = async (id: string, typed: PairDatabases, sides: readonly PairSide[]) => {
+    let now: FleetPair | undefined;
+    try {
+      const list = await apiClient.get<FleetPair[]>('/fleet-pairs');
+      setPairs(list);
+      now = list.find((p) => p.id === id);
+      if (!now) {
+        dispatch(notificationEnqueued(t('fleetPairs.gone'), 'warning'));
+        cancelEdit();
+        return;
+      }
+      const next = rebaseDraft(typed, base, databasesOf(now));
+      setDraft(next.draft);
+      setBase(next.base);
+    } catch {
+      // Unread, the edit stands as it was; the field still says why it was refused.
+    }
+    const read = now ? databasesOf(now) : undefined;
+    setRefused((prev) => {
+      const next = { ...prev };
+      for (const side of sides) next[side] = { now: read?.[side] };
+      return next;
+    });
   };
 
   // Adding.
@@ -254,9 +326,11 @@ export default function FleetPairsView() {
                         side={side}
                         draft={editing ? draft[side] : undefined}
                         error={dbErrors[side]}
+                        refused={refused[side]}
                         onDraft={(value) => {
                           setDraft((prev) => (prev ? { ...prev, [side]: value } : prev));
                           setDbErrors((prev) => ({ ...prev, [side]: false }));
+                          setRefused((prev) => ({ ...prev, [side]: null }));
                         }}
                       />
                     ))}
@@ -386,6 +460,7 @@ function SideCard({
   side,
   draft,
   error,
+  refused,
   onDraft,
 }: {
   pair: FleetPair;
@@ -393,6 +468,8 @@ function SideCard({
   /** The database URL being edited; `undefined` reads. */
   draft: string | undefined;
   error: boolean;
+  /** The server refused the field's masked password on the last save. */
+  refused: MaskRefusal | null;
   onDraft: (value: string) => void;
 }) {
   const { t } = useTranslation('solution');
@@ -428,8 +505,16 @@ function SideCard({
             size="small"
             fullWidth
             value={draft}
-            error={error}
-            helperText={error ? t('fleetPairs.detail.dbInvalid') : undefined}
+            error={error || !!refused}
+            helperText={
+              error
+                ? t('fleetPairs.detail.dbInvalid')
+                : refused
+                  ? refused.now === undefined
+                    ? t('fleetPairs.detail.maskRefused')
+                    : t('fleetPairs.detail.maskRefusedNow', { url: refused.now || t('fleetPairs.detail.none') })
+                  : undefined
+            }
             placeholder="postgres://"
             onChange={(e) => onDraft(e.target.value)}
             slotProps={{

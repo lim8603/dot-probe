@@ -45,9 +45,12 @@ CHECK = re.compile(
     r"|\b(?:npx|pnpm|yarn)\s+(?:tsc|eslint|vitest|playwright)\b"
     r"|\bnpm\s+(?:test|run\s+(?:test|lint|typecheck|e2e)\w*)\b"
 )
-# A package runner starting prettier, in command position; runner flags may come first.
+# A package runner starting prettier, in command position; runner flags may come first. The package
+# name is matched whole, with an optional version (`prettier@3`): a word boundary alone would also
+# take another package whose name starts with it (`prettier-eslint`).
 PRETTIER = re.compile(
-    r"(?:^|[;&|(]\s*|\n\s*)(?:npx|npm\s+exec|pnpm\s+(?:dlx|exec)|yarn(?:\s+dlx)?)\s+(?:-\S+\s+)*prettier\b"
+    r"(?:^|[;&|(]\s*|\n\s*)(?:npx|npm\s+exec|pnpm\s+(?:dlx|exec)|yarn(?:\s+dlx)?)\s+(?:-\S+\s+)*"
+    r"prettier(?:@[^\s;&|()]*)?(?=\s|$|[;&|)])"
 )
 GIT_COMMIT = re.compile(r"^\s*(?:\(\s*)?git\s+(?:-C\s+\S+\s+)?commit\b")
 REQUESTS = ".cowork/members/sage/requests/"

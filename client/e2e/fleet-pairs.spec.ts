@@ -143,3 +143,77 @@ test('a pair is added, its databases set and cleared, and removed', async ({ pag
     await leftovers();
   }
 });
+
+test('a database save sends only the fields it changed, and a masked password the server refuses says what is stored now', async ({
+  page,
+  request,
+}) => {
+  const name = 'e2e-pair-race';
+  const token = await apiToken(request);
+  const auth = { headers: { Authorization: `Bearer ${token}` } };
+  const leftovers = async () => {
+    const list = (await (await request.get('/api/v1/fleet-pairs', auth)).json()) as { id: string; name: string }[];
+    for (const p of list.filter((p) => p.name === name)) {
+      await request.delete(`/api/v1/fleet-pairs/${p.id}`, auth);
+    }
+  };
+  await leftovers();
+
+  try {
+    const created = await request.post('/api/v1/fleet-pairs', {
+      ...auth,
+      data: { name, main_host: 'e2e-race-a', backup_host: 'e2e-race-b' },
+    });
+    expect(created.status()).toBe(201);
+    const id = ((await created.json()) as { id: string }).id;
+    const setDatabases = async (data: Record<string, unknown>) =>
+      expect((await request.put(`/api/v1/fleet-pairs/${id}/databases`, { ...auth, data })).status()).toBe(200);
+    await setDatabases({ main: { url: 'postgres://fleet:secret@10.9.1.1/fleet' } });
+
+    await page.goto('/fleet-pairs');
+    await page.getByRole('row').filter({ hasText: name }).click();
+    const detail = page.locator('[data-fleet-pair-detail]');
+    const shown = (side: 'main' | 'backup') => detail.locator(`[data-pair-side="${side}"] [data-pair-db]`);
+    await expect(shown('main')).toHaveText('postgres://fleet:***@10.9.1.1/fleet');
+
+    // Another sets the backup database while this edit is open; this one changes the main only, and
+    // its save leaves the backup as the other set it.
+    await detail.getByRole('button', { name: '편집' }).click();
+    await setDatabases({ backup: { url: 'postgres://fleet:other@10.9.1.2/fleet' } });
+    const mainDb = page.getByLabel('메인 DB 주소');
+    await mainDb.fill('postgres://fleet:new@10.9.1.3/fleet');
+    await page.getByRole('button', { name: '저장' }).click();
+    await expect(shown('main')).toHaveText('postgres://fleet:***@10.9.1.3/fleet');
+    await expect(shown('backup')).toHaveText('postgres://fleet:***@10.9.1.2/fleet');
+
+    // A new address around the masked password is refused: the field keeps what was typed and says
+    // what is stored now, here changed elsewhere since the edit began.
+    await detail.getByRole('button', { name: '편집' }).click();
+    await setDatabases({ main: { url: 'postgres://fleet:third@10.9.1.5/fleet' } });
+    await mainDb.fill('postgres://fleet:***@10.9.1.4/fleet');
+    await page.getByRole('button', { name: '저장' }).click();
+    await expect(
+      page.getByText(
+        '가려진 비밀번호(***)로는 저장할 수 없습니다. 비밀번호를 입력하세요 · 지금 저장된 값: postgres://fleet:***@10.9.1.5/fleet',
+      ),
+    ).toBeVisible();
+    await expect(mainDb).toHaveValue('postgres://fleet:***@10.9.1.4/fleet');
+    // Typing the password over it saves.
+    await mainDb.fill('postgres://fleet:fourth@10.9.1.4/fleet');
+    await page.getByRole('button', { name: '저장' }).click();
+    await expect(shown('main')).toHaveText('postgres://fleet:***@10.9.1.4/fleet');
+    await expect(shown('backup')).toHaveText('postgres://fleet:***@10.9.1.2/fleet');
+
+    // A save with nothing changed writes nothing and leaves the edit.
+    await detail.getByRole('button', { name: '편집' }).click();
+    let puts = 0;
+    page.on('request', (r) => {
+      if (r.method() === 'PUT' && r.url().includes('/databases')) puts += 1;
+    });
+    await page.getByRole('button', { name: '저장' }).click();
+    await expect(page.getByLabel('메인 DB 주소')).toHaveCount(0);
+    expect(puts).toBe(0);
+  } finally {
+    await leftovers();
+  }
+});

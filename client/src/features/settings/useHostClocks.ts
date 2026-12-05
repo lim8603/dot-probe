@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { apiClient } from '../../api/client';
-import { pollSignal } from '../../api/pollSignal';
+import { pollEvery } from '../../api/pollSignal';
 import type { components } from '../../api/types';
 
 export type HostClocks = components['schemas']['HostClocks'];
@@ -27,9 +27,9 @@ export function useHostClocks(): HostClocksLookup {
 
   useEffect(() => {
     const left = new AbortController();
-    const read = () =>
+    const read = (signal: AbortSignal) =>
       apiClient
-        .get<HostClocks>('/host-clocks', { signal: pollSignal(HOST_CLOCKS_POLL_MS, left.signal) })
+        .get<HostClocks>('/host-clocks', { signal })
         .then((answer) => {
           if (left.signal.aborted) return;
           setClocks(answer);
@@ -38,12 +38,8 @@ export function useHostClocks(): HostClocksLookup {
         .catch((reason: unknown) => {
           if (!left.signal.aborted) setError(reason instanceof Error ? reason.message : String(reason));
         });
-    void read();
-    const timer = setInterval(() => void read(), HOST_CLOCKS_POLL_MS);
-    return () => {
-      left.abort();
-      clearInterval(timer);
-    };
+    pollEvery(HOST_CLOCKS_POLL_MS, left.signal, read);
+    return () => left.abort();
   }, [tick]);
 
   const refresh = useCallback(() => setTick((n) => n + 1), []);

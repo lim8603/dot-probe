@@ -2771,6 +2771,8 @@
         "backup": "Backup DB URL"
       },
       "dbInvalid": "Must start with postgres:// or postgresql://",
+      "maskRefused": "A masked password (***) cannot be saved. Enter the password",
+      "maskRefusedNow": "A masked password (***) cannot be saved. Enter the password · Stored now: {{url}}",
       "usedBy": "Solutions on this pair",
       "none": "None"
     },

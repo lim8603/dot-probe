@@ -219,9 +219,10 @@ export default function RobotPopup({
   // stays in view; a passed check, or none, is a detail.
   const checkInView = !['allPassed', 'unknown'].includes(selfCheckView(robot.selfCheck).headline);
   // Intake held back explains why the robot gets no work, so it stays in view; all met, or met where
-  // judged, is a detail. A frame without intake shows no section rather than a guess.
+  // judged or confirmed, is a detail. A frame without intake shows no section rather than a guess.
   const intake = robot.intake ?? null;
-  const intakeInView = intake !== null && !['met', 'unjudged'].includes(intakeView(intake).headline);
+  const intakeInView =
+    intake !== null && !['met', 'unjudged', 'unconfirmed'].includes(intakeView(intake).headline);
 
   // What the fold holds, named on its row so a person knows whether to open it.
   const folded = [

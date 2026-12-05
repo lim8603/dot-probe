@@ -649,12 +649,14 @@
       "met": "全部满足",
       "refused": "不接新任务",
       "partial": "部分任务排除",
-      "unjudged": "部分未判定"
+      "unjudged": "部分未判定",
+      "unconfirmed": "部分未确认"
     },
     "state": {
       "met": "满足",
       "unmet": "不符",
-      "notJudged": "未判定"
+      "notJudged": "未判定",
+      "unconfirmed": "未确认"
     },
     "item": {
       "robot": "机器人状态",
@@ -688,6 +690,10 @@
       "capabilities": "机器人未申报，不判定"
     },
     "nothingJudged": "尚无可判定的输入，所有项目均未判定",
+    "unconfirmedWhy": {
+      "oldFleet": "该管控版本不列出未判定的项目，无不符的项目也无法确认为满足",
+      "unknownReason": "无法确定未知原因属于哪个项目，无不符的项目也无法确认为满足"
+    },
     "unknownReason": "未知原因"
   },
   "selfCheck": {
