@@ -53,9 +53,9 @@ const OVER_MARGIN_MPS: f64 = 0.1;
 /// it takes.
 const OVER_AFTER_MS: u64 = 1_000;
 
-/// A time (sim ms) between two reports of a robot from which what it did
-/// before the gap no longer counts against it: the report that ends it may
-/// have waited on the link, and the cap sent with it.
+/// A time (ms, as the reports arrived) between two reports of a robot from
+/// which what it did before the gap no longer counts against it: the report
+/// that ends it may have waited on the link, and the cap sent with it.
 const REPORT_GAP_MS: u64 = 3_000;
 
 /// The deceleration (m/s²) taken for a robot that says none: low, so that one
@@ -118,9 +118,31 @@ pub(super) struct FlowCap {
     /// Since when (sim ms) the robot has driven over the cap it says it holds,
     /// and how long (ms) it may, to slow onto it.
     over: Option<(u64, u64)>,
-    /// The last-heard mark of the latest report the robot's heeding was judged
-    /// on, and when (sim ms) that report was first read.
-    judged: Option<(Option<i64>, u64)>,
+    /// The number of the latest report the robot's heeding was judged on, and
+    /// when it arrived (see [`Heard`]).
+    judged: Option<(u64, u64)>,
+}
+
+/// Which report of a robot is read, and when it arrived.
+#[derive(Clone, Copy, Debug)]
+struct Heard {
+    /// The session's count of the robot's state frames.
+    count: u64,
+    /// When the frame arrived, ms on the fleet's monotonic clock; the tick's
+    /// sim time where the session gave none.
+    at_ms: u64,
+}
+
+impl Heard {
+    const fn of(input: &RobotInput, now: u64) -> Self {
+        Self {
+            count: input.handover.heard_count,
+            at_ms: match input.handover.heard_mono_ms {
+                Some(at) => at,
+                None => now,
+            },
+        }
+    }
 }
 
 impl FlowCap {
@@ -201,34 +223,34 @@ impl FlowCap {
         held.is_some_and(|held| held.revision >= self.revision)
     }
 
-    /// Whether the report marked `heard`, read at `now`, is one the robot's
-    /// heeding has not been judged on. The counts against the robot start
-    /// again where it came [`REPORT_GAP_MS`] or more after the one before.
-    fn new_report(&mut self, heard: Option<i64>, now: u64) -> bool {
-        if self.judged.is_some_and(|(mark, _)| mark == heard) {
+    /// Whether report `heard` is one the robot's heeding has not been judged
+    /// on. The counts against the robot start again where it arrived
+    /// [`REPORT_GAP_MS`] or more after the one before.
+    fn new_report(&mut self, heard: Heard) -> bool {
+        if self.judged.is_some_and(|(count, _)| count == heard.count) {
             return false;
         }
         if self
             .judged
-            .is_some_and(|(_, at)| now.saturating_sub(at) >= REPORT_GAP_MS)
+            .is_some_and(|(_, at)| heard.at_ms.saturating_sub(at) >= REPORT_GAP_MS)
         {
             self.unheard();
         }
-        self.judged = Some((heard, now));
+        self.judged = Some((heard.count, heard.at_ms));
         true
     }
 
     /// How the robot, heard on the task at `now` saying it holds `held` and
-    /// driving as `drive` says in the report marked `heard`, is found not to
-    /// heed its caps, if it is. A report read again finds nothing.
+    /// driving as `drive` says in report `heard`, is found not to heed its
+    /// caps, if it is. A report read again finds nothing.
     fn heeding(
         &mut self,
         held: Option<SpeedCapHeld>,
         drive: DriveNow,
-        heard: Option<i64>,
+        heard: Heard,
         now: u64,
     ) -> Option<Unheeding> {
-        if !self.new_report(heard, now) {
+        if !self.new_report(heard) {
             return None;
         }
         let said = held.map_or(0, |held| held.revision);
@@ -407,7 +429,7 @@ impl FleetCore {
                 .or_insert_with(|| FlowCap::new(task, attempt));
             cap.take_up(held);
             let found = if on_task {
-                cap.heeding(held, input.drive, input.handover.heard_wall_ms, now)
+                cap.heeding(held, input.drive, Heard::of(input, now), now)
             } else {
                 cap.unheard();
                 None
