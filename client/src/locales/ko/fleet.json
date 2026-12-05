@@ -1214,6 +1214,19 @@
       "invalid": "{{min}}~{{max}} 사이의 정수여야 합니다.",
       "range": "기본값 {{default}}초 · {{min}}~{{max}}초"
     },
+    "clockWarn": {
+      "label": "시계 어긋남 경고",
+      "note": "로봇 시계가 관제 시계와 이만큼 넘게 어긋나면 알람을 올리고 일은 계속 줍니다. 관제가 재는 값에는 프레임이 오는 시간이 섞입니다",
+      "invalid": "{{min}}부터 {{max}}까지의 정수여야 합니다.",
+      "range": "기본값 {{default}} ms · {{min}} ms 부터 {{max}} ms 까지"
+    },
+    "clockError": {
+      "label": "시계 어긋남 투입 중지",
+      "note": "로봇 시계가 관제 시계와 이만큼 넘게 3 분 이어 어긋나면 새 일을 주지 않습니다. 경고 문턱보다 작을 수 없습니다",
+      "invalid": "{{min}}부터 {{max}}까지의 정수여야 합니다.",
+      "range": "기본값 {{default}} ms · {{min}} ms 부터 {{max}} ms 까지",
+      "order": "경고 문턱 {{warn}} ms 이상이어야 합니다."
+    },
     "takeLimit": {
       "label": "레이아웃 받기 대기 시간",
       "note": "새 레이아웃으로 바꿀 때 연결된 로봇이 새 레이아웃을 받기를 기다리는 최대 시간입니다. 이 시간 안에 받지 못한 로봇은 경고 알람을 올리고, 받을 때까지 새 일을 받지 않습니다",
@@ -1231,10 +1244,11 @@
       "hours": "시간",
       "seconds": "초",
       "minutes": "분",
-      "robots": "대"
+      "robots": "대",
+      "ms": "ms"
     },
-    "decrease": "{{name}} 1 줄이기",
-    "increase": "{{name}} 1 늘리기",
+    "decrease": "{{name}} {{step}} 줄이기",
+    "increase": "{{name}} {{step}} 늘리기",
     "invalid": "1 이상의 정수여야 합니다.",
     "boundary": {
       "label": "「오늘」 경계",
@@ -1250,7 +1264,8 @@
     "section": {
       "records": "기록 보관",
       "alarms": "알람 기준",
-      "layoutRollout": "레이아웃 교체"
+      "layoutRollout": "레이아웃 교체",
+      "robotClock": "로봇 시계"
     },
     "inEffect": "적용값 {{applied}}{{unit}}"
   }

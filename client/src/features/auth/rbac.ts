@@ -88,6 +88,12 @@ export type Permission =
    */
   | 'fleet:configLayoutRollout'
   /**
+   * Changing how far a robot's clock may stand from the fleet's before the fleet warns, and before it
+   * gives the robot no new work. Administrator and above, matching the fleet server's
+   * `role_at_least_administrator`. Every role reads it.
+   */
+  | 'fleet:configClockTolerance'
+  /**
    * Withdrawing a world swap the fleet has reserved, so it keeps the current world. Administrator
    * and above, matching the fleet server's `role_at_least_administrator`. Everyone sees what the swap
    * waits on. See ADR-039 Amendment 4.
@@ -149,6 +155,7 @@ const MINIMUM_ROLE: Record<Permission, Role> = {
   'fleet:configSwUpdate': 'administrator',
   'fleet:configDriveStall': 'administrator',
   'fleet:configLayoutRollout': 'administrator',
+  'fleet:configClockTolerance': 'administrator',
   'fleet:withdrawWorld': 'administrator',
   'fleet:releaseEstop': 'administrator',
   'solution:confirmStop': 'administrator',
