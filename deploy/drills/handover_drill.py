@@ -19,6 +19,22 @@ frames in Redis, its alarms, its order states), what the robot did once back:
                                    again, failing it reported upstream or
                                    holding it for a person, and the robot takes
                                    work again
+  --run 3  (2) pause lost          CONDUIT-01 stands on one lane by its
+                                   emergency stop, just short of where it
+                                   crosses another; CONDUIT-02, sent along the
+                                   other, does not hear the fleet for longer
+                                   than its link takes to drop, so the pause
+                                   the fleet's drive shadow sends it (ADR-103)
+                                   is lost on the way; once it hears again the
+                                   fleet sends the pause again and the robot
+                                   stands short of the first, and stays paused
+
+Run 3 draws the live solution again with the seed's -ShadowDrill lanes, and
+however it ends draws it again without them, which gives back the layout found:
+the fleet's world hash must read as it did before the run. It listens on the
+broker to what the fleet sends CONDUIT-02, so a pause let go is laid to the
+fleet (a Resume sent) or to the robot (none sent). Do not run it while another
+session measures or gates on the host, for it draws the layout twice.
 
 The fleet engages its latch only for an immediate stop of the solution it serves,
 and a live solution stops only gracefully, so run 1 engages it as a fleet
@@ -42,6 +58,16 @@ the hub CH the seed's -CurveDrill adds:
   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol -FirstRobotOutside -SwInstanceId <id>
   python deploy/drills/handover_drill.py --run 2
 
+Run 3 needs robots with an emergency stop button and a panel to reset it, on the
+live layout as the seed draws it with -CurveDrill -WorkDone stay -DriveLimits:
+
+  powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol -RobotModels handover-pause.toml,handover-pause.toml -SwInstanceId <id>
+  python deploy/drills/handover_drill.py --run 3 --sw-instance-id <id>
+
+Should the two robots stand too near to leave the lanes after the scene, run 3
+starts the stack afresh, on an empty ledger and with these same robots, before it
+draws the layout back.
+
 Exit 0 = every expectation held and the drill left nothing behind.
 """
 
@@ -49,8 +75,11 @@ import argparse
 import json
 import os
 import shutil
+import socket
+import struct
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -81,6 +110,45 @@ STILL_MPS = 0.02
 REBOOT_SETTLE_S = 120
 # How long a rebooted robot whose work ended is given to stand ready again, s.
 FREE_WITHIN_S = 30
+# The live layout as the seed draws it, the run 3 lanes added with -ShadowDrill.
+SEED = REPO / "deploy" / "seed-protocol-port.ps1"
+SEED_ARGS = ["-Plaintext", "-Redraw", "-CurveDrill", "-WorkDone", "stay", "-DriveLimits"]
+# Where the -ShadowDrill lanes cross, with no node there, m.
+CROSSING = (6.5, 3.0)
+# How far short of the crossing CONDUIT-01's button is pressed, m: it stops a
+# little further on, still clear of the other lane, so the fleet reads it on
+# its own lane and starts CONDUIT-02 on the other.
+PRESS_SHORT_M = 1.4
+# How near the crossing CONDUIT-02 is, under way, when it stops hearing, m: just
+# short of where the shadow first pauses it, about 2.05 m out on the slow lane,
+# so the pause is sent while it is deaf. Deaf further out, it stops at the end of what
+# it was released before the shadow reaches the other robot, and the pause
+# comes only once it hears again.
+DEAF_WITHIN_M = 2.25
+# How long CONDUIT-02 hears nothing, s: past its 5 s keepalive twice over, so
+# its link drops and the bytes held for it go with it; heard late, a pause would
+# not be lost.
+DEAF_S = 12
+# How long CONDUIT-02 is given to stand paused once it hears again, s.
+PAUSED_WITHIN_S = 5
+# How long it has to stay paused after, s.
+HOLD_PAUSED_S = 10
+# How near CONDUIT-02 may come to CONDUIT-01 and still be kept apart, centre to
+# centre, m: the dev model's size of 1 m.
+APART_M = 1.0
+LINK_LOST = "FLEET_LINK_LOST"
+BROKER = ("127.0.0.1", 1883)
+PAUSE, RESUME = 3, 4
+# How long a lane robot is given to reach a node across the slow lane, s: its 7 m
+# at 0.05 m/s and the way there.
+LANE_MOVE_S = 480
+# How long CONDUIT-02 is given to back off to the lane's end after the scene, s:
+# its 2 m or so at 0.05 m/s and a turn.
+BACK_OFF_S = 180
+RUN3_MODELS = "handover-pause.toml,handover-pause.toml"
+# How long the drill waits after the stack starts afresh before drawing the
+# layout, s: past the fleet's 60 s window for claiming its moves back.
+CLAIM_WINDOW_S = 75
 
 
 def sql(query: str) -> list[list[str]]:
@@ -329,6 +397,394 @@ def run_rebooted(w: World) -> list[str]:
     return failed
 
 
+def fields_of(message: bytes) -> dict[int, object]:
+    """A protobuf message's fields by number: varints as ints, the rest as bytes."""
+    fields: dict[int, object] = {}
+    i = 0
+
+    def varint() -> int:
+        nonlocal i
+        value, shift = 0, 0
+        while True:
+            byte = message[i]
+            i += 1
+            value |= (byte & 0x7F) << shift
+            if not byte & 0x80:
+                return value
+            shift += 7
+
+    while i < len(message):
+        key = varint()
+        number, wire = key >> 3, key & 7
+        if wire == 0:
+            fields[number] = varint()
+        elif wire == 2:
+            size = varint()
+            fields[number] = message[i:i + size]
+            i += size
+        elif wire in (1, 5):
+            size = 8 if wire == 1 else 4
+            fields[number] = message[i:i + size]
+            i += size
+        else:
+            break
+    return fields
+
+
+def mqtt_str(text: bytes) -> bytes:
+    return struct.pack(">H", len(text)) + text
+
+
+def mqtt_packet(first: int, body: bytes) -> bytes:
+    """An MQTT packet: its first byte, its remaining length and `body`."""
+    size, left = bytearray(), len(body)
+    while True:
+        byte, left = left % 128, left // 128
+        size.append(byte | (0x80 if left else 0))
+        if not left:
+            return bytes([first]) + bytes(size) + body
+
+
+class Interrupts:
+    """What the fleet sends one robot and what the robot answers, heard on the
+    broker as a client of its own (MQTT 3.1.1, QoS 0), each when it was heard.
+
+    The robot's relay may hold the fleet's bytes back from the robot; the broker
+    still carries them here, so what the fleet sent is heard whatever the robot
+    heard.
+    """
+
+    def __init__(self, robot_id: str):
+        tenant = robot_id.replace("-", "")
+        self.topics = {f"/tenants/{tenant}/conduit/interrupt": "sent",
+                       f"/tenants/{tenant}/conduit/interrupt_ack": "ack"}
+        self.heard: list[tuple[float, str, dict]] = []
+        self.sock = socket.create_connection(BROKER, timeout=5)
+        connect = mqtt_str(b"MQTT") + bytes([4, 0x02]) + struct.pack(">H", 60) + mqtt_str(b"handover-drill-listen")
+        self.sock.sendall(mqtt_packet(0x10, connect))
+        if self.read()[0] >> 4 != 2:
+            raise ConnectionError("the broker did not take the listener's connect")
+        subscribe = b"".join(mqtt_str(topic.encode()) + b"\x00" for topic in self.topics)
+        self.sock.sendall(mqtt_packet(0x82, struct.pack(">H", 1) + subscribe))
+        if self.read()[0] >> 4 != 9:
+            raise ConnectionError("the broker did not take the listener's subscription")
+        self.running = True
+        self.thread = threading.Thread(target=self.listen, daemon=True)
+        self.thread.start()
+
+    def exact(self, size: int) -> bytes:
+        data = b""
+        while len(data) < size:
+            chunk = self.sock.recv(size - len(data))
+            if not chunk:
+                raise ConnectionError("the broker closed the listener")
+            data += chunk
+        return data
+
+    def read(self, first: int | None = None) -> tuple[int, bytes]:
+        if first is None:
+            first = self.exact(1)[0]
+        size, shift = 0, 0
+        while True:
+            byte = self.exact(1)[0]
+            size |= (byte & 0x7F) << shift
+            if not byte & 0x80:
+                return first, self.exact(size)
+            shift += 7
+
+    def listen(self) -> None:
+        pinged = time.monotonic()
+        while self.running:
+            try:
+                if time.monotonic() - pinged > 30:
+                    self.sock.sendall(b"\xc0\x00")
+                    pinged = time.monotonic()
+                self.sock.settimeout(1)
+                try:
+                    first = self.exact(1)[0]
+                except socket.timeout:
+                    continue
+                self.sock.settimeout(5)
+                first, body = self.read(first)
+            except OSError:
+                return
+            if first >> 4 != 3:
+                continue
+            (size,) = struct.unpack(">H", body[:2])
+            topic = body[2:2 + size].decode("utf-8", "replace")
+            start = 2 + size + (2 if (first >> 1) & 3 else 0)
+            self.heard.append((time.monotonic(), self.topics.get(topic, topic), fields_of(body[start:])))
+
+    def sent(self, kind: int, since: float, until: float) -> int:
+        """How many interrupts of `kind` the fleet sent in [since, until], monotonic s."""
+        return sum(1 for t, what, f in list(self.heard)
+                   if what == "sent" and f.get(2, 0) == kind and since <= t <= until)
+
+    def stop(self, path: Path) -> None:
+        """Leaves the broker and writes what was heard to `path`."""
+        self.running = False
+        try:
+            self.sock.sendall(b"\xe0\x00")
+            self.sock.close()
+        except OSError:
+            pass
+        with open(path, "w", encoding="utf-8") as out:
+            for t, what, f in self.heard:
+                request = f.get(1, b"")
+                request = request.decode("utf-8", "replace") if isinstance(request, bytes) else request
+                field = "kind" if what == "sent" else "accepted"
+                out.write(f"{t:.3f} {what} {field}={f.get(2, 0)} request={request}\n")
+
+
+def judge_lost_pause(dropped: bool, paused_deaf: bool, pauses_deaf: int, stood_after: float | None,
+                     let_go: int, resumes: int, apart: float | None) -> list[str]:
+    """What failed in scene (2), a pause lost on its way to the robot (ADR-103).
+
+    The pause must have been lost: the fleet sent one while the robot heard
+    nothing (`pauses_deaf`), the robot did not stand meanwhile (`paused_deaf`)
+    and its link dropped (`dropped`), for bytes held across a link that stays up
+    reach it late but whole. Then the robot stands paused within
+    PAUSED_WITHIN_S s of hearing again (`stood_after`), does not let the pause go
+    while it stays paused for HOLD_PAUSED_S s (`let_go`; `resumes`, the Resumes
+    the fleet sent meanwhile, say whose doing a pause let go is), and stands no
+    nearer the stopped robot than APART_M (`apart`).
+    """
+    failed = []
+    if paused_deaf:
+        failed.append(f"(2) {C2} stood while it heard nothing: no pause was lost")
+    if not pauses_deaf:
+        failed.append(f"(2) the fleet sent {C2} no pause while it heard nothing: its shadow never reached {C1}")
+    if not dropped:
+        failed.append(f"(2) {C2}'s link never dropped: a pause held for it came late, not lost")
+    if stood_after is None:
+        failed.append(f"(2) {C2} not paused within {PAUSED_WITHIN_S} s of hearing again: "
+                      f"the lost pause was not sent again")
+        return failed
+    if let_go:
+        by = f"the fleet sending Resume {resumes} times" if resumes else "with no Resume from the fleet"
+        failed.append(f"(2) {C2} let its pause go {let_go} times within {HOLD_PAUSED_S} s, {by}")
+    if apart is not None and apart < APART_M:
+        failed.append(f"(2) {C2} stood {apart:.2f} m from {C1}, nearer than {APART_M} m")
+    return failed
+
+
+def world_hash() -> str:
+    return http("GET", f"{FLEET_HTTP}/world", token()).get("current_hash", "")
+
+
+def draw(lanes: bool) -> str | None:
+    """Draws the live solution again with the run 3 lanes or without; what failed."""
+    name = "with" if lanes else "without"
+    out_path = SCRATCH / f"seed-{name}-lanes.out"
+    cmd = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(SEED), *SEED_ARGS]
+    with open(out_path, "wb") as out:
+        done = subprocess.run(cmd + (["-ShadowDrill"] if lanes else []),
+                              stdout=out, stderr=subprocess.STDOUT, check=False)
+    if done.returncode:
+        return f"the seed drawing the layout {name} the lanes exited {done.returncode}: see {out_path}"
+    return None
+
+
+def at(w: World, serial: str) -> tuple[float, float]:
+    r = w.robot.get(serial, {})
+    return (r.get("x") or 0.0, r.get("y") or 0.0)
+
+
+def distance(a: tuple[float, float], b: tuple[float, float]) -> float:
+    return ((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** 0.5
+
+
+def idle(w: World, serial: str) -> bool:
+    r = w.robot.get(serial, {})
+    return r.get("status") == "Ready" and not r.get("current_task")
+
+
+def drive(w: World, serial: str, node: str, within: float) -> bool:
+    """Sends `serial` to `node`; whether the order completed with the robot idle
+    within `within` s. The order is closed either way.
+
+    Read by the order, not by a task seen on the robot: the fleet may have moved
+    an idle robot aside to that very node already, and an order to where a robot
+    stands completes with no task ever shown.
+    """
+    order = move(w, serial, node)
+    try:
+        deadline = time.monotonic() + within
+        while time.monotonic() < deadline:
+            w.pump()
+            state = grpc("GetOrderStatus", {"order_id": order}).get("state")
+            if state == "ORDER_COMPLETED" and idle(w, serial):
+                return True
+            if state in ENDED and state != "ORDER_COMPLETED":
+                return False
+            time.sleep(0.5)
+        return False
+    finally:
+        close([order])
+
+
+def clear_lanes(w: World, sw_instance_id: str | None) -> list[str]:
+    """Takes both robots off the run 3 lanes, for the layout to be drawn again
+    without them; what failed.
+
+    CONDUIT-02 backs off first, for sent past CONDUIT-01 at once the two stand
+    in each other's shadows with nowhere to give way; then CONDUIT-01 leaves,
+    then CONDUIT-02 drives past where it stood. Stood within about 2 m, neither
+    can turn to leave, and the fleet cannot part them; then the stack starts
+    afresh instead, which puts the robots back where the roster starts them.
+    """
+    if not drive(w, C2, "SDB1", BACK_OFF_S):
+        w.say(f"{C2} cannot back off from {at(w, C2)}: the stack starts afresh")
+        failure = restart_stack(w, sw_instance_id)
+        return [failure] if failure else []
+    failed = []
+    for serial, node in ((C1, "W1"), (C2, "W2")):
+        if not drive(w, serial, node, LANE_MOVE_S):
+            failed.append(f"{serial} did not reach {node} on its way off the lanes: {at(w, serial)}")
+    return failed
+
+
+def restart_stack(w: World, sw_instance_id: str | None) -> str | None:
+    """Starts the stack afresh on an empty ledger with run 3's robots, and waits
+    out the window in which the fleet claims back its moves, for a layout drawn
+    inside it is not stopped for in time; what failed."""
+    script = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+              str(REPO / "deploy" / "run-local-stack.ps1")]
+    start = ["-Conduit", "-Plaintext", "-NoPatrol", "-NoBuild", "-ResetLedger", "-RobotModels", RUN3_MODELS]
+    if sw_instance_id:
+        start += ["-SwInstanceId", sw_instance_id]
+    # The started stack inherits the script's output handles: read through a
+    # pipe, the output would not end until the stack does.
+    with open(SCRATCH / "stack-restart.out", "wb") as out:
+        subprocess.run(script + ["-Stop"], stdout=out, stderr=subprocess.STDOUT, check=False)
+        done = subprocess.run(script + start, stdout=out, stderr=subprocess.STDOUT, check=False)
+    if done.returncode:
+        return f"the stack did not start again ({done.returncode}): see {SCRATCH / 'stack-restart.out'}"
+    until(w, lambda: False, CLAIM_WINDOW_S)
+    return None
+
+
+def keep_logs(tag: str) -> None:
+    """Copies the stack's fleet and robot-sim logs as they stand, for each run its own."""
+    for name in ("fleet.log", "robot-sim.log"):
+        if (STACK / name).exists():
+            shutil.copyfile(STACK / name, SCRATCH / f"{tag}-{name}")
+
+
+def run_lost_pause(w: World, sw_instance_id: str | None) -> list[str]:
+    found = world_hash()
+    failed: list[str] = []
+    orders: list[str] = []
+    pressed = deaf = drawn = False
+    robots = f"{ROBOT_SIM}/robots"
+    if not until(w, lambda: idle(w, C1) and idle(w, C2), 60):
+        return [f"(2) the robots never stood idle: {sorted(w.robot)}"]
+    c1, c2 = w.robot_id(C1), w.robot_id(C2)
+    try:
+        heard = Interrupts(c2)
+    except OSError as e:
+        return [f"(2) could not listen on the broker {BROKER}: {e}"]
+    try:
+        drawn = True
+        failure = draw(True)
+        if failure:
+            return [failure]
+        w.say(f"layout drawn with the lanes: world {world_hash()[:8]}, {found[:8]} before")
+        if not drive(w, C2, "SDB1", LANE_MOVE_S):
+            return [f"(2) {C2} never stood at SDB1: {at(w, C2)}"]
+        orders.append(move(w, C1, "SDA1"))
+        short = lambda: at(w, C1)[0] > CROSSING[0] and distance(at(w, C1), CROSSING) < PRESS_SHORT_M  # noqa: E731
+        if not until(w, short, 150):
+            return [f"(2) {C1} never came within {PRESS_SHORT_M} m of the crossing: {at(w, C1)}"]
+        http("PUT", f"{robots}/{c1}/causes/estop_pressed", token(), {})
+        pressed = True
+        left = close(orders)
+        orders.clear()
+        if left:
+            failed.append(f"{C1}'s order still open a minute after the cancel: {left}")
+        until(w, lambda: False, 3)
+        stopped_at = at(w, C1)
+        w.say(f"{C1} stands in its emergency stop at ({stopped_at[0]:.2f}, {stopped_at[1]:.2f})")
+        orders.append(move(w, C2, "SDB0"))
+        under_way = lambda: w.robot[C2].get("current_task") and not stands(w, C2) \
+            and distance(at(w, C2), CROSSING) < DEAF_WITHIN_M  # noqa: E731
+        if not until(w, under_way, 120):
+            return failed + [f"(2) {C2} never came under way within {DEAF_WITHIN_M} m of the crossing: {at(w, C2)}"]
+        http("PUT", f"{robots}/{c2}/causes/fleet_link_lost", token(), {"mode": "deaf"})
+        deaf = True
+        deaf_from = time.monotonic()
+        w.say(f"{C2} hears nothing from ({at(w, C2)[0]:.2f}, {at(w, C2)[1]:.2f})")
+        paused_deaf = dropped = False
+        while time.monotonic() - deaf_from < DEAF_S:
+            w.pump()
+            paused_deaf |= bool(w.robot[C2].get("paused"))
+            dropped |= LINK_LOST in alarms_on(w, C2)
+            time.sleep(0.05)
+        http("DELETE", f"{robots}/{c2}/causes/fleet_link_lost", token())
+        deaf = False
+        again = time.monotonic()
+        w.say(f"{C2} hears again at ({at(w, C2)[0]:.2f}, {at(w, C2)[1]:.2f})")
+        first = stood_after = apart = None
+        let_go, was = 0, False
+        while True:
+            now = time.monotonic()
+            if first is None and now > again + PAUSED_WITHIN_S:
+                break
+            if first is not None and now > first + HOLD_PAUSED_S:
+                break
+            w.pump()
+            dropped |= LINK_LOST in alarms_on(w, C2)
+            paused = bool(w.robot[C2].get("paused"))
+            if paused and first is None:
+                first, stood_after = now, now - again
+                w.say(f"{C2} paused {stood_after:.1f} s after hearing again at "
+                      f"({at(w, C2)[0]:.2f}, {at(w, C2)[1]:.2f})")
+            elif first is not None and was and not paused:
+                let_go += 1
+                w.say(f"{C2} let its pause go at ({at(w, C2)[0]:.2f}, {at(w, C2)[1]:.2f})")
+            was = paused
+            time.sleep(0.05)
+        if first is not None:
+            apart = distance(at(w, C2), stopped_at)
+        pauses = heard.sent(PAUSE, deaf_from, again)
+        resumes = heard.sent(RESUME, first, first + HOLD_PAUSED_S) if first is not None else 0
+        w.say(f"while deaf: {pauses} pauses sent, paused {paused_deaf}, link dropped {dropped}; "
+              f"after: let go {let_go}, {resumes} resumes sent, {apart} m apart")
+        failed += judge_lost_pause(dropped, paused_deaf, pauses, stood_after, let_go, resumes, apart)
+    finally:
+        # Each step is tried whatever the one before did, the layout drawn back last.
+        try:
+            if deaf:
+                http("DELETE", f"{robots}/{c2}/causes/fleet_link_lost", token())
+            left = close(orders)
+            if left:
+                failed.append(f"an order still open a minute after the cancel: {left}")
+        except Exception as e:  # noqa: BLE001
+            failed.append(f"{C2} heard again or its order closed: {e}")
+        try:
+            if pressed:
+                http("DELETE", f"{robots}/{c1}/causes/estop_pressed", token())
+                http("POST", f"{robots}/{c1}/reset", token())
+                if not until(w, lambda: not emergency_on(w, C1), 30):
+                    failed.append(f"{C1} still in emergency stop after the reset: {emergency_on(w, C1)}")
+        except Exception as e:  # noqa: BLE001
+            failed.append(f"{C1}'s button let go and reset: {e}")
+        # The scene's logs are kept before the stack may start afresh over them.
+        heard.stop(SCRATCH / "run3-interrupts.txt")
+        keep_logs("run3")
+        if drawn:
+            failed += clear_lanes(w, sw_instance_id)
+            failure = draw(False)
+            drawn_back = world_hash()
+            if failure:
+                failed.append(failure)
+            elif drawn_back != found:
+                failed.append(f"the layout drawn without the lanes reads world {drawn_back[:8]}, not {found[:8]} as found")
+            else:
+                w.say(f"layout drawn back without the lanes: world {drawn_back[:8]} as found")
+    return failed
+
+
 def alarms_on(w: World, serial: str) -> list[str]:
     """Every alarm standing on `serial`, by code."""
     robot = w.robot_id(serial) if serial in w.robot else None
@@ -343,14 +799,15 @@ def held_missions() -> list[dict]:
 def main() -> int:
     sys.stdout.reconfigure(line_buffering=True)
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("--run", type=int, choices=(1, 2), required=True)
+    parser.add_argument("--run", type=int, choices=(1, 2, 3), required=True)
     parser.add_argument("--sw-instance-id", help="the fleet install the stack names, for its restart")
     args = parser.parse_args()
     SCRATCH.mkdir(parents=True, exist_ok=True)
     if held_missions():
         sys.exit("FAIL: a mission held from before: settle it, then run again")
     w = World(still_s=3600)
-    failed = run_latched(w, args.sw_instance_id) if args.run == 1 else run_rebooted(w)
+    runs = {1: lambda: run_latched(w, args.sw_instance_id), 2: lambda: run_rebooted(w), 3: lambda: run_lost_pause(w, args.sw_instance_id)}
+    failed = runs[args.run]()
     for what in failed:
         print(f"FAIL {what}")
     print("PASS" if not failed else f"{len(failed)} failed")

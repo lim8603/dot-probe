@@ -54,6 +54,16 @@
 #     (deploy/drills/layout_rollout_drill.py) redraws the solution with to see a
 #     robot drive by the new one only once it switched it on.
 #
+#   - with -ShadowDrill, a fork off cell 2's start node N3, outside the work area:
+#     N3 to SD0 (12, 3), then two dead-end lanes west that cross at (6.5, 3) with
+#     no node there, SD0 - SDA0 (10, 5) - SDA1 (3, 1) and SD0 - SDB0 (10, 1) - SDB1
+#     (3, 5). A robot standing on one lane at the crossing is no hold of a robot
+#     driving the other, so only the fleet's drive shadow pauses the second as it
+#     comes to the crossing (ADR-103): the handover drill
+#     (deploy/drills/handover_drill.py --run 3) loses that pause on its way and sees
+#     it sent again. Nothing else changes, so a redraw without it gives back the
+#     layout drawn before.
+#
 #   - with -WorkDone wait_node or stay, the site's choice of where a robot done
 #     with its work goes (ADR-104): to the nearest free wait node, or it waits
 #     where its work ended. The charge seed's one wait node W1 cannot take both
@@ -135,6 +145,7 @@ param(
     [switch]$SecondWaitNode,                  # (with -ChargeDrill) the wait node W2 as well (below)
     [switch]$DoorDrill,                       # a door on a lane off cell 1, and a way round it (below)
     [switch]$MovedWaitNode,                   # (with -CurveDrill) W2 1 m west of where it stands (below)
+    [switch]$ShadowDrill,                     # two lanes off cell 2 that cross with no node (below)
     [ValidateSet("wait_node", "stay")] [string]$WhenDone = "wait_node", # (with -ChargeDrill) where a charged robot goes
     [ValidateSet("wait_node", "stay")] [string]$WorkDone, # where a robot done with its work goes; left out, as the solution has it
     [ValidateSet("RF", "IR")] [string]$Medium = "RF"
@@ -674,6 +685,31 @@ if ($sol.lifecycle -ne "live") {
                 $links += @{ id = "L-${k}T2-${k}T1"; from = "${k}T2"; to = "${k}T1"; trajectory = $curves[$i].reversed }
             }
         }
+    }
+    if ($ShadowDrill) {
+        # A fork off cell 2's start node, outside the work area: from SD0 two
+        # dead-end lanes run west and cross at (6.5, 3) with no node there, SDA from
+        # north to south and SDB from south to north. A robot standing on one lane
+        # at the crossing is no hold of a robot driving the other: the drive shadow
+        # alone keeps them apart (ADR-103). The lanes do not meet again, for a robot
+        # inside a lane holds all of it both ways, and lanes joined at their far
+        # ends would run as one. Their ends stand 4 m apart, past what traffic must
+        # hold as one node.
+        $point = { param($id, $x, $y) @{ id = $id; position = @{ x = $x; y = $y; theta = 0 } } }
+        $nodes += @(
+            (& $point "SD0" 12 3),
+            (& $point "SDA0" 10 5), (& $point "SDA1" 3 1),
+            (& $point "SDB0" 10 1), (& $point "SDB1" 3 5)
+        )
+        # SDB is driven at 0.05 m/s: a robot sent along it that does not hear the
+        # fleet's pause for longer than its link takes to drop still stands over
+        # 2 m from a robot stopped on SDA short of the crossing when it hears
+        # again, far enough for either to turn and leave the lanes after.
+        $links += & $both "N3" "SD0"
+        $links += & $both "SD0" "SDA0"
+        $links += & $both "SDA0" "SDA1"
+        $links += & $both "SD0" "SDB0"
+        $links += & $both "SDB0" "SDB1" | ForEach-Object { $_.speed_limit = 0.05; $_ }
     }
     Api PUT "/solutions/$($sol.id)/overlay" @{ data = @{
         zones = @(@{ id = "z1"; name = "work-area"; taxonomy = "work"; polygon = @(@(6, 6), @(22, 6), @(22, 34), @(6, 34)) })

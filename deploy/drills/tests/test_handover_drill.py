@@ -6,7 +6,9 @@ A robot latched while away passes only standing in its emergency stop once back,
 and only when the robot on the link throughout shows the latch was read back at
 all. The work of a robot rebooted mid-task passes only on the fleet's word on it:
 the order ended or held for a person, and the robot taking work again; an alarm
-that says only that the robot stands is no such word. The rows the drill adds to
+that says only that the robot stands is no such word. A pause lost on its way
+passes only when it was lost, not merely late, and the robot then stands paused
+and stays so, clear of the robot it was kept from. The rows the drill adds to
 the latch ledger go again, the rows it found stay.
 """
 
@@ -85,6 +87,61 @@ class RebootedTest(unittest.TestCase):
         failed = drill.judge_reboot("ORDER_FAILED", False, False)
         self.assertEqual(len(failed), 1)
         self.assertIn("does not take work again", failed[0])
+
+
+class LostPauseTest(unittest.TestCase):
+    # dropped, paused while deaf, pauses sent while deaf, stood after, let go, resumes, apart
+    LOST = dict(dropped=True, paused_deaf=False, pauses_deaf=4)
+
+    def test_a_lost_pause_sent_again_and_held_passes(self):
+        self.assertEqual(drill.judge_lost_pause(**self.LOST, stood_after=1.8, let_go=0, resumes=0, apart=2.0), [])
+
+    def test_a_pause_heard_late_on_a_link_that_stayed_up_fails(self):
+        failed = drill.judge_lost_pause(False, False, 4, 1.8, 0, 0, 2.0)
+        self.assertEqual(len(failed), 1)
+        self.assertIn("came late, not lost", failed[0])
+
+    def test_a_robot_that_stood_while_deaf_lost_nothing(self):
+        failed = drill.judge_lost_pause(True, True, 4, 0.1, 0, 0, 2.0)
+        self.assertEqual(len(failed), 1)
+        self.assertIn("no pause was lost", failed[0])
+
+    def test_no_pause_sent_while_deaf_fails(self):
+        failed = drill.judge_lost_pause(True, False, 0, 1.8, 0, 0, 2.0)
+        self.assertEqual(len(failed), 1)
+        self.assertIn("shadow never reached", failed[0])
+
+    def test_no_pause_after_hearing_again_fails(self):
+        failed = drill.judge_lost_pause(**self.LOST, stood_after=None, let_go=0, resumes=0, apart=None)
+        self.assertEqual(len(failed), 1)
+        self.assertIn("not sent again", failed[0])
+
+    def test_a_pause_let_go_fails_and_says_whose_doing(self):
+        by_fleet = drill.judge_lost_pause(**self.LOST, stood_after=1.8, let_go=1, resumes=1, apart=2.0)
+        self.assertEqual(len(by_fleet), 1)
+        self.assertIn("the fleet sending Resume 1 times", by_fleet[0])
+        by_robot = drill.judge_lost_pause(**self.LOST, stood_after=1.8, let_go=1, resumes=0, apart=2.0)
+        self.assertIn("with no Resume from the fleet", by_robot[0])
+
+    def test_standing_too_near_the_stopped_robot_fails(self):
+        failed = drill.judge_lost_pause(**self.LOST, stood_after=1.8, let_go=0, resumes=0, apart=0.6)
+        self.assertEqual(len(failed), 1)
+        self.assertIn("nearer than", failed[0])
+
+
+class WireTest(unittest.TestCase):
+    def test_an_interrupt_reads_its_kind_and_request(self):
+        # request_id = "r1" (field 1, length-delimited), kind = PAUSE (field 2, varint)
+        fields = drill.fields_of(b"\x0a\x02r1\x10\x03")
+        self.assertEqual(fields, {1: b"r1", 2: drill.PAUSE})
+
+    def test_a_varint_over_one_byte_and_a_fixed_field_are_read(self):
+        fields = drill.fields_of(b"\x08\xac\x02\x1d\x01\x02\x03\x04\x10\x04")
+        self.assertEqual(fields, {1: 300, 3: b"\x01\x02\x03\x04", 2: drill.RESUME})
+
+    def test_a_packet_carries_its_remaining_length(self):
+        self.assertEqual(drill.mqtt_packet(0xC0, b""), b"\xc0\x00")
+        self.assertEqual(drill.mqtt_packet(0x30, b"x" * 200)[:3], b"\x30\xc8\x01")
 
 
 class LatchLedgerTest(unittest.TestCase):
