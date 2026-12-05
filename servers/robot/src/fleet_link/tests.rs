@@ -1408,6 +1408,47 @@ fn speed_cap(task: &str, attempt: u32, revision: u32, mmps: Option<u32>) -> pb::
     }
 }
 
+/// The runtime takes the link's commands in one order. A cap the link took for a
+/// take before the take ended, and the runtime only after the lift that ends it,
+/// does not reach the robot's next take: it drives that one with no cap.
+#[test]
+fn a_cap_of_an_ended_take_carried_out_after_its_lift_does_not_reach_the_next() {
+    use probe_fleet_interface::types::Capabilities;
+    use probe_robot::runtime::{RobotRuntime, RobotRuntimeConfig};
+    let on = layout("f1", 2.0);
+    let mut link = ready(&on);
+    let run = take(&mut link, &navigate(&task(1), MISSION, &["B"], &on.0));
+    let orders = link
+        .take_interrupt(&speed_cap(&task(1), 2, 1, Some(0)))
+        .unwrap();
+    let [
+        RobotOrder::SpeedCap {
+            take: late,
+            cap_mmps,
+        },
+    ] = orders.robot[..]
+    else {
+        panic!("a cap: {:?}", orders.robot);
+    };
+    let mut rt = RobotRuntime::new(RobotRuntimeConfig::new(Uuid::nil(), Capabilities::new()));
+    rt.initialize().unwrap();
+    let ControlCommand::SpeedCap {
+        take,
+        cap_mmps: lifted,
+    } = super::mqtt::take_end_lift(run)
+    else {
+        panic!("the take's end lifts its cap");
+    };
+    rt.set_fleet_speed_cap(take, lifted);
+    assert!(link.completed(run));
+    rt.set_fleet_speed_cap(late, cap_mmps);
+    let _ = rt.tick(100);
+    assert!(
+        rt.drive_overlay().fleet_speed_mps.is_infinite(),
+        "the ended take's cap is refused"
+    );
+}
+
 /// The fleet's flow cap is taken for the task the robot is on and echoed as
 /// taken, a cap of 0 too: the robot keeps its task and slows on its path. A
 /// lift is a cap like any other, numbered on.

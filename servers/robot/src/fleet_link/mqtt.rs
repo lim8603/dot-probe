@@ -1191,10 +1191,7 @@ impl Seat {
         // The take's work is over and its flow cap with it, lifted before the
         // fleet can read the task ended and send the next: a cap left behind
         // would slow a drive that is not the fleet's traffic.
-        let lift = ControlCommand::SpeedCap {
-            take: run.number,
-            cap_mmps: None,
-        };
+        let lift = take_end_lift(run);
         if self.feed.control.send(lift).await.is_err() {
             tracing::error!("fleet link: the robot's runtime is gone");
         }
@@ -1690,6 +1687,18 @@ pub(super) async fn watch_path(
                 TAKE_UP.as_millis()
             );
         }
+    }
+}
+
+/// The runtime command that lifts the flow cap as take `run` ends, numbered as
+/// the next take's. A cap the link took for `run` before it ended can reach the
+/// runtime after this lift, its cap order queued behind it; the runtime refuses
+/// a cap of a take before the one it holds, so that cap never slows the next
+/// take, which the link numbers on from `run`.
+pub(super) const fn take_end_lift(run: Run) -> ControlCommand {
+    ControlCommand::SpeedCap {
+        take: run.number + 1,
+        cap_mmps: None,
     }
 }
 
