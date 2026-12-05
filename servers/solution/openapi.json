@@ -4156,7 +4156,7 @@
       },
       "SetPairDatabases": {
         "type": "object",
-        "description": "Body of `PUT /fleet-pairs/{id}/databases`: each host's ledger database.\n\nReplaces both; an omitted host is cleared. A URL sent back as a read shows it\n(password `***`) keeps the stored password.",
+        "description": "Body of `PUT /fleet-pairs/{id}/databases`: each host's ledger database.\n\nSets the hosts it names: one left out keeps what is stored, `null` clears\nit. A caller sends only what it changes, so it does not put back what\nanother has set since it read the pair. A URL sent back as a read shows it\n(password `***`) keeps the stored password; one showing `***` that is not\nwhat the stored setting reads as is refused (422).",
         "properties": {
           "backup": {
             "oneOf": [

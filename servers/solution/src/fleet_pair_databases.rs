@@ -60,6 +60,19 @@ pub fn mask_password(url: &str) -> String {
     out
 }
 
+/// Whether `url` shows a password the way [`mask_password`] writes one.
+#[must_use]
+pub fn shows_a_mask(url: &str) -> bool {
+    let (before_query, query) = url.split_once('?').unwrap_or((url, ""));
+    before_query
+        .rsplit_once('@')
+        .is_some_and(|(info, _)| info.ends_with(":***"))
+        || query.split('&').any(|p| {
+            p.split_once('=')
+                .is_some_and(|(k, v)| k.eq_ignore_ascii_case("password") && v == "***")
+        })
+}
+
 /// Reads a stored database setting; an unreadable one counts as not set. Settings
 /// stored with the stop, start, rewind and copy commands this server once sent read
 /// as the URL alone.
@@ -70,7 +83,7 @@ pub fn parse_database(value: Option<&serde_json::Value>) -> Option<HostDatabase>
 
 #[cfg(test)]
 mod tests {
-    use super::{is_postgres_url, mask_password, parse_database};
+    use super::{is_postgres_url, mask_password, parse_database, shows_a_mask};
 
     #[test]
     fn the_password_is_masked_in_user_info_and_query() {
@@ -90,6 +103,19 @@ mod tests {
             mask_password("postgres://probe@db-a/fleet"),
             "postgres://probe@db-a/fleet"
         );
+    }
+
+    #[test]
+    fn a_masked_password_is_told_from_one_given() {
+        for url in [
+            "postgres://probe:secret@db-a/fleet",
+            "postgresql://probe:p@ss@db-a/fleet?sslmode=require",
+            "postgres://db-a/fleet?user=probe&password=secret",
+        ] {
+            assert!(!shows_a_mask(url), "{url}");
+            assert!(shows_a_mask(&mask_password(url)), "{url}");
+        }
+        assert!(!shows_a_mask("postgres://probe@db-a/fleet"));
     }
 
     #[test]
