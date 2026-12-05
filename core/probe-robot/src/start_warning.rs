@@ -8,8 +8,8 @@
 //! is held, and the brake is released as part of starting.
 //!
 //! Standing is a commanded speed of zero, whatever the reason: a pause, a stop, a
-//! wait between tasks, or the power being off, so the first start after power-up is
-//! warned too. A shorter stop starts again at once. Manual and maintenance modes
+//! wait between tasks or on the path, or the power being off, so the first start
+//! after power-up is warned too. A shorter stop starts again at once. Manual and maintenance modes
 //! drive only while a person holds the control, and are never warned. See ADR-079.
 
 /// How long a standstill calls for a warning, and how long the warning lasts.
@@ -96,11 +96,32 @@ impl StartWarning {
                     };
                     true
                 } else {
+                    // The standstill was warned of: the start it ends is not warned
+                    // again by [`Self::sets_off`].
                     self.phase = Phase::Cleared;
+                    self.standstill_ms = 0;
                     false
                 }
             }
         }
+    }
+
+    /// The robot, already cleared to drive, moves this tick: whether the standstill
+    /// it ends calls for the warning first, which it then starts. A robot stands
+    /// while it drives too, at the end of the route it was let on or held to a
+    /// speed of 0, and a person near it expects it to stay put as after any other
+    /// standstill. Judged only as it moves, so a long wait warns once, at its end,
+    /// rather than over and over while the robot still stands.
+    pub fn sets_off(&mut self) -> bool {
+        let due = matches!(self.phase, Phase::Cleared)
+            && self.standstill_ms > self.config.standstill_ms
+            && self.config.warning_ms > 0;
+        if due {
+            self.phase = Phase::Warning {
+                left_ms: self.config.warning_ms,
+            };
+        }
+        due
     }
 
     /// Warns the next start whatever the standstill, as if after a long one. A
@@ -159,6 +180,35 @@ mod tests {
             assert!(!w.hold(TICK));
             w.observe(true, TICK);
         }
+    }
+
+    /// A robot cleared to drive that stood on its path, at the end of what it was
+    /// let on or held to a speed of 0, is warned as it moves on after a long
+    /// standstill, once, and not while it still stands; a short stand, or the
+    /// start a warning just ended, is not warned.
+    #[test]
+    fn a_long_stand_on_the_path_is_warned_as_the_robot_moves_on() {
+        let mut w = StartWarning::new(StartWarningConfig::default());
+        ticks_held(&mut w);
+        assert!(!w.sets_off(), "the start the warning ended");
+        w.observe(false, TICK);
+
+        for _ in 0..5_000 / TICK {
+            assert!(!w.hold(TICK));
+            w.observe(true, TICK);
+        }
+        assert!(!w.sets_off(), "a short stand");
+        w.observe(false, TICK);
+
+        for _ in 0..=10_000 / TICK {
+            assert!(!w.hold(TICK), "no warning while it stands");
+            w.observe(true, TICK);
+        }
+        assert!(w.sets_off());
+        assert!(w.is_warning());
+        // The tick it set off on is the warning's first.
+        assert_eq!(ticks_held(&mut w), 2_000 / TICK - 1);
+        assert!(!w.sets_off(), "warned once");
     }
 
     #[test]

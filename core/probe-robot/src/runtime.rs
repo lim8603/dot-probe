@@ -1847,6 +1847,25 @@ impl RobotRuntime {
         (eased > held || now > held + 1e-9).then_some(eased.max(held))
     }
 
+    /// Drives the path this tick ([`Self::drive_path`]), unless the robot sets off
+    /// from a standstill on its path long enough to warn first, at the end of what
+    /// it was let drive or held to a speed of 0: then it stays still, its brake
+    /// held, and the warning begins. Returns whether it drives.
+    fn drive_or_warn(
+        &mut self,
+        envelopes: (MotionEnvelope, MotionEnvelope),
+        safety_limit: &SafetySpeedLimit,
+        delta_ms: u64,
+        dt: f64,
+    ) -> bool {
+        self.drive_path(envelopes, safety_limit, delta_ms, dt);
+        if !self.current_velocity.is_stopped() && self.start_warning.sets_off() {
+            self.halt();
+            return false;
+        }
+        true
+    }
+
     /// Drives the path a tick of `delta_ms` (`dt` s): the follower's command, held
     /// to `safety_limit` and the speed the field set selected for it was drawn for,
     /// shaped through the bands by `envelope`, or `base` risen while crossing one.
@@ -2025,8 +2044,7 @@ impl RobotRuntime {
                 } else {
                     starting = true;
                     fields_stepped = true;
-                    driving = true;
-                    self.drive_path((base, envelope), &safety_limit, delta_ms, dt);
+                    driving = self.drive_or_warn((base, envelope), &safety_limit, delta_ms, dt);
                 }
             }
             _ => {
