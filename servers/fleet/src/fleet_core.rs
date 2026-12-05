@@ -12701,8 +12701,10 @@ impl FleetCore {
     }
 
     /// Whether `input`'s robot may start a charge cycle now: it is low, idle
-    /// and healthy, has none, carries nothing, and no wait after an ended
-    /// charge holds it back.
+    /// and healthy, has none, has no work out and no other move of the fleet's
+    /// own, carries nothing, and no wait after an ended charge holds it back.
+    /// Work out counts whatever the robot reports: one back from a reboot reads
+    /// idle until the fleet has judged the work lost.
     fn may_start_charge(&self, input: &RobotInput, carrying: &HashSet<Uuid>, now: u64) -> bool {
         !(self.charge_assignments.contains_key(&input.robot_id)
             || [&self.stopped_charges, &self.failed_charges]
@@ -12712,6 +12714,7 @@ impl FleetCore {
             || carrying.contains(&input.robot_id)
             || input.tripped
             || !input.available
+            || self.has_work_out(input.robot_id)
             || self.off_graph.contains(&input.robot_id)
             || self.stranded.contains(&input.robot_id)
             || self.park_moves.contains_key(&input.robot_id)
@@ -17507,6 +17510,7 @@ impl FleetCore {
         }
         self.settle_unclaimed_work(inputs);
         self.watch_lost_work(inputs);
+        self.let_go_moves_of_robots_at_work(inputs);
         self.watch_lost_moves(inputs);
         stops
     }
@@ -19699,12 +19703,27 @@ impl FleetCore {
             .map(|input| input.robot_id)
     }
 
+    /// Whether the fleet holds a move of its own for `robot` other than a charge
+    /// cycle: to a park node before a swap, to a wait node or back onto the
+    /// network, taken or not yet.
+    fn holds_own_move(&self, robot: Uuid) -> bool {
+        [&self.park_moves, &self.wait_moves, &self.rejoin_moves]
+            .iter()
+            .any(|moves| moves.contains_key(&robot))
+    }
+
     /// Allocate tasks whose mission is already bound to a robot, honouring the
-    /// binding. A bound robot that is busy, tripped, charging, or out of service
-    /// simply waits — the task stays pending and is offered again next tick,
-    /// which is what a transport wants (the payload is on that robot and nowhere
-    /// else). A switched-off robot is the same case: the work waits for it to
-    /// come back rather than going to a robot the order did not name.
+    /// binding. A bound robot that is busy, tripped, charging, held for a move
+    /// of the fleet's own, or out of service simply waits — the task stays
+    /// pending and is offered again next tick, which is what a transport wants
+    /// (the payload is on that robot and nowhere else). A switched-off robot is
+    /// the same case: the work waits for it to come back rather than going to a
+    /// robot the order did not name.
+    ///
+    /// A robot's report alone does not free it of a move the fleet holds: one
+    /// back from a reboot, or not yet sent the move, reads idle. Work sent then
+    /// would go out beside the move, and the two would take over each other's
+    /// route.
     fn allocate_pinned(&self, tasks: &[TaskView], inputs: &[RobotInput]) -> Vec<Allocation> {
         let mut claimed: HashSet<Uuid> = HashSet::new();
         let mut allocations = Vec::new();
@@ -19721,6 +19740,7 @@ impl FleetCore {
                     && !input.tripped
                     && self.robot_in_service(input)
             }) && !self.charge_assignments.contains_key(&robot_id)
+                && !self.holds_own_move(robot_id)
                 && !self.has_work_out(robot_id)
                 && claimed.insert(robot_id);
             if free {
@@ -19930,9 +19950,34 @@ impl FleetCore {
         }
     }
 
-    /// Lets go every own move of `robot`, which is not heard, and what hangs
-    /// on them: the charger its charge cycle holds, the cancels out on their
-    /// tasks and the route kept for them.
+    /// Lets go the fleet's own moves of each robot that says it is running work
+    /// the fleet has out with it: a robot drives one thing at a time. The two
+    /// are held together only where one was taken back apart from the other, as
+    /// a ledger reached late restores into a running fleet. Held on, the move
+    /// would go out again over the route of the work, the robot, busy, would
+    /// refuse it for good, and the work would be let drive no further. A silent
+    /// robot's last word says nothing of what it runs now.
+    fn let_go_moves_of_robots_at_work(&mut self, inputs: &[RobotInput]) {
+        let at_work: Vec<(Uuid, Uuid)> = inputs
+            .iter()
+            .filter(|input| !input.silent)
+            .filter_map(|input| {
+                let robot = input.robot_id;
+                let task = input.reported_executing?;
+                (self.task_robot.get(&task) == Some(&robot)
+                    && (self.holds_own_move(robot) || self.charge_assignments.contains_key(&robot)))
+                .then_some((robot, task))
+            })
+            .collect();
+        for (robot, task) in at_work {
+            tracing::warn!(%robot, %task, "the robot runs work of the fleet's with a move of the fleet's own held for it: the move is let go");
+            self.let_own_moves_go(robot);
+        }
+    }
+
+    /// Lets go every own move of `robot` and what hangs on them: the charger its
+    /// charge cycle holds, the cancels out on their tasks and the route held or
+    /// kept for them.
     fn let_own_moves_go(&mut self, robot: Uuid) {
         let mut tasks: Vec<Uuid> = [&self.park_moves, &self.wait_moves, &self.rejoin_moves]
             .iter()
@@ -19950,6 +19995,7 @@ impl FleetCore {
         self.calling_back.remove(&robot);
         self.restored_own_routes.remove(&robot);
         for task in &tasks {
+            self.end_route(robot, *task);
             self.reroute_cancels.remove(task);
             self.yield_cancels.remove(task);
             self.take_backs.remove(task);
@@ -43848,5 +43894,178 @@ pub(crate) mod tests {
             core.wait_moves[&robot].task, second,
             "unreported for a window of its own, it is sent again"
         );
+    }
+
+    /// A low robot back from a reboot with the fleet's work still out with it
+    /// is not sent to charge while the work is out: a robot is given one drive
+    /// at a time.
+    #[test]
+    fn a_low_robot_with_work_out_is_not_sent_to_charge() {
+        let mut core = charge_core();
+        let (mission, work) = nav_mission_to("M");
+        core.submit_mission(mission).unwrap();
+        let robot = Uuid::new_v4();
+        tick(
+            &mut core,
+            &[charge_input(robot, 0.0, 0.0, true, 1.0, vec![])],
+        );
+        core.confirm_dispatch(work, robot);
+
+        let low = [charge_input(robot, 0.0, 0.0, true, 0.2, vec![])];
+        let decision = tick(&mut core, &low);
+
+        assert_eq!(dispatched_to(&decision, robot), Vec::<Uuid>::new());
+        assert!(!core.charge_assignments.contains_key(&robot));
+    }
+
+    fn move_to(node: &str, accepted: bool) -> ParkMove {
+        ParkMove {
+            task: Uuid::new_v4(),
+            node: node.to_owned(),
+            accepted,
+            keeps_off_ends: false,
+        }
+    }
+
+    /// Gives `core` an order to move the robot with serial `AMR-7` to `B`.
+    fn order_naming_a_robot(core: &mut FleetCore) {
+        use probe_host_interface::{HostOrder, OrderIntent};
+
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+        core.set_host(Box::new(host.clone()));
+        host.submit(HostOrder::from_intent(
+            "MES-PIN",
+            OrderIntent::Move {
+                destination: "B".to_owned(),
+                robot: Some("AMR-7".to_owned()),
+            },
+        ));
+    }
+
+    /// `robot`, serial `AMR-7`, at `x` and idle, or driving `task`.
+    fn named_robot(robot: Uuid, x: f64, task: Option<Uuid>) -> RobotInput {
+        let mut input = with_serial(full_fidelity(robot, x), "AMR-7");
+        input.available = task.is_none();
+        input.reported_task = task;
+        input.reported_executing = task;
+        input
+    }
+
+    fn dispatched_to(decision: &TickDecision, robot: Uuid) -> Vec<Uuid> {
+        decision
+            .dispatches
+            .iter()
+            .filter(|d| d.robot_id == robot)
+            .map(|d| d.task_uuid)
+            .collect()
+    }
+
+    /// A restart reads back the move of the fleet's own a robot had taken and
+    /// the order naming that robot, which waited for the move to end. The robot
+    /// comes back from a reboot holding neither, and reads idle: the order still
+    /// waits while the fleet holds the move, so the two are never both out. The
+    /// move is sent again once the claim window has passed, alone, and the
+    /// order's work goes out once it ends.
+    #[test]
+    fn a_robot_back_from_a_restart_takes_no_pinned_work_over_a_move_the_fleet_holds() {
+        let robot = Uuid::new_v4();
+        let wait = move_to("M", true);
+        let held = wait.task;
+        let driving = [named_robot(robot, 0.0, Some(held))];
+        let mut before = core_with_world();
+        before.wait_moves.insert(robot, wait);
+        order_naming_a_robot(&mut before);
+        tick(&mut before, &driving);
+        tick(&mut before, &driving);
+
+        let mut core = core_with_world();
+        core.set_claim_window_ms(1_000);
+        core.restore(through_the_ledger(&before, &driving));
+        let work = core.missions()[0].dag().tasks()[0].id().as_uuid();
+        let back = [named_robot(robot, 0.0, None)];
+        let first = tick(&mut core, &back);
+        assert_eq!(dispatched_to(&first, robot), Vec::<Uuid>::new());
+
+        core.clock.advance(2_000).unwrap();
+        let sent = tick(&mut core, &back);
+        let again = core.wait_moves[&robot].task;
+        assert_ne!(again, held, "sent again under a new id");
+        assert_eq!(dispatched_to(&sent, robot), vec![again]);
+
+        core.confirm_dispatch(again, robot);
+        core.apply_robot_event(&RobotTaskEvent::TaskCompleted {
+            robot_id: robot,
+            task_id: again,
+        });
+        let after = tick(&mut core, &[named_robot(robot, 10.0, None)]);
+        assert_eq!(dispatched_to(&after, robot), vec![work]);
+    }
+
+    /// Whatever move of its own the fleet holds for a robot, to a park node
+    /// before a swap, to a wait node or back onto the network, taken or not yet,
+    /// work naming the robot waits for the move: a robot is given one drive at a
+    /// time.
+    #[test]
+    fn work_naming_a_robot_waits_while_the_fleet_holds_a_move_of_its_own() {
+        for kind in ["park", "wait", "rejoin"] {
+            for accepted in [false, true] {
+                let mut core = core_with_world();
+                let robot = Uuid::new_v4();
+                let own = move_to("M", accepted);
+                let moves = match kind {
+                    "park" => &mut core.park_moves,
+                    "wait" => &mut core.wait_moves,
+                    _ => &mut core.rejoin_moves,
+                };
+                moves.insert(robot, own);
+                order_naming_a_robot(&mut core);
+                let idle = [named_robot(robot, 0.0, None)];
+                for _ in 0..3 {
+                    let decision = tick(&mut core, &idle);
+                    let held: Vec<Uuid> = [&core.park_moves, &core.wait_moves, &core.rejoin_moves]
+                        .into_iter()
+                        .filter_map(|moves| moves.get(&robot).map(|m| m.task))
+                        .collect();
+                    let sent = dispatched_to(&decision, robot);
+                    assert!(
+                        held.is_empty() || sent.iter().all(|task| held.contains(task)),
+                        "{kind}, accepted {accepted}: held {held:?}, sent {sent:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// A move of the fleet's own held for a robot that is running the fleet's
+    /// work, as a ledger reached late reads one back into a running fleet, is
+    /// let go: sent again it would take over the route of the work the robot
+    /// drives, and the robot, busy, would refuse it for good.
+    #[test]
+    fn a_move_held_for_a_robot_running_work_is_let_go_and_the_work_keeps_its_route() {
+        for accepted in [false, true] {
+            let mut core = core_with_world();
+            core.set_claim_window_ms(1_000);
+            let (mission, work) = nav_mission_to("B");
+            core.submit_mission(mission).unwrap();
+            let robot = Uuid::new_v4();
+            tick(&mut core, &[full_fidelity(robot, 0.0)]);
+            core.confirm_dispatch(work, robot);
+            let route = core.routes[&robot].clone();
+            core.wait_moves.insert(robot, move_to("M", accepted));
+
+            let at_work = [named_robot(robot, 0.0, Some(work))];
+            for _ in 0..3 {
+                let decision = tick(&mut core, &at_work);
+                assert_eq!(
+                    dispatched_to(&decision, robot),
+                    Vec::<Uuid>::new(),
+                    "accepted {accepted}"
+                );
+                core.clock.advance(600).unwrap();
+            }
+            assert!(!core.wait_moves.contains_key(&robot), "accepted {accepted}");
+            assert_eq!(core.routes.get(&robot), Some(&route));
+            assert_eq!(core.route_heads[&robot].task, work);
+        }
     }
 }
