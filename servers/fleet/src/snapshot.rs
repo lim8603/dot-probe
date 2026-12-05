@@ -488,7 +488,8 @@ impl RobotSnapshot {
 
     /// Why this robot takes no new work now, the first reason that applies; `None`
     /// when it may. After the fleet's own reasons (silent, settling, not handed
-    /// over) the order is the robot's: starting up, mode, fault, busy, alarm.
+    /// over) the order is the robot's: starting up, mode, fault, busy, alarm, and
+    /// last a pose it does not know, which a raised alarm says more about.
     ///
     /// A robot that never announced itself is not held to the handover, and one
     /// that does not report a reason's input reads as it did before that input
@@ -502,6 +503,7 @@ impl RobotSnapshot {
         self.state_refusal()
             .or_else(|| self.current_task.map(|_| NotReady::Busy))
             .or_else(|| self.blocking_alarm())
+            .or_else(|| self.lost_pose())
     }
 
     /// Why this robot is not fit for new work: [`Self::not_ready`] without the
@@ -509,7 +511,9 @@ impl RobotSnapshot {
     /// that keeps work away.
     #[must_use]
     pub fn unfit(&self) -> Option<NotReady> {
-        self.state_refusal().or_else(|| self.blocking_alarm())
+        self.state_refusal()
+            .or_else(|| self.blocking_alarm())
+            .or_else(|| self.lost_pose())
     }
 
     /// The first refusal of the fleet's own reasons and of the robot's start,
@@ -531,6 +535,11 @@ impl RobotSnapshot {
             return Some(NotReady::NotAutomatic);
         }
         (!self.fault.is_clear()).then_some(NotReady::Fault(self.fault))
+    }
+
+    /// A robot that reports it knows no pose: no route can start where it stands.
+    fn lost_pose(&self) -> Option<NotReady> {
+        (self.reported && !self.localized).then_some(NotReady::NotLocalized)
     }
 
     /// The highest-graded alarm the robot says keeps work away.
@@ -562,6 +571,8 @@ pub enum NotReady {
     Busy,
     /// An alarm the robot says keeps work away, by its code.
     Alarm(String),
+    /// Reports that it knows no pose.
+    NotLocalized,
 }
 
 impl NotReady {
@@ -579,6 +590,7 @@ impl NotReady {
             Self::Fault(_) => FAULT.to_owned(),
             Self::Busy => BUSY.to_owned(),
             Self::Alarm(code) => alarm_refusal(code),
+            Self::NotLocalized => NOT_LOCALIZED.to_owned(),
         }
     }
 }
@@ -588,6 +600,9 @@ pub const SILENT: &str = "silent";
 
 /// The reason code for a robot heard again after a silence but not yet steadily.
 pub const SETTLING: &str = "settling";
+
+/// The reason code for a robot that reports it knows no pose.
+pub const NOT_LOCALIZED: &str = "not_localized";
 
 /// Map a robot's reported fault and battery to a Fleet health grade.
 ///
@@ -1103,5 +1118,34 @@ mod tests {
         assert_eq!(snap.not_ready(), Some(NotReady::Initializing));
         snap.silent = true;
         assert_eq!(snap.not_ready(), Some(NotReady::Silent));
+    }
+
+    /// A robot that says it knows no pose takes no work, and says so; an alarm
+    /// that keeps work away says more, and comes first.
+    #[test]
+    fn a_robot_that_knows_no_pose_takes_no_work() {
+        use probe_fleet_interface::AlarmGrade;
+
+        let why = |snap: &RobotSnapshot| snap.unfit().map(|reason| reason.code());
+        let mut snap = RobotSnapshot::initial(Uuid::new_v4());
+        assert_ne!(
+            why(&snap).as_deref(),
+            Some("not_localized"),
+            "nothing said yet is not judged"
+        );
+
+        let mut lost = state(RobotRunState::Idle, 0.9);
+        lost.localized = false;
+        snap.apply_state(&lost);
+        assert_eq!(why(&snap).as_deref(), Some("not_localized"));
+        assert!(!snap.is_available());
+
+        lost.alarms = vec![alarm(AlarmGrade::Danger, None)];
+        snap.apply_state(&lost);
+        assert_eq!(why(&snap).as_deref(), Some("alarm:Danger_CODE"));
+
+        snap.apply_state(&state(RobotRunState::Idle, 0.9));
+        snap.expire_brief_alarms(Instant::now() + BRIEF_ALARM_HOLD * 2);
+        assert!(snap.is_available(), "it knows its pose again");
     }
 }
