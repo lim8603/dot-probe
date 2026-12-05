@@ -13,6 +13,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, MutexGuard, watch};
 
+use crate::clock_tolerance_config::ClockToleranceConfig;
 use crate::comms_config::CommsConfig;
 use crate::drive_stall_config::DriveStallConfig;
 use crate::layout_rollout_config::LayoutRolloutConfig;
@@ -34,6 +35,9 @@ pub const RETENTION: &str = "retention";
 
 /// Key of how the robots fetch a reserved layout.
 pub const LAYOUT_ROLLOUT: &str = "layout_rollout";
+
+/// Key of the robot clock thresholds.
+pub const CLOCK_TOLERANCE: &str = "clock_tolerance";
 
 /// How long a restore that could not read the database waits before trying again.
 const RESTORE_RETRY: Duration = Duration::from_secs(10);
@@ -84,6 +88,15 @@ pub struct StoredLayoutRollout {
     pub take_limit_s: u64,
     /// Robots fetching at once.
     pub fetches_at_once: u64,
+}
+
+/// The robot clock thresholds as stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredClockTolerance {
+    /// Past this the robot is reported, ms.
+    pub warn_ms: u64,
+    /// Past this for long enough the robot is given no new work, ms.
+    pub error_ms: u64,
 }
 
 /// The retention windows as stored.
@@ -175,6 +188,7 @@ pub fn spawn_restore(
     sw_update: Arc<SwUpdateConfig>,
     drive_stall: Arc<DriveStallConfig>,
     layout_rollout: Arc<LayoutRolloutConfig>,
+    clock_tolerance: Arc<ClockToleranceConfig>,
     retention: Option<Arc<RetentionConfig>>,
 ) {
     let mut reached = match intake {
@@ -202,6 +216,7 @@ pub fn spawn_restore(
         restore_sw_update(&ledger, &sw_update).await;
         restore_drive_stall(&ledger, &drive_stall).await;
         restore_layout_rollout(&ledger, &layout_rollout).await;
+        restore_clock_tolerance(&ledger, &clock_tolerance).await;
         while !restore(&ledger, &comms, retention.as_deref()).await {
             tokio::time::sleep(RESTORE_RETRY).await;
         }
@@ -260,6 +275,28 @@ pub async fn restore_layout_rollout(ledger: &Ledger, layout_rollout: &LayoutRoll
             layout_rollout.fetches_at_once(),
             layout_rollout.take_limit_s()
         ),
+    }
+}
+
+/// Applies the saved robot clock thresholds. Ones that cannot be read leave the
+/// run on the values it has.
+pub async fn restore_clock_tolerance(ledger: &Ledger, clock_tolerance: &ClockToleranceConfig) {
+    let _writes = write_lock().await;
+    match load::<StoredClockTolerance>(ledger, CLOCK_TOLERANCE).await {
+        Ok(Some(saved)) => {
+            if let Err(e) = clock_tolerance.apply(saved.warn_ms, saved.error_ms) {
+                tracing::warn!("fleet settings: saved clock thresholds refused ({e})");
+            }
+        }
+        Ok(None) => {}
+        Err(e) => {
+            let tolerance = clock_tolerance.tolerance();
+            tracing::warn!(
+                "fleet settings: clock thresholds unread ({e}); judging by {} / {} ms",
+                tolerance.warn_ms,
+                tolerance.error_ms
+            );
+        }
     }
 }
 

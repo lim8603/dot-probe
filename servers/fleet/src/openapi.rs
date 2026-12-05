@@ -308,6 +308,39 @@ fn config_drive_stall_get_doc() {}
 #[allow(dead_code, clippy::unused_unit)]
 fn config_drive_stall_put_doc() {}
 
+/// `GET /config/clock-tolerance` — how far a robot's clock may stand from the
+/// fleet's before it is reported and before it is given no new work, with the
+/// accepted range. Any access token reads.
+#[utoipa::path(
+    get,
+    path = "/config/clock-tolerance",
+    responses(
+        (status = 200, description = "The clock thresholds and their range.", body = wire::ClockToleranceSettings),
+        (status = 401, description = "Missing, invalid, or non-access bearer token")
+    )
+)]
+#[allow(dead_code, clippy::unused_unit)]
+fn config_clock_tolerance_get_doc() {}
+
+/// `PUT /config/clock-tolerance` — set the robot clock thresholds. Administrator
+/// and above only; saved to the fleet database first, then applied on the next
+/// tick.
+#[utoipa::path(
+    put,
+    path = "/config/clock-tolerance",
+    request_body = wire::ClockToleranceSettingsUpdate,
+    responses(
+        (status = 200, description = "Updated settings (same shape as the GET).", body = wire::ClockToleranceSettings),
+        (status = 400, description = "A threshold outside the range, the warning one past the error one, or a malformed body"),
+        (status = 401, description = "Missing, invalid, or non-access bearer token"),
+        (status = 403, description = "Authenticated but below Administrator"),
+        (status = 500, description = "Not saved; nothing changed"),
+        (status = 503, description = "The fleet database is configured but not reached")
+    )
+)]
+#[allow(dead_code, clippy::unused_unit)]
+fn config_clock_tolerance_put_doc() {}
+
 /// `GET /config/layout-rollout` — how the robots fetch a reserved world's
 /// layout: how many at once, and how long the swap waits for them, with the
 /// accepted ranges. Any access token reads.
@@ -642,6 +675,8 @@ fn submit_order_doc() {}
         config_drive_stall_put_doc,
         config_layout_rollout_get_doc,
         config_layout_rollout_put_doc,
+        config_clock_tolerance_get_doc,
+        config_clock_tolerance_put_doc,
         world_get_doc,
         world_withdraw_doc,
         held_missions_doc,
@@ -727,6 +762,8 @@ fn submit_order_doc() {}
         wire::DriveStallSettingsUpdate,
         wire::LayoutRolloutSettings,
         wire::LayoutRolloutSettingsUpdate,
+        wire::ClockToleranceSettings,
+        wire::ClockToleranceSettingsUpdate,
         wire::WorldSwapStatus,
         wire::PayloadPlaceWire,
         wire::HeldMission,
@@ -801,6 +838,8 @@ mod tests {
             "DriveStallSettingsUpdate",
             "LayoutRolloutSettings",
             "LayoutRolloutSettingsUpdate",
+            "ClockToleranceSettings",
+            "ClockToleranceSettingsUpdate",
             "WorldSwapStatus",
             "PayloadPlaceWire",
             "HeldMission",

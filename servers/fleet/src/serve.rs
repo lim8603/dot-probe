@@ -439,6 +439,8 @@ pub struct FleetServerHandle {
     /// How the run's robots fetch a reserved layout, which the REST surface
     /// reads and writes.
     pub layout_rollout: Arc<crate::layout_rollout_config::LayoutRolloutConfig>,
+    /// The robot clock thresholds, which the REST surface reads and writes.
+    pub clock_tolerance: Arc<crate::clock_tolerance_config::ClockToleranceConfig>,
     /// The run's emergency stop latch, which the REST surface releases.
     pub estop_latch: Arc<crate::estop_latch::EstopLatch>,
     /// The furthest sim time (ms) the loop has ticked to. Raised only: the sim
@@ -611,6 +613,7 @@ pub fn spawn_fleet_loop(
     let sw_update = runtime.sw_update_config();
     let drive_stall = runtime.drive_stall_config();
     let layout_rollout = runtime.layout_rollout_config();
+    let clock_tolerance = runtime.clock_tolerance_config();
     let estop_latch = runtime.estop_latch();
     let publish_status = move |runtime: &FleetRuntime| {
         status_tx.send_if_modified(|current| {
@@ -908,6 +911,7 @@ pub fn spawn_fleet_loop(
         sw_update,
         drive_stall,
         layout_rollout,
+        clock_tolerance,
         estop_latch,
         reached_ms,
         clock,
@@ -3784,6 +3788,8 @@ pub struct RunInfo {
     pub drive_stall: Arc<crate::drive_stall_config::DriveStallConfig>,
     /// How the run's robots fetch a reserved layout: `/config/layout-rollout`.
     pub layout_rollout: Arc<crate::layout_rollout_config::LayoutRolloutConfig>,
+    /// The run's robot clock thresholds: `/config/clock-tolerance`.
+    pub clock_tolerance: Arc<crate::clock_tolerance_config::ClockToleranceConfig>,
     /// The run's emergency stop latch: `/estop/release`.
     pub estop_latch: Arc<crate::estop_latch::EstopLatch>,
     /// The furthest sim time (ms) the run has ticked to: which run a rewind
@@ -3805,6 +3811,7 @@ impl Default for RunInfo {
             sw_update: Arc::default(),
             drive_stall: Arc::default(),
             layout_rollout: Arc::default(),
+            clock_tolerance: Arc::default(),
             estop_latch: Arc::default(),
             reached_ms: Arc::default(),
             clock: Arc::default(),
@@ -3899,6 +3906,12 @@ pub fn ws_router(
             "/config/layout-rollout",
             get(config_layout_rollout_get_handler)
                 .put(config_layout_rollout_put_handler)
+                .options(retention_preflight),
+        )
+        .route(
+            "/config/clock-tolerance",
+            get(config_clock_tolerance_get_handler)
+                .put(config_clock_tolerance_put_handler)
                 .options(retention_preflight),
         )
         .route(
@@ -5835,6 +5848,113 @@ async fn config_layout_rollout_put_handler(
     with_cors(axum::Json(layout_rollout_settings_body(&state.run.layout_rollout)).into_response())
 }
 
+/// The `/config/clock-tolerance` body for the values the run judges by now.
+fn clock_tolerance_settings_body(
+    config: &crate::clock_tolerance_config::ClockToleranceConfig,
+) -> crate::wire::ClockToleranceSettings {
+    use crate::clock_tolerance_config::{MAX_MS, MIN_MS};
+    let tolerance = config.tolerance();
+    let default = crate::readiness::ClockTolerance::default();
+    crate::wire::ClockToleranceSettings {
+        warn_ms: tolerance.warn_ms,
+        error_ms: tolerance.error_ms,
+        min_ms: MIN_MS,
+        max_ms: MAX_MS,
+        default_warn_ms: default.warn_ms,
+        default_error_ms: default.error_ms,
+    }
+}
+
+/// Serve `GET /config/clock-tolerance` — the robot clock thresholds and the
+/// accepted range. Any access token reads.
+async fn config_clock_tolerance_get_handler(
+    State(state): State<WsState>,
+    headers: HeaderMap,
+) -> AxumResponse {
+    let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
+    if let Err(e) = state.auth.authenticate_bearer(authorization) {
+        tracing::warn!("/config/clock-tolerance request refused: {e}");
+        return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response());
+    }
+    with_cors(axum::Json(clock_tolerance_settings_body(&state.run.clock_tolerance)).into_response())
+}
+
+/// Serve `PUT /config/clock-tolerance` — set the robot clock thresholds.
+/// Administrator and above only; saved before they apply, as
+/// `PUT /config/comms`.
+async fn config_clock_tolerance_put_handler(
+    State(state): State<WsState>,
+    headers: HeaderMap,
+    body: Result<
+        axum::Json<crate::wire::ClockToleranceSettingsUpdate>,
+        axum::extract::rejection::JsonRejection,
+    >,
+) -> AxumResponse {
+    let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
+    let claims = match state.auth.authenticate_bearer(authorization) {
+        Ok(claims) => claims,
+        Err(e) => {
+            tracing::warn!("/config/clock-tolerance write refused: {e}");
+            return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response());
+        }
+    };
+    if !crate::ws_auth::role_at_least_administrator(&claims.role) {
+        return with_cors(
+            (
+                StatusCode::FORBIDDEN,
+                "changing the clock thresholds requires Administrator",
+            )
+                .into_response(),
+        );
+    }
+    let axum::Json(update) = match body {
+        Ok(body) => body,
+        Err(e) => return with_cors((StatusCode::BAD_REQUEST, e.body_text()).into_response()),
+    };
+    if let Err(e) = crate::clock_tolerance_config::check(update.warn_ms, update.error_ms) {
+        return with_cors((StatusCode::BAD_REQUEST, e.to_string()).into_response());
+    }
+    let ledger = match state.intake.current() {
+        crate::ledger::Intake::Ledger(ledger) => Some(ledger),
+        crate::ledger::Intake::Volatile => None,
+        crate::ledger::Intake::Unavailable | crate::ledger::Intake::Connecting(_) => {
+            return with_cors(
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "the fleet database is not reached; the setting could not be kept",
+                )
+                    .into_response(),
+            );
+        }
+    };
+    let _writes = crate::fleet_settings::write_lock().await;
+    if let Some(ledger) = ledger {
+        let stored = crate::fleet_settings::StoredClockTolerance {
+            warn_ms: update.warn_ms,
+            error_ms: update.error_ms,
+        };
+        if let Err(e) =
+            crate::fleet_settings::save(&ledger, crate::fleet_settings::CLOCK_TOLERANCE, &stored)
+                .await
+        {
+            tracing::error!("/config/clock-tolerance could not persist: {e}");
+            return with_cors(
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "the clock thresholds could not be saved; nothing changed",
+                )
+                    .into_response(),
+            );
+        }
+    }
+    // Checked above, so this cannot refuse.
+    let _ = state
+        .run
+        .clock_tolerance
+        .apply(update.warn_ms, update.error_ms);
+    with_cors(axum::Json(clock_tolerance_settings_body(&state.run.clock_tolerance)).into_response())
+}
+
 /// Bearer-check a `/config/retention` request and hand back the live config, or
 /// the finished refusal (401 no token, 503 recording/config disabled). Reads
 /// take any access token — the same rule as `/timeline`.
@@ -6431,6 +6551,7 @@ pub async fn serve(
             sw_update: Arc::clone(&handle.sw_update),
             drive_stall: Arc::clone(&handle.drive_stall),
             layout_rollout: Arc::clone(&handle.layout_rollout),
+            clock_tolerance: Arc::clone(&handle.clock_tolerance),
             estop_latch: Arc::clone(&handle.estop_latch),
             reached_ms: Arc::clone(&handle.reached_ms),
             clock: Arc::clone(&handle.clock),

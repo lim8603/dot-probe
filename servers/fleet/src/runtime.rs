@@ -741,6 +741,9 @@ pub struct FleetRuntime {
     /// How many robots fetch a reserved layout at once and how long the swap
     /// waits for them, which the REST surface writes and every tick applies.
     layout_rollout_config: Arc<LayoutRolloutConfig>,
+    /// How far a robot's clock may stand from the fleet's, which the REST
+    /// surface writes and every tick applies.
+    clock_tolerance: Arc<crate::clock_tolerance_config::ClockToleranceConfig>,
     /// The bundles robots fetch, which every tick keeps and the bundle listener
     /// serves.
     bundles: Arc<BundleShelf>,
@@ -1280,6 +1283,7 @@ impl FleetRuntime {
             sw_update: Arc::default(),
             drive_stall: Arc::default(),
             layout_rollout_config: Arc::default(),
+            clock_tolerance: Arc::default(),
             bundles: Arc::default(),
             dispatch_held: false,
             dispatch_held_since: None,
@@ -3041,6 +3045,15 @@ impl FleetRuntime {
         Arc::clone(&self.drive_stall)
     }
 
+    /// The live clock thresholds every tick applies; the REST surface writes
+    /// them.
+    #[must_use]
+    pub fn clock_tolerance_config(
+        &self,
+    ) -> Arc<crate::clock_tolerance_config::ClockToleranceConfig> {
+        Arc::clone(&self.clock_tolerance)
+    }
+
     /// The live layout rollout every tick applies; the REST surface writes it.
     #[must_use]
     pub fn layout_rollout_config(&self) -> Arc<LayoutRolloutConfig> {
@@ -3539,6 +3552,8 @@ impl FleetRuntime {
             .set_sw_update_timeout_ms(self.sw_update.timeout_ms());
         self.core
             .set_drive_stall_timeout_ms(self.drive_stall.timeout_ms());
+        self.core
+            .set_clock_tolerance(self.clock_tolerance.tolerance());
         self.core.set_comms_danger_after_ms(
             u64::try_from(self.comms.danger_after().as_millis()).unwrap_or(u64::MAX),
         );
@@ -7063,6 +7078,56 @@ mod tests {
                 .expect("the row comes")
                 .expect("the actor holds the channel");
             assert_eq!(got, row(seq));
+        }
+        runtime.shutdown().await;
+    }
+
+    /// The clock thresholds an administrator sets are the ones the next tick
+    /// judges by.
+    #[tokio::test]
+    async fn the_clock_tolerance_set_while_running_is_what_the_tick_judges_by() {
+        use crate::readiness::ClockLevel;
+
+        let robot = Uuid::new_v4();
+        let port = AnnouncingPort::new(robot, Arc::new(Mutex::new(Vec::new())));
+        let states = port.senders.0.clone();
+        let mut runtime = runtime();
+        let tolerance = runtime.clock_tolerance_config();
+        runtime.register_robot(RobotSession::new(Box::new(port)));
+
+        for (warn_ms, error_ms, level) in [
+            (10_000, 20_000, ClockLevel::Ok),
+            (500, 2_000, ClockLevel::Error),
+        ] {
+            tolerance.apply(warn_ms, error_ms).unwrap();
+            let mut judged = None;
+            for _ in 0..10 {
+                let mut state = probe_fleet_interface::RobotStateUpdated::new(
+                    robot,
+                    0.0,
+                    0.0,
+                    0.0,
+                    probe_fleet_interface::RobotRunState::Idle,
+                );
+                let now = std::time::SystemTime::UNIX_EPOCH.elapsed().unwrap();
+                state.handover.wall_clock_ms =
+                    Some(i64::try_from(now.as_millis()).unwrap() + 3_000);
+                states.send(state).unwrap();
+                tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS + 10)).await;
+                runtime.tick().await;
+                judged = runtime
+                    .readiness_of(robot)
+                    .and_then(|r| r.clock)
+                    .map(|c| c.level);
+                if judged == Some(level) {
+                    break;
+                }
+            }
+            assert_eq!(
+                judged,
+                Some(level),
+                "a clock 3 s ahead under {warn_ms} / {error_ms} ms"
+            );
         }
         runtime.shutdown().await;
     }
