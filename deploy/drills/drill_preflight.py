@@ -127,25 +127,38 @@ def ports(report: Report) -> bool:
 
 
 def solutions(report: Report, wanted: str) -> None:
+    """Whether `wanted` can run on this host's fleet install, named by its live solution.
+
+    Every redraw retires the solution it replaces under the same name, so the name
+    alone picks among many; a retired one cannot start again (the Solution answers
+    409), and a draft is one a redraw left part way, which the seed goes on from.
+    """
     host = socket.gethostname()
     rows = sql("probe-postgres", "probe_solution",
-               "SELECT s.id, s.name, s.state, s.fleet_sw_instance_id FROM solutions s "
+               "SELECT s.id, s.name, s.state, s.fleet_sw_instance_id, s.lifecycle FROM solutions s "
                "JOIN sw_instances i ON i.id = s.fleet_sw_instance_id "
                f"WHERE upper(i.host_name) = upper('{host}') ORDER BY s.name")
     if rows is None:
         report.warn("solutions unread", "is probe-postgres up?")
         return
-    mine = [r for r in rows if r[1] == wanted]
-    if not mine:
+    named = [r for r in rows if r[1] == wanted]
+    if not named:
         report.stop(f"no solution {wanted} with a fleet install on {host}",
                     "seed it (deploy/seed-protocol-port.ps1) or name the drill's solution with --solution")
         return
-    sid, _, state, install = mine[0]
+    live = [r for r in named if r[4] == "live"]
+    if not live:
+        kinds = sorted({r[4] for r in named})
+        report.stop(f"no live {wanted} ({len(named)} of the name, {', '.join(kinds)})",
+                    "once the stack is up, seed it again (deploy/seed-protocol-port.ps1 -Redraw with the "
+                    "drill's switches): it promotes a new one, and a stack started before must start again")
+        return
+    sid, _, state, install, _ = live[0]
     running = [r for r in rows if r[2].startswith("Running") or r[2] == "Stopping"]
     if len({r[3] for r in rows}) > 1:
         report.warn(f"{len({r[3] for r in rows})} fleet installs on {host}: a fleet that names none is refused",
                     f"start the stack with -SwInstanceId {install}")
-    for other_id, name, other_state, _ in running:
+    for other_id, name, other_state, _, _ in running:
         if name == wanted:
             continue
         if other_state == "Stopping":
