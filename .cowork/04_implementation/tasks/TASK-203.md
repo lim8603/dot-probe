@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#439) — S0 · S1 · S3 Done · S2 Done(시계 문턱 관제 옵션 `b47722a8` · 짐 = TASK-205 S3) · 리뷰 003 Done · S5 의 걸린 비상정지 표시 · 해제 Done `dffa47df`(Lux #441 · 리뷰 2026-11-11 U1)** · S4 Done #478(TASK-202 S4 와 함께 `e6084f63`) · 남음 = S2 측위 사유(§S2 ⏳ · `readiness.rs` 에 없음) → S5 나머지(투입 조건 = 관제 계약 Done #531 `e87cace3` · `d8c97c13` · 화면 = Lux `92ffee1e` #530 · 「판정 안 함」 후속 = Lux · 프로토콜 라벨) → S6 드릴(Pulse · 장면 ① – ③ PASS · ② = merge `5fb420be` #531) · 로봇 쪽 투입 사유 표시 Done `e73bb0b1`(#529) · 문서 |
+| 상태 | **In Progress (#439) — S0 · S1 · S3 Done · S2 Done(시계 문턱 관제 옵션 `b47722a8` · 측위 사유 `e821880b` · 짐 = TASK-205 S3) · 리뷰 003 Done · S5 의 걸린 비상정지 표시 · 해제 Done `dffa47df`(Lux #441 · 리뷰 2026-11-11 U1)** · S4 Done #478(TASK-202 S4 와 함께 `e6084f63`) · 남음 = S5 나머지(투입 조건 = 관제 계약 Done #531 `e87cace3` · `d8c97c13` · 화면 = Lux `92ffee1e` #530 · 「판정 안 함」 후속 = Lux · 프로토콜 라벨) → S6 드릴(Pulse · 장면 ① – ③ PASS · ② = merge `5fb420be` #531) · 로봇 쪽 투입 사유 표시 Done `e73bb0b1`(#529) · 문서 |
 | 담당 | Forge + Lux + Sage · 로봇 쪽 = Pulse |
 | Milestone | MS-005 |
 | Intent | INT-003 · INT-004 |
@@ -40,7 +40,7 @@
     - 시간 = 프레임 수신 순간의 관제 벽시계와의 차 · 문턱 기본 1 s / 5 s · 오류 = 한 프레임에 투입 불가 · 알람 `robot_clock_off` 는 두 프레임 연속(경고 Caution · 오류 Warning) · 오프셋 = 세션이 프레임마다 관제 호스트 오프셋을 찍고 다르면 `robot_utc_offset_mismatch`(Caution · 할당 무관).
     - 능력 = **부착물 능력만**(포트 `capability::FITTED`) 대조 — 로봇은 장착한 것만 신고하고 로스터에는 소프트웨어 · 채널 능력도 있다. 빠진 능력이 필요한 일만 그 로봇에서 제외(접수 판정은 로스터 그대로 = 주문은 기다린다) · `robot_capability_missing`.
   - ✅ **짐** — ADR-037 은 받기로 끝나는 주문을 허용한다 → 관제가 주문 사이 짐을 기억해야 판정이 선다. Master #275 「단위동작을 열어 준다」 → ADR-035 Amendment 2 · **TASK-205 S3**(`71c648c4` 판정 · `payload_mismatch` 사유 · 알람) · S4(`5116aed8` 원장 · 사람의 확인) · #279 콘솔(팝업 「짐」 · 확인 대화) 로 닫힘. ADR-088 D2 짐 행 정정(#279).
-  - ⏳ **측위 사유**(#291 주인 정하기) — ADR-088 D2 「측위 안 됨 = 투입 불가 + 사유」가 `servers/fleet/src/readiness.rs` 사유 목록에 없다(`snapshot.rs` 도). 시계 문턱과 함께.
+  - ✅ **측위 사유**(#531 `e821880b`) — 위치를 모른다고 알리는 로봇(`localized = false`)은 로봇 상태 사유 `not_localized` 로 투입 불가(`snapshot.rs` · 작업을 막는 알람이 있으면 그 사유가 먼저 · 첫 보고 전은 판정하지 않음). 전부터 경로를 세울 수 없어 일은 안 갔고, 이제 사유가 보인다. 화면 낱말 = Lux.
   - ✅ **시계 문턱 관제 옵션**(#531 `b47722a8`) — `GET` / `PUT /config/clock-tolerance`(`warn_ms` · `error_ms` · 100 – 3600000 · warn ≤ error · 관리자 이상) · 관제 DB 저장 · 다음 틱 적용 · 재기동 · 이중화 인수 때 되살림 · 기본 = 솔루션 허용 오차(1 s / 5 s) · `interface_contract.md` §4.7. 콘솔 설정 칸 = Lux.
 - 시도 번호: 사람이 재개할 때마다 올림 · 지난 번호의 보고 버림(리뷰 R3 초안 시나리오를 시험으로).
 - 섞인 버전: 신고 없는 로봇 = 「인계 없는 로봇」 · 연결마다 경고 한 번 · 로봇이 알려야 하는 항목은 판정하지 않음.
