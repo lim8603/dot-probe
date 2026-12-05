@@ -9,7 +9,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from git_guard import WASM_HASH, edited_requests, stale_wasm, unguarded_check_before_commit  # noqa: E402
+from git_guard import WASM_HASH, edited_requests, runs_prettier, stale_wasm, unguarded_check_before_commit  # noqa: E402
 
 
 class CheckBeforeCommit(unittest.TestCase):
@@ -71,6 +71,30 @@ class WasmRebuiltWithItsKernel(unittest.TestCase):
         self.assertEqual(stale_wasm([self.SRC, WASM_HASH], "git commit -m x"), [])
         self.assertEqual(stale_wasm(["servers/fleet/src/drive_shadow.rs"], "git commit -m x"), [])
         self.assertEqual(stale_wasm(["core/probe-robot/src/x.rs"], "git commit -m x"), [])
+
+
+class NoPrettier(unittest.TestCase):
+    def test_a_prettier_run_is_refused_however_it_is_started(self):
+        for cmd in (
+            "npx prettier --write src/a.ts",
+            "cd client && npx prettier --write src/a.ts",
+            "npx --yes prettier --check .",
+            "npm exec prettier -- --write x.ts",
+            "pnpm dlx prettier --write x.ts",
+            "yarn dlx prettier --write x.ts",
+            "npx tsc -b; npx prettier -w x.ts",
+        ):
+            self.assertTrue(runs_prettier(cmd), cmd)
+
+    def test_a_mention_or_another_tool_is_not(self):
+        for cmd in (
+            "npx eslint src",
+            "npx tsc -b --noEmit",
+            "grep -rn prettier client/package.json",
+            'git commit -m "do not run npx prettier"',
+            "echo 'npx prettier is refused'",
+        ):
+            self.assertFalse(runs_prettier(cmd), cmd)
 
 
 if __name__ == "__main__":

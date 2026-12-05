@@ -117,6 +117,8 @@ const STOOD = STOOD_ROBOT?.serial ?? WORKING;
 const STOOD_ID = STOOD_ROBOT?.id ?? '11111111-1111-1111-1111-111111111111';
 /** A robot the fleet keeps from new work by a finding rather than by its own state. */
 const HELD_ROBOT = FOCUS.find((r) => r.intake) ?? { serial: 'E2E-AMR-004', id: '44444444-4444-4444-4444-444444444444' };
+/** An idle robot the fleet judges on every item and finds all met. */
+const IDLE = FOCUS.find((r) => r.status === 'Ready' && !r.intake)?.serial ?? 'E2E-AMR-003';
 
 /**
  * Puts the site's fleet install back as it was before the shot; set while a shot has it moved.
@@ -295,7 +297,8 @@ const SHOTS: Shot[] = [
     fleet: true,
     steps: ['[data-chip="robot"]', `[role="option"]:has-text("${STOOD}")`, { zoomBeside: STOOD_ID }],
   },
-  // Intake: a robot held back lists every item with the reasons in view; one all met folds it away.
+  // Intake: a robot held back lists every item with the reasons in view; a working robot, whose
+  // payload is not judged, and an idle one all met fold it away.
   {
     id: 'fleet-intake-held',
     group: 'fleet',
@@ -304,13 +307,25 @@ const SHOTS: Shot[] = [
     steps: ['[data-chip="robot"]', `[role="option"]:has-text("${HELD_ROBOT.serial}")`, { zoomBeside: HELD_ROBOT.id }],
   },
   {
-    id: 'fleet-intake-met',
+    id: 'fleet-intake-unjudged',
     group: 'fleet',
     path: '/fleet',
     fleet: true,
     steps: [
       '[data-chip="robot"]',
       `[role="option"]:has-text("${WORKING}")`,
+      '[data-popup-details]',
+      '[data-popup-intake] [aria-expanded]',
+    ],
+  },
+  {
+    id: 'fleet-intake-met',
+    group: 'fleet',
+    path: '/fleet',
+    fleet: true,
+    steps: [
+      '[data-chip="robot"]',
+      `[role="option"]:has-text("${IDLE}")`,
       '[data-popup-details]',
       '[data-popup-intake] [aria-expanded]',
     ],

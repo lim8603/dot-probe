@@ -28,7 +28,7 @@ describe('intakeView', () => {
     expect(rowOf(view, 'contract').state).toBe('met');
   });
 
-  it('does not judge the contract or the fitted capabilities of a robot that announced nothing', () => {
+  it('draws as not judged exactly the items the fleet lists, whatever the contract version', () => {
     const view = intakeView({
       refused: ['payload_mismatch'],
       missing_capabilities: [],
@@ -39,6 +39,51 @@ describe('intakeView', () => {
     expect(rowOf(view, 'capabilities').state).toBe('notJudged');
     expect(rowOf(view, 'payload').state).toBe('unmet');
     expect(rowOf(view, 'layout').state).toBe('met');
+
+    // An announced robot whose clock and payload the fleet has no input for is not met on them.
+    const working = intakeView({ refused: [], missing_capabilities: [], not_judged: ['clock', 'payload'], contract_version: 7 });
+    expect(rowOf(working, 'clock').state).toBe('notJudged');
+    expect(rowOf(working, 'payload').state).toBe('notJudged');
+    expect(rowOf(working, 'contract').state).toBe('met');
+
+    // No announcement but nothing listed: the version alone does not make an item not judged.
+    const silent = intakeView({ refused: [], missing_capabilities: [], not_judged: [], contract_version: null });
+    expect(silent.rows.every((r) => r.state === 'met')).toBe(true);
+  });
+
+  it('lets a finding win over not judged on the same item', () => {
+    const view = intakeView({
+      refused: ['layout_mismatch'],
+      missing_capabilities: ['lift'],
+      not_judged: ['layout', 'capabilities'],
+      contract_version: 7,
+    });
+    expect(rowOf(view, 'layout')).toMatchObject({ state: 'unmet', reason: 'layout_mismatch' });
+    expect(rowOf(view, 'capabilities')).toMatchObject({ state: 'unmet', capabilities: ['lift'] });
+  });
+
+  it('does not call a robot with items not judged all met, and says when nothing is judged yet', () => {
+    const some = intakeView({ refused: [], missing_capabilities: [], not_judged: ['payload'], contract_version: 7 });
+    expect(some.headline).toBe('unjudged');
+    expect(some.nothingJudged).toBe(false);
+    const none = intakeView({
+      refused: [],
+      missing_capabilities: [],
+      not_judged: ['contract', 'layout', 'clock', 'payload', 'capabilities'],
+      contract_version: null,
+    });
+    expect(none.headline).toBe('unjudged');
+    expect(none.nothingJudged).toBe(true);
+    // A refusal still leads the header.
+    const held = intakeView({ refused: ['silent'], missing_capabilities: [], not_judged: ['payload'], contract_version: 7 });
+    expect(held.headline).toBe('refused');
+  });
+
+  it('reads a frame from before the list existed as judging every item', () => {
+    const view = intakeView({ refused: [], missing_capabilities: [], contract_version: 7 } as unknown as Parameters<
+      typeof intakeView
+    >[0]);
+    expect(view.headline).toBe('met');
   });
 
   it('keeps the robot in work when only fitted capabilities are missing, naming them', () => {
@@ -68,7 +113,9 @@ describe('intake words', () => {
         'intake.title',
         'intake.unknownReason',
         'intake.capabilitiesMissing',
-        ...['met', 'refused', 'partial'].map((h) => `intake.headline.${h}`),
+        'intake.nothingJudged',
+        ...['met', 'refused', 'partial', 'unjudged'].map((h) => `intake.headline.${h}`),
+        ...['contract', 'layout', 'clock', 'payload', 'capabilities'].map((item) => `intake.notJudgedWhy.${item}`),
         ...['met', 'unmet', 'notJudged'].map((s) => `intake.state.${s}`),
         ...INTAKE_ITEMS.map((item) => `intake.item.${item}`),
         ...ROBOT_REASONS.map((r) => `intake.reason.${r}`),

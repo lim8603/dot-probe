@@ -646,7 +646,8 @@
     "headline": {
       "met": "全部满足",
       "refused": "不接新任务",
-      "partial": "部分任务排除"
+      "partial": "部分任务排除",
+      "unjudged": "部分未判定"
     },
     "state": {
       "met": "满足",
@@ -676,7 +677,14 @@
     },
     "contractVersion": "v{{version}}",
     "capabilitiesMissing": "未申报：{{list}} · 仅排除需要该能力的任务",
-    "notAnnounced": "机器人未申报，不判定",
+    "notJudgedWhy": {
+      "contract": "机器人未申报，不判定",
+      "layout": "管控或机器人没有布局，不判定",
+      "clock": "机器人未报告时间，不判定",
+      "payload": "没有可读的载货传感器或正在作业，不判定",
+      "capabilities": "机器人未申报，不判定"
+    },
+    "nothingJudged": "尚无可判定的输入，所有项目均未判定",
     "unknownReason": "未知原因"
   },
   "selfCheck": {

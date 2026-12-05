@@ -14,6 +14,9 @@ tree: a request is written once (`.cowork/members/sage/requests/README.md`),
 because the review clone may have taken it already; a change goes in a new one.
 A commit that carries a wasm kernel crate's sources without the client's module
 rebuilt (its source hash) is refused: the next gate's vitest would fail.
+A prettier run is refused: the project has no prettier configuration, so the
+tool falls back to its defaults and rewrites whole files the project formats
+otherwise (eslint and the existing layout are the formatting rules).
 """
 
 import json
@@ -41,6 +44,10 @@ CHECK = re.compile(
     r"|\bgates\.py\b|\bpytest\b"
     r"|\b(?:npx|pnpm|yarn)\s+(?:tsc|eslint|vitest|playwright)\b"
     r"|\bnpm\s+(?:test|run\s+(?:test|lint|typecheck|e2e)\w*)\b"
+)
+# A package runner starting prettier, in command position; runner flags may come first.
+PRETTIER = re.compile(
+    r"(?:^|[;&|(]\s*|\n\s*)(?:npx|npm\s+exec|pnpm\s+(?:dlx|exec)|yarn(?:\s+dlx)?)\s+(?:-\S+\s+)*prettier\b"
 )
 GIT_COMMIT = re.compile(r"^\s*(?:\(\s*)?git\s+(?:-C\s+\S+\s+)?commit\b")
 REQUESTS = ".cowork/members/sage/requests/"
@@ -124,6 +131,11 @@ def emit(decision=None, reason=None, context=None):
     sys.stdout.write(json.dumps({"hookSpecificOutput": out}))
 
 
+def runs_prettier(cmd):
+    """Return whether the command starts prettier; quoted text (messages, echoes) does not count."""
+    return bool(PRETTIER.search(QUOTED.sub("''", cmd)))
+
+
 def push_context(cwd):
     subject = git(cwd, "log", "-1", "--format=%s")
     body = git(cwd, "log", "-1", "--format=%b")
@@ -151,6 +163,13 @@ def main():
     # Heredoc bodies are data (commit messages, file contents), not commands.
     cmd = HEREDOC.sub("<<HEREDOC", (data.get("tool_input") or {}).get("command") or "")
     cwd = data.get("cwd") or "."
+    if runs_prettier(cmd):
+        emit(
+            "deny",
+            "prettier 는 쓰지 않는다 - 이 저장소에는 prettier 설정이 없어 기본 설정으로 파일 전체를 다시 쓴다. "
+            "고칠 줄만 Edit 이나 바이트 치환 스크립트로 고치고, 모양은 eslint 와 주변 코드에 맞춘다.",
+        )
+        return
     if AMEND.search(cmd) or REBASE.search(cmd):
         emit(
             "deny",

@@ -33,7 +33,7 @@ export interface MockRobot {
   /** The fleet's flow cap the robot holds (m/s); `0` stands it, absent = none. */
   speedCapMps?: number;
   /** Why the fleet gives the robot no new work; absent = nothing holds it back. */
-  intake?: { refused: string[]; missing_capabilities: string[] };
+  intake?: { refused: string[]; missing_capabilities: string[]; not_judged?: string[] };
 }
 
 /** The contract version every mock robot announces. */
@@ -114,9 +114,11 @@ function frame(robots: MockRobot[]): string {
       route: [] as string[],
       speed_cap_mps: r.speedCapMps ?? null,
       // The faulted robot is refused by its E-stop; the rest take work unless their own intake says not.
+      // A robot with work under way has its payload not judged, as the fleet reads no load sensor then.
       intake: {
         refused: r.status === 'Fault' ? ['emergency_stop'] : [],
         missing_capabilities: [],
+        not_judged: r.status === 'Working' ? ['payload'] : [],
         ...r.intake,
         contract_version: CONTRACT_VERSION,
       },
