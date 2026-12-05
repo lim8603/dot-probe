@@ -38,7 +38,10 @@ enum Phase {
     Standing,
     /// Warning, with this many milliseconds left before it may start.
     Warning { left_ms: u64 },
-    /// Warned, or stood too briefly to need it: it may drive.
+    /// Warned of the start it is about to make: it may drive, and that start is
+    /// not warned again.
+    Warned,
+    /// Stood too briefly to need a warning, or on its way: it may drive.
     Cleared,
 }
 
@@ -77,7 +80,7 @@ impl StartWarning {
     /// count it down by `delta_ms`.
     pub fn hold(&mut self, delta_ms: u64) -> bool {
         match self.phase {
-            Phase::Cleared => false,
+            Phase::Cleared | Phase::Warned => false,
             Phase::Standing => {
                 if self.standstill_ms > self.config.standstill_ms && self.config.warning_ms > 0 {
                     self.phase = Phase::Warning {
@@ -97,9 +100,8 @@ impl StartWarning {
                     true
                 } else {
                     // The standstill was warned of: the start it ends is not warned
-                    // again by [`Self::sets_off`].
-                    self.phase = Phase::Cleared;
-                    self.standstill_ms = 0;
+                    // again by [`Self::sets_off`], unless the robot stands on first.
+                    self.phase = Phase::Warned;
                     false
                 }
             }
@@ -113,6 +115,13 @@ impl StartWarning {
     /// standstill. Judged only as it moves, so a long wait warns once, at its end,
     /// rather than over and over while the robot still stands.
     pub fn sets_off(&mut self) -> bool {
+        if self.phase == Phase::Warned {
+            // The start warned of: a wait for the brake after it is a standstill
+            // of its own, counted afresh.
+            self.phase = Phase::Cleared;
+            self.standstill_ms = 0;
+            return false;
+        }
         let due = matches!(self.phase, Phase::Cleared)
             && self.standstill_ms > self.config.standstill_ms
             && self.config.warning_ms > 0;
@@ -129,6 +138,17 @@ impl StartWarning {
     /// after is judged from its standstill again.
     pub fn warn_next(&mut self) {
         self.standstill_ms = u64::MAX;
+    }
+
+    /// The robot, wanting to drive, has nowhere to go this tick: at the end of what
+    /// it was let drive, or held to a speed of 0. A warning under way, or one just
+    /// given, is dropped with the start it warned of not made; the standstill goes
+    /// on, and the start is judged again from it by [`Self::sets_off`]. See ADR-079
+    /// D24.
+    pub fn held_back(&mut self) {
+        if matches!(self.phase, Phase::Warning { .. } | Phase::Warned) {
+            self.phase = Phase::Cleared;
+        }
     }
 
     /// The robot does not want to drive this tick: a pause, the operating switch off
@@ -209,6 +229,35 @@ mod tests {
         // The tick it set off on is the warning's first.
         assert_eq!(ticks_held(&mut w), 2_000 / TICK - 1);
         assert!(!w.sets_off(), "warned once");
+    }
+
+    /// A robot held back as it warns, or just after, with nowhere to go, stands on:
+    /// the warning is dropped, the standstill is not cut short, and the start it
+    /// makes later is warned again. Moving on at once after the warning is no
+    /// second warning, nor is a wait for the brake after it.
+    #[test]
+    fn a_warning_the_robot_stands_on_through_is_given_again() {
+        let mut w = StartWarning::new(StartWarningConfig::default());
+        assert!(w.hold(TICK));
+        w.held_back();
+        assert!(!w.is_warning(), "dropped");
+        assert!(!w.hold(TICK), "standing on, no warning");
+        w.observe(true, TICK);
+        assert!(w.sets_off(), "warned as it moves");
+
+        ticks_held(&mut w);
+        w.held_back();
+        for _ in 0..20 {
+            w.observe(true, TICK);
+        }
+        assert!(w.sets_off(), "the warning it stood through is given again");
+
+        ticks_held(&mut w);
+        assert!(!w.sets_off(), "the start warned of");
+        for _ in 0..20 {
+            w.observe(true, TICK);
+        }
+        assert!(!w.sets_off(), "a wait for the brake is a short stand");
     }
 
     #[test]
