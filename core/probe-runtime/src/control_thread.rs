@@ -92,6 +92,10 @@ pub enum ControlCommand {
     /// took as its `take`-th, or lift the cap where it is `None`. See
     /// [`probe_robot::RobotRuntime::set_fleet_speed_cap`].
     SpeedCap { take: u64, cap_mmps: Option<u32> },
+    /// The fleet task the robot took as its `take`-th ended: lift its flow cap,
+    /// unless the cap held is a later take's. See
+    /// [`probe_robot::RobotRuntime::end_fleet_speed_cap`].
+    SpeedCapEnd { take: u64 },
     /// Emergency stop. [`crate::async_bridge::AsyncHandle::send`] raises it on
     /// the safety inputs before queueing, so a full queue cannot hold it back.
     EmergencyStop,
@@ -1201,6 +1205,7 @@ fn handle_command(
         }
         ControlCommand::ReleasePath { task_id, count } => runtime.release_path(task_id, count),
         ControlCommand::SpeedCap { take, cap_mmps } => runtime.set_fleet_speed_cap(take, cap_mmps),
+        ControlCommand::SpeedCapEnd { take } => runtime.end_fleet_speed_cap(take),
         ControlCommand::EmergencyStop => {
             // Already raised when it came through the async handle.
             if !safety_inputs.is_estop_requested() {

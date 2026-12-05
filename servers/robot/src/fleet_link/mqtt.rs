@@ -1690,16 +1690,14 @@ pub(super) async fn watch_path(
     }
 }
 
-/// The runtime command that lifts the flow cap as take `run` ends, numbered as
-/// the next take's. A cap the link took for `run` before it ended can reach the
-/// runtime after this lift, its cap order queued behind it; the runtime refuses
-/// a cap of a take before the one it holds, so that cap never slows the next
-/// take, which the link numbers on from `run`.
+/// The runtime command that lifts the flow cap as take `run` ends. A cap the
+/// link took for `run` before it ended can reach the runtime after this lift,
+/// its cap order queued behind it, and is refused there. The lift itself can
+/// come late too: a take left on an emergency stop ends at the link before its
+/// route worker does, and the next take's cap may reach the runtime first, which
+/// the lift then leaves in place.
 pub(super) const fn take_end_lift(run: Run) -> ControlCommand {
-    ControlCommand::SpeedCap {
-        take: run.number + 1,
-        cap_mmps: None,
-    }
+    ControlCommand::SpeedCapEnd { take: run.number }
 }
 
 /// The level a task that ended with `error` is logged at: a cancel the fleet asked

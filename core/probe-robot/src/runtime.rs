@@ -1251,10 +1251,10 @@ impl RobotRuntime {
 
     /// Holds the robot's speed along its path to at most `cap_mmps` (mm/s) for
     /// the fleet task it took as its `take`-th, or lifts the cap where it is
-    /// `None`. The fleet lifts it, or the task's end does: the robot never lets a
-    /// cap go on its own, on a lost link or an old cap, since a cap only slows
-    /// it. A cap for an earlier take than the one held is dropped, so the end of
-    /// a task that comes late cannot lift the next task's cap.
+    /// `None`. The fleet lifts it, or the task's end does
+    /// ([`Self::end_fleet_speed_cap`]): the robot never lets a cap go on its own,
+    /// on a lost link or an old cap, since a cap only slows it. A cap for an
+    /// earlier take than the one held is dropped.
     ///
     /// A cap below the profile's least speed, which the robot cannot hold
     /// steadily, reads as 0: the robot slows to a stand on its path, keeping its
@@ -1271,6 +1271,18 @@ impl RobotRuntime {
             if mps >= floor && mps > 0.0 { mps } else { 0.0 }
         });
         self.fleet_cap = (take, cap);
+    }
+
+    /// Lifts the flow cap as the robot's `take`-th fleet task ends, and refuses a
+    /// cap of that take arriving after. A cap of a later take already held is
+    /// kept: the end of a task can reach the runtime after the next task's cap
+    /// when the task was left before its route worker ended, as on an emergency
+    /// stop.
+    pub fn end_fleet_speed_cap(&mut self, take: u64) {
+        if self.fleet_cap.0 > take {
+            return;
+        }
+        self.fleet_cap = (take.saturating_add(1), None);
     }
 
     /// The fleet's flow cap the robot drives by, m/s; infinite without one.
@@ -5022,6 +5034,54 @@ mod tests {
             }
             assert_eq!(saw_warning, warned, "after a {pause_ms} ms pause");
             assert!(!rt.current_velocity().is_stopped(), "under way again");
+        }
+    }
+
+    /// A start warned of, its brake still held, and stood again before the wheels
+    /// turn, held to a speed of 0 or paused, never ended the standstill it warned
+    /// of: let go after a brief stand, it warns again before it asks for the brake.
+    #[test]
+    fn a_warned_start_stood_again_before_the_brake_lets_go_warns_again() {
+        use probe_device::IndicatorMode;
+
+        let mut danger = ActiveAlarms::NONE;
+        danger.raise(codes::BMS_COMMUNICATION_LOST);
+        for paused in [false, true] {
+            let mut rt = warned_runtime();
+            rt.set_brake_report(Some(false));
+            go(&mut rt);
+            drive(&mut rt, &ActiveAlarms::NONE, 2_200);
+            assert_ne!(rt.indicator_mode(), IndicatorMode::StartWarning, "warned");
+            assert!(
+                rt.wants_brake_released(),
+                "past the warning it asks for the brake"
+            );
+            assert!(rt.x().abs() < 1e-9, "the brake held it");
+
+            if paused {
+                drive(&mut rt, &danger, 500);
+            } else {
+                rt.set_fleet_speed_cap(1, Some(0));
+                drive(&mut rt, &ActiveAlarms::NONE, 500);
+                rt.set_fleet_speed_cap(1, None);
+            }
+            rt.set_brake_report(Some(true));
+            let mut warned = false;
+            for _ in 0..400 {
+                drive(&mut rt, &ActiveAlarms::NONE, 20);
+                if rt.indicator_mode() == IndicatorMode::StartWarning {
+                    warned = true;
+                    assert!(!rt.wants_brake_released(), "held through the warning");
+                }
+                if !rt.current_velocity().is_stopped() {
+                    break;
+                }
+            }
+            assert!(warned, "warned again (paused {paused})");
+            assert!(
+                !rt.current_velocity().is_stopped(),
+                "under way (paused {paused})"
+            );
         }
     }
 
