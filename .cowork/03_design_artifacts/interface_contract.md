@@ -869,6 +869,18 @@ conduit 은 VDA5050 이 아닌 Probe 의 공개 로봇 채널(L0)이다. **정�
 
 섞인 버전이 없어지면(첫 실현장 전) 「레이아웃을 모르는 로봇」 갈래를 걷는다(ADR-087 D7).
 
+**인계의 섞인 버전**(ADR-088 D7)
+
+인계는 계약 판이 아니라 **로봇이 출생 신고(`announce`)를 하느냐**로 가른다.
+
+| 조합 | 동작 |
+|------|------|
+| **신고하지 않는 로봇 + 새 관제**(옛 로봇 · stub · VDA5050 매퍼) | 「인계 없는 로봇」. 관제는 인계를 보내지 않고 상태 프레임만으로 운영한다. 연결마다 한 번 관제 로그에 경고(「the robot does not announce itself: it runs without a handover」 · `servers/fleet/src/robot_handover.rs` `warn_unannounced`)를 남긴다. 신고가 있어야 판정하는 계약 판 · 부착물 능력은 판정하지 않고(`not_judged` 에 `contract` · `capabilities` · `contract_version = null`), 상태 프레임에 없는 칸(레이아웃 칸 · 로봇 시각)도 판정하지 않는다. `no_handover` 사유는 서지 않는다 |
+| **신고하는 로봇 + 새 관제, 인계 전** | 신고를 받고 그 부팅의 인계가 닿기 전까지 `no_handover` 로 새 일에서 뺀다. 같은 부팅의 로봇이 인계를 받았다고 보고하지 않으면 관제는 5 s 마다 다시 보낸다(`RESEND_AFTER_MS`) |
+| **신고하는 새 로봇 + 옛 관제**(인계를 보내지 않음) | 로봇은 그 부팅의 인계를 받기 전까지 **모든** 디스패치를 `DispatchAck.reason = "no_handover"` 로 거절한다(`servers/robot/src/fleet_link.rs` `job`). 주행이 없는 태스크도 거절한다 — 인계가 싣는 걸린 비상정지 · 설정 · 레이아웃을 모른 채 일하지 않는다 |
+
+신고하지 않는 로봇의 갈래도 첫 실현장 전에 걷는다(ADR-088 D7).
+
 ### 4.8 conduit — 경로 창 · 흐름 상한 인터럽트 (ADR-103)
 
 정본은 `conduit.proto` 다. 두 인터럽트 모두 **관제가 로봇의 답(`InterruptAck`)을 기다리지 않는다** — 로봇이 상태 프레임에 쥔 것을 메아리로 싣고, 관제는 그것이 모자라거나 낡았으면 최신 것을 다시 보낸다(MQTT 가 잃거나 겹쳐 보내도 해가 없다). 계약 판 = `RobotAnnounce.contract_version` · 상수 = `ports/probe-fleet-interface/src/handover.rs`.
