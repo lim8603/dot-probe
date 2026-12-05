@@ -249,6 +249,12 @@ export interface FleetState {
    * browser (exact on the same host). Negative values fold to 0.
    */
   latencyMs: number | null;
+  /**
+   * `performance.now()` of the last frame, or of the socket opening before any frame: when the fleet
+   * was last heard on an open socket. Monotonic, so a wall-clock step cannot fake or hide a
+   * silence. `null` while the socket is not open.
+   */
+  heardAtMono: number | null;
   /** Unified timeline, newest first. */
   timeline: FleetEvent[];
   /** Missions in progress, replaced by the server's full list every frame (state, not events). */
@@ -313,6 +319,7 @@ const initialState: FleetState = {
   simTimeMs: null,
   wallTimeMs: null,
   latencyMs: null,
+  heardAtMono: null,
   timeline: [],
   missions: [],
   orders: [],
@@ -338,12 +345,13 @@ const fleetSlice = createSlice({
     fleetUpdateReceived: {
       // The receive time is taken outside the reducer (in prepare) so the reducer stays pure.
       prepare(update: FleetUpdate) {
-        return { payload: update, meta: { receivedAt: Date.now() } };
+        return { payload: update, meta: { receivedAt: Date.now(), receivedMono: performance.now() } };
       },
-      reducer(state, action: PayloadAction<FleetUpdate, string, { receivedAt: number }>) {
+      reducer(state, action: PayloadAction<FleetUpdate, string, { receivedAt: number; receivedMono: number }>) {
         const { sim_time_ms, robots, events, missions } = action.payload;
         const base: FleetState = isDraft(state) ? original(state)! : state;
         state.awaitingFirstFrame = false;
+        state.heardAtMono = action.meta.receivedMono;
         if (typeof sim_time_ms === 'number') state.simTimeMs = sim_time_ms;
         // Older server frames may lack it; the sim clock is the fallback.
         if (typeof action.payload.wall_time_ms === 'number' && action.payload.wall_time_ms > 0) {
@@ -474,10 +482,16 @@ const fleetSlice = createSlice({
       }
     },
 
-    connectionStatusChanged(state, action: PayloadAction<ConnectionStatus>) {
-      state.connectionStatus = action.payload;
-      // The latency of a dropped connection is not a fact; the status bar must not keep showing a stale value.
-      if (action.payload !== 'connected') state.latencyMs = null;
+    connectionStatusChanged: {
+      prepare(status: ConnectionStatus) {
+        return { payload: status, meta: { atMono: performance.now() } };
+      },
+      reducer(state, action: PayloadAction<ConnectionStatus, string, { atMono: number }>) {
+        state.connectionStatus = action.payload;
+        // The latency of a dropped connection is not a fact; the status bar must not keep showing a stale value.
+        if (action.payload !== 'connected') state.latencyMs = null;
+        state.heardAtMono = action.payload === 'connected' ? action.meta.atMono : null;
+      },
     },
 
     fleetReached(state, action: PayloadAction<string>) {

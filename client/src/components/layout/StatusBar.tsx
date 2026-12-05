@@ -3,6 +3,7 @@ import { Box, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import { useAppSelector } from '../../app/hooks';
 import { robotsSelectors } from '../../features/fleet/fleetSlice';
+import { useFleetSilence } from '../../features/fleet/fleetSilence';
 
 /** Formats `15:42 KST`: local time plus the time zone abbreviation. */
 function clockLabel(now: Date): string {
@@ -33,6 +34,8 @@ export default function StatusBar() {
   const { t } = useTranslation();
   const connectionStatus = useAppSelector((s) => s.fleet.connectionStatus);
   const latencyMs = useAppSelector((s) => s.fleet.latencyMs);
+  // The last frame's latency stands for nothing once the fleet has gone quiet.
+  const silent = useFleetSilence() !== null;
   const robots = useAppSelector(robotsSelectors.selectAll);
   // A fleet serving another solution sends robots that are not the floor's; the fleet screen covers them.
   const servedElsewhere = useAppSelector((s) => s.fleet.servedElsewhere);
@@ -71,8 +74,8 @@ export default function StatusBar() {
       )}
       <Box sx={{ flexGrow: 1 }} />
       {live && latencyMs !== null && (
-        <Typography variant="caption" color="text.secondary" sx={{ fontVariantNumeric: 'tabular-nums' }}>
-          {t('status.latency', { ms: latencyMs })}
+        <Typography variant="caption" color="text.secondary" sx={{ fontVariantNumeric: 'tabular-nums' }} data-testid="status-latency">
+          {silent ? t('status.latencyUnknown') : t('status.latency', { ms: latencyMs })}
         </Typography>
       )}
       <Typography variant="caption" color="text.secondary" sx={{ fontVariantNumeric: 'tabular-nums' }}>

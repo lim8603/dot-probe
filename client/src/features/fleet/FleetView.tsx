@@ -122,6 +122,7 @@ import { fetchRobotDriveLimits } from './driveLimitsLive';
 import { robotFromLive, type ConnectionStatus, type Pose, type Robot, type TimelineThroughput } from './fleetTypes';
 import { fs } from '../../theme/tokens';
 import { CRASH_LOOP_STATE, useCrashLoops } from './crashLoops';
+import { useFleetSilence } from './fleetSilence';
 import { SOFTWARE_PATH, type SoftwareLink } from '../master/softwareScope';
 
 /** Track length, ms, until the recording says how long it keeps. */
@@ -1225,18 +1226,22 @@ export default function FleetView() {
   }, [coveredElsewhere, dispatch]);
   // Connection line: a floor switch and an unknown console address come before the socket's state.
   // A floor served as it should be has no line: the picker's live chip already says so, and a line
-  // that is always there stops being read. Anything short of that keeps the line.
+  // that is always there stops being read. Anything short of that keeps the line. A fleet quiet on an
+  // open socket comes before what its REST reads said: those reads stopped answering with it.
   const liveName = live?.name ?? '';
+  const silentMs = useFleetSilence();
+  const silentS = silentMs === null ? null : Math.floor(silentMs / 1000);
   const connection = useMemo(() => {
     if (switching) return { dot: CONN_DOT.connecting, text: t('live.switching', { name: liveName }) };
     if (consoleKey === '') return { dot: CONN_DOT.disconnected, text: t('live.consoleUnknown', { name: liveName }) };
+    if (silentS !== null) return { dot: 'error.main', text: t('live.fleetSilent', { s: silentS }) };
     if (elsewhere) return { dot: 'warning.main', text: t('live.servingOtherShort') };
     if (fleetStopping) return { dot: 'warning.main', text: t('live.stopping') };
     if (fleetNotTaking === 'awaiting') return { dot: 'warning.main', text: t('live.awaitingHandover') };
     if (fleetNotTaking === 'standby') return { dot: 'warning.main', text: t('live.standby') };
     if (connectionStatus === 'connected') return null;
     return { dot: CONN_DOT[connectionStatus], text: t(`connection.${connectionStatus}`, { ns: 'common' }) };
-  }, [switching, consoleKey, elsewhere, fleetStopping, fleetNotTaking, connectionStatus, liveName, t]);
+  }, [switching, consoleKey, silentS, elsewhere, fleetStopping, fleetNotTaking, connectionStatus, liveName, t]);
   // A floor's count in the floor list: the visible floor's from its socket frames, the others' from
   // their fleets' `/status`; null shows nothing.
   const visibleLiveAlarms =

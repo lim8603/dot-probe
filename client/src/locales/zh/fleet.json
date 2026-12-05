@@ -57,6 +57,7 @@
     "estopReleaseLine": "解除管控的急停保持。分配与恢复将重新开始。自身处于急停的机器人须在车辆上解除后才会移动。",
     "estopReleaseFailed": "未能解除 — {{reason}}",
     "switching": "正在连接 {{name}} 管控…",
+    "fleetSilent": "管控服务器无响应 · 已 {{s}} 秒",
     "consoleUnknown": "无法读取 {{name}} 管控地址",
     "servingOther": "该管控当前正在运行其他方案",
     "servingOtherName": "运行中的方案：{{name}}",

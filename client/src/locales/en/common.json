@@ -161,6 +161,7 @@
   "status": {
     "robots": "{{online}} robots online · {{charging}} charging",
     "latency": "latency {{ms}}ms",
+    "latencyUnknown": "latency —",
     "build": "v{{version}} · {{clock}}"
   },
   "pickOrType": {

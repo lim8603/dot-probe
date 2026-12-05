@@ -161,6 +161,7 @@
   "status": {
     "robots": "로봇 {{online}}대 온라인 · {{charging}}대 충전 중",
     "latency": "지연 {{ms}}ms",
+    "latencyUnknown": "지연 —",
     "build": "v{{version}} · {{clock}}"
   },
   "pickOrType": {
