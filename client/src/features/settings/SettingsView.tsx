@@ -6,6 +6,7 @@ import {
   Button,
   Divider,
   List,
+  ListItem,
   ListItemButton,
   Paper,
   Stack,
@@ -162,41 +163,42 @@ export default function SettingsView() {
           >
             <List disablePadding sx={{ p: 1.25, display: 'flex', flexDirection: 'column', gap: 0.25 }}>
               {SETTINGS_CATEGORIES.map((key) => (
-                <ListItemButton
-                  key={key}
-                  selected={category === key}
-                  data-settings-category={key}
-                  aria-current={category === key ? 'page' : undefined}
-                  onClick={() => setSearch(key === 'general' ? {} : { tab: key }, { replace: true })}
-                  sx={{ minHeight: 36, px: 1.25, fontSize: fs.body, fontWeight: category === key ? 600 : 500 }}
-                >
-                  <Box component="span" sx={{ flex: 1, minWidth: 0 }}>
-                    {t(`settings.category.${key}`)}
-                  </Box>
-                  {key === 'clock' && badge.worst && (
-                    <Stack
-                      component="span"
-                      direction="row"
-                      alignItems="center"
-                      spacing={0.375}
-                      data-settings-clock-badge={badge.worst}
-                      aria-label={t(`settings.category.badge.${badge.worst}`, { count: badge.count })}
-                      sx={{
-                        height: size['tag-height'],
-                        px: 0.75,
-                        borderRadius: 10,
-                        fontSize: fs.badge,
-                        fontWeight: 700,
-                        fontVariantNumeric: 'tabular-nums',
-                        bgcolor: badge.worst === 'error' ? 'error.main' : 'probe.fillWarning',
-                        color: badge.worst === 'error' ? 'error.contrastText' : 'warning.contrastText',
-                      }}
-                    >
-                      {badge.worst === 'error' ? <Cancel sx={{ fontSize: 11 }} /> : <WarningAmber sx={{ fontSize: 11 }} />}
-                      <span>{badge.count}</span>
-                    </Stack>
-                  )}
-                </ListItemButton>
+                <ListItem key={key} disablePadding>
+                  <ListItemButton
+                    selected={category === key}
+                    data-settings-category={key}
+                    aria-current={category === key ? 'page' : undefined}
+                    onClick={() => setSearch(key === 'general' ? {} : { tab: key }, { replace: true })}
+                    sx={{ minHeight: 36, px: 1.25, fontSize: fs.body, fontWeight: category === key ? 600 : 500 }}
+                  >
+                    <Box component="span" sx={{ flex: 1, minWidth: 0 }}>
+                      {t(`settings.category.${key}`)}
+                    </Box>
+                    {key === 'clock' && badge.worst && (
+                      <Stack
+                        component="span"
+                        direction="row"
+                        alignItems="center"
+                        spacing={0.375}
+                        data-settings-clock-badge={badge.worst}
+                        aria-label={t(`settings.category.badge.${badge.worst}`, { count: badge.count })}
+                        sx={{
+                          height: size['tag-height'],
+                          px: 0.75,
+                          borderRadius: 10,
+                          fontSize: fs.badge,
+                          fontWeight: 700,
+                          fontVariantNumeric: 'tabular-nums',
+                          bgcolor: badge.worst === 'error' ? 'error.main' : 'probe.fillWarning',
+                          color: badge.worst === 'error' ? 'error.contrastText' : 'warning.contrastText',
+                        }}
+                      >
+                        {badge.worst === 'error' ? <Cancel sx={{ fontSize: 11 }} /> : <WarningAmber sx={{ fontSize: 11 }} />}
+                        <span>{badge.count}</span>
+                      </Stack>
+                    )}
+                  </ListItemButton>
+                </ListItem>
               ))}
             </List>
           </Box>

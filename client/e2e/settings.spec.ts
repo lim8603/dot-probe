@@ -191,6 +191,14 @@ test('a save cut after its first clock write leaves the clock settings consisten
   }
 });
 
+test('the category list holds each category in a list item, as a list a screen reader counts', async ({ page }) => {
+  await page.goto('/settings');
+  const list = page.locator('ul:has([data-settings-category])');
+  const categories = await page.locator('[data-settings-category]').count();
+  await expect(list.locator('> li [data-settings-category]')).toHaveCount(categories);
+  await expect(list.locator('> :not(li)')).toHaveCount(0);
+});
+
 test('the time source moves with the arrow keys, as a radio group does', async ({ page }) => {
   await page.goto('/settings?tab=clock');
   const ntp = page.getByRole('radio', { name: '외부 NTP' });
