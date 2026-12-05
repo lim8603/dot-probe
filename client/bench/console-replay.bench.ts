@@ -92,7 +92,8 @@ test('console keeps up with a replayed fleet stream', async ({ page }) => {
     await page.evaluate((v) => localStorage.setItem('probe.fleet.pickedLive', v), id);
   }
   await page.goto('/fleet?perf');
-  await expect(page.getByTestId('fleet-connection')).toBeVisible();
+  // A floor served as it should be shows no connection line, so wait for the socket's frames.
+  await expect.poll(() => sent, { timeout: 30_000 }).toBeGreaterThan(0);
   await page.waitForFunction(() => 'gc' in window && '__probePerf' in window);
 
   if (FILTER) await page.locator(`[data-chip="${FILTER}"]`).click();
