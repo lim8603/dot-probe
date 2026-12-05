@@ -7752,3 +7752,8 @@ AI 핸드오프 메모에서 옮김(최근 3 세션 규칙 · 원문 그대로):
 - 다음 시작점 〔#516〕 원문(#519 마감 이관):
 
 〔#516〕 **▶ 다음 (#516 · 2026-11-30 · 300b = ① 통과 · 보호 정지 0)** — **#516 에 끝남** = 300a 보호 정지 관제 쪽 고침(ADR-105 #516 · `7a23d647`) · 리뷰 001 – 005 모두 처리 · loop 세부 측정 `1aedf992` · **ADR-111 Accepted**(되감기 메모리 방식 옵션 · 봉인 조각마다 불변 키 · 전용 `redis-rewind` · 메모리 최대 24 h · 압축 항상) · TASK-258 In Progress · **300b**(`r516-300b/judge-300b.md` · 보호 정지 0 · 충돌 0 · 작업 실패 0 · loop 넘침 8.72 % · 실판 분해 = `release_charging` 31.7 ms · `charge_signals` 18.4 · 길 비키기 15.9 · estimate p99 410). **다음** = ① 300b 판정 마감(④ 무언정지 · ⑤ `robot_charge_trip_late` 17 분류 · ② 주문 = 원장 · 도구 `run-tools/judge-515/`) ② **되감기 꼬리 원인**(300b 20:24 열린 조각 창 120 s 안 무응답 · 20:16 스트림 역압 · `fleet_rewind_tail_stalled` 1 · `read_range` 가 최신부터 거꾸로 항목마다 풀며 훑음) — 스택을 띄워 창 처리기의 파일 · 꼬리 시간을 서버 계측으로 → TASK-258 S1 → S2 ③ loop = `release_charging_for_work` · `charge_signals` · estimate 튐 → 300c ④ Lux 따라가기 카드 출발 → 목적지(Master 직접) merge 끝 = `lux/follow-from-to` · `lux/follow-port-names`(포트 노드면 포트 이름 · Master 답 = 계약 불필요) · Pulse #518 대기(일 없음) ⑤ CI 정기 = 12/1.
+
+## #528 하베스트 (2026-12-05)
+
+- my_state 참조 세션 로그 이관(최근 3 세션만 본문):
+  - [session_2026-11-30_001.md](session_logs/session_2026-11-30_001.md) (#516) — 300a 보호 정지 관제 쪽(링크 × 노드 표가 달리는 로봇 필드를 옆 여유로만) → ADR-105 #516 · `7a23d647` · 리뷰 001 – 003 처리(R1 – R3 메인 · 002 Pulse · 003 Lux) · loop 세부 측정 `1aedf992` · Master 「레디스를 쓰는 이유」 → 되감기 매체 경위 정정 · **ADR-111 Accepted**(메모리 방식 옵션 · 리뷰 004 · 005) · TASK-258 · **300b = 보호 정지 0** · 되감기 꼬리 120 s 무응답
