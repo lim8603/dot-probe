@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { components } from '../../api/types';
-import { databaseBody, holderOf, isDatabaseUrl, sameHost, standbyOf } from './fleetPairs';
+import { databaseBody, holderOf, isDatabaseUrl, rebaseDraft, sameHost, showsMask, standbyOf } from './fleetPairs';
 
 type FleetPair = components['schemas']['FleetPair'];
 
@@ -58,10 +58,42 @@ describe('isDatabaseUrl and databaseBody', () => {
     expect(isDatabaseUrl('mysql://u@h/db')).toBe(false);
   });
 
-  it('sends both hosts, an empty one cleared and a masked one as read', () => {
-    expect(databaseBody({ main: ' postgres://fleet:***@h/db ', backup: '  ' })).toEqual({
-      main: { url: 'postgres://fleet:***@h/db' },
-      backup: null,
+  it('sends only the hosts the edit changed, an emptied one as null', () => {
+    const read = { main: 'postgres://fleet:***@h/db', backup: 'postgres://fleet:***@k/db' };
+    const body = databaseBody({ main: ' postgres://fleet:new@h2/db ', backup: read.backup }, read);
+    expect(body).toEqual({ main: { url: 'postgres://fleet:new@h2/db' } });
+    expect('backup' in body).toBe(false);
+    expect(databaseBody({ main: read.main, backup: '  ' }, read)).toEqual({ backup: null });
+    // A field only padded with spaces is unchanged.
+    expect(databaseBody({ main: ` ${read.main} `, backup: read.backup }, read)).toEqual({});
+    // A host set where none was.
+    expect(databaseBody({ main: '', backup: 'postgres://x@k/db' }, { main: '', backup: '' })).toEqual({
+      backup: { url: 'postgres://x@k/db' },
     });
+  });
+});
+
+describe('showsMask', () => {
+  it('tells a masked password from one given, as the server does', () => {
+    expect(showsMask('postgres://fleet:***@h/db')).toBe(true);
+    expect(showsMask('postgres://h/db?user=fleet&password=***')).toBe(true);
+    expect(showsMask('postgres://fleet:secret@h/db')).toBe(false);
+    expect(showsMask('postgres://fleet@h/db')).toBe(false);
+    expect(showsMask('')).toBe(false);
+  });
+});
+
+describe('rebaseDraft', () => {
+  it('moves an untouched field to the value read again and keeps an edited one', () => {
+    const before = { main: 'postgres://fleet:***@h/db', backup: '' };
+    const read = { main: 'postgres://fleet:***@h3/db', backup: 'postgres://fleet:***@k/db' };
+    const edited = { main: 'postgres://fleet:***@h2/db', backup: '' };
+    expect(rebaseDraft(edited, before, read)).toEqual({
+      draft: { main: 'postgres://fleet:***@h2/db', backup: 'postgres://fleet:***@k/db' },
+      base: read,
+    });
+    // The untouched backup then reads unchanged, so the next save does not put back the empty one.
+    const { draft, base } = rebaseDraft(edited, before, read);
+    expect('backup' in databaseBody(draft, base)).toBe(false);
   });
 });

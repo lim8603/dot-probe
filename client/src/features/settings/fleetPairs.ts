@@ -46,11 +46,54 @@ export function isDatabaseUrl(value: string): boolean {
   return url === '' || url.startsWith('postgres://') || url.startsWith('postgresql://');
 }
 
+/** Both hosts' database URLs as the edit holds them; empty = none. */
+export interface PairDatabases {
+  main: string;
+  backup: string;
+}
+
 /**
- * The databases body. Both are sent, as the server clears an omitted host; an empty field clears
- * its host. A masked URL read back is sent as it is: the server keeps the stored password for it.
+ * The databases body: only the hosts whose field differs from `read`, the values the edit started
+ * from. The server keeps a host left out, so a save does not put back what another has set since
+ * the pair was read. An emptied field is `null`, which clears its host. A masked URL is sent as it
+ * is: the server keeps the stored password when the URL is the stored one masked, and refuses it
+ * (422) otherwise.
  */
-export function databaseBody(draft: { main: string; backup: string }): SetPairDatabases {
-  const one = (value: string) => (value.trim() ? { url: value.trim() } : null);
-  return { main: one(draft.main), backup: one(draft.backup) };
+export function databaseBody(draft: PairDatabases, read: PairDatabases): SetPairDatabases {
+  const body: SetPairDatabases = {};
+  for (const side of ['main', 'backup'] as const) {
+    const value = draft[side].trim();
+    if (value !== read[side].trim()) body[side] = value ? { url: value } : null;
+  }
+  return body;
+}
+
+/**
+ * Whether a URL shows a password the way the server masks one when it reads a pair back
+ * (`user:***@` or `password=***`): sent unchanged, the server keeps the stored password.
+ */
+export function showsMask(url: string): boolean {
+  const q = url.indexOf('?');
+  const beforeQuery = q < 0 ? url : url.slice(0, q);
+  const query = q < 0 ? '' : url.slice(q + 1);
+  const at = beforeQuery.lastIndexOf('@');
+  if (at >= 0 && beforeQuery.slice(0, at).endsWith(':***')) return true;
+  return query.split('&').some((part) => {
+    const eq = part.indexOf('=');
+    return eq >= 0 && part.slice(0, eq).toLowerCase() === 'password' && part.slice(eq + 1) === '***';
+  });
+}
+
+/**
+ * The edit after the pair was read again mid-edit: a field the person left as it was moves to the
+ * value read now, and an edited one keeps what they typed. Both are then compared with what was
+ * read now, so the next save sends the edits and none of the old values.
+ */
+export function rebaseDraft(
+  draft: PairDatabases,
+  before: PairDatabases,
+  read: PairDatabases,
+): { draft: PairDatabases; base: PairDatabases } {
+  const keep = (side: PairSide) => (draft[side].trim() === before[side].trim() ? read[side] : draft[side]);
+  return { draft: { main: keep('main'), backup: keep('backup') }, base: read };
 }

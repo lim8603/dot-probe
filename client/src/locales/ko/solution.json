@@ -2771,6 +2771,8 @@
         "backup": "백업 DB 주소"
       },
       "dbInvalid": "postgres:// 또는 postgresql:// 로 시작해야 합니다",
+      "maskRefused": "가려진 비밀번호(***)로는 저장할 수 없습니다. 비밀번호를 입력하세요",
+      "maskRefusedNow": "가려진 비밀번호(***)로는 저장할 수 없습니다. 비밀번호를 입력하세요 · 지금 저장된 값: {{url}}",
       "usedBy": "쓰는 솔루션",
       "none": "없음"
     },

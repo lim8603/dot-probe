@@ -2771,6 +2771,8 @@
         "backup": "备数据库地址"
       },
       "dbInvalid": "必须以 postgres:// 或 postgresql:// 开头",
+      "maskRefused": "不能以隐藏的密码（***）保存。请输入密码",
+      "maskRefusedNow": "不能以隐藏的密码（***）保存。请输入密码 · 当前保存值：{{url}}",
       "usedBy": "使用该对的解决方案",
       "none": "无"
     },
