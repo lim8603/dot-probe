@@ -84,9 +84,9 @@ flowchart TD
 
 ### 3.3 틱 예산
 
-- 실측(판 끝 틱 보고): 300b `core.traffic.shadow` p50 0.93 · p99 1.47 ms · `core.traffic.shadow_pause` p50 1.66 · p99 2.30 ms(`storages/bench/fleet-ticks-300b-end.json`) · 200ad 0.54 / 0.83 · 1.02 / 1.41 ms · 100e 0.29 / 0.43 · 0.32 / 0.43 ms. 300f 는 **p99 3.46 + 6.66 ms 로 둘의 합이 5 ms 를 넘는다**(`fleet-ticks-300f-end.json` · 300f 판의 조건 = 미확인).
+- 실측(판 끝 틱 보고): 300b `core.traffic.shadow` p50 0.93 · p99 1.47 ms · `core.traffic.shadow_pause` p50 1.66 · p99 2.30 ms(`storages/bench/fleet-ticks-300b-end.json`) · 200ad 0.54 / 0.83 · 1.02 / 1.41 ms · 100e 0.29 / 0.43 · 0.32 / 0.43 ms. 300f 의 p99 3.46 + 6.66 ms(`fleet-ticks-300f-end.json`)는 **debug 빌드 관제**의 값이라 예산과 견주지 않는다(아래).
 - T8 단계 = 새 `Phase::SpeedCap`(`core.traffic.speed_cap`) · **예산 = 300 대 p99 ≤ 1 ms**. 새 기하 · 새 전체 훑기 없음 — `robot_places` · `node_waits` · `LinkSpans` 조회와 holder 의 경로 앞 몇 링크 길이 합만. 대기 중인 로봇만 계산한다.
-- T1c 예산 「`core.shadow` ≤ 5 ms(300 대)」(MS-015 19행)는 그림자 두 단계의 합으로 보고 S5 에서 T8 단계와 함께 잰다. 300f 의 초과는 T8 과 별개로 원인을 본다(메인 · S0).
+- T1c 예산 「`core.shadow` ≤ 5 ms(300 대)」(MS-015 19행)는 그림자 두 단계의 합으로 보고 S5 에서 T8 단계와 함께 잰다. 300f 의 초과(S0 에서 확인 · #531): 300f(11/12 17:49)는 관제를 release 로 띄우는 선택(`-ReleaseFleet` `b1d6456b` · 같은 날 20:46)이 생기기 전의 판이다. 같은 지도 · 200 대의 debug 200a ↔ release 200b(고리 고침 `630d5703` 도 다름)에서 그림자 두 단계 p99 는 2.05 + 2.94 → 0.80 + 1.22 ms 였고, release 300 대 판의 p99 합은 300a 2.75 · 300b 3.77 · 300c 3.77 ms 로 5 ms 안이다. S5 의 예산 판정은 release 판으로만 한다.
 
 ## 4. 계약 — 어디에 싣나
 
@@ -217,7 +217,7 @@ sequenceDiagram
 
 Pulse 지시 · Lux 지시는 메인이 `project_state.md` 📨 · 🖌 칸에 적고 `seat.py send` 로 알린다(S0 승인 뒤).
 
-**S0 의 남은 몫(#531 대조)** — 계약 · `run_shares` 의 M1 과 상한 아래 움직인 시간 몫 · 기준선 M1 「전」 값(§7.2)은 섰고, 300f 그림자 단계 초과 원인 확인은 아직이다. S5 전에 한다.
+**S0 의 남은 몫(#531 대조)** — 계약 · `run_shares` 의 M1 과 상한 아래 움직인 시간 몫 · 기준선 M1 「전」 값(§7.2)은 섰다. 300f 그림자 단계 초과 = debug 빌드의 값(§3.3). S0 은 남은 몫이 없다.
 
 ### 7.1 S1b 결과 (#531)
 
@@ -258,7 +258,6 @@ Pulse 지시 · Lux 지시는 메인이 `project_state.md` 📨 · 🖌 칸에 �
 ## 9. 미확인
 
 - VDA5050 3.0 에 로봇별 실시간 속도 상한 instantAction 이 있는지(원문 대조 필요).
-- 300f 판의 조건과 그림자 두 단계 p99 합이 5 ms 를 넘은 까닭.
 - 로봇이 상한 0 으로 선 시간을 출발 경고의 「긴 정지」로 세는지(S2 시험).
 - 로봇 모델별 최저 제어 속도(바닥 속도 · 「0 으로 읽음」 문턱의 근거) — Pulse 가 모델 값으로 확인.
 - 메시지 부하: 300 대에서 상한을 받는 로봇 수 · 분당 메시지 수(첫 추정 = 대기 중인 로봇만 · 로봇마다 1 초에 한 번 이하) — S5 실측.
