@@ -52,6 +52,10 @@ pub struct StartWarning {
     /// How long the commanded speed has been zero; saturated at start-up, so the
     /// first start counts as one after a long standstill.
     standstill_ms: u64,
+    /// The standstill a warned start ended, kept until the robot moves: a start
+    /// stood again before the wheels turn, the brake still held, goes back to it,
+    /// for the robot never left the standstill it warned of.
+    unmoved_ms: Option<u64>,
     phase: Phase,
 }
 
@@ -61,6 +65,7 @@ impl StartWarning {
         Self {
             config,
             standstill_ms: u64::MAX,
+            unmoved_ms: None,
             phase: Phase::Standing,
         }
     }
@@ -71,6 +76,7 @@ impl StartWarning {
         self.standstill_ms = if stood {
             self.standstill_ms.saturating_add(delta_ms)
         } else {
+            self.unmoved_ms = None;
             0
         };
     }
@@ -117,8 +123,9 @@ impl StartWarning {
     pub fn sets_off(&mut self) -> bool {
         if self.phase == Phase::Warned {
             // The start warned of: a wait for the brake after it is a standstill
-            // of its own, counted afresh.
+            // of its own, counted afresh, the one warned of kept until it moves.
             self.phase = Phase::Cleared;
+            self.unmoved_ms = Some(self.standstill_ms);
             self.standstill_ms = 0;
             return false;
         }
@@ -143,19 +150,31 @@ impl StartWarning {
     /// The robot, wanting to drive, has nowhere to go this tick: at the end of what
     /// it was let drive, or held to a speed of 0. A warning under way, or one just
     /// given, is dropped with the start it warned of not made; the standstill goes
-    /// on, and the start is judged again from it by [`Self::sets_off`]. See ADR-079
-    /// D24.
+    /// on, and the start is judged again from it by [`Self::sets_off`]. A start
+    /// warned of and not yet moved, its brake still held, goes back to the
+    /// standstill it ended. See ADR-079 D24.
     pub fn held_back(&mut self) {
         if matches!(self.phase, Phase::Warning { .. } | Phase::Warned) {
             self.phase = Phase::Cleared;
         }
+        self.back_to_unmoved();
     }
 
     /// The robot does not want to drive this tick: a pause, the operating switch off
     /// automatic, no path. A warning in progress is dropped, and the next start is
-    /// judged again from the standstill.
+    /// judged again from the standstill, the one a start warned of and not yet
+    /// moved ended included.
     pub fn stand(&mut self) {
         self.phase = Phase::Standing;
+        self.back_to_unmoved();
+    }
+
+    /// Joins the standstill counted since a warned start to the one it ended,
+    /// when the robot has not moved since.
+    fn back_to_unmoved(&mut self) {
+        if let Some(before) = self.unmoved_ms.take() {
+            self.standstill_ms = before.saturating_add(self.standstill_ms);
+        }
     }
 
     /// Whether the robot is giving the start warning.
@@ -343,5 +362,35 @@ mod tests {
         off.stand();
         off.warn_next();
         assert_eq!(ticks_held(&mut off), 0, "a model that warns of nothing");
+    }
+
+    /// A start warned of and stood again before the wheels turn, waiting on its
+    /// brake, held to a speed of 0 or paused, never ended the standstill: a brief
+    /// stand after it warns the start again. Once the robot moved, a brief stand
+    /// starts at once.
+    #[test]
+    fn a_warned_start_stood_again_before_it_moved_is_warned_again() {
+        let cuts = [
+            (
+                "held back",
+                StartWarning::held_back as fn(&mut StartWarning),
+            ),
+            ("stood", StartWarning::stand),
+        ];
+        for (how, cut) in cuts {
+            for moved in [false, true] {
+                let mut w = StartWarning::new(StartWarningConfig::default());
+                assert_eq!(ticks_held(&mut w), 2_000 / TICK);
+                assert!(!w.sets_off(), "the start warned of ({how})");
+                // The brake still held: it stands a tick on the start, or moves.
+                w.observe(!moved, TICK);
+                cut(&mut w);
+                for _ in 0..500 / TICK {
+                    w.observe(true, TICK);
+                }
+                let warned = w.hold(TICK) || w.sets_off();
+                assert_eq!(warned, !moved, "{how}, moved {moved}");
+            }
+        }
     }
 }

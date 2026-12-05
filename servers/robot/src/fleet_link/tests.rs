@@ -1432,20 +1432,61 @@ fn a_cap_of_an_ended_take_carried_out_after_its_lift_does_not_reach_the_next() {
     };
     let mut rt = RobotRuntime::new(RobotRuntimeConfig::new(Uuid::nil(), Capabilities::new()));
     rt.initialize().unwrap();
-    let ControlCommand::SpeedCap {
-        take,
-        cap_mmps: lifted,
-    } = super::mqtt::take_end_lift(run)
-    else {
+    let ControlCommand::SpeedCapEnd { take } = super::mqtt::take_end_lift(run) else {
         panic!("the take's end lifts its cap");
     };
-    rt.set_fleet_speed_cap(take, lifted);
+    rt.end_fleet_speed_cap(take);
     assert!(link.completed(run));
     rt.set_fleet_speed_cap(late, cap_mmps);
     let _ = rt.tick(100);
     assert!(
         rt.drive_overlay().fleet_speed_mps.is_infinite(),
         "the ended take's cap is refused"
+    );
+}
+
+/// A take left on an emergency stop ends at the link before its route worker
+/// sends the lift, and the robot may take the next task and its cap meanwhile.
+/// The late lift leaves the next take's cap in place: the robot drives by the
+/// cap the link echoes.
+#[test]
+fn a_late_lift_of_a_take_left_on_an_emergency_stop_leaves_the_next_takes_cap() {
+    use probe_fleet_interface::types::Capabilities;
+    use probe_robot::runtime::{RobotRuntime, RobotRuntimeConfig};
+    let on = layout("f1", 2.0);
+    let mut link = ready(&on);
+    let first = take(&mut link, &navigate(&task(1), MISSION, &["B"], &on.0));
+    let stopped = taken(link.take_init(&pb::InitRobot {
+        emergency_stop: true,
+        ..this_boot()
+    }));
+    assert!(stopped.ended.is_some(), "the take is left: {stopped:?}");
+    let next = take(&mut link, &navigate(&task(2), MISSION, &["A"], &on.0));
+    assert!(next.number > first.number);
+    let orders = link
+        .take_interrupt(&speed_cap(&task(2), 2, 1, Some(0)))
+        .unwrap();
+    let [RobotOrder::SpeedCap { take, cap_mmps }] = orders.robot[..] else {
+        panic!("a cap: {:?}", orders.robot);
+    };
+
+    let mut rt = RobotRuntime::new(RobotRuntimeConfig::new(Uuid::nil(), Capabilities::new()));
+    rt.initialize().unwrap();
+    rt.set_fleet_speed_cap(take, cap_mmps);
+    let ControlCommand::SpeedCapEnd { take: ended } = super::mqtt::take_end_lift(first) else {
+        panic!("the take's end lifts its cap");
+    };
+    rt.end_fleet_speed_cap(ended);
+    let _ = rt.tick(100);
+    assert_eq!(
+        state(&link).speed_cap.and_then(|held| held.speed_mmps),
+        Some(0),
+        "the link echoes the next take's cap"
+    );
+    assert!(
+        rt.drive_overlay().fleet_speed_mps.abs() < 1e-9,
+        "the robot drives by it: {}",
+        rt.drive_overlay().fleet_speed_mps
     );
 }
 
