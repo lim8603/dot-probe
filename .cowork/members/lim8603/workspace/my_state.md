@@ -12,7 +12,7 @@
 | 역할 (Role ID) | Master (프로젝트 오너) · solo(Forge/Lux/Sage/Pulse 겸임) |
 | 활성 Milestone | MS-007 Solution Client · MS-005 Fleet · MS-008 오더 · SW 축 · MS-015 교통 정책(#367) · MS-016 관제 계획 고도화(#434) — 현황 = [project_state.md](../../../06_evolution/project_state.md) §핵심 필드 |
 | 마지막 갱신일 | 2026-12-05 (#528 마감) |
-| 참조 세션 로그 | session_2026-12-04_001.md (#528) · session_2026-12-03_001.md (#525) · session_2026-12-02_001.md (#521) · session_2026-12-01_001.md (#519) · Pulse #526 = session_2026-12-03_003.md · Lux #527 = session_2026-12-03_002.md |
+| 참조 세션 로그 | session_2026-12-04_001.md (#528) · session_2026-12-03_001.md (#525) · session_2026-12-02_001.md (#521) · session_2026-12-01_001.md (#519) · Pulse #529 = session_2026-12-04_002.md · Pulse #526 = session_2026-12-03_003.md · Lux #527 = session_2026-12-03_002.md |
 
 ---
 
