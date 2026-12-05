@@ -83,6 +83,9 @@ class NoPrettier(unittest.TestCase):
             "pnpm dlx prettier --write x.ts",
             "yarn dlx prettier --write x.ts",
             "npx tsc -b; npx prettier -w x.ts",
+            "npx prettier@3 --write x.ts",
+            "npx prettier",
+            "(npx prettier --check .)",
         ):
             self.assertTrue(runs_prettier(cmd), cmd)
 
@@ -93,6 +96,9 @@ class NoPrettier(unittest.TestCase):
             "grep -rn prettier client/package.json",
             'git commit -m "do not run npx prettier"',
             "echo 'npx prettier is refused'",
+            "npx prettier-eslint --write x.ts",
+            "npx prettier-plugin-organize-imports --help",
+            "pnpm dlx prettier_tool x",
         ):
             self.assertFalse(runs_prettier(cmd), cmd)
 
