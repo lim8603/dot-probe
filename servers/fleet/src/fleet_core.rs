@@ -4271,6 +4271,15 @@ const UNCLAIMED: &str = "no robot reclaimed this work after the fleet restarted"
 /// Why work its robot came back without failed.
 const LOST: &str = "the robot came back without this work";
 
+/// The work a tick's allocation left waiting that a robot on its way to a wait
+/// node may be called back for.
+struct LeftWaiting {
+    /// The tasks naming no robot that no robot took.
+    free: Vec<TaskView>,
+    /// The robots on their way to a wait node that work names.
+    named: Vec<Uuid>,
+}
+
 /// The tasks a tick held back instead of dispatching, by why.
 #[derive(Default)]
 struct HeldBack {
@@ -11257,13 +11266,13 @@ impl FleetCore {
 
     /// The decision's last part, once work is given and idle robots have their
     /// wait nodes: the way cleared, robots called back from waiting and off
-    /// their chargers for the work `left`, refused dispatches paced, software
+    /// their chargers for the work `left` waiting, refused dispatches paced, software
     /// updates watched and each dispatch's load set. Returns the interrupts to
     /// deliver; dispatches and signals are added to those given.
     fn after_allocation(
         &mut self,
         inputs: &[RobotInput],
-        left: &[TaskView],
+        left: &LeftWaiting,
         dispatches: &mut Vec<DispatchIntent>,
         signals: &mut Vec<UpdateReadySignal>,
     ) -> Vec<InterruptIntent> {
@@ -11274,7 +11283,7 @@ impl FleetCore {
         interrupts.extend(self.call_back_from_wait(inputs, left));
         part.end(Phase::AfterCallBack);
         let part = Lap::start(self.tick_times.as_ref());
-        interrupts.extend(self.release_charging_for_work(inputs, left));
+        interrupts.extend(self.release_charging_for_work(inputs, &left.free));
         part.end(Phase::AfterReleaseCharging);
         let part = Lap::start(self.tick_times.as_ref());
         self.pace_refused(dispatches);
@@ -11601,16 +11610,25 @@ impl FleetCore {
             .collect()
     }
 
+    /// The robots on their way to a wait node that work among `pinned` names.
+    fn named_while_waiting(&self, pinned: &[TaskView]) -> Vec<Uuid> {
+        pinned
+            .iter()
+            .filter_map(|view| self.pinned_robot(view.task_id))
+            .filter(|robot| self.wait_moves.contains_key(robot))
+            .collect()
+    }
+
     /// Allocates this tick's work and turns it into dispatches, each with its
     /// route; settles what is held back. Returns how many allocations were made,
-    /// the update-ready signals the dispatches raise, and the free tasks no robot
-    /// took. `unroutable` = drives whose restored route found no way.
+    /// the update-ready signals the dispatches raise, and the work still
+    /// waiting. `unroutable` = drives whose restored route found no way.
     fn allocate(
         &mut self,
         inputs: &[RobotInput],
         dispatches: &mut Vec<DispatchIntent>,
         unroutable: Vec<(Uuid, PlanError)>,
-    ) -> (usize, Vec<UpdateReadySignal>, Vec<TaskView>) {
+    ) -> (usize, Vec<UpdateReadySignal>, LeftWaiting) {
         // A mission already under way keeps its robot: the second leg of a
         // transport carries what the first leg picked up. Those tasks never
         // reach the scheduler — first-fit would hand them to whichever robot is
@@ -11629,6 +11647,7 @@ impl FleetCore {
             .filter(|view| !self.still_behind_idle(view.task_id, &idle, now_ms))
             .partition(|view| self.pinned_robot(view.task_id).is_some());
         let mut allocations = self.allocate_pinned(&pinned_tasks, inputs);
+        let named = self.named_while_waiting(&pinned_tasks);
         let claimed: HashSet<Uuid> = allocations.iter().map(|a| a.robot_id).collect();
         part.end(Phase::AllocateViews);
 
@@ -11681,17 +11700,17 @@ impl FleetCore {
         let planned: HashSet<Uuid> = allocations.iter().map(|a| a.task_id).collect();
         self.judge_held(&held, &planned, inputs);
         part.end(Phase::AllocateDispatch);
-        let left = free_tasks
+        let free = free_tasks
             .into_iter()
             .filter(|t| !planned.contains(&t.task_id))
             .collect();
-        (allocations.len(), signals, left)
+        (allocations.len(), signals, LeftWaiting { free, named })
     }
 
-    /// Calls back robots on their way to a wait node that could take work no
-    /// free robot took this tick, one robot for each task left: once a robot
-    /// has let its move go, the work is allocated to it as to any idle robot.
-    /// See ADR-095.
+    /// Calls back robots on their way to a wait node for the work `left`
+    /// waiting this tick: each robot that work names, and one robot that could
+    /// take it for each task no free robot took. Once a robot has let its move
+    /// go, the work is allocated to it as to any idle robot. See ADR-095.
     ///
     /// The fit is judged on capabilities, as the scheduler judges it, rather
     /// than by asking the scheduler: allocation may keep state, and a robot
@@ -11722,17 +11741,25 @@ impl FleetCore {
     fn call_back_from_wait(
         &mut self,
         inputs: &[RobotInput],
-        left: &[TaskView],
+        left: &LeftWaiting,
     ) -> Vec<InterruptIntent> {
         let mut picked = Vec::new();
-        if !left.is_empty() && !self.wait_moves.is_empty() {
+        let work_left = !left.free.is_empty() || !left.named.is_empty();
+        if work_left && !self.wait_moves.is_empty() {
             let mut waiting: Vec<RobotView> = self
                 .robot_views(inputs, true)
                 .into_iter()
                 .filter(|r| self.callable_from_wait(r.robot_id, inputs))
                 .collect();
             waiting.sort_unstable_by_key(|r| r.robot_id);
-            for task in left {
+            // Work naming a robot has no other to go to: it takes its robot
+            // before work any of them could do.
+            for robot in &left.named {
+                if let Some(at) = waiting.iter().position(|r| r.robot_id == *robot) {
+                    picked.push(waiting.remove(at).robot_id);
+                }
+            }
+            for task in &left.free {
                 let Some(at) = waiting.iter().position(|r| {
                     task.required_capabilities
                         .iter()
@@ -26730,6 +26757,60 @@ pub(crate) mod tests {
         };
         let d = core.begin_tick(&[charge_input(robot, 15.0, 0.0, true, 0.95, vec![let_go])]);
         assert_eq!(d.dispatches.len(), 1, "{:?}", d.dispatches);
+        assert_eq!(
+            d.dispatches[0].spec.target.as_ref().map(TaskBinding::place),
+            Some("A")
+        );
+    }
+
+    /// Work naming a robot on its way to a wait node calls that robot back as
+    /// any work calls one, though an idle robot beside it could drive there:
+    /// the move is cancelled, and the work goes to it once it has let it go.
+    #[test]
+    fn work_naming_a_robot_on_its_way_to_a_wait_node_calls_it_back() {
+        use probe_host_interface::{HostOrder, OrderIntent};
+
+        let mut core = wait_core();
+        let robot = Uuid::new_v4();
+        let at = |x: f64, available: bool, events: Vec<RobotTaskEvent>| {
+            with_serial(
+                charge_input(robot, x, 0.0, available, 0.95, events),
+                "AMR-7",
+            )
+        };
+        let d = core.begin_tick(&[at(20.0, true, vec![])]);
+        let wait = d.dispatches[0].task_uuid;
+        core.confirm_dispatch(wait, robot);
+        let driving = at(15.0, false, vec![]);
+
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+        core.set_host(Box::new(host.clone()));
+        host.submit(HostOrder::from_intent(
+            "MES-PIN",
+            OrderIntent::Move {
+                destination: "A".to_owned(),
+                robot: Some("AMR-7".to_owned()),
+            },
+        ));
+        let d = core.begin_tick(std::slice::from_ref(&driving));
+        assert!(
+            sent_to(&d, robot, &Interrupt::CancelTask { task_id: wait }),
+            "{:?}",
+            d.interrupts
+        );
+        assert!(d.dispatches.is_empty(), "{:?}", d.dispatches);
+
+        let let_go = RobotTaskEvent::TaskFailed {
+            door: None,
+            robot_id: robot,
+            task_id: wait,
+            error: probe_fleet_interface::CANCELLED.to_owned(),
+            handshake: None,
+            attempt: 0,
+        };
+        let d = core.begin_tick(&[at(15.0, true, vec![let_go])]);
+        assert_eq!(d.dispatches.len(), 1, "{:?}", d.dispatches);
+        assert_eq!(d.dispatches[0].robot_id, robot);
         assert_eq!(
             d.dispatches[0].spec.target.as_ref().map(TaskBinding::place),
             Some("A")
