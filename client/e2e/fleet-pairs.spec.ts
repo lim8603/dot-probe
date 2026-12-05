@@ -218,6 +218,71 @@ test('a database save sends only the fields it changed, and a masked password th
   }
 });
 
+test('a save the server finds changed since it read the pair reads it again and says what is stored now', async ({
+  page,
+  request,
+}) => {
+  const name = 'e2e-pair-changed';
+  const token = await apiToken(request);
+  const auth = { headers: { Authorization: `Bearer ${token}` } };
+  const leftovers = async () => {
+    const list = (await (await request.get('/api/v1/fleet-pairs', auth)).json()) as { id: string; name: string }[];
+    for (const p of list.filter((p) => p.name === name)) {
+      await request.delete(`/api/v1/fleet-pairs/${p.id}`, auth);
+    }
+  };
+  await leftovers();
+
+  try {
+    const created = await request.post('/api/v1/fleet-pairs', {
+      ...auth,
+      data: { name, main_host: 'e2e-changed-a', backup_host: 'e2e-changed-b' },
+    });
+    expect(created.status()).toBe(201);
+    const id = ((await created.json()) as { id: string }).id;
+    const setDatabases = async (data: Record<string, unknown>) =>
+      expect((await request.put(`/api/v1/fleet-pairs/${id}/databases`, { ...auth, data })).status()).toBe(200);
+    await setDatabases({ main: { url: 'postgres://fleet:one@10.9.4.1/fleet' } });
+
+    await page.goto('/fleet-pairs');
+    await page.getByRole('row').filter({ hasText: name }).click();
+    const detail = page.locator('[data-fleet-pair-detail]');
+    await detail.getByRole('button', { name: '편집' }).click();
+    const mainDb = page.getByLabel('메인 DB 주소');
+    const backupDb = page.getByLabel('백업 DB 주소');
+    await mainDb.fill('postgres://fleet:***@10.9.4.9/fleet');
+
+    // Both hosts change elsewhere while the edit is open, and the server answers the save that its
+    // host's setting changed after it read it.
+    await setDatabases({
+      main: { url: 'postgres://fleet:two@10.9.4.2/fleet' },
+      backup: { url: 'postgres://fleet:three@10.9.4.3/fleet' },
+    });
+    await page.route(`**/api/v1/fleet-pairs/${id}/databases`, (route) =>
+      route.fulfill({
+        status: 409,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: 'conflict', message: 'the setting changed since it was read; load it again' }),
+      }),
+    );
+    await page.getByRole('button', { name: '저장' }).click();
+
+    // The field keeps what was typed and says it changed meanwhile and what is stored now; the field
+    // not touched follows what is stored now.
+    await expect(
+      page.getByText(
+        '그사이 다른 곳에서 이 설정이 바뀌었습니다. 확인하고 다시 저장하세요 · 지금 저장된 값: postgres://fleet:***@10.9.4.2/fleet',
+      ),
+    ).toBeVisible();
+    await expect(mainDb).toHaveValue('postgres://fleet:***@10.9.4.9/fleet');
+    await expect(backupDb).toHaveValue('postgres://fleet:***@10.9.4.3/fleet');
+    await expect(page.getByText('요청이 실패했습니다', { exact: false })).toHaveCount(0);
+    await page.getByRole('button', { name: '취소' }).click();
+  } finally {
+    await leftovers();
+  }
+});
+
 test("a save answered after another pair's edit began leaves that edit as it is", async ({ page, request }) => {
   const [nameA, nameB] = ['e2e-pair-left-a', 'e2e-pair-left-b'];
   const token = await apiToken(request);

@@ -2773,6 +2773,8 @@
       "dbInvalid": "Must start with postgres:// or postgresql://",
       "maskRefused": "A masked password (***) cannot be saved. Enter the password",
       "maskRefusedNow": "A masked password (***) cannot be saved. Enter the password · Stored now: {{url}}",
+      "changedMeanwhile": "This setting was changed elsewhere meanwhile. Check it and save again",
+      "changedMeanwhileNow": "This setting was changed elsewhere meanwhile. Check it and save again · Stored now: {{url}}",
       "usedBy": "Solutions on this pair",
       "none": "None"
     },
@@ -2791,7 +2793,8 @@
     },
     "deleteRefused": "This pair came into use meanwhile — the list was read again",
     "gone": "This pair was removed meanwhile — the list was read again",
-    "maskRefusedAway": "The database save for pair “{{name}}” was refused — a masked password (***) cannot be saved. Edit that pair again and type the password"
+    "maskRefusedAway": "The database save for pair “{{name}}” was refused — a masked password (***) cannot be saved. Edit that pair again and type the password",
+    "changedAway": "The database save for pair “{{name}}” was refused — its setting was changed elsewhere meanwhile. Edit that pair again and check it"
   },
   "guide": {
     "title": "Page guide",

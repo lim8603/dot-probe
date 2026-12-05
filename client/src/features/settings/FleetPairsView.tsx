@@ -34,10 +34,12 @@ import {
 type FleetPair = components['schemas']['FleetPair'];
 
 /**
- * A field the server refused for its masked password: `now` = the URL stored now, read again after
- * the refusal ('' = none), or `undefined` when it could not be read.
+ * A field the server refused on a save: `changed` = the host's setting changed after the server read
+ * it (409), otherwise its masked password is not the stored one's (422). `now` = the URL stored
+ * now, read again after the refusal ('' = none), or `undefined` when it could not be read.
  */
 interface MaskRefusal {
+  changed: boolean;
   now: string | undefined;
 }
 
@@ -157,7 +159,11 @@ export default function FleetPairsView() {
         if (current()) cancelEdit();
         void load();
       } else if (error instanceof ApiError && error.status === 422 && masked.length > 0) {
-        await refuseMasked(id, name, draft, base, masked, current);
+        await refuseMasked(id, name, draft, base, masked, false, current);
+      } else if (error instanceof ApiError && error.status === 409) {
+        // Only a masked field is held to what was read, but a server may say so of any it was sent.
+        const sent = (['main', 'backup'] as const).filter((side) => body[side] !== undefined);
+        await refuseMasked(id, name, draft, base, masked.length > 0 ? masked : sent, true, current);
       } else {
         const detail = error instanceof Error ? error.message : String(error);
         dispatch(notificationEnqueued(tc('crud.failed', { detail }), 'error'));
@@ -166,26 +172,32 @@ export default function FleetPairsView() {
       setSavingEdit((prev) => (prev === seq ? null : prev));
     }
   };
-  // The server took the stored URL as changed since it was read, or the edit kept a mask around a new
-  // address. The pair is read again: untouched fields follow what is stored now, the refused ones
-  // keep what was typed and say what is stored now, so the person types the password over it. When
-  // another edit began while the pair was read, that edit is left alone and the refusal is said with
-  // the pair's name.
+  // The server took the stored URL as changed since it was read, the edit kept a mask around a new
+  // address, or the host's setting changed while the server wrote it (`changed`). The pair is read
+  // again: untouched fields follow what is stored now, the refused ones keep what was typed and say
+  // what is stored now, so the person types the password over it or saves again. When another edit
+  // began while the pair was read, that edit is left alone and the refusal is said with the pair's
+  // name.
   const refuseMasked = async (
     id: string,
     name: string,
     typed: PairDatabases,
     read: PairDatabases,
     sides: readonly PairSide[],
+    changed: boolean,
     current: () => boolean,
   ) => {
+    const away = () =>
+      dispatch(
+        notificationEnqueued(t(changed ? 'fleetPairs.changedAway' : 'fleetPairs.maskRefusedAway', { name }), 'warning'),
+      );
     let now: FleetPair | undefined;
     try {
       const list = await apiClient.get<FleetPair[]>('/fleet-pairs');
       setPairs(list);
       now = list.find((p) => p.id === id);
       if (!current()) {
-        dispatch(notificationEnqueued(t('fleetPairs.maskRefusedAway', { name }), 'warning'));
+        away();
         return;
       }
       if (!now) {
@@ -199,14 +211,14 @@ export default function FleetPairsView() {
     } catch {
       // Unread, the edit stands as it was; the field still says why it was refused.
       if (!current()) {
-        dispatch(notificationEnqueued(t('fleetPairs.maskRefusedAway', { name }), 'warning'));
+        away();
         return;
       }
     }
     const stored = now ? databasesOf(now) : undefined;
     setRefused((prev) => {
       const next = { ...prev };
-      for (const side of sides) next[side] = { now: stored?.[side] };
+      for (const side of sides) next[side] = { changed, now: stored?.[side] };
       return next;
     });
   };
@@ -503,7 +515,7 @@ function SideCard({
   /** The database URL being edited; `undefined` reads. */
   draft: string | undefined;
   error: boolean;
-  /** The server refused the field's masked password on the last save. */
+  /** The server refused the field on the last save: its masked password, or a setting changed meanwhile. */
   refused: MaskRefusal | null;
   onDraft: (value: string) => void;
 }) {
@@ -546,8 +558,10 @@ function SideCard({
                 ? t('fleetPairs.detail.dbInvalid')
                 : refused
                   ? refused.now === undefined
-                    ? t('fleetPairs.detail.maskRefused')
-                    : t('fleetPairs.detail.maskRefusedNow', { url: refused.now || t('fleetPairs.detail.none') })
+                    ? t(refused.changed ? 'fleetPairs.detail.changedMeanwhile' : 'fleetPairs.detail.maskRefused')
+                    : t(refused.changed ? 'fleetPairs.detail.changedMeanwhileNow' : 'fleetPairs.detail.maskRefusedNow', {
+                        url: refused.now || t('fleetPairs.detail.none'),
+                      })
                   : undefined
             }
             placeholder="postgres://"
