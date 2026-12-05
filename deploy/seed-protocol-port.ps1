@@ -701,14 +701,15 @@ if ($sol.lifecycle -ne "live") {
             (& $point "SDA0" 10 5), (& $point "SDA1" 3 1),
             (& $point "SDB0" 10 1), (& $point "SDB1" 3 5)
         )
-        # SDB is driven at 0.1 m/s: a robot sent along it that does not hear the
-        # fleet's pause for longer than its link takes to drop is still short of
-        # the crossing when it hears again.
+        # SDB is driven at 0.05 m/s: a robot sent along it that does not hear the
+        # fleet's pause for longer than its link takes to drop still stands over
+        # 2 m from a robot stopped on SDA short of the crossing when it hears
+        # again, far enough for either to turn and leave the lanes after.
         $links += & $both "N3" "SD0"
         $links += & $both "SD0" "SDA0"
         $links += & $both "SDA0" "SDA1"
         $links += & $both "SD0" "SDB0"
-        $links += & $both "SDB0" "SDB1" | ForEach-Object { $_.speed_limit = 0.1; $_ }
+        $links += & $both "SDB0" "SDB1" | ForEach-Object { $_.speed_limit = 0.05; $_ }
     }
     Api PUT "/solutions/$($sol.id)/overlay" @{ data = @{
         zones = @(@{ id = "z1"; name = "work-area"; taxonomy = "work"; polygon = @(@(6, 6), @(22, 6), @(22, 34), @(6, 34)) })

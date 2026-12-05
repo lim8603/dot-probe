@@ -62,7 +62,11 @@ Run 3 needs robots with an emergency stop button and a panel to reset it, on the
 live layout as the seed draws it with -CurveDrill -WorkDone stay -DriveLimits:
 
   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol -RobotModels handover-pause.toml,handover-pause.toml -SwInstanceId <id>
-  python deploy/drills/handover_drill.py --run 3
+  python deploy/drills/handover_drill.py --run 3 --sw-instance-id <id>
+
+Should the two robots stand too near to leave the lanes after the scene, run 3
+starts the stack afresh, on an empty ledger and with these same robots, before it
+draws the layout back.
 
 Exit 0 = every expectation held and the drill left nothing behind.
 """
@@ -115,9 +119,12 @@ CROSSING = (6.5, 3.0)
 # little further on, still clear of the other lane, so the fleet reads it on
 # its own lane and starts CONDUIT-02 on the other.
 PRESS_SHORT_M = 1.4
-# How near the crossing CONDUIT-02 is, under way, when it stops hearing, m: short
-# of where the shadow first pauses it, so the pause is sent while it is deaf.
-DEAF_WITHIN_M = 3.0
+# How near the crossing CONDUIT-02 is, under way, when it stops hearing, m: just
+# short of where the shadow first pauses it, about 2.05 m out on the slow lane,
+# so the pause is sent while it is deaf. Deaf further out, it stops at the end of what
+# it was released before the shadow reaches the other robot, and the pause
+# comes only once it hears again.
+DEAF_WITHIN_M = 2.25
 # How long CONDUIT-02 hears nothing, s: past its 5 s keepalive twice over, so
 # its link drops and the bytes held for it go with it; heard late, a pause would
 # not be lost.
@@ -132,8 +139,16 @@ APART_M = 1.0
 LINK_LOST = "FLEET_LINK_LOST"
 BROKER = ("127.0.0.1", 1883)
 PAUSE, RESUME = 3, 4
-# How long a lane robot is given to reach a node on the slow lane, s.
-LANE_MOVE_S = 300
+# How long a lane robot is given to reach a node across the slow lane, s: its 7 m
+# at 0.05 m/s and the way there.
+LANE_MOVE_S = 480
+# How long CONDUIT-02 is given to back off to the lane's end after the scene, s:
+# its 2 m or so at 0.05 m/s and a turn.
+BACK_OFF_S = 180
+RUN3_MODELS = "handover-pause.toml,handover-pause.toml"
+# How long the drill waits after the stack starts afresh before drawing the
+# layout, s: past the fleet's 60 s window for claiming its moves back.
+CLAIM_WINDOW_S = 75
 
 
 def sql(query: str) -> list[list[str]]:
@@ -585,30 +600,68 @@ def idle(w: World, serial: str) -> bool:
 
 
 def drive(w: World, serial: str, node: str, within: float) -> bool:
-    """Sends `serial` to `node`; whether it stood there idle within `within` s.
-    The order is closed either way."""
+    """Sends `serial` to `node`; whether the order completed with the robot idle
+    within `within` s. The order is closed either way.
+
+    Read by the order, not by a task seen on the robot: the fleet may have moved
+    an idle robot aside to that very node already, and an order to where a robot
+    stands completes with no task ever shown.
+    """
     order = move(w, serial, node)
     try:
-        if not until(w, lambda: w.robot[serial].get("current_task"), 60):
-            return False
-        return until(w, lambda: idle(w, serial), within)
+        deadline = time.monotonic() + within
+        while time.monotonic() < deadline:
+            w.pump()
+            state = grpc("GetOrderStatus", {"order_id": order}).get("state")
+            if state == "ORDER_COMPLETED" and idle(w, serial):
+                return True
+            if state in ENDED and state != "ORDER_COMPLETED":
+                return False
+            time.sleep(0.5)
+        return False
     finally:
         close([order])
 
 
-def clear_lanes(w: World) -> list[str]:
+def clear_lanes(w: World, sw_instance_id: str | None) -> list[str]:
     """Takes both robots off the run 3 lanes, for the layout to be drawn again
     without them; what failed.
 
     CONDUIT-02 backs off first, for sent past CONDUIT-01 at once the two stand
     in each other's shadows with nowhere to give way; then CONDUIT-01 leaves,
-    then CONDUIT-02 drives past where it stood.
+    then CONDUIT-02 drives past where it stood. Stood within about 2 m, neither
+    can turn to leave, and the fleet cannot part them; then the stack starts
+    afresh instead, which puts the robots back where the roster starts them.
     """
+    if not drive(w, C2, "SDB1", BACK_OFF_S):
+        w.say(f"{C2} cannot back off from {at(w, C2)}: the stack starts afresh")
+        failure = restart_stack(w, sw_instance_id)
+        return [failure] if failure else []
     failed = []
-    for serial, node in ((C2, "SDB1"), (C1, "W1"), (C2, "W2")):
+    for serial, node in ((C1, "W1"), (C2, "W2")):
         if not drive(w, serial, node, LANE_MOVE_S):
             failed.append(f"{serial} did not reach {node} on its way off the lanes: {at(w, serial)}")
     return failed
+
+
+def restart_stack(w: World, sw_instance_id: str | None) -> str | None:
+    """Starts the stack afresh on an empty ledger with run 3's robots, and waits
+    out the window in which the fleet claims back its moves, for a layout drawn
+    inside it is not stopped for in time; what failed."""
+    script = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+              str(REPO / "deploy" / "run-local-stack.ps1")]
+    start = ["-Conduit", "-Plaintext", "-NoPatrol", "-NoBuild", "-ResetLedger", "-RobotModels", RUN3_MODELS]
+    if sw_instance_id:
+        start += ["-SwInstanceId", sw_instance_id]
+    # The started stack inherits the script's output handles: read through a
+    # pipe, the output would not end until the stack does.
+    with open(SCRATCH / "stack-restart.out", "wb") as out:
+        subprocess.run(script + ["-Stop"], stdout=out, stderr=subprocess.STDOUT, check=False)
+        done = subprocess.run(script + start, stdout=out, stderr=subprocess.STDOUT, check=False)
+    if done.returncode:
+        return f"the stack did not start again ({done.returncode}): see {SCRATCH / 'stack-restart.out'}"
+    until(w, lambda: False, CLAIM_WINDOW_S)
+    return None
 
 
 def keep_logs(tag: str) -> None:
@@ -618,20 +671,20 @@ def keep_logs(tag: str) -> None:
             shutil.copyfile(STACK / name, SCRATCH / f"{tag}-{name}")
 
 
-def run_lost_pause(w: World) -> list[str]:
+def run_lost_pause(w: World, sw_instance_id: str | None) -> list[str]:
     found = world_hash()
     failed: list[str] = []
     orders: list[str] = []
     pressed = deaf = drawn = False
-    c1, c2 = w.robot_id(C1), w.robot_id(C2)
     robots = f"{ROBOT_SIM}/robots"
+    if not until(w, lambda: idle(w, C1) and idle(w, C2), 60):
+        return [f"(2) the robots never stood idle: {sorted(w.robot)}"]
+    c1, c2 = w.robot_id(C1), w.robot_id(C2)
     try:
         heard = Interrupts(c2)
     except OSError as e:
         return [f"(2) could not listen on the broker {BROKER}: {e}"]
     try:
-        if not until(w, lambda: idle(w, C1) and idle(w, C2), 60):
-            return [f"(2) the robots never stood idle: {sorted(w.robot)}"]
         drawn = True
         failure = draw(True)
         if failure:
@@ -716,8 +769,11 @@ def run_lost_pause(w: World) -> list[str]:
                     failed.append(f"{C1} still in emergency stop after the reset: {emergency_on(w, C1)}")
         except Exception as e:  # noqa: BLE001
             failed.append(f"{C1}'s button let go and reset: {e}")
+        # The scene's logs are kept before the stack may start afresh over them.
+        heard.stop(SCRATCH / "run3-interrupts.txt")
+        keep_logs("run3")
         if drawn:
-            failed += clear_lanes(w)
+            failed += clear_lanes(w, sw_instance_id)
             failure = draw(False)
             drawn_back = world_hash()
             if failure:
@@ -726,8 +782,6 @@ def run_lost_pause(w: World) -> list[str]:
                 failed.append(f"the layout drawn without the lanes reads world {drawn_back[:8]}, not {found[:8]} as found")
             else:
                 w.say(f"layout drawn back without the lanes: world {drawn_back[:8]} as found")
-        heard.stop(SCRATCH / "run3-interrupts.txt")
-        keep_logs("run3")
     return failed
 
 
@@ -752,7 +806,7 @@ def main() -> int:
     if held_missions():
         sys.exit("FAIL: a mission held from before: settle it, then run again")
     w = World(still_s=3600)
-    runs = {1: lambda: run_latched(w, args.sw_instance_id), 2: lambda: run_rebooted(w), 3: lambda: run_lost_pause(w)}
+    runs = {1: lambda: run_latched(w, args.sw_instance_id), 2: lambda: run_rebooted(w), 3: lambda: run_lost_pause(w, args.sw_instance_id)}
     failed = runs[args.run]()
     for what in failed:
         print(f"FAIL {what}")
