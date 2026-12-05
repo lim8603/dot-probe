@@ -273,6 +273,127 @@ fn a_robot_held_short_of_a_node_another_crosses_is_capped() {
     assert!(caps(&d, crossing_robot).is_empty());
 }
 
+/// A cross of links 4 m long through `X`, with `held` at x = 0.5 on its way
+/// east through `X`, let drive to `W1`, and `turning` on its way north to `X`
+/// and on east to `E1`, let drive to `E1`, at `at` driving to
+/// `route[next]` at `speed`, facing `theta`. The site's speed cap is on.
+fn turning_at_crossing(
+    at: (f64, f64),
+    next: usize,
+    speed: f64,
+    theta: f64,
+) -> (FleetCore, [Uuid; 2], Vec<RobotInput>) {
+    let nodes = vec![
+        node("W0", 0.0, 0.0),
+        node("W1", 4.0, 0.0),
+        node("X", 8.0, 0.0),
+        node("E1", 12.0, 0.0),
+        node("S0", 8.0, -8.0),
+        node("S1", 8.0, -4.0),
+    ];
+    let links = [
+        link("a", "W0", "W1"),
+        link("b", "W1", "X"),
+        link("c", "X", "E1"),
+        link("d", "S0", "S1"),
+        link("e", "S1", "X"),
+    ];
+    let mut core = core_on(nodes, &links);
+    capping(&mut core, true);
+    let (turning, held) = (Uuid::new_v4(), Uuid::new_v4());
+    let inputs = vec![
+        RobotInput {
+            theta,
+            ..driving(
+                &mut core,
+                (turning, Uuid::new_v4()),
+                &["S0", "S1", "X", "E1"],
+                (3, next),
+                at,
+                speed,
+                SPEED_CAP_CONTRACT,
+            )
+        },
+        driving(
+            &mut core,
+            (held, Uuid::new_v4()),
+            &["W0", "W1", "X", "E1"],
+            (1, 1),
+            (0.5, 0.0),
+            1.0,
+            SPEED_CAP_CONTRACT,
+        ),
+    ];
+    (core, [turning, held], inputs)
+}
+
+/// How `robot` of `core` spends time on its route, as the route costing
+/// reads its drive grade.
+fn travel_of(core: &FleetCore, input: &RobotInput) -> TravelTime {
+    core.world
+        .as_ref()
+        .expect("a world")
+        .travel(&Reach::of(input))
+}
+
+/// A robot held short of a node another turns on is capped as that one lets
+/// the node go: its way there and on, and the corner it brakes, turns and
+/// gets back to speed on.
+#[test]
+fn a_robot_held_short_of_a_node_another_turns_on_counts_the_turn() {
+    let (mut core, [turning, held], inputs) =
+        turning_at_crossing((8.0, -2.0), 2, 1.0, std::f64::consts::FRAC_PI_2);
+    let d = core.begin_tick(&inputs);
+    let wait = &core.node_waits[&held];
+    assert_eq!(
+        (wait.node.as_str(), wait.holders.as_slice()),
+        ("X", &[turning][..])
+    );
+    let travel = travel_of(&core, &inputs[0]);
+    let corner = core
+        .world
+        .as_ref()
+        .expect("a world")
+        .graph
+        .corners_along(&["S1".into(), "X".into(), "E1".into()], &travel)
+        .expect("joined");
+    assert!(corner > 4.0, "a right angle on a pivot: {corner}");
+    #[allow(clippy::cast_precision_loss, reason = "a few hundred ms")]
+    let late_s = RELEASE_LATENCY_MS as f64 / 1_000.0;
+    // 2 m to X and 4 m on to E1 at 1 m/s, and the corner on X.
+    let expected = mmps(3.5 / (6.0 + corner + late_s));
+    assert!(expected < cap_for(3.5, 6.0, 1.0));
+    assert_eq!(caps(&d, held), [(1, Some(expected))], "{:?}", d.interrupts);
+}
+
+/// A robot held short of a node another stands on turning in place is capped
+/// as that one turns, gets back to speed and drives on to the node past it.
+/// One that stands there facing the way it goes stands for all the fleet
+/// knows, and caps no one.
+#[test]
+fn a_robot_held_short_of_a_node_another_turns_in_place_on_is_capped() {
+    let (mut core, [turning, held], inputs) =
+        turning_at_crossing((8.0, 0.0), 3, 0.0, std::f64::consts::FRAC_PI_2);
+    let d = core.begin_tick(&inputs);
+    let wait = &core.node_waits[&held];
+    assert_eq!(
+        (wait.node.as_str(), wait.holders.as_slice()),
+        ("X", &[turning][..])
+    );
+    let travel = travel_of(&core, &inputs[0]);
+    // A quarter turn and getting back to speed, then 4 m at cruise.
+    let set_off = std::f64::consts::FRAC_PI_2.mul_add(travel.turn_s_per_rad, 0.5 * travel.stop_s);
+    #[allow(clippy::cast_precision_loss, reason = "a few hundred ms")]
+    let late_s = RELEASE_LATENCY_MS as f64 / 1_000.0;
+    let expected = mmps(3.5 / (set_off + 4.0 / travel.cruise_mps + late_s));
+    assert_eq!(caps(&d, held), [(1, Some(expected))], "{:?}", d.interrupts);
+
+    let (mut core, [turning, held], inputs) = turning_at_crossing((8.0, 0.0), 3, 0.0, 0.0);
+    let d = core.begin_tick(&inputs);
+    assert_eq!(core.node_waits[&held].holders, [turning]);
+    assert!(!any_cap(&d), "{:?}", d.interrupts);
+}
+
 /// The crossing links of [`crossing`] with both robots speaking
 /// [`SPEED_CAP_CONTRACT`] and the site's speed cap on.
 fn crossing_capped(b_y: f64) -> (FleetCore, [Uuid; 2], Vec<RobotInput>) {

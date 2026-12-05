@@ -13,8 +13,8 @@ use probe_fleet_interface::{SPEED_CAP_CONTRACT, SpeedCapHeld};
 use super::congestion::STANDING_MPS;
 use super::{
     AlarmGrade, BTreeMap, FleetCore, HOLD_RESEND_EVERY_MS, HashMap, Interrupt, InterruptIntent,
-    NodeWait, RELEASE_LATENCY_MS, RobotInput, SPEED_CAP_UNHEEDED_CODE, UNLIMITED_LINK_SPEED_MPS,
-    Uuid, WaitKind, WorldContext, alarm_params, drives_by_release,
+    NodeWait, RELEASE_LATENCY_MS, Reach, RobotInput, SPEED_CAP_UNHEEDED_CODE, TravelTime,
+    UNLIMITED_LINK_SPEED_MPS, Uuid, WaitKind, WorldContext, alarm_params, drives_by_release,
 };
 use crate::drive_shadow::{DriveNow, standing_on};
 use crate::site_policy::SpeedCapMode;
@@ -602,12 +602,18 @@ impl FleetCore {
     }
 
     /// How long (s) `holder` takes to clear what holds the robot waiting by
-    /// `wait` (of outline `mine`), at the speed it drives now. A node or a
-    /// lane end it holds as the node it drives on from, or on its way to, so
-    /// it lets it go as it reaches the route node past it. A stretch of its way
+    /// `wait` (of outline `mine`): its way there at the speed it drives now,
+    /// and the corners on that way as the route costing reads its drive grade,
+    /// braking for each, turning and getting back to speed. A node or a lane
+    /// end it holds as the node it drives on from, or on its way to, so it
+    /// lets it go as it reaches the route node past it. A stretch of its way
     /// that comes too close to the link waited for it clears once its body is
-    /// past the stretch's far end. `None` where it may not clear it: silent,
-    /// standing, or not driving through it.
+    /// past the stretch's far end.
+    ///
+    /// One standing where it turns in place (see [`Self::turning_in_place`])
+    /// clears it once turned, its way read at its cruise speed. `None` where
+    /// it may not clear it: silent, standing for anything else, or not driving
+    /// through it.
     fn clears_in(
         &self,
         world: &WorldContext,
@@ -616,33 +622,94 @@ impl FleetCore {
         holder: &RobotInput,
         unknown_back: f64,
     ) -> Option<f64> {
-        let speed = holder.drive.speed;
-        if holder.silent || speed < STANDING_MPS {
+        if holder.silent {
             return None;
         }
-        let way = match &wait.kind {
-            WaitKind::Node | WaitKind::Lane => self.way_to_let_go(world, holder, &wait.node)?,
+        let travel = world.travel(&Reach::of(holder));
+        let (set_off, speed) = if holder.drive.speed >= STANDING_MPS {
+            (0.0, holder.drive.speed)
+        } else {
+            (
+                self.turning_in_place(world, holder, &travel)?,
+                travel.cruise_mps,
+            )
+        };
+        let (way, corners) = match &wait.kind {
+            WaitKind::Node | WaitKind::Lane => {
+                self.way_to_let_go(world, holder, &wait.node, &travel)?
+            }
             WaitKind::Shadow(link) => {
                 let back = holder.footprint.map_or(unknown_back, |f| 0.5 * f.length_m);
-                self.way_past_stretch(world, link, mine, holder.robot_id)? + back
+                let (way, end) = self.way_past_stretch(world, link, mine, holder.robot_id)?;
+                (way + back, self.corners_to(world, holder, &end, &travel))
             }
         };
-        Some(way.max(0.0) / speed)
+        Some(set_off + way.max(0.0) / speed + corners)
     }
 
-    /// How far (m) `holder`'s centre is, along its route, from the route node
-    /// past `node`: where it reaches that node, it no longer holds `node`. A
-    /// robot holds the route node it drives on from until it reaches the next.
-    /// `None` where `node` is not among those it drives from up to the end of
-    /// what it was let drive, so it is not known to let it go, or the fleet
-    /// cannot tell where on its route the robot is.
-    fn way_to_let_go(&self, world: &WorldContext, holder: &RobotInput, node: &str) -> Option<f64> {
+    /// The route of `holder`'s task and the index in it of the node it drives
+    /// to next, while it says it drives that task.
+    fn route_now(&self, holder: &RobotInput) -> Option<(&[String], usize)> {
         let route = self.routes.get(&holder.robot_id)?;
         let head = self.route_heads.get(&holder.robot_id)?;
         let next = holder
             .route_next
             .filter(|_| holder.reported_executing == Some(head.task))?;
-        let (from, to) = (route.get(next.checked_sub(1)?)?, route.get(next)?);
+        (next >= 1 && next < route.len()).then_some((route.as_slice(), next))
+    }
+
+    /// How long (s) `holder`, standing, takes to turn onto the route link it
+    /// drives next and get back to speed: where it stands on the node it
+    /// drives on from, let drive on, facing off that link, it is turning in
+    /// place. `None` where it stands for anything the fleet can tell is not
+    /// that: paused, held short of another's way itself, not let drive on,
+    /// away from the node, or facing the way it goes.
+    fn turning_in_place(
+        &self,
+        world: &WorldContext,
+        holder: &RobotInput,
+        travel: &TravelTime,
+    ) -> Option<f64> {
+        let robot = holder.robot_id;
+        if holder.paused
+            || self.node_waits.contains_key(&robot)
+            || self.shadow_paused.contains_key(&robot)
+            || self.traffic_waits.contains_key(&robot)
+        {
+            return None;
+        }
+        let (route, next) = self.route_now(holder)?;
+        if self.releases.get(&robot)?.until < next {
+            return None;
+        }
+        let (from, to) = (&route[next - 1], &route[next]);
+        let (x, y) = holder.position;
+        let at = standing_on(&world.graph, &(from.clone(), to.clone()), x, y)?.from_m;
+        if at > world.graph.node_arrival_radius() {
+            return None;
+        }
+        world
+            .graph
+            .time_to_set_off((from, to), holder.theta, travel)
+            .filter(|secs| *secs > 0.0)
+    }
+
+    /// How far (m) `holder`'s centre is, along its route, from the route node
+    /// past `node`, and how long (s) it spends on the corners before it: where
+    /// it reaches that node, it no longer holds `node`. A robot holds the
+    /// route node it drives on from until it reaches the next. `None` where
+    /// `node` is not among those it drives from up to the end of what it was
+    /// let drive, so it is not known to let it go, or the fleet cannot tell
+    /// where on its route the robot is.
+    fn way_to_let_go(
+        &self,
+        world: &WorldContext,
+        holder: &RobotInput,
+        node: &str,
+        travel: &TravelTime,
+    ) -> Option<(f64, f64)> {
+        let (route, next) = self.route_now(holder)?;
+        let (from, to) = (&route[next - 1], &route[next]);
         let (x, y) = holder.position;
         let at = standing_on(&world.graph, &(from.clone(), to.clone()), x, y)?.from_m;
         let last = self
@@ -653,7 +720,10 @@ impl FleetCore {
         let mut way = world.graph.shape(from, to)?.length - at;
         for k in next - 1..last {
             if route[k] == node {
-                return Some(way);
+                let corners = world
+                    .graph
+                    .corners_along(&route[next - 1..=k + 1], travel)?;
+                return Some((way, corners));
             }
             if k + 1 < last {
                 way += world.graph.shape(&route[k + 1], &route[k + 2])?.length;
@@ -662,22 +732,42 @@ impl FleetCore {
         None
     }
 
+    /// How long (s) `holder` spends on the corners of its route up to the far
+    /// end of `link`, a link of its way ahead. Nothing where `link` is the one
+    /// it drives now, or the fleet cannot find it on the rest of its route.
+    fn corners_to(
+        &self,
+        world: &WorldContext,
+        holder: &RobotInput,
+        link: &crate::drive_shadow::LinkKey,
+        travel: &TravelTime,
+    ) -> f64 {
+        let Some((route, next)) = self.route_now(holder) else {
+            return 0.0;
+        };
+        (next..route.len())
+            .find(|&k| route[k - 1] == link.0 && route[k] == link.1)
+            .and_then(|end| world.graph.corners_along(&route[next - 1..=end], travel))
+            .unwrap_or(0.0)
+    }
+
     /// How far (m) `holder`'s centre is from the far end of the farthest
     /// stretch of its way, where it stands and on what it was let drive, along
-    /// which a robot of outline `mine` on `link` would pass too close to it.
-    /// `None` where none of its way comes so close.
+    /// which a robot of outline `mine` on `link` would pass too close to it,
+    /// and the link of that stretch. `None` where none of its way comes so
+    /// close.
     fn way_past_stretch(
         &self,
         world: &WorldContext,
         link: &crate::drive_shadow::LinkKey,
         mine: Option<usize>,
         holder: Uuid,
-    ) -> Option<f64> {
+    ) -> Option<(f64, crate::drive_shadow::LinkKey)> {
         let spans = world.shadow.spans();
         let partners = spans.get(link)?;
         let theirs = self.robot_places.get(&holder)?;
         let overlap = |a: (f64, f64), from: f64, to: f64| from <= a.1 && to >= a.0;
-        let mut far: Option<f64> = None;
+        let mut far: Option<(f64, &crate::drive_shadow::LinkKey)> = None;
         for way in [&theirs.body, &theirs.let_on] {
             let mut ahead = 0.0;
             for place in way {
@@ -688,12 +778,14 @@ impl FleetCore {
                         && overlap(p.there_m, place.from_m, place.to_m)
                 }) {
                     let past = ahead + partner.there_m.1 - place.from_m;
-                    far = Some(far.map_or(past, |f: f64| f.max(past)));
+                    if far.is_none_or(|(f, _)| past > f) {
+                        far = Some((past, &place.link));
+                    }
                 }
                 ahead += place.to_m - place.from_m;
             }
         }
-        far
+        far.map(|(past, end)| (past, end.clone()))
     }
 }
 

@@ -825,6 +825,45 @@ impl RouteGraph {
         Some(secs)
     }
 
+    /// Seconds a robot driving `nodes` in order spends on the nodes between
+    /// the first and the last, turning from one link onto the next, as
+    /// `travel` reads the corners: what [`time_along`](Self::time_along) adds
+    /// beyond the links. `None` where no link joins two nodes next to each
+    /// other.
+    #[must_use]
+    pub fn corners_along(&self, nodes: &[String], travel: &TravelTime) -> Option<f64> {
+        let mut secs = 0.0;
+        let mut arrive: Option<f64> = None;
+        for pair in nodes.windows(2) {
+            let leg = self.leg_between((&pair[0], &pair[1]))?;
+            secs += arrive.map_or(0.0, |arrive| travel.corner(arrive, leg.leave));
+            arrive = Some(leg.arrive);
+        }
+        Some(secs)
+    }
+
+    /// Seconds a robot standing on the `from` node of the link `way`, given as
+    /// its `(from, to)` nodes, facing `facing` (radians), takes to turn onto
+    /// the link and get back to speed: the turn as `travel` reads a corner,
+    /// less the braking before it, which is behind the robot. Zero where it
+    /// already faces the way the link sets off. `None` where no link joins the
+    /// pair.
+    #[must_use]
+    pub fn time_to_set_off(
+        &self,
+        way: (&str, &str),
+        facing: f64,
+        travel: &TravelTime,
+    ) -> Option<f64> {
+        let leg = self.leg_between(way)?;
+        let corner = travel.corner(facing, leg.leave);
+        Some(if corner > 0.0 {
+            0.5f64.mul_add(-travel.stop_s, corner)
+        } else {
+            0.0
+        })
+    }
+
     /// The leg of the link from `way.0` to `way.1`: one link per pair.
     fn leg_between(&self, way: (&str, &str)) -> Option<&Leg> {
         self.legs_out
