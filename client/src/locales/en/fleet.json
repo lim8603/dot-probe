@@ -670,6 +670,7 @@
       "no_handover": "Not handed over this boot yet",
       "initializing": "Initializing",
       "not_automatic": "Not in automatic",
+      "not_localized": "The robot does not know where it is",
       "emergency_stop": "Emergency stop",
       "fault": "Fault",
       "contract_unsupported": "A version this fleet gives no work to",

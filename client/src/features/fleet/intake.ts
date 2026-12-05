@@ -11,6 +11,7 @@ export const ROBOT_REASONS = [
   'no_handover',
   'initializing',
   'not_automatic',
+  'not_localized',
   'emergency_stop',
   'fault',
 ] as const;

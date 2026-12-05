@@ -670,6 +670,7 @@
       "no_handover": "本次启动尚未交接",
       "initializing": "初始化中",
       "not_automatic": "非自动运行",
+      "not_localized": "机器人不知道自身位置",
       "emergency_stop": "急停",
       "fault": "故障",
       "contract_unsupported": "本管控不分配任务的版本",

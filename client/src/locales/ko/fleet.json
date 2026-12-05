@@ -670,6 +670,7 @@
       "no_handover": "이번 부팅의 인계를 아직 받지 않음",
       "initializing": "초기화 중",
       "not_automatic": "자동 운전 아님",
+      "not_localized": "로봇이 위치를 모름(측위 안 됨)",
       "emergency_stop": "비상정지",
       "fault": "고장",
       "contract_unsupported": "이 관제가 일을 주지 않는 판",
