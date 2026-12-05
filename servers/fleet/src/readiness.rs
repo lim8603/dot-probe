@@ -108,6 +108,44 @@ impl Unready {
     }
 }
 
+/// An item of the fleet's judgement. One it has no input for is not judged,
+/// which is not the same as the robot passing it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Input {
+    /// Needs the robot's announcement.
+    Contract,
+    /// Needs a layout the fleet holds and one the robot reports.
+    Layout,
+    /// Needs a clock in the robot's frame.
+    Clock,
+    /// Needs a load sensor the robot can read, and no work under way.
+    Payload,
+    /// Fitted capabilities: needs the robot's announcement.
+    Capabilities,
+}
+
+impl Input {
+    pub const ALL: [Self; 5] = [
+        Self::Contract,
+        Self::Layout,
+        Self::Clock,
+        Self::Payload,
+        Self::Capabilities,
+    ];
+
+    /// The word the console carries.
+    #[must_use]
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::Contract => "contract",
+            Self::Layout => "layout",
+            Self::Clock => "clock",
+            Self::Payload => "payload",
+            Self::Capabilities => "capabilities",
+        }
+    }
+}
+
 /// The fleet's judgement of one robot.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Readiness {
@@ -117,6 +155,8 @@ pub struct Readiness {
     /// Fitted capabilities the roster gives the robot and its announcement does
     /// not list. Work that needs one is not given to it; other work is.
     pub missing: Vec<String>,
+    /// The items there was no input to judge it on.
+    pub unjudged: Vec<Input>,
     /// Its latest frame's clock, when the frame carries one.
     pub clock: Option<ClockFrame>,
     /// The robot's and the fleet host's UTC offsets (s east) when they differ.
@@ -164,6 +204,10 @@ pub fn judge(
             .filter(|id| roster.has(id) && !announce.capabilities.iter().any(|c| c == *id))
             .map(|id| (*id).to_owned())
             .collect();
+    } else {
+        readiness
+            .unjudged
+            .extend([Input::Contract, Input::Capabilities]);
     }
     let report = &handover.report;
     if let (Some(fleet), Some(slot)) = (layout, &report.layout_active) {
@@ -174,6 +218,8 @@ pub fn judge(
         if !same {
             readiness.unready.push(Unready::Layout);
         }
+    } else {
+        readiness.unjudged.push(Input::Layout);
     }
     if let (Some(robot), Some(heard)) = (report.wall_clock_ms, handover.heard_wall_ms) {
         let skew_ms = robot.saturating_sub(heard);
@@ -193,6 +239,8 @@ pub fn judge(
             skew_ms,
             level,
         });
+    } else {
+        readiness.unjudged.push(Input::Clock);
     }
     if let (Some(robot), Some(fleet)) = (report.utc_offset_s, handover.heard_utc_offset_s)
         && robot != fleet
@@ -281,7 +329,16 @@ mod tests {
             Some(&layout("h")),
             ClockTolerance::default(),
         );
-        assert_eq!(readiness, Readiness::default());
+        let nothing = Readiness {
+            unjudged: vec![
+                Input::Contract,
+                Input::Capabilities,
+                Input::Layout,
+                Input::Clock,
+            ],
+            ..Readiness::default()
+        };
+        assert_eq!(readiness, nothing);
         assert!(readiness.takes_work());
     }
 

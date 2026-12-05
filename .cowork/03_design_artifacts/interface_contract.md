@@ -853,7 +853,7 @@ conduit 은 VDA5050 이 아닌 Probe 의 공개 로봇 채널(L0)이다. **정�
 - **옵션** = `GET` / `PUT /config/layout-rollout` — `take_limit_s` 기본 120 (30 – 900) · `fetches_at_once` 기본 8 (1 – 32) · 관제가 저장하고 매 틱 읽는다.
 - **알람** — 알린 레이아웃(켤 `current` · 받을 `next`)을 `take_limit_s` 동안 쥐지 못한 로봇에 `robot_layout_not_taken`(Warning · 로봇 알람). 맞추면 내려간다. 현재 레이아웃을 켜지 못한 동안은 위 할당 가드로 새 일을 받지 않는다.
 - 거절이 이어지는 경우 — 로봇이 `layout_mismatch` 로 거절한 일은 기다렸다 다시 보내고, 10 s 넘게 거절이 이어지면 `fleet_dispatch_refused` 가 선다(인계 · 받기 중의 짧은 거절은 알람 없음).
-- **콘솔 프레임** — `RobotLive.intake` = 지금 새 일을 못 받는 이유(ADR-088 D2). `refused` 는 사유 낱말 목록이다. 먼저 로봇 상태 사유가 많아야 하나(`silent` · `settling` · `no_handover` · `initializing` · `not_automatic` · `emergency_stop` · `fault` · `alarm:<코드>`) 오고, 이어서 관제 판정(`contract_unsupported` · `layout_mismatch` · `clock_off` · `payload_mismatch`)이 온다. 비어 있으면 막는 것이 없다. 쥔 작업은 사유가 아니며(그 작업 때문에 알람 사유가 가려지지 않는다), 운영 투입 해제(`enabled`)는 자기 칸에 있다. `missing_capabilities` = 로스터에는 있는데 신고에 없는 부착물 능력(그 능력이 필요한 일만 제외). `contract_version` = 이번 부팅의 신고 계약 판 · `null` = 신고 없는 로봇(인계 · 계약 · 부착물 능력은 판정하지 않음 · 레이아웃 · 시간 · 짐은 로봇이 알리는 값이 있으면 판정). `intake` 자체의 `null` = 칸이 생기기 전의 되감기 프레임.
+- **콘솔 프레임** — `RobotLive.intake` = 지금 새 일을 못 받는 이유(ADR-088 D2). `refused` 는 사유 낱말 목록이다. 먼저 로봇 상태 사유가 많아야 하나(`silent` · `settling` · `no_handover` · `initializing` · `not_automatic` · `emergency_stop` · `fault` · `alarm:<코드>`) 오고, 이어서 관제 판정(`contract_unsupported` · `layout_mismatch` · `clock_off` · `payload_mismatch`)이 온다. 비어 있으면 막는 것이 없다. 쥔 작업은 사유가 아니며(그 작업 때문에 알람 사유가 가려지지 않는다), 운영 투입 해제(`enabled`)는 자기 칸에 있다. `missing_capabilities` = 로스터에는 있는데 신고에 없는 부착물 능력(그 능력이 필요한 일만 제외). `not_judged` = 관제가 판정할 입력이 없는 항목(`contract` · `layout` · `clock` · `payload` · `capabilities`) — `refused` 에 없다고 맞음이 아니다. 계약 · 부착물 능력은 로봇의 신고가, 레이아웃은 관제가 든 레이아웃과 로봇이 알리는 레이아웃이, 시간은 프레임의 시각이, 짐은 읽히는 적재 센서가 있고 하는 일이 없어야 판정한다. 첫 판정 전에는 다섯 다. `contract_version` = 이번 부팅의 신고 계약 판 · `null` = 신고 없는 로봇(인계도 판정하지 않음). `intake` 자체의 `null` = 칸이 생기기 전의 되감기 프레임.
 
 **섞인 버전**(ADR-087 D7 · ADR-086)
 
@@ -882,6 +882,8 @@ conduit 은 VDA5050 이 아닌 Probe 의 공개 로봇 채널(L0)이다. **정�
 | `LimitSourceKind.LIMIT_SOURCE_KIND_FLEET_TRAFFIC = 11` | 상한이 속도 축을 묶을 때의 주행 한계 출처(`drive_limits.speed_mps.source`) — 포트 `LimitSource::FleetTraffic` · 관제 DTO `fleet_traffic` |
 
 **로봇 쪽 규칙**(계약 7 · 규약이 정하지 않은 자리를 안전한 쪽으로): 무선이 끊기거나 새 말이 오래 없어도 마지막 상한을 쥔다(만료로 풀지 않음) · 안정적으로 낼 수 없이 낮은 상한은 0 으로 읽고 선다 · 작업이 끝나거나 취소되거나 재부팅하면 버리고 새 작업은 상한 없이 시작한다 · Pause 와는 따로 쥐고 최솟값으로 합친다 · 상한 0 으로 오래 섰다가 풀리면 일시정지 뒤처럼 출발 경고를 한다. 상세 = [T8 설계](design_notes/TASK-134_T8_speed_cap.md) §4.3.
+
+**관제의 불이행 판정** — 작업 중인 로봇이 보낸 상한을 3 s 넘게 쥐었다고 말하지 않거나, 최신 상한을 쥐었다고 말하면서 감속 시간(로봇이 알린 감속도 · 없으면 0.3 m/s²) + 1 s 뒤에도 상한 + 0.1 m/s 를 넘으면 Warning `traffic_speed_cap_unheeded`(값 `variant = over_speed` · `cap_mps` · `speed_mps` 는 속도 불이행만). 일시정지하지 않고 상한 없는 로봇으로 다룬다(쥔 상한을 바로 풀고 로봇이 풀림을 쥐었다고 말할 때까지 다시 보냄). 로봇이 새 신고를 하면 내려가고, 「말하지 않음」은 최신을 쥐었다고 말해도 내려간다. 들리지 않는 동안은 세지 않는다.
 
 **콘솔 프레임** — `RobotLive.speed_cap_mps`(m/s) = 로봇이 메아리로 말하는 상한. `0` = 상한으로 경로 위에 선 상태 · `null` = 쥔 상한 없음 · 말하지 않는 로봇 · 칸이 생기기 전의 되감기 프레임. 관제가 마지막에 보낸 값이 아니다.
 

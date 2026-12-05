@@ -12,11 +12,11 @@ use probe_fleet_interface::{SPEED_CAP_CONTRACT, SpeedCapHeld};
 
 use super::congestion::STANDING_MPS;
 use super::{
-    FleetCore, HOLD_RESEND_EVERY_MS, HashMap, Interrupt, InterruptIntent, NodeWait,
-    RELEASE_LATENCY_MS, RobotInput, UNLIMITED_LINK_SPEED_MPS, Uuid, WaitKind, WorldContext,
-    drives_by_release,
+    AlarmGrade, BTreeMap, FleetCore, HOLD_RESEND_EVERY_MS, HashMap, Interrupt, InterruptIntent,
+    NodeWait, RELEASE_LATENCY_MS, RobotInput, SPEED_CAP_UNHEEDED_CODE, UNLIMITED_LINK_SPEED_MPS,
+    Uuid, WaitKind, WorldContext, alarm_params, drives_by_release,
 };
-use crate::drive_shadow::standing_on;
+use crate::drive_shadow::{DriveNow, standing_on};
 use crate::site_policy::SpeedCapMode;
 
 /// The least cap the fleet sends, m/s: a robot that would have to go slower to
@@ -40,6 +40,40 @@ const CAP_RAISE_EVERY_MS: u64 = 1_000;
 /// The least change to a cap worth sending, mm/s, or a tenth of the cap held
 /// where that is more.
 const CAP_STEP_MMPS: u32 = 100;
+
+/// How long (sim ms) a robot heard on its task may go without saying it holds
+/// a cap sent before it is taken not to heed its caps: long enough for it to
+/// have been sent again and answered.
+pub(super) const UNECHOED_AFTER_MS: u64 = 3_000;
+
+/// How far (m/s) over the cap it says it holds a robot may drive.
+const OVER_MARGIN_MPS: f64 = 0.1;
+
+/// How long (sim ms) a robot may stay over its cap past the time its
+/// deceleration takes to bring it down.
+const OVER_AFTER_MS: u64 = 1_000;
+
+/// The deceleration (m/s²) taken for a robot that says none: low, so that one
+/// slowing gently is not taken to ignore its cap.
+const ASSUMED_DECEL_MPS2: f64 = 0.3;
+
+/// How a robot does not heed its caps.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Unheeding {
+    /// It has not said it holds a cap sent.
+    Unsaid,
+    /// It drives at `speed` (m/s), over the `cap` (m/s) it says it holds.
+    Over { cap: f64, speed: f64 },
+}
+
+/// A robot found not to heed its caps, over the connection it announced. It
+/// outlasts the robot's tasks: what it did on one says what it will do on the
+/// next.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Unheeded {
+    announcement: u64,
+    how: Unheeding,
+}
 
 /// Whether `input`'s robot takes a speed cap: it drives by releases and speaks
 /// [`SPEED_CAP_CONTRACT`]. Any other robot is sent none: an older one refuses
@@ -71,6 +105,14 @@ pub(super) struct FlowCap {
     /// Since when (sim ms) the robot has said it holds an older cap than the
     /// latest.
     behind_since: Option<u64>,
+    /// The number of a cap the robot has not said it holds, and since when
+    /// (sim ms) it has been heard on the task without saying so. Counted from
+    /// one number, as caps sent one after another leave the latest always a
+    /// moment ahead.
+    unsaid: Option<(u32, u64)>,
+    /// Since when (sim ms) the robot has driven over the cap it says it holds,
+    /// and how long (ms) it may, to slow onto it.
+    over: Option<(u64, u64)>,
 }
 
 impl FlowCap {
@@ -83,6 +125,8 @@ impl FlowCap {
             sent_ms: None,
             unneeded_since: None,
             behind_since: None,
+            unsaid: None,
+            over: None,
         }
     }
 
@@ -139,6 +183,60 @@ impl FlowCap {
         self.sent_ms = Some(now);
         self.unneeded_since = None;
         self.behind_since = None;
+        self.over = None;
+    }
+
+    /// Whether a robot on the task that says it holds `held` says it holds the
+    /// latest.
+    fn said(&self, held: Option<SpeedCapHeld>) -> bool {
+        held.is_some_and(|held| held.revision >= self.revision)
+    }
+
+    /// How the robot, heard on the task at `now` saying it holds `held` and
+    /// driving as `drive` says, is found not to heed its caps, if it is.
+    fn heeding(
+        &mut self,
+        held: Option<SpeedCapHeld>,
+        drive: DriveNow,
+        now: u64,
+    ) -> Option<Unheeding> {
+        let said = held.map_or(0, |held| held.revision);
+        if self.unsaid.is_some_and(|(revision, _)| said >= revision) {
+            self.unsaid = None;
+        }
+        if self.unsaid.is_none() && self.behind(held) {
+            self.unsaid = Some((self.revision, now));
+        }
+        if self
+            .unsaid
+            .is_some_and(|(_, since)| now.saturating_sub(since) >= UNECHOED_AFTER_MS)
+        {
+            return Some(Unheeding::Unsaid);
+        }
+        let speed = drive.speed.abs();
+        let Some(cap) = self
+            .speed_mmps
+            .filter(|_| said == self.revision)
+            .map(|held| f64::from(held) / 1_000.0)
+            .filter(|cap| speed > cap + OVER_MARGIN_MPS)
+        else {
+            self.over = None;
+            return None;
+        };
+        let (since, allowed) = *self.over.get_or_insert_with(|| {
+            let decel = drive.decel.unwrap_or(ASSUMED_DECEL_MPS2);
+            // A few seconds at most: a robot's speed over a deceleration.
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let slowing_ms = ((speed - cap) / decel * 1_000.0).round() as u64;
+            (now, OVER_AFTER_MS.saturating_add(slowing_ms))
+        });
+        (now.saturating_sub(since) > allowed).then_some(Unheeding::Over { cap, speed })
+    }
+
+    /// Stops counting against the robot: it is not heard on the task.
+    fn unheard(&mut self) {
+        self.unsaid = None;
+        self.over = None;
     }
 
     /// Whether a robot on the task that says it holds `held` holds less than
@@ -193,7 +291,15 @@ impl FleetCore {
     /// [`HOLD_RESEND_EVERY_MS`] is sent the latest again, at that pace. A
     /// silent robot is sent nothing. With the site's speed cap off, no robot
     /// is capped, and a cap a robot still holds, as from before a restart, is
-    /// lifted. See ADR-103.
+    /// lifted.
+    ///
+    /// A robot that does not say it holds a cap for [`UNECHOED_AFTER_MS`], or
+    /// drives over one it says it holds past the time it takes to slow, stands
+    /// under [`SPEED_CAP_UNHEEDED_CODE`] and is treated as one with no cap: what
+    /// it holds is lifted at once. It is not paused, as its release ends where
+    /// it stands all the same. That ends when it connects anew, or, where it
+    /// had not said it held a cap, once it says it holds the latest. See
+    /// ADR-103.
     pub(super) fn cap_speeds(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
         let releases = &self.releases;
         self.speed_caps.retain(|robot, cap| {
@@ -201,6 +307,7 @@ impl FleetCore {
                 .get(robot)
                 .is_some_and(|release| release.task == cap.task && release.attempt == cap.attempt)
         });
+        self.forget_unheeded(inputs);
         let on = self.site.speed_cap == SpeedCapMode::On;
         let now = self.clock.sim_time_ms();
         let judged = on && !self.node_waits.is_empty();
@@ -223,6 +330,9 @@ impl FleetCore {
         for input in inputs {
             let robot = input.robot_id;
             if input.silent || !takes_speed_cap(input) {
+                if let Some(cap) = self.speed_caps.get_mut(&robot) {
+                    cap.unheard();
+                }
                 continue;
             }
             let Some((task, attempt)) = self
@@ -237,23 +347,42 @@ impl FleetCore {
             if !on && held.is_none() && !self.speed_caps.contains_key(&robot) {
                 continue;
             }
-            let wanted = if on {
-                self.wanted_cap(input, &heard, unknown_back)
-            } else {
-                None
-            };
             let cap = self
                 .speed_caps
                 .entry(robot)
                 .or_insert_with(|| FlowCap::new(task, attempt));
             cap.take_up(held);
-            if let Some(speed) = cap.decide(wanted, now) {
+            let found = if on_task {
+                cap.heeding(held, input.drive, now)
+            } else {
+                cap.unheard();
+                None
+            };
+            let said = cap.said(held);
+            let flagged = self.judge_unheeded(input, found, on_task && said);
+            let wanted = if on && !flagged {
+                self.wanted_cap(input, &heard, unknown_back)
+            } else {
+                None
+            };
+            let Some(cap) = self.speed_caps.get_mut(&robot) else {
+                continue;
+            };
+            let decided = if flagged {
+                cap.speed_mmps.is_some().then_some(None)
+            } else {
+                cap.decide(wanted, now)
+            };
+            if let Some(speed) = decided {
                 cap.send(speed, now);
                 tracing::debug!(%robot, revision = cap.revision, speed_mmps = ?speed, "speed cap sent");
                 out.push(cap.intent(robot));
                 continue;
             }
-            if !on_task || !cap.behind(held) {
+            // A lift of a robot that says nothing is sent until it says it holds
+            // it: it may hold a cap all the same.
+            let behind = if flagged { !said } else { cap.behind(held) };
+            if !on_task || !behind {
                 cap.behind_since = None;
                 continue;
             }
@@ -268,6 +397,86 @@ impl FleetCore {
             }
         }
         out
+    }
+
+    /// Ends the finding against each robot that has connected anew since, or is
+    /// no longer in the fleet.
+    fn forget_unheeded(&mut self, inputs: &[RobotInput]) {
+        let over: Vec<Uuid> = self
+            .cap_unheeded
+            .iter()
+            .filter(|(robot, found)| {
+                inputs
+                    .iter()
+                    .find(|input| input.robot_id == **robot)
+                    .is_none_or(|input| input.handover.announcement != found.announcement)
+            })
+            .map(|(robot, _)| *robot)
+            .collect();
+        for robot in over {
+            if let Some(cap) = self.speed_caps.get_mut(&robot) {
+                cap.unheard();
+            }
+            self.clear_unheeded(robot);
+        }
+    }
+
+    /// Takes this tick's finding on `input`'s robot, `found` not heeding or
+    /// not, `said` that it holds the latest cap of the task it is on, and
+    /// returns whether it stands as one that does not heed its caps.
+    fn judge_unheeded(&mut self, input: &RobotInput, found: Option<Unheeding>, said: bool) -> bool {
+        let robot = input.robot_id;
+        match self.cap_unheeded.get(&robot).map(|standing| standing.how) {
+            Some(Unheeding::Unsaid) if said => {
+                self.clear_unheeded(robot);
+                false
+            }
+            Some(_) => true,
+            None => {
+                let Some(how) = found else {
+                    return false;
+                };
+                self.cap_unheeded.insert(
+                    robot,
+                    Unheeded {
+                        announcement: input.handover.announcement,
+                        how,
+                    },
+                );
+                self.raise_unheeded(robot, how);
+                true
+            }
+        }
+    }
+
+    fn raise_unheeded(&mut self, robot: Uuid, how: Unheeding) {
+        let (message, params) = match how {
+            Unheeding::Unsaid => (
+                "the robot does not say it holds the speed cap sent, so traffic caps it no more — check its link and software",
+                BTreeMap::new(),
+            ),
+            Unheeding::Over { cap, speed } => (
+                "the robot drives over the speed cap it says it holds, so traffic caps it no more — check its software",
+                alarm_params([
+                    ("variant", "over_speed".to_owned()),
+                    ("cap_mps", format!("{cap:.2}")),
+                    ("speed_mps", format!("{speed:.2}")),
+                ]),
+            ),
+        };
+        tracing::warn!(%robot, ?how, "a robot does not heed its speed cap");
+        self.stand_robot_alarm(
+            SPEED_CAP_UNHEEDED_CODE,
+            robot,
+            AlarmGrade::Warning,
+            Some((message.to_owned(), params)),
+        );
+    }
+
+    fn clear_unheeded(&mut self, robot: Uuid) {
+        if self.cap_unheeded.remove(&robot).is_some() {
+            self.stand_robot_alarm(SPEED_CAP_UNHEEDED_CODE, robot, AlarmGrade::Warning, None);
+        }
     }
 
     /// The cap `input`'s robot needs this tick, mm/s, or `None` for none: the

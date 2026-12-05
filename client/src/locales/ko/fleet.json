@@ -646,7 +646,8 @@
     "headline": {
       "met": "모두 맞음",
       "refused": "새 일 못 받음",
-      "partial": "일부 일 제외"
+      "partial": "일부 일 제외",
+      "unjudged": "판정 안 한 항목 있음"
     },
     "state": {
       "met": "맞음",
@@ -676,7 +677,14 @@
     },
     "contractVersion": "판 {{version}}",
     "capabilitiesMissing": "신고에 없음: {{list}} · 이 능력이 필요한 일만 제외",
-    "notAnnounced": "신고 없는 로봇이라 판정하지 않음",
+    "notJudgedWhy": {
+      "contract": "로봇 신고가 없어 판정하지 않음",
+      "layout": "관제나 로봇에 레이아웃이 없어 판정하지 않음",
+      "clock": "로봇이 시각을 알리지 않아 판정하지 않음",
+      "payload": "읽히는 적재 센서가 없거나 일하는 중이라 판정하지 않음",
+      "capabilities": "로봇 신고가 없어 판정하지 않음"
+    },
+    "nothingJudged": "판정할 입력이 아직 없어 어느 항목도 판정하지 않음",
     "unknownReason": "모르는 사유"
   },
   "selfCheck": {

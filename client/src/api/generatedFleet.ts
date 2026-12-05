@@ -1229,9 +1229,7 @@ export interface components {
             /**
              * Format: int32
              * @description The conduit contract version the robot announced for this boot. `None`
-             *     from a robot that announces none, whose handover, contract and fitted
-             *     capabilities are not judged. Layout, clock and payload are judged on
-             *     what a robot reports, announced or not.
+             *     from a robot that announces none, whose handover is not judged either.
              */
             contract_version?: number | null;
             /**
@@ -1239,6 +1237,16 @@ export interface components {
              *     not list: only work that needs one is kept from it.
              */
             missing_capabilities: string[];
+            /**
+             * @description The items the fleet has no input to judge the robot on, so nothing in
+             *     `refused` speaks for or against them: of `contract`, `layout`, `clock`,
+             *     `payload` and `capabilities`. All of them before the first judgement.
+             *     `contract` and `capabilities` need the robot's announcement, `layout` a
+             *     layout the fleet holds and the robot reports, `clock` a clock in its
+             *     frame, `payload` a load sensor it can read while it has no work under
+             *     way.
+             */
+            not_judged: string[];
             /**
              * @description Reason codes, in the words the handover and a robot's own refusals use;
              *     empty where none holds. First at most one of the robot's state:

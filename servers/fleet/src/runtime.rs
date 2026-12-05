@@ -7077,26 +7077,30 @@ mod tests {
             Arc::new(Mutex::new(Vec::new())),
         ))));
 
-        let mut refused = Vec::new();
+        let mut intake = None;
         for _ in 0..10 {
             tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS + 10)).await;
             runtime.tick().await;
             let frame = crate::serve::build_update(&runtime, 0, Vec::new());
-            let intake = frame.robots[0].intake.clone().expect("a live frame");
-            refused = intake.refused;
-            if refused
-                .iter()
-                .any(|r| r == crate::readiness::CONTRACT_UNSUPPORTED)
+            intake = frame.robots[0].intake.clone();
+            if intake
+                .as_ref()
+                .is_some_and(|i| i.contract_version.is_some())
             {
                 break;
             }
         }
+        let intake = intake.expect("a live frame");
         assert!(
-            refused
+            intake
+                .refused
                 .iter()
                 .any(|r| r == crate::readiness::CONTRACT_UNSUPPORTED),
-            "the announced contract is one the fleet gives no work: {refused:?}"
+            "the announced contract is one the fleet gives no work: {intake:?}"
         );
+        // It reports no layout, no clock and no load sensor, and the fleet holds
+        // no layout: nothing is held against it on those.
+        assert_eq!(intake.not_judged, ["layout", "clock", "payload"]);
         runtime.shutdown().await;
     }
 

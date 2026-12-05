@@ -1090,7 +1090,7 @@ test('monitor - a robot popup says the flow cap the fleet holds it to, a cap of 
   await expect(row).toHaveCount(0);
 });
 
-test('monitor - a robot popup says item by item why the fleet gives it no new work, folds an intake all met and shows none without one', async ({
+test('monitor - a robot popup says item by item why the fleet gives it no new work and what it could not judge, folds an intake met where judged and shows none without one', async ({
   page,
   request,
   cleanup,
@@ -1099,7 +1099,12 @@ test('monitor - a robot popup says item by item why the fleet gives it no new wo
   const held = {
     ...READY_ROBOT,
     ...BELOW_MIDDLE,
-    intake: { refused: ['emergency_stop', 'layout_mismatch'], missing_capabilities: ['lift'], contract_version: 3 },
+    intake: {
+      refused: ['emergency_stop', 'layout_mismatch'],
+      missing_capabilities: ['lift'],
+      not_judged: ['clock'],
+      contract_version: 3,
+    },
   };
   const clear = {
     ...READY_ROBOT,
@@ -1107,10 +1112,18 @@ test('monitor - a robot popup says item by item why the fleet gives it no new wo
     serial_number: 'AMR-CLEAR',
     x: 7,
     y: 2.5,
-    intake: { refused: [], missing_capabilities: [], contract_version: 3 },
+    intake: { refused: [], missing_capabilities: [], not_judged: [], contract_version: 3 },
   };
   const before = { ...READY_ROBOT, robot_id: 'c0ffee00-0000-4000-8000-000000000005', serial_number: 'AMR-OLD', x: 3, y: 2.5, intake: null };
-  await mockFleetSocket(page, frame({ robots: [held, clear, before] }));
+  const working = {
+    ...READY_ROBOT,
+    robot_id: 'c0ffee00-0000-4000-8000-000000000006',
+    serial_number: 'AMR-BUSY',
+    x: 3,
+    y: 3.5,
+    intake: { refused: [], missing_capabilities: [], not_judged: ['payload'], contract_version: 3 },
+  };
+  await mockFleetSocket(page, frame({ robots: [held, clear, before, working] }));
   await page.goto('/fleet');
   await pickLive(page, live.name);
 
@@ -1131,7 +1144,10 @@ test('monitor - a robot popup says item by item why the fleet gives it no new wo
     ko.intake.reason.layout_mismatch,
   );
   await expect(refused.locator('[data-intake-item="capabilities"][data-intake-state="unmet"]')).toContainText('lift');
-  await expect(refused.locator('[data-intake-item="clock"][data-intake-state="met"]')).toBeVisible();
+  await expect(refused.locator('[data-intake-item="clock"][data-intake-state="notJudged"]')).toContainText(
+    ko.intake.notJudgedWhy.clock,
+  );
+  await expect(refused.locator('[data-intake-item="payload"][data-intake-state="met"]')).toBeVisible();
   await expect(refused.locator('[data-intake-item="contract"]')).toContainText('판 3');
   await expect(page.locator('[data-popup-details]')).not.toContainText(ko.intake.title);
   await page.getByRole('button', { name: ko.popup.close }).click();
@@ -1145,6 +1161,17 @@ test('monitor - a robot popup says item by item why the fleet gives it no new wo
   await expect(met.locator('[data-intake-item]')).toHaveCount(0);
   await met.getByRole('button').click();
   await expect(met.locator('[data-intake-state="met"]')).toHaveCount(6);
+  await page.getByRole('button', { name: ko.popup.close }).click();
+
+  // Met where judged is not all met: the header says so, the section folds, the row says why.
+  await pick(working.serial_number);
+  await page.locator('[data-popup-details]').click();
+  const unjudged = page.locator('[data-popup-intake="unjudged"]');
+  await expect(unjudged).toContainText(ko.intake.headline.unjudged);
+  await unjudged.getByRole('button').click();
+  await expect(unjudged.locator('[data-intake-item="payload"][data-intake-state="notJudged"]')).toContainText(
+    ko.intake.notJudgedWhy.payload,
+  );
   await page.getByRole('button', { name: ko.popup.close }).click();
 
   // A frame without intake shows no section rather than a guess.
