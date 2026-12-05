@@ -457,6 +457,7 @@
       "fleet_configSwUpdate": "Fleet software-update time limit",
       "fleet_configDriveStall": "Fleet drive stall limit",
       "fleet_configLayoutRollout": "Fleet layout swap fetching",
+      "fleet_configClockTolerance": "Fleet robot clock thresholds",
       "fleet_withdrawWorld": "Withdraw a world swap",
       "fleet_releaseEstop": "Release the fleet emergency stop",
       "solution_confirmStop": "Confirm a stop without the fleet",

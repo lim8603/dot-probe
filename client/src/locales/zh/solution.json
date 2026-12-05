@@ -457,6 +457,7 @@
       "fleet_configSwUpdate": "管控软件更新结果时限设置",
       "fleet_configDriveStall": "管控行驶停滞监视时间设置",
       "fleet_configLayoutRollout": "管控布局切换接收设置",
+      "fleet_configClockTolerance": "管控机器人时钟阈值设置",
       "fleet_withdrawWorld": "撤回世界替换预约",
       "fleet_releaseEstop": "解除管控急停",
       "solution_confirmStop": "无管控确认的停止确认",

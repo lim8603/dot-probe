@@ -2698,6 +2698,87 @@ test('monitor view - fleet settings without recording still set the offline thre
   expect(commsPut).toEqual({ offline_after_secs: 30 });
 });
 
+/** `GET /config/clock-tolerance` at the fleet's defaults. */
+const CLOCK_TOLERANCE = {
+  warn_ms: 1000,
+  error_ms: 5000,
+  min_ms: 100,
+  max_ms: 3_600_000,
+  default_warn_ms: 1000,
+  default_error_ms: 5000,
+};
+
+test('monitor view - fleet settings set the robot clock thresholds, the warning never past the error', async ({ page }) => {
+  await mockFleetSocket(page, frame());
+  let clockPut: Record<string, number> | null = null;
+  await page.route('**/config/clock-tolerance', (route) => {
+    const req = route.request();
+    if (req.method() === 'OPTIONS') return route.fulfill(SETTINGS_PREFLIGHT);
+    if (req.method() === 'PUT') {
+      clockPut = req.postDataJSON() as Record<string, number>;
+      return route.fulfill(settingsReply({ ...CLOCK_TOLERANCE, ...clockPut }));
+    }
+    return route.fulfill(settingsReply(CLOCK_TOLERANCE));
+  });
+  await page.route('**/config/comms', (route) =>
+    route.request().method() === 'OPTIONS' ? route.fulfill(SETTINGS_PREFLIGHT) : route.fulfill(settingsReply(COMMS)),
+  );
+  // Recording off, so the dialog opens on the other settings without a retention reply.
+  await page.route('**/config/retention', (route) =>
+    route.request().method() === 'OPTIONS'
+      ? route.fulfill(SETTINGS_PREFLIGHT)
+      : route.fulfill({ status: 503, headers: { 'access-control-allow-origin': '*' }, body: 'off' }),
+  );
+
+  await page.goto('/fleet');
+  await page.locator('[data-fleet-settings]').click();
+  await expect(page.getByText(ko.fleetSettings.section.robotClock, { exact: true })).toBeVisible();
+  const warn = page.locator('[data-settings-field="clockWarn"]');
+  const error = page.locator('[data-settings-field="clockError"]');
+  await expect(warn).toHaveValue('1000');
+  await expect(error).toHaveValue('5000');
+  const save = page.getByRole('button', { name: ko.fleetSettings.save });
+
+  // The stepper moves by 100 ms.
+  await page.getByRole('button', { name: ko.fleetSettings.increase.replace('{{name}}', ko.fleetSettings.clockWarn.label).replace('{{step}}', '100') }).click();
+  await expect(warn).toHaveValue('1100');
+
+  // A warning past the error locks save and says why on the error row.
+  await warn.fill('6000');
+  await expect(save).toBeDisabled();
+  await expect(page.getByText(ko.fleetSettings.clockError.order.replace('{{warn}}', '6000'))).toBeVisible();
+
+  // Both go in one PUT even when one changed.
+  await warn.fill('2000');
+  await save.click();
+  await expect(page.locator('[data-settings-applied]')).toBeVisible();
+  expect(clockPut).toEqual({ warn_ms: 2000, error_ms: 5000 });
+  await expect(save).toBeDisabled();
+});
+
+test('monitor view - a fleet without the clock thresholds leaves their section out', async ({ page }) => {
+  await mockFleetSocket(page, frame());
+  await page.route('**/config/clock-tolerance', (route) =>
+    route.request().method() === 'OPTIONS'
+      ? route.fulfill(SETTINGS_PREFLIGHT)
+      : route.fulfill({ status: 404, headers: { 'access-control-allow-origin': '*' }, body: 'not found' }),
+  );
+  await page.route('**/config/comms', (route) =>
+    route.request().method() === 'OPTIONS' ? route.fulfill(SETTINGS_PREFLIGHT) : route.fulfill(settingsReply(COMMS)),
+  );
+  // Recording off, so the dialog opens on the other settings without a retention reply.
+  await page.route('**/config/retention', (route) =>
+    route.request().method() === 'OPTIONS'
+      ? route.fulfill(SETTINGS_PREFLIGHT)
+      : route.fulfill({ status: 503, headers: { 'access-control-allow-origin': '*' }, body: 'off' }),
+  );
+  await page.goto('/fleet');
+  await page.locator('[data-fleet-settings]').click();
+  await expect(page.locator('[data-settings-field="offline"]')).toHaveValue('10');
+  await expect(page.locator('[data-settings-field="clockWarn"]')).toHaveCount(0);
+  await expect(page.getByText(ko.fleetSettings.section.robotClock, { exact: true })).toHaveCount(0);
+});
+
 test('monitor map - toolbar search finds by name and goes to that spot', async ({ page }) => {
   await mockFleetSocket(page, frame());
   await page.goto('/fleet');

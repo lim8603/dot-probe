@@ -130,6 +130,14 @@ export type DriveStallSettings = components['schemas']['DriveStallSettings'];
 /** `PUT /config/drive-stall` request body: the new limit in seconds. */
 export type DriveStallSettingsUpdate = components['schemas']['DriveStallSettingsUpdate'];
 /**
+ * How far a robot's clock may stand from the fleet's, either way, before the fleet warns and before
+ * it gives the robot no new work, in ms, with the accepted range. The `GET /config/clock-tolerance`
+ * response; `PUT` returns the same shape.
+ */
+export type ClockToleranceSettings = components['schemas']['ClockToleranceSettings'];
+/** `PUT /config/clock-tolerance` request body: both thresholds in ms, the warning not past the error. */
+export type ClockToleranceSettingsUpdate = components['schemas']['ClockToleranceSettingsUpdate'];
+/**
  * How the robots fetch a reserved world's layout: how long a swap waits for them to hold it and how
  * many fetch at once, with the accepted ranges. The `GET /config/layout-rollout` response; `PUT`
  * returns the same shape.

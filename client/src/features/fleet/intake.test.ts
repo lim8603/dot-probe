@@ -97,6 +97,13 @@ describe('intakeView', () => {
     expect(rowOf(view, 'capabilities')).toMatchObject({ state: 'unmet', capabilities: ['lift', 'clamp'] });
   });
 
+  it('reads a robot that says it does not know where it is as held on its state', () => {
+    const view = intakeView({ refused: ['not_localized'], missing_capabilities: [], not_judged: [], contract_version: 7 });
+    expect(view.headline).toBe('refused');
+    expect(rowOf(view, 'robot')).toMatchObject({ state: 'unmet', reason: 'not_localized' });
+    expect(view.unknown).toEqual([]);
+  });
+
   it('shows a reason this build does not know rather than dropping it, and counts it as a refusal', () => {
     const view = intakeView({ refused: ['battery_low'], missing_capabilities: [], not_judged: [], contract_version: 7 });
     expect(view.headline).toBe('refused');

@@ -11,11 +11,13 @@ import { useTranslation } from 'react-i18next';
 import { currentFleetToken } from '../../api/client';
 import { usePermission } from '../auth/usePermission';
 import {
+  getClockTolerance,
   getComms,
   getDriveStall,
   getLayoutRollout,
   getRetention,
   getSwUpdate,
+  putClockTolerance,
   putComms,
   putDriveStall,
   putLayoutRollout,
@@ -39,7 +41,20 @@ const LABEL_WIDTH = 200;
 const DEFAULT_DAYS = 30;
 const DEFAULT_HOURS = 24;
 
-type FieldKey = 'hist' | 'rec' | 'offline' | 'danger' | 'swUpdate' | 'driveStall' | 'takeLimit' | 'fetchesAtOnce';
+type FieldKey =
+  | 'hist'
+  | 'rec'
+  | 'offline'
+  | 'danger'
+  | 'swUpdate'
+  | 'driveStall'
+  | 'takeLimit'
+  | 'fetchesAtOnce'
+  | 'clockWarn'
+  | 'clockError';
+
+/** The clock thresholds' stepper step, ms: the smallest threshold the fleet takes is 100 ms. */
+const CLOCK_STEP_MS = 100;
 
 export interface FleetSettingsProps {
   open: boolean;
@@ -83,6 +98,8 @@ interface Field {
   invalid: string;
   min: number;
   max: number;
+  /** How far one press of a stepper moves the value. */
+  step: number;
   canEdit: boolean;
 }
 
@@ -105,6 +122,10 @@ interface Field {
  *   to hold it (default 120 seconds; a robot still without it then raises `robot_layout_not_taken`
  *   and takes no new work), and how many fetch at once (default 8), which bounds the wireless load.
  *   Both go in one save.
+ * - How far a robot's clock may stand from the fleet's (ms): past the warning threshold (default
+ *   1 s) the fleet raises an alarm and keeps giving work; past the error threshold (default 5 s) for
+ *   three minutes on end it gives the robot no new work. The fleet's reading includes the frame's
+ *   travel time. The warning may not be past the error; both go in one save.
  *
  * Administrators and above save; lower roles see the values locked. The header names the live
  * solution whose fleet is being changed.
@@ -116,8 +137,9 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
   const canEditSwUpdate = usePermission('fleet:configSwUpdate');
   const canEditDriveStall = usePermission('fleet:configDriveStall');
   const canEditLayoutRollout = usePermission('fleet:configLayoutRollout');
+  const canEditClock = usePermission('fleet:configClockTolerance');
   const canEditAny =
-    canEditRetention || canEditComms || canEditSwUpdate || canEditDriveStall || canEditLayoutRollout;
+    canEditRetention || canEditComms || canEditSwUpdate || canEditDriveStall || canEditLayoutRollout || canEditClock;
 
   const [loading, setLoading] = useState(true);
   /** No connection to the fleet: nothing can be shown. */
@@ -155,6 +177,13 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
   const [fetchesAtOnceRange, setFetchesAtOnceRange] = useState({ min: 1, max: 32, def: 8 });
   /** The fleet does not serve the layout rollout (an older fleet): its section is left out. */
   const [layoutRolloutOff, setLayoutRolloutOff] = useState(false);
+  const [clockWarn, setClockWarn] = useState('1000');
+  const [appliedClockWarn, setAppliedClockWarn] = useState(1000);
+  const [clockError, setClockError] = useState('5000');
+  const [appliedClockError, setAppliedClockError] = useState(5000);
+  const [clockRange, setClockRange] = useState({ min: 100, max: 3_600_000, defWarn: 1000, defError: 5000 });
+  /** The fleet does not serve the clock thresholds (an older fleet): their section is left out. */
+  const [clockOff, setClockOff] = useState(false);
   const [saving, setSaving] = useState(false);
   const [banner, setBanner] = useState<'' | 'ok' | 'fail'>('');
   const [stamp, setStamp] = useState('');
@@ -181,7 +210,8 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
       getSwUpdate(base, token),
       getDriveStall(base, token),
       getLayoutRollout(base, token),
-    ]).then(([retention, comms, update, stall, rollout]) => {
+      getClockTolerance(base, token),
+    ]).then(([retention, comms, update, stall, rollout, clock]) => {
       if (!alive) return;
       if (comms.status === 'rejected') {
         setUnreachable(true);
@@ -232,6 +262,15 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
           def: r.default_fetches_at_once,
         });
       }
+      setClockOff(clock.status === 'rejected');
+      if (clock.status === 'fulfilled') {
+        const k = clock.value;
+        setClockWarn(String(k.warn_ms));
+        setAppliedClockWarn(k.warn_ms);
+        setClockError(String(k.error_ms));
+        setAppliedClockError(k.error_ms);
+        setClockRange({ min: k.min_ms, max: k.max_ms, defWarn: k.default_warn_ms, defError: k.default_error_ms });
+      }
       if (retention.status === 'fulfilled') {
         const s = retention.value;
         setHist(String(s.ops_history_retention_days));
@@ -261,8 +300,22 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
   const driveStallBad = !driveStallOff && bad(driveStall, driveStallRange.min, driveStallRange.max);
   const takeLimitBad = !layoutRolloutOff && bad(takeLimit, takeLimitRange.min, takeLimitRange.max);
   const fetchesAtOnceBad = !layoutRolloutOff && bad(fetchesAtOnce, fetchesAtOnceRange.min, fetchesAtOnceRange.max);
+  const clockWarnBad = !clockOff && bad(clockWarn, clockRange.min, clockRange.max);
+  const clockErrorBad = !clockOff && bad(clockError, clockRange.min, clockRange.max);
+  // The fleet refuses a warning past the error; said on the error row once both are in range.
+  const clockOrderBad = !clockOff && !clockWarnBad && !clockErrorBad && num(clockWarn) > num(clockError);
   const anyBad =
-    histBad || recBad || offlineBad || dangerBad || swUpdateBad || driveStallBad || takeLimitBad || fetchesAtOnceBad;
+    histBad ||
+    recBad ||
+    offlineBad ||
+    dangerBad ||
+    swUpdateBad ||
+    driveStallBad ||
+    takeLimitBad ||
+    fetchesAtOnceBad ||
+    clockWarnBad ||
+    clockErrorBad ||
+    clockOrderBad;
   const retentionDirty = !retentionOff && (num(hist) !== appliedDays || num(rec) !== appliedHours);
   const offlineDirty = num(offline) !== appliedOffline;
   const dangerDirty = !dangerOff && num(danger) !== appliedDanger;
@@ -270,6 +323,8 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
   const driveStallDirty = !driveStallOff && num(driveStall) !== appliedDriveStall;
   const takeLimitDirty = !layoutRolloutOff && num(takeLimit) !== appliedTakeLimit;
   const fetchesAtOnceDirty = !layoutRolloutOff && num(fetchesAtOnce) !== appliedFetchesAtOnce;
+  const clockWarnDirty = !clockOff && num(clockWarn) !== appliedClockWarn;
+  const clockErrorDirty = !clockOff && num(clockError) !== appliedClockError;
   const dirtyCount =
     (!retentionOff && num(hist) !== appliedDays ? 1 : 0) +
     (!retentionOff && num(rec) !== appliedHours ? 1 : 0) +
@@ -278,7 +333,9 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
     (swUpdateDirty ? 1 : 0) +
     (driveStallDirty ? 1 : 0) +
     (takeLimitDirty ? 1 : 0) +
-    (fetchesAtOnceDirty ? 1 : 0);
+    (fetchesAtOnceDirty ? 1 : 0) +
+    (clockWarnDirty ? 1 : 0) +
+    (clockErrorDirty ? 1 : 0);
   const dirty = dirtyCount > 0;
 
   const setters: Record<FieldKey, (update: (cur: string) => string) => void> = useMemo(
@@ -291,6 +348,8 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
       driveStall: setDriveStall,
       takeLimit: setTakeLimit,
       fetchesAtOnce: setFetchesAtOnce,
+      clockWarn: setClockWarn,
+      clockError: setClockError,
     }),
     [],
   );
@@ -360,6 +419,14 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
         setAppliedFetchesAtOnce(updated.fetches_at_once);
         setFetchesAtOnce(String(updated.fetches_at_once));
       }
+      // The fleet takes both clock thresholds in one PUT, so it can check one against the other.
+      if ((clockWarnDirty || clockErrorDirty) && canEditClock) {
+        const updated = await putClockTolerance(base, token, { warn_ms: num(clockWarn), error_ms: num(clockError) });
+        setAppliedClockWarn(updated.warn_ms);
+        setClockWarn(String(updated.warn_ms));
+        setAppliedClockError(updated.error_ms);
+        setClockError(String(updated.error_ms));
+      }
       const now = new Date();
       const two = (n: number) => String(n).padStart(2, '0');
       setStamp(`${two(now.getHours())}:${two(now.getMinutes())}:${two(now.getSeconds())}`);
@@ -369,7 +436,7 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
     } finally {
       setSaving(false);
     }
-  }, [canEditAny, canEditRetention, canEditComms, canEditSwUpdate, canEditDriveStall, canEditLayoutRollout, anyBad, dirty, base, retentionDirty, offlineDirty, dangerDirty, swUpdateDirty, driveStallDirty, takeLimitDirty, fetchesAtOnceDirty, hist, rec, offline, danger, swUpdate, driveStall, takeLimit, fetchesAtOnce]);
+  }, [canEditAny, canEditRetention, canEditComms, canEditSwUpdate, canEditDriveStall, canEditLayoutRollout, canEditClock, anyBad, dirty, base, retentionDirty, offlineDirty, dangerDirty, swUpdateDirty, driveStallDirty, takeLimitDirty, fetchesAtOnceDirty, clockWarnDirty, clockErrorDirty, hist, rec, offline, danger, swUpdate, driveStall, takeLimit, fetchesAtOnce, clockWarn, clockError]);
 
   const retentionFields: Field[] = useMemo(
     () => [
@@ -385,6 +452,7 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
         invalid: t('fleetSettings.invalid'),
         min: 1,
         max: Infinity,
+        step: 1,
         canEdit: canEditRetention,
       },
       {
@@ -399,6 +467,7 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
         invalid: t('fleetSettings.invalid'),
         min: 1,
         max: Infinity,
+        step: 1,
         canEdit: canEditRetention,
       },
     ],
@@ -408,13 +477,14 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
   /** A bounded field: its range and its invalid line both come from the fleet's own limits. */
   const bounded = (
     key: FieldKey,
-    name: 'comms' | 'commsDanger' | 'swUpdate' | 'driveStall' | 'takeLimit' | 'fetchesAtOnce',
+    name: 'comms' | 'commsDanger' | 'swUpdate' | 'driveStall' | 'takeLimit' | 'fetchesAtOnce' | 'clockWarn' | 'clockError',
     unit: string,
     value: string,
     applied: number,
     err: boolean,
     range: { min: number; max: number; def: number },
     canEdit: boolean,
+    step = 1,
   ): Field => ({
     key,
     label: t(`fleetSettings.${name}.label`),
@@ -427,6 +497,7 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
     invalid: t(`fleetSettings.${name}.invalid`, { min: range.min, max: range.max }),
     min: range.min,
     max: range.max,
+    step,
     canEdit,
   });
 
@@ -452,6 +523,16 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
         bounded('fetchesAtOnce', 'fetchesAtOnce', t('fleetSettings.unit.robots'), fetchesAtOnce, appliedFetchesAtOnce, fetchesAtOnceBad, fetchesAtOnceRange, canEditLayoutRollout),
       ];
 
+  const clockFields: Field[] = clockOff
+    ? []
+    : [
+        bounded('clockWarn', 'clockWarn', t('fleetSettings.unit.ms'), clockWarn, appliedClockWarn, clockWarnBad, { min: clockRange.min, max: clockRange.max, def: clockRange.defWarn }, canEditClock, CLOCK_STEP_MS),
+        {
+          ...bounded('clockError', 'clockError', t('fleetSettings.unit.ms'), clockError, appliedClockError, clockErrorBad || clockOrderBad, { min: clockRange.min, max: clockRange.max, def: clockRange.defError }, canEditClock, CLOCK_STEP_MS),
+          ...(clockOrderBad ? { invalid: t('fleetSettings.clockError.order', { warn: num(clockWarn) }) } : {}),
+        },
+      ];
+
   // One setting per row: its name on the left (what it does and its range on hover), the stepper on
   // the right. The line under it appears only when there is something to say now: the value cannot
   // be saved, or it differs from the one in effect.
@@ -475,7 +556,7 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
           }
         >
           <Stack direction="row" alignItems="center" spacing={0.75}>
-            <IconButton disabled={!f.canEdit} onClick={() => bump(f.key, -1, f.min, f.max)} aria-label={t('fleetSettings.decrease', { name: f.label })} sx={STEP_SX}>
+            <IconButton disabled={!f.canEdit} onClick={() => bump(f.key, -f.step, f.min, f.max)} aria-label={t('fleetSettings.decrease', { name: f.label, step: f.step })} sx={STEP_SX}>
               <RemoveIcon sx={{ fontSize: 16 }} />
             </IconButton>
             <TextField
@@ -498,7 +579,7 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
                 input: { endAdornment: unitAdornment(f.unit) },
               }}
             />
-            <IconButton disabled={!f.canEdit} onClick={() => bump(f.key, 1, f.min, f.max)} aria-label={t('fleetSettings.increase', { name: f.label })} sx={STEP_SX}>
+            <IconButton disabled={!f.canEdit} onClick={() => bump(f.key, f.step, f.min, f.max)} aria-label={t('fleetSettings.increase', { name: f.label, step: f.step })} sx={STEP_SX}>
               <AddIcon sx={{ fontSize: 16 }} />
             </IconButton>
           </Stack>
@@ -593,6 +674,13 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
           <Divider />
           {sectionTitle(t('fleetSettings.section.alarms'))}
           <Stack spacing={0.5}>{alarmFields.map(row)}</Stack>
+          {clockFields.length > 0 && (
+            <>
+              <Divider />
+              {sectionTitle(t('fleetSettings.section.robotClock'))}
+              <Stack spacing={0.5}>{clockFields.map(row)}</Stack>
+            </>
+          )}
           {rolloutFields.length > 0 && (
             <>
               <Divider />

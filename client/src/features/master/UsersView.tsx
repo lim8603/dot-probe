@@ -117,6 +117,7 @@ const PERMISSION_LABEL_KEYS = {
   'fleet:configSwUpdate': 'users.permissions.fleet_configSwUpdate',
   'fleet:configDriveStall': 'users.permissions.fleet_configDriveStall',
   'fleet:configLayoutRollout': 'users.permissions.fleet_configLayoutRollout',
+  'fleet:configClockTolerance': 'users.permissions.fleet_configClockTolerance',
   'fleet:withdrawWorld': 'users.permissions.fleet_withdrawWorld',
   'fleet:releaseEstop': 'users.permissions.fleet_releaseEstop',
   'solution:confirmStop': 'users.permissions.solution_confirmStop',

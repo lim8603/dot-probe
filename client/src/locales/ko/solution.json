@@ -457,6 +457,7 @@
       "fleet_configSwUpdate": "관제 소프트웨어 업데이트 결과 시한 설정",
       "fleet_configDriveStall": "관제 주행 정지 감시 시간 설정",
       "fleet_configLayoutRollout": "관제 레이아웃 교체 받기 설정",
+      "fleet_configClockTolerance": "관제 로봇 시계 문턱 설정",
       "fleet_withdrawWorld": "월드 교체 예약 철회",
       "fleet_releaseEstop": "관제 비상정지 해제",
       "solution_confirmStop": "정지 확정(관제 확인 없이)",

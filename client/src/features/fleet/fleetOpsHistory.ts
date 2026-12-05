@@ -1,5 +1,5 @@
 import { fetchWithSession, type SessionRequestInit } from '../../api/sessionFetch';
-import type { CommsSettings, CommsUpdate, DriveStallSettings, DriveStallSettingsUpdate, FleetEvent, LayoutRolloutSettings, LayoutRolloutSettingsUpdate, RetentionSettings, RetentionUpdate, SwUpdateSettings, SwUpdateSettingsUpdate, TimelineList, TimelineRow, TimelineThroughput } from './fleetTypes';
+import type { ClockToleranceSettings, ClockToleranceSettingsUpdate, CommsSettings, CommsUpdate, DriveStallSettings, DriveStallSettingsUpdate, FleetEvent, LayoutRolloutSettings, LayoutRolloutSettingsUpdate, RetentionSettings, RetentionUpdate, SwUpdateSettings, SwUpdateSettingsUpdate, TimelineList, TimelineRow, TimelineThroughput } from './fleetTypes';
 
 /**
  * Operations panel day history, the server source of the event list. See ADR-056.
@@ -275,6 +275,45 @@ export async function putDriveStall(
     throw new Error(`drive-stall:${response.status}`);
   }
   return (await response.json()) as DriveStallSettings;
+}
+
+/**
+ * `GET /config/clock-tolerance`: how far a robot's clock may stand from the fleet's before the fleet
+ * warns, and before it gives the robot no new work, with the accepted range. Any signed-in role
+ * reads it.
+ *
+ * @throws With the status code on failure (`clock-tolerance:404` from a fleet older than the
+ *   setting); a refused connection has none.
+ */
+export async function getClockTolerance(base: string, token: string): Promise<ClockToleranceSettings> {
+  const response = await fetchWithSession(`${base}/config/clock-tolerance`, token);
+  if (!response.ok) {
+    throw new Error(`clock-tolerance:${response.status}`);
+  }
+  return (await response.json()) as ClockToleranceSettings;
+}
+
+/**
+ * `PUT /config/clock-tolerance`: saves both thresholds (Administrator and above). Returns the
+ * updated settings.
+ *
+ * @throws With the status code on failure (403 = not permitted, 400 = out of range or the warning
+ *   past the error, 503 = the fleet database is not reached).
+ */
+export async function putClockTolerance(
+  base: string,
+  token: string,
+  body: ClockToleranceSettingsUpdate,
+): Promise<ClockToleranceSettings> {
+  const response = await fetchWithSession(`${base}/config/clock-tolerance`, token, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) {
+    throw new Error(`clock-tolerance:${response.status}`);
+  }
+  return (await response.json()) as ClockToleranceSettings;
 }
 
 /**

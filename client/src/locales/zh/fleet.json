@@ -670,6 +670,7 @@
       "no_handover": "本次启动尚未交接",
       "initializing": "初始化中",
       "not_automatic": "非自动运行",
+      "not_localized": "机器人不知道自身位置",
       "emergency_stop": "急停",
       "fault": "故障",
       "contract_unsupported": "本管控不分配任务的版本",
@@ -1214,6 +1215,19 @@
       "invalid": "必须是 {{min}}~{{max}} 之间的整数。",
       "range": "默认 {{default}} 秒 · {{min}}~{{max}} 秒"
     },
+    "clockWarn": {
+      "label": "时钟偏差报警",
+      "note": "机器人时钟与管控时钟偏差超过此值时报警，仍继续分配任务。管控测得的值包含帧的传输时间",
+      "invalid": "必须是 {{min}} 到 {{max}} 之间的整数。",
+      "range": "默认 {{default}} ms · {{min}} ms 到 {{max}} ms"
+    },
+    "clockError": {
+      "label": "时钟偏差停止投入",
+      "note": "偏差超过此值并持续 3 分钟时，不再分配新任务。不能小于报警阈值",
+      "invalid": "必须是 {{min}} 到 {{max}} 之间的整数。",
+      "range": "默认 {{default}} ms · {{min}} ms 到 {{max}} ms",
+      "order": "必须不小于报警阈值 {{warn}} ms。"
+    },
     "takeLimit": {
       "label": "布局接收等待时间",
       "note": "切换到新布局时等待已连接机器人接收新布局的最长时间。在此时间内未接收的机器人会发出警告报警,接收之前不再分配新任务",
@@ -1231,10 +1245,11 @@
       "hours": "小时",
       "seconds": "秒",
       "minutes": "分钟",
-      "robots": "台"
+      "robots": "台",
+      "ms": "ms"
     },
-    "decrease": "{{name}} 减 1",
-    "increase": "{{name}} 加 1",
+    "decrease": "{{name}} 减 {{step}}",
+    "increase": "{{name}} 加 {{step}}",
     "invalid": "必须为大于等于 1 的整数。",
     "boundary": {
       "label": "「今天」边界",
@@ -1250,7 +1265,8 @@
     "section": {
       "records": "记录保留",
       "alarms": "报警阈值",
-      "layoutRollout": "布局切换"
+      "layoutRollout": "布局切换",
+      "robotClock": "机器人时钟"
     },
     "inEffect": "当前值 {{applied}} {{unit}}"
   }
