@@ -6,7 +6,8 @@
 //! link a tick up to the end of its release, reports its task done at the end
 //! of its route, and stands there until its next leg. Paused, it holds still
 //! until resumed. A bodied scene's robots report their bodies and speeds, for
-//! the drive shadow to judge them. A scene runs twice, the
+//! the drive shadow to judge them. A rolling scene's robots drive at speeds
+//! instead of half a link a tick (see [`speed`]). A scene runs twice, the
 //! robots handed to the traffic step in one order and then in the other, as the
 //! step judges them in the order it gets them. A run ends when every robot has
 //! driven every leg, when two robots meet (on one node, head-on on one link, or
@@ -33,6 +34,10 @@ use probe_world::RouteLink;
 
 use super::tests::{handed_over, input, link, nav_mission_to, node, square_zone, two_way};
 use super::*;
+use crate::site_policy::SpeedCapMode;
+use speed::Rolling;
+
+mod speed;
 
 /// Ticks with nobody moving after which a run counts as stuck.
 const PATIENCE: u32 = 40;
@@ -83,6 +88,8 @@ struct Bot {
     /// Whether it reports a body and the speed it drives at, for the drive
     /// shadow to judge.
     bodied: bool,
+    /// How it drives at speeds, for a rolling scene's robot.
+    rolling: Option<Rolling>,
 }
 
 /// The body each robot of a bodied scene reports, as the shadow's own tests
@@ -113,12 +120,19 @@ impl Bot {
         }
     }
 
-    /// Its point on the grid: the node it stands at, or halfway along its link.
+    /// Its point on the grid: the node it stands at, or on its link, halfway
+    /// along it for a robot that does not roll.
     fn position(&self, places: &HashMap<String, (f64, f64)>) -> (f64, f64) {
         match self.place() {
             Place::Link(from, to) => {
                 let (a, b) = (places[from], places[to]);
-                (f64::midpoint(a.0, b.0), f64::midpoint(a.1, b.1))
+                let share = self.rolling.as_ref().map_or(0.5, |rolling| {
+                    rolling.share_of(speed::distance(places, from, to))
+                });
+                (
+                    (b.0 - a.0).mul_add(share, a.0),
+                    (b.1 - a.1).mul_add(share, a.1),
+                )
             }
             Place::Node(at) => places[at],
         }
@@ -220,6 +234,9 @@ impl Bot {
         let Some(drive) = self.drive.take() else {
             return;
         };
+        if let Some(rolling) = self.rolling.as_mut() {
+            rolling.end_leg();
+        }
         self.events.push(if done {
             RobotTaskEvent::TaskCompleted {
                 robot_id: self.id,
@@ -244,8 +261,7 @@ impl Bot {
         let mut robot = match &self.drive {
             None => input(self.id, x, y, true),
             Some(drive) => {
-                let mut robot =
-                    handed_over(input(self.id, x, y, false), ROUTE_WINDOW_CONTRACT, &[]);
+                let mut robot = handed_over(input(self.id, x, y, false), self.contract(), &[]);
                 robot.route_next = Some(drive.at + 1);
                 robot.reported_executing = Some(drive.task);
                 robot.released_until = Some(drive.released);
@@ -253,13 +269,24 @@ impl Bot {
             }
         };
         robot.paused = self.paused;
-        if self.bodied {
+        if let Some(rolling) = &self.rolling {
+            rolling.report(&mut robot);
+        } else if self.bodied {
             robot.footprint = Some(BODY);
             if self.drives_on() {
                 robot.drive.speed = DRIVE_SPEED;
             }
         }
         robot
+    }
+
+    /// The contract it speaks: one that takes a speed cap where it rolls.
+    const fn contract(&self) -> u32 {
+        if self.rolling.is_some() {
+            probe_fleet_interface::SPEED_CAP_CONTRACT
+        } else {
+            ROUTE_WINDOW_CONTRACT
+        }
     }
 
     /// Whether it drives on this tick, unpaused: on a link, or at a node with
@@ -271,11 +298,25 @@ impl Bot {
             })
     }
 
-    /// Hears a pause or a resume the fleet sent it.
+    /// Hears a pause, a resume or a speed cap the fleet sent it.
     fn hear(&mut self, interrupt: &Interrupt) {
         match interrupt {
             Interrupt::Pause => self.paused = true,
             Interrupt::Resume => self.paused = false,
+            Interrupt::SpeedCap {
+                task_id,
+                attempt,
+                revision,
+                speed_cap_mmps,
+            } => {
+                let mine = self
+                    .drive
+                    .as_ref()
+                    .is_some_and(|drive| drive.task == *task_id && drive.attempt == *attempt);
+                if let Some(rolling) = self.rolling.as_mut().filter(|_| mine) {
+                    rolling.take_cap(*revision, *speed_cap_mmps);
+                }
+            }
             _ => {}
         }
     }
@@ -286,7 +327,7 @@ impl Bot {
     fn report_whole(&mut self, places: &HashMap<String, (f64, f64)>) -> RobotInput {
         let mut robot = self.report(places);
         if self.drive.is_none() {
-            robot = handed_over(robot, ROUTE_WINDOW_CONTRACT, &[]);
+            robot = handed_over(robot, self.contract(), &[]);
         }
         robot.reported_task = self.drive.as_ref().map(|drive| drive.task);
         robot.run_state = if self.drive.is_some() {
@@ -308,8 +349,11 @@ impl Bot {
     /// release reaches further, or on to the node at the link's end. Arrived at
     /// the end of its route, its work is done; cancelled, it lets the work go
     /// at the node it stands at or comes to. Paused, it holds still where it
-    /// is.
-    fn drive_on(&mut self) -> bool {
+    /// is. A rolling robot drives by its speed instead.
+    fn drive_on(&mut self, places: &HashMap<String, (f64, f64)>) -> bool {
+        if self.rolling.is_some() {
+            return self.roll_on(places);
+        }
         let paused = self.paused;
         let Some(drive) = self.drive.as_mut() else {
             return false;
@@ -366,6 +410,13 @@ struct Scene {
     give_way_to: GiveWayTo,
     /// Whether the robots report bodies and speeds (see [`Self::bodied`]).
     bodied: bool,
+    /// Whether the robots drive at speeds (see [`Self::rolling`]).
+    rolling: bool,
+    /// The top speeds (m/s) of the rolling robots whose top is not
+    /// [`DRIVE_SPEED`].
+    tops: Vec<(&'static str, f64)>,
+    /// Whether the site caps the speeds of robots held short.
+    speed_cap: SpeedCapMode,
 }
 
 impl Scene {
@@ -383,7 +434,23 @@ impl Scene {
             laden_yield: LadenYield::GivesWay,
             give_way_to: GiveWayTo::FreeNode,
             bodied: false,
+            rolling: false,
+            tops: Vec::new(),
+            speed_cap: SpeedCapMode::Off,
         }
+    }
+
+    /// A scene whose robots report their bodies and drive at speeds they build
+    /// up and shed, taking the fleet's speed caps.
+    fn rolling(mut self) -> Self {
+        self.rolling = true;
+        self
+    }
+
+    /// A rolling robot whose top speed is `mps`.
+    fn top(mut self, name: &'static str, mps: f64) -> Self {
+        self.tops.push((name, mps));
+        self
     }
 
     /// A scene whose robots report their bodies and the speed they drive at,
@@ -461,6 +528,7 @@ impl Scene {
         core.site.reroute_after_ms = self.reroute_after_ms;
         core.site.laden_yield = self.laden_yield;
         core.site.give_way_to = self.give_way_to;
+        core.site.speed_cap = self.speed_cap;
         core
     }
 
@@ -495,6 +563,10 @@ impl Scene {
                     .map_or(0, |(_, tick)| *tick),
                 paused: false,
                 bodied: self.bodied,
+                rolling: self.rolling.then(|| {
+                    let top = self.tops.iter().find(|(of, _)| of == name);
+                    Rolling::new(top.map_or(DRIVE_SPEED, |(_, mps)| *mps))
+                }),
             })
             .collect();
         if reversed {
@@ -534,24 +606,23 @@ impl Scene {
         let mut quiet = 0;
         for tick in 0..LIMIT {
             outcome.ticks = tick;
+            if self.rolling {
+                // Caps are paced by the fleet's clock, which a whole tick moves
+                // and the traffic step alone does not.
+                core.clock.advance(DEFAULT_TICK_DT_MS).expect("a clock");
+            }
             let mut moved = false;
             for bot in &mut bots {
                 moved |= bot.start(&mut core, &places, tick);
             }
             let inputs: Vec<RobotInput> = bots.iter().map(|bot| bot.report(&places)).collect();
             for verdict in core.gate_traffic(&inputs) {
-                let Some(bot) = bots.iter_mut().find(|bot| bot.id == verdict.robot_id) else {
-                    continue;
-                };
-                if let Interrupt::Release { released_until, .. } = verdict.interrupt {
-                    bot.let_go(released_until as usize);
-                }
-                bot.hear(&verdict.interrupt);
+                outcome.deliver(&mut bots, &verdict);
             }
             outcome.note_shadow_held(&core, &bots);
             for bot in &mut bots {
                 let done = bot.drive.is_some();
-                moved |= bot.drive_on();
+                moved |= bot.drive_on(&places);
                 for event in bot.events.drain(..) {
                     core.apply_robot_event(&event);
                 }
@@ -559,9 +630,8 @@ impl Scene {
                     outcome.finished.insert(bot.name, tick);
                 }
             }
-            let world = core.world.as_ref().expect("a world");
             let all: Vec<&Bot> = bots.iter().collect();
-            if let Some(clash) = clash(&all).or_else(|| sharing_a_zone(world, &all, &places)) {
+            if let Some(clash) = meeting(&core, &all, &places) {
                 outcome.clash = Some(format!("tick {tick}: {clash}"));
                 break;
             }
@@ -577,6 +647,7 @@ impl Scene {
         for bot in bots.iter().filter(|bot| !bot.finished()) {
             outcome.stuck.insert(bot.name, stuck_at(&core, bot, &names));
         }
+        outcome.note_restarts(&bots);
         outcome
     }
 
@@ -625,32 +696,12 @@ impl Scene {
                 }
             }
             for verdict in &decision.interrupts {
-                let Some(bot) = bots.iter_mut().find(|bot| bot.id == verdict.robot_id) else {
-                    continue;
-                };
-                match verdict.interrupt {
-                    Interrupt::Release {
-                        task_id,
-                        released_until,
-                        ..
-                    } if bot
-                        .drive
-                        .as_ref()
-                        .is_some_and(|drive| drive.task == task_id) =>
-                    {
-                        bot.let_go(released_until as usize);
-                    }
-                    Interrupt::CancelTask { task_id } => {
-                        *outcome.cancels.entry(bot.name).or_default() += 1;
-                        bot.cancel(task_id);
-                    }
-                    ref other => bot.hear(other),
-                }
+                outcome.deliver(&mut bots, verdict);
             }
             outcome.note_shadow_held(&core, &bots);
             core.finish_tick();
             for bot in &mut bots {
-                moved |= bot.drive_on();
+                moved |= bot.drive_on(&places);
                 outcome.note_stood(bot, &wait_nodes);
                 for event in &bot.events {
                     if let RobotTaskEvent::TaskCompleted { task_id, .. } = event
@@ -660,11 +711,8 @@ impl Scene {
                     }
                 }
             }
-            let world = core.world.as_ref().expect("a world");
             let present: Vec<&Bot> = bots.iter().filter(|bot| bot.from <= tick).collect();
-            if let Some(clash) =
-                clash(&present).or_else(|| sharing_a_zone(world, &present, &places))
-            {
+            if let Some(clash) = meeting(&core, &present, &places) {
                 outcome.clash = Some(format!("tick {tick}: {clash}"));
                 break;
             }
@@ -687,6 +735,7 @@ impl Scene {
                 .entry(name)
                 .or_insert_with(|| "not done".to_owned());
         }
+        outcome.note_restarts(&bots);
         outcome
     }
 
@@ -739,6 +788,19 @@ impl Scene {
             waiting.insert(task, name);
         }
     }
+}
+
+/// Robots that meet: two on one node or head-on on one link, two rolling ones
+/// whose bodies touch, or two inside one traffic zone.
+fn meeting(
+    core: &FleetCore,
+    bots: &[&Bot],
+    places: &HashMap<String, (f64, f64)>,
+) -> Option<String> {
+    let world = core.world.as_ref().expect("a world");
+    clash(bots)
+        .or_else(|| speed::touching(bots, places))
+        .or_else(|| sharing_a_zone(world, bots, places))
 }
 
 /// Two robots that meet: on one node, or head-on on one link.
@@ -831,12 +893,57 @@ struct Outcome {
     /// The robots the drive shadow held paused at some tick, each with the
     /// robots it held them for.
     shadow_held: BTreeMap<&'static str, BTreeSet<&'static str>>,
-    /// The cancels the fleet sent each robot; whole-tick runs only.
+    /// The cancels the fleet sent each robot.
     cancels: BTreeMap<&'static str, u32>,
+    /// The caps and lifts the fleet sent each robot it capped to a speed at
+    /// some tick.
+    cap_words: BTreeMap<&'static str, u32>,
+    /// The times each rolling robot stood on a way under way and set off
+    /// again.
+    restarts: BTreeMap<&'static str, u32>,
     ticks: u32,
 }
 
 impl Outcome {
+    /// Hands what the fleet sent to the robot of `bots` it is for, counting the
+    /// cancels and the caps among it.
+    fn deliver(&mut self, bots: &mut [Bot], sent: &InterruptIntent) {
+        let Some(bot) = bots.iter_mut().find(|bot| bot.id == sent.robot_id) else {
+            return;
+        };
+        match sent.interrupt {
+            Interrupt::Release {
+                task_id,
+                released_until,
+                ..
+            } if bot
+                .drive
+                .as_ref()
+                .is_some_and(|drive| drive.task == task_id) =>
+            {
+                bot.let_go(released_until as usize);
+            }
+            Interrupt::CancelTask { task_id } => {
+                *self.cancels.entry(bot.name).or_default() += 1;
+                bot.cancel(task_id);
+            }
+            ref other => {
+                if matches!(other, Interrupt::SpeedCap { .. }) {
+                    *self.cap_words.entry(bot.name).or_default() += 1;
+                }
+                bot.hear(other);
+            }
+        }
+    }
+
+    /// Takes each rolling robot's count into [`Self::restarts`].
+    fn note_restarts(&mut self, bots: &[Bot]) {
+        self.restarts = bots
+            .iter()
+            .filter_map(|bot| Some((bot.name, bot.rolling.as_ref()?.restarts)))
+            .collect();
+    }
+
     /// Notes the node `bot` stands at now in [`Self::stood`], and in
     /// [`Self::aside`] when it is one of `wait_nodes`.
     fn note_stood(&mut self, bot: &Bot, wait_nodes: &[String]) {

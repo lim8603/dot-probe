@@ -31,7 +31,7 @@ const NO_CAP_SHARE: f64 = 0.9;
 /// How long (sim ms) a robot must need no cap before its cap is lifted. One
 /// following another is held short again as soon as its release grows: lifted
 /// at once, it would be capped and lifted tick after tick.
-const CAP_LIFT_AFTER_MS: u64 = 2_000;
+pub(super) const CAP_LIFT_AFTER_MS: u64 = 2_000;
 
 /// How often (sim ms) a robot's cap may go up, at most. A lower cap goes out at
 /// once: it is what keeps the robot from standing.

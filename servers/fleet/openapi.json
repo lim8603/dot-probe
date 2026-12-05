@@ -3471,6 +3471,14 @@
             ],
             "description": "Master-data join key (`robot_instances.serial_number`), when the fleet\nknows it. `None` for robots registered without one — the console then\nfalls back to the runtime id."
           },
+          "speed_cap_mps": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "The fleet's flow cap (m/s) as the robot says it holds it for the task it\nexecutes, `0` where the cap stands it on its way. `None` where it holds\nnone or does not say, and on rewind frames recorded before this field\nexisted. The robot's word, which may trail what the fleet last sent. See\nADR-103."
+          },
           "status": {
             "$ref": "#/components/schemas/RobotStatus",
             "description": "Roster status the console groups by."
