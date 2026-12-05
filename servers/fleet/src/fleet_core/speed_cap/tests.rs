@@ -124,6 +124,15 @@ fn driving(
     }
 }
 
+/// A tick on which every robot of `inputs` has reported since the last.
+fn heard_tick(core: &mut FleetCore, inputs: &mut [RobotInput]) -> TickDecision {
+    for input in inputs.iter_mut() {
+        let heard = input.handover.heard_wall_ms.unwrap_or(0);
+        input.handover.heard_wall_ms = Some(heard + 1);
+    }
+    core.begin_tick(inputs)
+}
+
 const LINE: [&str; 10] = ["N0", "N1", "N2", "N3", "N4", "N5", "N6", "N7", "N8", "N9"];
 
 /// A one-way line of ten nodes 4 m apart from `N0` at x = 0, with `ahead` at
@@ -590,13 +599,13 @@ const fn holding(revision: u32, speed_mmps: Option<u32>) -> SpeedCapHeld {
 fn a_robot_that_does_not_say_it_holds_its_cap_is_alarmed_and_left_uncapped() {
     let (mut core, [_, behind], mut inputs) = following(SPEED_CAP_CONTRACT, 0.5);
     let cap = following_cap(0.5);
-    let d = core.begin_tick(&inputs);
+    let d = heard_tick(&mut core, &mut inputs);
     assert_eq!(caps(&d, behind), [(1, Some(cap))]);
     for _ in 0..UNECHOED_AFTER_MS / DEFAULT_TICK_DT_MS {
-        core.begin_tick(&inputs);
+        heard_tick(&mut core, &mut inputs);
         assert_eq!(unheeded(&core, behind), None);
     }
-    let d = core.begin_tick(&inputs);
+    let d = heard_tick(&mut core, &mut inputs);
     assert_eq!(unheeded(&core, behind), Some((AlarmGrade::Warning, None)));
     assert_eq!(caps(&d, behind), [(2, None)], "lifted at once");
     assert!(
@@ -607,7 +616,7 @@ fn a_robot_that_does_not_say_it_holds_its_cap_is_alarmed_and_left_uncapped() {
 
     let mut lifts = 0;
     for _ in 0..3 * HOLD_RESEND_EVERY_MS / DEFAULT_TICK_DT_MS {
-        let d = core.begin_tick(&inputs);
+        let d = heard_tick(&mut core, &mut inputs);
         let sent = caps(&d, behind);
         assert!(sent.iter().all(|cap| *cap == (2, None)), "{sent:?}");
         lifts += sent.len();
@@ -619,7 +628,7 @@ fn a_robot_that_does_not_say_it_holds_its_cap_is_alarmed_and_left_uncapped() {
     );
 
     inputs[1].speed_cap = Some(holding(2, None));
-    let d = core.begin_tick(&inputs);
+    let d = heard_tick(&mut core, &mut inputs);
     assert_eq!(unheeded(&core, behind), None);
     assert_eq!(caps(&d, behind), [(3, Some(cap))], "capped again");
 }
@@ -633,16 +642,16 @@ fn a_robot_driving_over_the_cap_it_holds_is_alarmed_until_it_connects_anew() {
     let (mut core, [_, behind], mut inputs) = following(SPEED_CAP_CONTRACT, 0.2);
     let cap = following_cap(0.2);
     assert!(cap < 700, "well under the robot's 1 m/s: {cap}");
-    core.begin_tick(&inputs);
+    heard_tick(&mut core, &mut inputs);
     inputs[1].speed_cap = Some(holding(1, Some(cap)));
     // Slowing from 1 m/s takes it over a second at the deceleration assumed.
     for _ in 0..2_000 / DEFAULT_TICK_DT_MS {
-        core.begin_tick(&inputs);
+        heard_tick(&mut core, &mut inputs);
         assert_eq!(unheeded(&core, behind), None, "still within its time");
     }
     let mut lifted = false;
     for _ in 0..2_000 / DEFAULT_TICK_DT_MS {
-        let d = core.begin_tick(&inputs);
+        let d = heard_tick(&mut core, &mut inputs);
         lifted |= caps(&d, behind).contains(&(2, None));
     }
     assert!(lifted);
@@ -651,13 +660,13 @@ fn a_robot_driving_over_the_cap_it_holds_is_alarmed_until_it_connects_anew() {
 
     inputs[1].speed_cap = Some(holding(2, None));
     for _ in 0..3 * HOLD_RESEND_EVERY_MS / DEFAULT_TICK_DT_MS {
-        let d = core.begin_tick(&inputs);
+        let d = heard_tick(&mut core, &mut inputs);
         assert!(caps(&d, behind).is_empty(), "{:?}", d.interrupts);
     }
     assert_eq!(unheeded(&core, behind), alarmed);
 
     inputs[1].handover.announcement += 1;
-    let d = core.begin_tick(&inputs);
+    let d = heard_tick(&mut core, &mut inputs);
     assert_eq!(unheeded(&core, behind), None);
     assert_eq!(caps(&d, behind), [(3, Some(cap))]);
 }
@@ -668,7 +677,7 @@ fn a_robot_driving_over_the_cap_it_holds_is_alarmed_until_it_connects_anew() {
 fn a_robot_slowing_onto_its_cap_or_unheard_is_not_alarmed() {
     let (mut core, [_, behind], mut inputs) = following(SPEED_CAP_CONTRACT, 0.2);
     let cap = following_cap(0.2);
-    core.begin_tick(&inputs);
+    heard_tick(&mut core, &mut inputs);
     inputs[1].speed_cap = Some(holding(1, Some(cap)));
     inputs[1].drive.decel = Some(0.2);
     let onto = f64::from(cap) / 1_000.0;
@@ -676,19 +685,77 @@ fn a_robot_slowing_onto_its_cap_or_unheard_is_not_alarmed() {
     let step = 0.2 * DEFAULT_TICK_DT_MS as f64 / 1_000.0;
     for _ in 0..6_000 / DEFAULT_TICK_DT_MS {
         inputs[1].drive.speed = (inputs[1].drive.speed - step).max(onto);
-        core.begin_tick(&inputs);
+        heard_tick(&mut core, &mut inputs);
         assert_eq!(unheeded(&core, behind), None);
     }
 
     let (mut core, [_, behind], mut inputs) = following(SPEED_CAP_CONTRACT, 0.5);
-    core.begin_tick(&inputs);
+    heard_tick(&mut core, &mut inputs);
     let most = UNECHOED_AFTER_MS / DEFAULT_TICK_DT_MS;
     for silent in [false, true, false] {
         inputs[1].silent = silent;
         for _ in 1..most {
-            core.begin_tick(&inputs);
+            heard_tick(&mut core, &mut inputs);
             assert_eq!(unheeded(&core, behind), None);
         }
+    }
+}
+
+/// A robot is judged on what its reports say as they come: one report read
+/// tick after tick tells nothing more, and after a gap in its reports the
+/// time it has had starts again.
+#[test]
+fn a_report_read_again_does_not_count_against_the_robot() {
+    let quiet = 2 * REPORT_GAP_MS / DEFAULT_TICK_DT_MS;
+    for echoes in [true, false] {
+        let (mut core, [_, behind], mut inputs) = following(SPEED_CAP_CONTRACT, 0.2);
+        heard_tick(&mut core, &mut inputs);
+        if echoes {
+            inputs[1].speed_cap = Some(holding(1, Some(following_cap(0.2))));
+        }
+        heard_tick(&mut core, &mut inputs);
+        for _ in 0..quiet {
+            core.begin_tick(&inputs);
+            assert_eq!(unheeded(&core, behind), None, "the same report: {echoes}");
+        }
+        heard_tick(&mut core, &mut inputs);
+        assert_eq!(unheeded(&core, behind), None, "after the gap: {echoes}");
+        for _ in 0..quiet {
+            heard_tick(&mut core, &mut inputs);
+        }
+        assert!(unheeded(&core, behind).is_some(), "reporting on: {echoes}");
+    }
+}
+
+/// A robot slowing onto its cap as hard as its jerk and deceleration let it
+/// is within its time: under a jerk limit the deceleration builds up and dies
+/// away, and the change takes longer than the deceleration alone would.
+#[test]
+fn a_robot_slowing_under_its_jerk_limit_is_not_alarmed() {
+    const JERK: f64 = 0.2;
+    let (mut core, [_, behind], mut inputs) = following(SPEED_CAP_CONTRACT, 0.2);
+    let onto = f64::from(following_cap(0.2)) / 1_000.0;
+    inputs[1].drive.decel = Some(0.8);
+    inputs[1].drive.jerk = Some(JERK);
+    let from = inputs[1].drive.speed;
+    heard_tick(&mut core, &mut inputs);
+    inputs[1].speed_cap = Some(holding(1, Some(following_cap(0.2))));
+    // The change is too small to reach the deceleration: the jerk builds it up
+    // over the first half and lets it die over the second.
+    let whole = 2.0 * ((from - onto) / JERK).sqrt();
+    #[allow(clippy::cast_precision_loss, reason = "a tick of a few hundred ms")]
+    let step = DEFAULT_TICK_DT_MS as f64 / 1_000.0;
+    let mut at: f64 = 0.0;
+    while at < whole + 2.0 {
+        let left = (whole - at).max(0.0);
+        inputs[1].drive.speed = if at < whole / 2.0 {
+            from - 0.5 * JERK * at * at
+        } else {
+            onto + 0.5 * JERK * left * left
+        };
+        heard_tick(&mut core, &mut inputs);
+        assert_eq!(unheeded(&core, behind), None, "at {at:.1} s");
+        at += step;
     }
 }
 

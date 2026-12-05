@@ -56,16 +56,22 @@ pub fn check(warn_ms: u64, error_ms: u64) -> Result<(), Refused> {
 /// that reads them.
 #[derive(Debug)]
 pub struct ClockToleranceConfig {
-    warn_ms: AtomicU64,
-    error_ms: AtomicU64,
+    /// Both thresholds in one value, the warning one in the high half, so a
+    /// reader never sees one of a pair beside the other of the pair before.
+    pair: AtomicU64,
+}
+
+/// `warn_ms` and `error_ms` as one value; neither is past [`MAX_MS`], which
+/// fits a half.
+const fn pack(warn_ms: u64, error_ms: u64) -> u64 {
+    (warn_ms << 32) | error_ms
 }
 
 impl Default for ClockToleranceConfig {
     fn default() -> Self {
         let tolerance = ClockTolerance::default();
         Self {
-            warn_ms: AtomicU64::new(tolerance.warn_ms),
-            error_ms: AtomicU64::new(tolerance.error_ms),
+            pair: AtomicU64::new(pack(tolerance.warn_ms, tolerance.error_ms)),
         }
     }
 }
@@ -74,9 +80,10 @@ impl ClockToleranceConfig {
     /// The thresholds a tick judges by.
     #[must_use]
     pub fn tolerance(&self) -> ClockTolerance {
+        let pair = self.pair.load(Ordering::Relaxed);
         ClockTolerance {
-            warn_ms: self.warn_ms.load(Ordering::Relaxed),
-            error_ms: self.error_ms.load(Ordering::Relaxed),
+            warn_ms: pair >> 32,
+            error_ms: pair & u64::from(u32::MAX),
         }
     }
 
@@ -87,8 +94,7 @@ impl ClockToleranceConfig {
     /// [`Refused`] as [`check`]; nothing changes then.
     pub fn apply(&self, warn_ms: u64, error_ms: u64) -> Result<(), Refused> {
         check(warn_ms, error_ms)?;
-        self.warn_ms.store(warn_ms, Ordering::Relaxed);
-        self.error_ms.store(error_ms, Ordering::Relaxed);
+        self.pair.store(pack(warn_ms, error_ms), Ordering::Relaxed);
         Ok(())
     }
 }
@@ -101,6 +107,31 @@ mod tests {
     fn starts_on_the_solutions_tolerance() {
         let tolerance = ClockToleranceConfig::default().tolerance();
         assert_eq!((tolerance.warn_ms, tolerance.error_ms), (1_000, 5_000));
+    }
+
+    #[test]
+    fn a_reader_sees_only_pairs_that_were_set() {
+        use std::sync::atomic::AtomicBool;
+
+        const PAIRS: [(u64, u64); 2] = [(100, 500), (1_000, 5_000)];
+        let config = ClockToleranceConfig::default();
+        config.apply(PAIRS[0].0, PAIRS[0].1).expect("in range");
+        let done = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                for (warn, error) in PAIRS.iter().cycle() {
+                    if done.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    config.apply(*warn, *error).expect("in range");
+                }
+            });
+            let mixed = (0..2_000_000)
+                .map(|_| config.tolerance())
+                .find(|seen| !PAIRS.contains(&(seen.warn_ms, seen.error_ms)));
+            done.store(true, Ordering::Relaxed);
+            assert!(mixed.is_none(), "{mixed:?}");
+        });
     }
 
     #[test]
