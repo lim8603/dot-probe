@@ -272,6 +272,27 @@ describe('alarmSentence', () => {
     expect(alarmSentence(tOf('ko'), 'robot_system_reset_refused', { variant: 'moving' }, 'x')).toContain('움직이는 중');
   });
 
+  it('says a robot did not heed its flow cap, apart from driving over one it says it holds', () => {
+    for (const lng of ['ko', 'en', 'zh']) {
+      const t = tOf(lng);
+      const unsaid = alarmSentence(t, 'traffic_speed_cap_unheeded', {}, 'server');
+      const over = alarmSentence(
+        t,
+        'traffic_speed_cap_unheeded',
+        { variant: 'over_speed', cap_mps: '0.60', speed_mps: '0.85' },
+        'server',
+      );
+      expect(unsaid, lng).not.toBe('server');
+      expect(over, lng).not.toBe('server');
+      expect(over).not.toBe(unsaid);
+      expect(over).toContain('0.60');
+      expect(over).toContain('0.85');
+      // Over speed without its values reads as the server's sentence rather than with an empty slot.
+      expect(alarmSentence(t, 'traffic_speed_cap_unheeded', { variant: 'over_speed' }, 'server')).toBe('server');
+    }
+    expect(alarmSentence(tOf('ko'), 'traffic_speed_cap_unheeded', {}, 'x')).toContain('교통 상한');
+  });
+
   it('says a robot restarts for a system reset it took, and words its silence after one as restarting', () => {
     for (const lng of ['ko', 'en', 'zh']) {
       const t = tOf(lng);
