@@ -360,6 +360,10 @@ pub struct RobotRuntime {
     /// A release that came for a path before the path started, `(task, count)`:
     /// taken up when that path starts. See [`Self::release_path`].
     early_release: Option<(Uuid, usize)>,
+    /// The fleet's flow cap, `(take, m/s)`: the take is the fleet task the cap is
+    /// for, as the robot numbers the tasks it takes, and `None` is no cap. See
+    /// [`Self::set_fleet_speed_cap`].
+    fleet_cap: (u64, Option<f64>),
     pub(crate) pending_events: Vec<RuntimeEvent>,
     /// A person's alarm reset waits for the first safety cycle sampled after it.
     pub(crate) reset: ResetPhase,
@@ -529,6 +533,7 @@ impl RobotRuntime {
             cancel_when_still: None,
             path_task_id: None,
             early_release: None,
+            fleet_cap: (0, None),
             pending_events: Vec::with_capacity(CATALOG.len() + PENDING_EVENTS_HEADROOM),
             reset: ResetPhase::Settled,
             alarm_table: config.alarm_table,
@@ -953,8 +958,9 @@ impl RobotRuntime {
 
     /// Sets the top speeds this tick's report carries: the one the battery's own
     /// alarms and the pack's derate leave the robot, and the one every raised
-    /// alarm (`active`, whose limit is `safety`) and the derate leave it. Standing
-    /// too: a fleet plans the trip it sends the robot on before it sets off.
+    /// alarm (`active`, whose limit is `safety`) and the derate leave it, and the
+    /// fleet's flow cap. Standing too: a fleet plans the trip it sends the robot
+    /// on before it sets off.
     fn report_tops(
         &mut self,
         active: &ActiveAlarms,
@@ -964,6 +970,7 @@ impl RobotRuntime {
         let battery = self.safety_speed_limit(&active.within(&BATTERY_ALARMS));
         self.overlay.battery_speed_mps = self.lowered_top(&battery, envelope);
         self.overlay.alarm_speed_mps = self.lowered_top(safety, envelope);
+        self.overlay.fleet_speed_mps = self.fleet_speed_cap();
     }
 
     /// What the last tick drove by beside the payload limits: the battery's
@@ -1242,6 +1249,35 @@ impl RobotRuntime {
         });
     }
 
+    /// Holds the robot's speed along its path to at most `cap_mmps` (mm/s) for
+    /// the fleet task it took as its `take`-th, or lifts the cap where it is
+    /// `None`. The fleet lifts it, or the task's end does: the robot never lets a
+    /// cap go on its own, on a lost link or an old cap, since a cap only slows
+    /// it. A cap for an earlier take than the one held is dropped, so the end of
+    /// a task that comes late cannot lift the next task's cap.
+    ///
+    /// A cap below the profile's least speed, which the robot cannot hold
+    /// steadily, reads as 0: the robot slows to a stand on its path, keeping its
+    /// task and run state. The cap joins the robot's own limits by the minimum,
+    /// and the shaper eases the robot onto it within its jerk limits. Apart from
+    /// a pause: each holds whatever the other does. See ADR-103.
+    pub fn set_fleet_speed_cap(&mut self, take: u64, cap_mmps: Option<u32>) {
+        if take < self.fleet_cap.0 {
+            return;
+        }
+        let floor = self.shaper.profile().min_linear_speed;
+        let cap = cap_mmps.map(|mmps| {
+            let mps = f64::from(mmps) / 1000.0;
+            if mps >= floor && mps > 0.0 { mps } else { 0.0 }
+        });
+        self.fleet_cap = (take, cap);
+    }
+
+    /// The fleet's flow cap the robot drives by, m/s; infinite without one.
+    fn fleet_speed_cap(&self) -> f64 {
+        self.fleet_cap.1.unwrap_or(f64::INFINITY)
+    }
+
     /// Trigger emergency stop from any state.
     pub fn emergency_stop(&mut self) {
         self.stop_and_latch(RobotFaultState::EmergencyStop);
@@ -1499,12 +1535,13 @@ impl RobotRuntime {
     /// for the bends' limits at the speeds they set ([`PathFollower::set_turn_reach`]).
     fn brief_follower(&mut self, (base, envelope): (MotionEnvelope, MotionEnvelope), dt: f64) {
         let free = base.min(self.payload.envelope(0.0));
+        let fleet_cap = self.fleet_speed_cap();
         let follower = &mut self.path_follower;
         follower.set_slow_down_jerk(self.shaper.slowing_jerk(envelope));
         follower.set_slow_down_accel(self.shaper.along_accel());
         follower.set_slow_down(self.shaper.slowing_rate(envelope), dt);
         follower.set_lateral_cap(envelope.max_lateral_accel);
-        follower.set_speed_cap(envelope.max_speed);
+        follower.set_speed_cap(envelope.max_speed.min(fleet_cap));
         follower.set_turn_rate(self.shaper.turning_rate(envelope));
         follower.set_turn_reach(self.shaper.turning_rate(free), self.payload.lateral_jerk());
         follower.set_turn_speed(self.shaper.turning_speed(envelope));
@@ -1810,6 +1847,25 @@ impl RobotRuntime {
         (eased > held || now > held + 1e-9).then_some(eased.max(held))
     }
 
+    /// Drives the path this tick ([`Self::drive_path`]), unless the robot sets off
+    /// from a standstill on its path long enough to warn first, at the end of what
+    /// it was let drive or held to a speed of 0: then it stays still, its brake
+    /// held, and the warning begins. Returns whether it drives.
+    fn drive_or_warn(
+        &mut self,
+        envelopes: (MotionEnvelope, MotionEnvelope),
+        safety_limit: &SafetySpeedLimit,
+        delta_ms: u64,
+        dt: f64,
+    ) -> bool {
+        self.drive_path(envelopes, safety_limit, delta_ms, dt);
+        if !self.current_velocity.is_stopped() && self.start_warning.sets_off() {
+            self.halt();
+            return false;
+        }
+        true
+    }
+
     /// Drives the path a tick of `delta_ms` (`dt` s): the follower's command, held
     /// to `safety_limit` and the speed the field set selected for it was drawn for,
     /// shaped through the bands by `envelope`, or `base` risen while crossing one.
@@ -1988,8 +2044,7 @@ impl RobotRuntime {
                 } else {
                     starting = true;
                     fields_stepped = true;
-                    driving = true;
-                    self.drive_path((base, envelope), &safety_limit, delta_ms, dt);
+                    driving = self.drive_or_warn((base, envelope), &safety_limit, delta_ms, dt);
                 }
             }
             _ => {

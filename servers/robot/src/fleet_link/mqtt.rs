@@ -908,6 +908,9 @@ impl Seat {
                     task_id: path,
                     count,
                 },
+                RobotOrder::SpeedCap { take, cap_mmps } => {
+                    ControlCommand::SpeedCap { take, cap_mmps }
+                }
             };
             if self.feed.control.send(command).await.is_err() {
                 tracing::error!("fleet link: the robot's runtime is gone");
@@ -1185,6 +1188,16 @@ impl Seat {
             }
             (driven, _) => driven,
         };
+        // The take's work is over and its flow cap with it, lifted before the
+        // fleet can read the task ended and send the next: a cap left behind
+        // would slow a drive that is not the fleet's traffic.
+        let lift = ControlCommand::SpeedCap {
+            take: run.number,
+            cap_mmps: None,
+        };
+        if self.feed.control.send(lift).await.is_err() {
+            tracing::error!("fleet link: the robot's runtime is gone");
+        }
         match ended {
             Ok(()) => {
                 // A take the robot left while it waited (a cancel, an E-Stop) is
