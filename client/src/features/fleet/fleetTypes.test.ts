@@ -132,4 +132,13 @@ describe('robotFromLive', () => {
     expect(at(0)).toBe(0);
     expect(at(null)).toBeNull();
   });
+
+  it('keeps an intake with nothing held apart from a frame that carries no intake', () => {
+    const at = (intake: unknown) =>
+      robotFromLive({ ...ROBOT, intake } as unknown as Parameters<typeof robotFromLive>[0], held).intake;
+    const clear = { refused: [], missing_capabilities: [], contract_version: 7 };
+    expect(at(clear)).toEqual(clear);
+    expect(at(null)).toBeNull();
+    expect(at(undefined)).toBeNull();
+  });
 });

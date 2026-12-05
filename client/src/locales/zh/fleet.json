@@ -641,6 +641,44 @@
     "failed": "未能确认 — {{reason}}",
     "pinRequired": "以放下开始的作业模板 — 必须指定机器人"
   },
+  "intake": {
+    "title": "投入条件",
+    "headline": {
+      "met": "全部满足",
+      "refused": "不接新任务",
+      "partial": "部分任务排除"
+    },
+    "state": {
+      "met": "满足",
+      "unmet": "不符",
+      "notJudged": "未判定"
+    },
+    "item": {
+      "robot": "机器人状态",
+      "contract": "合约版本",
+      "layout": "布局",
+      "clock": "时钟",
+      "payload": "货物",
+      "capabilities": "附件能力"
+    },
+    "reason": {
+      "silent": "机器人无应答",
+      "settling": "连接后稳定中",
+      "no_handover": "本次启动尚未交接",
+      "initializing": "初始化中",
+      "not_automatic": "非自动运行",
+      "emergency_stop": "急停",
+      "fault": "故障",
+      "contract_unsupported": "本管控不分配任务的版本",
+      "layout_mismatch": "与管控通知的布局不同",
+      "clock_off": "与管控时钟不符",
+      "payload_mismatch": "货物记录与机器人传感器不符"
+    },
+    "contractVersion": "v{{version}}",
+    "capabilitiesMissing": "未申报：{{list}} · 仅排除需要该能力的任务",
+    "notAnnounced": "机器人未申报，不判定",
+    "unknownReason": "未知原因"
+  },
   "selfCheck": {
     "title": "自检",
     "occasion": {

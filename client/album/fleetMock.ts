@@ -32,14 +32,28 @@ export interface MockRobot {
   battery: number;
   /** The fleet's flow cap the robot holds (m/s); `0` stands it, absent = none. */
   speedCapMps?: number;
+  /** Why the fleet gives the robot no new work; absent = nothing holds it back. */
+  intake?: { refused: string[]; missing_capabilities: string[] };
 }
+
+/** The contract version every mock robot announces. */
+const CONTRACT_VERSION = 3;
 
 /** The first robot is working with a Wi-Fi link; the second is the faulted one with the E-stop. */
 export const ROBOTS: MockRobot[] = [
   { id: '11111111-1111-1111-1111-111111111111', serial: 'E2E-AMR-001', x: 10, y: 20, theta: 0, status: 'Working', battery: 0.82 },
   { id: '22222222-2222-2222-2222-222222222222', serial: 'E2E-AMR-002', x: -5, y: 4, theta: 1.57, status: 'Fault', battery: 0.31 },
   { id: '33333333-3333-3333-3333-333333333333', serial: 'E2E-AMR-003', x: 22, y: 8, theta: 3.14, status: 'Charging', battery: 0.45 },
-  { id: '44444444-4444-4444-4444-444444444444', serial: 'E2E-AMR-004', x: 4, y: 28, theta: -1.2, status: 'Ready', battery: 0.93 },
+  {
+    id: '44444444-4444-4444-4444-444444444444',
+    serial: 'E2E-AMR-004',
+    x: 4,
+    y: 28,
+    theta: -1.2,
+    status: 'Ready',
+    battery: 0.93,
+    intake: { refused: ['layout_mismatch'], missing_capabilities: ['lift'] },
+  },
 ];
 
 /** The reference site the fleet screens show when its seed is in the e2e database. */
@@ -51,7 +65,8 @@ const SITE_ROSTER = resolve(import.meta.dirname, '..', '..', 'storages', 'e2e', 
  * `[[robots]]` entry), standing where they start, or null when the seed is not there. States follow
  * the robot's place in the roster so every run draws the same floor: mostly working, some idle, a
  * few charging, and the second robot faulted. Some working robots hold the fleet's flow cap, one
- * in three of them a cap of zero, as robots following another do.
+ * in three of them a cap of zero, as robots following another do. The first idle robot is kept
+ * from new work by a layout it has not taken and lacks a fitted capability the roster gives it.
  */
 export function siteRobots(): MockRobot[] | null {
   if (!existsSync(SITE_ROSTER)) return null;
@@ -70,6 +85,7 @@ export function siteRobots(): MockRobot[] | null {
       status,
       battery: 0.3 + ((i * 37) % 65) / 100,
       ...(cap === undefined ? {} : { speedCapMps: cap }),
+      ...(i === 5 ? { intake: { refused: ['layout_mismatch'], missing_capabilities: ['lift'] } } : {}),
     };
   });
   return robots.length > 1 ? robots : null;
@@ -97,6 +113,13 @@ function frame(robots: MockRobot[]): string {
       status: r.status,
       route: [] as string[],
       speed_cap_mps: r.speedCapMps ?? null,
+      // The faulted robot is refused by its E-stop; the rest take work unless their own intake says not.
+      intake: {
+        refused: r.status === 'Fault' ? ['emergency_stop'] : [],
+        missing_capabilities: [],
+        ...r.intake,
+        contract_version: CONTRACT_VERSION,
+      },
       // The first robot reports its Wi-Fi link, so the popup's details name it; the rest report none.
       link:
         r === robots[0]

@@ -64,6 +64,9 @@ export type RedirectLive = components['schemas']['RedirectLive'];
  */
 export type SelfCheckLive = components['schemas']['SelfCheckLive'];
 
+/** What keeps new work from a robot, as the fleet judges its intake. See ADR-088. */
+export type IntakeLive = components['schemas']['IntakeLive'];
+
 /** One step of a self check, in the order the robot runs them. */
 export type CheckStepLive = components['schemas']['CheckStepLive'];
 
@@ -203,6 +206,12 @@ export interface Robot {
    */
   speedCapMps?: number | null;
   /**
+   * Why the fleet gives the robot no new work, item by item; an empty list is a robot nothing holds
+   * back. `null` = the frame carries no intake (a recording from before the fleet sent one), which is
+   * not the same as nothing held.
+   */
+  intake?: IntakeLive | null;
+  /**
    * Whether the site keeps this robot enabled (ADR-068).
    *
    * **A separate axis from status.** A robot disabled mid-task keeps carrying its load: the
@@ -280,6 +289,7 @@ export function robotFromLive(r: RobotLive, held: Pick<Robot, 'seedPose' | 'last
     fault: r.fault ?? undefined,
     estopRelease: r.estop_release ?? null,
     speedCapMps: r.speed_cap_mps ?? null,
+    intake: r.intake ?? null,
     enabled: r.enabled ?? undefined,
     payloadAboard: r.payload_aboard ?? undefined,
     carrying: r.carrying ?? undefined,

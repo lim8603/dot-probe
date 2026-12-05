@@ -18,6 +18,8 @@ import type { HeldMission } from './heldApi';
 import OverrideSwitch from './OverrideSwitch';
 import PayloadSettleDialog from './PayloadSettleDialog';
 import type { PayloadSettleResult, RobotPayload } from './payloadMemory';
+import IntakeSection from './IntakeSection';
+import { intakeView } from './intake';
 import SelfCheckSection from './SelfCheckSection';
 import { selfCheckView } from './selfCheck';
 import DriveLimitsSection from './DriveLimitsSection';
@@ -216,10 +218,15 @@ export default function RobotPopup({
   // A self-check still running or ended short of a pass explains why the robot is standing, so it
   // stays in view; a passed check, or none, is a detail.
   const checkInView = !['allPassed', 'unknown'].includes(selfCheckView(robot.selfCheck).headline);
+  // Intake held back explains why the robot gets no work, so it stays in view; all met is a detail.
+  // A frame without intake shows no section rather than a guess.
+  const intake = robot.intake ?? null;
+  const intakeInView = intake !== null && intakeView(intake).headline !== 'met';
 
   // What the fold holds, named on its row so a person knows whether to open it.
   const folded = [
     payload && !mismatch ? t('payload.title') : null,
+    intake && !intakeInView ? t('intake.title') : null,
     checkInView ? null : t('selfCheck.title'),
     robot.link ? t('link.title') : null,
     loadDriveLimits ? tSolution('driveLimits.live.title') : null,
@@ -366,6 +373,15 @@ export default function RobotPopup({
               onConfirm={onSettlePayload ? setSettling : undefined}
             />
           )}
+          {intake && intakeInView && (
+            <IntakeSection
+              key={`intake-${robot.robotId}`}
+              intake={intake}
+              robotId={robot.robotId}
+              alarms={alarms}
+              onOpenAlarms={onOpenAlarms}
+            />
+          )}
           {checkInView && (
             <SelfCheckSection
               // A fold opened on one robot does not carry over to the next one picked.
@@ -420,6 +436,15 @@ export default function RobotPopup({
                     payload={payload}
                     blockedReason={payloadBlockedReason}
                     onConfirm={onSettlePayload ? setSettling : undefined}
+                  />
+                )}
+                {intake && !intakeInView && (
+                  <IntakeSection
+                    key={`intake-${robot.robotId}`}
+                    intake={intake}
+                    robotId={robot.robotId}
+                    alarms={alarms}
+                    onOpenAlarms={onOpenAlarms}
                   />
                 )}
                 {!checkInView && (

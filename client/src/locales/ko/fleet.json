@@ -641,6 +641,44 @@
     "failed": "확인하지 못했습니다 — {{reason}}",
     "pinRequired": "놓기로 시작하는 작업양식 — 로봇을 지정해야 합니다"
   },
+  "intake": {
+    "title": "투입 조건",
+    "headline": {
+      "met": "모두 맞음",
+      "refused": "새 일 못 받음",
+      "partial": "일부 일 제외"
+    },
+    "state": {
+      "met": "맞음",
+      "unmet": "어긋남",
+      "notJudged": "판정 안 함"
+    },
+    "item": {
+      "robot": "로봇 상태",
+      "contract": "통신 규약 판",
+      "layout": "레이아웃",
+      "clock": "시계",
+      "payload": "짐",
+      "capabilities": "부착물 능력"
+    },
+    "reason": {
+      "silent": "로봇 응답 없음",
+      "settling": "연결 직후 안정화 중",
+      "no_handover": "이번 부팅의 인계를 아직 받지 않음",
+      "initializing": "초기화 중",
+      "not_automatic": "자동 운전 아님",
+      "emergency_stop": "비상정지",
+      "fault": "고장",
+      "contract_unsupported": "이 관제가 일을 주지 않는 판",
+      "layout_mismatch": "관제가 알린 레이아웃과 다름",
+      "clock_off": "관제 시계와 어긋남",
+      "payload_mismatch": "짐 기록과 로봇 센서가 다름"
+    },
+    "contractVersion": "판 {{version}}",
+    "capabilitiesMissing": "신고에 없음: {{list}} · 이 능력이 필요한 일만 제외",
+    "notAnnounced": "신고 없는 로봇이라 판정하지 않음",
+    "unknownReason": "모르는 사유"
+  },
   "selfCheck": {
     "title": "자가 점검",
     "occasion": {
