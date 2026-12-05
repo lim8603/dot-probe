@@ -154,6 +154,27 @@ resumes a broken fetch. A standby fleet does not open it.
 절, 계약은 `interface_contract.md` §3.3.1 · §4.7 이다. 예약 · 받기 · 교체 · 켜기를 끝에서 끝으로 보는 드릴 =
 `deploy/drills/layout_rollout_drill.py`(평문 conduit 스택 · 준비 명령은 파일 머리).
 
+**로봇의 인계와 투입 조건 (ADR-088).** 로봇은 연결 · 부팅마다 출생 신고(`announce` · 계약 판 · 부팅 세대 ·
+장착한 부착물 능력)를 하고, 관제는 그때의 인계 전체(`InitRobot` · 걸린 비상정지 · 설정 · 레이아웃)로 답한다.
+로봇은 그 부팅의 인계를 받기 전에는 일을 받지 않는다(`no_handover`). 관제는 인계 뒤에도 투입 조건이 맞을 때만
+새 일을 준다 — 계약 판 · 켠 레이아웃 · 로봇 시계 · 짐 · 부착물 능력과 로봇 상태(모드 · 고장 · 측위 · 작업을
+막는 알람). 막는 이유는 콘솔의 로봇 팝업 「투입 조건」과 콘솔 프레임 `RobotLive.intake` 에 보인다(판정할 입력이
+없는 항목은 `not_judged`). 재부팅으로 작업을 잃고 돌아온 로봇의 주문은 관제가 끝내거나(다시 보내 완료 · 상위에
+실패 보고) 사람에게 보류한다.
+
+- 시계 문턱 = `GET` / `PUT /config/clock-tolerance`(관리자 이상 · 기본 경고 1 s · 투입 중지 5 s · 콘솔 관제 설정
+  「로봇 시계」). 관제 호스트와 현지 시간대만 다른 로봇은 알람만 서고 일은 그대로 받는다.
+- 걸린 비상정지 = 솔루션을 즉시 정지로 세우면 관제가 비상정지를 걸어 두고, 걸린 동안 돌아오는 로봇도 인계로
+  비상정지에 선다. 해제 = 콘솔의 걸린 비상정지 띠 또는 `POST /estop/release`(관리자) — 그 뒤 각 로봇은 차량에서
+  해제한다(ADR-079).
+- 출생 신고를 하지 않는 옛 로봇 · 섞인 버전의 동작 = `interface_contract.md` §4.7 「인계의 섞인 버전」.
+
+끊긴 동안의 비상정지 · 작업 중 재부팅 · 잃은 일시정지를 실제 스택에서 보는 드릴 = `deploy/drills/handover_drill.py`
+(판마다 스택 기동 인자가 다르다 · 파일 머리). 시뮬레이션의 즉시 정지 → 관제의 걸린 비상정지 → 콘솔의 관리자 해제를
+실제 스택에서 보는 드릴 = `deploy/drills/estop_latch_drill.py` — Solution 은 시뮬레이션을 라이브 관제의 주소에
+붙이지 않으므로, 드릴의 관제는 다른 gRPC 포트로 띄운다(`run-local-stack.ps1 -FleetGrpcPort`). 콘솔의 관제 화면은
+라이브 솔루션의 관제만 그리므로, 띠는 스택을 라이브 설치본으로 다시 띄운 뒤에 보인다(걸쇠는 관제 재기동을 넘어 남는다).
+
 #### Equipment ports end to end (ADR-085)
 
 A pick at a port where the robot runs the port's protocol needs a world that

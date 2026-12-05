@@ -154,6 +154,7 @@ param(
     [string]$Roster = "",  # (with -Conduit) an outside roster ([[robots]] id, model, start, body) run instead of the two dev robots
     [string]$Signal = "",  # (with -Conduit) a wireless field (deploy/robot-sim/signal-*.toml) the robots read their link from; below its drop line a robot's link fades (ADR-110)
     [string]$SwInstanceId = "", # the fleet's install on Solution's ledger (PROBE_SW_INSTANCE_ID), for a host with more than one in use
+    [int]$FleetGrpcPort = 21061, # the fleet's gRPC port (FLEET_GRPC_ADDR): another one is another fleet address, as a simulation needs, for Solution keeps a simulation off a live fleet's
     [switch]$SolutionDriven, # ADR-070 shape: order-sim boots idle (no ORDER_SIM_SCHEDULE) and only a solution start makes it publish
     [int]$Rate = 10,      # ORDER_SIM_RATE (10 = 10x wall clock, a demo shows quickly)
     [string]$Seed = "42"  # ORDER_SIM_SEED (BR-004: same seed, same sequence)
@@ -472,6 +473,7 @@ function Get-FleetEnv {
     # The signal surface requires a client cert (PROBE_TLS_AGENT_CLIENT_CA below).
     if (-not $Plaintext) { $e += $tlsFleetClient }
     if ($SwInstanceId) { $e["PROBE_SW_INSTANCE_ID"] = $SwInstanceId }
+    if ($FleetGrpcPort -ne 21061) { $e["FLEET_GRPC_ADDR"] = "127.0.0.1:$FleetGrpcPort" }
     if ($Conduit) {
         # Embed the MQTT broker (ADR-053) and expect the out-of-process robot below;
         # 0 stub robots so the real conduit robot is the whole fleet rather than
@@ -542,7 +544,7 @@ $solEnv = @{
     # Solution -> Fleet: InitFleet on solution start, SyncFleet on master-data
     # edits, and the OTA update notice. Under mTLS the client cert below is the
     # service identity the fleet and the host agents check.
-    FLEET_GRPC_URL = "$scheme`://127.0.0.1:21061"
+    FLEET_GRPC_URL = "$scheme`://127.0.0.1:$FleetGrpcPort"
 } + $tlsServer + $tlsSolutionClient
 if (-not $Conduit) {
     # Solution -> order-sim SyncSimulation push (ADR-043): the Solution pushes a
@@ -671,7 +673,7 @@ if ($Conduit) {
     # range — ADR-057), so no port overrides are needed here.
     $osimEnv = @{
         JWT_SECRET     = $jwt
-        FLEET_GRPC_URL = "$scheme`://127.0.0.1:21061"
+        FLEET_GRPC_URL = "$scheme`://127.0.0.1:$FleetGrpcPort"
         ORDER_SIM_RATE = "$Rate"
         ORDER_SIM_SEED = $Seed
     } + $tlsServer + $tlsOrderClient
@@ -710,7 +712,7 @@ $ws = if ($Plaintext) { "ws" } else { "wss" }
 Write-Host ""
 Ok "stack up — 3 processes, $(if($Plaintext){'plaintext'}else{'mTLS'}), real DB$(if($Conduit){" · drive simulator, $($simRobots.Count) robots over conduit MQTT"})"
 Write-Host "  Solution  $scheme`://127.0.0.1:8080"
-Write-Host "  Fleet     $scheme`://127.0.0.1:21061 (gRPC) · $ws`://127.0.0.1:8081/ws"
+Write-Host "  Fleet     $scheme`://127.0.0.1:$FleetGrpcPort (gRPC) · $ws`://127.0.0.1:8081/ws"
 if ($Conduit) {
     foreach ($r in $simRobots | Select-Object -First 10) {
         if ($r.Outside) { Write-Host "  robot $($r.Id) not in robot-sim: the fleet waits for it on broker 127.0.0.1:1883"; continue }
