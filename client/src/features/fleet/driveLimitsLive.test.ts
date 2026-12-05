@@ -85,4 +85,17 @@ describe('sourceOfLive', () => {
       expect(word).not.toContain('driveLimits.');
     }
   });
+
+  it('names a speed the fleet caps for traffic apart from the robot and battery limits, in every language', () => {
+    const traffic = sourceOfLive({ axis: 'speed_mps', value: 0.3, source: 'fleet_traffic' });
+    expect(traffic).toEqual({ kind: 'fleet_traffic' });
+    for (const lng of ['ko', 'en', 'zh']) {
+      const t = tOf(lng);
+      const word = sourceLabel(t, traffic);
+      for (const other of ['hardware', 'site_tuning', 'battery', 'alarm_grade', 'unknown'] as const) {
+        expect(word).not.toBe(sourceLabel(t, { kind: other }));
+      }
+      expect(word).not.toContain('driveLimits.');
+    }
+  });
 });

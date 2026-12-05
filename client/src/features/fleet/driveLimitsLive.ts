@@ -34,6 +34,7 @@ export function sourceOfLive(axis: AxisLimitLive): LimitSource {
     case 'battery':
     case 'slowing_held':
     case 'alarm_grade':
+    case 'fleet_traffic':
       return { kind: axis.source };
     default:
       return { kind: 'unknown' };

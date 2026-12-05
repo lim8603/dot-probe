@@ -915,6 +915,9 @@
     "battery": "배터리",
     "zone": "구역",
     "estop": "비상",
+    "speedCap": "관제 교통 상한",
+    "speedCapValue": "{{mps}} m/s",
+    "speedCapStood": "정지 · 상한 0",
     "poseUnknown": "위치 미상",
     "poseSource": {
       "localized": "측위",

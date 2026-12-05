@@ -107,6 +107,14 @@ const FOCUS: MockRobot[] = SITE ?? [];
 const WORKING = SITE ? FOCUS[0].serial : 'E2E-AMR-001';
 const FAULTED = SITE ? FOCUS[1].serial : 'E2E-AMR-002';
 const FAULTED_ID = SITE ? FOCUS[1].id : '22222222-2222-2222-2222-222222222222';
+/** A robot the fleet slows with its flow cap; the demo floor has none and opens the working robot. */
+const CAPPED_ROBOT = FOCUS.find((r) => (r.speedCapMps ?? 0) > 0);
+const CAPPED = CAPPED_ROBOT?.serial ?? WORKING;
+const CAPPED_ID = CAPPED_ROBOT?.id ?? '11111111-1111-1111-1111-111111111111';
+/** A robot a cap of zero stands on its way. */
+const STOOD_ROBOT = FOCUS.find((r) => r.speedCapMps === 0);
+const STOOD = STOOD_ROBOT?.serial ?? WORKING;
+const STOOD_ID = STOOD_ROBOT?.id ?? '11111111-1111-1111-1111-111111111111';
 
 /**
  * Puts the site's fleet install back as it was before the shot; set while a shot has it moved.
@@ -269,6 +277,21 @@ const SHOTS: Shot[] = [
     path: '/fleet',
     fleet: true,
     steps: ['[data-chip="robot"]', `[role="option"]:has-text("${WORKING}")`, 'role=button[name="초기 위치 지정"]'],
+  },
+  // A robot under the fleet's flow cap: its corner badge on the map and the popup's words.
+  {
+    id: 'fleet-speed-cap',
+    group: 'fleet',
+    path: '/fleet',
+    fleet: true,
+    steps: ['[data-chip="robot"]', `[role="option"]:has-text("${CAPPED}")`, { zoomBeside: CAPPED_ID }],
+  },
+  {
+    id: 'fleet-speed-cap-stood',
+    group: 'fleet',
+    path: '/fleet',
+    fleet: true,
+    steps: ['[data-chip="robot"]', `[role="option"]:has-text("${STOOD}")`, { zoomBeside: STOOD_ID }],
   },
   // The working robot's drive limits unfolded, its speed held down by an alarm grade.
   {

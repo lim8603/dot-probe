@@ -1040,6 +1040,7 @@
       "battery": "电池",
       "slowing_held": "受减速限制",
       "alarm_grade": "报警等级",
+      "fleet_traffic": "管控交通限速",
       "unknown": "未知"
     },
     "rule": {

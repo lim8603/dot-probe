@@ -8,6 +8,7 @@ import {
   Inventory2 as PackageIcon,
   Map as ZoneIcon,
   MyLocation as SeedIcon,
+  Speed as SpeedCapIcon,
   WarningAmber as WarningIcon,
 } from '../../components/icons';
 import { useTranslation } from 'react-i18next';
@@ -28,6 +29,7 @@ import type { SolutionOverride } from './useSolutionOverrides';
 import { fs } from '../../theme/tokens';
 import { mapPopover, mapPopoverScroll } from '../layout/mapChrome';
 import { alarmSentence } from './alarmText';
+import { speedCapValue } from './speedCap';
 import { FOCUS_RING, buttonProps } from '../../components/keyboard';
 import { ROBOT_KINDS, robotKindOf } from '../master/robotKind';
 import { useUserName } from '../auth/userNames';
@@ -285,6 +287,18 @@ export default function RobotPopup({
               </Typography>
               <Typography noWrap sx={{ fontSize: fs.caption, fontWeight: 700, ml: 'auto', color: 'error.main' }}>
                 {robot.estopRelease === 'Remote' ? t('estop.Remote') : t('estop.Manual')}
+              </Typography>
+            </Stack>
+          )}
+          {/* Only while the robot holds the fleet's flow cap, the words of the map's corner badge. */}
+          {typeof robot.speedCapMps === 'number' && (
+            <Stack direction="row" alignItems="center" spacing={0.75} data-popup-speed-cap sx={{ minWidth: 0 }}>
+              <SpeedCapIcon sx={{ fontSize: 15, color: 'info.main', flex: 'none' }} />
+              <Typography noWrap sx={{ fontSize: fs.caption, minWidth: 0 }}>
+                {t('popup.speedCap')}
+              </Typography>
+              <Typography noWrap sx={{ fontSize: fs.caption, fontWeight: 600, ml: 'auto', flex: 'none' }}>
+                {speedCapValue(t, robot.speedCapMps)}
               </Typography>
             </Stack>
           )}

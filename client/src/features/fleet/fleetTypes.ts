@@ -198,6 +198,11 @@ export interface Robot {
    */
   estopRelease?: string | null;
   /**
+   * The fleet's flow cap the robot says it holds (m/s); `0` stands it on its way, `null` = none.
+   * The robot's word, which may trail what the fleet last sent.
+   */
+  speedCapMps?: number | null;
+  /**
    * Whether the site keeps this robot enabled (ADR-068).
    *
    * **A separate axis from status.** A robot disabled mid-task keeps carrying its load: the
@@ -274,6 +279,7 @@ export function robotFromLive(r: RobotLive, held: Pick<Robot, 'seedPose' | 'last
     paused: r.paused ?? undefined,
     fault: r.fault ?? undefined,
     estopRelease: r.estop_release ?? null,
+    speedCapMps: r.speed_cap_mps ?? null,
     enabled: r.enabled ?? undefined,
     payloadAboard: r.payload_aboard ?? undefined,
     carrying: r.carrying ?? undefined,

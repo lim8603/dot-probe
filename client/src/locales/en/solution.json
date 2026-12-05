@@ -1040,6 +1040,7 @@
       "battery": "Battery",
       "slowing_held": "Held by braking",
       "alarm_grade": "Alarm grade",
+      "fleet_traffic": "Fleet traffic cap",
       "unknown": "Unknown"
     },
     "rule": {

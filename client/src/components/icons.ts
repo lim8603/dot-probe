@@ -128,6 +128,7 @@ export {
   SensorsOutlined as Sensors,
   SettingsOutlined as Settings,
   SmartToyOutlined as SmartToy,
+  SpeedOutlined as Speed,
   StopCircleOutlined as StopCircle,
   StraightenOutlined as Straighten,
   // Port direction `dir-in` / `dir-out` (icon-map); `dir-both` uses `SwapHoriz`.
