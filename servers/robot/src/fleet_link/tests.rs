@@ -21,8 +21,8 @@ use probe_world::{
 use uuid::Uuid;
 
 use super::{
-    Dispatch, Handover, IN_HANDSHAKE, Identity, Job, Link, Observed, Orders, RobotOrder, Run,
-    bundle_ref,
+    CapFault, Dispatch, Handover, IN_HANDSHAKE, Identity, Job, Link, Observed, Orders, RobotOrder,
+    Run, bundle_ref,
 };
 use crate::boot::Boot;
 
@@ -1470,6 +1470,50 @@ fn a_speed_cap_holds_only_for_its_try_and_only_grows_in_number() {
         assert!(orders.robot.is_empty(), "{why} is dropped: {orders:?}");
         assert_eq!(state(&link).speed_cap, held, "{why} leaves the cap");
     }
+}
+
+/// A simulated robot put to fail the cap: echoed, it says each cap it takes but
+/// passes none on to its drive; silent, it says none and passes none. Fixed, it
+/// heeds the next cap again.
+#[test]
+fn a_robot_put_to_fail_the_speed_cap_echoes_it_or_not_and_slows_for_none() {
+    let on = layout("f1", 2.0);
+    let mut link = ready(&on);
+    let run = take(&mut link, &navigate(&task(1), MISSION, &["B"], &on.0));
+    let fault = link.cap_fault();
+
+    fault.set(Some(CapFault::Echoed));
+    let orders = link
+        .take_interrupt(&speed_cap(&task(1), 2, 1, Some(300)))
+        .unwrap();
+    assert!(orders.robot.is_empty(), "drives on: {orders:?}");
+    assert_eq!(
+        state(&link).speed_cap,
+        Some(pb::SpeedCapHeld {
+            revision: 1,
+            speed_mmps: Some(300)
+        })
+    );
+
+    fault.set(Some(CapFault::Silent));
+    assert_eq!(state(&link).speed_cap, None, "says nothing");
+    let orders = link
+        .take_interrupt(&speed_cap(&task(1), 2, 2, Some(0)))
+        .unwrap();
+    assert!(orders.robot.is_empty(), "drives on: {orders:?}");
+
+    fault.set(None);
+    let orders = link
+        .take_interrupt(&speed_cap(&task(1), 2, 2, Some(0)))
+        .unwrap();
+    assert_eq!(
+        orders.robot,
+        [RobotOrder::SpeedCap {
+            take: run.number,
+            cap_mmps: Some(0)
+        }],
+        "the cap the silent robot never took is taken now"
+    );
 }
 
 /// The cap belongs to the task: once it ends the robot says it holds none, and

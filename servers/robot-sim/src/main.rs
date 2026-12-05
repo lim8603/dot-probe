@@ -460,6 +460,9 @@ async fn start_robots(
             restarted_on_reset: false,
         };
         let mut robot = Box::pin(assembly::assemble(&plan.config, spec)).await?;
+        if let Some(handle) = robot.cap_fault() {
+            robot.causes.set_cap_fault(handle);
+        }
         if let Some((link, radio)) = links {
             robot.causes.set_fleet_link(link);
             if field.is_some() {

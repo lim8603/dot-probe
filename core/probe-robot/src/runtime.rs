@@ -1859,11 +1859,42 @@ impl RobotRuntime {
         dt: f64,
     ) -> bool {
         self.drive_path(envelopes, safety_limit, delta_ms, dt);
+        if !self.wants_to_move() {
+            self.start_warning.held_back();
+        }
         if !self.current_velocity.is_stopped() && self.start_warning.sets_off() {
             self.halt();
             return false;
         }
         true
+    }
+
+    /// Whether the path's command this tick, before any shaping, moves the robot:
+    /// not at the end of what it was let drive, nor held to a speed of 0.
+    fn wants_to_move(&self) -> bool {
+        self.path_command.is_some_and(|cmd| !cmd.is_stopped())
+    }
+
+    /// What the path follower commands this tick, briefed by `envelopes`: the
+    /// rest of a turn a cancel waits for, or the way along the path. A robot that
+    /// stands is commanded to stay standing while the fleet holds it to a speed
+    /// of 0, a turn on the spot included; one already turning finishes the turn,
+    /// as it does for a cancel, rather than stand across its way.
+    fn follower_command(
+        &mut self,
+        envelopes: (MotionEnvelope, MotionEnvelope),
+        dt: f64,
+    ) -> VelocityCommand {
+        self.brief_follower(envelopes, dt);
+        let (x, y, theta) = (self.odometry.x(), self.odometry.y(), self.odometry.theta());
+        if self.cancel_after_turn.is_some() {
+            return self.path_follower.finish_turn(x, y, theta);
+        }
+        let cmd = self.path_follower.compute_velocity(x, y, theta);
+        if self.fleet_speed_cap() <= 0.0 && self.current_velocity.is_stopped() {
+            return VelocityCommand::ZERO;
+        }
+        cmd
     }
 
     /// Drives the path a tick of `delta_ms` (`dt` s): the follower's command, held
@@ -1876,13 +1907,7 @@ impl RobotRuntime {
         delta_ms: u64,
         dt: f64,
     ) {
-        self.brief_follower((base, envelope), dt);
-        let (x, y, theta) = (self.odometry.x(), self.odometry.y(), self.odometry.theta());
-        let cmd = if self.cancel_after_turn.is_some() {
-            self.path_follower.finish_turn(x, y, theta)
-        } else {
-            self.path_follower.compute_velocity(x, y, theta)
-        };
+        let cmd = self.follower_command((base, envelope), dt);
         self.path_command = Some(cmd);
         // ISO 3691-4: apply proportional factor + absolute cap, then the
         // speed the confirmed field set was drawn for.
@@ -2038,8 +2063,13 @@ impl RobotRuntime {
                     fields_stepped = self.step_resume_fields(envelope, delta_ms);
                 } else if self.start_warning.hold(delta_ms) {
                     // Warned before an automatic start after a long standstill: still,
-                    // and the brake held.
+                    // and the brake held. Stood again on its path, at the end of what
+                    // it was let drive or held to a speed of 0, it drops the warning
+                    // and is warned again as it moves. See ADR-079 D24.
                     starting = true;
+                    if self.follower_command((base, envelope), dt).is_stopped() {
+                        self.start_warning.held_back();
+                    }
                     self.halt();
                 } else {
                     starting = true;
@@ -2068,8 +2098,11 @@ impl RobotRuntime {
         if self.brake_released == Some(false) {
             self.halt();
         }
+        // A robot standing on its path with nowhere to go yet, at the end of what
+        // it was let drive or held to a speed of 0, stands: its brake is held as
+        // standing anywhere else, and released as it sets off. See ADR-079 D22.
         self.brake_release_wanted = self.run == RobotRunState::Navigating
-            && (driving || !self.current_velocity.is_stopped());
+            && ((driving && self.wants_to_move()) || !self.current_velocity.is_stopped());
 
         self.move_wheels(delta_ms, dt);
     }

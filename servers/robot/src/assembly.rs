@@ -111,6 +111,14 @@ impl AssembledRobot {
         self.kept.clone()
     }
 
+    /// The handle a simulation puts a way of failing the fleet's flow cap on this
+    /// robot through; `None` once [`start`](Self::start) took the fleet link, or
+    /// for a robot without one.
+    #[must_use]
+    pub fn cap_fault(&self) -> Option<crate::fleet_link::CapFaultHandle> {
+        self.fleet.as_ref().map(|fleet| fleet.link.cap_fault())
+    }
+
     /// Reports the wireless link `link` reads in the state frames, from the next
     /// [`start`](Self::start) on. See ADR-110.
     pub fn reads_link(

@@ -47,6 +47,7 @@
 | `tilt` | `roll_deg` | IMU 기울기 | 수평 판정 |
 | `soc_jump` | `by` = 0 초과 1 이하(SoC 몫) | BMS 가 읽는 SoC 만 `by` 만큼 높게 낸다(1 에서 막힘) · 팩의 실제 충전량 · 전압 · 전류는 그대로 — 추정이 어긋난 BMS | 충전 중 로봇 `CHARGE_SOC_AHEAD`(Warning · 모델에 `capacity_ah` 가 있을 때 · ADR-085) · 관제 `robot_charge_soc_jump`(`by` ≥ 0.10) · 충전은 이어짐 |
 | `charger_no_current` | — | 충전기가 붙어 BMS 는 충전 중으로 읽지만 전류 0 · SoC 가 오르지 않는다 | 로봇 `CHARGE_NO_CURRENT`(30 s) · 관제 `soc_not_rising`(10 분) |
+| `speed_cap_unheeded` | `mode` = `echoed`(기본) \| `silent`(T8 S3 · #529) | 시험 전용 · 이 원인만 장치 입력이 아니라 로봇의 관제 링크 안에 들어간다(상한을 따르는 장치가 없다) · `echoed` = 받은 상한을 메아리로 말하되 주행에 넘기지 않는다 · `silent` = 메아리도 하지 않고 넘기지도 않는다 · 걸기 전에 받은 상한은 받은 그대로 · 고치면 다음 상한부터 따른다 | 관제 `traffic_speed_cap_unheeded`(T8 S3) |
 
 - `device` 이름 = 모델 파일의 장치 역할 이름(S1 이 목록을 `GET /robots` 의 「받는 원인」으로 낸다). 모델에 없는 장치 = 409.
 - 기대 판정 칸은 시험이 확인할 것이지 이 계약이 정하는 것이 아니다 — 등급 · 해제는 ADR-079 카탈로그가 정본이다.

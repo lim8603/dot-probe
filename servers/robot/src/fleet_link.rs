@@ -370,6 +370,44 @@ struct HeldCap {
     speed_mmps: Option<u32>,
 }
 
+/// A way a simulated robot fails the fleet's flow cap, put on it as a cause so a
+/// drill sees the fleet's alarm for a cap not heeded. A real robot is never given
+/// one: nothing outside a simulation's cause board sets it. See ADR-101.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CapFault {
+    /// The robot echoes each cap it takes but drives on at its own speed.
+    Echoed,
+    /// The robot neither echoes a cap nor slows for it, as if it never came.
+    Silent,
+}
+
+/// The handle a simulation puts a [`CapFault`] on a robot's link through. It acts
+/// from the next cap the robot takes: one already taken stands as taken.
+#[derive(Debug, Clone, Default)]
+pub struct CapFaultHandle(std::sync::Arc<std::sync::atomic::AtomicU8>);
+
+impl CapFaultHandle {
+    /// Puts `fault` on, or takes it off where it is `None`.
+    pub fn set(&self, fault: Option<CapFault>) {
+        let code = match fault {
+            None => 0,
+            Some(CapFault::Echoed) => 1,
+            Some(CapFault::Silent) => 2,
+        };
+        self.0.store(code, std::sync::atomic::Ordering::Release);
+    }
+
+    /// The fault on now, `None` for none.
+    #[must_use]
+    pub fn get(&self) -> Option<CapFault> {
+        match self.0.load(std::sync::atomic::Ordering::Acquire) {
+            1 => Some(CapFault::Echoed),
+            2 => Some(CapFault::Silent),
+            _ => None,
+        }
+    }
+}
+
 /// How many waypoints of a piece, whose waypoints stand for the route's nodes
 /// `route_of` ([`Job::route_of`]), lie within a release up to the route's node
 /// `until`. The waypoints run in route order, and a corner's rounding starts short
@@ -514,6 +552,9 @@ pub struct Link {
     /// The fleet's flow cap last taken for the task the robot is on; `None` until
     /// one comes. A new task starts with none.
     speed_cap: Option<HeldCap>,
+    /// How a simulation has the robot fail the fleet's flow cap; empty on a real
+    /// robot.
+    cap_fault: CapFaultHandle,
     /// The route indices of the node before and the node past each door on the
     /// route of the take it is on: no release may end between them.
     door_spans: Vec<(u32, u32)>,
@@ -556,6 +597,7 @@ impl Link {
             resets_refused: 0,
             released: None,
             speed_cap: None,
+            cap_fault: CapFaultHandle::default(),
             door_spans: Vec::new(),
             last_failure: None,
         }
@@ -602,6 +644,12 @@ impl Link {
             completed: kept.completed_tasks.clone(),
         };
         self.last_failure.clone_from(&kept.last_failure);
+    }
+
+    /// The handle a simulation puts a [`CapFault`] on this robot through.
+    #[must_use]
+    pub fn cap_fault(&self) -> CapFaultHandle {
+        self.cap_fault.clone()
     }
 
     /// This boot, announced at `wall_ms` (Unix ms, UTC).
@@ -679,6 +727,7 @@ impl Link {
             speed_cap: self
                 .speed_cap
                 .filter(|_| !self.frontier.task.is_empty())
+                .filter(|_| self.cap_fault.get() != Some(CapFault::Silent))
                 .map(|held| pb::SpeedCapHeld {
                     revision: held.revision,
                     speed_mmps: held.speed_mmps,
@@ -1583,14 +1632,20 @@ impl Link {
         {
             return Ok(orders);
         }
+        let fault = self.cap_fault.get();
+        if fault == Some(CapFault::Silent) {
+            return Ok(orders);
+        }
         self.speed_cap = Some(HeldCap {
             revision: req.revision,
             speed_mmps: req.speed_cap_mmps,
         });
-        orders.robot.push(RobotOrder::SpeedCap {
-            take: self.takes,
-            cap_mmps: req.speed_cap_mmps,
-        });
+        if fault.is_none() {
+            orders.robot.push(RobotOrder::SpeedCap {
+                take: self.takes,
+                cap_mmps: req.speed_cap_mmps,
+            });
+        }
         Ok(orders)
     }
 

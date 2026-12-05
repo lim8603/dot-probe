@@ -26,6 +26,8 @@ use probe_device_safety_scanner_virtual::{Field, ScannerCause, ScannerWorld};
 use probe_device_system_panel_virtual::PanelButton;
 use serde_json::{Map, Value, json};
 
+use crate::fleet_link::{CapFault, CapFaultHandle};
+
 use crate::factory::DeviceRole;
 
 /// How long a reset holds the panel's button down: several of the panel's cycles,
@@ -68,6 +70,10 @@ pub enum Cause {
     /// The charger powers the pack but no current flows: the BMS reads charging,
     /// no current, and a `SoC` that does not rise.
     ChargerNoCurrent,
+    /// The robot fails the fleet's flow cap the way [`CapFault`] says. Not a
+    /// device's input: no device stands for the robot's heeding the fleet, so
+    /// this one cause goes in the robot's fleet link itself.
+    SpeedCapUnheeded(CapFault),
 }
 
 /// How a robot's link to the fleet's broker is lost.
@@ -98,7 +104,7 @@ pub struct FleetLink {
 }
 
 /// Every cause name, in the order a robot lists the ones it takes.
-pub const CAUSE_NAMES: [&str; 13] = [
+pub const CAUSE_NAMES: [&str; 14] = [
     "estop_pressed",
     "field_breach",
     "brake_stuck_released",
@@ -112,6 +118,7 @@ pub const CAUSE_NAMES: [&str; 13] = [
     "fleet_link_lost",
     "soc_jump",
     "charger_no_current",
+    "speed_cap_unheeded",
 ];
 
 /// Why a cause was not put on a robot.
@@ -213,6 +220,14 @@ impl Cause {
                 Self::SocJump(by)
             }
             "charger_no_current" => Self::ChargerNoCurrent,
+            "speed_cap_unheeded" => Self::SpeedCapUnheeded(match params.get("mode") {
+                None => CapFault::Echoed,
+                Some(_) => match text(params, "mode")? {
+                    "echoed" => CapFault::Echoed,
+                    "silent" => CapFault::Silent,
+                    other => return Err(bad("mode", other, "echoed or silent")),
+                },
+            }),
             other => return Err(CauseError::Unknown(other.to_owned())),
         };
         let known = cause.param_keys();
@@ -239,6 +254,7 @@ impl Cause {
             Self::FleetLinkLost(_) => "fleet_link_lost",
             Self::SocJump(_) => "soc_jump",
             Self::ChargerNoCurrent => "charger_no_current",
+            Self::SpeedCapUnheeded(_) => "speed_cap_unheeded",
         }
     }
 
@@ -252,7 +268,9 @@ impl Cause {
             | Self::BmsSilent
             | Self::ChargerNoCurrent
             | Self::FleetLinkLost(LinkLoss::Cut) => json!({}),
-            Self::FleetLinkLost(LinkLoss::Silent) => json!({ "mode": "silent" }),
+            Self::FleetLinkLost(LinkLoss::Silent) | Self::SpeedCapUnheeded(CapFault::Silent) => {
+                json!({ "mode": "silent" })
+            }
             Self::FleetLinkLost(LinkLoss::Deaf) => json!({ "mode": "deaf" }),
             Self::FieldBreach(field) => json!({ "field": match field {
                 Field::Protective => "protective",
@@ -273,6 +291,7 @@ impl Cause {
             }}),
             Self::Tilt(roll) => json!({ "roll_deg": roll }),
             Self::SocJump(by) => json!({ "by": by }),
+            Self::SpeedCapUnheeded(CapFault::Echoed) => json!({ "mode": "echoed" }),
         }
     }
 
@@ -283,7 +302,7 @@ impl Cause {
             Self::DeviceSilent(_) | Self::DeviceDisconnected(_) => &["device"],
             Self::SwitchPosition(_) => &["position"],
             Self::Tilt(_) => &["roll_deg"],
-            Self::FleetLinkLost(_) => &["mode"],
+            Self::FleetLinkLost(_) | Self::SpeedCapUnheeded(_) => &["mode"],
             Self::SocJump(_) => &["by"],
             _ => &[],
         }
@@ -327,6 +346,9 @@ pub struct Causes {
     /// The robot's link to the fleet's broker, where whatever runs the robot relays
     /// that link and can cut it.
     fleet_link: Option<FleetLink>,
+    /// The way to have the robot fail the fleet's flow cap, where whatever runs
+    /// the robot reaches its fleet link.
+    cap_fault: Option<CapFaultHandle>,
 }
 
 impl Causes {
@@ -414,6 +436,11 @@ impl Causes {
         self.fleet_link = Some(link);
     }
 
+    /// Takes `handle` as the way to have the robot fail the fleet's flow cap.
+    pub fn set_cap_fault(&mut self, handle: CapFaultHandle) {
+        self.cap_fault = Some(handle);
+    }
+
     /// The ids of the devices a link cause can name, in declaration order.
     pub fn devices(&self) -> impl Iterator<Item = &str> {
         self.links.iter().map(|d| d.id.as_str())
@@ -440,6 +467,7 @@ impl Causes {
             "switch_position" => self.switch.is_some(),
             "tilt" => self.tilt.is_some(),
             "fleet_link_lost" => self.fleet_link.is_some(),
+            "speed_cap_unheeded" => self.cap_fault.is_some(),
             _ => true,
         };
         (!has).then_some(match name {
@@ -450,6 +478,7 @@ impl Causes {
             "switch_position" => "operating switch",
             "tilt" => "IMU",
             "fleet_link_lost" => "relayed fleet link",
+            "speed_cap_unheeded" => "fleet link",
             _ => "device",
         })
     }
@@ -521,6 +550,11 @@ impl Causes {
             Cause::Tilt(roll_deg) => {
                 if let Some(tilt) = &self.tilt {
                     tilt.set(if on { roll_deg.to_radians() } else { 0.0 });
+                }
+            }
+            Cause::SpeedCapUnheeded(fault) => {
+                if let Some(handle) = &self.cap_fault {
+                    handle.set(on.then_some(*fault));
                 }
             }
             Cause::BmsSilent
@@ -713,6 +747,7 @@ mod tests {
             ("fleet_link_lost", json!({})),
             ("soc_jump", json!({ "by": 0.15 })),
             ("charger_no_current", json!({})),
+            ("speed_cap_unheeded", json!({ "mode": "silent" })),
         ];
         assert_eq!(samples.len(), CAUSE_NAMES.len());
         for (name, params) in samples {
@@ -846,6 +881,43 @@ mod tests {
         );
         board.fix("fleet_link_lost");
         assert_eq!(link.both.state(), LinkState::Up);
+    }
+
+    /// An unheeded cap is echoed unless asked silent; it goes on the robot's fleet
+    /// link while it stands, and only on a robot whose fleet link it reaches.
+    #[test]
+    fn an_unheeded_speed_cap_goes_on_the_fleet_link_while_it_stands() {
+        let unheeded = |params| parse("speed_cap_unheeded", &params);
+        assert_eq!(
+            unheeded(json!({})).unwrap(),
+            Cause::SpeedCapUnheeded(CapFault::Echoed)
+        );
+        assert!(matches!(
+            unheeded(json!({ "mode": "slow" })),
+            Err(CauseError::Params(_))
+        ));
+        let plain = CauseBoard::new(fitted());
+        assert!(!plain.causes().accepts().contains(&"speed_cap_unheeded"));
+        assert!(matches!(
+            plain.put(Cause::SpeedCapUnheeded(CapFault::Echoed), 0),
+            Err(CauseError::NoDevice(_))
+        ));
+
+        let mut causes = fitted();
+        let handle = CapFaultHandle::default();
+        causes.set_cap_fault(handle.clone());
+        let board = CauseBoard::new(causes);
+        assert!(board.causes().accepts().contains(&"speed_cap_unheeded"));
+        board
+            .put(Cause::SpeedCapUnheeded(CapFault::Echoed), 0)
+            .unwrap();
+        assert_eq!(handle.get(), Some(CapFault::Echoed));
+        board
+            .put(Cause::SpeedCapUnheeded(CapFault::Silent), 1)
+            .unwrap();
+        assert_eq!(handle.get(), Some(CapFault::Silent), "replaced");
+        board.fix("speed_cap_unheeded");
+        assert_eq!(handle.get(), None);
     }
 
     #[test]

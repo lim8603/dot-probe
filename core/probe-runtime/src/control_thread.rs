@@ -1717,13 +1717,11 @@ mod tests {
         assert!(rt.drive_overlay().fleet_speed_mps.is_infinite());
     }
 
-    /// Starts a 30 m path on a fresh runtime that gives the start warning by
-    /// `warning`, and drives it at its cruise speed, past the first start's
-    /// warning; returns the runtime and a sender of commands to it.
-    fn cruising(
+    /// A fresh runtime standing at the origin facing +x that gives the start
+    /// warning by `warning`, and a sender of commands to it.
+    fn standing(
         warning: probe_robot::StartWarningConfig,
     ) -> (RobotRuntime, impl FnMut(&mut RobotRuntime, ControlCommand)) {
-        use probe_robot::types::Waypoint;
         let config = test_config().robot_config.with_start_warning(warning);
         let mut rt = RobotRuntime::new(config);
         rt.initialize().unwrap();
@@ -1731,10 +1729,98 @@ mod tests {
         let (mut goals, goal_reader) = rtrb::RingBuffer::new(8);
         let (mut retire, retired_reader) = rtrb::RingBuffer::new(8);
         let mut clears = inputs.estop_clears();
-        let mut send = move |rt: &mut RobotRuntime, cmd| {
+        let send = move |rt: &mut RobotRuntime, cmd| {
             let _keep = (&goal_reader, &retired_reader);
             handle_command(rt, cmd, &mut goals, &mut retire, &inputs, &mut clears);
         };
+        (rt, send)
+    }
+
+    /// A robot a cap of 0 stood on a straight path asks for its brake held, as
+    /// standing anywhere else: the cap is a stand. See ADR-079 D22.
+    #[test]
+    fn a_robot_stood_by_a_cap_of_0_wants_its_brake_held() {
+        let (mut rt, mut send) = cruising(test_config().robot_config.start_warning);
+        send(
+            &mut rt,
+            ControlCommand::SpeedCap {
+                take: 1,
+                cap_mmps: Some(0),
+            },
+        );
+        for _ in 0..60 {
+            let _ = rt.tick(100);
+        }
+        assert!(rt.current_velocity().is_stopped());
+        assert!(!rt.wants_brake_released(), "standing, the brake is held");
+        send(
+            &mut rt,
+            ControlCommand::SpeedCap {
+                take: 1,
+                cap_mmps: None,
+            },
+        );
+        for _ in 0..20 {
+            let _ = rt.tick(100);
+        }
+        assert!(rt.wants_brake_released(), "on once the cap lifts");
+        assert!(!rt.current_velocity().is_stopped());
+    }
+
+    /// A robot held to a cap of 0 on a path that begins with a turn on the spot
+    /// does not turn: a cap of 0 stands it, turning included, and its brake is
+    /// held. Once the cap lifts it turns and drives.
+    #[test]
+    fn a_cap_of_0_holds_a_robot_from_turning_on_the_spot() {
+        use probe_robot::types::Waypoint;
+        let (mut rt, mut send) = standing(test_config().robot_config.start_warning);
+        send(
+            &mut rt,
+            ControlCommand::StartNavigation {
+                task_id: uuid::Uuid::new_v4(),
+                waypoints: vec![Waypoint::new(0.0, 10.0)],
+                released: None,
+            },
+        );
+        send(
+            &mut rt,
+            ControlCommand::SpeedCap {
+                take: 1,
+                cap_mmps: Some(0),
+            },
+        );
+        let heading = rt.theta();
+        for _ in 0..30 {
+            let _ = rt.tick(100);
+            assert!(rt.current_velocity().is_stopped(), "no turn on a cap of 0");
+        }
+        assert!((rt.theta() - heading).abs() < 1e-9);
+        assert!(!rt.wants_brake_released(), "standing, the brake is held");
+        send(
+            &mut rt,
+            ControlCommand::SpeedCap {
+                take: 1,
+                cap_mmps: None,
+            },
+        );
+        for _ in 0..100 {
+            let _ = rt.tick(100);
+        }
+        assert!(
+            rt.y() > 1.0,
+            "turned and drove once the cap lifted: {}",
+            rt.y()
+        );
+    }
+
+    /// Starts a 30 m path on a fresh runtime that gives the start warning by
+    /// `warning`, and drives it at its cruise speed, past the first start's
+    /// warning; returns the runtime and a sender of commands to it.
+    fn cruising(
+        warning: probe_robot::StartWarningConfig,
+    ) -> (RobotRuntime, impl FnMut(&mut RobotRuntime, ControlCommand)) {
+        use probe_robot::types::Waypoint;
+        let (mut rt, mut send) = standing(warning);
         send(
             &mut rt,
             ControlCommand::StartNavigation {
@@ -1814,6 +1900,109 @@ mod tests {
             let _ = rt.tick(100);
         }
         assert!(rt.x() > stood_at + 0.1, "on once warned: {}", rt.x());
+    }
+
+    /// The fleet's cap of `cap_mmps` for the first take.
+    const fn cap(cap_mmps: Option<u32>) -> ControlCommand {
+        ControlCommand::SpeedCap { take: 1, cap_mmps }
+    }
+
+    /// Stands a cruising robot on a cap of 0 well past the standstill that calls
+    /// for the start warning, then lifts the cap and runs `ticks` ticks of its
+    /// warning; returns the runtime and its sender.
+    fn warning_after_a_long_stand(
+        ticks: usize,
+    ) -> (RobotRuntime, impl FnMut(&mut RobotRuntime, ControlCommand)) {
+        use probe_device::IndicatorMode;
+        let (mut rt, mut send) = cruising(probe_robot::StartWarningConfig::default());
+        send(&mut rt, cap(Some(0)));
+        for _ in 0..200 {
+            let _ = rt.tick(100);
+        }
+        send(&mut rt, cap(None));
+        for _ in 0..ticks {
+            let _ = rt.tick(100);
+        }
+        assert_eq!(rt.indicator_mode(), IndicatorMode::StartWarning, "warning");
+        (rt, send)
+    }
+
+    /// Runs `ticks` ticks and counts those the robot warned in, asserting it stood
+    /// still with its brake held through each.
+    fn warned_ticks(rt: &mut RobotRuntime, ticks: usize) -> usize {
+        use probe_device::IndicatorMode;
+        let stood_at = rt.x();
+        let mut warned = 0;
+        for _ in 0..ticks {
+            let _ = rt.tick(100);
+            if rt.indicator_mode() == IndicatorMode::StartWarning {
+                warned += 1;
+                assert!((rt.x() - stood_at).abs() < 1e-6, "still while it warns");
+                assert!(!rt.wants_brake_released(), "the brake held while it warns");
+            }
+        }
+        warned
+    }
+
+    /// A cap of 0 that stands the robot again while it warns ends the warning
+    /// with the start it warned of not made: the stand goes on, and the robot
+    /// warns again once the cap lifts, however long the warning would have run.
+    /// See ADR-079 D24.
+    #[test]
+    fn a_warning_cut_short_by_a_cap_of_0_is_given_again_as_the_robot_moves_on() {
+        let (mut rt, mut send) = warning_after_a_long_stand(5);
+        send(&mut rt, cap(Some(0)));
+        for _ in 0..40 {
+            let _ = rt.tick(100);
+        }
+        assert!(rt.current_velocity().is_stopped());
+        send(&mut rt, cap(None));
+        let warned = warned_ticks(&mut rt, 15);
+        assert!(
+            warned >= 10,
+            "warned again before it moved on: {warned} ticks"
+        );
+    }
+
+    /// A pause in the warning drops it as well, and the robot warns again as the
+    /// pause ends.
+    #[test]
+    fn a_warning_cut_short_by_a_pause_is_given_again_as_the_pause_ends() {
+        let (mut rt, mut send) = warning_after_a_long_stand(5);
+        send(&mut rt, ControlCommand::Hold(true));
+        for _ in 0..40 {
+            let _ = rt.tick(100);
+        }
+        send(&mut rt, ControlCommand::Hold(false));
+        let warned = warned_ticks(&mut rt, 15);
+        assert!(
+            warned >= 10,
+            "warned again as the pause ended: {warned} ticks"
+        );
+    }
+
+    /// A task cancelled in the warning ends without the start; the robot's next
+    /// task, set off from the same stand, is warned of.
+    #[test]
+    fn a_warning_cut_short_by_a_cancel_is_given_for_the_next_task() {
+        use probe_robot::types::Waypoint;
+        let (mut rt, mut send) = warning_after_a_long_stand(5);
+        send(&mut rt, ControlCommand::CancelTask);
+        for _ in 0..20 {
+            let _ = rt.tick(100);
+        }
+        assert!(!rt.run_state().is_active(), "the cancel ended the task");
+        let ahead = rt.x() + 10.0;
+        send(
+            &mut rt,
+            ControlCommand::StartNavigation {
+                task_id: uuid::Uuid::new_v4(),
+                waypoints: vec![Waypoint::new(ahead, 0.0)],
+                released: None,
+            },
+        );
+        let warned = warned_ticks(&mut rt, 15);
+        assert!(warned >= 10, "warned before the next task: {warned} ticks");
     }
 
     /// A cap below the profile's least speed, one the robot cannot hold steadily,
