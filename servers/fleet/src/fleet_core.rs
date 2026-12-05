@@ -4449,6 +4449,11 @@ pub struct RobotInput {
     /// steadily. Its report is current and read as such; it is not `available`,
     /// and its comms alarm stands until this clears.
     pub settling: bool,
+    /// Whether the robot has reported since the fleet registered it. Until it
+    /// has, it is neither silent nor settling, and everything else here that a
+    /// report brings is a placeholder: it says nothing of what the robot runs,
+    /// holds or has dropped.
+    pub heard: bool,
     /// Doubts on the robot's link and how far it was heard steadily since,
     /// readable however long ago the doubt was.
     pub link: crate::session::LinkMarks,
@@ -5478,11 +5483,11 @@ pub struct FleetCore {
     /// route's task.
     unheard_ways: HashMap<Uuid, UnheardWay>,
     /// The [`unheard_ways`](Self::unheard_ways) a restart read back whose
-    /// robot has not connected since, each with the sim time (ms) past which
+    /// robot has not been heard since, each with the sim time (ms) past which
     /// the way is let go; `None` until the hand-over is in.
     unheard_restored: HashMap<Uuid, Option<u64>>,
     /// The robots a restart read back the fleet's own moves of (see
-    /// [`FleetCore::settle_restored_own_moves`]) that have not connected
+    /// [`FleetCore::settle_restored_own_moves`]) that have not been heard
     /// since, each with the sim time (ms) past which the moves are let go;
     /// `None` until the hand-over is in.
     own_moves_restored: HashMap<Uuid, Option<u64>>,
@@ -19941,7 +19946,7 @@ impl FleetCore {
     /// way was for (see [`UnheardWay`]). A robot heard again still on that task
     /// is told to stop it ([`Self::judge_reported_task`]) and keeps the way
     /// until it says it has. A way a restart read back is kept for a robot not
-    /// connected since until the claim window after the hand-over has passed.
+    /// heard since until the claim window after the hand-over has passed.
     fn keep_unheard_ways(&mut self, inputs: &[RobotInput]) {
         let now = self.clock.sim_time_ms();
         self.unheard = inputs
@@ -19950,8 +19955,8 @@ impl FleetCore {
             .map(|i| i.robot_id)
             .collect();
         let restored = &mut self.unheard_restored;
-        self.unheard_ways.retain(
-            |robot, way| match inputs.iter().find(|i| i.robot_id == *robot) {
+        self.unheard_ways.retain(|robot, way| {
+            match inputs.iter().find(|i| i.robot_id == *robot && i.heard) {
                 Some(input) => {
                     restored.remove(robot);
                     input.silent || input.reported_executing == Some(way.task)
@@ -19959,15 +19964,15 @@ impl FleetCore {
                 None => restored
                     .get(robot)
                     .is_some_and(|deadline| deadline.is_none_or(|d| now < d)),
-            },
-        );
+            }
+        });
         restored.retain(|robot, _| self.unheard_ways.contains_key(robot));
     }
 
     /// Lets go the fleet's own moves a restart read back (a charge cycle, a
     /// move before a swap, to a wait node or back onto the network, and the
     /// work held while it gives way or is called back) of each robot not
-    /// connected since, once the claim window after the hand-over has passed,
+    /// heard since, once the claim window after the hand-over has passed,
     /// with the cancels out on them and the charger. A robot that never comes
     /// back, as one of an earlier run the fleet no longer has, would otherwise
     /// hold them for good, and with them every stop and world swap (see
@@ -19982,7 +19987,7 @@ impl FleetCore {
         let now = self.clock.sim_time_ms();
         let mut gone = Vec::new();
         self.own_moves_restored.retain(|robot, deadline| {
-            if inputs.iter().any(|i| i.robot_id == *robot) {
+            if inputs.iter().any(|i| i.robot_id == *robot && i.heard) {
                 return false;
             }
             if deadline.is_none_or(|d| now < d) {
@@ -20095,7 +20100,13 @@ impl FleetCore {
         let now = self.clock.sim_time_ms();
         let mut heard = Vec::new();
         for (task, robot) in &self.unanswered {
-            let Some(input) = inputs.iter().find(|i| i.robot_id == *robot) else {
+            // Work a restart read back waits for its robot's first report as it
+            // waits for the robot: what stands for it until then says nothing.
+            let restored = self.unanswered_restored.contains_key(task);
+            let input = inputs
+                .iter()
+                .find(|i| i.robot_id == *robot && (i.heard || !restored));
+            let Some(input) = input else {
                 let awaited = self
                     .unanswered_restored
                     .get(task)
@@ -21021,7 +21032,10 @@ impl FleetCore {
             if !self.cancel_out(task) {
                 continue;
             }
-            if inputs.iter().any(|i| i.robot_id == robot && !i.silent) {
+            if inputs
+                .iter()
+                .any(|i| i.robot_id == robot && i.heard && !i.silent)
+            {
                 due.push((task, robot));
             } else {
                 self.restored_cancels.insert(task, robot);
@@ -22098,6 +22112,7 @@ pub(crate) mod tests {
             reported_load: None,
             doors_left_open: Vec::new(),
             system_reset_refusals: Vec::new(),
+            heard: true,
             ending_for_system_reset: false,
             field_violation: false,
             automatic: true,
@@ -22545,6 +22560,37 @@ pub(crate) mod tests {
         assert!(
             d.dispatches.iter().any(|d| d.task_uuid == task),
             "off it: out again {:?}",
+            d.dispatches
+        );
+    }
+
+    /// A fleet that restarts holds the work a robot may have taken while the
+    /// robot is only registered again: what stands for it until it reports is
+    /// not a report of being off the work.
+    #[test]
+    fn work_held_across_a_restart_is_not_freed_before_its_robot_reports() {
+        let robot = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        let mut before = core_with_world();
+        let _host = with_upstream(&mut before, "MES-HELD");
+        let task = before
+            .begin_tick(&[input(robot, 0.0, 0.0, true)])
+            .dispatches[0]
+            .task_uuid;
+        before.dispatch_unanswered(task, robot);
+        before.finish_tick();
+
+        let mut core = core_with_world();
+        core.restore(through_the_ledger(&before, &[]));
+        assert_eq!(core.unanswered.get(&task), Some(&robot), "read back");
+        let registered = RobotInput {
+            heard: false,
+            ..input(robot, 0.0, 0.0, false)
+        };
+        let d = core.begin_tick(&[registered, input(other, 0.0, 0.0, true)]);
+        assert!(
+            d.dispatches.iter().all(|d| d.task_uuid != task),
+            "held for it: {:?}",
             d.dispatches
         );
     }
@@ -24788,6 +24834,7 @@ pub(crate) mod tests {
             reported_load: None,
             doors_left_open: Vec::new(),
             system_reset_refusals: Vec::new(),
+            heard: true,
             ending_for_system_reset: false,
             field_violation: false,
             automatic: true,
@@ -27543,6 +27590,58 @@ pub(crate) mod tests {
         assert!(!holds_node(&holds, "A0") && !holds_node(&holds, "A1"));
     }
 
+    /// A robot on a task along a line of seven nodes 4 m apart, let drive to
+    /// `N4`, and the input it reports from there.
+    fn unheard_way_scene() -> (FleetCore, Uuid, RobotInput) {
+        let nodes: Vec<RouteNode> = (0..7)
+            .map(|i| node(&format!("N{i}"), 4.0 * f64::from(i), 0.0))
+            .collect();
+        let links: Vec<RouteLink> = (0..6)
+            .flat_map(|i| two_way(&format!("L{i}"), &format!("N{i}"), &format!("N{}", i + 1)))
+            .collect();
+        let graph = RouteGraph::from_nodes_and_links(nodes, &links);
+        let mut core = FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        )
+        .with_world(graph, Vec::new());
+        let (robot, task) = (Uuid::new_v4(), Uuid::new_v4());
+        let route: Vec<String> = (0..7).map(|i| format!("N{i}")).collect();
+        core.take_route(robot, task, route, (2.0, 0.0));
+        core.releases.insert(
+            robot,
+            RouteRelease {
+                task,
+                attempt: 0,
+                until: 4,
+                revision: 1,
+                floor: 0,
+                doors: Vec::new(),
+                short_since: None,
+            },
+        );
+        let at = RobotInput {
+            reported_task: Some(task),
+            reported_executing: Some(task),
+            route_next: Some(1),
+            released_until: Some(4),
+            ..handed_over(input(robot, 2.0, 0.0, false), ROUTE_WINDOW_CONTRACT, &[])
+        };
+        (core, robot, at)
+    }
+
+    /// Whether the robot of `at` holds `N4`.
+    fn holds_n4(core: &mut FleetCore, at: &RobotInput) -> bool {
+        let inputs = std::slice::from_ref(at);
+        core.read_spots(inputs);
+        let (_, holds) = core.progress_and_holds(inputs);
+        holds
+            .nodes
+            .get("N4")
+            .is_some_and(|h| h.contains(&at.robot_id))
+    }
+
     /// A robot not heard from whose task ends keeps holding the way it was let
     /// drive: the end may not have reached it, and it drives on. Heard again, it
     /// keeps the way while it still runs the task and lets it go once it says
@@ -27550,55 +27649,7 @@ pub(crate) mod tests {
     /// task.
     #[test]
     fn a_robot_not_heard_from_keeps_the_way_it_was_let_drive_when_its_task_ends() {
-        let scene = || {
-            let nodes: Vec<RouteNode> = (0..7)
-                .map(|i| node(&format!("N{i}"), 4.0 * f64::from(i), 0.0))
-                .collect();
-            let links: Vec<RouteLink> = (0..6)
-                .flat_map(|i| two_way(&format!("L{i}"), &format!("N{i}"), &format!("N{}", i + 1)))
-                .collect();
-            let graph = RouteGraph::from_nodes_and_links(nodes, &links);
-            let mut core = FleetCore::new(
-                Box::new(GreedyScheduler::new()),
-                Box::new(AstarRouter::new(graph.clone())),
-                Box::new(BasicTrafficManager::new()),
-            )
-            .with_world(graph, Vec::new());
-            let (robot, task) = (Uuid::new_v4(), Uuid::new_v4());
-            let route: Vec<String> = (0..7).map(|i| format!("N{i}")).collect();
-            core.take_route(robot, task, route, (2.0, 0.0));
-            core.releases.insert(
-                robot,
-                RouteRelease {
-                    task,
-                    attempt: 0,
-                    until: 4,
-                    revision: 1,
-                    floor: 0,
-                    doors: Vec::new(),
-                    short_since: None,
-                },
-            );
-            let at = RobotInput {
-                reported_task: Some(task),
-                reported_executing: Some(task),
-                route_next: Some(1),
-                released_until: Some(4),
-                ..handed_over(input(robot, 2.0, 0.0, false), ROUTE_WINDOW_CONTRACT, &[])
-            };
-            (core, robot, at)
-        };
-        let holds_n4 = |core: &mut FleetCore, at: &RobotInput| {
-            let inputs = std::slice::from_ref(at);
-            core.read_spots(inputs);
-            let (_, holds) = core.progress_and_holds(inputs);
-            holds
-                .nodes
-                .get("N4")
-                .is_some_and(|h| h.contains(&at.robot_id))
-        };
-
-        let (mut core, robot, mut at) = scene();
+        let (mut core, robot, mut at) = unheard_way_scene();
         at.silent = true;
         core.keep_unheard_ways(std::slice::from_ref(&at));
         assert!(holds_n4(&mut core, &at), "let drive to N4");
@@ -27618,20 +27669,23 @@ pub(crate) mod tests {
         core.keep_unheard_ways(std::slice::from_ref(&at));
         assert!(!holds_n4(&mut core, &at), "heard, off the task");
 
-        let (mut core, robot, at) = scene();
+        let (mut core, robot, at) = unheard_way_scene();
         core.keep_unheard_ways(std::slice::from_ref(&at));
         core.clear_route(robot);
         assert!(!holds_n4(&mut core, &at), "heard throughout");
+    }
 
-        // Across a restart the way is kept while the robot has not connected
-        // again, held once it is heard still on the task, and let go once the
-        // claim window after the hand-over passes without it.
-        let (mut before, robot, mut at) = scene();
+    /// Across a restart the way is kept while the robot has not been heard
+    /// again, registered or not, held once it is heard still on the task, and
+    /// let go once the claim window after the hand-over passes without it.
+    #[test]
+    fn a_way_kept_across_a_restart_waits_for_its_robot_to_be_heard() {
+        let (mut before, robot, mut at) = unheard_way_scene();
         at.silent = true;
         before.keep_unheard_ways(std::slice::from_ref(&at));
         before.clear_route(robot);
         let restarted = || {
-            let (mut core, _, _) = scene();
+            let (mut core, _, _) = unheard_way_scene();
             core.clear_route(robot);
             core.releases.clear();
             core.set_claim_window_ms(1_000);
@@ -27652,6 +27706,19 @@ pub(crate) mod tests {
         core.keep_unheard_ways(&[]);
         core.keep_unheard_ways(std::slice::from_ref(&at));
         assert!(!holds_n4(&mut core, &at), "restarted: not heard in time");
+
+        let mut core = restarted();
+        let registered = RobotInput {
+            heard: false,
+            reported_executing: None,
+            ..at.clone()
+        };
+        core.keep_unheard_ways(std::slice::from_ref(&registered));
+        core.keep_unheard_ways(std::slice::from_ref(&at));
+        assert!(
+            holds_n4(&mut core, &at),
+            "restarted: registered, not yet heard, then heard on the task"
+        );
     }
 
     /// A robot that drives by releases, called back for work on its way to a
@@ -34869,7 +34936,11 @@ pub(crate) mod tests {
         core.restore(through_the_ledger(&before, &[]));
         core.end_handover();
         core.begin_stop(false);
-        let heard = [input(back, 10.0, 0.0, false)];
+        let registered = RobotInput {
+            heard: false,
+            ..input(waiting, 0.0, 0.0, false)
+        };
+        let heard = [input(back, 10.0, 0.0, false), registered];
         core.begin_tick(&heard);
         core.finish_tick();
         assert!(!core.stop_drained(), "held within the window");
@@ -35217,6 +35288,13 @@ pub(crate) mod tests {
             run_state: RobotRunState::Navigating,
             ..charge_input(robot, 0.0, 0.0, false, 0.2, vec![])
         };
+        let registered = RobotInput {
+            heard: false,
+            ..charge_input(robot, 0.0, 0.0, false, 0.2, vec![])
+        };
+        let unheard = core.begin_tick(&[registered]);
+        core.finish_tick();
+        assert_eq!(cancels(&unheard), 0, "{:?}", unheard.interrupts);
         let first = core.begin_tick(&[on_the_trip()]);
         core.finish_tick();
         assert_eq!(cancels(&first), 1, "{:?}", first.interrupts);
