@@ -10665,8 +10665,12 @@ impl FleetCore {
                     tolerance,
                 );
                 self.hold_clock_error(input.robot_id, &mut judged, now);
+                let expected = self.expected_payload(input, &bound);
+                if expected.is_none() || input.reported_load.is_none() {
+                    judged.unjudged.push(crate::readiness::Input::Payload);
+                }
                 judged.unready.extend(crate::readiness::judge_payload(
-                    self.expected_payload(input, &bound),
+                    expected,
                     input.reported_load,
                 ));
                 (input.robot_id, judged)

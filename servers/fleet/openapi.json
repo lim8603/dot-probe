@@ -2312,7 +2312,8 @@
         "description": "What keeps new work from a robot, as the fleet judges its intake.",
         "required": [
           "refused",
-          "missing_capabilities"
+          "missing_capabilities",
+          "not_judged"
         ],
         "properties": {
           "contract_version": {
@@ -2321,7 +2322,7 @@
               "null"
             ],
             "format": "int32",
-            "description": "The conduit contract version the robot announced for this boot. `None`\nfrom a robot that announces none, whose handover, contract and fitted\ncapabilities are not judged. Layout, clock and payload are judged on\nwhat a robot reports, announced or not.",
+            "description": "The conduit contract version the robot announced for this boot. `None`\nfrom a robot that announces none, whose handover is not judged either.",
             "minimum": 0
           },
           "missing_capabilities": {
@@ -2330,6 +2331,13 @@
               "type": "string"
             },
             "description": "Fitted capabilities the roster gives the robot and its announcement does\nnot list: only work that needs one is kept from it."
+          },
+          "not_judged": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The items the fleet has no input to judge the robot on, so nothing in\n`refused` speaks for or against them: of `contract`, `layout`, `clock`,\n`payload` and `capabilities`. All of them before the first judgement.\n`contract` and `capabilities` need the robot's announcement, `layout` a\nlayout the fleet holds and the robot reports, `clock` a clock in its\nframe, `payload` a load sensor it can read while it has no work under\nway."
           },
           "refused": {
             "type": "array",

@@ -26,7 +26,7 @@ use uuid::Uuid;
 use probe_event::ProbeEvent;
 use probe_fleet_interface::SelfCheck;
 
-use crate::readiness::Readiness;
+use crate::readiness::{Input, Readiness};
 use crate::snapshot::{NotReady, RobotSnapshot};
 
 /// What a robot is doing, as the console roster groups it.
@@ -220,10 +220,16 @@ pub struct IntakeLive {
     /// Fitted capabilities the roster gives the robot and its announcement does
     /// not list: only work that needs one is kept from it.
     pub missing_capabilities: Vec<String>,
+    /// The items the fleet has no input to judge the robot on, so nothing in
+    /// `refused` speaks for or against them: of `contract`, `layout`, `clock`,
+    /// `payload` and `capabilities`. All of them before the first judgement.
+    /// `contract` and `capabilities` need the robot's announcement, `layout` a
+    /// layout the fleet holds and the robot reports, `clock` a clock in its
+    /// frame, `payload` a load sensor it can read while it has no work under
+    /// way.
+    pub not_judged: Vec<String>,
     /// The conduit contract version the robot announced for this boot. `None`
-    /// from a robot that announces none, whose handover, contract and fitted
-    /// capabilities are not judged. Layout, clock and payload are judged on
-    /// what a robot reports, announced or not.
+    /// from a robot that announces none, whose handover is not judged either.
     pub contract_version: Option<u32>,
 }
 
@@ -524,6 +530,7 @@ impl RobotLive {
             intake: Some(IntakeLive {
                 refused: snapshot.unfit().iter().map(NotReady::code).collect(),
                 missing_capabilities: Vec::new(),
+                not_judged: Input::ALL.map(|item| item.code().to_owned()).to_vec(),
                 contract_version: snapshot
                     .handover
                     .announce
@@ -542,6 +549,11 @@ impl RobotLive {
             let found = readiness.unready.iter().map(|u| u.code().to_owned());
             intake.refused.extend(found);
             intake.missing_capabilities.clone_from(&readiness.missing);
+            intake.not_judged = readiness
+                .unjudged
+                .iter()
+                .map(|item| item.code().to_owned())
+                .collect();
         }
         self
     }
@@ -2118,7 +2130,7 @@ mod tests {
     /// fleet's findings. The task the robot holds is no reason, and hides none.
     #[test]
     fn why_a_robot_is_given_no_work_reaches_the_wire() {
-        use crate::readiness::{Readiness, Unready};
+        use crate::readiness::{Input, Readiness, Unready};
         use probe_fleet_interface::{AlarmRecovery, ReportedAlarm, RobotModeState};
 
         let mut snap = RobotSnapshot::initial(Uuid::new_v4());
@@ -2133,6 +2145,11 @@ mod tests {
         let held_by_nothing = intake(&snap, None);
         assert_eq!(held_by_nothing.refused, Vec::<String>::new());
         assert_eq!(held_by_nothing.contract_version, None, "never announced");
+        assert_eq!(
+            held_by_nothing.not_judged,
+            ["contract", "layout", "clock", "payload", "capabilities"],
+            "nothing is judged before the fleet's first judgement"
+        );
 
         snap.reported_alarms = vec![ReportedAlarm {
             code: "LOCALIZATION_LOST".into(),
@@ -2149,6 +2166,7 @@ mod tests {
         let findings = Readiness {
             unready: vec![Unready::Layout, Unready::Clock(7_000)],
             missing: vec!["charge_contactor".into()],
+            unjudged: vec![Input::Payload],
             ..Readiness::default()
         };
         let held = intake(&snap, Some(&findings));
@@ -2157,6 +2175,7 @@ mod tests {
             ["not_automatic", "layout_mismatch", "clock_off"]
         );
         assert_eq!(held.missing_capabilities, ["charge_contactor"]);
+        assert_eq!(held.not_judged, ["payload"]);
     }
 
     /// A robot's drive limits read on the wire axis by axis in the kernel's
