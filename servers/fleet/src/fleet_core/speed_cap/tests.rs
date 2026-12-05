@@ -127,8 +127,7 @@ fn driving(
 /// A tick on which every robot of `inputs` has reported since the last.
 fn heard_tick(core: &mut FleetCore, inputs: &mut [RobotInput]) -> TickDecision {
     for input in inputs.iter_mut() {
-        let heard = input.handover.heard_wall_ms.unwrap_or(0);
-        input.handover.heard_wall_ms = Some(heard + 1);
+        input.handover.heard_count += 1;
     }
     core.begin_tick(inputs)
 }
@@ -725,6 +724,35 @@ fn a_report_read_again_does_not_count_against_the_robot() {
         }
         assert!(unheeded(&core, behind).is_some(), "reporting on: {echoes}");
     }
+}
+
+/// The gap between two reports is how far apart they arrived, not how far
+/// apart the ticks that read them came: a report that arrives after the link
+/// was quiet for the gap starts the counts again, however few ticks went by.
+#[test]
+fn a_gap_in_the_reports_is_measured_as_they_arrived() {
+    let (mut core, [_, behind], mut inputs) = following(SPEED_CAP_CONTRACT, 0.2);
+    let mut arrived = 0;
+    let mut report = |core: &mut FleetCore, inputs: &mut [RobotInput], after: u64| {
+        arrived += after;
+        inputs[1].handover.heard_count += 1;
+        inputs[1].handover.heard_mono_ms = Some(arrived);
+        core.begin_tick(inputs);
+    };
+    let ticks = REPORT_GAP_MS / DEFAULT_TICK_DT_MS;
+    for _ in 0..ticks - 2 {
+        report(&mut core, &mut inputs, DEFAULT_TICK_DT_MS);
+    }
+    assert_eq!(unheeded(&core, behind), None, "not yet");
+    report(&mut core, &mut inputs, 2 * REPORT_GAP_MS);
+    for _ in 0..3 {
+        report(&mut core, &mut inputs, DEFAULT_TICK_DT_MS);
+    }
+    assert_eq!(unheeded(&core, behind), None, "counted again from the gap");
+    for _ in 0..2 * ticks {
+        report(&mut core, &mut inputs, DEFAULT_TICK_DT_MS);
+    }
+    assert!(unheeded(&core, behind).is_some(), "reporting on");
 }
 
 /// A robot slowing onto its cap as hard as its jerk and deceleration let it

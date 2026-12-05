@@ -2229,8 +2229,10 @@ export interface components {
          *     Sets the hosts it names: one left out keeps what is stored, `null` clears
          *     it. A caller sends only what it changes, so it does not put back what
          *     another has set since it read the pair. A URL sent back as a read shows it
-         *     (password `***`) keeps the stored password; one showing `***` that is not
-         *     what the stored setting reads as is refused (422).
+         *     (password `***`) keeps the stored password, so `***` itself is no password
+         *     a setting can be given; one showing `***` that is not what the stored
+         *     setting reads as is refused (422), and one whose host's setting changed
+         *     after the save read it is refused too (409), to be loaded again.
          */
         SetPairDatabases: {
             backup?: null | components["schemas"]["HostDatabase"];

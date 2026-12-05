@@ -84,8 +84,10 @@ pub struct CreateFleetPair {
 /// Sets the hosts it names: one left out keeps what is stored, `null` clears
 /// it. A caller sends only what it changes, so it does not put back what
 /// another has set since it read the pair. A URL sent back as a read shows it
-/// (password `***`) keeps the stored password; one showing `***` that is not
-/// what the stored setting reads as is refused (422).
+/// (password `***`) keeps the stored password, so `***` itself is no password
+/// a setting can be given; one showing `***` that is not what the stored
+/// setting reads as is refused (422), and one whose host's setting changed
+/// after the save read it is refused too (409), to be loaded again.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct SetPairDatabases {
     #[serde(default, deserialize_with = "present")]
@@ -247,21 +249,26 @@ async fn create(
     Ok((StatusCode::CREATED, Json(FleetPair::new(row, Vec::new()))))
 }
 
-/// A host's new database setting, validated; a masked URL that matches the stored
-/// one's mask takes the stored URL back.
+/// A host's new database setting, validated, and whether it took the stored URL
+/// back: a masked URL that matches the stored one's mask does. The mask itself
+/// (`***` in the password) is therefore no password a setting can be given.
 fn incoming(
     host: &str,
     new: Option<HostDatabase>,
     stored: Option<&serde_json::Value>,
-) -> ApiResult<Option<serde_json::Value>> {
+) -> ApiResult<(Option<serde_json::Value>, bool)> {
     let Some(mut new) = new else {
-        return Ok(None);
+        return Ok((None, false));
     };
     let trimmed = new.url.trim().to_owned();
     new.url = trimmed;
+    let mut taken_back = false;
     match parse_database(stored) {
         Some(stored) if new.url == stored.url => {}
-        Some(stored) if new.url == mask_password(&stored.url) => new.url = stored.url,
+        Some(stored) if new.url == mask_password(&stored.url) => {
+            new.url = stored.url;
+            taken_back = true;
+        }
         _ if shows_a_mask(&new.url) => {
             return Err(ApiError::Validation(format!(
                 "the {host} host's database URL shows a masked password that is not the \
@@ -275,9 +282,9 @@ fn incoming(
             "the {host} host's database URL must start with postgres:// or postgresql://"
         )));
     }
-    Ok(Some(serde_json::to_value(new).map_err(|e| {
-        ApiError::Internal(format!("cannot store the database setting: {e}"))
-    })?))
+    let value = serde_json::to_value(new)
+        .map_err(|e| ApiError::Internal(format!("cannot store the database setting: {e}")))?;
+    Ok((Some(value), taken_back))
 }
 
 /// Sets the databases of the hosts the body names.
@@ -304,24 +311,43 @@ async fn set_databases(
         .backup
         .map(|new| incoming("backup", new, stored_backup.as_ref()))
         .transpose()?;
+    let main_back = main.as_ref().is_some_and(|(_, back)| *back);
+    let backup_back = backup.as_ref().is_some_and(|(_, back)| *back);
     // A host left out is not written at all, so a save of it running beside this
-    // one stands.
+    // one stands. A URL taken back from its mask is written only while the host
+    // still holds what was read, so it never puts back a setting changed since.
     let updated = sqlx::query(
         "UPDATE fleet_pairs
             SET main_db = CASE WHEN $2 THEN $3 ELSE main_db END,
                 backup_db = CASE WHEN $4 THEN $5 ELSE backup_db END,
                 updated_at = now()
-          WHERE id = $1",
+          WHERE id = $1
+            AND (NOT $6 OR main_db IS NOT DISTINCT FROM $7)
+            AND (NOT $8 OR backup_db IS NOT DISTINCT FROM $9)",
     )
     .bind(id)
     .bind(main.is_some())
-    .bind(main.flatten())
+    .bind(main.and_then(|(value, _)| value))
     .bind(backup.is_some())
-    .bind(backup.flatten())
+    .bind(backup.and_then(|(value, _)| value))
+    .bind(main_back)
+    .bind(stored_main)
+    .bind(backup_back)
+    .bind(stored_backup)
     .execute(&state.pool)
     .await?;
     if updated.rows_affected() == 0 {
-        return Err(ApiError::NotFound);
+        let exists: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM fleet_pairs WHERE id = $1")
+            .bind(id)
+            .fetch_optional(&state.pool)
+            .await?;
+        return Err(if exists.is_some() {
+            ApiError::Conflict(
+                "the host's database setting changed since it was read: load it again".to_owned(),
+            )
+        } else {
+            ApiError::NotFound
+        });
     }
     Ok(Json(fetch(&state.pool, id).await?))
 }

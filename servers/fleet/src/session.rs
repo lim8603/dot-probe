@@ -258,6 +258,8 @@ impl RobotSession {
                     self.snapshot.apply_state(&state);
                     self.snapshot.handover.heard_wall_ms = Some(wall_clock_ms());
                     self.snapshot.handover.heard_utc_offset_s = Some(local_utc_offset_s());
+                    self.snapshot.handover.heard_count += 1;
+                    self.snapshot.handover.heard_mono_ms = Some(monotonic_ms());
                     if let Some(task) = self.snapshot.current_task
                         && self.ended.contains(&task)
                     {
@@ -536,6 +538,12 @@ impl RobotSession {
     pub fn advance(&mut self, dt_ms: u64) {
         self.port.advance(dt_ms);
     }
+}
+
+/// The fleet's monotonic clock, ms from this process's first reading of it.
+fn monotonic_ms() -> u64 {
+    static FIRST: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    u64::try_from(FIRST.get_or_init(Instant::now).elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
 /// The fleet's wall clock, Unix ms. Before 1970 reads as 0.

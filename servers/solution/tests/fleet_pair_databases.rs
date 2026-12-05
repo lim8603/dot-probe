@@ -161,6 +161,44 @@ async fn a_masked_password_that_matches_nothing_stored_is_refused() {
     }
 }
 
+/// A masked URL saved back keeps the stored password only while the host still
+/// holds what the save read: a setting changed between the read and the write
+/// is not put back to the old password, and the save is told to load again.
+#[tokio::test]
+async fn a_masked_save_does_not_put_back_a_setting_changed_meanwhile() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let id = new_pair(&fx.app, &name("race-a"), &name("race-b")).await;
+    let uri = format!("/api/v1/fleet-pairs/{id}/databases");
+    let (status, read) = send(&fx.app, "PUT", &uri, Some(both())).await;
+    assert_eq!(status, StatusCode::OK, "{read}");
+    let masked = read["main_db"]["url"].as_str().unwrap().to_owned();
+
+    // Another save changes the password and holds the row until it commits.
+    let changed = "postgres://probe:secret-z@db-a:5432/fleet";
+    let mut other = fx.pool.begin().await.unwrap();
+    sqlx::query("UPDATE fleet_pairs SET main_db = $2 WHERE id = $1::uuid")
+        .bind(&id)
+        .bind(json!({ "url": changed }))
+        .execute(&mut *other)
+        .await
+        .unwrap();
+    let saving = send(
+        &fx.app,
+        "PUT",
+        &uri,
+        Some(json!({ "main": { "url": masked } })),
+    );
+    let committing = async {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        other.commit().await.unwrap();
+    };
+    let ((status, reply), ()) = tokio::join!(saving, committing);
+    assert_eq!(status, StatusCode::CONFLICT, "{reply}");
+    assert_eq!(stored(&fx, &id, "main_db").await, Some(changed.to_owned()));
+}
+
 #[tokio::test]
 async fn only_postgres_urls_and_administrators_may_set_the_databases() {
     let Some(fx) = fixture().await else {

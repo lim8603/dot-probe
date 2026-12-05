@@ -48,6 +48,16 @@ pub struct HandoverInput {
     /// east: what the frame's offset is compared with.
     #[serde(default)]
     pub heard_utc_offset_s: Option<i32>,
+    /// How many state frames the session has taken from the robot: tells one
+    /// frame from the next where two arrive within the same wall-clock
+    /// millisecond, or the fleet's wall clock steps back.
+    #[serde(default)]
+    pub heard_count: u64,
+    /// The fleet's monotonic clock when that frame arrived, ms from the
+    /// process's first reading: the gap between two frames as they arrived,
+    /// not as the ticks that read them came round.
+    #[serde(default)]
+    pub heard_mono_ms: Option<u64>,
 }
 
 impl HandoverInput {
@@ -365,6 +375,8 @@ mod tests {
             report: HandoverReport::default(),
             heard_wall_ms: None,
             heard_utc_offset_s: None,
+            heard_count: 0,
+            heard_mono_ms: None,
         }
     }
 

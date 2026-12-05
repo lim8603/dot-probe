@@ -299,6 +299,8 @@ mod tests {
             report: HandoverReport::default(),
             heard_wall_ms: None,
             heard_utc_offset_s: None,
+            heard_count: 0,
+            heard_mono_ms: None,
         }
     }
 
