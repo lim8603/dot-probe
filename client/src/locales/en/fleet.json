@@ -641,6 +641,44 @@
     "failed": "Could not confirm — {{reason}}",
     "pinRequired": "Starts with a drop — a robot must be pinned"
   },
+  "intake": {
+    "title": "Intake",
+    "headline": {
+      "met": "All met",
+      "refused": "No new work",
+      "partial": "Some work held"
+    },
+    "state": {
+      "met": "Met",
+      "unmet": "Off",
+      "notJudged": "Not judged"
+    },
+    "item": {
+      "robot": "Robot state",
+      "contract": "Contract version",
+      "layout": "Layout",
+      "clock": "Clock",
+      "payload": "Payload",
+      "capabilities": "Fitted capabilities"
+    },
+    "reason": {
+      "silent": "No reply from the robot",
+      "settling": "Settling after connecting",
+      "no_handover": "Not handed over this boot yet",
+      "initializing": "Initializing",
+      "not_automatic": "Not in automatic",
+      "emergency_stop": "Emergency stop",
+      "fault": "Fault",
+      "contract_unsupported": "A version this fleet gives no work to",
+      "layout_mismatch": "Differs from the layout the fleet told it",
+      "clock_off": "Off the fleet's clock",
+      "payload_mismatch": "Payload record differs from the robot's sensor"
+    },
+    "contractVersion": "v{{version}}",
+    "capabilitiesMissing": "Not announced: {{list}} · only work that needs one is held",
+    "notAnnounced": "Not judged: the robot announced nothing",
+    "unknownReason": "Unknown reason"
+  },
   "selfCheck": {
     "title": "Self-check",
     "occasion": {

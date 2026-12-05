@@ -1090,6 +1090,69 @@ test('monitor - a robot popup says the flow cap the fleet holds it to, a cap of 
   await expect(row).toHaveCount(0);
 });
 
+test('monitor - a robot popup says item by item why the fleet gives it no new work, folds an intake all met and shows none without one', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const live = await seedLiveSolution(request, cleanup);
+  const held = {
+    ...READY_ROBOT,
+    ...BELOW_MIDDLE,
+    intake: { refused: ['emergency_stop', 'layout_mismatch'], missing_capabilities: ['lift'], contract_version: 3 },
+  };
+  const clear = {
+    ...READY_ROBOT,
+    robot_id: 'c0ffee00-0000-4000-8000-000000000004',
+    serial_number: 'AMR-CLEAR',
+    x: 7,
+    y: 2.5,
+    intake: { refused: [], missing_capabilities: [], contract_version: 3 },
+  };
+  const before = { ...READY_ROBOT, robot_id: 'c0ffee00-0000-4000-8000-000000000005', serial_number: 'AMR-OLD', x: 3, y: 2.5, intake: null };
+  await mockFleetSocket(page, frame({ robots: [held, clear, before] }));
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+
+  const pick = async (serial: string) => {
+    await page.locator('[data-chip="robot"]').click();
+    await page.getByRole('option').filter({ hasText: serial }).click();
+  };
+
+  // Held back: in view, every item listed, each unmet one with its reason.
+  await pick(held.serial_number);
+  const refused = page.locator('[data-popup-intake="refused"]');
+  await expect(refused).toContainText(ko.intake.headline.refused);
+  await expect(refused.locator('[data-intake-item]')).toHaveCount(6);
+  await expect(refused.locator('[data-intake-item="robot"][data-intake-state="unmet"]')).toContainText(
+    ko.intake.reason.emergency_stop,
+  );
+  await expect(refused.locator('[data-intake-item="layout"][data-intake-state="unmet"]')).toContainText(
+    ko.intake.reason.layout_mismatch,
+  );
+  await expect(refused.locator('[data-intake-item="capabilities"][data-intake-state="unmet"]')).toContainText('lift');
+  await expect(refused.locator('[data-intake-item="clock"][data-intake-state="met"]')).toBeVisible();
+  await expect(refused.locator('[data-intake-item="contract"]')).toContainText('판 3');
+  await expect(page.locator('[data-popup-details]')).not.toContainText(ko.intake.title);
+  await page.getByRole('button', { name: ko.popup.close }).click();
+
+  // All met is a detail: folded in the details and behind its own header.
+  await pick(clear.serial_number);
+  await expect(page.locator('[data-popup-details]')).toContainText(ko.intake.title);
+  await page.locator('[data-popup-details]').click();
+  const met = page.locator('[data-popup-intake="met"]');
+  await expect(met).toContainText(ko.intake.headline.met);
+  await expect(met.locator('[data-intake-item]')).toHaveCount(0);
+  await met.getByRole('button').click();
+  await expect(met.locator('[data-intake-state="met"]')).toHaveCount(6);
+  await page.getByRole('button', { name: ko.popup.close }).click();
+
+  // A frame without intake shows no section rather than a guess.
+  await pick(before.serial_number);
+  await expect(page.locator('[data-popup-details]')).not.toContainText(ko.intake.title);
+  await expect(page.locator('[data-popup-intake]')).toHaveCount(0);
+});
+
 test('monitor - a robot popup names the kind its master data model gives, and none for a robot not in master data', async ({
   page,
   request,
