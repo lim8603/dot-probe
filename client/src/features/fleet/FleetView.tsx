@@ -13,7 +13,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAppDispatch, useAppSelector } from '../../app/hooks';
 import { currentFleetToken } from '../../api/client';
-import { pollEvery, pollSignal } from '../../api/pollSignal';
+import { pollEvery, type Poll } from '../../api/pollSignal';
 import { WarningAmber as WarningAmberIcon } from '../../components/icons';
 import { sameRecord, useStableValue } from '../../hooks/useStableValue';
 import type { EquipmentLiveState, LiveZoneShape, RobotMarker, ZoneOccupancy } from '../layout/LayoutCanvas';
@@ -555,11 +555,13 @@ export default function FleetView() {
   const runPhase = ops?.runPhase ?? null;
   const ledgerStalled = ops?.ledgerStalled === true;
   const estopLatched = ops?.estopLatched === true;
-  // Periodic and alarm-triggered refreshes may overlap; a late response to an earlier request would
-  // overwrite newer counts, so each request is numbered and only the latest is applied. A round
-  // settles when all of its reads have, so the periodic one never stacks on itself.
+  // One round is open at a time: a new alarm or an act on the panel asks the poll for its next round
+  // early (`refreshOpsSoon`) rather than reading beside it, so a slow server never gets the six reads
+  // stacked. A round settles when all of its reads have. Rounds are still numbered, so an aborted
+  // round's failures, landing after a floor switch or window change restarted the poll, never
+  // overwrite the new round's counts.
   const opsSeqRef = useRef(0);
-  const refreshOpsCounts = useCallback((signal: AbortSignal = pollSignal(LIVE_READ_PERIOD_MS)) => {
+  const refreshOpsCounts = useCallback((signal: AbortSignal) => {
     const token = currentFleetToken();
     // The slice's floor: equal to the pick once the switch has landed, and a stable dependency.
     if (!token || !shownLiveId) return Promise.resolve();
@@ -600,6 +602,7 @@ export default function FleetView() {
         .catch(() => put({ runPhase: null, ledgerStalled: null })),
     ]);
   }, [opsBase, shownLiveId, rateWindow]);
+  const opsPollRef = useRef<Poll | null>(null);
   useEffect(() => {
     if (!liveReady) {
       // Bump the number to discard responses still in flight, so counts arriving after leaving the
@@ -608,15 +611,21 @@ export default function FleetView() {
       return undefined;
     }
     const left = new AbortController();
-    pollEvery(LIVE_READ_PERIOD_MS, left.signal, refreshOpsCounts);
-    return () => left.abort();
+    const poll = pollEvery(LIVE_READ_PERIOD_MS, left.signal, refreshOpsCounts);
+    opsPollRef.current = poll;
+    return () => {
+      left.abort();
+      if (opsPollRef.current === poll) opsPollRef.current = null;
+    };
   }, [liveReady, refreshOpsCounts, dispatch]);
-  // A new alarm (unread count rising) triggers an immediate recount instead of waiting 15 s.
+  // Off the live floor nothing is polled, and nothing read then would be shown.
+  const refreshOpsSoon = useCallback(() => opsPollRef.current?.soon(), []);
+  // A new alarm (unread count rising) brings the recount forward instead of waiting 15 s.
   const prevUnreadRef = useRef(0);
   useEffect(() => {
-    if (unreadAlarms > prevUnreadRef.current) void refreshOpsCounts();
+    if (unreadAlarms > prevUnreadRef.current) refreshOpsSoon();
     prevUnreadRef.current = unreadAlarms;
-  }, [unreadAlarms, refreshOpsCounts]);
+  }, [unreadAlarms, refreshOpsSoon]);
 
   // "Show more" for today's list (ADR-056): pulls today's events older than `timeline` from server
   // pages. `nextCursor` is kept in a ref (no effect re-creation) to continue with the next page, and
@@ -1122,34 +1131,34 @@ export default function FleetView() {
 
   // ── Held missions (TASK-169) ───────────────────────────────────────
   //
-  // Resume and settle go to Fleet, then the list is fetched again at once: the row must leave the
-  // moment the act lands, not up to 15 s later.
+  // Resume and settle go to Fleet, then the list is read again at once (or as soon as the open read
+  // lands): the row must leave the moment the act lands, not up to 15 s later.
   const resumeHeld = useCallback(
     async (missionId: string) => {
       const token = currentFleetToken();
       if (!token) throw new Error('no session');
       await resumeHeldMission(missionId, token);
-      void refreshOpsCounts();
+      refreshOpsSoon();
     },
-    [refreshOpsCounts],
+    [refreshOpsSoon],
   );
   const settleHeld = useCallback(
     async (missionId: string, outcome: SettleOutcome, place: string | null) => {
       const token = currentFleetToken();
       if (!token) throw new Error('no session');
       await settleHeldMission(missionId, outcome, place, token);
-      void refreshOpsCounts();
+      refreshOpsSoon();
     },
-    [refreshOpsCounts],
+    [refreshOpsSoon],
   );
   const redirectHeld = useCallback(
     async (missionId: string, place: string) => {
       const token = currentFleetToken();
       if (!token) throw new Error('no session');
       await redirectHeldMission(missionId, place, token);
-      void refreshOpsCounts();
+      refreshOpsSoon();
     },
-    [refreshOpsCounts],
+    [refreshOpsSoon],
   );
   // A 404 means the order is no longer unreadable (a fleet that reads it took it back), so there is
   // nothing left to settle: the list is read again and the row leaves, as after a settle.
@@ -1162,22 +1171,22 @@ export default function FleetView() {
       } catch (err) {
         if (!(err instanceof FleetRequestError && err.status === 404)) throw err;
       }
-      void refreshOpsCounts();
+      refreshOpsSoon();
     },
-    [refreshOpsCounts],
+    [refreshOpsSoon],
   );
   const withdrawSwap = useCallback(async () => {
     const token = currentFleetToken();
     if (!token) throw new Error('no session');
     await withdrawWorld(token);
-    void refreshOpsCounts();
-  }, [refreshOpsCounts]);
+    refreshOpsSoon();
+  }, [refreshOpsSoon]);
   const releaseEstop = useCallback(async () => {
     const token = currentFleetToken();
     if (!token) throw new Error('no session');
     await releaseFleetEstop(token);
-    void refreshOpsCounts();
-  }, [refreshOpsCounts]);
+    refreshOpsSoon();
+  }, [refreshOpsSoon]);
   // The KPI cell opens the held list: the order lane, its held filter, the panel expanded.
   const openHeld = useCallback(() => {
     dispatch(feedFilterChanged('order'));

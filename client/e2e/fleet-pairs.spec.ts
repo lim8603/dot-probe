@@ -217,3 +217,111 @@ test('a database save sends only the fields it changed, and a masked password th
     await leftovers();
   }
 });
+
+test("a save answered after another pair's edit began leaves that edit as it is", async ({ page, request }) => {
+  const [nameA, nameB] = ['e2e-pair-left-a', 'e2e-pair-left-b'];
+  const token = await apiToken(request);
+  const auth = { headers: { Authorization: `Bearer ${token}` } };
+  const leftovers = async () => {
+    const list = (await (await request.get('/api/v1/fleet-pairs', auth)).json()) as { id: string; name: string }[];
+    for (const p of list.filter((p) => p.name === nameA || p.name === nameB)) {
+      await request.delete(`/api/v1/fleet-pairs/${p.id}`, auth);
+    }
+  };
+  type Stored = { name: string; main_db: { url: string } | null; backup_db: { url: string } | null };
+  const stored = async (name: string) =>
+    ((await (await request.get('/api/v1/fleet-pairs', auth)).json()) as Stored[]).find((p) => p.name === name);
+  const create = async (name: string, hosts: [string, string], main: string) => {
+    const created = await request.post('/api/v1/fleet-pairs', {
+      ...auth,
+      data: { name, main_host: hosts[0], backup_host: hosts[1] },
+    });
+    expect(created.status()).toBe(201);
+    const id = ((await created.json()) as { id: string }).id;
+    const put = await request.put(`/api/v1/fleet-pairs/${id}/databases`, { ...auth, data: { main: { url: main } } });
+    expect(put.status()).toBe(200);
+    return id;
+  };
+  await leftovers();
+
+  try {
+    await create(nameA, ['e2e-left-a1', 'e2e-left-a2'], 'postgres://fleet:asecret@10.9.2.1/fleet');
+    const idB = await create(nameB, ['e2e-left-b1', 'e2e-left-b2'], 'postgres://fleet:bsecret@10.9.3.1/fleet');
+
+    // The next request `hold` matches waits until `release` lets it through.
+    let hold: ((method: string, path: string) => boolean) | null = null;
+    let release = () => {};
+    await page.route('**/api/v1/fleet-pairs**', async (route) => {
+      const r = route.request();
+      if (hold?.(r.method(), new URL(r.url()).pathname)) {
+        hold = null;
+        await new Promise<void>((resolve) => (release = resolve));
+      }
+      await route.continue();
+    });
+
+    await page.goto('/fleet-pairs');
+    const detail = page.locator('[data-fleet-pair-detail]');
+    const row = (name: string) => page.getByRole('row').filter({ hasText: name });
+    const mainDb = page.getByLabel('메인 DB 주소');
+    const backupDb = page.getByLabel('백업 DB 주소');
+    const openEdit = async (name: string) => {
+      await row(name).click();
+      await expect(detail).toContainText(name);
+      await detail.getByRole('button', { name: '편집' }).click();
+    };
+
+    // A's masked new address is refused, and the pairs read again after it are held while B's edit
+    // opens: that answer leaves B's edit as it is and says A's refusal by name.
+    await openEdit(nameA);
+    await mainDb.fill('postgres://fleet:***@10.9.2.9/fleet');
+    hold = (method, path) => method === 'GET' && path === '/api/v1/fleet-pairs';
+    const reread = page.waitForResponse(
+      (r) => r.request().method() === 'GET' && new URL(r.url()).pathname === '/api/v1/fleet-pairs',
+    );
+    await page.getByRole('button', { name: '저장' }).click();
+    await expect.poll(() => hold).toBeNull();
+    await openEdit(nameB);
+    await backupDb.fill('postgres://fleet:bnew@10.9.3.2/fleet');
+    release();
+    await reread;
+    await expect(page.getByText(`「${nameA}」 짝의 DB 저장이 거절되었습니다`, { exact: false })).toBeVisible();
+    await expect(mainDb).toHaveValue('postgres://fleet:***@10.9.3.1/fleet');
+    await expect(backupDb).toHaveValue('postgres://fleet:bnew@10.9.3.2/fleet');
+    await expect(page.getByText('가려진 비밀번호(***)로는 저장할 수 없습니다', { exact: false })).toHaveCount(0);
+
+    // B's save sends B's change only.
+    const sent = page.waitForRequest((r) => r.method() === 'PUT' && r.url().includes(`/fleet-pairs/${idB}/databases`));
+    await page.getByRole('button', { name: '저장' }).click();
+    expect((await sent).postDataJSON()).toEqual({ backup: { url: 'postgres://fleet:bnew@10.9.3.2/fleet' } });
+    await expect(backupDb).toHaveCount(0);
+    expect((await stored(nameA))?.main_db?.url).toBe('postgres://fleet:***@10.9.2.1/fleet');
+    expect((await stored(nameB))?.main_db?.url).toBe('postgres://fleet:***@10.9.3.1/fleet');
+
+    // A save that succeeds after B's edit began leaves B's edit open, and B's footer is not held as
+    // saving A.
+    await openEdit(nameA);
+    await backupDb.fill('postgres://fleet:anew@10.9.2.2/fleet');
+    hold = (method) => method === 'PUT';
+    const saved = page.waitForResponse((r) => r.request().method() === 'PUT');
+    await page.getByRole('button', { name: '저장' }).click();
+    await expect.poll(() => hold).toBeNull();
+    await openEdit(nameB);
+    await expect(page.getByRole('button', { name: '저장' })).toBeEnabled();
+    await mainDb.fill('postgres://fleet:bthird@10.9.3.3/fleet');
+    release();
+    expect((await saved).status()).toBe(200);
+    // A shows what its save stored, so the answer has landed before B is looked at again.
+    await row(nameA).click();
+    await expect(detail.locator('[data-pair-side="backup"] [data-pair-db]')).toHaveText(
+      'postgres://fleet:***@10.9.2.2/fleet',
+    );
+    await row(nameB).click();
+    await expect(detail).toContainText(nameB);
+    await expect(mainDb).toHaveValue('postgres://fleet:bthird@10.9.3.3/fleet');
+    await page.getByRole('button', { name: '취소' }).click();
+    expect((await stored(nameA))?.backup_db?.url).toBe('postgres://fleet:***@10.9.2.2/fleet');
+  } finally {
+    await leftovers();
+  }
+});

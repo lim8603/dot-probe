@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Box, Chip, Link, Stack, TextField, Typography } from '@mui/material';
 import type { GridColDef } from '@mui/x-data-grid';
 import { Link as RouterLink } from 'react-router-dom';
@@ -59,6 +59,10 @@ const databasesOf = (pair: FleetPair): PairDatabases => ({
  * A database save sends only the fields the edit changed, so it does not put back what another
  * has set since. A field whose masked password the server refuses (edited around the mask, or
  * changed elsewhere since it was read) keeps what was typed and says the stored URL now.
+ *
+ * A save is answered for the edit it was sent from. While it is out the list and the other pairs
+ * stay open, so another edit may have begun by the time it lands; the answer then leaves that edit
+ * as it is, and a refusal is said with the pair's name instead.
  */
 export default function FleetPairsView() {
   const { t } = useTranslation('solution');
@@ -100,9 +104,20 @@ export default function FleetPairsView() {
   const [editingFor, setEditingFor] = useState<string | null>(null);
   const [dbErrors, setDbErrors] = useState<Record<PairSide, boolean>>({ main: false, backup: false });
   const [refused, setRefused] = useState<Record<PairSide, MaskRefusal | null>>({ main: null, backup: null });
-  const [saving, setSaving] = useState(false);
+  // Every edit begun or left takes a new number; a save answered later acts on the edit only while
+  // its number still holds.
+  const editSeqRef = useRef(0);
+  const [editSeq, setEditSeq] = useState(0);
+  const nextEdit = () => {
+    editSeqRef.current += 1;
+    setEditSeq(editSeqRef.current);
+  };
+  // The edit whose save is out, so an edit opened meanwhile is not held as saving.
+  const [savingEdit, setSavingEdit] = useState<number | null>(null);
+  const saving = savingEdit === editSeq;
   const editing = !!selected && editingFor === selected.id && draft !== null;
   const beginEdit = (pair: FleetPair) => {
+    nextEdit();
     setDraft(databasesOf(pair));
     setBase(databasesOf(pair));
     setDbErrors({ main: false, backup: false });
@@ -110,6 +125,7 @@ export default function FleetPairsView() {
     setEditingFor(pair.id);
   };
   const cancelEdit = () => {
+    nextEdit();
     setEditingFor(null);
     setDraft(null);
   };
@@ -124,11 +140,13 @@ export default function FleetPairsView() {
       cancelEdit();
       return;
     }
-    const id = selected.id;
-    setSaving(true);
+    const { id, name } = selected;
+    const seq = editSeqRef.current;
+    const current = () => editSeqRef.current === seq;
+    setSavingEdit(seq);
     try {
       replace(await apiClient.put<FleetPair>(`/fleet-pairs/${id}/databases`, body));
-      cancelEdit();
+      if (current()) cancelEdit();
     } catch (error) {
       const masked = (['main', 'backup'] as const).filter((side) => {
         const sent = body[side];
@@ -136,42 +154,59 @@ export default function FleetPairsView() {
       });
       if (error instanceof ApiError && error.status === 404) {
         dispatch(notificationEnqueued(t('fleetPairs.gone'), 'warning'));
-        cancelEdit();
+        if (current()) cancelEdit();
         void load();
       } else if (error instanceof ApiError && error.status === 422 && masked.length > 0) {
-        await refuseMasked(id, draft, masked);
+        await refuseMasked(id, name, draft, base, masked, current);
       } else {
         const detail = error instanceof Error ? error.message : String(error);
         dispatch(notificationEnqueued(tc('crud.failed', { detail }), 'error'));
       }
     } finally {
-      setSaving(false);
+      setSavingEdit((prev) => (prev === seq ? null : prev));
     }
   };
   // The server took the stored URL as changed since it was read, or the edit kept a mask around a new
   // address. The pair is read again: untouched fields follow what is stored now, the refused ones
-  // keep what was typed and say what is stored now, so the person types the password over it.
-  const refuseMasked = async (id: string, typed: PairDatabases, sides: readonly PairSide[]) => {
+  // keep what was typed and say what is stored now, so the person types the password over it. When
+  // another edit began while the pair was read, that edit is left alone and the refusal is said with
+  // the pair's name.
+  const refuseMasked = async (
+    id: string,
+    name: string,
+    typed: PairDatabases,
+    read: PairDatabases,
+    sides: readonly PairSide[],
+    current: () => boolean,
+  ) => {
     let now: FleetPair | undefined;
     try {
       const list = await apiClient.get<FleetPair[]>('/fleet-pairs');
       setPairs(list);
       now = list.find((p) => p.id === id);
+      if (!current()) {
+        dispatch(notificationEnqueued(t('fleetPairs.maskRefusedAway', { name }), 'warning'));
+        return;
+      }
       if (!now) {
         dispatch(notificationEnqueued(t('fleetPairs.gone'), 'warning'));
         cancelEdit();
         return;
       }
-      const next = rebaseDraft(typed, base, databasesOf(now));
+      const next = rebaseDraft(typed, read, databasesOf(now));
       setDraft(next.draft);
       setBase(next.base);
     } catch {
       // Unread, the edit stands as it was; the field still says why it was refused.
+      if (!current()) {
+        dispatch(notificationEnqueued(t('fleetPairs.maskRefusedAway', { name }), 'warning'));
+        return;
+      }
     }
-    const read = now ? databasesOf(now) : undefined;
+    const stored = now ? databasesOf(now) : undefined;
     setRefused((prev) => {
       const next = { ...prev };
-      for (const side of sides) next[side] = { now: read?.[side] };
+      for (const side of sides) next[side] = { now: stored?.[side] };
       return next;
     });
   };
