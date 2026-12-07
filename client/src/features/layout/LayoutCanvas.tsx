@@ -108,16 +108,29 @@ const POPUP_PAN_MARGIN_PX = 16;
 const POPUP_MIN_ROOM_PX = 160;
 
 /**
- * Pans the view by the least that brings `element` inside the map, clear of the band
+ * Pans the view by the least that brings the popup `overlay` inside the map, clear of the band
  * `bottomClearance` covers. Where it cannot fit, its top and left edges win: that is where a popup
  * names what it shows. `Overlay.panIntoView` keeps one margin on every side, which either leaves the
  * popup under the band or wastes that much at the top.
+ *
+ * The popup is measured where the current frame puts it beside its target: on the side the target
+ * now calls for, without the slide that keeps a moving popup on the map. Both the overlay's place
+ * and that slide are the previous frame's until the frame's `postrender` and the next animation
+ * frame (OL sends `moveend` before `postrender`). Just after a view animation the last step can be
+ * hundreds of pixels at a close zoom, and a pan measured on that stale box carries the target off
+ * the map.
  */
-function panIntoView(map: OlMap, element: HTMLElement | undefined, bottomClearance: number) {
+function panIntoView(map: OlMap, overlay: Overlay | null | undefined, bottomClearance: number) {
+  const element = overlay?.getElement();
+  const at = overlay?.getPosition();
   const target = map.getTargetElement();
   const size = map.getSize();
   const center = map.getView().getCenter();
-  if (!element || !target || !size || !center) return;
+  if (!overlay || !element || !at || !target || !size || !center) return;
+  const side = popupSide(map.getPixelFromCoordinate(at), size);
+  overlay.setPositioning(side.positioning);
+  // A new offset re-places the overlay at once against the current frame, dropping the slide.
+  overlay.setOffset(side.offset);
   const box = target.getBoundingClientRect();
   const pop = element.getBoundingClientRect();
   const m = POPUP_PAN_MARGIN_PX;
@@ -1980,7 +1993,7 @@ export default function LayoutCanvas({
         const settle = () => {
           const view = map.getView();
           if (view.getAnimating() || view.getInteracting()) map.once('postrender', settle);
-          else panIntoView(map, overlay.getElement(), bottomClearance);
+          else panIntoView(map, overlay, bottomClearance);
         };
         map.once('postrender', settle);
         map.render();
@@ -2008,7 +2021,7 @@ export default function LayoutCanvas({
       if (pannedForRef.current === null) return;
       const view = map.getView();
       if (view.getAnimating() || view.getInteracting()) map.once('moveend', settle);
-      else panIntoView(map, popupOverlayRef.current?.getElement(), bottomClearance);
+      else panIntoView(map, popupOverlayRef.current, bottomClearance);
     };
     const resized = () => {
       hold();
@@ -2029,7 +2042,7 @@ export default function LayoutCanvas({
     let height = element.offsetHeight;
     let waiting = false;
     const pan = () => {
-      if (pannedForRef.current !== null) panIntoView(map, popupOverlayRef.current?.getElement(), bottomClearance);
+      if (pannedForRef.current !== null) panIntoView(map, popupOverlayRef.current, bottomClearance);
     };
     const observer = new ResizeObserver(() => {
       const grew = element.offsetHeight > height;
