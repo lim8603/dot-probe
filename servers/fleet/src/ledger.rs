@@ -949,6 +949,50 @@ impl Ledger {
         )
     }
 
+    /// The fleet's copies of the counters of `robots`, or of every robot when
+    /// `robots` is empty: each robot's newest row, by robot id. A robot that
+    /// reported nothing has no entry. See ADR-091.
+    ///
+    /// # Errors
+    ///
+    /// Any database error.
+    pub async fn robots_counters(
+        &self,
+        robots: &[Uuid],
+    ) -> Result<Vec<(Uuid, KeptCounters)>, sqlx::Error> {
+        type Row = (
+            Uuid,
+            i64,
+            String,
+            Vec<u8>,
+            Vec<u8>,
+            chrono::DateTime<chrono::Utc>,
+        );
+        let rows: Vec<Row> = sqlx::query_as(
+            "SELECT robot_id, seq, kind, body, hash, received_at FROM ledger.robot_counters \
+                 WHERE cardinality($1::uuid[]) = 0 OR robot_id = ANY($1) \
+                 ORDER BY robot_id",
+        )
+        .bind(robots)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(robot, seq, kind, body, hash, received_at)| {
+                (
+                    robot,
+                    KeptCounters {
+                        seq: u64::try_from(seq).unwrap_or(0),
+                        kind,
+                        body,
+                        hash,
+                        received_at,
+                    },
+                )
+            })
+            .collect())
+    }
+
     /// Records a gap in a robot's reports. See ADR-110.
     ///
     /// # Errors

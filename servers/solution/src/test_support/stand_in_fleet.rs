@@ -86,10 +86,19 @@ pub struct StandIn {
     hold_shutdown: Arc<Mutex<bool>>,
     shutdown_held: Arc<tokio::sync::Notify>,
     shutdown_release: Arc<tokio::sync::Notify>,
+    /// The counters rows `ListRobotCounters` answers with; `None` answers
+    /// `UNIMPLEMENTED`, as a fleet older than the call does.
+    counters: Arc<Mutex<Option<Vec<pb::RobotCountersRow>>>>,
 }
 
 #[allow(dead_code, reason = "each test binary uses some of the helpers")]
 impl StandIn {
+    /// Answer `ListRobotCounters` with `rows` from now on, each robot's that is
+    /// asked for.
+    pub fn hold_counters(&self, rows: Vec<pb::RobotCountersRow>) {
+        *self.counters.lock().unwrap() = Some(rows);
+    }
+
     pub fn heard(&self) -> Vec<String> {
         self.heard.lock().unwrap().clone()
     }
@@ -239,6 +248,25 @@ impl StandIn {
 
 #[tonic::async_trait]
 impl FleetService for StandIn {
+    async fn list_robot_counters(
+        &self,
+        request: Request<pb::ListRobotCountersRequest>,
+    ) -> Result<Response<pb::ListRobotCountersResponse>, Status> {
+        let asked = request.into_inner().robot_ids;
+        let Some(rows) = self.counters.lock().unwrap().clone() else {
+            return Err(Status::unimplemented(
+                "stand-in fleet is older than counters",
+            ));
+        };
+        Ok(Response::new(pb::ListRobotCountersResponse {
+            envelope: None,
+            rows: rows
+                .into_iter()
+                .filter(|r| asked.is_empty() || asked.contains(&r.robot_id))
+                .collect(),
+        }))
+    }
+
     async fn open_session(
         &self,
         request: Request<pb::OpenSessionRequest>,

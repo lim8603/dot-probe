@@ -1,0 +1,1043 @@
+//! Each robot's lifetime counters as Solution keeps them: read from the fleet's
+//! copy, checked against the robot's report chain, and served to the console.
+//!
+//! The robot counts and keeps the whole chain; its fleet keeps only the newest
+//! row of each robot and judges nothing. Solution pulls those rows ([`run`]),
+//! checks each against the last row it took in ([`judge`]) and keeps both the
+//! row and what checking found. The chain's state only worsens: rows it has not
+//! seen leave it `unverified` until they are filled in, and a `mismatch` stays
+//! until a person acts on it. See ADR-091.
+
+use std::time::Duration;
+
+use chrono::{DateTime, Utc};
+use prost::Message as _;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use sqlx::PgPool;
+use sqlx::types::Json;
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+/// How often the fleets are read. A robot sends a new row at most every ten
+/// minutes while its values change, so a minute keeps the copy close without
+/// asking the fleets for much.
+pub const PULL_INTERVAL: Duration = Duration::from_mins(1);
+
+/// What the first row of a chain carries as the hash of the row before it.
+const NO_PREV_HASH: [u8; 32] = [0; 32];
+
+/// The row kind under which a part's counters may start again from zero.
+const KIND_PART_REPLACED: &str = "part_replaced";
+
+/// How far the received chain can be trusted. Ordered from best to worst, and
+/// a robot's state is the worst any row brought it to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Chain {
+    /// Every row taken in followed the one before it, from the chain's first.
+    Verified,
+    /// Rows before one taken in were never seen: nothing contradicts the
+    /// chain, but nothing proves it either.
+    Unverified,
+    /// A row contradicted the chain and was refused.
+    Mismatch,
+}
+
+impl Chain {
+    /// The stored spelling, mirrored by the tables' CHECK.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Verified => "verified",
+            Self::Unverified => "unverified",
+            Self::Mismatch => "mismatch",
+        }
+    }
+
+    fn parse(stored: &str) -> Self {
+        match stored {
+            "verified" => Self::Verified,
+            "unverified" => Self::Unverified,
+            _ => Self::Mismatch,
+        }
+    }
+}
+
+/// Why a row was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mismatch {
+    /// `hash` is not the SHA-256 of the body.
+    Hash,
+    /// The body does not decode as counters.
+    BodyUnreadable,
+    /// The body's number is not the row's.
+    SeqDiffers,
+    /// The body names another robot.
+    RobotDiffers,
+    /// The row follows the last one taken in but names another as its previous.
+    PrevHash,
+    /// A row numbered at or below the last one taken in, and not that row: the
+    /// robot's store began a new chain.
+    ChainRestarted,
+    /// A value went down between two rows that follow each other, with no part
+    /// replacement to explain it.
+    Decreased,
+}
+
+impl Mismatch {
+    /// The stored spelling, which the console words.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Hash => "hash",
+            Self::BodyUnreadable => "body_unreadable",
+            Self::SeqDiffers => "seq_differs",
+            Self::RobotDiffers => "robot_differs",
+            Self::PrevHash => "prev_hash",
+            Self::ChainRestarted => "chain_restarted",
+            Self::Decreased => "decreased",
+        }
+    }
+}
+
+/// One counter as the robot names it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct CounterValue {
+    pub item: String,
+    pub unit: String,
+    /// What produced the value: a distance counted from the commanded speed is
+    /// not one an encoder measured.
+    pub source: String,
+    pub value: f64,
+}
+
+/// The counters of one part now fitted, under its configured name and its
+/// serial where the device gives one.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct PartCounters {
+    pub name: String,
+    pub serial: Option<String>,
+    pub values: Vec<CounterValue>,
+}
+
+/// The values one chain row carries.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Values {
+    pub robot: Vec<CounterValue>,
+    pub parts: Vec<PartCounters>,
+}
+
+/// The last row taken in for a robot, which the next is checked against.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Head {
+    pub seq: u64,
+    pub hash: Vec<u8>,
+    pub values: Values,
+}
+
+/// A chain row as the fleet relayed it.
+#[derive(Debug, Clone, Copy)]
+pub struct Relayed<'a> {
+    pub seq: u64,
+    /// The fleet's spelling: `report`, `part_replaced`, `baseline` or `kind_<n>`.
+    pub kind: &'a str,
+    pub body: &'a [u8],
+    pub hash: &'a [u8],
+}
+
+/// A row taken in.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Taken {
+    pub values: Values,
+    /// The robot's wall clock when the values were taken, Unix ms; a record only.
+    pub taken_ms: i64,
+    /// [`Chain::Verified`] when the row follows the last one taken in (or opens
+    /// the chain), [`Chain::Unverified`] when rows before it were not seen.
+    pub chain: Chain,
+}
+
+/// What checking a row came to.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Verdict {
+    /// The last row taken in, again: nothing to do.
+    Seen,
+    Taken(Taken),
+    /// Refused: the last row taken in stays.
+    Refused(Mismatch),
+}
+
+/// Checks `row`, relayed for robot instance `robot`, against `head`, the last
+/// row taken in for it.
+///
+/// A row is first checked on its own (its hash, and that its body names the same
+/// number and robot), then against the chain. Only a row that directly follows
+/// `head` is compared with it: its previous hash and its values, which never go
+/// down except for the part a `part_replaced` row starts again from zero. A row
+/// past a gap is taken in unchecked against `head` and leaves the chain
+/// unverified, since a replacement may sit in the rows between.
+#[must_use]
+pub fn judge(robot: Uuid, head: Option<&Head>, row: &Relayed<'_>) -> Verdict {
+    if head.is_some_and(|h| h.seq == row.seq && h.hash == row.hash) {
+        return Verdict::Seen;
+    }
+    if Sha256::digest(row.body).as_slice() != row.hash {
+        return Verdict::Refused(Mismatch::Hash);
+    }
+    let Ok(body) = probe_proto::fleet::CountersBody::decode(row.body) else {
+        return Verdict::Refused(Mismatch::BodyUnreadable);
+    };
+    if body.seq != row.seq {
+        return Verdict::Refused(Mismatch::SeqDiffers);
+    }
+    if Uuid::parse_str(body.robot_id.trim()).ok() != Some(robot) {
+        return Verdict::Refused(Mismatch::RobotDiffers);
+    }
+    let values = values_of(&body);
+    let chain = match head {
+        None if row.seq == 1 && body.prev_hash == NO_PREV_HASH => Chain::Verified,
+        Some(head) if row.seq <= head.seq => return Verdict::Refused(Mismatch::ChainRestarted),
+        Some(head) if row.seq == head.seq + 1 => {
+            if body.prev_hash != head.hash {
+                return Verdict::Refused(Mismatch::PrevHash);
+            }
+            if decreased(&head.values, &values, row.kind) {
+                return Verdict::Refused(Mismatch::Decreased);
+            }
+            Chain::Verified
+        }
+        // A first row that is not the chain's first, or a row past a gap.
+        None | Some(_) => Chain::Unverified,
+    };
+    Verdict::Taken(Taken {
+        values,
+        taken_ms: body.taken_ms,
+        chain,
+    })
+}
+
+fn values_of(body: &probe_proto::fleet::CountersBody) -> Values {
+    let counters = |values: &[probe_proto::fleet::CounterValue]| {
+        values
+            .iter()
+            .map(|v| CounterValue {
+                item: v.item.clone(),
+                unit: v.unit.clone(),
+                source: v.source.clone(),
+                value: v.value,
+            })
+            .collect()
+    };
+    Values {
+        robot: counters(&body.robot),
+        parts: body
+            .parts
+            .iter()
+            .map(|p| PartCounters {
+                name: p.name.clone(),
+                serial: p.serial.clone(),
+                values: counters(&p.values),
+            })
+            .collect(),
+    }
+}
+
+/// Whether `after` lowers a value of `before` that a row of `kind` may not.
+///
+/// Parts pair by name and serial; a value pairs by its item. A counter or part
+/// missing on either side is not compared. A `part_replaced` row may bring one
+/// part back to zero, every value of it; any other lowering is a decrease.
+/// Every other kind, a baseline and one this server does not know among them,
+/// lowers nothing.
+fn decreased(before: &Values, after: &Values, kind: &str) -> bool {
+    if lowered(&before.robot, &after.robot) {
+        return true;
+    }
+    let mut restarted = 0;
+    for part in &after.parts {
+        let Some(old) = before
+            .parts
+            .iter()
+            .find(|p| p.name == part.name && p.serial == part.serial)
+        else {
+            continue;
+        };
+        if !lowered(&old.values, &part.values) {
+            continue;
+        }
+        let from_zero = part.values.iter().all(|v| v.value <= 0.0);
+        if kind != KIND_PART_REPLACED || !from_zero {
+            return true;
+        }
+        restarted += 1;
+    }
+    restarted > 1
+}
+
+fn lowered(before: &[CounterValue], after: &[CounterValue]) -> bool {
+    after.iter().any(|now| {
+        before
+            .iter()
+            .any(|then| then.item == now.item && now.value < then.value)
+    })
+}
+
+/// A relayed row's storable parts, owned.
+#[derive(Debug, Clone)]
+pub struct RelayedRow {
+    pub seq: u64,
+    pub kind: String,
+    pub body: Vec<u8>,
+    pub hash: Vec<u8>,
+    /// When the fleet kept it, by the fleet's clock.
+    pub fleet_received_at: DateTime<Utc>,
+}
+
+impl From<probe_proto::fleet::RobotCountersRow> for RelayedRow {
+    fn from(row: probe_proto::fleet::RobotCountersRow) -> Self {
+        Self {
+            seq: row.seq,
+            kind: row.kind,
+            body: row.body,
+            hash: row.hash,
+            fleet_received_at: DateTime::from_timestamp_millis(row.fleet_received_at_ms)
+                .unwrap_or_else(Utc::now),
+        }
+    }
+}
+
+/// The head row as stored: the last row taken in (absent while every row was
+/// refused), the chain's state and why it is a mismatch.
+type StoredHead = (
+    Option<i64>,
+    Option<Vec<u8>>,
+    Json<Vec<CounterValue>>,
+    Json<Vec<PartCounters>>,
+    String,
+    Option<String>,
+);
+
+/// Checks `row` for robot instance `robot` and keeps it with what checking
+/// found. Returns the robot's chain state after it, or `None` when the row was
+/// received before and nothing changed.
+///
+/// One robot's rows are taken in one at a time, under a lock on the robot, so
+/// two pulls cannot both check against the same head.
+///
+/// # Errors
+/// The database's.
+pub async fn take(
+    pool: &PgPool,
+    robot: Uuid,
+    row: &RelayedRow,
+) -> Result<Option<Chain>, sqlx::Error> {
+    let seq = i64::try_from(row.seq).unwrap_or(i64::MAX);
+    let mut tx = pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))")
+        .bind(robot)
+        .execute(&mut *tx)
+        .await?;
+    let received: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM robot_counter_rows
+                         WHERE robot_instance_id = $1 AND seq = $2 AND hash = $3)",
+    )
+    .bind(robot)
+    .bind(seq)
+    .bind(&row.hash)
+    .fetch_one(&mut *tx)
+    .await?;
+    if received {
+        return Ok(None);
+    }
+    let (before, kept_reason, head) = stored_head(&mut tx, robot).await?;
+    let verdict = judge(
+        robot,
+        head.as_ref(),
+        &Relayed {
+            seq: row.seq,
+            kind: &row.kind,
+            body: &row.body,
+            hash: &row.hash,
+        },
+    );
+    let (row_chain, reason) = match &verdict {
+        Verdict::Seen => return Ok(None),
+        Verdict::Taken(taken) => (taken.chain, None),
+        Verdict::Refused(mismatch) => (Chain::Mismatch, Some(*mismatch)),
+    };
+    sqlx::query(
+        "INSERT INTO robot_counter_rows
+                (robot_instance_id, seq, kind, body, hash, fleet_received_at, verdict, reason)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+    )
+    .bind(robot)
+    .bind(seq)
+    .bind(&row.kind)
+    .bind(&row.body)
+    .bind(&row.hash)
+    .bind(row.fleet_received_at)
+    .bind(row_chain.as_str())
+    .bind(reason.map(Mismatch::as_str))
+    .execute(&mut *tx)
+    .await?;
+    let after = before.map_or(row_chain, |b| b.max(row_chain));
+    // The reason a chain became a mismatch is the one kept; later ones are on
+    // their rows.
+    let mismatch_reason = match after {
+        Chain::Mismatch => kept_reason.or_else(|| reason.map(|m| m.as_str().to_owned())),
+        _ => None,
+    };
+    keep_head(
+        &mut tx,
+        robot,
+        row,
+        &verdict,
+        after,
+        mismatch_reason.as_deref(),
+    )
+    .await?;
+    tx.commit().await?;
+    if before != Some(after) && after != Chain::Verified {
+        tracing::warn!(
+            robot = %robot,
+            seq = row.seq,
+            chain = after.as_str(),
+            reason = reason.map_or("rows before it were not received", Mismatch::as_str),
+            "a robot's counters chain is no longer verified",
+        );
+    }
+    Ok(Some(after))
+}
+
+/// The robot's stored chain state, the reason it is a mismatch, and the last
+/// row taken in, locked until the transaction ends.
+async fn stored_head(
+    tx: &mut sqlx::PgConnection,
+    robot: Uuid,
+) -> Result<(Option<Chain>, Option<String>, Option<Head>), sqlx::Error> {
+    let stored: Option<StoredHead> = sqlx::query_as(
+        "SELECT seq, hash, robot, parts, chain, mismatch_reason
+           FROM robot_counters WHERE robot_instance_id = $1 FOR UPDATE",
+    )
+    .bind(robot)
+    .fetch_optional(tx)
+    .await?;
+    let Some((seq, hash, own, parts, chain, reason)) = stored else {
+        return Ok((None, None, None));
+    };
+    let head = match (seq, hash) {
+        (Some(seq), Some(hash)) => Some(Head {
+            seq: u64::try_from(seq).unwrap_or(0),
+            hash,
+            values: Values {
+                robot: own.0,
+                parts: parts.0,
+            },
+        }),
+        _ => None,
+    };
+    Ok((Some(Chain::parse(&chain)), reason, head))
+}
+
+/// Writes the robot's head after `verdict`: the row and its values when it was
+/// taken in, only the state when it was refused.
+async fn keep_head(
+    tx: &mut sqlx::PgConnection,
+    robot: Uuid,
+    row: &RelayedRow,
+    verdict: &Verdict,
+    after: Chain,
+    mismatch_reason: Option<&str>,
+) -> Result<(), sqlx::Error> {
+    match verdict {
+        Verdict::Taken(taken) => {
+            sqlx::query(
+                "INSERT INTO robot_counters
+                        (robot_instance_id, seq, kind, hash, taken_ms, robot, parts,
+                         fleet_received_at, received_at, chain, mismatch_reason, updated_at)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now(), $9, $10, now())
+                 ON CONFLICT (robot_instance_id) DO UPDATE
+                    SET seq = EXCLUDED.seq, kind = EXCLUDED.kind, hash = EXCLUDED.hash,
+                        taken_ms = EXCLUDED.taken_ms, robot = EXCLUDED.robot,
+                        parts = EXCLUDED.parts, fleet_received_at = EXCLUDED.fleet_received_at,
+                        received_at = EXCLUDED.received_at, chain = EXCLUDED.chain,
+                        mismatch_reason = EXCLUDED.mismatch_reason, updated_at = now()",
+            )
+            .bind(robot)
+            .bind(i64::try_from(row.seq).unwrap_or(i64::MAX))
+            .bind(&row.kind)
+            .bind(&row.hash)
+            .bind(taken.taken_ms)
+            .bind(Json(&taken.values.robot))
+            .bind(Json(&taken.values.parts))
+            .bind(row.fleet_received_at)
+            .bind(after.as_str())
+            .bind(mismatch_reason)
+            .execute(tx)
+            .await?;
+        }
+        Verdict::Refused(_) => {
+            sqlx::query(
+                "INSERT INTO robot_counters (robot_instance_id, chain, mismatch_reason)
+                 VALUES ($1, 'mismatch', $2)
+                 ON CONFLICT (robot_instance_id) DO UPDATE
+                    SET chain = 'mismatch', mismatch_reason = EXCLUDED.mismatch_reason,
+                        updated_at = now()",
+            )
+            .bind(robot)
+            .bind(mismatch_reason)
+            .execute(tx)
+            .await?;
+        }
+        Verdict::Seen => {}
+    }
+    Ok(())
+}
+
+/// Reads the fleet at `addresses`' rows for `robots` and takes each in.
+/// Returns how many changed the copy.
+///
+/// # Errors
+/// The fleet call's message. A row the database does not take is logged and
+/// the rest are still taken.
+pub async fn pull_fleet(pool: &PgPool, addresses: &str, robots: &[Uuid]) -> Result<usize, String> {
+    let rows = crate::fleet_client::list_robot_counters(addresses, robots).await?;
+    let mut changed = 0;
+    for row in rows {
+        // Only the robots asked for: the fleet answers with nothing else, and a
+        // row for another would not be this solution's to keep.
+        let Some(robot) = Uuid::parse_str(&row.robot_id)
+            .ok()
+            .filter(|r| robots.contains(r))
+        else {
+            continue;
+        };
+        match take(pool, robot, &RelayedRow::from(row)).await {
+            Ok(Some(_)) => changed += 1,
+            Ok(None) => {}
+            Err(e) => {
+                tracing::warn!(robot = %robot, error = %e, "could not keep a robot's counters");
+            }
+        }
+    }
+    Ok(changed)
+}
+
+/// Reads every running solution's fleet for the counters of the robots the
+/// solution owns. One step of [`run`].
+pub async fn pull(pool: &PgPool) {
+    let solutions: Vec<Uuid> = match sqlx::query_scalar(
+        "SELECT id FROM solutions WHERE state LIKE 'Running%'",
+    )
+    .fetch_all(pool)
+    .await
+    {
+        Ok(ids) => ids,
+        Err(e) => {
+            tracing::warn!(error = %e, "could not list running solutions to read robot counters for");
+            return;
+        }
+    };
+    for solution in solutions {
+        let robots = match crate::fleet_client::own_robot_ids(pool, solution).await {
+            Ok(robots) if !robots.is_empty() => robots,
+            Ok(_) => continue,
+            Err(e) => {
+                tracing::warn!(solution = %solution, error = %e, "could not read the solution's robots");
+                continue;
+            }
+        };
+        let addresses = match crate::fleet_client::fleet_addresses(pool, solution).await {
+            Ok(Some(addresses)) => addresses,
+            Ok(None) => continue,
+            Err(e) => {
+                tracing::debug!(solution = %solution, error = %e, "no fleet address to read robot counters from");
+                continue;
+            }
+        };
+        // A fleet that is down, has no ledger yet, or is older than the call
+        // (UNIMPLEMENTED) is asked again next round; nothing is lost meanwhile,
+        // since the robot keeps the chain.
+        if let Err(e) = pull_fleet(pool, &addresses, &robots).await {
+            tracing::debug!(solution = %solution, error = %e, "robot counters not read this round");
+        }
+    }
+}
+
+/// The worker: reads the fleets at once, then every [`PULL_INTERVAL`].
+pub async fn run(pool: PgPool) {
+    let mut ticker = tokio::time::interval(PULL_INTERVAL);
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        ticker.tick().await;
+        pull(&pool).await;
+    }
+}
+
+/// The last row Solution took in for a robot.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ReportedRow {
+    /// The row's number in the robot's chain.
+    pub seq: i64,
+    /// `report`, `part_replaced`, `baseline`, or `kind_<n>` for a kind this
+    /// server does not know.
+    pub kind: String,
+    /// The robot's wall clock when the values were taken, Unix ms. A record
+    /// only: the robot's clock is not this server's.
+    pub taken_ms: i64,
+    /// When the fleet kept the row, by the fleet's clock.
+    pub fleet_received_at: DateTime<Utc>,
+    /// When this server took it in.
+    pub received_at: DateTime<Utc>,
+}
+
+/// Whether a robot's counters have been received.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(untagged)]
+pub enum Reported {
+    /// Always `false`: no row has been taken in. Not the same as zero.
+    Never(bool),
+    Row(ReportedRow),
+}
+
+/// One robot's lifetime counters as this server holds them.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct RobotCountersView {
+    pub robot_instance_id: Uuid,
+    pub serial_number: String,
+    /// `false` until a row is taken in. A robot that never reported has no
+    /// counters, which is not the same as counting zero.
+    pub reported: Reported,
+    /// `verified`, `unverified` or `mismatch`; `null` while nothing has been
+    /// received.
+    pub chain: Option<String>,
+    /// Why the chain is a mismatch, while it is: `hash`, `body_unreadable`,
+    /// `seq_differs`, `robot_differs`, `prev_hash`, `chain_restarted` or
+    /// `decreased`.
+    pub mismatch_reason: Option<String>,
+    /// The robot's own counters, as of the reported row.
+    pub robot: Vec<CounterValue>,
+    /// The counters of each part fitted, as of the reported row.
+    pub parts: Vec<PartCounters>,
+}
+
+type StoredView = (
+    String,
+    Option<i64>,
+    Option<String>,
+    Option<i64>,
+    Option<DateTime<Utc>>,
+    Option<DateTime<Utc>>,
+    Option<String>,
+    Option<String>,
+    Option<Json<Vec<CounterValue>>>,
+    Option<Json<Vec<PartCounters>>>,
+);
+
+/// Robot instance `robot`'s counters, or `None` when there is no such robot.
+///
+/// # Errors
+/// The database's.
+pub async fn view(pool: &PgPool, robot: Uuid) -> Result<Option<RobotCountersView>, sqlx::Error> {
+    let stored: Option<StoredView> = sqlx::query_as(
+        "SELECT ri.serial_number, c.seq, c.kind, c.taken_ms, c.fleet_received_at, c.received_at,
+                c.chain, c.mismatch_reason, c.robot, c.parts
+           FROM robot_instances ri
+           LEFT JOIN robot_counters c ON c.robot_instance_id = ri.id
+          WHERE ri.id = $1",
+    )
+    .bind(robot)
+    .fetch_optional(pool)
+    .await?;
+    Ok(stored.map(
+        |(
+            serial_number,
+            seq,
+            kind,
+            taken_ms,
+            fleet_at,
+            received_at,
+            chain,
+            reason,
+            values,
+            parts,
+        )| {
+            let reported = match (seq, kind, taken_ms, fleet_at, received_at) {
+                (
+                    Some(seq),
+                    Some(kind),
+                    Some(taken_ms),
+                    Some(fleet_received_at),
+                    Some(received_at),
+                ) => Reported::Row(ReportedRow {
+                    seq,
+                    kind,
+                    taken_ms,
+                    fleet_received_at,
+                    received_at,
+                }),
+                _ => Reported::Never(false),
+            };
+            let taken = matches!(reported, Reported::Row(_));
+            RobotCountersView {
+                robot_instance_id: robot,
+                serial_number,
+                reported,
+                chain,
+                mismatch_reason: reason,
+                robot: values.filter(|_| taken).map(|v| v.0).unwrap_or_default(),
+                parts: parts.filter(|_| taken).map(|p| p.0).unwrap_or_default(),
+            }
+        },
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use probe_proto::fleet as pb;
+
+    const ROBOT: Uuid = Uuid::from_u128(0x0b6c_1a52_0000_4000_8000_0000_0000_0001);
+
+    fn counter(item: &str, value: f64) -> pb::CounterValue {
+        pb::CounterValue {
+            item: item.to_owned(),
+            value,
+            unit: "u".to_owned(),
+            source: "robot".to_owned(),
+        }
+    }
+
+    fn part(name: &str, values: Vec<pb::CounterValue>) -> pb::PartCounters {
+        pb::PartCounters {
+            name: name.to_owned(),
+            serial: None,
+            values,
+        }
+    }
+
+    /// A chain row the way a robot builds one: its body, and the SHA-256 of it.
+    #[derive(Clone)]
+    struct Row {
+        seq: u64,
+        kind: &'static str,
+        body: Vec<u8>,
+        hash: Vec<u8>,
+    }
+
+    impl Row {
+        fn relayed(&self) -> Relayed<'_> {
+            Relayed {
+                seq: self.seq,
+                kind: self.kind,
+                body: &self.body,
+                hash: &self.hash,
+            }
+        }
+    }
+
+    fn row(
+        seq: u64,
+        kind: &'static str,
+        prev_hash: &[u8],
+        robot: Vec<pb::CounterValue>,
+        parts: Vec<pb::PartCounters>,
+    ) -> Row {
+        let body = pb::CountersBody {
+            seq,
+            prev_hash: prev_hash.to_vec(),
+            robot_id: ROBOT.to_string(),
+            taken_ms: 1_000 + i64::try_from(seq).unwrap(),
+            robot,
+            parts,
+        }
+        .encode_to_vec();
+        let hash = Sha256::digest(&body).to_vec();
+        Row {
+            seq,
+            kind,
+            body,
+            hash,
+        }
+    }
+
+    fn first() -> Row {
+        row(
+            1,
+            "report",
+            &NO_PREV_HASH,
+            vec![counter("odometer", 10.0)],
+            vec![part("lift", vec![counter("strokes", 5.0)])],
+        )
+    }
+
+    /// The head a taken row leaves.
+    fn head_of(row: &Row) -> Head {
+        let Verdict::Taken(taken) = judge(ROBOT, None, &row.relayed()) else {
+            panic!("the row is taken on its own");
+        };
+        Head {
+            seq: row.seq,
+            hash: row.hash.clone(),
+            values: taken.values,
+        }
+    }
+
+    fn chain_of(verdict: &Verdict) -> Chain {
+        match verdict {
+            Verdict::Taken(taken) => taken.chain,
+            other => panic!("not taken: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_chains_first_row_is_verified() {
+        let verdict = judge(ROBOT, None, &first().relayed());
+        assert_eq!(chain_of(&verdict), Chain::Verified);
+        let Verdict::Taken(taken) = verdict else {
+            unreachable!()
+        };
+        assert_eq!(taken.taken_ms, 1_001);
+        assert!((taken.values.robot[0].value - 10.0).abs() < f64::EPSILON);
+        assert_eq!(taken.values.parts[0].name, "lift");
+    }
+
+    #[test]
+    fn a_first_row_that_is_not_the_chains_first_is_unverified() {
+        let later = row(
+            4,
+            "report",
+            &[7; 32],
+            vec![counter("odometer", 10.0)],
+            vec![],
+        );
+        assert_eq!(
+            chain_of(&judge(ROBOT, None, &later.relayed())),
+            Chain::Unverified
+        );
+        let numbered_one_but_linked = row(1, "report", &[7; 32], vec![], vec![]);
+        assert_eq!(
+            chain_of(&judge(ROBOT, None, &numbered_one_but_linked.relayed())),
+            Chain::Unverified
+        );
+    }
+
+    #[test]
+    fn the_next_row_must_name_the_last_one() {
+        let first = first();
+        let head = head_of(&first);
+        let next = row(
+            2,
+            "report",
+            &first.hash,
+            vec![counter("odometer", 11.0)],
+            vec![],
+        );
+        assert_eq!(
+            chain_of(&judge(ROBOT, Some(&head), &next.relayed())),
+            Chain::Verified
+        );
+        let forged = row(
+            2,
+            "report",
+            &[9; 32],
+            vec![counter("odometer", 11.0)],
+            vec![],
+        );
+        assert_eq!(
+            judge(ROBOT, Some(&head), &forged.relayed()),
+            Verdict::Refused(Mismatch::PrevHash)
+        );
+    }
+
+    #[test]
+    fn a_row_past_a_gap_is_taken_unverified_and_not_compared() {
+        let head = head_of(&first());
+        // Lower than the head: a replacement may sit in the rows not seen.
+        let past = row(
+            5,
+            "report",
+            &[3; 32],
+            vec![counter("odometer", 1.0)],
+            vec![],
+        );
+        assert_eq!(
+            chain_of(&judge(ROBOT, Some(&head), &past.relayed())),
+            Chain::Unverified
+        );
+    }
+
+    #[test]
+    fn a_lower_or_equal_number_with_another_hash_is_a_restarted_chain() {
+        let head = head_of(&first());
+        let again = row(
+            1,
+            "report",
+            &NO_PREV_HASH,
+            vec![counter("odometer", 0.0)],
+            vec![],
+        );
+        assert_eq!(
+            judge(ROBOT, Some(&head), &again.relayed()),
+            Verdict::Refused(Mismatch::ChainRestarted)
+        );
+    }
+
+    #[test]
+    fn the_same_row_again_is_seen() {
+        let first = first();
+        assert_eq!(
+            judge(ROBOT, Some(&head_of(&first)), &first.relayed()),
+            Verdict::Seen
+        );
+    }
+
+    #[test]
+    fn a_hash_that_is_not_the_bodys_is_refused() {
+        let mut tampered = first();
+        tampered.hash[0] ^= 1;
+        assert_eq!(
+            judge(ROBOT, None, &tampered.relayed()),
+            Verdict::Refused(Mismatch::Hash)
+        );
+    }
+
+    #[test]
+    fn a_body_that_disagrees_with_its_row_is_refused() {
+        let mut renumbered = first();
+        renumbered.seq = 2;
+        assert_eq!(
+            judge(ROBOT, None, &renumbered.relayed()),
+            Verdict::Refused(Mismatch::SeqDiffers)
+        );
+        assert_eq!(
+            judge(Uuid::nil(), None, &first().relayed()),
+            Verdict::Refused(Mismatch::RobotDiffers)
+        );
+        let garbage = [0xff_u8; 3];
+        let hash = Sha256::digest(garbage).to_vec();
+        let unreadable = Relayed {
+            seq: 1,
+            kind: "report",
+            body: &garbage,
+            hash: &hash,
+        };
+        assert_eq!(
+            judge(ROBOT, None, &unreadable),
+            Verdict::Refused(Mismatch::BodyUnreadable)
+        );
+    }
+
+    #[test]
+    fn a_report_that_lowers_a_value_is_refused() {
+        let first = first();
+        let head = head_of(&first);
+        let robot_down = row(
+            2,
+            "report",
+            &first.hash,
+            vec![counter("odometer", 9.0)],
+            vec![],
+        );
+        assert_eq!(
+            judge(ROBOT, Some(&head), &robot_down.relayed()),
+            Verdict::Refused(Mismatch::Decreased)
+        );
+        let part_down = row(
+            2,
+            "report",
+            &first.hash,
+            vec![counter("odometer", 10.0)],
+            vec![part("lift", vec![counter("strokes", 0.0)])],
+        );
+        assert_eq!(
+            judge(ROBOT, Some(&head), &part_down.relayed()),
+            Verdict::Refused(Mismatch::Decreased)
+        );
+        let baseline_down = row(
+            2,
+            "baseline",
+            &first.hash,
+            vec![counter("odometer", 0.0)],
+            vec![],
+        );
+        assert_eq!(
+            judge(ROBOT, Some(&head), &baseline_down.relayed()),
+            Verdict::Refused(Mismatch::Decreased),
+            "a baseline keeps the values"
+        );
+    }
+
+    #[test]
+    fn a_replacement_starts_only_that_part_again_from_zero() {
+        let first = row(
+            1,
+            "report",
+            &NO_PREV_HASH,
+            vec![counter("odometer", 10.0)],
+            vec![
+                part("lift", vec![counter("strokes", 5.0)]),
+                part("battery", vec![counter("charge", 7.0)]),
+            ],
+        );
+        let head = head_of(&first);
+        let replaced = row(
+            2,
+            "part_replaced",
+            &first.hash,
+            vec![counter("odometer", 10.0)],
+            vec![
+                part("lift", vec![counter("strokes", 0.0)]),
+                part("battery", vec![counter("charge", 7.5)]),
+            ],
+        );
+        assert_eq!(
+            chain_of(&judge(ROBOT, Some(&head), &replaced.relayed())),
+            Chain::Verified
+        );
+
+        let two_parts = row(
+            2,
+            "part_replaced",
+            &first.hash,
+            vec![counter("odometer", 10.0)],
+            vec![
+                part("lift", vec![counter("strokes", 0.0)]),
+                part("battery", vec![counter("charge", 0.0)]),
+            ],
+        );
+        assert_eq!(
+            judge(ROBOT, Some(&head), &two_parts.relayed()),
+            Verdict::Refused(Mismatch::Decreased),
+            "one replacement restarts one part"
+        );
+        let not_from_zero = row(
+            2,
+            "part_replaced",
+            &first.hash,
+            vec![counter("odometer", 10.0)],
+            vec![part("lift", vec![counter("strokes", 2.0)])],
+        );
+        assert_eq!(
+            judge(ROBOT, Some(&head), &not_from_zero.relayed()),
+            Verdict::Refused(Mismatch::Decreased)
+        );
+        let robot_down = row(
+            2,
+            "part_replaced",
+            &first.hash,
+            vec![counter("odometer", 3.0)],
+            vec![part("lift", vec![counter("strokes", 0.0)])],
+        );
+        assert_eq!(
+            judge(ROBOT, Some(&head), &robot_down.relayed()),
+            Verdict::Refused(Mismatch::Decreased),
+            "the robot's own counters never restart"
+        );
+    }
+
+    #[test]
+    fn the_chain_only_worsens() {
+        assert!(Chain::Verified < Chain::Unverified && Chain::Unverified < Chain::Mismatch);
+        assert_eq!(Chain::Mismatch.max(Chain::Verified), Chain::Mismatch);
+    }
+}

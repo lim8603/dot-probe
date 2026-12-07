@@ -1729,12 +1729,15 @@ use probe_proto::fleet::{
     InitFleetRequest,
     InitFleetResponse,
     JobTemplateConfig,
+    ListRobotCountersRequest,
+    ListRobotCountersResponse,
     ListRunBundlesRequest,
     ListRunBundlesResponse,
     OpenSessionRequest,
     OpenSessionResponse,
     PayloadDeadline,
     RobotConfig,
+    RobotCountersRow,
     RunBundleResponse,
     ShutdownFleetRequest,
     // `RobotRoster` is only used by the tests; importing it here warns as unused.
@@ -2600,6 +2603,10 @@ pub struct FleetGrpc {
     /// Held from reading the unconnected channels to registering what opened,
     /// so overlapping rosters never open one robot's channel twice.
     connecting: tokio::sync::Mutex<()>,
+    /// Where `ListRobotCounters` reads the robots' counters: the order ledger.
+    /// [`Intake::Unavailable`](crate::ledger::Intake::Unavailable) until
+    /// [`FleetGrpc::with_counters`] attaches one.
+    counters: crate::ledger::Intake,
 }
 
 impl FleetGrpc {
@@ -2611,17 +2618,31 @@ impl FleetGrpc {
     pub fn server(
         commands: mpsc::Sender<ServerCommand>,
         conduit: Option<ConduitConnector>,
+        counters: crate::ledger::Intake,
     ) -> FleetServiceServer<Self> {
-        FleetServiceServer::new(Self::new(commands, conduit))
+        FleetServiceServer::new(Self::new(commands, conduit).with_counters(counters))
             .max_decoding_message_size(probe_proto::fleet::MAX_MESSAGE_BYTES)
     }
 
-    fn new(commands: mpsc::Sender<ServerCommand>, conduit: Option<ConduitConnector>) -> Self {
+    /// The service without a ledger: `ListRobotCounters` answers `UNAVAILABLE`
+    /// until [`FleetGrpc::with_counters`] attaches one.
+    #[must_use]
+    pub fn new(commands: mpsc::Sender<ServerCommand>, conduit: Option<ConduitConnector>) -> Self {
         Self {
             commands,
             conduit,
             connecting: tokio::sync::Mutex::new(()),
+            counters: crate::ledger::Intake::Unavailable,
         }
+    }
+
+    /// Reads the robots' counters from `intake`'s ledger: rows while it holds
+    /// one, none for [`Intake::Volatile`](crate::ledger::Intake::Volatile), and
+    /// `UNAVAILABLE` while there is none yet. See ADR-091.
+    #[must_use]
+    pub fn with_counters(mut self, intake: crate::ledger::Intake) -> Self {
+        self.counters = intake;
+        self
     }
 
     /// Send the command `make` builds to the tick task and wait for its reply.
@@ -3300,6 +3321,51 @@ fn update_ticket(
 
 #[tonic::async_trait]
 impl FleetService for FleetGrpc {
+    /// The newest counters row of each robot asked for, as the ledger keeps it.
+    /// Not session-checked: it changes nothing. See ADR-091.
+    async fn list_robot_counters(
+        &self,
+        request: Request<ListRobotCountersRequest>,
+    ) -> Result<Response<ListRobotCountersResponse>, Status> {
+        let robots = request
+            .into_inner()
+            .robot_ids
+            .iter()
+            .map(|id| Uuid::parse_str(id.trim()))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| Status::invalid_argument("robot_ids holds an id that is not a UUID"))?;
+        let ledger = match self.counters.current() {
+            crate::ledger::Intake::Ledger(ledger) => ledger,
+            // A development run keeps no copy: nothing to answer, which is not a fault.
+            crate::ledger::Intake::Volatile => {
+                return Ok(Response::new(ListRobotCountersResponse::default()));
+            }
+            crate::ledger::Intake::Unavailable | crate::ledger::Intake::Connecting(_) => {
+                return Err(Status::unavailable(
+                    "the fleet has no ledger to read counters from",
+                ));
+            }
+        };
+        let kept = ledger.robots_counters(&robots).await.map_err(|e| {
+            tracing::warn!(error = %e, "could not read the robots' counters from the ledger");
+            Status::unavailable("the ledger did not answer")
+        })?;
+        Ok(Response::new(ListRobotCountersResponse {
+            envelope: None,
+            rows: kept
+                .into_iter()
+                .map(|(robot, row)| RobotCountersRow {
+                    robot_id: robot.to_string(),
+                    seq: row.seq,
+                    kind: row.kind,
+                    body: row.body,
+                    hash: row.hash,
+                    fleet_received_at_ms: row.received_at.timestamp_millis(),
+                })
+                .collect(),
+        }))
+    }
+
     async fn software_update_installed(
         &self,
         request: Request<SoftwareUpdateInstalledRequest>,
@@ -6525,7 +6591,11 @@ pub async fn serve(
     // Only Solution drives the fleet; only an order source submits orders.
     let grpc = builder
         .add_service(InterceptedService::new(
-            FleetGrpc::server(handle.commands.clone(), handle.conduit.clone()),
+            FleetGrpc::server(
+                handle.commands.clone(),
+                handle.conduit.clone(),
+                orders.intake.clone(),
+            ),
             probe_tls::caller::admit(probe_tls::caller::Callers::Solution),
         ))
         .add_service(InterceptedService::new(
@@ -9295,5 +9365,119 @@ mod tests {
             completed.robot_id.is_some(),
             "a completed mission names the robot that ran it"
         );
+    }
+}
+
+#[cfg(test)]
+mod counters_tests {
+    use super::*;
+    use prost::Message as _;
+
+    fn grpc(intake: crate::ledger::Intake) -> FleetGrpc {
+        let (commands, _) = mpsc::channel(1);
+        FleetGrpc::new(commands, None).with_counters(intake)
+    }
+
+    async fn list(grpc: &FleetGrpc, ids: &[&str]) -> Result<ListRobotCountersResponse, Status> {
+        grpc.list_robot_counters(Request::new(ListRobotCountersRequest {
+            envelope: None,
+            robot_ids: ids.iter().map(|s| (*s).to_owned()).collect(),
+        }))
+        .await
+        .map(Response::into_inner)
+    }
+
+    #[tokio::test]
+    async fn a_fleet_without_a_ledger_keeps_no_counters_to_answer() {
+        let answer = list(&grpc(crate::ledger::Intake::Volatile), &[])
+            .await
+            .expect("a volatile fleet answers");
+        assert!(answer.rows.is_empty());
+    }
+
+    #[tokio::test]
+    async fn counters_wait_for_the_ledger() {
+        let unattached = FleetGrpc::new(mpsc::channel(1).0, None);
+        let (_keep, connecting) = watch::channel(None);
+        for grpc in [
+            unattached,
+            grpc(crate::ledger::Intake::Unavailable),
+            grpc(crate::ledger::Intake::Connecting(connecting)),
+        ] {
+            let status = list(&grpc, &[]).await.expect_err("no ledger yet");
+            assert_eq!(status.code(), tonic::Code::Unavailable);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_robot_id_that_is_not_a_uuid_is_refused() {
+        let status = list(&grpc(crate::ledger::Intake::Volatile), &["robot-1"])
+            .await
+            .expect_err("not a uuid");
+        assert_eq!(status.code(), tonic::Code::InvalidArgument);
+    }
+
+    type Values = Vec<(String, f64, String, String)>;
+
+    /// The robot contract's counters body and the copy in `fleet.proto` that
+    /// Solution decodes with must stay wire-identical: every field the robot
+    /// encodes comes back the same.
+    #[test]
+    fn the_counters_body_reads_the_same_in_both_contracts() {
+        use probe_fleet_interface_conduit::pb as conduit;
+        use probe_proto::fleet;
+        let value = |item: &str, value: f64, unit: &str, source: &str| conduit::CounterValue {
+            item: item.to_owned(),
+            value,
+            unit: unit.to_owned(),
+            source: source.to_owned(),
+        };
+        let robot_side = conduit::CountersBody {
+            seq: 7,
+            prev_hash: vec![0xab; 32],
+            robot_id: "0b6c1a52-0000-4000-8000-000000000001".to_owned(),
+            taken_ms: 1_765_000_000_123,
+            robot: vec![
+                value("odometer", 1234.5, "m", "commanded"),
+                value("power_on", 3600.0, "s", "clock"),
+            ],
+            parts: vec![
+                conduit::PartCounters {
+                    name: "battery".to_owned(),
+                    serial: Some("BMS-42".to_owned()),
+                    values: vec![value("charge", 88.25, "Ah", "bms")],
+                },
+                conduit::PartCounters {
+                    name: "lift".to_owned(),
+                    serial: None,
+                    values: vec![value("strokes", 12.0, "count", "robot")],
+                },
+            ],
+        };
+        let read = fleet::CountersBody::decode(robot_side.encode_to_vec().as_slice())
+            .expect("the robot's bytes decode");
+        assert_eq!(read.seq, robot_side.seq);
+        assert_eq!(read.prev_hash, robot_side.prev_hash);
+        assert_eq!(read.robot_id, robot_side.robot_id);
+        assert_eq!(read.taken_ms, robot_side.taken_ms);
+        let read_values = |v: &[fleet::CounterValue]| -> Values {
+            v.iter()
+                .map(|c| (c.item.clone(), c.value, c.unit.clone(), c.source.clone()))
+                .collect()
+        };
+        let sent_values = |v: &[conduit::CounterValue]| -> Values {
+            v.iter()
+                .map(|c| (c.item.clone(), c.value, c.unit.clone(), c.source.clone()))
+                .collect()
+        };
+        assert_eq!(read_values(&read.robot), sent_values(&robot_side.robot));
+        assert_eq!(read.parts.len(), robot_side.parts.len());
+        for (part, sent) in read.parts.iter().zip(&robot_side.parts) {
+            assert_eq!(part.name, sent.name);
+            assert_eq!(part.serial, sent.serial);
+            assert_eq!(read_values(&part.values), sent_values(&sent.values));
+        }
+        // And back: the copy encodes to the robot's very bytes.
+        assert_eq!(read.encode_to_vec(), robot_side.encode_to_vec());
     }
 }
