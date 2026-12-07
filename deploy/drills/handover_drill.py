@@ -37,7 +37,7 @@ frames in Redis, its alarms, its order states), what the robot did once back:
                                    pauses CONDUIT-02, which stays paused while
                                    CONDUIT-01 stands there, heard or not, with
                                    no Resume sent it; carried off and heard
-                                   again at N1, CONDUIT-01 leaves the way
+                                   again at W2, CONDUIT-01 leaves the way
                                    clear, and CONDUIT-02 is resumed once and
                                    drives on to SDB1, not paused again
 
@@ -89,7 +89,7 @@ time, where its model says it starts:
   python deploy/drills/handover_drill.py --run 4 --sw-instance-id <id>
 
 It holds CONDUIT-02 paused past the fleet's drive stall timeout, which must then
-be alarmed. CONDUIT-01 is left off the network at N1 when it ends.
+be alarmed. CONDUIT-01 is left off the network at W2, outside the work area, when it ends.
 
 Exit 0 = every expectation held and the drill left nothing behind.
 """
@@ -174,10 +174,13 @@ RUN3_MODELS = "handover-pause.toml,handover-pause.toml"
 # How long the drill waits after the stack starts afresh before drawing the
 # layout, s: past the fleet's 60 s window for claiming its moves back.
 CLAIM_WINDOW_S = 75
-# Run 4: the slow lane's dead end CONDUIT-01 is put at, and N1, where it is
-# carried off to, each with where it stands, m.
+# Run 4: the slow lane's dead end CONDUIT-01 is put at, and the wait node W2,
+# where it starts and is carried off to, each with where it stands, m. W2 lies
+# outside the work area and off every way the scene drives: a robot off the
+# network keeps what it stood on, and one left in the work area holds the zone
+# from CONDUIT-02 until it is heard again.
 PUT_AT = ("SDB1", (3.0, 5.0))
-CARRIED_TO = ("N1", (14.0, 30.0))
+CARRIED_TO = ("W2", (3.0, 23.0))
 # How near SDB1 CONDUIT-02, under way on the slow lane past SDB0 (10, 1), is
 # when CONDUIT-01 is put there, m: well into the link to it, so the way to SDB1
 # was let on.
@@ -954,13 +957,25 @@ def run_put_at_node(w: World, sw_instance_id: str | None) -> list[str]:
             and distance(at(w, C2), PUT_AT[1]) < PUT_WITHIN_M  # noqa: E731
         if not until(w, on_lane, LANE_MOVE_S):
             return [f"(4) {C2} never came under way within {PUT_WITHIN_M} m of {PUT_AT[0]}: {at(w, C2)}"]
+        put_from = time.monotonic()
         robot = run_robot_of_its_own(fresh=True, boot=2, start=PUT_AT[1])
         w.say(f"{C2} at ({at(w, C2)[0]:.2f}, {at(w, C2)[1]:.2f}): {C1} started again at {PUT_AT[0]} "
               f"(pid {robot.pid})")
-        if not until(w, lambda: heard_at(w, C1, PUT_AT[1]), BOOT_S):
+        # The fleet pauses CONDUIT-02 in the very tick it first hears CONDUIT-01
+        # at SDB1, so the frame that shows the one shows the other: whether
+        # CONDUIT-02 stood paused before is read off the frames before it.
+        before = {"paused": False}
+
+        def put_heard() -> bool:
+            if heard_at(w, C1, PUT_AT[1]):
+                return True
+            before["paused"] = bool(w.robot[C2].get("paused")) and stands(w, C2)
+            return False
+
+        if not until(w, put_heard, BOOT_S):
             return [f"(4) {C1} never heard at {PUT_AT[0]}: {at(w, C1)}"]
         put = time.monotonic()
-        paused_before = bool(w.robot[C2].get("paused")) and stands(w, C2)
+        paused_before = before["paused"]
         w.say(f"{C1} heard at {PUT_AT[0]}, {C2} at ({at(w, C2)[0]:.2f}, {at(w, C2)[1]:.2f})")
         first = stood_after = apart = None
         let_go = moved = 0
@@ -1009,12 +1024,15 @@ def run_put_at_node(w: World, sw_instance_id: str | None) -> list[str]:
                 time.sleep(0.05)
             w.say(f"{C1} unheard at {PUT_AT[0]}: {alarms_on(w, C1)}")
         held_until = time.monotonic()
-        pauses_held = heard.sent(PAUSE, put, held_until)
-        resumes_held = heard.sent(RESUME, put, held_until)
+        # Counted from CONDUIT-01's start: the pause goes out before the frame
+        # that shows it heard is read.
+        pauses_held = heard.sent(PAUSE, put_from, held_until)
+        resumes_held = heard.sent(RESUME, put_from, held_until)
         resumes_clear = pauses_after = 0
         resumed_after = None
         reached = False
         if first is not None and not paused_before:
+            clear_from = time.monotonic()
             robot = run_robot_of_its_own(fresh=True, boot=3, start=CARRIED_TO[1])
             w.say(f"{C1} started again at {CARRIED_TO[0]} (pid {robot.pid})")
             if until(w, lambda: heard_at(w, C1, CARRIED_TO[1]), BOOT_S):
@@ -1023,7 +1041,9 @@ def run_put_at_node(w: World, sw_instance_id: str | None) -> list[str]:
                 if until(w, lambda: not stands(w, C2), RESUMED_WITHIN_S):
                     resumed_after = time.monotonic() - clear
                     w.say(f"{C2} under way {resumed_after:.1f} s after the way cleared")
-                resumes_clear = heard.sent(RESUME, clear, clear + RESUMED_WITHIN_S)
+                # As the pause, the Resume goes out in the tick that first hears
+                # CONDUIT-01 elsewhere, before the frame showing it is read.
+                resumes_clear = heard.sent(RESUME, clear_from, clear + RESUMED_WITHIN_S)
                 deadline = time.monotonic() + LANE_MOVE_S
                 while time.monotonic() < deadline:
                     w.pump()
@@ -1032,7 +1052,7 @@ def run_put_at_node(w: World, sw_instance_id: str | None) -> list[str]:
                         reached = state == "ORDER_COMPLETED"
                         break
                     time.sleep(0.5)
-                pauses_after = heard.sent(PAUSE, clear, time.monotonic())
+                pauses_after = heard.sent(PAUSE, clear_from, time.monotonic())
             else:
                 failed.append(f"(4) {C1} never heard at {CARRIED_TO[0]}: {at(w, C1)}")
         w.say(f"held: {pauses_held} pauses and {resumes_held} resumes sent, let go {let_go}, "
@@ -1051,6 +1071,15 @@ def run_put_at_node(w: World, sw_instance_id: str | None) -> list[str]:
         except Exception as e:  # noqa: BLE001
             failed.append(f"{C2}'s order closed: {e}")
         if robot.poll() is None:
+            robot.kill()
+            robot.wait()
+        # Left off the network at SDB1, CONDUIT-01 holds the dead end for good
+        # and CONDUIT-02, stood on the lane to it, cannot leave: it is carried
+        # off to W2 first.
+        if C1 in w.robot and not heard_at(w, C1, CARRIED_TO[1]):
+            robot = run_robot_of_its_own(fresh=True, boot=4, start=CARRIED_TO[1])
+            if not until(w, lambda: heard_at(w, C1, CARRIED_TO[1]), BOOT_S):
+                failed.append(f"{C1} never heard at {CARRIED_TO[0]} on the way out: {at(w, C1)}")
             robot.kill()
             robot.wait()
         if heard is not None:
