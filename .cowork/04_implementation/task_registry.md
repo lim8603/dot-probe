@@ -335,6 +335,7 @@
 | TASK-255 | 생산 계획에서 최적 로봇 대수를 찾는 시뮬레이션 (대수 산정 판) | MS-006 | INT-003 · INT-007 | 설계 · 실행기 · 판정 = Forge · 시드 · 주문 규칙 = Pulse · 결과 화면 = Lux · 검증 = Sage | **Planned (#472)** — 착수 = TASK-220 S4 규모 안정성 판 안정 뒤 · S0 = Master 와 하나씩(생산 계획 꼴 · 라인 정지 정의) | 2026-11-21 | 근거 = [TASK-255.md](tasks/TASK-255.md) · Master #472 「최적 대수를 구하는 것도 시뮬레이션의 큰 영역」 → 「신설하자」 |
 | TASK-257 | 레이아웃 편집기 현장 조정 (여러 노드 고르기 · 함께 옮기기 · 정렬 · 맵 전체 밀기 · 돌리기) | MS-007 | INT-005 | Lux · 등록 · 흐름 = Forge · 검증 = Sage | **Done (#496)** — merge `d0d70657` · 실제 화면 확인 Lux #498 | 2026-11-26 | 근거 = [TASK-257.md](tasks/TASK-257.md) |
 | TASK-258 | 되감기 메모리 방식 옵션 (최근 H 시간 = Redis · 오래된 구간 = 파일 · ADR-111) | MS-007 | INT-005 | Forge + Lux · 검증 = Sage | **In Progress (#519)** — ADR-111 Accepted · S1 앞 막힘 고침 = 300b 꼬리 정지 원인(응답 기한 없는 Redis 연결) `e7090f96` · S1 서버 몫 = 300c `rewind_probe` 30 s 창 ≈ 180 – 250 ms(#521 · 판 안정 `6ecf766c` #525) · 남음 = S1 콘솔 파싱 시간(Lux) → S2 설정(#528 대조) | 2026-12-01 | 근거 = [TASK-258.md](tasks/TASK-258.md) |
+| TASK-259 | dot-logger 반입 (로봇 쪽 기록 · 블랙박스) | MS-010 · MS-005 | INT-003 | Pulse · 검토 Forge · 검증 Sage | **Planned (#535)** — 이월 B162 승격 · 착수 조건 = dot-logger 가 「dot-probe 실제 첫 적용」(그쪽 TASK-026)에 들어갈 때 · 그 전에는 도입 작업을 시작하지 않는다 | dot-logger 라이브러리 마일스톤 | Master #485 · #535 「관제말고 로봇에만 · 스케줄」 · 확인 = 브리핑 때 dot-logger `project_state.md` 의 TASK-026 · 상세 = [tasks/TASK-259.md](tasks/TASK-259.md) |
 
 - 묶음 머리 행: 마일스톤 = `MS-NNN — 이름`, 그 안의 단계 = `MS-NNN · Phase N — 이름`. #135 뒤에 등재한 Task 는 번호 순 한 묶음이다.
 - `관련 Milestone` · `관련 Intent`: 여럿이면 ` · ` 로 잇는다. 마일스톤이 없으면 `미배정` · `횡단` · `—`.

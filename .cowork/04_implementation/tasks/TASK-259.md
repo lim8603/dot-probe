@@ -1,0 +1,37 @@
+# TASK-259 — dot-logger 반입 (로봇 쪽 기록 · 블랙박스)
+
+| 항목 | 값 |
+|---|---|
+| 상태 | **Planned (#535)** — 이월 B162 승격 · 착수 조건 = dot-logger 가 「dot-probe 실제 첫 적용」(그쪽 TASK-026)에 들어갈 때 · 그 전에는 도입 작업을 시작하지 않는다 |
+| Milestone | MS-010 Device & Attachment Framework 후속 · MS-005 |
+| Intent | INT-003 |
+| 담당 | Pulse(로봇 · 런타임 · 시뮬레이터) · 포트 개정 검토 = Forge · 검증 = Sage |
+| 근거 | Master #485 결정(로봇 쪽에 반입 · 릴리즈 뒤 · Probe 는 InfluxDB 를 따로 만들지 않고 기다림) · Master #535 「dot-logger 가 완성되는대로 우리 프로젝트에 붙일 생각 · 관제말고 로봇에만 · 스케줄을 잡자」 |
+| 연결 | 이월 B162(원문) · ADR-006 §7 · ADR-016 · ADR-078 · ADR-041 · `ports/probe-recording` · `core/probe-runtime` `log_queue.rs` · `servers/robot` · `servers/robot-sim` · dot-logger 저장소 `D:\GitHub\lim8603\dot-logger`(그쪽 TASK-026 「dot-probe 실제 첫 적용과 화면 연동」) |
+
+## 1. 왜
+
+로봇 한 대 한 대에는 관제의 원장 · Redis 같은 복원 수단이 없다. 로봇이 운영 중에 낸 데이터(제어 · 안전 루프 기록 · 사건 · 일반 로그)를 로봇 자신이 남겨야 한다. 지금은 수명 카운터(`robot.sqlite` · TASK-207)만 로봇 데이터 디렉터리에 남고, 시뮬레이터는 모든 가상 로봇의 로그를 한 파일(`robot-sim.log`)에 섞는다. 이 기록을 Master 의 로거(dot-logger)로 세운다. 관제에는 붙이지 않는다(관제는 원장 · 녹화기 ADR-042 로 복원한다).
+
+## 2. 착수 조건 · 확인 방법
+
+- **조건** = dot-logger 의 라이브러리 마일스톤이 끝나고 그쪽 TASK-026(dot-probe 실제 첫 적용)이 착수될 때. 태그만으로는 아니다 — v0.1.0(11/22) · v0.1.1(11/28) 은 미리보기이고, 그쪽 원장이 TASK-026 을 「프로젝트 마지막 단계」로 둔다.
+- **확인** = Forge 가 브리핑 때 dot-logger `project_state.md` 의 활성 Milestone 과 TASK-026 상태 칸을 읽는다(읽기만 · 그 저장소는 Master 작업 중). 착수 신호가 보이면 그 세션에서 Master 에게 한 줄로 알리고 Pulse 의 다음 조각으로 넣는다.
+- 이 Task 와 dot-logger TASK-026 은 같은 일의 두 쪽이다. 그쪽의 첫 실패 조건(「실제 앱에서 logger off/on 동일 제어 시나리오 · record → query → replay → 관측 조절」)을 S5 판정에 그대로 쓴다.
+
+## 3. 조각 (착수 때 다시 대조)
+
+| S | 무엇 | 몫 |
+|---|---|---|
+| S0 | 설계 — 채널 · 주기 · 하루 기록량(SSD 마모) · 사건 창 조건 · 전원 경보 때 비상 flush · RT 경계(RT 스레드의 드문 글줄은 `log_queue.rs` 유지 · RT 사건은 타입 정해진 레코드 · `tracing` 어댑터는 일반 스레드만) · `probe-recording` 포트 개정 범위(ADR-006 §7 · ADR-016) · ADR-078 개정 범위 · 원격 gRPC 서버는 처음 끔(ADR-041) · **시뮬레이터 한 프로세스 N 대에서 로봇마다 기록을 어떻게 가르는가**(로봇마다 로거 · 로봇 데이터 디렉터리 아래) · CON-004(로봇마다 로컬 InfluxDB) 재검토 근거 → Master 결정 감은 하나씩 | Pulse · 검토 Forge |
+| S1 | `probe-recording` 포트 뒤 dot-logger 어댑터 + 일반 스레드 `tracing` 어댑터 | Pulse |
+| S2 | 블랙박스 — 제어 · 안전 루프 기록을 MCAP 링 + 사건 창 · 전원 경보 비상 flush | Pulse |
+| S3 | InfluxDB = dot-logger 를 통해 낮은 주기 숫자 채널만(MCAP = 진실 · InfluxDB = 잃어도 되는 보기) · 연결 전인 `probe-recording-influxdb` 접기 | Pulse · Forge |
+| S4 | 시뮬레이터 적용 — 가상 로봇마다 자기 기록(`<시뮬레이터 데이터>/<로봇 id>/` · TASK-210 D10 과 같은 자리) | Pulse |
+| S5 | RT PC 측정 — logger off/on 같은 제어 시나리오의 지연 영향 · 하루 기록량 실측 · record → query → replay | Pulse |
+| S6 | 관제는 나중에 읽는 쪽만 — 되감기 재생기로 로봇 사건 창(별도 판단 · 관제 녹화기 ADR-042 그대로) | 뒤 |
+
+## 4. 지켜 둘 것
+
+- 의존성 버전(rtrb · tonic · prost · tokio · tracing)은 Probe 와 같게. Redis 직출력은 Probe 소비자 없음(쓰지 않음).
+- RT PC 의 dot-logger 저장소는 Master 작업 중이니 읽기만 한다. RT 측정 중에는 같은 target 으로 빌드하지 않는다.
