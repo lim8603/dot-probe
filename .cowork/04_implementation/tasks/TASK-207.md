@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#435)** — S0 · S1 · S2(a – e) Done(merge `57778cdf` · `a5a0649b` · `25f5373f`) · S3 Done #349(merge `fad42d55`) · **S4 관제 사본 Done #435 `b692a297`**(원장 `robot_counters`) · 남음 = S5 Solution 사본 · S6 콘솔 · S8 실기 드릴 |
+| 상태 | **In Progress (#435)** — S0 · S1 · S2(a – e) Done(merge `57778cdf` · `a5a0649b` · `25f5373f`) · S3 Done #349(merge `fad42d55`) · **S4 관제 사본 Done #435 `b692a297`**(원장 `robot_counters`) · **S5a 읽기 경로 Done #535 `f8b01826`** · 남음 = S5b – S5d(§7) · S6 콘솔 · S8 실기 드릴 |
 | 담당 | Forge + Lux + Sage · 로봇 쪽 = Pulse |
 | Milestone | MS-010 · MS-005 |
 | Intent | INT-003 |
@@ -42,7 +42,7 @@
 | S2e | ✅ **Done (merge `25f5373f`)** — 부품 작동 횟수(ADR-091 D2) — 브레이크 체결 · 주 / 충전 컨택터 닫힘 · 키 = 장치 설정 이름(필드버스 슬레이브는 조립 때 이름) · 프로세스가 붙인 장치 이름을 기억하도록 배선 · **구현 #297 Pulse `e830adc4` · `59641034`(merge 대기)**: 체결 = 「모두 풀림 → 아님」 · 닫힘 = 「닫히지 않음 → 닫힘」 — 두 프레임이 본 전이만(첫 프레임 전 · 공백을 건넌 상태는 추측하지 않음) · 항목 = 부품 키 아래 `engagements` · `main_closes` · `charge_closes` · 필드버스 슬레이브 = 슬레이브의 `device_id()` | Pulse | 시뮬에서 증가 — 브레이크 = 프로세스 시험 · 충전 컨택터 = 충전 드릴(커밋된 값) |
 | S3 | 계약 — conduit 별도 메시지 `RobotCounters`(접속 때 + 바뀌면 최대 N분마다) + `RobotState.counters_revision` 한 칸 · 보고 없는 로봇 = 0 이 아니라 「보고 없음」 | 메인 + Pulse | ✅ Done #349(Pulse `0e7b953a` · merge `fad42d55`) — 잎 `counters` retained `RobotCounters{robot_id, head}` · `CounterChainRow{seq, kind, body, hash}` · 몸통 `CountersBody{seq, prev_hash, robot_id, taken_ms, robot, parts}` 바이트의 SHA-256 = hash · `RobotState.counters_revision` = 21(보고 없음 ≠ 0) · 10 분 · 접속 · 멈춤 · 관제 허브는 모르는 잎을 버림(섞인 버전 안전) · 게이트 = RT PC 로봇 2,037 · Windows 워크스페이스 4,446 / 0 · merge 뒤 conduit 67 / 0 |
 | S4 | ✅ **Done (#435 `b692a297`)** — 관제 사본 = 원장 `robot_counters`(로봇마다 최신 행 · 보존 정리 대상에서 뺌) · 조회 | 메인 | 승격 드릴에서 유지 |
-| S5 | Solution 사본(`serial_number` 키) · 조회 · 초기화 · 이관(감사) — 범위는 Q1 · Q3 답 · #292 Pulse 참고 = 「한 번도 센 적 없음」은 「보고한 사슬 행이 없음」(`StoredCounters::never_reported` — 새 PC 는 관제에 닿기 전에 기동부터 센다) → **복구 = 사본 + 로컬 값 · 사슬은 사본의 머리에서 잇는다**(보고 안 한 값은 사본이 없어 이중으로 세지 않는다) | 메인 | 통합 스위트 |
+| S5 | Solution 사본(**키 = `robot_instances.id`** · ADR-091 D5 · #535 정정 — 처음 초안은 `serial_number`) · **조각 = §7(S5a – S5d · #535)** · 조회 · 초기화 · 이관(감사) — 범위는 Q1 · Q3 답 · #292 Pulse 참고 = 「한 번도 센 적 없음」은 「보고한 사슬 행이 없음」(`StoredCounters::never_reported` — 새 PC 는 관제에 닿기 전에 기동부터 센다) → **복구 = 사본 + 로컬 값 · 사슬은 사본의 머리에서 잇는다**(보고 안 한 값은 사본이 없어 이중으로 세지 않는다) | 메인 | 통합 스위트 |
 | S6 | 콘솔 — 로봇 상세 누적 칸(디자인 요청) | 메인 | vitest · e2e |
 | S7 | 부품 수명 KPI(§6-1 `HealthGrade` 재정의 · 부품 축 · SoH) = **별도 Task 로 분리 권고** | — | — |
 | S8 | 실기 드릴 — 재부팅 · 재설치 · 관제 승격 · 현장 이동 모사 | Pulse + 메인 | 드릴 기록 |
@@ -151,3 +151,25 @@ ADR 이 기댈 사실과, 사실만으로는 정할 수 없어 ADR 이 정할 �
 | i | 해시 사슬 · 보고 | 사슬 행이 아니다(사슬 = 보고 · 교체 · 기준점 · D4) · 관제 · Solution 으로 올리는 길은 S2d 밖(S3 이후 · B93 화면의 재료) | 범위 |
 
 구현 = #297 `43522d0e`(포트 · SQLite v2) · `29b31302`(측정기 seqlock) · `a6acb643`(표본기 · 기록기 · 기동 닫기 · 충전 드릴). 시험: 경계(60 s 안 끊김 = 한 번 · 넘으면 둘 — S2b 횟수와 같은 수) · 열린 충전의 커밋과 다음 기동의 닫기 · 상한 넘김 · v1 → v2 → v1 열기 · 시뮬 BMS 로 충전 한 번이 기록되는 프로세스 시험.
+
+## 7. S5 조각 (#535 · 근거 = ADR-091 D5 · 기존 경로 조사 = 세션 로그 #535)
+
+**이미 있는 것(연결)**: 관제 원장 `ledger.robot_counters`(로봇마다 최신 행) · `Ledger::robot_counters()`(부르는 곳 = 시험뿐) · 로봇 저장소 `SqliteStore::replace_part` · `set_baseline` · `chain_after` · `CounterBook::began_unreported()`(부르는 곳 = 시험뿐) · Solution 의 관제 rpc 주기 작업기 선례 `override_delivery::run` · `audit::record` · `MIN_DEVELOPER`. 로봇 ↔ Solution 대응 = `RobotConfig.robot_id` = `robot_instances.id` = 로봇 `ROBOT_ID`(serial 변환 없음).
+
+**관제는 사슬을 대조하지 않는다** — `record_robot_counters` 는 같은 (seq, hash) 만 거르고 순번이 낮아도 받는다(문서 = 「judging that is the Solution's」). 해시 · `prev_hash` 연결 · 줄어든 값 거절(예외 = 교체 · 기준점 · 복구) · 순번 빈 구간은 모두 Solution 몫이다. 관제가 최신 행만 들고 있으므로 빈 구간은 흔하다(행이 연달아 오면) → 빈 구간 요청은 대조의 일부.
+
+| 조각 | 무엇 | 몫 | 로봇 · conduit 계약 변경 |
+|---|---|---|---|
+| **S5a** ✅ #535 `b1f77175` · `97336f5a` · merge `f8b01826` | 읽기 경로 끝까지 — `FleetService` 에 counters 조회 rpc(`Ledger::robot_counters` 감쌈 · 로봇마다 최신 행) · Solution 마이그레이션(받은 사슬 행 + 해석한 값 + 검증 상태) · pull 작업기(`override_delivery` 모양 · 기동 때 + 주기) · 대조(해시 · 본문 `seq` · `robot_id` 일치 · `prev_hash` · 줄어든 값) · 조회 API `GET /robot-instances/{id}/counters`(보고 없음 ≠ 0 · 사슬 상태 `verified` / `unverified` / `mismatch`) · 빈 구간 = 「검증 안 됨」 표시만 | 메인 | 없음 |
+| S5b | 명령 그릇 — conduit counters 명령 잎 + 답 잎(Interrupt 모양 · 요청 id · 「로봇 SW 가 지원하지 않음」 · 「로봇 연결 없음」) · `RobotAnnounce` SW 기능 목록 칸 · 포트 메서드 · 관제 `ServerCommand` · 로봇 처리기 · 첫 명령 = 빈 구간 요청(`chain_after`) → S5a 의 「검증 안 됨」을 채움 | 계약 메인 · 로봇 Pulse | 있음 |
+| S5c | 부품 교체 · 출고 기준점 명령 — 로봇 `replace_part` · `set_baseline` 연결 · Solution 콘솔 API · 감사(같은 트랜잭션) · 기준점 = Developer | 메인 · Pulse | S5b 그릇 위 |
+| S5d | 빈 저장소 복구 — 로봇 저장소에 사본을 넣는 메서드(새로) · 관문 = `began_unreported` · 넣은 이력 감사 | 메인 · Pulse | S5b 그릇 위 |
+
+순서 근거: ① S5a 는 로봇 · 계약을 건드리지 않아 Pulse 일정과 겹치지 않고 Lux S6 이 바로 붙는다 ② 명령 넷은 세 프로세스와 계약을 함께 바꾸므로 그릇을 한 번에 정하고 가장 위험이 낮은 읽기 명령(빈 구간)으로 먼저 검증한다 ③ 복구는 덮어쓰기 금지 판정이 틀리면 되돌릴 수 없어 마지막.
+
+**S5a 에서 정할 것**: 본문 해석 — `CountersBody` 는 conduit crate 의 `pb` 에 있고 Solution 은 그 crate 에 기대지 않는다 → rpc 응답에 원문 bytes 와 해석한 값을 함께 싣는다(관제가 이미 conduit 에 기댐 · Solution 은 해시를 원문 bytes 로 대조) 쪽을 먼저 본다. 화면 최소 모양 = `{ robot_instance_id, serial_number, reported: false | { seq, kind, taken_ms, received_at }, chain, baseline, robot: [ { item, unit, source, value, since_baseline } ], parts: [ { name, serial, values } ] }` · 교체 이력 · 사슬 행 목록은 따로 `…/counters/history`(S5c).
+
+**S5a 결과 (#535)** — 관제 `FleetService.ListRobotCounters`(세션 검사 없음 · `Ledger::robots_counters` · 원장별 답 = 행 목록 / `Volatile` 빈 목록 / 연결 전 `UNAVAILABLE`) · `fleet.proto` 에 `CountersBody` · `CounterValue` · `PartCounters`(conduit 와 wire 같음 · 관제 시험이 지킴) · Solution 마이그레이션 `0009_robot_counters.sql`(받은 행 `robot_counter_rows` · 사본 머리 `robot_counters` · 키 = `robot_instances.id` · 로봇을 지우면 함께 지워짐 — 정본은 로봇에 남음) · `robot_counters.rs` 대조 `judge`(해시 · 본문 해석 · 본문 seq · robot_id · 첫 행 = seq 1 + 빈 prev_hash 면 verified · 이어진 행 prev_hash · 빈 구간 = unverified · seq 되감김 = `chain_restarted` · 줄어든 값 = 이어진 행에서만) · 상태는 나빠지는 쪽으로만(사람 조치 = S5c · S5d) · 사유 = 처음 것 · pull 작업기(Running 솔루션마다 · 기동 + 주기) · `GET /robot-instances/{id}/counters`(모든 역할 · 받은 행 없음 = `chain: null` · `reported: false`).
+- 정한 것: 줄어든 값 규칙 = 로봇 값은 어떤 행에서도 줄면 안 됨 · `part_replaced` 행은 부품 하나만 모든 값 0 으로 허용(**가정** — 로봇이 교체 행 본문을 어떻게 만들지는 S5c 에서 Pulse 와 정함) · 같은 행 반복 = 한 번만 기록(유일 인덱스) · 동시 반입 = 로봇별 advisory lock.
+- 게이트(Windows): fmt · clippy 관제 · Solution 두 벌씩 · 관제 1,443 / 0 · Solution 714 / 0 · 클라이언트 tsc 셋 · 메인 = `test_support_gate` + `robot_counters` `--features test-support` 14 / 0 · 변이 7 건 모두 잡힘. 미확인 = 실제 관제 ↔ 로봇 왕복 · `pull()` 의 솔루션 고르기(시험은 `pull_fleet` 부터) · WSL 게이트(마감 때).
+- `Cargo.lock` = 관제 dev-dependency `prost` 간선 한 줄(새 크레이트 · 버전 없음) → CI 를 앞당기지 않음(12/15 정기가 덮음).

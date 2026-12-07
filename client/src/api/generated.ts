@@ -430,6 +430,18 @@ export interface components {
             /** @description `Start`, `Stop` or `Restart`. */
             verb: string;
         };
+        /** @description One counter as the robot names it. */
+        CounterValue: {
+            item: string;
+            /**
+             * @description What produced the value: a distance counted from the commanded speed is
+             *     not one an encoder measured.
+             */
+            source: string;
+            unit: string;
+            /** Format: double */
+            value: number;
+        };
         /** @description Body of a new pair. */
         CreateFleetPair: {
             backup_host: string;
@@ -1408,6 +1420,15 @@ export interface components {
             id: string;
             name: string;
         };
+        /**
+         * @description The counters of one part now fitted, under its configured name and its
+         *     serial where the device gives one.
+         */
+        PartCounters: {
+            name: string;
+            serial?: string | null;
+            values: components["schemas"]["CounterValue"][];
+        };
         Payload: {
             /**
              * Format: int32
@@ -1888,6 +1909,37 @@ export interface components {
          * @enum {string}
          */
         ReleaseOs: "linux" | "windows" | "macos";
+        /** @description Whether a robot's counters have been received. */
+        Reported: boolean | components["schemas"]["ReportedRow"];
+        /** @description The last row Solution took in for a robot. */
+        ReportedRow: {
+            /**
+             * Format: date-time
+             * @description When the fleet kept the row, by the fleet's clock.
+             */
+            fleet_received_at: string;
+            /**
+             * @description `report`, `part_replaced`, `baseline`, or `kind_<n>` for a kind this
+             *     server does not know.
+             */
+            kind: string;
+            /**
+             * Format: date-time
+             * @description When this server took it in.
+             */
+            received_at: string;
+            /**
+             * Format: int64
+             * @description The row's number in the robot's chain.
+             */
+            seq: number;
+            /**
+             * Format: int64
+             * @description The robot's wall clock when the values were taken, Unix ms. A record
+             *     only: the robot's clock is not this server's.
+             */
+            taken_ms: number;
+        };
         /**
          * @description Body of `POST /maps/{map_id}/versions/{version_id}/republish`: the same
          *     stored source under a new CRS. This is what "calibrate only" means for a
@@ -1915,6 +1967,32 @@ export interface components {
             batteries: string[];
             comms: string[];
             kinds: components["schemas"]["RobotKindEntry"][];
+        };
+        /** @description One robot's lifetime counters as this server holds them. */
+        RobotCountersView: {
+            /**
+             * @description `verified`, `unverified` or `mismatch`; `null` while nothing has been
+             *     received.
+             */
+            chain?: string | null;
+            /**
+             * @description Why the chain is a mismatch, while it is: `hash`, `body_unreadable`,
+             *     `seq_differs`, `robot_differs`, `prev_hash`, `chain_restarted` or
+             *     `decreased`.
+             */
+            mismatch_reason?: string | null;
+            /** @description The counters of each part fitted, as of the reported row. */
+            parts: components["schemas"]["PartCounters"][];
+            /**
+             * @description `false` until a row is taken in. A robot that never reported has no
+             *     counters, which is not the same as counting zero.
+             */
+            reported: components["schemas"]["Reported"];
+            /** @description The robot's own counters, as of the reported row. */
+            robot: components["schemas"]["CounterValue"][];
+            /** Format: uuid */
+            robot_instance_id: string;
+            serial_number: string;
         };
         /**
          * @description Kind family: the axis that instance fields and drive options follow.

@@ -804,6 +804,32 @@
           }
         }
       },
+      "CounterValue": {
+        "type": "object",
+        "description": "One counter as the robot names it.",
+        "required": [
+          "item",
+          "unit",
+          "source",
+          "value"
+        ],
+        "properties": {
+          "item": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string",
+            "description": "What produced the value: a distance counted from the commanded speed is\nnot one an encoder measured."
+          },
+          "unit": {
+            "type": "string"
+          },
+          "value": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
       "CreateFleetPair": {
         "type": "object",
         "description": "Body of a new pair.",
@@ -2583,6 +2609,31 @@
           }
         }
       },
+      "PartCounters": {
+        "type": "object",
+        "description": "The counters of one part now fitted, under its configured name and its\nserial where the device gives one.",
+        "required": [
+          "name",
+          "values"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "serial": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "values": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CounterValue"
+            }
+          }
+        }
+      },
       "Payload": {
         "type": "object",
         "required": [
@@ -3572,6 +3623,55 @@
           "macos"
         ]
       },
+      "Reported": {
+        "oneOf": [
+          {
+            "type": "boolean",
+            "description": "Always `false`: no row has been taken in. Not the same as zero."
+          },
+          {
+            "$ref": "#/components/schemas/ReportedRow"
+          }
+        ],
+        "description": "Whether a robot's counters have been received."
+      },
+      "ReportedRow": {
+        "type": "object",
+        "description": "The last row Solution took in for a robot.",
+        "required": [
+          "seq",
+          "kind",
+          "taken_ms",
+          "fleet_received_at",
+          "received_at"
+        ],
+        "properties": {
+          "fleet_received_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the fleet kept the row, by the fleet's clock."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`report`, `part_replaced`, `baseline`, or `kind_<n>` for a kind this\nserver does not know."
+          },
+          "received_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When this server took it in."
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The row's number in the robot's chain."
+          },
+          "taken_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The robot's wall clock when the values were taken, Unix ms. A record\nonly: the robot's clock is not this server's."
+          }
+        }
+      },
       "RepublishVersion": {
         "type": "object",
         "description": "Body of `POST /maps/{map_id}/versions/{version_id}/republish`: the same\nstored source under a new CRS. This is what \"calibrate only\" means for a\npicture, and the cheap way to re-place a drawing without touching its\nsegments.",
@@ -3639,6 +3739,58 @@
             "items": {
               "$ref": "#/components/schemas/RobotKindEntry"
             }
+          }
+        }
+      },
+      "RobotCountersView": {
+        "type": "object",
+        "description": "One robot's lifetime counters as this server holds them.",
+        "required": [
+          "robot_instance_id",
+          "serial_number",
+          "reported",
+          "robot",
+          "parts"
+        ],
+        "properties": {
+          "chain": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`verified`, `unverified` or `mismatch`; `null` while nothing has been\nreceived."
+          },
+          "mismatch_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the chain is a mismatch, while it is: `hash`, `body_unreadable`,\n`seq_differs`, `robot_differs`, `prev_hash`, `chain_restarted` or\n`decreased`."
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PartCounters"
+            },
+            "description": "The counters of each part fitted, as of the reported row."
+          },
+          "reported": {
+            "$ref": "#/components/schemas/Reported",
+            "description": "`false` until a row is taken in. A robot that never reported has no\ncounters, which is not the same as counting zero."
+          },
+          "robot": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CounterValue"
+            },
+            "description": "The robot's own counters, as of the reported row."
+          },
+          "robot_instance_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "serial_number": {
+            "type": "string"
           }
         }
       },

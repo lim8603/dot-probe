@@ -1,0 +1,245 @@
+//! Each robot's lifetime counters (ADR-091): read from a fleet, checked against
+//! the robot's chain, kept, and served at `GET /robot-instances/{id}/counters`.
+//!
+//! The fleet is a stand-in that holds the rows a robot would have sent; the
+//! rows are built the way the robot builds them, a counters body and its
+//! SHA-256.
+//!
+//! ```bash
+//! export TEST_DATABASE_URL=postgresql://probe:probe@localhost:5432/probe_solution_test
+//! cargo test -p probe-solution-server --test robot_counters
+//! ```
+// Integration-test binary: a panic in a fixture helper *is* this suite failing.
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
+use axum::http::StatusCode;
+use probe_proto::fleet as pb;
+use probe_solution_server::robot_counters::pull_fleet;
+use prost::Message as _;
+use serde_json::{Value, json};
+use sha2::{Digest as _, Sha256};
+use uuid::Uuid;
+
+mod common;
+use common::{Fixture, Opts, fixture, name, request, role_token, send};
+
+/// One robot instance of a fresh model; returns its id and serial.
+async fn seed_robot(fx: &Fixture) -> (Uuid, String) {
+    let model: Uuid = sqlx::query_scalar(
+        "INSERT INTO robot_models (name, robot_type) VALUES ($1, 'amr') RETURNING id",
+    )
+    .bind(name("model"))
+    .fetch_one(&fx.pool)
+    .await
+    .expect("seed robot model");
+    let serial = name("amr");
+    let id = sqlx::query_scalar(
+        "INSERT INTO robot_instances (model_id, serial_number) VALUES ($1, $2) RETURNING id",
+    )
+    .bind(model)
+    .bind(&serial)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("seed robot instance");
+    (id, serial)
+}
+
+/// A chain row for `robot` the way the robot builds it, with an odometer of
+/// `odometer` metres and a lift of `strokes`.
+fn chain_row(
+    robot: Uuid,
+    seq: u64,
+    prev_hash: &[u8],
+    odometer: f64,
+    strokes: f64,
+) -> pb::RobotCountersRow {
+    let value = |item: &str, value: f64, unit: &str| pb::CounterValue {
+        item: item.to_owned(),
+        value,
+        unit: unit.to_owned(),
+        source: "robot".to_owned(),
+    };
+    let body = pb::CountersBody {
+        seq,
+        prev_hash: prev_hash.to_vec(),
+        robot_id: robot.to_string(),
+        taken_ms: 1_765_000_000_000,
+        robot: vec![value("odometer", odometer, "m")],
+        parts: vec![pb::PartCounters {
+            name: "lift".to_owned(),
+            serial: None,
+            values: vec![value("strokes", strokes, "count")],
+        }],
+    }
+    .encode_to_vec();
+    pb::RobotCountersRow {
+        robot_id: robot.to_string(),
+        seq,
+        kind: "report".to_owned(),
+        hash: Sha256::digest(&body).to_vec(),
+        body,
+        fleet_received_at_ms: 1_765_000_000_500,
+    }
+}
+
+async fn counters_of(fx: &Fixture, robot: Uuid) -> Value {
+    let (status, body) = send(
+        &fx.app,
+        "GET",
+        &format!("/api/v1/robot-instances/{robot}/counters"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {body}");
+    body
+}
+
+async fn rows_kept(fx: &Fixture, robot: Uuid) -> Vec<(i64, String, Option<String>)> {
+    sqlx::query_as(
+        "SELECT seq, verdict, reason FROM robot_counter_rows
+          WHERE robot_instance_id = $1 ORDER BY id",
+    )
+    .bind(robot)
+    .fetch_all(&fx.pool)
+    .await
+    .expect("rows kept")
+}
+
+#[tokio::test]
+async fn a_robot_that_never_reported_has_no_counters_not_zero() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, serial) = seed_robot(&fx).await;
+    let body = counters_of(&fx, robot).await;
+    assert_eq!(
+        body,
+        json!({
+            "robot_instance_id": robot,
+            "serial_number": serial,
+            "reported": false,
+            "chain": null,
+            "mismatch_reason": null,
+            "robot": [],
+            "parts": [],
+        })
+    );
+
+    // Every signed-in role reads it; an unknown robot is not found.
+    let operator = role_token(&fx, "counters-operator", "Operator").await;
+    let reply = request(
+        &fx.app,
+        "GET",
+        &format!("/api/v1/robot-instances/{robot}/counters"),
+        None,
+        Opts {
+            token: Some(&operator),
+            ..Opts::default()
+        },
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::OK);
+    let (status, _) = send(
+        &fx.app,
+        "GET",
+        &format!("/api/v1/robot-instances/{}/counters", Uuid::new_v4()),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn rows_pulled_from_the_fleet_are_checked_and_kept() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, _) = seed_robot(&fx).await;
+    let (fleet, url) = common::stand_in_fleet::spawn_fleet().await;
+
+    // The chain's first row: verified, and its values are the robot's.
+    let first = chain_row(robot, 1, &[0; 32], 120.5, 7.0);
+    fleet.hold_counters(vec![first.clone()]);
+    assert_eq!(pull_fleet(&fx.pool, &url, &[robot]).await, Ok(1));
+    let body = counters_of(&fx, robot).await;
+    assert_eq!(body["chain"], "verified");
+    assert_eq!(body["mismatch_reason"], Value::Null);
+    assert_eq!(body["reported"]["seq"], 1);
+    assert_eq!(body["reported"]["kind"], "report");
+    assert_eq!(body["reported"]["taken_ms"], 1_765_000_000_000_i64);
+    assert_eq!(
+        body["reported"]["fleet_received_at"],
+        "2025-12-06T05:46:40.500Z"
+    );
+    assert!(body["reported"]["received_at"].is_string());
+    assert_eq!(
+        body["robot"],
+        json!([{ "item": "odometer", "unit": "m", "source": "robot", "value": 120.5 }])
+    );
+    assert_eq!(
+        body["parts"],
+        json!([{ "name": "lift", "serial": null,
+                 "values": [{ "item": "strokes", "unit": "count", "source": "robot", "value": 7.0 }] }])
+    );
+
+    // The fleet still holds the same row: nothing changes.
+    assert_eq!(pull_fleet(&fx.pool, &url, &[robot]).await, Ok(0));
+
+    // Rows 2 and 3 went past while nobody read the fleet: row 4 is taken in,
+    // and the chain is no longer verified.
+    let fourth = chain_row(robot, 4, &[4; 32], 130.0, 9.0);
+    fleet.hold_counters(vec![fourth.clone()]);
+    assert_eq!(pull_fleet(&fx.pool, &url, &[robot]).await, Ok(1));
+    let body = counters_of(&fx, robot).await;
+    assert_eq!(
+        (body["chain"].clone(), body["reported"]["seq"].clone()),
+        (json!("unverified"), json!(4))
+    );
+    assert_eq!(body["robot"][0]["value"], 130.0);
+
+    // A row whose hash is not its body's is refused: the values stay.
+    let mut tampered = chain_row(robot, 5, &fourth.hash, 999.0, 9.0);
+    tampered.hash[0] ^= 1;
+    fleet.hold_counters(vec![tampered]);
+    assert_eq!(pull_fleet(&fx.pool, &url, &[robot]).await, Ok(1));
+    let body = counters_of(&fx, robot).await;
+    assert_eq!(body["chain"], "mismatch");
+    assert_eq!(body["mismatch_reason"], "hash");
+    assert_eq!(body["reported"]["seq"], 4);
+    assert_eq!(body["robot"][0]["value"], 130.0);
+
+    // A good row after it is taken in, but the mismatch stays for a person.
+    let fifth = chain_row(robot, 5, &fourth.hash, 131.0, 9.0);
+    fleet.hold_counters(vec![fifth]);
+    assert_eq!(pull_fleet(&fx.pool, &url, &[robot]).await, Ok(1));
+    let body = counters_of(&fx, robot).await;
+    assert_eq!(
+        (body["chain"].clone(), body["mismatch_reason"].clone()),
+        (json!("mismatch"), json!("hash"))
+    );
+    assert_eq!(body["reported"]["seq"], 5);
+
+    assert_eq!(
+        rows_kept(&fx, robot).await,
+        vec![
+            (1, "verified".to_owned(), None),
+            (4, "unverified".to_owned(), None),
+            (5, "mismatch".to_owned(), Some("hash".to_owned())),
+            (5, "verified".to_owned(), None),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_fleet_older_than_the_call_keeps_nothing() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, _) = seed_robot(&fx).await;
+    let (_fleet, url) = common::stand_in_fleet::spawn_fleet().await;
+    let refused = pull_fleet(&fx.pool, &url, &[robot])
+        .await
+        .expect_err("unimplemented");
+    assert!(refused.contains("Unimplemented"), "{refused}");
+    assert_eq!(counters_of(&fx, robot).await["reported"], false);
+}
