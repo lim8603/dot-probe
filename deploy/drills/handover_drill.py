@@ -28,6 +28,18 @@ frames in Redis, its alarms, its order states), what the robot did once back:
                                    is lost on the way; once it hears again the
                                    fleet sends the pause again and the robot
                                    stands short of the first, and stays paused
+  --run 4  (4) put at a node       CONDUIT-02 is let on along the slow lane to
+                                   its dead end SDB1, and CONDUIT-01, a robot
+                                   server of its own off the network, comes
+                                   back standing at SDB1, as a robot carried
+                                   there while off: the fleet's drive shadow
+                                   reads it at the node on the way let on and
+                                   pauses CONDUIT-02, which stays paused while
+                                   CONDUIT-01 stands there, heard or not, with
+                                   no Resume sent it; carried off and heard
+                                   again at N1, CONDUIT-01 leaves the way
+                                   clear, and CONDUIT-02 is resumed once and
+                                   drives on to SDB1, not paused again
 
 Run 3 draws the live solution again with the seed's -ShadowDrill lanes, and
 however it ends draws it again without them, which gives back the layout found:
@@ -67,6 +79,17 @@ live layout as the seed draws it with -CurveDrill -WorkDone stay -DriveLimits:
 Should the two robots stand too near to leave the lanes after the scene, run 3
 starts the stack afresh, on an empty ledger and with these same robots, before it
 draws the layout back.
+
+Run 4 draws the lanes as run 3 does and leaves the first robot out of robot-sim,
+as run 2; the drill starts CONDUIT-01 itself, on an emptied data folder each
+time, where its model says it starts:
+
+  cargo build -p probe-robot-server --bin robot-serve
+  powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol -FirstRobotOutside -SwInstanceId <id>
+  python deploy/drills/handover_drill.py --run 4 --sw-instance-id <id>
+
+It holds CONDUIT-02 paused past the fleet's drive stall timeout, which must then
+be alarmed. CONDUIT-01 is left off the network at N1 when it ends.
 
 Exit 0 = every expectation held and the drill left nothing behind.
 """
@@ -151,6 +174,29 @@ RUN3_MODELS = "handover-pause.toml,handover-pause.toml"
 # How long the drill waits after the stack starts afresh before drawing the
 # layout, s: past the fleet's 60 s window for claiming its moves back.
 CLAIM_WINDOW_S = 75
+# Run 4: the slow lane's dead end CONDUIT-01 is put at, and N1, where it is
+# carried off to, each with where it stands, m.
+PUT_AT = ("SDB1", (3.0, 5.0))
+CARRIED_TO = ("N1", (14.0, 30.0))
+# How near SDB1 CONDUIT-02, under way on the slow lane past SDB0 (10, 1), is
+# when CONDUIT-01 is put there, m: well into the link to it, so the way to SDB1
+# was let on.
+PUT_WITHIN_M = 6.5
+# How near a reported pose must be to where a robot was started to read as heard
+# there, m: the simulated pose is exact.
+HEARD_AT_M = 0.1
+# How long a robot server is given to be heard standing ready, s.
+BOOT_S = 90
+# How long CONDUIT-02 stays held past the fleet's drive stall timeout, s: long
+# enough for the stall alarm to be read in a frame.
+PAST_STALL_S = 10
+# How long CONDUIT-01 stays off the network once its comms are lost, s.
+UNHEARD_S = 5
+# How long CONDUIT-02 is given to be resumed once the way is clear, s.
+RESUMED_WITHIN_S = 10
+# The most pauses the fleet may send a robot that holds still through one hold:
+# the first and one resent across a frame not yet showing it paused.
+PAUSES_HELD_MAX = 2
 
 
 def sql(query: str) -> list[list[str]]:
@@ -309,9 +355,11 @@ def settle_latch(w: World, latch: Latch) -> list[str]:
     return failed
 
 
-def run_robot_of_its_own(fresh: bool, boot: int) -> subprocess.Popen:
+def run_robot_of_its_own(fresh: bool, boot: int, start: tuple[float, float] | None = None) -> subprocess.Popen:
     """Starts CONDUIT-01 as a robot server on the stack's broker, its data folder
-    emptied first when `fresh`."""
+    emptied first when `fresh`, at `start` (x, y, m) when given, else where its
+    model starts it. Only a fresh robot starts where its model says: one started
+    on its data folder stands where it last stood."""
     if not ROBOT_SERVER.exists():
         sys.exit(f"FAIL: no {ROBOT_SERVER}: build it first (see the drill's notes)")
     data = SCRATCH / "data"
@@ -329,6 +377,13 @@ def run_robot_of_its_own(fresh: bool, boot: int) -> subprocess.Popen:
     })
     log = open(SCRATCH / f"robot-1-boot-{boot}.log", "w", encoding="utf-8")
     model = REPO / "deploy" / "robot-sim" / "handover-reboot.toml"
+    if start is not None:
+        text = model.read_text(encoding="utf-8")
+        line = "start = { x = 14.0, y = 30.0 }"
+        if line not in text:
+            sys.exit(f"FAIL: {model} no longer reads `{line}`: the drill cannot move its start")
+        model = SCRATCH / f"robot-1-boot-{boot}.toml"
+        model.write_text(text.replace(line, f"start = {{ x = {start[0]}, y = {start[1]} }}"), encoding="utf-8")
     return subprocess.Popen([str(ROBOT_SERVER), str(model)], env=env, stdout=log, stderr=subprocess.STDOUT)
 
 
@@ -665,13 +720,14 @@ def clear_lanes(w: World, sw_instance_id: str | None) -> list[str]:
     return failed
 
 
-def restart_stack(w: World, sw_instance_id: str | None) -> str | None:
-    """Starts the stack afresh on an empty ledger with run 3's robots, and waits
-    out the window in which the fleet claims back its moves, for a layout drawn
-    inside it is not stopped for in time; what failed."""
+def restart_stack(w: World, sw_instance_id: str | None, robots: tuple[str, ...] = ("-RobotModels", RUN3_MODELS)) -> str | None:
+    """Starts the stack afresh on an empty ledger with the robots `robots` asks
+    the stack script for, run 3's by default, and waits out the window in which
+    the fleet claims back its moves, for a layout drawn inside it is not stopped
+    for in time; what failed."""
     script = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
               str(REPO / "deploy" / "run-local-stack.ps1")]
-    start = ["-Conduit", "-Plaintext", "-NoPatrol", "-NoBuild", "-ResetLedger", "-RobotModels", RUN3_MODELS]
+    start = ["-Conduit", "-Plaintext", "-NoPatrol", "-NoBuild", "-ResetLedger", *robots]
     if sw_instance_id:
         start += ["-SwInstanceId", sw_instance_id]
     # The started stack inherits the script's output handles: read through a
@@ -811,6 +867,212 @@ def run_lost_pause(w: World, sw_instance_id: str | None) -> list[str]:
     return failed
 
 
+def judge_put_at_node(paused_before: bool, stood_after: float | None, *, let_go: int, moved: int,
+                      pauses_held: int, resumes_held: int, apart: float | None, alarmed: list[str],
+                      resumes_clear: int, resumed_after: float | None, pauses_after: int,
+                      reached: bool) -> list[str]:
+    """What failed in scene (4), a robot put at a node on a way already let on (ADR-103).
+
+    CONDUIT-02 must not stand paused before CONDUIT-01 is heard at SDB1
+    (`paused_before`), or the pause is not the node's doing. Then it stands
+    paused within PAUSED_WITHIN_S s (`stood_after`), and through the hold, while
+    CONDUIT-01 stands there heard and then unheard, it does not let the pause go
+    (`let_go`), does not move (`moved`), is sent no Resume (`resumes_held`) and
+    no more than PAUSES_HELD_MAX pauses (`pauses_held`), stands no nearer
+    CONDUIT-01 than APART_M (`apart`) and has an alarm standing on it once held
+    past the drive stall timeout (`alarmed`, the alarms on it then). Once
+    CONDUIT-01 is heard elsewhere, the fleet sends one Resume (`resumes_clear`)
+    within RESUMED_WITHIN_S s (`resumed_after`), no pause after it
+    (`pauses_after`), and CONDUIT-02 reaches SDB1 (`reached`).
+    """
+    failed = []
+    if paused_before:
+        failed.append(f"(4) {C2} stood paused before {C1} was put at {PUT_AT[0]}: the scene shows nothing")
+        return failed
+    if stood_after is None:
+        failed.append(f"(4) {C2} not standing paused within {PAUSED_WITHIN_S} s of {C1} heard at "
+                      f"{PUT_AT[0]}: the shadow did not read the robot at the node on the way let on")
+        return failed
+    if let_go:
+        by = f"the fleet sending Resume {resumes_held} times" if resumes_held else "with no Resume from the fleet"
+        failed.append(f"(4) {C2} let its pause go {let_go} times while {C1} stood at {PUT_AT[0]}, {by}")
+    elif resumes_held:
+        failed.append(f"(4) the fleet sent {C2} {resumes_held} Resumes while {C1} stood at {PUT_AT[0]}")
+    if moved:
+        failed.append(f"(4) {C2} moved in {moved} frames while {C1} stood at {PUT_AT[0]}")
+    if pauses_held > PAUSES_HELD_MAX:
+        failed.append(f"(4) the fleet sent {C2} {pauses_held} pauses through the hold, more than "
+                      f"{PAUSES_HELD_MAX}, holding still as it was")
+    if apart is not None and apart < APART_M:
+        failed.append(f"(4) {C2} stood {apart:.2f} m from {C1}, nearer than {APART_M} m")
+    if not alarmed:
+        failed.append(f"(4) {C2} held past the drive stall timeout with no alarm standing on it")
+    if resumes_clear != 1:
+        failed.append(f"(4) the fleet sent {C2} {resumes_clear} Resumes within {RESUMED_WITHIN_S} s of "
+                      f"the way clear, not one")
+    if resumed_after is None:
+        failed.append(f"(4) {C2} not under way again within {RESUMED_WITHIN_S} s of the way clear")
+    if pauses_after:
+        failed.append(f"(4) the fleet paused {C2} {pauses_after} times again after it let it go")
+    if not reached:
+        failed.append(f"(4) {C2} did not reach {PUT_AT[0]} once let go")
+    return failed
+
+
+def heard_at(w: World, serial: str, where: tuple[float, float]) -> bool:
+    return serial in w.robot and distance(at(w, serial), where) < HEARD_AT_M
+
+
+def run_put_at_node(w: World, sw_instance_id: str | None) -> list[str]:
+    found = world_hash()
+    failed: list[str] = []
+    orders: list[str] = []
+    drawn = False
+    heard = None
+    stall_s = float(http("GET", f"{FLEET_HTTP}/config/drive-stall", token())["timeout_s"])
+    robot = run_robot_of_its_own(fresh=True, boot=1, start=CARRIED_TO[1])
+    w.say(f"{C1} started as a robot server of its own at {CARRIED_TO[0]} (pid {robot.pid})")
+    try:
+        if not until(w, lambda: C1 in w.robot and idle(w, C1) and C2 in w.robot and idle(w, C2), BOOT_S):
+            return [f"(4) the robots never stood idle: {w.robot.get(C1)} {w.robot.get(C2)}"]
+        try:
+            heard = Interrupts(w.robot_id(C2))
+        except OSError as e:
+            return [f"(4) could not listen on the broker {BROKER}: {e}"]
+        drawn = True
+        failure = draw(True)
+        if failure:
+            return [failure]
+        w.say(f"layout drawn with the lanes: world {world_hash()[:8]}, {found[:8]} before")
+        robot.kill()
+        robot.wait()
+        if not until(w, lambda: COMMS_LOST in alarms_on(w, C1), 60):
+            return [f"(4) {C1} killed raised no {COMMS_LOST}: {alarms_on(w, C1)}"]
+        w.say(f"{C1} off the network at {CARRIED_TO[0]}")
+        orders.append(move(w, C2, PUT_AT[0]))
+        on_lane = lambda: at(w, C2)[0] < 9.9 and not stands(w, C2) \
+            and distance(at(w, C2), PUT_AT[1]) < PUT_WITHIN_M  # noqa: E731
+        if not until(w, on_lane, LANE_MOVE_S):
+            return [f"(4) {C2} never came under way within {PUT_WITHIN_M} m of {PUT_AT[0]}: {at(w, C2)}"]
+        robot = run_robot_of_its_own(fresh=True, boot=2, start=PUT_AT[1])
+        w.say(f"{C2} at ({at(w, C2)[0]:.2f}, {at(w, C2)[1]:.2f}): {C1} started again at {PUT_AT[0]} "
+              f"(pid {robot.pid})")
+        if not until(w, lambda: heard_at(w, C1, PUT_AT[1]), BOOT_S):
+            return [f"(4) {C1} never heard at {PUT_AT[0]}: {at(w, C1)}"]
+        put = time.monotonic()
+        paused_before = bool(w.robot[C2].get("paused")) and stands(w, C2)
+        w.say(f"{C1} heard at {PUT_AT[0]}, {C2} at ({at(w, C2)[0]:.2f}, {at(w, C2)[1]:.2f})")
+        first = stood_after = apart = None
+        let_go = moved = 0
+        was = False
+        alarmed: list[str] = []
+        unheard_at = None
+
+        def watch() -> None:
+            nonlocal first, stood_after, apart, let_go, moved, was
+            w.pump()
+            now = time.monotonic()
+            paused = bool(w.robot[C2].get("paused"))
+            if paused and first is None and stands(w, C2):
+                first, stood_after = now, now - put
+                w.say(f"{C2} paused {stood_after:.1f} s after {C1} was heard at {PUT_AT[0]}, "
+                      f"at ({at(w, C2)[0]:.2f}, {at(w, C2)[1]:.2f})")
+            elif first is not None and was and not paused:
+                let_go += 1
+                w.say(f"{C2} let its pause go at ({at(w, C2)[0]:.2f}, {at(w, C2)[1]:.2f})")
+            if first is not None and not stands(w, C2):
+                moved += 1
+            if first is not None:
+                gap = distance(at(w, C2), PUT_AT[1])
+                apart = gap if apart is None else min(apart, gap)
+            was = paused
+
+        while first is None and time.monotonic() < put + PAUSED_WITHIN_S:
+            watch()
+            time.sleep(0.05)
+        if not paused_before and first is not None:
+            while time.monotonic() < first + stall_s + PAST_STALL_S:
+                watch()
+                time.sleep(0.05)
+            alarmed = alarms_on(w, C2)
+            w.say(f"{C2} held {time.monotonic() - first:.0f} s, alarms on it {alarmed}")
+            robot.kill()
+            robot.wait()
+            w.say(f"{C1} killed standing at {PUT_AT[0]}")
+            deadline = time.monotonic() + 60
+            while time.monotonic() < deadline and COMMS_LOST not in alarms_on(w, C1):
+                watch()
+                time.sleep(0.05)
+            unheard_at = time.monotonic()
+            while time.monotonic() < unheard_at + UNHEARD_S:
+                watch()
+                time.sleep(0.05)
+            w.say(f"{C1} unheard at {PUT_AT[0]}: {alarms_on(w, C1)}")
+        held_until = time.monotonic()
+        pauses_held = heard.sent(PAUSE, put, held_until)
+        resumes_held = heard.sent(RESUME, put, held_until)
+        resumes_clear = pauses_after = 0
+        resumed_after = None
+        reached = False
+        if first is not None and not paused_before:
+            robot = run_robot_of_its_own(fresh=True, boot=3, start=CARRIED_TO[1])
+            w.say(f"{C1} started again at {CARRIED_TO[0]} (pid {robot.pid})")
+            if until(w, lambda: heard_at(w, C1, CARRIED_TO[1]), BOOT_S):
+                clear = time.monotonic()
+                w.say(f"{C1} heard at {CARRIED_TO[0]}: the way to {PUT_AT[0]} is clear")
+                if until(w, lambda: not stands(w, C2), RESUMED_WITHIN_S):
+                    resumed_after = time.monotonic() - clear
+                    w.say(f"{C2} under way {resumed_after:.1f} s after the way cleared")
+                resumes_clear = heard.sent(RESUME, clear, clear + RESUMED_WITHIN_S)
+                deadline = time.monotonic() + LANE_MOVE_S
+                while time.monotonic() < deadline:
+                    w.pump()
+                    state = grpc("GetOrderStatus", {"order_id": orders[0]}).get("state")
+                    if state in ENDED:
+                        reached = state == "ORDER_COMPLETED"
+                        break
+                    time.sleep(0.5)
+                pauses_after = heard.sent(PAUSE, clear, time.monotonic())
+            else:
+                failed.append(f"(4) {C1} never heard at {CARRIED_TO[0]}: {at(w, C1)}")
+        w.say(f"held: {pauses_held} pauses and {resumes_held} resumes sent, let go {let_go}, "
+              f"moved in {moved} frames, {apart} m apart at the nearest; clear: {resumes_clear} resumes, "
+              f"{pauses_after} pauses after, reached {reached}")
+        failed += judge_put_at_node(paused_before, stood_after, let_go=let_go, moved=moved,
+                                    pauses_held=pauses_held, resumes_held=resumes_held, apart=apart,
+                                    alarmed=alarmed, resumes_clear=resumes_clear,
+                                    resumed_after=resumed_after, pauses_after=pauses_after, reached=reached)
+    finally:
+        # Each step is tried whatever the one before did, the layout drawn back last.
+        try:
+            left = close(orders)
+            if left:
+                failed.append(f"an order still open a minute after the cancel: {left}")
+        except Exception as e:  # noqa: BLE001
+            failed.append(f"{C2}'s order closed: {e}")
+        if robot.poll() is None:
+            robot.kill()
+            robot.wait()
+        if heard is not None:
+            heard.stop(SCRATCH / "run4-interrupts.txt")
+        keep_logs("run4")
+        if drawn:
+            if not drive(w, C2, "W1", LANE_MOVE_S):
+                w.say(f"{C2} cannot leave the lanes from {at(w, C2)}: the stack starts afresh")
+                failure = restart_stack(w, sw_instance_id, ("-FirstRobotOutside",))
+                if failure:
+                    failed.append(failure)
+            failure = draw(False)
+            drawn_back = world_hash()
+            if failure:
+                failed.append(failure)
+            elif drawn_back != found:
+                failed.append(f"the layout drawn without the lanes reads world {drawn_back[:8]}, not {found[:8]} as found")
+            else:
+                w.say(f"layout drawn back without the lanes: world {drawn_back[:8]} as found")
+    return failed
+
+
 def alarms_on(w: World, serial: str) -> list[str]:
     """Every alarm standing on `serial`, by code."""
     robot = w.robot_id(serial) if serial in w.robot else None
@@ -825,14 +1087,15 @@ def held_missions() -> list[dict]:
 def main() -> int:
     sys.stdout.reconfigure(line_buffering=True)
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("--run", type=int, choices=(1, 2, 3), required=True)
+    parser.add_argument("--run", type=int, choices=(1, 2, 3, 4), required=True)
     parser.add_argument("--sw-instance-id", help="the fleet install the stack names, for its restart")
     args = parser.parse_args()
     SCRATCH.mkdir(parents=True, exist_ok=True)
     if held_missions():
         sys.exit("FAIL: a mission held from before: settle it, then run again")
     w = World(still_s=3600)
-    runs = {1: lambda: run_latched(w, args.sw_instance_id), 2: lambda: run_rebooted(w), 3: lambda: run_lost_pause(w, args.sw_instance_id)}
+    runs = {1: lambda: run_latched(w, args.sw_instance_id), 2: lambda: run_rebooted(w), 3: lambda: run_lost_pause(w, args.sw_instance_id),
+            4: lambda: run_put_at_node(w, args.sw_instance_id)}
     failed = runs[args.run]()
     for what in failed:
         print(f"FAIL {what}")
