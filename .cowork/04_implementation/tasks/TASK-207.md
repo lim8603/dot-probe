@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#435)** — S0 · S1 · S2(a – e) Done(merge `57778cdf` · `a5a0649b` · `25f5373f`) · S3 Done #349(merge `fad42d55`) · **S4 관제 사본 Done #435 `b692a297`**(원장 `robot_counters`) · 남음 = S5 Solution 사본 · S6 콘솔 · S8 실기 드릴 |
+| 상태 | **In Progress (#435)** — S0 · S1 · S2(a – e) Done(merge `57778cdf` · `a5a0649b` · `25f5373f`) · S3 Done #349(merge `fad42d55`) · **S4 관제 사본 Done #435 `b692a297`**(원장 `robot_counters`) · **S5a 읽기 경로 Done #535 `f8b01826`** · 남음 = S5b – S5d(§7) · S6 콘솔 · S8 실기 드릴 |
 | 담당 | Forge + Lux + Sage · 로봇 쪽 = Pulse |
 | Milestone | MS-010 · MS-005 |
 | Intent | INT-003 |
@@ -160,7 +160,7 @@ ADR 이 기댈 사실과, 사실만으로는 정할 수 없어 ADR 이 정할 �
 
 | 조각 | 무엇 | 몫 | 로봇 · conduit 계약 변경 |
 |---|---|---|---|
-| **S5a** | 읽기 경로 끝까지 — `FleetService` 에 counters 조회 rpc(`Ledger::robot_counters` 감쌈 · 로봇마다 최신 행) · Solution 마이그레이션(받은 사슬 행 + 해석한 값 + 검증 상태) · pull 작업기(`override_delivery` 모양 · 기동 때 + 주기) · 대조(해시 · 본문 `seq` · `robot_id` 일치 · `prev_hash` · 줄어든 값) · 조회 API `GET /robot-instances/{id}/counters`(보고 없음 ≠ 0 · 사슬 상태 `verified` / `unverified` / `mismatch`) · 빈 구간 = 「검증 안 됨」 표시만 | 메인 | 없음 |
+| **S5a** ✅ #535 `b1f77175` · `97336f5a` · merge `f8b01826` | 읽기 경로 끝까지 — `FleetService` 에 counters 조회 rpc(`Ledger::robot_counters` 감쌈 · 로봇마다 최신 행) · Solution 마이그레이션(받은 사슬 행 + 해석한 값 + 검증 상태) · pull 작업기(`override_delivery` 모양 · 기동 때 + 주기) · 대조(해시 · 본문 `seq` · `robot_id` 일치 · `prev_hash` · 줄어든 값) · 조회 API `GET /robot-instances/{id}/counters`(보고 없음 ≠ 0 · 사슬 상태 `verified` / `unverified` / `mismatch`) · 빈 구간 = 「검증 안 됨」 표시만 | 메인 | 없음 |
 | S5b | 명령 그릇 — conduit counters 명령 잎 + 답 잎(Interrupt 모양 · 요청 id · 「로봇 SW 가 지원하지 않음」 · 「로봇 연결 없음」) · `RobotAnnounce` SW 기능 목록 칸 · 포트 메서드 · 관제 `ServerCommand` · 로봇 처리기 · 첫 명령 = 빈 구간 요청(`chain_after`) → S5a 의 「검증 안 됨」을 채움 | 계약 메인 · 로봇 Pulse | 있음 |
 | S5c | 부품 교체 · 출고 기준점 명령 — 로봇 `replace_part` · `set_baseline` 연결 · Solution 콘솔 API · 감사(같은 트랜잭션) · 기준점 = Developer | 메인 · Pulse | S5b 그릇 위 |
 | S5d | 빈 저장소 복구 — 로봇 저장소에 사본을 넣는 메서드(새로) · 관문 = `began_unreported` · 넣은 이력 감사 | 메인 · Pulse | S5b 그릇 위 |
@@ -168,3 +168,8 @@ ADR 이 기댈 사실과, 사실만으로는 정할 수 없어 ADR 이 정할 �
 순서 근거: ① S5a 는 로봇 · 계약을 건드리지 않아 Pulse 일정과 겹치지 않고 Lux S6 이 바로 붙는다 ② 명령 넷은 세 프로세스와 계약을 함께 바꾸므로 그릇을 한 번에 정하고 가장 위험이 낮은 읽기 명령(빈 구간)으로 먼저 검증한다 ③ 복구는 덮어쓰기 금지 판정이 틀리면 되돌릴 수 없어 마지막.
 
 **S5a 에서 정할 것**: 본문 해석 — `CountersBody` 는 conduit crate 의 `pb` 에 있고 Solution 은 그 crate 에 기대지 않는다 → rpc 응답에 원문 bytes 와 해석한 값을 함께 싣는다(관제가 이미 conduit 에 기댐 · Solution 은 해시를 원문 bytes 로 대조) 쪽을 먼저 본다. 화면 최소 모양 = `{ robot_instance_id, serial_number, reported: false | { seq, kind, taken_ms, received_at }, chain, baseline, robot: [ { item, unit, source, value, since_baseline } ], parts: [ { name, serial, values } ] }` · 교체 이력 · 사슬 행 목록은 따로 `…/counters/history`(S5c).
+
+**S5a 결과 (#535)** — 관제 `FleetService.ListRobotCounters`(세션 검사 없음 · `Ledger::robots_counters` · 원장별 답 = 행 목록 / `Volatile` 빈 목록 / 연결 전 `UNAVAILABLE`) · `fleet.proto` 에 `CountersBody` · `CounterValue` · `PartCounters`(conduit 와 wire 같음 · 관제 시험이 지킴) · Solution 마이그레이션 `0009_robot_counters.sql`(받은 행 `robot_counter_rows` · 사본 머리 `robot_counters` · 키 = `robot_instances.id` · 로봇을 지우면 함께 지워짐 — 정본은 로봇에 남음) · `robot_counters.rs` 대조 `judge`(해시 · 본문 해석 · 본문 seq · robot_id · 첫 행 = seq 1 + 빈 prev_hash 면 verified · 이어진 행 prev_hash · 빈 구간 = unverified · seq 되감김 = `chain_restarted` · 줄어든 값 = 이어진 행에서만) · 상태는 나빠지는 쪽으로만(사람 조치 = S5c · S5d) · 사유 = 처음 것 · pull 작업기(Running 솔루션마다 · 기동 + 주기) · `GET /robot-instances/{id}/counters`(모든 역할 · 받은 행 없음 = `chain: null` · `reported: false`).
+- 정한 것: 줄어든 값 규칙 = 로봇 값은 어떤 행에서도 줄면 안 됨 · `part_replaced` 행은 부품 하나만 모든 값 0 으로 허용(**가정** — 로봇이 교체 행 본문을 어떻게 만들지는 S5c 에서 Pulse 와 정함) · 같은 행 반복 = 한 번만 기록(유일 인덱스) · 동시 반입 = 로봇별 advisory lock.
+- 게이트(Windows): fmt · clippy 관제 · Solution 두 벌씩 · 관제 1,443 / 0 · Solution 714 / 0 · 클라이언트 tsc 셋 · 메인 = `test_support_gate` + `robot_counters` `--features test-support` 14 / 0 · 변이 7 건 모두 잡힘. 미확인 = 실제 관제 ↔ 로봇 왕복 · `pull()` 의 솔루션 고르기(시험은 `pull_fleet` 부터) · WSL 게이트(마감 때).
+- `Cargo.lock` = 관제 dev-dependency `prost` 간선 한 줄(새 크레이트 · 버전 없음) → CI 를 앞당기지 않음(12/15 정기가 덮음).
