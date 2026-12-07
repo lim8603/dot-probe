@@ -185,6 +185,42 @@ describe('session expiry (401) handling', () => {
     expect(expire).toHaveBeenCalledTimes(1);
   });
 
+  /**
+   * Leaving the page (a reload, a navigation) cuts off the refresh in flight. That failure says
+   * nothing about the session, and ending it would clear the saved session before the next page
+   * reads it.
+   */
+  it('a refresh cut off by leaving the page leaves the session, and a page restored from the cache expires again', async () => {
+    vi.resetModules();
+    const page = new EventTarget();
+    vi.stubGlobal('window', page);
+    const fresh = await import('./client');
+    fresh.setAuthTokenProvider(() => 'stale');
+    const expire = vi.fn();
+    const cutOff: Array<(value: string | null) => void> = [];
+    const refresh = vi.fn(() => new Promise<string | null>((resolve) => cutOff.push(resolve)));
+    fresh.setSessionHandlers({ refresh, expire });
+    stubSequence([new Response('', { status: 401 }), new Response('', { status: 401 })]);
+
+    const left = fresh.apiClient.get('/solutions');
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+    page.dispatchEvent(new Event('pagehide'));
+    cutOff[0](null);
+    await expect(left).rejects.toHaveProperty('status', 401);
+    expect(expire).not.toHaveBeenCalled();
+    const recovered = fresh.recoverSession();
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalledTimes(2));
+    cutOff[1](null);
+    await expect(recovered).resolves.toBeNull();
+    expect(expire).not.toHaveBeenCalled();
+
+    page.dispatchEvent(new Event('pageshow'));
+    fresh.setSessionHandlers({ refresh: vi.fn().mockResolvedValue(null), expire });
+    await expect(fresh.apiClient.get('/solutions')).rejects.toHaveProperty('status', 401);
+    expect(expire).toHaveBeenCalledTimes(1);
+    fresh.setSessionHandlers(null);
+  });
+
   /** A second 401 on the retry is a permission problem, not a token one: no endless retries. */
   it('does not refresh again on a 401 after the retry', async () => {
     setAuthTokenProvider(() => 'stale');

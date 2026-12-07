@@ -83,6 +83,30 @@ async function refreshOnce(): Promise<string | null> {
 }
 
 /**
+ * Whether this document is being left: a reload, or a navigation to another page.
+ *
+ * Leaving cuts off every request in flight, a refresh among them, and a refresh cut off that way
+ * says nothing about the session. Ending the session then would clear the saved one before the
+ * next page reads it, so a reload that met a refresh would land on the login screen. `pagehide`
+ * comes before the cut-off requests settle; a page restored from the back-forward cache
+ * (`pageshow`) is live again.
+ */
+let leavingPage = false;
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', () => {
+    leavingPage = true;
+  });
+  window.addEventListener('pageshow', () => {
+    leavingPage = false;
+  });
+}
+
+/** Closes the session after a refresh failed, unless the page is being left. */
+function expireSession(): void {
+  if (!leavingPage) sessionHandlers?.expire();
+}
+
+/**
  * Session recovery for paths outside fetch (the Fleet WS and others).
  *
  * It shares the same single-flight refresh as REST 401s, so a socket reconnect and a REST retry
@@ -93,7 +117,7 @@ async function refreshOnce(): Promise<string | null> {
  */
 export async function recoverSession(): Promise<string | null> {
   const fresh = await refreshOnce();
-  if (!fresh) sessionHandlers?.expire();
+  if (!fresh) expireSession();
   return fresh;
 }
 
@@ -213,7 +237,7 @@ async function send(
     if (fresh) {
       return send(method, path, body, { ...options, retriedAfterRefresh: true }, accept);
     }
-    sessionHandlers?.expire();
+    expireSession();
   }
 
   if (!response.ok) throw await toApiError(response);
