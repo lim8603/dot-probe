@@ -256,6 +256,7 @@ impl RobotSession {
                 Ok(state) => {
                     self.note_link_drop(&state);
                     self.snapshot.apply_state(&state);
+                    self.take_completions(&state.completed_tasks);
                     self.snapshot.handover.heard_wall_ms = Some(wall_clock_ms());
                     self.snapshot.handover.heard_utc_offset_s = Some(local_utc_offset_s());
                     self.snapshot.handover.heard_count += 1;
@@ -482,6 +483,19 @@ impl RobotSession {
             self.snapshot.current_task = None;
         }
         self.remember_ended(task);
+    }
+
+    /// A completion reported on the state stream is a success like a
+    /// `TaskCompleted` event: it ends the task here and clears the circuit
+    /// breaker's count. Only a task this robot took counts, and each once; a
+    /// robot lists its completed tasks again in every report.
+    fn take_completions(&mut self, completed: &[Uuid]) {
+        for task in completed {
+            if self.attempts.iter().any(|(t, _)| t == task) && !self.ended.contains(task) {
+                self.consecutive_failures = 0;
+                self.remember_ended(*task);
+            }
+        }
     }
 
     fn remember_ended(&mut self, task: Uuid) {
@@ -1189,6 +1203,68 @@ mod tests {
             );
         }
         assert_eq!(session.consecutive_failures(), 0);
+    }
+
+    /// A robot that reports completion on the state stream (conduit) never sends
+    /// `TaskCompleted`. A task it lists as completed is still a success: the
+    /// failures before it are no longer consecutive, so three failures spread
+    /// over a run of good work do not trip the breaker and take a healthy robot
+    /// off work without a word.
+    #[test]
+    fn a_completion_on_the_state_stream_clears_the_failures_before_it() {
+        let (mut session, events, states) = session();
+        let robot = session.robot_id();
+        let completed = |task: Uuid| {
+            let mut state = RobotStateUpdated::new(
+                robot,
+                0.0,
+                0.0,
+                0.0,
+                probe_fleet_interface::RobotRunState::Idle,
+            );
+            state.completed_tasks = vec![task];
+            state
+        };
+        for _ in 0..3 {
+            run_and_end(&mut session, &events, None, "path_dropped");
+            let done = Uuid::new_v4();
+            assert!(session.dispatch(&TaskSpec::new(done, "navigate")).unwrap());
+            states.send(completed(done)).unwrap();
+            session.reconcile();
+            assert_eq!(session.snapshot().current_task, None);
+        }
+        assert_eq!(session.consecutive_failures(), 0);
+
+        // The same list again, as a robot repeats it frame after frame, clears
+        // nothing a failure since has counted.
+        let done = Uuid::new_v4();
+        assert!(session.dispatch(&TaskSpec::new(done, "navigate")).unwrap());
+        states.send(completed(done)).unwrap();
+        session.reconcile();
+        run_and_end(&mut session, &events, None, "path_dropped");
+        states.send(completed(done)).unwrap();
+        session.reconcile();
+        assert_eq!(session.consecutive_failures(), 1);
+    }
+
+    /// A task listed as completed that was never sent to this robot says
+    /// nothing of how its work went here.
+    #[test]
+    fn a_completion_of_a_task_never_sent_clears_nothing() {
+        let (mut session, events, states) = session();
+        let robot = session.robot_id();
+        run_and_end(&mut session, &events, None, "path_dropped");
+        let mut state = RobotStateUpdated::new(
+            robot,
+            0.0,
+            0.0,
+            0.0,
+            probe_fleet_interface::RobotRunState::Idle,
+        );
+        state.completed_tasks = vec![Uuid::new_v4()];
+        states.send(state).unwrap();
+        session.reconcile();
+        assert_eq!(session.consecutive_failures(), 1);
     }
 
     #[test]
