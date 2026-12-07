@@ -1977,8 +1977,8 @@ export interface components {
             chain?: string | null;
             /**
              * @description Why the chain is a mismatch, while it is: `hash`, `body_unreadable`,
-             *     `seq_differs`, `robot_differs`, `prev_hash`, `chain_restarted` or
-             *     `decreased`.
+             *     `seq_differs`, `robot_differs`, `prev_hash`, `chain_restarted`,
+             *     `decreased` or `value_invalid`.
              */
             mismatch_reason?: string | null;
             /** @description The counters of each part fitted, as of the reported row. */

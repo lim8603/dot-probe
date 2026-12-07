@@ -82,6 +82,8 @@ pub enum Mismatch {
     /// A value went down between two rows that follow each other, with no part
     /// replacement to explain it.
     Decreased,
+    /// A value is not a finite count of zero or more.
+    ValueInvalid,
 }
 
 impl Mismatch {
@@ -96,6 +98,7 @@ impl Mismatch {
             Self::PrevHash => "prev_hash",
             Self::ChainRestarted => "chain_restarted",
             Self::Decreased => "decreased",
+            Self::ValueInvalid => "value_invalid",
         }
     }
 }
@@ -193,6 +196,12 @@ pub fn judge(robot: Uuid, head: Option<&Head>, row: &Relayed<'_>) -> Verdict {
         return Verdict::Refused(Mismatch::RobotDiffers);
     }
     let values = values_of(&body);
+    let is_count = |v: &CounterValue| v.value.is_finite() && v.value >= 0.0;
+    if !values.robot.iter().all(is_count)
+        || !values.parts.iter().all(|p| p.values.iter().all(is_count))
+    {
+        return Verdict::Refused(Mismatch::ValueInvalid);
+    }
     let chain = match head {
         None if row.seq == 1 && body.prev_hash == NO_PREV_HASH => Chain::Verified,
         Some(head) if row.seq <= head.seq => return Verdict::Refused(Mismatch::ChainRestarted),
@@ -264,7 +273,7 @@ fn decreased(before: &Values, after: &Values, kind: &str) -> bool {
         if !lowered(&old.values, &part.values) {
             continue;
         }
-        let from_zero = part.values.iter().all(|v| v.value <= 0.0);
+        let from_zero = part.values.iter().all(|v| v.value == 0.0);
         if kind != KIND_PART_REPLACED || !from_zero {
             return true;
         }
@@ -611,8 +620,8 @@ pub struct RobotCountersView {
     /// received.
     pub chain: Option<String>,
     /// Why the chain is a mismatch, while it is: `hash`, `body_unreadable`,
-    /// `seq_differs`, `robot_differs`, `prev_hash`, `chain_restarted` or
-    /// `decreased`.
+    /// `seq_differs`, `robot_differs`, `prev_hash`, `chain_restarted`,
+    /// `decreased` or `value_invalid`.
     pub mismatch_reason: Option<String>,
     /// The robot's own counters, as of the reported row.
     pub robot: Vec<CounterValue>,
@@ -799,6 +808,45 @@ mod tests {
         assert_eq!(taken.taken_ms, 1_001);
         assert!((taken.values.robot[0].value - 10.0).abs() < f64::EPSILON);
         assert_eq!(taken.values.parts[0].name, "lift");
+    }
+
+    /// A hash proves the bytes came as the robot sent them, not that the values
+    /// in them are counts. A value that is not a finite number of zero or more
+    /// refuses the row, first or next, robot or part: stored, it would come back
+    /// as JSON null and the copy could no longer be read.
+    #[test]
+    fn a_value_that_is_no_count_refuses_the_row() {
+        let head = head_of(&first());
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.0] {
+            let as_first = row(
+                1,
+                "report",
+                &NO_PREV_HASH,
+                vec![counter("odometer", bad)],
+                vec![],
+            );
+            assert!(
+                matches!(
+                    judge(ROBOT, None, &as_first.relayed()),
+                    Verdict::Refused(Mismatch::ValueInvalid)
+                ),
+                "first row with {bad}"
+            );
+            let in_a_part = row(
+                2,
+                "part_replaced",
+                &head.hash,
+                vec![counter("odometer", 10.0)],
+                vec![part("lift", vec![counter("strokes", bad)])],
+            );
+            assert!(
+                matches!(
+                    judge(ROBOT, Some(&head), &in_a_part.relayed()),
+                    Verdict::Refused(Mismatch::ValueInvalid)
+                ),
+                "part value {bad}"
+            );
+        }
     }
 
     #[test]
