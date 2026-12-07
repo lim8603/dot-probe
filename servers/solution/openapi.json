@@ -3765,7 +3765,7 @@
               "string",
               "null"
             ],
-            "description": "Why the chain is a mismatch, while it is: `hash`, `body_unreadable`,\n`seq_differs`, `robot_differs`, `prev_hash`, `chain_restarted` or\n`decreased`."
+            "description": "Why the chain is a mismatch, while it is: `hash`, `body_unreadable`,\n`seq_differs`, `robot_differs`, `prev_hash`, `chain_restarted`,\n`decreased` or `value_invalid`."
           },
           "parts": {
             "type": "array",
