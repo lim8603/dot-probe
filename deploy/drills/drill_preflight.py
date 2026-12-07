@@ -126,12 +126,17 @@ def ports(report: Report) -> bool:
     return 8081 in taken
 
 
-def solutions(report: Report, wanted: str) -> None:
-    """Whether `wanted` can run on this host's fleet install, named by its live solution.
+def solutions(report: Report, wanted: str, solution_id: str | None = None) -> None:
+    """Whether `wanted` can run on this host's fleet install, named by its live solution,
+    or by `solution_id` when given.
 
     Every redraw retires the solution it replaces under the same name, so the name
     alone picks among many; a retired one cannot start again (the Solution answers
     409), and a draft is one a redraw left part way, which the seed goes on from.
+    A solution is live per background, so one name may be live twice, on two
+    backgrounds and installs: then the name does not say which one the drill runs,
+    and no start is named until `solution_id` does. Any other solution running is
+    told apart by its id, not its name.
     """
     host = socket.gethostname()
     rows = sql("probe-postgres", "probe_solution",
@@ -146,7 +151,19 @@ def solutions(report: Report, wanted: str) -> None:
         report.stop(f"no solution {wanted} with a fleet install on {host}",
                     "seed it (deploy/seed-protocol-port.ps1) or name the drill's solution with --solution")
         return
+    if solution_id is not None:
+        chosen = [r for r in named if r[0] == solution_id]
+        if not chosen:
+            report.stop(f"no solution {wanted} of id {solution_id} with a fleet install on {host}",
+                        f"--solution-id takes one of: {', '.join(r[0] for r in named)}")
+            return
+        named = chosen
     live = [r for r in named if r[4] == "live"]
+    if len(live) > 1:
+        listed = ", ".join(f"{r[0]} ({r[2]}, install {r[3]})" for r in live)
+        report.stop(f"{len(live)} live {wanted}, on different backgrounds: the name does not say which the drill runs",
+                    f"name it with --solution-id: {listed}")
+        return
     if not live:
         kinds = sorted({r[4] for r in named})
         report.stop(f"no live {wanted} ({len(named)} of the name, {', '.join(kinds)})",
@@ -159,7 +176,7 @@ def solutions(report: Report, wanted: str) -> None:
         report.warn(f"{len({r[3] for r in rows})} fleet installs on {host}: a fleet that names none is refused",
                     f"start the stack with -SwInstanceId {install}")
     for other_id, name, other_state, _, _ in running:
-        if name == wanted:
+        if other_id == sid:
             continue
         if other_state == "Stopping":
             report.stop(f"{name} is Stopping: no fleet of its install is there to let it go",
@@ -218,13 +235,14 @@ def models(report: Report, names: str) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--solution", default="dev-robot-cells", help="the solution the drill's cells live in")
+    parser.add_argument("--solution-id", help="the drill's solution by id, when its name is live on more than one background")
     parser.add_argument("--models", default="", help="the -RobotModels the drill starts the stack with")
     args = parser.parse_args()
     sys.stdout.reconfigure(line_buffering=True)
     report = Report()
     print("drill preflight")
     if data_tier(report):
-        solutions(report, args.solution)
+        solutions(report, args.solution, args.solution_id)
         ledger(report)
     if ports(report):
         held(report)

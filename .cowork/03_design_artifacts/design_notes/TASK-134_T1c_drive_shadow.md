@@ -3,8 +3,8 @@
 | 항목 | 내용 |
 |---|---|
 | 상위 | [TASK-134_design.md](TASK-134_design.md) §8 · [ADR-103](../adrs/ADR-103_Traffic_Holds_Nodes_And_Links_Released_In_A_Window.md) D4 · [MS-015](../../04_implementation/milestones/MS-015_Traffic_Policy.md) T1c · 이월 B146 |
-| 상태 | **S1 – S4 Done · develop merge `f3b3a5b0`(#418)** · 리뷰 R1 · R2 `22a2ae2b` · 노드 앞 몸체 `06e03022` · ⑱-57 · ⑱-58 · ⑱-60 합격(#420) — ADR-103 D4 의 범위 안 구현 설계(새 결정 없음 · 판단 = 메인) |
-| 다음 | S5 300 대 예산(300 대 시드 판 때) · R1 · R2 일시정지 경로 드릴 |
+| 상태 | **S1 – S4 Done · develop merge `f3b3a5b0`(#418)** · 리뷰 R1 · R2 `22a2ae2b` · 노드 앞 몸체 `06e03022` · ⑱-57 · ⑱-58 · ⑱-60 합격(#420) · **R1 · R2 실제 스택 드릴 PASS(#536 · `handover_drill.py --run 4` + 링크 몸체 몫은 #531 `--run 3`)** — ADR-103 D4 의 범위 안 구현 설계(새 결정 없음 · 판단 = 메인) |
+| 다음 | S5 300 대 예산(300 대 시드 판 때) |
 
 ## 1. 그림자가 실제로 막아야 하는 것
 

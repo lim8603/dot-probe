@@ -8,7 +8,10 @@ all. The work of a robot rebooted mid-task passes only on the fleet's word on it
 the order ended or held for a person, and the robot taking work again; an alarm
 that says only that the robot stands is no such word. A pause lost on its way
 passes only when it was lost, not merely late, and the robot then stands paused
-and stays so, clear of the robot it was kept from. The rows the drill adds to
+and stays so, clear of the robot it was kept from. A robot put at a node on a
+way let on passes only when the robot let on is paused for it and stays so,
+resumed by nothing, alarmed once held past its stall timeout, then resumed once
+when the way is clear and not paused again. The rows the drill adds to
 the latch ledger go again, the rows it found stay.
 """
 
@@ -149,6 +152,60 @@ class LostPauseTest(unittest.TestCase):
     def test_standing_too_near_the_stopped_robot_fails(self):
         failed = drill.judge_lost_pause(**self.LOST, stood_after=1.8, let_go=0, resumes=0, apart=0.6,
                                         **self.HELD)
+        self.assertEqual(len(failed), 1)
+        self.assertIn("nearer than", failed[0])
+
+
+class PutAtNodeTest(unittest.TestCase):
+    HELD = dict(let_go=0, moved=0, pauses_held=1, resumes_held=0, apart=4.6, alarmed=["robot_drive_stalled"])
+    CLEAR = dict(resumes_clear=1, resumed_after=0.8, pauses_after=0, reached=True)
+
+    def judge(self, paused_before=False, stood_after=0.6, **changed):
+        return drill.judge_put_at_node(paused_before, stood_after, **{**self.HELD, **self.CLEAR, **changed})
+
+    def test_paused_held_and_resumed_once_passes(self):
+        self.assertEqual(self.judge(), [])
+
+    def test_a_robot_paused_before_the_put_shows_nothing(self):
+        failed = self.judge(paused_before=True)
+        self.assertEqual(len(failed), 1)
+        self.assertIn("before", failed[0])
+
+    def test_no_pause_for_the_robot_at_the_node_fails(self):
+        failed = self.judge(stood_after=None)
+        self.assertEqual(len(failed), 1)
+        self.assertIn("did not read the robot at the node", failed[0])
+
+    def test_a_resume_while_the_body_stands_fails_and_says_whose_doing(self):
+        by_fleet = self.judge(let_go=1, resumes_held=1)
+        self.assertEqual(len(by_fleet), 1)
+        self.assertIn("the fleet sending Resume 1 times", by_fleet[0])
+        unheeded = self.judge(resumes_held=1)
+        self.assertEqual(len(unheeded), 1)
+        self.assertIn("sent", unheeded[0])
+
+    def test_pauses_sent_over_and_over_to_a_robot_holding_still_fail(self):
+        failed = self.judge(pauses_held=drill.PAUSES_HELD_MAX + 1)
+        self.assertEqual(len(failed), 1)
+        self.assertIn("holding still", failed[0])
+
+    def test_held_past_the_stall_timeout_with_no_alarm_fails(self):
+        failed = self.judge(alarmed=[])
+        self.assertEqual(len(failed), 1)
+        self.assertIn("no alarm", failed[0])
+
+    def test_not_resumed_once_the_way_is_clear_fails(self):
+        failed = self.judge(resumes_clear=0, resumed_after=None, reached=False)
+        self.assertEqual(len(failed), 3)
+
+    def test_resumed_then_paused_again_fails(self):
+        failed = self.judge(resumes_clear=2, pauses_after=1)
+        self.assertEqual(len(failed), 2)
+        self.assertIn("not one", failed[0])
+        self.assertIn("paused", failed[1])
+
+    def test_standing_too_near_the_robot_put_there_fails(self):
+        failed = self.judge(apart=0.6)
         self.assertEqual(len(failed), 1)
         self.assertIn("nearer than", failed[0])
 

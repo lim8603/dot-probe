@@ -169,7 +169,7 @@ resumes a broken fetch. A standby fleet does not open it.
   해제한다(ADR-079).
 - 출생 신고를 하지 않는 옛 로봇 · 섞인 버전의 동작 = `interface_contract.md` §4.7 「인계의 섞인 버전」.
 
-끊긴 동안의 비상정지 · 작업 중 재부팅 · 잃은 일시정지를 실제 스택에서 보는 드릴 = `deploy/drills/handover_drill.py`
+끊긴 동안의 비상정지 · 작업 중 재부팅 · 잃은 일시정지 · 내준 길의 노드에 옮겨 놓인 로봇(그림자 일시정지)을 실제 스택에서 보는 드릴 = `deploy/drills/handover_drill.py`
 (판마다 스택 기동 인자가 다르다 · 파일 머리). 시뮬레이션의 즉시 정지 → 관제의 걸린 비상정지 → 콘솔의 관리자 해제를
 실제 스택에서 보는 드릴 = `deploy/drills/estop_latch_drill.py` — Solution 은 시뮬레이션을 라이브 관제의 주소에
 붙이지 않으므로, 드릴의 관제는 다른 gRPC 포트로 띄운다(`run-local-stack.ps1 -FleetGrpcPort`). 콘솔의 관제 화면은
