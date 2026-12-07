@@ -1019,6 +1019,63 @@ fn ticket_envelope(ticket: Option<Uuid>) -> probe_proto::common::MessageEnvelope
     }
 }
 
+/// The robot instances solution `solution_id` assigns to itself that master data
+/// still has. An assignment naming a deleted unit is left out.
+///
+/// # Errors
+/// The database's message.
+pub async fn own_robot_ids(pool: &PgPool, solution_id: Uuid) -> Result<Vec<Uuid>, String> {
+    let assignments: Option<Value> =
+        sqlx::query_scalar("SELECT robot_assignments FROM solutions WHERE id = $1")
+            .bind(solution_id)
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| format!("could not read the solution's robot assignments: {e}"))?;
+    let ids = assigned_instances(&assignments.unwrap_or(Value::Null));
+    if ids.is_empty() {
+        return Ok(ids);
+    }
+    sqlx::query_scalar("SELECT id FROM robot_instances WHERE id = ANY($1) ORDER BY id")
+        .bind(&ids)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| format!("could not read robot master data: {e}"))
+}
+
+/// The fleet at `addresses`' copy of the counters of `robots`: each robot's
+/// newest chain row it holds. See ADR-091.
+///
+/// # Errors
+/// The fleet is unreachable, does not answer within [`SYNC_DEADLINE`], or
+/// refuses the call: `UNIMPLEMENTED` from a fleet older than the call, and
+/// `UNAVAILABLE` from one that has no ledger yet.
+pub async fn list_robot_counters(
+    addresses: &str,
+    robots: &[Uuid],
+) -> Result<Vec<probe_proto::fleet::RobotCountersRow>, String> {
+    let request = probe_proto::fleet::ListRobotCountersRequest {
+        envelope: Some(envelope(None)),
+        robot_ids: robots.iter().map(Uuid::to_string).collect(),
+    };
+    let call = async {
+        let mut client = connect(addresses).await?;
+        client
+            .list_robot_counters(request)
+            .await
+            .map(|reply| reply.into_inner().rows)
+            .map_err(|status| {
+                format!(
+                    "fleet at {addresses} did not list robot counters: {:?} {}",
+                    status.code(),
+                    status.message()
+                )
+            })
+    };
+    within_deadline(call)
+        .await
+        .unwrap_or_else(|| Err(format!("fleet at {addresses} did not answer in time")))
+}
+
 /// The distinct fleets of the running solutions.
 async fn running_fleets(pool: &PgPool) -> Result<Vec<String>, String> {
     let ids: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM solutions WHERE state LIKE 'Running%'")

@@ -102,7 +102,8 @@ fn validate_seed_pose(pose: Option<&Value>) -> ApiResult<()> {
     }
 }
 
-/// `/robot-instances` routes: CRUD, batch creation and the model swap.
+/// `/robot-instances` routes: CRUD, batch creation, the model swap and the
+/// robot's lifetime counters.
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/robot-instances", get(list).post(create))
@@ -112,6 +113,20 @@ pub fn routes() -> Router<AppState> {
             get(get_one).put(update).delete(delete),
         )
         .route("/robot-instances/{id}/model", put(swap_model))
+        .route("/robot-instances/{id}/counters", get(counters))
+}
+
+/// The robot's lifetime counters as this server last took them in from its
+/// fleet, and how far the chain behind them checks out. Open to every
+/// authenticated role, like the other master-data reads. See ADR-091.
+async fn counters(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<crate::robot_counters::RobotCountersView>> {
+    crate::robot_counters::view(&state.pool, id)
+        .await?
+        .map(Json)
+        .ok_or(ApiError::NotFound)
 }
 
 /// What a swap reads off a model.
