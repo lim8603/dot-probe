@@ -146,6 +146,9 @@ tokio-rustls = { workspace = true }
 # a stream that keeps nothing in for Redis.
 stats_alloc = "0.1"
 async-trait = { workspace = true }
+# The counters body's two copies (the robot contract's and the one Solution
+# decodes with) are checked wire-identical by encoding one and decoding the other.
+prost = { workspace = true }
 
 [[bin]]
 name = "fleet-serve"

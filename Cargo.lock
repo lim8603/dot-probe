@@ -3066,6 +3066,7 @@ dependencies = [
  "probe-traffic-basic",
  "probe-world",
  "proptest",
+ "prost",
  "rumqttd",
  "rusqlite",
  "serde",

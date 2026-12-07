@@ -56,6 +56,73 @@ service FleetService {
   // answers, so the fleet takes a repeat as the same news.
   rpc SoftwareUpdateSettled(SoftwareUpdateSettledRequest)
       returns (SoftwareUpdateSettledResponse);
+
+  // The fleet's copy of each robot's lifetime counters: the newest row of its
+  // report chain each robot sent (ADR-091). Solution reads it on a timer and
+  // checks the chain itself; the fleet judges nothing. Read-only, so not
+  // session-checked. Answered UNAVAILABLE while the fleet has no ledger to read
+  // (none configured, or not reached yet), and with no rows by a fleet that
+  // keeps nothing (a development run without a ledger).
+  rpc ListRobotCounters(ListRobotCountersRequest)
+      returns (ListRobotCountersResponse);
+}
+
+// ── Robot lifetime counters (ADR-091) ───────────────────────────────
+
+message ListRobotCountersRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  // Robot ids (master-data robot instance ids). Empty = every robot the fleet
+  // holds a row for. A robot the fleet holds nothing for is left out of the
+  // answer. An id that is not a UUID refuses the call INVALID_ARGUMENT.
+  repeated string robot_ids = 2;
+}
+
+message ListRobotCountersResponse {
+  probe.common.MessageEnvelope envelope = 1;
+  repeated RobotCountersRow rows = 2;
+}
+
+// One robot's newest chain row, as the robot sent it.
+message RobotCountersRow {
+  string robot_id = 1;
+  // The row's number in the robot's chain.
+  uint64 seq = 2;
+  // As the fleet stores it: `report`, `part_replaced`, `baseline`, or
+  // `kind_<n>` for a kind this fleet does not know.
+  string kind = 3;
+  // A CountersBody, byte for byte as the robot encoded it; `hash` is the
+  // robot's SHA-256 of these bytes. Never re-encoded, so the hash stays checkable.
+  bytes body = 4;
+  bytes hash = 5;
+  // When the fleet kept the row, Unix ms by the fleet's clock.
+  int64 fleet_received_at_ms = 6;
+}
+
+// The body of a counters chain row. It must stay wire-identical to the
+// `conduit` messages of the same names, which the robot encodes: Solution
+// decodes the robot's bytes with these without depending on the robot contract.
+message CountersBody {
+  uint64 seq = 1;
+  bytes prev_hash = 2;  // 32 zero bytes before the first row
+  string robot_id = 3;
+  int64 taken_ms = 4;   // the robot's wall clock when the values were taken, Unix ms
+  repeated CounterValue robot = 5;
+  repeated PartCounters parts = 6;
+}
+
+// Wire-identical to `conduit.CounterValue`.
+message CounterValue {
+  string item = 1;
+  double value = 2;
+  string unit = 3;
+  string source = 4;
+}
+
+// Wire-identical to `conduit.PartCounters`.
+message PartCounters {
+  string name = 1;
+  optional string serial = 2;
+  repeated CounterValue values = 3;
 }
 
 // ── Software-update completion loopback ─────────────────────────────

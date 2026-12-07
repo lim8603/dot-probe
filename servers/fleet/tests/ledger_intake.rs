@@ -1012,6 +1012,78 @@ async fn a_robots_counters_are_kept_as_its_newest_row() {
     assert_eq!((kept.seq, kept.kind.as_str()), (1, "kind_9"));
 }
 
+/// `ListRobotCounters` answers the ledger's newest row of each robot asked for,
+/// byte for byte, and every robot's when none is named (ADR-091).
+#[tokio::test]
+async fn the_fleet_service_lists_the_counters_the_ledger_keeps() {
+    use probe_fleet_interface::{CounterRowKind, RobotCounters};
+    use probe_fleet_server::serve::FleetGrpc;
+    use probe_proto::fleet::ListRobotCountersRequest;
+    use probe_proto::fleet::fleet_service_server::FleetService as _;
+    let Some((_, pool)) = ledger().await else {
+        return;
+    };
+    let ledger = Ledger::from_pool(pool);
+    let (one, two, silent) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    for (robot, seq) in [(one, 3_u64), (two, 9)] {
+        ledger
+            .record_robot_counters(&RobotCounters {
+                robot_id: robot,
+                seq,
+                kind: CounterRowKind::Report,
+                body: vec![0x08, u8::try_from(seq).unwrap()],
+                hash: vec![u8::try_from(seq).unwrap(); 32],
+            })
+            .await
+            .unwrap();
+    }
+    let grpc =
+        FleetGrpc::new(tokio::sync::mpsc::channel(1).0, None).with_counters(Intake::Ledger(ledger));
+    let list = |ids: Vec<String>| {
+        grpc.list_robot_counters(Request::new(ListRobotCountersRequest {
+            envelope: None,
+            robot_ids: ids,
+        }))
+    };
+
+    let named = list(vec![one.to_string(), silent.to_string()])
+        .await
+        .expect("listed")
+        .into_inner()
+        .rows;
+    assert_eq!(named.len(), 1, "a robot that reported nothing has no row");
+    let row = &named[0];
+    assert_eq!(
+        (
+            row.robot_id.as_str(),
+            row.seq,
+            row.kind.as_str(),
+            row.body.as_slice(),
+            row.hash.as_slice()
+        ),
+        (
+            one.to_string().as_str(),
+            3,
+            "report",
+            &[0x08, 3][..],
+            &[3; 32][..]
+        )
+    );
+    let age = chrono::Utc::now().timestamp_millis() - row.fleet_received_at_ms;
+    assert!(
+        (0..60_000).contains(&age),
+        "received now, by the fleet's clock: {age} ms ago"
+    );
+
+    let every = list(Vec::new()).await.expect("listed").into_inner().rows;
+    for robot in [one, two] {
+        assert!(
+            every.iter().any(|r| r.robot_id == robot.to_string()),
+            "no ids lists every robot"
+        );
+    }
+}
+
 /// A TCP forwarder to the database that can be cut and restored, or muted:
 /// connections stay open and the database's answers are dropped.
 struct Proxy {
