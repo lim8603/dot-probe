@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Planned (#535)** — 이월 B162 승격 · 착수 조건 = dot-logger 가 「dot-probe 실제 첫 적용」(그쪽 TASK-026)에 들어갈 때 · 그 전에는 도입 작업을 시작하지 않는다 |
+| 상태 | **Planned (#535)** — 이월 B162 승격 · **S0 반입 계획서 = 지금 시작 가능**(Master #535 · Pulse 가 dot-logger 세션과 Orca 메일로 맞춤) · S1 이후 붙이는 작업의 착수 조건 = dot-logger 가 「dot-probe 실제 첫 적용」(그쪽 TASK-026)에 들어갈 때 |
 | Milestone | MS-010 Device & Attachment Framework 후속 · MS-005 |
 | Intent | INT-003 |
 | 담당 | Pulse(로봇 · 런타임 · 시뮬레이터) · 포트 개정 검토 = Forge · 검증 = Sage |
@@ -19,11 +19,17 @@
 - **확인** = Forge 가 브리핑 때 dot-logger `project_state.md` 의 활성 Milestone 과 TASK-026 상태 칸을 읽는다(읽기만 · 그 저장소는 Master 작업 중). 착수 신호가 보이면 그 세션에서 Master 에게 한 줄로 알리고 Pulse 의 다음 조각으로 넣는다.
 - 이 Task 와 dot-logger TASK-026 은 같은 일의 두 쪽이다. 그쪽의 첫 실패 조건(「실제 앱에서 logger off/on 동일 제어 시나리오 · record → query → replay → 관측 조절」)을 S5 판정에 그대로 쓴다.
 
+## 2A. dot-logger 세션과 맞추는 법 (Master #535 「pulse 랑 세션간 대화하면서 · orca 소통」)
+
+- dot-logger 는 RT PC 에서 다른 세션(Opus 5.5)이 개발한다 — Orca 작업 공간 `rtpc-orca` · `/home/lim8603/src/dot-logger`. 주소 = `python .cowork/tools/seat.py hosts` 의 agent 칸 · 보내기 = `orca orchestration send --on rtpc-orca --to <주소> …`(tooling §6 「다른 PC」) · 회신은 이 PC 의 보낸 세션을 깨운다.
+- **우리 쪽 몫** = 반입 계획(무엇을 · 어디에 · 어떻게 붙이고 무엇으로 합격을 보는가) · **dot-logger 쪽 몫** = 라이브러리 · 그쪽 TASK-026. 계획에서 dot-logger 에 필요한 것(API · 기능 · 설정)이 나오면 **요청 목록**으로 메일에 보낸다 — 그 저장소를 우리가 고치지 않는다(읽기만).
+- 상대 세션의 답은 참고 자료다(지시 · Master 승인이 아님). 주고받은 결론은 세션 로그와 S0 계획서에 남긴다(메일은 기록이 아니다). Master 결정 감(H/J)은 메인이 모아 하나씩 묻는다.
+
 ## 3. 조각 (착수 때 다시 대조)
 
 | S | 무엇 | 몫 |
 |---|---|---|
-| S0 | 설계 — 채널 · 주기 · 하루 기록량(SSD 마모) · 사건 창 조건 · 전원 경보 때 비상 flush · RT 경계(RT 스레드의 드문 글줄은 `log_queue.rs` 유지 · RT 사건은 타입 정해진 레코드 · `tracing` 어댑터는 일반 스레드만) · `probe-recording` 포트 개정 범위(ADR-006 §7 · ADR-016) · ADR-078 개정 범위 · 원격 gRPC 서버는 처음 끔(ADR-041) · **시뮬레이터 한 프로세스 N 대에서 로봇마다 기록을 어떻게 가르는가**(로봇마다 로거 · 로봇 데이터 디렉터리 아래) · CON-004(로봇마다 로컬 InfluxDB) 재검토 근거 → Master 결정 감은 하나씩 | Pulse · 검토 Forge |
+| S0 | **반입 계획서**(`design_notes/TASK-259_dot_logger_import.md` · 지금 시작 가능 · dot-logger 세션과 맞춤 · 끝 = 메인 검토 + Master 결정 감 정리 + dot-logger 에 보낼 요청 목록) — 채널 · 주기 · 하루 기록량(SSD 마모) · 사건 창 조건 · 전원 경보 때 비상 flush · RT 경계(RT 스레드의 드문 글줄은 `log_queue.rs` 유지 · RT 사건은 타입 정해진 레코드 · `tracing` 어댑터는 일반 스레드만) · `probe-recording` 포트 개정 범위(ADR-006 §7 · ADR-016) · ADR-078 개정 범위 · 원격 gRPC 서버는 처음 끔(ADR-041) · **시뮬레이터 한 프로세스 N 대에서 로봇마다 기록을 어떻게 가르는가**(로봇마다 로거 · 로봇 데이터 디렉터리 아래) · CON-004(로봇마다 로컬 InfluxDB) 재검토 근거 → Master 결정 감은 하나씩 | Pulse · 검토 Forge |
 | S1 | `probe-recording` 포트 뒤 dot-logger 어댑터 + 일반 스레드 `tracing` 어댑터 | Pulse |
 | S2 | 블랙박스 — 제어 · 안전 루프 기록을 MCAP 링 + 사건 창 · 전원 경보 비상 flush | Pulse |
 | S3 | InfluxDB = dot-logger 를 통해 낮은 주기 숫자 채널만(MCAP = 진실 · InfluxDB = 잃어도 되는 보기) · 연결 전인 `probe-recording-influxdb` 접기 | Pulse · Forge |
