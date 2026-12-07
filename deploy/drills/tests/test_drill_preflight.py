@@ -4,7 +4,10 @@
 
 Every redraw retires the solution it replaces under the same name, so the table
 holds many of one name. The preflight must point at the one in use: told to
-start a retired one, the Solution refuses it (409).
+start a retired one, the Solution refuses it (409). One name may also be live on
+two backgrounds at once, for a solution is live per background: then the
+preflight names no start until told which one the drill runs, and checks only
+that one.
 """
 
 import importlib.util
@@ -20,8 +23,8 @@ spec.loader.exec_module(preflight)
 INSTALL = "inst-1"
 
 
-def row(sid: str, name: str, state: str, lifecycle: str) -> list[str]:
-    return [sid, name, state, INSTALL, lifecycle]
+def row(sid: str, name: str, state: str, lifecycle: str, install: str = INSTALL) -> list[str]:
+    return [sid, name, state, install, lifecycle]
 
 
 class Recorded(preflight.Report):
@@ -41,10 +44,10 @@ class Recorded(preflight.Report):
         self.lines.append(("stop", what, fix))
 
 
-def check(rows: list[list[str]]) -> Recorded:
+def check(rows: list[list[str]], solution_id: str | None = None) -> Recorded:
     report = Recorded()
     with unittest.mock.patch.object(preflight, "sql", return_value=rows):
-        preflight.solutions(report, "dev-robot-cells")
+        preflight.solutions(report, "dev-robot-cells", solution_id=solution_id)
     return report
 
 
@@ -84,6 +87,37 @@ class Solutions(unittest.TestCase):
         fixes = " ".join(fix for _, _, fix in report.lines)
         self.assertNotIn("retired-a", fixes)
         self.assertIn("seed-protocol-port.ps1", fixes)
+
+
+class SameNameLiveTwice(unittest.TestCase):
+    STOPPED = row("live-a", "dev-robot-cells", "Stopped", "live", "inst-1")
+    RUNNING = row("live-b", "dev-robot-cells", "Running(Live)", "live", "inst-2")
+
+    def test_two_live_of_the_name_stop_with_no_start_named_either_way_round(self):
+        for rows in ([self.STOPPED, self.RUNNING], [self.RUNNING, self.STOPPED]):
+            report = check(rows)
+            self.assertGreater(report.stops, 0, report.lines)
+            self.assertFalse(any("/start" in fix for _, _, fix in report.lines), report.lines)
+            fixes = " ".join(fix for _, _, fix in report.lines)
+            self.assertIn("--solution-id", fixes)
+
+    def test_the_running_one_named_by_id_passes(self):
+        for rows in ([self.STOPPED, self.RUNNING], [self.RUNNING, self.STOPPED]):
+            report = check(rows, "live-b")
+            self.assertEqual(report.stops, 0, report.lines)
+            self.assertFalse(any("/start" in fix for _, _, fix in report.lines), report.lines)
+            self.assertIn(("ok", "dev-robot-cells is Running(Live)", ""), report.lines)
+
+    def test_the_stopped_one_named_by_id_is_kept_from_starting_by_the_running_one(self):
+        report = check([self.RUNNING, self.STOPPED], "live-a")
+        stopped = [fix for kind, _, fix in report.lines if kind == "stop"]
+        self.assertEqual(len(stopped), 1, report.lines)
+        self.assertIn("/solutions/live-b/stop", stopped[0])
+
+    def test_an_id_not_of_the_name_stops(self):
+        report = check([self.STOPPED, self.RUNNING], "live-z")
+        self.assertEqual(report.stops, 1, report.lines)
+        self.assertFalse(any("/start" in fix for _, _, fix in report.lines), report.lines)
 
 
 if __name__ == "__main__":
