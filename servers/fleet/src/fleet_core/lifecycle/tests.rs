@@ -1,4 +1,8 @@
 use super::super::tests::{
+    alarm_on, beside_the_link, cancels, detour_core, driving_to_c, held_for_update, held_transport,
+    hold_ticks, laden_core, link, order_alarm_on, released, run_dispatches, takes_new_work,
+};
+use super::super::tests::{
     announcing, back_without, charge_core, charge_input, charging_core, core_at_port, core_on_line,
     core_with_world, driving, equipment_port, event_names, fake_wall, finished, full_fidelity,
     handed_over, held_for_want_of_a_route, hold_release, input, line_graph, line_route, line_world,
@@ -18,6 +22,10 @@ use super::super::{
     ROUTE_WINDOW_CONTRACT, ReclaimAction, ReclaimOutcome, ReclaimVerdict, RejectionReason,
     RobotInput, RouteGraph, RouteProgress, TaskBinding, TickTimes, TrafficTurn, UnstartedOnStop,
     Uuid, WaitKind, WorldContext, WorldParts, node_constraint, order_alarm, stands_in,
+};
+use super::super::{
+    CHARGE_HELD_LADEN_CODE, DRIVE_STALLED_CODE, STRANDED_ON_LINK_CODE, SW_UPDATE_FAILED_CODE,
+    TaskState, UpdateOutcome,
 };
 use crate::mission::{Mission, MissionSpec};
 use crate::task::{Task, TaskDag};
@@ -2625,4 +2633,447 @@ fn whether_the_graph_knows_a_route_is_judged_at_each_way_in() {
 
     core.clear_route(robot);
     assert!(core.route_known.is_empty(), "dropped with the route");
+}
+
+/// A failed install keeps the robot at its service point, out of new work,
+/// with an alarm naming the reason; the order stays open for a person.
+#[test]
+fn a_failed_install_keeps_the_robot_held_with_an_alarm() {
+    let (mut core, robot, _, signals) = held_for_update();
+    assert_eq!(signals.len(), 1, "readiness was signalled");
+
+    let failed = UpdateOutcome::Failed("the host agent did not answer".to_owned());
+    assert!(core.settle_software_update("AMR-1", "rel-9", None, failed.clone()));
+    let alarm = core
+        .active_alarms()
+        .find(|a| a.code.as_str() == SW_UPDATE_FAILED_CODE)
+        .expect("the failure stands as an alarm");
+    assert_eq!(alarm.source, robot.to_string());
+    assert_eq!(
+        alarm.params.get("reason").map(String::as_str),
+        Some("the host agent did not answer")
+    );
+    let events = core.event_log().events().len();
+    assert!(core.settle_software_update("AMR-1", "rel-9", None, failed));
+    assert_eq!(
+        core.event_log().events().len(),
+        events,
+        "a repeat is the same news"
+    );
+
+    hold_ticks(&mut core, robot, 3);
+    assert_eq!(order_state(&core, "SW-HELD"), OrderState::Processing);
+    assert_eq!(
+        core.missions()[0].state(),
+        MissionState::Running,
+        "still held"
+    );
+}
+
+/// A held mission comes back held after a restart: its robot stays locked
+/// and it is not restored work waiting to be reclaimed.
+#[test]
+fn a_held_mission_stays_held_across_a_restart() {
+    let (mut core1, _host, carrier, delivery) = transport_past_the_pickup();
+    report(
+        &mut core1,
+        carrier,
+        vec![RobotTaskEvent::TaskFailed {
+            door: None,
+            robot_id: carrier,
+            task_id: delivery,
+            error: "blocked".into(),
+            handshake: None,
+            attempt: 0,
+        }],
+    );
+    let before = core1.held().clone();
+    assert_eq!(before.len(), 1);
+
+    let mut core2 = core_with_world();
+    core2.restore(through_the_ledger(&core1, &[]));
+    assert_eq!(core2.held(), &before);
+    assert!(core2.unclaimed.is_none(), "not work to reclaim");
+    assert!(!takes_new_work(&mut core2, carrier));
+}
+
+/// A link switched off ahead of a robot far enough off to stop short of it
+/// cancels its work, which goes out again on a way round the link: the
+/// cancel is no failure.
+#[test]
+fn a_link_switched_off_ahead_sends_the_work_round_it() {
+    let mut core = detour_core();
+    let robot = Uuid::new_v4();
+    let task = driving_to_c(&mut core, robot, &input(robot, 0.0, 0.0, true));
+    core.set_overrides(Overrides::from_wire([("link", "BC", false)]));
+
+    let decision = core.begin_tick(&[input(robot, 0.0, 0.0, false)]);
+    assert!(cancels(&decision, robot), "{:?}", decision.interrupts);
+    core.finish_tick();
+    core.take_events();
+
+    let mut answer = input(robot, 0.0, 0.0, true);
+    answer.task_events = vec![RobotTaskEvent::TaskFailed {
+        door: None,
+        robot_id: robot,
+        task_id: task,
+        error: probe_fleet_interface::CANCELLED.into(),
+        handshake: None,
+        attempt: 0,
+    }];
+    let mut again = None;
+    for tick in [answer, input(robot, 0.0, 0.0, true)] {
+        let decision = core.begin_tick(std::slice::from_ref(&tick));
+        again = again.or_else(|| {
+            decision
+                .dispatches
+                .iter()
+                .find(|d| d.task_uuid == task)
+                .map(|d| d.spec.route.clone())
+        });
+        core.finish_tick();
+    }
+    let route = again.expect("the work goes out again");
+    assert!(route.contains(&"P".to_owned()), "{route:?}");
+    assert!(
+        !core
+            .take_events()
+            .iter()
+            .any(|e| matches!(e, ProbeEvent::TaskFailed { .. })),
+        "a cancel to keep off a switched-off link is no failure"
+    );
+}
+
+/// With no robot that reaches it, unbound work waits under the route alarm.
+#[test]
+fn unbound_work_no_robot_reaches_waits_under_its_alarm() {
+    use probe_host_interface::{HostOrder, OrderIntent};
+    let (graph, zones) = line_world();
+    let mut nodes: Vec<_> = graph.nodes().cloned().collect();
+    nodes.push(node("I", 100.0, 0.0));
+    nodes.push(node("J", 200.0, 0.0));
+    let graph = RouteGraph::from_nodes_and_links(nodes, graph.links());
+    let mut core = FleetCore::new(
+        Box::new(GreedyScheduler::new()),
+        Box::new(AstarRouter::new(graph.clone())),
+        Box::new(BasicTrafficManager::new()),
+    )
+    .with_world(graph, zones);
+    let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+    core.set_host(Box::new(host.clone()));
+    host.submit(HostOrder::from_intent(
+        "MOVE-NOWHERE",
+        OrderIntent::Move {
+            destination: "B".into(),
+            robot: None,
+        },
+    ));
+    let inputs = [
+        input(Uuid::new_v4(), 100.0, 0.0, true),
+        input(Uuid::new_v4(), 200.0, 0.0, true),
+    ];
+    for _ in 0..2 {
+        assert!(core.begin_tick(&inputs).dispatches.is_empty());
+        core.finish_tick();
+    }
+    assert!(
+        core.active_alarms()
+            .any(|a| a.code.as_str() == ROUTE_UNAVAILABLE_CODE)
+    );
+}
+
+/// Two pieces of unbound work their first robots cannot reach do not both go
+/// to the one robot that can: it takes one, and the other waits.
+#[test]
+fn a_robot_given_unreached_work_is_not_given_more_in_the_same_tick() {
+    use probe_host_interface::{HostOrder, OrderIntent};
+    let (graph, zones) = line_world();
+    let mut nodes: Vec<_> = graph.nodes().cloned().collect();
+    nodes.push(node("I", 100.0, 0.0));
+    nodes.push(node("J", 200.0, 0.0));
+    let graph = RouteGraph::from_nodes_and_links(nodes, graph.links());
+    let mut core = FleetCore::new(
+        Box::new(GreedyScheduler::new()),
+        Box::new(AstarRouter::new(graph.clone())),
+        Box::new(BasicTrafficManager::new()),
+    )
+    .with_world(graph, zones);
+    let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+    core.set_host(Box::new(host.clone()));
+    for (id, to) in [("MOVE-1", "B"), ("MOVE-2", "M")] {
+        host.submit(HostOrder::from_intent(
+            id,
+            OrderIntent::Move {
+                destination: to.into(),
+                robot: None,
+            },
+        ));
+    }
+    let reachable = Uuid::new_v4();
+    let inputs = [
+        input(Uuid::new_v4(), 100.0, 0.0, true),
+        input(Uuid::new_v4(), 200.0, 0.0, true),
+        input(reachable, 0.0, 0.0, true),
+    ];
+    let decision = core.begin_tick(&inputs);
+    assert_eq!(decision.dispatches.len(), 1, "{:?}", decision.dispatches);
+    assert_eq!(decision.dispatches[0].robot_id, reachable);
+}
+
+/// A robot that finishes its task lets go of the task's route, whether it
+/// says so by a `TaskCompleted` event or, as a robot on the state stream
+/// does, by listing the task among those it completed: it then stands with no
+/// move held, and the drive-stall watch leaves it be.
+#[test]
+fn a_finished_task_lets_go_of_its_route_however_the_robot_reports_it() {
+    for by_state in [true, false] {
+        let mut core = core_with_world();
+        core.set_drive_stall_timeout_ms(1_000);
+        let (mission, task) = nav_mission_to("B");
+        core.submit_mission(mission).unwrap();
+        let robot = Uuid::new_v4();
+        let decision = core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
+        assert_eq!(decision.dispatches.len(), 1, "{decision:?}");
+        core.confirm_dispatch(task, robot);
+        core.finish_tick();
+        assert!(core.route_of(robot).is_some(), "routed while driving");
+
+        let mut done = input(robot, 20.0, 0.0, true);
+        if by_state {
+            done.reported_completed = vec![task];
+        } else {
+            done.task_events = vec![RobotTaskEvent::TaskCompleted {
+                robot_id: robot,
+                task_id: task,
+            }];
+        }
+        core.begin_tick(std::slice::from_ref(&done));
+        core.finish_tick();
+        assert_eq!(
+            core.find_task_mut(task).map(|t| t.state()),
+            Some(TaskState::Completed),
+            "by state {by_state}"
+        );
+        assert_eq!(core.route_of(robot), None, "by state {by_state}");
+
+        let idle = RobotInput {
+            task_events: Vec::new(),
+            ..done
+        };
+        for _ in 0..20 {
+            core.begin_tick(std::slice::from_ref(&idle));
+            core.finish_tick();
+        }
+        assert!(
+            !alarm_on(&core, DRIVE_STALLED_CODE, robot),
+            "an idle robot is no stalled drive, by state {by_state}"
+        );
+    }
+}
+
+/// A robot on the state stream keeps listing a task it finished; by the time
+/// that is taken, the fleet may already have given it the next task and its
+/// route. The ending lets go of the finished task's route only, never of the
+/// next one's.
+#[test]
+fn a_finished_task_reported_late_leaves_the_next_tasks_route() {
+    let mut core = core_with_world();
+    let first = Task::new("navigate")
+        .with_capability(capability::NAVIGATION)
+        .with_target("M");
+    let first_id = first.id();
+    let next = Task::new("navigate")
+        .with_capability(capability::NAVIGATION)
+        .with_target("B")
+        .with_dependency(first_id);
+    let next_id = next.id().as_uuid();
+    let dag = TaskDag::new(vec![first, next]).unwrap();
+    core.submit_mission(Mission::new(MissionSpec::new("m"), dag))
+        .unwrap();
+    let robot = Uuid::new_v4();
+
+    core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
+    core.confirm_dispatch(first_id.as_uuid(), robot);
+    core.finish_tick();
+
+    let mut at_m = input(robot, 10.0, 0.0, true);
+    at_m.reported_completed = vec![first_id.as_uuid()];
+    for _ in 0..3 {
+        let decision = core.begin_tick(std::slice::from_ref(&at_m));
+        if decision.dispatches.iter().any(|d| d.task_uuid == next_id) {
+            core.confirm_dispatch(next_id, robot);
+        }
+        core.finish_tick();
+    }
+    assert_eq!(
+        core.route_of(robot),
+        Some(&["M".to_owned(), "B".to_owned()][..]),
+        "the next task's route stands"
+    );
+}
+
+/// A robot standing on a link sets off along it, for the end it faces, not
+/// for the node nearest it in a straight line: that one would take it across
+/// ground no link covers. Facing back along a two-way link it sets off for
+/// the other end.
+#[test]
+fn a_robot_on_a_link_sets_off_for_the_end_it_faces_not_the_nearest_node() {
+    for (theta, first) in [(0.0, "B"), (std::f64::consts::PI, "A")] {
+        let mut core = beside_the_link();
+        let (mission, task) = nav_mission_to("G");
+        core.submit_mission(mission).unwrap();
+        let robot = Uuid::new_v4();
+        let on_link = RobotInput {
+            theta,
+            ..input(robot, 5.0, 0.05, true)
+        };
+        let decision = core.begin_tick(&[on_link]);
+        assert_eq!(decision.dispatches.len(), 1, "{decision:?}");
+        core.confirm_dispatch(task, robot);
+        core.finish_tick();
+        let route = core.route_of(robot).expect("routed").to_vec();
+        assert_eq!(
+            route.first().map(String::as_str),
+            Some(first),
+            "facing {theta}: {route:?}"
+        );
+        assert!(
+            !route.contains(&"C".to_owned()),
+            "facing {theta}: {route:?}"
+        );
+    }
+}
+
+/// A robot facing back on a one-way link can leave it by no way without
+/// turning: it is given no work and stands under an alarm, until it stands at
+/// a node, where it may turn and set off.
+#[test]
+fn a_robot_that_cannot_leave_its_link_without_turning_waits_under_an_alarm() {
+    let graph = RouteGraph::from_nodes_and_links(
+        vec![node("A", 0.0, 0.0), node("B", 10.0, 0.0)],
+        &[link("AB", "A", "B")],
+    );
+    let mut core = FleetCore::new(
+        Box::new(GreedyScheduler::new()),
+        Box::new(AstarRouter::new(graph.clone())),
+        Box::new(BasicTrafficManager::new()),
+    )
+    .with_world(graph, Vec::new());
+    let (mission, task) = nav_mission_to("B");
+    core.submit_mission(mission).unwrap();
+    let robot = Uuid::new_v4();
+    let facing_back = RobotInput {
+        theta: std::f64::consts::PI,
+        ..input(robot, 5.0, 0.0, true)
+    };
+
+    let decision = core.begin_tick(std::slice::from_ref(&facing_back));
+    core.finish_tick();
+    assert!(decision.dispatches.is_empty(), "{decision:?}");
+    assert!(alarm_on(&core, STRANDED_ON_LINK_CODE, robot));
+
+    let at_a = RobotInput {
+        position: (0.0, 0.0),
+        ..facing_back
+    };
+    let decision = core.begin_tick(&[at_a]);
+    assert!(!alarm_on(&core, STRANDED_ON_LINK_CODE, robot));
+    assert_eq!(decision.dispatches.len(), 1, "{decision:?}");
+    core.confirm_dispatch(task, robot);
+    core.finish_tick();
+    assert_eq!(
+        core.route_of(robot),
+        Some(&["A".to_owned(), "B".to_owned()][..])
+    );
+}
+
+/// A robot a finished order left carrying its payload does not leave for a
+/// charger with it; once its charge falls to where it would, an alarm calls
+/// a person, rising as the charge falls, and clears when the robot is
+/// charged or empty again.
+#[test]
+fn a_laden_robot_low_on_charge_raises_an_alarm_instead_of_charging() {
+    use probe_host_interface::HostStepKind::Drop;
+    let robot = Uuid::new_v4();
+    let (mut core, _) = laden_core(robot);
+    let at = |battery: f64| {
+        let mut r = with_serial(loader(robot, 10.0), "R-1");
+        r.battery = battery;
+        r
+    };
+    let decision = core.begin_tick(&[at(0.2)]);
+    core.finish_tick();
+    assert!(
+        decision.dispatches.is_empty(),
+        "no charge with the payload aboard"
+    );
+    let alarm = standing(&core, CHARGE_HELD_LADEN_CODE, robot).expect("raised");
+    assert_eq!(alarm.grade, AlarmGrade::Warning);
+    for (battery, grade) in [
+        (0.15, AlarmGrade::Danger),
+        (0.16, AlarmGrade::Danger),
+        (0.02, AlarmGrade::Danger),
+    ] {
+        core.begin_tick(&[at(battery)]);
+        core.finish_tick();
+        let alarm = standing(&core, CHARGE_HELD_LADEN_CODE, robot).expect("raised");
+        assert_eq!(
+            alarm.grade, grade,
+            "at {battery}: it rises to a Danger, never further, never back"
+        );
+    }
+
+    core.begin_tick(&[at(0.8)]);
+    core.finish_tick();
+    assert!(standing(&core, CHARGE_HELD_LADEN_CODE, robot).is_none());
+
+    core.begin_tick(&[at(0.2)]);
+    core.finish_tick();
+    assert!(standing(&core, CHARGE_HELD_LADEN_CODE, robot).is_some());
+    pinned_steps_order(&mut core, "MES-DROP", "R-1", vec![(Drop, "B")]);
+    run_dispatches(&mut core, &[at(0.2)]);
+    assert!(
+        standing(&core, CHARGE_HELD_LADEN_CODE, robot).is_none(),
+        "empty again: it charges as any robot"
+    );
+}
+
+/// A restart reads the hold back from the ledger, and its alarm stands again.
+#[test]
+fn a_held_order_stands_again_after_a_restart() {
+    let (core1, _host, carrier, mission) = held_transport();
+    let mut core2 = core_with_world();
+    core2.restore(through_the_ledger(&core1, &[]));
+    core2.begin_tick(&[input(carrier, 20.0, 0.0, true)]);
+    assert!(order_alarm_on(&core2, order_alarm::HELD_CODE, mission).is_some());
+}
+
+/// After a fleet restart the fleet takes what the robot says it holds as
+/// released, numbers on past it, and only grows it.
+#[test]
+fn a_restarted_fleet_takes_up_what_the_robot_holds() {
+    let graph = line_graph(10, None);
+    let mut core = core_on_line(&graph, Vec::new());
+    let (mission, task) = nav_mission_to("N9");
+    core.submit_mission(mission).unwrap();
+    let robot = Uuid::new_v4();
+    core.take_route(robot, task, line_route(10), (0.0, 0.0));
+
+    let mut silent_on_it = releasing(robot, 2.5, 3, task);
+    silent_on_it.released_until = None;
+    let verdicts = core.gate_traffic(&[silent_on_it]);
+    assert!(
+        released(&verdicts, robot).is_empty(),
+        "nothing said, nothing taken up"
+    );
+    assert!(!core.releases.contains_key(&robot));
+
+    let mut holding = releasing(robot, 2.5, 3, task);
+    holding.released_until = Some(4);
+    let verdicts = core.gate_traffic(&[holding]);
+    assert_eq!(
+        released(&verdicts, robot),
+        [(5, 9)],
+        "numbered past the index held"
+    );
 }
