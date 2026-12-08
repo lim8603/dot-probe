@@ -730,3 +730,6 @@ impl std::io::Write for Hashed<'_> {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;
