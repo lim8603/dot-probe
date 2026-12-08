@@ -1635,3 +1635,6 @@ impl ChargeAssignment {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
