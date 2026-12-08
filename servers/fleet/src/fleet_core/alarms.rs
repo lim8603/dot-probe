@@ -1,0 +1,810 @@
+//! Alarms and robot watches: raising and clearing alarms, and a robot's readiness,
+//! comms, clock, emergency-stop latch and restarts.
+
+use super::{
+    Alarm, AlarmCode, AlarmGrade, AlarmOrigin, AlarmRecovery, AlarmTransition,
+    BREAKER_TRIPPED_CODE, BTreeMap, CAPABILITY_MISSING_CODE, CLOCK_OFF_CODE, COMMS_LOST_CODE,
+    CONTRACT_UNSUPPORTED_CODE, ClockLevel, ESTOP_LATCH_NOT_SAVED_CODE, ESTOP_LATCH_UNREAD_CODE,
+    FleetCore, HashMap, HashSet, HistorySink, LEDGER_STALLED_CODE, MISMATCH_CODE,
+    PAYLOAD_MISMATCH_CODE, PayloadJudgement, ProbeEvent, Readiness, ReportedAlarm, RobotInput,
+    SYSTEM_RESET_CODE, SYSTEM_RESET_REFUSED_CODE, UTC_OFFSET_MISMATCH_CODE, Unready, Uuid,
+    WireAlarmCategory, WireAlarmGrade, WireAlarmRecovery, alarm_params, order_alarm,
+};
+
+/// How many system resets, refused and taken, the fleet remembers having noted,
+/// so a report a robot's frames repeat is noted once. A robot repeats a refusal
+/// for [`crate::snapshot::BRIEF_ALARM_HOLD`] and an ending until its process
+/// ends, so a short memory is enough.
+const SYSTEM_RESETS_SEEN_CAP: usize = 256;
+
+impl FleetCore {
+    /// The fleet's judgement of what `robot` reports against what the fleet
+    /// holds, for the fanout; `None` before the first. See [`crate::readiness`].
+    #[must_use]
+    pub fn readiness_of(&self, robot: Uuid) -> Option<&Readiness> {
+        self.readiness.get(&robot)
+    }
+
+    /// Note a one-off fact about the fleet itself (source `fleet`), such as a
+    /// run that ended unclean: on the timeline, not counted as an alarm, since
+    /// nothing would clear it. See ADR-079.
+    pub fn note_fleet_event(
+        &mut self,
+        code: &str,
+        message: String,
+        params: BTreeMap<String, String>,
+    ) {
+        self.note_event("fleet", code, order_alarm::FAILED_GRADE, message, params);
+    }
+
+    /// Raise a `Warning` about the fleet itself (source `fleet`) that stands
+    /// while its condition lasts, or clear it with `None`.
+    pub fn stand_fleet_alarm(
+        &mut self,
+        code: &str,
+        text: Option<(String, BTreeMap<String, String>)>,
+    ) {
+        let now = self.clock.sim_time_ms();
+        let alarm = text.map(|(message, params)| {
+            Alarm::new(code, AlarmGrade::Warning, message, "fleet", now).with_params(params)
+        });
+        self.stand_alarm(code, "fleet", alarm);
+    }
+
+    /// Raise an alarm about `robot` (source = its id) that stands while a
+    /// condition the runtime watches lasts, or clear it with `None`.
+    pub fn stand_robot_alarm(
+        &mut self,
+        code: &str,
+        robot: Uuid,
+        grade: AlarmGrade,
+        text: Option<(String, BTreeMap<String, String>)>,
+    ) {
+        let now = self.clock.sim_time_ms();
+        let source = robot.to_string();
+        let alarm = text.map(|(message, params)| {
+            Alarm::new(code, grade, message, &source, now).with_params(params)
+        });
+        self.stand_alarm(code, &source, alarm);
+    }
+
+    /// Notes each system reset a robot reports it refused, once per robot, boot
+    /// and refusal, and each it reports it took, once per robot and boot.
+    pub(super) fn note_system_resets(&mut self, inputs: &[RobotInput]) {
+        for input in inputs {
+            let robot = input.robot_id;
+            for heard in &input.system_reset_refusals {
+                let key = (robot, heard.boot_id.clone(), heard.refusal.seq);
+                if self.refusals_seen.contains(&key) {
+                    continue;
+                }
+                if self.refusals_seen.len() == SYSTEM_RESETS_SEEN_CAP {
+                    self.refusals_seen.pop_front();
+                }
+                self.refusals_seen.push_back(key);
+                let reason = heard.refusal.reason.name();
+                tracing::info!(%robot, reason, "the robot refused a system reset asked for at its panel");
+                self.note_event(
+                    &robot.to_string(),
+                    SYSTEM_RESET_REFUSED_CODE,
+                    "Caution",
+                    format!("the robot refused a system reset asked for at its panel: {reason}"),
+                    alarm_params([("variant", reason.to_owned())]),
+                );
+            }
+            if !input.ending_for_system_reset {
+                continue;
+            }
+            let key = (robot, input.handover.report.boot_id.clone());
+            if self.resets_seen.contains(&key) {
+                continue;
+            }
+            if self.resets_seen.len() == SYSTEM_RESETS_SEEN_CAP {
+                self.resets_seen.pop_front();
+            }
+            self.resets_seen.push_back(key);
+            tracing::warn!(%robot, "the robot took a system reset asked for at its panel and restarts");
+            self.note_event(
+                &robot.to_string(),
+                SYSTEM_RESET_CODE,
+                "Caution",
+                "the robot took a system reset asked for at its panel and restarts".to_owned(),
+                BTreeMap::new(),
+            );
+        }
+    }
+
+    /// Fold every robot's reported alarm set into the standing `AlarmManager`.
+    /// See ADR-054.
+    ///
+    /// The robot is the authority — its report is the current set, so a code it
+    /// no longer names clears. Transitions become `AlarmRaised`/`AlarmCleared`
+    /// events; the active set feeds `FleetUpdate.alarms` and the per-robot roster
+    /// grade. An empty report is meaningful — it clears the robot's stale alarms.
+    pub(super) fn fold_reported_alarms(&mut self, inputs: &[RobotInput]) {
+        let now_ms = self.clock.sim_time_ms();
+        for input in inputs {
+            self.reconcile_robot_alarms(input.robot_id, &input.reported_alarms, now_ms);
+        }
+    }
+
+    /// Fold one robot's reported alarm set into the standing `AlarmManager` and
+    /// emit the resulting transitions as events. See ADR-054.
+    ///
+    /// `reconcile_source` raises new/changed codes and clears ones the robot no
+    /// longer reports; each transition maps to an `AlarmRaised` (raised /
+    /// escalated / degraded — all mean "this is active at this grade") or an
+    /// `AlarmCleared`. The grade rides the wire as a string (ADR-050), so the
+    /// event lane stays decoupled from the domain enum.
+    fn reconcile_robot_alarms(&mut self, robot_id: Uuid, reported: &[ReportedAlarm], now_ms: u64) {
+        let source = robot_id.to_string();
+        let domain: Vec<Alarm> = reported
+            .iter()
+            .map(|a| to_domain_alarm(&source, a, now_ms))
+            .collect();
+        for transition in self.alarms.reconcile_source(&source, domain, now_ms) {
+            self.emit_alarm_transition(transition);
+        }
+    }
+
+    /// Turn one [`AlarmTransition`] into its fanout event — `AlarmRaised` for a
+    /// raise/escalate/degrade (all mean "active at this grade"), `AlarmCleared`
+    /// for a clear. The robot-alarm reconcile and the control-plane mismatch
+    /// detector both go through here so they carry `origin` the same way (ADR-055).
+    pub(super) fn emit_alarm_transition(&mut self, transition: AlarmTransition) {
+        match transition {
+            AlarmTransition::Raised(a)
+            | AlarmTransition::Escalated { alarm: a, .. }
+            | AlarmTransition::Degraded { alarm: a, .. } => {
+                let envelope = self.envelope();
+                self.append(ProbeEvent::AlarmRaised {
+                    envelope,
+                    source: a.source.clone(),
+                    alarm_code: a.code.to_string(),
+                    grade: a.grade.to_string(),
+                    message: a.message.clone(),
+                    origin: a.origin.as_str().to_owned(),
+                    params: a.params.clone(),
+                    standing: true,
+                });
+            }
+            AlarmTransition::Cleared { code, source, .. } => {
+                let envelope = self.envelope();
+                self.append(ProbeEvent::AlarmCleared {
+                    envelope,
+                    source,
+                    alarm_code: code.to_string(),
+                });
+            }
+        }
+    }
+
+    /// Check each robot's report against the invariant the contract only
+    /// *declares* — an alarm that stops the robot (Emergency, Critical) ⟺ `fault` ≠
+    /// `None` — and raise/clear a `Control`-origin
+    /// [`robot_state_mismatch`](MISMATCH_CODE). Below a stop the robot still runs,
+    /// so a slowing or pausing alarm with no fault is consistent. See ADR-055 and
+    /// ADR-079 Amendment 8.
+    ///
+    /// A robot reading healthy while an emergency-stop alarm stands (or a fault
+    /// with no alarm to explain it) is a contradiction the control plane must
+    /// surface — *"someone check this robot"*. It **coexists** with the adapter
+    /// deriving fault from alarms (`from_pb_state`): that keeps operation moving
+    /// so an e-stopped robot never reads as Ready; this leaves a separate standing
+    /// alarm saying the raw report disagreed with itself. Raise is idempotent (no
+    /// event while it already stands); the alarm clears once the report is
+    /// consistent again.
+    pub(super) fn detect_state_mismatches(&mut self, inputs: &[RobotInput]) {
+        let now_ms = self.clock.sim_time_ms();
+        for input in inputs {
+            let source = input.robot_id.to_string();
+            let has_alarms = input.frame_alarms.iter().any(|a| {
+                matches!(
+                    a.grade,
+                    WireAlarmGrade::Emergency | WireAlarmGrade::Critical
+                )
+            });
+            let has_fault = !input.reported_fault.is_clear();
+            if has_alarms == has_fault {
+                // Report is self-consistent — retire any standing mismatch.
+                if let Some(t) = self
+                    .alarms
+                    .clear(&AlarmCode::new(MISMATCH_CODE), &source, now_ms)
+                {
+                    self.emit_alarm_transition(t);
+                }
+                continue;
+            }
+            let (detail, variant) = if has_alarms {
+                (
+                    "The robot reported no fault (fault=None) with an alarm that stops it — check it",
+                    "alarms_without_fault",
+                )
+            } else {
+                (
+                    "The robot reported a fault with no active alarm — check it",
+                    "fault_without_alarms",
+                )
+            };
+            let alarm = Alarm::new(MISMATCH_CODE, AlarmGrade::Danger, detail, &source, now_ms)
+                .with_recovery(AlarmRecovery::Auto)
+                .with_origin(AlarmOrigin::Control)
+                .with_params(alarm_params([("variant", variant.to_owned())]));
+            if let Some(t) = self.alarms.raise(alarm) {
+                self.emit_alarm_transition(t);
+            }
+        }
+    }
+
+    /// Raises [`LEDGER_STALLED_CODE`] while the order ledger is not taking writes
+    /// or robot commands wait on it, and clears it once they do not. The tick is
+    /// its one owner, so the writer, the check and the command gate never race
+    /// one another over it.
+    pub fn judge_ledger(&mut self, stalled: bool) {
+        let now_ms = self.clock.sim_time_ms();
+        let transition = if stalled {
+            self.alarms.raise(
+                Alarm::new(
+                    LEDGER_STALLED_CODE,
+                    AlarmGrade::Warning,
+                    "the order ledger is not taking writes — new orders are refused and robot \
+                     commands for unwritten orders wait; it clears once the fleet database answers",
+                    "fleet",
+                    now_ms,
+                )
+                .with_recovery(AlarmRecovery::Auto)
+                .with_origin(AlarmOrigin::Control),
+            )
+        } else {
+            self.alarms
+                .clear(&AlarmCode::new(LEDGER_STALLED_CODE), "fleet", now_ms)
+        };
+        if let Some(t) = transition {
+            self.emit_alarm_transition(t);
+        }
+    }
+
+    /// Raises [`ESTOP_LATCH_UNREAD_CODE`] while the stored emergency stop latch
+    /// is unread past its grace, and [`ESTOP_LATCH_NOT_SAVED_CODE`] while an
+    /// engage or release is not in the fleet database; clears each once it
+    /// ends. The tick is their one owner, as with [`Self::judge_ledger`].
+    pub fn judge_estop_latch(&mut self, unread: bool, not_saved: bool) {
+        for (code, on, message) in [
+            (
+                ESTOP_LATCH_UNREAD_CODE,
+                unread,
+                "the stored emergency stop latch cannot be read from the fleet database — no work \
+                 is assigned and no robot is resumed until it is; it clears once the latch is read",
+            ),
+            (
+                ESTOP_LATCH_NOT_SAVED_CODE,
+                not_saved,
+                "an emergency stop engage or release is not saved to the fleet database — a \
+                 restart now would not see it; it clears once the fleet database takes it",
+            ),
+        ] {
+            let now_ms = self.clock.sim_time_ms();
+            let transition = if on {
+                self.alarms.raise(
+                    Alarm::new(code, AlarmGrade::Warning, message, "fleet", now_ms)
+                        .with_recovery(AlarmRecovery::Auto)
+                        .with_origin(AlarmOrigin::Control),
+                )
+            } else {
+                self.alarms.clear(&AlarmCode::new(code), "fleet", now_ms)
+            };
+            if let Some(t) = transition {
+                self.emit_alarm_transition(t);
+            }
+        }
+    }
+
+    /// Raises `sink`'s alarm while it is not taking writes and clears it once it
+    /// does. The caller decides when a sink is whole again; this only records it.
+    pub fn judge_history_sink(&mut self, sink: HistorySink, stalled: bool) {
+        let now_ms = self.clock.sim_time_ms();
+        let transition = if stalled {
+            self.alarms.raise(
+                Alarm::new(
+                    sink.code(),
+                    AlarmGrade::Warning,
+                    sink.message(),
+                    "fleet",
+                    now_ms,
+                )
+                .with_recovery(AlarmRecovery::Auto)
+                .with_origin(AlarmOrigin::Control),
+            )
+        } else {
+            self.alarms
+                .clear(&AlarmCode::new(sink.code()), "fleet", now_ms)
+        };
+        if let Some(t) = transition {
+            self.emit_alarm_transition(t);
+        }
+    }
+
+    /// Raises [`COMMS_LOST_CODE`] for every silent robot and clears it for every
+    /// robot heard from again steadily. One still settling keeps the alarm as it
+    /// stands, so a link flickering at the threshold does not raise and clear it
+    /// on every report.
+    ///
+    /// A robot silent for the danger threshold while it holds work (see
+    /// [`Self::holds_while_silent`]) has the alarm turned Danger. Nothing is taken
+    /// from it: it may still be driving or carrying, so handing its work or ground
+    /// to another robot risks a collision or the same work done twice. A person
+    /// decides, by cancelling the order or taking the robot out of service. Once
+    /// it holds nothing the alarm falls back to Warning.
+    ///
+    /// A robot whose last report said it took a system reset is restarting: its
+    /// Warning says so. It still stands, since the restart may fail, and work
+    /// held past the danger threshold still turns it Danger.
+    pub(super) fn detect_comms_lost(&mut self, inputs: &[RobotInput]) {
+        let now_ms = self.clock.sim_time_ms();
+        let code = AlarmCode::new(COMMS_LOST_CODE);
+        self.silent_since.retain(|robot, _| {
+            inputs
+                .iter()
+                .any(|i| i.robot_id == *robot && (i.silent || i.settling))
+        });
+        let busy = if inputs.iter().any(|i| i.silent) {
+            self.busy_robots()
+        } else {
+            HashSet::new()
+        };
+        for input in inputs {
+            let source = input.robot_id.to_string();
+            let transition = if input.silent {
+                let since = *self.silent_since.entry(input.robot_id).or_insert(now_ms);
+                let alarm = if now_ms.saturating_sub(since) >= self.comms_danger_after_ms
+                    && self.holds_while_silent(input.robot_id, &busy)
+                {
+                    let after_min = (self.comms_danger_after_ms / 60_000).to_string();
+                    Alarm::new(
+                        COMMS_LOST_CODE,
+                        AlarmGrade::Danger,
+                        "no report from the robot past the danger threshold while it holds work — its work and the ground it holds go to no other robot; once it is safe, cancel its order or take it out of service",
+                        &source,
+                        now_ms,
+                    )
+                    .with_params(alarm_params([
+                        ("variant", "holding".to_owned()),
+                        ("after_min", after_min),
+                    ]))
+                } else if input.ending_for_system_reset {
+                    Alarm::new(
+                        COMMS_LOST_CODE,
+                        AlarmGrade::Warning,
+                        "no report from the robot since it took a system reset at its panel — it reports again once its agent starts it; if it does not, check its agent and power; its work waits for it",
+                        &source,
+                        now_ms,
+                    )
+                    .with_params(alarm_params([("variant", "system_reset".to_owned())]))
+                } else {
+                    Alarm::new(
+                        COMMS_LOST_CODE,
+                        AlarmGrade::Warning,
+                        "no report from the robot past the offline threshold — check its power and network; its work waits for it",
+                        &source,
+                        now_ms,
+                    )
+                };
+                self.alarms.raise(
+                    alarm
+                        .with_recovery(AlarmRecovery::Auto)
+                        .with_origin(AlarmOrigin::Control),
+                )
+            } else if input.settling {
+                None
+            } else {
+                self.alarms.clear(&code, &source, now_ms)
+            };
+            if let Some(t) = transition {
+                self.emit_alarm_transition(t);
+            }
+        }
+    }
+
+    /// Whether a silent robot still holds something only it may finish or
+    /// give up: work or a move (`busy`, from [`Self::busy_robots`]), a route, the
+    /// ground it was let drive over, or work it may have taken unanswered.
+    fn holds_while_silent(&self, robot: Uuid, busy: &HashSet<Uuid>) -> bool {
+        busy.contains(&robot)
+            || self.routes.contains_key(&robot)
+            || self.unheard_ways.contains_key(&robot)
+            || self.unanswered.values().any(|r| *r == robot)
+    }
+
+    /// Judges each robot by what it announced and reports against what the
+    /// fleet holds: the contract, the layout, the clock and the fitted
+    /// capabilities. New work and the resumption of held work read it; work a
+    /// robot already holds goes on. See [`crate::readiness`].
+    pub(super) fn judge_readiness(&mut self, inputs: &[RobotInput]) {
+        let layout = self.layout().cloned();
+        let tolerance = self.clock_tolerance;
+        let now = self.clock.sim_time_ms();
+        self.clock_error_since
+            .retain(|robot, _| inputs.iter().any(|i| i.robot_id == *robot));
+        let bound = self.bound_missions();
+        self.readiness = inputs
+            .iter()
+            .map(|input| {
+                let mut judged = crate::readiness::judge(
+                    &input.handover,
+                    &input.capabilities,
+                    layout.as_ref(),
+                    tolerance,
+                );
+                self.hold_clock_error(input.robot_id, &mut judged, now);
+                let expected = self.expected_payload(input, &bound);
+                if expected.is_none() || input.reported_load.is_none() {
+                    judged.unjudged.push(crate::readiness::Input::Payload);
+                }
+                judged.unready.extend(crate::readiness::judge_payload(
+                    expected,
+                    input.reported_load,
+                ));
+                (input.robot_id, judged)
+            })
+            .collect();
+    }
+
+    /// Keeps a clock past the error tolerance from holding `robot` back until it
+    /// has been so for [`CLOCK_ERROR_HOLDS_AFTER_MS`]: a frame held up on its way
+    /// reads as a clock that far off, and Solution resyncs a clock that is.
+    fn hold_clock_error(&mut self, robot: Uuid, judged: &mut Readiness, now: u64) {
+        let off = judged
+            .clock
+            .is_some_and(|c| c.level == crate::readiness::ClockLevel::Error);
+        if !off {
+            self.clock_error_since.remove(&robot);
+            return;
+        }
+        let since = *self.clock_error_since.entry(robot).or_insert(now);
+        if now.saturating_sub(since) < crate::readiness::CLOCK_ERROR_HOLDS_AFTER_MS {
+            judged
+                .unready
+                .retain(|u| !matches!(u, crate::readiness::Unready::Clock(_)));
+        }
+    }
+
+    /// Whether the fleet expects a payload aboard `input`'s robot, to read its
+    /// load sensor against; `None` while it has work under way, where the two
+    /// part for a moment by design and the work's own evidence speaks (ADR-085).
+    ///
+    /// A finished order left it carrying, or an order pinned to it waits to
+    /// start with a drop: its upstream says the payload is aboard.
+    ///
+    /// `bound` = [`Self::bound_missions`], read once for every robot of the tick.
+    fn expected_payload(
+        &self,
+        input: &RobotInput,
+        bound: &HashMap<Uuid, Vec<usize>>,
+    ) -> Option<bool> {
+        let robot = input.robot_id;
+        if input.reported_task.is_some() || self.held.values().any(|h| h.robot == robot) {
+            return None;
+        }
+        let mut drop_first = false;
+        for mission in bound
+            .get(&robot)
+            .into_iter()
+            .flatten()
+            .filter_map(|place| self.missions.get(*place))
+        {
+            if Self::under_way(mission) {
+                return None;
+            }
+            drop_first |= crate::payload_hold::judge(mission, robot, &self.failed_unstarted).0
+                == PayloadJudgement::Present;
+        }
+        Some(self.laden.contains(&robot) || drop_first)
+    }
+
+    /// The missions not ended that are bound to each robot, each by its place
+    /// among the missions, in their order.
+    fn bound_missions(&self) -> HashMap<Uuid, Vec<usize>> {
+        let mut bound: HashMap<Uuid, Vec<usize>> = HashMap::new();
+        for (place, mission) in self.missions.iter().enumerate() {
+            if mission.state().is_terminal() {
+                continue;
+            }
+            if let Some(robot) = self.mission_robot.get(&mission.id()) {
+                bound.entry(*robot).or_default().push(place);
+            }
+        }
+        bound
+    }
+
+    /// Stands [`BREAKER_TRIPPED_CODE`] on each tripped robot and lets it down on
+    /// one whose breaker is clear. A silent robot's stands as it is: its breaker
+    /// count lives in its session and says nothing new while it is quiet.
+    pub(super) fn signal_breakers(&mut self, inputs: &[RobotInput]) {
+        for input in inputs.iter().filter(|i| !i.silent) {
+            let text = input.tripped.then(|| {
+                (
+                    "the robot failed its work too many times in a row and is given no new \
+                     work, work ordered for it included — find why, then release its breaker"
+                        .to_owned(),
+                    BTreeMap::new(),
+                )
+            });
+            self.stand_robot_alarm(
+                BREAKER_TRIPPED_CODE,
+                input.robot_id,
+                AlarmGrade::Warning,
+                text,
+            );
+        }
+    }
+
+    /// Whether this tick's judgement lets the fleet give `robot` new work.
+    pub(super) fn takes_work(&self, robot: Uuid) -> bool {
+        self.readiness.get(&robot).is_none_or(Readiness::takes_work)
+    }
+
+    /// Raises and clears the alarms of this tick's judgement. A silent robot's
+    /// stand as they are: what the fleet holds of it is the last thing it said.
+    pub(super) fn signal_readiness(&mut self, inputs: &[RobotInput]) {
+        let now = self.clock.sim_time_ms();
+        let robots: HashSet<Uuid> = inputs.iter().map(|i| i.robot_id).collect();
+        self.clock_frames.retain(|robot, _| robots.contains(robot));
+        for input in inputs {
+            if input.silent {
+                continue;
+            }
+            let Some(readiness) = self.readiness.get(&input.robot_id).cloned() else {
+                continue;
+            };
+            let source = input.robot_id.to_string();
+
+            let contract = readiness.unready.iter().find_map(|u| match u {
+                Unready::Contract(version) => Some(*version),
+                _ => None,
+            });
+            let alarm = contract.map(|version| {
+                Alarm::new(
+                    CONTRACT_UNSUPPORTED_CODE,
+                    AlarmGrade::Warning,
+                    "the robot speaks a conduit contract this fleet gives no work to \
+                     — update the robot or the fleet so they match",
+                    &source,
+                    now,
+                )
+                .with_params(alarm_params([
+                    ("contract", version.to_string()),
+                    (
+                        "accepted",
+                        format!(
+                            "{}-{}",
+                            probe_fleet_interface::ACCEPTED_CONTRACTS.start(),
+                            probe_fleet_interface::ACCEPTED_CONTRACTS.end()
+                        ),
+                    ),
+                ]))
+            });
+            self.stand_alarm(CONTRACT_UNSUPPORTED_CODE, &source, alarm);
+
+            self.signal_clock(input.robot_id, &readiness, &source);
+
+            let alarm = readiness.offset_mismatch.map(|(robot, fleet)| {
+                Alarm::new(
+                    UTC_OFFSET_MISMATCH_CODE,
+                    AlarmGrade::Caution,
+                    "the robot keeps local time at another UTC offset than the fleet host \
+                     — its logs read off by the difference; set its time zone",
+                    &source,
+                    now,
+                )
+                .with_params(alarm_params([
+                    ("robot", utc_offset_text(robot)),
+                    ("fleet", utc_offset_text(fleet)),
+                ]))
+            });
+            self.stand_alarm(UTC_OFFSET_MISMATCH_CODE, &source, alarm);
+
+            let alarm = (!readiness.missing.is_empty()).then(|| {
+                Alarm::new(
+                    CAPABILITY_MISSING_CODE,
+                    AlarmGrade::Warning,
+                    "the roster gives the robot a fitted capability it does not announce \
+                     — work that needs it waits; fit it or correct the roster",
+                    &source,
+                    now,
+                )
+                .with_params(alarm_params([(
+                    "capabilities",
+                    readiness.missing.join(", "),
+                )]))
+            });
+            self.stand_alarm(CAPABILITY_MISSING_CODE, &source, alarm);
+
+            let expected = readiness.unready.iter().find_map(|u| match u {
+                Unready::Payload { expected } => Some(*expected),
+                _ => None,
+            });
+            let alarm = expected.map(|expected| {
+                Alarm::new(
+                    PAYLOAD_MISMATCH_CODE,
+                    AlarmGrade::Warning,
+                    "the robot's load sensor disagrees with the payload the fleet expects aboard — it is given no new work until a person settles it",
+                    &source,
+                    now,
+                )
+                .with_params(alarm_params([(
+                    "variant",
+                    if expected { "missing" } else { "unexpected" }.to_owned(),
+                )]))
+            });
+            self.stand_alarm(PAYLOAD_MISMATCH_CODE, &source, alarm);
+        }
+    }
+
+    /// Raises or clears the clock alarm of `robot` on a new frame, and leaves
+    /// it as it stands on the frame already judged.
+    ///
+    /// The alarm takes a level on two frames in a row. One frame that waited on
+    /// its way, such as a retained one met on connecting, reads as a clock off by
+    /// that wait, and the next frame says otherwise. Holding the robot back from
+    /// work takes one frame, as the next one releases it.
+    fn signal_clock(&mut self, robot: Uuid, readiness: &Readiness, source: &str) {
+        let Some(reading) = readiness.clock else {
+            self.clock_frames.remove(&robot);
+            self.stand_alarm(CLOCK_OFF_CODE, source, None);
+            return;
+        };
+        let previous = self.clock_frames.insert(robot, reading);
+        if previous.is_some_and(|p| p.heard_ms == reading.heard_ms) {
+            return;
+        }
+        let level = previous.map_or(ClockLevel::Ok, |p| p.level.min(reading.level));
+        let (grade, variant) = match level {
+            ClockLevel::Ok => {
+                self.stand_alarm(CLOCK_OFF_CODE, source, None);
+                return;
+            }
+            ClockLevel::Warn => (AlarmGrade::Caution, "warn"),
+            ClockLevel::Error => (AlarmGrade::Warning, "error"),
+        };
+        let alarm = Alarm::new(
+            CLOCK_OFF_CODE,
+            grade,
+            "the robot's clock stands off the fleet's \
+                 — Solution resyncs its host past the error tolerance; still past it \
+                 after three minutes, it is given no new work",
+            source,
+            self.clock.sim_time_ms(),
+        )
+        .with_params(alarm_params([
+            ("variant", variant.to_owned()),
+            ("offset_ms", reading.skew_ms.to_string()),
+        ]));
+        self.stand_alarm(CLOCK_OFF_CODE, source, Some(alarm));
+    }
+
+    /// Raises `alarm` for `source` under `code` from the control plane, or
+    /// clears what stands there when there is none.
+    pub(super) fn stand_alarm(&mut self, code: &str, source: &str, alarm: Option<Alarm>) {
+        let now = self.clock.sim_time_ms();
+        let transition = match alarm {
+            Some(alarm) => self.alarms.raise(alarm.with_origin(AlarmOrigin::Control)),
+            None => self.alarms.clear(&AlarmCode::new(code), source, now),
+        };
+        if let Some(t) = transition {
+            self.emit_alarm_transition(t);
+        }
+    }
+
+    /// The standing active-alarm set across the fleet — what the always-on alarm
+    /// panel shows. Borrowed for the wire layer to project into
+    /// `FleetUpdate.alarms`. See ADR-054.
+    pub fn active_alarms(&self) -> impl Iterator<Item = &Alarm> {
+        self.alarms.active_alarms()
+    }
+
+    /// The highest active alarm grade for one robot, or `None` if it has none —
+    /// the per-robot roster grade. See ADR-054.
+    #[must_use]
+    pub fn robot_alarm_grade(&self, robot_id: Uuid) -> Option<AlarmGrade> {
+        self.alarms.highest_grade_for_source(&robot_id.to_string())
+    }
+}
+
+/// An offset from UTC in seconds east as a person reads it: `+09:00`.
+pub(super) fn utc_offset_text(seconds: i32) -> String {
+    let sign = if seconds < 0 { '-' } else { '+' };
+    let minutes = seconds.unsigned_abs() / 60;
+    format!("{sign}{:02}:{:02}", minutes / 60, minutes % 60)
+}
+
+/// Translate a robot's reported alarm (contract types) into the domain [`Alarm`]
+/// the `AlarmManager` holds. See ADR-054.
+///
+/// The contract carries its own `AlarmGrade`/`AlarmRecovery` (the contract crate
+/// takes no `probe-robot` dependency), so the fleet maps them here — one place,
+/// so a new grade cannot drift between the two enums unnoticed.
+pub(super) fn to_domain_alarm(source: &str, reported: &ReportedAlarm, now_ms: u64) -> Alarm {
+    Alarm::new(
+        reported.code.clone(),
+        wire_grade_to_domain(reported.grade),
+        reported.message.clone(),
+        source,
+        now_ms,
+    )
+    .with_recovery(wire_recovery_to_domain(reported.recovery))
+    .with_category(category_name(reported.category))
+    .with_params(reported.params.clone())
+}
+
+/// The wire spelling of a reported alarm's classification; a robot that does not
+/// say is filed under `other`, as the contract states (ADR-079 D5).
+fn category_name(category: Option<WireAlarmCategory>) -> String {
+    serde_json::to_value(category.unwrap_or(WireAlarmCategory::Other))
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .unwrap_or_else(|| "other".to_owned())
+}
+
+// The catch-all repeats an explicit arm's body on purpose: the mapping is total
+// today, and the `_` exists only for the `#[non_exhaustive]` future. Merging it
+// into that arm would hide which grade the fallback chose.
+#[allow(clippy::match_same_arms)]
+fn wire_grade_to_domain(grade: WireAlarmGrade) -> AlarmGrade {
+    match grade {
+        WireAlarmGrade::Caution => AlarmGrade::Caution,
+        WireAlarmGrade::Warning => AlarmGrade::Warning,
+        WireAlarmGrade::Danger => AlarmGrade::Danger,
+        WireAlarmGrade::Emergency => AlarmGrade::Emergency,
+        WireAlarmGrade::Critical => AlarmGrade::Critical,
+        // The contract enum is `#[non_exhaustive]`; a future grade this fleet
+        // build does not know reads as `Warning` — a non-stop caution that still
+        // surfaces on the panel rather than being silently dropped or over-stopped.
+        _ => AlarmGrade::Warning,
+    }
+}
+
+// Same reason as `wire_grade_to_domain`: the `_` arm names its fallback.
+#[allow(clippy::match_same_arms)]
+fn wire_recovery_to_domain(recovery: WireAlarmRecovery) -> AlarmRecovery {
+    match recovery {
+        WireAlarmRecovery::Auto => AlarmRecovery::Auto,
+        WireAlarmRecovery::Manual => AlarmRecovery::Manual,
+        WireAlarmRecovery::None => AlarmRecovery::None,
+        // `#[non_exhaustive]` — an unknown recovery kind falls back to `Auto`
+        // (assume self-clearing rather than sending a person on a false errand).
+        _ => AlarmRecovery::Auto,
+    }
+}
+
+impl HistorySink {
+    /// The alarm code standing while this sink is not taking writes.
+    #[must_use]
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::RewindTail => "fleet_rewind_tail_stalled",
+            Self::Recording => "fleet_recording_stalled",
+            Self::OpsIndex => "fleet_ops_index_stalled",
+        }
+    }
+
+    fn message(self) -> &'static str {
+        match self {
+            Self::RewindTail => {
+                "the live rewind tail (Redis) is not taking frames — the latest minutes cannot \
+                 be replayed and readers of the event stream miss this span; the recording and \
+                 the order ledger are unaffected. Check Redis memory against the stream's \
+                 retention; it clears once the stream takes writes again"
+            }
+            Self::Recording => {
+                "the rewind recording is not taking frames — this span is missing from the \
+                 seekable history. Check the segment directory (disk space, permissions); a \
+                 recorder stopped by a write error resumes only when the fleet restarts"
+            }
+            Self::OpsIndex => {
+                "the ops history index is not taking events — the daily counts and lists miss \
+                 this span. Check the index database file (disk space, permissions); it clears \
+                 once events are indexed again"
+            }
+        }
+    }
+}
