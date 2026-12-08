@@ -13,7 +13,7 @@ import BatchCreateDialog from '../../components/master/BatchCreateDialog';
 import InstanceRuntimeLink from '../../components/master/InstanceRuntimeLink';
 import TypeSwapDialog, { type SwapOption } from '../../components/master/TypeSwapDialog';
 import { parseCellArray, summarizeCellArray } from '../../components/master/cellArray';
-import { Dns, SwapHoriz } from '../../components/icons';
+import { Dns, History, SwapHoriz } from '../../components/icons';
 import RowIconButton from '../../components/CrudTable/RowIconButton';
 import { useCrudResource } from '../../hooks/useCrudResource';
 import { useCrudEditDialog } from '../../hooks/useCrudEditDialog';
@@ -35,6 +35,7 @@ import HintLabel from '../../components/master/HintLabel';
 import { systemName } from '../../lib/systemNames';
 import { actionColumnWidth, fitColumns, useElementWidth } from './useElementWidth';
 import CountChip from '../../components/CountChip';
+import RobotCountersDialog from './RobotCountersDialog';
 
 type RobotModel = components['schemas']['RobotModel'];
 type RobotInstance = components['schemas']['RobotInstance'];
@@ -493,9 +494,10 @@ export default function RobotInstancePanel({
     ],
     [t, fixed, orgLabel],
   );
-  // Row actions: swap, software, edit, delete with write permission; otherwise software only.
+  const [countersOf, setCountersOf] = useState<RobotInstance | null>(null);
+  // Row actions: swap, counters, software, edit, delete with write permission; otherwise counters and software.
   const visibleColumns = useMemo(
-    () => fitColumns(columns, boxWidth - 2, NARROW_DROP, actionColumnWidth(canWrite ? 4 : 1)),
+    () => fitColumns(columns, boxWidth - 2, NARROW_DROP, actionColumnWidth(canWrite ? 5 : 2)),
     [columns, boxWidth, canWrite],
   );
 
@@ -538,8 +540,8 @@ export default function RobotInstancePanel({
         addSlot={namedByTab?.addSlot}
         onEdit={canWrite ? (id) => void edit.openEdit(id) : undefined}
         onDelete={canWrite ? (id) => void edit.openDelete(id) : undefined}
-        // Row actions in order: swap, software, edit, delete. Swap is secondary, so it is grey.
-        rowActionCount={canWrite ? 2 : 1}
+        // Row actions in order: swap, counters, software, edit, delete. Swap is secondary, so it is grey.
+        rowActionCount={canWrite ? 3 : 2}
         rowActions={(row) => (
           <>
             {canWrite && (
@@ -555,6 +557,15 @@ export default function RobotInstancePanel({
                 <SwapHoriz />
               </RowIconButton>
             )}
+            <RowIconButton
+              title={t('robots.instances.counters.action')}
+              onClick={(e) => {
+                e.stopPropagation();
+                setCountersOf(row);
+              }}
+            >
+              <History />
+            </RowIconButton>
             {/*
  * Manage in software (`server` glyph, icon-map). The software screen keeps tab and scope out of
  * the URL, so the link only reaches the screen; a deep link to the instances tab would come with
@@ -689,6 +700,10 @@ export default function RobotInstancePanel({
       </CrudEditFormDialog>
 
       <CrudConfirmDeleteDialog edit={edit} targetName={(row) => row.serial_number} />
+
+      {countersOf && (
+        <RobotCountersDialog key={countersOf.id} robot={countersOf} onClose={() => setCountersOf(null)} />
+      )}
 
       <TypeSwapDialog
         open={swapFor !== null}

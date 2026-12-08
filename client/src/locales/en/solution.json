@@ -575,6 +575,66 @@
       "json": "Must be a JSON object"
     },
     "instances": {
+      "counters": {
+        "action": "Lifetime counters",
+        "title": "Lifetime counters · {{serial}}",
+        "loading": "Loading…",
+        "none": "No counters have been received from this robot.",
+        "received": "Last received {{when}}",
+        "commandedHint": "Counted from the commanded speed: a push or a slip is not in it.",
+        "chain": {
+          "verified": "Records checked",
+          "unverified": "Not checked",
+          "unverifiedHint": "A report in between is missing, so the link to the earlier record could not be checked.",
+          "mismatch": "The received records do not agree — {{reason}}",
+          "reason": {
+            "hash": "the content differs from its hash",
+            "body_unreadable": "the content cannot be read",
+            "seq_differs": "the number differs",
+            "robot_differs": "it is another robot's record",
+            "prev_hash": "it does not follow the earlier record",
+            "chain_restarted": "the record started over",
+            "decreased": "a counter went down",
+            "value_invalid": "a value is not valid"
+          }
+        },
+        "group": {
+          "running": "Running",
+          "work": "Driving and work",
+          "charge": "Charging",
+          "boot": "Starts",
+          "other": "Other"
+        },
+        "item": {
+          "pc_on_s": "Computer on",
+          "server_run_s": "Drive software running",
+          "automatic_s": "Automatic mode",
+          "task_s": "On a task",
+          "odometer_m": "Distance driven",
+          "tasks_done": "Tasks done",
+          "transfers": "Transfers",
+          "estop_entries": "Emergency stops",
+          "charges": "Charges",
+          "charge_s": "Charging time",
+          "charge_ah": "Charge taken",
+          "os_boots": "Computer boots",
+          "server_starts": "Drive software starts",
+          "engagements": "Engagements",
+          "main_closes": "Main contactor closes",
+          "charge_closes": "Charge contactor closes"
+        },
+        "amount": {
+          "hoursMinutes": "{{h}} h {{m}} min",
+          "minutes": "{{m}} min",
+          "seconds": "{{s}} s",
+          "km": "{{n}} km",
+          "m": "{{n}} m",
+          "ah": "{{n}} Ah",
+          "times": "{{n}}",
+          "tasks": "{{n}}",
+          "raw": "{{n}} {{unit}}"
+        }
+      },
       "title": "Units",
       "inherited": "Inherits model",
       "overridden": "{{count}} overridden",

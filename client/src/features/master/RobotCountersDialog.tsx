@@ -1,0 +1,165 @@
+import { useEffect, useState } from 'react';
+import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Stack, Tooltip, Typography } from '@mui/material';
+import { useTranslation } from 'react-i18next';
+
+import { apiClient } from '../../api/client';
+import type { components } from '../../api/types';
+import EmptyState from '../../components/EmptyState';
+import { Check, Info } from '../../components/icons';
+import { CardRow, CardValue } from '../../components/master/CardRow';
+import HintLabel from '../../components/master/HintLabel';
+import { formatDateTime } from '../../lib/dateFormat';
+import { fs } from '../../theme/tokens';
+import { counterAmount, groupCounters } from './counterFormat';
+
+type Counters = components['schemas']['RobotCountersView'];
+type CounterValue = components['schemas']['CounterValue'];
+
+/** One titled block of counter rows. */
+function Block({ title, rows }: { title: string; rows: CounterValue[] }) {
+  const { t, i18n } = useTranslation('solution');
+  return (
+    <Box component="section" aria-label={title} sx={{ breakInside: 'avoid', mb: 2 }}>
+      <Typography component="h3" sx={{ fontSize: fs.label, fontWeight: 700, mb: 0.5 }}>
+        {title}
+      </Typography>
+      {rows.map((row) => {
+        const name = t(`robots.instances.counters.item.${row.item}`, { defaultValue: row.item });
+        const amount = counterAmount(row, i18n.language);
+        return (
+          <CardRow
+            key={row.item}
+            labelWidth={140}
+            testId={`counter-${row.item}`}
+            label={
+              // A distance counted from the commanded speed is not one an encoder measured.
+              row.source === 'commanded_velocity' ? (
+                <HintLabel label={name} hint={t('robots.instances.counters.commandedHint')} />
+              ) : (
+                name
+              )
+            }
+          >
+            <CardValue dim={false}>{t(`robots.instances.counters.amount.${amount.key}`, { ...amount.values, defaultValue: '' })}</CardValue>
+          </CardRow>
+        );
+      })}
+    </Box>
+  );
+}
+
+/** Whether the rows this copy was built from hang together; words and a shape, never colour alone. */
+function Chain({ counters }: { counters: Counters }) {
+  const { t } = useTranslation('solution');
+  if (counters.chain === 'mismatch') {
+    const code = counters.mismatch_reason ?? '';
+    return (
+      <Alert severity="warning" data-testid="counters-mismatch" sx={{ mb: 2 }}>
+        {t('robots.instances.counters.chain.mismatch', {
+          reason: t(`robots.instances.counters.chain.reason.${code}`, { defaultValue: code }),
+        })}
+      </Alert>
+    );
+  }
+  if (!counters.chain) return null;
+  const verified = counters.chain === 'verified';
+  const words = (
+    <Stack direction="row" alignItems="center" spacing={0.5} data-testid="counters-chain" sx={{ color: 'text.secondary' }}>
+      {verified ? <Check sx={{ fontSize: 14 }} /> : <Info sx={{ fontSize: 14 }} />}
+      <Typography variant="caption">
+        {t(`robots.instances.counters.chain.${counters.chain}`, { defaultValue: counters.chain })}
+      </Typography>
+    </Stack>
+  );
+  return verified ? words : <Tooltip title={t('robots.instances.counters.chain.unverifiedHint')}>{words}</Tooltip>;
+}
+
+/**
+ * A robot's lifetime counters as the server holds them, read only. A robot that never reported has
+ * none, which is shown as such rather than as zeros. Mount it per robot: it reads once on opening
+ * and on a retry.
+ */
+export default function RobotCountersDialog({
+  robot,
+  onClose,
+}: {
+  robot: { id: string; serial_number: string };
+  onClose: () => void;
+}) {
+  const { t } = useTranslation('solution');
+  const { t: tc } = useTranslation('common');
+  const [counters, setCounters] = useState<Counters | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    apiClient
+      .get<Counters>(`/robot-instances/${encodeURIComponent(robot.id)}/counters`, { signal: controller.signal })
+      .then((read) => {
+        setCounters(read);
+        setFailure(null);
+      })
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted) setFailure(error instanceof Error ? error.message : String(error));
+      });
+    return () => controller.abort();
+  }, [robot.id, attempt]);
+
+  const reported = typeof counters?.reported === 'object' ? counters.reported : null;
+  const title = t('robots.instances.counters.title', { serial: robot.serial_number });
+
+  return (
+    <Dialog open onClose={onClose} maxWidth="md" fullWidth>
+      <DialogTitle>{title}</DialogTitle>
+      <DialogContent dividers sx={{ minHeight: 240 }}>
+        {failure !== null ? (
+          <Alert
+            severity="error"
+            data-testid="counters-failed"
+            action={
+              <Button color="inherit" size="small" onClick={() => setAttempt((n) => n + 1)}>
+                {tc('error.retry')}
+              </Button>
+            }
+          >
+            {tc('crud.failed', { detail: failure })}
+          </Alert>
+        ) : !counters ? (
+          <EmptyState variant="line" title={t('robots.instances.counters.loading')} />
+        ) : !reported ? (
+          <EmptyState variant="line" title={t('robots.instances.counters.none')} />
+        ) : (
+          <>
+            <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 1.5 }}>
+              <Typography variant="caption" color="text.secondary">
+                {t('robots.instances.counters.received', { when: formatDateTime(reported.received_at) })}
+              </Typography>
+              {counters.chain !== 'mismatch' && <Chain counters={counters} />}
+            </Stack>
+            {counters.chain === 'mismatch' && <Chain counters={counters} />}
+            {/* Columns rather than a long list: the whole record reads without scrolling. */}
+            <Box sx={{ columnCount: { xs: 1, md: 2 }, columnGap: 4 }}>
+              {groupCounters(counters.robot).map(({ group, rows }) => (
+                <Block key={group} title={t(`robots.instances.counters.group.${group}`)} rows={rows} />
+              ))}
+              {counters.parts.map((part) => (
+                <Block
+                  key={`${part.name}:${part.serial ?? ''}`}
+                  // A part goes by the name the robot's configuration gives it.
+                  title={[part.name, part.serial].filter(Boolean).join(' · ')}
+                  rows={part.values}
+                />
+              ))}
+            </Box>
+          </>
+        )}
+      </DialogContent>
+      <DialogActions>
+        <Button variant="outlined" color="inherit" onClick={onClose}>
+          {tc('action.close')}
+        </Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
