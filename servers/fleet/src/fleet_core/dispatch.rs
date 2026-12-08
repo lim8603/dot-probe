@@ -1169,3 +1169,6 @@ impl FleetCore {
         self.refusing = refusing.into_keys().collect();
     }
 }
+
+#[cfg(test)]
+mod tests;
