@@ -193,7 +193,7 @@ impl FleetCore {
 
     /// How far along its route each robot in `inputs` is, and what each holds
     /// as the tick begins (see [`Self::node_holds`]).
-    pub(super) fn progress_and_holds(
+    fn progress_and_holds(
         &mut self,
         inputs: &[RobotInput],
     ) -> (HashMap<Uuid, RouteProgress>, NodeHolds) {
@@ -531,7 +531,7 @@ impl FleetCore {
     /// only for `robot`. One that waits for any other robot stands in a queue
     /// that `robot` moving does not free, and one neither let on nor held
     /// short waits for something else: zones, a door, its own work.
-    pub(super) fn goes_on(
+    fn goes_on(
         &self,
         holder: Uuid,
         node: &str,
@@ -944,7 +944,7 @@ impl FleetCore {
     /// pace after: a release rides MQTT, which may drop one, and the robot drops
     /// a repeated one. The frame that may still precede a release just sent is
     /// not taken for a loss. A silent robot is left to the offline path.
-    pub(super) fn resend_releases(
+    fn resend_releases(
         &mut self,
         inputs: &[RobotInput],
         sent: &[InterruptIntent],

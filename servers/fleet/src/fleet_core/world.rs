@@ -399,7 +399,7 @@ impl WorldContext {
     ///
     /// # Errors
     /// As [`RouteGraph::shortest_path_avoiding`].
-    pub(super) fn quickest_route_arriving(
+    fn quickest_route_arriving(
         &self,
         way_in: (&str, &str),
         destination: &str,
@@ -1413,7 +1413,7 @@ fn links_by_node(graph: &RouteGraph) -> HashMap<String, Vec<crate::drive_shadow:
 /// The top speed (m/s) of each link of `graph`, by its `from` node and then its
 /// `to` node: a link with none is taken at [`UNLIMITED_LINK_SPEED_MPS`], and of
 /// two links between the same nodes the first as authored stands.
-pub(super) fn link_speeds(graph: &RouteGraph) -> HashMap<String, HashMap<String, f64>> {
+fn link_speeds(graph: &RouteGraph) -> HashMap<String, HashMap<String, f64>> {
     let mut speeds: HashMap<String, HashMap<String, f64>> = HashMap::new();
     for l in graph.links() {
         speeds
@@ -1430,7 +1430,7 @@ pub(super) fn link_speeds(graph: &RouteGraph) -> HashMap<String, HashMap<String,
 /// link costed by its length costs no less than its chord, as a curve is no
 /// shorter. The figure the graph's own route search scales its estimate by,
 /// worked out from the same links.
-pub(super) fn cost_floor(graph: &RouteGraph) -> f64 {
+fn cost_floor(graph: &RouteGraph) -> f64 {
     graph
         .links()
         .iter()
@@ -1501,7 +1501,7 @@ pub(super) fn stands_in(polygon: &probe_world::Polygon, at: (f64, f64), reach: f
 /// Whether `input`'s robot said it drives a curved link along its curve. One
 /// that did not say, an older robot among them, is taken not to: driven
 /// straight, a curve would cut across whatever lies inside it. See ADR-096.
-pub(super) fn follows_curves(input: &RobotInput) -> bool {
+fn follows_curves(input: &RobotInput) -> bool {
     input
         .handover
         .announce

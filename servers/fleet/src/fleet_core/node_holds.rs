@@ -532,7 +532,7 @@ impl ZoneBox {
         (door_zones, boxes)
     }
 
-    pub(super) fn around(polygon: &probe_world::Polygon) -> Self {
+    fn around(polygon: &probe_world::Polygon) -> Self {
         let (mut min, mut max) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
         for v in &polygon.vertices {
             min = [min[0].min(v[0]), min[1].min(v[1])];
@@ -1109,7 +1109,7 @@ impl Lanes {
 
     /// The lanes a robot standing at `node` could drive next: the lane it is
     /// inside, or every lane that ends there.
-    pub(super) fn around<'a>(&'a self, node: &str) -> impl Iterator<Item = usize> + 'a {
+    fn around<'a>(&'a self, node: &str) -> impl Iterator<Item = usize> + 'a {
         self.inner.get(node).copied().into_iter().chain(
             self.ends
                 .get(node)

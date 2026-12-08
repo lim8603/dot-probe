@@ -611,7 +611,7 @@ impl FleetCore {
     ///
     /// A charger whose driver rejects the reservation joins `refused`, and the
     /// next free one is tried.
-    pub(super) fn reserve_free_charger(
+    fn reserve_free_charger(
         &self,
         input: &RobotInput,
         inputs: &[RobotInput],
@@ -1559,7 +1559,7 @@ impl FleetCore {
 /// failed handshake with the charger, its cause after a colon
 /// (`handshake:no_signal`), so the operator reads what to look at rather than
 /// only that the handshake failed. See [`CHARGE_FAILED_CODE`].
-pub(super) fn failed_charge_reason(error: &str, handshake: Option<&HandshakeFailure>) -> String {
+fn failed_charge_reason(error: &str, handshake: Option<&HandshakeFailure>) -> String {
     let cause = handshake
         .and_then(|h| h.cause)
         .and_then(|cause| serde_json::to_value(cause).ok())

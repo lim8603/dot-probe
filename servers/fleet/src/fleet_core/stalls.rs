@@ -304,12 +304,7 @@ impl FleetCore {
     /// Either way the holders are named, so the waits can be followed from one
     /// alarm to the next round a deadlock. A robot in a ring of waits says so
     /// instead (see [`Self::ring_stall_text`]).
-    pub(super) fn drive_stall_alarm(
-        &self,
-        robot: Uuid,
-        names: &HashMap<Uuid, String>,
-        now_ms: u64,
-    ) -> Alarm {
+    fn drive_stall_alarm(&self, robot: Uuid, names: &HashMap<Uuid, String>, now_ms: u64) -> Alarm {
         let limit_s = (self.drive_stall_timeout_ms / 1000).to_string();
         let name = |id: &Uuid| names.get(id).cloned().unwrap_or_else(|| id.to_string());
         let (message, params) = match (

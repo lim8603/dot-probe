@@ -337,7 +337,7 @@ impl FleetCore {
     /// tick takes routes back ([`Self::restore_routes`]), and on a robot's first
     /// report after a restart that is what gives the move its kept route under
     /// its own id, the robot's release with it.
-    pub(super) fn watch_lost_moves(&mut self, inputs: &[RobotInput]) {
+    fn watch_lost_moves(&mut self, inputs: &[RobotInput]) {
         if self.awaiting_handover {
             return;
         }

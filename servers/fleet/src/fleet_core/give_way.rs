@@ -204,7 +204,7 @@ impl FleetCore {
     /// as the robot stands on its field all along. One that has lost its
     /// position moves nothing, for its strip ahead would be drawn from where
     /// it is not.
-    pub(super) fn field_stopped(&mut self, inputs: &[RobotInput]) -> Vec<HeldInTheWay> {
+    fn field_stopped(&mut self, inputs: &[RobotInput]) -> Vec<HeldInTheWay> {
         let now = self.clock.sim_time_ms();
         let breached = |i: &RobotInput| i.field_violation && !i.silent;
         self.field_stopped_since
@@ -261,7 +261,7 @@ impl FleetCore {
     /// `None` until the robot reports the task its route is for: its next
     /// node is an index into the route of the task it reports, and read into
     /// a newer route it would point the strip anywhere.
-    pub(super) fn field_ahead(&self, input: &RobotInput) -> Option<FieldAhead> {
+    fn field_ahead(&self, input: &RobotInput) -> Option<FieldAhead> {
         let world = self.world.as_ref()?;
         let head = self.route_heads.get(&input.robot_id)?;
         if input.reported_executing != Some(head.task) {

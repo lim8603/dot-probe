@@ -711,7 +711,7 @@ impl FleetCore {
 }
 
 /// An offset from UTC in seconds east as a person reads it: `+09:00`.
-pub(super) fn utc_offset_text(seconds: i32) -> String {
+fn utc_offset_text(seconds: i32) -> String {
     let sign = if seconds < 0 { '-' } else { '+' };
     let minutes = seconds.unsigned_abs() / 60;
     format!("{sign}{:02}:{:02}", minutes / 60, minutes % 60)
@@ -723,7 +723,7 @@ pub(super) fn utc_offset_text(seconds: i32) -> String {
 /// The contract carries its own `AlarmGrade`/`AlarmRecovery` (the contract crate
 /// takes no `probe-robot` dependency), so the fleet maps them here — one place,
 /// so a new grade cannot drift between the two enums unnoticed.
-pub(super) fn to_domain_alarm(source: &str, reported: &ReportedAlarm, now_ms: u64) -> Alarm {
+fn to_domain_alarm(source: &str, reported: &ReportedAlarm, now_ms: u64) -> Alarm {
     Alarm::new(
         reported.code.clone(),
         wire_grade_to_domain(reported.grade),
