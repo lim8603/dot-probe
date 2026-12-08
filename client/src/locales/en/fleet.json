@@ -51,6 +51,7 @@
     "standbyNoOrders": "A standby fleet takes no orders until it becomes the active one",
     "ledgerStalled": "The fleet database is not taking writes — new orders are refused and robot commands for unwritten orders wait. This clears on its own once the database answers again.",
     "ledgerStalledNoOrders": "New orders are refused while the fleet database is not taking writes",
+    "unreadNoOrders": "The running solutions are not known, so no order can be sent",
     "disconnectedNoOrders": "Not connected to the fleet server, so no order can be sent",
     "estopLatched": "The fleet is holding its emergency stop, so no work is assigned or resumed. An administrator releases it.",
     "estopRelease": "Release emergency stop",

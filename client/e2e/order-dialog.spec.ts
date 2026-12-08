@@ -211,6 +211,28 @@ async function openDialogLive(page: Page) {
   await openDialog(page);
 }
 
+/**
+ * Until the console knows which floor it shows there is no fleet to order from. An add button that
+ * is live for that moment and then goes dead while the floor connects also loses a click that spans
+ * the change.
+ */
+test('order dialog - the add button waits for the live floor instead of flickering off', async ({ page }) => {
+  let release = () => {};
+  const listed = new Promise<void>((resolve) => (release = resolve));
+  await page.route(/\/solutions\?/, async (route) => {
+    await listed;
+    await route.continue();
+  });
+  await page.routeWebSocket(WS_URL, (ws) => ws.send(frame()));
+  await page.goto('/fleet');
+
+  const add = page.locator('[data-primary-action]');
+  await expect(add).toBeVisible();
+  await expect(add).toBeDisabled();
+  release();
+  await expect(add).toBeEnabled();
+});
+
 test('order dialog - picking a release and target then submitting shows the accepted notice', async ({ page }) => {
   const posts = await stubOrders(page, { accepted: true, order_id: 'o-1', mission_count: 1 });
   await openDialog(page);

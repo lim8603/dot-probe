@@ -51,6 +51,7 @@
     "standbyNoOrders": "备用管控在成为活动管控之前不接收订单",
     "ledgerStalled": "无法写入管控数据库 — 不接收新订单，未写入订单的机器人指令暂缓。数据库恢复响应后自动解除。",
     "ledgerStalledNoOrders": "管控数据库无法写入期间不接收新订单",
+    "unreadNoOrders": "无法确认正在运行的方案，因此不能下发订单",
     "disconnectedNoOrders": "未连接管控服务器，无法发送订单",
     "estopLatched": "管控正在保持急停，任务分配与恢复已停止。由管理员解除。",
     "estopRelease": "解除急停",
