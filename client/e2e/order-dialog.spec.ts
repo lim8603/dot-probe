@@ -5,7 +5,7 @@ import { apiToken, FLEET_HTTP_URL, FLEET_WS_URL } from './helpers';
 import { expect, forceDeletePath, test } from './fixtures';
 
 /**
- * Software update order dialog E2E.
+ * Order dialog E2E.
  *
  * Same discipline as fleet-monitor: no Fleet runs at the e2e fleet address. The spec **intercepts
  * the WS** to stream a roster, intercepts `/sw-releases` for packages and versions, and
@@ -38,12 +38,16 @@ const ROBOT = (id: string, serial: string, status: string, mode: string) => ({
   route: [] as string[],
 });
 
-function frame() {
+function frame(extra = 0) {
   return JSON.stringify({
     sim_time_ms: 4200,
     robots: [
       ROBOT('11111111-1111-1111-1111-111111111111', 'E2E-AMR-001', 'Ready', 'Automatic'),
       ROBOT('22222222-2222-2222-2222-222222222222', 'E2E-AMR-002', 'Working', 'Manual'),
+      ...Array.from({ length: extra }, (_, i) => {
+        const n = String(i + 3).padStart(3, '0');
+        return ROBOT(`33333333-3333-3333-3333-333333333${n}`, `E2E-AMR-${n}`, 'Ready', 'Automatic');
+      }),
     ],
     events: [],
     missions: [],
@@ -106,8 +110,8 @@ async function stubOrders(page: Page, receipt: Record<string, unknown>): Promise
   return posts;
 }
 
-async function openDialog(page: Page) {
-  await page.routeWebSocket(WS_URL, (ws) => ws.send(frame()));
+async function openDialog(page: Page, extraRobots = 0) {
+  await page.routeWebSocket(WS_URL, (ws) => ws.send(frame(extraRobots)));
   await page.route('**/sw-releases**', (route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(RELEASES) }),
   );
@@ -116,6 +120,14 @@ async function openDialog(page: Page) {
   await page.locator('[data-primary-action]').click();
   await expect(page.getByRole('dialog')).toBeVisible();
 }
+
+async function openSoftware(page: Page) {
+  await openDialog(page);
+  await page.getByRole('dialog').locator('[data-order-kind="sw"]').click();
+}
+
+/** The first tab's choice between a transport and a move. */
+const haul = (page: Page, name: string) => page.getByRole('dialog').getByRole('radio', { name, exact: true });
 
 /** Move and carry locations come from the live solution overlay (zones and equipment), mocked here. */
 const SOLUTION = {
@@ -190,7 +202,7 @@ async function openDialogJobs(page: Page) {
 }
 
 /** Mocks the live solution, its overlay (zones and equipment) and payloads (source of move and carry locations). */
-async function openDialogLive(page: Page) {
+async function openDialogLive(page: Page, extraRobots = 0) {
   await page.route(/\/solutions\?/, (route) =>
     route.fulfill({
       status: 200,
@@ -208,7 +220,7 @@ async function openDialogLive(page: Page) {
   await page.route(/\/payloads/, (route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(PAYLOADS) }),
   );
-  await openDialog(page);
+  await openDialog(page, extraRobots);
 }
 
 /**
@@ -238,8 +250,10 @@ test('order dialog - picking a release and target then submitting shows the acce
   await openDialog(page);
 
   const dialog = page.getByRole('dialog');
-  // Four kind tabs; the dialog opens on software update.
-  await expect(dialog.locator('[data-order-kind]')).toHaveCount(4);
+  // Three tabs; the dialog opens on the everyday order.
+  await expect(dialog.locator('[data-order-kind]')).toHaveCount(3);
+  await expect(dialog.locator('[data-order-kind="order"]')).toHaveAttribute('aria-selected', 'true');
+  await dialog.locator('[data-order-kind="sw"]').click();
   await expect(dialog.getByText(ko.order.release)).toBeVisible();
   // The roster shows in the dialog's vocabulary (serial numbers).
   await expect(dialog.getByText('E2E-AMR-001')).toBeVisible();
@@ -267,7 +281,7 @@ test('order dialog - picking a release and target then submitting shows the acce
 
 test('order dialog - a server rejection (no service point) comes back to the form', async ({ page }) => {
   await stubOrders(page, { accepted: false, rejection: 'NoServicePoint' });
-  await openDialog(page);
+  await openSoftware(page);
 
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('combobox').first().click();
@@ -285,7 +299,7 @@ test('order dialog - a server rejection (no service point) comes back to the for
 
 test('order dialog - a missing release or target is caught on screen without a round trip', async ({ page }) => {
   const posts = await stubOrders(page, { accepted: true });
-  await openDialog(page);
+  await openSoftware(page);
 
   const dialog = page.getByRole('dialog');
   // Submitting with nothing chosen: the screen catches both omissions at once.
@@ -294,19 +308,19 @@ test('order dialog - a missing release or target is caught on screen without a r
   expect(posts).toHaveLength(0);
 });
 
-test('order dialog - missing fields on the move and carry tabs are caught on screen too', async ({ page }) => {
+test('order dialog - missing fields of a move and a transport are caught on screen too', async ({ page }) => {
   const posts = await stubOrders(page, { accepted: true });
   await openDialog(page);
   const dialog = page.getByRole('dialog');
 
-  // Move: submitting without a destination is caught on screen (even with no live solution and no locations).
-  await dialog.locator('[data-order-kind="move"]').click();
+  // Move: submitting without a destination is caught on screen (even with no locations).
+  await haul(page, ko.order.kind.move).click();
   await expect(dialog).not.toContainText('계약 준비 중');
   await page.locator('[data-order-submit]').click();
   await expect(dialog.locator('[data-order-rejects]')).toBeVisible();
 
-  // Carry: submitting without origin, destination and payload is caught on screen.
-  await dialog.locator('[data-order-kind="carry"]').click();
+  // Transport: submitting without origin, destination and payload is caught on screen.
+  await haul(page, ko.order.kind.carry).click();
   await expect(dialog).not.toContainText('계약 준비 중');
   await page.locator('[data-order-submit]').click();
   await expect(dialog.locator('[data-order-rejects]')).toBeVisible();
@@ -318,7 +332,7 @@ test('order dialog - move tab: picking a destination (zone or equipment) and sub
   await openDialogLive(page);
   const dialog = page.getByRole('dialog');
 
-  await dialog.locator('[data-order-kind="move"]').click();
+  await haul(page, ko.order.kind.move).click();
   // Pick the destination from the location dropdown (zones and equipment mixed).
   await dialog.getByRole('combobox').first().click();
   await page.getByRole('option', { name: /ZB 적재 B/ }).click();
@@ -431,7 +445,7 @@ test('order dialog - carry tab: origin equal to destination is flagged inline, d
   await openDialogLive(page);
   const dialog = page.getByRole('dialog');
 
-  await dialog.locator('[data-order-kind="carry"]').click();
+  // The dialog opens on a transport.
   // Origin and destination set to the same zone: inline warning, nothing sent to the server.
   await dialog.getByRole('combobox').nth(0).click();
   await page.getByRole('option', { name: /ZB 적재 B/ }).click();
@@ -455,8 +469,127 @@ test('order dialog - carry tab: origin equal to destination is flagged inline, d
 });
 
 /**
+ * The frame's promises on the smaller screen with a long roster: one size for every kind, title and
+ * submit always on screen, and no scrolling area inside another.
+ */
+test('order dialog - one size for every kind, the submit in view and no scroll within a scroll', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await openDialogLive(page, 58);
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+
+  const measure = () =>
+    dialog.evaluate((paper) => {
+      const scrolls = (el: Element) =>
+        /auto|scroll/.test(getComputedStyle(el).overflowY) && el.scrollHeight > el.clientHeight + 1;
+      const scrollers = [paper, ...paper.querySelectorAll('*')].filter(scrolls);
+      const box = paper.getBoundingClientRect();
+      return {
+        size: [Math.round(box.width), Math.round(box.height)],
+        nested: scrollers.filter((el) => scrollers.some((outer) => outer !== el && outer.contains(el))).length,
+      };
+    });
+  const seen = [await measure()];
+  const check = async () => {
+    await expect(dialog.getByText(ko.order.title, { exact: true }).first()).toBeInViewport();
+    await expect(dialog.locator('[data-order-submit]')).toBeInViewport({ ratio: 1 });
+    seen.push(await measure());
+  };
+
+  await haul(page, ko.order.kind.move).click();
+  await expect(dialog.locator('[data-order-move-robot="E2E-AMR-001"]')).toBeVisible();
+  await check();
+  await dialog.locator('[data-order-kind="job"]').click();
+  await check();
+  await dialog.locator('[data-order-kind="sw"]').click();
+  for (const serial of ['E2E-AMR-001', 'E2E-AMR-002', 'E2E-AMR-060']) {
+    await dialog.getByRole('option', { name: new RegExp(serial) }).click();
+  }
+  // Omissions land beside the submit, which stays where it was.
+  await dialog.locator('[data-order-submit]').click();
+  await expect(dialog.locator('[data-order-rejects]')).toBeInViewport({ ratio: 1 });
+  await check();
+
+  expect(new Set(seen.map((s) => s.size.join('x'))).size, JSON.stringify(seen)).toBe(1);
+  expect(seen.map((s) => s.nested)).toEqual(seen.map(() => 0));
+});
+
+/**
+ * A software order is the one that takes several choices: leaving the tab keeps them, a target can
+ * be taken back where the order reads, and a refusal leaves everything in place to correct.
+ */
+test('order dialog - software: choices survive a tab switch, a target change and a server refusal', async ({ page }) => {
+  const posts: unknown[] = [];
+  await page.route(ORDERS_URL, async (route) => {
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
+    posts.push(route.request().postDataJSON());
+    const receipt = posts.length === 1 ? { accepted: false, rejection: 'NoServicePoint' } : { accepted: true };
+    return route.fulfill({
+      status: 200,
+      headers: { ...CORS, 'content-type': 'application/json' },
+      body: JSON.stringify(receipt),
+    });
+  });
+  await openSoftware(page);
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('combobox').first().click();
+  await page.getByRole('option', { name: 'robot-drive' }).click();
+  await dialog.getByRole('combobox').nth(1).click();
+  await page.getByRole('option', { name: '4.2.0' }).click();
+  await dialog.getByRole('option', { name: /E2E-AMR-001/ }).click();
+
+  await dialog.locator('[data-order-kind="job"]').click();
+  await dialog.locator('[data-order-kind="sw"]').click();
+  await expect(dialog.locator('[data-order-target]')).toHaveText(['E2E-AMR-001']);
+
+  // Change of target: take one back at the order, pick another from the list.
+  await dialog.locator('[data-order-target="E2E-AMR-001"] .MuiChip-deleteIcon').click();
+  await expect(dialog.getByRole('option', { name: /E2E-AMR-001/ })).toHaveAttribute('aria-selected', 'false');
+  await dialog.getByRole('option', { name: /E2E-AMR-002/ }).click();
+
+  await dialog.locator('[data-order-submit]').click();
+  await expect(dialog.locator('[data-order-rejects]')).toContainText(ko.order.reject.noServicePoint);
+  await expect(dialog.locator('[data-order-target]')).toHaveText(['E2E-AMR-002']);
+  await expect(dialog.locator('[data-order-submit]')).toBeFocused();
+
+  await dialog.locator('[data-order-submit]').click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(posts).toEqual([
+    { kind: 'software_update', release_id: 'r-drive-420', robots: ['E2E-AMR-002'] },
+    { kind: 'software_update', release_id: 'r-drive-420', robots: ['E2E-AMR-002'] },
+  ]);
+});
+
+/** Focus runs left column, then the robot, then the submit; the whole move is made without a pointer. */
+test('order dialog - a move is ordered with the keyboard alone', async ({ page }) => {
+  const posts = await stubOrders(page, { accepted: true });
+  await openDialogLive(page);
+  const dialog = page.getByRole('dialog');
+
+  await haul(page, ko.order.kind.carry).focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(haul(page, ko.order.kind.move)).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(dialog.getByRole('combobox', { name: ko.order.move.destination })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await page.getByRole('option', { name: /ZB 적재 B/ }).press('Enter');
+  await expect(page.getByRole('listbox')).toHaveCount(0);
+  await page.keyboard.press('Tab');
+  await expect(dialog.locator('[data-order-move-robot="none"]')).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(dialog.locator('[data-order-move-robot="E2E-AMR-001"]')).toHaveAttribute('aria-checked', 'true');
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  await expect(dialog.locator('[data-order-submit]')).toBeFocused();
+  await page.keyboard.press('Enter');
+
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(posts).toEqual([{ kind: 'move', destination: 'ZB', robot: 'E2E-AMR-001' }]);
+});
+
+/**
  * Operator seat: the software update tab is not drawn (Administrator and above, the same rung as
- * Fleet's gate on `POST /orders`), so the dialog opens on the carry tab.
+ * Fleet's gate on `POST /orders`).
  *
  * User delete is a soft delete, so the seat is force-deleted after the test.
  */
@@ -495,9 +628,9 @@ test.describe('order dialog - RBAC', () => {
 
     await openDialog(page);
     const dialog = page.getByRole('dialog');
-    await expect(dialog.locator('[data-order-kind]')).toHaveCount(3);
+    await expect(dialog.locator('[data-order-kind]')).toHaveCount(2);
     await expect(dialog.locator('[data-order-kind="sw"]')).toHaveCount(0);
-    await expect(dialog.locator('[data-order-kind="carry"]')).toHaveAttribute('aria-selected', 'true');
+    await expect(dialog.locator('[data-order-kind="order"]')).toHaveAttribute('aria-selected', 'true');
     await expect(dialog.getByText(ko.order.release)).toHaveCount(0);
   });
 });

@@ -1105,7 +1105,8 @@
       "carry": "Transport",
       "move": "Move",
       "job": "Job template",
-      "sw": "SW update"
+      "sw": "SW update",
+      "order": "Order"
     },
     "job": {
       "pinRequired": "Required",
@@ -1114,13 +1115,18 @@
       "selectTemplate": "Choose a template",
       "noTemplates": "No job templates are registered.",
       "bindings": "Fill the slots",
-      "noBindings": "This template has no slots to fill — it submits as is."
+      "noBindings": "This template has no slots to fill — it submits as is.",
+      "pickTemplateFirst": "Pick a job template first."
     },
     "release": "Release",
     "selectLine": "Select line",
     "selectVersion": "Select version",
     "loadError": "Could not load releases.",
     "targets": "Target robots",
+    "noTargets": "No robot picked.",
+    "noRobots": "No robot is reporting.",
+    "roster": "Robots",
+    "haulType": "Order type",
     "targetCount": "{{count}}",
     "serialPlaceholder": "Enter a serial (e.g. R-052)",
     "serialAdd": "Add",
@@ -1136,7 +1142,9 @@
       "pinNone": "No pin · the fleet dispatches"
     },
     "carry": {
-      "route": "Origin → Destination",
+      "fleetAssigns": "The fleet assigns the robot of a transport order.",
+      "destination": "To",
+      "origin": "From",
       "selectOrigin": "Origin point",
       "selectDest": "Destination point",
       "payload": "Payload",

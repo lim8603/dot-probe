@@ -1105,7 +1105,8 @@
       "carry": "운반",
       "move": "이동",
       "job": "작업양식",
-      "sw": "소프트웨어 업데이트"
+      "sw": "소프트웨어 업데이트",
+      "order": "주문"
     },
     "job": {
       "pinRequired": "필수",
@@ -1114,13 +1115,18 @@
       "selectTemplate": "작업양식 선택",
       "noTemplates": "등록된 작업양식이 없습니다.",
       "bindings": "자리 채우기",
-      "noBindings": "이 양식은 채울 자리가 없습니다 — 그대로 제출됩니다."
+      "noBindings": "이 양식은 채울 자리가 없습니다 — 그대로 제출됩니다.",
+      "pickTemplateFirst": "작업양식을 먼저 고르세요."
     },
     "release": "릴리즈",
     "selectLine": "계열 선택",
     "selectVersion": "버전 선택",
     "loadError": "릴리즈 목록을 불러오지 못했습니다.",
     "targets": "대상 로봇",
+    "noTargets": "고른 로봇이 없습니다.",
+    "noRobots": "보고 중인 로봇이 없습니다.",
+    "roster": "로봇 목록",
+    "haulType": "주문 종류",
     "targetCount": "{{count}}대",
     "serialPlaceholder": "시리얼 직접 입력 (예: R-052)",
     "serialAdd": "추가",
@@ -1136,7 +1142,9 @@
       "pinNone": "지목 없음 · 관제가 할당한다"
     },
     "carry": {
-      "route": "출발 → 도착",
+      "fleetAssigns": "운반 주문은 관제가 로봇을 할당합니다.",
+      "destination": "도착",
+      "origin": "출발",
       "selectOrigin": "출발 지점",
       "selectDest": "도착 지점",
       "payload": "운반물",
