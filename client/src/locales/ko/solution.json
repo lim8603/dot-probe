@@ -2328,7 +2328,7 @@
       "portOwnerOption": "{{name}} · 포트 {{count}}개",
       "portCommId": "통신 ID",
       "portCommIdPlaceholder": "예: STK02-A",
-      "portCommIdHint": "RF 매체에서만 씁니다 — 로봇이 이 포트를 무선으로 지목하는 주소입니다",
+      "portCommIdHint": "RF 매체에서만 씁니다 — 로봇이 이 포트를 무선으로 지정하는 주소입니다",
       "portCommIdMissing": "RF 설비의 포트는 통신 ID 가 있어야 합니다",
       "contactNode": "접점 노드",
       "portsOnNode": "이 노드의 포트 {{count}}개",

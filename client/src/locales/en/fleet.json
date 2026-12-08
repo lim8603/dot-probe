@@ -332,7 +332,7 @@
       "robot_settings_undelivered": "The robot has not taken the settings the fleet sends it, such as its path deviation limits — it keeps its work and runs on the values it holds. Check its connection and software version. Clears once the robot takes them",
       "robot_layout_not_taken": "The robot has not taken the layout the fleet tells it — it gets no new work until it holds it. Check its connection and that the fleet's layout file service is up. Clears once the robot holds the layout",
       "robot_field_reach_beyond_margin": "The robot's forward fields reach {{reach_mm}} mm past where it comes to rest, but the fleet reads it by a {{margin_mm}} mm front margin — a robot standing on a neighbouring node may be inside its fields and stop it. It keeps its work. Raise the model's front margin or lower its stopping deceleration (drive tuning). Clears once the fields fall within the margin",
-      "robot_charge_held_laden": "The robot needs charging (battery {{battery}}%) but carries a payload, so it is not sent to a charger — send a drop order pinned to it or take the payload off. The alarm rises as the battery falls; once the robot is empty it goes to charge by itself",
+      "robot_charge_held_laden": "The robot needs charging (battery {{battery}}%) but carries a payload, so it is not sent to a charger — send a drop order naming it or take the payload off. The alarm rises as the battery falls; once the robot is empty it goes to charge by itself",
       "robot_charge_stopped": "The robot stopped its charge at {{charger}} on its own safety policy — check its battery alarms and the charger. It is sent to charge again after {{wait_s}} s, to another charger first; the wait doubles if it stops again. It clears once the robot charges to the end",
       "robot_charge_stopped_held": "The robot stopped its charge at {{charger}} on its own safety policy and stands on an alarm of its own that refuses work — check its battery alarms and the charger on the spot and reset it. Once its alarm is cleared it is sent to charge again, to another charger first. It clears once the robot charges to the end",
       "robot_charge_failed": "The robot's charge at {{charger}} failed: {{reason}} — {{reason_check}}. It is sent to charge again after {{wait_s}} s, to another charger first; the wait doubles if it fails again. It clears once the robot charges to the end",
@@ -352,8 +352,8 @@
       "robot_charge_held_unfit_dock": "The robot needs charging (battery {{battery}}%) but no charger fits it — it is fitted for them, but its model cannot drive into and out of any charger's dock. Check the postures the chargers' entry and back links are drawn with against how the robot drives. The alarm rises as the battery falls",
       "robot_charge_held_unfit_closed": "The robot needs charging (battery {{battery}}%) but no charger can take it — every charger it fits stands on a node switched off, drawn no-stop or inside a safety zone. Switch the node on or redraw it, or move the charger. The alarm rises as the battery falls",
       "robot_payload_mismatch": "The robot's load sensor disagrees with the payload the fleet expects aboard — it is given no new work until the two agree",
-      "robot_payload_mismatch_unexpected": "The robot's load sensor reads a payload the fleet does not know of — it is given no new work. Take the payload off, or send a drop order pinned to the robot",
-      "robot_payload_mismatch_missing": "The fleet expects a payload aboard the robot, but its load sensor reads none — it is given no new work, not even a drop pinned to it. Find where the payload went; it clears once the sensor reads it aboard",
+      "robot_payload_mismatch_unexpected": "The robot's load sensor reads a payload the fleet does not know of — it is given no new work. Take the payload off, or send a drop order naming the robot",
+      "robot_payload_mismatch_missing": "The fleet expects a payload aboard the robot, but its load sensor reads none — it is given no new work, not even a drop order naming it. Find where the payload went; it clears once the sensor reads it aboard",
       "fleet_ledger_stalled": "The fleet database is not taking writes — new orders are refused and robot commands for unwritten orders wait; it clears once the database answers",
       "fleet_ledger_restore_stalled": "The fleet reached its database again but for {{secs}} s has failed to restore the unfinished orders or write the held ones — every new order is refused meanwhile, and the fleet keeps trying. Check the fleet database; it clears once order intake opens",
       "fleet_estop_latch_unread": "The fleet keeps failing to read the emergency stop hold stored in its database — until it does, no work is assigned or resumed, as if a stop stood (no stop is sent to the robots). Check the fleet database connection; it clears once the hold is read",
@@ -632,7 +632,7 @@
     "confirm": "Confirm",
     "close": "Close",
     "unchanged": "{{value}} unchanged — recorded only",
-    "afterAboard": "Takes only orders pinned to it and does not go to charge",
+    "afterAboard": "Takes only orders that name it and does not go to charge",
     "afterEmpty": "Takes any order",
     "sensorNone": "No payload sensor — this memory is all the fleet uses",
     "sensorClears": "Matches the robot's sensor — the mismatch alarm clears",
@@ -642,7 +642,7 @@
     "goHeld": "Go to held orders",
     "goOrders": "View orders",
     "failed": "Could not confirm — {{reason}}",
-    "pinRequired": "Starts with a drop — a robot must be pinned"
+    "pinRequired": "Starts with a drop — a robot must be named"
   },
   "intake": {
     "title": "Intake",
@@ -1138,8 +1138,8 @@
     },
     "move": {
       "destination": "Destination",
-      "pin": "Pinned robot",
-      "pinNone": "No pin · the fleet dispatches"
+      "pin": "Named robot",
+      "pinNone": "No robot named · the fleet assigns one"
     },
     "carry": {
       "fleetAssigns": "The fleet assigns the robot of a transport order.",

@@ -1142,7 +1142,7 @@
       "pinNone": "不指定 · 由管控分配"
     },
     "carry": {
-      "fleetAssigns": "运输订单由调度系统分配机器人。",
+      "fleetAssigns": "运输订单由管控分配机器人。",
       "destination": "终点",
       "origin": "起点",
       "selectOrigin": "起点地点",
