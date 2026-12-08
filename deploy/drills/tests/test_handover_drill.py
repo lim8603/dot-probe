@@ -210,6 +210,137 @@ class PutAtNodeTest(unittest.TestCase):
         self.assertIn("nearer than", failed[0])
 
 
+# The scene stands a listener of its own in for the class its listener builds on.
+INTERRUPTS = drill.Interrupts
+
+
+class Scene:
+    """Scene (4) run offline: the two robots, their alarms and the interrupts the
+    fleet sends CONDUIT-02, on a clock the scene owns.
+
+    CONDUIT-02 stands paused from the moment CONDUIT-01 is heard at SDB1 until
+    0.8 s after CONDUIT-01 is heard back at W2, and its order completes
+    `arrives` s after that hearing. `resumes` are the times after it at which the
+    fleet sends a Resume.
+    """
+
+    def __init__(self, resumes, arrives):
+        self.now = 1000.0
+        self.resumes, self.arrives = resumes, arrives
+        self.sends = []
+        self.c1_at, self.c1_up = drill.CARRIED_TO[1], False
+        self.put = self.cleared = None
+        self.moving = False
+        self.robot, self.standing = {}, {}
+        self.pump()
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+        self.pump()
+
+    def pump(self):
+        under_way = self.moving and (self.put is None or
+                                     (self.cleared is not None and self.now >= self.cleared + 0.8))
+        self.robot.update({
+            drill.C1: {"x": self.c1_at[0], "y": self.c1_at[1], "status": "Ready"},
+            drill.C2: {"x": 8.0, "y": 5.0, "status": "Ready", "velocity": 1.0 if under_way else 0.0,
+                       "paused": self.moving and self.put is not None and not under_way,
+                       "current_task": "task" if self.moving else None},
+        })
+
+    def say(self, _text):
+        pass
+
+    def robot_id(self, serial):
+        return serial
+
+    def start_robot(self, fresh, boot, start=None):
+        self.c1_at, self.c1_up = start, True
+        if boot == 2:
+            self.put = self.now
+            self.sends.append((self.now, drill.PAUSE))
+        if boot == 3:
+            self.cleared = self.now
+            self.sends += [(self.now + after, drill.RESUME) for after in self.resumes]
+        self.pump()
+        scene = self
+
+        class Server:
+            pid = boot
+
+            def kill(self):
+                scene.c1_up = False
+
+            def wait(self):
+                pass
+
+            def poll(self):
+                return None if scene.c1_up else 1
+
+        return Server()
+
+    def move(self, _w, _serial, _node):
+        self.moving = True
+        self.pump()
+        return "order"
+
+    def order_status(self, _method, _request):
+        done = self.cleared is not None and self.now >= self.cleared + self.arrives
+        return {"state": "ORDER_COMPLETED" if done else "ORDER_PROCESSING"}
+
+    def alarms_on(self, _w, serial):
+        if serial == drill.C2:
+            return ["robot_drive_stalled"]
+        return [] if self.c1_up else [drill.COMMS_LOST]
+
+    def listener(self, _robot_id):
+        scene = self
+
+        class Listener(INTERRUPTS):
+            def __init__(self):
+                pass
+
+            @property
+            def heard(self):
+                return [(t, "sent", {2: kind}) for t, kind in scene.sends if t <= scene.now]
+
+            def stop(self, _path):
+                pass
+
+        return Listener()
+
+    def run(self):
+        stand_ins = dict(
+            time=self, run_robot_of_its_own=self.start_robot, Interrupts=self.listener, move=self.move,
+            grpc=self.order_status, alarms_on=self.alarms_on, http=lambda *a, **k: {"timeout_s": 30},
+            token=lambda: "", world_hash=lambda: "found", draw=lambda _lanes: None, close=lambda _orders: [],
+            drive=lambda *a: True, keep_logs=lambda _tag: None)
+        with unittest.mock.patch.multiple(drill, **stand_ins):
+            return drill.run_put_at_node(self, None)
+
+
+class PutAtNodeWatchTest(unittest.TestCase):
+    def failed_once(self, resumes, arrives):
+        failed = Scene(resumes, arrives).run()
+        self.assertEqual(len(failed), 1, failed)
+        self.assertIn("2 Resumes", failed[0])
+
+    def test_one_resume_passes(self):
+        self.assertEqual(Scene(resumes=[0.0], arrives=60).run(), [])
+
+    def test_a_resume_sent_again_after_the_robot_moved_fails(self):
+        self.failed_once(resumes=[0.0, 2.0], arrives=60)
+
+    def test_a_resume_sent_again_after_the_order_ended_inside_the_window_fails(self):
+        self.failed_once(resumes=[0.0, 6.0], arrives=3)
+
+    def test_a_resume_sent_again_late_in_the_drive_fails(self):
+        self.failed_once(resumes=[0.0, 30.0], arrives=60)
+
+
 class WireTest(unittest.TestCase):
     def test_an_interrupt_reads_its_kind_and_request(self):
         # request_id = "r1" (field 1, length-delimited), kind = PAUSE (field 2, varint)

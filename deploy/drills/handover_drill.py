@@ -884,9 +884,10 @@ def judge_put_at_node(paused_before: bool, stood_after: float | None, *, let_go:
     no more than PAUSES_HELD_MAX pauses (`pauses_held`), stands no nearer
     CONDUIT-01 than APART_M (`apart`) and has an alarm standing on it once held
     past the drive stall timeout (`alarmed`, the alarms on it then). Once
-    CONDUIT-01 is heard elsewhere, the fleet sends one Resume (`resumes_clear`)
-    within RESUMED_WITHIN_S s (`resumed_after`), no pause after it
-    (`pauses_after`), and CONDUIT-02 reaches SDB1 (`reached`).
+    CONDUIT-01 is heard elsewhere, CONDUIT-02 is under way within
+    RESUMED_WITHIN_S s (`resumed_after`) and reaches SDB1 (`reached`), and from
+    then to the end of its order, RESUMED_WITHIN_S s at the least, the fleet
+    sends one Resume (`resumes_clear`) and no pause (`pauses_after`).
     """
     failed = []
     if paused_before:
@@ -911,8 +912,7 @@ def judge_put_at_node(paused_before: bool, stood_after: float | None, *, let_go:
     if not alarmed:
         failed.append(f"(4) {C2} held past the drive stall timeout with no alarm standing on it")
     if resumes_clear != 1:
-        failed.append(f"(4) the fleet sent {C2} {resumes_clear} Resumes within {RESUMED_WITHIN_S} s of "
-                      f"the way clear, not one")
+        failed.append(f"(4) the fleet sent {C2} {resumes_clear} Resumes once the way was clear, not one")
     if resumed_after is None:
         failed.append(f"(4) {C2} not under way again within {RESUMED_WITHIN_S} s of the way clear")
     if pauses_after:
@@ -1041,9 +1041,6 @@ def run_put_at_node(w: World, sw_instance_id: str | None) -> list[str]:
                 if until(w, lambda: not stands(w, C2), RESUMED_WITHIN_S):
                     resumed_after = time.monotonic() - clear
                     w.say(f"{C2} under way {resumed_after:.1f} s after the way cleared")
-                # As the pause, the Resume goes out in the tick that first hears
-                # CONDUIT-01 elsewhere, before the frame showing it is read.
-                resumes_clear = heard.sent(RESUME, clear_from, clear + RESUMED_WITHIN_S)
                 deadline = time.monotonic() + LANE_MOVE_S
                 while time.monotonic() < deadline:
                     w.pump()
@@ -1052,7 +1049,14 @@ def run_put_at_node(w: World, sw_instance_id: str | None) -> list[str]:
                         reached = state == "ORDER_COMPLETED"
                         break
                     time.sleep(0.5)
-                pauses_after = heard.sent(PAUSE, clear_from, time.monotonic())
+                # The order may end before the time given to be resumed is out.
+                until(w, lambda: False, clear + RESUMED_WITHIN_S - time.monotonic())
+                # Counted once the watch is over, for a Resume sent again follows
+                # the one that set the robot moving. As the pause, the first goes
+                # out before the frame showing CONDUIT-01 elsewhere is read.
+                watched = time.monotonic()
+                resumes_clear = heard.sent(RESUME, clear_from, watched)
+                pauses_after = heard.sent(PAUSE, clear_from, watched)
             else:
                 failed.append(f"(4) {C1} never heard at {CARRIED_TO[0]}: {at(w, C1)}")
         w.say(f"held: {pauses_held} pauses and {resumes_held} resumes sent, let go {let_go}, "
