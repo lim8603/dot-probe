@@ -1,6 +1,6 @@
 import { createContext, useContext, useMemo, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Box, Button, Toolbar, Typography } from '@mui/material';
+import { Alert, Box, Button, Toolbar, Typography } from '@mui/material';
 import { Add as AddIcon, DeleteOutline as DeleteIcon, Edit as EditIcon } from '../icons';
 import RowIconButton from './RowIconButton';
 import {
@@ -145,6 +145,12 @@ export interface CrudTableProps<T extends { id: string | number }> {
    * (`useCrudGridModels` fills this in).
    */
   narrowed?: boolean;
+  /**
+   * Why the read behind `rows` failed. The table then says so above the rows, with a retry, and
+   * claims neither a count nor an empty list: a list that could not be read is not an empty one.
+   */
+  failure?: string | null;
+  onRetry?: () => void;
   /** Count badge next to the title: how big the list is has to sit next to the title to be read. */
   titleBadge?: number;
   /** One slot right of the title, where the page guide "?" (`PageGuide`) goes. */
@@ -206,6 +212,8 @@ export default function CrudTable<T extends { id: string | number }>({
   selectedRowId,
   emptyTitle,
   narrowed = false,
+  failure = null,
+  onRetry,
   titleBadge,
   titleAdornment,
   header,
@@ -262,6 +270,7 @@ export default function CrudTable<T extends { id: string | number }>({
       {t('action.add')}
     </Button>
   );
+  const unread = failure !== null && rows.length === 0;
   const addElsewhere = addSlot !== undefined;
   const showToolbar = !addElsewhere || Boolean(title || header || toolbarSlot);
 
@@ -302,7 +311,7 @@ export default function CrudTable<T extends { id: string | number }>({
                 <Typography variant="h6" noWrap>
                   {title}
                 </Typography>
-                {titleBadge !== undefined && (
+                {titleBadge !== undefined && !unread && (
                   <CountChip count={titleBadge} />
                 )}
                 {titleAdornment}
@@ -340,6 +349,22 @@ export default function CrudTable<T extends { id: string | number }>({
           </Toolbar>
         )}
         {addSlot && addButton && createPortal(addButton, addSlot)}
+        {failure !== null && (
+          <Alert
+            severity="error"
+            data-testid="crud-list-failed"
+            sx={{ mx: fillHeight ? 1 : 0, mb: 1, flex: 'none' }}
+            action={
+              onRetry && (
+                <Button color="inherit" size="small" onClick={onRetry} disabled={loading} sx={{ whiteSpace: 'nowrap' }}>
+                  {t('error.retry')}
+                </Button>
+              )
+            }
+          >
+            {t('crud.listFailed', { detail: failure })}
+          </Alert>
+        )}
         <DataGrid
           rows={rows as unknown as ReadonlyArray<Record<string, unknown> & { id: string | number }>}
           columns={gridColumns}
@@ -359,8 +384,9 @@ export default function CrudTable<T extends { id: string | number }>({
           loading={loading}
           disableRowSelectionOnClick
           autoHeight={!fillHeight}
+          hideFooter={unread}
           slots={{ noRowsOverlay: CrudNoRows }}
-          slotProps={{ noRowsOverlay: { title: narrowed ? t('empty.filtered') : emptyTitle } }}
+          slotProps={{ noRowsOverlay: { title: unread ? t('empty.unread') : narrowed ? t('empty.filtered') : emptyTitle } }}
           onRowClick={onRowClick ? (params) => onRowClick(params.id) : undefined}
           getRowClassName={(params) =>
             selectedRowId != null && params.id === selectedRowId ? 'crud-row--selected' : ''

@@ -6,6 +6,8 @@ import type { CrudQuery } from './useCrudResource';
 interface CrudGridSource {
   query: CrudQuery;
   narrowed?: boolean;
+  listError: string | null;
+  refresh: () => void;
   setPage: (page: number) => void;
   setPageSize: (pageSize: number) => void;
   setSort: (sort: string | undefined) => void;
@@ -18,6 +20,9 @@ export interface CrudGridModels {
   onPaginationModelChange: (model: GridPaginationModel) => void;
   /** Whether an empty list means "nothing matches the filter" rather than "nothing yet". */
   narrowed: boolean;
+  /** Why the last read of the list failed, or `null`. */
+  failure: string | null;
+  onRetry: () => void;
 }
 
 /**
@@ -62,5 +67,13 @@ export function useCrudGridModels(crud: CrudGridSource): CrudGridModels {
     [setSort],
   );
 
-  return { sortModel, paginationModel, onSortModelChange, onPaginationModelChange, narrowed: crud.narrowed ?? false };
+  return {
+    sortModel,
+    paginationModel,
+    onSortModelChange,
+    onPaginationModelChange,
+    narrowed: crud.narrowed ?? false,
+    failure: crud.listError,
+    onRetry: crud.refresh,
+  };
 }

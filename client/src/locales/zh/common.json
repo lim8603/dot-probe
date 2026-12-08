@@ -101,6 +101,7 @@
     "updated": "已保存。",
     "deleted": "已删除。",
     "failed": "请求失败：{{detail}}",
+    "listFailed": "无法加载列表：{{detail}}",
     "saving": "保存中…",
     "conflictTitle": "其他用户已先修改了此项目",
     "conflictCaption": "重新加载将丢弃正在输入的内容。",
@@ -115,6 +116,7 @@
   "empty": {
     "title": "尚无任何项目",
     "filtered": "没有符合条件的项目",
+    "unread": "列表内容未知",
     "description": "添加项目后，将在此列表中显示。"
   },
   "detail": {

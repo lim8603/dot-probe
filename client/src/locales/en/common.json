@@ -101,6 +101,7 @@
     "updated": "Saved.",
     "deleted": "Deleted.",
     "failed": "Request failed: {{detail}}",
+    "listFailed": "The list could not be loaded: {{detail}}",
     "saving": "Saving…",
     "conflictTitle": "Someone else modified this item first",
     "conflictCaption": "Reloading will discard your unsaved input.",
@@ -115,6 +116,7 @@
   "empty": {
     "title": "Nothing here yet",
     "filtered": "Nothing matches these filters",
+    "unread": "The list is not known",
     "description": "Add an item and it will show up in this list."
   },
   "detail": {
