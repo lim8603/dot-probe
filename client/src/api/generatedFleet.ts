@@ -1370,7 +1370,9 @@ export interface components {
              *     `silent`, `settling`, `no_handover`, `initializing`, `not_automatic`,
              *     `emergency_stop`, `fault` or `alarm:<code>`. Then each of the fleet's
              *     findings: `contract_unsupported`, `layout_mismatch`, `clock_off`,
-             *     `payload_mismatch`. A task the robot holds is no reason.
+             *     `payload_mismatch`. Then what the fleet itself holds it to:
+             *     `circuit_breaker`, and `fleet_move:park`, `fleet_move:wait` or
+             *     `fleet_move:rejoin`. A task the robot holds is no reason.
              */
             refused: string[];
         };

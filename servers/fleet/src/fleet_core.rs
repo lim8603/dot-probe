@@ -19809,9 +19809,24 @@ impl FleetCore {
     /// cycle: to a park node before a swap, to a wait node or back onto the
     /// network, taken or not yet.
     fn holds_own_move(&self, robot: Uuid) -> bool {
-        [&self.park_moves, &self.wait_moves, &self.rejoin_moves]
-            .iter()
-            .any(|moves| moves.contains_key(&robot))
+        self.own_move_of(robot).is_some()
+    }
+
+    /// Which move of its own the fleet holds for `robot`, as the console names
+    /// why it is given no other work: `park`, `wait` or `rejoin`. The same
+    /// reading as [`Self::holds_own_move`], so what the screen shows is what
+    /// keeps work from the robot.
+    #[must_use]
+    pub fn own_move_of(&self, robot: Uuid) -> Option<&'static str> {
+        if self.park_moves.contains_key(&robot) {
+            Some("park")
+        } else if self.wait_moves.contains_key(&robot) {
+            Some("wait")
+        } else if self.rejoin_moves.contains_key(&robot) {
+            Some("rejoin")
+        } else {
+            None
+        }
     }
 
     /// Allocate tasks whose mission is already bound to a robot, honouring the

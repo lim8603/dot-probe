@@ -3265,6 +3265,23 @@ impl FleetRuntime {
         self.core.readiness_of(robot)
     }
 
+    /// Which move of its own the fleet holds for `robot`, for the console. See
+    /// [`FleetCore::own_move_of`].
+    #[must_use]
+    pub fn own_move_of(&self, robot: Uuid) -> Option<&'static str> {
+        self.core.own_move_of(robot)
+    }
+
+    /// Whether `robot`'s circuit breaker has tripped, by the same count and
+    /// threshold the tick hands the core.
+    #[must_use]
+    pub fn breaker_tripped(&self, robot: Uuid) -> bool {
+        self.handles
+            .iter()
+            .find(|h| h.robot_id == robot)
+            .is_some_and(|h| h.latest_report().consecutive_failures >= self.threshold)
+    }
+
     /// Whether each robot carries a payload now, for the console. See
     /// [`FleetCore::payload_judgements`].
     #[must_use]
