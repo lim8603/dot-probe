@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { KeyboardEventHandler, ReactNode } from 'react';
 import { InputAdornment, TextField } from '@mui/material';
 import { Search as SearchIcon } from '../icons';
 
@@ -10,17 +10,24 @@ import { Search as SearchIcon } from '../icons';
 interface SearchFieldProps {
   placeholder: string;
   defaultValue?: string;
+  /** Makes the field controlled, for a caller that clears it itself. */
+  value?: string;
   onChange: (value: string) => void;
+  onKeyDown?: KeyboardEventHandler;
+  /** Takes its own line above a list rather than a share of a toolbar. */
+  block?: boolean;
 }
 
 /** Search field with a leading magnifier; the placeholder names it. */
-export function SearchField({ placeholder, defaultValue, onChange }: SearchFieldProps) {
+export function SearchField({ placeholder, defaultValue, value, onChange, onKeyDown, block }: SearchFieldProps) {
   return (
     <TextField
       placeholder={placeholder}
       defaultValue={defaultValue}
+      value={value}
       onChange={(e) => onChange(e.target.value.trim())}
-      sx={{ flex: '1 1 140px', minWidth: 100 }}
+      onKeyDown={onKeyDown}
+      sx={block ? { flex: 'none', width: '100%' } : { flex: '1 1 140px', minWidth: 100 }}
       slotProps={{
         htmlInput: { 'aria-label': placeholder },
         input: {

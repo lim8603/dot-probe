@@ -1146,8 +1146,9 @@
     "roster": "로봇 목록",
     "haulType": "주문 종류",
     "targetCount": "{{count}}대",
-    "serialPlaceholder": "시리얼 직접 입력 (예: R-052)",
-    "serialAdd": "추가",
+    "search": "시리얼 검색",
+    "noMatch": "일치하는 로봇이 없습니다.",
+    "addSerial": "{{serial}} 직접 추가",
     "selectLocation": "지점 선택",
     "noLocations": "라이브 솔루션에 영역·설비가 없습니다.",
     "loc": {
