@@ -926,3 +926,6 @@ impl FleetCore {
         cancels
     }
 }
+
+#[cfg(test)]
+mod tests;
