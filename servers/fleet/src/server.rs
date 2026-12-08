@@ -259,6 +259,11 @@ impl FleetServer {
         }
 
         let missions_completed = self.core.finish_tick();
+        for robot in self.core.take_mission_successes() {
+            if let Some(session) = self.supervisor.session_mut(robot) {
+                session.reset_failures();
+            }
+        }
 
         TickReport {
             sim_time_ms: decision.sim_time_ms,

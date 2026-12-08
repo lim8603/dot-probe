@@ -5541,6 +5541,11 @@ pub struct FleetCore {
     /// place and for the same reason the charge cycle pins its robot.
     /// Cleared when the mission reaches a terminal state.
     mission_robot: HashMap<MissionId, Uuid>,
+    /// Robots that carried a mission to its end since the runtime last took
+    /// them ([`Self::take_mission_successes`]): the work went well, so their
+    /// circuit breakers start counting again. A task completed on the way is
+    /// not this.
+    mission_successes: Vec<Uuid>,
     /// Missions held because their robot may carry the payload. A
     /// held mission stays `Running`, its order stays open and its robot takes
     /// no other work.
@@ -6002,6 +6007,7 @@ impl FleetCore {
             shadow_head_on: BTreeSet::new(),
             task_robot: HashMap::new(),
             mission_robot: HashMap::new(),
+            mission_successes: Vec::new(),
             held: BTreeMap::new(),
             redirects: BTreeMap::new(),
             settled_unreadable: HashSet::new(),
@@ -18187,6 +18193,12 @@ impl FleetCore {
         changed
     }
 
+    /// The robots that carried a mission to its end since the last call, each
+    /// once per mission: the runtime clears their circuit breakers.
+    pub fn take_mission_successes(&mut self) -> Vec<Uuid> {
+        std::mem::take(&mut self.mission_successes)
+    }
+
     /// Finish half of a tick: complete any missions whose tasks are all done,
     /// emitting `MissionCompleted`. Returns how many completed.
     pub fn finish_tick(&mut self) -> usize {
@@ -18209,6 +18221,8 @@ impl FleetCore {
                 if self.missions[i].complete().is_ok() {
                     completed += 1;
                     let mission_id = self.missions[i].id();
+                    self.mission_successes
+                        .extend(self.mission_robot.get(&mission_id));
                     let event = ProbeEvent::MissionCompleted {
                         envelope: self.envelope(),
                         mission_id: mission_id.to_string(),
@@ -24474,6 +24488,34 @@ pub(crate) mod tests {
         // The pin is gone — the task resolved (as failed) instead of staying
         // in flight forever behind a robot that will never report it.
         assert!(core.task_robot.is_empty());
+    }
+
+    /// A robot that carries a mission to its end is named once, for the
+    /// runtime to clear its breaker: work done, not a task done on the way.
+    #[test]
+    fn a_mission_carried_to_its_end_names_its_robot_once() {
+        let mut core = core_with_world();
+        let (mission, leg) = nav_mission_to("B");
+        core.submit_mission(mission).unwrap();
+        let robot = Uuid::new_v4();
+        core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
+        core.confirm_dispatch(leg, robot);
+        core.finish_tick();
+        assert!(core.take_mission_successes().is_empty());
+
+        let mut done = input(robot, 10.0, 0.0, true);
+        done.task_events.push(RobotTaskEvent::TaskStarted {
+            robot_id: robot,
+            task_id: leg,
+        });
+        done.task_events.push(RobotTaskEvent::TaskCompleted {
+            robot_id: robot,
+            task_id: leg,
+        });
+        core.begin_tick(&[done]);
+        core.finish_tick();
+        assert_eq!(core.take_mission_successes(), [robot]);
+        assert!(core.take_mission_successes().is_empty());
     }
 
     /// A tripped robot is given no work, so an alarm stands on it while the

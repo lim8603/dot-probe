@@ -3759,6 +3759,9 @@ impl FleetRuntime {
         lap.end(Phase::Answers);
 
         let missions_completed = self.core.finish_tick();
+        for robot in self.core.take_mission_successes() {
+            self.clear_breaker_now(robot);
+        }
         tick_lap.end(Phase::Tick);
 
         TickReport {
