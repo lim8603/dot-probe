@@ -8,6 +8,10 @@ use super::super::tests::{
     through_the_ledger, tick, transport_order, transport_past_the_pickup, two_way, wait_core,
     with_serial, with_upstream, work_wait_core,
 };
+use super::super::tests::{
+    alarm_on, cancelled_by_robot, driving, held_for_update, restarted_while_driving,
+    takes_new_work, x_of,
+};
 use super::super::{
     AlarmGrade, BTreeMap, CAPABILITY_MISSING_CODE, CHARGE_FAILED_CODE,
     CHARGE_FAILED_RETRY_FIRST_MS, CHARGE_HELD_UNFIT_CODE, CHARGE_NOT_RISING, CHARGE_NOT_RISING_MS,
@@ -23,6 +27,9 @@ use super::super::{
     TRIP_SWITCH_SHARE, TaskBinding, TaskSpec, TransferPhase, Uuid, WaitTier, WireAlarmGrade,
     WireAlarmRecovery, WorldContext, WorldParts, ZoneTaxonomy, congestion, node_constraint,
     restart_state,
+};
+use super::super::{
+    BTreeSet, ROUTE_WINDOW_CONTRACT, SW_UPDATE_FAILED_CODE, TaskState, UpdateOutcome, order_alarm,
 };
 use crate::mission::{Mission, MissionSpec};
 use crate::task::{Task, TaskDag};
@@ -3490,4 +3497,307 @@ fn a_low_robot_with_work_out_is_not_sent_to_charge() {
 
     assert_eq!(dispatched_to(&decision, robot), Vec::<Uuid>::new());
     assert!(!core.charge_assignments.contains_key(&robot));
+}
+
+/// A person cancelling the update cancels its hold task, mission and order
+/// the way any cancel does: nothing fails. The alarm goes down and the robot
+/// returns to the pool.
+#[test]
+fn a_cancelled_update_cancels_its_order_and_returns_the_robot() {
+    let (mut core, robot, hold, _) = held_for_update();
+    core.settle_software_update(
+        "AMR-1",
+        "rel-9",
+        None,
+        UpdateOutcome::Failed("x".to_owned()),
+    );
+    let before = core.event_log().events().len();
+
+    assert!(core.settle_software_update("AMR-1", "rel-9", None, UpdateOutcome::Cancelled));
+    core.finish_tick();
+    core.begin_tick(&[cancelled_by_robot(robot, hold)]);
+    core.finish_tick();
+
+    assert_eq!(order_state(&core, "SW-HELD"), OrderState::Cancelled);
+    assert_eq!(core.missions()[0].state(), MissionState::Cancelled);
+    assert_eq!(
+        core.find_task_mut(hold).map(|t| t.state()),
+        Some(TaskState::Cancelled)
+    );
+    let since: Vec<&str> = event_names(&core)[before..].to_vec();
+    assert!(since.contains(&"OrderCancelled"), "{since:?}");
+    for failure in ["TaskFailed", "MissionFailed", "OrderFailed"] {
+        assert!(!since.contains(&failure), "{failure} in {since:?}");
+    }
+    assert!(
+        !core
+            .active_alarms()
+            .any(|a| a.code.as_str() == order_alarm::FAILED_CODE),
+        "a cancelled order raises no failure alarm"
+    );
+    assert!(!alarm_on(&core, SW_UPDATE_FAILED_CODE, robot));
+    assert!(takes_new_work(&mut core, robot));
+    assert!(
+        !core.settle_software_update("AMR-1", "rel-9", None, UpdateOutcome::Cancelled),
+        "nothing is held any more"
+    );
+}
+
+/// A robot sent to charge in the tick before the fleet restarts, standing
+/// at the start of its way with only the release its dispatch carried, is
+/// let drive further by the new run.
+#[test]
+fn a_robot_sent_to_charge_just_before_a_restart_is_let_drive_after_it() {
+    let mut before = charge_core();
+    let robot = Uuid::new_v4();
+    let at = |x, available| {
+        handed_over(
+            charge_input(robot, x, 0.0, available, 0.2, vec![]),
+            ROUTE_WINDOW_CONTRACT,
+            &[],
+        )
+    };
+    let d = before.begin_tick(&[at(0.0, true)]);
+    let nav = d.dispatches[0].task_uuid;
+    let first = d.dispatches[0].spec.released_until;
+    assert_eq!(first, Some(0), "let go at first only at where it stands");
+    before.confirm_dispatch(nav, robot);
+    before.finish_tick();
+    let standing = RobotInput {
+        reported_task: Some(nav),
+        reported_executing: Some(nav),
+        route_next: Some(0),
+        released_until: Some(0),
+        ..at(0.0, false)
+    };
+
+    let mut core = charge_core();
+    core.restore(through_the_ledger(&before, &[]));
+    let mut let_on = Vec::new();
+    for _ in 0..10 {
+        let d = core.begin_tick(std::slice::from_ref(&standing));
+        core.finish_tick();
+        let_on.extend(d.interrupts.into_iter().filter(
+            |i| matches!(i.interrupt, Interrupt::Release { task_id, .. } if task_id == nav),
+        ));
+    }
+    assert!(core.releases.contains_key(&robot), "its release taken up");
+    assert!(!let_on.is_empty(), "let drive further");
+}
+
+/// A robot that drives by releases, on its way to charge when the fleet
+/// restarts, has what it holds of its way taken up again as its release:
+/// with none, the fleet would never let it drive further, and it would
+/// stand short of its charger until its battery ran out.
+#[test]
+fn a_robot_driving_by_releases_to_charge_has_its_release_taken_up_across_a_restart() {
+    let mut before = charge_core();
+    let robot = Uuid::new_v4();
+    let at = |x, available| {
+        handed_over(
+            charge_input(robot, x, 0.0, available, 0.2, vec![]),
+            ROUTE_WINDOW_CONTRACT,
+            &[],
+        )
+    };
+    let d = before.begin_tick(&[at(0.0, true)]);
+    let nav = d.dispatches[0].task_uuid;
+    before.confirm_dispatch(nav, robot);
+    let released = before.releases.get(&robot).cloned().expect("let drive");
+    let driving = RobotInput {
+        reported_task: Some(nav),
+        reported_executing: Some(nav),
+        route_next: Some(1),
+        released_until: Some(released.until),
+        paused: true,
+        ..at(0.0, false)
+    };
+    before.begin_tick(std::slice::from_ref(&driving));
+
+    let mut core = charge_core();
+    core.restore(through_the_ledger(&before, &[]));
+    core.begin_tick(std::slice::from_ref(&driving));
+    core.finish_tick();
+    core.begin_tick(std::slice::from_ref(&driving));
+    let taken = core.releases.get(&robot).expect("its release taken up");
+    assert_eq!(
+        (taken.task, taken.attempt),
+        (released.task, released.attempt)
+    );
+}
+
+/// A robot that reports in full, driving by releases to charge when the
+/// fleet restarts, keeps the drive it holds: the first report after the
+/// restart takes its kept route and release back under the drive's own id,
+/// not sends the drive again as one driven with no route.
+#[test]
+fn a_full_report_driving_to_charge_keeps_its_drive_across_a_restart() {
+    let mut before = charge_core();
+    let robot = Uuid::new_v4();
+    let at = |x, available| {
+        let mut input = handed_over(
+            charge_input(robot, x, 0.0, available, 0.2, vec![]),
+            ROUTE_WINDOW_CONTRACT,
+            &[],
+        );
+        input.capabilities.add(capability::FULL_FIDELITY_STATE);
+        input
+    };
+    let d = before.begin_tick(&[at(0.0, true)]);
+    let nav = d.dispatches[0].task_uuid;
+    before.confirm_dispatch(nav, robot);
+    let released = before.releases.get(&robot).cloned().expect("let drive");
+    let driving = RobotInput {
+        reported_task: Some(nav),
+        reported_executing: Some(nav),
+        route_next: Some(1),
+        released_until: Some(released.until),
+        ..at(0.0, false)
+    };
+    before.begin_tick(std::slice::from_ref(&driving));
+
+    let mut core = charge_core();
+    core.restore(through_the_ledger(&before, &[]));
+    let mut sent = Vec::new();
+    for _ in 0..3 {
+        sent.extend(core.begin_tick(std::slice::from_ref(&driving)).dispatches);
+        core.finish_tick();
+    }
+    assert!(!sent.iter().any(|d| d.robot_id == robot), "{sent:?}");
+    assert_eq!(core.releases.get(&robot).map(|r| r.task), Some(nav));
+}
+
+/// A robot told to stop charging just before the fleet restarts, whose
+/// answer the restart lost, has its charger let go once the stop's bound
+/// runs out after the restart, as it would have without one.
+#[test]
+fn a_stopped_charge_whose_answer_a_restart_lost_lets_the_charger_go() {
+    let robot = Uuid::new_v4();
+    let mut before = charge_core();
+    before.begin_tick(&[charge_input(robot, 0.0, 0.0, true, 0.2, vec![])]);
+    before
+        .charge_assignments
+        .get_mut(&robot)
+        .expect("a charge cycle")
+        .stage = ChargeStage::Charging;
+    let full = charge_input(robot, 20.0, 0.0, false, 0.95, vec![]);
+    before.begin_tick(std::slice::from_ref(&full));
+    assert_eq!(
+        before.charge_assignments[&robot].stage,
+        ChargeStage::Releasing
+    );
+
+    let mut core = charge_core();
+    core.restore(through_the_ledger(&before, &[]));
+    assert_eq!(
+        core.charge_assignments.get(&robot).map(|a| a.stage),
+        Some(ChargeStage::Releasing)
+    );
+    for _ in 0..(HANDSHAKE_STOP_MARGIN_MS / DEFAULT_TICK_DT_MS) {
+        core.begin_tick(std::slice::from_ref(&full));
+    }
+    assert!(
+        core.charge_assignments.contains_key(&robot),
+        "within the bound"
+    );
+    core.begin_tick(std::slice::from_ref(&full));
+    assert!(
+        !core.charge_assignments.contains_key(&robot),
+        "let go past the bound"
+    );
+}
+
+/// The cancels out on the fleet's own moves outlive a restart as those on
+/// work do: a charge trip sent round, answering after the fleet restarted,
+/// keeps its charger and fails no charge.
+#[test]
+fn a_cancel_out_on_a_charge_trip_outlives_a_restart() {
+    let robot = Uuid::new_v4();
+    let mut before = charge_core();
+    before.begin_tick(&[charge_input(robot, 0.0, 0.0, true, 0.2, vec![])]);
+    before.finish_tick();
+    let cycle = before
+        .charge_assignments
+        .get_mut(&robot)
+        .expect("a charge cycle");
+    cycle.stage = ChargeStage::EnRoute;
+    let trip = cycle.nav_task;
+    before.reroute_cancels.insert(trip, BTreeSet::new());
+    before.switched_off_cancels.insert(trip);
+
+    let mut core = charge_core();
+    core.restore(through_the_ledger(&before, &[]));
+    assert!(
+        core.reroute_cancels.contains_key(&trip) && core.switched_off_cancels.contains(&trip),
+        "the cancels out on the trip come back"
+    );
+    core.begin_tick(&[charge_input(
+        robot,
+        0.0,
+        0.0,
+        false,
+        0.2,
+        vec![RobotTaskEvent::TaskFailed {
+            door: None,
+            robot_id: robot,
+            task_id: trip,
+            error: probe_fleet_interface::CANCELLED.to_owned(),
+            handshake: None,
+            attempt: 0,
+        }],
+    )]);
+    core.finish_tick();
+    assert!(
+        !core.failed_charges.contains_key(&robot),
+        "no failed charge"
+    );
+    assert!(
+        core.charge_assignments.contains_key(&robot),
+        "it keeps its charger"
+    );
+}
+
+/// The route taken back is the one the robot was sent, not one planned
+/// again from where it stands now.
+#[test]
+fn the_route_taken_back_is_the_one_the_robot_was_sent() {
+    let robot = Uuid::new_v4();
+    let (mut core, task, route) = restarted_while_driving(robot);
+    assert!(route.len() > 1);
+    let last = x_of(route.last().unwrap());
+
+    core.begin_tick(&[driving(robot, last, task)]);
+
+    assert_eq!(core.route_of(robot), Some(route.as_slice()));
+}
+
+/// A robot the fleet held at a zone boundary before it restarted is held
+/// again — no second Pause — and resumed once the zone is free.
+#[test]
+fn a_robot_held_across_a_restart_is_resumed_once_its_zone_is_free() {
+    let robot = Uuid::new_v4();
+    let (mut core, task, _) = restarted_while_driving(robot);
+    let mut held = driving(robot, 0.0, task);
+    held.paused = true;
+    let occupant = Uuid::new_v4();
+
+    let waiting = core.begin_tick(&[held.clone(), input(occupant, 10.0, 0.0, false)]);
+    assert!(!sent_to(&waiting, robot, &Interrupt::Pause), "already held");
+    assert!(!sent_to(&waiting, robot, &Interrupt::Resume));
+
+    let free = core.begin_tick(&[held, input(occupant, 20.0, 0.0, false)]);
+    assert!(sent_to(&free, robot, &Interrupt::Resume));
+}
+
+/// A robot held before a restart that has no zone left to ask for is let go.
+#[test]
+fn a_robot_held_across_a_restart_in_its_last_zone_is_let_go() {
+    let robot = Uuid::new_v4();
+    let (mut core, task, route) = restarted_while_driving(robot);
+    let mut held = driving(robot, x_of(route.last().unwrap()), task);
+    held.paused = true;
+
+    let decision = core.begin_tick(&[held]);
+
+    assert!(sent_to(&decision, robot, &Interrupt::Resume));
 }
