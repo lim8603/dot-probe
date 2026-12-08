@@ -1,0 +1,872 @@
+//! The fleet's lifecycle: restoring after a restart, stopping, handing over to
+//! another server, and installing or swapping the world.
+
+use super::{
+    BundleRef, EndReason, Ending, Equipment, FleetCore, FleetPersistSnapshot, HashMap, HashSet,
+    HeldOnStop, HeldOutcome, HostOrder, Interrupt, LayoutBundle, Mission, MissionId, OrderId,
+    OrderSource, Port, ProbeEvent, ProcessOutcome, ReclaimOutcome, RecoveryPolicy, ReservedWorld,
+    RobotInput, RouteGraph, SwapBlockers, Task, TaskState, TaskView, UnclaimedWork,
+    UnstartedOnStop, Uuid, WorldContext, WorldParts, Zone, recovery_policy_for,
+};
+
+/// Why restored work no robot reclaimed failed.
+const UNCLAIMED: &str = "no robot reclaimed this work after the fleet restarted";
+
+impl FleetCore {
+    /// Bring back the work in progress a restart read from the ledger (ADR-051,
+    /// ADR-077 ⑧): orders the tick had taken in with their missions, pins and
+    /// why each began to end, and orders accepted but not yet taken in, which
+    /// the next tick takes in.
+    /// With them come the withdrawals acknowledged before the restart, carried
+    /// out by the next tick that holds their order, and the tasks of orders
+    /// that ended lately.
+    ///
+    /// Added to what the core holds rather than replacing it, so a ledger that
+    /// connects after boot restores into a running fleet; an order already held
+    /// is not added twice. A withdrawal is taken as given: one a tick already
+    /// carried out must not be handed over again, or it ends the hold that
+    /// tick may have put the order on. Restored missions under way wait for
+    /// their robot to reclaim them within the claim window.
+    pub fn restore(&mut self, snapshot: FleetPersistSnapshot) {
+        let FleetPersistSnapshot {
+            mut orders,
+            missions,
+            task_robot,
+            mission_robot,
+            named,
+            holds,
+            redirects,
+            endings,
+            received,
+            withdrawals,
+            ended_tasks,
+            laden,
+            confirmed_empty,
+            fleet_state,
+        } = snapshot;
+        self.note_ended_tasks(ended_tasks);
+        self.laden.extend(laden);
+        self.confirmed_empty.extend(confirmed_empty);
+        for external_id in withdrawals {
+            if !self.waiting_withdrawals.contains(&external_id) {
+                self.waiting_withdrawals.push(external_id);
+            }
+        }
+        // A deadline is a sim instant of the process that wrote it; this one's
+        // clock started over, so it is moved to the same wall instant.
+        let now = self.clock_reading();
+        for record in &mut orders {
+            if !record.rebase_deadline(now) {
+                tracing::warn!(
+                    "restored order {} keeps its old exposure deadline: the ledger row has no \
+                     wall instant for it",
+                    record.external_id()
+                );
+            }
+        }
+        self.orders.restore(orders);
+        for (order, ending) in endings {
+            match serde_json::from_value::<Ending>(ending) {
+                Ok(ending) => {
+                    self.endings
+                        .entry(OrderId::from_uuid(order))
+                        .or_insert(ending);
+                }
+                Err(e) => tracing::warn!(
+                    %order,
+                    "order ledger: why the order began to end is unreadable: {e}"
+                ),
+            }
+        }
+        let restored: HashSet<MissionId> = missions
+            .iter()
+            .map(Mission::id)
+            .filter(|id| !self.missions.iter().any(|m| m.id() == *id))
+            .collect();
+        self.missions
+            .extend(missions.into_iter().filter(|m| restored.contains(&m.id())));
+        self.task_robot.extend(task_robot);
+        self.mission_robot.extend(mission_robot);
+        // The order's choice, not a binding a dispatch made: it stands over
+        // whatever else was read back.
+        for (mission, robot) in named {
+            self.mission_robot.insert(mission, robot);
+            self.named_missions.insert(mission);
+        }
+        // A held mission stays held and its robot locked; it is not restored work
+        // for a robot to reclaim.
+        for (mission, hold) in holds {
+            // A quarantined mission may hold no robot.
+            if !hold.robot.is_nil() {
+                self.mission_robot.insert(mission, hold.robot);
+            }
+            self.held.insert(mission, hold);
+        }
+        self.redirects.extend(redirects);
+        let restored: HashSet<MissionId> = restored
+            .into_iter()
+            .filter(|m| !self.held.contains_key(m))
+            .collect();
+        let held: HashSet<Uuid> = self
+            .orders
+            .records()
+            .iter()
+            .map(|r| r.order().id().as_uuid())
+            .chain(self.restored_intake.iter().filter_map(|(_, o)| o.order_id))
+            .collect();
+        self.restored_intake.extend(
+            received
+                .into_iter()
+                .filter(|(_, order)| order.order_id.is_none_or(|id| !held.contains(&id))),
+        );
+        self.watch_restored_missions(&restored);
+        self.restore_fleet_state(fleet_state);
+    }
+
+    /// Note the restored missions under way. The robot holds their execution
+    /// truth (ADR-051 D2); one that never reclaims them would leave them running
+    /// forever. A mission that has not started is left out: an order that named
+    /// its robot pins it at intake and it rightly waits for that robot.
+    fn watch_restored_missions(&mut self, restored: &HashSet<MissionId>) {
+        let missions: HashMap<MissionId, Option<Uuid>> = self
+            .missions
+            .iter()
+            .filter(|m| restored.contains(&m.id()) && Self::under_way(m))
+            .map(|m| {
+                let robot = self.mission_robot.get(&m.id()).copied().or_else(|| {
+                    m.dag()
+                        .tasks()
+                        .iter()
+                        .find_map(|t| self.task_robot.get(&t.id().as_uuid()).copied())
+                });
+                (m.id(), robot)
+            })
+            .collect();
+        if missions.is_empty() {
+            return;
+        }
+        // Before the handover no robot has been told where it is, so the window
+        // would run out on robots that are fine.
+        let deadline_ms = (!self.awaiting_handover).then(|| self.claim_deadline_ms());
+        match &mut self.unclaimed {
+            Some(unclaimed) => unclaimed.missions.extend(missions),
+            None => {
+                self.unclaimed = Some(UnclaimedWork {
+                    deadline_ms,
+                    missions,
+                });
+            }
+        }
+    }
+
+    /// Drop the restored missions that ended or that a robot reclaimed, and once
+    /// the claim window closes fail the rest.
+    pub(super) fn settle_unclaimed_work(&mut self, inputs: &[RobotInput]) {
+        let Some(mut unclaimed) = self.unclaimed.take() else {
+            return;
+        };
+        unclaimed
+            .missions
+            .retain(|mission, robot| !self.settled_or_reclaimed(*mission, *robot, inputs));
+        if unclaimed.missions.is_empty() {
+            return;
+        }
+        if unclaimed
+            .deadline_ms
+            .is_none_or(|deadline| self.clock.sim_time_ms() < deadline)
+        {
+            self.unclaimed = Some(unclaimed);
+            return;
+        }
+        // Sorted: the emitted event order must not depend on `HashMap` order.
+        let mut lost: Vec<(MissionId, Option<Uuid>)> = unclaimed.missions.into_iter().collect();
+        lost.sort_unstable_by_key(|(mission, _)| mission.as_uuid());
+        for (mission, robot) in lost {
+            self.end_unclaimed_mission(mission, robot, inputs, UNCLAIMED);
+        }
+    }
+
+    /// Whether a restored mission ended, or a robot reports being on it (the
+    /// mission, or a task of it executing or done). A bound mission counts only
+    /// its own robot's report; an unbound one any robot's.
+    fn settled_or_reclaimed(
+        &self,
+        mission: MissionId,
+        robot: Option<Uuid>,
+        inputs: &[RobotInput],
+    ) -> bool {
+        if !self
+            .missions
+            .iter()
+            .any(|m| m.id() == mission && !m.state().is_terminal())
+        {
+            return true;
+        }
+        inputs
+            .iter()
+            .filter(|i| robot.is_none_or(|r| r == i.robot_id))
+            .any(|input| {
+                input.reported_mission == Some(mission.as_uuid())
+                    || input
+                        .reported_task
+                        .iter()
+                        .chain(&input.reported_completed)
+                        .any(|task| self.mission_of_task(*task) == Some(mission))
+            })
+    }
+
+    /// End a mission no robot reclaimed: held for a person when the payload may
+    /// be aboard, failed otherwise. The robot may still hold the payload or stand
+    /// on the route, so the work is not handed to another robot: the order
+    /// reports how it ended upstream. `why` is the failure's error text.
+    pub(super) fn end_unclaimed_mission(
+        &mut self,
+        mission: MissionId,
+        robot: Option<Uuid>,
+        inputs: &[RobotInput],
+        why: &str,
+    ) {
+        let order = self.order_of_mission(mission.as_uuid());
+        if self
+            .try_hold(
+                mission,
+                EndReason::RestoredUnclaimed,
+                HeldOutcome::MissionFailed,
+            )
+            .is_some()
+        {
+            self.reclaim_held.extend(order);
+            return;
+        }
+        let Some(idx) = self.missions.iter().position(|m| m.id() == mission) else {
+            return;
+        };
+        self.reclaim_failed.extend(order);
+        let mut in_flight: Vec<Uuid> = self.missions[idx]
+            .dag()
+            .tasks()
+            .iter()
+            .filter(|t| !matches!(t.state(), TaskState::Pending | TaskState::Failed))
+            .filter(|t| !t.state().is_terminal())
+            .map(|t| t.id().as_uuid())
+            .collect();
+        in_flight.sort_unstable();
+        for task_uuid in in_flight {
+            if let Some(task) = self.find_task_mut(task_uuid) {
+                task.reconcile_state(TaskState::Failed);
+            }
+            let Some(holder) = self.task_robot.remove(&task_uuid) else {
+                continue;
+            };
+            let envelope = self.envelope();
+            self.append(ProbeEvent::TaskFailed {
+                envelope,
+                task_id: task_uuid.to_string(),
+                robot_id: holder.to_string(),
+                error: why.into(),
+            });
+        }
+        // An absent robot's route is stale; a present one may already drive new work.
+        if let Some(robot) = robot
+            && !inputs.iter().any(|i| i.robot_id == robot)
+        {
+            self.clear_route(robot);
+        }
+        self.note_ending(mission, EndReason::RestoredUnclaimed);
+        if self.missions[idx].fail().is_ok() {
+            let envelope = self.envelope();
+            self.append(ProbeEvent::MissionFailed {
+                envelope,
+                mission_id: mission.to_string(),
+                error: why.into(),
+            });
+            self.release_mission(mission, false);
+        }
+        tracing::warn!(%mission, robot = ?robot, why, "no robot reclaimed the work: mission failed");
+    }
+
+    /// How the restored work no robot reclaimed ended, by order, since boot.
+    #[must_use]
+    pub fn reclaim_outcome(&self) -> ReclaimOutcome {
+        ReclaimOutcome {
+            held: self.reclaim_held.len(),
+            failed: self.reclaim_failed.len(),
+        }
+    }
+
+    /// What a graceful stop does with work that has not started.
+    pub fn set_unstarted_on_stop(&mut self, policy: UnstartedOnStop) {
+        self.unstarted_on_stop = policy;
+    }
+
+    /// See [`set_unstarted_on_stop`](Self::set_unstarted_on_stop).
+    #[must_use]
+    pub fn unstarted_on_stop(&self) -> UnstartedOnStop {
+        self.unstarted_on_stop
+    }
+
+    /// Stop for the solution this fleet serves. From here no order
+    /// is taken (`FleetNotReady`), no new work or charge cycle starts, and a
+    /// reserved world swap is withdrawn. Graceful: missions under way and charge
+    /// cycles finish; work that has not started is cancelled and reported, or held
+    /// ([`UnstartedOnStop`]). Immediate: every mission is cancelled — the caller
+    /// also stops every robot. Returns the `(robot, task)` pairs to interrupt.
+    pub fn begin_stop(&mut self, immediate: bool) -> Vec<(Uuid, Uuid)> {
+        self.stopping = true;
+        self.reserved_world = None;
+        self.stop_waits_on_held = !immediate && self.site.on_stop == HeldOnStop::Wait;
+        if !immediate && self.unstarted_on_stop == UnstartedOnStop::Hold {
+            return Vec::new();
+        }
+        let doomed: HashSet<MissionId> = self
+            .missions
+            .iter()
+            .filter(|m| {
+                !m.state().is_terminal()
+                    && !self.held.contains_key(&m.id())
+                    && (immediate || !Self::under_way(m))
+            })
+            .map(Mission::id)
+            .collect();
+        // An order whose every live mission goes is withdrawn as a whole, the way
+        // an upstream cancellation is; the rest lose only their doomed missions.
+        let withdrawn: Vec<(OrderId, String, Vec<MissionId>)> = self
+            .orders
+            .records()
+            .iter()
+            .filter(|r| !r.order().state().is_terminal())
+            .filter(|r| {
+                r.missions().iter().all(|m| {
+                    doomed.contains(m)
+                        || self
+                            .missions
+                            .iter()
+                            .any(|live| live.id() == *m && live.state().is_terminal())
+                })
+            })
+            .map(|r| {
+                (
+                    r.order().id(),
+                    r.external_id().to_owned(),
+                    r.missions().to_vec(),
+                )
+            })
+            .collect();
+        let mut pairs = Vec::new();
+        let mut handled: HashSet<MissionId> = HashSet::new();
+        for (order_id, external_id, missions) in withdrawn {
+            handled.extend(missions.iter().copied());
+            pairs.extend(
+                self.withdraw_order(order_id, &external_id, missions, EndReason::SolutionStop)
+                    .into_iter()
+                    .filter_map(|i| match i.interrupt {
+                        Interrupt::CancelTask { task_id } => Some((i.robot_id, task_id)),
+                        _ => None,
+                    }),
+            );
+        }
+        let mut rest: Vec<MissionId> = doomed.difference(&handled).copied().collect();
+        rest.sort_unstable_by_key(MissionId::as_uuid);
+        for mission in rest {
+            if let Some(held) =
+                self.try_hold(mission, EndReason::SolutionStop, HeldOutcome::MissionFailed)
+            {
+                pairs.extend(held);
+                continue;
+            }
+            self.note_ending(mission, EndReason::SolutionStop);
+            if let Ok(cancelled) = self.withdraw_mission(mission) {
+                pairs.extend(cancelled);
+            }
+        }
+        tracing::info!(
+            immediate,
+            cancelled_missions = doomed.len(),
+            "the fleet is stopping"
+        );
+        pairs
+    }
+
+    /// Whether a stop has drained: nothing runs, charges or is being moved.
+    /// Work held under [`UnstartedOnStop::Hold`] does not count, nor do held
+    /// missions unless the site's policy has the stop wait for them
+    /// ([`HeldOnStop::Wait`]).
+    #[must_use]
+    pub fn stop_drained(&self) -> bool {
+        let blockers = self.swap_blockers();
+        self.stopping && blockers.is_empty() && (!self.stop_waits_on_held || self.held.is_empty())
+    }
+
+    /// Whether the fleet is stopping or stopped for its solution.
+    #[must_use]
+    pub fn is_stopping(&self) -> bool {
+        self.stopping
+    }
+
+    /// Serve again: the next solution has started. Held work runs.
+    pub fn resume_service(&mut self) {
+        self.stopping = false;
+    }
+
+    /// Wait for the solution's handover before taking in or assigning anything
+    ///. Call before [`restore`](Self::restore), so the claim window
+    /// of restored work starts at the handover rather than at boot.
+    pub fn await_handover(&mut self) {
+        self.awaiting_handover = true;
+    }
+
+    /// The handover is in (or the fleet goes on without one): orders are taken
+    /// in, work is assigned, and the claim window of restored work starts now.
+    pub fn end_handover(&mut self) {
+        if !std::mem::take(&mut self.awaiting_handover) {
+            return;
+        }
+        let deadline_ms = self.claim_deadline_ms();
+        if let Some(unclaimed) = &mut self.unclaimed {
+            unclaimed.deadline_ms.get_or_insert(deadline_ms);
+        }
+        for deadline in self
+            .unanswered_restored
+            .values_mut()
+            .chain(self.unheard_restored.values_mut())
+            .chain(self.own_moves_restored.values_mut())
+        {
+            deadline.get_or_insert(deadline_ms);
+        }
+    }
+
+    /// Whether the fleet is waiting for its solution's handover.
+    #[must_use]
+    pub fn awaiting_handover(&self) -> bool {
+        self.awaiting_handover
+    }
+
+    /// Whether restored work still waits for its robots to reclaim it.
+    #[must_use]
+    pub fn reclaiming(&self) -> bool {
+        self.unclaimed.is_some()
+    }
+
+    pub(super) fn claim_deadline_ms(&self) -> u64 {
+        self.clock
+            .sim_time_ms()
+            .saturating_add(self.claim_window_ms)
+    }
+
+    /// The robots that rebuild their own bindings from their reports after a
+    /// restart (ADR-052), so the ledger leaves their bindings out. Orders and
+    /// mission DAGs are kept in full: a report says which robot is on a task, not
+    /// the graph it runs.
+    pub(super) fn self_recovering(inputs: &[RobotInput]) -> HashSet<Uuid> {
+        inputs
+            .iter()
+            .filter(|i| recovery_policy_for(&i.capabilities) == RecoveryPolicy::UpstreamResubmit)
+            .map(|i| i.robot_id)
+            .collect()
+    }
+
+    /// Configure the topology (route graph + zones) that enables in-tick
+    /// planner routing and per-hop traffic gating. Without it the tick is a
+    /// pure allocator + dispatcher.
+    ///
+    /// The planner plugin keeps its own graph, so the caller should pass the same
+    /// graph it built the planner from; nothing here checks that they match.
+    #[must_use]
+    pub fn with_world(mut self, graph: RouteGraph, zones: Vec<Zone>) -> Self {
+        self.set_world(graph, zones);
+        self
+    }
+
+    /// Configure (or replace) the topology in place. See [`with_world`](Self::with_world).
+    pub fn set_world(&mut self, graph: RouteGraph, zones: Vec<Zone>) {
+        self.install_world(WorldContext::new(graph, zones));
+    }
+
+    /// Configure the topology including the site's ports, so an order endpoint
+    /// may name a port. See [`set_world`](Self::set_world).
+    pub fn set_world_with_ports(&mut self, graph: RouteGraph, zones: Vec<Zone>, ports: &[Port]) {
+        self.install_world(WorldContext::with_ports(graph, zones, ports));
+    }
+
+    /// Configure the topology including the placements the ports belong to.
+    /// See [`set_world_with_ports`](Self::set_world_with_ports).
+    pub fn set_world_with_ports_and_equipment(
+        &mut self,
+        graph: RouteGraph,
+        zones: Vec<Zone>,
+        ports: &[Port],
+        equipments: &[Equipment],
+    ) {
+        self.install_world(WorldContext::with_ports_and_equipment(
+            graph, zones, ports, equipments,
+        ));
+    }
+
+    /// Take a freshly built world and hand it the live layer already in force.
+    /// A new world arrives on its design values, but the site's repairs did not
+    /// end because the topology was reloaded.
+    pub(super) fn install_world(&mut self, mut world: WorldContext) {
+        world.set_overrides(self.overrides.clone());
+        world.costing.times = self.drive_times;
+        self.world = Some(world);
+        self.route_costs.clear();
+        self.spots.clear();
+        self.refresh_charger_stands();
+        self.judge_routes_known();
+    }
+
+    /// Judges again whether the world's graph holds every node of each route
+    /// ([`Self::route_known`]): for a world, or a live layer, just put in.
+    fn judge_routes_known(&mut self) {
+        self.route_known = match self.world.as_ref() {
+            Some(world) => self
+                .routes
+                .iter()
+                .map(|(robot, route)| (*robot, world.knows(route)))
+                .collect(),
+            None => HashMap::new(),
+        };
+    }
+
+    /// Install the live `enabled` layer (ADR-068), replacing what stands, and
+    /// rebuild the world the planner walks.
+    ///
+    /// Returns what changed, so the caller's reply and log say whether the
+    /// snapshot did anything. The layer is kept even with no world configured,
+    /// because robot availability does not need one.
+    pub fn set_overrides(
+        &mut self,
+        overrides: crate::overrides::Overrides,
+    ) -> crate::overrides::OverrideDiff {
+        let diff = self.overrides.diff(&overrides);
+        self.overrides = overrides;
+        if let Some(world) = self.world.as_mut() {
+            world.set_overrides(self.overrides.clone());
+            // Which links are enabled is part of where a robot stands.
+            self.spots.clear();
+            self.refresh_charger_stands();
+            self.judge_routes_known();
+        }
+        if let Some(reserved) = self.reserved_world.as_mut() {
+            reserved.world.set_overrides(self.overrides.clone());
+        }
+        diff
+    }
+
+    /// Install the live layer the sender counted as `generation`, unless a later
+    /// one is already in force: `None` then, and nothing changes.
+    ///
+    /// Sends of the whole layer are independent calls, so an older one can arrive
+    /// after a newer one; installing it would bring back what the site has since
+    /// switched off while the sender records the newer layer as delivered. A
+    /// session's first hand-over (`handover`) installs whatever it carries and
+    /// sets the count: a fresh process or another solution starts the count
+    /// again (ADR-084 D4). `generation` 0 is a sender that does not count,
+    /// installed as it comes.
+    pub fn set_overrides_in_order(
+        &mut self,
+        overrides: crate::overrides::Overrides,
+        generation: u64,
+        handover: bool,
+    ) -> Option<crate::overrides::OverrideDiff> {
+        if !handover && generation != 0 && generation < self.overrides_generation {
+            return None;
+        }
+        self.overrides_generation = if handover {
+            generation
+        } else {
+            self.overrides_generation.max(generation)
+        };
+        Some(self.set_overrides(overrides))
+    }
+
+    /// The live layer as it stands — the console reads it to mark the objects it
+    /// must still draw but grey out, and robot allocation reads it to skip the
+    /// ones the site took out of service.
+    #[must_use]
+    pub fn overrides(&self) -> &crate::overrides::Overrides {
+        &self.overrides
+    }
+
+    /// Reserve `parts` to replace the current world once nothing runs on it
+    /// (ADR-039 Amendment 4). A newer reservation replaces an older one.
+    ///
+    /// While reserved, no mission starts and no charge cycle begins; missions
+    /// under way and charge cycles finish on the current world. Orders keep
+    /// arriving and are judged on the reserved world, which is where they will
+    /// run. The swap itself happens at the start of a tick.
+    pub fn reserve_world(&mut self, parts: WorldParts) {
+        let mut world = WorldContext::with_ports_and_equipment(
+            parts.graph,
+            parts.zones,
+            &parts.ports,
+            &parts.equipments,
+        )
+        .with_protocols(parts.protocols)
+        .on_map(&parts.map);
+        world.set_overrides(self.overrides.clone());
+        world.costing.times = self.drive_times;
+        self.reserved_world = Some(ReservedWorld {
+            world,
+            planner: parts.planner,
+            chargers: parts.chargers,
+            layouts_ready: true,
+        });
+    }
+
+    /// Drop the reservation and keep running on the current world. Returns
+    /// whether there was one.
+    pub fn withdraw_world(&mut self) -> bool {
+        self.reserved_world.take().is_some()
+    }
+
+    /// Says whether the connected robots hold the reserved world's layout, or
+    /// the wait for them is over. While they do not, a reserved world waits
+    /// even when nothing runs on the current one.
+    pub fn set_layouts_ready(&mut self, ready: bool) {
+        if let Some(reserved) = &mut self.reserved_world {
+            reserved.layouts_ready = ready;
+        }
+    }
+
+    /// Whether a world swap is reserved.
+    #[must_use]
+    pub fn world_reserved(&self) -> bool {
+        self.reserved_world.is_some()
+    }
+
+    /// The layout bundle of the current world.
+    #[must_use]
+    pub fn layout(&self) -> Option<&BundleRef> {
+        self.world.as_ref()?.layout()
+    }
+
+    /// The current world's layout, as a dispatch names it.
+    pub(super) fn layout_ref(&self) -> Option<probe_fleet_interface::LayoutRef> {
+        self.layout()
+            .map(|layout| probe_fleet_interface::LayoutRef {
+                map: layout.map.clone(),
+                hash: layout.hash.clone(),
+            })
+    }
+
+    /// The layout bundle of the world reserved to replace the current one.
+    #[must_use]
+    pub fn reserved_layout(&self) -> Option<&BundleRef> {
+        self.reserved_world.as_ref()?.world.layout()
+    }
+
+    /// The bundle with this hash, current or reserved: a robot fetches the
+    /// reserved one ahead of the swap. `None` for any other hash.
+    #[must_use]
+    pub fn layout_bundle(&self, hash: &str) -> Option<LayoutBundle> {
+        [
+            self.world.as_ref(),
+            self.reserved_world.as_ref().map(|r| &r.world),
+        ]
+        .into_iter()
+        .flatten()
+        .find(|w| w.layout().is_some_and(|l| l.hash == hash))
+        .and_then(WorldContext::layout_bundle)
+    }
+
+    /// What still runs on the current world.
+    #[must_use]
+    pub fn swap_blockers(&self) -> SwapBlockers {
+        let mut missions: Vec<Uuid> = self
+            .missions
+            .iter()
+            .filter(|m| {
+                Self::under_way(m)
+                    && !self.held.contains_key(&m.id())
+                    && !self.waits_on_the_reserved_world(m)
+            })
+            .map(|m| m.id().as_uuid())
+            .collect();
+        missions.sort_unstable();
+        let mut charging = self.charging_robots();
+        charging.sort_unstable();
+        let mut parking: Vec<Uuid> = self
+            .park_moves
+            .keys()
+            .chain(self.wait_moves.keys())
+            .chain(self.rejoin_moves.keys())
+            .copied()
+            .collect();
+        parking.sort_unstable();
+        SwapBlockers {
+            missions,
+            charging,
+            parking,
+        }
+    }
+
+    /// Put the reserved world in place if nothing runs on the current one, no
+    /// idle robot must first be moved onto the new network, and the robots hold
+    /// its layout or the wait for them is over ([`Self::set_layouts_ready`]).
+    /// Returns whether it did. With no current world nothing runs on one, so it
+    /// goes in at once: work brought back by a restart waits on the world, not
+    /// the other way round, and no robot drives a layout yet.
+    pub fn try_swap_world(&mut self, inputs: &[RobotInput]) -> bool {
+        let Some(layouts_ready) = self.reserved_world.as_ref().map(|r| r.layouts_ready) else {
+            return false;
+        };
+        if self.world.is_some()
+            && (!layouts_ready || !self.swap_blockers().is_empty() || self.needs_parking(inputs))
+        {
+            return false;
+        }
+        let Some(reserved) = self.reserved_world.take() else {
+            return false;
+        };
+        self.install_world(reserved.world);
+        self.set_planner(reserved.planner);
+        self.replace_chargers(reserved.chargers);
+        self.drop_missions_the_world_lost();
+        tracing::info!("the reserved world is in place");
+        true
+    }
+
+    /// While a world swap is reserved, the tasks of missions that have not
+    /// started wait: they start on the new world. Missions under way keep going
+    /// so the swap can come.
+    pub(super) fn hold_back_unstarted(&self, free_tasks: Vec<TaskView>) -> Vec<TaskView> {
+        if self.reserved_world.is_none() && !self.stopping {
+            return free_tasks;
+        }
+        free_tasks
+            .into_iter()
+            .filter(|view| {
+                self.mission_of_task(view.task_id)
+                    .and_then(|id| self.missions.iter().find(|m| m.id() == id))
+                    .is_some_and(Self::under_way)
+            })
+            .collect()
+    }
+
+    /// Whether `mission` stands still only for want of a protocol body or a port
+    /// pose, in a way the reserved world can end: nothing of it is out with a
+    /// robot, a task of it is held back for the body or the pose, and the
+    /// reserved world still has every place it has left to go, each at the node
+    /// it resolves to now.
+    ///
+    /// Such a mission must not block the swap. The alarm tells the operator to
+    /// promote again so the body or the pose travels; the promoted world is
+    /// reserved, and a swap that waited on this mission would wait forever. A reserved world
+    /// that drops one of its places still waits: the swap would cancel a
+    /// mission that may already carry the payload. So does one that moves a
+    /// port's contact node: the drive that brought the robot there is done, and
+    /// nothing would bring it to the new one before the work at the port went
+    /// out. See ADR-085.
+    fn waits_on_the_reserved_world(&self, mission: &Mission) -> bool {
+        let (Some(reserved), Some(current)) = (self.reserved_world.as_ref(), self.world.as_ref())
+        else {
+            return false;
+        };
+        let tasks = mission.dag().tasks();
+        tasks.iter().all(|t| {
+            !matches!(
+                t.state(),
+                TaskState::Assigned | TaskState::Dispatched | TaskState::InProgress
+            )
+        }) && tasks.iter().any(|t| {
+            let task = t.id().as_uuid();
+            self.unworkable.contains(&task)
+        }) && tasks
+            .iter()
+            .filter(|t| !t.state().is_terminal())
+            .filter_map(Task::target)
+            .all(|place| {
+                let (now, then) = (reserved.world.node_of(place), current.node_of(place));
+                // The same id is not the same node once it moved: the robot
+                // stands where the old one was.
+                let at = |world: &WorldContext, node: &str| {
+                    world
+                        .graph
+                        .get_node(node)
+                        .map(|n| (n.position.x, n.position.y))
+                };
+                reserved.world.knows_place(place)
+                    && now == then
+                    && at(&reserved.world, now) == at(current, then)
+            })
+    }
+
+    /// A mission is under way once any of its tasks has left `Pending`.
+    pub(super) fn under_way(mission: &Mission) -> bool {
+        !mission.state().is_terminal()
+            && mission
+                .dag()
+                .tasks()
+                .iter()
+                .any(|t| t.state() != TaskState::Pending)
+    }
+
+    /// Cancel the waiting missions whose targets the new world does not have.
+    /// They were admitted on the old world; their orders are cancelled for the
+    /// swap rather than sending a robot to a place that no longer exists.
+    fn drop_missions_the_world_lost(&mut self) {
+        let Some(world) = self.world.as_ref() else {
+            return;
+        };
+        let lost: Vec<(Uuid, String)> = self
+            .missions
+            .iter()
+            .filter(|m| !m.state().is_terminal())
+            .filter_map(|m| {
+                m.dag()
+                    .tasks()
+                    .iter()
+                    .filter(|t| !t.state().is_terminal())
+                    .filter_map(Task::target)
+                    .find(|place| !world.knows_place(place) || world.forbids_ending_at(place))
+                    .map(|place| (m.id().as_uuid(), place.to_owned()))
+            })
+            .collect();
+        for (mission, place) in lost {
+            tracing::warn!(
+                %mission,
+                %place,
+                "the new world has no such place to stand on: mission cancelled"
+            );
+            self.note_ending(MissionId::from_uuid(mission), EndReason::WorldSwap);
+            let _ = self.withdraw_mission(MissionId::from_uuid(mission));
+        }
+    }
+
+    /// While a swap is reserved, an order is judged and built on the reserved
+    /// world, where it will run. Lends it into `self.world` for the call.
+    pub(super) fn process_order_on_admission_world(
+        &mut self,
+        source: OrderSource,
+        host_order: HostOrder,
+        inputs: &[RobotInput],
+    ) -> ProcessOutcome {
+        let lent = self.swap_in_reserved_world();
+        let outcome = self.process_order(source, host_order, inputs);
+        if lent {
+            self.swap_in_reserved_world();
+        }
+        outcome
+    }
+
+    /// Exchange the current and the reserved world. Returns whether it did.
+    pub(super) fn swap_in_reserved_world(&mut self) -> bool {
+        let (Some(reserved), Some(current)) = (self.reserved_world.as_mut(), self.world.as_mut())
+        else {
+            return false;
+        };
+        std::mem::swap(current, &mut reserved.world);
+        self.refresh_charger_stands();
+        self.judge_routes_known();
+        true
+    }
+}
+
+impl SwapBlockers {
+    /// Whether nothing runs on the current world.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.missions.is_empty() && self.charging.is_empty() && self.parking.is_empty()
+    }
+}
