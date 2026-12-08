@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Planned (#535)** — 이월 B162 승격 · **S0 반입 계획서 = 지금 시작 가능**(Master #535 · Pulse 가 dot-logger 세션과 Orca 메일로 맞춤) · S1 이후 붙이는 작업의 착수 조건 = dot-logger 가 「dot-probe 실제 첫 적용」(그쪽 TASK-026)에 들어갈 때 |
+| 상태 | **In Progress (#538)** — **S0 반입 계획서 Done #539**(`design_notes/TASK-259_dot_logger_import.md` · 메인 검토 통과 · 이동로봇 = 전원 끊김 예고 없음 · 동기화 기본 250 ms 권고 · 반입 판 = v0.1.1 · 남은 Master 질문 = CON-004 개정) · 이월 B162 승격 · S0 반입 계획서(Master #535 · Pulse 가 dot-logger 세션과 Orca 메일로 맞춤) · S1 이후 붙이는 작업의 착수 조건 = dot-logger 가 「dot-probe 실제 첫 적용」(그쪽 TASK-026)에 들어갈 때 |
 | Milestone | MS-010 Device & Attachment Framework 후속 · MS-005 |
 | Intent | INT-003 |
 | 담당 | Pulse(로봇 · 런타임 · 시뮬레이터) · 포트 개정 검토 = Forge · 검증 = Sage |
