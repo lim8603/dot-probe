@@ -183,7 +183,7 @@ describe('intake words', () => {
         ...['contract', 'layout', 'clock', 'payload', 'capabilities'].map((item) => `intake.notJudgedWhy.${item}`),
         ...['met', 'unmet', 'notJudged', 'unconfirmed'].map((s) => `intake.state.${s}`),
         ...INTAKE_ITEMS.map((item) => `intake.item.${item}`),
-        'intake.item.hold',
+        'intake.state.held',
         ...Object.values(HOLDS).map((r) => `intake.reason.${r}`),
         ...ROBOT_REASONS.map((r) => `intake.reason.${r}`),
         ...['contract_unsupported', 'layout_mismatch', 'clock_off', 'payload_mismatch'].map((r) => `intake.reason.${r}`),

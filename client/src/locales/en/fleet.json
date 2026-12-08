@@ -667,13 +667,13 @@
       "unconfirmed": "Some unconfirmed"
     },
     "state": {
+      "held": "Held",
       "met": "Met",
       "unmet": "Off",
       "notJudged": "Not judged",
       "unconfirmed": "Unconfirmed"
     },
     "item": {
-      "hold": "Held by fleet",
       "robot": "Robot state",
       "contract": "Contract version",
       "layout": "Layout",

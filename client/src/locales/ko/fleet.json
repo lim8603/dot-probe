@@ -667,13 +667,13 @@
       "unconfirmed": "확인 안 된 항목 있음"
     },
     "state": {
+      "held": "보류",
       "met": "맞음",
       "unmet": "어긋남",
       "notJudged": "판정 안 함",
       "unconfirmed": "확인 안 됨"
     },
     "item": {
-      "hold": "관제 보류",
       "robot": "로봇 상태",
       "contract": "통신 규약 판",
       "layout": "레이아웃",

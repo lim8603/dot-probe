@@ -667,13 +667,13 @@
       "unconfirmed": "部分未确认"
     },
     "state": {
+      "held": "保留",
       "met": "满足",
       "unmet": "不符",
       "notJudged": "未判定",
       "unconfirmed": "未确认"
     },
     "item": {
-      "hold": "管控保留",
       "robot": "机器人状态",
       "contract": "合约版本",
       "layout": "布局",
