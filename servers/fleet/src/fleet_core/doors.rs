@@ -393,3 +393,6 @@ impl KeepOut {
             .collect()
     }
 }
+
+#[cfg(test)]
+mod tests;

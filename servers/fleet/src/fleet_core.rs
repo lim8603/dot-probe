@@ -16882,7 +16882,7 @@ pub(crate) mod tests {
     }
 
     /// `robot` having announced `boot`.
-    fn announcing(mut robot: RobotInput, boot: &str) -> RobotInput {
+    pub(super) fn announcing(mut robot: RobotInput, boot: &str) -> RobotInput {
         robot.handover.announce = Some(probe_fleet_interface::RobotAnnounce {
             robot_id: robot.robot_id,
             boot_id: boot.into(),
@@ -21748,7 +21748,7 @@ pub(crate) mod tests {
         )
     }
 
-    fn door_world(medium: &str) -> WorldContext {
+    pub(super) fn door_world(medium: &str) -> WorldContext {
         WorldContext::with_ports(
             door_graph(),
             vec![],
@@ -21829,19 +21829,6 @@ pub(crate) mod tests {
             round,
             "a door that cannot be worked"
         );
-    }
-
-    /// A robot reads the doors on its route from contract 3 on; one that
-    /// speaks an older contract, or has not announced itself, reads none.
-    #[test]
-    fn a_robot_passes_doors_from_the_contract_that_reads_them() {
-        let mut robot = input(Uuid::new_v4(), 0.0, 0.0, true);
-        robot.capabilities.add(capability::PIO_RF);
-        assert!(Reach::of(&robot).door_pios.is_empty(), "not announced");
-        let mut robot = announcing(robot, "b1");
-        assert!(Reach::of(&robot).door_pios.is_empty(), "contract 2");
-        robot.handover.announce.as_mut().unwrap().contract_version = DOORS_CONTRACT;
-        assert_eq!(Reach::of(&robot).door_pios, vec![capability::PIO_RF]);
     }
 
     /// The dispatch of a drive through a door carries the door beside its route.
@@ -22548,26 +22535,6 @@ pub(crate) mod tests {
 
         core.clear_route(robot);
         assert!(core.route_known.is_empty(), "dropped with the route");
-    }
-
-    /// A release never ends between the node in front of a door and the node
-    /// past it: it is pulled back to the node in front.
-    #[test]
-    fn a_release_never_ends_inside_a_door_pass() {
-        let world = door_world("RF");
-        let route: Vec<String> = ["A", "D1", "D2", "B"].map(str::to_owned).to_vec();
-        assert_eq!(door_spans(&route, &world.door_passes(&route)), [(1, 2)]);
-        let back_over: Vec<String> = ["D1", "A", "D1", "D2", "B"].map(str::to_owned).to_vec();
-        assert_eq!(
-            door_spans(&back_over, &world.door_passes(&back_over)),
-            [(2, 3)],
-            "the pass, not the door node met first"
-        );
-        let spans = [(2, 4)];
-        assert_eq!(keep_out_of_doors(3, &spans), 2, "inside");
-        assert_eq!(keep_out_of_doors(2, &spans), 2, "in front");
-        assert_eq!(keep_out_of_doors(4, &spans), 4, "past");
-        assert_eq!(keep_out_of_doors(1, &spans), 1);
     }
 
     /// A release never ends on a node robots only pass, which the
