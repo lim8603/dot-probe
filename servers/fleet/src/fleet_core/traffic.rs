@@ -1,0 +1,1320 @@
+//! Traffic: whose turn it is at a zone or a node, how far each robot's release
+//! grows, and resending what a robot did not hear.
+
+use super::{
+    BTreeSet, ChargeStage, Cow, FleetCore, HOLD_RESEND_EVERY_MS, HashMap, HashSet, Held, Interrupt,
+    InterruptIntent, Lap, LinkShape, NodeHolds, NodeWait, Phase, ProbeEvent, ROUTE_WINDOW_CONTRACT,
+    ReleaseStep, RobotInput, RouteHead, RouteProgress, RouteRelease, Spot, TrafficContext,
+    TrafficDecision, TrafficTurn, UnheardWay, Uuid, WaitKind, WaitedFor, WorldContext,
+    ZoneOccupancy, ZoneRequest, ZoneState, ZoneWait, distance, door_spans, first_shadowed,
+    hold_let_on, robot_outline, whole_link,
+};
+
+/// What a tick's traffic turns came to: the zones each robot asked for, those
+/// granted, and the releases that grew.
+#[derive(Debug, Default)]
+struct TurnsTaken {
+    asked: Vec<(Uuid, Vec<String>)>,
+    granted: HashMap<Uuid, Vec<String>>,
+    releases: Vec<InterruptIntent>,
+}
+
+/// How far off the straight way to a route's first node a robot that does not
+/// say how far it has got may stand and still be driving to that node, in
+/// metres: a robot heading for a point keeps within a few centimetres of the
+/// line to it, so a quarter of a metre off it, it has left that node behind.
+const APPROACH_SLACK_M: f64 = 0.25;
+
+impl FleetCore {
+    /// Zone occupancy and reservation per configured zone, for the fanout.
+    ///
+    /// Occupant = the robot's pose is inside the polygon. Reserved = traffic granted
+    /// the robot entry (`last_grant`) but its pose has not crossed in yet. Zones
+    /// with neither are omitted — "empty" is the reader's default, so the frame
+    /// scales with activity rather than layout size. No world → empty.
+    #[must_use]
+    pub fn zone_states(&self, positions: &[(Uuid, f64, f64)]) -> Vec<ZoneState> {
+        let Some(world) = self.world.as_ref() else {
+            return Vec::new();
+        };
+        let mut states: Vec<ZoneState> = Vec::new();
+        let mut push = |zone_id: &str, robot_id: Uuid, reserved: bool| {
+            let index = states
+                .iter()
+                .position(|s| s.zone_id == zone_id)
+                .unwrap_or_else(|| {
+                    states.push(ZoneState {
+                        zone_id: zone_id.to_string(),
+                        occupants: Vec::new(),
+                        reserved: Vec::new(),
+                        polygon: None,
+                    });
+                    states.len() - 1
+                });
+            let state = &mut states[index];
+            if reserved {
+                state.reserved.push(robot_id);
+            } else {
+                state.occupants.push(robot_id);
+            }
+        };
+        for &(robot_id, x, y) in positions {
+            let current = world.zones_of(x, y);
+            for zone_id in &current {
+                push(zone_id, robot_id, false);
+            }
+            for granted in self.last_grant.get(&robot_id).into_iter().flatten() {
+                if !current.contains(&granted.as_str()) {
+                    push(granted, robot_id, true);
+                }
+            }
+        }
+        for state in &mut states {
+            state.polygon = world
+                .door_zones
+                .iter()
+                .find(|z| z.id == state.zone_id)
+                .map(|z| z.polygon.vertices.clone());
+        }
+        states
+    }
+
+    /// Arbitrate zone entry via the held traffic plugin.
+    pub fn evaluate_traffic(&mut self, ctx: &TrafficContext) -> Vec<TrafficDecision> {
+        self.traffic.evaluate(ctx)
+    }
+
+    /// Per-hop traffic gating (ADR-015, only when a world is configured):
+    /// each robot occupies the zone under its pose and requests the next zone
+    /// along its route. The traffic plugin arbitrates; a `Wait`/`Deny` `Pause`s
+    /// the robot at the boundary, a `Grant` `Resume`s a previously-paused one.
+    ///
+    /// A held robot whose route asks for no zone this tick has nothing left to
+    /// wait for and is resumed (ADR-051 Am.3), however it came to be held.
+    /// This tick's traffic interrupts: the gate's verdicts, and the hold sent
+    /// again to a robot that does not hold still as traffic holds it.
+    pub(super) fn traffic(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
+        let mut interrupts = self.gate_traffic(inputs);
+        let lap = Lap::start(self.tick_times.as_ref());
+        // Let go by a release that grows or a Resume, a robot stands a moment
+        // longer before it sets off; one sent again what it was already let
+        // is not let go anew.
+        let let_go: Vec<Uuid> = interrupts
+            .iter()
+            .filter(|i| matches!(i.interrupt, Interrupt::Release { .. } | Interrupt::Resume))
+            .map(|i| i.robot_id)
+            .collect();
+        let again = self.reassert_holds(inputs, &interrupts);
+        interrupts.extend(again);
+        let resent = self.resend_releases(inputs, &interrupts);
+        interrupts.extend(resent);
+        lap.end(Phase::TrafficReassert);
+        let lap = Lap::start(self.tick_times.as_ref());
+        self.find_wait_rings(inputs);
+        lap.end(Phase::TrafficRings);
+        let lap = Lap::start(self.tick_times.as_ref());
+        self.watch_drive_stalls(inputs, &let_go);
+        lap.end(Phase::TrafficStalls);
+        interrupts
+    }
+
+    /// Send the hold again to a robot whose report disagrees with it (ADR-088
+    /// D5): a Pause to one traffic holds that is not holding still, a Resume to
+    /// one traffic let go that still is. A Pause or Resume goes out only when
+    /// the hold changes, so one lost on the way, or a late copy of a handover
+    /// that carried another, would leave the robot driving into a zone it is
+    /// kept out of, or standing for good. It is sent once the robot has
+    /// disagreed for [`HOLD_RESEND_EVERY_MS`], and again at that pace, so the
+    /// frame that may still precede a hold just sent is not taken for a
+    /// refusal. A silent robot is left to the offline path: it cannot hear. A
+    /// robot that drives by releases is only resumed again: traffic stops it
+    /// at the end of its release, never by a Pause, and one that still holds
+    /// still once let go stands on a Pause of the fleet's own that did not
+    /// lift. See ADR-103.
+    fn reassert_holds(
+        &mut self,
+        inputs: &[RobotInput],
+        sent: &[InterruptIntent],
+    ) -> Vec<InterruptIntent> {
+        let now_ms = self.clock.sim_time_ms();
+        self.hold_mismatch_since
+            .retain(|robot, _| inputs.iter().any(|i| i.robot_id == *robot));
+        let mut again = Vec::new();
+        for input in inputs {
+            let robot = input.robot_id;
+            let held = self.paused.contains(&robot);
+            let changing = self.released.contains(&robot)
+                || sent.iter().any(|i| {
+                    i.robot_id == robot
+                        && matches!(i.interrupt, Interrupt::Pause | Interrupt::Resume)
+                });
+            // The drive shadow keeps its own pauses: it pauses again each tick
+            // a robot it holds is not holding still, and resumes the robot
+            // once the way is clear (see `pause_shadowed`). Read here, such a
+            // robot holding still would look let go and be resumed.
+            if held == input.paused
+                || input.silent
+                || changing
+                || (held && drives_by_release(input))
+                || self.shadow_paused.contains_key(&robot)
+            {
+                self.hold_mismatch_since.remove(&robot);
+                continue;
+            }
+            match self.hold_mismatch_since.get(&robot) {
+                None => {
+                    self.hold_mismatch_since.insert(robot, now_ms);
+                }
+                Some(since) if now_ms.saturating_sub(*since) >= HOLD_RESEND_EVERY_MS => {
+                    self.hold_mismatch_since.insert(robot, now_ms);
+                    let interrupt = if held {
+                        Interrupt::Pause
+                    } else {
+                        Interrupt::Resume
+                    };
+                    tracing::warn!(%robot, ?interrupt, "a robot does not hold still as traffic holds it: sent again");
+                    again.push(InterruptIntent {
+                        robot_id: robot,
+                        interrupt,
+                    });
+                }
+                Some(_) => {}
+            }
+        }
+        again
+    }
+
+    /// Forgets what traffic held each robot for last tick, zones and nodes
+    /// alike: each tick keeps only its own.
+    fn clear_traffic_waits(&mut self) {
+        self.traffic_waits.clear();
+        self.node_waits.clear();
+    }
+
+    /// How far along its route each robot in `inputs` is, and what each holds
+    /// as the tick begins (see [`Self::node_holds`]).
+    pub(super) fn progress_and_holds(
+        &mut self,
+        inputs: &[RobotInput],
+    ) -> (HashMap<Uuid, RouteProgress>, NodeHolds) {
+        let progress: HashMap<Uuid, RouteProgress> = inputs
+            .iter()
+            .filter_map(|input| Some((input.robot_id, self.route_progress(input)?)))
+            .collect();
+        self.refresh_node_pairs(inputs);
+        let holds = self.node_holds(inputs, &progress);
+        (progress, holds)
+    }
+
+    /// Works out again which nodes traffic holds together, and has the drive
+    /// shadow's link stretch table worked out again off the tick, if the robots
+    /// in `inputs` or the world changed since (see [`robot_outline`]).
+    pub(super) fn refresh_node_pairs(&mut self, inputs: &[RobotInput]) {
+        let Some(world) = self.world.as_mut() else {
+            return;
+        };
+        let outlines: Vec<_> = inputs.iter().filter_map(robot_outline).collect();
+        world.shadow.refresh(&world.graph, outlines.clone());
+        world.node_pairs.refresh(&world.graph, outlines);
+    }
+
+    /// What traffic is asked this tick, read on the world: the zones each
+    /// robot stands in, with what a robot driving by releases holds; the turn
+    /// each robot on a route takes, its release step or the zones of its next
+    /// hop; and the robots on a route that ask for no zone ahead. `None` with
+    /// no world.
+    pub(super) fn traffic_requests(
+        &self,
+        inputs: &[RobotInput],
+        progress: &HashMap<Uuid, RouteProgress>,
+    ) -> Option<(Vec<ZoneOccupancy>, Vec<TrafficTurn>, Vec<Uuid>)> {
+        let world = self.world.as_ref()?;
+        let mut occupancy = Vec::new();
+        let mut turns = Vec::new();
+        let mut clear_ahead = Vec::new();
+        for input in inputs {
+            let (x, y) = input.position;
+            let current = world.zones_of(x, y);
+            occupancy.extend(current.iter().map(|zone_id| ZoneOccupancy {
+                zone_id: (*zone_id).to_string(),
+                robot_id: input.robot_id,
+            }));
+            if let (Some(route), Some(&progress), Some(release)) = (
+                self.routes.get(&input.robot_id),
+                progress.get(&input.robot_id),
+                self.releases
+                    .get(&input.robot_id)
+                    .filter(|_| drives_by_release(input)),
+            ) {
+                let known = self
+                    .route_known
+                    .get(&input.robot_id)
+                    .copied()
+                    .unwrap_or_else(|| world.knows(route));
+                let step = world.release_step(input, route, known, release, progress, &current);
+                occupancy.extend(step.holds());
+                turns.push(TrafficTurn::Release(step));
+                continue;
+            }
+            if let (Some(route), Some(&progress)) = (
+                self.routes.get(&input.robot_id),
+                progress.get(&input.robot_id),
+            ) {
+                let ahead = world.next_hop_zones(route, x, y, &current, progress);
+                if ahead.is_empty() {
+                    clear_ahead.push(input.robot_id);
+                } else {
+                    turns.push(TrafficTurn::Hop(input.robot_id, ahead));
+                }
+            }
+        }
+        Some((occupancy, turns, clear_ahead))
+    }
+
+    pub(super) fn gate_traffic(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
+        self.node_waits_before = std::mem::take(&mut self.node_waits);
+        let held_short: HashMap<Uuid, String> = self
+            .node_waits_before
+            .iter()
+            .map(|(robot, wait)| (*robot, wait.node.clone()))
+            .collect();
+        self.clear_traffic_waits();
+        let lap = Lap::start(self.tick_times.as_ref());
+        self.recover_releases(inputs);
+        let (progress, holds) = self.progress_and_holds(inputs);
+        lap.end(Phase::TrafficProgress);
+        self.place_robots(inputs, &progress);
+        let lap = Lap::start(self.tick_times.as_ref());
+        // Phase 1 — build occupancy + per-hop requests.
+        let Some((occupancy, turns, clear_ahead)) = self.traffic_requests(inputs, &progress) else {
+            lap.end(Phase::TrafficRequests);
+            // The parts a tick with no world skips are timed as runs that did
+            // nothing: a tick report times every part of every pass.
+            for part in [
+                Phase::TrafficTurns,
+                Phase::TrafficVerdicts,
+                Phase::TrafficShadowPause,
+                Phase::SpeedCap,
+            ] {
+                Lap::start(self.tick_times.as_ref()).end(part);
+            }
+            return Vec::new();
+        };
+        let turns = self.by_wait(turns, &held_short);
+
+        let mut interrupts = self.resume_release_drivers(&turns);
+        // A tick with no requests at all is the one where the last held robot
+        // runs out of zones: its resume goes out all the same.
+        interrupts.extend(self.resume_clear_ahead(clear_ahead));
+        lap.end(Phase::TrafficRequests);
+
+        // Phase 2 — take each robot in turn, then turn verdicts into
+        // Pause/Resume edges + events. A robot about to cross into several
+        // zones at one point (their edges meet where it crosses) asks for each
+        // and goes once all are granted.
+        let lap = Lap::start(self.tick_times.as_ref());
+        let TurnsTaken {
+            asked,
+            granted,
+            releases,
+        } = self.take_turns(&turns, &occupancy, holds, &progress);
+        lap.end(Phase::TrafficTurns);
+        let lap = Lap::start(self.tick_times.as_ref());
+        let mut held = Vec::new();
+        // Fail-closed floor: motion needs no grant — only a Pause stops a
+        // robot — so a robot goes only when every zone it asked for was
+        // granted. A Wait, a Deny, an unknown verdict or no answer at all
+        // holds it, and it asks again every tick, so a later Grant resumes it.
+        for (robot_id, zones) in asked {
+            let all_granted = granted
+                .get(&robot_id)
+                .is_some_and(|got| zones.iter().all(|zone| got.contains(zone)));
+            // A robot that drives by releases stands at the end of its release
+            // instead: traffic neither pauses nor resumes it.
+            let by_release = turns
+                .iter()
+                .any(|turn| matches!(turn, TrafficTurn::Release(step) if step.robot == robot_id));
+            if !all_granted {
+                if !by_release && self.paused.insert(robot_id) {
+                    interrupts.push(InterruptIntent {
+                        robot_id,
+                        interrupt: Interrupt::Pause,
+                    });
+                }
+                held.push((robot_id, zones));
+                continue;
+            }
+            // Record each grant once per new zone entry: the robot asks for the
+            // same zones every tick until it physically crosses.
+            let before = self.last_grant.get(&robot_id).cloned().unwrap_or_default();
+            if before != zones {
+                for zone_id in zones.iter().filter(|zone| !before.contains(zone)) {
+                    let envelope = self.envelope();
+                    self.append(ProbeEvent::ZoneEntryGranted {
+                        envelope,
+                        robot_id: robot_id.to_string(),
+                        zone_id: zone_id.clone(),
+                    });
+                }
+                self.last_grant.insert(robot_id, zones);
+            }
+            if !by_release && self.paused.remove(&robot_id) {
+                interrupts.push(InterruptIntent {
+                    robot_id,
+                    interrupt: Interrupt::Resume,
+                });
+            }
+        }
+        interrupts.extend(releases);
+        self.record_traffic_waits(&occupancy, &granted, &held);
+        lap.end(Phase::TrafficVerdicts);
+        let lap = Lap::start(self.tick_times.as_ref());
+        interrupts.extend(self.pause_shadowed(inputs));
+        lap.end(Phase::TrafficShadowPause);
+        let lap = Lap::start(self.tick_times.as_ref());
+        interrupts.extend(self.cap_speeds(inputs));
+        lap.end(Phase::SpeedCap);
+        interrupts
+    }
+
+    /// Puts this tick's traffic turns in the order they are taken: the robots
+    /// that wait, for zones ahead or for the node they were held short of last
+    /// tick (`held_short`), come first, those that have waited longest first; the rest follow
+    /// in the order they came. A zone or a node two robots would take in one
+    /// tick goes to the one taken first, so taken as they came alone, a robot
+    /// late in that order loses every such tick, and one that meets a steady
+    /// stream of robots from another way at a zone or a merging node waits for
+    /// as long as the stream lasts. A robot let drive on with no wait goes
+    /// after those that wait, or it would take the node first again and again.
+    /// A robot keeps its place for a node until it is let drive past it or its
+    /// route no longer runs there, through a tick it is not judged waiting, as
+    /// when its report lags: one tick missed would send it to the back of the
+    /// queue it has waited longest in. See ADR-103.
+    fn by_wait(
+        &mut self,
+        turns: Vec<TrafficTurn>,
+        held_short: &HashMap<Uuid, String>,
+    ) -> Vec<TrafficTurn> {
+        let waiting: Vec<(Uuid, WaitedFor)> = turns
+            .iter()
+            .filter_map(|turn| match turn {
+                TrafficTurn::Release(step) => step
+                    .first
+                    .as_ref()
+                    .map(|(_, zones)| WaitedFor::Zones(zones.clone()))
+                    .or_else(|| {
+                        held_short
+                            .get(&step.robot)
+                            .map(|node| WaitedFor::Node(node.clone()))
+                    })
+                    .map(|waited| (step.robot, waited)),
+                TrafficTurn::Hop(robot, zones) => Some((*robot, WaitedFor::Zones(zones.clone()))),
+            })
+            .collect();
+        let (routes, releases) = (&self.routes, &self.releases);
+        self.turn_wait_since.retain(|robot, (waited, _)| {
+            match waiting.iter().find(|(other, _)| other == robot) {
+                Some((_, now)) => now == waited,
+                None => match waited {
+                    WaitedFor::Node(node) => routes
+                        .get(robot)
+                        .zip(releases.get(robot))
+                        .is_some_and(|(route, release)| {
+                            route.iter().skip(release.until + 1).any(|n| n == node)
+                        }),
+                    WaitedFor::Zones(_) => false,
+                },
+            }
+        });
+        for (robot, waited) in waiting {
+            if !self.turn_wait_since.contains_key(&robot) {
+                self.turn_wait_since
+                    .insert(robot, (waited, self.turn_wait_next));
+                self.turn_wait_next += 1;
+            }
+        }
+        let since = &self.turn_wait_since;
+        let place = |turn: &TrafficTurn| since.get(&turn.robot()).map(|(_, place)| *place);
+        let (mut waiters, rest): (Vec<_>, Vec<_>) =
+            turns.into_iter().partition(|turn| place(turn).is_some());
+        waiters.sort_by_key(|turn| place(turn));
+        waiters.extend(rest);
+        waiters
+    }
+
+    /// Takes the robots of this tick's traffic one at a time, in the order
+    /// [`Self::by_wait`] puts them (see [`TrafficTurn`]). A robot that
+    /// drives by releases has its way out of the zones ahead judged once (see
+    /// [`ReleaseStep::way_out`]), against what the robots taken before it were
+    /// let drive to this tick, and asks for the zones only where it is clear;
+    /// the zones a robot asks for are judged as one bundle with those of the
+    /// robots before it (see [`Self::arbitrate_bundle`]); and a release then
+    /// grows as far as that allows, holding what it is let drive to for the
+    /// robots after it.
+    fn take_turns(
+        &mut self,
+        turns: &[TrafficTurn],
+        occupancy: &[ZoneOccupancy],
+        mut holds: NodeHolds,
+        progress: &HashMap<Uuid, RouteProgress>,
+    ) -> TurnsTaken {
+        let mut taken = Vec::new();
+        let TurnsTaken {
+            mut asked,
+            mut granted,
+            mut releases,
+        } = TurnsTaken::default();
+        for turn in turns {
+            let (robot, zones, way_out) = match turn {
+                TrafficTurn::Release(step) => {
+                    let way_out = self.way_out(step, &holds, progress);
+                    (step.robot, step.asks(way_out.as_ref()), way_out)
+                }
+                TrafficTurn::Hop(robot, zones) => (*robot, zones.clone(), None),
+            };
+            if !zones.is_empty() {
+                if let Some(got) = self.arbitrate_bundle(occupancy, &mut taken, robot, &zones) {
+                    granted.insert(robot, got);
+                }
+                asked.push((robot, zones));
+            }
+            if let TrafficTurn::Release(step) = turn {
+                releases.extend(self.grow_release(step, granted.get(&robot), way_out, &mut holds));
+            }
+        }
+        TurnsTaken {
+            asked,
+            granted,
+            releases,
+        }
+    }
+
+    /// `step`'s way out of the zones ahead as `holds` stand (see
+    /// [`ReleaseStep::way_out`]); `None` for a robot with no route or release.
+    ///
+    /// A way out held, past the zones' first node, only by robots that drive on
+    /// past the node clear of the zones (see [`Self::drives_on_clear`]) and
+    /// can go on from it (see [`Self::goes_on`]) is no bar: let in, the robot
+    /// waits inside, short of the node, for robots that need nothing it holds.
+    /// Kept out, it would stand where it is, as on the node such a robot waits
+    /// for. A robot that may stay on the node or turn into the zones still
+    /// bars it, as it may wait for the zones the robot would hold. So does one
+    /// that stands there behind other robots: the robot would stand inside
+    /// the zones for as long as that queue stood, across the way of every
+    /// robot that crosses them and needs nothing of the queue's. So does any
+    /// robot on the way to the zones or on their first node: the robot would
+    /// wait for it short of the zones, holding them against a robot at their
+    /// edge.
+    fn way_out(
+        &self,
+        step: &ReleaseStep,
+        holds: &NodeHolds,
+        progress: &HashMap<Uuid, RouteProgress>,
+    ) -> Option<Held> {
+        let route = self.routes.get(&step.robot)?;
+        let release = self.releases.get(&step.robot)?;
+        let world = self.world.as_ref()?;
+        let held = step.way_out(route, release.until, holds, world)?;
+        let (short, zones) = step.first.as_ref()?;
+        let node = &route[held.index];
+        let leaving = held.index > short + 1
+            && held.holders.iter().all(|holder| {
+                self.drives_on_clear(*holder, node, zones, progress, world)
+                    && self.goes_on(*holder, node, step.robot, progress)
+            });
+        (!leaving).then_some(held)
+    }
+
+    /// Whether `holder` can go on from `node` once `robot` has moved: it was
+    /// let drive past the node already, or it stood held short as the tick
+    /// began with every robot it waited for being `robot`, or waiting in turn
+    /// only for `robot`. One that waits for any other robot stands in a queue
+    /// that `robot` moving does not free, and one neither let on nor held
+    /// short waits for something else: zones, a door, its own work.
+    pub(super) fn goes_on(
+        &self,
+        holder: Uuid,
+        node: &str,
+        robot: Uuid,
+        progress: &HashMap<Uuid, RouteProgress>,
+    ) -> bool {
+        let let_past = || {
+            let route = self.routes.get(&holder)?;
+            let release = self.releases.get(&holder)?;
+            let Some(RouteProgress::Next(next)) = progress.get(&holder) else {
+                return None;
+            };
+            let from = next.saturating_sub(1);
+            let at = from + route.get(from..)?.iter().position(|n| n == node)?;
+            Some(release.until > at)
+        };
+        if let_past() == Some(true) {
+            return true;
+        }
+        self.freed_by(holder, robot, &mut HashMap::new())
+    }
+
+    /// Whether every wait `one` stands in, as the tick began, ends at `robot`.
+    ///
+    /// `walked` holds each robot's answer once known, and `false` while its
+    /// own waits are being walked: a wait that comes back to a robot still
+    /// being walked is a ring `robot` is not in, which `robot` moving does not
+    /// break. A robot two waits meet at is answered once for both.
+    fn freed_by(&self, one: Uuid, robot: Uuid, walked: &mut HashMap<Uuid, bool>) -> bool {
+        if let Some(&known) = walked.get(&one) {
+            return known;
+        }
+        walked.insert(one, false);
+        let freed = self.node_waits_before.get(&one).is_some_and(|wait| {
+            !wait.holders.is_empty()
+                && wait
+                    .holders
+                    .iter()
+                    .all(|other| *other == robot || self.freed_by(*other, robot, walked))
+        });
+        walked.insert(one, freed);
+        freed
+    }
+
+    /// Whether `robot` drives on from `node` clear of the zones `zones`: it does
+    /// not stand there once done (at the end of its route, or at the entry node
+    /// of the dock it ends in), and nothing of the rest of its route lies in or
+    /// enters those zones. A robot with no route, or that does not say how far
+    /// along it is, may stay or turn into them.
+    pub(super) fn drives_on_clear(
+        &self,
+        robot: Uuid,
+        node: &str,
+        zones: &[String],
+        progress: &HashMap<Uuid, RouteProgress>,
+        world: &WorldContext,
+    ) -> bool {
+        let (Some(route), Some(RouteProgress::Next(next))) =
+            (self.routes.get(&robot), progress.get(&robot))
+        else {
+            return false;
+        };
+        let ahead = route.get(next.saturating_sub(1)..).unwrap_or_default();
+        let Some(last) = ahead.last() else {
+            return false;
+        };
+        let stands = world.dock_entry(last).unwrap_or(last);
+        stands != node && (0..ahead.len()).all(|i| world.clear_of(ahead, i, zones))
+    }
+
+    /// What each robot in `inputs` holds now (see [`NodeHolds`]). A robot that
+    /// drives by releases and does not say how far it is holds its release
+    /// from the route's start: the nodes behind it are not told from those
+    /// ahead, and a release is never taken back.
+    pub(super) fn node_holds(
+        &self,
+        inputs: &[RobotInput],
+        progress: &HashMap<Uuid, RouteProgress>,
+    ) -> NodeHolds {
+        let Some(world) = self.world.as_ref() else {
+            return NodeHolds::default();
+        };
+        let mut holds = NodeHolds::of(world, inputs);
+        for input in inputs {
+            let robot = input.robot_id;
+            let spot = self.spot_of(input, world);
+            let at = spot.node.as_deref();
+            if let Some(node) = at {
+                holds.take(node, robot);
+            }
+            let route = self.routes.get(&robot);
+            let last = route.map_or(0, |route| route.len().saturating_sub(1));
+            let released = self
+                .releases
+                .get(&robot)
+                .filter(|_| drives_by_release(input))
+                .map(|release| release.until.min(last));
+            // A robot that drives by releases stands at the end of its release
+            // while it says it drives to the node past it.
+            let range = match (route.and(progress.get(&robot)), released) {
+                (Some(RouteProgress::Next(next)), Some(until)) => {
+                    let left = next.saturating_sub(1);
+                    Some((left, until.max(left)))
+                }
+                (Some(RouteProgress::Next(next)), None) => {
+                    Some((next.saturating_sub(1), (*next).min(last)))
+                }
+                (Some(RouteProgress::Unsaid { .. }), Some(until)) => Some((0, until)),
+                _ => None,
+            };
+            // A robot let drive to the end of its route, or to the entry node
+            // of the dock it ends in, will stand there with no way on, so it
+            // holds the lanes there from then, not once it arrives: let wait at
+            // a lane's other end in the meantime, another robot would hold the
+            // lane the way this one may next come back.
+            let no_way_on = match (route, range) {
+                (Some(route), Some((from, to))) => {
+                    holds.take_route(route, from, to, robot, &world.lanes);
+                    let end = route.last().map(String::as_str);
+                    if end == at {
+                        end
+                    } else {
+                        world.standing_ahead(route, to)
+                    }
+                }
+                _ => at,
+            };
+            // A robot at a dock's contact node with no route and no task, one
+            // kept on its charger or stopped there, drives out only on the
+            // fleet's next move, which takes the entry node by its release.
+            let docked_idle = route.is_none()
+                && at.is_some_and(|at| world.dock_entry(at).is_some())
+                && input.reported_executing.is_none();
+            if let Some(node) = no_way_on {
+                if self.charging_at(robot, node) || docked_idle {
+                    holds.take_charging(node, robot, world);
+                } else {
+                    holds.take_standing(node, robot, world);
+                }
+            }
+            // A robot not heard from whose route ended meanwhile may drive on
+            // to the end of what it was let drive.
+            if let Some(way) = route
+                .is_none()
+                .then(|| self.unheard_ways.get(&robot))
+                .flatten()
+            {
+                let from = input
+                    .route_next
+                    .map_or(0, |next| next.saturating_sub(1))
+                    .min(way.until);
+                holds.take_route(&way.route, from, way.until, robot, &world.lanes);
+                if let Some(node) = world.standing_ahead(&way.route, way.until) {
+                    holds.take_standing(node, robot, world);
+                }
+            }
+            // With no route to read, a robot at no node is on a link: one stopped
+            // there, or one whose task was taken back mid-link and still drives
+            // on to stop. Holding nothing, it would be driven through.
+            if range.is_none() && at.is_none() {
+                holds.take_links_under(&spot, robot, world);
+            }
+        }
+        holds
+    }
+
+    /// Whether `robot` stands charging at `node`, the contact node of the
+    /// charger's dock its charge cycle docked it at.
+    fn charging_at(&self, robot: Uuid, node: &str) -> bool {
+        self.charge_assignments.get(&robot).is_some_and(|a| {
+            a.stage == ChargeStage::Charging && a.dock_node.as_deref() == Some(node)
+        })
+    }
+
+    /// The entry node of the charger's dock `robot`'s charge cycle docked it
+    /// at; `None` for a robot with no cycle or at a charger with no dock.
+    pub(super) fn charging_dock_entry(&self, robot: Uuid) -> Option<String> {
+        let node = self.charge_assignments.get(&robot)?.dock_node.as_deref()?;
+        self.world.as_ref()?.dock_entry(node).map(str::to_owned)
+    }
+
+    /// Reads where each robot in `inputs` stands on the network as the tick
+    /// begins (see [`Spot`]): the links it stands by too for a robot with no
+    /// route.
+    pub(super) fn read_spots(&mut self, inputs: &[RobotInput]) {
+        self.spots = self.world.as_ref().map_or_else(HashMap::new, |world| {
+            inputs
+                .iter()
+                .map(|i| {
+                    let routed = self.routes.contains_key(&i.robot_id);
+                    (i.robot_id, world.spot(i.position.0, i.position.1, !routed))
+                })
+                .collect()
+        });
+    }
+
+    /// Where `input`'s robot stands on the network: as read as the tick began,
+    /// or read now, without its links, for a robot that has moved since or was
+    /// not read.
+    pub(super) fn spot_of<'s>(&'s self, input: &RobotInput, world: &WorldContext) -> Cow<'s, Spot> {
+        match self.spots.get(&input.robot_id) {
+            Some(spot) if spot.position == input.position => Cow::Borrowed(spot),
+            _ => Cow::Owned(world.spot(input.position.0, input.position.1, false)),
+        }
+    }
+
+    /// The route nodes held now (see [`NodeHolds`]), for a drive to `robot` to
+    /// stop short of; `robot`'s own route is left out, as it is replaced.
+    pub(super) fn holds_of_others(&mut self, robot: Uuid, inputs: &[RobotInput]) -> NodeHolds {
+        let progress: HashMap<Uuid, RouteProgress> = inputs
+            .iter()
+            .filter(|input| input.robot_id != robot)
+            .filter_map(|input| Some((input.robot_id, self.route_progress(input)?)))
+            .collect();
+        self.refresh_node_pairs(inputs);
+        self.node_holds(inputs, &progress)
+    }
+
+    /// The nodes robots other than `robot` stand at and are not let past: the
+    /// node each is at where it holds no route, or where its route or its
+    /// release ends, with the nodes that interfere with it, which it holds as
+    /// well. A robot driving through a node is not counted.
+    pub(super) fn standing_nodes(&self, robot: Uuid, inputs: &[RobotInput]) -> HashSet<String> {
+        let Some(world) = self.world.as_ref() else {
+            return HashSet::new();
+        };
+        let partners = world.node_pairs.partners();
+        inputs
+            .iter()
+            .filter(|input| input.robot_id != robot && input.localized)
+            .filter_map(|input| {
+                let (x, y) = input.position;
+                let at = world.node_at(x, y)?;
+                let stays = self.routes.get(&input.robot_id).is_none_or(|route| {
+                    route.last().is_some_and(|last| last == at)
+                        || self
+                            .releases
+                            .get(&input.robot_id)
+                            .filter(|_| drives_by_release(input))
+                            .and_then(|release| route.get(release.until))
+                            .is_some_and(|until| until == at)
+                });
+                stays.then_some(at)
+            })
+            .flat_map(|at| {
+                std::iter::once(at.to_owned())
+                    .chain(partners.get(at).into_iter().flatten().cloned())
+            })
+            .collect()
+    }
+
+    /// The nodes `input`'s robot stands at or is let drive to: the node it is
+    /// at, and for a robot that drives by releases, its route on from its last
+    /// node to the end of its release.
+    pub(super) fn nodes_held_ahead(&self, input: &RobotInput) -> BTreeSet<String> {
+        let Some(world) = self.world.as_ref() else {
+            return BTreeSet::new();
+        };
+        let (x, y) = input.position;
+        let mut held: BTreeSet<String> =
+            world.node_at(x, y).map(str::to_owned).into_iter().collect();
+        let route = self.routes.get(&input.robot_id);
+        let release = self
+            .releases
+            .get(&input.robot_id)
+            .filter(|_| drives_by_release(input));
+        if let (Some(route), Some(release)) = (route, release) {
+            let from = input.route_next.map_or(0, |next| next.saturating_sub(1));
+            held.extend(route.iter().take(release.until + 1).skip(from).cloned());
+        }
+        held
+    }
+
+    /// Lets `step`'s robot on as far as this tick's traffic allows: to the end
+    /// of its window where no zone lies ahead in it, short of the first zones
+    /// ahead until traffic grants them (`got`), and once it does, up to short
+    /// of the zones after those. Let into zones, a robot is let as far as the
+    /// first node past them at the least; it was let ask for them only with
+    /// that way clear (`way_out`, see [`ReleaseStep::way_out`]), as one let in
+    /// that could not get out would hold the zones for good, as when the node
+    /// it leaves by is where a robot waits to come in. Never onto a node
+    /// another robot holds, which a robot taken earlier this tick may just have
+    /// been let drive to; never onto a link alongside or across which it would
+    /// pass too close to another robot's body or to the way that one was let
+    /// on (see [`first_shadowed`]); never back, never inside a door pass, never short of
+    /// the least the robot may hold. A release that grows goes out with the
+    /// next number, and what it lets the robot drive to joins `holds`. A robot
+    /// held short of another's node is kept with that node for the stall alarm
+    /// and for moving an idle holder aside. One being called back for work is
+    /// let no further: it is to stop at the end of what it holds (ADR-106 D3).
+    /// See ADR-103.
+    fn grow_release(
+        &mut self,
+        step: &ReleaseStep,
+        got: Option<&Vec<String>>,
+        way_out: Option<Held>,
+        holds: &mut NodeHolds,
+    ) -> Option<InterruptIntent> {
+        if self.calling_back.contains_key(&step.robot) {
+            return None;
+        }
+        let world = self.world.as_ref()?;
+        let (Some(release), Some(route)) = (
+            self.releases.get_mut(&step.robot),
+            self.routes.get(&step.robot),
+        ) else {
+            return None;
+        };
+        let mut short_of = None;
+        let end = match &step.first {
+            None => step.window,
+            Some((before, zones)) => {
+                let let_in = got.is_some_and(|got| zones.iter().all(|zone| got.contains(zone)));
+                match (let_in, way_out) {
+                    (true, None) => step.beyond.unwrap_or(step.window).max(step.exit),
+                    (_, Some(held)) => {
+                        short_of = Some(held);
+                        *before
+                    }
+                    (false, None) => *before,
+                }
+            }
+        };
+        // Never onto a link switched off since the route was planned: no
+        // further than the node before it (see `steer_off_switched`).
+        let end = (release.until + 1..=end)
+            .find(|&i| !world.drives(&route[i - 1], &route[i]))
+            .map_or(end, |off| end.min(off - 1));
+        let end = match holds.first_held(route, release.until, end, step.robot, world) {
+            Some(held) => {
+                let cut = held.index - 1;
+                short_of.get_or_insert(held);
+                cut
+            }
+            None => end,
+        };
+        let shadowed = self
+            .robot_places
+            .get(&step.robot)
+            .filter(|_| world.shadow.ready())
+            .and_then(|mine| {
+                first_shadowed(
+                    &world.shadow.spans(),
+                    &world.graph,
+                    route,
+                    (release.until, end),
+                    (step.robot, mine.outline),
+                    &self.shadow_held,
+                )
+            });
+        let end = match shadowed {
+            Some((index, holders)) => {
+                let link = (route[index - 1].clone(), route[index].clone());
+                short_of = Some(Held {
+                    index,
+                    holders,
+                    kind: WaitKind::Shadow(link),
+                });
+                index - 1
+            }
+            None => end,
+        };
+        let end = holds.where_to_stand(route, end, step.robot, release.until, &mut short_of);
+        if let Some(held) = short_of {
+            self.node_waits.insert(
+                step.robot,
+                NodeWait {
+                    node: route[held.index].clone(),
+                    holders: held.holders,
+                    kind: held.kind.clone(),
+                },
+            );
+        }
+        let end = world.release_end(route, end, release.floor, &release.doors);
+        if end <= release.until {
+            return None;
+        }
+        holds.take_route(route, release.until + 1, end, step.robot, &world.lanes);
+        // What it is let on is its own from now, for the drive shadow of the
+        // robots judged after it this tick as for the next.
+        let grown = (release.until + 1..=end).filter_map(|i| whole_link(&world.graph, route, i));
+        hold_let_on(
+            &mut self.robot_places,
+            &mut self.shadow_held,
+            step.robot,
+            grown,
+        );
+        // Let drive to where it stands with no way on, it holds what it stands
+        // at there from now, for the robots judged after it this tick as for
+        // the next.
+        if let Some(node) = world.standing_ahead(route, end) {
+            holds.take_standing(node, step.robot, world);
+        }
+        release.until = end;
+        release.revision += 1;
+        release.short_since = None;
+        Some(InterruptIntent {
+            robot_id: step.robot,
+            interrupt: Interrupt::Release {
+                task_id: release.task,
+                attempt: release.attempt,
+                revision: release.revision,
+                released_until: u32::try_from(end).unwrap_or(u32::MAX),
+            },
+        })
+    }
+
+    /// Sends the latest release again to a robot on its task that says it
+    /// holds less, once it has said so for [`HOLD_RESEND_EVERY_MS`] and at that
+    /// pace after: a release rides MQTT, which may drop one, and the robot drops
+    /// a repeated one. The frame that may still precede a release just sent is
+    /// not taken for a loss. A silent robot is left to the offline path.
+    pub(super) fn resend_releases(
+        &mut self,
+        inputs: &[RobotInput],
+        sent: &[InterruptIntent],
+    ) -> Vec<InterruptIntent> {
+        let now_ms = self.clock.sim_time_ms();
+        let mut again = Vec::new();
+        for input in inputs {
+            let Some(release) = self.releases.get_mut(&input.robot_id) else {
+                continue;
+            };
+            let just_sent = sent.iter().any(|i| {
+                i.robot_id == input.robot_id && matches!(i.interrupt, Interrupt::Release { .. })
+            });
+            let short = !input.silent
+                && release.revision > 0
+                && input.reported_executing == Some(release.task)
+                && input.released_until.is_none_or(|held| held < release.until);
+            if !short || just_sent {
+                release.short_since = None;
+                continue;
+            }
+            match release.short_since {
+                None => release.short_since = Some(now_ms),
+                Some(since) if now_ms.saturating_sub(since) >= HOLD_RESEND_EVERY_MS => {
+                    release.short_since = Some(now_ms);
+                    tracing::warn!(robot = %input.robot_id, until = release.until, "a robot holds less of its route than released: sent again");
+                    again.push(InterruptIntent {
+                        robot_id: input.robot_id,
+                        interrupt: Interrupt::Release {
+                            task_id: release.task,
+                            attempt: release.attempt,
+                            revision: release.revision,
+                            released_until: u32::try_from(release.until).unwrap_or(u32::MAX),
+                        },
+                    });
+                }
+                Some(_) => {}
+            }
+        }
+        again
+    }
+
+    /// Takes up, for a robot that drives by releases and has a route but no
+    /// release the fleet knows of, as after a fleet restart, what the robot
+    /// says it holds of that route's task: a release is never taken back, so
+    /// that much is the robot's. Numbering goes on from the index held, which
+    /// no earlier release number can exceed: each one moved the index on. An
+    /// index past the route's last node, read off a longer route than the one
+    /// taken back, is taken as the whole route: the fleet may hold more of
+    /// its nodes for the robot than it drives, never less.
+    fn recover_releases(&mut self, inputs: &[RobotInput]) {
+        for input in inputs {
+            if self.releases.contains_key(&input.robot_id) || !drives_by_release(input) {
+                continue;
+            }
+            let Some(task) = self.route_heads.get(&input.robot_id).map(|head| head.task) else {
+                continue;
+            };
+            let Some(held) = input
+                .released_until
+                .filter(|_| input.reported_executing == Some(task))
+            else {
+                continue;
+            };
+            // A move of the fleet's own goes out as a first attempt
+            // (`TaskSpec`'s own 0); work of a mission carries its task's.
+            let attempt = match self.find_task(task) {
+                Some(found) => found.attempt(),
+                None if self.is_own_task(input.robot_id, task) => 0,
+                None => continue,
+            };
+            let doors = match (self.routes.get(&input.robot_id), self.world.as_ref()) {
+                (Some(route), Some(world)) => door_spans(route, &world.door_passes(route)),
+                _ => Vec::new(),
+            };
+            let last = self
+                .routes
+                .get(&input.robot_id)
+                .map_or(held, |route| route.len().saturating_sub(1));
+            self.releases.insert(
+                input.robot_id,
+                RouteRelease {
+                    task,
+                    attempt,
+                    until: held.min(last),
+                    revision: u32::try_from(held).unwrap_or(u32::MAX),
+                    floor: 0,
+                    doors,
+                    short_since: None,
+                },
+            );
+        }
+    }
+
+    /// Keep, for each robot traffic holds this tick, the zones it waits for and
+    /// the robots standing in each or let into it, for the stall alarm to name
+    /// and the idle robots in the way to be moved.
+    fn record_traffic_waits(
+        &mut self,
+        occupancy: &[ZoneOccupancy],
+        granted: &HashMap<Uuid, Vec<String>>,
+        held: &[(Uuid, Vec<String>)],
+    ) {
+        for (robot, zones) in held {
+            let waits = zones
+                .iter()
+                .map(|zone| {
+                    let mut standing: Vec<Uuid> = occupancy
+                        .iter()
+                        .filter(|o| o.zone_id == *zone && o.robot_id != *robot)
+                        .map(|o| o.robot_id)
+                        .collect();
+                    standing.sort_unstable();
+                    standing.dedup();
+                    let mut let_in: Vec<Uuid> = granted
+                        .iter()
+                        .filter(|(other, got)| {
+                            *other != robot && !standing.contains(other) && got.contains(zone)
+                        })
+                        .map(|(other, _)| *other)
+                        .collect();
+                    let_in.sort_unstable();
+                    ZoneWait {
+                        zone: zone.clone(),
+                        standing,
+                        granted: let_in,
+                    }
+                })
+                .collect();
+            self.traffic_waits.insert(*robot, waits);
+        }
+    }
+
+    /// Judges the zones `robot` asks for as one bundle, so that no robot keeps
+    /// part of one.
+    ///
+    /// A strategy may reserve a zone it grants for the rest of the tick. A
+    /// robot short of one of its zones does not go, so a zone granted to it
+    /// would sit reserved for nobody and could keep the robot standing in
+    /// that zone from leaving, every tick alike. So robots are taken in
+    /// input order, each judged together with the requests of those taken
+    /// before it (`taken`): it is taken only when it gets all it asked for and
+    /// those before it keep all theirs, and otherwise its requests are left
+    /// out.
+    ///
+    /// Returns the zones granted to `robot` where it is taken.
+    fn arbitrate_bundle(
+        &mut self,
+        occupancy: &[ZoneOccupancy],
+        taken: &mut Vec<ZoneRequest>,
+        robot: Uuid,
+        zones: &[String],
+    ) -> Option<Vec<String>> {
+        let mut ctx = TrafficContext {
+            occupancy: occupancy.to_vec(),
+            requests: taken.clone(),
+        };
+        ctx.requests.extend(zones.iter().map(|zone_id| ZoneRequest {
+            robot_id: robot,
+            zone_id: zone_id.clone(),
+        }));
+        let decisions = self.traffic.evaluate(&ctx);
+        let trial = ctx.requests;
+        let mut got: HashMap<Uuid, Vec<String>> = HashMap::new();
+        for decision in decisions {
+            match decision {
+                TrafficDecision::Grant { robot_id, zone_id } => {
+                    got.entry(robot_id).or_default().push(zone_id);
+                }
+                // Only this robot's own: those taken before it were judged in
+                // their own round.
+                TrafficDecision::Deny {
+                    robot_id: denied,
+                    zone_id,
+                    reason,
+                } if denied == robot => {
+                    let envelope = self.envelope();
+                    self.append(ProbeEvent::ZoneEntryDenied {
+                        envelope,
+                        robot_id: denied.to_string(),
+                        zone_id,
+                        reason,
+                    });
+                }
+                // `TrafficDecision` is `#[non_exhaustive]` (see ADR-019): a
+                // `Wait`, or a verdict this server does not know, grants
+                // nothing, and the floor below holds the robot.
+                _ => {}
+            }
+        }
+        let all_kept = trial.iter().all(|r| {
+            got.get(&r.robot_id)
+                .is_some_and(|zones| zones.contains(&r.zone_id))
+        });
+        if !all_kept {
+            return None;
+        }
+        *taken = trial;
+        got.remove(&robot)
+    }
+
+    /// Resumes the held robots among `robots`, whose routes ask for no zone
+    /// this tick.
+    fn resume_clear_ahead(&mut self, robots: Vec<Uuid>) -> Vec<InterruptIntent> {
+        let mut resumes = Vec::new();
+        for robot_id in robots {
+            let nothing_to_wait_for = self.paused.remove(&robot_id);
+            if nothing_to_wait_for && self.shadow_lets_go(&robot_id) {
+                // The Resume goes out here; a release queued for it would be a second one.
+                self.released.remove(&robot_id);
+                resumes.push(InterruptIntent {
+                    robot_id,
+                    interrupt: Interrupt::Resume,
+                });
+            }
+        }
+        resumes
+    }
+
+    /// Drops a robot's route as its `task` ends, unless the route was planned
+    /// for another task: then the report is a late copy of an earlier ending
+    /// (MQTT delivers at least once) and the route is the newer work's.
+    ///
+    /// Judged by whose the route is, not by what else the robot is bound to: a
+    /// binding left behind by work that never ran would otherwise keep a robot
+    /// that finished holding the route it drove, and every robot behind it
+    /// waiting.
+    pub(super) fn end_route(&mut self, robot_id: Uuid, task: Uuid) {
+        if self
+            .route_heads
+            .get(&robot_id)
+            .is_some_and(|head| head.task != task)
+        {
+            return;
+        }
+        self.clear_route(robot_id);
+    }
+
+    /// Store `route` as the one `robot_id` drives for `task`, given to it where
+    /// it stands at `from`.
+    pub(super) fn take_route(
+        &mut self,
+        robot_id: Uuid,
+        task: Uuid,
+        route: Vec<String>,
+        from: (f64, f64),
+    ) {
+        self.unheard_ways.remove(&robot_id);
+        match self.world.as_ref() {
+            Some(world) => self.route_known.insert(robot_id, world.knows(&route)),
+            None => self.route_known.remove(&robot_id),
+        };
+        self.routes.insert(robot_id, route);
+        self.route_heads.insert(
+            robot_id,
+            RouteHead {
+                task,
+                from: [from.0, from.1],
+                past_first: false,
+            },
+        );
+    }
+
+    /// How far along its route `input`'s robot is, as far as the fleet can
+    /// tell; `None` for a robot with no route.
+    ///
+    /// The robot's word counts where it gives it for the route's own task.
+    /// Otherwise its position shows it past the route's first node once it
+    /// stands at that node or off the straight way there, and that is kept for
+    /// the route. A route stored without its start, as no planned one is, is
+    /// read from the position alone.
+    pub(super) fn route_progress(&mut self, input: &RobotInput) -> Option<RouteProgress> {
+        let route = self.routes.get(&input.robot_id)?;
+        let Some(head) = self.route_heads.get_mut(&input.robot_id) else {
+            return Some(RouteProgress::Unsaid { approaching: false });
+        };
+        if let Some(next) = input.route_next
+            && input.reported_executing == Some(head.task)
+        {
+            return Some(RouteProgress::Next(next));
+        }
+        if !head.past_first {
+            let (x, y) = input.position;
+            let world = self.world.as_ref();
+            let first = route.first().and_then(|id| world?.graph.get_node(id));
+            head.past_first = match (world, first) {
+                (Some(world), Some(node)) => {
+                    let to = [node.position.x, node.position.y];
+                    let straight = LinkShape {
+                        points: vec![head.from, to],
+                        length: distance(&head.from, &to),
+                    };
+                    world.reached(&node.id, x, y) || straight.distance_to(x, y) > APPROACH_SLACK_M
+                }
+                _ => true,
+            };
+        }
+        Some(RouteProgress::Unsaid {
+            approaching: !head.past_first,
+        })
+    }
+
+    /// Notes which robots are not heard from as the tick begins, and lets go
+    /// the way kept for each robot heard again that no longer runs the task the
+    /// way was for (see [`UnheardWay`]). A robot heard again still on that task
+    /// is told to stop it ([`Self::judge_reported_task`]) and keeps the way
+    /// until it says it has. A way a restart read back is kept for a robot not
+    /// heard since until the claim window after the hand-over has passed.
+    pub(super) fn keep_unheard_ways(&mut self, inputs: &[RobotInput]) {
+        let now = self.clock.sim_time_ms();
+        self.unheard = inputs
+            .iter()
+            .filter(|i| i.silent)
+            .map(|i| i.robot_id)
+            .collect();
+        let restored = &mut self.unheard_restored;
+        self.unheard_ways.retain(|robot, way| {
+            match inputs.iter().find(|i| i.robot_id == *robot && i.heard) {
+                Some(input) => {
+                    restored.remove(robot);
+                    input.silent || input.reported_executing == Some(way.task)
+                }
+                None => restored
+                    .get(robot)
+                    .is_some_and(|deadline| deadline.is_none_or(|d| now < d)),
+            }
+        });
+        restored.retain(|robot, _| self.unheard_ways.contains_key(robot));
+    }
+
+    /// Drop a robot's stored route and traffic-gating state when its task resolves.
+    ///
+    /// A robot not heard from keeps the way it was let drive (see
+    /// [`UnheardWay`]): the end of its task may not have reached it.
+    pub(super) fn clear_route(&mut self, robot_id: Uuid) {
+        if self.unheard.contains(&robot_id)
+            && let (Some(route), Some(release)) =
+                (self.routes.get(&robot_id), self.releases.get(&robot_id))
+        {
+            let way = UnheardWay {
+                task: release.task,
+                route: route.clone(),
+                until: release.until.min(route.len().saturating_sub(1)),
+            };
+            self.unheard_ways.insert(robot_id, way);
+        }
+        self.routes.remove(&robot_id);
+        self.route_heads.remove(&robot_id);
+        self.route_known.remove(&robot_id);
+        self.releases.remove(&robot_id);
+        if self.paused.remove(&robot_id) | self.shadow_paused.remove(&robot_id).is_some() {
+            self.released.insert(robot_id);
+        }
+        self.last_grant.remove(&robot_id);
+    }
+}
+
+/// Whether `input`'s robot drives a route only as far as released
+/// ([`ROUTE_WINDOW_CONTRACT`]); one that has not announced itself is taken not
+/// to.
+pub(super) fn drives_by_release(input: &RobotInput) -> bool {
+    input
+        .handover
+        .announce
+        .as_ref()
+        .is_some_and(|announce| announce.contract_version >= ROUTE_WINDOW_CONTRACT)
+}
+
+impl WaitKind {
+    pub(super) fn lane(&self) -> bool {
+        matches!(self, Self::Lane)
+    }
+}
