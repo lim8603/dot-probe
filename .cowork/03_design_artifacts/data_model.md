@@ -9,8 +9,8 @@
 | 항목 | 내용 |
 |------|------|
 | 관련 Intent | INT-001 ~ INT-007 |
-| 저장소 유형 | PostgreSQL (RDBMS) · TimescaleDB (Time-series) · Redis (Cache/Buffer) · SQLite (Embedded RDBMS) · InfluxDB (Sensor Time-series) · Append-only File (Event Log SSOT) |
-| 기술 스택 | PostgreSQL 16+, TimescaleDB 확장, Redis 7, SQLite 3, InfluxDB 2.x OSS |
+| 저장소 유형 | PostgreSQL (RDBMS) · TimescaleDB (Time-series) · Redis (Cache/Buffer) · SQLite (Embedded RDBMS) · MCAP (로봇 블랙박스 · dot-logger · CON-004 #543) · Append-only File (Event Log SSOT) |
+| 기술 스택 | PostgreSQL 16+, TimescaleDB 확장, Redis 7, SQLite 3, dot-logger (MCAP) |
 | 버전 | 1.0 |
 | 상태 | Draft |
 | 작성일 | 2026-04-03 |
@@ -44,8 +44,8 @@
   ├─ robot_config
   ├─ task_history
   └─ local_settings
-  InfluxDB 2.x OSS
-  └─ robot_telemetry (measurement)
+  MCAP 블랙박스 (dot-logger · CON-004 #543)
+  └─ control · safety · power · alarm · task · log 채널
 ```
 
 ### 1.2 저장소별 역할
@@ -56,7 +56,7 @@
 | TimescaleDB | 관제 서버 | Event Log 2차(인덱스), State Time-series, 운영 데이터 | CON-002, CON-006 | ADR-003 |
 | Redis 7 | 관제 서버 | 이벤트 버퍼, 실시간 팬아웃, Live Rewind, 로봇 상태 캐시 | — | ADR-003 |
 | SQLite 3 | 로봇/시뮬레이션 서버 | 로봇 설정, 실행 이력 | CON-003 | — |
-| InfluxDB 2.x | 로봇/시뮬레이션 서버 | 센서 Time-series (7일 보존) | CON-004 | — |
+| MCAP 블랙박스 (dot-logger) | 로봇/시뮬레이션 서버 | 제어 · 안전 · 전원 · 알람 · 작업 기록(링 · 사건 창) · 운영 로봇 최소선 · InfluxDB · 네트워크 출력은 모델 설정 | CON-004 | ADR-006 Am.3 |
 | Append-only File | 관제 서버 | Event Log SSOT 원본 (fdatasync, crash-safe) | CON-005 | ADR-003 |
 
 ---
@@ -984,6 +984,8 @@ BC: Robot (INT-003). 로봇 한 대(또는 시뮬레이션 가상 로봇)마다 
 ---
 
 ### 5.2 InfluxDB 2.x OSS — 센서 Time-series
+
+> **#543 CON-004 개정 — 이 절은 Probe 가 만드는 저장소가 아니다(옛 설계 기록).** 로봇 기록 = dot-logger MCAP 블랙박스(채널 = `design_notes/TASK-259_dot_logger_import.md` §2). InfluxDB 출력을 켜는 로봇의 측정 모양은 dot-logger 의 InfluxDB 출력이 정하고, 그 자원은 로봇을 만드는 쪽의 책임이다. ADR-006 Am.3.
 
 BC: Robot — TelemetryService (INT-003). 7일 보존 (CON-004).
 

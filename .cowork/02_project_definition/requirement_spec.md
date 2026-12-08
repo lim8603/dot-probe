@@ -494,7 +494,7 @@
 | CON-001 | 언어: Rust 전체 통일 (변경 불가) | 프로젝트 원칙 |
 | CON-002 | 관제 서버 DB: PostgreSQL 15+ | INT-001 |
 | CON-003 | 로봇 측 RDBMS: SQLite 3 | INT-003 |
-| CON-004 | 로봇 측 시계열 DB: InfluxDB 2.x OSS | INT-003 |
+| CON-004 | 로봇 측 기록: dot-logger 에 위임한다. **운영 로봇은 로컬 MCAP 블랙박스를 켠다 — Probe 가 요구하는 최소선이며 끌 수 없다.** InfluxDB · 네트워크 전송 같은 추가 출력은 로봇 모델 설정으로 고르며, 그에 드는 자원(CPU · 메모리 · SSD · 망)은 로봇을 만드는 쪽의 책임이다. Probe 는 특정 시계열 DB 를 요구하지 않는다(#543 개정 · 옛 = 로봇 측 시계열 DB: InfluxDB 2.x OSS) | INT-003 · ADR-006 Am.3 |
 | CON-005 | Event Log 1차 저장: Append-only 파일 (fdatasync, crash-safe) | INT-002 |
 | CON-006 | Event Log 2차 저장: Design Phase에서 확정 (개념설계 기준 TimescaleDB) | INT-002, ADR-003 예정 |
 | CON-007 | 로봇 프로토콜: MQTT (VDA5050 3.0) 기본, ROS2/Custom 확장 | INT-003 |

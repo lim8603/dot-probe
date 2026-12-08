@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#538)** — **S0 반입 계획서 Done #539**(`design_notes/TASK-259_dot_logger_import.md` · 메인 검토 통과 · 이동로봇 = 전원 끊김 예고 없음 · 동기화 기본 250 ms 권고 · 반입 판 = v0.1.1 · 남은 Master 질문 = CON-004 개정) · 이월 B162 승격 · S0 반입 계획서(Master #535 · Pulse 가 dot-logger 세션과 Orca 메일로 맞춤) · S1 이후 붙이는 작업의 착수 조건 = dot-logger 가 「dot-probe 실제 첫 적용」(그쪽 TASK-026)에 들어갈 때 |
+| 상태 | **In Progress (#538)** — **S0 반입 계획서 Done #539**(`design_notes/TASK-259_dot_logger_import.md` · 메인 검토 통과 · 이동로봇 = 전원 끊김 예고 없음 · 동기화 기본 250 ms 권고 · 반입 판 = v0.1.1 · CON-004 개정 받음 #543 = 로거 위임 · 운영 로봇 MCAP 최소선 · 추가 출력은 모델 설정 · ADR-006 Am.3 · 반입 판 0.2 재검토) · 이월 B162 승격 · S0 반입 계획서(Master #535 · Pulse 가 dot-logger 세션과 Orca 메일로 맞춤) · S1 이후 붙이는 작업의 착수 조건 = dot-logger 가 「dot-probe 실제 첫 적용」(그쪽 TASK-026)에 들어갈 때 |
 | Milestone | MS-010 Device & Attachment Framework 후속 · MS-005 |
 | Intent | INT-003 |
 | 담당 | Pulse(로봇 · 런타임 · 시뮬레이터) · 포트 개정 검토 = Forge · 검증 = Sage |
@@ -29,7 +29,7 @@
 
 | S | 무엇 | 몫 |
 |---|---|---|
-| S0 | **반입 계획서**(`design_notes/TASK-259_dot_logger_import.md` · 지금 시작 가능 · dot-logger 세션과 맞춤 · 끝 = 메인 검토 + Master 결정 감 정리 + dot-logger 에 보낼 요청 목록) — 채널 · 주기 · 하루 기록량(SSD 마모) · 사건 창 조건 · 전원 경보 때 비상 flush · RT 경계(RT 스레드의 드문 글줄은 `log_queue.rs` 유지 · RT 사건은 타입 정해진 레코드 · `tracing` 어댑터는 일반 스레드만) · `probe-recording` 포트 개정 범위(ADR-006 §7 · ADR-016) · ADR-078 개정 범위 · 원격 gRPC 서버는 처음 끔(ADR-041) · **시뮬레이터 한 프로세스 N 대에서 로봇마다 기록을 어떻게 가르는가**(로봇마다 로거 · 로봇 데이터 디렉터리 아래) · CON-004(로봇마다 로컬 InfluxDB) 재검토 근거 → Master 결정 감은 하나씩 | Pulse · 검토 Forge |
+| S0 | **반입 계획서**(`design_notes/TASK-259_dot_logger_import.md` · 지금 시작 가능 · dot-logger 세션과 맞춤 · 끝 = 메인 검토 + Master 결정 감 정리 + dot-logger 에 보낼 요청 목록) — 채널 · 주기 · 하루 기록량(SSD 마모) · 사건 창 조건 · 전원 경보 때 비상 flush · RT 경계(RT 스레드의 드문 글줄은 `log_queue.rs` 유지 · RT 사건은 타입 정해진 레코드 · `tracing` 어댑터는 일반 스레드만) · `probe-recording` 포트 개정 범위(ADR-006 §7 · ADR-016) · ADR-078 개정 범위 · 원격 gRPC 서버는 처음 끔(ADR-041) · **시뮬레이터 한 프로세스 N 대에서 로봇마다 기록을 어떻게 가르는가**(로봇마다 로거 · 로봇 데이터 디렉터리 아래) · CON-004(로봇마다 로컬 InfluxDB) 재검토 근거(→ #543 개정) → Master 결정 감은 하나씩 | Pulse · 검토 Forge |
 | S1 | `probe-recording` 포트 뒤 dot-logger 어댑터 + 일반 스레드 `tracing` 어댑터 | Pulse |
 | S2 | 블랙박스 — 제어 · 안전 루프 기록을 MCAP 링 + 사건 창 · 전원 경보 비상 flush | Pulse |
 | S3 | InfluxDB = dot-logger 를 통해 낮은 주기 숫자 채널만(MCAP = 진실 · InfluxDB = 잃어도 되는 보기) · 연결 전인 `probe-recording-influxdb` 접기 | Pulse · Forge |

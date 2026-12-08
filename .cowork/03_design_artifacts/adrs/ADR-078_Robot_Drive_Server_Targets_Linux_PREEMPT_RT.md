@@ -30,7 +30,7 @@
 **지금 우리 코드 (#218 실사).**
 - `core/probe-runtime` 은 스레드 구조를 이미 실시간 모양으로 잡았다 — `SafetyThread`(10 ms · 주석 「RT-high」) · `ControlThread`(20 ms · 「RT-mid」) · 알고리즘 스레드 · `AsyncBridge`(tokio) · Supervisor.
 - 그러나 **실시간은 이름뿐이다.** 저장소 전체에 `SCHED_FIFO` · `mlockall` · 스레드 우선순위 설정이 없다. 실시간 스레드 안의 할당 · 잠금 · 막히는 호출도 조사된 적이 없다.
-- 로봇 PC 에는 SQLite · InfluxDB 도 돈다(tech_stack · CON-003 · CON-004) — 실시간 스레드와 CPU 를 나눠야 한다.
+- 로봇 PC 에는 SQLite · 기록 로거(dot-logger)도 돈다(tech_stack · CON-003 · CON-004) — 실시간 스레드와 CPU 를 나눠야 한다. InfluxDB 는 로봇 모델이 추가 출력으로 골랐을 때만 돈다(CON-004 #543 개정 · ADR-006 Am.3).
 - 시계 규칙(단조 시계로 대기 — TASK-194 T0 · #218)은 실시간 경로의 절대 시각 주기 대기(`clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME)`)와 같은 뿌리다.
 
 ## 결정 (제안)
@@ -172,7 +172,7 @@
 |---|---|---|---|
 | 실시간 | 안전 · 장치 I/O(장치마다 하나) · 제어 | 10 ms · 80 / 장치 주기 · 75 / 20 ms · 70 | R 코어의 첫 스레드 하나에 고정(`SCHED_FIFO`) |
 | 준실시간 | 위치 추정 · 주행 경로 · 인지 · 조이스틱 | 자체 주기 | 고정하지 않음(잡무 CPU) |
-| 비실시간 | tokio 브리지 · 감독 · 통신 · SQLite · InfluxDB · 에이전트 · OS | — | 잡무 CPU |
+| 비실시간 | tokio 브리지 · 감독 · 통신 · SQLite · 기록 로거 작업 스레드 · 에이전트 · OS | — | 잡무 CPU |
 
 **최소 격리 = 물리 코어 1 개 — 조건이 맞을 때.** 실시간 스레드 셋은 일이 짧다(주기마다 µs 단위). 고정 우선순위라 한 코어를 나눠 써도 순서가 지켜진다. 한 코어로 충분하려면 아래가 모두 성립해야 하고, 인증 측정에서 **실제 주행 서버 스레드로** 확인한다(`cyclictest` 가 아니라).
 
@@ -225,4 +225,4 @@
 - **바뀌지 않는 것**: Simulation-First — 시뮬레이션과 개발은 일반 OS 에서 그대로 돈다. 규칙은 같은 코드에 걸리고, 실시간 설정만 타겟에서 켜진다.
 
 ## 관련
-- TASK-194(시간 동기화 · 단조 시계 규칙) · ADR-006(로봇 포트) · ADR-069(Simulation-First 인계) · tech_stack(로봇 측 SQLite · InfluxDB)
+- TASK-194(시간 동기화 · 단조 시계 규칙) · ADR-006(로봇 포트) · ADR-069(Simulation-First 인계) · tech_stack(로봇 측 SQLite · 기록 로거)

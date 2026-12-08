@@ -104,7 +104,7 @@ Copilot는 기록이 필요한 작업(결정 · 파일 변경 · 미완료 사�
 ## 프로젝트 컨텍스트
 
 - **프로젝트:** Probe — AMR 관제/로봇 제어 시스템 (Rust 통일, Plugin·Port 아키텍처, Simulation-First, AI-Human Cowork 프레임워크 기반)
-- **기술 스택:** Rust stable + Cargo workspace · Tokio + Axum + tonic (gRPC) · rumqttd(내장)/rumqttc (VDA5050 3.0 over MQTT) · PostgreSQL 16 + TimescaleDB + Redis 7 + SQLite 3 + InfluxDB 2.x · React 19 + TypeScript 5 + Vite + MUI + ECharts + Redux Toolkit + OpenLayers · rustls · OpenTelemetry + Prometheus (상세: `.cowork/03_design_artifacts/tech_stack.md`)
+- **기술 스택:** Rust stable + Cargo workspace · Tokio + Axum + tonic (gRPC) · rumqttd(내장)/rumqttc (VDA5050 3.0 over MQTT) · PostgreSQL 16 + TimescaleDB + Redis 7 + SQLite 3 + dot-logger(로봇 기록 · MCAP) · React 19 + TypeScript 5 + Vite + MUI + ECharts + Redux Toolkit + OpenLayers · rustls · OpenTelemetry + Prometheus (상세: `.cowork/03_design_artifacts/tech_stack.md`)
 - **주 언어:** 대화/문서 한국어 · 코드/커밋 영문 · 백엔드 Rust · 프론트엔드 TypeScript · 프로토콜 Protobuf(tonic) / VDA5050 JSON
 - **시각화 모드:** Mermaid (기본 · 그림은 채팅이 아니라 파일에)
 - **현재 Phase / 마일스톤 / 다음 행동:** `.cowork/06_evolution/project_state.md` 참조 — 이곳에 상태 복제본을 두지 않는다.

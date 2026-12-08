@@ -36,7 +36,7 @@
 |------|------|----------|----------|------|
 | 관제/솔루션 서버 DB | PostgreSQL | 16+ | 기준정보, 감사 로그, JSON/JSONB 유연 스키마. Docker 이미지: `timescale/timescaledb:latest-pg16` (TimescaleDB 확장 포함) | CON-002 |
 | 로봇 측 RDBMS | SQLite | 3 | 경량, 내장형, 로봇 PC 설정/이력 | CON-003 |
-| 로봇 측 시계열 DB | InfluxDB | 2.x OSS | 센서 Time-series, 7일 보존 | CON-004 |
+| 로봇 측 기록 | dot-logger (MCAP 블랙박스) | 반입 판 = TASK-259 | 운영 로봇 = 로컬 MCAP 최소선(끌 수 없음) · InfluxDB · 네트워크 전송 = 로봇 모델 설정의 추가 출력(자원은 로봇 제작 쪽 책임) · Probe 는 시계열 DB 를 요구하지 않음 | CON-004 (#543 개정) |
 | Event Log 1차 | Append-only 파일 | fdatasync | SSOT 원본, crash-safe | CON-005 |
 | Event Log 2차 | TimescaleDB (PostgreSQL 확장) | 최신 stable | 인덱스 검색, 시간 범위 질의, KPI 집계, Continuous Aggregation, 자동 retention/압축. `timescale/timescaledb` Docker 이미지 | CON-006, ADR-003 |
 | 실시간 캐시/버퍼 | Redis | 7.x | 이벤트 쓰기 버퍼(Stream), 실시간 팬아웃(Pub/Sub), Live Rewind(XRANGE), 로봇 최신 상태 캐시(Hash). Alpine Docker 이미지 | ADR-003 |
@@ -139,5 +139,5 @@
                                           |
                               ┌───────────┼───────────┐
                           [주행 서버]  [시뮬레이션 서버]  [상위 시뮬레이션]
-                         (SQLite, InfluxDB)
+                         (SQLite, MCAP 블랙박스)
 ```
