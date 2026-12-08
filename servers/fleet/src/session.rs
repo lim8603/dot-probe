@@ -330,7 +330,11 @@ impl RobotSession {
                     }
                     // States are drained before events, so a stop the robot
                     // reported before this ending is already in the snapshot.
-                    let under_estop = self.snapshot.fault == RobotFaultState::EmergencyStop;
+                    // A robot names its own emergency stop as the ending; one on an
+                    // older version gives the dropped route's code, which the
+                    // snapshot catches unless the stop was already released.
+                    let under_estop = self.snapshot.fault == RobotFaultState::EmergencyStop
+                        || error == probe_fleet_interface::EMERGENCY_STOP;
                     let fleet_ended = by_fleet && FLEET_ENDINGS.contains(&error.as_str());
                     if !(fleet_ended || under_estop) {
                         self.consecutive_failures = self.consecutive_failures.saturating_add(1);
@@ -1277,6 +1281,19 @@ mod tests {
         // A cancel the robot never took ends nothing of the fleet's.
         run_and_end(&mut session, &events, None, "cancelled");
         assert_eq!(session.consecutive_failures(), 2);
+    }
+
+    /// A robot that says its own emergency stop ended a task is not failing,
+    /// whatever its state reads by the time the ending is heard: a stop pressed
+    /// and released while its link was down arrives with the robot already
+    /// clear again.
+    #[test]
+    fn an_ending_the_robot_names_as_its_emergency_stop_does_not_count() {
+        let (mut session, events, _states) = session();
+        for _ in 0..5 {
+            run_and_end(&mut session, &events, None, "emergency_stop");
+        }
+        assert_eq!(session.consecutive_failures(), 0);
     }
 
     /// A task that ends while the robot reports an emergency stop was ended by

@@ -116,15 +116,18 @@ pub const PATH_REFUSED: &str = "path_refused";
 /// A task's ending: the robot could not drive its route to the end.
 pub const PATH_FAILED: &str = "path_failed";
 
-/// A task's ending: the route left the robot's runtime unfinished, as the
-/// robot's own emergency stop ends it.
+/// A task's ending: the route left the robot's runtime unfinished for a reason
+/// the robot cannot name. A route its own emergency stop ended is
+/// [`EMERGENCY_STOP`], not this.
 pub const PATH_DROPPED: &str = "path_dropped";
 
 /// A task's ending: the robot stopped it on the fleet's cancel.
 pub const CANCELLED: &str = "cancelled";
 
-/// A task's ending: an emergency stop ended it. Also the reason a robot refuses
-/// a dispatch while it stands under an emergency stop.
+/// A task's ending: an emergency stop ended it, the fleet's or the robot's own.
+/// Never the robot failing its work, so the fleet's circuit breaker does not
+/// count it, however late it is heard. Also the reason a robot refuses a
+/// dispatch while it stands under an emergency stop.
 pub const EMERGENCY_STOP: &str = "emergency_stop";
 
 /// A task's ending: its handshake with the equipment failed. The failure
