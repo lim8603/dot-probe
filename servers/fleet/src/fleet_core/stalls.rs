@@ -495,3 +495,6 @@ pub(super) fn drive_ms(seconds: f64) -> u64 {
     let ms = (seconds.max(0.0) * 1000.0).round() as u64;
     ms
 }
+
+#[cfg(test)]
+mod tests;

@@ -7854,47 +7854,10 @@ pub(crate) mod tests {
         (core, [a, b], inputs)
     }
 
-    fn release_grew(d: &TickDecision, robot: Uuid) -> bool {
+    pub(super) fn release_grew(d: &TickDecision, robot: Uuid) -> bool {
         d.interrupts
             .iter()
             .any(|i| i.robot_id == robot && matches!(i.interrupt, Interrupt::Release { .. }))
-    }
-
-    /// A robot is not let onto a link across the way another robot was let
-    /// on, though that one is still far behind: what was let on to it is its
-    /// own. It waits short of the link, for that robot, and the stall alarm
-    /// says so. Once the other is past, it is let on. A robot of an outline
-    /// the table does not know waits all the same. See ADR-103.
-    #[test]
-    fn a_robot_is_not_let_on_across_the_way_another_was_let_on() {
-        let (mut core, [a, b], inputs) = crossing(-6.0, false);
-        let d = core.begin_tick(&inputs);
-        assert!(!release_grew(&d, a), "{:?}", d.interrupts);
-        assert_eq!(core.releases[&a].until, 0);
-        let wait = &core.node_waits[&a];
-        assert_eq!(
-            wait.kind,
-            WaitKind::Shadow(("A0".to_owned(), "A1".to_owned()))
-        );
-        assert_eq!(
-            (wait.node.as_str(), wait.holders.as_slice()),
-            ("A1", &[b][..])
-        );
-        let names = HashMap::new();
-        let alarm = core.drive_stall_alarm(a, &names, 0);
-        assert_eq!(alarm.params["variant"], "traffic_shadow");
-        assert_eq!(alarm.params["link"], "A0 → A1");
-
-        let (mut core, [a, _], mut inputs) = crossing(-6.0, false);
-        inputs[0].footprint = None;
-        let d = core.begin_tick(&inputs);
-        assert!(!release_grew(&d, a), "an unknown outline waits too");
-
-        let (mut core, [a, _], inputs) = crossing(6.0, false);
-        let d = core.begin_tick(&inputs);
-        assert!(release_grew(&d, a), "past it: {:?}", core.node_waits);
-        assert_eq!(core.releases[&a].until, 1);
-        assert!(!core.node_waits.contains_key(&a));
     }
 
     /// Of two robots that ask in one tick for links that cross, the one
@@ -7946,7 +7909,7 @@ pub(crate) mod tests {
 
     /// The crossing with `a` standing, with no route, on its link at the
     /// crossing, across the way `b` drives at `b_y` on to `B1`.
-    fn standing_across(b_y: f64) -> (FleetCore, [Uuid; 2], Vec<RobotInput>) {
+    pub(super) fn standing_across(b_y: f64) -> (FleetCore, [Uuid; 2], Vec<RobotInput>) {
         let (mut core, [a, b], mut inputs) = crossing(b_y, false);
         core.clear_route(a);
         core.wait_moves.remove(&a);
@@ -7955,49 +7918,6 @@ pub(crate) mod tests {
             ..input(a, 10.0, 0.0, true)
         };
         (core, [a, b], inputs)
-    }
-
-    /// A robot let on whose shadow, the way it covers before it can stand,
-    /// reaches a body standing across its way is paused and waits short of its
-    /// next node for that robot. Paused, it is not resumed while the body stands
-    /// on the way it was let on, though its own shadow is gone; it is resumed
-    /// once the body is off that way. Farther off, it is not paused. See
-    /// ADR-103.
-    #[test]
-    fn a_robot_whose_shadow_reaches_a_body_on_its_way_is_paused_until_the_way_is_clear() {
-        let (mut core, [a, b], mut inputs) = standing_across(-1.5);
-        let d = core.begin_tick(&inputs);
-        assert!(sent_to(&d, b, &Interrupt::Pause), "{:?}", d.interrupts);
-        assert_eq!(core.shadow_paused[&b], [a]);
-        let wait = &core.node_waits[&b];
-        assert_eq!(
-            wait.kind,
-            WaitKind::Shadow(("B0".to_owned(), "B1".to_owned()))
-        );
-        assert_eq!(wait.holders, [a]);
-
-        inputs[1].paused = true;
-        inputs[1].drive.speed = 0.0;
-        let d = core.begin_tick(&inputs);
-        assert!(
-            !sent_to(&d, b, &Interrupt::Pause) && !sent_to(&d, b, &Interrupt::Resume),
-            "stays paused: {:?}",
-            d.interrupts
-        );
-        assert!(core.shadow_paused.contains_key(&b));
-
-        inputs[0].position = (18.0, 0.0);
-        let d = core.begin_tick(&inputs);
-        assert!(sent_to(&d, b, &Interrupt::Resume), "{:?}", d.interrupts);
-        assert!(core.shadow_paused.is_empty());
-
-        let (mut core, [_, b], inputs) = standing_across(-3.5);
-        let d = core.begin_tick(&inputs);
-        assert!(
-            !sent_to(&d, b, &Interrupt::Pause),
-            "far off: {:?}",
-            d.interrupts
-        );
     }
 
     /// A robot paused for a body on its way is resumed once its route ends, as
@@ -13908,7 +13828,7 @@ pub(crate) mod tests {
         with_serial(input(robot, -10.0, 0.0, false), "AMR-1")
     }
 
-    fn alarm_on(core: &FleetCore, alarm: &str, robot: Uuid) -> bool {
+    pub(super) fn alarm_on(core: &FleetCore, alarm: &str, robot: Uuid) -> bool {
         core.active_alarms()
             .any(|a| a.code.as_str() == alarm && a.source == robot.to_string())
     }
@@ -20331,7 +20251,7 @@ pub(crate) mod tests {
 
     /// A core holding route A → B for `robot` on a task, with a drive-stall
     /// limit of one second and zone Z over x 4 – 6.
-    fn stall_core() -> (FleetCore, Uuid) {
+    pub(super) fn stall_core() -> (FleetCore, Uuid) {
         let graph = RouteGraph::from_nodes_and_links(
             vec![node("A", 0.0, 0.0), node("B", 10.0, 0.0)],
             &[link("AB", "A", "B")],
@@ -20355,7 +20275,7 @@ pub(crate) mod tests {
 
     /// Runs `n` ticks of traffic with `inputs`, the sim clock moving one tick
     /// each.
-    fn stall_ticks(core: &mut FleetCore, inputs: &[RobotInput], n: usize) {
+    pub(super) fn stall_ticks(core: &mut FleetCore, inputs: &[RobotInput], n: usize) {
         for _ in 0..n {
             core.clock.tick().expect("a tick");
             core.traffic(inputs);
@@ -20363,31 +20283,8 @@ pub(crate) mod tests {
     }
 
     /// Ticks in the one-second limit of [`stall_core`].
-    fn ticks_in_limit() -> usize {
+    pub(super) fn ticks_in_limit() -> usize {
         usize::try_from(1_000 / DEFAULT_TICK_DT_MS).expect("a small count")
-    }
-
-    /// A robot traffic lets go as it reaches the stall limit stands a moment
-    /// longer before it sets off; it is not alarmed then, with no hold left to
-    /// name: its watch starts over. Standing a whole limit after, it is.
-    #[test]
-    fn a_robot_let_go_as_it_reaches_the_stall_limit_starts_its_watch_over() {
-        let (mut core, robot) = stall_core();
-        let limit = ticks_in_limit();
-        let standing = input(robot, 1.0, 0.0, false);
-        let inputs = std::slice::from_ref(&standing);
-
-        stall_ticks(&mut core, inputs, limit - 1);
-        core.clock.tick().expect("a tick");
-        core.watch_drive_stalls(inputs, &[robot]);
-        stall_ticks(&mut core, inputs, 1);
-        assert!(!alarm_on(&core, DRIVE_STALLED_CODE, robot), "just let go");
-
-        stall_ticks(&mut core, inputs, limit + 1);
-        assert!(
-            alarm_on(&core, DRIVE_STALLED_CODE, robot),
-            "a whole limit after"
-        );
     }
 
     /// A robot holding a move that stands past the limit raises the stall alarm,
@@ -22127,7 +22024,7 @@ pub(crate) mod tests {
 
     /// A straight line of `n` nodes one metre apart, `N0` at the origin, each
     /// link at `speed` m/s.
-    fn line_graph(n: u32, speed: Option<f64>) -> RouteGraph {
+    pub(super) fn line_graph(n: u32, speed: Option<f64>) -> RouteGraph {
         let nodes = (0..n)
             .map(|i| node(&format!("N{i}"), f64::from(i), 0.0))
             .collect();
@@ -22144,7 +22041,7 @@ pub(crate) mod tests {
         (0..n).map(|i| format!("N{i}")).collect()
     }
 
-    fn core_on_line(graph: &RouteGraph, zones: Vec<Zone>) -> FleetCore {
+    pub(super) fn core_on_line(graph: &RouteGraph, zones: Vec<Zone>) -> FleetCore {
         FleetCore::new(
             Box::new(GreedyScheduler::new()),
             Box::new(AstarRouter::new(graph.clone())),
@@ -23752,105 +23649,6 @@ pub(crate) mod tests {
             Some(line_route(10).as_slice()),
             "a late copy"
         );
-    }
-
-    /// A robot held short of another's node stalls with the node and that
-    /// robot named, and one held short of a lane with the lane's variant.
-    #[test]
-    fn a_stall_short_of_a_node_names_the_node_and_its_holder() {
-        let graph = line_graph(10, None);
-        let mut core = core_on_line(&graph, Vec::new());
-        let (robot, holder) = (Uuid::new_v4(), Uuid::new_v4());
-        let names = HashMap::from([(holder, "R-2".to_owned())]);
-        for (lane, variant) in [(false, "traffic_node"), (true, "traffic_lane")] {
-            core.node_waits.insert(
-                robot,
-                NodeWait {
-                    node: "N4".to_owned(),
-                    holders: vec![holder],
-                    kind: if lane { WaitKind::Lane } else { WaitKind::Node },
-                },
-            );
-            let alarm = core.drive_stall_alarm(robot, &names, 0);
-            assert_eq!(alarm.params["variant"], variant);
-            assert_eq!(alarm.params["nodes"], "N4");
-            assert_eq!(alarm.params["holders"], "R-2");
-        }
-    }
-
-    /// A robot held only by idle robots that found no wait node to be moved
-    /// aside to stalls with its own variant, which clears on its own like the
-    /// others: the wait ends once one of them takes work or a wait node frees.
-    /// One held by a robot that can still be moved, or short of a lane, keeps
-    /// its variant. See ADR-104.
-    #[test]
-    fn a_stall_behind_an_idle_robot_with_no_wait_node_says_so() {
-        let graph = line_graph(10, None);
-        let mut core = core_on_line(&graph, Vec::new());
-        let (robot, idle, other) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
-        let names = HashMap::from([(idle, "R-2".to_owned()), (other, "R-3".to_owned())]);
-        let wait = |holders: Vec<Uuid>, lane| NodeWait {
-            node: "N4".to_owned(),
-            holders,
-            kind: if lane { WaitKind::Lane } else { WaitKind::Node },
-        };
-        core.unpushed.insert(idle);
-
-        core.node_waits.insert(robot, wait(vec![idle], false));
-        let alarm = core.drive_stall_alarm(robot, &names, 0);
-        assert_eq!(alarm.params["variant"], "traffic_no_wait_node");
-        assert_eq!(alarm.params["holders"], "R-2");
-        assert_eq!(alarm.recovery, AlarmRecovery::Auto, "it ends on its own");
-
-        core.node_waits
-            .insert(robot, wait(vec![idle, other], false));
-        let alarm = core.drive_stall_alarm(robot, &names, 0);
-        assert_eq!(alarm.params["variant"], "traffic_node", "R-3 can be moved");
-        assert_eq!(alarm.recovery, AlarmRecovery::Auto);
-
-        core.node_waits.insert(robot, wait(vec![idle], true));
-        let alarm = core.drive_stall_alarm(robot, &names, 0);
-        assert_eq!(alarm.params["variant"], "traffic_lane");
-        assert_eq!(alarm.recovery, AlarmRecovery::Auto);
-    }
-
-    /// Three robots each held short of the next one's node are one ring: each
-    /// stalls with the ring's variant, the ring named and what each waits for.
-    /// The ring gone, the stall names its node again.
-    #[test]
-    fn a_stall_in_a_ring_of_waits_names_the_ring() {
-        let graph = line_graph(10, None);
-        let mut core = core_on_line(&graph, Vec::new());
-        let robots = [Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4()];
-        let names: HashMap<Uuid, String> = robots
-            .iter()
-            .zip(["R-1", "R-2", "R-3"])
-            .map(|(id, name)| (*id, name.to_owned()))
-            .collect();
-        for (i, robot) in robots.iter().enumerate() {
-            core.node_waits.insert(
-                *robot,
-                NodeWait {
-                    node: format!("N{}", i + 1),
-                    holders: vec![robots[(i + 1) % 3]],
-                    kind: WaitKind::Node,
-                },
-            );
-        }
-        core.find_wait_rings(&[]);
-        let alarm = core.drive_stall_alarm(robots[1], &names, 0);
-        assert_eq!(alarm.params["variant"], "traffic_ring");
-        assert_eq!(alarm.params["ring"], "R-1, R-2, R-3");
-        assert_eq!(
-            alarm.params["waits"],
-            "R-1 node N1 by R-2; R-2 node N2 by R-3; R-3 node N3 by R-1"
-        );
-
-        core.node_waits.remove(&robots[0]);
-        core.find_wait_rings(&[]);
-        let alarm = core.drive_stall_alarm(robots[1], &names, 0);
-        assert_eq!(alarm.params["variant"], "traffic_node");
-        assert_eq!(alarm.params["holders"], "R-3");
     }
 
     /// An idle robot at the node a held robot's release stops short of is
