@@ -707,3 +707,6 @@ impl FieldAhead {
             .then_some(along)
     }
 }
+
+#[cfg(test)]
+mod tests;
