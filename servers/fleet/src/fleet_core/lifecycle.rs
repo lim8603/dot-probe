@@ -870,3 +870,6 @@ impl SwapBlockers {
         self.missions.is_empty() && self.charging.is_empty() && self.parking.is_empty()
     }
 }
+
+#[cfg(test)]
+mod tests;
