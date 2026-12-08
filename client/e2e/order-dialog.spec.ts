@@ -575,6 +575,8 @@ test('order dialog - a move is ordered with the keyboard alone', async ({ page }
   await page.getByRole('option', { name: /ZB 적재 B/ }).press('Enter');
   await expect(page.getByRole('listbox')).toHaveCount(0);
   await page.keyboard.press('Tab');
+  await expect(dialog.getByRole('textbox', { name: ko.order.search })).toBeFocused();
+  await page.keyboard.press('Tab');
   await expect(dialog.locator('[data-order-move-robot="none"]')).toBeFocused();
   await page.keyboard.press('ArrowDown');
   await expect(dialog.locator('[data-order-move-robot="E2E-AMR-001"]')).toHaveAttribute('aria-checked', 'true');
@@ -585,6 +587,66 @@ test('order dialog - a move is ordered with the keyboard alone', async ({ page }
 
   await expect(page.getByRole('dialog')).toHaveCount(0);
   expect(posts).toEqual([{ kind: 'move', destination: 'ZB', robot: 'E2E-AMR-001' }]);
+});
+
+/** Among three hundred robots one is typed, not scrolled to: Enter takes it and it stays in sight. */
+test('order dialog - a robot among three hundred is picked by typing its serial', async ({ page }) => {
+  const posts = await stubOrders(page, { accepted: true });
+  await page.route(/\/job-templates/, (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(JOB_TEMPLATES) }),
+  );
+  await openDialogLive(page, 298);
+  const dialog = page.getByRole('dialog');
+  await haul(page, ko.order.kind.move).click();
+  await dialog.getByRole('combobox', { name: ko.order.move.destination }).click();
+  await page.getByRole('option', { name: /ZB 적재 B/ }).click();
+
+  const search = dialog.getByRole('textbox', { name: ko.order.search });
+  await search.fill('amr-257');
+  await expect(dialog.locator('[data-order-move-robot]')).toHaveCount(2);
+  await search.press('Enter');
+  const picked = dialog.locator('[data-order-move-robot="E2E-AMR-257"]');
+  await expect(picked).toHaveAttribute('aria-checked', 'true');
+  await expect(picked).toBeInViewport({ ratio: 1 });
+
+  // Typing something else does not hide who the order names.
+  await search.fill('003');
+  await expect(picked).toHaveAttribute('aria-checked', 'true');
+  await search.fill('nothing-like-this');
+  await expect(dialog.getByText(ko.order.noMatch)).toBeVisible();
+  await expect(picked).toBeVisible();
+
+  // What was typed for a move is not carried to the job's list.
+  await dialog.locator('[data-order-kind="job"]').click();
+  await dialog.getByRole('combobox').first().click();
+  await page.getByRole('option', { name: '고정 순찰' }).click();
+  await expect(dialog.getByRole('textbox', { name: ko.order.search })).toHaveValue('');
+  await dialog.locator('[data-order-kind="order"]').click();
+
+  await dialog.locator('[data-order-submit]').click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(posts).toEqual([{ kind: 'move', destination: 'ZB', robot: 'E2E-AMR-257' }]);
+});
+
+test('order dialog - software targets are taken one after another from the search', async ({ page }) => {
+  await openDialog(page, 298);
+  const dialog = page.getByRole('dialog');
+  await dialog.locator('[data-order-kind="sw"]').click();
+  const search = dialog.getByRole('textbox', { name: ko.order.search });
+
+  await search.fill('257');
+  await search.press('Enter');
+  await expect(search).toHaveValue('');
+  await search.fill('120');
+  await search.press('ArrowDown');
+  await expect(dialog.getByRole('option', { name: /E2E-AMR-120/ })).toBeFocused();
+  await page.keyboard.press('Enter');
+
+  // A serial the roster does not hold can still be named; it is marked, and refused on submit.
+  await search.fill('r-999');
+  await expect(dialog.getByText(ko.order.noMatch)).toBeVisible();
+  await dialog.locator('[data-order-serial-add]').click();
+  await expect(dialog.locator('[data-order-target]')).toHaveText(['E2E-AMR-257', 'E2E-AMR-120', 'R-999']);
 });
 
 /**

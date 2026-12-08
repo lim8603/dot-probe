@@ -14,7 +14,6 @@ import {
 } from '@mui/material';
 import { alpha, useTheme } from '@mui/material/styles';
 import {
-  Add as AddIcon,
   Cancel as CloseSmIcon,
   Close as CloseIcon,
   Warning as WarnIcon,
@@ -251,7 +250,6 @@ function OrderDialog({
   const [lineId, setLineId] = useState('');
   const [releaseId, setReleaseId] = useState('');
   const [targets, setTargets] = useState<string[]>([]);
-  const [serial, setSerial] = useState('');
   // Move tab
   const [moveDest, setMoveDest] = useState('');
   const [moveRobot, setMoveRobot] = useState(''); // '' = no robot named (Fleet assigns one)
@@ -314,7 +312,6 @@ function OrderDialog({
     setLineId('');
     setReleaseId('');
     setTargets([]);
-    setSerial('');
     setMoveDest('');
     setMoveRobot('');
     setCarryOrigin('');
@@ -390,13 +387,10 @@ function OrderDialog({
     setTargets((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
   }, []);
 
-  const addSerial = useCallback(() => {
-    const raw = serial.trim().toUpperCase();
-    if (!raw) return;
-    setSerial('');
+  const addSerial = useCallback((raw: string) => {
     setRejects([]);
     setTargets((cur) => (cur.includes(raw) ? cur : [...cur, raw]));
-  }, [serial]);
+  }, []);
 
   // Transport with origin = destination is caught inline before submitting; it never reaches the server.
   const carrySameLocation = carryOrigin !== '' && carryOrigin === carryDest;
@@ -659,6 +653,8 @@ function OrderDialog({
         <FieldLabel text={t('order.move.pin')} />
         {haul === 'move' ? (
           <RobotPinList
+            // Keyed apart from the job's list: what was typed in one is not carried to the other.
+            key="move"
             label={t('order.move.pin')}
             value={moveRobot}
             onChange={pickMoveRobot}
@@ -743,6 +739,7 @@ function OrderDialog({
         />
         {currentJobTemplate ? (
           <RobotPinList
+            key="job"
             label={t('order.move.pin')}
             value={jobRobot}
             onChange={pickJobRobot}
@@ -860,27 +857,10 @@ function OrderDialog({
           label={t('order.targets')}
           selected={targets}
           onToggle={toggleTarget}
+          onAdd={addSerial}
           roster={roster}
           alarms={alarms}
         />
-        <Stack direction="row" spacing={0.75}>
-          <TextField
-            fullWidth
-            value={serial}
-            placeholder={t('order.serialPlaceholder')}
-            onChange={(e) => setSerial(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                addSerial();
-              }
-            }}
-            slotProps={{ htmlInput: { 'data-order-serial': true } }}
-          />
-          <Button variant="outlined" color="inherit" onClick={addSerial} startIcon={<AddIcon />} sx={{ flex: 'none' }}>
-            {t('order.serialAdd')}
-          </Button>
-        </Stack>
       </Column>
     </>
   );

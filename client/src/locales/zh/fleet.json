@@ -1146,8 +1146,9 @@
     "roster": "机器人列表",
     "haulType": "订单类型",
     "targetCount": "{{count}}台",
-    "serialPlaceholder": "直接输入序列号（例：R-052）",
-    "serialAdd": "添加",
+    "search": "搜索序列号",
+    "noMatch": "没有匹配的机器人。",
+    "addSerial": "直接添加 {{serial}}",
     "selectLocation": "选择地点",
     "noLocations": "当前实时方案没有区域或设备。",
     "loc": {

@@ -1146,8 +1146,9 @@
     "roster": "Robots",
     "haulType": "Order type",
     "targetCount": "{{count}}",
-    "serialPlaceholder": "Enter a serial (e.g. R-052)",
-    "serialAdd": "Add",
+    "search": "Search serials",
+    "noMatch": "No robot matches.",
+    "addSerial": "Add {{serial}} as typed",
     "selectLocation": "Select a point",
     "noLocations": "The live solution has no zones or equipment.",
     "loc": {
