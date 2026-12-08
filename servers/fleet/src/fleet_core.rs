@@ -36585,15 +36585,24 @@ pub(crate) mod tests {
     }
 
     /// A robot that reports the restored task as the one it is executing keeps
-    /// it past the window.
+    /// it past the window, and the task is not sent out again: not to it, which
+    /// would start the work twice, nor to an idle robot beside it.
     #[test]
     fn restored_work_its_robot_reclaims_survives_the_claim_window() {
         let robot = Uuid::new_v4();
         let (mut core, task) = restored_with_a_bound_mission(robot);
         let mut report = input(robot, 0.0, 0.0, false);
         report.reported_task = Some(task);
+        let idle = input(Uuid::new_v4(), 0.0, 0.0, true);
 
-        tick_n(&mut core, 7, &[report]);
+        for _ in 0..7 {
+            let decision = core.begin_tick(&[report.clone(), idle.clone()]);
+            assert!(
+                decision.dispatches.iter().all(|d| d.task_uuid != task),
+                "the reclaimed task went out again: {decision:?}"
+            );
+            core.finish_tick();
+        }
         assert_eq!(core.missions()[0].state(), MissionState::Running);
         assert_eq!(core.robot_of_task(task), Some(robot));
     }
