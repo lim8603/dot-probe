@@ -1318,3 +1318,6 @@ impl WaitKind {
         matches!(self, Self::Lane)
     }
 }
+
+#[cfg(test)]
+mod tests;

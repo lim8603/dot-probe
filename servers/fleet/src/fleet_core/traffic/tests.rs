@@ -1,0 +1,1199 @@
+use super::super::tests::{
+    announcing, cancels, carrier, core_on_line, core_with_detour_and_zones, core_with_world,
+    detour_core, dispatched_route, dispatched_route_from, door_graph, door_world, driving,
+    driving_to_c, event_names, handed_over, hold_release, input, lane_graph, line_graph,
+    line_route, link, moves_sent, nav_mission_to, node, on_its_way, push_core, refusal, released,
+    releasing, restarted_while_driving, sent_across, sent_to, square_zone, standing_across,
+    steps_order, through_the_ledger, two_way, zone_around_m,
+};
+use super::super::{
+    Arc, BTreeSet, DOORS_CONTRACT, FleetCore, HOLD_RESEND_EVERY_MS, HashMap, Interrupt,
+    InterruptIntent, NodeHolds, NodeWait, Overrides, ParkMove, Phase, ROUTE_WINDOW_CONTRACT,
+    RobotInput, RouteGraph, RouteRelease, TickDecision, TickTimes, Uuid, WaitKind, ZoneTaxonomy,
+};
+use probe_fleet_interface::capability;
+use probe_host_interface::HostRejectionReason;
+use probe_router_astar::AstarRouter;
+use probe_scheduler_greedy::GreedyScheduler;
+use probe_traffic_basic::BasicTrafficManager;
+use probe_world::{RouteLink, RouteNode, Zone};
+
+#[test]
+fn a_route_keeps_out_of_a_restricted_zone_unless_its_work_is_inside() {
+    let core = || core_with_detour_and_zones(|_| {}, vec![zone_around_m(ZoneTaxonomy::Restricted)]);
+    assert_eq!(
+        dispatched_route(&mut core(), "B"),
+        serde_json::json!(["A", "D", "B"]),
+        "passing through is not its work"
+    );
+    assert_eq!(
+        dispatched_route(&mut core(), "M"),
+        serde_json::json!(["A", "M"]),
+        "work inside goes in"
+    );
+    assert_eq!(
+        dispatched_route_from(&mut core(), (10.0, 0.0), "B"),
+        serde_json::json!(["M", "B"]),
+        "and comes out"
+    );
+    let mut off = core();
+    off.set_overrides(Overrides::from_wire([("zone", "Z", false)]));
+    assert_eq!(
+        dispatched_route(&mut off, "B"),
+        serde_json::json!(["A", "M", "B"]),
+        "a zone switched off loses its rules"
+    );
+}
+
+#[test]
+fn two_robots_contend_a_zone_one_waits() {
+    let mut core = core_with_world();
+    let ([r1, r2], _) = sent_across(&mut core);
+
+    // Both at their ends, routed, both want the middle zone ZM. Robot 1
+    // holds it, asked first, and robot 2 waits: Pause r2.
+    let d2 = core.begin_tick(&[input(r1, 0.0, 0.0, false), input(r2, 20.0, 0.0, false)]);
+    assert_eq!(d2.interrupts.len(), 1);
+    assert_eq!(d2.interrupts[0].robot_id, r2);
+    assert!(matches!(d2.interrupts[0].interrupt, Interrupt::Pause));
+    assert!(event_names(&core).contains(&"ZoneEntryGranted"));
+}
+
+/// A wait node on the way the waiting robot has still to go is passed over:
+/// the idle robot parked there would block it further on.
+#[test]
+fn an_idle_robot_is_not_moved_onto_the_waiting_robots_way() {
+    let (mut core, going) = on_its_way(push_core(), "W2");
+    let idle = Uuid::new_v4();
+    let d = core.begin_tick(&[input(going, 0.0, 0.0, false), input(idle, 10.0, 0.0, true)]);
+    assert_eq!(moves_sent(&d, idle), ["W3"], "W1 lies on the way to W2");
+}
+
+/// A robot paused for a body on its way is resumed once its route ends, as
+/// one paused for a zone is.
+#[test]
+fn a_robot_paused_for_a_body_is_resumed_once_its_route_ends() {
+    let (mut core, [_, b], mut inputs) = standing_across(-1.5);
+    core.begin_tick(&inputs);
+    assert!(core.shadow_paused.contains_key(&b));
+    // The move ends with its route; a move still under way with no route
+    // has its route taken back.
+    core.wait_moves.remove(&b);
+    core.clear_route(b);
+    assert!(!core.shadow_paused.contains_key(&b));
+    inputs[1].paused = true;
+    let d = core.begin_tick(&inputs);
+    assert!(sent_to(&d, b, &Interrupt::Resume), "{:?}", d.interrupts);
+}
+
+/// Where a robot stands is read once as the tick begins, and read again
+/// for one that has moved since: a robot read on one link and now on
+/// another holds the ends of the one it is on.
+#[test]
+fn a_robot_that_moved_since_the_tick_began_holds_where_it_is() {
+    let (mut core, [a, _], mut inputs) = standing_across(-6.0);
+    inputs[0].position = (5.0, 0.0);
+    core.read_spots(&inputs);
+    let holds = core.node_holds(&inputs, &HashMap::new());
+    let holds_node =
+        |holds: &NodeHolds, n: &str| holds.nodes.get(n).is_some_and(|h| h.contains(&a));
+    assert!(holds_node(&holds, "A0") && holds_node(&holds, "A1"));
+
+    inputs[0].position = (10.2, -5.0);
+    let holds = core.node_holds(&inputs, &HashMap::new());
+    assert!(holds_node(&holds, "B0") && holds_node(&holds, "B1"));
+    assert!(!holds_node(&holds, "A0") && !holds_node(&holds, "A1"));
+}
+
+/// A robot on a task along a line of seven nodes 4 m apart, let drive to
+/// `N4`, and the input it reports from there.
+fn unheard_way_scene() -> (FleetCore, Uuid, RobotInput) {
+    let nodes: Vec<RouteNode> = (0..7)
+        .map(|i| node(&format!("N{i}"), 4.0 * f64::from(i), 0.0))
+        .collect();
+    let links: Vec<RouteLink> = (0..6)
+        .flat_map(|i| two_way(&format!("L{i}"), &format!("N{i}"), &format!("N{}", i + 1)))
+        .collect();
+    let graph = RouteGraph::from_nodes_and_links(nodes, &links);
+    let mut core = FleetCore::new(
+        Box::new(GreedyScheduler::new()),
+        Box::new(AstarRouter::new(graph.clone())),
+        Box::new(BasicTrafficManager::new()),
+    )
+    .with_world(graph, Vec::new());
+    let (robot, task) = (Uuid::new_v4(), Uuid::new_v4());
+    let route: Vec<String> = (0..7).map(|i| format!("N{i}")).collect();
+    core.take_route(robot, task, route, (2.0, 0.0));
+    core.releases.insert(
+        robot,
+        RouteRelease {
+            task,
+            attempt: 0,
+            until: 4,
+            revision: 1,
+            floor: 0,
+            doors: Vec::new(),
+            short_since: None,
+        },
+    );
+    let at = RobotInput {
+        reported_task: Some(task),
+        reported_executing: Some(task),
+        route_next: Some(1),
+        released_until: Some(4),
+        ..handed_over(input(robot, 2.0, 0.0, false), ROUTE_WINDOW_CONTRACT, &[])
+    };
+    (core, robot, at)
+}
+
+/// Whether the robot of `at` holds `N4`.
+fn holds_n4(core: &mut FleetCore, at: &RobotInput) -> bool {
+    let inputs = std::slice::from_ref(at);
+    core.read_spots(inputs);
+    let (_, holds) = core.progress_and_holds(inputs);
+    holds
+        .nodes
+        .get("N4")
+        .is_some_and(|h| h.contains(&at.robot_id))
+}
+
+/// A robot not heard from whose task ends keeps holding the way it was let
+/// drive: the end may not have reached it, and it drives on. Heard again, it
+/// keeps the way while it still runs the task and lets it go once it says
+/// it no longer does. A robot heard throughout lets the way go with the
+/// task.
+#[test]
+fn a_robot_not_heard_from_keeps_the_way_it_was_let_drive_when_its_task_ends() {
+    let (mut core, robot, mut at) = unheard_way_scene();
+    at.silent = true;
+    core.keep_unheard_ways(std::slice::from_ref(&at));
+    assert!(holds_n4(&mut core, &at), "let drive to N4");
+    core.clear_route(robot);
+    assert!(
+        holds_n4(&mut core, &at),
+        "not heard: the end may not reach it"
+    );
+    at.silent = false;
+    core.keep_unheard_ways(std::slice::from_ref(&at));
+    assert!(holds_n4(&mut core, &at), "heard, still on the task");
+    at.reported_task = None;
+    at.reported_executing = None;
+    at.route_next = None;
+    at.released_until = None;
+    at.position = (8.0, 0.0);
+    core.keep_unheard_ways(std::slice::from_ref(&at));
+    assert!(!holds_n4(&mut core, &at), "heard, off the task");
+
+    let (mut core, robot, at) = unheard_way_scene();
+    core.keep_unheard_ways(std::slice::from_ref(&at));
+    core.clear_route(robot);
+    assert!(!holds_n4(&mut core, &at), "heard throughout");
+}
+
+/// Across a restart the way is kept while the robot has not been heard
+/// again, registered or not, held once it is heard still on the task, and
+/// let go once the claim window after the hand-over passes without it.
+#[test]
+fn a_way_kept_across_a_restart_waits_for_its_robot_to_be_heard() {
+    let (mut before, robot, mut at) = unheard_way_scene();
+    at.silent = true;
+    before.keep_unheard_ways(std::slice::from_ref(&at));
+    before.clear_route(robot);
+    let restarted = || {
+        let (mut core, _, _) = unheard_way_scene();
+        core.clear_route(robot);
+        core.releases.clear();
+        core.set_claim_window_ms(1_000);
+        core.restore(through_the_ledger(&before, &[]));
+        core
+    };
+    let mut core = restarted();
+    core.keep_unheard_ways(&[]);
+    at.silent = false;
+    core.keep_unheard_ways(std::slice::from_ref(&at));
+    assert!(
+        holds_n4(&mut core, &at),
+        "restarted: heard, still on the task"
+    );
+
+    let mut core = restarted();
+    core.clock.advance(1_000).unwrap();
+    core.keep_unheard_ways(&[]);
+    core.keep_unheard_ways(std::slice::from_ref(&at));
+    assert!(!holds_n4(&mut core, &at), "restarted: not heard in time");
+
+    let mut core = restarted();
+    let registered = RobotInput {
+        heard: false,
+        reported_executing: None,
+        ..at.clone()
+    };
+    core.keep_unheard_ways(std::slice::from_ref(&registered));
+    core.keep_unheard_ways(std::slice::from_ref(&at));
+    assert!(
+        holds_n4(&mut core, &at),
+        "restarted: registered, not yet heard, then heard on the task"
+    );
+}
+
+/// A robot that drives by releases, called back for work on its way to a
+/// wait node, is not stopped where it is: its release grows no further, and
+/// its move is cancelled once it stands at the node its release ends at.
+/// See ADR-106 D3.
+#[test]
+fn a_robot_called_back_stops_at_the_end_of_its_release() {
+    let mut nodes: Vec<RouteNode> = (0..7)
+        .map(|i| node(&format!("N{i}"), 4.0 * f64::from(i), 0.0))
+        .collect();
+    nodes[0].service_point = true;
+    let links: Vec<RouteLink> = (0..6)
+        .flat_map(|i| two_way(&format!("L{i}"), &format!("N{i}"), &format!("N{}", i + 1)))
+        .collect();
+    let graph = RouteGraph::from_nodes_and_links(nodes, &links);
+    let mut core = FleetCore::new(
+        Box::new(GreedyScheduler::new()),
+        Box::new(AstarRouter::new(graph.clone())),
+        Box::new(BasicTrafficManager::new()),
+    )
+    .with_world(graph, Vec::new());
+    let robot = Uuid::new_v4();
+    let wait = Uuid::new_v4();
+    core.wait_moves.insert(
+        robot,
+        ParkMove {
+            task: wait,
+            node: "N0".to_owned(),
+            accepted: true,
+            keeps_off_ends: false,
+        },
+    );
+    let route: Vec<String> = (0..7).rev().map(|i| format!("N{i}")).collect();
+    core.take_route(robot, wait, route.clone(), (22.0, 0.0));
+    core.releases.insert(
+        robot,
+        RouteRelease {
+            task: wait,
+            attempt: 0,
+            until: 1,
+            revision: 1,
+            floor: 0,
+            doors: Vec::new(),
+            short_since: None,
+        },
+    );
+    // Driving `wait` towards route node `next`, holding up to `held`.
+    let at = |x: f64, next: usize, held: usize| RobotInput {
+        reported_task: Some(wait),
+        reported_executing: Some(wait),
+        route_next: Some(next),
+        released_until: Some(held),
+        ..handed_over(input(robot, x, 0.0, false), ROUTE_WINDOW_CONTRACT, &[])
+    };
+    let (mission, _) = nav_mission_to("N6");
+    core.submit_mission(mission).unwrap();
+    let cancelled = |d: &TickDecision| sent_to(d, robot, &Interrupt::CancelTask { task_id: wait });
+    let d = core.begin_tick(&[at(22.0, 1, 1)]);
+    assert!(!cancelled(&d), "not on the link: {:?}", d.interrupts);
+    assert!(core.calling_back.contains_key(&robot));
+    let until = core.releases[&robot].until;
+    let d = core.begin_tick(&[at(19.0, 2, until)]);
+    assert!(!cancelled(&d), "not on the link: {:?}", d.interrupts);
+    assert!(
+        !d.interrupts
+            .iter()
+            .any(|i| i.robot_id == robot && matches!(i.interrupt, Interrupt::Release { .. })),
+        "its release grows no further: {:?}",
+        d.interrupts
+    );
+    assert_eq!(core.releases[&robot].until, until);
+    let end = 4.0 * (6.0 - f64::from(u32::try_from(until).unwrap()));
+    let d = core.begin_tick(&[at(end, until + 1, until)]);
+    assert!(
+        cancelled(&d),
+        "at the node its release ends at: {:?}",
+        d.interrupts
+    );
+}
+
+/// A zone is an area, not somewhere to stand: a step names a node or a port.
+#[test]
+fn a_zone_is_not_a_step_target() {
+    use probe_host_interface::HostStepKind::Move;
+    let mut core = core_with_world();
+    let host = steps_order(&mut core, "MES-SZ", vec![(Move, "ZB")]);
+
+    core.begin_tick(&[input(Uuid::new_v4(), 0.0, 0.0, true)]);
+
+    assert_eq!(
+        refusal(&host, "MES-SZ"),
+        HostRejectionReason::DestinationUnavailable
+    );
+}
+
+/// A robot holding a way out goes on once the robot asking moves only if
+/// every wait it stands in ends at that robot. A ring of waits the asking
+/// robot is not in stands as it is when it moves, though each robot in the
+/// ring is met twice on the walk; two waits that meet at one robot that
+/// waits for the asking robot both end there.
+#[test]
+fn a_holder_in_a_ring_of_waits_does_not_go_on() {
+    let mut core = core_with_world();
+    let [asking, holder, other, third] = [(); 4].map(|()| Uuid::new_v4());
+    let wait = |holders: Vec<Uuid>| NodeWait {
+        node: "M".into(),
+        holders,
+        kind: WaitKind::Node,
+    };
+    let progress = HashMap::new();
+
+    core.node_waits_before.insert(holder, wait(vec![other]));
+    core.node_waits_before.insert(other, wait(vec![holder]));
+    assert!(!core.goes_on(holder, "B", asking, &progress), "a ring");
+
+    core.node_waits_before
+        .insert(holder, wait(vec![asking, other]));
+    assert!(
+        !core.goes_on(holder, "B", asking, &progress),
+        "a ring beside"
+    );
+
+    core.node_waits_before
+        .insert(holder, wait(vec![other, third]));
+    core.node_waits_before.insert(other, wait(vec![asking]));
+    core.node_waits_before.insert(third, wait(vec![other]));
+    assert!(
+        core.goes_on(holder, "B", asking, &progress),
+        "two waits, one end"
+    );
+
+    core.node_waits_before.insert(holder, wait(vec![asking]));
+    assert!(core.goes_on(holder, "B", asking, &progress));
+}
+
+/// A tick on a world times each part of the traffic step once, for a
+/// tick report to show which part a slow `core.traffic` spends its time in.
+#[test]
+fn a_tick_times_each_part_of_the_traffic_step() {
+    let times = Arc::new(TickTimes::new(std::time::Duration::from_millis(200)));
+    let mut core = core_with_world();
+    core.set_tick_times(Arc::clone(&times));
+    core.begin_tick(&[input(Uuid::new_v4(), 0.0, 0.0, true)]);
+    for phase in [
+        Phase::Traffic,
+        Phase::TrafficProgress,
+        Phase::TrafficRequests,
+        Phase::TrafficTurns,
+        Phase::TrafficVerdicts,
+        Phase::TrafficShadowPause,
+        Phase::SpeedCap,
+        Phase::TrafficReassert,
+        Phase::TrafficRings,
+        Phase::TrafficStalls,
+    ] {
+        assert_eq!(times.summary(phase).ticks, 1, "{}", phase.name());
+    }
+}
+
+/// A drive to a node keeps the route planned for it, so a restart takes
+/// back the route the robot drives. A drive routed again from where its
+/// robot stands, with none recorded, takes up a release index past the new
+/// route's end as the whole route, never past it.
+#[test]
+fn a_release_taken_back_never_reaches_past_the_route() {
+    let robot = Uuid::new_v4();
+    let (mut core, task, route) = restarted_while_driving(robot);
+    assert_eq!(route, ["A", "M"]);
+    assert_eq!(core.find_task_mut(task).unwrap().route(), route.as_slice());
+    core.find_task_mut(task).unwrap().record_route(Vec::new());
+    let mut on_the_way = handed_over(driving(robot, 5.0, task), ROUTE_WINDOW_CONTRACT, &[]);
+    on_the_way.route_next = Some(1);
+    on_the_way.released_until = Some(1);
+    on_the_way.reported_executing = Some(task);
+    core.begin_tick(std::slice::from_ref(&on_the_way));
+    assert_eq!(core.route_of(robot), Some(["M".to_owned()].as_slice()));
+    assert_eq!(core.releases.get(&robot).map(|r| r.until), Some(0));
+}
+
+/// A robot not yet let drive onto a switched-off link is let drive no
+/// further than the node before it, and its work is cancelled once it
+/// stands at the end of what it holds.
+#[test]
+fn a_robot_not_let_onto_a_switched_off_link_is_turned_where_its_release_ends() {
+    let mut core = detour_core();
+    let robot = Uuid::new_v4();
+    let start = handed_over(input(robot, 0.0, 0.0, true), ROUTE_WINDOW_CONTRACT, &[]);
+    let task = driving_to_c(&mut core, robot, &start);
+    core.releases.get_mut(&robot).expect("released").until = 1;
+    core.set_overrides(Overrides::from_wire([("link", "BC", false)]));
+
+    let at = |x: f64, next: usize| RobotInput {
+        route_next: Some(next),
+        reported_executing: Some(task),
+        ..handed_over(input(robot, x, 0.0, false), ROUTE_WINDOW_CONTRACT, &[])
+    };
+    let decision = core.begin_tick(&[at(0.0, 1)]);
+    assert!(!cancels(&decision, robot), "{:?}", decision.interrupts);
+    assert!(
+        decision.interrupts.iter().all(|i| !matches!(
+            i.interrupt,
+            Interrupt::Release { released_until, .. } if released_until > 2
+        )),
+        "never onto B → C: {:?}",
+        decision.interrupts
+    );
+    assert!(core.releases[&robot].until <= 2);
+    core.finish_tick();
+
+    core.releases.get_mut(&robot).expect("released").until = 2;
+    let decision = core.begin_tick(&[at(20.0, 3)]);
+    assert!(cancels(&decision, robot), "{:?}", decision.interrupts);
+}
+
+/// Where zones overlap, a robot standing in both holds both: another robot
+/// is not let into the second, and the robot itself asks for the zone ahead,
+/// not for one it already stands in.
+#[test]
+fn a_robot_where_zones_overlap_holds_them_all() {
+    let graph = RouteGraph::from_nodes_and_links(
+        vec![node("A", 0.0, 0.0), node("B", 10.0, 0.0)],
+        &two_way("AB", "A", "B"),
+    );
+    let core_on = |zones: Vec<Zone>| {
+        FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        )
+        .with_world(graph.clone(), zones)
+    };
+    let (holder, robot) = (Uuid::new_v4(), Uuid::new_v4());
+    let paused = |verdicts: &[InterruptIntent], who: Uuid| {
+        verdicts
+            .iter()
+            .any(|v| v.robot_id == who && matches!(v.interrupt, Interrupt::Pause))
+    };
+
+    // Z1 4 – 6 and Z2 5 – 7 overlap at 5 – 6, where the holder stands. A robot
+    // coming from B meets Z2 first.
+    let mut core = core_on(vec![
+        square_zone("Z1", 4.0, 6.0),
+        square_zone("Z2", 5.0, 7.0),
+    ]);
+    core.routes.insert(robot, vec!["B".into(), "A".into()]);
+    let verdicts = core.gate_traffic(&[
+        input(holder, 5.5, 0.0, false),
+        input(robot, 10.0, 0.0, false),
+    ]);
+    assert!(
+        paused(&verdicts, robot),
+        "the second zone the holder stands in is held too"
+    );
+    let states = core.zone_states(&[(holder, 5.5, 0.0)]);
+    assert_eq!(states.len(), 2, "{states:?}");
+    assert!(states.iter().all(|s| s.occupants == vec![holder]));
+
+    // The robot in Z1 ∩ Z2 heading to B asks for Z3 ahead, which another holds.
+    let mut core = core_on(vec![
+        square_zone("Z1", 4.0, 6.0),
+        square_zone("Z2", 5.0, 7.0),
+        square_zone("Z3", 8.0, 9.0),
+    ]);
+    core.routes.insert(robot, vec!["A".into(), "B".into()]);
+    let verdicts = core.gate_traffic(&[
+        input(robot, 5.5, 0.0, false),
+        input(holder, 8.5, 0.0, false),
+    ]);
+    assert!(
+        paused(&verdicts, robot),
+        "held out of the zone ahead, not let on for one it stands in"
+    );
+}
+
+/// A door's zone carries its outline for the console, which has no overlay
+/// zone to draw it from; the site's own zones do not.
+#[test]
+fn a_door_zone_carries_its_outline() {
+    let mut core = FleetCore::new(
+        Box::new(GreedyScheduler::new()),
+        Box::new(AstarRouter::new(door_graph())),
+        Box::new(BasicTrafficManager::new()),
+    );
+    core.install_world(door_world("RF"));
+    let states = core.zone_states(&[(Uuid::new_v4(), 11.0, 0.0)]);
+    let door = states
+        .iter()
+        .find(|s| s.zone_id == "door:DOOR-1")
+        .expect("the robot holds the door");
+    let outline = door.polygon.as_ref().expect("an outline");
+    assert_eq!(outline.len(), 4);
+    assert!(
+        states
+            .iter()
+            .filter(|s| !s.zone_id.starts_with("door:"))
+            .all(|s| s.polygon.is_none())
+    );
+}
+
+fn holds_still(verdicts: &[InterruptIntent], robot: Uuid) -> bool {
+    verdicts
+        .iter()
+        .any(|v| v.robot_id == robot && matches!(v.interrupt, Interrupt::Pause | Interrupt::Resume))
+}
+
+/// A robot that drives by releases is let go up to the node short of a
+/// zone another robot holds, and on through it once the zone is free, each
+/// release with the next number, never paused. Released into the zone, it
+/// holds it: another robot asking for it is held out.
+#[test]
+fn a_release_stops_short_of_a_held_zone_and_grows_once_it_is_free() {
+    let graph = line_graph(10, None);
+    let mut core = core_on_line(&graph, vec![square_zone("Z", 6.5, 7.5)]);
+    let (robot, holder, other, task) = (
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+    );
+    hold_release(&mut core, robot, task, line_route(10), 1);
+    let at = releasing(robot, 0.5, 1, task);
+
+    let verdicts = core.gate_traffic(&[at.clone(), input(holder, 7.0, 0.0, false)]);
+    assert_eq!(
+        released(&verdicts, robot),
+        [(1, 6)],
+        "short of the held zone"
+    );
+    assert!(!holds_still(&verdicts, robot), "traffic does not pause it");
+
+    let verdicts = core.gate_traffic(std::slice::from_ref(&at));
+    assert_eq!(
+        released(&verdicts, robot),
+        [(2, 8)],
+        "once free, through it to the node past it"
+    );
+
+    let verdicts = core.gate_traffic(std::slice::from_ref(&at));
+    assert!(
+        released(&verdicts, robot).is_empty(),
+        "nothing more to let go"
+    );
+
+    core.routes
+        .insert(other, (5..10).map(|i| format!("N{i}")).collect());
+    let verdicts = core.gate_traffic(&[at, input(other, 5.0, 0.0, false)]);
+    assert!(
+        verdicts
+            .iter()
+            .any(|v| v.robot_id == other && matches!(v.interrupt, Interrupt::Pause)),
+        "the zone released into is the robot's: {verdicts:?}"
+    );
+}
+
+/// A robot that says it holds less than released is sent the latest again,
+/// a second after it first says so and once a second after, not before;
+/// once it holds it, no more.
+#[test]
+fn a_release_the_robot_did_not_get_is_sent_again() {
+    let graph = line_graph(10, None);
+    let mut core = core_on_line(&graph, Vec::new());
+    let (robot, task) = (Uuid::new_v4(), Uuid::new_v4());
+    hold_release(&mut core, robot, task, line_route(10), 7);
+    core.releases.get_mut(&robot).expect("held").revision = 2;
+    let mut short = releasing(robot, 0.5, 1, task);
+    short.released_until = Some(3);
+
+    assert!(
+        core.resend_releases(std::slice::from_ref(&short), &[])
+            .is_empty()
+    );
+    core.clock.advance(HOLD_RESEND_EVERY_MS - 1).unwrap();
+    assert!(
+        core.resend_releases(std::slice::from_ref(&short), &[])
+            .is_empty()
+    );
+    core.clock.advance(1).unwrap();
+    let again = core.resend_releases(std::slice::from_ref(&short), &[]);
+    assert_eq!(
+        released(&again, robot),
+        [(2, 7)],
+        "the latest, its number kept"
+    );
+    assert!(
+        core.resend_releases(std::slice::from_ref(&short), &[])
+            .is_empty()
+    );
+
+    let mut holding = short;
+    holding.released_until = Some(7);
+    core.clock.advance(HOLD_RESEND_EVERY_MS).unwrap();
+    assert!(core.resend_releases(&[holding], &[]).is_empty());
+}
+
+/// A drive to a robot that drives by releases goes out released only short
+/// of the first zone ahead, traffic not having judged it yet; to an older
+/// robot it goes out whole.
+#[test]
+fn a_drive_goes_out_released_short_of_the_first_zone() {
+    let dispatch_to = |contract: u32| {
+        let graph = door_graph();
+        let mut core = FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        );
+        core.install_world(door_world("RF"));
+        let (mission, task) = nav_mission_to("B");
+        core.submit_mission(mission).unwrap();
+        let mut robot = input(Uuid::new_v4(), 0.0, 0.0, true);
+        robot.capabilities.add(capability::PIO_RF);
+        let mut robot = announcing(robot, "b1");
+        robot.handover.announce.as_mut().unwrap().contract_version = contract;
+        let tick = core.begin_tick(&[robot]);
+        tick.dispatches
+            .into_iter()
+            .find(|d| d.task_uuid == task)
+            .expect("the drive goes out")
+            .spec
+    };
+    let spec = dispatch_to(ROUTE_WINDOW_CONTRACT);
+    assert_eq!(spec.route, vec!["A", "D1", "D2", "B"]);
+    assert_eq!(spec.released_until, Some(0), "short of the door's zone");
+    assert_eq!(dispatch_to(DOORS_CONTRACT).released_until, None, "whole");
+}
+
+/// Outside any zone a release still stops at the node short of the nodes
+/// another robot holds: those a robot ahead was released to and has not
+/// passed, and the node an idle robot stands at.
+#[test]
+fn a_release_stops_short_of_the_nodes_another_robot_holds() {
+    let graph = line_graph(10, None);
+    let mut core = core_on_line(&graph, Vec::new());
+    let (robot, ahead, task, ahead_task) = (
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+    );
+    hold_release(&mut core, robot, task, line_route(10), 1);
+    hold_release(&mut core, ahead, ahead_task, line_route(10), 6);
+    let verdicts = core.gate_traffic(&[
+        releasing(robot, 0.5, 1, task),
+        releasing(ahead, 4.5, 5, ahead_task),
+    ]);
+    assert_eq!(
+        released(&verdicts, robot),
+        [(1, 3)],
+        "short of N4, the node the robot ahead last left"
+    );
+
+    let (other, idle, other_task) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    hold_release(&mut core, other, other_task, line_route(10), 0);
+    core.routes.remove(&robot);
+    core.routes.remove(&ahead);
+    let verdicts = core.gate_traffic(&[
+        releasing(other, 0.0, 1, other_task),
+        input(idle, 2.0, 0.0, true),
+    ]);
+    assert_eq!(
+        released(&verdicts, other),
+        [(1, 1)],
+        "short of the idle robot"
+    );
+}
+
+/// A robot holds with its node the nodes that interfere with it: on a line
+/// of nodes 1 m apart, robots 2.1 m long with a 0.3 m field margin reach
+/// two nodes either way, so a release stops two nodes further short of an
+/// idle robot than the node it stands at. A robot's own partners do not
+/// hold it back, and a robot whose footprint is not entered holds only its
+/// node. See ADR-105.
+#[test]
+fn a_release_stops_short_of_the_nodes_that_interfere_with_a_held_one() {
+    let carrier = crate::node_pairs::Footprint {
+        length_m: 2.1,
+        width_m: 1.3,
+        field_side_margin_m: 0.3,
+        field_front_margin_m: 0.3,
+    };
+    let release_past = |footprint: Option<crate::node_pairs::Footprint>, idle_at: Option<f64>| {
+        let graph = line_graph(10, None);
+        let mut core = core_on_line(&graph, Vec::new());
+        let (robot, idle, task) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        hold_release(&mut core, robot, task, line_route(10), 0);
+        let mut inputs = vec![releasing(robot, 0.0, 1, task)];
+        inputs.extend(idle_at.map(|x| input(idle, x, 0.0, true)));
+        for input in &mut inputs {
+            input.footprint = footprint;
+        }
+        released(&core.gate_traffic(&inputs), robot)
+    };
+    assert_eq!(release_past(None, Some(6.0)), [(1, 5)], "short of N6 only");
+    assert_eq!(
+        release_past(Some(carrier), Some(6.0)),
+        [(1, 3)],
+        "short of N4, N6's partner"
+    );
+    assert_eq!(
+        release_past(Some(carrier), None),
+        release_past(None, None),
+        "its own partners hold nobody back"
+    );
+}
+
+/// A robot beside a node holds it only against the robots it would
+/// interfere with there: a carrier standing at N6 reaches another carrier
+/// at N4, 2 m off, but not a small robot there, so the small one is let on
+/// to N4 and the carrier only to N3. See ADR-105.
+#[test]
+fn a_node_beside_a_robot_is_held_against_the_robots_it_would_reach() {
+    let footprint = |length_m, width_m| crate::node_pairs::Footprint {
+        length_m,
+        width_m,
+        field_side_margin_m: 0.3,
+        field_front_margin_m: 0.3,
+    };
+    let release_past = |mover: crate::node_pairs::Footprint| {
+        let graph = line_graph(10, None);
+        let mut core = core_on_line(&graph, Vec::new());
+        let (robot, idle, task) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        hold_release(&mut core, robot, task, line_route(10), 0);
+        let mut going = releasing(robot, 0.0, 1, task);
+        going.footprint = Some(mover);
+        let mut standing = input(idle, 6.0, 0.0, true);
+        standing.footprint = Some(footprint(2.1, 1.3));
+        released(&core.gate_traffic(&[going, standing]), robot)
+    };
+    assert_eq!(release_past(footprint(2.1, 1.3)), [(1, 3)], "a carrier");
+    assert_eq!(release_past(footprint(0.8, 0.6)), [(1, 4)], "a small robot");
+}
+
+/// A robot held short of a node is not let stand beside it either, or it
+/// would hold the node it waits for: two rows driven opposite ways, joined
+/// by a two-way lane `N49`–`N50`, and `N60` beside the corner `N50`. With
+/// `a` standing at `N49`, the lane's other end, `b` coming to go down the
+/// lane waits at `N69`, not `N60`; once `a` has work through `N50` it is let
+/// out that way. Stood at `N60`, `b` would hold `N50` while waiting for the
+/// lane `a` holds to leave by it. See ADR-105.
+#[test]
+fn a_robot_held_short_of_a_node_is_not_let_stand_beside_it() {
+    let nodes = vec![
+        node("N40", 0.0, 4.0),
+        node("N50", 3.0, 4.0),
+        node("N60", 5.5, 4.0),
+        node("N69", 8.0, 4.0),
+        node("N39", 0.0, 0.0),
+        node("N49", 3.0, 0.0),
+        node("N59", 5.5, 0.0),
+    ];
+    let mut links = vec![
+        link("L69", "N69", "N60"),
+        link("L60", "N60", "N50"),
+        link("L50", "N50", "N40"),
+        link("L39", "N39", "N49"),
+        link("L49", "N49", "N59"),
+    ];
+    links.extend(two_way("C", "N49", "N50"));
+    let graph = RouteGraph::from_nodes_and_links(nodes, &links);
+    let down: Vec<String> = ["N69", "N60", "N50", "N49", "N59"]
+        .map(str::to_owned)
+        .to_vec();
+    let out: Vec<String> = ["N49", "N50", "N40"].map(str::to_owned).to_vec();
+    let at = |robot, (x, y): (f64, f64), next, task| {
+        let mut input = handed_over(input(robot, x, y, false), ROUTE_WINDOW_CONTRACT, &[]);
+        input.route_next = Some(next);
+        input.reported_executing = Some(task);
+        input
+    };
+    let run = |sized: fn(RobotInput) -> RobotInput| {
+        let mut core = core_on_line(&graph, Vec::new());
+        let (a, b, a_task, b_task) = (
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+        );
+        hold_release(&mut core, b, b_task, down.clone(), 0);
+        let b_at = sized(at(b, (8.0, 4.0), 1, b_task));
+        let standing = sized(input(a, 3.0, 0.0, true));
+        let b_released = released(&core.gate_traffic(&[standing, b_at.clone()]), b);
+        hold_release(&mut core, a, a_task, out.clone(), 0);
+        let a_at = sized(at(a, (3.0, 0.0), 1, a_task));
+        let a_released = released(&core.gate_traffic(&[a_at, b_at]), a);
+        (b_released, a_released)
+    };
+    let (b_released, _) = run(|i| i);
+    assert_eq!(b_released, [(1, 1)], "without footprints, to N60");
+    let (b_released, a_released) = run(carrier);
+    assert!(b_released.is_empty(), "held at N69: {b_released:?}");
+    assert_eq!(a_released, [(1, 2)], "a leaves through N50");
+
+    // Already stood at N60 (a release is never taken back), `b` and `a` wait
+    // in a ring; a way round for `a` keeps off N60 and the N50 `b` holds
+    // beside it, not N60 alone, which `a` does not drive through.
+    let mut core = core_on_line(&graph, Vec::new());
+    let (a, b, a_task, b_task) = (
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+    );
+    hold_release(&mut core, b, b_task, down.clone(), 1);
+    hold_release(&mut core, a, a_task, out.clone(), 0);
+    let inputs = [
+        carrier(at(a, (3.0, 0.0), 1, a_task)),
+        carrier(at(b, (5.5, 4.0), 2, b_task)),
+    ];
+    core.traffic(&inputs);
+    assert!(core.same_ring(a, b), "a ring: {:?}", core.node_waits);
+    let off = core
+        .standing_in_the_way(a, &inputs)
+        .expect("b stands in a's way");
+    assert_eq!(off, BTreeSet::from(["N50".to_owned(), "N60".to_owned()]));
+
+    // A drive for `b` goes out held at N69 as well, and planning counts
+    // N59, beside the corner `a` stands at, among the nodes `a` keeps.
+    let first_release = |sized: fn(RobotInput) -> RobotInput| {
+        let mut core = core_on_line(&graph, Vec::new());
+        let (mission, task) = nav_mission_to("N59");
+        core.submit_mission(mission).unwrap();
+        let mut b_at = announcing(input(b, 8.0, 4.0, true), "b1");
+        b_at.handover.announce.as_mut().unwrap().contract_version = ROUTE_WINDOW_CONTRACT;
+        let inputs = [sized(b_at), sized(input(a, 3.0, 0.0, false))];
+        let spec = core
+            .begin_tick(&inputs)
+            .dispatches
+            .into_iter()
+            .find(|d| d.task_uuid == task)
+            .expect("the drive goes out")
+            .spec;
+        (spec.released_until, core.standing_nodes(b, &inputs))
+    };
+    assert_eq!(
+        first_release(|i| i).0,
+        Some(1),
+        "without footprints, to N60"
+    );
+    let (until, standing) = first_release(carrier);
+    assert_eq!(until, Some(0), "held at N69");
+    assert!(standing.contains("N59"), "{standing:?}");
+}
+
+/// A robot let into a zone is let on to the first node past it, and is not
+/// let in while another robot holds that node: let in, it could not leave,
+/// and the robot at the node could not come in. The one held out is kept
+/// with the node for the stall alarm.
+#[test]
+fn a_robot_is_let_into_a_zone_only_with_its_way_out() {
+    let graph = line_graph(10, None);
+    let mut core = core_on_line(&graph, vec![square_zone("Z", 3.5, 5.5)]);
+    let (robot, waiter, task) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    hold_release(&mut core, robot, task, line_route(10), 1);
+    let at = releasing(robot, 0.5, 1, task);
+
+    let verdicts = core.gate_traffic(&[at.clone(), input(waiter, 6.0, 0.0, true)]);
+    assert_eq!(released(&verdicts, robot), [(1, 3)], "short of the zone");
+    let wait = core.node_waits.get(&robot).expect("kept with the node");
+    assert_eq!(wait.node, "N6");
+    assert_eq!(wait.holders, [waiter]);
+    assert!(!wait.kind.lane());
+
+    let verdicts = core.gate_traffic(std::slice::from_ref(&at));
+    assert_eq!(released(&verdicts, robot), [(2, 7)], "through, past N6");
+    assert!(core.node_waits.is_empty());
+}
+
+/// Of two robots in a row at a zone's edge, the one behind does not ask for
+/// the zone, whichever is judged first: it cannot drive to the node short of
+/// it, where the one ahead stands, and granted it would hold the zone while
+/// that one waits to come in.
+#[test]
+fn a_robot_behind_another_at_a_zone_does_not_ask_for_it() {
+    let graph = line_graph(10, None);
+    let mut core = core_on_line(&graph, vec![square_zone("Z", 3.5, 5.5)]);
+    let (behind, ahead, behind_task, ahead_task) = (
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+    );
+    hold_release(&mut core, behind, behind_task, line_route(10), 2);
+    hold_release(&mut core, ahead, ahead_task, line_route(10), 3);
+    let verdicts = core.gate_traffic(&[
+        releasing(behind, 1.5, 2, behind_task),
+        releasing(ahead, 3.0, 4, ahead_task),
+    ]);
+    assert_eq!(released(&verdicts, ahead), [(1, 9)], "into the zone and on");
+    assert!(released(&verdicts, behind).is_empty(), "{verdicts:?}");
+    assert!(
+        !core.traffic_waits.contains_key(&behind),
+        "it asked for nothing"
+    );
+    let wait = core.node_waits.get(&behind).expect("kept with the node");
+    assert_eq!(wait.node, "N3");
+    assert_eq!(wait.holders, [ahead]);
+}
+
+/// A robot whose way out of a zone another robot stands on does not ask
+/// for the zone, whichever is judged first: granted, it would hold the zone
+/// while it could not go in, and keep out one whose way out is clear.
+#[test]
+fn a_robot_with_its_way_out_held_does_not_ask_for_the_zone() {
+    let mut nodes: Vec<RouteNode> = (0..10)
+        .map(|i| node(&format!("N{i}"), f64::from(i), 0.0))
+        .collect();
+    nodes.push(node("S0", 4.0, -6.0));
+    nodes.push(node("S1", 4.0, 6.0));
+    let mut links: Vec<RouteLink> = (1..10)
+        .map(|i| link(&format!("L{i}"), &format!("N{}", i - 1), &format!("N{i}")))
+        .collect();
+    links.push(link("LS0", "S0", "N4"));
+    links.push(link("LS1", "N4", "S1"));
+    let graph = RouteGraph::from_nodes_and_links(nodes, &links);
+    let mut core = core_on_line(&graph, vec![square_zone("Z", 3.5, 5.5)]);
+    let (held, across, idle) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    let (held_task, across_task) = (Uuid::new_v4(), Uuid::new_v4());
+    hold_release(&mut core, held, held_task, line_route(10), 1);
+    let across_route = ["S0", "N4", "S1"].map(str::to_owned).to_vec();
+    hold_release(&mut core, across, across_task, across_route, 0);
+    let mut across_at = releasing(across, 4.0, 1, across_task);
+    across_at.position = (4.0, -6.0);
+    let verdicts = core.gate_traffic(&[
+        releasing(held, 0.5, 1, held_task),
+        across_at,
+        input(idle, 6.0, 0.0, true),
+    ]);
+    assert_eq!(released(&verdicts, across), [(1, 2)], "through the zone");
+    assert_eq!(released(&verdicts, held), [(1, 3)], "short of the zone");
+    let wait = core.node_waits.get(&held).expect("kept with its way out");
+    assert_eq!(wait.node, "N6");
+    assert_eq!(wait.holders, [idle]);
+}
+
+/// A robot's way out of a zone is judged once a tick, with what the robots
+/// judged before it were let drive to that tick: one whose way out another
+/// was just let onto, to stand there once done, neither asks for the zone
+/// nor is granted it, and one let in first keeps its way out from the robot
+/// after it.
+#[test]
+fn a_way_out_let_to_another_robot_this_tick_holds_the_zone_back() {
+    let mut nodes: Vec<RouteNode> = (0..10)
+        .map(|i| node(&format!("N{i}"), f64::from(i), 0.0))
+        .collect();
+    nodes.push(node("R", 6.0, -6.0));
+    nodes.push(node("S", 6.0, 6.0));
+    let mut links: Vec<RouteLink> = (1..10)
+        .map(|i| link(&format!("L{i}"), &format!("N{}", i - 1), &format!("N{i}")))
+        .collect();
+    links.push(link("LR", "R", "N6"));
+    links.push(link("LS", "N6", "S"));
+    let graph = RouteGraph::from_nodes_and_links(nodes, &links);
+    let (into, past) = (Uuid::new_v4(), Uuid::new_v4());
+    let (into_task, past_task) = (Uuid::new_v4(), Uuid::new_v4());
+    let past_route = ["R", "N6"].map(str::to_owned).to_vec();
+    let past_at = || {
+        let mut at = releasing(past, 6.0, 1, past_task);
+        at.position = (6.0, -6.0);
+        at
+    };
+    let core_with_both = || {
+        let mut core = core_on_line(&graph, vec![square_zone("Z", 3.5, 5.5)]);
+        hold_release(&mut core, into, into_task, line_route(10), 1);
+        hold_release(&mut core, past, past_task, past_route.clone(), 0);
+        core
+    };
+
+    // Held short of `N6` the tick before, `past` has waited longer and is
+    // taken first.
+    let mut core = core_with_both();
+    core.node_waits.insert(
+        past,
+        NodeWait {
+            node: "N6".to_owned(),
+            holders: Vec::new(),
+            kind: WaitKind::Node,
+        },
+    );
+    let verdicts = core.gate_traffic(&[past_at(), releasing(into, 0.5, 1, into_task)]);
+    assert_eq!(released(&verdicts, past), [(1, 1)], "onto N6");
+    assert_eq!(released(&verdicts, into), [(1, 3)], "short of the zone");
+    assert!(!core.last_grant.contains_key(&into), "not granted the zone");
+    let wait = core.node_waits.get(&into).expect("kept with its way out");
+    assert_eq!(wait.node, "N6");
+    assert_eq!(wait.holders, [past]);
+
+    let mut core = core_with_both();
+    let verdicts = core.gate_traffic(&[releasing(into, 0.5, 1, into_task), past_at()]);
+    assert_eq!(released(&verdicts, into), [(1, 7)], "through, past N6");
+    assert!(released(&verdicts, past).is_empty(), "{verdicts:?}");
+    let wait = core.node_waits.get(&past).expect("kept with the node");
+    assert_eq!(wait.node, "N6");
+    assert_eq!(wait.holders, [into]);
+}
+
+/// A line `N0` to `N9`, and a link from `B` merging into it at `N4`.
+fn merging_line() -> RouteGraph {
+    let mut nodes: Vec<RouteNode> = (0..10)
+        .map(|i| node(&format!("N{i}"), f64::from(i), 0.0))
+        .collect();
+    nodes.push(node("B", 4.0, -6.0));
+    let mut links: Vec<RouteLink> = (1..10)
+        .map(|i| link(&format!("L{i}"), &format!("N{}", i - 1), &format!("N{i}")))
+        .collect();
+    links.push(link("LB", "B", "N4"));
+    RouteGraph::from_nodes_and_links(nodes, &links)
+}
+
+/// A robot held short of `N4`, standing at `N3`, and one held short of it
+/// at `B` after it, while a robot stands on `N4`: the first keeps its place
+/// through a tick it is not judged waiting, as when its report lags, and
+/// takes `N4` first once the robot standing there has gone. See ADR-103.
+#[test]
+fn a_robot_keeps_its_place_for_a_node_through_a_tick_it_is_not_judged_waiting() {
+    let graph = merging_line();
+    let (held, coming, standing) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    let (held_task, coming_task) = (Uuid::new_v4(), Uuid::new_v4());
+    let mut core = core_on_line(&graph, Vec::new());
+    hold_release(&mut core, held, held_task, line_route(10), 3);
+    let coming_route = ["B", "N4", "N5"].map(str::to_owned).to_vec();
+    hold_release(&mut core, coming, coming_task, coming_route, 0);
+    let coming_at = || {
+        let mut at = releasing(coming, 4.0, 1, coming_task);
+        at.position = (4.0, -6.0);
+        at
+    };
+    let tick = |core: &mut FleetCore, standing_at: (f64, f64)| {
+        core.gate_traffic(&[
+            coming_at(),
+            releasing(held, 3.0, 4, held_task),
+            input(standing, standing_at.0, standing_at.1, true),
+        ])
+    };
+    core.node_waits.insert(
+        held,
+        NodeWait {
+            node: "N4".to_owned(),
+            holders: vec![standing],
+            kind: WaitKind::Node,
+        },
+    );
+    tick(&mut core, (4.0, 0.0));
+    core.node_waits.remove(&held);
+    tick(&mut core, (4.0, 0.0));
+    let verdicts = tick(&mut core, (20.0, 20.0));
+    assert!(!released(&verdicts, held).is_empty(), "{verdicts:?}");
+    assert!(released(&verdicts, coming).is_empty(), "{verdicts:?}");
+}
+
+/// A robot held short of a merging node `N4` the tick before is taken
+/// before one coming to it from `B`, whatever order they come in: taken in
+/// that order alone, the one from `B` would take the node first, and one
+/// that meets a steady stream there would wait as long as it lasts. With no
+/// wait before, they are taken as they come. See ADR-103.
+#[test]
+fn a_robot_held_short_of_a_merging_node_takes_it_before_one_coming_to_it() {
+    let graph = merging_line();
+    let (held, coming) = (Uuid::new_v4(), Uuid::new_v4());
+    let (held_task, coming_task) = (Uuid::new_v4(), Uuid::new_v4());
+    let coming_at = || {
+        let mut at = releasing(coming, 4.0, 1, coming_task);
+        at.position = (4.0, -6.0);
+        at
+    };
+    let core_with_both = || {
+        let mut core = core_on_line(&graph, Vec::new());
+        hold_release(&mut core, held, held_task, line_route(10), 3);
+        let coming_route = ["B", "N4"].map(str::to_owned).to_vec();
+        hold_release(&mut core, coming, coming_task, coming_route, 0);
+        core
+    };
+
+    let mut core = core_with_both();
+    let verdicts = core.gate_traffic(&[coming_at(), releasing(held, 3.0, 4, held_task)]);
+    assert_eq!(released(&verdicts, coming), [(1, 1)], "as they come");
+    assert!(released(&verdicts, held).is_empty(), "{verdicts:?}");
+
+    let mut core = core_with_both();
+    core.node_waits.insert(
+        held,
+        NodeWait {
+            node: "N4".to_owned(),
+            holders: Vec::new(),
+            kind: WaitKind::Node,
+        },
+    );
+    let verdicts = core.gate_traffic(&[coming_at(), releasing(held, 3.0, 4, held_task)]);
+    assert!(!released(&verdicts, held).is_empty(), "{verdicts:?}");
+    assert!(released(&verdicts, coming).is_empty(), "{verdicts:?}");
+    let wait = core.node_waits.get(&coming).expect("held short of N4");
+    assert_eq!(wait.node, "N4");
+    assert_eq!(wait.holders, [held]);
+}
+
+/// A route that first touches a zone at a node on its edge leaves the zone
+/// past the nodes inside, not at that node: a robot is not let in while
+/// another holds the node it truly leaves by, so it never waits inside.
+#[test]
+fn a_zone_entered_at_a_node_on_its_edge_is_left_past_its_inner_nodes() {
+    let nodes: Vec<RouteNode> = (0..10)
+        .map(|i| node(&format!("N{i}"), f64::from(i), 0.0))
+        .collect();
+    let links: Vec<RouteLink> = (1..10)
+        .map(|i| link(&format!("L{i}"), &format!("N{i}"), &format!("N{}", i - 1)))
+        .collect();
+    let graph = RouteGraph::from_nodes_and_links(nodes, &links);
+    // N6 lies on the zone's far edge, which reads as outside it.
+    let mut core = core_on_line(&graph, vec![square_zone("Z", 3.0, 6.0)]);
+    let route: Vec<String> = (0..10).rev().map(|i| format!("N{i}")).collect();
+    let (robot, idle, task) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    hold_release(&mut core, robot, task, route, 1);
+    let verdicts =
+        core.gate_traffic(&[releasing(robot, 8.5, 1, task), input(idle, 2.0, 0.0, true)]);
+    assert_eq!(
+        released(&verdicts, robot),
+        [(1, 2)],
+        "short of the zone at N7"
+    );
+    let wait = core.node_waits.get(&robot).expect("kept with the node");
+    assert_eq!(wait.node, "N2", "the way out");
+    assert_eq!(wait.holders, [idle]);
+}
+
+/// A lane a robot drives one way is let go the same way only: a robot
+/// behind follows it in, one coming the other way is held short of the
+/// node the lane starts at, and kept with it for the stall alarm.
+#[test]
+fn a_lane_is_driven_one_way_at_a_time() {
+    let graph = lane_graph();
+    let mut core = core_on_line(&graph, Vec::new());
+    let (a, b, c) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    let (a_task, b_task, c_task) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    let ahead: Vec<String> = (2..13).map(|i| format!("N{i}")).collect();
+    let back: Vec<String> = std::iter::once("S".to_owned())
+        .chain((0..13).rev().map(|i| format!("N{i}")))
+        .collect();
+    hold_release(&mut core, a, a_task, ahead, 1);
+    hold_release(&mut core, b, b_task, back, 0);
+    hold_release(
+        &mut core,
+        c,
+        c_task,
+        (0..13).map(|i| format!("N{i}")).collect(),
+        0,
+    );
+    let mut b_at = handed_over(input(b, 12.0, -1.0, false), ROUTE_WINDOW_CONTRACT, &[]);
+    b_at.route_next = Some(1);
+    b_at.reported_executing = Some(b_task);
+
+    let verdicts = core.gate_traffic(&[
+        b_at,
+        releasing(a, 2.5, 1, a_task),
+        releasing(c, 0.0, 1, c_task),
+    ]);
+    assert!(released(&verdicts, b).is_empty(), "{verdicts:?}");
+    assert_eq!(released(&verdicts, a), [(1, 7)]);
+    assert_eq!(released(&verdicts, c), [(1, 1)], "behind a, the same way");
+    let wait = core.node_waits.get(&b).expect("kept with the lane");
+    assert!(wait.kind.lane());
+    assert_eq!(wait.node, "N12");
+    assert!(wait.holders.contains(&a));
+}
