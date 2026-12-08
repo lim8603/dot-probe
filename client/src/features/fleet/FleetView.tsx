@@ -237,7 +237,7 @@ export default function FleetView() {
   const [searchParams] = useSearchParams();
   const focusKey = searchParams.get('robot');
 
-  const { lives } = useLiveSolutions();
+  const { lives, loading: livesLoading, error: livesError } = useLiveSolutions();
   // The floor on screen is derived from the pick, so no effect syncs it.
   const [pickedId, setPickedId] = useState<string | null>(loadPickedLive);
   const otherLiveAlarms = useOtherLiveAlarms(lives, pickedId);
@@ -1518,7 +1518,11 @@ export default function FleetView() {
             onClear={() => dispatch(timelineCleared())}
             onAddOrder={() => setOrderOpen(true)}
             addOrderBlocked={
-              elsewhere
+              // No floor, no fleet to order from; the button also must not be live for the moment
+              // the list is still being read, only to go dead while the floor connects.
+              !live
+                ? t(livesLoading || livesError ? 'live.unreadNoOrders' : 'live.none')
+                : elsewhere
                 ? t('live.servingOtherNoOrders')
                 : fleetDisconnected
                   ? t('live.disconnectedNoOrders')

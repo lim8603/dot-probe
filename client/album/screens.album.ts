@@ -273,6 +273,27 @@ const SHOTS: Shot[] = [
   { id: 'fleet', group: 'fleet', path: '/fleet', fleet: true },
   { id: 'fleet-order-dialog', group: 'fleet', path: '/fleet', fleet: true, press: '[data-primary-action]' },
   {
+    id: 'fleet-order-move',
+    group: 'fleet',
+    path: '/fleet',
+    fleet: true,
+    steps: ['[data-primary-action]', 'role=radio[name="이동"]'],
+  },
+  {
+    id: 'fleet-order-job',
+    group: 'fleet',
+    path: '/fleet',
+    fleet: true,
+    steps: ['[data-primary-action]', '[data-order-kind="job"]'],
+  },
+  {
+    id: 'fleet-order-sw',
+    group: 'fleet',
+    path: '/fleet',
+    fleet: true,
+    steps: ['[data-primary-action]', '[data-order-kind="sw"]'],
+  },
+  {
     id: 'fleet-robot-popup',
     group: 'fleet',
     path: '/fleet',
