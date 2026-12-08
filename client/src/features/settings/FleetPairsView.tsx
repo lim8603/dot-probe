@@ -74,10 +74,14 @@ export default function FleetPairsView() {
 
   const [pairs, setPairs] = useState<FleetPair[]>([]);
   const [loading, setLoading] = useState(true);
+  const [listError, setListError] = useState<string | null>(null);
   const load = useCallback(async () => {
     setLoading(true);
     try {
       setPairs(await apiClient.get<FleetPair[]>('/fleet-pairs'));
+      setListError(null);
+    } catch (error) {
+      setListError(error instanceof Error ? error.message : String(error));
     } finally {
       setLoading(false);
     }
@@ -335,6 +339,8 @@ export default function FleetPairsView() {
             columns={columns as GridColDef[]}
             rows={pairs}
             loading={loading}
+            failure={listError}
+            onRetry={() => void load()}
             onRowClick={toggle}
             selectedRowId={selectedId}
             emptyTitle={t('fleetPairs.empty')}

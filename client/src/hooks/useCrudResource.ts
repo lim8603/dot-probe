@@ -19,7 +19,7 @@ export interface UseCrudResourceResult<T, TUpsert> {
   items: T[];
   total: number;
   loading: boolean;
-  /** List load failure message; showing it is up to the view. */
+  /** Why the last list load failed, or `null`; the next load that succeeds clears it. */
   listError: string | null;
   query: CrudQuery;
   /**

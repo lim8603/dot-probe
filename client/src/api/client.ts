@@ -50,13 +50,23 @@ export function currentFleetToken(): string | null {
  * solution while the database had one.
  *
  * So 401 is handled here, once: try one refresh with the refresh token, and close the session
- * if that fails. Leaving 401 to each caller guarantees that some of them quietly draw empty
- * lists.
+ * if the server refuses it. Leaving 401 to each caller guarantees that some of them quietly draw
+ * empty lists.
+ *
+ * A refresh nothing answered (the server restarting, the network gone, the page being left) says
+ * nothing about the session, so the session is kept: the request fails and a later one tries again.
+ * Nothing is weakened by that, since the server checks the refresh token when it is back; and a
+ * control room screen must not fall to the login page because the server restarted.
  */
 type SessionHandlers = {
-  /** Obtains a new token pair and returns the new access token, or `null` on failure. */
+  /**
+   * Obtains a new token pair.
+   *
+   * @returns The new access token, or `null` when the server refused the session.
+   * @throws When no verdict came back; the failure becomes the error of the waiting request.
+   */
   refresh: () => Promise<string | null>;
-  /** The session cannot be recovered; log out. */
+  /** The server refused the session; log out. */
   expire: () => void;
 };
 
@@ -83,41 +93,22 @@ async function refreshOnce(): Promise<string | null> {
 }
 
 /**
- * Whether this document is being left: a reload, or a navigation to another page.
- *
- * Leaving cuts off every request in flight, a refresh among them, and a refresh cut off that way
- * says nothing about the session. Ending the session then would clear the saved one before the
- * next page reads it, so a reload that met a refresh would land on the login screen. `pagehide`
- * comes before the cut-off requests settle; a page restored from the back-forward cache
- * (`pageshow`) is live again.
- */
-let leavingPage = false;
-if (typeof window !== 'undefined') {
-  window.addEventListener('pagehide', () => {
-    leavingPage = true;
-  });
-  window.addEventListener('pageshow', () => {
-    leavingPage = false;
-  });
-}
-
-/** Closes the session after a refresh failed, unless the page is being left. */
-function expireSession(): void {
-  if (!leavingPage) sessionHandlers?.expire();
-}
-
-/**
  * Session recovery for paths outside fetch (the Fleet WS and others).
  *
  * It shares the same single-flight refresh as REST 401s, so a socket reconnect and a REST retry
  * at the same moment use one refresh and one resulting token pair.
  *
- * @returns The new access token, or `null` if the session cannot be recovered (the session is
- * then closed as well).
+ * @returns The new access token, or `null` when there is none for now: the server refused the
+ * session (which is then closed) or nothing answered (the session is kept; try again later).
  */
 export async function recoverSession(): Promise<string | null> {
-  const fresh = await refreshOnce();
-  if (!fresh) expireSession();
+  let fresh: string | null;
+  try {
+    fresh = await refreshOnce();
+  } catch {
+    return null;
+  }
+  if (!fresh) sessionHandlers?.expire();
   return fresh;
 }
 
@@ -125,7 +116,7 @@ export async function recoverSession(): Promise<string | null> {
  * {@link recoverSession} for the fleet's token: the same single refresh, which brings a new fleet
  * token with the pair.
  *
- * @returns The new fleet token, or `null` if the session cannot be recovered.
+ * @returns The new fleet token, or `null` when there is none for now.
  */
 export async function recoverFleetSession(): Promise<string | null> {
   return (await recoverSession()) ? currentFleetToken() : null;
@@ -233,11 +224,12 @@ async function send(
     !options.skipSessionRecovery &&
     !options.headers?.Authorization
   ) {
+    // Throws when nothing answered: this request then fails for that reason, not with the 401.
     const fresh = await refreshOnce();
     if (fresh) {
       return send(method, path, body, { ...options, retriedAfterRefresh: true }, accept);
     }
-    expireSession();
+    sessionHandlers?.expire();
   }
 
   if (!response.ok) throw await toApiError(response);

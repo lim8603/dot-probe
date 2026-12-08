@@ -53,15 +53,15 @@ export type AppDispatch = typeof store.dispatch;
 setAuthTokenProvider(() => store.getState().auth.token);
 setFleetTokenProvider(() => store.getState().auth.fleetToken);
 
-// Session expiry: on a 401 the client refreshes once, and if that fails the session is
+// Session expiry: on a 401 the client refreshes once, and if the server refuses, the session is
 // closed. Without this an expired session looked like empty lists, e.g. the fleet view
 // reported no running live solution while one existed.
 setSessionHandlers({
   refresh: async () => {
     const result = await store.dispatch(refreshSession());
-    return refreshSession.fulfilled.match(result) && result.payload
-      ? result.payload.token
-      : null;
+    // A rejected thunk carries a plain object; screens word a failure from an `Error`'s message.
+    if (refreshSession.rejected.match(result)) throw new Error(result.error.message);
+    return result.payload?.token ?? null;
   },
   expire: () => {
     if (store.getState().auth.token !== null) store.dispatch(loggedOut());
