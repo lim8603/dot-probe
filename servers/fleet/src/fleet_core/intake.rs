@@ -958,3 +958,6 @@ pub fn unreadable_orders_alarm(unreadable: &[Uuid]) -> Option<FleetAlarmText> {
         ]),
     ))
 }
+
+#[cfg(test)]
+mod tests;
