@@ -260,11 +260,15 @@ impl FleetCore {
                     }
                 }
             }
-            // The nodes it has yet to reach: the one it drives to and on, or
-            // the whole route where its word does not say. One yet to set off
-            // stands on the first, and already adds to it.
+            // The nodes it has yet to reach: the one it drives to and on. Where
+            // its word does not say, from the node of the route it stands at,
+            // or the whole route. One standing on the node it drives from
+            // already adds to it.
             if let Some(route) = self.routes.get(&robot) {
-                let next = self.said_next(input).unwrap_or(0);
+                let next = self.said_next(input).unwrap_or_else(|| {
+                    node.and_then(|at| route.iter().position(|n| n == at))
+                        .unwrap_or(0)
+                });
                 let here =
                     usize::from(node.is_some() && route.get(next).map(String::as_str) == node);
                 for node in route.iter().skip(next + here) {
@@ -589,6 +593,50 @@ mod tests {
         let reading = core.read_the_way(world, std::slice::from_ref(&bound), 0);
         let nodes: Vec<&str> = reading.ms.nodes.iter().map(|(n, _)| n.as_str()).collect();
         assert!(nodes.contains(&"M"), "{nodes:?}");
+    }
+
+    /// A robot on its route that does not say how far along it is, standing
+    /// at a node of it, is bound for the nodes after that one: not for the
+    /// node it stands on, which it already adds to as standing, nor for those
+    /// behind it.
+    #[test]
+    fn a_robot_that_does_not_say_how_far_it_is_is_bound_from_where_it_stands() {
+        let at_m = |core: &mut FleetCore, robot: Uuid| {
+            core.spots.insert(
+                robot,
+                crate::fleet_core::Spot {
+                    position: (10.0, 0.0),
+                    node: Some("M".to_owned()),
+                    by: None,
+                },
+            );
+            RobotInput {
+                position: (10.0, 0.0),
+                ..input(robot, 10.0, 0.0, false)
+            }
+        };
+        let robot = Uuid::new_v4();
+        let mut core = core_with_a_way_round();
+        let mut routed = bound_on_a_m_b(&mut core, robot);
+        routed.position = at_m(&mut core, robot).position;
+        let world = core.world.as_ref().expect("a world");
+        let reading = core.read_the_way(world, std::slice::from_ref(&routed), 0);
+        let bound: Vec<&str> = reading.ms.nodes.iter().map(|(n, _)| n.as_str()).collect();
+        assert!(!bound.contains(&"A"), "{bound:?}");
+        assert!(bound.contains(&"B"), "{bound:?}");
+
+        let mut alone = core_with_a_way_round();
+        let standing = at_m(&mut alone, robot);
+        let world = alone.world.as_ref().expect("a world");
+        let at = |nodes: &[(String, u32)]| nodes.iter().find(|(n, _)| n == "M").map(|(_, ms)| *ms);
+        assert_eq!(
+            at(&reading.ms.nodes),
+            at(&alone
+                .read_the_way(world, std::slice::from_ref(&standing), 0)
+                .ms
+                .nodes),
+            "M counted once, as standing"
+        );
     }
 
     /// Each robot adds to the nodes its route has yet to pass, and no place

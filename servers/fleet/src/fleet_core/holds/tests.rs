@@ -1385,12 +1385,12 @@ fn unreadable_orders_stand_until_the_last_is_settled() {
 }
 
 /// A robot driving a move of the fleet's own by releases, the fleet holding
-/// no route for it, has the move routed again under its own id. Only a move
-/// that a whole tick leaves with no route is sent again under a new id,
-/// routed afresh: left as it was, it would stand at the end of what it was
-/// let on with no stall raised.
+/// no route for it, is not routed again where it stands: it drives the route
+/// it was sent, and its release points into that one. A whole tick left with
+/// no route, the move is sent again under a new id, routed afresh: left as it
+/// was, it would stand at the end of what it was let on with no stall raised.
 #[test]
-fn a_move_driven_with_no_route_held_is_routed_or_sent_again() {
+fn a_move_driven_with_no_route_held_is_sent_again() {
     let mut core = core_with_world();
     let robot = Uuid::new_v4();
     let task = Uuid::new_v4();
@@ -1410,20 +1410,16 @@ fn a_move_driven_with_no_route_held_is_routed_or_sent_again() {
         released_until: Some(1),
         ..handed_over(full_fidelity(robot, 0.0), ROUTE_WINDOW_CONTRACT, &[])
     };
-    let mut sent = tick(&mut core, std::slice::from_ref(&driving)).dispatches;
-    sent.extend(tick(&mut core, std::slice::from_ref(&driving)).dispatches);
-    assert_eq!(
-        core.wait_moves[&robot].task, task,
-        "routed under its own id"
+    let first = tick(&mut core, std::slice::from_ref(&driving)).dispatches;
+    assert_eq!(core.wait_moves[&robot].task, task, "not yet sent again");
+    assert!(
+        !core.routes.contains_key(&robot),
+        "not routed where it stands"
     );
-    assert!(core.routes.contains_key(&robot), "routed again");
-    assert!(!sent.iter().any(|d| d.robot_id == robot), "{sent:?}");
+    assert!(!first.iter().any(|d| d.robot_id == robot), "{first:?}");
 
     // Seen with no route on two ticks running, it is sent again.
-    core.routes.remove(&robot);
-    sent = tick(&mut core, std::slice::from_ref(&driving)).dispatches;
-    core.routes.remove(&robot);
-    sent.extend(tick(&mut core, std::slice::from_ref(&driving)).dispatches);
+    let mut sent = tick(&mut core, std::slice::from_ref(&driving)).dispatches;
     sent.extend(tick(&mut core, std::slice::from_ref(&driving)).dispatches);
     let again = core.wait_moves[&robot].task;
     assert_ne!(again, task, "sent again under a new id");
@@ -1494,9 +1490,10 @@ fn a_robot_held_for_want_of_a_route_is_let_go_in_its_last_zone() {
 }
 
 /// A robot that drives by releases, held for want of a route while it was
-/// lost, is resumed once it is routed again and stands within a release:
-/// traffic neither pauses nor resumes such a robot, so no other edge would
-/// let it go. See ADR-103.
+/// lost, has its drive called off once a route can be found, and is resumed
+/// once it answers: traffic neither pauses nor resumes such a robot, so no
+/// other edge would let it go. Its drive then goes out again on a route it
+/// is sent. See ADR-103.
 #[test]
 fn a_robot_driving_by_releases_held_for_want_of_a_route_is_let_go() {
     let robot = Uuid::new_v4();
@@ -1511,17 +1508,50 @@ fn a_robot_driving_by_releases_held_for_want_of_a_route_is_let_go() {
     found.released_until = Some(0);
     found.reported_executing = Some(task);
 
+    let called_off = core.begin_tick(std::slice::from_ref(&found));
+    core.finish_tick();
+    assert!(sent_to(
+        &called_off,
+        robot,
+        &Interrupt::CancelTask { task_id: task }
+    ));
+    assert!(!sent_to(&called_off, robot, &Interrupt::Resume));
+    assert!(core.route_of(robot).is_none(), "not routed where it stands");
+
+    let answered = RobotInput {
+        task_events: vec![probe_fleet_interface::RobotTaskEvent::TaskFailed {
+            door: None,
+            robot_id: robot,
+            task_id: task,
+            error: probe_fleet_interface::CANCELLED.to_owned(),
+            handshake: None,
+            attempt: 0,
+        }],
+        reported_task: None,
+        reported_executing: None,
+        route_next: None,
+        released_until: None,
+        ..found.clone()
+    };
     let mut resumes = 0;
-    for _ in 0..3 {
-        let d = core.begin_tick(std::slice::from_ref(&found));
+    for input in [
+        answered,
+        RobotInput {
+            reported_task: None,
+            reported_executing: None,
+            route_next: None,
+            released_until: None,
+            ..found
+        },
+    ] {
+        let d = core.begin_tick(std::slice::from_ref(&input));
+        core.finish_tick();
         resumes += d
             .interrupts
             .iter()
             .filter(|i| i.robot_id == robot && i.interrupt == Interrupt::Resume)
             .count();
     }
-
-    assert!(core.route_of(robot).is_some(), "routed again");
     assert_eq!(resumes, 1, "resumed once");
     assert!(!core.paused.contains(&robot));
 }
@@ -1534,6 +1564,10 @@ fn a_robot_driving_by_releases_held_for_want_of_a_route_is_let_go() {
 fn a_robot_driving_by_releases_still_held_after_its_resume_is_resumed_again() {
     let robot = Uuid::new_v4();
     let (mut core, task, route) = held_for_want_of_a_route(robot);
+    // Found again with its route kept: taken back as recorded, no call off.
+    core.find_task_mut(task)
+        .unwrap()
+        .record_route(route.clone());
     let mut still = handed_over(
         driving(robot, x_of(&route[0]), task),
         ROUTE_WINDOW_CONTRACT,

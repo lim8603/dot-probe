@@ -1,16 +1,17 @@
 //! Dispatch: planning and attaching a route for allocated work, and what to do when
 //! a robot refuses it.
 
+use super::progress::sends_routeless_move_again;
 use super::{
     Alarm, AlarmCode, AlarmGrade, AlarmOrigin, AlarmRecovery, Allocation, AllocationContext,
-    BTreeMap, ChargeStage, DISPATCH_REFUSED_CODE, DispatchIntent, EquipmentStep, ExecutionPlan,
-    FleetCore, HashMap, HashSet, HeldBack, Interrupt, InterruptIntent, MissingProtocol, Mission,
-    MissionState, NAVIGATE, PORT_PROTOCOL_MISSING_CODE, PlaceEstimates, PlanError, PlanRequest,
-    REFUSAL_ALARM_AFTER_MS, REFUSAL_RETRY_FIRST_MS, REFUSAL_RETRY_MAX_MS, ROBOT_PIO_MISSING_CODE,
-    ROUTE_UNAVAILABLE_CODE, Reach, Refusal, RobotInput, RobotView, SOFTWARE_UPDATE, StepKind,
-    TaskBinding, TaskId, TaskSpec, TaskState, TaskView, TransferDirection, Unworkable,
-    UpdateReadySignal, UpdateWatch, Uuid, WorldContext, alarm_params, drives_by_release,
-    joins_links,
+    BTreeMap, BTreeSet, ChargeStage, DISPATCH_REFUSED_CODE, DispatchIntent, EquipmentStep,
+    ExecutionPlan, FleetCore, HashMap, HashSet, HeldBack, Interrupt, InterruptIntent,
+    MissingProtocol, Mission, MissionState, NAVIGATE, PORT_PROTOCOL_MISSING_CODE, PlaceEstimates,
+    PlanError, PlanRequest, REFUSAL_ALARM_AFTER_MS, REFUSAL_RETRY_FIRST_MS, REFUSAL_RETRY_MAX_MS,
+    ROBOT_PIO_MISSING_CODE, ROUTE_UNAVAILABLE_CODE, Reach, Refusal, RobotInput, RobotView,
+    SOFTWARE_UPDATE, StepKind, TaskBinding, TaskId, TaskSpec, TaskState, TaskView,
+    TransferDirection, Unworkable, UpdateReadySignal, UpdateWatch, Uuid, WorldContext,
+    alarm_params, drives_by_release, joins_links,
 };
 
 /// What planning a task's route came to (see
@@ -44,8 +45,21 @@ impl FleetCore {
     /// drive must always have a route, or traffic neither asks for its zones
     /// nor pauses it. The route recorded on the task, or kept with the fleet's
     /// own move, comes first, because it is the path the robot drives; another
-    /// route of the same length may cross other zones. A drive with none is
-    /// routed again from where the robot stands.
+    /// route of the same length may cross other zones.
+    ///
+    /// A drive with none recorded is not routed again where the robot stands:
+    /// the robot drives the route it was sent, which the fleet no longer knows,
+    /// and its route index and release point into that route. Read into one
+    /// planned anew they would hold other nodes than those ahead of it. Once a
+    /// route from where it stands can be found, work of a mission is called
+    /// off to go out again on a route the robot is sent (see
+    /// [`Self::reroute_answer`]); its answer lets go of any pause the fleet
+    /// holds it in. A move of the fleet's own is left with no route for
+    /// [`Self::watch_lost_moves`] to send again under a new id, where that
+    /// watch sees the robot. A robot already at the drive's end, which may be
+    /// working a port there, is not called off: it has no way left to drive.
+    /// A robot that speaks no route index or release has nothing to misread,
+    /// and is routed where it stands.
     ///
     /// A robot that reports holding still is taken as held by traffic, so a later
     /// grant resumes it; one with no zone left to ask for is let go at once.
@@ -53,8 +67,8 @@ impl FleetCore {
     /// resumed the same way, as it would be after any wait for a zone.
     ///
     /// A robot no route can be found for is paused rather than left driving past
-    /// the traffic gate, and is tried again next tick. Returns the Pauses to send
-    /// and the drives held for want of a route.
+    /// the traffic gate, and is tried again next tick. Returns the Pauses and
+    /// cancels to send and the drives held for want of a route.
     pub(super) fn restore_routes(
         &mut self,
         inputs: &[RobotInput],
@@ -72,7 +86,8 @@ impl FleetCore {
             if self.routes.contains_key(&robot_id) {
                 continue;
             }
-            let drive = if self.task_robot.get(&task_uuid) == Some(&robot_id) {
+            let work = self.task_robot.get(&task_uuid) == Some(&robot_id);
+            let drive = if work {
                 self.driving_task(task_uuid)
             } else {
                 self.own_drive_to_take_back(robot_id, task_uuid)
@@ -80,12 +95,36 @@ impl FleetCore {
             let Some((target, recorded)) = drive else {
                 continue;
             };
-            let route = if recorded.is_empty() {
-                self.plan_from(input, task_uuid, &target)
-            } else {
+            let kept = !recorded.is_empty();
+            let route = if kept {
                 Ok(recorded)
+            } else if self.cancel_out(task_uuid) {
+                continue;
+            } else {
+                self.plan_from(input, task_uuid, &target)
             };
+            let (x, y) = input.position;
+            let at_end = |route: &[String]| {
+                self.world
+                    .as_ref()
+                    .and_then(|world| world.node_at(x, y))
+                    .is_some_and(|at| route.last().is_some_and(|end| end == at))
+            };
+            let sent_again = !kept && drives_by_release(input);
             match route {
+                Ok(ref planned)
+                    if sent_again
+                        && !work
+                        && sends_routeless_move_again(input, task_uuid)
+                        && !at_end(planned) => {}
+                Ok(ref planned) if sent_again && work && !at_end(planned) => {
+                    tracing::warn!(robot = %robot_id, task = %task_uuid, "a restored drive with no route kept is called off to go out again on a route the robot is sent");
+                    self.reroute_cancels.insert(task_uuid, BTreeSet::new());
+                    pauses.push(InterruptIntent {
+                        robot_id,
+                        interrupt: Interrupt::CancelTask { task_id: task_uuid },
+                    });
+                }
                 Ok(route) => {
                     tracing::info!(robot = %robot_id, task = %task_uuid, "route taken back for a robot driving restored work");
                     self.take_route(robot_id, task_uuid, route, input.position);

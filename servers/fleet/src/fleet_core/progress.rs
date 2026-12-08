@@ -361,10 +361,8 @@ impl FleetCore {
             else {
                 continue;
             };
-            let routeless = input.reported_executing == Some(task)
-                && input.released_until.is_some()
-                && drives_by_release(input)
-                && !self.routes.contains_key(&robot);
+            let routeless =
+                sends_routeless_move_again(input, task) && !self.routes.contains_key(&robot);
             if routeless {
                 if self.routeless_moves.get(&robot) == Some(&task) {
                     tracing::warn!(%robot, %task, "the robot drives the fleet's move with no route the fleet holds for it");
@@ -979,6 +977,18 @@ impl FleetCore {
             robot_id: robot.to_string(),
         });
     }
+}
+
+/// Whether [`FleetCore::watch_lost_moves`] sends `task`, a move of the fleet's
+/// own, again once `input`'s robot drives it a whole tick with no route the
+/// fleet holds: a robot heard in full that drives by releases and says how far
+/// it was let on.
+pub(super) fn sends_routeless_move_again(input: &RobotInput, task: Uuid) -> bool {
+    !input.silent
+        && input.capabilities.has(capability::FULL_FIDELITY_STATE)
+        && input.reported_executing == Some(task)
+        && input.released_until.is_some()
+        && drives_by_release(input)
 }
 
 #[cfg(test)]

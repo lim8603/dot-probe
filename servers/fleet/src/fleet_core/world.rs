@@ -1336,7 +1336,10 @@ impl WorldContext {
     }
 
     /// How far off a link a robot standing off every node is on it for
-    /// traffic holds: a node's arrival radius and [`NODE_AT_SLACK_M`] more.
+    /// traffic holds: the graph's default arrival radius and
+    /// [`NODE_AT_SLACK_M`] more, one width for every link. It is not the
+    /// radius of a node at either end, which [`Self::node_at`] reads: a node
+    /// whose own radius is wider holds a robot near it as at the node first.
     pub(super) fn on_link_m(&self) -> f64 {
         self.graph.node_arrival_radius() + NODE_AT_SLACK_M
     }

@@ -1975,7 +1975,7 @@ pub(super) fn cleared(core: &FleetCore, alarm: &str) -> bool {
 }
 
 /// A door's protocol: its middle stage drives through the door.
-fn door_protocol(id: &str, medium: &str) -> PinnedProtocol {
+pub(super) fn door_protocol(id: &str, medium: &str) -> PinnedProtocol {
     let stage = |name: &str, action| probe_world::protocol::Stage {
         name: name.to_owned(),
         expect: Vec::new(),
@@ -1996,7 +1996,7 @@ fn door_protocol(id: &str, medium: &str) -> PinnedProtocol {
 }
 
 /// The port of door `DOOR-1` on `node`, running protocol `door`.
-fn door_port(id: &str, node: &str) -> probe_world::Port {
+pub(super) fn door_port(id: &str, node: &str) -> probe_world::Port {
     let mut port = labelled_port(id, id);
     port.node_id = node.to_owned();
     port.equip_id = Some("DOOR-1".to_owned());

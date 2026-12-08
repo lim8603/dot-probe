@@ -12,7 +12,9 @@ use super::super::tests::{
     task_spec, through_the_ledger, tick, wait_core, with_drive_said, with_serial, with_upstream,
     world_without_a, zone_around_m, zone_band,
 };
-use super::super::tests::{cleared, door_core_sent_to_b, full_fidelity, line_graph, two_way};
+use super::super::tests::{
+    cleared, door_core_sent_to_b, door_port, door_protocol, full_fidelity, line_graph, two_way,
+};
 use super::super::{
     AlarmGrade, Bound, CAPABILITY_MISSING_CODE, CHARGE_HELD_UNFIT_CODE, ContactOffset,
     DEFAULT_TICK_DT_MS, DOORS_CONTRACT, FleetCore, FleetPersistSnapshot, GradeTimes,
@@ -2222,7 +2224,22 @@ fn a_task_failed_in_front_of_a_door_goes_out_again_round_it() {
 #[test]
 fn a_task_failed_at_a_door_with_no_way_round_fails() {
     use probe_fleet_interface::DoorPlace::{Before, Inside};
-    let straight = RouteGraph::from_nodes_and_links(
+    let straight = door_only_graph();
+    for (graph, place, x) in [(straight, Before, 10.0), (door_graph(), Inside, 11.0)] {
+        let (mut core, robot, task) = door_core_sent_to_b(graph);
+        core.begin_tick(&[failed_at_the_door(&robot, task, x, place)]);
+        core.finish_tick();
+        assert_eq!(
+            core.missions()[0].state(),
+            MissionState::Failed,
+            "{place:?}"
+        );
+    }
+}
+
+/// `A` – `D1` – door – `D2` – `B` in a line: the door is the only way to `B`.
+fn door_only_graph() -> RouteGraph {
+    RouteGraph::from_nodes_and_links(
         vec![
             node("A", 0.0, 0.0),
             node("D1", 10.0, 0.0),
@@ -2235,17 +2252,53 @@ fn a_task_failed_at_a_door_with_no_way_round_fails() {
             two_way("DB", "D2", "B"),
         ]
         .concat(),
+    )
+}
+
+/// A robot that reads doors but did not announce fitted the PIO module the
+/// door's protocol speaks over is not sent through the door on its roster's
+/// word: where the door is the only way, its drive is held with the alarm a
+/// drive with no route raises, not sent to stand in front of a door it cannot
+/// open. Once it announces the module, the drive goes out through the door.
+#[test]
+fn a_robot_without_the_doors_pio_fitted_is_held_where_the_door_is_the_only_way() {
+    let graph = door_only_graph();
+    let mut core = FleetCore::new(
+        Box::new(GreedyScheduler::new()),
+        Box::new(AstarRouter::new(graph.clone())),
+        Box::new(BasicTrafficManager::new()),
     );
-    for (graph, place, x) in [(straight, Before, 10.0), (door_graph(), Inside, 11.0)] {
-        let (mut core, robot, task) = door_core_sent_to_b(graph);
-        core.begin_tick(&[failed_at_the_door(&robot, task, x, place)]);
-        core.finish_tick();
-        assert_eq!(
-            core.missions()[0].state(),
-            MissionState::Failed,
-            "{place:?}"
-        );
-    }
+    core.install_world(
+        WorldContext::with_ports(
+            graph,
+            vec![],
+            &[door_port("P-D1", "D1"), door_port("P-D2", "D2")],
+        )
+        .with_protocols(vec![door_protocol("door", "RF")]),
+    );
+    let (mission, task) = nav_mission_to("B");
+    core.submit_mission(mission).unwrap();
+    let mut robot = input(Uuid::new_v4(), 0.0, 0.0, true);
+    robot.capabilities.add(capability::PIO_RF);
+    let mut robot = announcing(robot, "b1");
+    robot.handover.announce.as_mut().unwrap().contract_version = DOORS_CONTRACT;
+
+    let held = core.begin_tick(std::slice::from_ref(&robot));
+    core.finish_tick();
+    assert!(
+        !held.dispatches.iter().any(|d| d.task_uuid == task),
+        "{:?}",
+        held.dispatches
+    );
+    assert!(
+        core.active_alarms()
+            .any(|a| a.code.as_str() == ROUTE_UNAVAILABLE_CODE),
+        "the drive waits with an alarm"
+    );
+
+    robot.handover.announce.as_mut().unwrap().capabilities = vec![capability::PIO_RF.into()];
+    let sent = core.begin_tick(std::slice::from_ref(&robot));
+    assert!(sent.dispatches.iter().any(|d| d.task_uuid == task));
 }
 
 /// With nothing in the way a robot is let go three nodes on at the least,

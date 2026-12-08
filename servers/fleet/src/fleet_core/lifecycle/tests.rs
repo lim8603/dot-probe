@@ -1626,6 +1626,10 @@ fn a_restored_drive_no_route_reaches_is_held_until_one_does() {
 fn a_lost_resume_to_a_robot_driving_by_releases_is_sent_again() {
     let robot = Uuid::new_v4();
     let (mut core, task, route) = held_for_want_of_a_route(robot);
+    // Found again with its route kept: taken back as recorded, no call off.
+    core.find_task_mut(task)
+        .unwrap()
+        .record_route(route.clone());
     let mut found = handed_over(
         driving(robot, x_of(&route[0]), task),
         ROUTE_WINDOW_CONTRACT,

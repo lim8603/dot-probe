@@ -429,23 +429,86 @@ fn a_tick_times_each_part_of_the_traffic_step() {
 }
 
 /// A drive to a node keeps the route planned for it, so a restart takes
-/// back the route the robot drives. A drive routed again from where its
-/// robot stands, with none recorded, takes up a release index past the new
-/// route's end as the whole route, never past it.
+/// back the route the robot drives, its release with it.
 #[test]
-fn a_release_taken_back_never_reaches_past_the_route() {
+fn a_restart_takes_back_the_route_the_robot_drives() {
     let robot = Uuid::new_v4();
     let (mut core, task, route) = restarted_while_driving(robot);
     assert_eq!(route, ["A", "M"]);
     assert_eq!(core.find_task_mut(task).unwrap().route(), route.as_slice());
+    let mut on_the_way = handed_over(driving(robot, 5.0, task), ROUTE_WINDOW_CONTRACT, &[]);
+    on_the_way.route_next = Some(1);
+    on_the_way.released_until = Some(1);
+    on_the_way.reported_executing = Some(task);
+    let decision = core.begin_tick(std::slice::from_ref(&on_the_way));
+    assert_eq!(core.route_of(robot), Some(route.as_slice()));
+    assert_eq!(core.releases.get(&robot).map(|r| r.until), Some(1));
+    assert!(!cancels(&decision, robot), "{:?}", decision.interrupts);
+}
+
+/// A drive restored with no route recorded is not routed again where its
+/// robot stands: the robot drives the route it was sent, which the fleet no
+/// longer knows, and its route index and release point into that one. Read
+/// into a route planned anew they would hold the wrong nodes, so the drive
+/// is called off and goes out again on a route the robot is sent, to the
+/// same robot.
+#[test]
+fn a_drive_restored_with_no_route_recorded_goes_out_again() {
+    let robot = Uuid::new_v4();
+    let (mut core, task, _) = restarted_while_driving(robot);
     core.find_task_mut(task).unwrap().record_route(Vec::new());
     let mut on_the_way = handed_over(driving(robot, 5.0, task), ROUTE_WINDOW_CONTRACT, &[]);
     on_the_way.route_next = Some(1);
     on_the_way.released_until = Some(1);
     on_the_way.reported_executing = Some(task);
-    core.begin_tick(std::slice::from_ref(&on_the_way));
-    assert_eq!(core.route_of(robot), Some(["M".to_owned()].as_slice()));
-    assert_eq!(core.releases.get(&robot).map(|r| r.until), Some(0));
+    let decision = core.begin_tick(std::slice::from_ref(&on_the_way));
+    core.finish_tick();
+    assert!(core.route_of(robot).is_none(), "{:?}", core.route_of(robot));
+    assert!(!core.releases.contains_key(&robot));
+    assert!(sent_to(
+        &decision,
+        robot,
+        &Interrupt::CancelTask { task_id: task }
+    ));
+    let again = core.begin_tick(std::slice::from_ref(&on_the_way));
+    core.finish_tick();
+    assert!(!cancels(&again, robot), "one cancel out at a time");
+
+    let answered = RobotInput {
+        task_events: vec![RobotTaskEvent::TaskFailed {
+            door: None,
+            robot_id: robot,
+            task_id: task,
+            error: probe_fleet_interface::CANCELLED.to_owned(),
+            handshake: None,
+            attempt: 0,
+        }],
+        reported_task: None,
+        reported_executing: None,
+        route_next: None,
+        released_until: None,
+        ..on_the_way.clone()
+    };
+    core.begin_tick(&[answered]);
+    core.finish_tick();
+    let idle = RobotInput {
+        task_events: Vec::new(),
+        available: true,
+        ..on_the_way
+    };
+    let resent = core.begin_tick(&[RobotInput {
+        reported_task: None,
+        reported_executing: None,
+        route_next: None,
+        released_until: None,
+        ..idle
+    }]);
+    let dispatch = resent
+        .dispatches
+        .iter()
+        .find(|d| d.task_uuid == task)
+        .expect("the drive goes out again");
+    assert_eq!(dispatch.robot_id, robot);
 }
 
 /// A robot not yet let drive onto a switched-off link is let drive no
