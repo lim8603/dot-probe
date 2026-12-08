@@ -1610,6 +1610,60 @@ fn a_cancel_taken_after_a_door_keeps_the_robot_from_driving_on_past_it() {
     runtime.block_on(process.shutdown()).unwrap();
 }
 
+/// A path the robot's own emergency stop ended says so: named as dropped, the
+/// fleet would count it as the robot failing its work when it hears of it late.
+#[test]
+fn a_path_ended_by_the_robots_own_emergency_stop_names_it() {
+    use crate::fleet_link::tests::{Offer as _, ready, row, through_doors};
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let _inside = runtime.enter();
+    let (process, _) = process_and_link(Uuid::new_v4(), None, |_| {});
+    runtime
+        .block_on(process.send_command(ControlCommand::Initialize))
+        .unwrap();
+    started(&runtime, &process);
+    let on = row("f1");
+    let mut link = ready(&on);
+    let run = match link.offer(&through_doors(&["B", "C"], &[], &on.0)) {
+        crate::fleet_link::Dispatch::Take(job) => job.run,
+        other => panic!("expected the task taken, got {other:?}"),
+    };
+    let link = Mutex::new(link);
+    let feed = feed_of(&process, Keeps::default());
+    let events = feed.events.resubscribe();
+    let path = Uuid::new_v4();
+    let mut duty = process.async_handle.duty_rx.clone();
+
+    let ended = runtime.block_on(async {
+        process
+            .send_command(ControlCommand::StartNavigation {
+                task_id: path,
+                waypoints: vec![probe_robot::types::Waypoint::new(100.0, 0.0)],
+                released: None,
+            })
+            .await
+            .unwrap();
+        let mut unsettled = None;
+        let watched = super::watch_path(&link, &feed.duty, events, run, path, None, &mut unsettled);
+        let stop = async {
+            duty.wait_for(|d| d.task == Some(path)).await.unwrap();
+            // The watcher sees the path taken up before it goes.
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            process
+                .send_command(ControlCommand::EmergencyStop)
+                .await
+                .unwrap();
+        };
+        let both = async { tokio::join!(watched, stop).0 };
+        tokio::time::timeout(Duration::from_secs(10), both).await
+    });
+    match ended.expect("the path ends") {
+        Err(error) => assert_eq!(error, probe_fleet_interface::EMERGENCY_STOP),
+        Ok(_) => panic!("a stopped path did not complete"),
+    }
+    runtime.block_on(process.shutdown()).unwrap();
+}
+
 /// A seat on `link` and `process`, its client never connected.
 fn seat_of(link: Link, process: &RobotProcess) -> Arc<Seat> {
     seat_on(link, feed_of(process, Keeps::default()))
