@@ -808,3 +808,6 @@ impl HistorySink {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

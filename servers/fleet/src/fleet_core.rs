@@ -2538,7 +2538,6 @@ mod wait_bench;
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::alarms::{to_domain_alarm, utc_offset_text};
     use super::charging::failed_charge_reason;
     use super::*;
     use probe_fleet_interface::{Capabilities, capability};
@@ -2785,185 +2784,6 @@ pub(crate) mod tests {
             .collect()
     }
 
-    /// A robot's alarm keeps the class the robot gave it on its way to the panel,
-    /// and one the robot leaves unsaid is filed under `other`.
-    #[test]
-    fn a_reported_alarm_keeps_its_category() {
-        use probe_fleet_interface::ReportedAlarm;
-        let reported = |category| ReportedAlarm {
-            code: "BMS_OVER_TEMPERATURE".into(),
-            grade: WireAlarmGrade::Emergency,
-            message: "pack too hot".into(),
-            recovery: WireAlarmRecovery::Manual,
-            blocks_work: None,
-            category,
-            params: std::collections::BTreeMap::new(),
-        };
-        let sensor = to_domain_alarm("r1", &reported(Some(WireAlarmCategory::SafetySensor)), 0);
-        assert_eq!(sensor.category.as_deref(), Some("safety_sensor"));
-        assert_eq!(
-            crate::wire::AlarmLive::from_alarm(&sensor)
-                .category
-                .as_deref(),
-            Some("safety_sensor")
-        );
-        let unsaid = to_domain_alarm("r1", &reported(None), 0);
-        assert_eq!(unsaid.category.as_deref(), Some("other"));
-    }
-
-    /// A robot's alarm reaches the panel and its raise event with the params the
-    /// robot gave it. Reported again at the same grade with other params, it
-    /// stands with those and raises no second event.
-    #[test]
-    fn a_reported_alarm_keeps_its_params() {
-        use probe_fleet_interface::ReportedAlarm;
-        let late = |count: &str| ReportedAlarm {
-            code: "RT_TICKS_LATE".into(),
-            grade: WireAlarmGrade::Caution,
-            message: String::new(),
-            recovery: WireAlarmRecovery::Auto,
-            blocks_work: None,
-            category: None,
-            params: std::collections::BTreeMap::from([(
-                "threads".to_owned(),
-                format!("control {count}"),
-            )]),
-        };
-        let mut core = core_with_world();
-        let robot = Uuid::new_v4();
-        let mut report = input(robot, 0.0, 0.0, true);
-        report.reported_alarms = vec![late("3")];
-        core.begin_tick(std::slice::from_ref(&report));
-        let raised = |core: &FleetCore| -> Vec<std::collections::BTreeMap<String, String>> {
-            core.event_log()
-                .events()
-                .iter()
-                .filter_map(|e| match e {
-                    ProbeEvent::AlarmRaised {
-                        alarm_code, params, ..
-                    } if alarm_code == "RT_TICKS_LATE" => Some(params.clone()),
-                    _ => None,
-                })
-                .collect()
-        };
-        assert_eq!(raised(&core).len(), 1);
-        assert_eq!(raised(&core)[0]["threads"], "control 3");
-
-        report.reported_alarms = vec![late("5")];
-        core.begin_tick(std::slice::from_ref(&report));
-        assert_eq!(raised(&core).len(), 1, "no second raise");
-        let standing = core
-            .active_alarms()
-            .find(|a| a.code.as_str() == "RT_TICKS_LATE")
-            .expect("standing");
-        assert_eq!(standing.params["threads"], "control 5");
-    }
-
-    #[test]
-    fn state_mismatch_raises_and_clears_a_control_alarm() {
-        use probe_fleet_interface::ReportedAlarm;
-        let estop = || ReportedAlarm {
-            code: "estop_activated".into(),
-            grade: WireAlarmGrade::Emergency,
-            message: "E-stop".into(),
-            recovery: WireAlarmRecovery::Manual,
-            blocks_work: None,
-            category: None,
-            params: std::collections::BTreeMap::new(),
-        };
-        let mut core = core_with_world();
-        let robot = Uuid::new_v4();
-
-        // A report that breaks the invariant (ADR-055): an active alarm, but the
-        // robot reads healthy (fault = None) — healthy, yet an e-stop alarm.
-        let mut inconsistent = input(robot, 0.0, 0.0, true);
-        inconsistent.reported_alarms = vec![estop()];
-        inconsistent.frame_alarms = vec![estop()];
-        inconsistent.reported_fault = RobotFaultState::None;
-        core.begin_tick(&[inconsistent]);
-
-        assert!(
-            core.active_alarms()
-                .any(|a| a.code.as_str() == MISMATCH_CODE
-                    && a.origin == AlarmOrigin::Control
-                    && a.source == robot.to_string()),
-            "a Control-origin mismatch alarm stands for the robot"
-        );
-        assert!(
-            core.event_log().events().iter().any(|e| matches!(e,
-                ProbeEvent::AlarmRaised { alarm_code, origin, .. }
-                    if alarm_code == MISMATCH_CODE && origin == "Control")),
-            "the AlarmRaised event carries origin = Control"
-        );
-
-        // A self-consistent later report (alarm AND fault together) retires it.
-        let mut consistent = input(robot, 0.0, 0.0, true);
-        consistent.reported_alarms = vec![estop()];
-        consistent.frame_alarms = vec![estop()];
-        consistent.reported_fault = RobotFaultState::EmergencyStop;
-        core.begin_tick(&[consistent]);
-        assert!(
-            !core
-                .active_alarms()
-                .any(|a| a.code.as_str() == MISMATCH_CODE),
-            "the mismatch clears once the report agrees with itself"
-        );
-
-        // An alarm below a stop leaves the robot running, so no fault agrees with it.
-        let mut paused = input(robot, 0.0, 0.0, true);
-        paused.reported_alarms = vec![ReportedAlarm {
-            code: "LOCALIZATION_LOST".into(),
-            grade: WireAlarmGrade::Danger,
-            ..estop()
-        }];
-        paused.frame_alarms = paused.reported_alarms.clone();
-        paused.reported_fault = RobotFaultState::None;
-        core.begin_tick(&[paused]);
-        assert!(
-            !core
-                .active_alarms()
-                .any(|a| a.code.as_str() == MISMATCH_CODE),
-            "a pausing alarm with no fault is consistent"
-        );
-    }
-
-    /// An alarm the fleet holds on after the robot dropped it is not what the
-    /// robot reported with its fault: a robot that clears its e-stop and its
-    /// fault in one report does not read as one that contradicts itself while
-    /// the dropped alarm is held.
-    #[test]
-    fn an_alarm_held_after_the_robot_dropped_it_is_not_a_mismatch() {
-        let estop = ReportedAlarm {
-            code: "estop_activated".into(),
-            grade: WireAlarmGrade::Emergency,
-            message: "E-stop".into(),
-            recovery: WireAlarmRecovery::Manual,
-            blocks_work: None,
-            category: None,
-            params: std::collections::BTreeMap::new(),
-        };
-        let mut core = core_with_world();
-        let robot = Uuid::new_v4();
-
-        let mut stopped = input(robot, 0.0, 0.0, true);
-        stopped.reported_alarms = vec![estop.clone()];
-        stopped.frame_alarms = vec![estop.clone()];
-        stopped.reported_fault = RobotFaultState::EmergencyStop;
-        core.begin_tick(&[stopped]);
-
-        let mut reset = input(robot, 0.0, 0.0, true);
-        reset.reported_alarms = vec![estop];
-        reset.reported_fault = RobotFaultState::None;
-        core.begin_tick(&[reset]);
-
-        assert!(
-            !core
-                .active_alarms()
-                .any(|a| a.code.as_str() == MISMATCH_CODE),
-            "a held alarm is not checked against the fault of a later report"
-        );
-    }
-
     pub(super) fn task_mismatch(core: &FleetCore, robot: Uuid) -> Option<String> {
         core.active_alarms()
             .find(|a| a.code.as_str() == "robot_task_mismatch" && a.source == robot.to_string())
@@ -2977,157 +2797,15 @@ pub(crate) mod tests {
             .any(|i| i.robot_id == robot && i.interrupt == Interrupt::CancelTask { task_id: task })
     }
 
-    /// A robot reporting work the fleet does not hold is for a person: it is not
-    /// taken over and not ignored in silence (ADR-051). The alarm clears once the
-    /// robot no longer reports it.
-    #[test]
-    fn a_robot_on_work_the_fleet_does_not_hold_raises_an_alarm() {
-        let mut core = core_with_world();
-        let robot = Uuid::new_v4();
-        let mut on_it = input(robot, 0.0, 0.0, false);
-        on_it.reported_task = Some(Uuid::new_v4());
-        core.begin_tick(&[on_it]);
-        assert_eq!(task_mismatch(&core, robot).as_deref(), Some("unknown"));
-
-        core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
-        assert_eq!(task_mismatch(&core, robot), None);
-    }
-
-    /// A fleet that restarts holds the work a robot may have taken while the
-    /// robot is only registered again: what stands for it until it reports is
-    /// not a report of being off the work.
-    #[test]
-    fn work_held_across_a_restart_is_not_freed_before_its_robot_reports() {
-        let robot = Uuid::new_v4();
-        let other = Uuid::new_v4();
-        let mut before = core_with_world();
-        let _host = with_upstream(&mut before, "MES-HELD");
-        let task = before
-            .begin_tick(&[input(robot, 0.0, 0.0, true)])
-            .dispatches[0]
-            .task_uuid;
-        before.dispatch_unanswered(task, robot);
-        before.finish_tick();
-
-        let mut core = core_with_world();
-        core.restore(through_the_ledger(&before, &[]));
-        assert_eq!(core.unanswered.get(&task), Some(&robot), "read back");
-        let registered = RobotInput {
-            heard: false,
-            ..input(robot, 0.0, 0.0, false)
-        };
-        let d = core.begin_tick(&[registered, input(other, 0.0, 0.0, true)]);
-        assert!(
-            d.dispatches.iter().all(|d| d.task_uuid != task),
-            "held for it: {:?}",
-            d.dispatches
-        );
-    }
-
-    /// Work held for a robot whose dispatch had no answer stays held for it
-    /// across a restart: the new process waits for that robot to connect and
-    /// settles the work by its first steady report, which comes after the
-    /// dispatch. Not heard within the claim window after the hand-over, the
-    /// robot is taken for gone and the work goes out again.
-    #[test]
-    fn work_held_for_want_of_an_answer_stays_held_across_a_restart() {
-        let robot = Uuid::new_v4();
-        let other = Uuid::new_v4();
-        let mut before = core_with_world();
-        let _host = with_upstream(&mut before, "MES-UNANSWERED");
-        let task = before
-            .begin_tick(&[input(robot, 0.0, 0.0, true)])
-            .dispatches[0]
-            .task_uuid;
-        before.dispatch_unanswered(task, robot);
-        before.finish_tick();
-        let restarted = || {
-            let mut core = core_with_world();
-            core.set_claim_window_ms(1_000);
-            core.restore(through_the_ledger(&before, &[]));
-            core
-        };
-
-        let mut core = restarted();
-        let d = core.begin_tick(&[input(other, 0.0, 0.0, true)]);
-        assert!(
-            d.dispatches.iter().all(|d| d.task_uuid != task),
-            "held while its robot has not connected: {:?}",
-            d.dispatches
-        );
-        core.finish_tick();
-        let d = core.begin_tick(&[input(robot, 0.0, 0.0, true), input(other, 0.0, 0.0, true)]);
-        assert!(
-            d.dispatches.iter().any(|d| d.task_uuid == task),
-            "heard off it after the restart: out again {:?}",
-            d.dispatches
-        );
-
-        let mut core = restarted();
-        tick_n(&mut core, 2, &[input(other, 0.0, 0.0, false)]);
-        assert!(core.unanswered.contains_key(&task), "within the window");
-        core.clock.advance(1_000).unwrap();
-        let d = core.begin_tick(&[input(other, 0.0, 0.0, true)]);
-        assert!(
-            d.dispatches.iter().any(|d| d.task_uuid == task),
-            "its robot never came back: out again {:?}",
-            d.dispatches
-        );
-    }
-
-    /// Work that ended is still known once it leaves memory: a robot reporting
-    /// it later is told to stop, not taken for a stranger.
-    #[test]
-    fn ended_work_is_remembered_after_it_leaves_memory() {
-        let mut core = core_with_world();
-        let (mission, task) = nav_mission_to("B");
-        let mission_uuid = mission.id().as_uuid();
-        core.submit_mission(mission).unwrap();
-        core.cancel_mission(mission_uuid).unwrap();
-        core.retire_finished(&[]);
-        assert_eq!(core.robot_of_task(task), None);
-
-        let robot = Uuid::new_v4();
-        let mut on_it = input(robot, 0.0, 0.0, false);
-        on_it.reported_task = Some(task);
-        let decision = core.begin_tick(&[on_it]);
-        assert!(stop_sent(&decision, robot, task));
-        assert_eq!(task_mismatch(&core, robot), None);
-    }
-
     // ── Robot axis (ADR-068) ────────────────────────────────────────────────
     //
     // Robots are the only kind with no design layer. They reach a solution by
     // **assignment**, not placement, so a robot's `enabled` is the override or
     // nothing, and nothing means available.
 
-    fn off_graph_alarm(core: &FleetCore, robot: Uuid) -> Option<&Alarm> {
+    pub(super) fn off_graph_alarm(core: &FleetCore, robot: Uuid) -> Option<&Alarm> {
         core.active_alarms()
             .find(|a| a.code.as_str() == OFF_GRAPH_CODE && a.source == robot.to_string())
-    }
-
-    /// A robot standing off the route network gets a standing control alarm and
-    /// no work; once its reported position is back, the alarm clears on its own
-    /// and the work that waited goes out.
-    #[test]
-    fn a_robot_off_the_graph_is_alarmed_and_held_until_it_returns() {
-        let mut core = core_with_world();
-        let (mission, _) = nav_mission_to("B");
-        core.submit_mission(mission).unwrap();
-        let robot = Uuid::new_v4();
-
-        // The line world runs along y = 0; 3 m off is past the 1 m default.
-        let decision = core.begin_tick(&[input(robot, 5.0, 3.0, true)]);
-        assert!(decision.dispatches.is_empty(), "no work from off the graph");
-        let alarm = off_graph_alarm(&core, robot).expect("an off-graph alarm stands");
-        assert_eq!(alarm.origin, AlarmOrigin::Control);
-        assert_eq!(alarm.grade, AlarmGrade::Warning);
-
-        // Back on the link itself: half a metre beside it is on the graph, but a
-        // robot there would cross open ground to join the link.
-        let decision = core.begin_tick(&[input(robot, 5.0, 0.05, true)]);
-        assert!(off_graph_alarm(&core, robot).is_none(), "back on the graph");
-        assert_eq!(decision.dispatches.len(), 1, "the waiting work goes out");
     }
 
     pub(super) fn comms_lost_alarm(core: &FleetCore, robot: Uuid) -> Option<&Alarm> {
@@ -3139,93 +2817,6 @@ pub(crate) mod tests {
         let mut quiet = input(robot, 5.0, 0.0, false);
         quiet.silent = true;
         quiet
-    }
-
-    /// A silent robot gets a standing control alarm and no work; heard from
-    /// again, the alarm clears on its own and the waiting work goes out.
-    #[test]
-    fn a_silent_robot_is_alarmed_and_held_until_it_reports_again() {
-        let mut core = core_with_world();
-        let (mission, _) = nav_mission_to("B");
-        core.submit_mission(mission).unwrap();
-        let robot = Uuid::new_v4();
-
-        let decision = core.begin_tick(&[silent(robot)]);
-        assert!(decision.dispatches.is_empty(), "no work for a silent robot");
-        let alarm = comms_lost_alarm(&core, robot).expect("a comms-lost alarm stands");
-        assert_eq!(alarm.origin, AlarmOrigin::Control);
-        assert_eq!(alarm.grade, AlarmGrade::Warning);
-
-        let decision = core.begin_tick(&[input(robot, 5.0, 0.0, true)]);
-        assert!(comms_lost_alarm(&core, robot).is_none(), "heard from again");
-        assert_eq!(decision.dispatches.len(), 1, "the waiting work goes out");
-    }
-
-    /// A robot heard again but not yet steadily keeps its comms alarm and gets
-    /// no work: a link flickering at the threshold would otherwise clear and
-    /// raise the alarm on every report and hand work to a robot about to drop.
-    #[test]
-    fn a_robot_heard_again_keeps_its_alarm_and_gets_no_work_until_it_settles() {
-        let mut core = core_with_world();
-        let (mission, _) = nav_mission_to("B");
-        core.submit_mission(mission).unwrap();
-        let robot = Uuid::new_v4();
-        core.begin_tick(&[silent(robot)]);
-        assert!(comms_lost_alarm(&core, robot).is_some());
-
-        let mut settling = input(robot, 5.0, 0.0, false);
-        settling.settling = true;
-        let decision = core.begin_tick(&[settling]);
-        assert!(
-            comms_lost_alarm(&core, robot).is_some(),
-            "cleared on the first report after the silence"
-        );
-        assert!(decision.dispatches.is_empty(), "work for a settling robot");
-
-        let decision = core.begin_tick(&[input(robot, 5.0, 0.0, true)]);
-        assert!(comms_lost_alarm(&core, robot).is_none(), "heard steadily");
-        assert_eq!(decision.dispatches.len(), 1, "the waiting work goes out");
-    }
-
-    /// A robot silent past the danger threshold while it holds work has its
-    /// alarm turned Danger and keeps the work; one that went silent holding
-    /// nothing stays at Warning however long it is gone.
-    #[test]
-    fn a_robot_silent_past_the_danger_threshold_holding_work_is_alarmed_danger() {
-        let mut core = core_with_world();
-        core.set_comms_danger_after_ms(1_000);
-        let (mission, task) = nav_mission_to("B");
-        core.submit_mission(mission).unwrap();
-        let holder = Uuid::new_v4();
-        let idle = Uuid::new_v4();
-        let decision =
-            core.begin_tick(&[input(holder, 0.0, 0.0, true), input(idle, 5.0, 0.0, false)]);
-        assert_eq!(decision.dispatches.len(), 1, "{decision:?}");
-        core.confirm_dispatch(task, holder);
-        core.finish_tick();
-
-        let ticks = usize::try_from(1_000 / DEFAULT_TICK_DT_MS).expect("a small count");
-        for _ in 0..ticks {
-            core.begin_tick(&[silent(holder), silent(idle)]);
-            core.finish_tick();
-        }
-        let grade = |core: &FleetCore, robot| comms_lost_alarm(core, robot).map(|a| a.grade);
-        assert_eq!(grade(&core, holder), Some(AlarmGrade::Warning), "early");
-
-        core.begin_tick(&[silent(holder), silent(idle)]);
-        core.finish_tick();
-        let alarm = comms_lost_alarm(&core, holder).expect("an alarm stands");
-        assert_eq!(alarm.grade, AlarmGrade::Danger);
-        assert_eq!(
-            alarm.params.get("variant").map(String::as_str),
-            Some("holding")
-        );
-        assert_eq!(
-            grade(&core, idle),
-            Some(AlarmGrade::Warning),
-            "holds nothing"
-        );
-        assert_eq!(core.robot_of_task(task), Some(holder), "the work stays");
     }
 
     /// The timeline notes of `wanted` about `robot`, each by its params. Every one
@@ -3255,7 +2846,7 @@ pub(crate) mod tests {
     }
 
     /// `robot` on `boot`, its frames carrying the refusal `seq` for `reason`.
-    fn refusing(
+    pub(super) fn refusing(
         robot: Uuid,
         boot: &str,
         seq: u32,
@@ -3268,72 +2859,6 @@ pub(crate) mod tests {
             refusal: probe_fleet_interface::SystemResetRefusal { seq, reason },
         }];
         said
-    }
-
-    /// A refused system reset is noted once, with its reason, however many ticks
-    /// see it; another refusal of the boot, or the same count on a later boot, is
-    /// a new one. None stands as an alarm.
-    #[test]
-    fn a_refused_system_reset_is_noted_once_with_its_reason_and_stands_as_no_alarm() {
-        use probe_fleet_interface::SystemResetRefusalReason as Reason;
-        let mut core = core_with_world();
-        let robot = Uuid::new_v4();
-        for _ in 0..2 {
-            core.begin_tick(&[refusing(robot, "b1", 1, Reason::Moving)]);
-            core.finish_tick();
-        }
-        let notes = noted(&core, SYSTEM_RESET_REFUSED_CODE, robot);
-        assert_eq!(notes.len(), 1, "noted once");
-        assert_eq!(notes[0]["variant"], "moving");
-
-        core.begin_tick(&[refusing(robot, "b1", 2, Reason::Unknown)]);
-        core.finish_tick();
-        core.begin_tick(&[refusing(robot, "b2", 1, Reason::NoAgent)]);
-        core.finish_tick();
-        let variants: Vec<String> = noted(&core, SYSTEM_RESET_REFUSED_CODE, robot)
-            .into_iter()
-            .map(|mut params| params.remove("variant").unwrap_or_default())
-            .collect();
-        assert_eq!(variants, ["moving", "unknown", "no_agent"]);
-        assert!(
-            !core
-                .active_alarms()
-                .any(|a| a.code.as_str() == SYSTEM_RESET_REFUSED_CODE),
-            "no alarm stands"
-        );
-    }
-
-    /// A system reset the robot took is noted once per boot however many frames
-    /// carry its ending, and again for a later boot's. None stands as an alarm.
-    #[test]
-    fn a_system_reset_is_noted_once_per_boot() {
-        let mut core = core_with_world();
-        let robot = Uuid::new_v4();
-        let on = |boot: &str, ending: bool| {
-            let mut said = input(robot, 5.0, 0.0, true);
-            said.handover.report.boot_id = Some(boot.to_owned());
-            said.ending_for_system_reset = ending;
-            said
-        };
-        core.begin_tick(&[on("b1", false)]);
-        core.finish_tick();
-        assert!(noted(&core, SYSTEM_RESET_CODE, robot).is_empty());
-        for _ in 0..3 {
-            core.begin_tick(&[on("b1", true)]);
-            core.finish_tick();
-        }
-        assert_eq!(noted(&core, SYSTEM_RESET_CODE, robot).len(), 1, "once");
-        core.begin_tick(&[on("b2", false)]);
-        core.finish_tick();
-        core.begin_tick(&[on("b2", true)]);
-        core.finish_tick();
-        assert_eq!(noted(&core, SYSTEM_RESET_CODE, robot).len(), 2, "per boot");
-        assert!(
-            !core
-                .active_alarms()
-                .any(|a| a.code.as_str() == SYSTEM_RESET_CODE),
-            "no alarm stands"
-        );
     }
 
     /// A robot silent after its last report said it took a system reset keeps
@@ -4057,36 +3582,6 @@ pub(crate) mod tests {
         );
         assert!(!stands_in(&zone, (22.5, 17.0), 0.3));
         assert!(!stands_in(&zone, (32.0, 7.0), 0.6));
-    }
-
-    /// A tripped robot is given no work, so an alarm stands on it while the
-    /// breaker holds and comes down once it is cleared. A silent robot's stays
-    /// as it was: the fleet knows nothing new of it.
-    #[test]
-    fn a_tripped_robot_has_an_alarm_standing_until_its_breaker_clears() {
-        let mut core = core_with_world();
-        let robot = Uuid::new_v4();
-        let on = |core: &FleetCore| {
-            core.active_alarms()
-                .any(|a| a.code.as_str() == BREAKER_TRIPPED_CODE && a.source == robot.to_string())
-        };
-
-        core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
-        assert!(!on(&core));
-
-        let mut tripped = input(robot, 0.0, 0.0, false);
-        tripped.tripped = true;
-        core.begin_tick(&[tripped.clone()]);
-        assert!(on(&core));
-
-        let mut quiet = tripped;
-        quiet.tripped = false;
-        quiet.silent = true;
-        core.begin_tick(&[quiet]);
-        assert!(on(&core));
-
-        core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
-        assert!(!on(&core));
     }
 
     // ── World swap by reservation (ADR-039 Amendment 4) ─────────────────────
@@ -11216,7 +10711,7 @@ pub(crate) mod tests {
         (after, task)
     }
 
-    fn tick_n(core: &mut FleetCore, n: usize, inputs: &[RobotInput]) {
+    pub(super) fn tick_n(core: &mut FleetCore, n: usize, inputs: &[RobotInput]) {
         for _ in 0..n {
             core.begin_tick(inputs);
             core.finish_tick();
@@ -12555,43 +12050,6 @@ pub(crate) mod tests {
         r
     }
 
-    /// A clock past the error tolerance is reported once a second frame agrees,
-    /// at the level both reach, and clears with a frame inside the tolerance.
-    /// It does not hold the robot back at once: a frame held up on its way reads
-    /// as that far off, and Solution resyncs a host that is.
-    #[test]
-    fn a_robot_whose_clock_is_off_is_reported_and_keeps_taking_work_at_first() {
-        let mut core = core_with_world();
-        let (mission, task) = nav_mission_to("M");
-        core.submit_mission(mission).unwrap();
-        let robot = Uuid::new_v4();
-
-        let first = core.begin_tick(&[clocked(robot, 10_000, 6_000)]);
-        core.finish_tick();
-        assert_eq!(first.dispatches.len(), 1, "not yet held back");
-        assert_eq!(first.dispatches[0].task_uuid, task);
-        assert!(
-            standing(&core, CLOCK_OFF_CODE, robot).is_none(),
-            "one frame"
-        );
-
-        core.begin_tick(&[clocked(robot, 11_000, 6_000)]);
-        core.finish_tick();
-        let alarm = standing(&core, CLOCK_OFF_CODE, robot).expect("two frames");
-        assert_eq!(alarm.grade, AlarmGrade::Warning);
-        assert_eq!(alarm.params["variant"], "error");
-        assert_eq!(alarm.params["offset_ms"], "6000");
-
-        core.begin_tick(&[clocked(robot, 12_000, -2_000)]);
-        core.finish_tick();
-        let alarm = standing(&core, CLOCK_OFF_CODE, robot).expect("still off");
-        assert_eq!(alarm.grade, AlarmGrade::Caution);
-        assert_eq!(alarm.params["variant"], "warn");
-
-        core.begin_tick(&[clocked(robot, 13_000, 0)]);
-        assert!(standing(&core, CLOCK_OFF_CODE, robot).is_none());
-    }
-
     /// A clock past the error tolerance for the whole hold, which Solution's
     /// resync did not set right, holds the robot back from new work until a
     /// frame inside the tolerance comes.
@@ -12618,25 +12076,6 @@ pub(crate) mod tests {
         core.finish_tick();
         assert_eq!(set_right.dispatches.len(), 1, "inside the tolerance");
         assert_eq!(set_right.dispatches[0].task_uuid, task);
-    }
-
-    /// One frame that waited on its way raises nothing: the next one, on time,
-    /// says the clock is right.
-    #[test]
-    fn one_late_frame_raises_no_clock_alarm() {
-        let mut core = core_with_world();
-        let robot = Uuid::new_v4();
-        core.begin_tick(&[clocked(robot, 10_000, -1_500)]);
-        core.finish_tick();
-        core.begin_tick(&[clocked(robot, 11_000, 20)]);
-        core.finish_tick();
-        assert!(standing(&core, CLOCK_OFF_CODE, robot).is_none());
-        core.begin_tick(&[clocked(robot, 12_000, -1_500)]);
-        core.finish_tick();
-        assert!(
-            standing(&core, CLOCK_OFF_CODE, robot).is_none(),
-            "a late frame after one on time"
-        );
     }
 
     /// A robot's missing fitted capability stays alarmed through a world swap:
@@ -13066,14 +12505,6 @@ pub(crate) mod tests {
         assert!(decision.dispatches.iter().all(|d| d.robot_id == front));
     }
 
-    /// `+09:00` for nine hours east, `-03:30` for three and a half west.
-    #[test]
-    fn utc_offsets_read_as_a_person_writes_them() {
-        assert_eq!(utc_offset_text(32_400), "+09:00");
-        assert_eq!(utc_offset_text(-12_600), "-03:30");
-        assert_eq!(utc_offset_text(0), "+00:00");
-    }
-
     /// A copy of the failure that ended a robot's earlier task, landing while the
     /// robot drives another, leaves the work under way, its route and its traffic
     /// state as they are.
@@ -13219,50 +12650,6 @@ pub(crate) mod tests {
                 .any(|e| matches!(e, ProbeEvent::TaskFailed { .. })),
             "a cancel to keep off a switched-off link is no failure"
         );
-    }
-
-    /// A robot too near a switched-off link's start to stop short of it drives
-    /// on: nothing is cancelled, and its passing is noted once.
-    #[test]
-    fn a_robot_too_near_a_switched_off_link_drives_on_and_it_is_noted_once() {
-        let mut core = detour_core();
-        let robot = Uuid::new_v4();
-        let task = driving_to_c(&mut core, robot, &input(robot, 0.0, 0.0, true));
-        core.take_events();
-        // Heading for B, 0.3 m short of it at 1 m/s.
-        let near = RobotInput {
-            route_next: Some(2),
-            reported_executing: Some(task),
-            drive: crate::drive_shadow::DriveNow {
-                speed: 1.0,
-                decel: Some(0.5),
-                ..crate::drive_shadow::DriveNow::default()
-            },
-            ..input(robot, 19.7, 0.0, false)
-        };
-        core.set_overrides(Overrides::from_wire([("link", "BC", false)]));
-        for _ in 0..2 {
-            let decision = core.begin_tick(std::slice::from_ref(&near));
-            assert!(!cancels(&decision, robot), "{:?}", decision.interrupts);
-            core.finish_tick();
-        }
-        let noted = core
-            .take_events()
-            .iter()
-            .filter(|e| {
-                matches!(e, ProbeEvent::AlarmRaised { alarm_code, standing: false, .. }
-                    if alarm_code == SWITCHED_OFF_PASSED_CODE)
-            })
-            .count();
-        assert_eq!(noted, 1);
-
-        // Standing still at B, it has not set off on B → C: it is turned.
-        let standing = RobotInput {
-            route_next: Some(3),
-            ..input(robot, 20.0, 0.0, false)
-        };
-        let decision = core.begin_tick(std::slice::from_ref(&standing));
-        assert!(cancels(&decision, robot), "{:?}", decision.interrupts);
     }
 
     /// A robot let drive no further than the node before a switched-off link
@@ -14306,30 +13693,6 @@ pub(crate) mod tests {
         core2.restore(through_the_ledger(&core1, &[]));
         core2.begin_tick(&[input(carrier, 20.0, 0.0, true)]);
         assert!(order_alarm_on(&core2, order_alarm::HELD_CODE, mission).is_some());
-    }
-
-    /// A fleet condition stands until it is cleared; a one-off fleet fact is
-    /// noted and stands as nothing.
-    #[test]
-    fn a_fleet_condition_stands_and_a_fleet_fact_is_only_noted() {
-        let mut core = core_with_world();
-        core.stand_fleet_alarm(
-            "fleet_standby_lost",
-            Some(("m".to_owned(), BTreeMap::new())),
-        );
-        assert!(
-            core.active_alarms()
-                .any(|a| a.code.as_str() == "fleet_standby_lost")
-        );
-        core.stand_fleet_alarm("fleet_standby_lost", None);
-        assert_eq!(core.active_alarms().count(), 0);
-        assert!(cleared(&core, "fleet_standby_lost"));
-
-        core.note_fleet_event("fleet_unclean_stop", "m".to_owned(), BTreeMap::new());
-        assert_eq!(core.active_alarms().count(), 0);
-        assert!(core.event_log().events().iter().any(|e| matches!(e,
-            ProbeEvent::AlarmRaised { alarm_code, standing: false, .. }
-                if alarm_code == "fleet_unclean_stop")));
     }
 
     /// A door's protocol: its middle stage drives through the door.
