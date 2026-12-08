@@ -155,3 +155,30 @@
 - 커밋마다 확인 = fmt · clippy 둘(`-D warnings` · `--all-features`) · 관제 스위트 1,454 통과 0 실패 · 공개 항목 258 개 같음(재내보내기 `pub use intake::unreadable_orders_alarm` 하나 = 옮긴 `pub` 자유 함수의 경로 유지) · 옮긴 본문 글자 대조(도구 안 · 실패 0).
 - `pub(super)` = fleet_core 아래 350 개(분리 전 루트 9 개). 시험이 루트에 남아 있어 시험만 부르는 메서드도 열려 있다 → S2 끝에 `fleet_core_split.py tighten 092621d3` 로 좁힌다.
 - 도구가 만난 함정 13 가지와 고침 = 세션 로그 #542 「S1 진행」(모두 가져올 이름 계산 쪽 · 공개 `pub` 자유 함수 = 루트 재내보내기 · 트레이트 impl 메서드는 넓히지 않음 · 가져오기 정리의 시험 빌드 = `--lib --profile test`).
+
+### 6.7 S3 조사 (#542 밤 · 분석 에이전트 셋 · 기준 `8e561121` · 코드 읽기와 이름 검색만 · 빌드 · 시험은 안 돌림)
+
+결론 = 나누고 나니 **같은 규칙을 두 벌 이상 들고 있다가 이미 한쪽이 다르게 움직이는 자리**가 보인다. 아래 A 는 고치면 동작이 바뀌므로 시험부터 쓰는 고침 조각으로, B · C · D 는 동작 불변 정리로 나눈다. 「확인」 = 코드 경로를 따라감 · 「추정」 = 영향 판단(실행 안 함).
+
+**A. 동작이 이미 갈라진 자리 (고침 조각 후보 · 시험 먼저)**
+
+| # | 자리 | 무엇이 갈렸나 | 원칙 |
+|---|---|---|---|
+| A1 | `traffic.rs` `nodes_held_ahead` · `shadow.rs` `hold_shadowed` · `congestion.rs` `read_the_way` | 로봇이 보고한 `route_next` 는 보고한 태스크가 이 경로의 태스크일 때만 믿는다 — `route_progress` · `field_ahead` · `speed_cap` 셋은 지키고 이 셋은 안 지킨다(확인). 새 경로를 받은 직후 옛 태스크를 보고하는 로봇에서 잡는 노드 · 그림자가 어긋난다(추정) | 안전 |
+| A2 | `holds.rs` `close_withdrawn_or_overdue` | 보류 주문을 사람이 정산하면 철회 = `OrderCancelled` · 기한 초과 = `OrderFailed`/`DEADLINE` 사건이 남지 않는다 — `withdraw_order` · `expire_overdue_orders` 는 남긴다(확인) | 오더 기록 |
+| A3 | `interrupts.rs` `cancel_mission` · `lifecycle.rs` `drop_missions_the_world_lost` | 보류된 임무를 거르지 않는다 → 임무는 취소되고 `held` 항목이 남아 로봇을 묶는다(확인 · 영향 추정). 나머지 호출자 넷은 각자 거른다 | 무언정지 |
+| A4 | `charging.rs` 충전기 완료 · `allocation.rs` 일하러 풀어 줌 | SoC 급상승 알람(`soc_jumps`)이 관제가 목표 도달로 끝낸 충전에서만 내려가고 충전기가 알린 완료로는 안 내려간다(확인 · 계약 = 「다음 목표 충전에서 해제」) | 알람 |
+| A5 | `charge_watch.rs` `charge_waiting_alarm` · `allocation.rs` `call_back_from_wait` | 충전 필요 판정 7 벌 — 충전기 없는 현장에서 60 s 뒤 `no_free_charger` 알람(확인) · 대기 중 호출이 충전 재시도 대기를 안 봐 불러 놓고 세울 수 있다(추정) | 알람 · 무언정지 |
+| A6 | `dispatch.rs` `pio_missing` | PIO 보유를 명단으로만 본다 — 충전 · 일반 배정은 부팅 때 알린 능력(`usable_capabilities` · ADR-088)을 본다(확인) | 안전 |
+| A7 | `charging.rs` 차단기 트립 경로 | 충전 사이클 정리 여섯 벌 중 이것만 `note_ended_tasks` 가 없다 → 늦게 온 충전 작업 보고를 「unknown」으로 읽는다(추정) | — |
+| A8 | `sw_update.rs` `complete_software_update` | 태스크 완료 기록 네 벌 중 이것만 `TaskStarted` 를 먼저 남기지 않는다(확인) | 기록 |
+| A9 | 태스크별 부속 표 | `failure_causes` 는 비임무 태스크 실패에도 넣고 지우는 곳이 하나뿐(영구 누수 · 확인) · `end_unclaimed_mission` · `stop_mission` 이 `reroutes` · `door_detours` · 취소 표를 안 지움 → 재개된 임무가 옛 우회를 물려받을 수 있다(추정) | — |
+| A10 | `world.rs` `dock_entry` ↔ `yield_nodes` | 도크 입구를 설계 그래프 · 지금 그래프로 따로 찾는다 → 오버라이드로 진입 링크가 꺼지면 둘이 갈린다(추정) | — |
+| A11 | `holds.rs` `end_settled_mission` | 정산으로 「배달함」 끝난 임무는 `mission_successes`(차단기 해제 근거)에 안 들어간다 — 의도인지 미확인 | — |
+| A12 | `world.rs` `on_link_m` ↔ `node_at` | 도착 반경을 그래프 기본값 · 노드별 값으로 따로 쓴다 — 의도 확인 뒤 맞추거나 주석 고침 | — |
+
+**B. 동작 불변 정리 (중복 합치기)** — 교통: 「남이 지키는 노드」 복사본(`parking` ↔ `charging::keeps`) · 서 있어도 되는 노드 필터 네 벌 · 정지 거리 공식 두 벌(`drive_shadow::reach_m`) · 경로 구간 모양 다섯 벌 · 태스크 다시 내보내기 네 벌 · 알람 배관을 `stand_alarm` 없이 쓴 곳 열둘 · 로봇 표시 이름 세 벌. 주문: 「(로봇, 태스크) → `CancelTask`」 네 벌 · `cancel_mission` = `withdraw_mission` 본문 같음 · `release_mission` ↔ `release_cancelled_mission` · 상류 주문 → 주문 객체 복제 · 임무 능력 계산 두 벌. 충전: 충전 풀어 주기 순서 세 벌 · 충전기 서는 자리 계산 다섯 벌 · 능력 맞음 판정 네 벌(포트 `can_perform` 과 겹침) · `drives_task` = `is_own_task` 재구현 · 픽/드롭 → 이송 방향 세 벌 · `still_held` 인라인 재구현.
+**C. 죽은 코드** — `FleetCore::evaluate_traffic` + `FleetServer::evaluate_traffic`(저장소 전체 호출 0) · `FleetCore::with_host`(호출 0). 시험만 쓰는 `pub` 빌더(`with_charger` · `with_energy_policy` · `charger_count` · `set_wall_clock`) — `set_wall_clock` 의 문서 줄이 `wall_ms` 위에 잘못 붙어 있다.
+**D. 배치가 어색한 함수 스물하나** — 예: `KeepOut::of`(doors → world) · `judge_long_waits`(stalls → lifecycle) · 자기 이동 묶음(interrupts → parking) · `release_charging_for_work`(allocation → charging) · `settle_unreadable`(holds → intake) · `judge_behind_idle`(parking → dispatch). 전체 목록 = 세션 로그 #542.
+
+**다음 고침 조각 권고** = ① A1 · A6(안전 · 교통과 PIO) ② A2 · A3 · A9(오더 기록과 보류 정리 · 공통 `finish_mission` · 취소 루프 하나로) ③ A4 · A5 · A7(충전 알람 · 판정 한 곳으로). 각 조각 = 빨간 시험 → 한 규칙 한 함수로 → 나머지 호출자. B · C · D 는 그 조각이 닿는 파일에서 함께. 이 몫은 새 Task 로 올릴지 Master 에게 묻는다(TASK-244 는 동작 불변 범위).

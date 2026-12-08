@@ -27,8 +27,11 @@ SUBDIR = ROOT / "servers/fleet/src/fleet_core"
 TASK = ROOT / ".cowork/04_implementation/tasks/TASK-244.md"
 
 
-def mask(text):
-    """Blanks out comments and string/char literal contents, keeping newlines and offsets."""
+def mask(text, strings=None):
+    """Blanks out comments and string/char literal contents, keeping newlines and offsets.
+
+    When `strings` is a list, each string literal's (start, end) offsets are added to it.
+    """
     out, i, n = [], 0, len(text)
     while i < n:
         c, nx = text[i], text[i + 1: i + 2]
@@ -56,12 +59,16 @@ def mask(text):
             j = text.find(end, i + len(m.group(0)))
             j = n if j < 0 else j + len(end)
             out.append(re.sub(r"[^\n]", " ", text[i:j]))
+            if strings is not None:
+                strings.append((i, j))
             i = j
         elif c == '"':
             j = i + 1
             while j < n and text[j] != '"':
                 j += 2 if text[j] == "\\" else 1
             out.append('"' + re.sub(r"[^\n]", " ", text[i + 1:j]) + '"')
+            if strings is not None:
+                strings.append((i, j + 1))
             i = j + 1
         elif c == "'" and (m := re.match(r"'(\\.[^']*|[^'\\])'", text[i:i + 12])):
             out.append(" " * len(m.group(0)))
@@ -482,16 +489,24 @@ ITEM = re.compile(r"^\s*(pub(\([^)]*\))?\s+)?(struct|enum|const|static|type|trai
 
 def string_lines(text):
     """Returns the 0-based lines that begin inside a string literal: dedenting them would change it."""
-    inside, raw, m = set(), text, mask(text)
-    line, in_str = 0, False
-    for a, b in zip(raw, m):
-        if a == "\n":
-            line += 1
-            if in_str:
-                inside.add(line)
-        elif a == '"' and b == '"':
-            in_str = not in_str
+    # The literals' own offsets, plain and raw alike: a raw string is masked whole,
+    # quotes included, so its quotes cannot be read back off the mask.
+    spans = []
+    mask(text, spans)
+    inside = set()
+    for start, end in spans:
+        first = text.count("\n", 0, start)
+        for k in range(first + 1, first + 1 + text.count("\n", start, end)):
+            inside.add(k)
     return inside
+
+
+def self_test():
+    """Checks the string guard on plain, escaped and raw literals spanning lines."""
+    sample = 'let a = "one\n    two";\nlet b = r#"x\n    "y"\n    z"#;\nlet c = "\\"q\\"";\n    tail();\n'
+    got = string_lines(sample)
+    assert got == {1, 3, 4}, got
+    print("self-test ok")
 
 
 def tests_block(lines, m):
@@ -833,5 +848,7 @@ if __name__ == "__main__":
         tighten(sys.argv[2])
     elif len(sys.argv) >= 2 and sys.argv[1] == "tests-file":
         tests_file()
+    elif len(sys.argv) >= 2 and sys.argv[1] == "self-test":
+        self_test()
     else:
         main()
