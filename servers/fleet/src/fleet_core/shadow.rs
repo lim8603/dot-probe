@@ -207,7 +207,7 @@ impl FleetCore {
                 });
             }
             let route = self.routes.get(robot);
-            let wait = input.route_next.and_then(|next| {
+            let wait = self.said_next(input).and_then(|next| {
                 let route = route?;
                 let link = (
                     route.get(next.checked_sub(1)?)?.clone(),
@@ -340,3 +340,6 @@ pub(super) fn stopping_way_by(speed: f64, decel: f64) -> f64 {
     let late_s = RELEASE_LATENCY_MS as f64 / 1_000.0;
     speed * speed / (2.0 * decel) + speed * late_s
 }
+
+#[cfg(test)]
+mod tests;

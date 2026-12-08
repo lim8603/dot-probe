@@ -533,7 +533,8 @@ impl FleetCore {
 
     /// The PIO module `allocation`'s robot lacks for its task: a pick or drop at
     /// a port whose protocol the robot runs, against the world in force. `None`
-    /// when the robot carries it or the task needs none.
+    /// when the robot carries it, by what it may use now (see ADR-088), or the
+    /// task needs none.
     ///
     /// Admission and the first allocation already ask for the module, but only
     /// of the world in force then; a robot bound to the mission is not asked
@@ -548,7 +549,7 @@ impl FleetCore {
         }
         let pio = world.pio_capability_of(task.target()?)?;
         let robot = inputs.iter().find(|i| i.robot_id == allocation.robot_id)?;
-        (!robot.capabilities.has(pio)).then_some(pio)
+        (!self.usable_capabilities(robot).has(pio)).then_some(pio)
     }
 
     /// The tasks held after this tick: those `held` now, and those held before

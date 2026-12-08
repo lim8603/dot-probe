@@ -260,9 +260,11 @@ impl FleetCore {
                     }
                 }
             }
-            // The nodes it has yet to reach: the one it drives to and on. One
-            // yet to set off stands on the first, and already adds to it.
-            if let (Some(route), Some(next)) = (self.routes.get(&robot), input.route_next) {
+            // The nodes it has yet to reach: the one it drives to and on, or
+            // the whole route where its word does not say. One yet to set off
+            // stands on the first, and already adds to it.
+            if let Some(route) = self.routes.get(&robot) {
+                let next = self.said_next(input).unwrap_or(0);
                 let here =
                     usize::from(node.is_some() && route.get(next).map(String::as_str) == node);
                 for node in route.iter().skip(next + here) {
@@ -562,6 +564,33 @@ mod tests {
         );
     }
 
+    /// A robot standing at `A` on a task routed `A` -> `M` -> `B`, reporting
+    /// that task.
+    fn bound_on_a_m_b(core: &mut FleetCore, robot: Uuid) -> RobotInput {
+        let task = Uuid::new_v4();
+        let route = ["A", "M", "B"].map(str::to_owned).to_vec();
+        core.take_route(robot, task, route, (0.0, 0.0));
+        RobotInput {
+            reported_executing: Some(task),
+            ..input(robot, 0.0, 0.0, false)
+        }
+    }
+
+    /// A robot still reporting another task than its route's is bound for the
+    /// whole route: the index it gives points into that other task's route.
+    #[test]
+    fn a_robot_reporting_another_task_is_bound_for_its_whole_route() {
+        let mut core = core_with_a_way_round();
+        let mut bound = bound_on_a_m_b(&mut core, Uuid::new_v4());
+        bound.reported_executing = Some(Uuid::new_v4());
+        bound.route_next = Some(2);
+        bound.drive.speed = 1.0;
+        let world = core.world.as_ref().expect("a world");
+        let reading = core.read_the_way(world, std::slice::from_ref(&bound), 0);
+        let nodes: Vec<&str> = reading.ms.nodes.iter().map(|(n, _)| n.as_str()).collect();
+        assert!(nodes.contains(&"M"), "{nodes:?}");
+    }
+
     /// Each robot adds to the nodes its route has yet to pass, and no place
     /// adds more than the cap.
     #[test]
@@ -569,18 +598,12 @@ mod tests {
         let mut core = core_with_a_way_round();
         let mut bound: Vec<RobotInput> = (0..3)
             .map(|_| {
-                let mut robot = input(Uuid::new_v4(), 0.0, 0.0, false);
+                let mut robot = bound_on_a_m_b(&mut core, Uuid::new_v4());
                 robot.route_next = Some(1);
                 robot.drive.speed = 1.0;
                 robot
             })
             .collect();
-        for robot in &bound {
-            core.routes.insert(
-                robot.robot_id,
-                vec!["A".to_owned(), "M".to_owned(), "B".to_owned()],
-            );
-        }
         let world = core.world.as_ref().expect("a world");
         let reading = core.read_the_way(world, &bound, 0);
         assert_eq!(
@@ -608,12 +631,8 @@ mod tests {
     #[test]
     fn a_robot_yet_to_set_off_is_not_also_bound_for_the_node_it_stands_on() {
         let mut core = core_with_a_way_round();
-        let mut setting_off = input(Uuid::new_v4(), 0.0, 0.0, false);
+        let mut setting_off = bound_on_a_m_b(&mut core, Uuid::new_v4());
         setting_off.route_next = Some(0);
-        core.routes.insert(
-            setting_off.robot_id,
-            vec!["A".to_owned(), "M".to_owned(), "B".to_owned()],
-        );
         core.spots.insert(
             setting_off.robot_id,
             crate::fleet_core::Spot {

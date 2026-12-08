@@ -13,6 +13,11 @@ fn a_robot_passes_doors_from_the_contract_that_reads_them() {
     let mut robot = announcing(robot, "b1");
     assert!(Reach::of(&robot).door_pios.is_empty(), "contract 2");
     robot.handover.announce.as_mut().unwrap().contract_version = DOORS_CONTRACT;
+    assert!(
+        Reach::of(&robot).door_pios.is_empty(),
+        "the module on its roster, not announced fitted"
+    );
+    robot.handover.announce.as_mut().unwrap().capabilities = vec![capability::PIO_RF.into()];
     assert_eq!(Reach::of(&robot).door_pios, vec![capability::PIO_RF]);
 }
 

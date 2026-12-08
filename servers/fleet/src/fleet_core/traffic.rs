@@ -679,8 +679,7 @@ impl FleetCore {
                 .then(|| self.unheard_ways.get(&robot))
                 .flatten()
             {
-                let from = input
-                    .route_next
+                let from = said_next_for(input, way.task)
                     .map_or(0, |next| next.saturating_sub(1))
                     .min(way.until);
                 holds.take_route(&way.route, from, way.until, robot, &world.lanes);
@@ -799,7 +798,9 @@ impl FleetCore {
             .get(&input.robot_id)
             .filter(|_| drives_by_release(input));
         if let (Some(route), Some(release)) = (route, release) {
-            let from = input.route_next.map_or(0, |next| next.saturating_sub(1));
+            let from = self
+                .said_next(input)
+                .map_or(0, |next| next.saturating_sub(1));
             held.extend(route.iter().take(release.until + 1).skip(from).cloned());
         }
         held
@@ -1183,6 +1184,13 @@ impl FleetCore {
         self.clear_route(robot_id);
     }
 
+    /// The index in its route of the node `input`'s robot drives to next, by
+    /// its own word (see [`said_next_for`]); `None` for a robot with no route.
+    pub(super) fn said_next(&self, input: &RobotInput) -> Option<usize> {
+        let head = self.route_heads.get(&input.robot_id)?;
+        said_next_for(input, head.task)
+    }
+
     /// Store `route` as the one `robot_id` drives for `task`, given to it where
     /// it stands at `from`.
     pub(super) fn take_route(
@@ -1221,9 +1229,7 @@ impl FleetCore {
         let Some(head) = self.route_heads.get_mut(&input.robot_id) else {
             return Some(RouteProgress::Unsaid { approaching: false });
         };
-        if let Some(next) = input.route_next
-            && input.reported_executing == Some(head.task)
-        {
+        if let Some(next) = said_next_for(input, head.task) {
             return Some(RouteProgress::Next(next));
         }
         if !head.past_first {
@@ -1300,6 +1306,16 @@ impl FleetCore {
         }
         self.last_grant.remove(&robot_id);
     }
+}
+
+/// The index of the node `input`'s robot says it drives to next, in the route
+/// of `task`. Its word counts only while it reports `task`: a robot still
+/// reporting another task gives an index into that task's route, and read
+/// into this one it would point anywhere.
+pub(super) fn said_next_for(input: &RobotInput, task: Uuid) -> Option<usize> {
+    input
+        .route_next
+        .filter(|_| input.reported_executing == Some(task))
 }
 
 /// Whether `input`'s robot drives a route only as far as released

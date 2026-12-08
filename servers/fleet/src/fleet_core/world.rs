@@ -1588,22 +1588,22 @@ impl Reach {
 
     /// What `input`'s robot may take. A robot passes a door when it reads the
     /// doors on its route ([`DOORS_CONTRACT`]) and carries the PIO module the
-    /// door's protocol speaks over; one that has not announced itself is taken
-    /// to read none.
+    /// door's protocol speaks over: on its roster and announced fitted at its
+    /// boot, as for any work (see ADR-088). One that has not announced itself
+    /// is taken to read none.
     #[must_use]
     pub fn of(input: &RobotInput) -> Self {
-        let reads_doors = input
-            .handover
-            .announce
-            .as_ref()
-            .is_some_and(|announce| announce.contract_version >= DOORS_CONTRACT);
-        let door_pios = if reads_doors {
-            [capability::PIO_RF, capability::PIO_IR]
-                .into_iter()
-                .filter(|pio| input.capabilities.has(pio))
-                .collect()
-        } else {
-            Vec::new()
+        let door_pios = match input.handover.announce.as_ref() {
+            Some(announce) if announce.contract_version >= DOORS_CONTRACT => {
+                [capability::PIO_RF, capability::PIO_IR]
+                    .into_iter()
+                    .filter(|pio| {
+                        input.capabilities.has(pio)
+                            && announce.capabilities.iter().any(|c| c == pio)
+                    })
+                    .collect()
+            }
+            _ => Vec::new(),
         };
         Self {
             follows_curves: follows_curves(input),

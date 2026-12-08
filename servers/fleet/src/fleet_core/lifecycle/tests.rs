@@ -743,6 +743,33 @@ fn a_bound_robot_without_the_ports_pio_module_is_not_sent_the_pick() {
     assert!(!alarm_up(&core));
 }
 
+/// The bound robot's roster is not its word: one whose roster lists the PIO
+/// module but whose boot did not announce it fitted is held from the pick
+/// like one without it, and is sent once it announces the module. See ADR-088.
+#[test]
+fn a_bound_robot_that_did_not_announce_the_ports_pio_module_is_not_sent_the_pick() {
+    use probe_fleet_interface::CONTRACT_VERSION;
+    let (mut core, robot) = held_for_a_body("MES-RF-UNSAID", rf_loader);
+    let alarm_up = |core: &FleetCore| {
+        core.active_alarms()
+            .any(|a| a.code.as_str() == ROBOT_PIO_MISSING_CODE)
+    };
+    let said = |fitted: &[&str]| handed_over(rf_loader(robot, 20.0), CONTRACT_VERSION, fitted);
+
+    let contact = equipment_port(ProtocolExecutor::Robot).node_id;
+    core.reserve_world(world_with_the_body(&contact));
+    let next = core.begin_tick(&[said(&[capability::LOAD_HANDLING])]);
+    core.finish_tick();
+    assert!(!core.world_reserved());
+    assert!(next.dispatches.is_empty(), "{next:?}");
+    assert!(alarm_up(&core));
+
+    let fitted = core.begin_tick(&[said(&[capability::LOAD_HANDLING, capability::PIO_RF])]);
+    assert_eq!(fitted.dispatches.len(), 1);
+    core.finish_tick();
+    assert!(!alarm_up(&core));
+}
+
 /// A drive every route of which runs through an idle robot with no wait
 /// node to go to is held where its robot is, not sent up to it: it waits,
 /// raises an alarm naming that robot only past the drive-stall limit, and

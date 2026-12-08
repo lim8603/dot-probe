@@ -1876,6 +1876,7 @@ fn a_drive_through_a_door_goes_out_with_the_door() {
     robot.capabilities.add(capability::PIO_RF);
     let mut robot = announcing(robot, "b1");
     robot.handover.announce.as_mut().unwrap().contract_version = DOORS_CONTRACT;
+    robot.handover.announce.as_mut().unwrap().capabilities = vec![capability::PIO_RF.into()];
 
     let tick = core.begin_tick(&[robot]);
     let dispatch = tick

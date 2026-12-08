@@ -165,6 +165,32 @@ fn holds_n4(core: &mut FleetCore, at: &RobotInput) -> bool {
         .is_some_and(|h| h.contains(&at.robot_id))
 }
 
+/// A robot's word on how far along it is counts only for the task of the
+/// route the fleet holds for it: a robot still reporting another task gives
+/// an index into that task's route. It holds its way from the route's start,
+/// both ahead of it for robots giving way and, not heard from, once its task
+/// ends.
+#[test]
+fn a_robot_reporting_another_task_holds_its_way_from_the_start() {
+    let (mut core, robot, mut at) = unheard_way_scene();
+    at.reported_executing = Some(Uuid::new_v4());
+    at.route_next = Some(4);
+    let ahead = core.nodes_held_ahead(&at);
+    assert!(ahead.contains("N2"), "{ahead:?}");
+
+    at.silent = true;
+    core.keep_unheard_ways(std::slice::from_ref(&at));
+    core.clear_route(robot);
+    let inputs = std::slice::from_ref(&at);
+    core.read_spots(inputs);
+    let (_, holds) = core.progress_and_holds(inputs);
+    assert!(
+        holds.nodes.get("N2").is_some_and(|h| h.contains(&robot)),
+        "not heard: {:?}",
+        holds.nodes
+    );
+}
+
 /// A robot not heard from whose task ends keeps holding the way it was let
 /// drive: the end may not have reached it, and it drives on. Heard again, it
 /// keeps the way while it still runs the task and lets it go once it says
@@ -656,6 +682,7 @@ fn a_drive_goes_out_released_short_of_the_first_zone() {
         robot.capabilities.add(capability::PIO_RF);
         let mut robot = announcing(robot, "b1");
         robot.handover.announce.as_mut().unwrap().contract_version = contract;
+        robot.handover.announce.as_mut().unwrap().capabilities = vec![capability::PIO_RF.into()];
         let tick = core.begin_tick(&[robot]);
         tick.dispatches
             .into_iter()
@@ -1462,6 +1489,7 @@ fn a_door_left_open_stands_against_the_door_until_a_robot_closes_it() {
         robot.capabilities.add(capability::PIO_RF);
         let mut robot = announcing(robot, "b1");
         robot.handover.announce.as_mut().unwrap().contract_version = DOORS_CONTRACT;
+        robot.handover.announce.as_mut().unwrap().capabilities = vec![capability::PIO_RF.into()];
         robot
     };
     let standing = |core: &FleetCore| {

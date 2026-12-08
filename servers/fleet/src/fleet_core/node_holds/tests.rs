@@ -917,6 +917,7 @@ fn a_drive_back_over_a_door_node_is_released_by_the_pass_itself() {
         .as_mut()
         .expect("announced")
         .contract_version = ROUTE_WINDOW_CONTRACT;
+    robot.handover.announce.as_mut().unwrap().capabilities = vec![capability::PIO_RF.into()];
     let tick = core.begin_tick(&[robot]);
     let spec = &tick
         .dispatches

@@ -2075,6 +2075,7 @@ pub(super) fn door_core_sent_to_b(graph: RouteGraph) -> (FleetCore, RobotInput, 
     robot.capabilities.add(capability::PIO_RF);
     let mut robot = announcing(robot, "b1");
     robot.handover.announce.as_mut().unwrap().contract_version = DOORS_CONTRACT;
+    robot.handover.announce.as_mut().unwrap().capabilities = vec![capability::PIO_RF.into()];
     let tick = core.begin_tick(std::slice::from_ref(&robot));
     assert!(tick.dispatches.iter().any(|d| d.task_uuid == task));
     core.confirm_dispatch(task, robot.robot_id);

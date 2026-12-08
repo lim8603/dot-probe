@@ -651,10 +651,7 @@ impl FleetCore {
     /// to next, while it says it drives that task.
     fn route_now(&self, holder: &RobotInput) -> Option<(&[String], usize)> {
         let route = self.routes.get(&holder.robot_id)?;
-        let head = self.route_heads.get(&holder.robot_id)?;
-        let next = holder
-            .route_next
-            .filter(|_| holder.reported_executing == Some(head.task))?;
+        let next = self.said_next(holder)?;
         (next >= 1 && next < route.len()).then_some((route.as_slice(), next))
     }
 
