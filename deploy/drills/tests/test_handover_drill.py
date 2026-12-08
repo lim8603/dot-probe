@@ -221,13 +221,15 @@ class Scene:
     CONDUIT-02 stands paused from the moment CONDUIT-01 is heard at SDB1 until
     0.8 s after CONDUIT-01 is heard back at W2, and its order completes
     `arrives` s after that hearing. `resumes` are the times after it at which the
-    fleet sends a Resume.
+    fleet sends a Resume. A listener not `listening` has left the broker by the
+    time the scene counts what was sent.
     """
 
-    def __init__(self, resumes, arrives):
+    def __init__(self, resumes, arrives, listening=True):
         self.now = 1000.0
         self.resumes, self.arrives = resumes, arrives
         self.sends = []
+        self.listening = listening
         self.c1_at, self.c1_up = drill.CARRIED_TO[1], False
         self.put = self.cleared = None
         self.moving = False
@@ -301,7 +303,7 @@ class Scene:
 
         class Listener(INTERRUPTS):
             def __init__(self):
-                pass
+                self.thread = unittest.mock.Mock(is_alive=lambda: scene.listening)
 
             @property
             def heard(self):
@@ -330,6 +332,16 @@ class PutAtNodeWatchTest(unittest.TestCase):
 
     def test_one_resume_passes(self):
         self.assertEqual(Scene(resumes=[0.0], arrives=60).run(), [])
+
+    def test_no_resume_fails(self):
+        failed = Scene(resumes=[], arrives=60).run()
+        self.assertEqual(len(failed), 1, failed)
+        self.assertIn("0 Resumes", failed[0])
+
+    def test_a_listener_that_left_the_broker_passes_nothing(self):
+        failed = Scene(resumes=[0.0], arrives=60, listening=False).run()
+        self.assertEqual(len(failed), 1, failed)
+        self.assertIn("left the broker", failed[0])
 
     def test_a_resume_sent_again_after_the_robot_moved_fails(self):
         self.failed_once(resumes=[0.0, 2.0], arrives=60)

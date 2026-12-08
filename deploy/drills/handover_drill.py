@@ -592,6 +592,13 @@ class Interrupts:
         return sum(1 for t, what, f in list(self.heard)
                    if what == "sent" and f.get(2, 0) == kind and since <= t <= until)
 
+    def lost(self) -> list[str]:
+        """What failed if the broker is heard no longer: a listener that left says
+        nothing of what was sent after, so no count of its passes a scene."""
+        if self.thread.is_alive():
+            return []
+        return ["the listener left the broker mid-scene: its counts of the interrupts say nothing"]
+
     def stop(self, path: Path) -> None:
         """Leaves the broker and writes what was heard to `path`."""
         self.running = False
@@ -834,6 +841,7 @@ def run_lost_pause(w: World, sw_instance_id: str | None) -> list[str]:
         w.say(f"while deaf: {pauses} pauses sent, paused {paused_deaf}, link dropped {dropped}; "
               f"after: {resent} pauses sent, let go {let_go}, moved in {moved} frames, "
               f"{resumes} resumes sent, {apart} m apart")
+        failed += heard.lost()
         failed += judge_lost_pause(dropped, paused_deaf, pauses, stood_after, let_go, resumes, apart,
                                    resent=resent, moved=moved)
     finally:
@@ -1062,6 +1070,7 @@ def run_put_at_node(w: World, sw_instance_id: str | None) -> list[str]:
         w.say(f"held: {pauses_held} pauses and {resumes_held} resumes sent, let go {let_go}, "
               f"moved in {moved} frames, {apart} m apart at the nearest; clear: {resumes_clear} resumes, "
               f"{pauses_after} pauses after, reached {reached}")
+        failed += heard.lost()
         failed += judge_put_at_node(paused_before, stood_after, let_go=let_go, moved=moved,
                                     pauses_held=pauses_held, resumes_held=resumes_held, apart=apart,
                                     alarmed=alarmed, resumes_clear=resumes_clear,
