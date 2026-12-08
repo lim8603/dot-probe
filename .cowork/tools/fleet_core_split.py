@@ -164,8 +164,9 @@ def word(name):
 def prune():
     """Drops the imports clippy reports unused in the root and its submodules, then formats.
 
-    An import the library build leaves unused but the test build uses moves to its
-    own `#[cfg(test)]` line rather than going.
+    Each report names a line: only the `use` statement on that line loses the name,
+    so a test's own local `use` of the same name is left alone. An import the library
+    build leaves unused but the test build uses moves to its own `#[cfg(test)]` line.
     """
     import json
     import subprocess
@@ -185,8 +186,9 @@ def prune():
             for sp in msg["spans"]:
                 path = (ROOT / sp["file_name"]).resolve()
                 if path == CORE or SUBDIR in path.parents:
-                    found.setdefault(path, set()).add(
-                        sp["text"][0]["text"][sp["column_start"] - 1: sp["column_end"] - 1])
+                    # A whole `use a::b::Name;` is reported by its path: keep the last segment.
+                    name = sp["text"][0]["text"][sp["column_start"] - 1: sp["column_end"] - 1].split("::")[-1]
+                    found.setdefault(path, set()).add((sp["line_start"], name))
         return found
 
     for _ in range(3):
@@ -201,11 +203,20 @@ def prune():
             test_only = lib.get(path, set()) - drop
             src = path.read_text(encoding="utf-8")
 
+            def span(m):
+                first = src.count("\n", 0, m.start()) + 1
+                return first, first + m.group(0).count("\n")
+
+            def named(pairs, m):
+                lo, hi = span(m)
+                return {n for ln, n in pairs if lo <= ln <= hi}
+
             def strip(m):
                 ind, head = m.group(1), m.group(2)
+                gone, later = named(drop, m), named(test_only, m)
                 names = [x.strip() for x in m.group(3).split(",") if x.strip()]
-                keep = [x for x in names if x not in drop and x not in test_only]
-                moved = [x for x in names if x in test_only]
+                keep = [x for x in names if x not in gone and x not in later]
+                moved = [x for x in names if x in later]
                 out = f"{ind}{head}{{{', '.join(keep)}}};\n" if keep else ""
                 if moved:
                     out += f"{ind}#[cfg(test)]\n{ind}{head}{{{', '.join(moved)}}};\n"
@@ -213,15 +224,29 @@ def prune():
 
             def strip_one(m):
                 name = m.group(4) or m.group(3)
-                if name in drop:
+                if name in named(drop, m):
                     return ""
-                if name in test_only:
+                if name in named(test_only, m):
                     return f"{m.group(1)}#[cfg(test)]\n{m.group(0)}"
                 return m.group(0)
-            src = re.sub(r"^([ \t]*)(use [\w:]+::)\{([^{}]*)\};\n", strip, src, flags=re.M)
-            src = re.sub(r"^([ \t]*)use ([\w:]+::)(\w+)(?: as (\w+))?;\n", strip_one, src, flags=re.M)
+
+            def strip_glob(m):
+                # A unit's tests that name nothing of the unit itself.
+                return "" if {"*", "super"} & named(drop, m) else m.group(0)
+            # Every edit is worked out on the text as read, then applied from the end,
+            # so the line a report gives still points at its statement.
+            edits = []
+            for pat, fn in ((r"^([ \t]*)(use [\w:]+::)\{([^{}]*)\};\n", strip),
+                            (r"^([ \t]*)use ([\w:]+::)(\w+)(?: as (\w+))?;\n", strip_one),
+                            (r"^[ \t]*use super::\*;\n", strip_glob)):
+                for m in re.finditer(pat, src, flags=re.M):
+                    rep = fn(m)
+                    if rep != m.group(0):
+                        edits.append((m.start(), m.end(), rep))
+            for a, b, rep in sorted(edits, reverse=True):
+                src = src[:a] + rep + src[b:]
             path.write_text(src, encoding="utf-8", newline="\n")
-            print(f"pruned {sorted(drop)} test-only {sorted(test_only)} in {path.name}")
+            print(f"pruned {sorted(n for _, n in drop)} test-only {sorted(n for _, n in test_only)} in {path.name}")
         subprocess.run(["cargo", "fmt", "-p", "probe-fleet-server"], cwd=ROOT, check=True)
 
 
@@ -372,7 +397,7 @@ def main():
         if it["kind"] != "impl" and it not in types and it not in free_fns:
             root_names.add(it["name"])
     new_m = mask(new_body)
-    wanted = sorted(n for n in root_names if re.search(r"(?<![.\w])" + re.escape(n) + r"\b", new_m))
+    wanted = sorted(n for n in root_names if re.search(r"(?<![\w])(?:(?<=\.\.)|(?<!\.))" + re.escape(n) + r"\b", new_m))
     doc = textwrap.fill(a.doc, width=84, initial_indent="//! ", subsequent_indent="//! ")
     header = (doc + "\n\n" if a.doc else "") + "use super::{" + ", ".join(wanted) + "};\n\n"
     new_file = header + new_body
@@ -646,12 +671,12 @@ def move_tests(unit, dry):
     moved_text = "\n\n".join(dedent(it) for it in moving) + "\n"
     moved_m = mask(moved_text)
     staying = [it for it in items if id(it) not in going and it["kind"] != "use" and it["name"]]
-    shared = sorted({it["name"] for it in staying if re.search(r"(?<![.\w])" + re.escape(it["name"]) + r"\b", moved_m)})
+    shared = sorted({it["name"] for it in staying if re.search(r"(?<![\w])(?:(?<=\.\.)|(?<!\.))" + re.escape(it["name"]) + r"\b", moved_m)})
     lib = root_lib_names(lines, m, open_at)
     unit_rs = SUBDIR / f"{unit}.rs"
     unit_own = set(re.findall(r"\b(?:fn|struct|enum|const|static|type)\s+([A-Za-z_]\w*)", mask(unit_rs.read_text(encoding="utf-8"))))
     from_root = sorted(n for n in lib - unit_own - set(shared)
-                       if re.search(r"(?<![.\w])" + re.escape(n) + r"\b", moved_m))
+                       if re.search(r"(?<![\w])(?:(?<=\.\.)|(?<!\.))" + re.escape(n) + r"\b", moved_m))
     header = []
     for it in items:
         if it["kind"] == "use":
@@ -660,6 +685,11 @@ def move_tests(unit, dry):
                 continue
             header.append(re.sub(r"^use super::", "use super::super::", u))
     header.append("use super::*;")
+    # A name the copied header lines already bring in is not imported again.
+    taken = set()
+    for h in header:
+        taken |= set(re.findall(r"([A-Za-z_]\w*)\s*(?=[,};])", h)) | set(re.findall(r"\bas\s+(\w+)", h))
+    from_root = [n for n in from_root if n not in taken]
     if from_root:
         header.append("use super::super::{" + ", ".join(from_root) + "};")
     if shared:
@@ -676,6 +706,12 @@ def move_tests(unit, dry):
         if it["name"] in shared and not it["vis"] and it["kind"] in ("fn", "struct", "enum", "const", "static", "type"):
             out_lines[it["sig"]] = re.sub(r"^(\s*)((const\s+|async\s+)*(fn|struct|enum|const|static|type)\s)",
                                           r"\1pub(super) \2", out_lines[it["sig"]], count=1)
+            # A tuple struct the moved tests build needs its fields open too.
+            tup = re.match(r"^(\s*pub\(super\) struct \w+(?:<[^>]*>)?)\((.*)\);\s*$", out_lines[it["sig"]])
+            if tup:
+                fields = [f.strip() for f in tup.group(2).split(",") if f.strip()]
+                fields = [f if f.startswith("pub") else "pub(super) " + f for f in fields]
+                out_lines[it["sig"]] = f"{tup.group(1)}({', '.join(fields)});"
             widened += 1
     kept, blank = [], 0
     for i, ln in enumerate(out_lines):
@@ -689,7 +725,28 @@ def move_tests(unit, dry):
     if dry:
         return
     (SUBDIR / unit).mkdir(exist_ok=True)
-    (SUBDIR / unit / "tests.rs").write_text(new_file, encoding="utf-8", newline="\n")
+    dest = SUBDIR / unit / "tests.rs"
+    if dest.exists():
+        # The unit already has tests: these join them, and its imports take only
+        # the names it does not bring in yet.
+        old = dest.read_text(encoding="utf-8")
+        have = set(re.findall(r"([A-Za-z_]\w*)\s*(?=[,};])", "\n".join(
+            re.findall(r"^use\s[^;]*;", old, re.M))))
+        add = []
+        for h in header:
+            if h.strip() == "use super::*;":
+                if "use super::*;" not in old:
+                    add.append(h)
+                continue
+            mb = re.match(r"^(use [\w:]+::)\{([^}]*)\};$", h.strip(), re.S)
+            if mb:
+                names = [x.strip() for x in mb.group(2).split(",") if x.strip() and x.strip() not in have]
+                if names:
+                    add.append(f"{mb.group(1)}{{{', '.join(names)}}};")
+            elif (ms := re.match(r"^use [\w:]+::(\w+);$", h.strip())) and ms.group(1) not in have:
+                add.append(h)
+        new_file = "\n".join(add) + ("\n" if add else "") + old.rstrip("\n") + "\n\n" + moved_text
+    dest.write_text(new_file, encoding="utf-8", newline="\n")
     CORE.write_text("\n".join(kept), encoding="utf-8", newline="\n")
     src = unit_rs.read_text(encoding="utf-8")
     if "mod tests;" not in src:
