@@ -33,7 +33,7 @@ use probe_fleet_interface::equipment::{
 };
 use probe_fleet_interface::types::LoadAboard;
 use probe_fleet_interface::{
-    CANCELLED, CHARGE_STOPPED, HANDSHAKE, PATH_DROPPED, PATH_FAILED, PATH_REFUSED,
+    CANCELLED, CHARGE_STOPPED, EMERGENCY_STOP, HANDSHAKE, PATH_DROPPED, PATH_FAILED, PATH_REFUSED,
 };
 use probe_fleet_interface_conduit::{
     STATE_HEARTBEAT, ack_topic, announce_topic, cmd_topic, command_filters, counters_topic,
@@ -1612,6 +1612,11 @@ pub(super) fn marker_writes(link: &Link, run: Run, marker: Option<&DockMarker>) 
 /// Watches path `path` of take `run` to its end, reading the runtime's `events`
 /// from before the path started. Returns how it ended.
 ///
+/// A path that leaves the runtime with no event of its end is the robot's
+/// emergency stop when one stands as it goes, and dropped otherwise. It is read as
+/// the path goes, not as the ending is told: a person may have reset the stop by
+/// then, and the fleet may hear of it later still.
+///
 /// A path not yet taken up is waited for, however long: the runtime refuses a path
 /// it will not drive with an event, and a command held behind a full ring is not
 /// lost, so a path not taken up is only late. A runtime that stops ticking is
@@ -1638,7 +1643,8 @@ pub(super) async fn watch_path(
     let started = Instant::now();
     let mut taken_up = false;
     let mut late_logged = false;
-    let mut gone_since = None;
+    // Once the path left the runtime: since when, and under an emergency stop.
+    let mut gone = None;
     let mut cycle = tokio::time::interval(DRIVE_CYCLE);
     loop {
         cycle.tick().await;
@@ -1670,15 +1676,26 @@ pub(super) async fn watch_path(
                 Err(broadcast::error::TryRecvError::Empty) => break,
             }
         }
-        let on_it = duty.borrow().task == Some(path);
+        let (on_it, stopped) = {
+            let duty = duty.borrow();
+            (
+                duty.task == Some(path),
+                duty.fault == probe_robot::RobotFaultState::EmergencyStop,
+            )
+        };
         if on_it {
             taken_up = true;
-            gone_since = None;
+            gone = None;
         } else if taken_up {
             // The ending event may trail the duty sample by a bridge drain.
-            let since = *gone_since.get_or_insert_with(Instant::now);
+            let (since, under_stop) = gone.get_or_insert_with(|| (Instant::now(), false));
+            *under_stop |= stopped;
             if since.elapsed() >= ENDING_GRACE {
-                return Err(PATH_DROPPED);
+                return Err(if *under_stop {
+                    EMERGENCY_STOP
+                } else {
+                    PATH_DROPPED
+                });
             }
         } else if !late_logged && started.elapsed() >= TAKE_UP {
             late_logged = true;
