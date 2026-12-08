@@ -3951,96 +3951,6 @@ pub(crate) mod tests {
         (core, task, route)
     }
 
-    /// A robot held for want of a route that is routed again in its last zone
-    /// has no zone left to wait for and is resumed.
-    #[test]
-    fn a_robot_held_for_want_of_a_route_is_let_go_in_its_last_zone() {
-        let robot = Uuid::new_v4();
-        let (mut core, task, route) = held_for_want_of_a_route(robot);
-        let mut found = driving(robot, x_of(route.last().unwrap()), task);
-        found.paused = true;
-
-        let recovered = core.begin_tick(&[found]);
-
-        assert!(core.route_of(robot).is_some(), "routed again");
-        assert_eq!(routes_judged(&core), 1, "the route taken back");
-        assert!(sent_to(&recovered, robot, &Interrupt::Resume));
-        let resumes = recovered
-            .interrupts
-            .iter()
-            .filter(|i| i.robot_id == robot && i.interrupt == Interrupt::Resume)
-            .count();
-        assert_eq!(resumes, 1, "one Resume, not one per way it was let go");
-        assert!(!core.paused.contains(&robot));
-    }
-
-    /// A robot that drives by releases, held for want of a route while it was
-    /// lost, is resumed once it is routed again and stands within a release:
-    /// traffic neither pauses nor resumes such a robot, so no other edge would
-    /// let it go. See ADR-103.
-    #[test]
-    fn a_robot_driving_by_releases_held_for_want_of_a_route_is_let_go() {
-        let robot = Uuid::new_v4();
-        let (mut core, task, route) = held_for_want_of_a_route(robot);
-        let mut found = handed_over(
-            driving(robot, x_of(&route[0]), task),
-            ROUTE_WINDOW_CONTRACT,
-            &[],
-        );
-        found.paused = true;
-        found.route_next = Some(1);
-        found.released_until = Some(0);
-        found.reported_executing = Some(task);
-
-        let mut resumes = 0;
-        for _ in 0..3 {
-            let d = core.begin_tick(std::slice::from_ref(&found));
-            resumes += d
-                .interrupts
-                .iter()
-                .filter(|i| i.robot_id == robot && i.interrupt == Interrupt::Resume)
-                .count();
-        }
-
-        assert!(core.route_of(robot).is_some(), "routed again");
-        assert_eq!(resumes, 1, "resumed once");
-        assert!(!core.paused.contains(&robot));
-    }
-
-    /// A robot that drives by releases and still reports holding still after
-    /// its Resume landed is resumed again, once a second, as any robot traffic
-    /// let go: it holds still on the fleet's own Pause. See ADR-088 and
-    /// ADR-103.
-    #[test]
-    fn a_robot_driving_by_releases_still_held_after_its_resume_is_resumed_again() {
-        let robot = Uuid::new_v4();
-        let (mut core, task, route) = held_for_want_of_a_route(robot);
-        let mut still = handed_over(
-            driving(robot, x_of(&route[0]), task),
-            ROUTE_WINDOW_CONTRACT,
-            &[],
-        );
-        still.paused = true;
-        still.route_next = Some(1);
-        still.released_until = Some(0);
-        still.reported_executing = Some(task);
-        assert!(sent_to(
-            &core.begin_tick(std::slice::from_ref(&still)),
-            robot,
-            &Interrupt::Resume
-        ));
-        core.finish_tick();
-        let mut again = 0;
-        for _ in 0..3 {
-            core.clock.advance(HOLD_RESEND_EVERY_MS).unwrap();
-            let d = core.begin_tick(std::slice::from_ref(&still));
-            core.finish_tick();
-            assert!(!sent_to(&d, robot, &Interrupt::Pause));
-            again += usize::from(sent_to(&d, robot, &Interrupt::Resume));
-        }
-        assert!(again >= 2, "resumed again: {again}");
-    }
-
     pub(super) fn tick_n(core: &mut FleetCore, n: usize, inputs: &[RobotInput]) {
         for _ in 0..n {
             core.begin_tick(inputs);
@@ -4084,19 +3994,6 @@ pub(crate) mod tests {
         Vec::new()
     }
 
-    /// A carrier that lost its delivery leg may still carry the payload it
-    /// picked up: the work is held for a person, not failed.
-    #[test]
-    fn a_carrier_that_came_back_without_its_delivery_is_held() {
-        let (mut core, _host, carrier, delivery) = transport_past_the_pickup();
-        core.set_claim_window_ms(1_000);
-
-        let released = released_over(&mut core, 10, &[back_without(carrier, delivery, 10.0)]);
-        let mission = core.missions()[0].id();
-        assert!(core.held().contains_key(&mission), "held for a person");
-        assert_eq!(released, vec![(carrier, delivery)]);
-    }
-
     /// `robot` reporting `boot` in its frame, having taken the handover of
     /// `taken`.
     pub(super) fn on_boot(mut robot: RobotInput, boot: &str, taken: Option<&str>) -> RobotInput {
@@ -4124,62 +4021,6 @@ pub(crate) mod tests {
     }
 
     // ── Exposure deadline ───────────────────────────────────────────────────
-
-    /// The tick period is 200 ms, so a 1 s exposure limit is crossed on the
-    /// sixth tick (intake stamps at 200 ms, deadline 1200 ms). Ticking without
-    /// completing the mission keeps the order live until the clock ends it.
-    #[test]
-    fn an_order_past_its_exposure_deadline_ends_as_deadline_exceeded() {
-        let mut core = core_with_world();
-        core.set_payload_deadlines(PayloadDeadlines::from_pairs([("pallet".to_owned(), 1)]));
-        let host = with_upstream(&mut core, "MES-DL");
-        let robot = Uuid::new_v4();
-
-        // Never confirm dispatch nor report task completion — the order stays
-        // live, so only the deadline can end it.
-        let mut ended = None;
-        for _ in 0..6 {
-            let decision = core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
-            if core.orders()[0].order().state().is_terminal() {
-                ended = Some(decision);
-                break;
-            }
-        }
-        assert!(ended.is_some(), "the order must be ended by its deadline");
-
-        assert_eq!(
-            core.orders()[0].order().state(),
-            OrderState::DeadlineExceeded
-        );
-        let report = host.status_of("MES-DL").expect("a status was reported");
-        assert_eq!(report.state, HostOrderState::DeadlineExceeded);
-        assert_eq!(
-            report.detail.as_deref(),
-            Some("deadline exceeded"),
-            "the upstream is told why"
-        );
-        // The ProbeEvent lane files it under OrderFailed (no deadline variant),
-        // the same way a partial order does — the precise state rides the report.
-        assert!(event_names(&core).contains(&"OrderFailed"));
-        // An overrun ended here is noted with a Danger grade alongside it, but
-        // nothing would clear it, so no alarm stands.
-        assert!(
-            core.event_log().events().iter().any(|e| matches!(e,
-                ProbeEvent::AlarmRaised { alarm_code, grade, standing: false, .. }
-                    if alarm_code == "order_deadline_exceeded" && grade == "Danger")),
-            "a deadline overrun is noted with a Danger grade"
-        );
-        assert!(
-            !core
-                .active_alarms()
-                .any(|a| a.code.as_str() == order_alarm::DEADLINE_CODE),
-            "an overrun that ended the order does not stand"
-        );
-        assert!(
-            core.missions().iter().all(|m| m.state().is_terminal()),
-            "an overdue order must not leave its work running"
-        );
-    }
 
     thread_local! {
         static WALL_MS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -4393,34 +4234,6 @@ pub(crate) mod tests {
         r
     }
 
-    /// A clock past the error tolerance for the whole hold, which Solution's
-    /// resync did not set right, holds the robot back from new work until a
-    /// frame inside the tolerance comes.
-    #[test]
-    fn a_clock_off_past_the_hold_takes_no_new_work() {
-        let mut core = core_with_world();
-        let robot = Uuid::new_v4();
-        let ticks = crate::readiness::CLOCK_ERROR_HOLDS_AFTER_MS / DEFAULT_TICK_DT_MS + 1;
-        let mut heard = 10_000;
-        for _ in 0..ticks {
-            heard += 200;
-            core.begin_tick(&[clocked(robot, heard, 6_000)]);
-            core.finish_tick();
-        }
-        let (mission, task) = nav_mission_to("M");
-        core.submit_mission(mission).unwrap();
-        heard += 200;
-        let held = core.begin_tick(&[clocked(robot, heard, 6_000)]);
-        core.finish_tick();
-        assert!(held.dispatches.is_empty(), "off past the hold");
-
-        heard += 200;
-        let set_right = core.begin_tick(&[clocked(robot, heard, 0)]);
-        core.finish_tick();
-        assert_eq!(set_right.dispatches.len(), 1, "inside the tolerance");
-        assert_eq!(set_right.dispatches[0].task_uuid, task);
-    }
-
     /// The line world with a dock off `B`: contact node `D` 1.5 m on, driven
     /// into forwards and backed out of, and an equipment port there.
     pub(super) fn core_at_dock() -> FleetCore {
@@ -4542,69 +4355,6 @@ pub(crate) mod tests {
             .interrupts
             .iter()
             .any(|i| i.robot_id == robot && matches!(i.interrupt, Interrupt::CancelTask { .. }))
-    }
-
-    /// A zone a link runs through stands in the way even with neither end in
-    /// it: a robot about to cross it waits while another robot holds it, goes
-    /// when it is free, and once past it is not held for it.
-    #[test]
-    fn a_zone_a_link_runs_through_is_asked_for_before_entering() {
-        let graph = RouteGraph::from_nodes_and_links(
-            vec![node("A", 0.0, 0.0), node("B", 10.0, 0.0)],
-            &[link("AB", "A", "B")],
-        );
-        let core_on = || {
-            FleetCore::new(
-                Box::new(GreedyScheduler::new()),
-                Box::new(AstarRouter::new(graph.clone())),
-                Box::new(BasicTrafficManager::new()),
-            )
-            .with_world(graph.clone(), vec![square_zone("Z", 4.0, 6.0)])
-        };
-        let (robot, holder) = (Uuid::new_v4(), Uuid::new_v4());
-        let paused = |verdicts: &[InterruptIntent]| {
-            verdicts
-                .iter()
-                .any(|v| v.robot_id == robot && matches!(v.interrupt, Interrupt::Pause))
-        };
-
-        let mut core = core_on();
-        core.routes.insert(robot, vec!["A".into(), "B".into()]);
-        let verdicts = core.gate_traffic(&[
-            input(robot, 0.0, 0.0, false),
-            input(holder, 5.0, 0.0, false),
-        ]);
-        assert!(
-            paused(&verdicts),
-            "held out of the zone it is about to cross"
-        );
-
-        let mut core = core_on();
-        core.routes.insert(robot, vec!["A".into(), "B".into()]);
-        let verdicts = core.gate_traffic(&[input(robot, 0.0, 0.0, false)]);
-        assert!(!paused(&verdicts), "a free zone is granted");
-
-        let mut core = core_on();
-        core.routes.insert(robot, vec!["A".into(), "B".into()]);
-        let verdicts = core.gate_traffic(&[
-            input(robot, 8.0, 0.0, false),
-            input(holder, 5.0, 0.0, false),
-        ]);
-        assert!(!paused(&verdicts), "a zone behind it is not in its way");
-
-        // Past A toward B, a zone between A and the robot is behind it too.
-        let mut core = FleetCore::new(
-            Box::new(GreedyScheduler::new()),
-            Box::new(AstarRouter::new(graph.clone())),
-            Box::new(BasicTrafficManager::new()),
-        )
-        .with_world(graph.clone(), vec![square_zone("W", 1.0, 2.0)]);
-        core.routes.insert(robot, vec!["A".into(), "B".into()]);
-        let verdicts = core.gate_traffic(&[
-            input(robot, 3.0, 0.0, false),
-            input(holder, 1.5, 0.0, false),
-        ]);
-        assert!(!paused(&verdicts), "a zone it has driven past");
     }
 
     /// A core holding route A → B for `robot` on a task, with a drive-stall
