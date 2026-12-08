@@ -2621,6 +2621,10 @@ pub struct FleetGrpc {
     /// [`Intake::Unavailable`](crate::ledger::Intake::Unavailable) until
     /// [`FleetGrpc::with_counters`] attaches one.
     counters: crate::ledger::Intake,
+    /// The last `SyncFleetRequest.snapshot_order` applied, by owner and scope.
+    /// Lost with the process: the first snapshot after a restart applies, and
+    /// the sender's orders only rise.
+    snapshot_orders: tokio::sync::Mutex<std::collections::HashMap<(String, &'static str), u64>>,
 }
 
 impl FleetGrpc {
@@ -2647,6 +2651,84 @@ impl FleetGrpc {
             conduit,
             connecting: tokio::sync::Mutex::new(()),
             counters: crate::ledger::Intake::Unavailable,
+            snapshot_orders: tokio::sync::Mutex::new(std::collections::HashMap::new()),
+        }
+    }
+
+    /// Applies one `SyncFleet` snapshot of `fleet_id`, its order already
+    /// checked by the caller, through the scope's apply path.
+    async fn apply_snapshot(
+        &self,
+        scope: Option<&SessionScope>,
+        fleet_id: String,
+        snapshot_hash: String,
+        snapshot: ProtoSnapshot,
+    ) -> Result<Response<SyncFleetResponse>, Status> {
+        match snapshot {
+            ProtoSnapshot::Robots(roster) => {
+                let hash = (!snapshot_hash.is_empty()).then_some(snapshot_hash);
+                let outcome = self
+                    .sync_robots(
+                        scope,
+                        fleet_id.clone(),
+                        roster_from_configs(roster.robots)?,
+                        hash,
+                    )
+                    .await?;
+                let connected = self.connect_declared_channels().await?;
+
+                tracing::info!(
+                    fleet = %fleet_id,
+                    applied = outcome.applied,
+                    added = outcome.added,
+                    updated = outcome.updated,
+                    removed = outcome.removed,
+                    reached = outcome.reached + connected,
+                    deferred = outcome.deferred,
+                    "SyncFleet robots"
+                );
+                Ok(Response::new(SyncFleetResponse {
+                    envelope: None,
+                    applied: outcome.applied,
+                    added: u32::try_from(outcome.added).unwrap_or(u32::MAX),
+                    updated: u32::try_from(outcome.updated).unwrap_or(u32::MAX),
+                    removed: u32::try_from(outcome.removed).unwrap_or(u32::MAX),
+                    deferred: u32::try_from(outcome.deferred).unwrap_or(u32::MAX),
+                    error_message: String::new(),
+                }))
+            }
+            // The live layer (ADR-068). No `deferred` by design: an override exists to
+            // take effect at once, and it cannot recall an order already published. The
+            // hash is not read either — the set is small enough that comparing it is the
+            // cheap check, and an unchanged set reports `applied = false`.
+            ProtoSnapshot::Overrides(set) => self.sync_override_set(scope, &fleet_id, &set).await,
+            // The same sets `InitFleet` delivers, through the same apply path. Like
+            // the live layer they are compared here rather than hashed by the caller,
+            // and an admitted order keeps what it was admitted with, so nothing is
+            // deferred. Only `applied` is answered: the counts are the roster's.
+            ProtoSnapshot::JobTemplates(set) => {
+                let templates = templates_from_configs(set.templates)?;
+                let held = templates.len();
+                let changed = self.sync_templates(scope, templates).await?;
+                tracing::info!(fleet = %fleet_id, held, changed, "SyncFleet job templates");
+                Ok(Response::new(set_applied(changed)))
+            }
+            ProtoSnapshot::Payloads(set) => {
+                let deadlines = payloads_from_configs(set.payloads)?;
+                let held = deadlines.len();
+                let changed = self.sync_payload_deadlines(scope, deadlines).await?;
+                tracing::info!(fleet = %fleet_id, held, changed, "SyncFleet payload deadlines");
+                Ok(Response::new(set_applied(changed)))
+            }
+            ProtoSnapshot::PayloadCatalog(catalog) => {
+                let catalog = catalog_from_wire(catalog)?;
+                let held = catalog.len();
+                let changed = self
+                    .sync_payload_catalog(scope, fleet_id.clone(), catalog)
+                    .await?;
+                tracing::info!(fleet = %fleet_id, held, changed, "SyncFleet payload catalog");
+                Ok(Response::new(set_applied(changed)))
+            }
         }
     }
 
@@ -2957,6 +3039,19 @@ impl FleetGrpc {
             reply,
         })
         .await
+    }
+}
+
+/// The scope a `SyncFleet` snapshot is ordered within by
+/// `SyncFleetRequest.snapshot_order`; `None` for the live layer, which its own
+/// `OverrideSet.generation` orders.
+fn order_key(snapshot: &ProtoSnapshot) -> Option<&'static str> {
+    match snapshot {
+        ProtoSnapshot::Robots(_) => Some("robots"),
+        ProtoSnapshot::JobTemplates(_) => Some("job_templates"),
+        ProtoSnapshot::Payloads(_) => Some("payloads"),
+        ProtoSnapshot::PayloadCatalog(_) => Some("payload_catalog"),
+        ProtoSnapshot::Overrides(_) => None,
     }
 }
 
@@ -3657,74 +3752,38 @@ impl FleetService for FleetGrpc {
             crate::service_session::Gate::Ready,
         )?;
         let scope = scope.as_ref();
-        match snapshot {
-            ProtoSnapshot::Robots(roster) => {
-                let hash = (!req.snapshot_hash.is_empty()).then_some(req.snapshot_hash);
-                let outcome = self
-                    .sync_robots(
-                        scope,
-                        req.fleet_id.clone(),
-                        roster_from_configs(roster.robots)?,
-                        hash,
-                    )
-                    .await?;
-                let connected = self.connect_declared_channels().await?;
-
-                tracing::info!(
-                    fleet = %req.fleet_id,
-                    applied = outcome.applied,
-                    added = outcome.added,
-                    updated = outcome.updated,
-                    removed = outcome.removed,
-                    reached = outcome.reached + connected,
-                    deferred = outcome.deferred,
-                    "SyncFleet robots"
-                );
-                Ok(Response::new(SyncFleetResponse {
-                    envelope: None,
-                    applied: outcome.applied,
-                    added: u32::try_from(outcome.added).unwrap_or(u32::MAX),
-                    updated: u32::try_from(outcome.updated).unwrap_or(u32::MAX),
-                    removed: u32::try_from(outcome.removed).unwrap_or(u32::MAX),
-                    deferred: u32::try_from(outcome.deferred).unwrap_or(u32::MAX),
-                    error_message: String::new(),
-                }))
-            }
-            // The live layer (ADR-068). No `deferred` by design: an override exists to
-            // take effect at once, and it cannot recall an order already published. The
-            // hash is not read either — the set is small enough that comparing it is the
-            // cheap check, and an unchanged set reports `applied = false`.
-            ProtoSnapshot::Overrides(set) => {
-                self.sync_override_set(scope, &req.fleet_id, &set).await
-            }
-            // The same sets `InitFleet` delivers, through the same apply path. Like
-            // the live layer they are compared here rather than hashed by the caller,
-            // and an admitted order keeps what it was admitted with, so nothing is
-            // deferred. Only `applied` is answered: the counts are the roster's.
-            ProtoSnapshot::JobTemplates(set) => {
-                let templates = templates_from_configs(set.templates)?;
-                let held = templates.len();
-                let changed = self.sync_templates(scope, templates).await?;
-                tracing::info!(fleet = %req.fleet_id, held, changed, "SyncFleet job templates");
-                Ok(Response::new(set_applied(changed)))
-            }
-            ProtoSnapshot::Payloads(set) => {
-                let deadlines = payloads_from_configs(set.payloads)?;
-                let held = deadlines.len();
-                let changed = self.sync_payload_deadlines(scope, deadlines).await?;
-                tracing::info!(fleet = %req.fleet_id, held, changed, "SyncFleet payload deadlines");
-                Ok(Response::new(set_applied(changed)))
-            }
-            ProtoSnapshot::PayloadCatalog(catalog) => {
-                let catalog = catalog_from_wire(catalog)?;
-                let held = catalog.len();
-                let changed = self
-                    .sync_payload_catalog(scope, req.fleet_id.clone(), catalog)
-                    .await?;
-                tracing::info!(fleet = %req.fleet_id, held, changed, "SyncFleet payload catalog");
-                Ok(Response::new(set_applied(changed)))
-            }
+        // Held through the apply: two snapshots of a scope must be applied in
+        // the order they were checked, or the older one could still land last.
+        let mut orders = self.snapshot_orders.lock().await;
+        let ordered = order_key(&snapshot)
+            .filter(|_| req.snapshot_order > 0)
+            .map(|kind| (req.fleet_id.clone(), kind));
+        if let Some(key) = &ordered
+            && orders
+                .get(key)
+                .is_some_and(|last| req.snapshot_order <= *last)
+        {
+            tracing::warn!(
+                fleet = %req.fleet_id,
+                scope = key.1,
+                order = req.snapshot_order,
+                last = orders.get(key).copied().unwrap_or_default(),
+                "SyncFleet: a snapshot read before one already applied arrived late; it is not applied"
+            );
+            return Ok(Response::new(SyncFleetResponse {
+                envelope: None,
+                applied: false,
+                ..SyncFleetResponse::default()
+            }));
         }
+        let order = req.snapshot_order;
+        let answer = self
+            .apply_snapshot(scope, req.fleet_id, req.snapshot_hash, snapshot)
+            .await;
+        if let (Ok(_), Some(key)) = (&answer, ordered) {
+            orders.insert(key, order);
+        }
+        answer
     }
 
     /// Stop for the solution named in `fleet_id`. Answers at once
@@ -7742,6 +7801,7 @@ mod tests {
             snapshot_hash: "h1".to_string(),
             apply_mode: apply_mode as i32,
             snapshot,
+            snapshot_order: 0,
         }
     }
 
@@ -7853,6 +7913,7 @@ mod tests {
                     .collect(),
                 generation,
             })),
+            snapshot_order: 0,
         }
     }
 
@@ -8121,7 +8182,46 @@ mod tests {
                     ..RobotConfig::default()
                 }],
             })),
+            snapshot_order: 0,
         }
+    }
+
+    /// A roster read before another but held up on the network arrives after
+    /// it: the fleet keeps the newer one, and says it applied nothing. A sender
+    /// that orders nothing (0) is applied as it comes.
+    #[tokio::test]
+    async fn a_roster_held_up_behind_a_newer_one_does_not_undo_it() {
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
+        let grpc = FleetGrpc::new(handle.commands.clone(), None);
+        let sync = |serial: &str, hash: &str, order: u64| {
+            let mut sync = roster_in("sol-1", None, serial, hash);
+            sync.snapshot_order = order;
+            Request::new(sync)
+        };
+        let newer = grpc
+            .sync_fleet(sync("R-B", "hash-b", 6))
+            .await
+            .expect("newer");
+        assert!(newer.into_inner().applied);
+        let late = grpc
+            .sync_fleet(sync("R-A", "hash-a", 5))
+            .await
+            .expect("late");
+        assert!(!late.into_inner().applied, "the older roster applied");
+        let again = grpc
+            .sync_fleet(sync("R-B", "hash-b", 7))
+            .await
+            .expect("again");
+        assert!(
+            !again.into_inner().applied,
+            "the fleet no longer holds the newer roster"
+        );
+
+        let unordered = grpc
+            .sync_fleet(sync("R-A", "hash-a", 0))
+            .await
+            .expect("unordered");
+        assert!(unordered.into_inner().applied);
     }
 
     /// The previous solution's stop, sent in its own session after another

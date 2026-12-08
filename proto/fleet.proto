@@ -482,6 +482,14 @@ message SyncFleetRequest {
     PayloadDeadlineSet payloads = 8;
     PayloadCatalog payload_catalog = 9;
   }
+  // Where this snapshot stands among the sender's snapshots of the same scope
+  // for the same owner: the sender takes it from one rising sequence before it
+  // reads the rows the snapshot carries, so a snapshot read later never carries
+  // a smaller one. The fleet applies none at or below the last it applied for
+  // that owner and scope, so a snapshot held up on the network cannot undo a
+  // newer one. 0 = unordered, applied as it comes (a sender older than this
+  // field). Not read for `overrides`, whose `OverrideSet.generation` orders it.
+  uint64 snapshot_order = 10;
 }
 
 message JobTemplateSet {

@@ -1227,6 +1227,7 @@ pub async fn sync_robots(pool: &PgPool, solution_id: Uuid) -> Result<Option<Sync
         return Ok(None);
     };
 
+    let order = next_sync_order(pool).await?;
     let robots = own_roster(pool, solution_id).await?.unwrap_or_default();
     let snapshot_hash = roster_hash(&robots);
 
@@ -1235,7 +1236,7 @@ pub async fn sync_robots(pool: &PgPool, solution_id: Uuid) -> Result<Option<Sync
         &endpoint,
         solution_id,
         session,
-        snapshot_hash,
+        (snapshot_hash, order),
         Snapshot::Robots(RobotRoster { robots }),
     )
     .await
@@ -1291,7 +1292,7 @@ pub async fn sync_overrides(
         &endpoint,
         solution_id,
         session,
-        String::new(),
+        (String::new(), 0),
         Snapshot::Overrides(OverrideSet {
             overrides,
             generation: u64::try_from(generation).unwrap_or(0),
@@ -1324,6 +1325,20 @@ pub enum Scope {
     Payloads,
 }
 
+/// The next `SyncFleetRequest.snapshot_order`. Taken **before** the rows a send
+/// reads: every save syncs after it commits, so the send that carries a change
+/// holds a larger order than any send read before it.
+///
+/// # Errors
+/// The database's.
+async fn next_sync_order(pool: &PgPool) -> Result<u64, String> {
+    let order: i64 = sqlx::query_scalar("SELECT nextval('fleet_sync_order')")
+        .fetch_one(pool)
+        .await
+        .map_err(|e| format!("fleet sync order: {e}"))?;
+    Ok(u64::try_from(order).unwrap_or(0))
+}
+
 /// Push one scope of this solution's master data to its running fleet.
 ///
 /// Job templates (the solution's own) and payloads are sent whole like the live
@@ -1343,17 +1358,26 @@ pub async fn sync_scope(
     solution_id: Uuid,
     scope: Scope,
 ) -> Result<Option<SyncOutcome>, String> {
-    let snapshots = match scope {
+    // Each order is taken before the rows its snapshot reads.
+    let (order, snapshots) = match scope {
         Scope::Robots => return sync_robots(pool, solution_id).await,
-        Scope::JobTemplates => vec![Snapshot::JobTemplates(JobTemplateSet {
-            templates: job_template_configs(pool, solution_id).await?,
-        })],
-        Scope::Payloads => vec![
-            Snapshot::Payloads(PayloadDeadlineSet {
-                payloads: payload_deadline_configs(pool).await?,
-            }),
-            Snapshot::PayloadCatalog(crate::fleet_drive::payload_catalog(pool, solution_id).await?),
-        ],
+        Scope::JobTemplates => (
+            next_sync_order(pool).await?,
+            vec![Snapshot::JobTemplates(JobTemplateSet {
+                templates: job_template_configs(pool, solution_id).await?,
+            })],
+        ),
+        Scope::Payloads => (
+            next_sync_order(pool).await?,
+            vec![
+                Snapshot::Payloads(PayloadDeadlineSet {
+                    payloads: payload_deadline_configs(pool).await?,
+                }),
+                Snapshot::PayloadCatalog(
+                    crate::fleet_drive::payload_catalog(pool, solution_id).await?,
+                ),
+            ],
+        ),
     };
     let SyncTarget::Ready { endpoint, session } = sync_target(pool, solution_id).await? else {
         return Ok(None);
@@ -1365,7 +1389,7 @@ pub async fn sync_scope(
             &endpoint,
             solution_id,
             session,
-            String::new(),
+            (String::new(), order),
             snapshot,
         )
         .await
@@ -1393,7 +1417,7 @@ async fn sync_call(
     endpoint: &str,
     solution_id: Uuid,
     session: Option<Uuid>,
-    snapshot_hash: String,
+    (snapshot_hash, snapshot_order): (String, u64),
     snapshot: Snapshot,
 ) -> Result<SyncOutcome, (crate::override_delivery::Failure, String)> {
     use crate::override_delivery::Failure;
@@ -1403,7 +1427,7 @@ async fn sync_call(
         endpoint,
         solution_id,
         session,
-        snapshot_hash,
+        (snapshot_hash, snapshot_order),
         snapshot,
     ))
     .await
@@ -1436,7 +1460,7 @@ async fn sync_call_unbounded(
     endpoint: &str,
     solution_id: Uuid,
     session: Option<Uuid>,
-    snapshot_hash: String,
+    (snapshot_hash, snapshot_order): (String, u64),
     snapshot: Snapshot,
 ) -> Result<SyncOutcome, (crate::override_delivery::Failure, String)> {
     use crate::override_delivery::Failure;
@@ -1451,6 +1475,7 @@ async fn sync_call_unbounded(
             snapshot_hash,
             apply_mode: ApplyMode::ApplyDrain as i32,
             snapshot: Some(snapshot),
+            snapshot_order,
         })
         .await
     {
