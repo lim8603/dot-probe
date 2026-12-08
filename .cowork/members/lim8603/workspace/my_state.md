@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) · solo(Forge/Lux/Sage/Pulse 겸임) |
 | 활성 Milestone | MS-007 Solution Client · MS-005 Fleet · MS-008 오더 · SW 축 · MS-015 교통 정책(#367) · MS-016 관제 계획 고도화(#434) — 현황 = [project_state.md](../../../06_evolution/project_state.md) §핵심 필드 |
-| 마지막 갱신일 | 2026-12-07 (#535) |
-| 참조 세션 로그 | session_2026-12-07_001.md (#535) · session_2026-12-06_002.md (#534) · session_2026-12-05_001.md (#531) · Pulse #536 = session_2026-12-07_002.md · Lux #537 = session_2026-12-07_003.md · Pulse #529 = session_2026-12-04_002.md · Lux #532 = session_2026-12-05_002.md |
+| 마지막 갱신일 | 2026-12-08 (#538) |
+| 참조 세션 로그 | session_2026-12-08_001.md (#538) · Pulse #539 = session_2026-12-08_002.md · Lux #540 = session_2026-12-08_003.md · session_2026-12-07_001.md (#535) |
 
 ---
 
@@ -22,7 +22,7 @@
 
 | 순서 | Task | 지금 |
 |---|---|---|
-| ⓪ | **B167 남은 몫 — 차단기 알람 · 해제 입구 · 지정 작업 막힘 알람** | 원인 고침 `295fe75d`(#535 · conduit 완료를 차단기가 셈) · 남음 = 차단기가 걸리면 알람(진짜 연속 실패) · 사람이 푸는 입구 · 공통 정책 「지정 작업을 막는 모든 조건에 이유를 단 알람」(`tripped` · `holds_own_move` · `Unready::Layout`) — 설계부터 · T8 은 #535 에 닫음(B169) |
+| ⓪ | **TASK-244 S0** 관제 코어 파일 분리 함수 배정표 | B167 해소 #538(merge `61883f65` · `db38bb05` · `d42fd121` · 실제 스택 PASS) · 리뷰 007 R4 시험 끝 → 착수 조건 도래 · 그다음 TASK-207 S5b |
 | ⓪' | **TASK-258 되감기 메모리 방식**(ADR-111 Accepted) | S1 기준선 = 300c `rewind_probe`(닫힌 조각 177.8 – 297.2 ms · 라이브 꼬리 540 ms · 126.6 MB = 바이트 예산 밖 · `judge-300c.md`) + 콘솔 파싱 시간(Lux) → S2 설정 두 칸 |
 | ⓪'' | **TASK-207 S5b** 명령 그릇 | S5a Done #535 `f8b01826` · S5b = conduit 명령 잎 + 답 · `RobotAnnounce` SW 기능 목록 · 포트 메서드 · 관제 `ServerCommand` · 첫 명령 = 빈 구간 요청(로봇 처리기 = Pulse) · TASK-207 §7 |
 | ⓪''' | **관제 결함 이월 · 관찰** | B168(막다른 차선 마주 보기 · 비켜설 자리 = 대기 노드뿐) · estimate p99 409.6 ms(300c 다음 줄일 자리 1 순위) · `witness` 시험 흔들림 · 끊긴 로봇에 비켜서기 주문(침묵 판정 전 틈으로 봄 · 시각 미대조) |
