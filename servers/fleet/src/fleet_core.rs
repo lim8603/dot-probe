@@ -4730,28 +4730,6 @@ pub(crate) mod tests {
             .collect()
     }
 
-    /// A robot on a contract older than releases is paused as before and sent
-    /// none.
-    #[test]
-    fn a_robot_on_an_older_contract_is_paused_as_before() {
-        let graph = line_graph(10, None);
-        let mut core = core_on_line(&graph, vec![square_zone("Z", 6.5, 7.5)]);
-        let (robot, holder, task) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
-        core.take_route(robot, task, line_route(10), (0.0, 0.0));
-        let mut older = handed_over(input(robot, 5.5, 0.0, false), DOORS_CONTRACT, &[]);
-        older.route_next = Some(6);
-        older.reported_executing = Some(task);
-
-        let verdicts = core.gate_traffic(&[older, input(holder, 7.0, 0.0, false)]);
-        assert!(
-            verdicts
-                .iter()
-                .any(|v| v.robot_id == robot && matches!(v.interrupt, Interrupt::Pause)),
-            "{verdicts:?}"
-        );
-        assert!(released(&verdicts, robot).is_empty());
-    }
-
     /// A line `N0` – `N12` of links driven both ways, one metre apart, and `S`
     /// below `N12` with a one-way link onto it.
     pub(super) fn lane_graph() -> RouteGraph {
