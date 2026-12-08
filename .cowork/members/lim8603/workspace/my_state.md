@@ -22,7 +22,7 @@
 
 | 순서 | Task | 지금 |
 |---|---|---|
-| ⓪ | **TASK-244 S2** 관제 코어 시험 이동(밤새 · Master #542) | S0 · S1 Done #542(단위 24 파일 · 커밋 24 · TASK-244 §6.6) · 도구 `fleet_core_split.py tests <단위>` · 끝에 `tighten 092621d3` · `tests-file` → §5 끝 확인 → Sage 리뷰 → S3 · 그다음 TASK-207 S5b |
+| ⓪ | **Master 에게 물을 것** — TASK-244 S3 고침 조각을 새 Task 로(§6.7 A 12) · CON-004 개정 · C5 사진 | TASK-244 Done #542(S0 – S3 · Sage 지적 0) · 그다음 TASK-207 S5b |
 | ⓪' | **TASK-258 되감기 메모리 방식**(ADR-111 Accepted) | S1 기준선 = 300c `rewind_probe`(닫힌 조각 177.8 – 297.2 ms · 라이브 꼬리 540 ms · 126.6 MB = 바이트 예산 밖 · `judge-300c.md`) + 콘솔 파싱 시간(Lux) → S2 설정 두 칸 |
 | ⓪'' | **TASK-207 S5b** 명령 그릇 | S5a Done #535 `f8b01826` · S5b = conduit 명령 잎 + 답 · `RobotAnnounce` SW 기능 목록 · 포트 메서드 · 관제 `ServerCommand` · 첫 명령 = 빈 구간 요청(로봇 처리기 = Pulse) · TASK-207 §7 |
 | ⓪''' | **관제 결함 이월 · 관찰** | B168(막다른 차선 마주 보기 · 비켜설 자리 = 대기 노드뿐) · estimate p99 409.6 ms(300c 다음 줄일 자리 1 순위) · `witness` 시험 흔들림 · 끊긴 로봇에 비켜서기 주문(침묵 판정 전 틈으로 봄 · 시각 미대조) |
