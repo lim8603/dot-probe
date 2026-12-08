@@ -929,3 +929,6 @@ impl FleetCore {
         ready
     }
 }
+
+#[cfg(test)]
+mod tests;
