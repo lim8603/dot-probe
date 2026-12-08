@@ -1,0 +1,483 @@
+//! Rejoining: robots off the route graph or stranded on it, and the move that
+//! brings them back.
+
+use super::{
+    Alarm, AlarmCode, AlarmGrade, AlarmOrigin, AlarmRecovery, BTreeMap, BTreeSet, DispatchIntent,
+    FleetCore, HashSet, Kinematics, OFF_GRAPH_CODE, ParkMove, REJOIN_AFTER_AUTO_MS,
+    REJOIN_CONTRACT, REJOIN_MAX_OFF_AXIS_RAD, REJOIN_REACH_M, RobotInput, RobotRunState,
+    RobotTaskEvent, STRANDED_ON_LINK_CODE, TaskBinding, TaskSpec, Uuid, alarm_params,
+};
+
+/// Where a robot off the network is brought back onto it. See ADR-107.
+#[derive(Debug, Clone)]
+struct RejoinTo {
+    node: String,
+    /// m from the robot to the node.
+    distance: f64,
+    /// rad the node lies off the robot's fore-and-aft axis, either way.
+    off_axis: f64,
+}
+
+/// An off-graph verdict's fallback sentence and the values the console words it with.
+type OffGraphText = (String, BTreeMap<String, String>);
+
+impl FleetCore {
+    /// How far a robot may stand from the route network: the model's longer side
+    /// times the factor, or the default for a model with no size.
+    pub(super) fn off_graph_tolerance(&self, input: &RobotInput) -> f64 {
+        input
+            .longer_side_m
+            .map_or(self.off_graph_default_m, |side| {
+                side * self.off_graph_factor
+            })
+    }
+
+    /// Judge each localized robot's distance from the route network and raise or
+    /// clear the `Control`-origin [`off_graph`](OFF_GRAPH_CODE) alarm. A robot off
+    /// the graph is held out of assignment: a route planned from there would cut
+    /// straight across the site to the nearest node. A robot that has not
+    /// localized is not judged; it is nowhere yet (ADR-034 `PositionUnknown`).
+    pub(super) fn detect_off_graph(&mut self, inputs: &[RobotInput]) {
+        let now_ms = self.clock.sim_time_ms();
+        let verdicts: Vec<(Uuid, Option<OffGraphText>)> = inputs
+            .iter()
+            .map(|input| {
+                let detail = self.world.as_ref().filter(|_| input.localized).and_then(|w| {
+                    let (x, y) = input.position;
+                    let tolerance = self.off_graph_tolerance(input);
+                    // The network is no farther than its nearest node or a link
+                    // passing near: within the tolerance of either, it is on the
+                    // network, and every node and link need not be read. Only a
+                    // robot off it is measured exactly, for the alarm.
+                    if w.nearest_node(x, y).is_some_and(|n| {
+                        (n.position.x - x).hypot(n.position.y - y) <= tolerance
+                    }) || w.links_near.any_within(x, y, tolerance)
+                    {
+                        return None;
+                    }
+                    let distance = w.graph.distance_to_network(x, y)?;
+                    (distance > tolerance).then(|| {
+                        let nearest = w.nearest_node(x, y).map_or("-", |n| n.id.as_str());
+                        (
+                            format!(
+                                "{distance:.1} m off the route network (allowed {tolerance:.1} m, nearest node {nearest}) — move it onto the network or localize it again"
+                            ),
+                            alarm_params([
+                                ("distance", format!("{distance:.1}")),
+                                ("tolerance", format!("{tolerance:.1}")),
+                                ("nearest", nearest.to_owned()),
+                            ]),
+                        )
+                    })
+                });
+                (input.robot_id, detail)
+            })
+            .collect();
+        self.off_graph.clear();
+        for (robot, detail) in verdicts {
+            let source = robot.to_string();
+            let Some((detail, params)) = detail else {
+                if let Some(t) = self
+                    .alarms
+                    .clear(&AlarmCode::new(OFF_GRAPH_CODE), &source, now_ms)
+                {
+                    self.emit_alarm_transition(t);
+                }
+                continue;
+            };
+            self.off_graph.insert(robot);
+            if self.rejoining.contains(&robot) {
+                if let Some(t) = self
+                    .alarms
+                    .clear(&AlarmCode::new(OFF_GRAPH_CODE), &source, now_ms)
+                {
+                    self.emit_alarm_transition(t);
+                }
+                continue;
+            }
+            let alarm = Alarm::new(OFF_GRAPH_CODE, AlarmGrade::Warning, detail, &source, now_ms)
+                .with_recovery(AlarmRecovery::Auto)
+                .with_origin(AlarmOrigin::Control)
+                .with_params(params);
+            if let Some(t) = self.alarms.raise(alarm) {
+                self.emit_alarm_transition(t);
+            }
+        }
+    }
+
+    /// Raise or clear [`STRANDED_ON_LINK_CODE`] on each localized robot, on the
+    /// network, that the fleet holds no route for and that is not working at a
+    /// place: stranded where [`WorldContext::starts`] finds no node it can set off
+    /// for. A robot with a route is driving it, or held on it by traffic, and is
+    /// not judged; nor is one off the graph, which its own alarm names.
+    pub(super) fn detect_stranded(&mut self, inputs: &[RobotInput]) {
+        let now_ms = self.clock.sim_time_ms();
+        let code = AlarmCode::new(STRANDED_ON_LINK_CODE);
+        let verdicts: Vec<(Uuid, Option<String>)> = inputs
+            .iter()
+            .map(|input| {
+                let judged = input.localized
+                    && input.run_state != RobotRunState::Working
+                    && !self.off_graph.contains(&input.robot_id)
+                    && !self.routes.contains_key(&input.robot_id);
+                let nearest = self.world.as_ref().filter(|_| judged).and_then(|world| {
+                    (!world.can_set_off(input)).then(|| {
+                        let (x, y) = input.position;
+                        world
+                            .nearest_node(x, y)
+                            .map_or_else(|| "-".to_owned(), |n| n.id.clone())
+                    })
+                });
+                (input.robot_id, nearest)
+            })
+            .collect();
+        self.stranded.clear();
+        for (robot, nearest) in verdicts {
+            let source = robot.to_string();
+            let Some(nearest) = nearest else {
+                if let Some(t) = self.alarms.clear(&code, &source, now_ms) {
+                    self.emit_alarm_transition(t);
+                }
+                continue;
+            };
+            self.stranded.insert(robot);
+            if self.rejoining.contains(&robot) {
+                if let Some(t) = self.alarms.clear(&code, &source, now_ms) {
+                    self.emit_alarm_transition(t);
+                }
+                continue;
+            }
+            let alarm = Alarm::new(
+                STRANDED_ON_LINK_CODE,
+                AlarmGrade::Warning,
+                format!(
+                    "the robot stands on a link, off any node, facing no way a link it stands on drives (nearest node {nearest}) — it does not turn mid-link; turn it or move it to a node"
+                ),
+                &source,
+                now_ms,
+            )
+            .with_recovery(AlarmRecovery::Auto)
+            .with_origin(AlarmOrigin::Control)
+            .with_params(alarm_params([("nearest", nearest)]));
+            if let Some(t) = self.alarms.raise(alarm) {
+                self.emit_alarm_transition(t);
+            }
+        }
+    }
+
+    /// Judges which robots stand off the network: those the fleet brings back
+    /// onto it first, then the off-graph and stranded alarms, which leave them
+    /// out. See ADR-107.
+    pub(super) fn detect_off_network(&mut self, inputs: &[RobotInput]) {
+        self.judge_rejoins(inputs);
+        self.detect_off_graph(inputs);
+        self.detect_stranded(inputs);
+    }
+
+    /// Ends `event`'s rejoin: on its node, or not tried again, the robot left
+    /// to a person and the stranded or off-graph alarm naming it. See ADR-107.
+    pub(super) fn apply_rejoin_event(&mut self, event: &RobotTaskEvent) {
+        let robot = event.robot_id();
+        match event {
+            RobotTaskEvent::TaskCompleted { .. } => {
+                tracing::info!(%robot, "the robot is back on the network");
+            }
+            RobotTaskEvent::TaskFailed { error, .. } => {
+                tracing::warn!(%robot, %error, "the robot did not get back onto the network: it is left to a person");
+                self.rejoin_refused.insert(robot);
+            }
+            _ => return,
+        }
+        self.rejoin_moves.remove(&robot);
+        self.note_ended_tasks([event.task_id()]);
+        self.clear_route(robot);
+    }
+
+    /// Notes since when each robot's key has been on automatic, forgets the
+    /// refused rejoins of robots that can set off again and the rejoins of
+    /// robots no longer on automatic or in service, and finds the robots the
+    /// fleet brings back onto the network (see [`Self::rejoin_to`]). One whose
+    /// node another robot holds, or one beside it, is not: it waits under the
+    /// alarm until the node is free, for its route's one node is where it goes,
+    /// not where it stands, and no release would hold it short of it. See
+    /// ADR-107.
+    ///
+    /// A silent robot's key is not counted on automatic: its last report says
+    /// nothing of what a person did meanwhile, and one turned to manual and
+    /// back while unheard waits afresh once heard. A rejoin forgotten is noted
+    /// ended, so a robot still holding it, as one turned to manual does, is
+    /// told to stop rather than drive it on once back on automatic, onto a node
+    /// the fleet no longer holds for it.
+    pub(super) fn judge_rejoins(&mut self, inputs: &[RobotInput]) {
+        let now = self.clock.sim_time_ms();
+        let heard_on_automatic = |i: &RobotInput| i.automatic && !i.silent;
+        self.automatic_since.retain(|robot, _| {
+            inputs
+                .iter()
+                .any(|i| i.robot_id == *robot && heard_on_automatic(i))
+        });
+        for input in inputs.iter().filter(|i| heard_on_automatic(i)) {
+            self.automatic_since.entry(input.robot_id).or_insert(now);
+        }
+        let Some(world) = self.world.as_ref() else {
+            self.rejoining.clear();
+            return;
+        };
+        self.rejoin_refused.retain(|robot| {
+            inputs
+                .iter()
+                .any(|i| i.robot_id == *robot && !world.can_set_off(i))
+        });
+        let dropped: Vec<(Uuid, Uuid)> = self
+            .rejoin_moves
+            .iter()
+            .filter(|(robot, _)| {
+                !inputs
+                    .iter()
+                    .any(|i| i.robot_id == **robot && i.automatic && !i.tripped)
+            })
+            .map(|(robot, rejoin)| (*robot, rejoin.task))
+            .collect();
+        for (robot, task) in dropped {
+            tracing::info!(%robot, %task, "a rejoin is dropped: the robot is off automatic or tripped");
+            self.withdraw_rejoin(robot, task);
+        }
+        let busy = self.busy_robots();
+        let mut rejoining: HashSet<Uuid> = self.rejoin_moves.keys().copied().collect();
+        let candidates: Vec<(Uuid, String)> = inputs
+            .iter()
+            .filter(|i| !rejoining.contains(&i.robot_id))
+            .filter_map(|i| Some((i.robot_id, self.rejoin_to(i, &busy)?.node)))
+            .collect();
+        for (robot, node) in candidates {
+            if self
+                .holds_of_others(robot, inputs)
+                .holders_of(&node, robot)
+                .is_empty()
+            {
+                rejoining.insert(robot);
+            }
+        }
+        self.rejoining = rejoining;
+    }
+
+    /// Where `input`'s robot is brought back onto the network: the node nearest
+    /// it, if it is one the fleet brings back. Not one it holds a route for,
+    /// that works, is `busy`, is not in service on automatic, can set off
+    /// where it stands, does not speak [`REJOIN_CONTRACT`] or was refused a
+    /// rejoin; nor one farther from that node than [`REJOIN_REACH_M`] or than
+    /// half the way to the node's nearest other node, so the node it goes to
+    /// is never in doubt; nor one with the node more than
+    /// [`REJOIN_MAX_OFF_AXIS_RAD`] off its fore-and-aft axis, which it would
+    /// have to turn off the node to reach. A robot that drives no curve reaches
+    /// only a node within its departure tolerance, on a straight leg, and refuses
+    /// the rest, so none farther off is asked of it; one that says nothing of its
+    /// drive is asked up to the limit and judges for itself. A mecanum robot keeps its heading
+    /// whichever way it goes, so no angle stops it. See ADR-107.
+    fn rejoin_to(&self, input: &RobotInput, busy: &HashSet<Uuid>) -> Option<RejoinTo> {
+        let world = self.world.as_ref()?;
+        let announce = input.handover.announce.as_ref();
+        let speaks = announce.is_some_and(|a| a.contract_version >= REJOIN_CONTRACT);
+        if !speaks
+            || !input.localized
+            || !input.automatic
+            || !input.available
+            || input.tripped
+            || input.silent
+            || input.run_state == RobotRunState::Working
+            || self.routes.contains_key(&input.robot_id)
+            || busy.contains(&input.robot_id)
+            || self.rejoin_refused.contains(&input.robot_id)
+            || world.can_set_off(input)
+        {
+            return None;
+        }
+        let (x, y) = input.position;
+        let node = world.nearest_node(x, y)?;
+        let (nx, ny) = (node.position.x, node.position.y);
+        let distance = (nx - x).hypot(ny - y);
+        let spacing = world
+            .graph
+            .nodes()
+            .filter(|n| n.id != node.id)
+            .map(|n| (n.position.x - nx).hypot(n.position.y - ny))
+            .min_by(f64::total_cmp);
+        if distance > REJOIN_REACH_M || spacing.is_some_and(|s| distance > s / 2.0) {
+            return None;
+        }
+        let toward = (ny - y).atan2(nx - x) - input.theta;
+        let off = toward.sin().atan2(toward.cos()).abs();
+        let off_axis = off.min(std::f64::consts::PI - off);
+        let drive = announce.and_then(|a| a.drive.as_ref());
+        let mecanum = drive.is_some_and(|d| d.kinematics == Kinematics::Mecanum);
+        let max_off_axis = match drive {
+            Some(d) if d.follows_curves => REJOIN_MAX_OFF_AXIS_RAD,
+            Some(d) => (f64::from(d.depart_mrad) / 1000.0).min(REJOIN_MAX_OFF_AXIS_RAD),
+            None => REJOIN_MAX_OFF_AXIS_RAD,
+        };
+        if off_axis > max_off_axis && !mecanum {
+            return None;
+        }
+        Some(RejoinTo {
+            node: node.id.clone(),
+            distance,
+            off_axis,
+        })
+    }
+
+    /// Sends each robot to be brought back onto the network (see
+    /// [`Self::judge_rejoins`]) a rejoin to its node once its key has been on
+    /// automatic [`REJOIN_AFTER_AUTO_MS`], and sends again the rejoins not yet
+    /// taken. Traffic holds the node as the route's one node. None starts
+    /// while a swap is reserved, the fleet stops or a hand-over is awaited, nor
+    /// for a robot `given` work this tick. See ADR-107.
+    ///
+    /// Each goes out only while its node, and the nodes beside it, are free of
+    /// other robots as this tick's traffic and work left them, and of the
+    /// rejoins sent before it this tick: its release reaches the node at once,
+    /// so nothing would hold it short of a robot there. One not yet taken
+    /// whose node is held is withdrawn, and judged again next tick, where it
+    /// waits under the alarm.
+    pub(super) fn send_rejoins(
+        &mut self,
+        inputs: &[RobotInput],
+        given: &HashSet<Uuid>,
+    ) -> Vec<DispatchIntent> {
+        let now = self.clock.sim_time_ms();
+        let mut send: Vec<(Uuid, ParkMove)> = self
+            .rejoin_moves
+            .iter()
+            .filter(|(_, rejoin)| !rejoin.accepted)
+            .map(|(robot, rejoin)| (*robot, rejoin.clone()))
+            .collect();
+        send.sort_unstable_by_key(|(robot, _)| *robot);
+        let mut claimed = BTreeSet::new();
+        let mut out = Vec::new();
+        for (robot, rejoin) in send {
+            if !self.rejoin_node_free(robot, &rejoin.node, inputs, &claimed) {
+                tracing::info!(%robot, node = %rejoin.node, "a rejoin not yet taken is withdrawn: another robot holds its node");
+                self.withdraw_rejoin(robot, rejoin.task);
+                continue;
+            }
+            out.extend(self.rejoin_dispatch(robot, &rejoin, inputs, &mut claimed));
+        }
+        if self.reserved_world.is_none() && !self.stopping && !self.awaiting_handover {
+            let busy = self.busy_robots();
+            let mut robots: Vec<Uuid> = self.rejoining.iter().copied().collect();
+            robots.sort_unstable();
+            for robot in robots {
+                let settled = self
+                    .automatic_since
+                    .get(&robot)
+                    .is_some_and(|since| now.saturating_sub(*since) >= REJOIN_AFTER_AUTO_MS);
+                if !settled || given.contains(&robot) || self.rejoin_moves.contains_key(&robot) {
+                    continue;
+                }
+                let Some(to) = inputs
+                    .iter()
+                    .find(|i| i.robot_id == robot)
+                    .and_then(|input| self.rejoin_to(input, &busy))
+                else {
+                    continue;
+                };
+                if !self.rejoin_node_free(robot, &to.node, inputs, &claimed) {
+                    continue;
+                }
+                tracing::info!(%robot, node = %to.node, distance_m = to.distance, off_axis_deg = to.off_axis.to_degrees(), "bringing a robot off the network back onto its nearest node");
+                let rejoin = ParkMove {
+                    task: Uuid::new_v4(),
+                    node: to.node,
+                    accepted: false,
+                    keeps_off_ends: false,
+                };
+                self.rejoin_moves.insert(robot, rejoin.clone());
+                out.extend(self.rejoin_dispatch(robot, &rejoin, inputs, &mut claimed));
+            }
+        }
+        out
+    }
+
+    /// The dispatch of `rejoin` for `robot`, its node and the nodes beside it
+    /// added to those `claimed` this tick.
+    fn rejoin_dispatch(
+        &mut self,
+        robot: Uuid,
+        rejoin: &ParkMove,
+        inputs: &[RobotInput],
+        claimed: &mut BTreeSet<String>,
+    ) -> Option<DispatchIntent> {
+        let from = inputs.iter().find(|i| i.robot_id == robot)?.position;
+        claimed.insert(rejoin.node.clone());
+        if let Some(world) = self.world.as_ref() {
+            claimed.extend(
+                world
+                    .node_pairs
+                    .partners()
+                    .get(&rejoin.node)
+                    .into_iter()
+                    .flatten()
+                    .cloned(),
+            );
+        }
+        Some(DispatchIntent {
+            robot_id: robot,
+            task_uuid: rejoin.task,
+            spec: self.rejoin_spec(rejoin, robot, from, inputs),
+        })
+    }
+
+    /// Whether `node`, where `robot` is to be brought back onto the network,
+    /// is free: no other robot holds it or a node beside it, and it is not
+    /// `claimed` by a rejoin sent this tick.
+    fn rejoin_node_free(
+        &mut self,
+        robot: Uuid,
+        node: &str,
+        inputs: &[RobotInput],
+        claimed: &BTreeSet<String>,
+    ) -> bool {
+        !claimed.contains(node)
+            && self
+                .holds_of_others(robot, inputs)
+                .holders_of(node, robot)
+                .is_empty()
+    }
+
+    /// Forgets `robot`'s rejoin, driven as `task`, and notes the task ended:
+    /// a robot that took it and still reports it is told to stop.
+    fn withdraw_rejoin(&mut self, robot: Uuid, task: Uuid) {
+        self.rejoin_moves.remove(&robot);
+        self.clear_route(robot);
+        self.note_ended_tasks([task]);
+    }
+
+    /// The navigate spec of a rejoin: its route is the one node, driven onto
+    /// from `from`, where the robot stands off it. See ADR-107.
+    fn rejoin_spec(
+        &mut self,
+        rejoin: &ParkMove,
+        robot: Uuid,
+        from: (f64, f64),
+        inputs: &[RobotInput],
+    ) -> TaskSpec {
+        let mut spec = TaskSpec::new(rejoin.task, "navigate")
+            .with_target(TaskBinding::node(rejoin.node.clone()));
+        if let Some(node) = self
+            .world
+            .as_ref()
+            .and_then(|w| w.graph.get_node(&rejoin.node))
+        {
+            spec = spec
+                .with_param("target_x", serde_json::json!(node.position.x))
+                .with_param("target_y", serde_json::json!(node.position.y));
+        }
+        spec.rejoin = true;
+        self.attach_route(
+            robot,
+            spec,
+            std::slice::from_ref(&rejoin.node),
+            from,
+            inputs,
+        )
+    }
+}
