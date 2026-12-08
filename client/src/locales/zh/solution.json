@@ -575,6 +575,70 @@
       "json": "必须为 JSON 对象格式"
     },
     "instances": {
+      "counters": {
+        "action": "累计记录",
+        "title": "累计记录 · {{serial}}",
+        "loading": "加载中…",
+        "none": "尚未收到该机器人的累计记录。",
+        "received": "最后接收 {{when}}",
+        "part": {
+          "brake": "制动器",
+          "contactor": "接触器"
+        },
+        "commandedHint": "按指令速度计算，不包含被推动或打滑。",
+        "chain": {
+          "verified": "记录已核对",
+          "unverified": "未能核对",
+          "unverifiedHint": "中间缺少上报，无法确认是否与之前的记录衔接。",
+          "mismatch": "收到的记录互相不符 — {{reason}}",
+          "reason": {
+            "hash": "内容与哈希不符",
+            "body_unreadable": "无法读取内容",
+            "seq_differs": "序号不同",
+            "robot_differs": "是其他机器人的记录",
+            "prev_hash": "与之前的记录不衔接",
+            "chain_restarted": "记录从头开始了",
+            "decreased": "累计值减少了",
+            "value_invalid": "数值无效"
+          }
+        },
+        "group": {
+          "running": "运行",
+          "work": "行驶与作业",
+          "charge": "充电",
+          "boot": "启动",
+          "other": "其他"
+        },
+        "item": {
+          "pc_on_s": "机器人电脑开机",
+          "server_run_s": "行驶软件运行",
+          "automatic_s": "自动模式",
+          "task_s": "执行任务",
+          "odometer_m": "行驶距离",
+          "tasks_done": "完成任务",
+          "transfers": "移载",
+          "estop_entries": "紧急停止",
+          "charges": "充电次数",
+          "charge_s": "充电时间",
+          "charge_ah": "充电量",
+          "os_boots": "电脑启动",
+          "server_starts": "行驶软件启动",
+          "engagements": "啮合",
+          "main_closes": "主接触器吸合",
+          "charge_closes": "充电接触器吸合"
+        },
+        "amount": {
+          "hoursMinutes": "{{h}}小时{{m}}分",
+          "minutes": "{{m}}分",
+          "seconds": "{{s}}秒",
+          "km": "{{n}} km",
+          "m": "{{n}} m",
+          "ah": "{{n}} Ah",
+          "times": "{{n}}次",
+          "tasks": "{{n}}件",
+          "raw": "{{n}} {{unit}}"
+        }
+      },
       "title": "个体",
       "inherited": "继承型号",
       "overridden": "覆盖 {{count}}",

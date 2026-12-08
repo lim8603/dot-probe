@@ -62,7 +62,7 @@ SVG다(형태 기준 Lucide, 굵기 2px, viewBox 0 0 24 24). 구현은 아래 MU
 | `play` / `pause` | 되감기 재생·정지 | `PlayArrow` (채움) / `Pause` (채움) |
 | `rewind` | 되감기 | `FastRewind` (채움) |
 | `live` | 실시간 표시 | `SensorsOutlined` |
-| `history` | 되감기 진입 | `HistoryOutlined` |
+| `history` | 되감기 진입 · 로봇 개체 행 「누적 기록」 28×28 · 소프트웨어 「업데이트 기록」 탭(§24) | `HistoryOutlined` |
 | `battery` | 최저 배터리 KPI | `BatteryStdOutlined` |
 | `wifi` / `wifi-off` | 연결 상태 | `WifiOutlined` / `WifiOffOutlined` |
 | `alert-triangle` | 경고 알람 | `WarningAmberOutlined` |

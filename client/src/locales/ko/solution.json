@@ -575,6 +575,70 @@
       "json": "JSON 객체 형식이어야 합니다"
     },
     "instances": {
+      "counters": {
+        "action": "누적 기록",
+        "title": "누적 기록 · {{serial}}",
+        "loading": "불러오는 중…",
+        "none": "이 로봇에서 받은 누적 기록이 없습니다.",
+        "received": "마지막 수신 {{when}}",
+        "part": {
+          "brake": "브레이크",
+          "contactor": "컨택터"
+        },
+        "commandedHint": "명령 속도로 계산한 값입니다. 밀림 · 미끄러짐은 들어가지 않습니다.",
+        "chain": {
+          "verified": "기록 대조됨",
+          "unverified": "대조하지 못함",
+          "unverifiedHint": "중간 보고가 빠져 앞 기록과 이어지는지 확인하지 못했습니다.",
+          "mismatch": "받은 기록이 서로 맞지 않습니다 — {{reason}}",
+          "reason": {
+            "hash": "내용이 해시와 다릅니다",
+            "body_unreadable": "내용을 읽을 수 없습니다",
+            "seq_differs": "순번이 다릅니다",
+            "robot_differs": "다른 로봇의 기록입니다",
+            "prev_hash": "앞 기록과 이어지지 않습니다",
+            "chain_restarted": "기록이 처음부터 다시 시작됐습니다",
+            "decreased": "누적값이 줄었습니다",
+            "value_invalid": "값이 잘못됐습니다"
+          }
+        },
+        "group": {
+          "running": "가동",
+          "work": "주행 · 작업",
+          "charge": "충전",
+          "boot": "기동",
+          "other": "기타"
+        },
+        "item": {
+          "pc_on_s": "로봇 PC 켜짐",
+          "server_run_s": "주행 소프트웨어 가동",
+          "automatic_s": "자동 모드",
+          "task_s": "임무 수행",
+          "odometer_m": "주행 거리",
+          "tasks_done": "완료한 임무",
+          "transfers": "이적재",
+          "estop_entries": "비상정지",
+          "charges": "충전 횟수",
+          "charge_s": "충전 시간",
+          "charge_ah": "충전량",
+          "os_boots": "PC 부팅",
+          "server_starts": "주행 소프트웨어 시작",
+          "engagements": "체결",
+          "main_closes": "주 컨택터 투입",
+          "charge_closes": "충전 컨택터 투입"
+        },
+        "amount": {
+          "hoursMinutes": "{{h}}시간 {{m}}분",
+          "minutes": "{{m}}분",
+          "seconds": "{{s}}초",
+          "km": "{{n}} km",
+          "m": "{{n}} m",
+          "ah": "{{n}} Ah",
+          "times": "{{n}}회",
+          "tasks": "{{n}}건",
+          "raw": "{{n}} {{unit}}"
+        }
+      },
       "title": "개체",
       "inherited": "모델 값",
       "overridden": "재정의 {{count}}",
