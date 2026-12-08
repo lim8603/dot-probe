@@ -51,6 +51,7 @@
     "standbyNoOrders": "备用管控在成为活动管控之前不接收订单",
     "ledgerStalled": "无法写入管控数据库 — 不接收新订单，未写入订单的机器人指令暂缓。数据库恢复响应后自动解除。",
     "ledgerStalledNoOrders": "管控数据库无法写入期间不接收新订单",
+    "unreadNoOrders": "无法确认正在运行的方案，因此不能下发订单",
     "disconnectedNoOrders": "未连接管控服务器，无法发送订单",
     "estopLatched": "管控正在保持急停，任务分配与恢复已停止。由管理员解除。",
     "estopRelease": "解除急停",
@@ -1104,7 +1105,8 @@
       "carry": "搬运",
       "move": "移动",
       "job": "作业模板",
-      "sw": "软件更新"
+      "sw": "软件更新",
+      "order": "订单"
     },
     "job": {
       "pinRequired": "必填",
@@ -1113,13 +1115,18 @@
       "selectTemplate": "选择作业模板",
       "noTemplates": "尚未登记作业模板。",
       "bindings": "填写位点",
-      "noBindings": "此模板没有需要填写的位点 — 直接提交。"
+      "noBindings": "此模板没有需要填写的位点 — 直接提交。",
+      "pickTemplateFirst": "请先选择作业模板。"
     },
     "release": "版本发布",
     "selectLine": "选择系列",
     "selectVersion": "选择版本",
     "loadError": "无法加载发布列表。",
     "targets": "目标机器人",
+    "noTargets": "尚未选择机器人。",
+    "noRobots": "没有正在上报的机器人。",
+    "roster": "机器人列表",
+    "haulType": "订单类型",
     "targetCount": "{{count}}台",
     "serialPlaceholder": "直接输入序列号（例：R-052）",
     "serialAdd": "添加",
@@ -1135,7 +1142,9 @@
       "pinNone": "不指定 · 由管控分配"
     },
     "carry": {
-      "route": "起点 → 终点",
+      "fleetAssigns": "运输订单由调度系统分配机器人。",
+      "destination": "终点",
+      "origin": "起点",
       "selectOrigin": "起点地点",
       "selectDest": "终点地点",
       "payload": "搬运物",

@@ -51,6 +51,7 @@
     "standbyNoOrders": "A standby fleet takes no orders until it becomes the active one",
     "ledgerStalled": "The fleet database is not taking writes — new orders are refused and robot commands for unwritten orders wait. This clears on its own once the database answers again.",
     "ledgerStalledNoOrders": "New orders are refused while the fleet database is not taking writes",
+    "unreadNoOrders": "The running solutions are not known, so no order can be sent",
     "disconnectedNoOrders": "Not connected to the fleet server, so no order can be sent",
     "estopLatched": "The fleet is holding its emergency stop, so no work is assigned or resumed. An administrator releases it.",
     "estopRelease": "Release emergency stop",
@@ -1104,7 +1105,8 @@
       "carry": "Transport",
       "move": "Move",
       "job": "Job template",
-      "sw": "SW update"
+      "sw": "SW update",
+      "order": "Order"
     },
     "job": {
       "pinRequired": "Required",
@@ -1113,13 +1115,18 @@
       "selectTemplate": "Choose a template",
       "noTemplates": "No job templates are registered.",
       "bindings": "Fill the slots",
-      "noBindings": "This template has no slots to fill — it submits as is."
+      "noBindings": "This template has no slots to fill — it submits as is.",
+      "pickTemplateFirst": "Pick a job template first."
     },
     "release": "Release",
     "selectLine": "Select line",
     "selectVersion": "Select version",
     "loadError": "Could not load releases.",
     "targets": "Target robots",
+    "noTargets": "No robot picked.",
+    "noRobots": "No robot is reporting.",
+    "roster": "Robots",
+    "haulType": "Order type",
     "targetCount": "{{count}}",
     "serialPlaceholder": "Enter a serial (e.g. R-052)",
     "serialAdd": "Add",
@@ -1135,7 +1142,9 @@
       "pinNone": "No pin · the fleet dispatches"
     },
     "carry": {
-      "route": "Origin → Destination",
+      "fleetAssigns": "The fleet assigns the robot of a transport order.",
+      "destination": "To",
+      "origin": "From",
       "selectOrigin": "Origin point",
       "selectDest": "Destination point",
       "payload": "Payload",
