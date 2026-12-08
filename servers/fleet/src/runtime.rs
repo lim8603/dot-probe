@@ -742,6 +742,17 @@ pub enum SettlePayloadError {
     Busy(crate::fleet_core::PayloadBusy),
 }
 
+/// Why a person's release of a robot's circuit breaker was not carried out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum ReleaseBreakerError {
+    /// This fleet holds no robot with that id.
+    #[error("no such robot")]
+    UnknownRobot,
+    /// The robot's breaker has not tripped: there is nothing to release.
+    #[error("the robot's circuit breaker has not tripped")]
+    NotTripped,
+}
+
 /// A person's act on a held mission, as the runtime carried it out: what it
 /// returned, the mission's order and what had held it, which the ledger
 /// records beside who acted.
@@ -2587,6 +2598,29 @@ impl FleetRuntime {
         }
     }
 
+    /// A person releases `robot`'s tripped circuit breaker, having seen to why
+    /// its work kept failing: it is offered work again from the next tick, and
+    /// its breaker alarm comes down. Returns the failures in a row it had.
+    ///
+    /// # Errors
+    /// [`ReleaseBreakerError::UnknownRobot`] for a robot this fleet does not
+    /// hold, and [`ReleaseBreakerError::NotTripped`] for one whose breaker holds
+    /// nothing back.
+    pub async fn release_breaker(&mut self, robot: Uuid) -> Result<u32, ReleaseBreakerError> {
+        let failures = self
+            .handles
+            .iter()
+            .find(|h| h.robot_id == robot)
+            .ok_or(ReleaseBreakerError::UnknownRobot)?
+            .latest_report()
+            .consecutive_failures;
+        if failures < self.threshold {
+            return Err(ReleaseBreakerError::NotTripped);
+        }
+        self.reset_breaker(robot).await;
+        Ok(failures)
+    }
+
     /// [`Self::reset_breaker`] for a caller that cannot wait: a full command
     /// queue leaves the breaker as it is and says so.
     fn clear_breaker_now(&self, robot: Uuid) {
@@ -3229,6 +3263,23 @@ impl FleetRuntime {
     #[must_use]
     pub fn readiness_of(&self, robot: Uuid) -> Option<&crate::readiness::Readiness> {
         self.core.readiness_of(robot)
+    }
+
+    /// Which move of its own the fleet holds for `robot`, for the console. See
+    /// [`FleetCore::own_move_of`].
+    #[must_use]
+    pub fn own_move_of(&self, robot: Uuid) -> Option<&'static str> {
+        self.core.own_move_of(robot)
+    }
+
+    /// Whether `robot`'s circuit breaker has tripped, by the same count and
+    /// threshold the tick hands the core.
+    #[must_use]
+    pub fn breaker_tripped(&self, robot: Uuid) -> bool {
+        self.handles
+            .iter()
+            .find(|h| h.robot_id == robot)
+            .is_some_and(|h| h.latest_report().consecutive_failures >= self.threshold)
     }
 
     /// Whether each robot carries a payload now, for the console. See

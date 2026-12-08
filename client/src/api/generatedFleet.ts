@@ -457,6 +457,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/robots/{id}/breaker/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `POST /robots/{id}/breaker/release` — a person who has seen to why a robot
+         *     kept failing its work releases its tripped circuit breaker: it is offered
+         *     work again and its `robot_circuit_breaker_tripped` alarm clears. Any access
+         *     token.
+         */
+        post: operations["release_breaker_doc"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/robots/{id}/drive-limits": {
         parameters: {
             query?: never;
@@ -749,6 +771,22 @@ export interface components {
             from: components["schemas"]["QuarantineFrom"];
             /** @description Quarantine was on. */
             on: boolean;
+        };
+        /**
+         * @description Answer to `POST /robots/{id}/breaker/release`: the robot whose tripped
+         *     circuit breaker a person released.
+         */
+        BreakerReleased: {
+            /**
+             * Format: int32
+             * @description The failures in a row it had when released.
+             */
+            failures: number;
+            /**
+             * Format: uuid
+             * @description The robot.
+             */
+            robot_id: string;
         };
         /** @description What each thing in a route's way adds, ms. */
         BusyWeightsBody: {
@@ -1332,7 +1370,9 @@ export interface components {
              *     `silent`, `settling`, `no_handover`, `initializing`, `not_automatic`,
              *     `emergency_stop`, `fault` or `alarm:<code>`. Then each of the fleet's
              *     findings: `contract_unsupported`, `layout_mismatch`, `clock_off`,
-             *     `payload_mismatch`. A task the robot holds is no reason.
+             *     `payload_mismatch`. Then what the fleet itself holds it to:
+             *     `circuit_breaker`, and `fleet_move:park`, `fleet_move:wait` or
+             *     `fleet_move:rejoin`. A task the robot holds is no reason.
              */
             refused: string[];
         };
@@ -3753,6 +3793,66 @@ export interface operations {
                 content?: never;
             };
             /** @description Rewind recording not configured */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    release_breaker_doc: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The robot's fleet id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Released and recorded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BreakerReleased"];
+                };
+            };
+            /** @description Released, but the fleet database has not recorded who did it */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BreakerReleased"];
+                };
+            };
+            /** @description Missing, invalid, or non-access bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such robot in this fleet */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The robot's circuit breaker has not tripped */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The fleet loop is not running */
             503: {
                 headers: {
                     [name: string]: unknown;

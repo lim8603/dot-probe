@@ -4178,6 +4178,12 @@ pub const DISPATCH_REFUSED_CODE: &str = "fleet_dispatch_refused";
 /// not read; it stands until a person settles each.
 pub const UNREADABLE_ORDERS_CODE: &str = "fleet_unreadable_orders";
 
+/// Alarm code standing on a robot whose circuit breaker has tripped: it failed
+/// its work enough times in a row that the fleet gives it none, pinned work to
+/// it included. Clears when the breaker does, by a success, a resumed hold or a
+/// person releasing it.
+pub const BREAKER_TRIPPED_CODE: &str = "robot_circuit_breaker_tripped";
+
 /// The alarm text for the unfinished orders a restore could not read: they stay
 /// in the ledger untouched, and nobody drives them until a person looks. `None`
 /// when there are none.
@@ -10767,6 +10773,28 @@ impl FleetCore {
         bound
     }
 
+    /// Stands [`BREAKER_TRIPPED_CODE`] on each tripped robot and lets it down on
+    /// one whose breaker is clear. A silent robot's stands as it is: its breaker
+    /// count lives in its session and says nothing new while it is quiet.
+    fn signal_breakers(&mut self, inputs: &[RobotInput]) {
+        for input in inputs.iter().filter(|i| !i.silent) {
+            let text = input.tripped.then(|| {
+                (
+                    "the robot failed its work too many times in a row and is given no new \
+                     work, work ordered for it included — find why, then release its breaker"
+                        .to_owned(),
+                    BTreeMap::new(),
+                )
+            });
+            self.stand_robot_alarm(
+                BREAKER_TRIPPED_CODE,
+                input.robot_id,
+                AlarmGrade::Warning,
+                text,
+            );
+        }
+    }
+
     /// Whether this tick's judgement lets the fleet give `robot` new work.
     fn takes_work(&self, robot: Uuid) -> bool {
         self.readiness.get(&robot).is_none_or(Readiness::takes_work)
@@ -10856,7 +10884,7 @@ impl FleetCore {
                 Alarm::new(
                     PAYLOAD_MISMATCH_CODE,
                     AlarmGrade::Warning,
-                    "the robot's load sensor disagrees with the payload the fleet expects                      aboard — it is given no new work until a person settles it",
+                    "the robot's load sensor disagrees with the payload the fleet expects aboard — it is given no new work until a person settles it",
                     &source,
                     now,
                 )
@@ -11376,6 +11404,7 @@ impl FleetCore {
         self.detect_off_network(inputs);
         self.detect_comms_lost(inputs);
         self.signal_readiness(inputs);
+        self.signal_breakers(inputs);
         part.end(Phase::ReportsPlaces);
         lap.end(Phase::CoreReports);
 
@@ -19780,9 +19809,24 @@ impl FleetCore {
     /// cycle: to a park node before a swap, to a wait node or back onto the
     /// network, taken or not yet.
     fn holds_own_move(&self, robot: Uuid) -> bool {
-        [&self.park_moves, &self.wait_moves, &self.rejoin_moves]
-            .iter()
-            .any(|moves| moves.contains_key(&robot))
+        self.own_move_of(robot).is_some()
+    }
+
+    /// Which move of its own the fleet holds for `robot`, as the console names
+    /// why it is given no other work: `park`, `wait` or `rejoin`. The same
+    /// reading as [`Self::holds_own_move`], so what the screen shows is what
+    /// keeps work from the robot.
+    #[must_use]
+    pub fn own_move_of(&self, robot: Uuid) -> Option<&'static str> {
+        if self.park_moves.contains_key(&robot) {
+            Some("park")
+        } else if self.wait_moves.contains_key(&robot) {
+            Some("wait")
+        } else if self.rejoin_moves.contains_key(&robot) {
+            Some("rejoin")
+        } else {
+            None
+        }
     }
 
     /// Allocate tasks whose mission is already bound to a robot, honouring the
@@ -24430,6 +24474,36 @@ pub(crate) mod tests {
         // The pin is gone — the task resolved (as failed) instead of staying
         // in flight forever behind a robot that will never report it.
         assert!(core.task_robot.is_empty());
+    }
+
+    /// A tripped robot is given no work, so an alarm stands on it while the
+    /// breaker holds and comes down once it is cleared. A silent robot's stays
+    /// as it was: the fleet knows nothing new of it.
+    #[test]
+    fn a_tripped_robot_has_an_alarm_standing_until_its_breaker_clears() {
+        let mut core = core_with_world();
+        let robot = Uuid::new_v4();
+        let on = |core: &FleetCore| {
+            core.active_alarms()
+                .any(|a| a.code.as_str() == BREAKER_TRIPPED_CODE && a.source == robot.to_string())
+        };
+
+        core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
+        assert!(!on(&core));
+
+        let mut tripped = input(robot, 0.0, 0.0, false);
+        tripped.tripped = true;
+        core.begin_tick(&[tripped.clone()]);
+        assert!(on(&core));
+
+        let mut quiet = tripped;
+        quiet.tripped = false;
+        quiet.silent = true;
+        core.begin_tick(&[quiet]);
+        assert!(on(&core));
+
+        core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
+        assert!(!on(&core));
     }
 
     // ── World swap by reservation (ADR-039 Amendment 4) ─────────────────────

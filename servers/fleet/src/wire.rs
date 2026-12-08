@@ -215,7 +215,9 @@ pub struct IntakeLive {
     /// `silent`, `settling`, `no_handover`, `initializing`, `not_automatic`,
     /// `emergency_stop`, `fault` or `alarm:<code>`. Then each of the fleet's
     /// findings: `contract_unsupported`, `layout_mismatch`, `clock_off`,
-    /// `payload_mismatch`. A task the robot holds is no reason.
+    /// `payload_mismatch`. Then what the fleet itself holds it to:
+    /// `circuit_breaker`, and `fleet_move:park`, `fleet_move:wait` or
+    /// `fleet_move:rejoin`. A task the robot holds is no reason.
     pub refused: Vec<String>,
     /// Fitted capabilities the roster gives the robot and its announcement does
     /// not list: only work that needs one is kept from it.
@@ -538,6 +540,24 @@ impl RobotLive {
                     .map(|announce| announce.contract_version),
             }),
         }
+    }
+
+    /// Attach what the fleet itself holds the robot to, after its findings: a
+    /// tripped circuit breaker (`circuit_breaker`) and a move of its own the
+    /// robot is on or bound for (`fleet_move:park`, `fleet_move:wait` or
+    /// `fleet_move:rejoin`). Both keep work from the robot, pinned work
+    /// included, as the core's allocation reads them.
+    #[must_use]
+    pub fn with_fleet_holds(mut self, tripped: bool, own_move: Option<&str>) -> Self {
+        if let Some(intake) = self.intake.as_mut() {
+            if tripped {
+                intake.refused.push("circuit_breaker".to_owned());
+            }
+            if let Some(kind) = own_move {
+                intake.refused.push(format!("fleet_move:{kind}"));
+            }
+        }
+        self
     }
 
     /// Attach the fleet's findings on what the robot reports. Builder form for
@@ -1008,6 +1028,16 @@ pub struct ZoneLive {
 pub struct DoorClosed {
     /// The door's placement id.
     pub door: String,
+}
+
+/// Answer to `POST /robots/{id}/breaker/release`: the robot whose tripped
+/// circuit breaker a person released.
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct BreakerReleased {
+    /// The robot.
+    pub robot_id: Uuid,
+    /// The failures in a row it had when released.
+    pub failures: u32,
 }
 
 /// One charge station's live state for the console's equipment status colouring.
@@ -2205,6 +2235,29 @@ mod tests {
         );
         assert_eq!(held.missing_capabilities, ["charge_contactor"]);
         assert_eq!(held.not_judged, ["payload"]);
+
+        // What the fleet itself holds the robot to follows its findings: a
+        // tripped breaker, then the move of its own it waits on.
+        let held = RobotLive::from_snapshot(&snap, None, false)
+            .with_readiness(Some(&findings))
+            .with_fleet_holds(true, Some("park"))
+            .intake
+            .expect("a live row carries it");
+        assert_eq!(
+            held.refused,
+            [
+                "not_automatic",
+                "layout_mismatch",
+                "clock_off",
+                "circuit_breaker",
+                "fleet_move:park"
+            ]
+        );
+        let free = RobotLive::from_snapshot(&snap, None, false)
+            .with_fleet_holds(false, None)
+            .intake
+            .expect("a live row carries it");
+        assert_eq!(free.refused, ["not_automatic"]);
     }
 
     /// A robot's drive limits read on the wire axis by axis in the kernel's

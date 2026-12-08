@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 use probe_fleet_server::fleet_core::PayloadBusy;
 use probe_fleet_server::payload_hold::{EndReason, HoldError, PayloadPlace, Settlement};
-use probe_fleet_server::runtime::{HeldAct, SettlePayloadError};
+use probe_fleet_server::runtime::{HeldAct, ReleaseBreakerError, SettlePayloadError};
 use probe_fleet_server::serve::{ReplaySources, ServerCommand, ws_router};
 use probe_fleet_server::wire::{HeldMission, PayloadPlaceWire};
 use probe_fleet_server::ws_auth::WsAuth;
@@ -201,7 +201,7 @@ async fn stand_in_tick(
                     Err(HoldError::NotHeld)
                 });
             }
-            other => answer_drive_limits(other, failed, robot),
+            other => answer_robot_act(other, failed, robot),
         }
     }
 }
@@ -217,6 +217,22 @@ fn payload_answer(robot_id: Uuid, failed: Uuid, robot: Uuid) -> Result<(), Settl
     } else {
         Err(SettlePayloadError::UnknownRobot)
     }
+}
+
+/// The stand-in's answer to a breaker release, or else to a drive-limits read:
+/// `failed` stands in for a robot tripped after three failures, `robot` for one
+/// whose breaker holds nothing back, and any other id is no robot of this fleet.
+fn answer_robot_act(command: ServerCommand, failed: Uuid, robot: Uuid) {
+    let ServerCommand::ReleaseBreaker { robot_id, reply } = command else {
+        return answer_drive_limits(command, failed, robot);
+    };
+    let _ = reply.send(if robot_id == failed {
+        Ok(3)
+    } else if robot_id == robot {
+        Err(ReleaseBreakerError::NotTripped)
+    } else {
+        Err(ReleaseBreakerError::UnknownRobot)
+    });
 }
 
 /// The stand-in's answer for a robot's drive limits: `robot` reports its speed
@@ -302,6 +318,7 @@ async fn every_path_needs_an_access_token() {
         ("POST", format!("/missions/{failed}/settle")),
         ("POST", format!("/missions/{failed}/redirect")),
         ("POST", format!("/robots/{}/payload", known.robot)),
+        ("POST", format!("/robots/{}/breaker/release", known.robot)),
         ("GET", format!("/robots/{}/drive-limits", known.robot)),
     ] {
         let (status, _) = call(port, method, &path, "{}", None).await;
@@ -433,6 +450,29 @@ async fn a_person_settles_the_payload_aboard_a_robot() {
         let (status, _) = call(port, "POST", &path, bad, Some(&token)).await;
         assert_eq!(status, 400, "{bad}");
     }
+}
+
+/// A person releases a tripped robot's circuit breaker: the fleet answers the
+/// failures in a row it had, without a ledger as not yet recorded. A robot whose
+/// breaker holds nothing back is refused, and an id that names no robot is not
+/// found.
+#[tokio::test]
+async fn a_person_releases_a_tripped_robots_breaker() {
+    let (port, known) = serve().await;
+    let token = token();
+    let tripped = format!("/robots/{}/breaker/release", known.failed);
+    let (status, body) = call(port, "POST", &tripped, "", Some(&token)).await;
+    assert_eq!(status, 202, "{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).expect("json");
+    assert_eq!(json["robot_id"], known.failed.to_string());
+    assert_eq!(json["failures"], 3);
+
+    let clear = format!("/robots/{}/breaker/release", known.robot);
+    let (status, _) = call(port, "POST", &clear, "", Some(&token)).await;
+    assert_eq!(status, 409);
+    let stranger = format!("/robots/{}/breaker/release", Uuid::new_v4());
+    let (status, _) = call(port, "POST", &stranger, "", Some(&token)).await;
+    assert_eq!(status, 404);
 }
 
 /// The console reads the limits a robot reports it drives by, each axis with

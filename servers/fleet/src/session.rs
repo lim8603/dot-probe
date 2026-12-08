@@ -5,7 +5,8 @@ use std::time::{Duration, Instant};
 
 use probe_fleet_interface::{
     AdapterAck, AdapterError, Capabilities, FleetInterfacePort, InitRobot, Interrupt,
-    RobotAnnounce, RobotCounters, RobotStateUpdated, RobotTaskEvent, SyncRobot, TaskSpec,
+    RobotAnnounce, RobotCounters, RobotFaultState, RobotStateUpdated, RobotTaskEvent, SyncRobot,
+    TaskSpec,
 };
 use uuid::Uuid;
 
@@ -42,6 +43,11 @@ pub struct RobotSession {
     /// `None` for an adapter that carries no lifetime counters. See ADR-091.
     counters_rx: Option<Receiver<RobotCounters>>,
     snapshot: RobotSnapshot,
+    /// Task endings in a row that were the robot failing, since its last
+    /// success (the circuit breaker's input). An ending while the robot reports
+    /// an emergency stop is not one: a person or the safety chain stopped it,
+    /// and it ends a task with whatever code its runtime gives the dropped
+    /// route.
     consecutive_failures: u32,
     /// The task the fleet itself ended with an interrupt the robot took. Its
     /// `TaskFailed` with one of [`FLEET_ENDINGS`] is a withdrawal, a charge release
@@ -319,7 +325,11 @@ impl RobotSession {
                     if by_fleet {
                         self.ended_by_fleet = None;
                     }
-                    if !(by_fleet && FLEET_ENDINGS.contains(&error.as_str())) {
+                    // States are drained before events, so a stop the robot
+                    // reported before this ending is already in the snapshot.
+                    let under_estop = self.snapshot.fault == RobotFaultState::EmergencyStop;
+                    let fleet_ended = by_fleet && FLEET_ENDINGS.contains(&error.as_str());
+                    if !(fleet_ended || under_estop) {
                         self.consecutive_failures = self.consecutive_failures.saturating_add(1);
                     }
                 }
@@ -1274,5 +1284,45 @@ mod tests {
         // A cancel the robot never took ends nothing of the fleet's.
         run_and_end(&mut session, &events, None, "cancelled");
         assert_eq!(session.consecutive_failures(), 2);
+    }
+
+    /// A task that ends while the robot reports an emergency stop was ended by
+    /// whoever pressed it, not by the robot failing: however many times a
+    /// person stops it, the robot is not shut out of work. Once the stop is
+    /// released, an ending counts again.
+    #[test]
+    fn an_ending_under_the_robots_own_emergency_stop_does_not_count() {
+        let (mut session, events, states) = session();
+        let robot = session.robot_id();
+        let with_fault = |fault| {
+            let mut state = RobotStateUpdated::new(
+                robot,
+                0.0,
+                0.0,
+                0.0,
+                probe_fleet_interface::RobotRunState::Idle,
+            );
+            state.fault = fault;
+            state.estop_release = (fault == probe_fleet_interface::RobotFaultState::EmergencyStop)
+                .then_some(probe_fleet_interface::EmergencyStopRelease::Manual);
+            state
+        };
+        states
+            .send(with_fault(
+                probe_fleet_interface::RobotFaultState::EmergencyStop,
+            ))
+            .unwrap();
+        session.reconcile();
+        for _ in 0..5 {
+            run_and_end(&mut session, &events, None, "path_dropped");
+        }
+        assert_eq!(session.consecutive_failures(), 0);
+
+        states
+            .send(with_fault(probe_fleet_interface::RobotFaultState::None))
+            .unwrap();
+        session.reconcile();
+        run_and_end(&mut session, &events, None, "path_dropped");
+        assert_eq!(session.consecutive_failures(), 1);
     }
 }

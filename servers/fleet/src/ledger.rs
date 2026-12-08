@@ -1033,6 +1033,32 @@ impl Ledger {
         Ok(())
     }
 
+    /// Records that a person released `robot`'s tripped circuit breaker after
+    /// `failures` failures in a row, with who did it: the robot is offered work
+    /// again on that person's word.
+    ///
+    /// # Errors
+    ///
+    /// Any database error.
+    pub async fn record_breaker_release(
+        &self,
+        robot: Uuid,
+        failures: u32,
+        actor: &Actor,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "INSERT INTO ledger.breaker_releases (robot_id, failures, actor_sub, actor_role) \
+             VALUES ($1, $2, $3, $4)",
+        )
+        .bind(robot)
+        .bind(i64::from(failures))
+        .bind(&actor.sub)
+        .bind(&actor.role)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
     /// Records that a person saw `door` closed on site, clearing the alarm a
     /// robot raised by leaving it open, with who did it. See ADR-102.
     ///
