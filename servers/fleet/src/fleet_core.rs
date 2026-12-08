@@ -8329,32 +8329,6 @@ pub(crate) mod tests {
         assert_eq!(warning(&core, b), None);
     }
 
-    /// A robot come with no route onto the link another was let on, ahead of
-    /// it, pauses the one let on once its shadow reaches that body: the link
-    /// stretch table pairs a link only with others. Ahead past its shadow, or
-    /// behind it, it does not.
-    #[test]
-    fn a_robot_come_onto_the_link_ahead_pauses_the_one_let_on() {
-        for (y, paused) in [(-5.0, true), (-2.0, false), (-9.0, false)] {
-            let (mut core, [_, b], mut inputs) = crossing(-7.0, false);
-            let c = Uuid::new_v4();
-            inputs.push(RobotInput {
-                footprint: inputs[1].footprint,
-                ..input(c, 10.2, y, true)
-            });
-            let d = core.begin_tick(&inputs);
-            assert_eq!(
-                sent_to(&d, b, &Interrupt::Pause),
-                paused,
-                "c at {y}: {:?}",
-                d.interrupts
-            );
-            if paused {
-                assert_eq!(core.node_waits[&b].holders, [c]);
-            }
-        }
-    }
-
     /// Where a robot stands is read once as the tick begins, and read again
     /// for one that has moved since: a robot read on one link and now on
     /// another holds the ends of the one it is on.
