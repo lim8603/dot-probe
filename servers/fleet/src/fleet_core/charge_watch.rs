@@ -750,3 +750,6 @@ impl TripLate {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

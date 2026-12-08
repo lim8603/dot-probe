@@ -3036,13 +3036,13 @@ pub(crate) mod tests {
         );
     }
 
-    fn task_mismatch(core: &FleetCore, robot: Uuid) -> Option<String> {
+    pub(super) fn task_mismatch(core: &FleetCore, robot: Uuid) -> Option<String> {
         core.active_alarms()
             .find(|a| a.code.as_str() == "robot_task_mismatch" && a.source == robot.to_string())
             .map(|a| a.params.get("variant").cloned().unwrap_or_default())
     }
 
-    fn stop_sent(decision: &TickDecision, robot: Uuid, task: Uuid) -> bool {
+    pub(super) fn stop_sent(decision: &TickDecision, robot: Uuid, task: Uuid) -> bool {
         decision
             .interrupts
             .iter()
@@ -4858,7 +4858,7 @@ pub(crate) mod tests {
 
     /// A robot on its way from `A` to `to`, dispatched before any other robot
     /// was there. Returns the core and the robot.
-    fn on_its_way(mut core: FleetCore, to: &str) -> (FleetCore, Uuid) {
+    pub(super) fn on_its_way(mut core: FleetCore, to: &str) -> (FleetCore, Uuid) {
         let (mission, _) = nav_mission_to(to);
         core.submit_mission(mission).unwrap();
         let going = Uuid::new_v4();
@@ -5568,7 +5568,7 @@ pub(crate) mod tests {
 
     /// Core with the line world + one charger at node B (20, 0), low/target
     /// `SoC` = 0.3 / 0.9.
-    fn charge_core() -> FleetCore {
+    pub(super) fn charge_core() -> FleetCore {
         let (graph, zones) = line_world();
         FleetCore::new(
             Box::new(GreedyScheduler::new()),
@@ -5580,7 +5580,7 @@ pub(crate) mod tests {
         .with_energy_policy(0.3, 0.9)
     }
 
-    fn charge_input(
+    pub(super) fn charge_input(
         robot_id: Uuid,
         x: f64,
         y: f64,
@@ -6261,7 +6261,7 @@ pub(crate) mod tests {
 
     /// [`charge_core`] with `robot` on its way to its charger, and the input it
     /// reports there and the time (s) its route takes.
-    fn en_route_to_dock() -> (Uuid, FleetCore, RobotInput, f64) {
+    pub(super) fn en_route_to_dock() -> (Uuid, FleetCore, RobotInput, f64) {
         let robot = Uuid::new_v4();
         let mut core = charge_core();
         core.begin_tick(&[charge_input(robot, 0.0, 0.0, true, 0.2, vec![])]);
@@ -6275,34 +6275,6 @@ pub(crate) mod tests {
         let on_its_way = charge_input(robot, 0.0, 0.0, false, 0.2, vec![]);
         let eta = core.time_to(&on_its_way, &dock).expect("a way");
         (robot, core, on_its_way, eta)
-    }
-
-    /// A robot on its way to charge spends what it drains driving on the way
-    /// its route covers, and what it drains standing on the time the trip
-    /// takes beyond that: the slack for traffic is time stood, not driven.
-    #[test]
-    fn a_trips_slack_is_judged_at_the_standing_drain() {
-        let (robot, mut core, on_its_way, eta) = en_route_to_dock();
-        // The route costs six hundredths of the eight the robot has to spare.
-        let route = 0.06 / (eta * 1000.0);
-        core.drive_drains.insert(robot, route);
-        core.stand_drains.insert(robot, 0.000_000_1);
-        core.begin_tick(std::slice::from_ref(&on_its_way));
-        core.finish_tick();
-        assert!(
-            standing(&core, CHARGE_TRIP_LATE_CODE, robot).is_none(),
-            "the slack stood at a trickle"
-        );
-
-        core.stand_drains.insert(robot, route);
-        for _ in 0..=(TRIP_CHECK_MS / DEFAULT_TICK_DT_MS) {
-            core.begin_tick(std::slice::from_ref(&on_its_way));
-            core.finish_tick();
-        }
-        assert!(
-            standing(&core, CHARGE_TRIP_LATE_CODE, robot).is_some(),
-            "the slack stood as dear as driving"
-        );
     }
 
     /// A robot on its way to charge is judged by the time its route takes to
@@ -6380,7 +6352,7 @@ pub(crate) mod tests {
     /// spare at its cruise, slack included, stands [`CHARGE_TRIP_LATE_CODE`]
     /// as it reports `top`: its share of the cruise, and whether it is held
     /// down for the robot's warning fields.
-    fn late_reporting(top: Option<(f64, bool)>) -> bool {
+    pub(super) fn late_reporting(top: Option<(f64, bool)>) -> bool {
         let robot = Uuid::new_v4();
         let mut core = charge_core();
         core.begin_tick(&[charge_input(robot, 0.0, 0.0, true, 0.2, vec![])]);
@@ -6410,47 +6382,12 @@ pub(crate) mod tests {
         standing(&core, CHARGE_TRIP_LATE_CODE, robot).is_some()
     }
 
-    /// A robot that reports a top speed below its drive grade's cruise, as one
-    /// low on battery drives, is judged by the time the way takes at that
-    /// speed; at its cruise the same drain gets it there.
-    #[test]
-    fn a_robot_driving_slower_than_its_cruise_is_judged_at_its_pace() {
-        assert!(!late_reporting(None), "at its cruise");
-        assert!(late_reporting(Some((0.25, false))), "at a quarter of it");
-    }
-
     /// A top speed held down so the robot still stops inside its warning
     /// fields lifts as they clear: the trip is judged at the cruise, and the
     /// alarm does not stand on the slowdown of a moment.
     #[test]
     fn a_robot_slowed_for_its_warning_fields_is_judged_at_its_cruise() {
         assert!(!late_reporting(Some((0.25, true))));
-    }
-
-    /// A top held down for the warning fields over a lasting one keeps the
-    /// lasting one; a robot that reports none lets it go.
-    #[test]
-    fn a_trip_keeps_the_lasting_top_under_a_passing_one() {
-        let robot = Uuid::new_v4();
-        let mut core = charge_core();
-        let mut input = charge_input(robot, 0.0, 0.0, true, 0.6, vec![]);
-        let cruise = core
-            .world
-            .as_ref()
-            .expect("a world")
-            .travel(&Reach::of(&input))
-            .cruise_mps;
-        let mut pace = |top: Option<f64>, passing: bool| {
-            input.drive.top = top.map(|share| cruise * share);
-            input.drive.top_passing = passing;
-            core.read_trip_tops(std::slice::from_ref(&input));
-            core.trip_pace(&input)
-        };
-        let near = |got: f64, want: f64| (got - want).abs() < 1e-9;
-        assert!(near(pace(Some(0.2), true), 1.0), "a passing top alone");
-        assert!(near(pace(Some(0.5), false), 2.0), "a lasting top");
-        assert!(near(pace(Some(0.2), true), 2.0), "a passing top over it");
-        assert!(near(pace(None, false), 1.0), "none reported");
     }
 
     /// A robot that would reach its charger below [`TRIP_ARRIVE_FLOOR_SOC`]
@@ -15477,7 +15414,10 @@ pub(crate) mod tests {
     /// What a restart reads back: the unfinished rows `core` would write to the
     /// ledger, through JSON text as the database stores them, shaped the way the
     /// ledger restore shapes them.
-    fn through_the_ledger(core: &FleetCore, inputs: &[RobotInput]) -> FleetPersistSnapshot {
+    pub(super) fn through_the_ledger(
+        core: &FleetCore,
+        inputs: &[RobotInput],
+    ) -> FleetPersistSnapshot {
         let rows = core
             .order_ledger_rows(inputs)
             .into_iter()
@@ -15879,58 +15819,6 @@ pub(crate) mod tests {
             !core.charge_assignments.contains_key(&robot),
             "let go past the bound"
         );
-    }
-
-    /// A robot whose charge trip was given up and which keeps driving to the
-    /// charger it left, the stop not answered, is told to stop the drive again
-    /// once the stop's bound runs out, and is not taken for one on work the
-    /// fleet does not hold.
-    fn a_given_up_trip_left_unanswered_stops_its_drive(restart: bool) {
-        let robot = Uuid::new_v4();
-        let mut before = charge_core();
-        before.begin_tick(&[charge_input(robot, 0.0, 0.0, true, 0.2, vec![])]);
-        let nav_task = before.charge_assignments[&robot].nav_task;
-        before
-            .charge_assignments
-            .get_mut(&robot)
-            .expect("a charge cycle")
-            .stage = ChargeStage::EnRoute;
-        assert!(before.give_up_trip(robot).is_some());
-
-        let mut core = if restart {
-            let mut core = charge_core();
-            core.restore(through_the_ledger(&before, &[]));
-            core
-        } else {
-            before
-        };
-        let still_driving = RobotInput {
-            reported_task: Some(nav_task),
-            reported_executing: Some(nav_task),
-            ..charge_input(robot, 5.0, 0.0, false, 0.2, vec![])
-        };
-        let mut stopped = false;
-        for _ in 0..=(HANDSHAKE_STOP_MARGIN_MS / DEFAULT_TICK_DT_MS + 1) {
-            let out = core.begin_tick(std::slice::from_ref(&still_driving));
-            stopped |= stop_sent(&out, robot, nav_task);
-        }
-        assert!(!core.charge_assignments.contains_key(&robot), "{restart}");
-        assert!(stopped, "the drive is stopped again ({restart})");
-        assert_ne!(
-            task_mismatch(&core, robot).as_deref(),
-            Some("unknown"),
-            "{restart}"
-        );
-    }
-
-    #[test]
-    fn a_given_up_trip_left_unanswered_stops_its_drive_without_a_restart() {
-        a_given_up_trip_left_unanswered_stops_its_drive(false);
-    }
-
-    #[test]
-    fn a_given_up_trip_whose_answer_a_restart_lost_stops_its_drive() {
-        a_given_up_trip_left_unanswered_stops_its_drive(true);
     }
 
     /// [`charging_at_direct_charger`] with the robot told to stop charging
@@ -19164,7 +19052,11 @@ pub(crate) mod tests {
         robot
     }
 
-    fn standing<'a>(core: &'a FleetCore, alarm_code: &str, robot: Uuid) -> Option<&'a Alarm> {
+    pub(super) fn standing<'a>(
+        core: &'a FleetCore,
+        alarm_code: &str,
+        robot: Uuid,
+    ) -> Option<&'a Alarm> {
         core.active_alarms()
             .find(|a| a.code.as_str() == alarm_code && a.source == robot.to_string())
     }
