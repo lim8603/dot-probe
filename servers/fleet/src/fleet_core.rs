@@ -29567,6 +29567,79 @@ pub(crate) mod tests {
         (core, host, carrier, delivery)
     }
 
+    /// A transport carried to its end, each leg ending by a task event or, as a
+    /// robot on the state stream reports it, only in its list of completed
+    /// tasks; the robot then lists them in three more frames, as it does in
+    /// every report. Returns the fleet and the carrier.
+    fn transport_carried_to_its_end(by_state: bool) -> (FleetCore, Uuid) {
+        let mut core = core_with_world();
+        core.submit_order(transport_order(), "MES-T").unwrap();
+        let carrier = Uuid::new_v4();
+        let mut leg = core
+            .begin_tick(&[input(carrier, 0.0, 0.0, true)])
+            .dispatches[0]
+            .task_uuid;
+        let mut ended = Vec::new();
+        for at in [10.0, 20.0] {
+            core.confirm_dispatch(leg, carrier);
+            core.finish_tick();
+            ended.push(leg);
+            let mut report = input(carrier, at, 0.0, true);
+            if by_state {
+                report.reported_completed.clone_from(&ended);
+            } else {
+                report.task_events = vec![
+                    RobotTaskEvent::TaskStarted {
+                        robot_id: carrier,
+                        task_id: leg,
+                    },
+                    RobotTaskEvent::TaskCompleted {
+                        robot_id: carrier,
+                        task_id: leg,
+                    },
+                ];
+            }
+            if let Some(next) = core.begin_tick(&[report]).dispatches.first() {
+                leg = next.task_uuid;
+            }
+        }
+        core.finish_tick();
+        for _ in 0..3 {
+            let mut again = input(carrier, 20.0, 0.0, true);
+            if by_state {
+                again.reported_completed.clone_from(&ended);
+            }
+            core.begin_tick(&[again]);
+            core.finish_tick();
+        }
+        (core, carrier)
+    }
+
+    /// A robot that reports its work done only over the state stream ends a
+    /// transport as one that sends task events does: the history hears the
+    /// same events in the same order, the mission completes, the fleet forgets
+    /// the payload it delivered and the route, and the completed list the robot
+    /// repeats frame after frame ends nothing twice.
+    #[test]
+    fn a_transport_reported_done_by_state_ends_as_one_reported_by_events() {
+        let (by_events, events_carrier) = transport_carried_to_its_end(false);
+        let (by_state, state_carrier) = transport_carried_to_its_end(true);
+        assert_eq!(event_names(&by_state), event_names(&by_events));
+        for (core, carrier) in [(&by_events, events_carrier), (&by_state, state_carrier)] {
+            assert_eq!(core.missions()[0].state(), MissionState::Completed);
+            assert!(!core.laden.contains(&carrier), "the payload was delivered");
+            assert_eq!(core.route_of(carrier), None);
+            assert!(core.held().is_empty());
+        }
+        let completed = |core: &FleetCore| {
+            event_names(core)
+                .iter()
+                .filter(|name| **name == "TaskCompleted")
+                .count()
+        };
+        assert_eq!(completed(&by_state), 2, "each leg once");
+    }
+
     /// A task the robot reports done over its state stream settles the course
     /// change its cancel made, as a `TaskCompleted` event does: a cancel of it
     /// that goes undelivered after does not undo the change.
