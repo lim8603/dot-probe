@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) · solo(Forge/Lux/Sage/Pulse 겸임) |
 | 활성 Milestone | MS-007 Solution Client · MS-005 Fleet · MS-008 오더 · SW 축 · MS-015 교통 정책(#367) · MS-016 관제 계획 고도화(#434) — 현황 = [project_state.md](../../../06_evolution/project_state.md) §핵심 필드 |
-| 마지막 갱신일 | 2026-12-08 (#542) |
-| 참조 세션 로그 | session_2026-12-08_005.md (#542) · session_2026-12-08_001.md (#538) · Pulse #539 = session_2026-12-08_002.md · Lux #540 = session_2026-12-08_003.md |
+| 마지막 갱신일 | 2026-12-09 (#543) |
+| 참조 세션 로그 | session_2026-12-09_001.md (#543) · session_2026-12-08_005.md (#542) · session_2026-12-08_001.md (#538) · Pulse #539 = session_2026-12-08_002.md · Lux #540 = session_2026-12-08_003.md |
 
 ---
 
@@ -22,13 +22,13 @@
 
 | 순서 | Task | 지금 |
 |---|---|---|
-| ⓪ | **Master 에게 물을 것** — TASK-244 S3 고침 조각을 새 Task 로(§6.7 A 12) · CON-004 개정 · C5 사진 | TASK-244 Done #542(S0 – S3 · Sage 지적 0) · 그다음 TASK-207 S5b |
+| ⓪ | **TASK-260 S3** 오더 기록과 보류(R2 먼저 → R6 → R8 → R9) → S4 충전(R3 · R4 · R5 · R7) | S1 · S2 Done #543 · 리뷰 002 처리 · TASK-260 §2 · §4 · Master 에게 물을 것 = C5 사진 · 그다음 TASK-207 S5b |
 | ⓪' | **TASK-258 되감기 메모리 방식**(ADR-111 Accepted) | S1 기준선 = 300c `rewind_probe`(닫힌 조각 177.8 – 297.2 ms · 라이브 꼬리 540 ms · 126.6 MB = 바이트 예산 밖 · `judge-300c.md`) + 콘솔 파싱 시간(Lux) → S2 설정 두 칸 |
 | ⓪'' | **TASK-207 S5b** 명령 그릇 | S5a Done #535 `f8b01826` · S5b = conduit 명령 잎 + 답 · `RobotAnnounce` SW 기능 목록 · 포트 메서드 · 관제 `ServerCommand` · 첫 명령 = 빈 구간 요청(로봇 처리기 = Pulse) · TASK-207 §7 |
 | ⓪''' | **관제 결함 이월 · 관찰** | B168(막다른 차선 마주 보기 · 비켜설 자리 = 대기 노드뿐) · estimate p99 409.6 ms(300c 다음 줄일 자리 1 순위) · `witness` 시험 흔들림 · 끊긴 로봇에 비켜서기 주문(침묵 판정 전 틈으로 봄 · 시각 미대조) |
 | ① | **TASK-251** 관제 몫(MS-005) | A1 – A4 · C1a · C1c Done #460 · E Done #472 · 남음 = C1b(약전계 알람 · 링크 설정 = 문턱 · 끊김 간격) · C2(ADR-110 D5 10 분 분석 · 히스토그램 표 · 보존 정리 · REST) |
 | ② | **TASK-238** 배터리 판 · 나머지 | 200v 분포로 §4 에너지 확인 · 곡선 감속 · 급한 꺾임 → D3 · §4 13 · 14(14 = Master 승인 몫) |
-| ③ | **TASK-244** + **TASK-248** | Planned — 같은 창(Pulse 멈춤) · 관제 코어 파일 분리 + Cargo 피처 정리 |
+| ③ | **TASK-248** Cargo 피처 정리 | Planned — TASK-244 창(Done #542)에 묶지 못함 · 다음 동작 불변 창에 |
 
 ## 다음 시작점
 
@@ -43,6 +43,6 @@
 
 ## 참조 세션 로그
 
-- [session_2026-12-07_001.md](session_logs/session_2026-12-07_001.md) (#535) — **T8 닫음**(① 예측 감속 = B169) · 리뷰 REQ-168 – 173 · 좌석 셋 조각(Pulse T1c R1 · R2 드릴 PASS · Lux e2e 흔들림 둘 = 화면 결함) · TASK-203 Done(라벨 B170 · 시뮬 걸쇠 B171) · **TASK-207 S5a**(Solution 사본 · 사슬 대조) · **B167 원인 = 차단기가 conduit 완료를 못 들음 → `295fe75d`** · 토큰 갱신 무응답 = 세션 유지 결정
-- [session_2026-12-06_002.md](session_logs/session_2026-12-06_002.md) (#534) — Master 「계산 보정 먼저」 → **T8 S6 ②**(holder 모퉁이 시간 · 제자리 회전 · `ec08973e`) · 측정 여섯 판(교통 정지 켬 ↔ 끔 −14.7 · −13.2 % · 처리량 그대로 · 상한 없는 정지는 그대로) · RT PC 켜짐 · RT 게이트 PASS · `target` 정리(이 PC 84 GB · RT 172 GB) · ① 예측 감속 = 다음 세션 논의
-- [session_2026-12-05_001.md](session_logs/session_2026-12-05_001.md) (#531) — T8 S1b – S5(열두 판 · 기본값 꺼짐) · 리뷰 REQ-164 – 167 · 인계 그림자 일시정지 · Pause 몰아 보내기 고침 · TASK-203 S6 장면
+- [session_2026-12-09_001.md](session_logs/session_2026-12-09_001.md) (#543) — TASK-260 신설(TASK-244 §6.7 A) · S1 안전(경로 번호 한 규칙 `said_next_for` · PIO · 문 = 부팅 신고) · REQ-177 → 리뷰 002(분리가 만든 결함 0 · 지적 아홉 배치) · 단계 번호 다시 매김 · S2(재시작 때 경로 없는 주행 = 다시 보냄) · **CON-004 개정**(로거 위임 · 운영 로봇 MCAP 최소선 · ADR-006 Am.3)
+- [session_2026-12-08_005.md](session_logs/session_2026-12-08_005.md) (#542) — Pulse 004 merge · **TASK-244 Done**(관제 코어 → 단위 24 파일 · 시험 584 이동 · 동작 불변 · Sage 001 지적 0) · S3 조사 = §6.7
+- [session_2026-12-08_001.md](session_logs/session_2026-12-08_001.md) (#538) — B167 해소(차단기 알람 · 해제 입구 · 실제 스택 PASS) · 리뷰 007 R4 시험 · Sage REQ-174 · 175 · 감사 003 R1 고침 · TASK-259 S0 · TASK-207 S6 Done
