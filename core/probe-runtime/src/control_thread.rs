@@ -144,7 +144,6 @@ const COMMAND_QUEUE_CAPACITY: usize = 64;
 /// A full event ring drops the event, so it is sized far past what the async
 /// bridge's 10 ms drain leaves behind (about 40 bytes an event).
 const EVENT_QUEUE_CAPACITY: usize = 1024;
-const NAV_GOAL_QUEUE_CAPACITY: usize = 8;
 
 /// The one producer of [`ControlCommand`]s.
 pub struct CommandSender(pub(crate) rtrb::Producer<ControlCommand>);
@@ -513,9 +512,8 @@ pub fn spawn(
     let (per_tx, per_rx) = watch_channel::<PerceptionSample>();
     let perception_watch = PerceptionWatch::new(per_rx, perception.interval_ms());
 
-    // Nav goal queue: ControlThread → NavigationThread
-    let (nav_goal_tx, nav_goal_rx) =
-        rtrb::RingBuffer::<NavGoalCommand>::new(NAV_GOAL_QUEUE_CAPACITY);
+    // Navigation request: ControlThread → NavigationThread
+    let (nav_requests_tx, nav_requests_rx) = nav_requests();
 
     // Spawn algorithm threads
     let mut algorithm_joins = Vec::new();
@@ -535,7 +533,7 @@ pub fn spawn(
         thread::Builder::new()
             .name("probe-navigation".into())
             .spawn(move || {
-                navigation_loop(navigation, nav_tx, nav_goal_rx, nav_shutdown);
+                navigation_loop(navigation, nav_tx, nav_requests_rx, nav_shutdown);
             })
             .expect("failed to spawn navigation thread"),
     );
@@ -572,7 +570,7 @@ pub fn spawn(
                 nav_rx,
                 perception_watch,
                 pose_watch,
-                nav_goal_tx,
+                nav_requests_tx,
                 pose_timeout_ms,
             );
         })
@@ -588,12 +586,39 @@ pub fn spawn(
     }
 }
 
-// ── Internal goal command ──────────────────────────────────────────────
+// ── Navigation request ─────────────────────────────────────────────────
 
-#[derive(Debug)]
-enum NavGoalCommand {
-    SetGoal(Pose),
-    Cancel,
+/// What navigation is asked to do: the goal last set, `None` once cancelled.
+///
+/// A state rather than a queue of commands: a navigation thread busy for many
+/// control ticks reads the newest request, so a cancel cannot be lost behind goals
+/// on the way to it.
+#[derive(Debug, Clone, Copy)]
+struct NavRequest {
+    goal: Option<Pose>,
+    /// Raised at every request, so the same goal asked again is a new one.
+    number: u64,
+}
+
+/// The control loop's side of the navigation request.
+struct NavRequests {
+    tx: WatchSender<NavRequest>,
+    number: u64,
+}
+
+impl NavRequests {
+    fn ask(&mut self, goal: Option<Pose>) {
+        self.number = self.number.wrapping_add(1);
+        self.tx.send_latest(NavRequest {
+            goal,
+            number: self.number,
+        });
+    }
+}
+
+fn nav_requests() -> (NavRequests, WatchReceiver<NavRequest>) {
+    let (tx, rx) = watch_channel();
+    (NavRequests { tx, number: 0 }, rx)
 }
 
 // ── Control loop ───────────────────────────────────────────────────────
@@ -710,7 +735,7 @@ fn control_loop(
     mut nav_rx: WatchReceiver<NavigationOutput>,
     mut perception: PerceptionWatch,
     mut pose: PoseWatch,
-    mut nav_goal_tx: rtrb::Producer<NavGoalCommand>,
+    mut nav_requests: NavRequests,
     pose_timeout_ms: Option<u64>,
 ) {
     let mut timer = TickTimer::from_ms(config.interval_ms).recording(heartbeat.ticks());
@@ -765,7 +790,7 @@ fn control_loop(
                 handle_command(
                     &mut runtime,
                     cmd,
-                    &mut nav_goal_tx,
+                    &mut nav_requests,
                     &mut ends.retire,
                     &safety_inputs,
                     &mut clears_seen,
@@ -1218,7 +1243,7 @@ fn publish(
 fn handle_command(
     runtime: &mut RobotRuntime,
     cmd: ControlCommand,
-    nav_goal_tx: &mut rtrb::Producer<NavGoalCommand>,
+    nav_requests: &mut NavRequests,
     retire: &mut rtrb::Producer<Vec<Waypoint>>,
     safety_inputs: &crate::safety_thread::SafetyInputs,
     clears_seen: &mut u64,
@@ -1271,12 +1296,8 @@ fn handle_command(
             runtime.set_work_stage(stage);
         }
         ControlCommand::WarnNextStart => runtime.warn_next_start(),
-        ControlCommand::SetGoal { goal } => {
-            let _ = nav_goal_tx.push(NavGoalCommand::SetGoal(goal));
-        }
-        ControlCommand::CancelGoal => {
-            let _ = nav_goal_tx.push(NavGoalCommand::Cancel);
-        }
+        ControlCommand::SetGoal { goal } => nav_requests.ask(Some(goal)),
+        ControlCommand::CancelGoal => nav_requests.ask(None),
         ControlCommand::SetLegDeviation(deviation) => {
             runtime.set_leg_deviation(Some(deviation));
         }
@@ -1358,13 +1379,13 @@ fn localization_loop(
     tracing::info!("LocalizationThread shutting down");
 }
 
-// RATIONALE: thread body — owns `port`, `tx`, `goal_rx`, `shutdown`.
+// RATIONALE: thread body — owns `port`, `tx`, `requests`, `shutdown`.
 // cast_possible_truncation: overflow needs ~584 million years of uptime.
 #[allow(clippy::needless_pass_by_value, clippy::cast_possible_truncation)]
 fn navigation_loop(
     mut port: Box<dyn NavigationPort>,
     mut tx: WatchSender<NavigationOutput>,
-    mut goal_rx: rtrb::Consumer<NavGoalCommand>,
+    mut requests: WatchReceiver<NavRequest>,
     shutdown: ShutdownSignal,
 ) {
     let mut timer = TickTimer::from_ms(port.interval_ms());
@@ -1377,21 +1398,23 @@ fn navigation_loop(
     );
 
     let mut last_err: Option<String> = None;
+    let mut taken = 0_u64;
     while !shutdown.is_triggered() {
         let started = timer.begin();
 
-        // Check for goal commands
-        while let Ok(cmd) = goal_rx.pop() {
-            match cmd {
-                NavGoalCommand::SetGoal(goal) => {
+        // Take the newest request, once.
+        if let Some(&NavRequest { goal, number }) = requests.latest()
+            && number != taken
+        {
+            taken = number;
+            match goal {
+                Some(goal) => {
                     // Log the rejection reason instead of dropping it.
                     if let Err(e) = port.set_goal(goal) {
                         tracing::warn!("NavigationThread: {} rejected goal: {e}", port.name());
                     }
                 }
-                NavGoalCommand::Cancel => {
-                    port.cancel();
-                }
+                None => port.cancel(),
             }
         }
 
@@ -1572,7 +1595,7 @@ mod tests {
         let mut rt = RobotRuntime::new(test_config().robot_config);
         rt.initialize().unwrap();
         let (inputs, _feeds) = crate::safety_thread::SafetyInputs::new(1.0);
-        let (mut goals, _goal_reader) = rtrb::RingBuffer::new(8);
+        let (mut goals, _goal_reader) = nav_requests();
         let (mut retire, _retired_reader) = rtrb::RingBuffer::new(8);
         let mut clears = inputs.estop_clears();
         handle_command(
@@ -1640,7 +1663,7 @@ mod tests {
         let mut rt = RobotRuntime::new(test_config().robot_config);
         rt.initialize().unwrap();
         let (inputs, _feeds) = crate::safety_thread::SafetyInputs::new(1.0);
-        let (mut goals, _goal_reader) = rtrb::RingBuffer::new(8);
+        let (mut goals, _goal_reader) = nav_requests();
         let (mut retire, _retired_reader) = rtrb::RingBuffer::new(8);
         let mut clears = inputs.estop_clears();
         let piece = uuid::Uuid::new_v4();
@@ -1682,7 +1705,7 @@ mod tests {
         let mut rt = RobotRuntime::new(test_config().robot_config);
         rt.initialize().unwrap();
         let (inputs, _feeds) = crate::safety_thread::SafetyInputs::new(1.0);
-        let (mut goals, _goal_reader) = rtrb::RingBuffer::new(8);
+        let (mut goals, _goal_reader) = nav_requests();
         let (mut retire, _retired_reader) = rtrb::RingBuffer::new(8);
         let mut clears = inputs.estop_clears();
         let mut send = |rt: &mut RobotRuntime, cmd| {
@@ -1782,7 +1805,7 @@ mod tests {
         let mut rt = RobotRuntime::new(config);
         rt.initialize().unwrap();
         let (inputs, _feeds) = crate::safety_thread::SafetyInputs::new(1.0);
-        let (mut goals, goal_reader) = rtrb::RingBuffer::new(8);
+        let (mut goals, goal_reader) = nav_requests();
         let (mut retire, retired_reader) = rtrb::RingBuffer::new(8);
         let mut clears = inputs.estop_clears();
         let send = move |rt: &mut RobotRuntime, cmd| {
@@ -2152,7 +2175,7 @@ mod tests {
         let mut rt = RobotRuntime::new(test_config().robot_config);
         assert_eq!(rt.leg_deviation(), None, "none until the fleet sets them");
         let (inputs, _feeds) = crate::safety_thread::SafetyInputs::new(1.0);
-        let (mut goals, _goal_reader) = rtrb::RingBuffer::new(8);
+        let (mut goals, _goal_reader) = nav_requests();
         let (mut retire, _retired_reader) = rtrb::RingBuffer::new(8);
         let mut clears = inputs.estop_clears();
         let limits = probe_robot::LegDeviation {
@@ -2180,7 +2203,7 @@ mod tests {
         let mut rt = RobotRuntime::new(test_config().robot_config);
         rt.initialize().unwrap();
         let (inputs, _feeds) = crate::safety_thread::SafetyInputs::new(1.0);
-        let (mut goals, _goal_reader) = rtrb::RingBuffer::new(8);
+        let (mut goals, _goal_reader) = nav_requests();
         let (mut retire, _retired_reader) = rtrb::RingBuffer::new(8);
         let mut clears = inputs.estop_clears();
         let hardware = rt.hardware_limits();
@@ -3469,6 +3492,94 @@ mod tests {
     #[test]
     fn a_localization_that_hangs_pauses_the_robot() {
         pauses_while_localization_does_not_complete(HANGING);
+    }
+
+    /// A navigation port held inside its cycle while `hold` stands, recording the
+    /// goals and cancels it is handed.
+    struct HeldNavigation {
+        hold: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        inside: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        taken: std::sync::Arc<std::sync::Mutex<Vec<Option<Pose>>>>,
+        inner: StubNavigation,
+    }
+
+    impl NavigationPort for HeldNavigation {
+        #[allow(clippy::unnecessary_literal_bound)]
+        fn name(&self) -> &str {
+            "HeldNavigation"
+        }
+        fn interval_ms(&self) -> u64 {
+            10
+        }
+        fn update(
+            &mut self,
+            input: &NavigationInput,
+        ) -> Result<(), probe_navigation::NavigationError> {
+            self.inside
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+            while self.hold.load(std::sync::atomic::Ordering::Relaxed) {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            self.inner.update(input)
+        }
+        fn output(&self) -> NavigationOutput {
+            self.inner.output()
+        }
+        fn set_goal(&mut self, goal: Pose) -> Result<(), probe_navigation::NavigationError> {
+            self.taken.lock().unwrap().push(Some(goal));
+            Ok(())
+        }
+        fn cancel(&mut self) {
+            self.taken.lock().unwrap().push(None);
+        }
+        fn has_goal(&self) -> bool {
+            false
+        }
+    }
+
+    /// Goals and a cancel sent while the navigation thread is inside a long cycle:
+    /// the cancel, sent last, is what it ends up with.
+    #[test]
+    fn a_cancel_behind_many_goals_reaches_a_busy_navigation() {
+        use std::sync::atomic::Ordering;
+
+        let hold = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let inside = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let taken = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let shutdown = ShutdownSignal::new();
+        let (safety_inputs, safety_feeds) = crate::safety_thread::SafetyInputs::new(1.0);
+        let (_publisher, health) = crate::thread::health_channel();
+        let mut robot = spawn(
+            test_config(),
+            std::sync::Arc::new(safety_inputs),
+            safety_feeds,
+            health,
+            shutdown.clone(),
+            Box::new(StubLocalization::new(Pose::ORIGIN)),
+            Box::new(HeldNavigation {
+                hold: hold.clone(),
+                inside: inside.clone(),
+                taken: taken.clone(),
+                inner: StubNavigation::new(),
+            }),
+            Box::new(StubPerception::new()),
+            crate::imu_feed::imu_channel().1,
+        );
+        assert!(eventually(|| inside.load(Ordering::Relaxed)));
+
+        for x in 0..20 {
+            let goal = Pose::new(f64::from(x), 0.0, 0.0);
+            send(&mut robot, ControlCommand::SetGoal { goal });
+        }
+        send(&mut robot, ControlCommand::CancelGoal);
+        // The control loop has taken them all once it has ticked past them.
+        peak_speed(&mut robot, 200, |_| false);
+        hold.store(false, Ordering::Relaxed);
+
+        let reached = eventually(|| taken.lock().unwrap().last() == Some(&None));
+        shutdown.trigger();
+        robot.join().unwrap();
+        assert!(reached, "taken: {:?}", taken.lock().unwrap());
     }
 
     #[test]
