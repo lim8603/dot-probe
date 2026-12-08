@@ -153,6 +153,15 @@ fn runtime_with(speed: f64, caps: Capabilities, x: f64) -> FleetRuntime {
 
 /// The three-node line with the stub robot `robot` of `caps` at `x`.
 fn runtime_of(robot: Uuid, speed: f64, caps: Capabilities, x: f64) -> FleetRuntime {
+    runtime_for(
+        StubAdapterConfig::new(robot, caps, 7)
+            .with_position(x, 0.0, 0.0)
+            .with_max_velocity(speed),
+    )
+}
+
+/// The three-node line with one stub robot made from `cfg`.
+fn runtime_for(cfg: StubAdapterConfig) -> FleetRuntime {
     let graph = RouteGraph::from_nodes_and_links(
         vec![node("A", 0.0), node("M", 10.0), node("B", 20.0)],
         &[link("AM", "A", "M"), link("MB", "M", "B")].concat(),
@@ -168,9 +177,6 @@ fn runtime_of(robot: Uuid, speed: f64, caps: Capabilities, x: f64) -> FleetRunti
         Box::new(BasicTrafficManager::new()),
     )
     .with_world(graph, zones);
-    let cfg = StubAdapterConfig::new(robot, caps, 7)
-        .with_position(x, 0.0, 0.0)
-        .with_max_velocity(speed);
     rt.register_robot(RobotSession::new(Box::new(StubAdapter::new(cfg))));
     rt
 }
@@ -1049,6 +1055,137 @@ async fn closing_the_outbox_waits_for_its_writer() {
         .await
         .expect("closed once the writer is done")
         .unwrap();
+}
+
+/// Fleet A sends `robot` (on the state stream, far from the pickup) the pickup
+/// of a transport to B, then goes away without a clean shutdown. Returns the
+/// order's external id, its id and the pickup task.
+async fn a_pickup_sent_then_the_fleet_gone(
+    pool: &PgPool,
+    ledger: &Ledger,
+    robot: Uuid,
+    caps: &Capabilities,
+) -> (String, Uuid, Uuid) {
+    let host_a = QueuedHost::new("order-sim", HostSystem::Simulator);
+    let (port_a, outbox_a) = ledger_outbox::spawn(ledger, host_a.clone());
+    let mut rt_a = runtime_for(
+        StubAdapterConfig::new(robot, caps.clone(), 7)
+            .with_position(10.0, 0.0, 0.0)
+            .with_max_velocity(0.05)
+            .with_completions_in_state(Vec::new()),
+    );
+    rt_a.set_host(Box::new(port_a));
+    let handle_a = spawn_fleet_loop(
+        rt_a,
+        Duration::from_millis(50),
+        None,
+        None,
+        None,
+        Some(outbox_a),
+    );
+    let grpc_a = OrderGrpc::new(host_a.clone(), Intake::Ledger(ledger.clone()));
+    let external = external_id();
+    assert!(
+        grpc_a
+            .submit_order(Request::new(transport(&external, "B")))
+            .await
+            .unwrap()
+            .into_inner()
+            .success
+    );
+    wait_until("the order under way", || {
+        host_a
+            .status_of(&external)
+            .is_some_and(|r| r.state == HostOrderState::Processing)
+    })
+    .await;
+    let order_id = host_a.status_of(&external).unwrap().order_id;
+    wait_for_row(
+        pool,
+        "the pickup's pin",
+        "SELECT bindings->'tasks' <> '{}'::jsonb FROM ledger.orders WHERE order_id = $1",
+        order_id,
+    )
+    .await;
+    let pickup: String = sqlx::query_scalar(
+        "SELECT jsonb_object_keys(bindings->'tasks') FROM ledger.orders WHERE order_id = $1",
+    )
+    .bind(order_id)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    let pickup = Uuid::from_str(&pickup).unwrap();
+    drop(grpc_a);
+    drop(handle_a);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    (external, order_id, pickup)
+}
+
+/// A robot on the state stream finishes its pickup while the fleet is down and
+/// says so only in the completed list it reports. The fleet restored from the
+/// ledger takes that list for the pickup, sends the same robot on to deliver,
+/// and the order ends once: one `Completed` in the ledger and upstream, though
+/// the robot lists both legs in every report after.
+#[tokio::test]
+async fn a_pickup_finished_while_the_fleet_was_down_and_told_by_state_ends_the_order_once() {
+    let _serial = SERIAL.lock().await;
+    let Some((_, pool)) = clean_ledger().await else {
+        return;
+    };
+    let ledger = Ledger::from_pool(pool.clone());
+    let robot = Uuid::new_v4();
+    let mut caps = Capabilities::new();
+    caps.add(capability::NAVIGATION);
+    let (external, order_id, pickup) =
+        a_pickup_sent_then_the_fleet_gone(&pool, &ledger, robot, &caps).await;
+
+    // ── fleet B: the robot stands at the pickup and lists it done ──
+    let mut host_b = QueuedHost::new("order-sim", HostSystem::Simulator);
+    let (port_b, outbox_b) = ledger_outbox::spawn(&ledger, host_b.clone());
+    let mut rt_b = runtime_for(
+        StubAdapterConfig::new(robot, caps, 7)
+            .with_position(0.0, 0.0, 0.0)
+            .with_max_velocity(8.0)
+            .with_completions_in_state(vec![pickup]),
+    );
+    rt_b.set_host(Box::new(port_b));
+    rt_b.set_claim_window_ms(1_000);
+    ledger_restore::restore_at_boot(&ledger, &mut rt_b, &mut host_b)
+        .await
+        .expect("restore");
+    let handle_b = spawn_fleet_loop(
+        rt_b,
+        Duration::from_millis(50),
+        None,
+        None,
+        None,
+        Some(outbox_b),
+    );
+    wait_until("the order to complete", || {
+        host_b
+            .status_of(&external)
+            .is_some_and(|r| r.state == HostOrderState::Completed)
+    })
+    .await;
+    wait_for_row(
+        &pool,
+        "completed",
+        "SELECT state = 'completed' AND finished_at IS NOT NULL FROM ledger.orders WHERE order_id = $1",
+        order_id,
+    )
+    .await;
+    // The robot goes on listing both legs; nothing ends a second time.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let completed: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM ledger.order_events \
+          WHERE order_id = $1 AND kind = 'OrderStatus' AND body->>'state' = 'Completed'",
+    )
+    .bind(order_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(completed, 1);
+    drop(handle_b);
 }
 
 /// A running fleet writes what an ending order left aboard its robot to the

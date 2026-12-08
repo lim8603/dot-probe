@@ -29,6 +29,14 @@ pub struct StubAdapterConfig {
     pub initial_battery: f64,
     /// Seed for deterministic RNG.
     pub seed: u64,
+    /// Whether the robot tells a finished task only in the completed list of
+    /// its state reports, as a robot on the conduit does, instead of with a
+    /// `TaskCompleted` event. Default: false.
+    pub completions_in_state: bool,
+    /// Tasks the robot already lists as completed when it starts: work it
+    /// finished while the fleet was down. Reported only with
+    /// [`completions_in_state`](Self::completions_in_state).
+    pub completed_tasks: Vec<Uuid>,
 }
 
 impl StubAdapterConfig {
@@ -45,7 +53,19 @@ impl StubAdapterConfig {
             charge_rate_per_ms: 0.000_2,
             initial_battery: 1.0,
             seed,
+            completions_in_state: false,
+            completed_tasks: Vec::new(),
         }
+    }
+
+    /// Report finished tasks only in the state's completed list, starting from
+    /// `already` (work done while the fleet was down), as a robot on the
+    /// conduit does.
+    #[must_use]
+    pub fn with_completions_in_state(mut self, already: Vec<Uuid>) -> Self {
+        self.completions_in_state = true;
+        self.completed_tasks = already;
+        self
     }
 
     #[must_use]
@@ -91,6 +111,9 @@ pub struct StubAdapter {
     state_rx: Mutex<Option<mpsc::Receiver<RobotStateUpdated>>>,
     event_tx: mpsc::Sender<RobotTaskEvent>,
     event_rx: Mutex<Option<mpsc::Receiver<RobotTaskEvent>>>,
+    /// `Some` with the robot's completed list when it reports finished tasks
+    /// in its state rather than by event.
+    completed_in_state: Option<Vec<Uuid>>,
 }
 
 impl std::fmt::Debug for StubAdapter {
@@ -131,6 +154,9 @@ impl StubAdapter {
             state_rx: Mutex::new(Some(state_rx)),
             event_tx,
             event_rx: Mutex::new(Some(event_rx)),
+            completed_in_state: config
+                .completions_in_state
+                .then_some(config.completed_tasks),
         }
     }
 
@@ -200,6 +226,9 @@ impl StubAdapter {
                     // real values rather than the `new()` defaults.
                     state.velocity = self.robot.velocity;
                     state.set_battery(self.robot.battery);
+                    if let Some(completed) = &self.completed_in_state {
+                        state.completed_tasks.clone_from(completed);
+                    }
                     let _ = self.state_tx.send(state);
                 }
                 SimEvent::TaskStarted { task_id } => {
@@ -217,10 +246,14 @@ impl StubAdapter {
                     });
                 }
                 SimEvent::TaskCompleted { task_id } => {
-                    let _ = self.event_tx.send(RobotTaskEvent::TaskCompleted {
-                        robot_id: self.robot.robot_id,
-                        task_id,
-                    });
+                    if let Some(completed) = &mut self.completed_in_state {
+                        completed.push(task_id);
+                    } else {
+                        let _ = self.event_tx.send(RobotTaskEvent::TaskCompleted {
+                            robot_id: self.robot.robot_id,
+                            task_id,
+                        });
+                    }
                 }
                 SimEvent::TaskFailed { task_id, error } => {
                     let _ = self.event_tx.send(RobotTaskEvent::TaskFailed {
@@ -430,6 +463,34 @@ mod tests {
             .iter()
             .any(|e| matches!(e, RobotTaskEvent::TaskCompleted { .. }));
         assert!(has_completed);
+    }
+
+    /// A robot that reports completions in its state lists a finished task
+    /// there, after what it already listed, and sends no `TaskCompleted`.
+    #[test]
+    fn a_robot_reporting_in_state_lists_its_completions_and_sends_no_event() {
+        let mut caps = Capabilities::new();
+        caps.add(capability::NAVIGATION);
+        let earlier = Uuid::new_v4();
+        let mut adapter = StubAdapter::new(
+            StubAdapterConfig::new(Uuid::new_v4(), caps, 42)
+                .with_completions_in_state(vec![earlier]),
+        );
+        let state_rx = adapter.take_state_rx();
+        let event_rx = adapter.take_event_rx();
+        let task = navigate_task(1.5, 0.0);
+        adapter.dispatch(&task).unwrap();
+        for _ in 0..12 {
+            adapter.tick(100);
+        }
+        let last = std::iter::from_fn(|| state_rx.try_recv().ok())
+            .last()
+            .expect("a state report");
+        assert_eq!(last.completed_tasks, [earlier, task.task_id]);
+        assert!(
+            std::iter::from_fn(|| event_rx.try_recv().ok())
+                .all(|e| !matches!(e, RobotTaskEvent::TaskCompleted { .. }))
+        );
     }
 
     // RATIONALE: bit-exact sentinel — paused-state snapshot comparison
