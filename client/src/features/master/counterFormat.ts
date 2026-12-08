@@ -1,6 +1,7 @@
 import type { components } from '../../api/types';
 
 type CounterValue = components['schemas']['CounterValue'];
+type PartCounters = components['schemas']['PartCounters'];
 
 /** A robot's own counters by group, each group in the order it is read. */
 const GROUPS = {
@@ -34,6 +35,27 @@ export function groupCounters(values: CounterValue[]): GroupedCounters[] {
   }));
   grouped.push({ group: 'other', rows: values.filter((v) => !known.has(v.item) && !INTERNAL.has(v.item)) });
   return grouped.filter((g) => g.rows.length > 0);
+}
+
+/**
+ * The kind of device a part is, told by what it counts, since its name is whatever the robot's
+ * configuration calls it; `null` for a kind this console does not know.
+ */
+function partKind({ values }: PartCounters): 'brake' | 'contactor' | null {
+  const counts = (item: string) => values.some((v) => v.item === item);
+  if (counts('engagements')) return 'brake';
+  if (counts('main_closes') || counts('charge_closes')) return 'contactor';
+  return null;
+}
+
+/**
+ * A part's heading: the word for its kind, then the configured name where it says more than the
+ * kind does, then the serial. A part of an unknown kind goes by its configured name.
+ */
+export function partHeading(part: PartCounters, word: (kind: 'brake' | 'contactor') => string): string {
+  const kind = partKind(part);
+  const named = kind && part.name !== kind ? part.name : null;
+  return [kind ? word(kind) : part.name, named, part.serial].filter(Boolean).join(' · ');
 }
 
 /** How an amount is worded: the key under `counters.amount` and what fills it. */

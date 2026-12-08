@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { counterAmount, groupCounters } from './counterFormat';
+import { counterAmount, groupCounters, partHeading } from './counterFormat';
 
 const value = (item: string, unit: string, n: number) => ({ item, unit, value: n, source: 'robot_server' });
 
@@ -15,6 +15,24 @@ describe('groupCounters', () => {
   it('keeps a counter it does not know and drops the robot bookkeeping', () => {
     const grouped = groupCounters([value('lidar_scans', 'count', 3), value('pc_on_boot_base_s', 's', 1)]);
     expect(grouped.map((g) => [g.group, g.rows.map((r) => r.item)])).toEqual([['other', ['lidar_scans']]]);
+  });
+});
+
+describe('partHeading', () => {
+  const word = (kind: string) => kind.toUpperCase();
+  const part = (name: string, item: string, serial: string | null = null) => ({
+    name,
+    serial,
+    values: [value(item, 'count', 1)],
+  });
+
+  it('words the kind by what the part counts, adding a configured name that says more', () => {
+    expect(partHeading(part('brake', 'engagements', 'BK-1'), word)).toBe('BRAKE · BK-1');
+    expect(partHeading(part('mc', 'charge_closes'), word)).toBe('CONTACTOR · mc');
+  });
+
+  it('keeps the configured name of a kind it does not know', () => {
+    expect(partHeading(part('lift', 'strokes', 'L-7'), word)).toBe('lift · L-7');
   });
 });
 

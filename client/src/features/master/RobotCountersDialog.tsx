@@ -10,7 +10,7 @@ import { CardRow, CardValue } from '../../components/master/CardRow';
 import HintLabel from '../../components/master/HintLabel';
 import { formatDateTime } from '../../lib/dateFormat';
 import { fs } from '../../theme/tokens';
-import { counterAmount, groupCounters } from './counterFormat';
+import { counterAmount, groupCounters, partHeading } from './counterFormat';
 
 type Counters = components['schemas']['RobotCountersView'];
 type CounterValue = components['schemas']['CounterValue'];
@@ -146,8 +146,7 @@ export default function RobotCountersDialog({
               {counters.parts.map((part) => (
                 <Block
                   key={`${part.name}:${part.serial ?? ''}`}
-                  // A part goes by the name the robot's configuration gives it.
-                  title={[part.name, part.serial].filter(Boolean).join(' · ')}
+                  title={partHeading(part, (kind) => t(`robots.instances.counters.part.${kind}`))}
                   rows={part.values}
                 />
               ))}

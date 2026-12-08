@@ -581,6 +581,10 @@
         "loading": "Loading…",
         "none": "No counters have been received from this robot.",
         "received": "Last received {{when}}",
+        "part": {
+          "brake": "Brake",
+          "contactor": "Contactor"
+        },
         "commandedHint": "Counted from the commanded speed: a push or a slip is not in it.",
         "chain": {
           "verified": "Records checked",

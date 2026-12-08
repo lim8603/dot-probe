@@ -581,6 +581,10 @@
         "loading": "加载中…",
         "none": "尚未收到该机器人的累计记录。",
         "received": "最后接收 {{when}}",
+        "part": {
+          "brake": "制动器",
+          "contactor": "接触器"
+        },
         "commandedHint": "按指令速度计算，不包含被推动或打滑。",
         "chain": {
           "verified": "记录已核对",

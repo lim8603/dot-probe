@@ -58,7 +58,7 @@ test('robot counters - values read in their units, by group and part', async ({ 
   await expect(dialog.getByTestId('counter-pc_on_s')).toContainText('1,000시간 0분');
   await expect(dialog.getByTestId('counter-odometer_m')).toContainText('12.3 km');
   await expect(dialog.getByTestId('counter-tasks_done')).toContainText('42건');
-  await expect(dialog.getByRole('region', { name: 'brake' }).getByTestId('counter-engagements')).toContainText('120회');
+  await expect(dialog.getByRole('region', { name: '브레이크' }).getByTestId('counter-engagements')).toContainText('120회');
   await expect(dialog.getByTestId('counter-pc_on_boot_base_s')).toHaveCount(0);
   await expect(dialog.getByTestId('counters-chain')).toContainText('기록 대조됨');
   // The whole record reads without scrolling on the smaller screen.
