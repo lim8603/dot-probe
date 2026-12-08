@@ -328,7 +328,8 @@ impl RobotSession {
                     // States are drained before events, so a stop the robot
                     // reported before this ending is already in the snapshot.
                     let under_estop = self.snapshot.fault == RobotFaultState::EmergencyStop;
-                    if !(by_fleet && FLEET_ENDINGS.contains(&error.as_str())) && !under_estop {
+                    let fleet_ended = by_fleet && FLEET_ENDINGS.contains(&error.as_str());
+                    if !(fleet_ended || under_estop) {
                         self.consecutive_failures = self.consecutive_failures.saturating_add(1);
                     }
                 }

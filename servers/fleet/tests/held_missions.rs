@@ -201,16 +201,7 @@ async fn stand_in_tick(
                     Err(HoldError::NotHeld)
                 });
             }
-            ServerCommand::ReleaseBreaker { robot_id, reply } => {
-                let _ = reply.send(if robot_id == failed {
-                    Ok(3)
-                } else if robot_id == robot {
-                    Err(ReleaseBreakerError::NotTripped)
-                } else {
-                    Err(ReleaseBreakerError::UnknownRobot)
-                });
-            }
-            other => answer_drive_limits(other, failed, robot),
+            other => answer_robot_act(other, failed, robot),
         }
     }
 }
@@ -226,6 +217,22 @@ fn payload_answer(robot_id: Uuid, failed: Uuid, robot: Uuid) -> Result<(), Settl
     } else {
         Err(SettlePayloadError::UnknownRobot)
     }
+}
+
+/// The stand-in's answer to a breaker release, or else to a drive-limits read:
+/// `failed` stands in for a robot tripped after three failures, `robot` for one
+/// whose breaker holds nothing back, and any other id is no robot of this fleet.
+fn answer_robot_act(command: ServerCommand, failed: Uuid, robot: Uuid) {
+    let ServerCommand::ReleaseBreaker { robot_id, reply } = command else {
+        return answer_drive_limits(command, failed, robot);
+    };
+    let _ = reply.send(if robot_id == failed {
+        Ok(3)
+    } else if robot_id == robot {
+        Err(ReleaseBreakerError::NotTripped)
+    } else {
+        Err(ReleaseBreakerError::UnknownRobot)
+    });
 }
 
 /// The stand-in's answer for a robot's drive limits: `robot` reports its speed
