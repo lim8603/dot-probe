@@ -1010,6 +1010,16 @@ pub struct DoorClosed {
     pub door: String,
 }
 
+/// Answer to `POST /robots/{id}/breaker/release`: the robot whose tripped
+/// circuit breaker a person released.
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct BreakerReleased {
+    /// The robot.
+    pub robot_id: Uuid,
+    /// The failures in a row it had when released.
+    pub failures: u32,
+}
+
 /// One charge station's live state for the console's equipment status colouring.
 #[derive(Clone, Debug, serde::Serialize, ToSchema)]
 pub struct ChargerLive {

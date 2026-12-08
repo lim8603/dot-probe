@@ -106,6 +106,7 @@ async fn migrations_create_the_ledger_tables() {
     assert_eq!(
         tables,
         [
+            "breaker_releases",
             "compat",
             "db_promotions",
             "db_rejoins",

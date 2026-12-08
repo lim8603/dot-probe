@@ -288,6 +288,13 @@ pub enum ServerCommand {
         /// Done, or why not.
         reply: oneshot::Sender<Result<(), crate::runtime::SettlePayloadError>>,
     },
+    /// A person releases a robot's tripped circuit breaker.
+    ReleaseBreaker {
+        /// The robot.
+        robot_id: Uuid,
+        /// The failures in a row it had, or why not.
+        reply: oneshot::Sender<Result<u32, crate::runtime::ReleaseBreakerError>>,
+    },
     /// A person saw a door closed on site (ADR-102).
     ConfirmDoorClosed {
         /// The door's placement id.
@@ -1600,6 +1607,9 @@ async fn apply_command(
         | ServerCommand::SettlePayload { .. }
         | ServerCommand::ConfirmDoorClosed { .. }) => {
             apply_settle_command(runtime, command, outbox);
+        }
+        ServerCommand::ReleaseBreaker { robot_id, reply } => {
+            let _ = reply.send(runtime.release_breaker(robot_id).await);
         }
         command @ (ServerCommand::UnconnectedChannels { .. }
         | ServerCommand::DriveLimits { .. }) => answer_robot_read(runtime, command),
@@ -4013,6 +4023,10 @@ pub fn ws_router(
             post(confirm_door_closed_handler).options(orders_preflight),
         )
         .route(
+            "/robots/{id}/breaker/release",
+            post(release_breaker_handler).options(orders_preflight),
+        )
+        .route(
             "/missions/{id}/redirect",
             post(redirect_held_handler).options(orders_preflight),
         )
@@ -4629,6 +4643,84 @@ async fn settle_payload_handler(
             )
                 .into_response(),
         ),
+        Err(_) => with_cors(
+            (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
+        ),
+    }
+}
+
+/// `POST /robots/{id}/breaker/release` — a person who has seen to why a robot
+/// kept failing its work releases its tripped circuit breaker: it is offered
+/// work again, pinned work to it included, and its
+/// `robot_circuit_breaker_tripped` alarm clears. Any access token, as resuming
+/// a held mission, which releases it too. Who released it goes into the fleet
+/// database. 409 when the breaker has not tripped; 202 when it is released but
+/// the record is not written (no database, or it did not take it).
+async fn release_breaker_handler(
+    State(state): State<WsState>,
+    axum::extract::Path(robot_id): axum::extract::Path<Uuid>,
+    headers: HeaderMap,
+) -> AxumResponse {
+    let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
+    let claims = match state.auth.authenticate_bearer(authorization) {
+        Ok(claims) => claims,
+        Err(e) => return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response()),
+    };
+    let (tx, rx) = oneshot::channel();
+    if state
+        .commands
+        .send(ServerCommand::ReleaseBreaker {
+            robot_id,
+            reply: tx,
+        })
+        .await
+        .is_err()
+    {
+        return with_cors(
+            (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
+        );
+    }
+    match rx.await {
+        Ok(Ok(failures)) => {
+            tracing::warn!(robot = %robot_id, failures, sub = %claims.sub, role = %claims.role, "a person released a robot's circuit breaker");
+            let actor = crate::ledger::Actor {
+                sub: claims.sub.to_string(),
+                role: claims.role.clone(),
+            };
+            let recorded = match state.intake.current() {
+                crate::ledger::Intake::Ledger(ledger) => {
+                    match ledger
+                        .record_breaker_release(robot_id, failures, &actor)
+                        .await
+                    {
+                        Ok(()) => true,
+                        Err(e) => {
+                            tracing::warn!(robot = %robot_id, error = %e, "the breaker's release is not recorded");
+                            false
+                        }
+                    }
+                }
+                _ => false,
+            };
+            let status = if recorded {
+                StatusCode::OK
+            } else {
+                StatusCode::ACCEPTED
+            };
+            with_cors(
+                (
+                    status,
+                    axum::Json(crate::wire::BreakerReleased { robot_id, failures }),
+                )
+                    .into_response(),
+            )
+        }
+        Ok(Err(e @ crate::runtime::ReleaseBreakerError::UnknownRobot)) => {
+            with_cors((StatusCode::NOT_FOUND, e.to_string()).into_response())
+        }
+        Ok(Err(e @ crate::runtime::ReleaseBreakerError::NotTripped)) => {
+            with_cors((StatusCode::CONFLICT, e.to_string()).into_response())
+        }
         Err(_) => with_cors(
             (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
         ),

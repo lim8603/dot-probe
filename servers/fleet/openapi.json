@@ -1000,6 +1000,59 @@
         }
       }
     },
+    "/robots/{id}/breaker/release": {
+      "post": {
+        "tags": [],
+        "summary": "`POST /robots/{id}/breaker/release` — a person who has seen to why a robot\nkept failing its work releases its tripped circuit breaker: it is offered\nwork again and its `robot_circuit_breaker_tripped` alarm clears. Any access\ntoken.",
+        "operationId": "release_breaker_doc",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The robot's fleet id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Released and recorded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BreakerReleased"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Released, but the fleet database has not recorded who did it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BreakerReleased"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or non-access bearer token"
+          },
+          "404": {
+            "description": "No such robot in this fleet"
+          },
+          "409": {
+            "description": "The robot's circuit breaker has not tripped"
+          },
+          "503": {
+            "description": "The fleet loop is not running"
+          }
+        }
+      }
+    },
     "/robots/{id}/drive-limits": {
       "get": {
         "tags": [],
@@ -1549,6 +1602,27 @@
           "on": {
             "type": "boolean",
             "description": "Quarantine was on."
+          }
+        }
+      },
+      "BreakerReleased": {
+        "type": "object",
+        "description": "Answer to `POST /robots/{id}/breaker/release`: the robot whose tripped\ncircuit breaker a person released.",
+        "required": [
+          "robot_id",
+          "failures"
+        ],
+        "properties": {
+          "failures": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The failures in a row it had when released.",
+            "minimum": 0
+          },
+          "robot_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The robot."
           }
         }
       },

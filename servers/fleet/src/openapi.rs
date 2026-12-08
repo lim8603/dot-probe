@@ -511,6 +511,26 @@ fn settle_payload_doc() {}
 #[allow(dead_code, clippy::unused_unit)]
 fn confirm_door_closed_doc() {}
 
+/// `POST /robots/{id}/breaker/release` — a person who has seen to why a robot
+/// kept failing its work releases its tripped circuit breaker: it is offered
+/// work again and its `robot_circuit_breaker_tripped` alarm clears. Any access
+/// token.
+#[utoipa::path(
+    post,
+    path = "/robots/{id}/breaker/release",
+    params(("id" = Uuid, Path, description = "The robot's fleet id")),
+    responses(
+        (status = 200, description = "Released and recorded.", body = wire::BreakerReleased),
+        (status = 202, description = "Released, but the fleet database has not recorded who did it", body = wire::BreakerReleased),
+        (status = 401, description = "Missing, invalid, or non-access bearer token"),
+        (status = 404, description = "No such robot in this fleet"),
+        (status = 409, description = "The robot's circuit breaker has not tripped"),
+        (status = 503, description = "The fleet loop is not running")
+    )
+)]
+#[allow(dead_code, clippy::unused_unit)]
+fn release_breaker_doc() {}
+
 /// `GET /robots/{id}/drive-limits` — the limits the robot drives by now, each
 /// axis with what set it, as the robot reports them (ADR-099). Any access
 /// token.
@@ -684,6 +704,7 @@ fn submit_order_doc() {}
         settle_held_doc,
         settle_payload_doc,
         confirm_door_closed_doc,
+        release_breaker_doc,
         drive_limits_doc,
         redirect_held_doc,
         order_endings_doc,
@@ -777,6 +798,7 @@ fn submit_order_doc() {}
         wire::RobotPayloadSettled,
         wire::PayloadSettleRefused,
         wire::DoorClosed,
+        wire::BreakerReleased,
         wire::HeldMissionResumed,
         wire::UnreadableOrder,
         wire::BootPhase,

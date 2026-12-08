@@ -905,6 +905,35 @@ async fn a_door_closure_is_written_with_who() {
     assert_eq!(role, "Operator");
 }
 
+/// A person who released a robot's breaker is written with the robot, the
+/// failures it had and who did it.
+#[tokio::test]
+async fn a_breaker_release_is_written_with_who() {
+    let Some((_, pool)) = ledger().await else {
+        return;
+    };
+    let ledger = Ledger::from_pool(pool.clone());
+    let robot = Uuid::new_v4();
+    let actor = probe_fleet_server::ledger::Actor {
+        sub: "u-9".to_owned(),
+        role: "Operator".to_owned(),
+    };
+    ledger
+        .record_breaker_release(robot, 3, &actor)
+        .await
+        .unwrap();
+    let (failures, sub, role): (i64, String, String) = sqlx::query_as(
+        "SELECT failures, actor_sub, actor_role FROM ledger.breaker_releases WHERE robot_id = $1",
+    )
+    .bind(robot)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(failures, 3);
+    assert_eq!(sub, "u-9");
+    assert_eq!(role, "Operator");
+}
+
 /// A gap in a robot's reports is written with where it was last heard and
 /// heard again and the link it last reported (ADR-110).
 #[tokio::test]
