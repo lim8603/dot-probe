@@ -174,7 +174,7 @@ describe('session expiry (401) handling', () => {
     expect(expire).toHaveBeenCalledTimes(1);
   });
 
-  /** A failed refresh closes the session; otherwise the screen just looks empty. */
+  /** A refused refresh closes the session; otherwise the screen just looks empty. */
   it('expires the session when the refresh fails', async () => {
     setAuthTokenProvider(() => 'stale');
     const expire = vi.fn();
@@ -183,42 +183,6 @@ describe('session expiry (401) handling', () => {
 
     await expect(apiClient.get('/solutions')).rejects.toBeInstanceOf(ApiError);
     expect(expire).toHaveBeenCalledTimes(1);
-  });
-
-  /**
-   * Leaving the page (a reload, a navigation) cuts off the refresh in flight. That failure says
-   * nothing about the session, and ending it would clear the saved session before the next page
-   * reads it.
-   */
-  it('a refresh cut off by leaving the page leaves the session, and a page restored from the cache expires again', async () => {
-    vi.resetModules();
-    const page = new EventTarget();
-    vi.stubGlobal('window', page);
-    const fresh = await import('./client');
-    fresh.setAuthTokenProvider(() => 'stale');
-    const expire = vi.fn();
-    const cutOff: Array<(value: string | null) => void> = [];
-    const refresh = vi.fn(() => new Promise<string | null>((resolve) => cutOff.push(resolve)));
-    fresh.setSessionHandlers({ refresh, expire });
-    stubSequence([new Response('', { status: 401 }), new Response('', { status: 401 })]);
-
-    const left = fresh.apiClient.get('/solutions');
-    await vi.waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
-    page.dispatchEvent(new Event('pagehide'));
-    cutOff[0](null);
-    await expect(left).rejects.toHaveProperty('status', 401);
-    expect(expire).not.toHaveBeenCalled();
-    const recovered = fresh.recoverSession();
-    await vi.waitFor(() => expect(refresh).toHaveBeenCalledTimes(2));
-    cutOff[1](null);
-    await expect(recovered).resolves.toBeNull();
-    expect(expire).not.toHaveBeenCalled();
-
-    page.dispatchEvent(new Event('pageshow'));
-    fresh.setSessionHandlers({ refresh: vi.fn().mockResolvedValue(null), expire });
-    await expect(fresh.apiClient.get('/solutions')).rejects.toHaveProperty('status', 401);
-    expect(expire).toHaveBeenCalledTimes(1);
-    fresh.setSessionHandlers(null);
   });
 
   /** A second 401 on the retry is a permission problem, not a token one: no endless retries. */
@@ -248,5 +212,89 @@ describe('session expiry (401) handling', () => {
     ).rejects.toBeInstanceOf(ApiError);
     expect(refresh).not.toHaveBeenCalled();
     expect(expire).not.toHaveBeenCalled();
+  });
+});
+
+/** The whole path: the client, the store's refresh and what `fetch` does to the refresh request. */
+describe('a refresh through the store', () => {
+  afterEach(() => setSessionHandlers(null));
+
+  const tokens = {
+    access_token: 'fresh',
+    refresh_token: 'ref-2',
+    fleet_token: 'flt-2',
+    user_id: 'u1',
+    role: 'Operator',
+    language: null,
+  };
+
+  /** A signed-in console whose access token has expired, with `refresh` answering the renewal. */
+  async function expiredConsole(refresh: () => Promise<Response>) {
+    vi.resetModules();
+    const { store } = await import('../app/store');
+    const client = await import('./client');
+    const { login } = await import('../features/auth/authSlice');
+    const user = { id: 'u1', name: 'u1', role: 'operator' };
+    store.dispatch({
+      type: login.fulfilled.type,
+      payload: { token: 'stale', refreshToken: 'ref', fleetToken: 'flt', user },
+    });
+    const server = { refresh };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: RequestInit) => {
+        if (url.endsWith('/auth/refresh')) return server.refresh();
+        const { Authorization } = init.headers as Record<string, string>;
+        return Authorization === 'Bearer fresh' ? jsonOk({ items: [] }) : new Response('', { status: 401 });
+      }),
+    );
+    return { store, client, server };
+  }
+
+  const status = (code: number) => async () => new Response('', { status: code });
+  const thrown = (error: Error) => async (): Promise<Response> => {
+    throw error;
+  };
+
+  it.each([
+    ['no connection, or a request cut off by leaving the page', thrown(new TypeError('Failed to fetch'))],
+    ['a request still open at its deadline', thrown(new DOMException('timed out', 'TimeoutError'))],
+    ['a proxy whose server is down', status(502)],
+    ['a server error', status(500)],
+    ['an answer that is not a token pair', async () => new Response('<html></html>', { status: 200 })],
+  ])('keeps the session on %s, fails the request and renews on the next try', async (_name, unanswered) => {
+    const { store, client, server } = await expiredConsole(unanswered);
+
+    const failed = await client.apiClient.get('/solutions').catch((error: unknown) => error);
+    expect(failed).toBeInstanceOf(Error);
+    // The request failed for want of an answer, not because the server refused the session.
+    expect(failed).not.toHaveProperty('status', 401);
+    expect(store.getState().auth.token).toBe('stale');
+    await expect(client.recoverSession()).resolves.toBeNull();
+    expect(store.getState().auth.token).toBe('stale');
+
+    server.refresh = async () => jsonOk(tokens);
+    await expect(client.apiClient.get('/solutions')).resolves.toEqual({ items: [] });
+    expect(store.getState().auth.refreshToken).toBe('ref-2');
+  });
+
+  /** One refresh is shared by every recovery, so one that never settles would hold them all. */
+  it('puts a deadline on the refresh request', async () => {
+    const { client } = await expiredConsole(async () => jsonOk(tokens));
+
+    await client.recoverSession();
+    const [url, init] = vi.mocked(fetch).mock.calls[0] as [string, RequestInit];
+    expect(url).toContain('/auth/refresh');
+    expect(init.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it.each([
+    ['an invalid or expired refresh token', 401],
+    ['a locked account', 423],
+  ])('ends the session when the server refuses %s', async (_name, code) => {
+    const { store, client } = await expiredConsole(status(code));
+
+    await expect(client.apiClient.get('/solutions')).rejects.toHaveProperty('status', 401);
+    expect(store.getState().auth.token).toBeNull();
   });
 });

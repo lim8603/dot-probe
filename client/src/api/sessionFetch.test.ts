@@ -43,7 +43,7 @@ describe('fetchWithSession', () => {
     });
   });
 
-  // recoverFleetSession has already closed the session; the caller still sees the 401 as its error.
+  // Whether the session was closed or kept is recoverFleetSession's; the caller sees the 401 either way.
   it('returns the 401 when the session cannot be recovered', async () => {
     const fetchMock = vi.fn().mockResolvedValue(answer(401));
     vi.stubGlobal('fetch', fetchMock);

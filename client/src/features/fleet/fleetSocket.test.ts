@@ -133,7 +133,7 @@ describe('connectFleetSocket', () => {
   });
 
   /**
-   * A failed refresh ends the session in the API client, which clears the token; the socket
+   * A refused refresh ends the session in the API client, which clears the token; the socket
    * then waits without credentials instead of reconnecting with the expired one, and comes back
    * once a login puts a token in place again.
    */

@@ -17,9 +17,10 @@ const refusedFresh = new Map<string, string>();
  * One request with the fleet's token to a server beside Solution (Fleet, order-sim), reviving an
  * expired one once through {@link recoverFleetSession}.
  *
- * It answers the raw response so each caller keeps its own error shape. A 401 whose refresh fails
- * is returned as is, after the session has been closed. A 401 to a token the same server already
- * refused fresh is returned as is without refreshing; a token changed by other means is tried again.
+ * It answers the raw response so each caller keeps its own error shape. A 401 whose refresh brings
+ * no token is returned as is: the session has been closed if the server refused it, and is kept if
+ * nothing answered, so the next call tries again. A 401 to a token the same server already refused
+ * fresh is returned as is without refreshing; a token changed by other means is tried again.
  */
 export async function fetchWithSession(
   url: string,

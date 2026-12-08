@@ -96,11 +96,29 @@ export const login = createAsyncThunk<AuthResult, LoginCredentials, { rejectValu
 );
 
 /**
+ * The statuses with which `/auth/refresh` rules against the session: the token is invalid or
+ * expired or its account is gone (401), or the account is locked (423). Any other failure is not a
+ * ruling.
+ */
+const REFUSAL_STATUSES: readonly number[] = [401, 423];
+
+/**
+ * How long a refresh may stay open before the server is taken as not answering. Every recovery
+ * waits on the one refresh in flight, so a connection that never answers must not hold it; the
+ * bound is wide so that a busy server's late answer still counts.
+ */
+const REFRESH_DEADLINE_MS = 30_000;
+
+/**
  * Refreshes an expired access token.
  *
  * The server rotates the refresh token, so the new one in the response must be stored or
- * the next refresh fails. Failure resolves to `null` instead of throwing: the API client
- * only needs to know whether the session survived, and the only follow-up is logout.
+ * the next refresh fails. The two failures end differently:
+ *
+ * - Refused (see {@link REFUSAL_STATUSES}), or nothing to refresh with: resolves to `null`, and
+ *   the session is over.
+ * - Unanswered (no connection, the deadline, a server or proxy error, an answer that is not a
+ *   token pair): the thunk is rejected, and the session is kept as it is.
  */
 export const refreshSession = createAsyncThunk<AuthResult | null, void, { state: { auth: AuthState } }>(
   'auth/refresh',
@@ -112,7 +130,7 @@ export const refreshSession = createAsyncThunk<AuthResult | null, void, { state:
         '/auth/refresh',
         { refresh_token: refreshToken },
         // A 401 on the refresh request means the session is over; re-entering recovery would deadlock.
-        { skipSessionRecovery: true },
+        { skipSessionRecovery: true, signal: AbortSignal.timeout(REFRESH_DEADLINE_MS) },
       );
       return {
         token: tokens.access_token,
@@ -120,8 +138,9 @@ export const refreshSession = createAsyncThunk<AuthResult | null, void, { state:
         fleetToken: tokens.fleet_token,
         user: { ...user, role: normalizeRole(tokens.role) },
       };
-    } catch {
-      return null;
+    } catch (error) {
+      if (error instanceof ApiError && REFUSAL_STATUSES.includes(error.status)) return null;
+      throw error;
     }
   },
 );
@@ -183,7 +202,7 @@ const authSlice = createSlice({
         state.error = action.payload ?? 'failed';
       })
       .addCase(refreshSession.fulfilled, (state, action) => {
-        // A failed refresh leaves the session alone here: the API client calls `expire()` once to
+        // A refused refresh leaves the session alone here: the API client calls `expire()` once to
         // log out, and clearing it in two places would race.
         if (!action.payload) return;
         state.token = action.payload.token;
