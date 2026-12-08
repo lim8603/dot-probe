@@ -534,3 +534,6 @@ impl FleetCore {
         Ok(true)
     }
 }
+
+#[cfg(test)]
+mod tests;
