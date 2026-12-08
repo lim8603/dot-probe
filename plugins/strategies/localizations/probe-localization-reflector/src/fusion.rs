@@ -69,6 +69,8 @@ impl Default for FusionConfig {
 struct SourceEntry {
     port: Box<dyn LocalizationPort>,
     consecutive_lost: u32,
+    /// Why this cycle's update failed, `None` when it completed.
+    failed: Option<LocalizationError>,
 }
 
 // ── Diagnostics ──────────────────────────────────────────────────────
@@ -118,6 +120,7 @@ impl LocalizationFusion {
             .map(|port| SourceEntry {
                 port,
                 consecutive_lost: 0,
+                failed: None,
             })
             .collect();
         Self {
@@ -242,14 +245,12 @@ impl LocalizationPort for LocalizationFusion {
 
     fn update(&mut self, input: &LocalizationInput) -> Result<(), LocalizationError> {
         // 1. Update all sources. A source that errors this cycle counts as a
-        // lost cycle for selection purposes — fusion itself only fails when
-        // it cannot run at all, so per-source failures degrade instead of
-        // propagating.
+        // lost cycle for selection purposes, so a live source takes over from it.
         for entry in &mut self.sources {
-            let errored = entry.port.update(input).is_err();
+            entry.failed = entry.port.update(input).err();
 
             // Track consecutive lost cycles
-            if errored || entry.port.output().quality == PoseQuality::Lost {
+            if entry.failed.is_some() || entry.port.output().quality == PoseQuality::Lost {
                 entry.consecutive_lost = entry.consecutive_lost.saturating_add(1);
             } else {
                 entry.consecutive_lost = 0;
@@ -259,9 +260,18 @@ impl LocalizationPort for LocalizationFusion {
         // 2. Select best source
         self.active_idx = self.select_source();
 
-        // 3. Output from selected source
-        self.estimate = self.sources[self.active_idx].port.output();
-        Ok(())
+        // 3. Output from selected source. When even the selected one failed there
+        // is no new estimate: the cycle fails with its error, and past the timeout
+        // the estimate it froze at is no longer called good.
+        let selected = &self.sources[self.active_idx];
+        self.estimate = selected.port.output();
+        let Some(failed) = selected.failed.clone() else {
+            return Ok(());
+        };
+        if self.is_timed_out(selected) {
+            self.estimate.quality = PoseQuality::Lost;
+        }
+        Err(failed)
     }
 
     fn output(&self) -> LocalizationEstimate {
@@ -272,6 +282,7 @@ impl LocalizationPort for LocalizationFusion {
         for entry in &mut self.sources {
             entry.port.reset(pose);
             entry.consecutive_lost = 0;
+            entry.failed = None;
         }
         self.active_idx = 0;
         self.estimate = LocalizationEstimate {
@@ -663,9 +674,42 @@ mod tests {
         };
         let mut fusion = LocalizationFusion::new(config, sources);
         for _ in 0..10 {
-            fusion.update(&make_input()).expect("fusion update");
+            assert!(fusion.update(&make_input()).is_err());
         }
         assert_eq!(fusion.active_name(), "primary");
+    }
+
+    #[test]
+    fn no_source_computing_is_no_new_estimate_and_lost_past_the_timeout() {
+        let sources: Vec<Box<dyn LocalizationPort>> = vec![
+            Box::new(FrozenErroringSource::new(
+                "primary",
+                PoseQuality::Tracking,
+                1.0,
+                0.0,
+            )),
+            Box::new(FrozenErroringSource::new(
+                "secondary",
+                PoseQuality::Tracking,
+                2.0,
+                0.0,
+            )),
+        ];
+        let config = FusionConfig {
+            lost_timeout_cycles: 3,
+            ..Default::default()
+        };
+        let mut fusion = LocalizationFusion::new(config, sources);
+        for _ in 0..2 {
+            assert!(fusion.update(&make_input()).is_err(), "nothing computed");
+            assert_eq!(fusion.output().quality, PoseQuality::Tracking);
+        }
+        assert!(fusion.update(&make_input()).is_err());
+        assert_eq!(fusion.output().quality, PoseQuality::Lost);
+        assert!(
+            (fusion.output().pose.x - 1.0).abs() < 1e-9,
+            "the pose is kept"
+        );
     }
 
     #[test]

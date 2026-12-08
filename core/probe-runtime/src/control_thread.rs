@@ -494,6 +494,7 @@ pub fn spawn(
     let (link, ends) = control_link();
 
     // Read before the localization moves to its thread.
+    let pose_watch = PoseWatch::new(localization.interval_ms());
     let pose_timeout_ms = match config.initial_pose {
         InitialPose::Immediate => None,
         InitialPose::Wait { timeout } => Some(
@@ -507,7 +508,7 @@ pub fn spawn(
     };
 
     // Watch channels for algorithm outputs
-    let (loc_tx, loc_rx) = watch_channel::<LocalizationEstimate>();
+    let (loc_tx, loc_rx) = watch_channel::<LocalizationSample>();
     let (nav_tx, nav_rx) = watch_channel::<NavigationOutput>();
     let (per_tx, per_rx) = watch_channel::<PerceptionSample>();
     let perception_watch = PerceptionWatch::new(per_rx, perception.interval_ms());
@@ -570,6 +571,7 @@ pub fn spawn(
                 loc_rx,
                 nav_rx,
                 perception_watch,
+                pose_watch,
                 nav_goal_tx,
                 pose_timeout_ms,
             );
@@ -611,19 +613,56 @@ struct PoseVerdict {
     lost: bool,
 }
 
+/// What the localization thread publishes each cycle: its latest estimate, and how
+/// many cycles have completed so far. A failed cycle leaves the estimate as the port
+/// has it and the count where it was.
+#[derive(Debug, Clone, Copy)]
+struct LocalizationSample {
+    estimate: LocalizationEstimate,
+    completed: u64,
+}
+
 /// Turns the latest pose estimate into the tick's envelope and localization alarms
 /// (ADR-011). A degraded estimate holds the robot to 40 %; a lost one pauses it, but
 /// only once the robot has found its pose. Before that the search for the first pose
 /// is part of start-up, not an error, and a model whose localization has no scan input
 /// never leaves it. No estimate yet is no restriction either.
-#[derive(Debug, Default)]
+///
+/// An estimate no cycle renews is lost whatever quality it carries: a localization
+/// that keeps failing, hangs inside a cycle or died goes on reading as its last good
+/// one otherwise. A completed cycle is the localization's word that it computed, not
+/// that a new sensor sample reached it.
+#[derive(Debug)]
 struct PoseWatch {
     found: bool,
+    completed_seen: u64,
+    silent_ms: u64,
+    silent_limit_ms: u64,
 }
 
 impl PoseWatch {
+    fn new(interval_ms: u64) -> Self {
+        Self {
+            found: false,
+            completed_seen: 0,
+            silent_ms: 0,
+            silent_limit_ms: silent_limit_ms(interval_ms),
+        }
+    }
+
     fn found(&self) -> bool {
         self.found
+    }
+
+    /// Times the silence on the control loop's own clock, for a tick `delta_ms`
+    /// after the last one that read `completed` cycles.
+    fn heard(&mut self, completed: u64, delta_ms: u64) {
+        if completed == self.completed_seen {
+            self.silent_ms = self.silent_ms.saturating_add(delta_ms);
+        } else {
+            self.completed_seen = completed;
+            self.silent_ms = 0;
+        }
     }
 
     fn verdict(
@@ -643,7 +682,8 @@ impl PoseWatch {
                 envelope
             },
             degraded,
-            lost: self.found && quality == Some(PoseQuality::Lost),
+            lost: self.found
+                && (quality == Some(PoseQuality::Lost) || self.silent_ms > self.silent_limit_ms),
         }
     }
 }
@@ -666,9 +706,10 @@ fn control_loop(
     shutdown: ShutdownSignal,
     heartbeat: Heartbeat,
     mut ends: LoopEnds,
-    mut loc_rx: WatchReceiver<LocalizationEstimate>,
+    mut loc_rx: WatchReceiver<LocalizationSample>,
     mut nav_rx: WatchReceiver<NavigationOutput>,
     mut perception: PerceptionWatch,
+    mut pose: PoseWatch,
     mut nav_goal_tx: rtrb::Producer<NavGoalCommand>,
     pose_timeout_ms: Option<u64>,
 ) {
@@ -689,7 +730,6 @@ fn control_loop(
     let mut clears_seen = safety_inputs.estop_clears();
     let mut dropped_events = 0_u64;
     let mut last_fault = RobotFaultState::None;
-    let mut pose = PoseWatch::default();
     // Once `Initialize` asked: the time start-up has waited for the first pose.
     let mut awaiting_start: Option<u64> = None;
     let mut check = StartUpCheck::new(&safety_inputs);
@@ -769,7 +809,9 @@ fn control_loop(
             if health.estop_clears < clears_seen {
                 safety_alarms.set(codes::ESTOP_REQUESTED, false);
             }
-            let verdict = pose.verdict(loc_rx.latest(), health.envelope);
+            let sample = loc_rx.latest().copied();
+            pose.heard(sample.map_or(0, |s| s.completed), delta_ms);
+            let verdict = pose.verdict(sample.as_ref().map(|s| &s.estimate), health.envelope);
             safety_alarms.set(codes::LOCALIZATION_DEGRADED, verdict.degraded);
             safety_alarms.set(codes::LOCALIZATION_LOST, verdict.lost);
             let init_overdue = wait_for_start(
@@ -860,10 +902,16 @@ struct PerceptionSample {
     completed: u64,
 }
 
-/// Perception goes unresponsive after this many of its intervals without a completed
-/// cycle, and never sooner than [`PERCEPTION_SILENT_FLOOR_MS`].
-const PERCEPTION_SILENT_CYCLES: u64 = 5;
-const PERCEPTION_SILENT_FLOOR_MS: u64 = 1_000;
+/// An algorithm thread is silent after this many of its intervals without a completed
+/// cycle, and never sooner than [`SILENT_FLOOR_MS`].
+const SILENT_CYCLES: u64 = 5;
+const SILENT_FLOOR_MS: u64 = 1_000;
+
+fn silent_limit_ms(interval_ms: u64) -> u64 {
+    interval_ms
+        .saturating_mul(SILENT_CYCLES)
+        .max(SILENT_FLOOR_MS)
+}
 
 /// The control loop's reading of perception: a target in its latest output, and
 /// whether it has stopped completing cycles.
@@ -886,9 +934,7 @@ impl PerceptionWatch {
             rx,
             completed_seen: 0,
             silent_ms: 0,
-            silent_limit_ms: interval_ms
-                .saturating_mul(PERCEPTION_SILENT_CYCLES)
-                .max(PERCEPTION_SILENT_FLOOR_MS),
+            silent_limit_ms: silent_limit_ms(interval_ms),
         }
     }
 
@@ -1254,7 +1300,7 @@ fn handle_command(
 fn localization_loop(
     mut port: Box<dyn LocalizationPort>,
     mut imu: crate::imu_feed::ImuInput,
-    mut tx: WatchSender<LocalizationEstimate>,
+    mut tx: WatchSender<LocalizationSample>,
     shutdown: ShutdownSignal,
 ) {
     let mut timer = TickTimer::from_ms(port.interval_ms());
@@ -1269,6 +1315,7 @@ fn localization_loop(
     // Dedup cycle errors: a misconfigured algorithm errors every tick, and a
     // 50 ms loop must not turn that into log spam.
     let mut last_err: Option<String> = None;
+    let mut completed = 0_u64;
     while !shutdown.is_triggered() {
         let started = timer.begin();
 
@@ -1286,6 +1333,7 @@ fn localization_loop(
         };
         match port.update(&input) {
             Ok(()) => {
+                completed = completed.wrapping_add(1);
                 if last_err.take().is_some() {
                     tracing::info!("LocalizationThread: {} recovered", port.name());
                 }
@@ -1298,9 +1346,12 @@ fn localization_loop(
                 }
             }
         }
-        // Publish regardless — output() stays the last valid estimate and its
-        // quality field is the consumer-facing degradation signal.
-        tx.send_latest(port.output());
+        // Published whether the cycle completed or not: output() stays the last
+        // valid estimate, and the count tells the reader whether it is a new one.
+        tx.send_latest(LocalizationSample {
+            estimate: port.output(),
+            completed,
+        });
         timer.wait(started);
     }
 
@@ -2674,7 +2725,7 @@ mod tests {
 
     #[test]
     fn only_a_degraded_pose_narrows_the_envelope_and_raises_the_alarm() {
-        let mut watch = PoseWatch::default();
+        let mut watch = PoseWatch::new(50);
         let verdict = watch.verdict(
             Some(&estimate(PoseQuality::Degraded)),
             MotionEnvelope::UNRESTRICTED,
@@ -2703,7 +2754,7 @@ mod tests {
 
     #[test]
     fn a_lost_pose_pauses_only_after_the_first_pose_was_found() {
-        let mut watch = PoseWatch::default();
+        let mut watch = PoseWatch::new(50);
         let lost = estimate(PoseQuality::Lost);
         // The search for the first pose is start-up, however long it takes.
         for _ in 0..3 {
@@ -2738,6 +2789,10 @@ mod tests {
     const TRACKING: u8 = 0;
     const DEGRADED: u8 = 1;
     const LOST: u8 = 2;
+    /// The cycle fails and leaves the estimate as it was.
+    const FAILING: u8 = 3;
+    /// The cycle does not return while this stands.
+    const HANGING: u8 = 4;
 
     /// Reports the quality the shared code names.
     struct SwitchedLocalization {
@@ -2757,7 +2812,15 @@ mod tests {
             &mut self,
             input: &LocalizationInput,
         ) -> Result<(), probe_localization::LocalizationError> {
+            while self.quality.load(std::sync::atomic::Ordering::Relaxed) == HANGING {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
             let quality = match self.quality.load(std::sync::atomic::Ordering::Relaxed) {
+                FAILING => {
+                    return Err(probe_localization::LocalizationError::MissingInput {
+                        what: "switched off",
+                    });
+                }
                 DEGRADED => PoseQuality::Degraded,
                 LOST => PoseQuality::Lost,
                 _ => PoseQuality::Tracking,
@@ -3359,6 +3422,53 @@ mod tests {
 
         shutdown.trigger();
         robot.join().unwrap();
+    }
+
+    /// Drives, has the localization stop completing the way `stopped` says, and
+    /// checks the robot pauses on its path and drives on once cycles complete again.
+    fn pauses_while_localization_does_not_complete(stopped: u8) {
+        use std::sync::atomic::Ordering;
+
+        let quality = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(TRACKING));
+        let (mut robot, shutdown) = start_driving(&quality);
+        assert!(
+            peak_speed(&mut robot, 5_000, |peak| peak > 0.3) > 0.3,
+            "under way"
+        );
+        let task = latest_duty(&mut robot).task;
+
+        quality.store(stopped, Ordering::Relaxed);
+        // Past the silence limit, in the loop's own time.
+        peak_speed(&mut robot, 2_000, |_| false);
+        let paused = latest_duty(&mut robot);
+        let alarmed = link(&mut robot)
+            .alarms
+            .latest()
+            .is_some_and(|a| a.contains(probe_robot::alarm::codes::LOCALIZATION_LOST));
+        quality.store(TRACKING, Ordering::Relaxed);
+        assert!(alarmed, "the estimate no one renews is lost");
+        assert!(paused.paused, "paused on its path");
+        assert!(!paused.localized);
+        assert_eq!(paused.task, task, "the task is kept");
+
+        assert!(
+            peak_speed(&mut robot, 8_000, |peak| peak > 0.1) > 0.1,
+            "drives on once cycles complete again"
+        );
+        assert_eq!(latest_duty(&mut robot).task, task);
+
+        shutdown.trigger();
+        robot.join().unwrap();
+    }
+
+    #[test]
+    fn a_localization_that_keeps_failing_pauses_the_robot() {
+        pauses_while_localization_does_not_complete(FAILING);
+    }
+
+    #[test]
+    fn a_localization_that_hangs_pauses_the_robot() {
+        pauses_while_localization_does_not_complete(HANGING);
     }
 
     #[test]
