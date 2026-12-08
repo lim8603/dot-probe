@@ -4026,3 +4026,80 @@ test('monitor - the map is built once, so a language switch still relabels the m
     expect(reset.status(), 'language put back').toBe(204);
   }
 });
+
+const BREAKER_ALARM = {
+  code: 'robot_circuit_breaker_tripped',
+  grade: 'Warning',
+  message: 'robot failed its work too many times in a row',
+  raised_at_ms: 4000,
+  recovery: 'Manual',
+  source: READY_ROBOT.robot_id,
+};
+
+// The notice stands only on the robot with the alarm; releasing asks once and says what the fleet answered.
+for (const [status, result] of [
+  [200, 'released'],
+  [202, 'unrecorded'],
+  [409, 'notTripped'],
+] as const) {
+  test(`monitor - a tripped breaker is released from the robot popup (${status})`, async ({ page, request, cleanup }) => {
+    const live = await seedLiveSolution(request, cleanup);
+    const posts: string[] = [];
+    await page.route(`**/robots/${READY_ROBOT.robot_id}/breaker/release`, async (route) => {
+      const cors = {
+        'access-control-allow-origin': '*',
+        'access-control-allow-methods': 'POST, OPTIONS',
+        'access-control-allow-headers': 'authorization, content-type',
+      };
+      if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+      posts.push(route.request().method());
+      return route.fulfill({
+        status,
+        headers: { ...cors, 'content-type': 'application/json' },
+        body: JSON.stringify({ robot_id: READY_ROBOT.robot_id, failures: 3 }),
+      });
+    });
+    const intake = {
+      refused: ['circuit_breaker', 'fleet_move:park'],
+      missing_capabilities: [],
+      not_judged: [],
+      contract_version: 7,
+    };
+    await mockFleetSocket(
+      page,
+      frame({
+        robots: [
+          { ...READY_ROBOT, ...INSIDE_SITE, intake },
+          { ...FAULT_ROBOT, ...INSIDE_SITE },
+        ],
+        alarms: [BREAKER_ALARM],
+      }),
+    );
+    await page.goto('/fleet');
+    await pickLive(page, live.name);
+    await page.locator('[data-chip="robot"]').click();
+
+    // The other robot carries no such notice.
+    await page.getByRole('option').filter({ hasText: FAULT_ROBOT.serial_number }).click();
+    await expect(page.locator('[data-popup-head]')).toContainText(FAULT_ROBOT.serial_number);
+    await expect(page.locator('[data-popup-breaker]')).toHaveCount(0);
+
+    await page.getByRole('option').filter({ hasText: READY_ROBOT.serial_number }).click();
+    await expect(page.locator('[data-popup-breaker]')).toContainText(ko.breaker.title);
+    // The way out is on screen as the popup opens, not below its fold.
+    await expect(page.locator('[data-breaker-release]')).toBeInViewport({ ratio: 1 });
+    await expect(page.locator('[data-intake-reason="circuit_breaker"]')).toContainText(ko.intake.reason.circuit_breaker);
+    await expect(page.locator('[data-intake-reason="fleet_move_park"]')).toContainText(ko.intake.reason.fleet_move_park);
+
+    await page.locator('[data-breaker-release]').click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText(ko.breaker.confirm);
+    expect(posts).toEqual([]);
+    await dialog.getByRole('button', { name: ko.breaker.release }).click();
+
+    await expect(dialog).toHaveCount(0);
+    const said = ko.breaker.result[result].replace('{{robot}}', READY_ROBOT.serial_number);
+    await expect(page.getByText(said)).toBeVisible();
+    expect(posts).toEqual(['POST']);
+  });
+}

@@ -16,8 +16,22 @@ export const ROBOT_REASONS = [
   'fault',
 ] as const;
 
-/** A reason the console words: a robot-state reason or a fleet finding. */
-export type IntakeReason = (typeof ROBOT_REASONS)[number] | keyof typeof FINDINGS;
+/**
+ * What the fleet itself holds a robot to besides its findings, each under the key it is worded by.
+ * A hold is a row only while it stands.
+ */
+export const HOLDS = {
+  circuit_breaker: 'circuit_breaker',
+  'fleet_move:park': 'fleet_move_park',
+  'fleet_move:wait': 'fleet_move_wait',
+  'fleet_move:rejoin': 'fleet_move_rejoin',
+} as const;
+
+/** A reason the console words: a robot-state reason, a fleet finding or a hold. */
+export type IntakeReason =
+  | (typeof ROBOT_REASONS)[number]
+  | keyof typeof FINDINGS
+  | (typeof HOLDS)[keyof typeof HOLDS];
 
 /** Each fleet finding and the item it is shown on. */
 const FINDINGS = {
@@ -57,7 +71,8 @@ export type UnconfirmedBy = 'oldFleet' | 'unknownReason';
 export type IntakeHeadline = 'met' | 'refused' | 'partial' | 'unjudged' | 'unconfirmed';
 
 export interface IntakeRow {
-  item: IntakeItem;
+  /** An item the fleet judges, or `hold` for one thing it holds the robot to. */
+  item: IntakeItem | 'hold';
   state: IntakeState;
   /** The reason code that makes the item unmet; for an alarm, `alarm` with the code apart. */
   reason: IntakeReason | 'alarm' | null;
@@ -81,7 +96,7 @@ export interface IntakeView {
   unconfirmed: UnconfirmedBy | null;
 }
 
-const row = (item: IntakeItem, state: IntakeState = 'met'): IntakeRow => ({
+const row = (item: IntakeRow['item'], state: IntakeState = 'met'): IntakeRow => ({
   item,
   state,
   reason: null,
@@ -90,7 +105,8 @@ const row = (item: IntakeItem, state: IntakeState = 'met'): IntakeRow => ({
 });
 
 /**
- * What the popup shows of a robot's intake: one row per item, met or not and why.
+ * What the popup shows of a robot's intake: what the fleet holds it to first, then one row per item,
+ * met or not and why.
  *
  * A reason this build cannot place still keeps work from the robot, so it counts toward `refused`
  * and is listed apart; dropping it would show a refused robot as ready. A finding outranks not
@@ -101,6 +117,7 @@ const row = (item: IntakeItem, state: IntakeState = 'met'): IntakeRow => ({
 export function intakeView(intake: IntakeLive): IntakeView {
   const rows = new Map<IntakeItem, IntakeRow>(INTAKE_ITEMS.map((item) => [item, row(item)]));
   const unknown: string[] = [];
+  const holds: IntakeRow[] = [];
   const notJudged = JUDGED_ITEMS.filter((item) => (intake.not_judged ?? []).includes(item));
   for (const item of notJudged) rows.set(item, row(item, 'notJudged'));
   for (const reason of intake.refused) {
@@ -112,6 +129,8 @@ export function intakeView(intake: IntakeLive): IntakeView {
       const finding = reason as keyof typeof FINDINGS;
       const item = FINDINGS[finding];
       rows.set(item, { ...row(item, 'unmet'), reason: finding });
+    } else if (Object.hasOwn(HOLDS, reason)) {
+      holds.push({ ...row('hold', 'unmet'), reason: HOLDS[reason as keyof typeof HOLDS] });
     } else {
       unknown.push(reason);
     }
@@ -137,7 +156,7 @@ export function intakeView(intake: IntakeLive): IntakeView {
             : 'met';
   return {
     headline,
-    rows: INTAKE_ITEMS.map((item) => rows.get(item)!),
+    rows: [...holds, ...INTAKE_ITEMS.map((item) => rows.get(item)!)],
     unknown,
     nothingJudged: notJudged.length === JUDGED_ITEMS.length,
     unconfirmed,

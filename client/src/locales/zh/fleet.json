@@ -645,6 +645,18 @@
     "failed": "未能确认 — {{reason}}",
     "pinRequired": "以放下开始的作业模板 — 必须指定机器人"
   },
+  "breaker": {
+    "title": "连续失败已断开",
+    "release": "解除断开",
+    "confirm": "确认过失败原因了吗？解除后管控会重新给该机器人分配任务，指定它的订单也会重新分配。",
+    "failed": "无法解除：{{reason}}",
+    "rewindBlocked": "回放中无法解除",
+    "result": {
+      "released": "已解除 {{robot}} 的断开。",
+      "unrecorded": "已解除 {{robot}} 的断开，但未能记录解除人。",
+      "notTripped": "{{robot}} 已不处于断开状态。"
+    }
+  },
   "intake": {
     "title": "投入条件",
     "headline": {
@@ -655,6 +667,7 @@
       "unconfirmed": "部分未确认"
     },
     "state": {
+      "held": "保留",
       "met": "满足",
       "unmet": "不符",
       "notJudged": "未判定",
@@ -669,6 +682,10 @@
       "capabilities": "附件能力"
     },
     "reason": {
+      "circuit_breaker": "连续失败已断开",
+      "fleet_move_park": "正在驶向停车位",
+      "fleet_move_wait": "正在驶向等待节点",
+      "fleet_move_rejoin": "正在返回路线",
       "silent": "机器人无应答",
       "settling": "连接后稳定中",
       "no_handover": "本次启动尚未交接",

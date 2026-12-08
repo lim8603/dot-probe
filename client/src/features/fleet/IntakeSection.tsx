@@ -17,7 +17,7 @@ import { FOCUS_RING, buttonProps } from '../../components/keyboard';
 import { fontFamily, fs } from '../../theme/tokens';
 import { alarmSentence } from './alarmText';
 import type { AlarmLive, IntakeLive } from './fleetTypes';
-import { intakeView, type IntakeRow, type IntakeState } from './intake';
+import { intakeView, type IntakeReason, type IntakeRow, type IntakeState } from './intake';
 import { alarmGradeMark } from './robotStatus';
 import { stepAlarm } from './selfCheck';
 
@@ -96,7 +96,7 @@ export default function IntakeSection({
         <Stack spacing={0.625}>
           {view.rows.map((row) => (
             <IntakeLine
-              key={row.item}
+              key={`${row.item}:${row.reason ?? ''}`}
               row={row}
               version={row.item === 'contract' ? intake.contract_version : null}
               why={!view.nothingJudged}
@@ -161,16 +161,18 @@ function IntakeLine({
         : mark?.tone === 'error'
           ? 'error.main'
           : UNMET_INK;
+  // A hold is named by what holds the robot, on one line; an item by its own name, its reason below.
+  const held = row.item === 'hold';
   const reasonText =
     row.state === 'notJudged'
-      ? why && row.item !== 'robot'
+      ? why && row.item !== 'robot' && row.item !== 'hold'
         ? t(`intake.notJudgedWhy.${row.item}`)
         : null
       : row.state === 'unconfirmed'
         ? null
         : row.item === 'capabilities' && row.state === 'unmet'
           ? t('intake.capabilitiesMissing', { list: row.capabilities.join(' · ') })
-          : row.reason && row.reason !== 'alarm'
+          : row.reason && row.reason !== 'alarm' && !held
             ? t(`intake.reason.${row.reason}`)
             : null;
   return (
@@ -183,7 +185,7 @@ function IntakeLine({
       <Stack direction="row" alignItems="center" spacing={0.75}>
         <Glyph sx={{ fontSize: 12, color: ink, flex: 'none' }} />
         <Typography noWrap sx={{ flex: 1, minWidth: 0, fontSize: fs.caption, fontWeight: 600 }}>
-          {t(`intake.item.${row.item}`)}
+          {row.item === 'hold' ? t(`intake.reason.${row.reason as IntakeReason}`) : t(`intake.item.${row.item}`)}
         </Typography>
         {typeof version === 'number' && (
           <Typography
@@ -193,7 +195,7 @@ function IntakeLine({
           </Typography>
         )}
         <Typography sx={{ flex: 'none', fontSize: fs.help, fontWeight: 700, whiteSpace: 'nowrap', color: ink }}>
-          {t(`intake.state.${row.state}`)}
+          {t(held ? 'intake.state.held' : `intake.state.${row.state}`)}
         </Typography>
       </Stack>
       {reasonText && (
