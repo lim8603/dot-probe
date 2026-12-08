@@ -1,0 +1,574 @@
+use super::super::tests::{
+    back_without, cancellation_of, cancelled_by_robot, charge_core, charge_input, core_with_world,
+    door_core_sent_to_b, door_graph, event_names, full_fidelity, held_for_update, input,
+    moves_sent, nav_mission_to, on_its_way, order_state, push_core, released_over, sent_across,
+    sent_to, stop_sent, task_mismatch, through_the_ledger, transport_past_the_pickup,
+    with_upstream,
+};
+use super::super::{
+    BTreeSet, CancelKind, ChargeStage, DEFAULT_TICK_DT_MS, ENDED_TASK_GRACE_MS, FleetCore,
+    Interrupt, OrderState, RobotInput, RobotRunState, TASK_MISMATCH_CODE, TickDecision, Uuid,
+    order_alarm,
+};
+use probe_fleet_interface::RobotTaskEvent;
+use probe_host_interface::HostCancelKind;
+
+/// Work whose dispatch had no answer is held for its robot until the robot
+/// is heard: it may have taken it with the answer lost, and given to
+/// another the work would run twice. Heard on it, the robot took it; heard
+/// off it, it did not, and the work goes out again.
+#[test]
+fn work_a_dispatch_had_no_answer_for_waits_for_its_robot_to_be_heard() {
+    let robot = Uuid::new_v4();
+    let other = Uuid::new_v4();
+    let scene = || {
+        let mut core = core_with_world();
+        let (mission, task) = nav_mission_to("B");
+        core.submit_mission(mission).unwrap();
+        let d = core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
+        assert!(
+            d.dispatches
+                .iter()
+                .any(|d| d.task_uuid == task && d.robot_id == robot)
+        );
+        core.dispatch_unanswered(task, robot);
+        core.finish_tick();
+        (core, task)
+    };
+
+    let (mut core, task) = scene();
+    let silent = RobotInput {
+        silent: true,
+        ..input(robot, 0.0, 0.0, false)
+    };
+    let d = core.begin_tick(&[silent, input(other, 0.0, 0.0, true)]);
+    assert!(
+        d.dispatches.iter().all(|d| d.task_uuid != task),
+        "held for it: {:?}",
+        d.dispatches
+    );
+    core.finish_tick();
+    let on_it = RobotInput {
+        reported_task: Some(task),
+        reported_executing: Some(task),
+        ..input(robot, 0.0, 0.0, false)
+    };
+    let d = core.begin_tick(&[on_it, input(other, 0.0, 0.0, true)]);
+    assert!(d.dispatches.iter().all(|d| d.task_uuid != task));
+    assert_eq!(core.task_robot.get(&task), Some(&robot), "it took it");
+    core.finish_tick();
+
+    let (mut core, task) = scene();
+    let doubted = RobotInput {
+        settling: true,
+        ..input(robot, 0.0, 0.0, false)
+    };
+    core.begin_tick(&[doubted, input(other, 0.0, 0.0, true)]);
+    core.finish_tick();
+    let d = core.begin_tick(&[input(robot, 0.0, 0.0, true), input(other, 0.0, 0.0, true)]);
+    assert!(
+        d.dispatches.iter().any(|d| d.task_uuid == task),
+        "off it: out again {:?}",
+        d.dispatches
+    );
+}
+
+/// A missing answer puts the robot's link in doubt, which its reports show
+/// as settling once its session takes it in. A report from before that,
+/// still steady and off the work, may predate the dispatch reaching the
+/// robot over a link quiet for less than the offline threshold: it frees
+/// nothing. The work goes out again only once the robot has been seen in
+/// doubt and then heard steadily off it.
+#[test]
+fn work_held_for_want_of_an_answer_is_not_freed_by_a_report_from_before_the_doubt() {
+    let robot = Uuid::new_v4();
+    let other = Uuid::new_v4();
+    let mut core = core_with_world();
+    let (mission, task) = nav_mission_to("B");
+    core.submit_mission(mission).unwrap();
+    core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
+    core.dispatch_unanswered(task, robot);
+    core.finish_tick();
+
+    let held = |d: &TickDecision| d.dispatches.iter().all(|d| d.task_uuid != task);
+    let d = core.begin_tick(&[input(robot, 0.0, 0.0, true), input(other, 0.0, 0.0, true)]);
+    assert!(held(&d), "a steady report from before: {:?}", d.dispatches);
+    core.finish_tick();
+
+    let doubted = RobotInput {
+        settling: true,
+        ..input(robot, 0.0, 0.0, false)
+    };
+    let d = core.begin_tick(&[doubted, input(other, 0.0, 0.0, true)]);
+    assert!(held(&d), "in doubt: {:?}", d.dispatches);
+    core.finish_tick();
+
+    let d = core.begin_tick(&[input(robot, 0.0, 0.0, true), input(other, 0.0, 0.0, true)]);
+    assert!(
+        d.dispatches.iter().any(|d| d.task_uuid == task),
+        "heard steadily off it: out again {:?}",
+        d.dispatches
+    );
+}
+
+/// A robot heard again after going quiet may speak before it has started
+/// the work held for it: its first reports come from before. Until it is
+/// heard steadily, being off the work says nothing, and the work stays
+/// held; given to another it would run twice, split between two robots.
+#[test]
+fn work_held_for_a_robot_heard_again_waits_until_it_is_heard_steadily() {
+    let robot = Uuid::new_v4();
+    let other = Uuid::new_v4();
+    let mut core = core_with_world();
+    let (mission, task) = nav_mission_to("B");
+    core.submit_mission(mission).unwrap();
+    core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
+    core.dispatch_unanswered(task, robot);
+    core.finish_tick();
+    let silent = RobotInput {
+        silent: true,
+        ..input(robot, 0.0, 0.0, false)
+    };
+    core.begin_tick(&[silent, input(other, 0.0, 0.0, true)]);
+    core.finish_tick();
+
+    let first_word = RobotInput {
+        settling: true,
+        ..input(robot, 0.0, 0.0, false)
+    };
+    let d = core.begin_tick(&[first_word, input(other, 0.0, 0.0, true)]);
+    assert!(
+        d.dispatches.iter().all(|d| d.task_uuid != task),
+        "still held: {:?}",
+        d.dispatches
+    );
+    core.finish_tick();
+
+    let on_it = RobotInput {
+        settling: true,
+        reported_task: Some(task),
+        reported_executing: Some(task),
+        ..input(robot, 0.0, 0.0, false)
+    };
+    let d = core.begin_tick(&[on_it, input(other, 0.0, 0.0, true)]);
+    assert!(d.dispatches.iter().all(|d| d.task_uuid != task));
+    assert_eq!(core.task_robot.get(&task), Some(&robot), "it took it");
+}
+
+/// A robot moved aside that has turned for the move is not called back for
+/// work at the node it was moved aside from, where a second change of
+/// course would turn it twice in a row; once at another node, it is, and
+/// takes the work once it lets the move go: the work moves it on. Moved
+/// aside again first, it would be busy at every allocation, called back and
+/// moved aside for good. See ADR-106.
+#[test]
+fn a_robot_moved_aside_and_called_back_takes_the_work() {
+    let (mut core, going) = on_its_way(push_core(), "B");
+    let idle = Uuid::new_v4();
+    let d = core.begin_tick(&[input(going, 0.0, 0.0, false), input(idle, 10.0, 0.0, true)]);
+    let aside = d.dispatches.iter().find(|d| d.robot_id == idle).unwrap();
+    let aside = aside.task_uuid;
+    core.confirm_dispatch(aside, idle);
+
+    let (mission, _) = nav_mission_to("A");
+    core.submit_mission(mission).unwrap();
+    let turned = RobotInput {
+        theta: 1.0,
+        ..input(idle, 10.0, 0.0, false)
+    };
+    let d = core.begin_tick(&[input(going, 0.0, 0.0, false), turned]);
+    assert!(
+        !sent_to(&d, idle, &Interrupt::CancelTask { task_id: aside }),
+        "not at the node it was moved aside from: {:?}",
+        d.interrupts
+    );
+    let d = core.begin_tick(&[
+        input(going, 0.0, 0.0, false),
+        input(idle, 10.0, 10.0, false),
+    ]);
+    assert!(
+        sent_to(&d, idle, &Interrupt::CancelTask { task_id: aside }),
+        "{:?}",
+        d.interrupts
+    );
+
+    let let_go = RobotTaskEvent::TaskFailed {
+        door: None,
+        robot_id: idle,
+        task_id: aside,
+        error: probe_fleet_interface::CANCELLED.to_owned(),
+        handshake: None,
+        attempt: 0,
+    };
+    let d = core.begin_tick(&[
+        input(going, 0.0, 0.0, false),
+        RobotInput {
+            task_events: vec![let_go],
+            ..input(idle, 10.0, 0.0, true)
+        },
+    ]);
+    assert_eq!(moves_sent(&d, idle), ["A"]);
+}
+
+/// Two robots routed into ZM from opposite ends, after the tick that held the
+/// second back. Returns the core, the robot let through and the robot held.
+fn contended() -> (FleetCore, Uuid, Uuid) {
+    let mut core = core_with_world();
+    let ([r1, r2], _) = sent_across(&mut core);
+    let d2 = core.begin_tick(&[input(r1, 0.0, 0.0, false), input(r2, 20.0, 0.0, false)]);
+    assert_eq!(d2.interrupts.len(), 1);
+    (core, r1, r2)
+}
+
+fn sole_interrupt(decision: &TickDecision) -> (Uuid, Interrupt) {
+    assert_eq!(decision.interrupts.len(), 1, "{:?}", decision.interrupts);
+    let intent = &decision.interrupts[0];
+    (intent.robot_id, intent.interrupt.clone())
+}
+
+/// Pause goes out once, on the edge. One the robot did not take is sent again
+/// on the next tick, or the robot drives on into the zone it was held out of.
+#[test]
+fn an_undelivered_pause_is_sent_again() {
+    let (mut core, r1, r2) = contended();
+    let still = [input(r1, 0.0, 0.0, false), input(r2, 20.0, 0.0, false)];
+    assert!(core.begin_tick(&still).interrupts.is_empty());
+
+    core.interrupt_undelivered(r2, &Interrupt::Pause);
+    assert_eq!(
+        sole_interrupt(&core.begin_tick(&still)),
+        (r2, Interrupt::Pause)
+    );
+}
+
+/// The same for the Resume that releases a robot once its zone is free: lost,
+/// it would leave the robot held with no edge left to release it.
+#[test]
+fn an_undelivered_resume_is_sent_again() {
+    let (mut core, r1, r2) = contended();
+    // r1 has crossed to B and asks for nothing more; ZM is free for r2.
+    let crossed = [input(r1, 20.0, 0.0, false), input(r2, 20.0, 0.0, false)];
+    assert_eq!(
+        sole_interrupt(&core.begin_tick(&crossed)),
+        (r2, Interrupt::Resume)
+    );
+    assert!(core.begin_tick(&crossed).interrupts.is_empty());
+
+    core.interrupt_undelivered(r2, &Interrupt::Resume);
+    assert_eq!(
+        sole_interrupt(&core.begin_tick(&crossed)),
+        (r2, Interrupt::Resume)
+    );
+}
+
+/// A robot whose task ends while traffic holds it is let go: its next route
+/// may be granted at once, which sends no Resume, and nothing else would
+/// release the old Pause.
+#[test]
+fn a_robot_held_by_traffic_is_released_when_its_task_ends() {
+    let mut core = core_with_world();
+    let ([r1, r2], [_, m2_id]) = sent_across(&mut core);
+    let still = [input(r1, 0.0, 0.0, false), input(r2, 20.0, 0.0, false)];
+    let d2 = core.begin_tick(&still);
+    assert_eq!(sole_interrupt(&d2).1, Interrupt::Pause);
+    let held = sole_interrupt(&d2).0;
+    let held_mission = if held == r2 {
+        m2_id
+    } else {
+        unreachable!("r2 is the one held")
+    };
+
+    core.cancel_mission(held_mission).unwrap();
+    let resumed = core
+        .begin_tick(&still)
+        .interrupts
+        .iter()
+        .any(|i| i.robot_id == held && i.interrupt == Interrupt::Resume);
+    assert!(resumed, "the held robot was never released");
+
+    // A release the robot did not take goes out again.
+    core.interrupt_undelivered(held, &Interrupt::Resume);
+    let again = core
+        .begin_tick(&still)
+        .interrupts
+        .iter()
+        .any(|i| i.robot_id == held && i.interrupt == Interrupt::Resume);
+    assert!(again, "the lost release was not sent again");
+}
+
+/// A Resume lost after the robot's task resolved re-arms nothing: a held edge
+/// left behind would swallow the Pause of the robot's next route.
+#[test]
+fn an_undelivered_resume_after_the_route_ended_arms_nothing() {
+    let mut core = core_with_world();
+    let robot = Uuid::new_v4();
+    core.interrupt_undelivered(robot, &Interrupt::Resume);
+    assert!(!core.paused.contains(&robot));
+}
+
+#[test]
+fn tripped_robot_in_flight_task_is_failed_and_unpinned() {
+    let mut core = core_with_world();
+    let (mission, task_uuid) = nav_mission_to("B");
+    core.submit_mission(mission).unwrap();
+    let robot = Uuid::new_v4();
+
+    let d1 = core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
+    assert_eq!(d1.dispatches.len(), 1);
+    core.confirm_dispatch(task_uuid, robot);
+
+    // Breaker trips with the task still in flight and no terminal event —
+    // the sweep must fail the task instead of pinning it forever.
+    let mut tripped = input(robot, 0.0, 0.0, false);
+    tripped.tripped = true;
+    core.begin_tick(&[tripped]);
+    assert!(event_names(&core).contains(&"TaskFailed"));
+
+    // The pin is gone — the task resolved (as failed) instead of staying
+    // in flight forever behind a robot that will never report it.
+    assert!(core.task_robot.is_empty());
+}
+
+/// A task the robot reports done over its state stream settles the course
+/// change its cancel made, as a `TaskCompleted` event does: a cancel of it
+/// that goes undelivered after does not undo the change.
+#[test]
+fn a_task_reported_done_by_state_settles_its_course_change() {
+    let (mut core, _host, carrier, delivery) = transport_past_the_pickup();
+    core.note_course_change(&input(carrier, 20.0, 0.0, true), Some(delivery));
+    assert!(core.changed_at.contains_key(&carrier));
+
+    core.reconcile_mission_progress(carrier, None, None, &[delivery]);
+    core.interrupt_undelivered(carrier, &Interrupt::CancelTask { task_id: delivery });
+    assert!(
+        core.changed_at.contains_key(&carrier),
+        "the change stood once the task ended"
+    );
+}
+
+/// A person cancelling an order's last mission from the console ends the
+/// order cancelled: no failure events, no failure alarm.
+#[test]
+fn an_operator_cancel_cancels_the_order_rather_than_failing_it() {
+    let (mut core, robot, hold, _) = held_for_update();
+    let mission = core.missions()[0].id().as_uuid();
+    let before = core.event_log().events().len();
+
+    core.cancel_mission(mission).unwrap();
+    core.finish_tick();
+    core.begin_tick(&[cancelled_by_robot(robot, hold)]);
+    core.finish_tick();
+
+    assert_eq!(order_state(&core, "SW-HELD"), OrderState::Cancelled);
+    assert_eq!(
+        cancellation_of(&core, "SW-HELD"),
+        Some(CancelKind::InFlight),
+        "a robot had the work"
+    );
+    let since: Vec<&str> = event_names(&core)[before..].to_vec();
+    assert!(since.contains(&"OrderCancelled"), "{since:?}");
+    for failure in ["TaskFailed", "MissionFailed", "OrderFailed"] {
+        assert!(!since.contains(&failure), "{failure} in {since:?}");
+    }
+    assert!(
+        !core
+            .active_alarms()
+            .any(|a| a.code.as_str() == order_alarm::FAILED_CODE),
+        "a cancelled order raises no failure alarm"
+    );
+}
+
+/// A robot that stops a running task as cancelled on its own, with no
+/// cancel from the fleet, failed it.
+#[test]
+fn a_robot_cancelling_running_work_on_its_own_fails_it() {
+    let (mut core, robot, hold, _) = held_for_update();
+    let before = core.event_log().events().len();
+
+    core.begin_tick(&[cancelled_by_robot(robot, hold)]);
+    core.finish_tick();
+
+    assert!(event_names(&core)[before..].contains(&"TaskFailed"));
+}
+
+/// A person cancelling an order no robot took yet ends it before start.
+#[test]
+fn an_operator_cancel_before_any_robot_took_the_order_cancels_it_before_start() {
+    let mut core = core_with_world();
+    let host = with_upstream(&mut core, "MES-W");
+    // A robot that is not free: the order is taken, no robot takes it.
+    core.begin_tick(&[input(Uuid::new_v4(), 0.0, 0.0, false)]);
+    core.finish_tick();
+    let mission = core.missions()[0].id();
+    assert!(
+        !core.mission_robot.contains_key(&mission),
+        "nothing dispatched"
+    );
+
+    core.cancel_mission(mission.as_uuid()).unwrap();
+    core.finish_tick();
+
+    assert_eq!(order_state(&core, "MES-W"), OrderState::Cancelled);
+    assert_eq!(
+        cancellation_of(&core, "MES-W"),
+        Some(CancelKind::BeforeStart)
+    );
+    assert_eq!(
+        host.status_of("MES-W").and_then(|r| r.cancel_kind),
+        Some(HostCancelKind::BeforeStart)
+    );
+}
+
+/// A cancel out when the fleet stopped may never have reached its robot:
+/// the word that it was not delivered went with the run. Restored, it goes
+/// out once more as the robot is heard, so a robot still on the task does
+/// not leave the cancel out for good, keeping the fleet from judging the
+/// robot again. Once sent, it is not sent a third time.
+#[test]
+fn a_cancel_out_restored_goes_out_again_once_its_robot_is_heard() {
+    let robot = Uuid::new_v4();
+    let mut before = charge_core();
+    before.begin_tick(&[charge_input(robot, 0.0, 0.0, true, 0.2, vec![])]);
+    before.finish_tick();
+    let cycle = before
+        .charge_assignments
+        .get_mut(&robot)
+        .expect("a charge cycle");
+    cycle.stage = ChargeStage::EnRoute;
+    let trip = cycle.nav_task;
+    before.reroute_cancels.insert(trip, BTreeSet::new());
+
+    let mut core = charge_core();
+    core.restore(through_the_ledger(&before, &[]));
+    let cancels = |decision: &TickDecision| {
+        decision
+            .interrupts
+            .iter()
+            .filter(|i| {
+                i.robot_id == robot
+                    && matches!(i.interrupt, Interrupt::CancelTask { task_id } if task_id == trip)
+            })
+            .count()
+    };
+    let on_the_trip = || RobotInput {
+        reported_task: Some(trip),
+        reported_executing: Some(trip),
+        run_state: RobotRunState::Navigating,
+        ..charge_input(robot, 0.0, 0.0, false, 0.2, vec![])
+    };
+    let registered = RobotInput {
+        heard: false,
+        ..charge_input(robot, 0.0, 0.0, false, 0.2, vec![])
+    };
+    let unheard = core.begin_tick(&[registered]);
+    core.finish_tick();
+    assert_eq!(cancels(&unheard), 0, "{:?}", unheard.interrupts);
+    let first = core.begin_tick(&[on_the_trip()]);
+    core.finish_tick();
+    assert_eq!(cancels(&first), 1, "{:?}", first.interrupts);
+    assert!(core.cancel_out(trip), "still out until answered");
+    let second = core.begin_tick(&[on_the_trip()]);
+    core.finish_tick();
+    assert_eq!(cancels(&second), 0, "{:?}", second.interrupts);
+}
+
+/// A robot back without its work, the work cancelled before the fleet
+/// judges it lost, holds nothing to stop: the robot only ever got the
+/// cancel of a task it was not on, so no ending of it comes. The fleet's
+/// memory of the task is let go, no alarm stands for it, and the robot
+/// takes work again, though it still names the cancelled mission.
+#[test]
+fn cancelled_work_its_robot_came_back_without_is_forgotten() {
+    let mut core = core_with_world();
+    core.set_claim_window_ms(600_000);
+    let (mission, task) = nav_mission_to("M");
+    let mission_uuid = mission.id().as_uuid();
+    core.submit_mission(mission).unwrap();
+    let robot = Uuid::new_v4();
+    core.begin_tick(&[full_fidelity(robot, 0.0)]);
+    core.confirm_dispatch(task, robot);
+    core.finish_tick();
+
+    let mut back = back_without(robot, task, 0.0);
+    back.available = false;
+    back.reported_mission = Some(mission_uuid);
+    assert!(released_over(&mut core, 3, std::slice::from_ref(&back)).is_empty());
+    core.cancel_mission(mission_uuid).unwrap();
+
+    assert_eq!(
+        released_over(&mut core, 1, std::slice::from_ref(&back)),
+        vec![(robot, task)],
+        "the memory of the task is let go"
+    );
+    for _ in 0..=(ENDED_TASK_GRACE_MS / DEFAULT_TICK_DT_MS) {
+        assert!(!stop_sent(
+            &core.begin_tick(std::slice::from_ref(&back)),
+            robot,
+            task
+        ));
+        core.finish_tick();
+    }
+    assert_eq!(task_mismatch(&core, robot), None);
+
+    let mut free = full_fidelity(robot, 0.0);
+    free.reported_mission = Some(mission_uuid);
+    let (next, _) = nav_mission_to("A");
+    core.submit_mission(next).unwrap();
+    assert_eq!(
+        core.begin_tick(&[free]).dispatches.len(),
+        1,
+        "it takes work again"
+    );
+}
+
+/// A robot told to stop work at a door clears the door before it says it
+/// is done: while its report still names the stopped task it is given no new
+/// work and no person is called, and once it reports the cancel it is.
+/// See ADR-102.
+#[test]
+fn a_robot_clearing_a_door_after_a_cancel_takes_no_work_until_it_is_done() {
+    let (mut core, robot, task) = door_core_sent_to_b(door_graph());
+    let mission = core.missions()[0].id().as_uuid();
+    core.cancel_mission(mission).unwrap();
+    let (next, next_task) = nav_mission_to("A");
+    core.submit_mission(next).unwrap();
+
+    let mut clearing = robot.clone();
+    clearing.position = (11.0, 0.0);
+    clearing.reported_executing = Some(task);
+    clearing.reported_task = None;
+    for _ in 0..3 {
+        let tick = core.begin_tick(std::slice::from_ref(&clearing));
+        assert!(
+            tick.dispatches.iter().all(|d| d.task_uuid != next_task),
+            "no new work while it clears the door"
+        );
+        core.finish_tick();
+    }
+    assert!(
+        !core
+            .active_alarms()
+            .any(|a| a.code.as_str() == TASK_MISMATCH_CODE),
+        "clearing a door is no mismatch"
+    );
+
+    let mut done = robot.clone();
+    done.position = (12.0, 0.0);
+    done.task_events.push(RobotTaskEvent::TaskFailed {
+        robot_id: robot.robot_id,
+        task_id: task,
+        error: probe_fleet_interface::CANCELLED.to_owned(),
+        handshake: None,
+        door: None,
+        attempt: 0,
+    });
+    core.begin_tick(&[done]);
+    core.finish_tick();
+    let mut idle = robot.clone();
+    idle.position = (12.0, 0.0);
+    let tick = core.begin_tick(&[idle]);
+    assert!(
+        tick.dispatches.iter().any(|d| d.task_uuid == next_task),
+        "the next work goes out once it is done"
+    );
+}
