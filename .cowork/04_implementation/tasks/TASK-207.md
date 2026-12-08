@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#435)** — S0 · S1 · S2(a – e) Done(merge `57778cdf` · `a5a0649b` · `25f5373f`) · S3 Done #349(merge `fad42d55`) · **S4 관제 사본 Done #435 `b692a297`**(원장 `robot_counters`) · **S5a 읽기 경로 Done #535 `f8b01826`** · 남음 = S5b – S5d(§7) · S6 콘솔 · S8 실기 드릴 |
+| 상태 | **In Progress (#435)** — S0 · S1 · S2(a – e) Done(merge `57778cdf` · `a5a0649b` · `25f5373f`) · S3 Done #349(merge `fad42d55`) · **S4 관제 사본 Done #435 `b692a297`**(원장 `robot_counters`) · **S5a 읽기 경로 Done #535 `f8b01826`** · **S6 콘솔 누적 기록 창 Done #540 merge `9efe6e8a`**(로봇 개체 행 → 읽기 전용 창 · 보고 없음 ≠ 0 · 사슬 대조 상태 · 실제 로봇 보고로는 미확인) · 남음 = S5b – S5d(§7) · S8 실기 드릴 |
 | 담당 | Forge + Lux + Sage · 로봇 쪽 = Pulse |
 | Milestone | MS-010 · MS-005 |
 | Intent | INT-003 |
@@ -43,7 +43,7 @@
 | S3 | 계약 — conduit 별도 메시지 `RobotCounters`(접속 때 + 바뀌면 최대 N분마다) + `RobotState.counters_revision` 한 칸 · 보고 없는 로봇 = 0 이 아니라 「보고 없음」 | 메인 + Pulse | ✅ Done #349(Pulse `0e7b953a` · merge `fad42d55`) — 잎 `counters` retained `RobotCounters{robot_id, head}` · `CounterChainRow{seq, kind, body, hash}` · 몸통 `CountersBody{seq, prev_hash, robot_id, taken_ms, robot, parts}` 바이트의 SHA-256 = hash · `RobotState.counters_revision` = 21(보고 없음 ≠ 0) · 10 분 · 접속 · 멈춤 · 관제 허브는 모르는 잎을 버림(섞인 버전 안전) · 게이트 = RT PC 로봇 2,037 · Windows 워크스페이스 4,446 / 0 · merge 뒤 conduit 67 / 0 |
 | S4 | ✅ **Done (#435 `b692a297`)** — 관제 사본 = 원장 `robot_counters`(로봇마다 최신 행 · 보존 정리 대상에서 뺌) · 조회 | 메인 | 승격 드릴에서 유지 |
 | S5 | Solution 사본(**키 = `robot_instances.id`** · ADR-091 D5 · #535 정정 — 처음 초안은 `serial_number`) · **조각 = §7(S5a – S5d · #535)** · 조회 · 초기화 · 이관(감사) — 범위는 Q1 · Q3 답 · #292 Pulse 참고 = 「한 번도 센 적 없음」은 「보고한 사슬 행이 없음」(`StoredCounters::never_reported` — 새 PC 는 관제에 닿기 전에 기동부터 센다) → **복구 = 사본 + 로컬 값 · 사슬은 사본의 머리에서 잇는다**(보고 안 한 값은 사본이 없어 이중으로 세지 않는다) | 메인 | 통합 스위트 |
-| S6 | 콘솔 — 로봇 상세 누적 칸(디자인 요청) | 메인 | vitest · e2e |
+| S6 | 콘솔 — 로봇 상세 누적 칸(디자인 요청) · **Done #540 `9efe6e8a`** | Lux | vitest · e2e |
 | S7 | 부품 수명 KPI(§6-1 `HealthGrade` 재정의 · 부품 축 · SoH) = **별도 Task 로 분리 권고** | — | — |
 | S8 | 실기 드릴 — 재부팅 · 재설치 · 관제 승격 · 현장 이동 모사 | Pulse + 메인 | 드릴 기록 |
 
