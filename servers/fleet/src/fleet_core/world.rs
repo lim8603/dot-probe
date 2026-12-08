@@ -1,0 +1,1618 @@
+//! The world as the fleet reads it: routes and their costs, where a robot may set
+//! off, places, docks and wait nodes.
+
+use super::{
+    Arc, BTreeSet, Bound, BundleRef, Busy, Closed, ContactOffset, Cow, DOORS_CONTRACT, Departure,
+    Dock, DoorSpan, DriveGrade, DriveTimes, Equipment, EquipmentStep, Exit, GradeTimes, HashMap,
+    HashSet, KeepOut, Kinematics, Lanes, LayoutBundle, LegTimes, LinkBy, MissingProtocol,
+    NODE_AT_SLACK_M, ON_LINK_HEADING_TOLERANCE_RAD, ON_LINK_M, OverrideKind, Overrides, PathResult,
+    PinnedProtocol, Place, PlanRequest, Port, PortMap, ProtocolExecutor, Reach, RobotInput,
+    RouteCosts, RouteGraph, RouteNode, Spot, TargetNaming, TaskBinding, TransferDirection,
+    TravelTime, UNLIMITED_LINK_SPEED_MPS, Unworkable, Uuid, WaitTier, WorldContext, WorldDesign,
+    WorldError, Zone, ZoneBox, ZoneTaxonomy, capability, congestion, links_by_near,
+    node_constraint,
+};
+/// How far off a node's centre a robot at the node still stands where node
+/// holds read it, in metres. One that stops at the centre, to turn on the spot
+/// or at a precise link's end, settles within a centimetre of it; one that
+/// halts as it comes within the arrival radius stands on the circle's edge,
+/// short of the node on the link it came by (see [`NODE_AT_SLACK_M`]). The
+/// node pairs are worked out for a robot at the centre, so the drive shadow
+/// reads the other one's body on that link. See ADR-103.
+const NODE_CENTRE_M: f64 = 0.05;
+
+impl WorldContext {
+    /// Build a world view from a route graph and its zones, with no ports.
+    #[must_use]
+    pub fn new(graph: RouteGraph, zones: Vec<Zone>) -> Self {
+        Self::build(
+            WorldDesign {
+                graph,
+                zones,
+                ports: Vec::new(),
+                equipment_enabled: HashMap::new(),
+                protocols: HashMap::new(),
+                layout: None,
+            },
+            Overrides::default(),
+        )
+    }
+
+    /// Build a world view that also knows the site's ports.
+    #[must_use]
+    pub fn with_ports(graph: RouteGraph, zones: Vec<Zone>, ports: &[Port]) -> Self {
+        Self::build(
+            WorldDesign {
+                graph,
+                zones,
+                ports: ports.to_vec(),
+                equipment_enabled: HashMap::new(),
+                protocols: HashMap::new(),
+                layout: None,
+            },
+            Overrides::default(),
+        )
+    }
+
+    /// Build a world view that also knows which equipment placements are in
+    /// service — needed to take a disabled placement's ports out with it.
+    #[must_use]
+    pub fn with_ports_and_equipment(
+        graph: RouteGraph,
+        zones: Vec<Zone>,
+        ports: &[Port],
+        equipments: &[Equipment],
+    ) -> Self {
+        Self::build(
+            WorldDesign {
+                graph,
+                zones,
+                ports: ports.to_vec(),
+                equipment_enabled: equipments
+                    .iter()
+                    .map(|e| (e.id.clone(), e.enabled))
+                    .collect(),
+                protocols: HashMap::new(),
+                layout: None,
+            },
+            Overrides::default(),
+        )
+    }
+
+    /// The same world carrying the protocol versions the solution pinned.
+    #[must_use]
+    pub fn with_protocols(mut self, protocols: Vec<PinnedProtocol>) -> Self {
+        self.design.protocols = protocols.into_iter().map(|p| (p.id.clone(), p)).collect();
+        // Which ports stand at a door is read from their protocols.
+        let costing = self.costing;
+        let mut world = Self::build(self.design, self.overrides);
+        world.costing = costing;
+        world
+    }
+
+    /// Name the map this world's network is drawn on, which gives the world
+    /// its layout bundle.
+    #[must_use]
+    pub fn on_map(mut self, map: &str) -> Self {
+        self.design.layout = Some(LayoutBundle::from_graph(map, &self.design.graph).identity());
+        self
+    }
+
+    /// The layout bundle robots must have switched on to drive this world;
+    /// `None` until the world is given its map.
+    #[must_use]
+    pub fn layout(&self) -> Option<&BundleRef> {
+        self.design.layout.as_ref()
+    }
+
+    /// The bundle [`layout`](Self::layout) names, made again from the design.
+    #[must_use]
+    pub fn layout_bundle(&self) -> Option<LayoutBundle> {
+        let layout = self.design.layout.as_ref()?;
+        Some(LayoutBundle::from_graph(&layout.map, &self.design.graph))
+    }
+
+    /// Replace the live layer and rebuild the derived view.
+    ///
+    /// A whole-snapshot swap, like the roster: the list that arrives *is* the
+    /// state, because merging would make "this override was removed" unsayable.
+    pub fn set_overrides(&mut self, overrides: Overrides) {
+        let design = std::mem::take(&mut self.design);
+        let costing = std::mem::take(&mut self.costing);
+        *self = Self::build(design, overrides);
+        self.costing = costing;
+    }
+
+    /// What the live layer says right now — the console reads it to mark the
+    /// objects it must still draw but grey out.
+    #[must_use]
+    pub fn overrides(&self) -> &Overrides {
+        &self.overrides
+    }
+
+    /// Derive the usable view from the design plus the live layer.
+    ///
+    /// Every exclusion here follows ADR-068: a node nobody may stand on takes its
+    /// links and its ports with it, a placement out of service takes all of its
+    /// ports, a zone that is off keeps its area and loses its rules.
+    fn build(design: WorldDesign, overrides: Overrides) -> Self {
+        let node_on =
+            |n: &probe_world::RouteNode| overrides.effective(OverrideKind::Node, &n.id, n.enabled);
+        let link_on =
+            |l: &probe_world::RouteLink| overrides.effective(OverrideKind::Link, &l.id, l.enabled);
+        let graph = design.graph.retain_enabled(&node_on, &link_on);
+        let zones: Vec<Zone> = design
+            .zones
+            .iter()
+            .filter(|z| overrides.effective(OverrideKind::Zone, &z.id, z.enabled))
+            .cloned()
+            .collect();
+        let usable_ports: Vec<&Port> = design
+            .ports
+            .iter()
+            .filter(|p| {
+                let equipment_on = p.equip_id.as_ref().is_none_or(|e| {
+                    let designed = design.equipment_enabled.get(e).copied().unwrap_or(true);
+                    overrides.effective(OverrideKind::Equipment, e, designed)
+                });
+                let port_on = overrides.effective(OverrideKind::Port, &p.id, p.enabled);
+                // A port whose contact node is off has nowhere to stand, even if the port itself is on.
+                let reachable = graph.get_node(&p.node_id).is_some();
+                equipment_on && port_on && reachable
+            })
+            .collect();
+        let doors = DoorSpan::of(
+            &design,
+            &usable_ports.iter().map(|p| p.id.as_str()).collect(),
+        );
+        let ports = PortMap::from_pairs(
+            usable_ports
+                .iter()
+                .map(|p| (p.id.clone(), p.node_id.clone())),
+        );
+        let mut closed_nodes: Vec<String> = design
+            .graph
+            .nodes()
+            .filter(|n| graph.get_node(&n.id).is_none())
+            .map(|n| n.id.clone())
+            .collect();
+        closed_nodes.sort();
+        let open_links: std::collections::HashSet<&str> =
+            graph.links().iter().map(|l| l.id.as_str()).collect();
+        let mut closed_links: Vec<String> = design
+            .graph
+            .links()
+            .iter()
+            .filter(|l| !open_links.contains(l.id.as_str()))
+            .map(|l| l.id.clone())
+            .collect();
+        closed_links.sort();
+        closed_links.dedup();
+        let mut curved_links: Vec<String> = graph
+            .links()
+            .iter()
+            .filter(|l| l.trajectory.is_some())
+            .map(|l| l.id.clone())
+            .collect();
+        curved_links.sort();
+        curved_links.dedup();
+        let keep_outs = KeepOut::of(&graph, &zones);
+        let (door_zones, traffic_boxes) = ZoneBox::door_zones_and_all(&doors, &graph, &zones);
+        let zones_near = Arc::new(crate::zone_grid::ZoneGrid::of(
+            zones.iter().chain(&door_zones).map(|z| &z.polygon),
+        ));
+        let lanes = Lanes::of(&graph);
+        let node_links = links_by_node(&graph);
+        let link_speeds = link_speeds(&graph);
+        let nearest = Arc::new(crate::node_grid::NodeGrid::of(&graph));
+        let links_near = Arc::new(crate::link_grid::LinkGrid::of(&graph));
+        let mut world = Self {
+            design,
+            overrides,
+            cost_floor: cost_floor(&graph),
+            graph,
+            nearest,
+            links_near,
+            costing: congestion::Costing::default(),
+            zones,
+            ports,
+            closed_nodes,
+            closed_links,
+            curved_links,
+            doors,
+            door_zones,
+            traffic_boxes,
+            zones_near,
+            keep_outs,
+            lanes,
+            wait_nodes: Vec::new(),
+            node_links,
+            link_speeds,
+            node_pairs: crate::node_pairs::NodePairs::default(),
+            // A unit test ticks the core on its own thread: a table coming in
+            // between two ticks would change what the next one judges.
+            shadow: if cfg!(test) {
+                crate::drive_shadow::ShadowTable::inline()
+            } else {
+                crate::drive_shadow::ShadowTable::default()
+            },
+        };
+        world.wait_nodes = world.sift_wait_nodes();
+        world
+    }
+
+    /// The nodes and links a route from `origin` to `destination` may not use,
+    /// by id and sorted: those switched off, and those of every zone it keeps
+    /// out of — a `safety` zone unless the route starts in it, a `restricted`
+    /// one unless it starts or ends in it. A route that starts in a safety zone
+    /// may still not take a way into it, so once out it stays out. A robot that
+    /// does not drive curves along them may not take a curved link either, nor
+    /// one through a door the robot does not pass ([`Reach`]).
+    fn closed_for(
+        &self,
+        origin: &str,
+        destination: &str,
+        reach: &Reach,
+    ) -> (Vec<String>, Vec<String>) {
+        let mut nodes = self.closed_nodes.clone();
+        let mut links = self.closed_links.clone();
+        if !reach.follows_curves {
+            links.extend(self.curved_links.iter().cloned());
+        }
+        for door in &self.doors {
+            for (link, from) in &door.links {
+                if !door.usable || !reach.passes(door.sides[*from].pio) {
+                    links.push(link.clone());
+                }
+            }
+        }
+        for keep in &self.keep_outs {
+            let starts_in = keep.nodes.contains(origin);
+            if starts_in && keep.safety {
+                links.extend(keep.entering.iter().cloned());
+            } else if !starts_in && (keep.safety || !keep.nodes.contains(destination)) {
+                nodes.extend(keep.nodes.iter().cloned());
+                links.extend(keep.links.iter().cloned());
+            }
+        }
+        nodes.sort();
+        nodes.dedup();
+        links.sort();
+        links.dedup();
+        (nodes, links)
+    }
+
+    /// The route from `origin` to `destination` on the usable graph, keeping
+    /// out of the zones it may not cross, as a dispatch is planned for a robot
+    /// that drives curves along them and passes every door ([`Reach::any`]).
+    /// Whether some robot can get there at all.
+    ///
+    /// # Errors
+    /// As [`RouteGraph::shortest_path_avoiding`].
+    pub fn route(&self, origin: &str, destination: &str) -> Result<PathResult, WorldError> {
+        self.route_for(origin, destination, &Reach::any())
+    }
+
+    /// [`Self::route`] for a robot that may take what `reach` says.
+    ///
+    /// # Errors
+    /// As [`RouteGraph::shortest_path_avoiding`].
+    pub fn route_for(
+        &self,
+        origin: &str,
+        destination: &str,
+        reach: &Reach,
+    ) -> Result<PathResult, WorldError> {
+        self.route_keeping_off(origin, destination, reach, &BTreeSet::new())
+    }
+
+    /// [`Self::route_for`] keeping off the nodes `off` as well.
+    ///
+    /// # Errors
+    /// As [`RouteGraph::shortest_path_avoiding`].
+    pub fn route_keeping_off(
+        &self,
+        origin: &str,
+        destination: &str,
+        reach: &Reach,
+        off: &BTreeSet<String>,
+    ) -> Result<PathResult, WorldError> {
+        let (mut nodes, links) = self.closed_for(origin, destination, reach);
+        nodes.extend(off.iter().cloned());
+        self.graph
+            .shortest_path_avoiding(origin, destination, &nodes, &links)
+    }
+
+    /// How a robot of `reach`'s drive grade spends time on a route, as the
+    /// route graph reads it: the same times a plan request carries, so a route
+    /// costed here is the one the planner finds.
+    pub(super) fn travel(&self, reach: &Reach) -> TravelTime {
+        let times = self.costing.times.of(reach.grade);
+        TravelTime::from_millis(times.cruise_mm_s, times.turn_ms_per_rad, times.stop_ms)
+    }
+
+    /// The route from `origin` to `destination` that takes a robot of `reach`'s
+    /// drive grade the least time, by the rules of [`Self::route_for`]: the
+    /// route a dispatch is planned along, and its `total_cost` is seconds.
+    /// With routes costed by metres ([`GradeTimes::by_time`] off) it is the
+    /// shortest route, its metres read at the cruise speed. See ADR-109.
+    ///
+    /// # Errors
+    /// As [`RouteGraph::shortest_path_avoiding`].
+    pub fn quickest_route_for(
+        &self,
+        origin: &str,
+        destination: &str,
+        reach: &Reach,
+    ) -> Result<PathResult, WorldError> {
+        let (nodes, links) = self.closed_for(origin, destination, reach);
+        let travel = self.travel(reach);
+        if self.costing.times.by_time {
+            let busy = &self.costing.busy.seconds;
+            return self.graph.quickest_path_avoiding(
+                origin,
+                destination,
+                &nodes,
+                &links,
+                &travel,
+                busy,
+            );
+        }
+        let mut path = self
+            .graph
+            .shortest_path_avoiding(origin, destination, &nodes, &links)?;
+        path.total_cost /= travel.cruise_mps;
+        Ok(path)
+    }
+
+    /// [`Self::quickest_route_for`] with nothing in the way: the route that
+    /// takes the least time to drive, and its `total_cost` is the seconds
+    /// driving it takes. What congestion adds steers the choice of route and
+    /// is not time a robot is sure to spend, so an estimate of what a trip
+    /// costs the battery reads this one. See ADR-109.
+    ///
+    /// # Errors
+    /// As [`RouteGraph::shortest_path_avoiding`].
+    pub fn drive_route_for(
+        &self,
+        origin: &str,
+        destination: &str,
+        reach: &Reach,
+    ) -> Result<PathResult, WorldError> {
+        if !self.costing.times.by_time {
+            return self.quickest_route_for(origin, destination, reach);
+        }
+        let (nodes, links) = self.closed_for(origin, destination, reach);
+        self.graph.quickest_path_avoiding(
+            origin,
+            destination,
+            &nodes,
+            &links,
+            &self.travel(reach),
+            &probe_world::Congestion::default(),
+        )
+    }
+
+    /// [`Self::quickest_route_for`] from the far end of the link `way_in`,
+    /// given as its `(from, to)` nodes, for a robot on that link: the turn at
+    /// `to` onto the route is counted. Routes costed by time only.
+    ///
+    /// # Errors
+    /// As [`RouteGraph::shortest_path_avoiding`].
+    pub(super) fn quickest_route_arriving(
+        &self,
+        way_in: (&str, &str),
+        destination: &str,
+        reach: &Reach,
+    ) -> Result<PathResult, WorldError> {
+        let (nodes, links) = self.closed_for(way_in.1, destination, reach);
+        self.graph.quickest_path_arriving(
+            way_in,
+            destination,
+            &nodes,
+            &links,
+            &self.travel(reach),
+            &self.costing.busy.seconds,
+        )
+    }
+
+    /// The nodes `input`'s robot can set off for from where it stands, each
+    /// with the metres it drives to reach it: the node it stands at, as
+    /// [`Self::node_at`] reads it, else the far ends of the links it stands on
+    /// that it can drive without turning ([`RouteGraph::departure`]). A robot
+    /// on the edge of a node's arrival radius, turned there for its next link,
+    /// sets off from the node: read as on the link it came along, it would face
+    /// across it and could set off for none. A link counts as stood on within
+    /// its far node's arrival radius, as the robot itself judges it: one farther
+    /// off would have to cross open ground to reach it. Empty where it can set
+    /// off for none: turning mid-link is not done, so such a robot waits for a
+    /// person.
+    ///
+    /// A robot that does not join links ([`joins_links`]) drives the first leg
+    /// of its route straight at the first node, facing it, so only a straight
+    /// link driven facing forward is one it can leave mid-way.
+    ///
+    /// For a move to a node outside every zone routes keep out of, such as a
+    /// wait node or a service point ([`Bound::Outside`]).
+    pub(super) fn starts(&self, input: &RobotInput) -> Vec<(String, f64)> {
+        self.exits(input, Bound::Outside)
+            .into_iter()
+            .map(|(node, lead, _)| (node, lead))
+            .collect()
+    }
+
+    /// Whether `input`'s robot can set off for some node at all: a restricted
+    /// zone ahead is no bar, since a move whose work lies in it may go in.
+    pub(super) fn can_set_off(&self, input: &RobotInput) -> bool {
+        !self.exits(input, Bound::Anywhere).is_empty()
+    }
+
+    /// Whether `input`'s robot stands on a node facing along none of the links
+    /// there, as a robot does turning on the spot. Stopped then, it stops
+    /// wherever the turn has carried it: its pose may drift off the node while
+    /// it turns, and a robot off the node facing no link can set off for
+    /// nothing.
+    pub(super) fn turning_on_a_node(&self, input: &RobotInput) -> bool {
+        let (x, y) = input.position;
+        let Some(node) = self.node_at(x, y) else {
+            return false;
+        };
+        let position = |id: &str| {
+            self.graph
+                .get_node(id)
+                .map(|n| (n.position.x, n.position.y))
+        };
+        let faces = |link: &probe_world::RouteLink, heading: f64| {
+            let drive = link.drive.unwrap_or_default();
+            let facing = match drive.orientation_type {
+                probe_world::OrientationType::Tangential => heading + drive.orientation,
+                probe_world::OrientationType::Global => drive.orientation,
+            };
+            let off = input.theta - facing;
+            off.sin().atan2(off.cos()).abs() <= ON_LINK_HEADING_TOLERANCE_RAD
+        };
+        !self
+            .graph
+            .links()
+            .iter()
+            .filter(|link| link.enabled && (link.from == node || link.to == node))
+            .any(|link| {
+                let straight = || {
+                    let ((x0, y0), (x1, y1)) = (position(&link.from)?, position(&link.to)?);
+                    Some((y1 - y0).atan2(x1 - x0))
+                };
+                let (leave, arrive) = match &link.trajectory {
+                    Some(curve) => (Some(curve.start_heading()), Some(curve.end_heading())),
+                    None => (straight(), straight()),
+                };
+                (link.from == node && leave.is_some_and(|h| faces(link, h)))
+                    || (link.to == node && arrive.is_some_and(|h| faces(link, h)))
+            })
+    }
+
+    /// [`Self::starts`] for a move `bound` where it says, each with the start
+    /// node of the link the robot leaves by it; `None` for the node it has
+    /// reached.
+    pub(super) fn exits(
+        &self,
+        input: &RobotInput,
+        bound: Bound<'_>,
+    ) -> Vec<(String, f64, Option<String>)> {
+        let (x, y) = input.position;
+        if let Some(node) = self.node_at(x, y) {
+            return vec![(node.to_owned(), 0.0, None)];
+        }
+        match self.graph.departure(
+            x,
+            y,
+            input.theta,
+            self.graph.node_arrival_radius(),
+            ON_LINK_HEADING_TOLERANCE_RAD,
+            joins_links(input),
+        ) {
+            Some(Departure::AtNode(node)) => vec![(node, 0.0, None)],
+            Some(Departure::OnLink(exits)) => exits
+                .into_iter()
+                .filter(|exit| self.may_drive_on(input, &exit.from, &exit.to, bound))
+                .map(|exit| (exit.to, exit.left, Some(exit.from)))
+                .collect(),
+            None => Vec::new(),
+        }
+    }
+
+    /// Whether `input`'s robot, standing on the link `from` → `to`, may drive
+    /// on to `to`: that stretch is the first of its route, so it obeys what a
+    /// route on the link would. Not a curve a robot that does not follow curves
+    /// is given ([`Self::closed_for`]), and into no zone a route keeps out of:
+    /// a safety zone, or a restricted one `bound` does not let it into. A zone
+    /// the robot stands in it may drive out of, and one behind it on the link is
+    /// not in its way: only the stretch ahead counts.
+    fn may_drive_on(&self, input: &RobotInput, from: &str, to: &str, bound: Bound<'_>) -> bool {
+        let Some(link) = self
+            .graph
+            .links()
+            .iter()
+            .find(|l| l.from == from && l.to == to)
+        else {
+            return false;
+        };
+        if link.trajectory.is_some() && !follows_curves(input) {
+            return false;
+        }
+        let (x, y) = input.position;
+        // A robot that joins links follows the rest of the link; one that does
+        // not drives straight at the node.
+        let ahead = if joins_links(input) {
+            match self.graph.shape(from, to) {
+                Some(shape) => shape.ahead_of(x, y),
+                None => return false,
+            }
+        } else {
+            match self.graph.get_node(to) {
+                Some(node) => vec![[x, y], [node.position.x, node.position.y]],
+                None => return false,
+            }
+        };
+        self.keep_outs.iter().all(|keep| {
+            let admitted = keep.area.contains_point(x, y)
+                || (!keep.safety
+                    && match bound {
+                        Bound::To(goal) => keep.nodes.contains(goal),
+                        Bound::Outside => false,
+                        Bound::Anywhere => true,
+                    });
+            admitted || keep.area.entry_along_path(&ahead).is_none()
+        })
+    }
+
+    /// Of [`Self::exits`], the node a route to `destination`, a node or a port,
+    /// is quickest from, counting the time to drive to it, and the start of the
+    /// link the robot reaches it along when it stands on one. Ties break on
+    /// node id.
+    pub(super) fn start_toward(
+        &self,
+        input: &RobotInput,
+        destination: &str,
+    ) -> Option<(String, Option<String>)> {
+        let goal = self.ports.node_of(destination);
+        let reach = Reach::of(input);
+        let travel = self.travel(&reach);
+        self.exits(input, Bound::To(goal))
+            .into_iter()
+            .filter_map(|(node, lead, from)| {
+                if self.costing.times.by_time
+                    && let Some(behind) = from.as_deref()
+                {
+                    let busy = &self.costing.busy.seconds;
+                    let to_end =
+                        self.graph
+                            .time_to_far_end((behind, &node), lead, &travel, busy)?;
+                    let on = if node == goal {
+                        0.0
+                    } else {
+                        self.quickest_route_arriving((behind, &node), goal, &reach)
+                            .ok()?
+                            .total_cost
+                    };
+                    return Some((to_end + on, node, from));
+                }
+                let cost = if node == goal {
+                    0.0
+                } else {
+                    self.quickest_route_for(&node, goal, &reach)
+                        .ok()?
+                        .total_cost
+                };
+                Some((lead / travel.cruise_mps + cost, node, from))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)))
+            .map(|(_, node, from)| (node, from))
+    }
+
+    /// What is closed to a route to `goal`, a node, for a robot that may take
+    /// what `reach` says and starts outside every zone routes keep out of (see
+    /// [`Self::closed_for`]). A route from a node inside such a zone is closed
+    /// otherwise.
+    pub(super) fn closed_toward(&self, goal: &str, reach: &Reach) -> Closed {
+        self.closed_for("", goal, reach)
+    }
+
+    /// How long the quickest route to `goal` takes a robot of `reach`'s drive
+    /// grade from each node, in seconds, with `closed` closed to it and what
+    /// stands in the way as last read (see [`Self::closed_toward`] and
+    /// [`RouteGraph::times_to`]).
+    pub(super) fn costs_back(&self, goal: &str, closed: Closed, reach: &Reach) -> RouteCosts {
+        let travel = self.travel(reach);
+        let busy = Arc::clone(&self.costing.busy);
+        let (costs, legs) = if self.costing.times.by_time {
+            self.graph
+                .times_to_with_links(goal, &closed.0, &closed.1, &travel, &busy.seconds)
+        } else {
+            let mut metres = self.graph.costs_to(goal, &closed.0, &closed.1);
+            for cost in metres.values_mut() {
+                *cost /= travel.cruise_mps;
+            }
+            (metres, LegTimes::default())
+        };
+        RouteCosts {
+            closed,
+            busy,
+            costs: Arc::new(costs),
+            legs: Arc::new(legs),
+        }
+    }
+
+    /// Whether a restricted zone holds `goal`, a node: a route to it may enter
+    /// that zone, and a robot may set off into it ([`Bound::To`]), as to no
+    /// other node.
+    pub(super) fn admits_toward(&self, goal: &str) -> bool {
+        self.keep_outs
+            .iter()
+            .any(|keep| !keep.safety && keep.nodes.contains(goal))
+    }
+
+    /// How long the quickest route to `goal`, a node, takes a robot that may
+    /// take what `reach` says and sets off by `exits` ([`Self::exits`] toward
+    /// the goal), in seconds, counting the drive to the node it sets off from,
+    /// as [`Self::start_toward`] chooses that node: read off `back`, the times
+    /// to the goal ([`Self::costs_back`]), except from a node inside a zone
+    /// routes keep out of, which is routed. `None` where there is no way there.
+    ///
+    /// `back` is searched for robots outside every such zone, so it holds no
+    /// way on from a node inside one. A robot on a link to such a node is
+    /// routed from the link as [`Self::start_toward`] and the plan route it:
+    /// read from the node alone, it would lose the rest of the link at its own
+    /// speed, the wait at the node and the turn there.
+    pub(super) fn cost_from(
+        &self,
+        exits: &[Exit],
+        goal: &str,
+        reach: &Reach,
+        back: &RouteCosts,
+    ) -> Option<f64> {
+        let travel = self.travel(reach);
+        exits
+            .iter()
+            .filter_map(|(node, lead, from)| {
+                // On a link, the robot turns at the node ahead onto the route
+                // on and meets what stands there, as one passing it does.
+                if self.costing.times.by_time
+                    && let Some(from) = from.as_deref()
+                {
+                    if let Some(cost) = self.graph.time_from_link(
+                        &back.legs,
+                        (from, node),
+                        *lead,
+                        &travel,
+                        &back.busy.seconds,
+                    ) {
+                        return Some(cost);
+                    }
+                    if node != goal && self.kept_out(node, false) {
+                        let busy = &self.costing.busy.seconds;
+                        let to_end =
+                            self.graph
+                                .time_to_far_end((from, node), *lead, &travel, busy)?;
+                        let on = self
+                            .quickest_route_arriving((from, node), goal, reach)
+                            .ok()?
+                            .total_cost;
+                        return Some(to_end + on);
+                    }
+                }
+                let cost = if node == goal {
+                    0.0
+                } else if let Some(cost) = back.costs.get(node) {
+                    *cost
+                } else if self.kept_out(node, false) {
+                    self.quickest_route_for(node, goal, reach).ok()?.total_cost
+                } else {
+                    return None;
+                };
+                Some(lead / travel.cruise_mps + cost)
+            })
+            .min_by(f64::total_cmp)
+    }
+
+    /// The service point nearest `from` by route, where a robot may sit out a
+    /// software update: one a move may end on, outside any dock and any zone
+    /// routes keep out of, since the robot stays there for the whole update.
+    /// Ties break on node id, so every run picks the same. The route is the
+    /// one a robot that may take what `reach` says can take.
+    #[must_use]
+    pub fn nearest_service_point(&self, from: &str, reach: &Reach) -> Option<&str> {
+        self.graph
+            .nodes()
+            .filter(|n| n.service_point && n.ends_moves())
+            .filter(|n| !n.has_constraint(node_constraint::DOCK) && !self.kept_out(&n.id, false))
+            .filter_map(|n| {
+                let cost = if n.id == from {
+                    0.0
+                } else {
+                    self.route_for(from, &n.id, reach).ok()?.total_cost
+                };
+                Some((cost, n.id.as_str()))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(b.1)))
+            .map(|(_, id)| id)
+    }
+
+    /// Whether `node` stands inside a zone in force routes keep out of; with
+    /// `safety`, inside a `safety` zone only.
+    pub(super) fn kept_out(&self, node: &str, safety: bool) -> bool {
+        self.keep_outs
+            .iter()
+            .any(|keep| (keep.safety || !safety) && keep.nodes.contains(node))
+    }
+
+    /// Whether a robot may be sent to stand on `node` to charge: it is switched
+    /// on, not drawn no-stop and not in a safety zone. A charging-only node is
+    /// what a charger's node is for.
+    pub(super) fn charges_on(&self, node: &str) -> bool {
+        self.graph
+            .get_node(node)
+            .is_some_and(|n| !n.has_constraint(node_constraint::NO_STOP))
+            && !self.kept_out(node, true)
+    }
+
+    /// A request to plan `task_id` for `robot_id` from `origin` to `destination`
+    /// on this world as it is now, naming what it may not use and how the
+    /// robot's drive grade spends time, so the route is its quickest.
+    pub(super) fn plan_request(
+        &self,
+        task_id: Uuid,
+        robot_id: Uuid,
+        origin: String,
+        destination: String,
+        reach: &Reach,
+    ) -> PlanRequest {
+        let (closed_nodes, closed_links) = self.closed_for(&origin, &destination, reach);
+        let by_time = self.costing.times.by_time;
+        PlanRequest {
+            task_id,
+            robot_id,
+            origin,
+            destination,
+            closed_nodes,
+            closed_links,
+            travel: by_time.then(|| self.costing.times.of(reach.grade)),
+            busy: if by_time {
+                self.costing.busy.ms.clone()
+            } else {
+                Busy::default()
+            },
+            arriving_from: None,
+        }
+    }
+
+    /// Whether the site as designed marks the node `place` resolves to, itself
+    /// or a port's contact node, as one no move may end on. A switched-off place
+    /// may come back on, so a waiting mission bound there waits; a mark changes
+    /// only with a new world, so a world swap cancels the mission instead.
+    #[must_use]
+    pub fn forbids_ending_at(&self, place: &str) -> bool {
+        let node = self
+            .design
+            .ports
+            .iter()
+            .find(|p| p.id == place)
+            .map_or(place, |p| p.node_id.as_str());
+        self.design
+            .graph
+            .get_node(node)
+            .is_some_and(|n| !n.ends_moves())
+    }
+
+    /// Whether the site as designed has a node, port or zone with this id,
+    /// switched on or not: what a world swap asks of a waiting mission's targets.
+    #[must_use]
+    pub fn knows_place(&self, place: &str) -> bool {
+        self.design.graph.get_node(place).is_some()
+            || self.design.ports.iter().any(|p| p.id == place)
+            || self.design.zones.iter().any(|z| z.id == place)
+    }
+
+    /// The route node an order's endpoint resolves to — itself if it already
+    /// names a node, or the port's contact node.
+    #[must_use]
+    pub fn node_of<'a>(&'a self, place: &'a str) -> &'a str {
+        self.ports.node_of(place)
+    }
+
+    /// The dock a robot works `place` from, a port or its contact node, as the
+    /// site is designed, with that contact node. `None` where the node stands in
+    /// no dock. See ADR-094.
+    #[must_use]
+    pub fn dock_at<'a>(&'a self, place: &'a str) -> Option<(&'a str, Dock)> {
+        let contact = self.node_of(place);
+        Dock::of(&self.design.graph, contact).map(|dock| (contact, dock))
+    }
+
+    /// The nodes a robot with no work waits on: switched-on service points and
+    /// nodes inside a wait zone in force, as the promotion gate counts them, but
+    /// never a dock's contact node, a node a move may not end on, nor one inside
+    /// a zone routes keep out of. By id, so a choice among them is the same on
+    /// every run. See ADR-095.
+    #[must_use]
+    pub fn wait_nodes(&self) -> Vec<&RouteNode> {
+        self.wait_nodes
+            .iter()
+            .filter_map(|id| self.graph.get_node(id))
+            .collect()
+    }
+
+    /// The plain nodes a robot giving way may step aside to when no wait node
+    /// is free: nodes a move may end on outside any zone routes keep out of,
+    /// but no wait node (those were tried first), no dock's contact or entry
+    /// node (where robots work and come out) and no door's side (where a
+    /// robot stands to work the door). By id, as [`Self::wait_nodes`]. See
+    /// ADR-103.
+    #[must_use]
+    pub fn yield_nodes(&self) -> Vec<&RouteNode> {
+        let entries: HashSet<&str> = self
+            .graph
+            .links()
+            .iter()
+            .filter(|l| l.enabled && Dock::of(&self.design.graph, &l.to).is_some())
+            .map(|l| l.from.as_str())
+            .collect();
+        let door_sides: HashSet<&str> = self
+            .doors
+            .iter()
+            .flat_map(|d| d.sides.iter().map(|s| s.node.as_str()))
+            .collect();
+        let mut nodes: Vec<&RouteNode> = self
+            .graph
+            .nodes()
+            .filter(|n| n.ends_moves() && !n.has_constraint(node_constraint::DOCK))
+            .filter(|n| !self.kept_out(&n.id, false))
+            .filter(|n| {
+                let id = n.id.as_str();
+                !entries.contains(id)
+                    && !door_sides.contains(id)
+                    && !self.wait_nodes.iter().any(|w| w == id)
+            })
+            .collect();
+        nodes.sort_by(|a, b| a.id.cmp(&b.id));
+        nodes
+    }
+
+    /// Whether `node` lies inside a lane one of `route`'s links runs on: a
+    /// robot standing there holds the whole lane both ways, so stepped aside
+    /// there it would still stand in that route's way. See ADR-103.
+    #[must_use]
+    pub fn inside_a_lane_of(&self, node: &str, route: &[String]) -> bool {
+        let Some(lane) = self.lanes.inner.get(node) else {
+            return false;
+        };
+        route.windows(2).any(|pair| {
+            self.lanes
+                .link(&pair[0], &pair[1])
+                .is_some_and(|(on, _)| on == *lane)
+        })
+    }
+
+    /// The ids of [`Self::wait_nodes`], sifted out of the graph, sorted.
+    fn sift_wait_nodes(&self) -> Vec<String> {
+        let mut nodes: Vec<String> = self
+            .graph
+            .nodes()
+            .filter(|n| n.ends_moves() && !n.has_constraint(node_constraint::DOCK))
+            .filter(|n| !self.kept_out(&n.id, false))
+            .filter(|n| {
+                n.service_point
+                    || self.zones.iter().any(|z| {
+                        z.tags.contains(&ZoneTaxonomy::Wait)
+                            && z.polygon.contains_point(n.position.x, n.position.y)
+                    })
+            })
+            .map(|n| n.id.clone())
+            .collect();
+        nodes.sort();
+        nodes
+    }
+
+    /// Whether a robot of `model` may wait on wait node `node`, and how near
+    /// the node is to its own: [`WaitTier::Own`] where the node's model list
+    /// names the model, [`WaitTier::Open`] where no list limits the node, and
+    /// `None` where a list leaves the model out.
+    ///
+    /// The list is the node's own, or else the union of the wait zones in force
+    /// it stands in. A robot whose model is not known waits only on open nodes.
+    /// See ADR-104.
+    #[must_use]
+    pub fn wait_tier(&self, node: &RouteNode, model: Option<&str>) -> Option<WaitTier> {
+        let list: Vec<&String> = if node.wait_models.is_empty() {
+            self.zones
+                .iter()
+                .filter(|z| {
+                    z.tags.contains(&ZoneTaxonomy::Wait)
+                        && z.polygon.contains_point(node.position.x, node.position.y)
+                })
+                .flat_map(|z| z.wait_models.iter())
+                .collect()
+        } else {
+            node.wait_models.iter().collect()
+        };
+        if list.is_empty() {
+            Some(WaitTier::Open)
+        } else if model.is_some_and(|model| list.iter().any(|m| m.as_str() == model)) {
+            Some(WaitTier::Own)
+        } else {
+            None
+        }
+    }
+
+    /// The entry node of the dock around `contact`, read as [`dock_at`](Self::dock_at)
+    /// reads the dock. `None` where `contact` stands in no dock.
+    #[must_use]
+    pub fn dock_entry(&self, contact: &str) -> Option<&str> {
+        Dock::of(&self.design.graph, contact)?;
+        self.design
+            .graph
+            .links()
+            .iter()
+            .find(|l| l.enabled && l.to == contact)
+            .map(|l| l.from.as_str())
+    }
+
+    /// The index on `route` of the entry node of the dock the route ends in,
+    /// the last time the route passes it before the contact node. `None` where
+    /// the route ends in no dock.
+    pub(super) fn dock_entry_index(&self, route: &[String]) -> Option<usize> {
+        let (contact, before) = route.split_last()?;
+        let entry = self.dock_entry(contact)?;
+        before.iter().rposition(|node| node == entry)
+    }
+
+    /// The node a robot let drive on `route` up to index `to` stands at with no
+    /// way on, from then: the route's last node once let drive to it, and on a
+    /// route into a dock, the dock's entry node once let drive to it, as the
+    /// robot comes back out there when its work ends.
+    pub(super) fn standing_ahead<'r>(&self, route: &'r [String], to: usize) -> Option<&'r str> {
+        if to + 1 >= route.len() {
+            return route.last().map(String::as_str);
+        }
+        self.dock_entry_index(route)
+            .filter(|entry| *entry <= to)
+            .map(|entry| route[entry].as_str())
+    }
+
+    /// What kind of place `place` is, as the site is designed: a port, with the
+    /// equipment placement it belongs to, or else a route node. A port switched
+    /// off is still a port; whether it can be worked now is another question.
+    #[must_use]
+    pub fn binding_of(&self, place: &str) -> TaskBinding {
+        self.design
+            .ports
+            .iter()
+            .find(|p| p.id == place)
+            .map_or_else(
+                || TaskBinding::node(place),
+                |p| TaskBinding::Port {
+                    equipment_id: p.equip_id.clone(),
+                    port: p.id.clone(),
+                },
+            )
+    }
+
+    /// What a robot needs to work `place` moving the payload `direction`, as the
+    /// design says: the port's equipment and contact node, the protocol the robot
+    /// runs there with the port's stage timeouts written in, and the port's radio
+    /// address. The way into the dock is the layout's entry link, not part of this
+    /// block. See ADR-085 and ADR-094.
+    ///
+    /// `Ok(None)` when
+    /// `place` is not a port of an equipment placement: a node, or a floor spot
+    /// where there is no equipment to work.
+    ///
+    /// # Errors
+    /// [`Unworkable::Protocol`] when the port has the robot run a protocol this
+    /// world carries no body for: the robot would enter the equipment without the
+    /// handshake the equipment waits for, so the task must not go out.
+    pub fn equipment_step(
+        &self,
+        place: &str,
+        direction: TransferDirection,
+    ) -> Result<Option<EquipmentStep>, Unworkable> {
+        let Some(port) = self.design.ports.iter().find(|p| p.id == place) else {
+            return Ok(None);
+        };
+        self.step_at(port, Some(direction))
+    }
+
+    /// What a robot needs to charge at `charger`, an equipment placement: the
+    /// step at its first port where the robot runs a protocol, the same block a
+    /// pick or drop carries with no payload direction. `Ok(None)` when no port of
+    /// the charger has the robot run one: the fleet commands such a charger
+    /// itself. See ADR-085.
+    ///
+    /// # Errors
+    /// As [`equipment_step`](Self::equipment_step).
+    pub fn charger_step(&self, charger: &str) -> Result<Option<EquipmentStep>, Unworkable> {
+        let Some(port) = self.design.ports.iter().find(|p| {
+            p.equip_id.as_deref() == Some(charger)
+                && p.direct_comm
+                    .as_ref()
+                    .is_some_and(|dc| dc.executor == ProtocolExecutor::Robot)
+        }) else {
+            return Ok(None);
+        };
+        self.step_at(port, None)
+    }
+
+    pub(super) fn step_at(
+        &self,
+        port: &Port,
+        direction: Option<TransferDirection>,
+    ) -> Result<Option<EquipmentStep>, Unworkable> {
+        let Some(equipment_id) = port.equip_id.clone() else {
+            return Ok(None);
+        };
+        let protocol = match &port.direct_comm {
+            Some(dc) if dc.executor == ProtocolExecutor::Robot => Some(
+                self.design
+                    .protocols
+                    .get(&dc.protocol_id)
+                    .ok_or_else(|| {
+                        Unworkable::Protocol(MissingProtocol {
+                            port: port.id.clone(),
+                            protocol_id: dc.protocol_id.clone(),
+                        })
+                    })?
+                    .with_stage_timeouts(&dc.timeout_overrides)
+                    .with_pause_limit(dc.pause_limit_s),
+            ),
+            _ => None,
+        };
+        Ok(Some(EquipmentStep {
+            equipment_id,
+            port: port.id.clone(),
+            contact_node: port.node_id.clone(),
+            level: port.level,
+            contact_offset: port.contact_offset.map(|o| ContactOffset {
+                x_mm: o.x,
+                y_mm: o.y,
+                z_mm: o.z,
+            }),
+            dock_tolerance: None,
+            direction,
+            protocol,
+            comm_id: port.comm_id.clone(),
+            retries: port.direct_comm.as_ref().map_or(0, |dc| dc.retries),
+        }))
+    }
+
+    /// The links onto a two-way lane that lead to its end at one of `standing`:
+    /// the last link of the lane, driven toward that end. A robot routed along
+    /// one would wait at the lane's start until the robot standing at the far
+    /// end leaves, and should that one's next route come back through the lane,
+    /// each would wait at its end for the node the other stands on. See ADR-103.
+    pub(super) fn lane_links_toward(&self, standing: &HashSet<String>) -> Vec<String> {
+        self.graph
+            .links()
+            .iter()
+            .filter(|link| {
+                standing.contains(&link.to)
+                    && self
+                        .lanes
+                        .link(&link.from, &link.to)
+                        .is_some_and(|(lane, _)| self.lanes.inner.get(&link.to) != Some(&lane))
+            })
+            .map(|link| link.id.clone())
+            .collect()
+    }
+
+    /// Whether `input`'s robot can reach `place` from where it stands as it may
+    /// drive, keeping round the doors `avoid` names by placement id and off the
+    /// nodes `off`.
+    pub(super) fn reaches_round(
+        &self,
+        input: &RobotInput,
+        place: &str,
+        avoid: &BTreeSet<String>,
+        off: &BTreeSet<String>,
+    ) -> bool {
+        let goal = self.ports.node_of(place);
+        if off.contains(goal) {
+            return false;
+        }
+        let round = self.door_links(avoid);
+        let reach = Reach::of(input);
+        self.exits(input, Bound::To(goal))
+            .into_iter()
+            .any(|(node, _, _)| {
+                if node == goal {
+                    return true;
+                }
+                if off.contains(&node) {
+                    return false;
+                }
+                let (mut nodes, mut links) = self.closed_for(&node, goal, &reach);
+                nodes.extend(off.iter().cloned());
+                links.extend(round.iter().cloned());
+                self.graph
+                    .shortest_path_avoiding(&node, goal, &nodes, &links)
+                    .is_ok()
+            })
+    }
+
+    /// The PIO module a robot needs to work `place`: the one its port's protocol
+    /// medium asks for, when the robot runs that protocol. `None` for anything
+    /// else, and for a protocol this world has no body for (such a task is held
+    /// at dispatch).
+    #[must_use]
+    pub fn pio_capability_of(&self, place: &str) -> Option<&'static str> {
+        let port = self.design.ports.iter().find(|p| p.id == place)?;
+        let dc = port
+            .direct_comm
+            .as_ref()
+            .filter(|dc| dc.executor == ProtocolExecutor::Robot)?;
+        capability::pio_for_medium(&self.design.protocols.get(&dc.protocol_id)?.medium)
+    }
+
+    /// Whether a pick (`to_robot`) or a drop at `place` fits the way the port's
+    /// protocol moves payloads, where the robot runs one. Anything else fits: a
+    /// place that is no such port, a protocol this world carries no body for (that
+    /// task is held at dispatch), or a body that does not say its way.
+    #[must_use]
+    pub fn port_takes(&self, place: &str, to_robot: bool) -> bool {
+        let Some(dc) = self
+            .design
+            .ports
+            .iter()
+            .find(|p| p.id == place)
+            .and_then(|p| p.direct_comm.as_ref())
+            .filter(|dc| dc.executor == ProtocolExecutor::Robot)
+        else {
+            return true;
+        };
+        self.design
+            .protocols
+            .get(&dc.protocol_id)
+            .is_none_or(|p| p.body.payload_ways().allows(to_robot))
+    }
+
+    /// The route node a robot stands on for `place`, if it can stand there now: a
+    /// node that is on, or the contact node of a usable port, where a move may
+    /// end. `None` for anything else — a zone, a typo, a place switched off, a
+    /// node robots only pass, one kept for charging or one inside a `safety`
+    /// zone in force.
+    #[must_use]
+    pub fn place_node<'a>(&'a self, place: &'a str) -> Option<&'a str> {
+        let node = self.ports.node_of(place);
+        self.graph
+            .get_node(node)
+            .filter(|n| n.ends_moves() && !self.kept_out(node, true))
+            .map(|_| node)
+    }
+
+    /// The name an order carries `place` by under `naming`.
+    ///
+    /// An id the site has, node or port, switched on or not, stays as written.
+    /// Under [`TargetNaming::Auto`] a label exactly one port carries becomes that
+    /// port's id; a label on two ports says nothing about which, so it stays as
+    /// written and admission refuses it like any unknown place.
+    #[must_use]
+    pub fn canonical_place<'a>(&'a self, place: &'a str, naming: TargetNaming) -> &'a str {
+        let is_id = self.design.graph.get_node(place).is_some()
+            || self.design.ports.iter().any(|p| p.id == place);
+        if is_id || naming == TargetNaming::Id {
+            return place;
+        }
+        let mut carrying = self
+            .design
+            .ports
+            .iter()
+            .filter(|p| p.label.as_deref() == Some(place));
+        match (carrying.next(), carrying.next()) {
+            (Some(port), None) => &port.id,
+            _ => place,
+        }
+    }
+
+    /// The port index, for handing to [`plan_missions`].
+    #[must_use]
+    pub fn ports(&self) -> &PortMap {
+        &self.ports
+    }
+
+    /// The zones traffic arbitrates: the site's, and one per door.
+    pub(super) fn traffic_zones(&self) -> impl Iterator<Item = &Zone> {
+        self.zones.iter().chain(&self.door_zones)
+    }
+
+    /// [`Self::traffic_zones`], each with the box around it.
+    pub(super) fn traffic_zones_boxed(&self) -> impl Iterator<Item = (&Zone, &ZoneBox)> {
+        self.traffic_zones().zip(&self.traffic_boxes)
+    }
+
+    /// The zones of [`Self::traffic_zones`] whose box the box around `way`
+    /// overlaps, in their order: those [`ZoneBox::meets`] tells of a pass over
+    /// every zone, read off the grid of zones.
+    pub(super) fn zones_meeting(&self, way: &[[f64; 2]]) -> Vec<&Zone> {
+        let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+        for p in way {
+            lo = [lo[0].min(p[0]), lo[1].min(p[1])];
+            hi = [hi[0].max(p[0]), hi[1].max(p[1])];
+        }
+        let Some(places) = self.zones_near.across(lo, hi) else {
+            return self
+                .traffic_zones_boxed()
+                .filter(|(_, around)| around.meets(way))
+                .map(|(z, _)| z)
+                .collect();
+        };
+        places
+            .into_iter()
+            .filter(|&i| self.traffic_boxes[i].meets(way))
+            .map(|i| {
+                self.zones
+                    .get(i)
+                    .unwrap_or_else(|| &self.door_zones[i - self.zones.len()])
+            })
+            .collect()
+    }
+
+    /// The ids of every zone whose polygon contains `(x, y)`, in the order of
+    /// [`Self::traffic_zones`]. Zones may overlap, and a robot standing where
+    /// they do holds them all.
+    pub(super) fn zones_of(&self, x: f64, y: f64) -> Vec<&str> {
+        let Some(places) = self.zones_near.about(x, y) else {
+            return self
+                .traffic_zones()
+                .filter(|z| z.polygon.contains_point(x, y))
+                .map(|z| z.id.as_str())
+                .collect();
+        };
+        places
+            .map(|i| {
+                self.zones
+                    .get(i)
+                    .unwrap_or_else(|| &self.door_zones[i - self.zones.len()])
+            })
+            .filter(|z| z.polygon.contains_point(x, y))
+            .map(|z| z.id.as_str())
+            .collect()
+    }
+
+    /// The graph node id nearest to `(x, y)`.
+    pub(super) fn nearest_node_id(&self, x: f64, y: f64) -> Option<&str> {
+        self.nearest.nearest(x, y)
+    }
+
+    /// The graph node nearest to `(x, y)`: the one [`RouteGraph::nearest_node`]
+    /// finds, read off the grid of nodes rather than every node.
+    pub(super) fn nearest_node(&self, x: f64, y: f64) -> Option<&RouteNode> {
+        self.graph.get_node(self.nearest.nearest(x, y)?)
+    }
+
+    /// Whether a robot at `(x, y)` has reached node `id`: the node is the one
+    /// nearest it and it stands within the node's arrival radius, as a robot
+    /// judges its own arrival. Nearest alone is not there: the nearest node of a
+    /// robot halfway along a long link is the far end.
+    pub(super) fn reached(&self, id: &str, x: f64, y: f64) -> bool {
+        self.node_at(x, y) == Some(id)
+    }
+
+    /// The node a robot at `(x, y)` stands at: the one nearest it, where it
+    /// stands within that node's arrival radius and [`NODE_AT_SLACK_M`] more.
+    pub(super) fn node_at(&self, x: f64, y: f64) -> Option<&str> {
+        self.nearest_node(x, y)
+            .filter(|n| {
+                let radius = n
+                    .arrival_radius
+                    .unwrap_or_else(|| self.graph.node_arrival_radius());
+                (n.position.x - x).hypot(n.position.y - y) <= radius + NODE_AT_SLACK_M
+            })
+            .map(|n| n.id.as_str())
+    }
+
+    /// Where a robot at `at`, at `node` but off its centre by more than
+    /// [`NODE_CENTRE_M`], stands on the network: on the nearest of the links
+    /// that start or end at the node, within [`ON_LINK_M`] of it. `None` for a
+    /// robot at the node's centre, which node holds read where it stands.
+    pub(super) fn standing_short_of(&self, node: &str, at: (f64, f64)) -> Option<Place> {
+        let centre = &self.graph.get_node(node)?.position;
+        if (centre.x - at.0).hypot(centre.y - at.1) <= NODE_CENTRE_M {
+            return None;
+        }
+        self.node_links
+            .get(node)?
+            .iter()
+            .filter_map(|link| {
+                let (gap, along) = self.graph.shape(&link.0, &link.1)?.place(at.0, at.1);
+                (gap <= ON_LINK_M).then(|| {
+                    let place = Place {
+                        link: link.clone(),
+                        from_m: along,
+                        to_m: along,
+                    };
+                    (gap, place)
+                })
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, place)| place)
+    }
+
+    /// How far off a link a robot standing off every node is on it for
+    /// traffic holds: a node's arrival radius and [`NODE_AT_SLACK_M`] more.
+    pub(super) fn on_link_m(&self) -> f64 {
+        self.graph.node_arrival_radius() + NODE_AT_SLACK_M
+    }
+
+    /// Where a robot at `(x, y)` stands on the network (see [`Spot`]), with
+    /// the links it stands by read now only if `read_links`.
+    pub(super) fn spot(&self, x: f64, y: f64, read_links: bool) -> Spot {
+        let node = self.node_at(x, y).map(str::to_owned);
+        let by = if node.is_some() {
+            Some(Vec::new())
+        } else {
+            read_links.then(|| self.links_by_at((x, y)))
+        };
+        Spot {
+            position: (x, y),
+            node,
+            by,
+        }
+    }
+
+    /// The links a robot at `at` off every node stands by, as far off as traffic
+    /// holds or the drive shadow read a robot on a link.
+    pub(super) fn links_by_at(&self, at: (f64, f64)) -> Vec<LinkBy> {
+        links_by_near(
+            &self.graph,
+            &self.links_near,
+            at.0,
+            at.1,
+            self.on_link_m().max(ON_LINK_M),
+        )
+    }
+
+    /// The links `spot` stands by: as read with it, or read now.
+    pub(super) fn links_of<'s>(&self, spot: &'s Spot) -> Cow<'s, [LinkBy]> {
+        spot.by.as_deref().map_or_else(
+            || Cow::Owned(self.links_by_at(spot.position)),
+            Cow::Borrowed,
+        )
+    }
+}
+
+/// Adds `grown`, the way `robot` was just let on, to its places and to `held`.
+pub(super) fn hold_let_on(
+    places: &mut HashMap<Uuid, crate::drive_shadow::RobotPlaces>,
+    held: &mut crate::drive_shadow::LinkIndex<Uuid>,
+    robot: Uuid,
+    grown: impl Iterator<Item = Place>,
+) {
+    let Some(mine) = places.get_mut(&robot) else {
+        return;
+    };
+    for place in grown {
+        held.entry(place.link.clone())
+            .or_default()
+            .push((robot, place.clone(), mine.outline));
+        mine.let_on.push(place);
+    }
+}
+
+/// Each node's links on `graph`, leaving it or arriving at it.
+fn links_by_node(graph: &RouteGraph) -> HashMap<String, Vec<crate::drive_shadow::LinkKey>> {
+    let mut node_links: HashMap<String, Vec<crate::drive_shadow::LinkKey>> = HashMap::new();
+    for l in graph.links() {
+        let key = (l.from.clone(), l.to.clone());
+        node_links
+            .entry(l.from.clone())
+            .or_default()
+            .push(key.clone());
+        node_links.entry(l.to.clone()).or_default().push(key);
+    }
+    node_links
+}
+
+/// The top speed (m/s) of each link of `graph`, by its `from` node and then its
+/// `to` node: a link with none is taken at [`UNLIMITED_LINK_SPEED_MPS`], and of
+/// two links between the same nodes the first as authored stands.
+pub(super) fn link_speeds(graph: &RouteGraph) -> HashMap<String, HashMap<String, f64>> {
+    let mut speeds: HashMap<String, HashMap<String, f64>> = HashMap::new();
+    for l in graph.links() {
+        speeds
+            .entry(l.from.clone())
+            .or_default()
+            .entry(l.to.clone())
+            .or_insert_with(|| l.speed_limit.unwrap_or(UNLIMITED_LINK_SPEED_MPS));
+    }
+    speeds
+}
+
+/// The least a route on `graph` costs per straight metre between its ends: 1,
+/// or less where a link's own cost is less than the straight run it spans. A
+/// link costed by its length costs no less than its chord, as a curve is no
+/// shorter. The figure the graph's own route search scales its estimate by,
+/// worked out from the same links.
+pub(super) fn cost_floor(graph: &RouteGraph) -> f64 {
+    graph
+        .links()
+        .iter()
+        .filter_map(|link| {
+            let cost = link.cost?;
+            let from = &graph.get_node(&link.from)?.position;
+            let length = from.distance_to(&graph.get_node(&link.to)?.position);
+            (length > 0.0).then(|| (cost / length).max(0.0))
+        })
+        .fold(1.0, f64::min)
+}
+
+/// What of `input`'s robot sets which nodes interfere for it; `None` when its
+/// footprint is not entered, and it then interferes with any robot it could.
+/// One that has not said how it drives is taken to turn on the spot, as its
+/// outline is the wider. See ADR-105.
+pub(super) fn robot_outline(input: &RobotInput) -> Option<crate::node_pairs::RobotOutline> {
+    use probe_fleet_interface::Kinematics;
+    let drive = input
+        .handover
+        .announce
+        .as_ref()
+        .and_then(|announce| announce.drive.as_ref());
+    Some(crate::node_pairs::RobotOutline {
+        footprint: input.footprint?,
+        turns_on_spot: drive
+            .is_none_or(|d| matches!(d.kinematics, Kinematics::Differential | Kinematics::Mecanum)),
+        follows_curves: follows_curves(input),
+    })
+}
+
+/// How far (m) `input`'s robot's body reaches from its centre, whichever way
+/// it faces: half the diagonal of its footprint, half its longer side when
+/// only that is entered, and none when neither is.
+pub(super) fn body_reach(input: &RobotInput) -> f64 {
+    input
+        .footprint
+        .map(|f| f.length_m.hypot(f.width_m) / 2.0)
+        .or_else(|| input.longer_side_m.map(|side| side / 2.0))
+        .unwrap_or(0.0)
+}
+
+/// Whether a robot standing at `at` with its body reaching `reach` (m) stands
+/// in `polygon`: its centre inside, or within its reach of an edge, and never
+/// less than [`NODE_AT_SLACK_M`]. A node on an edge reads either way by its
+/// centre alone, while the robot standing there is read in the zone by where
+/// it reports itself, so a robot moved aside there for the zone would still
+/// hold it.
+pub(super) fn stands_in(polygon: &probe_world::Polygon, at: (f64, f64), reach: f64) -> bool {
+    if polygon.contains_point(at.0, at.1) {
+        return true;
+    }
+    let margin = reach.max(NODE_AT_SLACK_M);
+    let v = &polygon.vertices;
+    (0..v.len()).any(|i| {
+        let (a, b) = (v[i], v[(i + 1) % v.len()]);
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let len2 = dx.mul_add(dx, dy * dy);
+        let t = if len2 == 0.0 {
+            0.0
+        } else {
+            (((at.0 - a[0]) * dx + (at.1 - a[1]) * dy) / len2).clamp(0.0, 1.0)
+        };
+        (at.0 - (a[0] + t * dx)).hypot(at.1 - (a[1] + t * dy)) <= margin
+    })
+}
+
+/// Whether `input`'s robot said it drives a curved link along its curve. One
+/// that did not say, an older robot among them, is taken not to: driven
+/// straight, a curve would cut across whatever lies inside it. See ADR-096.
+pub(super) fn follows_curves(input: &RobotInput) -> bool {
+    input
+        .handover
+        .announce
+        .as_ref()
+        .and_then(|announce| announce.drive.as_ref())
+        .is_some_and(|drive| drive.follows_curves)
+}
+
+/// Whether `input`'s robot said it sets off along a link from where it stands
+/// on it, at the link's drive and without turning. One that says nothing drives
+/// straight for its route's first node, facing it.
+pub(super) fn joins_links(input: &RobotInput) -> bool {
+    input
+        .handover
+        .announce
+        .as_ref()
+        .and_then(|announce| announce.drive.as_ref())
+        .is_some_and(|drive| drive.joins_links)
+}
+
+impl DriveGrade {
+    fn of(input: &RobotInput) -> Self {
+        let kinematics = input
+            .handover
+            .announce
+            .as_ref()
+            .and_then(|announce| announce.drive.as_ref())
+            .map(|drive| drive.kinematics);
+        match kinematics {
+            Some(Kinematics::SingleSteer | Kinematics::DoubleSteer) => Self::Steers,
+            Some(Kinematics::Differential | Kinematics::Mecanum) | None => Self::Pivots,
+        }
+    }
+}
+
+impl Default for GradeTimes {
+    /// What a differential model measured on the simulation server: 36 m of
+    /// straight link, and turns of 45, 90 and 180 degrees on a node. The
+    /// steering figures come from that model given a steering drive and turns
+    /// of 45 and 90 degrees only: it rounds a corner off without stopping.
+    ///
+    /// Routes are costed by time, and time always comes with how busy the way
+    /// is: costed by time alone, every robot takes the way with the fewest
+    /// turns and the main aisles fill, which a run of 200 robots finished fewer
+    /// orders by. With the busy weighting, two pairs of 200-robot runs finished
+    /// about 3 % more than by metres. See ADR-109.
+    fn default() -> Self {
+        Self {
+            pivots: DriveTimes {
+                cruise_mm_s: 1500,
+                turn_ms_per_rad: 1260,
+                stop_ms: 2680,
+            },
+            steers: DriveTimes {
+                cruise_mm_s: 1500,
+                turn_ms_per_rad: 107,
+                stop_ms: 1140,
+            },
+            by_time: true,
+        }
+    }
+}
+
+impl GradeTimes {
+    fn of(&self, grade: DriveGrade) -> DriveTimes {
+        match grade {
+            DriveGrade::Pivots => self.pivots,
+            DriveGrade::Steers => self.steers,
+        }
+    }
+}
+
+impl Reach {
+    /// What a robot that drives every curve and passes every door may take:
+    /// whether some robot can get there at all.
+    #[must_use]
+    pub fn any() -> Self {
+        Self {
+            follows_curves: true,
+            grade: DriveGrade::Pivots,
+            door_pios: vec![capability::PIO_RF, capability::PIO_IR],
+        }
+    }
+
+    /// What `input`'s robot may take. A robot passes a door when it reads the
+    /// doors on its route ([`DOORS_CONTRACT`]) and carries the PIO module the
+    /// door's protocol speaks over; one that has not announced itself is taken
+    /// to read none.
+    #[must_use]
+    pub fn of(input: &RobotInput) -> Self {
+        let reads_doors = input
+            .handover
+            .announce
+            .as_ref()
+            .is_some_and(|announce| announce.contract_version >= DOORS_CONTRACT);
+        let door_pios = if reads_doors {
+            [capability::PIO_RF, capability::PIO_IR]
+                .into_iter()
+                .filter(|pio| input.capabilities.has(pio))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        Self {
+            follows_curves: follows_curves(input),
+            grade: DriveGrade::of(input),
+            door_pios,
+        }
+    }
+
+    fn passes(&self, pio: Option<&str>) -> bool {
+        pio.is_some_and(|pio| self.door_pios.contains(&pio))
+    }
+}
