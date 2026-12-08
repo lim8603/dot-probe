@@ -1616,3 +1616,6 @@ impl Reach {
         pio.is_some_and(|pio| self.door_pios.contains(&pio))
     }
 }
+
+#[cfg(test)]
+mod tests;
