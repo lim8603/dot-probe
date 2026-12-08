@@ -654,3 +654,6 @@ impl FleetCore {
             .map_or(0, |r| r.order().spec().priority)
     }
 }
+
+#[cfg(test)]
+mod tests;
