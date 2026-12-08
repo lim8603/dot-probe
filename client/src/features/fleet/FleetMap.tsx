@@ -99,6 +99,8 @@ export interface FleetMapProps {
   selectedRobotPayload?: RobotPayload | null;
   onSettlePayload?: (aboard: boolean) => Promise<PayloadSettleResult>;
   payloadBlockedReason?: string;
+  onReleaseBreaker?: () => Promise<void>;
+  breakerBlockedReason?: string;
   /** Opens the order lane, where a robot's work under way is. */
   onOpenOrders?: () => void;
   /** Reads the selected robot's reported drive limits; see `RobotPopup`. */
@@ -373,6 +375,8 @@ export default function FleetMap({
   selectedRobotPayload = null,
   onSettlePayload,
   payloadBlockedReason,
+  onReleaseBreaker,
+  breakerBlockedReason,
   loadDriveLimits,
   onOpenOrders,
   zoneStates,
@@ -1042,6 +1046,8 @@ export default function FleetMap({
               payload={selectedRobotPayload}
               onSettlePayload={onSettlePayload}
               payloadBlockedReason={payloadBlockedReason}
+              onReleaseBreaker={onReleaseBreaker}
+              breakerBlockedReason={breakerBlockedReason}
               loadDriveLimits={loadDriveLimits}
               onOpenOrders={onOpenOrders}
               onFollow={onFollow ? () => onFollow(selectedRobot.robotId) : undefined}

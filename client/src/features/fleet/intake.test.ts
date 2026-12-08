@@ -1,10 +1,31 @@
 import { describe, expect, it } from 'vitest';
 import i18n from '../../i18n';
-import { INTAKE_ITEMS, ROBOT_REASONS, intakeView } from './intake';
+import { HOLDS, INTAKE_ITEMS, ROBOT_REASONS, intakeView } from './intake';
 
 const rowOf = (view: ReturnType<typeof intakeView>, item: string) => view.rows.find((r) => r.item === item)!;
 
 describe('intakeView', () => {
+  it('puts what the fleet itself holds the robot to on rows of its own, ahead of the items', () => {
+    const view = intakeView({
+      refused: ['circuit_breaker', 'fleet_move:park'],
+      missing_capabilities: [],
+      not_judged: [],
+      contract_version: 7,
+    });
+    expect(view.headline).toBe('refused');
+    expect(view.rows.slice(0, 2)).toMatchObject([
+      { item: 'hold', state: 'unmet', reason: 'circuit_breaker' },
+      { item: 'hold', state: 'unmet', reason: 'fleet_move_park' },
+    ]);
+    expect(view.rows.slice(2).map((r) => r.item)).toEqual([...INTAKE_ITEMS]);
+    expect(view.unknown).toEqual([]);
+  });
+
+  it('keeps a fleet move of a kind it does not know as it came', () => {
+    const view = intakeView({ refused: ['fleet_move:dance'], missing_capabilities: [], not_judged: [], contract_version: 7 });
+    expect(view.unknown).toEqual(['fleet_move:dance']);
+  });
+
   it('reads a robot nothing holds back as meeting every item', () => {
     const view = intakeView({ refused: [], missing_capabilities: [], not_judged: [], contract_version: 7 });
     expect(view.headline).toBe('met');
@@ -162,6 +183,8 @@ describe('intake words', () => {
         ...['contract', 'layout', 'clock', 'payload', 'capabilities'].map((item) => `intake.notJudgedWhy.${item}`),
         ...['met', 'unmet', 'notJudged', 'unconfirmed'].map((s) => `intake.state.${s}`),
         ...INTAKE_ITEMS.map((item) => `intake.item.${item}`),
+        'intake.item.hold',
+        ...Object.values(HOLDS).map((r) => `intake.reason.${r}`),
         ...ROBOT_REASONS.map((r) => `intake.reason.${r}`),
         ...['contract_unsupported', 'layout_mismatch', 'clock_off', 'payload_mismatch'].map((r) => `intake.reason.${r}`),
       ];

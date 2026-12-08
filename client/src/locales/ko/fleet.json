@@ -645,6 +645,18 @@
     "failed": "확인하지 못했습니다 — {{reason}}",
     "pinRequired": "놓기로 시작하는 작업양식 — 로봇을 지정해야 합니다"
   },
+  "breaker": {
+    "title": "연속 실패 차단",
+    "release": "차단 해제",
+    "confirm": "실패 원인을 확인했습니까? 해제하면 관제가 이 로봇에 다시 일을 주고, 이 로봇을 지정한 주문도 다시 할당합니다.",
+    "failed": "해제하지 못했습니다: {{reason}}",
+    "rewindBlocked": "되감기 중에는 해제할 수 없습니다",
+    "result": {
+      "released": "{{robot}} 의 차단을 해제했습니다.",
+      "unrecorded": "{{robot}} 의 차단을 해제했지만, 누가 해제했는지는 기록하지 못했습니다.",
+      "notTripped": "{{robot}} 은(는) 이미 차단 상태가 아닙니다."
+    }
+  },
   "intake": {
     "title": "투입 조건",
     "headline": {
@@ -661,6 +673,7 @@
       "unconfirmed": "확인 안 됨"
     },
     "item": {
+      "hold": "관제 보류",
       "robot": "로봇 상태",
       "contract": "통신 규약 판",
       "layout": "레이아웃",
@@ -669,6 +682,10 @@
       "capabilities": "부착물 능력"
     },
     "reason": {
+      "circuit_breaker": "연속 실패 차단",
+      "fleet_move_park": "주차 자리로 이동 중",
+      "fleet_move_wait": "대기 노드로 이동 중",
+      "fleet_move_rejoin": "주행로로 복귀 중",
       "silent": "로봇 응답 없음",
       "settling": "연결 직후 안정화 중",
       "no_handover": "이번 부팅의 인계를 아직 받지 않음",

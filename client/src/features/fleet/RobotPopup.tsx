@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Box, Button, Divider, IconButton, Paper, Stack, Tooltip, Typography } from '@mui/material';
-import { alpha, useTheme, type Theme } from '@mui/material/styles';
+import { useTheme } from '@mui/material/styles';
 import {
   ChevronRight as ChevronIcon,
   Close as CloseIcon,
@@ -19,6 +19,9 @@ import OverrideSwitch from './OverrideSwitch';
 import PayloadSettleDialog from './PayloadSettleDialog';
 import type { PayloadSettleResult, RobotPayload } from './payloadMemory';
 import IntakeSection from './IntakeSection';
+import BreakerSection from './BreakerSection';
+import { breakerTripped } from './breaker';
+import { popupNotice } from './popupNotice';
 import { intakeView } from './intake';
 import SelfCheckSection from './SelfCheckSection';
 import { selfCheckView } from './selfCheck';
@@ -40,20 +43,6 @@ const NO_ALARMS: readonly AlarmLive[] = [];
 
 /** Height of the popup's own buttons and fold row: it is used by a finger beside the robot. */
 const TOUCH = 44;
-
-/**
- * A line waiting on a person (a held lock, a payload mismatch): a warning left edge on a light tint,
- * as the map marks a notice, rather than a box drawn inside the popup's own box.
- */
-function popupNotice(theme: Theme) {
-  return {
-    px: 1.1,
-    py: 0.875,
-    borderRadius: 1,
-    bgcolor: alpha(theme.palette.warning.main, theme.palette.mode === 'dark' ? 0.12 : 0.07),
-    boxShadow: `inset 3px 0 0 ${theme.palette.warning.main}`,
-  } as const;
-}
 
 /** A redirect the robot carries out, as the popup names it. */
 export interface PopupRedirect {
@@ -128,6 +117,10 @@ export interface RobotPopupProps {
   onSettlePayload?: (aboard: boolean) => Promise<PayloadSettleResult>;
   /** Why the memory cannot be settled now (rewind); the buttons stay visible and disabled. */
   payloadBlockedReason?: string;
+  /** Releases the robot's tripped circuit breaker; without it the button is not shown. */
+  onReleaseBreaker?: () => Promise<void>;
+  /** Why the breaker cannot be released now (rewind). */
+  breakerBlockedReason?: string;
   /** Where a refused settlement sends the person when the robot's work is under way, not held. */
   onOpenOrders?: () => void;
   /**
@@ -182,6 +175,8 @@ export default function RobotPopup({
   payload = null,
   onSettlePayload,
   payloadBlockedReason,
+  onReleaseBreaker,
+  breakerBlockedReason,
   onOpenOrders,
   loadDriveLimits,
   onFollow,
@@ -367,6 +362,13 @@ export default function RobotPopup({
               </Stack>
             </Tooltip>
           )}
+          <BreakerSection
+            key={`breaker-${robot.robotId}`}
+            robot={robot.serialNumber ?? robot.robotId.slice(0, 8)}
+            tripped={breakerTripped(alarms, robot.robotId)}
+            onRelease={onReleaseBreaker}
+            blockedReason={breakerBlockedReason}
+          />
           {payload && mismatch && (
             <PayloadSection
               payload={payload}

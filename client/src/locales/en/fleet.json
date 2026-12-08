@@ -645,6 +645,18 @@
     "failed": "Could not confirm — {{reason}}",
     "pinRequired": "Starts with a drop — a robot must be named"
   },
+  "breaker": {
+    "title": "Stopped after repeated failures",
+    "release": "Release breaker",
+    "confirm": "Have you seen to why it failed? Once released, the fleet gives this robot work again, orders naming it included.",
+    "failed": "Could not release: {{reason}}",
+    "rewindBlocked": "Cannot be released during rewind",
+    "result": {
+      "released": "Released the breaker of {{robot}}.",
+      "unrecorded": "Released the breaker of {{robot}}, but who released it was not recorded.",
+      "notTripped": "The breaker of {{robot}} is no longer tripped."
+    }
+  },
   "intake": {
     "title": "Intake",
     "headline": {
@@ -661,6 +673,7 @@
       "unconfirmed": "Unconfirmed"
     },
     "item": {
+      "hold": "Held by fleet",
       "robot": "Robot state",
       "contract": "Contract version",
       "layout": "Layout",
@@ -669,6 +682,10 @@
       "capabilities": "Fitted capabilities"
     },
     "reason": {
+      "circuit_breaker": "Stopped after repeated failures",
+      "fleet_move_park": "Driving to a parking place",
+      "fleet_move_wait": "Driving to a waiting node",
+      "fleet_move_rejoin": "Returning to the route",
       "silent": "No reply from the robot",
       "settling": "Settling after connecting",
       "no_handover": "Not handed over this boot yet",

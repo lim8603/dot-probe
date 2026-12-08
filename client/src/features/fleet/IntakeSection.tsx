@@ -96,7 +96,7 @@ export default function IntakeSection({
         <Stack spacing={0.625}>
           {view.rows.map((row) => (
             <IntakeLine
-              key={row.item}
+              key={`${row.item}:${row.reason ?? ''}`}
               row={row}
               version={row.item === 'contract' ? intake.contract_version : null}
               why={!view.nothingJudged}
@@ -163,7 +163,7 @@ function IntakeLine({
           : UNMET_INK;
   const reasonText =
     row.state === 'notJudged'
-      ? why && row.item !== 'robot'
+      ? why && row.item !== 'robot' && row.item !== 'hold'
         ? t(`intake.notJudgedWhy.${row.item}`)
         : null
       : row.state === 'unconfirmed'

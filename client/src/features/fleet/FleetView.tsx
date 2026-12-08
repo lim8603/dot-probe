@@ -20,6 +20,8 @@ import type { EquipmentLiveState, LiveZoneShape, RobotMarker, ZoneOccupancy } fr
 import { sharedLabelHead } from '../layout/mapLabels';
 import { useRobotModels } from '../layout/useRobotModels';
 import { DOOR_LEFT_OPEN_CODE, confirmDoorClosed } from './doors';
+import { releaseBreaker } from './breaker';
+import { notificationEnqueued } from '../ui/uiSlice';
 import FleetMap from './FleetMap';
 import OperationsPanel from './OperationsPanel';
 import OrderDialog from './OrderDialog';
@@ -838,6 +840,19 @@ export default function FleetView() {
     },
     [selectedRobotUuid],
   );
+  const selectedRobotSerial = selectedRobot?.serialNumber ?? selectedRobotUuid?.slice(0, 8) ?? '';
+  // The alarm clears on a later frame; the toast says what the fleet answered.
+  const releaseSelectedBreaker = useCallback(async () => {
+    const token = currentFleetToken();
+    if (!token || !selectedRobotUuid) throw new Error('no session');
+    const result = await releaseBreaker(selectedRobotUuid, token);
+    dispatch(
+      notificationEnqueued(
+        t(`breaker.result.${result}`, { robot: selectedRobotSerial }),
+        result === 'released' ? 'success' : result === 'unrecorded' ? 'warning' : 'info',
+      ),
+    );
+  }, [selectedRobotUuid, selectedRobotSerial, dispatch, t]);
   const loadDriveLimits = useCallback(
     async (signal: AbortSignal) => {
       const token = currentFleetToken();
@@ -1412,6 +1427,8 @@ export default function FleetView() {
             onOpenHeld={openHeld}
             selectedRobotPayload={selectedRobotPayload}
             onSettlePayload={live ? settlePayload : undefined}
+            onReleaseBreaker={live ? releaseSelectedBreaker : undefined}
+            breakerBlockedReason={frame ? t('breaker.rewindBlocked') : undefined}
             // The fleet holds only the latest report: a rewind frame has no limits to ask for.
             loadDriveLimits={live && !frame ? loadDriveLimits : undefined}
             payloadBlockedReason={frame ? t('payload.rewindBlocked') : undefined}
