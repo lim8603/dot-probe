@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) · solo(Forge/Lux/Sage/Pulse 겸임) |
 | 활성 Milestone | MS-007 Solution Client · MS-005 Fleet · MS-008 오더 · SW 축 · MS-015 교통 정책(#367) · MS-016 관제 계획 고도화(#434) — 현황 = [project_state.md](../../../06_evolution/project_state.md) §핵심 필드 |
-| 마지막 갱신일 | 2026-12-08 (#538) |
-| 참조 세션 로그 | session_2026-12-08_001.md (#538) · Pulse #539 = session_2026-12-08_002.md · Lux #540 = session_2026-12-08_003.md · session_2026-12-07_001.md (#535) |
+| 마지막 갱신일 | 2026-12-08 (#542) |
+| 참조 세션 로그 | session_2026-12-08_005.md (#542) · session_2026-12-08_001.md (#538) · Pulse #539 = session_2026-12-08_002.md · Lux #540 = session_2026-12-08_003.md |
 
 ---
 
@@ -22,7 +22,7 @@
 
 | 순서 | Task | 지금 |
 |---|---|---|
-| ⓪ | **TASK-244 S0** 관제 코어 파일 분리 함수 배정표 | B167 해소 #538(merge `61883f65` · `db38bb05` · `d42fd121` · 실제 스택 PASS) · 리뷰 007 R4 시험 끝 → 착수 조건 도래 · 그다음 TASK-207 S5b |
+| ⓪ | **TASK-244 S2** 관제 코어 시험 이동(밤새 · Master #542) | S0 · S1 Done #542(단위 24 파일 · 커밋 24 · TASK-244 §6.6) · 도구 `fleet_core_split.py tests <단위>` · 끝에 `tighten 092621d3` · `tests-file` → §5 끝 확인 → Sage 리뷰 → S3 · 그다음 TASK-207 S5b |
 | ⓪' | **TASK-258 되감기 메모리 방식**(ADR-111 Accepted) | S1 기준선 = 300c `rewind_probe`(닫힌 조각 177.8 – 297.2 ms · 라이브 꼬리 540 ms · 126.6 MB = 바이트 예산 밖 · `judge-300c.md`) + 콘솔 파싱 시간(Lux) → S2 설정 두 칸 |
 | ⓪'' | **TASK-207 S5b** 명령 그릇 | S5a Done #535 `f8b01826` · S5b = conduit 명령 잎 + 답 · `RobotAnnounce` SW 기능 목록 · 포트 메서드 · 관제 `ServerCommand` · 첫 명령 = 빈 구간 요청(로봇 처리기 = Pulse) · TASK-207 §7 |
 | ⓪''' | **관제 결함 이월 · 관찰** | B168(막다른 차선 마주 보기 · 비켜설 자리 = 대기 노드뿐) · estimate p99 409.6 ms(300c 다음 줄일 자리 1 순위) · `witness` 시험 흔들림 · 끊긴 로봇에 비켜서기 주문(침묵 판정 전 틈으로 봄 · 시각 미대조) |
