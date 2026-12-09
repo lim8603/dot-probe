@@ -392,6 +392,36 @@ fn a_resumed_mission_keeps_off_no_link_its_earlier_run_did() {
     assert!(!core.reroutes.contains_key(&delivery));
 }
 
+/// A route the fleet planned afresh for its own move is not kept for the
+/// next restart: kept, it would come back as the route the robot was sent.
+#[test]
+fn a_route_planned_anew_for_an_own_move_is_not_kept_for_the_next_restart() {
+    let mut core = core_with_world();
+    let robot = Uuid::new_v4();
+    let task = Uuid::new_v4();
+    core.wait_moves.insert(
+        robot,
+        ParkMove {
+            task,
+            node: "B".to_owned(),
+            accepted: true,
+            keeps_off_ends: false,
+        },
+    );
+    core.take_unheard_route(
+        robot,
+        task,
+        vec!["M".to_owned(), "B".to_owned()],
+        (5.0, 0.0),
+    );
+    let row = core
+        .fleet_state_rows()
+        .into_iter()
+        .find(|r| r.robot_id == robot && r.kind == "own_move")
+        .expect("its move is kept");
+    assert!(row.body["route"].is_null(), "{}", row.body);
+}
+
 /// A cancel stops a held mission a person sent on, and it waits for a person
 /// again as it was held: the robot may still carry the payload.
 #[test]
@@ -409,6 +439,17 @@ fn a_cancelled_redirect_is_held_again() {
     assert!(core.redirects.is_empty());
     assert!(!order_state(&core, "MES-H").is_terminal());
     assert!(!takes_new_work(&mut core, carrier));
+    let leg = core
+        .missions()
+        .iter()
+        .find(|m| m.id() == MissionId::from_uuid(mission))
+        .and_then(|m| m.dag().tasks().last())
+        .and_then(|t| t.target().map(str::to_owned));
+    assert_eq!(
+        leg.as_deref(),
+        Some("B"),
+        "back to the order's own destination"
+    );
 }
 
 /// Sent on to the order's own destination, the order completes there.

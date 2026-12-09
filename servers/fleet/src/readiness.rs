@@ -42,6 +42,12 @@ pub struct ClockTolerance {
     pub error_ms: u64,
 }
 
+/// How long a robot that announces itself may go after a boot without
+/// announcing it before the work held for its fitted capabilities is named, in
+/// ms of the fleet's monotonic time. A robot announces as it connects, so
+/// longer than this is an announcement lost, not one on its way.
+pub const ANNOUNCE_GRACE_MS: u64 = 10_000;
+
 /// How long a robot's clock stays past the error tolerance before it is given no
 /// new work, in ms of the fleet's monotonic time.
 ///

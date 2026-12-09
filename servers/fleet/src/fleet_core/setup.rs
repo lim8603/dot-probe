@@ -172,6 +172,7 @@ impl FleetCore {
             clock_tolerance: ClockTolerance::default(),
             clock_frames: HashMap::new(),
             clock_error_since: HashMap::new(),
+            unannounced_since: HashMap::new(),
             task_boot: HashMap::new(),
             forgotten: Vec::new(),
             orders: OrderManager::new(),

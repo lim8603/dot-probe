@@ -38,7 +38,19 @@ impl FleetCore {
         }
         // Sent on by a person and stopped again: it still ends the way it was
         // held for, unless this stop is a new withdrawal or deadline.
-        let outcome = match self.redirects.remove(&mission_id) {
+        let redirect = self.redirects.remove(&mission_id);
+        // Its leg goes back to the order's own destination: a resume drives
+        // there, and arriving at the place it was sent on to is no delivery.
+        if let Some(original) = redirect.as_ref().and_then(|r| r.original.clone())
+            && let Some((leg, _)) = self.redirect_leg(mission_id)
+            && let Some(task) = self
+                .missions
+                .of_id_mut(mission_id)
+                .and_then(|m| m.dag_mut().task_mut(leg))
+        {
+            task.retarget(original);
+        }
+        let outcome = match redirect {
             Some(redirect) if outcome == HeldOutcome::MissionFailed => redirect.hold.outcome,
             _ => outcome,
         };

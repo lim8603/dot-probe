@@ -30,6 +30,7 @@ use super::super::{
 };
 use super::super::{HoldError, PayloadPlace, Settlement};
 use crate::mission::{Mission, MissionSpec};
+use crate::readiness::ANNOUNCE_GRACE_MS;
 use crate::task::{Task, TaskDag};
 use probe_fleet_interface::RobotTaskEvent;
 use probe_fleet_interface::{Capabilities, capability};
@@ -337,6 +338,31 @@ fn a_cancelled_mission_leaves_nothing_noted_against_its_tasks() {
     assert!(!core.door_detours.contains_key(&leg));
     assert!(!core.reroutes.contains_key(&leg));
     assert!(!core.failed_unstarted.contains(&leg));
+}
+
+/// A held mission whose leg the hold cancelled is judged at a swap by that
+/// leg's place too: resumed, it would be sent where the new world has no place.
+#[test]
+fn a_held_mission_whose_cancelled_leg_the_new_world_lacks_is_not_resumed() {
+    let (mut core, _host, _carrier, _delivery) = transport_past_the_pickup();
+    let mission = core.missions()[0].id();
+    assert!(
+        core.try_hold(
+            mission,
+            super::super::EndReason::SolutionStop,
+            super::super::HeldOutcome::MissionFailed
+        )
+        .is_some()
+    );
+    let (graph, zones) = short_world();
+    core.reserve_world(parts_of(graph, zones));
+    core.begin_tick(&[]);
+    core.finish_tick();
+    assert!(!core.world_reserved());
+    assert_eq!(
+        core.resume_held(mission.as_uuid()),
+        Err(HoldError::NotResumable)
+    );
 }
 
 /// A swap goes on over a held mission whose place the new world lacks; the
@@ -823,6 +849,11 @@ fn a_bound_robot_that_did_not_announce_the_ports_pio_module_is_not_sent_the_pick
     assert!(!core.world_reserved());
     assert!(early.dispatches.is_empty(), "{early:?}");
     assert!(!alarm_up(&core), "no alarm before it announced");
+    core.clock.advance(ANNOUNCE_GRACE_MS).unwrap();
+    let silent = core.begin_tick(&[on_boot(rf_loader(robot, 20.0), "b1", Some("b1"))]);
+    core.finish_tick();
+    assert!(silent.dispatches.is_empty(), "{silent:?}");
+    assert!(alarm_up(&core), "named once it has not announced in time");
 
     let next = core.begin_tick(&[said(&[capability::LOAD_HANDLING])]);
     core.finish_tick();

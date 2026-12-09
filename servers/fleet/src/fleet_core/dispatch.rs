@@ -2,7 +2,6 @@
 //! a robot refuses it.
 
 use super::progress::sends_routeless_move_again;
-use super::traffic::stands_still;
 use super::{
     Alarm, AlarmCode, AlarmGrade, AlarmOrigin, AlarmRecovery, Allocation, AllocationContext,
     BTreeMap, BTreeSet, ChargeStage, DISPATCH_REFUSED_CODE, DispatchIntent, EquipmentStep,
@@ -118,12 +117,19 @@ impl FleetCore {
                         && !work
                         && sends_routeless_move_again(input, task_uuid)
                         && !at_end(planned) => {}
-                // Not on a link: one stopped there by a cancel may face no way
-                // it can set off on. It drives on to the end of its release,
-                // holding what that may reach meanwhile, and is called off once
-                // it stands. See ADR-106.
+                // The way it was let drive is not known: it is held where it
+                // is, what it may reach held for it meanwhile, and called off
+                // once it stands where it may turn (see ADR-051 Amendment 6).
                 Ok(ref planned)
-                    if sent_again && work && !at_end(planned) && !stands_still(input) => {}
+                    if sent_again && work && !at_end(planned) && !self.may_turn_here(input) =>
+                {
+                    if self.paused.insert(robot_id) {
+                        pauses.push(InterruptIntent {
+                            robot_id,
+                            interrupt: Interrupt::Pause,
+                        });
+                    }
+                }
                 Ok(ref planned) if sent_again && work && !at_end(planned) => {
                     tracing::warn!(robot = %robot_id, task = %task_uuid, "a restored drive with no route kept is called off to go out again on a route the robot is sent");
                     self.reroute_cancels.insert(task_uuid, BTreeSet::new());
@@ -241,8 +247,8 @@ impl FleetCore {
             };
             if let Some(pio) = self.pio_missing(allocation, inputs) {
                 // Not yet announced, it may well carry the module: offered
-                // again next tick, with no alarm for what it has not said.
-                if !self.unannounced(allocation.robot_id) {
+                // again next tick, with no alarm for what it has not said yet.
+                if !self.announcing_soon(allocation.robot_id) {
                     held.unequipped.push((allocation.task_id, pio));
                 }
                 continue;

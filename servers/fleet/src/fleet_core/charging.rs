@@ -903,9 +903,15 @@ impl FleetCore {
     }
 
     /// Whether `robot` booted and has not yet announced what it has fitted
-    /// (see [`Readiness::unannounced`](crate::readiness::Readiness)).
-    pub(super) fn unannounced(&self, robot: Uuid) -> bool {
+    /// (see [`Readiness::unannounced`](crate::readiness::Readiness)), within
+    /// [`ANNOUNCE_GRACE_MS`](crate::readiness::ANNOUNCE_GRACE_MS) of when it was
+    /// first seen so: past that, the work held for it is named.
+    pub(super) fn announcing_soon(&self, robot: Uuid) -> bool {
+        let now = self.clock.sim_time_ms();
         self.readiness.get(&robot).is_some_and(|r| r.unannounced)
+            && self.unannounced_since.get(&robot).is_none_or(|since| {
+                now.saturating_sub(*since) < crate::readiness::ANNOUNCE_GRACE_MS
+            })
     }
 
     /// The capabilities `input`'s robot can be given work by: its roster, less the

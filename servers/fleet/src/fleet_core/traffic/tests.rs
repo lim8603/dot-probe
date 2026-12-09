@@ -451,8 +451,8 @@ fn a_restart_takes_back_the_route_the_robot_drives() {
 /// longer knows, and its route index and release point into that one. Read
 /// into a route planned anew they would hold the wrong nodes, so the drive
 /// is called off and goes out again on a route the robot is sent, to the
-/// same robot. It is called off once the robot stands, at the end of its
-/// release, never while it drives, which would stop it on a link.
+/// same robot. It is paused at once, as the way it was let drive is not
+/// known, and called off once it stands where it can set off again.
 #[test]
 fn a_drive_restored_with_no_route_recorded_goes_out_again() {
     let robot = Uuid::new_v4();
@@ -465,7 +465,11 @@ fn a_drive_restored_with_no_route_recorded_goes_out_again() {
     driving_on.drive.speed = 1.0;
     let moving = core.begin_tick(std::slice::from_ref(&driving_on));
     core.finish_tick();
-    assert!(!cancels(&moving, robot), "not called off on a link");
+    assert!(!cancels(&moving, robot), "not called off while it drives");
+    assert!(
+        sent_to(&moving, robot, &Interrupt::Pause),
+        "held where it is: the way it was let drive is not known"
+    );
 
     let mut on_the_way = driving_on.clone();
     on_the_way.drive.speed = 0.0;
@@ -517,6 +521,34 @@ fn a_drive_restored_with_no_route_recorded_goes_out_again() {
         .find(|d| d.task_uuid == task)
         .expect("the drive goes out again");
     assert_eq!(dispatch.robot_id, robot);
+}
+
+/// A restored drive with no route recorded that does not stand and let its
+/// work go stands the drive-stall alarm, saying why, rather than wait on
+/// unseen.
+#[test]
+fn a_drive_restored_with_no_route_recorded_that_does_not_settle_stands_the_stall_alarm() {
+    let robot = Uuid::new_v4();
+    let (mut core, task, _) = restarted_while_driving(robot);
+    core.find_task_mut(task).unwrap().record_route(Vec::new());
+    core.set_drive_stall_timeout_ms(1_000);
+    let mut on_the_way = handed_over(driving(robot, 5.0, task), ROUTE_WINDOW_CONTRACT, &[]);
+    on_the_way.route_next = Some(1);
+    on_the_way.released_until = Some(2);
+    on_the_way.reported_executing = Some(task);
+    on_the_way.drive.speed = 1.0;
+    for _ in 0..10 {
+        core.begin_tick(std::slice::from_ref(&on_the_way));
+        core.finish_tick();
+    }
+    let alarm = core
+        .active_alarms()
+        .find(|a| a.code.as_str() == DRIVE_STALLED_CODE && a.source == robot.to_string())
+        .expect("the stall alarm stands");
+    assert_eq!(
+        alarm.params.get("variant").map(String::as_str),
+        Some("restored")
+    );
 }
 
 /// A restored drive with no route recorded holds, until it stands, every

@@ -818,10 +818,18 @@ impl FleetCore {
             .iter()
             .filter(|m| !m.state().is_terminal())
             .filter_map(|m| {
+                // A hold cancels the leg it stopped; a resume runs it again.
+                let held = self.held.contains_key(&m.id());
                 m.dag()
                     .tasks()
                     .iter()
-                    .filter(|t| !t.state().is_terminal())
+                    .filter(|t| {
+                        if held {
+                            t.state() != TaskState::Completed
+                        } else {
+                            !t.state().is_terminal()
+                        }
+                    })
                     .filter_map(Task::target)
                     .find(|place| !world.knows_place(place) || world.forbids_ending_at(place))
                     .map(|place| (m.id().as_uuid(), place.to_owned()))

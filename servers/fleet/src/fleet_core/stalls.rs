@@ -233,7 +233,7 @@ impl FleetCore {
         let no_way_aside = self.in_rings_with_no_way_aside();
         for input in inputs {
             let robot = input.robot_id;
-            let watched = self.routes.contains_key(&robot)
+            let watched = (self.routes.contains_key(&robot) || self.drives_unheld_release(input))
                 && input.run_state != RobotRunState::Working
                 && !input.silent
                 && input.reported_fault == RobotFaultState::None
@@ -248,7 +248,11 @@ impl FleetCore {
             }
             let (x, y) = input.position;
             let here = DriveWatch {
-                task: self.route_heads.get(&robot).map(|head| head.task),
+                task: self
+                    .route_heads
+                    .get(&robot)
+                    .map(|head| head.task)
+                    .or(input.reported_executing),
                 x,
                 y,
                 theta: input.theta,
@@ -377,6 +381,10 @@ impl FleetCore {
                     ]),
                 )
             }
+            (None, None, None) if !self.routes.contains_key(&robot) => (
+                "the robot drives work taken back after a fleet restart with no route kept for it and has not let it go past the drive-stall limit: it is held where it is and its drive is called off once it stands where it can set off — check the robot",
+                alarm_params([("limit_s", limit_s), ("variant", "restored".to_owned())]),
+            ),
             (None, None, None) => (
                 "the robot holds a move but has not moved past the drive-stall limit — check what stops it on site and in its alarms",
                 alarm_params([("limit_s", limit_s)]),

@@ -375,7 +375,9 @@ describe('alarmSentence', () => {
       expect(ring).toContain('R-1, R-2, R-3');
       expect(noWait).toContain('R-2');
       expect(noWait).toContain('30');
-      expect(new Set([plain, traffic, reserved, node, ring, noWait]).size).toBe(6);
+      const restored = alarmSentence(tOf(lng), 'robot_drive_stalled', { limit_s: '30', variant: 'restored' }, 'x');
+      expect(restored).toContain('30');
+      expect(new Set([plain, traffic, reserved, node, ring, noWait, restored]).size).toBe(7);
     }
     expect(alarmSentence(tOf('ko'), 'robot_drive_stalled', { ...stalled, variant: 'traffic' }, 'x')).toContain(
       '구역 Z-1',

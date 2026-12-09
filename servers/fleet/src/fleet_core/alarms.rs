@@ -425,6 +425,11 @@ impl FleetCore {
         let now = self.clock.sim_time_ms();
         self.clock_error_since
             .retain(|robot, _| inputs.iter().any(|i| i.robot_id == *robot));
+        self.unannounced_since.retain(|robot, _| {
+            inputs
+                .iter()
+                .any(|i| i.robot_id == *robot && i.handover.announce.is_none())
+        });
         let bound = self.bound_missions();
         self.readiness = inputs
             .iter()
@@ -436,6 +441,9 @@ impl FleetCore {
                     tolerance,
                 );
                 self.hold_clock_error(input.robot_id, &mut judged, now);
+                if judged.unannounced {
+                    self.unannounced_since.entry(input.robot_id).or_insert(now);
+                }
                 let expected = self.expected_payload(input, &bound);
                 if expected.is_none() || input.reported_load.is_none() {
                     judged.unjudged.push(crate::readiness::Input::Payload);

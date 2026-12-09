@@ -2372,6 +2372,10 @@ pub struct FleetCore {
     /// Per robot, the sim time its clock was first judged past the error
     /// tolerance in the run of frames that still are.
     clock_error_since: HashMap<Uuid, u64>,
+    /// Per robot, the sim time it was first seen booted and not yet announced
+    /// in the run of frames that still are (see
+    /// [`ANNOUNCE_GRACE_MS`](crate::readiness::ANNOUNCE_GRACE_MS)).
+    unannounced_since: HashMap<Uuid, u64>,
     /// The boot each dispatched task went out to: a robot that has booted since
     /// cannot hold it, so its loss is known without waiting out the claim
     /// window.

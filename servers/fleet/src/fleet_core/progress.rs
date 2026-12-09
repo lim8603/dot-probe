@@ -1,13 +1,12 @@
 //! Mission progress: reading task progress off state reports and robot events, and
 //! work a robot lost.
 
-use super::traffic::stands_still;
 use super::{
-    Alarm, AlarmCode, AlarmGrade, AlarmOrigin, AlarmRecovery, ChargeAssignment, EndReason,
-    EndedStop, FleetCore, HashMap, HashSet, InitIntent, Interrupt, InterruptIntent, LOST,
-    MissionId, ParkMove, ProbeEvent, ReclaimAction, ReclaimVerdict, ReportedAlarm, RobotFaultState,
-    RobotInput, RobotTaskEvent, TASK_MISMATCH_CODE, Task, TaskBinding, TaskId, TaskState, Uuid,
-    alarm_params, capability, drives_by_release,
+    Alarm, AlarmCode, AlarmGrade, AlarmOrigin, AlarmRecovery, ChargeAssignment, ChargeStage,
+    EndReason, EndedStop, FleetCore, HashMap, HashSet, InitIntent, Interrupt, InterruptIntent,
+    LOST, MissionId, ParkMove, ProbeEvent, ReclaimAction, ReclaimVerdict, ReportedAlarm,
+    RobotFaultState, RobotInput, RobotTaskEvent, TASK_MISMATCH_CODE, Task, TaskBinding, TaskId,
+    TaskState, Uuid, alarm_params, capability, drives_by_release,
 };
 
 impl FleetCore {
@@ -51,6 +50,20 @@ impl FleetCore {
                         EndReason::TaskFailed
                     };
                     self.failure_causes.insert(*task_id, cause);
+                }
+                // The charger's word that the charge is done comes with the
+                // frame that may show its last rise: watched first, a jump in
+                // it is no normal end.
+                if let RobotTaskEvent::TaskCompleted { task_id, .. } = event
+                    && self
+                        .charge_assignments
+                        .get(&input.robot_id)
+                        .is_some_and(|cycle| {
+                            cycle.charge_task == *task_id && cycle.stage == ChargeStage::Charging
+                        })
+                {
+                    let now = self.clock.sim_time_ms();
+                    self.watch_charge_progress(input.robot_id, input.battery, now);
                 }
                 self.apply_robot_event(event);
             }
@@ -372,7 +385,7 @@ impl FleetCore {
             // Let go only once it stands, at the end of what it was let on:
             // stopped by it on a link, it may face no way it can set off on.
             if routeless {
-                if self.routeless_moves.get(&robot) == Some(&task) && stands_still(input) {
+                if self.routeless_moves.get(&robot) == Some(&task) && self.may_turn_here(input) {
                     tracing::warn!(%robot, %task, "the robot drives the fleet's move with no route the fleet holds for it");
                     lost.push((robot, task));
                 } else {

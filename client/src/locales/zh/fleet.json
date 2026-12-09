@@ -379,6 +379,7 @@
       "sw_update_failed": "机器人的软件更新失败，已停在服务点 — 请在软件页面的更新记录中重新安装或取消本次更新",
       "sw_update_overdue": "机器人超过更新时限仍未收到 Solution 的结果，正在服务点等待 — 请检查软件页面的更新记录和主机代理",
       "robot_drive_stalled": "机器人持有移动任务但已超过 {{limit_s}} 秒未移动 — 请在现场和机器人报警中确认停止原因。机器人重新移动或任务结束后自动解除",
+      "robot_drive_stalled_restored": "调度系统重启后在没有保留路径的情况下接回的作业，机器人已超过 {{limit_s}} 秒未放下 — 已让其原地停住，待其停在可重新出发的位置时取消行驶并按新路径重新派发；请到现场检查机器人。机器人放下作业或作业结束后自动解除",
       "robot_drive_stalled_traffic": "机器人等待区域 {{zones}} 已超过 {{limit_s}} 秒 — {{holders}} 停在该区域。请移开该机器人或让其停留的任务。机器人重新移动后自动解除",
       "robot_drive_stalled_traffic_reserved": "机器人等待区域 {{zones}} 已超过 {{limit_s}} 秒 — 已获准进入该区域的另一台机器人尚未进入。请检查该机器人。机器人重新移动后自动解除",
       "robot_drive_stalled_traffic_lane": "机器人在节点 {{nodes}} 前已停留超过 {{limit_s}} 秒 — 从该节点开始的双向通道正被 {{holders}} 反向占用。请检查该机器人。机器人重新移动后自动解除",

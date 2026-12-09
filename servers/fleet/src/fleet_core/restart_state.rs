@@ -373,7 +373,7 @@ impl FleetCore {
                 let route = self
                     .route_heads
                     .get(&robot)
-                    .filter(|head| self.is_own_task(robot, head.task))
+                    .filter(|head| head.heard && self.is_own_task(robot, head.task))
                     .and_then(|head| Some((head.task, self.routes.get(&robot)?.clone())))
                     .or_else(|| {
                         self.restored_own_routes

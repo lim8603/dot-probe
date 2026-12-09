@@ -700,12 +700,7 @@ impl FleetCore {
             // before it stands. Which nodes those are only the robot
             // knows; it says how many, so all it could reach within as many are
             // held for it.
-            if route.is_none()
-                && !self.unheard_ways.contains_key(&robot)
-                && input.reported_executing.is_some_and(|task| {
-                    self.task_robot.get(&task) == Some(&robot) || self.is_own_task(robot, task)
-                })
-                && drives_by_release(input)
+            if self.drives_unheld_release(input)
                 && let (Some(next), Some(until)) = (input.route_next, input.released_until)
                 && until >= next
             {
@@ -1225,6 +1220,36 @@ impl FleetCore {
     pub(super) fn said_next(&self, input: &RobotInput) -> Option<usize> {
         let head = self.route_heads.get(&input.robot_id)?;
         said_next_for(input, head.task).filter(|_| head.heard)
+    }
+
+    /// Whether `input`'s robot drives a release of its live work or of the
+    /// fleet's own move on a route the fleet does not hold, as a restored
+    /// drive the ledger kept no route of: what it may still drive is known only
+    /// by how many nodes it says it holds. See ADR-051 Amendment 6.
+    pub(super) fn drives_unheld_release(&self, input: &RobotInput) -> bool {
+        let robot = input.robot_id;
+        !self.routes.contains_key(&robot)
+            && !self.unheard_ways.contains_key(&robot)
+            && input.reported_executing.is_some_and(|task| {
+                self.task_robot.get(&task) == Some(&robot) || self.is_own_task(robot, task)
+            })
+            && drives_by_release(input)
+            && input.released_until.is_some()
+    }
+
+    /// Whether the drive of `input`'s robot may be called off where it is: it
+    /// stands, at the end of what it was let drive or where it can set off
+    /// again, not partway through a turn. See ADR-106.
+    pub(super) fn may_turn_here(&self, input: &RobotInput) -> bool {
+        let at_release_end = input
+            .route_next
+            .zip(input.released_until)
+            .is_some_and(|(next, until)| next > until);
+        stands_still(input)
+            && (at_release_end
+                || self.world.as_ref().is_none_or(|world| {
+                    !world.starts(input).is_empty() && !world.turning_on_a_node(input)
+                }))
     }
 
     /// Store `route`, planned by the fleet where `robot_id` stands, as the one
