@@ -1517,6 +1517,7 @@ fn the_host_hears_a_task_taken_before_the_fleet_hears_its_answer() {
         tls: None,
         alarms: Mutex::new(FrameAlarms::default()),
         counters_sent: Mutex::new(None),
+        counters_turn: Arc::new(tokio::sync::Semaphore::new(1)),
         last_sent: Mutex::new(None),
         up: up_seen,
         fetch_wake: tokio::sync::watch::Sender::new(0),
@@ -1682,6 +1683,7 @@ fn seat_on(link: Link, feed: RobotFeed) -> Arc<Seat> {
         tls: None,
         alarms: Mutex::new(FrameAlarms::default()),
         counters_sent: Mutex::new(None),
+        counters_turn: Arc::new(tokio::sync::Semaphore::new(1)),
         last_sent: Mutex::new(None),
         up: up_seen,
         fetch_wake: tokio::sync::watch::Sender::new(0),
@@ -2223,6 +2225,7 @@ fn queued_seat(link: Link, process: &RobotProcess, room: usize) -> (Arc<Seat>, r
         tls: None,
         alarms: Mutex::new(FrameAlarms::default()),
         counters_sent: Mutex::new(None),
+        counters_turn: Arc::new(tokio::sync::Semaphore::new(1)),
         last_sent: Mutex::new(None),
         up: up_seen,
         fetch_wake: tokio::sync::watch::Sender::new(0),
@@ -2546,6 +2549,17 @@ fn ask_counters(
     robot_id: Uuid,
     command: Option<pb::counters_command::Command>,
 ) -> pb::CountersReply {
+    let request_id = send_counters(runtime, fleet, robot_id, command);
+    counters_reply(hearing, robot_id, &request_id)
+}
+
+/// Sends the robot `command` as the fleet does and returns its request id.
+fn send_counters(
+    runtime: &tokio::runtime::Runtime,
+    fleet: &rumqttc::AsyncClient,
+    robot_id: Uuid,
+    command: Option<pb::counters_command::Command>,
+) -> String {
     use prost::Message as _;
     let request_id = Uuid::new_v4().to_string();
     let msg = pb::CountersCommand {
@@ -2560,6 +2574,16 @@ fn ask_counters(
             msg.encode_to_vec(),
         ))
         .unwrap();
+    request_id
+}
+
+/// The reply to the counters command `request_id`, as `hearing` hears it.
+fn counters_reply(
+    hearing: &mpsc::Receiver<(String, Vec<u8>)>,
+    robot_id: Uuid,
+    request_id: &str,
+) -> pb::CountersReply {
+    use prost::Message as _;
     let reply_topic = probe_fleet_interface_conduit::counters_reply_topic(robot_id);
     // The reply is a message the broker delivers, which no robot time measures:
     // a wall clock bounds a reply that never comes.
@@ -2735,4 +2759,139 @@ fn a_robot_keeping_no_counters_says_it_does_not_carry_their_commands() {
         Some(chain_after(0, 0)),
     );
     assert_eq!(reply.outcome(), pb::CountersOutcome::Unsupported);
+}
+
+/// A store whose chain reads wait until the test lets them go, as a slow disk would.
+#[derive(Debug, Default)]
+struct SlowChain {
+    go: tokio::sync::Notify,
+}
+
+#[async_trait::async_trait]
+impl probe_recording::MaintenanceStore for SlowChain {
+    async fn upsert(
+        &self,
+        _: &[probe_recording::MaintenanceRecord],
+    ) -> Result<(), probe_recording::MaintenanceError> {
+        Ok(())
+    }
+
+    async fn chain_after(
+        &self,
+        _: u64,
+        _: usize,
+    ) -> Result<Vec<probe_recording::ChainRow>, probe_recording::MaintenanceError> {
+        self.go.notified().await;
+        Ok(Vec::new())
+    }
+}
+
+/// The robot carries out one counters command at a time: one that comes while
+/// another is under way is answered at once as failed, to be asked again, and the
+/// fleet's other commands go on being answered meanwhile.
+#[test]
+fn a_robot_carries_out_one_counters_command_at_a_time() {
+    use prost::Message as _;
+    let port = broker();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let robot_id = Uuid::new_v4();
+    let store = Arc::new(SlowChain::default());
+    let book = Arc::new(CounterBook::default());
+    let _writer = {
+        let _inside = runtime.enter();
+        crate::counters::spawn_reporting(
+            Arc::clone(&store) as Arc<dyn probe_recording::MaintenanceStore>,
+            Arc::clone(&book),
+            (
+                Duration::from_hours(1),
+                Some(crate::counters::Reporting {
+                    robot_id,
+                    every: Duration::from_hours(1),
+                }),
+            ),
+            |_| {},
+            || {},
+        )
+    };
+    let interrupt_ack = probe_fleet_interface_conduit::interrupt_ack_topic(robot_id);
+    let hearing = overhear(
+        &runtime,
+        port,
+        &[
+            &probe_fleet_interface_conduit::counters_reply_topic(robot_id),
+            &interrupt_ack,
+        ],
+    );
+    let _process = keeping_robot_on(
+        &runtime,
+        robot_id,
+        None,
+        port,
+        Keeps {
+            counters: Some(Arc::clone(&book)),
+            ..Keeps::default()
+        },
+    );
+    let fleet = fleet_client(&runtime, port);
+
+    let slow = send_counters(&runtime, &fleet, robot_id, Some(chain_after(0, 0)));
+    // The first command reaches the store before the second is sent: its reply
+    // would otherwise be the one refused.
+    std::thread::sleep(Duration::from_millis(300));
+    let refused = ask_counters(
+        &runtime,
+        &fleet,
+        &hearing,
+        robot_id,
+        Some(chain_after(0, 0)),
+    );
+    assert_eq!(refused.outcome(), pb::CountersOutcome::Failed);
+    assert!(refused.reason.contains("under way"), "{}", refused.reason);
+
+    let pause = pb::InterruptRequest {
+        request_id: Uuid::new_v4().to_string(),
+        kind: pb::InterruptKind::Pause.into(),
+        ..Default::default()
+    };
+    runtime
+        .block_on(fleet.publish(
+            probe_fleet_interface_conduit::interrupt_topic(robot_id),
+            rumqttc::QoS::AtLeastOnce,
+            false,
+            pause.encode_to_vec(),
+        ))
+        .unwrap();
+    // As for a counters reply, a wall clock bounds an answer that never comes.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let (topic, payload) = hearing
+            .recv_timeout(left)
+            .expect("the interrupt was answered while the counters command waited");
+        if topic == interrupt_ack
+            && pb::InterruptAck::decode(payload.as_slice())
+                .unwrap()
+                .request_id
+                == pause.request_id
+        {
+            break;
+        }
+    }
+
+    store.go.notify_one();
+    let done = counters_reply(&hearing, robot_id, &slow);
+    assert_eq!(done.outcome(), pb::CountersOutcome::Done);
+    store.go.notify_one();
+    let after = ask_counters(
+        &runtime,
+        &fleet,
+        &hearing,
+        robot_id,
+        Some(chain_after(0, 0)),
+    );
+    assert_eq!(
+        after.outcome(),
+        pb::CountersOutcome::Done,
+        "the next command is taken once the first is answered"
+    );
 }

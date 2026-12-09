@@ -601,7 +601,7 @@ fn start_broker(
     let router = probe_fleet_server::conduit_broker::router_config();
     let connections = rumqttd::ConnectionSettings {
         connection_timeout_ms: 10_000,
-        max_payload_size: 1024 * 1024,
+        max_payload_size: probe_fleet_interface_conduit::MAX_PACKET_BYTES,
         max_inflight_count: 100,
         auth: None,
         external_auth: None,

@@ -23,9 +23,13 @@ pub const COUNTERS_REPLY_TIMEOUT: Duration = Duration::from_secs(5);
 /// limit.
 pub const CHAIN_ROWS_PER_REPLY: usize = 128;
 
-/// The most bytes of chain rows a robot puts in one reply: half the fleet broker's
-/// largest payload, so a reply of rows heavier than expected still goes through.
-pub const CHAIN_REPLY_BYTES: usize = 512 * 1024;
+/// The most bytes a robot's reply to a chain request may encode to: one MQTT
+/// packet, less room for its topic and header.
+pub const CHAIN_REPLY_BYTES: usize = crate::MAX_PACKET_BYTES - PACKET_HEADROOM;
+
+/// What an MQTT packet takes beside its payload: the fixed header, the topic and
+/// the packet id, with room to spare.
+const PACKET_HEADROOM: usize = 4 * 1024;
 
 /// The wire form of `command`, sent as `request_id`.
 #[must_use]
@@ -118,9 +122,11 @@ fn rows_allowed(limit: u32) -> usize {
 
 /// The robot's reply to the chain request `request_id` with `limit`, from the
 /// rows after the asked number its store gave, oldest first (read with
-/// [`chain_fetch_limit`]). Rows are held back past the limit and past
-/// [`CHAIN_REPLY_BYTES`], and `more` says so; the first row always goes, however
-/// heavy, so a reader asking again after the last row it got always moves on.
+/// [`chain_fetch_limit`]). Rows are held back past the limit and past what one
+/// reply may encode to ([`CHAIN_REPLY_BYTES`]), and `more` says so.
+///
+/// A first row that alone is past it is answered as a failure naming it: sent, the
+/// reply would be refused on the wire, and the asker would hear nothing at all.
 #[must_use]
 pub fn chain_reply(
     request_id: String,
@@ -128,25 +134,33 @@ pub fn chain_reply(
     limit: u32,
 ) -> pb::CountersReply {
     let allowed = rows_allowed(limit);
-    let mut rows = Vec::with_capacity(fetched.len().min(allowed));
-    let mut bytes = 0;
-    let mut more = false;
-    for row in fetched {
-        let size = row.encoded_len();
-        if rows.len() == allowed || (!rows.is_empty() && bytes + size > CHAIN_REPLY_BYTES) {
-            more = true;
-            break;
-        }
-        bytes += size;
-        rows.push(row);
-    }
-    pb::CountersReply {
+    let mut reply = pb::CountersReply {
         request_id,
         outcome: pb::CountersOutcome::Done.into(),
         reason: String::new(),
-        rows,
-        more,
+        rows: Vec::with_capacity(fetched.len().min(allowed)),
+        more: true,
+    };
+    let mut bytes = reply.encoded_len();
+    for row in fetched {
+        // A repeated message field: its tag, its length, then the row.
+        let size = 1 + prost::length_delimiter_len(row.encoded_len()) + row.encoded_len();
+        if reply.rows.len() == allowed || bytes + size > CHAIN_REPLY_BYTES {
+            if reply.rows.is_empty() {
+                let reason = format!(
+                    "chain row {} encodes to {size} bytes, past the {CHAIN_REPLY_BYTES} a reply \
+                     may carry",
+                    row.seq
+                );
+                return failed_reply(reply.request_id, reason);
+            }
+            return reply;
+        }
+        bytes += size;
+        reply.rows.push(row);
     }
+    reply.more = false;
+    reply
 }
 
 /// A reply that the robot does not carry the command, or `reason` it cannot.
