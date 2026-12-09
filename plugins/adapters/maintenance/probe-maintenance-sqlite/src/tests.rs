@@ -208,13 +208,20 @@ async fn a_replaced_part_keeps_its_counts_and_the_new_one_starts_from_zero() {
         .commit_counters(&snapshot(&[], &[("brake", &[("cycles", 900.0)])]))
         .await
         .unwrap();
-    let head = store
-        .replace_part("brake", None, 2_000, |link| {
-            format!("replace {}", link.seq).into_bytes()
-        })
-        .await
-        .unwrap();
-    assert_eq!(head.seq, 1);
+    let row = MaintenanceStore::replace_part(
+        &store,
+        "brake",
+        None,
+        &ChainCommand::new("r-1", 2_000),
+        Box::new(|link| format!("replace {}", link.seq).into_bytes()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        (row.seq, row.kind.as_str(), row.at_ms),
+        (1, KIND_PART_REPLACED, 2_000)
+    );
+    assert_eq!(row.body, b"replace 1");
     let stored = store.load_counters().await.unwrap();
     assert!(
         stored.counters.parts[0].values.is_empty(),
@@ -286,10 +293,14 @@ async fn a_baseline_copies_the_values_and_clears_nothing() {
         ))
         .await
         .unwrap();
-    let head = store
-        .set_baseline(5_000, |_| b"baseline".to_vec())
-        .await
-        .unwrap();
+    let head = MaintenanceStore::set_baseline(
+        &store,
+        &ChainCommand::new("b-1", 5_000),
+        Box::new(|_| b"baseline".to_vec()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(head.kind, KIND_BASELINE);
     let stored = store.load_counters().await.unwrap().counters;
     assert!(close(value(&stored.robot, "odometer"), 1_500.0));
     let guard = store.conn.lock().unwrap();
@@ -616,5 +627,117 @@ async fn a_store_of_the_second_schema_takes_the_boot_record_and_stays_readable_b
     assert!(close(value(&stored.robot, "server_starts"), 7.0));
     assert_eq!(stored.pc_boot, None);
     drop(store);
-    assert_eq!(schema_marks(&db.path()), (3, 1), "schema 2 still reads it");
+    assert_eq!(schema_marks(&db.path()), (SCHEMA_VERSION, 1), "schema 2 still reads it");
+}
+
+/// A store a build before the commands' request ids wrote takes the table, holds
+/// no command, and stays readable by that build.
+#[tokio::test]
+async fn a_store_of_the_third_schema_takes_the_command_table_and_stays_readable_by_it() {
+    let db = TempDb::new("schema-3");
+    SqliteStore::open(db.path())
+        .unwrap()
+        .commit_counters(&snapshot(&[("server_starts", 7.0)], &[]))
+        .await
+        .unwrap();
+    {
+        let conn = Connection::open(db.path()).unwrap();
+        conn.execute_batch("DROP TABLE command").unwrap();
+    }
+    mark_schema(&db.path(), 3, 1);
+    let store = SqliteStore::open(db.path()).unwrap();
+    assert!(store.command_rows("r-1").await.unwrap().is_empty());
+    drop(store);
+    assert_eq!(
+        schema_marks(&db.path()),
+        (SCHEMA_VERSION, 1),
+        "schema 3 still reads it"
+    );
+}
+
+/// A command's rows are kept under its request id, the rows it made before the
+/// one written last included, and found by it; another id finds none.
+#[tokio::test]
+async fn a_command_keeps_its_rows_under_its_request_id() {
+    let store = SqliteStore::open_in_memory().unwrap();
+    store
+        .commit_counters(&snapshot(&[], &[("brake", &[("cycles", 900.0)])]))
+        .await
+        .unwrap();
+    let report = store
+        .append_report(1_000, Box::new(|_| b"last counts".to_vec()))
+        .await
+        .unwrap();
+    let replaced = MaintenanceStore::replace_part(
+        &store,
+        "brake",
+        Some("SN-2".to_owned()),
+        &ChainCommand::new("r-1", 2_000).since(report.seq),
+        Box::new(|_| b"replaced".to_vec()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        store.command_rows("r-1").await.unwrap(),
+        [report.clone(), replaced.clone()]
+    );
+    assert!(store.command_rows("r-2").await.unwrap().is_empty());
+
+    let baseline = MaintenanceStore::set_baseline(
+        &store,
+        &ChainCommand::new("b-1", 3_000),
+        Box::new(|_| b"baseline".to_vec()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(store.command_rows("b-1").await.unwrap(), [baseline]);
+    let current = store.load_counters().await.unwrap().counters;
+    assert_eq!(current.parts[0].part.serial.as_deref(), Some("SN-2"));
+}
+
+/// The same request id never writes twice: the second command adds no row and
+/// retires no part, so a part is not replaced again by a repeated request.
+#[tokio::test]
+async fn a_repeated_request_id_writes_nothing() {
+    let store = SqliteStore::open_in_memory().unwrap();
+    store
+        .commit_counters(&snapshot(&[], &[("brake", &[("cycles", 900.0)])]))
+        .await
+        .unwrap();
+    let command = ChainCommand::new("r-1", 2_000);
+    MaintenanceStore::replace_part(
+        &store,
+        "brake",
+        None,
+        &command,
+        Box::new(|_| b"replaced".to_vec()),
+    )
+    .await
+    .unwrap();
+    let again = MaintenanceStore::replace_part(
+        &store,
+        "brake",
+        None,
+        &command,
+        Box::new(|_| b"replaced again".to_vec()),
+    )
+    .await;
+    assert!(
+        matches!(again, Err(MaintenanceError::Store(_))),
+        "{again:?}"
+    );
+    assert_eq!(rows_after(&store, 0).await.len(), 1, "no second row");
+    let guard = store.conn.lock().unwrap();
+    let retired: i64 = guard
+        .query_row(
+            "SELECT COUNT(*) FROM part WHERE name = 'brake' AND retired_ms IS NOT NULL",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(retired, 1, "replaced once");
+}
+
+async fn rows_after(store: &SqliteStore, seq: u64) -> Vec<ChainRow> {
+    store.chain_after(seq, usize::MAX).await.unwrap()
 }

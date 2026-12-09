@@ -179,6 +179,42 @@ pub struct ChainRow {
     pub at_ms: u64,
 }
 
+/// A command that writes a row to the report chain: who asked, by the request's
+/// id, and when the robot carried it out. A store keeps the id with the rows the
+/// command made, so the same command sent again makes none and is answered with
+/// them. See ADR-091.
+///
+/// `#[non_exhaustive]`: construct via [`new`](Self::new).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ChainCommand {
+    /// The command's request id, unique per command.
+    pub request_id: String,
+    /// The robot's wall clock when it carried the command out, Unix ms; a record only.
+    pub at_ms: u64,
+    /// The first row the command made before the one the store writes now, such as
+    /// a report of what a replaced part counted to the end; `None` when it made none.
+    pub since: Option<u64>,
+}
+
+impl ChainCommand {
+    #[must_use]
+    pub fn new(request_id: impl Into<String>, at_ms: u64) -> Self {
+        Self {
+            request_id: request_id.into(),
+            at_ms,
+            since: None,
+        }
+    }
+
+    /// The command having made row `seq` already, before the one written now.
+    #[must_use]
+    pub fn since(mut self, seq: u64) -> Self {
+        self.since = Some(seq);
+        self
+    }
+}
+
 /// What a store held at start-up.
 ///
 /// `#[non_exhaustive]`: construct via [`new`](Self::new).
@@ -471,6 +507,51 @@ pub trait MaintenanceStore: Send + Sync {
     /// the backing store fails.
     async fn chain_after(&self, seq: u64, limit: usize) -> Result<Vec<ChainRow>, MaintenanceError> {
         let _ = (seq, limit);
+        Err(MaintenanceError::Unsupported)
+    }
+
+    /// Replaces the current part named `name` with a new one, `serial` if known, as
+    /// `command`: the old part keeps what it counted, the new one counts from zero,
+    /// and the replacement is a chain row whose body `body` builds. Returns the row.
+    ///
+    /// # Errors
+    /// [`MaintenanceError::Unsupported`] by default; [`MaintenanceError::Store`] if
+    /// the backing store fails, in which case the old part is still current and no
+    /// row is added.
+    async fn replace_part(
+        &self,
+        name: &str,
+        serial: Option<String>,
+        command: &ChainCommand,
+        body: Box<dyn FnOnce(ChainLink) -> Vec<u8> + Send>,
+    ) -> Result<ChainRow, MaintenanceError> {
+        let _ = (name, serial, command, body);
+        Err(MaintenanceError::Unsupported)
+    }
+
+    /// Makes the committed values the baseline as `command`: they are kept under a
+    /// chain row whose body `body` builds, and nothing is cleared. Returns the row.
+    ///
+    /// # Errors
+    /// [`MaintenanceError::Unsupported`] by default; [`MaintenanceError::Store`] if
+    /// the backing store fails, in which case no row is added.
+    async fn set_baseline(
+        &self,
+        command: &ChainCommand,
+        body: Box<dyn FnOnce(ChainLink) -> Vec<u8> + Send>,
+    ) -> Result<ChainRow, MaintenanceError> {
+        let _ = (command, body);
+        Err(MaintenanceError::Unsupported)
+    }
+
+    /// The rows the command `request_id` made, oldest first; empty when no command
+    /// of that id was carried out.
+    ///
+    /// # Errors
+    /// [`MaintenanceError::Unsupported`] by default; [`MaintenanceError::Store`] if
+    /// the backing store fails.
+    async fn command_rows(&self, request_id: &str) -> Result<Vec<ChainRow>, MaintenanceError> {
+        let _ = request_id;
         Err(MaintenanceError::Unsupported)
     }
 }
