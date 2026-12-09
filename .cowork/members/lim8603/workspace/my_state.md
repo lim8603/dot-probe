@@ -46,3 +46,5 @@
 - [session_2026-12-09_001.md](session_logs/session_2026-12-09_001.md) (#543) — TASK-260 신설(TASK-244 §6.7 A) · S1 안전(경로 번호 한 규칙 `said_next_for` · PIO · 문 = 부팅 신고) · REQ-177 → 리뷰 002(분리가 만든 결함 0 · 지적 아홉 배치) · 단계 번호 다시 매김 · S2(재시작 때 경로 없는 주행 = 다시 보냄) · **CON-004 개정**(로거 위임 · 운영 로봇 MCAP 최소선 · ADR-006 Am.3)
 - [session_2026-12-08_005.md](session_logs/session_2026-12-08_005.md) (#542) — Pulse 004 merge · **TASK-244 Done**(관제 코어 → 단위 24 파일 · 시험 584 이동 · 동작 불변 · Sage 001 지적 0) · S3 조사 = §6.7
 - [session_2026-12-08_001.md](session_logs/session_2026-12-08_001.md) (#538) — B167 해소(차단기 알람 · 해제 입구 · 실제 스택 PASS) · 리뷰 007 R4 시험 · Sage REQ-174 · 175 · 감사 003 R1 고침 · TASK-259 S0 · TASK-207 S6 Done
+
+- 〔#545 · 2026-12-09〕 TASK-260 Done(S1 – S7 · 리뷰 002 – 005 · 남은 넷 = TASK-261) · TASK-207 S9 Done · 조각 번호 = 번호만(H11 · 25 Task) · 다음 = REQ-181 처리 → TASK-207 S10. 세션 로그 = session_2026-12-09_003.md.
