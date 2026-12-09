@@ -451,16 +451,24 @@ fn a_restart_takes_back_the_route_the_robot_drives() {
 /// longer knows, and its route index and release point into that one. Read
 /// into a route planned anew they would hold the wrong nodes, so the drive
 /// is called off and goes out again on a route the robot is sent, to the
-/// same robot.
+/// same robot. It is called off once the robot stands, at the end of its
+/// release, never while it drives, which would stop it on a link.
 #[test]
 fn a_drive_restored_with_no_route_recorded_goes_out_again() {
     let robot = Uuid::new_v4();
     let (mut core, task, _) = restarted_while_driving(robot);
     core.find_task_mut(task).unwrap().record_route(Vec::new());
-    let mut on_the_way = handed_over(driving(robot, 5.0, task), ROUTE_WINDOW_CONTRACT, &[]);
-    on_the_way.route_next = Some(1);
-    on_the_way.released_until = Some(1);
-    on_the_way.reported_executing = Some(task);
+    let mut driving_on = handed_over(driving(robot, 5.0, task), ROUTE_WINDOW_CONTRACT, &[]);
+    driving_on.route_next = Some(1);
+    driving_on.released_until = Some(1);
+    driving_on.reported_executing = Some(task);
+    driving_on.drive.speed = 1.0;
+    let moving = core.begin_tick(std::slice::from_ref(&driving_on));
+    core.finish_tick();
+    assert!(!cancels(&moving, robot), "not called off on a link");
+
+    let mut on_the_way = driving_on.clone();
+    on_the_way.drive.speed = 0.0;
     let decision = core.begin_tick(std::slice::from_ref(&on_the_way));
     core.finish_tick();
     assert!(core.route_of(robot).is_none(), "{:?}", core.route_of(robot));
@@ -509,6 +517,52 @@ fn a_drive_restored_with_no_route_recorded_goes_out_again() {
         .find(|d| d.task_uuid == task)
         .expect("the drive goes out again");
     assert_eq!(dispatch.robot_id, robot);
+}
+
+/// A restored drive with no route recorded holds, until it stands, every
+/// node it could reach within the release it says it holds: which nodes
+/// those are only the robot knows.
+#[test]
+fn a_drive_restored_with_no_route_recorded_holds_what_its_release_may_reach() {
+    let robot = Uuid::new_v4();
+    let (mut core, task, _) = restarted_while_driving(robot);
+    core.find_task_mut(task).unwrap().record_route(Vec::new());
+    let mut on_the_way = handed_over(driving(robot, 5.0, task), ROUTE_WINDOW_CONTRACT, &[]);
+    on_the_way.route_next = Some(1);
+    on_the_way.released_until = Some(2);
+    on_the_way.reported_executing = Some(task);
+    on_the_way.drive.speed = 1.0;
+    core.begin_tick(std::slice::from_ref(&on_the_way));
+    core.finish_tick();
+    core.read_spots(std::slice::from_ref(&on_the_way));
+    let holds = core.node_holds(std::slice::from_ref(&on_the_way), &HashMap::new());
+    for node in ["M", "B"] {
+        assert!(
+            holds.nodes.get(node).is_some_and(|h| h.contains(&robot)),
+            "{node} held"
+        );
+    }
+}
+
+/// A robot that drives the whole route it is sent is routed where it stands
+/// when the ledger kept no route; it still drives the route it was sent, so
+/// the index it reports points into that one and is not read into the new.
+#[test]
+fn a_route_planned_anew_on_restore_does_not_take_the_robots_old_index() {
+    let robot = Uuid::new_v4();
+    let (mut core, task, _) = restarted_while_driving(robot);
+    core.find_task_mut(task).unwrap().record_route(Vec::new());
+    let mut on_the_way = handed_over(driving(robot, 5.0, task), ROUTE_WINDOW_CONTRACT - 1, &[]);
+    on_the_way.route_next = Some(1);
+    on_the_way.reported_executing = Some(task);
+    core.begin_tick(std::slice::from_ref(&on_the_way));
+    core.finish_tick();
+    assert!(core.route_of(robot).is_some(), "routed where it stands");
+    assert_eq!(core.said_next(&on_the_way), None);
+    assert!(!matches!(
+        core.route_progress(&on_the_way),
+        Some(super::super::RouteProgress::Next(_))
+    ));
 }
 
 /// A robot not yet let drive onto a switched-off link is let drive no

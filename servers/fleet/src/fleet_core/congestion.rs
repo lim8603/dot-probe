@@ -208,7 +208,8 @@ impl FleetCore {
                 .get(&robot)
                 .map(|places| places.body.as_slice())
                 .unwrap_or_default();
-            if input.drive.speed.abs() < STANDING_MPS {
+            let standing = input.drive.speed.abs() < STANDING_MPS;
+            if standing {
                 // Stood this long, it is likely to stand as long again.
                 let stood = self
                     .drive_watch
@@ -263,14 +264,15 @@ impl FleetCore {
             // The nodes it has yet to reach: the one it drives to and on. Where
             // its word does not say, from the node of the route it stands at,
             // or the whole route. One standing on the node it drives from
-            // already adds to it.
+            // already adds to it; one moving through it adds nothing there.
             if let Some(route) = self.routes.get(&robot) {
                 let next = self.said_next(input).unwrap_or_else(|| {
                     node.and_then(|at| route.iter().position(|n| n == at))
                         .unwrap_or(0)
                 });
-                let here =
-                    usize::from(node.is_some() && route.get(next).map(String::as_str) == node);
+                let here = usize::from(
+                    standing && node.is_some() && route.get(next).map(String::as_str) == node,
+                );
                 for node in route.iter().skip(next + here) {
                     tally.node(node, weights.bound_ms);
                 }
@@ -637,6 +639,17 @@ mod tests {
                 .nodes),
             "M counted once, as standing"
         );
+
+        // Moving through M, it adds nothing standing there: M is a node it is
+        // bound for like the rest.
+        let mut moving = routed.clone();
+        moving.drive.speed = 1.0;
+        let world = core.world.as_ref().expect("a world");
+        let reading = core.read_the_way(world, std::slice::from_ref(&moving), 0);
+        let bound: Vec<&str> = reading.ms.nodes.iter().map(|(n, _)| n.as_str()).collect();
+        assert!(!bound.contains(&"A"), "{bound:?}");
+        assert!(bound.contains(&"M"), "{bound:?}");
+        assert!(bound.contains(&"B"), "{bound:?}");
     }
 
     /// Each robot adds to the nodes its route has yet to pass, and no place

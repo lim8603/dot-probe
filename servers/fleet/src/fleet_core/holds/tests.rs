@@ -1514,9 +1514,10 @@ fn unreadable_orders_stand_until_the_last_is_settled() {
 
 /// A robot driving a move of the fleet's own by releases, the fleet holding
 /// no route for it, is not routed again where it stands: it drives the route
-/// it was sent, and its release points into that one. A whole tick left with
-/// no route, the move is sent again under a new id, routed afresh: left as it
-/// was, it would stand at the end of what it was let on with no stall raised.
+/// it was sent, and its release points into that one. Standing a whole tick
+/// with no route, the move is sent again under a new id, routed afresh, once
+/// the robot has let the old one go: left as it was, it would stand at the
+/// end of what it was let on with no stall raised.
 #[test]
 fn a_move_driven_with_no_route_held_is_sent_again() {
     let mut core = core_with_world();
@@ -1546,11 +1547,34 @@ fn a_move_driven_with_no_route_held_is_sent_again() {
     );
     assert!(!first.iter().any(|d| d.robot_id == robot), "{first:?}");
 
-    // Seen with no route on two ticks running, it is sent again.
-    let mut sent = tick(&mut core, std::slice::from_ref(&driving)).dispatches;
-    sent.extend(tick(&mut core, std::slice::from_ref(&driving)).dispatches);
+    // Driving on, it is left to the end of what it was let on: let go on a
+    // link, it would stop there.
+    let mut moving = driving.clone();
+    moving.drive.speed = 1.0;
+    for _ in 0..3 {
+        tick(&mut core, std::slice::from_ref(&moving));
+    }
+    assert_eq!(core.wait_moves[&robot].task, task, "not while it drives");
+
+    // Standing with no route on two ticks running, it is let go under a new
+    // id, sent only once the robot no longer drives the old one: it would
+    // refuse a second drive.
+    let mut held_back = tick(&mut core, std::slice::from_ref(&driving)).dispatches;
+    held_back.extend(tick(&mut core, std::slice::from_ref(&driving)).dispatches);
     let again = core.wait_moves[&robot].task;
     assert_ne!(again, task, "sent again under a new id");
+    assert!(
+        !held_back.iter().any(|d| d.robot_id == robot),
+        "{held_back:?}"
+    );
+    let let_go = RobotInput {
+        reported_task: None,
+        reported_executing: None,
+        route_next: None,
+        released_until: None,
+        ..driving
+    };
+    let sent = tick(&mut core, std::slice::from_ref(&let_go)).dispatches;
     assert!(
         sent.iter()
             .any(|d| d.robot_id == robot && d.task_uuid == again),

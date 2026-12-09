@@ -689,6 +689,7 @@ fn frame_inputs(
                     task,
                     from: [at.0, at.1],
                     past_first: true,
+                    heard: true,
                 },
             );
             if let Some(task) = work {

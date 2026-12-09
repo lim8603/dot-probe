@@ -1,6 +1,7 @@
 //! Traffic: whose turn it is at a zone or a node, how far each robot's release
 //! grows, and resending what a robot did not hear.
 
+use super::congestion::STANDING_MPS;
 use super::{
     BTreeSet, ChargeStage, Cow, FleetCore, HOLD_RESEND_EVERY_MS, HashMap, HashSet, Held, Interrupt,
     InterruptIntent, Lap, LinkShape, NodeHolds, NodeWait, Phase, ProbeEvent, ROUTE_WINDOW_CONTRACT,
@@ -693,6 +694,36 @@ impl FleetCore {
             if range.is_none() && at.is_none() {
                 holds.take_links_under(&spot, robot, world);
             }
+            // A robot driving a release of its live work or of the fleet's own
+            // move on a route the fleet does not hold, as a restored drive the
+            // ledger kept no route of, drives on to the end of that release
+            // before it stands. Which nodes those are only the robot
+            // knows; it says how many, so all it could reach within as many are
+            // held for it.
+            if route.is_none()
+                && !self.unheard_ways.contains_key(&robot)
+                && input.reported_executing.is_some_and(|task| {
+                    self.task_robot.get(&task) == Some(&robot) || self.is_own_task(robot, task)
+                })
+                && drives_by_release(input)
+                && let (Some(next), Some(until)) = (input.route_next, input.released_until)
+                && until >= next
+            {
+                let reach = world.on_link_m();
+                let (starts, depth): (Vec<String>, usize) = match at {
+                    Some(node) => (vec![node.to_owned()], until - next + 1),
+                    None => (
+                        world
+                            .links_of(&spot)
+                            .iter()
+                            .filter(|by| by.enabled && by.gap <= reach)
+                            .flat_map(|by| [by.link.0.clone(), by.link.1.clone()])
+                            .collect(),
+                        until - next,
+                    ),
+                };
+                holds.take_reach(&starts, depth, robot, world);
+            }
         }
         holds
     }
@@ -1001,7 +1032,12 @@ impl FleetCore {
             if self.releases.contains_key(&input.robot_id) || !drives_by_release(input) {
                 continue;
             }
-            let Some(task) = self.route_heads.get(&input.robot_id).map(|head| head.task) else {
+            let Some(task) = self
+                .route_heads
+                .get(&input.robot_id)
+                .filter(|head| head.heard)
+                .map(|head| head.task)
+            else {
                 continue;
             };
             let Some(held) = input
@@ -1188,7 +1224,23 @@ impl FleetCore {
     /// its own word (see [`said_next_for`]); `None` for a robot with no route.
     pub(super) fn said_next(&self, input: &RobotInput) -> Option<usize> {
         let head = self.route_heads.get(&input.robot_id)?;
-        said_next_for(input, head.task)
+        said_next_for(input, head.task).filter(|_| head.heard)
+    }
+
+    /// Store `route`, planned by the fleet where `robot_id` stands, as the one
+    /// it drives for `task` while it drives another it was sent: its reported
+    /// index and release are not read into this one (see `RouteHead::heard`).
+    pub(super) fn take_unheard_route(
+        &mut self,
+        robot_id: Uuid,
+        task: Uuid,
+        route: Vec<String>,
+        from: (f64, f64),
+    ) {
+        self.take_route(robot_id, task, route, from);
+        if let Some(head) = self.route_heads.get_mut(&robot_id) {
+            head.heard = false;
+        }
     }
 
     /// Store `route` as the one `robot_id` drives for `task`, given to it where
@@ -1212,6 +1264,7 @@ impl FleetCore {
                 task,
                 from: [from.0, from.1],
                 past_first: false,
+                heard: true,
             },
         );
     }
@@ -1229,7 +1282,7 @@ impl FleetCore {
         let Some(head) = self.route_heads.get_mut(&input.robot_id) else {
             return Some(RouteProgress::Unsaid { approaching: false });
         };
-        if let Some(next) = said_next_for(input, head.task) {
+        if let Some(next) = said_next_for(input, head.task).filter(|_| head.heard) {
             return Some(RouteProgress::Next(next));
         }
         if !head.past_first {
@@ -1316,6 +1369,11 @@ pub(super) fn said_next_for(input: &RobotInput, task: Uuid) -> Option<usize> {
     input
         .route_next
         .filter(|_| input.reported_executing == Some(task))
+}
+
+/// Whether `input`'s robot stands still: slower than [`STANDING_MPS`].
+pub(super) fn stands_still(input: &RobotInput) -> bool {
+    input.drive.speed.abs() < STANDING_MPS
 }
 
 /// Whether `input`'s robot drives a route only as far as released

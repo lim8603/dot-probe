@@ -112,6 +112,16 @@ impl FleetCore {
         Ok(interrupts)
     }
 
+    /// Whether the fleet's move `task` may be sent to `robot` now: it reports
+    /// no other task. A robot still driving another refuses a second drive, and
+    /// a move of the fleet's own it refuses is given up for good.
+    pub(super) fn free_for_own_move(robot: Uuid, task: Uuid, inputs: &[RobotInput]) -> bool {
+        inputs
+            .iter()
+            .find(|i| i.robot_id == robot)
+            .is_none_or(|i| i.reported_executing.is_none_or(|running| running == task))
+    }
+
     /// `robot`'s park move or wait move driven as `task`, if it is one.
     pub(super) fn own_move(&self, robot: Uuid, task: Uuid) -> Option<&ParkMove> {
         [&self.park_moves, &self.wait_moves]

@@ -1,6 +1,7 @@
 //! Mission progress: reading task progress off state reports and robot events, and
 //! work a robot lost.
 
+use super::traffic::stands_still;
 use super::{
     Alarm, AlarmCode, AlarmGrade, AlarmOrigin, AlarmRecovery, ChargeAssignment, EndReason,
     EndedStop, FleetCore, HashMap, HashSet, InitIntent, Interrupt, InterruptIntent, LOST,
@@ -368,8 +369,10 @@ impl FleetCore {
             };
             let routeless =
                 sends_routeless_move_again(input, task) && !self.routes.contains_key(&robot);
+            // Let go only once it stands, at the end of what it was let on:
+            // stopped by it on a link, it may face no way it can set off on.
             if routeless {
-                if self.routeless_moves.get(&robot) == Some(&task) {
+                if self.routeless_moves.get(&robot) == Some(&task) && stands_still(input) {
                     tracing::warn!(%robot, %task, "the robot drives the fleet's move with no route the fleet holds for it");
                     lost.push((robot, task));
                 } else {

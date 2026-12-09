@@ -347,7 +347,9 @@ impl FleetCore {
         let mut send: Vec<(Uuid, ParkMove)> = self
             .rejoin_moves
             .iter()
-            .filter(|(_, rejoin)| !rejoin.accepted)
+            .filter(|(robot, rejoin)| {
+                !rejoin.accepted && Self::free_for_own_move(**robot, rejoin.task, inputs)
+            })
             .map(|(robot, rejoin)| (*robot, rejoin.clone()))
             .collect();
         send.sort_unstable_by_key(|(robot, _)| *robot);

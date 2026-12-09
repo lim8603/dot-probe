@@ -2,6 +2,7 @@
 //! a robot refuses it.
 
 use super::progress::sends_routeless_move_again;
+use super::traffic::stands_still;
 use super::{
     Alarm, AlarmCode, AlarmGrade, AlarmOrigin, AlarmRecovery, Allocation, AllocationContext,
     BTreeMap, BTreeSet, ChargeStage, DISPATCH_REFUSED_CODE, DispatchIntent, EquipmentStep,
@@ -117,6 +118,12 @@ impl FleetCore {
                         && !work
                         && sends_routeless_move_again(input, task_uuid)
                         && !at_end(planned) => {}
+                // Not on a link: one stopped there by a cancel may face no way
+                // it can set off on. It drives on to the end of its release,
+                // holding what that may reach meanwhile, and is called off once
+                // it stands. See ADR-106.
+                Ok(ref planned)
+                    if sent_again && work && !at_end(planned) && !stands_still(input) => {}
                 Ok(ref planned) if sent_again && work && !at_end(planned) => {
                     tracing::warn!(robot = %robot_id, task = %task_uuid, "a restored drive with no route kept is called off to go out again on a route the robot is sent");
                     self.reroute_cancels.insert(task_uuid, BTreeSet::new());
@@ -127,7 +134,11 @@ impl FleetCore {
                 }
                 Ok(route) => {
                     tracing::info!(robot = %robot_id, task = %task_uuid, "route taken back for a robot driving restored work");
-                    self.take_route(robot_id, task_uuid, route, input.position);
+                    if kept {
+                        self.take_route(robot_id, task_uuid, route, input.position);
+                    } else {
+                        self.take_unheard_route(robot_id, task_uuid, route, input.position);
+                    }
                     let (x, y) = input.position;
                     let progress = self.route_progress(input);
                     let zone_ahead = match (self.world.as_ref(), self.routes.get(&robot_id)) {
@@ -229,7 +240,11 @@ impl FleetCore {
                 Some(Ok(spec)) => spec,
             };
             if let Some(pio) = self.pio_missing(allocation, inputs) {
-                held.unequipped.push((allocation.task_id, pio));
+                // Not yet announced, it may well carry the module: offered
+                // again next tick, with no alarm for what it has not said.
+                if !self.unannounced(allocation.robot_id) {
+                    held.unequipped.push((allocation.task_id, pio));
+                }
                 continue;
             }
             // The route is stored for per-hop gating and its waypoints ride on the spec.

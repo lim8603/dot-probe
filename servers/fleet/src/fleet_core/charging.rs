@@ -895,6 +895,12 @@ impl FleetCore {
         }
     }
 
+    /// Whether `robot` booted and has not yet announced what it has fitted
+    /// (see [`Readiness::unannounced`](crate::readiness::Readiness)).
+    pub(super) fn unannounced(&self, robot: Uuid) -> bool {
+        self.readiness.get(&robot).is_some_and(|r| r.unannounced)
+    }
+
     /// The capabilities `input`'s robot can be given work by: its roster, less the
     /// fitted ones its boot did not announce. A robot not yet judged keeps its
     /// roster. See ADR-088.

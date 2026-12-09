@@ -157,6 +157,10 @@ pub struct Readiness {
     pub missing: Vec<String>,
     /// The items there was no input to judge it on.
     pub unjudged: Vec<Input>,
+    /// A robot that announces itself has booted and not yet announced this
+    /// boot: what it has fitted is not known yet, so none of it is counted on.
+    /// One that never announces, an older robot, is taken at its roster.
+    pub unannounced: bool,
     /// Its latest frame's clock, when the frame carries one.
     pub clock: Option<ClockFrame>,
     /// The robot's and the fleet host's UTC offsets (s east) when they differ.
@@ -172,12 +176,18 @@ impl Readiness {
         self.unready.is_empty()
     }
 
-    /// The robot's roster capabilities without the fitted ones it lacks.
+    /// The robot's roster capabilities without the fitted ones it lacks, or
+    /// without any fitted one while it has not announced what it fitted.
     #[must_use]
     pub fn capabilities(&self, roster: &Capabilities) -> Capabilities {
         let mut fitted = roster.clone();
         for id in &self.missing {
             fitted.remove(id);
+        }
+        if self.unannounced {
+            for id in FITTED {
+                fitted.remove(id);
+            }
         }
         fitted
     }
@@ -208,6 +218,7 @@ pub fn judge(
         readiness
             .unjudged
             .extend([Input::Contract, Input::Capabilities]);
+        readiness.unannounced = handover.report.boot_id.is_some();
     }
     let report = &handover.report;
     if let (Some(fleet), Some(slot)) = (layout, &report.layout_active) {

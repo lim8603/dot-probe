@@ -269,8 +269,8 @@ impl FleetCore {
         }
         let from = input.position;
         let route = self.routes.get(&input.robot_id);
-        let along_link = input
-            .route_next
+        let said_next = self.said_next(input);
+        let along_link = said_next
             .and_then(|next| {
                 let route = route?;
                 world
@@ -286,8 +286,7 @@ impl FleetCore {
             });
         let (dx, dy) = along_link
             .or_else(|| {
-                input
-                    .route_next
+                said_next
                     .and_then(|next| route?.get(next))
                     .and_then(|id| world.graph.get_node(id))
                     .map(|n| (n.position.x - from.0, n.position.y - from.1))

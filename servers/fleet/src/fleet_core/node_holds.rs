@@ -747,6 +747,33 @@ impl NodeHolds {
         }
     }
 
+    /// Takes for `robot` every node it could reach within `depth` links on from
+    /// `starts`, and those links: what a robot may drive whose way the fleet
+    /// does not know, taken whole so that none of it is given to another.
+    pub(super) fn take_reach(
+        &mut self,
+        starts: &[String],
+        depth: usize,
+        robot: Uuid,
+        world: &WorldContext,
+    ) {
+        let mut frontier: Vec<String> = starts.to_vec();
+        let mut seen: BTreeSet<String> = frontier.iter().cloned().collect();
+        for _ in 0..depth {
+            let mut next = Vec::new();
+            for from in &frontier {
+                for link in world.graph.links().iter().filter(|l| l.from == *from) {
+                    self.take(&link.to, robot);
+                    self.take_link(&link.from, &link.to, robot);
+                    if seen.insert(link.to.clone()) {
+                        next.push(link.to.clone());
+                    }
+                }
+            }
+            frontier = next;
+        }
+    }
+
     /// Takes for `robot` the nodes of `route` from `from` to `to`, the links
     /// between them, and the lanes their links lead onto.
     pub(super) fn take_route(

@@ -44,7 +44,9 @@ impl FleetCore {
         let mut resend: Vec<(Uuid, ParkMove)> = self
             .park_moves
             .iter()
-            .filter(|(_, park)| !park.accepted)
+            .filter(|(robot, park)| {
+                !park.accepted && Self::free_for_own_move(**robot, park.task, inputs)
+            })
             .map(|(robot, park)| (*robot, park.clone()))
             .collect();
         resend.sort_unstable_by_key(|(robot, _)| *robot);
@@ -194,7 +196,9 @@ impl FleetCore {
         let mut resend: Vec<(Uuid, ParkMove)> = self
             .wait_moves
             .iter()
-            .filter(|(_, wait)| !wait.accepted)
+            .filter(|(robot, wait)| {
+                !wait.accepted && Self::free_for_own_move(**robot, wait.task, inputs)
+            })
             .map(|(robot, wait)| (*robot, wait.clone()))
             .collect();
         resend.sort_unstable_by_key(|(robot, _)| *robot);

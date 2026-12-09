@@ -802,7 +802,8 @@ fn a_bound_robot_without_the_ports_pio_module_is_not_sent_the_pick() {
 
 /// The bound robot's roster is not its word: one whose roster lists the PIO
 /// module but whose boot did not announce it fitted is held from the pick
-/// like one without it, and is sent once it announces the module. See ADR-088.
+/// like one without it, and is sent once it announces the module. One that
+/// booted and has not announced yet is held too, with no alarm. See ADR-088.
 #[test]
 fn a_bound_robot_that_did_not_announce_the_ports_pio_module_is_not_sent_the_pick() {
     use probe_fleet_interface::CONTRACT_VERSION;
@@ -815,9 +816,16 @@ fn a_bound_robot_that_did_not_announce_the_ports_pio_module_is_not_sent_the_pick
 
     let contact = equipment_port(ProtocolExecutor::Robot).node_id;
     core.reserve_world(world_with_the_body(&contact));
-    let next = core.begin_tick(&[said(&[capability::LOAD_HANDLING])]);
+    // Booted and not yet announced: what it carries is not known yet.
+    let booted = on_boot(rf_loader(robot, 20.0), "b1", Some("b1"));
+    let early = core.begin_tick(&[booted]);
     core.finish_tick();
     assert!(!core.world_reserved());
+    assert!(early.dispatches.is_empty(), "{early:?}");
+    assert!(!alarm_up(&core), "no alarm before it announced");
+
+    let next = core.begin_tick(&[said(&[capability::LOAD_HANDLING])]);
+    core.finish_tick();
     assert!(next.dispatches.is_empty(), "{next:?}");
     assert!(alarm_up(&core));
 

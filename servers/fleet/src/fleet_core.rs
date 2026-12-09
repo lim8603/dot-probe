@@ -567,6 +567,11 @@ struct RouteHead {
     /// off the straight way to it by more than [`APPROACH_SLACK_M`]. Once seen, it
     /// stays so for the route.
     past_first: bool,
+    /// Whether this is the route the robot was sent. One the fleet planned
+    /// afresh for a restored drive the ledger kept no route of is not: the
+    /// robot drives the route it was sent, and the index and release it
+    /// reports point into that one, so they are not read into this.
+    heard: bool,
 }
 
 /// How far past a node's arrival radius a robot still stands at the node, in
