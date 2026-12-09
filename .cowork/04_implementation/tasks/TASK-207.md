@@ -243,3 +243,14 @@ message RobotAnnounce {
 **⑥ 관제 최소 배선 (Pulse · 컴파일까지)** — conduit 어댑터 셋(hub · MQTT · gRPC)의 `send_counters` 구현과 `counters_reply` 분기 · `RobotAnnounce` 변환. 관제 `ServerCommand` · `FleetService` rpc · 온라인 판정으로 「로봇 연결 없음」을 곧바로 답하는 쪽 · Solution pull 이 빈 구간을 채우는 쪽 = Forge(TASK-260 뒤).
 
 **Forge 에게 묻는 것 — 하나**: 포트 `RobotAnnounce` 에 칸을 더하면 구조체 리터럴이 있는 `servers/fleet/src/fleet_core/tests.rs` · `wait_bench.rs` 의 두 곳이 컴파일되지 않는다. 권고 = 두 곳에 `software_features: Vec::new(),` 한 줄씩만 Pulse 가 더한다(merge 충돌 위험은 한 줄 · 다른 `fleet_core` 는 건드리지 않음). 대안 = 칸을 포트에 두지 않고 어댑터가 announce 에서 기능을 기억해 스스로 `Unsupported` 로 답하는 것인데, 관제 코어가 announce 로 기능을 가르는 선례(`contract_version` 다섯 곳)와 갈라지므로 권하지 않는다.
+
+> Forge 확인(#545 메일) = 초안 그대로 · 묻은 것 = 예(`fleet_core` 리터럴 두 곳에 한 줄씩).
+
+**S5b 로봇 쪽 결과 (Pulse #546 · 브랜치 `pulse/task207-s5b-robot-commands`)**
+- 계약 = 초안 그대로(`rpc Counters` · `CountersCommand` · `ChainAfter` · `CountersReply` · `CountersOutcome` · `RobotAnnounce.software_features = 10` · 잎 `counters_cmd` · `counters_reply`).
+- 포트 = `CountersCommand` · `CountersAnswer` · `CountersReceipt`(`DispatchReceipt` 와 같은 내부를 제네릭으로 나눠 씀 · 공개 API 그대로) · `send_counters` 기본 = 곧바로 `Unsupported` · `RobotAnnounce::carries(feature)` · `handover::features::COUNTERS_CHAIN_AFTER`. `CountersCommand` 는 `non_exhaustive` 를 두지 않았다 — 명령이 늘면 작업공간의 모든 `match` 가 컴파일 오류로 알린다.
+- conduit = 새 모듈 `counters_cmd.rs`(변환 · 줄 상한 `chain_reply` · 답 대기 `CountersReplies`) · 어댑터 셋(hub · MQTT · gRPC) `send_counters` · 시험용 로봇 둘(`with_counters_chain`)이 사슬을 가지면 기능을 알리고 답한다.
+- 저장소 = `MaintenanceStore::chain_after(seq, limit)` — 상한을 더했다(몇 년 치 사슬을 통째로 읽지 않게 · SQL `LIMIT`). 호출처 = 로봇 `read_head`(1 줄) · 시험.
+- 로봇 = `CounterBook::chain()`(보고 기록기가 시작될 때 저장소를 한 번 넣음 → 조립부 배선 변경 없음) · 접속마다 announce 에 기능 이름(사슬이 있을 때만) · `counters_cmd` 를 받은 순서 태스크 밖의 별도 태스크로 처리 · 사슬 없음 · 모르는 명령 = `UNSUPPORTED` · 저장소 실패 = `FAILED` + 경고 로그.
+- 관제 = `RobotAnnounce` 리터럴 여섯 곳에 `software_features: Vec::new()` 만(그중 `fleet_core` 두 곳 = Forge 허락) · 관제 쪽 관문 · `ServerCommand` · rpc 는 없음(Forge 몫).
+- 시험(빨간 것부터): 로봇 2 — 사슬을 가진 로봇이 기능을 알리고 빈 구간 요청에 저장된 그대로(본문 · 해시) 답하고 상한에서 `more` · 모르는 명령 = 지원 안 함 / 카운터 없는 로봇 = 기능 없음 · 지원 안 함(구현 전 둘 다 실패 확인). conduit 9 — 명령 · 답 변환 · 모르는 명령 · 답 종류 해석(모르는 결과 = 실패) · 줄 수 · 크기 상한(첫 줄은 무거워도 보냄) · 세 전송 왕복(답 · 지원 안 함) · 아무도 답하지 않으면 곧바로 돌아오고 기한 뒤 `NotConnected`. SQLite 1 — 상한이 오래된 줄부터 자름.
