@@ -236,6 +236,20 @@ Am.3 의 「남김」(충전 · 주차 이동)을 닫는다. D-Seam 은 「로�
 - 디스패치와 커밋 사이 수 ms 에 죽으면 그 관제 이동은 원장에 없다 → 지금처럼 「모르는 작업」 알람(사람 확인) · 무언이 아니라 수용.
 - 구현 = `8f37c65f`(A1 · A2 · 표) · `9bf56d11`(A3 – A5 · B2 · R2) · `d7aac1a3`(관제 이동의 release 를 시도 번호 0 으로 되살림 · 판 charge 장면 5) · S2 = B1 · B3(#482).
 
+## Amendment 6 — 원장에 경로가 없는 복원 주행 (2026-12-09 #545, TASK-260 S4 · 리뷰 2026-12-09 003 · AI 판단)
+
+Am.5 의 「적힌 경로 → 없으면 재계획」에서 **재계획**이 틀렸다. 로봇은 관제가 다시 짠 경로가 아니라 **받은 경로**를 달리고, 보고하는 경로 번호(`route_next`) · 허가(`released_until`)는 그 경로 안의 순번이다. 다시 짠 경로에 같은 작업 ID 로 그 번호를 읽으면 엉뚱한 노드를 잡거나 건너뛴다(리뷰 002 R1 → S2 · 리뷰 003 R1 – R4).
+
+| 항목 | 결정 |
+|---|---|
+| 경로 출처 | 관제가 들고 있는 경로마다 「로봇이 받은 경로인가」를 둔다(`RouteHead::heard`). 다시 짠 경로에서는 로봇의 번호 · 허가를 읽지 않고 위치로 판정한다 — 계약 4 전 로봇도 `route_next` 를 싣기 때문(계약 번호와 무관한 추가 칸 · Am.4) |
+| 허가로 달리는 로봇(계약 4 이상) | 경로를 다시 짜지 않고 **선 뒤 취소 → 같은 로봇에 새 경로로 다시 보냄**. 움직이는 동안은 취소하지 않는다 — 허가는 거둘 수 없고, 링크 위 취소는 다시 출발할 수 없는 자세로 세울 수 있다(ADR-106 D3 과 같은 규칙). 로봇은 남은 허가 끝 노드에서 스스로 선다 |
+| 그동안의 점유 | 관제는 옛 허가가 어느 노드인지 모른다(로봇 보고에 노드 목록이 없음). 로봇이 말하는 **남은 허가 수**(`released_until − route_next + 1`)만큼 지금 자리에서 닿을 수 있는 노드 · 링크를 **모두** 그 로봇 몫으로 잡는다 — 실제 허가를 포함하는 넉넉한 잡기 · 대가 = 다른 로봇의 몇 초 대기(안전 최우선 · 부하는 느려짐). 대상 = 관제가 살아 있다고 보는 작업이나 관제 자체 이동을 경로 없이 달리는 로봇(끝난 작업은 `unheard_way` 규칙 그대로) |
+| 관제 자체 이동 | 경로 없이 달리면 **선 뒤에** 새 ID 로 다시 낸다 · 그리고 대기 · 주차 · 복귀 이동은 로봇이 **다른 작업을 보고하는 동안 보내지 않는다** — 로봇은 두 번째 주행을 `BUSY` 로 거절하고, 거절된 관제 이동은 버려진다(세 발신기 공통 규칙) |
+| 신고 전 장착 능력 | 자기를 신고하는 로봇(부팅 ID 를 싣는 로봇)이 이번 부팅을 아직 신고하지 않았으면 장착 능력은 모른다 — 문 경로처럼 포트 PIO 도 명단으로 믿지 않고, 알람 없이 다음 틱에 다시 판정한다. 부팅 ID 를 싣지 않는 옛 로봇은 명단 그대로(ADR-088) |
+
+- 구현 = TASK-260 S4(커밋은 TASK-260 §4). 시험 = `a_route_planned_anew_on_restore_does_not_take_the_robots_old_index` · `a_drive_restored_with_no_route_recorded_holds_what_its_release_may_reach` · `a_drive_restored_with_no_route_recorded_goes_out_again` · `a_move_driven_with_no_route_held_is_sent_again` · `a_bound_robot_that_did_not_announce_the_ports_pio_module_is_not_sent_the_pick`.
+
 ## 참조
 - **ADR-039** 플릿 데이터 정합(해시 no-op = 재동기화 공짜 · push 유지) · **ADR-038** 능력 관통(선언 vs 보고 truth 경계)
 - **TASK-066 ④** `fleet-epoch` 신호 + order-sim 고아 정리 · [design_decisions_fleet_restart_recovery.md](../design_notes/design_decisions_fleet_restart_recovery.md)(이 결정의 설계 노트)

@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#545)** — S3 Done `23a59cad`(보류는 정산으로만 끝남 · 부속 표 한 길 · R8 · R9) · 다음 = S4 리뷰 003 고침(복원 주행 · 안전) → S5 충전 · S1 Done `4ece4f04`(A1 경로 번호는 그 경로의 태스크일 때만 · A6 PIO · 문 통과는 부팅 신고로) · 리뷰 2026-12-09 002 로 범위 다시 씀 · **S2 Done `43362f3a`**(R1 복원 때 경로 없는 주행 = 다시 보냄) · 다음 = S3(R2 먼저) → S4 |
+| 상태 | **In Progress (#545)** — S4 Done `ddd73a8a`(리뷰 003 R1 – R6 · 복원 주행 = ADR-051 Am.6) · S3 Done `23a59cad`(보류는 정산으로만 끝남 · 부속 표 한 길 · R8 · R9) · 다음 = S5 충전 · S1 Done `4ece4f04`(A1 경로 번호는 그 경로의 태스크일 때만 · A6 PIO · 문 통과는 부팅 신고로) · 리뷰 2026-12-09 002 로 범위 다시 씀 · **S2 Done `43362f3a`**(R1 복원 때 경로 없는 주행 = 다시 보냄) · 다음 = S3(R2 먼저) → S4 |
 | Milestone | MS-005 Fleet |
 | Intent | INT-004 |
 | 담당 | Forge + Sage |
@@ -47,3 +47,11 @@ TASK-244 로 관제 코어를 단위 파일로 나누고 나니, 같은 규칙�
   - R8 = 철회 · 기한 초과 보류를 정산하면 `OrderCancelled` · `OrderFailed`(「deadline exceeded」)를 보류 없는 주문과 같게 남김 · 기한 알람은 보류 동안 이미 서 있어 새 알람 없음. 시험 = `a_withdrawn_held_order_settled_ends_on_the_timeline` · `an_overdue_held_order_settled_elsewhere_ends_on_the_timeline`(기한 보류 fixture 를 `held_over_its_deadline` 로 뺌).
   - R9 = 업데이트 보류를 여기서 시작시켰으면 `TaskStarted` 를 완료 앞에 남김 · 이미 착수 보고가 있으면 다시 안 남김. 시험 = `an_install_before_the_holds_start_notes_the_start_once`.
   - 확인 = 관제 스위트 1,470/0(`gates.py --only test-fleet` · DB 필수 · 첫 실행의 91 실패 = Docker 엔진이 꺼져 DB 연결 시간 초과 · 다시 켠 뒤 재실행) · fmt · clippy 둘(관제 · `-D warnings`).
+- **S4 Done (#545 · `ddd73a8a`)** — 리뷰 003 R1 – R6 · 설계 = ADR-051 Am.6(AI 판단). 빨간 시험 = 새 둘 + 고친 셋(R2 · R4 · R5 · R6 은 기존 시험에 장면을 더함 · 고치기 전 모두 의도한 단언에서 실패 확인).
+  - R3 = `RouteHead::heard`(로봇이 받은 경로인가) · 복원 때 다시 짠 경로 = `take_unheard_route` → `said_next` · `route_progress` · `field_ahead` · `recover_releases` 가 번호 · 허가를 읽지 않음. 시험 = `a_route_planned_anew_on_restore_does_not_take_the_robots_old_index`.
+  - R1 = 경로 없이 허가로 달리는 로봇(관제가 살아 있다고 보는 작업 · 관제 자체 이동)은 남은 허가 수만큼 닿을 수 있는 노드 · 링크를 모두 잡음(`NodeHolds::take_reach`). 끝난 작업을 보고하는 로봇은 `unheard_way` 규칙 그대로(처음 넓게 걸었다가 기존 시험 둘이 깨져 좁힘). 시험 = `a_drive_restored_with_no_route_recorded_holds_what_its_release_may_reach`.
+  - R2 = 복원 취소는 로봇이 선 뒤에만(`stands_still`) · S2 시험을 「움직이는 동안 취소 없음 → 선 뒤 한 번」으로 고침.
+  - R4 = 경로 없는 자체 이동은 선 뒤에 「잃음」 · 대기 · 주차 · 복귀 이동은 로봇이 다른 작업을 보고하는 동안 보내지 않음(`free_for_own_move` · 세 발신기 공통). S2 시험 `a_move_driven_with_no_route_held_is_sent_again` 을 그 순서로 고침.
+  - R5 = `Readiness::unannounced`(부팅 ID 는 있고 이번 부팅 신고 전) → 장착 능력 전부 뺌 · 포트 PIO 작업은 알람 없이 다음 틱에. 시험 = 기존 PIO 시험에 「신고 전 첫 틱」.
+  - R6 = 혼잡 비용의 「선 노드 한 번만」은 실제로 선 로봇에만. 시험 = 기존 혼잡 시험에 움직이는 장면.
+  - 확인 = 관제 스위트 1,472/0 · fmt · clippy 둘.
