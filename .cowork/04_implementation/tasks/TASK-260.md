@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#545)** — **S1 – S5 고침 끝** · 남음 = §3 끝 확인(WSL 전체 · Windows 서버 게이트 · Sage 리뷰 REQ-179) · S5 Done `044cbce9`(충전 · 급상승 알람 = 다음 정상 충전) · S4 Done `ddd73a8a`(리뷰 003 R1 – R6 · 복원 주행 = ADR-051 Am.6) · S3 Done `23a59cad`(보류는 정산으로만 끝남 · 부속 표 한 길 · R8 · R9) · S1 Done `4ece4f04`(A1 경로 번호는 그 경로의 태스크일 때만 · A6 PIO · 문 통과는 부팅 신고로) · 리뷰 2026-12-09 002 로 범위 다시 씀 · **S2 Done `43362f3a`**(R1 복원 때 경로 없는 주행 = 다시 보냄) · 다음 = S3(R2 먼저) → S4 |
+| 상태 | **In Progress (#545)** — **S1 – S6 고침 끝 · 끝 게이트 초록** · 남음 = Sage 리뷰 REQ-180(S6) → 처리 → Done · S6 Done `2f5b475d`(리뷰 004 · 복원 주행 = 곧바로 일시정지 · ADR-051 Am.6 개정) · S5 Done `044cbce9`(충전 · 급상승 알람 = 다음 정상 충전) · S4 Done `ddd73a8a`(리뷰 003 R1 – R6 · 복원 주행 = ADR-051 Am.6) · S3 Done `23a59cad`(보류는 정산으로만 끝남 · 부속 표 한 길 · R8 · R9) · S1 Done `4ece4f04`(A1 경로 번호는 그 경로의 태스크일 때만 · A6 PIO · 문 통과는 부팅 신고로) · 리뷰 2026-12-09 002 로 범위 다시 씀 · **S2 Done `43362f3a`**(R1 복원 때 경로 없는 주행 = 다시 보냄) · 다음 = S3(R2 먼저) → S4 |
 | Milestone | MS-005 Fleet |
 | Intent | INT-004 |
 | 담당 | Forge + Sage |
@@ -22,6 +22,7 @@ TASK-244 로 관제 코어를 단위 파일로 나누고 나니, 같은 규칙�
 - **S3 오더 기록과 보류** — R2(A3 · 보류 임무의 일반 취소 · 월드 교체가 보류를 고아로 만듦) → R6(A9 · 실패 원인 표 누수 · 부속 표 정리 한 길) → R8(A2 · 비배달 정산의 종결 사건) → R9(A8 · 업데이트 착수 사건).
 - **S4 복원 주행 후속 (리뷰 2026-12-09 003 · REQ-178)** — 안전이라 충전보다 먼저(#545). R1 경로 없는 복원 주행이 취소를 기다리는 동안 옛 허가 구간을 지키지 않음 · R2 그 취소가 링크 위에서 나감(ADR-106 D3 = 허가 끝 노드에 세운 뒤 취소) · R3 계약 4 미만 로봇은 관제가 새로 짠 경로에 옛 `route_next` 가 대입됨(번호는 계약과 무관하게 실림 → 경로 출처를 `RouteHead` 에 남겨 「로봇이 받은 경로」일 때만 번호를 믿는다) · R4 자체 복귀 이동을 옛 작업이 살아 있는 틱에 다시 보내 `BUSY` 거절로 끝냄 · R5 신고보다 상태 프레임이 먼저 온 재접속 로봇에 명단만으로 포트 PIO 작업을 보냄 · R6 움직이는 로봇이 선 노드가 혼잡 비용에서 빠짐.
 - **S5 충전** — R3(A4 · 급상승 알람 해제) · R4(A5 · 충전기 0 대 알람 · 재시도 기한과 호출 복귀) · R5(A7 · 트립 뒤 늦은 보고) · R7(새 · 오래된 SoC 기준값을 창 안 상승으로 판정).
+- **S6 리뷰 004 고침 (REQ-179)** — R1 – R3 경로 없는 복원 주행 = 곧바로 일시정지 · 다시 출발할 수 있을 때 취소 · 정체 알람 `restored`(ADR-051 Am.6 개정) · R4 다시 짠 자체 이동 경로를 영속하지 않음 · R5 멈춘 다시 운반의 목적지 되돌림 · R6 보류 임무의 취소 구간도 월드 교체가 봄 · R7 신고 유예 뒤 알람 · R8 충전기 완료 전 마지막 SoC 감시.
 - **뺌** — A11(결함 아님 · 리뷰 동의) · A10(조건부 · 오버라이드 계약 확인 뒤) · A12(주석만 S2).
 - 판정 근거 = 리뷰 2026-12-09 002(REQ-177 · A1 – A12 모두 분리 전 `092621d3` 부터 · 분리가 만든 결함 0).
 
@@ -61,3 +62,12 @@ TASK-244 로 관제 코어를 단위 파일로 나누고 나니, 같은 규칙�
   - R4 = 충전기 0 대면 갈래 `no_charger`(콘솔 문구 세 언어 · `alarmText.test.ts`) · 재시도 대기 판정 `waits_out_a_charge` 한 곳 = 충전 시작 · 대기 이동 중 충전 호출 둘 다. 시험 = `a_robot_needing_charge_where_there_is_no_charger_says_so` · `a_robot_waiting_out_a_failed_charge_is_not_called_back_to_charge`.
   - R5 = 충전 주기를 끝내는 여섯 자리를 `end_charge_cycle` 한 길로(트립 · 경로 없음 두 곳이 끝난 작업 기록을 빠뜨렸다). 시험 = `a_charge_let_go_for_a_trip_takes_its_robots_late_reports_as_ended`.
   - 확인 = 관제 스위트 1,477/0 · fmt · clippy 둘 · tsc · vitest(`alarmText` · 로캘 49/0) · eslint.
+- **S6 Done (#545 · `2f5b475d`)** — 리뷰 004 R1 – R8(REQ-179 · 처리 절 = 리뷰 004). 빨간 시험 일곱(새 넷 + 기존 셋에 장면) — 구현을 먼저 넣은 뒤 구현 파일만 치운 상태로 돌려 일곱 모두 실패를 확인했다.
+  - R1 – R3 = 경로 없는 복원 주행의 설계를 바꿈(ADR-051 Am.6 개정): 임무 작업은 곧바로 일시정지 · 취소 조건 = `may_turn_here`(서 있고, 허가 끝이거나 다시 출발할 수 있고 회전 중 아님) · 판정 = `drives_unheld_release` 한 곳(점유 · 정체 감시) · 정체 감시에 들어가 한계를 넘으면 `robot_drive_stalled` 갈래 `restored`(콘솔 문구 세 언어). 관제 자체 이동은 일시정지하지 않음(잃은 이동을 바꿀 때 `clear_route` 가 멈춤을 풀어 옛 이동이 다시 달릴 수 있음) — 몇 ms 경우라 구역 · 통로 공백은 기록으로 남김. 시험 = `a_drive_restored_with_no_route_recorded_goes_out_again`(일시정지 단언 추가) · `a_drive_restored_with_no_route_recorded_that_does_not_settle_stands_the_stall_alarm`. 처음엔 새 갈래를 정체 알람의 맨 앞에 두어 기존 시험 셋이 깨짐 → 다른 사유가 없을 때만으로 옮김.
+  - R4 = `own_moves` 가 `heard` 거짓 경로를 영속하지 않음. 시험 = `a_route_planned_anew_for_an_own_move_is_not_kept_for_the_next_restart`.
+  - R5 = `try_hold` 가 다시 운반의 마지막 구간을 `Redirect.original` 로 되돌림. 시험 = `a_cancelled_redirect_is_held_again` 에 목적지 단언.
+  - R6 = 월드 교체 목적지 확인이 보류 임무는 `Completed` 아닌 작업 전부를 봄. 시험 = `a_held_mission_whose_cancelled_leg_the_new_world_lacks_is_not_resumed`.
+  - R7 = `ANNOUNCE_GRACE_MS`(10 s) 뒤 `ROBOT_PIO_MISSING`(`unannounced_since` · `announcing_soon`). 시험 = PIO 시험에 유예 뒤 알람.
+  - R8 = 충전기 완료 사건 전에 같은 프레임 SoC 를 감시. 시험 = `a_jump_read_with_the_chargers_done_stands_its_alarm`.
+  - 확인 = 관제 스위트 1,481/0 · fmt · tsc · vitest(`alarmText` · 로캘) · clippy 둘(시험 전용 재내보내기 지적 → 시험이 직접 가져오게 고친 뒤 통과 · lib 1,267/0).
+- **끝 확인(§3)** — WSL 전체 게이트(`bca3c408` · S5 시점) 초록: fmt · clippy 셋 · Solution 715 · agent 199 · 관제 1,477 · 워크스페이스 5,551 · tsc · eslint · vitest 912 · wasm clippy. Windows 서버 게이트(`bca3c408`) 초록: clippy 둘 · Solution 715 · agent 195 · 관제 1,476 + `the_fleet_service_lists_the_counters_the_ledger_keeps` 1 실패(Docker 를 다시 켠 직후 DB 시계가 1.5 s 앞섬 · 혼자 재실행 통과 · 시계 차 재측정 수 ms) · `probe-system` 43. S6 뒤 게이트는 위 S6 확인.
