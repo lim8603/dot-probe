@@ -551,6 +551,55 @@ fn a_drive_restored_with_no_route_recorded_that_does_not_settle_stands_the_stall
     );
 }
 
+/// The first handover of a restored drive with no route recorded says it is
+/// paused, as the Pause the same tick sends: a handover saying otherwise
+/// would let the robot drive on its old release before its drive is called
+/// off.
+#[test]
+fn the_handover_of_a_restored_drive_with_no_route_says_it_is_paused() {
+    let robot = Uuid::new_v4();
+    let (mut core, task, _) = restarted_while_driving(robot);
+    core.find_task_mut(task).unwrap().record_route(Vec::new());
+    let mut fresh = handed_over(driving(robot, 5.0, task), ROUTE_WINDOW_CONTRACT, &[]);
+    fresh.handover.report.handover_boot_id = None;
+    fresh.route_next = Some(1);
+    fresh.released_until = Some(2);
+    fresh.reported_executing = Some(task);
+    fresh.drive.speed = 1.0;
+    let first = core.begin_tick(std::slice::from_ref(&fresh));
+    core.finish_tick();
+    assert!(sent_to(&first, robot, &Interrupt::Pause));
+    let init = first
+        .inits
+        .iter()
+        .find(|i| i.robot_id == robot)
+        .expect("a handover");
+    assert!(init.paused, "{init:?}");
+}
+
+/// A restored drive with no route recorded turning on a node is let finish
+/// the turn: paused partway it would face no way to set off on, and its
+/// drive could never be called off.
+#[test]
+fn a_restored_drive_with_no_route_turning_on_a_node_is_let_finish_the_turn() {
+    let robot = Uuid::new_v4();
+    let (mut core, task, _) = restarted_while_driving(robot);
+    core.find_task_mut(task).unwrap().record_route(Vec::new());
+    let mut turning = handed_over(driving(robot, 0.0, task), ROUTE_WINDOW_CONTRACT, &[]);
+    turning.theta = std::f64::consts::FRAC_PI_4;
+    turning.route_next = Some(1);
+    turning.released_until = Some(2);
+    turning.reported_executing = Some(task);
+    let tick = core.begin_tick(std::slice::from_ref(&turning));
+    core.finish_tick();
+    assert!(
+        !sent_to(&tick, robot, &Interrupt::Pause),
+        "{:?}",
+        tick.interrupts
+    );
+    assert!(!cancels(&tick, robot));
+}
+
 /// A restored drive with no route recorded holds, until it stands, every
 /// node it could reach within the release it says it holds: which nodes
 /// those are only the robot knows.

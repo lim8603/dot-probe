@@ -607,6 +607,23 @@ fn a_jump_read_with_the_chargers_done_stands_its_alarm() {
     );
 }
 
+/// The same, the charger's done read off the frame's list of finished tasks.
+#[test]
+fn a_jump_read_with_the_chargers_done_in_the_frame_stands_its_alarm() {
+    let robot = Uuid::new_v4();
+    let mut core = charging_core(robot);
+    core.begin_tick(&[charge_input(robot, 20.0, 0.0, false, 0.40, vec![])]);
+    core.finish_tick();
+    let mut done = charge_input(robot, 20.0, 0.0, false, 0.55, vec![]);
+    done.reported_completed = vec![core.charge_assignments[&robot].charge_task];
+    core.begin_tick(&[done]);
+    core.finish_tick();
+    assert!(
+        core.active_alarms()
+            .any(|a| a.code.as_str() == CHARGE_SOC_JUMP_CODE && a.source == robot.to_string())
+    );
+}
+
 /// A jump read in the reading that reaches the target stands its alarm as
 /// any jump does: the charge it ends is no normal one.
 #[test]

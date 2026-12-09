@@ -51,22 +51,26 @@ impl FleetCore {
                     };
                     self.failure_causes.insert(*task_id, cause);
                 }
-                // The charger's word that the charge is done comes with the
-                // frame that may show its last rise: watched first, a jump in
-                // it is no normal end.
-                if let RobotTaskEvent::TaskCompleted { task_id, .. } = event
-                    && self
-                        .charge_assignments
-                        .get(&input.robot_id)
-                        .is_some_and(|cycle| {
-                            cycle.charge_task == *task_id && cycle.stage == ChargeStage::Charging
-                        })
-                {
-                    let now = self.clock.sim_time_ms();
-                    self.watch_charge_progress(input.robot_id, input.battery, now);
+                if let RobotTaskEvent::TaskCompleted { task_id, .. } = event {
+                    self.watch_before_charge_done(input, *task_id);
                 }
                 self.apply_robot_event(event);
             }
+        }
+    }
+
+    /// Watches the `SoC` of `input`'s frame before the charger's word that its
+    /// charge `task` is done is taken, by task event or by the frame's list of
+    /// finished tasks: the frame may show the charge's last rise, and a jump in
+    /// it is no normal end.
+    fn watch_before_charge_done(&mut self, input: &RobotInput, task: Uuid) {
+        if self
+            .charge_assignments
+            .get(&input.robot_id)
+            .is_some_and(|cycle| cycle.charge_task == task && cycle.stage == ChargeStage::Charging)
+        {
+            let now = self.clock.sim_time_ms();
+            self.watch_charge_progress(input.robot_id, input.battery, now);
         }
     }
 
@@ -84,6 +88,7 @@ impl FleetCore {
             .filter(|task| self.is_own_task(input.robot_id, *task))
             .collect();
         for task_id in finished {
+            self.watch_before_charge_done(input, task_id);
             self.settle_course_change(input.robot_id, task_id);
             self.apply_robot_event(&RobotTaskEvent::TaskCompleted {
                 robot_id: input.robot_id,
@@ -627,7 +632,8 @@ impl FleetCore {
                 // The robot takes the handover whole and lets go of a pause it
                 // does not name, so a pause of the drive shadow is named too.
                 paused: self.paused.contains(&input.robot_id)
-                    || self.shadow_paused.contains_key(&input.robot_id),
+                    || self.shadow_paused.contains_key(&input.robot_id)
+                    || self.held_for_restore(input),
                 not_ready: self
                     .readiness
                     .get(&input.robot_id)

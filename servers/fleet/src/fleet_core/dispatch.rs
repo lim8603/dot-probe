@@ -35,6 +35,23 @@ impl FleetCore {
         self.planner.plan(req)
     }
 
+    /// Calls off `input`'s restored drive `task`, kept no route of, to go out
+    /// again on a route the robot is sent: the cancel to send. A robot standing
+    /// paused stays so until its cancel is answered: let go before, it would
+    /// drive on its old release.
+    fn call_off_restored(&mut self, input: &RobotInput, task: Uuid) -> InterruptIntent {
+        let robot_id = input.robot_id;
+        tracing::warn!(robot = %robot_id, %task, "a restored drive with no route kept is called off to go out again on a route the robot is sent");
+        self.reroute_cancels.insert(task, BTreeSet::new());
+        if input.paused {
+            self.paused.insert(robot_id);
+        }
+        InterruptIntent {
+            robot_id,
+            interrupt: Interrupt::CancelTask { task_id: task },
+        }
+    }
+
     /// Takes back the traffic state a restart lost for robots still driving work
     /// the fleet holds: the route each one accepted and the Pause it reports
     /// holding. See ADR-051.
@@ -123,7 +140,7 @@ impl FleetCore {
                 Ok(ref planned)
                     if sent_again && work && !at_end(planned) && !self.may_turn_here(input) =>
                 {
-                    if self.paused.insert(robot_id) {
+                    if self.held_for_restore(input) && self.paused.insert(robot_id) {
                         pauses.push(InterruptIntent {
                             robot_id,
                             interrupt: Interrupt::Pause,
@@ -131,12 +148,7 @@ impl FleetCore {
                     }
                 }
                 Ok(ref planned) if sent_again && work && !at_end(planned) => {
-                    tracing::warn!(robot = %robot_id, task = %task_uuid, "a restored drive with no route kept is called off to go out again on a route the robot is sent");
-                    self.reroute_cancels.insert(task_uuid, BTreeSet::new());
-                    pauses.push(InterruptIntent {
-                        robot_id,
-                        interrupt: Interrupt::CancelTask { task_id: task_uuid },
-                    });
+                    pauses.push(self.call_off_restored(input, task_uuid));
                 }
                 Ok(route) => {
                     tracing::info!(robot = %robot_id, task = %task_uuid, "route taken back for a robot driving restored work");

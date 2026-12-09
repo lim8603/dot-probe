@@ -1237,6 +1237,22 @@ impl FleetCore {
             && input.released_until.is_some()
     }
 
+    /// Whether `input`'s robot drives restored work on a release with no route
+    /// held, and is to be held where it is until it may turn there: not while
+    /// it turns on a node, as paused partway through the turn it would face no
+    /// way to set off on. See ADR-051 Amendment 6.
+    pub(super) fn held_for_restore(&self, input: &RobotInput) -> bool {
+        self.drives_unheld_release(input)
+            && input
+                .reported_executing
+                .is_some_and(|task| self.task_robot.get(&task) == Some(&input.robot_id))
+            && !self.may_turn_here(input)
+            && self
+                .world
+                .as_ref()
+                .is_none_or(|world| !world.turning_on_a_node(input))
+    }
+
     /// Whether the drive of `input`'s robot may be called off where it is: it
     /// stands, at the end of what it was let drive or where it can set off
     /// again, not partway through a turn. See ADR-106.
