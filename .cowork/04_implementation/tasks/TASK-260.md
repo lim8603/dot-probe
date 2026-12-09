@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#543)** — S1 Done `4ece4f04`(A1 경로 번호는 그 경로의 태스크일 때만 · A6 PIO · 문 통과는 부팅 신고로) · 리뷰 2026-12-09 002 로 범위 다시 씀 · **S2 Done `43362f3a`**(R1 복원 때 경로 없는 주행 = 다시 보냄) · 다음 = S3(R2 먼저) → S4 |
+| 상태 | **In Progress (#545)** — S3 Done `23a59cad`(보류는 정산으로만 끝남 · 부속 표 한 길 · R8 · R9) · 다음 = S4 리뷰 003 고침(복원 주행 · 안전) → S5 충전 · S1 Done `4ece4f04`(A1 경로 번호는 그 경로의 태스크일 때만 · A6 PIO · 문 통과는 부팅 신고로) · 리뷰 2026-12-09 002 로 범위 다시 씀 · **S2 Done `43362f3a`**(R1 복원 때 경로 없는 주행 = 다시 보냄) · 다음 = S3(R2 먼저) → S4 |
 | Milestone | MS-005 Fleet |
 | Intent | INT-004 |
 | 담당 | Forge + Sage |
@@ -18,9 +18,10 @@ TASK-244 로 관제 코어를 단위 파일로 나누고 나니, 같은 규칙�
 - **S1 안전 (A1 · A6)**
   - A1 — 로봇이 보고한 `route_next` 는 그 보고가 이 경로의 태스크일 때만 믿는다. 지키는 곳 = `route_progress` · `field_ahead` · `route_now`. 안 지키는 곳 = `nodes_held_ahead`(비켜설 자리 고르기) · `hold_shadowed`(그림자 대기) · `read_the_way`(혼잡 읽기) · 같은 증상 넷째 = `node_holds`(교통 점유) 의 못 들은 로봇 길(`UnheardWay` 는 태스크를 들고 있는데 보지 않음).
   - A6 — PIO · 문 통과 판정이 부팅 신고(ADR-088)를 보지 않고 명단을 본다. `pio_missing`(배차) · 같은 증상 둘째 = `Reach::of` 의 `door_pios`(문 지나가기). 주문 접수(`admit`)는 일부러 명단을 본다 — 부팅 중 잠깐 신고가 비었다고 주문을 거절하면 오더 유실이다. 배정이 쓸 수 있는 능력으로 다시 거른다.
-- **S2 안전 후속 (리뷰 2026-12-09 002 R1)** — 복원 때 원장에 경로가 없어 새로 짠 경로는 로봇이 받은 경로가 아니다: 같은 작업 ID 라도 경로 번호 · `released_until` 을 믿지 않는다(경로 출처를 `RouteHead` 에 남김) · 허가를 되살리지 않고 세운 뒤 새 경로로 다시 보냄. 함께 = 혼잡 읽기 「번호 없음 ↔ 다른 작업 번호」 시험 · 문 계약은 있고 장착이 없는 로봇의 문뿐인 길 시험 · `on_link_m` 주석 정정(A12).
+- **S2 안전 후속 (리뷰 2026-12-09 002 R1)** — 복원 때 원장에 경로가 없어 새로 짠 경로는 로봇이 받은 경로가 아니다: 같은 작업 ID 라도 경로 번호 · `released_until` 을 믿지 않는다 · 허가를 되살리지 않고 취소한 뒤 새 경로로 다시 보냄(계약 4 이상 로봇만 · 경로 출처 칸은 만들지 않았다 → 리뷰 003 R3 · S4). 함께 = 혼잡 읽기 「번호 없음 ↔ 다른 작업 번호」 시험 · 문 계약은 있고 장착이 없는 로봇의 문뿐인 길 시험 · `on_link_m` 주석 정정(A12).
 - **S3 오더 기록과 보류** — R2(A3 · 보류 임무의 일반 취소 · 월드 교체가 보류를 고아로 만듦) → R6(A9 · 실패 원인 표 누수 · 부속 표 정리 한 길) → R8(A2 · 비배달 정산의 종결 사건) → R9(A8 · 업데이트 착수 사건).
-- **S4 충전** — R3(A4 · 급상승 알람 해제) · R4(A5 · 충전기 0 대 알람 · 재시도 기한과 호출 복귀) · R5(A7 · 트립 뒤 늦은 보고) · R7(새 · 오래된 SoC 기준값을 창 안 상승으로 판정).
+- **S4 복원 주행 후속 (리뷰 2026-12-09 003 · REQ-178)** — 안전이라 충전보다 먼저(#545). R1 경로 없는 복원 주행이 취소를 기다리는 동안 옛 허가 구간을 지키지 않음 · R2 그 취소가 링크 위에서 나감(ADR-106 D3 = 허가 끝 노드에 세운 뒤 취소) · R3 계약 4 미만 로봇은 관제가 새로 짠 경로에 옛 `route_next` 가 대입됨(번호는 계약과 무관하게 실림 → 경로 출처를 `RouteHead` 에 남겨 「로봇이 받은 경로」일 때만 번호를 믿는다) · R4 자체 복귀 이동을 옛 작업이 살아 있는 틱에 다시 보내 `BUSY` 거절로 끝냄 · R5 신고보다 상태 프레임이 먼저 온 재접속 로봇에 명단만으로 포트 PIO 작업을 보냄 · R6 움직이는 로봇이 선 노드가 혼잡 비용에서 빠짐.
+- **S5 충전** — R3(A4 · 급상승 알람 해제) · R4(A5 · 충전기 0 대 알람 · 재시도 기한과 호출 복귀) · R5(A7 · 트립 뒤 늦은 보고) · R7(새 · 오래된 SoC 기준값을 창 안 상승으로 판정).
 - **뺌** — A11(결함 아님 · 리뷰 동의) · A10(조건부 · 오버라이드 계약 확인 뒤) · A12(주석만 S2).
 - 판정 근거 = 리뷰 2026-12-09 002(REQ-177 · A1 – A12 모두 분리 전 `092621d3` 부터 · 분리가 만든 결함 0).
 
@@ -40,3 +41,9 @@ TASK-244 로 관제 코어를 단위 파일로 나누고 나니, 같은 규칙�
   - 함께: 혼잡 읽기는 번호를 믿지 못하면 「선 노드부터」(서 있는 노드 · 뒤 노드를 세지 않음 · S1 의 「경로 전체」를 좁힘) · 문 계약은 있고 PIO 장착이 없는 로봇의 문뿐인 길 = 배차 0 + `ROUTE_UNAVAILABLE` 알람 시험(S1 고침이 이미 만족 · 보강) · `on_link_m` 주석 정정(A12).
   - 옛 설계를 전제한 시험 다섯 고침: `a_release_taken_back_never_reaches_past_the_route` → `a_restart_takes_back_the_route_the_robot_drives`(경로가 남은 경우) · 자체 이동 시험 → `a_move_driven_with_no_route_held_is_sent_again` · 길 잃은 로봇 풀림 시험 = 취소 → 응답 → Resume 한 번 · Resume 재전송 시험 둘 = 경로가 남은 장면으로(Resume 전달을 보는 시험).
   - 확인 = 관제 스위트 1,461/0(`gates.py --only test-fleet`) · clippy 둘 · fmt.
+- **S3 Done (#545 · `23a59cad`)** — 리뷰 002 R2 · R6 · R8 · R9. 빨간 시험 아홉(고치기 전 모두 의도한 단언에서 실패 확인).
+  - R2 = 한 규칙 「보류된 임무는 정산 · 상위 철회로만 끝난다」를 `stop_mission` 한 곳에서 강제(`FleetDomainError::MissionHeld`) — 직접 취소는 거절 · 다시 운반 중인 임무의 취소 = 보류로 되돌림(`try_hold` · 원래 결과 유지) · 월드 교체가 목적지를 지운 보류 = 교체는 진행하고 보류는 남김 · 결과를 「취소」로 바꿔 재개만 막음(`can_resume` 거짓 · 정산 = 주문 취소로 끝남). 짐 위치를 단정해 로봇을 풀지 않는다. 시험 = `a_held_mission_is_not_cancelled_past_its_hold` · `a_cancelled_redirect_is_held_again` · `a_held_mission_whose_target_the_new_world_lacks_waits_for_a_person`.
+  - R6 = 실패 원인은 「그 작업이 지금 실패를 받을 수 있을 때만」(handshake 와 같은 조건 · 끝난 작업 · 관제 자체 이동의 늦은 실패는 기록 안 함) · 작업별 부속 표(실패 원인 · 시작 전 실패 · 문 우회 · 재경로 · 취소 표 · 비켜 주기) 정리 = `forget_task_notes` 한 함수 — 실패 경로 · 메모리에서 걷을 때(`retire_finished` · 취소 · 미복원 정산 · 정산 모두 여기를 지남) · 보류 재개(같은 작업 ID 로 다시 도니 옛 우회를 들고 가지 않음). 시험 = `a_late_failure_of_settled_work_notes_no_cause` · `a_resumed_mission_keeps_off_no_link_its_earlier_run_did` · `a_cancelled_mission_leaves_nothing_noted_against_its_tasks`.
+  - R8 = 철회 · 기한 초과 보류를 정산하면 `OrderCancelled` · `OrderFailed`(「deadline exceeded」)를 보류 없는 주문과 같게 남김 · 기한 알람은 보류 동안 이미 서 있어 새 알람 없음. 시험 = `a_withdrawn_held_order_settled_ends_on_the_timeline` · `an_overdue_held_order_settled_elsewhere_ends_on_the_timeline`(기한 보류 fixture 를 `held_over_its_deadline` 로 뺌).
+  - R9 = 업데이트 보류를 여기서 시작시켰으면 `TaskStarted` 를 완료 앞에 남김 · 이미 착수 보고가 있으면 다시 안 남김. 시험 = `an_install_before_the_holds_start_notes_the_start_once`.
+  - 확인 = 관제 스위트 1,470/0(`gates.py --only test-fleet` · DB 필수 · 첫 실행의 91 실패 = Docker 엔진이 꺼져 DB 연결 시간 초과 · 다시 켠 뒤 재실행) · fmt · clippy 둘(관제 · `-D warnings`).
