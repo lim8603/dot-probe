@@ -568,10 +568,24 @@ pub async fn fill_gap(pool: &PgPool, addresses: &str, robot: Uuid) -> Result<usi
             // The fleet relays the rows and keeps none: they arrive now.
             let mut row = RelayedRow::from(row);
             row.fleet_received_at = Utc::now();
-            if fill_row(pool, robot, &row)
+            // The robot answers up to its newest row, which may be past the
+            // head the fleet last relayed: such a row moves the head as a
+            // pulled one would, or the copy would stay behind it for good.
+            let past_head = head_seq(pool, robot)
                 .await
                 .map_err(|e| e.to_string())?
-            {
+                .is_none_or(|head| row.seq > head);
+            let kept = if past_head {
+                take(pool, robot, &row)
+                    .await
+                    .map_err(|e| e.to_string())?
+                    .is_some()
+            } else {
+                fill_row(pool, robot, &row)
+                    .await
+                    .map_err(|e| e.to_string())?
+            };
+            if kept {
                 taken += 1;
             }
         }
@@ -583,6 +597,37 @@ pub async fn fill_gap(pool: &PgPool, addresses: &str, robot: Uuid) -> Result<usi
         .await
         .map_err(|e| e.to_string())?;
     Ok(taken)
+}
+
+/// The number of the robot's head, the newest row taken in; `None` before any.
+async fn head_seq(pool: &PgPool, robot: Uuid) -> Result<Option<u64>, sqlx::Error> {
+    let head: Option<Option<i64>> =
+        sqlx::query_scalar("SELECT seq FROM robot_counters WHERE robot_instance_id = $1")
+            .bind(robot)
+            .fetch_optional(pool)
+            .await?;
+    Ok(head.flatten().and_then(|seq| u64::try_from(seq).ok()))
+}
+
+/// Makes the robot's chain a mismatch for `mismatch`, keeping the reason it
+/// first became one.
+async fn chain_mismatch(
+    tx: &mut sqlx::PgConnection,
+    robot: Uuid,
+    mismatch: Mismatch,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE robot_counters
+            SET chain = 'mismatch',
+                mismatch_reason = COALESCE(mismatch_reason, $2),
+                updated_at = now()
+          WHERE robot_instance_id = $1",
+    )
+    .bind(robot)
+    .bind(mismatch.as_str())
+    .execute(tx)
+    .await?;
+    Ok(())
 }
 
 /// The number of the last row held with none missing before it, while rows
@@ -643,7 +688,7 @@ async fn held_row(
 /// Takes in `row`, one the chain held left out, checked against the row
 /// before it as held. Returns whether it was taken in: one already held is
 /// not. A row that does not follow the one before it makes the chain a
-/// mismatch.
+/// mismatch, as does one numbered like a row held but with another hash.
 async fn fill_row(pool: &PgPool, robot: Uuid, row: &RelayedRow) -> Result<bool, sqlx::Error> {
     let seq = i64::try_from(row.seq).unwrap_or(i64::MAX);
     let mut tx = pool.begin().await?;
@@ -663,17 +708,31 @@ async fn fill_row(pool: &PgPool, robot: Uuid, row: &RelayedRow) -> Result<bool, 
     if held {
         return Ok(false);
     }
-    let before = held_row(&mut tx, robot, seq - 1).await?;
-    let verdict = judge(
-        robot,
-        before.as_ref(),
-        &Relayed {
-            seq: row.seq,
-            kind: &row.kind,
-            body: &row.body,
-            hash: &row.hash,
-        },
-    );
+    // Two rows of one number are a fork in the chain, whichever follows the
+    // row before: neither is taken as the robot's.
+    let forked: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM robot_counter_rows
+                         WHERE robot_instance_id = $1 AND seq = $2 AND verdict <> 'mismatch')",
+    )
+    .bind(robot)
+    .bind(seq)
+    .fetch_one(&mut *tx)
+    .await?;
+    let verdict = if forked {
+        Verdict::Refused(Mismatch::ChainRestarted)
+    } else {
+        let before = held_row(&mut tx, robot, seq - 1).await?;
+        judge(
+            robot,
+            before.as_ref(),
+            &Relayed {
+                seq: row.seq,
+                kind: &row.kind,
+                body: &row.body,
+                hash: &row.hash,
+            },
+        )
+    };
     let (row_chain, reason) = match &verdict {
         Verdict::Seen => return Ok(false),
         Verdict::Taken(taken) => (taken.chain, None),
@@ -695,17 +754,7 @@ async fn fill_row(pool: &PgPool, robot: Uuid, row: &RelayedRow) -> Result<bool, 
     .execute(&mut *tx)
     .await?;
     if let Some(mismatch) = reason {
-        sqlx::query(
-            "UPDATE robot_counters
-                SET chain = 'mismatch',
-                    mismatch_reason = COALESCE(mismatch_reason, $2),
-                    updated_at = now()
-              WHERE robot_instance_id = $1",
-        )
-        .bind(robot)
-        .bind(mismatch.as_str())
-        .execute(&mut *tx)
-        .await?;
+        chain_mismatch(&mut tx, robot, mismatch).await?;
         tracing::warn!(robot = %robot, seq = row.seq, reason = mismatch.as_str(), "a row filled into a robot's counters chain does not follow the one before it");
     }
     tx.commit().await?;
@@ -717,7 +766,10 @@ type HeldRow = (i64, i64, String, Vec<u8>, Vec<u8>, String);
 
 /// Checks again each row held unverified against the row before it, which a
 /// fill may have brought in, and makes the chain verified once every row from
-/// the first to the newest taken in is held and verified. A mismatch stays.
+/// the first to the newest taken in is held and verified. A row that does not
+/// follow the one before it, or two rows of one number, make the chain a
+/// mismatch, since every row before them is held and nothing later would
+/// settle them. A mismatch stays.
 async fn settle_filled(pool: &PgPool, robot: Uuid) -> Result<(), sqlx::Error> {
     let mut tx = pool.begin().await?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))")
@@ -747,6 +799,11 @@ async fn settle_filled(pool: &PgPool, robot: Uuid) -> Result<(), sqlx::Error> {
     let mut unbroken = 0;
     let mut all_verified = true;
     for (id, seq, kind, body, hash, verdict) in rows {
+        if seq == unbroken && unbroken > 0 {
+            chain_mismatch(&mut tx, robot, Mismatch::ChainRestarted).await?;
+            tracing::warn!(robot = %robot, seq, "a robot's counters chain holds two rows of one number");
+            return tx.commit().await;
+        }
         if seq != unbroken + 1 {
             break;
         }
@@ -765,6 +822,21 @@ async fn settle_filled(pool: &PgPool, robot: Uuid) -> Result<(), sqlx::Error> {
                         .execute(&mut *tx)
                         .await?;
                     true
+                }
+                // Every row up to this one is held now, so no later fill
+                // would settle it: the row and the chain are a mismatch.
+                Verdict::Refused(mismatch) => {
+                    sqlx::query(
+                        "UPDATE robot_counter_rows SET verdict = 'mismatch', reason = $2
+                          WHERE id = $1",
+                    )
+                    .bind(id)
+                    .bind(mismatch.as_str())
+                    .execute(&mut *tx)
+                    .await?;
+                    chain_mismatch(&mut tx, robot, mismatch).await?;
+                    tracing::warn!(robot = %robot, seq, reason = mismatch.as_str(), "a row held past a gap does not follow the row filled before it");
+                    return tx.commit().await;
                 }
                 _ => false,
             },
@@ -794,8 +866,10 @@ async fn settle_filled(pool: &PgPool, robot: Uuid) -> Result<(), sqlx::Error> {
 }
 
 /// Reads every running solution's fleet for the counters of the robots the
-/// solution owns. One step of [`run`].
-pub async fn pull(pool: &PgPool) {
+/// solution owns. One step of [`run`]. Returns the robots whose chains are
+/// left unverified, each with its fleet's addresses, for [`fill_gaps`].
+pub async fn pull(pool: &PgPool) -> Vec<(String, Uuid)> {
+    let mut gaps = Vec::new();
     let solutions: Vec<Uuid> = match sqlx::query_scalar(
         "SELECT id FROM solutions WHERE state LIKE 'Running%'",
     )
@@ -805,7 +879,7 @@ pub async fn pull(pool: &PgPool) {
         Ok(ids) => ids,
         Err(e) => {
             tracing::warn!(error = %e, "could not list running solutions to read robot counters for");
-            return;
+            return gaps;
         }
     };
     for solution in solutions {
@@ -842,21 +916,54 @@ pub async fn pull(pool: &PgPool) {
         .fetch_all(pool)
         .await
         .unwrap_or_default();
-        for robot in unverified {
-            if let Err(e) = fill_gap(pool, &addresses, robot).await {
-                tracing::debug!(robot = %robot, error = %e, "a robot's counters gap not filled this round");
-            }
-        }
+        gaps.extend(
+            unverified
+                .into_iter()
+                .map(|robot| (addresses.clone(), robot)),
+        );
     }
+    gaps
+}
+
+/// How many robots one round of fills asks at once.
+const FILLS_AT_ONCE: usize = 4;
+
+/// Fills the gaps `pull` found, a few robots at a time. A gap not filled now
+/// is found again by a later pull.
+pub async fn fill_gaps(pool: PgPool, gaps: Vec<(String, Uuid)>) {
+    use futures_util::StreamExt as _;
+    futures_util::stream::iter(gaps)
+        .for_each_concurrent(FILLS_AT_ONCE, |(addresses, robot)| {
+            let pool = pool.clone();
+            async move {
+                if let Err(e) = fill_gap(&pool, &addresses, robot).await {
+                    tracing::debug!(robot = %robot, error = %e, "a robot's counters gap not filled this round");
+                }
+            }
+        })
+        .await;
 }
 
 /// The worker: reads the fleets at once, then every [`PULL_INTERVAL`].
+///
+/// Gaps are filled off the reading: asking robots one by one may take longer
+/// than a round, and the newest rows of every robot must not wait on it. One
+/// round of fills runs at a time; a round still running when the next pull
+/// finds gaps leaves them to the pull after.
 pub async fn run(pool: PgPool) {
     let mut ticker = tokio::time::interval(PULL_INTERVAL);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut filling: Option<tokio::task::JoinHandle<()>> = None;
     loop {
         ticker.tick().await;
-        pull(&pool).await;
+        let gaps = pull(&pool).await;
+        if !gaps.is_empty()
+            && filling
+                .as_ref()
+                .is_none_or(tokio::task::JoinHandle::is_finished)
+        {
+            filling = Some(tokio::spawn(fill_gaps(pool.clone(), gaps)));
+        }
     }
 }
 

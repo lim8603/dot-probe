@@ -311,3 +311,98 @@ async fn a_fleet_older_than_the_call_keeps_nothing() {
     assert!(refused.contains("Unimplemented"), "{refused}");
     assert_eq!(counters_of(&fx, robot).await["reported"], false);
 }
+
+/// A filled row numbered like one already held but with another hash is a fork
+/// of the chain: the chain is a mismatch for a person, not verified on the
+/// first of the two.
+#[tokio::test]
+async fn a_filled_row_with_the_number_of_one_held_but_another_hash_makes_the_chain_a_mismatch() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, _) = seed_robot(&fx).await;
+    let (fleet, url) = common::stand_in_fleet::spawn_fleet().await;
+    let first = chain_row(robot, 1, &[0; 32], 100.0, 1.0);
+    let second = chain_row(robot, 2, &first.hash, 101.0, 1.0);
+    let third = chain_row(robot, 3, &second.hash, 102.0, 2.0);
+    let other_third = chain_row(robot, 3, &second.hash, 102.5, 2.0);
+    fleet.hold_counters(vec![first.clone()]);
+    assert_eq!(pull_fleet(&fx.pool, &url, &[robot]).await, Ok(1));
+    fleet.hold_counters(vec![third]);
+    assert_eq!(pull_fleet(&fx.pool, &url, &[robot]).await, Ok(1));
+
+    fleet.hold_chain(robot, vec![first, second, other_third]);
+    assert_eq!(fill_gap(&fx.pool, &url, robot).await, Ok(2));
+    let body = counters_of(&fx, robot).await;
+    assert_eq!(body["chain"], "mismatch");
+    assert_eq!(body["mismatch_reason"], "chain_restarted");
+    assert_eq!(
+        rows_kept(&fx, robot).await.last(),
+        Some(&(3, "mismatch".to_owned(), Some("chain_restarted".to_owned()))),
+        "the other row is kept, refused"
+    );
+}
+
+/// A row held past a gap that turns out not to follow the row filled before
+/// it makes the chain a mismatch: every number is held, so nothing more would
+/// ever come to settle it.
+#[tokio::test]
+async fn a_held_row_that_does_not_follow_the_filled_one_makes_the_chain_a_mismatch() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, _) = seed_robot(&fx).await;
+    let (fleet, url) = common::stand_in_fleet::spawn_fleet().await;
+    let first = chain_row(robot, 1, &[0; 32], 100.0, 1.0);
+    let second = chain_row(robot, 2, &first.hash, 101.0, 1.0);
+    let stray_third = chain_row(robot, 3, &[7; 32], 102.0, 2.0);
+    fleet.hold_counters(vec![first.clone()]);
+    assert_eq!(pull_fleet(&fx.pool, &url, &[robot]).await, Ok(1));
+    fleet.hold_counters(vec![stray_third]);
+    assert_eq!(pull_fleet(&fx.pool, &url, &[robot]).await, Ok(1));
+
+    fleet.hold_chain(robot, vec![first, second]);
+    assert_eq!(fill_gap(&fx.pool, &url, robot).await, Ok(1));
+    let body = counters_of(&fx, robot).await;
+    assert_eq!(body["chain"], "mismatch");
+    assert_eq!(body["mismatch_reason"], "prev_hash");
+    assert_eq!(
+        rows_kept(&fx, robot).await,
+        vec![
+            (1, "verified".to_owned(), None),
+            (3, "mismatch".to_owned(), Some("prev_hash".to_owned())),
+            (2, "verified".to_owned(), None),
+        ]
+    );
+}
+
+/// A fill that brings rows newer than the head moves the head to the newest:
+/// the next pull relaying the same row changes nothing and the copy is not
+/// left a row behind.
+#[tokio::test]
+async fn a_fill_that_brings_rows_past_the_head_moves_the_head() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, _) = seed_robot(&fx).await;
+    let (fleet, url) = common::stand_in_fleet::spawn_fleet().await;
+    let first = chain_row(robot, 1, &[0; 32], 100.0, 1.0);
+    let second = chain_row(robot, 2, &first.hash, 101.0, 1.0);
+    let third = chain_row(robot, 3, &second.hash, 102.0, 2.0);
+    let fourth = chain_row(robot, 4, &third.hash, 103.0, 2.0);
+    fleet.hold_counters(vec![first.clone()]);
+    assert_eq!(pull_fleet(&fx.pool, &url, &[robot]).await, Ok(1));
+    fleet.hold_counters(vec![third.clone()]);
+    assert_eq!(pull_fleet(&fx.pool, &url, &[robot]).await, Ok(1));
+
+    fleet.hold_chain(robot, vec![first, second, third, fourth.clone()]);
+    assert_eq!(fill_gap(&fx.pool, &url, robot).await, Ok(2));
+    let body = counters_of(&fx, robot).await;
+    assert_eq!(body["chain"], "verified");
+    assert_eq!(body["reported"]["seq"], 4);
+
+    fleet.hold_counters(vec![fourth]);
+    assert_eq!(pull_fleet(&fx.pool, &url, &[robot]).await, Ok(0));
+    assert_eq!(counters_of(&fx, robot).await["reported"]["seq"], 4);
+    assert_eq!(rows_kept(&fx, robot).await.len(), 4, "no row kept twice");
+}
