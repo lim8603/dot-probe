@@ -503,8 +503,9 @@ fn a_failed_charge_handshake_is_recorded_with_its_cause() {
 }
 
 /// A charge whose `SoC` jumps by [`SOC_JUMP`] within a window stands
-/// [`CHARGE_SOC_JUMP_CODE`] and goes on; the alarm clears once the robot
-/// charges to its target.
+/// [`CHARGE_SOC_JUMP_CODE`] and goes on. The charge that jumped is no
+/// normal one: the alarm clears once a later charge ends with no jump, as
+/// the robot reaches its target or as the charger says it is done.
 #[test]
 fn a_soc_jump_while_charging_stands_an_alarm_until_the_next_full_charge() {
     let robot = Uuid::new_v4();
@@ -524,11 +525,82 @@ fn a_soc_jump_while_charging_stands_an_alarm_until_the_next_full_charge() {
         ChargeStage::Charging,
         "the charge goes on"
     );
+    let charge_task = core.charge_assignments[&robot].charge_task;
     for _ in 0..2 {
         core.begin_tick(&[charge_input(robot, 20.0, 0.0, false, 0.95, vec![])]);
         core.finish_tick();
     }
-    assert_eq!(jump_alarm(&core), None, "charged to its target");
+    assert_eq!(
+        jump_alarm(&core),
+        Some(AlarmGrade::Warning),
+        "the charge that jumped is no normal one"
+    );
+
+    let let_go = RobotTaskEvent::TaskFailed {
+        door: None,
+        robot_id: robot,
+        task_id: charge_task,
+        error: probe_fleet_interface::CANCELLED.into(),
+        handshake: None,
+        attempt: 0,
+    };
+    core.begin_tick(&[charge_input(robot, 20.0, 0.0, false, 0.95, vec![let_go])]);
+    core.finish_tick();
+    assert!(!core.charge_assignments.contains_key(&robot));
+    core.begin_tick(&[charge_input(robot, 0.0, 0.0, true, 0.2, vec![])]);
+    core.finish_tick();
+    let cycle = core
+        .charge_assignments
+        .get_mut(&robot)
+        .expect("charges again");
+    cycle.stage = ChargeStage::Charging;
+    let next = cycle.charge_task;
+    let done = RobotTaskEvent::TaskCompleted {
+        robot_id: robot,
+        task_id: next,
+    };
+    core.begin_tick(&[charge_input(robot, 20.0, 0.0, false, 0.25, vec![done])]);
+    core.finish_tick();
+    assert_eq!(jump_alarm(&core), None, "the next normal charge ended");
+}
+
+/// The alarm of a charging robot whose `SoC` jumps past its target in one
+/// reading, ending the charge on the spot.
+fn jump_past_the_target(gap_ms: Option<u64>) -> bool {
+    let robot = Uuid::new_v4();
+    let mut core = charging_core(robot);
+    let readings: &[f64] = if gap_ms.is_some() {
+        &[0.40, f64::NAN, 0.55]
+    } else {
+        &[0.85, 0.96, 0.96]
+    };
+    for (i, soc) in readings.iter().enumerate() {
+        if i == 2
+            && let Some(gap) = gap_ms
+        {
+            core.clock.advance(gap).unwrap();
+        }
+        core.begin_tick(&[charge_input(robot, 20.0, 0.0, false, *soc, vec![])]);
+        core.finish_tick();
+    }
+    core.active_alarms()
+        .any(|a| a.code.as_str() == CHARGE_SOC_JUMP_CODE && a.source == robot.to_string())
+}
+
+/// A jump read in the reading that reaches the target stands its alarm as
+/// any jump does: the charge it ends is no normal one.
+#[test]
+fn a_jump_that_reaches_the_target_still_stands_its_alarm() {
+    assert!(jump_past_the_target(None));
+}
+
+/// A rise is a jump only within [`SOC_JUMP_WINDOW_MS`] of the reading it is
+/// read from: a reading older than that, kept across unreadable ones, is no
+/// base for one.
+#[test]
+fn a_reading_older_than_the_window_is_no_base_for_a_jump() {
+    assert!(!jump_past_the_target(Some(61_000)), "past the window");
+    assert!(jump_past_the_target(Some(59_000)), "within it");
 }
 
 /// A robot's drain off the charger is read from its `SoC` once
@@ -3800,4 +3872,92 @@ fn a_robot_held_across_a_restart_in_its_last_zone_is_let_go() {
     let decision = core.begin_tick(&[held]);
 
     assert!(sent_to(&decision, robot, &Interrupt::Resume));
+}
+
+/// A robot that needs charging where the fleet has no charger at all is
+/// told so, not that every charger it fits is taken.
+#[test]
+fn a_robot_needing_charge_where_there_is_no_charger_says_so() {
+    let mut core = core_with_world().with_energy_policy(0.3, 0.9);
+    let robot = Uuid::new_v4();
+    let ticks = usize::try_from(CHARGE_WAITING_AFTER_MS / DEFAULT_TICK_DT_MS).expect("ticks") + 2;
+    for _ in 0..ticks {
+        core.begin_tick(&[charge_input(robot, 0.0, 0.0, true, 0.1, vec![])]);
+        core.finish_tick();
+    }
+    let alarm = standing(&core, CHARGE_WAITING_CODE, robot).expect("raised");
+    assert_eq!(alarm.params["variant"], "no_charger");
+}
+
+/// A robot on its way to a wait node is called back to charge only once it
+/// may charge again: called back while it waits out a failed charge, it
+/// would be stopped for a charge that does not start.
+#[test]
+fn a_robot_waiting_out_a_failed_charge_is_not_called_back_to_charge() {
+    let run = |waited: bool| {
+        let robot = Uuid::new_v4();
+        let mut core = charge_core();
+        let wait_task = Uuid::new_v4();
+        core.wait_moves.insert(
+            robot,
+            ParkMove {
+                task: wait_task,
+                node: "A".to_owned(),
+                accepted: true,
+                keeps_off_ends: false,
+            },
+        );
+        let now = core.clock.sim_time_ms();
+        core.failed_charges.insert(
+            robot,
+            super::super::ChargeWait {
+                charger: ChargerId::from("dock"),
+                reason: CHARGE_NOT_RISING.to_owned(),
+                wait_ms: 60_000,
+                next_ms: if waited { now } else { now + 600_000 },
+            },
+        );
+        let mut moving = charge_input(robot, 10.0, 0.0, false, 0.2, vec![]);
+        moving.reported_task = Some(wait_task);
+        moving.reported_executing = Some(wait_task);
+        let d = core.begin_tick(&[moving]);
+        sent_to(&d, robot, &Interrupt::CancelTask { task_id: wait_task })
+    };
+    assert!(!run(false), "not before it may charge again");
+    assert!(run(true), "called back once it may");
+}
+
+/// A charge cycle let go when its robot's breaker trips ends its tasks: a
+/// robot still reporting one is told to stop it, not taken for one on a
+/// task the fleet does not know, and a late completion of it is left.
+#[test]
+fn a_charge_let_go_for_a_trip_takes_its_robots_late_reports_as_ended() {
+    let mut core = charge_core();
+    let robot = Uuid::new_v4();
+    let d1 = core.begin_tick(&[charge_input(robot, 0.0, 0.0, true, 0.2, vec![])]);
+    let nav = d1.dispatches[0].task_uuid;
+    core.confirm_dispatch(nav, robot);
+    core.finish_tick();
+    let mut tripped = charge_input(robot, 5.0, 0.0, false, 0.2, vec![]);
+    tripped.tripped = true;
+    core.begin_tick(&[tripped.clone()]);
+    core.finish_tick();
+
+    let mut late = tripped;
+    late.reported_task = Some(nav);
+    late.reported_executing = Some(nav);
+    late.task_events = vec![RobotTaskEvent::TaskCompleted {
+        robot_id: robot,
+        task_id: nav,
+    }];
+    core.begin_tick(&[late]);
+    core.finish_tick();
+    assert!(task_mismatch(&core, robot).is_none());
+    let completed = core
+        .event_log()
+        .events()
+        .iter()
+        .filter(|e| matches!(e, ProbeEvent::TaskCompleted { task_id, .. } if *task_id == nav.to_string()))
+        .count();
+    assert_eq!(completed, 0);
 }

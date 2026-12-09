@@ -1676,6 +1676,9 @@ struct ChargeAssignment {
     rise_from: Option<(u64, f64)>,
     /// Sim time (ms) and `SoC` the current jump window began at.
     jump_from: Option<(u64, f64)>,
+    /// A jump was read in this charge: it is no normal charge, so its end does
+    /// not clear [`CHARGE_SOC_JUMP_CODE`]. See ADR-085.
+    jumped: bool,
     /// The watch on its way to the charger.
     trip: TripWatch,
 }

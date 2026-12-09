@@ -316,6 +316,7 @@ impl FleetCore {
                         && input.reported_fault.is_clear()
                         && !carrying.contains(&input.robot_id)
                         && !self.charge_assignments.contains_key(&input.robot_id)
+                        && !self.waits_out_a_charge(input.robot_id, self.clock.sim_time_ms())
                         && self.callable_from_wait(input.robot_id, inputs)
                         && self.pick_free_charger(input, inputs).is_some()
                 })

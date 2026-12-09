@@ -220,7 +220,7 @@ impl FleetCore {
             // is not stranded `Reserved`.
             if input.tripped {
                 let _ = self.command_charger(&assignment.charger, ChargeCommand::Idle);
-                self.charge_assignments.remove(&robot_id);
+                self.end_charge_cycle(robot_id);
                 self.clear_route(robot_id);
                 continue;
             }
@@ -234,7 +234,7 @@ impl FleetCore {
                     // (Re)emit the nav-to-dock dispatch until the robot accepts.
                     let (spec, unrouted) = self.charge_nav_spec(&assignment, robot_id, inputs);
                     if let Some(why) = unrouted {
-                        self.charge_assignments.remove(&robot_id);
+                        self.end_charge_cycle(robot_id);
                         self.drop_unrouted_charge(robot_id, &assignment.charger, &why);
                         continue;
                     }
@@ -289,8 +289,7 @@ impl FleetCore {
                                 CHARGE_NOT_RISING,
                             );
                         } else {
-                            self.soc_jumps.remove(&robot_id);
-                            self.charged(robot_id, &assignment.charger);
+                            self.charged_in_full(robot_id, &assignment.charger);
                         }
                         interrupts.push(InterruptIntent {
                             robot_id,
@@ -438,10 +437,7 @@ impl FleetCore {
     /// idle until the fleet has judged the work lost.
     fn may_start_charge(&self, input: &RobotInput, carrying: &HashSet<Uuid>, now: u64) -> bool {
         !(self.charge_assignments.contains_key(&input.robot_id)
-            || [&self.stopped_charges, &self.failed_charges]
-                .iter()
-                .filter_map(|waits| waits.get(&input.robot_id))
-                .any(|wait| now < wait.next_ms)
+            || self.waits_out_a_charge(input.robot_id, now)
             || carrying.contains(&input.robot_id)
             || input.tripped
             || !input.available
@@ -456,6 +452,16 @@ impl FleetCore {
             // trigger a spurious charge cycle on an unknown battery.
             || !input.battery.is_finite()
             || input.battery > self.low_soc)
+    }
+
+    /// Whether `robot` waits out a stopped or failed charge at `now` (sim ms):
+    /// it may not be sent to charge before the wait ends, so it is not called
+    /// back for a charge either.
+    pub(super) fn waits_out_a_charge(&self, robot: Uuid, now: u64) -> bool {
+        [&self.stopped_charges, &self.failed_charges]
+            .iter()
+            .filter_map(|waits| waits.get(&robot))
+            .any(|wait| now < wait.next_ms)
     }
 
     /// Seconds `robot` has needed charging with no charge cycle, as
@@ -499,6 +505,7 @@ impl FleetCore {
             for_work: false,
             rise_from: None,
             jump_from: None,
+            jumped: false,
             trip: TripWatch::default(),
         };
         let (task_uuid, spec) = if in_place {
@@ -1027,6 +1034,31 @@ impl FleetCore {
         vec![stop]
     }
 
+    /// Ends `robot`'s charge cycle, however it ends: its trip and its charge are
+    /// ended work from now, so a robot still reporting one is told to stop it
+    /// and a late report of one is left, not taken for work the fleet does not
+    /// know.
+    pub(super) fn end_charge_cycle(&mut self, robot: Uuid) {
+        if let Some(cycle) = self.charge_assignments.remove(&robot) {
+            self.note_ended_tasks([cycle.nav_task, cycle.charge_task]);
+        }
+    }
+
+    /// A charge that ended as a charge should, at its target or as its charger
+    /// said it was done: recorded as [`Self::charged`], and, one in which no
+    /// jump was read, the next normal charge [`super::CHARGE_SOC_JUMP_CODE`] waits
+    /// for to clear. A charge let go early for work is not one. See ADR-085.
+    fn charged_in_full(&mut self, robot_id: Uuid, charger: &ChargerId) {
+        let jumped = self
+            .charge_assignments
+            .get(&robot_id)
+            .is_some_and(|cycle| cycle.jumped);
+        self.charged(robot_id, charger);
+        if !jumped {
+            self.soc_jumps.remove(&robot_id);
+        }
+    }
+
     /// Records that `robot_id` charged to the end at `charger`, which settles
     /// what an earlier stopped, failed or pulled-off charge left standing.
     pub(super) fn charged(&mut self, robot_id: Uuid, charger: &ChargerId) {
@@ -1217,9 +1249,8 @@ impl FleetCore {
             );
         }
         let _ = self.command_charger(&assignment.charger, ChargeCommand::Idle);
-        self.charge_assignments.remove(&robot_id);
+        self.end_charge_cycle(robot_id);
         self.clear_route(robot_id);
-        self.note_ended_tasks([assignment.nav_task, assignment.charge_task]);
     }
 
     /// The node a charger stands on, if a world is configured, and its world
@@ -1416,7 +1447,7 @@ impl FleetCore {
                     && task_id == assignment.charge_task
                     && assignment.stage == ChargeStage::Charging
                 {
-                    self.charged(robot_id, &charger);
+                    self.charged_in_full(robot_id, &charger);
                 }
                 // A failure answering the fleet's own stop is the end it asked for.
                 if let RobotTaskEvent::TaskFailed {
@@ -1432,8 +1463,7 @@ impl FleetCore {
                     }
                 }
                 let _ = self.command_charger(&charger, ChargeCommand::Idle);
-                self.charge_assignments.remove(&robot_id);
-                self.note_ended_tasks([assignment.nav_task, assignment.charge_task]);
+                self.end_charge_cycle(robot_id);
                 self.clear_route(robot_id);
             }
             // Started / progress events for synthetic charge tasks are
@@ -1474,8 +1504,7 @@ impl FleetCore {
         };
         tracing::info!(%robot, task = %cycle.nav_task, %node, "the robot let its charge trip go to give way");
         let _ = self.command_charger(&cycle.charger, ChargeCommand::Idle);
-        self.charge_assignments.remove(&robot);
-        self.note_ended_tasks([cycle.nav_task, cycle.charge_task]);
+        self.end_charge_cycle(robot);
         self.clear_route(robot);
         let aside = Uuid::new_v4();
         self.reroutes.insert(aside, off);
@@ -1553,8 +1582,7 @@ impl FleetCore {
         } else {
             tracing::warn!(%robot, %task, charger = %cycle.charger, "the robot came back without its charge: the charger is let go and the charge starts afresh");
             let _ = self.command_charger(&cycle.charger, ChargeCommand::Idle);
-            self.charge_assignments.remove(&robot);
-            self.note_ended_tasks([cycle.nav_task, cycle.charge_task]);
+            self.end_charge_cycle(robot);
         }
         self.clear_route(robot);
         true

@@ -506,6 +506,7 @@ mod tests {
                         for_work: false,
                         rise_from: None,
                         jump_from: None,
+                        jumped: false,
                         trip: super::super::TripWatch::default(),
                     },
                 );

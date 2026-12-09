@@ -215,6 +215,7 @@ impl KeptCharge {
             for_work: self.for_work,
             rise_from: None,
             jump_from: None,
+            jumped: false,
             trip: TripWatch::default(),
         }
     }

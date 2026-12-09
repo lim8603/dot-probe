@@ -251,7 +251,13 @@ impl FleetCore {
             ("battery", format!("{:.0}", input.battery * 100.0)),
             ("waiting_s", (now.saturating_sub(since) / 1000).to_string()),
         ]);
-        let (variant, message) = if let Some((charger, _)) = self.handed.get(&robot) {
+        let (variant, message) = if self.chargers.is_empty() {
+            (
+                "no_charger",
+                "the robot needs charging and the fleet has no charger; add a charger to \
+                 the site or charge the robot by hand",
+            )
+        } else if let Some((charger, _)) = self.handed.get(&robot) {
             params.insert("charger".to_owned(), charger.to_string());
             (
                 "handed",
@@ -381,7 +387,12 @@ impl FleetCore {
             return false;
         };
         let mut jumped = None;
+        // A base older than the window, kept across readings that could not be
+        // judged, is no base for a jump: the window is read before the rise.
         match cycle.jump_from {
+            Some((at, _)) if now_ms.saturating_sub(at) >= SOC_JUMP_WINDOW_MS => {
+                cycle.jump_from = Some((now_ms, soc));
+            }
             Some((at, from)) if soc - from >= SOC_JUMP => {
                 jumped = Some(SocJump {
                     charger: cycle.charger.clone(),
@@ -390,9 +401,10 @@ impl FleetCore {
                     within_ms: now_ms.saturating_sub(at),
                 });
                 cycle.jump_from = Some((now_ms, soc));
+                cycle.jumped = true;
             }
-            Some((at, _)) if now_ms.saturating_sub(at) < SOC_JUMP_WINDOW_MS => {}
-            _ => cycle.jump_from = Some((now_ms, soc)),
+            Some(_) => {}
+            None => cycle.jump_from = Some((now_ms, soc)),
         }
         let stalled = match cycle.rise_from {
             Some((_, from)) if soc >= from + CHARGE_RISE_MIN => {

@@ -213,8 +213,9 @@ describe('alarmSentence', () => {
       const full = said('no_free_charger');
       const handed = said('handed', { charger: 'CH-3' });
       const aside = said('moving_aside');
+      const none = said('no_charger');
       const unknown = said('new');
-      for (const text of [full, handed, aside, unknown]) {
+      for (const text of [full, handed, aside, none, unknown]) {
         expect(text).not.toBe('server words');
         expect(text).not.toContain('{{');
         expect(text).toContain('14%');
@@ -222,7 +223,7 @@ describe('alarmSentence', () => {
       }
       // Only a handed charger is named.
       expect(handed).toContain('CH-3');
-      expect(new Set([full, handed, aside, unknown]).size).toBe(4);
+      expect(new Set([full, handed, aside, none, unknown]).size).toBe(5);
     }
   });
 
