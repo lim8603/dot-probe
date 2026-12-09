@@ -463,13 +463,14 @@ pub trait MaintenanceStore: Send + Sync {
         Err(MaintenanceError::Unsupported)
     }
 
-    /// The report chain's rows after `seq`, oldest first.
+    /// The report chain's rows after `seq`, oldest first, at most `limit` of them:
+    /// a chain kept for years is not read whole to answer for a gap in it.
     ///
     /// # Errors
     /// [`MaintenanceError::Unsupported`] by default; [`MaintenanceError::Store`] if
     /// the backing store fails.
-    async fn chain_after(&self, seq: u64) -> Result<Vec<ChainRow>, MaintenanceError> {
-        let _ = seq;
+    async fn chain_after(&self, seq: u64, limit: usize) -> Result<Vec<ChainRow>, MaintenanceError> {
+        let _ = (seq, limit);
         Err(MaintenanceError::Unsupported)
     }
 }

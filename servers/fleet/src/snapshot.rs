@@ -1103,6 +1103,7 @@ mod tests {
             announced_at_ms: 0,
             drive: None,
             hardware: None,
+            software_features: Vec::new(),
         });
         assert_eq!(snap.not_ready(), Some(NotReady::NoHandover));
         snap.handover.report.handover_boot_id = Some("boot-1".into());

@@ -7261,6 +7261,7 @@ mod tests {
                     announced_at_ms: 0,
                     drive: None,
                     hardware: None,
+                    software_features: Vec::new(),
                 })
                 .unwrap();
             Self {

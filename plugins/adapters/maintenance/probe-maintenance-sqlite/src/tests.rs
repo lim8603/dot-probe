@@ -314,7 +314,7 @@ async fn chain_rows_link_by_the_hash_of_the_row_before() {
             .await
             .unwrap();
     }
-    let rows = store.chain_after(0).await.unwrap();
+    let rows = store.chain_after(0, usize::MAX).await.unwrap();
     assert_eq!(rows.iter().map(|r| r.seq).collect::<Vec<_>>(), [1, 2, 3]);
     assert_eq!(rows[0].prev_hash, [0; 32]);
     for pair in rows.windows(2) {
@@ -324,7 +324,13 @@ async fn chain_rows_link_by_the_hash_of_the_row_before() {
         let digest: [u8; 32] = Sha256::digest(&row.body).into();
         assert_eq!(row.hash, digest);
     }
-    assert_eq!(store.chain_after(2).await.unwrap().len(), 1);
+    assert_eq!(store.chain_after(2, usize::MAX).await.unwrap().len(), 1);
+    let first_two = store.chain_after(0, 2).await.unwrap();
+    assert_eq!(
+        first_two.iter().map(|r| r.seq).collect::<Vec<_>>(),
+        [1, 2],
+        "the limit keeps the oldest rows"
+    );
     let head = store.load_counters().await.unwrap().chain_head.unwrap();
     assert_eq!((head.seq, head.hash), (3, rows[2].hash));
 }

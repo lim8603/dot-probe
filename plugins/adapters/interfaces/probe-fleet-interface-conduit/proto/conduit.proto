@@ -42,6 +42,12 @@ service Conduit {
   rpc StreamAnnounce(StateSubscribe) returns (stream RobotAnnounce);
   rpc Init(InitRobot) returns (HandoverAck);
   rpc Sync(SyncRobot) returns (HandoverAck);
+
+  // Fleet -> Robot: a command on the robot's lifetime counters (ADR-091). Sent
+  // only to a robot that names the command in RobotAnnounce.software_features.
+  // Over MQTT the command goes on the `counters_cmd` leaf and the reply comes on
+  // `counters_reply`, neither retained, correlated by `request_id`.
+  rpc Counters(CountersCommand) returns (CountersReply);
 }
 
 message DispatchRequest {
@@ -615,6 +621,11 @@ message RobotAnnounce {
   // What its hardware can do at all (ADR-099): shown, never limited by.
   // Absent = it does not say.
   AnnouncedLimits hardware = 9;
+  // What its software carries that the fleet may ask of it, by name, beside what
+  // is fitted (`capabilities`). A feature that is not named is not asked for, so
+  // an older robot is never sent a command it would not answer. Named so far:
+  // "counters.chain_after" (CountersCommand.chain_after).
+  repeated string software_features = 10;
 }
 
 // A robot's hardware ceiling, axis by axis, in whole thousandths of each axis's
@@ -1034,4 +1045,44 @@ message PartCounters {
   string name = 1;
   optional string serial = 2;
   repeated CounterValue values = 3;
+}
+
+// A command on the robot's lifetime counters.
+message CountersCommand {
+  // uuid, fresh per command — correlates the reply over MQTT's pub/sub.
+  string request_id = 1;
+  // A robot that finds no command it knows here answers UNSUPPORTED, so a newer
+  // fleet learns the command was not carried out.
+  oneof command {
+    ChainAfter chain_after = 2;
+  }
+}
+
+// The report chain's rows after `seq`, oldest first, so a reader can fill a gap
+// in the chain it holds. The robot keeps every row.
+message ChainAfter {
+  uint64 seq = 1;
+  // At most this many rows; 0 = as many as the robot gives in one reply.
+  uint32 limit = 2;
+}
+
+message CountersReply {
+  string request_id = 1;  // the command this answers
+  CountersOutcome outcome = 2;
+  string reason = 3;      // set when the outcome is not DONE
+  // CHAIN_AFTER: the rows, oldest first, as the robot stores them.
+  repeated CounterChainRow rows = 4;
+  // CHAIN_AFTER: rows after the last one remain, held back to keep the reply
+  // small; ask again after the last one.
+  bool more = 5;
+}
+
+enum CountersOutcome {
+  // Read as a failure: a reply that says nothing did nothing.
+  COUNTERS_OUTCOME_UNSPECIFIED = 0;
+  COUNTERS_OUTCOME_DONE = 1;
+  // The robot's software does not carry the command.
+  COUNTERS_OUTCOME_UNSUPPORTED = 2;
+  // The robot's store failed; the same command may succeed later.
+  COUNTERS_OUTCOME_FAILED = 3;
 }

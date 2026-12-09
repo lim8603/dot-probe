@@ -50,3 +50,42 @@ pub struct RobotCounters {
     /// The SHA-256 of `body`.
     pub hash: Vec<u8>,
 }
+
+/// A command on a robot's lifetime counters. The robot keeps the counters, so
+/// what the fleet or the Solution needs of them beyond the newest row it asks
+/// the robot for. See ADR-091.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CountersCommand {
+    /// The report chain's rows after `seq`, oldest first, at most `limit` of them;
+    /// `limit` 0 = as many as the robot gives in one reply. Fills a gap in the
+    /// chain a reader holds.
+    ChainAfter { seq: u64, limit: u32 },
+}
+
+impl CountersCommand {
+    /// The software feature a robot announces when it answers this command.
+    #[must_use]
+    pub fn feature(&self) -> &'static str {
+        match self {
+            Self::ChainAfter { .. } => crate::handover::features::COUNTERS_CHAIN_AFTER,
+        }
+    }
+}
+
+/// A robot's answer to a [`CountersCommand`].
+///
+/// The robot not answering at all is an [`AdapterError`](crate::AdapterError),
+/// not one of these: a robot cannot say it is not connected.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CountersAnswer {
+    /// Carried out. For [`CountersCommand::ChainAfter`], `rows` are the rows
+    /// oldest first and `more` says rows after the last one remain.
+    Done {
+        rows: Vec<RobotCounters>,
+        more: bool,
+    },
+    /// The robot's software does not carry the command.
+    Unsupported(String),
+    /// The robot's store failed; the same command may succeed later.
+    Failed(String),
+}
