@@ -173,3 +173,73 @@ ADR 이 기댈 사실과, 사실만으로는 정할 수 없어 ADR 이 정할 �
 - 정한 것: 줄어든 값 규칙 = 로봇 값은 어떤 행에서도 줄면 안 됨 · `part_replaced` 행은 부품 하나만 모든 값 0 으로 허용(**가정** — 로봇이 교체 행 본문을 어떻게 만들지는 S5c 에서 Pulse 와 정함) · 같은 행 반복 = 한 번만 기록(유일 인덱스) · 동시 반입 = 로봇별 advisory lock.
 - 게이트(Windows): fmt · clippy 관제 · Solution 두 벌씩 · 관제 1,443 / 0 · Solution 714 / 0 · 클라이언트 tsc 셋 · 메인 = `test_support_gate` + `robot_counters` `--features test-support` 14 / 0 · 변이 7 건 모두 잡힘. 미확인 = 실제 관제 ↔ 로봇 왕복 · `pull()` 의 솔루션 고르기(시험은 `pull_fleet` 부터) · WSL 게이트(마감 때).
 - `Cargo.lock` = 관제 dev-dependency `prost` 간선 한 줄(새 크레이트 · 버전 없음) → CI 를 앞당기지 않음(12/15 정기가 덮음).
+
+## 8. S5b 계약 초안 (Pulse #546 · Forge 확인 전 · 코드 없음)
+
+근거 = ADR-091 D4 · D5 · §7 S5b 행. 기존 경로 = Interrupt(`interrupt` · `interrupt_ack` 잎 · `request_id` 대응 · 2 s 대기) · `counters` 잎(로봇 → 관제 · retained) · `DispatchReceipt`(답을 기다리지 않는 송신 · ADR-015 §11).
+
+**① proto 잎 (`conduit.proto`)**
+
+```proto
+service Conduit {
+  // Fleet -> Robot: a command on the robot's lifetime counters (ADR-091 D5).
+  rpc Counters(CountersCommand) returns (CountersReply);
+}
+
+message CountersCommand {
+  string request_id = 1;            // uuid, fresh per command; the reply carries it back
+  oneof command {
+    ChainAfter chain_after = 2;     // S5b
+    // S5c: replace_part = 3 · set_baseline = 4 / S5d: restore = 5
+  }
+}
+
+// The report chain's rows after `seq`, oldest first.
+message ChainAfter {
+  uint64 seq = 1;
+  uint32 limit = 2;                 // at most this many; 0 = the robot's own cap
+}
+
+message CountersReply {
+  string request_id = 1;
+  CountersOutcome outcome = 2;
+  string reason = 3;                // set when outcome is not DONE; for people and logs
+  repeated CounterChainRow rows = 4;  // CHAIN_AFTER: oldest first, as stored
+  bool more = 5;                    // rows past the last one remain: ask again after it
+}
+
+enum CountersOutcome {
+  COUNTERS_OUTCOME_UNSPECIFIED = 0;
+  COUNTERS_OUTCOME_DONE = 1;
+  COUNTERS_OUTCOME_UNSUPPORTED = 2; // the robot's software does not carry this command
+  COUNTERS_OUTCOME_FAILED = 3;      // its store failed; asking again may succeed
+}
+
+message RobotAnnounce {
+  // ...
+  repeated string software_features = 10;  // what this software carries, beside the fitted `capabilities`
+}
+```
+
+- MQTT 잎 = `…/conduit/counters_cmd`(관제 → 로봇 · retained 아님 · QoS 1) · `…/conduit/counters_reply`(로봇 → 관제 · retained 아님). 브로커 규칙 변경 없음(접두어 단위) · 로봇 `command_filters` 4 → 5 · hub `report_topics` 6 → 7.
+- 줄 상한: 로봇은 `limit`(0 이면 128 줄)과 인코딩 크기 512 KiB 중 먼저 닿는 곳에서 끊고 `more = true` 로 답한다(브로커 `max_payload_size` = 1 MiB). 요청한 쪽이 마지막 `seq` 뒤로 다시 묻는다.
+- 「로봇 연결 없음」은 로봇이 보낼 수 없는 답이라 wire enum 에 두지 않는다 → 포트의 `AdapterError::NotConnected`.
+
+**② 기능 목록 칸** — `software_features`(필드 10) · S5b 값 = `counters.chain_after`(명령마다 이름 하나 · S5c = `counters.replace_part` · `counters.set_baseline` · S5d = `counters.restore`). 명령마다 이름을 두면 관제가 S5b 로봇에 S5c 명령을 왕복 없이 「로봇 SW 가 지원하지 않음」으로 답한다. 로봇은 **사슬을 가진 저장소를 열었을 때만** 이 이름을 싣는다(데이터 디렉터리 없는 시연 · 저장소 열기 실패 = 싣지 않음).
+- `CONTRACT_VERSION` 은 올리지 않는다(ADR-091 D5 그대로). 근거를 다시 확인했다: 지금 계약 번호 선례(문 3 · 구간 4 · 재합류 5 · 링크 6 · 속도 상한 7)는 모두 **작업에 쓰이는** 기능이고, 관제는 `ACCEPTED_CONTRACTS` 밖의 번호를 알리는 로봇에 일을 주지 않는다 → 카운터 명령 때문에 번호를 올리면 옛 관제가 새 로봇에게 일을 주지 않는다. 일과 무관한 선택 기능은 목록 칸이 맞다.
+
+**③ 포트 (`probe-fleet-interface`)**
+- `RobotAnnounce.software_features: Vec<String>`(serde default) · 이름 상수 = `handover::features::COUNTERS_CHAIN_AFTER`.
+- `CountersCommand::ChainAfter { seq, limit }`(non_exhaustive) · `CountersAnswer::{ Done { rows: Vec<RobotCounters>, more }, Unsupported(String), Failed(String) }` — 줄 모양은 기존 `RobotCounters`(seq · kind · body · hash) 그대로.
+- `FleetInterfacePort::send_counters(&mut self, &CountersCommand) -> CountersReceipt` — `DispatchReceipt` 모양(곧바로 돌아오고 답은 기한까지 온다 · 기한 5 s · 기한을 넘기면 `NotConnected`) · 기본 구현 = 곧바로 `Unsupported`. 관제 코어 루프가 막히지 않도록 `interrupt` 처럼 기다리는 메서드로 만들지 않는다. `DispatchReceipt` 내부를 제네릭으로 바꿔 둘이 함께 쓴다(공개 API 그대로).
+
+**④ 옛 로봇 · 모르는 명령**
+1. S5b 이전 로봇 = 기능 이름을 싣지 않는다 → 관제가 보내지 않고 `Unsupported` 로 답한다. 잘못 보내도 그 잎을 구독하지 않아 답이 없다 → 기한 뒤 `NotConnected`(그래서 관제 쪽 관문이 먼저다).
+2. S5b 로봇이 S5c 명령을 받음 = prost 가 모르는 oneof 를 `command: None` 으로 읽는다 → `UNSUPPORTED`(「unknown command」). `InterruptKind` 의 「모르는 종류는 거절」과 같은 규칙.
+3. 이름을 실은 로봇의 저장소가 실행 중에 실패 = `FAILED`(이유 포함) · 저장소 실패 알람(`DataStore::Counters`)은 지금처럼 따로 선다.
+
+**⑤ 로봇 처리기 (Pulse)** — `fleet_link/mqtt.rs` 에서 `counters_cmd` 를 받으면 **명령마다 따로 태스크**로 처리한다(받은 순서 태스크 · `order` 잠금 밖 → 저장소 읽기가 뒤에 오는 dispatch · interrupt 를 늦추지 않는다 · 읽기 명령이라 순서가 필요 없다. S5c 쓰기 명령은 그때 다시 정한다). `RobotFeed` 에 저장소 손잡이(`Arc<dyn MaintenanceStore>`)를 더해 `chain_after` 를 부르고, 답은 `counters_reply` 로 QoS 1. 크레이트 안의 시험용 로봇(`ConduitRobotServer` · `MqttConduitRobot`)은 카운터가 없으므로 `UNSUPPORTED` 로 답한다.
+
+**⑥ 관제 최소 배선 (Pulse · 컴파일까지)** — conduit 어댑터 셋(hub · MQTT · gRPC)의 `send_counters` 구현과 `counters_reply` 분기 · `RobotAnnounce` 변환. 관제 `ServerCommand` · `FleetService` rpc · 온라인 판정으로 「로봇 연결 없음」을 곧바로 답하는 쪽 · Solution pull 이 빈 구간을 채우는 쪽 = Forge(TASK-260 뒤).
+
+**Forge 에게 묻는 것 — 하나**: 포트 `RobotAnnounce` 에 칸을 더하면 구조체 리터럴이 있는 `servers/fleet/src/fleet_core/tests.rs` · `wait_bench.rs` 의 두 곳이 컴파일되지 않는다. 권고 = 두 곳에 `software_features: Vec::new(),` 한 줄씩만 Pulse 가 더한다(merge 충돌 위험은 한 줄 · 다른 `fleet_core` 는 건드리지 않음). 대안 = 칸을 포트에 두지 않고 어댑터가 announce 에서 기능을 기억해 스스로 `Unsupported` 로 답하는 것인데, 관제 코어가 announce 로 기능을 가르는 선례(`contract_version` 다섯 곳)와 갈라지므로 권하지 않는다.
