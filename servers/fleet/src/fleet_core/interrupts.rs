@@ -3,7 +3,7 @@
 
 use super::{
     BTreeSet, CapabilityId, ChargeCommand, CourseChange, EndReason, FleetCore, GiveWay, HashSet,
-    Interrupt, InterruptIntent, MissionId, ON_LINK_HEADING_TOLERANCE_RAD, ParkMove,
+    HeldOutcome, Interrupt, InterruptIntent, MissionId, ON_LINK_HEADING_TOLERANCE_RAD, ParkMove,
     RELEASE_DECEL_MPS2, RobotInput, RobotTaskEvent, RouteProgress, SAME_NODE_CHANGE_AFTER_MS,
     SWITCHED_OFF_PASSED_CODE, Task, TaskId, TaskState, Uuid, alarm_params, drives_by_release,
     stopping_way_by,
@@ -16,15 +16,28 @@ impl FleetCore {
     /// (`CancelTask`) for a hard cancel — robots stop their current task instead
     /// of finishing it.
     ///
+    /// A mission a person sent on from its hold is stopped and held again as it
+    /// was held, not cancelled: its robot may still carry the payload. See
+    /// ADR-035.
+    ///
     /// # Errors
     /// [`FleetDomainError::MissionNotFound`](crate::FleetDomainError) if no
-    /// active mission has that id, or `InvalidMissionTransition` if it is already
-    /// terminal.
+    /// active mission has that id, `InvalidMissionTransition` if it is already
+    /// terminal, or `MissionHeld` if it is held.
     pub fn cancel_mission(
         &mut self,
         mission_uuid: Uuid,
     ) -> Result<Vec<(Uuid, Uuid)>, crate::FleetDomainError> {
         let mission_id = MissionId::from_uuid(mission_uuid);
+        if self.redirects.contains_key(&mission_id)
+            && let Some(interrupts) = self.try_hold(
+                mission_id,
+                EndReason::OperatorCancel,
+                HeldOutcome::MissionFailed,
+            )
+        {
+            return Ok(interrupts);
+        }
         let interrupts = self.stop_mission(mission_id)?;
         // A person cancelled it: when it was the order's last mission, the order
         // ends cancelled, not failed (the upstream still hears it).
@@ -49,10 +62,17 @@ impl FleetCore {
     /// Mark a mission `Cancelled` and cancel its in-flight tasks, dropping their
     /// robots' bindings and traffic state. Returns the `(robot, task)` pairs to
     /// interrupt; the order behind the mission is left to the caller.
+    ///
+    /// A held mission is refused: it ends only where its hold is settled or
+    /// its order withdrawn, which take the hold first. Ended here, the hold
+    /// would outlive it, its robot locked and its order out of a person's reach.
     pub(super) fn stop_mission(
         &mut self,
         mission_id: MissionId,
     ) -> Result<Vec<(Uuid, Uuid)>, crate::FleetDomainError> {
+        if self.held.contains_key(&mission_id) {
+            return Err(crate::FleetDomainError::MissionHeld(mission_id));
+        }
         let idx = self
             .missions
             .iter()

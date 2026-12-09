@@ -26,12 +26,17 @@ impl FleetCore {
                 {
                     // Only a failure the task can take now is evidence of this run. A
                     // copy that lands while the task already failed (held, say) would
-                    // outlive the hold and speak for the run a person resumes.
-                    if let Some(handshake) = handshake
-                        && self
-                            .find_task(*task_id)
-                            .is_some_and(|t| t.state().can_transition_to(TaskState::Failed))
-                    {
+                    // outlive the hold and speak for the run a person resumes; one for
+                    // work already over, or for the fleet's own moves, which no mission
+                    // holds, would be read by nothing and left by nothing.
+                    let takes_it = self
+                        .find_task(*task_id)
+                        .is_some_and(|t| t.state().can_transition_to(TaskState::Failed));
+                    if !takes_it {
+                        self.apply_robot_event(event);
+                        continue;
+                    }
+                    if let Some(handshake) = handshake {
                         self.handshake_failures.insert(*task_id, handshake.clone());
                     }
                     if self.find_task(*task_id).is_some_and(|t| {

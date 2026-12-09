@@ -3,8 +3,9 @@ use super::super::tests::{
     order_state, refusal, through_the_ledger, with_serial,
 };
 use super::super::{
-    FleetCore, HostOrderState, OrderState, SW_UPDATE_FAILED_CODE, SW_UPDATE_OVERDUE_CODE,
-    SW_UPDATE_RESIGNAL_MS, TaskBinding, UpdateOutcome, UpdateReadySignal, Uuid,
+    FleetCore, HostOrderState, OrderState, ProbeEvent, SW_UPDATE_FAILED_CODE,
+    SW_UPDATE_OVERDUE_CODE, SW_UPDATE_RESIGNAL_MS, TaskBinding, UpdateOutcome, UpdateReadySignal,
+    Uuid,
 };
 use probe_fleet_interface::RobotTaskEvent;
 use probe_host_interface::{HostRejectionReason, HostSystem};
@@ -139,6 +140,47 @@ fn an_install_after_a_failure_lowers_its_alarm() {
     );
 
     assert!(!alarm_on(&core, SW_UPDATE_FAILED_CODE, robot));
+}
+
+/// The hold task's start and end on the timeline, in order.
+fn hold_moves(core: &FleetCore, hold: Uuid) -> Vec<&'static str> {
+    let id = hold.to_string();
+    core.event_log()
+        .events()
+        .iter()
+        .filter_map(|e| match e {
+            ProbeEvent::TaskStarted { task_id, .. } if *task_id == id => Some("started"),
+            ProbeEvent::TaskCompleted { task_id, .. } if *task_id == id => Some("completed"),
+            _ => None,
+        })
+        .collect()
+}
+
+/// An install that succeeds before the robot said it started the hold starts
+/// it on the timeline once, ahead of its end; one already started is not
+/// started again.
+#[test]
+fn an_install_before_the_holds_start_notes_the_start_once() {
+    let (mut core, _robot, hold, _) = held_for_update();
+    assert_eq!(
+        core.complete_software_update("AMR-1", "rel-9", None),
+        Ok(true)
+    );
+    assert_eq!(hold_moves(&core, hold), ["started", "completed"]);
+
+    let (mut core, robot, hold, _) = held_for_update();
+    let mut started = at_service_point(robot);
+    started.task_events = vec![RobotTaskEvent::TaskStarted {
+        robot_id: robot,
+        task_id: hold,
+    }];
+    core.begin_tick(&[started]);
+    core.finish_tick();
+    assert_eq!(
+        core.complete_software_update("AMR-1", "rel-9", None),
+        Ok(true)
+    );
+    assert_eq!(hold_moves(&core, hold), ["started", "completed"]);
 }
 
 /// Readiness is signalled again while no outcome has come, and no more once

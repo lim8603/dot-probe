@@ -60,6 +60,13 @@ pub enum FleetDomainError {
     #[error("mission not found: {0}")]
     MissionNotFound(crate::ids::MissionId),
 
+    /// The mission is held because its robot may carry the payload: it ends
+    /// only when a person resumes it, sends it on or settles it. See ADR-035.
+    #[error(
+        "mission {0} is held: its robot may carry the payload; resume, send it on or settle it"
+    )]
+    MissionHeld(crate::ids::MissionId),
+
     /// An order referenced by id is not held by the order manager.
     #[error("order not found: {0}")]
     OrderNotFound(crate::ids::OrderId),

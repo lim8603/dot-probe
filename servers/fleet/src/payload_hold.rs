@@ -128,7 +128,7 @@ impl From<PayloadPlace> for probe_host_interface::HostPayloadLocation {
 pub enum HeldOutcome {
     /// The mission failed; the order resolves from its missions.
     MissionFailed,
-    /// The order was withdrawn.
+    /// The order was withdrawn, or a world swap took a place its work went to.
     Cancelled {
         /// How far it had got.
         stage: CancelKind,
@@ -200,8 +200,9 @@ pub enum HoldError {
     /// The order has no held mission.
     #[error("the order is not held")]
     NotHeld,
-    /// The order was withdrawn or outstayed its deadline: the work is not
-    /// wanted any more, so it is settled, not resumed.
+    /// The order was withdrawn or outstayed its deadline, or a world swap took
+    /// a place its work went to: the work is not wanted any more, so it is
+    /// settled, not resumed.
     #[error("the order is not wanted any more; settle it instead")]
     NotResumable,
     /// More than one drive is left (a pick or a drop), so there is no single

@@ -2,10 +2,10 @@
 //! another server, and installing or swapping the world.
 
 use super::{
-    BundleRef, EndReason, Ending, Equipment, FleetCore, FleetPersistSnapshot, HashMap, HashSet,
-    HeldOnStop, HeldOutcome, HostOrder, Interrupt, LayoutBundle, Mission, MissionId, OrderId,
-    OrderSource, Port, ProbeEvent, ProcessOutcome, ReclaimOutcome, RecoveryPolicy, ReservedWorld,
-    RobotInput, RouteGraph, SwapBlockers, Task, TaskState, TaskView, UnclaimedWork,
+    BundleRef, CancelKind, EndReason, Ending, Equipment, FleetCore, FleetPersistSnapshot, HashMap,
+    HashSet, HeldOnStop, HeldOutcome, HostOrder, Interrupt, LayoutBundle, Mission, MissionId,
+    OrderId, OrderSource, Port, ProbeEvent, ProcessOutcome, ReclaimOutcome, RecoveryPolicy,
+    ReservedWorld, RobotInput, RouteGraph, SwapBlockers, Task, TaskState, TaskView, UnclaimedWork,
     UnstartedOnStop, Uuid, WorldContext, WorldParts, Zone, recovery_policy_for,
 };
 
@@ -805,6 +805,10 @@ impl FleetCore {
     /// Cancel the waiting missions whose targets the new world does not have.
     /// They were admitted on the old world; their orders are cancelled for the
     /// swap rather than sending a robot to a place that no longer exists.
+    ///
+    /// A held mission stays held: its robot may carry the payload, so only a
+    /// person who finds it ends the order. The swap turns what the order ends
+    /// as into cancelled, which no resume can undo.
     fn drop_missions_the_world_lost(&mut self) {
         let Some(world) = self.world.as_ref() else {
             return;
@@ -824,6 +828,19 @@ impl FleetCore {
             })
             .collect();
         for (mission, place) in lost {
+            if let Some(hold) = self.held.get_mut(&MissionId::from_uuid(mission)) {
+                if hold.outcome == HeldOutcome::MissionFailed {
+                    hold.outcome = HeldOutcome::Cancelled {
+                        stage: CancelKind::InFlight,
+                    };
+                }
+                tracing::warn!(
+                    %mission,
+                    %place,
+                    "the new world has no such place to stand on: held mission waits to be settled"
+                );
+                continue;
+            }
             tracing::warn!(
                 %mission,
                 %place,

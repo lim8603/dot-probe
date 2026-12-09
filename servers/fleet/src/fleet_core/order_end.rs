@@ -252,9 +252,24 @@ impl FleetCore {
                 let task = task.id().as_uuid();
                 self.task_robot.remove(&task);
                 self.signaled_holds.remove(&task);
+                self.forget_task_notes(task);
                 self.note_ended_tasks([task]);
             }
         }
+    }
+
+    /// Forget what the fleet noted against `task` while it ran: why it failed,
+    /// whether it failed before it started, the links it keeps off for a door
+    /// or a switched-off link, the cancels out for it and the robot giving way
+    /// for it. A task that ends leaves none of it behind, and one that runs
+    /// again under the same id, resumed from a hold, starts without it.
+    pub(super) fn forget_task_notes(&mut self, task: Uuid) {
+        self.failure_causes.remove(&task);
+        self.failed_unstarted.remove(&task);
+        self.door_detours.remove(&task);
+        self.reroutes.remove(&task);
+        self.forget_cancels(task);
+        self.giving_way.retain(|_, held| *held != task);
     }
 
     /// Remember `tasks` as ended work, so a robot still reporting one is told

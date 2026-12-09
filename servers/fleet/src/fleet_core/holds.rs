@@ -345,12 +345,11 @@ impl FleetCore {
                 if let Some(task) = mission.dag_mut().task_mut(task_id) {
                     task.go_again();
                 }
-                self.failed_unstarted.remove(&task_id.as_uuid());
                 spent.push(task_id.as_uuid());
             }
         }
         for task in spent {
-            self.forget_cancels(task);
+            self.forget_task_notes(task);
         }
     }
 
@@ -524,7 +523,8 @@ impl FleetCore {
             equipment: None,
         };
         if !delivered {
-            self.close_withdrawn_or_overdue(order_id, outcome, &ending);
+            let carrier = (!robot.is_nil()).then_some(robot);
+            self.close_withdrawn_or_overdue(order_id, outcome, carrier, &ending);
         }
         self.endings.insert(order_id, ending);
         for &mission_id in missions {
@@ -803,11 +803,15 @@ impl FleetCore {
         }
     }
 
-    /// End an order held after it was withdrawn or overdue, and tell the upstream.
+    /// End an order held after it was withdrawn or overdue, put its end on the
+    /// timeline as an unheld one's would be, and tell the upstream. The overdue
+    /// order's deadline alarm already stood with the hold, so none is raised
+    /// here. `carrier` is the robot the hold locked.
     fn close_withdrawn_or_overdue(
         &mut self,
         order_id: OrderId,
         outcome: HeldOutcome,
+        carrier: Option<Uuid>,
         ending: &Ending,
     ) {
         let external_id = self
@@ -819,6 +823,13 @@ impl FleetCore {
             .unwrap_or_default();
         match outcome {
             HeldOutcome::Cancelled { stage } if self.orders.cancel(order_id, stage).is_ok() => {
+                let event = ProbeEvent::OrderCancelled {
+                    envelope: self.envelope(),
+                    order_id: order_id.to_string(),
+                    kind: stage.name().to_string(),
+                    robot_id: carrier.map(|id| id.to_string()),
+                };
+                self.append(event);
                 let sim_time_ms = self.clock.sim_time_ms();
                 let mission_uuids = self
                     .orders
@@ -841,6 +852,12 @@ impl FleetCore {
                 );
             }
             HeldOutcome::DeadlineExceeded if self.orders.expire(order_id).is_ok() => {
+                let event = ProbeEvent::OrderFailed {
+                    envelope: self.envelope(),
+                    order_id: order_id.to_string(),
+                    error: "deadline exceeded".to_string(),
+                };
+                self.append(event);
                 self.report_ended(
                     &external_id,
                     order_id,

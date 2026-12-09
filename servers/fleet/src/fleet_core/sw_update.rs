@@ -508,18 +508,25 @@ impl FleetCore {
         // Complete the hold exactly as a robot's `TaskCompleted` would
         // (`apply_robot_event` parity): start it first if it is still
         // `Dispatched`, so `complete()` is valid whether or not the robot
-        // reported the hold started. The next `finish_tick` sees all tasks done,
-        // completes the mission, and `release_mission` drops the pin — the robot
-        // is back in the pool.
+        // reported the hold started, and note that start as the robot's report
+        // would have. The next `finish_tick` sees all tasks done, completes the
+        // mission, and `release_mission` drops the pin — the robot is back in
+        // the pool.
         let robot = self.task_robot.get(&hold_id).copied();
         let task = self
             .find_task_mut(hold_id)
             .ok_or_else(|| "the hold task vanished before it could be released".to_owned())?;
-        if task.state() == TaskState::Dispatched {
-            let _ = task.start();
-        }
+        let started_here = task.state() == TaskState::Dispatched && task.start().is_ok();
         task.complete()
             .map_err(|e| format!("could not release the hold task: {e}"))?;
+        if started_here {
+            let envelope = self.envelope();
+            self.append(ProbeEvent::TaskStarted {
+                envelope,
+                task_id: hold_id.to_string(),
+                robot_id: robot.map(|r| r.to_string()).unwrap_or_default(),
+            });
+        }
         self.task_robot.remove(&hold_id);
         self.end_update_watch(hold_id);
         if let Some(robot) = robot {

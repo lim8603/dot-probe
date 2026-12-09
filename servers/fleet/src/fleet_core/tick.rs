@@ -343,13 +343,8 @@ impl FleetCore {
                 .iter()
                 .map(|t| t.id().as_uuid())
                 .collect();
-            for task in &tasks {
-                self.failure_causes.remove(task);
-                self.failed_unstarted.remove(task);
-                self.door_detours.remove(task);
-                self.reroutes.remove(task);
-                self.forget_cancels(*task);
-                self.giving_way.retain(|_, held| held != task);
+            for &task in &tasks {
+                self.forget_task_notes(task);
             }
             if !held {
                 // Read by the ending's place and its equipment failure.

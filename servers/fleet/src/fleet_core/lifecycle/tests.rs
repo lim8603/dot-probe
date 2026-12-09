@@ -4,13 +4,14 @@ use super::super::tests::{
 };
 use super::super::tests::{
     announcing, back_without, charge_core, charge_input, charging_core, core_at_port, core_on_line,
-    core_with_world, driving, equipment_port, event_names, fake_wall, finished, full_fidelity,
-    handed_over, held_for_want_of_a_route, hold_release, input, line_graph, line_route, line_world,
-    loader, nav_caps, nav_mission_to, node, off_graph_alarm, on_boot, on_its_way, order_state,
-    parts_of, pinned, pinned_steps_order, push_core, refusal, released_over, releasing, report,
-    restarted_while_driving, rf_loader, routes_judged, sensing, sent_to, set_wall, square_zone,
-    standing, steps_order, stop_sent, task_mismatch, through_the_ledger, tick_n,
-    transport_past_the_pickup, two_way, with_serial, with_upstream, world_without_a, x_of,
+    core_with_world, driving, ending_of, equipment_port, event_names, fake_wall, finished,
+    full_fidelity, handed_over, held_for_want_of_a_route, hold_release, input, line_graph,
+    line_route, line_world, loader, nav_caps, nav_mission_to, node, off_graph_alarm, on_boot,
+    on_its_way, order_state, parts_of, pinned, pinned_steps_order, push_core, refusal,
+    released_over, releasing, report, restarted_while_driving, rf_loader, routes_judged, sensing,
+    sent_to, set_wall, square_zone, standing, steps_order, stop_sent, task_mismatch,
+    through_the_ledger, tick_n, transport_past_the_pickup, two_way, with_serial, with_upstream,
+    world_without_a, x_of,
 };
 use super::super::{
     AlarmGrade, AlarmRecovery, Arc, BTreeSet, CAPABILITY_MISSING_CODE, CHARGE_SOC_JUMP_CODE,
@@ -27,6 +28,7 @@ use super::super::{
     CHARGE_HELD_LADEN_CODE, DRIVE_STALLED_CODE, STRANDED_ON_LINK_CODE, SW_UPDATE_FAILED_CODE,
     TaskState, UpdateOutcome,
 };
+use super::super::{HoldError, PayloadPlace, Settlement};
 use crate::mission::{Mission, MissionSpec};
 use crate::task::{Task, TaskDag};
 use probe_fleet_interface::RobotTaskEvent;
@@ -318,6 +320,61 @@ fn a_waiting_mission_whose_target_the_new_world_lacks_is_cancelled_at_the_swap()
         .unwrap()
         .state();
     assert_eq!(state, MissionState::Cancelled);
+}
+
+/// What the fleet noted against a cancelled mission's tasks leaves with the
+/// mission, as a failed mission's does.
+#[test]
+fn a_cancelled_mission_leaves_nothing_noted_against_its_tasks() {
+    let (mut core, _robot, leg, mission) = core_with_work_under_way();
+    core.door_detours
+        .insert(leg, BTreeSet::from(["L1".to_owned()]));
+    core.reroutes.insert(leg, BTreeSet::from(["L2".to_owned()]));
+    core.failed_unstarted.insert(leg);
+
+    core.cancel_mission(mission).unwrap();
+    core.retire_finished(&[]);
+    assert!(!core.door_detours.contains_key(&leg));
+    assert!(!core.reroutes.contains_key(&leg));
+    assert!(!core.failed_unstarted.contains(&leg));
+}
+
+/// A swap goes on over a held mission whose place the new world lacks; the
+/// swap cancels its work, but only a person who finds the payload ends it.
+#[test]
+fn a_held_mission_whose_target_the_new_world_lacks_waits_for_a_person() {
+    let (mut core, host, carrier, mission) = held_transport();
+    let (graph, zones) = short_world();
+    core.reserve_world(parts_of(graph, zones));
+    core.begin_tick(&[]);
+    core.finish_tick();
+    assert!(!core.world_reserved(), "the hold did not hold the swap");
+
+    let id = crate::ids::MissionId::from_uuid(mission);
+    assert_eq!(
+        core.missions()
+            .iter()
+            .find(|m| m.id() == id)
+            .unwrap()
+            .state(),
+        MissionState::Running,
+        "held, not ended"
+    );
+    assert!(core.held().contains_key(&id));
+    assert!(!order_state(&core, "MES-H").is_terminal());
+    assert!(!takes_new_work(&mut core, carrier), "its robot locked");
+    assert_eq!(
+        core.resume_held(mission),
+        Err(HoldError::NotResumable),
+        "where it went is gone"
+    );
+
+    assert_eq!(
+        core.settle_held(mission, &Settlement::Unknown),
+        Ok(PayloadPlace::Unknown)
+    );
+    assert_eq!(order_state(&core, "MES-H"), OrderState::Cancelled);
+    assert_eq!(ending_of(&host).0, HostOrderState::Cancelled);
 }
 
 #[test]

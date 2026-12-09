@@ -324,6 +324,93 @@ fn a_held_mission_sent_elsewhere_ends_its_order_there() {
     assert!(takes_new_work(&mut core, carrier), "the robot is free");
 }
 
+/// A held mission ends only where a person settles it: a cancel aimed at it
+/// is refused, and the hold, its order and its locked robot stand.
+#[test]
+fn a_held_mission_is_not_cancelled_past_its_hold() {
+    let (mut core, host, carrier, mission) = held_transport();
+    assert_eq!(
+        core.cancel_mission(mission),
+        Err(crate::FleetDomainError::MissionHeld(MissionId::from_uuid(
+            mission
+        )))
+    );
+    assert_eq!(core.held().len(), 1, "the hold stands");
+    assert!(!order_state(&core, "MES-H").is_terminal(), "its order open");
+    assert!(!takes_new_work(&mut core, carrier), "its robot locked");
+
+    assert_eq!(
+        core.settle_held(mission, &Settlement::Unknown),
+        Ok(PayloadPlace::Unknown)
+    );
+    assert!(core.held().is_empty());
+    assert_eq!(order_state(&core, "MES-H"), OrderState::Failed);
+    assert_eq!(ending_of(&host).0, HostOrderState::Failed);
+}
+
+/// A failure a robot reports for work already over is no cause of anything:
+/// nothing would read it or take it away.
+#[test]
+fn a_late_failure_of_settled_work_notes_no_cause() {
+    let (mut core, _host, carrier, delivery) = transport_past_the_pickup();
+    let failed = |robot: Uuid, task: Uuid| RobotTaskEvent::TaskFailed {
+        door: None,
+        robot_id: robot,
+        task_id: task,
+        error: "blocked".into(),
+        handshake: None,
+        attempt: 0,
+    };
+    report(&mut core, carrier, vec![failed(carrier, delivery)]);
+    let mission = core.held().keys().next().expect("held").as_uuid();
+    core.settle_held(mission, &Settlement::Unknown).unwrap();
+
+    report(&mut core, carrier, vec![failed(carrier, delivery)]);
+    assert!(!core.failure_causes.contains_key(&delivery));
+}
+
+/// A resumed mission plans its legs afresh: the links its earlier run kept
+/// off, for a door or a switched-off link, are not kept off again.
+#[test]
+fn a_resumed_mission_keeps_off_no_link_its_earlier_run_did() {
+    let (mut core, _host, carrier, mission) = held_transport();
+    let delivery = core
+        .missions()
+        .iter()
+        .find(|m| m.id() == MissionId::from_uuid(mission))
+        .and_then(|m| m.dag().tasks().last())
+        .expect("the delivery")
+        .id()
+        .as_uuid();
+    core.door_detours
+        .insert(delivery, BTreeSet::from(["L1".to_owned()]));
+    core.reroutes
+        .insert(delivery, BTreeSet::from(["L2".to_owned()]));
+
+    assert_eq!(core.resume_held(mission), Ok(carrier));
+    assert!(!core.door_detours.contains_key(&delivery));
+    assert!(!core.reroutes.contains_key(&delivery));
+}
+
+/// A cancel stops a held mission a person sent on, and it waits for a person
+/// again as it was held: the robot may still carry the payload.
+#[test]
+fn a_cancelled_redirect_is_held_again() {
+    let (mut core, _host, carrier, mission) = held_transport();
+    assert_eq!(core.redirect_held(mission, "A", None), Ok(carrier));
+    assert!(core.held().is_empty(), "under way again");
+
+    assert!(core.cancel_mission(mission).is_ok());
+    let hold = core
+        .held()
+        .get(&MissionId::from_uuid(mission))
+        .expect("held again");
+    assert_eq!(hold.outcome, HeldOutcome::MissionFailed, "as it was held");
+    assert!(core.redirects.is_empty());
+    assert!(!order_state(&core, "MES-H").is_terminal());
+    assert!(!takes_new_work(&mut core, carrier));
+}
+
 /// Sent on to the order's own destination, the order completes there.
 #[test]
 fn a_held_mission_sent_to_its_own_destination_completes_the_order() {
@@ -1309,10 +1396,10 @@ fn a_settled_held_order_clears_its_alarm() {
     assert!(cleared(&core, order_alarm::HELD_CODE));
 }
 
-/// An order held because it overran its deadline stands as a Danger deadline
-/// alarm beside the hold; both clear once it is settled.
-#[test]
-fn an_order_held_over_its_deadline_stands_until_it_is_settled() {
+/// A transport whose payload outstays its one-second exposure limit on the
+/// way to the drop: held as overdue. Returns the core, the carrier and the
+/// held mission.
+fn held_over_its_deadline() -> (FleetCore, Uuid, Uuid) {
     let mut core = core_with_world();
     core.set_payload_deadlines(PayloadDeadlines::from_pairs([("pallet".to_owned(), 1)]));
     let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
@@ -1348,6 +1435,14 @@ fn an_order_held_over_its_deadline_stands_until_it_is_settled() {
         .next()
         .expect("held over its deadline")
         .as_uuid();
+    (core, carrier, mission)
+}
+
+/// An order held because it overran its deadline stands as a Danger deadline
+/// alarm beside the hold; both clear once it is settled.
+#[test]
+fn an_order_held_over_its_deadline_stands_until_it_is_settled() {
+    let (mut core, carrier, mission) = held_over_its_deadline();
     let deadline =
         order_alarm_on(&core, order_alarm::DEADLINE_CODE, mission).expect("deadline stands");
     assert_eq!(deadline.grade, AlarmGrade::Danger);
@@ -1358,6 +1453,39 @@ fn an_order_held_over_its_deadline_stands_until_it_is_settled() {
     core.begin_tick(&[input(carrier, 15.0, 0.0, true)]);
     assert!(order_alarm_on(&core, order_alarm::DEADLINE_CODE, mission).is_none());
     assert!(cleared(&core, order_alarm::DEADLINE_CODE));
+}
+
+/// An overdue order a person settles elsewhere ends on the timeline once, as
+/// an unheld overdue order does, and with no alarm beside its deadline one.
+#[test]
+fn an_overdue_held_order_settled_elsewhere_ends_on_the_timeline() {
+    let (mut core, _carrier, mission) = held_over_its_deadline();
+    core.settle_held(mission, &Settlement::Unknown).unwrap();
+    let names = event_names(&core);
+    assert_eq!(names.iter().filter(|n| **n == "OrderFailed").count(), 1);
+    assert!(order_alarm_on(&core, order_alarm::FAILED_CODE, mission).is_none());
+}
+
+/// A withdrawn order a person settles ends on the timeline once, cancelled.
+#[test]
+fn a_withdrawn_held_order_settled_ends_on_the_timeline() {
+    let (mut core, host, carrier, delivery) = transport_past_the_pickup();
+    report(
+        &mut core,
+        carrier,
+        vec![RobotTaskEvent::TaskStarted {
+            robot_id: carrier,
+            task_id: delivery,
+        }],
+    );
+    host.cancel("MES-H");
+    report(&mut core, carrier, Vec::new());
+    let mission = core.held().keys().next().expect("held").as_uuid();
+    assert!(!event_names(&core).contains(&"OrderCancelled"), "not yet");
+
+    core.settle_held(mission, &Settlement::Unknown).unwrap();
+    let names = event_names(&core);
+    assert_eq!(names.iter().filter(|n| **n == "OrderCancelled").count(), 1);
 }
 
 /// Unreadable orders stand as one alarm that counts what is left, and clear
