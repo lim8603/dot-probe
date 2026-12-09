@@ -11,7 +11,7 @@
 
 
 
-**권고안 — Master 「권고대로」(#310) · 정본 = ADR-085 §#310 보강 · 작업 = [TASK-222](../../04_implementation/tasks/TASK-222.md)** · J1 – J4(§2)는 이 결정으로 다음처럼 정리된다: J1 = 설비 ERROR 표시와 무관하게 로봇 단계 알람이 선다 · J3 = pause 시작 즉시 `EQUIPMENT_PAUSED` Caution · 상한(기본 300 s 잠정 · 포트 덮어쓰기) 넘으면 그 단계 PIO 타임아웃(Master 「권고대로」 · TASK-222 S3c · S7) · J2 = T2 와 맞춤(`PAYLOAD_ABSENT_AT_PORT` Warning · Master 「권고대로」 · TASK-222 S3b) · J4 = T5 를 충전에(`PIO_TIMEOUT_CHARGE_NN` Emergency · 사람 리셋 · 따로 알람 없음) + 관제 문구 `held`(`9db2a2a2`) · Master 「권고대로」
+**권고안 — Master 「권고대로」(#310) · 정본 = ADR-085 §#310 보강 · 작업 = [TASK-222](../../04_implementation/tasks/TASK-222.md)** · J1 – J4(§2)는 이 결정으로 다음처럼 정리된다: J1 = 설비 ERROR 표시와 무관하게 로봇 단계 알람이 선다 · J3 = pause 시작 즉시 `EQUIPMENT_PAUSED` Caution · 상한(기본 300 s 잠정 · 포트 덮어쓰기) 넘으면 그 단계 PIO 타임아웃(Master 「권고대로」 · TASK-222 S11 · S7) · J2 = T2 와 맞춤(`PAYLOAD_ABSENT_AT_PORT` Warning · Master 「권고대로」 · TASK-222 S10) · J4 = T5 를 충전에(`PIO_TIMEOUT_CHARGE_NN` Emergency · 사람 리셋 · 따로 알람 없음) + 관제 문구 `held`(`9db2a2a2`) · Master 「권고대로」
 
 | # | 정할 것 | 권고 | 근거 |
 |---|---|---|---|

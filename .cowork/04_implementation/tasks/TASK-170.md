@@ -12,6 +12,9 @@
 
 ---
 
+
+> **#545 번호 다시 매김 — 끝난 조각까지(Master 「이미 지나간것도 고쳐놓고」)** — 옛 S3b = **S6**. 커밋 메시지 · 세션 로그 · 리뷰 · 요청서는 옛 이름 그대로다(기록).
+
 ## 배경
 
 TASK-066 ④ 착수 실사가 ④="플릿 재시작 생존"임을 드러냈다. Fleet 은 **전부 인메모리**라(디스크·DB SSOT 0)
@@ -58,7 +61,7 @@ TASK-066 ④ 착수 실사가 ④="플릿 재시작 생존"임을 드러냈다. 
   InitFleet/SyncFleet 로 돌아옴) + `FleetCore::with_persistence`/`restore`(startup)/`save_now`(매 틱 끝) +
   `InMemoryPersist` 스텁(`Arc<Mutex>` 공유, 프로세스 내 rebuild 는 견디나 실 재시작은 아님). 테스트 = ledger
   round-trip(오더·미션·바인딩 복구) + UpstreamResubmit 무저장. 검증 fleet lib **185**·serve **228**·clippy/fmt/workspace 0.
-- [x] **S3b — durable 어댑터 (#165).** Master 결정(#165 AskUserQuestion) = **SQLite**. `SqlitePersist`(`persist-sqlite`
+- [x] **S6 — durable 어댑터 (#165).** Master 결정(#165 AskUserQuestion) = **SQLite**. `SqlitePersist`(`persist-sqlite`
   feature·`serve` 가 활성화) 를 `PersistPort` 뒤에 drop-in — 스냅샷 전체를 단일-행 테이블 JSON blob 으로(정규화 안 함:
   fleet 은 통째로 원자 재적재하고 슬라이스 질의 안 함 → 행-당-오더는 필드 늘 때마다 마이그레이션만 부름), **WAL 모드**로
   크래시 일관성(반쯤 쓰인 스냅샷 안 읽힘). rusqlite `bundled`(시스템 libsqlite3 불요) — `probe-maintenance-sqlite` 선례.

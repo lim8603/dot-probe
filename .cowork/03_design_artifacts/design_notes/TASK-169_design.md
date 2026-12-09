@@ -245,7 +245,7 @@ ADR-035 는 **Amendment 1**(PROP-007 흐름 편입 · 최저 등급 축 = 재개
 | **S2** ✅ #218 | 상위 보고 두 칸 — proto `OrderStatus.payload_location` · `end_reason` · 포트 `OrderStatusReport` · Fleet 매핑(모르는 상태 폴백 점검) · order-sim 소비 · 원장 `end_reason` · `payload_location` 열 채움. 콘솔 `OrderLive` 표시는 S5 로 | 완료 · 자동종결 · 사람 종결 보고에 위치와 사유 |
 | **S3** ✅ `0db3bdc7` (#218) · `policy_json` 첫 소비 ✅ #221 | 재개 — 원인 해소 감시 · 최저 등급 판정 · breaker 초기화 · E-stop · 운영자 취소는 breaker 에 세지 않음(F3) · `policy_json` 첫 소비 | 비상정지 → 해제 → 재개 → 완료 e2e |
 | **S4** ✅ `0db3bdc7` (#218) · 「다시 운반」 · 정지 대기 옵션 ✅ #221 | 사람 종결 · 다시 운반 — REST 두 개(`resume` · `settle`) · 이벤트(`sub` · `role`) · 상위 취소가 보류 주문에 올 때 · 정지 승계 / 대기 · 월드 교체(§5) | DoD 양성 · 해소 경로 · 주체 기록 · 승계 |
-| **S4b** ✅ `846d8121` (#221) | 조작 입구를 미션으로(§2-b · #219) — `POST /missions/{id}/resume` · `settle` · 목록 행 = 미션 · openapi 재생성 · 테스트 · 코어 조작을 미션 키로(주문 키 조작 `held_missions_of` 걷음) | fleet serve 스위트 · openapi 일치 |
+| **S7** ✅ `846d8121` (#221) | 조작 입구를 미션으로(§2-b · #219) — `POST /missions/{id}/resume` · `settle` · 목록 행 = 미션 · openapi 재생성 · 테스트 · 코어 조작을 미션 키로(주문 키 조작 `held_missions_of` 걷음) | fleet serve 스위트 · openapi 일치 |
 | **S5** ✅ #221 (`2f5b1b97` 목록 · 다이얼로그 · KPI · `0200047f` 짐 잠금 · `306fac93` 월드 교체 대기 · `89fe6349` 관제 정지 중) · 원장 집계 API ✅ #221 · 화면 둘(다시 운반 · 사유 통계) = 디자인 요청 31 | 콘솔 — 예외 대기 목록 · 정리 다이얼로그 · 잠금 표시 · 재개 버튼 · 사유 통계. **디자인 요청 먼저** | tsc · eslint · vitest · e2e |
 | **S6** ✅ #221 | 문서 — ADR-035 Am.1 · ADR-051 D1 기본값 확정 기록(#217 에 이미) · ADR-034 정정 · order-sim `InFlight` 주석 둘 · 콘솔 주석 「bulk mission cancel exists only over gRPC」 정정(그런 RPC 는 없다) · 로케일 「배차 전 / 운반 중 취소」 → 「할당 전 / 뒤」 · `interface_contract` `OrderState` 5~8 · `payload_hold` 표 | — |
 

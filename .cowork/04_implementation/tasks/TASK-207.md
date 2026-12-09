@@ -2,12 +2,15 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#545)** — **S9 로봇 쪽 Done #546 merge `df12a374`**(conduit `counters_cmd` · `counters_reply` 잎 · `RobotAnnounce.software_features` · 로봇 처리기 = 빈 구간 요청 `chain_after` · 관제 쪽 관문 · `ServerCommand` · rpc · Solution pull = Forge 몫 남음 · TASK-207 §8) · S0 · S1 · S2(a – e) Done(merge `57778cdf` · `a5a0649b` · `25f5373f`) · S3 Done #349(merge `fad42d55`) · **S4 관제 사본 Done #435 `b692a297`**(원장 `robot_counters`) · **S5a 읽기 경로 Done #535 `f8b01826`** · **S6 콘솔 누적 기록 창 Done #540 merge `9efe6e8a`**(로봇 개체 행 → 읽기 전용 창 · 보고 없음 ≠ 0 · 사슬 대조 상태 · 실제 로봇 보고로는 미확인) · 남음 = S9 – S11(§7) · S12 실기 드릴 |
+| 상태 | **In Progress (#545)** — **S9 로봇 쪽 Done #546 merge `df12a374`**(conduit `counters_cmd` · `counters_reply` 잎 · `RobotAnnounce.software_features` · 로봇 처리기 = 빈 구간 요청 `chain_after` · 관제 쪽 관문 · `ServerCommand` · rpc · Solution pull = Forge 몫 남음 · TASK-207 §8) · S0 · S1 · S2(a – e) Done(merge `57778cdf` · `a5a0649b` · `25f5373f`) · S3 Done #349(merge `fad42d55`) · **S4 관제 사본 Done #435 `b692a297`**(원장 `robot_counters`) · **S18 읽기 경로 Done #535 `f8b01826`** · **S6 콘솔 누적 기록 창 Done #540 merge `9efe6e8a`**(로봇 개체 행 → 읽기 전용 창 · 보고 없음 ≠ 0 · 사슬 대조 상태 · 실제 로봇 보고로는 미확인) · 남음 = S9 – S11(§7) · S12 실기 드릴 |
 | 담당 | Forge + Lux + Sage · 로봇 쪽 = Pulse |
 | Milestone | MS-010 · MS-005 |
 | Intent | INT-003 |
 | 유래 | Pulse #276 → 메인 전할 말 A-2 · Master 질문 「로봇 누적 데이터(누적 운영 · 충전 시간 · 주행거리 · 작업 횟수) 계획 여부」 → 「따로 계획 · 메인에서」 |
 | 관련 | ADR-006 §7 · TASK-089 · `design_decisions_robot_state_axes.md` §6-1 · MS-010 결선 트리거 표(Maintenance 행) |
+
+
+> **#545 번호 다시 매김 — 끝난 조각까지(Master 「이미 지나간것도 고쳐놓고」)** — 옛 S2a = **S13** · 옛 S2b = **S14** · 옛 S2c = **S15** · 옛 S2d = **S16** · 옛 S2e = **S17** · 옛 S5a = **S18**. 커밋 메시지 · 세션 로그 · 리뷰 · 요청서는 옛 이름 그대로다(기록).
 
 ## 0. 유래
 
@@ -37,12 +40,12 @@
 |---|---|---|---|
 | S0 | 새 ADR(정본 · 보존 위치 · 항목 · 계약 · 초기화 권한) · ADR-006 §7 포인터 · Master 답 | 메인 | Master 승인 |
 | S1 | ✅ **Done (#292 Pulse `aed22ee8` · `042efef5`)** — 로봇 데이터 디렉터리 — OS 별 절대 기본값(리눅스 `/var/lib/probe/robot` · 설치 루트 밖) + `ROBOT_DATA_DIR`(ADR-091 · #292 구현 이름) · 기존 SQLite 어댑터에 로봇 단위 표(스키마 버전) · 장치 키 = 설정 이름 + 장치 시리얼(있으면) · `attach_maintenance` 결선 · 쓰기 = N초마다 + 종료 때 · 저장 실패 = `ROBOT_DATA_STORE_FAILED` Warning · 실측 = 커밋 한 번 WAL 8,240 B(60 s = 하루 11.9 MB · 연 4.3 GB · ADR-091 추정 안) | Pulse | 새 버전 → 롤백 → 같은 버전 재설치 뒤 값 유지 · `kill -9` 손실 ≤ 쓰기 주기 · 디스크 쓰기량 먼저 셈 |
-| S2 | ✅ **Done (#293 Pulse `98b507da` S2a · `55e3141c` S2b · `68ae8e55` S2c · merge `57778cdf` · 리뷰 = REQ-064 → `review_2026-10-12_002.md` #296 처리: R4 첫 표본 · R5 건너뛴 작업 계수 · R6 `Unknown` 부팅 PC 시간 = Pulse 고침 대기 · S2d 전)** 생산자 — 시간 넷(PC 켜짐 = 부팅 기준값 + 호스트 단조 시계 · 주행 서버 · 자동 · 작업) · 주행거리(제어 스레드 원자 누산 = 명령 속도 적분 · 밀림 · 미끄러짐 빠짐) · 비상정지 진입 · BMS 충전(전류가 흐른 시간 · Ah · 충전 횟수 — BMS `Charging` + 무전류 문턱 · 5 s 넘는 공백은 세지 않음 · 1 분 안 끊김은 한 번) · 작업 완료 · 설비 이재. 벽시계 ±1h 에 움직이지 않음(단조 시계만). 알려진 한계 = 기록기 시작 전 1 초 · 새 부팅 첫 기동이 첫 커밋 전에 죽으면 그 부팅 PC 시간 과소 | Pulse | 시뮬에서 증가 · 벽시계 ±1h 드릴에서 튀지 않음 |
-| S2d | ✅ **Done (merge `a5a0649b`)** — 충전 한 번의 기록(ADR-091 D2) — 시작 · 끝 잔량 · 걸린 시간 · Ah · 최고 셀 온도 · 보존 개수 상한 = 저장소 사건 표(**스키마 v2** — 저장 형식 변경이라 따로 리뷰) | Pulse | 스키마 이관 · 롤백 |
-| S2e | ✅ **Done (merge `25f5373f`)** — 부품 작동 횟수(ADR-091 D2) — 브레이크 체결 · 주 / 충전 컨택터 닫힘 · 키 = 장치 설정 이름(필드버스 슬레이브는 조립 때 이름) · 프로세스가 붙인 장치 이름을 기억하도록 배선 · **구현 #297 Pulse `e830adc4` · `59641034`(merge 대기)**: 체결 = 「모두 풀림 → 아님」 · 닫힘 = 「닫히지 않음 → 닫힘」 — 두 프레임이 본 전이만(첫 프레임 전 · 공백을 건넌 상태는 추측하지 않음) · 항목 = 부품 키 아래 `engagements` · `main_closes` · `charge_closes` · 필드버스 슬레이브 = 슬레이브의 `device_id()` | Pulse | 시뮬에서 증가 — 브레이크 = 프로세스 시험 · 충전 컨택터 = 충전 드릴(커밋된 값) |
+| S2 | ✅ **Done (#293 Pulse `98b507da` S13 · `55e3141c` S14 · `68ae8e55` S15 · merge `57778cdf` · 리뷰 = REQ-064 → `review_2026-10-12_002.md` #296 처리: R4 첫 표본 · R5 건너뛴 작업 계수 · R6 `Unknown` 부팅 PC 시간 = Pulse 고침 대기 · S16 전)** 생산자 — 시간 넷(PC 켜짐 = 부팅 기준값 + 호스트 단조 시계 · 주행 서버 · 자동 · 작업) · 주행거리(제어 스레드 원자 누산 = 명령 속도 적분 · 밀림 · 미끄러짐 빠짐) · 비상정지 진입 · BMS 충전(전류가 흐른 시간 · Ah · 충전 횟수 — BMS `Charging` + 무전류 문턱 · 5 s 넘는 공백은 세지 않음 · 1 분 안 끊김은 한 번) · 작업 완료 · 설비 이재. 벽시계 ±1h 에 움직이지 않음(단조 시계만). 알려진 한계 = 기록기 시작 전 1 초 · 새 부팅 첫 기동이 첫 커밋 전에 죽으면 그 부팅 PC 시간 과소 | Pulse | 시뮬에서 증가 · 벽시계 ±1h 드릴에서 튀지 않음 |
+| S16 | ✅ **Done (merge `a5a0649b`)** — 충전 한 번의 기록(ADR-091 D2) — 시작 · 끝 잔량 · 걸린 시간 · Ah · 최고 셀 온도 · 보존 개수 상한 = 저장소 사건 표(**스키마 v2** — 저장 형식 변경이라 따로 리뷰) | Pulse | 스키마 이관 · 롤백 |
+| S17 | ✅ **Done (merge `25f5373f`)** — 부품 작동 횟수(ADR-091 D2) — 브레이크 체결 · 주 / 충전 컨택터 닫힘 · 키 = 장치 설정 이름(필드버스 슬레이브는 조립 때 이름) · 프로세스가 붙인 장치 이름을 기억하도록 배선 · **구현 #297 Pulse `e830adc4` · `59641034`(merge 대기)**: 체결 = 「모두 풀림 → 아님」 · 닫힘 = 「닫히지 않음 → 닫힘」 — 두 프레임이 본 전이만(첫 프레임 전 · 공백을 건넌 상태는 추측하지 않음) · 항목 = 부품 키 아래 `engagements` · `main_closes` · `charge_closes` · 필드버스 슬레이브 = 슬레이브의 `device_id()` | Pulse | 시뮬에서 증가 — 브레이크 = 프로세스 시험 · 충전 컨택터 = 충전 드릴(커밋된 값) |
 | S3 | 계약 — conduit 별도 메시지 `RobotCounters`(접속 때 + 바뀌면 최대 N분마다) + `RobotState.counters_revision` 한 칸 · 보고 없는 로봇 = 0 이 아니라 「보고 없음」 | 메인 + Pulse | ✅ Done #349(Pulse `0e7b953a` · merge `fad42d55`) — 잎 `counters` retained `RobotCounters{robot_id, head}` · `CounterChainRow{seq, kind, body, hash}` · 몸통 `CountersBody{seq, prev_hash, robot_id, taken_ms, robot, parts}` 바이트의 SHA-256 = hash · `RobotState.counters_revision` = 21(보고 없음 ≠ 0) · 10 분 · 접속 · 멈춤 · 관제 허브는 모르는 잎을 버림(섞인 버전 안전) · 게이트 = RT PC 로봇 2,037 · Windows 워크스페이스 4,446 / 0 · merge 뒤 conduit 67 / 0 |
 | S4 | ✅ **Done (#435 `b692a297`)** — 관제 사본 = 원장 `robot_counters`(로봇마다 최신 행 · 보존 정리 대상에서 뺌) · 조회 | 메인 | 승격 드릴에서 유지 |
-| S5 | Solution 사본(**키 = `robot_instances.id`** · ADR-091 D5 · #535 정정 — 처음 초안은 `serial_number`) · **조각 = §7(S5a · S9 – S11 · #535)** · 조회 · 초기화 · 이관(감사) — 범위는 Q1 · Q3 답 · #292 Pulse 참고 = 「한 번도 센 적 없음」은 「보고한 사슬 행이 없음」(`StoredCounters::never_reported` — 새 PC 는 관제에 닿기 전에 기동부터 센다) → **복구 = 사본 + 로컬 값 · 사슬은 사본의 머리에서 잇는다**(보고 안 한 값은 사본이 없어 이중으로 세지 않는다) | 메인 | 통합 스위트 |
+| S5 | Solution 사본(**키 = `robot_instances.id`** · ADR-091 D5 · #535 정정 — 처음 초안은 `serial_number`) · **조각 = §7(S18 · S9 – S11 · #535)** · 조회 · 초기화 · 이관(감사) — 범위는 Q1 · Q3 답 · #292 Pulse 참고 = 「한 번도 센 적 없음」은 「보고한 사슬 행이 없음」(`StoredCounters::never_reported` — 새 PC 는 관제에 닿기 전에 기동부터 센다) → **복구 = 사본 + 로컬 값 · 사슬은 사본의 머리에서 잇는다**(보고 안 한 값은 사본이 없어 이중으로 세지 않는다) | 메인 | 통합 스위트 |
 | S6 | 콘솔 — 로봇 상세 누적 칸(디자인 요청) · **Done #540 `9efe6e8a`** | Lux | vitest · e2e |
 | S7 | 부품 수명 KPI(§6-1 `HealthGrade` 재정의 · 부품 축 · SoH) = **별도 Task 로 분리 권고** | — | — |
 | S12 (옛 S8) | 실기 드릴 — 재부팅 · 재설치 · 관제 승격 · 현장 이동 모사 | Pulse + 메인 | 드릴 기록 |
@@ -134,23 +137,23 @@ ADR 이 기댈 사실과, 사실만으로는 정할 수 없어 ADR 이 정할 �
 
 미확인: 디스크 쓰기 실측 · 로봇 PC 저장 매체 종류 · 에이전트가 주행 서버에 `ROBOT_ID` 를 넣는 경로.
 
-## 6. S2d 설계 — 충전 한 번의 기록 (Pulse #297)
+## 6. S16 설계 — 충전 한 번의 기록 (Pulse #297)
 
 정의 = ADR-091 D2 「시작 · 끝 잔량 · 걸린 시간 · Ah · 최고 셀 온도 · 로컬 보존 개수 상한」 · 저장 = D6 「`MaintenanceStore` 를 넓힌다」.
 
 | # | 정할 것 | 설계 | 근거 |
 |---|---|---|---|
-| a | 한 번의 경계 | **S2b `ChargeMeter` 의 경계 그대로** — 처음 흐른 프레임에서 시작, 다음 흐름까지 60 s(`CHARGE_GAP_MS`)를 넘긴 프레임에서 끝 | 충전 횟수와 기록 수가 갈리지 않는다(같은 코드가 둘 다 정한다) |
+| a | 한 번의 경계 | **S14 `ChargeMeter` 의 경계 그대로** — 처음 흐른 프레임에서 시작, 다음 흐름까지 60 s(`CHARGE_GAP_MS`)를 넘긴 프레임에서 끝 | 충전 횟수와 기록 수가 갈리지 않는다(같은 코드가 둘 다 정한다) |
 | b | 생산 자리 | BMS 장치 스레드의 `ChargeMeter` 가 **열린 충전 하나**를 원자 값으로 낸다(seqlock · 쓰는 쪽 = 장치 스레드 하나 · 대기 없음 · 할당 없음): 충전 번호 · 시작 / 마지막 흐름 시각(BMS 단조 ms) · 흐른 시간 · mA·ms · 시작 / 끝 잔량 · 최고 셀 온도 + 마지막 프레임 시각. 기록을 만드는 일은 표본기(실시간 밖 · 1 s)가 한다 | 실시간 경로에 잠금 · 할당 없음(TASK-195 규칙) · 링 큐가 필요 없다 — 충전이 끝난 뒤 다음 충전이 시작되려면 60 s 가 지나야 하므로 1 s 표본기가 끝난 값을 반드시 본다 |
-| c | 끝 판정(표본기) | 충전 번호가 바뀌었거나 `마지막 프레임 − 마지막 흐름 > 60 s` 면 끝 → 기록 확정. 번호가 둘 이상 건너뛰면(표본기가 60 s 넘게 멈춤) 빠진 수를 경고 로그 | 비정상 정지에서만 생기고 횟수 카운터(S2b)는 그대로라 차이가 드러난다 |
+| c | 끝 판정(표본기) | 충전 번호가 바뀌었거나 `마지막 프레임 − 마지막 흐름 > 60 s` 면 끝 → 기록 확정. 번호가 둘 이상 건너뛰면(표본기가 60 s 넘게 멈춤) 빠진 수를 경고 로그 | 비정상 정지에서만 생기고 횟수 카운터(S14)는 그대로라 차이가 드러난다 |
 | d | 열린 충전 | 커밋(1 분)마다 「열림」 행으로 덮어쓴다 → 프로세스가 충전 중에 끝나도(시스템 리셋 · 죽음) 기록이 남는다. 다음 기동은 남은 「열림」 행을 **「실행 끝으로 잘림」**으로 닫는다 | 도크에서의 시스템 리셋이 충전 기록을 지우지 않게 · 잃는 양 = 마지막 커밋 뒤(1 분 이내 · D1 과 같은 손실 허용) |
-| e | 기록 칸 | 시작 · 끝 벽시계(기록용 · P6) · 흐른 시간 s(전류가 들어간 시간 · S2b 와 같은 정의) · 처음~마지막 흐름 경과 s · Ah · 시작 / 끝 잔량 · 최고 셀 온도(셀 온도 최대 · 셀 값이 없으면 팩 온도 · 둘 다 없으면 비움) · 끝난 방식(`gap` · `run_end`) | 「걸린 시간」은 두 뜻(흐른 시간 · 경과)이 다 쓸모 있어 둘 다 둔다 — 비용 = 칸 하나. 잔량 = `soc_estimated` 가 있으면 그것, 없으면 `soc_reported`(BMS 계약의 대체 규칙) |
+| e | 기록 칸 | 시작 · 끝 벽시계(기록용 · P6) · 흐른 시간 s(전류가 들어간 시간 · S14 와 같은 정의) · 처음~마지막 흐름 경과 s · Ah · 시작 / 끝 잔량 · 최고 셀 온도(셀 온도 최대 · 셀 값이 없으면 팩 온도 · 둘 다 없으면 비움) · 끝난 방식(`gap` · `run_end`) | 「걸린 시간」은 두 뜻(흐른 시간 · 경과)이 다 쓸모 있어 둘 다 둔다 — 비용 = 칸 하나. 잔량 = `soc_estimated` 가 있으면 그것, 없으면 `soc_reported`(BMS 계약의 대체 규칙) |
 | f | 벽시계 | 기록의 시각은 표본기가 「지금 벽시계 − (마지막 프레임 − 그 시각)」으로 환산 | BMS 시각은 드라이버 시작 기준 단조 ms(BMS 계약)라 벽시계 기준이 없다 · 오차 = 표본 주기(1 s) 남짓 · 시간 길이는 단조 시계로만 |
 | g | 저장 | 스키마 **v2** = 표 `charge` 하나 더함 · `MIN_READER` 는 1 그대로(표 추가는 옛 판이 잘못 읽지 않는다 — 어댑터의 기존 규칙) → **롤백한 v1 은 파일을 그대로 열고 표를 무시**, 다시 v2 로 오면 이어 쓴다. 옮길 데이터 없음(`CREATE TABLE IF NOT EXISTS`) · 포트 = `MaintenanceStore::record_charge` 하나(기본 = `Unsupported`) | 이관 · 롤백 = 시험으로(v1 메타 파일 → v2 열기 · v2 파일을 v1 규칙으로 열기) |
 | h | 보존 상한 | 확정 기록을 넣는 같은 트랜잭션에서 상한을 넘는 **가장 오래된 확정 행**부터 지운다(열린 행은 지우지 않는다) | 값 = **20,000**(#297 Master 승인 · 한 행 약 100 B → 약 2 MB · 하루 20 회면 약 2.7 년) · `counters::CHARGES_KEPT` |
-| i | 해시 사슬 · 보고 | 사슬 행이 아니다(사슬 = 보고 · 교체 · 기준점 · D4) · 관제 · Solution 으로 올리는 길은 S2d 밖(S3 이후 · B93 화면의 재료) | 범위 |
+| i | 해시 사슬 · 보고 | 사슬 행이 아니다(사슬 = 보고 · 교체 · 기준점 · D4) · 관제 · Solution 으로 올리는 길은 S16 밖(S3 이후 · B93 화면의 재료) | 범위 |
 
-구현 = #297 `43522d0e`(포트 · SQLite v2) · `29b31302`(측정기 seqlock) · `a6acb643`(표본기 · 기록기 · 기동 닫기 · 충전 드릴). 시험: 경계(60 s 안 끊김 = 한 번 · 넘으면 둘 — S2b 횟수와 같은 수) · 열린 충전의 커밋과 다음 기동의 닫기 · 상한 넘김 · v1 → v2 → v1 열기 · 시뮬 BMS 로 충전 한 번이 기록되는 프로세스 시험.
+구현 = #297 `43522d0e`(포트 · SQLite v2) · `29b31302`(측정기 seqlock) · `a6acb643`(표본기 · 기록기 · 기동 닫기 · 충전 드릴). 시험: 경계(60 s 안 끊김 = 한 번 · 넘으면 둘 — S14 횟수와 같은 수) · 열린 충전의 커밋과 다음 기동의 닫기 · 상한 넘김 · v1 → v2 → v1 열기 · 시뮬 BMS 로 충전 한 번이 기록되는 프로세스 시험.
 
 ## 7. S5 조각 (#535 · 근거 = ADR-091 D5 · 기존 경로 조사 = 세션 로그 #535)
 
@@ -162,16 +165,16 @@ ADR 이 기댈 사실과, 사실만으로는 정할 수 없어 ADR 이 정할 �
 
 | 조각 | 무엇 | 몫 | 로봇 · conduit 계약 변경 |
 |---|---|---|---|
-| **S5a** ✅ #535 `b1f77175` · `97336f5a` · merge `f8b01826` | 읽기 경로 끝까지 — `FleetService` 에 counters 조회 rpc(`Ledger::robot_counters` 감쌈 · 로봇마다 최신 행) · Solution 마이그레이션(받은 사슬 행 + 해석한 값 + 검증 상태) · pull 작업기(`override_delivery` 모양 · 기동 때 + 주기) · 대조(해시 · 본문 `seq` · `robot_id` 일치 · `prev_hash` · 줄어든 값) · 조회 API `GET /robot-instances/{id}/counters`(보고 없음 ≠ 0 · 사슬 상태 `verified` / `unverified` / `mismatch`) · 빈 구간 = 「검증 안 됨」 표시만 | 메인 | 없음 |
-| S9 | 명령 그릇 — conduit counters 명령 잎 + 답 잎(Interrupt 모양 · 요청 id · 「로봇 SW 가 지원하지 않음」 · 「로봇 연결 없음」) · `RobotAnnounce` SW 기능 목록 칸 · 포트 메서드 · 관제 `ServerCommand` · 로봇 처리기 · 첫 명령 = 빈 구간 요청(`chain_after`) → S5a 의 「검증 안 됨」을 채움 | 계약 메인 · 로봇 Pulse | 있음 |
+| **S18** ✅ #535 `b1f77175` · `97336f5a` · merge `f8b01826` | 읽기 경로 끝까지 — `FleetService` 에 counters 조회 rpc(`Ledger::robot_counters` 감쌈 · 로봇마다 최신 행) · Solution 마이그레이션(받은 사슬 행 + 해석한 값 + 검증 상태) · pull 작업기(`override_delivery` 모양 · 기동 때 + 주기) · 대조(해시 · 본문 `seq` · `robot_id` 일치 · `prev_hash` · 줄어든 값) · 조회 API `GET /robot-instances/{id}/counters`(보고 없음 ≠ 0 · 사슬 상태 `verified` / `unverified` / `mismatch`) · 빈 구간 = 「검증 안 됨」 표시만 | 메인 | 없음 |
+| S9 | 명령 그릇 — conduit counters 명령 잎 + 답 잎(Interrupt 모양 · 요청 id · 「로봇 SW 가 지원하지 않음」 · 「로봇 연결 없음」) · `RobotAnnounce` SW 기능 목록 칸 · 포트 메서드 · 관제 `ServerCommand` · 로봇 처리기 · 첫 명령 = 빈 구간 요청(`chain_after`) → S18 의 「검증 안 됨」을 채움 | 계약 메인 · 로봇 Pulse | 있음 |
 | S10 | 부품 교체 · 출고 기준점 명령 — 로봇 `replace_part` · `set_baseline` 연결 · Solution 콘솔 API · 감사(같은 트랜잭션) · 기준점 = Developer | 메인 · Pulse | S9 그릇 위 |
 | S11 | 빈 저장소 복구 — 로봇 저장소에 사본을 넣는 메서드(새로) · 관문 = `began_unreported` · 넣은 이력 감사 | 메인 · Pulse | S9 그릇 위 |
 
-순서 근거: ① S5a 는 로봇 · 계약을 건드리지 않아 Pulse 일정과 겹치지 않고 Lux S6 이 바로 붙는다 ② 명령 넷은 세 프로세스와 계약을 함께 바꾸므로 그릇을 한 번에 정하고 가장 위험이 낮은 읽기 명령(빈 구간)으로 먼저 검증한다 ③ 복구는 덮어쓰기 금지 판정이 틀리면 되돌릴 수 없어 마지막.
+순서 근거: ① S18 는 로봇 · 계약을 건드리지 않아 Pulse 일정과 겹치지 않고 Lux S6 이 바로 붙는다 ② 명령 넷은 세 프로세스와 계약을 함께 바꾸므로 그릇을 한 번에 정하고 가장 위험이 낮은 읽기 명령(빈 구간)으로 먼저 검증한다 ③ 복구는 덮어쓰기 금지 판정이 틀리면 되돌릴 수 없어 마지막.
 
-**S5a 에서 정할 것**: 본문 해석 — `CountersBody` 는 conduit crate 의 `pb` 에 있고 Solution 은 그 crate 에 기대지 않는다 → rpc 응답에 원문 bytes 와 해석한 값을 함께 싣는다(관제가 이미 conduit 에 기댐 · Solution 은 해시를 원문 bytes 로 대조) 쪽을 먼저 본다. 화면 최소 모양 = `{ robot_instance_id, serial_number, reported: false | { seq, kind, taken_ms, received_at }, chain, baseline, robot: [ { item, unit, source, value, since_baseline } ], parts: [ { name, serial, values } ] }` · 교체 이력 · 사슬 행 목록은 따로 `…/counters/history`(S10).
+**S18 에서 정할 것**: 본문 해석 — `CountersBody` 는 conduit crate 의 `pb` 에 있고 Solution 은 그 crate 에 기대지 않는다 → rpc 응답에 원문 bytes 와 해석한 값을 함께 싣는다(관제가 이미 conduit 에 기댐 · Solution 은 해시를 원문 bytes 로 대조) 쪽을 먼저 본다. 화면 최소 모양 = `{ robot_instance_id, serial_number, reported: false | { seq, kind, taken_ms, received_at }, chain, baseline, robot: [ { item, unit, source, value, since_baseline } ], parts: [ { name, serial, values } ] }` · 교체 이력 · 사슬 행 목록은 따로 `…/counters/history`(S10).
 
-**S5a 결과 (#535)** — 관제 `FleetService.ListRobotCounters`(세션 검사 없음 · `Ledger::robots_counters` · 원장별 답 = 행 목록 / `Volatile` 빈 목록 / 연결 전 `UNAVAILABLE`) · `fleet.proto` 에 `CountersBody` · `CounterValue` · `PartCounters`(conduit 와 wire 같음 · 관제 시험이 지킴) · Solution 마이그레이션 `0009_robot_counters.sql`(받은 행 `robot_counter_rows` · 사본 머리 `robot_counters` · 키 = `robot_instances.id` · 로봇을 지우면 함께 지워짐 — 정본은 로봇에 남음) · `robot_counters.rs` 대조 `judge`(해시 · 본문 해석 · 본문 seq · robot_id · 첫 행 = seq 1 + 빈 prev_hash 면 verified · 이어진 행 prev_hash · 빈 구간 = unverified · seq 되감김 = `chain_restarted` · 줄어든 값 = 이어진 행에서만) · 상태는 나빠지는 쪽으로만(사람 조치 = S10 · S11) · 사유 = 처음 것 · pull 작업기(Running 솔루션마다 · 기동 + 주기) · `GET /robot-instances/{id}/counters`(모든 역할 · 받은 행 없음 = `chain: null` · `reported: false`).
+**S18 결과 (#535)** — 관제 `FleetService.ListRobotCounters`(세션 검사 없음 · `Ledger::robots_counters` · 원장별 답 = 행 목록 / `Volatile` 빈 목록 / 연결 전 `UNAVAILABLE`) · `fleet.proto` 에 `CountersBody` · `CounterValue` · `PartCounters`(conduit 와 wire 같음 · 관제 시험이 지킴) · Solution 마이그레이션 `0009_robot_counters.sql`(받은 행 `robot_counter_rows` · 사본 머리 `robot_counters` · 키 = `robot_instances.id` · 로봇을 지우면 함께 지워짐 — 정본은 로봇에 남음) · `robot_counters.rs` 대조 `judge`(해시 · 본문 해석 · 본문 seq · robot_id · 첫 행 = seq 1 + 빈 prev_hash 면 verified · 이어진 행 prev_hash · 빈 구간 = unverified · seq 되감김 = `chain_restarted` · 줄어든 값 = 이어진 행에서만) · 상태는 나빠지는 쪽으로만(사람 조치 = S10 · S11) · 사유 = 처음 것 · pull 작업기(Running 솔루션마다 · 기동 + 주기) · `GET /robot-instances/{id}/counters`(모든 역할 · 받은 행 없음 = `chain: null` · `reported: false`).
 - 정한 것: 줄어든 값 규칙 = 로봇 값은 어떤 행에서도 줄면 안 됨 · `part_replaced` 행은 부품 하나만 모든 값 0 으로 허용(**가정** — 로봇이 교체 행 본문을 어떻게 만들지는 S10 에서 Pulse 와 정함) · 같은 행 반복 = 한 번만 기록(유일 인덱스) · 동시 반입 = 로봇별 advisory lock.
 - 게이트(Windows): fmt · clippy 관제 · Solution 두 벌씩 · 관제 1,443 / 0 · Solution 714 / 0 · 클라이언트 tsc 셋 · 메인 = `test_support_gate` + `robot_counters` `--features test-support` 14 / 0 · 변이 7 건 모두 잡힘. 미확인 = 실제 관제 ↔ 로봇 왕복 · `pull()` 의 솔루션 고르기(시험은 `pull_fleet` 부터) · WSL 게이트(마감 때).
 - `Cargo.lock` = 관제 dev-dependency `prost` 간선 한 줄(새 크레이트 · 버전 없음) → CI 를 앞당기지 않음(12/15 정기가 덮음).

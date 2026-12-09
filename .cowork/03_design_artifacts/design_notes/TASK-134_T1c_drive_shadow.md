@@ -1,8 +1,8 @@
-# TASK-134 T1c — 주행 그림자 (`drive_shadow`) 구현 설계
+# TASK-134 T14 — 주행 그림자 (`drive_shadow`) 구현 설계
 
 | 항목 | 내용 |
 |---|---|
-| 상위 | [TASK-134_design.md](TASK-134_design.md) §8 · [ADR-103](../adrs/ADR-103_Traffic_Holds_Nodes_And_Links_Released_In_A_Window.md) D4 · [MS-015](../../04_implementation/milestones/MS-015_Traffic_Policy.md) T1c · 이월 B146 |
+| 상위 | [TASK-134_design.md](TASK-134_design.md) §8 · [ADR-103](../adrs/ADR-103_Traffic_Holds_Nodes_And_Links_Released_In_A_Window.md) D4 · [MS-015](../../04_implementation/milestones/MS-015_Traffic_Policy.md) T14 · 이월 B146 |
 | 상태 | **S1 – S4 Done · develop merge `f3b3a5b0`(#418)** · 리뷰 R1 · R2 `22a2ae2b` · 노드 앞 몸체 `06e03022` · ⑱-57 · ⑱-58 · ⑱-60 합격(#420) · **R1 · R2 실제 스택 드릴 PASS(#536 · `handover_drill.py --run 4` + 링크 몸체 몫은 #531 `--run 3`)** — ADR-103 D4 의 범위 안 구현 설계(새 결정 없음 · 판단 = 메인) |
 | 다음 | S5 300 대 예산(300 대 시드 판 때) |
 
@@ -130,15 +130,15 @@ T1b 자원 규칙이 이미 막는 것과 겹치지 않게 범위를 좁힌다.
 | 조각 | 내용 | 끝났다고 말할 조건 |
 |---|---|---|
 | S1 | probe-world — `interfering_link_spans` · `LinkSpanPair` — **Done #414** | 단위 시험: 나란한 두 직선(1.5 m 닿음 · 1.7 m 안 닿음) · 직각 교차(교차점 둘레만) · 홀로 · 안 달리는 링크 · 노드를 공유하는 두 링크 — 시드 계산 시간은 S2(관제 `refresh` 에 얹을 때 잰다) |
-| S2a | 관제 그림자 모듈 `drive_shadow.rs` — 표(틱 밖 스레드 · `inline` = 시험) · `Place` · `standing_on` · `standing_off_route` · `shadow` · `reach_m` · `meets` · `LinkShape::place` — **Done #414(브랜치 `shadow/t1c`)** | 단위 시험 넷: 나란한 통로 1.5 / 1.7 m · 양 끝은 안 만남 · 모르는 외곽선 · 그림자가 base 끝에서 잘림 · 링크 위 / 그래프 밖 투영 · 스레드 표 도착 |
-| S2b | **Done #416 `ed835a44`** — 관제 코어 배선 — `WorldContext.shadow`(`node_pairs` 옆 · 월드를 새로 지으면 새 표) · `refresh_node_pairs` 가 같은 외곽선으로 `shadow.refresh`(틱마다 `poll`) · `RobotInput` 에 속도(`robot_states` 가 스냅샷 `velocity` · `drive_limits` 감속에서) · 틱마다 점유 열 · `Phase::Shadow` · 시험대 · 결정론 시험은 `ShadowTable::inline` | 판정 없이 점유만 계산 · `core.shadow` 실측 |
+| S13 | 관제 그림자 모듈 `drive_shadow.rs` — 표(틱 밖 스레드 · `inline` = 시험) · `Place` · `standing_on` · `standing_off_route` · `shadow` · `reach_m` · `meets` · `LinkShape::place` — **Done #414(브랜치 `shadow/t1c`)** | 단위 시험 넷: 나란한 통로 1.5 / 1.7 m · 양 끝은 안 만남 · 모르는 외곽선 · 그림자가 base 끝에서 잘림 · 링크 위 / 그래프 밖 투영 · 스레드 표 도착 |
+| S14 | **Done #416 `ed835a44`** — 관제 코어 배선 — `WorldContext.shadow`(`node_pairs` 옆 · 월드를 새로 지으면 새 표) · `refresh_node_pairs` 가 같은 외곽선으로 `shadow.refresh`(틱마다 `poll`) · `RobotInput` 에 속도(`robot_states` 가 스냅샷 `velocity` · `drive_limits` 감속에서) · 틱마다 점유 열 · `Phase::Shadow` · 시험대 · 결정론 시험은 `ShadowTable::inline` | 판정 없이 점유만 계산 · `core.shadow` 실측 |
 | S3 | **Done #416 `af2f881a`** — 창 늘리기 판정(점유 = 몸체 + 내준 base) · `WaitKind::Shadow` · `traffic_shadow` variant · 고리 입력 · 링크 위 holder 돌아가기 — 상세 = §3.3(#416) | 시험대(TASK-237) 장면: ⑱-23 나란한 통로 · ⑱-22 링크 위 선 로봇 — 끄면 겹침 · 켜면 간격 ≥ 여유 · §3.3 결정론 시험 ① – ⑦ |
 | S4 | **Done #418(브랜치)** — 내준 base 위 닿음 · `shadow_paused` · `traffic_shadow_head_on`(세 언어 · holders = 이름) `b0510d9f` · `de2ea062` · 같은 링크 위 몸체 `on_the_way` + 시험 `9d7fb5e6` · 중복 정리 §3.6 ① `ae59685d` · ④ `b0510d9f` · ③ 정정 + 띠 접선 `e492755a` | 결정론 시험: 그래프 밖 로봇이 base 앞에 들어옴 → 일시정지 → 비키면 Resume · Pause 가 다음 틱에 풀리지 않음 — **충족**(관제 시험 다섯 + drive_shadow 단위 하나 · 변이 확인 둘 · fleet lib 958) |
 | S5 | ⑱ 드릴 · 300 대 예산 | 같은 조건 ⑱ 대비 최소 몸체 간격 · 보호 정지 · 1 m 안 근접 · p50 · p90 · `core.shadow` ≤ 5 ms |
 
 로봇 쪽(Pulse) 일 없음 — 계약 칸은 T8(속도 상한) · T11(회피 중 로컬 경로) 때.
 
-**구현 메모(#416)** — S2b: 점유 계산 = `place_robots`(`gate_traffic` 의 `progress_and_holds` 바로 뒤 · `Phase::Shadow` = `core.traffic.shadow`) · `RobotInput.drive`(`DriveNow` = 보고 속도 + `drive_limits` 감속 · 가속 · 최고) · 표 = 단위 시험 빌드에서 `inline`(틱 사이 표 도착이 판정을 바꾸지 않게). S3: `first_shadowed`(요청 링크 전체 × 남의 몸체 + 내준 구간) · 내준 직후 `let_on` 에 더함 · `WaitKind { Node, Lane, Shadow(link) }` · 알람 `traffic_shadow` + `link` · 세 언어 문구 · `standing_in_the_way` 가 링크 위 경로 없는 holder 를 서 있는 로봇으로. **발견** = 다른 로봇의 링크가 내 끝 노드 옆을 지나면 기존 링크 × 노드 쌍이 먼저 잡는다 → 그림자의 순수 몫은 노드에서 먼 링크 구간(엇갈림 · 긴 나란한 구간의 가운데). 시험 장면 = 노드 없이 가운데서 엇갈리는 두 링크.
+**구현 메모(#416)** — S14: 점유 계산 = `place_robots`(`gate_traffic` 의 `progress_and_holds` 바로 뒤 · `Phase::Shadow` = `core.traffic.shadow`) · `RobotInput.drive`(`DriveNow` = 보고 속도 + `drive_limits` 감속 · 가속 · 최고) · 표 = 단위 시험 빌드에서 `inline`(틱 사이 표 도착이 판정을 바꾸지 않게). S3: `first_shadowed`(요청 링크 전체 × 남의 몸체 + 내준 구간) · 내준 직후 `let_on` 에 더함 · `WaitKind { Node, Lane, Shadow(link) }` · 알람 `traffic_shadow` + `link` · 세 언어 문구 · `standing_in_the_way` 가 링크 위 경로 없는 holder 를 서 있는 로봇으로. **발견** = 다른 로봇의 링크가 내 끝 노드 옆을 지나면 기존 링크 × 노드 쌍이 먼저 잡는다 → 그림자의 순수 몫은 노드에서 먼 링크 구간(엇갈림 · 긴 나란한 구간의 가운데). 시험 장면 = 노드 없이 가운데서 엇갈리는 두 링크.
 
 ## 5. 남는 것 · 범위 밖
 

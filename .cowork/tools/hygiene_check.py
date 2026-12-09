@@ -10,6 +10,7 @@
 기록(세션 로그 · 이관 원문 · 반입 원문 · 리뷰 요청과 보고서)은 고치지 않는 문서라 재지 않는다.
 """
 
+import glob
 import io
 import os
 import posixpath
@@ -330,23 +331,20 @@ def check_stop_wording(documents):
 
 
 def check_slice_names(rows):
-    """H11 — 진행 중 Task 의 아직 안 한 조각은 S0, S1, S2 … 처럼 번호만 쓴다.
+    """H11 — Task 의 조각은 S0, S1, S2 … 처럼 번호만 쓴다.
 
     글자(S1b · S5a)나 하이픈(T1b-1)을 붙이면 「앞 조각에 딸린 일」처럼 읽혀 순서와 몫이 흐려진다
-    (Master #545 「S5a, S5b 등 만들지 말고 S5, S6 처럼」). 조각 표의 첫 칸만 재고, 끝난 조각(✅ · Done)은
-    커밋이 그 이름을 가리키므로 재지 않는다.
+    (Master #545 「S5a, S5b 등 만들지 말고 S5, S6 처럼」 · 「이미 지나간것도 고쳐놓고」). 모든 Task 문서의
+    조각 표 첫 칸을 잰다. 옛 이름은 문서 머리의 대응 한 줄에만 남는다.
     """
     out = []
-    open_tasks = {row[0] for row in rows if re.search(r"In Progress|Planned", row[5] if len(row) > 5 else "")}
     pattern = re.compile(r"^\|\s*\**\s*([STP]\d+[a-z](?:-\d+)?|[STP]\d+-\d+)\b")
-    for task in sorted(open_tasks):
-        path = f".cowork/04_implementation/tasks/{task}.md"
-        if not os.path.exists(path):
-            continue
+    for path in sorted(glob.glob(".cowork/04_implementation/tasks/TASK-*.md")):
+        name = posixpath.basename(path.replace("\\", "/"))
         for number, line in enumerate(read(path).split("\n"), 1):
             m = pattern.match(line)
-            if m and "✅" not in line and "Done" not in line:
-                out.append(("E", "H11", f"tasks/{task}.md:{number} {m.group(1)} — 아직 안 한 조각은 번호만(다음 번호를 실행 순서대로)"))
+            if m:
+                out.append(("E", "H11", f"tasks/{name}:{number} {m.group(1)} — 조각은 번호만(다음 번호 · 옛 이름은 머리의 대응 한 줄)"))
     return out
 
 

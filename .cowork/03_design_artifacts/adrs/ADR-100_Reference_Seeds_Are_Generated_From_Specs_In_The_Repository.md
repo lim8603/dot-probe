@@ -9,7 +9,7 @@ Master 증언 · 가정)를 단다. **사양이 쓰는 사실은 저장소의 �
 남는 조사 노트다. 시험을 위해 일부러 넣는 배치는 현장 사실과 섞지 않고 그렇다고 표시한다.
 
 ## 상태
-**Accepted (#350 · Master 「ADR-100 승인」) · Amendment 1 (#350 — 지식 꾸러미)** — #350 개정(사실을 저장소로 · Master 「필요한 데이터는 가공 · 통합 · 복사해 레포 안으로」) · TASK-220 S0c. D1 · D4 · D6 의 결정 셋은 #317 Master 「모두 제안대로」(TASK-220_plan §2). 현장 질문의 답은 #348
+**Accepted (#350 · Master 「ADR-100 승인」) · Amendment 1 (#350 — 지식 꾸러미)** — #350 개정(사실을 저장소로 · Master 「필요한 데이터는 가공 · 통합 · 복사해 레포 안으로」) · TASK-220 S8. D1 · D4 · D6 의 결정 셋은 #317 Master 「모두 제안대로」(TASK-220_plan §2). 현장 질문의 답은 #348
 ([TASK-220_S0_intake.md](../design_notes/TASK-220_S0_intake.md) §5).
 
 ## 날짜
@@ -108,7 +108,7 @@ Master 증언 · 가정)를 단다. **사양이 쓰는 사실은 저장소의 �
   7. 정본 하나 — 생성기와 LLM 이 같은 기록을 본다. 사람용 정리는 기록 id 를 가리키는 얇은 안내(`.cowork/03_design_artifacts/reference_seed/README.md` 한 장).
   8. 제품과 함께 버전 — 폐쇄망 현장에 월드팩처럼 버전 붙은 꾸러미로 나간다 · 스키마 검사는 Rust 시험.
   9. 권리 · 고유명 — 원문을 붙이지 않고 우리 말 문장 + 출처 · 고객 현장 · 다른 회사 제품 이름 없음(D7).
-- **TASK-220 S0g 계획 개정**: 목적지 = `data/site_knowledge/`(`sources` · `facts` · `assumptions` · `testimony` 기록 · 위 칸들) + 안내 한 장. 문서 넷으로 합치는 안은 걷는다.
+- **TASK-220 S12 계획 개정**: 목적지 = `data/site_knowledge/`(`sources` · `facts` · `assumptions` · `testimony` 기록 · 위 칸들) + 안내 한 장. 문서 넷으로 합치는 안은 걷는다.
 
 ## 결과
 

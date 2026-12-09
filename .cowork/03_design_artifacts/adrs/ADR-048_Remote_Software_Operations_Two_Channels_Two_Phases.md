@@ -332,7 +332,7 @@ SW 업데이트는 **전송(대역폭)과 설치(안전)** 두 국면으로 갈�
     다시 띄울 주체가 없으므로 주행 서버가 시스템 리셋을 거절한다.
   - 이미 다른 정지(에이전트의 업데이트 정지 등)가 진행 중이면 주행 서버는 75 로 끝내지 않는다.
   - **콘솔의 시스템 리셋** = 기존 `CONTROL_STOP` → `CONTROL_START`(새 rpc 없음).
-  - 구현 = 로봇 쪽 TASK-206 S1b(#292 · Pulse `07133f36`) · 에이전트 쪽 TASK-206 S1c(#435 `16ffe49f`).
+  - 구현 = 로봇 쪽 TASK-206 S7(#292 · Pulse `07133f36`) · 에이전트 쪽 TASK-206 S8(#435 `16ffe49f`).
 
 #### 10. 매니페스트 선택 칸 `memory_protected` — 메모리가 바닥났을 때 커널이 정리할 쪽을 에이전트가 정한다
 
@@ -587,5 +587,5 @@ sequenceDiagram
   [TASK-166](../../04_implementation/tasks/TASK-166.md)(상태 축 분리) · [TASK-193](../../04_implementation/tasks/TASK-193.md)(`RequestStop` · 재기동 종료 코드) ·
   [TASK-195](../../04_implementation/tasks/TASK-195.md)(P9a · P9b) · [TASK-196](../../04_implementation/tasks/TASK-196.md)(`reason_code`) ·
   [TASK-197](../../04_implementation/tasks/TASK-197.md)(표준 동작 · A2 · A2-w · A4) · [TASK-199](../../04_implementation/tasks/TASK-199.md)(S7 · S9) ·
-  [TASK-206](../../04_implementation/tasks/TASK-206.md)(S1b · S1c) · [TASK-208](../../04_implementation/tasks/TASK-208.md)(자동 시작).
+  [TASK-206](../../04_implementation/tasks/TASK-206.md)(S7 · S8) · [TASK-208](../../04_implementation/tasks/TASK-208.md)(자동 시작).
 - 이월 B116(OTA 운영 심화 — `project_state.md`) · 세션 로그 `session_2026-08-08_001.md`(#142).

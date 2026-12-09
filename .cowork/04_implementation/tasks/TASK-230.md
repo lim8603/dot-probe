@@ -2,12 +2,15 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Done (#346) — S0 – S4 끝 · S4 실제 스택 드릴 재실행 PASS**(세 주문 완료 · 짐마다 시간이 다름 58 · 63 · 70 s · drill-pallet `known 300` + 가속 · 감속 `gross_mass` · drill-drum 저크 `tag:drill-liquid` · 선언 없는 짐 = `assumed_rated 400`) · Pulse 조각 18 merge `b7de38c4`(이름 붙은 짐은 이송 시작 때 모름 · ADR-099 Am.4) · ~~잔여 = 이음 허용치 재측정~~ ✅ #346 Pulse(회전 coil 40 ms 11.47 → 7.82 · 빈 차 20 ms 10.10 → 6.15 mm · 넘는 칸 0) · 잔여 주인 = 새 로봇 알람 코드 번역(`SPEED_HELD_BY_PAYLOAD` 포함 · B20 = 카탈로그 전체) · 받은 직후 빠져나오는 구간의 정체 모름(`EquipmentStep` 짐 칸 = 넣지 않음 · 안전 쪽 · §7.3a) · 〔#344〕 S4 실제 스택 드릴 = 세 주문 완료 · 이름 붙은 짐 한계 미적용 → Pulse 조각 18 → 드릴 재실행 · 〔#342〕 S1e · S2c 콘솔 Done · S4 로봇 쪽 측정 merge**(§7.3b 끝 · 다음 = Pulse 진행 저크 튐 설계 · S4 실제 스택 드릴) · 〔#336 판〕 **S0 Done**(ADR-099 Accepted · Am.1 총중량 = Master 확인 #336 · 조각 = ADR-099 §구현 분해) · S3a · S3b Done(Pulse #335) · **S1a Done #336** `c5e223bd` → `aac22159`(새 크레이트 `core/probe-motion` = 로봇 · 콘솔이 똑같이 적용하는 운동 규칙 · Master #336 「probe-world 는 world 만」 · `probe_motion::drive_limits` · 콘솔 = `probe-world` wasm 기능이 끌어와 `driveLimits`) · **S3c Done**(Pulse #337 `48503d54` · merge `4c3ac302`) · **S1b Done #336** `9249d670`(마이그레이션 0108 · `/payload-tags` · `/robot-models/{id}/payload-limits/{payload_id}` · 로봇 모델 `drive_profile` · 차체 넷 · 운반물 고정 한계 · 무게 중심 · 태그 — 커널 엄격화 `6f4bda62`) · B131 종결 · B135 ① 측정표(merge `8d98fc3b`) · **S1c Done #336** `ef02abee`(승격 검사 `payload_weight_set` 차단 · 메시지 코드) · Pulse `brakes_without_regen` Done(merge `aabf99ab`) · Pulse 적재 세 상태 Done(merge `7cc30a1e`) · 로봇 쪽 출처 합성 Done(merge `c3d15168` · 제어 스레드 연결은 S2 뒤) · 다음 = 메인 S1d(여유 비율 = Master 질문 대기) · S1e · Pulse 옆 저크 → α · 떨림 대역 + (가) 짐 출처 속도 상한 실행 중 알람 (나) 센서 「없음」과 작업이 엇갈리면 실은 것 · **S2 설계 때 Master 질문**: 센서 없는 로봇에게 관제 기억(내려놓기 성공)을 「빈 차」 근거로 줄지(ADR-035 증거 등급) — 지금은 늘 Unidentified(느린 쪽) |
+| 상태 | **Done (#346) — S0 – S4 끝 · S4 실제 스택 드릴 재실행 PASS**(세 주문 완료 · 짐마다 시간이 다름 58 · 63 · 70 s · drill-pallet `known 300` + 가속 · 감속 `gross_mass` · drill-drum 저크 `tag:drill-liquid` · 선언 없는 짐 = `assumed_rated 400`) · Pulse 조각 18 merge `b7de38c4`(이름 붙은 짐은 이송 시작 때 모름 · ADR-099 Am.4) · ~~잔여 = 이음 허용치 재측정~~ ✅ #346 Pulse(회전 coil 40 ms 11.47 → 7.82 · 빈 차 20 ms 10.10 → 6.15 mm · 넘는 칸 0) · 잔여 주인 = 새 로봇 알람 코드 번역(`SPEED_HELD_BY_PAYLOAD` 포함 · B20 = 카탈로그 전체) · 받은 직후 빠져나오는 구간의 정체 모름(`EquipmentStep` 짐 칸 = 넣지 않음 · 안전 쪽 · §7.3a) · 〔#344〕 S4 실제 스택 드릴 = 세 주문 완료 · 이름 붙은 짐 한계 미적용 → Pulse 조각 18 → 드릴 재실행 · 〔#342〕 S9 · S12 콘솔 Done · S4 로봇 쪽 측정 merge**(§7.3b 끝 · 다음 = Pulse 진행 저크 튐 설계 · S4 실제 스택 드릴) · 〔#336 판〕 **S0 Done**(ADR-099 Accepted · Am.1 총중량 = Master 확인 #336 · 조각 = ADR-099 §구현 분해) · S13 · S14 Done(Pulse #335) · **S5 Done #336** `c5e223bd` → `aac22159`(새 크레이트 `core/probe-motion` = 로봇 · 콘솔이 똑같이 적용하는 운동 규칙 · Master #336 「probe-world 는 world 만」 · `probe_motion::drive_limits` · 콘솔 = `probe-world` wasm 기능이 끌어와 `driveLimits`) · **S15 Done**(Pulse #337 `48503d54` · merge `4c3ac302`) · **S6 Done #336** `9249d670`(마이그레이션 0108 · `/payload-tags` · `/robot-models/{id}/payload-limits/{payload_id}` · 로봇 모델 `drive_profile` · 차체 넷 · 운반물 고정 한계 · 무게 중심 · 태그 — 커널 엄격화 `6f4bda62`) · B131 종결 · B135 ① 측정표(merge `8d98fc3b`) · **S7 Done #336** `ef02abee`(승격 검사 `payload_weight_set` 차단 · 메시지 코드) · Pulse `brakes_without_regen` Done(merge `aabf99ab`) · Pulse 적재 세 상태 Done(merge `7cc30a1e`) · 로봇 쪽 출처 합성 Done(merge `c3d15168` · 제어 스레드 연결은 S2 뒤) · 다음 = 메인 S8(여유 비율 = Master 질문 대기) · S9 · Pulse 옆 저크 → α · 떨림 대역 + (가) 짐 출처 속도 상한 실행 중 알람 (나) 센서 「없음」과 작업이 엇갈리면 실은 것 · **S2 설계 때 Master 질문**: 센서 없는 로봇에게 관제 기억(내려놓기 성공)을 「빈 차」 근거로 줄지(ADR-035 증거 등급) — 지금은 늘 Unidentified(느린 쪽) |
 | 담당 | Forge + Lux + Sage · 로봇 쪽 Pulse |
 | Milestone | MS-005 · MS-008 |
 | Intent | INT-003 |
 | 유래 | Master #321(TASK-226 곡선 속도) 「운반물 타입(액체류 등), 무게, 형상을 고려해서 운반물이 있을 때와 없을 때, 그리고 최적화된 속도로」 · 「이전에는 곡선이면 안전하다 판단되는 값으로 로봇이 강제」 · 「"고가"는 반도체 라인 · 이차전지 롤을 말한 것 — 운반물 입력란에 고가 칸은 없다」 → 권고 「B26 을 Task 로 · TASK-226 과 순서 맞춤」 「맞아」 |
 | 관련 | ADR-035 ⑧ · ⑦-c(프로파일 = (로봇 × 운반물) 쌍 · 정격 대비 비율 · 성질 태그는 무게와 무관 · 선언 없으면 그대로 · `Unknown` = 적재 가정) · ADR-005(`MotionEnvelope`) · ADR-096 D8(곡선 속도) · TASK-201(운반물 기준정보) · TASK-217(적재 판정 L1) · 리뷰 2026-10-18 001 R7 · R8 |
+
+
+> **#545 번호 다시 매김 — 끝난 조각까지(Master 「이미 지나간것도 고쳐놓고」)** — 옛 S1a = **S5** · 옛 S1b = **S6** · 옛 S1c = **S7** · 옛 S1d = **S8** · 옛 S1e = **S9** · 옛 S2a = **S10** · 옛 S2b = **S11** · 옛 S2c = **S12** · 옛 S3a = **S13** · 옛 S3b = **S14** · 옛 S3c = **S15**. 커밋 메시지 · 세션 로그 · 리뷰 · 요청서는 옛 이름 그대로다(기록).
 
 ## 1. 목표
 
@@ -38,7 +41,7 @@
 | # | 내용 | 몫 |
 |---|---|---|
 | S0 | ADR — 위 3절 | 메인 |
-| S1 | 운반물 모델 선언 칸 · 저장 검증 · 편집 화면(TASK-201 S1 기준정보 바로 뒤) — 순서(Master #336 승인): **S1a** 공용 커널(ADR-099 D3 · 로봇 · wasm 같은 코드) → **S1b** Solution 칸(태그 · 운반물 · 쌍 덮어쓰기 · 로봇 모델) → **S1c** 승격 검사 `payload_weight_set` → **S1d** 넘어짐 · 미끄러짐(안전 여유 계수 = Master 질문) → **S1e** 편집 화면(축별 출처) | 메인 + Lux |
+| S1 | 운반물 모델 선언 칸 · 저장 검증 · 편집 화면(TASK-201 S1 기준정보 바로 뒤) — 순서(Master #336 승인): **S5** 공용 커널(ADR-099 D3 · 로봇 · wasm 같은 코드) → **S6** Solution 칸(태그 · 운반물 · 쌍 덮어쓰기 · 로봇 모델) → **S7** 승격 검사 `payload_weight_set` → **S8** 넘어짐 · 미끄러짐(안전 여유 계수 = Master 질문) → **S9** 편집 화면(축별 출처) | 메인 + Lux |
 | S2 | 계약 — 작업에 선언을 싣는다 · 인계 능력 | 메인 |
 | S3 | 로봇 — 적재 여부 × 선언 × 정격 → 프로파일 전환 · 속도 계획이 그 한계를 쓴다 | Pulse |
 | S4 | 드릴 — 같은 경로를 빈 차 · 무거운 짐 · 액체로 달려 시간 · 가속도 비교 | 메인 + Pulse |
@@ -115,55 +118,55 @@ TASK-226 S3(곡선 추종 · 프로파일에 횡가속 · 저크 칸 · 빈 차 
 - **계약 모양 = 타입이 있는 proto 메시지**(JSON 문자열 칸 아님). 섞인 버전에서 proto 는 모르는 칸을 버리고 돌지만, 커널 serde 는 저장 데이터용으로 모르는 키를 거절한다(#336 `6f4bda62`) — JSON 을 그대로 실으면 새 Solution 이 축 하나를 더하는 순간 옛 로봇이 설정 전체를 거절한다. 변환은 양 끝(Solution DB JSON → proto · 로봇 proto → 커널 타입) 한 곳씩.
 - **두 proto 에 따로 정의**: `proto/fleet.proto`(Solution → 관제 · 내부)와 conduit(관제 → 로봇 · 공개 명세 · ADR-052 — 내부 proto 를 import 하지 않는다). 모양은 같게, 관제가 옮긴다.
 - **운반물 신원 = 이름**(ADR-086 D2 · 주문이 이름으로 싣는다 · 0107 유일).
-- **Solution → 관제(S2a)**
+- **Solution → 관제(S10)**
   - `InitFleet` += `PayloadCatalog payload_catalog`(메시지로 감쌈 — 없음 = 옛 Solution, 관제는 종류 판정을 하지 않는다 · 선언 0 과 가른다) = 솔루션이 **선언한** 운반물마다 `PayloadConfig`(이름 · 무게 · 부피 · 치수 · `handling` · 최대 노출 `optional` · 무게 중심 높이 · 고정 한계 · 태그 = 이름 + 프리셋을 풀어 쓴 것). 옛 `payloads = 9`(기한 목록)는 뜻을 바꾸지 않고 함께 보낸다.
   - `SyncFleet` oneof += `payload_catalog` 범위(옛 `payloads` 범위도 계속 보낸다 — 옛 관제).
   - `RobotConfig` += `max_payload_kg`(`optional`) · 슬롯별 받는 종류(TASK-201) · `DriveProfile`(현장 튜닝 축 · 차체 중량 · 지지 폭 · 적재면 높이 · 차체 무게 중심) · 쌍 덮어쓰기 목록(운반물 이름 + 한계 · 대역).
   - 태그 프리셋은 Solution 이 운반물마다 풀어 보낸다 — 태그를 고치면 그 태그의 운반물들이 바뀐 것으로 다시 간다(살아 있는 적용 · D4).
-- **관제 → 로봇(S2b)**
+- **관제 → 로봇(S11)**
   - `RobotSettings` += `DriveSettings drive`(모델의 튜닝 축 · 차체 · 정격 + 그 로봇이 받을 수 있는 운반물 표 — 선언 ∩ 슬롯이 받는 종류(슬롯이 종류를 말하지 않으면 선언 전부) · 각 행 = 무게 · 고정 · 태그 · 그 모델의 쌍). 해시의 고정 텍스트에 `drive=` 를 더하되 **`drive` 가 없으면 옛 텍스트 그대로** → 짐 데이터가 없는 로봇의 해시는 바뀌지 않는다(D9 의 「한 번 재전송」 확인 = 데이터가 생긴 로봇만 한 번).
   - `DispatchRequest` += 짐 칸(`LoadAboard` — 상태 = 모름(기본 · 옛 관제) / 빈 차 / 실음 + 운반물 이름들). 관제가 아는 그 작업 동안의 짐(VDA `loadType` 선례).
-- **로봇 → 관제(S2c)**: `RobotState` += 축별 한계 · 출처 보고(D2 — 화면 숫자 = 로봇 숫자). 콘솔 표시는 디자인 41 · 관제 화면.
-- **로봇 런타임 연결**(제어 스레드가 `DriveSettings` · 작업의 짐을 출처 합성에 넣음)은 Pulse 몫 — S2b 의 수신 타입(`probe_fleet_interface`)까지가 메인.
+- **로봇 → 관제(S12)**: `RobotState` += 축별 한계 · 출처 보고(D2 — 화면 숫자 = 로봇 숫자). 콘솔 표시는 디자인 41 · 관제 화면.
+- **로봇 런타임 연결**(제어 스레드가 `DriveSettings` · 작업의 짐을 출처 합성에 넣음)은 Pulse 몫 — S11 의 수신 타입(`probe_fleet_interface`)까지가 메인.
 
-### 7.2 Master 에게 물을 것 (S2b 전)
+### 7.2 Master 에게 물을 것 (S11 전)
 
 - **센서 없는 로봇의 「빈 차」 근거** — 지금 로봇은 센서가 없으면 늘 「모름 = 가장 엄격(정격 하중 + 받을 수 있는 운반물 중 최소)」으로 달린다(D5 문언 · 빈 차여도 느림). 관제는 내려놓기 성공을 기억한다(`learn_load_of_holds` · ADR-035 증거 등급 L3). 그 기억으로 작업 짐 칸에 「빈 차」를 실어 로봇이 넓히게 할지.
   - **결정(Master #338)**: 「관제는 맵에 버퍼가 있으면 확인차 보낸 후 검증 완료하고, 없으면 사람 승인을 받도록 유도」 = **관제 기억만으로는 「빈 차」를 주지 않는다**(짐 칸 = 모름 그대로). 「빈 차」는 검증된 뒤에만: ① 맵에 확인할 수 있는 버퍼가 있으면 로봇을 보내 확인 ② 없으면 사람 승인으로 유도 — 사람 승인 자리 = 이미 있는 짐 확인 「없음으로 확인」(TASK-205 · 디자인 37 · ADR-035 L2h).
-  - 계약(S2b)은 이 결정으로 갈리지 않는다 — 짐 칸 세 상태(모름 · 빈 차 · 실음)는 그대로이고, 관제가 「빈 차」를 싣는 조건만 위와 같다.
+  - 계약(S11)은 이 결정으로 갈리지 않는다 — 짐 칸 세 상태(모름 · 빈 차 · 실음)는 그대로이고, 관제가 「빈 차」를 싣는 조건만 위와 같다.
   - **버퍼 확인 절차는 이미 정해져 있다 = ADR-035 Amendment 3 「확인 놓기」(#291 Master 「승인」 · 구현 = TASK-217 S3 · Planned)**: 센서 없는 로봇의 판정이 `Unknown` · 현장 옵션 「확인 버퍼 자동 방문」 켬(기본 끔) · 확인용 버퍼 포트가 비어 있음 → 관제가 그 포트로 「확인」 목적의 **놓기** → 짐이 들어옴 = `Present` · 아무것도 안 들어오고 시한 = `Absent`(L1 · 설비 — 오류 아님) · KPI 는 「확인 방문」 별도. #338 에 이 절차를 Master 에게 다시 물은 것은 조사 누락이다. 이 Task 의 몫은 연결뿐: 짐 칸 「빈 차」 = 판정 `Absent` 가 L1 · L2 · L2h(사람 확인 「없음으로 확인」) 근거일 때만 · L3 기억만이면 「모름」.
-- **S1d 여유 계수(Master #338 「권고대로」 둘)** = 로봇 모델 칸 하나 · 넘어짐 · 미끄러짐에 같이 건다(ADR-099 Am.2) · **기본값 0.5**(이론값의 절반 — Master 현장에서 따로 쓴 값 없음 · 무게 중심 「높이의 절반」 추정이 큰 오차원 · 0.5 로도 보통 짐의 한계는 실제 주행 횡가속보다 훨씬 위라 속도 손해가 거의 없고 깎이는 것은 키 큰 짐뿐). 측정표(D10)의 순간 초과 배수 r 로 여유 ≤ 1 / r 확인.
+- **S8 여유 계수(Master #338 「권고대로」 둘)** = 로봇 모델 칸 하나 · 넘어짐 · 미끄러짐에 같이 건다(ADR-099 Am.2) · **기본값 0.5**(이론값의 절반 — Master 현장에서 따로 쓴 값 없음 · 무게 중심 「높이의 절반」 추정이 큰 오차원 · 0.5 로도 보통 짐의 한계는 실제 주행 횡가속보다 훨씬 위라 속도 손해가 거의 없고 깎이는 것은 키 큰 짐뿐). 측정표(D10)의 순간 초과 배수 r 로 여유 ≤ 1 / r 확인.
 
 ### 7.3 조각
 
 | # | 내용 | 몫 |
 |---|---|---|
-| S2a | `fleet.proto` · Solution `fleet_client`(선언 운반물 · 태그 풀기 · 모델 칸 · 쌍) · 관제 보관(로스터 · 운반물 목록) · 시험 | 메인 |
-| S2b | conduit `RobotSettings.drive` · 해시 · `DispatchRequest` 짐 칸 · 관제가 로봇마다 표를 만듦 · `probe_fleet_interface` 타입 | 메인 |
-| S2c | `RobotState` 축별 출처 · 관제 중계 | 메인 + Pulse(로봇이 채움) |
+| S10 | `fleet.proto` · Solution `fleet_client`(선언 운반물 · 태그 풀기 · 모델 칸 · 쌍) · 관제 보관(로스터 · 운반물 목록) · 시험 | 메인 |
+| S11 | conduit `RobotSettings.drive` · 해시 · `DispatchRequest` 짐 칸 · 관제가 로봇마다 표를 만듦 · `probe_fleet_interface` 타입 | 메인 |
+| S12 | `RobotState` 축별 출처 · 관제 중계 | 메인 + Pulse(로봇이 채움) |
 | — | 제어 스레드 연결 | Pulse |
 
 ### 7.3a 진행 (#338)
 
-- **S2a + S2b 로봇 설정 Done** — 계약 · Solution 조립 · 관제 보관 · 로봇마다 결합 · conduit 까지 한 커밋.
+- **S10 + S11 로봇 설정 Done** — 계약 · Solution 조립 · 관제 보관 · 로봇마다 결합 · conduit 까지 한 커밋.
   - `fleet.proto`: `PayloadCatalog`(선언 운반물 · 태그 프리셋 풀어 씀 · TASK-201 칸 무게 · 부피 · 치수 · `handling` · 최대 노출 · 무게 중심 함께) · `InitFleetRequest.payload_catalog = 12` · `SyncFleet` `payload_catalog = 9` · `RobotConfig` += `max_payload_kg` · `slots`(이름) · `drive`(`DriveProfile`) · `pair_limits`(이름). `SyncFleetRequest` 낡은 주석 바로잡음(TASK-201 S2).
   - Solution `fleet_drive.rs`: 카탈로그 = `solutions.payload_ids` 만 · 쌍 덮어쓰기는 선언과 무관하게 모델의 것 전부(나중에 선언해도 로스터를 다시 보낼 필요 없음) · 슬롯의 운반물 id → 이름. `Scope::PayloadDeadlines` → `Scope::Payloads`(기한 · 카탈로그 두 스냅숏 — 옛 관제는 첫째로 기한을 읽음). 재전송: 태그 수정 → 운반물 범위 · 쌍 덮어쓰기 저장 · 삭제 → 로봇 범위 · 운반물 수정 · 삭제 → 둘 다(이름이 슬롯 · 쌍에 실려서).
   - 관제 `drive_settings.rs`: 모델 주행 칸 + owner 의 카탈로그 → 로봇마다 `DriveSettings`(받는 운반물 = 켜진 슬롯이 말하는 이름의 합 · 이름 없는 켜진 슬롯이나 슬롯 없음 = 선언 전부 · 꺼진 슬롯 = 없음) · 받을 때 커널 검사(거절 = 로봇 · 운반물 이름) · 아무것도 없으면 `None`(해시 그대로).
   - 인터페이스 · conduit: `RobotSettings.drive: Option<Box<DriveSettings>>`(커널 타입 · 해시 = `drive` 가 있을 때만 줄 하나 더) · conduit `RobotSettings.drive = 2`(공개 명세에 따로 정의) · 로봇은 커널이 거절하는 설정이 든 init/sync 를 통째로 받지 않는다.
-  - 넘어짐 · 미끄러짐 입력(높이 · 무게 중심 · 마찰 · 지지 폭 · 적재면)은 관제까지만 오고 로봇 설정에는 S1d 와 함께 싣는다.
-- **남음**: ~~`DispatchRequest` 짐 칸~~ ✅ #340(아래) · S2c 축별 출처 보고 · 제어 스레드 연결(Pulse §7.4 ②–④).
+  - 넘어짐 · 미끄러짐 입력(높이 · 무게 중심 · 마찰 · 지지 폭 · 적재면)은 관제까지만 오고 로봇 설정에는 S8 와 함께 싣는다.
+- **남음**: ~~`DispatchRequest` 짐 칸~~ ✅ #340(아래) · S12 축별 출처 보고 · 제어 스레드 연결(Pulse §7.4 ②–④).
 - **`LoadAboard` Done #340** — conduit `DispatchRequest.load = 14`(`LoadAboard{state, payloads}` · `LoadState` 모름 0 / 빈 차 / 실음) · 인터페이스 `TaskSpec.load` · 로봇이 읽는 함수 `load_aboard_from_pb`(읽지 못하는 상태 · 빈 차에 이름이 붙은 것 = 모름 — 깨진 칸이 빈 차로 읽히지 않게). 관제는 틱 끝 한 자리에서 모든 디스패치에 채운다(주문 작업 · 충전 · 주차 · 대기 같은 경로).
   - **작업 시작 때의 짐**: 미션 안 = 마지막으로 끝난 이적재가 집기면 실음(이름 = 수송 주문 `payload_type` · 작업양식 주문은 이름 없음 = 정체 모름) · 내려놓기면 **로봇이 그 포트에서 설비 핸드셰이크를 돌렸을 때만 빈 차(L2)** · 핸드셰이크 없는 내려놓기 = 모름. 나갔다가 끝나지 않은 집기 · 내려놓기가 있으면(재시도 · 보류 재개) 모름 — 짐이 이미 옮겨졌을 수 있다. 아직 이적재가 없으면 주문 사이 기억: 기억된 짐 = 실음(이름 없음) · **확인된 빈 차** = 빈 차 · 그 밖 = 모름. 첫 이적재가 내려놓기인 미션 = 실음(주문 이름).
   - **확인된 빈 차**(관제 `confirmed_empty`) = 설비가 확인한 내려놓기 또는 사람의 「없음으로 확인」(`settle_payload` aboard=false · L2h). 보류 정리(`close_hold`)는 근거가 아니다 — 다시 보낸 로봇이 짐을 실은 채 도착해도 이 길을 지난다. 재시작 = 원장 마지막 행이 사람의 aboard=false 인 로봇만 복원(설비 확인 내려놓기는 원장에 근거 등급이 없어 재시작 뒤 모름 → 다음 확인까지 가장 엄격 · 느린 쪽).
   - **넣지 않은 것**: 이적재가 옮기는 종류를 `EquipmentStep` 에 싣는 칸 — 집기를 끝낸 로봇은 다음 디스패치가 「실음 + 이름」을 줄 때까지(도크에서 나오는 구간) 정체 모름 = 가장 엄격으로 달린다(안전 쪽 · 다음 작업에서 선 채로 넓힌다 · D5). 확인 놓기(ADR-035 Am.3)는 TASK-217 S3 몫.
   - **로봇 몫(Pulse)**: 수신 · 센서가 없거나 말하지 않을 때 이 칸으로 출처 합성(빈 차 = 넓힘은 선 채로만 · D5).
-- **S2c 계약 · 관제 중계 Done #340** — conduit `RobotState.drive_limits = 26`(`DriveLimitsReport` = 축 일곱 `AxisLimit{value, source}` · `DriveAxes` 와 같은 이름 · `LimitSource{kind, payload, tag, rule}` · 출처 = 커널 일곱 + **배터리 · 감속에 묶인 속도(`SLOWING_HELD` — 감속 축의 출처가 원인)** · `LoadMass`). 대역: 상태 프레임은 자세만 바뀌어서는 나가지 않고(바뀐 칸 + 1 초 심박) · 출처가 그대로인 채 값만 움직인 것으로는 프레임을 내지 않아도 된다(계약 문언 · 배터리 한계처럼 주행 중 변하는 값). 인터페이스 `RobotStateUpdated.drive_limits`(`DriveLimitsReport` · 커널 `DriveLimits` 에서 바로 만드는 `From`) · conduit `drive_limits_to_pb`(로봇) · `drive_limits_from_pb`(관제 · 모르는 출처 = 숫자는 보이고 이름 없음 · 유한하지 않은 값 = 버림). 관제 = 스냅숏에 접어 **`GET /robots/{id}/drive-limits`**(`RobotDriveLimits{robot_id, reported}` · 축은 커널 순서 · 출처 · 규칙은 문자열) — 팬아웃 프레임(`RobotLive`)에는 싣지 않는다: 모든 로봇 · 매 틱 · 되감기 기록이 커지므로(B38) 콘솔은 로봇 카드를 열었을 때 묻는다.
-  - **로봇 몫(Pulse)**: 상태 프레임에 채움(커널 `DriveLimits` → `DriveLimitsReport::from` 뒤 배터리 · 감속에 묶인 속도를 덮어 씀 · 값만 움직일 때 프레임을 아낌). **콘솔 몫** = 관제 화면의 로봇 카드(디자인 41 의 출처 칩 관용구) — S1e 와 함께.
+- **S12 계약 · 관제 중계 Done #340** — conduit `RobotState.drive_limits = 26`(`DriveLimitsReport` = 축 일곱 `AxisLimit{value, source}` · `DriveAxes` 와 같은 이름 · `LimitSource{kind, payload, tag, rule}` · 출처 = 커널 일곱 + **배터리 · 감속에 묶인 속도(`SLOWING_HELD` — 감속 축의 출처가 원인)** · `LoadMass`). 대역: 상태 프레임은 자세만 바뀌어서는 나가지 않고(바뀐 칸 + 1 초 심박) · 출처가 그대로인 채 값만 움직인 것으로는 프레임을 내지 않아도 된다(계약 문언 · 배터리 한계처럼 주행 중 변하는 값). 인터페이스 `RobotStateUpdated.drive_limits`(`DriveLimitsReport` · 커널 `DriveLimits` 에서 바로 만드는 `From`) · conduit `drive_limits_to_pb`(로봇) · `drive_limits_from_pb`(관제 · 모르는 출처 = 숫자는 보이고 이름 없음 · 유한하지 않은 값 = 버림). 관제 = 스냅숏에 접어 **`GET /robots/{id}/drive-limits`**(`RobotDriveLimits{robot_id, reported}` · 축은 커널 순서 · 출처 · 규칙은 문자열) — 팬아웃 프레임(`RobotLive`)에는 싣지 않는다: 모든 로봇 · 매 틱 · 되감기 기록이 커지므로(B38) 콘솔은 로봇 카드를 열었을 때 묻는다.
+  - **로봇 몫(Pulse)**: 상태 프레임에 채움(커널 `DriveLimits` → `DriveLimitsReport::from` 뒤 배터리 · 감속에 묶인 속도를 덮어 씀 · 값만 움직일 때 프레임을 아낌). **콘솔 몫** = 관제 화면의 로봇 카드(디자인 41 의 출처 칩 관용구) — S9 와 함께.
 - **Pulse merge (#339)**: ③ 떨림 대역 `ef6e943e`(merge `181013b9` · D6 규칙 2–4 · Am.1 · 측정표 D10) · 메카넘 고정 헤딩 옆 저크 퇴행 고침 `0376ca36`(merge `e6ec1325` · 이탈 30.9 → 12.6 mm · 저크 / 허용 P20 227–341 → 21–26 배 — **아직 선언을 못 지킴**: 셰이퍼가 미끄러지는 속도를 x · y 따로 사다리꼴 처리).
 - **Pulse ① 연결 Done**(`a5b46ea1` · merge `0a9470f2` — 센서로만 · 있음 · 모름 = 가장 엄격). **② 미끄러짐 셰이퍼 = 첫 시도 되돌림**(셰이퍼만 극좌표로 바꾸면 추종기와 되먹임 진동 · 이탈 360 mm) → 추종기가 미끄러지는 동안 「방향 회전율」을 명령하는 더 큰 조각(`VelocityCommand` · 메카넘 분기 · 옆 도킹 경계) · 설계 먼저 · **알려진 한계(그때까지)**: 메카넘 고정 헤딩 곡선에서 옆 저크 선언의 21–26 배 · 이탈 12.6 mm.
 - **Pulse 순서(메인 지시 #338)**: ① 제어 스레드 연결(짐 한계가 실제 로봇에 닿는 조각 — 지금은 시험에서만 돎) → ② 미끄러짐 셰이퍼(속도를 크기 + 방향으로 · 옆 도킹 경계 · 설계부터) — **S4 드릴 전에 끝낸다**(미루지 않는 핵심 결함 · 연결 전에는 실제로 일어나지 않음).
 
-### 7.3b S1d 설계 (#338 — ADR-099 D3 · Am.2 를 커널로)
+### 7.3b S8 설계 (#338 — ADR-099 D3 · Am.2 를 커널로)
 
 - **입력**: 로봇 = 지지 폭 W · 적재면 높이 h_d · 차체 무게 중심 h_b · 차체 중량 M · **여유 k(새 모델 칸 · 기본 0.5)** / 짐 = 길이 · 폭 · 높이 · 무게 중심 h_l(없으면 높이의 절반) · 무게 m / 태그 = 마찰계수 μ. g = 9.80665.
 - **세 규칙**(모두 출처 「계산」 — `Source::Calculated { payload, rule }` · rule = 차체 넘어짐 · 짐 넘어짐 · 미끄러짐):
@@ -173,17 +176,17 @@ TASK-226 S3(곡선 추종 · 프로파일에 횡가속 · 저크 칸 · 빈 차 
   - **회전 가속** — 위 한계 a 를 짐의 가장 먼 모서리에서 지키게 α ≤ a / r. r = 짐 대각선의 절반(짐이 놓인 자리 = 적재면 가운데 — 슬롯 배열에 mm 위치가 없어 ADR 의 「없으면 가운데」). 회전 속도는 축에 없어 환산하지 않음.
 - **우선순위(D2 그대로)**: 계산은 3 순위 `min(계산, 태그)` 안 — 쌍 · 고정 숫자가 있는 축은 그것이 이긴다. 떨림 대역 천장(Am.1 · Pulse `carried_limits`)은 선언을 뺀 짐으로 커널을 다시 돌리므로 계산이 남아 천장이 된다.
 - **여러 짐 · 모르는 짐**: 확인된 짐 여럿 = 차체 넘어짐은 함께(h_c 에 모두) · 짐 넘어짐 · 미끄러짐은 짐마다 · 축마다 가장 낮은 값. 정체 모름(Unidentified) = 후보마다 「그 짐 하나만 실었다」로 계산해 가장 낮은 값.
-- **계산 못 함**: 치수 · 높이가 없으면 그 짐의 넘어짐 계산 없음 · 로봇 W · h_d · h_b 가 없으면 차체 넘어짐 없음 → ADR D3 의 「계산할 수 없음」 알림은 승격 검사(Warning)로 — S1d 둘째 조각.
+- **계산 못 함**: 치수 · 높이가 없으면 그 짐의 넘어짐 계산 없음 · 로봇 W · h_d · h_b 가 없으면 차체 넘어짐 없음 → ADR D3 의 「계산할 수 없음」 알림은 승격 검사(Warning)로 — S8 둘째 조각.
 - **경계(넣지 않음)**: 차체 앞뒤 넘어짐(축거 칸 없음 — 앞뒤로는 짐 넘어짐이 먼저 걸림) · 슬롯 mm 위치 · 출렁임(태그 숫자 몫 · ADR 남은 위험).
-- **S1d Done `a0db821c`**(커널 · 0109 `stability_margin` · 로봇 설정 · conduit · `fleet.proto` · Pulse 연결 merge `0a9470f2` 에서 로봇 커널까지). **둘째 조각 Done #340** — 승격 검사 두 개(경고 · ADR-075 표): `payload_tipping_computable`(선언 운반물의 길이 · 폭 · 높이 또는 무게 중심 높이) · `model_tipping_computable`(짐을 싣는 배정 모델의 지지 폭 · 적재면 높이 · 차체 무게 중심 높이). 고칠 자리(운반물 / 로봇 모델 기준정보)가 달라 둘로 나눔 · 경고인 이유 = 넘어지지 않는 짐은 일부러 비울 수 있고, 로봇은 다른 한계로 여전히 달린다.
-- **S1e Done #342 `d07d2ff0`**(디자인 41) — 메뉴 「운반물 태그」(목록 · 상세 · 추가 = 이름 → 곧바로 편집 · 단 운반물이 있으면 삭제 막힘) · 운반물 「개체 · 주행 한계」 탭(무게 중심 · 태그 토글 · 고정 숫자 · 대역 · 축별 한계) · 로봇 모델 「개체 · 주행 · 차체」 탭(현장 튜닝 · 차체 넷 · 운반물별 덮어쓰기 · 축별 한계 · 고정 계열 = 탭 없음) · 축별 한계 = wasm 커널 `driveLimits`(콘솔 조립 = 관제 `drive_settings.rs` 와 같은 규칙 · 하드웨어 상한은 콘솔이 몰라 빠짐) · 편집 중 미리보기 = 초안. 시안과 다른 곳 = 로봇 모델 편집 중엔 탭 대신 폼 아래로 이어짐 · 덮어쓰기는 다이얼로그에서 초안에 쌓이고 카드 저장이 모델 뒤에 PUT · DELETE(실패 = 알림 + 다시 읽기). **S2c 콘솔 몫 Done** = 관제 로봇 팝업 「주행 한계」 접힌 구획(펼쳤을 때만 `GET /robots/{id}/drive-limits` 3 초 · 되감기 중 없음 · 시안 없음 = 디자인 검수 대상). 검증 = vitest 512 · e2e `drive-limits.spec`(태그 → 운반물 → 로봇 모델 덮어쓰기 · API 로 쌍 확인) · `fleet-monitor` 새 시험(접힌 동안 묻지 않음 · 출처 글자) · e2e 전체 163 통과(키 중복 고침 전 1 실패 → 고친 뒤 관련 80 통과).
+- **S8 Done `a0db821c`**(커널 · 0109 `stability_margin` · 로봇 설정 · conduit · `fleet.proto` · Pulse 연결 merge `0a9470f2` 에서 로봇 커널까지). **둘째 조각 Done #340** — 승격 검사 두 개(경고 · ADR-075 표): `payload_tipping_computable`(선언 운반물의 길이 · 폭 · 높이 또는 무게 중심 높이) · `model_tipping_computable`(짐을 싣는 배정 모델의 지지 폭 · 적재면 높이 · 차체 무게 중심 높이). 고칠 자리(운반물 / 로봇 모델 기준정보)가 달라 둘로 나눔 · 경고인 이유 = 넘어지지 않는 짐은 일부러 비울 수 있고, 로봇은 다른 한계로 여전히 달린다.
+- **S9 Done #342 `d07d2ff0`**(디자인 41) — 메뉴 「운반물 태그」(목록 · 상세 · 추가 = 이름 → 곧바로 편집 · 단 운반물이 있으면 삭제 막힘) · 운반물 「개체 · 주행 한계」 탭(무게 중심 · 태그 토글 · 고정 숫자 · 대역 · 축별 한계) · 로봇 모델 「개체 · 주행 · 차체」 탭(현장 튜닝 · 차체 넷 · 운반물별 덮어쓰기 · 축별 한계 · 고정 계열 = 탭 없음) · 축별 한계 = wasm 커널 `driveLimits`(콘솔 조립 = 관제 `drive_settings.rs` 와 같은 규칙 · 하드웨어 상한은 콘솔이 몰라 빠짐) · 편집 중 미리보기 = 초안. 시안과 다른 곳 = 로봇 모델 편집 중엔 탭 대신 폼 아래로 이어짐 · 덮어쓰기는 다이얼로그에서 초안에 쌓이고 카드 저장이 모델 뒤에 PUT · DELETE(실패 = 알림 + 다시 읽기). **S12 콘솔 몫 Done** = 관제 로봇 팝업 「주행 한계」 접힌 구획(펼쳤을 때만 `GET /robots/{id}/drive-limits` 3 초 · 되감기 중 없음 · 시안 없음 = 디자인 검수 대상). 검증 = vitest 512 · e2e `drive-limits.spec`(태그 → 운반물 → 로봇 모델 덮어쓰기 · API 로 쌍 확인) · `fleet-monitor` 새 시험(접힌 동안 묻지 않음 · 출처 글자) · e2e 전체 163 통과(키 중복 고침 전 1 실패 → 고친 뒤 관련 80 통과).
 - **S4 로봇 쪽 측정 Done #343**(Pulse `6b005a2b` · merge `5fb3b0d8`) — 한 경로를 빈 차 · 무거운 짐 · 출렁이는 짐 · 정체 모름으로(`drive_drill.rs` `#[ignore]` 측정표 · 표 = Pulse 로그 `session_2026-10-23_004.md`). 고침 둘: 미끄러지는 로봇 + 진행 저크만 = 크기 · 방향 셰이퍼(이탈 31–53 → 7.8–9.1 mm · 횡가속 1.65 → 1.016 배) · 못 지나는 대역 판정을 가속 풀 여유만큼 앞당김(대역 안 0.41 → 0.400). **남은 구조 결함** = 진행 저크가 감속 끝 · 감속 시작 · 대역 출구에서 선언의 3.5–80 배(추종기 목표가 한계에서 꺾이고 셰이퍼가 감속도를 한 틱에 바꿈 · 땜질 둘은 다른 자리가 튀어 되돌림 · 곡선 진입 속도 A8 은 지킴) → 다음 Pulse 조각(설계 먼저). 작은 넘침 = 이음 허용치 10 mm 대비 회전 coil 40 ms 11.47 · 빈 차 20 ms 10.10 mm.
 - **S4 실제 스택 드릴 #344**(시드 `seed-protocol-port.ps1 -DriveLimits` · `deploy/drills/drive_limits_drill.py`): 운영 솔루션 인계 → 로봇이 주행 설정을 받아 축별 한계 · 출처 보고(관제 API) 확인. 첫 실행 = 짐 실은 로봇이 제자리 회전 뒤 헤딩이 계속 돌아 PATH_DEVIATION(두 로봇) → Pulse 고침 merge `d06d6d20`. 재실행 = 세 주문 완료 · **이름 붙은 짐의 한계가 주행에 적용되지 않음**(받기 뒤 보고 = 가장 엄격 `assumed_rated 400` 뿐) → Pulse 조각 18 · 그 뒤 드릴 재실행으로 시간 비교표. 같은 세션 merge = 조각 13 · 14 + 16 · 17(진행 저크 모든 칸 ≤ 1.003 · 곡선 한계 넘음 ≤ 셰이퍼 여유) · `without_settings` 계약 · ADR-099 Am.3.
 - **S4 실제 스택 드릴 재실행 Done #346**(Pulse 조각 18 merge `b7de38c4` 뒤 · `python -u deploy/drills/drive_limits_drill.py` · PASS). 주문마다 보고 = 받기 뒤 `assumed_rated 400`(받기 과제는 짐 이름을 말하지 않음 · 가장 엄격) → 내려놓기 과제가 이름을 붙이자 `known`(pallet 300 · drum 150) → 이송이 시작되자 다시 `assumed_rated 400`(D5 Am.4). 표: drill-pallet 58 s · 가속 · 감속 0.30 `gross_mass` · drill-drum 63 s · 가속 0.30 · 저크 0.50 `tag:drill-liquid` · 감속 0.40 `gross_mass` · drill-undeclared 70 s · 가속 · 감속 0.26 `gross_mass` · 저크 0.50 `tag:drill-liquid`(정체 모름 = 받을 수 있는 모든 짐의 가장 낮은 값 + 정격 하중 · D5) · 서 있을 때 속도 1.00 · 가속 0.60 `site_tuning` · `without_settings` false.
 
 ### 7.4 구현 자리 (#336 조사 · 다음 세션 시작점)
 
-- **권고 = S2a + S2b 를 한 수직 조각으로**(Solution → 관제 → 로봇 설정까지 시험 하나로 끝에서 끝).
+- **권고 = S10 + S11 를 한 수직 조각으로**(Solution → 관제 → 로봇 설정까지 시험 하나로 끝에서 끝).
 - Solution: `servers/solution/src/fleet_client.rs` — `own_roster`(로봇 행 SELECT 에 `max_payload_kg` · `payload_slots` · `drive_profile` · 차체 넷 · 모델 id → 쌍 덮어쓰기 조회) · `payload_deadline_configs`(지금 **솔루션과 무관하게 모든 운반물**을 보낸다 — 카탈로그는 선언(`solutions.payload_ids`)만) · `init_fleet` 요청 조립 · `sync_scope`(`Scope` += 카탈로그 범위 · 태그 수정 · 쌍 덮어쓰기 수정 · 솔루션 선언 수정이 재동기화를 부른다 — `entities/drive_limits.rs` · `payload_tags.rs` 는 아직 부르지 않는다).
 - 관제: `servers/fleet/src/serve.rs` `roster_from_configs`(이탈 문턱을 `RobotDeclaration.deviation` 으로 옮기는 자리 = 같은 길) · `init_fleet` · `sync_fleet` 의 `ProtoSnapshot` · `runtime.rs` `RobotDeclaration` · 로봇마다 `deviations` 맵 → `RobotSettings` 를 만드는 자리(1160 행 부근).
 - 로봇 설정: `ports/probe-fleet-interface/src/handover.rs` `RobotSettings`(+ `drive`) · `hash()` 의 고정 텍스트(없으면 옛 텍스트) · conduit `RobotSettings`(공개 명세 — 메시지를 따로 정의).

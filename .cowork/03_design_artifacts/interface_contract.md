@@ -498,7 +498,7 @@ enum OrderState {
 | `charge.when_done` | `wait_node` · `stay` | `wait_node` | 충전을 마치고 일이 없는 로봇이 충전기를 비우고 대기 노드로 가는가(ADR-095) |
 | `charge.low_soc` | 0 – 1 | 0.3 | 쉬는 로봇을 충전하러 보내는 충전량(이하) |
 | `charge.target_soc` | 0 – 1 · `low_soc` 보다 큼 | 0.9 | 충전을 끝내고 충전기를 놓는 충전량 |
-| `charge.release_for_work_soc` | 0 – 1 | 0.8 | 일할 로봇이 없을 때 충전 중 로봇을 그 일에 풀어 줄 최소 충전량(TASK-215 S4a) |
+| `charge.release_for_work_soc` | 0 – 1 | 0.8 | 일할 로봇이 없을 때 충전 중 로봇을 그 일에 풀어 줄 최소 충전량(TASK-215 S12) |
 | `work.when_done` | `wait_node` · `stay` | `wait_node` | 일을 마친 로봇이 그 모델이 쓸 수 있는 대기 노드로 가는가(ADR-104) |
 | `traffic.reroute_after_s` | 정수 초 ≥ 0 | 0 | 길을 막고 비킬 수 없는 로봇을 돌아가기 전에 기다리는 시간(ADR-103) |
 | `traffic.laden` | `gives_way` · `holds` | `gives_way` | 짐을 든 로봇도 마주 본 상대에게 양보하는가(ADR-103) |

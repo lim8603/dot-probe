@@ -2,12 +2,15 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#352)** — Master 「권고대로」 MS-006 은 213 먼저 · S1a Done(#353 `5c541454`) · S0 계약 Done(#352 · `TASK-213_S0_contract.md` · ADR-101) · **S1 Done #354**(Pulse ⑪ – ⑬ merge `fef5e804` · `9855e3a4` · `cd7c9662` — 가상 장치 원인 · 입구 · 용착 감시 · `fleet_link_lost` 루프백) · 다음 = S2 시나리오 연결(TASK-211 시간표) · 〔#290〕 이월 B99 승격 |
+| 상태 | **In Progress (#352)** — Master 「권고대로」 MS-006 은 213 먼저 · S4 Done(#353 `5c541454`) · S0 계약 Done(#352 · `TASK-213_S0_contract.md` · ADR-101) · **S1 Done #354**(Pulse ⑪ – ⑬ merge `fef5e804` · `9855e3a4` · `cd7c9662` — 가상 장치 원인 · 입구 · 용착 감시 · `fleet_link_lost` 루프백) · 다음 = S2 시나리오 연결(TASK-211 시간표) · 〔#290〕 이월 B99 승격 |
 | 담당 | 계약 = Forge + Sage(메인) · 가상 장치 입력 = Pulse · 화면 = Lux(TASK-163) |
 | Milestone | MS-006 |
 | Intent | INT-003 |
 | 의존 | 가상 장치(`plugins/devices/*-virtual` · 있음) · 시간표 주입 = TASK-211 · 여러 대 = TASK-210 |
 | 근거 | 이월 B99(Master 「시뮬레이션에서는 이런 걸 실험 기능으로 만들어야 하고, 물리적 원인이라면 고쳐 줘야 함」 · Pulse #251) · [ADR-093](../../03_design_artifacts/adrs/ADR-093_Site_Simulation_Stands_In_For_A_Field_Pilot.md) D2 · D3 B · ADR-079(알람 해제 조건) · ADR-090(기동 관문) · PROP-007 |
+
+
+> **#545 번호 다시 매김 — 끝난 조각까지(Master 「이미 지나간것도 고쳐놓고」)** — 옛 S1a = **S4**. 커밋 메시지 · 세션 로그 · 리뷰 · 요청서는 옛 이름 그대로다(기록).
 
 ## 1. 목표
 
