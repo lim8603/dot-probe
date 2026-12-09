@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#545)** — S4 Done `ddd73a8a`(리뷰 003 R1 – R6 · 복원 주행 = ADR-051 Am.6) · S3 Done `23a59cad`(보류는 정산으로만 끝남 · 부속 표 한 길 · R8 · R9) · 다음 = S5 충전 · S1 Done `4ece4f04`(A1 경로 번호는 그 경로의 태스크일 때만 · A6 PIO · 문 통과는 부팅 신고로) · 리뷰 2026-12-09 002 로 범위 다시 씀 · **S2 Done `43362f3a`**(R1 복원 때 경로 없는 주행 = 다시 보냄) · 다음 = S3(R2 먼저) → S4 |
+| 상태 | **In Progress (#545)** — **S1 – S5 고침 끝** · 남음 = §3 끝 확인(WSL 전체 · Windows 서버 게이트 · Sage 리뷰 REQ-179) · S5 Done `044cbce9`(충전 · 급상승 알람 = 다음 정상 충전) · S4 Done `ddd73a8a`(리뷰 003 R1 – R6 · 복원 주행 = ADR-051 Am.6) · S3 Done `23a59cad`(보류는 정산으로만 끝남 · 부속 표 한 길 · R8 · R9) · S1 Done `4ece4f04`(A1 경로 번호는 그 경로의 태스크일 때만 · A6 PIO · 문 통과는 부팅 신고로) · 리뷰 2026-12-09 002 로 범위 다시 씀 · **S2 Done `43362f3a`**(R1 복원 때 경로 없는 주행 = 다시 보냄) · 다음 = S3(R2 먼저) → S4 |
 | Milestone | MS-005 Fleet |
 | Intent | INT-004 |
 | 담당 | Forge + Sage |
@@ -55,3 +55,9 @@ TASK-244 로 관제 코어를 단위 파일로 나누고 나니, 같은 규칙�
   - R5 = `Readiness::unannounced`(부팅 ID 는 있고 이번 부팅 신고 전) → 장착 능력 전부 뺌 · 포트 PIO 작업은 알람 없이 다음 틱에. 시험 = 기존 PIO 시험에 「신고 전 첫 틱」.
   - R6 = 혼잡 비용의 「선 노드 한 번만」은 실제로 선 로봇에만. 시험 = 기존 혼잡 시험에 움직이는 장면.
   - 확인 = 관제 스위트 1,472/0 · fmt · clippy 둘.
+- **S5 Done (#545 · `044cbce9`)** — 리뷰 002 R3 · R4 · R5 · R7. 빨간 시험 여섯(새 다섯 + 고친 하나 · 고치기 전 모두 의도한 단언에서 실패 확인).
+  - R3 = 급상승 알람은 ADR-085 원문대로 「다음 정상 충전」이 끝나야 내림 — 충전 주기에 `jumped`(이번 충전에서 급상승을 읽음) · 정상 끝(목표 도달 · 장치 완료) = `charged_in_full` 한 곳에서만 내림 · 일 때문에 일찍 풀어 준 충전은 내리지 않음. 기존 시험 `a_soc_jump_while_charging_stands_an_alarm_until_the_next_full_charge` 를 그 뜻으로 고침(전에는 급상승을 잡은 바로 그 충전이 목표에 닿으면 내렸다) · 새 = `a_jump_that_reaches_the_target_still_stands_its_alarm`. 재시작 복원은 `jumped` 를 거짓으로 둠(정보 등급 알람 · 한 주기 일찍 내려갈 수 있음 · 수용).
+  - R7 = 급상승 판정은 창(60 s)을 먼저 봄 — 창보다 오래된 기준은 재설정. 시험 = `a_reading_older_than_the_window_is_no_base_for_a_jump`(61 s 아님 · 59 s 급상승).
+  - R4 = 충전기 0 대면 갈래 `no_charger`(콘솔 문구 세 언어 · `alarmText.test.ts`) · 재시도 대기 판정 `waits_out_a_charge` 한 곳 = 충전 시작 · 대기 이동 중 충전 호출 둘 다. 시험 = `a_robot_needing_charge_where_there_is_no_charger_says_so` · `a_robot_waiting_out_a_failed_charge_is_not_called_back_to_charge`.
+  - R5 = 충전 주기를 끝내는 여섯 자리를 `end_charge_cycle` 한 길로(트립 · 경로 없음 두 곳이 끝난 작업 기록을 빠뜨렸다). 시험 = `a_charge_let_go_for_a_trip_takes_its_robots_late_reports_as_ended`.
+  - 확인 = 관제 스위트 1,477/0 · fmt · clippy 둘 · tsc · vitest(`alarmText` · 로캘 49/0) · eslint.
