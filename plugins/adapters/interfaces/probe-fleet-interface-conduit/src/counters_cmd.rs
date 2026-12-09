@@ -1,0 +1,266 @@
+//! Commands on a robot's lifetime counters over conduit: the command and reply
+//! on the wire, the robot's side of a chain request, and where an adapter waits
+//! for a reply. See ADR-091.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
+use std::time::{Duration, Instant};
+
+use probe_fleet_interface::{
+    AdapterError, CounterRowKind, CountersAnswer, CountersCommand, CountersReceipt, RobotCounters,
+};
+use prost::Message as _;
+use uuid::Uuid;
+
+use crate::pb;
+
+/// How long an adapter waits for the robot's reply to a counters command. Longer
+/// than an interrupt's: nothing waits on it but the one who asked, and the robot
+/// reads its store to answer.
+pub const COUNTERS_REPLY_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The most chain rows a robot puts in one reply when the command sets no lower
+/// limit.
+pub const CHAIN_ROWS_PER_REPLY: usize = 128;
+
+/// The most bytes of chain rows a robot puts in one reply: half the fleet broker's
+/// largest payload, so a reply of rows heavier than expected still goes through.
+pub const CHAIN_REPLY_BYTES: usize = 512 * 1024;
+
+/// The wire form of `command`, sent as `request_id`.
+#[must_use]
+pub fn counters_command_to_pb(request_id: &str, command: &CountersCommand) -> pb::CountersCommand {
+    let command = match command {
+        CountersCommand::ChainAfter { seq, limit } => {
+            pb::counters_command::Command::ChainAfter(pb::ChainAfter {
+                seq: *seq,
+                limit: *limit,
+            })
+        }
+    };
+    pb::CountersCommand {
+        request_id: request_id.to_owned(),
+        command: Some(command),
+    }
+}
+
+/// The command `msg` carries; `None` when it carries none this build knows, which
+/// the robot answers as unsupported.
+#[must_use]
+pub fn counters_command_from_pb(msg: &pb::CountersCommand) -> Option<CountersCommand> {
+    match msg.command.as_ref()? {
+        pb::counters_command::Command::ChainAfter(chain) => Some(CountersCommand::ChainAfter {
+            seq: chain.seq,
+            limit: chain.limit,
+        }),
+    }
+}
+
+/// The robot's answer in `msg`, its rows taken as `robot_id`'s: the robot the
+/// channel belongs to, whatever the rows' bodies name.
+#[must_use]
+pub fn counters_answer_from_pb(robot_id: Uuid, msg: &pb::CountersReply) -> CountersAnswer {
+    match pb::CountersOutcome::try_from(msg.outcome) {
+        Ok(pb::CountersOutcome::Done) => CountersAnswer::Done {
+            rows: msg
+                .rows
+                .iter()
+                .map(|row| chain_row_from_pb(robot_id, row))
+                .collect(),
+            more: msg.more,
+        },
+        Ok(pb::CountersOutcome::Unsupported) => CountersAnswer::Unsupported(msg.reason.clone()),
+        Ok(pb::CountersOutcome::Failed | pb::CountersOutcome::Unspecified) | Err(_) => {
+            let reason = if msg.reason.is_empty() {
+                format!(
+                    "the robot's reply has no outcome it can be read by ({})",
+                    msg.outcome
+                )
+            } else {
+                msg.reason.clone()
+            };
+            CountersAnswer::Failed(reason)
+        }
+    }
+}
+
+/// One row of a robot's report chain as the port carries it, its body and hash
+/// as they came.
+pub(crate) fn chain_row_from_pb(robot_id: Uuid, row: &pb::CounterChainRow) -> RobotCounters {
+    let kind = match pb::CounterRowKind::try_from(row.kind) {
+        Ok(pb::CounterRowKind::Report) => CounterRowKind::Report,
+        Ok(pb::CounterRowKind::PartReplaced) => CounterRowKind::PartReplaced,
+        Ok(pb::CounterRowKind::Baseline) => CounterRowKind::Baseline,
+        Ok(pb::CounterRowKind::Unspecified) | Err(_) => CounterRowKind::Other(row.kind),
+    };
+    RobotCounters {
+        robot_id,
+        seq: row.seq,
+        kind,
+        body: row.body.clone(),
+        hash: row.hash.clone(),
+    }
+}
+
+/// How many rows a robot reads from its store to answer a chain request with
+/// `limit`: one past what it may send, so it can tell whether more remain.
+#[must_use]
+pub fn chain_fetch_limit(limit: u32) -> usize {
+    rows_allowed(limit) + 1
+}
+
+fn rows_allowed(limit: u32) -> usize {
+    match usize::try_from(limit) {
+        Ok(0) | Err(_) => CHAIN_ROWS_PER_REPLY,
+        Ok(n) => n.min(CHAIN_ROWS_PER_REPLY),
+    }
+}
+
+/// The robot's reply to the chain request `request_id` with `limit`, from the
+/// rows after the asked number its store gave, oldest first (read with
+/// [`chain_fetch_limit`]). Rows are held back past the limit and past
+/// [`CHAIN_REPLY_BYTES`], and `more` says so; the first row always goes, however
+/// heavy, so a reader asking again after the last row it got always moves on.
+#[must_use]
+pub fn chain_reply(
+    request_id: String,
+    fetched: Vec<pb::CounterChainRow>,
+    limit: u32,
+) -> pb::CountersReply {
+    let allowed = rows_allowed(limit);
+    let mut rows = Vec::with_capacity(fetched.len().min(allowed));
+    let mut bytes = 0;
+    let mut more = false;
+    for row in fetched {
+        let size = row.encoded_len();
+        if rows.len() == allowed || (!rows.is_empty() && bytes + size > CHAIN_REPLY_BYTES) {
+            more = true;
+            break;
+        }
+        bytes += size;
+        rows.push(row);
+    }
+    pb::CountersReply {
+        request_id,
+        outcome: pb::CountersOutcome::Done.into(),
+        reason: String::new(),
+        rows,
+        more,
+    }
+}
+
+/// A reply that the robot does not carry the command, or `reason` it cannot.
+#[must_use]
+pub fn unsupported_reply(request_id: String, reason: impl Into<String>) -> pb::CountersReply {
+    pb::CountersReply {
+        request_id,
+        outcome: pb::CountersOutcome::Unsupported.into(),
+        reason: reason.into(),
+        ..Default::default()
+    }
+}
+
+/// A reply that the robot's store failed, `reason` saying how.
+#[must_use]
+pub fn failed_reply(request_id: String, reason: impl Into<String>) -> pb::CountersReply {
+    pb::CountersReply {
+        request_id,
+        outcome: pb::CountersOutcome::Failed.into(),
+        reason: reason.into(),
+        ..Default::default()
+    }
+}
+
+/// How a robot that keeps a chain in memory answers a counters command: the
+/// stand-in robots of this crate, which keep none unless a test gives them one.
+pub(crate) fn answer_from_rows(
+    msg: &pb::CountersCommand,
+    chain: Option<&[pb::CounterChainRow]>,
+) -> pb::CountersReply {
+    let request_id = msg.request_id.clone();
+    let Some(chain) = chain else {
+        return unsupported_reply(request_id, "this robot keeps no lifetime counters");
+    };
+    match counters_command_from_pb(msg) {
+        Some(CountersCommand::ChainAfter { seq, limit }) => {
+            let fetched = chain
+                .iter()
+                .filter(|row| row.seq > seq)
+                .take(chain_fetch_limit(limit))
+                .cloned()
+                .collect();
+            chain_reply(request_id, fetched, limit)
+        }
+        None => unsupported_reply(request_id, "unknown counters command"),
+    }
+}
+
+/// Where one counters command's reply goes, and when the place is let go if none
+/// came.
+type ReplyPlace = (mpsc::Sender<Result<CountersAnswer, AdapterError>>, Instant);
+
+/// The robot's counters replies, handed to the command each answers by request
+/// id. Several commands may await their replies at once, so each waits on a
+/// channel of its own; a reply no command awaits, one given up on, is dropped.
+#[derive(Clone, Default)]
+pub(crate) struct CountersReplies(Arc<Mutex<HashMap<String, ReplyPlace>>>);
+
+impl CountersReplies {
+    /// A fresh request id and where its reply will come. Called before the command
+    /// is sent, so a fast reply finds its place.
+    pub(crate) fn expect(&self) -> (String, mpsc::Receiver<Result<CountersAnswer, AdapterError>>) {
+        let request_id = Uuid::new_v4().to_string();
+        let (tx, rx) = mpsc::channel();
+        let now = Instant::now();
+        let mut waiting = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        // Places given up on long ago are let go here rather than kept forever.
+        waiting.retain(|_, (_, given_up_at)| *given_up_at > now);
+        waiting.insert(request_id.clone(), (tx, now + COUNTERS_REPLY_TIMEOUT));
+        (request_id, rx)
+    }
+
+    /// Hands the reply in `payload` to the command awaiting it, its rows taken as
+    /// `robot_id`'s. A payload that does not decode is dropped.
+    pub(crate) fn deliver(&self, robot_id: Uuid, payload: &[u8]) {
+        let Ok(reply) = pb::CountersReply::decode(payload) else {
+            return;
+        };
+        let waiting = self
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&reply.request_id);
+        if let Some((tx, _)) = waiting {
+            let _ = tx.send(Ok(counters_answer_from_pb(robot_id, &reply)));
+        }
+    }
+
+    /// Lets go of the place for `request_id`: its command was never sent.
+    pub(crate) fn forget(&self, request_id: &str) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(request_id);
+    }
+
+    /// Sends `command` by `publish` and returns where its reply will come; a
+    /// command `publish` could not send is answered with its error at once.
+    pub(crate) fn send(
+        &self,
+        command: &CountersCommand,
+        publish: impl FnOnce(Vec<u8>) -> Result<(), AdapterError>,
+    ) -> CountersReceipt {
+        let (request_id, rx) = self.expect();
+        let msg = counters_command_to_pb(&request_id, command);
+        match publish(msg.encode_to_vec()) {
+            Ok(()) => CountersReceipt::due(rx, Instant::now() + COUNTERS_REPLY_TIMEOUT),
+            Err(e) => {
+                self.forget(&request_id);
+                CountersReceipt::answered(Err(e))
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

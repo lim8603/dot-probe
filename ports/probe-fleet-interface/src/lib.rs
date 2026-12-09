@@ -18,8 +18,8 @@ pub mod state;
 pub mod system_reset;
 pub mod types;
 
-pub use adapter::{DispatchReceipt, FleetInterfacePort};
-pub use counters::{CounterRowKind, RobotCounters};
+pub use adapter::{CountersReceipt, DispatchReceipt, FleetInterfacePort};
+pub use counters::{CounterRowKind, CountersAnswer, CountersCommand, RobotCounters};
 pub use drive_report::{DriveLimitsReport, LimitSource, ReportedLimit};
 pub use equipment::{
     ContactOffset, DockTolerance, DoorFailure, DoorLeftOpen, DoorPass, DoorPlace, EquipmentStep,

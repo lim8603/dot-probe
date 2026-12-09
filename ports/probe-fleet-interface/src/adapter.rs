@@ -3,7 +3,7 @@ use std::time::Instant;
 
 use uuid::Uuid;
 
-use crate::counters::RobotCounters;
+use crate::counters::{CountersAnswer, CountersCommand, RobotCounters};
 use crate::error::AdapterError;
 use crate::handover::{InitRobot, RobotAnnounce, SyncRobot};
 use crate::state::{RobotStateUpdated, RobotTaskEvent};
@@ -16,19 +16,57 @@ use crate::types::{AdapterAck, Capabilities, Interrupt, TaskSpec};
 /// caller can serve other work, an emergency stop above all, while the answer is
 /// on its way (ADR-015 §11).
 #[derive(Debug)]
-pub struct DispatchReceipt(Receipt);
+pub struct DispatchReceipt(Receipt<AdapterAck>);
+
+/// A robot's answer to a counters command, in already or still to come.
+///
+/// Returned by [`FleetInterfacePort::send_counters`] for the same reason as a
+/// [`DispatchReceipt`]: the caller does not wait on the robot.
+#[derive(Debug)]
+pub struct CountersReceipt(Receipt<CountersAnswer>);
 
 #[derive(Debug)]
-enum Receipt {
+enum Receipt<T> {
     /// The answer, until taken.
-    In(Option<Result<AdapterAck, AdapterError>>),
+    In(Option<Result<T, AdapterError>>),
     /// The answer comes on `answer`, or none comes by `deadline`.
     Due {
-        answer: mpsc::Receiver<Result<AdapterAck, AdapterError>>,
+        answer: mpsc::Receiver<Result<T, AdapterError>>,
         deadline: Instant,
     },
     /// Taken.
     Spent,
+}
+
+impl<T> Receipt<T> {
+    fn try_take(&mut self, no_reply: fn() -> AdapterError) -> Option<Result<T, AdapterError>> {
+        let answer = match self {
+            Self::In(answer) => answer.take(),
+            Self::Due { answer, deadline } => match answer.try_recv() {
+                Ok(answer) => Some(answer),
+                Err(mpsc::TryRecvError::Disconnected) => Some(Err(no_reply())),
+                Err(mpsc::TryRecvError::Empty) if Instant::now() >= *deadline => {
+                    Some(Err(no_reply()))
+                }
+                Err(mpsc::TryRecvError::Empty) => None,
+            },
+            Self::Spent => None,
+        };
+        if answer.is_some() {
+            *self = Self::Spent;
+        }
+        answer
+    }
+
+    fn wait(self, no_reply: fn() -> AdapterError) -> Result<T, AdapterError> {
+        match self {
+            Self::In(Some(answer)) => answer,
+            Self::Due { answer, deadline } => answer
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .unwrap_or_else(|_| Err(no_reply())),
+            Self::In(None) | Self::Spent => Err(no_reply()),
+        }
+    }
 }
 
 impl DispatchReceipt {
@@ -53,22 +91,7 @@ impl DispatchReceipt {
     /// the answer is [`AdapterError::NotConnected`]. A receipt yields one answer;
     /// later calls return `None`.
     pub fn try_take(&mut self) -> Option<Result<AdapterAck, AdapterError>> {
-        let answer = match &mut self.0 {
-            Receipt::In(answer) => answer.take(),
-            Receipt::Due { answer, deadline } => match answer.try_recv() {
-                Ok(answer) => Some(answer),
-                Err(mpsc::TryRecvError::Disconnected) => Some(Err(no_reply())),
-                Err(mpsc::TryRecvError::Empty) if Instant::now() >= *deadline => {
-                    Some(Err(no_reply()))
-                }
-                Err(mpsc::TryRecvError::Empty) => None,
-            },
-            Receipt::Spent => None,
-        };
-        if answer.is_some() {
-            self.0 = Receipt::Spent;
-        }
-        answer
+        self.0.try_take(no_dispatch_reply)
     }
 
     /// Waits for the answer, up to the deadline.
@@ -78,18 +101,50 @@ impl DispatchReceipt {
     /// The answer's own error, or [`AdapterError::NotConnected`] when none came
     /// in time or the receipt was already taken.
     pub fn wait(self) -> Result<AdapterAck, AdapterError> {
-        match self.0 {
-            Receipt::In(Some(answer)) => answer,
-            Receipt::Due { answer, deadline } => answer
-                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-                .unwrap_or_else(|_| Err(no_reply())),
-            Receipt::In(None) | Receipt::Spent => Err(no_reply()),
-        }
+        self.0.wait(no_dispatch_reply)
     }
 }
 
-fn no_reply() -> AdapterError {
+impl CountersReceipt {
+    /// A receipt holding the answer already.
+    #[must_use]
+    pub fn answered(answer: Result<CountersAnswer, AdapterError>) -> Self {
+        Self(Receipt::In(Some(answer)))
+    }
+
+    /// A receipt whose answer comes on `answer`. One that has not come by
+    /// `deadline` is taken as the robot not answering.
+    #[must_use]
+    pub fn due(
+        answer: mpsc::Receiver<Result<CountersAnswer, AdapterError>>,
+        deadline: Instant,
+    ) -> Self {
+        Self(Receipt::Due { answer, deadline })
+    }
+
+    /// Takes the answer once it is in, without waiting, as
+    /// [`DispatchReceipt::try_take`] does.
+    pub fn try_take(&mut self) -> Option<Result<CountersAnswer, AdapterError>> {
+        self.0.try_take(no_counters_reply)
+    }
+
+    /// Waits for the answer, up to the deadline.
+    ///
+    /// # Errors
+    ///
+    /// The answer's own error, or [`AdapterError::NotConnected`] when none came
+    /// in time or the receipt was already taken.
+    pub fn wait(self) -> Result<CountersAnswer, AdapterError> {
+        self.0.wait(no_counters_reply)
+    }
+}
+
+fn no_dispatch_reply() -> AdapterError {
     AdapterError::NotConnected("dispatch: no reply from the robot".into())
+}
+
+fn no_counters_reply() -> AdapterError {
+    AdapterError::NotConnected("counters: no reply from the robot".into())
 }
 
 /// Port Trait for robot adapters (ADR-001, ADR-004 §1).
@@ -237,6 +292,19 @@ pub trait FleetInterfacePort: Send + Sync {
         Ok(AdapterAck::Rejected {
             reason: "this robot takes no handover".to_owned(),
         })
+    }
+
+    /// Send the robot a command on its lifetime counters and return where its
+    /// answer will come, without waiting for it (ADR-091). The caller checks
+    /// first that the robot announces the command's
+    /// [`feature`](CountersCommand::feature): a robot that does not carry it may
+    /// not answer at all, which reads as not connected. The default answers
+    /// [`CountersAnswer::Unsupported`] at once, for a robot that keeps no
+    /// counters.
+    fn send_counters(&mut self, _command: &CountersCommand) -> CountersReceipt {
+        CountersReceipt::answered(Ok(CountersAnswer::Unsupported(
+            "this robot carries no counters commands".to_owned(),
+        )))
     }
 }
 

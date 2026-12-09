@@ -28,6 +28,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use probe_fleet_interface::CountersCommand;
 use probe_fleet_interface::equipment::{
     DoorFailure, DoorLeftOpen, DoorPlace, EquipmentStep, HandshakeFailure,
 };
@@ -36,9 +37,11 @@ use probe_fleet_interface::{
     CANCELLED, CHARGE_STOPPED, EMERGENCY_STOP, HANDSHAKE, PATH_DROPPED, PATH_FAILED, PATH_REFUSED,
 };
 use probe_fleet_interface_conduit::{
-    STATE_HEARTBEAT, ack_topic, announce_topic, cmd_topic, command_filters, counters_topic,
-    event_topic, init_topic, interrupt_ack_topic, interrupt_topic, load_aboard_from_pb, pb,
-    robot_mqtt_options, state_topic, sync_topic, tenant,
+    STATE_HEARTBEAT, ack_topic, announce_topic, chain_fetch_limit, chain_reply, cmd_topic,
+    command_filters, counters_cmd_topic, counters_command_from_pb, counters_reply_topic,
+    counters_topic, event_topic, failed_reply, init_topic, interrupt_ack_topic, interrupt_topic,
+    load_aboard_from_pb, pb, robot_mqtt_options, state_topic, sync_topic, tenant,
+    unsupported_reply,
 };
 use probe_robot::ActiveAlarms;
 use probe_robot::runtime::RuntimeEvent;
@@ -686,7 +689,8 @@ impl Seat {
             .client
             .subscribe_many(command_filters(robot).to_vec())
             .await;
-        let announcement = self.link().announcement(wall_ms());
+        let mut announcement = self.link().announcement(wall_ms());
+        announcement.software_features = self.software_features();
         let _ = self
             .client
             .publish(
@@ -700,6 +704,67 @@ impl Seat {
         self.publish_counters(true);
         if let Some(book) = &self.feed.counters {
             book.ask_report();
+        }
+    }
+
+    /// What the robot's software answers for, as it announces it: the counters
+    /// commands while it keeps a report chain to answer them from.
+    fn software_features(&self) -> Vec<String> {
+        let keeps_chain = self
+            .feed
+            .counters
+            .as_ref()
+            .is_some_and(|book| book.chain().is_some());
+        if keeps_chain {
+            vec![probe_fleet_interface::handover::features::COUNTERS_CHAIN_AFTER.to_owned()]
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Takes a command on the lifetime counters and answers it on a task of its
+    /// own: reading the store must not hold back the dispatches and interrupts
+    /// that come after it, and a command only reads, so its order against them
+    /// does not matter. See ADR-091.
+    fn on_counters(self: &Arc<Self>, payload: &[u8]) {
+        let Ok(msg) = pb::CountersCommand::decode(payload) else {
+            tracing::warn!("fleet link: unreadable counters command");
+            return;
+        };
+        let seat = Arc::clone(self);
+        tokio::spawn(async move {
+            let reply = seat.answer_counters(&msg).await;
+            seat.send(counters_reply_topic(seat.robot()), &reply).await;
+        });
+    }
+
+    /// The reply to the counters command `msg`. A robot without a report chain,
+    /// and any command this build does not know, is answered as unsupported, so
+    /// the asker learns the command was not carried out rather than waiting it
+    /// out as if the robot were gone.
+    async fn answer_counters(&self, msg: &pb::CountersCommand) -> pb::CountersReply {
+        let request_id = msg.request_id.clone();
+        let Some(store) = self.feed.counters.as_ref().and_then(|book| book.chain()) else {
+            return unsupported_reply(request_id, "this robot keeps no lifetime counters");
+        };
+        match counters_command_from_pb(msg) {
+            Some(CountersCommand::ChainAfter { seq, limit }) => {
+                match store.chain_after(seq, chain_fetch_limit(limit)).await {
+                    Ok(rows) => chain_reply(
+                        request_id,
+                        rows.iter().map(chain_row_to_pb).collect(),
+                        limit,
+                    ),
+                    Err(probe_recording::MaintenanceError::Unsupported) => {
+                        unsupported_reply(request_id, "this robot's store keeps no report chain")
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = %e, "lifetime counters: reading the report chain failed");
+                        failed_reply(request_id, e.to_string())
+                    }
+                }
+            }
+            None => unsupported_reply(request_id, "unknown counters command"),
         }
     }
 
@@ -1035,6 +1100,21 @@ impl Seat {
             // for the path's end it is to read.
             let unsettled = self.unsettled();
             tokio::spawn(Arc::clone(self).run(*job, started, events, unsettled));
+        }
+    }
+
+    /// Hands what the fleet sent on `topic` to its handler.
+    async fn on_publish(self: &Arc<Self>, topics: &Topics, topic: &str, payload: &[u8]) {
+        if topic == topics.cmd {
+            self.on_dispatch(payload).await;
+        } else if topic == topics.interrupt {
+            self.on_interrupt(payload).await;
+        } else if topic == topics.init {
+            self.on_init(payload).await;
+        } else if topic == topics.sync {
+            self.on_sync(payload).await;
+        } else if topic == topics.counters_cmd {
+            self.on_counters(payload);
         }
     }
 
@@ -1796,15 +1876,7 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
                 Inbound::Connected => handling.introduce().await,
                 Inbound::Dropped(at) => handling.link_dropped(at),
                 Inbound::Publish(topic, payload) => {
-                    if topic == topics.cmd {
-                        handling.on_dispatch(&payload).await;
-                    } else if topic == topics.interrupt {
-                        handling.on_interrupt(&payload).await;
-                    } else if topic == topics.init {
-                        handling.on_init(&payload).await;
-                    } else if topic == topics.sync {
-                        handling.on_sync(&payload).await;
-                    }
+                    handling.on_publish(&topics, &topic, &payload).await;
                 }
             }
         }
@@ -1914,6 +1986,7 @@ struct Topics {
     interrupt: String,
     init: String,
     sync: String,
+    counters_cmd: String,
 }
 
 impl Topics {
@@ -1923,6 +1996,7 @@ impl Topics {
             interrupt: interrupt_topic(robot),
             init: init_topic(robot),
             sync: sync_topic(robot),
+            counters_cmd: counters_cmd_topic(robot),
         }
     }
 }

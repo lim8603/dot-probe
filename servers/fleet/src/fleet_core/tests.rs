@@ -1455,6 +1455,7 @@ pub(super) fn announcing(mut robot: RobotInput, boot: &str) -> RobotInput {
         announced_at_ms: 0,
         drive: None,
         hardware: None,
+        software_features: Vec::new(),
     });
     robot.handover.announcement = crate::robot_handover::next_announcement();
     robot

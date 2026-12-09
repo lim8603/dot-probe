@@ -37,7 +37,8 @@ use probe_fleet_interface::types::{
     AdapterAck, Capabilities, Interrupt, LoadAboard, TaskBinding, TaskSpec, capability,
 };
 use probe_fleet_interface::{
-    CounterRowKind, DispatchReceipt, FleetInterfacePort, LinkMedium, LinkSample, RobotCounters,
+    CountersCommand, CountersReceipt, DispatchReceipt, FleetInterfacePort, LinkMedium, LinkSample,
+    RobotCounters,
 };
 use uuid::Uuid;
 
@@ -57,6 +58,13 @@ use pb::conduit_client::ConduitClient;
 /// offline threshold stays a few beats above it.
 pub const STATE_HEARTBEAT: std::time::Duration = std::time::Duration::from_secs(1);
 
+mod counters_cmd;
+use counters_cmd::CountersReplies;
+pub use counters_cmd::{
+    CHAIN_REPLY_BYTES, CHAIN_ROWS_PER_REPLY, COUNTERS_REPLY_TIMEOUT, chain_fetch_limit,
+    chain_reply, counters_answer_from_pb, counters_command_from_pb, counters_command_to_pb,
+    failed_reply, unsupported_reply,
+};
 mod drive_report;
 pub use drive_report::{drive_limits_from_pb, drive_limits_to_pb};
 mod equipment;
@@ -532,19 +540,17 @@ fn task_failed_from_pb(robot_id: Uuid, msg: &pb::TaskFailed) -> Option<RobotTask
 /// row maps to nothing.
 fn counters_from_pb(robot_id: Uuid, msg: &pb::RobotCounters) -> Option<RobotCounters> {
     let row = msg.head.as_ref()?;
-    let kind = match pb::CounterRowKind::try_from(row.kind) {
-        Ok(pb::CounterRowKind::Report) => CounterRowKind::Report,
-        Ok(pb::CounterRowKind::PartReplaced) => CounterRowKind::PartReplaced,
-        Ok(pb::CounterRowKind::Baseline) => CounterRowKind::Baseline,
-        Ok(pb::CounterRowKind::Unspecified) | Err(_) => CounterRowKind::Other(row.kind),
-    };
-    Some(RobotCounters {
-        robot_id,
-        seq: row.seq,
-        kind,
-        body: row.body.clone(),
-        hash: row.hash.clone(),
-    })
+    Some(counters_cmd::chain_row_from_pb(robot_id, row))
+}
+
+/// The software features a stand-in robot announces: the counters commands when
+/// it keeps a chain.
+fn counters_features(keeps_chain: bool) -> Vec<String> {
+    if keeps_chain {
+        vec![probe_fleet_interface::handover::features::COUNTERS_CHAIN_AFTER.to_owned()]
+    } else {
+        Vec::new()
+    }
 }
 
 /// The port's acknowledgment for a robot's yes or no.
@@ -753,6 +759,30 @@ impl FleetInterfacePort for ConduitAdapter {
             .into_inner();
         Ok(ack_of(ack.accepted, ack.reason))
     }
+
+    /// Calls the robot on the adapter's runtime and returns at once; the reply,
+    /// or the call's failure, comes on the receipt.
+    fn send_counters(&mut self, command: &CountersCommand) -> CountersReceipt {
+        let req = counters_command_to_pb(&Uuid::new_v4().to_string(), command);
+        let mut client = self.client.clone();
+        let robot_id = self.robot_id;
+        let (tx, rx) = mpsc::channel();
+        self.runtime.spawn(async move {
+            let answer =
+                match tokio::time::timeout(COUNTERS_REPLY_TIMEOUT, client.counters(req)).await {
+                    Ok(Ok(reply)) => Ok(counters_answer_from_pb(robot_id, &reply.into_inner())),
+                    Ok(Err(e)) => Err(AdapterError::NotConnected(format!("counters: {e}"))),
+                    Err(_) => Err(AdapterError::NotConnected(
+                        "counters: no reply from the robot".into(),
+                    )),
+                };
+            let _ = tx.send(answer);
+        });
+        CountersReceipt::due(
+            rx,
+            std::time::Instant::now() + COUNTERS_REPLY_TIMEOUT + RECEIPT_SLACK,
+        )
+    }
 }
 
 // ── Loopback robot (the conduit robot for the tracer) ────────────────────
@@ -805,6 +835,9 @@ pub struct ConduitRobotServer {
     layout: Option<pb::LayoutRef>,
     /// Tells a current sync from a late one.
     sync_order: std::sync::Arc<std::sync::Mutex<probe_fleet_interface::SyncOrder>>,
+    /// The report chain the robot answers counters commands from; `None` = it
+    /// keeps no counters, announces no such feature and answers unsupported.
+    counters_chain: Option<std::sync::Arc<Vec<pb::CounterChainRow>>>,
 }
 
 impl ConduitRobotServer {
@@ -829,7 +862,16 @@ impl ConduitRobotServer {
             handover_boot: std::sync::Arc::new(std::sync::Mutex::new(None)),
             layout: None,
             sync_order: std::sync::Arc::default(),
+            counters_chain: None,
         }
+    }
+
+    /// The robot keeping `chain` as its lifetime counters' report chain: it
+    /// announces the counters features and answers their commands from it.
+    #[must_use]
+    pub fn with_counters_chain(mut self, chain: Vec<pb::CounterChainRow>) -> Self {
+        self.counters_chain = Some(std::sync::Arc::new(chain));
+        self
     }
 
     /// The robot with `layout` switched on: it refuses a dispatch planned on
@@ -1079,9 +1121,20 @@ impl pb::conduit_server::Conduit for ConduitRobotServer {
             announced_at_ms: wall_clock_ms(),
             drive: None,
             hardware: None,
+            software_features: counters_features(self.counters_chain.is_some()),
         };
         let stream = tokio_stream::once(Ok(announce)).chain(tokio_stream::pending());
         Ok(tonic::Response::new(Box::pin(stream)))
+    }
+
+    async fn counters(
+        &self,
+        request: tonic::Request<pb::CountersCommand>,
+    ) -> Result<tonic::Response<pb::CountersReply>, tonic::Status> {
+        Ok(tonic::Response::new(counters_cmd::answer_from_rows(
+            request.get_ref(),
+            self.counters_chain.as_deref().map(Vec::as_slice),
+        )))
     }
 
     async fn init(
@@ -1295,6 +1348,19 @@ pub fn counters_topic(robot_id: Uuid) -> String {
     format!("/tenants/{}/conduit/counters", tenant(robot_id))
 }
 
+/// The topic the fleet sends a robot commands on its lifetime counters to. Not
+/// retained: a command is asked again rather than kept for a robot away.
+#[must_use]
+pub fn counters_cmd_topic(robot_id: Uuid) -> String {
+    format!("/tenants/{}/conduit/counters_cmd", tenant(robot_id))
+}
+
+/// The topic the robot answers a counters command on, correlated by `request_id`.
+#[must_use]
+pub fn counters_reply_topic(robot_id: Uuid) -> String {
+    format!("/tenants/{}/conduit/counters_reply", tenant(robot_id))
+}
+
 /// The topic the fleet hands a robot its handover on. Not retained: the fleet
 /// answers every announcement with a whole handover, and a robot announces on
 /// every connection, so a robot that was away gets the current one as it comes
@@ -1452,6 +1518,8 @@ pub struct MqttConduitAdapter {
     interrupt_ack_rx: Mutex<mpsc::Receiver<pb::InterruptAck>>,
     announce_rx: Mutex<Option<mpsc::Receiver<probe_fleet_interface::RobotAnnounce>>>,
     counters_rx: Mutex<Option<mpsc::Receiver<RobotCounters>>>,
+    /// Counters replies the I/O thread decodes, handed to the command each answers.
+    counters_replies: CountersReplies,
     /// Dropped when the adapter drops — the I/O thread selects on it and stops,
     /// so the event loop does not linger reconnecting after the adapter is gone.
     _shutdown: tokio::sync::oneshot::Sender<()>,
@@ -1466,7 +1534,7 @@ const DISPATCH_ACK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs
 const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// The robot topics the fleet's dialing adapter listens on.
-fn report_filters(robot_id: Uuid) -> [SubscribeFilter; 6] {
+fn report_filters(robot_id: Uuid) -> [SubscribeFilter; 7] {
     [
         state_topic(robot_id),
         ack_topic(robot_id),
@@ -1474,6 +1542,7 @@ fn report_filters(robot_id: Uuid) -> [SubscribeFilter; 6] {
         event_topic(robot_id),
         announce_topic(robot_id),
         counters_topic(robot_id),
+        counters_reply_topic(robot_id),
     ]
     .map(|topic| SubscribeFilter::new(topic, QoS::AtLeastOnce))
 }
@@ -1488,6 +1557,7 @@ struct Inbound {
     failures: FailureGate,
     announce: mpsc::Sender<probe_fleet_interface::RobotAnnounce>,
     counters: mpsc::Sender<RobotCounters>,
+    counters_replies: CountersReplies,
 }
 
 impl Inbound {
@@ -1546,6 +1616,7 @@ impl Inbound {
                     let _ = self.counters.send(counters);
                 }
             }
+            Some("counters_reply") => self.counters_replies.deliver(self.robot_id, payload),
             _ => {}
         }
     }
@@ -1627,6 +1698,7 @@ impl MqttConduitAdapter {
         let (event_tx, event_rx) = mpsc::channel();
         let (announce_tx, announce_rx) = mpsc::channel();
         let (counters_tx, counters_rx) = mpsc::channel();
+        let counters_replies = CountersReplies::default();
         let inbound = Inbound {
             robot_id,
             state: state_tx,
@@ -1636,6 +1708,7 @@ impl MqttConduitAdapter {
             failures: FailureGate::default(),
             announce: announce_tx,
             counters: counters_tx,
+            counters_replies: counters_replies.clone(),
         };
         // `ready` carries the handshake outcome back to `connect`: `Ok` on the
         // first SubAck (connected + subscribed), `Err` if the event loop dies
@@ -1724,6 +1797,7 @@ impl MqttConduitAdapter {
             interrupt_ack_rx: Mutex::new(interrupt_ack_rx),
             announce_rx: Mutex::new(Some(announce_rx)),
             counters_rx: Mutex::new(Some(counters_rx)),
+            counters_replies,
             _shutdown: shutdown_tx,
         })
     }
@@ -1787,6 +1861,20 @@ impl FleetInterfacePort for MqttConduitAdapter {
             return Ok(AdapterAck::Accepted);
         }
         await_interrupt_ack(&acks, &request_id)
+    }
+
+    fn send_counters(&mut self, command: &CountersCommand) -> CountersReceipt {
+        let (client, robot_id) = (&self.client, self.robot_id);
+        self.counters_replies.send(command, |payload| {
+            client
+                .try_publish(
+                    counters_cmd_topic(robot_id),
+                    QoS::AtLeastOnce,
+                    false,
+                    payload,
+                )
+                .map_err(|e| AdapterError::NotConnected(format!("counters: {e}")))
+        })
     }
 
     fn subscribe_state(&self) -> mpsc::Receiver<RobotStateUpdated> {
@@ -1928,6 +2016,9 @@ struct Live {
     /// Which syncs the robot takes: those after its handover, from that
     /// handover's fleet run, above the generation held.
     sync_order: probe_fleet_interface::SyncOrder,
+    /// The report chain the robot answers counters commands from; `None` = it
+    /// keeps no counters.
+    counters_chain: Option<Vec<pb::CounterChainRow>>,
 }
 
 /// How a task the robot carries out ended. A completion rides the state report
@@ -2022,6 +2113,7 @@ impl Live {
             announced_at_ms: wall_clock_ms(),
             drive: None,
             hardware: None,
+            software_features: counters_features(self.counters_chain.is_some()),
         }
     }
 
@@ -2137,6 +2229,9 @@ pub struct MqttConduitRobot {
     handovers_seen: watch::Sender<Vec<String>>,
     /// Every sync the robot received, in order.
     syncs_seen: watch::Sender<Vec<SyncSeen>>,
+    /// The report chain it answers counters commands from; `None` = it keeps no
+    /// counters.
+    counters_chain: Option<Vec<pb::CounterChainRow>>,
 }
 
 /// A sync the MQTT stand-in received and what it made of it, for a test to
@@ -2150,12 +2245,13 @@ pub struct SyncSeen {
 
 /// The topics a robot listens on for what the fleet sends it.
 #[must_use]
-pub fn command_filters(robot_id: Uuid) -> [SubscribeFilter; 4] {
+pub fn command_filters(robot_id: Uuid) -> [SubscribeFilter; 5] {
     [
         cmd_topic(robot_id),
         interrupt_topic(robot_id),
         init_topic(robot_id),
         sync_topic(robot_id),
+        counters_cmd_topic(robot_id),
     ]
     .map(|topic| SubscribeFilter::new(topic, QoS::AtLeastOnce))
 }
@@ -2233,6 +2329,7 @@ impl MqttConduitRobot {
             boot_id: Uuid::new_v4().to_string(),
             handovers_seen: watch::channel(Vec::new()).0,
             syncs_seen: watch::channel(Vec::new()).0,
+            counters_chain: None,
         }
     }
 
@@ -2241,6 +2338,14 @@ impl MqttConduitRobot {
     #[must_use]
     pub fn with_layout(mut self, layout: &probe_fleet_interface::LayoutRef) -> Self {
         self.layout = Some(layout_to_pb(layout));
+        self
+    }
+
+    /// The robot keeping `chain` as its lifetime counters' report chain: it
+    /// announces the counters features and answers their commands from it.
+    #[must_use]
+    pub fn with_counters_chain(mut self, chain: Vec<pb::CounterChainRow>) -> Self {
+        self.counters_chain = Some(chain);
         self
     }
 
@@ -2454,32 +2559,7 @@ impl MqttConduitRobot {
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         };
 
-        let reactor = Arc::new(Reactor {
-            client: client.clone(),
-            robot_id,
-            pose: self.start_pose,
-            // An empty frontier for a fresh robot, seeded by `executing(..)` for a
-            // restart drill.
-            live: std::sync::Mutex::new(Live {
-                frontier: self.start_frontier,
-                alarms: self.alarms,
-                drive_ms: self
-                    .drive
-                    .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX)),
-                boot_id: self.boot_id,
-                layout: self.layout,
-                ..Live::default()
-            }),
-            handovers_seen: self.handovers_seen,
-            syncs_seen: self.syncs_seen,
-            reject_reason: self.reject_reason,
-            interrupt_refusal: self.interrupt_refusal,
-            ack_delay: self.ack_delay,
-            dispatch_seen: self.dispatch_seen,
-            interrupts_seen: self.interrupts_seen,
-            muted: self.muted,
-            equipment: self.equipment,
-        });
+        let reactor = Arc::new(self.reactor(client.clone()));
         // Report the initial state so the fleet registers this robot. An idle robot
         // maps to a localized, available report (`from_pb_state` maps an empty
         // `executing_task` to a localized idle report); the scheduler only allocates to
@@ -2551,6 +2631,39 @@ impl MqttConduitRobot {
     }
 }
 
+impl MqttConduitRobot {
+    /// What answers the fleet for this robot once it is on the broker as `client`.
+    fn reactor(self, client: AsyncClient) -> Reactor {
+        Reactor {
+            client,
+            robot_id: self.robot_id,
+            pose: self.start_pose,
+            // An empty frontier for a fresh robot, seeded by `executing(..)` for a
+            // restart drill.
+            live: std::sync::Mutex::new(Live {
+                frontier: self.start_frontier,
+                alarms: self.alarms,
+                drive_ms: self
+                    .drive
+                    .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX)),
+                boot_id: self.boot_id,
+                layout: self.layout,
+                counters_chain: self.counters_chain,
+                ..Live::default()
+            }),
+            handovers_seen: self.handovers_seen,
+            syncs_seen: self.syncs_seen,
+            reject_reason: self.reject_reason,
+            interrupt_refusal: self.interrupt_refusal,
+            ack_delay: self.ack_delay,
+            dispatch_seen: self.dispatch_seen,
+            interrupts_seen: self.interrupts_seen,
+            muted: self.muted,
+            equipment: self.equipment,
+        }
+    }
+}
+
 /// The MQTT robot's side of the conversation once connected: what it answers to a
 /// dispatch or an interrupt, and what it announces.
 struct Reactor {
@@ -2582,7 +2695,22 @@ impl Reactor {
             self.on_init(payload).await;
         } else if topic == sync_topic(robot) {
             self.on_sync(payload);
+        } else if topic == counters_cmd_topic(robot) {
+            self.on_counters(payload).await;
         }
+    }
+
+    async fn on_counters(&self, payload: &[u8]) {
+        let Ok(msg) = pb::CountersCommand::decode(payload) else {
+            return;
+        };
+        let reply = counters_cmd::answer_from_rows(&msg, self.live().counters_chain.as_deref());
+        self.publish(
+            counters_reply_topic(self.robot_id),
+            false,
+            reply.encode_to_vec(),
+        )
+        .await;
     }
 
     fn live(&self) -> std::sync::MutexGuard<'_, Live> {
@@ -2857,6 +2985,7 @@ mod tracer {
             failures: FailureGate::default(),
             announce: mpsc::channel().0,
             counters: mpsc::channel().0,
+            counters_replies: CountersReplies::default(),
         };
         let failed = |attempt| pb::TaskFailed {
             task_id: task_id.to_string(),
@@ -3290,6 +3419,12 @@ mod tracer {
             &self,
             _: tonic::Request<pb::SyncRobot>,
         ) -> Result<tonic::Response<pb::HandoverAck>, tonic::Status> {
+            std::future::pending().await
+        }
+        async fn counters(
+            &self,
+            _: tonic::Request<pb::CountersCommand>,
+        ) -> Result<tonic::Response<pb::CountersReply>, tonic::Status> {
             std::future::pending().await
         }
     }
@@ -4118,6 +4253,7 @@ mod mqtt_tracer {
             announced_at_ms: 0,
             drive: None,
             hardware: None,
+            software_features: Vec::new(),
         });
         client
             .publish(

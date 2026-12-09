@@ -332,21 +332,26 @@ impl SqliteStore {
         .await
     }
 
-    /// The chain rows after `seq`, oldest first.
+    /// The chain rows after `seq`, oldest first, at most `limit` of them.
     ///
     /// # Errors
     ///
     /// Returns [`MaintenanceError::Store`] on a query failure.
-    pub async fn chain_after(&self, seq: u64) -> Result<Vec<ChainRow>, MaintenanceError> {
+    pub async fn chain_after(
+        &self,
+        seq: u64,
+        limit: usize,
+    ) -> Result<Vec<ChainRow>, MaintenanceError> {
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         self.blocking(move |tx| {
             let mut stmt = tx
                 .prepare(
                     "SELECT seq, kind, prev_hash, hash, body, at_ms FROM chain \
-                     WHERE seq > ?1 ORDER BY seq",
+                     WHERE seq > ?1 ORDER BY seq LIMIT ?2",
                 )
                 .map_err(store_err)?;
             let rows = stmt
-                .query_map([i64_from_u64(seq)], |r| {
+                .query_map([i64_from_u64(seq), limit], |r| {
                     Ok(ChainRow {
                         seq: u64_from_i64(r.get(0)?),
                         kind: r.get(1)?,
@@ -702,8 +707,8 @@ impl MaintenanceStore for SqliteStore {
         .await
     }
 
-    async fn chain_after(&self, seq: u64) -> Result<Vec<ChainRow>, MaintenanceError> {
-        SqliteStore::chain_after(self, seq).await
+    async fn chain_after(&self, seq: u64, limit: usize) -> Result<Vec<ChainRow>, MaintenanceError> {
+        SqliteStore::chain_after(self, seq, limit).await
     }
 }
 

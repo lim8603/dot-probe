@@ -197,6 +197,28 @@ pub struct RobotAnnounce {
     /// robot that does not say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hardware: Option<AnnouncedLimits>,
+    /// What its software carries that the fleet may ask of it, by the names in
+    /// [`features`]. Apart from `capabilities`, which says what is fitted. The
+    /// fleet asks a robot for nothing it does not name here, so an older robot
+    /// is never sent a command it would not answer; the contract version is not
+    /// raised for these, since a fleet gives no work to a robot announcing a
+    /// version it does not know. See ADR-091.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub software_features: Vec<String>,
+}
+
+/// The names a robot announces in [`RobotAnnounce::software_features`].
+pub mod features {
+    /// It answers [`CountersCommand::ChainAfter`](crate::CountersCommand::ChainAfter).
+    pub const COUNTERS_CHAIN_AFTER: &str = "counters.chain_after";
+}
+
+impl RobotAnnounce {
+    /// Whether the robot names `feature` among its software features.
+    #[must_use]
+    pub fn carries(&self, feature: &str) -> bool {
+        self.software_features.iter().any(|f| f == feature)
+    }
 }
 
 /// What a robot model brings to driving: the facts the fleet plans its routes

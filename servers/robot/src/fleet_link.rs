@@ -665,6 +665,9 @@ impl Link {
             announced_at_ms: wall_ms,
             drive: self.identity.docking.announced(),
             hardware: Some(self.identity.hardware),
+            // What the software answers for depends on what the process keeps,
+            // which the link does not hold: the seat that announces adds it.
+            software_features: Vec::new(),
         })
     }
 

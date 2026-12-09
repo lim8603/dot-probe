@@ -2520,3 +2520,219 @@ fn a_robot_ending_for_a_system_reset_is_freed_once_its_broker_has_the_frame() {
     });
     runtime.block_on(process.shutdown()).unwrap();
 }
+
+/// A client of the broker on `port` that publishes as the fleet would.
+fn fleet_client(runtime: &tokio::runtime::Runtime, port: u16) -> rumqttc::AsyncClient {
+    let (client, mut eventloop) = rumqttc::AsyncClient::new(
+        rumqttc::MqttOptions::new(format!("fleet-{}", Uuid::new_v4()), "127.0.0.1", port),
+        32,
+    );
+    runtime.spawn(async move {
+        loop {
+            if eventloop.poll().await.is_err() {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }
+    });
+    client
+}
+
+/// Sends the robot `command` as the fleet does and waits for the reply to it on
+/// what `hearing` hears.
+fn ask_counters(
+    runtime: &tokio::runtime::Runtime,
+    fleet: &rumqttc::AsyncClient,
+    hearing: &mpsc::Receiver<(String, Vec<u8>)>,
+    robot_id: Uuid,
+    command: Option<pb::counters_command::Command>,
+) -> pb::CountersReply {
+    use prost::Message as _;
+    let request_id = Uuid::new_v4().to_string();
+    let msg = pb::CountersCommand {
+        request_id: request_id.clone(),
+        command,
+    };
+    runtime
+        .block_on(fleet.publish(
+            probe_fleet_interface_conduit::counters_cmd_topic(robot_id),
+            rumqttc::QoS::AtLeastOnce,
+            false,
+            msg.encode_to_vec(),
+        ))
+        .unwrap();
+    let reply_topic = probe_fleet_interface_conduit::counters_reply_topic(robot_id);
+    // The reply is a message the broker delivers, which no robot time measures:
+    // a wall clock bounds a reply that never comes.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let (topic, payload) = hearing
+            .recv_timeout(left)
+            .unwrap_or_else(|_| panic!("no reply to counters command {request_id}"));
+        if topic != reply_topic {
+            continue;
+        }
+        let reply = pb::CountersReply::decode(payload.as_slice()).unwrap();
+        if reply.request_id == request_id {
+            return reply;
+        }
+    }
+}
+
+fn chain_after(seq: u64, limit: u32) -> pb::counters_command::Command {
+    pb::counters_command::Command::ChainAfter(pb::ChainAfter { seq, limit })
+}
+
+/// The software features the robot's retained announcement names.
+fn announced_features(hearing: &mpsc::Receiver<(String, Vec<u8>)>, robot_id: Uuid) -> Vec<String> {
+    use prost::Message as _;
+    let announce = probe_fleet_interface_conduit::announce_topic(robot_id);
+    // A wall clock bound on an announcement that never comes, as for a reply.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let (topic, payload) = hearing
+            .recv_timeout(left)
+            .expect("the robot announced itself");
+        if topic == announce {
+            return pb::RobotAnnounce::decode(payload.as_slice())
+                .unwrap()
+                .software_features;
+        }
+    }
+}
+
+/// A robot that keeps its counters' report chain says so in its announcement and
+/// hands the rows after a number it is asked for, oldest first and as stored,
+/// holding back past the asked limit; a command it does not know it answers as
+/// unsupported. See ADR-091.
+#[test]
+fn a_robot_keeping_a_report_chain_answers_for_a_gap_in_it() {
+    let port = broker();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let robot_id = Uuid::new_v4();
+    let dir = std::env::temp_dir().join(format!("probe-counters-gap-{robot_id}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let store = probe_maintenance_sqlite::SqliteStore::open(dir.join("robot.sqlite")).unwrap();
+    let book = Arc::new(CounterBook::default());
+    let writer = {
+        let _inside = runtime.enter();
+        crate::counters::spawn_reporting(
+            Arc::new(store.clone()),
+            Arc::clone(&book),
+            (
+                Duration::from_millis(100),
+                Some(crate::counters::Reporting {
+                    robot_id,
+                    every: Duration::from_hours(1),
+                }),
+            ),
+            |_| {},
+            || {},
+        )
+    };
+    for n in 1..=3 {
+        book.add(items::SERVER_STARTS, 1.0);
+        // The writer commits on a timer of its own, apart from the control loop:
+        // a wall clock bounds a row that is never written.
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while runtime
+            .block_on(store.chain_after(0, usize::MAX))
+            .unwrap()
+            .len()
+            < n
+        {
+            assert!(Instant::now() < deadline, "row {n} was not written");
+            book.ask_report();
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+    let stored = runtime.block_on(store.chain_after(0, usize::MAX)).unwrap();
+
+    let hearing = overhear(
+        &runtime,
+        port,
+        &[
+            &probe_fleet_interface_conduit::announce_topic(robot_id),
+            &probe_fleet_interface_conduit::counters_reply_topic(robot_id),
+        ],
+    );
+    let _process = keeping_robot_on(
+        &runtime,
+        robot_id,
+        None,
+        port,
+        Keeps {
+            counters: Some(Arc::clone(&book)),
+            ..Keeps::default()
+        },
+    );
+    assert_eq!(
+        announced_features(&hearing, robot_id),
+        [probe_fleet_interface::handover::features::COUNTERS_CHAIN_AFTER]
+    );
+
+    let fleet = fleet_client(&runtime, port);
+    let reply = ask_counters(
+        &runtime,
+        &fleet,
+        &hearing,
+        robot_id,
+        Some(chain_after(1, 0)),
+    );
+    assert_eq!(reply.outcome(), pb::CountersOutcome::Done);
+    assert_eq!(reply.rows.iter().map(|r| r.seq).collect::<Vec<_>>(), [2, 3]);
+    assert!(!reply.more);
+    for (sent, kept) in reply.rows.iter().zip(&stored[1..]) {
+        assert_eq!(sent.body, kept.body, "the body as stored");
+        assert_eq!(sent.hash, kept.hash.to_vec());
+        assert_eq!(sent.kind(), pb::CounterRowKind::Report);
+    }
+
+    let reply = ask_counters(
+        &runtime,
+        &fleet,
+        &hearing,
+        robot_id,
+        Some(chain_after(0, 2)),
+    );
+    assert_eq!(reply.rows.iter().map(|r| r.seq).collect::<Vec<_>>(), [1, 2]);
+    assert!(reply.more, "row 3 held back");
+
+    let reply = ask_counters(&runtime, &fleet, &hearing, robot_id, None);
+    assert_eq!(reply.outcome(), pb::CountersOutcome::Unsupported);
+    assert!(reply.rows.is_empty());
+
+    runtime.block_on(writer.join());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A robot that keeps no counters announces no counters feature, and a command
+/// that reaches it anyway is answered as unsupported, not left unanswered as if
+/// the robot were gone.
+#[test]
+fn a_robot_keeping_no_counters_says_it_does_not_carry_their_commands() {
+    let port = broker();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let robot_id = Uuid::new_v4();
+    let hearing = overhear(
+        &runtime,
+        port,
+        &[
+            &probe_fleet_interface_conduit::announce_topic(robot_id),
+            &probe_fleet_interface_conduit::counters_reply_topic(robot_id),
+        ],
+    );
+    let _process = robot_on(&runtime, robot_id, None, port);
+    assert!(announced_features(&hearing, robot_id).is_empty());
+
+    let fleet = fleet_client(&runtime, port);
+    let reply = ask_counters(
+        &runtime,
+        &fleet,
+        &hearing,
+        robot_id,
+        Some(chain_after(0, 0)),
+    );
+    assert_eq!(reply.outcome(), pb::CountersOutcome::Unsupported);
+}

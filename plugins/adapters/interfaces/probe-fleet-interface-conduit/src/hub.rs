@@ -14,17 +14,20 @@ use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use probe_fleet_interface::error::AdapterError;
 use probe_fleet_interface::state::{RobotStateUpdated, RobotTaskEvent};
 use probe_fleet_interface::types::{AdapterAck, Capabilities, Interrupt, TaskSpec, capability};
-use probe_fleet_interface::{DispatchReceipt, FleetInterfacePort, RobotCounters};
+use probe_fleet_interface::{
+    CountersCommand, CountersReceipt, DispatchReceipt, FleetInterfacePort, RobotCounters,
+};
 use prost::Message as _;
 use rumqttd::local::{LinkRx, LinkTx};
 use rumqttd::{Broker, Notification};
 use uuid::Uuid;
 
 use crate::{
-    DispatchAcks, FailureGate, ack_topic, announce_from_pb, announce_topic, await_interrupt_ack,
-    awaits_ack, cmd_topic, counters_from_pb, counters_topic, drop_unawaited_acks, event_topic,
-    from_pb_state, init_to_pb, init_topic, interrupt_ack_topic, interrupt_topic, not_in_contract,
-    pb, state_topic, sync_to_pb, sync_topic, tenant, to_pb_dispatch, to_pb_interrupt,
+    CountersReplies, DispatchAcks, FailureGate, ack_topic, announce_from_pb, announce_topic,
+    await_interrupt_ack, awaits_ack, cmd_topic, counters_cmd_topic, counters_from_pb,
+    counters_reply_topic, counters_topic, drop_unawaited_acks, event_topic, from_pb_state,
+    init_to_pb, init_topic, interrupt_ack_topic, interrupt_topic, not_in_contract, pb, state_topic,
+    sync_to_pb, sync_topic, tenant, to_pb_dispatch, to_pb_interrupt,
 };
 
 /// The client id of the fleet's link, as the broker's logs name it.
@@ -59,10 +62,11 @@ struct Route {
     failures: FailureGate,
     announce: mpsc::Sender<probe_fleet_interface::RobotAnnounce>,
     counters: mpsc::Sender<RobotCounters>,
+    counters_replies: CountersReplies,
 }
 
 /// The topics the fleet's link listens on for one robot.
-fn report_topics(robot_id: Uuid) -> [String; 6] {
+fn report_topics(robot_id: Uuid) -> [String; 7] {
     [
         state_topic(robot_id),
         ack_topic(robot_id),
@@ -70,6 +74,7 @@ fn report_topics(robot_id: Uuid) -> [String; 6] {
         event_topic(robot_id),
         announce_topic(robot_id),
         counters_topic(robot_id),
+        counters_reply_topic(robot_id),
     ]
 }
 
@@ -125,6 +130,7 @@ impl ConduitHub {
         let (event_tx, event_rx) = mpsc::channel();
         let (announce_tx, announce_rx) = mpsc::channel();
         let (counters_tx, counters_rx) = mpsc::channel();
+        let counters_replies = CountersReplies::default();
 
         {
             // The routes stay locked until the subscriptions are pushed, so an older
@@ -144,6 +150,7 @@ impl ConduitHub {
                     failures: FailureGate::default(),
                     announce: announce_tx,
                     counters: counters_tx,
+                    counters_replies: counters_replies.clone(),
                 },
             );
             let mut tx = self.inner.tx();
@@ -172,6 +179,7 @@ impl ConduitHub {
             interrupt_ack_rx: Mutex::new(interrupt_ack_rx),
             announce_rx: Mutex::new(Some(announce_rx)),
             counters_rx: Mutex::new(Some(counters_rx)),
+            counters_replies,
         })
     }
 }
@@ -252,6 +260,7 @@ impl Inner {
                     let _ = route.counters.send(counters);
                 }
             }
+            "counters_reply" => route.counters_replies.deliver(route.robot_id, payload),
             _ => {}
         }
     }
@@ -298,6 +307,8 @@ pub struct HubConduitAdapter {
     interrupt_ack_rx: Mutex<mpsc::Receiver<pb::InterruptAck>>,
     announce_rx: Mutex<Option<mpsc::Receiver<probe_fleet_interface::RobotAnnounce>>>,
     counters_rx: Mutex<Option<mpsc::Receiver<RobotCounters>>>,
+    /// Counters replies the hub routes here, handed to the command each answers.
+    counters_replies: CountersReplies,
 }
 
 impl std::fmt::Debug for HubConduitAdapter {
@@ -375,6 +386,16 @@ impl FleetInterfacePort for HubConduitAdapter {
             return Ok(AdapterAck::Accepted);
         }
         await_interrupt_ack(&acks, &request_id)
+    }
+
+    fn send_counters(&mut self, command: &CountersCommand) -> CountersReceipt {
+        let (hub, robot_id) = (&self.hub, self.robot_id);
+        self.counters_replies.send(command, |payload| {
+            hub.tx()
+                .publish(counters_cmd_topic(robot_id), payload)
+                .map(|_| ())
+                .map_err(link_lost)
+        })
     }
 
     fn subscribe_state(&self) -> mpsc::Receiver<RobotStateUpdated> {

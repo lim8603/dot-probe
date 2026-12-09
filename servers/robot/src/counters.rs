@@ -11,7 +11,7 @@
 //! book too and are saved with each commit, a charge under way over its own row
 //! until it ends. See ADR-091.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use probe_fleet_interface_conduit::pb;
@@ -238,6 +238,16 @@ impl Default for Head {
     }
 }
 
+/// The store the report chain is kept in, for those who read the chain back.
+#[derive(Clone)]
+struct ChainStore(Arc<dyn MaintenanceStore>);
+
+impl std::fmt::Debug for ChainStore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ChainStore")
+    }
+}
+
 /// The lifetime counters of one run. See the module documentation.
 #[derive(Debug, Default)]
 pub struct CounterBook {
@@ -251,6 +261,8 @@ pub struct CounterBook {
     head: Head,
     /// The fleet link asks for a report as it connects.
     report_asked: tokio::sync::Notify,
+    /// Where the report chain is kept, once a writer reports the book.
+    chain: OnceLock<ChainStore>,
 }
 
 impl CounterBook {
@@ -301,6 +313,14 @@ impl CounterBook {
         self.committed
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The store this run's report chain is kept in, for reading rows back to
+    /// whoever asks for a gap in the chain; `None` while no writer reports the
+    /// book, as on a robot that does not report its counters.
+    #[must_use]
+    pub fn chain(&self) -> Option<Arc<dyn MaintenanceStore>> {
+        self.chain.get().map(|store| Arc::clone(&store.0))
     }
 
     /// Nothing from the store had been reported when this run began: the only kind
@@ -544,6 +564,11 @@ pub fn spawn_reporting(
     mut sample: impl FnMut() + Send + 'static,
 ) -> CounterWriterHandle {
     let (stop, mut stopped) = tokio::sync::watch::channel(false);
+    if reporting.is_some() {
+        // Set before the writer task starts, so a fleet link started after this
+        // call already announces that it answers for the chain.
+        let _ = book.chain.set(ChainStore(Arc::clone(&store)));
+    }
     let kept = Arc::clone(&book);
     let join = tokio::spawn(async move {
         let mut reporter = reporting.map(Reporter::new);
@@ -617,7 +642,7 @@ impl Reporter {
     /// publish again as it connects.
     async fn read_head(&mut self, store: &dyn MaintenanceStore, book: &CounterBook) {
         let Some(head) = book.chain_head else { return };
-        match store.chain_after(head.seq.saturating_sub(1)).await {
+        match store.chain_after(head.seq.saturating_sub(1), 1).await {
             Ok(rows) => {
                 if let Some(row) = rows.into_iter().last() {
                     book.head.0.send_replace(Some(row));
@@ -1049,7 +1074,9 @@ mod tests {
 
     /// Rows of `store`'s chain, oldest first.
     async fn rows(store: &probe_maintenance_sqlite::SqliteStore) -> Vec<ChainRow> {
-        MaintenanceStore::chain_after(store, 0).await.unwrap()
+        MaintenanceStore::chain_after(store, 0, usize::MAX)
+            .await
+            .unwrap()
     }
 
     /// Waits until `store`'s chain holds `n` rows.
