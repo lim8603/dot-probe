@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#545)** — **S9 로봇 쪽 Done #546 merge `df12a374`**(conduit `counters_cmd` · `counters_reply` 잎 · `RobotAnnounce.software_features` · 로봇 처리기 = 빈 구간 요청 `chain_after` · 관제 쪽 관문 · `ServerCommand` · rpc · Solution pull = Forge 몫 남음 · TASK-207 §8) · S0 · S1 · S2(a – e) Done(merge `57778cdf` · `a5a0649b` · `25f5373f`) · S3 Done #349(merge `fad42d55`) · **S4 관제 사본 Done #435 `b692a297`**(원장 `robot_counters`) · **S18 읽기 경로 Done #535 `f8b01826`** · **S6 콘솔 누적 기록 창 Done #540 merge `9efe6e8a`**(로봇 개체 행 → 읽기 전용 창 · 보고 없음 ≠ 0 · 사슬 대조 상태 · 실제 로봇 보고로는 미확인) · 남음 = S9 – S11(§7) · S12 실기 드릴 |
+| 상태 | **In Progress (#545)** — **S9 Done #545 `9d383ce7`**(관제 rpc `RobotCountersAfter` · Solution 빈 구간 채움 · 로봇 쪽 = **S9 로봇 쪽 Done #546 merge `df12a374`**(conduit `counters_cmd` · `counters_reply` 잎 · `RobotAnnounce.software_features` · 로봇 처리기 = 빈 구간 요청 `chain_after` · 관제 쪽 관문 · `ServerCommand` · rpc · Solution pull = Forge 몫 남음 · TASK-207 §8) · S0 · S1 · S2(a – e) Done(merge `57778cdf` · `a5a0649b` · `25f5373f`) · S3 Done #349(merge `fad42d55`) · **S4 관제 사본 Done #435 `b692a297`**(원장 `robot_counters`) · **S18 읽기 경로 Done #535 `f8b01826`** · **S6 콘솔 누적 기록 창 Done #540 merge `9efe6e8a`**(로봇 개체 행 → 읽기 전용 창 · 보고 없음 ≠ 0 · 사슬 대조 상태 · 실제 로봇 보고로는 미확인) · 남음 = S9 – S11(§7) · S12 실기 드릴 |
 | 담당 | Forge + Lux + Sage · 로봇 쪽 = Pulse |
 | Milestone | MS-010 · MS-005 |
 | Intent | INT-003 |
@@ -166,7 +166,7 @@ ADR 이 기댈 사실과, 사실만으로는 정할 수 없어 ADR 이 정할 �
 | 조각 | 무엇 | 몫 | 로봇 · conduit 계약 변경 |
 |---|---|---|---|
 | **S18** ✅ #535 `b1f77175` · `97336f5a` · merge `f8b01826` | 읽기 경로 끝까지 — `FleetService` 에 counters 조회 rpc(`Ledger::robot_counters` 감쌈 · 로봇마다 최신 행) · Solution 마이그레이션(받은 사슬 행 + 해석한 값 + 검증 상태) · pull 작업기(`override_delivery` 모양 · 기동 때 + 주기) · 대조(해시 · 본문 `seq` · `robot_id` 일치 · `prev_hash` · 줄어든 값) · 조회 API `GET /robot-instances/{id}/counters`(보고 없음 ≠ 0 · 사슬 상태 `verified` / `unverified` / `mismatch`) · 빈 구간 = 「검증 안 됨」 표시만 | 메인 | 없음 |
-| S9 | 명령 그릇 — conduit counters 명령 잎 + 답 잎(Interrupt 모양 · 요청 id · 「로봇 SW 가 지원하지 않음」 · 「로봇 연결 없음」) · `RobotAnnounce` SW 기능 목록 칸 · 포트 메서드 · 관제 `ServerCommand` · 로봇 처리기 · 첫 명령 = 빈 구간 요청(`chain_after`) → S18 의 「검증 안 됨」을 채움 | 계약 메인 · 로봇 Pulse | 있음 |
+| S9 ✅ #545 `9d383ce7` · 로봇 쪽 merge `df12a374` | 명령 그릇 — conduit counters 명령 잎 + 답 잎(Interrupt 모양 · 요청 id · 「로봇 SW 가 지원하지 않음」 · 「로봇 연결 없음」) · `RobotAnnounce` SW 기능 목록 칸 · 포트 메서드 · 관제 `ServerCommand` · 로봇 처리기 · 첫 명령 = 빈 구간 요청(`chain_after`) → S18 의 「검증 안 됨」을 채움 | 계약 메인 · 로봇 Pulse | 있음 |
 | S10 | 부품 교체 · 출고 기준점 명령 — 로봇 `replace_part` · `set_baseline` 연결 · Solution 콘솔 API · 감사(같은 트랜잭션) · 기준점 = Developer | 메인 · Pulse | S9 그릇 위 |
 | S11 | 빈 저장소 복구 — 로봇 저장소에 사본을 넣는 메서드(새로) · 관문 = `began_unreported` · 넣은 이력 감사 | 메인 · Pulse | S9 그릇 위 |
 
@@ -259,3 +259,10 @@ message RobotAnnounce {
 - 로봇 = `CounterBook::chain()`(보고 기록기가 시작될 때 저장소를 한 번 넣음 → 조립부 배선 변경 없음) · 접속마다 announce 에 기능 이름(사슬이 있을 때만) · `counters_cmd` 를 받은 순서 태스크 밖의 별도 태스크로 처리 · 사슬 없음 · 모르는 명령 = `UNSUPPORTED` · 저장소 실패 = `FAILED` + 경고 로그.
 - 관제 = `RobotAnnounce` 리터럴 여섯 곳에 `software_features: Vec::new()` 만(그중 `fleet_core` 두 곳 = Forge 허락) · 관제 쪽 관문 · `ServerCommand` · rpc 는 없음(Forge 몫).
 - 시험(빨간 것부터): 로봇 2 — 사슬을 가진 로봇이 기능을 알리고 빈 구간 요청에 저장된 그대로(본문 · 해시) 답하고 상한에서 `more` · 모르는 명령 = 지원 안 함 / 카운터 없는 로봇 = 기능 없음 · 지원 안 함(구현 전 둘 다 실패 확인). conduit 9 — 명령 · 답 변환 · 모르는 명령 · 답 종류 해석(모르는 결과 = 실패) · 줄 수 · 크기 상한(첫 줄은 무거워도 보냄) · 세 전송 왕복(답 · 지원 안 함) · 아무도 답하지 않으면 곧바로 돌아오고 기한 뒤 `NotConnected`. SQLite 1 — 상한이 오래된 줄부터 자름.
+
+**S9 관제 · Solution 쪽 결과 (Forge #545 · `9d383ce7`)** — S9 Done(로봇 쪽 = Pulse #546 merge `df12a374`).
+- 계약 = `FleetService.RobotCountersAfter`(`robot_id` · `after_seq` · `limit`) → `RobotCountersOutcome`(DONE · UNSUPPORTED · NOT_CONNECTED · FAILED) · `reason` · `rows`(`RobotCountersRow` 재사용 · 관제가 보관하지 않으므로 `fleet_received_at_ms` = 0) · `more`.
+- 관제 = rpc → `ServerCommand::CountersCommand` → `FleetRuntime::counters_command`: 로봇이 없거나 들리지 않음(`silent` · 보고 없음) = 곧바로 `NotConnected` · 부팅 신고에 명령 이름이 없음 = 곧바로 `Unsupported` · 그 밖 = 액터 `Command::Counters` → `RobotSession::send_counters` → 영수증은 `spawn_blocking` 에서 기다려 답(관제 루프 · 액터가 막히지 않음) · 액터 큐가 차면 `NotConnected`.
+- Solution = `fill_gap`: 처음부터 끊김 없이 가진 마지막 seq 뒤를 요청(한 번에 답 8 개까지) · 줄마다 바로 앞 줄과 대조(`judge`) · 이어지지 않으면 사슬 `mismatch`(사람) · 끝까지 이어지면 `unverified` 였던 줄을 다시 판정해 사슬 `verified`(`settle_filled`) · 매 pull 에서 `unverified` 로봇마다 시도(실패 = 다음 회차). 대역 관제에 `hold_chain` · rpc 답.
+- 시험 = 관제 왕복 `conduit_counters.rs`(사슬 가진 conduit 로봇이 2 · 3 줄 · 사슬 없는 로봇 = 곧바로 지원 안 함 · 모르는 로봇 = 곧바로 연결 없음) · rpc 중계 `a_counters_command_relays_the_robots_answer` · Solution DB `a_gap_in_the_chain_is_filled_from_the_robot` · `a_filled_row_that_does_not_follow_makes_the_chain_a_mismatch`(처음부터 초록 → 변이 = `verified` 갱신을 `unverified` 로 바꾸면 실패 확인).
+- 확인 = Solution 717/0 · 관제 1,486/0 · fmt · clippy 워크스페이스 둘(지적 둘 고친 뒤 통과).
