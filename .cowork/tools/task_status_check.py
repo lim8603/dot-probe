@@ -115,7 +115,7 @@ def main():
     must_fold = [c for c in carry if c[1] != "확인"]
     print(f"이월 점검 · 접을 것 {len(must_fold)} · 확인 {len(carry) - len(must_fold)}")
 
-    # 문서 위생(H1 – H10 · document_hygiene.md)도 같은 자리에서 잰다 — 마감 때 한 번에.
+    # 문서 위생(H1 – H11 · document_hygiene.md)도 같은 자리에서 잰다 — 마감 때 한 번에.
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import hygiene_check
 

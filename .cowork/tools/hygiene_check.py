@@ -1,4 +1,4 @@
-""".cowork 문서의 위생을 잰다 — 규칙은 `.cowork/01_cowork_protocol/document_hygiene.md`(H1 – H10)가 정본이다.
+""".cowork 문서의 위생을 잰다 — 규칙은 `.cowork/01_cowork_protocol/document_hygiene.md`(H1 – H11)가 정본이다.
 
 왜 있는가 — #436 에 상태 문서의 낡은 「다음」 칸 하나가 끝난 일을 다시 지시하게 했고, #438 재기에서
 같은 종류가 원장 8 행 · 상태 문서 9 행 · Task 문서 7 개에 있었다. 규칙을 적어 두는 것만으로는 막지
@@ -329,11 +329,33 @@ def check_stop_wording(documents):
     return out
 
 
+def check_slice_names(rows):
+    """H11 — 진행 중 Task 의 아직 안 한 조각은 S0, S1, S2 … 처럼 번호만 쓴다.
+
+    글자(S1b · S5a)나 하이픈(T1b-1)을 붙이면 「앞 조각에 딸린 일」처럼 읽혀 순서와 몫이 흐려진다
+    (Master #545 「S5a, S5b 등 만들지 말고 S5, S6 처럼」). 조각 표의 첫 칸만 재고, 끝난 조각(✅ · Done)은
+    커밋이 그 이름을 가리키므로 재지 않는다.
+    """
+    out = []
+    open_tasks = {row[0] for row in rows if re.search(r"In Progress|Planned", row[5] if len(row) > 5 else "")}
+    pattern = re.compile(r"^\|\s*\**\s*([STP]\d+[a-z](?:-\d+)?|[STP]\d+-\d+)\b")
+    for task in sorted(open_tasks):
+        path = f".cowork/04_implementation/tasks/{task}.md"
+        if not os.path.exists(path):
+            continue
+        for number, line in enumerate(read(path).split("\n"), 1):
+            m = pattern.match(line)
+            if m and "✅" not in line and "Done" not in line:
+                out.append(("E", "H11", f"tasks/{task}.md:{number} {m.group(1)} — 아직 안 한 조각은 번호만(다음 번호를 실행 순서대로)"))
+    return out
+
+
 def findings():
     documents = {path: read(path) for path in sorted(set(living_documents()))}
     rows = registry_rows()
     out = []
     out += check_stop_wording(documents)
+    out += check_slice_names(rows)
     out += check_milestones(rows)
     out += check_task_file_names()
     out += check_suffixed_ids(documents)

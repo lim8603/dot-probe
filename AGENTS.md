@@ -50,6 +50,7 @@ OpenAI Codex 또는 Cursor는 기록이 필요한 작업(결정 · 파일 변경
 - 첫 기록 때 `session_YYYY-MM-DD_NNN.md` 생성(헤더 번호 = 일별 + 글로벌) · `.gitignore` 의 세션 로그 제외 규칙 확인(1회). `.cowork/members/` 에 사용자 폴더가 없으면 이름을 확인해 프로필과 `workspace/` 를 만든다(1인 프로젝트 = solo default).
 - 주요 결정 · 파일 변경 · 승인/거부를 세션 로그에 즉시 기록. 상태나 결정이 실제로 바뀌면 해당 기준 문서와 `project_state.md` 를 함께 갱신.
 - 작업을 마치고 인계할 때: Enrichment Check → **`python .cowork/tools/task_status_check.py`**(registry 상태 칸 ↔ Task 문서 대조 + 문서 위생 H1 – H10 · 규칙 = `document_hygiene.md` · 어긋남 0 으로 마감) → 세션 로그 마감 → `my_state.md` 동기화 → **완료 서사 하베스트**(`project_state.md` · `my_state.md` 는 최근 3세션만 본문, 초과분은 `state_archive.md` 로 원문 이관 — R1).
+- **Task 조각 이름은 S0, S1, S2 … 번호만(Master #545 · 위생 H11)** — 글자(S1b · S5a) · 하이픈을 붙이지 않는다. 조각을 나누거나 끼우면 아직 안 한 조각에 실행 순서대로 다음 번호를 다시 매기고, 끝난 조각의 이름은 그대로 둔다.
 - registry 비고 셀은 **재개 핵심만** 갱신하고 상세 서사는 세션 로그에 둔다. 현재 작업에 맥락이 닿는 셀은 커도 그대로 둔다(churn 금지) — 비대 정리는 `tasks/TASK-*.md` 분리 또는 세션 로그 포인터(R2).
 
 ---
