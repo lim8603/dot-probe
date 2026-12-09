@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#435)** — S0 · S1 · S2(a – e) Done(merge `57778cdf` · `a5a0649b` · `25f5373f`) · S3 Done #349(merge `fad42d55`) · **S4 관제 사본 Done #435 `b692a297`**(원장 `robot_counters`) · **S5a 읽기 경로 Done #535 `f8b01826`** · **S6 콘솔 누적 기록 창 Done #540 merge `9efe6e8a`**(로봇 개체 행 → 읽기 전용 창 · 보고 없음 ≠ 0 · 사슬 대조 상태 · 실제 로봇 보고로는 미확인) · 남음 = S5b – S5d(§7) · S8 실기 드릴 |
+| 상태 | **In Progress (#545)** — **S5b 로봇 쪽 Done #546 merge `df12a374`**(conduit `counters_cmd` · `counters_reply` 잎 · `RobotAnnounce.software_features` · 로봇 처리기 = 빈 구간 요청 `chain_after` · 관제 쪽 관문 · `ServerCommand` · rpc · Solution pull = Forge 몫 남음 · TASK-207 §8) · S0 · S1 · S2(a – e) Done(merge `57778cdf` · `a5a0649b` · `25f5373f`) · S3 Done #349(merge `fad42d55`) · **S4 관제 사본 Done #435 `b692a297`**(원장 `robot_counters`) · **S5a 읽기 경로 Done #535 `f8b01826`** · **S6 콘솔 누적 기록 창 Done #540 merge `9efe6e8a`**(로봇 개체 행 → 읽기 전용 창 · 보고 없음 ≠ 0 · 사슬 대조 상태 · 실제 로봇 보고로는 미확인) · 남음 = S5b – S5d(§7) · S8 실기 드릴 |
 | 담당 | Forge + Lux + Sage · 로봇 쪽 = Pulse |
 | Milestone | MS-010 · MS-005 |
 | Intent | INT-003 |
