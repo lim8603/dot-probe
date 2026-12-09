@@ -266,3 +266,8 @@ message RobotAnnounce {
 - Solution = `fill_gap`: 처음부터 끊김 없이 가진 마지막 seq 뒤를 요청(한 번에 답 8 개까지) · 줄마다 바로 앞 줄과 대조(`judge`) · 이어지지 않으면 사슬 `mismatch`(사람) · 끝까지 이어지면 `unverified` 였던 줄을 다시 판정해 사슬 `verified`(`settle_filled`) · 매 pull 에서 `unverified` 로봇마다 시도(실패 = 다음 회차). 대역 관제에 `hold_chain` · rpc 답.
 - 시험 = 관제 왕복 `conduit_counters.rs`(사슬 가진 conduit 로봇이 2 · 3 줄 · 사슬 없는 로봇 = 곧바로 지원 안 함 · 모르는 로봇 = 곧바로 연결 없음) · rpc 중계 `a_counters_command_relays_the_robots_answer` · Solution DB `a_gap_in_the_chain_is_filled_from_the_robot` · `a_filled_row_that_does_not_follow_makes_the_chain_a_mismatch`(처음부터 초록 → 변이 = `verified` 갱신을 `unverified` 로 바꾸면 실패 확인).
 - 확인 = Solution 717/0 · 관제 1,486/0 · fmt · clippy 워크스페이스 둘(지적 둘 고친 뒤 통과).
+
+**S9 리뷰 006 처리 (Forge #547 · `fc1a646b` · REQ-181 · 높음 4 · 중간 3 · 처리 절 = `review_2026-12-09_006.md`)**
+- Forge 몫 고침: 관제 = 지금 부팅의 신고 전(신고 없음 · 상태 프레임의 부팅 ID ≠ 신고의 부팅 ID)에는 `NotConnected`(R7) · 로봇마다 카운터 명령 하나만 대기, 그동안 온 것 = 곧바로 `Failed`(R5 관제 쪽). Solution = 같은 순번 · 다른 해시 = `chain_restarted` 로 사슬 mismatch(R2) · 다시 판정해 거절된 행 = 행 · 사슬 mismatch(R3) · 머리보다 새 채움 행 = `take` 로 머리를 옮김(R4) · `pull` 은 채울 로봇만 돌려주고 채움은 배경 회차(앞 회차가 끝나야 다음 · 동시 4)(R6).
+- 시험(빨간 것부터 · 고치기 전 실패 확인): 관제 2 · Solution 3. R6 = 자동 시험 없음(늦게 답하는 대역 관제가 없음 · 미확인).
+- **Pulse 몫 남음** = R1(**범위가 지적보다 넓다**: 운영 rumqttc 클라이언트 — 로봇 `robot_mqtt_options` · 관제 로봇별 `connect_inner` — 모두 기본 10 KiB 받기 · 보내기, 브로커 1 MiB → 10 KiB 를 넘는 모든 잎이 링크를 끊을 수 있다 · 「클라이언트 한도 = 브로커 한도, 한 상수에서」) · R5 로봇 쪽(요청마다 태스크 → 동시 상한). S10 보다 먼저. → Pulse #548 이 끝냄 = `pulse/review006-r1-packet-limit` `0fea868d`(미푸시 · Windows 게이트 통과 · RT PC 게이트 · merge 남음).
