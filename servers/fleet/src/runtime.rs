@@ -228,6 +228,12 @@ enum Command {
     Init(Box<InitRobot>),
     /// Send the robot one scope of what changes while it runs. See ADR-088.
     Sync(Box<probe_fleet_interface::SyncRobot>),
+    /// Ask the robot a command on its lifetime counters; its answer, or none by
+    /// the adapter's deadline, goes to `reply`. See ADR-091.
+    Counters {
+        command: probe_fleet_interface::CountersCommand,
+        reply: oneshot::Sender<CountersReply>,
+    },
     /// Stop the Actor task.
     Shutdown,
 }
@@ -370,6 +376,10 @@ impl std::fmt::Debug for RobotActorHandle {
     }
 }
 
+/// A robot's answer to a counters command, or why none came.
+pub type CountersReply =
+    Result<probe_fleet_interface::CountersAnswer, probe_fleet_interface::AdapterError>;
+
 /// Sends a cancel to a robot's Actor, saying so when it did not get there. A
 /// robot left on the task keeps reporting it, and the core asks it to stop
 /// again from that report.
@@ -485,6 +495,14 @@ impl RobotActor {
                         self.take_answers();
                     }
                     Some(Command::Interrupt(interrupt)) => self.send_interrupt(interrupt),
+                    Some(Command::Counters { command, reply }) => {
+                        let receipt = self.session.send_counters(&command);
+                        // Waited for off the actor, which goes on with the
+                        // robot's reports and work while the robot answers.
+                        tokio::task::spawn_blocking(move || {
+                            let _ = reply.send(receipt.wait());
+                        });
+                    }
                     Some(Command::Traffic(number, interrupt)) => {
                         traffic_queue(&self.traffic_queued).took(number);
                         // The latch may have come after the resume was queued, while
@@ -3206,6 +3224,53 @@ impl FleetRuntime {
             .iter()
             .map(|h| h.latest_report().snapshot)
             .collect()
+    }
+
+    /// Asks `robot` `command` on its lifetime counters; the answer goes to
+    /// `reply`, without the fleet's loop waiting for it. A robot the fleet does
+    /// not hold or does not hear is answered at once as not connected, and one
+    /// whose boot did not name the command as not carrying it, without being
+    /// asked. See ADR-091.
+    pub fn counters_command(
+        &self,
+        robot: Uuid,
+        command: probe_fleet_interface::CountersCommand,
+        reply: oneshot::Sender<CountersReply>,
+    ) {
+        use probe_fleet_interface::{AdapterError, CountersAnswer};
+        let Some(handle) = self.handles.iter().find(|h| h.robot_id == robot) else {
+            let _ = reply.send(Err(AdapterError::NotConnected(
+                "the fleet holds no such robot".to_owned(),
+            )));
+            return;
+        };
+        let snapshot = handle.latest_report().snapshot;
+        if snapshot.silent || !snapshot.reported {
+            let _ = reply.send(Err(AdapterError::NotConnected(
+                "the fleet does not hear the robot".to_owned(),
+            )));
+            return;
+        }
+        let carried = snapshot
+            .handover
+            .announce
+            .as_ref()
+            .is_some_and(|announce| announce.carries(command.feature()));
+        if !carried {
+            let _ = reply.send(Ok(CountersAnswer::Unsupported(
+                "the robot's software does not carry this command".to_owned(),
+            )));
+            return;
+        }
+        if let Err(full) = handle
+            .command_tx
+            .try_send(Command::Counters { command, reply })
+            && let Command::Counters { reply, .. } = full.into_inner()
+        {
+            let _ = reply.send(Err(AdapterError::NotConnected(
+                "the robot's actor did not take the command".to_owned(),
+            )));
+        }
     }
 
     /// The limits `robot` reports it drives by and the hardware ceiling it

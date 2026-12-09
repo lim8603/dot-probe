@@ -108,6 +108,13 @@ pub enum ServerCommand {
         /// Reply channel — the outcome the console reads to its operator.
         reply: oneshot::Sender<crate::fleet_core::ProcessOutcome>,
     },
+    /// Ask a robot a command on its lifetime counters; the robot's answer, or
+    /// why none came, goes to `reply`. See ADR-091.
+    CountersCommand {
+        robot: Uuid,
+        command: probe_fleet_interface::CountersCommand,
+        reply: oneshot::Sender<crate::runtime::CountersReply>,
+    },
     /// Cancel a mission by id; replies `Ok` or an error string.
     CancelMission {
         /// The mission to cancel.
@@ -1560,6 +1567,11 @@ async fn apply_command(
             // can show it in the dialog.
             let _ = reply.send(runtime.submit_console_order(*order));
         }
+        ServerCommand::CountersCommand {
+            robot,
+            command,
+            reply,
+        } => runtime.counters_command(robot, command, reply),
         ServerCommand::CancelMission { mission_id, reply } => {
             let result = runtime
                 .cancel_mission(mission_id)
@@ -1751,6 +1763,9 @@ use probe_proto::fleet::{
     OpenSessionResponse,
     PayloadDeadline,
     RobotConfig,
+    RobotCountersAfterRequest,
+    RobotCountersAfterResponse,
+    RobotCountersOutcome,
     RobotCountersRow,
     RunBundleResponse,
     ShutdownFleetRequest,
@@ -3430,6 +3445,63 @@ fn update_ticket(
 
 #[tonic::async_trait]
 impl FleetService for FleetGrpc {
+    /// Asks a robot for its counters' chain rows after a number and relays its
+    /// answer, keeping nothing. Not session-checked: it changes nothing the
+    /// fleet holds. See ADR-091.
+    async fn robot_counters_after(
+        &self,
+        request: Request<RobotCountersAfterRequest>,
+    ) -> Result<Response<RobotCountersAfterResponse>, Status> {
+        use probe_fleet_interface::{AdapterError, CountersAnswer, CountersCommand};
+        let request = request.into_inner();
+        let robot = Uuid::parse_str(request.robot_id.trim())
+            .map_err(|_| Status::invalid_argument("robot_id is not a UUID"))?;
+        let (reply, answer) = oneshot::channel();
+        self.commands
+            .send(ServerCommand::CountersCommand {
+                robot,
+                command: CountersCommand::ChainAfter {
+                    seq: request.after_seq,
+                    limit: request.limit,
+                },
+                reply,
+            })
+            .await
+            .map_err(|_| Status::unavailable("the fleet is stopping"))?;
+        let answer = answer
+            .await
+            .map_err(|_| Status::unavailable("the fleet dropped the command"))?;
+        let mut response = RobotCountersAfterResponse::default();
+        let (outcome, reason) = match answer {
+            Ok(CountersAnswer::Done { rows, more }) => {
+                response.more = more;
+                response.rows = rows
+                    .into_iter()
+                    .map(|row| RobotCountersRow {
+                        robot_id: robot.to_string(),
+                        seq: row.seq,
+                        kind: row.kind.as_str().into_owned(),
+                        body: row.body,
+                        hash: row.hash,
+                        fleet_received_at_ms: 0,
+                    })
+                    .collect();
+                (RobotCountersOutcome::Done, String::new())
+            }
+            Ok(CountersAnswer::Unsupported(why)) => (RobotCountersOutcome::Unsupported, why),
+            Ok(CountersAnswer::Failed(why)) => (RobotCountersOutcome::Failed, why),
+            Err(AdapterError::NotConnected(why)) => (RobotCountersOutcome::NotConnected, why),
+            Err(AdapterError::ChannelClosed) => (
+                RobotCountersOutcome::NotConnected,
+                AdapterError::ChannelClosed.to_string(),
+            ),
+            Err(e) => (RobotCountersOutcome::Failed, e.to_string()),
+        };
+        response.outcome = outcome.into();
+        response.reason = reason;
+        Ok(Response::new(response))
+    }
+
     /// The newest counters row of each robot asked for, as the ledger keeps it.
     /// Not session-checked: it changes nothing. See ADR-091.
     async fn list_robot_counters(
@@ -9581,6 +9653,96 @@ mod counters_tests {
         }))
         .await
         .map(Response::into_inner)
+    }
+
+    /// A fleet whose loop answers its first counters command with `answer`.
+    fn answering(answer: crate::runtime::CountersReply) -> FleetGrpc {
+        let (commands, mut taken) = mpsc::channel(1);
+        let mut answer = Some(answer);
+        tokio::spawn(async move {
+            while let Some(command) = taken.recv().await {
+                if let ServerCommand::CountersCommand { reply, .. } = command
+                    && let Some(answer) = answer.take()
+                {
+                    let _ = reply.send(answer);
+                }
+            }
+        });
+        FleetGrpc::new(commands, None)
+    }
+
+    async fn after(grpc: &FleetGrpc, robot: &str) -> Result<RobotCountersAfterResponse, Status> {
+        grpc.robot_counters_after(Request::new(RobotCountersAfterRequest {
+            envelope: None,
+            robot_id: robot.to_owned(),
+            after_seq: 1,
+            limit: 0,
+        }))
+        .await
+        .map(Response::into_inner)
+    }
+
+    /// The robot's rows are relayed as it sent them, kept by no one, and each
+    /// way it can fail to answer is named.
+    #[tokio::test]
+    async fn a_counters_command_relays_the_robots_answer() {
+        use probe_fleet_interface::{AdapterError, CounterRowKind, CountersAnswer, RobotCounters};
+        let robot = Uuid::new_v4();
+        let rows = vec![RobotCounters {
+            robot_id: robot,
+            seq: 2,
+            kind: CounterRowKind::PartReplaced,
+            body: vec![1, 2],
+            hash: vec![3; 32],
+        }];
+        let done = after(
+            &answering(Ok(CountersAnswer::Done { rows, more: true })),
+            &robot.to_string(),
+        )
+        .await
+        .expect("an answer");
+        assert_eq!(done.outcome(), RobotCountersOutcome::Done);
+        assert!(done.more);
+        let row = &done.rows[0];
+        assert_eq!(
+            (
+                row.robot_id.as_str(),
+                row.seq,
+                row.kind.as_str(),
+                row.fleet_received_at_ms
+            ),
+            (robot.to_string().as_str(), 2, "part_replaced", 0)
+        );
+
+        for (answer, outcome) in [
+            (
+                Ok(CountersAnswer::Unsupported("old".into())),
+                RobotCountersOutcome::Unsupported,
+            ),
+            (
+                Ok(CountersAnswer::Failed("store".into())),
+                RobotCountersOutcome::Failed,
+            ),
+            (
+                Err(AdapterError::NotConnected("gone".into())),
+                RobotCountersOutcome::NotConnected,
+            ),
+        ] {
+            let got = after(&answering(answer), &robot.to_string())
+                .await
+                .expect("an answer");
+            assert_eq!(got.outcome(), outcome);
+            assert!(!got.reason.is_empty());
+            assert!(got.rows.is_empty());
+        }
+
+        let status = after(
+            &answering(Ok(CountersAnswer::Failed(String::new()))),
+            "nope",
+        )
+        .await
+        .expect_err("not a UUID");
+        assert_eq!(status.code(), tonic::Code::InvalidArgument);
     }
 
     #[tokio::test]

@@ -1042,6 +1042,44 @@ pub async fn own_robot_ids(pool: &PgPool, solution_id: Uuid) -> Result<Vec<Uuid>
         .map_err(|e| format!("could not read robot master data: {e}"))
 }
 
+/// Asks the fleet at `addresses` for `robot`'s counters chain rows after
+/// `after_seq`, as many as the robot gives in one reply. The fleet asks the
+/// robot and relays its answer. See ADR-091.
+///
+/// # Errors
+/// The fleet is unreachable, does not answer within [`SYNC_DEADLINE`], or
+/// refuses the call (`UNIMPLEMENTED` from a fleet older than it). A robot that
+/// cannot be asked is an answer, not an error: see its outcome.
+pub async fn robot_counters_after(
+    addresses: &str,
+    robot: Uuid,
+    after_seq: u64,
+) -> Result<probe_proto::fleet::RobotCountersAfterResponse, String> {
+    let request = probe_proto::fleet::RobotCountersAfterRequest {
+        envelope: Some(envelope(None)),
+        robot_id: robot.to_string(),
+        after_seq,
+        limit: 0,
+    };
+    let call = async {
+        let mut client = connect(addresses).await?;
+        client
+            .robot_counters_after(request)
+            .await
+            .map(tonic::Response::into_inner)
+            .map_err(|status| {
+                format!(
+                    "fleet at {addresses} did not ask the robot for its counters: {:?} {}",
+                    status.code(),
+                    status.message()
+                )
+            })
+    };
+    within_deadline(call)
+        .await
+        .unwrap_or_else(|| Err(format!("fleet at {addresses} did not answer in time")))
+}
+
 /// The fleet at `addresses`' copy of the counters of `robots`: each robot's
 /// newest chain row it holds. See ADR-091.
 ///

@@ -89,6 +89,9 @@ pub struct StandIn {
     /// The counters rows `ListRobotCounters` answers with; `None` answers
     /// `UNIMPLEMENTED`, as a fleet older than the call does.
     counters: Arc<Mutex<Option<Vec<pb::RobotCountersRow>>>>,
+    /// Each robot's whole chain, as the robot keeps it: `RobotCountersAfter`
+    /// answers from it. A robot with none is answered as not heard.
+    chains: Arc<Mutex<std::collections::HashMap<String, Vec<pb::RobotCountersRow>>>>,
 }
 
 #[allow(dead_code, reason = "each test binary uses some of the helpers")]
@@ -97,6 +100,12 @@ impl StandIn {
     /// asked for.
     pub fn hold_counters(&self, rows: Vec<pb::RobotCountersRow>) {
         *self.counters.lock().unwrap() = Some(rows);
+    }
+
+    /// Answer `RobotCountersAfter` for `robot` from `chain` from now on, as the
+    /// robot would: the rows after the number asked, oldest first.
+    pub fn hold_chain(&self, robot: uuid::Uuid, chain: Vec<pb::RobotCountersRow>) {
+        self.chains.lock().unwrap().insert(robot.to_string(), chain);
     }
 
     pub fn heard(&self) -> Vec<String> {
@@ -248,6 +257,36 @@ impl StandIn {
 
 #[tonic::async_trait]
 impl FleetService for StandIn {
+    async fn robot_counters_after(
+        &self,
+        request: Request<pb::RobotCountersAfterRequest>,
+    ) -> Result<Response<pb::RobotCountersAfterResponse>, Status> {
+        let request = request.into_inner();
+        let Some(chain) = self.chains.lock().unwrap().get(&request.robot_id).cloned() else {
+            return Ok(Response::new(pb::RobotCountersAfterResponse {
+                outcome: pb::RobotCountersOutcome::NotConnected.into(),
+                reason: "the stand-in fleet does not hear the robot".to_owned(),
+                ..Default::default()
+            }));
+        };
+        let after: Vec<_> = chain
+            .into_iter()
+            .filter(|row| row.seq > request.after_seq)
+            .collect();
+        let limit = if request.limit == 0 {
+            after.len()
+        } else {
+            usize::try_from(request.limit).unwrap_or(usize::MAX)
+        };
+        let more = after.len() > limit;
+        Ok(Response::new(pb::RobotCountersAfterResponse {
+            outcome: pb::RobotCountersOutcome::Done.into(),
+            rows: after.into_iter().take(limit).collect(),
+            more,
+            ..Default::default()
+        }))
+    }
+
     async fn list_robot_counters(
         &self,
         request: Request<pb::ListRobotCountersRequest>,

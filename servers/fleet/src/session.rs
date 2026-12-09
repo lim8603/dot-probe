@@ -539,6 +539,16 @@ impl RobotSession {
         Ok(self.port.sync(sync)?.is_accepted())
     }
 
+    /// Send a command on the robot's lifetime counters, without waiting for its
+    /// answer: the receipt holds it, or [`AdapterError::NotConnected`] once the
+    /// adapter's deadline passes. See ADR-091.
+    pub fn send_counters(
+        &mut self,
+        command: &probe_fleet_interface::CountersCommand,
+    ) -> probe_fleet_interface::CountersReceipt {
+        self.port.send_counters(command)
+    }
+
     /// Send an interrupt (e.g. cancel) to the robot. Returns whether the robot
     /// took it; `false` or an error means it was not carried out.
     ///

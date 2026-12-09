@@ -14,7 +14,7 @@
 
 use axum::http::StatusCode;
 use probe_proto::fleet as pb;
-use probe_solution_server::robot_counters::pull_fleet;
+use probe_solution_server::robot_counters::{fill_gap, pull_fleet};
 use prost::Message as _;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
@@ -228,6 +228,74 @@ async fn rows_pulled_from_the_fleet_are_checked_and_kept() {
             (5, "verified".to_owned(), None),
         ]
     );
+}
+
+/// A chain left unverified by rows not seen is filled from the robot, through
+/// its fleet, and is verified again once every row is in and follows the one
+/// before it. A robot not heard leaves the gap for the next round.
+#[tokio::test]
+async fn a_gap_in_the_chain_is_filled_from_the_robot() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, _) = seed_robot(&fx).await;
+    let (fleet, url) = common::stand_in_fleet::spawn_fleet().await;
+    let first = chain_row(robot, 1, &[0; 32], 100.0, 1.0);
+    let second = chain_row(robot, 2, &first.hash, 101.0, 1.0);
+    let third = chain_row(robot, 3, &second.hash, 102.0, 2.0);
+    let fourth = chain_row(robot, 4, &third.hash, 103.0, 2.0);
+    fleet.hold_counters(vec![first.clone()]);
+    assert_eq!(pull_fleet(&fx.pool, &url, &[robot]).await, Ok(1));
+    fleet.hold_counters(vec![fourth.clone()]);
+    assert_eq!(pull_fleet(&fx.pool, &url, &[robot]).await, Ok(1));
+    assert_eq!(counters_of(&fx, robot).await["chain"], "unverified");
+
+    assert!(fill_gap(&fx.pool, &url, robot).await.is_err(), "not heard");
+    assert_eq!(counters_of(&fx, robot).await["chain"], "unverified");
+
+    fleet.hold_chain(robot, vec![first, second, third, fourth]);
+    assert_eq!(fill_gap(&fx.pool, &url, robot).await, Ok(2));
+    let body = counters_of(&fx, robot).await;
+    assert_eq!(body["chain"], "verified");
+    assert_eq!(body["reported"]["seq"], 4, "the newest row stays the head");
+    assert_eq!(
+        rows_kept(&fx, robot).await,
+        vec![
+            (1, "verified".to_owned(), None),
+            (4, "verified".to_owned(), None),
+            (2, "verified".to_owned(), None),
+            (3, "verified".to_owned(), None),
+        ]
+    );
+    assert_eq!(
+        fill_gap(&fx.pool, &url, robot).await,
+        Ok(0),
+        "nothing missing"
+    );
+}
+
+/// A filled row that does not follow the one before it makes the chain a
+/// mismatch, for a person.
+#[tokio::test]
+async fn a_filled_row_that_does_not_follow_makes_the_chain_a_mismatch() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, _) = seed_robot(&fx).await;
+    let (fleet, url) = common::stand_in_fleet::spawn_fleet().await;
+    let first = chain_row(robot, 1, &[0; 32], 100.0, 1.0);
+    let forked = chain_row(robot, 2, &[9; 32], 101.0, 1.0);
+    let third = chain_row(robot, 3, &forked.hash, 102.0, 2.0);
+    fleet.hold_counters(vec![first.clone()]);
+    assert_eq!(pull_fleet(&fx.pool, &url, &[robot]).await, Ok(1));
+    fleet.hold_counters(vec![third.clone()]);
+    assert_eq!(pull_fleet(&fx.pool, &url, &[robot]).await, Ok(1));
+
+    fleet.hold_chain(robot, vec![first, forked, third]);
+    assert_eq!(fill_gap(&fx.pool, &url, robot).await, Ok(1));
+    let body = counters_of(&fx, robot).await;
+    assert_eq!(body["chain"], "mismatch");
+    assert_eq!(body["mismatch_reason"], "prev_hash");
 }
 
 #[tokio::test]

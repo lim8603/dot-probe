@@ -65,6 +65,14 @@ service FleetService {
   // keeps nothing (a development run without a ledger).
   rpc ListRobotCounters(ListRobotCountersRequest)
       returns (ListRobotCountersResponse);
+
+  // Asks a robot for the rows of its counters' report chain after `after_seq`,
+  // oldest first: how Solution fills a gap in the chain it holds (ADR-091). The
+  // fleet asks the robot and relays its answer; it keeps nothing of it and
+  // judges nothing by it. A robot the fleet does not hear, or whose software
+  // does not carry the command, is answered at once without being asked.
+  rpc RobotCountersAfter(RobotCountersAfterRequest)
+      returns (RobotCountersAfterResponse);
 }
 
 // ── Robot lifetime counters (ADR-091) ───────────────────────────────
@@ -96,6 +104,42 @@ message RobotCountersRow {
   bytes hash = 5;
   // When the fleet kept the row, Unix ms by the fleet's clock.
   int64 fleet_received_at_ms = 6;
+}
+
+message RobotCountersAfterRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  // The master-data robot instance id. One that is not a UUID refuses the call
+  // INVALID_ARGUMENT.
+  string robot_id = 2;
+  // The rows after this number; 0 asks from the chain's first row.
+  uint64 after_seq = 3;
+  // At most this many rows; 0 = as many as the robot gives in one reply.
+  uint32 limit = 4;
+}
+
+// How a robot met a counters command.
+enum RobotCountersOutcome {
+  ROBOT_COUNTERS_OUTCOME_UNSPECIFIED = 0;
+  // Carried out: the rows are its answer.
+  ROBOT_COUNTERS_OUTCOME_DONE = 1;
+  // The robot's software does not carry the command.
+  ROBOT_COUNTERS_OUTCOME_UNSUPPORTED = 2;
+  // The fleet does not hear the robot, or it gave no answer in time.
+  ROBOT_COUNTERS_OUTCOME_NOT_CONNECTED = 3;
+  // The robot could not carry it out (its store failed); asking again may do.
+  ROBOT_COUNTERS_OUTCOME_FAILED = 4;
+}
+
+message RobotCountersAfterResponse {
+  probe.common.MessageEnvelope envelope = 1;
+  RobotCountersOutcome outcome = 2;
+  // Why, when the outcome is not DONE; for people and logs.
+  string reason = 3;
+  // DONE: the rows oldest first, as the robot keeps them. The fleet keeps none
+  // of them, so `fleet_received_at_ms` is 0.
+  repeated RobotCountersRow rows = 4;
+  // Rows after the last one remain: ask again after it.
+  bool more = 5;
 }
 
 // The body of a counters chain row. It must stay wire-identical to the
