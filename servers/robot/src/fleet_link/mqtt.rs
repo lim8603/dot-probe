@@ -428,6 +428,9 @@ struct Seat {
     /// The number of the counters' report chain row published last on this
     /// connection.
     counters_sent: Mutex<Option<u64>>,
+    /// The one counters command carried out at a time; see
+    /// [`on_counters`](Self::on_counters).
+    counters_turn: Arc<tokio::sync::Semaphore>,
     /// The state frame that last went out, by whichever report sent it: a look
     /// for a change compares with it, so a frame an answer sent at once counts as
     /// the fleet's last word as much as one the look sent itself.
@@ -726,14 +729,36 @@ impl Seat {
     /// own: reading the store must not hold back the dispatches and interrupts
     /// that come after it, and a command only reads, so its order against them
     /// does not matter. See ADR-091.
+    ///
+    /// One command is carried out at a time. One that comes meanwhile is answered
+    /// at once as failed, to be asked again, rather than queued: commands piling up
+    /// on a slow store would hold its connection and the request queue the state
+    /// frames share. The fleet asks for no more than one at a time; the refusal goes
+    /// out only if the queue has room for it.
     fn on_counters(self: &Arc<Self>, payload: &[u8]) {
         let Ok(msg) = pb::CountersCommand::decode(payload) else {
             tracing::warn!("fleet link: unreadable counters command");
             return;
         };
+        let Ok(turn) = Arc::clone(&self.counters_turn).try_acquire_owned() else {
+            let reply = failed_reply(
+                msg.request_id,
+                "another counters command is under way; ask again once it is answered",
+            );
+            let _ = self.client.try_publish(
+                counters_reply_topic(self.robot()),
+                QoS::AtLeastOnce,
+                false,
+                reply.encode_to_vec(),
+            );
+            return;
+        };
         let seat = Arc::clone(self);
         tokio::spawn(async move {
             let reply = seat.answer_counters(&msg).await;
+            // Let go before the reply goes out: an asker that sends its next command
+            // as soon as it hears this one finds the turn free.
+            drop(turn);
             seat.send(counters_reply_topic(seat.robot()), &reply).await;
         });
     }
@@ -1839,6 +1864,7 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
         tls: brokers.tls.clone(),
         alarms: Mutex::new(FrameAlarms::default()),
         counters_sent: Mutex::new(None),
+        counters_turn: Arc::new(tokio::sync::Semaphore::new(1)),
         last_sent: Mutex::new(None),
         up: up_seen.clone(),
         fetch_wake: watch::Sender::new(0),
