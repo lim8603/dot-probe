@@ -1,0 +1,664 @@
+"""The lifetime counters drill: a robot's counters through restarts, versions, a new fleet, a new site, a part replaced, a factory baseline, a replaced controller and a cloned disk, on a real robot server (ADR-091).
+
+robot-sim keeps no lifetime counters, so CONDUIT-01 runs as a robot server of its
+own on the stack's broker, its data folder under storages/counters-drill, and the
+drill reads what came of each scene three ways: the Solution's copy
+(`GET /robot-instances/{id}/counters`), the robot's own store (counters_store.py)
+and, for a write, the Solution's audit log. A robot reports at most every ten
+minutes, when its link comes up and as it stops, and the Solution reads the
+fleets every minute, so the drill stops and starts the robot to have it report.
+
+  --run restart    D1  killed, then stopped: the next start counts on, the chain goes on
+  --run versions   D3  an older build on the same data folder, then this one again
+  --run promotion  D4  the fleet started again with no copy of the robot's counters
+  --run move       D5  the Solution's copy dropped, as a site that never held it
+  --run replace    D6  a part replaced
+  --run baseline   D7  the factory baseline
+  --run retry      D8  a write's request id sent again, for it and for another write
+  --run restore    D9  a controller replaced: an empty data folder, then a restore
+  --run clone      D10 a disk cloned while the chain held reports only, restored onto
+  --run all            D1 and D3 - D10 in this order
+  --run reboot     D2  on the RT PC, no fleet: --phase before, a reboot, --phase after
+
+Runs D1 - D10 need the plaintext dev stack with the first robot outside robot-sim,
+as the handover drill's run 2, and a robot-serve build:
+
+  cargo build -p probe-robot-server --bin robot-serve
+  powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol -FirstRobotOutside -SwInstanceId <id>
+  python deploy/drills/counters_drill.py --run restart
+
+The runs share one data folder and go in the order above: restore goes on with
+the new controller's folder, and clone, last, starts a copy of the folder the
+restart run kept while the chain held reports only. A clone first would leave
+the Solution's chain forked, which a person settles, and the restore would find
+nothing restorable. versions needs a build from before part replacements
+(--old-server).
+The reboot run is the RT PC's, without a stack (deploy/drills/counters_drill.py
+--run reboot --phase before|after --server <robot-serve> --data <folder>).
+
+Exit 0 = every expectation held. What each scene saw is kept under
+storages/counters-drill/<run>/.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+from uuid import uuid4
+
+import counters_store
+
+REPO = Path(__file__).resolve().parents[2]
+STACK = REPO / "storages" / "local-stack"
+SCRATCH = REPO / "storages" / "counters-drill"
+DATA = SCRATCH / "data"
+# The data folder as the restart run left it, its chain reports only.
+SNAPSHOT = SCRATCH / "data-after-restart"
+EXE = "robot-serve.exe" if os.name == "nt" else "robot-serve"
+ROBOT_SERVER = REPO / "target" / "debug" / EXE
+MODEL = REPO / "deploy" / "robot-sim" / "counters-drill.toml"
+C1_ID = "11111111-1111-1111-1111-111111111111"
+SOLUTION = "http://127.0.0.1:8080/api/v1"
+SOLUTION_DB = ("probe-postgres", "probe_solution")
+LEDGER_DB = ("probe-timescale", "probe_fleet")
+# A commit is a minute apart: past it, what the robot counted is committed.
+COMMITTED_S = 70
+# The Solution reads the fleets every minute.
+TAKEN_IN_S = 150
+STOPPED_WITHIN_S = 60
+# The robot connects and announces itself within this after it starts.
+CONNECTED_S = 20
+WRITE_ANSWERED_WITHIN_S = 30
+VERIFIED = "verified"
+MISMATCH = "mismatch"
+
+
+def say(text: str) -> None:
+    print(f"{time.strftime('%H:%M:%S')} {text}", flush=True)
+
+
+class Robot:
+    """CONDUIT-01 as a robot server of its own on the stack's broker."""
+
+    def __init__(self, data: Path, server: Path = ROBOT_SERVER, logs: Path = SCRATCH):
+        self.data, self.server, self.logs = data, server, logs
+        self.process: subprocess.Popen | None = None
+        self.boots = 0
+
+    def start(self, fresh: bool = False) -> None:
+        if not self.server.exists():
+            sys.exit(f"FAIL: no {self.server}: build it first (see the drill's notes)")
+        if fresh:
+            shutil.rmtree(self.data, ignore_errors=True)
+        self.data.mkdir(parents=True, exist_ok=True)
+        env = {k: v for k, v in os.environ.items() if not k.startswith("PROBE_TLS_")}
+        env.update({
+            "ROBOT_ID": C1_ID,
+            "CONDUIT_BROKER_HOST": "127.0.0.1",
+            "CONDUIT_BROKER_PORT": "1883",
+            "ROBOT_DATA_DIR": str(self.data),
+            "ROBOT_PEER_ADDR": "127.0.0.1:0",
+            "RUST_LOG": "info",
+        })
+        self.boots += 1
+        self.logs.mkdir(parents=True, exist_ok=True)
+        log = open(self.logs / f"robot-boot-{self.boots}.log", "w", encoding="utf-8")
+        # Its own process group on Windows, so a CTRL_BREAK reaches it alone.
+        flags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
+        self.process = subprocess.Popen([str(self.server), str(MODEL)], env=env, stdout=log,
+                                        stderr=subprocess.STDOUT, creationflags=flags)
+        say(f"robot started, boot {self.boots} (pid {self.process.pid}) on {self.data}")
+
+    def on_link(self) -> None:
+        """Has it running and on the fleet's link, started if it is not."""
+        if self.process is None or self.process.poll() is not None:
+            self.start()
+            time.sleep(CONNECTED_S)
+
+    def stop(self) -> None:
+        """Stops it as an operator would: it commits and reports once more."""
+        if self.process is None or self.process.poll() is not None:
+            return
+        self.process.send_signal(signal.CTRL_BREAK_EVENT if os.name == "nt" else signal.SIGTERM)
+        try:
+            self.process.wait(STOPPED_WITHIN_S)
+            say("robot stopped")
+        except subprocess.TimeoutExpired:
+            self.kill()
+            say(f"robot did not stop within {STOPPED_WITHIN_S} s: killed")
+
+    def kill(self) -> None:
+        """Kills it as a power cut would: nothing more is committed."""
+        if self.process is not None and self.process.poll() is None:
+            self.process.kill()
+            self.process.wait()
+
+
+def sql(db: tuple[str, str], query: str) -> list[list[str]]:
+    out = subprocess.run(
+        ["docker", "exec", db[0], "psql", "-U", "probe", "-d", db[1], "-tAF|", "-c", query],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True)
+    return [line.split("|") for line in out.stdout.splitlines() if line.strip()]
+
+
+def call(method: str, path: str, token: str | None = None, body: dict | None = None) -> tuple[int, object]:
+    """The Solution's status and answer, an error's included."""
+    data = None if body is None else json.dumps(body).encode()
+    request = urllib.request.Request(f"{SOLUTION}{path}", data=data, method=method)
+    request.add_header("content-type", "application/json")
+    if token:
+        request.add_header("authorization", f"Bearer {token}")
+    try:
+        with urllib.request.urlopen(request, timeout=WRITE_ANSWERED_WITHIN_S) as response:
+            return response.status, json.loads(response.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        text = e.read().decode("utf-8", errors="replace")
+        try:
+            return e.code, json.loads(text)
+        except json.JSONDecodeError:
+            return e.code, text
+
+
+def login(user: str) -> str:
+    status, answer = call("POST", "/auth/login", body={"username": user, "password": user})
+    if status != 200:
+        sys.exit(f"FAIL: {user} cannot log in to the Solution: {status} {answer}")
+    return answer["access_token"]
+
+
+def view(token: str) -> dict:
+    status, answer = call("GET", f"/robot-instances/{C1_ID}/counters", token)
+    if status != 200:
+        sys.exit(f"FAIL: the Solution's counters of {C1_ID}: {status} {answer}")
+    return answer
+
+
+def view_seq(v: dict) -> int | None:
+    reported = v.get("reported")
+    return reported.get("seq") if isinstance(reported, dict) else None
+
+
+def wait_view(token: str, holds, within: float = TAKEN_IN_S) -> dict:
+    """The Solution's copy once `holds` it, or as it stands when `within` runs out."""
+    deadline = time.monotonic() + within
+    while True:
+        v = view(token)
+        if holds(v) or time.monotonic() > deadline:
+            return v
+        time.sleep(3)
+
+
+def store(data: Path) -> dict:
+    return counters_store.summary(counters_store.read(str(data / "robot.sqlite")), C1_ID)
+
+
+def head_values(s: dict) -> dict[str, float]:
+    return (s.get("head") or {}).get("robot", {})
+
+
+def view_values(v: dict) -> dict[str, float]:
+    return {c["item"]: c["value"] for c in v.get("robot", [])}
+
+
+def audits(request_id: str) -> int:
+    rows = sql(SOLUTION_DB, "SELECT count(*) FROM audit_log "
+                            f"WHERE detail ->> 'request_id' = '{request_id}'")
+    return int(rows[0][0])
+
+
+def keep(run: str, name: str, what: object) -> None:
+    folder = SCRATCH / run
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{name}.json").write_text(json.dumps(what, indent=2, default=str), encoding="utf-8")
+
+
+# --- verdicts: plain values in, what failed out ------------------------------
+
+
+def judge_chain(s: dict, v: dict | None, expect_chain: str = VERIFIED) -> list[str]:
+    """The store's chain checks, and the Solution holds its head as `expect_chain`."""
+    failed = [f"the robot's chain: {p}" for p in s.get("problems", [])]
+    if v is not None:
+        if v.get("chain") != expect_chain:
+            failed.append(f"the Solution reads the chain {v.get('chain')} "
+                          f"({v.get('mismatch_reason')}), not {expect_chain}")
+        head = (s.get("head") or {}).get("seq")
+        if expect_chain == VERIFIED and view_seq(v) != head:
+            failed.append(f"the Solution holds row {view_seq(v)}, the robot row {head}")
+    return failed
+
+
+def judge_counted_on(before: dict[str, float], after: dict[str, float], starts: int) -> list[str]:
+    """`after` counts on from `before` across `starts` starts of the drive server
+    in the same host boot: no counter went down."""
+    failed = []
+    if after.get("server_starts", 0) != before.get("server_starts", 0) + starts:
+        failed.append(f"server starts {before.get('server_starts')} -> {after.get('server_starts')}, "
+                      f"not {starts} more")
+    if after.get("os_boots") != before.get("os_boots"):
+        failed.append(f"host boots {before.get('os_boots')} -> {after.get('os_boots')} without a reboot")
+    failed += [f"{item} went down: {value} -> {after.get(item, 0)}"
+               for item, value in before.items() if after.get(item, 0) < value]
+    return failed
+
+
+def judge_rebooted(before: dict[str, float], after: dict[str, float]) -> list[str]:
+    """`after` counts on from `before` across one host reboot: one more boot and
+    start, time on that went on rather than starting again."""
+    failed = []
+    if after.get("os_boots") != before.get("os_boots", 0) + 1:
+        failed.append(f"host boots {before.get('os_boots')} -> {after.get('os_boots')}, not one more")
+    if after.get("server_starts") != before.get("server_starts", 0) + 1:
+        failed.append(f"server starts {before.get('server_starts')} -> {after.get('server_starts')}, "
+                      "not one more")
+    if after.get("pc_on_boot_base_s", 0) < before.get("pc_on_s", 0):
+        failed.append(f"this boot's time-on base {after.get('pc_on_boot_base_s')} is below the "
+                      f"time on before the reboot {before.get('pc_on_s')}")
+    failed += [f"{item} went down: {value} -> {after.get(item, 0)}"
+               for item, value in before.items() if after.get(item, 0) < value]
+    return failed
+
+
+def judge_refused(status: int, answer: object, what: str) -> list[str]:
+    """A write refused with a reason, not done and not left unanswered."""
+    if status == 200:
+        return [f"{what} was carried out: {answer}"]
+    if status not in (409, 422) or not str(answer).strip():
+        return [f"{what} answered {status} {answer}, not a refusal with its reason"]
+    return []
+
+
+def judge_replaced(status: int, store_after: dict, part: str, serial: str, counted_before: float,
+                   next_head: dict, audit_rows: int) -> list[str]:
+    """A part replacement: done, the old part retired and the new one fitted in the
+    robot's store, the next report counting the new one from zero, audited once."""
+    failed = [] if status == 200 else [f"the replacement answered {status}"]
+    fitted = [p for p in store_after.get("parts", []) if p["name"] == part]
+    if not any(p["serial"] == serial and p["retired_seq"] is None for p in fitted):
+        failed.append(f"no {part} of serial {serial} fitted in the robot's store: {fitted}")
+    if not any(p["retired_seq"] is not None for p in fitted):
+        failed.append(f"no {part} retired in the robot's store: {fitted}")
+    reported = (next_head.get("parts") or {}).get(part, {})
+    if reported.get("serial") != serial:
+        failed.append(f"the next report names {part} {reported.get('serial')}, not {serial}")
+    counted = sum(reported.get("values", {}).values())
+    if counted >= counted_before > 0:
+        failed.append(f"the new {part} counts {counted}, not from zero (the old one had {counted_before})")
+    if audit_rows != 1:
+        failed.append(f"{audit_rows} audit rows for the replacement, not 1")
+    return failed
+
+
+def judge_baseline(status: int, denied_status: int, store_after: dict, audit_rows: int) -> list[str]:
+    failed = [] if status == 200 else [f"the baseline answered {status}"]
+    if denied_status != 403:
+        failed.append(f"a baseline asked by an administrator answered {denied_status}, not 403")
+    if (store_after.get("head") or {}).get("kind") != "baseline":
+        failed.append(f"the robot's newest row is {(store_after.get('head') or {}).get('kind')}, "
+                      "not the baseline")
+    if store_after.get("baseline_values", 0) == 0:
+        failed.append("the robot's store keeps no baseline values")
+    if audit_rows != 1:
+        failed.append(f"{audit_rows} audit rows for the baseline, not 1")
+    return failed
+
+
+def judge_retried(again: tuple[int, object], rows_before: int, rows_after: int, audits_before: int,
+                  audits_after: int, others: list[tuple[int, object]]) -> list[str]:
+    """The same write sent again is answered as done and writes nothing; the id
+    sent with another write is refused."""
+    failed = [] if again[0] == 200 else [f"the same write sent again answered {again}"]
+    if rows_after != rows_before:
+        failed.append(f"the robot's chain went from {rows_before} to {rows_after} rows")
+    if audits_after != audits_before:
+        failed.append(f"audit rows went from {audits_before} to {audits_after}")
+    for i, other in enumerate(others):
+        failed += judge_refused(*other, f"another write under the same id ({i})")
+    return failed
+
+
+def judge_restored(waiting: dict, status: int, store_after: dict, copy: dict, fresh_rows: int,
+                   own: dict[str, float], restored_view: dict, again: tuple[int, object],
+                   audit_rows: int) -> list[str]:
+    """A replaced controller restored: the Solution saw it waiting, the restored row
+    goes on from the copy with the copy added to what the new controller counted,
+    its own reports set aside, the Solution verified it, and a second is refused."""
+    failed = []
+    if not (waiting.get("chain") == MISMATCH and waiting.get("mismatch_reason") == "chain_restarted"
+            and waiting.get("restorable")):
+        failed.append("before the restore the Solution did not read the robot as restorable: "
+                      f"{waiting.get('chain')} {waiting.get('mismatch_reason')} {waiting.get('restorable')}")
+    if status != 200:
+        failed.append(f"the restore answered {status}")
+    head = store_after.get("head") or {}
+    if head.get("kind") != "restored" or head.get("seq") != copy["seq"] + 1:
+        failed.append(f"the robot's newest row is {head.get('kind')} {head.get('seq')}, "
+                      f"not restored {copy['seq'] + 1}")
+    if len(store_after.get("set_aside", [])) != fresh_rows:
+        failed.append(f"{len(store_after.get('set_aside', []))} reports set aside, not the "
+                      f"{fresh_rows} the new controller made")
+    values = head.get("robot", {})
+    for item, value in copy["robot"].items():
+        if item == "pc_on_boot_base_s":
+            expect = own.get(item, 0) + copy["robot"].get("pc_on_s", 0)
+        else:
+            expect = own.get(item, 0) + value
+        if abs(values.get(item, 0) - expect) > 1e-6 * max(1.0, abs(expect)):
+            failed.append(f"{item} restored as {values.get(item)}, not {expect}")
+    if restored_view.get("chain") != VERIFIED or restored_view.get("restorable"):
+        failed.append(f"after the restore the Solution reads {restored_view.get('chain')} "
+                      f"restorable {restored_view.get('restorable')}")
+    failed += judge_refused(*again, "a second restore")
+    if audit_rows != 1:
+        failed.append(f"{audit_rows} audit rows for the restore, not 1")
+    return failed
+
+
+def judge_clone_refused(v: dict, restore: tuple[int, object], rows_before: int, rows_after: int) -> list[str]:
+    """A cloned disk: the Solution reads the chain forked, not restorable, and the
+    robot refuses a restore onto it, writing nothing."""
+    failed = []
+    if v.get("chain") != MISMATCH or v.get("restorable"):
+        failed.append(f"the Solution reads the clone's chain {v.get('chain')} "
+                      f"({v.get('mismatch_reason')}) restorable {v.get('restorable')}")
+    failed += judge_refused(*restore, "a restore onto the clone")
+    if rows_after != rows_before:
+        failed.append(f"the clone's chain went from {rows_before} to {rows_after} rows")
+    return failed
+
+
+# --- scenes ------------------------------------------------------------------
+
+
+def reported_now(robot: Robot, token: str, run: str, name: str) -> tuple[dict, dict]:
+    """Has the robot report what it committed (stopped, then started so its link
+    comes up again) and waits until the Solution holds the robot's newest row;
+    the store and the Solution's copy then, kept under `name`."""
+    robot.stop()
+    robot.start()
+    s = store(robot.data)
+    v = wait_view(token, lambda v: view_seq(v) == (s.get("head") or {}).get("seq"))
+    keep(run, f"{name}-store", s)
+    keep(run, f"{name}-solution", v)
+    return s, v
+
+
+def run_restart(robot: Robot, token: str) -> list[str]:
+    robot.start()
+    time.sleep(COMMITTED_S)
+    robot.kill()
+    before = store(robot.data)
+    keep("restart", "killed-store", before)
+    say(f"killed after a commit: row {(before.get('head') or {}).get('seq')}")
+    robot.start()
+    time.sleep(COMMITTED_S)
+    after, v = reported_now(robot, token, "restart", "after")
+    # The chain holds reports only yet: the clone scene starts a disk cloned now.
+    robot.stop()
+    shutil.rmtree(SNAPSHOT, ignore_errors=True)
+    shutil.copytree(robot.data, SNAPSHOT)
+    # Started twice after the kill: once after it, once to report.
+    return judge_counted_on(head_values(before), head_values(after), 2) + judge_chain(after, v)
+
+
+def run_versions(robot: Robot, token: str, old_server: Path, admin: str) -> list[str]:
+    robot.stop()
+    before = store(robot.data)
+    old = Robot(robot.data, old_server, SCRATCH / "versions")
+    old.start()
+    time.sleep(COMMITTED_S)
+    status, answer = call("POST", f"/robot-instances/{C1_ID}/counters/part-replacements", admin,
+                          {"part": "brake", "serial": "OLD-BUILD"})
+    keep("versions", "older-build-replacement", {"status": status, "answer": answer})
+    say(f"a replacement asked of the older build answered {status}")
+    old.stop()
+    middle = store(robot.data)
+    robot.start()
+    time.sleep(COMMITTED_S)
+    after, v = reported_now(robot, token, "versions", "after")
+    failed = [] if status == 409 and "unsupported" in json.dumps(answer) else \
+        [f"the older build was asked a replacement: {status} {answer}"]
+    if any(p["serial"] == "OLD-BUILD" for p in after.get("parts", [])):
+        failed.append("the older build fitted the part it was not to be asked about")
+    failed += judge_counted_on(head_values(before), head_values(middle), 1)
+    return failed + judge_counted_on(head_values(middle), head_values(after), 2) + judge_chain(after, v)
+
+
+def run_promotion(robot: Robot, token: str, sw_instance_id: str | None) -> list[str]:
+    robot.stop()
+    held = store(robot.data)
+    sql(LEDGER_DB, f"DELETE FROM ledger.robot_counters WHERE robot_id = '{C1_ID}'")
+    restart_fleet(sw_instance_id)
+    robot.start()
+    copy = wait_ledger_copy()
+    keep("promotion", "fleet-copy", copy)
+    after, v = reported_now(robot, token, "promotion", "after")
+    failed = [] if copy else ["the new fleet holds no copy of the robot's counters after it connected"]
+    return failed + judge_counted_on(head_values(held), head_values(after), 2) + judge_chain(after, v)
+
+
+def run_move(robot: Robot, token: str) -> list[str]:
+    robot.stop()
+    sql(SOLUTION_DB, f"DELETE FROM robot_counter_rows WHERE robot_instance_id = '{C1_ID}'")
+    sql(SOLUTION_DB, f"DELETE FROM robot_counters WHERE robot_instance_id = '{C1_ID}'")
+    robot.start()
+    s = store(robot.data)
+    v = wait_view(token, lambda v: v.get("chain") == VERIFIED and view_seq(v) == (s.get("head") or {}).get("seq"))
+    keep("move", "store", s)
+    keep("move", "solution", v)
+    held = int(sql(SOLUTION_DB, "SELECT count(DISTINCT seq) FROM robot_counter_rows "
+                                f"WHERE robot_instance_id = '{C1_ID}'")[0][0])
+    failed = [] if held == len(s["chain"]) else \
+        [f"the Solution holds {held} rows of the robot's {len(s['chain'])}: the gap was not filled"]
+    return failed + judge_chain(s, v)
+
+
+def run_replace(robot: Robot, token: str, admin: str) -> list[str]:
+    robot.on_link()
+    before = store(robot.data)
+    counted = sum((before.get("head") or {}).get("parts", {}).get("brake", {}).get("values", {}).values())
+    request_id = str(uuid4())
+    status, answer = call("POST", f"/robot-instances/{C1_ID}/counters/part-replacements", admin,
+                          {"part": "brake", "serial": "BRAKE-2", "request_id": request_id})
+    keep("replace", "answer", {"status": status, "answer": answer, "request_id": request_id})
+    # The next start's release test engages the new brake: it counts from zero.
+    after, v = reported_now(robot, token, "replace", "after")
+    (SCRATCH / "replace" / "request_id").write_text(request_id, encoding="utf-8")
+    return judge_replaced(status, after, "brake", "BRAKE-2", counted, after.get("head") or {},
+                          audits(request_id)) + judge_chain(after, v)
+
+
+def run_baseline(robot: Robot, token: str, admin: str, developer: str) -> list[str]:
+    robot.on_link()
+    denied, _ = call("POST", f"/robot-instances/{C1_ID}/counters/baseline", admin, {})
+    request_id = str(uuid4())
+    status, answer = call("POST", f"/robot-instances/{C1_ID}/counters/baseline", developer,
+                          {"request_id": request_id})
+    keep("baseline", "answer", {"status": status, "answer": answer, "denied": denied})
+    s = store(robot.data)
+    keep("baseline", "store", s)
+    v = wait_view(token, lambda v: view_seq(v) == (s.get("head") or {}).get("seq"))
+    return judge_baseline(status, denied, s, audits(request_id)) + judge_chain(s, v)
+
+
+def run_retry(robot: Robot, token: str, admin: str, developer: str) -> list[str]:
+    robot.on_link()
+    request_id = (SCRATCH / "replace" / "request_id").read_text(encoding="utf-8").strip()
+    rows_before = len(store(robot.data)["chain"])
+    audits_before = audits(request_id)
+    path = f"/robot-instances/{C1_ID}/counters"
+    again = call("POST", f"{path}/part-replacements", admin,
+                 {"part": "brake", "serial": "BRAKE-2", "request_id": request_id})
+    others = [
+        call("POST", f"{path}/part-replacements", admin,
+             {"part": "brake", "serial": "BRAKE-3", "request_id": request_id}),
+        call("POST", f"{path}/baseline", developer, {"request_id": request_id}),
+    ]
+    keep("retry", "answers", {"again": again, "others": others})
+    s = store(robot.data)
+    return judge_retried(again, rows_before, len(s["chain"]), audits_before, audits(request_id), others)
+
+
+def run_clone(robot: Robot, token: str, admin: str) -> list[str]:
+    """D10, last: the robot stops and a disk cloned from it while its chain held
+    reports only starts in its place. Its rows fork from the Solution's chain, and
+    a restore asked onto it carries the Solution's row 1, which the clone holds:
+    the robot refuses it."""
+    robot.stop()
+    clone = SCRATCH / "data-clone"
+    shutil.rmtree(clone, ignore_errors=True)
+    shutil.copytree(SNAPSHOT, clone)
+    cloned = Robot(clone, robot.server, SCRATCH / "clone")
+    cloned.start()
+    time.sleep(COMMITTED_S)
+    cloned.stop()
+    cloned.on_link()
+    v = wait_view(token, lambda v: v.get("chain") == MISMATCH)
+    rows_before = len(store(clone)["chain"])
+    restore = call("POST", f"/robot-instances/{C1_ID}/counters/restore", admin, {})
+    rows_after = len(store(clone)["chain"])
+    keep("clone", "solution", v)
+    keep("clone", "restore", {"status": restore[0], "answer": restore[1]})
+    cloned.stop()
+    return judge_clone_refused(v, restore, rows_before, rows_after)
+
+
+def run_restore(robot: Robot, token: str, admin: str) -> list[str]:
+    robot.stop()
+    copy_view = view(token)
+    copy = {"seq": view_seq(copy_view), "robot": view_values(copy_view)}
+    keep("restore", "copy", copy_view)
+    fresh = Robot(SCRATCH / "data-new-controller", robot.server, SCRATCH / "restore")
+    fresh.start(fresh=True)
+    time.sleep(COMMITTED_S)
+    fresh.stop()
+    fresh.on_link()
+    waiting = wait_view(token, lambda v: bool(v.get("restorable")))
+    keep("restore", "waiting", waiting)
+    own = head_values(store(fresh.data))
+    fresh_rows = len(store(fresh.data)["chain"])
+    request_id = str(uuid4())
+    status, answer = call("POST", f"/robot-instances/{C1_ID}/counters/restore", admin,
+                          {"request_id": request_id})
+    after = store(fresh.data)
+    keep("restore", "after-store", after)
+    restored_view = wait_view(token, lambda v: v.get("chain") == VERIFIED)
+    again = call("POST", f"/robot-instances/{C1_ID}/counters/restore", admin, {})
+    failed = judge_restored(waiting, status, after, copy, fresh_rows, own, restored_view, again,
+                            audits(request_id))
+    next_s, next_v = reported_now(fresh, token, "restore", "next")
+    fresh.stop()
+    robot.data = fresh.data
+    return failed + judge_chain(next_s, next_v)
+
+
+def run_reboot(phase: str, server: Path, data: Path) -> list[str]:
+    """D2 on the RT PC, no fleet: the robot runs two minutes and stops; between the
+    phases a person reboots the host."""
+    robot = Robot(data, server, data.parent / "counters-reboot-logs")
+    robot.start()
+    time.sleep(2 * COMMITTED_S)
+    robot.stop()
+    s = counters_store.summary(counters_store.read(str(data / "robot.sqlite")), C1_ID)
+    kept = data.parent / f"counters-reboot-{phase}.json"
+    kept.write_text(json.dumps(s, indent=2), encoding="utf-8")
+    say(f"{phase}: row {(s.get('head') or {}).get('seq')} kept in {kept}")
+    failed = [f"the robot's chain: {p}" for p in s["problems"]]
+    if phase == "after":
+        before = json.loads((data.parent / "counters-reboot-before.json").read_text(encoding="utf-8"))
+        failed += judge_rebooted(head_values(before), head_values(s))
+    return failed
+
+
+def restart_fleet(sw_instance_id: str | None) -> None:
+    """Kills the fleet and starts it again on the same ledger, as the fleet restart
+    drill does."""
+    pid = next((int(line.split()[0]) for line in (STACK / "stack.pids").read_text().splitlines()
+                if len(line.split()) == 2 and line.split()[1] == "fleet"), None)
+    if pid is None:
+        sys.exit("FAIL: no fleet pid in the stack's stack.pids: start the stack first")
+    subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True, check=False)
+    say(f"killed the fleet (pid {pid})")
+    cmd = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+           str(REPO / "deploy" / "run-local-stack.ps1"), "-RestartFleet", "-Plaintext", "-NoPatrol"]
+    if sw_instance_id:
+        cmd += ["-SwInstanceId", sw_instance_id]
+    # The started fleet inherits the script's output handles: read through a pipe,
+    # the output would not end until the new fleet does.
+    with open(SCRATCH / "fleet-restart.out", "wb") as out:
+        subprocess.run(cmd, stdout=out, stderr=subprocess.STDOUT, check=False)
+    say("fleet started again")
+
+
+def wait_ledger_copy(within: float = TAKEN_IN_S) -> list[list[str]]:
+    """The fleet's copy of the robot's newest row once it holds one."""
+    deadline = time.monotonic() + within
+    while time.monotonic() < deadline:
+        rows = sql(LEDGER_DB, f"SELECT seq FROM ledger.robot_counters WHERE robot_id = '{C1_ID}'")
+        if rows:
+            return rows
+        time.sleep(3)
+    return []
+
+
+RUNS = ["restart", "versions", "promotion", "move", "replace", "baseline", "retry", "restore", "clone"]
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--run", required=True, choices=RUNS + ["all", "reboot"])
+    parser.add_argument("--old-server", type=Path, help="versions: a robot-serve built before part replacements")
+    parser.add_argument("--sw-instance-id", help="promotion: the fleet install the stack names")
+    parser.add_argument("--phase", choices=["before", "after"], help="reboot: before or after the reboot")
+    parser.add_argument("--server", type=Path, default=ROBOT_SERVER, help="reboot: the robot-serve to run")
+    parser.add_argument("--data", type=Path, default=Path("/data/counters-drill/data"),
+                        help="reboot: the robot's data folder")
+    args = parser.parse_args()
+    if args.run == "reboot":
+        if args.phase is None:
+            sys.exit("FAIL: reboot needs --phase before or after")
+        failed = run_reboot(args.phase, args.server, args.data)
+    else:
+        token = admin = login("admin")
+        developer = login("developer")
+        robot = Robot(DATA)
+        runs = RUNS if args.run == "all" else [args.run]
+        failed = []
+        try:
+            for run in runs:
+                say(f"--- {run}")
+                if run == "versions" and args.old_server is None:
+                    sys.exit("FAIL: versions needs --old-server")
+                scene = {
+                    "restart": lambda: run_restart(robot, token),
+                    "versions": lambda: run_versions(robot, token, args.old_server, admin),
+                    "promotion": lambda: run_promotion(robot, token, args.sw_instance_id),
+                    "move": lambda: run_move(robot, token),
+                    "replace": lambda: run_replace(robot, token, admin),
+                    "baseline": lambda: run_baseline(robot, token, admin, developer),
+                    "retry": lambda: run_retry(robot, token, admin, developer),
+                    "restore": lambda: run_restore(robot, token, admin),
+                    "clone": lambda: run_clone(robot, token, admin),
+                }[run]
+                found = [f"{run}: {f}" for f in scene()]
+                say(f"{run}: {'ok' if not found else f'{len(found)} failed'}")
+                failed += found
+        finally:
+            robot.stop()
+    for f in failed:
+        print(f"FAIL: {f}")
+    print("PASS" if not failed else f"{len(failed)} expectations failed")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
