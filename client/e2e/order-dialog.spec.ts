@@ -497,6 +497,46 @@ test('order dialog - a transport may name its robot, kept across carry and move'
   ]);
 });
 
+/**
+ * Every pick field of the dialog takes what is typed: a long list of places, payloads, templates,
+ * lines or versions is narrowed rather than scrolled, and Enter takes the first match.
+ */
+test('order dialog - every pick field is filled by typing', async ({ page }) => {
+  const posts = await stubOrders(page, { accepted: true });
+  await page.route(/\/job-templates/, (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(JOB_TEMPLATES) }),
+  );
+  await openDialogLive(page);
+  const dialog = page.getByRole('dialog');
+  const typeIn = async (name: string, text: string) => {
+    const field = dialog.getByRole('combobox', { name, exact: true });
+    await field.fill(text);
+    await field.press('Enter');
+    await expect(field).toHaveAttribute('aria-expanded', 'false');
+  };
+
+  await typeIn(ko.order.carry.selectOrigin, 'zb');
+  await typeIn(ko.order.carry.selectDest, '충전기');
+  // Nothing matches: the list says so and Enter takes nothing.
+  const payload = dialog.getByRole('combobox', { name: ko.order.carry.payload, exact: true });
+  await payload.fill('없는 운반물');
+  await expect(page.getByText(ko.order.noPick)).toBeVisible();
+  await typeIn(ko.order.carry.payload, '톤');
+  await page.locator('[data-order-submit]').click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
+  await page.locator('[data-primary-action]').click();
+  await dialog.locator('[data-order-kind="job"]').click();
+  await typeIn(ko.order.job.template, '순찰');
+  await expect(dialog.locator('[data-order-no-bindings]')).toBeVisible();
+  await dialog.locator('[data-order-kind="sw"]').click();
+  await typeIn(ko.order.selectLine, 'drive');
+  await typeIn(ko.order.selectVersion, '4.1');
+  await expect(dialog.getByRole('combobox', { name: ko.order.selectVersion, exact: true })).toHaveValue('4.1.6');
+
+  expect(posts).toEqual([{ kind: 'transport', origin: 'ZB', destination: 'C2', payload_type: '톤백' }]);
+});
+
 /** The template ordered last is offered at the foot of the job column the next time. */
 test('order dialog - job tab: the templates last ordered are a click away', async ({ page }) => {
   const posts = await stubOrders(page, { accepted: true, order_id: 'o-8', mission_count: 1 });
@@ -628,8 +668,9 @@ test('order dialog - a move is ordered with the keyboard alone', async ({ page }
   await expect(haul(page, ko.order.kind.move)).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(dialog.getByRole('combobox', { name: ko.order.move.destination })).toBeFocused();
+  // Typed, not scrolled to: Enter takes the first match.
+  await page.keyboard.type('zb');
   await page.keyboard.press('Enter');
-  await page.getByRole('option', { name: /ZB 적재 B/ }).press('Enter');
   await expect(page.getByRole('listbox')).toHaveCount(0);
   await page.keyboard.press('Tab');
   await expect(dialog.getByRole('textbox', { name: ko.order.search })).toBeFocused();
@@ -734,7 +775,8 @@ test('order dialog - software targets are found by the version they run', async 
   await dialog.getByRole('combobox').first().click();
   await page.getByRole('option', { name: 'robot-drive' }).click();
 
-  // Each row draws the chosen line's version; a robot without the line, a dash.
+  // The column says whose version it is; each row draws it, and a robot without the line, a dash.
+  await expect(dialog.locator('[data-order-list-head]')).toContainText('robot-drive 버전');
   await expect(dialog.getByRole('option', { name: /E2E-AMR-002/ }).locator('[data-order-robot-version]')).toHaveText('4.2.0');
   await expect(dialog.getByRole('option', { name: /E2E-AMR-004/ }).locator('[data-order-robot-version]')).toHaveText('—');
 

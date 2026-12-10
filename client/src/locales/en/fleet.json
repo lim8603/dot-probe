@@ -1152,6 +1152,12 @@
     "search": "Search serials",
     "searchWithVersion": "Search serials or versions",
     "takeAll": "Take the found ({{count}})",
+    "noPick": "Nothing matches.",
+    "head": {
+      "serial": "Serial",
+      "version": "{{line}} version",
+      "status": "Status"
+    },
     "noMatch": "No robot matches.",
     "addSerial": "Add {{serial}} as typed",
     "selectLocation": "Select a point",

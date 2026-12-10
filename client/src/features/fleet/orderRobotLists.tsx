@@ -40,6 +40,13 @@ const ROW: SxProps<Theme> = {
   '&:last-of-type': { borderBottom: 'none' },
 };
 
+/**
+ * Fixed widths of a row's right-hand columns, so status badges and versions line up down the list
+ * whatever their words. The status width fits the longest status word in every locale.
+ */
+const STATUS_W = 72;
+const VERSION_W = 88;
+
 /** Marks the row Enter would take while something is typed in the search. */
 const bestMark = (best: boolean) =>
   best
@@ -124,8 +131,17 @@ function RobotFacts({ robot, alarms, version }: { robot: NamedRobot; alarms: Ala
         <Box sx={{ flex: 1 }} />
         {version !== undefined && (
           <Typography
+            noWrap
+            title={version ?? undefined}
             data-order-robot-version={version ?? ''}
-            sx={{ flex: 'none', fontSize: fs.caption, color: 'text.secondary', fontVariantNumeric: 'tabular-nums' }}
+            sx={{
+              flex: 'none',
+              width: VERSION_W,
+              textAlign: 'right',
+              fontSize: fs.caption,
+              color: 'text.secondary',
+              fontVariantNumeric: 'tabular-nums',
+            }}
           >
             {version ?? '—'}
           </Typography>
@@ -134,9 +150,29 @@ function RobotFacts({ robot, alarms, version }: { robot: NamedRobot; alarms: Ala
           label={robot.status ? t(`status.${robot.status}`) : t('status.unknown')}
           color={tone === 'disabled' ? 'default' : tone}
           variant={tone === 'disabled' ? 'outlined' : 'filled'}
-          sx={{ flex: 'none', height: 20, fontSize: fs.badge }}
+          sx={{ flex: 'none', width: STATUS_W, height: 20, fontSize: fs.badge, '& .MuiChip-label': { px: 0.5 } }}
         />
     </>
+  );
+}
+
+/**
+ * Column heads over a robot list whose rows draw a version, so the version reads as the chosen
+ * line's and not the robot's own. Kept outside the list: a listbox holds only its options.
+ */
+function RobotListHead({ version }: { version: string }) {
+  const { t } = useTranslation('fleet');
+  const head = { fontSize: fs.tableHead, fontWeight: 700, color: 'probe.textFaint', whiteSpace: 'nowrap' } as const;
+  return (
+    <Stack direction="row" alignItems="center" spacing={1.125} data-order-list-head sx={{ px: 1.375, flex: 'none' }}>
+      <Box sx={{ width: 16, flex: 'none' }} />
+      <Typography sx={head}>{t('order.head.serial')}</Typography>
+      <Box sx={{ flex: 1 }} />
+      <Typography noWrap title={version} sx={{ ...head, width: VERSION_W, flex: 'none', textAlign: 'right' }}>
+        {version}
+      </Typography>
+      <Typography sx={{ ...head, width: STATUS_W, flex: 'none', textAlign: 'center' }}>{t('order.head.status')}</Typography>
+    </Stack>
   );
 }
 
@@ -258,8 +294,8 @@ export const RobotCheckList = memo(function RobotCheckList({
   alarms: AlarmLive[];
   /** Every version each robot runs, by serial: the search finds robots by them too. */
   versions?: ReadonlyMap<string, readonly string[]>;
-  /** The version of the line in question, by serial; each row draws it when given. */
-  lineVersions?: ReadonlyMap<string, string>;
+  /** The line in question: its name heads the version column, and its version by serial is drawn per row. */
+  lineVersions?: { name: string; bySerial: ReadonlyMap<string, string> };
 }) {
   const { t } = useTranslation('fleet');
   const theme = useTheme();
@@ -295,6 +331,7 @@ export const RobotCheckList = memo(function RobotCheckList({
         list={list}
         placeholder={versions ? t('order.searchWithVersion') : undefined}
       />
+      {lineVersions && <RobotListHead version={t('order.head.version', { line: lineVersions.name })} />}
       <Box
         ref={list}
         role="listbox"
@@ -344,7 +381,7 @@ export const RobotCheckList = memo(function RobotCheckList({
               <RobotFacts
                 robot={robot}
                 alarms={alarms}
-                version={lineVersions ? (lineVersions.get(robot.serialNumber) ?? null) : undefined}
+                version={lineVersions ? (lineVersions.bySerial.get(robot.serialNumber) ?? null) : undefined}
               />
             </Stack>
           );
