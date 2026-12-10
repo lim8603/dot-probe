@@ -12,7 +12,7 @@ import { formatDateTime } from '../../lib/dateFormat';
 import { fs } from '../../theme/tokens';
 import { usePermission } from '../auth/usePermission';
 import { counterAmount, groupCounters, partHeading } from './counterFormat';
-import { BaselineDialog, PartReplacementDialog } from './CountersWriteDialogs';
+import { BaselineDialog, PartReplacementDialog, RestoreDialog } from './CountersWriteDialogs';
 
 type Counters = components['schemas']['RobotCountersView'];
 type CounterValue = components['schemas']['CounterValue'];
@@ -57,9 +57,11 @@ function Chain({ counters }: { counters: Counters }) {
     const code = counters.mismatch_reason ?? '';
     return (
       <Alert severity="warning" data-testid="counters-mismatch" sx={{ mb: 2 }}>
-        {t('robots.instances.counters.chain.mismatch', {
-          reason: t(`robots.instances.counters.chain.reason.${code}`, { defaultValue: code }),
-        })}
+        {counters.restorable
+          ? t('robots.instances.counters.chain.restorable')
+          : t('robots.instances.counters.chain.mismatch', {
+              reason: t(`robots.instances.counters.chain.reason.${code}`, { defaultValue: code }),
+            })}
       </Alert>
     );
   }
@@ -80,9 +82,14 @@ function Chain({ counters }: { counters: Counters }) {
  * A robot's lifetime counters as the server holds them. A robot that never reported has none, which
  * is shown as such rather than as zeros. Mount it per robot: it reads once on opening and on a retry.
  *
- * Two writes start here, each shown only to the roles the server lets through: recording a part
- * replacement (manager and above) and setting the factory baseline (developer). Both need a robot
- * that has reported, and the counters a write answers with replace the ones shown.
+ * Three writes start here, each shown only to the roles the server lets through: recording a part
+ * replacement and restoring the counters of a replaced controller (manager and above), and setting
+ * the factory baseline (developer). All need a robot that has reported, and the counters a write
+ * answers with replace the ones shown.
+ *
+ * Restoring is open only while the robot waits for it (`restorable`): a new controller that started
+ * its record over. A replacement or a baseline recorded first ends that wait, so their windows say
+ * so while it lasts.
  */
 export default function RobotCountersDialog({
   robot,
@@ -96,10 +103,11 @@ export default function RobotCountersDialog({
   const [counters, setCounters] = useState<Counters | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const [writing, setWriting] = useState<'replace' | 'baseline' | null>(null);
+  const [writing, setWriting] = useState<'replace' | 'baseline' | 'restore' | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const canReplace = usePermission('robot:counters:replacePart');
   const canBaseline = usePermission('robot:counters:baseline');
+  const canRestore = usePermission('robot:counters:restore');
 
   useEffect(() => {
     const controller = new AbortController();
@@ -174,6 +182,21 @@ export default function RobotCountersDialog({
             {t('robots.instances.counters.write.replace')}
           </Button>
         )}
+        {reported && canRestore && counters && (
+          <Tooltip title={counters.restorable ? '' : t('robots.instances.counters.write.restoreUnavailable')}>
+            <span>
+              <Button
+                variant="outlined"
+                color="inherit"
+                onClick={() => setWriting('restore')}
+                disabled={!counters.restorable}
+                data-testid="counters-restore"
+              >
+                {t('robots.instances.counters.write.restore')}
+              </Button>
+            </span>
+          </Tooltip>
+        )}
         {reported && canBaseline && (
           <Button variant="outlined" color="inherit" onClick={() => setWriting('baseline')} data-testid="counters-baseline">
             {t('robots.instances.counters.write.baseline')}
@@ -188,6 +211,7 @@ export default function RobotCountersDialog({
         <PartReplacementDialog
           robotId={robot.id}
           parts={counters.parts}
+          closesRestore={counters.restorable}
           onClose={() => setWriting(null)}
           onDone={(next, part) => {
             setCounters(next);
@@ -196,14 +220,26 @@ export default function RobotCountersDialog({
           }}
         />
       )}
-      {writing === 'baseline' && (
+      {writing === 'baseline' && counters && (
         <BaselineDialog
           robotId={robot.id}
+          closesRestore={counters.restorable}
           onClose={() => setWriting(null)}
           onDone={(next) => {
             setCounters(next);
             setWriting(null);
             setNotice(t('robots.instances.counters.write.baselineSet'));
+          }}
+        />
+      )}
+      {writing === 'restore' && (
+        <RestoreDialog
+          robotId={robot.id}
+          onClose={() => setWriting(null)}
+          onDone={(next) => {
+            setCounters(next);
+            setWriting(null);
+            setNotice(t('robots.instances.counters.write.restored'));
           }}
         />
       )}

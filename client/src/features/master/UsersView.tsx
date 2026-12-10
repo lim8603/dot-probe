@@ -125,6 +125,7 @@ const PERMISSION_LABEL_KEYS = {
   'robot:manualControl': 'users.permissions.robot_manualControl',
   'robot:counters:replacePart': 'users.permissions.robot_counters_replacePart',
   'robot:counters:baseline': 'users.permissions.robot_counters_baseline',
+  'robot:counters:restore': 'users.permissions.robot_counters_restore',
   'analysis:read': 'users.permissions.analysis_read',
   'simulation:read': 'users.permissions.simulation_read',
 } as const satisfies Record<Permission, string>;

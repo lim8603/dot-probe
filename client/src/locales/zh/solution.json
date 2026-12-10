@@ -449,6 +449,7 @@
       "robot_manualControl": "手动控制机器人",
       "robot_counters_replacePart": "记录部件更换",
       "robot_counters_baseline": "出厂基准",
+      "robot_counters_restore": "恢复累计值",
       "analysis_read": "查看分析",
       "solution_sw_install": "在主机上安装与更新软件",
       "solution_package_register": "登记软件包与版本",
@@ -602,12 +603,23 @@
           "baselineSubmit": "记录基准",
           "baselineSet": "已记录出厂基准。",
           "retryIn": "请在 {{secs}} 秒后重试。",
+          "restore": "恢复累计值",
+          "restoreTitle": "恢复之前的累计值",
+          "restoreConsequence": "将服务器保存的之前累计值加到新控制器已计的值上。只能执行一次，且无法撤销。",
+          "restoreSubmit": "恢复",
+          "restored": "已恢复之前的累计值。",
+          "restoreUnavailable": "仅当更换控制器后记录从头开始的机器人才能恢复。",
+          "closesRestore": "现在记录后将无法再恢复之前的累计值。如已更换控制器，请先恢复。",
+          "unknownOutcome": "机器人可能已记录，因此只会重新发送同一请求。",
+          "newRequest": "作为新请求",
+          "newRequestHint": "如果之前的请求已到达机器人，将被记录两次。",
           "refusal": {
             "robot_counters_not_connected": "机器人未连接。",
             "robot_counters_unsupported": "该机器人的软件不支持此记录。",
             "robot_counters_failed": "机器人未能记录。",
             "robot_counters_no_fleet": "没有正在运行的方案持有该机器人。",
-            "robot_counters_answer_mismatch": "机器人以另一请求的记录作答。请重新打开累计记录确认。"
+            "robot_counters_answer_mismatch": "机器人以另一请求的记录作答。请重新打开累计记录确认。",
+            "robot_counters_no_copy": "服务器上没有可恢复的之前累计值。"
           }
         },
         "chain": {
@@ -615,6 +627,7 @@
           "unverified": "未能核对",
           "unverifiedHint": "中间缺少上报，无法确认是否与之前的记录衔接。",
           "mismatch": "收到的记录互相不符 — {{reason}}",
+          "restorable": "新控制器从头开始了记录。如已更换控制器，请恢复之前的累计值。",
           "reason": {
             "hash": "内容与哈希不符",
             "body_unreadable": "无法读取内容",

@@ -130,6 +130,12 @@ export type Permission =
    * Top rung only, matching the server's `MIN_DEVELOPER`: it is set once, at the factory.
    */
   | 'robot:counters:baseline'
+  /**
+   * Giving a robot whose controller was replaced the counters the server held before. Manager and
+   * above, matching the server's restore gate (`MIN_MANAGER`): like a part replacement, it records
+   * maintenance on the robot. See ADR-091.
+   */
+  | 'robot:counters:restore'
   | 'analysis:read'
   /**
    * Simulation section. The only section not readable by every role: its actions shake the
@@ -157,6 +163,7 @@ const MINIMUM_ROLE: Record<Permission, Role> = {
   'solution:operate': 'manager',
   'fleet:override': 'manager',
   'robot:counters:replacePart': 'manager',
+  'robot:counters:restore': 'manager',
   // Definition changes, granting roles, switching to live and world-shaking surfaces.
   'solution:write': 'administrator',
   'users:manage': 'administrator',
