@@ -545,3 +545,7 @@ message RestoreCounters {
 **Forge 에게 묻는 것 — 하나**: (d) 의 「자기 1 행이 신원을 싣고 사본 신원과 다르면 `first_hash` 없이 받는다」를 넣을지. 권고 = 넣는다 — Solution 이 옛 사슬의 1 행을 못 가진 로봇(리뷰 003 R2 = 지금은 거절)도 칸 뒤에 시작한 사슬이면 복구할 수 있다. 넣지 않으면 관문은 「같은 신원 = 거절」만 더하고 `first_hash` 필수는 그대로다.
 
 **Forge 확인 (#553)** — (a) – (e) 그대로. (d) 질문 = **예**: 자기 1 행이 신원을 싣고 사본 신원이 다르면 `first_hash` 없이 받는다(그 저장소는 이 칸 뒤에 스스로 시작한 사슬이라 다른 신원 = 다른 계보 · 칸 앞에서 시작한 사슬 = 지금의 `first_hash` 규칙). Solution 쪽(Forge) = `fleet.proto` 칸 8 + `RestoreCounters.chain_id = 3` · 바이트 호환 시험 둘 · 든 사슬의 신원(가장 최근에 신원을 실은 행) · 신원이 다른 행 = 머리 · 사본 · 갈래 밖 · 재시작 끝 = 든 신원 + 감사 사본에 이어짐(빈 신원 = seq · prev 로 대체) · 낡은 사본 = 성공이라 하지 않음 · 리뷰 003 고침의 번호 추론 조건 걷어 냄 · `restorable` = 다른 신원의 행이 있고 든 사슬의 1 행이 있거나 1 행이 신원을 실음.
+
+**로봇 쪽 구현 (Pulse #554 · `60079d9a`)** — 초안 그대로 · 다른 점 하나 = 저장 열은 `TEXT` 가 아니라 `BLOB`(16 바이트 · 본문에는 UUID 문자열). 관제는 아직 신원을 보내지 않는다(`fleet.proto` 에 칸이 없어 빈 값 · TODO 둘 = Forge 몫). 확인 = Windows fmt · clippy 6 크레이트 · 시험 실패 0(저장소 35 · 로봇 counters 25 · 드릴 검사기) · 변이 넷 모두 잡힘 · RT PC 게이트 22:11 – 22:17 fmt · clippy 셋 · 시험 2,450 / 0.
+
+**Windows D2 (Pulse #554 · 예비 노트북 · Master 재부팅)** — 통과. 재부팅 전 os_boots 1 · server_starts 1 · pc_on_s 14815.2 → 재부팅 뒤 os_boots 2 · server_starts 2 · pc_on_boot_base_s 14815.2 (= 재부팅 전 pc_on_s) · pc_on_s 15106.3 · 사슬 4 행 · 문제 0. Windows 의 부팅 판정(HKCU 휘발성 키 · 사용자 실행)이 실제 재부팅을 처음 거쳤다. 서비스 실행(HKLM)과 「종료 → 켜기」(빠른 시작)는 미확인.
