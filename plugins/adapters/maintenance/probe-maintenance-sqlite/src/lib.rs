@@ -12,7 +12,9 @@
 //! - the **report chain**: every report the robot sends, and every replacement or
 //!   baseline, as a row naming the hash of the one before it
 //!   ([`SqliteStore::append_chain`]). Rows are never deleted: a reader that missed
-//!   some asks for them later ([`SqliteStore::chain_after`]);
+//!   some asks for them later ([`SqliteStore::chain_after`]). Each row also
+//!   carries its chain's identity, picked when the chain starts and taken from
+//!   the copy by a restore;
 //! - a record of each **charge** ([`MaintenanceStore::save_charge`]), the newest
 //!   ones up to the number the robot keeps;
 //! - the host boot the computer's time-on base belongs to ([`PcBoot`]), written in
@@ -44,8 +46,9 @@ use sha2::{Digest, Sha256};
 
 /// The schema this build writes: 2 added the charge records, 3 the boot the
 /// time-on base belongs to, 4 the request ids of the commands that wrote chain rows,
-/// 5 the shape of each such command, 6 the rows of a fresh chain a restore set aside.
-const SCHEMA_VERSION: i64 = 6;
+/// 5 the shape of each such command, 6 the rows of a fresh chain a restore set aside,
+/// 7 the identity of the chain each row belongs to.
+const SCHEMA_VERSION: i64 = 7;
 
 /// The lowest version able to read what this build writes. Raised only by a change
 /// an older reader would misread; an added table or column leaves it.
@@ -87,7 +90,8 @@ CREATE TABLE IF NOT EXISTS chain (
     prev_hash BLOB    NOT NULL,
     hash      BLOB    NOT NULL,
     body      BLOB    NOT NULL,
-    at_ms     INTEGER NOT NULL
+    at_ms     INTEGER NOT NULL,
+    chain_id  BLOB
 );
 CREATE TABLE IF NOT EXISTS part (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -144,7 +148,8 @@ CREATE TABLE IF NOT EXISTS chain_before_restore (
     hash         BLOB    NOT NULL,
     body         BLOB    NOT NULL,
     at_ms        INTEGER NOT NULL,
-    restored_seq INTEGER NOT NULL
+    restored_seq INTEGER NOT NULL,
+    chain_id     BLOB
 );";
 
 /// A [`MaintenanceStore`] backed by an embedded `SQLite` database.
@@ -211,6 +216,7 @@ impl SqliteStore {
         }
         tx.execute_batch(SCHEMA).map_err(store_err)?;
         add_command_shape(&tx)?;
+        add_chain_id(&tx)?;
         for (key, value) in [
             ("schema_version", version.max(SCHEMA_VERSION)),
             ("min_reader", min_reader.max(MIN_READER)),
@@ -421,11 +427,12 @@ impl SqliteStore {
             let link = ChainLink {
                 seq: from.seq + 1,
                 prev_hash: from.hash,
+                chain_id: from.chain_id.unwrap_or_else(new_chain_id),
             };
             tx.execute(
                 "INSERT INTO chain_before_restore \
-                   (seq, kind, prev_hash, hash, body, at_ms, restored_seq) \
-                 SELECT seq, kind, prev_hash, hash, body, at_ms, ?1 FROM chain",
+                   (seq, kind, prev_hash, hash, body, at_ms, restored_seq, chain_id) \
+                 SELECT seq, kind, prev_hash, hash, body, at_ms, ?1, chain_id FROM chain",
                 [i64_from_u64(link.seq)],
             )
             .map_err(store_err)?;
@@ -549,7 +556,10 @@ fn append_row(
 /// named by other tables and cannot be set aside), and `from` must not be of the
 /// store's own chain, which would count it twice: neither its row nor its chain's
 /// row 1 may be the store's, and without that row 1 a disk cloned from the
-/// copy's chain before the copy's row cannot be told from a fresh start. A store that has reported its
+/// copy's chain before the copy's row cannot be told from a fresh start. The
+/// copy's chain identity tells it first, when known: a store holding a row of
+/// that chain is a copy of it, and a store whose own row 1 carries another began
+/// its own, row 1 hash or not. A store that has reported its
 /// own counts is still a fresh start: a new controller reports seconds after it
 /// starts, and its counts are added to the copy, not lost. See ADR-091.
 fn restore_refusal(
@@ -592,6 +602,32 @@ fn restore_refusal(
             from.seq
         )));
     }
+    if let Some(id) = from.chain_id {
+        let held: bool = tx
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM chain WHERE chain_id = ?1)",
+                [id.as_slice()],
+                |r| r.get(0),
+            )
+            .map_err(store_err)?;
+        if held {
+            return Ok(Some(
+                "the copy is of the chain this store holds: a copy of that chain, \
+                 not a fresh start"
+                    .into(),
+            ));
+        }
+        // A row 1 carrying an identity began this store's own chain after stores
+        // knew identities, so another identity is another chain. A chain begun
+        // before had its identity picked later, as a disk cloned from it did too.
+        let first_id: Option<Option<Vec<u8>>> = tx
+            .query_row("SELECT chain_id FROM chain WHERE seq = 1", [], |r| r.get(0))
+            .optional()
+            .map_err(store_err)?;
+        if first_id.flatten().is_some() {
+            return Ok(None);
+        }
+    }
     let Some(first_hash) = from.first_hash else {
         return Ok(Some(
             "the copy names no row 1 of its chain: whether this store began as that chain \
@@ -625,8 +661,8 @@ fn insert_row(
     let body = body(link);
     let hash: [u8; 32] = Sha256::digest(&body).into();
     tx.execute(
-        "INSERT INTO chain (seq, kind, prev_hash, hash, body, at_ms) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        "INSERT INTO chain (seq, kind, prev_hash, hash, body, at_ms, chain_id) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![
             i64_from_u64(link.seq),
             kind,
@@ -634,6 +670,7 @@ fn insert_row(
             hash.as_slice(),
             body,
             i64_from_u64(at_ms),
+            link.chain_id.as_slice(),
         ],
     )
     .map_err(store_err)?;
@@ -663,6 +700,51 @@ fn add_command_shape(tx: &Transaction<'_>) -> Result<(), MaintenanceError> {
             .map_err(store_err)?;
     }
     Ok(())
+}
+
+/// Gives the chain tables made before schema 7 the `chain_id` column: rows kept
+/// before it carry no identity, and their bodies are never written again, so their
+/// hashes still hold.
+fn add_chain_id(tx: &Transaction<'_>) -> Result<(), MaintenanceError> {
+    for table in ["chain", "chain_before_restore"] {
+        let has: bool = tx
+            .query_row(
+                &format!(
+                    "SELECT COUNT(*) > 0 FROM pragma_table_info('{table}') WHERE name = 'chain_id'"
+                ),
+                [],
+                |r| r.get(0),
+            )
+            .map_err(store_err)?;
+        if !has {
+            tx.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN chain_id BLOB"))
+                .map_err(store_err)?;
+        }
+    }
+    Ok(())
+}
+
+/// The identity of the chain the next row goes on: that of the newest row that
+/// carries one. None does in a fresh store, in a store whose rows were all kept
+/// before identities, and after a restore an older build carried out; a new one
+/// is picked then, which the row written now records. A restore moves the rows of
+/// the chain before it aside, so they are never read here.
+fn live_chain_id(tx: &Transaction<'_>) -> Result<[u8; 16], MaintenanceError> {
+    let newest: Option<Vec<u8>> = tx
+        .query_row(
+            "SELECT chain_id FROM chain WHERE chain_id IS NOT NULL ORDER BY seq DESC LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(store_err)?;
+    Ok(newest
+        .and_then(|id| <[u8; 16]>::try_from(id.as_slice()).ok())
+        .unwrap_or_else(new_chain_id))
+}
+
+fn new_chain_id() -> [u8; 16] {
+    *uuid::Uuid::new_v4().as_bytes()
 }
 
 /// Keeps `command`'s request id with the rows it made, up to `seq`, inside `tx`.
@@ -696,12 +778,13 @@ fn append(
     let link = ChainLink {
         seq: head.map_or(1, |h| h.seq + 1),
         prev_hash: head.map_or([0; 32], |h| h.hash),
+        chain_id: live_chain_id(tx)?,
     };
     let body = body(link);
     let hash: [u8; 32] = Sha256::digest(&body).into();
     tx.execute(
-        "INSERT INTO chain (seq, kind, prev_hash, hash, body, at_ms) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        "INSERT INTO chain (seq, kind, prev_hash, hash, body, at_ms, chain_id) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![
             i64_from_u64(link.seq),
             kind,
@@ -709,6 +792,7 @@ fn append(
             hash.as_slice(),
             body,
             i64_from_u64(at_ms),
+            link.chain_id.as_slice(),
         ],
     )
     .map_err(store_err)?;

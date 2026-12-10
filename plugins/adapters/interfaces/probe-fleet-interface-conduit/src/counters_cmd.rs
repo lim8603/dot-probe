@@ -52,10 +52,14 @@ pub fn counters_command_to_pb(request_id: &str, command: &CountersCommand) -> pb
             pb::counters_command::Command::SetBaseline(pb::SetBaseline {})
         }
         CountersCommand::Restore {
-            head, first_hash, ..
+            head,
+            first_hash,
+            chain_id,
+            ..
         } => pb::counters_command::Command::Restore(pb::RestoreCounters {
             head: Some(chain_row_to_pb(head)),
             first_hash: first_hash.clone(),
+            chain_id: chain_id.clone(),
         }),
     };
     pb::CountersCommand {
@@ -88,6 +92,7 @@ pub fn counters_command_from_pb(msg: &pb::CountersCommand) -> Option<CountersCom
             request_id: msg.request_id.clone(),
             head: chain_row_from_pb(Uuid::nil(), restore.head.as_ref()?),
             first_hash: restore.first_hash.clone(),
+            chain_id: restore.chain_id.clone(),
         }),
     }
 }

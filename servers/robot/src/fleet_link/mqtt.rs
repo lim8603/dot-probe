@@ -826,12 +826,16 @@ impl Seat {
             }
             Some(CountersCommand::SetBaseline { .. }) => ChainWrite::SetBaseline,
             Some(CountersCommand::Restore {
-                head, first_hash, ..
+                head,
+                first_hash,
+                chain_id,
+                ..
             }) => ChainWrite::Restore(RestoreCopy {
                 seq: head.seq,
                 body: head.body,
                 hash: head.hash,
                 first_hash,
+                chain_id,
             }),
             Some(CountersCommand::ChainAfter { seq, limit }) => {
                 return match store.chain_after(seq, chain_fetch_limit(limit)).await {

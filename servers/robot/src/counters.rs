@@ -266,13 +266,15 @@ pub enum ChainWrite {
 }
 
 /// The robot's copy a restore gives: the last row the Solution holds of its chain
-/// before this controller, and that chain's row 1 hash when held.
+/// before this controller, that chain's row 1 hash when held, and that chain's
+/// identity as the Solution knows it (empty when it does not).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RestoreCopy {
     pub seq: u64,
     pub body: Vec<u8>,
     pub hash: Vec<u8>,
     pub first_hash: Option<Vec<u8>>,
+    pub chain_id: String,
 }
 
 impl ChainWrite {
@@ -326,6 +328,9 @@ impl RestoreCopy {
                 .map_err(|_| format!("the copy's first hash is {} bytes, not 32", first.len()))?;
             from = from.first_hash(first);
         }
+        if let Some(id) = copy_chain_id(&self.chain_id, &body.chain_id)? {
+            from = from.chain_id(id);
+        }
         let values = |values: &[pb::CounterValue]| {
             values
                 .iter()
@@ -338,6 +343,37 @@ impl RestoreCopy {
             .map(|p| PartCounters::new(PartKey::new(&p.name, p.serial.clone()), values(&p.values)))
             .collect();
         Ok((CounterSnapshot::new(values(&body.robot), parts, 0), from))
+    }
+}
+
+/// The identity of the chain a copy is a row of: the one the asker `named`, else
+/// the one the copy's `body` carries; `None` when neither does. The row a copy
+/// gives may have been written by a build that carried none after the chain had
+/// one, which only the asker then knows.
+///
+/// # Errors
+/// Either is not a UUID, or both are given and differ: the copy is not a row of
+/// the chain named.
+fn copy_chain_id(named: &str, body: &str) -> Result<Option<[u8; 16]>, String> {
+    let parse = |id: &str, whose: &str| {
+        uuid::Uuid::parse_str(id)
+            .map(|id| *id.as_bytes())
+            .map_err(|e| format!("{whose} chain identity `{id}` is not a UUID: {e}"))
+    };
+    match (named.is_empty(), body.is_empty()) {
+        (true, true) => Ok(None),
+        (false, true) => parse(named, "the named").map(Some),
+        (true, false) => parse(body, "the copy's").map(Some),
+        (false, false) => {
+            let (named_id, body_id) = (parse(named, "the named")?, parse(body, "the copy's")?);
+            if named_id == body_id {
+                Ok(Some(named_id))
+            } else {
+                Err(format!(
+                    "the copy is a row of chain {body}, not of the chain {named} named"
+                ))
+            }
+        }
     }
 }
 
@@ -1233,6 +1269,7 @@ fn command_body(
             })
             .collect(),
         request_id,
+        chain_id: uuid::Uuid::from_bytes(link.chain_id).to_string(),
     }
     .encode_to_vec()
 }
@@ -1987,6 +2024,7 @@ mod tests {
                 })
                 .collect(),
             request_id: String::new(),
+            chain_id: String::new(),
         }
         .encode_to_vec();
         let hash = sha2::Sha256::digest(&body).to_vec();
@@ -1996,6 +2034,7 @@ mod tests {
             hash,
             // Another chain's row 1: the copy's chain is not the store's.
             first_hash: Some(vec![1; 32]),
+            chain_id: String::new(),
         }
     }
 
@@ -2091,6 +2130,7 @@ mod tests {
                 body: own.body.clone(),
                 hash: own.hash.to_vec(),
                 first_hash: Some(vec![1; 32]),
+                chain_id: String::new(),
             },
             began_as_ours,
             lineage_unknown,
@@ -2140,5 +2180,49 @@ mod tests {
         assert_eq!(rows(&store).await.len(), 1);
         writer.join().await;
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A row's body carries the identity of the chain its link goes on, as text.
+    #[test]
+    fn a_row_body_carries_its_chains_identity() {
+        let id = uuid::Uuid::from_u128(0x5a5a);
+        let link = ChainLink {
+            seq: 3,
+            prev_hash: [2; 32],
+            chain_id: *id.as_bytes(),
+        };
+        let body = pb::CountersBody::decode(
+            body(BRAKE_ROBOT, link, &CounterSnapshot::new(vec![], vec![], 1)).as_slice(),
+        )
+        .unwrap();
+        assert_eq!(body.chain_id, id.to_string());
+    }
+
+    /// A restore goes on under the identity the asker names, else the one the
+    /// copy's body carries; the two differing, or one not a UUID, refuse the copy.
+    #[test]
+    fn a_copy_is_named_by_the_asker_then_by_its_body() {
+        let (a, b) = (uuid::Uuid::from_u128(1), uuid::Uuid::from_u128(2));
+        let (a_text, b_text) = (a.to_string(), b.to_string());
+        assert_eq!(copy_chain_id("", ""), Ok(None));
+        assert_eq!(copy_chain_id(&a_text, ""), Ok(Some(*a.as_bytes())));
+        assert_eq!(copy_chain_id("", &b_text), Ok(Some(*b.as_bytes())));
+        assert_eq!(copy_chain_id(&a_text, &a_text), Ok(Some(*a.as_bytes())));
+        assert!(copy_chain_id(&a_text, &b_text).is_err());
+        assert!(copy_chain_id("not a uuid", "").is_err());
+    }
+
+    /// The copy's identity reaches the store: named by the asker over a body that
+    /// carries none, as a row an older build wrote after the chain had one.
+    #[test]
+    fn a_restore_names_the_store_the_copys_identity() {
+        let robot = uuid::Uuid::from_u128(7);
+        let mut copy = copy_row(robot, 40, &[("server_starts", 5.0)], &[]);
+        let named = uuid::Uuid::from_u128(0x5a);
+        copy.chain_id = named.to_string();
+        let (_, from) = copy.read(robot).unwrap();
+        assert_eq!(from.chain_id, Some(*named.as_bytes()));
+        copy.chain_id = String::new();
+        assert_eq!(copy.read(robot).unwrap().1.chain_id, None);
     }
 }

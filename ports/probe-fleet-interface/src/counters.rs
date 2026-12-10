@@ -80,13 +80,15 @@ pub enum CountersCommand {
     SetBaseline { request_id: String },
     /// The robot's counters as kept elsewhere before this controller: `head` is
     /// the last row the Solution holds of the robot's chain before it, and
-    /// `first_hash` that chain's row 1 hash when held. A store whose own chain is
-    /// only its own start adds the copy to what it counted and goes on from
+    /// `first_hash` that chain's row 1 hash when held, `chain_id` that chain's
+    /// identity when the asker knows it (empty when not). A store whose own chain
+    /// is only its own start adds the copy to what it counted and goes on from
     /// `head`. Carried out once per `request_id`, as [`Self::ReplacePart`] is.
     Restore {
         request_id: String,
         head: RobotCounters,
         first_hash: Option<Vec<u8>>,
+        chain_id: String,
     },
 }
 

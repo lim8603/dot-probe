@@ -2806,6 +2806,7 @@ fn writes_over_the_link(
         pb::RestoreCounters {
             head: Some(reply.rows[0].clone()),
             first_hash: None,
+            chain_id: String::new(),
         },
     ));
     let reply = ask_counters(runtime, fleet, hearing, robot_id, restore);

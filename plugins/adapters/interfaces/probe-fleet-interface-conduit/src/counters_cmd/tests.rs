@@ -51,6 +51,7 @@ fn a_command_survives_the_wire() {
                 hash: vec![4; 32],
             },
             first_hash: Some(vec![1; 32]),
+            chain_id: "0b5e6f7a-1c2d-4e3f-8a9b-0c1d2e3f4a5b".to_owned(),
         },
         CountersCommand::SetBaseline {
             request_id: "r-1".to_owned(),
