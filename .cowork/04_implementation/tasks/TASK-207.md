@@ -400,3 +400,12 @@ message RestoreCounters {
 **Pulse 몫 · Forge 몫** — Pulse = conduit 잎(`restore = 5` · `RestoreCounters` · `RESTORED = 4` 행 종류) · 포트(`CountersCommand::Restore` · 기능 이름) · `MaintenanceStore::restore_counters`(기본 `Unsupported` · SQLite 구현 · 스키마 6) · conduit 변환 · 로봇 기록기 경로(S10 의 `Turn::Write`) · 시험. Forge = 관제 중계 · Solution API(사본 머리 · `first_hash` 고르기 = Solution 이 가진 **옛 사슬 머리** · 새 PC 의 `chain_restarted` 행이 아니다) · 감사 · `judge`(`restored` = 보고 규칙 + 자기가 보낸 복구인지 · 복구 뒤 사슬 상태) · 「제어기 교체로 보임 · 복구 대기」 알람과 버튼 · `fleet.proto`. `servers/fleet/src/fleet_core/` 는 건드리지 않는다.
 
 **Forge 에게 묻는 것 — 하나**: (c) 관문을 D5 원문(`began_unreported` = 보고 전에만)이 아니라 「자기 사슬이 자기 시작뿐 + 계보 검사 + 더하기」로 넓히는 것. 권고 = 넓힌다(원문은 새 PC 가 기동 몇 초 만에 첫 보고를 내 창이 닫히고, 재기동으로도 닫혀 복구를 영영 못 하는 덫이다). ADR 문구를 바꾸는 것이라 Master 확인이 필요한지는 Forge 가 정한다.
+
+**Forge 확인 · Master 결정 (#549)** — (a) (b) (d) (e) (f) 그대로. (c) 관문 넓힘 = Master 「응 권고대로 넓혀서 진행해」 → ADR-091 Amendment 2. 포트 = `CountersCommand::Restore { request_id, head: RobotCounters, first_hash: Option<Vec<u8>> }` · 행 kind 문자열 = `restored`(Solution 이 그 이름으로 본다). 관제 · Solution = `fleet.proto` `RestoreRobotCounters` rpc(Forge 몫).
+
+**로봇 쪽 구현 (Pulse #550 · `pulse/task207-s11-restore`)** — 초안과 달라진 것과 정한 것만.
+- 저장소 포트 `MaintenanceStore::restore_counters(from: RestoredFrom, counters, command, body)` · 오류 변형 `MaintenanceError::Refused`(저장소가 거절 = 다시 보내도 같다). 거절 검사(`restore_refusal`) · 값 커밋 · 새 PC 행 옮기기 · `restored` 행 · `command` 행 = SQLite 트랜잭션 하나. 옮긴 행의 `restored_seq` 는 외래 키를 두지 않는다(옮기기 → 지우기 → 복구 행 순서라 · 새 PC 행의 seq 가 복구 행 seq 와 겹칠 수 있다).
+- 더한 값은 로봇이 만든다(기록기 차례 = 저장소에 쓰는 것이 기록기 하나뿐이라 커밋 → 읽기 → 더하기 사이에 끼어드는 쓰기가 없다) · 저장소는 그 값을 `commit`(이름마다 `max` · 시리얼 없는 부품에 시리얼을 채움)으로 넣는다. 장부에는 같은 규칙으로 사본을 더한다(`add_copy`).
+- 사본 확인(로봇) = hash 32 바이트 · `sha256(body)` · 본문이 읽힘 · 본문 seq · 본문 `robot_id` = 자기. 저장소 확인 = 옮긴 행이 있음(복구된 적 있음) · `report` 아닌 행 · 사본 hash 가 자기 사슬에 있음 · `first_hash` = 자기 seq 1 hash.
+- 명령 모양(리뷰 002 R3) = `restore <seq> <hash hex>`.
+- 시험 = 로봇 카운터 3(더하기 · 기준값 · 부품 짝 · 옮김 · 다음 보고가 복구 행에 이어짐 / 거절 다섯 / 한 번만) · SQLite 1(옮긴 행 · 값 · 두 번째 거절) · 링크(기능 넷 · 명령 받은 사슬의 복구 = REFUSED) · conduit 왕복. **빨간 단계 대신 변이 다섯**(구현을 시험보다 먼저 씀): 저장소 거절 끄기 · 기준값 규칙 빼기 · hash 검사 끄기 · 옮기지 않기 · 로봇 id 검사 끄기 → 모두 시험이 잡음.

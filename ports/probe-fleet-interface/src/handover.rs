@@ -215,6 +215,8 @@ pub mod features {
     pub const COUNTERS_REPLACE_PART: &str = "counters.replace_part";
     /// It answers [`CountersCommand::SetBaseline`](crate::CountersCommand::SetBaseline).
     pub const COUNTERS_SET_BASELINE: &str = "counters.set_baseline";
+    /// It answers [`CountersCommand::Restore`](crate::CountersCommand::Restore).
+    pub const COUNTERS_RESTORE: &str = "counters.restore";
 }
 
 impl RobotAnnounce {

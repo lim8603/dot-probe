@@ -51,6 +51,12 @@ pub fn counters_command_to_pb(request_id: &str, command: &CountersCommand) -> pb
         CountersCommand::SetBaseline { .. } => {
             pb::counters_command::Command::SetBaseline(pb::SetBaseline {})
         }
+        CountersCommand::Restore {
+            head, first_hash, ..
+        } => pb::counters_command::Command::Restore(pb::RestoreCounters {
+            head: Some(chain_row_to_pb(head)),
+            first_hash: first_hash.clone(),
+        }),
     };
     pb::CountersCommand {
         request_id: request_id.to_owned(),
@@ -75,6 +81,13 @@ pub fn counters_command_from_pb(msg: &pb::CountersCommand) -> Option<CountersCom
         }),
         pb::counters_command::Command::SetBaseline(_) => Some(CountersCommand::SetBaseline {
             request_id: msg.request_id.clone(),
+        }),
+        // The command names no robot: the head is taken as the nil robot's, and the
+        // robot carrying it out checks the robot its body names.
+        pb::counters_command::Command::Restore(restore) => Some(CountersCommand::Restore {
+            request_id: msg.request_id.clone(),
+            head: chain_row_from_pb(Uuid::nil(), restore.head.as_ref()?),
+            first_hash: restore.first_hash.clone(),
         }),
     }
 }
@@ -110,11 +123,30 @@ pub fn counters_answer_from_pb(robot_id: Uuid, msg: &pb::CountersReply) -> Count
 
 /// One row of a robot's report chain as the port carries it, its body and hash
 /// as they came.
+/// One row of a robot's report chain as conduit carries it, its body and hash as
+/// they came: what a restore sends back to a robot.
+fn chain_row_to_pb(row: &RobotCounters) -> pb::CounterChainRow {
+    let kind = match row.kind {
+        CounterRowKind::Report => pb::CounterRowKind::Report.into(),
+        CounterRowKind::PartReplaced => pb::CounterRowKind::PartReplaced.into(),
+        CounterRowKind::Baseline => pb::CounterRowKind::Baseline.into(),
+        CounterRowKind::Restored => pb::CounterRowKind::Restored.into(),
+        CounterRowKind::Other(n) => n,
+    };
+    pb::CounterChainRow {
+        seq: row.seq,
+        kind,
+        body: row.body.clone(),
+        hash: row.hash.clone(),
+    }
+}
+
 pub(crate) fn chain_row_from_pb(robot_id: Uuid, row: &pb::CounterChainRow) -> RobotCounters {
     let kind = match pb::CounterRowKind::try_from(row.kind) {
         Ok(pb::CounterRowKind::Report) => CounterRowKind::Report,
         Ok(pb::CounterRowKind::PartReplaced) => CounterRowKind::PartReplaced,
         Ok(pb::CounterRowKind::Baseline) => CounterRowKind::Baseline,
+        Ok(pb::CounterRowKind::Restored) => CounterRowKind::Restored,
         Ok(pb::CounterRowKind::Unspecified) | Err(_) => CounterRowKind::Other(row.kind),
     };
     RobotCounters {
@@ -249,9 +281,11 @@ pub(crate) fn answer_from_rows(
                 .collect();
             chain_reply(request_id, fetched, limit)
         }
-        Some(CountersCommand::ReplacePart { .. } | CountersCommand::SetBaseline { .. }) => {
-            unsupported_reply(request_id, "this robot writes no rows to its chain")
-        }
+        Some(
+            CountersCommand::ReplacePart { .. }
+            | CountersCommand::SetBaseline { .. }
+            | CountersCommand::Restore { .. },
+        ) => unsupported_reply(request_id, "this robot writes no rows to its chain"),
         None => unsupported_reply(request_id, "unknown counters command"),
     }
 }

@@ -40,6 +40,18 @@ fn a_command_survives_the_wire() {
             name: "brake".to_owned(),
             serial: None,
         },
+        CountersCommand::Restore {
+            request_id: "r-1".to_owned(),
+            // The robot a restore is read for: the command names none.
+            head: RobotCounters {
+                robot_id: Uuid::nil(),
+                seq: 40,
+                kind: CounterRowKind::Report,
+                body: b"body 40".to_vec(),
+                hash: vec![4; 32],
+            },
+            first_hash: Some(vec![1; 32]),
+        },
         CountersCommand::SetBaseline {
             request_id: "r-1".to_owned(),
         },
