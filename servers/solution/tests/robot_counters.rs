@@ -968,3 +968,272 @@ async fn a_replaced_controller_is_restored_from_the_newest_row_held() {
     assert_eq!(none.status, StatusCode::CONFLICT, "{}", none.body);
     assert_eq!(none.body["reason_code"], "robot_counters_no_copy");
 }
+
+/// A robot whose chain held rows 1 to 3 and whose new controller's own row 1
+/// was refused as a restart.
+async fn restarted_robot(
+    fx: &Fixture,
+) -> (
+    Uuid,
+    common::stand_in_fleet::StandIn,
+    String,
+    [pb::RobotCountersRow; 3],
+) {
+    let (robot, _) = seed_robot(fx).await;
+    let (fleet, url) = common::stand_in_fleet::spawn_fleet().await;
+    running_solution_holding(fx, robot, &url).await;
+    let first = chain_row(robot, 1, &[0; 32], 100.0, 7.0);
+    let second = chain_row(robot, 2, &first.hash, 100.5, 8.0);
+    let third = chain_row(robot, 3, &second.hash, 101.0, 9.0);
+    fleet.hold_counters(vec![first.clone(), second.clone(), third.clone()]);
+    assert_eq!(pull_fleet(&fx.pool, &url, &[robot]).await, Ok(3));
+    fleet.hold_counters(vec![chain_row(robot, 1, &[0; 32], 0.5, 0.0)]);
+    pull_fleet(&fx.pool, &url, &[robot]).await.expect("pulled");
+    assert_eq!(counters_of(fx, robot).await["restorable"], true);
+    (robot, fleet, url, [first, second, third])
+}
+
+/// Rows of the new controller's chain that come after its restart, whether
+/// past a gap or right after the row held, are its own chain's, not the one
+/// held: they leave the held head where it was, so a restore still goes on
+/// from the chain before.
+#[tokio::test]
+async fn rows_after_a_restart_leave_the_head_on_the_chain_before() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, fleet, url, [first, _, third]) = restarted_robot(&fx).await;
+    let new_first = chain_row(robot, 1, &[0; 32], 0.5, 0.0);
+    let new_second = chain_row(robot, 2, &new_first.hash, 0.6, 0.0);
+    let new_third = chain_row(robot, 3, &new_second.hash, 0.7, 0.0);
+    let new_fourth = chain_row(robot, 4, &new_third.hash, 0.8, 0.0);
+    let new_fifth = chain_row(robot, 5, &new_fourth.hash, 0.9, 0.0);
+    fleet.hold_counters(vec![new_fifth]);
+    pull_fleet(&fx.pool, &url, &[robot]).await.expect("pulled");
+    fleet.hold_counters(vec![new_fourth]);
+    pull_fleet(&fx.pool, &url, &[robot]).await.expect("pulled");
+    let body = counters_of(&fx, robot).await;
+    assert_eq!(body["reported"]["seq"], 3, "{body}");
+    assert_eq!(body["mismatch_reason"], "chain_restarted");
+    assert_eq!(body["restorable"], true);
+
+    let manager = role_token(&fx, "counters-restart-head-manager", "Manager").await;
+    let request_id = Uuid::new_v4();
+    let restored = made_row(robot, 4, &third.hash, "restored", None, request_id);
+    fleet.hold_write_answer(write_answer(pb::RobotCountersOutcome::Done, vec![restored]));
+    let reply = post_as(
+        &fx,
+        &manager,
+        &format!("/api/v1/robot-instances/{robot}/counters/restore"),
+        json!({ "request_id": request_id }),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+    assert_eq!(
+        fleet.writes().last().and_then(|w| w.restore_from.clone()),
+        Some((3, third.hash.clone(), Some(first.hash.clone()))),
+        "the copy is the chain before's newest row"
+    );
+    assert_eq!(reply.body["chain"], "verified", "{}", reply.body);
+}
+
+/// Without the held chain's first row, a robot cannot tell a copy from a row
+/// of its own cloned disk: no restore is asked and none is offered.
+#[tokio::test]
+async fn no_restore_is_asked_without_the_chain_s_first_row() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, _) = seed_robot(&fx).await;
+    let (fleet, url) = common::stand_in_fleet::spawn_fleet().await;
+    running_solution_holding(&fx, robot, &url).await;
+    let first = chain_row(robot, 1, &[0; 32], 100.0, 7.0);
+    let second = chain_row(robot, 2, &first.hash, 100.5, 8.0);
+    let third = chain_row(robot, 3, &second.hash, 101.0, 9.0);
+    fleet.hold_counters(vec![third]);
+    pull_fleet(&fx.pool, &url, &[robot]).await.expect("pulled");
+    fleet.hold_counters(vec![chain_row(robot, 1, &[0; 32], 0.5, 0.0)]);
+    pull_fleet(&fx.pool, &url, &[robot]).await.expect("pulled");
+    let body = counters_of(&fx, robot).await;
+    assert_eq!(body["mismatch_reason"], "chain_restarted", "{body}");
+    assert_eq!(body["restorable"], false, "{body}");
+
+    let manager = role_token(&fx, "counters-no-first-manager", "Manager").await;
+    let writes_before = fleet.writes().len();
+    let reply = post_as(
+        &fx,
+        &manager,
+        &format!("/api/v1/robot-instances/{robot}/counters/restore"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::CONFLICT, "{}", reply.body);
+    assert_eq!(reply.body["reason_code"], "robot_counters_no_first_row");
+    assert_eq!(
+        fleet.writes().len(),
+        writes_before,
+        "the robot is not asked"
+    );
+}
+
+/// A restore joins the new controller to the chain before, which clears the
+/// restart, but not a mismatch of another kind found after it: that one
+/// stays, and is what the chain now reads as.
+#[tokio::test]
+async fn a_restore_leaves_another_mismatch_found_after_the_restart() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, fleet, url, [_, _, third]) = restarted_robot(&fx).await;
+    // A late row of the chain before: it follows row 3 but counts less.
+    let decreased = chain_row(robot, 4, &third.hash, 90.0, 9.0);
+    fleet.hold_counters(vec![decreased]);
+    pull_fleet(&fx.pool, &url, &[robot]).await.expect("pulled");
+
+    let manager = role_token(&fx, "counters-other-mismatch-manager", "Manager").await;
+    let request_id = Uuid::new_v4();
+    let restored = made_row(robot, 4, &third.hash, "restored", None, request_id);
+    fleet.hold_write_answer(write_answer(pb::RobotCountersOutcome::Done, vec![restored]));
+    let reply = post_as(
+        &fx,
+        &manager,
+        &format!("/api/v1/robot-instances/{robot}/counters/restore"),
+        json!({ "request_id": request_id }),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+    assert_eq!(reply.body["chain"], "mismatch", "{}", reply.body);
+    assert_eq!(reply.body["mismatch_reason"], "decreased");
+    assert_eq!(reply.body["restorable"], false);
+    assert!(
+        rows_kept(&fx, robot)
+            .await
+            .iter()
+            .any(|(_, _, reason)| reason.as_deref() == Some("decreased")),
+        "the evidence stays"
+    );
+}
+
+/// A restore answer is trusted only when its row goes on from the copy sent:
+/// one of the right request and kind that does not leaves the chain as it was.
+#[tokio::test]
+async fn a_restore_answer_that_does_not_go_on_from_the_copy_is_refused() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, fleet, _, [_, second, _]) = restarted_robot(&fx).await;
+    let manager = role_token(&fx, "counters-restore-answer-manager", "Manager").await;
+    let request_id = Uuid::new_v4();
+    let elsewhere = made_row(robot, 6, &second.hash, "restored", None, request_id);
+    fleet.hold_write_answer(write_answer(
+        pb::RobotCountersOutcome::Done,
+        vec![elsewhere],
+    ));
+    let reply = post_as(
+        &fx,
+        &manager,
+        &format!("/api/v1/robot-instances/{robot}/counters/restore"),
+        json!({ "request_id": request_id }),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::CONFLICT, "{}", reply.body);
+    assert_eq!(reply.body["reason_code"], "robot_counters_answer_mismatch");
+    let body = counters_of(&fx, robot).await;
+    assert_eq!(body["chain"], "mismatch");
+    assert_eq!(body["mismatch_reason"], "chain_restarted");
+    assert_eq!(body["reported"]["seq"], 3);
+}
+
+/// A restore whose answer was lost, its row taken in by a pull first, is
+/// settled by that pull, and a retry under the same id sends the same copy
+/// again and is answered as done, recorded once.
+#[tokio::test]
+async fn a_restore_retried_after_a_pull_took_its_row_is_done_once() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, fleet, url, [first, _, third]) = restarted_robot(&fx).await;
+    let manager = role_token(&fx, "counters-restore-retry-manager", "Manager").await;
+    let uri = format!("/api/v1/robot-instances/{robot}/counters/restore");
+    let request_id = Uuid::new_v4();
+    fleet.hold_write_answer(write_answer(pb::RobotCountersOutcome::Failed, Vec::new()));
+    let lost = post_as(&fx, &manager, &uri, json!({ "request_id": request_id })).await;
+    assert_eq!(lost.status, StatusCode::CONFLICT, "{}", lost.body);
+
+    // The robot did restore; a pull takes the row in before the retry.
+    let restored = made_row(robot, 4, &third.hash, "restored", None, request_id);
+    fleet.hold_counters(vec![restored.clone()]);
+    pull_fleet(&fx.pool, &url, &[robot]).await.expect("pulled");
+    fill_gap(&fx.pool, &url, robot).await.expect("settled");
+    let pulled = counters_of(&fx, robot).await;
+    assert_eq!(pulled["chain"], "verified", "{pulled}");
+    assert_eq!(pulled["restorable"], false);
+
+    fleet.hold_write_answer(write_answer(pb::RobotCountersOutcome::Done, vec![restored]));
+    let retry = post_as(&fx, &manager, &uri, json!({ "request_id": request_id })).await;
+    assert_eq!(retry.status, StatusCode::OK, "{}", retry.body);
+    assert_eq!(retry.body["chain"], "verified");
+    assert_eq!(
+        fleet.writes().last().and_then(|w| w.restore_from.clone()),
+        Some((3, third.hash.clone(), Some(first.hash.clone()))),
+        "the copy first sent"
+    );
+    assert_eq!(audits_of(&fx, request_id).await.len(), 1);
+}
+
+/// A write recorded by an earlier version, whose record also kept the rows the
+/// robot answered with, is still the same write when retried under its id; an
+/// id used for another part is still refused.
+#[tokio::test]
+async fn a_write_recorded_by_an_earlier_version_is_the_same_write_when_retried() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, _) = seed_robot(&fx).await;
+    let (fleet, url) = common::stand_in_fleet::spawn_fleet().await;
+    running_solution_holding(&fx, robot, &url).await;
+    let first = chain_row(robot, 1, &[0; 32], 100.0, 7.0);
+    fleet.hold_counters(vec![first.clone()]);
+    assert_eq!(pull_fleet(&fx.pool, &url, &[robot]).await, Ok(1));
+    let manager = role_token(&fx, "counters-earlier-manager", "Manager").await;
+    let asker = user_id_of(&fx, &manager).await;
+    let request_id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO audit_log (user_id, action, target_type, target_id, detail)
+         VALUES ($1, 'robot_counters.replace_part', 'robot_instance', $2, $3)",
+    )
+    .bind(asker)
+    .bind(robot)
+    .bind(json!({
+        "part": "lift", "serial": null, "request_id": request_id.to_string(), "rows": [2]
+    }))
+    .execute(&fx.pool)
+    .await
+    .expect("an earlier version's record");
+
+    let uri = format!("/api/v1/robot-instances/{robot}/counters/part-replacements");
+    let replaced = made_row(robot, 2, &first.hash, "part_replaced", None, request_id);
+    fleet.hold_write_answer(write_answer(pb::RobotCountersOutcome::Done, vec![replaced]));
+    let reply = post_as(
+        &fx,
+        &manager,
+        &uri,
+        json!({ "part": "lift", "request_id": request_id }),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+    assert_eq!(audits_of(&fx, request_id).await.len(), 1);
+    let other = post_as(
+        &fx,
+        &manager,
+        &uri,
+        json!({ "part": "brake", "request_id": request_id }),
+    )
+    .await;
+    assert_eq!(
+        other.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{}",
+        other.body
+    );
+}

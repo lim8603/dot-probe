@@ -3823,7 +3823,7 @@
           },
           "restorable": {
             "type": "boolean",
-            "description": "Whether the chain is a mismatch only because a new chain began from row\n1 after the one held: what a replaced controller looks like, waiting\nfor its counters to be restored."
+            "description": "Whether the chain is a mismatch only because a new chain began from row\n1 after the one held: what a replaced controller looks like, waiting\nfor its counters to be restored. `false` too while the held chain's\nfirst row is not held: without it the robot cannot tell the copy from\nrows of its own cloned disk, so no restore is asked."
           },
           "robot": {
             "type": "array",

@@ -231,7 +231,9 @@ async fn set_baseline(
 /// the newest row held of its chain, which the robot adds to what its new
 /// controller counted. The robot takes it only into its new controller's own
 /// fresh chain, once. Manager or above, as a part replacement is: both record
-/// maintenance on the robot. See ADR-091 D5.
+/// maintenance on the robot. Refused while the chain's first row is not held,
+/// and a retry under the same request id sends the copy first sent. See
+/// ADR-091 D5.
 async fn restore(
     State(state): State<AppState>,
     user: AuthUser,
@@ -245,23 +247,47 @@ async fn restore(
         "restoring a robot's counters requires the Manager role or above",
     )?;
     let body = body.map(|Json(b)| b).unwrap_or_default();
-    let Some((head, first_hash)) = crate::robot_counters::restore_copy(&state.pool, id).await?
-    else {
-        return Err(ApiError::Refused(Box::new(crate::error::Refusal {
-            message: "no counters of the robot are held to restore from".to_owned(),
-            code: "robot_counters_no_copy".to_owned(),
+    let request_id = body.request_id.unwrap_or_else(Uuid::new_v4);
+    let refused = |code: &str, message: &str| {
+        ApiError::Refused(Box::new(crate::error::Refusal {
+            message: message.to_owned(),
+            code: code.to_owned(),
             params: std::collections::BTreeMap::new(),
             retry_after_secs: 0,
-        })));
+        }))
     };
-    let detail = serde_json::json!({ "head_seq": head.seq });
-    let write = crate::fleet_client::CountersWrite::Restore { head, first_hash };
+    let sent = restore_sent(&state, id, request_id).await?;
+    let Some((head, first_hash)) =
+        crate::robot_counters::restore_copy(&state.pool, id, sent).await?
+    else {
+        return Err(refused(
+            "robot_counters_no_copy",
+            "no counters of the robot are held to restore from",
+        ));
+    };
+    // The robot checks a copy against its own chain's first row; without one
+    // held, a disk cloned from the old controller would take the copy and
+    // count what it already holds twice.
+    let Some(first_hash) = first_hash else {
+        return Err(refused(
+            "robot_counters_no_first_row",
+            "the first row of the robot's chain is not held, so the copy cannot be told from the robot's own rows",
+        ));
+    };
+    let detail = serde_json::json!({
+        "head_seq": head.seq,
+        "head_hash": hex::encode(&head.hash),
+    });
+    let write = crate::fleet_client::CountersWrite::Restore {
+        head,
+        first_hash: Some(first_hash),
+    };
     counters_write(
         &state,
         &user,
         ip,
         id,
-        body.request_id,
+        Some(request_id),
         &write,
         "robot_counters.restore",
         detail,
@@ -377,7 +403,7 @@ async fn record_request(
     .await?;
     match held {
         Some((held_action, held_robot, held_detail))
-            if held_action == action && held_robot == id && &held_detail == detail =>
+            if held_action == action && held_robot == id && same_write(&held_detail, detail) =>
         {
             Ok(())
         }
@@ -399,6 +425,44 @@ async fn record_request(
             Ok(())
         }
     }
+}
+
+/// The fields of a counters write's record that name the write itself: the
+/// part and serial replaced, the copy a restore sent.
+const WRITE_FIELDS: [&str; 4] = ["part", "serial", "head_seq", "head_hash"];
+
+/// Whether `held`, a write's record, names the same write as `asked`. Only
+/// the write's own fields are compared, each where the record has it: a record
+/// may also hold what the robot answered, or lack a field an earlier version
+/// did not keep.
+fn same_write(held: &Value, asked: &Value) -> bool {
+    WRITE_FIELDS
+        .iter()
+        .all(|field| held.get(field).is_none_or(|h| asked.get(field) == Some(h)))
+}
+
+/// The copy a restore under `request_id` on robot `id` already sent, by number
+/// and hash, when one was recorded.
+async fn restore_sent(
+    state: &AppState,
+    id: Uuid,
+    request_id: Uuid,
+) -> ApiResult<Option<(i64, Vec<u8>)>> {
+    let detail: Option<Value> = sqlx::query_scalar(
+        "SELECT detail FROM audit_log
+          WHERE action = 'robot_counters.restore' AND target_id = $1
+            AND detail ->> 'request_id' = $2
+          ORDER BY id LIMIT 1",
+    )
+    .bind(id)
+    .bind(request_id.to_string())
+    .fetch_optional(&state.pool)
+    .await?;
+    Ok(detail.and_then(|d| {
+        let seq = d.get("head_seq")?.as_i64()?;
+        let hash = hex::decode(d.get("head_hash")?.as_str()?).ok()?;
+        Some((seq, hash))
+    }))
 }
 
 /// The robot's lifetime counters as this server last took them in from its

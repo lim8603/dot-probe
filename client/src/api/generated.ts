@@ -2013,7 +2013,9 @@ export interface components {
             /**
              * @description Whether the chain is a mismatch only because a new chain began from row
              *     1 after the one held: what a replaced controller looks like, waiting
-             *     for its counters to be restored.
+             *     for its counters to be restored. `false` too while the held chain's
+             *     first row is not held: without it the robot cannot tell the copy from
+             *     rows of its own cloned disk, so no restore is asked.
              */
             restorable: boolean;
             /** @description The robot's own counters, as of the reported row. */

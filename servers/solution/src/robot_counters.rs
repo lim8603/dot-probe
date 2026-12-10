@@ -358,6 +358,11 @@ type StoredHead = (
 /// One robot's rows are taken in one at a time, under a lock on the robot, so
 /// two pulls cannot both check against the same head.
 ///
+/// Once a new controller's chain has started over, only a row that follows the
+/// head held moves it; any other is that controller's own and refused as the
+/// restart, so the head stays the copy a restore goes on from. The restored row
+/// a restore asked here ends the restart, leaving any other mismatch.
+///
 /// # Errors
 /// The database's.
 pub async fn take(
@@ -393,8 +398,8 @@ async fn take_locked(
     if received {
         return Ok(None);
     }
-    let (before, kept_reason, head) = stored_head(&mut tx, robot).await?;
-    let verdict = judge(
+    let (mut before, mut kept_reason, head) = stored_head(&mut tx, robot).await?;
+    let mut verdict = judge(
         robot,
         head.as_ref(),
         &Relayed {
@@ -404,6 +409,29 @@ async fn take_locked(
             hash: &row.hash,
         },
     );
+    let restarted = before == Some(Chain::Mismatch)
+        && kept_reason.as_deref() == Some(Mismatch::ChainRestarted.as_str());
+    if restarted {
+        let follows_head = matches!(&verdict, Verdict::Taken(t) if t.chain == Chain::Verified);
+        if !follows_head
+            && matches!(
+                verdict,
+                Verdict::Taken(_) | Verdict::Refused(Mismatch::PrevHash)
+            )
+        {
+            // After a new controller began its own chain, a row that does not
+            // follow the head held is that chain's: the head stays on the
+            // chain before, the one a restore goes on from.
+            verdict = Verdict::Refused(Mismatch::ChainRestarted);
+        } else if follows_head && restore_asked(&mut tx, robot, row).await? {
+            // The restore joined the new controller to the chain before: the
+            // restart is over, and any other mismatch found stays.
+            kept_reason = other_mismatch(&mut tx, robot).await?;
+            if kept_reason.is_none() {
+                before = Some(Chain::Unverified);
+            }
+        }
+    }
     let (row_chain, reason) = match &verdict {
         Verdict::Seen => return Ok(None),
         Verdict::Taken(taken) => (taken.chain, None),
@@ -481,6 +509,52 @@ async fn stored_head(
         _ => None,
     };
     Ok((Some(Chain::parse(&chain)), reason, head))
+}
+
+/// Whether `row` is a restore this server asked of `robot`: a `restored` row
+/// made under a request recorded for it. A row of that kind made under any
+/// other request does not end a restart.
+async fn restore_asked(
+    tx: &mut sqlx::PgConnection,
+    robot: Uuid,
+    row: &RelayedRow,
+) -> Result<bool, sqlx::Error> {
+    if row.kind != KIND_RESTORED {
+        return Ok(false);
+    }
+    let Ok(body) = probe_proto::fleet::CountersBody::decode(row.body.as_slice()) else {
+        return Ok(false);
+    };
+    let Ok(request_id) = Uuid::parse_str(body.request_id.trim()) else {
+        return Ok(false);
+    };
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM audit_log
+                         WHERE action = 'robot_counters.restore' AND target_id = $1
+                           AND detail ->> 'request_id' = $2)",
+    )
+    .bind(robot)
+    .bind(request_id.to_string())
+    .fetch_one(tx)
+    .await
+}
+
+/// The reason of the first row refused for something other than a new chain
+/// starting over, which a restore does not answer.
+async fn other_mismatch(
+    tx: &mut sqlx::PgConnection,
+    robot: Uuid,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT reason FROM robot_counter_rows
+          WHERE robot_instance_id = $1 AND verdict = 'mismatch'
+            AND reason <> $2
+          ORDER BY id LIMIT 1",
+    )
+    .bind(robot)
+    .bind(Mismatch::ChainRestarted.as_str())
+    .fetch_optional(tx)
+    .await
 }
 
 /// Writes the robot's head after `verdict`: the row and its values when it was
@@ -1155,9 +1229,11 @@ async fn fleet_of(pool: &PgPool, robot: Uuid) -> Result<Option<String>, String> 
 /// carried out returns the same, taking nothing twice. See ADR-091.
 ///
 /// The answer is trusted only when its last row is this write's: of its kind,
-/// under this request, naming the part and serial asked. The rows are taken in
-/// as a fill's are, since a pull may have taken the newest of them first and
-/// left the one before it a gap.
+/// under this request, naming the part and serial asked, or going on from the
+/// copy a restore sent. The rows are taken in as a fill's are, since a pull may
+/// have taken the newest of them first and left the one before it a gap; the
+/// restored row ends the restart as it is taken in, under the same lock, so a
+/// pull that takes it first ends it as well.
 ///
 /// # Errors
 /// [`WriteError`]: the robot's answer when it is not done, or why it could not
@@ -1185,11 +1261,6 @@ pub async fn write(
         Outcome::Failed | Outcome::Unspecified => return Err(WriteError::Failed(reason)),
     }
     answered_for(&answer.rows, request_id, write).map_err(WriteError::AnswerMismatch)?;
-    if matches!(write, crate::fleet_client::CountersWrite::Restore { .. }) {
-        reopen_restarted(pool, robot)
-            .await
-            .map_err(|e| WriteError::Database(e.to_string()))?;
-    }
     let mut made = Vec::with_capacity(answer.rows.len());
     for row in answer.rows {
         let mut row = RelayedRow::from(row);
@@ -1205,46 +1276,46 @@ pub async fn write(
     Ok(made)
 }
 
-/// Opens again a chain made a mismatch only by the new controller's own
-/// chain starting over, now that a restore has joined that controller to the
-/// chain before it: the restored row and those before it are judged afresh,
-/// and settle the chain as they check out. Any other mismatch stays.
-async fn reopen_restarted(pool: &PgPool, robot: Uuid) -> Result<(), sqlx::Error> {
-    let mut tx = pool.begin().await?;
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))")
-        .bind(robot)
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query(
-        "UPDATE robot_counters SET chain = 'unverified', mismatch_reason = NULL, updated_at = now()
-          WHERE robot_instance_id = $1 AND chain = 'mismatch'
-            AND mismatch_reason = $2",
-    )
-    .bind(robot)
-    .bind(Mismatch::ChainRestarted.as_str())
-    .execute(&mut *tx)
-    .await?;
-    tx.commit().await
-}
-
 /// What a restore gives `robot`'s new controller: the newest row held of its
 /// chain, and that chain's first row's hash when held; `None` with no row held.
+///
+/// `sent` is the copy a restore under the same request already sent, by number
+/// and hash: a retry sends it again, so the robot reads the same command even
+/// when a pull has since moved the head onto the row the restore made.
 ///
 /// # Errors
 /// The database's.
 pub async fn restore_copy(
     pool: &PgPool,
     robot: Uuid,
+    sent: Option<(i64, Vec<u8>)>,
 ) -> Result<Option<(probe_proto::fleet::RobotCountersRow, Option<Vec<u8>>)>, sqlx::Error> {
-    let head: Option<(i64, String, Vec<u8>, Vec<u8>)> = sqlx::query_as(
-        "SELECT r.seq, r.kind, r.body, r.hash FROM robot_counters c
-           JOIN robot_counter_rows r
-             ON r.robot_instance_id = c.robot_instance_id AND r.seq = c.seq AND r.hash = c.hash
-          WHERE c.robot_instance_id = $1",
-    )
-    .bind(robot)
-    .fetch_optional(pool)
-    .await?;
+    let head: Option<(i64, String, Vec<u8>, Vec<u8>)> = match sent {
+        Some((seq, hash)) => {
+            sqlx::query_as(
+                "SELECT seq, kind, body, hash FROM robot_counter_rows
+                  WHERE robot_instance_id = $1 AND seq = $2 AND hash = $3
+                  ORDER BY id LIMIT 1",
+            )
+            .bind(robot)
+            .bind(seq)
+            .bind(hash)
+            .fetch_optional(pool)
+            .await?
+        }
+        None => {
+            sqlx::query_as(
+                "SELECT r.seq, r.kind, r.body, r.hash FROM robot_counters c
+                   JOIN robot_counter_rows r
+                     ON r.robot_instance_id = c.robot_instance_id
+                    AND r.seq = c.seq AND r.hash = c.hash
+                  WHERE c.robot_instance_id = $1",
+            )
+            .bind(robot)
+            .fetch_optional(pool)
+            .await?
+        }
+    };
     let Some((seq, kind, body, hash)) = head else {
         return Ok(None);
     };
@@ -1295,6 +1366,14 @@ fn answered_for(
         return Err(format!(
             "the robot's last row was made for request {:?}",
             body.request_id
+        ));
+    }
+    if let CountersWrite::Restore { head, .. } = write
+        && (body.seq != head.seq.saturating_add(1) || body.prev_hash != head.hash)
+    {
+        return Err(format!(
+            "the robot's restored row {} does not go on from the copy sent, row {}",
+            body.seq, head.seq
         ));
     }
     if let CountersWrite::ReplacePart { part, serial } = write {
@@ -1359,7 +1438,9 @@ pub struct RobotCountersView {
     pub parts: Vec<PartCounters>,
     /// Whether the chain is a mismatch only because a new chain began from row
     /// 1 after the one held: what a replaced controller looks like, waiting
-    /// for its counters to be restored.
+    /// for its counters to be restored. `false` too while the held chain's
+    /// first row is not held: without it the robot cannot tell the copy from
+    /// rows of its own cloned disk, so no restore is asked.
     pub restorable: bool,
 }
 
@@ -1388,7 +1469,10 @@ pub async fn view(pool: &PgPool, robot: Uuid) -> Result<Option<RobotCountersView
                 COALESCE(c.chain = 'mismatch' AND c.mismatch_reason = 'chain_restarted'
                   AND EXISTS (SELECT 1 FROM robot_counter_rows r
                                WHERE r.robot_instance_id = ri.id AND r.seq = 1
-                                 AND r.verdict = 'mismatch' AND r.reason = 'chain_restarted'),
+                                 AND r.verdict = 'mismatch' AND r.reason = 'chain_restarted')
+                  AND EXISTS (SELECT 1 FROM robot_counter_rows r
+                               WHERE r.robot_instance_id = ri.id AND r.seq = 1
+                                 AND r.verdict <> 'mismatch'),
                   false)
            FROM robot_instances ri
            LEFT JOIN robot_counters c ON c.robot_instance_id = ri.id
