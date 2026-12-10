@@ -620,7 +620,7 @@ def main() -> int:
     parser.add_argument("--sw-instance-id", help="promotion: the fleet install the stack names")
     parser.add_argument("--phase", choices=["before", "after"], help="reboot: before or after the reboot")
     parser.add_argument("--server", type=Path, default=ROBOT_SERVER, help="reboot: the robot-serve to run")
-    parser.add_argument("--data", type=Path, default=Path("/data/counters-drill/data"),
+    parser.add_argument("--data", type=Path, default=SCRATCH / "reboot" / "data",
                         help="reboot: the robot's data folder")
     args = parser.parse_args()
     if args.run == "reboot":
