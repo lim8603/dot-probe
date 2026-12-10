@@ -615,12 +615,18 @@ async fn a_manager_records_a_part_replaced_and_its_rows_are_taken_in_at_once() {
     running_solution_holding(&fx, robot, &url).await;
     let first = chain_row(robot, 1, &[0; 32], 100.0, 7.0);
     let before = chain_row(robot, 2, &first.hash, 101.0, 9.0);
-    let mut replaced = chain_row(robot, 3, &before.hash, 101.0, 0.0);
-    replaced.kind = "part_replaced".to_owned();
+    let request_id = Uuid::new_v4();
+    let replaced = made_row(
+        robot,
+        3,
+        &before.hash,
+        "part_replaced",
+        Some("L-2"),
+        request_id,
+    );
     fleet.hold_counters(vec![first]);
     assert_eq!(pull_fleet(&fx.pool, &url, &[robot]).await, Ok(1));
     let uri = format!("/api/v1/robot-instances/{robot}/counters/part-replacements");
-    let request_id = Uuid::new_v4();
     let body = json!({ "part": "lift", "serial": "L-2", "request_id": request_id });
 
     let operator = role_token(&fx, "counters-write-operator", "Operator").await;
@@ -701,8 +707,8 @@ async fn only_a_developer_sets_a_robots_factory_baseline() {
     let (fleet, url) = common::stand_in_fleet::spawn_fleet().await;
     running_solution_holding(&fx, robot, &url).await;
     let first = chain_row(robot, 1, &[0; 32], 100.0, 7.0);
-    let mut baseline = chain_row(robot, 2, &first.hash, 100.0, 7.0);
-    baseline.kind = "baseline".to_owned();
+    let request_id = Uuid::new_v4();
+    let baseline = made_row(robot, 2, &first.hash, "baseline", None, request_id);
     fleet.hold_counters(vec![first]);
     assert_eq!(pull_fleet(&fx.pool, &url, &[robot]).await, Ok(1));
     let uri = format!("/api/v1/robot-instances/{robot}/counters/baseline");
@@ -715,15 +721,186 @@ async fn only_a_developer_sets_a_robots_factory_baseline() {
 
     let developer = role_token(&fx, "counters-baseline-developer", "Developer").await;
     fleet.hold_write_answer(write_answer(pb::RobotCountersOutcome::Done, vec![baseline]));
-    let reply = post_as(&fx, &developer, &uri, json!({})).await;
+    let reply = post_as(&fx, &developer, &uri, json!({ "request_id": request_id })).await;
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
     assert_eq!(reply.body["reported"]["kind"], "baseline");
     assert_eq!(reply.body["chain"], "verified");
     let asked = fleet.writes();
     assert_eq!(asked.len(), 1);
     assert_eq!(asked[0].part, None);
+    assert_eq!(asked[0].request_id, request_id.to_string());
+}
+
+/// A row the robot made for a write, the way it builds one: the robot's values
+/// then, the lift at zero for a replacement, under the asker's request.
+fn made_row(
+    robot: Uuid,
+    seq: u64,
+    prev_hash: &[u8],
+    kind: &str,
+    serial: Option<&str>,
+    request_id: Uuid,
+) -> pb::RobotCountersRow {
+    let mut row = chain_row(robot, seq, prev_hash, 101.0, 9.0);
+    let mut body = pb::CountersBody::decode(row.body.as_slice()).unwrap();
+    if kind == "part_replaced" {
+        body.parts[0].serial = serial.map(str::to_owned);
+        body.parts[0].values[0].value = 0.0;
+    }
+    body.request_id = request_id.to_string();
+    row.body = body.encode_to_vec();
+    row.hash = Sha256::digest(&row.body).to_vec();
+    kind.clone_into(&mut row.kind);
+    row
+}
+
+async fn audits_of(fx: &Fixture, request_id: Uuid) -> Vec<Uuid> {
+    sqlx::query_scalar(
+        "SELECT user_id FROM audit_log
+          WHERE action LIKE 'robot_counters.%' AND detail ->> 'request_id' = $1",
+    )
+    .bind(request_id.to_string())
+    .fetch_all(&fx.pool)
+    .await
+    .expect("audits")
+}
+
+async fn user_id_of(fx: &Fixture, token: &str) -> Uuid {
+    let reply = request(
+        &fx.app,
+        "GET",
+        "/api/v1/auth/me",
+        None,
+        Opts {
+            token: Some(token),
+            ..Opts::default()
+        },
+    )
+    .await;
+    Uuid::parse_str(reply.body["user_id"].as_str().expect("an id")).expect("a UUID")
+}
+
+/// A replacement answer that comes after a pull took its newest row in still
+/// leaves the chain good: the row before it is taken in as a fill's would be,
+/// not as a stale head.
+#[tokio::test]
+async fn a_replacement_answered_after_a_pull_took_its_newest_row_leaves_the_chain_good() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, _) = seed_robot(&fx).await;
+    let (fleet, url) = common::stand_in_fleet::spawn_fleet().await;
+    running_solution_holding(&fx, robot, &url).await;
+    let request_id = Uuid::new_v4();
+    let first = chain_row(robot, 1, &[0; 32], 100.0, 7.0);
+    let before = chain_row(robot, 2, &first.hash, 101.0, 9.0);
+    let replaced = made_row(robot, 3, &before.hash, "part_replaced", None, request_id);
+    fleet.hold_counters(vec![first]);
+    assert_eq!(pull_fleet(&fx.pool, &url, &[robot]).await, Ok(1));
+    fleet.hold_counters(vec![replaced.clone()]);
+    assert_eq!(pull_fleet(&fx.pool, &url, &[robot]).await, Ok(1));
+
+    let manager = role_token(&fx, "counters-late-manager", "Manager").await;
+    fleet.hold_write_answer(write_answer(
+        pb::RobotCountersOutcome::Done,
+        vec![before, replaced],
+    ));
+    let uri = format!("/api/v1/robot-instances/{robot}/counters/part-replacements");
+    let reply = post_as(
+        &fx,
+        &manager,
+        &uri,
+        json!({ "part": "lift", "request_id": request_id }),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+    assert_eq!(reply.body["reported"]["seq"], 3);
+    assert_eq!(reply.body["chain"], "verified");
     assert!(
-        Uuid::parse_str(&asked[0].request_id).is_ok(),
-        "an id minted for it"
+        rows_kept(&fx, robot)
+            .await
+            .iter()
+            .all(|(_, verdict, _)| verdict == "verified"),
+        "{:?}",
+        rows_kept(&fx, robot).await
+    );
+}
+
+/// Who asked is recorded before the robot is asked, once per request: a robot
+/// whose answer is lost still leads back to that person, and a retry adds no
+/// record. An id first used for another write is refused before the robot is
+/// asked, and an answer done for another write is not taken as this one.
+#[tokio::test]
+async fn who_asked_for_a_counters_write_is_recorded_once_before_the_robot_is_asked() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, _) = seed_robot(&fx).await;
+    let (fleet, url) = common::stand_in_fleet::spawn_fleet().await;
+    running_solution_holding(&fx, robot, &url).await;
+    let first = chain_row(robot, 1, &[0; 32], 100.0, 7.0);
+    fleet.hold_counters(vec![first.clone()]);
+    assert_eq!(pull_fleet(&fx.pool, &url, &[robot]).await, Ok(1));
+    let uri = format!("/api/v1/robot-instances/{robot}/counters/part-replacements");
+    let manager = role_token(&fx, "counters-audit-manager", "Manager").await;
+    let asker = user_id_of(&fx, &manager).await;
+    let request_id = Uuid::new_v4();
+    let body = json!({ "part": "lift", "request_id": request_id });
+
+    fleet.hold_write_answer(write_answer(
+        pb::RobotCountersOutcome::NotConnected,
+        Vec::new(),
+    ));
+    assert_eq!(
+        post_as(&fx, &manager, &uri, body.clone()).await.status,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        audits_of(&fx, request_id).await,
+        vec![asker],
+        "recorded before asking"
+    );
+    assert_eq!(
+        post_as(&fx, &manager, &uri, body.clone()).await.status,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        audits_of(&fx, request_id).await.len(),
+        1,
+        "a retry adds none"
+    );
+
+    let other_part = json!({ "part": "brake", "request_id": request_id });
+    let writes_before = fleet.writes().len();
+    assert_eq!(
+        post_as(&fx, &manager, &uri, other_part).await.status,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(
+        fleet.writes().len(),
+        writes_before,
+        "the robot is not asked"
+    );
+
+    let other_request = made_row(robot, 2, &first.hash, "part_replaced", None, Uuid::new_v4());
+    let mut baseline_row = made_row(robot, 2, &first.hash, "baseline", None, request_id);
+    baseline_row.kind = "baseline".to_owned();
+    for (rows, what) in [
+        (vec![other_request], "another request's row"),
+        (vec![baseline_row], "another kind's row"),
+        (Vec::new(), "no rows"),
+    ] {
+        fleet.hold_write_answer(write_answer(pb::RobotCountersOutcome::Done, rows));
+        let reply = post_as(&fx, &manager, &uri, body.clone()).await;
+        assert_eq!(reply.status, StatusCode::CONFLICT, "{what}: {}", reply.body);
+        assert_eq!(
+            reply.body["reason_code"], "robot_counters_answer_mismatch",
+            "{what}"
+        );
+    }
+    assert_eq!(
+        rows_kept(&fx, robot).await.len(),
+        1,
+        "nothing taken from those answers"
     );
 }

@@ -226,12 +226,18 @@ async fn set_baseline(
     .await
 }
 
-/// Carries `write` out on robot `id` and records who did, answering with the
-/// robot's counters as they now stand.
+/// Records who asked for `write` on robot `id`, then carries it out,
+/// answering with the robot's counters as they now stand.
+///
+/// The record comes first and once per request id: the robot may carry the
+/// write out and its answer be lost, and the rows it made, which name the
+/// request, then still lead back to the person who asked. A retry under the
+/// same id adds no record; an id first used for another write is refused, so
+/// the robot's rows for that one are not taken as this one's.
 ///
 /// The robot's refusal of the input is a validation error; a robot that cannot
-/// be asked, does not carry the write or failed at it is a refusal with a code
-/// the console words, nothing written.
+/// be asked, does not carry the write, failed at it or answered for another is
+/// a refusal with a code the console words.
 #[allow(
     clippy::too_many_arguments,
     reason = "the handlers' extracted parts, passed through once"
@@ -256,6 +262,10 @@ async fn counters_write(
         return Err(ApiError::NotFound);
     }
     let request_id = request_id.unwrap_or_else(Uuid::new_v4);
+    if let Value::Object(map) = &mut detail {
+        map.insert("request_id".to_owned(), Value::from(request_id.to_string()));
+    }
+    record_request(state, user, &ip, id, request_id, action, &detail).await?;
     let refused = |code: &str, message: String, retry_after_secs: u32| {
         ApiError::Refused(Box::new(crate::error::Refusal {
             message,
@@ -283,26 +293,68 @@ async fn counters_write(
         Err(WriteError::Failed(why) | WriteError::Fleet(why)) => {
             return Err(refused("robot_counters_failed", why, 5));
         }
+        Err(WriteError::AnswerMismatch(why)) => {
+            return Err(refused("robot_counters_answer_mismatch", why, 0));
+        }
         Err(WriteError::Database(why)) => return Err(ApiError::Internal(why)),
     };
-    if let Value::Object(map) = &mut detail {
-        map.insert("request_id".to_owned(), Value::from(request_id.to_string()));
-        map.insert("rows".to_owned(), Value::from(made));
-    }
-    crate::entities::audit::record(
-        &state.pool,
-        user.user_id,
-        action,
-        "robot_instance",
-        id,
-        detail,
-        ip.0.as_deref(),
-    )
-    .await?;
+    tracing::info!(robot = %id, request = %request_id, rows = ?made, action, "a robot carried out a counters write");
     crate::robot_counters::view(&state.pool, id)
         .await?
         .map(Json)
         .ok_or(ApiError::NotFound)
+}
+
+/// Records `user` asking for `action` under `request_id` on robot `id`, once:
+/// a retry of the same write adds nothing, and an id already used for another
+/// write, or on another robot, is refused.
+async fn record_request(
+    state: &AppState,
+    user: &AuthUser,
+    ip: &ClientIp,
+    id: Uuid,
+    request_id: Uuid,
+    action: &str,
+    detail: &Value,
+) -> ApiResult<()> {
+    let mut tx = state.pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 1))")
+        .bind(request_id)
+        .execute(&mut *tx)
+        .await?;
+    let held: Option<(String, Uuid, Value)> = sqlx::query_as(
+        "SELECT action, target_id, detail FROM audit_log
+          WHERE action IN ('robot_counters.replace_part', 'robot_counters.set_baseline')
+            AND detail ->> 'request_id' = $1
+          ORDER BY id LIMIT 1",
+    )
+    .bind(request_id.to_string())
+    .fetch_optional(&mut *tx)
+    .await?;
+    match held {
+        Some((held_action, held_robot, held_detail))
+            if held_action == action && held_robot == id && &held_detail == detail =>
+        {
+            Ok(())
+        }
+        Some(_) => Err(ApiError::Validation(
+            "request_id was already used for another counters write".to_owned(),
+        )),
+        None => {
+            crate::entities::audit::record(
+                &mut *tx,
+                user.user_id,
+                action,
+                "robot_instance",
+                id,
+                detail.clone(),
+                ip.0.as_deref(),
+            )
+            .await?;
+            tx.commit().await?;
+            Ok(())
+        }
+    }
 }
 
 /// The robot's lifetime counters as this server last took them in from its
