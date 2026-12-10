@@ -4,8 +4,8 @@
     "title": "Probe Solution Server API",
     "description": "Master baseline-data CRUD + solution lifecycle. Lists take `?page&page_size&sort=field:asc&filter[field]=v` and return `{ items, page, page_size, total }`.",
     "license": {
-      "name": "AGPL-3.0-or-later",
-      "identifier": "AGPL-3.0-or-later"
+      "name": "MIT OR Apache-2.0",
+      "identifier": "MIT OR Apache-2.0"
     },
     "version": "0.1.0"
   },

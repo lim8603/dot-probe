@@ -1,13 +1,18 @@
 Probe — AMR fleet control and robot orchestration system
 Copyright (C) 2026 LIM SEUNG HYUN
 
-This program is free software: you can redistribute it and/or modify it
-under the terms of the GNU Affero General Public License as published by
-the Free Software Foundation, either version 3 of the License, or (at your
-option) any later version. See the LICENSE file for the full text.
+Licensed under either of
 
-A separate commercial license is available for parties who do not wish to
-be bound by the AGPL's source-disclosure obligations. See COMMERCIAL-LICENSE.md.
+  * Apache License, Version 2.0 (LICENSE-APACHE or
+    http://www.apache.org/licenses/LICENSE-2.0)
+  * MIT license (LICENSE-MIT or http://opensource.org/licenses/MIT)
+
+at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally
+submitted for inclusion in the work by you, as defined in the Apache-2.0
+license, shall be dual licensed as above, without any additional terms or
+conditions.
 
 
 ================================================================================
@@ -64,6 +69,6 @@ Dependency licenses were audited on 2026-08-05 across the Rust workspace
 (`cargo metadata --all-features`) and the npm tree. Strong copyleft
 (GPL / AGPL / LGPL) dependencies: none.
 
-Introducing a strong-copyleft dependency would break the commercial half of the
-dual license. Check before adding one — the `license` field in
+Introducing a strong-copyleft dependency would bind what users of either
+license may do with the whole. Check before adding one — the `license` field in
 `cargo metadata --format-version 1 --all-features` answers it without installing.
