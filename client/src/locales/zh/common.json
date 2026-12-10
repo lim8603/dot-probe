@@ -111,6 +111,7 @@
     "deleteCaption": "如有其他数据引用，删除将被拒绝。",
     "lastEdited": "最后修改：{{when}}",
     "choose": "请选择…",
+    "noMatch": "没有匹配的项目。",
     "chooseFirst": "尚未选择：{{fields}}"
   },
   "empty": {

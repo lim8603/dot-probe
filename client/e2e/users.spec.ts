@@ -62,7 +62,7 @@ test('user CRUD, 412 conflict and soft delete', async ({ page, request, cleanup 
   await page.getByRole('option', { name: orgName }).click();
   // Confirm the pick actually reached the form: if the menu only closed and the value stayed
   // empty, the save would quietly go out as "unassigned".
-  await expect(dialog.getByRole('combobox', { name: '조직' })).toHaveText(orgName);
+  await expect(dialog.getByRole('combobox', { name: '조직' })).toHaveValue(orgName);
   await dialog.getByRole('button', { name: '추가', exact: true }).click();
   await expect(page.getByText('생성되었습니다.')).toBeVisible();
 

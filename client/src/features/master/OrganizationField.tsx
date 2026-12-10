@@ -1,17 +1,19 @@
-import { MenuItem, TextField } from '@mui/material';
-import { CHOOSE_SELECT_SLOT_PROPS, chooseOption } from '../../components/master/chooseOption';
 import { useTranslation } from 'react-i18next';
-import { COMBO_CHEVRON_LEFT_SX } from '../../components/master/fieldStyles';
-import { FilterSelect } from '../../components/master/FilterField';
 import HintLabel from '../../components/master/HintLabel';
+import { PICK_CHEVRON_LEFT_SX } from '../../components/master/fieldStyles';
+import PickField, { type PickOption } from '../../components/master/PickField';
 import { activeOrganizations, type Organization } from './useOrganizations';
 
 /**
  * Shared organization select and filter surfaces (ADR-030).
  *
  * Organizations appear on many screens in the same shape. A select per view would drift in label
- * wording and in how "unassigned" is shown, so they are built once here.
+ * wording and in how "unassigned" is shown, so they are built once here. The registry grows with
+ * the site, so every surface is typed into rather than scrolled.
  */
+
+/** A toolbar filter's width: as wide as an organization name usually is, never the whole bar. */
+const FILTER_SX = { flex: '0 1 auto', minWidth: 140, maxWidth: 220 } as const;
 
 interface OrganizationSelectProps {
   organizations: Organization[];
@@ -33,11 +35,24 @@ interface OrganizationSelectProps {
   hint?: string;
 }
 
+/** The registry as choices: active organizations plus the current value, a retired one marked. */
+function useOrganizationOptions(organizations: Organization[], value: string | null | undefined): PickOption[] {
+  const { t } = useTranslation('solution');
+  return activeOrganizations(organizations, value).map((org) => ({
+    id: org.id,
+    label: org.state === 'Inactive' ? `${org.name} (${t('organizations.states.Inactive')})` : org.name,
+  }));
+}
+
 /**
  * Organization select for forms.
  *
  * Options are the active organizations plus the current value: if an inactive organization attached
  * to the data disappeared from the options, saving would silently remove the label.
+ *
+ * Not required, the empty value is a choice of its own ("unassigned"). Required, nothing is chosen
+ * for the user: the field starts empty on a "choose" prompt and validation reports the missing value,
+ * so a value the user never chose is never saved.
  */
 export function OrganizationSelect({
   organizations,
@@ -53,42 +68,24 @@ export function OrganizationSelect({
 }: OrganizationSelectProps) {
   const { t } = useTranslation('solution');
   const { t: tc } = useTranslation('common');
-  const options = activeOrganizations(organizations, value);
+  const options = useOrganizationOptions(organizations, value);
   const name = label ?? t('organizations.field.label');
 
   return (
-    <TextField
-      select
-      fullWidth
+    <PickField
+      value={value ?? ''}
+      onChange={(id) => onChange(id === '' ? null : id)}
+      options={options}
+      name={name}
       label={inRow ? undefined : hint ? <HintLabel label={name} hint={hint} /> : name}
-      sx={inRow ? COMBO_CHEVRON_LEFT_SX : undefined}
-      slotProps={
-        inRow
-          ? { select: { displayEmpty: true, inputProps: { 'aria-label': name } } }
-          : required
-            ? CHOOSE_SELECT_SLOT_PROPS
-            : undefined
-      }
+      placeholder={required ? tc('crud.choose') : undefined}
+      noneLabel={required ? undefined : t('organizations.field.unassigned')}
       required={required}
       disabled={disabled}
       error={error}
       helperText={helperText}
-      value={value ?? ''}
-      onChange={(e) => onChange(e.target.value === '' ? null : e.target.value)}
-    >
-      {/*
-       * The empty option stays even when required; without it the first organization would look
-       * selected and a value the user never chose would be saved. Required, it reads "choose" and
-       * cannot be picked back; validation reports the missing value.
-       */}
-      {required ? chooseOption(tc('crud.choose')) : <MenuItem value="">{t('organizations.field.unassigned')}</MenuItem>}
-      {options.map((org) => (
-        <MenuItem key={org.id} value={org.id}>
-          {org.name}
-          {org.state === 'Inactive' ? ` (${t('organizations.states.Inactive')})` : ''}
-        </MenuItem>
-      ))}
-    </TextField>
+      sx={inRow ? PICK_CHEVRON_LEFT_SX : undefined}
+    />
   );
 }
 
@@ -103,7 +100,7 @@ interface OrganizationFilterProps {
  * Organization filter for list toolbars.
  *
  * Unlike the select it lists inactive organizations too: finding data attached to a retired
- * organization is where cleanup starts.
+ * organization is where cleanup starts. The empty value reads "all organizations".
  */
 export function OrganizationFilter({
   organizations,
@@ -113,14 +110,14 @@ export function OrganizationFilter({
 }: OrganizationFilterProps) {
   const { t } = useTranslation('solution');
   return (
-    <FilterSelect label={label ?? t('organizations.field.label')} value={value} onChange={onChange}>
-      <MenuItem value="">{t('organizations.filter.all')}</MenuItem>
-      {organizations.map((org) => (
-        <MenuItem key={org.id} value={org.id}>
-          {org.name}
-        </MenuItem>
-      ))}
-    </FilterSelect>
+    <PickField
+      value={value}
+      onChange={onChange}
+      options={organizations.map((org) => ({ id: org.id, label: org.name }))}
+      name={label ?? t('organizations.field.label')}
+      noneLabel={t('organizations.filter.all')}
+      sx={FILTER_SX}
+    />
   );
 }
 
@@ -155,30 +152,23 @@ export function ManufacturerSelect({
 }: ManufacturerSelectProps) {
   const { t } = useTranslation('solution');
   const { t: tc } = useTranslation('common');
-  const options = activeOrganizations(organizations, value);
+  const options = useOrganizationOptions(organizations, value);
+  const name = t('organizations.field.manufacturerLabel');
 
   return (
-    <TextField
-      select
-      fullWidth
-      label={t('organizations.field.manufacturerLabel')}
-      slotProps={required ? CHOOSE_SELECT_SLOT_PROPS : undefined}
+    <PickField
+      value={value ?? ''}
+      onChange={(id) => onChange(id === '' ? null : id)}
+      options={options}
+      name={name}
+      label={name}
+      placeholder={required ? tc('crud.choose') : undefined}
+      noneLabel={required ? undefined : t('organizations.field.manufacturerUnassigned')}
       required={required}
       disabled={disabled}
       error={error}
       helperText={helperText}
-      value={value ?? ''}
-      onChange={(e) => onChange(e.target.value === '' ? null : e.target.value)}
-    >
-      {/* Required, the empty option reads "choose" as on the organization select. */}
-      {required ? chooseOption(tc('crud.choose')) : <MenuItem value="">{t('organizations.field.manufacturerUnassigned')}</MenuItem>}
-      {options.map((org) => (
-        <MenuItem key={org.id} value={org.id}>
-          {org.name}
-          {org.state === 'Inactive' ? ` (${t('organizations.states.Inactive')})` : ''}
-        </MenuItem>
-      ))}
-    </TextField>
+    />
   );
 }
 
@@ -196,13 +186,13 @@ export function ManufacturerFilter({
 }: ManufacturerFilterProps) {
   const { t } = useTranslation('solution');
   return (
-    <FilterSelect label={t('organizations.field.manufacturerLabel')} value={value} onChange={onChange}>
-      <MenuItem value="">{t('organizations.filter.allManufacturers')}</MenuItem>
-      {organizations.map((org) => (
-        <MenuItem key={org.id} value={org.id}>
-          {org.name}
-        </MenuItem>
-      ))}
-    </FilterSelect>
+    <PickField
+      value={value}
+      onChange={onChange}
+      options={organizations.map((org) => ({ id: org.id, label: org.name }))}
+      name={t('organizations.field.manufacturerLabel')}
+      noneLabel={t('organizations.filter.allManufacturers')}
+      sx={FILTER_SX}
+    />
   );
 }
