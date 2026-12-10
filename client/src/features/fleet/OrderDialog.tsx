@@ -394,16 +394,8 @@ function OrderDialog({
 
   const currentLine = useMemo(() => lines.find((l) => l.id === lineId) ?? null, [lines, lineId]);
 
-  // Every version a robot runs (the search finds robots by any of them), and the chosen line's
-  // version on each robot (drawn on its row).
-  const robotVersions = useMemo(() => {
-    const all = new Map<string, string[]>();
-    for (const row of robotSw) {
-      const serial = row.robot_serial_number!;
-      all.set(serial, [...(all.get(serial) ?? []), row.release_version]);
-    }
-    return all;
-  }, [robotSw]);
+  // The versions the search finds robots by: the chosen line's once a line is chosen (another line's
+  // version would find the wrong robots), every line's before. The chosen line's is drawn per row.
   const lineVersions = useMemo(() => {
     if (!currentLine) return undefined;
     const on = new Map<string, string>();
@@ -412,6 +404,18 @@ function OrderDialog({
     }
     return on;
   }, [robotSw, currentLine]);
+  const searchVersions = useMemo(() => {
+    const words = new Map<string, string[]>();
+    if (lineVersions) {
+      for (const [serial, version] of lineVersions) words.set(serial, [version]);
+      return words;
+    }
+    for (const row of robotSw) {
+      const serial = row.robot_serial_number!;
+      words.set(serial, [...(words.get(serial) ?? []), row.release_version]);
+    }
+    return words;
+  }, [robotSw, lineVersions]);
 
   // Recent templates the master data still holds, newest first.
   const recentJobTemplates = useMemo(
@@ -937,7 +941,7 @@ function OrderDialog({
           onAdd={addSerial}
           roster={roster}
           alarms={alarms}
-          versions={robotVersions}
+          versions={searchVersions}
           lineVersions={lineVersions}
         />
       </Column>

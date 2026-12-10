@@ -739,6 +739,9 @@ test('order dialog - software targets are found by the version they run', async 
   await expect(dialog.getByRole('option', { name: /E2E-AMR-004/ }).locator('[data-order-robot-version]')).toHaveText('—');
 
   const search = dialog.getByRole('textbox', { name: ko.order.searchWithVersion });
+  // Another line's version finds nothing once a line is chosen.
+  await search.fill('2.4.1');
+  await expect(dialog.getByText(ko.order.noMatch)).toBeVisible();
   await search.fill('4.1.6');
   await expect(dialog.getByRole('option')).toHaveCount(2);
   // A version finds robots; it is not a serial to add.
