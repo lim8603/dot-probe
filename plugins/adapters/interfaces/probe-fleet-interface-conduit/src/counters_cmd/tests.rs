@@ -115,8 +115,7 @@ fn a_chain_reply_holds_back_past_its_limit() {
     assert_eq!(chain_fetch_limit(2), 3);
 }
 
-/// Heavy rows stop the reply before the broker would refuse it, but never before
-/// its first row, so asking again always moves on.
+/// Heavy rows stop the reply before the broker would refuse it.
 #[test]
 fn a_chain_reply_holds_back_past_its_size() {
     let heavy = |seq| pb::CounterChainRow {
@@ -125,14 +124,6 @@ fn a_chain_reply_holds_back_past_its_size() {
     };
     let reply = chain_reply("r".to_owned(), (1..=3).map(heavy).collect(), 0);
     assert_eq!(reply.rows.iter().map(|r| r.seq).collect::<Vec<_>>(), [1]);
-    assert!(reply.more);
-
-    let huge = pb::CounterChainRow {
-        body: vec![0; CHAIN_REPLY_BYTES * 2],
-        ..row(1)
-    };
-    let reply = chain_reply("r".to_owned(), vec![huge, row(2)], 0);
-    assert_eq!(reply.rows.len(), 1, "the first row goes however heavy");
     assert!(reply.more);
 }
 
@@ -250,4 +241,82 @@ fn a_command_nobody_answers_is_not_connected() {
     assert!(receipt.try_take().is_none(), "no answer yet");
     assert!(matches!(receipt.wait(), Err(AdapterError::NotConnected(_))));
     assert!(started.elapsed() < COUNTERS_REPLY_TIMEOUT + Duration::from_secs(2));
+}
+
+/// A row of about `kib` KiB, as a robot with many parts would store it.
+fn heavy_row(seq: u64, kib: usize) -> pb::CounterChainRow {
+    pb::CounterChainRow {
+        body: vec![7; kib * 1024],
+        ..row(seq)
+    }
+}
+
+/// Messages past rumqttc's own 10 KiB default cross the link both ways, a reply
+/// of heavy rows from the robot and a large dispatch from the fleet, and the link
+/// stays up for what follows: the clients take what the broker takes.
+#[test]
+fn messages_past_ten_kib_cross_the_mqtt_link_both_ways() {
+    let port = test_broker::start(None).0;
+    let robot_id = Uuid::new_v4();
+    let _boot = mqtt_robot(
+        MqttConduitRobot::new(robot_id)
+            .with_counters_chain((1..=5).map(|n| heavy_row(n, 4)).collect()),
+        port,
+    );
+    let mut adapter =
+        MqttConduitAdapter::connect("127.0.0.1".to_owned(), port, robot_id, Capabilities::new())
+            .unwrap();
+    let rows = adapter
+        .send_counters(&CountersCommand::ChainAfter { seq: 0, limit: 0 })
+        .wait()
+        .unwrap();
+    assert_eq!(
+        seqs(&rows),
+        (vec![1, 2, 3, 4, 5], false),
+        "about 20 KiB in one reply"
+    );
+
+    let mut task = probe_fleet_interface::TaskSpec::new(Uuid::new_v4(), "navigate");
+    task.mission_source = Some(serde_json::Value::String("m".repeat(20 * 1024)));
+    assert_eq!(
+        adapter.dispatch(&task).unwrap(),
+        probe_fleet_interface::AdapterAck::Accepted,
+        "about 20 KiB to the robot"
+    );
+    assert_eq!(
+        adapter
+            .interrupt(&probe_fleet_interface::Interrupt::Pause)
+            .unwrap(),
+        probe_fleet_interface::AdapterAck::Accepted,
+        "the link is still up"
+    );
+}
+
+/// Rows past what one message may carry are held back for the next request, and
+/// a first row that alone is past it fails plainly rather than going out to be
+/// refused on the wire.
+#[test]
+fn a_chain_reply_stays_within_one_message() {
+    let reply = chain_reply(
+        "r".to_owned(),
+        (1..=5).map(|n| heavy_row(n, 300)).collect(),
+        0,
+    );
+    assert_eq!(reply.outcome(), pb::CountersOutcome::Done);
+    assert_eq!(
+        reply.rows.iter().map(|r| r.seq).collect::<Vec<_>>(),
+        [1, 2, 3]
+    );
+    assert!(reply.more);
+    assert!(
+        reply.encoded_len() <= crate::MAX_PACKET_BYTES - 1024,
+        "{}",
+        reply.encoded_len()
+    );
+
+    let huge = heavy_row(1, crate::MAX_PACKET_BYTES / 1024);
+    let reply = chain_reply("r".to_owned(), vec![huge, row(2)], 0);
+    assert_eq!(reply.outcome(), pb::CountersOutcome::Failed);
+    assert!(reply.rows.is_empty());
+    assert!(reply.reason.contains("row 1"), "{}", reply.reason);
 }

@@ -58,6 +58,12 @@ use pb::conduit_client::ConduitClient;
 /// offline threshold stays a few beats above it.
 pub const STATE_HEARTBEAT: std::time::Duration = std::time::Duration::from_secs(1);
 
+/// The largest MQTT packet a conduit link carries, bytes: what the fleet's broker
+/// takes, and what its clients, the robot's and the fleet's own, send and take.
+/// One number for all of them, so a message one side may send the other may
+/// carry and take.
+pub const MAX_PACKET_BYTES: usize = 1024 * 1024;
+
 mod counters_cmd;
 use counters_cmd::CountersReplies;
 pub use counters_cmd::{
@@ -1681,6 +1687,7 @@ impl MqttConduitAdapter {
     ) -> Result<Self, AdapterError> {
         let mut opts = MqttOptions::new(format!("fleet-{robot_id}"), broker_host, broker_port);
         opts.set_keep_alive(std::time::Duration::from_secs(5));
+        opts.set_max_packet_size(MAX_PACKET_BYTES, MAX_PACKET_BYTES);
         if let Some(tls) = tls {
             opts.set_transport(Transport::tls_with_config(TlsConfiguration::Rustls(tls)));
         }
@@ -2265,6 +2272,7 @@ pub fn robot_mqtt_options(
 ) -> MqttOptions {
     let mut opts = MqttOptions::new(format!("robot-{robot_id}"), host.clone(), *port);
     opts.set_keep_alive(std::time::Duration::from_secs(5));
+    opts.set_max_packet_size(MAX_PACKET_BYTES, MAX_PACKET_BYTES);
     if let Some(tls) = tls {
         opts.set_transport(Transport::tls_with_config(TlsConfiguration::Rustls(
             Arc::clone(tls),
@@ -3810,7 +3818,7 @@ mod test_broker {
             next_connection_delay_ms: 0,
             connections: rumqttd::ConnectionSettings {
                 connection_timeout_ms: 10_000,
-                max_payload_size: 1024 * 1024,
+                max_payload_size: MAX_PACKET_BYTES,
                 max_inflight_count: 100,
                 auth: None,
                 external_auth: None,
@@ -3850,6 +3858,7 @@ mod test_broker {
         let token = Uuid::new_v4().simple().to_string();
         let mut opts = MqttOptions::new(format!("probe-{token}"), "127.0.0.1", port);
         opts.set_keep_alive(Duration::from_secs(5));
+        opts.set_max_packet_size(MAX_PACKET_BYTES, MAX_PACKET_BYTES);
         if let Some(tls) = tls {
             opts.set_transport(Transport::tls_with_config(TlsConfiguration::Rustls(
                 Arc::clone(&tls.client),
@@ -3910,6 +3919,7 @@ mod test_broker {
     ) -> (rumqttc::Client, mpsc::Receiver<Seen>) {
         let mut opts = MqttOptions::new(name, "127.0.0.1", port);
         opts.set_keep_alive(Duration::from_secs(5));
+        opts.set_max_packet_size(MAX_PACKET_BYTES, MAX_PACKET_BYTES);
         if let Some(tls) = tls {
             opts.set_transport(Transport::tls_with_config(TlsConfiguration::Rustls(tls)));
         }
