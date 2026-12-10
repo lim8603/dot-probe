@@ -33,6 +33,10 @@ const KIND_PART_REPLACED: &str = "part_replaced";
 /// The kind of a baseline row, as the fleet spells it.
 const KIND_BASELINE: &str = "baseline";
 
+/// The kind of the row a robot's new controller goes on from a copy with,
+/// adding the copy to what its new store counted.
+const KIND_RESTORED: &str = "restored";
+
 /// How far the received chain can be trusted. Ordered from best to worst, and
 /// a robot's state is the worst any row brought it to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -264,7 +268,9 @@ fn values_of(body: &probe_proto::fleet::CountersBody) -> Values {
 /// first counted. A `part_replaced` row may start one part again from zero,
 /// every value of it, under the same serial or another; any other lowering is
 /// a decrease, and a part counted before turning up under another serial
-/// outside that one replacement is a changed part. Every other kind, a
+/// outside that one replacement is a changed part. A `restored` row adds a
+/// copy to a new controller's store, whose part under another serial is its
+/// own part rather than a change. Every other kind, a
 /// baseline and one this server does not know among them, lowers nothing and
 /// changes no part.
 fn parts_mismatch(before: &Values, after: &Values, kind: &str) -> Option<Mismatch> {
@@ -272,6 +278,7 @@ fn parts_mismatch(before: &Values, after: &Values, kind: &str) -> Option<Mismatc
         return Some(Mismatch::Decreased);
     }
     let replacing = kind == KIND_PART_REPLACED;
+    let restoring = kind == KIND_RESTORED;
     let mut started_again = 0;
     for part in &after.parts {
         let from_zero = part.values.iter().all(|v| v.value == 0.0);
@@ -287,6 +294,9 @@ fn parts_mismatch(before: &Values, after: &Values, kind: &str) -> Option<Mismatc
                 return Some(Mismatch::Decreased);
             }
         } else if before.parts.iter().any(|p| p.name == part.name) {
+            if restoring {
+                continue;
+            }
             if !replacing || !from_zero {
                 return Some(Mismatch::PartChanged);
             }
@@ -1175,6 +1185,11 @@ pub async fn write(
         Outcome::Failed | Outcome::Unspecified => return Err(WriteError::Failed(reason)),
     }
     answered_for(&answer.rows, request_id, write).map_err(WriteError::AnswerMismatch)?;
+    if matches!(write, crate::fleet_client::CountersWrite::Restore { .. }) {
+        reopen_restarted(pool, robot)
+            .await
+            .map_err(|e| WriteError::Database(e.to_string()))?;
+    }
     let mut made = Vec::with_capacity(answer.rows.len());
     for row in answer.rows {
         let mut row = RelayedRow::from(row);
@@ -1190,6 +1205,70 @@ pub async fn write(
     Ok(made)
 }
 
+/// Opens again a chain made a mismatch only by the new controller's own
+/// chain starting over, now that a restore has joined that controller to the
+/// chain before it: the restored row and those before it are judged afresh,
+/// and settle the chain as they check out. Any other mismatch stays.
+async fn reopen_restarted(pool: &PgPool, robot: Uuid) -> Result<(), sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))")
+        .bind(robot)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "UPDATE robot_counters SET chain = 'unverified', mismatch_reason = NULL, updated_at = now()
+          WHERE robot_instance_id = $1 AND chain = 'mismatch'
+            AND mismatch_reason = $2",
+    )
+    .bind(robot)
+    .bind(Mismatch::ChainRestarted.as_str())
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await
+}
+
+/// What a restore gives `robot`'s new controller: the newest row held of its
+/// chain, and that chain's first row's hash when held; `None` with no row held.
+///
+/// # Errors
+/// The database's.
+pub async fn restore_copy(
+    pool: &PgPool,
+    robot: Uuid,
+) -> Result<Option<(probe_proto::fleet::RobotCountersRow, Option<Vec<u8>>)>, sqlx::Error> {
+    let head: Option<(i64, String, Vec<u8>, Vec<u8>)> = sqlx::query_as(
+        "SELECT r.seq, r.kind, r.body, r.hash FROM robot_counters c
+           JOIN robot_counter_rows r
+             ON r.robot_instance_id = c.robot_instance_id AND r.seq = c.seq AND r.hash = c.hash
+          WHERE c.robot_instance_id = $1",
+    )
+    .bind(robot)
+    .fetch_optional(pool)
+    .await?;
+    let Some((seq, kind, body, hash)) = head else {
+        return Ok(None);
+    };
+    let first_hash: Option<Vec<u8>> = sqlx::query_scalar(
+        "SELECT hash FROM robot_counter_rows
+          WHERE robot_instance_id = $1 AND seq = 1 AND verdict <> 'mismatch'
+          ORDER BY id LIMIT 1",
+    )
+    .bind(robot)
+    .fetch_optional(pool)
+    .await?;
+    Ok(Some((
+        probe_proto::fleet::RobotCountersRow {
+            robot_id: robot.to_string(),
+            seq: u64::try_from(seq).unwrap_or(0),
+            kind,
+            body,
+            hash,
+            fleet_received_at_ms: 0,
+        },
+        first_hash,
+    )))
+}
+
 /// Whether `rows`, a robot's answer done to `write` under `request_id`, end in
 /// the row that write makes; why not, when they do not.
 fn answered_for(
@@ -1202,6 +1281,7 @@ fn answered_for(
     let kind = match write {
         CountersWrite::ReplacePart { .. } => KIND_PART_REPLACED,
         CountersWrite::Baseline => KIND_BASELINE,
+        CountersWrite::Restore { .. } => KIND_RESTORED,
     };
     if last.kind != kind {
         return Err(format!(
@@ -1277,6 +1357,10 @@ pub struct RobotCountersView {
     pub robot: Vec<CounterValue>,
     /// The counters of each part fitted, as of the reported row.
     pub parts: Vec<PartCounters>,
+    /// Whether the chain is a mismatch only because a new chain began from row
+    /// 1 after the one held: what a replaced controller looks like, waiting
+    /// for its counters to be restored.
+    pub restorable: bool,
 }
 
 type StoredView = (
@@ -1290,6 +1374,7 @@ type StoredView = (
     Option<String>,
     Option<Json<Vec<CounterValue>>>,
     Option<Json<Vec<PartCounters>>>,
+    bool,
 );
 
 /// Robot instance `robot`'s counters, or `None` when there is no such robot.
@@ -1299,7 +1384,12 @@ type StoredView = (
 pub async fn view(pool: &PgPool, robot: Uuid) -> Result<Option<RobotCountersView>, sqlx::Error> {
     let stored: Option<StoredView> = sqlx::query_as(
         "SELECT ri.serial_number, c.seq, c.kind, c.taken_ms, c.fleet_received_at, c.received_at,
-                c.chain, c.mismatch_reason, c.robot, c.parts
+                c.chain, c.mismatch_reason, c.robot, c.parts,
+                COALESCE(c.chain = 'mismatch' AND c.mismatch_reason = 'chain_restarted'
+                  AND EXISTS (SELECT 1 FROM robot_counter_rows r
+                               WHERE r.robot_instance_id = ri.id AND r.seq = 1
+                                 AND r.verdict = 'mismatch' AND r.reason = 'chain_restarted'),
+                  false)
            FROM robot_instances ri
            LEFT JOIN robot_counters c ON c.robot_instance_id = ri.id
           WHERE ri.id = $1",
@@ -1319,6 +1409,7 @@ pub async fn view(pool: &PgPool, robot: Uuid) -> Result<Option<RobotCountersView
             reason,
             values,
             parts,
+            restorable,
         )| {
             let reported = match (seq, kind, taken_ms, fleet_at, received_at) {
                 (
@@ -1345,6 +1436,7 @@ pub async fn view(pool: &PgPool, robot: Uuid) -> Result<Option<RobotCountersView
                 mismatch_reason: reason,
                 robot: values.filter(|_| taken).map(|v| v.0).unwrap_or_default(),
                 parts: parts.filter(|_| taken).map(|p| p.0).unwrap_or_default(),
+                restorable,
             }
         },
     ))

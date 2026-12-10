@@ -91,6 +91,11 @@ const EXPECTED: &[(&str, &str, Tier)] = &[
         "/robot-instances/{id}/counters/baseline",
         Tier::Developer,
     ),
+    (
+        "POST",
+        "/robot-instances/{id}/counters/restore",
+        Tier::Manager,
+    ),
     ("POST", "/payload-instances/batch", Tier::Administrator),
     ("PUT", "/settings/{key}", Tier::Administrator),
     (

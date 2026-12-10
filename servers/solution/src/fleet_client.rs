@@ -1043,7 +1043,7 @@ pub async fn own_robot_ids(pool: &PgPool, solution_id: Uuid) -> Result<Vec<Uuid>
 }
 
 /// A write on a robot's counters chain that people record.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum CountersWrite {
     /// The part fitted under `part` was replaced, by one of `serial` when known.
     ReplacePart {
@@ -1052,6 +1052,13 @@ pub enum CountersWrite {
     },
     /// The robot's values now become its factory baseline.
     Baseline,
+    /// The robot's new controller goes on from `head`, the newest row held of
+    /// the chain before it; `first_hash` is that chain's first row's hash, when
+    /// held.
+    Restore {
+        head: probe_proto::fleet::RobotCountersRow,
+        first_hash: Option<Vec<u8>>,
+    },
 }
 
 /// Asks the fleet at `addresses` to have `robot` carry `write` out under
@@ -1088,6 +1095,17 @@ pub async fn robot_counters_write(
                         envelope: Some(envelope(None)),
                         robot_id: robot.to_string(),
                         request_id: request_id.to_string(),
+                    })
+                    .await
+            }
+            CountersWrite::Restore { head, first_hash } => {
+                client
+                    .restore_robot_counters(probe_proto::fleet::RestoreRobotCountersRequest {
+                        envelope: Some(envelope(None)),
+                        robot_id: robot.to_string(),
+                        request_id: request_id.to_string(),
+                        head: Some(head.clone()),
+                        first_hash: first_hash.clone(),
                     })
                     .await
             }

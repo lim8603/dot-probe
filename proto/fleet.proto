@@ -92,6 +92,15 @@ service FleetService {
   // answered as ReplaceRobotPart is.
   rpc SetRobotBaseline(SetRobotBaselineRequest)
       returns (RobotCountersWriteResponse);
+
+  // Gives a robot whose controller was replaced the counters it kept before
+  // (ADR-091 D5): the last row Solution holds of its chain, which the robot
+  // adds to what its new store counted and goes on from with a `restored`
+  // row. The robot takes it only into a chain that is its new store's own
+  // fresh start and not of the copy's line, once per `request_id`; otherwise
+  // it refuses. Relayed and answered as ReplaceRobotPart is.
+  rpc RestoreRobotCounters(RestoreRobotCountersRequest)
+      returns (RobotCountersWriteResponse);
 }
 
 // ── Robot lifetime counters (ADR-091) ───────────────────────────────
@@ -184,6 +193,19 @@ message SetRobotBaselineRequest {
   // As in ReplaceRobotPartRequest.
   string robot_id = 2;
   string request_id = 3;
+}
+
+message RestoreRobotCountersRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  // As in ReplaceRobotPartRequest.
+  string robot_id = 2;
+  string request_id = 3;
+  // The copy: the newest row Solution holds of the robot's chain before its
+  // new controller, as the robot sent it. `fleet_received_at_ms` is not read.
+  RobotCountersRow head = 4;
+  // The hash of that chain's first row, when Solution holds it: the robot
+  // refuses a copy of its own line with it.
+  optional bytes first_hash = 5;
 }
 
 message RobotCountersWriteResponse {

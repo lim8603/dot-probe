@@ -129,6 +129,7 @@ pub fn counters_write_routes() -> Router<AppState> {
             "/robot-instances/{id}/counters/baseline",
             post(set_baseline),
         )
+        .route("/robot-instances/{id}/counters/restore", post(restore))
 }
 
 /// A part replacement a person records on a robot.
@@ -222,6 +223,48 @@ async fn set_baseline(
         &write,
         "robot_counters.set_baseline",
         serde_json::json!({}),
+    )
+    .await
+}
+
+/// Gives a robot whose controller was replaced the counters it kept before:
+/// the newest row held of its chain, which the robot adds to what its new
+/// controller counted. The robot takes it only into its new controller's own
+/// fresh chain, once. Manager or above, as a part replacement is: both record
+/// maintenance on the robot. See ADR-091 D5.
+async fn restore(
+    State(state): State<AppState>,
+    user: AuthUser,
+    ip: ClientIp,
+    Path(id): Path<Uuid>,
+    body: Option<Json<BaselineRequest>>,
+) -> ApiResult<Json<crate::robot_counters::RobotCountersView>> {
+    crate::auth::require_min_role(
+        &user,
+        crate::auth::MIN_MANAGER,
+        "restoring a robot's counters requires the Manager role or above",
+    )?;
+    let body = body.map(|Json(b)| b).unwrap_or_default();
+    let Some((head, first_hash)) = crate::robot_counters::restore_copy(&state.pool, id).await?
+    else {
+        return Err(ApiError::Refused(Box::new(crate::error::Refusal {
+            message: "no counters of the robot are held to restore from".to_owned(),
+            code: "robot_counters_no_copy".to_owned(),
+            params: std::collections::BTreeMap::new(),
+            retry_after_secs: 0,
+        })));
+    };
+    let detail = serde_json::json!({ "head_seq": head.seq });
+    let write = crate::fleet_client::CountersWrite::Restore { head, first_hash };
+    counters_write(
+        &state,
+        &user,
+        ip,
+        id,
+        body.request_id,
+        &write,
+        "robot_counters.restore",
+        detail,
     )
     .await
 }
@@ -324,7 +367,8 @@ async fn record_request(
         .await?;
     let held: Option<(String, Uuid, Value)> = sqlx::query_as(
         "SELECT action, target_id, detail FROM audit_log
-          WHERE action IN ('robot_counters.replace_part', 'robot_counters.set_baseline')
+          WHERE action IN ('robot_counters.replace_part', 'robot_counters.set_baseline',
+                           'robot_counters.restore')
             AND detail ->> 'request_id' = $1
           ORDER BY id LIMIT 1",
     )

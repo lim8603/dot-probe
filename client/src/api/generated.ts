@@ -2010,6 +2010,12 @@ export interface components {
              *     counters, which is not the same as counting zero.
              */
             reported: components["schemas"]["Reported"];
+            /**
+             * @description Whether the chain is a mismatch only because a new chain began from row
+             *     1 after the one held: what a replaced controller looks like, waiting
+             *     for its counters to be restored.
+             */
+            restorable: boolean;
             /** @description The robot's own counters, as of the reported row. */
             robot: components["schemas"]["CounterValue"][];
             /** Format: uuid */

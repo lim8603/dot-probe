@@ -104,9 +104,12 @@ pub struct StandIn {
 pub struct CountersWrite {
     pub robot_id: String,
     pub request_id: String,
-    /// The part replaced; `None` for a baseline.
+    /// The part replaced; `None` for a baseline or a restore.
     pub part: Option<String>,
     pub serial: Option<String>,
+    /// A restore's copy: the head row's number and hash, and the first row's
+    /// hash when sent.
+    pub restore_from: Option<(u64, Vec<u8>, Option<Vec<u8>>)>,
 }
 
 #[allow(dead_code, reason = "each test binary uses some of the helpers")]
@@ -305,6 +308,22 @@ impl FleetService for StandIn {
             request_id: request.request_id,
             part: Some(request.part),
             serial: request.serial,
+            restore_from: None,
+        })))
+    }
+
+    async fn restore_robot_counters(
+        &self,
+        request: Request<pb::RestoreRobotCountersRequest>,
+    ) -> Result<Response<pb::RobotCountersWriteResponse>, Status> {
+        let request = request.into_inner();
+        let head = request.head.unwrap_or_default();
+        Ok(Response::new(self.written(CountersWrite {
+            robot_id: request.robot_id,
+            request_id: request.request_id,
+            part: None,
+            serial: None,
+            restore_from: Some((head.seq, head.hash, request.first_hash)),
         })))
     }
 
@@ -318,6 +337,7 @@ impl FleetService for StandIn {
             request_id: request.request_id,
             part: None,
             serial: None,
+            restore_from: None,
         })))
     }
 

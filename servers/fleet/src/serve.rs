@@ -1763,6 +1763,7 @@ use probe_proto::fleet::{
     OpenSessionResponse,
     PayloadDeadline,
     ReplaceRobotPartRequest,
+    RestoreRobotCountersRequest,
     RobotConfig,
     RobotCountersAfterRequest,
     RobotCountersAfterResponse,
@@ -3446,6 +3447,24 @@ fn update_ticket(
     }
 }
 
+/// The row kind the fleet contract spells `name`: the inverse of
+/// [`probe_fleet_interface::CounterRowKind::as_str`].
+fn counter_row_kind(name: &str) -> probe_fleet_interface::CounterRowKind {
+    use probe_fleet_interface::CounterRowKind;
+    match name {
+        "report" => CounterRowKind::Report,
+        "part_replaced" => CounterRowKind::PartReplaced,
+        "baseline" => CounterRowKind::Baseline,
+        "restored" => CounterRowKind::Restored,
+        other => CounterRowKind::Other(
+            other
+                .strip_prefix("kind_")
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(0),
+        ),
+    }
+}
+
 /// The robot a counters call names; one that is not a UUID refuses the call.
 fn robot_of(robot_id: &str) -> Result<Uuid, Status> {
     Uuid::parse_str(robot_id.trim()).map_err(|_| Status::invalid_argument("robot_id is not a UUID"))
@@ -3603,6 +3622,40 @@ impl FleetService for FleetGrpc {
                     request_id,
                     name: request.part,
                     serial: request.serial,
+                },
+            )
+            .await?;
+        Ok(Response::new(
+            RelayedCounters::from_answer(robot, answer).written(),
+        ))
+    }
+
+    /// Gives a robot whose controller was replaced the copy Solution holds of its
+    /// chain and relays its answer, as [`Self::replace_robot_part`] does. A
+    /// request without a copy refuses the call. See ADR-091 D5.
+    async fn restore_robot_counters(
+        &self,
+        request: Request<RestoreRobotCountersRequest>,
+    ) -> Result<Response<RobotCountersWriteResponse>, Status> {
+        let request = request.into_inner();
+        let robot = robot_of(&request.robot_id)?;
+        let request_id = request_id_of(&request.request_id)?;
+        let head = request
+            .head
+            .ok_or_else(|| Status::invalid_argument("head is required"))?;
+        let answer = self
+            .counters_command(
+                robot,
+                probe_fleet_interface::CountersCommand::Restore {
+                    request_id,
+                    head: probe_fleet_interface::RobotCounters {
+                        robot_id: robot,
+                        seq: head.seq,
+                        kind: counter_row_kind(&head.kind),
+                        body: head.body,
+                        hash: head.hash,
+                    },
+                    first_hash: request.first_hash,
                 },
             )
             .await?;
@@ -9769,6 +9822,21 @@ mod tests {
 mod counters_tests {
     use super::*;
     use prost::Message as _;
+
+    /// A copy's row kind comes back to the robot as the kind it went out as.
+    #[test]
+    fn a_row_kind_reads_back_as_the_fleet_spells_it() {
+        use probe_fleet_interface::CounterRowKind;
+        for kind in [
+            CounterRowKind::Report,
+            CounterRowKind::PartReplaced,
+            CounterRowKind::Baseline,
+            CounterRowKind::Restored,
+            CounterRowKind::Other(9),
+        ] {
+            assert_eq!(counter_row_kind(&kind.as_str()), kind);
+        }
+    }
 
     fn grpc(intake: crate::ledger::Intake) -> FleetGrpc {
         let (commands, _) = mpsc::channel(1);
