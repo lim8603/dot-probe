@@ -350,3 +350,53 @@ message SetBaseline {}
 - 흐름 = 로봇을 든 실행 중 솔루션의 관제 → 관제 중계 → **답의 행을 곧바로 `take`**(다음 pull 을 기다리지 않음 · 반복은 받은 행이라 아무것도 두 번 넣지 않음) → 감사(`robot_counters.replace_part` · `set_baseline` · `request_id` · 만든 행 번호) → 갱신된 누적 기록을 답. 오류 = 로봇 거절 422 · 로봇 안 들림 409 `robot_counters_not_connected`(5 초 뒤) · 지원 안 함 409 `robot_counters_unsupported` · 저장소 실패 · 관제 실패 409 `robot_counters_failed` · 솔루션 없음 409 `robot_counters_no_fleet`.
 - **감사는 같은 트랜잭션이 아니다**(§7 S10 행 「같은 트랜잭션」과 다름) — 쓰기는 로봇에서 일어나 Solution DB 트랜잭션에 넣을 수 없다. 로봇이 적은 뒤 감사가 실패하면 같은 `request_id` 의 재시도가 로봇에서는 그때의 행으로 끝나고 감사는 그때 남는다.
 - 시험 = 관제 계약 본문 · Solution `a_manager_records_a_part_replaced_and_its_rows_are_taken_in_at_once`(Operator 403 · 로봇에 묻지 않음 · Manager = 같은 id 로 물음 · 교체 행 곧바로 사본 · 감사 1 · 재시도 = 같은 id · 행 그대로 · 거절 422 · 안 들림 409 코드 · 빈 부품 422) · `only_a_developer_sets_a_robots_factory_baseline`. 남은 몫 = **콘솔(Lux)** · S11 · S12.
+
+## 10. S11 계약 초안 — 빈 저장소 복구 (제어기 PC 교체 · Pulse #550 · Forge 확인 전 · 코드 없음)
+
+근거 = ADR-091 D1 · D4 · D5 · §7 S11 행 · §9(S10 그릇 · `request_id` 는 포트 쓰기 명령이 품는다 = develop `5f010929`) · Forge 배정 (a) – (f). 조사로 확인한 사실:
+- ① 포트 `StoredCounters::never_reported`(= 저장소에 사슬 행이 없음)의 문서가 이미 규칙을 적어 두었다: 「보고한 적 없는 저장소만 사본을 받는다 · 그 저장소가 센 것은 아무도 사본을 갖고 있지 않으니 **사본과 자기 셈을 더해도** 두 번 세지 않는다 · 세기만으로는 이 상태가 끝나지 않는다(새 제어기는 관제에 닿기 전에 기동을 센다)」. 장부의 `began_unreported` 가 그 값이다.
+- ② 그러나 기록기는 **첫 커밋에서 곧바로 보고**한다(`Reporter.reported = None`) → 새 PC 는 기동 몇 초 만에 seq 1 · 영 prev_hash 행을 내고 `never_reported` 가 거짓이 된다. 관문을 `began_unreported` 로 두면 복구 창이 사람이 손쓰기 전에 닫히고, 재기동 한 번으로도 닫힌다(시운전 중 흔하다) = 복구를 영영 못 하는 덫.
+- ③ Solution 은 그 seq 1 행을 `chain_restarted` 로 거절하고 **머리를 옮기지 않는다**(거절 행은 머리를 바꾸지 않음 · `robot_counter_rows` 키 = (robot, seq, hash)) → Solution 머리는 옛 PC 사슬의 끝(seq k)에 그대로 있다. 사슬 상태는 `mismatch` 로 남아 「사람이 손쓸 때까지」 나빠지기만 한다 — 이것이 사람에게 가는 신호다.
+- ④ 로봇 저장소에서 `chain(seq)` 를 가리키는 것 = `part.retired_seq`(교체) · `baseline_value.seq`(기준점) · `command`(쓰기 명령). 새 PC 사슬이 보고 행뿐이면 그 행을 가리키는 것이 없다.
+- ⑤ `PC_ON_BOOT_BASE_S` 는 누적이 아니라 「이 호스트 부팅이 시작될 때의 `PC_ON_S`」다(표본 = 기준 + 호스트 부팅 뒤 경과). 그대로 더하면 PC 켜짐 계산이 어긋난다.
+
+**(a) 명령 · 기능 이름**
+
+```proto
+oneof command { …; RestoreCounters restore = 5; }
+
+// The robot's counters were kept elsewhere before this controller: the last row the
+// Solution holds of the robot's chain before it, to go on from. Carried out once per
+// request id, and only by a store whose own chain is its own fresh start.
+message RestoreCounters {
+  CounterChainRow head = 1;               // the copy: seq, kind, body and hash as the Solution keeps them
+  optional bytes first_hash = 2;          // the hash of that chain's row 1, when the Solution holds it
+}
+```
+
+- 기능 이름 = `counters.restore`(사슬 저장소가 있을 때만 · S9 · S10 과 같은 규칙). 포트 = `CountersCommand::Restore { request_id, head: RobotCounters, first_hash: Option<Vec<u8>> }`.
+- 로봇이 확인하는 것(어긋나면 `REFUSED` · 이유 칸): `sha256(head.body) == head.hash` · 본문이 읽힘 · 본문 `seq == head.seq` · 본문 `robot_id` = 자기 `ROBOT_ID`.
+
+**(b) 사슬 잇기 = Forge 권고 그대로** — 새 행 kind `restored`(`CounterRowKind` 에 `RESTORED = 4` · 저장소 `KIND_RESTORED = "restored"`) · `seq = head.seq + 1` · `prev_hash = head.hash`. Solution 머리가 옛 사슬 끝(③)이므로 그대로 이어지고, Solution 은 빈 구간 없이 `verified` 로 잇는다.
+- 로봇의 살아 있는 사슬은 그 행부터 다시 이어진다. 새 PC 가 복구 전에 쓴 보고 행(seq 1 … n)은 **지우지 않고** 같은 트랜잭션에서 새 표 `chain_before_restore`(같은 칸 + `restored_seq`)로 옮긴다(D1 = 지우지 않는다 · n 이 k 보다 클 수 있어 같은 표에 둘 수 없다). `chain_after` · `command_rows` 는 살아 있는 사슬만 읽는다. Solution 은 그 행들을 이미 `chain_restarted` 로 들고 있다.
+- **Solution `judge` 의 `restored` 판정** = 보고 행과 같은 규칙이면 된다(새 예외 규칙이 필요 없다): 직전 행 = 사본 머리 · 값 = 사본 + 새 PC 가 센 양 ≥ 사본 → 「줄지 않음」이 그대로 맞는다(⑤ 의 기준값도 아래 (e) 로 줄지 않는다). 부품은 이름 + 시리얼로 짝 · 시리얼이 갈리면 짝 없음(S10 과 같음). 더해서 Solution 이 볼 것 = 본문 `request_id` 가 자기가 보낸 복구이고 `prev_hash` 가 자기가 보낸 사본 hash 인가 · 그 복구 뒤 사슬 상태를 `mismatch(chain_restarted)` 에서 되돌리는 것(사람이 건 명령 = 「사람이 손쓸 때」) — Forge 몫.
+
+**(c) 관문 — 「한 번도 센 적 없는」 = 「자기 사슬이 자기 시작뿐」 · 보고는 미루지 않는다**
+- 받는다: 살아 있는 사슬에 `restored` 행이 없고 · 모든 행이 `report`(사람 명령 행 = 교체 · 기준점이 없음 = ④ 로 옮길 수 있음) · 사본 머리 hash 가 자기 사슬(살아 있는 것 + 옮긴 것)에 없음 · `first_hash` 가 오면 자기 seq 1 의 hash 와 다름. 사슬이 비어 있으면(보고 전) 당연히 받는다.
+- 거절(`REFUSED`): 이미 복구됨 · 교체나 기준점을 받은 사슬 · 사본이 자기 사슬의 행(같은 계보 = 두 번 세게 됨 · 디스크 복제 PC 포함) · 다른 로봇의 사본 · hash 불일치.
+- **보고는 미루지 않는다** — 새 PC 는 지금처럼 곧바로 보고한다. 미루면 ① 복구할지 정해 줄 주체(Solution)가 없거나 옛 판이면 보고가 영영 시작되지 않는 무언정지가 되고 ② 끝을 타이머로 두면 그 뒤 복구가 막혀 이력을 잃는다. 대신 ③ 의 `chain_restarted` 가 「사본이 있는 로봇의 사슬이 새로 시작됐다 = 제어기 교체로 보임 · 복구를 기다림」 신호다 → **알람 · 복구 버튼은 Solution 쪽**(Forge 몫 · 사본이 있을 때만). 로봇은 기다리지 않으므로 로봇 쪽 알람은 없다.
+- 창의 끝 = 복구 한 번(그 뒤 영구 거절) 또는 새 사슬에 사람 명령(교체 · 기준점)이 들어감. 창이 스스로 닫히지 않으므로 재기동 · 몇 달 뒤에도 복구할 수 있다 — 더하기(e)라 그동안 센 양을 잃지 않고, 계보 검사로 두 번 세지 않는다. **한계**: 새 PC 에서 교체 · 기준점을 먼저 받으면 그 뒤 복구는 거절된다(복구를 먼저) — 거절 이유 칸이 그렇게 말한다.
+- **ADR 문구와의 관계(Forge 판단 · 필요하면 Master)**: D5 는 「한 번도 센 적 없는 빈 저장소로 시작했고」다. 이 초안은 「세기 · 보고만 한 새 사슬」도 받는다 — 포트 문서(①)의 「세기만으로는 끝나지 않는다」를 「보고만으로도 끝나지 않는다」로 넓힌 것이고, D5 의 목적(덮어쓰지 않음 · 두 번 세지 않음)은 더하기 · 계보 검사로 지킨다. 원문 그대로(`began_unreported`)는 ② 의 덫이 있어 권하지 않는다.
+
+**(d) 한 번만 = S10 과 같다(리뷰 2026-12-10 002 R3 고침 포함)** — 같은 `request_id` · **같은 모양**(`restore` + 사본 머리 seq · hash)이면 `command` 표로 그때의 행으로 `DONE`, 같은 id 에 다른 모양이면 `REFUSED`. 관문보다 먼저 본다 — 답을 잃은 재시도가 「이미 복구됨」 거절이 되지 않게. 본문 `request_id = 7` 에 싣는다. 진행 중에 같은 id 가 다시 오면 답 없이 버린다(R4 고침 그대로).
+
+**(e) 합치기 = 더한다**(사본 값 + 이 저장소가 커밋한 값) — 새 PC 에서 센 것은 이 로봇이 실제로 쓴 양이다(버리면 잃고, 사본으로 덮는 것도 버리는 것). 두 번 세지 않는 것은 (c) 의 계보 검사가 막는다.
+- 로봇 항목: 이름마다 더한다 · 한쪽에만 있으면 그대로 · 단위 · 출처 = 이 저장소 것(없으면 사본 것). **예외 `PC_ON_BOOT_BASE_S` = 이 저장소의 기준 + 사본의 `PC_ON_S`**(⑤ — 표본이 「기준 + 경과」로 PC 켜짐을 내므로 더한 PC 켜짐과 맞고, 사본의 기준 · 이 저장소의 기준보다 작아지지 않는다). `pc_boot`(호스트 부팅 식별)은 이 저장소 것.
+- 부품: 이름으로 짝 · 시리얼이 한쪽만 있으면 같은 부품(PC 만 바뀌었다 · 브레이크는 그대로) → 더하고 시리얼은 있는 쪽 · 둘 다 있고 다르면 다른 부품 → 이 저장소 것만 남긴다(사본의 그 부품 값은 사본 머리 행에 남아 있다).
+- 장부: 기록기 차례에서 저장소 트랜잭션이 끝난 뒤 **사본 값을 장부에 더한다**(덮지 않는다) — 그 사이 다른 태스크가 센 양(이적재 · 태스크 완료)을 잃지 않는다. 저장소 커밋은 이름마다 `max` 라 장부가 늦게 따라와도 복구 값이 줄지 않는다. 충전 기록(`charge`)은 사본에 없다 — 옛 PC 의 충전 기록은 옛 PC 에 남는다.
+
+**(f) 반쯤 복구된 상태 없음** — 확인(관문 · 계보) · 새 PC 행 옮기기 · `robot_counter` · `part` · `part_counter` 를 더한 값으로 · `restored` 행 추가 · `command` 행 · 표식(`restored` 행 자체가 표식)을 **저장소 트랜잭션 하나**에서 한다. 중간에 정전이면 아무것도 없고, 커밋 뒤 장부에 더하기 전에 프로세스가 죽어도 다음 기동이 저장소(복구된 값)를 읽는다. 스키마 = 5 → 6(5 = 리뷰 002 R3 의 명령 모양 칸 · 6 = 표 `chain_before_restore` 추가 · 읽기 하한 그대로 = 옛 판은 그 표를 모르고 살아 있는 사슬만 읽는다).
+
+**Pulse 몫 · Forge 몫** — Pulse = conduit 잎(`restore = 5` · `RestoreCounters` · `RESTORED = 4` 행 종류) · 포트(`CountersCommand::Restore` · 기능 이름) · `MaintenanceStore::restore_counters`(기본 `Unsupported` · SQLite 구현 · 스키마 6) · conduit 변환 · 로봇 기록기 경로(S10 의 `Turn::Write`) · 시험. Forge = 관제 중계 · Solution API(사본 머리 · `first_hash` 고르기 = Solution 이 가진 **옛 사슬 머리** · 새 PC 의 `chain_restarted` 행이 아니다) · 감사 · `judge`(`restored` = 보고 규칙 + 자기가 보낸 복구인지 · 복구 뒤 사슬 상태) · 「제어기 교체로 보임 · 복구 대기」 알람과 버튼 · `fleet.proto`. `servers/fleet/src/fleet_core/` 는 건드리지 않는다.
+
+**Forge 에게 묻는 것 — 하나**: (c) 관문을 D5 원문(`began_unreported` = 보고 전에만)이 아니라 「자기 사슬이 자기 시작뿐 + 계보 검사 + 더하기」로 넓히는 것. 권고 = 넓힌다(원문은 새 PC 가 기동 몇 초 만에 첫 보고를 내 창이 닫히고, 재기동으로도 닫혀 복구를 영영 못 하는 덫이다). ADR 문구를 바꾸는 것이라 Master 확인이 필요한지는 Forge 가 정한다.
