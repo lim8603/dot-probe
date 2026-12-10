@@ -409,3 +409,45 @@ message RestoreCounters {
 - 사본 확인(로봇) = hash 32 바이트 · `sha256(body)` · 본문이 읽힘 · 본문 seq · 본문 `robot_id` = 자기. 저장소 확인 = 옮긴 행이 있음(복구된 적 있음) · `report` 아닌 행 · 사본 hash 가 자기 사슬에 있음 · `first_hash` = 자기 seq 1 hash.
 - 명령 모양(리뷰 002 R3) = `restore <seq> <hash hex>`.
 - 시험 = 로봇 카운터 3(더하기 · 기준값 · 부품 짝 · 옮김 · 다음 보고가 복구 행에 이어짐 / 거절 다섯 / 한 번만) · SQLite 1(옮긴 행 · 값 · 두 번째 거절) · 링크(기능 넷 · 명령 받은 사슬의 복구 = REFUSED) · conduit 왕복. **빨간 단계 대신 변이 다섯**(구현을 시험보다 먼저 씀): 저장소 거절 끄기 · 기준값 규칙 빼기 · hash 검사 끄기 · 옮기지 않기 · 로봇 id 검사 끄기 → 모두 시험이 잡음.
+
+## 11. S12 실기 드릴 계획서 (Pulse #550 · Forge 확인 전 · 코드 · 실행 없음)
+
+근거 = §7 S12 행(재부팅 · 재설치 · 관제 승격 · 현장 이동 모사) + Forge #549 배정(S10 · S11 장면 더함) · ADR-091 D1 · D4 · D5 · Am.2. 조사로 확인한 사실:
+- ① **robot-sim 은 누적 카운터를 갖지 않는다**(`CounterBook` · 기록기는 `servers/robot` 에만) → 카운터 장면은 모두 **실제 `robot-serve`** 로 한다. 선례 = `deploy/drills/handover_drill.py` `run_robot_of_its_own`(평문 스택 브로커 1883 · `ROBOT_ID` · `ROBOT_DATA_DIR` = 드릴 폴더 · 모델 `deploy/robot-sim/handover-reboot.toml` · CONDUIT-01 을 자기 robot-serve 로).
+- ② 로봇 저장소 = `ROBOT_DATA_DIR/robot.sqlite`(스키마 6). 보고 = **10 분마다 · 링크가 붙을 때 · 멈출 때**, 커밋 = 1 분마다 · 멈출 때. 주기를 바꾸는 설정은 없다 → 드릴은 새 설정을 만들지 않고 **로봇을 멈추고 다시 띄워** 보고를 끌어낸다(멈춤 = 커밋 + 보고, 기동 = 접속 보고).
+- ③ Solution 복구 API(`restore`)는 `restorable` 을 확인하지 않고 가진 옛 머리 · 첫 행 hash 를 보낸다 — 받을지는 로봇이 정한다(D10).
+- ④ Solution 읽기 = `GET /robot-instances/{id}/counters`(`chain` · `mismatch_reason` · `restorable` · 값) · 쓰기 = `POST …/counters/part-replacements`(Manager 이상) · `…/baseline`(Developer) · `…/restore`(Manager 이상) — 셋 다 `request_id` 를 선택 칸으로 받는다(같은 id = 같은 쓰기 · 다른 쓰기에 쓴 id = 거절) · 감사 = 쓰기마다 한 줄(`robot_counters.*`).
+- ⑤ 이중화 승격의 실물 드릴은 TASK-193 R11b(`r11b_failover.py` · 복제 쌍 · 증인 = Solution)가 이미 있다. 카운터의 승격 복구 원천은 「로봇이 접속 때 머리를 다시 발행」(D4)이라 관제 사본이 비어도 로봇이 다시 채운다.
+
+**도구(Pulse 가 만든다 · 드릴 전에 · 실행 없이 리뷰 가능)**
+- `deploy/drills/counters_drill.py` — 장면을 `--run N` 으로 고르는 드릴(handover 드릴과 같은 꼴 · 평문 스택 · 스택은 띄우지도 내리지도 않는다 = 메인 몫). 로봇 = CONDUIT-01 자기 robot-serve(데이터 폴더 `storages/counters-drill/data*`) · CONDUIT-02 = robot-sim 그대로.
+- `deploy/drills/counters_store.py` — `robot.sqlite` 를 **읽기만** 하는 검사기: 사슬을 seq 순으로 다시 hash 해 `prev_hash` 가 잇는지 · 본문 값 · `part` · `command` · `chain_before_restore` · `baseline_value` 를 표로. RT PC(파이썬 3 · 표준 `sqlite3`)에서도 같은 파일로 돈다.
+- 판정은 드릴 안의 함수(`judge_*`)로 두고 단위 시험을 붙인다(`deploy/drills/tests/` · 다른 드릴과 같은 관행) — 스택 없이 판정 규칙만 시험.
+
+**공통 합격 = 셋이 모두 맞을 때** — (가) Solution `counters` 의 `chain = verified`(장면이 기대하는 다른 값이면 그 값) · 값이 기대대로 · (나) 로봇 저장소 검사기의 사슬이 끊김 없이 이어짐 · 값이 Solution 과 같음 · (다) 쓰기 장면은 감사 한 줄(누가 · 무엇 · `request_id`). 그리고 **무언정지 없음** — 거절 · 실패는 모두 답과 이유가 있다(대기로 끝나는 장면 0).
+
+**남기는 것** — `storages/counters-drill/<장면>/`(무시 경로): 로봇 로그 · 장면 끝 `robot.sqlite` 사본 · 검사기 출력 · Solution `counters` JSON(전 · 후) · 감사 행 · 판정 출력 · 드릴 보고서(`report.md` = 장면별 합격 · 수치 · 시각). 결론은 세션 로그와 이 Task 문서에.
+
+**장면**
+
+| # | 장면 | 어디서 | 어떻게 | 합격 |
+|---|---|---|---|---|
+| D1 | 서버 재기동 | 메인 PC 스택 · CONDUIT-01 robot-serve | 1 분 넘게 돌린 뒤 프로세스를 죽이고(커밋 없이) 같은 데이터 폴더로 다시 띄움 · 한 번은 정상 멈춤으로도 | `server_starts` +1 · `os_boots` 그대로 · 값 줄지 않음 · 잃은 양 ≤ 마지막 커밋 뒤(죽임) / 0(정상 멈춤) · 사슬 이어짐 · Solution `verified` |
+| D2 | OS 재부팅 | **RT PC** robot-serve 단독(관제 없음 · 데이터 `/data/counters-drill`) | 기동 → 2 분 → 정상 멈춤 → **재부팅(사람)** → 다시 기동 → 2 분 → 멈춤 | `os_boots` +1 · `pc_on_s` 가 끊기지 않음(새 부팅의 기준 = 직전 값) · `pc_boot` 기록 = 새 부팅 · 사슬 이어짐(검사기). 관제 없이 저장소만 본다 — 메인 PC 는 재부팅하지 않는다 |
+| D3 | 재설치 · 섞인 버전 | 메인 PC · CONDUIT-01 | 같은 데이터 폴더로 ① S10 전 빌드(스키마 3 · 교체 · 기준점 · 복구 기능 없음)로 기동 ② 그 상태에서 Solution 이 교체 요청 ③ 새 빌드로 다시 기동 | ① 옛 빌드가 스키마 6 저장소를 읽고 이어 셈(읽기 하한 1) · 알리는 기능 = `chain_after` 뿐 ② Solution 답 = 지원하지 않음(로봇에 보내지 않음) · 감사는 요청만 ③ 사슬 이어짐 · 기능 넷 · `verified` |
+| D4 | 관제 승격 모사 | 메인 PC 스택 | 관제를 원장을 비우고 다시 띄움(`run-local-stack.ps1 -RestartFleet` · 원장 비움 = 메인이 정함) — 새 관제가 사본 없이 받는 경우 | 로봇이 접속 때 머리를 다시 발행 → 관제 사본 복구 · Solution pull 이어짐(빈 구간이면 로봇에서 채움) · `verified`. **실물 승격**(R11b 복제 쌍)에 카운터 판정 한 줄을 붙일지는 Forge 판단 |
+| D5 | 현장 이동 | 메인 PC 스택 | Solution 에서 그 로봇의 카운터 사본만 지움(`robot_counters` · `robot_counter_rows` · 개발 DB) + 관제 원장 비움 → 로봇 재기동 | Solution 이 첫 행(seq N)을 받고 1 … N−1 을 로봇에 요청해 채움 → 행 수 = 로봇 사슬 길이 · `verified`. 사본 없는 Solution 에 처음 붙는 로봇 = 이 경로 |
+| D6 | 부품 교체 | 메인 PC · CONDUIT-01 | Manager 로 `part-replacements`(브레이크 · 새 시리얼 · `request_id` 지정) → 브레이크를 몇 번 걸게 주행 → 재기동 | 답 = 행(보고 + 교체 또는 교체 하나) · 로봇 `part` 표 = 옛 은퇴 · 새 시리얼 · 다음 보고 = 새 시리얼 0 부터 · Solution `verified` · 감사 한 줄 |
+| D7 | 출고 기준점 | 메인 PC · CONDUIT-01 | Developer 로 `baseline` | `baseline` 행 · `baseline_value` 행 수 = 로봇 항목 + 부품 항목 · 값 = 직전 커밋 · `verified` · Manager 가 하면 403 |
+| D8 | 같은 id 재시도 | 메인 PC · CONDUIT-01 | D6 의 `request_id` 로 같은 교체를 다시 · 같은 id 로 다른 부품 · 같은 id 로 기준점 | 같은 것 = 같은 행 · 새 행 없음 · 감사 늘지 않음 · 다른 것 = 거절(Solution 이 로봇에 보내기 전 · 「다른 쓰기에 쓴 id」). 로봇 쪽 거절(R3)과 중복 전달(R4)은 단위 시험이 맡는다 — 스택에서 QoS 중복을 만들 방법이 없다 |
+| D9 | 제어기 교체 | 메인 PC · CONDUIT-01 | 같은 `ROBOT_ID` 로 **빈 데이터 폴더**에서 기동 → 첫 보고 → 2 분 주행 → Manager 로 `restore` → 재기동 → 다시 `restore` | 첫 보고 뒤 Solution `chain = mismatch(chain_restarted)` · `restorable = true` → 복구 답 = `restored` 행(seq = 옛 머리 + 1 · prev = 옛 머리 hash) · Solution `verified` · `restorable = false` · 값 = 옛 머리 + 새 PC 셈(`pc_on_boot_base_s` 는 새 기준 + 옛 `pc_on_s`) · 로봇 `chain_before_restore` = 새 PC 보고 행 · 재기동 뒤 보고가 복구 행에 이어짐 · 두 번째 복구 = 거절 · 감사 한 줄씩 |
+| D10 | 디스크 복제 거절 | 메인 PC · CONDUIT-01 | D9 전 데이터 폴더를 복사해 둠(시각 t) → 원본으로 더 돌림(보고 몇 행) → 멈춤 → **복사본으로** 같은 `ROBOT_ID` 기동 | 복사본의 보고 = 같은 seq 다른 hash → Solution `mismatch`(갈래) · `restorable = false` → 그래도 콘솔에서 복구를 걸면 Solution 은 가진 머리와 첫 행 hash 를 보낸다(복구 API 는 `restorable` 을 보지 않는다 = 확인함) → **로봇이 거절**(자기 seq 1 hash = `first_hash` = 같은 계보) · 아무것도 쓰지 않음 · 거절 이유가 콘솔까지 옴. 이 장면이 계보 검사의 실물 확인이다 |
+
+**순서 · 시간(가늠)** — D1 → D6 → D7 → D8 → D3 → D4 → D5 → D10 → D9(D9 가 데이터 폴더를 바꾸므로 끝에서 둘째 · D10 은 D9 전 폴더 사본이 필요해 D9 앞) · 장면마다 커밋 · 보고를 끌어내는 재기동 1 – 3 번 · 메인 PC 장면 모두 약 60 – 90 분(스택 기동 제외). D2 = RT PC 따로 · 약 20 분 + 재부팅.
+
+**나눔**
+- Pulse = 두 도구 · 판정 단위 시험 · RT PC 준비(D2 = `/data/build/target` 로 robot-serve 빌드 · 드릴 데이터 폴더 · 검사기) · D2 실행 · 메인 PC 장면의 드릴 실행(메인이 스택을 띄운 창 안에서).
+- 메인(Forge) = 스택 기동 · 내림 · 시드(`dev-robot-cells`) · 원장 비움(D4 · D5) · Solution 개발 DB 의 사본 지우기(D5 · psql) · Manager · Developer 토큰.
+- **사람이 하는 물리 절차(→ Forge → Master)** — **D2 의 RT PC 재부팅 한 번**(root · `sudo reboot`). 그 밖에는 없다(제어기 교체 · 디스크 복제는 데이터 폴더로 모사).
+
+**Forge 에게 묻는 것 — 하나**: D4 를 모사(관제 재시작 + 원장 비움)로 끝낼지, R11b 실물 승격 드릴에 카운터 판정을 붙일지. 권고 = 모사로 끝낸다 — 카운터의 승격 복구는 관제 원장 복제가 아니라 로봇의 재발행에 기대므로(D4), 「사본이 빈 새 관제」가 승격의 나쁜 쪽 경우를 이미 덮는다.
