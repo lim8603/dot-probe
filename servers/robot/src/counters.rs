@@ -1994,7 +1994,8 @@ mod tests {
             seq,
             body,
             hash,
-            first_hash: None,
+            // Another chain's row 1: the copy's chain is not the store's.
+            first_hash: Some(vec![1; 32]),
         }
     }
 
@@ -2068,8 +2069,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A copy that is not sound, not this robot's, or of the store's own chain, and
-    /// a store that took a command, are refused, and nothing is written.
+    /// A copy that is not sound, not this robot's, of the store's own chain, or of
+    /// a chain whose row 1 is not known, and a store that took a command, are
+    /// refused, and nothing is written.
     #[tokio::test]
     async fn a_restore_that_cannot_be_is_refused() {
         let (dir, store, book, writer) = brake_writer().await;
@@ -2079,6 +2081,8 @@ mod tests {
         tampered.body[0] ^= 1;
         let mut began_as_ours = sound.clone();
         began_as_ours.first_hash = Some(own.hash.to_vec());
+        let mut lineage_unknown = sound.clone();
+        lineage_unknown.first_hash = None;
         let wrong = [
             tampered,
             copy_row(uuid::Uuid::from_u128(9), 40, &[], &[]),
@@ -2086,9 +2090,10 @@ mod tests {
                 seq: own.seq,
                 body: own.body.clone(),
                 hash: own.hash.to_vec(),
-                first_hash: None,
+                first_hash: Some(vec![1; 32]),
             },
             began_as_ours,
+            lineage_unknown,
         ];
         for (i, copy) in wrong.into_iter().enumerate() {
             let answer = book.write(format!("x{i}"), ChainWrite::Restore(copy)).await;
