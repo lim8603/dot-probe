@@ -447,6 +447,8 @@
       "fleet_manualTask": "下达手动管控任务",
       "robot_read": "查看机器人",
       "robot_manualControl": "手动控制机器人",
+      "robot_counters_replacePart": "记录部件更换",
+      "robot_counters_baseline": "出厂基准",
       "analysis_read": "查看分析",
       "solution_sw_install": "在主机上安装与更新软件",
       "solution_package_register": "登记软件包与版本",
@@ -586,6 +588,28 @@
           "contactor": "接触器"
         },
         "commandedHint": "按指令速度计算，不包含被推动或打滑。",
+        "write": {
+          "replace": "记录部件更换",
+          "baseline": "出厂基准",
+          "replaceTitle": "记录部件更换",
+          "replaceConsequence": "所选部件的累计值从 0 重新计数。会保留记录人，且无法撤销。",
+          "replaceSubmit": "记录更换",
+          "part": "更换的部件",
+          "newSerial": "新部件序列号（如有）",
+          "replaced": "已记录{{part}}更换。",
+          "baselineTitle": "记录出厂基准",
+          "baselineConsequence": "将当前值记录为出厂基准。之前的值不会删除，且无法撤销。",
+          "baselineSubmit": "记录基准",
+          "baselineSet": "已记录出厂基准。",
+          "retryIn": "请在 {{secs}} 秒后重试。",
+          "refusal": {
+            "robot_counters_not_connected": "机器人未连接。",
+            "robot_counters_unsupported": "该机器人的软件不支持此记录。",
+            "robot_counters_failed": "机器人未能记录。",
+            "robot_counters_no_fleet": "没有正在运行的方案持有该机器人。",
+            "robot_counters_answer_mismatch": "机器人以另一请求的记录作答。请重新打开累计记录确认。"
+          }
+        },
         "chain": {
           "verified": "记录已核对",
           "unverified": "未能核对",
@@ -599,7 +623,8 @@
             "prev_hash": "与之前的记录不衔接",
             "chain_restarted": "记录从头开始了",
             "decreased": "累计值减少了",
-            "value_invalid": "数值无效"
+            "value_invalid": "数值无效",
+            "part_changed": "未记录更换而部件序列号已变更"
           }
         },
         "group": {

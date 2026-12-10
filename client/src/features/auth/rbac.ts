@@ -119,6 +119,17 @@ export type Permission =
   | 'settings:write'
   | 'robot:read'
   | 'robot:manualControl'
+  /**
+   * Telling a robot that one of its parts was replaced, so that part's counters start again from
+   * zero. Manager and above, matching the server's part replacement gate (`MIN_MANAGER`): the
+   * maintenance crew records it as they fit the part. See ADR-091.
+   */
+  | 'robot:counters:replacePart'
+  /**
+   * Setting a robot's factory baseline, the values its "since delivery" counters are read against.
+   * Top rung only, matching the server's `MIN_DEVELOPER`: it is set once, at the factory.
+   */
+  | 'robot:counters:baseline'
   | 'analysis:read'
   /**
    * Simulation section. The only section not readable by every role: its actions shake the
@@ -145,6 +156,7 @@ const MINIMUM_ROLE: Record<Permission, Role> = {
   // Operates but cannot change definitions.
   'solution:operate': 'manager',
   'fleet:override': 'manager',
+  'robot:counters:replacePart': 'manager',
   // Definition changes, granting roles, switching to live and world-shaking surfaces.
   'solution:write': 'administrator',
   'users:manage': 'administrator',
@@ -164,6 +176,7 @@ const MINIMUM_ROLE: Record<Permission, Role> = {
   // Top of the ladder: even administrator does not reach these.
   'solution:package:register': 'developer',
   'solution:forceStop': 'developer',
+  'robot:counters:baseline': 'developer',
 };
 
 function rank(role: Role): number {

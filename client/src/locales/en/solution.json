@@ -447,6 +447,8 @@
       "fleet_manualTask": "Issue manual fleet tasks",
       "robot_read": "View robots",
       "robot_manualControl": "Manually control robots",
+      "robot_counters_replacePart": "Record part replacement",
+      "robot_counters_baseline": "Factory baseline",
       "analysis_read": "View analytics",
       "solution_sw_install": "Install and update software on hosts",
       "solution_package_register": "Register software packages and releases",
@@ -586,6 +588,28 @@
           "contactor": "Contactor"
         },
         "commandedHint": "Counted from the commanded speed: a push or a slip is not in it.",
+        "write": {
+          "replace": "Record part replacement",
+          "baseline": "Factory baseline",
+          "replaceTitle": "Record a part replacement",
+          "replaceConsequence": "The part's counters start again from zero. Who recorded it is kept, and it cannot be undone.",
+          "replaceSubmit": "Record",
+          "part": "Part replaced",
+          "newSerial": "New part serial (if known)",
+          "replaced": "Recorded the {{part}} replacement.",
+          "baselineTitle": "Record the factory baseline",
+          "baselineConsequence": "The values now are recorded as the factory baseline. Nothing earlier is erased, and it cannot be undone.",
+          "baselineSubmit": "Record baseline",
+          "baselineSet": "Recorded the factory baseline.",
+          "retryIn": "Try again in {{secs}} s.",
+          "refusal": {
+            "robot_counters_not_connected": "The robot is not connected.",
+            "robot_counters_unsupported": "The robot's software does not support this record.",
+            "robot_counters_failed": "The robot could not record it.",
+            "robot_counters_no_fleet": "No running solution holds this robot.",
+            "robot_counters_answer_mismatch": "The robot answered with the rows of another request. Open the counters again to check."
+          }
+        },
         "chain": {
           "verified": "Records checked",
           "unverified": "Not checked",
@@ -599,7 +623,8 @@
             "prev_hash": "it does not follow the earlier record",
             "chain_restarted": "the record started over",
             "decreased": "a counter went down",
-            "value_invalid": "a value is not valid"
+            "value_invalid": "a value is not valid",
+            "part_changed": "a part changed serial with no replacement recorded"
           }
         },
         "group": {

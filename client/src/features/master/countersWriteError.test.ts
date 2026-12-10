@@ -1,0 +1,26 @@
+import { describe, expect, it } from 'vitest';
+import i18n from '../../i18n';
+import { ApiError } from '../../api/types';
+import { countersWriteError } from './countersWriteError';
+
+const t = i18n.getFixedT('ko', 'solution');
+
+describe('countersWriteError', () => {
+  it('words a refusal and adds the wait before a retry', () => {
+    const error = new ApiError(409, 'not connected', {
+      reason_code: 'robot_counters_not_connected',
+      retry_after_secs: 5,
+    });
+    expect(countersWriteError(t, error)).toBe('로봇과 연결되어 있지 않습니다. 5초 뒤 다시 시도하세요.');
+  });
+
+  it('leaves out the wait when the server gives none', () => {
+    const error = new ApiError(409, 'unsupported', { reason_code: 'robot_counters_unsupported', retry_after_secs: 0 });
+    expect(countersWriteError(t, error)).toBe('이 로봇의 소프트웨어는 이 기록을 지원하지 않습니다.');
+  });
+
+  it("reads a refusal of the input, or an unknown code, as the server wrote it", () => {
+    expect(countersWriteError(t, new ApiError(422, 'unknown part: wheel'))).toBe('unknown part: wheel');
+    expect(countersWriteError(t, new ApiError(409, 'new thing', { reason_code: 'robot_counters_new' }))).toBe('new thing');
+  });
+});

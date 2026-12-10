@@ -49,6 +49,15 @@ describe('rbac matrix', () => {
     }
   });
 
+  // A robot's counters: the maintenance crew records a part replacement (`MIN_MANAGER`); the
+  // factory baseline is set once, at the factory (`MIN_DEVELOPER`).
+  it('a part replacement starts at manager; the factory baseline is the top rung alone', () => {
+    expect(hasPermission('manager', 'robot:counters:replacePart')).toBe(true);
+    expect(hasPermission('operator', 'robot:counters:replacePart')).toBe(false);
+    expect(hasPermission('developer', 'robot:counters:baseline')).toBe(true);
+    expect(hasPermission('administrator', 'robot:counters:baseline')).toBe(false);
+  });
+
   // Putting software on a host mirrors the server's `require_sw_install`: one rung below
   // registering it into the catalog.
   it('installing and updating software starts at administrator; registering it does not', () => {

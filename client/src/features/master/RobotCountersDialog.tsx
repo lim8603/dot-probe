@@ -10,7 +10,9 @@ import { CardRow, CardValue } from '../../components/master/CardRow';
 import HintLabel from '../../components/master/HintLabel';
 import { formatDateTime } from '../../lib/dateFormat';
 import { fs } from '../../theme/tokens';
+import { usePermission } from '../auth/usePermission';
 import { counterAmount, groupCounters, partHeading } from './counterFormat';
+import { BaselineDialog, PartReplacementDialog } from './CountersWriteDialogs';
 
 type Counters = components['schemas']['RobotCountersView'];
 type CounterValue = components['schemas']['CounterValue'];
@@ -75,9 +77,12 @@ function Chain({ counters }: { counters: Counters }) {
 }
 
 /**
- * A robot's lifetime counters as the server holds them, read only. A robot that never reported has
- * none, which is shown as such rather than as zeros. Mount it per robot: it reads once on opening
- * and on a retry.
+ * A robot's lifetime counters as the server holds them. A robot that never reported has none, which
+ * is shown as such rather than as zeros. Mount it per robot: it reads once on opening and on a retry.
+ *
+ * Two writes start here, each shown only to the roles the server lets through: recording a part
+ * replacement (manager and above) and setting the factory baseline (developer). Both need a robot
+ * that has reported, and the counters a write answers with replace the ones shown.
  */
 export default function RobotCountersDialog({
   robot,
@@ -91,6 +96,10 @@ export default function RobotCountersDialog({
   const [counters, setCounters] = useState<Counters | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [writing, setWriting] = useState<'replace' | 'baseline' | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const canReplace = usePermission('robot:counters:replacePart');
+  const canBaseline = usePermission('robot:counters:baseline');
 
   useEffect(() => {
     const controller = new AbortController();
@@ -131,6 +140,11 @@ export default function RobotCountersDialog({
           <EmptyState variant="line" title={t('robots.instances.counters.none')} />
         ) : (
           <>
+            {notice && (
+              <Alert severity="success" role="status" data-testid="counters-write-done" onClose={() => setNotice(null)} sx={{ mb: 1.5 }}>
+                {notice}
+              </Alert>
+            )}
             <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 1.5 }}>
               <Typography variant="caption" color="text.secondary">
                 {t('robots.instances.counters.received', { when: formatDateTime(reported.received_at) })}
@@ -155,10 +169,44 @@ export default function RobotCountersDialog({
         )}
       </DialogContent>
       <DialogActions>
+        {reported && canReplace && counters && counters.parts.length > 0 && (
+          <Button variant="outlined" color="inherit" onClick={() => setWriting('replace')} data-testid="counters-replace">
+            {t('robots.instances.counters.write.replace')}
+          </Button>
+        )}
+        {reported && canBaseline && (
+          <Button variant="outlined" color="inherit" onClick={() => setWriting('baseline')} data-testid="counters-baseline">
+            {t('robots.instances.counters.write.baseline')}
+          </Button>
+        )}
+        <Box sx={{ flex: 1 }} />
         <Button variant="outlined" color="inherit" onClick={onClose}>
           {tc('action.close')}
         </Button>
       </DialogActions>
+      {writing === 'replace' && counters && (
+        <PartReplacementDialog
+          robotId={robot.id}
+          parts={counters.parts}
+          onClose={() => setWriting(null)}
+          onDone={(next, part) => {
+            setCounters(next);
+            setWriting(null);
+            setNotice(t('robots.instances.counters.write.replaced', { part }));
+          }}
+        />
+      )}
+      {writing === 'baseline' && (
+        <BaselineDialog
+          robotId={robot.id}
+          onClose={() => setWriting(null)}
+          onDone={(next) => {
+            setCounters(next);
+            setWriting(null);
+            setNotice(t('robots.instances.counters.write.baselineSet'));
+          }}
+        />
+      )}
     </Dialog>
   );
 }

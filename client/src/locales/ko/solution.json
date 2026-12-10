@@ -447,6 +447,8 @@
       "fleet_manualTask": "관제 수동 작업 지시",
       "robot_read": "주행 조회",
       "robot_manualControl": "주행 수동 제어",
+      "robot_counters_replacePart": "부품 교체 기록",
+      "robot_counters_baseline": "출고 기준점",
       "analysis_read": "분석 조회",
       "solution_sw_install": "호스트에 소프트웨어 설치 · 업데이트",
       "solution_package_register": "소프트웨어 패키지 · 릴리즈 등록",
@@ -586,6 +588,28 @@
           "contactor": "컨택터"
         },
         "commandedHint": "명령 속도로 계산한 값입니다. 밀림 · 미끄러짐은 들어가지 않습니다.",
+        "write": {
+          "replace": "부품 교체 기록",
+          "baseline": "출고 기준점",
+          "replaceTitle": "부품 교체 기록",
+          "replaceConsequence": "고른 부품의 누적값을 0부터 다시 셉니다. 기록한 사람이 남고, 되돌릴 수 없습니다.",
+          "replaceSubmit": "교체 기록",
+          "part": "교체한 부품",
+          "newSerial": "새 부품 시리얼(있으면)",
+          "replaced": "{{part}} 교체를 기록했습니다.",
+          "baselineTitle": "출고 기준점 기록",
+          "baselineConsequence": "지금 값을 출고 기준점으로 기록합니다. 이전 값은 지우지 않고 남기며, 되돌릴 수 없습니다.",
+          "baselineSubmit": "기준점 기록",
+          "baselineSet": "출고 기준점을 기록했습니다.",
+          "retryIn": "{{secs}}초 뒤 다시 시도하세요.",
+          "refusal": {
+            "robot_counters_not_connected": "로봇과 연결되어 있지 않습니다.",
+            "robot_counters_unsupported": "이 로봇의 소프트웨어는 이 기록을 지원하지 않습니다.",
+            "robot_counters_failed": "로봇이 기록하지 못했습니다.",
+            "robot_counters_no_fleet": "이 로봇을 가진 실행 중인 솔루션이 없습니다.",
+            "robot_counters_answer_mismatch": "로봇이 다른 요청의 기록으로 답했습니다. 누적 기록을 다시 열어 확인하세요."
+          }
+        },
         "chain": {
           "verified": "기록 대조됨",
           "unverified": "대조하지 못함",
@@ -599,7 +623,8 @@
             "prev_hash": "앞 기록과 이어지지 않습니다",
             "chain_restarted": "기록이 처음부터 다시 시작됐습니다",
             "decreased": "누적값이 줄었습니다",
-            "value_invalid": "값이 잘못됐습니다"
+            "value_invalid": "값이 잘못됐습니다",
+            "part_changed": "교체 기록 없이 부품 시리얼이 바뀌었습니다"
           }
         },
         "group": {
