@@ -59,14 +59,14 @@ test('fleet choice - redundancy, a refused install on its field, change fleet, c
       installs[key] = ((await created.json()) as { id: string }).id;
     }
     const label = (key: 'a' | 'b') => `e2e-fleet-pkg 1.0.0 · e2e-fleet-host-${key}`;
-    // A select's accessible name carries its shown value, so the fleet combos are found by place.
+    // The fleet combos share their field name pattern, so they are found by place.
     const fleetCombo = (n: number) => page.getByRole('dialog').getByTestId('solution-fleet').getByRole('combobox').nth(n);
 
     // (1) Create: the server's fleet address until redundancy is on; then two fields and no "Add" until both are chosen.
     const dialog = page.getByRole('dialog');
     await page.goto('/solutions');
     await page.getByRole('button', { name: '추가' }).click();
-    await expect(fleetCombo(0)).toContainText('서버 설정 주소');
+    await expect(fleetCombo(0)).toHaveValue('서버 설정 주소');
     await dialog.getByLabel('이름').fill(solName);
     await dialog.getByLabel('조직').click();
     await page.getByRole('option', { name: orgName }).click();

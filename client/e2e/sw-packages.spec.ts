@@ -64,7 +64,7 @@ test('software release registration: signature verified, listed, deleted', async
   await page.getByRole('button', { name: '추가' }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByText('릴리즈 추가')).toBeVisible();
-  // The series is picked, not typed.
+  // The series is picked from the registered ones, not a new name.
   await dialog.getByRole('combobox', { name: /^패키지/ }).click();
   await page.getByRole('option', { name, exact: true }).click();
   await dialog.getByLabel('버전').fill('1.0.0');

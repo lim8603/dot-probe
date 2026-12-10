@@ -1,4 +1,4 @@
-import { MenuItem, Stack, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography } from '@mui/material';
+import { Stack, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import { useTranslation } from 'react-i18next';
 
@@ -19,6 +19,7 @@ import { fs } from '../../theme/tokens';
 import { systemName, systemStageName } from '../../lib/systemNames';
 import { unitAdornment } from './withUnit';
 import { moveFocusInList } from '../keyboard';
+import PickField from './PickField';
 
 type Protocol = components['schemas']['Protocol'];
 
@@ -71,41 +72,28 @@ export default function PortProtocolField({
 
   return (
     <Stack spacing={0.75} sx={{ flex: 1, minWidth: 220 }} data-testid="port-protocol">
-      <TextField
-        select
+      {/*
+       * The closed field shows only the name; medium, version and stage count help while picking. A
+       * reference outside the catalog (another organization, deleted) stays a choice so saving does
+       * not drop it.
+       */}
+      <PickField
+        name={t('port.protocol')}
         label={t('port.protocol')}
         value={value?.protocol_id ?? ''}
         disabled={disabled}
-        onChange={(event) => pick(event.target.value)}
-        // The closed select shows only the name; medium, version and stage count help while picking.
-        slotProps={{
-          htmlInput: { 'data-testid': 'port-protocol-select' },
-          select: {
-            renderValue: (selectedId: unknown) => {
-              if (!selectedId) return t('port.protocolNone');
-              const picked = protocols.find((p) => p.id === selectedId);
-              return picked ? systemName(t, picked.name, picked.is_system) : String(selectedId).slice(0, 8);
-            },
-          },
-        }}
-      >
-        <MenuItem value="">{t('port.protocolNone')}</MenuItem>
-        {protocols.map((p) => (
-          <MenuItem key={p.id} value={p.id}>
-            <Stack direction="row" alignItems="baseline" spacing={1} sx={{ width: '100%', minWidth: 0 }}>
-              <Typography variant="body2" noWrap sx={{ flex: 1 }}>
-                {systemName(t, p.name, p.is_system)}
-                {p.is_system ? ` · ${t('protocols.system.badge')}` : ''}
-              </Typography>
-              <Typography variant="caption" color="probe.textFaint" noWrap>
-                {tail(p)}
-              </Typography>
-            </Stack>
-          </MenuItem>
-        ))}
-        {/* Keep references outside the catalog (another organization, deleted) as an option so saving does not drop them. */}
-        {value && !protocol && <MenuItem value={value.protocol_id}>{value.protocol_id.slice(0, 8)}</MenuItem>}
-      </TextField>
+        onChange={pick}
+        noneLabel={t('port.protocolNone')}
+        testId="port-protocol-select"
+        options={[
+          ...protocols.map((p) => ({
+            id: p.id,
+            label: systemName(t, p.name, p.is_system),
+            hint: p.is_system ? `${t('protocols.system.badge')} · ${tail(p)}` : tail(p),
+          })),
+          ...(value && !protocol ? [{ id: value.protocol_id, label: value.protocol_id.slice(0, 8) }] : []),
+        ]}
+      />
 
       {value && (
         <Stack direction="row" alignItems="center" spacing={1}>

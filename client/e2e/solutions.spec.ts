@@ -121,17 +121,17 @@ test('solution create -> promote -> clone -> live switch + history', async ({ pa
   // was seeded without an organization label; the seeded background belongs to another
   // organization and drops out.
   await expect(dialog.getByText('다른 조직')).toBeVisible();
-  // MUI Select gives the label to a hidden input, so getByLabel misses it; open it by combobox role.
+  // Found by combobox role and exact name: the version field's name also starts with "배경".
   await dialog.getByRole('combobox', { name: '배경', exact: true }).click();
   await expect(page.getByRole('option', { name: SEED.map })).toHaveCount(0);
   await page.getByRole('option', { name: mapName }).click();
   // A background with a published version fills the version field with the latest (v1); a
   // draft pins from the start (ADR-020). There is no world pack field: it is a promotion
   // output, not a choice (ADR-067).
-  await expect(dialog.getByTestId('solution-map-version')).toBeEnabled();
-  await expect(dialog.getByRole('combobox', { name: '배경 버전' })).toContainText('v1');
+  await expect(dialog.getByRole('combobox', { name: '배경 버전', exact: true })).toBeEnabled();
+  await expect(dialog.getByRole('combobox', { name: '배경 버전', exact: true })).toHaveValue(/^v1 /);
   await expect(dialog.getByRole('combobox', { name: '배경 버전(월드팩)' })).toHaveCount(0);
-  // A select's accessible name carries its shown value, so the fleet combo is found by place.
+  // The fleet combos share their field name pattern, so the first is found by place.
   await dialog.getByTestId('solution-fleet').getByRole('combobox').first().click();
   await page.getByRole('option', { name: /e2e-stand-in-solutions/ }).click();
   await dialog.getByRole('button', { name: '추가', exact: true }).click();

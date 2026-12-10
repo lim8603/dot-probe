@@ -5,8 +5,9 @@ import { useTranslation } from 'react-i18next';
 import { Add as AddIcon, DeleteOutline as DeleteIcon, MyLocation as CoordinateIcon, Straighten as MeasureIcon } from '../../components/icons';
 import RowIconButton from '../../components/CrudTable/RowIconButton';
 import { CardRow, CardValue } from '../../components/master/CardRow';
-import { COMBO_CHEVRON_LEFT_SX } from '../../components/master/fieldStyles';
+import { PICK_CHEVRON_LEFT_SX } from '../../components/master/fieldStyles';
 import NumberField from '../../components/master/NumberField';
+import PickField from '../../components/master/PickField';
 import {
   addLayer,
   type BackgroundDoc,
@@ -97,22 +98,17 @@ function LayerSelect({
   ariaLabel: string;
   testId: string;
 }) {
+  // A drawing can carry dozens of layers, so the layer is typed into.
   return (
-    <TextField
-      select
-      fullWidth
+    <PickField
       value={value}
+      onChange={onChange}
+      options={layers.map((layer) => ({ id: layer.id, label: layer.name }))}
+      name={ariaLabel}
       disabled={readOnly}
-      onChange={(event) => onChange(event.target.value)}
-      sx={COMBO_CHEVRON_LEFT_SX}
-      slotProps={{ select: { SelectDisplayProps: { 'aria-label': ariaLabel, 'data-testid': testId } as React.HTMLAttributes<HTMLDivElement> } }}
-    >
-      {layers.map((layer) => (
-        <MenuItem key={layer.id} value={layer.id}>
-          {layer.name}
-        </MenuItem>
-      ))}
-    </TextField>
+      testId={testId}
+      sx={PICK_CHEVRON_LEFT_SX}
+    />
   );
 }
 

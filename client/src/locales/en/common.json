@@ -111,6 +111,7 @@
     "deleteCaption": "Deletion is refused while other data references it.",
     "lastEdited": "Last edited: {{when}}",
     "choose": "Choose…",
+    "noMatch": "Nothing matches.",
     "chooseFirst": "Still to choose: {{fields}}"
   },
   "empty": {

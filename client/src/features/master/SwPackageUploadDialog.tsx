@@ -17,6 +17,7 @@ import { ContentCopy as CopyIcon } from '../../components/icons';
 import { useTranslation } from 'react-i18next';
 import FormDialogFrame from '../../components/CrudForm/FormDialogFrame';
 import FilePickField from '../../components/master/FilePickField';
+import PickField from '../../components/master/PickField';
 import { apiClient } from '../../api/client';
 import { fetchAllPages } from '../../api/pages';
 import { ApiError } from '../../api/types';
@@ -225,21 +226,17 @@ export default function SwPackageUploadDialog({
         name="package_id"
         control={form.control}
         render={({ field, fieldState }) => (
-          <TextField
-            {...field}
-            select
+          <PickField
+            value={field.value ?? ''}
+            onChange={field.onChange}
+            options={series.map((pkg) => ({ id: pkg.id, label: pkg.name }))}
+            name={t('swPackages.upload.series')}
             label={t('swPackages.upload.series')}
             required
             autoFocus
             error={!!fieldState.error}
             helperText={fieldState.error?.message}
-          >
-            {series.map((pkg) => (
-              <MenuItem key={pkg.id} value={pkg.id}>
-                {pkg.name}
-              </MenuItem>
-            ))}
-          </TextField>
+          />
         )}
       />
       <Grid container spacing={2}>

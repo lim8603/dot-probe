@@ -31,6 +31,7 @@ import { SwDrillCard } from './swParts';
 import MasterDetailLayout from '../../components/CrudTable/MasterDetailLayout';
 import MasterDetailShell from '../../components/CrudTable/MasterDetailShell';
 import EditToggleBar from '../../components/master/EditToggleBar';
+import PickField from '../../components/master/PickField';
 import { useCrudResource } from '../../hooks/useCrudResource';
 import { useCrudGridModels } from '../../hooks/useCrudGridModels';
 import { useDebouncedCallback } from '../../hooks/useDebouncedCallback';
@@ -859,35 +860,24 @@ export default function SwInstancesPanel({
                     }}
                   >
                     <Stack direction="row" spacing={1.25} sx={{ flexWrap: 'wrap', gap: 1.25 }}>
-                      <TextField
-                        select
-                        label={t('software.package')}
-                        sx={{ minWidth: 190 }}
-                        disabled={install.lockedPackage}
+                      <PickField
                         value={install.packageId}
-                        onChange={(e) =>
-                          setInstall({ ...install, packageId: e.target.value, version: '' })
-                        }
-                      >
-                        {packages.map((pkg) => (
-                          <MenuItem key={pkg.id} value={pkg.id}>
-                            {pkg.name}
-                          </MenuItem>
-                        ))}
-                      </TextField>
-                      <TextField
-                        select
-                        label={t('swPackages.columns.version')}
-                        sx={{ minWidth: 150 }}
+                        onChange={(id) => setInstall({ ...install, packageId: id, version: '' })}
+                        options={packages.map((pkg) => ({ id: pkg.id, label: pkg.name }))}
+                        name={t('software.package')}
+                        label={t('software.package')}
+                        disabled={install.lockedPackage}
+                        sx={{ minWidth: 190, flex: '1 1 190px' }}
+                      />
+                      {/* The install is asked by version, so the version is the value. */}
+                      <PickField
                         value={install.version}
-                        onChange={(e) => setInstall({ ...install, version: e.target.value })}
-                      >
-                        {installableVersions.map((release) => (
-                          <MenuItem key={release.id} value={release.version}>
-                            {release.version}
-                          </MenuItem>
-                        ))}
-                      </TextField>
+                        onChange={(version) => setInstall({ ...install, version })}
+                        options={installableVersions.map((release) => ({ id: release.version, label: release.version }))}
+                        name={t('swPackages.columns.version')}
+                        label={t('swPackages.columns.version')}
+                        sx={{ minWidth: 150, flex: '1 1 150px' }}
+                      />
                       <Button
                         variant="contained"
                         disabled={!install.packageId || !install.version || busy}

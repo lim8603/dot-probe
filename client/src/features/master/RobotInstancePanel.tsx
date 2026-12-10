@@ -35,6 +35,7 @@ import HintLabel from '../../components/master/HintLabel';
 import { systemName } from '../../lib/systemNames';
 import { actionColumnWidth, fitColumns, useElementWidth } from './useElementWidth';
 import CountChip from '../../components/CountChip';
+import PickField from '../../components/master/PickField';
 import RobotCountersDialog from './RobotCountersDialog';
 
 type RobotModel = components['schemas']['RobotModel'];
@@ -146,23 +147,23 @@ function SeedNodePicker({
           ))}
         </TextField>
       )}
-      <TextField
-        select
-        label={t('robots.instances.form.node')}
+      {/* The empty choice is "typed by hand": the position fields below hold a pose no node has. */}
+      <PickField
         value={current}
-        onChange={(e) => {
-          const node = doc.nodes.find((n) => n.id === e.target.value);
+        onChange={(id) => {
+          const node = doc.nodes.find((n) => n.id === id);
           if (node) onPick(node.position.x, node.position.y);
         }}
-        sx={{ minWidth: 240 }}
-      >
-        <MenuItem value="">{t('robots.instances.form.nodeManual')}</MenuItem>
-        {doc.nodes.map((n) => (
-          <MenuItem key={n.id} value={n.id}>
-            {n.label ? `${n.id} · ${n.label}` : n.id} ({n.position.x}, {n.position.y})
-          </MenuItem>
-        ))}
-      </TextField>
+        options={doc.nodes.map((n) => ({
+          id: n.id,
+          label: n.label ? `${n.id} · ${n.label}` : n.id,
+          hint: `(${n.position.x}, ${n.position.y})`,
+        }))}
+        name={t('robots.instances.form.node')}
+        label={t('robots.instances.form.node')}
+        noneLabel={t('robots.instances.form.nodeManual')}
+        sx={{ minWidth: 240, flex: 1 }}
+      />
     </Box>
   );
 }

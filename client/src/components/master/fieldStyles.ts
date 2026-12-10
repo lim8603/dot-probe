@@ -10,3 +10,13 @@ export const COMBO_CHEVRON_LEFT_SX = {
   '& .MuiSelect-select': { textAlign: 'right', pl: 4, pr: '14px !important' },
   '& .MuiSelect-icon': { left: 7, right: 'auto' },
 } as const;
+
+/**
+ * A pick field inside a property row: the value's right edge on the row's value line and the
+ * popup mark on the left, as the row's other combos (convention 36).
+ */
+export const PICK_CHEVRON_LEFT_SX = {
+  '& .MuiAutocomplete-inputRoot': { pl: '36px !important', pr: '10px !important' },
+  '& .MuiAutocomplete-input': { textAlign: 'right' },
+  '& .MuiAutocomplete-endAdornment': { left: 6, right: 'auto' },
+} as const;

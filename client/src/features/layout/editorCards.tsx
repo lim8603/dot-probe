@@ -39,12 +39,13 @@ import {
   WarningAmber as WarningAmberIcon,
 } from '../../components/icons';
 import { CardRow, CardValue } from '../../components/master/CardRow';
-import { COMBO_CHEVRON_LEFT_SX } from '../../components/master/fieldStyles';
+import { COMBO_CHEVRON_LEFT_SX, PICK_CHEVRON_LEFT_SX } from '../../components/master/fieldStyles';
 import NumberField from '../../components/master/NumberField';
 import { type CellArray, listGeometryOf } from '../../components/master/cellArray';
 import { directionOf, type StageTimeout } from '../../components/master/equipmentPortList';
 import PortLayout from '../../components/master/PortLayout';
 import { PortDirectionField, PortOffsetField } from '../../components/master/portFields';
+import PickField from '../../components/master/PickField';
 import { equipmentTypeName } from '../../lib/systemNames';
 import {
   type EditorCommand,
@@ -1046,34 +1047,25 @@ export function LinkCard({
     const pending = pickEnd === end;
     return (
       <Row label={t(`layoutEditor.properties.${end}`)}>
-        <TextField
-          select
-          fullWidth
+        {/* A map has hundreds of nodes, so the end is typed into (or picked on the map beside it). */}
+        <PickField
           value={single[end]}
           disabled={readOnly}
-          onChange={(event) =>
+          onChange={(id) => {
+            if (!id) return;
             run({
               kind: 'edit',
               collection: 'links',
               id: single.id,
               before: linkEndPatch(end, single[end]),
-              after: linkEndPatch(end, event.target.value),
-            })
-          }
-          slotProps={{
-            htmlInput: { 'data-testid': `link-${end}` },
-            select: { SelectDisplayProps: { 'aria-label': t(`layoutEditor.properties.${end}`) } },
+              after: linkEndPatch(end, id),
+            });
           }}
-          sx={COMBO_CHEVRON_LEFT_SX}
-        >
-          {doc.nodes
-            .filter((node) => node.id !== other)
-            .map((node) => (
-              <MenuItem key={node.id} value={node.id}>
-                {nodeName(node.id)}
-              </MenuItem>
-            ))}
-        </TextField>
+          options={doc.nodes.filter((node) => node.id !== other).map((node) => ({ id: node.id, label: nodeName(node.id) }))}
+          name={t(`layoutEditor.properties.${end}`)}
+          dataAttr={`data-link-${end}`}
+          sx={PICK_CHEVRON_LEFT_SX}
+        />
         <Tooltip title={t('layoutEditor.properties.pickFromMap')}>
           <span>
             <IconButton
@@ -1529,31 +1521,23 @@ export function PortCard({
            */}
           <Row label={t('layoutEditor.properties.portOwner')}>
             <Tooltip title={port.equip_id ? t('layoutEditor.properties.portOwnerHint') : t('layoutEditor.properties.portOwnerMissing')}>
-              <TextField
-                select
-                fullWidth
+              <PickField
                 value={port.equip_id && doc.equipments.some((e) => e.id === port.equip_id) ? port.equip_id : ''}
                 disabled={readOnly}
                 error={!port.equip_id}
-                slotProps={{
-                  htmlInput: { 'data-testid': 'port-owner-select' },
-                  select: { displayEmpty: true, SelectDisplayProps: { 'aria-label': t('layoutEditor.properties.portOwner') } },
-                }}
-                onChange={(event) => run(ownerCommand(doc, port, event.target.value || undefined))}
-                sx={COMBO_CHEVRON_LEFT_SX}
-              >
-                <MenuItem value="">
-                  <em>{t('layoutEditor.properties.portOwnerNone')}</em>
-                </MenuItem>
-                {doc.equipments.map((equipment) => (
-                  <MenuItem key={equipment.id} value={equipment.id}>
-                    {t('layoutEditor.properties.portOwnerOption', {
-                      name: equipment.label ?? equipmentTypeName(t, equipment),
-                      count: doc.ports.filter((p) => p.equip_id === equipment.id).length,
-                    })}
-                  </MenuItem>
-                ))}
-              </TextField>
+                name={t('layoutEditor.properties.portOwner')}
+                noneLabel={t('layoutEditor.properties.portOwnerNone')}
+                testId="port-owner-select"
+                onChange={(id) => run(ownerCommand(doc, port, id || undefined))}
+                options={doc.equipments.map((equipment) => ({
+                  id: equipment.id,
+                  label: t('layoutEditor.properties.portOwnerOption', {
+                    name: equipment.label ?? equipmentTypeName(t, equipment),
+                    count: doc.ports.filter((p) => p.equip_id === equipment.id).length,
+                  }),
+                }))}
+                sx={PICK_CHEVRON_LEFT_SX}
+              />
             </Tooltip>
           </Row>
           {ownerMedium === 'RF' && commIdRow}

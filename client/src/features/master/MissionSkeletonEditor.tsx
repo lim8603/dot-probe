@@ -18,6 +18,7 @@ import {
   targetHasEmptyPlaceholder,
 } from './jobTemplateMeta';
 import CountChip from '../../components/CountChip';
+import PickField from '../../components/master/PickField';
 
 export interface PackOption {
   id: string;
@@ -138,23 +139,16 @@ export default function MissionSkeletonEditor({ steps, onChange, packs, showErro
                       sx={{ flex: 1 }}
                     />
                   ) : (
-                    <TextField
-                      select
-                      label={t('jobTemplates.steps.pack')}
+                    <PickField
                       value={step.pack_id}
-                      onChange={(e) => patchStep(index, { pack_id: e.target.value })}
+                      onChange={(packId) => patchStep(index, { pack_id: packId })}
+                      options={packs.map((p) => ({ id: p.id, label: p.name }))}
+                      name={t('jobTemplates.steps.pack')}
+                      label={t('jobTemplates.steps.pack')}
                       error={invalid && !targetInvalid}
-                      helperText={
-                        packs.length === 0 ? t('jobTemplates.steps.noPacks') : undefined
-                      }
+                      helperText={packs.length === 0 ? t('jobTemplates.steps.noPacks') : undefined}
                       sx={{ flex: 1 }}
-                    >
-                      {packs.map((p) => (
-                        <MenuItem key={p.id} value={p.id}>
-                          {p.name}
-                        </MenuItem>
-                      ))}
-                    </TextField>
+                    />
                   )}
 
                   <RowIconButton title={t('jobTemplates.steps.moveUp')} disabled={index === 0} onClick={() => move(index, -1)}>

@@ -25,6 +25,7 @@ import { SW_HOST_KINDS, formatFileSize, type SwHostKind } from './swPackageMeta'
 import { MONO_FONT } from '../../theme/theme';
 import { SearchField } from '../../components/master/FilterField';
 import HintLabel from '../../components/master/HintLabel';
+import PickField from '../../components/master/PickField';
 import { fs } from '../../theme/tokens';
 import { usePermission } from '../auth/usePermission';
 
@@ -685,15 +686,13 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                         })}
                       </Alert>
                     )}
-                    <TextField
-                      select
-                      fullWidth
+                    <PickField
                       required
+                      name={t('software.discovery.rebindTarget')}
                       label={<HintLabel label={t('software.discovery.rebindTarget')} hint={t('software.discovery.rebindHelp')} />}
                       value={rebindTo}
-                      onChange={(e) => setRebindTo(e.target.value)}
-                    >
-                      {agentRows
+                      onChange={setRebindTo}
+                      options={agentRows
                         // A different OS means a different machine, not a lost identity. The server rejects it for the
                         // same reason, so it is not offered.
                         .filter((row) => row.os === selected?.os)
@@ -705,16 +704,12 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                           };
                           return rank(a.id) - rank(b.id);
                         })
-                        .map((row) => {
-                          const match = matches.find((m) => m.instance_id === row.id);
-                          return (
-                            <MenuItem key={row.id} value={row.id}>
-                              {match ? '★ ' : ''}
-                              {row.host_name} · {row.package_name} {row.release_version}
-                            </MenuItem>
-                          );
-                        })}
-                    </TextField>
+                        .map((row) => ({
+                          id: row.id,
+                          label: `${matches.some((m) => m.instance_id === row.id) ? '★ ' : ''}${row.host_name}`,
+                          hint: `${row.package_name} ${row.release_version}`,
+                        }))}
+                    />
                     <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
                       {/* A disabled button receives no pointer events, so the span carries the tooltip. */}
                       <Tooltip
@@ -782,41 +777,28 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                       </ToggleButtonGroup>
                     </Box>
                     {draft.hostKind === 'Robot' && (
-                      <TextField
-                        select
-                        fullWidth
+                      <PickField
                         required
+                        name={t('software.discovery.robot')}
                         label={t('software.discovery.robot')}
                         value={draft.robotInstanceId}
-                        onChange={(e) => setDraft({ ...draft, robotInstanceId: e.target.value })}
-                      >
-                        {robots.map((robot) => (
-                          <MenuItem key={robot.id} value={robot.id}>
-                            {robot.serial_number}
-                          </MenuItem>
-                        ))}
-                      </TextField>
+                        onChange={(id) => setDraft({ ...draft, robotInstanceId: id })}
+                        options={robots.map((robot) => ({ id: robot.id, label: robot.serial_number }))}
+                      />
                     )}
                     {draft.hostKind === 'Equipment' && (
-                      <TextField
-                        select
-                        fullWidth
+                      <PickField
                         required
+                        name={t('software.discovery.equipment')}
                         label={t('software.discovery.equipment')}
                         value={draft.equipmentId}
-                        onChange={(e) => setDraft({ ...draft, equipmentId: e.target.value })}
-                      >
-                        {equipments.map((equipment) => (
-                          <MenuItem key={equipment.id} value={equipment.id}>
-                            {equipment.name}
-                          </MenuItem>
-                        ))}
-                      </TextField>
+                        onChange={(id) => setDraft({ ...draft, equipmentId: id })}
+                        options={equipments.map((equipment) => ({ id: equipment.id, label: equipment.name }))}
+                      />
                     )}
-                    <TextField
-                      select
-                      fullWidth
+                    <PickField
                       required
+                      name={t('software.discovery.release')}
                       label={
                         <HintLabel
                           label={t('software.discovery.release')}
@@ -828,20 +810,12 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                         />
                       }
                       value={draft.releaseId}
-                      onChange={(e) =>
-                        setDraft({
-                          ...draft,
-                          releaseId: e.target.value,
-                          artifactId: '',
-                        })
-                      }
-                    >
-                      {agentReleases.map((release) => (
-                        <MenuItem key={release.id} value={release.id}>
-                          {release.package_name} {release.version}
-                        </MenuItem>
-                      ))}
-                    </TextField>
+                      onChange={(id) => setDraft({ ...draft, releaseId: id, artifactId: '' })}
+                      options={agentReleases.map((release) => ({
+                        id: release.id,
+                        label: `${release.package_name} ${release.version}`,
+                      }))}
+                    />
                     {/*
                      * The discovery path lets the ledger pick the build from the OS the candidate reported; a
                      * manual row has no such report, so the OS is chosen here.

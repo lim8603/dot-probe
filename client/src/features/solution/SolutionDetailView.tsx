@@ -81,6 +81,7 @@ import { type Protocol } from '../master/useProtocols';
 import { fs } from '../../theme/tokens';
 import { systemName } from '../../lib/systemNames';
 import CountChip from '../../components/CountChip';
+import PickField from '../../components/master/PickField';
 import PoliciesTab from './PoliciesTab';
 import { useAppliedPolicy } from './useAppliedPolicy';
 import {
@@ -1874,32 +1875,28 @@ function RepinDialog({
       submitLabel={t('detail.repin.submit')}
       submitDisabled={!selectedVersion}
     >
-      <TextField
-        select
-        fullWidth
+      {/* The version the solution runs is listed but cannot be picked again. */}
+      <PickField
+        name={t('detail.repin.mapVersion')}
         label={t('detail.repin.mapVersion')}
         value={selectedVersion}
-        onChange={(e) => setPicked(e.target.value)}
+        onChange={setPicked}
         // Reason for the locked submit: no version to choose.
         helperText={versions.length > 0 && !latest ? t('detail.repin.noNewer') : undefined}
-        inputProps={{ 'data-testid': 'repin-map-version' }}
-      >
-        {versions.length === 0 && (
-          <MenuItem value="" disabled>
-            {t('solutions.form.noMapVersions')}
-          </MenuItem>
-        )}
-        {versions.map((v, index) => (
-          <MenuItem key={v.id} value={v.id} disabled={v.id === solution.map_version_id}>
-            v{v.version_no} · {formatDate(v.created_at)}
-            {v.id === solution.map_version_id
+        noOptionsText={versions.length === 0 ? t('solutions.form.noMapVersions') : undefined}
+        testId="repin-map-version"
+        options={versions.map((v, index) => ({
+          id: v.id,
+          label: `v${v.version_no} · ${formatDate(v.created_at)}${
+            v.id === solution.map_version_id
               ? ` (${t('detail.repin.current')})`
               : index === 0
                 ? ` (${t('detail.repin.latest')})`
-                : ''}
-          </MenuItem>
-        ))}
-      </TextField>
+                : ''
+          }`,
+          disabled: v.id === solution.map_version_id,
+        }))}
+      />
       {/*
        * The chosen version shows only facts about the current choice; the world pack note follows
        * from this choice, so it sits here.
