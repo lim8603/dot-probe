@@ -466,3 +466,82 @@ message RestoreCounters {
 - D9 실패 셋 = 시간 항목(`automatic_s` · `pc_on_s` · `server_run_s`)이 사본 + 새 제어기 값보다 약 20.2 초 큼 → 판정의 기대값 문제로 봄(새 제어기 값을 복구 전 대기 앞에서 읽음 · 로봇은 복구 때 커밋된 값을 더한다) · Pulse 확인 · 판정 고침 중. 나머지 기대(복구 행 · 두 번째 복구 거절 · 감사 · 옮긴 행 · 다음 보고가 이어짐)는 통과.
 - D10 실패 하나 = Solution 이 복제본의 사슬을 `chain_restarted` · `restorable = true` 로 읽음(D9 의 거절된 1 행이 이력에 남아 재시작 추론이 켜짐). **로봇의 계보 거절은 통과**(복제본에 아무것도 쓰지 않음). 고침 = S19 사슬 신원(복제본은 든 사슬의 신원을 실어 「다른 제어기」가 아니라 갈래가 된다 · ADR-091 Am.3) — D10 기대값은 그대로 두고 S19 뒤에 다시 돌린다.
 - 이 결과는 도구 결함 둘을 고친 뒤의 것: ① 로봇 id ≠ 인스턴스 id(위 줄) ② `reported_now` 가 기동 행 커밋 전에 저장소를 읽음(Pulse `a529ba09` · 장면마다 실패 내용 출력). 증거 = 메인 checkout `storages/counters-drill/`(장면별 폴더 · `failed.json`).
+
+## 12. S19 계약 초안 — 사슬 신원 (Pulse #554 · Forge 확인 전 · 코드 없음)
+
+근거 = ADR-091 D4 · D5 · Am.2 · **Am.3(#553 Master 결정)** · §10(S11 복구 그릇) · Forge 배정 (a) – (e). 조사로 확인한 사실:
+- ① 본문은 로봇이 만든다 — 저장소는 `insert_row(tx, kind, at_ms, link, body)` 에서 `ChainLink { seq, prev_hash }` 를 넘기고 로봇의 `command_body` 가 `CountersBody` 를 인코딩한다 · 저장소는 그 바이트를 hash 하고 다시 인코딩하지 않는다. 그러니 신원이 hash 안에 들어가려면 **body 를 만들기 전에 링크가 신원을 품어야** 한다.
+- ② 복구는 `DELETE FROM chain` 앞에서 살아 있는 사슬을 통째로 `chain_before_restore` 로 옮긴다 → **복구 뒤 `chain` 표에는 복구 행과 그 뒤 행만** 남는다. 「지금 사슬의 신원」을 `chain` 표에서 찾으면 옮겨 둔 행과 섞이지 않는다.
+- ③ 지금 로봇의 복구 관문(`restore_refusal`) = 복구한 적 있음 · 보고 아닌 행 있음 · 사본 머리가 자기 사슬에 있음 · `first_hash` 없음(리뷰 003 R2) · `first_hash` = 자기 1 행. 계보는 `first_hash` 하나로만 가린다.
+- ④ 관제는 본문을 바이트로 넘긴다(원장 · `RobotCountersRow.body`) → 관제 코드 변경 없음. Solution 은 `fleet.proto` 의 거울 `CountersBody`(칸 1 – 7 · 「wire-identical」)로 읽는다 → 그 거울에도 칸 8.
+- ⑤ 저장소 크레이트는 `uuid` · 난수에 의존하지 않는다(의존 = `rusqlite` · `sha2` · `tokio` · `tracing`).
+
+**(a) 칸 — `CountersBody.chain_id = 8`**
+
+```proto
+message CountersBody {
+  …
+  string request_id = 7;
+  // The chain this row belongs to: a random UUID, lowercase and hyphenated, the
+  // store picks when the chain starts; a restored row and the rows after it carry
+  // the copy's. Empty from a build that does not know it: the chain is then told
+  // by number and hash alone. See ADR-091.
+  string chain_id = 8;
+}
+```
+
+- **형 = UUID 문자열**(소문자 · 하이픈 · 36 자). 16 바이트 `bytes` 보다 20 바이트 길지만 같은 본문의 `robot_id = 3` · `request_id = 7` 과 같은 모양이고, 감사 · 콘솔 · 드릴 검사기(`counters_store.py`)가 그대로 읽는다. 잎 크기 여유 = 실측 최대 state 502 B · counters 365 B · 상한 1 MiB(R1 · #550) → 문제없음.
+- **새 잎 · 새 메시지 없음** — 본문은 이미 `counters` 잎(`RobotCounters.head.body`) · `CountersReply.rows[].body` · `RestoreCounters.head.body` 로 다닌다. `CONTRACT_VERSION` · 기능 이름도 그대로(빈 칸 = 옛 판 · (e)).
+- `fleet.proto` 거울 `CountersBody` 에 같은 칸 8 + 두 계약 바이트 대조 시험에 칸 8 을 채운 본문 = Forge 몫.
+
+**(b) 저장소가 신원을 정하는 때**
+
+- **지금 사슬의 신원 = `chain` 표에서 신원이 있는 가장 새 행의 신원.** 없으면(빈 저장소 · 칸 전 행뿐) 다음 행을 쓸 때 무작위 UUID 를 하나 정한다 — 그 행을 쓰는 같은 트랜잭션 안에서(행과 신원이 따로 디스크에 있을 수 없다).
+- 저장 = `chain` · `chain_before_restore` 에 `chain_id TEXT` 열(NULL = 칸 전 행 · 옛 판이 쓴 행). 본문에도 있지만 저장소는 본문을 읽지 않으므로(①) 열로 둔다.
+- 포트: `ChainLink` 가 `chain_id` 를 품는다 → `command_body` 가 그대로 본문에 싣는다. 난수 = 저장소 크레이트에 `uuid`(v4 · workspace 의존) 추가.
+- **기존 저장소(행이 있고 신원 없음)** = 열 추가만 하고, 신원은 **업그레이드 뒤 첫 행**(대개 기동 직후 링크 보고)을 쓸 때 정한다 — 열 때 쓰는 것과 결과가 같고, 행 없이 신원만 남는 상태를 만들지 않는다.
+  - **이미 hash 된 옛 행은 그대로 둔다** — 다시 인코딩하면 hash 가 바뀌어 Solution 이 든 사슬 · 관제 사본이 모두 어긋난다(D4). 그래서 한 사슬 안에 「빈 행들 → 신원 X 행들」이 있다. 로봇이 보장하는 것 = 첫 X 행은 마지막 빈 행에 번호 · `prev_hash` 로 이어진다(같은 사슬의 다음 행) — Solution 은 든 머리에 이어지는 첫 신원 행에서 그 사슬의 신원을 배운다(Forge 판정).
+  - 옛 판으로 되돌렸다가 다시 올라온 경우(D3) = X 행 → 빈 행(옛 판) → 새 판은 「신원 있는 가장 새 행」= X 로 잇는다 → X · 빈 · X 가 번호 · hash 로 이어진 한 사슬.
+
+**(c) 복구**
+
+- 복구 행과 그 뒤 행 = **사본 사슬의 신원**. 복구 트랜잭션이 복구 행을 그 신원으로 쓰고, 뒤 행은 (b) 규칙(신원 있는 가장 새 행 = 복구 행)으로 저절로 잇는다.
+- 신원의 출처 = **`RestoreCounters.chain_id = 3`(새 선택 칸) → 없으면 사본 본문의 `chain_id`**. 사본 머리가 빈 행일 수 있어서다 — 든 사슬이 X 를 배운 뒤 옛 판으로 되돌린 동안의 행(X · 빈 · 빈)이 머리이면 본문만으로는 X 를 모르고, 복구 행이 다른 신원을 달면 Solution 이 머리를 옮기지 않는다. Solution 은 든 사슬의 신원을 알면 늘 이 칸에 싣는다(Forge 몫).
+
+```proto
+message RestoreCounters {
+  CounterChainRow head = 1;
+  optional bytes first_hash = 2;
+  // The identity of the chain the copy is a row of, as the Solution knows it:
+  // the restored row and the rows after it carry it. Empty when the Solution
+  // knows none; the robot then takes the copy body's. See ADR-091.
+  string chain_id = 3;
+}
+```
+
+- 칸과 사본 본문이 둘 다 신원을 싣는데 서로 다르면 = **거절**(`REFUSED` · 「사본이 그 사슬의 행이 아님」) — 둘 중 하나가 잘못 짝지어졌다.
+- **둘 다 없으면**(옛 판 제어기의 사본 · Solution 도 모름) = 복구 행에 **새 무작위 신원** — 새 제어기가 복구 전에 쓰던 자기 신원은 쓰지 않는다. 그 신원의 행은 Solution 이 이미 「다른 제어기의 사슬」로 보았으므로, 같은 신원으로 이으면 복구 행이 머리를 옮기지 못한다(Am.3 「신원이 다른 행 = 머리를 옮기지 않음」의 반대편 함정).
+- 따로 옮겨 둔 행(`chain_before_restore`) = 본문 · 열 모두 자기 신원 그대로(바이트를 건드리지 않는다).
+- **스키마 7** = 두 표에 `chain_id` 열 추가(`ALTER TABLE … ADD COLUMN` · 5 의 `command.shape` 와 같은 방식). **읽기 하한(`MIN_READER`) 은 1 그대로** — 옛 판은 열을 모르고 NULL 로 쓸 뿐 잘못 읽지 않는다. 옛 판이 이 저장소에 쓴 행 = 빈 신원(= (e)).
+  - 옛 판(S11 판)이 스키마 7 저장소에서 복구까지 하면 `chain` 표에 신원 없는 복구 행만 남는다 → 새 판은 (b) 로 새 신원을 정한다 · 옮겨 둔 행의 신원은 따로 있으므로 섞이지 않는다(②).
+
+**(d) 로봇의 복구 관문에 신원을 더한다 — 권고 = 더한다(`first_hash` 옆에)**
+
+- 아래 「사본 신원」 = (c) 의 출처(명령 칸 → 사본 본문).
+- **사본 신원이 자기 `chain` 표의 어느 행 신원과 같으면 거절** — 「사본은 이 저장소 자기 사슬의 것(같은 계보)」. 디스크 복제(D10)는 원본과 같은 신원을 잇으므로 여기서 걸린다. Solution 이 1 행을 못 가져 `first_hash` 가 없어도 가려진다(리뷰 003 R2 의 거절이 「알 수 없음」에서 「같은 계보」로 정확해진다).
+- **자기 1 행이 신원을 싣고 사본 신원과 다르면 = 다른 계보로 판정, `first_hash` 없이도 받는다.** 1 행이 신원을 실었다 = 이 저장소는 신원을 아는 판에서 빈 채로 시작했다 = 그 신원은 이 저장소가 처음 뽑은 것이다. 같은 계보라면 1 행이 같으니 사본 쪽도 그 신원을 이었을 것이다.
+- **그 밖(자기 1 행에 신원이 없음 · 사본에 신원이 없음)** = 지금 규칙 그대로(`first_hash` 필수 · 같으면 거절). 칸 전에 시작한 사슬은 복제본 둘이 업그레이드 뒤 서로 다른 신원을 뽑으므로, **신원이 다르다는 것만으로 다른 계보라 할 수 없다.**
+- 나머지 관문(복구한 적 있음 · 보고 아닌 행 · 사본 머리가 자기 사슬에 있음)은 그대로.
+
+**(e) 칸을 비우는 옛 판 — Solution 에게 뜻하는 것**
+
+- 빈 신원 = **모름** → 그 행은 번호 · hash 규칙(지금 규칙)으로 판정한다. 「다른 신원」이 아니다 — 머리를 막지도, 갈래로 세지도 않는다.
+- 한 사슬 안에서 빈 행과 신원 행이 섞일 수 있다((b) 업그레이드 · D3 되돌림). 로봇은 그 경계도 번호 · `prev_hash` 로 잇는다.
+- Solution 이 든 사슬의 신원이 아직 없을 때(모두 빈 행) 새 제어기가 신원 Y 행을 보내면 신원 판정은 쓸 수 없다(든 쪽이 모름) → 지금의 `chain_restarted` 규칙. 신원 판정은 든 사슬이 신원을 배운 뒤부터 성립한다.
+- 옛 판 로봇에 복구를 보내면 복구 행도 빈 신원 → Solution 의 「재시작 끝 = 든 신원의 복구 행」은 번호 · hash(사본 seq + 1 · prev = 사본 hash)로 대신 판정해야 한다.
+
+**조각 (로봇 쪽 · Forge 확인 뒤)** — proto 칸 8 · `RestoreCounters.chain_id = 3` · 포트 `ChainLink.chain_id` · SQLite 스키마 7(열 둘 · 신원 정하기 · 복구 행 신원) · 로봇 `command_body` · `RestoreCopy::read`(사본 신원) · 관문 (d) · 드릴 검사기 `counters_store.py` 가 칸 8 을 읽고 「한 사슬에 두 신원(빈 것 빼고)」을 문제로 보인다. 빨간 시험 먼저: 새 저장소 첫 행에 신원 · 이어지는 행 같은 신원 · 칸 전 저장소의 첫 새 행이 빈 행에 이어짐 · 복구 행 = 명령 칸 신원(사본 본문이 빈 행이어도) · 명령 칸 없으면 사본 본문 신원 · 둘이 다르면 거절 · 둘 다 없음 = 새 신원(자기 것 아님) · 같은 신원 사본 거절(`first_hash` 없이) · 다른 신원 + 신원 있는 1 행 = `first_hash` 없이 받음 · 신원 없는 1 행 = 지금 규칙.
+
+**Forge 에게 묻는 것 — 하나**: (d) 의 「자기 1 행이 신원을 싣고 사본 신원과 다르면 `first_hash` 없이 받는다」를 넣을지. 권고 = 넣는다 — Solution 이 옛 사슬의 1 행을 못 가진 로봇(리뷰 003 R2 = 지금은 거절)도 칸 뒤에 시작한 사슬이면 복구할 수 있다. 넣지 않으면 관문은 「같은 신원 = 거절」만 더하고 `first_hash` 필수는 그대로다.
+
+**Forge 확인 (#553)** — (a) – (e) 그대로. (d) 질문 = **예**: 자기 1 행이 신원을 싣고 사본 신원이 다르면 `first_hash` 없이 받는다(그 저장소는 이 칸 뒤에 스스로 시작한 사슬이라 다른 신원 = 다른 계보 · 칸 앞에서 시작한 사슬 = 지금의 `first_hash` 규칙). Solution 쪽(Forge) = `fleet.proto` 칸 8 + `RestoreCounters.chain_id = 3` · 바이트 호환 시험 둘 · 든 사슬의 신원(가장 최근에 신원을 실은 행) · 신원이 다른 행 = 머리 · 사본 · 갈래 밖 · 재시작 끝 = 든 신원 + 감사 사본에 이어짐(빈 신원 = seq · prev 로 대체) · 낡은 사본 = 성공이라 하지 않음 · 리뷰 003 고침의 번호 추론 조건 걷어 냄 · `restorable` = 다른 신원의 행이 있고 든 사슬의 1 행이 있거나 1 행이 신원을 실음.
