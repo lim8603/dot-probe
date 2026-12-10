@@ -56,4 +56,15 @@ void i18n.use(initReactI18next).init({
   interpolation: { escapeValue: false }, // React already escapes output.
 });
 
+/**
+ * Keeps the page's `lang` on the console language, which `index.html` can only fix at one: a
+ * screen reader reads the words in that language, and the Korean line-break rule of the theme
+ * applies to Korean alone.
+ */
+function followLanguage(lng: string) {
+  if (typeof document !== 'undefined') document.documentElement.lang = lng;
+}
+followLanguage(i18n.language);
+i18n.on('languageChanged', followLanguage);
+
 export default i18n;
