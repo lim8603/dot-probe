@@ -12,7 +12,8 @@ part and counting the new one from zero, a baseline only by a developer, a
 retry writing nothing, a restore going on from the copy with the copy added, a
 restore onto a cloned disk refused. A refusal passes only with its reason. On
 the stack the robot runs under the robot instance id its serial names, and a
-fleet restart connects it by that id again.
+fleet restart connects it by that id again. A started robot's store is read
+only once it holds the row its link coming up commits, past the stop's row.
 """
 
 import hashlib
@@ -213,6 +214,34 @@ class StackRobot(unittest.TestCase):
         self.assertIsNone(drill.instance_in(page, "CONDUIT-03"))
         self.assertIsNone(drill.instance_in({"items": []}, "CONDUIT-01"))
         self.assertIsNone(drill.instance_in("not found", "CONDUIT-01"))
+
+    def test_a_started_robot_is_read_once_its_link_row_is_in(self):
+        stops_on_3 = iter([{"head": {"seq": 3}}, {"head": {"seq": 3}}, {"head": {"seq": 4}}])
+        self.assertEqual(drill.past_row(lambda: next(stops_on_3), 3, 5, pause=0)["head"]["seq"], 4)
+        self.assertEqual(drill.past_row(lambda: {"head": {"seq": 3}}, 3, 0, pause=0)["head"]["seq"], 3)
+        self.assertEqual(drill.past_row(lambda: {"head": {"seq": 1}}, 0, 5, pause=0)["head"]["seq"], 1)
+        self.assertEqual(drill.head_seq({"head": None}), 0)
+
+    def test_a_restart_is_read_past_the_stop_row(self):
+        class Robot:
+            data, up, reads = "d", False, 0
+
+            def start(self):
+                self.up = True
+
+        robot = Robot()
+
+        def read(_data):
+            # The link row lands on the second read after the start.
+            if robot.up:
+                robot.reads += 1
+            return {"head": {"seq": 4 if robot.reads >= 2 else 3}}
+
+        kept, drill.store = drill.store, read
+        try:
+            self.assertEqual(drill.started(robot)["head"]["seq"], 4)
+        finally:
+            drill.store = kept
 
     def test_a_fleet_restart_connects_the_robot_by_the_same_id(self):
         cmd = drill.restart_command(None, "b")

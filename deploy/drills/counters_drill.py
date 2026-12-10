@@ -402,14 +402,43 @@ def judge_clone_refused(v: dict, restore: tuple[int, object], rows_before: int, 
 # --- scenes ------------------------------------------------------------------
 
 
+def head_seq(s: dict) -> int:
+    return (s.get("head") or {}).get("seq") or 0
+
+
+def past_row(read, seq: int, within: float, pause: float = 0.5) -> dict:
+    """What `read` returns once its newest row is past row `seq`, or as it stands
+    when `within` runs out."""
+    deadline = time.monotonic() + within
+    while True:
+        s = read()
+        if head_seq(s) > seq or time.monotonic() > deadline:
+            return s
+        time.sleep(pause)
+
+
+def started(robot: Robot) -> dict:
+    """Starts the stopped robot and returns its store once it holds the row its
+    link coming up commits.
+
+    That row lands a moment after the start; a store read at once still ends on
+    the stop's row, while the Solution soon holds the newer one.
+    """
+    stopped_on = head_seq(store(robot.data))
+    robot.start()
+    s = past_row(lambda: store(robot.data), stopped_on, CONNECTED_S)
+    if head_seq(s) <= stopped_on:
+        say(f"the robot committed no row past {stopped_on} within {CONNECTED_S} s of its start")
+    return s
+
+
 def reported_now(robot: Robot, token: str, run: str, name: str) -> tuple[dict, dict]:
     """Has the robot report what it committed (stopped, then started so its link
     comes up again) and waits until the Solution holds the robot's newest row;
     the store and the Solution's copy then, kept under `name`."""
     robot.stop()
-    robot.start()
-    s = store(robot.data)
-    v = wait_view(token, lambda v: view_seq(v) == (s.get("head") or {}).get("seq"))
+    s = started(robot)
+    v = wait_view(token, lambda v: view_seq(v) == head_seq(s))
     keep(run, f"{name}-store", s)
     keep(run, f"{name}-solution", v)
     return s, v
@@ -473,9 +502,8 @@ def run_move(robot: Robot, token: str) -> list[str]:
     robot.stop()
     sql(SOLUTION_DB, f"DELETE FROM robot_counter_rows WHERE robot_instance_id = '{C1_ID}'")
     sql(SOLUTION_DB, f"DELETE FROM robot_counters WHERE robot_instance_id = '{C1_ID}'")
-    robot.start()
-    s = store(robot.data)
-    v = wait_view(token, lambda v: v.get("chain") == VERIFIED and view_seq(v) == (s.get("head") or {}).get("seq"))
+    s = started(robot)
+    v = wait_view(token, lambda v: v.get("chain") == VERIFIED and view_seq(v) == head_seq(s))
     keep("move", "store", s)
     keep("move", "solution", v)
     held = int(sql(SOLUTION_DB, "SELECT count(DISTINCT seq) FROM robot_counter_rows "
@@ -686,6 +714,11 @@ def main() -> int:
                 }[run]
                 found = [f"{run}: {f}" for f in scene()]
                 say(f"{run}: {'ok' if not found else f'{len(found)} failed'}")
+                # Said as the scene ends, not only after the last one: a run of
+                # all the scenes takes over half an hour.
+                for f in found:
+                    say(f"  FAIL {f}")
+                keep(run, "failed", found)
                 failed += found
         finally:
             robot.stop()
