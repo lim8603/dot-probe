@@ -2,7 +2,7 @@
 
 | 항목 | 내용 |
 |---|---|
-| 상태 | **Accepted** |
+| 상태 | **Accepted** · **Amendment #549 = 라이선스 `MIT OR Apache-2.0`**(§1 의 AGPL + 상용을 대체 · 맨 끝 절) |
 | 결정일 | 2026-08-05 (#138) |
 | 결정자 | Master (lim8603) |
 | 관련 | ADR-044(기본 브랜치·릴리즈 진입) 의 **유보 해소** · B29(제품 보안) · HC-2026-08-02-001 |
@@ -281,3 +281,17 @@ out-of-process 경로를 열어 줄 것인가.* 열면 그 어댑터는 공개 �
 - 「세션 로그가 공개되면 자기검열」 — 세션 로그는 비공개 그대로.
 
 
+
+## Amendment 2026-12-10 (#549) — 라이선스를 MIT OR Apache-2.0 이중으로 개정
+
+**Master 결정(#549)**: 「우리 라이선스 좀 바꾸자 MIT 아파치2.0 듀얼라이선스로」 — §1 「AGPL-3.0-or-later + 상용 이중」을 **`MIT OR Apache-2.0`(쓰는 사람이 고른다)** 로 바꾼다. Rust 생태계의 관례 그대로다(`rustc` · `serde` · `tokio` 와 같은 문구).
+
+**무엇이 바뀌나**
+- **상용 라이선스가 없어진다.** 두 라이선스 모두 상업 사용 · 수정 · 재배포 · 호스팅을 허락 없이 · 소스 공개 의무 없이 허용한다(Apache-2.0 은 특허 허락 · 상표 제외 · 변경 표시를 더한다). §1 이 팔던 「공개 의무 면제」는 이제 팔 것이 없다 → `COMMERCIAL-LICENSE.md` 를 지웠다. 「상업적으로 쓰려면 허락을 받거나 IP 를 사가게」(§Context 1)라는 원래 요구는 이 개정으로 내려놓는다(Master 결정).
+- **아직 받은 사람이 없다** — 리포는 비공개이고 릴리즈가 없다(`gh` 확인 · 2026-12-10). AGPL 로 받은 사람이 없으므로 옛 판의 권리가 남는 일도 없다. 공개(TASK-256)는 이 라이선스로 시작한다.
+- **기여 = 들어온 대로 나간다(inbound = outbound)** — README · NOTICE 에 Apache-2.0 §5 관례 문단(「달리 말하지 않으면 기여는 같은 이중 라이선스」)을 넣었다. 상용 재라이선스가 없으니 §Consequences 의 CLA 는 더 필요 없다(재라이선스할 권리를 모을 이유가 사라짐).
+- **의존성 감시는 그대로 막는다, 이유만 바뀐다** — 강한 카피레프트(GPL · AGPL · LGPL · SSPL · OSL · EUPL · CDDL) 의존성은 여전히 들이지 않는다. 이전 이유 = 상용 재라이선스가 깨짐 → 지금 이유 = **Probe 를 MIT / Apache 로 받은 사람이 그 의존성의 소스 의무를 떠안게 된다**(허용형이라는 약속이 깨짐). `core/probe-tests/src/dependency_licenses.rs` 의 시험 이름 · 문구 · `probe_crates_declare_mit_or_apache` · `deny.toml` 주석을 그 이유로 고쳤다. MPL-2.0(파일 단위)은 전처럼 허용.
+- **B41 은 닫힌다** — 「플러그인 경계 = 라이선스 효력」은 AGPL 이 어디까지 닿느냐의 문제였다. 허용형에는 닿을 의무가 없으므로 out-of-process 어댑터를 열지 말지는 라이선스가 아니라 설계(B2)만의 문제가 된다.
+- **그대로인 것** — 저작권자 표기 `LIM SEUNG HYUN` · 공개 형상(#475 단일 리포 · 이력 유지) · 직무발명 경계(#478 닫힘) · Pretendard 글꼴 OFL-1.1 고지(`licenses/`) · NOTICE 의 제3자 귀속.
+
+**바꾼 곳** — `LICENSE`(AGPL 원문) → `LICENSE-MIT` · `LICENSE-APACHE`(Apache 원문 = crates.io `serde-1.0.228` 의 `LICENSE-APACHE` 와 같은 본문) · `COMMERCIAL-LICENSE.md` 삭제 · `Cargo.toml` `[workspace.package] license = "MIT OR Apache-2.0"`(크레이트 58 개가 물려받음) · `client/package.json` · `package-lock.json` · `README.md` §License · `NOTICE` 머리 · `deny.toml` · 라이선스 감시 시험 · `servers/{solution,fleet}/openapi.json` 의 `info.license`(재생성).

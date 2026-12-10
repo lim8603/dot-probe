@@ -1,10 +1,9 @@
 //! Fail-closed guard on third-party dependency licenses (ADR-045).
 //!
-//! Probe is dual-licensed: AGPL-3.0-or-later for everyone, and a commercial
-//! license that waives the source-disclosure obligation. **The commercial half
-//! only exists as long as the copyright holder can relicense the whole tree.**
-//! A single strong-copyleft dependency ends that: it cannot be sublicensed
-//! under commercial terms, so the product can no longer be sold that way.
+//! Probe is dual-licensed, MIT or Apache-2.0 at the user's option. **Both
+//! promise that the whole may be used, changed and shipped without passing
+//! obligations on.** A single strong-copyleft dependency breaks that promise:
+//! whoever ships Probe with it takes on that dependency's source obligations.
 //!
 //! ADR-045 requires checking every new dependency; this test is the check.
 //! It sits next to [`super::plugin_inventory`], the other tripwire for a
@@ -20,17 +19,17 @@
 //!    Apache-2.0 OR LGPL-2.1-or-later` is fine: we take the permissive branch;
 //!    such disjunctions already pass and need no change).
 //! 3. If it genuinely must stay, that is a **licensing decision, not a test
-//!    fix**: it retires the commercial half of ADR-045 and needs a new ADR.
+//!    fix**: it changes what ADR-045 promises users and needs a new ADR.
 //!
 //! ## Scope
 //!
-//! Only third-party crates are examined. Probe's own crates are AGPL by design
-//! (that is the point) and are identified by being workspace members.
+//! Only third-party crates are examined. Probe's own crates are identified by
+//! being workspace members; what they declare is checked below.
 
 use std::collections::BTreeSet;
 use std::process::Command;
 
-/// License identifiers that would block commercial relicensing.
+/// License identifiers that would pass obligations on to whoever ships Probe.
 ///
 /// Weak/file-level copyleft (MPL-2.0) is **not** here: its obligations attach to
 /// modified files of that component, which does not reach our source. See NOTICE.
@@ -108,7 +107,7 @@ fn parse_atom(tokens: &[String], pos: &mut usize) -> Option<bool> {
 }
 
 #[test]
-fn no_third_party_dependency_blocks_commercial_relicensing() {
+fn no_third_party_dependency_is_strong_copyleft() {
     let out = Command::new(env!("CARGO"))
         .args(["metadata", "--format-version", "1", "--all-features"])
         .current_dir(env!("CARGO_MANIFEST_DIR"))
@@ -156,7 +155,7 @@ fn no_third_party_dependency_blocks_commercial_relicensing() {
 
     assert!(
         offenders.is_empty(),
-        "strong-copyleft dependency would end the commercial half of ADR-045:\n  {}\n\n\
+        "strong-copyleft dependency would pass its obligations on to whoever ships Probe (ADR-045):\n  {}\n\n\
          Drop it, replace it, or confirm a permissive OR-branch. Widening the \
          allowlist is not the fix — see this module's docs.",
         offenders.join("\n  ")
@@ -171,9 +170,9 @@ fn no_third_party_dependency_blocks_commercial_relicensing() {
 }
 
 #[test]
-fn probe_crates_declare_the_agpl() {
-    // The workspace `[workspace.package] license` is what puts AGPL on every
-    // in-tree crate. If a crate opts out (its own `license = ...`), the
+fn probe_crates_declare_mit_or_apache() {
+    // The workspace `[workspace.package] license` is what puts the dual license
+    // on every in-tree crate. If a crate opts out (its own `license = ...`), the
     // published metadata stops matching LICENSE and NOTICE.
     let out = Command::new(env!("CARGO"))
         .args(["metadata", "--format-version", "1", "--no-deps"])
@@ -187,7 +186,7 @@ fn probe_crates_declare_the_agpl() {
         .as_array()
         .expect("packages")
         .iter()
-        .filter(|p| p["license"].as_str() != Some("AGPL-3.0-or-later"))
+        .filter(|p| p["license"].as_str() != Some("MIT OR Apache-2.0"))
         .map(|p| {
             format!(
                 "{} = {:?}",
@@ -199,7 +198,7 @@ fn probe_crates_declare_the_agpl() {
 
     assert!(
         wrong.is_empty(),
-        "in-tree crate does not declare AGPL-3.0-or-later (ADR-045):\n  {}",
+        "in-tree crate does not declare MIT OR Apache-2.0 (ADR-045):\n  {}",
         wrong.join("\n  ")
     );
 }

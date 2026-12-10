@@ -7,8 +7,9 @@
 all-features = true
 
 [licenses]
-# Permissive licenses only. A copyleft dependency would bind the commercial half
-# of the dual license (ADR-045); our own crates are AGPL and are skipped as private.
+# Permissive licenses only. Probe is MIT OR Apache-2.0 (ADR-045): a copyleft
+# dependency would bind what users of either license may do with the whole.
+# Our own crates are skipped as private.
 allow = [
     "0BSD",
     "Apache-2.0",

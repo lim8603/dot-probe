@@ -30,17 +30,16 @@ To report a security problem, see [SECURITY.md](SECURITY.md).
 
 ## License
 
-Probe is dual-licensed.
+Licensed under either of
 
-- **[GNU Affero General Public License v3.0 or later](LICENSE)** — free to use,
-  including commercially. In return, distributing it or running a modified
-  version that users reach over a network requires offering them the
-  Corresponding Source (AGPL §13).
-- **[Commercial license](COMMERCIAL-LICENSE.md)** — waives that
-  source-disclosure obligation. Contact the copyright holder.
+- [Apache License, Version 2.0](LICENSE-APACHE)
+- [MIT license](LICENSE-MIT)
 
-The AGPL does not require permission for commercial use; what the commercial
-license sells is the waiver, not the permission.
+at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted
+for inclusion in the work by you, as defined in the Apache-2.0 license, shall be
+dual licensed as above, without any additional terms or conditions.
 
 Copyright (C) 2026 LIM SEUNG HYUN. Third-party attributions are in
 [NOTICE](NOTICE).

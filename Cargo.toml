@@ -81,8 +81,8 @@ members = [
 [workspace.package]
 edition = "2024"
 authors = ["LIM SEUNG HYUN <lim8603@gmail.com>"]
-# Dual-licensed: AGPL-3.0-or-later or commercial (ADR-045); terms in COMMERCIAL-LICENSE.md.
-license = "AGPL-3.0-or-later"
+# Dual-licensed at the user's option: MIT or Apache-2.0 (ADR-045); texts in LICENSE-MIT and LICENSE-APACHE.
+license = "MIT OR Apache-2.0"
 # Never published: dependencies reach these crates by path only.
 publish = false
 repository = "https://github.com/lim8603/dot-probe"
