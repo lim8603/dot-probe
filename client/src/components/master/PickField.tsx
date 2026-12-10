@@ -116,6 +116,8 @@ export default function PickField({
     },
     renderOption: option,
     autoHighlight: true,
+    // Where the empty value is a choice of its own, picking it is how the field is emptied.
+    disableClearable: none !== null,
     disabled,
     noOptionsText: noOptionsText ?? t('crud.noMatch'),
     fullWidth: true,
@@ -125,7 +127,7 @@ export default function PickField({
   };
   if (freeSolo) {
     return (
-      <Autocomplete<PickOption, false, false, true>
+      <Autocomplete<PickOption, false, boolean, true>
         {...common}
         freeSolo
         value={picked}
@@ -138,7 +140,7 @@ export default function PickField({
     );
   }
   return (
-    <Autocomplete<PickOption, false, false, false>
+    <Autocomplete<PickOption, false, boolean, false>
       {...common}
       value={picked}
       onChange={(_, next) => onChange(next?.id ?? '')}
