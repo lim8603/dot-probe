@@ -102,7 +102,7 @@ pub(crate) fn role_at_least(role: &str, minimum: &str) -> bool {
 /// `message` stays per-caller because the wording is part of the contract: an
 /// operator told *"promotion requires…"* while trying to install would go looking
 /// in the wrong place.
-fn require_min_role(user: &AuthUser, minimum: &str, message: &str) -> ApiResult<()> {
+pub(crate) fn require_min_role(user: &AuthUser, minimum: &str, message: &str) -> ApiResult<()> {
     if role_at_least(&user.role, minimum) {
         Ok(())
     } else {

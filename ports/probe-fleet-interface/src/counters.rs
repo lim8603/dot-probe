@@ -62,18 +62,34 @@ pub enum CountersCommand {
     ChainAfter { seq: u64, limit: u32 },
     /// The part fitted under `name` was replaced, by one of `serial` when people
     /// know it: the old part keeps what it counted and the new one counts from
-    /// zero. The robot carries a request id out once; sent again, it answers with
-    /// the rows it made the first time.
+    /// zero.
+    ///
+    /// The robot carries `request_id` out once; sent again, it answers with the
+    /// rows it made the first time. The id is the asker's, kept across its
+    /// retries, so an answer lost on the way does not replace the part twice.
     ReplacePart {
+        request_id: String,
         name: String,
         serial: Option<String>,
     },
     /// The values at this moment become the baseline, the factory's "since
-    /// delivery". Carried out once per request id, as [`Self::ReplacePart`] is.
-    SetBaseline,
+    /// delivery". Carried out once per `request_id`, as [`Self::ReplacePart`] is.
+    SetBaseline { request_id: String },
 }
 
 impl CountersCommand {
+    /// The asker's id of a command that writes chain rows; `None` for one that
+    /// only reads, which the adapter names itself.
+    #[must_use]
+    pub fn request_id(&self) -> Option<&str> {
+        match self {
+            Self::ChainAfter { .. } => None,
+            Self::ReplacePart { request_id, .. } | Self::SetBaseline { request_id } => {
+                Some(request_id)
+            }
+        }
+    }
+
     /// The software feature a robot announces when it answers this command.
     #[must_use]
     pub fn feature(&self) -> &'static str {
@@ -81,7 +97,7 @@ impl CountersCommand {
         match self {
             Self::ChainAfter { .. } => features::COUNTERS_CHAIN_AFTER,
             Self::ReplacePart { .. } => features::COUNTERS_REPLACE_PART,
-            Self::SetBaseline => features::COUNTERS_SET_BASELINE,
+            Self::SetBaseline { .. } => features::COUNTERS_SET_BASELINE,
         }
     }
 }

@@ -21,7 +21,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::app::AppState;
-use crate::auth::AuthUser;
+use crate::auth::{AuthUser, ClientIp};
 use crate::error::{ApiError, ApiResult};
 use crate::page::{
     ExactKind, ListSpec, PageParams, Paged, expected_updated_at, fetch_page, json_with_etag,
@@ -114,6 +114,195 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/robot-instances/{id}/model", put(swap_model))
         .route("/robot-instances/{id}/counters", get(counters))
+}
+
+/// The writes on a robot's counters chain. Outside the master-data write gate:
+/// they record maintenance on a robot rather than edit master data, and each
+/// handler checks its own role.
+pub fn counters_write_routes() -> Router<AppState> {
+    Router::new()
+        .route(
+            "/robot-instances/{id}/counters/part-replacements",
+            post(replace_part),
+        )
+        .route(
+            "/robot-instances/{id}/counters/baseline",
+            post(set_baseline),
+        )
+}
+
+/// A part replacement a person records on a robot.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct PartReplacement {
+    /// The part's name in the robot's model, as its counters carry it.
+    pub part: String,
+    /// The new part's serial, when known.
+    #[serde(default)]
+    pub serial: Option<String>,
+    /// The console's id for this replacement, the same on every retry of it,
+    /// so the robot records it once however often it is sent. Minted here when
+    /// absent, which makes each call a new replacement.
+    #[serde(default)]
+    pub request_id: Option<Uuid>,
+}
+
+/// A factory baseline a person sets on a robot.
+#[derive(Debug, Default, Deserialize, ToSchema)]
+pub struct BaselineRequest {
+    /// As [`PartReplacement::request_id`].
+    #[serde(default)]
+    pub request_id: Option<Uuid>,
+}
+
+/// Records that a part of the robot was replaced: the robot keeps what the old
+/// part counted and counts the new one from zero, and the rows it made are
+/// taken in at once. Manager or above, as other maintenance records are. See
+/// ADR-091.
+async fn replace_part(
+    State(state): State<AppState>,
+    user: AuthUser,
+    ip: ClientIp,
+    Path(id): Path<Uuid>,
+    Json(body): Json<PartReplacement>,
+) -> ApiResult<Json<crate::robot_counters::RobotCountersView>> {
+    crate::auth::require_min_role(
+        &user,
+        crate::auth::MIN_MANAGER,
+        "recording a part replacement requires the Manager role or above",
+    )?;
+    let part = body.part.trim().to_owned();
+    if part.is_empty() {
+        return Err(ApiError::Validation("part is required".to_owned()));
+    }
+    let serial = body
+        .serial
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+    let write = crate::fleet_client::CountersWrite::ReplacePart {
+        part: part.clone(),
+        serial: serial.clone(),
+    };
+    let detail = serde_json::json!({ "part": part, "serial": serial });
+    counters_write(
+        &state,
+        &user,
+        ip,
+        id,
+        body.request_id,
+        &write,
+        "robot_counters.replace_part",
+        detail,
+    )
+    .await
+}
+
+/// Makes the robot's values now its factory baseline, the "since delivery" its
+/// counters are read against. Developer only: it is set once, at the factory.
+/// See ADR-091.
+async fn set_baseline(
+    State(state): State<AppState>,
+    user: AuthUser,
+    ip: ClientIp,
+    Path(id): Path<Uuid>,
+    body: Option<Json<BaselineRequest>>,
+) -> ApiResult<Json<crate::robot_counters::RobotCountersView>> {
+    crate::auth::require_min_role(
+        &user,
+        crate::auth::MIN_DEVELOPER,
+        "setting a robot's factory baseline requires the Developer role",
+    )?;
+    let body = body.map(|Json(b)| b).unwrap_or_default();
+    let write = crate::fleet_client::CountersWrite::Baseline;
+    counters_write(
+        &state,
+        &user,
+        ip,
+        id,
+        body.request_id,
+        &write,
+        "robot_counters.set_baseline",
+        serde_json::json!({}),
+    )
+    .await
+}
+
+/// Carries `write` out on robot `id` and records who did, answering with the
+/// robot's counters as they now stand.
+///
+/// The robot's refusal of the input is a validation error; a robot that cannot
+/// be asked, does not carry the write or failed at it is a refusal with a code
+/// the console words, nothing written.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the handlers' extracted parts, passed through once"
+)]
+async fn counters_write(
+    state: &AppState,
+    user: &AuthUser,
+    ip: ClientIp,
+    id: Uuid,
+    request_id: Option<Uuid>,
+    write: &crate::fleet_client::CountersWrite,
+    action: &str,
+    mut detail: Value,
+) -> ApiResult<Json<crate::robot_counters::RobotCountersView>> {
+    use crate::robot_counters::WriteError;
+    let known: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM robot_instances WHERE id = $1)")
+            .bind(id)
+            .fetch_one(&state.pool)
+            .await?;
+    if !known {
+        return Err(ApiError::NotFound);
+    }
+    let request_id = request_id.unwrap_or_else(Uuid::new_v4);
+    let refused = |code: &str, message: String, retry_after_secs: u32| {
+        ApiError::Refused(Box::new(crate::error::Refusal {
+            message,
+            code: code.to_owned(),
+            params: std::collections::BTreeMap::new(),
+            retry_after_secs,
+        }))
+    };
+    let made = match crate::robot_counters::write(&state.pool, id, request_id, write).await {
+        Ok(made) => made,
+        Err(WriteError::Refused(why)) => return Err(ApiError::Validation(why)),
+        Err(WriteError::NoFleet) => {
+            return Err(refused(
+                "robot_counters_no_fleet",
+                "no running solution holds the robot".to_owned(),
+                0,
+            ));
+        }
+        Err(WriteError::NotConnected(why)) => {
+            return Err(refused("robot_counters_not_connected", why, 5));
+        }
+        Err(WriteError::Unsupported(why)) => {
+            return Err(refused("robot_counters_unsupported", why, 0));
+        }
+        Err(WriteError::Failed(why) | WriteError::Fleet(why)) => {
+            return Err(refused("robot_counters_failed", why, 5));
+        }
+        Err(WriteError::Database(why)) => return Err(ApiError::Internal(why)),
+    };
+    if let Value::Object(map) = &mut detail {
+        map.insert("request_id".to_owned(), Value::from(request_id.to_string()));
+        map.insert("rows".to_owned(), Value::from(made));
+    }
+    crate::entities::audit::record(
+        &state.pool,
+        user.user_id,
+        action,
+        "robot_instance",
+        id,
+        detail,
+        ip.0.as_deref(),
+    )
+    .await?;
+    crate::robot_counters::view(&state.pool, id)
+        .await?
+        .map(Json)
+        .ok_or(ApiError::NotFound)
 }
 
 /// The robot's lifetime counters as this server last took them in from its

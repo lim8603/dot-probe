@@ -31,14 +31,18 @@ fn a_command_survives_the_wire() {
     let commands = [
         CountersCommand::ChainAfter { seq: 41, limit: 7 },
         CountersCommand::ReplacePart {
+            request_id: "r-1".to_owned(),
             name: "brake".to_owned(),
             serial: Some("B2".to_owned()),
         },
         CountersCommand::ReplacePart {
+            request_id: "r-1".to_owned(),
             name: "brake".to_owned(),
             serial: None,
         },
-        CountersCommand::SetBaseline,
+        CountersCommand::SetBaseline {
+            request_id: "r-1".to_owned(),
+        },
     ];
     for command in commands {
         let msg = counters_command_to_pb("r-1", &command);
@@ -52,7 +56,12 @@ fn a_command_survives_the_wire() {
 /// answers a command that writes as unsupported.
 #[test]
 fn a_stand_in_robot_does_not_carry_commands_that_write() {
-    let baseline = counters_command_to_pb("r-3", &CountersCommand::SetBaseline);
+    let baseline = counters_command_to_pb(
+        "r-3",
+        &CountersCommand::SetBaseline {
+            request_id: "r-3".to_owned(),
+        },
+    );
     let reply = answer_from_rows(&baseline, Some(&chain(3)));
     assert_eq!(reply.outcome(), pb::CountersOutcome::Unsupported);
 }

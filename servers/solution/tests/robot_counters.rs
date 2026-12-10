@@ -70,6 +70,7 @@ fn chain_row(
             serial: None,
             values: vec![value("strokes", strokes, "count")],
         }],
+        request_id: String::new(),
     }
     .encode_to_vec();
     pb::RobotCountersRow {
@@ -544,4 +545,185 @@ async fn a_chain_verified_with_two_rows_of_one_number_is_refused_at_start() {
     assert_eq!(body["mismatch_reason"], "chain_restarted");
     assert_eq!(rows_kept(&fx, robot).await.len(), 3, "both rows 2 kept");
     assert_eq!(counters_of(&fx, sound).await["chain"], "verified");
+}
+
+/// A running solution holding `robot`, its fleet the stand-in at `url`.
+async fn running_solution_holding(fx: &Fixture, robot: Uuid, url: &str) {
+    let map_id: Uuid = sqlx::query_scalar("INSERT INTO maps (name) VALUES ($1) RETURNING id")
+        .bind(name("map"))
+        .fetch_one(&fx.pool)
+        .await
+        .expect("seed map");
+    let install = common::seed_sw_instance(&fx.pool, "fleet").await;
+    sqlx::query("UPDATE sw_instances SET service_url = $2 WHERE id = $1")
+        .bind(install)
+        .bind(url)
+        .execute(&fx.pool)
+        .await
+        .expect("fleet install");
+    sqlx::query(
+        "INSERT INTO solutions (name, map_id, robot_assignments, state, fleet_sw_instance_id)
+         VALUES ($1, $2, $3, 'Running(Live)', $4)",
+    )
+    .bind(name("sol"))
+    .bind(map_id)
+    .bind(json!([{ "instances": [robot.to_string()] }]))
+    .bind(install)
+    .execute(&fx.pool)
+    .await
+    .expect("running solution");
+}
+
+async fn post_as(fx: &Fixture, token: &str, uri: &str, body: Value) -> common::Reply {
+    request(
+        &fx.app,
+        "POST",
+        uri,
+        Some(body),
+        Opts {
+            token: Some(token),
+            ..Opts::default()
+        },
+    )
+    .await
+}
+
+fn write_answer(
+    outcome: pb::RobotCountersOutcome,
+    rows: Vec<pb::RobotCountersRow>,
+) -> pb::RobotCountersWriteResponse {
+    pb::RobotCountersWriteResponse {
+        outcome: outcome.into(),
+        reason: format!("{outcome:?}"),
+        rows,
+        ..Default::default()
+    }
+}
+
+/// A Manager records a part replaced: the robot is asked under the console's
+/// request id, the rows it made are taken in at once and checked, the record
+/// is audited, and a retry under the same id writes nothing twice. A role
+/// below Manager may not; the robot's refusal is a validation error and a
+/// robot not heard a refusal with its code.
+#[tokio::test]
+async fn a_manager_records_a_part_replaced_and_its_rows_are_taken_in_at_once() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, _) = seed_robot(&fx).await;
+    let (fleet, url) = common::stand_in_fleet::spawn_fleet().await;
+    running_solution_holding(&fx, robot, &url).await;
+    let first = chain_row(robot, 1, &[0; 32], 100.0, 7.0);
+    let before = chain_row(robot, 2, &first.hash, 101.0, 9.0);
+    let mut replaced = chain_row(robot, 3, &before.hash, 101.0, 0.0);
+    replaced.kind = "part_replaced".to_owned();
+    fleet.hold_counters(vec![first]);
+    assert_eq!(pull_fleet(&fx.pool, &url, &[robot]).await, Ok(1));
+    let uri = format!("/api/v1/robot-instances/{robot}/counters/part-replacements");
+    let request_id = Uuid::new_v4();
+    let body = json!({ "part": "lift", "serial": "L-2", "request_id": request_id });
+
+    let operator = role_token(&fx, "counters-write-operator", "Operator").await;
+    assert_eq!(
+        post_as(&fx, &operator, &uri, body.clone()).await.status,
+        StatusCode::FORBIDDEN
+    );
+    assert!(fleet.writes().is_empty(), "the robot is not asked");
+
+    let manager = role_token(&fx, "counters-write-manager", "Manager").await;
+    fleet.hold_write_answer(write_answer(
+        pb::RobotCountersOutcome::Done,
+        vec![before, replaced],
+    ));
+    let reply = post_as(&fx, &manager, &uri, body.clone()).await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+    assert_eq!(reply.body["reported"]["seq"], 3);
+    assert_eq!(reply.body["reported"]["kind"], "part_replaced");
+    assert_eq!(reply.body["chain"], "verified");
+    let asked = fleet.writes();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].request_id, request_id.to_string());
+    assert_eq!(asked[0].part.as_deref(), Some("lift"));
+    assert_eq!(asked[0].serial.as_deref(), Some("L-2"));
+    let audited: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_log
+          WHERE action = 'robot_counters.replace_part' AND target_id = $1
+            AND detail ->> 'request_id' = $2",
+    )
+    .bind(robot)
+    .bind(request_id.to_string())
+    .fetch_one(&fx.pool)
+    .await
+    .expect("audit");
+    assert_eq!(audited, 1);
+
+    let again = post_as(&fx, &manager, &uri, body.clone()).await;
+    assert_eq!(again.status, StatusCode::OK, "{}", again.body);
+    assert_eq!(
+        fleet.writes()[1].request_id,
+        request_id.to_string(),
+        "the same id"
+    );
+    assert_eq!(rows_kept(&fx, robot).await.len(), 3, "no row kept twice");
+
+    fleet.hold_write_answer(write_answer(pb::RobotCountersOutcome::Refused, Vec::new()));
+    let refused = post_as(&fx, &manager, &uri, json!({ "part": "wheel" })).await;
+    assert_eq!(
+        refused.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{}",
+        refused.body
+    );
+    fleet.hold_write_answer(write_answer(
+        pb::RobotCountersOutcome::NotConnected,
+        Vec::new(),
+    ));
+    let unheard = post_as(&fx, &manager, &uri, json!({ "part": "lift" })).await;
+    assert_eq!(unheard.status, StatusCode::CONFLICT, "{}", unheard.body);
+    assert_eq!(unheard.body["reason_code"], "robot_counters_not_connected");
+    assert_eq!(
+        post_as(&fx, &manager, &uri, json!({ "part": " " }))
+            .await
+            .status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "a part is required"
+    );
+}
+
+/// Only a Developer sets a robot's factory baseline; the baseline row the
+/// robot made is taken in at once.
+#[tokio::test]
+async fn only_a_developer_sets_a_robots_factory_baseline() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, _) = seed_robot(&fx).await;
+    let (fleet, url) = common::stand_in_fleet::spawn_fleet().await;
+    running_solution_holding(&fx, robot, &url).await;
+    let first = chain_row(robot, 1, &[0; 32], 100.0, 7.0);
+    let mut baseline = chain_row(robot, 2, &first.hash, 100.0, 7.0);
+    baseline.kind = "baseline".to_owned();
+    fleet.hold_counters(vec![first]);
+    assert_eq!(pull_fleet(&fx.pool, &url, &[robot]).await, Ok(1));
+    let uri = format!("/api/v1/robot-instances/{robot}/counters/baseline");
+
+    let manager = role_token(&fx, "counters-baseline-manager", "Manager").await;
+    assert_eq!(
+        post_as(&fx, &manager, &uri, json!({})).await.status,
+        StatusCode::FORBIDDEN
+    );
+
+    let developer = role_token(&fx, "counters-baseline-developer", "Developer").await;
+    fleet.hold_write_answer(write_answer(pb::RobotCountersOutcome::Done, vec![baseline]));
+    let reply = post_as(&fx, &developer, &uri, json!({})).await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+    assert_eq!(reply.body["reported"]["kind"], "baseline");
+    assert_eq!(reply.body["chain"], "verified");
+    let asked = fleet.writes();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].part, None);
+    assert!(
+        Uuid::parse_str(&asked[0].request_id).is_ok(),
+        "an id minted for it"
+    );
 }

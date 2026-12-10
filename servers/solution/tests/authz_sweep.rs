@@ -79,6 +79,18 @@ const EXPECTED: &[(&str, &str, Tier)] = &[
     // Batch creation takes the same tier as single creation.
     ("POST", "/equipments/batch", Tier::Administrator),
     ("POST", "/robot-instances/batch", Tier::Administrator),
+    // Maintenance on a robot, not a master-data edit: a part replaced is
+    // recorded by a Manager, the factory baseline set by a Developer.
+    (
+        "POST",
+        "/robot-instances/{id}/counters/part-replacements",
+        Tier::Manager,
+    ),
+    (
+        "POST",
+        "/robot-instances/{id}/counters/baseline",
+        Tier::Developer,
+    ),
     ("POST", "/payload-instances/batch", Tier::Administrator),
     ("PUT", "/settings/{key}", Tier::Administrator),
     (
@@ -507,6 +519,9 @@ fn probe_body(method: &str, path: &str) -> Option<Value> {
         // the gate, so give the right shape pointing at nothing, and the request dies
         // **after** the gate.
         ("PUT", "/users/{id}/lock") => Some(json!({ "locked": true })),
+        ("POST", "/robot-instances/{id}/counters/part-replacements") => {
+            Some(json!({ "part": "authz-sweep" }))
+        }
         ("PUT", "/settings/{key}") => Some(json!({ "value": "authz-" })),
         ("PUT", "/host-clocks/{instance_id}/management") => Some(json!({ "mode": "site_it" })),
         // Names a host that does not exist: 404 after the gate, nothing synced.

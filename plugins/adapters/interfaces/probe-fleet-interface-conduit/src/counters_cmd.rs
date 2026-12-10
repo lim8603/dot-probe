@@ -31,7 +31,8 @@ pub const CHAIN_REPLY_BYTES: usize = crate::MAX_PACKET_BYTES - PACKET_HEADROOM;
 /// the packet id, with room to spare.
 const PACKET_HEADROOM: usize = 4 * 1024;
 
-/// The wire form of `command`, sent as `request_id`.
+/// The wire form of `command`, sent as `request_id`: the command's own id when
+/// it writes ([`CountersCommand::request_id`]), which the sender passes here.
 #[must_use]
 pub fn counters_command_to_pb(request_id: &str, command: &CountersCommand) -> pb::CountersCommand {
     let command = match command {
@@ -41,13 +42,13 @@ pub fn counters_command_to_pb(request_id: &str, command: &CountersCommand) -> pb
                 limit: *limit,
             })
         }
-        CountersCommand::ReplacePart { name, serial } => {
+        CountersCommand::ReplacePart { name, serial, .. } => {
             pb::counters_command::Command::ReplacePart(pb::ReplacePart {
                 name: name.clone(),
                 serial: serial.clone(),
             })
         }
-        CountersCommand::SetBaseline => {
+        CountersCommand::SetBaseline { .. } => {
             pb::counters_command::Command::SetBaseline(pb::SetBaseline {})
         }
     };
@@ -57,8 +58,9 @@ pub fn counters_command_to_pb(request_id: &str, command: &CountersCommand) -> pb
     }
 }
 
-/// The command `msg` carries; `None` when it carries none this build knows, which
-/// the robot answers as unsupported.
+/// The command `msg` carries, a command that writes taking the message's request
+/// id as its own; `None` when it carries none this build knows, which the robot
+/// answers as unsupported.
 #[must_use]
 pub fn counters_command_from_pb(msg: &pb::CountersCommand) -> Option<CountersCommand> {
     match msg.command.as_ref()? {
@@ -67,10 +69,13 @@ pub fn counters_command_from_pb(msg: &pb::CountersCommand) -> Option<CountersCom
             limit: chain.limit,
         }),
         pb::counters_command::Command::ReplacePart(part) => Some(CountersCommand::ReplacePart {
+            request_id: msg.request_id.clone(),
             name: part.name.clone(),
             serial: part.serial.clone(),
         }),
-        pb::counters_command::Command::SetBaseline(_) => Some(CountersCommand::SetBaseline),
+        pb::counters_command::Command::SetBaseline(_) => Some(CountersCommand::SetBaseline {
+            request_id: msg.request_id.clone(),
+        }),
     }
 }
 
@@ -244,7 +249,7 @@ pub(crate) fn answer_from_rows(
                 .collect();
             chain_reply(request_id, fetched, limit)
         }
-        Some(CountersCommand::ReplacePart { .. } | CountersCommand::SetBaseline) => {
+        Some(CountersCommand::ReplacePart { .. } | CountersCommand::SetBaseline { .. }) => {
             unsupported_reply(request_id, "this robot writes no rows to its chain")
         }
         None => unsupported_reply(request_id, "unknown counters command"),
@@ -262,10 +267,16 @@ type ReplyPlace = (mpsc::Sender<Result<CountersAnswer, AdapterError>>, Instant);
 pub(crate) struct CountersReplies(Arc<Mutex<HashMap<String, ReplyPlace>>>);
 
 impl CountersReplies {
-    /// A fresh request id and where its reply will come. Called before the command
+    /// The request id `command` goes out under, and where its reply will come: the
+    /// command's own id when it writes, else a fresh one. Called before the command
     /// is sent, so a fast reply finds its place.
-    pub(crate) fn expect(&self) -> (String, mpsc::Receiver<Result<CountersAnswer, AdapterError>>) {
-        let request_id = Uuid::new_v4().to_string();
+    pub(crate) fn expect(
+        &self,
+        command: &CountersCommand,
+    ) -> (String, mpsc::Receiver<Result<CountersAnswer, AdapterError>>) {
+        let request_id = command
+            .request_id()
+            .map_or_else(|| Uuid::new_v4().to_string(), str::to_owned);
         let (tx, rx) = mpsc::channel();
         let now = Instant::now();
         let mut waiting = self.0.lock().unwrap_or_else(PoisonError::into_inner);
@@ -306,7 +317,7 @@ impl CountersReplies {
         command: &CountersCommand,
         publish: impl FnOnce(Vec<u8>) -> Result<(), AdapterError>,
     ) -> CountersReceipt {
-        let (request_id, rx) = self.expect();
+        let (request_id, rx) = self.expect(command);
         let msg = counters_command_to_pb(&request_id, command);
         match publish(msg.encode_to_vec()) {
             Ok(()) => CountersReceipt::due(rx, Instant::now() + COUNTERS_REPLY_TIMEOUT),

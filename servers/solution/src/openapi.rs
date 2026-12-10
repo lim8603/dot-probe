@@ -76,6 +76,8 @@ use crate::entities::{
         crate::robot_counters::ReportedRow,
         crate::robot_counters::CounterValue,
         crate::robot_counters::PartCounters,
+        crate::entities::robot_instances::PartReplacement,
+        crate::entities::robot_instances::BaselineRequest,
         settings::Setting,
         settings::SetSetting,
         fleet_pairs::FleetPair,

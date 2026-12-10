@@ -73,6 +73,25 @@ service FleetService {
   // does not carry the command, is answered at once without being asked.
   rpc RobotCountersAfter(RobotCountersAfterRequest)
       returns (RobotCountersAfterResponse);
+
+  // Tells a robot that a part of it was replaced: the part fitted under the
+  // name keeps what it counted, and the new one counts from zero (ADR-091).
+  // Solution sends it once a person records the replacement. The robot carries
+  // a `request_id` out once: sent again after an answer was lost, it answers
+  // with the rows it made the first time rather than replacing the part twice.
+  // The fleet relays the robot's answer, keeping nothing of it. A robot the
+  // fleet does not hear, or whose software does not carry the command, is
+  // answered at once without being asked. Not session-checked: who may record
+  // a replacement is Solution's to judge, and the request id makes a repeat
+  // harmless.
+  rpc ReplaceRobotPart(ReplaceRobotPartRequest)
+      returns (RobotCountersWriteResponse);
+
+  // Makes the robot's values at this moment its baseline, the factory's
+  // "since delivery" (ADR-091). Carried out once per `request_id`, relayed and
+  // answered as ReplaceRobotPart is.
+  rpc SetRobotBaseline(SetRobotBaselineRequest)
+      returns (RobotCountersWriteResponse);
 }
 
 // ── Robot lifetime counters (ADR-091) ───────────────────────────────
@@ -128,6 +147,10 @@ enum RobotCountersOutcome {
   ROBOT_COUNTERS_OUTCOME_NOT_CONNECTED = 3;
   // The robot could not carry it out (its store failed); asking again may do.
   ROBOT_COUNTERS_OUTCOME_FAILED = 4;
+  // The robot will not carry it out as given, and asking again with the same
+  // will not change that: a part it does not count, or the serial of the part
+  // already fitted. The reason says what.
+  ROBOT_COUNTERS_OUTCOME_REFUSED = 5;
 }
 
 message RobotCountersAfterResponse {
@@ -142,6 +165,39 @@ message RobotCountersAfterResponse {
   bool more = 5;
 }
 
+message ReplaceRobotPartRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  // The master-data robot instance id. One that is not a UUID refuses the call
+  // INVALID_ARGUMENT.
+  string robot_id = 2;
+  // The asker's id for this replacement, the same on every retry of it. An
+  // empty one refuses the call INVALID_ARGUMENT.
+  string request_id = 3;
+  // The part's name in the robot's model, as its counters carry it.
+  string part = 4;
+  // The new part's serial, when people know it.
+  optional string serial = 5;
+}
+
+message SetRobotBaselineRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  // As in ReplaceRobotPartRequest.
+  string robot_id = 2;
+  string request_id = 3;
+}
+
+message RobotCountersWriteResponse {
+  probe.common.MessageEnvelope envelope = 1;
+  RobotCountersOutcome outcome = 2;
+  // Why, when the outcome is not DONE; for people and logs.
+  string reason = 3;
+  // DONE: the rows the command made, oldest first, the same on a repeat. A
+  // replacement may make two: a report of what the old part counted up to it,
+  // then the replacement. The fleet keeps none of them, so
+  // `fleet_received_at_ms` is 0.
+  repeated RobotCountersRow rows = 4;
+}
+
 // The body of a counters chain row. It must stay wire-identical to the
 // `conduit` messages of the same names, which the robot encodes: Solution
 // decodes the robot's bytes with these without depending on the robot contract.
@@ -152,6 +208,9 @@ message CountersBody {
   int64 taken_ms = 4;   // the robot's wall clock when the values were taken, Unix ms
   repeated CounterValue robot = 5;
   repeated PartCounters parts = 6;
+  // The asker's id of the command that made the row: a part replacement or a
+  // baseline. Empty on a report.
+  string request_id = 7;
 }
 
 // Wire-identical to `conduit.CounterValue`.

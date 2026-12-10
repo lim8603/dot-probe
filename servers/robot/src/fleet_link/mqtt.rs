@@ -785,10 +785,10 @@ impl Seat {
             return unsupported_reply(request_id, "this robot keeps no lifetime counters");
         };
         let write = match counters_command_from_pb(msg) {
-            Some(CountersCommand::ReplacePart { name, serial }) => {
+            Some(CountersCommand::ReplacePart { name, serial, .. }) => {
                 ChainWrite::ReplacePart { name, serial }
             }
-            Some(CountersCommand::SetBaseline) => ChainWrite::SetBaseline,
+            Some(CountersCommand::SetBaseline { .. }) => ChainWrite::SetBaseline,
             Some(CountersCommand::ChainAfter { seq, limit }) => {
                 return match store.chain_after(seq, chain_fetch_limit(limit)).await {
                     Ok(rows) => chain_reply(

@@ -1762,12 +1762,15 @@ use probe_proto::fleet::{
     OpenSessionRequest,
     OpenSessionResponse,
     PayloadDeadline,
+    ReplaceRobotPartRequest,
     RobotConfig,
     RobotCountersAfterRequest,
     RobotCountersAfterResponse,
     RobotCountersOutcome,
     RobotCountersRow,
+    RobotCountersWriteResponse,
     RunBundleResponse,
+    SetRobotBaselineRequest,
     ShutdownFleetRequest,
     // `RobotRoster` is only used by the tests; importing it here warns as unused.
     ShutdownFleetResponse,
@@ -3443,39 +3446,37 @@ fn update_ticket(
     }
 }
 
-#[tonic::async_trait]
-impl FleetService for FleetGrpc {
-    /// Asks a robot for its counters' chain rows after a number and relays its
-    /// answer, keeping nothing. Not session-checked: it changes nothing the
-    /// fleet holds. See ADR-091.
-    async fn robot_counters_after(
-        &self,
-        request: Request<RobotCountersAfterRequest>,
-    ) -> Result<Response<RobotCountersAfterResponse>, Status> {
-        use probe_fleet_interface::{AdapterError, CountersAnswer, CountersCommand};
-        let request = request.into_inner();
-        let robot = Uuid::parse_str(request.robot_id.trim())
-            .map_err(|_| Status::invalid_argument("robot_id is not a UUID"))?;
-        let (reply, answer) = oneshot::channel();
-        self.commands
-            .send(ServerCommand::CountersCommand {
-                robot,
-                command: CountersCommand::ChainAfter {
-                    seq: request.after_seq,
-                    limit: request.limit,
-                },
-                reply,
-            })
-            .await
-            .map_err(|_| Status::unavailable("the fleet is stopping"))?;
-        let answer = answer
-            .await
-            .map_err(|_| Status::unavailable("the fleet dropped the command"))?;
-        let mut response = RobotCountersAfterResponse::default();
-        let (outcome, reason) = match answer {
+/// The robot a counters call names; one that is not a UUID refuses the call.
+fn robot_of(robot_id: &str) -> Result<Uuid, Status> {
+    Uuid::parse_str(robot_id.trim()).map_err(|_| Status::invalid_argument("robot_id is not a UUID"))
+}
+
+/// The asker's id of a counters command that writes; an empty one refuses the
+/// call, since without it a repeat would write twice.
+fn request_id_of(request_id: &str) -> Result<String, Status> {
+    let request_id = request_id.trim();
+    if request_id.is_empty() {
+        return Err(Status::invalid_argument("request_id is empty"));
+    }
+    Ok(request_id.to_owned())
+}
+
+/// A robot's answer to a counters command in the fleet contract's terms.
+struct RelayedCounters {
+    outcome: RobotCountersOutcome,
+    reason: String,
+    rows: Vec<RobotCountersRow>,
+    more: bool,
+}
+
+impl RelayedCounters {
+    /// `answer` from `robot`, its rows named as that robot's; the fleet keeps
+    /// none of them, so they carry no time the fleet kept them.
+    fn from_answer(robot: Uuid, answer: crate::runtime::CountersReply) -> Self {
+        use probe_fleet_interface::{AdapterError, CountersAnswer};
+        let (outcome, reason, rows, more) = match answer {
             Ok(CountersAnswer::Done { rows, more }) => {
-                response.more = more;
-                response.rows = rows
+                let rows = rows
                     .into_iter()
                     .map(|row| RobotCountersRow {
                         robot_id: robot.to_string(),
@@ -3486,23 +3487,148 @@ impl FleetService for FleetGrpc {
                         fleet_received_at_ms: 0,
                     })
                     .collect();
-                (RobotCountersOutcome::Done, String::new())
+                (RobotCountersOutcome::Done, String::new(), rows, more)
             }
-            Ok(CountersAnswer::Unsupported(why)) => (RobotCountersOutcome::Unsupported, why),
-            // The fleet contract has no refusal yet: read as a failure, the safe side.
-            Ok(CountersAnswer::Failed(why) | CountersAnswer::Refused(why)) => {
-                (RobotCountersOutcome::Failed, why)
+            Ok(CountersAnswer::Unsupported(why)) => {
+                (RobotCountersOutcome::Unsupported, why, Vec::new(), false)
             }
-            Err(AdapterError::NotConnected(why)) => (RobotCountersOutcome::NotConnected, why),
+            Ok(CountersAnswer::Failed(why)) => {
+                (RobotCountersOutcome::Failed, why, Vec::new(), false)
+            }
+            Ok(CountersAnswer::Refused(why)) => {
+                (RobotCountersOutcome::Refused, why, Vec::new(), false)
+            }
+            Err(AdapterError::NotConnected(why)) => {
+                (RobotCountersOutcome::NotConnected, why, Vec::new(), false)
+            }
             Err(AdapterError::ChannelClosed) => (
                 RobotCountersOutcome::NotConnected,
                 AdapterError::ChannelClosed.to_string(),
+                Vec::new(),
+                false,
             ),
-            Err(e) => (RobotCountersOutcome::Failed, e.to_string()),
+            Err(e) => (
+                RobotCountersOutcome::Failed,
+                e.to_string(),
+                Vec::new(),
+                false,
+            ),
         };
-        response.outcome = outcome.into();
-        response.reason = reason;
-        Ok(Response::new(response))
+        Self {
+            outcome,
+            reason,
+            rows,
+            more,
+        }
+    }
+
+    /// The answer to a command that writes.
+    fn written(self) -> RobotCountersWriteResponse {
+        RobotCountersWriteResponse {
+            envelope: None,
+            outcome: self.outcome.into(),
+            reason: self.reason,
+            rows: self.rows,
+        }
+    }
+}
+
+impl FleetGrpc {
+    /// Hands `command` for `robot` to the fleet's loop and waits for the robot's
+    /// answer, or the reason none came.
+    async fn counters_command(
+        &self,
+        robot: Uuid,
+        command: probe_fleet_interface::CountersCommand,
+    ) -> Result<crate::runtime::CountersReply, Status> {
+        let (reply, answer) = oneshot::channel();
+        self.commands
+            .send(ServerCommand::CountersCommand {
+                robot,
+                command,
+                reply,
+            })
+            .await
+            .map_err(|_| Status::unavailable("the fleet is stopping"))?;
+        answer
+            .await
+            .map_err(|_| Status::unavailable("the fleet dropped the command"))
+    }
+}
+
+#[tonic::async_trait]
+impl FleetService for FleetGrpc {
+    /// Asks a robot for its counters' chain rows after a number and relays its
+    /// answer, keeping nothing. Not session-checked: it changes nothing the
+    /// fleet holds. See ADR-091.
+    async fn robot_counters_after(
+        &self,
+        request: Request<RobotCountersAfterRequest>,
+    ) -> Result<Response<RobotCountersAfterResponse>, Status> {
+        let request = request.into_inner();
+        let robot = robot_of(&request.robot_id)?;
+        let answer = self
+            .counters_command(
+                robot,
+                probe_fleet_interface::CountersCommand::ChainAfter {
+                    seq: request.after_seq,
+                    limit: request.limit,
+                },
+            )
+            .await?;
+        let relayed = RelayedCounters::from_answer(robot, answer);
+        Ok(Response::new(RobotCountersAfterResponse {
+            envelope: None,
+            outcome: relayed.outcome.into(),
+            reason: relayed.reason,
+            rows: relayed.rows,
+            more: relayed.more,
+        }))
+    }
+
+    /// Asks the robot to record a part replaced and relays its answer, keeping
+    /// nothing. Not session-checked: the request id makes a repeat harmless and
+    /// who may record one is Solution's to judge. See ADR-091.
+    async fn replace_robot_part(
+        &self,
+        request: Request<ReplaceRobotPartRequest>,
+    ) -> Result<Response<RobotCountersWriteResponse>, Status> {
+        let request = request.into_inner();
+        let robot = robot_of(&request.robot_id)?;
+        let request_id = request_id_of(&request.request_id)?;
+        let answer = self
+            .counters_command(
+                robot,
+                probe_fleet_interface::CountersCommand::ReplacePart {
+                    request_id,
+                    name: request.part,
+                    serial: request.serial,
+                },
+            )
+            .await?;
+        Ok(Response::new(
+            RelayedCounters::from_answer(robot, answer).written(),
+        ))
+    }
+
+    /// Asks the robot to set its factory baseline and relays its answer, as
+    /// [`Self::replace_robot_part`] does. See ADR-091.
+    async fn set_robot_baseline(
+        &self,
+        request: Request<SetRobotBaselineRequest>,
+    ) -> Result<Response<RobotCountersWriteResponse>, Status> {
+        let request = request.into_inner();
+        let robot = robot_of(&request.robot_id)?;
+        let request_id = request_id_of(&request.request_id)?;
+        let answer = self
+            .counters_command(
+                robot,
+                probe_fleet_interface::CountersCommand::SetBaseline { request_id },
+            )
+            .await?;
+        Ok(Response::new(
+            RelayedCounters::from_answer(robot, answer).written(),
+        ))
     }
 
     /// The newest counters row of each robot asked for, as the ledger keeps it.
@@ -9814,8 +9940,7 @@ mod counters_tests {
                     values: vec![value("strokes", 12.0, "count", "robot")],
                 },
             ],
-            // TODO: a request id here once fleet.proto carries it as field 7.
-            request_id: String::new(),
+            request_id: "3f1c9a20-0000-4000-8000-000000000007".to_owned(),
         };
         let read = fleet::CountersBody::decode(robot_side.encode_to_vec().as_slice())
             .expect("the robot's bytes decode");
@@ -9823,6 +9948,7 @@ mod counters_tests {
         assert_eq!(read.prev_hash, robot_side.prev_hash);
         assert_eq!(read.robot_id, robot_side.robot_id);
         assert_eq!(read.taken_ms, robot_side.taken_ms);
+        assert_eq!(read.request_id, robot_side.request_id);
         let read_values = |v: &[fleet::CounterValue]| -> Values {
             v.iter()
                 .map(|c| (c.item.clone(), c.value, c.unit.clone(), c.source.clone()))

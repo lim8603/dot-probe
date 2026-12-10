@@ -769,7 +769,10 @@ impl FleetInterfacePort for ConduitAdapter {
     /// Calls the robot on the adapter's runtime and returns at once; the reply,
     /// or the call's failure, comes on the receipt.
     fn send_counters(&mut self, command: &CountersCommand) -> CountersReceipt {
-        let req = counters_command_to_pb(&Uuid::new_v4().to_string(), command);
+        let request_id = command
+            .request_id()
+            .map_or_else(|| Uuid::new_v4().to_string(), str::to_owned);
+        let req = counters_command_to_pb(&request_id, command);
         let mut client = self.client.clone();
         let robot_id = self.robot_id;
         let (tx, rx) = mpsc::channel();

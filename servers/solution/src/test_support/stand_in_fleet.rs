@@ -92,6 +92,21 @@ pub struct StandIn {
     /// Each robot's whole chain, as the robot keeps it: `RobotCountersAfter`
     /// answers from it. A robot with none is answered as not heard.
     chains: Arc<Mutex<std::collections::HashMap<String, Vec<pb::RobotCountersRow>>>>,
+    /// What `ReplaceRobotPart` and `SetRobotBaseline` answer; `None` answers
+    /// that the robot is not heard.
+    write_answer: Arc<Mutex<Option<pb::RobotCountersWriteResponse>>>,
+    /// Every counters write asked, in order.
+    writes: Arc<Mutex<Vec<CountersWrite>>>,
+}
+
+/// A counters write the stand-in fleet was asked to relay.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CountersWrite {
+    pub robot_id: String,
+    pub request_id: String,
+    /// The part replaced; `None` for a baseline.
+    pub part: Option<String>,
+    pub serial: Option<String>,
 }
 
 #[allow(dead_code, reason = "each test binary uses some of the helpers")]
@@ -106,6 +121,29 @@ impl StandIn {
     /// robot would: the rows after the number asked, oldest first.
     pub fn hold_chain(&self, robot: uuid::Uuid, chain: Vec<pb::RobotCountersRow>) {
         self.chains.lock().unwrap().insert(robot.to_string(), chain);
+    }
+
+    /// Answer `ReplaceRobotPart` and `SetRobotBaseline` with `answer` from now on.
+    pub fn hold_write_answer(&self, answer: pb::RobotCountersWriteResponse) {
+        *self.write_answer.lock().unwrap() = Some(answer);
+    }
+
+    /// The counters writes asked so far, oldest first.
+    pub fn writes(&self) -> Vec<CountersWrite> {
+        self.writes.lock().unwrap().clone()
+    }
+
+    fn written(&self, write: CountersWrite) -> pb::RobotCountersWriteResponse {
+        self.writes.lock().unwrap().push(write);
+        self.write_answer
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or_else(|| pb::RobotCountersWriteResponse {
+                outcome: pb::RobotCountersOutcome::NotConnected.into(),
+                reason: "the stand-in fleet does not hear the robot".to_owned(),
+                ..Default::default()
+            })
     }
 
     pub fn heard(&self) -> Vec<String> {
@@ -257,6 +295,32 @@ impl StandIn {
 
 #[tonic::async_trait]
 impl FleetService for StandIn {
+    async fn replace_robot_part(
+        &self,
+        request: Request<pb::ReplaceRobotPartRequest>,
+    ) -> Result<Response<pb::RobotCountersWriteResponse>, Status> {
+        let request = request.into_inner();
+        Ok(Response::new(self.written(CountersWrite {
+            robot_id: request.robot_id,
+            request_id: request.request_id,
+            part: Some(request.part),
+            serial: request.serial,
+        })))
+    }
+
+    async fn set_robot_baseline(
+        &self,
+        request: Request<pb::SetRobotBaselineRequest>,
+    ) -> Result<Response<pb::RobotCountersWriteResponse>, Status> {
+        let request = request.into_inner();
+        Ok(Response::new(self.written(CountersWrite {
+            robot_id: request.robot_id,
+            request_id: request.request_id,
+            part: None,
+            serial: None,
+        })))
+    }
+
     async fn robot_counters_after(
         &self,
         request: Request<pb::RobotCountersAfterRequest>,

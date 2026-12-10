@@ -1042,6 +1042,69 @@ pub async fn own_robot_ids(pool: &PgPool, solution_id: Uuid) -> Result<Vec<Uuid>
         .map_err(|e| format!("could not read robot master data: {e}"))
 }
 
+/// A write on a robot's counters chain that people record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CountersWrite {
+    /// The part fitted under `part` was replaced, by one of `serial` when known.
+    ReplacePart {
+        part: String,
+        serial: Option<String>,
+    },
+    /// The robot's values now become its factory baseline.
+    Baseline,
+}
+
+/// Asks the fleet at `addresses` to have `robot` carry `write` out under
+/// `request_id`, the same id on every retry of it so the robot writes once.
+/// The fleet relays the robot's answer. See ADR-091.
+///
+/// # Errors
+/// The fleet is unreachable, does not answer within [`SYNC_DEADLINE`], or
+/// refuses the call (`UNIMPLEMENTED` from a fleet older than it). A robot that
+/// cannot carry it out is an answer, not an error: see its outcome.
+pub async fn robot_counters_write(
+    addresses: &str,
+    robot: Uuid,
+    request_id: Uuid,
+    write: &CountersWrite,
+) -> Result<probe_proto::fleet::RobotCountersWriteResponse, String> {
+    let call = async {
+        let mut client = connect(addresses).await?;
+        let answer = match write {
+            CountersWrite::ReplacePart { part, serial } => {
+                client
+                    .replace_robot_part(probe_proto::fleet::ReplaceRobotPartRequest {
+                        envelope: Some(envelope(None)),
+                        robot_id: robot.to_string(),
+                        request_id: request_id.to_string(),
+                        part: part.clone(),
+                        serial: serial.clone(),
+                    })
+                    .await
+            }
+            CountersWrite::Baseline => {
+                client
+                    .set_robot_baseline(probe_proto::fleet::SetRobotBaselineRequest {
+                        envelope: Some(envelope(None)),
+                        robot_id: robot.to_string(),
+                        request_id: request_id.to_string(),
+                    })
+                    .await
+            }
+        };
+        answer.map(tonic::Response::into_inner).map_err(|status| {
+            format!(
+                "fleet at {addresses} did not relay the counters write: {:?} {}",
+                status.code(),
+                status.message()
+            )
+        })
+    };
+    within_deadline(call)
+        .await
+        .unwrap_or_else(|| Err(format!("fleet at {addresses} did not answer in time")))
+}
+
 /// Asks the fleet at `addresses` for `robot`'s counters chain rows after
 /// `after_seq`, as many as the robot gives in one reply. The fleet asks the
 /// robot and relays its answer. See ADR-091.

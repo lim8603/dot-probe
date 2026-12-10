@@ -169,6 +169,14 @@ export interface components {
              */
             start_order: number;
         };
+        /** @description A factory baseline a person sets on a robot. */
+        BaselineRequest: {
+            /**
+             * Format: uuid
+             * @description As [`PartReplacement::request_id`].
+             */
+            request_id?: string | null;
+        };
         /**
          * @description `POST /equipments/batch` — `count` units of one type, named
          *     `prefix + number`. Names are unique per site by convention, so a taken
@@ -1428,6 +1436,20 @@ export interface components {
             name: string;
             serial?: string | null;
             values: components["schemas"]["CounterValue"][];
+        };
+        /** @description A part replacement a person records on a robot. */
+        PartReplacement: {
+            /** @description The part's name in the robot's model, as its counters carry it. */
+            part: string;
+            /**
+             * Format: uuid
+             * @description The console's id for this replacement, the same on every retry of it,
+             *     so the robot records it once however often it is sent. Minted here when
+             *     absent, which makes each call a new replacement.
+             */
+            request_id?: string | null;
+            /** @description The new part's serial, when known. */
+            serial?: string | null;
         };
         Payload: {
             /**

@@ -97,6 +97,7 @@ pub fn build_router(state: AppState) -> Router {
         .merge(entities::users::routes())
         .merge(entities::solutions::routes())
         .merge(entities::solution_overrides::routes())
+        .merge(entities::robot_instances::counters_write_routes())
         .merge(entities::promotion_gates::routes())
         .merge(simulation)
         .merge(master);

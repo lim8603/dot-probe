@@ -1083,6 +1083,86 @@ pub async fn run(pool: PgPool) {
     }
 }
 
+/// Why a counters write people asked for was not carried out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WriteError {
+    /// No running solution holds the robot, so no fleet can reach it.
+    NoFleet,
+    /// The fleet could not be reached or refused the call.
+    Fleet(String),
+    /// The robot is not heard, or did not answer in time: ask again.
+    NotConnected(String),
+    /// The robot's software does not carry the write.
+    Unsupported(String),
+    /// The robot's store failed: asking again may do.
+    Failed(String),
+    /// The robot will not carry it out as given; the same again will not do.
+    Refused(String),
+    /// The database's.
+    Database(String),
+}
+
+/// The fleet that reaches `robot`: that of the running solution holding it.
+async fn fleet_of(pool: &PgPool, robot: Uuid) -> Result<Option<String>, String> {
+    let solutions: Vec<Uuid> =
+        sqlx::query_scalar("SELECT id FROM solutions WHERE state LIKE 'Running%'")
+            .fetch_all(pool)
+            .await
+            .map_err(|e| e.to_string())?;
+    for solution in solutions {
+        if crate::fleet_client::own_robot_ids(pool, solution)
+            .await?
+            .contains(&robot)
+        {
+            return crate::fleet_client::fleet_addresses(pool, solution).await;
+        }
+    }
+    Ok(None)
+}
+
+/// Has `robot` carry `write` out under `request_id` through its fleet, and
+/// takes the rows it made in at once, checked as pulled ones are, rather than
+/// waiting for the next pull. Returns the numbers of the rows it made; a repeat
+/// of a write the robot carried out returns the same, taking nothing twice.
+/// See ADR-091.
+///
+/// # Errors
+/// [`WriteError`]: the robot's answer when it is not done, or why it could not
+/// be asked.
+pub async fn write(
+    pool: &PgPool,
+    robot: Uuid,
+    request_id: Uuid,
+    write: &crate::fleet_client::CountersWrite,
+) -> Result<Vec<u64>, WriteError> {
+    use probe_proto::fleet::RobotCountersOutcome as Outcome;
+    let addresses = fleet_of(pool, robot)
+        .await
+        .map_err(WriteError::Fleet)?
+        .ok_or(WriteError::NoFleet)?;
+    let answer = crate::fleet_client::robot_counters_write(&addresses, robot, request_id, write)
+        .await
+        .map_err(WriteError::Fleet)?;
+    let reason = answer.reason.clone();
+    match answer.outcome() {
+        Outcome::Done => {}
+        Outcome::Refused => return Err(WriteError::Refused(reason)),
+        Outcome::Unsupported => return Err(WriteError::Unsupported(reason)),
+        Outcome::NotConnected => return Err(WriteError::NotConnected(reason)),
+        Outcome::Failed | Outcome::Unspecified => return Err(WriteError::Failed(reason)),
+    }
+    let mut made = Vec::with_capacity(answer.rows.len());
+    for row in answer.rows {
+        let mut row = RelayedRow::from(row);
+        row.fleet_received_at = Utc::now();
+        take(pool, robot, &row)
+            .await
+            .map_err(|e| WriteError::Database(e.to_string()))?;
+        made.push(row.seq);
+    }
+    Ok(made)
+}
+
 /// The last row Solution took in for a robot.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ReportedRow {
@@ -1259,6 +1339,7 @@ mod tests {
             taken_ms: 1_000 + i64::try_from(seq).unwrap(),
             robot,
             parts,
+            request_id: String::new(),
         }
         .encode_to_vec();
         let hash = Sha256::digest(&body).to_vec();
