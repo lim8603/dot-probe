@@ -1517,7 +1517,7 @@ fn the_host_hears_a_task_taken_before_the_fleet_hears_its_answer() {
         tls: None,
         alarms: Mutex::new(FrameAlarms::default()),
         counters_sent: Mutex::new(None),
-        counters_turn: Arc::new(tokio::sync::Semaphore::new(1)),
+        counters_turn: Arc::new(Mutex::new(None)),
         last_sent: Mutex::new(None),
         up: up_seen,
         fetch_wake: tokio::sync::watch::Sender::new(0),
@@ -1683,7 +1683,7 @@ fn seat_on(link: Link, feed: RobotFeed) -> Arc<Seat> {
         tls: None,
         alarms: Mutex::new(FrameAlarms::default()),
         counters_sent: Mutex::new(None),
-        counters_turn: Arc::new(tokio::sync::Semaphore::new(1)),
+        counters_turn: Arc::new(Mutex::new(None)),
         last_sent: Mutex::new(None),
         up: up_seen,
         fetch_wake: tokio::sync::watch::Sender::new(0),
@@ -2225,7 +2225,7 @@ fn queued_seat(link: Link, process: &RobotProcess, room: usize) -> (Arc<Seat>, r
         tls: None,
         alarms: Mutex::new(FrameAlarms::default()),
         counters_sent: Mutex::new(None),
-        counters_turn: Arc::new(tokio::sync::Semaphore::new(1)),
+        counters_turn: Arc::new(Mutex::new(None)),
         last_sent: Mutex::new(None),
         up: up_seen,
         fetch_wake: tokio::sync::watch::Sender::new(0),
@@ -2560,10 +2560,22 @@ fn send_counters(
     robot_id: Uuid,
     command: Option<pb::counters_command::Command>,
 ) -> String {
-    use prost::Message as _;
     let request_id = Uuid::new_v4().to_string();
+    send_counters_as(runtime, fleet, robot_id, &request_id, command);
+    request_id
+}
+
+/// Sends the robot `command` as the fleet does, as `request_id`.
+fn send_counters_as(
+    runtime: &tokio::runtime::Runtime,
+    fleet: &rumqttc::AsyncClient,
+    robot_id: Uuid,
+    request_id: &str,
+    command: Option<pb::counters_command::Command>,
+) {
+    use prost::Message as _;
     let msg = pb::CountersCommand {
-        request_id: request_id.clone(),
+        request_id: request_id.to_owned(),
         command,
     };
     runtime
@@ -2574,7 +2586,6 @@ fn send_counters(
             msg.encode_to_vec(),
         ))
         .unwrap();
-    request_id
 }
 
 /// The reply to the counters command `request_id`, as `hearing` hears it.
@@ -2957,4 +2968,73 @@ fn a_robot_carries_out_one_counters_command_at_a_time() {
         pb::CountersOutcome::Done,
         "the next command is taken once the first is answered"
     );
+}
+
+/// A counters command the broker delivers twice while the robot is carrying it
+/// out is answered once, as carried out: a refusal for the second delivery would
+/// take the asker's place for the reply and the first one's would be lost.
+#[test]
+fn a_command_delivered_twice_is_answered_once() {
+    let port = broker();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let robot_id = Uuid::new_v4();
+    let store = Arc::new(SlowChain::default());
+    let book = Arc::new(CounterBook::default());
+    let _writer = {
+        let _inside = runtime.enter();
+        crate::counters::spawn_reporting(
+            Arc::clone(&store) as Arc<dyn probe_recording::MaintenanceStore>,
+            Arc::clone(&book),
+            (
+                Duration::from_hours(1),
+                Some(crate::counters::Reporting {
+                    robot_id,
+                    every: Duration::from_hours(1),
+                }),
+            ),
+            |_| {},
+            || {},
+        )
+    };
+    let hearing = overhear(
+        &runtime,
+        port,
+        &[
+            &probe_fleet_interface_conduit::announce_topic(robot_id),
+            &probe_fleet_interface_conduit::counters_reply_topic(robot_id),
+        ],
+    );
+    let _process = keeping_robot_on(
+        &runtime,
+        robot_id,
+        None,
+        port,
+        Keeps {
+            counters: Some(Arc::clone(&book)),
+            ..Keeps::default()
+        },
+    );
+    let fleet = fleet_client(&runtime, port);
+    announced_features(&hearing, robot_id);
+
+    let slow = send_counters(&runtime, &fleet, robot_id, Some(chain_after(0, 0)));
+    std::thread::sleep(Duration::from_millis(300));
+    send_counters_as(&runtime, &fleet, robot_id, &slow, Some(chain_after(0, 0)));
+    std::thread::sleep(Duration::from_millis(300));
+    store.go.notify_one();
+
+    let reply_topic = probe_fleet_interface_conduit::counters_reply_topic(robot_id);
+    let mut answers = Vec::new();
+    // Every reply that comes within the wall clock bound, not only the first.
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while let Ok((topic, payload)) =
+        hearing.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+    {
+        use prost::Message as _;
+        let reply = pb::CountersReply::decode(payload.as_slice()).unwrap();
+        if topic == reply_topic && reply.request_id == slow {
+            answers.push(reply.outcome());
+        }
+    }
+    assert_eq!(answers, [pb::CountersOutcome::Done]);
 }

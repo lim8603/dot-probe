@@ -261,6 +261,17 @@ pub enum ChainWrite {
     SetBaseline,
 }
 
+impl ChainWrite {
+    /// What the command asks, whole, for telling a request id used again for
+    /// another command: its kind and what it names, each quoted.
+    fn shape(&self) -> String {
+        match self {
+            Self::ReplacePart { name, serial } => format!("part_replaced {name:?} {serial:?}"),
+            Self::SetBaseline => "baseline".to_owned(),
+        }
+    }
+}
+
 /// How the writer answered a [`ChainWrite`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WriteAnswer {
@@ -429,11 +440,18 @@ impl CounterBook {
     /// already, and marking it changed would report a row that says nothing new.
     fn part_replaced(&self, name: &str, serial: Option<String>) {
         let mut book = self.lock();
-        if let Some(part) = book.parts.iter_mut().find(|p| p.part.name == name) {
-            part.part.serial = serial;
-            for value in &mut part.values {
-                value.value = 0.0;
+        match book.parts.iter_mut().find(|p| p.part.name == name) {
+            Some(part) => {
+                part.part.serial = serial;
+                for value in &mut part.values {
+                    value.value = 0.0;
+                }
             }
+            // A part not counted yet: its first count goes under the new serial, the
+            // key the store and the replacement row hold.
+            None => book
+                .parts
+                .push(PartCounters::new(PartKey::new(name, serial), Vec::new())),
         }
     }
 
@@ -694,9 +712,9 @@ async fn carry_out(
     let Some(reporter) = reporter.filter(|r| !r.off) else {
         return WriteAnswer::Unsupported("this robot's store keeps no report chain".into());
     };
-    match store.command_rows(&job.request_id).await {
-        Ok(rows) if !rows.is_empty() => return WriteAnswer::Done(rows),
-        Ok(_) => {}
+    match carried_out_before(job, store).await {
+        Ok(Some(answer)) => return answer,
+        Ok(None) => {}
         Err(MaintenanceError::Unsupported) => {
             return WriteAnswer::Unsupported("this robot's store writes no commands".into());
         }
@@ -729,7 +747,7 @@ async fn carry_out(
         Err(e) => return WriteAnswer::Failed(e.to_string()),
     };
     let at_ms = wall_ms();
-    let mut command = ChainCommand::new(job.request_id.clone(), at_ms);
+    let mut command = ChainCommand::new(job.request_id.clone(), at_ms).shaped(job.write.shape());
     if let Some(first) = made.first() {
         command = command.since(first.seq);
     }
@@ -772,6 +790,28 @@ async fn carry_out(
     book.head.0.send_replace(Some(row.clone()));
     made.push(row);
     WriteAnswer::Done(made)
+}
+
+/// How `job` is answered when its request id was carried out before: with the
+/// rows it made when it is the same command, refused when the id was used for
+/// another, as answering with that one's rows would report this one done. A
+/// command kept without a shape is taken as the same. `None` when the id is new.
+async fn carried_out_before(
+    job: &WriteJob,
+    store: &dyn MaintenanceStore,
+) -> Result<Option<WriteAnswer>, MaintenanceError> {
+    let rows = store.command_rows(&job.request_id).await?;
+    if rows.is_empty() {
+        return Ok(None);
+    }
+    let asked = job.write.shape();
+    Ok(Some(match store.command_shape(&job.request_id).await? {
+        Some(kept) if kept != asked => WriteAnswer::Refused(format!(
+            "request id {} was used for another command ({kept}), not {asked}",
+            job.request_id
+        )),
+        _ => WriteAnswer::Done(rows),
+    }))
 }
 
 /// `stored` with the part `name` replaced at `at_ms` by one of `serial`: the same
@@ -1592,6 +1632,71 @@ mod tests {
         assert_eq!(book.write("r1".into(), replace(Some("B2"))).await, first);
         assert_eq!(rows(&store).await.len(), 2);
         writer.join().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A request id carried out before and sent again with another command, another
+    /// part, serial or kind, is refused: answering with the first command's rows
+    /// would report as done a command that never was.
+    #[tokio::test]
+    async fn a_request_id_used_for_another_command_is_refused() {
+        let (dir, store, book, writer) = brake_writer().await;
+        book.count_parts(["brake".to_owned(), "contactor".to_owned()]);
+        let first = book.write("r1".into(), replace(Some("B2"))).await;
+        assert!(matches!(first, WriteAnswer::Done(_)), "{first:?}");
+        let others = [
+            replace(Some("B3")),
+            replace(None),
+            ChainWrite::ReplacePart {
+                name: "contactor".into(),
+                serial: Some("B2".into()),
+            },
+            ChainWrite::SetBaseline,
+        ];
+        for (i, other) in others.into_iter().enumerate() {
+            let answer = book.write("r1".into(), other).await;
+            assert!(matches!(answer, WriteAnswer::Refused(_)), "{i}: {answer:?}");
+        }
+        assert_eq!(rows(&store).await.len(), 2, "nothing written");
+        assert_eq!(book.write("r1".into(), replace(Some("B2"))).await, first);
+        writer.join().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A part never counted yet takes its replacement's serial in the book as in
+    /// the store, so its first count is reported under the new serial, and the same
+    /// serial fitted again under another request id is refused.
+    #[tokio::test]
+    async fn a_part_replaced_before_it_counted_reports_its_new_serial() {
+        let (dir, store, book, writer) = brake_writer().await;
+        book.count_parts(["brake".to_owned(), "contactor".to_owned()]);
+        let fitted = |serial: &str| ChainWrite::ReplacePart {
+            name: "contactor".into(),
+            serial: Some(serial.into()),
+        };
+        let first = book.write("r1".into(), fitted("C1")).await;
+        assert!(matches!(first, WriteAnswer::Done(_)), "{first:?}");
+        let again = book.write("r2".into(), fitted("C1")).await;
+        assert!(matches!(again, WriteAnswer::Refused(_)), "{again:?}");
+
+        book.add_part(
+            &PartKey::new("contactor", None),
+            part_items::MAIN_CONTACTOR_CLOSES,
+            1.0,
+        );
+        writer.join().await;
+        let chain = rows(&store).await;
+        let last = decoded(chain.last().unwrap());
+        let contactor = last.parts.iter().find(|p| p.name == "contactor").unwrap();
+        assert_eq!(contactor.serial.as_deref(), Some("C1"), "{last:?}");
+        let stored = store.load_counters().await.unwrap();
+        let contactor = stored
+            .counters
+            .parts
+            .iter()
+            .find(|p| p.part.name == "contactor")
+            .unwrap();
+        assert_eq!(contactor.part.serial.as_deref(), Some("C1"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

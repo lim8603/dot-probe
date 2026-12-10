@@ -372,6 +372,16 @@ pub(super) fn path_commands(job: &Job) -> [Option<ControlCommand>; 2] {
     ]
 }
 
+/// The counters command under way, let go when dropped: a task that ends early,
+/// by a panic too, must not leave the robot refusing every command after it.
+struct CountersTurn(Arc<Mutex<Option<String>>>);
+
+impl Drop for CountersTurn {
+    fn drop(&mut self) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+}
+
 /// A row of the counters' report chain as conduit carries it: the body as stored,
 /// the bytes its hash covers.
 fn chain_row_to_pb(row: &probe_recording::ChainRow) -> pb::CounterChainRow {
@@ -430,9 +440,9 @@ struct Seat {
     /// The number of the counters' report chain row published last on this
     /// connection.
     counters_sent: Mutex<Option<u64>>,
-    /// The one counters command carried out at a time; see
-    /// [`on_counters`](Self::on_counters).
-    counters_turn: Arc<tokio::sync::Semaphore>,
+    /// The request id of the one counters command carried out at a time, while it
+    /// is; see [`on_counters`](Self::on_counters).
+    counters_turn: Arc<Mutex<Option<String>>>,
     /// The state frame that last went out, by whichever report sent it: a look
     /// for a change compares with it, so a frame an answer sent at once counts as
     /// the fleet's last word as much as one the look sent itself.
@@ -744,12 +754,35 @@ impl Seat {
     /// on a slow store would hold its connection and the request queue the state
     /// frames share. The fleet asks for no more than one at a time; the refusal goes
     /// out only if the queue has room for it.
+    ///
+    /// The command under way delivered again, as the broker may deliver a command
+    /// twice, is dropped unanswered: its answer comes when it is carried out, and a
+    /// refusal under the same request id would take that answer's place with the
+    /// asker.
     fn on_counters(self: &Arc<Self>, payload: &[u8]) {
         let Ok(msg) = pb::CountersCommand::decode(payload) else {
             tracing::warn!("fleet link: unreadable counters command");
             return;
         };
-        let Ok(turn) = Arc::clone(&self.counters_turn).try_acquire_owned() else {
+        let under_way = {
+            let mut turn = self
+                .counters_turn
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let under_way = turn.clone();
+            if under_way.is_none() {
+                *turn = Some(msg.request_id.clone());
+            }
+            under_way
+        };
+        if let Some(under_way) = under_way {
+            if under_way == msg.request_id {
+                tracing::debug!(
+                    request_id = %msg.request_id,
+                    "fleet link: a counters command under way came again; dropped"
+                );
+                return;
+            }
             let reply = failed_reply(
                 msg.request_id,
                 "another counters command is under way; ask again once it is answered",
@@ -761,7 +794,8 @@ impl Seat {
                 reply.encode_to_vec(),
             );
             return;
-        };
+        }
+        let turn = CountersTurn(Arc::clone(&self.counters_turn));
         let seat = Arc::clone(self);
         tokio::spawn(async move {
             let reply = seat.answer_counters(&msg).await;
@@ -1891,7 +1925,7 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
         tls: brokers.tls.clone(),
         alarms: Mutex::new(FrameAlarms::default()),
         counters_sent: Mutex::new(None),
-        counters_turn: Arc::new(tokio::sync::Semaphore::new(1)),
+        counters_turn: Arc::new(Mutex::new(None)),
         last_sent: Mutex::new(None),
         up: up_seen.clone(),
         fetch_wake: watch::Sender::new(0),

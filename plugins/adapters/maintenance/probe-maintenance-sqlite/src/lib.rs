@@ -43,8 +43,9 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use sha2::{Digest, Sha256};
 
 /// The schema this build writes: 2 added the charge records, 3 the boot the
-/// time-on base belongs to, 4 the request ids of the commands that wrote chain rows.
-const SCHEMA_VERSION: i64 = 4;
+/// time-on base belongs to, 4 the request ids of the commands that wrote chain rows,
+/// 5 the shape of each such command.
+const SCHEMA_VERSION: i64 = 5;
 
 /// The lowest version able to read what this build writes. Raised only by a change
 /// an older reader would misread; an added table or column leaves it.
@@ -131,7 +132,8 @@ CREATE TABLE IF NOT EXISTS pc_boot (
 CREATE TABLE IF NOT EXISTS command (
     request_id TEXT    PRIMARY KEY,
     first_seq  INTEGER NOT NULL REFERENCES chain(seq),
-    seq        INTEGER NOT NULL REFERENCES chain(seq)
+    seq        INTEGER NOT NULL REFERENCES chain(seq),
+    shape      TEXT
 );";
 
 /// A [`MaintenanceStore`] backed by an embedded `SQLite` database.
@@ -197,6 +199,7 @@ impl SqliteStore {
             )));
         }
         tx.execute_batch(SCHEMA).map_err(store_err)?;
+        add_command_shape(&tx)?;
         for (key, value) in [
             ("schema_version", version.max(SCHEMA_VERSION)),
             ("min_reader", min_reader.max(MIN_READER)),
@@ -380,6 +383,30 @@ impl SqliteStore {
         .await
     }
 
+    /// The shape the command `request_id` was kept with; `None` when none of that
+    /// id was carried out, or it was kept without one.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MaintenanceError::Store`] on a query failure.
+    pub async fn command_shape(
+        &self,
+        request_id: &str,
+    ) -> Result<Option<String>, MaintenanceError> {
+        let request_id = request_id.to_owned();
+        self.blocking(move |tx| {
+            tx.query_row(
+                "SELECT shape FROM command WHERE request_id = ?1",
+                [&request_id],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .optional()
+            .map(Option::flatten)
+            .map_err(store_err)
+        })
+        .await
+    }
+
     /// The chain rows after `seq`, oldest first, at most `limit` of them.
     ///
     /// # Errors
@@ -462,6 +489,24 @@ fn append_row(
     })
 }
 
+/// Gives a `command` table made by schema 4 the `shape` column schema 5 added: a
+/// table that exists already is not made again. Commands kept before it have no
+/// shape.
+fn add_command_shape(tx: &Transaction<'_>) -> Result<(), MaintenanceError> {
+    let has_shape: bool = tx
+        .query_row(
+            "SELECT COUNT(*) > 0 FROM pragma_table_info('command') WHERE name = 'shape'",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(store_err)?;
+    if !has_shape {
+        tx.execute_batch("ALTER TABLE command ADD COLUMN shape TEXT")
+            .map_err(store_err)?;
+    }
+    Ok(())
+}
+
 /// Keeps `command`'s request id with the rows it made, up to `seq`, inside `tx`.
 /// Fails on an id kept already, which rolls the command's row back with it.
 fn keep_command(
@@ -470,11 +515,12 @@ fn keep_command(
     seq: u64,
 ) -> Result<(), MaintenanceError> {
     tx.execute(
-        "INSERT INTO command (request_id, first_seq, seq) VALUES (?1, ?2, ?3)",
+        "INSERT INTO command (request_id, first_seq, seq, shape) VALUES (?1, ?2, ?3, ?4)",
         params![
             command.request_id,
             i64_from_u64(command.since.unwrap_or(seq)),
-            i64_from_u64(seq)
+            i64_from_u64(seq),
+            command.shape
         ],
     )
     .map_err(store_err)?;
@@ -809,6 +855,10 @@ impl MaintenanceStore for SqliteStore {
 
     async fn command_rows(&self, request_id: &str) -> Result<Vec<ChainRow>, MaintenanceError> {
         SqliteStore::command_rows(self, request_id).await
+    }
+
+    async fn command_shape(&self, request_id: &str) -> Result<Option<String>, MaintenanceError> {
+        SqliteStore::command_shape(self, request_id).await
     }
 }
 

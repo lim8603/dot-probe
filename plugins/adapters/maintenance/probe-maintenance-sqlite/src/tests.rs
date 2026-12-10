@@ -699,6 +699,73 @@ async fn a_command_keeps_its_rows_under_its_request_id() {
     assert_eq!(current.parts[0].part.serial.as_deref(), Some("SN-2"));
 }
 
+/// A command's shape is kept with its request id and read back by it; a command
+/// kept without one, and an id never carried out, read as none.
+#[tokio::test]
+async fn a_command_keeps_its_shape_under_its_request_id() {
+    let store = SqliteStore::open_in_memory().unwrap();
+    MaintenanceStore::set_baseline(
+        &store,
+        &ChainCommand::new("b-1", 1_000).shaped("baseline"),
+        Box::new(|_| b"baseline".to_vec()),
+    )
+    .await
+    .unwrap();
+    MaintenanceStore::set_baseline(
+        &store,
+        &ChainCommand::new("b-2", 2_000),
+        Box::new(|_| b"baseline".to_vec()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        store.command_shape("b-1").await.unwrap().as_deref(),
+        Some("baseline")
+    );
+    assert_eq!(store.command_shape("b-2").await.unwrap(), None);
+    assert_eq!(store.command_shape("b-3").await.unwrap(), None);
+}
+
+/// A store whose command table a build before the commands' shapes made gets the
+/// shape column as it opens: its commands stay found, without a shape, and a new
+/// one keeps its shape.
+#[tokio::test]
+async fn a_store_of_the_fourth_schema_takes_the_shape_column() {
+    let db = TempDb::new("schema-4");
+    {
+        let store = SqliteStore::open(db.path()).unwrap();
+        MaintenanceStore::set_baseline(
+            &store,
+            &ChainCommand::new("b-1", 1_000),
+            Box::new(|_| b"baseline".to_vec()),
+        )
+        .await
+        .unwrap();
+    }
+    {
+        let conn = Connection::open(db.path()).unwrap();
+        conn.execute_batch("ALTER TABLE command DROP COLUMN shape")
+            .unwrap();
+    }
+    mark_schema(&db.path(), 4, 1);
+    let store = SqliteStore::open(db.path()).unwrap();
+    assert_eq!(store.command_rows("b-1").await.unwrap().len(), 1);
+    assert_eq!(store.command_shape("b-1").await.unwrap(), None);
+    MaintenanceStore::set_baseline(
+        &store,
+        &ChainCommand::new("b-2", 2_000).shaped("baseline"),
+        Box::new(|_| b"baseline".to_vec()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        store.command_shape("b-2").await.unwrap().as_deref(),
+        Some("baseline")
+    );
+    drop(store);
+    assert_eq!(schema_marks(&db.path()), (SCHEMA_VERSION, 1));
+}
+
 /// The same request id never writes twice: the second command adds no row and
 /// retires no part, so a part is not replaced again by a repeated request.
 #[tokio::test]
