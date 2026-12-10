@@ -453,3 +453,10 @@ message RestoreCounters {
 - **사람이 하는 물리 절차(→ Forge → Master)** — **D2 의 RT PC 재부팅 한 번**(root · `sudo reboot`). 그 밖에는 없다(제어기 교체 · 디스크 복제는 데이터 폴더로 모사).
 
 **Forge 에게 묻는 것 — 하나**: D4 를 모사(관제 재시작 + 원장 비움)로 끝낼지, R11b 실물 승격 드릴에 카운터 판정을 붙일지. 권고 = 모사로 끝낸다 — 카운터의 승격 복구는 관제 원장 복제가 아니라 로봇의 재발행에 기대므로(D4), 「사본이 빈 새 관제」가 승격의 나쁜 쪽 경우를 이미 덮는다.
+
+**Forge 확인 (#549)** — 계획 그대로 · D4 = 모사로 끝낸다(R11b 에 붙이지 않음) · 드릴 실행 = 리뷰 REQ-184 지적을 고친 뒤 메인이 스택 창을 열 때 · D2 재부팅 부탁 = 그 시점에 Forge → Master.
+
+**도구 (Pulse #550 · `pulse/task207-s12-drill-tools`)** — `deploy/drills/counters_drill.py`(`--run restart|versions|promotion|move|replace|baseline|retry|restore|clone|all|reboot`) · `deploy/drills/counters_store.py`(읽기 전용 · 표준 라이브러리만 · protobuf 본문을 자체 파서로) · 모델 `deploy/robot-sim/counters-drill.toml`(boot-brake-tested 에 시작 자리 = 기동마다 브레이크 해제 시험이 부품 `brake` 걸림을 하나 셈 → D6 이 주행 주문 없이 새 부품 셈을 만든다) · 판정 시험 `deploy/drills/tests/test_counters_drill.py` 14.
+- **순서를 바꿈 = D10 을 맨 끝으로**: 계획대로 D10(복제) 을 D9 앞에 두면 Solution 사슬이 갈래 `mismatch` 가 되고, 사슬 상태는 사람이 손쓸 때까지 나빠지기만 해 D9 의 `restorable` 이 켜지지 않는다. 그래서 D1 끝에 데이터 폴더를 떠 두고(사슬 = 보고만) D10 이 그 사본으로 기동 → Solution 이 보내는 `first_hash`(옛 사슬 1 행) = 복제본 1 행 → 로봇이 계보로 거절. D9 뒤에는 새 제어기 폴더가 로봇의 폴더가 된다.
+- 계정 = 기본 둘(`admin` = Manager 이상 · `developer`)만 · D7 의 「Manager 403」은 `admin` 의 기준점 요청 = 403 으로 본다(사용자를 만들지 않음).
+- 확인한 것(실행) = 이 PC 에서 robot-serve 를 드릴 모델 · 빈 폴더 · 관제 없이 75 초 → `CTRL_BREAK` 로 정상 멈춤 → 행 2(첫 커밋 보고 + 멈춤 보고) · 부품 `brake` 걸림 1 · 검사기 문제 0 · 스키마 6. 스택 장면(D1 · D3 – D10)은 **미확인**(실행 = 메인 창).

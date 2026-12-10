@@ -1,0 +1,207 @@
+"""Checks the lifetime counters drill's verdicts and its store checker, offline.
+
+    python deploy/drills/tests/test_counters_drill.py
+
+The store checker passes a chain only when every row's body hashes to its hash,
+reads, names its own row and robot, and names the row before it, the first one
+naming none unless it is a restored row; it reads the values a body carries.
+A restart passes only when the drive server counted one more start and no
+counter went down; a reboot only with one more host boot and the time on going
+on. A write passes only as its scene expects: a replacement retiring the old
+part and counting the new one from zero, a baseline only by a developer, a
+retry writing nothing, a restore going on from the copy with the copy added, a
+restore onto a cloned disk refused. A refusal passes only with its reason.
+"""
+
+import hashlib
+import pathlib
+import sqlite3
+import struct
+import sys
+import tempfile
+import unittest
+
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+
+import counters_drill as drill  # noqa: E402
+import counters_store as store  # noqa: E402
+
+ROBOT = "11111111-1111-1111-1111-111111111111"
+
+
+def varint(n):
+    out = bytearray()
+    while True:
+        b = n & 0x7F
+        n >>= 7
+        out.append(b | (0x80 if n else 0))
+        if not n:
+            return bytes(out)
+
+
+def field(number, wire, payload):
+    key = varint(number << 3 | wire)
+    if wire == 0:
+        return key + varint(payload)
+    if wire == 1:
+        return key + payload
+    return key + varint(len(payload)) + payload
+
+
+def counter(item, value):
+    return field(1, 2, item.encode()) + field(2, 1, struct.pack("<d", value))
+
+
+def body(seq, prev, robot=ROBOT, values=(("server_starts", 1.0),), parts=(), request_id=""):
+    raw = field(1, 0, seq) + field(2, 2, prev) + field(3, 2, robot.encode()) + field(4, 0, 1)
+    for item, value in values:
+        raw += field(5, 2, counter(item, value))
+    for name, serial, item, value in parts:
+        part = field(1, 2, name.encode())
+        if serial is not None:
+            part += field(2, 2, serial.encode())
+        part += field(3, 2, counter(item, value))
+        raw += field(6, 2, part)
+    if request_id:
+        raw += field(7, 2, request_id.encode())
+    return raw
+
+
+def chain(n, first_prev=bytes(32), first_kind="report"):
+    rows, prev = [], first_prev
+    for seq in range(1, n + 1):
+        raw = body(seq, prev, values=(("server_starts", float(seq)),))
+        h = hashlib.sha256(raw).digest()
+        rows.append(store.Row(seq, first_kind if seq == 1 else "report", prev, h, raw, seq))
+        prev = h
+    return rows
+
+
+class StoreChecker(unittest.TestCase):
+    def test_a_sound_chain_checks(self):
+        self.assertEqual(store.chain_problems(chain(3), ROBOT), [])
+
+    def test_a_restored_first_row_may_name_a_row_before_it(self):
+        self.assertEqual(store.chain_problems(chain(2, bytes([7]) * 32, "restored"), ROBOT), [])
+        self.assertTrue(store.chain_problems(chain(2, bytes([7]) * 32, "report"), ROBOT))
+
+    def test_a_tampered_body_a_broken_link_and_another_robot_are_problems(self):
+        rows = chain(3)
+        rows[1].body = rows[1].body[:-1] + b"\x02"
+        self.assertTrue(any("hash" in p for p in store.chain_problems(rows, ROBOT)))
+        rows = chain(3)
+        rows[2].prev_hash = bytes(32)
+        self.assertTrue(any("does not name row 2" in p for p in store.chain_problems(rows, ROBOT)))
+        self.assertTrue(any("robot" in p for p in store.chain_problems(chain(1), "someone else")))
+
+    def test_a_body_reads_its_values_parts_and_request_id(self):
+        b = store.body_of(body(4, bytes(32), parts=(("brake", "B2", "engagements", 3.0),),
+                               request_id="r-1"))
+        self.assertEqual((b.seq, b.robot_id, b.request_id), (4, ROBOT, "r-1"))
+        self.assertEqual(b.robot, {"server_starts": 1.0})
+        self.assertEqual(b.parts, {"brake": ("B2", {"engagements": 3.0})})
+
+    def test_a_store_reads_whole(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder) / "robot.sqlite"
+            conn = sqlite3.connect(path)
+            conn.executescript(
+                "CREATE TABLE meta (key TEXT PRIMARY KEY, value INTEGER);"
+                "INSERT INTO meta VALUES ('schema_version', 6);"
+                "CREATE TABLE chain (seq INTEGER PRIMARY KEY, kind TEXT, prev_hash BLOB, hash BLOB,"
+                " body BLOB, at_ms INTEGER);"
+                "CREATE TABLE part (id INTEGER PRIMARY KEY, name TEXT, serial TEXT, installed_ms"
+                " INTEGER, retired_ms INTEGER, retired_seq INTEGER);"
+                "CREATE TABLE baseline_value (seq INTEGER, part_id INTEGER, item TEXT, value REAL);")
+            for r in chain(2):
+                conn.execute("INSERT INTO chain VALUES (?, ?, ?, ?, ?, ?)",
+                             (r.seq, r.kind, r.prev_hash, r.hash, r.body, r.at_ms))
+            conn.commit()
+            conn.close()
+            s = store.summary(store.read(str(path)), ROBOT)
+        self.assertEqual((s["schema"], len(s["chain"]), s["head"]["seq"], s["problems"]), (6, 2, 2, []))
+        self.assertEqual((s["set_aside"], s["commands"]), ([], []))
+
+
+class Verdicts(unittest.TestCase):
+    def test_a_restart_counts_one_more_start_and_nothing_goes_down(self):
+        before = {"server_starts": 3.0, "os_boots": 1.0, "pc_on_s": 100.0}
+        self.assertEqual(drill.judge_counted_on(before, {**before, "server_starts": 5.0}, 2), [])
+        self.assertTrue(drill.judge_counted_on(before, {**before, "server_starts": 4.0}, 2))
+        self.assertTrue(drill.judge_counted_on(before, {**before, "server_starts": 5.0, "pc_on_s": 90.0}, 2))
+        self.assertTrue(drill.judge_counted_on(before, {**before, "server_starts": 5.0, "os_boots": 2.0}, 2))
+
+    def test_a_reboot_counts_one_more_boot_and_the_time_on_goes_on(self):
+        before = {"server_starts": 3.0, "os_boots": 1.0, "pc_on_s": 100.0}
+        after = {"server_starts": 4.0, "os_boots": 2.0, "pc_on_s": 130.0, "pc_on_boot_base_s": 100.0}
+        self.assertEqual(drill.judge_rebooted(before, after), [])
+        self.assertTrue(drill.judge_rebooted(before, {**after, "os_boots": 1.0}))
+        self.assertTrue(drill.judge_rebooted(before, {**after, "pc_on_boot_base_s": 0.0, "pc_on_s": 30.0}))
+
+    def test_a_refusal_passes_only_with_its_reason(self):
+        self.assertEqual(drill.judge_refused(422, {"error": "used for another"}, "x"), [])
+        self.assertEqual(drill.judge_refused(409, {"code": "robot_counters_failed"}, "x"), [])
+        self.assertTrue(drill.judge_refused(200, {}, "x"))
+        self.assertTrue(drill.judge_refused(500, "boom", "x"))
+        self.assertTrue(drill.judge_refused(409, "", "x"))
+
+    def test_the_chain_is_judged_by_the_store_and_the_solution(self):
+        s = {"head": {"seq": 4}, "problems": []}
+        self.assertEqual(drill.judge_chain(s, {"chain": "verified", "reported": {"seq": 4}}), [])
+        self.assertTrue(drill.judge_chain(s, {"chain": "verified", "reported": {"seq": 3}}))
+        self.assertTrue(drill.judge_chain(s, {"chain": "unverified", "reported": {"seq": 4}}))
+        self.assertTrue(drill.judge_chain({**s, "problems": ["x"]}, None))
+
+    def test_a_replacement_retires_the_old_part_and_counts_the_new_one_from_zero(self):
+        store_after = {"parts": [{"name": "brake", "serial": None, "retired_seq": 5},
+                                 {"name": "brake", "serial": "B2", "retired_seq": None}]}
+        head = {"parts": {"brake": {"serial": "B2", "values": {"engagements": 1.0}}}}
+        self.assertEqual(drill.judge_replaced(200, store_after, "brake", "B2", 7.0, head, 1), [])
+        counted_on = {"parts": {"brake": {"serial": "B2", "values": {"engagements": 8.0}}}}
+        self.assertTrue(drill.judge_replaced(200, store_after, "brake", "B2", 7.0, counted_on, 1))
+        self.assertTrue(drill.judge_replaced(200, {"parts": store_after["parts"][1:]}, "brake", "B2",
+                                             7.0, head, 1))
+        self.assertTrue(drill.judge_replaced(200, store_after, "brake", "B2", 7.0, head, 2))
+
+    def test_a_baseline_is_a_developers(self):
+        s = {"head": {"kind": "baseline"}, "baseline_values": 6}
+        self.assertEqual(drill.judge_baseline(200, 403, s, 1), [])
+        self.assertTrue(drill.judge_baseline(200, 200, s, 1))
+        self.assertTrue(drill.judge_baseline(200, 403, {**s, "baseline_values": 0}, 1))
+
+    def test_a_retry_writes_nothing_and_another_write_under_its_id_is_refused(self):
+        refused = (422, {"error": "request_id was already used for another counters write"})
+        self.assertEqual(drill.judge_retried((200, {}), 6, 6, 1, 1, [refused, refused]), [])
+        self.assertTrue(drill.judge_retried((200, {}), 6, 7, 1, 1, [refused]))
+        self.assertTrue(drill.judge_retried((200, {}), 6, 6, 1, 2, [refused]))
+        self.assertTrue(drill.judge_retried((200, {}), 6, 6, 1, 1, [(200, {})]))
+
+    def test_a_restore_goes_on_from_the_copy_with_the_copy_added(self):
+        waiting = {"chain": "mismatch", "mismatch_reason": "chain_restarted", "restorable": True}
+        copy = {"seq": 40, "robot": {"server_starts": 5.0, "pc_on_s": 1000.0, "pc_on_boot_base_s": 900.0}}
+        own = {"server_starts": 2.0, "pc_on_s": 50.0, "pc_on_boot_base_s": 30.0}
+        head = {"kind": "restored", "seq": 41,
+                "robot": {"server_starts": 7.0, "pc_on_s": 1050.0, "pc_on_boot_base_s": 1030.0}}
+        after = {"head": head, "set_aside": [{"seq": 1}, {"seq": 2}]}
+        verified = {"chain": "verified", "restorable": False}
+        again = (422, {"error": "this store took a copy before"})
+        ok = drill.judge_restored(waiting, 200, after, copy, 2, own, verified, again, 1)
+        self.assertEqual(ok, [])
+        base_copied = {**after, "head": {**head, "robot": {**head["robot"], "pc_on_boot_base_s": 930.0}}}
+        self.assertTrue(drill.judge_restored(waiting, 200, base_copied, copy, 2, own, verified, again, 1))
+        self.assertTrue(drill.judge_restored({**waiting, "restorable": False}, 200, after, copy, 2, own,
+                                             verified, again, 1))
+        self.assertTrue(drill.judge_restored(waiting, 200, after, copy, 3, own, verified, again, 1))
+        self.assertTrue(drill.judge_restored(waiting, 200, after, copy, 2, own, verified, (200, {}), 1))
+
+    def test_a_restore_onto_a_clone_is_refused_and_writes_nothing(self):
+        forked = {"chain": "mismatch", "mismatch_reason": "prev_hash", "restorable": False}
+        refused = (422, {"error": "this store's chain began as the copy's did"})
+        self.assertEqual(drill.judge_clone_refused(forked, refused, 3, 3), [])
+        self.assertTrue(drill.judge_clone_refused({**forked, "restorable": True}, refused, 3, 3))
+        self.assertTrue(drill.judge_clone_refused(forked, (200, {}), 3, 4))
+
+
+if __name__ == "__main__":
+    unittest.main()
