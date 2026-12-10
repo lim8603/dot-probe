@@ -796,7 +796,7 @@ function OrderDialog({
                       onClick={() => pickJobTemplate(jt.id)}
                       aria-pressed={on}
                       color={on ? 'primary' : 'default'}
-                      variant={on ? 'filled' : 'outlined'}
+                      variant="outlined"
                       data-order-recent-template={jt.id}
                       sx={{ height: 26, fontSize: fs.tag, maxWidth: '100%' }}
                     />
