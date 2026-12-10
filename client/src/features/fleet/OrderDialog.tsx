@@ -5,7 +5,6 @@ import {
   Chip,
   Dialog,
   IconButton,
-  MenuItem,
   Stack,
   Tab,
   Tabs,
@@ -22,6 +21,7 @@ import { useTranslation } from 'react-i18next';
 
 import { currentFleetToken } from '../../api/client';
 import EmptyState from '../../components/EmptyState';
+import PickField from '../../components/master/PickField';
 import SourceChoice from '../../components/master/SourceChoice';
 import { usePermission } from '../auth/usePermission';
 import { fetchAllPages } from '../../api/pages';
@@ -157,7 +157,7 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-/** Location select: picks one place from the mixed zone and equipment list. */
+/** Location field: picks one place from the mixed zone and equipment list, by typing part of it. */
 function LocationSelect({
   value,
   onChange,
@@ -176,33 +176,18 @@ function LocationSelect({
   /** What a reader hears the field called; the label drawn above it is not tied to it. */
   name?: string;
 }) {
-  const empty = options.length === 0;
+  const { t } = useTranslation('fleet');
   return (
-    <TextField
-      select
-      fullWidth
+    <PickField
       value={value}
-      helperText={empty ? emptyHint : undefined}
-      onChange={(e) => onChange(e.target.value)}
-      slotProps={{
-        select: { displayEmpty: true, SelectDisplayProps: { 'aria-label': name } as never },
-        htmlInput: { [dataAttr]: true },
-      }}
-    >
-      <MenuItem value="">
-        <Typography component="span" sx={{ color: 'probe.textFaint', fontSize: fs.body }}>
-          {placeholder}
-        </Typography>
-      </MenuItem>
-      {options.map((o) => (
-        <MenuItem key={o.id} value={o.id}>
-          {o.label}
-        </MenuItem>
-      ))}
-      {/* A picked place the list no longer holds (the overlay is dropped while the dialog closes, or a
-          world swap removed it) stays readable instead of the field going blank. */}
-      {value && !options.some((o) => o.id === value) && <MenuItem value={value}>{value}</MenuItem>}
-    </TextField>
+      onChange={onChange}
+      options={options}
+      name={name}
+      placeholder={placeholder}
+      noOptionsText={t('order.noPick')}
+      helperText={options.length === 0 ? emptyHint : undefined}
+      dataAttr={dataAttr}
+    />
   );
 }
 
@@ -393,6 +378,15 @@ function OrderDialog({
   }, [open, reset, canSw]);
 
   const currentLine = useMemo(() => lines.find((l) => l.id === lineId) ?? null, [lines, lineId]);
+
+  // Choices of the typed pick fields.
+  const lineOptions = useMemo(() => lines.map((l) => ({ id: l.id, label: l.name })), [lines]);
+  const versionOptions = useMemo(
+    () => (currentLine?.versions ?? []).map((v) => ({ id: v.releaseId, label: v.version })),
+    [currentLine],
+  );
+  const payloadOptions = useMemo(() => payloads.map((p) => ({ id: p.name, label: p.name })), [payloads]);
+  const templateOptions = useMemo(() => jobTemplates.map((jt) => ({ id: jt.id, label: jt.name })), [jobTemplates]);
 
   // The versions the search finds robots by: the chosen line's once a line is chosen (another line's
   // version would find the wrong robots), every line's before. The chosen line's is drawn per row.
@@ -615,15 +609,6 @@ function OrderDialog({
     </Stack>
   );
 
-  /** A select's first row: what the empty field asks for. */
-  const prompt = (text: string) => (
-    <MenuItem value="">
-      <Typography component="span" sx={{ color: 'probe.textFaint', fontSize: fs.body }}>
-        {text}
-      </Typography>
-    </MenuItem>
-  );
-
   const orderColumns = (
     <>
       <Column>
@@ -673,27 +658,20 @@ function OrderDialog({
               )}
             </Field>
             <Field label={t('order.carry.payload')}>
-              <TextField
-                select
-                fullWidth
+              {/* A payload travels by name, so the name is the value. */}
+              <PickField
                 value={carryPayload}
-                helperText={payloads.length === 0 ? t('order.carry.noPayloads') : undefined}
-                onChange={(e) => {
-                  setCarryPayload(e.target.value);
+                onChange={(name) => {
+                  setCarryPayload(name);
                   setRejects([]);
                 }}
-                slotProps={{
-                  select: { displayEmpty: true, SelectDisplayProps: { 'aria-label': t('order.carry.payload') } as never },
-                  htmlInput: { 'data-order-payload': true },
-                }}
-              >
-                {prompt(t('order.carry.selectPayload'))}
-                {payloads.map((p) => (
-                  <MenuItem key={p.id} value={p.name}>
-                    {p.name}
-                  </MenuItem>
-                ))}
-              </TextField>
+                options={payloadOptions}
+                name={t('order.carry.payload')}
+                placeholder={t('order.carry.selectPayload')}
+                noOptionsText={t('order.noPick')}
+                helperText={payloads.length === 0 ? t('order.carry.noPayloads') : undefined}
+                dataAttr="data-order-payload"
+              />
             </Field>
           </>
         ) : (
@@ -733,24 +711,16 @@ function OrderDialog({
     <>
       <Column>
         <Field label={t('order.job.template')}>
-          <TextField
-            select
-            fullWidth
+          <PickField
             value={jobTemplateId}
+            onChange={pickJobTemplate}
+            options={templateOptions}
+            name={t('order.job.template')}
+            placeholder={t('order.job.selectTemplate')}
+            noOptionsText={t('order.noPick')}
             helperText={jobTemplates.length === 0 ? t('order.job.noTemplates') : undefined}
-            onChange={(e) => pickJobTemplate(e.target.value)}
-            slotProps={{
-              select: { displayEmpty: true, SelectDisplayProps: { 'aria-label': t('order.job.template') } as never },
-              htmlInput: { 'data-order-template': true },
-            }}
-          >
-            {prompt(t('order.job.selectTemplate'))}
-            {jobTemplates.map((jt) => (
-              <MenuItem key={jt.id} value={jt.id}>
-                {jt.name}
-              </MenuItem>
-            ))}
-          </TextField>
+            dataAttr="data-order-template"
+          />
         </Field>
         {/*
          * Placeholders: one input per {…} of the chosen template. The list is server-derived and the
@@ -842,48 +812,34 @@ function OrderDialog({
         {/* Release = line, then version */}
         <Field label={t('order.release')}>
           <Box sx={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: 1 }}>
-            <TextField
-              select
+            <PickField
               value={lineId}
-              error={loadError}
-              helperText={loadError ? t('order.loadError') : undefined}
-              onChange={(e) => {
-                setLineId(e.target.value);
+              onChange={(id) => {
+                setLineId(id);
                 setReleaseId('');
                 setRejects([]);
               }}
-              slotProps={{
-                select: { displayEmpty: true, SelectDisplayProps: { 'aria-label': t('order.selectLine') } as never },
-                htmlInput: { 'data-order-line': true },
-              }}
-            >
-              {prompt(t('order.selectLine'))}
-              {lines.map((l) => (
-                <MenuItem key={l.id} value={l.id}>
-                  {l.name}
-                </MenuItem>
-              ))}
-            </TextField>
-            <TextField
-              select
+              options={lineOptions}
+              name={t('order.selectLine')}
+              placeholder={t('order.selectLine')}
+              noOptionsText={t('order.noPick')}
+              error={loadError}
+              helperText={loadError ? t('order.loadError') : undefined}
+              dataAttr="data-order-line"
+            />
+            <PickField
               value={releaseId}
-              disabled={!currentLine}
-              onChange={(e) => {
-                setReleaseId(e.target.value);
+              onChange={(id) => {
+                setReleaseId(id);
                 setRejects([]);
               }}
-              slotProps={{
-                select: { displayEmpty: true, SelectDisplayProps: { 'aria-label': t('order.selectVersion') } as never },
-                htmlInput: { 'data-order-version': true },
-              }}
-            >
-              {prompt(t('order.selectVersion'))}
-              {(currentLine?.versions ?? []).map((v) => (
-                <MenuItem key={v.releaseId} value={v.releaseId}>
-                  {v.version}
-                </MenuItem>
-              ))}
-            </TextField>
+              options={versionOptions}
+              name={t('order.selectVersion')}
+              placeholder={t('order.selectVersion')}
+              noOptionsText={t('order.noPick')}
+              disabled={!currentLine}
+              dataAttr="data-order-version"
+            />
           </Box>
         </Field>
         {/* What the submit installs on, beside the release: the list scrolls the checked rows away. */}
@@ -942,7 +898,7 @@ function OrderDialog({
           roster={roster}
           alarms={alarms}
           versions={searchVersions}
-          lineVersions={lineVersions}
+          lineVersions={currentLine && lineVersions ? { name: currentLine.name, bySerial: lineVersions } : undefined}
         />
       </Column>
     </>

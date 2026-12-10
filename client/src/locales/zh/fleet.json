@@ -1152,6 +1152,12 @@
     "search": "搜索序列号",
     "searchWithVersion": "搜索序列号或版本",
     "takeAll": "选择找到的 {{count}} 台",
+    "noPick": "没有匹配的项目。",
+    "head": {
+      "serial": "序列号",
+      "version": "{{line}} 版本",
+      "status": "状态"
+    },
     "noMatch": "没有匹配的机器人。",
     "addSerial": "直接添加 {{serial}}",
     "selectLocation": "选择地点",
