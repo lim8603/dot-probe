@@ -26,10 +26,13 @@ const WRITE_PATH: Record<CountersWriteKind, string> = {
  * robot that carried the write out but whose answer was lost records it once. Changing the input
  * before a try, or after one surely refused, makes it another write under a new id.
  *
- * A failure that leaves it unknown whether the robot carried the write out locks the fields and holds
- * the request in this browser: reopening the window, even after the browser restarts, comes back to
- * the same request and input. Only that request can be sent again until the person deliberately
- * starts a new one; a try that is answered, or surely refused, lets the hold go.
+ * The request and its input are held in this browser before they are sent, so a page reloaded or
+ * closed while the answer is awaited comes back to them. A failure that leaves it unknown whether
+ * the robot carried the write out locks the fields to that request: reopening the window, even after
+ * the browser restarts, sends it again. The hold goes only when the request's outcome is known (it
+ * is answered, or its first try is surely refused) or the person deliberately starts a new one. A
+ * later try surely refused (no fleet just now) says nothing of an earlier one that may have reached
+ * the robot, so it lets nothing go.
  */
 function WriteFrame({
   robotId,
@@ -81,6 +84,7 @@ function WriteFrame({
   const submit = async () => {
     setBusy(true);
     setFailure(null);
+    holdWrite(robotId, kind, { requestId, body });
     try {
       const counters = await apiClient.post<Counters>(
         `/robot-instances/${encodeURIComponent(robotId)}/counters/${WRITE_PATH[kind]}`,
@@ -89,11 +93,10 @@ function WriteFrame({
       releaseWrite(robotId, kind);
       onDone(counters);
     } catch (error) {
-      const mayHaveHappened = isOutcomeUnknown(error);
-      if (mayHaveHappened) holdWrite(robotId, kind, { requestId, body });
-      else releaseWrite(robotId, kind);
+      const stillUnknown = unknown || isOutcomeUnknown(error);
+      if (!stillUnknown) releaseWrite(robotId, kind);
       setFailure(countersWriteError(t, error));
-      setUnknown(mayHaveHappened);
+      setUnknown(stillUnknown);
     } finally {
       setBusy(false);
     }

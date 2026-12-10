@@ -10,7 +10,9 @@ counter went down; a reboot only with one more host boot and the time on going
 on. A write passes only as its scene expects: a replacement retiring the old
 part and counting the new one from zero, a baseline only by a developer, a
 retry writing nothing, a restore going on from the copy with the copy added, a
-restore onto a cloned disk refused. A refusal passes only with its reason.
+restore onto a cloned disk refused. A refusal passes only with its reason. On
+the stack the robot runs under the robot instance id its serial names, and a
+fleet restart connects it by that id again.
 """
 
 import hashlib
@@ -201,6 +203,23 @@ class Verdicts(unittest.TestCase):
         self.assertEqual(drill.judge_clone_refused(forked, refused, 3, 3), [])
         self.assertTrue(drill.judge_clone_refused({**forked, "restorable": True}, refused, 3, 3))
         self.assertTrue(drill.judge_clone_refused(forked, (200, {}), 3, 4))
+
+
+class StackRobot(unittest.TestCase):
+    def test_the_robot_runs_under_the_instance_id_its_serial_names(self):
+        page = {"items": [{"id": "a", "serial_number": "CONDUIT-02"},
+                          {"id": "b", "serial_number": "CONDUIT-01"}], "total": 2}
+        self.assertEqual(drill.instance_in(page, "CONDUIT-01"), "b")
+        self.assertIsNone(drill.instance_in(page, "CONDUIT-03"))
+        self.assertIsNone(drill.instance_in({"items": []}, "CONDUIT-01"))
+        self.assertIsNone(drill.instance_in("not found", "CONDUIT-01"))
+
+    def test_a_fleet_restart_connects_the_robot_by_the_same_id(self):
+        cmd = drill.restart_command(None, "b")
+        self.assertEqual(cmd[cmd.index("-FirstRobotId") + 1], "b")
+        self.assertNotIn("-SwInstanceId", cmd)
+        cmd = drill.restart_command("sw", "b")
+        self.assertEqual(cmd[cmd.index("-SwInstanceId") + 1], "sw")
 
 
 if __name__ == "__main__":
