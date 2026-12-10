@@ -267,6 +267,11 @@ message RobotAnnounce {
 - 시험 = 관제 왕복 `conduit_counters.rs`(사슬 가진 conduit 로봇이 2 · 3 줄 · 사슬 없는 로봇 = 곧바로 지원 안 함 · 모르는 로봇 = 곧바로 연결 없음) · rpc 중계 `a_counters_command_relays_the_robots_answer` · Solution DB `a_gap_in_the_chain_is_filled_from_the_robot` · `a_filled_row_that_does_not_follow_makes_the_chain_a_mismatch`(처음부터 초록 → 변이 = `verified` 갱신을 `unverified` 로 바꾸면 실패 확인).
 - 확인 = Solution 717/0 · 관제 1,486/0 · fmt · clippy 워크스페이스 둘(지적 둘 고친 뒤 통과).
 
+**S9 리뷰 006 처리 (Forge #547 · `fc1a646b` · REQ-181 · 높음 4 · 중간 3 · 처리 절 = `review_2026-12-09_006.md`)**
+- Forge 몫 고침: 관제 = 지금 부팅의 신고 전(신고 없음 · 상태 프레임의 부팅 ID ≠ 신고의 부팅 ID)에는 `NotConnected`(R7) · 로봇마다 카운터 명령 하나만 대기, 그동안 온 것 = 곧바로 `Failed`(R5 관제 쪽). Solution = 같은 순번 · 다른 해시 = `chain_restarted` 로 사슬 mismatch(R2) · 다시 판정해 거절된 행 = 행 · 사슬 mismatch(R3) · 머리보다 새 채움 행 = `take` 로 머리를 옮김(R4) · `pull` 은 채울 로봇만 돌려주고 채움은 배경 회차(앞 회차가 끝나야 다음 · 동시 4)(R6).
+- 시험(빨간 것부터 · 고치기 전 실패 확인): 관제 2 · Solution 3. R6 = 자동 시험 없음(늦게 답하는 대역 관제가 없음 · 미확인).
+- **Pulse 몫 남음** = R1(**범위가 지적보다 넓다**: 운영 rumqttc 클라이언트 — 로봇 `robot_mqtt_options` · 관제 로봇별 `connect_inner` — 모두 기본 10 KiB 받기 · 보내기, 브로커 1 MiB → 10 KiB 를 넘는 모든 잎이 링크를 끊을 수 있다 · 「클라이언트 한도 = 브로커 한도, 한 상수에서」) · R5 로봇 쪽(요청마다 태스크 → 동시 상한). S10 보다 먼저. → Pulse #548 이 끝냄 = `pulse/review006-r1-packet-limit` `0fea868d`(미푸시 · Windows 게이트 통과 · RT PC 게이트 · merge 남음).
+
 ## 9. S10 계약 초안 — 부품 교체 · 출고 기준점 (Pulse #548 · Forge 확인 전 · 코드 없음)
 
 근거 = §7 S10 행 · §8(S9 그릇) · ADR-091 D3 · D4 · D5 · 📨 〔#547〕 (a) – (g). 조사로 확인한 사실: ① 저장소 `SqliteStore::replace_part` · `set_baseline` 은 SQLite 고유 메서드라 로봇 처리기가 쓰는 `dyn MaintenanceStore` 로는 부를 수 없다. ② 저장소 `commit` 은 부품을 **이름으로** 찾아 `max(값)` 으로 쓴다. 그래서 교체 뒤에도 장부(`CounterBook`)가 옛 값을 들고 있으면 다음 커밋이 옛 값을 새 부품에 다시 써 넣는다. 시리얼이 다르면 반대로 그 이름의 셈이 영영 저장되지 않는다(「교체가 기록될 때까지 기다림」 경고만 남는다). ③ 로봇이 세는 부품 = 기동 때 정해지는 브레이크 · 접촉기(`Sources::parts`) · 장부는 부품을 이름으로 찾는다. ④ Solution `judge` 는 부품을 **이름 + 시리얼**로 짝짓고, 짝이 없으면 비교하지 않으며, `part_replaced` 행에서는 짝지어진 부품 하나만 모든 값 0 으로 돌아가는 것을 허용한다.
