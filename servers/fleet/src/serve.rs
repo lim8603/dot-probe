@@ -3489,7 +3489,10 @@ impl FleetService for FleetGrpc {
                 (RobotCountersOutcome::Done, String::new())
             }
             Ok(CountersAnswer::Unsupported(why)) => (RobotCountersOutcome::Unsupported, why),
-            Ok(CountersAnswer::Failed(why)) => (RobotCountersOutcome::Failed, why),
+            // The fleet contract has no refusal yet: read as a failure, the safe side.
+            Ok(CountersAnswer::Failed(why) | CountersAnswer::Refused(why)) => {
+                (RobotCountersOutcome::Failed, why)
+            }
             Err(AdapterError::NotConnected(why)) => (RobotCountersOutcome::NotConnected, why),
             Err(AdapterError::ChannelClosed) => (
                 RobotCountersOutcome::NotConnected,
@@ -9811,6 +9814,8 @@ mod counters_tests {
                     values: vec![value("strokes", 12.0, "count", "robot")],
                 },
             ],
+            // TODO: a request id here once fleet.proto carries it as field 7.
+            request_id: String::new(),
         };
         let read = fleet::CountersBody::decode(robot_side.encode_to_vec().as_slice())
             .expect("the robot's bytes decode");

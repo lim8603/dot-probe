@@ -211,6 +211,10 @@ pub struct RobotAnnounce {
 pub mod features {
     /// It answers [`CountersCommand::ChainAfter`](crate::CountersCommand::ChainAfter).
     pub const COUNTERS_CHAIN_AFTER: &str = "counters.chain_after";
+    /// It answers [`CountersCommand::ReplacePart`](crate::CountersCommand::ReplacePart).
+    pub const COUNTERS_REPLACE_PART: &str = "counters.replace_part";
+    /// It answers [`CountersCommand::SetBaseline`](crate::CountersCommand::SetBaseline).
+    pub const COUNTERS_SET_BASELINE: &str = "counters.set_baseline";
 }
 
 impl RobotAnnounce {

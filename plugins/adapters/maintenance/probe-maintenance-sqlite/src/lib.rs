@@ -34,16 +34,17 @@
 use std::sync::{Arc, Mutex};
 
 use probe_recording::{
-    ChainHead, ChargeEnd, ChargeRecord, CounterSnapshot, CounterValue, MaintenanceError,
-    MaintenanceRecord, MaintenanceStore, PartCounters, PartKey, PcBoot, StoredCounters,
+    ChainCommand, ChainHead, ChargeEnd, ChargeRecord, CounterSnapshot, CounterValue,
+    MaintenanceError, MaintenanceRecord, MaintenanceStore, PartCounters, PartKey, PcBoot,
+    StoredCounters,
 };
 pub use probe_recording::{ChainLink, ChainRow};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use sha2::{Digest, Sha256};
 
 /// The schema this build writes: 2 added the charge records, 3 the boot the
-/// time-on base belongs to.
-const SCHEMA_VERSION: i64 = 3;
+/// time-on base belongs to, 4 the request ids of the commands that wrote chain rows.
+const SCHEMA_VERSION: i64 = 4;
 
 /// The lowest version able to read what this build writes. Raised only by a change
 /// an older reader would misread; an added table or column leaves it.
@@ -126,6 +127,11 @@ CREATE TABLE IF NOT EXISTS pc_boot (
     id     INTEGER PRIMARY KEY CHECK (id = 1),
     boot   TEXT,
     base_s REAL    NOT NULL
+);
+CREATE TABLE IF NOT EXISTS command (
+    request_id TEXT    PRIMARY KEY,
+    first_seq  INTEGER NOT NULL REFERENCES chain(seq),
+    seq        INTEGER NOT NULL REFERENCES chain(seq)
 );";
 
 /// A [`MaintenanceStore`] backed by an embedded `SQLite` database.
@@ -265,55 +271,63 @@ impl SqliteStore {
             .await
     }
 
-    /// Replaces the current part named `name` with a new one, `serial` if known, at
-    /// `at_ms`: the old part keeps what it counted, the new one starts from zero, and
-    /// the replacement is a chain row built by `body`. Returns the new head.
+    /// Replaces the current part named `name` with a new one, `serial` if known, as
+    /// `command`: the old part keeps what it counted, the new one starts from zero,
+    /// and the replacement is a chain row built by `body`, kept under the command's
+    /// request id. Returns the row.
     ///
     /// # Errors
     ///
-    /// Returns [`MaintenanceError::Store`] if nothing could be committed; then the old
-    /// part is still current.
+    /// Returns [`MaintenanceError::Store`] if nothing could be committed, a command
+    /// of the same request id carried out before among the causes; then the old part
+    /// is still current.
     pub async fn replace_part(
         &self,
         name: &str,
         serial: Option<String>,
-        at_ms: u64,
+        command: &ChainCommand,
         body: impl FnOnce(ChainLink) -> Vec<u8> + Send + 'static,
-    ) -> Result<ChainHead, MaintenanceError> {
+    ) -> Result<ChainRow, MaintenanceError> {
         let name = name.to_owned();
+        let command = command.clone();
         self.blocking(move |tx| {
-            let head = append(tx, KIND_PART_REPLACED, at_ms, body)?;
+            let row = append_row(tx, KIND_PART_REPLACED, command.at_ms, body)?;
+            keep_command(tx, &command, row.seq)?;
             tx.execute(
                 "UPDATE part SET retired_ms = ?1, retired_seq = ?2 \
                  WHERE name = ?3 AND retired_ms IS NULL",
-                params![i64_from_u64(at_ms), i64_from_u64(head.seq), name],
+                params![i64_from_u64(command.at_ms), i64_from_u64(row.seq), name],
             )
             .map_err(store_err)?;
             tx.execute(
                 "INSERT INTO part (name, serial, installed_ms) VALUES (?1, ?2, ?3)",
-                params![name, serial, i64_from_u64(at_ms)],
+                params![name, serial, i64_from_u64(command.at_ms)],
             )
             .map_err(store_err)?;
-            Ok(head)
+            Ok(row)
         })
         .await
     }
 
-    /// Makes the values at this moment the baseline, at `at_ms`: they are copied
-    /// under a chain row built by `body` and nothing is cleared, so a reader shows the
-    /// values since the baseline and the whole remains. Returns the new head.
+    /// Makes the values at this moment the baseline as `command`: they are copied
+    /// under a chain row built by `body`, kept under the command's request id, and
+    /// nothing is cleared, so a reader shows the values since the baseline and the
+    /// whole remains. Returns the row.
     ///
     /// # Errors
     ///
-    /// Returns [`MaintenanceError::Store`] if nothing could be committed.
+    /// Returns [`MaintenanceError::Store`] if nothing could be committed, a command
+    /// of the same request id carried out before among the causes.
     pub async fn set_baseline(
         &self,
-        at_ms: u64,
+        command: &ChainCommand,
         body: impl FnOnce(ChainLink) -> Vec<u8> + Send + 'static,
-    ) -> Result<ChainHead, MaintenanceError> {
+    ) -> Result<ChainRow, MaintenanceError> {
+        let command = command.clone();
         self.blocking(move |tx| {
-            let head = append(tx, KIND_BASELINE, at_ms, body)?;
-            let seq = i64_from_u64(head.seq);
+            let row = append_row(tx, KIND_BASELINE, command.at_ms, body)?;
+            keep_command(tx, &command, row.seq)?;
+            let seq = i64_from_u64(row.seq);
             tx.execute(
                 "INSERT INTO baseline_value (seq, part_id, item, value) \
                  SELECT ?1, NULL, item, value FROM robot_counter",
@@ -327,7 +341,41 @@ impl SqliteStore {
                 [seq],
             )
             .map_err(store_err)?;
-            Ok(head)
+            Ok(row)
+        })
+        .await
+    }
+
+    /// The rows the command `request_id` made, oldest first; empty when none of that
+    /// id was carried out.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MaintenanceError::Store`] on a query failure.
+    pub async fn command_rows(&self, request_id: &str) -> Result<Vec<ChainRow>, MaintenanceError> {
+        let request_id = request_id.to_owned();
+        self.blocking(move |tx| {
+            let span: Option<(i64, i64)> = tx
+                .query_row(
+                    "SELECT first_seq, seq FROM command WHERE request_id = ?1",
+                    [&request_id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()
+                .map_err(store_err)?;
+            let Some((first, last)) = span else {
+                return Ok(Vec::new());
+            };
+            let mut stmt = tx
+                .prepare(
+                    "SELECT seq, kind, prev_hash, hash, body, at_ms FROM chain \
+                     WHERE seq BETWEEN ?1 AND ?2 ORDER BY seq",
+                )
+                .map_err(store_err)?;
+            let rows = stmt
+                .query_map([first, last], chain_row)
+                .map_err(store_err)?;
+            rows.collect::<Result<Vec<_>, _>>().map_err(store_err)
         })
         .await
     }
@@ -351,16 +399,7 @@ impl SqliteStore {
                 )
                 .map_err(store_err)?;
             let rows = stmt
-                .query_map([i64_from_u64(seq), limit], |r| {
-                    Ok(ChainRow {
-                        seq: u64_from_i64(r.get(0)?),
-                        kind: r.get(1)?,
-                        prev_hash: hash_from(&r.get::<_, Vec<u8>>(2)?),
-                        hash: hash_from(&r.get::<_, Vec<u8>>(3)?),
-                        body: r.get(4)?,
-                        at_ms: u64_from_i64(r.get(5)?),
-                    })
-                })
+                .query_map([i64_from_u64(seq), limit], chain_row)
                 .map_err(store_err)?;
             rows.collect::<Result<Vec<_>, _>>().map_err(store_err)
         })
@@ -384,6 +423,62 @@ impl SqliteStore {
         .await
         .map_err(|e| MaintenanceError::Store(format!("spawn_blocking join failed: {e}")))?
     }
+}
+
+/// A chain row as `SELECT seq, kind, prev_hash, hash, body, at_ms` reads it.
+fn chain_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ChainRow> {
+    Ok(ChainRow {
+        seq: u64_from_i64(r.get(0)?),
+        kind: r.get(1)?,
+        prev_hash: hash_from(&r.get::<_, Vec<u8>>(2)?),
+        hash: hash_from(&r.get::<_, Vec<u8>>(3)?),
+        body: r.get(4)?,
+        at_ms: u64_from_i64(r.get(5)?),
+    })
+}
+
+/// Appends a chain row of `kind` inside `tx` and returns it as stored.
+fn append_row(
+    tx: &Transaction<'_>,
+    kind: &str,
+    at_ms: u64,
+    body: impl FnOnce(ChainLink) -> Vec<u8>,
+) -> Result<ChainRow, MaintenanceError> {
+    let mut built = None;
+    let head = append(tx, kind, at_ms, |link| {
+        let bytes = body(link);
+        built = Some((link, bytes.clone()));
+        bytes
+    })?;
+    let (link, body) =
+        built.ok_or_else(|| MaintenanceError::Store("the row's body was not built".into()))?;
+    Ok(ChainRow {
+        seq: head.seq,
+        kind: kind.to_owned(),
+        prev_hash: link.prev_hash,
+        hash: head.hash,
+        body,
+        at_ms,
+    })
+}
+
+/// Keeps `command`'s request id with the rows it made, up to `seq`, inside `tx`.
+/// Fails on an id kept already, which rolls the command's row back with it.
+fn keep_command(
+    tx: &Transaction<'_>,
+    command: &ChainCommand,
+    seq: u64,
+) -> Result<(), MaintenanceError> {
+    tx.execute(
+        "INSERT INTO command (request_id, first_seq, seq) VALUES (?1, ?2, ?3)",
+        params![
+            command.request_id,
+            i64_from_u64(command.since.unwrap_or(seq)),
+            i64_from_u64(seq)
+        ],
+    )
+    .map_err(store_err)?;
+    Ok(())
 }
 
 /// Appends a chain row inside `tx`.
@@ -686,29 +781,34 @@ impl MaintenanceStore for SqliteStore {
         at_ms: u64,
         body: Box<dyn FnOnce(ChainLink) -> Vec<u8> + Send>,
     ) -> Result<ChainRow, MaintenanceError> {
-        self.blocking(move |tx| {
-            let mut built = None;
-            let head = append(tx, KIND_REPORT, at_ms, |link| {
-                let bytes = body(link);
-                built = Some((link, bytes.clone()));
-                bytes
-            })?;
-            let (link, body) = built
-                .ok_or_else(|| MaintenanceError::Store("the report's body was not built".into()))?;
-            Ok(ChainRow {
-                seq: head.seq,
-                kind: KIND_REPORT.to_owned(),
-                prev_hash: link.prev_hash,
-                hash: head.hash,
-                body,
-                at_ms,
-            })
-        })
-        .await
+        self.blocking(move |tx| append_row(tx, KIND_REPORT, at_ms, body))
+            .await
     }
 
     async fn chain_after(&self, seq: u64, limit: usize) -> Result<Vec<ChainRow>, MaintenanceError> {
         SqliteStore::chain_after(self, seq, limit).await
+    }
+
+    async fn replace_part(
+        &self,
+        name: &str,
+        serial: Option<String>,
+        command: &ChainCommand,
+        body: Box<dyn FnOnce(ChainLink) -> Vec<u8> + Send>,
+    ) -> Result<ChainRow, MaintenanceError> {
+        SqliteStore::replace_part(self, name, serial, command, body).await
+    }
+
+    async fn set_baseline(
+        &self,
+        command: &ChainCommand,
+        body: Box<dyn FnOnce(ChainLink) -> Vec<u8> + Send>,
+    ) -> Result<ChainRow, MaintenanceError> {
+        SqliteStore::set_baseline(self, command, body).await
+    }
+
+    async fn command_rows(&self, request_id: &str) -> Result<Vec<ChainRow>, MaintenanceError> {
+        SqliteStore::command_rows(self, request_id).await
     }
 }
 

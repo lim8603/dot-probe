@@ -60,14 +60,28 @@ pub enum CountersCommand {
     /// `limit` 0 = as many as the robot gives in one reply. Fills a gap in the
     /// chain a reader holds.
     ChainAfter { seq: u64, limit: u32 },
+    /// The part fitted under `name` was replaced, by one of `serial` when people
+    /// know it: the old part keeps what it counted and the new one counts from
+    /// zero. The robot carries a request id out once; sent again, it answers with
+    /// the rows it made the first time.
+    ReplacePart {
+        name: String,
+        serial: Option<String>,
+    },
+    /// The values at this moment become the baseline, the factory's "since
+    /// delivery". Carried out once per request id, as [`Self::ReplacePart`] is.
+    SetBaseline,
 }
 
 impl CountersCommand {
     /// The software feature a robot announces when it answers this command.
     #[must_use]
     pub fn feature(&self) -> &'static str {
+        use crate::handover::features;
         match self {
-            Self::ChainAfter { .. } => crate::handover::features::COUNTERS_CHAIN_AFTER,
+            Self::ChainAfter { .. } => features::COUNTERS_CHAIN_AFTER,
+            Self::ReplacePart { .. } => features::COUNTERS_REPLACE_PART,
+            Self::SetBaseline => features::COUNTERS_SET_BASELINE,
         }
     }
 }
@@ -79,7 +93,8 @@ impl CountersCommand {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CountersAnswer {
     /// Carried out. For [`CountersCommand::ChainAfter`], `rows` are the rows
-    /// oldest first and `more` says rows after the last one remain.
+    /// oldest first and `more` says rows after the last one remain; for a command
+    /// that writes, `rows` are the rows it made, oldest first, and `more` is false.
     Done {
         rows: Vec<RobotCounters>,
         more: bool,
@@ -88,4 +103,7 @@ pub enum CountersAnswer {
     Unsupported(String),
     /// The robot's store failed; the same command may succeed later.
     Failed(String),
+    /// The command cannot be carried out as given, and sent again it never will:
+    /// a part the robot does not count, or the serial of the part already fitted.
+    Refused(String),
 }

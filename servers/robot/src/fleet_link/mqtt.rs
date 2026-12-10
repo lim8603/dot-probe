@@ -40,9 +40,11 @@ use probe_fleet_interface_conduit::{
     STATE_HEARTBEAT, ack_topic, announce_topic, chain_fetch_limit, chain_reply, cmd_topic,
     command_filters, counters_cmd_topic, counters_command_from_pb, counters_reply_topic,
     counters_topic, event_topic, failed_reply, init_topic, interrupt_ack_topic, interrupt_topic,
-    load_aboard_from_pb, pb, robot_mqtt_options, state_topic, sync_topic, tenant,
-    unsupported_reply,
+    load_aboard_from_pb, pb, refused_reply, robot_mqtt_options, state_topic, sync_topic, tenant,
+    unsupported_reply, written_reply,
 };
+
+use crate::counters::{ChainWrite, WriteAnswer};
 use probe_robot::ActiveAlarms;
 use probe_robot::runtime::RuntimeEvent;
 use probe_robot::self_check::SelfCheck;
@@ -719,7 +721,14 @@ impl Seat {
             .as_ref()
             .is_some_and(|book| book.chain().is_some());
         if keeps_chain {
-            vec![probe_fleet_interface::handover::features::COUNTERS_CHAIN_AFTER.to_owned()]
+            use probe_fleet_interface::handover::features;
+            [
+                features::COUNTERS_CHAIN_AFTER,
+                features::COUNTERS_REPLACE_PART,
+                features::COUNTERS_SET_BASELINE,
+            ]
+            .map(str::to_owned)
+            .to_vec()
         } else {
             Vec::new()
         }
@@ -769,12 +778,19 @@ impl Seat {
     /// out as if the robot were gone.
     async fn answer_counters(&self, msg: &pb::CountersCommand) -> pb::CountersReply {
         let request_id = msg.request_id.clone();
-        let Some(store) = self.feed.counters.as_ref().and_then(|book| book.chain()) else {
+        let Some(book) = self.feed.counters.as_ref() else {
             return unsupported_reply(request_id, "this robot keeps no lifetime counters");
         };
-        match counters_command_from_pb(msg) {
+        let Some(store) = book.chain() else {
+            return unsupported_reply(request_id, "this robot keeps no lifetime counters");
+        };
+        let write = match counters_command_from_pb(msg) {
+            Some(CountersCommand::ReplacePart { name, serial }) => {
+                ChainWrite::ReplacePart { name, serial }
+            }
+            Some(CountersCommand::SetBaseline) => ChainWrite::SetBaseline,
             Some(CountersCommand::ChainAfter { seq, limit }) => {
-                match store.chain_after(seq, chain_fetch_limit(limit)).await {
+                return match store.chain_after(seq, chain_fetch_limit(limit)).await {
                     Ok(rows) => chain_reply(
                         request_id,
                         rows.iter().map(chain_row_to_pb).collect(),
@@ -787,9 +803,20 @@ impl Seat {
                         tracing::warn!(error = %e, "lifetime counters: reading the report chain failed");
                         failed_reply(request_id, e.to_string())
                     }
-                }
+                };
             }
-            None => unsupported_reply(request_id, "unknown counters command"),
+            None => return unsupported_reply(request_id, "unknown counters command"),
+        };
+        match book.write(request_id.clone(), write).await {
+            WriteAnswer::Done(rows) => {
+                written_reply(request_id, rows.iter().map(chain_row_to_pb).collect())
+            }
+            WriteAnswer::Refused(why) => refused_reply(request_id, why),
+            WriteAnswer::Failed(why) => {
+                tracing::warn!(reason = %why, "lifetime counters: a command that writes failed");
+                failed_reply(request_id, why)
+            }
+            WriteAnswer::Unsupported(why) => unsupported_reply(request_id, why),
         }
     }
 

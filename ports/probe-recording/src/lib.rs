@@ -22,8 +22,8 @@ pub mod maintenance;
 pub mod recording;
 
 pub use maintenance::{
-    ChainHead, ChainLink, ChainRow, ChargeEnd, ChargeRecord, CounterSnapshot, CounterValue,
-    MaintenanceError, MaintenanceRecord, MaintenanceStore, MemoryStore, PartCounters, PartKey,
-    PcBoot, StoredCounters,
+    ChainCommand, ChainHead, ChainLink, ChainRow, ChargeEnd, ChargeRecord, CounterSnapshot,
+    CounterValue, MaintenanceError, MaintenanceRecord, MaintenanceStore, MemoryStore, PartCounters,
+    PartKey, PcBoot, StoredCounters,
 };
 pub use recording::{FieldValue, MemorySink, RecordPoint, RecordingError, RecordingSink};

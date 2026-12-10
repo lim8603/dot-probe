@@ -271,3 +271,73 @@ message RobotAnnounce {
 - Forge 몫 고침: 관제 = 지금 부팅의 신고 전(신고 없음 · 상태 프레임의 부팅 ID ≠ 신고의 부팅 ID)에는 `NotConnected`(R7) · 로봇마다 카운터 명령 하나만 대기, 그동안 온 것 = 곧바로 `Failed`(R5 관제 쪽). Solution = 같은 순번 · 다른 해시 = `chain_restarted` 로 사슬 mismatch(R2) · 다시 판정해 거절된 행 = 행 · 사슬 mismatch(R3) · 머리보다 새 채움 행 = `take` 로 머리를 옮김(R4) · `pull` 은 채울 로봇만 돌려주고 채움은 배경 회차(앞 회차가 끝나야 다음 · 동시 4)(R6).
 - 시험(빨간 것부터 · 고치기 전 실패 확인): 관제 2 · Solution 3. R6 = 자동 시험 없음(늦게 답하는 대역 관제가 없음 · 미확인).
 - **Pulse 몫 남음** = R1(**범위가 지적보다 넓다**: 운영 rumqttc 클라이언트 — 로봇 `robot_mqtt_options` · 관제 로봇별 `connect_inner` — 모두 기본 10 KiB 받기 · 보내기, 브로커 1 MiB → 10 KiB 를 넘는 모든 잎이 링크를 끊을 수 있다 · 「클라이언트 한도 = 브로커 한도, 한 상수에서」) · R5 로봇 쪽(요청마다 태스크 → 동시 상한). S10 보다 먼저. → Pulse #548 이 끝냄 = `pulse/review006-r1-packet-limit` `0fea868d`(미푸시 · Windows 게이트 통과 · RT PC 게이트 · merge 남음).
+
+## 9. S10 계약 초안 — 부품 교체 · 출고 기준점 (Pulse #548 · Forge 확인 전 · 코드 없음)
+
+근거 = §7 S10 행 · §8(S9 그릇) · ADR-091 D3 · D4 · D5 · 📨 〔#547〕 (a) – (g). 조사로 확인한 사실: ① 저장소 `SqliteStore::replace_part` · `set_baseline` 은 SQLite 고유 메서드라 로봇 처리기가 쓰는 `dyn MaintenanceStore` 로는 부를 수 없다. ② 저장소 `commit` 은 부품을 **이름으로** 찾아 `max(값)` 으로 쓴다. 그래서 교체 뒤에도 장부(`CounterBook`)가 옛 값을 들고 있으면 다음 커밋이 옛 값을 새 부품에 다시 써 넣는다. 시리얼이 다르면 반대로 그 이름의 셈이 영영 저장되지 않는다(「교체가 기록될 때까지 기다림」 경고만 남는다). ③ 로봇이 세는 부품 = 기동 때 정해지는 브레이크 · 접촉기(`Sources::parts`) · 장부는 부품을 이름으로 찾는다. ④ Solution `judge` 는 부품을 **이름 + 시리얼**로 짝짓고, 짝이 없으면 비교하지 않으며, `part_replaced` 행에서는 짝지어진 부품 하나만 모든 값 0 으로 돌아가는 것을 허용한다.
+
+**(a) 명령 · 기능 이름**
+
+```proto
+message CountersCommand {
+  string request_id = 1;
+  oneof command {
+    ChainAfter chain_after = 2;
+    ReplacePart replace_part = 3;
+    SetBaseline set_baseline = 4;
+  }
+}
+
+// A part was replaced: the one fitted under `name` keeps what it counted, and the
+// new one counts from zero.
+message ReplacePart {
+  string name = 1;              // the part's name in the robot's model, as its counters carry it
+  optional string serial = 2;   // the new part's serial, when people know it
+}
+
+// The values at this moment become the baseline, the factory's "since delivery".
+message SetBaseline {}
+```
+
+- 기능 이름 = `counters.replace_part` · `counters.set_baseline`(사슬 저장소가 있을 때만 싣는다 · S9 와 같은 규칙).
+
+**(b) 답에 새 사슬 행을 싣는다(권고 그대로)** — `CountersReply.rows` 에 이 명령이 만든 행을 오래된 것부터 싣는다(`more = false`). Solution 은 다음 pull 을 기다리지 않고 바로 대조 · 사본에 넣는다. 교체는 행이 둘일 수 있다(아래 (e) ①).
+
+**(c) 두 번 적용하지 않는다(권고 그대로 + 저장 자리)**
+- 사슬 행 본문 `CountersBody` 에 `string request_id = 7`(교체 · 기준점 행만 · 보고 행은 비움). Solution 이 행을 명령과 짝지을 수 있다.
+- 로봇 저장소에 표 `command (request_id TEXT PRIMARY KEY, seq INTEGER REFERENCES chain(seq))` 를 더한다(스키마 버전 + 1 · 읽기 하한 그대로 · 표 추가 = 옛 판이 잘못 읽지 않는 기존 규칙). 행과 같은 트랜잭션에 넣는다.
+- 같은 `request_id` 가 다시 오면 새 행을 만들지 않고 그때의 행(들)으로 `DONE`. 본문을 뒤지지 않고 표로 찾는다.
+- `fleet.proto` 의 `CountersBody` 에도 같은 칸 7 을 더해야 Solution 이 읽는다(wire 는 그대로 맞고 · 더하지 않아도 prost 는 모르는 칸을 버린다) → Forge 몫으로 둔다.
+
+**(d) 잘못된 입력 = 새 결과값** — `COUNTERS_OUTCOME_REFUSED = 4`(「주어진 대로는 할 수 없다 · 같은 명령을 다시 보내도 같다」 · 이유 칸에 무엇이 틀렸는지).
+- 거절 사유: 로봇이 세지 않는 부품 이름 · 빈 이름 · 지금 끼워진 부품과 같은 시리얼(같은 부품을 다시 끼운 것은 교체가 아니다).
+- `FAILED` 는 저장소 실패(다시 하면 될 수 있음)로만 남긴다. 옛 관제 · Solution 이 4 를 모르면 S9 규칙대로 `Failed` 로 읽는다(안전한 쪽).
+
+**(e) 장부와 저장소의 순서 — 쓰기는 기록기 태스크 하나에서**
+- 쓰기 명령은 링크의 받은 순서 태스크 밖 **별도 태스크**에서 받되(S9 와 같음 · dispatch · interrupt 를 늦추지 않음), 실제 적용은 **카운터 기록기 태스크**(`spawn_reporting` 의 루프)에 넘겨 커밋 · 보고와 한 줄로 세운다. 기록기가 커밋 중간에 교체가 끼어 옛 값이 새 부품에 써지는 일이 구조상 없다.
+- ① 교체: 기록기가 **먼저 장부를 커밋하고, 커밋된 값이 마지막 보고 뒤 바뀌었으면 보고 행을 하나 만든다**(옛 부품이 교체 직전까지 센 양이 사슬에 남는다 · `judge` 는 그대로) → 저장소 `replace_part`(교체 행 · 옛 부품 은퇴 · 새 부품 = 같은 항목을 0 으로) → 장부의 그 이름 값을 0 으로 · 시리얼을 새 것으로 → 머리(`head`)를 교체 행으로. 다음 보고는 0 에서 센 새 부품 값을 싣는다 = 옛 값을 되살리지 않는다.
+- ② 기준점: 기록기가 먼저 커밋 → `set_baseline` 의 본문 = **방금 커밋된 값**(저장소가 같은 트랜잭션에서 `robot_counter` · `part_counter` 를 `baseline_value` 로 베끼는 값과 같다) → 머리를 기준점 행으로.
+- 정전: 각 단계는 저장소 트랜잭션 하나라 중간에 끊기면 행이 없거나 다 있다. 교체 행이 커밋되고 장부를 0 으로 돌리기 전에 프로세스가 죽어도, 다음 기동이 저장소에서 장부를 읽으므로(새 부품 = 0) 옛 값이 되살아나지 않는다.
+- 포트: `MaintenanceStore` 에 `replace_part(name, serial, request_id, at_ms, body)` · `set_baseline(request_id, at_ms, body)` · `command_rows(request_id)` 를 더한다(기본 = `Unsupported` · SQLite 가 구현 · 기존 고유 메서드를 옮긴다).
+
+**(f) 행 본문 모양**
+- 교체 행(`PART_REPLACED`) 본문 = 교체 뒤 커밋된 값 전부: 로봇 값 그대로 · 다른 부품 그대로 · **새 부품 = 이름 + 새 시리얼 + 옛 부품의 항목 · 단위 · 출처를 값 0 으로** · `request_id`. `judge` 의 가정(그 부품 하나만 모든 값 0)과 맞는다. 시리얼이 바뀌면 `judge` 는 새 부품을 옛 부품과 짝짓지 않아 비교하지 않고, 시리얼이 같거나 둘 다 없으면 「하나만 0」 규칙으로 통과한다 — 둘 다 `Verified`.
+- 옛 부품의 마지막 값은 교체 행이 아니라 그 바로 앞 보고 행((e) ①)에 있다 → 계약에 「은퇴한 부품」 칸을 새로 만들지 않는다.
+- 기준점 행(`BASELINE`) 본문 = 커밋된 값 그대로 + `request_id`. `judge` 의 가정(값 그대로 · 줄지 않음)과 맞는다. 「기준점 이후」 값은 읽는 쪽이 두 행을 빼서 구한다(로봇은 지우지 않는다 · ADR-091 D3).
+
+**(g) 시각** — `at_ms` · 본문 `taken_ms` = 로봇이 명령을 적용한 때의 **로봇 벽시계**(기록용 · P6). 사람이 누른 시각 · 누가 · 역할은 Solution 감사가 든다 · 로봇 행에 사람 이름은 싣지 않는다.
+
+**Pulse 몫 · Forge 몫** — Pulse = proto 잎(위 셋 + `REFUSED` + 본문 칸 7) · 포트(`CountersCommand::ReplacePart` · `SetBaseline` · `CountersAnswer::Refused`) · 저장소 포트 메서드 · SQLite(표 · 트랜잭션) · conduit 어댑터 셋 · 로봇 처리기와 기록기 경로 · 시험. Forge = 관제 중계 · Solution API · 감사 · `judge` 갱신(`request_id` · `REFUSED`) · `fleet.proto` 칸 7. `servers/fleet/src/fleet_core/` 는 건드리지 않는다.
+
+**Forge 에게 묻는 것 — 하나**: (e) ① 「교체 직전 보고 행」을 만들면 교체 명령의 답이 행 둘(보고 + 교체)이 될 수 있다. 권고 = 그대로 둘을 싣는다 — 옛 부품이 마지막까지 센 양이 사슬에 남는 유일한 길이고, `judge` 를 바꾸지 않는다. 대안 = 교체 행 본문에 「은퇴한 부품」 칸을 더해 한 행으로 끝내는 것인데, 계약 칸 하나와 `judge` 규칙 하나가 늘어 권하지 않는다.
+
+**Forge 확인 (#548)** — 초안 그대로. 조건 = 시리얼 거절은 **두 시리얼이 모두 있고 같을 때만** · 시험 「시리얼 없이 두 번 교체 = 둘 다 DONE」.
+
+**로봇 쪽 구현 (Pulse #550 · `pulse/task207-s10-robot-parts`)** — 초안과 달라진 것과 정한 것만 적는다.
+- 쓰기 명령 = `CounterBook::write(request_id, ChainWrite)` → 기록기 태스크의 차례(`Turn::Write`)에서 수행 · 표본 → (같은 `request_id` 면 `command_rows` 로 곧바로 DONE) → 거절 검사 → 커밋 → (교체만) 바뀐 값이 있으면 보고 행 → 저장소에서 커밋된 값을 읽어(`load_counters`) 본문 → `replace_part` · `set_baseline` → 머리 갱신. 답의 행 = 그 명령이 만든 행 전부(보고 + 교체 또는 기준점 하나).
+- 교체 뒤 장부는 그 부품 값을 0 · 시리얼을 새 것으로 바꾸되 **「바뀜」으로 표시하지 않는다** — 저장소가 이미 새 부품을 0 으로 들고 있어, 표시하면 다음 교체 앞에 아무 말도 없는 0 보고 행이 하나 더 생긴다(시험 「시리얼 없이 두 번 교체」가 잡았다). 기준점 · 교체 행이 커밋된 값을 모두 싣으므로 그 커밋은 다시 보고하지 않는다.
+- 세는 부품 목록 = `Sampler::with_parts` 가 장부에 알린다(브레이크 · 접촉기 이름). 거절 = 빈 이름 · 세지 않는 이름 · 두 시리얼이 모두 있고 같음.
+- 기능 이름 = 사슬 저장소가 있는 로봇은 셋 모두(`chain_after` · `replace_part` · `set_baseline`) 싣는다. conduit 의 대역 로봇(메모리 사슬)은 쓰기를 하지 않아 `UNSUPPORTED`.
+- 포트 `CountersAnswer::Refused` 를 더해 관제 `servers/fleet/src/serve.rs` 의 match 에 한 갈래를 넣었다(`Refused` → `RobotCountersOutcome::Failed` · 안전한 쪽) — `fleet.proto` 에 `REFUSED` 를 더할 때 Forge 가 바꾼다.
+- 시험 = 로봇 카운터 5(교체 행 둘 · 새 부품 0 에서 · 다음 커밋이 옛 값을 되살리지 않음 · 같은 id 한 번 · 시리얼 없이 두 번 · 거절 셋 · 기준점 = 커밋된 값) · 링크 왕복 1(교체 · 거절 · 기준점 · 기능 셋) · conduit 2(명령 왕복 넷 · 대역 로봇 · `REFUSED` 읽기). 빨간 것 확인 = 기록기 통로를 잇기 전 5 실패.
+- 관제 시험 `the_counters_body_reads_the_same_in_both_contracts`(두 계약의 `CountersBody` 바이트가 같다)는 `request_id` 를 비워 둔다(TODO) — `fleet.proto` 에 칸 7 을 더할 때 값을 채워 두 계약이 그 칸까지 같은지 보게 한다(Forge 몫). 관제는 행 본문을 바이트 그대로 나르므로 그 전에도 칸 7 은 Solution 까지 간다 · Solution 이 그 칸을 읽는 것은 칸을 더한 뒤.

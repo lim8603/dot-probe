@@ -41,6 +41,15 @@ pub fn counters_command_to_pb(request_id: &str, command: &CountersCommand) -> pb
                 limit: *limit,
             })
         }
+        CountersCommand::ReplacePart { name, serial } => {
+            pb::counters_command::Command::ReplacePart(pb::ReplacePart {
+                name: name.clone(),
+                serial: serial.clone(),
+            })
+        }
+        CountersCommand::SetBaseline => {
+            pb::counters_command::Command::SetBaseline(pb::SetBaseline {})
+        }
     };
     pb::CountersCommand {
         request_id: request_id.to_owned(),
@@ -57,6 +66,11 @@ pub fn counters_command_from_pb(msg: &pb::CountersCommand) -> Option<CountersCom
             seq: chain.seq,
             limit: chain.limit,
         }),
+        pb::counters_command::Command::ReplacePart(part) => Some(CountersCommand::ReplacePart {
+            name: part.name.clone(),
+            serial: part.serial.clone(),
+        }),
+        pb::counters_command::Command::SetBaseline(_) => Some(CountersCommand::SetBaseline),
     }
 }
 
@@ -74,6 +88,7 @@ pub fn counters_answer_from_pb(robot_id: Uuid, msg: &pb::CountersReply) -> Count
             more: msg.more,
         },
         Ok(pb::CountersOutcome::Unsupported) => CountersAnswer::Unsupported(msg.reason.clone()),
+        Ok(pb::CountersOutcome::Refused) => CountersAnswer::Refused(msg.reason.clone()),
         Ok(pb::CountersOutcome::Failed | pb::CountersOutcome::Unspecified) | Err(_) => {
             let reason = if msg.reason.is_empty() {
                 format!(
@@ -185,6 +200,30 @@ pub fn failed_reply(request_id: String, reason: impl Into<String>) -> pb::Counte
     }
 }
 
+/// A reply that the command cannot be carried out as given, `reason` saying what
+/// is wrong with it.
+#[must_use]
+pub fn refused_reply(request_id: String, reason: impl Into<String>) -> pb::CountersReply {
+    pb::CountersReply {
+        request_id,
+        outcome: pb::CountersOutcome::Refused.into(),
+        reason: reason.into(),
+        ..Default::default()
+    }
+}
+
+/// The reply to a command that writes, carried out: the rows it made, oldest first.
+/// A few rows at most, so no reply limit is checked as [`chain_reply`] checks it.
+#[must_use]
+pub fn written_reply(request_id: String, rows: Vec<pb::CounterChainRow>) -> pb::CountersReply {
+    pb::CountersReply {
+        request_id,
+        outcome: pb::CountersOutcome::Done.into(),
+        rows,
+        ..Default::default()
+    }
+}
+
 /// How a robot that keeps a chain in memory answers a counters command: the
 /// stand-in robots of this crate, which keep none unless a test gives them one.
 pub(crate) fn answer_from_rows(
@@ -204,6 +243,9 @@ pub(crate) fn answer_from_rows(
                 .cloned()
                 .collect();
             chain_reply(request_id, fetched, limit)
+        }
+        Some(CountersCommand::ReplacePart { .. } | CountersCommand::SetBaseline) => {
+            unsupported_reply(request_id, "this robot writes no rows to its chain")
         }
         None => unsupported_reply(request_id, "unknown counters command"),
     }

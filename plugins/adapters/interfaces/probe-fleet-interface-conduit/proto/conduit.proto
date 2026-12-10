@@ -624,7 +624,9 @@ message RobotAnnounce {
   // What its software carries that the fleet may ask of it, by name, beside what
   // is fitted (`capabilities`). A feature that is not named is not asked for, so
   // an older robot is never sent a command it would not answer. Named so far:
-  // "counters.chain_after" (CountersCommand.chain_after).
+  // "counters.chain_after" (CountersCommand.chain_after), "counters.replace_part"
+  // (CountersCommand.replace_part), "counters.set_baseline"
+  // (CountersCommand.set_baseline).
   repeated string software_features = 10;
 }
 
@@ -1028,6 +1030,9 @@ message CountersBody {
   int64 taken_ms = 4;   // the robot's wall clock when the values were taken, Unix ms; a record only
   repeated CounterValue robot = 5;
   repeated PartCounters parts = 6;
+  // PART_REPLACED and BASELINE rows: the request id of the command that wrote the
+  // row, so a reader can pair it with who asked. Empty on a REPORT row.
+  string request_id = 7;
 }
 
 // One counter, as the robot names it, with its unit and what produced it (a
@@ -1055,8 +1060,22 @@ message CountersCommand {
   // fleet learns the command was not carried out.
   oneof command {
     ChainAfter chain_after = 2;
+    ReplacePart replace_part = 3;
+    SetBaseline set_baseline = 4;
   }
 }
+
+// A part was replaced: the one fitted under `name` keeps what it counted, and the
+// new one counts from zero. Carried out once per request id: the same command
+// sent again is answered with the rows it made the first time.
+message ReplacePart {
+  string name = 1;             // the part's name in the robot's model, as its counters carry it
+  optional string serial = 2;  // the new part's serial, when people know it
+}
+
+// The values at this moment become the baseline, the factory's "since delivery".
+// Carried out once per request id, as ReplacePart is.
+message SetBaseline {}
 
 // The report chain's rows after `seq`, oldest first, so a reader can fill a gap
 // in the chain it holds. The robot keeps every row.
@@ -1071,6 +1090,8 @@ message CountersReply {
   CountersOutcome outcome = 2;
   string reason = 3;      // set when the outcome is not DONE
   // CHAIN_AFTER: the rows, oldest first, as the robot stores them.
+  // REPLACE_PART, SET_BASELINE: the rows the command made, oldest first: a
+  // replacement may first report what the old part counted to the end.
   repeated CounterChainRow rows = 4;
   // CHAIN_AFTER: rows after the last one remain, held back to keep the reply
   // small; ask again after the last one.
@@ -1085,4 +1106,8 @@ enum CountersOutcome {
   COUNTERS_OUTCOME_UNSUPPORTED = 2;
   // The robot's store failed; the same command may succeed later.
   COUNTERS_OUTCOME_FAILED = 3;
+  // The command cannot be carried out as given, and sent again it never will:
+  // a part the robot does not count, or the serial of the part already fitted.
+  // A reader that does not know this value reads it as FAILED.
+  COUNTERS_OUTCOME_REFUSED = 4;
 }

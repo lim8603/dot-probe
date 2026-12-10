@@ -69,7 +69,7 @@ use counters_cmd::CountersReplies;
 pub use counters_cmd::{
     CHAIN_REPLY_BYTES, CHAIN_ROWS_PER_REPLY, COUNTERS_REPLY_TIMEOUT, chain_fetch_limit,
     chain_reply, counters_answer_from_pb, counters_command_from_pb, counters_command_to_pb,
-    failed_reply, unsupported_reply,
+    failed_reply, refused_reply, unsupported_reply, written_reply,
 };
 mod drive_report;
 pub use drive_report::{drive_limits_from_pb, drive_limits_to_pb};
