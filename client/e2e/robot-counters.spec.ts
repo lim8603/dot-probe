@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures';
 import { DEVELOPER_PASS, DEVELOPER_USER, loginAs, rowByName } from './helpers';
 import { developerToken } from './software';
-import { SEED } from './seed-data';
+import { SEED, SIM_SERIALS } from './seed-data';
 
 /**
  * A robot's lifetime counters, read from the instance list. No fleet runs in e2e, so the counters
@@ -36,14 +36,14 @@ const REPORTED = {
   restorable: false,
 };
 
-async function openCounters(page: Page) {
+async function openCounters(page: Page, serial: string = SEED.robotSerial) {
   await page.goto('/master/robots');
   await page.getByPlaceholder('모델명으로 검색…').fill(SEED.robotModel);
   await rowByName(page, SEED.robotModel).getByRole('gridcell', { name: SEED.robotModel }).click();
   await page.getByRole('tab', { name: /^개체/ }).click();
-  await rowByName(page, SEED.robotSerial).getByRole('button', { name: '누적 기록' }).click();
+  await rowByName(page, serial).getByRole('button', { name: '누적 기록' }).click();
   const dialog = page.getByRole('dialog');
-  await expect(dialog.getByRole('heading', { name: `누적 기록 · ${SEED.robotSerial}` })).toBeVisible();
+  await expect(dialog.getByRole('heading', { name: `누적 기록 · ${serial}` })).toBeVisible();
   return dialog;
 }
 
@@ -216,6 +216,90 @@ test('robot counters - a write of unknown outcome is held across closing its win
   expect(sent).toHaveLength(2);
   expect(sent[1]).toEqual(sent[0]);
   // Answered: the next window starts a new request.
+  await dialog.getByTestId('counters-replace').click();
+  await expect(page.getByTestId('counters-replace-dialog').getByLabel('새 부품 시리얼(있으면)')).toBeEnabled();
+});
+
+/** A page reloaded while the answer is awaited comes back to the request, for that robot only. */
+test('robot counters - a write sent before a reload is held to its request', async ({ page }) => {
+  await page.route(COUNTERS, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(REPORTED) }));
+  const sent: Array<Record<string, unknown>> = [];
+  let answer = false;
+  await page.route(REPLACE, (route) => {
+    sent.push(route.request().postDataJSON() as Record<string, unknown>);
+    // The first try reaches the server but its answer never comes back before the reload.
+    return answer ? route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(AFTER) }) : undefined;
+  });
+  let dialog = await openCounters(page);
+  await dialog.getByTestId('counters-replace').click();
+  let write = page.getByTestId('counters-replace-dialog');
+  await write.getByLabel('새 부품 시리얼(있으면)').fill('BRK-2');
+  await write.getByTestId('counters-write-submit').click();
+  await expect.poll(() => sent.length).toBe(1);
+  await page.reload();
+
+  // Another robot holds nothing of it.
+  dialog = await openCounters(page, SIM_SERIALS[0]);
+  await dialog.getByTestId('counters-replace').click();
+  write = page.getByTestId('counters-replace-dialog');
+  await expect(write.getByLabel('새 부품 시리얼(있으면)')).toBeEnabled();
+  await expect(write.getByLabel('새 부품 시리얼(있으면)')).toHaveValue('');
+  await expect(write.getByTestId('counters-write-unknown')).toHaveCount(0);
+
+  dialog = await openCounters(page);
+  await dialog.getByTestId('counters-replace').click();
+  write = page.getByTestId('counters-replace-dialog');
+  await expect(write.getByLabel('새 부품 시리얼(있으면)')).toHaveValue('BRK-2');
+  await expect(write.getByLabel('새 부품 시리얼(있으면)')).toBeDisabled();
+  await expect(write.getByTestId('counters-write-unknown')).toBeVisible();
+  answer = true;
+  await write.getByTestId('counters-write-submit').click();
+  await expect(dialog.getByTestId('counters-write-done')).toBeVisible();
+  expect(sent).toHaveLength(2);
+  expect(sent[1]).toEqual(sent[0]);
+});
+
+/**
+ * A retry surely refused says nothing of the earlier try whose answer was lost: the request stays
+ * held and locked until its own outcome is known.
+ */
+test('robot counters - a refused retry keeps a lost answer on its request', async ({ page }) => {
+  await page.route(COUNTERS, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(REPORTED) }));
+  const sent: Array<Record<string, unknown>> = [];
+  await page.route(REPLACE, (route) => {
+    sent.push(route.request().postDataJSON() as Record<string, unknown>);
+    if (sent.length === 1) return route.fulfill({ status: 502, contentType: 'application/json', body: JSON.stringify({ error: 'bad gateway' }) });
+    if (sent.length === 2) {
+      return route.fulfill({
+        status: 409,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: 'no fleet', reason_code: 'robot_counters_no_fleet', retry_after_secs: 0 }),
+      });
+    }
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(AFTER) });
+  });
+  let dialog = await openCounters(page);
+  await dialog.getByTestId('counters-replace').click();
+  let write = page.getByTestId('counters-replace-dialog');
+  await write.getByLabel('새 부품 시리얼(있으면)').fill('BRK-2');
+  await write.getByTestId('counters-write-submit').click();
+  await expect(write.getByTestId('counters-write-unknown')).toBeVisible();
+  await write.getByTestId('counters-write-submit').click();
+  await expect(write.getByTestId('counters-write-failed')).toContainText('이 로봇을 가진 실행 중인 솔루션이 없습니다.');
+  await expect(write.getByTestId('counters-write-unknown')).toBeVisible();
+  await expect(write.getByLabel('새 부품 시리얼(있으면)')).toBeDisabled();
+  await write.getByRole('button', { name: '취소' }).click();
+
+  dialog = await openCounters(page);
+  await dialog.getByTestId('counters-replace').click();
+  write = page.getByTestId('counters-replace-dialog');
+  await expect(write.getByLabel('새 부품 시리얼(있으면)')).toBeDisabled();
+  await write.getByTestId('counters-write-submit').click();
+  await expect(dialog.getByTestId('counters-write-done')).toBeVisible();
+
+  expect(sent).toHaveLength(3);
+  expect(new Set(sent.map((s) => s.request_id)).size).toBe(1);
+  // Answered: the hold is gone.
   await dialog.getByTestId('counters-replace').click();
   await expect(page.getByTestId('counters-replace-dialog').getByLabel('새 부품 시리얼(있으면)')).toBeEnabled();
 });

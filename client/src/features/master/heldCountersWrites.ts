@@ -3,8 +3,8 @@
  *
  * A write the robot may have carried out must be sent again under the same request id, or the robot
  * records it twice. Closing its window, the counters window or the browser must not lose that id,
- * so the request and the input it carried are kept in this browser until a try is answered, is
- * surely refused, or the person deliberately starts a new request.
+ * so the request and the input it carried are kept in this browser from before it is sent until its
+ * outcome is known, or the person deliberately starts a new request.
  */
 
 export type CountersWriteKind = 'replace' | 'baseline' | 'restore';
