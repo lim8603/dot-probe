@@ -21,7 +21,12 @@ export function countersWriteError(t: SolutionT, error: unknown): string {
  * Refusals that say for certain the robot was never asked, or refused the input: the write did not
  * happen, so the person may change it and send it as another write.
  */
-const NOT_APPLIED_CONFLICTS = new Set(['robot_counters_unsupported', 'robot_counters_no_fleet', 'robot_counters_no_copy']);
+const NOT_APPLIED_CONFLICTS = new Set([
+  'robot_counters_unsupported',
+  'robot_counters_no_fleet',
+  'robot_counters_no_copy',
+  'robot_counters_no_first_row',
+]);
 
 /**
  * Whether a failed counters write may still have been carried out by the robot: its answer was

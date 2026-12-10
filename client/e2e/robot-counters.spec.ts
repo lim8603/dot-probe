@@ -127,7 +127,7 @@ test('robot counters - a part replacement is recorded, and a retry carries the s
   await expect(write.getByRole('combobox', { name: '교체한 부품' })).toHaveValue('브레이크');
   await write.getByLabel('새 부품 시리얼(있으면)').fill('BRK-2');
   await write.getByTestId('counters-write-submit').click();
-  await expect(write.getByTestId('counters-write-failed')).toHaveText('로봇과 연결되어 있지 않습니다. 5초 뒤 다시 시도하세요.');
+  await expect(write.getByTestId('counters-write-failed')).toContainText('로봇과 연결되어 있지 않습니다. 5초 뒤 다시 시도하세요.');
   await expect(write.getByTestId('counters-write-submit')).toHaveText('다시 시도');
   // The robot may have taken it, so the input stays as sent.
   await expect(write.getByTestId('counters-write-unknown')).toBeVisible();

@@ -619,7 +619,8 @@
             "robot_counters_failed": "The robot could not record it.",
             "robot_counters_no_fleet": "No running solution holds this robot.",
             "robot_counters_answer_mismatch": "The robot answered with the rows of another request. Open the counters again to check.",
-            "robot_counters_no_copy": "The server holds no earlier counters to restore."
+            "robot_counters_no_copy": "The server holds no earlier counters to restore.",
+            "robot_counters_no_first_row": "The server does not hold the first record, so the earlier counters cannot be joined on."
           }
         },
         "chain": {

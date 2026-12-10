@@ -619,7 +619,8 @@
             "robot_counters_failed": "로봇이 기록하지 못했습니다.",
             "robot_counters_no_fleet": "이 로봇을 가진 실행 중인 솔루션이 없습니다.",
             "robot_counters_answer_mismatch": "로봇이 다른 요청의 기록으로 답했습니다. 누적 기록을 다시 열어 확인하세요.",
-            "robot_counters_no_copy": "복구할 이전 누적값이 서버에 없습니다."
+            "robot_counters_no_copy": "복구할 이전 누적값이 서버에 없습니다.",
+            "robot_counters_no_first_row": "서버에 처음 기록이 없어 이전 누적값을 이어 붙일 수 없습니다."
           }
         },
         "chain": {

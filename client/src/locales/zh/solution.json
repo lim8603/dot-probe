@@ -619,7 +619,8 @@
             "robot_counters_failed": "机器人未能记录。",
             "robot_counters_no_fleet": "没有正在运行的方案持有该机器人。",
             "robot_counters_answer_mismatch": "机器人以另一请求的记录作答。请重新打开累计记录确认。",
-            "robot_counters_no_copy": "服务器上没有可恢复的之前累计值。"
+            "robot_counters_no_copy": "服务器上没有可恢复的之前累计值。",
+            "robot_counters_no_first_row": "服务器上没有最初的记录，无法接续之前的累计值。"
           }
         },
         "chain": {

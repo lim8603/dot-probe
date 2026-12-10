@@ -41,6 +41,7 @@ describe('isOutcomeUnknown', () => {
     expect(isOutcomeUnknown(conflict('robot_counters_unsupported'))).toBe(false);
     expect(isOutcomeUnknown(conflict('robot_counters_no_fleet'))).toBe(false);
     expect(isOutcomeUnknown(conflict('robot_counters_no_copy'))).toBe(false);
+    expect(isOutcomeUnknown(conflict('robot_counters_no_first_row'))).toBe(false);
     expect(isOutcomeUnknown(new ApiError(422, 'unknown part: wheel'))).toBe(false);
     expect(isOutcomeUnknown(new ApiError(403, 'forbidden'))).toBe(false);
   });
