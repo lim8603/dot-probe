@@ -30,6 +30,9 @@ const NO_PREV_HASH: [u8; 32] = [0; 32];
 /// The row kind under which a part's counters may start again from zero.
 const KIND_PART_REPLACED: &str = "part_replaced";
 
+/// The kind of a baseline row, as the fleet spells it.
+const KIND_BASELINE: &str = "baseline";
+
 /// How far the received chain can be trusted. Ordered from best to worst, and
 /// a robot's state is the worst any row brought it to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -84,6 +87,9 @@ pub enum Mismatch {
     Decreased,
     /// A value is not a finite count of zero or more.
     ValueInvalid,
+    /// A part counted before is fitted under another serial, with no part
+    /// replacement to explain it, or more than one part is.
+    PartChanged,
 }
 
 impl Mismatch {
@@ -99,6 +105,7 @@ impl Mismatch {
             Self::ChainRestarted => "chain_restarted",
             Self::Decreased => "decreased",
             Self::ValueInvalid => "value_invalid",
+            Self::PartChanged => "part_changed",
         }
     }
 }
@@ -209,8 +216,8 @@ pub fn judge(robot: Uuid, head: Option<&Head>, row: &Relayed<'_>) -> Verdict {
             if body.prev_hash != head.hash {
                 return Verdict::Refused(Mismatch::PrevHash);
             }
-            if decreased(&head.values, &values, row.kind) {
-                return Verdict::Refused(Mismatch::Decreased);
+            if let Some(mismatch) = parts_mismatch(&head.values, &values, row.kind) {
+                return Verdict::Refused(mismatch);
             }
             Chain::Verified
         }
@@ -250,36 +257,45 @@ fn values_of(body: &probe_proto::fleet::CountersBody) -> Values {
     }
 }
 
-/// Whether `after` lowers a value of `before` that a row of `kind` may not.
+/// Why `after` may not follow `before` in a row of `kind`, if it may not.
 ///
-/// Parts pair by name and serial; a value pairs by its item. A counter or part
-/// missing on either side is not compared. A `part_replaced` row may bring one
-/// part back to zero, every value of it; any other lowering is a decrease.
-/// Every other kind, a baseline and one this server does not know among them,
-/// lowers nothing.
-fn decreased(before: &Values, after: &Values, kind: &str) -> bool {
+/// Parts pair by name and serial; a value pairs by its item. A counter missing
+/// on either side is not compared, and a part named for the first time is one
+/// first counted. A `part_replaced` row may start one part again from zero,
+/// every value of it, under the same serial or another; any other lowering is
+/// a decrease, and a part counted before turning up under another serial
+/// outside that one replacement is a changed part. Every other kind, a
+/// baseline and one this server does not know among them, lowers nothing and
+/// changes no part.
+fn parts_mismatch(before: &Values, after: &Values, kind: &str) -> Option<Mismatch> {
     if lowered(&before.robot, &after.robot) {
-        return true;
+        return Some(Mismatch::Decreased);
     }
-    let mut restarted = 0;
+    let replacing = kind == KIND_PART_REPLACED;
+    let mut started_again = 0;
     for part in &after.parts {
-        let Some(old) = before
+        let from_zero = part.values.iter().all(|v| v.value == 0.0);
+        if let Some(old) = before
             .parts
             .iter()
             .find(|p| p.name == part.name && p.serial == part.serial)
-        else {
-            continue;
-        };
-        if !lowered(&old.values, &part.values) {
+        {
+            if !lowered(&old.values, &part.values) {
+                continue;
+            }
+            if !replacing || !from_zero {
+                return Some(Mismatch::Decreased);
+            }
+        } else if before.parts.iter().any(|p| p.name == part.name) {
+            if !replacing || !from_zero {
+                return Some(Mismatch::PartChanged);
+            }
+        } else {
             continue;
         }
-        let from_zero = part.values.iter().all(|v| v.value == 0.0);
-        if kind != KIND_PART_REPLACED || !from_zero {
-            return true;
-        }
-        restarted += 1;
+        started_again += 1;
     }
-    restarted > 1
+    (started_again > 1).then_some(Mismatch::Decreased)
 }
 
 fn lowered(before: &[CounterValue], after: &[CounterValue]) -> bool {
@@ -1098,6 +1114,9 @@ pub enum WriteError {
     Failed(String),
     /// The robot will not carry it out as given; the same again will not do.
     Refused(String),
+    /// The robot answered done with rows that are not this write's: none, or a
+    /// last row of another kind, request or part.
+    AnswerMismatch(String),
     /// The database's.
     Database(String),
 }
@@ -1121,10 +1140,14 @@ async fn fleet_of(pool: &PgPool, robot: Uuid) -> Result<Option<String>, String> 
 }
 
 /// Has `robot` carry `write` out under `request_id` through its fleet, and
-/// takes the rows it made in at once, checked as pulled ones are, rather than
-/// waiting for the next pull. Returns the numbers of the rows it made; a repeat
-/// of a write the robot carried out returns the same, taking nothing twice.
-/// See ADR-091.
+/// takes the rows it made in at once rather than waiting for the next pull.
+/// Returns the numbers of the rows it made; a repeat of a write the robot
+/// carried out returns the same, taking nothing twice. See ADR-091.
+///
+/// The answer is trusted only when its last row is this write's: of its kind,
+/// under this request, naming the part and serial asked. The rows are taken in
+/// as a fill's are, since a pull may have taken the newest of them first and
+/// left the one before it a gap.
 ///
 /// # Errors
 /// [`WriteError`]: the robot's answer when it is not done, or why it could not
@@ -1151,16 +1174,62 @@ pub async fn write(
         Outcome::NotConnected => return Err(WriteError::NotConnected(reason)),
         Outcome::Failed | Outcome::Unspecified => return Err(WriteError::Failed(reason)),
     }
+    answered_for(&answer.rows, request_id, write).map_err(WriteError::AnswerMismatch)?;
     let mut made = Vec::with_capacity(answer.rows.len());
     for row in answer.rows {
         let mut row = RelayedRow::from(row);
         row.fleet_received_at = Utc::now();
-        take(pool, robot, &row)
+        fill_row(pool, robot, &row)
             .await
             .map_err(|e| WriteError::Database(e.to_string()))?;
         made.push(row.seq);
     }
+    settle_filled(pool, robot)
+        .await
+        .map_err(|e| WriteError::Database(e.to_string()))?;
     Ok(made)
+}
+
+/// Whether `rows`, a robot's answer done to `write` under `request_id`, end in
+/// the row that write makes; why not, when they do not.
+fn answered_for(
+    rows: &[probe_proto::fleet::RobotCountersRow],
+    request_id: Uuid,
+    write: &crate::fleet_client::CountersWrite,
+) -> Result<(), String> {
+    use crate::fleet_client::CountersWrite;
+    let last = rows.last().ok_or("the robot answered done with no rows")?;
+    let kind = match write {
+        CountersWrite::ReplacePart { .. } => KIND_PART_REPLACED,
+        CountersWrite::Baseline => KIND_BASELINE,
+    };
+    if last.kind != kind {
+        return Err(format!(
+            "the robot's last row is a {}, not a {kind}",
+            last.kind
+        ));
+    }
+    let body = probe_proto::fleet::CountersBody::decode(last.body.as_slice())
+        .map_err(|_| "the robot's last row does not decode".to_owned())?;
+    if Uuid::parse_str(body.request_id.trim()).ok() != Some(request_id) {
+        return Err(format!(
+            "the robot's last row was made for request {:?}",
+            body.request_id
+        ));
+    }
+    if let CountersWrite::ReplacePart { part, serial } = write {
+        let fitted = body.parts.iter().any(|p| {
+            &p.name == part
+                && (serial.is_none() || &p.serial == serial)
+                && p.values.iter().all(|v| v.value == 0.0)
+        });
+        if !fitted {
+            return Err(format!(
+                "the robot's replacement row does not start {part} again from zero"
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// The last row Solution took in for a robot.
@@ -1202,7 +1271,7 @@ pub struct RobotCountersView {
     pub chain: Option<String>,
     /// Why the chain is a mismatch, while it is: `hash`, `body_unreadable`,
     /// `seq_differs`, `robot_differs`, `prev_hash`, `chain_restarted`,
-    /// `decreased` or `value_invalid`.
+    /// `decreased`, `value_invalid` or `part_changed`.
     pub mismatch_reason: Option<String>,
     /// The robot's own counters, as of the reported row.
     pub robot: Vec<CounterValue>,
@@ -1302,6 +1371,73 @@ mod tests {
             name: name.to_owned(),
             serial: None,
             values,
+        }
+    }
+
+    fn part_serial(name: &str, serial: &str, values: Vec<pb::CounterValue>) -> pb::PartCounters {
+        pb::PartCounters {
+            serial: Some(serial.to_owned()),
+            ..part(name, values)
+        }
+    }
+
+    /// A part under another serial is a replacement's alone: one part, from
+    /// zero. Two parts changed in one replacement, a new serial counting from
+    /// more than zero, or a serial changed by a baseline or a report are
+    /// refused; a part first counted is not a change.
+    #[test]
+    fn a_part_fitted_under_another_serial_is_one_replacement_from_zero() {
+        let first = row(
+            1,
+            "report",
+            &NO_PREV_HASH,
+            vec![counter("odometer", 10.0)],
+            vec![
+                part_serial("lift", "L-1", vec![counter("strokes", 5.0)]),
+                part_serial("brake", "B-1", vec![counter("engages", 3.0)]),
+            ],
+        );
+        let head = head_of(&first);
+        let next = |kind: &'static str, parts| {
+            row(2, kind, &first.hash, vec![counter("odometer", 10.0)], parts)
+        };
+        let judged = |r: &Row| judge(ROBOT, Some(&head), &r.relayed());
+
+        let replaced = next(
+            "part_replaced",
+            vec![
+                part_serial("lift", "L-2", vec![counter("strokes", 0.0)]),
+                part_serial("brake", "B-1", vec![counter("engages", 3.0)]),
+                part("door", vec![counter("cycles", 1.0)]),
+            ],
+        );
+        assert_eq!(chain_of(&judged(&replaced)), Chain::Verified);
+        let two_changed = next(
+            "part_replaced",
+            vec![
+                part_serial("lift", "L-2", vec![counter("strokes", 0.0)]),
+                part_serial("brake", "B-2", vec![counter("engages", 0.0)]),
+            ],
+        );
+        assert_eq!(judged(&two_changed), Verdict::Refused(Mismatch::Decreased));
+        let new_not_from_zero = next(
+            "part_replaced",
+            vec![part_serial("lift", "L-2", vec![counter("strokes", 1.0)])],
+        );
+        assert_eq!(
+            judged(&new_not_from_zero),
+            Verdict::Refused(Mismatch::PartChanged)
+        );
+        for kind in ["baseline", "report"] {
+            let changed = next(
+                kind,
+                vec![part_serial("lift", "L-2", vec![counter("strokes", 5.0)])],
+            );
+            assert_eq!(
+                judged(&changed),
+                Verdict::Refused(Mismatch::PartChanged),
+                "{kind}"
+            );
         }
     }
 
