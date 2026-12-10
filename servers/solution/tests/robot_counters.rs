@@ -14,7 +14,7 @@
 
 use axum::http::StatusCode;
 use probe_proto::fleet as pb;
-use probe_solution_server::robot_counters::{fill_gap, pull_fleet};
+use probe_solution_server::robot_counters::{fill_gap, pull_fleet, refuse_forked_chains};
 use prost::Message as _;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
@@ -405,4 +405,143 @@ async fn a_fill_that_brings_rows_past_the_head_moves_the_head() {
     assert_eq!(pull_fleet(&fx.pool, &url, &[robot]).await, Ok(0));
     assert_eq!(counters_of(&fx, robot).await["reported"]["seq"], 4);
     assert_eq!(rows_kept(&fx, robot).await.len(), 4, "no row kept twice");
+}
+
+/// Whether some connection waits on `robot`'s lock, the one rows are taken in
+/// under.
+async fn waits_on_lock(fx: &Fixture, robot: Uuid) -> bool {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM pg_locks
+                         WHERE locktype = 'advisory' AND NOT granted AND objsubid = 1
+                           AND ((classid::bigint << 32) | objid::bigint)
+                               = hashtextextended($1::text, 0))",
+    )
+    .bind(robot)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("read the locks")
+}
+
+/// A pull that moves the head while a fill is taking a row in does not make
+/// the filled row a stale head: which of the two a filled row is, is decided
+/// under the robot's lock. The pull here is played by the test holding that
+/// lock and taking row 5 in as a pull would, while the fill waits for it with
+/// row 4.
+#[tokio::test]
+async fn a_pull_that_moves_the_head_during_a_fill_leaves_the_filled_row_good() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, _) = seed_robot(&fx).await;
+    let (fleet, url) = common::stand_in_fleet::spawn_fleet().await;
+    let first = chain_row(robot, 1, &[0; 32], 100.0, 1.0);
+    let second = chain_row(robot, 2, &first.hash, 101.0, 1.0);
+    let third = chain_row(robot, 3, &second.hash, 102.0, 2.0);
+    let fourth = chain_row(robot, 4, &third.hash, 103.0, 2.0);
+    let fifth = chain_row(robot, 5, &fourth.hash, 104.0, 2.0);
+    fleet.hold_counters(vec![first.clone()]);
+    assert_eq!(pull_fleet(&fx.pool, &url, &[robot]).await, Ok(1));
+    fleet.hold_counters(vec![third.clone()]);
+    assert_eq!(pull_fleet(&fx.pool, &url, &[robot]).await, Ok(1));
+    // The robot's answer starts at row 4, so the first row the fill takes in
+    // is the one a moving head would make stale.
+    fleet.hold_chain(robot, vec![first, fourth, fifth.clone()]);
+
+    let mut pull = fx.pool.begin().await.expect("begin");
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))")
+        .bind(robot)
+        .execute(&mut *pull)
+        .await
+        .expect("take the robot's lock");
+    let fill = tokio::spawn({
+        let (pool, url) = (fx.pool.clone(), url.clone());
+        async move { fill_gap(&pool, &url, robot).await }
+    });
+    let mut waiting = false;
+    for _ in 0..200 {
+        if waits_on_lock(&fx, robot).await {
+            waiting = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert!(waiting, "the fill never reached the robot's lock");
+    sqlx::query(
+        "INSERT INTO robot_counter_rows
+                (robot_instance_id, seq, kind, body, hash, fleet_received_at, verdict)
+         VALUES ($1, 5, 'report', $2, $3, now(), 'unverified')",
+    )
+    .bind(robot)
+    .bind(&fifth.body)
+    .bind(&fifth.hash)
+    .execute(&mut *pull)
+    .await
+    .expect("keep row 5");
+    sqlx::query(
+        "UPDATE robot_counters SET seq = 5, hash = $2, updated_at = now()
+          WHERE robot_instance_id = $1",
+    )
+    .bind(robot)
+    .bind(&fifth.hash)
+    .execute(&mut *pull)
+    .await
+    .expect("move the head");
+    pull.commit().await.expect("commit");
+
+    assert!(fill.await.expect("the fill ran").is_ok());
+    let body = counters_of(&fx, robot).await;
+    assert_eq!(body["reported"]["seq"], 5);
+    assert_eq!(body["chain"], "unverified", "row 2 is still missing");
+    assert!(
+        rows_kept(&fx, robot)
+            .await
+            .iter()
+            .all(|(_, verdict, _)| verdict != "mismatch"),
+        "{:?}",
+        rows_kept(&fx, robot).await
+    );
+}
+
+/// A chain verified while it held two rows of one number is made a mismatch
+/// when the worker starts, with both rows kept; a chain holding each number
+/// once is left as it is.
+#[tokio::test]
+async fn a_chain_verified_with_two_rows_of_one_number_is_refused_at_start() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, _) = seed_robot(&fx).await;
+    let (sound, _) = seed_robot(&fx).await;
+    let (fleet, url) = common::stand_in_fleet::spawn_fleet().await;
+    let first = chain_row(robot, 1, &[0; 32], 100.0, 1.0);
+    let second = chain_row(robot, 2, &first.hash, 101.0, 1.0);
+    let other_second = chain_row(robot, 2, &first.hash, 101.5, 1.0);
+    fleet.hold_counters(vec![first, second]);
+    assert_eq!(pull_fleet(&fx.pool, &url, &[robot]).await, Ok(2));
+    let sound_first = chain_row(sound, 1, &[0; 32], 100.0, 1.0);
+    fleet.hold_counters(vec![sound_first]);
+    assert_eq!(pull_fleet(&fx.pool, &url, &[sound]).await, Ok(1));
+    // What a fill before forks were refused could leave: the other row 2,
+    // kept as good, and the chain verified.
+    sqlx::query(
+        "INSERT INTO robot_counter_rows
+                (robot_instance_id, seq, kind, body, hash, fleet_received_at, verdict)
+         VALUES ($1, 2, 'report', $2, $3, now(), 'verified')",
+    )
+    .bind(robot)
+    .bind(&other_second.body)
+    .bind(&other_second.hash)
+    .execute(&fx.pool)
+    .await
+    .expect("keep the other row 2");
+    assert_eq!(counters_of(&fx, robot).await["chain"], "verified");
+
+    let refused = refuse_forked_chains(&fx.pool).await.expect("refuse forks");
+    assert!(refused.contains(&robot), "{refused:?}");
+    assert!(!refused.contains(&sound), "{refused:?}");
+    let body = counters_of(&fx, robot).await;
+    assert_eq!(body["chain"], "mismatch");
+    assert_eq!(body["mismatch_reason"], "chain_restarted");
+    assert_eq!(rows_kept(&fx, robot).await.len(), 3, "both rows 2 kept");
+    assert_eq!(counters_of(&fx, sound).await["chain"], "verified");
 }

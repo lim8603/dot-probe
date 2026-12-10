@@ -380,6 +380,43 @@ impl std::fmt::Debug for RobotActorHandle {
 pub type CountersReply =
     Result<probe_fleet_interface::CountersAnswer, probe_fleet_interface::AdapterError>;
 
+/// The answer a counters command for `feature` gets at once, from what the
+/// fleet last heard of the robot, without the robot being asked; `None` when
+/// it may be sent.
+///
+/// A robot not heard is not connected. What the robot carries is known only
+/// from the announcement of the boot it is on: before that, or with an earlier
+/// boot's announcement still held, it is asked again later rather than called
+/// unsupported. Judged when the command is taken and again when the Actor
+/// sends it, since the robot may boot again while the command waits behind a
+/// dispatch.
+fn counters_refusal(snapshot: &RobotSnapshot, feature: &str) -> Option<CountersReply> {
+    use probe_fleet_interface::{AdapterError, CountersAnswer};
+    if snapshot.silent || !snapshot.reported {
+        return Some(Err(AdapterError::NotConnected(
+            "the fleet does not hear the robot".to_owned(),
+        )));
+    }
+    let handover = &snapshot.handover;
+    let announce = handover.announce.as_ref().filter(|announce| {
+        handover
+            .report
+            .boot_id
+            .as_deref()
+            .is_none_or(|boot| boot == announce.boot_id)
+    });
+    let Some(announce) = announce else {
+        return Some(Err(AdapterError::NotConnected(
+            "the robot has not announced the boot it is on yet".to_owned(),
+        )));
+    };
+    (!announce.carries(feature)).then(|| {
+        Ok(CountersAnswer::Unsupported(
+            "the robot's software does not carry this command".to_owned(),
+        ))
+    })
+}
+
 /// Sends a cancel to a robot's Actor, saying so when it did not get there. A
 /// robot left on the task keeps reporting it, and the core asks it to stop
 /// again from that report.
@@ -501,7 +538,9 @@ impl RobotActor {
                     Some(Command::Interrupt(interrupt)) => self.send_interrupt(interrupt),
                     Some(Command::Counters { command, reply }) => {
                         use std::sync::atomic::Ordering;
-                        if self.counters_waiting.swap(true, Ordering::AcqRel) {
+                        if let Some(refusal) = counters_refusal(self.session.snapshot(), command.feature()) {
+                            let _ = reply.send(refusal);
+                        } else if self.counters_waiting.swap(true, Ordering::AcqRel) {
                             let _ = reply.send(Ok(probe_fleet_interface::CountersAnswer::Failed(
                                 "the robot is still answering an earlier counters command".to_owned(),
                             )));
@@ -3252,41 +3291,16 @@ impl FleetRuntime {
         command: probe_fleet_interface::CountersCommand,
         reply: oneshot::Sender<CountersReply>,
     ) {
-        use probe_fleet_interface::{AdapterError, CountersAnswer};
+        use probe_fleet_interface::AdapterError;
         let Some(handle) = self.handles.iter().find(|h| h.robot_id == robot) else {
             let _ = reply.send(Err(AdapterError::NotConnected(
                 "the fleet holds no such robot".to_owned(),
             )));
             return;
         };
-        let snapshot = handle.latest_report().snapshot;
-        if snapshot.silent || !snapshot.reported {
-            let _ = reply.send(Err(AdapterError::NotConnected(
-                "the fleet does not hear the robot".to_owned(),
-            )));
-            return;
-        }
-        // What the robot carries is known only from the announcement of the
-        // boot it is on: before that, or with an earlier boot's announcement
-        // still held, it is asked again later rather than called unsupported.
-        let handover = &snapshot.handover;
-        let announce = handover.announce.as_ref().filter(|announce| {
-            handover
-                .report
-                .boot_id
-                .as_deref()
-                .is_none_or(|boot| boot == announce.boot_id)
-        });
-        let Some(announce) = announce else {
-            let _ = reply.send(Err(AdapterError::NotConnected(
-                "the robot has not announced the boot it is on yet".to_owned(),
-            )));
-            return;
-        };
-        if !announce.carries(command.feature()) {
-            let _ = reply.send(Ok(CountersAnswer::Unsupported(
-                "the robot's software does not carry this command".to_owned(),
-            )));
+        if let Some(refusal) = counters_refusal(&handle.latest_report().snapshot, command.feature())
+        {
+            let _ = reply.send(refusal);
             return;
         }
         if let Err(full) = handle
@@ -7509,10 +7523,11 @@ mod tests {
     >;
 
     /// An announcing robot that keeps its counters chain and answers a counters
-    /// command only when the test does.
+    /// command, or a dispatch, only when the test does.
     struct ChainPort {
         inner: AnnouncingPort,
         owed: OwedAnswers,
+        held: HeldDispatches,
     }
 
     impl FleetInterfacePort for ChainPort {
@@ -7552,6 +7567,11 @@ mod tests {
         ) -> Option<std::sync::mpsc::Receiver<probe_fleet_interface::RobotAnnounce>> {
             self.inner.subscribe_announce()
         }
+        fn send_dispatch(&mut self, task: &TaskSpec) -> probe_fleet_interface::DispatchReceipt {
+            let (tx, rx) = std::sync::mpsc::channel();
+            self.held.lock().unwrap().push((task.task_id, tx));
+            probe_fleet_interface::DispatchReceipt::due(rx, Instant::now() + Duration::from_mins(1))
+        }
         fn send_counters(
             &mut self,
             _command: &probe_fleet_interface::CountersCommand,
@@ -7566,19 +7586,23 @@ mod tests {
     }
 
     /// A [`ChainPort`] whose state frames name `frame_boot` and whose latest
-    /// announcement is `announced_boot` carrying the gap request. Returns the
-    /// runtime holding it and the answers it owes.
+    /// announcement is `announced_boot` carrying the gap request, each frame
+    /// reporting the handover of its boot taken. Returns the runtime holding it,
+    /// the answers it owes, the dispatches it holds and the sender of its
+    /// frames.
     async fn chain_robot(
         robot: Uuid,
         frame_boot: &str,
         announced_boot: &str,
-    ) -> (FleetRuntime, OwedAnswers) {
+    ) -> (FleetRuntime, OwedAnswers, ChainFeeds) {
         let inner = AnnouncingPort::new(robot, Arc::new(Mutex::new(Vec::new())));
         let (states, announces) = (inner.senders.0.clone(), inner.senders.2.clone());
         let owed = OwedAnswers::default();
+        let held = HeldDispatches::default();
         let port = ChainPort {
             inner,
             owed: Arc::clone(&owed),
+            held: Arc::clone(&held),
         };
         let mut runtime = runtime();
         runtime.register_robot(RobotSession::new(Box::new(port)));
@@ -7587,7 +7611,7 @@ mod tests {
                 robot_id: robot,
                 boot_id: announced_boot.to_owned(),
                 software_version: "1.0.0".to_owned(),
-                contract_version: 1,
+                contract_version: 2,
                 model: "m".to_owned(),
                 capabilities: vec![capability::NAVIGATION.to_owned()],
                 announced_at_ms: 0,
@@ -7607,6 +7631,7 @@ mod tests {
                 probe_fleet_interface::RobotRunState::Idle,
             );
             state.handover.boot_id = Some(frame_boot.to_owned());
+            state.handover.handover_boot_id = Some(frame_boot.to_owned());
             states.send(state).unwrap();
             tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS + 10)).await;
             runtime.tick().await;
@@ -7621,10 +7646,16 @@ mod tests {
                         .is_some_and(|a| a.boot_id == announced_boot)
             });
             if settled {
-                return (runtime, owed);
+                return (runtime, owed, ChainFeeds { held, states });
             }
         }
         panic!("the robot never settled on its frame and announcement");
+    }
+
+    /// What a test drives a [`chain_robot`] by besides its counters.
+    struct ChainFeeds {
+        held: HeldDispatches,
+        states: std::sync::mpsc::Sender<probe_fleet_interface::RobotStateUpdated>,
     }
 
     fn ask_counters(runtime: &FleetRuntime, robot: Uuid) -> oneshot::Receiver<CountersReply> {
@@ -7643,7 +7674,7 @@ mod tests {
     #[tokio::test]
     async fn a_counters_command_waits_for_the_announcement_of_the_boot_the_robot_is_on() {
         let robot = Uuid::new_v4();
-        let (runtime, owed) = chain_robot(robot, "boot-2", "boot-1").await;
+        let (runtime, owed, _) = chain_robot(robot, "boot-2", "boot-1").await;
 
         let answer = tokio::time::timeout(Duration::from_secs(1), ask_counters(&runtime, robot))
             .await
@@ -7666,7 +7697,7 @@ mod tests {
     #[tokio::test]
     async fn a_robot_is_asked_one_counters_command_at_a_time() {
         let robot = Uuid::new_v4();
-        let (runtime, owed) = chain_robot(robot, "boot-1", "boot-1").await;
+        let (runtime, owed, _) = chain_robot(robot, "boot-1", "boot-1").await;
 
         let first = ask_counters(&runtime, robot);
         let second = tokio::time::timeout(Duration::from_secs(1), ask_counters(&runtime, robot))
@@ -7707,6 +7738,62 @@ mod tests {
             }
         }
         assert!(sent_next, "the next command goes out once answered");
+        runtime.shutdown().await;
+    }
+
+    /// A counters command taken while the robot was on an announced boot, and
+    /// left waiting behind a dispatch while the robot booted again, is not
+    /// sent to the new boot before it announces itself: the Actor judges it
+    /// again as it sends it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_counters_command_waiting_while_the_robot_boots_again_is_not_sent() {
+        let robot = Uuid::new_v4();
+        let (mut runtime, owed, feeds) = chain_robot(robot, "boot-1", "boot-1").await;
+        runtime.submit_mission(nav_mission()).unwrap();
+        tick_until(
+            &mut runtime,
+            "the dispatch never reached the port",
+            |_, _| !feeds.held.lock().unwrap().is_empty(),
+        )
+        .await;
+
+        let answer = ask_counters(&runtime, robot);
+        let mut state = probe_fleet_interface::RobotStateUpdated::new(
+            robot,
+            0.0,
+            0.0,
+            0.0,
+            probe_fleet_interface::RobotRunState::Idle,
+        );
+        state.handover.boot_id = Some("boot-2".to_owned());
+        feeds.states.send(state).unwrap();
+        tick_until(
+            &mut runtime,
+            "the new boot never reached the fleet",
+            |rt, _| {
+                rt.robot_snapshots().iter().any(|s| {
+                    s.robot_id == robot && s.handover.report.boot_id.as_deref() == Some("boot-2")
+                })
+            },
+        )
+        .await;
+
+        let (_, accepted) = feeds.held.lock().unwrap().remove(0);
+        accepted
+            .send(Ok(probe_fleet_interface::AdapterAck::Accepted))
+            .unwrap();
+        let answer = tokio::time::timeout(Duration::from_secs(2), answer)
+            .await
+            .expect("answered once the dispatch is")
+            .expect("an answer");
+        assert!(
+            matches!(
+                answer,
+                Err(probe_fleet_interface::AdapterError::NotConnected(_))
+            ),
+            "{answer:?}"
+        );
+        assert!(owed.lock().unwrap().is_empty(), "nothing sent to the robot");
         runtime.shutdown().await;
     }
 
