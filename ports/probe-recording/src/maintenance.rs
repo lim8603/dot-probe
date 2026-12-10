@@ -159,13 +159,18 @@ pub struct ChainHead {
     pub hash: [u8; 32],
 }
 
-/// Where a new chain row goes: its sequence number and the hash of the row before
-/// it (all zeros before the first). The row's body carries both, so the reader
-/// that checks the chain needs nothing but the bodies.
+/// Where a new chain row goes: its sequence number, the hash of the row before it
+/// (all zeros before the first) and the identity of the chain it goes on. The
+/// row's body carries all three, so the reader that checks the chain needs nothing
+/// but the bodies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChainLink {
     pub seq: u64,
     pub prev_hash: [u8; 32],
+    /// The chain's identity, a random UUID's bytes the store picks when the chain
+    /// starts and a restore takes from the copy's chain. Rows of one chain written
+    /// before stores knew it carry none in their bodies. See ADR-091.
+    pub chain_id: [u8; 16],
 }
 
 /// One row of the report chain. `hash` is the SHA-256 of `body`.
@@ -241,6 +246,11 @@ pub struct RestoredFrom {
     /// The hash of that chain's row 1, when known: a store whose own row 1 has it
     /// began as that chain did, and is no fresh start.
     pub first_hash: Option<[u8; 32]>,
+    /// That chain's identity, when known: the restored row and the rows after it
+    /// carry it. A store that holds a row of it holds that chain already; a store
+    /// whose own row 1 carries another began a chain of its own. `None` = a new one
+    /// is picked, never the store's own, whose rows were seen as another chain's.
+    pub chain_id: Option<[u8; 16]>,
 }
 
 impl RestoredFrom {
@@ -250,7 +260,15 @@ impl RestoredFrom {
             seq,
             hash,
             first_hash: None,
+            chain_id: None,
         }
+    }
+
+    /// That chain's identity, known.
+    #[must_use]
+    pub fn chain_id(mut self, id: [u8; 16]) -> Self {
+        self.chain_id = Some(id);
+        self
     }
 
     /// That chain's row 1 hash, known.

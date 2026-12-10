@@ -907,3 +907,199 @@ async fn a_repeated_request_id_writes_nothing() {
 async fn rows_after(store: &SqliteStore, seq: u64) -> Vec<ChainRow> {
     store.chain_after(seq, usize::MAX).await.unwrap()
 }
+
+/// A body that records the identity its link carries, then its number: the row's
+/// identity is its first 16 bytes.
+fn identified(link: ChainLink) -> Vec<u8> {
+    let mut body = link.chain_id.to_vec();
+    body.extend(link.seq.to_be_bytes());
+    body
+}
+
+fn identity_of(row: &ChainRow) -> [u8; 16] {
+    row.body[..16].try_into().unwrap()
+}
+
+async fn report(store: &SqliteStore, at_ms: u64) -> ChainRow {
+    store
+        .append_report(at_ms, Box::new(identified))
+        .await
+        .unwrap()
+}
+
+/// The identity column of each row of `table`, by number.
+fn identity_column(store: &SqliteStore, table: &str) -> Vec<(i64, Option<Vec<u8>>)> {
+    let conn = store.conn.lock().unwrap();
+    let mut stmt = conn
+        .prepare(&format!("SELECT seq, chain_id FROM {table} ORDER BY seq"))
+        .unwrap();
+    stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+/// A chain's identity is picked when it starts, and every row after carries it
+/// in its body and its column; another store picks another.
+#[tokio::test]
+async fn every_row_of_a_chain_carries_the_identity_picked_at_its_start() {
+    let store = SqliteStore::open_in_memory().unwrap();
+    let rows = [
+        report(&store, 1_000).await,
+        report(&store, 2_000).await,
+        report(&store, 3_000).await,
+    ];
+    let id = identity_of(&rows[0]);
+    assert_ne!(id, [0; 16]);
+    assert!(rows.iter().all(|r| identity_of(r) == id));
+    assert!(
+        identity_column(&store, "chain")
+            .iter()
+            .all(|(_, c)| c.as_deref() == Some(id.as_slice()))
+    );
+    let other = SqliteStore::open_in_memory().unwrap();
+    assert_ne!(identity_of(&report(&other, 1_000).await), id);
+}
+
+/// A store kept before identities takes the column, leaves its rows as they were,
+/// and picks one with its next row, which goes on from the last of them; the rows
+/// after carry the same.
+#[tokio::test]
+async fn a_store_of_the_sixth_schema_picks_an_identity_with_its_next_row() {
+    let db = TempDb::new("schema-6");
+    let kept = {
+        let store = SqliteStore::open(db.path()).unwrap();
+        [report(&store, 1_000).await, report(&store, 2_000).await]
+    };
+    {
+        let conn = Connection::open(db.path()).unwrap();
+        conn.execute_batch(
+            "ALTER TABLE chain DROP COLUMN chain_id; \
+             ALTER TABLE chain_before_restore DROP COLUMN chain_id;",
+        )
+        .unwrap();
+    }
+    mark_schema(&db.path(), 6, 1);
+    let store = SqliteStore::open(db.path()).unwrap();
+    assert_eq!(rows_after(&store, 0).await, kept, "rows kept as they were");
+    assert!(
+        identity_column(&store, "chain")
+            .iter()
+            .all(|(_, c)| c.is_none())
+    );
+    let next = report(&store, 3_000).await;
+    assert_eq!((next.seq, next.prev_hash), (3, kept[1].hash));
+    let id = identity_of(&next);
+    assert_ne!(
+        id,
+        identity_of(&kept[1]),
+        "a new identity, not the old body's bytes"
+    );
+    assert_eq!(identity_of(&report(&store, 4_000).await), id);
+    drop(store);
+    assert_eq!(schema_marks(&db.path()), (SCHEMA_VERSION, 1));
+}
+
+/// A restored row and the rows after it carry the copy's identity; the rows set
+/// aside keep their own. With none known, a new one is picked, not the store's own.
+#[tokio::test]
+async fn a_restore_goes_on_under_the_copys_identity_or_a_new_one() {
+    let store = SqliteStore::open_in_memory().unwrap();
+    let own = identity_of(&report(&store, 1_000).await);
+    let copy_id = [0x5a; 16];
+    let restored = MaintenanceStore::restore_counters(
+        &store,
+        &RestoredFrom::new(40, [9; 32])
+            .first_hash([1; 32])
+            .chain_id(copy_id),
+        &snapshot(&[("server_starts", 7.0)], &[]),
+        &ChainCommand::new("x-1", 2_000),
+        Box::new(identified),
+    )
+    .await
+    .unwrap();
+    assert_eq!(identity_of(&restored), copy_id);
+    assert_eq!(identity_of(&report(&store, 3_000).await), copy_id);
+    assert_eq!(
+        identity_column(&store, "chain_before_restore"),
+        [(1, Some(own.to_vec()))]
+    );
+
+    let unknown = SqliteStore::open_in_memory().unwrap();
+    let own = identity_of(&report(&unknown, 1_000).await);
+    let restored = MaintenanceStore::restore_counters(
+        &unknown,
+        &RestoredFrom::new(40, [9; 32]).first_hash([1; 32]),
+        &snapshot(&[("server_starts", 7.0)], &[]),
+        &ChainCommand::new("x-1", 2_000),
+        Box::new(identified),
+    )
+    .await
+    .unwrap();
+    let picked = identity_of(&restored);
+    assert!(picked != own && picked != [0; 16]);
+    assert_eq!(identity_of(&report(&unknown, 3_000).await), picked);
+}
+
+/// A copy of the chain the store holds is told by its identity, row 1 hash or not:
+/// refused, nothing written.
+#[tokio::test]
+async fn a_copy_of_the_chain_the_store_holds_is_refused_by_its_identity() {
+    let store = SqliteStore::open_in_memory().unwrap();
+    let own = identity_of(&report(&store, 1_000).await);
+    report(&store, 2_000).await;
+    let refused = MaintenanceStore::restore_counters(
+        &store,
+        &RestoredFrom::new(40, [9; 32]).chain_id(own),
+        &snapshot(&[("server_starts", 7.0)], &[]),
+        &ChainCommand::new("x-1", 3_000),
+        Box::new(identified),
+    )
+    .await;
+    assert!(
+        matches!(refused, Err(MaintenanceError::Refused(_))),
+        "{refused:?}"
+    );
+    assert_eq!(rows_after(&store, 0).await.len(), 2);
+    assert!(store.command_rows("x-1").await.unwrap().is_empty());
+}
+
+/// A store whose row 1 carries an identity began a chain of its own, so a copy of
+/// another identity is taken without its chain's row 1 hash. Row 1 kept before
+/// identities still needs that hash.
+#[tokio::test]
+async fn another_identity_is_taken_without_the_first_row_hash_when_row_1_carries_one() {
+    let store = SqliteStore::open_in_memory().unwrap();
+    report(&store, 1_000).await;
+    let taken = MaintenanceStore::restore_counters(
+        &store,
+        &RestoredFrom::new(40, [9; 32]).chain_id([0x5a; 16]),
+        &snapshot(&[("server_starts", 7.0)], &[]),
+        &ChainCommand::new("x-1", 2_000),
+        Box::new(identified),
+    )
+    .await;
+    assert!(taken.is_ok(), "{taken:?}");
+
+    let older = SqliteStore::open_in_memory().unwrap();
+    report(&older, 1_000).await;
+    report(&older, 2_000).await;
+    older
+        .conn
+        .lock()
+        .unwrap()
+        .execute("UPDATE chain SET chain_id = NULL WHERE seq = 1", [])
+        .unwrap();
+    let refused = MaintenanceStore::restore_counters(
+        &older,
+        &RestoredFrom::new(40, [9; 32]).chain_id([0x5a; 16]),
+        &snapshot(&[("server_starts", 7.0)], &[]),
+        &ChainCommand::new("x-1", 3_000),
+        Box::new(identified),
+    )
+    .await;
+    assert!(
+        matches!(refused, Err(MaintenanceError::Refused(_))),
+        "{refused:?}"
+    );
+}

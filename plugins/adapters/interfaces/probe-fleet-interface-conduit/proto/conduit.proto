@@ -1034,6 +1034,11 @@ message CountersBody {
   // PART_REPLACED and BASELINE rows: the request id of the command that wrote the
   // row, so a reader can pair it with who asked. Empty on a REPORT row.
   string request_id = 7;
+  // The chain this row belongs to: a random UUID, lowercase and hyphenated, the
+  // store picks when the chain starts; a restored row and the rows after it carry
+  // the copy's. Empty from a build that does not know it: the chain is then told
+  // by number and hash alone. See ADR-091.
+  string chain_id = 8;
 }
 
 // One counter, as the robot names it, with its unit and what produced it (a
@@ -1090,6 +1095,10 @@ message RestoreCounters {
   // The hash of that chain's row 1, when the Solution holds it: a store whose own
   // row 1 has it is a copy of that chain, not a fresh start.
   optional bytes first_hash = 2;
+  // The identity of the chain the copy is a row of, as the Solution knows it:
+  // the restored row and the rows after it carry it. Empty when the Solution
+  // knows none; the robot then takes the copy body's. See ADR-091.
+  string chain_id = 3;
 }
 
 // The report chain's rows after `seq`, oldest first, so a reader can fill a gap

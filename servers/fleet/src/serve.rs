@@ -3656,6 +3656,8 @@ impl FleetService for FleetGrpc {
                         hash: head.hash,
                     },
                     first_hash: request.first_hash,
+                    // TODO: the identity the Solution names, once its request carries it.
+                    chain_id: String::new(),
                 },
             )
             .await?;
@@ -10009,6 +10011,8 @@ mod counters_tests {
                 },
             ],
             request_id: "3f1c9a20-0000-4000-8000-000000000007".to_owned(),
+            // TODO: fill once fleet.proto carries field 8, and compare it below.
+            chain_id: String::new(),
         };
         let read = fleet::CountersBody::decode(robot_side.encode_to_vec().as_slice())
             .expect("the robot's bytes decode");

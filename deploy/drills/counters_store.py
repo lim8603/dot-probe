@@ -86,6 +86,8 @@ class Body:
     robot: dict[str, float]
     parts: dict[str, tuple[str | None, dict[str, float]]]
     request_id: str
+    # Empty from a build that does not know chain identities.
+    chain_id: str = ""
 
 
 def body_of(raw: bytes) -> Body:
@@ -103,6 +105,7 @@ def body_of(raw: bytes) -> Body:
         robot=_values(f.get(5, [])),
         parts=parts,
         request_id=_text(f, 7),
+        chain_id=_text(f, 8),
     )
 
 
@@ -162,10 +165,13 @@ def read(path: str) -> Store:
 def chain_problems(rows: list[Row], robot_id: str | None = None) -> list[str]:
     """What does not check in a chain, oldest row first: a body that does not hash
     to the row's hash, or does not read, or names another row or robot; a number
-    that does not follow; a row that does not name the one before it. The first
-    row names no row before it, unless it is a restored row."""
+    that does not follow; a row that does not name the one before it; a row of
+    another chain identity than the rows before it, an empty one aside (a build that
+    does not know them). The first row names no row before it, unless it is a
+    restored row."""
     problems = []
     before: Row | None = None
+    identity = ""
     for row in rows:
         at = f"row {row.seq} ({row.kind})"
         if hashlib.sha256(row.body).digest() != bytes(row.hash):
@@ -182,6 +188,9 @@ def chain_problems(rows: list[Row], robot_id: str | None = None) -> list[str]:
                 problems.append(f"{at}: its body names another row before it than the row does")
             if robot_id is not None and body.robot_id != robot_id:
                 problems.append(f"{at}: its body is robot {body.robot_id}'s")
+            if body.chain_id and identity and body.chain_id != identity:
+                problems.append(f"{at}: its body is of chain {body.chain_id}, not {identity}")
+            identity = body.chain_id or identity
         if before is None:
             if row.kind != RESTORED and bytes(row.prev_hash) != ZERO_HASH:
                 problems.append(f"{at}: the first row names a row before it")
@@ -206,6 +215,7 @@ def summary(store: Store, robot_id: str | None = None) -> dict:
             "kind": head.kind,
             "hash": bytes(head.hash).hex(),
             "request_id": body.request_id,
+            "chain_id": body.chain_id,
             "robot": body.robot,
             "parts": {name: {"serial": s, "values": v} for name, (s, v) in body.parts.items()},
         },

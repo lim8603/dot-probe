@@ -56,7 +56,8 @@ def counter(item, value):
     return field(1, 2, item.encode()) + field(2, 1, struct.pack("<d", value))
 
 
-def body(seq, prev, robot=ROBOT, values=(("server_starts", 1.0),), parts=(), request_id=""):
+def body(seq, prev, robot=ROBOT, values=(("server_starts", 1.0),), parts=(), request_id="",
+         chain_id=""):
     raw = field(1, 0, seq) + field(2, 2, prev) + field(3, 2, robot.encode()) + field(4, 0, 1)
     for item, value in values:
         raw += field(5, 2, counter(item, value))
@@ -68,13 +69,16 @@ def body(seq, prev, robot=ROBOT, values=(("server_starts", 1.0),), parts=(), req
         raw += field(6, 2, part)
     if request_id:
         raw += field(7, 2, request_id.encode())
+    if chain_id:
+        raw += field(8, 2, chain_id.encode())
     return raw
 
 
-def chain(n, first_prev=bytes(32), first_kind="report"):
+def chain(n, first_prev=bytes(32), first_kind="report", ids=None):
     rows, prev = [], first_prev
     for seq in range(1, n + 1):
-        raw = body(seq, prev, values=(("server_starts", float(seq)),))
+        raw = body(seq, prev, values=(("server_starts", float(seq)),),
+                   chain_id=(ids or [""] * n)[seq - 1])
         h = hashlib.sha256(raw).digest()
         rows.append(store.Row(seq, first_kind if seq == 1 else "report", prev, h, raw, seq))
         prev = h
@@ -97,6 +101,13 @@ class StoreChecker(unittest.TestCase):
         rows[2].prev_hash = bytes(32)
         self.assertTrue(any("does not name row 2" in p for p in store.chain_problems(rows, ROBOT)))
         self.assertTrue(any("robot" in p for p in store.chain_problems(chain(1), "someone else")))
+
+    def test_a_chain_holds_one_identity_and_rows_without_one(self):
+        a, b = "0b5e6f7a-1c2d-4e3f-8a9b-0c1d2e3f4a5b", "1c2d3e4f-0000-4000-8000-000000000001"
+        self.assertEqual(store.chain_problems(chain(3, ids=["", a, a]), ROBOT), [])
+        self.assertEqual(store.chain_problems(chain(3, ids=[a, "", a]), ROBOT), [])
+        self.assertTrue(any("of chain" in p for p in store.chain_problems(chain(2, ids=[a, b]), ROBOT)))
+        self.assertEqual(store.body_of(body(1, bytes(32), chain_id=a)).chain_id, a)
 
     def test_a_body_reads_its_values_parts_and_request_id(self):
         b = store.body_of(body(4, bytes(32), parts=(("brake", "B2", "engagements", 3.0),),
