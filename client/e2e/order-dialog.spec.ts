@@ -700,6 +700,11 @@ test('order dialog - a robot among three hundred is picked by typing its serial'
   await page.getByRole('option', { name: /ZB 적재 B/ }).click();
 
   const search = dialog.getByRole('textbox', { name: ko.order.search });
+  // Spaces alone are no search: Enter names no robot.
+  await search.fill('   ');
+  await search.press('Enter');
+  await expect(dialog.locator('[data-order-robot="none"]')).toHaveAttribute('aria-checked', 'true');
+  await expect(dialog.locator('[data-order-best]')).toHaveCount(0);
   await search.fill('amr-257');
   await expect(dialog.locator('[data-order-robot]')).toHaveCount(2);
   await search.press('Enter');
@@ -732,6 +737,13 @@ test('order dialog - software targets are taken one after another from the searc
   await dialog.locator('[data-order-kind="sw"]').click();
   const search = dialog.getByRole('textbox', { name: ko.order.searchWithVersion });
 
+  // Spaces alone are no search: Enter takes nothing and nothing is offered to take.
+  await search.fill('  ');
+  await search.press('Enter');
+  await expect(dialog.locator('[data-order-target]')).toHaveCount(0);
+  await expect(dialog.locator('[data-order-take-all]')).toHaveCount(0);
+  await expect(dialog.locator('[data-order-serial-add]')).toHaveCount(0);
+
   await search.fill('257');
   await search.press('Enter');
   await expect(search).toHaveValue('');
@@ -741,7 +753,8 @@ test('order dialog - software targets are taken one after another from the searc
   await page.keyboard.press('Enter');
 
   // A serial the roster does not hold can still be named; it is marked, and refused on submit.
-  await search.fill('r-999');
+  // Spaces around it are not part of the serial.
+  await search.fill(' r-999 ');
   await expect(dialog.getByText(ko.order.noMatch)).toBeVisible();
   await dialog.locator('[data-order-serial-add]').click();
   await expect(dialog.locator('[data-order-target]')).toHaveText(['E2E-AMR-257', 'E2E-AMR-120', 'R-999']);

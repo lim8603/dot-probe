@@ -55,7 +55,8 @@ const bestMark = (best: boolean) =>
 
 /**
  * The search above a robot list, so that a robot among hundreds is typed rather than scrolled to.
- * Enter takes the best match and the down arrow goes into the list.
+ * Enter takes the best match and the down arrow goes into the list. Spaces alone are no search, so
+ * Enter then takes nothing.
  */
 function RobotSearch({
   query,
@@ -81,7 +82,7 @@ function RobotSearch({
       onKeyDown={(e) => {
         if (e.key === 'Enter') {
           e.preventDefault();
-          if (query) onEnter();
+          if (query.trim()) onEnter();
         } else if (e.key === 'ArrowDown') {
           e.preventDefault();
           const rows = list.current;
@@ -202,10 +203,11 @@ export const RobotPinList = memo(function RobotPinList({
   const [query, setQuery] = useState('');
   const list = useRef<HTMLDivElement>(null);
   const matches = matchingRobots(roster, query);
+  const typed = query.trim();
   // The named robot stays in sight whatever is typed: an order never names a robot off screen.
   const named = roster.find((r) => r.serialNumber === value);
   const shown = named && !matches.includes(named) ? [named, ...matches] : matches;
-  const best = query ? matches[0] : undefined;
+  const best = typed ? matches[0] : undefined;
   const rows: Array<NamedRobot | null> = [null, ...shown];
   const noneOpen = noneBlocked === undefined;
   // The group's one tab stop: the chosen row, or the first that can be chosen.
@@ -268,7 +270,7 @@ export const RobotPinList = memo(function RobotPinList({
             </Tooltip>
           );
         })}
-        {query && matches.length === 0 && <EmptyState variant="line" title={t('order.noMatch')} />}
+        {typed && matches.length === 0 && <EmptyState variant="line" title={t('order.noMatch')} />}
       </Box>
     </>
   );
@@ -303,7 +305,8 @@ export const RobotCheckList = memo(function RobotCheckList({
   const list = useRef<HTMLDivElement>(null);
   const versionsOf = (r: NamedRobot) => versions?.get(r.serialNumber) ?? [];
   const matches = matchingRobots(roster, query, versionsOf);
-  const typed = query.toUpperCase();
+  // Spaces around a serial are not part of it, and spaces alone are no search.
+  const typed = query.trim().toUpperCase();
   // A version typed in finds robots; it is not a serial to add.
   const unlisted =
     typed !== '' &&
@@ -341,10 +344,10 @@ export const RobotCheckList = memo(function RobotCheckList({
         sx={LIST_BOX}
       >
         {roster.length === 0 && <EmptyState variant="line" title={t('order.noRobots')} />}
-        {query && matches.length === 0 && <EmptyState variant="line" title={t('order.noMatch')} />}
+        {typed && matches.length === 0 && <EmptyState variant="line" title={t('order.noMatch')} />}
         {matches.map((robot, i) => {
           const on = selected.includes(robot.serialNumber);
-          const mark = bestMark(query !== '' && i === 0);
+          const mark = bestMark(typed !== '' && i === 0);
           return (
             <Stack
               key={robot.robotId}
@@ -387,7 +390,7 @@ export const RobotCheckList = memo(function RobotCheckList({
           );
         })}
       </Box>
-      {query && (unpicked.length > 0 || unlisted) && (
+      {typed && (unpicked.length > 0 || unlisted) && (
         <Stack direction="row" spacing={1} sx={{ flex: 'none' }}>
           {/* Every robot found at once: what a version typed in is for. */}
           {unpicked.length > 0 && (

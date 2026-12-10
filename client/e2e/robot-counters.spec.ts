@@ -33,6 +33,7 @@ const REPORTED = {
     value('charges', 'count', 3, 'bms_current'),
   ],
   parts: [{ name: 'brake', serial: null, values: [value('engagements', 'count', 120, 'brake_telemetry')] }],
+  restorable: false,
 };
 
 async function openCounters(page: Page) {
@@ -126,8 +127,11 @@ test('robot counters - a part replacement is recorded, and a retry carries the s
   await expect(write.getByRole('combobox', { name: '교체한 부품' })).toHaveValue('브레이크');
   await write.getByLabel('새 부품 시리얼(있으면)').fill('BRK-2');
   await write.getByTestId('counters-write-submit').click();
-  await expect(write.getByTestId('counters-write-failed')).toHaveText('로봇과 연결되어 있지 않습니다. 5초 뒤 다시 시도하세요.');
+  await expect(write.getByTestId('counters-write-failed')).toContainText('로봇과 연결되어 있지 않습니다. 5초 뒤 다시 시도하세요.');
   await expect(write.getByTestId('counters-write-submit')).toHaveText('다시 시도');
+  // The robot may have taken it, so the input stays as sent.
+  await expect(write.getByTestId('counters-write-unknown')).toBeVisible();
+  await expect(write.getByLabel('새 부품 시리얼(있으면)')).toBeDisabled();
   await write.getByTestId('counters-write-submit').click();
 
   await expect(write).toBeHidden();
@@ -137,6 +141,138 @@ test('robot counters - a part replacement is recorded, and a retry carries the s
   expect(sent[0]).toMatchObject({ part: 'brake', serial: 'BRK-2' });
   expect(sent[0].request_id).toMatch(/^[0-9a-f-]{36}$/);
   expect(sent[1].request_id).toBe(sent[0].request_id);
+});
+
+/**
+ * After a failure that may have reached the robot, changing the input is a deliberate step that
+ * starts another request; a refusal that surely did not leaves the input open as it was.
+ */
+test('robot counters - a new request after an unknown outcome is a deliberate step', async ({ page }) => {
+  await page.route(COUNTERS, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(REPORTED) }));
+  const sent: Array<Record<string, unknown>> = [];
+  const refusals = ['robot_counters_failed', 'robot_counters_unsupported'];
+  await page.route(REPLACE, (route) => {
+    sent.push(route.request().postDataJSON() as Record<string, unknown>);
+    const code = refusals[sent.length - 1];
+    return code
+      ? route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: code, reason_code: code }) })
+      : route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(AFTER) });
+  });
+  const dialog = await openCounters(page);
+  await dialog.getByTestId('counters-replace').click();
+  const write = page.getByTestId('counters-replace-dialog');
+  const serial = write.getByLabel('새 부품 시리얼(있으면)');
+  await serial.fill('BRK-2');
+  await write.getByTestId('counters-write-submit').click();
+  await expect(write.getByTestId('counters-write-failed')).toContainText('로봇이 기록하지 못했습니다.');
+  await expect(serial).toBeDisabled();
+
+  await write.getByTestId('counters-write-new-request').click();
+  await expect(serial).toBeEnabled();
+  await expect(write.getByTestId('counters-write-failed')).toBeHidden();
+  await serial.fill('BRK-3');
+  await write.getByTestId('counters-write-submit').click();
+  // Surely not applied: the input stays open and no new request is offered.
+  await expect(write.getByTestId('counters-write-failed')).toHaveText('이 로봇의 소프트웨어는 이 기록을 지원하지 않습니다.');
+  await expect(serial).toBeEnabled();
+  await expect(write.getByTestId('counters-write-new-request')).toHaveCount(0);
+  await write.getByTestId('counters-write-submit').click();
+  await expect(dialog.getByTestId('counters-write-done')).toBeVisible();
+
+  expect(sent.map((s) => s.serial)).toEqual(['BRK-2', 'BRK-3', 'BRK-3']);
+  expect(sent[1].request_id).not.toBe(sent[0].request_id);
+  expect(sent[2].request_id).toBe(sent[1].request_id);
+});
+
+/** Closing the window on an unknown outcome does not lose the request: reopening sends it again. */
+test('robot counters - a write of unknown outcome is held across closing its window', async ({ page }) => {
+  await page.route(COUNTERS, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(REPORTED) }));
+  const sent: Array<Record<string, unknown>> = [];
+  await page.route(REPLACE, (route) => {
+    sent.push(route.request().postDataJSON() as Record<string, unknown>);
+    return sent.length === 1
+      ? route.fulfill({ status: 502, contentType: 'application/json', body: JSON.stringify({ error: 'bad gateway' }) })
+      : route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(AFTER) });
+  });
+  let dialog = await openCounters(page);
+  await dialog.getByTestId('counters-replace').click();
+  let write = page.getByTestId('counters-replace-dialog');
+  await write.getByLabel('새 부품 시리얼(있으면)').fill('BRK-2');
+  await write.getByTestId('counters-write-submit').click();
+  await expect(write.getByTestId('counters-write-unknown')).toBeVisible();
+  await write.getByRole('button', { name: '취소' }).click();
+  await dialog.getByRole('button', { name: '닫기' }).click();
+
+  dialog = await openCounters(page);
+  await dialog.getByTestId('counters-replace').click();
+  write = page.getByTestId('counters-replace-dialog');
+  await expect(write.getByLabel('새 부품 시리얼(있으면)')).toHaveValue('BRK-2');
+  await expect(write.getByLabel('새 부품 시리얼(있으면)')).toBeDisabled();
+  await expect(write.getByTestId('counters-write-unknown')).toBeVisible();
+  await expect(write.getByTestId('counters-write-submit')).toHaveText('다시 시도');
+  await write.getByTestId('counters-write-submit').click();
+  await expect(dialog.getByTestId('counters-write-done')).toBeVisible();
+
+  expect(sent).toHaveLength(2);
+  expect(sent[1]).toEqual(sent[0]);
+  // Answered: the next window starts a new request.
+  await dialog.getByTestId('counters-replace').click();
+  await expect(page.getByTestId('counters-replace-dialog').getByLabel('새 부품 시리얼(있으면)')).toBeEnabled();
+});
+
+const RESTORE = /\/robot-instances\/[^/]+\/counters\/restore$/;
+/** A new controller's own fresh record, after the one the server holds. */
+const WAITING = { ...REPORTED, chain: 'mismatch', mismatch_reason: 'chain_restarted', restorable: true };
+
+/**
+ * A robot whose controller was replaced is restored from the counters window, and recording
+ * anything else first, which would end the wait, says so.
+ */
+test('robot counters - a replaced controller is restored, once it waits for it', async ({ page }) => {
+  await page.route(COUNTERS, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(WAITING) }));
+  const sent: unknown[] = [];
+  await page.route(RESTORE, (route) => {
+    sent.push(route.request().postDataJSON());
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(REPORTED) });
+  });
+  const dialog = await openCounters(page);
+  await expect(dialog.getByTestId('counters-mismatch')).toHaveText(
+    '새 제어기가 기록을 처음부터 시작했습니다. 제어기를 바꿨다면 이전 누적값을 복구하세요.',
+  );
+
+  await dialog.getByTestId('counters-replace').click();
+  const replace = page.getByTestId('counters-replace-dialog');
+  await expect(replace.getByTestId('counters-write-warning')).toContainText('더 이상 복구할 수 없습니다');
+  await replace.getByRole('button', { name: '취소' }).click();
+  await expect(replace).toBeHidden();
+
+  await dialog.getByTestId('counters-restore').click();
+  const write = page.getByTestId('counters-restore-dialog');
+  await expect(write).toContainText('한 번만 할 수 있고');
+  await write.getByTestId('counters-write-submit').click();
+  await expect(write).toBeHidden();
+  await expect(dialog.getByTestId('counters-write-done')).toHaveText('이전 누적값을 복구했습니다.');
+  await expect(dialog.getByTestId('counters-mismatch')).toHaveCount(0);
+  // Restored once: the button stays, closed with its reason.
+  await expect(dialog.getByTestId('counters-restore')).toBeDisabled();
+  expect(sent).toEqual([{ request_id: expect.stringMatching(/^[0-9a-f-]{36}$/) }]);
+});
+
+test('robot counters - a robot with no copy held says so', async ({ page }) => {
+  await page.route(COUNTERS, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(WAITING) }));
+  await page.route(RESTORE, (route) =>
+    route.fulfill({
+      status: 409,
+      contentType: 'application/json',
+      body: JSON.stringify({ error: 'no copy', reason_code: 'robot_counters_no_copy', retry_after_secs: 0 }),
+    }),
+  );
+  const dialog = await openCounters(page);
+  await dialog.getByTestId('counters-restore').click();
+  const write = page.getByTestId('counters-restore-dialog');
+  await write.getByTestId('counters-write-submit').click();
+  await expect(write.getByTestId('counters-write-failed')).toHaveText('복구할 이전 누적값이 서버에 없습니다.');
+  await expect(write.getByTestId('counters-write-unknown')).toHaveCount(0);
 });
 
 test.describe('robot counters - factory baseline', () => {

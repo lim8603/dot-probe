@@ -449,6 +449,7 @@
       "robot_manualControl": "주행 수동 제어",
       "robot_counters_replacePart": "부품 교체 기록",
       "robot_counters_baseline": "출고 기준점",
+      "robot_counters_restore": "누적값 복구",
       "analysis_read": "분석 조회",
       "solution_sw_install": "호스트에 소프트웨어 설치 · 업데이트",
       "solution_package_register": "소프트웨어 패키지 · 릴리즈 등록",
@@ -602,12 +603,24 @@
           "baselineSubmit": "기준점 기록",
           "baselineSet": "출고 기준점을 기록했습니다.",
           "retryIn": "{{secs}}초 뒤 다시 시도하세요.",
+          "restore": "누적값 복구",
+          "restoreTitle": "이전 누적값 복구",
+          "restoreConsequence": "서버가 보관한 이전 누적값을 새 제어기가 센 값에 더합니다. 한 번만 할 수 있고, 되돌릴 수 없습니다.",
+          "restoreSubmit": "복구",
+          "restored": "이전 누적값을 복구했습니다.",
+          "restoreUnavailable": "제어기를 바꿔 기록이 처음부터 다시 시작된 로봇만 복구할 수 있습니다.",
+          "closesRestore": "지금 기록하면 이전 누적값을 더 이상 복구할 수 없습니다. 제어기를 바꿨다면 먼저 복구하세요.",
+          "unknownOutcome": "로봇에 이미 기록됐을 수 있어 같은 요청으로만 다시 보냅니다.",
+          "newRequest": "새 요청으로",
+          "newRequestHint": "앞 요청이 로봇에 닿았다면 두 번 기록됩니다.",
           "refusal": {
             "robot_counters_not_connected": "로봇과 연결되어 있지 않습니다.",
             "robot_counters_unsupported": "이 로봇의 소프트웨어는 이 기록을 지원하지 않습니다.",
             "robot_counters_failed": "로봇이 기록하지 못했습니다.",
             "robot_counters_no_fleet": "이 로봇을 가진 실행 중인 솔루션이 없습니다.",
-            "robot_counters_answer_mismatch": "로봇이 다른 요청의 기록으로 답했습니다. 누적 기록을 다시 열어 확인하세요."
+            "robot_counters_answer_mismatch": "로봇이 다른 요청의 기록으로 답했습니다. 누적 기록을 다시 열어 확인하세요.",
+            "robot_counters_no_copy": "복구할 이전 누적값이 서버에 없습니다.",
+            "robot_counters_no_first_row": "서버에 처음 기록이 없어 이전 누적값을 이어 붙일 수 없습니다."
           }
         },
         "chain": {
@@ -615,6 +628,7 @@
           "unverified": "대조하지 못함",
           "unverifiedHint": "중간 보고가 빠져 앞 기록과 이어지는지 확인하지 못했습니다.",
           "mismatch": "받은 기록이 서로 맞지 않습니다 — {{reason}}",
+          "restorable": "새 제어기가 기록을 처음부터 시작했습니다. 제어기를 바꿨다면 이전 누적값을 복구하세요.",
           "reason": {
             "hash": "내용이 해시와 다릅니다",
             "body_unreadable": "내용을 읽을 수 없습니다",

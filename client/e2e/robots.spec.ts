@@ -403,3 +403,35 @@ test('picking the payload types each robot model slot takes', async ({ page, req
   ]);
   await expect(accepted).toHaveText('모든 운반물');
 });
+
+/**
+ * A field that also takes a value outside its list narrows the suggestions as one types, and Enter
+ * keeps what was typed rather than the first suggestion that contains it; the arrow keys still pick
+ * one. Many suggestions are mixed into the catalog, as a large site has.
+ */
+test('a typed robot comm narrows its suggestions, and Enter keeps the typed value', async ({ page }) => {
+  const many = Array.from({ length: 300 }, (_, i) => `link-${i + 1}`);
+  await page.route(/\/robot-catalog$/, async (route) => {
+    const response = await route.fetch();
+    const catalog = (await response.json()) as { comms: string[] };
+    await route.fulfill({ response, json: { ...catalog, comms: [...catalog.comms, ...many] } });
+  });
+  await page.goto('/master/robots');
+  await page.getByPlaceholder('모델명으로 검색…').fill(SEED.robotModel);
+  await rowByName(page, SEED.robotModel).getByRole('gridcell', { name: SEED.robotModel }).click();
+  await page.getByTestId('detail-edit').click();
+  const comm = page.getByTestId('robot-comm').getByRole('combobox');
+
+  await comm.fill('ink-29');
+  // link-29 and link-290 to link-299 only.
+  await expect(page.getByRole('option')).toHaveCount(11);
+  await comm.press('Enter');
+  await expect(comm).toHaveValue('ink-29');
+
+  // The first arrow opens the list again, the next one reaches its first suggestion.
+  await comm.press('ArrowDown');
+  await expect(page.getByRole('option')).toHaveCount(11);
+  await comm.press('ArrowDown');
+  await comm.press('Enter');
+  await expect(comm).toHaveValue('link-29');
+});

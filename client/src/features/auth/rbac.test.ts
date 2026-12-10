@@ -56,6 +56,8 @@ describe('rbac matrix', () => {
     expect(hasPermission('operator', 'robot:counters:replacePart')).toBe(false);
     expect(hasPermission('developer', 'robot:counters:baseline')).toBe(true);
     expect(hasPermission('administrator', 'robot:counters:baseline')).toBe(false);
+    expect(hasPermission('manager', 'robot:counters:restore')).toBe(true);
+    expect(hasPermission('operator', 'robot:counters:restore')).toBe(false);
   });
 
   // Putting software on a host mirrors the server's `require_sw_install`: one rung below
