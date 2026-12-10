@@ -15,7 +15,7 @@ export interface PickOption {
 /**
  * Picks one value from a list by typing part of its label: a list that grows with the site
  * (organizations, places, payloads, versions, installs) is narrowed as one types rather than
- * scrolled through a menu. Enter takes the first match. Short fixed sets (kinds, states, units) stay
+ * scrolled through a menu. Enter takes the first match, unless `freeSolo`. Short fixed sets (kinds, states, units) stay
  * menus.
  *
  * `''` is "nothing picked". With `noneLabel` that empty value is itself a choice with a meaning
@@ -23,7 +23,9 @@ export interface PickOption {
  * picked value the list no longer holds stays readable as its id instead of the field going blank.
  *
  * `freeSolo` takes whatever is typed as the value, the options being suggestions only: for fields
- * whose contract allows a value outside the list.
+ * whose contract allows a value outside the list. There the typing always narrows the suggestions,
+ * and Enter keeps what was typed; a suggestion is taken with the arrow keys or a click, so a new
+ * value is never swapped for a listed one that merely contains it.
  */
 export default function PickField({
   value,
@@ -111,11 +113,13 @@ export default function PickField({
     isOptionEqualToValue: (a: PickOption, b: PickOption) => a.id === b.id,
     filterOptions: (list: PickOption[], state: { inputValue: string }) => {
       const wanted = state.inputValue.trim().toLowerCase();
-      if (!wanted || (picked && state.inputValue === picked.label)) return list;
+      // A picked value reopens on the whole list. Free text is the value as it is typed, so there
+      // the same test would hold on every keystroke and nothing would ever narrow.
+      if (!wanted || (!freeSolo && picked && state.inputValue === picked.label)) return list;
       return list.filter((o) => `${o.label} ${o.hint ?? ''}`.toLowerCase().includes(wanted));
     },
     renderOption: option,
-    autoHighlight: true,
+    autoHighlight: !freeSolo,
     // Where the empty value is a choice of its own, picking it is how the field is emptied.
     disableClearable: none !== null,
     disabled,
