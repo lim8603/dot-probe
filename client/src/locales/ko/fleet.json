@@ -1136,7 +1136,8 @@
       "noTemplates": "등록된 작업양식이 없습니다.",
       "bindings": "자리 채우기",
       "noBindings": "이 양식은 채울 자리가 없습니다 — 그대로 제출됩니다.",
-      "pickTemplateFirst": "작업양식을 먼저 고르세요."
+      "pickTemplateFirst": "작업양식을 먼저 고르세요.",
+      "recent": "최근 사용"
     },
     "release": "릴리즈",
     "selectLine": "계열 선택",
@@ -1149,6 +1150,8 @@
     "haulType": "주문 종류",
     "targetCount": "{{count}}대",
     "search": "시리얼 검색",
+    "searchWithVersion": "시리얼 · 버전 검색",
+    "takeAll": "찾은 {{count}}대 모두 선택",
     "noMatch": "일치하는 로봇이 없습니다.",
     "addSerial": "{{serial}} 직접 추가",
     "selectLocation": "지점 선택",
@@ -1163,7 +1166,6 @@
       "pinNone": "지정 안 함 · 관제가 할당합니다"
     },
     "carry": {
-      "fleetAssigns": "운반 주문은 관제가 로봇을 할당합니다.",
       "destination": "도착",
       "origin": "출발",
       "selectOrigin": "출발 지점",

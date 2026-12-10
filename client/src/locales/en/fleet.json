@@ -1136,7 +1136,8 @@
       "noTemplates": "No job templates are registered.",
       "bindings": "Fill the slots",
       "noBindings": "This template has no slots to fill — it submits as is.",
-      "pickTemplateFirst": "Pick a job template first."
+      "pickTemplateFirst": "Pick a job template first.",
+      "recent": "Recently ordered"
     },
     "release": "Release",
     "selectLine": "Select line",
@@ -1149,6 +1150,8 @@
     "haulType": "Order type",
     "targetCount": "{{count}}",
     "search": "Search serials",
+    "searchWithVersion": "Search serials or versions",
+    "takeAll": "Take the found ({{count}})",
     "noMatch": "No robot matches.",
     "addSerial": "Add {{serial}} as typed",
     "selectLocation": "Select a point",
@@ -1163,7 +1166,6 @@
       "pinNone": "No robot named · the fleet assigns one"
     },
     "carry": {
-      "fleetAssigns": "The fleet assigns the robot of a transport order.",
       "destination": "To",
       "origin": "From",
       "selectOrigin": "Origin point",

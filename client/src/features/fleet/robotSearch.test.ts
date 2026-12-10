@@ -18,4 +18,10 @@ describe('matchingRobots', () => {
     const shorter = matchingRobots([{ serialNumber: 'AMR-100' }, { serialNumber: 'AMR-10' }], 'amr-10');
     expect(shorter.map((r) => r.serialNumber)).toEqual(['AMR-10', 'AMR-100']);
   });
+
+  it('finds a robot by a further word, such as a version it runs', () => {
+    const versions: Record<string, string[]> = { 'AMR-10': ['1.4.2'], 'AMR-001': ['1.5.0'] };
+    const byVersion = matchingRobots(roster, '1.4', (r) => versions[r.serialNumber] ?? []);
+    expect(byVersion.map((r) => r.serialNumber)).toEqual(['AMR-10']);
+  });
 });

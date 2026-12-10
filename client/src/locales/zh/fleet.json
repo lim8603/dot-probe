@@ -1136,7 +1136,8 @@
       "noTemplates": "尚未登记作业模板。",
       "bindings": "填写位点",
       "noBindings": "此模板没有需要填写的位点 — 直接提交。",
-      "pickTemplateFirst": "请先选择作业模板。"
+      "pickTemplateFirst": "请先选择作业模板。",
+      "recent": "最近使用"
     },
     "release": "版本发布",
     "selectLine": "选择系列",
@@ -1149,6 +1150,8 @@
     "haulType": "订单类型",
     "targetCount": "{{count}}台",
     "search": "搜索序列号",
+    "searchWithVersion": "搜索序列号或版本",
+    "takeAll": "选择找到的 {{count}} 台",
     "noMatch": "没有匹配的机器人。",
     "addSerial": "直接添加 {{serial}}",
     "selectLocation": "选择地点",
@@ -1163,7 +1166,6 @@
       "pinNone": "不指定 · 由管控分配"
     },
     "carry": {
-      "fleetAssigns": "运输订单由管控分配机器人。",
       "destination": "终点",
       "origin": "起点",
       "selectOrigin": "起点地点",

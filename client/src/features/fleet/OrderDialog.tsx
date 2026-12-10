@@ -32,11 +32,13 @@ import type { AlarmLive, Robot } from './fleetTypes';
 import { RobotCheckList, RobotPinList, type NamedRobot } from './orderRobotLists';
 import { submitOrder, submitSwUpdateOrder } from './orderApi';
 import { rejectionSentence } from './alarmText';
+import { rememberTemplate, storedRecentTemplates } from './recentJobTemplates';
 import { fs } from '../../theme/tokens';
 
 type SwRelease = components['schemas']['SwRelease'];
 type Payload = components['schemas']['Payload'];
 type JobTemplate = components['schemas']['JobTemplate'];
+type SwInstance = components['schemas']['SwInstance'];
 
 /** One software line and its versions, grouped from a single `/sw-releases` read. */
 interface ReleaseLine {
@@ -222,9 +224,14 @@ export interface OrderDialogProps {
  *
  * Every kind of order shares one frame of one size and two columns: on the left what is ordered,
  * on the right which robot, so what is picked and what is sent are in view together and nothing is
- * a step away. Transport and move share the first tab; values survive switching tabs and choices.
+ * a step away. Transport and move share the first tab and its one named robot, so a robot picked to
+ * try out keeps its place when the order switches between carrying and moving; none named = the
+ * fleet assigns one. Values survive switching tabs and choices.
  * The **job template** tab picks a template and fills its placeholders (`{…}`); the server derives the placeholder list from the
  * skeleton and sends it along (the console never parses), so one input appears per placeholder.
+ * The templates last ordered from this browser sit at the foot of the column for a quick pick.
+ * The **software update** tab draws each robot's installed version of the chosen line and finds
+ * robots by version, so the robots still on an old one are found and taken at once.
  * Rejections are decided by the server on submit and shown in place, while omissions the screen
  * already knows (an empty placeholder, for example) are caught without a round trip.
  */
@@ -250,10 +257,11 @@ function OrderDialog({
   const [lineId, setLineId] = useState('');
   const [releaseId, setReleaseId] = useState('');
   const [targets, setTargets] = useState<string[]>([]);
-  // Move tab
+  // Order tab: transport and move name one robot between them.
+  const [haulRobot, setHaulRobot] = useState(''); // '' = no robot named (Fleet assigns one)
+  // Move
   const [moveDest, setMoveDest] = useState('');
-  const [moveRobot, setMoveRobot] = useState(''); // '' = no robot named (Fleet assigns one)
-  // Transport tab
+  // Transport
   const [carryOrigin, setCarryOrigin] = useState('');
   const [carryDest, setCarryDest] = useState('');
   const [carryPayload, setCarryPayload] = useState('');
@@ -269,6 +277,9 @@ function OrderDialog({
   const [loadError, setLoadError] = useState(false);
   const [payloads, setPayloads] = useState<Payload[]>([]);
   const [jobTemplates, setJobTemplates] = useState<JobTemplate[]>([]);
+  const [recentTemplates, setRecentTemplates] = useState<string[]>(storedRecentTemplates);
+  // Installed software on robot hosts, read only for the software update tab.
+  const [robotSw, setRobotSw] = useState<SwInstance[]>([]);
 
   // Locations come from the live solution's overlay (the zones and equipment the map draws); a
   // dedicated location catalogue, once it exists, only changes the list source. Nothing is read while the dialog is closed, to avoid duplicating
@@ -297,8 +308,8 @@ function OrderDialog({
   );
   const roster = useStableValue(rosterNow, sameRosterView);
   const fleetSerials = useMemo(() => new Set(roster.map((r) => r.serialNumber)), [roster]);
-  const pickMoveRobot = useCallback((serial: string) => {
-    setMoveRobot(serial);
+  const pickHaulRobot = useCallback((serial: string) => {
+    setHaulRobot(serial);
     setRejects([]);
   }, []);
   const pickJobRobot = useCallback((serial: string) => {
@@ -313,7 +324,7 @@ function OrderDialog({
     setReleaseId('');
     setTargets([]);
     setMoveDest('');
-    setMoveRobot('');
+    setHaulRobot('');
     setCarryOrigin('');
     setCarryDest('');
     setCarryPayload('');
@@ -365,12 +376,58 @@ function OrderDialog({
       .catch(() => {
         if (alive) setJobTemplates([]);
       });
+    // Robot hosts' installed software, so the software update tab can find robots by version. A
+    // failed read only loses the versions: the serial search and the order itself do not need them.
+    if (canSw) {
+      fetchAllPages<SwInstance>('/sw-instances', { sort: 'host_name:asc' })
+        .then((rows) => {
+          if (alive) setRobotSw(rows.filter((r) => r.robot_serial_number));
+        })
+        .catch(() => {
+          if (alive) setRobotSw([]);
+        });
+    }
     return () => {
       alive = false;
     };
-  }, [open, reset]);
+  }, [open, reset, canSw]);
 
   const currentLine = useMemo(() => lines.find((l) => l.id === lineId) ?? null, [lines, lineId]);
+
+  // The versions the search finds robots by: the chosen line's once a line is chosen (another line's
+  // version would find the wrong robots), every line's before. The chosen line's is drawn per row.
+  const lineVersions = useMemo(() => {
+    if (!currentLine) return undefined;
+    const on = new Map<string, string>();
+    for (const row of robotSw) {
+      if (row.package_id === currentLine.id) on.set(row.robot_serial_number!, row.release_version);
+    }
+    return on;
+  }, [robotSw, currentLine]);
+  const searchVersions = useMemo(() => {
+    const words = new Map<string, string[]>();
+    if (lineVersions) {
+      for (const [serial, version] of lineVersions) words.set(serial, [version]);
+      return words;
+    }
+    for (const row of robotSw) {
+      const serial = row.robot_serial_number!;
+      words.set(serial, [...(words.get(serial) ?? []), row.release_version]);
+    }
+    return words;
+  }, [robotSw, lineVersions]);
+
+  // Recent templates the master data still holds, newest first.
+  const recentJobTemplates = useMemo(
+    () => recentTemplates.flatMap((id) => jobTemplates.filter((jt) => jt.id === id)),
+    [recentTemplates, jobTemplates],
+  );
+  const pickJobTemplate = useCallback((id: string) => {
+    setJobTemplateId(id);
+    setJobBindings({});
+    setJobRobot('');
+    setRejects([]);
+  }, []);
 
   const currentJobTemplate = useMemo(
     () => jobTemplates.find((jt) => jt.id === jobTemplateId) ?? null,
@@ -417,7 +474,7 @@ function OrderDialog({
     } else if (what === 'move') {
       if (!moveDest) local.push(t('order.reject.destRequired'));
       if (local.length === 0) {
-        body = { kind: 'move', destination: moveDest, robot: moveRobot || undefined };
+        body = { kind: 'move', destination: moveDest, robot: haulRobot || undefined };
       }
     } else if (what === 'carry') {
       if (!carryOrigin) local.push(t('order.reject.originRequired'));
@@ -425,7 +482,13 @@ function OrderDialog({
       if (!carryPayload) local.push(t('order.reject.payloadRequired'));
       if (carrySameLocation) local.push(t('order.reject.sameLocation'));
       if (local.length === 0) {
-        body = { kind: 'transport', origin: carryOrigin, destination: carryDest, payload_type: carryPayload };
+        body = {
+          kind: 'transport',
+          origin: carryOrigin,
+          destination: carryDest,
+          payload_type: carryPayload,
+          robot: haulRobot || undefined,
+        };
       }
     } else if (what === 'job') {
       if (!jobTemplateId) local.push(t('order.reject.templateRequired'));
@@ -475,6 +538,7 @@ function OrderDialog({
         } else if (what === 'move') {
           onSubmitted(t('order.notice.move', { dest: locLabel(moveDest) }));
         } else if (what === 'job') {
+          setRecentTemplates((cur) => rememberTemplate(jobTemplateId, cur));
           onSubmitted(t('order.notice.job', { template: currentJobTemplate?.name ?? '' }));
         } else {
           onSubmitted(
@@ -498,7 +562,7 @@ function OrderDialog({
     targets,
     fleetSerials,
     moveDest,
-    moveRobot,
+    haulRobot,
     carryOrigin,
     carryDest,
     carryPayload,
@@ -651,21 +715,16 @@ function OrderDialog({
       </Column>
       <Column divided>
         <FieldLabel text={t('order.move.pin')} />
-        {haul === 'move' ? (
-          <RobotPinList
-            // Keyed apart from the job's list: what was typed in one is not carried to the other.
-            key="move"
-            label={t('order.move.pin')}
-            value={moveRobot}
-            onChange={pickMoveRobot}
-            roster={roster}
-            alarms={alarms}
-            dataAttr="data-order-move-robot"
-          />
-        ) : (
-          // A transport order names no robot, so there is no list to pick from.
-          <EmptyState variant="line" title={t('order.carry.fleetAssigns')} />
-        )}
+        <RobotPinList
+          // Keyed apart from the job's list: what was typed in one is not carried to the other.
+          key="haul"
+          label={t('order.move.pin')}
+          value={haulRobot}
+          onChange={pickHaulRobot}
+          roster={roster}
+          alarms={alarms}
+          dataAttr="data-order-robot"
+        />
       </Column>
     </>
   );
@@ -679,12 +738,7 @@ function OrderDialog({
             fullWidth
             value={jobTemplateId}
             helperText={jobTemplates.length === 0 ? t('order.job.noTemplates') : undefined}
-            onChange={(e) => {
-              setJobTemplateId(e.target.value);
-              setJobBindings({});
-              setJobRobot('');
-              setRejects([]);
-            }}
+            onChange={(e) => pickJobTemplate(e.target.value)}
             slotProps={{
               select: { displayEmpty: true, SelectDisplayProps: { 'aria-label': t('order.job.template') } as never },
               htmlInput: { 'data-order-template': true },
@@ -725,6 +779,33 @@ function OrderDialog({
               {t('order.job.noBindings')}
             </Typography>
           ))}
+        {/* The templates last ordered here, at the foot of the column: one click instead of the menu. */}
+        {recentJobTemplates.length > 0 && (
+          <>
+            <Box sx={{ flex: 1 }} />
+            <Stack spacing={0.875} data-order-recent-templates>
+              <FieldLabel text={t('order.job.recent')} />
+              <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75 }}>
+                {recentJobTemplates.map((jt) => {
+                  const on = jt.id === jobTemplateId;
+                  return (
+                    <Chip
+                      key={jt.id}
+                      label={jt.name}
+                      clickable
+                      onClick={() => pickJobTemplate(jt.id)}
+                      aria-pressed={on}
+                      color={on ? 'primary' : 'default'}
+                      variant="outlined"
+                      data-order-recent-template={jt.id}
+                      sx={{ height: 26, fontSize: fs.tag, maxWidth: '100%' }}
+                    />
+                  );
+                })}
+              </Box>
+            </Stack>
+          </>
+        )}
       </Column>
       <Column divided>
         {/* A template whose first pick or drop is a drop carries a payload already aboard some robot,
@@ -860,6 +941,8 @@ function OrderDialog({
           onAdd={addSerial}
           roster={roster}
           alarms={alarms}
+          versions={searchVersions}
+          lineVersions={lineVersions}
         />
       </Column>
     </>
