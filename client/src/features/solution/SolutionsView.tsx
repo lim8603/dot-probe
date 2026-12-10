@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Box, Chip, MenuItem, Stack, TextField, Tooltip, Typography } from '@mui/material';
+import { Box, Chip, Stack, TextField, Tooltip, Typography } from '@mui/material';
 import RowIconButton from '../../components/CrudTable/RowIconButton';
 import { ContentCopy as CopyIcon, DeleteOutline as DeleteIcon } from '../../components/icons';
 import type { GridColDef } from '@mui/x-data-grid';
@@ -49,6 +49,7 @@ import { useMapVersions } from './useMapVersions';
 import SolutionDetailView from './SolutionDetailView';
 import { SearchField } from '../../components/master/FilterField';
 import PageGuide from '../../components/layout/PageGuide';
+import PickField from '../../components/master/PickField';
 import { fs } from '../../theme/tokens';
 import { compareNames } from '../../lib/nameOrder';
 
@@ -515,32 +516,30 @@ export default function SolutionsView() {
               name="source_id"
               control={form.control}
               render={({ field, fieldState }) => (
-                <TextField
-                  {...field}
-                  select
+                <PickField
+                  value={field.value ?? ''}
+                  name={t('solutions.form.source')}
                   label={t('solutions.form.source')}
                   required
                   error={!!fieldState.error}
                   helperText={fieldState.error?.message}
-                  slotProps={{ htmlInput: { 'data-testid': 'solution-clone-source' } }}
-                  onChange={(event) => {
-                    field.onChange(event);
-                    const picked = sources.find((row) => row.id === event.target.value);
+                  testId="solution-clone-source"
+                  onChange={(id) => {
+                    field.onChange(id);
+                    const picked = sources.find((row) => row.id === id);
                     if (picked) {
                       form.setValue('name', t('detail.cloneName', { name: picked.name }));
                       form.setValue('organization_id', picked.organization_id ?? '');
                     }
                   }}
-                >
-                  {sources.map((row) => (
-                    <MenuItem key={row.id} value={row.id}>
-                      {row.name}
-                    </MenuItem>
-                  ))}
-                  {cloneSource && !sources.some((row) => row.id === cloneSource.id) && (
-                    <MenuItem value={cloneSource.id}>{cloneSource.name}</MenuItem>
-                  )}
-                </TextField>
+                  // The solution the copy was opened from stays a choice even when the list leaves it out.
+                  options={[
+                    ...sources.map((row) => ({ id: row.id, label: row.name })),
+                    ...(cloneSource && !sources.some((row) => row.id === cloneSource.id)
+                      ? [{ id: cloneSource.id, label: cloneSource.name }]
+                      : []),
+                  ]}
+                />
               )}
             />
             {/* What the copy takes along and what it chooses anew; a live source's fleet is not for it. */}
@@ -651,55 +650,45 @@ export default function SolutionsView() {
           name="map_id"
           control={form.control}
           render={({ field, fieldState }) => (
-            <TextField
-              {...field}
-              select
+            <PickField
+              value={field.value ?? ''}
+              name={t('solutions.form.background')}
               label={t('solutions.form.background')}
               required
               error={!!fieldState.error}
               helperText={fieldState.error?.message}
               sx={{ flex: '2 1 0' }}
-              onChange={(e) => {
-                field.onChange(e);
+              onChange={(id) => {
+                field.onChange(id);
                 form.setValue('map_version_id', '');
               }}
-            >
-              {mapCandidates.length === 0 && (
-                <MenuItem value="" disabled>
-                  {t('solutions.form.noBackgrounds')}
-                </MenuItem>
-              )}
-              {mapCandidates.map((l) => (
-                <MenuItem key={l.id} value={l.id}>
-                  {l.name}
-                </MenuItem>
-              ))}
-            </TextField>
+              options={mapCandidates.map((l) => ({ id: l.id, label: l.name }))}
+              noOptionsText={mapCandidates.length === 0 ? t('solutions.form.noBackgrounds') : undefined}
+            />
           )}
         />
         <Controller
           name="map_version_id"
           control={form.control}
           render={({ field }) => (
-            <TextField
-              {...field}
-              select
+            <PickField
+              value={field.value ?? ''}
+              onChange={field.onChange}
+              name={t('solutions.form.mapVersion')}
               label={t('solutions.form.mapVersion')}
               disabled={!mapIdValue || versionsLoading || versions.length === 0}
+              // An empty list says why on the closed field: still loading, or nothing published.
+              placeholder={
+                mapIdValue && versions.length === 0
+                  ? versionsLoading
+                    ? t('solutions.form.mapVersionLoading')
+                    : t('solutions.form.noMapVersions')
+                  : undefined
+              }
               sx={{ flex: '1 1 0' }}
-              inputProps={{ 'data-testid': 'solution-map-version' }}
-            >
-              {versions.length === 0 && (
-                <MenuItem value="" disabled>
-                  {versionsLoading ? t('solutions.form.mapVersionLoading') : t('solutions.form.noMapVersions')}
-                </MenuItem>
-              )}
-              {versions.map((v) => (
-                <MenuItem key={v.id} value={v.id}>
-                  v{v.version_no} · {formatDate(v.created_at)}
-                </MenuItem>
-              ))}
-            </TextField>
+              testId="solution-map-version"
+              options={versions.map((v) => ({ id: v.id, label: `v${v.version_no} · ${formatDate(v.created_at)}` }))}
+            />
           )}
         />
         </Stack>

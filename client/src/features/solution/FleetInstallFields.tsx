@@ -1,10 +1,8 @@
 import {
   FormControlLabel,
-  MenuItem,
   Radio,
   Stack,
   Switch,
-  TextField,
   Tooltip,
   Typography,
 } from '@mui/material';
@@ -19,6 +17,7 @@ import {
   type FleetUsage,
 } from './fleetChoice';
 import { simulatorLabel, type SwInstanceRow } from './runMode';
+import PickField from '../../components/master/PickField';
 
 /**
  * The fleet a solution runs on: one install, or with redundancy two and which is the main.
@@ -118,50 +117,29 @@ export default function FleetInstallFields({
         const error = problemText(problems[slot] ?? (value.main === slot ? problems.main : undefined));
         return (
           <Stack key={slot} direction="row" spacing={1} alignItems="flex-start">
-            <TextField
-              select
-              label={value.redundant ? t('solutions.fleet.slot', { n: index + 1 }) : t('solutions.fleet.title')}
+            {/*
+             * Empty is the server's configured address until a pair needs both fields chosen; an
+             * install another solution runs live is listed but cannot be picked.
+             */}
+            <PickField
               value={value[slot]}
+              onChange={(id) => onChange({ ...value, [slot]: id })}
+              options={installs.map((row) => ({
+                id: row.id,
+                label: simulatorLabel(row),
+                hint: tail(row.id),
+                disabled: usage.liveBy.has(row.id),
+              }))}
+              name={value.redundant ? t('solutions.fleet.slot', { n: index + 1 }) : t('solutions.fleet.title')}
+              label={value.redundant ? t('solutions.fleet.slot', { n: index + 1 }) : t('solutions.fleet.title')}
+              placeholder={mustChoose ? t('solutions.fleet.choose') : undefined}
+              noneLabel={mustChoose ? undefined : t('solutions.fleet.default')}
               disabled={disabled || loading}
               error={!!error}
               helperText={error ?? (loading ? t('solutions.fleet.loading') : undefined)}
-              onChange={(event) => onChange({ ...value, [slot]: event.target.value })}
-              slotProps={{
-                htmlInput: { 'data-testid': `solution-fleet-${slot}` },
-                select: {
-                  displayEmpty: true,
-                  renderValue: (selected) =>
-                    selected
-                      ? label(String(selected))
-                      : mustChoose
-                        ? t('solutions.fleet.choose')
-                        : t('solutions.fleet.default'),
-                },
-                inputLabel: { shrink: true },
-              }}
+              testId={`solution-fleet-${slot}`}
               sx={{ flex: '1 1 0', minWidth: 0 }}
-            >
-              <MenuItem value="" disabled={mustChoose}>
-                {mustChoose ? t('solutions.fleet.choose') : t('solutions.fleet.default')}
-              </MenuItem>
-              {installs.map((row) => (
-                <MenuItem key={row.id} value={row.id} disabled={usage.liveBy.has(row.id)}>
-                  <Stack direction="row" alignItems="baseline" spacing={1} sx={{ width: '100%', minWidth: 0 }}>
-                    <Typography variant="body2" noWrap sx={{ flex: '0 1 auto', minWidth: 0 }}>
-                      {simulatorLabel(row)}
-                    </Typography>
-                    <Typography
-                      variant="caption"
-                      color="probe.textFaint"
-                      noWrap
-                      sx={{ flex: '1 1 0', minWidth: 0, textAlign: 'right' }}
-                    >
-                      {tail(row.id)}
-                    </Typography>
-                  </Stack>
-                </MenuItem>
-              ))}
-            </TextField>
+            />
             {value.redundant && (
               <Tooltip title={t('solutions.fleet.mainHint')}>
                 <FormControlLabel

@@ -1,7 +1,8 @@
-import { MenuItem, Stack, TextField, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material';
+import { ToggleButton, ToggleButtonGroup } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 
 import { RUN_MODES, type RunMode, type SwInstanceRow } from './runMode';
+import PickField from '../../components/master/PickField';
 
 /**
  * Run mode display: simulation or live (ADR-070). Read-only: going live happens only
@@ -64,8 +65,8 @@ export function SimulatorSelect({
   const nameOf = (row: SwInstanceRow) =>
     [row.package_name, row.release_version].filter(Boolean).join(' ') || row.host_name;
   return (
-    <TextField
-      select
+    <PickField
+      name={t(`solutions.simulator.${which}`)}
       label={t(`solutions.simulator.${which}`)}
       // The label marks it required; no red field is pushed at someone who has not chosen yet.
       // What actually blocks is start, and then the server names the missing field.
@@ -73,42 +74,17 @@ export function SimulatorSelect({
       // A value outside the candidates (another organization, a deleted install) shows empty but
       // the saved value is left alone.
       value={!value || items.some((r) => r.id === value) ? value : ''}
+      onChange={(id) => onChange?.(id)}
+      // The closed field shows the name only, so the host does not push it out of a narrow field;
+      // the open list shows the host, and a host typed in finds its install.
+      options={items.map((row) => ({ id: row.id, label: nameOf(row), hint: row.host_name }))}
+      noOptionsText={loading ? t('solutions.simulator.loading') : t('solutions.simulator.none')}
       disabled={disabled || loading}
       // The label already says required; the helper text does not repeat it.
       helperText={loading ? t('solutions.simulator.loading') : undefined}
-      onChange={(event) => onChange?.(event.target.value)}
-      slotProps={{
-        htmlInput: { 'data-testid': `solution-sim-${which}` },
-        // The closed field shows the name only, so the host does not push it out of a narrow field;
-        // the open list shows the host.
-        select: {
-          renderValue: (selected) => {
-            const row = items.find((r) => r.id === selected);
-            return row ? nameOf(row) : '';
-          },
-        },
-      }}
-      // The theme default `fullWidth` sets the basis to 100%; a zero basis lets the two fields share a row.
+      testId={`solution-sim-${which}`}
+      // A zero basis lets the two fields share a row.
       sx={{ flex: '1 1 0', minWidth: 160 }}
-    >
-      {items.length === 0 && (
-        <MenuItem value="" disabled>
-          {loading ? t('solutions.simulator.loading') : t('solutions.simulator.none')}
-        </MenuItem>
-      )}
-      {items.map((row) => (
-        <MenuItem key={row.id} value={row.id}>
-          {/* Name first; the host shrinks when space runs short. */}
-          <Stack direction="row" alignItems="baseline" spacing={1} sx={{ width: '100%', minWidth: 0 }}>
-            <Typography variant="body2" noWrap sx={{ flex: '0 1 auto', minWidth: 0 }}>
-              {nameOf(row)}
-            </Typography>
-            <Typography variant="caption" color="probe.textFaint" noWrap sx={{ flex: '1 1 0', minWidth: 0, textAlign: 'right' }}>
-              {row.host_name}
-            </Typography>
-          </Stack>
-        </MenuItem>
-      ))}
-    </TextField>
+    />
   );
 }
