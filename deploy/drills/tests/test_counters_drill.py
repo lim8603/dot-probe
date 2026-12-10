@@ -198,6 +198,26 @@ class Verdicts(unittest.TestCase):
         self.assertTrue(drill.judge_restored(waiting, 200, after, copy, 3, own, verified, again, 1))
         self.assertTrue(drill.judge_restored(waiting, 200, after, copy, 2, own, verified, (200, {}), 1))
 
+    def test_a_restore_adds_the_time_the_robot_ran_since_its_own_row(self):
+        waiting = {"chain": "mismatch", "mismatch_reason": "chain_restarted", "restorable": True}
+        copy = {"seq": 40, "robot": {"server_starts": 5.0, "pc_on_s": 1000.0, "server_run_s": 500.0,
+                                     "pc_on_boot_base_s": 900.0}}
+        own = {"server_starts": 2.0, "pc_on_s": 50.0, "server_run_s": 40.0, "pc_on_boot_base_s": 30.0}
+        verified = {"chain": "verified", "restorable": False}
+        again = (422, {"error": "this store took a copy before"})
+
+        def judged(robot, ran_s):
+            after = {"head": {"kind": "restored", "seq": 41, "robot": robot}, "set_aside": [{"seq": 1}]}
+            return drill.judge_restored(waiting, 200, after, copy, 1, own, verified, again, 1, ran_s)
+
+        # The robot ran 20 s after its own row before the restore added the copy.
+        ran = {"server_starts": 7.0, "pc_on_s": 1070.2, "server_run_s": 560.2, "pc_on_boot_base_s": 1030.0}
+        self.assertEqual(judged(ran, 25.0), [])
+        self.assertTrue(judged(ran, 10.0))
+        self.assertTrue(judged({**ran, "pc_on_s": 1049.0}, 25.0))
+        self.assertTrue(judged({**ran, "server_starts": 8.0}, 25.0))
+        self.assertTrue(judged({**ran, "pc_on_boot_base_s": 1040.0}, 25.0))
+
     def test_a_restore_onto_a_clone_is_refused_and_writes_nothing(self):
         forked = {"chain": "mismatch", "mismatch_reason": "prev_hash", "restorable": False}
         refused = (422, {"error": "this store's chain began as the copy's did"})

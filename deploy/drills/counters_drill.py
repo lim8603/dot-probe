@@ -351,10 +351,15 @@ def judge_retried(again: tuple[int, object], rows_before: int, rows_after: int, 
 
 def judge_restored(waiting: dict, status: int, store_after: dict, copy: dict, fresh_rows: int,
                    own: dict[str, float], restored_view: dict, again: tuple[int, object],
-                   audit_rows: int) -> list[str]:
+                   audit_rows: int, ran_s: float = 0.0) -> list[str]:
     """A replaced controller restored: the Solution saw it waiting, the restored row
     goes on from the copy with the copy added to what the new controller counted,
-    its own reports set aside, the Solution verified it, and a second is refused."""
+    its own reports set aside, the Solution verified it, and a second is refused.
+
+    The robot adds the copy to what it has committed when the restore comes, which
+    is past its row `own` by up to the `ran_s` it ran since: a time counter lands
+    within that, every other counter exactly.
+    """
     failed = []
     if not (waiting.get("chain") == MISMATCH and waiting.get("mismatch_reason") == "chain_restarted"
             and waiting.get("restorable")):
@@ -375,8 +380,11 @@ def judge_restored(waiting: dict, status: int, store_after: dict, copy: dict, fr
             expect = own.get(item, 0) + copy["robot"].get("pc_on_s", 0)
         else:
             expect = own.get(item, 0) + value
-        if abs(values.get(item, 0) - expect) > 1e-6 * max(1.0, abs(expect)):
-            failed.append(f"{item} restored as {values.get(item)}, not {expect}")
+        slack = 1e-6 * max(1.0, abs(expect))
+        moves = ran_s if item.endswith("_s") and item != "pc_on_boot_base_s" else 0.0
+        if not expect - slack <= values.get(item, 0) <= expect + moves + slack:
+            within = f"within {moves:.1f} s of {expect}" if moves else str(expect)
+            failed.append(f"{item} restored as {values.get(item)}, not {within}")
     if restored_view.get("chain") != VERIFIED or restored_view.get("restorable"):
         failed.append(f"after the restore the Solution reads {restored_view.get('chain')} "
                       f"restorable {restored_view.get('restorable')}")
@@ -592,6 +600,9 @@ def run_restore(robot: Robot, token: str, admin: str) -> list[str]:
     fresh.start(fresh=True)
     time.sleep(COMMITTED_S)
     fresh.stop()
+    # Its own row below is the one its link coming up commits at this start: it
+    # runs on from there until the restore adds the copy to what it committed.
+    since = time.monotonic()
     fresh.on_link()
     waiting = wait_view(token, lambda v: bool(v.get("restorable")))
     keep("restore", "waiting", waiting)
@@ -600,12 +611,13 @@ def run_restore(robot: Robot, token: str, admin: str) -> list[str]:
     request_id = str(uuid4())
     status, answer = call("POST", f"/robot-instances/{C1_ID}/counters/restore", admin,
                           {"request_id": request_id})
+    ran_s = time.monotonic() - since
     after = store(fresh.data)
     keep("restore", "after-store", after)
     restored_view = wait_view(token, lambda v: v.get("chain") == VERIFIED)
     again = call("POST", f"/robot-instances/{C1_ID}/counters/restore", admin, {})
     failed = judge_restored(waiting, status, after, copy, fresh_rows, own, restored_view, again,
-                            audits(request_id))
+                            audits(request_id), ran_s)
     next_s, next_v = reported_now(fresh, token, "restore", "next")
     fresh.stop()
     robot.data = fresh.data
