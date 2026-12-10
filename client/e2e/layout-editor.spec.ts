@@ -9,7 +9,7 @@
  */
 import type { APIRequestContext, Page } from '@playwright/test';
 
-import { apiToken, selectTool, waitForNodeHitTestable } from './helpers';
+import { apiToken, clickMapUntil, selectTool, waitForNodeHitTestable } from './helpers';
 import { expect, forceDeletePath, test } from './fixtures';
 import { SEED } from './seed-data';
 
@@ -1264,14 +1264,7 @@ test('layout editor - a curved link draws along its curve, shows its length and 
 
   // On the curve: the link is picked and its card measures the curve.
   const middle = await worldToScreen(page, [200 + 200 * Math.SQRT1_2, 300 - 200 * Math.SQRT1_2]);
-  // Retries stay past OL's 250 ms double-click window: two clicks inside it zoom the map instead
-  // of selecting, and every later click then misses.
-  await expect
-    .poll(async () => {
-      await page.mouse.click(...middle);
-      return page.getByTestId('link-card').isVisible();
-    }, { intervals: [400, 600, 1000] })
-    .toBe(true);
+  await clickMapUntil(page, middle, () => page.getByTestId('link-card').isVisible());
   const linkCard = page.getByTestId('link-card');
   await expect(linkCard.getByTestId('link-curve-length')).toContainText('314.16 m');
   await expect(linkCard.getByTestId('link-curve-radius')).toContainText('200.00 m');
@@ -1344,14 +1337,7 @@ test('layout editor - a curved link re-pointed to another node follows it, by co
   await selectTool(page, '선택');
 
   const middle = await worldToScreen(page, [200 + 200 * Math.SQRT1_2, 300 - 200 * Math.SQRT1_2]);
-  // Retries stay past OL's 250 ms double-click window: two clicks inside it zoom the map instead
-  // of selecting, and every later click then misses.
-  await expect
-    .poll(async () => {
-      await page.mouse.click(...middle);
-      return page.getByTestId('link-card').isVisible();
-    }, { intervals: [400, 600, 1000] })
-    .toBe(true);
+  await clickMapUntil(page, middle, () => page.getByTestId('link-card').isVisible());
   const linkCard = page.getByTestId('link-card');
   await linkCard.getByRole('combobox', { name: '도착 노드' }).click();
   await page.getByRole('option', { name: 'C', exact: true }).click();
@@ -1412,14 +1398,7 @@ test('layout editor - a free curve is bent by dragging a control point, both way
 
   // The two lanes are drawn 5 px either side of the centre line; the click lands on the lower one, A → B.
   const onLink = await worldToScreen(page, [300, 300]);
-  // Retries stay past OL's 250 ms double-click window: two clicks inside it zoom the map instead
-  // of selecting, and every later click then misses.
-  await expect
-    .poll(async () => {
-      await page.mouse.click(onLink[0], onLink[1] + 5);
-      return page.getByText('선택: 링크 "A → B"').isVisible();
-    }, { intervals: [400, 600, 1000] })
-    .toBe(true);
+  await clickMapUntil(page, [onLink[0], onLink[1] + 5], () => page.getByText('선택: 링크 "A → B"').isVisible());
   const linkCard = page.getByTestId('link-card');
   await linkCard.getByTestId('link-free').click();
   await expect(linkCard.getByTestId('link-curve-radius')).toContainText('굽지 않음');
@@ -1505,14 +1484,7 @@ test('layout editor - a corner is rounded and a lane change becomes an S, and th
   // Curve the lane change Q → R from its card.
   const onQR = await worldToScreen(page, [200, 310]);
   await page.waitForTimeout(400);
-  // Retries stay past OL's 250 ms double-click window: two clicks inside it zoom the map instead
-  // of selecting, and every later click then misses.
-  await expect
-    .poll(async () => {
-      await page.mouse.click(...onQR);
-      return page.getByText('선택: 링크 "Q → R"').isVisible();
-    }, { intervals: [400, 600, 1000] })
-    .toBe(true);
+  await clickMapUntil(page, onQR, () => page.getByText('선택: 링크 "Q → R"').isVisible());
   await expect(linkCard.getByTestId('link-join')).toBeEnabled();
   await linkCard.getByTestId('link-join').click();
   await expect(linkCard.getByTestId('link-curve-length')).toBeVisible();

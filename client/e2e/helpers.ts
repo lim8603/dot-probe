@@ -187,3 +187,25 @@ export async function waitForNodeHitTestable(page: Page, screen: [number, number
     )
     .toBe(true);
 }
+
+/**
+ * Clicks a map point until `shown` holds, looking before each click rather than after it.
+ *
+ * OpenLayers reports a click 250 ms late, once it is sure no second click makes a double click.
+ * Clicking first and looking after leaves the last click pending while an earlier one has already
+ * selected: it lands a moment later, and if the test has changed the map meanwhile (a link
+ * re-pointed elsewhere), on nothing, which clears the selection. Looking first sends no click once
+ * the goal holds. The retries stay past the 250 ms window, inside which two clicks zoom the map.
+ */
+export async function clickMapUntil(page: Page, screen: [number, number], shown: () => Promise<boolean>): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        if (await shown()) return true;
+        await page.mouse.click(screen[0], screen[1]);
+        return false;
+      },
+      { intervals: [400, 600, 1000] },
+    )
+    .toBe(true);
+}
