@@ -297,9 +297,12 @@ test('a person’s language opens with them: after a reload and on the next sign
     await page.getByRole('menuitem', { name: 'English' }).click();
     await saved;
     await expect(page.getByRole('button', { name: /^Language/ })).toHaveText('EN');
+    // The page says which language it is in, for a screen reader and the Korean line-break rule.
+    await expect(page.locator('html')).toHaveAttribute('lang', 'en');
 
     await page.reload();
     await expect(page.getByRole('button', { name: /^Language/ })).toHaveText('EN');
+    await expect(page.locator('html')).toHaveAttribute('lang', 'en');
 
     // A new device: no saved session, so the sign-in page is Korean until the account says otherwise.
     await page.evaluate(() => localStorage.clear());

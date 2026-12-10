@@ -461,6 +461,9 @@ function surfaces(): Theme['components'] {
   return {
     MuiCssBaseline: {
       styleOverrides: (theme) => ({
+        // Korean wraps between words, not inside one; a word longer than its line (a serial, an
+        // address) still breaks rather than overflow. Chinese has no spaces, so it keeps the default.
+        'body:lang(ko)': { wordBreak: 'keep-all', overflowWrap: 'break-word' },
         // Chrome paints autofilled inputs with its own blue; repaint with the paper colour so the outlined
         // label stays legible (it appears with saved credentials).
         'input:-webkit-autofill, input:-webkit-autofill:hover, input:-webkit-autofill:focus, input:-webkit-autofill:active':

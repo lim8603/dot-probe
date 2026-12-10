@@ -301,8 +301,7 @@ function RoleSelect({
         );
       })}
       {anyLocked && (
-        // Korean breaks between words, not inside one, in the narrow list.
-        <ListSubheader data-role-lock-note sx={{ lineHeight: 1.5, py: 1, fontSize: fs.help, whiteSpace: 'normal', wordBreak: 'keep-all', maxWidth: 320 }}>
+        <ListSubheader data-role-lock-note sx={{ lineHeight: 1.5, py: 1, fontSize: fs.help, whiteSpace: 'normal', maxWidth: 320 }}>
           {t('users.form.roleLockNote', { role: selfRoleLabel })}
         </ListSubheader>
       )}
