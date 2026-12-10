@@ -325,3 +325,14 @@ message SetBaseline {}
 **Pulse 몫 · Forge 몫** — Pulse = proto 잎(위 셋 + `REFUSED` + 본문 칸 7) · 포트(`CountersCommand::ReplacePart` · `SetBaseline` · `CountersAnswer::Refused`) · 저장소 포트 메서드 · SQLite(표 · 트랜잭션) · conduit 어댑터 셋 · 로봇 처리기와 기록기 경로 · 시험. Forge = 관제 중계 · Solution API · 감사 · `judge` 갱신(`request_id` · `REFUSED`) · `fleet.proto` 칸 7. `servers/fleet/src/fleet_core/` 는 건드리지 않는다.
 
 **Forge 에게 묻는 것 — 하나**: (e) ① 「교체 직전 보고 행」을 만들면 교체 명령의 답이 행 둘(보고 + 교체)이 될 수 있다. 권고 = 그대로 둘을 싣는다 — 옛 부품이 마지막까지 센 양이 사슬에 남는 유일한 길이고, `judge` 를 바꾸지 않는다. 대안 = 교체 행 본문에 「은퇴한 부품」 칸을 더해 한 행으로 끝내는 것인데, 계약 칸 하나와 `judge` 규칙 하나가 늘어 권하지 않는다.
+
+**Forge 확인 (#548)** — 초안 그대로. 조건 = 시리얼 거절은 **두 시리얼이 모두 있고 같을 때만** · 시험 「시리얼 없이 두 번 교체 = 둘 다 DONE」.
+
+**로봇 쪽 구현 (Pulse #550 · `pulse/task207-s10-robot-parts`)** — 초안과 달라진 것과 정한 것만 적는다.
+- 쓰기 명령 = `CounterBook::write(request_id, ChainWrite)` → 기록기 태스크의 차례(`Turn::Write`)에서 수행 · 표본 → (같은 `request_id` 면 `command_rows` 로 곧바로 DONE) → 거절 검사 → 커밋 → (교체만) 바뀐 값이 있으면 보고 행 → 저장소에서 커밋된 값을 읽어(`load_counters`) 본문 → `replace_part` · `set_baseline` → 머리 갱신. 답의 행 = 그 명령이 만든 행 전부(보고 + 교체 또는 기준점 하나).
+- 교체 뒤 장부는 그 부품 값을 0 · 시리얼을 새 것으로 바꾸되 **「바뀜」으로 표시하지 않는다** — 저장소가 이미 새 부품을 0 으로 들고 있어, 표시하면 다음 교체 앞에 아무 말도 없는 0 보고 행이 하나 더 생긴다(시험 「시리얼 없이 두 번 교체」가 잡았다). 기준점 · 교체 행이 커밋된 값을 모두 싣으므로 그 커밋은 다시 보고하지 않는다.
+- 세는 부품 목록 = `Sampler::with_parts` 가 장부에 알린다(브레이크 · 접촉기 이름). 거절 = 빈 이름 · 세지 않는 이름 · 두 시리얼이 모두 있고 같음.
+- 기능 이름 = 사슬 저장소가 있는 로봇은 셋 모두(`chain_after` · `replace_part` · `set_baseline`) 싣는다. conduit 의 대역 로봇(메모리 사슬)은 쓰기를 하지 않아 `UNSUPPORTED`.
+- 포트 `CountersAnswer::Refused` 를 더해 관제 `servers/fleet/src/serve.rs` 의 match 에 한 갈래를 넣었다(`Refused` → `RobotCountersOutcome::Failed` · 안전한 쪽) — `fleet.proto` 에 `REFUSED` 를 더할 때 Forge 가 바꾼다.
+- 시험 = 로봇 카운터 5(교체 행 둘 · 새 부품 0 에서 · 다음 커밋이 옛 값을 되살리지 않음 · 같은 id 한 번 · 시리얼 없이 두 번 · 거절 셋 · 기준점 = 커밋된 값) · 링크 왕복 1(교체 · 거절 · 기준점 · 기능 셋) · conduit 2(명령 왕복 넷 · 대역 로봇 · `REFUSED` 읽기). 빨간 것 확인 = 기록기 통로를 잇기 전 5 실패.
+- 관제 시험 `the_counters_body_reads_the_same_in_both_contracts`(두 계약의 `CountersBody` 바이트가 같다)는 `request_id` 를 비워 둔다(TODO) — `fleet.proto` 에 칸 7 을 더할 때 값을 채워 두 계약이 그 칸까지 같은지 보게 한다(Forge 몫). 관제는 행 본문을 바이트 그대로 나르므로 그 전에도 칸 7 은 Solution 까지 간다 · Solution 이 그 칸을 읽는 것은 칸을 더한 뒤.

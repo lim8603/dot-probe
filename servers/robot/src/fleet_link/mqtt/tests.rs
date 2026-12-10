@@ -2629,7 +2629,9 @@ fn announced_features(hearing: &mpsc::Receiver<(String, Vec<u8>)>, robot_id: Uui
 /// A robot that keeps its counters' report chain says so in its announcement and
 /// hands the rows after a number it is asked for, oldest first and as stored,
 /// holding back past the asked limit; a command it does not know it answers as
-/// unsupported. See ADR-091.
+/// unsupported. It carries out a part replacement and a baseline over the link,
+/// answering with the rows they made, and refuses a part it does not count.
+/// See ADR-091.
 #[test]
 fn a_robot_keeping_a_report_chain_answers_for_a_gap_in_it() {
     let port = broker();
@@ -2691,10 +2693,17 @@ fn a_robot_keeping_a_report_chain_answers_for_a_gap_in_it() {
             ..Keeps::default()
         },
     );
-    assert_eq!(
-        announced_features(&hearing, robot_id),
-        [probe_fleet_interface::handover::features::COUNTERS_CHAIN_AFTER]
-    );
+    {
+        use probe_fleet_interface::handover::features;
+        assert_eq!(
+            announced_features(&hearing, robot_id),
+            [
+                features::COUNTERS_CHAIN_AFTER,
+                features::COUNTERS_REPLACE_PART,
+                features::COUNTERS_SET_BASELINE,
+            ]
+        );
+    }
 
     let fleet = fleet_client(&runtime, port);
     let reply = ask_counters(
@@ -2727,8 +2736,58 @@ fn a_robot_keeping_a_report_chain_answers_for_a_gap_in_it() {
     assert_eq!(reply.outcome(), pb::CountersOutcome::Unsupported);
     assert!(reply.rows.is_empty());
 
+    writes_over_the_link(&runtime, &fleet, &hearing, robot_id, &book);
+
     runtime.block_on(writer.join());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Has the robot replace a part it counts, refuse one it does not, and set a
+/// baseline, each over the link: the replacement and the baseline are answered
+/// with the one row each made after the chain's first three.
+fn writes_over_the_link(
+    runtime: &tokio::runtime::Runtime,
+    fleet: &rumqttc::AsyncClient,
+    hearing: &mpsc::Receiver<(String, Vec<u8>)>,
+    robot_id: Uuid,
+    book: &CounterBook,
+) {
+    book.count_parts(["brake".to_owned()]);
+    let replace = |name: &str| {
+        Some(pb::counters_command::Command::ReplacePart(
+            pb::ReplacePart {
+                name: name.to_owned(),
+                serial: Some("B2".into()),
+            },
+        ))
+    };
+    let reply = ask_counters(runtime, fleet, hearing, robot_id, replace("brake"));
+    assert_eq!(
+        reply.outcome(),
+        pb::CountersOutcome::Done,
+        "{}",
+        reply.reason
+    );
+    let kinds: Vec<_> = reply.rows.iter().map(pb::CounterChainRow::kind).collect();
+    assert_eq!(kinds, [pb::CounterRowKind::PartReplaced]);
+    assert_eq!(reply.rows[0].seq, 4);
+
+    let reply = ask_counters(runtime, fleet, hearing, robot_id, replace("wheel"));
+    assert_eq!(reply.outcome(), pb::CountersOutcome::Refused);
+    assert!(reply.reason.contains("wheel"), "{}", reply.reason);
+
+    let baseline = Some(pb::counters_command::Command::SetBaseline(
+        pb::SetBaseline {},
+    ));
+    let reply = ask_counters(runtime, fleet, hearing, robot_id, baseline);
+    assert_eq!(
+        reply.outcome(),
+        pb::CountersOutcome::Done,
+        "{}",
+        reply.reason
+    );
+    let kinds: Vec<_> = reply.rows.iter().map(pb::CounterChainRow::kind).collect();
+    assert_eq!(kinds, [pb::CounterRowKind::Baseline]);
 }
 
 /// A robot that keeps no counters announces no counters feature, and a command

@@ -119,10 +119,17 @@ impl Sampler {
         sampler
     }
 
-    /// Counts the cycles of `parts` under their keys from now on. Called before the
-    /// first sample, as it is the first reading whose cycles were already added.
+    /// Counts the cycles of `parts` under their keys from now on, and tells the book
+    /// they are the parts a replacement may name. Called before the first sample,
+    /// as it is the first reading whose cycles were already added.
     #[must_use]
     pub fn with_parts(mut self, parts: Parts) -> Self {
+        self.book.count_parts(
+            [&parts.brake, &parts.contactor]
+                .into_iter()
+                .flatten()
+                .map(|part| part.name.clone()),
+        );
         self.parts = parts;
         let start = Reading {
             brake_engagements: 0,

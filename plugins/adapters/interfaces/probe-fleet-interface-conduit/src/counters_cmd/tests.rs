@@ -28,11 +28,33 @@ fn seqs(answer: &CountersAnswer) -> (Vec<u64>, bool) {
 
 #[test]
 fn a_command_survives_the_wire() {
-    let command = CountersCommand::ChainAfter { seq: 41, limit: 7 };
-    let msg = counters_command_to_pb("r-1", &command);
-    let wire = pb::CountersCommand::decode(msg.encode_to_vec().as_slice()).unwrap();
-    assert_eq!(wire.request_id, "r-1");
-    assert_eq!(counters_command_from_pb(&wire), Some(command));
+    let commands = [
+        CountersCommand::ChainAfter { seq: 41, limit: 7 },
+        CountersCommand::ReplacePart {
+            name: "brake".to_owned(),
+            serial: Some("B2".to_owned()),
+        },
+        CountersCommand::ReplacePart {
+            name: "brake".to_owned(),
+            serial: None,
+        },
+        CountersCommand::SetBaseline,
+    ];
+    for command in commands {
+        let msg = counters_command_to_pb("r-1", &command);
+        let wire = pb::CountersCommand::decode(msg.encode_to_vec().as_slice()).unwrap();
+        assert_eq!(wire.request_id, "r-1");
+        assert_eq!(counters_command_from_pb(&wire), Some(command));
+    }
+}
+
+/// A stand-in robot keeps its chain in memory and writes no rows to it, so it
+/// answers a command that writes as unsupported.
+#[test]
+fn a_stand_in_robot_does_not_carry_commands_that_write() {
+    let baseline = counters_command_to_pb("r-3", &CountersCommand::SetBaseline);
+    let reply = answer_from_rows(&baseline, Some(&chain(3)));
+    assert_eq!(reply.outcome(), pb::CountersOutcome::Unsupported);
 }
 
 /// A command this build does not know reads as none, which the robot answers as
@@ -72,6 +94,10 @@ fn a_reply_reads_by_its_outcome() {
     assert_eq!(
         counters_answer_from_pb(robot, &failed_reply("r".to_owned(), "disk")),
         CountersAnswer::Failed("disk".to_owned())
+    );
+    assert_eq!(
+        counters_answer_from_pb(robot, &refused_reply("r".to_owned(), "wheel")),
+        CountersAnswer::Refused("wheel".to_owned())
     );
     // A reply that says nothing, or what this build cannot read, did nothing.
     for outcome in [0, 99] {

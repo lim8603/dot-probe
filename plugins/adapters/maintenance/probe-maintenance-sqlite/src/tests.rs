@@ -627,7 +627,11 @@ async fn a_store_of_the_second_schema_takes_the_boot_record_and_stays_readable_b
     assert!(close(value(&stored.robot, "server_starts"), 7.0));
     assert_eq!(stored.pc_boot, None);
     drop(store);
-    assert_eq!(schema_marks(&db.path()), (SCHEMA_VERSION, 1), "schema 2 still reads it");
+    assert_eq!(
+        schema_marks(&db.path()),
+        (SCHEMA_VERSION, 1),
+        "schema 2 still reads it"
+    );
 }
 
 /// A store a build before the commands' request ids wrote takes the table, holds

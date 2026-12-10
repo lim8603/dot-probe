@@ -16,8 +16,8 @@ use std::time::Duration;
 
 use probe_fleet_interface_conduit::pb;
 use probe_recording::{
-    ChainHead, ChainLink, ChainRow, ChargeRecord, CounterSnapshot, CounterValue, MaintenanceError,
-    MaintenanceStore, PartCounters, PartKey, PcBoot, StoredCounters,
+    ChainCommand, ChainHead, ChainLink, ChainRow, ChargeRecord, CounterSnapshot, CounterValue,
+    MaintenanceError, MaintenanceStore, PartCounters, PartKey, PcBoot, StoredCounters,
 };
 use prost::Message as _;
 
@@ -248,6 +248,41 @@ impl std::fmt::Debug for ChainStore {
     }
 }
 
+/// A command that writes a row to the report chain, carried out by the writer
+/// between its commits so a count never lands on the wrong side of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChainWrite {
+    /// The part counted under `name` was replaced, by one of `serial` when known.
+    ReplacePart {
+        name: String,
+        serial: Option<String>,
+    },
+    /// The committed values become the baseline.
+    SetBaseline,
+}
+
+/// How the writer answered a [`ChainWrite`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WriteAnswer {
+    /// Carried out, or carried out before under the same request id: the rows the
+    /// command made, oldest first.
+    Done(Vec<ChainRow>),
+    /// It cannot be carried out as given, and never will.
+    Refused(String),
+    /// The store failed; the same command may succeed later.
+    Failed(String),
+    /// The robot keeps no chain to write it to.
+    Unsupported(String),
+}
+
+/// A [`ChainWrite`] on its way to the writer, with where its answer goes.
+#[derive(Debug)]
+struct WriteJob {
+    request_id: String,
+    write: ChainWrite,
+    answer: tokio::sync::oneshot::Sender<WriteAnswer>,
+}
+
 /// The lifetime counters of one run. See the module documentation.
 #[derive(Debug, Default)]
 pub struct CounterBook {
@@ -263,6 +298,10 @@ pub struct CounterBook {
     report_asked: tokio::sync::Notify,
     /// Where the report chain is kept, once a writer reports the book.
     chain: OnceLock<ChainStore>,
+    /// Where commands that write to the chain go, once a writer reports the book.
+    writes: OnceLock<tokio::sync::mpsc::Sender<WriteJob>>,
+    /// The names of the parts this run counts: a replacement names one of them.
+    counted_parts: Mutex<Vec<String>>,
 }
 
 impl CounterBook {
@@ -321,6 +360,81 @@ impl CounterBook {
     #[must_use]
     pub fn chain(&self) -> Option<Arc<dyn MaintenanceStore>> {
         self.chain.get().map(|store| Arc::clone(&store.0))
+    }
+
+    /// Has the writer carry `write` out as `request_id` and answers how it went. A
+    /// request id carried out before is answered with the rows it made then, and
+    /// nothing is written again.
+    pub async fn write(&self, request_id: String, write: ChainWrite) -> WriteAnswer {
+        let Some(writes) = self.writes.get() else {
+            return WriteAnswer::Unsupported("this robot reports no counters chain".into());
+        };
+        let (answer, heard) = tokio::sync::oneshot::channel();
+        let job = WriteJob {
+            request_id,
+            write,
+            answer,
+        };
+        if writes.send(job).await.is_err() {
+            return WriteAnswer::Failed("the counters writer has stopped".into());
+        }
+        heard.await.unwrap_or_else(|_| {
+            WriteAnswer::Failed("the counters writer stopped before it answered".into())
+        })
+    }
+
+    /// Records the names of the parts this run counts, the only ones a
+    /// replacement may name.
+    pub fn count_parts(&self, names: impl IntoIterator<Item = String>) {
+        *self
+            .counted_parts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = names.into_iter().collect();
+    }
+
+    /// Why replacing the part `name` with one of `serial` cannot be carried out:
+    /// no part of that name is counted, or the new serial is the one fitted
+    /// already. Two serials compare only when both are known: a part fitted again
+    /// without one is a replacement all the same.
+    fn refuse_replacement(&self, name: &str, serial: Option<&str>) -> Option<String> {
+        if name.is_empty() {
+            return Some("a replacement names the part it replaces".into());
+        }
+        let counted = self
+            .counted_parts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if !counted.iter().any(|n| n == name) {
+            return Some(format!(
+                "this robot counts no part named {name:?}; it counts {counted:?}"
+            ));
+        }
+        let fitted = self
+            .lock()
+            .parts
+            .iter()
+            .find(|p| p.part.name == name)
+            .and_then(|p| p.part.serial.clone());
+        match (fitted, serial) {
+            (Some(fitted), Some(new)) if fitted == new => Some(format!(
+                "the part fitted under {name:?} has serial {new:?} already"
+            )),
+            _ => None,
+        }
+    }
+
+    /// The part `name` was replaced by one of `serial`: it counts from zero. The
+    /// book is left unchanged otherwise: the store holds the new part at zero
+    /// already, and marking it changed would report a row that says nothing new.
+    fn part_replaced(&self, name: &str, serial: Option<String>) {
+        let mut book = self.lock();
+        if let Some(part) = book.parts.iter_mut().find(|p| p.part.name == name) {
+            part.part.serial = serial;
+            for value in &mut part.values {
+                value.value = 0.0;
+            }
+        }
     }
 
     /// Nothing from the store had been reported when this run began: the only kind
@@ -546,6 +660,140 @@ enum Turn {
     Commit,
     Stop,
     Report,
+    Write(WriteJob),
+}
+
+/// How many commands that write may wait for the writer. The fleet link carries
+/// out one counters command at a time, so one waits at most; the rest is room.
+const WRITES_WAITING: usize = 4;
+
+/// The next command that writes, or never on a writer that reports nothing.
+async fn next_write(
+    writes: &mut Option<tokio::sync::mpsc::Receiver<WriteJob>>,
+) -> Option<WriteJob> {
+    match writes {
+        Some(writes) => writes.recv().await,
+        None => std::future::pending().await,
+    }
+}
+
+/// Carries `job` out on the writer's turn, between its commits. A request id
+/// carried out before is answered with the rows it made. Otherwise the book is
+/// committed first, so the row is written over everything counted until now;
+/// a replacement also reports first what the old part counted since the last
+/// report, the only row its last count is kept in. See ADR-091.
+async fn carry_out(
+    job: &WriteJob,
+    reporter: Option<&mut Reporter>,
+    store: &dyn MaintenanceStore,
+    book: &CounterBook,
+    // Taken as `&mut`, which is `Send` with the callback, where `&` would need it
+    // `Sync` across the awaits.
+    failed: &mut (impl Fn(bool) + Send),
+) -> WriteAnswer {
+    let Some(reporter) = reporter.filter(|r| !r.off) else {
+        return WriteAnswer::Unsupported("this robot's store keeps no report chain".into());
+    };
+    match store.command_rows(&job.request_id).await {
+        Ok(rows) if !rows.is_empty() => return WriteAnswer::Done(rows),
+        Ok(_) => {}
+        Err(MaintenanceError::Unsupported) => {
+            return WriteAnswer::Unsupported("this robot's store writes no commands".into());
+        }
+        Err(e) => return WriteAnswer::Failed(e.to_string()),
+    }
+    if let ChainWrite::ReplacePart { name, serial } = &job.write
+        && let Some(why) = book.refuse_replacement(name, serial.as_deref())
+    {
+        return WriteAnswer::Refused(why);
+    }
+    if let Some(ok) = commit(store, book).await {
+        failed(!ok);
+        if !ok {
+            return WriteAnswer::Failed("committing the counters failed".into());
+        }
+    }
+    let mut made = Vec::new();
+    if let ChainWrite::ReplacePart { .. } = &job.write {
+        match report(Some(&mut *reporter), store, book, true).await {
+            Some(true) => made.extend(book.head.0.borrow().clone()),
+            Some(false) => {
+                failed(true);
+                return WriteAnswer::Failed("reporting the old part's count failed".into());
+            }
+            None => {}
+        }
+    }
+    let stored = match store.load_counters().await {
+        Ok(stored) => stored.counters,
+        Err(e) => return WriteAnswer::Failed(e.to_string()),
+    };
+    let at_ms = wall_ms();
+    let mut command = ChainCommand::new(job.request_id.clone(), at_ms);
+    if let Some(first) = made.first() {
+        command = command.since(first.seq);
+    }
+    let robot_id = reporter.to.robot_id;
+    let request_id = job.request_id.clone();
+    let written = match &job.write {
+        ChainWrite::ReplacePart { name, serial } => {
+            let snapshot = replaced(stored, name, serial.clone(), at_ms);
+            let body = Box::new(move |link: ChainLink| {
+                command_body(robot_id, link, &snapshot, request_id)
+            });
+            store
+                .replace_part(name, serial.clone(), &command, body)
+                .await
+        }
+        ChainWrite::SetBaseline => {
+            let snapshot = CounterSnapshot::new(stored.robot, stored.parts, at_ms);
+            let body = Box::new(move |link: ChainLink| {
+                command_body(robot_id, link, &snapshot, request_id)
+            });
+            store.set_baseline(&command, body).await
+        }
+    };
+    let row = match written {
+        Ok(row) => row,
+        Err(MaintenanceError::Unsupported) => {
+            return WriteAnswer::Unsupported("this robot's store writes no commands".into());
+        }
+        Err(e) => {
+            failed(true);
+            return WriteAnswer::Failed(e.to_string());
+        }
+    };
+    if let ChainWrite::ReplacePart { name, serial } = &job.write {
+        book.part_replaced(name, serial.clone());
+    }
+    // The row carries every committed value: reporting them again would add a
+    // row that says nothing new.
+    reporter.reported = Some(book.committed().commits);
+    book.head.0.send_replace(Some(row.clone()));
+    made.push(row);
+    WriteAnswer::Done(made)
+}
+
+/// `stored` with the part `name` replaced at `at_ms` by one of `serial`: the same
+/// items at zero, the other values as they are.
+fn replaced(
+    stored: CounterSnapshot,
+    name: &str,
+    serial: Option<String>,
+    at_ms: u64,
+) -> CounterSnapshot {
+    let mut parts = stored.parts;
+    let zeroed = |values: &[CounterValue]| {
+        values
+            .iter()
+            .map(|v| CounterValue::new(v.item.clone(), 0.0, v.unit.clone(), v.source.clone()))
+            .collect()
+    };
+    match parts.iter_mut().find(|p| p.part.name == name) {
+        Some(part) => *part = PartCounters::new(PartKey::new(name, serial), zeroed(&part.values)),
+        None => parts.push(PartCounters::new(PartKey::new(name, serial), Vec::new())),
+    }
+    CounterSnapshot::new(stored.robot, parts, at_ms)
 }
 
 /// [`spawn`], reporting too as `reporting` says when it says: after a commit, when
@@ -560,14 +808,18 @@ pub fn spawn_reporting(
     store: Arc<dyn MaintenanceStore>,
     book: Arc<CounterBook>,
     (interval, reporting): (Duration, Option<Reporting>),
-    failed: impl Fn(bool) + Send + 'static,
+    mut failed: impl Fn(bool) + Send + 'static,
     mut sample: impl FnMut() + Send + 'static,
 ) -> CounterWriterHandle {
     let (stop, mut stopped) = tokio::sync::watch::channel(false);
+    let mut writes = None;
     if reporting.is_some() {
         // Set before the writer task starts, so a fleet link started after this
         // call already announces that it answers for the chain.
         let _ = book.chain.set(ChainStore(Arc::clone(&store)));
+        let (sender, receiver) = tokio::sync::mpsc::channel(WRITES_WAITING);
+        let _ = book.writes.set(sender);
+        writes = Some(receiver);
     }
     let kept = Arc::clone(&book);
     let join = tokio::spawn(async move {
@@ -585,6 +837,20 @@ pub fn spawn_reporting(
                 _ = sampler.tick() => Turn::Sample,
                 _ = stopped.wait_for(|s| *s) => Turn::Stop,
                 () = book.report_asked.notified(), if reporter.is_some() => Turn::Report,
+                Some(job) = next_write(&mut writes) => Turn::Write(job),
+            };
+            let turn = match turn {
+                Turn::Write(job) => {
+                    // The sample first: what the old part counted to the end is
+                    // counted to it, not to the new one.
+                    sample();
+                    let answer =
+                        carry_out(&job, reporter.as_mut(), store.as_ref(), &book, &mut failed)
+                            .await;
+                    let _ = job.answer.send(answer);
+                    continue;
+                }
+                turn => turn,
             };
             if let Turn::Report = turn {
                 if let Some(ok) = report(reporter.as_mut(), store.as_ref(), &book, true).await {
@@ -704,6 +970,16 @@ async fn report(
 /// bytes the hash covers and the fleet keeps as they came. See ADR-091.
 #[must_use]
 pub fn body(robot_id: uuid::Uuid, link: ChainLink, snapshot: &CounterSnapshot) -> Vec<u8> {
+    command_body(robot_id, link, snapshot, String::new())
+}
+
+/// [`body`], for a row the command `request_id` writes.
+fn command_body(
+    robot_id: uuid::Uuid,
+    link: ChainLink,
+    snapshot: &CounterSnapshot,
+    request_id: String,
+) -> Vec<u8> {
     let values = |values: &[CounterValue]| {
         values
             .iter()
@@ -730,6 +1006,7 @@ pub fn body(robot_id: uuid::Uuid, link: ChainLink, snapshot: &CounterSnapshot) -
                 values: values(&p.values),
             })
             .collect(),
+        request_id,
     }
     .encode_to_vec()
 }
@@ -1195,5 +1472,194 @@ mod tests {
         writer.join().await;
         assert_eq!(book.head_seq(), None);
         assert!(!failures.lock().unwrap().contains(&true), "{failures:?}");
+    }
+
+    /// A writer reporting to a fresh store in its own directory, which
+    /// counts a brake fitted with serial `A1`, ten engagements committed and
+    /// reported as the first row.
+    async fn brake_writer() -> (
+        std::path::PathBuf,
+        probe_maintenance_sqlite::SqliteStore,
+        Arc<CounterBook>,
+        CounterWriterHandle,
+    ) {
+        let dir = std::env::temp_dir().join(format!("probe-counters-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = probe_maintenance_sqlite::SqliteStore::open(dir.join("robot.sqlite")).unwrap();
+        let book = Arc::new(CounterBook::default());
+        book.count_parts(["brake".to_owned()]);
+        book.add_part(
+            &PartKey::new("brake", Some("A1".into())),
+            part_items::BRAKE_ENGAGEMENTS,
+            10.0,
+        );
+        let writer = spawn_reporting(
+            Arc::new(store.clone()),
+            Arc::clone(&book),
+            (
+                Duration::from_hours(1),
+                Some(Reporting {
+                    robot_id: uuid::Uuid::new_v4(),
+                    every: Duration::from_hours(1),
+                }),
+            ),
+            |_| {},
+            || {},
+        );
+        until_rows(&store, 1).await;
+        (dir, store, book, writer)
+    }
+
+    fn decoded(row: &ChainRow) -> pb::CountersBody {
+        pb::CountersBody::decode(row.body.as_slice()).unwrap()
+    }
+
+    /// The brake's serial and engagements in `body`.
+    fn brake_in(body: &pb::CountersBody) -> (Option<String>, f64) {
+        let brake = body.parts.iter().find(|p| p.name == "brake").unwrap();
+        let value = brake
+            .values
+            .iter()
+            .find(|v| v.item == part_items::BRAKE_ENGAGEMENTS.name)
+            .map_or(f64::NAN, |v| v.value);
+        (brake.serial.clone(), value)
+    }
+
+    fn replace(serial: Option<&str>) -> ChainWrite {
+        ChainWrite::ReplacePart {
+            name: "brake".into(),
+            serial: serial.map(str::to_owned),
+        }
+    }
+
+    /// A replacement first reports what the old part counted since the last
+    /// report, then writes its row with the new part at zero; the new part counts
+    /// on from zero, and no later commit brings the old part's count back.
+    #[tokio::test]
+    async fn a_replacement_reports_the_old_part_to_the_end_and_counts_the_new_one_from_zero() {
+        let (dir, store, book, writer) = brake_writer().await;
+        let sampled = PartKey::new("brake", None);
+        book.add_part(&sampled, part_items::BRAKE_ENGAGEMENTS, 5.0);
+
+        let WriteAnswer::Done(made) = book.write("r1".into(), replace(Some("B2"))).await else {
+            panic!("not done");
+        };
+        let kinds: Vec<_> = made.iter().map(|r| r.kind.as_str()).collect();
+        assert_eq!(kinds, ["report", "part_replaced"]);
+        assert_eq!(brake_in(&decoded(&made[0])), (Some("A1".into()), 15.0));
+        let replaced = decoded(&made[1]);
+        assert_eq!(brake_in(&replaced), (Some("B2".into()), 0.0));
+        assert_eq!(replaced.request_id, "r1");
+        assert_eq!(
+            decoded(&made[0]).request_id,
+            "",
+            "a report row names no command"
+        );
+        assert_eq!(book.head_seq(), Some(made[1].seq));
+        assert!(close(
+            book.part_value(&sampled, part_items::BRAKE_ENGAGEMENTS),
+            0.0
+        ));
+
+        book.add_part(&sampled, part_items::BRAKE_ENGAGEMENTS, 2.0);
+        writer.join().await;
+        let chain = rows(&store).await;
+        assert_eq!(chain.len(), 4, "reported as it stopped");
+        assert_eq!(brake_in(&decoded(&chain[3])), (Some("B2".into()), 2.0));
+        let stored = store.load_counters().await.unwrap();
+        let brake = stored
+            .counters
+            .parts
+            .iter()
+            .find(|p| p.part.name == "brake")
+            .unwrap();
+        assert_eq!(brake.part.serial.as_deref(), Some("B2"));
+        assert!(close(brake.values[0].value, 2.0), "{brake:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A replacement with nothing counted since the last report makes one row.
+    /// The same request id sent again is answered with the rows it made, and none
+    /// is written again.
+    #[tokio::test]
+    async fn the_same_command_is_carried_out_once() {
+        let (dir, store, book, writer) = brake_writer().await;
+        let first = book.write("r1".into(), replace(Some("B2"))).await;
+        let WriteAnswer::Done(made) = &first else {
+            panic!("{first:?}");
+        };
+        assert_eq!(made.len(), 1, "nothing to report first");
+        assert_eq!(book.write("r1".into(), replace(Some("B2"))).await, first);
+        assert_eq!(rows(&store).await.len(), 2);
+        writer.join().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A part replaced twice without a serial known is replaced twice: without two
+    /// serials there is nothing to tell the parts apart by.
+    #[tokio::test]
+    async fn two_replacements_without_a_serial_are_both_carried_out() {
+        let (dir, store, book, writer) = brake_writer().await;
+        for id in ["r1", "r2"] {
+            let answer = book.write(id.into(), replace(None)).await;
+            assert!(matches!(answer, WriteAnswer::Done(_)), "{id}: {answer:?}");
+        }
+        assert_eq!(rows(&store).await.len(), 3);
+        writer.join().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A replacement naming a part the robot does not count, or none, or the
+    /// serial of the part fitted, is refused, and nothing is written.
+    #[tokio::test]
+    async fn a_replacement_that_cannot_be_is_refused() {
+        let (dir, store, book, writer) = brake_writer().await;
+        let wrong = [
+            ChainWrite::ReplacePart {
+                name: "wheel".into(),
+                serial: None,
+            },
+            ChainWrite::ReplacePart {
+                name: String::new(),
+                serial: None,
+            },
+            replace(Some("A1")),
+        ];
+        for (i, write) in wrong.into_iter().enumerate() {
+            let answer = book.write(format!("r{i}"), write).await;
+            assert!(matches!(answer, WriteAnswer::Refused(_)), "{i}: {answer:?}");
+        }
+        assert_eq!(rows(&store).await.len(), 1);
+        writer.join().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A baseline is one row over the values committed as it is carried out,
+    /// what was counted since the last commit included.
+    #[tokio::test]
+    async fn a_baseline_carries_the_values_committed_as_it_is_set() {
+        let (dir, store, book, writer) = brake_writer().await;
+        book.add(items::SERVER_STARTS, 3.0);
+        let WriteAnswer::Done(made) = book.write("b1".into(), ChainWrite::SetBaseline).await else {
+            panic!("not done");
+        };
+        assert_eq!(made.len(), 1);
+        assert_eq!(made[0].kind, "baseline");
+        let body = decoded(&made[0]);
+        assert_eq!(body.request_id, "b1");
+        assert_eq!(brake_in(&body), (Some("A1".into()), 10.0));
+        let starts = body
+            .robot
+            .iter()
+            .find(|v| v.item == items::SERVER_STARTS.name)
+            .map(|v| v.value);
+        assert_eq!(starts, Some(3.0));
+        writer.join().await;
+        assert_eq!(
+            rows(&store).await.len(),
+            2,
+            "the baseline's values are not reported again"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
