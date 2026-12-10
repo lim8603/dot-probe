@@ -151,6 +151,7 @@ param(
     [string]$RobotModels = "", # (with -Conduit) a deploy/robot-sim model per robot in roster order, comma-separated
     [string]$RobotStarts = "", # (with -Conduit) where each robot starts in roster order, x:y in metres, comma-separated; an empty entry keeps the robot's own
     [switch]$FirstRobotOutside, # (with -Conduit) the fleet waits for the first robot but robot-sim does not run it: a drill runs it as a robot server of its own
+    [string]$FirstRobotId = "", # (with -FirstRobotOutside or -RestartFleet) the first dev robot's id instead of 1111...: its Solution robot instance id, which id-keyed data (counters) is filed under
     [string]$Roster = "",  # (with -Conduit) an outside roster ([[robots]] id, model, start, body) run instead of the two dev robots
     [string]$Signal = "",  # (with -Conduit) a wireless field (deploy/robot-sim/signal-*.toml) the robots read their link from; below its drop line a robot's link fades (ADR-110)
     [string]$SwInstanceId = "", # the fleet's install on Solution's ledger (PROBE_SW_INSTANCE_ID), for a host with more than one in use
@@ -175,6 +176,9 @@ if ($Roster -and -not $Conduit) { Write-Host "-Roster runs the drive simulator's
 if ($Signal -and -not $Conduit) { Write-Host "-Signal is read by the drive simulator's robots: add -Conduit" -ForegroundColor Red; exit 1 }
 if ($Signal -and -not (Test-Path $Signal)) { Write-Host "-Signal: no file $Signal" -ForegroundColor Red; exit 1 }
 if ($FirstRobotOutside -and ($Roster -or -not $Conduit)) { Write-Host "-FirstRobotOutside takes one of the two dev robots out of robot-sim: -Conduit without -Roster" -ForegroundColor Red; exit 1 }
+if ($FirstRobotId -and -not ($FirstRobotOutside -or $RestartFleet)) { Write-Host "-FirstRobotId names the robot a drill runs outside robot-sim: add -FirstRobotOutside (or -RestartFleet)" -ForegroundColor Red; exit 1 }
+if ($FirstRobotId -and $Roster) { Write-Host "-Roster names each robot's id: drop -FirstRobotId" -ForegroundColor Red; exit 1 }
+if ($FirstRobotId -and $FirstRobotId -notmatch '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$') { Write-Host "-FirstRobotId: '$FirstRobotId' is not a UUID" -ForegroundColor Red; exit 1 }
 if ($Roster -and ($Fork -or $RobotModels)) { Write-Host "-Roster names each robot's model: drop -Fork and -RobotModels" -ForegroundColor Red; exit 1 }
 # A comma list reaches -File as one string.
 $robotModelFiles = @($RobotModels -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
@@ -207,8 +211,12 @@ $simRobots = @(
     @{ Id = "11111111-1111-1111-1111-111111111111"; X = 14; Y = 30 },  # N-WH-N
     @{ Id = "22222222-2222-2222-2222-222222222222"; X = 14; Y = 10 }   # N-WH-S
 )
+# The fleet files a robot's counters under the id it connects it by, and the
+# Solution asks for them by its robot instance id; a drill running the first robot
+# itself gives that instance id here so the two agree, as on a site. See ADR-091.
+if ($FirstRobotId) { $simRobots[0].Id = $FirstRobotId.ToLower() }
 $repo = Split-Path -Parent $PSScriptRoot
-foreach ($r in $simRobots) { $r.Model = Join-Path $repo "deploy\robot-sim\dev-amr.toml"; $r.Start = "start = { x = $($r.X).0, y = $($r.Y).0 }" }
+foreach ($r in $simRobots) { $r.Model =Join-Path $repo "deploy\robot-sim\dev-amr.toml"; $r.Start = "start = { x = $($r.X).0, y = $($r.Y).0 }" }
 if ($robotStartLines.Count -gt $simRobots.Count) { Write-Host "-RobotStarts: $($robotStartLines.Count) starts for $($simRobots.Count) robots" -ForegroundColor Red; exit 1 }
 for ($i = 0; $i -lt $robotStartLines.Count; $i++) { if ($robotStartLines[$i]) { $simRobots[$i].Start = $robotStartLines[$i] } }
 # An outside roster's robots, read line by line from the shape robot-sim takes: each
