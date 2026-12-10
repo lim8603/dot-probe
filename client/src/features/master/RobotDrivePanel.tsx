@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react';
-import { Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Stack, TextField, Typography } from '@mui/material';
+import { Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Stack, TextField, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import RowIconButton from '../../components/CrudTable/RowIconButton';
 import { DeleteOutline, Edit as EditIcon } from '../../components/icons';
 import { withUnit } from '../../components/master/withUnit';
+import PickField from '../../components/master/PickField';
 import type { components } from '../../api/types';
 import { fs } from '../../theme/tokens';
 import { AddBandButton, AxisValuesField, BandsField, DriveCell, DriveLimitsTable, DriveSection } from './DriveLimitsParts';
@@ -212,21 +213,19 @@ export default function RobotDrivePanel({
         {dialog && (
           <DialogContent>
             <Stack spacing={2} sx={{ pt: 1 }}>
-              <TextField
-                select
-                label={t('driveLimits.robot.overridePayload')}
+              <PickField
                 value={dialog.payloadId}
+                onChange={(payloadId) => setDialog({ ...dialog, payloadId })}
+                options={(isNew ? unpaired : payloads.filter((p) => p.id === dialog.payloadId)).map((p) => ({
+                  id: p.id,
+                  label: p.name,
+                }))}
+                name={t('driveLimits.robot.overridePayload')}
+                label={t('driveLimits.robot.overridePayload')}
                 disabled={!isNew}
-                onChange={(e) => setDialog({ ...dialog, payloadId: e.target.value })}
+                testId="robot-override-payload"
                 sx={{ maxWidth: 320 }}
-                slotProps={{ htmlInput: { 'data-testid': 'robot-override-payload' } }}
-              >
-                {(isNew ? unpaired : payloads.filter((p) => p.id === dialog.payloadId)).map((p) => (
-                  <MenuItem key={p.id} value={p.id}>
-                    {p.name}
-                  </MenuItem>
-                ))}
-              </TextField>
+              />
               <AxisValuesField
                 testId="robot-override-axes"
                 values={{}}

@@ -1,9 +1,10 @@
 import type { ReactNode } from 'react';
-import { Alert, Box, Button, Chip, MenuItem, Stack, TextField, Typography } from '@mui/material';
+import { Alert, Box, Button, Chip, Stack, TextField, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import RowIconButton from '../../components/CrudTable/RowIconButton';
 import { DeleteOutline } from '../../components/icons';
 import { unitAdornment } from '../../components/master/withUnit';
+import PickField from '../../components/master/PickField';
 import { fs } from '../../theme/tokens';
 import {
   DRIVE_AXES,
@@ -213,21 +214,15 @@ export function DriveLimitsTable({
     <DriveSection
       title={t('driveLimits.table.title')}
       action={
-        <TextField
-          select
-          size="small"
-          label={pickLabel}
+        <PickField
           value={pickValue}
-          onChange={(e) => onPick(e.target.value)}
+          onChange={onPick}
+          options={options.map((o) => ({ id: o.value, label: o.label }))}
+          name={pickLabel}
+          label={pickLabel}
+          testId="drive-limits-pick"
           sx={{ minWidth: 200 }}
-          slotProps={{ htmlInput: { 'data-testid': 'drive-limits-pick' } }}
-        >
-          {options.map((o) => (
-            <MenuItem key={o.value} value={o.value}>
-              {o.label}
-            </MenuItem>
-          ))}
-        </TextField>
+        />
       }
     >
       {outcome && !outcome.ok ? (
