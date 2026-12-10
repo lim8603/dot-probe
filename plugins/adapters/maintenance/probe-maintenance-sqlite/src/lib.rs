@@ -547,7 +547,9 @@ fn append_row(
 /// `None` when it can: the store's chain must be only its own fresh start, its
 /// reports, never restored and holding no row a command wrote (those rows are
 /// named by other tables and cannot be set aside), and `from` must not be of the
-/// store's own chain, which would count it twice. A store that has reported its
+/// store's own chain, which would count it twice: neither its row nor its chain's
+/// row 1 may be the store's, and without that row 1 a disk cloned from the
+/// copy's chain before the copy's row cannot be told from a fresh start. A store that has reported its
 /// own counts is still a fresh start: a new controller reports seconds after it
 /// starts, and its counts are added to the copy, not lost. See ADR-091.
 fn restore_refusal(
@@ -590,18 +592,23 @@ fn restore_refusal(
             from.seq
         )));
     }
-    if let Some(first_hash) = from.first_hash {
-        let first: Option<Vec<u8>> = tx
-            .query_row("SELECT hash FROM chain WHERE seq = 1", [], |r| r.get(0))
-            .optional()
-            .map_err(store_err)?;
-        if first.as_deref() == Some(first_hash.as_slice()) {
-            return Ok(Some(
-                "this store's chain began as the copy's did: it is a copy of that chain, \
-                 not a fresh start"
-                    .into(),
-            ));
-        }
+    let Some(first_hash) = from.first_hash else {
+        return Ok(Some(
+            "the copy names no row 1 of its chain: whether this store began as that chain \
+             did cannot be told"
+                .into(),
+        ));
+    };
+    let first: Option<Vec<u8>> = tx
+        .query_row("SELECT hash FROM chain WHERE seq = 1", [], |r| r.get(0))
+        .optional()
+        .map_err(store_err)?;
+    if first.as_deref() == Some(first_hash.as_slice()) {
+        return Ok(Some(
+            "this store's chain began as the copy's did: it is a copy of that chain, \
+             not a fresh start"
+                .into(),
+        ));
     }
     Ok(None)
 }

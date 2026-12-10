@@ -766,6 +766,40 @@ async fn a_store_of_the_fourth_schema_takes_the_shape_column() {
     assert_eq!(schema_marks(&db.path()), (SCHEMA_VERSION, 1));
 }
 
+/// A copy without its chain's row 1 hash is refused: the store cannot tell it
+/// from a later row of its own chain, as on a disk cloned from the controller
+/// before, whose counts the copy holds already. Nothing is written.
+#[tokio::test]
+async fn a_copy_whose_first_row_is_not_known_is_refused() {
+    let store = SqliteStore::open_in_memory().unwrap();
+    store
+        .commit_counters(&snapshot(&[("server_starts", 40.0)], &[]))
+        .await
+        .unwrap();
+    for at in [1_000, 2_000, 3_000, 4_000] {
+        store
+            .append_report(at, Box::new(|_| b"cloned report".to_vec()))
+            .await
+            .unwrap();
+    }
+    let refused = MaintenanceStore::restore_counters(
+        &store,
+        &RestoredFrom::new(5, [5; 32]),
+        &snapshot(&[("server_starts", 90.0)], &[]),
+        &ChainCommand::new("x-1", 5_000),
+        Box::new(|_| b"restored".to_vec()),
+    )
+    .await;
+    assert!(
+        matches!(refused, Err(MaintenanceError::Refused(_))),
+        "{refused:?}"
+    );
+    assert_eq!(store.chain_after(0, usize::MAX).await.unwrap().len(), 4);
+    assert!(store.command_rows("x-1").await.unwrap().is_empty());
+    let counters = store.load_counters().await.unwrap().counters;
+    assert!((counters.robot[0].value - 40.0).abs() < f64::EPSILON);
+}
+
 /// A restore sets the store's own reports aside, kept and naming the restored row,
 /// commits the added values, and goes on from the copy's row; the store then
 /// refuses a second copy.
@@ -782,7 +816,7 @@ async fn a_restore_sets_the_fresh_chain_aside_and_goes_on_from_the_copy() {
             .await
             .unwrap();
     }
-    let from = RestoredFrom::new(40, [9; 32]);
+    let from = RestoredFrom::new(40, [9; 32]).first_hash([1; 32]);
     let restored = MaintenanceStore::restore_counters(
         &store,
         &from,
@@ -815,7 +849,7 @@ async fn a_restore_sets_the_fresh_chain_aside_and_goes_on_from_the_copy() {
 
     let again = MaintenanceStore::restore_counters(
         &store,
-        &RestoredFrom::new(50, [8; 32]),
+        &RestoredFrom::new(50, [8; 32]).first_hash([1; 32]),
         &snapshot(&[("server_starts", 9.0)], &[]),
         &ChainCommand::new("x-2", 4_000),
         Box::new(|_| b"again".to_vec()),
