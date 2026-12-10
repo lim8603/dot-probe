@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures';
-import { rowByName } from './helpers';
+import { DEVELOPER_PASS, DEVELOPER_USER, loginAs, rowByName } from './helpers';
+import { developerToken } from './software';
 import { SEED } from './seed-data';
 
 /**
@@ -92,4 +93,70 @@ test('robot counters - a failed read says so and a retry reads again', async ({ 
   fail = false;
   await dialog.getByTestId('counters-failed').getByRole('button').click();
   await expect(dialog.getByTestId('counter-tasks_done')).toBeVisible();
+});
+
+const REPLACE = /\/robot-instances\/[^/]+\/counters\/part-replacements$/;
+const BASELINE = /\/robot-instances\/[^/]+\/counters\/baseline$/;
+const AFTER = { ...REPORTED, parts: [{ name: 'brake', serial: 'BRK-2', values: [value('engagements', 'count', 0, 'brake_telemetry')] }] };
+
+/**
+ * A part replacement is recorded from the counters: the robot's answer replaces what is shown, and a
+ * refused try is sent again under the same request id, so the robot records it once.
+ */
+test('robot counters - a part replacement is recorded, and a retry carries the same request id', async ({ page }) => {
+  await page.route(COUNTERS, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(REPORTED) }));
+  const sent: Array<Record<string, unknown>> = [];
+  await page.route(REPLACE, (route) => {
+    sent.push(route.request().postDataJSON() as Record<string, unknown>);
+    return sent.length === 1
+      ? route.fulfill({
+          status: 409,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: 'not connected', reason_code: 'robot_counters_not_connected', retry_after_secs: 5 }),
+        })
+      : route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(AFTER) });
+  });
+  const dialog = await openCounters(page);
+  // The administrator of the e2e login records replacements but does not set the factory baseline.
+  await expect(dialog.getByTestId('counters-baseline')).toHaveCount(0);
+  await dialog.getByTestId('counters-replace').click();
+
+  const write = page.getByTestId('counters-replace-dialog');
+  // The robot reports one part, so it is already picked.
+  await expect(write.getByRole('combobox', { name: '교체한 부품' })).toHaveValue('브레이크');
+  await write.getByLabel('새 부품 시리얼(있으면)').fill('BRK-2');
+  await write.getByTestId('counters-write-submit').click();
+  await expect(write.getByTestId('counters-write-failed')).toHaveText('로봇과 연결되어 있지 않습니다. 5초 뒤 다시 시도하세요.');
+  await expect(write.getByTestId('counters-write-submit')).toHaveText('다시 시도');
+  await write.getByTestId('counters-write-submit').click();
+
+  await expect(write).toBeHidden();
+  await expect(dialog.getByTestId('counters-write-done')).toHaveText('브레이크 교체를 기록했습니다.');
+  await expect(dialog.getByRole('region', { name: '브레이크 · BRK-2' }).getByTestId('counter-engagements')).toContainText('0회');
+  expect(sent).toHaveLength(2);
+  expect(sent[0]).toMatchObject({ part: 'brake', serial: 'BRK-2' });
+  expect(sent[0].request_id).toMatch(/^[0-9a-f-]{36}$/);
+  expect(sent[1].request_id).toBe(sent[0].request_id);
+});
+
+test.describe('robot counters - factory baseline', () => {
+  test.use({ storageState: { cookies: [], origins: [] } });
+
+  test('only the top rung sets it, from the same window', async ({ page, request }) => {
+    test.skip((await developerToken(request)) === null, 'DB without the bootstrap developer account');
+    await loginAs(page, DEVELOPER_USER, DEVELOPER_PASS);
+    await page.route(COUNTERS, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(REPORTED) }));
+    const sent: unknown[] = [];
+    await page.route(BASELINE, (route) => {
+      sent.push(route.request().postDataJSON());
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(REPORTED) });
+    });
+    const dialog = await openCounters(page);
+    await dialog.getByTestId('counters-baseline').click();
+    const write = page.getByTestId('counters-baseline-dialog');
+    await expect(write).toContainText('되돌릴 수 없습니다');
+    await write.getByTestId('counters-write-submit').click();
+    await expect(dialog.getByTestId('counters-write-done')).toHaveText('출고 기준점을 기록했습니다.');
+    expect(sent).toEqual([{ request_id: expect.stringMatching(/^[0-9a-f-]{36}$/) }]);
+  });
 });
