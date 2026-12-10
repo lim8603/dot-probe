@@ -23,11 +23,9 @@ const common = JSON.parse(
  * contract -> derivation -> screen path runs in the browser without another server.
  */
 
-/** Fills a picked-or-typed field through its typed entry, for a value its list does not hold. */
+/** Types a value into a picked-or-typed field, for a value its list does not hold. */
 async function typeIn(page: Page, label: string, value: string) {
-  await page.getByRole('combobox', { name: new RegExp(`^${label}`) }).click();
-  await page.getByRole('option', { name: common.pickOrType.custom }).click();
-  await page.getByLabel(common.pickOrType.customLabel.replace('{{label}}', label)).fill(value);
+  await page.getByRole('combobox', { name: new RegExp(`^${label}`) }).fill(value);
 }
 
 test('order sim - the reservation list shows totals, countdowns and paused rows together', async ({ page }) => {
@@ -238,7 +236,9 @@ test.describe('reservation editing surface', () => {
     await add.click();
 
     // A new row starts with nothing picked, and add waits for the required fields.
-    await expect(page.getByRole('combobox', { name: new RegExp(`^${sim.dialog.origin}`) })).toContainText(common.crud.choose);
+    const origin = page.getByRole('combobox', { name: new RegExp(`^${sim.dialog.origin}`) });
+    await expect(origin).toHaveValue('');
+    await expect(origin).toHaveAttribute('placeholder', common.crud.choose);
     await expect(page.getByRole('button', { name: sim.dialog.add, exact: true })).toBeDisabled();
     await page.getByLabel(sim.dialog.name).fill('e2e-편집표면');
     await typeIn(page, sim.dialog.origin, 'N-WH-N');

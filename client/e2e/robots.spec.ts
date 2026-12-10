@@ -64,12 +64,10 @@ test('robot model to instance master-detail, cell array and batch add', async ({
   await page.getByLabel('최대 적재 (kg)').fill('150');
   // The numeric keypad hint sits on the <input> itself, not on the wrapper.
   await expect(page.getByLabel('최대 적재 (kg)')).toHaveAttribute('inputmode', 'decimal');
-  // Battery and comm are catalogue combos with a manual entry: one picked from the list, one typed.
+  // Battery and comm offer the catalogue and take anything typed: one picked from the list, one typed.
   await page.getByRole('combobox', { name: '배터리' }).click();
   await page.getByRole('option', { name: 'LiFePO₄ 48V' }).click();
-  await page.getByRole('combobox', { name: '통신' }).click();
-  await page.getByRole('option', { name: '직접 입력…' }).click();
-  await page.getByLabel('통신 직접 입력').fill('Wi-Fi 6E');
+  await page.getByRole('combobox', { name: '통신' }).fill('Wi-Fi 6E');
   // Prefix precedence is model > global setting; a prefix on the model prefills the batch add.
   await page.getByLabel('시리얼 접두어').fill('e2e-M-');
   // Payload slots become a cell array only when multi-load is on, starting at 1×2 the moment
