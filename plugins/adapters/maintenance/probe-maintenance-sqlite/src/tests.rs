@@ -766,6 +766,67 @@ async fn a_store_of_the_fourth_schema_takes_the_shape_column() {
     assert_eq!(schema_marks(&db.path()), (SCHEMA_VERSION, 1));
 }
 
+/// A restore sets the store's own reports aside, kept and naming the restored row,
+/// commits the added values, and goes on from the copy's row; the store then
+/// refuses a second copy.
+#[tokio::test]
+async fn a_restore_sets_the_fresh_chain_aside_and_goes_on_from_the_copy() {
+    let store = SqliteStore::open_in_memory().unwrap();
+    store
+        .commit_counters(&snapshot(&[("server_starts", 2.0)], &[]))
+        .await
+        .unwrap();
+    for at in [1_000, 2_000] {
+        store
+            .append_report(at, Box::new(|_| b"own report".to_vec()))
+            .await
+            .unwrap();
+    }
+    let from = RestoredFrom::new(40, [9; 32]);
+    let restored = MaintenanceStore::restore_counters(
+        &store,
+        &from,
+        &snapshot(&[("server_starts", 7.0)], &[]),
+        &ChainCommand::new("x-1", 3_000).shaped("restore"),
+        Box::new(|_| b"restored".to_vec()),
+    )
+    .await
+    .unwrap();
+    assert_eq!((restored.seq, restored.prev_hash), (41, [9; 32]));
+    assert_eq!(restored.kind, KIND_RESTORED);
+    assert_eq!(
+        store.chain_after(0, usize::MAX).await.unwrap(),
+        std::slice::from_ref(&restored)
+    );
+    let set_aside: Vec<(i64, i64)> = {
+        let conn = store.conn.lock().unwrap();
+        let mut stmt = conn
+            .prepare("SELECT seq, restored_seq FROM chain_before_restore ORDER BY seq")
+            .unwrap();
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    };
+    assert_eq!(set_aside, [(1, 41), (2, 41)]);
+    let counters = store.load_counters().await.unwrap().counters;
+    assert!((counters.robot[0].value - 7.0).abs() < f64::EPSILON);
+    assert_eq!(store.command_rows("x-1").await.unwrap(), [restored]);
+
+    let again = MaintenanceStore::restore_counters(
+        &store,
+        &RestoredFrom::new(50, [8; 32]),
+        &snapshot(&[("server_starts", 9.0)], &[]),
+        &ChainCommand::new("x-2", 4_000),
+        Box::new(|_| b"again".to_vec()),
+    )
+    .await;
+    assert!(
+        matches!(again, Err(MaintenanceError::Refused(_))),
+        "{again:?}"
+    );
+}
+
 /// The same request id never writes twice: the second command adds no row and
 /// retires no part, so a part is not replaced again by a repeated request.
 #[tokio::test]

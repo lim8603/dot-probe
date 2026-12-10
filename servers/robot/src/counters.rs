@@ -17,7 +17,8 @@ use std::time::Duration;
 use probe_fleet_interface_conduit::pb;
 use probe_recording::{
     ChainCommand, ChainHead, ChainLink, ChainRow, ChargeRecord, CounterSnapshot, CounterValue,
-    MaintenanceError, MaintenanceStore, PartCounters, PartKey, PcBoot, StoredCounters,
+    MaintenanceError, MaintenanceStore, PartCounters, PartKey, PcBoot, RestoredFrom,
+    StoredCounters,
 };
 use prost::Message as _;
 
@@ -259,6 +260,19 @@ pub enum ChainWrite {
     },
     /// The committed values become the baseline.
     SetBaseline,
+    /// The robot's counters kept elsewhere before this controller are added to
+    /// what this store counted, and the chain goes on from the copy's row.
+    Restore(RestoreCopy),
+}
+
+/// The robot's copy a restore gives: the last row the Solution holds of its chain
+/// before this controller, and that chain's row 1 hash when held.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RestoreCopy {
+    pub seq: u64,
+    pub body: Vec<u8>,
+    pub hash: Vec<u8>,
+    pub first_hash: Option<Vec<u8>>,
 }
 
 impl ChainWrite {
@@ -268,8 +282,130 @@ impl ChainWrite {
         match self {
             Self::ReplacePart { name, serial } => format!("part_replaced {name:?} {serial:?}"),
             Self::SetBaseline => "baseline".to_owned(),
+            Self::Restore(copy) => format!("restore {} {}", copy.seq, hex::encode(&copy.hash)),
         }
     }
+}
+
+impl RestoreCopy {
+    /// The copy's values and the row the chain goes on from, once the copy is found
+    /// sound: its body hashes to its hash, is readable, and names its row's number
+    /// and this robot.
+    ///
+    /// # Errors
+    /// Why the copy cannot be restored, for the refusal.
+    fn read(&self, robot_id: uuid::Uuid) -> Result<(CounterSnapshot, RestoredFrom), String> {
+        use sha2::Digest as _;
+        let hash: [u8; 32] = self
+            .hash
+            .as_slice()
+            .try_into()
+            .map_err(|_| format!("the copy's hash is {} bytes, not 32", self.hash.len()))?;
+        if <[u8; 32]>::from(sha2::Sha256::digest(&self.body)) != hash {
+            return Err("the copy's body does not hash to its hash".into());
+        }
+        let body = pb::CountersBody::decode(self.body.as_slice())
+            .map_err(|e| format!("the copy's body does not read: {e}"))?;
+        if body.seq != self.seq {
+            return Err(format!(
+                "the copy's body is row {}, not row {}",
+                body.seq, self.seq
+            ));
+        }
+        if body.robot_id != robot_id.to_string() {
+            return Err(format!(
+                "the copy is robot {}'s, not this robot's",
+                body.robot_id
+            ));
+        }
+        let mut from = RestoredFrom::new(self.seq, hash);
+        if let Some(first) = &self.first_hash {
+            let first: [u8; 32] = first
+                .as_slice()
+                .try_into()
+                .map_err(|_| format!("the copy's first hash is {} bytes, not 32", first.len()))?;
+            from = from.first_hash(first);
+        }
+        let values = |values: &[pb::CounterValue]| {
+            values
+                .iter()
+                .map(|v| CounterValue::new(&v.item, v.value, &v.unit, &v.source))
+                .collect()
+        };
+        let parts = body
+            .parts
+            .iter()
+            .map(|p| PartCounters::new(PartKey::new(&p.name, p.serial.clone()), values(&p.values)))
+            .collect();
+        Ok((CounterSnapshot::new(values(&body.robot), parts, 0), from))
+    }
+}
+
+/// The values of a restore: the `copy` added to the store's `own`, taken at
+/// `at_ms`. Every counter adds, but the base of the computer's time on, which is
+/// this host's: it rises by the copy's time on, so the base plus this boot's
+/// time reads the added time on. A part is the same part when no two serials
+/// tell otherwise; a part of another serial in the copy keeps only this store's
+/// values. The boot record goes with the added base.
+fn restored(copy: &CounterSnapshot, own: CounterSnapshot, at_ms: u64) -> CounterSnapshot {
+    let base = items::PC_ON_BOOT_BASE_S.name;
+    let value_of = |values: &[CounterValue], item: &str| {
+        values
+            .iter()
+            .find(|v| v.item == item)
+            .map_or(0.0, |v| v.value)
+    };
+    let mut robot = add_values(&own.robot, &copy.robot, &[base]);
+    let added_base = value_of(&own.robot, base) + value_of(&copy.robot, items::PC_ON_S.name);
+    match robot.iter_mut().find(|v| v.item == base) {
+        Some(v) => v.value = added_base,
+        None if added_base > 0.0 => robot.push(CounterValue::new(
+            base,
+            added_base,
+            items::PC_ON_BOOT_BASE_S.unit,
+            items::PC_ON_BOOT_BASE_S.source,
+        )),
+        None => {}
+    }
+    let mut parts = own.parts;
+    for theirs in &copy.parts {
+        match parts.iter_mut().find(|p| p.part.name == theirs.part.name) {
+            Some(ours) => {
+                if let (Some(a), Some(b)) = (&ours.part.serial, &theirs.part.serial)
+                    && a != b
+                {
+                    continue;
+                }
+                ours.values = add_values(&ours.values, &theirs.values, &[]);
+                if ours.part.serial.is_none() {
+                    ours.part.serial.clone_from(&theirs.part.serial);
+                }
+            }
+            None => parts.push(theirs.clone()),
+        }
+    }
+    let mut snapshot = CounterSnapshot::new(robot, parts, at_ms);
+    if let Some(pc_boot) = own.pc_boot {
+        snapshot = snapshot.with_pc_boot(PcBoot::new(pc_boot.boot, added_base));
+    }
+    snapshot
+}
+
+/// `ours` with `theirs` added item by item, but the `kept` items, which stay ours;
+/// an item only one side holds is taken as it is, under our unit and source when
+/// we hold it.
+fn add_values(ours: &[CounterValue], theirs: &[CounterValue], kept: &[&str]) -> Vec<CounterValue> {
+    let mut added = ours.to_vec();
+    for v in theirs {
+        if kept.contains(&v.item.as_str()) {
+            continue;
+        }
+        match added.iter_mut().find(|a| a.item == v.item) {
+            Some(a) => a.value += v.value,
+            None => added.push(v.clone()),
+        }
+    }
+    added
 }
 
 /// How the writer answered a [`ChainWrite`].
@@ -453,6 +589,18 @@ impl CounterBook {
                 .parts
                 .push(PartCounters::new(PartKey::new(name, serial), Vec::new())),
         }
+    }
+
+    /// A restored `copy` was added to the store: the book adds it too, over what was
+    /// counted meanwhile, as [`restored`] added it. The book is left unchanged
+    /// otherwise: the store holds these values already.
+    fn add_copy(&self, copy: &CounterSnapshot) {
+        let mut book = self.lock();
+        let own_parts = std::mem::take(&mut book.parts);
+        let own = CounterSnapshot::new(std::mem::take(&mut book.robot), own_parts, 0);
+        let added = restored(copy, own, 0);
+        book.robot = added.robot;
+        book.parts = added.parts;
     }
 
     /// Nothing from the store had been reported when this run began: the only kind
@@ -725,6 +873,13 @@ async fn carry_out(
     {
         return WriteAnswer::Refused(why);
     }
+    let restoring = match &job.write {
+        ChainWrite::Restore(copy) => match copy.read(reporter.to.robot_id) {
+            Ok(read) => Some(read),
+            Err(why) => return WriteAnswer::Refused(why),
+        },
+        _ => None,
+    };
     if let Some(ok) = commit(store, book).await {
         failed(!ok);
         if !ok {
@@ -751,31 +906,21 @@ async fn carry_out(
     if let Some(first) = made.first() {
         command = command.since(first.seq);
     }
-    let robot_id = reporter.to.robot_id;
-    let request_id = job.request_id.clone();
-    let written = match &job.write {
-        ChainWrite::ReplacePart { name, serial } => {
-            let snapshot = replaced(stored, name, serial.clone(), at_ms);
-            let body = Box::new(move |link: ChainLink| {
-                command_body(robot_id, link, &snapshot, request_id)
-            });
-            store
-                .replace_part(name, serial.clone(), &command, body)
-                .await
-        }
-        ChainWrite::SetBaseline => {
-            let snapshot = CounterSnapshot::new(stored.robot, stored.parts, at_ms);
-            let body = Box::new(move |link: ChainLink| {
-                command_body(robot_id, link, &snapshot, request_id)
-            });
-            store.set_baseline(&command, body).await
-        }
-    };
+    let written = write_row(
+        job,
+        restoring.as_ref(),
+        store,
+        stored,
+        &command,
+        reporter.to.robot_id,
+    )
+    .await;
     let row = match written {
         Ok(row) => row,
         Err(MaintenanceError::Unsupported) => {
             return WriteAnswer::Unsupported("this robot's store writes no commands".into());
         }
+        Err(MaintenanceError::Refused(why)) => return WriteAnswer::Refused(why),
         Err(e) => {
             failed(true);
             return WriteAnswer::Failed(e.to_string());
@@ -784,12 +929,53 @@ async fn carry_out(
     if let ChainWrite::ReplacePart { name, serial } = &job.write {
         book.part_replaced(name, serial.clone());
     }
+    if let Some((copy, _)) = &restoring {
+        book.add_copy(copy);
+    }
     // The row carries every committed value: reporting them again would add a
     // row that says nothing new.
     reporter.reported = Some(book.committed().commits);
     book.head.0.send_replace(Some(row.clone()));
     made.push(row);
     WriteAnswer::Done(made)
+}
+
+/// Writes the row `job` asks for over the store's committed `stored` values, as
+/// `command` and by `robot_id`: the replacement, the baseline, or the restore of
+/// the copy read as `restoring`.
+async fn write_row(
+    job: &WriteJob,
+    restoring: Option<&(CounterSnapshot, RestoredFrom)>,
+    store: &dyn MaintenanceStore,
+    stored: CounterSnapshot,
+    command: &ChainCommand,
+    robot_id: uuid::Uuid,
+) -> Result<ChainRow, MaintenanceError> {
+    let at_ms = command.at_ms;
+    let request_id = job.request_id.clone();
+    let body_of = move |snapshot: CounterSnapshot| {
+        Box::new(move |link: ChainLink| command_body(robot_id, link, &snapshot, request_id))
+    };
+    match &job.write {
+        ChainWrite::ReplacePart { name, serial } => {
+            let body = body_of(replaced(stored, name, serial.clone(), at_ms));
+            store
+                .replace_part(name, serial.clone(), command, body)
+                .await
+        }
+        ChainWrite::SetBaseline => {
+            let body = body_of(CounterSnapshot::new(stored.robot, stored.parts, at_ms));
+            store.set_baseline(command, body).await
+        }
+        ChainWrite::Restore(_) => {
+            let Some((copy, from)) = restoring else {
+                return Err(MaintenanceError::Store("the copy was not read".into()));
+            };
+            let snapshot = restored(copy, stored, at_ms);
+            let body = body_of(snapshot.clone());
+            store.restore_counters(from, &snapshot, command, body).await
+        }
+    }
 }
 
 /// How `job` is answered when its request id was carried out before: with the
@@ -1539,7 +1725,7 @@ mod tests {
             (
                 Duration::from_hours(1),
                 Some(Reporting {
-                    robot_id: uuid::Uuid::new_v4(),
+                    robot_id: BRAKE_ROBOT,
                     every: Duration::from_hours(1),
                 }),
             ),
@@ -1765,6 +1951,189 @@ mod tests {
             2,
             "the baseline's values are not reported again"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The robot [`brake_writer`] reports as.
+    const BRAKE_ROBOT: uuid::Uuid = uuid::Uuid::from_u128(0x0b6c_1a52);
+
+    /// A copy of `robot_id`'s row `seq` of a chain kept elsewhere, holding
+    /// `robot` values and `parts` (name, serial, item, value).
+    fn copy_row(
+        robot_id: uuid::Uuid,
+        seq: u64,
+        robot: &[(&str, f64)],
+        parts: &[(&str, Option<&str>, &str, f64)],
+    ) -> RestoreCopy {
+        use sha2::Digest as _;
+        let value = |item: &str, value: f64| pb::CounterValue {
+            item: item.to_owned(),
+            value,
+            unit: "count".to_owned(),
+            source: "elsewhere".to_owned(),
+        };
+        let body = pb::CountersBody {
+            seq,
+            prev_hash: vec![7; 32],
+            robot_id: robot_id.to_string(),
+            taken_ms: 1,
+            robot: robot.iter().map(|(i, v)| value(i, *v)).collect(),
+            parts: parts
+                .iter()
+                .map(|(name, serial, item, v)| pb::PartCounters {
+                    name: (*name).to_owned(),
+                    serial: serial.map(str::to_owned),
+                    values: vec![value(item, *v)],
+                })
+                .collect(),
+            request_id: String::new(),
+        }
+        .encode_to_vec();
+        let hash = sha2::Sha256::digest(&body).to_vec();
+        RestoreCopy {
+            seq,
+            body,
+            hash,
+            first_hash: None,
+        }
+    }
+
+    fn value_in(values: &[pb::CounterValue], item: &str) -> Option<f64> {
+        values.iter().find(|v| v.item == item).map(|v| v.value)
+    }
+
+    /// A restore adds the copy to what the fresh store counted, every counter but
+    /// the time-on base, which rises by the copy's time on; a part is the same part
+    /// without two serials to tell otherwise; the store's own reports are set
+    /// aside and the chain goes on from the copy's row.
+    #[tokio::test]
+    async fn a_restore_adds_the_copy_and_goes_on_from_its_row() {
+        let (dir, store, book, writer) = brake_writer().await;
+        book.add(items::SERVER_STARTS, 2.0);
+        book.add(items::PC_ON_S, 50.0);
+        book.add(items::PC_ON_BOOT_BASE_S, 30.0);
+        let copy = copy_row(
+            BRAKE_ROBOT,
+            40,
+            &[
+                (items::SERVER_STARTS.name, 5.0),
+                (items::PC_ON_S.name, 1_000.0),
+                (items::PC_ON_BOOT_BASE_S.name, 900.0),
+            ],
+            &[
+                ("brake", None, part_items::BRAKE_ENGAGEMENTS.name, 7.0),
+                ("lift", Some("L9"), "strokes", 3.0),
+            ],
+        );
+
+        let WriteAnswer::Done(made) = book
+            .write("x1".into(), ChainWrite::Restore(copy.clone()))
+            .await
+        else {
+            panic!("not done");
+        };
+        assert_eq!(made.len(), 1);
+        assert_eq!((made[0].seq, made[0].kind.as_str()), (41, "restored"));
+        assert_eq!(made[0].prev_hash.to_vec(), copy.hash);
+        let body = decoded(&made[0]);
+        assert_eq!(body.request_id, "x1");
+        assert_eq!(value_in(&body.robot, items::SERVER_STARTS.name), Some(7.0));
+        assert_eq!(value_in(&body.robot, items::PC_ON_S.name), Some(1_050.0));
+        assert_eq!(
+            value_in(&body.robot, items::PC_ON_BOOT_BASE_S.name),
+            Some(1_030.0),
+            "this host's base, risen by the copy's time on"
+        );
+        assert_eq!(brake_in(&body), (Some("A1".into()), 17.0));
+        let lift = body.parts.iter().find(|p| p.name == "lift").unwrap();
+        assert_eq!(lift.serial.as_deref(), Some("L9"));
+        assert_eq!(
+            rows(&store).await,
+            made,
+            "the fresh store's report set aside"
+        );
+        assert!(close(book.value(items::SERVER_STARTS), 7.0));
+        assert!(close(book.value(items::PC_ON_BOOT_BASE_S), 1_030.0));
+
+        book.add(items::SERVER_STARTS, 1.0);
+        writer.join().await;
+        let chain = rows(&store).await;
+        assert_eq!(chain.len(), 2);
+        let last = decoded(&chain[1]);
+        assert_eq!(
+            (last.seq, last.prev_hash.clone()),
+            (42, made[0].hash.to_vec())
+        );
+        assert_eq!(value_in(&last.robot, items::SERVER_STARTS.name), Some(8.0));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A copy that is not sound, not this robot's, or of the store's own chain, and
+    /// a store that took a command, are refused, and nothing is written.
+    #[tokio::test]
+    async fn a_restore_that_cannot_be_is_refused() {
+        let (dir, store, book, writer) = brake_writer().await;
+        let own = rows(&store).await.remove(0);
+        let sound = copy_row(BRAKE_ROBOT, 40, &[(items::SERVER_STARTS.name, 5.0)], &[]);
+        let mut tampered = sound.clone();
+        tampered.body[0] ^= 1;
+        let mut began_as_ours = sound.clone();
+        began_as_ours.first_hash = Some(own.hash.to_vec());
+        let wrong = [
+            tampered,
+            copy_row(uuid::Uuid::from_u128(9), 40, &[], &[]),
+            RestoreCopy {
+                seq: own.seq,
+                body: own.body.clone(),
+                hash: own.hash.to_vec(),
+                first_hash: None,
+            },
+            began_as_ours,
+        ];
+        for (i, copy) in wrong.into_iter().enumerate() {
+            let answer = book.write(format!("x{i}"), ChainWrite::Restore(copy)).await;
+            assert!(matches!(answer, WriteAnswer::Refused(_)), "{i}: {answer:?}");
+        }
+        assert_eq!(rows(&store).await.len(), 1);
+
+        let replaced = book.write("r1".into(), replace(Some("B2"))).await;
+        assert!(matches!(replaced, WriteAnswer::Done(_)), "{replaced:?}");
+        let answer = book.write("x9".into(), ChainWrite::Restore(sound)).await;
+        assert!(
+            matches!(answer, WriteAnswer::Refused(_)),
+            "after a command: {answer:?}"
+        );
+        assert_eq!(rows(&store).await.len(), 2);
+        writer.join().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A restore is carried out once: the same request id and copy is answered with
+    /// its row, another copy under that id is refused, and a second restore too.
+    #[tokio::test]
+    async fn a_restore_is_carried_out_once() {
+        let (dir, store, book, writer) = brake_writer().await;
+        let copy = copy_row(BRAKE_ROBOT, 40, &[(items::SERVER_STARTS.name, 5.0)], &[]);
+        let other = copy_row(BRAKE_ROBOT, 41, &[(items::SERVER_STARTS.name, 6.0)], &[]);
+        let first = book
+            .write("x1".into(), ChainWrite::Restore(copy.clone()))
+            .await;
+        assert!(matches!(first, WriteAnswer::Done(_)), "{first:?}");
+        assert_eq!(
+            book.write("x1".into(), ChainWrite::Restore(copy)).await,
+            first
+        );
+        for id in ["x1", "x2"] {
+            let answer = book
+                .write(id.into(), ChainWrite::Restore(other.clone()))
+                .await;
+            assert!(
+                matches!(answer, WriteAnswer::Refused(_)),
+                "{id}: {answer:?}"
+            );
+        }
+        assert_eq!(rows(&store).await.len(), 1);
+        writer.join().await;
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -12,6 +12,8 @@ pub enum CounterRowKind {
     PartReplaced,
     /// The values at this moment became the baseline.
     Baseline,
+    /// The robot's copy from elsewhere was added to what this store counted.
+    Restored,
     /// A kind this build does not know, by its number: a newer robot's row is
     /// still kept as it came.
     Other(i32),
@@ -25,6 +27,7 @@ impl CounterRowKind {
             Self::Report => "report".into(),
             Self::PartReplaced => "part_replaced".into(),
             Self::Baseline => "baseline".into(),
+            Self::Restored => "restored".into(),
             Self::Other(n) => format!("kind_{n}").into(),
         }
     }
@@ -75,6 +78,16 @@ pub enum CountersCommand {
     /// The values at this moment become the baseline, the factory's "since
     /// delivery". Carried out once per `request_id`, as [`Self::ReplacePart`] is.
     SetBaseline { request_id: String },
+    /// The robot's counters as kept elsewhere before this controller: `head` is
+    /// the last row the Solution holds of the robot's chain before it, and
+    /// `first_hash` that chain's row 1 hash when held. A store whose own chain is
+    /// only its own start adds the copy to what it counted and goes on from
+    /// `head`. Carried out once per `request_id`, as [`Self::ReplacePart`] is.
+    Restore {
+        request_id: String,
+        head: RobotCounters,
+        first_hash: Option<Vec<u8>>,
+    },
 }
 
 impl CountersCommand {
@@ -84,9 +97,9 @@ impl CountersCommand {
     pub fn request_id(&self) -> Option<&str> {
         match self {
             Self::ChainAfter { .. } => None,
-            Self::ReplacePart { request_id, .. } | Self::SetBaseline { request_id } => {
-                Some(request_id)
-            }
+            Self::ReplacePart { request_id, .. }
+            | Self::SetBaseline { request_id }
+            | Self::Restore { request_id, .. } => Some(request_id),
         }
     }
 
@@ -98,6 +111,7 @@ impl CountersCommand {
             Self::ChainAfter { .. } => features::COUNTERS_CHAIN_AFTER,
             Self::ReplacePart { .. } => features::COUNTERS_REPLACE_PART,
             Self::SetBaseline { .. } => features::COUNTERS_SET_BASELINE,
+            Self::Restore { .. } => features::COUNTERS_RESTORE,
         }
     }
 }

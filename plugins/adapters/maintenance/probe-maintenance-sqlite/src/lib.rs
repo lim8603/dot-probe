@@ -36,7 +36,7 @@ use std::sync::{Arc, Mutex};
 use probe_recording::{
     ChainCommand, ChainHead, ChargeEnd, ChargeRecord, CounterSnapshot, CounterValue,
     MaintenanceError, MaintenanceRecord, MaintenanceStore, PartCounters, PartKey, PcBoot,
-    StoredCounters,
+    RestoredFrom, StoredCounters,
 };
 pub use probe_recording::{ChainLink, ChainRow};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
@@ -44,8 +44,8 @@ use sha2::{Digest, Sha256};
 
 /// The schema this build writes: 2 added the charge records, 3 the boot the
 /// time-on base belongs to, 4 the request ids of the commands that wrote chain rows,
-/// 5 the shape of each such command.
-const SCHEMA_VERSION: i64 = 5;
+/// 5 the shape of each such command, 6 the rows of a fresh chain a restore set aside.
+const SCHEMA_VERSION: i64 = 6;
 
 /// The lowest version able to read what this build writes. Raised only by a change
 /// an older reader would misread; an added table or column leaves it.
@@ -57,6 +57,8 @@ pub const KIND_REPORT: &str = "report";
 pub const KIND_PART_REPLACED: &str = "part_replaced";
 /// Chain row kind: the values at this moment became the baseline.
 pub const KIND_BASELINE: &str = "baseline";
+/// Chain row kind: the robot's copy from elsewhere was added to what the store held.
+pub const KIND_RESTORED: &str = "restored";
 
 const META: &str = "CREATE TABLE IF NOT EXISTS meta (
     key   TEXT    PRIMARY KEY,
@@ -134,6 +136,15 @@ CREATE TABLE IF NOT EXISTS command (
     first_seq  INTEGER NOT NULL REFERENCES chain(seq),
     seq        INTEGER NOT NULL REFERENCES chain(seq),
     shape      TEXT
+);
+CREATE TABLE IF NOT EXISTS chain_before_restore (
+    seq          INTEGER NOT NULL,
+    kind         TEXT    NOT NULL,
+    prev_hash    BLOB    NOT NULL,
+    hash         BLOB    NOT NULL,
+    body         BLOB    NOT NULL,
+    at_ms        INTEGER NOT NULL,
+    restored_seq INTEGER NOT NULL
 );";
 
 /// A [`MaintenanceStore`] backed by an embedded `SQLite` database.
@@ -383,6 +394,49 @@ impl SqliteStore {
         .await
     }
 
+    /// Restores the robot's copy from elsewhere as `command`, in one transaction:
+    /// refused unless this store is a fresh start, then `counters` (the copy added
+    /// to what the store holds, so never below it) are committed, the rows of the
+    /// store's own chain are set aside in `chain_before_restore`, not dropped, and
+    /// a `restored` row built by `body` goes on from `from`. Returns the row.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MaintenanceError::Refused`] when the store is no fresh start or
+    /// `from` is of its own chain, [`MaintenanceError::Store`] if nothing could be
+    /// committed. Nothing is written then.
+    pub async fn restore_counters(
+        &self,
+        from: &RestoredFrom,
+        counters: &CounterSnapshot,
+        command: &ChainCommand,
+        body: impl FnOnce(ChainLink) -> Vec<u8> + Send + 'static,
+    ) -> Result<ChainRow, MaintenanceError> {
+        let (from, counters, command) = (from.clone(), counters.clone(), command.clone());
+        self.blocking(move |tx| {
+            if let Some(why) = restore_refusal(tx, &from)? {
+                return Err(MaintenanceError::Refused(why));
+            }
+            commit(tx, &counters)?;
+            let link = ChainLink {
+                seq: from.seq + 1,
+                prev_hash: from.hash,
+            };
+            tx.execute(
+                "INSERT INTO chain_before_restore \
+                   (seq, kind, prev_hash, hash, body, at_ms, restored_seq) \
+                 SELECT seq, kind, prev_hash, hash, body, at_ms, ?1 FROM chain",
+                [i64_from_u64(link.seq)],
+            )
+            .map_err(store_err)?;
+            tx.execute("DELETE FROM chain", []).map_err(store_err)?;
+            let row = insert_row(tx, KIND_RESTORED, command.at_ms, link, body)?;
+            keep_command(tx, &command, row.seq)?;
+            Ok(row)
+        })
+        .await
+    }
+
     /// The shape the command `request_id` was kept with; `None` when none of that
     /// id was carried out, or it was kept without one.
     ///
@@ -484,6 +538,103 @@ fn append_row(
         kind: kind.to_owned(),
         prev_hash: link.prev_hash,
         hash: head.hash,
+        body,
+        at_ms,
+    })
+}
+
+/// Why a copy taken from `from` cannot be restored into the store `tx` holds,
+/// `None` when it can: the store's chain must be only its own fresh start, its
+/// reports, never restored and holding no row a command wrote (those rows are
+/// named by other tables and cannot be set aside), and `from` must not be of the
+/// store's own chain, which would count it twice. A store that has reported its
+/// own counts is still a fresh start: a new controller reports seconds after it
+/// starts, and its counts are added to the copy, not lost. See ADR-091.
+fn restore_refusal(
+    tx: &Transaction<'_>,
+    from: &RestoredFrom,
+) -> Result<Option<String>, MaintenanceError> {
+    let restored_before: bool = tx
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM chain_before_restore)",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(store_err)?;
+    if restored_before {
+        return Ok(Some("this store took a copy before".into()));
+    }
+    let other: Option<String> = tx
+        .query_row(
+            "SELECT kind FROM chain WHERE kind <> ?1 ORDER BY seq LIMIT 1",
+            [KIND_REPORT],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(store_err)?;
+    if let Some(kind) = other {
+        return Ok(Some(format!(
+            "this store's chain holds a {kind} row: a copy is added only to a fresh start"
+        )));
+    }
+    let own: bool = tx
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM chain WHERE hash = ?1)",
+            [from.hash.as_slice()],
+            |r| r.get(0),
+        )
+        .map_err(store_err)?;
+    if own {
+        return Ok(Some(format!(
+            "the copy's row {} is a row of this store's own chain",
+            from.seq
+        )));
+    }
+    if let Some(first_hash) = from.first_hash {
+        let first: Option<Vec<u8>> = tx
+            .query_row("SELECT hash FROM chain WHERE seq = 1", [], |r| r.get(0))
+            .optional()
+            .map_err(store_err)?;
+        if first.as_deref() == Some(first_hash.as_slice()) {
+            return Ok(Some(
+                "this store's chain began as the copy's did: it is a copy of that chain, \
+                 not a fresh start"
+                    .into(),
+            ));
+        }
+    }
+    Ok(None)
+}
+
+/// Inserts a chain row of `kind` at `link` inside `tx`, its body built by `body`,
+/// and returns it as stored.
+fn insert_row(
+    tx: &Transaction<'_>,
+    kind: &str,
+    at_ms: u64,
+    link: ChainLink,
+    body: impl FnOnce(ChainLink) -> Vec<u8>,
+) -> Result<ChainRow, MaintenanceError> {
+    let body = body(link);
+    let hash: [u8; 32] = Sha256::digest(&body).into();
+    tx.execute(
+        "INSERT INTO chain (seq, kind, prev_hash, hash, body, at_ms) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            i64_from_u64(link.seq),
+            kind,
+            link.prev_hash.as_slice(),
+            hash.as_slice(),
+            body,
+            i64_from_u64(at_ms),
+        ],
+    )
+    .map_err(store_err)?;
+    Ok(ChainRow {
+        seq: link.seq,
+        kind: kind.to_owned(),
+        prev_hash: link.prev_hash,
+        hash,
         body,
         at_ms,
     })
@@ -859,6 +1010,16 @@ impl MaintenanceStore for SqliteStore {
 
     async fn command_shape(&self, request_id: &str) -> Result<Option<String>, MaintenanceError> {
         SqliteStore::command_shape(self, request_id).await
+    }
+
+    async fn restore_counters(
+        &self,
+        from: &RestoredFrom,
+        counters: &CounterSnapshot,
+        command: &ChainCommand,
+        body: Box<dyn FnOnce(ChainLink) -> Vec<u8> + Send>,
+    ) -> Result<ChainRow, MaintenanceError> {
+        SqliteStore::restore_counters(self, from, counters, command, body).await
     }
 }
 

@@ -44,7 +44,7 @@ use probe_fleet_interface_conduit::{
     unsupported_reply, written_reply,
 };
 
-use crate::counters::{ChainWrite, WriteAnswer};
+use crate::counters::{ChainWrite, RestoreCopy, WriteAnswer};
 use probe_robot::ActiveAlarms;
 use probe_robot::runtime::RuntimeEvent;
 use probe_robot::self_check::SelfCheck;
@@ -385,11 +385,12 @@ impl Drop for CountersTurn {
 /// A row of the counters' report chain as conduit carries it: the body as stored,
 /// the bytes its hash covers.
 fn chain_row_to_pb(row: &probe_recording::ChainRow) -> pb::CounterChainRow {
-    use probe_maintenance_sqlite::{KIND_BASELINE, KIND_PART_REPLACED, KIND_REPORT};
+    use probe_maintenance_sqlite::{KIND_BASELINE, KIND_PART_REPLACED, KIND_REPORT, KIND_RESTORED};
     let kind = match row.kind.as_str() {
         KIND_REPORT => pb::CounterRowKind::Report,
         KIND_PART_REPLACED => pb::CounterRowKind::PartReplaced,
         KIND_BASELINE => pb::CounterRowKind::Baseline,
+        KIND_RESTORED => pb::CounterRowKind::Restored,
         _ => pb::CounterRowKind::Unspecified,
     };
     pb::CounterChainRow {
@@ -736,6 +737,7 @@ impl Seat {
                 features::COUNTERS_CHAIN_AFTER,
                 features::COUNTERS_REPLACE_PART,
                 features::COUNTERS_SET_BASELINE,
+                features::COUNTERS_RESTORE,
             ]
             .map(str::to_owned)
             .to_vec()
@@ -823,6 +825,14 @@ impl Seat {
                 ChainWrite::ReplacePart { name, serial }
             }
             Some(CountersCommand::SetBaseline { .. }) => ChainWrite::SetBaseline,
+            Some(CountersCommand::Restore {
+                head, first_hash, ..
+            }) => ChainWrite::Restore(RestoreCopy {
+                seq: head.seq,
+                body: head.body,
+                hash: head.hash,
+                first_hash,
+            }),
             Some(CountersCommand::ChainAfter { seq, limit }) => {
                 return match store.chain_after(seq, chain_fetch_limit(limit)).await {
                     Ok(rows) => chain_reply(

@@ -2712,6 +2712,7 @@ fn a_robot_keeping_a_report_chain_answers_for_a_gap_in_it() {
                 features::COUNTERS_CHAIN_AFTER,
                 features::COUNTERS_REPLACE_PART,
                 features::COUNTERS_SET_BASELINE,
+                features::COUNTERS_RESTORE,
             ]
         );
     }
@@ -2799,6 +2800,21 @@ fn writes_over_the_link(
     );
     let kinds: Vec<_> = reply.rows.iter().map(pb::CounterChainRow::kind).collect();
     assert_eq!(kinds, [pb::CounterRowKind::Baseline]);
+
+    // A copy of its own chain's last row, into a chain that took commands.
+    let restore = Some(pb::counters_command::Command::Restore(
+        pb::RestoreCounters {
+            head: Some(reply.rows[0].clone()),
+            first_hash: None,
+        },
+    ));
+    let reply = ask_counters(runtime, fleet, hearing, robot_id, restore);
+    assert_eq!(
+        reply.outcome(),
+        pb::CountersOutcome::Refused,
+        "{}",
+        reply.reason
+    );
 }
 
 /// A robot that keeps no counters announces no counters feature, and a command

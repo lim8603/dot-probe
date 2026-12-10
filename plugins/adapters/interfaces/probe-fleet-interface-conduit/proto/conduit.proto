@@ -626,7 +626,7 @@ message RobotAnnounce {
   // an older robot is never sent a command it would not answer. Named so far:
   // "counters.chain_after" (CountersCommand.chain_after), "counters.replace_part"
   // (CountersCommand.replace_part), "counters.set_baseline"
-  // (CountersCommand.set_baseline).
+  // (CountersCommand.set_baseline), "counters.restore" (CountersCommand.restore).
   repeated string software_features = 10;
 }
 
@@ -1019,6 +1019,7 @@ enum CounterRowKind {
   COUNTER_ROW_KIND_REPORT = 1;         // the values as committed
   COUNTER_ROW_KIND_PART_REPLACED = 2;  // a part was replaced: the old one keeps its count
   COUNTER_ROW_KIND_BASELINE = 3;       // the values at this moment became the baseline
+  COUNTER_ROW_KIND_RESTORED = 4;       // the robot's copy from elsewhere was added to what this store counted
 }
 
 // The values a row of the chain carries: only values the robot has committed to
@@ -1062,6 +1063,7 @@ message CountersCommand {
     ChainAfter chain_after = 2;
     ReplacePart replace_part = 3;
     SetBaseline set_baseline = 4;
+    RestoreCounters restore = 5;
   }
 }
 
@@ -1076,6 +1078,19 @@ message ReplacePart {
 // The values at this moment become the baseline, the factory's "since delivery".
 // Carried out once per request id, as ReplacePart is.
 message SetBaseline {}
+
+// The robot's counters as kept elsewhere before this controller, given to a store
+// whose own chain is only its own start: the copy's values are added to what the
+// store counted, and the chain goes on from the copy's row. Carried out once per
+// request id; refused for a copy of the store's own chain. See ADR-091.
+message RestoreCounters {
+  // The last row the Solution holds of the robot's chain before this controller,
+  // as it keeps it: the body and hash as they came.
+  CounterChainRow head = 1;
+  // The hash of that chain's row 1, when the Solution holds it: a store whose own
+  // row 1 has it is a copy of that chain, not a fresh start.
+  optional bytes first_hash = 2;
+}
 
 // The report chain's rows after `seq`, oldest first, so a reader can fill a gap
 // in the chain it holds. The robot keeps every row.

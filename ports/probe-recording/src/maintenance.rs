@@ -227,6 +227,40 @@ impl ChainCommand {
     }
 }
 
+/// The row of the robot's chain a restored copy was taken from: kept elsewhere
+/// before this store, the store's chain goes on from it. See ADR-091.
+///
+/// `#[non_exhaustive]`: construct via [`new`](Self::new).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RestoredFrom {
+    /// The row's number in that chain.
+    pub seq: u64,
+    /// The row's hash, the restored row's `prev_hash`.
+    pub hash: [u8; 32],
+    /// The hash of that chain's row 1, when known: a store whose own row 1 has it
+    /// began as that chain did, and is no fresh start.
+    pub first_hash: Option<[u8; 32]>,
+}
+
+impl RestoredFrom {
+    #[must_use]
+    pub fn new(seq: u64, hash: [u8; 32]) -> Self {
+        Self {
+            seq,
+            hash,
+            first_hash: None,
+        }
+    }
+
+    /// That chain's row 1 hash, known.
+    #[must_use]
+    pub fn first_hash(mut self, hash: [u8; 32]) -> Self {
+        self.first_hash = Some(hash);
+        self
+    }
+}
+
 /// What a store held at start-up.
 ///
 /// `#[non_exhaustive]`: construct via [`new`](Self::new).
@@ -400,6 +434,10 @@ pub enum MaintenanceError {
     /// The store does not keep lifetime counters.
     #[error("this maintenance store does not keep lifetime counters")]
     Unsupported,
+    /// The store will not carry the command out as given, and never will: a copy
+    /// restored into a store that is not a fresh start, or of its own chain.
+    #[error("refused: {0}")]
+    Refused(String),
 }
 
 /// A store that persists the latest [`MaintenanceRecord`] per device.
@@ -575,6 +613,27 @@ pub trait MaintenanceStore: Send + Sync {
     /// the backing store fails.
     async fn command_shape(&self, request_id: &str) -> Result<Option<String>, MaintenanceError> {
         let _ = request_id;
+        Err(MaintenanceError::Unsupported)
+    }
+
+    /// Restores the robot's copy from elsewhere as `command`: `counters`, the copy
+    /// added to what this store holds, become its values, and its chain goes on
+    /// from `from` with a row whose body `body` builds. The rows of the store's own
+    /// fresh chain are kept aside, not dropped. Returns the row.
+    ///
+    /// # Errors
+    /// [`MaintenanceError::Unsupported`] by default; [`MaintenanceError::Refused`]
+    /// when the store is not a fresh start, as one restored before or one that took
+    /// a command, or `from` is a row of its own chain; [`MaintenanceError::Store`]
+    /// if the backing store fails. Nothing is written then.
+    async fn restore_counters(
+        &self,
+        from: &RestoredFrom,
+        counters: &CounterSnapshot,
+        command: &ChainCommand,
+        body: Box<dyn FnOnce(ChainLink) -> Vec<u8> + Send>,
+    ) -> Result<ChainRow, MaintenanceError> {
+        let _ = (from, counters, command, body);
         Err(MaintenanceError::Unsupported)
     }
 }
