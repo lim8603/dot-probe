@@ -2877,6 +2877,7 @@ fn a_robot_carries_out_one_counters_command_at_a_time() {
         &runtime,
         port,
         &[
+            &probe_fleet_interface_conduit::announce_topic(robot_id),
             &probe_fleet_interface_conduit::counters_reply_topic(robot_id),
             &interrupt_ack,
         ],
@@ -2892,6 +2893,9 @@ fn a_robot_carries_out_one_counters_command_at_a_time() {
         },
     );
     let fleet = fleet_client(&runtime, port);
+    // The robot announces itself once it has subscribed: a command sent before
+    // would be lost, and the next one would wait on the store for ever.
+    announced_features(&hearing, robot_id);
 
     let slow = send_counters(&runtime, &fleet, robot_id, Some(chain_after(0, 0)));
     // The first command reaches the store before the second is sent: its reply
