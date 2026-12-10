@@ -1163,10 +1163,10 @@ test('layout editor - one edit card frame: id edit, link ends, multi-node align'
   const linkCard = page.getByTestId('link-card');
   await expect(linkCard.getByTestId('card-id')).toBeVisible();
   await expect(linkCard.getByRole('button', { name: '삭제' })).toBeVisible();
-  await expect(linkCard.getByRole('combobox', { name: '시작 노드' })).toHaveText('gate-1');
+  await expect(linkCard.getByRole('combobox', { name: '시작 노드' })).toHaveValue('gate-1');
   await linkCard.getByRole('combobox', { name: '도착 노드' }).click();
   await page.getByRole('option', { name: 'dock-3' }).click();
-  await expect(linkCard.getByRole('combobox', { name: '도착 노드' })).toHaveText('dock-3');
+  await expect(linkCard.getByRole('combobox', { name: '도착 노드' })).toHaveValue('dock-3');
 
   // Renaming the second node to "gate-1" shows the duplicate id error and the value stays.
   await selectTool(page, '선택');
@@ -1364,7 +1364,7 @@ test('layout editor - a curved link re-pointed to another node follows it, by co
   // Two clicks close together read as a double click, which selects nothing.
   await page.waitForTimeout(400);
   await page.mouse.click(...atD);
-  await expect(linkCard.getByRole('combobox', { name: '시작 노드' })).toHaveText('D');
+  await expect(linkCard.getByRole('combobox', { name: '시작 노드' })).toHaveValue('D');
 
   await page.getByRole('button', { name: '저장', exact: true }).click();
   await expect(page.getByText('저장됨', { exact: true })).toBeVisible();
