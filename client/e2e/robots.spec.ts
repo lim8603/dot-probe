@@ -428,6 +428,9 @@ test('a typed robot comm narrows its suggestions, and Enter keeps the typed valu
   await comm.press('Enter');
   await expect(comm).toHaveValue('ink-29');
 
+  // The first arrow opens the list again, the next one reaches its first suggestion.
+  await comm.press('ArrowDown');
+  await expect(page.getByRole('option')).toHaveCount(11);
   await comm.press('ArrowDown');
   await comm.press('Enter');
   await expect(comm).toHaveValue('link-29');

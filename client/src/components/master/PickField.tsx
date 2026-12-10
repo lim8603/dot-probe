@@ -73,8 +73,8 @@ export default function PickField({
   const { t } = useTranslation('common');
   const none: PickOption | null = noneLabel !== undefined ? { id: '', label: noneLabel } : null;
   const all = none ? [none, ...options] : [...options];
-  const picked =
-    value === '' ? none : (all.find((o) => o.id === value) ?? { id: value, label: value });
+  const listed = value === '' ? none : (all.find((o) => o.id === value) ?? null);
+  const picked = listed ?? (value === '' ? null : { id: value, label: value });
   const input = (params: Parameters<NonNullable<Parameters<typeof Autocomplete>[0]['renderInput']>>[0]) => (
     <TextField
       {...params}
@@ -134,7 +134,9 @@ export default function PickField({
       <Autocomplete<PickOption, false, boolean, true>
         {...common}
         freeSolo
-        value={picked}
+        // Typed text is not handed over as the picked value: the list would take the text as
+        // already chosen and open unfiltered on it.
+        value={listed}
         inputValue={value === '' ? '' : (picked?.label ?? value)}
         onInputChange={(_, text, reason) => {
           if (reason === 'input' || reason === 'clear') onChange(text);
