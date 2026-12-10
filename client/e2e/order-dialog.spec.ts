@@ -469,6 +469,63 @@ test('order dialog - carry tab: origin equal to destination is flagged inline, d
 });
 
 /**
+ * A robot that seems off is tried out on its own: a transport names it as a move does, and the one
+ * robot of the tab keeps its place when the order switches between carrying and moving.
+ */
+test('order dialog - a transport may name its robot, kept across carry and move', async ({ page }) => {
+  const posts = await stubOrders(page, { accepted: true });
+  await openDialogLive(page);
+  const dialog = page.getByRole('dialog');
+
+  await expect(dialog.locator('[data-order-robot="none"]')).toHaveAttribute('aria-checked', 'true');
+  await dialog.locator('[data-order-robot="E2E-AMR-002"]').click();
+  await haul(page, ko.order.kind.move).click();
+  await expect(dialog.locator('[data-order-robot="E2E-AMR-002"]')).toHaveAttribute('aria-checked', 'true');
+  await haul(page, ko.order.kind.carry).click();
+
+  await dialog.getByRole('combobox').nth(0).click();
+  await page.getByRole('option', { name: /ZB 적재 B/ }).click();
+  await dialog.getByRole('combobox').nth(1).click();
+  await page.getByRole('option', { name: /C2 충전기 C2/ }).click();
+  await dialog.getByRole('combobox').nth(2).click();
+  await page.getByRole('option', { name: '톤백' }).click();
+
+  await page.locator('[data-order-submit]').click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(posts).toEqual([
+    { kind: 'transport', origin: 'ZB', destination: 'C2', payload_type: '톤백', robot: 'E2E-AMR-002' },
+  ]);
+});
+
+/** The template ordered last is offered at the foot of the job column the next time. */
+test('order dialog - job tab: the templates last ordered are a click away', async ({ page }) => {
+  const posts = await stubOrders(page, { accepted: true, order_id: 'o-8', mission_count: 1 });
+  await openDialogJobs(page);
+  let dialog = page.getByRole('dialog');
+  await dialog.locator('[data-order-kind="job"]').click();
+  await expect(dialog.locator('[data-order-recent-templates]')).toHaveCount(0);
+  await dialog.getByRole('combobox').first().click();
+  await page.getByRole('option', { name: '고정 순찰' }).click();
+  await page.locator('[data-order-submit]').click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
+  await page.locator('[data-primary-action]').click();
+  dialog = page.getByRole('dialog');
+  await dialog.locator('[data-order-kind="job"]').click();
+  const recent = dialog.locator('[data-order-recent-template="jt-2"]');
+  await expect(recent).toHaveText('고정 순찰');
+  await recent.click();
+  await expect(recent).toHaveAttribute('aria-pressed', 'true');
+  await expect(dialog.locator('[data-order-no-bindings]')).toBeVisible();
+  await page.locator('[data-order-submit]').click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(posts).toEqual([
+    { kind: 'job_template', template_id: 'jt-2', bindings: {} },
+    { kind: 'job_template', template_id: 'jt-2', bindings: {} },
+  ]);
+});
+
+/**
  * The frame's promises on the smaller screen with a long roster: one size for every kind, title and
  * submit always on screen, and no scrolling area inside another.
  */
@@ -497,7 +554,7 @@ test('order dialog - one size for every kind, the submit in view and no scroll w
   };
 
   await haul(page, ko.order.kind.move).click();
-  await expect(dialog.locator('[data-order-move-robot="E2E-AMR-001"]')).toBeVisible();
+  await expect(dialog.locator('[data-order-robot="E2E-AMR-001"]')).toBeVisible();
   await check();
   await dialog.locator('[data-order-kind="job"]').click();
   await check();
@@ -577,9 +634,9 @@ test('order dialog - a move is ordered with the keyboard alone', async ({ page }
   await page.keyboard.press('Tab');
   await expect(dialog.getByRole('textbox', { name: ko.order.search })).toBeFocused();
   await page.keyboard.press('Tab');
-  await expect(dialog.locator('[data-order-move-robot="none"]')).toBeFocused();
+  await expect(dialog.locator('[data-order-robot="none"]')).toBeFocused();
   await page.keyboard.press('ArrowDown');
-  await expect(dialog.locator('[data-order-move-robot="E2E-AMR-001"]')).toHaveAttribute('aria-checked', 'true');
+  await expect(dialog.locator('[data-order-robot="E2E-AMR-001"]')).toHaveAttribute('aria-checked', 'true');
   await page.keyboard.press('Tab');
   await page.keyboard.press('Tab');
   await expect(dialog.locator('[data-order-submit]')).toBeFocused();
@@ -603,9 +660,9 @@ test('order dialog - a robot among three hundred is picked by typing its serial'
 
   const search = dialog.getByRole('textbox', { name: ko.order.search });
   await search.fill('amr-257');
-  await expect(dialog.locator('[data-order-move-robot]')).toHaveCount(2);
+  await expect(dialog.locator('[data-order-robot]')).toHaveCount(2);
   await search.press('Enter');
-  const picked = dialog.locator('[data-order-move-robot="E2E-AMR-257"]');
+  const picked = dialog.locator('[data-order-robot="E2E-AMR-257"]');
   await expect(picked).toHaveAttribute('aria-checked', 'true');
   await expect(picked).toBeInViewport({ ratio: 1 });
 
@@ -632,7 +689,7 @@ test('order dialog - software targets are taken one after another from the searc
   await openDialog(page, 298);
   const dialog = page.getByRole('dialog');
   await dialog.locator('[data-order-kind="sw"]').click();
-  const search = dialog.getByRole('textbox', { name: ko.order.search });
+  const search = dialog.getByRole('textbox', { name: ko.order.searchWithVersion });
 
   await search.fill('257');
   await search.press('Enter');
@@ -647,6 +704,48 @@ test('order dialog - software targets are taken one after another from the searc
   await expect(dialog.getByText(ko.order.noMatch)).toBeVisible();
   await dialog.locator('[data-order-serial-add]').click();
   await expect(dialog.locator('[data-order-target]')).toHaveText(['E2E-AMR-257', 'E2E-AMR-120', 'R-999']);
+});
+
+/** The robots still on an old version are found by typing it and taken together. */
+test('order dialog - software targets are found by the version they run', async ({ page }) => {
+  const installed = (serial: string, packageId: string, version: string) => ({
+    id: `sw-${serial}-${packageId}`,
+    robot_serial_number: serial,
+    package_id: packageId,
+    package_name: packageId,
+    release_version: version,
+  });
+  const rows = [
+    installed('E2E-AMR-001', 'p-drive', '4.1.6'),
+    installed('E2E-AMR-002', 'p-drive', '4.2.0'),
+    installed('E2E-AMR-003', 'p-drive', '4.1.6'),
+    installed('E2E-AMR-001', 'p-agent', '2.4.1'),
+  ];
+  await page.route(/\/sw-instances/, (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ items: rows, page: 0, page_size: 200, total: rows.length }),
+    }),
+  );
+  await openDialog(page, 2);
+  const dialog = page.getByRole('dialog');
+  await dialog.locator('[data-order-kind="sw"]').click();
+  await dialog.getByRole('combobox').first().click();
+  await page.getByRole('option', { name: 'robot-drive' }).click();
+
+  // Each row draws the chosen line's version; a robot without the line, a dash.
+  await expect(dialog.getByRole('option', { name: /E2E-AMR-002/ }).locator('[data-order-robot-version]')).toHaveText('4.2.0');
+  await expect(dialog.getByRole('option', { name: /E2E-AMR-004/ }).locator('[data-order-robot-version]')).toHaveText('—');
+
+  const search = dialog.getByRole('textbox', { name: ko.order.searchWithVersion });
+  await search.fill('4.1.6');
+  await expect(dialog.getByRole('option')).toHaveCount(2);
+  // A version finds robots; it is not a serial to add.
+  await expect(dialog.locator('[data-order-serial-add]')).toHaveCount(0);
+  await dialog.locator('[data-order-take-all]').click();
+  await expect(search).toHaveValue('');
+  await expect(dialog.locator('[data-order-target]')).toHaveText(['E2E-AMR-001', 'E2E-AMR-003']);
 });
 
 /**

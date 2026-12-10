@@ -46,7 +46,7 @@ export interface SwUpdateOrderRequest {
  */
 export type ConsoleOrderBody =
   | ({ kind: Extract<OrderKind, 'software_update'> } & Needs<'release_id' | 'robots'>)
-  | ({ kind: Extract<OrderKind, 'transport'> } & Needs<'origin' | 'destination' | 'payload_type'>)
+  | ({ kind: Extract<OrderKind, 'transport'> } & Needs<'origin' | 'destination' | 'payload_type'> & Pick<SubmitOrderBody, 'robot'>)
   | ({ kind: Extract<OrderKind, 'move'> } & Needs<'destination'> & Pick<SubmitOrderBody, 'robot'>)
   | ({ kind: Extract<OrderKind, 'job_template'> } & Needs<'template_id' | 'bindings'> & Pick<SubmitOrderBody, 'robot'>);
 

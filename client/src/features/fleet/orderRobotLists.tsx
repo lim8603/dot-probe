@@ -55,17 +55,20 @@ function RobotSearch({
   onQuery,
   onEnter,
   list,
+  placeholder,
 }: {
   query: string;
   onQuery: (query: string) => void;
   onEnter: () => void;
   list: RefObject<HTMLDivElement | null>;
+  /** What the field finds robots by; the serial when not given. */
+  placeholder?: string;
 }) {
   const { t } = useTranslation('fleet');
   return (
     <SearchField
       block
-      placeholder={t('order.search')}
+      placeholder={placeholder ?? t('order.search')}
       value={query}
       onChange={onQuery}
       onKeyDown={(e) => {
@@ -82,8 +85,13 @@ function RobotSearch({
   );
 }
 
-/** Serial, mode, payload mark and status: the facts that decide whether to pick a robot. */
-function RobotFacts({ robot, alarms }: { robot: NamedRobot; alarms: AlarmLive[] }) {
+/**
+ * Serial, mode, payload mark and status: the facts that decide whether to pick a robot.
+ *
+ * `version` is the version of one software line the robot runs, drawn when a line is in question:
+ * `null` = the robot does not run that line (a dash, not a blank), `undefined` = not drawn.
+ */
+function RobotFacts({ robot, alarms, version }: { robot: NamedRobot; alarms: AlarmLive[]; version?: string | null }) {
   const { t } = useTranslation('fleet');
   const theme = useTheme();
   const tone = robot.status ? (STATUS_TONE[robot.status] ?? 'disabled') : 'disabled';
@@ -114,6 +122,14 @@ function RobotFacts({ robot, alarms }: { robot: NamedRobot; alarms: AlarmLive[] 
         )}
         {payload && <PayloadChip mark={payload} />}
         <Box sx={{ flex: 1 }} />
+        {version !== undefined && (
+          <Typography
+            data-order-robot-version={version ?? ''}
+            sx={{ flex: 'none', fontSize: fs.caption, color: 'text.secondary', fontVariantNumeric: 'tabular-nums' }}
+          >
+            {version ?? '—'}
+          </Typography>
+        )}
         <Chip
           label={robot.status ? t(`status.${robot.status}`) : t('status.unknown')}
           color={tone === 'disabled' ? 'default' : tone}
@@ -230,6 +246,8 @@ export const RobotCheckList = memo(function RobotCheckList({
   onAdd,
   roster,
   alarms,
+  versions,
+  lineVersions,
 }: {
   label: string;
   selected: string[];
@@ -238,14 +256,23 @@ export const RobotCheckList = memo(function RobotCheckList({
   onAdd: (serial: string) => void;
   roster: NamedRobot[];
   alarms: AlarmLive[];
+  /** Every version each robot runs, by serial: the search finds robots by them too. */
+  versions?: ReadonlyMap<string, readonly string[]>;
+  /** The version of the line in question, by serial; each row draws it when given. */
+  lineVersions?: ReadonlyMap<string, string>;
 }) {
   const { t } = useTranslation('fleet');
   const theme = useTheme();
   const [query, setQuery] = useState('');
   const list = useRef<HTMLDivElement>(null);
-  const matches = matchingRobots(roster, query);
+  const versionsOf = (r: NamedRobot) => versions?.get(r.serialNumber) ?? [];
+  const matches = matchingRobots(roster, query, versionsOf);
   const typed = query.toUpperCase();
-  const unlisted = typed !== '' && !roster.some((r) => r.serialNumber.toUpperCase() === typed);
+  // A version typed in finds robots; it is not a serial to add.
+  const unlisted =
+    typed !== '' &&
+    !roster.some((r) => r.serialNumber.toUpperCase() === typed || versionsOf(r).some((v) => v.toUpperCase().includes(typed)));
+  const unpicked = matches.filter((r) => !selected.includes(r.serialNumber));
   // Cleared once taken, so the next serial is typed straight away.
   const take = (serial: string) => {
     if (!selected.includes(serial)) onToggle(serial);
@@ -255,9 +282,19 @@ export const RobotCheckList = memo(function RobotCheckList({
     onAdd(typed);
     setQuery('');
   };
+  const takeAll = () => {
+    for (const r of unpicked) onToggle(r.serialNumber);
+    setQuery('');
+  };
   return (
     <>
-      <RobotSearch query={query} onQuery={setQuery} onEnter={() => (matches[0] ? take(matches[0].serialNumber) : add())} list={list} />
+      <RobotSearch
+        query={query}
+        onQuery={setQuery}
+        onEnter={() => (matches[0] ? take(matches[0].serialNumber) : add())}
+        list={list}
+        placeholder={versions ? t('order.searchWithVersion') : undefined}
+      />
       <Box
         ref={list}
         role="listbox"
@@ -304,15 +341,29 @@ export const RobotCheckList = memo(function RobotCheckList({
               >
                 {on ? '✓' : ''}
               </Box>
-              <RobotFacts robot={robot} alarms={alarms} />
+              <RobotFacts
+                robot={robot}
+                alarms={alarms}
+                version={lineVersions ? (lineVersions.get(robot.serialNumber) ?? null) : undefined}
+              />
             </Stack>
           );
         })}
       </Box>
-      {unlisted && (
-        <Button variant="outlined" color="inherit" size="small" startIcon={<AddIcon />} onClick={add} data-order-serial-add sx={{ flex: 'none' }}>
-          {t('order.addSerial', { serial: typed })}
-        </Button>
+      {query && (unpicked.length > 0 || unlisted) && (
+        <Stack direction="row" spacing={1} sx={{ flex: 'none' }}>
+          {/* Every robot found at once: what a version typed in is for. */}
+          {unpicked.length > 0 && (
+            <Button variant="outlined" color="inherit" size="small" onClick={takeAll} data-order-take-all>
+              {t('order.takeAll', { count: unpicked.length })}
+            </Button>
+          )}
+          {unlisted && (
+            <Button variant="outlined" color="inherit" size="small" startIcon={<AddIcon />} onClick={add} data-order-serial-add>
+              {t('order.addSerial', { serial: typed })}
+            </Button>
+          )}
+        </Stack>
       )}
     </>
   );
