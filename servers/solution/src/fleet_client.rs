@@ -1054,10 +1054,11 @@ pub enum CountersWrite {
     Baseline,
     /// The robot's new controller goes on from `head`, the newest row held of
     /// the chain before it; `first_hash` is that chain's first row's hash, when
-    /// held.
+    /// held, and `chain_id` that chain's identity, when known.
     Restore {
         head: probe_proto::fleet::RobotCountersRow,
         first_hash: Option<Vec<u8>>,
+        chain_id: Option<String>,
     },
 }
 
@@ -1098,7 +1099,11 @@ pub async fn robot_counters_write(
                     })
                     .await
             }
-            CountersWrite::Restore { head, first_hash } => {
+            CountersWrite::Restore {
+                head,
+                first_hash,
+                chain_id,
+            } => {
                 client
                     .restore_robot_counters(probe_proto::fleet::RestoreRobotCountersRequest {
                         envelope: Some(envelope(None)),
@@ -1106,6 +1111,7 @@ pub async fn robot_counters_write(
                         request_id: request_id.to_string(),
                         head: Some(head.clone()),
                         first_hash: first_hash.clone(),
+                        chain_id: chain_id.clone().unwrap_or_default(),
                     })
                     .await
             }

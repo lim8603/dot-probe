@@ -206,6 +206,10 @@ message RestoreRobotCountersRequest {
   // The hash of that chain's first row, when Solution holds it: the robot
   // refuses a copy of its own line with it.
   optional bytes first_hash = 5;
+  // The identity of the chain the copy is a row of, as Solution knows it: the
+  // restored row and the rows after it carry it. Empty when Solution knows
+  // none; the robot then takes the copy body's.
+  string chain_id = 6;
 }
 
 message RobotCountersWriteResponse {
@@ -233,6 +237,11 @@ message CountersBody {
   // The asker's id of the command that made the row: a part replacement or a
   // baseline. Empty on a report.
   string request_id = 7;
+  // The chain this row belongs to: a UUID the robot's store picks when the
+  // chain starts; a restored row and the rows after it carry the copy's. Empty
+  // from a robot that does not know it: the row is then told by number and
+  // hash alone. See ADR-091.
+  string chain_id = 8;
 }
 
 // Wire-identical to `conduit.CounterValue`.

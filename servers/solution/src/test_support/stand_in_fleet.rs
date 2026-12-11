@@ -110,6 +110,8 @@ pub struct CountersWrite {
     /// A restore's copy: the head row's number and hash, and the first row's
     /// hash when sent.
     pub restore_from: Option<(u64, Vec<u8>, Option<Vec<u8>>)>,
+    /// A restore's chain identity as sent; empty for any other write.
+    pub restore_chain_id: String,
 }
 
 #[allow(dead_code, reason = "each test binary uses some of the helpers")]
@@ -309,6 +311,7 @@ impl FleetService for StandIn {
             part: Some(request.part),
             serial: request.serial,
             restore_from: None,
+            restore_chain_id: String::new(),
         })))
     }
 
@@ -324,6 +327,7 @@ impl FleetService for StandIn {
             part: None,
             serial: None,
             restore_from: Some((head.seq, head.hash, request.first_hash)),
+            restore_chain_id: request.chain_id,
         })))
     }
 
@@ -338,6 +342,7 @@ impl FleetService for StandIn {
             part: None,
             serial: None,
             restore_from: None,
+            restore_chain_id: String::new(),
         })))
     }
 

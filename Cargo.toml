@@ -90,7 +90,10 @@ repository = "https://github.com/lim8603/dot-probe"
 [workspace.dependencies]
 # Serialization
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# Exact float parsing: without it a value read back from JSON may differ from
+# the one written in its last digit, and a count held as JSON then reads as
+# gone down against the same count.
+serde_json = { version = "1", features = ["float_roundtrip"] }
 
 # Concurrency
 crossbeam-channel = "0.5"

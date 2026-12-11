@@ -3656,8 +3656,7 @@ impl FleetService for FleetGrpc {
                         hash: head.hash,
                     },
                     first_hash: request.first_hash,
-                    // TODO: the identity the Solution names, once its request carries it.
-                    chain_id: String::new(),
+                    chain_id: request.chain_id,
                 },
             )
             .await?;
@@ -9944,6 +9943,63 @@ mod counters_tests {
         assert_eq!(status.code(), tonic::Code::InvalidArgument);
     }
 
+    /// A restore reaches the robot with everything Solution named: the copy, its
+    /// chain's first row's hash and the chain's identity, which the restored row
+    /// carries on.
+    #[tokio::test]
+    async fn a_restore_relays_the_copy_and_its_chain_s_identity() {
+        use probe_fleet_interface::{CounterRowKind, CountersAnswer, CountersCommand};
+        let robot = Uuid::new_v4();
+        let (commands, mut taken) = mpsc::channel(1);
+        let (seen_tx, seen) = oneshot::channel();
+        tokio::spawn(async move {
+            if let Some(ServerCommand::CountersCommand { command, reply, .. }) = taken.recv().await
+            {
+                let _ = seen_tx.send(command);
+                let _ = reply.send(Ok(CountersAnswer::Done {
+                    rows: Vec::new(),
+                    more: false,
+                }));
+            }
+        });
+        let grpc = FleetGrpc::new(commands, None);
+        let chain_id = "6d1f0c2e-0000-4000-8000-000000000008";
+        grpc.restore_robot_counters(Request::new(
+            probe_proto::fleet::RestoreRobotCountersRequest {
+                envelope: None,
+                robot_id: robot.to_string(),
+                request_id: Uuid::new_v4().to_string(),
+                head: Some(probe_proto::fleet::RobotCountersRow {
+                    robot_id: robot.to_string(),
+                    seq: 3,
+                    kind: "report".to_owned(),
+                    body: vec![1, 2],
+                    hash: vec![3; 32],
+                    fleet_received_at_ms: 0,
+                }),
+                first_hash: Some(vec![1; 32]),
+                chain_id: chain_id.to_owned(),
+            },
+        ))
+        .await
+        .expect("relayed");
+        let Ok(CountersCommand::Restore {
+            head,
+            first_hash,
+            chain_id: relayed,
+            ..
+        }) = seen.await
+        else {
+            panic!("the robot is asked to restore");
+        };
+        assert_eq!(
+            (head.seq, head.kind, head.hash),
+            (3, CounterRowKind::Report, vec![3; 32])
+        );
+        assert_eq!(first_hash, Some(vec![1; 32]));
+        assert_eq!(relayed, chain_id);
+    }
+
     #[tokio::test]
     async fn a_fleet_without_a_ledger_keeps_no_counters_to_answer() {
         let answer = list(&grpc(crate::ledger::Intake::Volatile), &[])
@@ -10011,8 +10067,7 @@ mod counters_tests {
                 },
             ],
             request_id: "3f1c9a20-0000-4000-8000-000000000007".to_owned(),
-            // TODO: fill once fleet.proto carries field 8, and compare it below.
-            chain_id: String::new(),
+            chain_id: "6d1f0c2e-0000-4000-8000-000000000008".to_owned(),
         };
         let read = fleet::CountersBody::decode(robot_side.encode_to_vec().as_slice())
             .expect("the robot's bytes decode");
@@ -10021,6 +10076,7 @@ mod counters_tests {
         assert_eq!(read.robot_id, robot_side.robot_id);
         assert_eq!(read.taken_ms, robot_side.taken_ms);
         assert_eq!(read.request_id, robot_side.request_id);
+        assert_eq!(read.chain_id, robot_side.chain_id);
         let read_values = |v: &[fleet::CounterValue]| -> Values {
             v.iter()
                 .map(|c| (c.item.clone(), c.value, c.unit.clone(), c.source.clone()))

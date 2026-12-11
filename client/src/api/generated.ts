@@ -2000,7 +2000,10 @@ export interface components {
             /**
              * @description Why the chain is a mismatch, while it is: `hash`, `body_unreadable`,
              *     `seq_differs`, `robot_differs`, `prev_hash`, `chain_restarted`,
-             *     `decreased`, `value_invalid` or `part_changed`.
+             *     `decreased`, `value_invalid`, `part_changed`, `forked` (the chain went
+             *     two ways, as a cloned disk makes it) or `copy_stale` (a restore went on
+             *     from a copy the chain held went past, and the robot will not restore
+             *     again).
              */
             mismatch_reason?: string | null;
             /** @description The counters of each part fitted, as of the reported row. */
@@ -2011,11 +2014,13 @@ export interface components {
              */
             reported: components["schemas"]["Reported"];
             /**
-             * @description Whether the chain is a mismatch only because a new chain began from row
-             *     1 after the one held: what a replaced controller looks like, waiting
-             *     for its counters to be restored. `false` too while the held chain's
-             *     first row is not held: without it the robot cannot tell the copy from
-             *     rows of its own cloned disk, so no restore is asked.
+             * @description Whether the chain is a mismatch only because another controller began
+             *     its own chain: what a replaced controller looks like, waiting for its
+             *     counters to be restored. That controller is told by a chain identity
+             *     other than the held chain's, or, from a robot older than identities, by
+             *     a new row 1. `false` too when the robot could not tell the copy from
+             *     rows of its own cloned disk: neither the held chain's first row is held
+             *     nor the new controller's first row carries an identity.
              */
             restorable: boolean;
             /** @description The robot's own counters, as of the reported row. */

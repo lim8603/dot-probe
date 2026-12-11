@@ -231,9 +231,11 @@ async fn set_baseline(
 /// the newest row held of its chain, which the robot adds to what its new
 /// controller counted. The robot takes it only into its new controller's own
 /// fresh chain, once. Manager or above, as a part replacement is: both record
-/// maintenance on the robot. Refused while the chain's first row is not held,
-/// and a retry under the same request id sends the copy first sent. See
-/// ADR-091 D5.
+/// maintenance on the robot. Refused while the robot could not tell the copy
+/// from its own rows: the chain's first row is not held and the new
+/// controller's own first row carries no identity. The copy goes with the held
+/// chain's identity when known, and a retry under the same request id sends
+/// the copy first sent. See ADR-091.
 async fn restore(
     State(state): State<AppState>,
     user: AuthUser,
@@ -257,30 +259,30 @@ async fn restore(
         }))
     };
     let sent = restore_sent(&state, id, request_id).await?;
-    let Some((head, first_hash)) =
-        crate::robot_counters::restore_copy(&state.pool, id, sent).await?
-    else {
+    let Some(copy) = crate::robot_counters::restore_copy(&state.pool, id, sent).await? else {
         return Err(refused(
             "robot_counters_no_copy",
             "no counters of the robot are held to restore from",
         ));
     };
-    // The robot checks a copy against its own chain's first row; without one
-    // held, a disk cloned from the old controller would take the copy and
-    // count what it already holds twice.
-    let Some(first_hash) = first_hash else {
+    // The robot tells a copy from its own rows by its chain's first row, or by
+    // identity when its own first row carries one; with neither, a disk cloned
+    // from the old controller would take the copy and count what it already
+    // holds twice.
+    if copy.first_hash.is_none() && !copy.told_by_identity {
         return Err(refused(
             "robot_counters_no_first_row",
             "the first row of the robot's chain is not held, so the copy cannot be told from the robot's own rows",
         ));
-    };
+    }
     let detail = serde_json::json!({
-        "head_seq": head.seq,
-        "head_hash": hex::encode(&head.hash),
+        "head_seq": copy.head.seq,
+        "head_hash": hex::encode(&copy.head.hash),
     });
     let write = crate::fleet_client::CountersWrite::Restore {
-        head,
-        first_hash: Some(first_hash),
+        head: copy.head,
+        first_hash: copy.first_hash,
+        chain_id: copy.chain_id,
     };
     counters_write(
         &state,
@@ -364,6 +366,9 @@ async fn counters_write(
         }
         Err(WriteError::AnswerMismatch(why)) => {
             return Err(refused("robot_counters_answer_mismatch", why, 0));
+        }
+        Err(WriteError::CopyStale(why)) => {
+            return Err(refused("robot_counters_copy_stale", why, 0));
         }
         Err(WriteError::Database(why)) => return Err(ApiError::Internal(why)),
     };
