@@ -359,6 +359,40 @@ test('robot counters - a robot with no copy held says so', async ({ page }) => {
   await expect(write.getByTestId('counters-write-unknown')).toHaveCount(0);
 });
 
+/**
+ * A restore the robot took while late rows from the old controller made the server's copy stale is
+ * done, not pending: nothing is offered to send again, and closing reads the counters that say so.
+ */
+test('robot counters - a restore over a stale copy is left for a person to check', async ({ page }) => {
+  let restored = false;
+  await page.route(COUNTERS, (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(restored ? { ...REPORTED, chain: 'mismatch', mismatch_reason: 'copy_stale', restorable: false } : WAITING),
+    }),
+  );
+  await page.route(RESTORE, (route) => {
+    restored = true;
+    return route.fulfill({
+      status: 409,
+      contentType: 'application/json',
+      body: JSON.stringify({ error: 'copy stale', reason_code: 'robot_counters_copy_stale', retry_after_secs: 0 }),
+    });
+  });
+  const dialog = await openCounters(page);
+  await dialog.getByTestId('counters-restore').click();
+  const write = page.getByTestId('counters-restore-dialog');
+  await write.getByTestId('counters-write-submit').click();
+  await expect(write.getByTestId('counters-write-to-check')).toContainText('누적 기록을 확인하세요');
+  await expect(write.getByTestId('counters-write-unknown')).toHaveCount(0);
+  await expect(write.getByTestId('counters-write-submit')).toHaveCount(0);
+
+  await write.getByTestId('counters-write-close').click();
+  await expect(write).toBeHidden();
+  await expect(dialog.getByTestId('counters-mismatch')).toContainText('서버의 사본이 낡았습니다');
+});
+
 test.describe('robot counters - factory baseline', () => {
   test.use({ storageState: { cookies: [], origins: [] } });
 

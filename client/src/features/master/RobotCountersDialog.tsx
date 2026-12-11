@@ -235,7 +235,11 @@ export default function RobotCountersDialog({
       {writing === 'restore' && (
         <RestoreDialog
           robotId={robot.id}
-          onClose={() => setWriting(null)}
+          // Read again on closing: a restore left for a person to check is told by the counters.
+          onClose={() => {
+            setWriting(null);
+            setAttempt((n) => n + 1);
+          }}
           onDone={(next) => {
             setCounters(next);
             setWriting(null);

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import i18n from '../../i18n';
 import { ApiError } from '../../api/types';
-import { countersWriteError, isOutcomeUnknown } from './countersWriteError';
+import { countersWriteError, isAppliedNeedsCheck, isOutcomeUnknown } from './countersWriteError';
 
 const t = i18n.getFixedT('ko', 'solution');
 
@@ -45,4 +45,41 @@ describe('isOutcomeUnknown', () => {
     expect(isOutcomeUnknown(new ApiError(422, 'unknown part: wheel'))).toBe(false);
     expect(isOutcomeUnknown(new ApiError(403, 'forbidden'))).toBe(false);
   });
+});
+
+describe('isAppliedNeedsCheck', () => {
+  const stale = new ApiError(409, 'copy stale', { reason_code: 'robot_counters_copy_stale' });
+
+  it('marks a restore the robot took over a stale copy as done, for a person to check', () => {
+    expect(isAppliedNeedsCheck(stale)).toBe(true);
+    // Not held to its request: sending it again gives the same answer.
+    expect(isOutcomeUnknown(stale)).toBe(false);
+    expect(countersWriteError(t, stale)).toContain('누적 기록을 확인하세요');
+  });
+
+  it('is nothing else', () => {
+    expect(isAppliedNeedsCheck(new ApiError(409, 'x', { reason_code: 'robot_counters_failed' }))).toBe(false);
+    expect(isAppliedNeedsCheck(new ApiError(422, 'robot_counters_copy_stale'))).toBe(false);
+    expect(isAppliedNeedsCheck(new TypeError('Failed to fetch'))).toBe(false);
+  });
+});
+
+/** Every code the server sends for the counters is worded in every console language. */
+describe('counters words', () => {
+  const reasons = [
+    'hash', 'body_unreadable', 'seq_differs', 'robot_differs', 'prev_hash', 'chain_restarted',
+    'decreased', 'value_invalid', 'part_changed', 'forked', 'copy_stale',
+  ];
+  const refusals = [
+    'not_connected', 'unsupported', 'failed', 'no_fleet', 'answer_mismatch', 'no_copy', 'no_first_row', 'copy_stale',
+  ];
+  for (const lng of ['ko', 'en', 'zh']) {
+    it(`${lng} words every mismatch reason and write refusal`, () => {
+      const missing = [
+        ...reasons.map((r) => `robots.instances.counters.chain.reason.${r}`),
+        ...refusals.map((r) => `robots.instances.counters.write.refusal.robot_counters_${r}`),
+      ].filter((key) => !i18n.exists(key, { lng, ns: 'solution' }));
+      expect(missing).toEqual([]);
+    });
+  }
 });

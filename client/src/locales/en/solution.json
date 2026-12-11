@@ -620,7 +620,8 @@
             "robot_counters_no_fleet": "No running solution holds this robot.",
             "robot_counters_answer_mismatch": "The robot answered with the rows of another request. Open the counters again to check.",
             "robot_counters_no_copy": "The server holds no earlier counters to restore.",
-            "robot_counters_no_first_row": "The server does not hold the first record, so the earlier counters cannot be joined on."
+            "robot_counters_no_first_row": "The server does not hold the first record, so the earlier counters cannot be joined on.",
+            "robot_counters_copy_stale": "The robot restored its counters, but late rows from the old controller made the server's copy stale meanwhile. Sending it again gives the same answer. Check the counters."
           }
         },
         "chain": {
@@ -638,7 +639,9 @@
             "chain_restarted": "the record started over",
             "decreased": "a counter went down",
             "value_invalid": "a value is not valid",
-            "part_changed": "a part changed serial with no replacement recorded"
+            "part_changed": "a part changed serial with no replacement recorded",
+            "forked": "the record went two ways (a controller disk may have been cloned) · needs checking",
+            "copy_stale": "late rows from the old controller came in after the restore, so the server's copy is stale · needs checking"
           }
         },
         "group": {
