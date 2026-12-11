@@ -158,7 +158,18 @@ def sql(db: tuple[str, str], query: str) -> list[list[str]]:
     return [line.split("|") for line in out.stdout.splitlines() if line.strip()]
 
 
-def call(method: str, path: str, token: str | None = None, body: dict | None = None) -> tuple[int, object]:
+class Credential:
+    """A user's bearer token, taken again when the Solution refuses it."""
+
+    def __init__(self, user: str):
+        self.user = user
+        self.token = take_token(user)
+
+    def renew(self) -> None:
+        self.token = take_token(self.user)
+
+
+def send(method: str, path: str, token: str | None = None, body: dict | None = None) -> tuple[int, object]:
     """The Solution's status and answer, an error's included."""
     data = None if body is None else json.dumps(body).encode()
     request = urllib.request.Request(f"{SOLUTION}{path}", data=data, method=method)
@@ -176,11 +187,30 @@ def call(method: str, path: str, token: str | None = None, body: dict | None = N
             return e.code, text
 
 
-def login(user: str) -> str:
-    status, answer = call("POST", "/auth/login", body={"username": user, "password": user})
+def take_token(user: str) -> str:
+    status, answer = send("POST", "/auth/login", body={"username": user, "password": user})
     if status != 200:
         sys.exit(f"FAIL: {user} cannot log in to the Solution: {status} {answer}")
     return answer["access_token"]
+
+
+def login(user: str) -> Credential:
+    return Credential(user)
+
+
+def call(method: str, path: str, credential: Credential | None = None,
+         body: dict | None = None) -> tuple[int, object]:
+    """The Solution's status and answer; a token it refuses (it expires within a long run)
+    is taken again once and the call sent once more."""
+    status, answer = send(method, path, credential and credential.token, body)
+    if status != 401 or credential is None:
+        return status, answer
+    credential.renew()
+    status, answer = send(method, path, credential.token, body)
+    if status == 401:
+        sys.exit(f"FAIL: the Solution refuses {credential.user}'s token taken again: "
+                 f"{method} {path}: {answer}")
+    return status, answer
 
 
 def instance_in(page: object, serial: str) -> str | None:
@@ -189,7 +219,7 @@ def instance_in(page: object, serial: str) -> str | None:
     return next((r["id"] for r in items or [] if r.get("serial_number") == serial), None)
 
 
-def instance_id(token: str, serial: str) -> str:
+def instance_id(token: Credential, serial: str) -> str:
     query = urllib.parse.urlencode({"page": 0, "page_size": 100, "filter[serial_number]": serial})
     status, answer = call("GET", f"/robot-instances?{query}", token)
     found = instance_in(answer, serial) if status == 200 else None
@@ -198,7 +228,7 @@ def instance_id(token: str, serial: str) -> str:
     return found
 
 
-def view(token: str) -> dict:
+def view(token: Credential) -> dict:
     status, answer = call("GET", f"/robot-instances/{C1_ID}/counters", token)
     if status != 200:
         sys.exit(f"FAIL: the Solution's counters of {C1_ID}: {status} {answer}")
@@ -210,7 +240,7 @@ def view_seq(v: dict) -> int | None:
     return reported.get("seq") if isinstance(reported, dict) else None
 
 
-def wait_view(token: str, holds, within: float = TAKEN_IN_S) -> dict:
+def wait_view(token: Credential, holds, within: float = TAKEN_IN_S) -> dict:
     """The Solution's copy once `holds` it, or as it stands when `within` runs out."""
     deadline = time.monotonic() + within
     while True:
@@ -440,7 +470,7 @@ def started(robot: Robot) -> dict:
     return s
 
 
-def reported_now(robot: Robot, token: str, run: str, name: str) -> tuple[dict, dict]:
+def reported_now(robot: Robot, token: Credential, run: str, name: str) -> tuple[dict, dict]:
     """Has the robot report what it committed (stopped, then started so its link
     comes up again) and waits until the Solution holds the robot's newest row;
     the store and the Solution's copy then, kept under `name`."""
@@ -452,7 +482,7 @@ def reported_now(robot: Robot, token: str, run: str, name: str) -> tuple[dict, d
     return s, v
 
 
-def run_restart(robot: Robot, token: str) -> list[str]:
+def run_restart(robot: Robot, token: Credential) -> list[str]:
     robot.start()
     time.sleep(COMMITTED_S)
     robot.kill()
@@ -470,7 +500,7 @@ def run_restart(robot: Robot, token: str) -> list[str]:
     return judge_counted_on(head_values(before), head_values(after), 2) + judge_chain(after, v)
 
 
-def run_versions(robot: Robot, token: str, old_server: Path, admin: str) -> list[str]:
+def run_versions(robot: Robot, token: Credential, old_server: Path, admin: Credential) -> list[str]:
     robot.stop()
     before = store(robot.data)
     old = Robot(robot.data, old_server, SCRATCH / "versions")
@@ -493,7 +523,7 @@ def run_versions(robot: Robot, token: str, old_server: Path, admin: str) -> list
     return failed + judge_counted_on(head_values(middle), head_values(after), 2) + judge_chain(after, v)
 
 
-def run_promotion(robot: Robot, token: str, sw_instance_id: str | None) -> list[str]:
+def run_promotion(robot: Robot, token: Credential, sw_instance_id: str | None) -> list[str]:
     robot.stop()
     held = store(robot.data)
     sql(LEDGER_DB, f"DELETE FROM ledger.robot_counters WHERE robot_id = '{C1_ID}'")
@@ -506,7 +536,7 @@ def run_promotion(robot: Robot, token: str, sw_instance_id: str | None) -> list[
     return failed + judge_counted_on(head_values(held), head_values(after), 2) + judge_chain(after, v)
 
 
-def run_move(robot: Robot, token: str) -> list[str]:
+def run_move(robot: Robot, token: Credential) -> list[str]:
     robot.stop()
     sql(SOLUTION_DB, f"DELETE FROM robot_counter_rows WHERE robot_instance_id = '{C1_ID}'")
     sql(SOLUTION_DB, f"DELETE FROM robot_counters WHERE robot_instance_id = '{C1_ID}'")
@@ -521,7 +551,7 @@ def run_move(robot: Robot, token: str) -> list[str]:
     return failed + judge_chain(s, v)
 
 
-def run_replace(robot: Robot, token: str, admin: str) -> list[str]:
+def run_replace(robot: Robot, token: Credential, admin: Credential) -> list[str]:
     robot.on_link()
     before = store(robot.data)
     counted = sum((before.get("head") or {}).get("parts", {}).get("brake", {}).get("values", {}).values())
@@ -536,7 +566,7 @@ def run_replace(robot: Robot, token: str, admin: str) -> list[str]:
                           audits(request_id)) + judge_chain(after, v)
 
 
-def run_baseline(robot: Robot, token: str, admin: str, developer: str) -> list[str]:
+def run_baseline(robot: Robot, token: Credential, admin: Credential, developer: Credential) -> list[str]:
     robot.on_link()
     denied, _ = call("POST", f"/robot-instances/{C1_ID}/counters/baseline", admin, {})
     request_id = str(uuid4())
@@ -549,7 +579,7 @@ def run_baseline(robot: Robot, token: str, admin: str, developer: str) -> list[s
     return judge_baseline(status, denied, s, audits(request_id)) + judge_chain(s, v)
 
 
-def run_retry(robot: Robot, token: str, admin: str, developer: str) -> list[str]:
+def run_retry(robot: Robot, token: Credential, admin: Credential, developer: Credential) -> list[str]:
     robot.on_link()
     request_id = (SCRATCH / "replace" / "request_id").read_text(encoding="utf-8").strip()
     rows_before = len(store(robot.data)["chain"])
@@ -567,7 +597,7 @@ def run_retry(robot: Robot, token: str, admin: str, developer: str) -> list[str]
     return judge_retried(again, rows_before, len(s["chain"]), audits_before, audits(request_id), others)
 
 
-def run_clone(robot: Robot, token: str, admin: str) -> list[str]:
+def run_clone(robot: Robot, token: Credential, admin: Credential) -> list[str]:
     """D10, last: the robot stops and a disk cloned from it while its chain held
     reports only starts in its place. Its rows fork from the Solution's chain, and
     a restore asked onto it carries the Solution's row 1, which the clone holds:
@@ -591,7 +621,7 @@ def run_clone(robot: Robot, token: str, admin: str) -> list[str]:
     return judge_clone_refused(v, restore, rows_before, rows_after)
 
 
-def run_restore(robot: Robot, token: str, admin: str) -> list[str]:
+def run_restore(robot: Robot, token: Credential, admin: Credential) -> list[str]:
     robot.stop()
     copy_view = view(token)
     copy = {"seq": view_seq(copy_view), "robot": view_values(copy_view)}
