@@ -275,9 +275,13 @@ async fn restore(
             "the first row of the robot's chain is not held, so the copy cannot be told from the robot's own rows",
         ));
     }
+    // The identity the copy goes with is kept too: a copy sent without one has
+    // the robot pick its own for the restored row, which is then still that
+    // restore's row.
     let detail = serde_json::json!({
         "head_seq": copy.head.seq,
         "head_hash": hex::encode(&copy.head.hash),
+        "chain_id": copy.chain_id,
     });
     let write = crate::fleet_client::CountersWrite::Restore {
         head: copy.head,

@@ -1602,3 +1602,254 @@ async fn a_row_with_the_values_of_the_head_held_follows_it() {
     let body = counters_of(&fx, robot).await;
     assert_eq!(body["chain"], "verified", "{body}");
 }
+
+/// The held chain's identity as stored.
+async fn held_identity(fx: &Fixture, robot: Uuid) -> Option<String> {
+    sqlx::query_scalar("SELECT chain_id FROM robot_counters WHERE robot_instance_id = $1")
+        .bind(robot)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("a head")
+}
+
+async fn copy_of(fx: &Fixture, robot: Uuid) -> probe_solution_server::robot_counters::RestoreCopy {
+    probe_solution_server::robot_counters::restore_copy(&fx.pool, robot, None)
+        .await
+        .expect("read")
+        .expect("a copy")
+}
+
+/// A fill while a restore is awaited, of a chain whose identity is not known,
+/// takes no row of the new controller's past a gap: it learns no identity from
+/// one, and the head stays the copy.
+#[tokio::test]
+async fn a_fill_awaiting_a_restore_takes_no_new_controller_row_past_a_gap() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, _) = seed_robot(&fx).await;
+    let (fleet, url) = common::stand_in_fleet::spawn_fleet().await;
+    running_solution_holding(&fx, robot, &url).await;
+    let x1 = chain_row(robot, 1, &[0; 32], 100.0, 9.0);
+    let x4 = chain_row(robot, 4, &[4; 32], 101.0, 9.0);
+    fleet.hold_counters(vec![x1, x4.clone()]);
+    pull_fleet(&fx.pool, &url, &[robot]).await.expect("pulled");
+    let y = Uuid::new_v4();
+    let y1 = chained(robot, 1, &[0; 32], 0.1, y);
+    let y2 = chained(robot, 2, &y1.hash, 0.2, y);
+    let y3 = chained(robot, 3, &y2.hash, 0.3, y);
+    let y4 = chained(robot, 4, &y3.hash, 0.4, y);
+    let y5 = chained(robot, 5, &y4.hash, 0.5, y);
+    let y6 = chained(robot, 6, &y5.hash, 0.6, y);
+    fleet.hold_counters(vec![y1]);
+    pull_fleet(&fx.pool, &url, &[robot]).await.expect("pulled");
+    let manager = role_token(&fx, "counters-review-r1-manager", "Manager").await;
+    restore_lost(&fx, &fleet, &manager, robot, Uuid::new_v4()).await;
+    fleet.hold_chain(robot, vec![y2, y3]);
+    fill_gap(&fx.pool, &url, robot).await.expect("filled");
+    fleet.hold_counters(vec![y6]);
+    pull_fleet(&fx.pool, &url, &[robot]).await.expect("pulled");
+    assert_ne!(held_identity(&fx, robot).await, Some(y.to_string()));
+    let body = counters_of(&fx, robot).await;
+    assert_eq!(body["reported"]["seq"], 4, "{body}");
+    assert_eq!(copy_of(&fx, robot).await.head.hash, x4.hash);
+}
+
+/// A restored row that comes by a pull into a number the held chain left
+/// empty, after a later row of the held chain, fills that number: it is not a
+/// stale copy, and the restart ends.
+#[tokio::test]
+async fn a_restored_row_pulled_into_an_empty_number_is_taken() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, fleet, url, [_, _, third], x) = identified_robot(&fx).await;
+    fleet.hold_counters(vec![chained(robot, 1, &[0; 32], 0.5, Uuid::new_v4())]);
+    pull_fleet(&fx.pool, &url, &[robot]).await.expect("pulled");
+    let manager = role_token(&fx, "counters-review-r2-manager", "Manager").await;
+    let request_id = Uuid::new_v4();
+    restore_lost(&fx, &fleet, &manager, robot, request_id).await;
+    let restored = restored_in(robot, 4, &third.hash, request_id, x);
+    let after = chained(robot, 5, &restored.hash, 101.5, x);
+    for row in [after.clone(), restored.clone()] {
+        fleet.hold_counters(vec![row]);
+        pull_fleet(&fx.pool, &url, &[robot]).await.expect("pulled");
+    }
+    assert_eq!(
+        verdict_of(&fx, robot, &restored).await,
+        ("verified".to_owned(), None)
+    );
+    fleet.hold_chain(robot, vec![restored, after]);
+    fill_gap(&fx.pool, &url, robot).await.expect("filled");
+    assert_eq!(counters_of(&fx, robot).await["chain"], "verified");
+}
+
+/// Rows kept before the identity columns were there still tell the held
+/// chain's identity: the head's own body carries it.
+#[tokio::test]
+async fn the_identity_of_rows_kept_before_it_was_stored_is_read_from_the_head() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, fleet, url, [_, _, third], x) = identified_robot(&fx).await;
+    for table in ["robot_counter_rows", "robot_counters"] {
+        sqlx::query(&format!(
+            "UPDATE {table} SET chain_id = NULL WHERE robot_instance_id = $1"
+        ))
+        .bind(robot)
+        .execute(&fx.pool)
+        .await
+        .expect("as before the migration");
+    }
+    fleet.hold_counters(vec![third.clone()]);
+    pull_fleet(&fx.pool, &url, &[robot]).await.expect("pulled");
+    let y = Uuid::new_v4();
+    fleet.hold_counters(vec![chained(robot, 5, &[5; 32], 0.5, y)]);
+    pull_fleet(&fx.pool, &url, &[robot]).await.expect("pulled");
+    let copy = copy_of(&fx, robot).await;
+    assert_eq!(copy.chain_id, Some(x.to_string()));
+    assert_eq!(copy.head.hash, third.hash);
+}
+
+/// A restore sent before the held chain's identity was known, whose copy a
+/// late row then went past, is a stale copy even though the robot gave the
+/// restored row an identity of its own.
+#[tokio::test]
+async fn a_stale_copy_sent_without_an_identity_is_not_done() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, _) = seed_robot(&fx).await;
+    let (fleet, url) = common::stand_in_fleet::spawn_fleet().await;
+    running_solution_holding(&fx, robot, &url).await;
+    let x1 = chain_row(robot, 1, &[0; 32], 100.0, 9.0);
+    fleet.hold_counters(vec![x1.clone()]);
+    pull_fleet(&fx.pool, &url, &[robot]).await.expect("pulled");
+    fleet.hold_counters(vec![chained(robot, 1, &[0; 32], 0.5, Uuid::new_v4())]);
+    pull_fleet(&fx.pool, &url, &[robot]).await.expect("pulled");
+    let manager = role_token(&fx, "counters-review-r4-manager", "Manager").await;
+    let request_id = Uuid::new_v4();
+    restore_lost(&fx, &fleet, &manager, robot, request_id).await;
+    assert_eq!(fleet.writes().last().expect("asked").restore_chain_id, "");
+
+    let x = Uuid::new_v4();
+    let x2 = chained(robot, 2, &x1.hash, 100.5, x);
+    fleet.hold_counters(vec![x2.clone()]);
+    pull_fleet(&fx.pool, &url, &[robot]).await.expect("pulled");
+    let restored = restored_in(robot, 2, &x1.hash, request_id, Uuid::new_v4());
+    fleet.hold_write_answer(write_answer(pb::RobotCountersOutcome::Done, vec![restored]));
+    let reply = post_as(
+        &fx,
+        &manager,
+        &format!("/api/v1/robot-instances/{robot}/counters/restore"),
+        json!({ "request_id": request_id }),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::CONFLICT, "{}", reply.body);
+    assert_eq!(reply.body["reason_code"], "robot_counters_copy_stale");
+    assert_eq!(copy_of(&fx, robot).await.head.hash, x2.hash);
+}
+
+/// A fill awaiting a restore asks the robot from the copy recorded, so a
+/// restored row neither the write's answer nor a pull brought is still found,
+/// even with every number up to it held.
+#[tokio::test]
+async fn a_fill_awaiting_a_restore_asks_from_the_copy() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, fleet, url, [_, _, third], x) = identified_robot(&fx).await;
+    fleet.hold_counters(vec![chained(robot, 1, &[0; 32], 0.5, Uuid::new_v4())]);
+    pull_fleet(&fx.pool, &url, &[robot]).await.expect("pulled");
+    let manager = role_token(&fx, "counters-review-r5-manager", "Manager").await;
+    let request_id = Uuid::new_v4();
+    restore_lost(&fx, &fleet, &manager, robot, request_id).await;
+    fleet.hold_counters(vec![chained(robot, 4, &third.hash, 101.2, x)]);
+    pull_fleet(&fx.pool, &url, &[robot]).await.expect("pulled");
+    let restored = restored_in(robot, 4, &third.hash, request_id, x);
+    let after = chained(robot, 5, &restored.hash, 101.5, x);
+    fleet.hold_counters(vec![after.clone()]);
+    pull_fleet(&fx.pool, &url, &[robot]).await.expect("pulled");
+    fleet.hold_chain(robot, vec![restored, after]);
+    fill_gap(&fx.pool, &url, robot).await.expect("filled");
+    let body = counters_of(&fx, robot).await;
+    assert_eq!(body["mismatch_reason"], "copy_stale", "{body}");
+    assert_eq!(body["restorable"], false);
+}
+
+/// After a restore without the held chain's first row, the rows before the
+/// copy are not the new controller's to give: no fill asks it for them, round
+/// after round.
+#[tokio::test]
+async fn rows_before_a_restore_without_the_first_row_are_not_asked_for() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, _) = seed_robot(&fx).await;
+    let (fleet, url) = common::stand_in_fleet::spawn_fleet().await;
+    running_solution_holding(&fx, robot, &url).await;
+    let x = Uuid::new_v4();
+    let third = chained(robot, 3, &[7; 32], 101.0, x);
+    fleet.hold_counters(vec![third.clone()]);
+    pull_fleet(&fx.pool, &url, &[robot]).await.expect("pulled");
+    fleet.hold_counters(vec![chained(robot, 1, &[0; 32], 0.5, Uuid::new_v4())]);
+    pull_fleet(&fx.pool, &url, &[robot]).await.expect("pulled");
+    let manager = role_token(&fx, "counters-review-r6-manager", "Manager").await;
+    let request_id = Uuid::new_v4();
+    let restored = restored_in(robot, 4, &third.hash, request_id, x);
+    fleet.hold_write_answer(write_answer(
+        pb::RobotCountersOutcome::Done,
+        vec![restored.clone()],
+    ));
+    let reply = post_as(
+        &fx,
+        &manager,
+        &format!("/api/v1/robot-instances/{robot}/counters/restore"),
+        json!({ "request_id": request_id }),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+    fleet.hold_chain(robot, vec![restored]);
+    for _ in 0..2 {
+        fill_gap(&fx.pool, &url, robot).await.expect("filled");
+    }
+    assert!(fleet.chain_asks().is_empty(), "{:?}", fleet.chain_asks());
+}
+
+/// A first row an earlier replacement left refused is not this replacement's:
+/// a new controller whose own first row carries no identity is not offered a
+/// restore without the held chain's first row.
+#[tokio::test]
+async fn an_earlier_replacement_s_first_row_does_not_offer_a_restore() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, _) = seed_robot(&fx).await;
+    let (fleet, url) = common::stand_in_fleet::spawn_fleet().await;
+    running_solution_holding(&fx, robot, &url).await;
+    let x = Uuid::new_v4();
+    let third = chained(robot, 3, &[7; 32], 101.0, x);
+    fleet.hold_counters(vec![third.clone()]);
+    pull_fleet(&fx.pool, &url, &[robot]).await.expect("pulled");
+    fleet.hold_counters(vec![chained(robot, 1, &[0; 32], 0.5, Uuid::new_v4())]);
+    pull_fleet(&fx.pool, &url, &[robot]).await.expect("pulled");
+    let manager = role_token(&fx, "counters-review-r7-manager", "Manager").await;
+    let uri = format!("/api/v1/robot-instances/{robot}/counters/restore");
+    let request_id = Uuid::new_v4();
+    let restored = restored_in(robot, 4, &third.hash, request_id, x);
+    fleet.hold_write_answer(write_answer(pb::RobotCountersOutcome::Done, vec![restored]));
+    let reply = post_as(&fx, &manager, &uri, json!({ "request_id": request_id })).await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+
+    fleet.hold_counters(vec![chain_row(robot, 1, &[0; 32], 0.2, 0.0)]);
+    pull_fleet(&fx.pool, &url, &[robot]).await.expect("pulled");
+    let body = counters_of(&fx, robot).await;
+    assert_eq!(body["mismatch_reason"], "chain_restarted", "{body}");
+    assert_eq!(body["restorable"], false);
+    assert!(!copy_of(&fx, robot).await.told_by_identity);
+    let writes_before = fleet.writes().len();
+    let again = post_as(&fx, &manager, &uri, json!({})).await;
+    assert_eq!(again.status, StatusCode::CONFLICT, "{}", again.body);
+    assert_eq!(again.body["reason_code"], "robot_counters_no_first_row");
+    assert_eq!(fleet.writes().len(), writes_before);
+}

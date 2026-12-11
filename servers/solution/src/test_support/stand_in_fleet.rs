@@ -97,6 +97,8 @@ pub struct StandIn {
     write_answer: Arc<Mutex<Option<pb::RobotCountersWriteResponse>>>,
     /// Every counters write asked, in order.
     writes: Arc<Mutex<Vec<CountersWrite>>>,
+    /// The row number each `RobotCountersAfter` asked after, in order.
+    chain_asks: Arc<Mutex<Vec<u64>>>,
 }
 
 /// A counters write the stand-in fleet was asked to relay.
@@ -136,6 +138,12 @@ impl StandIn {
     /// The counters writes asked so far, oldest first.
     pub fn writes(&self) -> Vec<CountersWrite> {
         self.writes.lock().unwrap().clone()
+    }
+
+    /// The row numbers `RobotCountersAfter` was asked after so far, oldest
+    /// first.
+    pub fn chain_asks(&self) -> Vec<u64> {
+        self.chain_asks.lock().unwrap().clone()
     }
 
     fn written(&self, write: CountersWrite) -> pb::RobotCountersWriteResponse {
@@ -351,6 +359,7 @@ impl FleetService for StandIn {
         request: Request<pb::RobotCountersAfterRequest>,
     ) -> Result<Response<pb::RobotCountersAfterResponse>, Status> {
         let request = request.into_inner();
+        self.chain_asks.lock().unwrap().push(request.after_seq);
         let Some(chain) = self.chains.lock().unwrap().get(&request.robot_id).cloned() else {
             return Ok(Response::new(pb::RobotCountersAfterResponse {
                 outcome: pb::RobotCountersOutcome::NotConnected.into(),
