@@ -620,7 +620,8 @@
             "robot_counters_no_fleet": "没有正在运行的方案持有该机器人。",
             "robot_counters_answer_mismatch": "机器人以另一请求的记录作答。请重新打开累计记录确认。",
             "robot_counters_no_copy": "服务器上没有可恢复的之前累计值。",
-            "robot_counters_no_first_row": "服务器上没有最初的记录，无法接续之前的累计值。"
+            "robot_counters_no_first_row": "服务器上没有最初的记录，无法接续之前的累计值。",
+            "robot_counters_copy_stale": "机器人已恢复，但期间旧控制器的迟到记录进入，服务器的副本已过时。重新发送结果相同。请确认累计记录。"
           }
         },
         "chain": {
@@ -638,7 +639,9 @@
             "chain_restarted": "记录从头开始了",
             "decreased": "累计值减少了",
             "value_invalid": "数值无效",
-            "part_changed": "未记录更换而部件序列号已变更"
+            "part_changed": "未记录更换而部件序列号已变更",
+            "forked": "同一记录分成了两支（控制器磁盘可能被复制）· 需要确认",
+            "copy_stale": "恢复后旧控制器的迟到记录进入，服务器的副本已过时 · 需要确认"
           }
         },
         "group": {

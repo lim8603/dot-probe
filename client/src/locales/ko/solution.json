@@ -620,7 +620,8 @@
             "robot_counters_no_fleet": "이 로봇을 가진 실행 중인 솔루션이 없습니다.",
             "robot_counters_answer_mismatch": "로봇이 다른 요청의 기록으로 답했습니다. 누적 기록을 다시 열어 확인하세요.",
             "robot_counters_no_copy": "복구할 이전 누적값이 서버에 없습니다.",
-            "robot_counters_no_first_row": "서버에 처음 기록이 없어 이전 누적값을 이어 붙일 수 없습니다."
+            "robot_counters_no_first_row": "서버에 처음 기록이 없어 이전 누적값을 이어 붙일 수 없습니다.",
+            "robot_counters_copy_stale": "로봇은 복구했지만, 그사이 옛 제어기의 늦은 기록이 들어와 서버의 사본이 낡았습니다. 다시 보내도 같습니다. 누적 기록을 확인하세요."
           }
         },
         "chain": {
@@ -638,7 +639,9 @@
             "chain_restarted": "기록이 처음부터 다시 시작됐습니다",
             "decreased": "누적값이 줄었습니다",
             "value_invalid": "값이 잘못됐습니다",
-            "part_changed": "교체 기록 없이 부품 시리얼이 바뀌었습니다"
+            "part_changed": "교체 기록 없이 부품 시리얼이 바뀌었습니다",
+            "forked": "같은 기록이 두 갈래로 나뉘었습니다(제어기 디스크를 복제했을 수 있습니다) · 확인이 필요합니다",
+            "copy_stale": "복구 뒤 옛 제어기의 늦은 기록이 들어와 서버의 사본이 낡았습니다 · 확인이 필요합니다"
           }
         },
         "group": {

@@ -7,7 +7,7 @@ import type { components } from '../../api/types';
 import PickField from '../../components/master/PickField';
 import { newRequestId } from '../../lib/requestId';
 import { partHeading } from './counterFormat';
-import { countersWriteError, isOutcomeUnknown } from './countersWriteError';
+import { countersWriteError, isAppliedNeedsCheck, isOutcomeUnknown } from './countersWriteError';
 import { heldWrite, holdWrite, releaseWrite, type CountersWriteKind } from './heldCountersWrites';
 
 type Counters = components['schemas']['RobotCountersView'];
@@ -70,6 +70,8 @@ function WriteFrame({
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [unknown, setUnknown] = useState(held !== null);
+  // Carried out, but a person has to check what came of it: nothing is left to send.
+  const [toCheck, setToCheck] = useState<string | null>(null);
 
   const changed = () => {
     setRequestId(newRequestId());
@@ -93,6 +95,12 @@ function WriteFrame({
       releaseWrite(robotId, kind);
       onDone(counters);
     } catch (error) {
+      if (isAppliedNeedsCheck(error)) {
+        releaseWrite(robotId, kind);
+        setUnknown(false);
+        setToCheck(countersWriteError(t, error));
+        return;
+      }
       const stillUnknown = unknown || isOutcomeUnknown(error);
       if (!stillUnknown) releaseWrite(robotId, kind);
       setFailure(countersWriteError(t, error));
@@ -113,7 +121,12 @@ function WriteFrame({
               {warning}
             </Alert>
           )}
-          {children?.({ locked: unknown, changed })}
+          {children?.({ locked: unknown || toCheck !== null, changed })}
+          {toCheck && (
+            <Alert severity="warning" data-testid="counters-write-to-check">
+              {toCheck}
+            </Alert>
+          )}
           {(failure || unknown) && (
             <Alert severity="error" data-testid="counters-write-failed">
               {failure}
@@ -131,12 +144,20 @@ function WriteFrame({
           </Tooltip>
         )}
         <Box sx={{ flex: 1 }} />
-        <Button variant="outlined" color="inherit" onClick={onClose} disabled={busy}>
-          {tc('action.cancel')}
-        </Button>
-        <Button variant="contained" onClick={submit} disabled={!ready || busy} data-testid="counters-write-submit">
-          {failure || unknown ? tc('error.retry') : submitLabel}
-        </Button>
+        {toCheck ? (
+          <Button variant="contained" onClick={onClose} data-testid="counters-write-close">
+            {tc('action.close')}
+          </Button>
+        ) : (
+          <>
+            <Button variant="outlined" color="inherit" onClick={onClose} disabled={busy}>
+              {tc('action.cancel')}
+            </Button>
+            <Button variant="contained" onClick={submit} disabled={!ready || busy} data-testid="counters-write-submit">
+              {failure || unknown ? tc('error.retry') : submitLabel}
+            </Button>
+          </>
+        )}
       </DialogActions>
     </Dialog>
   );
