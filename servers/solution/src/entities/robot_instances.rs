@@ -259,6 +259,7 @@ async fn restore(
         }))
     };
     let sent = restore_sent(&state, id, request_id).await?;
+    let retry = sent.is_some();
     let Some(copy) = crate::robot_counters::restore_copy(&state.pool, id, sent).await? else {
         return Err(refused(
             "robot_counters_no_copy",
@@ -268,20 +269,21 @@ async fn restore(
     // The robot tells a copy from its own rows by its chain's first row, or by
     // identity when its own first row carries one; with neither, a disk cloned
     // from the old controller would take the copy and count what it already
-    // holds twice.
-    if copy.first_hash.is_none() && !copy.told_by_identity {
+    // holds twice. A retry was checked when first sent, and the robot answers
+    // a repeat with what it did.
+    if !retry && copy.first_hash.is_none() && !copy.told_by_identity {
         return Err(refused(
             "robot_counters_no_first_row",
             "the first row of the robot's chain is not held, so the copy cannot be told from the robot's own rows",
         ));
     }
-    // The identity the copy goes with is kept too: a copy sent without one has
-    // the robot pick its own for the restored row, which is then still that
-    // restore's row.
+    // The restart the restore is for is kept with the copy: only that restart's
+    // restored row ends it, and its fills ask from its restores' copies.
     let detail = serde_json::json!({
         "head_seq": copy.head.seq,
         "head_hash": hex::encode(&copy.head.hash),
         "chain_id": copy.chain_id,
+        "restart": copy.restart,
     });
     let write = crate::fleet_client::CountersWrite::Restore {
         head: copy.head,

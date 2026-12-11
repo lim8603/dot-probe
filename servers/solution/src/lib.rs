@@ -228,7 +228,7 @@ mod tests {
     /// Number of embedded migrations (`migrations/0001` onward). Bump when a
     /// migration is added. Guards against an accidentally dropped or duplicated
     /// migration file without needing a live database.
-    const MIGRATION_COUNT: usize = 11;
+    const MIGRATION_COUNT: usize = 12;
 
     #[test]
     fn migrator_has_all_schema_migrations() {
