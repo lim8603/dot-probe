@@ -14,6 +14,8 @@ restore onto a cloned disk refused. A refusal passes only with its reason. On
 the stack the robot runs under the robot instance id its serial names, and a
 fleet restart connects it by that id again. A started robot's store is read
 only once it holds the row its link coming up commits, past the stop's row.
+A call the Solution refuses for its token logs in again and is sent once more;
+a second refusal fails the run.
 """
 
 import hashlib
@@ -280,6 +282,47 @@ class StackRobot(unittest.TestCase):
         self.assertNotIn("-SwInstanceId", cmd)
         cmd = drill.restart_command("sw", "b")
         self.assertEqual(cmd[cmd.index("-SwInstanceId") + 1], "sw")
+
+
+class TokenRenewal(unittest.TestCase):
+    def setUp(self):
+        self.sent = []
+        self.answers = []
+        self.real_send = drill.send
+        drill.send = self.fake_send
+
+    def tearDown(self):
+        drill.send = self.real_send
+
+    def fake_send(self, method, path, token=None, body=None):
+        self.sent.append((method, path, token))
+        return self.answers.pop(0)
+
+    def test_an_expired_token_is_taken_again_and_the_call_sent_once_more(self):
+        self.answers = [(200, {"access_token": "t1"}), (401, {"error": "ExpiredSignature"}),
+                        (200, {"access_token": "t2"}), (200, {"seq": 7})]
+        admin = drill.login("admin")
+        self.assertEqual(drill.call("GET", "/counters", admin), (200, {"seq": 7}))
+        self.assertEqual(self.sent, [("POST", "/auth/login", None), ("GET", "/counters", "t1"),
+                                     ("POST", "/auth/login", None), ("GET", "/counters", "t2")])
+        self.answers = [(200, {"seq": 8})]
+        drill.call("GET", "/counters", admin)
+        self.assertEqual(self.sent[-1], ("GET", "/counters", "t2"))
+
+    def test_a_second_refusal_fails_the_run(self):
+        self.answers = [(200, {"access_token": "t1"}), (401, {"error": "ExpiredSignature"}),
+                        (200, {"access_token": "t2"}), (401, {"error": "ExpiredSignature"})]
+        admin = drill.login("admin")
+        with self.assertRaises(SystemExit) as failed:
+            drill.call("GET", "/counters", admin)
+        self.assertIn("admin", str(failed.exception.code))
+        self.assertEqual(len(self.sent), 4)
+
+    def test_other_refusals_are_answers_not_renewals(self):
+        self.answers = [(200, {"access_token": "t1"}), (403, {"error": "forbidden"})]
+        admin = drill.login("admin")
+        self.assertEqual(drill.call("POST", "/baseline", admin, {}), (403, {"error": "forbidden"}))
+        self.assertEqual(len(self.sent), 2)
 
 
 if __name__ == "__main__":
