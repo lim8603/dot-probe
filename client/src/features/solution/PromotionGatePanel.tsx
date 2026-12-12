@@ -33,7 +33,7 @@ import { apiClient, buildPageQuery } from '../../api/client';
 import type { Paged } from '../../api/types';
 import { type components } from '../../api/types';
 import { GATE_GROUPS, messageParams } from './solutionMeta';
-import { useMapVersion } from './useMapVersions';
+import { useMapVersion } from '../master/useMapVersions';
 import { useOverlayDocument } from '../layout/useOverlayDocument';
 import { asStringArray } from '../master/capabilityList';
 import { formatDateTime } from '../../lib/dateFormat';
@@ -344,11 +344,6 @@ export default function PromotionGatePanel({
         return [detail, waiver_reason ? t('gate.waiverReason', { reason: waiver_reason }) : null]
           .filter(Boolean)
           .join(' · ');
-      case 'skipped':
-        // Older records carry a work item id (`MS-` plus digits) in the detail; replace it with
-        // screen wording.
-        if (!detail) return statusWord;
-        return `${statusWord} — ${/MS-\d+/.test(detail) ? t('gate.skippedNoEngine') : detail}`;
       case 'failed':
       default:
         // Show the reason the server sent: information that points at what to fix, such as an

@@ -63,20 +63,10 @@ export function localClockFrom(epochMs: number, nowMs: number, short = false): s
 export interface RewindFrame {
   /** Frame sim time in ms; the stream sort key. */
   t: number;
-  /**
-   * Where the frame sits on the wall-clock track, epoch ms: its recorded wall clock, else placed
-   * from the wall-clock request that fetched it. Null only for a frame read by sim time that
-   * recorded no wall clock.
-   */
-  wall: number | null;
+  /** Where the frame sits on the wall-clock track: its recorded wall clock, epoch ms. */
+  wall: number;
   /** The same frame the fanout broadcast at that moment. */
   update: FleetUpdate;
-}
-
-/** Where a wall-clock window request fell in its run: its wall clock and the sim time it maps to. */
-export interface WindowAnchor {
-  wallMs: number;
-  simMs: number;
 }
 
 /**
@@ -98,12 +88,8 @@ export interface RewindWindow {
   truncated: boolean;
 }
 
-/**
- * Builds a window from the parseable `Frame` entries of a response. A frame that recorded no wall
- * clock is placed from `anchor`, the wall-clock request's start in its run, so a recording made
- * before frames carried one still lands on the track; read by sim time it keeps none.
- */
-export function windowFromEntries(entries: RewindEntry[], truncated = false, anchor?: WindowAnchor): RewindWindow {
+/** Builds a window from the parseable `Frame` entries of a response. */
+export function windowFromEntries(entries: RewindEntry[], truncated = false): RewindWindow {
   const frames: RewindFrame[] = [];
   const events: FleetEvent[] = [];
   for (const entry of entries) {
@@ -116,10 +102,9 @@ export function windowFromEntries(entries: RewindEntry[], truncated = false, anc
     }
     const update = parseFleetUpdate(parsed);
     if (!update) continue;
-    const recorded = typeof update.wall_time_ms === 'number' && update.wall_time_ms > 0 ? update.wall_time_ms : null;
-    const wall = recorded ?? (anchor ? anchor.wallMs + (entry.sim_time_ms - anchor.simMs) : null);
+    const wall = update.wall_time_ms;
     frames.push({ t: entry.sim_time_ms, wall, update });
-    if (Array.isArray(update.events)) events.push(...placedOnFrameWall(update.events, wall));
+    events.push(...placedOnFrameWall(update.events, wall));
   }
   return { frames, events, truncated };
 }
@@ -144,10 +129,7 @@ const SPAN_JOIN_MS = 5_000;
  * recording now up to its latest frame.
  */
 export function recordedSpans(manifest: RewindManifest): RecordedSpan[] {
-  // A fleet older than the wall-clock track names no wall span; its segments cannot be placed.
-  const pieces: RecordedSpan[] = manifest.segments
-    .filter((s) => typeof s.wall_from_ms === 'number' && typeof s.wall_to_ms === 'number')
-    .map((s) => ({ runId: s.run_id, fromMs: s.wall_from_ms, toMs: s.wall_to_ms }));
+  const pieces: RecordedSpan[] = manifest.segments.map((s) => ({ runId: s.run_id, fromMs: s.wall_from_ms, toMs: s.wall_to_ms }));
   const current = manifest.current_run;
   if (current) pieces.push({ runId: current.run_id, fromMs: current.wall_from_ms, toMs: current.wall_reached_ms });
   pieces.sort((a, b) => a.fromMs - b.fromMs);
@@ -207,15 +189,8 @@ export async function fetchRewindManifest(
   if (!response.ok) {
     throw new Error(`rewind:${response.status}`);
   }
-  const body = (await response.json()) as Partial<RewindManifest>;
-  return {
-    segments: Array.isArray(body.segments) ? body.segments : [],
-    has_live_tail: Boolean(body.has_live_tail),
-    default_span_secs: typeof body.default_span_secs === 'number' ? body.default_span_secs : 30,
-    max_span_secs: typeof body.max_span_secs === 'number' ? body.max_span_secs : 120,
-    current_run: body.current_run ?? null,
-    retention_secs: typeof body.retention_secs === 'number' ? body.retention_secs : null,
-  };
+  const body = (await response.json()) as RewindManifest;
+  return { ...body, current_run: body.current_run ?? null, retention_secs: body.retention_secs ?? null };
 }
 
 /** Whether a rewind read failed because the fleet keeps no recording (503), not because it failed. */
@@ -273,18 +248,8 @@ export async function fetchRewindWindowAtWall(
   if (!response.ok) {
     throw new Error(`rewind:${response.status}`);
   }
-  const body = (await response.json()) as {
-    entries?: RewindEntry[];
-    truncated?: boolean;
-    run_id?: number | null;
-    sim_from_ms?: number | null;
-  };
-  const simFrom = typeof body.sim_from_ms === 'number' ? body.sim_from_ms : null;
-  const window = windowFromEntries(
-    Array.isArray(body.entries) ? body.entries : [],
-    Boolean(body.truncated),
-    simFrom === null ? undefined : { wallMs: at, simMs: simFrom },
-  );
+  const body = (await response.json()) as { entries?: RewindEntry[]; truncated?: boolean; run_id?: number | null };
+  const window = windowFromEntries(Array.isArray(body.entries) ? body.entries : [], Boolean(body.truncated));
   return { ...window, runId: typeof body.run_id === 'number' ? body.run_id : null };
 }
 
@@ -317,20 +282,19 @@ export async function fetchRewindMarks(
 
 /**
  * The frame on screen at a wall-clock playhead: the last one placed at or before it (binary search).
- * Before the window starts it returns the first frame; null when no frame is placed.
+ * Before the window starts it returns the first frame; null when there are no frames.
  */
 export function frameAtWall(frames: RewindFrame[], wallMs: number): RewindFrame | null {
-  const placed = frames.filter((f) => f.wall !== null);
-  if (placed.length === 0) return null;
-  if ((placed[0].wall as number) > wallMs) return placed[0];
+  if (frames.length === 0) return null;
+  if (frames[0].wall > wallMs) return frames[0];
   let lo = 0;
-  let hi = placed.length - 1;
+  let hi = frames.length - 1;
   while (lo < hi) {
     const mid = Math.ceil((lo + hi) / 2);
-    if ((placed[mid].wall as number) <= wallMs) lo = mid;
+    if (frames[mid].wall <= wallMs) lo = mid;
     else hi = mid - 1;
   }
-  return placed[lo];
+  return frames[lo];
 }
 
 /**
@@ -373,7 +337,6 @@ export interface RewindTrailPoint {
 export function rewindTrailPoints(frames: RewindFrame[], robotId: string): RewindTrailPoint[] {
   const points: RewindTrailPoint[] = [];
   for (const frame of frames) {
-    if (frame.wall === null) continue;
     const robot = frame.update.robots.find((r) => r.robot_id === robotId);
     if (!robot?.localized) continue;
     const last = points[points.length - 1];

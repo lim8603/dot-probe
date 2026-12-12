@@ -13,7 +13,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAppDispatch, useAppSelector } from '../../app/hooks';
 import { currentFleetToken } from '../../api/client';
-import { pollEvery, type Poll } from '../../api/pollSignal';
+import { pollEvery, timedOut, type Poll } from '../../api/pollSignal';
 import { WarningAmber as WarningAmberIcon } from '../../components/icons';
 import { sameRecord, useStableValue } from '../../hooks/useStableValue';
 import type { EquipmentLiveState, LiveZoneShape, RobotMarker, ZoneOccupancy } from '../layout/LayoutCanvas';
@@ -32,7 +32,6 @@ import {
   feedFilterChanged,
   filterRoster,
   liveViewChanged,
-  liveSourceChanged,
   servedElsewhereChanged,
   filterTimeline,
   matchRobot,
@@ -284,11 +283,8 @@ export default function FleetView() {
     if (!liveId) return undefined;
     const prev = sourceRef.current;
     sourceRef.current = { liveId, consoleKey };
-    if (prev !== null && prev.liveId === liveId && prev.consoleKey !== '' && prev.consoleKey !== consoleKey) {
-      dispatch(liveSourceChanged());
-    } else {
-      dispatch(liveViewChanged(liveId));
-    }
+    const sourceChanged = prev !== null && prev.liveId === liveId && prev.consoleKey !== '' && prev.consoleKey !== consoleKey;
+    dispatch(liveViewChanged(liveId, sourceChanged));
     if (!consoleKey) return undefined;
     return connectFleetSocket(dispatch, consoleKey.split('\n'), currentFleetToken);
   }, [dispatch, liveId, consoleKey]);
@@ -366,15 +362,10 @@ export default function FleetView() {
   const displayZones = frame ? frame.update.zones : liveZones;
   const displayChargers = frame ? frame.update.chargers : liveChargers;
   const displayMissions = frame ? frame.update.missions : missions;
-  // During rewind orders also come from that moment's frame. Windows recorded before frames carried
-  // `orders` have none, so they fold to an empty array.
-  const displayOrders = frame ? (frame.update.orders ?? []) : orders;
-  // Standing active alarms, the source of the alarm tab's "active" filter. Rewind frames recorded
-  // before the split may lack them, so they fold to an empty array.
-  const displayAlarms = useMemo(
-    () => (frame ? (frame.update.alarms ?? []) : liveAlarms),
-    [frame, liveAlarms],
-  );
+  // During rewind orders also come from that moment's frame.
+  const displayOrders = frame ? frame.update.orders : orders;
+  // Standing active alarms, the source of the alarm tab's "active" filter.
+  const displayAlarms = frame ? frame.update.alarms : liveAlarms;
 
   // Rewind feed: events up to the playhead, newest first. The rest becomes the number in the
   // "not happened yet" (hidden-ahead) banner.
@@ -405,16 +396,13 @@ export default function FleetView() {
 
   /**
    * Sim time to wall-clock epoch ms. During rewind the replayed frame's recorded time is the anchor,
-   * when live the latest frame (the offset assumes 1x, a display approximation). Null for old frames
-   * without a wall clock; labels then fall back to the sim clock.
+   * when live the latest frame (the offset assumes 1x, a display approximation). Null before the
+   * first frame; labels then fall back to the sim clock.
    */
   const toWall = useCallback(
     (simMs: number): number | null => {
-      if (rewind.frames.length > 0) {
-        const anchor = frameAt(rewind.frames, simMs);
-        const wall = anchor?.update.wall_time_ms;
-        if (anchor && typeof wall === 'number' && wall > 0) return wall + (simMs - anchor.t);
-      }
+      const anchor = frameAt(rewind.frames, simMs);
+      if (anchor) return anchor.wall + (simMs - anchor.t);
       if (wallTimeMs !== null && simTimeMs !== null) return wallTimeMs + (simMs - simTimeMs);
       return null;
     },
@@ -559,17 +547,15 @@ export default function FleetView() {
   const estopLatched = ops?.estopLatched === true;
   // One round is open at a time: a new alarm or an act on the panel asks the poll for its next round
   // early (`refreshOpsSoon`) rather than reading beside it, so a slow server never gets the six reads
-  // stacked. A round settles when all of its reads have. Rounds are still numbered, so an aborted
-  // round's failures, landing after a floor switch or window change restarted the poll, never
-  // overwrite the new round's counts.
-  const opsSeqRef = useRef(0);
+  // stacked. A round settles when all of its reads have. A round aborted because the poll restarted
+  // (a floor switch, a window change, leaving the floor) writes nothing, so its failures never blank
+  // the new round's counts; a round cut at its deadline still shows its failures.
   const refreshOpsCounts = useCallback((signal: AbortSignal) => {
     const token = currentFleetToken();
     // The slice's floor: equal to the pick once the switch has landed, and a stable dependency.
     if (!token || !shownLiveId) return Promise.resolve();
     const floor = shownLiveId;
-    const seq = ++opsSeqRef.current;
-    const stale = () => seq !== opsSeqRef.current;
+    const stale = () => signal.aborted && !timedOut(signal);
     const put = (patch: Partial<Omit<LiveOps, 'floor'>>) => {
       if (stale()) return;
       setLiveOps((prev) => ({ ...(prev?.floor === floor ? prev : {}), ...patch, floor }));
@@ -606,12 +592,7 @@ export default function FleetView() {
   }, [opsBase, shownLiveId, rateWindow]);
   const opsPollRef = useRef<Poll | null>(null);
   useEffect(() => {
-    if (!liveReady) {
-      // Bump the number to discard responses still in flight, so counts arriving after leaving the
-      // floor cannot overwrite the cleared value.
-      opsSeqRef.current += 1;
-      return undefined;
-    }
+    if (!liveReady) return undefined;
     const left = new AbortController();
     const poll = pollEvery(LIVE_READ_PERIOD_MS, left.signal, refreshOpsCounts);
     opsPollRef.current = poll;
@@ -722,9 +703,8 @@ export default function FleetView() {
     }
     const { frames, playheadMs, windowStartMs, windowEndMs } = rewind;
     const spanMs = rewindSpanSecs.current * 1_000;
-    const placed = frames.filter((f) => f.wall !== null);
-    const bufferFrom = placed.length > 0 ? placed[0].wall : null;
-    const bufferTo = placed.length > 0 ? placed[placed.length - 1].wall : null;
+    const bufferFrom = frames.length > 0 ? frames[0].wall : null;
+    const bufferTo = frames.length > 0 ? frames[frames.length - 1].wall : null;
     const stretch = spanAt(rewind.spans, playheadMs);
     // When the buffer reaches the end of the stretch the playhead is in, there is nothing more ahead
     // to fetch: past an earlier run's end the fleet recorded nothing until the next run began.

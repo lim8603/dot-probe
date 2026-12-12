@@ -136,7 +136,6 @@
     "loading": "Loading versions…",
     "error": "Could not load versions",
     "empty": "No version history",
-    "truncated": "Showing the latest 100 versions only",
     "current": "Current",
     "column": {
       "version": "Version",

@@ -981,6 +981,7 @@
     "preview": "例如 {{sample}}",
     "save": "保存",
     "saved": "设置已保存。",
+    "saveUnknown": "保存中途中断，且未能重新读取服务器的设置，现在保存的值未知。请重试读取设置，读取后即可保存。",
     "category": {
       "label": "设置分类",
       "general": "常规",
@@ -1941,7 +1942,6 @@
     },
     "advisory": "警告",
     "advisoryHint": "此检查不会阻止升级 — 结果会留在记录中",
-    "skippedNoEngine": "尚无仿真引擎",
     "waiverReason": "例外理由：{{reason}}",
     "waiverPending": "已登记例外 — 下次判定起生效",
     "waive": "允许例外",
@@ -2878,9 +2878,7 @@
       },
       "dbInvalid": "必须以 postgres:// 或 postgresql:// 开头",
       "maskRefused": "不能以隐藏的密码（***）保存。请输入密码",
-      "maskRefusedNow": "不能以隐藏的密码（***）保存。请输入密码 · 当前保存值：{{url}}",
       "changedMeanwhile": "此设置在此期间已在别处更改。请确认后重新保存",
-      "changedMeanwhileNow": "此设置在此期间已在别处更改。请确认后重新保存 · 当前保存值：{{url}}",
       "usedBy": "使用该对的解决方案",
       "none": "无"
     },

@@ -136,7 +136,6 @@
     "loading": "正在加载版本…",
     "error": "无法加载版本",
     "empty": "没有版本记录",
-    "truncated": "仅显示最近 100 个版本",
     "current": "当前",
     "column": {
       "version": "版本",

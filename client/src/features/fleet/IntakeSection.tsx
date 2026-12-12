@@ -41,8 +41,8 @@ const UNMET_INK = 'warning.dark';
  * Every item is listed, met or not, so a person reads what was looked at as well as what failed.
  * An item the fleet has no input to judge is drawn as not judged, never as met, with the input it
  * lacks; the section then folds, since a working robot's payload is never judged and a popup open
- * on every such robot would bury the ones held back. An item the frame cannot vouch for (an older
- * fleet, or a reason this build cannot place) is drawn unconfirmed, with one line saying why. An `alarm:<code>` reason takes its colour and sentence from the standing alarm: the
+ * on every such robot would bury the ones held back. An item the frame cannot vouch for (a reason
+ * this build cannot place) is drawn unconfirmed, with one line saying why. An `alarm:<code>` reason takes its colour and sentence from the standing alarm: the
  * alarm's grade is the one owner of how serious it is. Whether a person has taken the robot out of
  * service is the enabled row's to say, not this section's. See ADR-088.
  */
@@ -62,7 +62,7 @@ export default function IntakeSection({
   const { t } = useTranslation('fleet');
   const [open, setOpen] = useState(false);
   const view = intakeView(intake);
-  const foldable = view.headline === 'met' || view.headline === 'unjudged' || view.headline === 'unconfirmed';
+  const foldable = view.headline === 'met' || view.headline === 'unjudged';
   const showList = !foldable || open;
   const Chevron = open ? UnfoldedIcon : FoldedIcon;
   return (

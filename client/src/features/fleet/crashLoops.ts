@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 
 import type { components } from '../../api/generated';
 import { fetchAllPages } from '../../api/pages';
+import { pollEvery, timedOut, type Poll } from '../../api/pollSignal';
 import { compareNames } from '../../lib/nameOrder';
 import { FLOOR_ALARM_POLL_MS } from './liveAlarms';
 
@@ -10,7 +11,7 @@ type SwInstance = components['schemas']['SwInstance'];
 /** The install state of a program that kept dying, which its host agent stopped restarting. */
 export const CRASH_LOOP_STATE = 'CrashLoop';
 
-/** An unanswered Solution server is given up on after this long, so a round never stalls. */
+/** An unanswered Solution server is given up on after this long, so the badge turns unknown soon. */
 const CRASH_LOOP_TIMEOUT_MS = 5_000;
 
 /** One install standing in a crash loop, as the alarm tab lists it. */
@@ -84,8 +85,9 @@ export interface CrashLoopWatch {
  *
  * The bell and the alarm tab share it, so the Solution server is asked once per round however many
  * places show the answer. The first listener starts it and the last one stops it; a stopped watch
- * forgets its answer, since an answer kept while nobody asked would read as current later. An
- * unchanged answer keeps its object, so listeners do not re-render each round.
+ * forgets its answer and drops one still on its way, since an answer kept while nobody asked would
+ * read as current later. An unchanged answer keeps its object, so listeners do not re-render each
+ * round.
  */
 export function createCrashLoopWatch(
   fetchRows: (signal: AbortSignal) => Promise<SwInstance[]>,
@@ -94,10 +96,8 @@ export function createCrashLoopWatch(
 ): CrashLoopWatch {
   let current = PENDING;
   const listeners = new Set<() => void>();
-  let timer: ReturnType<typeof setInterval> | null = null;
-  let inFlight = false;
-  // Bumped on stop, so an answer to an ask from before the stop is dropped.
-  let generation = 0;
+  let left: AbortController | null = null;
+  let poll: Poll | null = null;
 
   const publish = (next: CrashLoopRead) => {
     if (sameRead(current, next)) return;
@@ -105,38 +105,33 @@ export function createCrashLoopWatch(
     listeners.forEach((listener) => listener());
   };
 
-  const poll = async () => {
-    if (inFlight || isHidden()) return;
-    const asked = generation;
-    inFlight = true;
+  const ask = async (signal: AbortSignal) => {
+    if (isHidden()) return;
     let next: CrashLoopRead;
     try {
-      next = { status: 'known', installs: crashLoopInstalls(await fetchRows(AbortSignal.timeout(CRASH_LOOP_TIMEOUT_MS))) };
+      next = { status: 'known', installs: crashLoopInstalls(await fetchRows(AbortSignal.any([signal, AbortSignal.timeout(CRASH_LOOP_TIMEOUT_MS)]))) };
     } catch {
       next = { status: 'unknown' };
-    } finally {
-      // An ask from before a stop leaves the mark alone: it belongs to the ask the restart began.
-      if (asked === generation) inFlight = false;
     }
-    if (asked === generation) publish(next);
+    if (signal.aborted && !timedOut(signal)) return;
+    publish(next);
   };
 
   // A tab that comes back asks at once rather than showing what it knew before it was hidden.
   const onVisible = () => {
-    if (!isHidden()) void poll();
+    if (!isHidden()) poll?.soon();
   };
 
   const start = () => {
-    void poll();
-    timer = setInterval(() => void poll(), intervalMs);
+    left = new AbortController();
+    poll = pollEvery(intervalMs, left.signal, ask);
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisible);
   };
 
   const stop = () => {
-    if (timer !== null) clearInterval(timer);
-    timer = null;
-    generation += 1;
-    inFlight = false;
+    left?.abort();
+    left = null;
+    poll = null;
     current = PENDING;
     if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisible);
   };

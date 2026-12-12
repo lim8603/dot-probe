@@ -83,17 +83,3 @@ export function showsMask(url: string): boolean {
     return eq >= 0 && part.slice(0, eq).toLowerCase() === 'password' && part.slice(eq + 1) === '***';
   });
 }
-
-/**
- * The edit after the pair was read again mid-edit: a field the person left as it was moves to the
- * value read now, and an edited one keeps what they typed. Both are then compared with what was
- * read now, so the next save sends the edits and none of the old values.
- */
-export function rebaseDraft(
-  draft: PairDatabases,
-  before: PairDatabases,
-  read: PairDatabases,
-): { draft: PairDatabases; base: PairDatabases } {
-  const keep = (side: PairSide) => (draft[side].trim() === before[side].trim() ? read[side] : draft[side]);
-  return { draft: { main: keep('main'), backup: keep('backup') }, base: read };
-}

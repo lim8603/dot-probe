@@ -45,7 +45,7 @@ import {
   type FleetChoice,
   type FleetProblems,
 } from './fleetChoice';
-import { useMapVersions } from './useMapVersions';
+import { useMapVersions } from '../master/useMapVersions';
 import SolutionDetailView from './SolutionDetailView';
 import { SearchField } from '../../components/master/FilterField';
 import PageGuide from '../../components/layout/PageGuide';
@@ -192,7 +192,7 @@ export default function SolutionsView() {
     return elsewhere(maps) + elsewhere(simulators.items);
   }, [maps, simulators.items, orgIdValue]);
   // Background version to pin; defaults to the newest once the list arrives (ADR-020: drafts pin too).
-  const { versions, loading: versionsLoading } = useMapVersions(mapIdValue);
+  const { versions, loading: versionsLoading, error: versionsError } = useMapVersions(mapIdValue);
   const mapVersionValue = useWatch({ control: form.control, name: 'map_version_id' });
   useEffect(() => {
     if (!mapVersionValue && versions.length > 0) form.setValue('map_version_id', versions[0].id);
@@ -677,14 +677,17 @@ export default function SolutionsView() {
               name={t('solutions.form.mapVersion')}
               label={t('solutions.form.mapVersion')}
               disabled={!mapIdValue || versionsLoading || versions.length === 0}
-              // An empty list says why on the closed field: still loading, or nothing published.
+              // An empty list says why on the closed field: still loading, nothing published, or the
+              // read failed (opening the form again reads it again).
               placeholder={
-                mapIdValue && versions.length === 0
+                mapIdValue && versions.length === 0 && !versionsError
                   ? versionsLoading
                     ? t('solutions.form.mapVersionLoading')
                     : t('solutions.form.noMapVersions')
                   : undefined
               }
+              error={versionsError !== null}
+              helperText={versionsError !== null ? tc('crud.failed', { detail: versionsError }) : undefined}
               sx={{ flex: '1 1 0' }}
               testId="solution-map-version"
               options={versions.map((v) => ({ id: v.id, label: `v${v.version_no} · ${formatDate(v.created_at)}` }))}

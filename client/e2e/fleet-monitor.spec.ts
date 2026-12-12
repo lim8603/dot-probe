@@ -96,6 +96,8 @@ function frame(overrides: Record<string, unknown> = {}) {
       },
     ],
     missions: [{ mission_id: 'm-1', state: 'Running', total_tasks: 4, completed_tasks: 1 }],
+    // Required by the contract: a rewind frame's orders are read as they are.
+    orders: [],
     // Keep the server contract shape (zone occupancy and charger state lanes).
     zones: [],
     chargers: [],
@@ -1090,7 +1092,7 @@ test('monitor - a robot popup says the flow cap the fleet holds it to, a cap of 
   await expect(row).toHaveCount(0);
 });
 
-test('monitor - a robot popup says item by item why the fleet gives it no new work and what it could not judge, folds an intake met where judged, confirms nothing an old fleet or an unknown reason leaves open and shows none without one', async ({
+test('monitor - a robot popup says item by item why the fleet gives it no new work and what it could not judge, folds an intake met where judged, confirms nothing an unknown reason leaves open and shows none without one', async ({
   page,
   request,
   cleanup,
@@ -1123,15 +1125,6 @@ test('monitor - a robot popup says item by item why the fleet gives it no new wo
     y: 3.5,
     intake: { refused: [], missing_capabilities: [], not_judged: ['payload'], contract_version: 3 },
   };
-  // A fleet from before `not_judged`: silence on an item is no judgement of it.
-  const oldFleet = {
-    ...READY_ROBOT,
-    robot_id: 'c0ffee00-0000-4000-8000-000000000007',
-    serial_number: 'AMR-LEGACY',
-    x: 7,
-    y: 3.5,
-    intake: { refused: [], missing_capabilities: [], contract_version: 3 },
-  };
   const odd = {
     ...READY_ROBOT,
     robot_id: 'c0ffee00-0000-4000-8000-000000000008',
@@ -1140,7 +1133,7 @@ test('monitor - a robot popup says item by item why the fleet gives it no new wo
     y: 2.5,
     intake: { refused: ['battery_low'], missing_capabilities: [], not_judged: ['payload'], contract_version: 3 },
   };
-  await mockFleetSocket(page, frame({ robots: [held, clear, before, working, oldFleet, odd] }));
+  await mockFleetSocket(page, frame({ robots: [held, clear, before, working, odd] }));
   await page.goto('/fleet');
   await pickLive(page, live.name);
 
@@ -1188,21 +1181,6 @@ test('monitor - a robot popup says item by item why the fleet gives it no new wo
   await unjudged.getByRole('button').click();
   await expect(unjudged.locator('[data-intake-item="payload"][data-intake-state="notJudged"]')).toContainText(
     ko.intake.notJudgedWhy.payload,
-  );
-  await page.getByRole('button', { name: ko.popup.close }).click();
-
-  // An old fleet's silence is not met: the items it may have skipped are unconfirmed, the robot's
-  // own state stays met, and one line says why.
-  await pick(oldFleet.serial_number);
-  await page.locator('[data-popup-details]').click();
-  const unconfirmed = page.locator('[data-popup-intake="unconfirmed"]');
-  await expect(unconfirmed).toContainText(ko.intake.headline.unconfirmed);
-  await unconfirmed.getByRole('button').click();
-  await expect(unconfirmed.locator('[data-intake-item="robot"][data-intake-state="met"]')).toBeVisible();
-  await expect(unconfirmed.locator('[data-intake-state="unconfirmed"]')).toHaveCount(5);
-  await expect(unconfirmed.locator('[data-intake-item="clock"]')).toContainText(ko.intake.state.unconfirmed);
-  await expect(unconfirmed.locator('[data-intake-unconfirmed="oldFleet"]')).toHaveText(
-    ko.intake.unconfirmedWhy.oldFleet,
   );
   await page.getByRole('button', { name: ko.popup.close }).click();
 
@@ -2541,16 +2519,11 @@ function settingsReply(body: unknown, status = 200) {
   };
 }
 
-/** Comms settings of a fleet older than the danger threshold. */
-const COMMS_BEFORE_DANGER = {
+const COMMS = {
   offline_after_secs: 10,
   min_offline_after_secs: 3,
   max_offline_after_secs: 300,
   default_offline_after_secs: 10,
-};
-
-const COMMS = {
-  ...COMMS_BEFORE_DANGER,
   danger_after_mins: 5,
   min_danger_after_mins: 1,
   max_danger_after_mins: 60,
@@ -2576,8 +2549,51 @@ const SW_UPDATE = {
   default_timeout_mins: 20,
 };
 
+const DRIVE_STALL = {
+  timeout_s: 30,
+  min_timeout_s: 10,
+  max_timeout_s: 600,
+  default_timeout_s: 30,
+};
+
+/** `GET /config/clock-tolerance` at the fleet's defaults. */
+const CLOCK_TOLERANCE = {
+  warn_ms: 1000,
+  error_ms: 5000,
+  min_ms: 100,
+  max_ms: 3_600_000,
+  default_warn_ms: 1000,
+  default_error_ms: 5000,
+};
+
+/**
+ * Answers every `GET /config/*` read of the settings dialog at the fleet's defaults, so the dialog
+ * opens; a test routes the one it exercises after this, and that route wins.
+ */
+async function routeFleetConfig(page: Page) {
+  const reads: Record<string, unknown> = {
+    retention: {
+      ops_history_retention_days: 30,
+      rewind_retention_hours: 24,
+      boundary_kind: 'calendar-day',
+      boundary_utc_offset_minutes: 540,
+    },
+    comms: COMMS,
+    'sw-update': SW_UPDATE,
+    'drive-stall': DRIVE_STALL,
+    'layout-rollout': LAYOUT_ROLLOUT,
+    'clock-tolerance': CLOCK_TOLERANCE,
+  };
+  for (const [path, body] of Object.entries(reads)) {
+    await page.route(`**/config/${path}`, (route) =>
+      route.request().method() === 'OPTIONS' ? route.fulfill(SETTINGS_PREFLIGHT) : route.fulfill(settingsReply(body)),
+    );
+  }
+}
+
 test('monitor view - rewind bar gear -> fleet settings save round trip', async ({ page }) => {
   await mockFleetSocket(page, frame());
+  await routeFleetConfig(page);
 
   // Intercepts Fleet `/config/retention` and `/config/comms`: GET returns the current values, PUT
   // echoes the update.
@@ -2705,12 +2721,7 @@ test('monitor view - rewind bar gear -> fleet settings save round trip', async (
 
 test('monitor view - fleet settings without recording still set the offline threshold', async ({ page }) => {
   await mockFleetSocket(page, frame());
-  // An older fleet: it does not serve the update limit.
-  await page.route('**/config/sw-update', (route) =>
-    route.request().method() === 'OPTIONS'
-      ? route.fulfill(SETTINGS_PREFLIGHT)
-      : route.fulfill({ status: 404, headers: { 'access-control-allow-origin': '*' }, body: 'not found' }),
-  );
+  await routeFleetConfig(page);
   await page.route('**/config/retention', (route) =>
     route.request().method() === 'OPTIONS'
       ? route.fulfill(SETTINGS_PREFLIGHT)
@@ -2722,19 +2733,15 @@ test('monitor view - fleet settings without recording still set the offline thre
     if (req.method() === 'OPTIONS') return route.fulfill(SETTINGS_PREFLIGHT);
     if (req.method() === 'PUT') {
       commsPut = req.postDataJSON() as Record<string, number>;
-      return route.fulfill(settingsReply({ ...COMMS_BEFORE_DANGER, offline_after_secs: commsPut.offline_after_secs }));
+      return route.fulfill(settingsReply({ ...COMMS, offline_after_secs: commsPut.offline_after_secs }));
     }
-    return route.fulfill(settingsReply(COMMS_BEFORE_DANGER));
+    return route.fulfill(settingsReply(COMMS));
   });
 
   await page.goto('/fleet');
   await page.locator('[data-fleet-settings]').click();
   await expect(page.locator('[data-settings-unavailable="retention"]')).toBeVisible();
   await expect(page.locator('[data-settings-field="hist"]')).toHaveCount(0);
-  // A fleet that does not serve the update limit leaves its field out rather than the dialog, and
-  // one that does not report the danger threshold leaves that out too.
-  await expect(page.locator('[data-settings-field="swUpdate"]')).toHaveCount(0);
-  await expect(page.locator('[data-settings-field="danger"]')).toHaveCount(0);
 
   await page.locator('[data-settings-field="offline"]').fill('30');
   await page.getByRole('button', { name: ko.fleetSettings.save }).click();
@@ -2742,18 +2749,9 @@ test('monitor view - fleet settings without recording still set the offline thre
   expect(commsPut).toEqual({ offline_after_secs: 30 });
 });
 
-/** `GET /config/clock-tolerance` at the fleet's defaults. */
-const CLOCK_TOLERANCE = {
-  warn_ms: 1000,
-  error_ms: 5000,
-  min_ms: 100,
-  max_ms: 3_600_000,
-  default_warn_ms: 1000,
-  default_error_ms: 5000,
-};
-
 test('monitor view - fleet settings set the robot clock thresholds, the warning never past the error', async ({ page }) => {
   await mockFleetSocket(page, frame());
+  await routeFleetConfig(page);
   let clockPut: Record<string, number> | null = null;
   await page.route('**/config/clock-tolerance', (route) => {
     const req = route.request();
@@ -2764,9 +2762,6 @@ test('monitor view - fleet settings set the robot clock thresholds, the warning 
     }
     return route.fulfill(settingsReply(CLOCK_TOLERANCE));
   });
-  await page.route('**/config/comms', (route) =>
-    route.request().method() === 'OPTIONS' ? route.fulfill(SETTINGS_PREFLIGHT) : route.fulfill(settingsReply(COMMS)),
-  );
   // Recording off, so the dialog opens on the other settings without a retention reply.
   await page.route('**/config/retention', (route) =>
     route.request().method() === 'OPTIONS'
@@ -2800,27 +2795,19 @@ test('monitor view - fleet settings set the robot clock thresholds, the warning 
   await expect(save).toBeDisabled();
 });
 
-test('monitor view - a fleet without the clock thresholds leaves their section out', async ({ page }) => {
+test('monitor view - a fleet settings read that fails leaves the dialog unreachable', async ({ page }) => {
   await mockFleetSocket(page, frame());
+  await routeFleetConfig(page);
   await page.route('**/config/clock-tolerance', (route) =>
     route.request().method() === 'OPTIONS'
       ? route.fulfill(SETTINGS_PREFLIGHT)
-      : route.fulfill({ status: 404, headers: { 'access-control-allow-origin': '*' }, body: 'not found' }),
-  );
-  await page.route('**/config/comms', (route) =>
-    route.request().method() === 'OPTIONS' ? route.fulfill(SETTINGS_PREFLIGHT) : route.fulfill(settingsReply(COMMS)),
-  );
-  // Recording off, so the dialog opens on the other settings without a retention reply.
-  await page.route('**/config/retention', (route) =>
-    route.request().method() === 'OPTIONS'
-      ? route.fulfill(SETTINGS_PREFLIGHT)
-      : route.fulfill({ status: 503, headers: { 'access-control-allow-origin': '*' }, body: 'off' }),
+      : route.fulfill({ status: 500, headers: { 'access-control-allow-origin': '*' }, body: 'failed' }),
   );
   await page.goto('/fleet');
   await page.locator('[data-fleet-settings]').click();
-  await expect(page.locator('[data-settings-field="offline"]')).toHaveValue('10');
-  await expect(page.locator('[data-settings-field="clockWarn"]')).toHaveCount(0);
-  await expect(page.getByText(ko.fleetSettings.section.robotClock, { exact: true })).toHaveCount(0);
+  await expect(page.locator('[data-settings-unavailable="unreachable"]')).toBeVisible();
+  await expect(page.locator('[data-settings-field="offline"]')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: ko.fleetSettings.save })).toBeDisabled();
 });
 
 test('monitor map - toolbar search finds by name and goes to that spot', async ({ page }) => {

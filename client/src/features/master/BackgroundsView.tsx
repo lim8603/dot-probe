@@ -605,7 +605,6 @@ export default function BackgroundsView() {
                         }
                       : undefined
                   }
-                  truncated={mapVersions.truncated}
                 />
               ) : tab === 'references' ? (
                 <Box data-testid="background-references">

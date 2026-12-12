@@ -219,26 +219,33 @@ test('the time source moves with the arrow keys, as a radio group does', async (
 });
 
 /**
- * A save cut halfway leaves the writes that went through on the server. The next save on the same
- * screen must start from those, so a field turned back to its old value is written back too.
+ * A save cut halfway leaves the writes that went through on the server, and the screen reads the
+ * settings again so the next save starts from them. When that read fails too, what is saved is not
+ * known: the page says so and holds save until a read answers.
  */
-test('the save after a cut one starts from what the cut one wrote', async ({ page, request }) => {
+test('a cut save whose settings cannot be read again holds save until a read answers', async ({ page, request }) => {
   const token = await apiToken(request);
   const auth = { headers: { Authorization: `Bearer ${token}` } };
   const put = (key: string, value: unknown) => request.put(`/api/v1/settings/${key}`, { ...auth, data: { value } });
   const read = async () => (await (await request.get('/api/v1/host-clocks', auth)).json()) as Clocks;
   const restore = async () => {
-    await put('clock.source', 'self');
-    await put('clock.ntp_servers', []);
     await put('clock.warn_ms', 1000);
     await put('clock.error_ms', 5000);
   };
-  // The first PUT of the named key is refused once; every later one goes through.
-  let refuse: string | null = null;
-  await page.route('**/api/v1/settings/clock.*', async (route) => {
-    if (route.request().method() === 'PUT' && refuse && route.request().url().endsWith(`/${refuse}`)) {
-      refuse = null;
+  // The error write is refused once, and the settings read fails while `failReads` holds.
+  let refuseError = true;
+  let failReads = false;
+  await page.route('**/api/v1/settings/clock.error_ms', async (route) => {
+    if (route.request().method() === 'PUT' && refuseError) {
+      refuseError = false;
       await route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"e2e refusal"}' });
+      return;
+    }
+    await route.continue();
+  });
+  await page.route('**/api/v1/settings', async (route) => {
+    if (route.request().method() === 'GET' && failReads) {
+      await route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"e2e read failure"}' });
       return;
     }
     await route.continue();
@@ -247,42 +254,31 @@ test('the save after a cut one starts from what the cut one wrote', async ({ pag
   const save = page.getByRole('button', { name: '저장' });
 
   try {
-    // 1000/5000 → 4000/7000 with the error refused leaves 4000/5000; then 1000/2000 on the same screen.
-    refuse = 'clock.error_ms';
+    // 1000/5000 → 4000/7000 with the error refused leaves 4000/5000, and the read after it fails.
     await page.goto('/settings?tab=clock');
     const warn = page.getByRole('textbox', { name: '경고' });
     const error = page.getByRole('textbox', { name: '오류' });
     await warn.fill('4000');
     await error.fill('7000');
+    failReads = true;
     await save.click();
-    await expect(page.getByText(/요청이 실패했습니다/)).toBeVisible();
+    const unknown = page.locator('[data-settings-save-unknown]');
+    await expect(unknown).toContainText('지금 저장된 값을 알 수 없습니다');
+    await expect(save).toBeDisabled();
     expect(await read()).toMatchObject({ warn_ms: 4000, error_ms: 5000 });
+
+    // A read that answers clears it, and the next save starts from what the server holds.
+    failReads = false;
+    await unknown.getByRole('button', { name: '다시 시도' }).click();
+    await expect(unknown).toHaveCount(0);
     await warn.fill('1000');
     await error.fill('2000');
     await save.click();
     await expect(page.getByText('설정을 저장했습니다.')).toBeVisible();
     expect(await read()).toMatchObject({ warn_ms: 1000, error_ms: 2000 });
-
-    // Self with none → NTP 10.0.0.1 with the source refused leaves the list written; taking it back
-    // out on the same screen writes the empty list too.
-    await restore();
-    refuse = 'clock.source';
-    await page.goto('/settings?tab=clock');
-    await page.getByRole('radio', { name: '외부 NTP' }).click();
-    const ntp = page.getByRole('textbox', { name: 'NTP 주소 추가' });
-    await ntp.fill('10.0.0.1');
-    await ntp.press('Enter');
-    await save.click();
-    await expect(page.getByText(/요청이 실패했습니다/)).toBeVisible();
-    expect(await read()).toMatchObject({ source: 'self', ntp_servers: ['10.0.0.1'] });
-    await page.locator('[data-settings-ntp-server="10.0.0.1"] .MuiChip-deleteIcon').click();
-    await page.getByRole('radio', { name: '이 서버 시계' }).click();
-    await expect(save).toBeEnabled();
-    await save.click();
-    await expect(page.getByText('설정을 저장했습니다.')).toBeVisible();
-    expect(await read()).toMatchObject({ source: 'self', ntp_servers: [] });
   } finally {
-    await page.unroute('**/api/v1/settings/clock.*');
+    await page.unroute('**/api/v1/settings/clock.error_ms');
+    await page.unroute('**/api/v1/settings');
     await restore();
   }
 });

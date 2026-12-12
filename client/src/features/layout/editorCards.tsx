@@ -16,6 +16,7 @@
 import { type ReactNode, useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import {
+  Alert,
   Autocomplete,
   Box,
   Button,
@@ -75,6 +76,7 @@ import {
   layoutArrivalRadius,
   portEnabled,
 } from './overlayTypes';
+import { type EquipmentTypeNames } from './useEquipmentTypes';
 import { useRobotModels } from './useRobotModels';
 import { isWaitNode, nodesWithOwnWaitModels, type WaitModelsInForce, waitModelsInForce } from './waitModels';
 import { MONO_FONT } from '../../theme/theme';
@@ -1677,7 +1679,7 @@ export function EquipmentCard({
   readOnly: boolean;
   run: Run;
   /** Kind list for legacy placements (from the IR); a stored value outside the list is kept as is. */
-  equipmentTypes: readonly string[];
+  equipmentTypes: EquipmentTypeNames;
   unitGeometry: Map<string, CellArray>;
   portFilter: 'all' | 'noContact';
   onPortFilter: (next: 'all' | 'noContact') => void;
@@ -1686,6 +1688,7 @@ export function EquipmentCard({
   onDelete: () => void;
 }) {
   const { t } = useTranslation('solution');
+  const { t: tc } = useTranslation('common');
   const unitRef = !!equipment.equipment_id;
   const move = (after: OverlayPose) =>
     run({ kind: 'move', collection: 'equipments', id: equipment.id, before: equipment.pose, after });
@@ -1760,13 +1763,26 @@ export function EquipmentCard({
               }
               sx={COMBO_CHEVRON_LEFT_SX}
             >
-              {[...new Set([...equipmentTypes, equipment.equipment_type])].map((value) => (
+              {[...new Set([...equipmentTypes.names, equipment.equipment_type])].map((value) => (
                 <MenuItem key={value} value={value}>
                   {value}
                 </MenuItem>
               ))}
             </TextField>
           </Row>
+          {equipmentTypes.error !== null && (
+            <Alert
+              severity="error"
+              data-testid="equipment-kinds-failed"
+              action={
+                <Button color="inherit" size="small" onClick={equipmentTypes.retry} sx={{ whiteSpace: 'nowrap' }}>
+                  {tc('error.retry')}
+                </Button>
+              }
+            >
+              {tc('crud.failed', { detail: equipmentTypes.error })}
+            </Alert>
+          )}
         </>
       )}
       {/*

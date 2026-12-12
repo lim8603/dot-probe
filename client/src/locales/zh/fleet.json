@@ -662,8 +662,7 @@
       "met": "全部满足",
       "refused": "不接新任务",
       "partial": "部分任务排除",
-      "unjudged": "部分未判定",
-      "unconfirmed": "部分未确认"
+      "unjudged": "部分未判定"
     },
     "state": {
       "held": "保留",
@@ -709,7 +708,6 @@
     },
     "nothingJudged": "尚无可判定的输入，所有项目均未判定",
     "unconfirmedWhy": {
-      "oldFleet": "该管控版本不列出未判定的项目，无不符的项目也无法确认为满足",
       "unknownReason": "无法确定未知原因属于哪个项目，无不符的项目也无法确认为满足"
     },
     "unknownReason": "未知原因"

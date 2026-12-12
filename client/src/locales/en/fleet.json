@@ -662,8 +662,7 @@
       "met": "All met",
       "refused": "No new work",
       "partial": "Some work held",
-      "unjudged": "Some not judged",
-      "unconfirmed": "Some unconfirmed"
+      "unjudged": "Some not judged"
     },
     "state": {
       "held": "Held",
@@ -709,7 +708,6 @@
     },
     "nothingJudged": "No item judged yet: the fleet has no input to judge on",
     "unconfirmedWhy": {
-      "oldFleet": "This fleet does not list what it left unjudged, so an item with no finding is not confirmed met",
       "unknownReason": "The unknown reason may belong to any item, so an item with no finding is not confirmed met"
     },
     "unknownReason": "Unknown reason"
