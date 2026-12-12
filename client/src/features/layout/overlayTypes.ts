@@ -34,7 +34,7 @@ export const ZONE_TAXONOMY = [
 
 export type ZoneTaxonomy = (typeof ZONE_TAXONOMY)[number];
 
-export function isZoneTaxonomy(value: unknown): value is ZoneTaxonomy {
+function isZoneTaxonomy(value: unknown): value is ZoneTaxonomy {
   return typeof value === 'string' && (ZONE_TAXONOMY as readonly string[]).includes(value);
 }
 

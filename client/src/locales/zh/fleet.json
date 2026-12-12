@@ -1,6 +1,5 @@
 {
   "title": "车队监控",
-  "robotCount": "{{n}} 台机器人",
   "seed": {
     "title": "初始位置",
     "assign": "设置初始位置",
@@ -468,13 +467,11 @@
     "missions": "任务",
     "robots": "机器人",
     "alarms": "报警",
-    "events": "事件",
     "ready": "就绪",
     "working": "作业中",
     "charging": "充电中",
     "fault": "故障",
     "offline": "离线",
-    "unread": "未读",
     "inProgress": "进行中",
     "waiting": "等待",
     "active": "活动",
@@ -665,8 +662,7 @@
       "met": "全部满足",
       "refused": "不接新任务",
       "partial": "部分任务排除",
-      "unjudged": "部分未判定",
-      "unconfirmed": "部分未确认"
+      "unjudged": "部分未判定"
     },
     "state": {
       "held": "保留",
@@ -712,7 +708,6 @@
     },
     "nothingJudged": "尚无可判定的输入，所有项目均未判定",
     "unconfirmedWhy": {
-      "oldFleet": "该管控版本不列出未判定的项目，无不符的项目也无法确认为满足",
       "unknownReason": "无法确定未知原因属于哪个项目，无不符的项目也无法确认为满足"
     },
     "unknownReason": "未知原因"

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { components } from '../../api/types';
-import { databaseBody, holderOf, isDatabaseUrl, rebaseDraft, sameHost, showsMask, standbyOf } from './fleetPairs';
+import { databaseBody, holderOf, isDatabaseUrl, sameHost, showsMask, standbyOf } from './fleetPairs';
 
 type FleetPair = components['schemas']['FleetPair'];
 
@@ -80,20 +80,5 @@ describe('showsMask', () => {
     expect(showsMask('postgres://fleet:secret@h/db')).toBe(false);
     expect(showsMask('postgres://fleet@h/db')).toBe(false);
     expect(showsMask('')).toBe(false);
-  });
-});
-
-describe('rebaseDraft', () => {
-  it('moves an untouched field to the value read again and keeps an edited one', () => {
-    const before = { main: 'postgres://fleet:***@h/db', backup: '' };
-    const read = { main: 'postgres://fleet:***@h3/db', backup: 'postgres://fleet:***@k/db' };
-    const edited = { main: 'postgres://fleet:***@h2/db', backup: '' };
-    expect(rebaseDraft(edited, before, read)).toEqual({
-      draft: { main: 'postgres://fleet:***@h2/db', backup: 'postgres://fleet:***@k/db' },
-      base: read,
-    });
-    // The untouched backup then reads unchanged, so the next save does not put back the empty one.
-    const { draft, base } = rebaseDraft(edited, before, read);
-    expect('backup' in databaseBody(draft, base)).toBe(false);
   });
 });

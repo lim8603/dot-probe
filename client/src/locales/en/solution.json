@@ -981,6 +981,7 @@
     "preview": "e.g. {{sample}}",
     "save": "Save",
     "saved": "Settings saved.",
+    "saveUnknown": "The save stopped part way and the server's settings could not be read again, so what is saved now is not known. Try again to read them; saving waits until they are read.",
     "category": {
       "label": "Settings categories",
       "general": "General",
@@ -1941,7 +1942,6 @@
     },
     "advisory": "Warning",
     "advisoryHint": "This check does not block promotion — the result stays on record",
-    "skippedNoEngine": "no simulation engine yet",
     "waiverReason": "Waiver reason: {{reason}}",
     "waiverPending": "Waiver recorded — applies from the next verdict",
     "waive": "Waive",
@@ -2878,9 +2878,7 @@
       },
       "dbInvalid": "Must start with postgres:// or postgresql://",
       "maskRefused": "A masked password (***) cannot be saved. Enter the password",
-      "maskRefusedNow": "A masked password (***) cannot be saved. Enter the password · Stored now: {{url}}",
       "changedMeanwhile": "This setting was changed elsewhere meanwhile. Check it and save again",
-      "changedMeanwhileNow": "This setting was changed elsewhere meanwhile. Check it and save again · Stored now: {{url}}",
       "usedBy": "Solutions on this pair",
       "none": "None"
     },

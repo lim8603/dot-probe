@@ -7,7 +7,7 @@
  * new notice with a new id brings the dot back. This is a habit of this browser, so it lives in
  * `localStorage`.
  */
-export const PAGE_GUIDE_SEEN_KEY = 'probe.pageGuideSeen';
+const PAGE_GUIDE_SEEN_KEY = 'probe.pageGuideSeen';
 
 type SeenMap = Record<string, string[]>;
 

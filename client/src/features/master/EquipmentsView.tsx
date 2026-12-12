@@ -5,6 +5,7 @@ import { z } from 'zod';
 import {
   Alert,
   Box,
+  Button,
   Chip,
   Drawer,
   MenuItem,
@@ -69,25 +70,11 @@ type UpsertEquipmentType = components['schemas']['UpsertEquipmentType'];
 type Equipment = components['schemas']['Equipment'];
 type EquipmentKindDef = components['schemas']['EquipmentKindDef'];
 
-/**
- * The server (`GET /equipment-kinds`) owns the kind list and schemas; this constant is only the
- * fallback when that request fails.
- */
-const FALLBACK_KINDS = [
-  'Charger',
-  'SwapStation',
-  'Shutter',
-  'Door',
-  'Conveyor',
-  'Elevator',
-  'Workstation',
-];
-
 // Kind definitions are static server data, fetched once per session rather than on every mount.
 let kindDefsPromise: Promise<EquipmentKindDef[]> | null = null;
 function fetchKindDefs(): Promise<EquipmentKindDef[]> {
   kindDefsPromise ??= apiClient.get<EquipmentKindDef[]>('/equipment-kinds').catch((error) => {
-    kindDefsPromise = null; // Failures are not cached, so the next mount retries.
+    kindDefsPromise = null; // Failures are not cached, so a retry reads again.
     throw error;
   });
   return kindDefsPromise;
@@ -204,27 +191,29 @@ export default function EquipmentsView() {
   const [unitRefresh, setUnitRefresh] = useState(0);
   const unitForType = selected && selectedUnit?.type_id === selected.id ? selectedUnit : null;
 
-  // `null` while loading (gates add and edit); `[]` when loading failed (fallback list, JSON mode for every kind).
+  // The kind list and its schemas, `null` until read; add and edit wait for it. A failed read says so
+  // over the list with a retry, as the kinds a type may take are the server's alone.
   const [kindDefs, setKindDefs] = useState<EquipmentKindDef[] | null>(null);
+  const [kindsError, setKindsError] = useState<string | null>(null);
+  const [kindsAttempt, setKindsAttempt] = useState(0);
   useEffect(() => {
     let cancelled = false;
     fetchKindDefs()
       .then((defs) => {
-        if (!cancelled) setKindDefs(defs);
+        if (cancelled) return;
+        setKindDefs(defs);
+        setKindsError(null);
       })
-      .catch(() => {
-        if (!cancelled) setKindDefs([]);
+      .catch((error: unknown) => {
+        if (!cancelled) setKindsError(error instanceof Error ? error.message : String(error));
       });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [kindsAttempt]);
   const ready = kindDefs !== null;
 
-  const kindOptions = useMemo(
-    () => (kindDefs && kindDefs.length > 0 ? kindDefs.map((d) => d.kind) : FALLBACK_KINDS),
-    [kindDefs],
-  );
+  const kindOptions = useMemo(() => (kindDefs ?? []).map((d) => d.kind), [kindDefs]);
   const kindFields = useMemo(() => {
     const entries = (kindDefs ?? [])
       .filter((d) => d.schema != null)
@@ -619,39 +608,55 @@ export default function EquipmentsView() {
           title: t('equipments.detail.placeholderTitle'),
         }}
         list={
-          <CrudTable
-            title={t('equipments.title')}
-            titleAdornment={<PageGuide page="equipments" />}
-            titleBadge={crud.total}
-            fillHeight
-            columns={columns}
-            rows={crud.items}
-            rowCount={crud.total}
-            loading={crud.loading}
-            {...grid}
-            onRowClick={toggle}
-            selectedRowId={selectedId}
-            toolbarSlot={
-              <>
-                <SearchField placeholder={t('equipments.filterPlaceholder')} onChange={onNameFilterChange} />
-                <ManufacturerFilter
-                  organizations={orgs.organizations}
-                  value={crud.query.filters.manufacturer_id ?? ''}
-                  onChange={(value) => crud.patchFilter('manufacturer_id', value)}
-                />
-              </>
-            }
-            onAdd={canWrite && ready ? openCreate : undefined}
-            // Editing happens in the card (header "Edit"); list rows only offer delete.
-            onDelete={canWrite ? (id) => void edit.openDelete(id) : undefined}
-            deleteBlockedReason={(row) =>
-              row.is_system
-                ? t('common.deleteBlocked.system')
-                : row.instance_count > 0
-                  ? t('common.deleteBlocked.instances', { count: row.instance_count })
-                  : null
-            }
-          />
+          <>
+            {kindsError !== null && (
+              <Alert
+                severity="error"
+                data-testid="equipment-kinds-failed"
+                sx={{ m: 1, mb: 0, flex: 'none' }}
+                action={
+                  <Button color="inherit" size="small" onClick={() => setKindsAttempt((n) => n + 1)} sx={{ whiteSpace: 'nowrap' }}>
+                    {tc('error.retry')}
+                  </Button>
+                }
+              >
+                {tc('crud.failed', { detail: kindsError })}
+              </Alert>
+            )}
+            <CrudTable
+              title={t('equipments.title')}
+              titleAdornment={<PageGuide page="equipments" />}
+              titleBadge={crud.total}
+              fillHeight
+              columns={columns}
+              rows={crud.items}
+              rowCount={crud.total}
+              loading={crud.loading}
+              {...grid}
+              onRowClick={toggle}
+              selectedRowId={selectedId}
+              toolbarSlot={
+                <>
+                  <SearchField placeholder={t('equipments.filterPlaceholder')} onChange={onNameFilterChange} />
+                  <ManufacturerFilter
+                    organizations={orgs.organizations}
+                    value={crud.query.filters.manufacturer_id ?? ''}
+                    onChange={(value) => crud.patchFilter('manufacturer_id', value)}
+                  />
+                </>
+              }
+              onAdd={canWrite && ready ? openCreate : undefined}
+              // Editing happens in the card (header "Edit"); list rows only offer delete.
+              onDelete={canWrite ? (id) => void edit.openDelete(id) : undefined}
+              deleteBlockedReason={(row) =>
+                row.is_system
+                  ? t('common.deleteBlocked.system')
+                  : row.instance_count > 0
+                    ? t('common.deleteBlocked.instances', { count: row.instance_count })
+                    : null
+              }
+            />
+          </>
         }
         detail={
           selected ? (

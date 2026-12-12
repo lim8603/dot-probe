@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 
 /** Query parameter the organization detail's count cards use to open a filtered list. */
-export const ORGANIZATION_PARAM = 'organization';
+const ORGANIZATION_PARAM = 'organization';
 
 interface FilterableCrud {
   query: { filters: Record<string, string> };

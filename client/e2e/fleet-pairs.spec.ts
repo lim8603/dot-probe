@@ -144,7 +144,7 @@ test('a pair is added, its databases set and cleared, and removed', async ({ pag
   }
 });
 
-test('a database save sends only the fields it changed, and a masked password the server refuses says what is stored now', async ({
+test('a database save sends only the fields it changed, and a masked password the server refuses is said on its field', async ({
   page,
   request,
 }) => {
@@ -186,23 +186,25 @@ test('a database save sends only the fields it changed, and a masked password th
     await expect(shown('main')).toHaveText('postgres://fleet:***@10.9.1.3/fleet');
     await expect(shown('backup')).toHaveText('postgres://fleet:***@10.9.1.2/fleet');
 
-    // A new address around the masked password is refused: the field keeps what was typed and says
-    // what is stored now, here changed elsewhere since the edit began.
+    // A new address around the masked password is refused: the edit ends, the pair is read again and
+    // the field shows what is stored now (here changed elsewhere since the edit began) and why.
     await detail.getByRole('button', { name: '편집' }).click();
     await setDatabases({ main: { url: 'postgres://fleet:third@10.9.1.5/fleet' } });
     await mainDb.fill('postgres://fleet:***@10.9.1.4/fleet');
     await page.getByRole('button', { name: '저장' }).click();
-    await expect(
-      page.getByText(
-        '가려진 비밀번호(***)로는 저장할 수 없습니다. 비밀번호를 입력하세요 · 지금 저장된 값: postgres://fleet:***@10.9.1.5/fleet',
-      ),
-    ).toBeVisible();
-    await expect(mainDb).toHaveValue('postgres://fleet:***@10.9.1.4/fleet');
-    // Typing the password over it saves.
+    await expect(mainDb).toHaveCount(0);
+    await expect(shown('main')).toHaveText('postgres://fleet:***@10.9.1.5/fleet');
+    await expect(detail.locator('[data-pair-side="main"] [data-pair-refused]')).toHaveText(
+      '가려진 비밀번호(***)로는 저장할 수 없습니다. 비밀번호를 입력하세요',
+    );
+    await expect(detail.locator('[data-pair-side="backup"] [data-pair-refused]')).toHaveCount(0);
+    // Typing the password in a new edit saves, and the refusal goes.
+    await detail.getByRole('button', { name: '편집' }).click();
     await mainDb.fill('postgres://fleet:fourth@10.9.1.4/fleet');
     await page.getByRole('button', { name: '저장' }).click();
     await expect(shown('main')).toHaveText('postgres://fleet:***@10.9.1.4/fleet');
     await expect(shown('backup')).toHaveText('postgres://fleet:***@10.9.1.2/fleet');
+    await expect(detail.locator('[data-pair-refused]')).toHaveCount(0);
 
     // A save with nothing changed writes nothing and leaves the edit.
     await detail.getByRole('button', { name: '편집' }).click();
@@ -218,7 +220,7 @@ test('a database save sends only the fields it changed, and a masked password th
   }
 });
 
-test('a save the server finds changed since it read the pair reads it again and says what is stored now', async ({
+test('a save the server finds changed since it read the pair ends the edit, reads the pair again and says why on the field', async ({
   page,
   request,
 }) => {
@@ -249,7 +251,6 @@ test('a save the server finds changed since it read the pair reads it again and 
     const detail = page.locator('[data-fleet-pair-detail]');
     await detail.getByRole('button', { name: '편집' }).click();
     const mainDb = page.getByLabel('메인 DB 주소');
-    const backupDb = page.getByLabel('백업 DB 주소');
     await mainDb.fill('postgres://fleet:***@10.9.4.9/fleet');
 
     // Both hosts change elsewhere while the edit is open, and the server answers the save that its
@@ -267,17 +268,16 @@ test('a save the server finds changed since it read the pair reads it again and 
     );
     await page.getByRole('button', { name: '저장' }).click();
 
-    // The field keeps what was typed and says it changed meanwhile and what is stored now; the field
-    // not touched follows what is stored now.
-    await expect(
-      page.getByText(
-        '그사이 다른 곳에서 이 설정이 바뀌었습니다. 확인하고 다시 저장하세요 · 지금 저장된 값: postgres://fleet:***@10.9.4.2/fleet',
-      ),
-    ).toBeVisible();
-    await expect(mainDb).toHaveValue('postgres://fleet:***@10.9.4.9/fleet');
-    await expect(backupDb).toHaveValue('postgres://fleet:***@10.9.4.3/fleet');
+    // The edit ends and both fields show what is stored now; the refused one says it changed
+    // meanwhile, and the refusal is not a failed request.
+    const shown = (side: 'main' | 'backup') => detail.locator(`[data-pair-side="${side}"] [data-pair-db]`);
+    const refusal = (side: 'main' | 'backup') => detail.locator(`[data-pair-side="${side}"] [data-pair-refused]`);
+    await expect(mainDb).toHaveCount(0);
+    await expect(shown('main')).toHaveText('postgres://fleet:***@10.9.4.2/fleet');
+    await expect(shown('backup')).toHaveText('postgres://fleet:***@10.9.4.3/fleet');
+    await expect(refusal('main')).toHaveText('그사이 다른 곳에서 이 설정이 바뀌었습니다. 확인하고 다시 저장하세요');
+    await expect(refusal('backup')).toHaveCount(0);
     await expect(page.getByText('요청이 실패했습니다', { exact: false })).toHaveCount(0);
-    await page.getByRole('button', { name: '취소' }).click();
   } finally {
     await leftovers();
   }
@@ -336,24 +336,22 @@ test("a save answered after another pair's edit began leaves that edit as it is"
       await detail.getByRole('button', { name: '편집' }).click();
     };
 
-    // A's masked new address is refused, and the pairs read again after it are held while B's edit
-    // opens: that answer leaves B's edit as it is and says A's refusal by name.
+    // A's masked new address is refused, and the save is held while B's edit opens: the refusal
+    // leaves B's edit as it is and says A's refusal by name.
     await openEdit(nameA);
     await mainDb.fill('postgres://fleet:***@10.9.2.9/fleet');
-    hold = (method, path) => method === 'GET' && path === '/api/v1/fleet-pairs';
-    const reread = page.waitForResponse(
-      (r) => r.request().method() === 'GET' && new URL(r.url()).pathname === '/api/v1/fleet-pairs',
-    );
+    hold = (method) => method === 'PUT';
+    const refused = page.waitForResponse((r) => r.request().method() === 'PUT');
     await page.getByRole('button', { name: '저장' }).click();
     await expect.poll(() => hold).toBeNull();
     await openEdit(nameB);
     await backupDb.fill('postgres://fleet:bnew@10.9.3.2/fleet');
     release();
-    await reread;
+    expect((await refused).status()).toBe(422);
     await expect(page.getByText(`「${nameA}」 짝의 DB 저장이 거절되었습니다`, { exact: false })).toBeVisible();
     await expect(mainDb).toHaveValue('postgres://fleet:***@10.9.3.1/fleet');
     await expect(backupDb).toHaveValue('postgres://fleet:bnew@10.9.3.2/fleet');
-    await expect(page.getByText('가려진 비밀번호(***)로는 저장할 수 없습니다', { exact: false })).toHaveCount(0);
+    await expect(detail.getByText('가려진 비밀번호(***)로는 저장할 수 없습니다', { exact: false })).toHaveCount(0);
 
     // B's save sends B's change only.
     const sent = page.waitForRequest((r) => r.method() === 'PUT' && r.url().includes(`/fleet-pairs/${idB}/databases`));

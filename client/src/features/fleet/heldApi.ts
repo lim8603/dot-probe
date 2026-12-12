@@ -101,16 +101,3 @@ export async function settleUnreadableOrder(
     body: JSON.stringify(outcome === 'elsewhere' ? { outcome, place } : { outcome }),
   });
 }
-
-/** `GET /orders/endings`: how orders ended over the last `days`, from the order ledger. */
-export type OrderEndingTally = components['schemas']['OrderEndingTally'];
-
-/**
- * How orders ended over the last `days` (state × end reason × cancel stage × payload place) and
- * people's acts on held orders by what held them.
- *
- * @throws `Error` with the server's reason: 503 while the order ledger is not reached.
- */
-export async function fetchOrderEndings(days: number, token: string): Promise<OrderEndingTally> {
-  return (await (await send(`/orders/endings?days=${days}`, token)).json()) as OrderEndingTally;
-}

@@ -12,7 +12,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 /** The crates compiled into the module, from the repository root. */
-export const WASM_CRATES = ['core/probe-world', 'core/probe-math', 'core/probe-motion'];
+const WASM_CRATES = ['core/probe-world', 'core/probe-math', 'core/probe-motion'];
 /** Where `gen:wasm` puts the module, from the repository root. */
 export const WASM_OUT = 'client/src/wasm/probe-world';
 /** The hash file inside {@link WASM_OUT}. */

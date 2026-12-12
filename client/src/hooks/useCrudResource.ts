@@ -113,54 +113,6 @@ export function refreshKeptRow<T extends { id: string }>(kept: T[], row: T): T[]
   return kept.some((r) => r.id === row.id) ? kept.map((r) => (r.id === row.id ? row : r)) : kept;
 }
 
-/**
- * Lays a reread of the kept rows over the kept rows as they are now.
- *
- * Every copy of a kept row carries the moment it was written (`writtenAt`): a keep or an edit in
- * this view, or the reread that brought it. The reread answers late, so it replaces only a copy
- * written before it began, or drops it when the server no longer has the row (`null`). A copy kept
- * or edited after it began is newer and stays, and a row removed meanwhile is not in `current` to
- * come back. Two rereads out at once settle on the one that began later, whichever answers first:
- * the earlier one's copies were written before the later one began.
- *
- * @param reread - The reread copy of each row it asked for, `null` for a row the server no longer has.
- * @param startedAt - The moment the reread began, on the same clock as `writtenAt`.
- * @param writtenAt - The moment a copy now kept was written.
- */
-export function rereadKeptRows<T extends { id: string }>(
-  current: T[],
-  reread: ReadonlyMap<string, T | null>,
-  startedAt: number,
-  writtenAt: (row: T) => number,
-): T[] {
-  return current.flatMap((row) => {
-    if (!reread.has(row.id) || writtenAt(row) > startedAt) return [row];
-    const fresh = reread.get(row.id);
-    return fresh ? [fresh] : [];
-  });
-}
-
-/**
- * What a reread of each kept row answered, for {@link rereadKeptRows}: the fresh copy, or `null`
- * only when the server says the row is gone (404). A read that failed otherwise (the server down
- * for a moment, a timeout) says nothing of the row, so it has no entry and the row stays as it is
- * for a later reread to bring.
- */
-export async function rereadAnswers<T>(
-  reads: ReadonlyArray<readonly [string, Promise<T>]>,
-): Promise<Map<string, T | null>> {
-  const entries = await Promise.all(
-    reads.map(([id, read]) =>
-      read.then(
-        (fresh): [string, T | null] | null => [id, fresh],
-        (error: unknown): [string, T | null] | null =>
-          error instanceof ApiError && error.status === 404 ? [id, null] : null,
-      ),
-    ),
-  );
-  return new Map(entries.filter((entry) => entry !== null));
-}
-
 const NO_ROWS: never[] = [];
 
 const INITIAL_QUERY: CrudQuery = { page: 0, pageSize: 20, filters: {} };
@@ -216,7 +168,7 @@ function patchedFilters(
  * - Any other write failure shows an error toast and is rethrown.
  * - A row created here (or shown through `reveal`) stays in `items` until the list query changes,
  *   even when it sorts onto another page, so the detail a view opens on it does not close by
- *   itself. `refresh` reads the kept rows again with the page.
+ *   itself. `refresh` lets them go and reads the list again.
  */
 export function useCrudResource<T extends { id: string }, TUpsert = Partial<T>>(
   /**
@@ -243,19 +195,11 @@ export function useCrudResource<T extends { id: string }, TUpsert = Partial<T>>(
     () => withKeptRows(pageItems, keptRows, effectiveScope),
     [pageItems, keptRows, effectiveScope],
   );
-  // When each kept copy was written, on a clock that only counts up (see `rereadKeptRows`). A copy is
-  // stamped once, as it is made, so an updater React runs twice stamps nothing.
-  const writeClock = useRef(0);
-  const writtenAt = useRef(new WeakMap<T, number>());
-  const stamp = useCallback((row: T, at = ++writeClock.current) => {
-    writtenAt.current.set(row, at);
-  }, []);
   const keep = useCallback(
     (row: T) => {
-      stamp(row);
       setKept((prev) => ({ query, rows: keepRow(prev.query === query ? prev.rows : NO_ROWS, row) }));
     },
-    [query, stamp],
+    [query],
   );
   // The default filters are fixed at mount; anything different means a person narrowed the list.
   const narrowed = JSON.stringify(query.filters) !== baseFilters;
@@ -370,19 +314,13 @@ export function useCrudResource<T extends { id: string }, TUpsert = Partial<T>>(
         }),
       [],
     ),
-    // A view refreshes after a change made outside this hook (a type swap, a version restore), so the
-    // kept rows are read again too: a deleted one goes, and one moved out of scope stops showing.
+    // A view refreshes after a change made outside this hook (a type swap, a version restore), which
+    // may have deleted a kept row or moved it out of scope: the kept rows go, and the list shows what
+    // the server holds now.
     refresh: useCallback(() => {
       reload();
-      const readFrom = keptRows;
-      if (readFrom.length === 0) return;
-      const startedAt = ++writeClock.current;
-      void rereadAnswers(readFrom.map((row) => [row.id, apiClient.get<T>(`${base}/${row.id}`)] as const)).then((reread) => {
-        for (const fresh of reread.values()) if (fresh) stamp(fresh, startedAt);
-        const at = (row: T) => writtenAt.current.get(row) ?? 0;
-        setKept((prev) => (prev.query === query ? { query, rows: rereadKeptRows(prev.rows, reread, startedAt, at) } : prev));
-      });
-    }, [base, keptRows, query, reload, stamp]),
+      setKept((prev) => (prev.rows.length === 0 ? prev : { ...prev, rows: NO_ROWS }));
+    }, [reload]),
     getForEdit: useCallback(
       (id: string) => apiClient.getWithMeta<T>(`${base}/${id}`),
       [base],
@@ -401,14 +339,13 @@ export function useCrudResource<T extends { id: string }, TUpsert = Partial<T>>(
           () => apiClient.put<T>(`${base}/${id}`, body, etag ? { ifMatch: etag } : undefined),
           t('crud.updated'),
         );
-        stamp(row);
         setKept((prev) => {
           const rows = refreshKeptRow(prev.rows, row);
           return rows === prev.rows ? prev : { ...prev, rows };
         });
         return row;
       },
-      [base, stamp, t, write],
+      [base, t, write],
     ),
     remove: useCallback(
       async (id: string, etag?: string | null) => {

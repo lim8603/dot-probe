@@ -38,8 +38,6 @@ export interface VersionTabProps {
   restoreOutcome: { bump: true; next: number } | { bump: false; head: number };
   /** Runs the restore. The caller shows failure toasts; the dialog closes on success. */
   onRestore: (row: VersionRow) => Promise<void>;
-  /** One-line notice when the server capped the list. */
-  truncated?: boolean;
   /**
    * Row "edit" action, for domains with an editor that starts from a version (backgrounds).
    * When `blocked` returns a reason, the icon is disabled with that reason as tooltip.
@@ -61,7 +59,6 @@ export default function VersionTab({
   canRestore,
   restoreOutcome,
   onRestore,
-  truncated,
   rowEdit,
 }: VersionTabProps) {
   const { t } = useTranslation('common');
@@ -166,11 +163,6 @@ export default function VersionTab({
   return (
     <>
       {body}
-      {truncated && (
-        <Typography variant="caption" color="text.secondary" sx={{ mt: 1, display: 'block' }}>
-          {t('versions.truncated')}
-        </Typography>
-      )}
 
       <Dialog open={!!target} onClose={busy ? undefined : () => setTarget(null)} maxWidth="xs" fullWidth>
         <DialogTitle>{t('versions.restoreTitle', { version: target?.version })}</DialogTitle>

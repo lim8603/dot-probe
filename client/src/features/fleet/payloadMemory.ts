@@ -60,21 +60,16 @@ export function payloadMark(payload: RobotPayload | null): 'laden' | 'mismatch' 
 /**
  * How a person's settlement ended. A refusal names the robot's work that says where its payload is,
  * so the person settles it there: `held` = a held mission, settled on the hold · `under_way` = work
- * under way · `refused` = a fleet that does not say which.
+ * under way · `refused` = a reason this console does not know.
  */
 export type PayloadSettleResult = 'settled' | 'held' | 'under_way' | 'refused';
 
 type PayloadSettleRefused = components['schemas']['PayloadSettleRefused'];
 
-/** Which work a 409 body names; an older fleet answers in plain text and names none. */
+/** Which work a 409 body names. */
 function refusalOf(body: string): PayloadSettleResult {
-  try {
-    const { reason_code: code } = JSON.parse(body) as Partial<PayloadSettleRefused>;
-    if (code === 'held' || code === 'under_way') return code;
-  } catch {
-    // Plain text: no reason to read.
-  }
-  return 'refused';
+  const { reason_code: code } = JSON.parse(body) as PayloadSettleRefused;
+  return code === 'held' || code === 'under_way' ? code : 'refused';
 }
 
 /**

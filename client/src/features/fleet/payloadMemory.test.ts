@@ -80,8 +80,9 @@ describe('settleRobotPayload', () => {
     await expect(settleRobotPayload('r1', true, 'tok')).resolves.toBe(code);
   });
 
-  it('answers refused on a 409 that names no work', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 409, text: async () => 'busy' }));
+  it('answers refused on a 409 whose reason it does not know', async () => {
+    const body = JSON.stringify({ error: 'busy', reason_code: 'other' });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 409, text: async () => body }));
     await expect(settleRobotPayload('r1', true, 'tok')).resolves.toBe('refused');
   });
 

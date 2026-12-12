@@ -10,7 +10,7 @@
  * only the canvas reads is not worth it. Move it to `uiSlice` once a reader outside the canvas
  * appears.
  */
-export const MINIMAP_COLLAPSED_STORAGE_KEY = 'probe.minimapCollapsed';
+const MINIMAP_COLLAPSED_STORAGE_KEY = 'probe.minimapCollapsed';
 
 /** Stored collapsed state; expanded by default. */
 export function readMinimapCollapsed(): boolean {

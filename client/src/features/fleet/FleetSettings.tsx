@@ -157,33 +157,23 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
   const [danger, setDanger] = useState('5');
   const [appliedDanger, setAppliedDanger] = useState(5);
   const [dangerRange, setDangerRange] = useState({ min: 1, max: 60, def: 5 });
-  /** The fleet does not report the danger threshold (an older fleet): its field is left out. */
-  const [dangerOff, setDangerOff] = useState(false);
   const [swUpdate, setSwUpdate] = useState('20');
   const [appliedSwUpdate, setAppliedSwUpdate] = useState(20);
   const [swUpdateRange, setSwUpdateRange] = useState({ min: 5, max: 240, def: 20 });
-  /** The fleet does not serve the update limit (an older fleet): its field is left out. */
-  const [swUpdateOff, setSwUpdateOff] = useState(false);
   const [driveStall, setDriveStall] = useState('30');
   const [appliedDriveStall, setAppliedDriveStall] = useState(30);
   const [driveStallRange, setDriveStallRange] = useState({ min: 10, max: 600, def: 30 });
-  /** The fleet does not serve the drive-stall limit (an older fleet): its field is left out. */
-  const [driveStallOff, setDriveStallOff] = useState(false);
   const [takeLimit, setTakeLimit] = useState('120');
   const [appliedTakeLimit, setAppliedTakeLimit] = useState(120);
   const [takeLimitRange, setTakeLimitRange] = useState({ min: 30, max: 900, def: 120 });
   const [fetchesAtOnce, setFetchesAtOnce] = useState('8');
   const [appliedFetchesAtOnce, setAppliedFetchesAtOnce] = useState(8);
   const [fetchesAtOnceRange, setFetchesAtOnceRange] = useState({ min: 1, max: 32, def: 8 });
-  /** The fleet does not serve the layout rollout (an older fleet): its section is left out. */
-  const [layoutRolloutOff, setLayoutRolloutOff] = useState(false);
   const [clockWarn, setClockWarn] = useState('1000');
   const [appliedClockWarn, setAppliedClockWarn] = useState(1000);
   const [clockError, setClockError] = useState('5000');
   const [appliedClockError, setAppliedClockError] = useState(5000);
   const [clockRange, setClockRange] = useState({ min: 100, max: 3_600_000, defWarn: 1000, defError: 5000 });
-  /** The fleet does not serve the clock thresholds (an older fleet): their section is left out. */
-  const [clockOff, setClockOff] = useState(false);
   const [saving, setSaving] = useState(false);
   const [banner, setBanner] = useState<'' | 'ok' | 'fail'>('');
   const [stamp, setStamp] = useState('');
@@ -213,7 +203,13 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
       getClockTolerance(base, token),
     ]).then(([retention, comms, update, stall, rollout, clock]) => {
       if (!alive) return;
-      if (comms.status === 'rejected') {
+      if (
+        comms.status === 'rejected' ||
+        update.status === 'rejected' ||
+        stall.status === 'rejected' ||
+        rollout.status === 'rejected' ||
+        clock.status === 'rejected'
+      ) {
         setUnreachable(true);
         setLoading(false);
         return;
@@ -226,51 +222,30 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
         max: c.max_offline_after_secs,
         def: c.default_offline_after_secs,
       });
-      // Typed as always there, but a fleet older than the threshold leaves it out of the answer.
-      const hasDanger = typeof (c.danger_after_mins as unknown) === 'number';
-      setDangerOff(!hasDanger);
-      if (hasDanger) {
-        setDanger(String(c.danger_after_mins));
-        setAppliedDanger(c.danger_after_mins);
-        setDangerRange({ min: c.min_danger_after_mins, max: c.max_danger_after_mins, def: c.default_danger_after_mins });
-      }
-      setSwUpdateOff(update.status === 'rejected');
-      if (update.status === 'fulfilled') {
-        const u = update.value;
-        setSwUpdate(String(u.timeout_mins));
-        setAppliedSwUpdate(u.timeout_mins);
-        setSwUpdateRange({ min: u.min_timeout_mins, max: u.max_timeout_mins, def: u.default_timeout_mins });
-      }
-      setDriveStallOff(stall.status === 'rejected');
-      if (stall.status === 'fulfilled') {
-        const d = stall.value;
-        setDriveStall(String(d.timeout_s));
-        setAppliedDriveStall(d.timeout_s);
-        setDriveStallRange({ min: d.min_timeout_s, max: d.max_timeout_s, def: d.default_timeout_s });
-      }
-      setLayoutRolloutOff(rollout.status === 'rejected');
-      if (rollout.status === 'fulfilled') {
-        const r = rollout.value;
-        setTakeLimit(String(r.take_limit_s));
-        setAppliedTakeLimit(r.take_limit_s);
-        setTakeLimitRange({ min: r.min_take_limit_s, max: r.max_take_limit_s, def: r.default_take_limit_s });
-        setFetchesAtOnce(String(r.fetches_at_once));
-        setAppliedFetchesAtOnce(r.fetches_at_once);
-        setFetchesAtOnceRange({
-          min: r.min_fetches_at_once,
-          max: r.max_fetches_at_once,
-          def: r.default_fetches_at_once,
-        });
-      }
-      setClockOff(clock.status === 'rejected');
-      if (clock.status === 'fulfilled') {
-        const k = clock.value;
-        setClockWarn(String(k.warn_ms));
-        setAppliedClockWarn(k.warn_ms);
-        setClockError(String(k.error_ms));
-        setAppliedClockError(k.error_ms);
-        setClockRange({ min: k.min_ms, max: k.max_ms, defWarn: k.default_warn_ms, defError: k.default_error_ms });
-      }
+      setDanger(String(c.danger_after_mins));
+      setAppliedDanger(c.danger_after_mins);
+      setDangerRange({ min: c.min_danger_after_mins, max: c.max_danger_after_mins, def: c.default_danger_after_mins });
+      const u = update.value;
+      setSwUpdate(String(u.timeout_mins));
+      setAppliedSwUpdate(u.timeout_mins);
+      setSwUpdateRange({ min: u.min_timeout_mins, max: u.max_timeout_mins, def: u.default_timeout_mins });
+      const d = stall.value;
+      setDriveStall(String(d.timeout_s));
+      setAppliedDriveStall(d.timeout_s);
+      setDriveStallRange({ min: d.min_timeout_s, max: d.max_timeout_s, def: d.default_timeout_s });
+      const r = rollout.value;
+      setTakeLimit(String(r.take_limit_s));
+      setAppliedTakeLimit(r.take_limit_s);
+      setTakeLimitRange({ min: r.min_take_limit_s, max: r.max_take_limit_s, def: r.default_take_limit_s });
+      setFetchesAtOnce(String(r.fetches_at_once));
+      setAppliedFetchesAtOnce(r.fetches_at_once);
+      setFetchesAtOnceRange({ min: r.min_fetches_at_once, max: r.max_fetches_at_once, def: r.default_fetches_at_once });
+      const k = clock.value;
+      setClockWarn(String(k.warn_ms));
+      setAppliedClockWarn(k.warn_ms);
+      setClockError(String(k.error_ms));
+      setAppliedClockError(k.error_ms);
+      setClockRange({ min: k.min_ms, max: k.max_ms, defWarn: k.default_warn_ms, defError: k.default_error_ms });
       if (retention.status === 'fulfilled') {
         const s = retention.value;
         setHist(String(s.ops_history_retention_days));
@@ -295,15 +270,15 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
   const histBad = !retentionOff && bad(hist, 1);
   const recBad = !retentionOff && bad(rec, 1);
   const offlineBad = bad(offline, offlineRange.min, offlineRange.max);
-  const dangerBad = !dangerOff && bad(danger, dangerRange.min, dangerRange.max);
-  const swUpdateBad = !swUpdateOff && bad(swUpdate, swUpdateRange.min, swUpdateRange.max);
-  const driveStallBad = !driveStallOff && bad(driveStall, driveStallRange.min, driveStallRange.max);
-  const takeLimitBad = !layoutRolloutOff && bad(takeLimit, takeLimitRange.min, takeLimitRange.max);
-  const fetchesAtOnceBad = !layoutRolloutOff && bad(fetchesAtOnce, fetchesAtOnceRange.min, fetchesAtOnceRange.max);
-  const clockWarnBad = !clockOff && bad(clockWarn, clockRange.min, clockRange.max);
-  const clockErrorBad = !clockOff && bad(clockError, clockRange.min, clockRange.max);
+  const dangerBad = bad(danger, dangerRange.min, dangerRange.max);
+  const swUpdateBad = bad(swUpdate, swUpdateRange.min, swUpdateRange.max);
+  const driveStallBad = bad(driveStall, driveStallRange.min, driveStallRange.max);
+  const takeLimitBad = bad(takeLimit, takeLimitRange.min, takeLimitRange.max);
+  const fetchesAtOnceBad = bad(fetchesAtOnce, fetchesAtOnceRange.min, fetchesAtOnceRange.max);
+  const clockWarnBad = bad(clockWarn, clockRange.min, clockRange.max);
+  const clockErrorBad = bad(clockError, clockRange.min, clockRange.max);
   // The fleet refuses a warning past the error; said on the error row once both are in range.
-  const clockOrderBad = !clockOff && !clockWarnBad && !clockErrorBad && num(clockWarn) > num(clockError);
+  const clockOrderBad = !clockWarnBad && !clockErrorBad && num(clockWarn) > num(clockError);
   const anyBad =
     histBad ||
     recBad ||
@@ -318,13 +293,13 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
     clockOrderBad;
   const retentionDirty = !retentionOff && (num(hist) !== appliedDays || num(rec) !== appliedHours);
   const offlineDirty = num(offline) !== appliedOffline;
-  const dangerDirty = !dangerOff && num(danger) !== appliedDanger;
-  const swUpdateDirty = !swUpdateOff && num(swUpdate) !== appliedSwUpdate;
-  const driveStallDirty = !driveStallOff && num(driveStall) !== appliedDriveStall;
-  const takeLimitDirty = !layoutRolloutOff && num(takeLimit) !== appliedTakeLimit;
-  const fetchesAtOnceDirty = !layoutRolloutOff && num(fetchesAtOnce) !== appliedFetchesAtOnce;
-  const clockWarnDirty = !clockOff && num(clockWarn) !== appliedClockWarn;
-  const clockErrorDirty = !clockOff && num(clockError) !== appliedClockError;
+  const dangerDirty = num(danger) !== appliedDanger;
+  const swUpdateDirty = num(swUpdate) !== appliedSwUpdate;
+  const driveStallDirty = num(driveStall) !== appliedDriveStall;
+  const takeLimitDirty = num(takeLimit) !== appliedTakeLimit;
+  const fetchesAtOnceDirty = num(fetchesAtOnce) !== appliedFetchesAtOnce;
+  const clockWarnDirty = num(clockWarn) !== appliedClockWarn;
+  const clockErrorDirty = num(clockError) !== appliedClockError;
   const dirtyCount =
     (!retentionOff && num(hist) !== appliedDays ? 1 : 0) +
     (!retentionOff && num(rec) !== appliedHours ? 1 : 0) +
@@ -393,10 +368,8 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
         });
         setAppliedOffline(updated.offline_after_secs);
         setOffline(String(updated.offline_after_secs));
-        if (typeof (updated.danger_after_mins as unknown) === 'number') {
-          setAppliedDanger(updated.danger_after_mins);
-          setDanger(String(updated.danger_after_mins));
-        }
+        setAppliedDanger(updated.danger_after_mins);
+        setDanger(String(updated.danger_after_mins));
       }
       if (swUpdateDirty && canEditSwUpdate) {
         const updated = await putSwUpdate(base, token, { timeout_mins: num(swUpdate) });
@@ -503,35 +476,23 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
 
   const alarmFields: Field[] = [
     bounded('offline', 'comms', t('fleetSettings.unit.seconds'), offline, appliedOffline, offlineBad, offlineRange, canEditComms),
-    ...(dangerOff
-      ? []
-      : [bounded('danger', 'commsDanger', t('fleetSettings.unit.minutes'), danger, appliedDanger, dangerBad, dangerRange, canEditComms)]),
-    ...(swUpdateOff
-      ? []
-      : [bounded('swUpdate', 'swUpdate', t('fleetSettings.unit.minutes'), swUpdate, appliedSwUpdate, swUpdateBad, swUpdateRange, canEditSwUpdate)]),
-    ...(driveStallOff
-      ? []
-      : [
-          bounded('driveStall', 'driveStall', t('fleetSettings.unit.seconds'), driveStall, appliedDriveStall, driveStallBad, driveStallRange, canEditDriveStall),
-        ]),
+    bounded('danger', 'commsDanger', t('fleetSettings.unit.minutes'), danger, appliedDanger, dangerBad, dangerRange, canEditComms),
+    bounded('swUpdate', 'swUpdate', t('fleetSettings.unit.minutes'), swUpdate, appliedSwUpdate, swUpdateBad, swUpdateRange, canEditSwUpdate),
+    bounded('driveStall', 'driveStall', t('fleetSettings.unit.seconds'), driveStall, appliedDriveStall, driveStallBad, driveStallRange, canEditDriveStall),
   ];
 
-  const rolloutFields: Field[] = layoutRolloutOff
-    ? []
-    : [
-        bounded('takeLimit', 'takeLimit', t('fleetSettings.unit.seconds'), takeLimit, appliedTakeLimit, takeLimitBad, takeLimitRange, canEditLayoutRollout),
-        bounded('fetchesAtOnce', 'fetchesAtOnce', t('fleetSettings.unit.robots'), fetchesAtOnce, appliedFetchesAtOnce, fetchesAtOnceBad, fetchesAtOnceRange, canEditLayoutRollout),
-      ];
+  const rolloutFields: Field[] = [
+    bounded('takeLimit', 'takeLimit', t('fleetSettings.unit.seconds'), takeLimit, appliedTakeLimit, takeLimitBad, takeLimitRange, canEditLayoutRollout),
+    bounded('fetchesAtOnce', 'fetchesAtOnce', t('fleetSettings.unit.robots'), fetchesAtOnce, appliedFetchesAtOnce, fetchesAtOnceBad, fetchesAtOnceRange, canEditLayoutRollout),
+  ];
 
-  const clockFields: Field[] = clockOff
-    ? []
-    : [
-        bounded('clockWarn', 'clockWarn', t('fleetSettings.unit.ms'), clockWarn, appliedClockWarn, clockWarnBad, { min: clockRange.min, max: clockRange.max, def: clockRange.defWarn }, canEditClock, CLOCK_STEP_MS),
-        {
-          ...bounded('clockError', 'clockError', t('fleetSettings.unit.ms'), clockError, appliedClockError, clockErrorBad || clockOrderBad, { min: clockRange.min, max: clockRange.max, def: clockRange.defError }, canEditClock, CLOCK_STEP_MS),
-          ...(clockOrderBad ? { invalid: t('fleetSettings.clockError.order', { warn: num(clockWarn) }) } : {}),
-        },
-      ];
+  const clockFields: Field[] = [
+    bounded('clockWarn', 'clockWarn', t('fleetSettings.unit.ms'), clockWarn, appliedClockWarn, clockWarnBad, { min: clockRange.min, max: clockRange.max, def: clockRange.defWarn }, canEditClock, CLOCK_STEP_MS),
+    {
+      ...bounded('clockError', 'clockError', t('fleetSettings.unit.ms'), clockError, appliedClockError, clockErrorBad || clockOrderBad, { min: clockRange.min, max: clockRange.max, def: clockRange.defError }, canEditClock, CLOCK_STEP_MS),
+      ...(clockOrderBad ? { invalid: t('fleetSettings.clockError.order', { warn: num(clockWarn) }) } : {}),
+    },
+  ];
 
   // One setting per row: its name on the left (what it does and its range on hover), the stepper on
   // the right. The line under it appears only when there is something to say now: the value cannot
@@ -674,20 +635,12 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
           <Divider />
           {sectionTitle(t('fleetSettings.section.alarms'))}
           <Stack spacing={0.5}>{alarmFields.map(row)}</Stack>
-          {clockFields.length > 0 && (
-            <>
-              <Divider />
-              {sectionTitle(t('fleetSettings.section.robotClock'))}
-              <Stack spacing={0.5}>{clockFields.map(row)}</Stack>
-            </>
-          )}
-          {rolloutFields.length > 0 && (
-            <>
-              <Divider />
-              {sectionTitle(t('fleetSettings.section.layoutRollout'))}
-              <Stack spacing={0.5}>{rolloutFields.map(row)}</Stack>
-            </>
-          )}
+          <Divider />
+          {sectionTitle(t('fleetSettings.section.robotClock'))}
+          <Stack spacing={0.5}>{clockFields.map(row)}</Stack>
+          <Divider />
+          {sectionTitle(t('fleetSettings.section.layoutRollout'))}
+          <Stack spacing={0.5}>{rolloutFields.map(row)}</Stack>
         </>
       )}
     </FormDialogFrame>
