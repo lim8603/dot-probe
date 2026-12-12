@@ -45,8 +45,14 @@ async fn seed_robot(fx: &Fixture) -> (Uuid, String) {
     (id, serial)
 }
 
+/// The identity of the chain `robot`'s first controller keeps.
+fn origin(robot: Uuid) -> Uuid {
+    Uuid::from_u128(robot.as_u128() ^ 0x5a5a)
+}
+
 /// A chain row for `robot` the way the robot builds it, with an odometer of
-/// `odometer` metres and a lift of `strokes`.
+/// `odometer` metres and a lift of `strokes`, in the chain of its first
+/// controller.
 fn chain_row(
     robot: Uuid,
     seq: u64,
@@ -72,7 +78,7 @@ fn chain_row(
             values: vec![value("strokes", strokes, "count")],
         }],
         request_id: String::new(),
-        chain_id: String::new(),
+        chain_id: origin(robot).to_string(),
         host_id: String::new(),
     }
     .encode_to_vec();
@@ -130,7 +136,7 @@ async fn a_robot_that_never_reported_has_no_counters_not_zero() {
             "restore_blocked": null,
             "previous_restore_unknown": false,
             "unknown_restores": 0,
-            "overlap_missing": [],
+            "overlapped_restores": [],
         })
     );
 
@@ -321,9 +327,9 @@ async fn a_fleet_older_than_the_call_keeps_nothing() {
     assert_eq!(counters_of(&fx, robot).await["reported"], false);
 }
 
-/// A filled row numbered like one already held but with another hash is a fork
-/// of the chain: the chain is a mismatch for a person, not verified on the
-/// first of the two.
+/// A filled row of the held chain numbered like one already held but with
+/// another hash is a fork of the chain: the chain is a mismatch for a person,
+/// not verified on the first of the two.
 #[tokio::test]
 async fn a_filled_row_with_the_number_of_one_held_but_another_hash_makes_the_chain_a_mismatch() {
     let Some(fx) = fixture().await else {
@@ -344,10 +350,10 @@ async fn a_filled_row_with_the_number_of_one_held_but_another_hash_makes_the_cha
     assert_eq!(fill_gap(&fx.pool, &url, robot).await, Ok(2));
     let body = counters_of(&fx, robot).await;
     assert_eq!(body["chain"], "mismatch");
-    assert_eq!(body["mismatch_reason"], "chain_restarted");
+    assert_eq!(body["mismatch_reason"], "forked");
     assert_eq!(
         rows_kept(&fx, robot).await.last(),
-        Some(&(3, "mismatch".to_owned(), Some("chain_restarted".to_owned()))),
+        Some(&(3, "mismatch".to_owned(), Some("forked".to_owned()))),
         "the other row is kept, refused"
     );
 }
@@ -1027,9 +1033,9 @@ async fn pull_row(
     pull_fleet(&fx.pool, url, &[robot]).await.expect("pulled");
 }
 
-/// A robot whose chain held rows 1 to 3, which carry no identity, and whose
-/// new controller, of chain `y`, is connected: its own row 1 was refused as a
-/// restart. Returns the robot, its fleet, the fleet's url, the three rows
+/// A robot whose chain held rows 1 to 3 of its first controller's chain, and
+/// whose new controller, of chain `y`, is connected: its own row 1 was refused
+/// as a restart. Returns the robot, its fleet, the fleet's url, the three rows
 /// and `y`.
 async fn restarted_robot(fx: &Fixture) -> (Uuid, StandIn, String, [pb::RobotCountersRow; 3], Uuid) {
     let (robot, _) = seed_robot(fx).await;
@@ -1088,7 +1094,7 @@ async fn a_replaced_controller_is_restored_from_the_newest_row_held() {
         "the newest row held and the chain's first"
     );
     assert_eq!(asked.target, (y.to_string(), host_of(y)));
-    assert_eq!(asked.restore_copy_chain_id, "", "the copy's chain has none");
+    assert_eq!(asked.restore_copy_chain_id, origin(robot).to_string());
     let continued = Uuid::parse_str(&asked.restore_chain_id).expect("a fresh identity");
     assert_ne!(continued, y);
     assert_eq!(held_identity(&fx, robot).await, Some(continued.to_string()));
@@ -1139,30 +1145,54 @@ async fn rows_after_a_restart_leave_the_head_on_the_chain_before() {
     assert_eq!(reply.body["chain"], "verified", "{}", reply.body);
 }
 
-/// Without the held chain's first row or identity, a robot cannot tell a copy
-/// from a row of its own cloned disk: no restore is asked and none is offered.
+/// `row` as software older than chain identities sends it: its body carries
+/// none, and its hash is taken again.
+fn without_identity(mut row: pb::RobotCountersRow) -> pb::RobotCountersRow {
+    let mut body = pb::CountersBody::decode(row.body.as_slice()).unwrap();
+    body.chain_id.clear();
+    row.body = body.encode_to_vec();
+    row.hash = Sha256::digest(&row.body).to_vec();
+    row
+}
+
+/// A row whose body carries no chain identity cannot be told to any chain: it
+/// is refused as `identity_missing`, following the head or as a chain's first
+/// row, and the head stays where it was with no restart opened.
 #[tokio::test]
-async fn no_restore_is_asked_without_the_chain_s_first_row() {
+async fn a_row_without_an_identity_is_refused_and_leaves_the_head() {
     let Some(fx) = fixture().await else {
         return;
     };
     let (robot, _) = seed_robot(&fx).await;
     let (fleet, url) = common::stand_in_fleet::spawn_fleet().await;
-    running_solution_holding(&fx, robot, &url).await;
     let first = chain_row(robot, 1, &[0; 32], 100.0, 7.0);
-    let second = chain_row(robot, 2, &first.hash, 100.5, 8.0);
-    let third = chain_row(robot, 3, &second.hash, 101.0, 9.0);
-    pull_row(&fx, &fleet, &url, robot, &third).await;
-    replaced_by(&fx, &fleet, &url, robot, Uuid::new_v4()).await;
+    pull_row(&fx, &fleet, &url, robot, &first).await;
+    let unnamed = without_identity(chain_row(robot, 2, &first.hash, 101.0, 7.0));
+    pull_row(&fx, &fleet, &url, robot, &unnamed).await;
+    assert_eq!(
+        verdict_of(&fx, robot, &unnamed).await,
+        ("mismatch".to_owned(), Some("identity_missing".to_owned()))
+    );
     let body = counters_of(&fx, robot).await;
-    assert_eq!(body["mismatch_reason"], "chain_restarted", "{body}");
-    assert_eq!(body["restorable"], false, "{body}");
+    assert_eq!(body["chain"], "mismatch", "{body}");
+    assert_eq!(body["mismatch_reason"], "identity_missing");
+    assert_eq!(body["reported"]["seq"], 1);
+    assert_eq!(head_hash(&fx, robot).await, first.hash);
+    let restarts: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM robot_counter_restarts WHERE robot_instance_id = $1",
+    )
+    .bind(robot)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("restarts");
+    assert_eq!(restarts, 0);
 
-    let manager = role_token(&fx, "counters-no-first-manager", "Manager").await;
-    let reply = ask_restore(&fx, &manager, robot, Uuid::new_v4()).await;
-    assert_eq!(reply.status, StatusCode::CONFLICT, "{}", reply.body);
-    assert_eq!(reply.body["reason_code"], "robot_counters_no_first_row");
-    assert!(fleet.writes().is_empty(), "the robot is not asked");
+    let (fresh, _) = seed_robot(&fx).await;
+    let unnamed_first = without_identity(chain_row(fresh, 1, &[0; 32], 100.0, 7.0));
+    pull_row(&fx, &fleet, &url, fresh, &unnamed_first).await;
+    let body = counters_of(&fx, fresh).await;
+    assert_eq!(body["reported"], false, "{body}");
+    assert_eq!(body["mismatch_reason"], "identity_missing");
 }
 
 /// A restore joins the new controller to the chain before, which clears the
@@ -1363,9 +1393,8 @@ fn chained(
     in_chain(chain_row(robot, seq, prev_hash, odometer, 9.0), chain)
 }
 
-/// A robot whose held chain learned its identity: row 1 from before the robot
-/// knew identities, rows 2 and 3 of chain `x`. Returns the robot, its fleet,
-/// the fleet's url, the three rows and `x`.
+/// A robot whose held chain is rows 1 to 3 of chain `x`. Returns the robot,
+/// its fleet, the fleet's url, the three rows and `x`.
 async fn identified_robot(
     fx: &Fixture,
 ) -> (Uuid, StandIn, String, [pb::RobotCountersRow; 3], Uuid) {
@@ -1373,7 +1402,7 @@ async fn identified_robot(
     let (fleet, url) = common::stand_in_fleet::spawn_fleet().await;
     running_solution_holding(fx, robot, &url).await;
     let x = Uuid::new_v4();
-    let first = chain_row(robot, 1, &[0; 32], 100.0, 9.0);
+    let first = chained(robot, 1, &[0; 32], 100.0, x);
     let second = chained(robot, 2, &first.hash, 100.5, x);
     let third = chained(robot, 3, &second.hash, 101.0, x);
     fleet.hold_counters(vec![first.clone(), second.clone(), third.clone()]);
@@ -1583,11 +1612,10 @@ async fn a_restored_row_not_from_the_recorded_copy_does_not_end_a_restart() {
     assert_eq!(body["unknown_restores"], 1);
 }
 
-/// A robot whose new controller's own first row carries an identity tells the
-/// copy from its own rows by identity: a restore is offered and asked without
-/// the held chain's first row, as long as the held chain's identity is known.
+/// A robot tells the copy from its own rows by the held chain's identity: a
+/// restore is offered and asked without the held chain's first row.
 #[tokio::test]
-async fn a_restore_needs_no_first_row_once_both_chains_are_identified() {
+async fn a_restore_needs_no_first_row_of_the_held_chain() {
     let Some(fx) = fixture().await else {
         return;
     };
@@ -1684,99 +1712,6 @@ async fn head_hash(fx: &Fixture, robot: Uuid) -> Vec<u8> {
         .expect("a head")
 }
 
-/// A fill while a restore is awaited, of a chain whose identity is not known,
-/// takes no row of the new controller's past a gap: it learns no identity from
-/// one, and the head stays the copy.
-#[tokio::test]
-async fn a_fill_awaiting_a_restore_takes_no_new_controller_row_past_a_gap() {
-    let Some(fx) = fixture().await else {
-        return;
-    };
-    let (robot, _) = seed_robot(&fx).await;
-    let (fleet, url) = common::stand_in_fleet::spawn_fleet().await;
-    running_solution_holding(&fx, robot, &url).await;
-    let x1 = chain_row(robot, 1, &[0; 32], 100.0, 9.0);
-    let x4 = chain_row(robot, 4, &[4; 32], 101.0, 9.0);
-    fleet.hold_counters(vec![x1, x4.clone()]);
-    pull_fleet(&fx.pool, &url, &[robot]).await.expect("pulled");
-    let y = Uuid::new_v4();
-    let y1 = replaced_by(&fx, &fleet, &url, robot, y).await;
-    let y2 = chained(robot, 2, &y1.hash, 0.2, y);
-    let y3 = chained(robot, 3, &y2.hash, 0.3, y);
-    let y4 = chained(robot, 4, &y3.hash, 0.4, y);
-    let y5 = chained(robot, 5, &y4.hash, 0.5, y);
-    let y6 = chained(robot, 6, &y5.hash, 0.6, y);
-    let manager = role_token(&fx, "counters-review-r1-manager", "Manager").await;
-    restore_lost(&fx, &fleet, &manager, robot, Uuid::new_v4()).await;
-    fleet.hold_chain(robot, vec![y2, y3]);
-    fill_gap(&fx.pool, &url, robot).await.expect("filled");
-    pull_row(&fx, &fleet, &url, robot, &y6).await;
-    assert_ne!(held_identity(&fx, robot).await, Some(y.to_string()));
-    let body = counters_of(&fx, robot).await;
-    assert_eq!(body["reported"]["seq"], 4, "{body}");
-    assert_eq!(head_hash(&fx, robot).await, x4.hash);
-}
-
-/// Rows kept before the identity columns were there still tell the held
-/// chain's identity: the head's own body carries it, and a restore names it
-/// as its copy's.
-#[tokio::test]
-async fn the_identity_of_rows_kept_before_it_was_stored_is_read_from_the_head() {
-    let Some(fx) = fixture().await else {
-        return;
-    };
-    let (robot, fleet, url, [_, _, third], x) = identified_robot(&fx).await;
-    as_before_identities(&fx, robot).await;
-    pull_row(&fx, &fleet, &url, robot, &third).await;
-    let y = Uuid::new_v4();
-    link(&fleet, robot, y);
-    pull_row(
-        &fx,
-        &fleet,
-        &url,
-        robot,
-        &chained(robot, 5, &[5; 32], 0.5, y),
-    )
-    .await;
-    let manager = role_token(&fx, "counters-identity-read-manager", "Manager").await;
-    restore_lost(&fx, &fleet, &manager, robot, Uuid::new_v4()).await;
-    let asked = last_restore(&fleet);
-    assert_eq!(asked.restore_copy_chain_id, x.to_string());
-    assert_eq!(
-        asked.restore_from.map(|(_, hash, _)| hash),
-        Some(third.hash)
-    );
-}
-
-/// A restore sent before the held chain's identity was known, whose copy a
-/// late row of the held chain then went past, is a stale copy: the late row
-/// follows the copy by its hash, though it carries an identity the copy did
-/// not.
-#[tokio::test]
-async fn a_stale_copy_sent_without_an_identity_is_not_done() {
-    let Some(fx) = fixture().await else {
-        return;
-    };
-    let (robot, _) = seed_robot(&fx).await;
-    let (fleet, url) = common::stand_in_fleet::spawn_fleet().await;
-    running_solution_holding(&fx, robot, &url).await;
-    let x1 = chain_row(robot, 1, &[0; 32], 100.0, 9.0);
-    pull_row(&fx, &fleet, &url, robot, &x1).await;
-    replaced_by(&fx, &fleet, &url, robot, Uuid::new_v4()).await;
-    let manager = role_token(&fx, "counters-review-r4-manager", "Manager").await;
-    let request_id = Uuid::new_v4();
-    restore_lost(&fx, &fleet, &manager, robot, request_id).await;
-    assert_eq!(last_restore(&fleet).restore_copy_chain_id, "");
-
-    let x2 = chained(robot, 2, &x1.hash, 100.5, Uuid::new_v4());
-    pull_row(&fx, &fleet, &url, robot, &x2).await;
-    fleet.restores(Restores::Applies);
-    let reply = ask_restore(&fx, &manager, robot, request_id).await;
-    assert_eq!(reply.status, StatusCode::CONFLICT, "{}", reply.body);
-    assert_eq!(reply.body["reason_code"], "robot_counters_copy_stale");
-    assert_eq!(head_hash(&fx, robot).await, x2.hash);
-}
-
 /// After a restore without the held chain's first row, the rows before the
 /// copy are not the new controller's to give: no fill asks it for them, round
 /// after round.
@@ -1801,58 +1736,6 @@ async fn rows_before_a_restore_without_the_first_row_are_not_asked_for() {
         fill_gap(&fx.pool, &url, robot).await.expect("filled");
     }
     assert!(fleet.chain_asks().is_empty(), "{:?}", fleet.chain_asks());
-}
-
-/// Holds `robot`'s chain as kept before identities were stored: both identity
-/// columns cleared and the chain not yet read for one.
-async fn as_before_identities(fx: &Fixture, robot: Uuid) {
-    for query in [
-        "UPDATE robot_counter_rows SET chain_id = NULL WHERE robot_instance_id = $1",
-        "UPDATE robot_counters SET chain_id = NULL, identity_read = false
-          WHERE robot_instance_id = $1",
-    ] {
-        sqlx::query(query)
-            .bind(robot)
-            .execute(&fx.pool)
-            .await
-            .expect("as before the migration");
-    }
-}
-
-/// Rows kept before identities were stored tell the held chain's identity
-/// even when the head itself carries none, as one an older build wrote after
-/// a downgrade.
-#[tokio::test]
-async fn the_identity_of_rows_kept_before_it_was_stored_is_read_past_a_head_without_one() {
-    let Some(fx) = fixture().await else {
-        return;
-    };
-    let (robot, _) = seed_robot(&fx).await;
-    let (fleet, url) = common::stand_in_fleet::spawn_fleet().await;
-    running_solution_holding(&fx, robot, &url).await;
-    let x = Uuid::new_v4();
-    let x1 = chained(robot, 1, &[0; 32], 100.0, x);
-    let x2 = chained(robot, 2, &x1.hash, 100.5, x);
-    let x3 = chain_row(robot, 3, &x2.hash, 101.0, 9.0);
-    fleet.hold_counters(vec![x1, x2, x3.clone()]);
-    pull_fleet(&fx.pool, &url, &[robot]).await.expect("pulled");
-    as_before_identities(&fx, robot).await;
-    pull_row(&fx, &fleet, &url, robot, &x3).await;
-    let y = Uuid::new_v4();
-    link(&fleet, robot, y);
-    pull_row(
-        &fx,
-        &fleet,
-        &url,
-        robot,
-        &chained(robot, 5, &[5; 32], 0.5, y),
-    )
-    .await;
-    let manager = role_token(&fx, "counters-identity-past-manager", "Manager").await;
-    restore_lost(&fx, &fleet, &manager, robot, Uuid::new_v4()).await;
-    let asked = last_restore(&fleet);
-    assert_eq!(asked.restore_from.map(|(_, hash, _)| hash), Some(x3.hash));
-    assert_eq!(asked.restore_copy_chain_id, x.to_string());
 }
 
 /// A restored row that carries another identity than the one its restore
@@ -1956,31 +1839,6 @@ async fn a_controller_taken_out_again_leaves_the_chain_restored() {
     assert_eq!(body["restorable"], false, "{body}");
 }
 
-/// A restore retried under its id after its row came in by a pull is sent
-/// again as first sent, even without the held chain's first row: the first
-/// send passed the check, and the robot answers a repeat with what it did.
-#[tokio::test]
-async fn a_restore_without_the_first_row_can_be_retried_after_it_came_in() {
-    let Some(fx) = fixture().await else {
-        return;
-    };
-    let (robot, _) = seed_robot(&fx).await;
-    let (fleet, url) = common::stand_in_fleet::spawn_fleet().await;
-    running_solution_holding(&fx, robot, &url).await;
-    let third = chained(robot, 3, &[7; 32], 101.0, Uuid::new_v4());
-    pull_row(&fx, &fleet, &url, robot, &third).await;
-    replaced_by(&fx, &fleet, &url, robot, Uuid::new_v4()).await;
-    let manager = role_token(&fx, "counters-review2-r4-manager", "Manager").await;
-    let request_id = Uuid::new_v4();
-    let restored = restore_lost(&fx, &fleet, &manager, robot, request_id).await;
-    let first = last_restore(&fleet);
-    pull_row(&fx, &fleet, &url, robot, &restored).await;
-    fleet.restores(Restores::Applies);
-    let retry = ask_restore(&fx, &manager, robot, request_id).await;
-    assert_eq!(retry.status, StatusCode::OK, "{}", retry.body);
-    assert_eq!(last_restore(&fleet), first);
-}
-
 /// A later restore asked within the same restart, which the robot refused,
 /// does not move where a fill asks from past the earlier restore's copy.
 #[tokio::test]
@@ -2051,35 +1909,6 @@ async fn a_restart_with_no_restore_asked_yet_is_not_filled() {
     );
 }
 
-/// While a restart is held, a fill takes no first row that nothing ties to the
-/// held chain: a row 1 with no identity is not the held chain's first row, so
-/// a restore asked after it sends none.
-#[tokio::test]
-async fn a_fill_awaiting_a_restore_takes_no_unanchored_first_row() {
-    let Some(fx) = fixture().await else {
-        return;
-    };
-    let (robot, _) = seed_robot(&fx).await;
-    let (fleet, url) = common::stand_in_fleet::spawn_fleet().await;
-    running_solution_holding(&fx, robot, &url).await;
-    let third = chained(robot, 3, &[7; 32], 101.0, Uuid::new_v4());
-    pull_row(&fx, &fleet, &url, robot, &third).await;
-    replaced_by(&fx, &fleet, &url, robot, Uuid::new_v4()).await;
-    let manager = role_token(&fx, "counters-review2-r7-manager", "Manager").await;
-    restore_lost(&fx, &fleet, &manager, robot, Uuid::new_v4()).await;
-    let z1 = chain_row(robot, 1, &[0; 32], 0.2, 0.0);
-    fleet.hold_chain(robot, vec![z1.clone()]);
-    fill_gap(&fx.pool, &url, robot).await.expect("filled");
-    assert_eq!(verdict_of(&fx, robot, &z1).await.0, "mismatch");
-    restore_lost(&fx, &fleet, &manager, robot, Uuid::new_v4()).await;
-    assert_eq!(
-        last_restore(&fleet)
-            .restore_from
-            .and_then(|(_, _, first)| first),
-        None
-    );
-}
-
 /// The outcome recorded for the restore under `request_id`.
 async fn outcome_of(fx: &Fixture, request_id: Uuid) -> String {
     sqlx::query_scalar("SELECT outcome FROM robot_counter_restores WHERE request_id = $1")
@@ -2089,32 +1918,11 @@ async fn outcome_of(fx: &Fixture, request_id: Uuid) -> String {
         .expect("a restore recorded")
 }
 
-/// What `body` shows missing of the odometer, by the restore it comes from:
-/// the amount and whether it is the least.
-fn odometer_missing(body: &Value) -> Vec<(String, Value, Value)> {
-    let mut missing: Vec<_> = body["overlap_missing"]
-        .as_array()
-        .expect("a list")
-        .iter()
-        .filter(|m| m["item"] == "odometer")
-        .map(|m| {
-            (
-                m["request_id"].as_str().expect("an id").to_owned(),
-                m["value"].clone(),
-                m["at_least"].clone(),
-            )
-        })
-        .collect();
-    missing.sort_by(|a, b| a.0.cmp(&b.0));
-    missing
-}
-
 /// Another controller's `WRONG_CONTROLLER` answer to a restore retried proves
 /// only that that one did not carry it out: the restore stays unknown, and a
 /// restore asked meanwhile shows that an earlier one's outcome is unknown.
 /// The first restore's row coming in later settles it as carried out, and the
-/// two restores show as overlapped, with what the first one's controller
-/// counted missing.
+/// two restores show as overlapped, the first one listed.
 #[tokio::test]
 async fn a_wrong_controller_answer_leaves_a_restore_unknown_until_its_row_comes() {
     let Some(fx) = fixture().await else {
@@ -2152,7 +1960,7 @@ async fn a_wrong_controller_answer_leaves_a_restore_unknown_until_its_row_comes(
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
     assert_eq!(reply.body["unknown_restores"], 1);
     assert_eq!(reply.body["previous_restore_unknown"], true);
-    assert_eq!(reply.body["overlap_missing"], json!([]));
+    assert_eq!(reply.body["overlapped_restores"], json!([]));
 
     pull_row(&fx, &fleet, &url, robot, &first_row).await;
     assert_eq!(outcome_of(&fx, first).await, "applied");
@@ -2160,10 +1968,7 @@ async fn a_wrong_controller_answer_leaves_a_restore_unknown_until_its_row_comes(
     assert_eq!(body["mismatch_reason"], "restores_overlapped", "{body}");
     assert_eq!(body["unknown_restores"], 0);
     assert_eq!(body["previous_restore_unknown"], false);
-    assert_eq!(
-        odometer_missing(&body),
-        vec![(first.to_string(), json!(0.0), json!(true))]
-    );
+    assert_eq!(body["overlapped_restores"], json!([first]));
     assert_eq!(
         held_identity(&fx, robot).await,
         Some(continuation_of(&fleet, later).to_string()),
@@ -2213,11 +2018,11 @@ async fn attempts_under_one_request_id_send_what_was_first_recorded() {
 }
 
 /// With two restores' outcomes unknown when a third is asked, the third
-/// records both. Once each of the two is found carried out, the chain shows
-/// the restores overlapped and what each one's controller counted past its
-/// copy, by its own request.
+/// records both. Once each of the two is found carried out, whichever comes
+/// first, the chain shows the restores overlapped and lists both, oldest
+/// first, for a person to read off their controllers.
 #[tokio::test]
-async fn three_restores_show_what_each_earlier_controller_counted() {
+async fn three_restores_show_each_earlier_one_overlapped() {
     let Some(fx) = fixture().await else {
         return;
     };
@@ -2245,34 +2050,14 @@ async fn three_restores_show_what_each_earlier_controller_counted() {
     .expect("recorded");
     assert_eq!(unknown_before, vec![first, second]);
 
-    // The copy counted 101 m; the first restore's controller reached 111 and
-    // the second's 108 before each was taken out.
-    let first_after = chained(
-        robot,
-        5,
-        &first_row.hash,
-        111.0,
-        continuation_of(&fleet, first),
-    );
-    let second_after = chained(
-        robot,
-        5,
-        &second_row.hash,
-        108.0,
-        continuation_of(&fleet, second),
-    );
-    for row in [&first_row, &first_after, &second_row, &second_after] {
-        pull_row(&fx, &fleet, &url, robot, row).await;
-    }
+    pull_row(&fx, &fleet, &url, robot, &second_row).await;
+    let body = counters_of(&fx, robot).await;
+    assert_eq!(body["overlapped_restores"], json!([second]), "{body}");
+    pull_row(&fx, &fleet, &url, robot, &first_row).await;
     let body = counters_of(&fx, robot).await;
     assert_eq!(body["mismatch_reason"], "restores_overlapped", "{body}");
     assert_eq!(body["unknown_restores"], 0);
-    let mut expected = vec![
-        (first.to_string(), json!(10.0), json!(true)),
-        (second.to_string(), json!(7.0), json!(true)),
-    ];
-    expected.sort_by(|a, b| a.0.cmp(&b.0));
-    assert_eq!(odometer_missing(&body), expected);
+    assert_eq!(body["overlapped_restores"], json!([first, second]));
 }
 
 /// Whether a pull's round lists `robot` among those whose chains are filled.

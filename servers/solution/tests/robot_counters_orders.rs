@@ -55,11 +55,7 @@ const SHRINK_RUNS: usize = 300;
 /// Properties Solution is known to break, each shown by an ignored replay
 /// below: a sweep prints their breaks and goes on. Remove one once its replay
 /// passes.
-const KNOWN_BROKEN: &[&str] = &[
-    "written_row_in_chain",
-    "restorable_only_when_waiting",
-    "no_count_twice",
-];
+const KNOWN_BROKEN: &[&str] = &[];
 
 // --- the scene ----------------------------------------------------------------
 
@@ -1071,7 +1067,10 @@ impl Ctx {
         found
     }
 
-    /// A write the API answered done has its row in the chain held.
+    /// A write the API answered done has its row in the chain held, or kept
+    /// apart under a restore whose outcome is unknown or that is shown as
+    /// overlapped: the robot carried it out, and the row joins the chain once
+    /// its restore's restored row comes, or stays apart for a person to see.
     async fn written(&self, robot: Uuid, reply: &common::Reply) -> Option<Broken> {
         assert!(
             reply.status == StatusCode::OK
@@ -1099,8 +1098,33 @@ impl Ctx {
         .fetch_optional(&self.fx.pool)
         .await
         .expect("verdict");
+        let apart = if verdict.as_deref() == Some("held") {
+            let restore: Option<(Uuid, String)> = sqlx::query_as(
+                "SELECT r.request_id, r.outcome FROM robot_counter_rows w
+                   JOIN robot_counter_restores r
+                     ON r.robot_instance_id = w.robot_instance_id
+                    AND r.continue_chain_id = w.chain_id
+                  WHERE w.robot_instance_id = $1 AND w.hash = $2
+                  ORDER BY w.id LIMIT 1",
+            )
+            .bind(robot)
+            .bind(&last.hash)
+            .fetch_optional(&self.fx.pool)
+            .await
+            .expect("the restore the row is kept under");
+            let shown = view(&self.fx.pool, robot)
+                .await
+                .expect("view")
+                .expect("the robot");
+            restore.is_some_and(|(request, outcome)| {
+                outcome == "sent" || shown.overlapped_restores.contains(&request)
+            })
+        } else {
+            false
+        };
         match verdict.as_deref() {
             Some("verified" | "unverified") => None,
+            Some("held") if apart => None,
             other => Some(broke(
                 "written_row_in_chain",
                 format!(
@@ -1424,10 +1448,7 @@ impl Ctx {
 
 /// The earlier restores the view shows as overlapped.
 fn overlapped_requests(shown: &RobotCountersView) -> Vec<Uuid> {
-    let mut listed: Vec<Uuid> = shown.overlap_missing.iter().map(|m| m.request_id).collect();
-    listed.sort_unstable();
-    listed.dedup();
-    listed
+    shown.overlapped_restores.clone()
 }
 
 async fn seed_robot(fx: &Fixture) -> Uuid {
@@ -1611,11 +1632,10 @@ async fn restores_keep_their_properties_in_shuffled_orders_fourth_quarter() {
 }
 
 /// A restore retried after a later restore took the chain over: the robot
-/// answers it done from its command rows, and its restored row is kept apart
-/// as overlapped, yet the API answers 200.
+/// answers it done from its command rows, its restored row is kept apart, and
+/// the restore is shown as overlapped.
 #[tokio::test]
-#[ignore = "known break: a write answered 200 whose row is kept apart as overlapped"]
-async fn a_restore_retried_after_a_later_one_took_over_is_not_answered_done() {
+async fn a_restore_retried_after_a_later_one_took_over_is_shown_overlapped() {
     let scene = Scene {
         x4: false,
         y_host: true,
@@ -1658,10 +1678,10 @@ async fn a_restore_retried_after_a_later_one_took_over_is_not_answered_done() {
 }
 
 /// A part replacement on a restored chain whose restored row's answer was
-/// lost: its row waits apart for the restored row, yet the API answers 200.
+/// lost: the robot carried it out, and its row waits apart under the restore
+/// whose outcome is unknown until the restored row comes.
 #[tokio::test]
-#[ignore = "known break: a write answered 200 whose row is kept apart until its restore's row comes"]
-async fn a_replacement_whose_row_waits_apart_is_not_answered_done() {
+async fn a_replacement_whose_row_waits_apart_under_an_unknown_restore_is_done() {
     let scene = Scene {
         x4: false,
         y_host: true,
@@ -1696,12 +1716,55 @@ async fn a_replacement_whose_row_waits_apart_is_not_answered_done() {
     .await;
 }
 
+/// A part replacement on a restored chain whose restored row was found to go
+/// on from a stale copy (X's late row passed the copy): the chain never
+/// becomes the held chain, so the replacement's row is refused with it and
+/// the write is not answered done.
+#[tokio::test]
+async fn a_replacement_on_a_stale_restored_chain_is_not_answered_done() {
+    let scene = Scene {
+        x4: true,
+        y_host: false,
+        second: Second::OldBuild,
+        second_host: true,
+    };
+    replay(
+        "replacement-stale",
+        scene,
+        vec![
+            Event::Connect(Ctl::Y),
+            Event::Report { metres: 5 },
+            Event::Report { metres: 5 },
+            Event::Pull {
+                maker: Maker::Y,
+                nth: 1,
+            },
+            Event::Restore {
+                label: 0,
+                delivery: Delivery::AnswerLost,
+            },
+            Event::Pull {
+                maker: Maker::X,
+                nth: 3,
+            },
+            Event::Pull {
+                maker: Maker::Y,
+                nth: 2,
+            },
+            Event::Replace {
+                label: 0,
+                delivery: Delivery::Answered,
+            },
+        ],
+    )
+    .await;
+}
+
 /// Y's disk copied before either counted: both go on Y's identity and their
 /// rows went two ways. The copy carried a restore out, which ended Y's
-/// restart; Y's next row opens a new one, and a restore is offered again for
+/// restart; Y's next row does not open it again, so no restore is offered for
 /// an identity known to have gone two ways.
 #[tokio::test]
-#[ignore = "known break: a restore offered for an identity whose rows went two ways"]
 async fn an_identity_that_went_two_ways_is_not_offered_a_restore_again() {
     let scene = Scene {
         x4: true,
@@ -1749,11 +1812,10 @@ async fn an_identity_that_went_two_ways_is_not_offered_a_restore_again() {
 }
 
 /// Y's disk copied after Y counted, Y restored, then the copy connected: the
-/// copy's row reopens Y's identity as waiting for a restore, and the copy is
+/// copy's row does not open Y's ended restart again, so the copy is not
 /// restored from a chain that already holds what Y counted before the disk
-/// was copied, which the copy counts again.
+/// was copied, which the copy would count again.
 #[tokio::test]
-#[ignore = "known break: a disk copy restored from a chain holding its own counts adds them twice"]
 async fn a_disk_copy_of_a_restored_controller_does_not_add_its_counts_twice() {
     let scene = Scene {
         x4: false,

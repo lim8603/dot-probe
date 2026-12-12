@@ -2440,48 +2440,6 @@
           }
         }
       },
-      "Missing": {
-        "type": "object",
-        "description": "One counter's count a restore's controller made that a later restore's\ncopy lacks, by the restore it comes from.",
-        "required": [
-          "request_id",
-          "item",
-          "unit",
-          "at_least"
-        ],
-        "properties": {
-          "at_least": {
-            "type": "boolean",
-            "description": "The amount is the least missing: that controller may have counted more\nthan the rows received show."
-          },
-          "item": {
-            "type": "string"
-          },
-          "part": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The part the counter is of; `null` for the robot's own."
-          },
-          "request_id": {
-            "type": "string",
-            "format": "uuid",
-            "description": "The earlier restore whose controller counted it."
-          },
-          "unit": {
-            "type": "string"
-          },
-          "value": {
-            "type": [
-              "number",
-              "null"
-            ],
-            "format": "double",
-            "description": "What that controller counted past the copy it went on from: `null`\nwhen it cannot be told (a part replaced on that chain)."
-          }
-        }
-      },
       "OrderSimConsole": {
         "type": "object",
         "description": "Where the console reaches a solution's order simulator\n(`GET /solutions/{id}/order-sim-console`).",
@@ -3838,7 +3796,7 @@
           "restorable",
           "previous_restore_unknown",
           "unknown_restores",
-          "overlap_missing"
+          "overlapped_restores"
         ],
         "properties": {
           "chain": {
@@ -3853,14 +3811,15 @@
               "string",
               "null"
             ],
-            "description": "Why the chain is a mismatch, while it is: `hash`, `body_unreadable`,\n`seq_differs`, `robot_differs`, `prev_hash`, `chain_restarted`,\n`decreased`, `value_invalid`, `part_changed`, `forked` (the chain went\ntwo ways, as a cloned disk makes it), `copy_stale` (a restore went on\nfrom a copy the chain held went past, and the robot will not restore\nagain) or `restores_overlapped` (two restores went on from copies that\nlacked each other's counts: see `overlap_missing`)."
+            "description": "Why the chain is a mismatch, while it is: `hash`, `body_unreadable`,\n`seq_differs`, `robot_differs`, `prev_hash`, `chain_restarted`,\n`decreased`, `value_invalid`, `part_changed`, `forked` (the chain went\ntwo ways, as a cloned disk makes it), `copy_stale` (a restore went on\nfrom a copy the chain held went past, and the robot will not restore\nagain), `restores_overlapped` (two restores went on from copies that\nlacked each other's counts: see `overlapped_restores`) or\n`identity_missing` (a row carried no chain identity: the robot's\nsoftware is older than identities and is updated first)."
           },
-          "overlap_missing": {
+          "overlapped_restores": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Missing"
+              "type": "string",
+              "format": "uuid"
             },
-            "description": "What each overlapped restore's controller counted that the chain held\nlacks, by the restore it comes from. Empty when none overlapped."
+            "description": "The earlier restores, found carried out, that a later restore carried\nout lacked: what their controllers counted is missing from the chain\nheld, for a person to read off those controllers. Oldest first; empty\nwhen none overlapped."
           },
           "parts": {
             "type": "array",
@@ -3879,7 +3838,7 @@
           },
           "restorable": {
             "type": "boolean",
-            "description": "Whether a restore can be asked now: the chain is a mismatch only because\nanother controller began its own chain, and that controller is the one\nconnected now, announces it carries restores aimed at it, and is told\napart from the held chain (by the held chain's identity or first row)."
+            "description": "Whether a restore can be asked now: the chain is a mismatch only because\nanother controller began its own chain, and that controller is the one\nconnected now, announces it carries restores aimed at it, was never\nrestored before, and its rows did not go two ways."
           },
           "restore_blocked": {
             "type": [

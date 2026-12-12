@@ -311,13 +311,6 @@ async fn restore(
                 0,
             ));
         }
-        Err(AskRefusal::NoFirstRow) => {
-            return Err(refused(
-                "robot_counters_no_first_row",
-                "the first row of the robot's chain is not held, so the copy cannot be told from the robot's own rows",
-                0,
-            ));
-        }
     };
     let Some(head) = restores::copy_row(&state.pool, id, &asked).await? else {
         return Err(refused(
@@ -340,7 +333,7 @@ async fn restore(
     let write = crate::fleet_client::CountersWrite::Restore {
         head,
         first_hash: asked.first_hash.clone(),
-        copy_chain_id: asked.copy_chain_id.clone(),
+        copy_chain_id: Some(asked.copy_chain_id.clone()),
         continue_chain_id: asked.continue_chain_id.clone(),
         target,
     };

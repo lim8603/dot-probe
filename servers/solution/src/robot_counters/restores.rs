@@ -10,19 +10,17 @@
 //! A restored chain's rows name their restore by identity. They stay apart
 //! from the held chain (`held`) until their restore's restored row is taken
 //! in, and for good when a later restore has taken the chain over: two
-//! restores from copies that lacked each other's counts overlap, and what one
-//! controller counted is shown as missing. See ADR-091.
+//! restores from copies that lacked each other's counts overlap, and the
+//! earlier one is shown for a person to see to. See ADR-091.
 
 use chrono::Utc;
 use prost::Message as _;
-use serde::Serialize;
 use sqlx::PgPool;
-use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::{
-    Chain, Head, KIND_BASELINE, KIND_PART_REPLACED, KIND_RESTORED, Mismatch, Relayed, RelayedRow,
-    Values, Verdict, judge, keep_head, keep_row, other_mismatch, values_of,
+    Chain, Head, KIND_RESTORED, Mismatch, Relayed, RelayedRow, Values, Verdict, judge, keep_head,
+    keep_row, other_mismatch, values_of,
 };
 
 /// A restore request as first recorded: every attempt under its id sends
@@ -38,7 +36,7 @@ pub struct Asked {
     pub continue_chain_id: String,
     pub copy_seq: i64,
     pub copy_hash: Vec<u8>,
-    pub copy_chain_id: Option<String>,
+    pub copy_chain_id: String,
     pub first_hash: Option<Vec<u8>>,
     /// The earlier requests whose outcome was unknown when this one was made.
     unknown_before: Vec<Uuid>,
@@ -54,7 +52,7 @@ type AskedRow = (
     String,
     i64,
     Vec<u8>,
-    Option<String>,
+    String,
     Option<Vec<u8>>,
     Vec<Uuid>,
     String,
@@ -228,11 +226,9 @@ pub enum AskRefusal {
     /// No row of the robot's chain is held.
     NoCopy,
     /// The connected controller is not one waiting for a restore: it keeps the
-    /// held chain, its own chain was never seen, or it went two ways.
+    /// held chain, its own chain was never seen, it was restored before, or it
+    /// went two ways.
     NotRestorable,
-    /// The robot could not tell the copy from its own chain: neither the held
-    /// chain's identity nor its first row is known.
-    NoFirstRow,
 }
 
 /// The head row held, as a copy: its number, hash and the held chain's
@@ -268,7 +264,7 @@ pub async fn ask(
     .bind(robot)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((Some(copy_seq), Some(copy_hash), held_identity)) = held else {
+    let Some((Some(copy_seq), Some(copy_hash), Some(held_identity))) = held else {
         return Ok(Err(AskRefusal::NoCopy));
     };
     let link: Option<(bool, String, String, bool)> = sqlx::query_as(
@@ -284,7 +280,7 @@ pub async fn ask(
     if !restore_target || target_chain_id.is_empty() {
         return Ok(Err(AskRefusal::NeedsUpdate));
     }
-    if held_identity.as_deref() == Some(target_chain_id.as_str()) {
+    if held_identity == target_chain_id {
         return Ok(Err(AskRefusal::NotRestorable));
     }
     let restart: Option<(i64, bool)> = sqlx::query_as(
@@ -306,9 +302,6 @@ pub async fn ask(
     .bind(robot)
     .fetch_optional(&mut *tx)
     .await?;
-    if held_identity.is_none() && first_hash.is_none() {
-        return Ok(Err(AskRefusal::NoFirstRow));
-    }
     let row: AskedRow = sqlx::query_as(&format!(
         "INSERT INTO robot_counter_restores
                 (request_id, robot_instance_id, restart_id, target_chain_id, target_host_id,
@@ -328,7 +321,7 @@ pub async fn ask(
     .bind(Uuid::new_v4().to_string())
     .bind(copy_seq)
     .bind(&copy_hash)
-    .bind(held_identity.as_deref())
+    .bind(&held_identity)
     .bind(first_hash.as_deref())
     .fetch_one(&mut *tx)
     .await?;
@@ -458,6 +451,23 @@ pub(super) async fn take(
     let restored = body
         .as_ref()
         .is_some_and(|body| asked.restored_by(&row.kind, row.seq, body));
+    if asked.applied() && went_stale(&mut tx, robot, asked).await? {
+        // The restore went on from a stale copy: its chain never becomes the
+        // held chain, so its later rows are refused as its restored row was.
+        keep_row(
+            &mut tx,
+            robot,
+            row,
+            Chain::Mismatch,
+            Some(Mismatch::CopyStale),
+            super::identity_of(&row.body).as_deref(),
+            super::host_of(&row.body).as_deref(),
+        )
+        .await?;
+        let state = chain_of(&mut tx, robot).await?;
+        tx.commit().await?;
+        return Ok(state);
+    }
     if !restored || asked.applied() {
         keep_apart(&mut tx, robot, row).await?;
         let state = chain_of(&mut tx, robot).await?;
@@ -533,6 +543,17 @@ pub(super) async fn take(
             identity.as_deref(),
             host.as_deref(),
         )
+        .await?;
+        // Rows of its chain that came before it waited for it; they are
+        // refused with it.
+        sqlx::query(
+            "UPDATE robot_counter_rows SET verdict = 'mismatch', reason = $3
+              WHERE robot_instance_id = $1 AND chain_id = $2 AND verdict = 'held'",
+        )
+        .bind(robot)
+        .bind(&asked.continue_chain_id)
+        .bind(Mismatch::CopyStale.as_str())
+        .execute(&mut *tx)
         .await?;
         let reason: Option<String> = sqlx::query_scalar(
             "SELECT mismatch_reason FROM robot_counters WHERE robot_instance_id = $1",
@@ -710,13 +731,30 @@ async fn another_restart_open(
     .await
 }
 
+/// Whether `asked`, carried out, was found to go on from a stale copy: its
+/// restored row was refused as `copy_stale`.
+async fn went_stale(
+    tx: &mut sqlx::PgConnection,
+    robot: Uuid,
+    asked: &Asked,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM robot_counter_rows
+                         WHERE robot_instance_id = $1 AND chain_id = $2 AND reason = $3)",
+    )
+    .bind(robot)
+    .bind(&asked.continue_chain_id)
+    .bind(Mismatch::CopyStale.as_str())
+    .fetch_one(tx)
+    .await
+}
+
 /// Whether the chain the copy of `asked` is a row of went on past it: a row of
 /// that chain, numbered above the copy, is held.
 ///
 /// A row taken into the held chain is of the copy's chain unless it carries
-/// another restore's identity: a copy sent before the held chain's identity
-/// was known is followed by rows that carry it. Rows of another restore past
-/// the copy are an overlap, not a stale copy.
+/// another restore's identity: rows of another restore past the copy are an
+/// overlap, not a stale copy.
 async fn went_past_copy(
     tx: &mut sqlx::PgConnection,
     robot: Uuid,
@@ -726,15 +764,14 @@ async fn went_past_copy(
         "SELECT EXISTS (SELECT 1 FROM robot_counter_rows r
                          WHERE r.robot_instance_id = $1 AND r.seq > $2
                            AND r.verdict NOT IN ('mismatch', 'held')
-                           AND (r.chain_id IS NULL
-                                OR r.chain_id = $3
+                           AND (r.chain_id = $3
                                 OR NOT EXISTS (SELECT 1 FROM robot_counter_restores o
                                                 WHERE o.robot_instance_id = $1
                                                   AND o.continue_chain_id = r.chain_id)))",
     )
     .bind(robot)
     .bind(asked.copy_seq)
-    .bind(asked.copy_chain_id.as_deref())
+    .bind(&asked.copy_chain_id)
     .fetch_one(tx)
     .await
 }
@@ -871,24 +908,6 @@ async fn held_head(tx: &mut sqlx::PgConnection, robot: Uuid) -> Result<Option<He
     }))
 }
 
-/// One counter's count a restore's controller made that a later restore's
-/// copy lacks, by the restore it comes from.
-#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
-pub struct Missing {
-    /// The earlier restore whose controller counted it.
-    pub request_id: Uuid,
-    /// The part the counter is of; `null` for the robot's own.
-    pub part: Option<String>,
-    pub item: String,
-    pub unit: String,
-    /// What that controller counted past the copy it went on from: `null`
-    /// when it cannot be told (a part replaced on that chain).
-    pub value: Option<f64>,
-    /// The amount is the least missing: that controller may have counted more
-    /// than the rows received show.
-    pub at_least: bool,
-}
-
 /// What the console shows of a robot's restores besides its counters.
 #[derive(Debug, Clone, Default)]
 pub struct Shown {
@@ -896,7 +915,7 @@ pub struct Shown {
     pub restore_blocked: Option<&'static str>,
     pub previous_restore_unknown: bool,
     pub unknown_restores: i64,
-    pub overlap_missing: Vec<Missing>,
+    pub overlapped_restores: Vec<Uuid>,
 }
 
 /// What the console shows of `robot`'s restores. `restarted`: the held chain
@@ -917,12 +936,26 @@ pub async fn shown(pool: &PgPool, robot: Uuid, restarted: bool) -> Result<Shown,
     } else {
         (false, None)
     };
+    // Each earlier restore found carried out that a later one carried out
+    // lacked: it was among those whose outcome was unknown when the later one
+    // was asked.
+    let overlapped_restores: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT e.request_id FROM robot_counter_restores e
+          WHERE e.robot_instance_id = $1 AND e.outcome = 'applied'
+            AND EXISTS (SELECT 1 FROM robot_counter_restores l
+                         WHERE l.robot_instance_id = $1 AND l.outcome = 'applied'
+                           AND e.request_id = ANY(l.unknown_before))
+          ORDER BY e.id",
+    )
+    .bind(robot)
+    .fetch_all(pool)
+    .await?;
     Ok(Shown {
         restorable,
         restore_blocked,
         previous_restore_unknown: unknown_restores > 0,
         unknown_restores,
-        overlap_missing: overlap_missing(pool, robot).await?,
+        overlapped_restores,
     })
 }
 
@@ -943,127 +976,13 @@ async fn waiting(pool: &PgPool, robot: Uuid) -> Result<(bool, Option<&'static st
                           JOIN robot_counters c ON c.robot_instance_id = rs.robot_instance_id
                          WHERE rs.robot_instance_id = $1 AND rs.ended_at IS NULL
                            AND rs.new_chain_id = $2 AND NOT rs.forked
-                           AND c.seq IS NOT NULL
-                           AND c.chain_id IS DISTINCT FROM $2
-                           AND (c.chain_id IS NOT NULL
-                                OR EXISTS (SELECT 1 FROM robot_counter_rows r
-                                            WHERE r.robot_instance_id = $1 AND r.seq = 1
-                                              AND r.verdict NOT IN ('mismatch', 'held'))))",
+                           AND c.seq IS NOT NULL AND c.chain_id <> $2)",
     )
     .bind(robot)
     .bind(&link.chain_id)
     .fetch_one(pool)
     .await?;
     Ok((restorable, None))
-}
-
-/// What each restore's controller counted that a later restore's copy lacks:
-/// for every applied restore made while an earlier one's outcome was unknown,
-/// each of those earlier ones found applied since.
-async fn overlap_missing(pool: &PgPool, robot: Uuid) -> Result<Vec<Missing>, sqlx::Error> {
-    let overlapped: Vec<(Uuid, String, i64, Vec<u8>)> = sqlx::query_as(
-        "SELECT DISTINCT e.request_id, e.continue_chain_id, e.copy_seq, e.copy_hash
-           FROM robot_counter_restores l
-           JOIN robot_counter_restores e
-             ON e.robot_instance_id = l.robot_instance_id
-            AND e.request_id = ANY(l.unknown_before)
-          WHERE l.robot_instance_id = $1 AND l.outcome = 'applied' AND e.outcome = 'applied'",
-    )
-    .bind(robot)
-    .fetch_all(pool)
-    .await?;
-    let mut missing = Vec::new();
-    for (request_id, identity, copy_seq, copy_hash) in overlapped {
-        let copy: Option<Vec<u8>> = sqlx::query_scalar(
-            "SELECT body FROM robot_counter_rows
-              WHERE robot_instance_id = $1 AND seq = $2 AND hash = $3
-              ORDER BY id LIMIT 1",
-        )
-        .bind(robot)
-        .bind(copy_seq)
-        .bind(&copy_hash)
-        .fetch_optional(pool)
-        .await?;
-        let rows: Vec<(String, Vec<u8>)> = sqlx::query_as(
-            "SELECT kind, body FROM robot_counter_rows
-              WHERE robot_instance_id = $1 AND chain_id = $2
-              ORDER BY seq, id",
-        )
-        .bind(robot)
-        .bind(&identity)
-        .fetch_all(pool)
-        .await?;
-        let decode = |b: &[u8]| probe_proto::fleet::CountersBody::decode(b).ok();
-        let (Some(copy), Some(last)) = (
-            copy.as_deref().and_then(decode),
-            rows.last().and_then(|(_, b)| decode(b)),
-        ) else {
-            continue;
-        };
-        let replaced = rows
-            .iter()
-            .any(|(kind, _)| kind == KIND_PART_REPLACED || kind == KIND_BASELINE);
-        missing.extend(lacked(
-            request_id,
-            &values_of(&copy),
-            &values_of(&last),
-            replaced,
-        ));
-    }
-    Ok(missing)
-}
-
-/// What `last` counted past `copy`, counter by counter. A part's counters
-/// cannot be told once a part was replaced on that chain.
-fn lacked(request_id: Uuid, copy: &Values, last: &Values, replaced: bool) -> Vec<Missing> {
-    let past = |before: Option<f64>, after: f64| {
-        before
-            .map(|b| after - b)
-            .filter(|d| d.is_finite() && *d >= 0.0)
-    };
-    let mut missing = Vec::new();
-    for value in &last.robot {
-        let before = copy
-            .robot
-            .iter()
-            .find(|v| v.item == value.item && v.unit == value.unit)
-            .map(|v| v.value);
-        missing.push(Missing {
-            request_id,
-            part: None,
-            item: value.item.clone(),
-            unit: value.unit.clone(),
-            value: past(before.or(Some(0.0)), value.value),
-            at_least: true,
-        });
-    }
-    for part in &last.parts {
-        let fitted = copy
-            .parts
-            .iter()
-            .find(|p| p.name == part.name && p.serial == part.serial);
-        for value in &part.values {
-            let before = fitted.and_then(|p| {
-                p.values
-                    .iter()
-                    .find(|v| v.item == value.item && v.unit == value.unit)
-                    .map(|v| v.value)
-            });
-            missing.push(Missing {
-                request_id,
-                part: Some(part.name.clone()),
-                item: value.item.clone(),
-                unit: value.unit.clone(),
-                value: if replaced {
-                    None
-                } else {
-                    past(before.or(Some(0.0)), value.value)
-                },
-                at_least: true,
-            });
-        }
-    }
-    missing
 }
 
 /// Restores whose restored row may yet be read from the controller connected
@@ -1080,53 +999,4 @@ pub(super) async fn awaited_from(pool: &PgPool, robot: Uuid) -> Result<Option<i6
     .bind(robot)
     .fetch_one(pool)
     .await
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn value(item: &str, v: f64) -> super::super::CounterValue {
-        super::super::CounterValue {
-            item: item.to_owned(),
-            unit: "m".to_owned(),
-            source: "encoder".to_owned(),
-            value: v,
-        }
-    }
-
-    #[test]
-    fn what_a_controller_counted_before_and_after_its_restore_is_missing() {
-        let copy = Values {
-            robot: vec![value("distance", 100.0)],
-            parts: Vec::new(),
-        };
-        let last = Values {
-            robot: vec![value("distance", 110.0)],
-            parts: Vec::new(),
-        };
-        let missing = lacked(Uuid::nil(), &copy, &last, false);
-        assert_eq!(missing.len(), 1);
-        assert_eq!(missing[0].value, Some(10.0));
-        assert!(missing[0].at_least);
-    }
-
-    #[test]
-    fn a_part_replaced_on_the_lost_chain_cannot_be_told() {
-        let part = |v: f64| super::super::PartCounters {
-            name: "wheel".to_owned(),
-            serial: None,
-            values: vec![value("turns", v)],
-        };
-        let copy = Values {
-            robot: Vec::new(),
-            parts: vec![part(50.0)],
-        };
-        let last = Values {
-            robot: Vec::new(),
-            parts: vec![part(3.0)],
-        };
-        let missing = lacked(Uuid::nil(), &copy, &last, true);
-        assert_eq!(missing[0].value, None);
-    }
 }

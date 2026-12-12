@@ -1280,32 +1280,6 @@ export interface components {
             version_no: number;
         };
         /**
-         * @description One counter's count a restore's controller made that a later restore's
-         *     copy lacks, by the restore it comes from.
-         */
-        Missing: {
-            /**
-             * @description The amount is the least missing: that controller may have counted more
-             *     than the rows received show.
-             */
-            at_least: boolean;
-            item: string;
-            /** @description The part the counter is of; `null` for the robot's own. */
-            part?: string | null;
-            /**
-             * Format: uuid
-             * @description The earlier restore whose controller counted it.
-             */
-            request_id: string;
-            unit: string;
-            /**
-             * Format: double
-             * @description What that controller counted past the copy it went on from: `null`
-             *     when it cannot be told (a part replaced on that chain).
-             */
-            value?: number | null;
-        };
-        /**
          * @description Where the console reaches a solution's order simulator
          *     (`GET /solutions/{id}/order-sim-console`).
          */
@@ -2029,15 +2003,19 @@ export interface components {
              *     `decreased`, `value_invalid`, `part_changed`, `forked` (the chain went
              *     two ways, as a cloned disk makes it), `copy_stale` (a restore went on
              *     from a copy the chain held went past, and the robot will not restore
-             *     again) or `restores_overlapped` (two restores went on from copies that
-             *     lacked each other's counts: see `overlap_missing`).
+             *     again), `restores_overlapped` (two restores went on from copies that
+             *     lacked each other's counts: see `overlapped_restores`) or
+             *     `identity_missing` (a row carried no chain identity: the robot's
+             *     software is older than identities and is updated first).
              */
             mismatch_reason?: string | null;
             /**
-             * @description What each overlapped restore's controller counted that the chain held
-             *     lacks, by the restore it comes from. Empty when none overlapped.
+             * @description The earlier restores, found carried out, that a later restore carried
+             *     out lacked: what their controllers counted is missing from the chain
+             *     held, for a person to read off those controllers. Oldest first; empty
+             *     when none overlapped.
              */
-            overlap_missing: components["schemas"]["Missing"][];
+            overlapped_restores: string[];
             /** @description The counters of each part fitted, as of the reported row. */
             parts: components["schemas"]["PartCounters"][];
             /**
@@ -2053,8 +2031,8 @@ export interface components {
             /**
              * @description Whether a restore can be asked now: the chain is a mismatch only because
              *     another controller began its own chain, and that controller is the one
-             *     connected now, announces it carries restores aimed at it, and is told
-             *     apart from the held chain (by the held chain's identity or first row).
+             *     connected now, announces it carries restores aimed at it, was never
+             *     restored before, and its rows did not go two ways.
              */
             restorable: boolean;
             /**

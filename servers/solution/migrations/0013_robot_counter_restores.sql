@@ -28,7 +28,7 @@ CREATE TABLE public.robot_counter_restores (
     continue_chain_id text NOT NULL UNIQUE,
     copy_seq bigint NOT NULL,
     copy_hash bytea NOT NULL,
-    copy_chain_id text,
+    copy_chain_id text NOT NULL,
     first_hash bytea,
     unknown_before uuid[] NOT NULL DEFAULT '{}',
     outcome text NOT NULL DEFAULT 'sent' CHECK (outcome IN ('sent', 'applied', 'refused')),
@@ -62,11 +62,23 @@ ALTER TABLE public.robot_counter_rows ADD CONSTRAINT robot_counter_rows_verdict_
     CHECK (verdict IN ('verified', 'unverified', 'mismatch', 'held'));
 
 -- A restart per controller identity: another controller seen meanwhile no
--- longer ends one. `forked`: two rows of its identity share a number with
--- different hashes, as a cloned disk makes them, so no restore can tell which
--- controller it would be meant for.
-ALTER TABLE public.robot_counter_restarts ADD COLUMN forked boolean NOT NULL DEFAULT false;
+-- longer ends one, and one that ended is never opened again. Every row names
+-- its chain, so a restart without an identity is not kept, nor is what was
+-- recorded to tell such a restart apart. `forked`: two rows of its identity
+-- share a number with different hashes, as a cloned disk makes them, so no
+-- restore can tell which controller it would be meant for.
+DELETE FROM public.robot_counter_restarts WHERE new_chain_id IS NULL;
+ALTER TABLE public.robot_counter_restarts
+    ALTER COLUMN new_chain_id SET NOT NULL,
+    DROP COLUMN first_row_seen,
+    DROP COLUMN first_row_identified,
+    DROP COLUMN by_identity,
+    ADD COLUMN forked boolean NOT NULL DEFAULT false;
 DROP INDEX public.idx_robot_counter_restarts_open;
 CREATE UNIQUE INDEX idx_robot_counter_restarts_open
-    ON public.robot_counter_restarts (robot_instance_id, COALESCE(new_chain_id, ''))
+    ON public.robot_counter_restarts (robot_instance_id, new_chain_id)
     WHERE ended_at IS NULL;
+
+-- Every row names its chain, so the held chain's identity is never looked for
+-- in rows kept before.
+ALTER TABLE public.robot_counters DROP COLUMN identity_read;
