@@ -1364,23 +1364,14 @@ fn the_robot_publishes_its_counters_report_chain_and_names_its_head_in_the_frame
     let store = probe_maintenance_sqlite::SqliteStore::open(dir.join("robot.sqlite")).unwrap();
     let book = Arc::new(CounterBook::default());
     book.add(items::SERVER_STARTS, 1.0);
-    let writer = {
-        let _inside = runtime.enter();
-        crate::counters::spawn_reporting(
-            Arc::new(store),
-            Arc::clone(&book),
-            (
-                Duration::from_millis(100),
-                Some(crate::counters::Reporting {
-                    robot_id,
-                    host_id: String::new(),
-                    every: Duration::from_hours(1),
-                }),
-            ),
-            |_| {},
-            || {},
-        )
-    };
+    let writer = reporting_writer(
+        &runtime,
+        Arc::new(store),
+        &book,
+        robot_id,
+        "",
+        Duration::from_millis(100),
+    );
     let _process = keeping_robot_on(
         &runtime,
         robot_id,
@@ -2020,36 +2011,11 @@ fn a_task_finished_before_a_stop_is_reported_from_the_first_frame_of_the_next_st
 #[test]
 fn an_alarm_lowered_after_it_stood_across_a_frame_is_reported_down_on_the_next_look() {
     use probe_robot::alarm::codes::HOST_MEMORY_DANGER;
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-    let robot_id = Uuid::new_v4();
-    let (process, link) = {
-        let _inside = runtime.enter();
-        process_and_link(robot_id, None, |_| {})
-    };
-    runtime
-        .block_on(process.send_command(ControlCommand::Initialize))
-        .unwrap();
-    started(&runtime, &process);
-
-    let (seat, mut eventloop) = queued_seat(link, &process, 64);
+    let (runtime, robot_id, process, seat, mut eventloop) = queued_robot(64);
     let mut published = || published_frames(&mut eventloop, robot_id);
     let has = |frame: &pb::RobotState| frame.alarms.iter().any(|a| a.code == "HOST_MEMORY_DANGER");
     let control = process.async_handle.sender();
-    // Until the safety loop, the control loop and the bridge all have it as `wanted`.
-    let standing = |wanted: bool| {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while process
-            .async_handle
-            .alarms_rx
-            .borrow()
-            .contains(HOST_MEMORY_DANGER)
-            != wanted
-            || control.standing_now().contains(HOST_MEMORY_DANGER) != wanted
-        {
-            assert!(Instant::now() <= deadline, "the alarm never stood {wanted}");
-            std::thread::sleep(Duration::from_millis(5));
-        }
-    };
+    let standing = |wanted: bool| memory_alarm_standing(&process, wanted);
 
     control.set_host_memory(Some(probe_robot::AlarmGrade::Danger));
     standing(true);
@@ -2081,36 +2047,11 @@ fn an_alarm_lowered_after_it_stood_across_a_frame_is_reported_down_on_the_next_l
 #[test]
 fn an_alarm_a_frame_sent_at_once_reported_is_reported_down_on_the_next_look() {
     use probe_robot::alarm::codes::HOST_MEMORY_DANGER;
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-    let robot_id = Uuid::new_v4();
-    let (process, link) = {
-        let _inside = runtime.enter();
-        process_and_link(robot_id, None, |_| {})
-    };
-    runtime
-        .block_on(process.send_command(ControlCommand::Initialize))
-        .unwrap();
-    started(&runtime, &process);
-
-    let (seat, mut eventloop) = queued_seat(link, &process, 64);
+    let (runtime, robot_id, process, seat, mut eventloop) = queued_robot(64);
     let mut published = || published_frames(&mut eventloop, robot_id);
     let has = |frame: &pb::RobotState| frame.alarms.iter().any(|a| a.code == "HOST_MEMORY_DANGER");
     let control = process.async_handle.sender();
-    // Until the safety loop, the control loop and the bridge all have it as `wanted`.
-    let standing = |wanted: bool| {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while process
-            .async_handle
-            .alarms_rx
-            .borrow()
-            .contains(HOST_MEMORY_DANGER)
-            != wanted
-            || control.standing_now().contains(HOST_MEMORY_DANGER) != wanted
-        {
-            assert!(Instant::now() <= deadline, "the alarm never stood {wanted}");
-            std::thread::sleep(Duration::from_millis(5));
-        }
-    };
+    let standing = |wanted: bool| memory_alarm_standing(&process, wanted);
 
     seat.report_change();
     assert!(
@@ -2142,17 +2083,7 @@ fn an_alarm_a_frame_sent_at_once_reported_is_reported_down_on_the_next_look() {
 /// go out is not the one the fleet last heard.
 #[test]
 fn a_change_whose_frame_found_the_queue_full_goes_out_on_the_next_look() {
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-    let robot_id = Uuid::new_v4();
-    let (process, link) = {
-        let _inside = runtime.enter();
-        process_and_link(robot_id, None, |_| {})
-    };
-    runtime
-        .block_on(process.send_command(ControlCommand::Initialize))
-        .unwrap();
-    started(&runtime, &process);
-    let (seat, mut eventloop) = queued_seat(link, &process, 1);
+    let (runtime, robot_id, process, seat, mut eventloop) = queued_robot(1);
 
     seat.client
         .try_publish("filler", rumqttc::QoS::AtMostOnce, false, Vec::<u8>::new())
@@ -2177,17 +2108,7 @@ fn a_change_whose_frame_found_the_queue_full_goes_out_on_the_next_look() {
 /// back on has heard nothing yet.
 #[test]
 fn the_first_frame_after_a_drop_that_found_the_queue_full_goes_out_on_the_next_look() {
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-    let robot_id = Uuid::new_v4();
-    let (process, link) = {
-        let _inside = runtime.enter();
-        process_and_link(robot_id, None, |_| {})
-    };
-    runtime
-        .block_on(process.send_command(ControlCommand::Initialize))
-        .unwrap();
-    started(&runtime, &process);
-    let (seat, mut eventloop) = queued_seat(link, &process, 1);
+    let (runtime, robot_id, process, seat, mut eventloop) = queued_robot(1);
 
     seat.report_change();
     assert_eq!(
@@ -2211,6 +2132,50 @@ fn the_first_frame_after_a_drop_that_found_the_queue_full_goes_out_on_the_next_l
         "the next look, with room, sends the frame the new broker has yet to hear"
     );
     runtime.block_on(process.shutdown()).unwrap();
+}
+
+/// A robot of its own, started up, and a seat on it whose queue holds `room`
+/// requests (see [`queued_seat`]), with the runtime they run in.
+fn queued_robot(
+    room: usize,
+) -> (
+    tokio::runtime::Runtime,
+    Uuid,
+    RobotProcess,
+    Arc<Seat>,
+    rumqttc::EventLoop,
+) {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let robot_id = Uuid::new_v4();
+    let (process, link) = {
+        let _inside = runtime.enter();
+        process_and_link(robot_id, None, |_| {})
+    };
+    runtime
+        .block_on(process.send_command(ControlCommand::Initialize))
+        .unwrap();
+    started(&runtime, &process);
+    let (seat, eventloop) = queued_seat(link, &process, room);
+    (runtime, robot_id, process, seat, eventloop)
+}
+
+/// Waits until the safety loop, the control loop and the bridge all have the host
+/// memory alarm standing as `wanted`.
+fn memory_alarm_standing(process: &RobotProcess, wanted: bool) {
+    use probe_robot::alarm::codes::HOST_MEMORY_DANGER;
+    let control = process.async_handle.sender();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while process
+        .async_handle
+        .alarms_rx
+        .borrow()
+        .contains(HOST_MEMORY_DANGER)
+        != wanted
+        || control.standing_now().contains(HOST_MEMORY_DANGER) != wanted
+    {
+        assert!(Instant::now() <= deadline, "the alarm never stood {wanted}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 /// A seat on `link` and `process` that takes itself to be on the broker, whose
@@ -2266,17 +2231,7 @@ fn published_frames(eventloop: &mut rumqttc::EventLoop, robot: Uuid) -> Vec<pb::
 fn a_refused_system_reset_is_carried_again_after_a_drop_and_a_taken_one_on_every_frame() {
     use probe_robot::runtime::RuntimeEvent;
     use probe_robot::system_reset::SystemResetRefusal;
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-    let robot_id = Uuid::new_v4();
-    let (process, link) = {
-        let _inside = runtime.enter();
-        process_and_link(robot_id, None, |_| {})
-    };
-    runtime
-        .block_on(process.send_command(ControlCommand::Initialize))
-        .unwrap();
-    started(&runtime, &process);
-    let (seat, mut eventloop) = queued_seat(link, &process, 64);
+    let (runtime, robot_id, process, seat, mut eventloop) = queued_robot(64);
     let mut published = || published_frames(&mut eventloop, robot_id);
     let refusals = |frames: &[pb::RobotState]| -> Vec<(u32, pb::SystemResetRefusalReason)> {
         frames
@@ -2326,17 +2281,7 @@ fn a_refused_system_reset_is_carried_again_after_a_drop_and_a_taken_one_on_every
 #[test]
 fn a_frame_ending_for_a_system_reset_frees_the_end_once_the_broker_has_it() {
     use rumqttc::{Packet, PubAck, QoS, Request, SubAck, SubscribeReasonCode};
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-    let robot_id = Uuid::new_v4();
-    let (process, link) = {
-        let _inside = runtime.enter();
-        process_and_link(robot_id, None, |_| {})
-    };
-    runtime
-        .block_on(process.send_command(ControlCommand::Initialize))
-        .unwrap();
-    started(&runtime, &process);
-    let (seat, mut eventloop) = queued_seat(link, &process, 64);
+    let (runtime, robot_id, process, seat, mut eventloop) = queued_robot(64);
     let state = super::state_topic(robot_id);
     let mark = super::ending_topic(robot_id);
     // What waits on the queue, in order: a state frame by whether it says the robot
@@ -2431,17 +2376,7 @@ fn a_frame_ending_for_a_system_reset_frees_the_end_once_the_broker_has_it() {
 #[test]
 fn a_frame_queued_before_a_new_connection_is_not_told_by_that_connections_mark() {
     use rumqttc::{Packet, QoS, SubAck, SubscribeReasonCode};
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-    let robot_id = Uuid::new_v4();
-    let (process, link) = {
-        let _inside = runtime.enter();
-        process_and_link(robot_id, None, |_| {})
-    };
-    runtime
-        .block_on(process.send_command(ControlCommand::Initialize))
-        .unwrap();
-    started(&runtime, &process);
-    let (seat, mut eventloop) = queued_seat(link, &process, 64);
+    let (runtime, robot_id, process, seat, mut eventloop) = queued_robot(64);
     let told = || *seat.feed.ending_told.borrow();
     let mark_answered = || {
         Packet::SubAck(SubAck::new(
@@ -2542,6 +2477,33 @@ fn fleet_client(runtime: &tokio::runtime::Runtime, port: u16) -> rumqttc::AsyncC
         }
     });
     client
+}
+
+/// A writer that commits `book` every `commit` and reports it to `store` as
+/// `robot_id` on the computer of hardware value `host_id`, started on `runtime`.
+fn reporting_writer(
+    runtime: &tokio::runtime::Runtime,
+    store: Arc<dyn probe_recording::MaintenanceStore>,
+    book: &Arc<CounterBook>,
+    robot_id: Uuid,
+    host_id: &str,
+    commit: Duration,
+) -> crate::counters::CounterWriterHandle {
+    let _inside = runtime.enter();
+    crate::counters::spawn_reporting(
+        store,
+        Arc::clone(book),
+        (
+            commit,
+            Some(crate::counters::Reporting {
+                robot_id,
+                host_id: host_id.to_owned(),
+                every: Duration::from_hours(1),
+            }),
+        ),
+        |_| {},
+        || {},
+    )
 }
 
 /// Sends the robot `command` as the fleet does and waits for the reply to it on
@@ -2689,23 +2651,14 @@ fn a_robot_keeping_a_report_chain_answers_for_a_gap_in_it() {
     std::fs::create_dir_all(&dir).unwrap();
     let store = probe_maintenance_sqlite::SqliteStore::open(dir.join("robot.sqlite")).unwrap();
     let book = Arc::new(CounterBook::default());
-    let writer = {
-        let _inside = runtime.enter();
-        crate::counters::spawn_reporting(
-            Arc::new(store.clone()),
-            Arc::clone(&book),
-            (
-                Duration::from_millis(100),
-                Some(crate::counters::Reporting {
-                    robot_id,
-                    host_id: LINK_HOST.to_owned(),
-                    every: Duration::from_hours(1),
-                }),
-            ),
-            |_| {},
-            || {},
-        )
-    };
+    let writer = reporting_writer(
+        &runtime,
+        Arc::new(store.clone()),
+        &book,
+        robot_id,
+        LINK_HOST,
+        Duration::from_millis(100),
+    );
     for n in 1..=3 {
         book.add(items::SERVER_STARTS, 1.0);
         // The writer commits on a timer of its own, apart from the control loop:
@@ -2960,23 +2913,14 @@ fn a_robot_carries_out_one_counters_command_at_a_time() {
     let robot_id = Uuid::new_v4();
     let store = Arc::new(SlowChain::default());
     let book = Arc::new(CounterBook::default());
-    let _writer = {
-        let _inside = runtime.enter();
-        crate::counters::spawn_reporting(
-            Arc::clone(&store) as Arc<dyn probe_recording::MaintenanceStore>,
-            Arc::clone(&book),
-            (
-                Duration::from_hours(1),
-                Some(crate::counters::Reporting {
-                    robot_id,
-                    host_id: String::new(),
-                    every: Duration::from_hours(1),
-                }),
-            ),
-            |_| {},
-            || {},
-        )
-    };
+    let _writer = reporting_writer(
+        &runtime,
+        Arc::clone(&store),
+        &book,
+        robot_id,
+        "",
+        Duration::from_hours(1),
+    );
     let interrupt_ack = probe_fleet_interface_conduit::interrupt_ack_topic(robot_id);
     let hearing = overhear(
         &runtime,
@@ -3074,23 +3018,14 @@ fn a_command_delivered_twice_is_answered_once() {
     let robot_id = Uuid::new_v4();
     let store = Arc::new(SlowChain::default());
     let book = Arc::new(CounterBook::default());
-    let _writer = {
-        let _inside = runtime.enter();
-        crate::counters::spawn_reporting(
-            Arc::clone(&store) as Arc<dyn probe_recording::MaintenanceStore>,
-            Arc::clone(&book),
-            (
-                Duration::from_hours(1),
-                Some(crate::counters::Reporting {
-                    robot_id,
-                    host_id: String::new(),
-                    every: Duration::from_hours(1),
-                }),
-            ),
-            |_| {},
-            || {},
-        )
-    };
+    let _writer = reporting_writer(
+        &runtime,
+        Arc::clone(&store),
+        &book,
+        robot_id,
+        "",
+        Duration::from_hours(1),
+    );
     let hearing = overhear(
         &runtime,
         port,
@@ -3181,23 +3116,14 @@ fn a_restore_over_the_link_announces_the_chain_it_goes_on() {
     let store = probe_maintenance_sqlite::SqliteStore::open(dir.join("robot.sqlite")).unwrap();
     let book = Arc::new(CounterBook::default());
     book.add(items::SERVER_STARTS, 1.0);
-    let writer = {
-        let _inside = runtime.enter();
-        crate::counters::spawn_reporting(
-            Arc::new(store.clone()),
-            Arc::clone(&book),
-            (
-                Duration::from_millis(100),
-                Some(crate::counters::Reporting {
-                    robot_id,
-                    host_id: LINK_HOST.to_owned(),
-                    every: Duration::from_hours(1),
-                }),
-            ),
-            |_| {},
-            || {},
-        )
-    };
+    let writer = reporting_writer(
+        &runtime,
+        Arc::new(store.clone()),
+        &book,
+        robot_id,
+        LINK_HOST,
+        Duration::from_millis(100),
+    );
     // The writer commits on a timer of its own: a wall clock bounds a row that
     // is never written.
     let deadline = Instant::now() + Duration::from_secs(20);

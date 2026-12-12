@@ -559,6 +559,17 @@ fn counters_features(keeps_chain: bool) -> Vec<String> {
     }
 }
 
+/// The receiver `slot` holds, handed out once: a port subscription is taken
+/// exactly once, and `name` names it when a caller takes it again.
+#[expect(
+    clippy::expect_used,
+    reason = "one-shot receiver handles behind a Mutex<Option<_>>: a poisoned lock means a thread panicked while taking or draining them, and the adapter has no consistent stream left to hand back. The trait's error type describes transport faults, not that."
+)]
+pub(crate) fn take_once<T>(slot: &Mutex<Option<T>>, name: &str) -> T {
+    let taken = slot.lock().expect("poisoned").take();
+    taken.unwrap_or_else(|| panic!("{name} called twice (exactly-once contract)"))
+}
+
 /// The port's acknowledgment for a robot's yes or no.
 fn ack_of(accepted: bool, reason: String) -> AdapterAck {
     if accepted {
@@ -707,29 +718,15 @@ impl FleetInterfacePort for ConduitAdapter {
     }
 
     fn subscribe_state(&self) -> mpsc::Receiver<RobotStateUpdated> {
-        self.state_rx
-            .lock()
-            .expect("poisoned")
-            .take()
-            .expect("subscribe_state called twice (exactly-once contract)")
+        take_once(&self.state_rx, "subscribe_state")
     }
 
     fn subscribe_events(&self) -> mpsc::Receiver<RobotTaskEvent> {
-        self.event_rx
-            .lock()
-            .expect("poisoned")
-            .take()
-            .expect("subscribe_events called twice (exactly-once contract)")
+        take_once(&self.event_rx, "subscribe_events")
     }
 
     fn subscribe_announce(&self) -> Option<mpsc::Receiver<probe_fleet_interface::RobotAnnounce>> {
-        Some(
-            self.announce_rx
-                .lock()
-                .expect("poisoned")
-                .take()
-                .expect("subscribe_announce called twice (exactly-once contract)"),
-        )
+        Some(take_once(&self.announce_rx, "subscribe_announce"))
     }
 
     fn init(
@@ -1891,39 +1888,19 @@ impl FleetInterfacePort for MqttConduitAdapter {
     }
 
     fn subscribe_state(&self) -> mpsc::Receiver<RobotStateUpdated> {
-        self.state_rx
-            .lock()
-            .expect("poisoned")
-            .take()
-            .expect("subscribe_state called twice (exactly-once contract)")
+        take_once(&self.state_rx, "subscribe_state")
     }
 
     fn subscribe_events(&self) -> mpsc::Receiver<RobotTaskEvent> {
-        self.event_rx
-            .lock()
-            .expect("poisoned")
-            .take()
-            .expect("subscribe_events called twice (exactly-once contract)")
+        take_once(&self.event_rx, "subscribe_events")
     }
 
     fn subscribe_announce(&self) -> Option<mpsc::Receiver<probe_fleet_interface::RobotAnnounce>> {
-        Some(
-            self.announce_rx
-                .lock()
-                .expect("poisoned")
-                .take()
-                .expect("subscribe_announce called twice (exactly-once contract)"),
-        )
+        Some(take_once(&self.announce_rx, "subscribe_announce"))
     }
 
     fn subscribe_counters(&self) -> Option<mpsc::Receiver<RobotCounters>> {
-        Some(
-            self.counters_rx
-                .lock()
-                .expect("poisoned")
-                .take()
-                .expect("subscribe_counters called twice (exactly-once contract)"),
-        )
+        Some(take_once(&self.counters_rx, "subscribe_counters"))
     }
 
     /// Accepted once the broker has it: the robot takes it by reporting the boot

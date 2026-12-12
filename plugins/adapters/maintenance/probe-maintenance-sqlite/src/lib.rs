@@ -292,8 +292,13 @@ impl SqliteStore {
         body: impl FnOnce(ChainLink) -> Vec<u8> + Send + 'static,
     ) -> Result<ChainHead, MaintenanceError> {
         let kind = kind.to_owned();
-        self.blocking(move |tx| append(tx, &kind, at_ms, body))
-            .await
+        let row = self
+            .blocking(move |tx| append_row(tx, &kind, at_ms, body))
+            .await?;
+        Ok(ChainHead {
+            seq: row.seq,
+            hash: row.hash,
+        })
     }
 
     /// Replaces the current part named `name` with a new one, `serial` if known, as
@@ -547,29 +552,21 @@ fn chain_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ChainRow> {
     })
 }
 
-/// Appends a chain row of `kind` inside `tx` and returns it as stored.
+/// Appends a chain row of `kind` inside `tx`, after the chain's last row, and
+/// returns it as stored.
 fn append_row(
     tx: &Transaction<'_>,
     kind: &str,
     at_ms: u64,
     body: impl FnOnce(ChainLink) -> Vec<u8>,
 ) -> Result<ChainRow, MaintenanceError> {
-    let mut built = None;
-    let head = append(tx, kind, at_ms, |link| {
-        let bytes = body(link);
-        built = Some((link, bytes.clone()));
-        bytes
-    })?;
-    let (link, body) =
-        built.ok_or_else(|| MaintenanceError::Store("the row's body was not built".into()))?;
-    Ok(ChainRow {
-        seq: head.seq,
-        kind: kind.to_owned(),
-        prev_hash: link.prev_hash,
-        hash: head.hash,
-        body,
-        at_ms,
-    })
+    let head = chain_head(tx)?;
+    let link = ChainLink {
+        seq: head.map_or(1, |h| h.seq + 1),
+        prev_hash: head.map_or([0; 32], |h| h.hash),
+        chain_id: live_chain_id(tx)?,
+    };
+    insert_row(tx, kind, at_ms, link, body)
 }
 
 /// Why a copy taken from `from` cannot be restored into the store `tx` holds,
@@ -807,41 +804,6 @@ fn keep_command(
     )
     .map_err(store_err)?;
     Ok(())
-}
-
-/// Appends a chain row inside `tx`.
-fn append(
-    tx: &Transaction<'_>,
-    kind: &str,
-    at_ms: u64,
-    body: impl FnOnce(ChainLink) -> Vec<u8>,
-) -> Result<ChainHead, MaintenanceError> {
-    let head = chain_head(tx)?;
-    let link = ChainLink {
-        seq: head.map_or(1, |h| h.seq + 1),
-        prev_hash: head.map_or([0; 32], |h| h.hash),
-        chain_id: live_chain_id(tx)?,
-    };
-    let body = body(link);
-    let hash: [u8; 32] = Sha256::digest(&body).into();
-    tx.execute(
-        "INSERT INTO chain (seq, kind, prev_hash, hash, body, at_ms, chain_id) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        params![
-            i64_from_u64(link.seq),
-            kind,
-            link.prev_hash.as_slice(),
-            hash.as_slice(),
-            body,
-            i64_from_u64(at_ms),
-            link.chain_id.as_slice(),
-        ],
-    )
-    .map_err(store_err)?;
-    Ok(ChainHead {
-        seq: link.seq,
-        hash,
-    })
 }
 
 fn chain_head(conn: &Connection) -> Result<Option<ChainHead>, MaintenanceError> {

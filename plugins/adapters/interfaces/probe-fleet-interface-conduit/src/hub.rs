@@ -27,7 +27,7 @@ use crate::{
     await_interrupt_ack, awaits_ack, cmd_topic, counters_cmd_topic, counters_from_pb,
     counters_reply_topic, counters_topic, drop_unawaited_acks, event_topic, from_pb_state,
     init_to_pb, init_topic, interrupt_ack_topic, interrupt_topic, not_in_contract, pb, state_topic,
-    sync_to_pb, sync_topic, tenant, to_pb_dispatch, to_pb_interrupt,
+    sync_to_pb, sync_topic, take_once, tenant, to_pb_dispatch, to_pb_interrupt,
 };
 
 /// The client id of the fleet's link, as the broker's logs name it.
@@ -399,39 +399,19 @@ impl FleetInterfacePort for HubConduitAdapter {
     }
 
     fn subscribe_state(&self) -> mpsc::Receiver<RobotStateUpdated> {
-        self.state_rx
-            .lock()
-            .expect("poisoned")
-            .take()
-            .expect("subscribe_state called twice (exactly-once contract)")
+        take_once(&self.state_rx, "subscribe_state")
     }
 
     fn subscribe_events(&self) -> mpsc::Receiver<RobotTaskEvent> {
-        self.event_rx
-            .lock()
-            .expect("poisoned")
-            .take()
-            .expect("subscribe_events called twice (exactly-once contract)")
+        take_once(&self.event_rx, "subscribe_events")
     }
 
     fn subscribe_announce(&self) -> Option<mpsc::Receiver<probe_fleet_interface::RobotAnnounce>> {
-        Some(
-            self.announce_rx
-                .lock()
-                .expect("poisoned")
-                .take()
-                .expect("subscribe_announce called twice (exactly-once contract)"),
-        )
+        Some(take_once(&self.announce_rx, "subscribe_announce"))
     }
 
     fn subscribe_counters(&self) -> Option<mpsc::Receiver<RobotCounters>> {
-        Some(
-            self.counters_rx
-                .lock()
-                .expect("poisoned")
-                .take()
-                .expect("subscribe_counters called twice (exactly-once contract)"),
-        )
+        Some(take_once(&self.counters_rx, "subscribe_counters"))
     }
 
     /// Accepted once the router has it: the robot takes it by reporting the boot
