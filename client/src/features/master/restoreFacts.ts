@@ -12,6 +12,8 @@ export type RestoreBlocked = 'not_connected' | 'needs_update';
  * cannot be confirmed; `at_least` when the earlier controller's last rows may not all be in.
  */
 export interface OverlapMissing {
+  /** The earlier restore request the amount was lost to. */
+  request_id: string;
   /** The part the counter belongs to, or `null` for the robot's own counters. */
   part: string | null;
   item: string;
@@ -25,6 +27,8 @@ export interface RestoreFacts {
   blocked: RestoreBlocked | null;
   /** An earlier restore's result is not known: a restore now goes from the last copy the server holds. */
   previousUnknown: boolean;
+  /** How many earlier restore requests of this robot still have no known result. */
+  unknownRestores: number;
   missing: OverlapMissing[];
 }
 
@@ -38,17 +42,41 @@ export function restoreFacts(counters: Counters): RestoreFacts {
   const view = counters as Counters & {
     restore_blocked?: unknown;
     previous_restore_unknown?: unknown;
+    unknown_restores?: unknown;
     overlap_missing?: unknown;
   };
+  const unknownRestores =
+    typeof view.unknown_restores === 'number' && view.unknown_restores > 0 ? view.unknown_restores : 0;
   const blocked =
     typeof view.restore_blocked === 'string' && BLOCKED.has(view.restore_blocked)
       ? (view.restore_blocked as RestoreBlocked)
       : null;
   return {
     blocked,
-    previousUnknown: view.previous_restore_unknown === true,
+    previousUnknown: view.previous_restore_unknown === true || unknownRestores > 0,
+    unknownRestores,
     missing: Array.isArray(view.overlap_missing) ? (view.overlap_missing as OverlapMissing[]) : [],
   };
+}
+
+/** The missing amounts of one earlier restore request. */
+export interface MissingFrom {
+  requestId: string;
+  rows: OverlapMissing[];
+}
+
+/**
+ * The missing amounts grouped by the earlier restore they were lost to, in the order the server
+ * lists them: each restore's share is its own, and they are not added up across restores.
+ */
+export function missingByRequest(missing: OverlapMissing[]): MissingFrom[] {
+  const groups = new Map<string, OverlapMissing[]>();
+  for (const m of missing) {
+    const rows = groups.get(m.request_id);
+    if (rows) rows.push(m);
+    else groups.set(m.request_id, [m]);
+  }
+  return [...groups].map(([requestId, rows]) => ({ requestId, rows }));
 }
 
 /** How a missing amount is worded: exact, a floor, or not to be confirmed. */

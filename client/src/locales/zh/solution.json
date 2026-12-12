@@ -627,7 +627,7 @@
             "robot_counters_copy_stale": "机器人已恢复，但期间旧控制器的迟到记录进入，服务器的副本已过时。重新发送结果相同。请确认累计记录。",
             "robot_counters_row_refused": "机器人已记录，但该记录未能接入服务器的累计记录。重新发送结果相同。请确认累计记录。",
             "robot_counters_request_outdated": "该请求按旧方式创建，无法重新发送。请作为新请求发送。",
-            "robot_counters_wrong_controller": "应答的控制器不是此次恢复的对象，因此未应用。请向当前连接的控制器发送新请求。",
+            "robot_counters_wrong_controller": "应答的控制器不是此次恢复的对象，因此未应用。尚不知道该请求是否先到达了其他控制器。不会重新发送；恢复需作为新请求进行。",
             "robot_counters_restore_target_unsupported": "该机器人的软件不支持指定控制器的恢复。请先更新软件。"
           }
         },
@@ -640,6 +640,8 @@
           "overlapMissing": "缺失的值",
           "missingAtLeast": "至少 {{amount}}",
           "missingUnknown": "无法确认",
+          "unknownRestores": "结果尚未知的恢复请求：{{count}} 个",
+          "overlapFrom": "之前的恢复 {{n}}",
           "reason": {
             "hash": "内容与哈希不符",
             "body_unreadable": "无法读取内容",

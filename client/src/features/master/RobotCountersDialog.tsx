@@ -13,7 +13,7 @@ import { fs } from '../../theme/tokens';
 import { usePermission } from '../auth/usePermission';
 import { counterAmount, groupCounters, partHeading } from './counterFormat';
 import { BaselineDialog, PartReplacementDialog, RestoreDialog } from './CountersWriteDialogs';
-import { missingAmount, restoreFacts, type OverlapMissing } from './restoreFacts';
+import { missingAmount, missingByRequest, restoreFacts, type OverlapMissing } from './restoreFacts';
 
 type Counters = components['schemas']['RobotCountersView'];
 type CounterValue = components['schemas']['CounterValue'];
@@ -52,8 +52,9 @@ function Block({ title, rows }: { title: string; rows: CounterValue[] }) {
 }
 
 /**
- * What each counter lost when a restore went ahead before the earlier one's result was known: an
- * exact amount, a floor, or one that cannot be confirmed.
+ * What each counter lost when a restore went ahead before an earlier one's result was known: an
+ * exact amount, a floor, or one that cannot be confirmed, under the earlier restore it was lost to.
+ * A request id is not something a person reads, so the earlier restores are numbered.
  */
 function Missing({ missing }: { missing: OverlapMissing[] }) {
   const { t, i18n } = useTranslation('solution');
@@ -63,24 +64,37 @@ function Missing({ missing }: { missing: OverlapMissing[] }) {
     const value = t(`robots.instances.counters.amount.${amount.amount.key}`, { ...amount.amount.values, defaultValue: '' });
     return amount.key === 'atLeast' ? t('robots.instances.counters.chain.missingAtLeast', { amount: value }) : value;
   };
+  const groups = missingByRequest(missing);
   return (
-    <Box data-testid="counters-overlap-missing" sx={{ mt: 1 }}>
-      <Typography variant="body2" sx={{ fontWeight: 700 }}>
-        {t('robots.instances.counters.chain.overlapMissing')}
-      </Typography>
-      <Box sx={{ display: 'grid', gridTemplateColumns: 'auto auto', columnGap: 2, justifyContent: 'start' }}>
-        {missing.map((m) => {
-          const name = t(`robots.instances.counters.item.${m.item}`, { defaultValue: m.item });
-          return (
-            <Box key={`${m.part ?? ''}:${m.item}`} sx={{ display: 'contents' }} data-testid={`counters-missing-${m.item}`}>
-              <Typography variant="body2">{m.part ? `${m.part} · ${name}` : name}</Typography>
-              <Typography variant="body2">{words(m)}</Typography>
-            </Box>
-          );
-        })}
-      </Box>
-    </Box>
+    <>
+      {groups.map(({ requestId, rows }, index) => (
+        <Box key={requestId} data-testid="counters-overlap-missing" sx={{ mt: 1 }}>
+          <Typography variant="body2" sx={{ fontWeight: 700 }}>
+            {groups.length > 1
+              ? `${t('robots.instances.counters.chain.overlapMissing')} · ${t('robots.instances.counters.chain.overlapFrom', { n: index + 1 })}`
+              : t('robots.instances.counters.chain.overlapMissing')}
+          </Typography>
+          <Box sx={{ display: 'grid', gridTemplateColumns: 'auto auto', columnGap: 2, justifyContent: 'start' }}>
+            {rows.map((m) => {
+              const name = t(`robots.instances.counters.item.${m.item}`, { defaultValue: m.item });
+              return (
+                <Box key={`${m.part ?? ''}:${m.item}`} sx={{ display: 'contents' }} data-testid={`counters-missing-${m.item}`}>
+                  <Typography variant="body2">{m.part ? `${m.part} · ${name}` : name}</Typography>
+                  <Typography variant="body2">{words(m)}</Typography>
+                </Box>
+              );
+            })}
+          </Box>
+        </Box>
+      ))}
+    </>
   );
+}
+
+/** Earlier restore requests whose result is not known yet: what they counted shows once it is. */
+function UnknownRestores({ count }: { count: number }) {
+  const { t } = useTranslation('solution');
+  return <Box data-testid="counters-unknown-restores">{t('robots.instances.counters.chain.unknownRestores', { count })}</Box>;
 }
 
 /**
@@ -103,6 +117,7 @@ function Chain({ counters }: { counters: Counters }) {
           <Box data-testid="counters-restore-blocked">{t(`robots.instances.counters.write.restoreBlocked.${facts.blocked}`)}</Box>
         )}
         {facts.missing.length > 0 && <Missing missing={facts.missing} />}
+        {facts.unknownRestores > 0 && <UnknownRestores count={facts.unknownRestores} />}
       </Alert>
     );
   }
@@ -203,6 +218,11 @@ export default function RobotCountersDialog({
               {counters.chain !== 'mismatch' && <Chain counters={counters} />}
             </Stack>
             {counters.chain === 'mismatch' && <Chain counters={counters} />}
+            {counters.chain !== 'mismatch' && facts && facts.unknownRestores > 0 && (
+              <Alert severity="warning" sx={{ mb: 2 }}>
+                <UnknownRestores count={facts.unknownRestores} />
+              </Alert>
+            )}
             {/* Columns rather than a long list: the whole record reads without scrolling. */}
             <Box sx={{ columnCount: { xs: 1, md: 2 }, columnGap: 4 }}>
               {groupCounters(counters.robot).map(({ group, rows }) => (

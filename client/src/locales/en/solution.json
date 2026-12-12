@@ -627,7 +627,7 @@
             "robot_counters_copy_stale": "The robot restored its counters, but late rows from the old controller made the server's copy stale meanwhile. Sending it again gives the same answer. Check the counters.",
             "robot_counters_row_refused": "The robot recorded it, but its row does not join the server's record. Sending it again gives the same answer. Check the counters.",
             "robot_counters_request_outdated": "This request was made the old way and cannot be sent again. Send it as a new request.",
-            "robot_counters_wrong_controller": "The controller that answered is not the one this restore was for, so it did not apply it. Send a new request to the controller connected now.",
+            "robot_counters_wrong_controller": "The controller that answered is not the one this restore was for, so it did not apply it. Whether the request reached another controller first is not known yet. It is not sent again; a restore goes as a new request.",
             "robot_counters_restore_target_unsupported": "The robot's software does not support a restore aimed at its controller. Update its software first."
           }
         },
@@ -640,6 +640,8 @@
           "overlapMissing": "Missing",
           "missingAtLeast": "at least {{amount}}",
           "missingUnknown": "cannot be confirmed",
+          "unknownRestores": "Restore requests whose result is not known yet: {{count}}",
+          "overlapFrom": "earlier restore {{n}}",
           "reason": {
             "hash": "the content differs from its hash",
             "body_unreadable": "the content cannot be read",

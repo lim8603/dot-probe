@@ -98,7 +98,8 @@ describe('isRequestEnded', () => {
     expect(isRequestEnded(conflict('robot_counters_request_outdated'))).toBe(true);
     expect(isRequestEnded(conflict('robot_counters_wrong_controller'))).toBe(true);
     expect(countersWriteError(t, conflict('robot_counters_wrong_controller'))).toBe(
-      '응답한 제어기가 이 복구의 대상이 아니어서 적용하지 않았습니다. 지금 연결된 제어기로 새 요청을 보내세요.',
+      '응답한 제어기는 이 복구의 대상이 아니어서 적용하지 않았습니다. 이 요청이 다른 제어기에 먼저 닿았는지는 아직 모릅니다. ' +
+        '다시 보내지 않으며, 복구는 새 요청으로 합니다.',
     );
   });
 
@@ -124,6 +125,7 @@ describe('counters words', () => {
   const restore = [
     'write.restoreBlocked.not_connected', 'write.restoreBlocked.needs_update', 'write.previousRestoreUnknown',
     'write.refusalReason', 'chain.overlapMissing', 'chain.missingAtLeast', 'chain.missingUnknown',
+    'chain.unknownRestores', 'chain.overlapFrom',
   ];
   for (const lng of ['ko', 'en', 'zh']) {
     it(`${lng} words every mismatch reason and write refusal`, () => {
