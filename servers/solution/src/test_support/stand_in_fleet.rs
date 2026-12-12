@@ -61,6 +61,34 @@ pub enum Updates {
     Mute,
 }
 
+/// How the stand-in answers `RestoreRobotCounters`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[allow(dead_code, reason = "each test binary uses some of the modes")]
+pub enum Restores {
+    /// With the write answer held, as every other write.
+    #[default]
+    AsHeld,
+    /// As a robot that carries the restore out: it makes the restored row
+    /// from the request and answers with it; a repeat of a request id answers
+    /// with the row made the first time.
+    Applies,
+    /// As [`Restores::Applies`], but the answer is lost on the way back:
+    /// FAILED is answered, and the row is made all the same.
+    AppliesUnanswered,
+}
+
+/// A counters write the stand-in fleet relays to the robot, as asked.
+#[derive(Clone, Debug)]
+#[allow(dead_code, reason = "each test binary uses some of the writes")]
+pub enum RobotWrite {
+    ReplacePart(pb::ReplaceRobotPartRequest),
+    Baseline(pb::SetRobotBaselineRequest),
+    Restore(pb::RestoreRobotCountersRequest),
+}
+
+/// Answers each counters write the way a robot would, call by call.
+pub type RobotAnswers = Arc<dyn Fn(&RobotWrite) -> pb::RobotCountersWriteResponse + Send + Sync>;
+
 /// A fleet that answers every call and notes which solution it was for.
 #[derive(Clone, Default)]
 pub struct StandIn {
@@ -99,6 +127,17 @@ pub struct StandIn {
     writes: Arc<Mutex<Vec<CountersWrite>>>,
     /// The row number each `RobotCountersAfter` asked after, in order.
     chain_asks: Arc<Mutex<Vec<u64>>>,
+    /// The controller each robot is connected with, as `ListRobotCounters`
+    /// lists it.
+    links: Arc<Mutex<Vec<pb::RobotCountersLink>>>,
+    /// How `RestoreRobotCounters` is answered.
+    restores: Arc<Mutex<Restores>>,
+    /// The restored rows made as a robot would, each under its request id,
+    /// oldest first.
+    restored: Arc<Mutex<Vec<(String, pb::RobotCountersRow)>>>,
+    /// When set, answers every counters write in place of the held answer and
+    /// the restore mode.
+    robot: Arc<Mutex<Option<RobotAnswers>>>,
 }
 
 /// A counters write the stand-in fleet was asked to relay.
@@ -112,8 +151,14 @@ pub struct CountersWrite {
     /// A restore's copy: the head row's number and hash, and the first row's
     /// hash when sent.
     pub restore_from: Option<(u64, Vec<u8>, Option<Vec<u8>>)>,
-    /// A restore's chain identity as sent; empty for any other write.
+    /// The identity a restore's restored chain goes on under, as sent; empty
+    /// for any other write.
     pub restore_chain_id: String,
+    /// The identity of the chain a restore's copy is a row of, as sent.
+    pub restore_copy_chain_id: String,
+    /// The controller the write is meant for: its chain identity and hardware
+    /// value.
+    pub target: (String, String),
 }
 
 #[allow(dead_code, reason = "each test binary uses some of the helpers")]
@@ -128,6 +173,103 @@ impl StandIn {
     /// robot would: the rows after the number asked, oldest first.
     pub fn hold_chain(&self, robot: uuid::Uuid, chain: Vec<pb::RobotCountersRow>) {
         self.chains.lock().unwrap().insert(robot.to_string(), chain);
+    }
+
+    /// List `robot` as connected with the controller of chain `chain_id` on PC
+    /// `host_id`, carrying restores aimed at it when `restore_target`, from now
+    /// on.
+    pub fn hold_link(
+        &self,
+        robot: uuid::Uuid,
+        chain_id: &str,
+        host_id: &str,
+        restore_target: bool,
+    ) {
+        let mut links = self.links.lock().unwrap();
+        links.retain(|l| l.robot_id != robot.to_string());
+        links.push(pb::RobotCountersLink {
+            robot_id: robot.to_string(),
+            chain_id: chain_id.to_owned(),
+            host_id: host_id.to_owned(),
+            restore_target,
+        });
+    }
+
+    /// No longer list `robot` as connected.
+    pub fn drop_link(&self, robot: uuid::Uuid) {
+        self.links
+            .lock()
+            .unwrap()
+            .retain(|l| l.robot_id != robot.to_string());
+    }
+
+    /// Answer `RestoreRobotCounters` as `restores` has it from now on.
+    pub fn restores(&self, restores: Restores) {
+        *self.restores.lock().unwrap() = restores;
+    }
+
+    /// The restored rows made as a robot would, oldest first.
+    pub fn restored_rows(&self) -> Vec<pb::RobotCountersRow> {
+        self.restored
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(_, row)| row.clone())
+            .collect()
+    }
+
+    /// The restored row a robot makes for `request`: the copy's values, going
+    /// on from the copy under the identity and for the controller the request
+    /// names. A repeat of a request id gets the row made the first time.
+    fn restored_row(&self, request: &pb::RestoreRobotCountersRequest) -> pb::RobotCountersRow {
+        use prost::Message as _;
+        use sha2::Digest as _;
+        let mut restored = self.restored.lock().unwrap();
+        if let Some((_, row)) = restored.iter().find(|(id, _)| *id == request.request_id) {
+            return row.clone();
+        }
+        let head = request.head.clone().unwrap_or_default();
+        let copy = pb::CountersBody::decode(head.body.as_slice()).unwrap_or_default();
+        let seq = head.seq + 1;
+        let body = pb::CountersBody {
+            seq,
+            prev_hash: head.hash,
+            robot_id: request.robot_id.clone(),
+            taken_ms: copy.taken_ms,
+            robot: copy.robot,
+            parts: copy.parts,
+            request_id: request.request_id.clone(),
+            chain_id: request.continue_chain_id.clone(),
+            host_id: request
+                .target
+                .as_ref()
+                .map(|t| t.host_id.clone())
+                .unwrap_or_default(),
+        }
+        .encode_to_vec();
+        let row = pb::RobotCountersRow {
+            robot_id: request.robot_id.clone(),
+            seq,
+            kind: "restored".to_owned(),
+            hash: sha2::Sha256::digest(&body).to_vec(),
+            body,
+            fleet_received_at_ms: 0,
+        };
+        restored.push((request.request_id.clone(), row.clone()));
+        row
+    }
+
+    /// Answer every counters write with what `robot` makes of it from now on.
+    /// The writes are still noted.
+    pub fn answer_writes(&self, robot: RobotAnswers) {
+        *self.robot.lock().unwrap() = Some(robot);
+    }
+
+    /// What the robot set by [`StandIn::answer_writes`] answers `write`; `None`
+    /// while none is set.
+    fn robot_answer(&self, write: &RobotWrite) -> Option<pb::RobotCountersWriteResponse> {
+        let robot = self.robot.lock().unwrap().clone()?;
+        Some(robot(write))
     }
 
     /// Answer `ReplaceRobotPart` and `SetRobotBaseline` with `answer` from now on.
@@ -306,6 +448,11 @@ impl StandIn {
     }
 }
 
+/// A write's target as the stand-in fleet notes it.
+fn target_of(target: Option<pb::RobotCountersTarget>) -> (String, String) {
+    target.map_or_else(Default::default, |t| (t.chain_id, t.host_id))
+}
+
 #[tonic::async_trait]
 impl FleetService for StandIn {
     async fn replace_robot_part(
@@ -313,14 +460,18 @@ impl FleetService for StandIn {
         request: Request<pb::ReplaceRobotPartRequest>,
     ) -> Result<Response<pb::RobotCountersWriteResponse>, Status> {
         let request = request.into_inner();
-        Ok(Response::new(self.written(CountersWrite {
+        let answered = self.robot_answer(&RobotWrite::ReplacePart(request.clone()));
+        let held = self.written(CountersWrite {
             robot_id: request.robot_id,
             request_id: request.request_id,
             part: Some(request.part),
             serial: request.serial,
             restore_from: None,
             restore_chain_id: String::new(),
-        })))
+            restore_copy_chain_id: String::new(),
+            target: target_of(request.target),
+        });
+        Ok(Response::new(answered.unwrap_or(held)))
     }
 
     async fn restore_robot_counters(
@@ -328,15 +479,37 @@ impl FleetService for StandIn {
         request: Request<pb::RestoreRobotCountersRequest>,
     ) -> Result<Response<pb::RobotCountersWriteResponse>, Status> {
         let request = request.into_inner();
+        let answered = self.robot_answer(&RobotWrite::Restore(request.clone()));
+        let restores = *self.restores.lock().unwrap();
+        let made = (answered.is_none() && restores != Restores::AsHeld)
+            .then(|| self.restored_row(&request));
         let head = request.head.unwrap_or_default();
-        Ok(Response::new(self.written(CountersWrite {
+        let as_held = self.written(CountersWrite {
             robot_id: request.robot_id,
             request_id: request.request_id,
             part: None,
             serial: None,
             restore_from: Some((head.seq, head.hash, request.first_hash)),
-            restore_chain_id: request.chain_id,
-        })))
+            restore_chain_id: request.continue_chain_id,
+            restore_copy_chain_id: request.copy_chain_id,
+            target: target_of(request.target),
+        });
+        if let Some(answered) = answered {
+            return Ok(Response::new(answered));
+        }
+        Ok(Response::new(match (restores, made) {
+            (Restores::Applies, Some(row)) => pb::RobotCountersWriteResponse {
+                outcome: pb::RobotCountersOutcome::Done.into(),
+                rows: vec![row],
+                ..Default::default()
+            },
+            (Restores::AppliesUnanswered, _) => pb::RobotCountersWriteResponse {
+                outcome: pb::RobotCountersOutcome::Failed.into(),
+                reason: "the stand-in fleet lost the robot's answer".to_owned(),
+                ..Default::default()
+            },
+            _ => as_held,
+        }))
     }
 
     async fn set_robot_baseline(
@@ -344,14 +517,18 @@ impl FleetService for StandIn {
         request: Request<pb::SetRobotBaselineRequest>,
     ) -> Result<Response<pb::RobotCountersWriteResponse>, Status> {
         let request = request.into_inner();
-        Ok(Response::new(self.written(CountersWrite {
+        let answered = self.robot_answer(&RobotWrite::Baseline(request.clone()));
+        let held = self.written(CountersWrite {
             robot_id: request.robot_id,
             request_id: request.request_id,
             part: None,
             serial: None,
             restore_from: None,
             restore_chain_id: String::new(),
-        })))
+            restore_copy_chain_id: String::new(),
+            target: target_of(request.target),
+        });
+        Ok(Response::new(answered.unwrap_or(held)))
     }
 
     async fn robot_counters_after(
@@ -395,11 +572,16 @@ impl FleetService for StandIn {
                 "stand-in fleet is older than counters",
             ));
         };
+        let links = self.links.lock().unwrap().clone();
         Ok(Response::new(pb::ListRobotCountersResponse {
             envelope: None,
             rows: rows
                 .into_iter()
                 .filter(|r| asked.is_empty() || asked.contains(&r.robot_id))
+                .collect(),
+            links: links
+                .into_iter()
+                .filter(|l| asked.is_empty() || asked.contains(&l.robot_id))
                 .collect(),
         }))
     }
