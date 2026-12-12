@@ -182,6 +182,7 @@ async fn replace_part(
     let write = crate::fleet_client::CountersWrite::ReplacePart {
         part: part.clone(),
         serial: serial.clone(),
+        target: crate::fleet_client::CountersTarget::default(),
     };
     let detail = serde_json::json!({ "part": part, "serial": serial });
     counters_write(
@@ -190,7 +191,7 @@ async fn replace_part(
         ip,
         id,
         body.request_id,
-        &write,
+        write,
         "robot_counters.replace_part",
         detail,
     )
@@ -213,14 +214,16 @@ async fn set_baseline(
         "setting a robot's factory baseline requires the Developer role",
     )?;
     let body = body.map(|Json(b)| b).unwrap_or_default();
-    let write = crate::fleet_client::CountersWrite::Baseline;
+    let write = crate::fleet_client::CountersWrite::Baseline {
+        target: crate::fleet_client::CountersTarget::default(),
+    };
     counters_write(
         &state,
         &user,
         ip,
         id,
         body.request_id,
-        &write,
+        write,
         "robot_counters.set_baseline",
         serde_json::json!({}),
     )
@@ -229,13 +232,15 @@ async fn set_baseline(
 
 /// Gives a robot whose controller was replaced the counters it kept before:
 /// the newest row held of its chain, which the robot adds to what its new
-/// controller counted. The robot takes it only into its new controller's own
-/// fresh chain, once. Manager or above, as a part replacement is: both record
-/// maintenance on the robot. Refused while the robot could not tell the copy
-/// from its own rows: the chain's first row is not held and the new
-/// controller's own first row carries no identity. The copy goes with the held
-/// chain's identity when known, and a retry under the same request id sends
-/// the copy first sent. See ADR-091.
+/// controller counted. Manager or above, as a part replacement is: both record
+/// maintenance on the robot.
+///
+/// A new restore is meant for the controller connected now, which must be one
+/// waiting for a restore and carry restores aimed at it; any other controller
+/// refuses it. Its inputs are fixed when it is first recorded, and a retry
+/// under the same request id sends them again whoever is connected. A request
+/// recorded before restores named their target is not sent again: the console
+/// asks a new one. See ADR-091.
 async fn restore(
     State(state): State<AppState>,
     user: AuthUser,
@@ -243,6 +248,7 @@ async fn restore(
     Path(id): Path<Uuid>,
     body: Option<Json<BaselineRequest>>,
 ) -> ApiResult<Json<crate::robot_counters::RobotCountersView>> {
+    use crate::robot_counters::restores::{self, AskRefusal};
     crate::auth::require_min_role(
         &user,
         crate::auth::MIN_MANAGER,
@@ -250,45 +256,85 @@ async fn restore(
     )?;
     let body = body.map(|Json(b)| b).unwrap_or_default();
     let request_id = body.request_id.unwrap_or_else(Uuid::new_v4);
-    let refused = |code: &str, message: &str| {
+    let refused = |code: &str, message: &str, retry_after_secs: u32| {
         ApiError::Refused(Box::new(crate::error::Refusal {
             message: message.to_owned(),
             code: code.to_owned(),
             params: std::collections::BTreeMap::new(),
-            retry_after_secs: 0,
+            retry_after_secs,
         }))
     };
-    let sent = restore_sent(&state, id, request_id).await?;
-    let retry = sent.is_some();
-    let Some(copy) = crate::robot_counters::restore_copy(&state.pool, id, sent).await? else {
+    if restores::recorded(&state.pool, id, request_id).await?.is_none()
+        && restore_recorded_before(&state, id, request_id).await?
+    {
         return Err(refused(
-            "robot_counters_no_copy",
-            "no counters of the robot are held to restore from",
-        ));
-    };
-    // The robot tells a copy from its own rows by its chain's first row, or by
-    // identity when its own first row carries one; with neither, a disk cloned
-    // from the old controller would take the copy and count what it already
-    // holds twice. A retry was checked when first sent, and the robot answers
-    // a repeat with what it did.
-    if !retry && copy.first_hash.is_none() && !copy.told_by_identity {
-        return Err(refused(
-            "robot_counters_no_first_row",
-            "the first row of the robot's chain is not held, so the copy cannot be told from the robot's own rows",
+            "robot_counters_request_outdated",
+            "the restore was asked before restores named the controller they are meant for: ask a new one",
+            0,
         ));
     }
-    // The restart the restore is for is kept with the copy: only that restart's
-    // restored row ends it, and its fills ask from its restores' copies.
+    let asked = match restores::ask(&state.pool, id, request_id).await? {
+        Ok(asked) => asked,
+        Err(AskRefusal::NoCopy) => {
+            return Err(refused(
+                "robot_counters_no_copy",
+                "no counters of the robot are held to restore from",
+                0,
+            ));
+        }
+        Err(AskRefusal::NotConnected) => {
+            return Err(refused(
+                "robot_counters_not_connected",
+                "the robot is not heard, so the controller to restore is not known",
+                5,
+            ));
+        }
+        Err(AskRefusal::NeedsUpdate) => {
+            return Err(refused(
+                "robot_counters_restore_target_unsupported",
+                "the robot's software does not carry restores aimed at a controller: update it first",
+                0,
+            ));
+        }
+        Err(AskRefusal::NotRestorable) => {
+            return Err(refused(
+                "robot_counters_not_restorable",
+                "the controller connected is not one waiting for a restore",
+                0,
+            ));
+        }
+        Err(AskRefusal::NoFirstRow) => {
+            return Err(refused(
+                "robot_counters_no_first_row",
+                "the first row of the robot's chain is not held, so the copy cannot be told from the robot's own rows",
+                0,
+            ));
+        }
+    };
+    let Some(head) = restores::copy_row(&state.pool, id, &asked).await? else {
+        return Err(refused(
+            "robot_counters_no_copy",
+            "the row the restore copies is no longer held",
+            0,
+        ));
+    };
+    let target = crate::fleet_client::CountersTarget {
+        chain_id: asked.target_chain_id.clone(),
+        host_id: asked.target_host_id.clone(),
+    };
     let detail = serde_json::json!({
-        "head_seq": copy.head.seq,
-        "head_hash": hex::encode(&copy.head.hash),
-        "chain_id": copy.chain_id,
-        "restart": copy.restart,
+        "head_seq": asked.copy_seq,
+        "head_hash": hex::encode(&asked.copy_hash),
+        "continue_chain_id": asked.continue_chain_id,
+        "target_chain_id": target.chain_id,
+        "target_host_id": target.host_id,
     });
     let write = crate::fleet_client::CountersWrite::Restore {
-        head: copy.head,
-        first_hash: copy.first_hash,
-        chain_id: copy.chain_id,
+        head,
+        first_hash: asked.first_hash.clone(),
+        copy_chain_id: asked.copy_chain_id.clone(),
+        continue_chain_id: asked.continue_chain_id.clone(),
+        target,
     };
     counters_write(
         &state,
@@ -296,7 +342,7 @@ async fn restore(
         ip,
         id,
         Some(request_id),
-        &write,
+        write,
         "robot_counters.restore",
         detail,
     )
@@ -312,6 +358,12 @@ async fn restore(
 /// same id adds no record; an id first used for another write is refused, so
 /// the robot's rows for that one are not taken as this one's.
 ///
+/// A part replacement or baseline is meant for the controller connected when it
+/// is first recorded, and its record keeps that target: a retry sends it to
+/// that controller whoever is connected, so another controller refuses rather
+/// than carrying it out a second time. A restore's target is fixed with its
+/// restore record.
+///
 /// The robot's refusal of the input is a validation error; a robot that cannot
 /// be asked, does not carry the write, failed at it or answered for another is
 /// a refusal with a code the console words.
@@ -325,10 +377,11 @@ async fn counters_write(
     ip: ClientIp,
     id: Uuid,
     request_id: Option<Uuid>,
-    write: &crate::fleet_client::CountersWrite,
+    mut write: crate::fleet_client::CountersWrite,
     action: &str,
     mut detail: Value,
 ) -> ApiResult<Json<crate::robot_counters::RobotCountersView>> {
+    use crate::fleet_client::CountersWrite;
     use crate::robot_counters::WriteError;
     let known: bool =
         sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM robot_instances WHERE id = $1)")
@@ -338,11 +391,6 @@ async fn counters_write(
     if !known {
         return Err(ApiError::NotFound);
     }
-    let request_id = request_id.unwrap_or_else(Uuid::new_v4);
-    if let Value::Object(map) = &mut detail {
-        map.insert("request_id".to_owned(), Value::from(request_id.to_string()));
-    }
-    record_request(state, user, &ip, id, request_id, action, &detail).await?;
     let refused = |code: &str, message: String, retry_after_secs: u32| {
         ApiError::Refused(Box::new(crate::error::Refusal {
             message,
@@ -351,9 +399,57 @@ async fn counters_write(
             retry_after_secs,
         }))
     };
-    let made = match crate::robot_counters::write(&state.pool, id, request_id, write).await {
+    let request_id = request_id.unwrap_or_else(Uuid::new_v4);
+    let restore = matches!(write, CountersWrite::Restore { .. });
+    if let Value::Object(map) = &mut detail {
+        map.insert("request_id".to_owned(), Value::from(request_id.to_string()));
+        if !restore {
+            let link = crate::robot_counters::restores::link(&state.pool, id).await?;
+            if let Some(link) = link.filter(|l| l.connected && !l.chain_id.is_empty()) {
+                map.insert("target_chain_id".to_owned(), Value::from(link.chain_id));
+                map.insert("target_host_id".to_owned(), Value::from(link.host_id));
+            }
+        }
+    }
+    let held = record_request(state, user, &ip, id, request_id, action, &detail).await?;
+    if !restore {
+        let Some(target) = target_of(&held) else {
+            return Err(refused(
+                "robot_counters_not_connected",
+                "the robot is not heard, so the controller the write is meant for is not known"
+                    .to_owned(),
+                5,
+            ));
+        };
+        match &mut write {
+            CountersWrite::ReplacePart { target: t, .. } | CountersWrite::Baseline { target: t } => {
+                *t = target;
+            }
+            CountersWrite::Restore { .. } => {}
+        }
+    }
+    let made = match crate::robot_counters::write(&state.pool, id, request_id, &write).await {
         Ok(made) => made,
-        Err(WriteError::Refused(why)) => return Err(ApiError::Validation(why)),
+        Err(WriteError::Refused(why)) => {
+            if restore {
+                crate::robot_counters::restores::refused(&state.pool, request_id).await?;
+            }
+            return Err(ApiError::Validation(why));
+        }
+        Err(WriteError::WrongController(why)) => {
+            if restore {
+                crate::robot_counters::restores::wrong_controller(&state.pool, request_id).await?;
+            }
+            return Err(refused("robot_counters_wrong_controller", why, 0));
+        }
+        Err(WriteError::RowRefused { message, reason }) => {
+            return Err(ApiError::Refused(Box::new(crate::error::Refusal {
+                message,
+                code: "robot_counters_row_refused".to_owned(),
+                params: std::collections::BTreeMap::from([("reason".to_owned(), reason)]),
+                retry_after_secs: 0,
+            })));
+        }
         Err(WriteError::NoFleet) => {
             return Err(refused(
                 "robot_counters_no_fleet",
@@ -387,7 +483,8 @@ async fn counters_write(
 
 /// Records `user` asking for `action` under `request_id` on robot `id`, once:
 /// a retry of the same write adds nothing, and an id already used for another
-/// write, or on another robot, is refused.
+/// write, or on another robot, is refused. Returns the write's record as first
+/// kept, whose fixed inputs every attempt sends.
 async fn record_request(
     state: &AppState,
     user: &AuthUser,
@@ -396,7 +493,7 @@ async fn record_request(
     request_id: Uuid,
     action: &str,
     detail: &Value,
-) -> ApiResult<()> {
+) -> ApiResult<Value> {
     let mut tx = state.pool.begin().await?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 1))")
         .bind(request_id)
@@ -416,7 +513,7 @@ async fn record_request(
         Some((held_action, held_robot, held_detail))
             if held_action == action && held_robot == id && same_write(&held_detail, detail) =>
         {
-            Ok(())
+            Ok(held_detail)
         }
         Some(_) => Err(ApiError::Validation(
             "request_id was already used for another counters write".to_owned(),
@@ -433,9 +530,20 @@ async fn record_request(
             )
             .await?;
             tx.commit().await?;
-            Ok(())
+            Ok(detail.clone())
         }
     }
+}
+
+/// The controller a write's record names as the one it is meant for; `None`
+/// for a record kept before writes named one.
+fn target_of(detail: &Value) -> Option<crate::fleet_client::CountersTarget> {
+    let chain_id = detail.get("target_chain_id")?.as_str()?;
+    let host_id = detail.get("target_host_id")?.as_str()?;
+    (!chain_id.is_empty()).then(|| crate::fleet_client::CountersTarget {
+        chain_id: chain_id.to_owned(),
+        host_id: host_id.to_owned(),
+    })
 }
 
 /// The fields of a counters write's record that name the write itself: the
@@ -452,28 +560,18 @@ fn same_write(held: &Value, asked: &Value) -> bool {
         .all(|field| held.get(field).is_none_or(|h| asked.get(field) == Some(h)))
 }
 
-/// The copy a restore under `request_id` on robot `id` already sent, by number
-/// and hash, when one was recorded.
-async fn restore_sent(
-    state: &AppState,
-    id: Uuid,
-    request_id: Uuid,
-) -> ApiResult<Option<(i64, Vec<u8>)>> {
-    let detail: Option<Value> = sqlx::query_scalar(
-        "SELECT detail FROM audit_log
-          WHERE action = 'robot_counters.restore' AND target_id = $1
-            AND detail ->> 'request_id' = $2
-          ORDER BY id LIMIT 1",
+/// Whether a restore under `request_id` on robot `id` was recorded only in the
+/// audit log, before restores named the controller they are meant for.
+async fn restore_recorded_before(state: &AppState, id: Uuid, request_id: Uuid) -> ApiResult<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM audit_log
+                         WHERE action = 'robot_counters.restore' AND target_id = $1
+                           AND detail ->> 'request_id' = $2)",
     )
     .bind(id)
     .bind(request_id.to_string())
-    .fetch_optional(&state.pool)
-    .await?;
-    Ok(detail.and_then(|d| {
-        let seq = d.get("head_seq")?.as_i64()?;
-        let hash = hex::decode(d.get("head_hash")?.as_str()?).ok()?;
-        Some((seq, hash))
-    }))
+    .fetch_one(&state.pool)
+    .await?)
 }
 
 /// The robot's lifetime counters as this server last took them in from its

@@ -99,6 +99,9 @@ pub struct StandIn {
     writes: Arc<Mutex<Vec<CountersWrite>>>,
     /// The row number each `RobotCountersAfter` asked after, in order.
     chain_asks: Arc<Mutex<Vec<u64>>>,
+    /// The controller each robot is connected with, as `ListRobotCounters`
+    /// lists it.
+    links: Arc<Mutex<Vec<pb::RobotCountersLink>>>,
 }
 
 /// A counters write the stand-in fleet was asked to relay.
@@ -112,8 +115,14 @@ pub struct CountersWrite {
     /// A restore's copy: the head row's number and hash, and the first row's
     /// hash when sent.
     pub restore_from: Option<(u64, Vec<u8>, Option<Vec<u8>>)>,
-    /// A restore's chain identity as sent; empty for any other write.
+    /// The identity a restore's restored chain goes on under, as sent; empty
+    /// for any other write.
     pub restore_chain_id: String,
+    /// The identity of the chain a restore's copy is a row of, as sent.
+    pub restore_copy_chain_id: String,
+    /// The controller the write is meant for: its chain identity and hardware
+    /// value.
+    pub target: (String, String),
 }
 
 #[allow(dead_code, reason = "each test binary uses some of the helpers")]
@@ -128,6 +137,28 @@ impl StandIn {
     /// robot would: the rows after the number asked, oldest first.
     pub fn hold_chain(&self, robot: uuid::Uuid, chain: Vec<pb::RobotCountersRow>) {
         self.chains.lock().unwrap().insert(robot.to_string(), chain);
+    }
+
+    /// List `robot` as connected with the controller of chain `chain_id` on PC
+    /// `host_id`, carrying restores aimed at it when `restore_target`, from now
+    /// on.
+    pub fn hold_link(&self, robot: uuid::Uuid, chain_id: &str, host_id: &str, restore_target: bool) {
+        let mut links = self.links.lock().unwrap();
+        links.retain(|l| l.robot_id != robot.to_string());
+        links.push(pb::RobotCountersLink {
+            robot_id: robot.to_string(),
+            chain_id: chain_id.to_owned(),
+            host_id: host_id.to_owned(),
+            restore_target,
+        });
+    }
+
+    /// No longer list `robot` as connected.
+    pub fn drop_link(&self, robot: uuid::Uuid) {
+        self.links
+            .lock()
+            .unwrap()
+            .retain(|l| l.robot_id != robot.to_string());
     }
 
     /// Answer `ReplaceRobotPart` and `SetRobotBaseline` with `answer` from now on.
@@ -306,6 +337,11 @@ impl StandIn {
     }
 }
 
+/// A write's target as the stand-in fleet notes it.
+fn target_of(target: Option<pb::RobotCountersTarget>) -> (String, String) {
+    target.map_or_else(Default::default, |t| (t.chain_id, t.host_id))
+}
+
 #[tonic::async_trait]
 impl FleetService for StandIn {
     async fn replace_robot_part(
@@ -320,6 +356,8 @@ impl FleetService for StandIn {
             serial: request.serial,
             restore_from: None,
             restore_chain_id: String::new(),
+            restore_copy_chain_id: String::new(),
+            target: target_of(request.target),
         })))
     }
 
@@ -335,7 +373,9 @@ impl FleetService for StandIn {
             part: None,
             serial: None,
             restore_from: Some((head.seq, head.hash, request.first_hash)),
-            restore_chain_id: request.chain_id,
+            restore_chain_id: request.continue_chain_id,
+            restore_copy_chain_id: request.copy_chain_id,
+            target: target_of(request.target),
         })))
     }
 
@@ -351,6 +391,8 @@ impl FleetService for StandIn {
             serial: None,
             restore_from: None,
             restore_chain_id: String::new(),
+            restore_copy_chain_id: String::new(),
+            target: target_of(request.target),
         })))
     }
 
@@ -395,11 +437,16 @@ impl FleetService for StandIn {
                 "stand-in fleet is older than counters",
             ));
         };
+        let links = self.links.lock().unwrap().clone();
         Ok(Response::new(pb::ListRobotCountersResponse {
             envelope: None,
             rows: rows
                 .into_iter()
                 .filter(|r| asked.is_empty() || asked.contains(&r.robot_id))
+                .collect(),
+            links: links
+                .into_iter()
+                .filter(|l| asked.is_empty() || asked.contains(&l.robot_id))
                 .collect(),
         }))
     }
