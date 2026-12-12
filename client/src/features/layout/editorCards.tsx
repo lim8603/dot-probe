@@ -147,7 +147,7 @@ function Row({ label, children, testId }: { label: ReactNode; children: ReactNod
  * `count` of two or more, an "n selected" text takes its place. `readId` is a non-editable
  * identifier (e.g. a port key).
  */
-export function CardFrame({
+function CardFrame({
   kind,
   idValue,
   onRename,
@@ -345,7 +345,7 @@ function TextValueField({
  * words, which keeps colour from being the only cue). Mixed values show as mixed. `children` =
  * extra text inside the row (a port's note that it differs from the instance value).
  */
-export function UseRow({
+function UseRow({
   checked,
   mixed = false,
   disabled,

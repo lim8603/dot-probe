@@ -168,9 +168,7 @@
     "build": "v{{version}} · {{clock}}"
   },
   "pickOrType": {
-    "none": "无",
-    "custom": "直接输入…",
-    "customLabel": "{{label}} 直接输入"
+    "none": "无"
   },
   "minimap": {
     "tip": "小地图",

@@ -44,7 +44,7 @@ const FINDINGS = {
 const ALARM_PREFIX = 'alarm:';
 
 /** The items the fleet can say it has no input to judge; the robot's own state is always judged. */
-export const JUDGED_ITEMS = ['contract', 'layout', 'clock', 'payload', 'capabilities'] as const;
+const JUDGED_ITEMS = ['contract', 'layout', 'clock', 'payload', 'capabilities'] as const;
 export type JudgedItem = (typeof JUDGED_ITEMS)[number];
 
 /**

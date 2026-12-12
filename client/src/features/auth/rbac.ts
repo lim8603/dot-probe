@@ -143,8 +143,6 @@ export type Permission =
    */
   | 'simulation:read';
 
-export type ViewKey = 'solution' | 'fleet' | 'robot' | 'analysis';
-
 /**
  * Minimum role per permission; this table is all of RBAC.
  *
@@ -193,11 +191,6 @@ function rank(role: Role): number {
 /** Whether `role` reaches the minimum role of `permission`. */
 export function hasPermission(role: Role | undefined, permission: Permission): boolean {
   return role ? rank(role) <= rank(MINIMUM_ROLE[permission]) : false;
-}
-
-/** Whether a view is accessible, decided by the view's read permission. */
-export function canAccessView(role: Role | undefined, view: ViewKey): boolean {
-  return hasPermission(role, `${view}:read` as Permission);
 }
 
 /** Every permission a role has, for screens that list them. */

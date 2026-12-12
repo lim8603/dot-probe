@@ -14,13 +14,13 @@ export type ClockSource = 'ntp' | 'self';
 /** Limits the server checks on save (`entities::settings`). */
 export const MAX_NTP_SERVERS = 8;
 export const MAX_SERVER_NAME = 80;
-export const MAX_TOLERANCE_MS = 3_600_000;
+const MAX_TOLERANCE_MS = 3_600_000;
 
 /** What the server applies when a clock row is missing. */
 const DEFAULT_WARN_MS = 1_000;
 const DEFAULT_ERROR_MS = 5_000;
 
-export const PREFIX_KEYS = [
+const PREFIX_KEYS = [
   SETTING_KEYS.batchPrefixRobot,
   SETTING_KEYS.batchPrefixEquipment,
   SETTING_KEYS.batchPrefixPayload,
@@ -42,7 +42,7 @@ export interface SettingsDraft {
 }
 
 /** The server holds 0..=1 and the screen shows a percentage. */
-export function ratioToDraft(value: unknown): string {
+function ratioToDraft(value: unknown): string {
   return typeof value === 'number' ? String(Math.round(value * 100)) : '';
 }
 
@@ -201,7 +201,7 @@ export function clockBadge(hosts: readonly HostClock[]): { count: number; worst:
 }
 
 /** The server's codes for a host that has no time role or failed a sync (ADR-080). */
-export const TIME_FAULT_CODES = [
+const TIME_FAULT_CODES = [
   'server_host_unknown',
   'server_host_loopback',
   'agent_unreachable',

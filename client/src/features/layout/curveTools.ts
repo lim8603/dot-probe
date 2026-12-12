@@ -67,7 +67,7 @@ function headingsOf(doc: OverlayDocument, link: OverlayLink): { start: number; e
 }
 
 /** The link the other way between the same two nodes, if there is one. */
-export function twinOf(doc: OverlayDocument, link: OverlayLink): OverlayLink | undefined {
+function twinOf(doc: OverlayDocument, link: OverlayLink): OverlayLink | undefined {
   return doc.links.find((l) => l.from === link.to && l.to === link.from);
 }
 

@@ -1,6 +1,5 @@
 {
   "title": "车队监控",
-  "robotCount": "{{n}} 台机器人",
   "seed": {
     "title": "初始位置",
     "assign": "设置初始位置",
@@ -468,13 +467,11 @@
     "missions": "任务",
     "robots": "机器人",
     "alarms": "报警",
-    "events": "事件",
     "ready": "就绪",
     "working": "作业中",
     "charging": "充电中",
     "fault": "故障",
     "offline": "离线",
-    "unread": "未读",
     "inProgress": "进行中",
     "waiting": "等待",
     "active": "活动",

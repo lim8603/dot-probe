@@ -1,6 +1,5 @@
 {
   "title": "관제 뷰",
-  "robotCount": "로봇 {{n}}대",
   "seed": {
     "title": "초기 위치 지정",
     "assign": "초기 위치 지정",
@@ -468,13 +467,11 @@
     "missions": "임무",
     "robots": "로봇",
     "alarms": "알람",
-    "events": "이벤트",
     "ready": "준비",
     "working": "작업중",
     "charging": "충전중",
     "fault": "오류",
     "offline": "오프라인",
-    "unread": "미확인",
     "inProgress": "진행중",
     "waiting": "대기",
     "active": "활성",

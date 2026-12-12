@@ -168,9 +168,7 @@
     "build": "v{{version}} · {{clock}}"
   },
   "pickOrType": {
-    "none": "없음",
-    "custom": "직접 입력…",
-    "customLabel": "{{label}} 직접 입력"
+    "none": "없음"
   },
   "minimap": {
     "tip": "미니맵",

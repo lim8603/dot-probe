@@ -31,7 +31,7 @@ import i18n from '../i18n';
  * and it also persists the theme mode, panel collapse flags and the auth session to
  * `localStorage`.
  */
-export const listenerMiddleware = createListenerMiddleware();
+const listenerMiddleware = createListenerMiddleware();
 
 export const store = configureStore({
   reducer: {

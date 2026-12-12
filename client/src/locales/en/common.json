@@ -168,9 +168,7 @@
     "build": "v{{version}} · {{clock}}"
   },
   "pickOrType": {
-    "none": "None",
-    "custom": "Type it in…",
-    "customLabel": "{{label}} (custom)"
+    "none": "None"
   },
   "minimap": {
     "tip": "Minimap",

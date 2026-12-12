@@ -31,15 +31,6 @@ type RewindMarks = components['schemas']['RewindMarks'];
 /** Rewind accent (token `fill-warning`), exported as a raw value for canvas and shadow strings. */
 export const REWIND_ACCENT = color['fill-warning'].light;
 
-/** Sim ms to `h:mm:ss` (hours unpadded); the fallback when no wall clock is known. */
-export function rewindClock(ms: number): string {
-  const total = Math.max(0, Math.floor(ms / 1000));
-  const h = Math.floor(total / 3600);
-  const m = Math.floor((total % 3600) / 60);
-  const s = total % 60;
-  return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-}
-
 /**
  * Epoch ms to the operator's local `HH:MM:SS`. "When did this actually happen" is a wall-clock
  * question, not a sim-clock one.

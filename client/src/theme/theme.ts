@@ -687,5 +687,3 @@ const PAGINATION_TEXT = {
 export function createAppTheme(mode: PaletteMode, lang: SupportedLanguage = 'ko'): Theme {
   return createTheme(themeOptions(mode, lang), MUI_LOCALES[lang] ?? koKR, GRID_LOCALES[lang] ?? gridKoKR, PAGINATION_TEXT);
 }
-
-export { R as themeRadius, SP as themeSpace, SZ as themeSize };

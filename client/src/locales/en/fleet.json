@@ -1,6 +1,5 @@
 {
   "title": "Fleet Monitor",
-  "robotCount": "{{n}} robots",
   "seed": {
     "title": "Initial pose",
     "assign": "Set initial pose",
@@ -468,13 +467,11 @@
     "missions": "Missions",
     "robots": "Robots",
     "alarms": "Alarms",
-    "events": "Events",
     "ready": "Ready",
     "working": "Working",
     "charging": "Charging",
     "fault": "Fault",
     "offline": "Offline",
-    "unread": "Unread",
     "inProgress": "Running",
     "waiting": "Queued",
     "active": "Active",

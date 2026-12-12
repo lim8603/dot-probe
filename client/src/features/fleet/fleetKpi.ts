@@ -72,7 +72,7 @@ function inServiceRobots(robots: Robot[]): Robot[] {
 }
 
 /** Number of disabled known robots, which the subtitle uses to explain the denominator. */
-export function offDutyOf(robots: Robot[]): number {
+function offDutyOf(robots: Robot[]): number {
   return fleetRobots(robots).filter((r) => r.enabled === false).length;
 }
 
@@ -117,7 +117,7 @@ export function chargerUtilizationOf(chargers: ChargerLive[]): Ratio | null {
 // --- Alarms on the strip ---------------------------------------------------
 
 /** Maximum alarms in the rotation; more would make one cycle too long to read anything. */
-export const ALARM_STRIP_LIMIT = 3;
+const ALARM_STRIP_LIMIT = 3;
 
 /** One alarm shown on the strip. */
 export interface StripAlarm {

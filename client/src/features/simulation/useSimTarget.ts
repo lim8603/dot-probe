@@ -8,7 +8,7 @@ import { compareNames } from '../../lib/nameOrder';
 type Solution = components['schemas']['Solution'];
 
 /** Browser storage key of the simulation solution picked last on this screen. */
-export const PICKED_SIM_KEY = 'probe.simulation.pickedSolution';
+const PICKED_SIM_KEY = 'probe.simulation.pickedSolution';
 
 function loadPickedSim(): string | null {
   try {

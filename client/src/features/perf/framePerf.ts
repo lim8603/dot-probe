@@ -323,7 +323,7 @@ export function report() {
 }
 
 /** Starts a fresh window (e.g. when order-sim starts) without reloading the page. */
-export function resetRun(): void {
+function resetRun(): void {
   if (!perfEnabled) return;
   run = newRun();
   paint();

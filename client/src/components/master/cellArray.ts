@@ -93,7 +93,7 @@ export function defaultCellId(row: number, col: number, level: number, levels: n
 }
 
 /** Mirrors the server's `CellArray::list_id`: `P1`, `P2`, ... */
-export function listCellId(col: number): string {
+function listCellId(col: number): string {
   return `P${col + 1}`;
 }
 

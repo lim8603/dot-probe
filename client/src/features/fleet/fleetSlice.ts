@@ -53,7 +53,7 @@ export const TIMELINE_LIMIT = 200;
  * Identity key of a timeline event, used to drop boundary duplicates between seeded (recorded) and
  * live events. Server events carry no stable id, so the key is built from observable fields.
  */
-export function timelineKey(e: FleetEvent): string {
+function timelineKey(e: FleetEvent): string {
   return `${e.sim_time_ms}|${e.kind}|${e.category}|${e.robot_id ?? ''}|${e.detail ?? ''}`;
 }
 
@@ -94,7 +94,7 @@ function extendTrail(
 }
 
 /** Deep equality of plain JSON values, the shape a parsed frame holds. */
-export function sameJson(a: unknown, b: unknown): boolean {
+function sameJson(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
   if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
   if (Array.isArray(a) || Array.isArray(b)) {

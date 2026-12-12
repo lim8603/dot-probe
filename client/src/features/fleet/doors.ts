@@ -17,13 +17,8 @@ export function isDoor(equipment: Pick<OverlayEquipment, 'equipment_type'>): boo
 }
 
 /** The fleet's traffic zone of a door placement. */
-export function doorZoneId(doorId: string): string {
+function doorZoneId(doorId: string): string {
   return `door:${doorId}`;
-}
-
-/** The placement a door zone belongs to, or `null` for any other zone. */
-export function doorOfZone(zoneId: string): string | null {
-  return zoneId.startsWith('door:') ? zoneId.slice('door:'.length) : null;
 }
 
 /** The left-open alarm standing against a door, or `null`. */
