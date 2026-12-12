@@ -34,6 +34,10 @@ const REPORTED = {
   ],
   parts: [{ name: 'brake', serial: null, values: [value('engagements', 'count', 120, 'brake_telemetry')] }],
   restorable: false,
+  restore_blocked: null,
+  previous_restore_unknown: false,
+  unknown_restores: 0,
+  overlapped_restores: [],
 };
 
 async function openCounters(page: Page, serial: string = SEED.robotSerial) {
@@ -391,6 +395,96 @@ test('robot counters - a restore over a stale copy is left for a person to check
   await write.getByTestId('counters-write-close').click();
   await expect(write).toBeHidden();
   await expect(dialog.getByTestId('counters-mismatch')).toContainText('서버의 사본이 낡았습니다');
+});
+
+/** A robot that waits for a restore which cannot go now still shows the wait, with the reason. */
+test('robot counters - a waiting restore that cannot go now says why', async ({ page }) => {
+  const blocked = { ...WAITING, restorable: false, restore_blocked: 'not_connected' };
+  await page.route(COUNTERS, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(blocked) }));
+  const dialog = await openCounters(page);
+  await expect(dialog.getByTestId('counters-mismatch')).toContainText('이전 누적값을 복구하세요');
+  await expect(dialog.getByTestId('counters-restore-blocked')).toHaveText(
+    '로봇이 연결되어 있지 않아 지금은 복구할 수 없습니다.',
+  );
+  await expect(dialog.getByTestId('counters-restore')).toBeDisabled();
+});
+
+/**
+ * Restores that went ahead before an earlier one's result was known are shown, not worked out: the
+ * reason, how many earlier restores overlapped and how many are still unknown, and the restore
+ * window warns before another goes.
+ */
+test('robot counters - overlapped and unknown earlier restores are shown, and the restore window warns', async ({ page }) => {
+  const overlapped = {
+    ...WAITING,
+    mismatch_reason: 'restores_overlapped',
+    restorable: true,
+    previous_restore_unknown: true,
+    unknown_restores: 1,
+    overlapped_restores: ['00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0000-00000000000b'],
+  };
+  await page.route(COUNTERS, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(overlapped) }));
+  const dialog = await openCounters(page);
+  await expect(dialog.getByTestId('counters-overlapped-restores')).toHaveText('겹친 앞 복구: 2건');
+  await expect(dialog.getByTestId('counters-unknown-restores')).toHaveText('결과를 아직 모르는 복구 요청: 1건');
+
+  await dialog.getByTestId('counters-restore').click();
+  const write = page.getByTestId('counters-restore-dialog');
+  await expect(write.getByTestId('counters-write-warning')).toContainText('이전 제어기의 복구 결과를 아직 모릅니다');
+});
+
+/** A write the robot took whose row the record would not take is done, for a person to check, with the reason. */
+test('robot counters - a write whose row is refused is left for a person to check, with the reason', async ({ page }) => {
+  await page.route(COUNTERS, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(REPORTED) }));
+  await page.route(REPLACE, (route) =>
+    route.fulfill({
+      status: 409,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        error: 'row refused',
+        reason_code: 'robot_counters_row_refused',
+        reason_params: { reason: 'prev_hash' },
+        retry_after_secs: 0,
+      }),
+    }),
+  );
+  const dialog = await openCounters(page);
+  await dialog.getByTestId('counters-replace').click();
+  const write = page.getByTestId('counters-replace-dialog');
+  await write.getByTestId('counters-write-submit').click();
+  await expect(write.getByTestId('counters-write-to-check')).toHaveText(
+    '로봇은 기록했지만, 그 기록이 서버의 누적 기록에 이어지지 않았습니다. 다시 보내도 같습니다. 누적 기록을 확인하세요. ' +
+      '사유: 앞 기록과 이어지지 않습니다.',
+  );
+  await expect(write.getByTestId('counters-write-submit')).toHaveCount(0);
+});
+
+/**
+ * A restore the answering controller refused as not its own is never sent again under its id: the
+ * window lets go of it, and the next send is a new request.
+ */
+test('robot counters - a restore refused by another controller goes again only as a new request', async ({ page }) => {
+  await page.route(COUNTERS, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(WAITING) }));
+  const sent: string[] = [];
+  await page.route(RESTORE, (route) => {
+    sent.push((route.request().postDataJSON() as { request_id: string }).request_id);
+    return route.fulfill({
+      status: 409,
+      contentType: 'application/json',
+      body: JSON.stringify({ error: 'wrong controller', reason_code: 'robot_counters_wrong_controller', retry_after_secs: 0 }),
+    });
+  });
+  const dialog = await openCounters(page);
+  await dialog.getByTestId('counters-restore').click();
+  const write = page.getByTestId('counters-restore-dialog');
+  await write.getByTestId('counters-write-submit').click();
+  await expect(write.getByTestId('counters-write-failed')).toContainText('이 복구의 대상이 아니어서 적용하지 않았습니다');
+  await expect(write.getByTestId('counters-write-unknown')).toHaveCount(0);
+  await expect(write.getByTestId('counters-write-new-request')).toHaveCount(0);
+
+  await write.getByTestId('counters-write-submit').click();
+  await expect.poll(() => sent.length).toBe(2);
+  expect(sent[1]).not.toBe(sent[0]);
 });
 
 test.describe('robot counters - factory baseline', () => {

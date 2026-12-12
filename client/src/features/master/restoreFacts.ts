@@ -22,28 +22,15 @@ export interface RestoreFacts {
 const BLOCKED = new Set<string>(['not_connected', 'needs_update']);
 
 /**
- * Reads the restore facts off the counters view. Read loosely: a view that does not carry one reads
- * as nothing to tell, and a reason this console does not know is not shown as one it does.
+ * Reads the restore facts off the counters view. A reason this console does not know is not shown as
+ * one it does.
  */
 export function restoreFacts(counters: Counters): RestoreFacts {
-  const view = counters as Counters & {
-    restore_blocked?: unknown;
-    previous_restore_unknown?: unknown;
-    unknown_restores?: unknown;
-    overlapped_restores?: unknown;
-  };
-  const unknownRestores =
-    typeof view.unknown_restores === 'number' && view.unknown_restores > 0 ? view.unknown_restores : 0;
-  const blocked =
-    typeof view.restore_blocked === 'string' && BLOCKED.has(view.restore_blocked)
-      ? (view.restore_blocked as RestoreBlocked)
-      : null;
+  const blocked = counters.restore_blocked;
   return {
-    blocked,
-    previousUnknown: view.previous_restore_unknown === true || unknownRestores > 0,
-    unknownRestores,
-    overlapped: Array.isArray(view.overlapped_restores)
-      ? view.overlapped_restores.filter((id): id is string => typeof id === 'string')
-      : [],
+    blocked: blocked && BLOCKED.has(blocked) ? (blocked as RestoreBlocked) : null,
+    previousUnknown: counters.previous_restore_unknown || counters.unknown_restores > 0,
+    unknownRestores: counters.unknown_restores,
+    overlapped: counters.overlapped_restores,
   };
 }
