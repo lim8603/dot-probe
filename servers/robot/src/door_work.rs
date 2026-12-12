@@ -103,10 +103,8 @@ struct Pass {
     path: Uuid,
     /// When `path` was sent, in ms.
     since: u64,
-    /// The runtime has taken `path` up.
-    taken_up: bool,
-    /// `path`'s lateness past [`DRIVE_TAKE_UP_MS`] is logged.
-    late_told: bool,
+    /// How far the runtime has taken `path` up.
+    take_up: TakeUp,
     /// The waypoint of the route through the door the robot last drove toward.
     leg: usize,
     /// An emergency stop dropped the path; it is sent again once the robot may
@@ -115,6 +113,17 @@ struct Pass {
     progress: Progress,
     /// The runtime may still hold the path: stop it if the pass gives up on it.
     may_run: bool,
+}
+
+/// How far the runtime has taken a pass's path up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TakeUp {
+    /// Sent, not taken up yet.
+    Sent,
+    /// Not taken up within [`DRIVE_TAKE_UP_MS`], which is logged; still waited for.
+    LateTold,
+    /// Taken up.
+    TakenUp,
 }
 
 /// One pass through a door. See the module documentation.
@@ -207,8 +216,7 @@ impl DoorWork {
                         order: order.id,
                         path,
                         since: now,
-                        taken_up: false,
-                        late_told: false,
+                        take_up: TakeUp::Sent,
                         leg: 0,
                         stopped: false,
                         progress: Progress::Running,
@@ -271,14 +279,14 @@ impl DoorWork {
             return;
         }
         if duty.task == Some(pass.path) {
-            pass.taken_up = true;
+            pass.take_up = TakeUp::TakenUp;
             if let Some((_, leg)) = duty.path.filter(|&(id, _)| id == pass.path) {
                 pass.leg = pass.leg.max(leg);
             }
             return;
         }
         let stopped = duty.fault == RobotFaultState::EmergencyStop;
-        if pass.stopped || (pass.taken_up && stopped) {
+        if pass.stopped || (pass.take_up == TakeUp::TakenUp && stopped) {
             pass.stopped = true;
             pass.may_run = false;
             if sensed.left {
@@ -289,8 +297,7 @@ impl DoorWork {
                 *pass = Pass {
                     path,
                     since: now,
-                    taken_up: false,
-                    late_told: false,
+                    take_up: TakeUp::Sent,
                     stopped: false,
                     may_run: true,
                     ..pass.clone()
@@ -298,12 +305,13 @@ impl DoorWork {
             }
             return;
         }
-        if pass.taken_up {
+        if pass.take_up == TakeUp::TakenUp {
             // Dropped without completing.
             pass.progress = Progress::Failed(ActionFailure::Blocked);
             pass.may_run = false;
-        } else if !pass.late_told && now.saturating_sub(pass.since) >= DRIVE_TAKE_UP_MS {
-            pass.late_told = true;
+        } else if pass.take_up == TakeUp::Sent && now.saturating_sub(pass.since) >= DRIVE_TAKE_UP_MS
+        {
+            pass.take_up = TakeUp::LateTold;
             tracing::warn!(
                 "door pass: path {} not taken up by the runtime within {DRIVE_TAKE_UP_MS} ms, \
                  still waiting",
