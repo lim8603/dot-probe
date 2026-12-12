@@ -457,30 +457,6 @@ impl SqliteStore {
         .await
     }
 
-    /// The shape the command `request_id` was kept with; `None` when none of that
-    /// id was carried out, or it was kept without one.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`MaintenanceError::Store`] on a query failure.
-    pub async fn command_shape(
-        &self,
-        request_id: &str,
-    ) -> Result<Option<String>, MaintenanceError> {
-        let request_id = request_id.to_owned();
-        self.blocking(move |tx| {
-            tx.query_row(
-                "SELECT shape FROM command WHERE request_id = ?1",
-                [&request_id],
-                |r| r.get::<_, Option<String>>(0),
-            )
-            .optional()
-            .map(Option::flatten)
-            .map_err(store_err)
-        })
-        .await
-    }
-
     /// The identity of the chain the store's next row goes on: that of its newest
     /// row carrying one, else the one picked before its first row, picked and kept
     /// now when there is none. See [`MaintenanceStore::chain_id`].
@@ -791,12 +767,11 @@ fn keep_command(
     seq: u64,
 ) -> Result<(), MaintenanceError> {
     tx.execute(
-        "INSERT INTO command (request_id, first_seq, seq, shape) VALUES (?1, ?2, ?3, ?4)",
+        "INSERT INTO command (request_id, first_seq, seq) VALUES (?1, ?2, ?3)",
         params![
             command.request_id,
             i64_from_u64(command.since.unwrap_or(seq)),
             i64_from_u64(seq),
-            command.shape
         ],
     )
     .map_err(store_err)?;
@@ -1102,10 +1077,6 @@ impl MaintenanceStore for SqliteStore {
 
     async fn command_rows(&self, request_id: &str) -> Result<Vec<ChainRow>, MaintenanceError> {
         SqliteStore::command_rows(self, request_id).await
-    }
-
-    async fn command_shape(&self, request_id: &str) -> Result<Option<String>, MaintenanceError> {
-        SqliteStore::command_shape(self, request_id).await
     }
 
     async fn restore_counters(
