@@ -16,7 +16,7 @@
  */
 
 /** Seed ownership prefix; must not overlap the test-leftover prefix (`e2e-`). */
-export const DEMO = 'demo-';
+const DEMO = 'demo-';
 
 /** Seed row names, one set per master view. */
 export const SEED = {
