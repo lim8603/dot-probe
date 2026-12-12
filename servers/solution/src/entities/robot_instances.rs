@@ -241,6 +241,12 @@ async fn set_baseline(
 /// under the same request id sends them again whoever is connected. A request
 /// recorded before restores named their target is not sent again: the console
 /// asks a new one. See ADR-091.
+// Each reason a restore cannot be asked is its own short arm with the code the
+// console words; read in one place, they mirror the refusals of `ask`.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one arm per refusal, each a code the console words"
+)]
 async fn restore(
     State(state): State<AppState>,
     user: AuthUser,
@@ -264,7 +270,9 @@ async fn restore(
             retry_after_secs,
         }))
     };
-    if restores::recorded(&state.pool, id, request_id).await?.is_none()
+    if restores::recorded(&state.pool, id, request_id)
+        .await?
+        .is_none()
         && restore_recorded_before(&state, id, request_id).await?
     {
         return Err(refused(
@@ -361,15 +369,19 @@ async fn restore(
 /// A part replacement or baseline is meant for the controller connected when it
 /// is first recorded, and its record keeps that target: a retry sends it to
 /// that controller whoever is connected, so another controller refuses rather
-/// than carrying it out a second time. A restore's target is fixed with its
-/// restore record.
+/// than carrying it out a second time. None is recorded while no controller is
+/// connected, and a record kept before writes named their target is not sent
+/// again. A restore's target is fixed with its restore record.
 ///
 /// The robot's refusal of the input is a validation error; a robot that cannot
 /// be asked, does not carry the write, failed at it or answered for another is
 /// a refusal with a code the console words.
+// The handlers' parts are passed through once, and each way the robot's answer
+// can fail is its own short arm with the code the console words.
 #[allow(
     clippy::too_many_arguments,
-    reason = "the handlers' extracted parts, passed through once"
+    clippy::too_many_lines,
+    reason = "the handlers' extracted parts, passed through once; one arm per answer"
 )]
 async fn counters_write(
     state: &AppState,
@@ -411,18 +423,30 @@ async fn counters_write(
             }
         }
     }
+    // A first record names the controller the write is meant for, so one is
+    // not made while no controller is known: the same id is asked again once
+    // the robot is heard.
+    if !restore && target_of(&detail).is_none() && !write_recorded(state, request_id).await? {
+        return Err(refused(
+            "robot_counters_not_connected",
+            "the robot is not heard, so the controller the write is meant for is not known"
+                .to_owned(),
+            5,
+        ));
+    }
     let held = record_request(state, user, &ip, id, request_id, action, &detail).await?;
     if !restore {
         let Some(target) = target_of(&held) else {
             return Err(refused(
-                "robot_counters_not_connected",
-                "the robot is not heard, so the controller the write is meant for is not known"
+                "robot_counters_request_outdated",
+                "the write was recorded before writes named the controller they are meant for: ask a new one"
                     .to_owned(),
-                5,
+                0,
             ));
         };
         match &mut write {
-            CountersWrite::ReplacePart { target: t, .. } | CountersWrite::Baseline { target: t } => {
+            CountersWrite::ReplacePart { target: t, .. }
+            | CountersWrite::Baseline { target: t } => {
                 *t = target;
             }
             CountersWrite::Restore { .. } => {}
@@ -533,6 +557,20 @@ async fn record_request(
             Ok(detail.clone())
         }
     }
+}
+
+/// Whether a counters write was recorded under `request_id`.
+async fn write_recorded(state: &AppState, request_id: Uuid) -> ApiResult<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM audit_log
+                         WHERE action IN ('robot_counters.replace_part',
+                                          'robot_counters.set_baseline',
+                                          'robot_counters.restore')
+                           AND detail ->> 'request_id' = $1)",
+    )
+    .bind(request_id.to_string())
+    .fetch_one(&state.pool)
+    .await?)
 }
 
 /// The controller a write's record names as the one it is meant for; `None`

@@ -5,7 +5,7 @@
 //! the controller it is meant for, a fresh identity the restored chain goes on
 //! under, and the copy. Only the target can carry it out, so its outcome is
 //! settled by the target alone: its restored row (applied) or its refusal.
-//! Another controller's WRONG_CONTROLLER proves only that that one did not.
+//! Another controller's `WRONG_CONTROLLER` proves only that that one did not.
 //!
 //! A restored chain's rows name their restore by identity. They stay apart
 //! from the held chain (`held`) until their restore's restored row is taken
@@ -174,12 +174,14 @@ pub async fn link(pool: &PgPool, robot: Uuid) -> Result<Option<Link>, sqlx::Erro
     .bind(robot)
     .fetch_optional(pool)
     .await?;
-    Ok(row.map(|(connected, chain_id, host_id, restore_target)| Link {
-        connected,
-        chain_id,
-        host_id,
-        restore_target,
-    }))
+    Ok(
+        row.map(|(connected, chain_id, host_id, restore_target)| Link {
+            connected,
+            chain_id,
+            host_id,
+            restore_target,
+        }),
+    )
 }
 
 /// Keeps the links a fleet listed for `robots`: each robot it left out is no
@@ -233,6 +235,10 @@ pub enum AskRefusal {
     NoFirstRow,
 }
 
+/// The head row held, as a copy: its number, hash and the held chain's
+/// identity.
+type HeldCopy = (Option<i64>, Option<Vec<u8>>, Option<String>);
+
 /// Records a new restore of `robot` under `request_id`, or returns the one
 /// already recorded under it, which is sent as it was first recorded.
 ///
@@ -256,15 +262,13 @@ pub async fn ask(
         .bind(robot)
         .execute(&mut *tx)
         .await?;
-    let held: Option<(String, Option<i64>, Option<Vec<u8>>, Option<String>)> = sqlx::query_as(
-        "SELECT ($2::uuid)::text, seq, hash, chain_id FROM robot_counters
-          WHERE robot_instance_id = $1",
+    let held: Option<HeldCopy> = sqlx::query_as(
+        "SELECT seq, hash, chain_id FROM robot_counters WHERE robot_instance_id = $1",
     )
     .bind(robot)
-    .bind(request_id)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((_, Some(copy_seq), Some(copy_hash), held_identity)) = held else {
+    let Some((Some(copy_seq), Some(copy_hash), held_identity)) = held else {
         return Ok(Err(AskRefusal::NoCopy));
     };
     let link: Option<(bool, String, String, bool)> = sqlx::query_as(
@@ -351,14 +355,16 @@ pub async fn copy_row(
     .bind(&asked.copy_hash)
     .fetch_optional(pool)
     .await?;
-    Ok(row.map(|(kind, body)| probe_proto::fleet::RobotCountersRow {
-        robot_id: robot.to_string(),
-        seq: u64::try_from(asked.copy_seq).unwrap_or(0),
-        kind,
-        body,
-        hash: asked.copy_hash.clone(),
-        fleet_received_at_ms: 0,
-    }))
+    Ok(
+        row.map(|(kind, body)| probe_proto::fleet::RobotCountersRow {
+            robot_id: robot.to_string(),
+            seq: u64::try_from(asked.copy_seq).unwrap_or(0),
+            kind,
+            body,
+            hash: asked.copy_hash.clone(),
+            fleet_received_at_ms: 0,
+        }),
+    )
 }
 
 /// Records that the target refused `request_id`: the robot will not carry it
@@ -423,6 +429,12 @@ pub(super) async fn kept_apart(
 /// restore already took it over, or the chain the copy is of went on past the
 /// copy (the copy was stale, and the robot will not restore again). Any other
 /// row is kept apart until then.
+// One transaction read top to bottom: each way a restored row can end is a
+// branch that commits, and splitting them would pass the transaction around.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one transaction whose ways out are each a short branch"
+)]
 pub(super) async fn take(
     mut tx: sqlx::Transaction<'_, sqlx::Postgres>,
     robot: Uuid,
@@ -570,8 +582,12 @@ pub(super) async fn take(
             .await?;
             let reason = if takes_over {
                 Some(Mismatch::RestoresOverlapped.as_str().to_owned())
+            } else if let Some(other) = other_mismatch(&mut tx, robot).await? {
+                Some(other)
+            } else if another_restart_open(&mut tx, robot).await? {
+                Some(Mismatch::ChainRestarted.as_str().to_owned())
             } else {
-                other_mismatch(&mut tx, robot).await?
+                None
             };
             let after = if reason.is_some() {
                 Chain::Mismatch
@@ -670,18 +686,51 @@ async fn mark_overlapped(tx: &mut sqlx::PgConnection, robot: Uuid) -> Result<(),
     Ok(())
 }
 
+/// Whether the controller connected now is another one still waiting for a
+/// restore of its own: a restore ends only the restart it was meant for, so
+/// the chain still reads as restarted for that one.
+///
+/// Only the connected controller counts. A restart of a controller taken out
+/// stays open, and counting it would leave the chain restarted for good
+/// while the controller in the robot keeps the held chain; should that
+/// controller come back, its next row reads as a restart again.
+async fn another_restart_open(
+    tx: &mut sqlx::PgConnection,
+    robot: Uuid,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM robot_counter_restarts rs
+                          JOIN robot_counter_links l
+                            ON l.robot_instance_id = rs.robot_instance_id
+                           AND l.connected AND l.chain_id = rs.new_chain_id
+                         WHERE rs.robot_instance_id = $1 AND rs.ended_at IS NULL)",
+    )
+    .bind(robot)
+    .fetch_one(tx)
+    .await
+}
+
 /// Whether the chain the copy of `asked` is a row of went on past it: a row of
 /// that chain, numbered above the copy, is held.
+///
+/// A row taken into the held chain is of the copy's chain unless it carries
+/// another restore's identity: a copy sent before the held chain's identity
+/// was known is followed by rows that carry it. Rows of another restore past
+/// the copy are an overlap, not a stale copy.
 async fn went_past_copy(
     tx: &mut sqlx::PgConnection,
     robot: Uuid,
     asked: &Asked,
 ) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM robot_counter_rows
-                         WHERE robot_instance_id = $1 AND seq > $2
-                           AND verdict NOT IN ('mismatch', 'held')
-                           AND chain_id IS NOT DISTINCT FROM $3)",
+        "SELECT EXISTS (SELECT 1 FROM robot_counter_rows r
+                         WHERE r.robot_instance_id = $1 AND r.seq > $2
+                           AND r.verdict NOT IN ('mismatch', 'held')
+                           AND (r.chain_id IS NULL
+                                OR r.chain_id = $3
+                                OR NOT EXISTS (SELECT 1 FROM robot_counter_restores o
+                                                WHERE o.robot_instance_id = $1
+                                                  AND o.continue_chain_id = r.chain_id)))",
     )
     .bind(robot)
     .bind(asked.copy_seq)
@@ -715,6 +764,9 @@ async fn copy_head(
         }))
 }
 
+/// A row kept apart: its id, number, kind, body and hash.
+type ApartRow = (i64, i64, String, Vec<u8>, Vec<u8>);
+
 /// Takes the rows kept apart under `identity`, numbered past the head, into
 /// the held chain, oldest first, each checked against the row before it.
 async fn promote(
@@ -722,7 +774,7 @@ async fn promote(
     robot: Uuid,
     identity: &str,
 ) -> Result<(), sqlx::Error> {
-    let rows: Vec<(i64, i64, String, Vec<u8>, Vec<u8>)> = sqlx::query_as(
+    let rows: Vec<ApartRow> = sqlx::query_as(
         "SELECT r.id, r.seq, r.kind, r.body, r.hash FROM robot_counter_rows r
            JOIN robot_counters c ON c.robot_instance_id = r.robot_instance_id
           WHERE r.robot_instance_id = $1 AND r.chain_id = $2 AND r.verdict = 'held'
@@ -791,14 +843,17 @@ async fn promote(
     Ok(())
 }
 
+/// The head row as stored: its number, hash and values.
+type StoredValues = (
+    Option<i64>,
+    Option<Vec<u8>>,
+    sqlx::types::Json<Vec<super::CounterValue>>,
+    sqlx::types::Json<Vec<super::PartCounters>>,
+);
+
 /// The held chain's head row, as the next row is checked against it.
 async fn held_head(tx: &mut sqlx::PgConnection, robot: Uuid) -> Result<Option<Head>, sqlx::Error> {
-    let stored: Option<(
-        Option<i64>,
-        Option<Vec<u8>>,
-        sqlx::types::Json<Vec<super::CounterValue>>,
-        sqlx::types::Json<Vec<super::PartCounters>>,
-    )> = sqlx::query_as(
+    let stored: Option<StoredValues> = sqlx::query_as(
         "SELECT seq, hash, robot, parts FROM robot_counters WHERE robot_instance_id = $1",
     )
     .bind(robot)
@@ -906,7 +961,7 @@ async fn waiting(pool: &PgPool, robot: Uuid) -> Result<(bool, Option<&'static st
 /// for every applied restore made while an earlier one's outcome was unknown,
 /// each of those earlier ones found applied since.
 async fn overlap_missing(pool: &PgPool, robot: Uuid) -> Result<Vec<Missing>, sqlx::Error> {
-    let lost: Vec<(Uuid, String, i64, Vec<u8>)> = sqlx::query_as(
+    let overlapped: Vec<(Uuid, String, i64, Vec<u8>)> = sqlx::query_as(
         "SELECT DISTINCT e.request_id, e.continue_chain_id, e.copy_seq, e.copy_hash
            FROM robot_counter_restores l
            JOIN robot_counter_restores e
@@ -918,7 +973,7 @@ async fn overlap_missing(pool: &PgPool, robot: Uuid) -> Result<Vec<Missing>, sql
     .fetch_all(pool)
     .await?;
     let mut missing = Vec::new();
-    for (request_id, identity, copy_seq, copy_hash) in lost {
+    for (request_id, identity, copy_seq, copy_hash) in overlapped {
         let copy: Option<Vec<u8>> = sqlx::query_scalar(
             "SELECT body FROM robot_counter_rows
               WHERE robot_instance_id = $1 AND seq = $2 AND hash = $3
@@ -948,7 +1003,12 @@ async fn overlap_missing(pool: &PgPool, robot: Uuid) -> Result<Vec<Missing>, sql
         let replaced = rows
             .iter()
             .any(|(kind, _)| kind == KIND_PART_REPLACED || kind == KIND_BASELINE);
-        missing.extend(lacked(request_id, &values_of(&copy), &values_of(&last), replaced));
+        missing.extend(lacked(
+            request_id,
+            &values_of(&copy),
+            &values_of(&last),
+            replaced,
+        ));
     }
     Ok(missing)
 }

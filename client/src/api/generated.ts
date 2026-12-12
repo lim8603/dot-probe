@@ -1280,6 +1280,32 @@ export interface components {
             version_no: number;
         };
         /**
+         * @description One counter's count a restore's controller made that a later restore's
+         *     copy lacks, by the restore it comes from.
+         */
+        Missing: {
+            /**
+             * @description The amount is the least missing: that controller may have counted more
+             *     than the rows received show.
+             */
+            at_least: boolean;
+            item: string;
+            /** @description The part the counter is of; `null` for the robot's own. */
+            part?: string | null;
+            /**
+             * Format: uuid
+             * @description The earlier restore whose controller counted it.
+             */
+            request_id: string;
+            unit: string;
+            /**
+             * Format: double
+             * @description What that controller counted past the copy it went on from: `null`
+             *     when it cannot be told (a part replaced on that chain).
+             */
+            value?: number | null;
+        };
+        /**
          * @description Where the console reaches a solution's order simulator
          *     (`GET /solutions/{id}/order-sim-console`).
          */
@@ -2001,33 +2027,52 @@ export interface components {
              * @description Why the chain is a mismatch, while it is: `hash`, `body_unreadable`,
              *     `seq_differs`, `robot_differs`, `prev_hash`, `chain_restarted`,
              *     `decreased`, `value_invalid`, `part_changed`, `forked` (the chain went
-             *     two ways, as a cloned disk makes it) or `copy_stale` (a restore went on
+             *     two ways, as a cloned disk makes it), `copy_stale` (a restore went on
              *     from a copy the chain held went past, and the robot will not restore
-             *     again).
+             *     again) or `restores_overlapped` (two restores went on from copies that
+             *     lacked each other's counts: see `overlap_missing`).
              */
             mismatch_reason?: string | null;
+            /**
+             * @description What each overlapped restore's controller counted that the chain held
+             *     lacks, by the restore it comes from. Empty when none overlapped.
+             */
+            overlap_missing: components["schemas"]["Missing"][];
             /** @description The counters of each part fitted, as of the reported row. */
             parts: components["schemas"]["PartCounters"][];
+            /**
+             * @description Whether an earlier restore's outcome is unknown: a restore asked now
+             *     goes on from a copy that may lack what that restore's controller counted.
+             */
+            previous_restore_unknown: boolean;
             /**
              * @description `false` until a row is taken in. A robot that never reported has no
              *     counters, which is not the same as counting zero.
              */
             reported: components["schemas"]["Reported"];
             /**
-             * @description Whether the chain is a mismatch only because another controller began
-             *     its own chain: what a replaced controller looks like, waiting for its
-             *     counters to be restored. That controller is told by a chain identity
-             *     other than the held chain's, or, from a robot older than identities, by
-             *     a new row 1. `false` too when the robot could not tell the copy from
-             *     rows of its own cloned disk: neither the held chain's first row is held
-             *     nor the new controller's first row carries an identity.
+             * @description Whether a restore can be asked now: the chain is a mismatch only because
+             *     another controller began its own chain, and that controller is the one
+             *     connected now, announces it carries restores aimed at it, and is told
+             *     apart from the held chain (by the held chain's identity or first row).
              */
             restorable: boolean;
+            /**
+             * @description Why a restore cannot be asked now while the chain waits for one:
+             *     `not_connected` (the robot is not heard) or `needs_update` (its software
+             *     does not carry restores aimed at a controller). `null` otherwise.
+             */
+            restore_blocked?: string | null;
             /** @description The robot's own counters, as of the reported row. */
             robot: components["schemas"]["CounterValue"][];
             /** Format: uuid */
             robot_instance_id: string;
             serial_number: string;
+            /**
+             * Format: int64
+             * @description How many earlier restores' outcomes are unknown.
+             */
+            unknown_restores: number;
         };
         /**
          * @description Kind family: the axis that instance fields and drive options follow.
