@@ -397,15 +397,7 @@ fn counters_refusal(snapshot: &RobotSnapshot, feature: &str) -> Option<CountersR
             "the fleet does not hear the robot".to_owned(),
         )));
     }
-    let handover = &snapshot.handover;
-    let announce = handover.announce.as_ref().filter(|announce| {
-        handover
-            .report
-            .boot_id
-            .as_deref()
-            .is_none_or(|boot| boot == announce.boot_id)
-    });
-    let Some(announce) = announce else {
+    let Some(announce) = current_announce(snapshot) else {
         return Some(Err(AdapterError::NotConnected(
             "the robot has not announced the boot it is on yet".to_owned(),
         )));
@@ -415,6 +407,33 @@ fn counters_refusal(snapshot: &RobotSnapshot, feature: &str) -> Option<CountersR
             "the robot's software does not carry this command".to_owned(),
         ))
     })
+}
+
+/// The robot's announcement of the boot it is on: an earlier boot's, still
+/// held while the new one has not announced yet, names nothing of now.
+fn current_announce(snapshot: &RobotSnapshot) -> Option<&probe_fleet_interface::RobotAnnounce> {
+    let handover = &snapshot.handover;
+    handover.announce.as_ref().filter(|announce| {
+        handover
+            .report
+            .boot_id
+            .as_deref()
+            .is_none_or(|boot| boot == announce.boot_id)
+    })
+}
+
+/// The controller a robot is connected with now, as the announcement of the
+/// boot it is on names it: what a counters restore is aimed at. See ADR-091.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CountersLink {
+    pub robot: Uuid,
+    /// The identity of the chain its store keeps; empty from a robot that
+    /// does not know identities.
+    pub chain_id: String,
+    /// Its PC's hardware value; empty when it could not read one.
+    pub host_id: String,
+    /// It carries restores aimed at a controller.
+    pub restore_target: bool,
 }
 
 /// Sends a cancel to a robot's Actor, saying so when it did not get there. A
@@ -3277,6 +3296,31 @@ impl FleetRuntime {
         self.handles
             .iter()
             .map(|h| h.latest_report().snapshot)
+            .collect()
+    }
+
+    /// The controller each of `robots` is connected with now; a robot the fleet
+    /// does not hold, does not hear, or whose boot has not announced is left
+    /// out. See ADR-091.
+    #[must_use]
+    pub fn counters_links(&self, robots: &[Uuid]) -> Vec<CountersLink> {
+        use probe_fleet_interface::handover::features;
+        self.handles
+            .iter()
+            .filter(|h| robots.contains(&h.robot_id))
+            .filter_map(|h| {
+                let snapshot = h.latest_report().snapshot;
+                if snapshot.silent || !snapshot.reported {
+                    return None;
+                }
+                let announce = current_announce(&snapshot)?;
+                Some(CountersLink {
+                    robot: h.robot_id,
+                    chain_id: announce.counters_chain_id.clone(),
+                    host_id: announce.host_id.clone(),
+                    restore_target: announce.carries(features::COUNTERS_RESTORE_TARGET),
+                })
+            })
             .collect()
     }
 
