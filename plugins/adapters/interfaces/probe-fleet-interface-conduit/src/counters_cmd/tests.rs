@@ -4,7 +4,7 @@ use probe_fleet_interface::{Capabilities, FleetInterfacePort};
 
 use super::*;
 use crate::test_broker;
-use crate::{ConduitAdapter, ConduitRobotServer, MqttConduitAdapter, MqttConduitRobot};
+use crate::{MqttConduitAdapter, MqttConduitRobot};
 
 fn row(seq: u64) -> pb::CounterChainRow {
     pb::CounterChainRow {
@@ -313,34 +313,11 @@ fn exercise_unsupported(adapter: &mut dyn FleetInterfacePort) {
     );
 }
 
-fn grpc_adapter(
-    robot: ConduitRobotServer,
-    robot_id: Uuid,
-) -> (tokio::runtime::Runtime, ConduitAdapter) {
-    let boot = tokio::runtime::Runtime::new().unwrap();
-    let addr = boot.block_on(async { robot.serve("127.0.0.1:0".parse().unwrap()).await.unwrap() });
-    let adapter =
-        ConduitAdapter::connect(format!("http://{addr}"), robot_id, Capabilities::new()).unwrap();
-    (boot, adapter)
-}
-
 fn mqtt_robot(robot: MqttConduitRobot, port: u16) -> tokio::runtime::Runtime {
     let boot = tokio::runtime::Runtime::new().unwrap();
     boot.block_on(robot.serve("127.0.0.1".to_owned(), port))
         .unwrap();
     boot
-}
-
-#[test]
-fn chain_requests_round_trip_over_grpc() {
-    let robot_id = Uuid::new_v4();
-    let (_boot, mut adapter) = grpc_adapter(
-        ConduitRobotServer::new(robot_id).with_counters_chain(chain(5)),
-        robot_id,
-    );
-    exercise(&mut adapter);
-    let (_boot, mut adapter) = grpc_adapter(ConduitRobotServer::new(robot_id), robot_id);
-    exercise_unsupported(&mut adapter);
 }
 
 #[test]

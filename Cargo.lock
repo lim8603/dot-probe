@@ -3008,8 +3008,6 @@ dependencies = [
  "rustls 0.23.46",
  "serde_json",
  "tokio",
- "tokio-stream",
- "tonic",
  "tonic-build",
  "uuid",
 ]
@@ -5010,7 +5008,6 @@ dependencies = [
  "futures-core",
  "pin-project-lite",
  "tokio",
- "tokio-util",
 ]
 
 [[package]]
