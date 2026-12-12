@@ -100,32 +100,6 @@ describe('intakeView', () => {
     expect(held.headline).toBe('refused');
   });
 
-  it('does not confirm an item met on a frame from before the fleet listed what it did not judge', () => {
-    const old = (refused: string[], missing: string[]) =>
-      intakeView({ refused, missing_capabilities: missing, contract_version: 7 } as unknown as Parameters<
-        typeof intakeView
-      >[0]);
-    const clear = old([], []);
-    expect(clear.headline).toBe('unconfirmed');
-    expect(clear.unconfirmed).toBe('oldFleet');
-    // The robot's own state is always judged; every other item may have been skipped unsaid.
-    expect(rowOf(clear, 'robot').state).toBe('met');
-    for (const item of ['contract', 'layout', 'clock', 'payload', 'capabilities']) {
-      expect(rowOf(clear, item).state, item).toBe('unconfirmed');
-    }
-    expect(clear.nothingJudged).toBe(false);
-    // A finding still stands on its row, and a refusal or missing capability still leads the header.
-    const held = old(['layout_mismatch'], ['lift']);
-    expect(held.headline).toBe('refused');
-    expect(rowOf(held, 'layout').state).toBe('unmet');
-    expect(rowOf(held, 'capabilities').state).toBe('unmet');
-    expect(rowOf(held, 'clock').state).toBe('unconfirmed');
-    expect(old([], ['lift']).headline).toBe('partial');
-    // An empty list on a newer frame is a judgement of every item.
-    const judged = intakeView({ refused: [], missing_capabilities: [], not_judged: [], contract_version: 7 });
-    expect(judged.unconfirmed).toBeNull();
-  });
-
   it('keeps the robot in work when only fitted capabilities are missing, naming them', () => {
     const view = intakeView({
       refused: [],
@@ -177,9 +151,8 @@ describe('intake words', () => {
         'intake.unknownReason',
         'intake.capabilitiesMissing',
         'intake.nothingJudged',
-        'intake.unconfirmedWhy.oldFleet',
         'intake.unconfirmedWhy.unknownReason',
-        ...['met', 'refused', 'partial', 'unjudged', 'unconfirmed'].map((h) => `intake.headline.${h}`),
+        ...['met', 'refused', 'partial', 'unjudged'].map((h) => `intake.headline.${h}`),
         ...['contract', 'layout', 'clock', 'payload', 'capabilities'].map((item) => `intake.notJudgedWhy.${item}`),
         ...['met', 'unmet', 'notJudged', 'unconfirmed'].map((s) => `intake.state.${s}`),
         ...INTAKE_ITEMS.map((item) => `intake.item.${item}`),

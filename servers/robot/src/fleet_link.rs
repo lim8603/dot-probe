@@ -668,6 +668,8 @@ impl Link {
             // What the software answers for depends on what the process keeps,
             // which the link does not hold: the seat that announces adds it.
             software_features: Vec::new(),
+            counters_chain_id: String::new(),
+            host_id: String::new(),
         })
     }
 
@@ -1882,20 +1884,13 @@ impl Link {
         });
     }
 
-    /// The first `count` refused system resets went out on a state frame. Returns
-    /// them, for [`system_reset_refusals_again`](Self::system_reset_refusals_again)
-    /// should the link turn out to have dropped that frame.
-    pub fn system_reset_refusals_sent(&mut self, count: usize) -> Vec<SystemResetRefusal> {
+    /// The first `count` refused system resets went out on a state frame, and are
+    /// not named again. A frame lost with the link loses only the fleet's note of
+    /// the refusal: the person at the panel saw it refused there, and the robot
+    /// logs it.
+    pub fn system_reset_refusals_sent(&mut self, count: usize) {
         self.reset_refusals
-            .drain(..count.min(self.reset_refusals.len()))
-            .collect()
-    }
-
-    /// Carries `refusals` on the next state frame again, ahead of those refused
-    /// since: the frames that took them may have been lost with the link. The
-    /// fleet notes each once by its boot and number, however often it is named.
-    pub fn system_reset_refusals_again(&mut self, refusals: Vec<SystemResetRefusal>) {
-        self.reset_refusals.splice(..0, refusals);
+            .drain(..count.min(self.reset_refusals.len()));
     }
 
     /// Take `run` drives a new piece of its route, `path` by the runtime's id, its

@@ -205,6 +205,18 @@ pub struct RobotAnnounce {
     /// version it does not know. See ADR-091.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub software_features: Vec<String>,
+    /// The identity of the chain the robot's counters store goes on, lowercase
+    /// and hyphenated: what a command that writes names as its target
+    /// ([`CountersTarget::chain_id`](crate::CountersTarget::chain_id)). Read from
+    /// this connection's announcement, it says which controller is connected now.
+    /// Empty from a robot that keeps no report chain. See ADR-091.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub counters_chain_id: String,
+    /// The value the robot's computer reads from its hardware rather than its
+    /// disk, lowercase and hyphenated ([`CountersTarget::host_id`](crate::CountersTarget::host_id));
+    /// empty when it read none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub host_id: String,
 }
 
 /// The names a robot announces in [`RobotAnnounce::software_features`].
@@ -215,8 +227,10 @@ pub mod features {
     pub const COUNTERS_REPLACE_PART: &str = "counters.replace_part";
     /// It answers [`CountersCommand::SetBaseline`](crate::CountersCommand::SetBaseline).
     pub const COUNTERS_SET_BASELINE: &str = "counters.set_baseline";
-    /// It answers [`CountersCommand::Restore`](crate::CountersCommand::Restore).
-    pub const COUNTERS_RESTORE: &str = "counters.restore";
+    /// It answers [`CountersCommand::Restore`](crate::CountersCommand::Restore),
+    /// checking the target it names. A robot that carried a restore naming none
+    /// announced another name, so it is never sent one.
+    pub const COUNTERS_RESTORE_TARGET: &str = "counters.restore_target";
 }
 
 impl RobotAnnounce {

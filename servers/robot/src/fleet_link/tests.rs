@@ -2973,25 +2973,17 @@ fn a_refused_system_reset_rides_the_next_frame_out_once_and_no_boot_after() {
         1,
         "until one goes out"
     );
-    let sent = link.system_reset_refusals_sent(frame.system_reset_refusals.len());
+    link.system_reset_refusals_sent(frame.system_reset_refusals.len());
     assert!(state(&link).system_reset_refusals.is_empty());
 
-    // The link found down after that frame went out: it is carried again, ahead
-    // of one refused since.
+    // The next refusal is numbered after the last.
     link.refused_system_reset(Refused::NoAgent);
-    link.system_reset_refusals_again(sent);
-    let again: Vec<_> = state(&link)
+    let next: Vec<_> = state(&link)
         .system_reset_refusals
         .into_iter()
         .map(|refusal| (refusal.seq, refusal.reason()))
         .collect();
-    assert_eq!(
-        again,
-        [
-            (1, pb::SystemResetRefusalReason::Moving),
-            (2, pb::SystemResetRefusalReason::NoAgent)
-        ]
-    );
+    assert_eq!(next, [(2, pb::SystemResetRefusalReason::NoAgent)]);
 
     let kept = link.kept();
     assert!(kept.system_reset_refusals.is_empty() && !kept.ending_for_system_reset);

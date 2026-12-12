@@ -4,7 +4,7 @@ import type { FleetRunStatus } from './fleetRunApi';
 import { liveAlarmCount, otherLiveAlarmTotal, statusAlarmCount } from './liveAlarms';
 
 describe('statusAlarmCount', () => {
-  const status = (active: number, byGrade?: Record<string, number>): FleetRunStatus =>
+  const status = (active: number, byGrade: Record<string, number>): FleetRunStatus =>
     ({ active_alarms: active, active_alarms_by_grade: byGrade }) as FleetRunStatus;
   const grades = { Caution: 1, Warning: 4, Danger: 0, Emergency: 2, Critical: 1 };
 
@@ -14,11 +14,6 @@ describe('statusAlarmCount', () => {
 
   it('leaves out only the grade the console calls a warning', () => {
     expect(statusAlarmCount(status(8, grades), true)).toBe(4);
-  });
-
-  it('counts a fleet without per-grade counts whole rather than undercount it', () => {
-    expect(statusAlarmCount(status(5), true)).toBe(5);
-    expect(statusAlarmCount(status(5, {}), true)).toBe(5);
   });
 });
 

@@ -4,7 +4,7 @@ use probe_fleet_interface::{Capabilities, FleetInterfacePort};
 
 use super::*;
 use crate::test_broker;
-use crate::{ConduitAdapter, ConduitRobotServer, MqttConduitAdapter, MqttConduitRobot};
+use crate::{MqttConduitAdapter, MqttConduitRobot};
 
 fn row(seq: u64) -> pb::CounterChainRow {
     pb::CounterChainRow {
@@ -26,22 +26,35 @@ fn seqs(answer: &CountersAnswer) -> (Vec<u64>, bool) {
     }
 }
 
+fn target() -> CountersTarget {
+    CountersTarget {
+        chain_id: "7d1c0e2a-5b4f-4c3d-9e8f-1a2b3c4d5e6f".to_owned(),
+        host_id: "4c4c4544-0042-3510-8051-b4c04f4e3332".to_owned(),
+    }
+}
+
 #[test]
 fn a_command_survives_the_wire() {
     let commands = [
         CountersCommand::ChainAfter { seq: 41, limit: 7 },
         CountersCommand::ReplacePart {
             request_id: "r-1".to_owned(),
+            target: target(),
             name: "brake".to_owned(),
             serial: Some("B2".to_owned()),
         },
         CountersCommand::ReplacePart {
             request_id: "r-1".to_owned(),
+            target: CountersTarget {
+                host_id: String::new(),
+                ..target()
+            },
             name: "brake".to_owned(),
             serial: None,
         },
         CountersCommand::Restore {
             request_id: "r-1".to_owned(),
+            target: target(),
             // The robot a restore is read for: the command names none.
             head: RobotCounters {
                 robot_id: Uuid::nil(),
@@ -51,10 +64,12 @@ fn a_command_survives_the_wire() {
                 hash: vec![4; 32],
             },
             first_hash: Some(vec![1; 32]),
-            chain_id: "0b5e6f7a-1c2d-4e3f-8a9b-0c1d2e3f4a5b".to_owned(),
+            copy_chain_id: "0b5e6f7a-1c2d-4e3f-8a9b-0c1d2e3f4a5b".to_owned(),
+            continue_chain_id: "2f3e4d5c-6b7a-4988-a7b6-c5d4e3f2a1b0".to_owned(),
         },
         CountersCommand::SetBaseline {
             request_id: "r-1".to_owned(),
+            target: target(),
         },
     ];
     for command in commands {
@@ -65,6 +80,97 @@ fn a_command_survives_the_wire() {
     }
 }
 
+/// The robots before restores named their target, as their build decoded a
+/// counters command: the restore they carried out under tag 5 and no target.
+#[derive(Clone, PartialEq, prost::Message)]
+struct UntargetedCountersCommand {
+    #[prost(string, tag = "1")]
+    request_id: String,
+    #[prost(oneof = "UntargetedCommand", tags = "2, 3, 4, 5")]
+    command: Option<UntargetedCommand>,
+}
+
+#[derive(Clone, PartialEq, prost::Oneof)]
+enum UntargetedCommand {
+    #[prost(message, tag = "2")]
+    ChainAfter(pb::ChainAfter),
+    #[prost(message, tag = "3")]
+    ReplacePart(pb::ReplacePart),
+    #[prost(message, tag = "4")]
+    SetBaseline(pb::SetBaseline),
+    #[prost(bytes, tag = "5")]
+    Restore(Vec<u8>),
+}
+
+/// A robot built before restores named their target finds no command it knows in
+/// a restore that names one, and answers it as unsupported: it cannot add the copy
+/// without checking whose store it is.
+#[test]
+fn a_robot_that_knows_no_target_finds_no_command_in_a_targeted_restore() {
+    let restore = counters_command_to_pb(
+        "r-1",
+        &CountersCommand::Restore {
+            request_id: "r-1".to_owned(),
+            target: target(),
+            head: RobotCounters {
+                robot_id: Uuid::nil(),
+                seq: 40,
+                kind: CounterRowKind::Report,
+                body: b"body 40".to_vec(),
+                hash: vec![4; 32],
+            },
+            first_hash: Some(vec![1; 32]),
+            copy_chain_id: String::new(),
+            continue_chain_id: "2f3e4d5c-6b7a-4988-a7b6-c5d4e3f2a1b0".to_owned(),
+        },
+    );
+    let old = UntargetedCountersCommand::decode(restore.encode_to_vec().as_slice()).unwrap();
+    assert_eq!(old.request_id, "r-1");
+    assert_eq!(
+        old.command, None,
+        "the targeted restore is no command it knows"
+    );
+
+    // What that build answers to a command it finds none in.
+    let as_old_build_reads = pb::CountersCommand {
+        request_id: old.request_id,
+        ..Default::default()
+    };
+    let reply = answer_from_rows(&as_old_build_reads, Some(&chain(3)));
+    assert_eq!(reply.outcome(), pb::CountersOutcome::Unsupported);
+}
+
+/// A refusal for another controller reads with the refusing controller's chain and
+/// hardware value, and an older reader takes the outcome it does not know as a
+/// failure.
+#[test]
+fn a_wrong_controller_reply_names_the_refusing_controller() {
+    let robot = Uuid::new_v4();
+    let reply = wrong_controller_reply(
+        "r".to_owned(),
+        "for another controller",
+        "c-own".to_owned(),
+        "h-own".to_owned(),
+    );
+    let wire = pb::CountersReply::decode(reply.encode_to_vec().as_slice()).unwrap();
+    assert_eq!(
+        counters_answer_from_pb(robot, &wire),
+        CountersAnswer::WrongController {
+            reason: "for another controller".to_owned(),
+            chain_id: "c-own".to_owned(),
+            host_id: "h-own".to_owned(),
+        }
+    );
+    let unknown = pb::CountersReply {
+        outcome: 99,
+        ..wire
+    };
+    assert!(matches!(
+        counters_answer_from_pb(robot, &unknown),
+        CountersAnswer::Failed(_)
+    ));
+}
+
 /// A stand-in robot keeps its chain in memory and writes no rows to it, so it
 /// answers a command that writes as unsupported.
 #[test]
@@ -73,6 +179,7 @@ fn a_stand_in_robot_does_not_carry_commands_that_write() {
         "r-3",
         &CountersCommand::SetBaseline {
             request_id: "r-3".to_owned(),
+            target: target(),
         },
     );
     let reply = answer_from_rows(&baseline, Some(&chain(3)));
@@ -85,7 +192,7 @@ fn a_stand_in_robot_does_not_carry_commands_that_write() {
 fn a_command_this_build_does_not_know_reads_as_none() {
     let unknown = pb::CountersCommand {
         request_id: "r-2".to_owned(),
-        command: None,
+        ..Default::default()
     };
     assert_eq!(counters_command_from_pb(&unknown), None);
     let reply = answer_from_rows(&unknown, Some(&chain(3)));
@@ -206,34 +313,11 @@ fn exercise_unsupported(adapter: &mut dyn FleetInterfacePort) {
     );
 }
 
-fn grpc_adapter(
-    robot: ConduitRobotServer,
-    robot_id: Uuid,
-) -> (tokio::runtime::Runtime, ConduitAdapter) {
-    let boot = tokio::runtime::Runtime::new().unwrap();
-    let addr = boot.block_on(async { robot.serve("127.0.0.1:0".parse().unwrap()).await.unwrap() });
-    let adapter =
-        ConduitAdapter::connect(format!("http://{addr}"), robot_id, Capabilities::new()).unwrap();
-    (boot, adapter)
-}
-
 fn mqtt_robot(robot: MqttConduitRobot, port: u16) -> tokio::runtime::Runtime {
     let boot = tokio::runtime::Runtime::new().unwrap();
     boot.block_on(robot.serve("127.0.0.1".to_owned(), port))
         .unwrap();
     boot
-}
-
-#[test]
-fn chain_requests_round_trip_over_grpc() {
-    let robot_id = Uuid::new_v4();
-    let (_boot, mut adapter) = grpc_adapter(
-        ConduitRobotServer::new(robot_id).with_counters_chain(chain(5)),
-        robot_id,
-    );
-    exercise(&mut adapter);
-    let (_boot, mut adapter) = grpc_adapter(ConduitRobotServer::new(robot_id), robot_id);
-    exercise_unsupported(&mut adapter);
 }
 
 #[test]

@@ -12,43 +12,35 @@ package conduit;
 // full-fidelity execution state VDA5050's projection drops (ADR-051 §D2).
 // That fidelity is what lets the fleet recover in-flight work from the robot's
 // report after a restart, with no store.
-service Conduit {
-  // Fleet -> Robot: assign a task within its mission.
-  rpc Dispatch(DispatchRequest) returns (DispatchAck);
-
-  // Robot -> Fleet: the robot's live execution state, sent on every change and
-  // again at least once a second while nothing changes (the MQTT state topic
-  // likewise). The fleet tells a lost robot from an idle one by this beat: a
-  // robot silent past the fleet's offline threshold reads as offline.
-  rpc StreamState(StateSubscribe) returns (stream RobotState);
-
-  // Fleet -> Robot: intervene mid-task (cancel, emergency stop, pause, resume).
-  // The reply says whether the robot took the interrupt, not how it ended: a task
-  // the interrupt ends arrives on StreamTaskEvents, the hold on RobotState.paused.
-  rpc Interrupt(InterruptRequest) returns (InterruptAck);
-
-  // Robot -> Fleet: tasks that ended without completing. Completion rides the
-  // state stream (`completed_tasks`); an ending is an event, not state, so it is
-  // not re-announced on reconnect.
-  rpc StreamTaskEvents(StateSubscribe) returns (stream TaskFailed);
-
-  // The handover (ADR-088). The robot announces itself on every connection and
-  // after every boot; the fleet answers with the handover for that boot (Init)
-  // and keeps the robot current with one scope at a time (Sync). Over MQTT only
-  // the announcement is retained: init and sync are not, and the fleet answers
-  // every announcement with the whole handover, so a robot that comes back gets
-  // the latest one. Over gRPC the fleet dials the robot, so the robot streams its
-  // announcements and the fleet calls Init and Sync.
-  rpc StreamAnnounce(StateSubscribe) returns (stream RobotAnnounce);
-  rpc Init(InitRobot) returns (HandoverAck);
-  rpc Sync(SyncRobot) returns (HandoverAck);
-
-  // Fleet -> Robot: a command on the robot's lifetime counters (ADR-091). Sent
-  // only to a robot that names the command in RobotAnnounce.software_features.
-  // Over MQTT the command goes on the `counters_cmd` leaf and the reply comes on
-  // `counters_reply`, neither retained, correlated by `request_id`.
-  rpc Counters(CountersCommand) returns (CountersReply);
-}
+//
+// The messages ride MQTT, one prost-encoded message per publish, on per-robot
+// topics `/tenants/{robot}/conduit/<leaf>` (ADR-052 §D6, ADR-053):
+//
+// - cmd (Fleet -> Robot): DispatchRequest, a task within its mission. The
+//   robot answers on ack with a DispatchAck, correlated by task_id.
+// - state (Robot -> Fleet, retained): RobotState, sent on every change and
+//   again at least once a second while nothing changes. The fleet tells a lost
+//   robot from an idle one by this beat: a robot silent past the fleet's
+//   offline threshold reads as offline.
+// - interrupt (Fleet -> Robot): InterruptRequest, to intervene mid-task. The
+//   reply on interrupt_ack says whether the robot took the interrupt, not how
+//   it ended: a task the interrupt ends arrives on event, the hold on
+//   RobotState.paused.
+// - event (Robot -> Fleet): TaskFailed, a task that ended without completing.
+//   Completion rides state (`completed_tasks`); an ending is an event, not
+//   state, so it is not re-announced on reconnect.
+// - announce (Robot -> Fleet, retained), init and sync (Fleet -> Robot): the
+//   handover (ADR-088). The robot announces itself on every connection and
+//   after every boot; the fleet answers with the handover for that boot
+//   (InitRobot) and keeps the robot current with one scope at a time
+//   (SyncRobot). Init and sync are not retained: the fleet answers every
+//   announcement with the whole handover, so a robot that comes back gets the
+//   latest one.
+// - counters (Robot -> Fleet, retained): RobotCounters, the newest row of the
+//   robot's lifetime counters (ADR-091). counters_cmd (Fleet -> Robot) carries
+//   a CountersCommand, sent only to a robot that names the command in
+//   RobotAnnounce.software_features; the reply comes on counters_reply,
+//   correlated by request_id. Neither is retained.
 
 message DispatchRequest {
   string task_id = 1;              // uuid
@@ -261,11 +253,7 @@ message DispatchAck {
   // handover of this boot yet (ADR-088); "layout_mismatch": see
   // DispatchRequest.layout.
   string reason = 2;
-  string task_id = 3;         // uuid — the dispatch this acks; correlates a reply over MQTT's pub/sub (gRPC needs no correlation, its reply is synchronous)
-}
-
-message StateSubscribe {
-  string robot_id = 1;        // uuid
+  string task_id = 3;         // uuid — the dispatch this acks; correlates the reply over MQTT's pub/sub
 }
 
 message RobotState {
@@ -626,8 +614,20 @@ message RobotAnnounce {
   // an older robot is never sent a command it would not answer. Named so far:
   // "counters.chain_after" (CountersCommand.chain_after), "counters.replace_part"
   // (CountersCommand.replace_part), "counters.set_baseline"
-  // (CountersCommand.set_baseline), "counters.restore" (CountersCommand.restore).
+  // (CountersCommand.set_baseline), "counters.restore_target"
+  // (CountersCommand.restore_to).
   repeated string software_features = 10;
+  // The identity of the chain the robot's counters store goes on, as its next row
+  // will carry it: what a command that writes names as its target
+  // (CountersCommand.for_chain_id). Empty from a robot that keeps no report chain.
+  // See ADR-091.
+  string counters_chain_id = 11;
+  // The value the robot's computer reads from its hardware, not its disk (the
+  // SMBIOS system UUID), lowercase and hyphenated: a disk moved to another
+  // computer does not take it along. Empty when it cannot be read or the firmware
+  // gives none (all zeros or all ones). What a command that writes names as its
+  // target (CountersCommand.for_host_id). See ADR-091.
+  string host_id = 12;
 }
 
 // A robot's hardware ceiling, axis by axis, in whole thousandths of each axis's
@@ -806,11 +806,6 @@ message LayoutSync {
   BundleNotice next = 2;
 }
 
-message HandoverAck {
-  bool accepted = 1;
-  string reason = 2;  // set when accepted = false
-}
-
 enum LoadSense {
   LOAD_SENSE_UNKNOWN = 0;  // not reported
   LOAD_SENSE_PRESENT = 1;  // a payload on board
@@ -850,9 +845,8 @@ enum AlarmCategory {
 }
 
 message InterruptRequest {
-  // uuid, fresh per interrupt — correlates the reply over MQTT's pub/sub (gRPC
-  // replies synchronously). Only a cancel, a release and a speed cap name a task,
-  // so the task id cannot.
+  // uuid, fresh per interrupt — correlates the reply over MQTT's pub/sub. Only a
+  // cancel, a release and a speed cap name a task, so the task id cannot.
   string request_id = 1;
   InterruptKind kind = 2;
   // uuid — the task to cancel, release or cap; empty for the other kinds
@@ -1031,14 +1025,17 @@ message CountersBody {
   int64 taken_ms = 4;   // the robot's wall clock when the values were taken, Unix ms; a record only
   repeated CounterValue robot = 5;
   repeated PartCounters parts = 6;
-  // PART_REPLACED and BASELINE rows: the request id of the command that wrote the
-  // row, so a reader can pair it with who asked. Empty on a REPORT row.
+  // PART_REPLACED, BASELINE and RESTORED rows: the request id of the command that
+  // wrote the row, so a reader can pair it with who asked. Empty on a REPORT row.
   string request_id = 7;
   // The chain this row belongs to: a random UUID, lowercase and hyphenated, the
-  // store picks when the chain starts; a restored row and the rows after it carry
-  // the copy's. Empty from a build that does not know it: the chain is then told
-  // by number and hash alone. See ADR-091.
+  // store picks when it opens; a restored row and the rows after it carry the one
+  // the restore named to go on with. Empty from a build that does not know it:
+  // the chain is then told by number and hash alone. See ADR-091.
   string chain_id = 8;
+  // The hardware value of the computer that wrote the row (RobotAnnounce.host_id),
+  // empty when it read none: shown, never checked by a reader.
+  string host_id = 9;
 }
 
 // One counter, as the robot names it, with its unit and what produced it (a
@@ -1068,8 +1065,20 @@ message CountersCommand {
     ChainAfter chain_after = 2;
     ReplacePart replace_part = 3;
     SetBaseline set_baseline = 4;
-    RestoreCounters restore = 5;
+    RestoreCountersTo restore_to = 6;
   }
+  // A restore that named no target: a robot that knew it carried it out on
+  // whichever store got it.
+  reserved 5;
+  reserved "restore";
+  // The controller a command that writes is for: the chain its store goes on and
+  // its hardware value, as its RobotAnnounce names them. The robot compares both
+  // with its own, an empty value as a value: a request id it has not carried out
+  // that names another, or no chain, is answered WRONG_CONTROLLER and nothing is
+  // written. A request id it carried out is answered from that first, as its
+  // chain may have moved on since. CHAIN_AFTER reads and names none. See ADR-091.
+  string for_chain_id = 7;
+  string for_host_id = 8;
 }
 
 // A part was replaced: the one fitted under `name` keeps what it counted, and the
@@ -1084,21 +1093,28 @@ message ReplacePart {
 // Carried out once per request id, as ReplacePart is.
 message SetBaseline {}
 
-// The robot's counters as kept elsewhere before this controller, given to a store
-// whose own chain is only its own start: the copy's values are added to what the
-// store counted, and the chain goes on from the copy's row. Carried out once per
-// request id; refused for a copy of the store's own chain. See ADR-091.
-message RestoreCounters {
+// The robot's counters as kept elsewhere before this controller, given to the
+// store CountersCommand.for_chain_id and for_host_id name, when its own chain is
+// only its own start: the copy's values are added to what the store counted, and
+// the chain goes on from the copy's row. Carried out once per request id; refused
+// for a copy of the store's own chain. See ADR-091.
+message RestoreCountersTo {
   // The last row the Solution holds of the robot's chain before this controller,
   // as it keeps it: the body and hash as they came.
   CounterChainRow head = 1;
   // The hash of that chain's row 1, when the Solution holds it: a store whose own
   // row 1 has it is a copy of that chain, not a fresh start.
   optional bytes first_hash = 2;
-  // The identity of the chain the copy is a row of, as the Solution knows it:
-  // the restored row and the rows after it carry it. Empty when the Solution
-  // knows none; the robot then takes the copy body's. See ADR-091.
-  string chain_id = 3;
+  // The identity the restored row and the rows after it carry, a UUID the
+  // Solution picks for this request: a row of it is a row of this restore. Never
+  // empty.
+  string continue_chain_id = 3;
+  // The identity of the chain the copy is a row of, as the Solution knows it,
+  // even for a row whose body was written before rows carried one. With
+  // `first_hash` it tells a store that is a copy of that chain from a fresh
+  // start. Empty when the Solution knows none; the robot then takes the copy
+  // body's, and refuses a copy whose body names another.
+  string copy_chain_id = 4;
 }
 
 // The report chain's rows after `seq`, oldest first, so a reader can fill a gap
@@ -1120,6 +1136,10 @@ message CountersReply {
   // CHAIN_AFTER: rows after the last one remain, held back to keep the reply
   // small; ask again after the last one.
   bool more = 5;
+  // WRONG_CONTROLLER: the refusing controller's own chain id and hardware value,
+  // as its RobotAnnounce names them.
+  string chain_id = 6;
+  string host_id = 7;
 }
 
 enum CountersOutcome {
@@ -1134,4 +1154,8 @@ enum CountersOutcome {
   // a part the robot does not count, or the serial of the part already fitted.
   // A reader that does not know this value reads it as FAILED.
   COUNTERS_OUTCOME_REFUSED = 4;
+  // The command is for another controller than the one that got it: its target
+  // names another chain or hardware value, or none. Nothing was written; the
+  // reply names the refusing controller (CountersReply.chain_id, host_id).
+  COUNTERS_OUTCOME_WRONG_CONTROLLER = 5;
 }

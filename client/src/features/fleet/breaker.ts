@@ -2,7 +2,7 @@ import { FleetRequestError, fleetRequest } from './fleetRest';
 import type { AlarmLive } from './fleetTypes';
 
 /** Alarm the fleet raises while it gives a robot no work for failing too many times in a row. */
-export const BREAKER_TRIPPED_CODE = 'robot_circuit_breaker_tripped';
+const BREAKER_TRIPPED_CODE = 'robot_circuit_breaker_tripped';
 
 /** Whether the robot's breaker is tripped, as the fleet's standing alarm says. */
 export function breakerTripped(alarms: readonly AlarmLive[], robotId: string): boolean {

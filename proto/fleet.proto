@@ -98,7 +98,11 @@ service FleetService {
   // adds to what its new store counted and goes on from with a `restored`
   // row. The robot takes it only into a chain that is its new store's own
   // fresh start and not of the copy's line, once per `request_id`; otherwise
-  // it refuses. Relayed and answered as ReplaceRobotPart is.
+  // it refuses. A restore names the controller it is meant for, and any other
+  // answers WRONG_CONTROLLER without carrying it out. The fleet relays it only
+  // to a robot whose announce carries `counters.restore_target`, so a robot
+  // that would ignore the target never gets it. Relayed and answered as
+  // ReplaceRobotPart is.
   rpc RestoreRobotCounters(RestoreRobotCountersRequest)
       returns (RobotCountersWriteResponse);
 }
@@ -116,6 +120,32 @@ message ListRobotCountersRequest {
 message ListRobotCountersResponse {
   probe.common.MessageEnvelope envelope = 1;
   repeated RobotCountersRow rows = 2;
+  // The controller each robot asked for is connected with now, as its
+  // announce on this connection names it: what a restore is aimed at. A robot
+  // the fleet does not hear, or that has not announced the boot it is on, is
+  // left out. See ADR-091.
+  repeated RobotCountersLink links = 3;
+}
+
+// The controller a robot is connected with now, by its announce.
+message RobotCountersLink {
+  string robot_id = 1;
+  // The identity of the chain its store keeps; empty from a robot that does
+  // not know identities.
+  string chain_id = 2;
+  // Its PC's hardware value, lowercase hyphenated UUID text; empty when the
+  // robot could not read one.
+  string host_id = 3;
+  // It carries restores aimed at a controller (`counters.restore_target`).
+  bool restore_target = 4;
+}
+
+// The controller a counters write is meant for: the robot refuses it
+// WRONG_CONTROLLER unless both match its own, an empty value counting as a
+// value. See ADR-091.
+message RobotCountersTarget {
+  string chain_id = 1;
+  string host_id = 2;
 }
 
 // One robot's newest chain row, as the robot sent it.
@@ -160,6 +190,10 @@ enum RobotCountersOutcome {
   // will not change that: a part it does not count, or the serial of the part
   // already fitted. The reason says what.
   ROBOT_COUNTERS_OUTCOME_REFUSED = 5;
+  // The write is meant for another controller than the one that answered:
+  // not carried out. Proves only that the target is not the controller
+  // connected when it answered.
+  ROBOT_COUNTERS_OUTCOME_WRONG_CONTROLLER = 6;
 }
 
 message RobotCountersAfterResponse {
@@ -186,6 +220,8 @@ message ReplaceRobotPartRequest {
   string part = 4;
   // The new part's serial, when people know it.
   optional string serial = 5;
+  // The controller it is meant for. Required.
+  RobotCountersTarget target = 6;
 }
 
 message SetRobotBaselineRequest {
@@ -193,6 +229,7 @@ message SetRobotBaselineRequest {
   // As in ReplaceRobotPartRequest.
   string robot_id = 2;
   string request_id = 3;
+  RobotCountersTarget target = 4;
 }
 
 message RestoreRobotCountersRequest {
@@ -206,10 +243,18 @@ message RestoreRobotCountersRequest {
   // The hash of that chain's first row, when Solution holds it: the robot
   // refuses a copy of its own line with it.
   optional bytes first_hash = 5;
-  // The identity of the chain the copy is a row of, as Solution knows it: the
-  // restored row and the rows after it carry it. Empty when Solution knows
-  // none; the robot then takes the copy body's.
-  string chain_id = 6;
+  reserved 6;
+  reserved "chain_id";
+  // The identity the restored row and the rows after it carry: Solution picks
+  // a fresh one for each restore request, the same on its retries, so a row
+  // names the restore it comes from. Required.
+  string continue_chain_id = 7;
+  // The controller the restore is meant for. Required.
+  RobotCountersTarget target = 8;
+  // The identity of the chain the copy is a row of, as Solution knows it even
+  // when the copy's body carries none: the robot refuses a copy of its own
+  // chain's line by it and `first_hash`. Empty when Solution knows none.
+  string copy_chain_id = 9;
 }
 
 message RobotCountersWriteResponse {
@@ -222,6 +267,10 @@ message RobotCountersWriteResponse {
   // then the replacement. The fleet keeps none of them, so
   // `fleet_received_at_ms` is 0.
   repeated RobotCountersRow rows = 4;
+  // WRONG_CONTROLLER: the controller that answered, by its chain identity and
+  // hardware value, for people and logs.
+  string answered_chain_id = 5;
+  string answered_host_id = 6;
 }
 
 // The body of a counters chain row. It must stay wire-identical to the
@@ -234,14 +283,17 @@ message CountersBody {
   int64 taken_ms = 4;   // the robot's wall clock when the values were taken, Unix ms
   repeated CounterValue robot = 5;
   repeated PartCounters parts = 6;
-  // The asker's id of the command that made the row: a part replacement or a
-  // baseline. Empty on a report.
+  // The asker's id of the command that made the row: a part replacement, a
+  // baseline or a restore. Empty on a report.
   string request_id = 7;
-  // The chain this row belongs to: a UUID the robot's store picks when the
-  // chain starts; a restored row and the rows after it carry the copy's. Empty
-  // from a robot that does not know it: the row is then told by number and
-  // hash alone. See ADR-091.
+  // The chain this row belongs to: a UUID the robot's store picks when it
+  // opens; a restored row and the rows after it carry the one the restore
+  // named. Empty from a robot that does not know it: the row is then told by
+  // number and hash alone. See ADR-091.
   string chain_id = 8;
+  // The hardware value of the PC that wrote the row, lowercase hyphenated
+  // UUID text; empty when it could not read one.
+  string host_id = 9;
 }
 
 // Wire-identical to `conduit.CounterValue`.

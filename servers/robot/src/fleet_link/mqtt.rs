@@ -40,8 +40,8 @@ use probe_fleet_interface_conduit::{
     STATE_HEARTBEAT, ack_topic, announce_topic, chain_fetch_limit, chain_reply, cmd_topic,
     command_filters, counters_cmd_topic, counters_command_from_pb, counters_reply_topic,
     counters_topic, event_topic, failed_reply, init_topic, interrupt_ack_topic, interrupt_topic,
-    load_aboard_from_pb, pb, refused_reply, robot_mqtt_options, state_topic, sync_topic, tenant,
-    unsupported_reply, written_reply,
+    load_aboard_from_pb, pb, refused_reply, robot_mqtt_options, state_topic, sync_topic,
+    unsupported_reply, written_reply, wrong_controller_reply,
 };
 
 use crate::counters::{ChainWrite, RestoreCopy, WriteAnswer};
@@ -89,9 +89,10 @@ const UNCONFIRMED: Duration = Duration::from_secs(15);
 const LINK_LOST_AFTER: Duration = Duration::from_secs(3);
 
 /// How long a failed fetch rests before the first try again; the rest doubles
-/// on every failure up to [`FETCH_PAUSE_MAX`].
+/// on every failure up to [`FETCH_PAUSE_MAX`], which bounds how late a fetch
+/// tries again once the fleet's bundle listener answers.
 const FETCH_PAUSE: Duration = Duration::from_secs(1);
-const FETCH_PAUSE_MAX: Duration = Duration::from_secs(30);
+const FETCH_PAUSE_MAX: Duration = Duration::from_secs(10);
 
 /// Where the fleet's brokers are and how to reach them.
 #[derive(Debug, Clone)]
@@ -204,11 +205,9 @@ pub struct RobotFeed {
     /// Set once the robot takes a system reset and its process ends for it, by
     /// what ends the process: a reset that finds a stop already under way, such
     /// as an update's, is not why the robot goes silent. Every state frame from
-    /// then on says so.
+    /// then on says so, best effort: a frame lost with the end leaves the fleet
+    /// raising the robot's lost link, as it would without it.
     pub ending_for_system_reset: Arc<std::sync::atomic::AtomicBool>,
-    /// Set once the broker has a state frame saying so, for the process to wait on
-    /// before it ends.
-    pub ending_told: watch::Sender<bool>,
 }
 
 /// Counts into `book` a handshake at `step` that `ended` as a transfer when it ended
@@ -372,16 +371,6 @@ pub(super) fn path_commands(job: &Job) -> [Option<ControlCommand>; 2] {
     ]
 }
 
-/// The counters command under way, let go when dropped: a task that ends early,
-/// by a panic too, must not leave the robot refusing every command after it.
-struct CountersTurn(Arc<Mutex<Option<String>>>);
-
-impl Drop for CountersTurn {
-    fn drop(&mut self) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = None;
-    }
-}
-
 /// A row of the counters' report chain as conduit carries it: the body as stored,
 /// the bytes its hash covers.
 fn chain_row_to_pb(row: &probe_recording::ChainRow) -> pb::CounterChainRow {
@@ -441,9 +430,8 @@ struct Seat {
     /// The number of the counters' report chain row published last on this
     /// connection.
     counters_sent: Mutex<Option<u64>>,
-    /// The request id of the one counters command carried out at a time, while it
-    /// is; see [`on_counters`](Self::on_counters).
-    counters_turn: Arc<Mutex<Option<String>>>,
+    /// The chain this connection last announced the counters store goes on.
+    announced_chain: Mutex<String>,
     /// The state frame that last went out, by whichever report sent it: a look
     /// for a change compares with it, so a frame an answer sent at once counts as
     /// the fleet's last word as much as one the look sent itself.
@@ -451,58 +439,11 @@ struct Seat {
     /// Whether the link is on its broker: while it is not, no state frame is
     /// queued.
     up: watch::Receiver<bool>,
-    /// Wakes a fetch that waits out the pause its failures grew: the fleet named
-    /// its bundle again, or the link is back on its broker, and the listener may
-    /// answer now, a fleet that took over among them. A count of wakes rather
-    /// than a notification: a wake while a fetch is under way, not waiting yet,
-    /// is seen as it next waits.
-    fetch_wake: watch::Sender<u64>,
     /// Held while the fleet's cancel, stop or handover verdict is decided and its
     /// commands go to the runtime, and while a task's worker decides to start a
     /// path and starts it: a cancel decided first keeps the path from starting,
     /// and one decided after finds it driving and stops it.
     order: tokio::sync::Mutex<()>,
-    /// How far a connection's broker is known to have taken a frame saying the
-    /// robot ends for a system reset, with the connection it holds for.
-    ending: Mutex<EndingMark>,
-    /// Counts the connections to a broker, the event loop's at each one's start:
-    /// what holds for one connection holds for none after it, however late the
-    /// inputs' task handles the drop between them.
-    connection: std::sync::atomic::AtomicU64,
-}
-
-/// How far the broker the link is on has taken a state frame saying the robot ends
-/// for a system reset. A queued frame is not one it has: the process waits for the
-/// broker before it ends. See [`Seat::acknowledged`].
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-enum EndingMark {
-    /// No such frame queued yet.
-    #[default]
-    Unmarked,
-    /// One queued on the connection numbered, and behind it a subscription to
-    /// [`ending_topic`] as its mark.
-    Marked(u64),
-    /// The mark's subscription acknowledged on the connection numbered: its broker
-    /// has the frames before it, once none of them waits for its own
-    /// acknowledgement.
-    Answered(u64),
-}
-
-impl EndingMark {
-    /// Whether the connection numbered `now` holds a mark: one of an earlier
-    /// connection went with it.
-    fn holds_on(self, now: u64) -> bool {
-        matches!(self, Self::Marked(on) | Self::Answered(on) if on == now)
-    }
-}
-
-#[cfg(test)]
-thread_local! {
-    /// Run once by [`Seat::report`] between queuing a frame and marking it, for a
-    /// test to bring what may happen there about, such as the event loop on the
-    /// next broker.
-    static AFTER_QUEUED: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
-        const { std::cell::RefCell::new(None) };
 }
 
 /// The alarms the state frames answer for beyond those standing, which reach the
@@ -530,9 +471,6 @@ struct FrameAlarms {
     /// by when each frame went out. A link found down may have lost those frames,
     /// so the doors are carried again.
     doors_sent: VecDeque<(Instant, Vec<DoorLeftOpen>)>,
-    /// The refused system resets that the frames of the last [`UNCONFIRMED`]
-    /// carried, by when each frame went out, carried again as the doors are.
-    refusals_sent: VecDeque<(Instant, Vec<probe_fleet_interface::SystemResetRefusal>)>,
 }
 
 impl Seat {
@@ -594,64 +532,6 @@ impl Seat {
         self.link().robot_id()
     }
 
-    /// Counts a new connection to a broker: the event loop's, as it starts.
-    fn connected(&self) {
-        self.connection
-            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-    }
-
-    /// The number of the connection the link is on.
-    fn connection(&self) -> u64 {
-        self.connection.load(std::sync::atomic::Ordering::Acquire)
-    }
-
-    /// Marks a frame saying the robot ends for a system reset, the first one queued
-    /// on this connection: a subscription to [`ending_topic`] behind it. The event
-    /// loop writes requests in the order they were queued and the broker answers a
-    /// connection's packets in the order they came, so the mark's acknowledgement
-    /// follows the frame's arrival. One that cannot be queued is tried again on the
-    /// next frame.
-    ///
-    /// `queued_on` is the connection numbered before the frame was queued, not as
-    /// it is marked: a new clean session in between drops the frame, and a mark
-    /// held for the new connection would let its broker answer for a frame it
-    /// never had. A mark for an earlier connection is never answered, and the new
-    /// connection's next frame is marked anew.
-    fn mark_ending(&self, robot: Uuid, queued_on: u64) {
-        let mut mark = lock(&self.ending);
-        if !mark.holds_on(queued_on)
-            && self
-                .client
-                .try_subscribe(ending_topic(robot), QoS::AtMostOnce)
-                .is_ok()
-        {
-            *mark = EndingMark::Marked(queued_on);
-        }
-    }
-
-    /// Takes an acknowledgement the broker sent, with `inflight` publishes still
-    /// waiting for theirs: once the ending's mark is acknowledged and none waits,
-    /// the broker has the frame saying the robot ends, and the process may end.
-    ///
-    /// The mark is told from the subscription every connection makes by its one
-    /// filter. The connection's own subscription has four.
-    fn acknowledged(&self, packet: &Packet, inflight: u16) {
-        let now = self.connection();
-        let mut mark = lock(&self.ending);
-        match packet {
-            Packet::SubAck(ack)
-                if *mark == EndingMark::Marked(now) && ack.return_codes.len() == 1 =>
-            {
-                *mark = EndingMark::Answered(now);
-            }
-            Packet::SubAck(_) | Packet::PubAck(_) => {}
-            _ => return,
-        }
-        if *mark == EndingMark::Answered(now) && inflight == 0 {
-            self.feed.ending_told.send_replace(true);
-        }
-    }
-
     /// Publishes `msg` on `topic`, queued behind what went before: an answer or
     /// an ending must reach the fleet, and after the state it follows.
     async fn send(&self, topic: String, msg: &impl prost::Message) {
@@ -688,38 +568,54 @@ impl Seat {
         self.feed.kept.as_ref().map(|keeper| keeper.unsettled())
     }
 
-    /// Wakes every layout fetch that waits out its pause, and every one under way
-    /// as it next waits.
-    fn wake_fetches(&self) {
-        self.fetch_wake
-            .send_modify(|wakes| *wakes = wakes.wrapping_add(1));
-    }
-
     /// Announces this boot and reports the state: what the robot does on every
     /// connection.
     async fn introduce(&self) {
         let robot = self.robot();
-        // Back on the broker, the bundle listener may be back too.
-        self.wake_fetches();
         let _ = self
             .client
             .subscribe_many(command_filters(robot).to_vec())
             .await;
+        self.announce().await;
+        self.report();
+        self.publish_counters(true);
+        if let Some(book) = &self.feed.counters {
+            book.ask_report();
+        }
+    }
+
+    /// Announces this boot, retained, with the chain the counters store goes on
+    /// now: on every connection, and again when that chain changes, so the fleet
+    /// always holds the controller connected now. See ADR-091.
+    async fn announce(&self) {
         let mut announcement = self.link().announcement(wall_ms());
         announcement.software_features = self.software_features();
+        if let Some(book) = &self.feed.counters {
+            announcement.counters_chain_id = book.chain_id().await.unwrap_or_default();
+            announcement.host_id = book.host_id().to_owned();
+        }
+        lock(&self.announced_chain).clone_from(&announcement.counters_chain_id);
         let _ = self
             .client
             .publish(
-                announce_topic(robot),
+                announce_topic(self.robot()),
                 QoS::AtLeastOnce,
                 true,
                 announcement.encode_to_vec(),
             )
             .await;
-        self.report();
-        self.publish_counters(true);
-        if let Some(book) = &self.feed.counters {
-            book.ask_report();
+    }
+
+    /// Announces again when the chain the counters store goes on is no longer the
+    /// one this connection announced, as after a restore.
+    async fn announce_if_chain_moved(&self) {
+        let Some(book) = &self.feed.counters else {
+            return;
+        };
+        let now = book.chain_id().await.unwrap_or_default();
+        let moved = now != *lock(&self.announced_chain);
+        if moved {
+            self.announce().await;
         }
     }
 
@@ -737,7 +633,7 @@ impl Seat {
                 features::COUNTERS_CHAIN_AFTER,
                 features::COUNTERS_REPLACE_PART,
                 features::COUNTERS_SET_BASELINE,
-                features::COUNTERS_RESTORE,
+                features::COUNTERS_RESTORE_TARGET,
             ]
             .map(str::to_owned)
             .to_vec()
@@ -749,61 +645,18 @@ impl Seat {
     /// Takes a command on the lifetime counters and answers it on a task of its
     /// own: reading the store must not hold back the dispatches and interrupts
     /// that come after it, and a command only reads, so its order against them
-    /// does not matter. See ADR-091.
-    ///
-    /// One command is carried out at a time. One that comes meanwhile is answered
-    /// at once as failed, to be asked again, rather than queued: commands piling up
-    /// on a slow store would hold its connection and the request queue the state
-    /// frames share. The fleet asks for no more than one at a time; the refusal goes
-    /// out only if the queue has room for it.
-    ///
-    /// The command under way delivered again, as the broker may deliver a command
-    /// twice, is dropped unanswered: its answer comes when it is carried out, and a
-    /// refusal under the same request id would take that answer's place with the
-    /// asker.
+    /// does not matter. The fleet asks one command at a time; the store's writer
+    /// carries writes out one by one, and a request id it carried out before is
+    /// answered from its rows, so a command the broker delivers twice gets the
+    /// same answer twice. See ADR-091.
     fn on_counters(self: &Arc<Self>, payload: &[u8]) {
         let Ok(msg) = pb::CountersCommand::decode(payload) else {
             tracing::warn!("fleet link: unreadable counters command");
             return;
         };
-        let under_way = {
-            let mut turn = self
-                .counters_turn
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            let under_way = turn.clone();
-            if under_way.is_none() {
-                *turn = Some(msg.request_id.clone());
-            }
-            under_way
-        };
-        if let Some(under_way) = under_way {
-            if under_way == msg.request_id {
-                tracing::debug!(
-                    request_id = %msg.request_id,
-                    "fleet link: a counters command under way came again; dropped"
-                );
-                return;
-            }
-            let reply = failed_reply(
-                msg.request_id,
-                "another counters command is under way; ask again once it is answered",
-            );
-            let _ = self.client.try_publish(
-                counters_reply_topic(self.robot()),
-                QoS::AtLeastOnce,
-                false,
-                reply.encode_to_vec(),
-            );
-            return;
-        }
-        let turn = CountersTurn(Arc::clone(&self.counters_turn));
         let seat = Arc::clone(self);
         tokio::spawn(async move {
             let reply = seat.answer_counters(&msg).await;
-            // Let go before the reply goes out: an asker that sends its next command
-            // as soon as it hears this one finds the turn free.
-            drop(turn);
             seat.send(counters_reply_topic(seat.robot()), &reply).await;
         });
     }
@@ -820,23 +673,32 @@ impl Seat {
         let Some(store) = book.chain() else {
             return unsupported_reply(request_id, "this robot keeps no lifetime counters");
         };
-        let write = match counters_command_from_pb(msg) {
-            Some(CountersCommand::ReplacePart { name, serial, .. }) => {
-                ChainWrite::ReplacePart { name, serial }
-            }
-            Some(CountersCommand::SetBaseline { .. }) => ChainWrite::SetBaseline,
+        let (target, write) = match counters_command_from_pb(msg) {
+            Some(CountersCommand::ReplacePart {
+                target,
+                name,
+                serial,
+                ..
+            }) => (target, ChainWrite::ReplacePart { name, serial }),
+            Some(CountersCommand::SetBaseline { target, .. }) => (target, ChainWrite::SetBaseline),
             Some(CountersCommand::Restore {
+                target,
                 head,
                 first_hash,
-                chain_id,
+                copy_chain_id,
+                continue_chain_id,
                 ..
-            }) => ChainWrite::Restore(RestoreCopy {
-                seq: head.seq,
-                body: head.body,
-                hash: head.hash,
-                first_hash,
-                chain_id,
-            }),
+            }) => (
+                target,
+                ChainWrite::Restore(RestoreCopy {
+                    seq: head.seq,
+                    body: head.body,
+                    hash: head.hash,
+                    first_hash,
+                    copy_chain_id,
+                    continue_chain_id,
+                }),
+            ),
             Some(CountersCommand::ChainAfter { seq, limit }) => {
                 return match store.chain_after(seq, chain_fetch_limit(limit)).await {
                     Ok(rows) => chain_reply(
@@ -855,9 +717,18 @@ impl Seat {
             }
             None => return unsupported_reply(request_id, "unknown counters command"),
         };
-        match book.write(request_id.clone(), write).await {
+        match book.write(request_id.clone(), target, write).await {
             WriteAnswer::Done(rows) => {
+                self.announce_if_chain_moved().await;
                 written_reply(request_id, rows.iter().map(chain_row_to_pb).collect())
+            }
+            WriteAnswer::WrongController {
+                why,
+                chain_id,
+                host_id,
+            } => {
+                tracing::info!(reason = %why, "lifetime counters: a command for another controller refused");
+                wrong_controller_reply(request_id, why, chain_id, host_id)
             }
             WriteAnswer::Refused(why) => refused_reply(request_id, why),
             WriteAnswer::Failed(why) => {
@@ -946,7 +817,6 @@ impl Seat {
                 on.map
             );
         }
-        let queued_on = self.connection();
         let sent = *self.up.borrow()
             && self
                 .client
@@ -957,8 +827,6 @@ impl Seat {
                     frame.encode_to_vec(),
                 )
                 .is_ok();
-        #[cfg(test)]
-        AFTER_QUEUED.with_borrow_mut(|hook| hook.take().map(|hook| hook()));
         if sent {
             let now = Instant::now();
             let unsent = std::mem::replace(&mut held.unsent, ActiveAlarms::NONE);
@@ -972,14 +840,7 @@ impl Seat {
             if !doors.is_empty() {
                 held.doors_sent.push_back((now, doors));
             }
-            let refusals = link.system_reset_refusals_sent(frame.system_reset_refusals.len());
-            forget_confirmed(&mut held.refusals_sent, now);
-            if !refusals.is_empty() {
-                held.refusals_sent.push_back((now, refusals));
-            }
-            if frame.ending_for_system_reset {
-                self.mark_ending(link.robot_id(), queued_on);
-            }
+            link.system_reset_refusals_sent(frame.system_reset_refusals.len());
             *lock(&self.last_sent) = Some(frame);
         }
     }
@@ -1008,11 +869,6 @@ impl Seat {
             .flat_map(|(_, doors)| doors)
             .collect();
         link.doors_left_open_again(doors);
-        let refusals = std::mem::take(&mut held.refusals_sent)
-            .into_iter()
-            .flat_map(|(_, refusals)| refusals)
-            .collect();
-        link.system_reset_refusals_again(refusals);
     }
 
     /// Takes in what the runtime reports that the state frames carry as it comes:
@@ -1090,9 +946,6 @@ impl Seat {
                 );
             } else if self.link().start_fetch(notice) {
                 tokio::spawn(Arc::clone(self).fetch(bundle_ref(notice)));
-            } else {
-                // Fetched already: named again, perhaps by a fleet that took over.
-                self.wake_fetches();
             }
         }
         self.report();
@@ -1251,15 +1104,11 @@ impl Seat {
         let mut bytes = Vec::new();
         let mut pause = FETCH_PAUSE;
         let mut failed = false;
-        let mut wake = self.fetch_wake.subscribe();
         loop {
             if failed {
-                tokio::select! {
-                    () = tokio::time::sleep(pause) => pause = (pause * 2).min(FETCH_PAUSE_MAX),
-                    _ = wake.changed() => pause = FETCH_PAUSE,
-                }
+                tokio::time::sleep(pause).await;
+                pause = (pause * 2).min(FETCH_PAUSE_MAX);
             }
-            wake.borrow_and_update();
             let Some(notice) = self.link().fetch_next(&bundle) else {
                 return;
             };
@@ -1939,13 +1788,10 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
         tls: brokers.tls.clone(),
         alarms: Mutex::new(FrameAlarms::default()),
         counters_sent: Mutex::new(None),
-        counters_turn: Arc::new(Mutex::new(None)),
+        announced_chain: Mutex::new(String::new()),
         last_sent: Mutex::new(None),
         up: up_seen.clone(),
-        fetch_wake: watch::Sender::new(0),
         order: tokio::sync::Mutex::new(()),
-        ending: Mutex::new(EndingMark::default()),
-        connection: std::sync::atomic::AtomicU64::new(0),
     });
 
     let beating = Arc::clone(&seat);
@@ -1994,16 +1840,12 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
             match eventloop.poll().await {
                 Ok(Event::Incoming(Packet::ConnAck(_))) => {
                     tracing::info!("fleet link: connected");
-                    receiving.connected();
                     up.send_replace(true);
                     let _ = inbox.send(Inbound::Connected);
                 }
                 Ok(Event::Incoming(Packet::Publish(p))) => {
                     receiving.stop_on_receipt(&topics, &p.topic, &p.payload);
                     let _ = inbox.send(Inbound::Publish(p.topic, p.payload.to_vec()));
-                }
-                Ok(Event::Incoming(ack @ (Packet::SubAck(_) | Packet::PubAck(_)))) => {
-                    receiving.acknowledged(&ack, eventloop.state.inflight());
                 }
                 Ok(_) => {}
                 Err(e) => {
@@ -2021,12 +1863,6 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
         }
     });
     Ok(())
-}
-
-/// The topic a link subscribes to behind a frame saying the robot ends for a
-/// system reset, as that frame's mark: nothing is published on it.
-fn ending_topic(robot: Uuid) -> String {
-    format!("/tenants/{}/conduit/ending", tenant(robot))
 }
 
 /// Hands `seat` the runtime's events as they come, for as long as the runtime

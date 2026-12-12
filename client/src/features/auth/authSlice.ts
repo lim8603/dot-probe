@@ -37,15 +37,9 @@ function restore(): Pick<AuthState, 'token' | 'refreshToken' | 'fleetToken' | 'u
   try {
     const raw = localStorage.getItem(AUTH_STORAGE_KEY);
     if (!raw) return empty;
-    const parsed = JSON.parse(raw) as AuthResult;
-    // Older persisted sessions predate refreshToken and fleetToken — coerce missing to null so
-    // AuthState's `string | null` invariant holds.
-    return {
-      token: parsed.token,
-      refreshToken: parsed.refreshToken ?? null,
-      fleetToken: parsed.fleetToken ?? null,
-      user: parsed.user,
-    };
+    // The store's session listener writes exactly these four fields together.
+    const { token, refreshToken, fleetToken, user } = JSON.parse(raw) as AuthResult;
+    return { token, refreshToken, fleetToken, user };
   } catch {
     return empty;
   }

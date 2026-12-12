@@ -53,7 +53,7 @@ export const TIMELINE_LIMIT = 200;
  * Identity key of a timeline event, used to drop boundary duplicates between seeded (recorded) and
  * live events. Server events carry no stable id, so the key is built from observable fields.
  */
-export function timelineKey(e: FleetEvent): string {
+function timelineKey(e: FleetEvent): string {
   return `${e.sim_time_ms}|${e.kind}|${e.category}|${e.robot_id ?? ''}|${e.detail ?? ''}`;
 }
 
@@ -94,7 +94,7 @@ function extendTrail(
 }
 
 /** Deep equality of plain JSON values, the shape a parsed frame holds. */
-export function sameJson(a: unknown, b: unknown): boolean {
+function sameJson(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
   if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
   if (Array.isArray(a) || Array.isArray(b)) {
@@ -353,11 +353,8 @@ const fleetSlice = createSlice({
         state.awaitingFirstFrame = false;
         state.heardAtMono = action.meta.receivedMono;
         if (typeof sim_time_ms === 'number') state.simTimeMs = sim_time_ms;
-        // Older server frames may lack it; the sim clock is the fallback.
-        if (typeof action.payload.wall_time_ms === 'number' && action.payload.wall_time_ms > 0) {
-          state.wallTimeMs = action.payload.wall_time_ms;
-          state.latencyMs = Math.max(0, action.meta.receivedAt - action.payload.wall_time_ms);
-        }
+        state.wallTimeMs = action.payload.wall_time_ms;
+        state.latencyMs = Math.max(0, action.meta.receivedAt - action.payload.wall_time_ms);
 
       // Guard against malformed frames (robots missing, etc.); best-effort fanout, so ignore silently.
       if (Array.isArray(robots)) {
@@ -413,8 +410,7 @@ const fleetSlice = createSlice({
       if (Array.isArray(orders) && !sameJson(base.orders, orders)) state.orders = orders;
       if (Array.isArray(zones) && !sameJson(base.zones, zones)) state.zones = zones;
       if (Array.isArray(chargers) && !sameJson(base.chargers, chargers)) state.chargers = chargers;
-      // Standing active alarms. Old rewind frames may lack the field; then the list is cleared rather
-      // than kept from the previous frame (state, not events).
+      // Standing active alarms: state the frame resends whole, not events.
       if (Array.isArray(alarms) && !sameJson(base.alarms, alarms)) state.alarms = alarms;
 
       if (Array.isArray(events) && events.length > 0) {
@@ -506,34 +502,27 @@ const fleetSlice = createSlice({
      * name; the view choices (lane, secondary filter, marker visibility) stay. Picking the same floor
      * again keeps the state. Leaving a floor for another waits for the new fleet's first frame; the
      * first floor of a session does not, since nothing stale is on screen.
+     *
+     * `sourceChanged` says the same floor's fleet address changed, so another fleet answers from now
+     * on: what the old one sent is dropped as on a floor switch.
      */
-    liveViewChanged(state, action: PayloadAction<string>) {
-      if (state.shownLiveId === action.payload) return state;
-      return {
-        ...initialState,
-        connectionStatus: state.connectionStatus,
-        feedFilter: state.feedFilter,
-        statusFilter: state.statusFilter,
-        rewind: { ...initialRewind, showEventMarks: state.rewind.showEventMarks },
-        shownLiveId: action.payload,
-        awaitingFirstFrame: state.shownLiveId !== null,
-      };
-    },
-
-    /**
-     * The same floor's fleet address changed, so another fleet answers from now on. What the old one
-     * sent is dropped as on a floor switch, and the view waits for the new fleet's first frame.
-     */
-    liveSourceChanged(state) {
-      return {
-        ...initialState,
-        connectionStatus: state.connectionStatus,
-        feedFilter: state.feedFilter,
-        statusFilter: state.statusFilter,
-        rewind: { ...initialRewind, showEventMarks: state.rewind.showEventMarks },
-        shownLiveId: state.shownLiveId,
-        awaitingFirstFrame: state.shownLiveId !== null,
-      };
+    liveViewChanged: {
+      prepare(liveId: string, sourceChanged = false) {
+        return { payload: { liveId, sourceChanged } };
+      },
+      reducer(state, action: PayloadAction<{ liveId: string; sourceChanged: boolean }>) {
+        const { liveId, sourceChanged } = action.payload;
+        if (state.shownLiveId === liveId && !sourceChanged) return state;
+        return {
+          ...initialState,
+          connectionStatus: state.connectionStatus,
+          feedFilter: state.feedFilter,
+          statusFilter: state.statusFilter,
+          rewind: { ...initialRewind, showEventMarks: state.rewind.showEventMarks },
+          shownLiveId: liveId,
+          awaitingFirstFrame: state.shownLiveId !== null,
+        };
+      },
     },
 
     servedElsewhereChanged(state, action: PayloadAction<boolean>) {
@@ -786,7 +775,6 @@ export const {
   connectionStatusChanged,
   fleetReached,
   liveViewChanged,
-  liveSourceChanged,
   servedElsewhereChanged,
   feedFilterChanged,
   statusFilterToggled,

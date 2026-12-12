@@ -75,7 +75,7 @@ function HeaderAction({ reason, children }: { reason: string | null; children: R
     </Tooltip>
   );
 }
-import { useMapVersion, useMapVersions } from './useMapVersions';
+import { useMapVersion, useMapVersions } from '../master/useMapVersions';
 import { useOverlayDocument } from '../layout/useOverlayDocument';
 import { type Protocol } from '../master/useProtocols';
 import { fs } from '../../theme/tokens';
@@ -1845,7 +1845,8 @@ function RepinDialog({
 }) {
   const { t } = useTranslation('solution');
   const { t: tc } = useTranslation('common');
-  const { versions } = useMapVersions(open ? solution.map_id : null);
+  // A failed read says so on the field; opening the dialog again reads it again.
+  const { versions, error: versionsError } = useMapVersions(open ? solution.map_id : null);
   // Empty means the newest version is chosen, unless it is the current pin: the usual reason
   // to open this dialog is "to the newest".
   const [picked, setPicked] = useState('');
@@ -1881,9 +1882,16 @@ function RepinDialog({
         label={t('detail.repin.mapVersion')}
         value={selectedVersion}
         onChange={setPicked}
-        // Reason for the locked submit: no version to choose.
-        helperText={versions.length > 0 && !latest ? t('detail.repin.noNewer') : undefined}
-        noOptionsText={versions.length === 0 ? t('solutions.form.noMapVersions') : undefined}
+        // Reason for the locked submit: no version to choose, or none could be read.
+        error={versionsError !== null}
+        helperText={
+          versionsError !== null
+            ? tc('crud.failed', { detail: versionsError })
+            : versions.length > 0 && !latest
+              ? t('detail.repin.noNewer')
+              : undefined
+        }
+        noOptionsText={versions.length === 0 && versionsError === null ? t('solutions.form.noMapVersions') : undefined}
         testId="repin-map-version"
         options={versions.map((v, index) => ({
           id: v.id,

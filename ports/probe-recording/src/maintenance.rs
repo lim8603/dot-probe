@@ -187,8 +187,7 @@ pub struct ChainRow {
 /// A command that writes a row to the report chain: who asked, by the request's
 /// id, and when the robot carried it out. A store keeps the id with the rows the
 /// command made, so the same command sent again makes none and is answered with
-/// them; and with the command's shape, so the id sent again with another command
-/// can be told apart. See ADR-091.
+/// them. The asker checks that the rows answer what it asked. See ADR-091.
 ///
 /// `#[non_exhaustive]`: construct via [`new`](Self::new).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -201,9 +200,6 @@ pub struct ChainCommand {
     /// The first row the command made before the one the store writes now, such as
     /// a report of what a replaced part counted to the end; `None` when it made none.
     pub since: Option<u64>,
-    /// What the command asked, in a form the robot compares whole: its kind and
-    /// what it names. `None` keeps no shape.
-    pub shape: Option<String>,
 }
 
 impl ChainCommand {
@@ -213,7 +209,6 @@ impl ChainCommand {
             request_id: request_id.into(),
             at_ms,
             since: None,
-            shape: None,
         }
     }
 
@@ -221,13 +216,6 @@ impl ChainCommand {
     #[must_use]
     pub fn since(mut self, seq: u64) -> Self {
         self.since = Some(seq);
-        self
-    }
-
-    /// The command's shape, kept with its request id.
-    #[must_use]
-    pub fn shaped(mut self, shape: impl Into<String>) -> Self {
-        self.shape = Some(shape.into());
         self
     }
 }
@@ -246,21 +234,26 @@ pub struct RestoredFrom {
     /// The hash of that chain's row 1, when known: a store whose own row 1 has it
     /// began as that chain did, and is no fresh start.
     pub first_hash: Option<[u8; 32]>,
-    /// That chain's identity, when known: the restored row and the rows after it
-    /// carry it. A store that holds a row of it holds that chain already; a store
-    /// whose own row 1 carries another began a chain of its own. `None` = a new one
-    /// is picked, never the store's own, whose rows were seen as another chain's.
+    /// That chain's identity, when known. A store that holds a row of it holds
+    /// that chain already; a store whose own row 1 carries another began a chain
+    /// of its own.
     pub chain_id: Option<[u8; 16]>,
+    /// The identity the restored row and the rows after it carry, picked by the
+    /// one who asked for the restore, so a row of it is a row of this restore.
+    pub continue_chain_id: [u8; 16],
 }
 
 impl RestoredFrom {
+    /// The copy's row `seq` of hash `hash`, the chain going on as
+    /// `continue_chain_id` after it.
     #[must_use]
-    pub fn new(seq: u64, hash: [u8; 32]) -> Self {
+    pub fn new(seq: u64, hash: [u8; 32], continue_chain_id: [u8; 16]) -> Self {
         Self {
             seq,
             hash,
             first_hash: None,
             chain_id: None,
+            continue_chain_id,
         }
     }
 
@@ -567,6 +560,19 @@ pub trait MaintenanceStore: Send + Sync {
         Err(MaintenanceError::Unsupported)
     }
 
+    /// The identity of the chain the store's next row goes on: that of its newest
+    /// row that carries one, else one picked now and kept, which its next row
+    /// then carries. A store names it before it has written any row, so a new
+    /// controller can say which chain it is as soon as it connects, and the
+    /// answer stays the same until a restore gives the chain another.
+    ///
+    /// # Errors
+    /// [`MaintenanceError::Unsupported`] by default, for a store that keeps no chain;
+    /// [`MaintenanceError::Store`] if the backing store fails.
+    async fn chain_id(&self) -> Result<[u8; 16], MaintenanceError> {
+        Err(MaintenanceError::Unsupported)
+    }
+
     /// The report chain's rows after `seq`, oldest first, at most `limit` of them:
     /// a chain kept for years is not read whole to answer for a gap in it.
     ///
@@ -619,17 +625,6 @@ pub trait MaintenanceStore: Send + Sync {
     /// [`MaintenanceError::Unsupported`] by default; [`MaintenanceError::Store`] if
     /// the backing store fails.
     async fn command_rows(&self, request_id: &str) -> Result<Vec<ChainRow>, MaintenanceError> {
-        let _ = request_id;
-        Err(MaintenanceError::Unsupported)
-    }
-
-    /// The shape the command `request_id` was kept with; `None` when no command of
-    /// that id was carried out, or it was kept without one.
-    ///
-    /// # Errors
-    /// [`MaintenanceError::Unsupported`] by default; [`MaintenanceError::Store`] if
-    /// the backing store fails.
-    async fn command_shape(&self, request_id: &str) -> Result<Option<String>, MaintenanceError> {
         let _ = request_id;
         Err(MaintenanceError::Unsupported)
     }

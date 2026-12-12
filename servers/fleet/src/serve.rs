@@ -115,6 +115,11 @@ pub enum ServerCommand {
         command: probe_fleet_interface::CountersCommand,
         reply: oneshot::Sender<crate::runtime::CountersReply>,
     },
+    /// The controller each robot asked for is connected with now. See ADR-091.
+    CountersLinks {
+        robots: Vec<Uuid>,
+        reply: oneshot::Sender<Vec<crate::runtime::CountersLink>>,
+    },
     /// Cancel a mission by id; replies `Ok` or an error string.
     CancelMission {
         /// The mission to cancel.
@@ -1489,6 +1494,21 @@ fn apply_payloads_command(runtime: &mut FleetRuntime, command: ServerCommand) {
     }
 }
 
+/// The commands on robots' lifetime counters. See ADR-091.
+fn apply_counters_command(runtime: &FleetRuntime, command: ServerCommand) {
+    match command {
+        ServerCommand::CountersCommand {
+            robot,
+            command,
+            reply,
+        } => runtime.counters_command(robot, command, reply),
+        ServerCommand::CountersLinks { robots, reply } => {
+            let _ = reply.send(runtime.counters_links(&robots));
+        }
+        _ => {}
+    }
+}
+
 fn apply_overrides_command(runtime: &mut FleetRuntime, command: ServerCommand) {
     if let ServerCommand::SetOverrides {
         overrides,
@@ -1567,11 +1587,9 @@ async fn apply_command(
             // can show it in the dialog.
             let _ = reply.send(runtime.submit_console_order(*order));
         }
-        ServerCommand::CountersCommand {
-            robot,
-            command,
-            reply,
-        } => runtime.counters_command(robot, command, reply),
+        command @ (ServerCommand::CountersCommand { .. } | ServerCommand::CountersLinks { .. }) => {
+            apply_counters_command(runtime, command);
+        }
         ServerCommand::CancelMission { mission_id, reply } => {
             let result = runtime
                 .cancel_mission(mission_id)
@@ -1767,6 +1785,7 @@ use probe_proto::fleet::{
     RobotConfig,
     RobotCountersAfterRequest,
     RobotCountersAfterResponse,
+    RobotCountersLink,
     RobotCountersOutcome,
     RobotCountersRow,
     RobotCountersWriteResponse,
@@ -3465,6 +3484,20 @@ fn counter_row_kind(name: &str) -> probe_fleet_interface::CounterRowKind {
     }
 }
 
+/// The controller a counters write names. One with no target becomes an empty
+/// one, which every robot refuses as another controller's: a write without a
+/// target is never carried out by whichever controller happens to answer.
+fn counters_target(
+    target: Option<probe_proto::fleet::RobotCountersTarget>,
+) -> probe_fleet_interface::CountersTarget {
+    target.map_or_else(Default::default, |t| {
+        probe_fleet_interface::CountersTarget {
+            chain_id: t.chain_id,
+            host_id: t.host_id,
+        }
+    })
+}
+
 /// The robot a counters call names; one that is not a UUID refuses the call.
 fn robot_of(robot_id: &str) -> Result<Uuid, Status> {
     Uuid::parse_str(robot_id.trim()).map_err(|_| Status::invalid_argument("robot_id is not a UUID"))
@@ -3486,6 +3519,9 @@ struct RelayedCounters {
     reason: String,
     rows: Vec<RobotCountersRow>,
     more: bool,
+    /// `WRONG_CONTROLLER`: the controller that answered, by chain identity and
+    /// hardware value.
+    answered_by: (String, String),
 }
 
 impl RelayedCounters {
@@ -3493,6 +3529,7 @@ impl RelayedCounters {
     /// none of them, so they carry no time the fleet kept them.
     fn from_answer(robot: Uuid, answer: crate::runtime::CountersReply) -> Self {
         use probe_fleet_interface::{AdapterError, CountersAnswer};
+        let mut answered_by = (String::new(), String::new());
         let (outcome, reason, rows, more) = match answer {
             Ok(CountersAnswer::Done { rows, more }) => {
                 let rows = rows
@@ -3517,6 +3554,19 @@ impl RelayedCounters {
             Ok(CountersAnswer::Refused(why)) => {
                 (RobotCountersOutcome::Refused, why, Vec::new(), false)
             }
+            Ok(CountersAnswer::WrongController {
+                reason,
+                chain_id,
+                host_id,
+            }) => {
+                answered_by = (chain_id, host_id);
+                (
+                    RobotCountersOutcome::WrongController,
+                    reason,
+                    Vec::new(),
+                    false,
+                )
+            }
             Err(AdapterError::NotConnected(why)) => {
                 (RobotCountersOutcome::NotConnected, why, Vec::new(), false)
             }
@@ -3538,6 +3588,7 @@ impl RelayedCounters {
             reason,
             rows,
             more,
+            answered_by,
         }
     }
 
@@ -3548,6 +3599,8 @@ impl RelayedCounters {
             outcome: self.outcome.into(),
             reason: self.reason,
             rows: self.rows,
+            answered_chain_id: self.answered_by.0,
+            answered_host_id: self.answered_by.1,
         }
     }
 }
@@ -3620,6 +3673,7 @@ impl FleetService for FleetGrpc {
                 robot,
                 probe_fleet_interface::CountersCommand::ReplacePart {
                     request_id,
+                    target: counters_target(request.target),
                     name: request.part,
                     serial: request.serial,
                 },
@@ -3648,6 +3702,7 @@ impl FleetService for FleetGrpc {
                 robot,
                 probe_fleet_interface::CountersCommand::Restore {
                     request_id,
+                    target: counters_target(request.target),
                     head: probe_fleet_interface::RobotCounters {
                         robot_id: robot,
                         seq: head.seq,
@@ -3656,7 +3711,8 @@ impl FleetService for FleetGrpc {
                         hash: head.hash,
                     },
                     first_hash: request.first_hash,
-                    chain_id: request.chain_id,
+                    copy_chain_id: request.copy_chain_id,
+                    continue_chain_id: request.continue_chain_id,
                 },
             )
             .await?;
@@ -3677,7 +3733,10 @@ impl FleetService for FleetGrpc {
         let answer = self
             .counters_command(
                 robot,
-                probe_fleet_interface::CountersCommand::SetBaseline { request_id },
+                probe_fleet_interface::CountersCommand::SetBaseline {
+                    request_id,
+                    target: counters_target(request.target),
+                },
             )
             .await?;
         Ok(Response::new(
@@ -3685,8 +3744,9 @@ impl FleetService for FleetGrpc {
         ))
     }
 
-    /// The newest counters row of each robot asked for, as the ledger keeps it.
-    /// Not session-checked: it changes nothing. See ADR-091.
+    /// The newest counters row of each robot asked for, as the ledger keeps it,
+    /// and the controller each is connected with now. Not session-checked: it
+    /// changes nothing. See ADR-091.
     async fn list_robot_counters(
         &self,
         request: Request<ListRobotCountersRequest>,
@@ -3698,11 +3758,39 @@ impl FleetService for FleetGrpc {
             .map(|id| Uuid::parse_str(id.trim()))
             .collect::<Result<Vec<_>, _>>()
             .map_err(|_| Status::invalid_argument("robot_ids holds an id that is not a UUID"))?;
+        // Without links the rows still go out, and Solution reads the robots as
+        // not connected: it then asks no restore, the safe side.
+        let (reply, links) = oneshot::channel();
+        let asked = self
+            .commands
+            .send(ServerCommand::CountersLinks {
+                robots: robots.clone(),
+                reply,
+            })
+            .await
+            .is_ok();
+        let links = if asked {
+            links.await.unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let links: Vec<RobotCountersLink> = links
+            .into_iter()
+            .map(|link| RobotCountersLink {
+                robot_id: link.robot.to_string(),
+                chain_id: link.chain_id,
+                host_id: link.host_id,
+                restore_target: link.restore_target,
+            })
+            .collect();
         let ledger = match self.counters.current() {
             crate::ledger::Intake::Ledger(ledger) => ledger,
-            // A development run keeps no copy: nothing to answer, which is not a fault.
+            // A development run keeps no copy: no rows to answer, which is not a fault.
             crate::ledger::Intake::Volatile => {
-                return Ok(Response::new(ListRobotCountersResponse::default()));
+                return Ok(Response::new(ListRobotCountersResponse {
+                    links,
+                    ..Default::default()
+                }));
             }
             crate::ledger::Intake::Unavailable | crate::ledger::Intake::Connecting(_) => {
                 return Err(Status::unavailable(
@@ -3727,6 +3815,7 @@ impl FleetService for FleetGrpc {
                     fleet_received_at_ms: row.received_at.timestamp_millis(),
                 })
                 .collect(),
+            links,
         }))
     }
 
@@ -9944,8 +10033,8 @@ mod counters_tests {
     }
 
     /// A restore reaches the robot with everything Solution named: the copy, its
-    /// chain's first row's hash and the chain's identity, which the restored row
-    /// carries on.
+    /// chain's first row's hash and identity, the identity the restored chain
+    /// goes on under, and the controller it is meant for.
     #[tokio::test]
     async fn a_restore_relays_the_copy_and_its_chain_s_identity() {
         use probe_fleet_interface::{CounterRowKind, CountersAnswer, CountersCommand};
@@ -9978,7 +10067,12 @@ mod counters_tests {
                     fleet_received_at_ms: 0,
                 }),
                 first_hash: Some(vec![1; 32]),
-                chain_id: chain_id.to_owned(),
+                copy_chain_id: chain_id.to_owned(),
+                continue_chain_id: "continued".to_owned(),
+                target: Some(probe_proto::fleet::RobotCountersTarget {
+                    chain_id: "y".to_owned(),
+                    host_id: "a".to_owned(),
+                }),
             },
         ))
         .await
@@ -9986,7 +10080,9 @@ mod counters_tests {
         let Ok(CountersCommand::Restore {
             head,
             first_hash,
-            chain_id: relayed,
+            copy_chain_id: relayed,
+            continue_chain_id,
+            target,
             ..
         }) = seen.await
         else {
@@ -9998,6 +10094,49 @@ mod counters_tests {
         );
         assert_eq!(first_hash, Some(vec![1; 32]));
         assert_eq!(relayed, chain_id);
+        assert_eq!(continue_chain_id, "continued");
+        assert_eq!(
+            (target.chain_id.as_str(), target.host_id.as_str()),
+            ("y", "a")
+        );
+    }
+
+    /// The robot's answer that the write is another controller's goes back as
+    /// such, naming the controller that answered: never as a refusal of the
+    /// write itself, which would settle it.
+    #[tokio::test]
+    async fn a_wrong_controller_answer_is_relayed_with_who_answered() {
+        use probe_fleet_interface::CountersAnswer;
+        let robot = Uuid::new_v4();
+        let (commands, mut taken) = mpsc::channel(1);
+        tokio::spawn(async move {
+            if let Some(ServerCommand::CountersCommand { reply, .. }) = taken.recv().await {
+                let _ = reply.send(Ok(CountersAnswer::WrongController {
+                    reason: "another controller's".to_owned(),
+                    chain_id: "z".to_owned(),
+                    host_id: "b".to_owned(),
+                }));
+            }
+        });
+        let grpc = FleetGrpc::new(commands, None);
+        let answer = grpc
+            .set_robot_baseline(Request::new(probe_proto::fleet::SetRobotBaselineRequest {
+                envelope: None,
+                robot_id: robot.to_string(),
+                request_id: Uuid::new_v4().to_string(),
+                target: None,
+            }))
+            .await
+            .expect("relayed")
+            .into_inner();
+        assert_eq!(answer.outcome(), RobotCountersOutcome::WrongController);
+        assert_eq!(
+            (
+                answer.answered_chain_id.as_str(),
+                answer.answered_host_id.as_str()
+            ),
+            ("z", "b")
+        );
     }
 
     #[tokio::test]
@@ -10068,6 +10207,7 @@ mod counters_tests {
             ],
             request_id: "3f1c9a20-0000-4000-8000-000000000007".to_owned(),
             chain_id: "6d1f0c2e-0000-4000-8000-000000000008".to_owned(),
+            host_id: String::new(),
         };
         let read = fleet::CountersBody::decode(robot_side.encode_to_vec().as_slice())
             .expect("the robot's bytes decode");

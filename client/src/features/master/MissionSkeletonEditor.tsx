@@ -19,6 +19,7 @@ import {
 } from './jobTemplateMeta';
 import CountChip from '../../components/CountChip';
 import PickField from '../../components/master/PickField';
+import { stepListEdits } from './stepListEdits';
 
 export interface PackOption {
   id: string;
@@ -56,21 +57,7 @@ export default function MissionSkeletonEditor({ steps, onChange, packs, showErro
     ]);
   };
 
-  const patchStep = (index: number, patch: Partial<SkeletonStep>) => {
-    onChange(steps.map((s, i) => (i === index ? { ...s, ...patch } : s)));
-  };
-
-  const removeStep = (index: number) => {
-    onChange(steps.filter((_, i) => i !== index));
-  };
-
-  const move = (index: number, delta: number) => {
-    const target = index + delta;
-    if (target < 0 || target >= steps.length) return;
-    const next = [...steps];
-    [next[index], next[target]] = [next[target], next[index]];
-    onChange(next);
-  };
+  const { patch: patchStep, remove: removeStep, move } = stepListEdits(steps, onChange);
 
   return (
     <Box>

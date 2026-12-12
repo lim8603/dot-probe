@@ -34,7 +34,7 @@ describe('liveLimitsOf', () => {
     });
   });
 
-  it('carries a robot driving without drive settings, and reads a fleet that leaves the flag out as with them', () => {
+  it('carries a robot driving without drive settings', () => {
     const hardware = [{ axis: 'speed_mps', value: 1.2, source: 'hardware' }];
     expect(liveLimitsOf({ robot_id: 'r', reported: { axes: hardware, without_settings: true } })).toEqual({
       reported: true,
@@ -42,8 +42,6 @@ describe('liveLimitsOf', () => {
       withoutSettings: true,
       hardware: {},
     });
-    const older = { axes: hardware } as unknown as Parameters<typeof liveLimitsOf>[0]['reported'];
-    expect(liveLimitsOf({ robot_id: 'r', reported: older })?.withoutSettings).toBe(false);
   });
 
   it('carries what the hardware can do by axis as announced, leaving out an axis announced as nothing', () => {

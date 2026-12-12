@@ -1,6 +1,5 @@
 {
   "title": "관제 뷰",
-  "robotCount": "로봇 {{n}}대",
   "seed": {
     "title": "초기 위치 지정",
     "assign": "초기 위치 지정",
@@ -468,13 +467,11 @@
     "missions": "임무",
     "robots": "로봇",
     "alarms": "알람",
-    "events": "이벤트",
     "ready": "준비",
     "working": "작업중",
     "charging": "충전중",
     "fault": "오류",
     "offline": "오프라인",
-    "unread": "미확인",
     "inProgress": "진행중",
     "waiting": "대기",
     "active": "활성",
@@ -665,8 +662,7 @@
       "met": "모두 맞음",
       "refused": "새 일 못 받음",
       "partial": "일부 일 제외",
-      "unjudged": "판정 안 한 항목 있음",
-      "unconfirmed": "확인 안 된 항목 있음"
+      "unjudged": "판정 안 한 항목 있음"
     },
     "state": {
       "held": "보류",
@@ -712,7 +708,6 @@
     },
     "nothingJudged": "판정할 입력이 아직 없어 어느 항목도 판정하지 않음",
     "unconfirmedWhy": {
-      "oldFleet": "이 관제는 판정하지 않은 항목을 알리지 않는 판이라, 어긋남이 없는 항목도 맞음으로 확인할 수 없음",
       "unknownReason": "모르는 사유가 어느 항목의 것인지 알 수 없어, 어긋남이 없는 항목도 맞음으로 확인할 수 없음"
     },
     "unknownReason": "모르는 사유"

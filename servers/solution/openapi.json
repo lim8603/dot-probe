@@ -3793,7 +3793,10 @@
           "reported",
           "robot",
           "parts",
-          "restorable"
+          "restorable",
+          "previous_restore_unknown",
+          "unknown_restores",
+          "overlapped_restores"
         ],
         "properties": {
           "chain": {
@@ -3808,7 +3811,15 @@
               "string",
               "null"
             ],
-            "description": "Why the chain is a mismatch, while it is: `hash`, `body_unreadable`,\n`seq_differs`, `robot_differs`, `prev_hash`, `chain_restarted`,\n`decreased`, `value_invalid`, `part_changed`, `forked` (the chain went\ntwo ways, as a cloned disk makes it) or `copy_stale` (a restore went on\nfrom a copy the chain held went past, and the robot will not restore\nagain)."
+            "description": "Why the chain is a mismatch, while it is: `hash`, `body_unreadable`,\n`seq_differs`, `robot_differs`, `prev_hash`, `chain_restarted`,\n`decreased`, `value_invalid`, `part_changed`, `forked` (the chain went\ntwo ways, as a cloned disk makes it), `copy_stale` (a restore went on\nfrom a copy the chain held went past, and the robot will not restore\nagain), `restores_overlapped` (two restores went on from copies that\nlacked each other's counts: see `overlapped_restores`) or\n`identity_missing` (a row carried no chain identity: the robot's\nsoftware is older than identities and is updated first)."
+          },
+          "overlapped_restores": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The earlier restores, found carried out, that a later restore carried\nout lacked: what their controllers counted is missing from the chain\nheld, for a person to read off those controllers. Oldest first; empty\nwhen none overlapped."
           },
           "parts": {
             "type": "array",
@@ -3817,13 +3828,24 @@
             },
             "description": "The counters of each part fitted, as of the reported row."
           },
+          "previous_restore_unknown": {
+            "type": "boolean",
+            "description": "Whether an earlier restore's outcome is unknown: a restore asked now\ngoes on from a copy that may lack what that restore's controller counted."
+          },
           "reported": {
             "$ref": "#/components/schemas/Reported",
             "description": "`false` until a row is taken in. A robot that never reported has no\ncounters, which is not the same as counting zero."
           },
           "restorable": {
             "type": "boolean",
-            "description": "Whether the chain is a mismatch only because another controller began\nits own chain: what a replaced controller looks like, waiting for its\ncounters to be restored. That controller is told by a chain identity\nother than the held chain's, or, from a robot older than identities, by\na new row 1. `false` too when the robot could not tell the copy from\nrows of its own cloned disk: neither the held chain's first row is held\nnor the new controller's first row carries an identity."
+            "description": "Whether a restore can be asked now: the chain is a mismatch only because\nanother controller began its own chain, and that controller is the one\nconnected now, announces it carries restores aimed at it, was never\nrestored before, and its rows did not go two ways."
+          },
+          "restore_blocked": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why a restore cannot be asked now while the chain waits for one:\n`not_connected` (the robot is not heard) or `needs_update` (its software\ndoes not carry restores aimed at a controller). `null` otherwise."
           },
           "robot": {
             "type": "array",
@@ -3838,6 +3860,11 @@
           },
           "serial_number": {
             "type": "string"
+          },
+          "unknown_restores": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many earlier restores' outcomes are unknown."
           }
         }
       },

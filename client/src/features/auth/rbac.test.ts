@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ROLE_LADDER } from './authTypes';
-import { canAccessView, hasPermission, permissionsOf } from './rbac';
+import { hasPermission, permissionsOf } from './rbac';
 
 describe('rbac matrix', () => {
   it('a higher role includes every permission of the role below', () => {
@@ -104,10 +104,5 @@ describe('rbac matrix', () => {
 
   it('no role denies everything', () => {
     expect(hasPermission(undefined, 'fleet:read')).toBe(false);
-  });
-
-  it('canAccessView decides by the read permission', () => {
-    expect(canAccessView('operator', 'fleet')).toBe(true);
-    expect(canAccessView(undefined, 'fleet')).toBe(false);
   });
 });

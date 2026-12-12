@@ -17,7 +17,7 @@ export const E2E_VITE_PORT = Number(process.env.E2E_VITE_PORT ?? 5173);
 export const E2E_BASE_URL = `http://localhost:${E2E_VITE_PORT}`;
 
 export const ADMIN_USER = process.env.E2E_ADMIN_USERNAME ?? 'admin';
-export const ADMIN_PASS = process.env.E2E_ADMIN_PASSWORD ?? 'admin';
+const ADMIN_PASS = process.env.E2E_ADMIN_PASSWORD ?? 'admin';
 /**
  * The bootstrap Developer account, seeded together with admin. An Administrator cannot
  * create a Developer (it sits above Administrator in the role order), so specs that need
@@ -72,7 +72,7 @@ export async function apiToken(request: APIRequestContext): Promise<string> {
  * stub its socket and the routes they read, and whatever they leave alone is refused. It is not
  * the stack's 8081, so a run beside a stack never sends that fleet a request.
  */
-export const E2E_FLEET_PORT = 18081;
+const E2E_FLEET_PORT = 18081;
 
 /** The fleet console socket the specs stub (`routeWebSocket`); the e2e vite builds the console with it. */
 export const FLEET_WS_URL = `ws://127.0.0.1:${E2E_FLEET_PORT}/ws`;

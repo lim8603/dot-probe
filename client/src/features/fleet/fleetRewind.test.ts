@@ -70,23 +70,9 @@ describe('windowFromEntries', () => {
     const stamped = { ...bare, kind: 'MissionDone', wall_ms: W - 5_000 };
     const window = windowFromEntries([
       frameEntry(120_000, { wall_time_ms: W, events: [bare as never, stamped as never] }),
-      // A frame recorded without a wall clock leaves its events on sim time.
-      frameEntry(130_000, { events: [{ ...bare, sim_time_ms: 130_000 } as never] }),
     ]);
-    expect(window.events.map(recordedWallMs)).toEqual([W, W - 5_000, null]);
-    expect(window.frames.map((f) => f.wall)).toEqual([W, null]);
-  });
-
-  it('places a frame without a wall clock from the wall-clock request that fetched it', () => {
-    const W = 1_700_000_000_000;
-    const bare = { sim_time_ms: 52_000, kind: 'MissionStarted', category: 'Mission' };
-    const window = windowFromEntries(
-      [frameEntry(50_000, {}), frameEntry(52_000, { events: [bare as never] })],
-      false,
-      { wallMs: W, simMs: 50_000 },
-    );
-    expect(window.frames.map((f) => f.wall)).toEqual([W, W + 2_000]);
-    expect(window.events.map(recordedWallMs)).toEqual([W + 2_000]);
+    expect(window.events.map(recordedWallMs)).toEqual([W, W - 5_000]);
+    expect(window.frames.map((f) => f.wall)).toEqual([W]);
   });
 });
 
@@ -165,7 +151,7 @@ const updateAt = (t: number, wall: number) => ({
 });
 
 describe('frameAt', () => {
-  const frames: RewindFrame[] = [100, 200, 300, 400].map((t) => ({ t, wall: null, update: updateAt(t, 0) }));
+  const frames: RewindFrame[] = [100, 200, 300, 400].map((t) => ({ t, wall: 0, update: updateAt(t, 0) }));
 
   it('returns the last frame at or before the playhead', () => {
     expect(frameAt(frames, 250)?.t).toBe(200);
@@ -189,9 +175,9 @@ describe('frameAtWall', () => {
     expect(frameAtWall(frames, W)?.t).toBe(100);
   });
 
-  it('passes over frames that are not placed, and has none when nothing is', () => {
-    expect(frameAtWall([{ t: 50, wall: null, update: updateAt(50, 0) }, ...frames], W + 250)?.t).toBe(100);
-    expect(frameAtWall([{ t: 50, wall: null, update: updateAt(50, 0) }], W)).toBeNull();
+  it('falls back to the first frame before the window and null when empty', () => {
+    expect(frameAtWall(frames, W - 1)?.t).toBe(100);
+    expect(frameAtWall([], W)).toBeNull();
   });
 });
 

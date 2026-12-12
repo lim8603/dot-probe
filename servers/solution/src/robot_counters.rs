@@ -19,6 +19,8 @@ use sqlx::types::Json;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+pub mod restores;
+
 /// How often the fleets are read. A robot sends a new row at most every ten
 /// minutes while its values change, so a minute keeps the copy close without
 /// asking the fleets for much.
@@ -102,6 +104,12 @@ pub enum Mismatch {
     /// of the held chain went past that copy: the robot has restored once and
     /// will not again, so a person sees to it.
     CopyStale,
+    /// Two restores went on from copies that lacked each other's counts: what
+    /// the earlier one's controller counted is missing from the chain held.
+    RestoresOverlapped,
+    /// The body carries no chain identity: the robot's software is older than
+    /// identities, so the row cannot be told to any chain.
+    IdentityMissing,
 }
 
 impl Mismatch {
@@ -120,6 +128,8 @@ impl Mismatch {
             Self::PartChanged => "part_changed",
             Self::Forked => "forked",
             Self::CopyStale => "copy_stale",
+            Self::RestoresOverlapped => "restores_overlapped",
+            Self::IdentityMissing => "identity_missing",
         }
     }
 }
@@ -327,39 +337,33 @@ fn lowered(before: &[CounterValue], after: &[CounterValue]) -> bool {
 }
 
 /// The chain identity a row's body carries, lowercased; `None` when it
-/// carries none, as a robot older than identities sends, or does not decode.
+/// carries none or does not decode.
 fn identity_of(body: &[u8]) -> Option<String> {
     let body = probe_proto::fleet::CountersBody::decode(body).ok()?;
     let id = body.chain_id.trim();
     (!id.is_empty()).then(|| id.to_ascii_lowercase())
 }
 
-/// How a row stands to the chain held, by identity.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Lineage {
-    /// It carries the held chain's identity.
-    Same,
-    /// It carries another identity: another controller's chain.
-    Other,
-    /// The row or the held chain carries none: only number and hash tell.
-    Unknown,
+/// The hardware value of the PC that wrote a row, as its body carries it;
+/// `None` when it carries none or does not decode.
+fn host_of(body: &[u8]) -> Option<String> {
+    let body = probe_proto::fleet::CountersBody::decode(body).ok()?;
+    let id = body.host_id.trim();
+    (!id.is_empty()).then(|| id.to_ascii_lowercase())
 }
 
-fn lineage(held: Option<&str>, row: Option<&str>) -> Lineage {
-    match (held, row) {
-        (Some(held), Some(row)) if held == row => Lineage::Same,
-        (Some(_), Some(_)) => Lineage::Other,
-        _ => Lineage::Unknown,
-    }
+/// Whether a row carrying `row` goes on the chain held under `held`: one of
+/// its identity, or any while no chain is held.
+fn own_chain(held: Option<&str>, row: Option<&str>) -> bool {
+    held.is_none_or(|held| row == Some(held))
 }
 
 /// `verdict` read against where the row stands. A row of another chain is
 /// that controller's whatever its number: it neither moves the head nor counts
-/// as a fork of the held chain. A row numbered like one held is a stale copy's
-/// restore when it goes on from the copy a restore sent, and a fork when it
-/// carries the held chain's own identity; with no identity to tell, it stays
-/// what number and hash make it, a restart. See ADR-091.
-fn placed(verdict: Verdict, lineage: Lineage, from_copy: bool) -> Verdict {
+/// as a fork of the held chain. A row of the held chain's own identity
+/// numbered like one held is a fork. A restored chain's rows never come here:
+/// [`restores`] takes them. See ADR-091.
+fn placed(verdict: Verdict, own: bool) -> Verdict {
     match verdict {
         Verdict::Taken(_)
         | Verdict::Refused(
@@ -367,13 +371,25 @@ fn placed(verdict: Verdict, lineage: Lineage, from_copy: bool) -> Verdict {
             | Mismatch::ChainRestarted
             | Mismatch::Decreased
             | Mismatch::PartChanged,
-        ) if lineage == Lineage::Other => Verdict::Refused(Mismatch::ChainRestarted),
-        Verdict::Refused(Mismatch::ChainRestarted) if from_copy => {
-            Verdict::Refused(Mismatch::CopyStale)
-        }
-        Verdict::Refused(Mismatch::ChainRestarted) if lineage == Lineage::Same => {
-            Verdict::Refused(Mismatch::Forked)
-        }
+        ) if !own => Verdict::Refused(Mismatch::ChainRestarted),
+        Verdict::Refused(Mismatch::ChainRestarted) => Verdict::Refused(Mismatch::Forked),
+        verdict => verdict,
+    }
+}
+
+/// `verdict` for a row whose body carries `identity`: one that carries none
+/// cannot be told to any chain and is refused, unless it was already refused
+/// for what it is on its own.
+fn identified(verdict: Verdict, identity: Option<&str>) -> Verdict {
+    match verdict {
+        Verdict::Refused(
+            Mismatch::Hash
+            | Mismatch::BodyUnreadable
+            | Mismatch::SeqDiffers
+            | Mismatch::RobotDiffers
+            | Mismatch::ValueInvalid,
+        ) => verdict,
+        _ if identity.is_none() => Verdict::Refused(Mismatch::IdentityMissing),
         verdict => verdict,
     }
 }
@@ -413,7 +429,6 @@ type StoredHead = (
     String,
     Option<String>,
     Option<String>,
-    bool,
 );
 
 /// What is stored of the robot's chain before a row is taken in.
@@ -431,12 +446,11 @@ struct Held {
 /// One robot's rows are taken in one at a time, under a lock on the robot, so
 /// two pulls cannot both check against the same head.
 ///
-/// A row of another chain's identity is another controller's and refused as a
-/// restart, so the head stays the copy a restore goes on from; a row of the
-/// held chain's identity is judged as any other, restart or not. Rows that
-/// carry no identity are told by number alone: once a restart is held, only a
-/// row that follows the head moves it. The restored row going on from the copy
-/// recorded for its restore ends the restart, leaving any other mismatch.
+/// A row that carries no chain identity is refused. A row of another chain's
+/// identity is another controller's and refused as a restart, so the head
+/// stays the copy a restore goes on from; a row of the held chain's identity
+/// is judged as any other. The rows of a restored chain not yet held are
+/// taken by [`restores`].
 ///
 /// # Errors
 /// The database's.
@@ -450,6 +464,9 @@ pub async fn take(
         .bind(robot)
         .execute(&mut *tx)
         .await?;
+    if let Some(asked) = restores::kept_apart(&mut tx, robot, row).await? {
+        return restores::take(tx, robot, row, &asked).await;
+    }
     take_locked(tx, robot, row).await
 }
 
@@ -474,21 +491,20 @@ async fn take_locked(
         return Ok(None);
     }
     let Held {
-        chain: mut before,
-        reason: mut kept_reason,
+        chain: before,
+        reason: kept_reason,
         head,
         identity: held_identity,
     } = stored_head(&mut tx, robot).await?;
-    let standing = standing(&mut tx, robot, held_identity.as_deref(), row).await?;
+    let identity = identity_of(&row.body);
+    let own = own_chain(held_identity.as_deref(), identity.as_deref());
     // A row of the held chain numbered below the head goes into the number it
     // names, as a filled one would: whether that number is held decides
-    // between a gap filled, a fork and a stale copy.
-    if standing.lineage == Lineage::Same && head.as_ref().is_some_and(|h| row.seq < h.seq) {
+    // between a gap filled and a fork.
+    if own && identity.is_some() && head.as_ref().is_some_and(|h| row.seq < h.seq) {
         return take_older(tx, robot, row).await;
     }
-    let restarted = before == Some(Chain::Mismatch)
-        && kept_reason.as_deref() == Some(Mismatch::ChainRestarted.as_str());
-    let verdict = in_restart(
+    let verdict = identified(
         placed(
             judge(
                 robot,
@@ -500,38 +516,26 @@ async fn take_locked(
                     hash: &row.hash,
                 },
             ),
-            standing.lineage,
-            standing.from_copy,
+            own,
         ),
-        restarted,
-        &standing,
-        head.is_some(),
+        identity.as_deref(),
     );
-    match restart_after(&mut tx, robot, row, &verdict, &standing, restarted).await? {
-        Some(Restart::Ended) => {
-            // The restore joined the new controller to the chain before: the
-            // restart is over, and any other mismatch found stays.
-            kept_reason = other_mismatch(&mut tx, robot).await?;
-            if kept_reason.is_none() {
-                before = Some(Chain::Unverified);
-            }
-        }
-        Some(Restart::Stale)
-            if kept_reason
-                .as_deref()
-                .is_none_or(|r| r == Mismatch::ChainRestarted.as_str()) =>
-        {
-            kept_reason = Some(Mismatch::CopyStale.as_str().to_owned());
-        }
-        _ => {}
-    }
-    let identity = standing.identity;
+    let verdict = restarted(&mut tx, robot, row, verdict, identity.as_deref()).await?;
     let (row_chain, reason) = match &verdict {
         Verdict::Seen => return Ok(None),
         Verdict::Taken(taken) => (taken.chain, None),
         Verdict::Refused(mismatch) => (Chain::Mismatch, Some(*mismatch)),
     };
-    keep_row(&mut tx, robot, row, row_chain, reason, identity.as_deref()).await?;
+    keep_row(
+        &mut tx,
+        robot,
+        row,
+        row_chain,
+        reason,
+        identity.as_deref(),
+        host_of(&row.body).as_deref(),
+    )
+    .await?;
     let after = before.map_or(row_chain, |b| b.max(row_chain));
     // The reason a chain became a mismatch is the one kept; later ones are on
     // their rows.
@@ -562,46 +566,8 @@ async fn take_locked(
     Ok(Some(after))
 }
 
-/// What taking a row in did to the open restart.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Restart {
-    /// The restored row it waited on came in: it is over.
-    Ended,
-    /// That restored row went on from a copy the chain went past: no restore
-    /// ends it now, and the stale copy is what the chain reads as.
-    Stale,
-}
-
-/// Keeps on the restart records what `verdict` on `row` tells: another
-/// controller's row is evidence of a restart, and the restored row the open
-/// restart waited on ends it, taken in or stale.
-async fn restart_after(
-    tx: &mut sqlx::PgConnection,
-    robot: Uuid,
-    row: &RelayedRow,
-    verdict: &Verdict,
-    standing: &Standing,
-    restarted: bool,
-) -> Result<Option<Restart>, sqlx::Error> {
-    let outcome = match verdict {
-        Verdict::Refused(Mismatch::ChainRestarted) => {
-            note_restart(&mut *tx, robot, row, standing).await?;
-            None
-        }
-        Verdict::Refused(Mismatch::CopyStale) => standing.ends.map(|_| Restart::Stale),
-        Verdict::Taken(t) if restarted && t.chain == Chain::Verified => {
-            standing.ends.map(|_| Restart::Ended)
-        }
-        _ => None,
-    };
-    if let (Some(_), Some(restart)) = (outcome, standing.ends) {
-        end_restart(tx, restart).await?;
-    }
-    Ok(outcome)
-}
-
-/// Keeps `row` as received, with what checking found and the identity its
-/// body carries.
+/// Keeps `row` as received, with what checking found and the identity and
+/// hardware value its body carries.
 async fn keep_row(
     tx: &mut sqlx::PgConnection,
     robot: Uuid,
@@ -609,12 +575,13 @@ async fn keep_row(
     verdict: Chain,
     reason: Option<Mismatch>,
     identity: Option<&str>,
+    host: Option<&str>,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO robot_counter_rows
                 (robot_instance_id, seq, kind, body, hash, fleet_received_at, verdict, reason,
-                 chain_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+                 chain_id, host_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
     )
     .bind(robot)
     .bind(i64::try_from(row.seq).unwrap_or(i64::MAX))
@@ -625,6 +592,7 @@ async fn keep_row(
     .bind(verdict.as_str())
     .bind(reason.map(Mismatch::as_str))
     .bind(identity)
+    .bind(host)
     .execute(tx)
     .await?;
     Ok(())
@@ -632,19 +600,15 @@ async fn keep_row(
 
 /// The robot's stored chain state, the reason it is a mismatch, the last row
 /// taken in and the held chain's identity, locked until the transaction ends.
-///
-/// A chain whose identity was never looked for is read for one once: rows
-/// kept before identities were stored still carry theirs in their bodies, and
-/// the newest held row that does names the held chain.
 async fn stored_head(tx: &mut sqlx::PgConnection, robot: Uuid) -> Result<Held, sqlx::Error> {
     let stored: Option<StoredHead> = sqlx::query_as(
-        "SELECT seq, hash, robot, parts, chain, mismatch_reason, chain_id, identity_read
+        "SELECT seq, hash, robot, parts, chain, mismatch_reason, chain_id
            FROM robot_counters WHERE robot_instance_id = $1 FOR UPDATE",
     )
     .bind(robot)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((seq, hash, own, parts, chain, reason, mut identity, read)) = stored else {
+    let Some((seq, hash, own, parts, chain, reason, identity)) = stored else {
         return Ok(Held {
             chain: None,
             reason: None,
@@ -652,25 +616,6 @@ async fn stored_head(tx: &mut sqlx::PgConnection, robot: Uuid) -> Result<Held, s
             identity: None,
         });
     };
-    if identity.is_none() && !read {
-        let bodies: Vec<Vec<u8>> = sqlx::query_scalar(
-            "SELECT body FROM robot_counter_rows
-              WHERE robot_instance_id = $1 AND verdict <> 'mismatch'
-              ORDER BY seq DESC, id DESC",
-        )
-        .bind(robot)
-        .fetch_all(&mut *tx)
-        .await?;
-        identity = bodies.iter().find_map(|b| identity_of(b));
-        sqlx::query(
-            "UPDATE robot_counters SET chain_id = COALESCE(chain_id, $2), identity_read = true
-              WHERE robot_instance_id = $1",
-        )
-        .bind(robot)
-        .bind(identity.as_deref())
-        .execute(&mut *tx)
-        .await?;
-    }
     let head = match (seq, hash) {
         (Some(seq), Some(hash)) => Some(Head {
             seq: u64::try_from(seq).unwrap_or(0),
@@ -690,192 +635,59 @@ async fn stored_head(tx: &mut sqlx::PgConnection, robot: Uuid) -> Result<Held, s
     })
 }
 
-/// The restart open on a robot: another controller began its own chain and no
-/// restore has joined it to the held chain yet.
-#[derive(Debug, Clone)]
-struct OpenRestart {
-    id: i64,
-    new_chain_id: Option<String>,
-}
-
-async fn open_restart(
-    tx: &mut sqlx::PgConnection,
-    robot: Uuid,
-) -> Result<Option<OpenRestart>, sqlx::Error> {
-    let open: Option<(i64, Option<String>)> = sqlx::query_as(
-        "SELECT id, new_chain_id FROM robot_counter_restarts
-          WHERE robot_instance_id = $1 AND ended_at IS NULL",
-    )
-    .bind(robot)
-    .fetch_optional(tx)
-    .await?;
-    Ok(open.map(|(id, new_chain_id)| OpenRestart { id, new_chain_id }))
-}
-
-/// Records `row`, refused as another controller's, on the restart it is
-/// evidence of: the open one, unless the row names another controller than
-/// that restart's, which then ends for one of its own.
-async fn note_restart(
+/// `verdict` once a row refused as another controller's is recorded on that
+/// controller's restart; any other verdict as it is.
+///
+/// Restarts are one per identity, so another controller seen meanwhile ends
+/// none. A row numbered like one of the same identity already kept but with
+/// another hash marks its restart forked, as a disk cloned from that
+/// controller makes it: no restore can tell which of the two it would be meant
+/// for. A restart that ended, its controller restored, is never opened again:
+/// a later row of its identity stays refused, a fork when it clashes with a
+/// row of that identity, and no restore is offered for it.
+async fn restarted(
     tx: &mut sqlx::PgConnection,
     robot: Uuid,
     row: &RelayedRow,
-    standing: &Standing,
-) -> Result<(), sqlx::Error> {
-    let identity = standing.identity.as_deref();
-    let first = row.seq == 1;
-    let by_identity = standing.lineage == Lineage::Other;
-    let open = open_restart(&mut *tx, robot).await?;
-    let same = open.as_ref().filter(|open| {
-        open.new_chain_id.is_none()
-            || identity.is_none()
-            || open.new_chain_id.as_deref() == identity
-    });
-    if let Some(open) = same {
-        sqlx::query(
-            "UPDATE robot_counter_restarts
-                SET new_chain_id = COALESCE(new_chain_id, $2),
-                    first_row_seen = first_row_seen OR $3,
-                    first_row_identified = first_row_identified OR ($3 AND $2::text IS NOT NULL),
-                    by_identity = by_identity OR $4
-              WHERE id = $1",
-        )
-        .bind(open.id)
-        .bind(identity)
-        .bind(first)
-        .bind(by_identity)
-        .execute(&mut *tx)
-        .await?;
-        return Ok(());
-    }
-    if let Some(open) = open {
-        end_restart(&mut *tx, open.id).await?;
+    verdict: Verdict,
+    identity: Option<&str>,
+) -> Result<Verdict, sqlx::Error> {
+    let (Verdict::Refused(Mismatch::ChainRestarted), Some(identity)) = (&verdict, identity) else {
+        return Ok(verdict);
+    };
+    let (forked, ended): (bool, bool) = sqlx::query_as(
+        "SELECT EXISTS (SELECT 1 FROM robot_counter_rows
+                         WHERE robot_instance_id = $1 AND seq = $2 AND hash <> $3
+                           AND chain_id = $4),
+                EXISTS (SELECT 1 FROM robot_counter_restarts
+                         WHERE robot_instance_id = $1 AND new_chain_id = $4
+                           AND ended_at IS NOT NULL)",
+    )
+    .bind(robot)
+    .bind(i64::try_from(row.seq).unwrap_or(i64::MAX))
+    .bind(&row.hash)
+    .bind(identity)
+    .fetch_one(&mut *tx)
+    .await?;
+    if ended {
+        return Ok(if forked {
+            Verdict::Refused(Mismatch::Forked)
+        } else {
+            verdict
+        });
     }
     sqlx::query(
-        "INSERT INTO robot_counter_restarts
-                (robot_instance_id, new_chain_id, first_row_seen, first_row_identified, by_identity)
-         VALUES ($1, $2, $3, $3 AND $2::text IS NOT NULL, $4)",
+        "INSERT INTO robot_counter_restarts (robot_instance_id, new_chain_id, forked)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (robot_instance_id, new_chain_id) WHERE ended_at IS NULL
+         DO UPDATE SET forked = robot_counter_restarts.forked OR $3",
     )
     .bind(robot)
     .bind(identity)
-    .bind(first)
-    .bind(by_identity)
+    .bind(forked)
     .execute(tx)
     .await?;
-    Ok(())
-}
-
-async fn end_restart(tx: &mut sqlx::PgConnection, id: i64) -> Result<(), sqlx::Error> {
-    sqlx::query("UPDATE robot_counter_restarts SET ended_at = now() WHERE id = $1")
-        .bind(id)
-        .execute(tx)
-        .await?;
-    Ok(())
-}
-
-/// Where a row stands to the held chain.
-struct Standing {
-    /// The identity its body carries.
-    identity: Option<String>,
-    lineage: Lineage,
-    /// Whether it is the restored row going on from a copy a restore sent.
-    from_copy: bool,
-    /// The open restart, when the copy it goes on from is a restore asked for
-    /// it: only that row ends it.
-    ends: Option<i64>,
-}
-
-/// Where `row` stands to the chain held under `held`. The restored row going
-/// on from a recorded copy is the held chain's whatever identity it carries:
-/// the request and the copy name it, and a robot not told the chain's identity
-/// picks its own.
-async fn standing(
-    tx: &mut sqlx::PgConnection,
-    robot: Uuid,
-    held: Option<&str>,
-    row: &RelayedRow,
-) -> Result<Standing, sqlx::Error> {
-    let identity = identity_of(&row.body);
-    let copy = copy_of_request(&mut *tx, robot, row).await?;
-    let ends = match copy {
-        Some(restart) => {
-            let open = open_restart(&mut *tx, robot).await?;
-            open.map(|o| o.id)
-                .filter(|id| restart.is_none_or(|r| r == *id))
-        }
-        None => None,
-    };
-    let lineage = if copy.is_some() {
-        Lineage::Same
-    } else {
-        lineage(held, identity.as_deref())
-    };
-    Ok(Standing {
-        identity,
-        lineage,
-        from_copy: copy.is_some(),
-        ends,
-    })
-}
-
-/// When `row` is the restored row of a restore this server asked of `robot`,
-/// going on from the copy recorded for that request (numbered one past it and
-/// naming its hash as the row before), the restart that restore was asked for,
-/// if its record names one. The same test holds however the row arrives, so a
-/// row of that request going on from any other row is no restore's.
-async fn copy_of_request(
-    tx: &mut sqlx::PgConnection,
-    robot: Uuid,
-    row: &RelayedRow,
-) -> Result<Option<Option<i64>>, sqlx::Error> {
-    if row.kind != KIND_RESTORED {
-        return Ok(None);
-    }
-    let Ok(body) = probe_proto::fleet::CountersBody::decode(row.body.as_slice()) else {
-        return Ok(None);
-    };
-    let Ok(request_id) = Uuid::parse_str(body.request_id.trim()) else {
-        return Ok(None);
-    };
-    let copy: Option<(Option<i64>, Option<String>, Option<i64>)> = sqlx::query_as(
-        "SELECT (detail ->> 'head_seq')::bigint, detail ->> 'head_hash',
-                (detail ->> 'restart')::bigint
-           FROM audit_log
-          WHERE action = 'robot_counters.restore' AND target_id = $1
-            AND detail ->> 'request_id' = $2
-          ORDER BY id LIMIT 1",
-    )
-    .bind(robot)
-    .bind(request_id.to_string())
-    .fetch_optional(tx)
-    .await?;
-    let Some((Some(copy_seq), Some(copy_hash), restart)) = copy else {
-        return Ok(None);
-    };
-    let goes_on = i64::try_from(row.seq).is_ok_and(|seq| seq == copy_seq.saturating_add(1))
-        && hex::decode(copy_hash).is_ok_and(|hash| hash == body.prev_hash);
-    Ok(goes_on.then_some(restart))
-}
-
-/// `verdict` while a restart is held, for a row whose identity does not tell:
-/// one not shown to follow a row held before it is taken for the new
-/// controller's own, so it neither moves the head off the copy a restore goes
-/// on from nor teaches the held chain an identity. A row 1 checked against no
-/// row (`anchored` false) follows nothing held.
-fn in_restart(verdict: Verdict, restarted: bool, standing: &Standing, anchored: bool) -> Verdict {
-    let follows = anchored && matches!(&verdict, Verdict::Taken(t) if t.chain == Chain::Verified);
-    if restarted
-        && standing.lineage == Lineage::Unknown
-        && !standing.from_copy
-        && !follows
-        && matches!(
-            verdict,
-            Verdict::Taken(_) | Verdict::Refused(Mismatch::PrevHash)
-        )
-    {
-        Verdict::Refused(Mismatch::ChainRestarted)
-    } else {
-        verdict
-    }
+    Ok(verdict)
 }
 
 /// The reason of the first row refused for something other than a new chain
@@ -964,9 +776,12 @@ async fn keep_head(
 /// The fleet call's message. A row the database does not take is logged and
 /// the rest are still taken.
 pub async fn pull_fleet(pool: &PgPool, addresses: &str, robots: &[Uuid]) -> Result<usize, String> {
-    let rows = crate::fleet_client::list_robot_counters(addresses, robots).await?;
+    let listed = crate::fleet_client::list_robot_counters(addresses, robots).await?;
+    if let Err(e) = restores::keep_links(pool, robots, &listed.links).await {
+        tracing::warn!(error = %e, "could not keep which controller each robot is connected with");
+    }
     let mut changed = 0;
-    for row in rows {
+    for row in listed.rows {
         // Only the robots asked for: the fleet answers with nothing else, and a
         // row for another would not be this solution's to keep.
         let Some(robot) = Uuid::parse_str(&row.robot_id)
@@ -1045,30 +860,20 @@ pub async fn fill_gap(pool: &PgPool, addresses: &str, robot: Uuid) -> Result<usi
 }
 
 /// Makes the robot's chain a mismatch for `mismatch`, keeping the reason it
-/// first became one. A stale copy of the restore the open restart waited on
-/// (`ends_restart`) takes the place of that restart, which no restore can end
-/// now.
+/// first became one.
 async fn chain_mismatch(
     tx: &mut sqlx::PgConnection,
     robot: Uuid,
     mismatch: Mismatch,
-    ends_restart: bool,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "UPDATE robot_counters
-            SET chain = 'mismatch',
-                mismatch_reason = CASE
-                    WHEN $2 = 'copy_stale' AND $3
-                         AND (mismatch_reason IS NULL OR mismatch_reason = 'chain_restarted')
-                    THEN $2
-                    ELSE COALESCE(mismatch_reason, $2)
-                END,
+            SET chain = 'mismatch', mismatch_reason = COALESCE(mismatch_reason, $2),
                 updated_at = now()
           WHERE robot_instance_id = $1",
     )
     .bind(robot)
     .bind(mismatch.as_str())
-    .bind(ends_restart)
     .execute(tx)
     .await?;
     Ok(())
@@ -1080,22 +885,22 @@ async fn chain_mismatch(
 ///
 /// Rows before a restored row held are not the robot's to give: its controller
 /// began its chain from the copy, so a gap there stays a gap and is not asked
-/// for. A chain whose open restart a restore was asked for is asked from the
-/// earliest copy those restores sent, so the restored row is found even with
-/// every number up to it held.
+/// for. While a restore's outcome is unknown and the controller it was meant
+/// for is connected, the chain is asked from the earliest such copy, so the
+/// restored row is found even with every number up to it held. Another
+/// controller's answer would prove nothing of it, so none is asked then.
 async fn gap_start(pool: &PgPool, robot: Uuid) -> Result<Option<u64>, sqlx::Error> {
-    let stored: Option<(Option<i64>, String, Option<String>)> = sqlx::query_as(
-        "SELECT seq, chain, mismatch_reason FROM robot_counters WHERE robot_instance_id = $1",
-    )
-    .bind(robot)
-    .fetch_optional(pool)
-    .await?;
-    let Some((Some(newest), chain, reason)) = stored else {
+    let stored: Option<Option<i64>> =
+        sqlx::query_scalar("SELECT seq FROM robot_counters WHERE robot_instance_id = $1")
+            .bind(robot)
+            .fetch_optional(pool)
+            .await?;
+    let Some(Some(newest)) = stored else {
         return Ok(None);
     };
     let held: Vec<(i64, bool)> = sqlx::query_as(
         "SELECT seq, bool_or(kind = $2) FROM robot_counter_rows
-          WHERE robot_instance_id = $1 AND verdict <> 'mismatch'
+          WHERE robot_instance_id = $1 AND verdict NOT IN ('mismatch', 'held')
           GROUP BY seq ORDER BY seq",
     )
     .bind(robot)
@@ -1117,25 +922,7 @@ async fn gap_start(pool: &PgPool, robot: Uuid) -> Result<Option<u64>, sqlx::Erro
         }
     }
     let gap = (unbroken < newest).then_some(unbroken);
-    let awaited = if chain == Chain::Mismatch.as_str()
-        && reason.as_deref() == Some(Mismatch::ChainRestarted.as_str())
-    {
-        // The earliest copy among the restores asked for the open restart:
-        // a later one the robot refused may name a row past the restored one.
-        sqlx::query_scalar::<_, Option<i64>>(
-            "SELECT min((a.detail ->> 'head_seq')::bigint)
-               FROM audit_log a
-               JOIN robot_counter_restarts r
-                 ON r.robot_instance_id = a.target_id AND r.ended_at IS NULL
-                AND (a.detail ->> 'restart')::bigint = r.id
-              WHERE a.action = 'robot_counters.restore' AND a.target_id = $1",
-        )
-        .bind(robot)
-        .fetch_one(pool)
-        .await?
-    } else {
-        None
-    };
+    let awaited = restores::awaited_from(pool, robot).await?;
     let from = match (gap, awaited) {
         (Some(gap), Some(copy)) => Some(gap.min(copy)),
         (gap, copy) => gap.or(copy),
@@ -1152,7 +939,7 @@ async fn held_row(
 ) -> Result<Option<Head>, sqlx::Error> {
     let row: Option<(Vec<u8>, Vec<u8>)> = sqlx::query_as(
         "SELECT hash, body FROM robot_counter_rows
-          WHERE robot_instance_id = $1 AND seq = $2 AND verdict <> 'mismatch'
+          WHERE robot_instance_id = $1 AND seq = $2 AND verdict NOT IN ('mismatch', 'held')
           ORDER BY id DESC LIMIT 1",
     )
     .bind(robot)
@@ -1186,6 +973,9 @@ async fn fill_row(pool: &PgPool, robot: Uuid, row: &RelayedRow) -> Result<bool, 
         .bind(robot)
         .execute(&mut *tx)
         .await?;
+    if let Some(asked) = restores::kept_apart(&mut tx, robot, row).await? {
+        return Ok(restores::take(tx, robot, row, &asked).await?.is_some());
+    }
     let newest: Option<Option<i64>> =
         sqlx::query_scalar("SELECT seq FROM robot_counters WHERE robot_instance_id = $1")
             .bind(robot)
@@ -1205,9 +995,8 @@ async fn fill_row(pool: &PgPool, robot: Uuid, row: &RelayedRow) -> Result<bool, 
 ///
 /// The row is one the chain held left out, checked against the row before it
 /// as held: one that does not follow it makes the chain a mismatch, as does
-/// one numbered like a row held but with another hash. A row of another
-/// chain's identity is refused as a restart, and the restored row going on
-/// from the copy recorded for its restore ends one, as [`take`] has it.
+/// one numbered like a row held but with another hash. A row that carries no
+/// identity, or another chain's, is refused as [`take`] has it.
 async fn take_older(
     mut tx: sqlx::Transaction<'_, sqlx::Postgres>,
     robot: Uuid,
@@ -1226,28 +1015,23 @@ async fn take_older(
     if held {
         return Ok(None);
     }
-    let Held {
-        chain: state,
-        reason: kept_reason,
-        identity: held_identity,
-        ..
-    } = stored_head(&mut tx, robot).await?;
-    let standing = standing(&mut tx, robot, held_identity.as_deref(), row).await?;
+    let held_identity = stored_head(&mut tx, robot).await?.identity;
+    let identity = identity_of(&row.body);
     // Two rows of one number are a fork in the chain, whichever follows the
     // row before: neither is taken as the robot's.
     let forked: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM robot_counter_rows
-                         WHERE robot_instance_id = $1 AND seq = $2 AND verdict <> 'mismatch')",
+                         WHERE robot_instance_id = $1 AND seq = $2 AND verdict NOT IN ('mismatch', 'held'))",
     )
     .bind(robot)
     .bind(seq)
     .fetch_one(&mut *tx)
     .await?;
-    let (verdict, anchored) = if forked {
-        (Verdict::Refused(Mismatch::ChainRestarted), false)
+    let verdict = if forked {
+        Verdict::Refused(Mismatch::ChainRestarted)
     } else {
         let before = held_row(&mut tx, robot, seq - 1).await?;
-        let verdict = judge(
+        judge(
             robot,
             before.as_ref(),
             &Relayed {
@@ -1256,30 +1040,29 @@ async fn take_older(
                 body: &row.body,
                 hash: &row.hash,
             },
-        );
-        (verdict, before.is_some())
+        )
     };
-    let restarted = state == Some(Chain::Mismatch)
-        && kept_reason.as_deref() == Some(Mismatch::ChainRestarted.as_str());
-    let verdict = in_restart(
-        placed(verdict, standing.lineage, standing.from_copy),
-        restarted,
-        &standing,
-        anchored,
-    );
+    let own = own_chain(held_identity.as_deref(), identity.as_deref());
+    let verdict = identified(placed(verdict, own), identity.as_deref());
+    let verdict = restarted(&mut tx, robot, row, verdict, identity.as_deref()).await?;
     let (row_chain, reason) = match &verdict {
         Verdict::Seen => return Ok(None),
         Verdict::Taken(taken) => (taken.chain, None),
         Verdict::Refused(mismatch) => (Chain::Mismatch, Some(*mismatch)),
     };
-    let identity = standing.identity.as_deref();
-    keep_row(&mut tx, robot, row, row_chain, reason, identity).await?;
-    let outcome = restart_after(&mut tx, robot, row, &verdict, &standing, restarted).await?;
+    keep_row(
+        &mut tx,
+        robot,
+        row,
+        row_chain,
+        reason,
+        identity.as_deref(),
+        host_of(&row.body).as_deref(),
+    )
+    .await?;
     if let Some(mismatch) = reason {
-        chain_mismatch(&mut tx, robot, mismatch, outcome == Some(Restart::Stale)).await?;
+        chain_mismatch(&mut tx, robot, mismatch).await?;
         tracing::warn!(robot = %robot, seq = row.seq, reason = mismatch.as_str(), "a row taken into a robot's counters chain below its head does not follow the one before it");
-    } else {
-        filled_into_chain(&mut tx, robot, identity, outcome == Some(Restart::Ended)).await?;
     }
     let after: String =
         sqlx::query_scalar("SELECT chain FROM robot_counters WHERE robot_instance_id = $1")
@@ -1288,45 +1071,6 @@ async fn take_older(
             .await?;
     tx.commit().await?;
     Ok(Some(Chain::parse(&after)))
-}
-
-/// Keeps what a filled row taken into the held chain tells: the chain's
-/// identity when none was known yet, and, for the restored row going on from
-/// the copy, the end of the restart it answers, with the identity the chain
-/// goes on under. The head past it was taken in meanwhile, so only the chain's
-/// state changes, to any other mismatch found.
-async fn filled_into_chain(
-    tx: &mut sqlx::PgConnection,
-    robot: Uuid,
-    identity: Option<&str>,
-    ends_restart: bool,
-) -> Result<(), sqlx::Error> {
-    if identity.is_some() {
-        sqlx::query(
-            "UPDATE robot_counters
-                SET chain_id = CASE WHEN $3 THEN $2 ELSE COALESCE(chain_id, $2) END
-              WHERE robot_instance_id = $1",
-        )
-        .bind(robot)
-        .bind(identity)
-        .bind(ends_restart)
-        .execute(&mut *tx)
-        .await?;
-    }
-    if ends_restart {
-        let other = other_mismatch(&mut *tx, robot).await?;
-        sqlx::query(
-            "UPDATE robot_counters
-                SET chain = CASE WHEN $2::text IS NULL THEN 'unverified' ELSE 'mismatch' END,
-                    mismatch_reason = $2, updated_at = now()
-              WHERE robot_instance_id = $1",
-        )
-        .bind(robot)
-        .bind(other)
-        .execute(&mut *tx)
-        .await?;
-    }
-    Ok(())
 }
 
 /// A row as held: its id, number, kind, body, hash and verdict.
@@ -1358,7 +1102,7 @@ async fn settle_filled(pool: &PgPool, robot: Uuid) -> Result<(), sqlx::Error> {
     }
     let rows: Vec<HeldRow> = sqlx::query_as(
         "SELECT id, seq, kind, body, hash, verdict FROM robot_counter_rows
-          WHERE robot_instance_id = $1 AND verdict <> 'mismatch' ORDER BY seq, id",
+          WHERE robot_instance_id = $1 AND verdict NOT IN ('mismatch', 'held') ORDER BY seq, id",
     )
     .bind(robot)
     .fetch_all(&mut *tx)
@@ -1368,7 +1112,7 @@ async fn settle_filled(pool: &PgPool, robot: Uuid) -> Result<(), sqlx::Error> {
     let mut all_verified = true;
     for (id, seq, kind, body, hash, verdict) in rows {
         if seq == unbroken && unbroken > 0 {
-            chain_mismatch(&mut tx, robot, Mismatch::ChainRestarted, false).await?;
+            chain_mismatch(&mut tx, robot, Mismatch::ChainRestarted).await?;
             tracing::warn!(robot = %robot, seq, "a robot's counters chain holds two rows of one number");
             return tx.commit().await;
         }
@@ -1402,7 +1146,7 @@ async fn settle_filled(pool: &PgPool, robot: Uuid) -> Result<(), sqlx::Error> {
                     .bind(mismatch.as_str())
                     .execute(&mut *tx)
                     .await?;
-                    chain_mismatch(&mut tx, robot, mismatch, false).await?;
+                    chain_mismatch(&mut tx, robot, mismatch).await?;
                     tracing::warn!(robot = %robot, seq, reason = mismatch.as_str(), "a row held past a gap does not follow the row filled before it");
                     return tx.commit().await;
                 }
@@ -1503,13 +1247,12 @@ pub async fn robots_to_fill(pool: &PgPool, robots: &[Uuid]) -> Result<Vec<Uuid>,
         "SELECT c.robot_instance_id FROM robot_counters c
           WHERE c.robot_instance_id = ANY($1)
             AND (c.chain = 'unverified'
-                 OR (c.chain = 'mismatch' AND c.mismatch_reason = 'chain_restarted'
-                     AND EXISTS (SELECT 1 FROM audit_log a
-                                  JOIN robot_counter_restarts r
-                                    ON r.robot_instance_id = a.target_id AND r.ended_at IS NULL
-                                   AND (a.detail ->> 'restart')::bigint = r.id
-                                  WHERE a.action = 'robot_counters.restore'
-                                    AND a.target_id = c.robot_instance_id)))",
+                 OR EXISTS (SELECT 1 FROM robot_counter_restores r
+                              JOIN robot_counter_links l
+                                ON l.robot_instance_id = r.robot_instance_id
+                             WHERE r.robot_instance_id = c.robot_instance_id
+                               AND r.outcome = 'sent' AND l.connected
+                               AND l.chain_id IN (r.target_chain_id, r.continue_chain_id)))",
     )
     .bind(robots)
     .fetch_all(pool)
@@ -1584,7 +1327,7 @@ pub async fn refuse_forked_chains(pool: &PgPool) -> Result<Vec<Uuid>, sqlx::Erro
           WHERE c.chain <> 'mismatch'
             AND EXISTS (SELECT 1 FROM robot_counter_rows r
                          WHERE r.robot_instance_id = c.robot_instance_id
-                           AND r.verdict <> 'mismatch'
+                           AND r.verdict NOT IN ('mismatch', 'held')
                          GROUP BY r.seq HAVING count(*) > 1)
          RETURNING c.robot_instance_id",
     )
@@ -1688,6 +1431,12 @@ pub enum WriteError {
     /// that copy meanwhile: the restored row is refused, and the robot will not
     /// restore again.
     CopyStale(String),
+    /// The controller that answered is not the one the write is meant for: it
+    /// did not carry it out. Whether the one meant did is not told by this.
+    WrongController(String),
+    /// The robot carried the write out, but its row was refused from the chain
+    /// held for `reason`, a chain reason: a person sees to it.
+    RowRefused { message: String, reason: String },
     /// The database's.
     Database(String),
 }
@@ -1745,6 +1494,12 @@ pub async fn write(
         Outcome::Refused => return Err(WriteError::Refused(reason)),
         Outcome::Unsupported => return Err(WriteError::Unsupported(reason)),
         Outcome::NotConnected => return Err(WriteError::NotConnected(reason)),
+        Outcome::WrongController => {
+            return Err(WriteError::WrongController(format!(
+                "{reason} (answered by the controller of chain {:?}, hardware {:?})",
+                answer.answered_chain_id, answer.answered_host_id
+            )));
+        }
         Outcome::Failed | Outcome::Unspecified => return Err(WriteError::Failed(reason)),
     }
     answered_for(&answer.rows, request_id, write).map_err(WriteError::AnswerMismatch)?;
@@ -1786,113 +1541,13 @@ pub async fn write(
         // The robot carried the write out, but its row did not go on the chain
         // held: not done, whatever the robot answered.
         if let Some(reason) = reason {
-            return Err(WriteError::AnswerMismatch(format!(
-                "the robot's row {} was refused: {reason}",
-                last.seq
-            )));
+            return Err(WriteError::RowRefused {
+                message: format!("the robot's row {} was refused: {reason}", last.seq),
+                reason,
+            });
         }
     }
     Ok(made)
-}
-
-/// What tells a copy from the robot's own rows, as stored: the held chain's
-/// first row's hash, its identity, whether the open restart's controller tells
-/// by identity, and that restart.
-type CopyFacts = (Option<Vec<u8>>, Option<String>, bool, Option<i64>);
-
-/// What a restore gives a robot's new controller, and what the robot tells
-/// the copy from its own rows by.
-#[derive(Debug, Clone)]
-pub struct RestoreCopy {
-    /// The newest row held of the chain before.
-    pub head: probe_proto::fleet::RobotCountersRow,
-    /// That chain's first row's hash, when held.
-    pub first_hash: Option<Vec<u8>>,
-    /// That chain's identity, when known: the restored row carries it on.
-    pub chain_id: Option<String>,
-    /// Whether the open restart's controller was seen with a first row of its
-    /// own carrying another identity than the held chain's. The robot then
-    /// tells the copy from its own rows by identity, and needs no first row.
-    pub told_by_identity: bool,
-    /// The open restart, which a restore asked now is for.
-    pub restart: Option<i64>,
-}
-
-/// What a restore gives `robot`'s new controller: the newest row held of its
-/// chain with what tells it from the robot's own; `None` with no row held.
-///
-/// `sent` is the copy a restore under the same request already sent, by number
-/// and hash: a retry sends it again, so the robot reads the same command even
-/// when a pull has since moved the head onto the row the restore made.
-///
-/// # Errors
-/// The database's.
-pub async fn restore_copy(
-    pool: &PgPool,
-    robot: Uuid,
-    sent: Option<(i64, Vec<u8>)>,
-) -> Result<Option<RestoreCopy>, sqlx::Error> {
-    let head: Option<(i64, String, Vec<u8>, Vec<u8>)> = match sent {
-        Some((seq, hash)) => {
-            sqlx::query_as(
-                "SELECT seq, kind, body, hash FROM robot_counter_rows
-                  WHERE robot_instance_id = $1 AND seq = $2 AND hash = $3
-                  ORDER BY id LIMIT 1",
-            )
-            .bind(robot)
-            .bind(seq)
-            .bind(hash)
-            .fetch_optional(pool)
-            .await?
-        }
-        None => {
-            sqlx::query_as(
-                "SELECT r.seq, r.kind, r.body, r.hash FROM robot_counters c
-                   JOIN robot_counter_rows r
-                     ON r.robot_instance_id = c.robot_instance_id
-                    AND r.seq = c.seq AND r.hash = c.hash
-                  WHERE c.robot_instance_id = $1",
-            )
-            .bind(robot)
-            .fetch_optional(pool)
-            .await?
-        }
-    };
-    let Some((seq, kind, body, hash)) = head else {
-        return Ok(None);
-    };
-    let (first_hash, chain_id, told_by_identity, restart): CopyFacts = sqlx::query_as(
-        "SELECT (SELECT hash FROM robot_counter_rows
-                  WHERE robot_instance_id = c.robot_instance_id AND seq = 1
-                    AND verdict <> 'mismatch'
-                  ORDER BY id LIMIT 1),
-                c.chain_id,
-                COALESCE(c.chain_id IS NOT NULL AND r.first_row_identified
-                         AND r.new_chain_id IS DISTINCT FROM c.chain_id, false),
-                r.id
-           FROM robot_counters c
-           LEFT JOIN robot_counter_restarts r
-             ON r.robot_instance_id = c.robot_instance_id AND r.ended_at IS NULL
-          WHERE c.robot_instance_id = $1",
-    )
-    .bind(robot)
-    .fetch_optional(pool)
-    .await?
-    .unwrap_or_default();
-    Ok(Some(RestoreCopy {
-        head: probe_proto::fleet::RobotCountersRow {
-            robot_id: robot.to_string(),
-            seq: u64::try_from(seq).unwrap_or(0),
-            kind,
-            body,
-            hash,
-            fleet_received_at_ms: 0,
-        },
-        first_hash,
-        chain_id,
-        told_by_identity,
-        restart,
-    }))
 }
 
 /// Whether `rows`, a robot's answer done to `write` under `request_id`, end in
@@ -1906,7 +1561,7 @@ fn answered_for(
     let last = rows.last().ok_or("the robot answered done with no rows")?;
     let kind = match write {
         CountersWrite::ReplacePart { .. } => KIND_PART_REPLACED,
-        CountersWrite::Baseline => KIND_BASELINE,
+        CountersWrite::Baseline { .. } => KIND_BASELINE,
         CountersWrite::Restore { .. } => KIND_RESTORED,
     };
     if last.kind != kind {
@@ -1931,7 +1586,7 @@ fn answered_for(
             body.seq, head.seq
         ));
     }
-    if let CountersWrite::ReplacePart { part, serial } = write {
+    if let CountersWrite::ReplacePart { part, serial, .. } = write {
         let fitted = body.parts.iter().any(|p| {
             &p.name == part
                 && (serial.is_none() || &p.serial == serial)
@@ -1986,22 +1641,36 @@ pub struct RobotCountersView {
     /// Why the chain is a mismatch, while it is: `hash`, `body_unreadable`,
     /// `seq_differs`, `robot_differs`, `prev_hash`, `chain_restarted`,
     /// `decreased`, `value_invalid`, `part_changed`, `forked` (the chain went
-    /// two ways, as a cloned disk makes it) or `copy_stale` (a restore went on
+    /// two ways, as a cloned disk makes it), `copy_stale` (a restore went on
     /// from a copy the chain held went past, and the robot will not restore
-    /// again).
+    /// again), `restores_overlapped` (two restores went on from copies that
+    /// lacked each other's counts: see `overlapped_restores`) or
+    /// `identity_missing` (a row carried no chain identity: the robot's
+    /// software is older than identities and is updated first).
     pub mismatch_reason: Option<String>,
     /// The robot's own counters, as of the reported row.
     pub robot: Vec<CounterValue>,
     /// The counters of each part fitted, as of the reported row.
     pub parts: Vec<PartCounters>,
-    /// Whether the chain is a mismatch only because another controller began
-    /// its own chain: what a replaced controller looks like, waiting for its
-    /// counters to be restored. That controller is told by a chain identity
-    /// other than the held chain's, or, from a robot older than identities, by
-    /// a new row 1. `false` too when the robot could not tell the copy from
-    /// rows of its own cloned disk: neither the held chain's first row is held
-    /// nor the new controller's first row carries an identity.
+    /// Whether a restore can be asked now: the chain is a mismatch only because
+    /// another controller began its own chain, and that controller is the one
+    /// connected now, announces it carries restores aimed at it, was never
+    /// restored before, and its rows did not go two ways.
     pub restorable: bool,
+    /// Why a restore cannot be asked now while the chain waits for one:
+    /// `not_connected` (the robot is not heard) or `needs_update` (its software
+    /// does not carry restores aimed at a controller). `null` otherwise.
+    pub restore_blocked: Option<String>,
+    /// Whether an earlier restore's outcome is unknown: a restore asked now
+    /// goes on from a copy that may lack what that restore's controller counted.
+    pub previous_restore_unknown: bool,
+    /// How many earlier restores' outcomes are unknown.
+    pub unknown_restores: i64,
+    /// The earlier restores, found carried out, that a later restore carried
+    /// out lacked: what their controllers counted is missing from the chain
+    /// held, for a person to read off those controllers. Oldest first; empty
+    /// when none overlapped.
+    pub overlapped_restores: Vec<Uuid>,
 }
 
 type StoredView = (
@@ -2015,7 +1684,6 @@ type StoredView = (
     Option<String>,
     Option<Json<Vec<CounterValue>>>,
     Option<Json<Vec<PartCounters>>>,
-    bool,
 );
 
 /// Robot instance `robot`'s counters, or `None` when there is no such robot.
@@ -2025,75 +1693,59 @@ type StoredView = (
 pub async fn view(pool: &PgPool, robot: Uuid) -> Result<Option<RobotCountersView>, sqlx::Error> {
     let stored: Option<StoredView> = sqlx::query_as(
         "SELECT ri.serial_number, c.seq, c.kind, c.taken_ms, c.fleet_received_at, c.received_at,
-                c.chain, c.mismatch_reason, c.robot, c.parts,
-                COALESCE(c.chain = 'mismatch' AND c.mismatch_reason = 'chain_restarted'
-                  AND (
-                    -- By identity: the open restart's controller carried another
-                    -- identity, and the held chain's first row or its own
-                    -- identified first row tells the copy from its rows.
-                    (rs.by_identity
-                     AND (EXISTS (SELECT 1 FROM robot_counter_rows r
-                                   WHERE r.robot_instance_id = ri.id AND r.seq = 1
-                                     AND r.verdict <> 'mismatch')
-                          OR (c.chain_id IS NOT NULL AND rs.first_row_identified)))
-                    -- By number alone: its row 1 seen, and the held one.
-                    OR (rs.first_row_seen
-                        AND EXISTS (SELECT 1 FROM robot_counter_rows r
-                                     WHERE r.robot_instance_id = ri.id AND r.seq = 1
-                                       AND r.verdict <> 'mismatch'))),
-                  false)
+                c.chain, c.mismatch_reason, c.robot, c.parts
            FROM robot_instances ri
            LEFT JOIN robot_counters c ON c.robot_instance_id = ri.id
-           LEFT JOIN robot_counter_restarts rs
-             ON rs.robot_instance_id = ri.id AND rs.ended_at IS NULL
           WHERE ri.id = $1",
     )
     .bind(robot)
     .fetch_optional(pool)
     .await?;
-    Ok(stored.map(
-        |(
-            serial_number,
-            seq,
-            kind,
-            taken_ms,
-            fleet_at,
-            received_at,
-            chain,
-            reason,
-            values,
-            parts,
-            restorable,
-        )| {
-            let reported = match (seq, kind, taken_ms, fleet_at, received_at) {
-                (
-                    Some(seq),
-                    Some(kind),
-                    Some(taken_ms),
-                    Some(fleet_received_at),
-                    Some(received_at),
-                ) => Reported::Row(ReportedRow {
-                    seq,
-                    kind,
-                    taken_ms,
-                    fleet_received_at,
-                    received_at,
-                }),
-                _ => Reported::Never(false),
-            };
-            let taken = matches!(reported, Reported::Row(_));
-            RobotCountersView {
-                robot_instance_id: robot,
-                serial_number,
-                reported,
-                chain,
-                mismatch_reason: reason,
-                robot: values.filter(|_| taken).map(|v| v.0).unwrap_or_default(),
-                parts: parts.filter(|_| taken).map(|p| p.0).unwrap_or_default(),
-                restorable,
-            }
-        },
-    ))
+    let Some((
+        serial_number,
+        seq,
+        kind,
+        taken_ms,
+        fleet_at,
+        received_at,
+        chain,
+        reason,
+        values,
+        parts,
+    )) = stored
+    else {
+        return Ok(None);
+    };
+    let restarted = chain.as_deref() == Some(Chain::Mismatch.as_str())
+        && reason.as_deref() == Some(Mismatch::ChainRestarted.as_str());
+    let shown = restores::shown(pool, robot, restarted).await?;
+    let reported = match (seq, kind, taken_ms, fleet_at, received_at) {
+        (Some(seq), Some(kind), Some(taken_ms), Some(fleet_received_at), Some(received_at)) => {
+            Reported::Row(ReportedRow {
+                seq,
+                kind,
+                taken_ms,
+                fleet_received_at,
+                received_at,
+            })
+        }
+        _ => Reported::Never(false),
+    };
+    let taken = matches!(reported, Reported::Row(_));
+    Ok(Some(RobotCountersView {
+        robot_instance_id: robot,
+        serial_number,
+        reported,
+        chain,
+        mismatch_reason: reason,
+        robot: values.filter(|_| taken).map(|v| v.0).unwrap_or_default(),
+        parts: parts.filter(|_| taken).map(|p| p.0).unwrap_or_default(),
+        restorable: shown.restorable,
+        restore_blocked: shown.restore_blocked.map(str::to_owned),
+        previous_restore_unknown: shown.previous_restore_unknown,
+        unknown_restores: shown.unknown_restores,
+        overlapped_restores: shown.overlapped_restores,
+    }))
 }
 
 #[cfg(test)]
@@ -2223,6 +1875,7 @@ mod tests {
             parts,
             request_id: String::new(),
             chain_id: String::new(),
+            host_id: String::new(),
         }
         .encode_to_vec();
         let hash = Sha256::digest(&body).to_vec();

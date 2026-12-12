@@ -892,6 +892,17 @@ describe('fleet slice — floor switch', () => {
     expect(state).toBe(before);
   });
 
+  it('the same floor answered from a new fleet address drops what the old fleet sent and waits', () => {
+    const before = floorAWithState();
+    const state = reducer(before, liveViewChanged('floor-a', true));
+    expect(robotsSelectors.selectAll({ fleet: state })).toEqual([]);
+    expect(state.timeline).toEqual([]);
+    expect(state.feedFilter).toBe('robot');
+    expect(state.rewind.showEventMarks).toBe(before.rewind.showEventMarks);
+    expect(state.shownLiveId).toBe('floor-a');
+    expect(state.awaitingFirstFrame).toBe(true);
+  });
+
   // The next person on a shared console must not see the last session's floor, even when they
   // open the same floor (which would otherwise keep the state, as above).
   it('signing out drops the whole fleet state', () => {
