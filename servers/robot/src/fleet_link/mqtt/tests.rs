@@ -2010,7 +2010,6 @@ fn a_task_finished_before_a_stop_is_reported_from_the_first_frame_of_the_next_st
 /// the fleet has yet to hear of.
 #[test]
 fn an_alarm_lowered_after_it_stood_across_a_frame_is_reported_down_on_the_next_look() {
-    use probe_robot::alarm::codes::HOST_MEMORY_DANGER;
     let (runtime, robot_id, process, seat, mut eventloop) = queued_robot(64);
     let mut published = || published_frames(&mut eventloop, robot_id);
     let has = |frame: &pb::RobotState| frame.alarms.iter().any(|a| a.code == "HOST_MEMORY_DANGER");
@@ -2046,7 +2045,6 @@ fn an_alarm_lowered_after_it_stood_across_a_frame_is_reported_down_on_the_next_l
 /// with that frame, the last that went out, not with the one it sent itself.
 #[test]
 fn an_alarm_a_frame_sent_at_once_reported_is_reported_down_on_the_next_look() {
-    use probe_robot::alarm::codes::HOST_MEMORY_DANGER;
     let (runtime, robot_id, process, seat, mut eventloop) = queued_robot(64);
     let mut published = || published_frames(&mut eventloop, robot_id);
     let has = |frame: &pb::RobotState| frame.alarms.iter().any(|a| a.code == "HOST_MEMORY_DANGER");

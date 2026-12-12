@@ -652,10 +652,6 @@ fn alarm_from_pb(a: &pb::Alarm) -> ReportedAlarm {
     }
 }
 
-#[expect(
-    clippy::expect_used,
-    reason = "one-shot receiver handles behind a Mutex<Option<_>>: a poisoned lock means a thread panicked while taking or draining them, and the adapter has no consistent stream left to hand back. The trait's error type describes transport faults, not that."
-)]
 impl FleetInterfacePort for ConduitAdapter {
     fn adapter_id(&self) -> Uuid {
         self.adapter_id
