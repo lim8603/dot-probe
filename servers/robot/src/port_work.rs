@@ -139,10 +139,6 @@ pub const SENSE_WAIT_MS: u64 = 1_000;
 /// with its auxiliary contact agreeing, in ms: longer than a contactor bank takes to
 /// debounce its auxiliary contact.
 pub const CONTACTOR_CHECK_MS: u64 = 1_000;
-/// How long a run whose check failed waits for the failure's alarm to stand where
-/// the fleet link reads alarms, in ms: it comes within a few cycles, and past this
-/// the end is not held any longer.
-pub const CHECK_ALARM_WAIT_MS: u64 = 1_000;
 /// How long past its own limit the runtime may go quiet on the check of the steering
 /// after a charge, neither taking it nor counting it on, before it counts as
 /// unconfirmed, in ms: a runtime that ticks reports it every control tick.
@@ -184,13 +180,6 @@ pub struct Sensed<'a> {
     /// `Some(false)` when the auxiliary contact reports otherwise, `None` when it
     /// says nothing or the robot has no charge contactor.
     pub charge_open: Option<bool>,
-    /// A failed check's alarm, `CONTACTOR_AUX_FEEDBACK_MISMATCH`, stands in the
-    /// alarms the fleet link reports: the state frame the link sends ahead of the
-    /// work's end carries it.
-    pub check_failure_shown: bool,
-    /// A failed steering check's alarm, `STEER_CHECK_FAILED`, stands in the alarms the
-    /// fleet link reports.
-    pub steer_failure_shown: bool,
     /// A raised alarm on which the robot ends a charge itself
     /// ([`AlarmTable::stops_charge`]).
     pub stops_charge: Option<AlarmCode>,
@@ -316,24 +305,16 @@ struct ContactorWatch {
     opened_at: Option<u64>,
     /// What the check found.
     found: Option<ContactorCheck>,
-    /// When the check failed, in ms.
-    failed_at: Option<u64>,
-    /// The failure's alarm stands where the fleet link reads alarms, or did not come
-    /// within [`CHECK_ALARM_WAIT_MS`]: the run may end.
-    failure_out: bool,
 }
 
 impl ContactorWatch {
     /// Whether the robot waits on the charger for the check: the contactor was
-    /// closed, and the check has found nothing yet, or a failure whose alarm the
-    /// fleet link does not report yet. The fleet hears the charge's end after the
-    /// alarm.
+    /// closed, and the check has found nothing yet.
+    ///
+    /// A failure is not waited on: the charge ends at once, and the stay set at
+    /// the failure keeps the robot on the charger while its alarm comes.
     fn holds(&self) -> bool {
-        self.closed
-            && match self.found {
-                None => true,
-                Some(found) => found == ContactorCheck::Failed && !self.failure_out,
-            }
+        self.closed && self.found.is_none()
     }
 }
 
@@ -357,11 +338,6 @@ struct SteerWatch {
     /// take, both on the runtime's clock, in ms: what the check's progress shows.
     shown: Option<(u64, u64)>,
     found: Option<SteerOutcome>,
-    /// When the check failed, in ms.
-    failed_at: Option<u64>,
-    /// The failure's alarm stands where the fleet link reads alarms, or did not come
-    /// within [`CHECK_ALARM_WAIT_MS`]: the run may end.
-    failure_out: bool,
 }
 
 impl SteerWatch {
@@ -374,21 +350,13 @@ impl SteerWatch {
             heard: None,
             shown: None,
             found: None,
-            failed_at: None,
-            failure_out: false,
         }
     }
 
     /// Whether the robot waits on the charger for the check, as
     /// [`ContactorWatch::holds`] does for the contactor's.
     fn holds(&self) -> bool {
-        self.charge != ChargeSeen::Before
-            && !self.skipped
-            && match self.found {
-                None => true,
-                Some(SteerOutcome::Failed { .. }) => !self.failure_out,
-                Some(_) => false,
-            }
+        self.charge != ChargeSeen::Before && !self.skipped && self.found.is_none()
     }
 
     /// Follows the charge from what the run asks of the contactor this cycle.
@@ -748,13 +716,6 @@ impl PortWork {
             return (false, None);
         };
         let now = sensed.now_ms;
-        if let Some(SteerOutcome::Failed { .. }) = watch.found {
-            let waited = watch
-                .failed_at
-                .is_some_and(|at| now.saturating_sub(at) >= CHECK_ALARM_WAIT_MS);
-            watch.failure_out |= sensed.steer_failure_shown || waited;
-            return (false, None);
-        }
         if watch.charge == ChargeSeen::Before || watch.found.is_some() || watch.skipped {
             return (false, None);
         }
@@ -798,7 +759,6 @@ impl PortWork {
         };
         watch.found = Some(found);
         if let SteerOutcome::Failed { .. } = found {
-            watch.failed_at = Some(now);
             self.executor.stay_on_the_charger();
         }
         (false, Some(found))
@@ -811,13 +771,6 @@ impl PortWork {
     /// sooner. A failure keeps the robot on the charger.
     fn judge_contactor(&mut self, sensed: &Sensed<'_>) -> Option<ContactorCheck> {
         let check = self.contactor_check.as_mut()?;
-        if check.found == Some(ContactorCheck::Failed) {
-            let waited = check
-                .failed_at
-                .is_some_and(|at| sensed.now_ms.saturating_sub(at) >= CHECK_ALARM_WAIT_MS);
-            check.failure_out |= sensed.check_failure_shown || waited;
-            return None;
-        }
         let opened_at = check.opened_at.filter(|_| check.found.is_none())?;
         let now = sensed.now_ms;
         let found = match sensed.charge_open {
@@ -828,7 +781,6 @@ impl PortWork {
         };
         check.found = Some(found);
         if found == ContactorCheck::Failed {
-            check.failed_at = Some(now);
             self.executor.stay_on_the_charger();
         }
         Some(found)
@@ -2337,16 +2289,6 @@ fn sense<'a>(
             .charge
             .as_ref()
             .and_then(ChargeContactor::open_confirmed),
-        check_failure_shown: robot.alarms.is_some_and(|(alarms, _)| {
-            alarms
-                .borrow()
-                .contains(probe_robot::alarm::codes::CONTACTOR_AUX_FEEDBACK_MISMATCH)
-        }),
-        steer_failure_shown: robot.alarms.is_some_and(|(alarms, _)| {
-            alarms
-                .borrow()
-                .contains(probe_robot::alarm::codes::STEER_CHECK_FAILED)
-        }),
         stops_charge: robot
             .alarms
             .and_then(|(alarms, table)| table.stops_charge(&alarms.borrow())),

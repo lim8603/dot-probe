@@ -181,9 +181,6 @@ struct SimRobot {
     /// The check after the charge as the work showed it, every cycle it showed one,
     /// with the cycle's time.
     shown_checks: Vec<(u64, probe_robot::SelfCheck)>,
-    /// How long after a failed check its alarm shows where the fleet link reads
-    /// alarms, in ms; `None` never.
-    failure_shows_after: Option<u64>,
     /// What the runtime's steering check finds, and how long after it is asked for,
     /// in ms; `None` for a runtime that never reports one.
     steer_answer: Option<(probe_robot::steer_check::SteerOutcome, u64)>,
@@ -350,7 +347,6 @@ impl SimRobot {
             contactor_checked_ms: 0,
             contactor_failed_ms: None,
             shown_checks: Vec::new(),
-            failure_shows_after: Some(2 * CYCLE_MS),
             steer_answer: Some((probe_robot::steer_check::SteerOutcome::Passed, 800)),
             steer_asked_at: None,
             steer_asks: 0,
@@ -464,15 +460,6 @@ impl SimRobot {
             lift_mm: self.lift.map(|lift| lift.mm),
             charge_contactor: Some(self.charge_closed),
             charge_open: self.charge_open(now),
-            check_failure_shown: self
-                .failure_shows_after
-                .is_some_and(|after| self.contactor_failed_ms.is_some_and(|at| now >= at + after)),
-            steer_failure_shown: self.failure_shows_after.is_some_and(|after| {
-                self.steer_checks.iter().any(|&(at, found)| {
-                    matches!(found, probe_robot::steer_check::SteerOutcome::Failed { .. })
-                        && now >= at + after
-                })
-            }),
             stops_charge: self.stops_charge,
             before_entry: self.layer(self.scans, now),
             before_lift: self.layer(self.seats, now),
@@ -1111,8 +1098,6 @@ fn without_a_tolerance_a_dropped_dock_path_is_no_completion_wherever_the_robot_r
             lift_mm: None,
             charge_contactor: None,
             charge_open: None,
-            check_failure_shown: false,
-            steer_failure_shown: false,
             stops_charge: None,
             before_entry: Layer::Unfitted,
             before_lift: Layer::Unfitted,
