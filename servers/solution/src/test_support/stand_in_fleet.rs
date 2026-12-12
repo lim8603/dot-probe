@@ -77,6 +77,18 @@ pub enum Restores {
     AppliesUnanswered,
 }
 
+/// A counters write the stand-in fleet relays to the robot, as asked.
+#[derive(Clone, Debug)]
+#[allow(dead_code, reason = "each test binary uses some of the writes")]
+pub enum RobotWrite {
+    ReplacePart(pb::ReplaceRobotPartRequest),
+    Baseline(pb::SetRobotBaselineRequest),
+    Restore(pb::RestoreRobotCountersRequest),
+}
+
+/// Answers each counters write the way a robot would, call by call.
+pub type RobotAnswers = Arc<dyn Fn(&RobotWrite) -> pb::RobotCountersWriteResponse + Send + Sync>;
+
 /// A fleet that answers every call and notes which solution it was for.
 #[derive(Clone, Default)]
 pub struct StandIn {
@@ -123,6 +135,9 @@ pub struct StandIn {
     /// The restored rows made as a robot would, each under its request id,
     /// oldest first.
     restored: Arc<Mutex<Vec<(String, pb::RobotCountersRow)>>>,
+    /// When set, answers every counters write in place of the held answer and
+    /// the restore mode.
+    robot: Arc<Mutex<Option<RobotAnswers>>>,
 }
 
 /// A counters write the stand-in fleet was asked to relay.
@@ -242,6 +257,19 @@ impl StandIn {
         };
         restored.push((request.request_id.clone(), row.clone()));
         row
+    }
+
+    /// Answer every counters write with what `robot` makes of it from now on.
+    /// The writes are still noted.
+    pub fn answer_writes(&self, robot: RobotAnswers) {
+        *self.robot.lock().unwrap() = Some(robot);
+    }
+
+    /// What the robot set by [`StandIn::answer_writes`] answers `write`; `None`
+    /// while none is set.
+    fn robot_answer(&self, write: &RobotWrite) -> Option<pb::RobotCountersWriteResponse> {
+        let robot = self.robot.lock().unwrap().clone()?;
+        Some(robot(write))
     }
 
     /// Answer `ReplaceRobotPart` and `SetRobotBaseline` with `answer` from now on.
@@ -432,7 +460,8 @@ impl FleetService for StandIn {
         request: Request<pb::ReplaceRobotPartRequest>,
     ) -> Result<Response<pb::RobotCountersWriteResponse>, Status> {
         let request = request.into_inner();
-        Ok(Response::new(self.written(CountersWrite {
+        let answered = self.robot_answer(&RobotWrite::ReplacePart(request.clone()));
+        let held = self.written(CountersWrite {
             robot_id: request.robot_id,
             request_id: request.request_id,
             part: Some(request.part),
@@ -441,7 +470,8 @@ impl FleetService for StandIn {
             restore_chain_id: String::new(),
             restore_copy_chain_id: String::new(),
             target: target_of(request.target),
-        })))
+        });
+        Ok(Response::new(answered.unwrap_or(held)))
     }
 
     async fn restore_robot_counters(
@@ -449,8 +479,10 @@ impl FleetService for StandIn {
         request: Request<pb::RestoreRobotCountersRequest>,
     ) -> Result<Response<pb::RobotCountersWriteResponse>, Status> {
         let request = request.into_inner();
+        let answered = self.robot_answer(&RobotWrite::Restore(request.clone()));
         let restores = *self.restores.lock().unwrap();
-        let made = (restores != Restores::AsHeld).then(|| self.restored_row(&request));
+        let made = (answered.is_none() && restores != Restores::AsHeld)
+            .then(|| self.restored_row(&request));
         let head = request.head.unwrap_or_default();
         let as_held = self.written(CountersWrite {
             robot_id: request.robot_id,
@@ -462,6 +494,9 @@ impl FleetService for StandIn {
             restore_copy_chain_id: request.copy_chain_id,
             target: target_of(request.target),
         });
+        if let Some(answered) = answered {
+            return Ok(Response::new(answered));
+        }
         Ok(Response::new(match (restores, made) {
             (Restores::Applies, Some(row)) => pb::RobotCountersWriteResponse {
                 outcome: pb::RobotCountersOutcome::Done.into(),
@@ -482,7 +517,8 @@ impl FleetService for StandIn {
         request: Request<pb::SetRobotBaselineRequest>,
     ) -> Result<Response<pb::RobotCountersWriteResponse>, Status> {
         let request = request.into_inner();
-        Ok(Response::new(self.written(CountersWrite {
+        let answered = self.robot_answer(&RobotWrite::Baseline(request.clone()));
+        let held = self.written(CountersWrite {
             robot_id: request.robot_id,
             request_id: request.request_id,
             part: None,
@@ -491,7 +527,8 @@ impl FleetService for StandIn {
             restore_chain_id: String::new(),
             restore_copy_chain_id: String::new(),
             target: target_of(request.target),
-        })))
+        });
+        Ok(Response::new(answered.unwrap_or(held)))
     }
 
     async fn robot_counters_after(
