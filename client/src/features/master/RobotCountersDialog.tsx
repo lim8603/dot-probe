@@ -13,7 +13,7 @@ import { fs } from '../../theme/tokens';
 import { usePermission } from '../auth/usePermission';
 import { counterAmount, groupCounters, partHeading } from './counterFormat';
 import { BaselineDialog, PartReplacementDialog, RestoreDialog } from './CountersWriteDialogs';
-import { missingAmount, missingByRequest, restoreFacts, type OverlapMissing } from './restoreFacts';
+import { restoreFacts } from './restoreFacts';
 
 type Counters = components['schemas']['RobotCountersView'];
 type CounterValue = components['schemas']['CounterValue'];
@@ -52,46 +52,15 @@ function Block({ title, rows }: { title: string; rows: CounterValue[] }) {
 }
 
 /**
- * What each counter lost when a restore went ahead before an earlier one's result was known: an
- * exact amount, a floor, or one that cannot be confirmed, under the earlier restore it was lost to.
- * A request id is not something a person reads, so the earlier restores are numbered.
+ * The earlier restores a later one overlapped, counted: a request id is not something a person reads,
+ * and what those controllers counted is for a person to check in their record.
  */
-function Missing({ missing }: { missing: OverlapMissing[] }) {
-  const { t, i18n } = useTranslation('solution');
-  const words = (m: OverlapMissing) => {
-    const amount = missingAmount(m, i18n.language);
-    if (amount.key === 'unknown') return t('robots.instances.counters.chain.missingUnknown');
-    const value = t(`robots.instances.counters.amount.${amount.amount.key}`, { ...amount.amount.values, defaultValue: '' });
-    return amount.key === 'atLeast' ? t('robots.instances.counters.chain.missingAtLeast', { amount: value }) : value;
-  };
-  const groups = missingByRequest(missing);
-  return (
-    <>
-      {groups.map(({ requestId, rows }, index) => (
-        <Box key={requestId} data-testid="counters-overlap-missing" sx={{ mt: 1 }}>
-          <Typography variant="body2" sx={{ fontWeight: 700 }}>
-            {groups.length > 1
-              ? `${t('robots.instances.counters.chain.overlapMissing')} · ${t('robots.instances.counters.chain.overlapFrom', { n: index + 1 })}`
-              : t('robots.instances.counters.chain.overlapMissing')}
-          </Typography>
-          <Box sx={{ display: 'grid', gridTemplateColumns: 'auto auto', columnGap: 2, justifyContent: 'start' }}>
-            {rows.map((m) => {
-              const name = t(`robots.instances.counters.item.${m.item}`, { defaultValue: m.item });
-              return (
-                <Box key={`${m.part ?? ''}:${m.item}`} sx={{ display: 'contents' }} data-testid={`counters-missing-${m.item}`}>
-                  <Typography variant="body2">{m.part ? `${m.part} · ${name}` : name}</Typography>
-                  <Typography variant="body2">{words(m)}</Typography>
-                </Box>
-              );
-            })}
-          </Box>
-        </Box>
-      ))}
-    </>
-  );
+function OverlappedRestores({ count }: { count: number }) {
+  const { t } = useTranslation('solution');
+  return <Box data-testid="counters-overlapped-restores">{t('robots.instances.counters.chain.overlappedRestores', { count })}</Box>;
 }
 
-/** Earlier restore requests whose result is not known yet: what they counted shows once it is. */
+/** Earlier restore requests whose result is not known yet. */
 function UnknownRestores({ count }: { count: number }) {
   const { t } = useTranslation('solution');
   return <Box data-testid="counters-unknown-restores">{t('robots.instances.counters.chain.unknownRestores', { count })}</Box>;
@@ -116,7 +85,7 @@ function Chain({ counters }: { counters: Counters }) {
         {facts.blocked && (
           <Box data-testid="counters-restore-blocked">{t(`robots.instances.counters.write.restoreBlocked.${facts.blocked}`)}</Box>
         )}
-        {facts.missing.length > 0 && <Missing missing={facts.missing} />}
+        {facts.overlapped.length > 0 && <OverlappedRestores count={facts.overlapped.length} />}
         {facts.unknownRestores > 0 && <UnknownRestores count={facts.unknownRestores} />}
       </Alert>
     );

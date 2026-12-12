@@ -116,7 +116,7 @@ describe('isRequestEnded', () => {
 describe('counters words', () => {
   const reasons = [
     'hash', 'body_unreadable', 'seq_differs', 'robot_differs', 'prev_hash', 'chain_restarted',
-    'decreased', 'value_invalid', 'part_changed', 'forked', 'copy_stale', 'restores_overlapped',
+    'decreased', 'value_invalid', 'part_changed', 'forked', 'copy_stale', 'restores_overlapped', 'identity_missing',
   ];
   const refusals = [
     'not_connected', 'unsupported', 'failed', 'no_fleet', 'answer_mismatch', 'no_copy', 'no_first_row', 'copy_stale',
@@ -124,8 +124,7 @@ describe('counters words', () => {
   ];
   const restore = [
     'write.restoreBlocked.not_connected', 'write.restoreBlocked.needs_update', 'write.previousRestoreUnknown',
-    'write.refusalReason', 'chain.overlapMissing', 'chain.missingAtLeast', 'chain.missingUnknown',
-    'chain.unknownRestores', 'chain.overlapFrom',
+    'write.refusalReason', 'chain.unknownRestores', 'chain.overlappedRestores',
   ];
   for (const lng of ['ko', 'en', 'zh']) {
     it(`${lng} words every mismatch reason and write refusal`, () => {

@@ -637,11 +637,8 @@
           "unverifiedHint": "A report in between is missing, so the link to the earlier record could not be checked.",
           "mismatch": "The received records do not agree — {{reason}}",
           "restorable": "A new controller started the record over. If the controller was replaced, restore the earlier counters.",
-          "overlapMissing": "Missing",
-          "missingAtLeast": "at least {{amount}}",
-          "missingUnknown": "cannot be confirmed",
           "unknownRestores": "Restore requests whose result is not known yet: {{count}}",
-          "overlapFrom": "earlier restore {{n}}",
+          "overlappedRestores": "Earlier restores overlapped: {{count}}",
           "reason": {
             "hash": "the content differs from its hash",
             "body_unreadable": "the content cannot be read",
@@ -654,7 +651,8 @@
             "part_changed": "a part changed serial with no replacement recorded",
             "forked": "the record went two ways (a controller disk may have been cloned) · needs checking",
             "copy_stale": "late rows from the old controller came in after the restore, so the server's copy is stale · needs checking",
-            "restores_overlapped": "a restore went ahead before the earlier one's result was known, so what the earlier controller counted is missing · needs checking"
+            "restores_overlapped": "a restore went ahead before the earlier one's result was known, so what the earlier controller counted may be missing · check that controller's record",
+            "identity_missing": "the robot's software does not name the record's identity, so its rows are not taken · update the robot's software first"
           }
         },
         "group": {
