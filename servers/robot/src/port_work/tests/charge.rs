@@ -17,8 +17,8 @@ use probe_world::protocol::ProtocolBody;
 use probe_robot::steer_check::{SteerFailure, SteerOutcome, SteerUnconfirmed};
 
 use super::super::{
-    CHARGE_SIDE_AWAY, CHECK_ALARM_WAIT_MS, CONTACTOR_CHECK_MS, ChargeStop, ContactorCheck,
-    DockingModel, IN_THE_DOCK, PortWork, STEER_REPORT_WAIT_MS, check_alarms, steer_alarms,
+    CHARGE_SIDE_AWAY, CONTACTOR_CHECK_MS, ChargeStop, ContactorCheck, DockingModel, IN_THE_DOCK,
+    PortWork, STEER_REPORT_WAIT_MS, check_alarms, steer_alarms,
 };
 use super::{
     Aux, CONTACT, CYCLE_MS, DOCK, GIVE_UP_MS, STEER_BOUND_MS, SimRobot, TIGHT, drawn_dock, port,
@@ -148,35 +148,52 @@ fn a_charge_contactor_not_seen_open_keeps_the_robot_on_the_charger() {
     assert_eq!(run.work.stopped(), None, "over, not stopped");
     assert_eq!(robot.contactor_checks, [ContactorCheck::Failed]);
     assert!(
-        robot.ended_ms > robot.contactor_checked_ms,
-        "the charge ends a cycle after the failure, its alarm up"
+        robot.ended_ms >= robot.contactor_checked_ms,
+        "the charge ends with the failure, not before"
     );
     assert_eq!(robot.legs.len(), 1, "in only: it stays");
     assert!(!robot.charge_closed);
 }
 
-/// A failed check holds the charge's end until its alarm stands where the fleet
-/// link reads alarms, however late it comes, and no longer than the wait for it.
+/// A failed check ends the charge at once, ahead of its alarm: the stay set at the
+/// failure keeps the robot on the charger, and the alarm stands as it comes.
 #[test]
-fn a_failed_check_ends_the_charge_once_its_alarm_shows() {
-    for (shows, ends_after) in [
-        (Some(300), 300),
-        (Some(2 * CHECK_ALARM_WAIT_MS), CHECK_ALARM_WAIT_MS),
-        (None, CHECK_ALARM_WAIT_MS),
-    ] {
+fn a_failed_check_ends_the_charge_at_once_and_the_stay_keeps_the_robot_on_the_charger() {
+    for steering in [false, true] {
         let (mut robot, step, link) = at_charger();
-        robot.charge_aux = Aux::Disagrees;
-        robot.failure_shows_after = shows;
+        if steering {
+            robot.steer_answer = Some((REVERSED, 200));
+        } else {
+            robot.charge_aux = Aux::Disagrees;
+        }
         let run = charge(&mut robot, &step, &link, |_, work, _| {
-            work.check_contactor_after_charge();
+            if steering {
+                work.check_steering_after_charge(STEER_LIMIT_MS);
+            } else {
+                work.check_contactor_after_charge();
+            }
         });
-        assert_eq!(run.result, Ok(()), "shows {shows:?}");
-        let failed = robot.contactor_failed_ms.expect("the check failed");
-        let held = robot.ended_ms - failed;
+        assert_eq!(run.result, Ok(()), "steering {steering}");
+        assert_eq!(run.work.stopped(), None, "over, not stopped");
+        let failed = if steering {
+            let (at, found) = robot.steer_checks[0];
+            assert_eq!(found, REVERSED);
+            at
+        } else {
+            assert_eq!(robot.contactor_checks, [ContactorCheck::Failed]);
+            robot.contactor_failed_ms.unwrap()
+        };
         assert!(
-            held >= ends_after && held <= ends_after + 3 * CYCLE_MS,
-            "shows {shows:?}: ended {held} ms after the failure"
+            robot.ended_ms - failed <= CYCLE_MS,
+            "steering {steering}: ended {} ms after the failure",
+            robot.ended_ms - failed
         );
+        assert_eq!(
+            robot.legs.len(),
+            1,
+            "steering {steering}: in only, it stays"
+        );
+        assert!(!robot.charge_closed);
     }
 }
 
@@ -186,7 +203,7 @@ fn a_failed_check_ends_the_charge_once_its_alarm_shows() {
 fn a_charge_contactor_seen_open_too_late_fails_the_check() {
     let (mut robot, step, link) = at_charger();
     robot.charge_aux = Aux::Agrees {
-        after_ms: CONTACTOR_CHECK_MS + super::super::CONTACTOR_SILENT_MS / 2,
+        after_ms: CONTACTOR_CHECK_MS + 5 * CYCLE_MS,
     };
     let run = charge(&mut robot, &step, &link, |_, work, _| {
         work.check_contactor_after_charge();
@@ -233,24 +250,35 @@ fn a_protocol_without_an_undocking_waits_for_the_check_to_end() {
     assert_eq!(run.result, Ok(()));
     assert_eq!(robot.contactor_checks, [ContactorCheck::Failed]);
     assert!(
-        robot.ended_ms > robot.contactor_checked_ms,
-        "ended after the check"
+        robot.ended_ms >= robot.contactor_checked_ms,
+        "ended once the check found, not before"
     );
 }
 
 /// A bank that falls silent as the contactor opens leaves its last report, the
-/// contactor closed, standing: the check waits for the bank to be found silent and
-/// is unconfirmed, and the robot drives out.
+/// contactor closed, standing: the contactor is not seen open, so the check fails
+/// by its time as any other does, and the robot stays on the charger. The bank's
+/// comm-loss alarm stands beside the failure; it is no reason to go on.
 #[test]
-fn a_contactor_bank_fallen_silent_leaves_the_check_unconfirmed() {
+fn a_contactor_bank_fallen_silent_fails_the_check_and_keeps_the_robot_on_the_charger() {
     let (mut robot, step, link) = at_charger();
     robot.charge_aux = Aux::BankFallsSilent;
     let run = charge(&mut robot, &step, &link, |_, work, _| {
         work.check_contactor_after_charge();
     });
     assert_eq!(run.result, Ok(()));
-    assert_eq!(robot.contactor_checks, [ContactorCheck::Unconfirmed]);
-    assert_eq!(robot.legs.len(), 2, "in and out");
+    assert_eq!(robot.contactor_checks, [ContactorCheck::Failed]);
+    let opened = robot
+        .charge_opened_at
+        .expect("the contactor was asked open");
+    let failed = robot.contactor_failed_ms.expect("the check failed");
+    assert!(
+        failed - opened <= CONTACTOR_CHECK_MS + CYCLE_MS,
+        "failed {} ms after the opening, by the check's time",
+        failed - opened
+    );
+    assert_eq!(robot.legs.len(), 1, "in only: it stays");
+    assert!(!robot.charge_closed);
 }
 
 /// An auxiliary contact that says nothing leaves the check unconfirmed, and the
@@ -728,9 +756,9 @@ fn the_check_after_a_charge_shows_from_the_opening_until_it_finds() {
     assert_eq!(last.steps()[0].code, None);
 }
 
-/// A contactor not seen open runs on past the check's time while the bank may still
-/// be found silent, and fails with its alarm named; one whose contact says nothing
-/// is unconfirmed with its warning named.
+/// A contactor not seen open runs against the check's time, never longer, and fails
+/// with its alarm named; one whose contact says nothing is unconfirmed with its
+/// warning named.
 #[test]
 fn the_check_after_a_charge_names_the_alarm_it_ends_on() {
     use probe_robot::StepState;
@@ -751,8 +779,8 @@ fn the_check_after_a_charge_names_the_alarm_it_ends_on() {
         .max();
     assert_eq!(
         longest,
-        u32::try_from(CONTACTOR_CHECK_MS + super::super::CONTACTOR_SILENT_MS).ok(),
-        "waits for the bank to be found silent"
+        u32::try_from(CONTACTOR_CHECK_MS).ok(),
+        "runs against the check's time"
     );
     let (_, last) = robot.shown_checks.last().copied().unwrap();
     assert_eq!(
@@ -834,28 +862,6 @@ fn the_steering_is_checked_after_the_contactor() {
     assert_eq!(robot.contactor_checks, [ContactorCheck::Passed]);
     assert_eq!(robot.steer_checks[0].1, SteerOutcome::Passed);
     assert!(!asked_before, "asked before the contactor's check found");
-}
-
-/// A failed steering check keeps the robot on the charger: the charge is done, and
-/// ends once the failure's alarm shows where the fleet link reads alarms.
-#[test]
-fn a_failed_steering_check_keeps_the_robot_on_the_charger() {
-    let (mut robot, step, link) = at_charger();
-    robot.steer_answer = Some((REVERSED, 200));
-    let run = charge(&mut robot, &step, &link, |_, work, _| {
-        work.check_steering_after_charge(STEER_LIMIT_MS);
-    });
-    assert_eq!(run.result, Ok(()));
-    assert_eq!(run.work.stopped(), None, "over, not stopped");
-    let (failed, found) = robot.steer_checks[0];
-    assert_eq!(found, REVERSED);
-    assert_eq!(robot.legs.len(), 1, "in only: it stays");
-    let shows = robot.failure_shows_after.unwrap();
-    assert!(
-        robot.ended_ms >= failed + shows,
-        "ended {} ms after the failure",
-        robot.ended_ms - failed
-    );
 }
 
 /// A runtime that never reports the check leaves it unconfirmed past the check's

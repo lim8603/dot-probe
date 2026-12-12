@@ -102,7 +102,7 @@ enum Aux {
     /// It says nothing.
     Silent,
     /// The whole bank falls silent as the contactor is asked open: its last report,
-    /// the contactor closed, stands until the safety loop finds it silent.
+    /// the contactor closed, stands.
     BankFallsSilent,
 }
 
@@ -181,9 +181,6 @@ struct SimRobot {
     /// The check after the charge as the work showed it, every cycle it showed one,
     /// with the cycle's time.
     shown_checks: Vec<(u64, probe_robot::SelfCheck)>,
-    /// How long after a failed check its alarm shows where the fleet link reads
-    /// alarms, in ms; `None` never.
-    failure_shows_after: Option<u64>,
     /// What the runtime's steering check finds, and how long after it is asked for,
     /// in ms; `None` for a runtime that never reports one.
     steer_answer: Option<(probe_robot::steer_check::SteerOutcome, u64)>,
@@ -350,7 +347,6 @@ impl SimRobot {
             contactor_checked_ms: 0,
             contactor_failed_ms: None,
             shown_checks: Vec::new(),
-            failure_shows_after: Some(2 * CYCLE_MS),
             steer_answer: Some((probe_robot::steer_check::SteerOutcome::Passed, 800)),
             steer_asked_at: None,
             steer_asks: 0,
@@ -406,16 +402,6 @@ impl SimRobot {
             // Its last report, from before the contactor was asked open.
             Aux::BankFallsSilent => Some(self.charge_opened_at.is_none() && !self.charge_closed),
         }
-    }
-
-    /// Whether the safety loop has found the contactor bank silent at `now`: some
-    /// cycles after it has said nothing for the time it may, as its alarm reaches
-    /// the work through the control loop and the bridge.
-    fn contactor_silent(&self, now: u64) -> bool {
-        matches!(self.charge_aux, Aux::BankFallsSilent)
-            && self.charge_opened_at.is_some_and(|at| {
-                now.saturating_sub(at) >= super::CONTACTOR_SILENT_MS + 3 * CYCLE_MS
-            })
     }
 
     /// What a payload sensor reads of the port at `now`, if the robot has one there.
@@ -474,16 +460,6 @@ impl SimRobot {
             lift_mm: self.lift.map(|lift| lift.mm),
             charge_contactor: Some(self.charge_closed),
             charge_open: self.charge_open(now),
-            contactor_silent: self.contactor_silent(now),
-            check_failure_shown: self
-                .failure_shows_after
-                .is_some_and(|after| self.contactor_failed_ms.is_some_and(|at| now >= at + after)),
-            steer_failure_shown: self.failure_shows_after.is_some_and(|after| {
-                self.steer_checks.iter().any(|&(at, found)| {
-                    matches!(found, probe_robot::steer_check::SteerOutcome::Failed { .. })
-                        && now >= at + after
-                })
-            }),
             stops_charge: self.stops_charge,
             before_entry: self.layer(self.scans, now),
             before_lift: self.layer(self.seats, now),
@@ -1122,9 +1098,6 @@ fn without_a_tolerance_a_dropped_dock_path_is_no_completion_wherever_the_robot_r
             lift_mm: None,
             charge_contactor: None,
             charge_open: None,
-            contactor_silent: false,
-            check_failure_shown: false,
-            steer_failure_shown: false,
             stops_charge: None,
             before_entry: Layer::Unfitted,
             before_lift: Layer::Unfitted,
