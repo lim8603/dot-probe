@@ -603,12 +603,15 @@
           "baselineSubmit": "记录基准",
           "baselineSet": "已记录出厂基准。",
           "retryIn": "请在 {{secs}} 秒后重试。",
+          "refusalReason": "原因：{{reason}}。",
           "restore": "恢复累计值",
           "restoreTitle": "恢复之前的累计值",
           "restoreConsequence": "将服务器保存的之前累计值加到新控制器已计的值上。只能执行一次，且无法撤销。",
           "restoreSubmit": "恢复",
           "restored": "已恢复之前的累计值。",
           "restoreUnavailable": "仅当更换控制器后记录从头开始的机器人才能恢复。",
+          "restoreBlocked": { "not_connected": "机器人未连接，现在无法恢复。", "needs_update": "该机器人的软件不支持指定控制器的恢复。请先更新软件。" },
+          "previousRestoreUnknown": "尚不知道之前控制器的恢复结果。将以服务器持有的最后副本恢复，之前控制器计的值可能缺失。",
           "closesRestore": "现在记录后将无法再恢复之前的累计值。如已更换控制器，请先恢复。",
           "unknownOutcome": "机器人可能已记录，因此只会重新发送同一请求。",
           "newRequest": "作为新请求",
@@ -621,7 +624,11 @@
             "robot_counters_answer_mismatch": "机器人以另一请求的记录作答。请重新打开累计记录确认。",
             "robot_counters_no_copy": "服务器上没有可恢复的之前累计值。",
             "robot_counters_no_first_row": "服务器上没有最初的记录，无法接续之前的累计值。",
-            "robot_counters_copy_stale": "机器人已恢复，但期间旧控制器的迟到记录进入，服务器的副本已过时。重新发送结果相同。请确认累计记录。"
+            "robot_counters_copy_stale": "机器人已恢复，但期间旧控制器的迟到记录进入，服务器的副本已过时。重新发送结果相同。请确认累计记录。",
+            "robot_counters_row_refused": "机器人已记录，但该记录未能接入服务器的累计记录。重新发送结果相同。请确认累计记录。",
+            "robot_counters_request_outdated": "该请求按旧方式创建，无法重新发送。请作为新请求发送。",
+            "robot_counters_wrong_controller": "应答的控制器不是此次恢复的对象，因此未应用。尚不知道该请求是否先到达了其他控制器。不会重新发送；恢复需作为新请求进行。",
+            "robot_counters_restore_target_unsupported": "该机器人的软件不支持指定控制器的恢复。请先更新软件。"
           }
         },
         "chain": {
@@ -630,6 +637,8 @@
           "unverifiedHint": "中间缺少上报，无法确认是否与之前的记录衔接。",
           "mismatch": "收到的记录互相不符 — {{reason}}",
           "restorable": "新控制器从头开始了记录。如已更换控制器，请恢复之前的累计值。",
+          "unknownRestores": "结果尚未知的恢复请求：{{count}} 个",
+          "overlappedRestores": "重叠的之前恢复：{{count}} 个",
           "reason": {
             "hash": "内容与哈希不符",
             "body_unreadable": "无法读取内容",
@@ -641,7 +650,9 @@
             "value_invalid": "数值无效",
             "part_changed": "未记录更换而部件序列号已变更",
             "forked": "同一记录分成了两支（控制器磁盘可能被复制）· 需要确认",
-            "copy_stale": "恢复后旧控制器的迟到记录进入，服务器的副本已过时 · 需要确认"
+            "copy_stale": "恢复后旧控制器的迟到记录进入，服务器的副本已过时 · 需要确认",
+            "restores_overlapped": "在之前恢复的结果未知时恢复了下一个控制器，之前控制器计的值可能缺失 · 请确认该控制器的记录",
+            "identity_missing": "机器人软件未在记录中标明身份，因此未接收 · 请先更新机器人软件"
           }
         },
         "group": {
@@ -981,6 +992,7 @@
     "preview": "例如 {{sample}}",
     "save": "保存",
     "saved": "设置已保存。",
+    "saveUnknown": "保存中途中断，且未能重新读取服务器的设置，现在保存的值未知。请重试读取设置，读取后即可保存。",
     "category": {
       "label": "设置分类",
       "general": "常规",
@@ -1941,7 +1953,6 @@
     },
     "advisory": "警告",
     "advisoryHint": "此检查不会阻止升级 — 结果会留在记录中",
-    "skippedNoEngine": "尚无仿真引擎",
     "waiverReason": "例外理由：{{reason}}",
     "waiverPending": "已登记例外 — 下次判定起生效",
     "waive": "允许例外",
@@ -2878,9 +2889,7 @@
       },
       "dbInvalid": "必须以 postgres:// 或 postgresql:// 开头",
       "maskRefused": "不能以隐藏的密码（***）保存。请输入密码",
-      "maskRefusedNow": "不能以隐藏的密码（***）保存。请输入密码 · 当前保存值：{{url}}",
       "changedMeanwhile": "此设置在此期间已在别处更改。请确认后重新保存",
-      "changedMeanwhileNow": "此设置在此期间已在别处更改。请确认后重新保存 · 当前保存值：{{url}}",
       "usedBy": "使用该对的解决方案",
       "none": "无"
     },

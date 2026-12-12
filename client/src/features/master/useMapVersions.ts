@@ -1,16 +1,16 @@
 import { useCallback, useEffect, useState } from 'react';
-import { apiClient, buildPageQuery } from '../../api/client';
-import type { Paged } from '../../api/types';
+import { apiClient } from '../../api/client';
+import { fetchAllPages } from '../../api/pages';
 import { type components } from '../../api/types';
 
-type MapVersion = components['schemas']['MapVersion'];
+export type MapVersion = components['schemas']['MapVersion'];
 
 export interface MapVersionsState {
+  /** Every published version, newest first (`version_no` descending). */
   versions: MapVersion[];
   loading: boolean;
+  /** Why the last read failed, or `null`; a failed read leaves `versions` empty. */
   error: string | null;
-  /** Whether the server total exceeds the page limit (100), so the list is cut short. */
-  truncated: boolean;
   /** Re-reads the lineage, such as right after an import publishes. */
   refresh: () => void;
 }
@@ -18,19 +18,19 @@ export interface MapVersionsState {
 interface Fetched {
   mapId: string;
   versions: MapVersion[];
-  total: number;
   error: string | null;
 }
 
 /**
- * Lineage of a background's published versions (`MapVersion`, see ADR-028).
+ * Lineage of a background's published versions (`MapVersion`, see ADR-028), the unit a solution
+ * pins (ADR-020).
  *
  * A different axis from world packs: a world pack is a compiled IR output, while a map version is
  * the background's own publication unit (source, layer mapping, CRS, tiles). The editor takes its
  * underlying background and view extent from here.
  *
- * When the background changes, the previous result is dropped during render so a stale lineage is
- * never served as current.
+ * Every page is read, so a pick list never misses an old version. When the background changes, the
+ * previous result is dropped during render so a stale lineage is never served as current.
  */
 export function useMapVersions(mapId: string | null | undefined): MapVersionsState {
   const [fetched, setFetched] = useState<Fetched | null>(null);
@@ -45,30 +45,13 @@ export function useMapVersions(mapId: string | null | undefined): MapVersionsSta
   useEffect(() => {
     if (!mapId) return undefined;
     let cancelled = false;
-    void apiClient
-      .get<Paged<MapVersion>>(
-        `/maps/${mapId}/versions${buildPageQuery({
-          page: 0,
-          pageSize: 100,
-          // Newest first; both the lineage panel and the editor's background choice go by the latest.
-          sort: 'version_no:desc',
-          filters: {},
-        })}`,
-      )
-      .then((paged) => {
-        if (!cancelled) {
-          setFetched({ mapId, versions: paged.items, total: paged.total, error: null });
-        }
+    // Newest first; the lineage panel, the editor's background choice and a new pin go by the latest.
+    void fetchAllPages<MapVersion>(`/maps/${mapId}/versions`, { sort: 'version_no:desc' })
+      .then((versions) => {
+        if (!cancelled) setFetched({ mapId, versions, error: null });
       })
       .catch((err: unknown) => {
-        if (!cancelled) {
-          setFetched({
-            mapId,
-            versions: [],
-            total: 0,
-            error: err instanceof Error ? err.message : String(err),
-          });
-        }
+        if (!cancelled) setFetched({ mapId, versions: [], error: err instanceof Error ? err.message : String(err) });
       });
     return () => {
       cancelled = true;
@@ -85,7 +68,33 @@ export function useMapVersions(mapId: string | null | undefined): MapVersionsSta
     versions: current?.versions ?? [],
     loading: !!mapId && !current,
     error: current?.error ?? null,
-    truncated: current ? current.versions.length < current.total : false,
     refresh,
   };
+}
+
+/** One pinned version; `null` when there is no pin or it was deleted. */
+export function useMapVersion(mapId: string | null | undefined, versionId: string | null | undefined): MapVersion | null {
+  // The path is `/maps/{map}/versions/{version}`. Without `/versions/` the server answers 404,
+  // which this hook swallows as `null`, so a solution with a pinned version would look as if
+  // it had none.
+  const key = mapId && versionId ? `${mapId}/versions/${versionId}` : '';
+  const [state, setState] = useState<{ version: MapVersion | null; loadedFor: string }>({ version: null, loadedFor: '' });
+
+  useEffect(() => {
+    if (!key) return undefined;
+    let cancelled = false;
+    void apiClient
+      .get<MapVersion>(`/maps/${key}`)
+      .then((version) => {
+        if (!cancelled) setState({ version, loadedFor: key });
+      })
+      .catch(() => {
+        if (!cancelled) setState({ version: null, loadedFor: key });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [key]);
+
+  return key !== '' && state.loadedFor === key ? state.version : null;
 }

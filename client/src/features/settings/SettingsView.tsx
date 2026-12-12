@@ -33,7 +33,6 @@ import {
   clockBadge,
   draftOf,
   draftToRatio,
-  withSaved,
 } from './settingsDraft';
 import ClockSettings from './ClockSettings';
 import HostClockTable from './HostClockTable';
@@ -82,6 +81,7 @@ export default function SettingsView() {
   const [base, setBase] = useState<SettingsDraft | null>(null);
   const [draft, setDraft] = useState<SettingsDraft | null>(null);
   const [busy, setBusy] = useState(false);
+  const [savedUnknown, setSavedUnknown] = useState(false);
   const seeded = useRef(false);
 
   // Seeded once both reads have answered; the clock read refreshes every half minute and must not
@@ -109,38 +109,43 @@ export default function SettingsView() {
         : `${t(`settings.category.${first.category}`)} — ${t(`settings.note.${first.reason}`, { max: MAX_SERVER_NAME })}`
       : '';
 
+  // A save cut part way leaves its earlier writes on the server, and the failed one may have landed
+  // with only its answer lost, so the base becomes what the server holds, read again. Unread, what is
+  // saved is not known: the page says so and save stays held until a read answers.
+  const reread = async () => {
+    try {
+      const [rows, clocks] = await Promise.all([
+        apiClient.get<Setting[]>('/settings'),
+        apiClient.get<HostClocks>('/host-clocks'),
+      ]);
+      setBase(draftOf(Object.fromEntries(rows.map((r) => [r.key, r.value])), clocks));
+      setSavedUnknown(false);
+    } catch {
+      setSavedUnknown(true);
+    }
+  };
+
   const onSave = async () => {
     if (!draft || !base) return;
     setBusy(true);
-    // Each write that goes through moves the base, so a failure later in the list leaves the base on
-    // what the server now holds.
-    let saved = base;
     try {
-      for (const { key, value } of changes) {
-        await settings.save(key, value);
-        saved = withSaved(saved, draft, key);
-        setBase(saved);
-      }
+      for (const { key, value } of changes) await settings.save(key, value);
       setBase(draft);
       hostClocks.refresh();
       dispatch(notificationEnqueued(t('settings.saved'), 'success'));
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       dispatch(notificationEnqueued(tc('crud.failed', { detail }), 'error'));
-      // A write the server took may have lost only its answer, so what failed is not known from here:
-      // the base becomes what the server holds, read again. Unread, it stays on the writes answered.
-      try {
-        const [rows, clocks] = await Promise.all([
-          apiClient.get<Setting[]>('/settings'),
-          apiClient.get<HostClocks>('/host-clocks'),
-        ]);
-        setBase(draftOf(Object.fromEntries(rows.map((r) => [r.key, r.value])), clocks));
-      } catch {
-        // The answered writes already moved the base.
-      }
+      await reread();
     } finally {
       setBusy(false);
     }
+  };
+
+  const retryReread = async () => {
+    setBusy(true);
+    await reread();
+    setBusy(false);
   };
 
   return (
@@ -208,6 +213,19 @@ export default function SettingsView() {
               {!canWrite && (
                 <Alert severity="info" icon={<Lock fontSize="inherit" />} sx={{ py: 0.5 }}>
                   {t('settings.readOnlyBanner')}
+                </Alert>
+              )}
+              {savedUnknown && (
+                <Alert
+                  severity="error"
+                  data-settings-save-unknown
+                  action={
+                    <Button color="inherit" size="small" disabled={busy} onClick={() => void retryReread()}>
+                      {tc('error.retry')}
+                    </Button>
+                  }
+                >
+                  {t('settings.saveUnknown')}
                 </Alert>
               )}
               {settings.error && <Alert severity="error">{settings.error}</Alert>}
@@ -296,7 +314,7 @@ export default function SettingsView() {
               <Button
                 variant="contained"
                 onClick={() => void onSave()}
-                disabled={locked || busy || blockers.length > 0 || changes.length === 0}
+                disabled={locked || busy || savedUnknown || blockers.length > 0 || changes.length === 0}
               >
                 {t('settings.save')}
               </Button>

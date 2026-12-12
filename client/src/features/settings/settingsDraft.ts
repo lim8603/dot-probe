@@ -14,13 +14,13 @@ export type ClockSource = 'ntp' | 'self';
 /** Limits the server checks on save (`entities::settings`). */
 export const MAX_NTP_SERVERS = 8;
 export const MAX_SERVER_NAME = 80;
-export const MAX_TOLERANCE_MS = 3_600_000;
+const MAX_TOLERANCE_MS = 3_600_000;
 
 /** What the server applies when a clock row is missing. */
 const DEFAULT_WARN_MS = 1_000;
 const DEFAULT_ERROR_MS = 5_000;
 
-export const PREFIX_KEYS = [
+const PREFIX_KEYS = [
   SETTING_KEYS.batchPrefixRobot,
   SETTING_KEYS.batchPrefixEquipment,
   SETTING_KEYS.batchPrefixPayload,
@@ -42,7 +42,7 @@ export interface SettingsDraft {
 }
 
 /** The server holds 0..=1 and the screen shows a percentage. */
-export function ratioToDraft(value: unknown): string {
+function ratioToDraft(value: unknown): string {
   return typeof value === 'number' ? String(Math.round(value * 100)) : '';
 }
 
@@ -115,33 +115,6 @@ export function changesOf(draft: SettingsDraft, base: SettingsDraft): Array<{ ke
   return out;
 }
 
-/**
- * The base once one write of `changesOf` went through: that setting takes the draft's value and the
- * rest stay. A save cut halfway leaves its earlier writes on the server, so the next save must
- * start from them; a field turned back to its old value is then a change to write again.
- */
-export function withSaved(base: SettingsDraft, draft: SettingsDraft, key: string): SettingsDraft {
-  if ((PREFIX_KEYS as readonly string[]).includes(key)) {
-    return { ...base, prefixes: { ...base.prefixes, [key]: draft.prefixes[key] ?? '' } };
-  }
-  switch (key) {
-    case SETTING_KEYS.serverName:
-      return { ...base, serverName: draft.serverName };
-    case SETTING_KEYS.gateChargerRatio:
-      return { ...base, ratio: draft.ratio };
-    case SETTING_KEYS.clockNtpServers:
-      return { ...base, ntpServers: draft.ntpServers };
-    case SETTING_KEYS.clockSource:
-      return { ...base, source: draft.source };
-    case SETTING_KEYS.clockWarnMs:
-      return { ...base, warnMs: draft.warnMs };
-    case SETTING_KEYS.clockErrorMs:
-      return { ...base, errorMs: draft.errorMs };
-    default:
-      return base;
-  }
-}
-
 /** Why save is held, named by the category the field sits in so a person on the other one finds it. */
 export interface SaveBlocker {
   category: SettingsCategory;
@@ -201,7 +174,7 @@ export function clockBadge(hosts: readonly HostClock[]): { count: number; worst:
 }
 
 /** The server's codes for a host that has no time role or failed a sync (ADR-080). */
-export const TIME_FAULT_CODES = [
+const TIME_FAULT_CODES = [
   'server_host_unknown',
   'server_host_loopback',
   'agent_unreachable',

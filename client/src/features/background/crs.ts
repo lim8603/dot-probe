@@ -102,7 +102,7 @@ export function rotateTo(crs: CrsParams, p1: Point, p2: Point, targetDeg: number
 }
 
 /** Rotates a further `deltaDeg` about `pivot` (site metres). */
-export function rotateAbout(crs: CrsParams, pivot: Point, deltaDeg: number): CrsParams {
+function rotateAbout(crs: CrsParams, pivot: Point, deltaDeg: number): CrsParams {
   const delta = (deltaDeg * Math.PI) / 180;
   const cos = Math.cos(delta);
   const sin = Math.sin(delta);

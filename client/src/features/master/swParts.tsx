@@ -1,8 +1,6 @@
 import type { ReactNode } from 'react';
-import { Box, ButtonBase, Stack, Tooltip, Typography } from '@mui/material';
-import { useTranslation } from 'react-i18next';
-import { OsLinux, OsMacos, OsWindows, type SvgIconComponent } from '../../components/icons';
-import { fs } from '../../theme/tokens';
+import { ButtonBase, Typography } from '@mui/material';
+import type { SvgIconComponent } from '../../components/icons';
 
 /**
  * Drill-down card: icon, one-line title and one line saying what the target shows. The three
@@ -45,42 +43,5 @@ export function SwDrillCard({
         {sub}
       </Typography>
     </ButtonBase>
-  );
-}
-
-const OS_GLYPH: Record<string, SvgIconComponent> = { linux: OsLinux, windows: OsWindows, macos: OsMacos };
-
-/** OS badge row: 22 px glyphs with the name in a tooltip, because text chips were too wide for the column. */
-export function SwOsBadges({ osList }: { osList: string[] }) {
-  const { t } = useTranslation('solution');
-  return (
-    <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center', height: '100%' }}>
-      {osList.map((os) => {
-        const Glyph = OS_GLYPH[os];
-        const label = t(`swPackages.os.${os}`, { defaultValue: os });
-        return (
-          <Tooltip key={os} title={label}>
-            <Box
-              role="img"
-              aria-label={label}
-              sx={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                width: 22,
-                height: 22,
-                borderRadius: 1,
-                bgcolor: 'action.selected',
-                color: 'text.secondary',
-                fontSize: fs.micro,
-                fontWeight: 700,
-              }}
-            >
-              {Glyph ? <Glyph sx={{ fontSize: 14 }} /> : label.slice(0, 1)}
-            </Box>
-          </Tooltip>
-        );
-      })}
-    </Stack>
   );
 }

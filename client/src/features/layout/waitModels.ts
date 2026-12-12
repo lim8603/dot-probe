@@ -23,7 +23,7 @@ function inside(x: number, y: number, ring: readonly Vertex[]): boolean {
 }
 
 /** The wait zones in use that `node` stands in. */
-export function waitZonesOf(doc: OverlayDocument, node: OverlayNode): OverlayZone[] {
+function waitZonesOf(doc: OverlayDocument, node: OverlayNode): OverlayZone[] {
   return doc.zones.filter(
     (zone) =>
       zone.taxonomy === 'wait' && zone.enabled !== false && inside(node.position.x, node.position.y, zone.polygon),

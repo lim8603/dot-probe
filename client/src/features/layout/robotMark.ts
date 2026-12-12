@@ -61,7 +61,7 @@ export function robotMarkParts(mark: RobotMark, discPx: number): RobotMarkParts 
 }
 
 /** The heading arrow (the mockup's `navArrow`), on a 24 grid pointing north. */
-export const ROBOT_ARROW_PATH =
+const ROBOT_ARROW_PATH =
   'M12 3.4 19.6 20.6a.6.6 0 0 1-.83.75L12 17.9l-6.77 3.45a.6.6 0 0 1-.83-.75z';
 
 /** Raster size of the 24-grid arrow and glyph icons; scaled down to the drawn size. */

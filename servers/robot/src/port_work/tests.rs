@@ -102,7 +102,7 @@ enum Aux {
     /// It says nothing.
     Silent,
     /// The whole bank falls silent as the contactor is asked open: its last report,
-    /// the contactor closed, stands until the safety loop finds it silent.
+    /// the contactor closed, stands.
     BankFallsSilent,
 }
 
@@ -130,8 +130,6 @@ struct SimRobot {
     mode: RuntimeMode,
     /// Lands this far off the contact node along x.
     dock_off_m: f64,
-    /// The runtime never takes a path up.
-    refuses_paths: bool,
     /// The robot's link has left the task the handshake is for.
     left: bool,
     /// The runtime refuses every path and says so.
@@ -183,9 +181,6 @@ struct SimRobot {
     /// The check after the charge as the work showed it, every cycle it showed one,
     /// with the cycle's time.
     shown_checks: Vec<(u64, probe_robot::SelfCheck)>,
-    /// How long after a failed check its alarm shows where the fleet link reads
-    /// alarms, in ms; `None` never.
-    failure_shows_after: Option<u64>,
     /// What the runtime's steering check finds, and how long after it is asked for,
     /// in ms; `None` for a runtime that never reports one.
     steer_answer: Option<(probe_robot::steer_check::SteerOutcome, u64)>,
@@ -332,7 +327,6 @@ impl SimRobot {
             paths: Vec::new(),
             dock: drawn_dock(),
             stages: Vec::new(),
-            refuses_paths: false,
             refuses_aloud: false,
             queue_ms: 0,
             queue: std::collections::VecDeque::new(),
@@ -353,7 +347,6 @@ impl SimRobot {
             contactor_checked_ms: 0,
             contactor_failed_ms: None,
             shown_checks: Vec::new(),
-            failure_shows_after: Some(2 * CYCLE_MS),
             steer_answer: Some((probe_robot::steer_check::SteerOutcome::Passed, 800)),
             steer_asked_at: None,
             steer_asks: 0,
@@ -409,16 +402,6 @@ impl SimRobot {
             // Its last report, from before the contactor was asked open.
             Aux::BankFallsSilent => Some(self.charge_opened_at.is_none() && !self.charge_closed),
         }
-    }
-
-    /// Whether the safety loop has found the contactor bank silent at `now`: some
-    /// cycles after it has said nothing for the time it may, as its alarm reaches
-    /// the work through the control loop and the bridge.
-    fn contactor_silent(&self, now: u64) -> bool {
-        matches!(self.charge_aux, Aux::BankFallsSilent)
-            && self.charge_opened_at.is_some_and(|at| {
-                now.saturating_sub(at) >= super::CONTACTOR_SILENT_MS + 3 * CYCLE_MS
-            })
     }
 
     /// What a payload sensor reads of the port at `now`, if the robot has one there.
@@ -477,16 +460,6 @@ impl SimRobot {
             lift_mm: self.lift.map(|lift| lift.mm),
             charge_contactor: Some(self.charge_closed),
             charge_open: self.charge_open(now),
-            contactor_silent: self.contactor_silent(now),
-            check_failure_shown: self
-                .failure_shows_after
-                .is_some_and(|after| self.contactor_failed_ms.is_some_and(|at| now >= at + after)),
-            steer_failure_shown: self.failure_shows_after.is_some_and(|after| {
-                self.steer_checks.iter().any(|&(at, found)| {
-                    matches!(found, probe_robot::steer_check::SteerOutcome::Failed { .. })
-                        && now >= at + after
-                })
-            }),
             stops_charge: self.stops_charge,
             before_entry: self.layer(self.scans, now),
             before_lift: self.layer(self.seats, now),
@@ -688,7 +661,6 @@ impl SimRobot {
                 self.duty.run = RobotRunState::Idle;
             }
             Some((id, _)) if self.refuses_aloud => self.dropped.push(id),
-            Some(_) if self.refuses_paths => {}
             Some((id, waypoints)) => {
                 let goal = waypoints.last().unwrap();
                 self.retries_miss = goal.retry_miss;
@@ -991,18 +963,6 @@ fn a_docking_that_misses_its_stop_is_retried_from_the_entry_node() {
 }
 
 #[test]
-fn a_path_the_runtime_never_takes_up_fails_as_the_robots_own_action() {
-    let [transfer, _, _] = seeded_bodies();
-    let spec = port(transfer, true);
-    let mut robot = SimRobot::new(&spec, false);
-    robot.refuses_paths = true;
-
-    let (result, _) = robot.run(&step(&spec, TransferDirection::Receive, 0));
-
-    assert_eq!(result.unwrap_err().cause, Some(HandshakeCause::RobotAction));
-}
-
-#[test]
 fn a_cancel_goes_ahead_of_the_hold_and_lets_it_be_asked_for_again() {
     let sent = |cancel, hold, held: &mut bool| {
         super::ahead_of_path(cancel, hold, held)
@@ -1027,25 +987,23 @@ fn a_cancel_goes_ahead_of_the_hold_and_lets_it_be_asked_for_again() {
     assert_eq!(sent(false, true, &mut held), ["HoldForWork(true)"]);
 }
 
-/// A path not taken up in time may still wait in the command queue: failing it
-/// stops it too, so it never starts once the work has given up on it.
+/// A path the runtime takes up late, as on a loaded host, is waited for: load
+/// makes the work slow, never failed. The runtime refuses a path it will not
+/// drive with an event of its own.
 #[test]
-fn a_path_not_taken_up_in_time_never_starts_late() {
+fn a_path_taken_up_late_is_waited_for_and_the_work_goes_on() {
     let [transfer, _, _] = seeded_bodies();
     let spec = port(transfer, true);
     let mut robot = SimRobot::new(&spec, false);
     robot.queue_ms = super::DRIVE_TAKE_UP_MS + 500;
-    // A path that started late would still be under way at the end.
-    robot.path_cycles = u32::MAX;
 
     let (result, _) = robot.run(&step(&spec, TransferDirection::Receive, 0));
 
-    assert_eq!(result.unwrap_err().cause, Some(HandshakeCause::RobotAction));
-    robot.settle();
+    assert!(result.is_ok(), "{result:?}");
     assert!(
-        robot.path.is_none() && robot.duty.task.is_none(),
-        "no path of the work runs: {:?}",
-        robot.path
+        robot.ended_ms > super::DRIVE_TAKE_UP_MS,
+        "ended at {} ms",
+        robot.ended_ms
     );
 }
 
@@ -1116,6 +1074,7 @@ fn without_a_tolerance_a_dropped_dock_path_is_no_completion_wherever_the_robot_r
         path: Uuid::new_v4(),
         since: 0,
         taken_up: true,
+        late_told: false,
         may_run: true,
         progress: probe_handshake::Progress::Running,
     });
@@ -1139,9 +1098,6 @@ fn without_a_tolerance_a_dropped_dock_path_is_no_completion_wherever_the_robot_r
             lift_mm: None,
             charge_contactor: None,
             charge_open: None,
-            contactor_silent: false,
-            check_failure_shown: false,
-            steer_failure_shown: false,
             stops_charge: None,
             before_entry: Layer::Unfitted,
             before_lift: Layer::Unfitted,

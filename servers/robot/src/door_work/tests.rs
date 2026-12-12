@@ -60,6 +60,10 @@ struct Bench {
     /// first sample read since, `frozen`, again and again, its read count standing.
     freeze: bool,
     frozen: Option<PioHeard>,
+    /// How long the runtime takes to take a path up, in ms.
+    take_up_ms: u64,
+    /// The path sent and not yet taken up, and when it is.
+    taking_up: Option<(Uuid, u64)>,
 }
 
 impl Bench {
@@ -84,6 +88,8 @@ impl Bench {
             stale: false,
             freeze: false,
             frozen: None,
+            take_up_ms: 0,
+            taking_up: None,
         }
     }
 
@@ -120,9 +126,15 @@ impl Bench {
         }
         if let Some((path, waypoints)) = &commands.navigate {
             self.sent.push(waypoints.clone());
-            self.driving = Some((*path, 100));
-            self.duty.task = Some(*path);
-            self.duty.path = Some((*path, 1));
+            self.taking_up = Some((*path, self.now + self.take_up_ms));
+        }
+        if let Some((path, at)) = self.taking_up
+            && self.now >= at
+        {
+            self.taking_up = None;
+            self.driving = Some((path, 100));
+            self.duty.task = Some(path);
+            self.duty.path = Some((path, 1));
             self.duty.run = RobotRunState::Navigating;
         }
         // The robot stands still while a stop or a shut door holds it.
@@ -294,6 +306,20 @@ fn a_robot_that_left_its_task_before_the_door_opened_never_drives_through() {
     assert!(end.finished.is_some(), "the pass ends: {:?}", end.finished);
     assert!(bench.sent.is_empty(), "never drove in: {:?}", bench.sent);
     assert!(!end.halted_in_door);
+}
+
+/// A path through the door the runtime takes up late, as on a loaded host, is
+/// waited for and the pass goes on: load makes it slow, never failed.
+#[test]
+fn a_path_taken_up_late_is_waited_for_and_the_robot_drives_through() {
+    let mut work = start();
+    let mut bench = Bench::new(None);
+    bench.take_up_ms = super::DRIVE_TAKE_UP_MS + 500;
+    let end = bench.run_until(&mut work, |_| false);
+
+    assert_eq!(end.finished, Some(Ok(())));
+    assert_eq!(bench.sent, vec![through()], "one drive through, as drawn");
+    assert!(!bench.door.is_open());
 }
 
 #[test]

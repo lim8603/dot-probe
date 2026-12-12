@@ -11,7 +11,6 @@ import {
   formatOffset,
   timeFaultCode,
   toleranceOf,
-  withSaved,
 } from './settingsDraft';
 
 type HostClock = components['schemas']['HostClock'];
@@ -48,21 +47,6 @@ describe('settings draft', () => {
     const base = draftOf(values, clocks);
     const draft = { ...base, source: 'self' as const, ntpServers: [] };
     expect(changesOf(draft, base).map((c) => c.key)).toEqual(['clock.source', 'clock.ntp_servers']);
-  });
-
-  /** A save cut halfway: the base takes what went through, so a field turned back is written again. */
-  it('moves the base by each write that went through', () => {
-    const base = draftOf(values, clocks);
-    const first = { ...base, warnMs: '4000', errorMs: '7000' };
-    // The warning went through, the error did not: the server holds 4000 / 5000.
-    const saved = withSaved(base, first, 'clock.warn_ms');
-    expect(saved).toMatchObject({ warnMs: '4000', errorMs: '5000' });
-    expect(changesOf({ ...base, warnMs: '1000', errorMs: '2000' }, saved)).toEqual([
-      { key: 'clock.warn_ms', value: 1000 },
-      { key: 'clock.error_ms', value: 2000 },
-    ]);
-    expect(withSaved(base, { ...base, ntpServers: ['10.0.0.1'] }, 'clock.ntp_servers').ntpServers).toEqual(['10.0.0.1']);
-    expect(withSaved(base, { ...base, serverName: 'sol' }, 'server.name').serverName).toBe('sol');
   });
 
   /** After every single write the stored warning stays under the stored error. */

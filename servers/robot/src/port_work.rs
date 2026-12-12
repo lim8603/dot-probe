@@ -110,8 +110,10 @@ use uuid::Uuid;
 pub const CYCLE_MS: u64 = 20;
 /// A PIO module whose read count stands still this long has fallen silent, in ms.
 pub const PIO_SILENT_MS: u64 = probe_runtime::process::DEVICE_STALE_MS as u64;
-/// How long the runtime may take to take up a path before the drive counts as
-/// refused, in ms.
+/// How long the runtime takes a path up within on a host that keeps up, in ms;
+/// past it the wait is logged, not ended. The runtime refuses a path it will not
+/// drive with an event of its own, and a command held behind a full ring is not
+/// lost, so a path not taken up is only late.
 pub const DRIVE_TAKE_UP_MS: u64 = 1_000;
 /// How long the transfer device, once it has taken up the run, may take to show it
 /// running before a stopped device is judged, in ms. A run whose sensor already reads
@@ -137,14 +139,6 @@ pub const SENSE_WAIT_MS: u64 = 1_000;
 /// with its auxiliary contact agreeing, in ms: longer than a contactor bank takes to
 /// debounce its auxiliary contact.
 pub const CONTACTOR_CHECK_MS: u64 = 1_000;
-/// How long a contactor bank may say nothing before the safety loop finds it
-/// silent, in ms: a check that saw the charge contactor not open waits this long
-/// past its time for the bank to be found silent, and is unconfirmed then.
-pub const CONTACTOR_SILENT_MS: u64 = probe_runtime::process::DEVICE_STALE_MS as u64;
-/// How long a run whose check failed waits for the failure's alarm to stand where
-/// the fleet link reads alarms, in ms: it comes within a few cycles, and past this
-/// the end is not held any longer.
-pub const CHECK_ALARM_WAIT_MS: u64 = 1_000;
 /// How long past its own limit the runtime may go quiet on the check of the steering
 /// after a charge, neither taking it nor counting it on, before it counts as
 /// unconfirmed, in ms: a runtime that ticks reports it every control tick.
@@ -152,10 +146,6 @@ pub const STEER_REPORT_WAIT_MS: u64 = 1_000;
 
 /// What the robot senses on one cycle.
 #[derive(Debug, Clone, Copy)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "each is a reading of its own, not a mode of one thing"
-)]
 pub struct Sensed<'a> {
     /// Monotonic time, in ms.
     pub now_ms: u64,
@@ -190,16 +180,6 @@ pub struct Sensed<'a> {
     /// `Some(false)` when the auxiliary contact reports otherwise, `None` when it
     /// says nothing or the robot has no charge contactor.
     pub charge_open: Option<bool>,
-    /// The contactor bank has fallen silent: `CONTACTOR_CONTROLLER_COMM_LOSS` stands,
-    /// and what it last reported is no longer the contactor's.
-    pub contactor_silent: bool,
-    /// A failed check's alarm, `CONTACTOR_AUX_FEEDBACK_MISMATCH`, stands in the
-    /// alarms the fleet link reports: the state frame the link sends ahead of the
-    /// work's end carries it.
-    pub check_failure_shown: bool,
-    /// A failed steering check's alarm, `STEER_CHECK_FAILED`, stands in the alarms the
-    /// fleet link reports.
-    pub steer_failure_shown: bool,
     /// A raised alarm on which the robot ends a charge itself
     /// ([`AlarmTable::stops_charge`]).
     pub stops_charge: Option<AlarmCode>,
@@ -307,10 +287,12 @@ pub enum ContactorCheck {
     /// It read open with its auxiliary contact agreeing.
     Passed,
     /// By the check's time it did not: `CONTACTOR_AUX_FEEDBACK_MISMATCH` stands
-    /// until a person resets, and the robot stays on the charger.
+    /// until a person resets, and the robot stays on the charger. A bank fallen
+    /// silent fails it too, its last report standing and its comm-loss alarm beside
+    /// the failure: a contactor not seen open is never let go as unconfirmed.
     Failed,
-    /// By the check's time its auxiliary contact had said nothing, or the bank fell
-    /// silent: `CONTACTOR_OPEN_UNCONFIRMED` stands, and the robot goes on.
+    /// By the check's time its auxiliary contact had said nothing:
+    /// `CONTACTOR_OPEN_UNCONFIRMED` stands, and the robot goes on.
     Unconfirmed,
 }
 
@@ -323,27 +305,16 @@ struct ContactorWatch {
     opened_at: Option<u64>,
     /// What the check found.
     found: Option<ContactorCheck>,
-    /// When the check's time ran out with the contactor not seen open, in ms: it
-    /// fails unless the bank is found silent by [`CONTACTOR_SILENT_MS`] later.
-    unseen_at: Option<u64>,
-    /// When the check failed, in ms.
-    failed_at: Option<u64>,
-    /// The failure's alarm stands where the fleet link reads alarms, or did not come
-    /// within [`CHECK_ALARM_WAIT_MS`]: the run may end.
-    failure_out: bool,
 }
 
 impl ContactorWatch {
     /// Whether the robot waits on the charger for the check: the contactor was
-    /// closed, and the check has found nothing yet, or a failure whose alarm the
-    /// fleet link does not report yet. The fleet hears the charge's end after the
-    /// alarm.
+    /// closed, and the check has found nothing yet.
+    ///
+    /// A failure is not waited on: the charge ends at once, and the stay set at
+    /// the failure keeps the robot on the charger while its alarm comes.
     fn holds(&self) -> bool {
-        self.closed
-            && match self.found {
-                None => true,
-                Some(found) => found == ContactorCheck::Failed && !self.failure_out,
-            }
+        self.closed && self.found.is_none()
     }
 }
 
@@ -367,11 +338,6 @@ struct SteerWatch {
     /// take, both on the runtime's clock, in ms: what the check's progress shows.
     shown: Option<(u64, u64)>,
     found: Option<SteerOutcome>,
-    /// When the check failed, in ms.
-    failed_at: Option<u64>,
-    /// The failure's alarm stands where the fleet link reads alarms, or did not come
-    /// within [`CHECK_ALARM_WAIT_MS`]: the run may end.
-    failure_out: bool,
 }
 
 impl SteerWatch {
@@ -384,21 +350,13 @@ impl SteerWatch {
             heard: None,
             shown: None,
             found: None,
-            failed_at: None,
-            failure_out: false,
         }
     }
 
     /// Whether the robot waits on the charger for the check, as
     /// [`ContactorWatch::holds`] does for the contactor's.
     fn holds(&self) -> bool {
-        self.charge != ChargeSeen::Before
-            && !self.skipped
-            && match self.found {
-                None => true,
-                Some(SteerOutcome::Failed { .. }) => !self.failure_out,
-                Some(_) => false,
-            }
+        self.charge != ChargeSeen::Before && !self.skipped && self.found.is_none()
     }
 
     /// Follows the charge from what the run asks of the contactor this cycle.
@@ -496,6 +454,8 @@ struct Drive {
     since: u64,
     /// The runtime has taken the path up.
     taken_up: bool,
+    /// The path's lateness past [`DRIVE_TAKE_UP_MS`] is logged.
+    late_told: bool,
     /// The path was sent and the runtime has not been seen to end it: it may run,
     /// or wait in the command queue to run later. Sending a path succeeds once it
     /// is queued, so a path not seen yet is no path not sent.
@@ -756,13 +716,6 @@ impl PortWork {
             return (false, None);
         };
         let now = sensed.now_ms;
-        if let Some(SteerOutcome::Failed { .. }) = watch.found {
-            let waited = watch
-                .failed_at
-                .is_some_and(|at| now.saturating_sub(at) >= CHECK_ALARM_WAIT_MS);
-            watch.failure_out |= sensed.steer_failure_shown || waited;
-            return (false, None);
-        }
         if watch.charge == ChargeSeen::Before || watch.found.is_some() || watch.skipped {
             return (false, None);
         }
@@ -806,45 +759,28 @@ impl PortWork {
         };
         watch.found = Some(found);
         if let SteerOutcome::Failed { .. } = found {
-            watch.failed_at = Some(now);
             self.executor.stay_on_the_charger();
         }
         (false, Some(found))
     }
 
     /// What the check after a charge finds on this cycle, if it finds it now. The
-    /// contactor read open with its auxiliary contact agreeing within the check's time
-    /// passes at once. Past it, a contact that says nothing is unconfirmed, and one
-    /// not seen open fails unless the bank turns out to have fallen silent, its last
-    /// report standing for nothing: that is unconfirmed too. A contact still moving
-    /// disagrees for a moment, so nothing fails sooner. A failure keeps the robot on
-    /// the charger.
+    /// contactor read open with its auxiliary contact agreeing passes at once; by the
+    /// check's time anything else fails, or is unconfirmed while the contact says
+    /// nothing. A contact still moving disagrees for a moment, so nothing fails
+    /// sooner. A failure keeps the robot on the charger.
     fn judge_contactor(&mut self, sensed: &Sensed<'_>) -> Option<ContactorCheck> {
         let check = self.contactor_check.as_mut()?;
-        if check.found == Some(ContactorCheck::Failed) {
-            let waited = check
-                .failed_at
-                .is_some_and(|at| sensed.now_ms.saturating_sub(at) >= CHECK_ALARM_WAIT_MS);
-            check.failure_out |= sensed.check_failure_shown || waited;
-            return None;
-        }
         let opened_at = check.opened_at.filter(|_| check.found.is_none())?;
         let now = sensed.now_ms;
-        let found = match (check.unseen_at, sensed.charge_open) {
-            (None, Some(true)) => ContactorCheck::Passed,
-            (None, _) if now.saturating_sub(opened_at) < CONTACTOR_CHECK_MS => return None,
-            (_, None) => ContactorCheck::Unconfirmed,
-            _ if sensed.contactor_silent => ContactorCheck::Unconfirmed,
-            (None, Some(false)) => {
-                check.unseen_at = Some(now);
-                return None;
-            }
-            (Some(at), _) if now.saturating_sub(at) < CONTACTOR_SILENT_MS => return None,
-            (Some(_), _) => ContactorCheck::Failed,
+        let found = match sensed.charge_open {
+            Some(true) => ContactorCheck::Passed,
+            _ if now.saturating_sub(opened_at) < CONTACTOR_CHECK_MS => return None,
+            Some(false) => ContactorCheck::Failed,
+            None => ContactorCheck::Unconfirmed,
         };
         check.found = Some(found);
         if found == ContactorCheck::Failed {
-            check.failed_at = Some(now);
             self.executor.stay_on_the_charger();
         }
         Some(found)
@@ -852,9 +788,8 @@ impl PortWork {
 
     /// The check after a charge at `now_ms`, from the cycle the charge asked its
     /// contactor open; `None` before that, and for a charge that never closed it or a
-    /// run that does not check. It runs against [`CONTACTOR_CHECK_MS`], and once that
-    /// has passed with the contactor not seen open, against the time the bank has to
-    /// be found silent in. It is over once it has found what it finds. See ADR-090.
+    /// run that does not check. It runs against [`CONTACTOR_CHECK_MS`], and is over
+    /// once it has found what it finds. See ADR-090.
     ///
     /// The steering's check follows the contactor's, waiting from the charge's end
     /// until the run would leave; one not run as the contactor failed is not shown.
@@ -910,13 +845,8 @@ impl PortWork {
         let opened_at = check.opened_at?;
         let item = CheckItem::ChargeContactorOpen;
         let step = match check.found {
-            None => {
-                let limit = check.unseen_at.map_or(CONTACTOR_CHECK_MS, |at| {
-                    at.saturating_sub(opened_at) + CONTACTOR_SILENT_MS
-                });
-                CheckStep::new(item, StepState::Running)
-                    .timed(now_ms.saturating_sub(opened_at), limit)
-            }
+            None => CheckStep::new(item, StepState::Running)
+                .timed(now_ms.saturating_sub(opened_at), CONTACTOR_CHECK_MS),
             Some(ContactorCheck::Passed) => CheckStep::new(item, StepState::Passed),
             Some(ContactorCheck::Failed) => CheckStep::new(item, StepState::Failed)
                 .raised(probe_robot::alarm::codes::CONTACTOR_AUX_FEEDBACK_MISMATCH),
@@ -1294,6 +1224,7 @@ impl PortWork {
             path: Uuid::nil(),
             since: now,
             taken_up: false,
+            late_told: false,
             may_run: false,
             progress,
         };
@@ -1459,6 +1390,7 @@ impl PortWork {
             path,
             since: now,
             taken_up: false,
+            late_told: false,
             may_run: true,
             progress: Progress::Running,
         });
@@ -1551,12 +1483,21 @@ impl PortWork {
             } else {
                 Progress::Done
             }
-        } else if (drive.taken_up && sensed.duty.task != Some(drive.path))
-            || (!drive.taken_up && sensed.now_ms.saturating_sub(drive.since) >= DRIVE_TAKE_UP_MS)
-        {
-            // Dropped without completing, or never taken up.
+        } else if drive.taken_up && sensed.duty.task != Some(drive.path) {
+            // Dropped without completing.
             Progress::Failed(ActionFailure::Blocked)
         } else {
+            if !drive.taken_up
+                && !drive.late_told
+                && sensed.now_ms.saturating_sub(drive.since) >= DRIVE_TAKE_UP_MS
+            {
+                drive.late_told = true;
+                tracing::warn!(
+                    "port work: path {} not taken up by the runtime within {DRIVE_TAKE_UP_MS} ms, \
+                     still waiting",
+                    drive.path
+                );
+            }
             Progress::Running
         };
         if drive.to == DriveTo::Dock
@@ -2348,21 +2289,6 @@ fn sense<'a>(
             .charge
             .as_ref()
             .and_then(ChargeContactor::open_confirmed),
-        contactor_silent: robot.alarms.is_some_and(|(alarms, _)| {
-            alarms
-                .borrow()
-                .contains(probe_robot::alarm::codes::CONTACTOR_CONTROLLER_COMM_LOSS)
-        }),
-        check_failure_shown: robot.alarms.is_some_and(|(alarms, _)| {
-            alarms
-                .borrow()
-                .contains(probe_robot::alarm::codes::CONTACTOR_AUX_FEEDBACK_MISMATCH)
-        }),
-        steer_failure_shown: robot.alarms.is_some_and(|(alarms, _)| {
-            alarms
-                .borrow()
-                .contains(probe_robot::alarm::codes::STEER_CHECK_FAILED)
-        }),
         stops_charge: robot
             .alarms
             .and_then(|(alarms, table)| table.stops_charge(&alarms.borrow())),

@@ -15,7 +15,6 @@
  * directly, mixed variants come back.
  */
 import { createSvgIcon } from '@mui/material/utils';
-import { common } from '@mui/material/colors';
 import { createElement } from 'react';
 
 export type { SvgIconComponent } from '@mui/icons-material';
@@ -68,7 +67,6 @@ export {
   DnsOutlined as Dns, // "Manage in software" icon button (icon-map `server`).
   DoDisturbOnOutlined as DoDisturbOn,
   DoneAllOutlined as DoneAll,
-  EditOutlined,
   EditOutlined as Edit,
   ErrorOutlineOutlined as ErrorOutline,
   // Background editor snap toggle (icon-map `snap`): a ruled grid, a different shape from the card
@@ -182,41 +180,4 @@ export const DistributeV = strokeIcon(
   createElement('path', { key: 'a', d: 'M3 4h18' }),
   createElement('path', { key: 'b', d: 'M3 20h18' }),
   createElement('rect', { key: 'c', x: 8, y: 9, width: 8, height: 6, rx: 1 }),
-);
-
-// icon-map OS icons: the three are brand marks with no MUI counterpart. The filled paths are
-// taken as-is from the `SwPackageMasterDetail` design.
-function fillIcon(name: string, ...shapes: ReturnType<typeof createElement>[]) {
-  return createSvgIcon(createElement('g', { fill: 'currentColor' }, ...shapes), name);
-}
-
-export const OsLinux = fillIcon(
-  'OsLinux',
-  createElement('path', {
-    key: 'body',
-    d: 'M12 2.2c2.1 0 3.4 1.6 3.4 3.9 0 1.4.4 2.2 1.4 3.4 1.3 1.6 2 3.2 2 5 0 3.3-2.9 6.1-6.8 6.1S5.2 17.8 5.2 14.5c0-1.8.7-3.4 2-5 1-1.2 1.4-2 1.4-3.4 0-2.3 1.3-3.9 3.4-3.9Z',
-  }),
-  createElement('circle', { key: 'e1', cx: 10.3, cy: 7.4, r: 1.05, fill: common.white }),
-  createElement('circle', { key: 'e2', cx: 13.7, cy: 7.4, r: 1.05, fill: common.white }),
-  createElement('path', {
-    key: 'beak',
-    d: 'M12 8.6c.9 0 1.7.5 1.7 1.1s-.8 1.1-1.7 1.1-1.7-.5-1.7-1.1.8-1.1 1.7-1.1Z',
-  }),
-);
-
-export const OsWindows = fillIcon(
-  'OsWindows',
-  createElement('path', { key: 'a', d: 'M3 5.6 10.6 4.5v7.1H3Z' }),
-  createElement('path', { key: 'b', d: 'M11.8 4.3 21 3v8.6h-9.2Z' }),
-  createElement('path', { key: 'c', d: 'M3 12.8h7.6v7.1L3 18.8Z' }),
-  createElement('path', { key: 'd', d: 'M11.8 12.8H21V21l-9.2-1.3Z' }),
-);
-
-export const OsMacos = fillIcon(
-  'OsMacos',
-  createElement('path', {
-    key: 'body',
-    d: 'M12 7.1c1.6-1.5 4.1-1.4 5.5.3 1.5 1.8 1.3 5.2-.6 7.9-1 1.5-2.3 2.7-3.4 2.7-.6 0-1-.2-1.5-.4-.5.2-.9.4-1.5.4-1.1 0-2.4-1.2-3.4-2.7-1.9-2.7-2.1-6.1-.6-7.9 1.4-1.7 3.9-1.8 5.5-.3Z',
-  }),
-  createElement('path', { key: 'leaf', d: 'M12.4 5.9c-.2-1.4.7-2.7 2-3.1.3 1.4-.6 2.8-2 3.1Z' }),
 );

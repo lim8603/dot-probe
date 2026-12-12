@@ -31,7 +31,7 @@ interface GuideNotice extends GuideSection {
   id: string;
 }
 
-export const PAGE_GUIDE_WIDTH = 380;
+const PAGE_GUIDE_WIDTH = 380;
 
 /**
  * Page guide "?" and its right-hand drawer.

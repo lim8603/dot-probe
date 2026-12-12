@@ -41,15 +41,6 @@ export function formatOffset(offset: ContactOffset | null | undefined): string |
   return offset ? `${offset.x}, ${offset.y}, ${offset.z} mm` : null;
 }
 
-/** First unused key: `A1`, `A2`, ... */
-export function nextPortKey(ports: EquipmentPort[]): string {
-  const used = new Set(ports.map((p) => p.id));
-  for (let i = 1; ; i += 1) {
-    const key = `A${i}`;
-    if (!used.has(key)) return key;
-  }
-}
-
 /** "n ports, m disabled" summary. */
 export function summarizePorts(ports: EquipmentPort[], t: TFunction<'solution'>): string {
   if (ports.length === 0) return t('equipments.instances.ports.none');

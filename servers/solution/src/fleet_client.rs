@@ -1042,6 +1042,24 @@ pub async fn own_robot_ids(pool: &PgPool, solution_id: Uuid) -> Result<Vec<Uuid>
         .map_err(|e| format!("could not read robot master data: {e}"))
 }
 
+/// The controller a counters write is meant for, by its chain identity and
+/// hardware value, as it announced itself when the write was first recorded.
+/// Any other controller refuses the write. See ADR-091.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CountersTarget {
+    pub chain_id: String,
+    pub host_id: String,
+}
+
+impl CountersTarget {
+    fn to_pb(&self) -> probe_proto::fleet::RobotCountersTarget {
+        probe_proto::fleet::RobotCountersTarget {
+            chain_id: self.chain_id.clone(),
+            host_id: self.host_id.clone(),
+        }
+    }
+}
+
 /// A write on a robot's counters chain that people record.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CountersWrite {
@@ -1049,17 +1067,34 @@ pub enum CountersWrite {
     ReplacePart {
         part: String,
         serial: Option<String>,
+        target: CountersTarget,
     },
     /// The robot's values now become its factory baseline.
-    Baseline,
+    Baseline { target: CountersTarget },
     /// The robot's new controller goes on from `head`, the newest row held of
-    /// the chain before it; `first_hash` is that chain's first row's hash, when
-    /// held, and `chain_id` that chain's identity, when known.
+    /// the chain before it. `first_hash` is that chain's first row's hash and
+    /// `copy_chain_id` its identity, when known: the robot refuses a copy of
+    /// its own chain's line by them. The restored row and the rows after it
+    /// carry `continue_chain_id`, fresh for each restore request.
     Restore {
         head: probe_proto::fleet::RobotCountersRow,
         first_hash: Option<Vec<u8>>,
-        chain_id: Option<String>,
+        copy_chain_id: Option<String>,
+        continue_chain_id: String,
+        target: CountersTarget,
     },
+}
+
+impl CountersWrite {
+    /// The controller the write is meant for.
+    #[must_use]
+    pub fn target(&self) -> &CountersTarget {
+        match self {
+            Self::ReplacePart { target, .. }
+            | Self::Baseline { target }
+            | Self::Restore { target, .. } => target,
+        }
+    }
 }
 
 /// Asks the fleet at `addresses` to have `robot` carry `write` out under
@@ -1079,7 +1114,11 @@ pub async fn robot_counters_write(
     let call = async {
         let mut client = connect(addresses).await?;
         let answer = match write {
-            CountersWrite::ReplacePart { part, serial } => {
+            CountersWrite::ReplacePart {
+                part,
+                serial,
+                target,
+            } => {
                 client
                     .replace_robot_part(probe_proto::fleet::ReplaceRobotPartRequest {
                         envelope: Some(envelope(None)),
@@ -1087,22 +1126,26 @@ pub async fn robot_counters_write(
                         request_id: request_id.to_string(),
                         part: part.clone(),
                         serial: serial.clone(),
+                        target: Some(target.to_pb()),
                     })
                     .await
             }
-            CountersWrite::Baseline => {
+            CountersWrite::Baseline { target } => {
                 client
                     .set_robot_baseline(probe_proto::fleet::SetRobotBaselineRequest {
                         envelope: Some(envelope(None)),
                         robot_id: robot.to_string(),
                         request_id: request_id.to_string(),
+                        target: Some(target.to_pb()),
                     })
                     .await
             }
             CountersWrite::Restore {
                 head,
                 first_hash,
-                chain_id,
+                copy_chain_id,
+                continue_chain_id,
+                target,
             } => {
                 client
                     .restore_robot_counters(probe_proto::fleet::RestoreRobotCountersRequest {
@@ -1111,7 +1154,9 @@ pub async fn robot_counters_write(
                         request_id: request_id.to_string(),
                         head: Some(head.clone()),
                         first_hash: first_hash.clone(),
-                        chain_id: chain_id.clone().unwrap_or_default(),
+                        continue_chain_id: continue_chain_id.clone(),
+                        target: Some(target.to_pb()),
+                        copy_chain_id: copy_chain_id.clone().unwrap_or_default(),
                     })
                     .await
             }
@@ -1168,7 +1213,8 @@ pub async fn robot_counters_after(
 }
 
 /// The fleet at `addresses`' copy of the counters of `robots`: each robot's
-/// newest chain row it holds. See ADR-091.
+/// newest chain row it holds, and the controller each is connected with now.
+/// See ADR-091.
 ///
 /// # Errors
 /// The fleet is unreachable, does not answer within [`SYNC_DEADLINE`], or
@@ -1177,7 +1223,7 @@ pub async fn robot_counters_after(
 pub async fn list_robot_counters(
     addresses: &str,
     robots: &[Uuid],
-) -> Result<Vec<probe_proto::fleet::RobotCountersRow>, String> {
+) -> Result<probe_proto::fleet::ListRobotCountersResponse, String> {
     let request = probe_proto::fleet::ListRobotCountersRequest {
         envelope: Some(envelope(None)),
         robot_ids: robots.iter().map(Uuid::to_string).collect(),
@@ -1187,7 +1233,7 @@ pub async fn list_robot_counters(
         client
             .list_robot_counters(request)
             .await
-            .map(|reply| reply.into_inner().rows)
+            .map(tonic::Response::into_inner)
             .map_err(|status| {
                 format!(
                     "fleet at {addresses} did not list robot counters: {:?} {}",

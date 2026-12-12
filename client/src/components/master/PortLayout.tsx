@@ -24,7 +24,7 @@ export interface PortView {
 }
 
 /** Direction glyph (`dir-in`, `dir-out`, `dir-both` in icon-map). Shape and tooltip carry the meaning. */
-export function PortDirectionGlyph({ direction }: { direction?: PortDirection | null }) {
+function PortDirectionGlyph({ direction }: { direction?: PortDirection | null }) {
   const { t } = useTranslation('solution');
   const d = directionOf(direction);
   const title = t(`port.directionOption.${d}`);

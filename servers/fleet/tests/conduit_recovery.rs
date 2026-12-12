@@ -1,13 +1,17 @@
 //! Restart recovery from a conduit robot's report (ADR-051, ADR-052).
 //!
-//! A conduit robot reports its **full-fidelity** execution state over a real
-//! gRPC hop, and a restarted fleet reconstructs the binding and the mission
-//! progress from that report alone, with no stored binding, while the recovery policy
-//! follows from the capability the channel declares.
+//! A conduit robot reports its **full-fidelity** execution state over the fleet's
+//! own MQTT broker, and a restarted fleet reconstructs the binding and the
+//! mission progress from that report alone, with no stored binding, while the
+//! recovery policy follows from the capability the channel declares.
+// Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]`
+// functions but not the fixture helpers they call, and a panic in setup *is*
+// this suite failing.
+#![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use probe_fleet_interface::FleetInterfacePort;
 use probe_fleet_interface::types::{Capabilities, TaskSpec, capability};
-use probe_fleet_interface_conduit::{ConduitAdapter, ConduitRobotServer};
+use probe_fleet_interface_conduit::{ConduitHub, MqttConduitRobot};
 use probe_fleet_server::fleet_core::FleetCore;
 use probe_fleet_server::mission::{Mission, MissionSpec};
 use probe_fleet_server::persist::{RecoveryPolicy, recovery_policy_for};
@@ -20,6 +24,25 @@ use probe_world::RouteGraph;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
+#[path = "../../robot/tests/support/broker.rs"]
+mod broker;
+
+/// Starts a plaintext broker of this test process with the fleet's hub linked
+/// to it, the way the fleet links its own.
+fn start_broker() -> (u16, ConduitHub) {
+    broker::broker_with(|broker| ConduitHub::attach(broker).unwrap())
+}
+
+/// Brings `robot` up on the broker at `port`. The runtime drives the robot, so
+/// it has to outlive the exchange.
+fn robot_up(robot: MqttConduitRobot, port: u16) -> tokio::runtime::Runtime {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime
+        .block_on(robot.serve("127.0.0.1".to_owned(), port))
+        .expect("the robot connects to the broker");
+    runtime
+}
+
 /// A bare decision core — the post-restart shape, with every binding lost.
 fn restarted_core() -> FleetCore {
     FleetCore::new(
@@ -31,18 +54,11 @@ fn restarted_core() -> FleetCore {
 
 #[test]
 fn a_conduit_robot_report_reconstructs_the_binding_after_a_restart() {
-    // 1. Bring up a conduit robot on a loopback port and attach the adapter.
-    let boot = tokio::runtime::Runtime::new().unwrap();
+    // 1. Bring up a conduit robot on the fleet's broker and open its channel.
+    let (port, hub) = start_broker();
     let robot_id = Uuid::new_v4();
-    let addr = boot.block_on(async {
-        ConduitRobotServer::new(robot_id)
-            .serve("127.0.0.1:0".parse().unwrap())
-            .await
-            .unwrap()
-    });
-    let mut adapter =
-        ConduitAdapter::connect(format!("http://{addr}"), robot_id, Capabilities::new())
-            .expect("adapter connects to the loopback conduit robot");
+    let _robot = robot_up(MqttConduitRobot::new(robot_id), port);
+    let mut adapter = hub.adapter(robot_id, Capabilities::new()).unwrap();
     let states = adapter.subscribe_state();
 
     // 2. Dispatch a task of a mission the fleet holds (the DAG a restart
@@ -57,7 +73,7 @@ fn a_conduit_robot_report_reconstructs_the_binding_after_a_restart() {
     .unwrap();
     adapter
         .dispatch(&TaskSpec::new(task_id, "navigate"))
-        .expect("dispatch reaches the robot over gRPC");
+        .expect("dispatch reaches the robot over the broker");
 
     // 3. The executing task arrives from the robot over the wire.
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -131,17 +147,15 @@ fn a_conduit_report_reconstructs_fan_in_mission_progress_over_the_wire() {
     core.submit_mission(mission).unwrap();
 
     // 2. Bring up a conduit robot that reports it finished both legs and is on T3,
-    //    then attach the adapter. Reported before serving: the state watch replays
-    //    the latest value to the adapter as its first emission.
-    let boot = tokio::runtime::Runtime::new().unwrap();
+    //    then open its channel. Its state is retained, so a channel opened after
+    //    the robot reported still hears it.
+    let (port, hub) = start_broker();
     let robot_id = Uuid::new_v4();
-    let addr = boot.block_on(async {
-        let server = ConduitRobotServer::new(robot_id);
-        server.report_recovery(id3, mission_uuid, vec![id1, id2]);
-        server.serve("127.0.0.1:0".parse().unwrap()).await.unwrap()
-    });
-    let adapter = ConduitAdapter::connect(format!("http://{addr}"), robot_id, Capabilities::new())
-        .expect("adapter connects to the loopback conduit robot");
+    let _robot = robot_up(
+        MqttConduitRobot::new(robot_id).executing(id3, mission_uuid, vec![id1, id2]),
+        port,
+    );
+    let adapter = hub.adapter(robot_id, Capabilities::new()).unwrap();
     let states = adapter.subscribe_state();
 
     // 3. The full recovery frontier arrives over the wire.

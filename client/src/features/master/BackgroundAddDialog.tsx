@@ -18,6 +18,9 @@ type BackgroundMap = components['schemas']['Map'];
 type ImportAnalysis = components['schemas']['ImportAnalysis'];
 type MapVersionJob = components['schemas']['MapVersionJob'];
 
+/** What the server answered to one file's analysis: the analysis, or why it failed. */
+type Analyzed = { analysis: ImportAnalysis } | { error: string };
+
 /** Just under the server's 64 MiB `MAX_UPLOAD_BYTES`, leaving room for the multipart headers. */
 const MAX_FILE_BYTES = 64 * 1024 * 1024 - 64 * 1024;
 const POSITIVE_RE = /^\d+(\.\d+)?$/;
@@ -69,18 +72,22 @@ export default function BackgroundAddDialog({
   const [width, setWidth] = useState('');
   const [height, setHeight] = useState('');
   const [file, setFile] = useState<File | null>(null);
+  // Each analysis answer is kept under the file it was asked for and only the picked file's counts,
+  // so an answer that lands late, in whatever order, never stands for another file.
+  const [answers, setAnswers] = useState<ReadonlyMap<File, Analyzed>>(() => new Map());
+  const answer = file ? answers.get(file) : undefined;
+  const analysis = answer && 'analysis' in answer ? answer.analysis : null;
+  const analysisError = answer && 'error' in answer ? answer.error : null;
+  // A file whose analysis failed is taken back out: the form returns to a blank background and says why.
+  const picked = analysisError === null ? file : null;
   // A file picked (even while its analysis is under way) makes this an import; none, a blank background.
-  const source: 'file' | 'blank' = file ? 'file' : 'blank';
-  // An analysis is kept with the file it was asked for and counts only while that file is the one
-  // picked, so a late answer can never stand for another file.
-  const [analyzed, setAnalyzed] = useState<{ file: File; analysis: ImportAnalysis } | null>(null);
-  const analysis = analyzed && analyzed.file === file ? analyzed.analysis : null;
-  const [staging, setStaging] = useState(false);
-  // Every pick and every removal moves this on; an answer to an older request is dropped.
-  const request = useRef(0);
-  const [fileError, setFileError] = useState<string | null>(null);
+  const source: 'file' | 'blank' = picked ? 'file' : 'blank';
+  const staging = picked !== null && analysis === null;
+  const [sizeError, setSizeError] = useState<string | null>(null);
+  const fileError = sizeError ?? analysisError;
   const [busy, setBusy] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  // Stops the wait on a blank background's job once the dialog is gone.
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -89,37 +96,32 @@ export default function BackgroundAddDialog({
     };
   }, []);
 
-  const pickFile = async (picked: File) => {
-    if (picked.size > MAX_FILE_BYTES) {
-      setFileError(t('backgrounds.import.errors.tooLarge'));
+  const pickFile = async (next: File) => {
+    if (next.size > MAX_FILE_BYTES) {
+      setSizeError(t('backgrounds.import.errors.tooLarge'));
       return;
     }
-    const at = ++request.current;
-    const current = () => alive.current && at === request.current;
-    setFileError(null);
-    setFile(picked);
-    setStaging(true);
+    const answered = (result: Analyzed) => setAnswers((prev) => new Map(prev).set(next, result));
+    setSizeError(null);
+    setAnswers((prev) => {
+      if (!prev.has(next)) return prev;
+      const rest = new Map(prev);
+      rest.delete(next);
+      return rest;
+    });
+    setFile(next);
     try {
       const body = new FormData();
-      body.set('file', picked);
-      const answer = await apiClient.postForm<ImportAnalysis>('/map-imports', body);
-      if (current()) setAnalyzed({ file: picked, analysis: answer });
+      body.set('file', next);
+      answered({ analysis: await apiClient.postForm<ImportAnalysis>('/map-imports', body) });
     } catch (error) {
-      if (!current()) return;
-      setFile(null);
-      setAnalyzed(null);
-      setFileError(error instanceof Error ? error.message : String(error));
-    } finally {
-      if (current()) setStaging(false);
+      answered({ error: error instanceof Error ? error.message : String(error) });
     }
   };
 
   const clearFile = () => {
-    request.current += 1;
     setFile(null);
-    setAnalyzed(null);
-    setFileError(null);
-    setStaging(false);
+    setSizeError(null);
   };
 
   // Size comes from the analysis and is read-only: drawing bounding box times the detected unit (source units when none).
@@ -139,7 +141,7 @@ export default function BackgroundAddDialog({
   const widthBad = !POSITIVE_RE.test(width.trim()) || Number(width) <= 0;
   const heightBad = !POSITIVE_RE.test(height.trim()) || Number(height) <= 0;
   const canSubmit =
-    !nameMissing && (source === 'file' ? !!analysis && !!file && !staging : !widthBad && !heightBad);
+    !nameMissing && (source === 'file' ? !!analysis && !!picked && !staging : !widthBad && !heightBad);
 
   const createMap = () =>
     apiClient.post<BackgroundMap>('/maps', {
@@ -157,8 +159,8 @@ export default function BackgroundAddDialog({
     setBusy(true);
     try {
       const map = await createMap();
-      if (source === 'file' && file && analysis) {
-        onStaged({ map, file, analysis });
+      if (source === 'file' && picked && analysis) {
+        onStaged({ map, file: picked, analysis });
         return;
       }
       const job = await apiClient.post<MapVersionJob>(`/maps/${map.id}/versions/blank`, {
@@ -219,11 +221,11 @@ export default function BackgroundAddDialog({
           label={t('backgrounds.add.file')}
           accept=".dxf,.png"
           // The file shows from the pick, so its X also cancels an analysis still under way.
-          file={file}
-          fileName={analysis?.source_filename ?? file?.name}
+          file={picked}
+          fileName={analysis?.source_filename ?? picked?.name}
           testId="background-file-input"
           error={fileError}
-          onPick={(picked) => void pickFile(picked)}
+          onPick={(chosen) => void pickFile(chosen)}
           onClear={clearFile}
           facts={
             analysis && [

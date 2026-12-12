@@ -4,7 +4,7 @@ import { type components } from '../../api/types';
 type MapVersion = components['schemas']['MapVersion'];
 type MapVersionJob = components['schemas']['MapVersionJob'];
 
-export const JOB_POLL_MS = 500;
+const JOB_POLL_MS = 500;
 
 /**
  * Waits for a background publish job. Publishing answers `202` with a job resource (ADR-028) and

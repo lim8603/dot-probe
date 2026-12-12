@@ -320,23 +320,40 @@ pub fn battery_capacity_ah(config: &ModelConfig) -> Result<Option<f32>, FactoryE
 
 /// `capacity_ah` of the BMS device `section`, Ah; `None` when it gives none.
 fn battery_capacity_ah_of(section: &DeviceSection) -> Result<Option<f32>, FactoryError> {
-    let Some(value) = section.params.get("capacity_ah") else {
+    let capacity = number_param(
+        section,
+        "capacity_ah",
+        |n| n.is_finite() && n > 0.0,
+        "a positive number of amp-hours",
+    )?;
+    // A pack's capacity is far inside f32.
+    #[allow(clippy::cast_possible_truncation)]
+    Ok(capacity.map(|n| n as f32))
+}
+
+/// The number param `key` of `section`, whole or not, when `accept` takes it;
+/// `None` when absent.
+fn number_param(
+    section: &DeviceSection,
+    key: &'static str,
+    accept: impl Fn(f64) -> bool,
+    expected: &'static str,
+) -> Result<Option<f64>, FactoryError> {
+    let Some(value) = section.params.get(key) else {
         return Ok(None);
     };
-    // A whole number of amp-hours is small, which f64 holds exactly.
+    // A whole number in a model is small, which f64 holds exactly.
     #[allow(clippy::cast_precision_loss)]
     let number = value
         .as_float()
         .or_else(|| value.as_integer().map(|n| n as f64));
-    // A pack's capacity is far inside f32.
-    #[allow(clippy::cast_possible_truncation)]
     number
-        .filter(|n| n.is_finite() && *n > 0.0)
-        .map(|n| Some(n as f32))
+        .filter(|n| accept(*n))
+        .map(Some)
         .ok_or_else(|| FactoryError::InvalidParam {
             device: section.id.clone(),
-            key: "capacity_ah",
-            expected: "a positive number of amp-hours",
+            key,
+            expected,
         })
 }
 
@@ -1191,21 +1208,8 @@ fn ratio_param(
     key: &'static str,
     default: f64,
 ) -> Result<f64, FactoryError> {
-    let Some(value) = section.params.get(key) else {
-        return Ok(default);
-    };
-    #[allow(clippy::cast_precision_loss)]
-    // RATIONALE: an integer ratio is 0 or 1, which f64 holds exactly.
-    let number = value
-        .as_float()
-        .or_else(|| value.as_integer().map(|n| n as f64));
-    number
-        .filter(|n| (0.0..=1.0).contains(n))
-        .ok_or_else(|| FactoryError::InvalidParam {
-            device: section.id.clone(),
-            key,
-            expected: "a number from 0 to 1",
-        })
+    let ratio = |n: f64| (0.0..=1.0).contains(&n);
+    Ok(number_param(section, key, ratio, "a number from 0 to 1")?.unwrap_or(default))
 }
 
 /// Reads a positive number param, `default` when absent.
@@ -1215,21 +1219,8 @@ fn positive_param(
     key: &'static str,
     default: f64,
 ) -> Result<f64, FactoryError> {
-    let Some(value) = section.params.get(key) else {
-        return Ok(default);
-    };
-    #[allow(clippy::cast_precision_loss)]
-    // RATIONALE: a whole-number speed is small, which f64 holds exactly.
-    let number = value
-        .as_float()
-        .or_else(|| value.as_integer().map(|n| n as f64));
-    number
-        .filter(|n| n.is_finite() && *n > 0.0)
-        .ok_or_else(|| FactoryError::InvalidParam {
-            device: section.id.clone(),
-            key,
-            expected: "a positive number",
-        })
+    let positive = |n: f64| n.is_finite() && n > 0.0;
+    Ok(number_param(section, key, positive, "a positive number")?.unwrap_or(default))
 }
 
 /// How a device starts up, as the model sets it: `first_answer_s` (1 to 600) over its

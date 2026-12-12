@@ -13,8 +13,17 @@ export function countersWriteError(t: SolutionT, error: unknown): string {
   const code = typeof problem?.reason_code === 'string' ? problem.reason_code : '';
   const words = code ? t(`robots.instances.counters.write.refusal.${code}`, { defaultValue: '' }) : '';
   if (!words) return error instanceof Error ? error.message : String(error);
+  const parts: string[] = [words];
+  // A write the robot took whose row the record refused says why, in the record's own words.
+  const params = problem?.reason_params as Record<string, unknown> | undefined;
+  const reason = typeof params?.reason === 'string' ? params.reason : '';
+  if (reason) {
+    const why = t(`robots.instances.counters.chain.reason.${reason}`, { defaultValue: reason });
+    parts.push(t('robots.instances.counters.write.refusalReason', { reason: why }));
+  }
   const secs = typeof problem?.retry_after_secs === 'number' ? problem.retry_after_secs : 0;
-  return secs > 0 ? `${words} ${t('robots.instances.counters.write.retryIn', { secs })}` : words;
+  if (secs > 0) parts.push(t('robots.instances.counters.write.retryIn', { secs }));
+  return parts.join(' ');
 }
 
 /**
@@ -26,16 +35,40 @@ const NOT_APPLIED_CONFLICTS = new Set([
   'robot_counters_no_fleet',
   'robot_counters_no_copy',
   'robot_counters_no_first_row',
+  'robot_counters_restore_target_unsupported',
 ]);
 
 /**
+ * Refusals of a write the robot did carry out, whose outcome is known but is not what was asked: a
+ * restore over a copy that late rows from the old controller made stale, or a write whose row the
+ * record would not take. A person checks the counters; sending it again gives the same answer.
+ */
+const APPLIED_NEEDS_CHECK = new Set(['robot_counters_copy_stale', 'robot_counters_row_refused']);
+
+/**
  * Whether a refused counters write was in fact carried out by the robot, and what is left is for a
- * person to check: a restore the robot took while late rows from the old controller made the
- * server's copy stale. Sending it again gives the same answer, so it is neither held to its request
- * nor offered for a retry.
+ * person to check. It is neither held to its request nor offered for a retry.
  */
 export function isAppliedNeedsCheck(error: unknown): boolean {
-  return error instanceof ApiError && error.status === 409 && error.problem?.reason_code === 'robot_counters_copy_stale';
+  if (!(error instanceof ApiError) || error.status !== 409) return false;
+  const code = error.problem?.reason_code;
+  return typeof code === 'string' && APPLIED_NEEDS_CHECK.has(code);
+}
+
+/** Refusals after which the request is never sent again under its id. */
+const REQUEST_ENDED = new Set(['robot_counters_request_outdated', 'robot_counters_wrong_controller']);
+
+/**
+ * Whether the request is over for this console: one made under the old restore contract, or one the
+ * controller that answered refused as not its own. That refusal proves only that this controller did
+ * not apply it; the same request may have reached another controller first, so its result stays
+ * unknown, and telling it is the counters view's part. Nothing is held to the request here: a restore
+ * goes as a new request, aimed at the controller connected then.
+ */
+export function isRequestEnded(error: unknown): boolean {
+  if (!(error instanceof ApiError) || error.status !== 409) return false;
+  const code = error.problem?.reason_code;
+  return typeof code === 'string' && REQUEST_ENDED.has(code);
 }
 
 /**
@@ -45,7 +78,7 @@ export function isAppliedNeedsCheck(error: unknown): boolean {
  * write the robot did take is recorded once. Anything not known to be refused counts as unknown.
  */
 export function isOutcomeUnknown(error: unknown): boolean {
-  if (isAppliedNeedsCheck(error)) return false;
+  if (isAppliedNeedsCheck(error) || isRequestEnded(error)) return false;
   if (!(error instanceof ApiError)) return true;
   if (error.status >= 500) return true;
   if (error.status !== 409) return false;

@@ -7,7 +7,7 @@ import type { components } from '../../api/types';
 import PickField from '../../components/master/PickField';
 import { newRequestId } from '../../lib/requestId';
 import { partHeading } from './counterFormat';
-import { countersWriteError, isAppliedNeedsCheck, isOutcomeUnknown } from './countersWriteError';
+import { countersWriteError, isAppliedNeedsCheck, isOutcomeUnknown, isRequestEnded } from './countersWriteError';
 import { heldWrite, holdWrite, releaseWrite, type CountersWriteKind } from './heldCountersWrites';
 
 type Counters = components['schemas']['RobotCountersView'];
@@ -32,7 +32,7 @@ const WRITE_PATH: Record<CountersWriteKind, string> = {
  * the browser restarts, sends it again. The hold goes only when the request's outcome is known (it
  * is answered, or its first try is surely refused) or the person deliberately starts a new one. A
  * later try surely refused (no fleet just now) says nothing of an earlier one that may have reached
- * the robot, so it lets nothing go.
+ * the robot, so it lets nothing go, unless the server ended the request itself.
  */
 function WriteFrame({
   robotId,
@@ -99,6 +99,13 @@ function WriteFrame({
         releaseWrite(robotId, kind);
         setUnknown(false);
         setToCheck(countersWriteError(t, error));
+        return;
+      }
+      if (isRequestEnded(error)) {
+        releaseWrite(robotId, kind);
+        setUnknown(false);
+        setRequestId(newRequestId());
+        setFailure(countersWriteError(t, error));
         return;
       }
       const stillUnknown = unknown || isOutcomeUnknown(error);
@@ -271,10 +278,13 @@ export function BaselineDialog({
  */
 export function RestoreDialog({
   robotId,
+  previousUnknown,
   onDone,
   onClose,
 }: {
   robotId: string;
+  /** An earlier restore's result is not known, so what that controller counted may be missing. */
+  previousUnknown: boolean;
   onDone: (counters: Counters) => void;
   onClose: () => void;
 }) {
@@ -286,6 +296,7 @@ export function RestoreDialog({
       body={{}}
       title={t('robots.instances.counters.write.restoreTitle')}
       consequence={t('robots.instances.counters.write.restoreConsequence')}
+      warning={previousUnknown ? t('robots.instances.counters.write.previousRestoreUnknown') : null}
       submitLabel={t('robots.instances.counters.write.restoreSubmit')}
       ready
       onDone={onDone}

@@ -21,7 +21,6 @@ export type ProtocolSignal = components['schemas']['Signal'];
 export const PROTOCOL_MEDIA = ['IR', 'RF', 'NONE'] as const;
 /** A protocol's medium: the API types it as text, and the database holds only these. */
 export type ProtocolMedium = (typeof PROTOCOL_MEDIA)[number];
-export const PROTOCOL_TEMPLATES = ['transfer', 'load', 'door', 'charger', 'custom'] as const;
 export const SIGNAL_BEHAVIORS = ['LEVEL_HOLD', 'REQ', 'STATE_MIRROR', 'FAULT', 'DONT_CARE'] as const;
 /** What a signal means to the executor apart from the stages, in the contract's order. See ADR-085. */
 export const SIGNAL_ROLES = [
@@ -223,11 +222,6 @@ export function useProtocolReferences(protocolId: string | null | undefined): Pr
   // No key: empty list and no request. A new key hides the previous list.
   const current = key !== '' && state.loadedFor === key;
   return { references: current ? state.references : [], loading: key !== '' && !current };
-}
-
-/** Number of non-draft solutions pinning `head`; when non-zero, saving creates a new version. */
-export function headPinnedBy(references: ProtocolReference[], head: number): number {
-  return references.filter((r) => r.lifecycle !== 'draft' && r.version === head).length;
 }
 
 /** What an equipment-to-robot signal must be in a stage: on (`expect`), off (`expect_off`) or either. */

@@ -57,8 +57,7 @@ export function liveLimitsOf(body: RobotDriveLimits): LiveDriveLimits {
   for (const axis of body.reported.axes) {
     axes[axis.axis as AxisKey] = { value: axis.value, source: sourceOfLive(axis) };
   }
-  // A fleet older than the flag leaves it out: its robots reported only once settings were in.
-  return { reported: true, axes, withoutSettings: body.reported.without_settings === true, hardware };
+  return { reported: true, axes, withoutSettings: body.reported.without_settings, hardware };
 }
 
 /**

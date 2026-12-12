@@ -197,6 +197,16 @@ conduit 로봇은 상태가 **바뀔 때만** 보냈다(retained). 할 일 없�
 
 ---
 
+## Amendment 4 — gRPC 전송을 은퇴한다 (2026-12-12 #558 · Master 「권장대로」)
+
+**맥락.** 이 ADR 은 MVP 전송을 gRPC 로 두고 운영 전송(순수 gRPC vs MQTT+protobuf)을 유보했다. 운영 전송은 ADR-053 에서 MQTT(관제 내장 브로커 · 허브)로 정해졌고, 관제는 로봇을 허브로만 잇는다(`servers/fleet/src/bin/serve.rs`). gRPC 전송(`ConduitAdapter` · `ConduitRobotServer` · `conduit.proto` 의 gRPC 서비스)은 시험에서만 쓰이는 두 번째 경로로 남아 있었다(약 740 줄 · Pulse 코드 다이어트 L1).
+
+**결정.** gRPC 전송을 걷어 낸다. 그것으로 증명하던 관제 시험은 운영과 같은 허브 경로로 옮긴다. 메시지(`.proto` 의 공개 스펙)는 그대로이고, 지운 서비스 번호 · 이름은 `reserved` 로 둔다. 관제 쪽 MQTT 다이얼러(`MqttConduitAdapter`)는 남긴다 — ADR-053 이 외부 브로커 배치를 되돌리기 쉽게 두려고 일부러 둔 경로다.
+
+**바뀐 문장.** 「MVP 전송은 gRPC」 → 「전송 = MQTT(ADR-053) · gRPC 전송은 은퇴(Amendment 4)」.
+
+---
+
 ## Consequences (귀결)
 
 - **삼각모순 녹음.** `full_fidelity_state` 로봇은 무영속·로봇 복구 성립(②), 없는 로봇은 `FleetPersist`.

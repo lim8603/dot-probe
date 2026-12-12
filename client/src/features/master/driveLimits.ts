@@ -87,7 +87,7 @@ export interface DeclaredDraft {
   bands: { low: string; high: string; accel: string }[];
 }
 
-export function axesDraftOf(values: AxisValues): Record<AxisKey, string> {
+function axesDraftOf(values: AxisValues): Record<AxisKey, string> {
   return Object.fromEntries(DRIVE_AXES.map(({ key }) => [key, values[key] != null ? String(values[key]) : ''])) as Record<
     AxisKey,
     string

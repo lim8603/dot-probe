@@ -20,7 +20,7 @@ export function robotKindOf(value: unknown): RobotKind {
   return (ROBOT_KINDS as readonly string[]).includes(String(value)) ? (value as RobotKind) : 'amr';
 }
 
-export function familyOf(kind: RobotKind): RobotFamily {
+function familyOf(kind: RobotKind): RobotFamily {
   switch (kind) {
     case 'cobot':
     case 'manipulator':

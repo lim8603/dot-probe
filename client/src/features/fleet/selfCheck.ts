@@ -53,7 +53,7 @@ const ITEMS: readonly string[] = [
 ];
 const STATES: readonly string[] = ['Waiting', 'Running', 'Passed', 'Unconfirmed', 'Failed'];
 
-export function occasionKey(value: string): CheckOccasionKey {
+function occasionKey(value: string): CheckOccasionKey {
   return OCCASIONS.includes(value) ? (value as CheckOccasionKey) : 'Unknown';
 }
 

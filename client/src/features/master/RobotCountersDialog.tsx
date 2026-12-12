@@ -13,6 +13,7 @@ import { fs } from '../../theme/tokens';
 import { usePermission } from '../auth/usePermission';
 import { counterAmount, groupCounters, partHeading } from './counterFormat';
 import { BaselineDialog, PartReplacementDialog, RestoreDialog } from './CountersWriteDialogs';
+import { restoreFacts } from './restoreFacts';
 
 type Counters = components['schemas']['RobotCountersView'];
 type CounterValue = components['schemas']['CounterValue'];
@@ -50,18 +51,42 @@ function Block({ title, rows }: { title: string; rows: CounterValue[] }) {
   );
 }
 
-/** Whether the rows this copy was built from hang together; words and a shape, never colour alone. */
+/**
+ * The earlier restores a later one overlapped, counted: a request id is not something a person reads,
+ * and what those controllers counted is for a person to check in their record.
+ */
+function OverlappedRestores({ count }: { count: number }) {
+  const { t } = useTranslation('solution');
+  return <Box data-testid="counters-overlapped-restores">{t('robots.instances.counters.chain.overlappedRestores', { count })}</Box>;
+}
+
+/** Earlier restore requests whose result is not known yet. */
+function UnknownRestores({ count }: { count: number }) {
+  const { t } = useTranslation('solution');
+  return <Box data-testid="counters-unknown-restores">{t('robots.instances.counters.chain.unknownRestores', { count })}</Box>;
+}
+
+/**
+ * Whether the rows this copy was built from hang together; words and a shape, never colour alone.
+ * A record that waits for a restore which cannot go just now says why.
+ */
 function Chain({ counters }: { counters: Counters }) {
   const { t } = useTranslation('solution');
   if (counters.chain === 'mismatch') {
     const code = counters.mismatch_reason ?? '';
+    const facts = restoreFacts(counters);
     return (
       <Alert severity="warning" data-testid="counters-mismatch" sx={{ mb: 2 }}>
-        {counters.restorable
+        {counters.restorable || facts.blocked
           ? t('robots.instances.counters.chain.restorable')
           : t('robots.instances.counters.chain.mismatch', {
               reason: t(`robots.instances.counters.chain.reason.${code}`, { defaultValue: code }),
             })}
+        {facts.blocked && (
+          <Box data-testid="counters-restore-blocked">{t(`robots.instances.counters.write.restoreBlocked.${facts.blocked}`)}</Box>
+        )}
+        {facts.overlapped.length > 0 && <OverlappedRestores count={facts.overlapped.length} />}
+        {facts.unknownRestores > 0 && <UnknownRestores count={facts.unknownRestores} />}
       </Alert>
     );
   }
@@ -89,7 +114,8 @@ function Chain({ counters }: { counters: Counters }) {
  *
  * Restoring is open only while the robot waits for it (`restorable`): a new controller that started
  * its record over. A replacement or a baseline recorded first ends that wait, so their windows say
- * so while it lasts.
+ * so while it lasts. A robot that waits but cannot be restored just now (not connected, or software
+ * that does not know a restore aimed at its controller) still shows the wait, with the reason.
  */
 export default function RobotCountersDialog({
   robot,
@@ -124,6 +150,7 @@ export default function RobotCountersDialog({
   }, [robot.id, attempt]);
 
   const reported = typeof counters?.reported === 'object' ? counters.reported : null;
+  const facts = counters ? restoreFacts(counters) : null;
   const title = t('robots.instances.counters.title', { serial: robot.serial_number });
 
   return (
@@ -160,6 +187,11 @@ export default function RobotCountersDialog({
               {counters.chain !== 'mismatch' && <Chain counters={counters} />}
             </Stack>
             {counters.chain === 'mismatch' && <Chain counters={counters} />}
+            {counters.chain !== 'mismatch' && facts && facts.unknownRestores > 0 && (
+              <Alert severity="warning" sx={{ mb: 2 }}>
+                <UnknownRestores count={facts.unknownRestores} />
+              </Alert>
+            )}
             {/* Columns rather than a long list: the whole record reads without scrolling. */}
             <Box sx={{ columnCount: { xs: 1, md: 2 }, columnGap: 4 }}>
               {groupCounters(counters.robot).map(({ group, rows }) => (
@@ -183,7 +215,15 @@ export default function RobotCountersDialog({
           </Button>
         )}
         {reported && canRestore && counters && (
-          <Tooltip title={counters.restorable ? '' : t('robots.instances.counters.write.restoreUnavailable')}>
+          <Tooltip
+            title={
+              counters.restorable
+                ? ''
+                : facts?.blocked
+                  ? t(`robots.instances.counters.write.restoreBlocked.${facts.blocked}`)
+                  : t('robots.instances.counters.write.restoreUnavailable')
+            }
+          >
             <span>
               <Button
                 variant="outlined"
@@ -235,6 +275,7 @@ export default function RobotCountersDialog({
       {writing === 'restore' && (
         <RestoreDialog
           robotId={robot.id}
+          previousUnknown={facts?.previousUnknown ?? false}
           // Read again on closing: a restore left for a person to check is told by the counters.
           onClose={() => {
             setWriting(null);

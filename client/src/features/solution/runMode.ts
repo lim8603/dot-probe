@@ -27,11 +27,6 @@ export function runModeOf(profile: string | null | undefined): RunMode {
   return profile === 'LIVE' ? 'LIVE' : 'SIMULATION';
 }
 
-/** Whether this solution must name its two simulators; starting uses the same decision. */
-export function needsSimulators(profile: string | null | undefined): boolean {
-  return runModeOf(profile) === 'SIMULATION';
-}
-
 /**
  * Simulator candidates: every software install.
  *

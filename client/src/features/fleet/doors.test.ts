@@ -6,7 +6,6 @@ import {
   confirmDoorClosed,
   doorHolders,
   doorLeftOpen,
-  doorOfZone,
   isDoor,
 } from './doors';
 
@@ -27,11 +26,6 @@ describe('doors', () => {
     expect(isDoor({ equipment_type: 'Door' })).toBe(true);
     expect(isDoor({ equipment_type: 'door' })).toBe(true);
     expect(isDoor({ equipment_type: 'Charger' })).toBe(false);
-  });
-
-  it('reads a door zone back to its placement and leaves other zones alone', () => {
-    expect(doorOfZone('door:DR-1')).toBe('DR-1');
-    expect(doorOfZone('AS-ZN-01')).toBeNull();
   });
 
   it('finds the left-open alarm against the door only', () => {
