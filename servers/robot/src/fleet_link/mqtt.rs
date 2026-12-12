@@ -41,7 +41,7 @@ use probe_fleet_interface_conduit::{
     command_filters, counters_cmd_topic, counters_command_from_pb, counters_reply_topic,
     counters_topic, event_topic, failed_reply, init_topic, interrupt_ack_topic, interrupt_topic,
     load_aboard_from_pb, pb, refused_reply, robot_mqtt_options, state_topic, sync_topic, tenant,
-    unsupported_reply, written_reply,
+    unsupported_reply, written_reply, wrong_controller_reply,
 };
 
 use crate::counters::{ChainWrite, RestoreCopy, WriteAnswer};
@@ -444,6 +444,8 @@ struct Seat {
     /// The request id of the one counters command carried out at a time, while it
     /// is; see [`on_counters`](Self::on_counters).
     counters_turn: Arc<Mutex<Option<String>>>,
+    /// The chain this connection last announced the counters store goes on.
+    announced_chain: Mutex<String>,
     /// The state frame that last went out, by whichever report sent it: a look
     /// for a change compares with it, so a frame an answer sent at once counts as
     /// the fleet's last word as much as one the look sent itself.
@@ -705,21 +707,46 @@ impl Seat {
             .client
             .subscribe_many(command_filters(robot).to_vec())
             .await;
+        self.announce().await;
+        self.report();
+        self.publish_counters(true);
+        if let Some(book) = &self.feed.counters {
+            book.ask_report();
+        }
+    }
+
+    /// Announces this boot, retained, with the chain the counters store goes on
+    /// now: on every connection, and again when that chain changes, so the fleet
+    /// always holds the controller connected now. See ADR-091.
+    async fn announce(&self) {
         let mut announcement = self.link().announcement(wall_ms());
         announcement.software_features = self.software_features();
+        if let Some(book) = &self.feed.counters {
+            announcement.counters_chain_id = book.chain_id().await.unwrap_or_default();
+            announcement.host_id = book.host_id().to_owned();
+        }
+        lock(&self.announced_chain).clone_from(&announcement.counters_chain_id);
         let _ = self
             .client
             .publish(
-                announce_topic(robot),
+                announce_topic(self.robot()),
                 QoS::AtLeastOnce,
                 true,
                 announcement.encode_to_vec(),
             )
             .await;
-        self.report();
-        self.publish_counters(true);
-        if let Some(book) = &self.feed.counters {
-            book.ask_report();
+    }
+
+    /// Announces again when the chain the counters store goes on is no longer the
+    /// one this connection announced, as after a restore.
+    async fn announce_if_chain_moved(&self) {
+        let Some(book) = &self.feed.counters else {
+            return;
+        };
+        let now = book.chain_id().await.unwrap_or_default();
+        let moved = now != *lock(&self.announced_chain);
+        if moved {
+            self.announce().await;
         }
     }
 
@@ -737,7 +764,7 @@ impl Seat {
                 features::COUNTERS_CHAIN_AFTER,
                 features::COUNTERS_REPLACE_PART,
                 features::COUNTERS_SET_BASELINE,
-                features::COUNTERS_RESTORE,
+                features::COUNTERS_RESTORE_TARGET,
             ]
             .map(str::to_owned)
             .to_vec()
@@ -820,23 +847,32 @@ impl Seat {
         let Some(store) = book.chain() else {
             return unsupported_reply(request_id, "this robot keeps no lifetime counters");
         };
-        let write = match counters_command_from_pb(msg) {
-            Some(CountersCommand::ReplacePart { name, serial, .. }) => {
-                ChainWrite::ReplacePart { name, serial }
-            }
-            Some(CountersCommand::SetBaseline { .. }) => ChainWrite::SetBaseline,
+        let (target, write) = match counters_command_from_pb(msg) {
+            Some(CountersCommand::ReplacePart {
+                target,
+                name,
+                serial,
+                ..
+            }) => (target, ChainWrite::ReplacePart { name, serial }),
+            Some(CountersCommand::SetBaseline { target, .. }) => (target, ChainWrite::SetBaseline),
             Some(CountersCommand::Restore {
+                target,
                 head,
                 first_hash,
-                chain_id,
+                copy_chain_id,
+                continue_chain_id,
                 ..
-            }) => ChainWrite::Restore(RestoreCopy {
-                seq: head.seq,
-                body: head.body,
-                hash: head.hash,
-                first_hash,
-                chain_id,
-            }),
+            }) => (
+                target,
+                ChainWrite::Restore(RestoreCopy {
+                    seq: head.seq,
+                    body: head.body,
+                    hash: head.hash,
+                    first_hash,
+                    copy_chain_id,
+                    continue_chain_id,
+                }),
+            ),
             Some(CountersCommand::ChainAfter { seq, limit }) => {
                 return match store.chain_after(seq, chain_fetch_limit(limit)).await {
                     Ok(rows) => chain_reply(
@@ -855,9 +891,18 @@ impl Seat {
             }
             None => return unsupported_reply(request_id, "unknown counters command"),
         };
-        match book.write(request_id.clone(), write).await {
+        match book.write(request_id.clone(), target, write).await {
             WriteAnswer::Done(rows) => {
+                self.announce_if_chain_moved().await;
                 written_reply(request_id, rows.iter().map(chain_row_to_pb).collect())
+            }
+            WriteAnswer::WrongController {
+                why,
+                chain_id,
+                host_id,
+            } => {
+                tracing::info!(reason = %why, "lifetime counters: a command for another controller refused");
+                wrong_controller_reply(request_id, why, chain_id, host_id)
             }
             WriteAnswer::Refused(why) => refused_reply(request_id, why),
             WriteAnswer::Failed(why) => {
@@ -1940,6 +1985,7 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
         alarms: Mutex::new(FrameAlarms::default()),
         counters_sent: Mutex::new(None),
         counters_turn: Arc::new(Mutex::new(None)),
+        announced_chain: Mutex::new(String::new()),
         last_sent: Mutex::new(None),
         up: up_seen.clone(),
         fetch_wake: watch::Sender::new(0),

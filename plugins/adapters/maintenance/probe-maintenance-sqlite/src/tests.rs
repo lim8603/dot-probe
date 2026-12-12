@@ -975,7 +975,8 @@ async fn a_store_of_the_sixth_schema_picks_an_identity_with_its_next_row() {
         let conn = Connection::open(db.path()).unwrap();
         conn.execute_batch(
             "ALTER TABLE chain DROP COLUMN chain_id; \
-             ALTER TABLE chain_before_restore DROP COLUMN chain_id;",
+             ALTER TABLE chain_before_restore DROP COLUMN chain_id; \
+             DROP TABLE chain_start;",
         )
         .unwrap();
     }
@@ -1102,4 +1103,67 @@ async fn another_identity_is_taken_without_the_first_row_hash_when_row_1_carries
         matches!(refused, Err(MaintenanceError::Refused(_))),
         "{refused:?}"
     );
+}
+
+/// A store names its chain's identity before its first row, the same after it is
+/// opened again, and its first row carries it: a new controller announces the
+/// identity its rows will have.
+#[tokio::test]
+async fn the_chain_identity_is_named_before_the_first_row_and_kept() {
+    let db = TempDb::new("chain-start");
+    let named = {
+        let store = SqliteStore::open(db.path()).unwrap();
+        let named = MaintenanceStore::chain_id(&store).await.unwrap();
+        assert_eq!(MaintenanceStore::chain_id(&store).await.unwrap(), named);
+        assert!(rows_after(&store, 0).await.is_empty());
+        named
+    };
+    assert_ne!(named, [0; 16]);
+    let store = SqliteStore::open(db.path()).unwrap();
+    assert_eq!(MaintenanceStore::chain_id(&store).await.unwrap(), named);
+    assert_eq!(identity_of(&report(&store, 1_000).await), named);
+    assert_eq!(MaintenanceStore::chain_id(&store).await.unwrap(), named);
+}
+
+/// A restore that names the identity to go on with gives it to the restored row
+/// and the rows after it, and the store names it from then on; whether the store
+/// holds the copy's chain is still told by the copy's own identity.
+#[tokio::test]
+async fn a_restore_goes_on_under_the_identity_it_names() {
+    let store = SqliteStore::open_in_memory().unwrap();
+    let own = identity_of(&report(&store, 1_000).await);
+    let (copy_id, go_on) = ([0x5a; 16], [0x77; 16]);
+    let restored = MaintenanceStore::restore_counters(
+        &store,
+        &RestoredFrom::new(40, [9; 32])
+            .chain_id(copy_id)
+            .continue_chain_id(go_on),
+        &snapshot(&[("server_starts", 7.0)], &[]),
+        &ChainCommand::new("x-1", 2_000),
+        Box::new(identified),
+    )
+    .await
+    .unwrap();
+    assert_eq!(identity_of(&restored), go_on);
+    assert_eq!(MaintenanceStore::chain_id(&store).await.unwrap(), go_on);
+    assert_eq!(identity_of(&report(&store, 3_000).await), go_on);
+
+    let clone = SqliteStore::open_in_memory().unwrap();
+    let held = identity_of(&report(&clone, 1_000).await);
+    let refused = MaintenanceStore::restore_counters(
+        &clone,
+        &RestoredFrom::new(40, [9; 32])
+            .chain_id(held)
+            .continue_chain_id(go_on),
+        &snapshot(&[("server_starts", 7.0)], &[]),
+        &ChainCommand::new("x-1", 2_000),
+        Box::new(identified),
+    )
+    .await;
+    assert!(
+        matches!(refused, Err(MaintenanceError::Refused(_))),
+        "{refused:?}"
+    );
+    assert_eq!(MaintenanceStore::chain_id(&clone).await.unwrap(), held);
+    assert_ne!(own, held);
 }

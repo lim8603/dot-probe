@@ -1373,6 +1373,7 @@ fn the_robot_publishes_its_counters_report_chain_and_names_its_head_in_the_frame
                 Duration::from_millis(100),
                 Some(crate::counters::Reporting {
                     robot_id,
+                    host_id: String::new(),
                     every: Duration::from_hours(1),
                 }),
             ),
@@ -1518,6 +1519,7 @@ fn the_host_hears_a_task_taken_before_the_fleet_hears_its_answer() {
         alarms: Mutex::new(FrameAlarms::default()),
         counters_sent: Mutex::new(None),
         counters_turn: Arc::new(Mutex::new(None)),
+        announced_chain: Mutex::new(String::new()),
         last_sent: Mutex::new(None),
         up: up_seen,
         fetch_wake: tokio::sync::watch::Sender::new(0),
@@ -1684,6 +1686,7 @@ fn seat_on(link: Link, feed: RobotFeed) -> Arc<Seat> {
         alarms: Mutex::new(FrameAlarms::default()),
         counters_sent: Mutex::new(None),
         counters_turn: Arc::new(Mutex::new(None)),
+        announced_chain: Mutex::new(String::new()),
         last_sent: Mutex::new(None),
         up: up_seen,
         fetch_wake: tokio::sync::watch::Sender::new(0),
@@ -2226,6 +2229,7 @@ fn queued_seat(link: Link, process: &RobotProcess, room: usize) -> (Arc<Seat>, r
         alarms: Mutex::new(FrameAlarms::default()),
         counters_sent: Mutex::new(None),
         counters_turn: Arc::new(Mutex::new(None)),
+        announced_chain: Mutex::new(String::new()),
         last_sent: Mutex::new(None),
         up: up_seen,
         fetch_wake: tokio::sync::watch::Sender::new(0),
@@ -2553,6 +2557,35 @@ fn ask_counters(
     counters_reply(hearing, robot_id, &request_id)
 }
 
+/// Sends the robot `command` for the controller `to` announced itself as, as the
+/// fleet does, and waits for the reply to it on what `hearing` hears.
+fn ask_counters_to(
+    runtime: &tokio::runtime::Runtime,
+    fleet: &rumqttc::AsyncClient,
+    hearing: &mpsc::Receiver<(String, Vec<u8>)>,
+    to: &pb::RobotAnnounce,
+    command: Option<pb::counters_command::Command>,
+) -> pb::CountersReply {
+    use prost::Message as _;
+    let robot_id = Uuid::parse_str(&to.robot_id).unwrap();
+    let request_id = Uuid::new_v4().to_string();
+    let msg = pb::CountersCommand {
+        request_id: request_id.clone(),
+        command,
+        for_chain_id: to.counters_chain_id.clone(),
+        for_host_id: to.host_id.clone(),
+    };
+    runtime
+        .block_on(fleet.publish(
+            probe_fleet_interface_conduit::counters_cmd_topic(robot_id),
+            rumqttc::QoS::AtLeastOnce,
+            false,
+            msg.encode_to_vec(),
+        ))
+        .unwrap();
+    counters_reply(hearing, robot_id, &request_id)
+}
+
 /// Sends the robot `command` as the fleet does and returns its request id.
 fn send_counters(
     runtime: &tokio::runtime::Runtime,
@@ -2577,6 +2610,7 @@ fn send_counters_as(
     let msg = pb::CountersCommand {
         request_id: request_id.to_owned(),
         command,
+        ..Default::default()
     };
     runtime
         .block_on(fleet.publish(
@@ -2620,6 +2654,11 @@ fn chain_after(seq: u64, limit: u32) -> pb::counters_command::Command {
 
 /// The software features the robot's retained announcement names.
 fn announced_features(hearing: &mpsc::Receiver<(String, Vec<u8>)>, robot_id: Uuid) -> Vec<String> {
+    announced(hearing, robot_id).software_features
+}
+
+/// The next announcement of the robot `hearing` hears.
+fn announced(hearing: &mpsc::Receiver<(String, Vec<u8>)>, robot_id: Uuid) -> pb::RobotAnnounce {
     use prost::Message as _;
     let announce = probe_fleet_interface_conduit::announce_topic(robot_id);
     // A wall clock bound on an announcement that never comes, as for a reply.
@@ -2630,9 +2669,7 @@ fn announced_features(hearing: &mpsc::Receiver<(String, Vec<u8>)>, robot_id: Uui
             .recv_timeout(left)
             .expect("the robot announced itself");
         if topic == announce {
-            return pb::RobotAnnounce::decode(payload.as_slice())
-                .unwrap()
-                .software_features;
+            return pb::RobotAnnounce::decode(payload.as_slice()).unwrap();
         }
     }
 }
@@ -2661,6 +2698,7 @@ fn a_robot_keeping_a_report_chain_answers_for_a_gap_in_it() {
                 Duration::from_millis(100),
                 Some(crate::counters::Reporting {
                     robot_id,
+                    host_id: LINK_HOST.to_owned(),
                     every: Duration::from_hours(1),
                 }),
             ),
@@ -2704,18 +2742,7 @@ fn a_robot_keeping_a_report_chain_answers_for_a_gap_in_it() {
             ..Keeps::default()
         },
     );
-    {
-        use probe_fleet_interface::handover::features;
-        assert_eq!(
-            announced_features(&hearing, robot_id),
-            [
-                features::COUNTERS_CHAIN_AFTER,
-                features::COUNTERS_REPLACE_PART,
-                features::COUNTERS_SET_BASELINE,
-                features::COUNTERS_RESTORE,
-            ]
-        );
-    }
+    let announce = announced_keeper(&runtime, &hearing, robot_id, &book);
 
     let fleet = fleet_client(&runtime, port);
     let reply = ask_counters(
@@ -2748,20 +2775,51 @@ fn a_robot_keeping_a_report_chain_answers_for_a_gap_in_it() {
     assert_eq!(reply.outcome(), pb::CountersOutcome::Unsupported);
     assert!(reply.rows.is_empty());
 
-    writes_over_the_link(&runtime, &fleet, &hearing, robot_id, &book);
+    writes_over_the_link(&runtime, &fleet, &hearing, &announce, &book);
 
     runtime.block_on(writer.join());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The hardware value of the computer the robots of these tests report from.
+const LINK_HOST: &str = "4c4c4544-0042-3510-8051-b4c04f4e3332";
+
+/// The next announcement of the robot `hearing` hears, found to name the counters
+/// commands it carries and the controller that keeps `book`: its chain and the
+/// computer it reports from.
+fn announced_keeper(
+    runtime: &tokio::runtime::Runtime,
+    hearing: &mpsc::Receiver<(String, Vec<u8>)>,
+    robot_id: Uuid,
+    book: &CounterBook,
+) -> pb::RobotAnnounce {
+    use probe_fleet_interface::handover::features;
+    let announce = announced(hearing, robot_id);
+    assert_eq!(
+        announce.software_features,
+        [
+            features::COUNTERS_CHAIN_AFTER,
+            features::COUNTERS_REPLACE_PART,
+            features::COUNTERS_SET_BASELINE,
+            features::COUNTERS_RESTORE_TARGET,
+        ]
+    );
+    let own_chain = runtime.block_on(book.chain_id()).unwrap();
+    assert_eq!(announce.counters_chain_id, own_chain);
+    assert_eq!(announce.host_id, LINK_HOST);
+    announce
+}
+
 /// Has the robot replace a part it counts, refuse one it does not, and set a
-/// baseline, each over the link: the replacement and the baseline are answered
-/// with the one row each made after the chain's first three.
+/// baseline, each over the link for the controller it announced itself as `to`:
+/// the replacement and the baseline are answered with the one row each made
+/// after the chain's first three. A replacement for the same chain on another
+/// computer is refused as for another controller, naming this one.
 fn writes_over_the_link(
     runtime: &tokio::runtime::Runtime,
     fleet: &rumqttc::AsyncClient,
     hearing: &mpsc::Receiver<(String, Vec<u8>)>,
-    robot_id: Uuid,
+    to: &pb::RobotAnnounce,
     book: &CounterBook,
 ) {
     book.count_parts(["brake".to_owned()]);
@@ -2773,7 +2831,24 @@ fn writes_over_the_link(
             },
         ))
     };
-    let reply = ask_counters(runtime, fleet, hearing, robot_id, replace("brake"));
+    let elsewhere = pb::RobotAnnounce {
+        host_id: "0f0e0d0c-0b0a-0908-0706-050403020100".to_owned(),
+        ..to.clone()
+    };
+    let reply = ask_counters_to(runtime, fleet, hearing, &elsewhere, replace("brake"));
+    assert_eq!(
+        reply.outcome(),
+        pb::CountersOutcome::WrongController,
+        "{}",
+        reply.reason
+    );
+    assert_eq!(
+        (reply.chain_id.as_str(), reply.host_id.as_str()),
+        (to.counters_chain_id.as_str(), LINK_HOST)
+    );
+    assert!(reply.rows.is_empty());
+
+    let reply = ask_counters_to(runtime, fleet, hearing, to, replace("brake"));
     assert_eq!(
         reply.outcome(),
         pb::CountersOutcome::Done,
@@ -2784,14 +2859,14 @@ fn writes_over_the_link(
     assert_eq!(kinds, [pb::CounterRowKind::PartReplaced]);
     assert_eq!(reply.rows[0].seq, 4);
 
-    let reply = ask_counters(runtime, fleet, hearing, robot_id, replace("wheel"));
+    let reply = ask_counters_to(runtime, fleet, hearing, to, replace("wheel"));
     assert_eq!(reply.outcome(), pb::CountersOutcome::Refused);
     assert!(reply.reason.contains("wheel"), "{}", reply.reason);
 
     let baseline = Some(pb::counters_command::Command::SetBaseline(
         pb::SetBaseline {},
     ));
-    let reply = ask_counters(runtime, fleet, hearing, robot_id, baseline);
+    let reply = ask_counters_to(runtime, fleet, hearing, to, baseline);
     assert_eq!(
         reply.outcome(),
         pb::CountersOutcome::Done,
@@ -2802,14 +2877,15 @@ fn writes_over_the_link(
     assert_eq!(kinds, [pb::CounterRowKind::Baseline]);
 
     // A copy of its own chain's last row, into a chain that took commands.
-    let restore = Some(pb::counters_command::Command::Restore(
-        pb::RestoreCounters {
+    let restore = Some(pb::counters_command::Command::RestoreTo(
+        pb::RestoreCountersTo {
             head: Some(reply.rows[0].clone()),
             first_hash: None,
-            chain_id: String::new(),
+            continue_chain_id: Uuid::new_v4().to_string(),
+            copy_chain_id: String::new(),
         },
     ));
-    let reply = ask_counters(runtime, fleet, hearing, robot_id, restore);
+    let reply = ask_counters_to(runtime, fleet, hearing, to, restore);
     assert_eq!(
         reply.outcome(),
         pb::CountersOutcome::Refused,
@@ -2893,6 +2969,7 @@ fn a_robot_carries_out_one_counters_command_at_a_time() {
                 Duration::from_hours(1),
                 Some(crate::counters::Reporting {
                     robot_id,
+                    host_id: String::new(),
                     every: Duration::from_hours(1),
                 }),
             ),
@@ -3006,6 +3083,7 @@ fn a_command_delivered_twice_is_answered_once() {
                 Duration::from_hours(1),
                 Some(crate::counters::Reporting {
                     robot_id,
+                    host_id: String::new(),
                     every: Duration::from_hours(1),
                 }),
             ),
@@ -3054,4 +3132,147 @@ fn a_command_delivered_twice_is_answered_once() {
         }
     }
     assert_eq!(answers, [pb::CountersOutcome::Done]);
+}
+
+/// A restore of `robot_id`'s row 40 of another chain, kept elsewhere, going on as
+/// `go_on`.
+fn restore_from_elsewhere(robot_id: Uuid, go_on: &str) -> pb::counters_command::Command {
+    use prost::Message as _;
+    use sha2::Digest as _;
+    let body = pb::CountersBody {
+        seq: 40,
+        prev_hash: vec![7; 32],
+        robot_id: robot_id.to_string(),
+        taken_ms: 1,
+        robot: vec![pb::CounterValue {
+            item: items::SERVER_STARTS.name.to_owned(),
+            value: 5.0,
+            unit: "count".to_owned(),
+            source: "elsewhere".to_owned(),
+        }],
+        ..Default::default()
+    }
+    .encode_to_vec();
+    let hash = sha2::Sha256::digest(&body).to_vec();
+    pb::counters_command::Command::RestoreTo(pb::RestoreCountersTo {
+        head: Some(pb::CounterChainRow {
+            seq: 40,
+            kind: pb::CounterRowKind::Report.into(),
+            body,
+            hash,
+        }),
+        first_hash: Some(vec![1; 32]),
+        continue_chain_id: go_on.to_owned(),
+        copy_chain_id: String::new(),
+    })
+}
+
+/// A restore carried out over the link moves the counters store onto the chain
+/// the restore named, and the robot announces itself again with it: the fleet
+/// holds the controller connected now by the announcement, and a command after
+/// the restore names the new chain. See ADR-091.
+#[test]
+fn a_restore_over_the_link_announces_the_chain_it_goes_on() {
+    let port = broker();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let robot_id = Uuid::new_v4();
+    let dir = std::env::temp_dir().join(format!("probe-counters-restore-{robot_id}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let store = probe_maintenance_sqlite::SqliteStore::open(dir.join("robot.sqlite")).unwrap();
+    let book = Arc::new(CounterBook::default());
+    book.add(items::SERVER_STARTS, 1.0);
+    let writer = {
+        let _inside = runtime.enter();
+        crate::counters::spawn_reporting(
+            Arc::new(store.clone()),
+            Arc::clone(&book),
+            (
+                Duration::from_millis(100),
+                Some(crate::counters::Reporting {
+                    robot_id,
+                    host_id: LINK_HOST.to_owned(),
+                    every: Duration::from_hours(1),
+                }),
+            ),
+            |_| {},
+            || {},
+        )
+    };
+    // The writer commits on a timer of its own: a wall clock bounds a row that
+    // is never written.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while runtime
+        .block_on(store.chain_after(0, usize::MAX))
+        .unwrap()
+        .is_empty()
+    {
+        assert!(Instant::now() < deadline, "the first row was not written");
+        book.ask_report();
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    let announce_topic = probe_fleet_interface_conduit::announce_topic(robot_id);
+    let hearing = overhear(
+        &runtime,
+        port,
+        &[
+            &announce_topic,
+            &probe_fleet_interface_conduit::counters_reply_topic(robot_id),
+        ],
+    );
+    let _process = keeping_robot_on(
+        &runtime,
+        robot_id,
+        None,
+        port,
+        Keeps {
+            counters: Some(Arc::clone(&book)),
+            ..Keeps::default()
+        },
+    );
+    let first = announced_keeper(&runtime, &hearing, robot_id, &book);
+    let go_on = Uuid::new_v4().to_string();
+    let fleet = fleet_client(&runtime, port);
+    let reply = ask_counters_to(
+        &runtime,
+        &fleet,
+        &hearing,
+        &first,
+        Some(restore_from_elsewhere(robot_id, &go_on)),
+    );
+    assert_eq!(
+        reply.outcome(),
+        pb::CountersOutcome::Done,
+        "{}",
+        reply.reason
+    );
+
+    // A watcher that comes now gets the retained announcement, then any after it.
+    let watching = overhear(&runtime, port, &[&announce_topic]);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let again = loop {
+        let heard = announced(&watching, robot_id);
+        if heard.counters_chain_id == go_on {
+            break heard;
+        }
+        assert!(Instant::now() < deadline, "no announcement of {go_on}");
+    };
+    assert_eq!(again.host_id, LINK_HOST);
+    assert_eq!(again.boot_id, first.boot_id, "the same boot");
+
+    let baseline = Some(pb::counters_command::Command::SetBaseline(
+        pb::SetBaseline {},
+    ));
+    let late = ask_counters_to(&runtime, &fleet, &hearing, &first, baseline.clone());
+    assert_eq!(late.outcome(), pb::CountersOutcome::WrongController);
+    let reply = ask_counters_to(&runtime, &fleet, &hearing, &again, baseline);
+    assert_eq!(
+        reply.outcome(),
+        pb::CountersOutcome::Done,
+        "{}",
+        reply.reason
+    );
+
+    runtime.block_on(writer.join());
+    let _ = std::fs::remove_dir_all(&dir);
 }

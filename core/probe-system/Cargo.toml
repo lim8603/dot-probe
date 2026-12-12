@@ -17,13 +17,15 @@ thiserror = { workspace = true }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 sysinfo = "0.38"
 
-# Windows-only: the PDH `PhysicalDisk` query for I/O saturation, and the volatile
+# Windows-only: the PDH `PhysicalDisk` query for I/O saturation, the firmware
+# table the hardware value is read from, and the volatile
 # registry key that tells one boot from the next. Pinned to the version sysinfo
 # already pulls in, so the graph holds one copy.
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "0.62", features = [
     "Win32_System_Performance",
     "Win32_System_Registry",
+    "Win32_System_SystemInformation",
     "Win32_Security",
     "Win32_Foundation",
 ] }

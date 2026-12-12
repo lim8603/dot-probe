@@ -7368,6 +7368,8 @@ mod tests {
                     drive: None,
                     hardware: None,
                     software_features: Vec::new(),
+                    counters_chain_id: String::new(),
+                    host_id: String::new(),
                 })
                 .unwrap();
             Self {
@@ -7620,6 +7622,8 @@ mod tests {
                 software_features: vec![
                     probe_fleet_interface::handover::features::COUNTERS_CHAIN_AFTER.to_owned(),
                 ],
+                counters_chain_id: String::new(),
+                host_id: String::new(),
             })
             .unwrap();
         for _ in 0..20 {

@@ -14,6 +14,7 @@
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
+use probe_fleet_interface::CountersTarget;
 use probe_fleet_interface_conduit::pb;
 use probe_recording::{
     ChainCommand, ChainHead, ChainLink, ChainRow, ChargeRecord, CounterSnapshot, CounterValue,
@@ -266,15 +267,17 @@ pub enum ChainWrite {
 }
 
 /// The robot's copy a restore gives: the last row the Solution holds of its chain
-/// before this controller, that chain's row 1 hash when held, and that chain's
-/// identity as the Solution knows it (empty when it does not).
+/// before this controller, that chain's row 1 hash when held, that chain's
+/// identity as the Solution knows it (empty when it does not), and the identity
+/// the Solution picked for the rows the restore makes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RestoreCopy {
     pub seq: u64,
     pub body: Vec<u8>,
     pub hash: Vec<u8>,
     pub first_hash: Option<Vec<u8>>,
-    pub chain_id: String,
+    pub copy_chain_id: String,
+    pub continue_chain_id: String,
 }
 
 impl ChainWrite {
@@ -292,7 +295,7 @@ impl ChainWrite {
 impl RestoreCopy {
     /// The copy's values and the row the chain goes on from, once the copy is found
     /// sound: its body hashes to its hash, is readable, and names its row's number
-    /// and this robot.
+    /// and this robot, and the restore names a UUID to go on with.
     ///
     /// # Errors
     /// Why the copy cannot be restored, for the refusal.
@@ -328,9 +331,19 @@ impl RestoreCopy {
                 .map_err(|_| format!("the copy's first hash is {} bytes, not 32", first.len()))?;
             from = from.first_hash(first);
         }
-        if let Some(id) = copy_chain_id(&self.chain_id, &body.chain_id)? {
+        if let Some(id) = copy_chain_id(&self.copy_chain_id, &body.chain_id)? {
             from = from.chain_id(id);
         }
+        if self.continue_chain_id.is_empty() {
+            return Err("the restore names no chain identity to go on with".into());
+        }
+        let go_on = uuid::Uuid::parse_str(&self.continue_chain_id).map_err(|e| {
+            format!(
+                "the chain identity to go on with `{}` is not a UUID: {e}",
+                self.continue_chain_id
+            )
+        })?;
+        from = from.continue_chain_id(*go_on.as_bytes());
         let values = |values: &[pb::CounterValue]| {
             values
                 .iter()
@@ -444,12 +457,51 @@ fn add_values(ours: &[CounterValue], theirs: &[CounterValue], kept: &[&str]) -> 
     added
 }
 
+/// Why `target` is not this controller, whose store goes on the chain `own` and
+/// whose hardware value is `host`; `None` when it is. Both compare as given, an
+/// empty value as a value: a target that names no hardware value is not for a
+/// controller that reads one, nor the other way round. A target naming no chain
+/// is for no controller. See ADR-091.
+fn not_this_controller(target: &CountersTarget, own: &str, host: &str) -> Option<String> {
+    if target.chain_id.is_empty() {
+        return Some("the command names no controller to carry it out".into());
+    }
+    if target.chain_id != own {
+        return Some(format!(
+            "the command is for the controller of chain {}; this one goes on chain {own}",
+            target.chain_id
+        ));
+    }
+    if target.host_id != host {
+        let shown = |v: &str| {
+            if v.is_empty() {
+                "none".to_owned()
+            } else {
+                v.to_owned()
+            }
+        };
+        return Some(format!(
+            "the command is for the computer of hardware value {}; this one reads {}",
+            shown(&target.host_id),
+            shown(host)
+        ));
+    }
+    None
+}
+
 /// How the writer answered a [`ChainWrite`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WriteAnswer {
     /// Carried out, or carried out before under the same request id: the rows the
     /// command made, oldest first.
     Done(Vec<ChainRow>),
+    /// The command is for another controller: nothing was written. `chain_id` and
+    /// `host_id` are this controller's own.
+    WrongController {
+        why: String,
+        chain_id: String,
+        host_id: String,
+    },
     /// It cannot be carried out as given, and never will.
     Refused(String),
     /// The store failed; the same command may succeed later.
@@ -462,6 +514,7 @@ pub enum WriteAnswer {
 #[derive(Debug)]
 struct WriteJob {
     request_id: String,
+    target: CountersTarget,
     write: ChainWrite,
     answer: tokio::sync::oneshot::Sender<WriteAnswer>,
 }
@@ -485,6 +538,8 @@ pub struct CounterBook {
     writes: OnceLock<tokio::sync::mpsc::Sender<WriteJob>>,
     /// The names of the parts this run counts: a replacement names one of them.
     counted_parts: Mutex<Vec<String>>,
+    /// This computer's hardware value, once a writer reports the book.
+    host_id: OnceLock<String>,
 }
 
 impl CounterBook {
@@ -545,16 +600,45 @@ impl CounterBook {
         self.chain.get().map(|store| Arc::clone(&store.0))
     }
 
-    /// Has the writer carry `write` out as `request_id` and answers how it went. A
-    /// request id carried out before is answered with the rows it made then, and
-    /// nothing is written again.
-    pub async fn write(&self, request_id: String, write: ChainWrite) -> WriteAnswer {
+    /// This computer's hardware value as the robot reports it, empty when it read
+    /// none or no writer reports the book.
+    #[must_use]
+    pub fn host_id(&self) -> &str {
+        self.host_id.get().map_or("", String::as_str)
+    }
+
+    /// The identity of the chain this run's store goes on, lowercase and
+    /// hyphenated: what a command that writes must name as its target. `None`
+    /// while no writer reports the book, or the store cannot tell.
+    pub async fn chain_id(&self) -> Option<String> {
+        let store = self.chain()?;
+        match store.chain_id().await {
+            Ok(id) => Some(uuid::Uuid::from_bytes(id).to_string()),
+            Err(e) => {
+                tracing::warn!(error = %e, "lifetime counters: reading the chain's identity failed");
+                None
+            }
+        }
+    }
+
+    /// Has the writer carry `write` out as `request_id` for the controller
+    /// `target` names, and answers how it went. A request id carried out before
+    /// is answered with the rows it made then, and nothing is written again;
+    /// otherwise a target that is not this controller is answered
+    /// [`WriteAnswer::WrongController`] and nothing is written.
+    pub async fn write(
+        &self,
+        request_id: String,
+        target: CountersTarget,
+        write: ChainWrite,
+    ) -> WriteAnswer {
         let Some(writes) = self.writes.get() else {
             return WriteAnswer::Unsupported("this robot reports no counters chain".into());
         };
         let (answer, heard) = tokio::sync::oneshot::channel();
         let job = WriteJob {
             request_id,
+            target,
             write,
             answer,
         };
@@ -849,10 +933,15 @@ pub fn spawn(
     spawn_reporting(store, book, (interval, None), failed, sample)
 }
 
-/// Who the robot reports its counters as, and how often at most.
-#[derive(Debug, Clone, Copy)]
+/// Who the robot reports its counters as, on which computer, and how often at
+/// most.
+#[derive(Debug, Clone)]
 pub struct Reporting {
     pub robot_id: uuid::Uuid,
+    /// This computer's hardware value, lowercase and hyphenated, or empty when
+    /// it read none (see [`probe_system::host`]): each row carries it, and a
+    /// command that writes must name it.
+    pub host_id: String,
     pub every: Duration,
 }
 
@@ -862,7 +951,7 @@ enum Turn {
     Commit,
     Stop,
     Report,
-    Write(WriteJob),
+    Write(Box<WriteJob>),
 }
 
 /// How many commands that write may wait for the writer. The fleet link carries
@@ -880,10 +969,13 @@ async fn next_write(
 }
 
 /// Carries `job` out on the writer's turn, between its commits. A request id
-/// carried out before is answered with the rows it made. Otherwise the book is
-/// committed first, so the row is written over everything counted until now;
-/// a replacement also reports first what the old part counted since the last
-/// report, the only row its last count is kept in. See ADR-091.
+/// carried out before is answered with the rows it made: only this store holds
+/// them, and the chain it goes on may have changed since, as a restore changes
+/// it. Otherwise a target that is not this controller is refused before
+/// anything else is looked at. The book is committed first, so the row is written
+/// over everything counted until now; a replacement also reports first what the
+/// old part counted since the last report, the only row its last count is kept
+/// in. See ADR-091.
 async fn carry_out(
     job: &WriteJob,
     reporter: Option<&mut Reporter>,
@@ -903,6 +995,21 @@ async fn carry_out(
             return WriteAnswer::Unsupported("this robot's store writes no commands".into());
         }
         Err(e) => return WriteAnswer::Failed(e.to_string()),
+    }
+    let own = match store.chain_id().await {
+        Ok(id) => uuid::Uuid::from_bytes(id).to_string(),
+        Err(MaintenanceError::Unsupported) => {
+            return WriteAnswer::Unsupported("this robot's store keeps no report chain".into());
+        }
+        Err(e) => return WriteAnswer::Failed(e.to_string()),
+    };
+    let host = reporter.to.host_id.as_str();
+    if let Some(why) = not_this_controller(&job.target, &own, host) {
+        return WriteAnswer::WrongController {
+            why,
+            chain_id: own,
+            host_id: host.to_owned(),
+        };
     }
     if let ChainWrite::ReplacePart { name, serial } = &job.write
         && let Some(why) = book.refuse_replacement(name, serial.as_deref())
@@ -948,7 +1055,7 @@ async fn carry_out(
         store,
         stored,
         &command,
-        reporter.to.robot_id,
+        &reporter.to,
     )
     .await;
     let row = match written {
@@ -977,20 +1084,23 @@ async fn carry_out(
 }
 
 /// Writes the row `job` asks for over the store's committed `stored` values, as
-/// `command` and by `robot_id`: the replacement, the baseline, or the restore of
-/// the copy read as `restoring`.
+/// `command` and by the robot `to` names: the replacement, the baseline, or the
+/// restore of the copy read as `restoring`.
 async fn write_row(
     job: &WriteJob,
     restoring: Option<&(CounterSnapshot, RestoredFrom)>,
     store: &dyn MaintenanceStore,
     stored: CounterSnapshot,
     command: &ChainCommand,
-    robot_id: uuid::Uuid,
+    to: &Reporting,
 ) -> Result<ChainRow, MaintenanceError> {
     let at_ms = command.at_ms;
+    let (robot_id, host_id) = (to.robot_id, to.host_id.clone());
     let request_id = job.request_id.clone();
     let body_of = move |snapshot: CounterSnapshot| {
-        Box::new(move |link: ChainLink| command_body(robot_id, link, &snapshot, request_id))
+        Box::new(move |link: ChainLink| {
+            command_body(robot_id, &host_id, link, &snapshot, request_id)
+        })
     };
     match &job.write {
         ChainWrite::ReplacePart { name, serial } => {
@@ -1079,6 +1189,11 @@ pub fn spawn_reporting(
         // Set before the writer task starts, so a fleet link started after this
         // call already announces that it answers for the chain.
         let _ = book.chain.set(ChainStore(Arc::clone(&store)));
+        let _ = book.host_id.set(
+            reporting
+                .as_ref()
+                .map_or_else(String::new, |r| r.host_id.clone()),
+        );
         let (sender, receiver) = tokio::sync::mpsc::channel(WRITES_WAITING);
         let _ = book.writes.set(sender);
         writes = Some(receiver);
@@ -1099,7 +1214,7 @@ pub fn spawn_reporting(
                 _ = sampler.tick() => Turn::Sample,
                 _ = stopped.wait_for(|s| *s) => Turn::Stop,
                 () = book.report_asked.notified(), if reporter.is_some() => Turn::Report,
-                Some(job) = next_write(&mut writes) => Turn::Write(job),
+                Some(job) = next_write(&mut writes) => Turn::Write(Box::new(job)),
             };
             let turn = match turn {
                 Turn::Write(job) => {
@@ -1208,8 +1323,8 @@ async fn report(
     {
         return None;
     }
-    let robot_id = reporter.to.robot_id;
-    let body = Box::new(move |link: ChainLink| body(robot_id, link, &snapshot));
+    let (robot_id, host_id) = (reporter.to.robot_id, reporter.to.host_id.clone());
+    let body = Box::new(move |link: ChainLink| body(robot_id, &host_id, link, &snapshot));
     match store.append_report(wall_ms(), body).await {
         Ok(row) => {
             reporter.reported = Some(commits);
@@ -1228,16 +1343,23 @@ async fn report(
     }
 }
 
-/// The body of the chain row at `link` reporting `snapshot` for `robot_id`: the
-/// bytes the hash covers and the fleet keeps as they came. See ADR-091.
+/// The body of the chain row at `link` reporting `snapshot` for `robot_id` on
+/// the computer of hardware value `host_id`: the bytes the hash covers and the
+/// fleet keeps as they came. See ADR-091.
 #[must_use]
-pub fn body(robot_id: uuid::Uuid, link: ChainLink, snapshot: &CounterSnapshot) -> Vec<u8> {
-    command_body(robot_id, link, snapshot, String::new())
+pub fn body(
+    robot_id: uuid::Uuid,
+    host_id: &str,
+    link: ChainLink,
+    snapshot: &CounterSnapshot,
+) -> Vec<u8> {
+    command_body(robot_id, host_id, link, snapshot, String::new())
 }
 
 /// [`body`], for a row the command `request_id` writes.
 fn command_body(
     robot_id: uuid::Uuid,
+    host_id: &str,
     link: ChainLink,
     snapshot: &CounterSnapshot,
     request_id: String,
@@ -1270,6 +1392,7 @@ fn command_body(
             .collect(),
         request_id,
         chain_id: uuid::Uuid::from_bytes(link.chain_id).to_string(),
+        host_id: host_id.to_owned(),
     }
     .encode_to_vec()
 }
@@ -1641,6 +1764,7 @@ mod tests {
         let robot_id = uuid::Uuid::new_v4();
         let reporting = Some(Reporting {
             robot_id,
+            host_id: String::new(),
             every: Duration::from_hours(1),
         });
         let book = Arc::new(CounterBook::default());
@@ -1648,7 +1772,7 @@ mod tests {
         let writer = spawn_reporting(
             Arc::new(store.clone()),
             Arc::clone(&book),
-            (Duration::from_millis(20), reporting),
+            (Duration::from_millis(20), reporting.clone()),
             |_| {},
             || {},
         );
@@ -1692,7 +1816,7 @@ mod tests {
         let writer = spawn_reporting(
             Arc::new(store.clone()),
             Arc::clone(&again),
-            (Duration::from_hours(1), reporting),
+            (Duration::from_hours(1), reporting.clone()),
             |_| {},
             || {},
         );
@@ -1725,6 +1849,7 @@ mod tests {
                 Duration::from_millis(20),
                 Some(Reporting {
                     robot_id: uuid::Uuid::new_v4(),
+                    host_id: String::new(),
                     every: Duration::ZERO,
                 }),
             ),
@@ -1763,6 +1888,7 @@ mod tests {
                 Duration::from_hours(1),
                 Some(Reporting {
                     robot_id: BRAKE_ROBOT,
+                    host_id: BRAKE_HOST.to_owned(),
                     every: Duration::from_hours(1),
                 }),
             ),
@@ -1771,6 +1897,21 @@ mod tests {
         );
         until_rows(&store, 1).await;
         (dir, store, book, writer)
+    }
+
+    /// The controller [`CounterBook::write`] carries a command out on: the chain
+    /// `book`'s store goes on and the computer it reports from.
+    async fn here(book: &CounterBook) -> CountersTarget {
+        CountersTarget {
+            chain_id: book.chain_id().await.expect("a store that keeps a chain"),
+            host_id: book.host_id().to_owned(),
+        }
+    }
+
+    /// [`CounterBook::write`] for the controller that holds `book`.
+    async fn write_here(book: &CounterBook, request_id: String, write: ChainWrite) -> WriteAnswer {
+        let target = here(book).await;
+        book.write(request_id, target, write).await
     }
 
     fn decoded(row: &ChainRow) -> pb::CountersBody {
@@ -1804,7 +1945,8 @@ mod tests {
         let sampled = PartKey::new("brake", None);
         book.add_part(&sampled, part_items::BRAKE_ENGAGEMENTS, 5.0);
 
-        let WriteAnswer::Done(made) = book.write("r1".into(), replace(Some("B2"))).await else {
+        let WriteAnswer::Done(made) = write_here(&book, "r1".into(), replace(Some("B2"))).await
+        else {
             panic!("not done");
         };
         let kinds: Vec<_> = made.iter().map(|r| r.kind.as_str()).collect();
@@ -1847,12 +1989,15 @@ mod tests {
     #[tokio::test]
     async fn the_same_command_is_carried_out_once() {
         let (dir, store, book, writer) = brake_writer().await;
-        let first = book.write("r1".into(), replace(Some("B2"))).await;
+        let first = write_here(&book, "r1".into(), replace(Some("B2"))).await;
         let WriteAnswer::Done(made) = &first else {
             panic!("{first:?}");
         };
         assert_eq!(made.len(), 1, "nothing to report first");
-        assert_eq!(book.write("r1".into(), replace(Some("B2"))).await, first);
+        assert_eq!(
+            write_here(&book, "r1".into(), replace(Some("B2"))).await,
+            first
+        );
         assert_eq!(rows(&store).await.len(), 2);
         writer.join().await;
         let _ = std::fs::remove_dir_all(&dir);
@@ -1865,7 +2010,7 @@ mod tests {
     async fn a_request_id_used_for_another_command_is_refused() {
         let (dir, store, book, writer) = brake_writer().await;
         book.count_parts(["brake".to_owned(), "contactor".to_owned()]);
-        let first = book.write("r1".into(), replace(Some("B2"))).await;
+        let first = write_here(&book, "r1".into(), replace(Some("B2"))).await;
         assert!(matches!(first, WriteAnswer::Done(_)), "{first:?}");
         let others = [
             replace(Some("B3")),
@@ -1877,11 +2022,14 @@ mod tests {
             ChainWrite::SetBaseline,
         ];
         for (i, other) in others.into_iter().enumerate() {
-            let answer = book.write("r1".into(), other).await;
+            let answer = write_here(&book, "r1".into(), other).await;
             assert!(matches!(answer, WriteAnswer::Refused(_)), "{i}: {answer:?}");
         }
         assert_eq!(rows(&store).await.len(), 2, "nothing written");
-        assert_eq!(book.write("r1".into(), replace(Some("B2"))).await, first);
+        assert_eq!(
+            write_here(&book, "r1".into(), replace(Some("B2"))).await,
+            first
+        );
         writer.join().await;
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1897,9 +2045,9 @@ mod tests {
             name: "contactor".into(),
             serial: Some(serial.into()),
         };
-        let first = book.write("r1".into(), fitted("C1")).await;
+        let first = write_here(&book, "r1".into(), fitted("C1")).await;
         assert!(matches!(first, WriteAnswer::Done(_)), "{first:?}");
-        let again = book.write("r2".into(), fitted("C1")).await;
+        let again = write_here(&book, "r2".into(), fitted("C1")).await;
         assert!(matches!(again, WriteAnswer::Refused(_)), "{again:?}");
 
         book.add_part(
@@ -1929,7 +2077,7 @@ mod tests {
     async fn two_replacements_without_a_serial_are_both_carried_out() {
         let (dir, store, book, writer) = brake_writer().await;
         for id in ["r1", "r2"] {
-            let answer = book.write(id.into(), replace(None)).await;
+            let answer = write_here(&book, id.into(), replace(None)).await;
             assert!(matches!(answer, WriteAnswer::Done(_)), "{id}: {answer:?}");
         }
         assert_eq!(rows(&store).await.len(), 3);
@@ -1954,7 +2102,7 @@ mod tests {
             replace(Some("A1")),
         ];
         for (i, write) in wrong.into_iter().enumerate() {
-            let answer = book.write(format!("r{i}"), write).await;
+            let answer = write_here(&book, format!("r{i}"), write).await;
             assert!(matches!(answer, WriteAnswer::Refused(_)), "{i}: {answer:?}");
         }
         assert_eq!(rows(&store).await.len(), 1);
@@ -1968,7 +2116,8 @@ mod tests {
     async fn a_baseline_carries_the_values_committed_as_it_is_set() {
         let (dir, store, book, writer) = brake_writer().await;
         book.add(items::SERVER_STARTS, 3.0);
-        let WriteAnswer::Done(made) = book.write("b1".into(), ChainWrite::SetBaseline).await else {
+        let WriteAnswer::Done(made) = write_here(&book, "b1".into(), ChainWrite::SetBaseline).await
+        else {
             panic!("not done");
         };
         assert_eq!(made.len(), 1);
@@ -1993,6 +2142,12 @@ mod tests {
 
     /// The robot [`brake_writer`] reports as.
     const BRAKE_ROBOT: uuid::Uuid = uuid::Uuid::from_u128(0x0b6c_1a52);
+
+    /// The hardware value of the computer [`brake_writer`] reports from.
+    const BRAKE_HOST: &str = "4c4c4544-0042-3510-8051-b4c04f4e3332";
+
+    /// The identity [`copy_row`]'s restores go on with.
+    const GO_ON: uuid::Uuid = uuid::Uuid::from_u128(0x60_0e);
 
     /// A copy of `robot_id`'s row `seq` of a chain kept elsewhere, holding
     /// `robot` values and `parts` (name, serial, item, value).
@@ -2025,6 +2180,7 @@ mod tests {
                 .collect(),
             request_id: String::new(),
             chain_id: String::new(),
+            host_id: String::new(),
         }
         .encode_to_vec();
         let hash = sha2::Sha256::digest(&body).to_vec();
@@ -2034,7 +2190,8 @@ mod tests {
             hash,
             // Another chain's row 1: the copy's chain is not the store's.
             first_hash: Some(vec![1; 32]),
-            chain_id: String::new(),
+            copy_chain_id: String::new(),
+            continue_chain_id: GO_ON.to_string(),
         }
     }
 
@@ -2066,9 +2223,8 @@ mod tests {
             ],
         );
 
-        let WriteAnswer::Done(made) = book
-            .write("x1".into(), ChainWrite::Restore(copy.clone()))
-            .await
+        let WriteAnswer::Done(made) =
+            write_here(&book, "x1".into(), ChainWrite::Restore(copy.clone())).await
         else {
             panic!("not done");
         };
@@ -2077,6 +2233,13 @@ mod tests {
         assert_eq!(made[0].prev_hash.to_vec(), copy.hash);
         let body = decoded(&made[0]);
         assert_eq!(body.request_id, "x1");
+        assert_eq!(
+            body.chain_id,
+            GO_ON.to_string(),
+            "the identity the restore named"
+        );
+        assert_eq!(body.host_id, BRAKE_HOST);
+        assert_eq!(book.chain_id().await, Some(GO_ON.to_string()));
         assert_eq!(value_in(&body.robot, items::SERVER_STARTS.name), Some(7.0));
         assert_eq!(value_in(&body.robot, items::PC_ON_S.name), Some(1_050.0));
         assert_eq!(
@@ -2105,6 +2268,7 @@ mod tests {
             (42, made[0].hash.to_vec())
         );
         assert_eq!(value_in(&last.robot, items::SERVER_STARTS.name), Some(8.0));
+        assert_eq!(last.chain_id, GO_ON.to_string());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2130,20 +2294,21 @@ mod tests {
                 body: own.body.clone(),
                 hash: own.hash.to_vec(),
                 first_hash: Some(vec![1; 32]),
-                chain_id: String::new(),
+                copy_chain_id: String::new(),
+                continue_chain_id: GO_ON.to_string(),
             },
             began_as_ours,
             lineage_unknown,
         ];
         for (i, copy) in wrong.into_iter().enumerate() {
-            let answer = book.write(format!("x{i}"), ChainWrite::Restore(copy)).await;
+            let answer = write_here(&book, format!("x{i}"), ChainWrite::Restore(copy)).await;
             assert!(matches!(answer, WriteAnswer::Refused(_)), "{i}: {answer:?}");
         }
         assert_eq!(rows(&store).await.len(), 1);
 
-        let replaced = book.write("r1".into(), replace(Some("B2"))).await;
+        let replaced = write_here(&book, "r1".into(), replace(Some("B2"))).await;
         assert!(matches!(replaced, WriteAnswer::Done(_)), "{replaced:?}");
-        let answer = book.write("x9".into(), ChainWrite::Restore(sound)).await;
+        let answer = write_here(&book, "x9".into(), ChainWrite::Restore(sound)).await;
         assert!(
             matches!(answer, WriteAnswer::Refused(_)),
             "after a command: {answer:?}"
@@ -2160,18 +2325,14 @@ mod tests {
         let (dir, store, book, writer) = brake_writer().await;
         let copy = copy_row(BRAKE_ROBOT, 40, &[(items::SERVER_STARTS.name, 5.0)], &[]);
         let other = copy_row(BRAKE_ROBOT, 41, &[(items::SERVER_STARTS.name, 6.0)], &[]);
-        let first = book
-            .write("x1".into(), ChainWrite::Restore(copy.clone()))
-            .await;
+        let first = write_here(&book, "x1".into(), ChainWrite::Restore(copy.clone())).await;
         assert!(matches!(first, WriteAnswer::Done(_)), "{first:?}");
         assert_eq!(
-            book.write("x1".into(), ChainWrite::Restore(copy)).await,
+            write_here(&book, "x1".into(), ChainWrite::Restore(copy)).await,
             first
         );
         for id in ["x1", "x2"] {
-            let answer = book
-                .write(id.into(), ChainWrite::Restore(other.clone()))
-                .await;
+            let answer = write_here(&book, id.into(), ChainWrite::Restore(other.clone())).await;
             assert!(
                 matches!(answer, WriteAnswer::Refused(_)),
                 "{id}: {answer:?}"
@@ -2182,7 +2343,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A row's body carries the identity of the chain its link goes on, as text.
+    /// A row's body carries the identity of the chain its link goes on, as text,
+    /// and the hardware value of the computer that wrote it.
     #[test]
     fn a_row_body_carries_its_chains_identity() {
         let id = uuid::Uuid::from_u128(0x5a5a);
@@ -2192,14 +2354,21 @@ mod tests {
             chain_id: *id.as_bytes(),
         };
         let body = pb::CountersBody::decode(
-            body(BRAKE_ROBOT, link, &CounterSnapshot::new(vec![], vec![], 1)).as_slice(),
+            body(
+                BRAKE_ROBOT,
+                BRAKE_HOST,
+                link,
+                &CounterSnapshot::new(vec![], vec![], 1),
+            )
+            .as_slice(),
         )
         .unwrap();
         assert_eq!(body.chain_id, id.to_string());
+        assert_eq!(body.host_id, BRAKE_HOST);
     }
 
-    /// A restore goes on under the identity the asker names, else the one the
-    /// copy's body carries; the two differing, or one not a UUID, refuse the copy.
+    /// A copy's chain is the one the asker names, else the one the copy's body
+    /// carries; the two differing, or one not a UUID, refuse the copy.
     #[test]
     fn a_copy_is_named_by_the_asker_then_by_its_body() {
         let (a, b) = (uuid::Uuid::from_u128(1), uuid::Uuid::from_u128(2));
@@ -2212,17 +2381,156 @@ mod tests {
         assert!(copy_chain_id("not a uuid", "").is_err());
     }
 
-    /// The copy's identity reaches the store: named by the asker over a body that
-    /// carries none, as a row an older build wrote after the chain had one.
+    /// The copy's identity reaches the store, named by the asker over a body that
+    /// carries none, as a row an older build wrote after the chain had one, and
+    /// apart from it the identity the restore goes on with. A restore naming none
+    /// to go on with, or one that is not a UUID, is refused.
     #[test]
-    fn a_restore_names_the_store_the_copys_identity() {
+    fn a_restore_names_the_store_the_copys_identity_and_the_one_to_go_on_with() {
         let robot = uuid::Uuid::from_u128(7);
         let mut copy = copy_row(robot, 40, &[("server_starts", 5.0)], &[]);
         let named = uuid::Uuid::from_u128(0x5a);
-        copy.chain_id = named.to_string();
+        copy.copy_chain_id = named.to_string();
         let (_, from) = copy.read(robot).unwrap();
         assert_eq!(from.chain_id, Some(*named.as_bytes()));
-        copy.chain_id = String::new();
+        assert_eq!(from.continue_chain_id, Some(*GO_ON.as_bytes()));
+        copy.copy_chain_id = String::new();
         assert_eq!(copy.read(robot).unwrap().1.chain_id, None);
+        for wrong in ["", "not a uuid"] {
+            copy.continue_chain_id = wrong.to_owned();
+            assert!(copy.read(robot).is_err(), "{wrong:?}");
+        }
+    }
+
+    fn target(chain_id: &str, host_id: &str) -> CountersTarget {
+        CountersTarget {
+            chain_id: chain_id.to_owned(),
+            host_id: host_id.to_owned(),
+        }
+    }
+
+    /// A command that writes and names another chain, no chain, or this chain on
+    /// another computer or on none, is refused as for another controller, naming
+    /// this one, and writes nothing: a replacement, a baseline and a restore
+    /// alike. The refusal keeps no trace of the request id, so the controller it
+    /// was meant for can still carry it out.
+    #[tokio::test]
+    async fn a_command_for_another_controller_writes_nothing() {
+        let (dir, store, book, writer) = brake_writer().await;
+        let own = book.chain_id().await.unwrap();
+        let other_chain = uuid::Uuid::from_u128(0x0e1).to_string();
+        let copy = copy_row(BRAKE_ROBOT, 40, &[(items::SERVER_STARTS.name, 5.0)], &[]);
+        let aimed_elsewhere = [
+            target(&other_chain, BRAKE_HOST),
+            target("", BRAKE_HOST),
+            target("", ""),
+            target(&own, ""),
+            target(&own, "4c4c4544-0042-3510-8051-000000000001"),
+        ];
+        for (i, aimed) in aimed_elsewhere.into_iter().enumerate() {
+            let commands = [
+                replace(Some("B2")),
+                ChainWrite::SetBaseline,
+                ChainWrite::Restore(copy.clone()),
+            ];
+            for (j, write) in commands.into_iter().enumerate() {
+                let answer = book.write(format!("w{i}-{j}"), aimed.clone(), write).await;
+                assert!(
+                    matches!(
+                        &answer,
+                        WriteAnswer::WrongController { chain_id, host_id, .. }
+                            if *chain_id == own && host_id == BRAKE_HOST
+                    ),
+                    "{i}-{j}: {answer:?}"
+                );
+            }
+        }
+        assert_eq!(rows(&store).await.len(), 1, "nothing written");
+        let answer = write_here(&book, "w0-1".into(), ChainWrite::SetBaseline).await;
+        assert!(matches!(answer, WriteAnswer::Done(_)), "{answer:?}");
+        writer.join().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A restore carried out is answered from its rows when it comes again under
+    /// the same request id, though the target it names is the chain the store went
+    /// on before the restore changed it; a new command naming that chain is for no
+    /// controller now.
+    #[tokio::test]
+    async fn a_restore_sent_again_is_answered_from_its_rows_after_the_chain_moved_on() {
+        let (dir, store, book, writer) = brake_writer().await;
+        let before = here(&book).await;
+        let copy = copy_row(BRAKE_ROBOT, 40, &[(items::SERVER_STARTS.name, 5.0)], &[]);
+        let first = book
+            .write(
+                "x1".into(),
+                before.clone(),
+                ChainWrite::Restore(copy.clone()),
+            )
+            .await;
+        assert!(matches!(first, WriteAnswer::Done(_)), "{first:?}");
+        assert_eq!(book.chain_id().await, Some(GO_ON.to_string()));
+        assert_eq!(
+            book.write("x1".into(), before.clone(), ChainWrite::Restore(copy))
+                .await,
+            first
+        );
+        let late = book.write("r9".into(), before, replace(Some("B2"))).await;
+        assert!(
+            matches!(late, WriteAnswer::WrongController { .. }),
+            "{late:?}"
+        );
+        assert_eq!(rows(&store).await.len(), 1);
+        writer.join().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The same store on another computer, as a disk copied to it, refuses a
+    /// command meant for the computer it came from, and carries out one naming its
+    /// own hardware value; a computer that reads none carries out one naming none.
+    #[tokio::test]
+    async fn a_copied_disk_refuses_the_command_meant_for_the_computer_it_came_from() {
+        let (dir, store, book, writer) = brake_writer().await;
+        let meant = here(&book).await;
+        writer.join().await;
+        for other_host in ["0f0e0d0c-0b0a-0908-0706-050403020100", ""] {
+            let copied = Arc::new(CounterBook::new(store.load_counters().await.unwrap()));
+            copied.count_parts(["brake".to_owned()]);
+            let copied_writer = spawn_reporting(
+                Arc::new(store.clone()),
+                Arc::clone(&copied),
+                (
+                    Duration::from_hours(1),
+                    Some(Reporting {
+                        robot_id: BRAKE_ROBOT,
+                        host_id: other_host.to_owned(),
+                        every: Duration::from_hours(1),
+                    }),
+                ),
+                |_| {},
+                || {},
+            );
+            let refused = copied
+                .write(format!("r-{other_host}"), meant.clone(), replace(None))
+                .await;
+            assert!(
+                matches!(
+                    &refused,
+                    WriteAnswer::WrongController { chain_id, host_id, .. }
+                        if *chain_id == meant.chain_id && host_id == other_host
+                ),
+                "{other_host:?}: {refused:?}"
+            );
+            let own = target(&meant.chain_id, other_host);
+            let done = copied
+                .write(format!("b-{other_host}"), own, ChainWrite::SetBaseline)
+                .await;
+            assert!(
+                matches!(done, WriteAnswer::Done(_)),
+                "{other_host:?}: {done:?}"
+            );
+            copied_writer.join().await;
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

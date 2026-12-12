@@ -69,7 +69,7 @@ use counters_cmd::CountersReplies;
 pub use counters_cmd::{
     CHAIN_REPLY_BYTES, CHAIN_ROWS_PER_REPLY, COUNTERS_REPLY_TIMEOUT, chain_fetch_limit,
     chain_reply, counters_answer_from_pb, counters_command_from_pb, counters_command_to_pb,
-    failed_reply, refused_reply, unsupported_reply, written_reply,
+    failed_reply, refused_reply, unsupported_reply, written_reply, wrong_controller_reply,
 };
 mod drive_report;
 pub use drive_report::{drive_limits_from_pb, drive_limits_to_pb};
@@ -1131,6 +1131,9 @@ impl pb::conduit_server::Conduit for ConduitRobotServer {
             drive: None,
             hardware: None,
             software_features: counters_features(self.counters_chain.is_some()),
+            // A stand-in writes no rows, so no command that writes is ever for it.
+            counters_chain_id: String::new(),
+            host_id: String::new(),
         };
         let stream = tokio_stream::once(Ok(announce)).chain(tokio_stream::pending());
         Ok(tonic::Response::new(Box::pin(stream)))
@@ -2124,6 +2127,9 @@ impl Live {
             drive: None,
             hardware: None,
             software_features: counters_features(self.counters_chain.is_some()),
+            // A stand-in writes no rows, so no command that writes is ever for it.
+            counters_chain_id: String::new(),
+            host_id: String::new(),
         }
     }
 
@@ -4267,6 +4273,8 @@ mod mqtt_tracer {
             drive: None,
             hardware: None,
             software_features: Vec::new(),
+            counters_chain_id: String::new(),
+            host_id: String::new(),
         });
         client
             .publish(

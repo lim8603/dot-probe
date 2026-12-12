@@ -1104,6 +1104,8 @@ mod tests {
             drive: None,
             hardware: None,
             software_features: Vec::new(),
+            counters_chain_id: String::new(),
+            host_id: String::new(),
         });
         assert_eq!(snap.not_ready(), Some(NotReady::NoHandover));
         snap.handover.report.handover_boot_id = Some("boot-1".into());

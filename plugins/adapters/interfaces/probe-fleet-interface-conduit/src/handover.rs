@@ -332,6 +332,8 @@ pub fn announce_to_pb(announce: &RobotAnnounce) -> pb::RobotAnnounce {
             lateral_jerk_mmps3: limits.lateral_jerk_mmps3,
         }),
         software_features: announce.software_features.clone(),
+        counters_chain_id: announce.counters_chain_id.clone(),
+        host_id: announce.host_id.clone(),
     }
 }
 
@@ -378,6 +380,8 @@ pub fn announce_from_pb(msg: &pb::RobotAnnounce) -> Option<RobotAnnounce> {
             lateral_jerk_mmps3: limits.lateral_jerk_mmps3,
         }),
         software_features: msg.software_features.clone(),
+        counters_chain_id: msg.counters_chain_id.clone(),
+        host_id: msg.host_id.clone(),
     })
 }
 
@@ -601,6 +605,8 @@ mod tests {
             software_features: vec![
                 probe_fleet_interface::handover::features::COUNTERS_CHAIN_AFTER.into(),
             ],
+            counters_chain_id: String::new(),
+            host_id: String::new(),
         };
         let wire = announce_to_pb(&announce).encode_to_vec();
         assert_eq!(
@@ -643,6 +649,8 @@ mod tests {
                 ..AnnouncedLimits::default()
             }),
             software_features: Vec::new(),
+            counters_chain_id: String::new(),
+            host_id: String::new(),
         };
         let wire = announce_to_pb(&bounded).encode_to_vec();
         assert_eq!(
@@ -666,6 +674,8 @@ mod tests {
             drive: None,
             hardware: None,
             software_features: Vec::new(),
+            counters_chain_id: String::new(),
+            host_id: String::new(),
         });
         msg.drive = Some(pb::AnnouncedDrive {
             kinematics: pb::Kinematics::Unspecified as i32,
