@@ -1114,6 +1114,7 @@ fn without_a_tolerance_a_dropped_dock_path_is_no_completion_wherever_the_robot_r
         path: Uuid::new_v4(),
         since: 0,
         taken_up: true,
+        late_told: false,
         may_run: true,
         progress: probe_handshake::Progress::Running,
     });
