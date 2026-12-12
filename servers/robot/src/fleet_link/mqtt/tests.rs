@@ -1826,17 +1826,45 @@ fn a_task_finished_before_a_stop_is_reported_from_the_first_frame_of_the_next_st
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// An alarm lowered after it stood across a state frame is reported down on the
-/// next look for a change, not with the next heartbeat: the safety loop kept it
-/// standing cycle after cycle since that frame, and none of those cycles is a raise
-/// the fleet has yet to hear of.
+/// A change goes out on the next look for one, not with the next heartbeat, as
+/// long as the fleet has not heard it: a frame that found the request queue full;
+/// the first frame after the link was found off its broker, though nothing in it
+/// changed, as the broker it is back on has heard nothing yet; an alarm lowered
+/// after it stood across a frame, whose cycles standing are no raise; and an alarm
+/// a frame sent at once reported, as the look compares with the last frame that
+/// went out, not with the one it sent itself.
 #[test]
-fn an_alarm_lowered_after_it_stood_across_a_frame_is_reported_down_on_the_next_look() {
-    let (runtime, robot_id, process, seat, mut eventloop) = queued_robot(64);
+fn a_change_the_fleet_has_not_heard_goes_out_on_the_next_look() {
+    let (runtime, robot_id, process, seat, mut eventloop) = queued_robot(1);
     let mut published = || published_frames(&mut eventloop, robot_id);
     let has = |frame: &pb::RobotState| frame.alarms.iter().any(|a| a.code == "HOST_MEMORY_DANGER");
     let control = process.async_handle.sender();
     let standing = |wanted: bool| memory_alarm_standing(&process, wanted);
+    let fill = || {
+        seat.client
+            .try_publish("filler", rumqttc::QoS::AtMostOnce, false, Vec::<u8>::new())
+            .unwrap();
+    };
+
+    fill();
+    seat.report_change();
+    assert!(published().is_empty(), "the queue was full");
+    seat.report_change();
+    assert_eq!(published().len(), 1, "the next look, with room, sends it");
+
+    seat.link_dropped(Instant::now());
+    fill();
+    seat.report();
+    assert!(
+        published().is_empty(),
+        "the first frame after the drop found it full"
+    );
+    seat.report_change();
+    assert_eq!(
+        published().len(),
+        1,
+        "the next look sends what the broker has not heard"
+    );
 
     control.set_host_memory(Some(probe_robot::AlarmGrade::Danger));
     standing(true);
@@ -1849,35 +1877,16 @@ fn an_alarm_lowered_after_it_stood_across_a_frame_is_reported_down_on_the_next_l
     std::thread::sleep(Duration::from_millis(200));
     seat.report_change();
     assert!(published().is_empty(), "nothing new while it stands");
-
     control.set_host_memory(None);
     standing(false);
     seat.report_change();
     let down = published();
     assert!(
         !down.is_empty() && !down.iter().any(has),
-        "the next look reports it down, frames: {}",
+        "reported down, frames: {}",
         down.len()
     );
-    runtime.block_on(process.shutdown()).unwrap();
-}
 
-/// An alarm a frame sent at once reported raised, as an answer to the fleet sends
-/// one, is reported down on the next look once it is lowered: the look compares
-/// with that frame, the last that went out, not with the one it sent itself.
-#[test]
-fn an_alarm_a_frame_sent_at_once_reported_is_reported_down_on_the_next_look() {
-    let (runtime, robot_id, process, seat, mut eventloop) = queued_robot(64);
-    let mut published = || published_frames(&mut eventloop, robot_id);
-    let has = |frame: &pb::RobotState| frame.alarms.iter().any(|a| a.code == "HOST_MEMORY_DANGER");
-    let control = process.async_handle.sender();
-    let standing = |wanted: bool| memory_alarm_standing(&process, wanted);
-
-    seat.report_change();
-    assert!(
-        published().iter().all(|f| !has(f)),
-        "the look's frame, without it"
-    );
     control.set_host_memory(Some(probe_robot::AlarmGrade::Danger));
     standing(true);
     seat.report();
@@ -1885,71 +1894,14 @@ fn an_alarm_a_frame_sent_at_once_reported_is_reported_down_on_the_next_look() {
         published().iter().any(has),
         "the frame sent at once, with it"
     );
-
     control.set_host_memory(None);
     standing(false);
     seat.report_change();
     let down = published();
     assert!(
         !down.is_empty() && !down.iter().any(has),
-        "the next look reports it down, frames: {}",
+        "reported down, frames: {}",
         down.len()
-    );
-    runtime.block_on(process.shutdown()).unwrap();
-}
-
-/// A change whose state frame found the request queue full goes out on the next
-/// look once there is room, not with the next heartbeat: the frame that could not
-/// go out is not the one the fleet last heard.
-#[test]
-fn a_change_whose_frame_found_the_queue_full_goes_out_on_the_next_look() {
-    let (runtime, robot_id, process, seat, mut eventloop) = queued_robot(1);
-
-    seat.client
-        .try_publish("filler", rumqttc::QoS::AtMostOnce, false, Vec::<u8>::new())
-        .unwrap();
-    seat.report_change();
-    assert!(
-        published_frames(&mut eventloop, robot_id).is_empty(),
-        "the queue was full"
-    );
-    seat.report_change();
-    assert_eq!(
-        published_frames(&mut eventloop, robot_id).len(),
-        1,
-        "the next look, with room, sends the frame"
-    );
-    runtime.block_on(process.shutdown()).unwrap();
-}
-
-/// The first state frame after the link was found off its broker goes out on the next
-/// look once there is room, though nothing in it changed since the frame the last
-/// connection took: that frame left with the old session, and the broker the link is
-/// back on has heard nothing yet.
-#[test]
-fn the_first_frame_after_a_drop_that_found_the_queue_full_goes_out_on_the_next_look() {
-    let (runtime, robot_id, process, seat, mut eventloop) = queued_robot(1);
-
-    seat.report_change();
-    assert_eq!(
-        published_frames(&mut eventloop, robot_id).len(),
-        1,
-        "the last connection takes a frame"
-    );
-    seat.link_dropped(Instant::now());
-    seat.client
-        .try_publish("filler", rumqttc::QoS::AtMostOnce, false, Vec::<u8>::new())
-        .unwrap();
-    seat.report();
-    assert!(
-        published_frames(&mut eventloop, robot_id).is_empty(),
-        "the new connection's first frame found the queue full"
-    );
-    seat.report_change();
-    assert_eq!(
-        published_frames(&mut eventloop, robot_id).len(),
-        1,
-        "the next look, with room, sends the frame the new broker has yet to hear"
     );
     runtime.block_on(process.shutdown()).unwrap();
 }
