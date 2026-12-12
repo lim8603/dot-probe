@@ -471,9 +471,6 @@ struct FrameAlarms {
     /// by when each frame went out. A link found down may have lost those frames,
     /// so the doors are carried again.
     doors_sent: VecDeque<(Instant, Vec<DoorLeftOpen>)>,
-    /// The refused system resets that the frames of the last [`UNCONFIRMED`]
-    /// carried, by when each frame went out, carried again as the doors are.
-    refusals_sent: VecDeque<(Instant, Vec<probe_fleet_interface::SystemResetRefusal>)>,
 }
 
 impl Seat {
@@ -843,11 +840,7 @@ impl Seat {
             if !doors.is_empty() {
                 held.doors_sent.push_back((now, doors));
             }
-            let refusals = link.system_reset_refusals_sent(frame.system_reset_refusals.len());
-            forget_confirmed(&mut held.refusals_sent, now);
-            if !refusals.is_empty() {
-                held.refusals_sent.push_back((now, refusals));
-            }
+            link.system_reset_refusals_sent(frame.system_reset_refusals.len());
             *lock(&self.last_sent) = Some(frame);
         }
     }
@@ -876,11 +869,6 @@ impl Seat {
             .flat_map(|(_, doors)| doors)
             .collect();
         link.doors_left_open_again(doors);
-        let refusals = std::mem::take(&mut held.refusals_sent)
-            .into_iter()
-            .flat_map(|(_, refusals)| refusals)
-            .collect();
-        link.system_reset_refusals_again(refusals);
     }
 
     /// Takes in what the runtime reports that the state frames carry as it comes:

@@ -2040,11 +2040,10 @@ fn published_frames(eventloop: &mut rumqttc::EventLoop, robot: Uuid) -> Vec<pb::
 }
 
 /// A system reset the robot refuses reaches the fleet on the next frame and on no
-/// frame after, and again on the first frame after the link was found down, as
-/// that frame may have been lost; from a reset it takes, every frame says the
-/// robot is ending for it.
+/// frame after, a drop of the link included; from a reset it takes, every frame
+/// says the robot is ending for it.
 #[test]
-fn a_refused_system_reset_is_carried_again_after_a_drop_and_a_taken_one_on_every_frame() {
+fn a_refused_system_reset_goes_out_once_and_a_taken_one_on_every_frame() {
     use probe_robot::runtime::RuntimeEvent;
     use probe_robot::system_reset::SystemResetRefusal;
     let (runtime, robot_id, process, seat, mut eventloop) = queued_robot(64);
@@ -2071,7 +2070,7 @@ fn a_refused_system_reset_is_carried_again_after_a_drop_and_a_taken_one_on_every
 
     seat.link_dropped(Instant::now());
     seat.report();
-    assert_eq!(refusals(&published()), refused, "again after the drop");
+    assert!(refusals(&published()).is_empty(), "nor after a drop");
 
     seat.feed
         .ending_for_system_reset
