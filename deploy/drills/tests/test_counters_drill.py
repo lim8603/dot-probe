@@ -15,7 +15,11 @@ the stack the robot runs under the robot instance id its serial names, and a
 fleet restart connects it by that id again. A started robot's store is read
 only once it holds the row its link coming up commits, past the stop's row.
 A call the Solution refuses for its token logs in again and is sent once more;
-a second refusal fails the run.
+a second refusal fails the run. A restore sent again to a controller it is not
+meant for passes only refused as for another controller, with no command of it
+and no restored row in that controller's store, and its request left unsettled.
+Each controller runs with the hardware value the drill names, and a hung one
+can be held and let go.
 """
 
 import hashlib
@@ -59,7 +63,7 @@ def counter(item, value):
 
 
 def body(seq, prev, robot=ROBOT, values=(("server_starts", 1.0),), parts=(), request_id="",
-         chain_id=""):
+         chain_id="", host_id=""):
     raw = field(1, 0, seq) + field(2, 2, prev) + field(3, 2, robot.encode()) + field(4, 0, 1)
     for item, value in values:
         raw += field(5, 2, counter(item, value))
@@ -73,6 +77,8 @@ def body(seq, prev, robot=ROBOT, values=(("server_starts", 1.0),), parts=(), req
         raw += field(7, 2, request_id.encode())
     if chain_id:
         raw += field(8, 2, chain_id.encode())
+    if host_id:
+        raw += field(9, 2, host_id.encode())
     return raw
 
 
@@ -110,6 +116,11 @@ class StoreChecker(unittest.TestCase):
         self.assertEqual(store.chain_problems(chain(3, ids=[a, "", a]), ROBOT), [])
         self.assertTrue(any("of chain" in p for p in store.chain_problems(chain(2, ids=[a, b]), ROBOT)))
         self.assertEqual(store.body_of(body(1, bytes(32), chain_id=a)).chain_id, a)
+
+    def test_a_body_reads_the_hardware_value_of_the_computer_that_wrote_it(self):
+        h = "d11a0000-0000-4000-8000-0000000000a1"
+        self.assertEqual(store.body_of(body(1, bytes(32), host_id=h)).host_id, h)
+        self.assertEqual(store.body_of(body(1, bytes(32))).host_id, "")
 
     def test_a_body_reads_its_values_parts_and_request_id(self):
         b = store.body_of(body(4, bytes(32), parts=(("brake", "B2", "engagements", 3.0),),
@@ -237,6 +248,65 @@ class Verdicts(unittest.TestCase):
         self.assertEqual(drill.judge_clone_refused(forked, refused, 3, 3), [])
         self.assertTrue(drill.judge_clone_refused({**forked, "restorable": True}, refused, 3, 3))
         self.assertTrue(drill.judge_clone_refused(forked, (200, {}), 3, 4))
+
+
+class Controllers(unittest.TestCase):
+    """D11: a restore whose answer was lost, sent again to other controllers."""
+
+    REQUEST = "5f0c0000-0000-4000-8000-000000000001"
+
+    def test_the_scene_starts_from_a_waiting_controller_whose_answer_was_lost(self):
+        waiting = {"chain": "mismatch", "restorable": True}
+        self.assertEqual(drill.judge_answer_lost(waiting, 504, {"error": "timed out"}), [])
+        self.assertEqual(drill.judge_answer_lost(waiting, 409, {"reason_code": "x"}), [])
+        self.assertTrue(drill.judge_answer_lost(waiting, 200, {}))
+        self.assertTrue(drill.judge_answer_lost({**waiting, "restorable": False}, 504, {}))
+
+    def test_another_controller_refuses_and_writes_nothing(self):
+        before = {"chain": [{"seq": 1, "kind": "report"}], "commands": []}
+        after = {"chain": [{"seq": 1, "kind": "report"}, {"seq": 2, "kind": "report"}],
+                 "commands": []}
+        refused = (409, {"reason_code": drill.WRONG_CONTROLLER, "error": "for another"})
+        self.assertEqual(drill.judge_wrong_controller(refused, before, after, self.REQUEST), [])
+        done = (200, {})
+        self.assertTrue(drill.judge_wrong_controller(done, before, after, self.REQUEST))
+        other = (409, {"reason_code": "robot_counters_not_restorable"})
+        self.assertTrue(drill.judge_wrong_controller(other, before, after, self.REQUEST))
+        carried = {**after, "commands": [{"request_id": self.REQUEST}]}
+        self.assertTrue(drill.judge_wrong_controller(refused, before, carried, self.REQUEST))
+        restored = {**after, "chain": [{"seq": 41, "kind": "restored"}]}
+        self.assertTrue(drill.judge_wrong_controller(refused, before, restored, self.REQUEST))
+
+    def test_only_the_target_settles_the_request(self):
+        self.assertEqual(drill.judge_unsettled([["sent", "t"]]), [])
+        self.assertTrue(drill.judge_unsettled([["refused", "t"]]))
+        self.assertTrue(drill.judge_unsettled([["sent", "f"]]))
+        self.assertTrue(drill.judge_unsettled([]))
+
+    def test_a_controller_announces_the_hardware_value_it_is_given(self):
+        base = {"PATH": "p", "PROBE_TLS_CA": "ca", "PROBE_HOST_ID": "from-the-shell"}
+        env = drill.robot_env(base, pathlib.Path("d"), drill.OTHER_HOST)
+        self.assertEqual(env["PROBE_HOST_ID"], drill.OTHER_HOST)
+        self.assertNotIn("PROBE_TLS_CA", env)
+        self.assertNotIn("PROBE_HOST_ID", drill.robot_env(base, pathlib.Path("d"), None),
+                         "none given = what the firmware gives")
+        self.assertEqual(drill.robot_env(base, pathlib.Path("d"), drill.NO_HOST)["PROBE_HOST_ID"],
+                         "none")
+
+    def test_a_held_process_lets_go_and_can_be_killed(self):
+        import subprocess
+        import time
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+        try:
+            drill.suspend(child.pid)
+            time.sleep(0.2)
+            self.assertIsNone(child.poll())
+            drill.suspend(child.pid, resume=True)
+            drill.suspend(child.pid)
+        finally:
+            child.kill()
+            child.wait(10)
+        self.assertIsNotNone(child.poll(), "a held process is killed as it stands")
 
 
 class StackRobot(unittest.TestCase):

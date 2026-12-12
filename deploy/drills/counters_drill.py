@@ -1,4 +1,4 @@
-"""The lifetime counters drill: a robot's counters through restarts, versions, a new fleet, a new site, a part replaced, a factory baseline, a replaced controller and a cloned disk, on a real robot server (ADR-091).
+"""The lifetime counters drill: a robot's counters through restarts, versions, a new fleet, a new site, a part replaced, a factory baseline, a replaced controller, a restore meant for another controller and a cloned disk, on a real robot server (ADR-091).
 
 robot-sim keeps no lifetime counters, so CONDUIT-01 runs as a robot server of its
 own on the stack's broker, its data folder under storages/counters-drill, and the
@@ -16,8 +16,11 @@ fleets every minute, so the drill stops and starts the robot to have it report.
   --run baseline   D7  the factory baseline
   --run retry      D8  a write's request id sent again, for it and for another write
   --run restore    D9  a controller replaced: an empty data folder, then a restore
+  --run controllers D11 a restore whose answer was lost, sent again to the controller
+                       that replaced its target: an empty one, a copy of the target's
+                       disk on another computer, and one on a computer reading none
   --run clone      D10 a disk cloned while the chain held reports only, restored onto
-  --run all            D1 and D3 - D10 in this order
+  --run all            D1, D3 - D9, D11 and D10 in this order
   --run reboot     D2  on the RT PC, no fleet: --phase before, a reboot, --phase after
 
 Runs D1 - D10 need the plaintext dev stack with the first robot outside robot-sim,
@@ -32,11 +35,18 @@ robot under it:
   python deploy/drills/counters_drill.py --run restart
 
 The runs share one data folder and go in the order above: restore goes on with
-the new controller's folder, and clone, last, starts a copy of the folder the
-restart run kept while the chain held reports only. A clone first would leave
-the Solution's chain forked, which a person settles, and the restore would find
-nothing restorable. versions needs a build from before part replacements
-(--old-server).
+the new controller's folder, controllers asks a restore of a controller waiting
+for one, and clone, last, starts a copy of the folder the restart run kept while
+the chain held reports only. A clone first would leave the Solution's chain
+forked, which a person settles, and the restore would find nothing restorable.
+versions needs a build from before part replacements (--old-server).
+
+The Solution sends a restore to the controller connected when the request is
+first made, with an identity of its own to go on under, and sends the same
+again on every retry of that request id: the drill only names the request id.
+The controllers of the controllers run all run on this PC, which every one of
+them would read the same hardware value of, so each is given its own in
+PROBE_HOST_ID.
 The reboot run is the RT PC's, without a stack (deploy/drills/counters_drill.py
 --run reboot --phase before|after --server <robot-serve> --data <folder>).
 
@@ -88,17 +98,63 @@ CONNECTED_S = 20
 WRITE_ANSWERED_WITHIN_S = 30
 VERIFIED = "verified"
 MISMATCH = "mismatch"
+# The hardware values the controllers run's controllers announce.
+Y_HOST = "d11a0000-0000-4000-8000-0000000000a1"
+Z_HOST = "d11a0000-0000-4000-8000-0000000000b2"
+OTHER_HOST = "d11a0000-0000-4000-8000-0000000000c3"
+# A value that is not a UUID reads as none: a computer whose firmware gives none.
+NO_HOST = "none"
+WRONG_CONTROLLER = "robot_counters_wrong_controller"
 
 
 def say(text: str) -> None:
     print(f"{time.strftime('%H:%M:%S')} {text}", flush=True)
 
 
+def robot_env(base: dict[str, str], data: Path, host_id: str | None) -> dict[str, str]:
+    """The environment CONDUIT-01 runs in on the stack: its id, the broker, its data
+    folder and, when `host_id` is given, the hardware value it announces in place
+    of the one it reads (none given = what this PC's firmware gives)."""
+    env = {k: v for k, v in base.items() if not k.startswith("PROBE_TLS_") and k != "PROBE_HOST_ID"}
+    env.update({
+        "ROBOT_ID": C1_ID,
+        "CONDUIT_BROKER_HOST": "127.0.0.1",
+        "CONDUIT_BROKER_PORT": "1883",
+        "ROBOT_DATA_DIR": str(data),
+        "ROBOT_PEER_ADDR": "127.0.0.1:0",
+        "RUST_LOG": "info",
+    })
+    if host_id is not None:
+        env["PROBE_HOST_ID"] = host_id
+    return env
+
+
+def suspend(pid: int, resume: bool = False) -> None:
+    """Stops the process `pid` where it stands, or lets it go on: it answers
+    nothing meanwhile, as a controller that hangs."""
+    if os.name != "nt":
+        os.kill(pid, signal.SIGCONT if resume else signal.SIGSTOP)
+        return
+    import ctypes
+    process_suspend_resume = 0x0800
+    kernel32, ntdll = ctypes.windll.kernel32, ctypes.windll.ntdll
+    handle = kernel32.OpenProcess(process_suspend_resume, False, pid)
+    if not handle:
+        sys.exit(f"FAIL: cannot open process {pid} to suspend it")
+    try:
+        status = (ntdll.NtResumeProcess if resume else ntdll.NtSuspendProcess)(handle)
+    finally:
+        kernel32.CloseHandle(handle)
+    if status != 0:
+        sys.exit(f"FAIL: suspending process {pid} answered {status:#x}")
+
+
 class Robot:
     """CONDUIT-01 as a robot server of its own on the stack's broker."""
 
-    def __init__(self, data: Path, server: Path = ROBOT_SERVER, logs: Path = SCRATCH):
-        self.data, self.server, self.logs = data, server, logs
+    def __init__(self, data: Path, server: Path = ROBOT_SERVER, logs: Path = SCRATCH,
+                 host_id: str | None = None):
+        self.data, self.server, self.logs, self.host_id = data, server, logs, host_id
         self.process: subprocess.Popen | None = None
         self.boots = 0
 
@@ -108,15 +164,7 @@ class Robot:
         if fresh:
             shutil.rmtree(self.data, ignore_errors=True)
         self.data.mkdir(parents=True, exist_ok=True)
-        env = {k: v for k, v in os.environ.items() if not k.startswith("PROBE_TLS_")}
-        env.update({
-            "ROBOT_ID": C1_ID,
-            "CONDUIT_BROKER_HOST": "127.0.0.1",
-            "CONDUIT_BROKER_PORT": "1883",
-            "ROBOT_DATA_DIR": str(self.data),
-            "ROBOT_PEER_ADDR": "127.0.0.1:0",
-            "RUST_LOG": "info",
-        })
+        env = robot_env(dict(os.environ), self.data, self.host_id)
         self.boots += 1
         self.logs.mkdir(parents=True, exist_ok=True)
         log = open(self.logs / f"robot-boot-{self.boots}.log", "w", encoding="utf-8")
@@ -149,6 +197,11 @@ class Robot:
         if self.process is not None and self.process.poll() is None:
             self.process.kill()
             self.process.wait()
+
+    def pause(self) -> None:
+        """Holds it where it stands: its link stays up, and it answers nothing."""
+        if self.process is not None and self.process.poll() is None:
+            suspend(self.process.pid)
 
 
 def sql(db: tuple[str, str], query: str) -> list[list[str]]:
@@ -424,6 +477,44 @@ def judge_restored(waiting: dict, status: int, store_after: dict, copy: dict, fr
     return failed
 
 
+def judge_answer_lost(waiting: dict, status: int, answer: object) -> list[str]:
+    """The scene's start: the Solution read the new controller as waiting for a
+    restore, and the restore asked of it while it hung got no answer."""
+    failed = []
+    if not waiting.get("restorable"):
+        failed.append("the Solution did not read the new controller as waiting for a restore: "
+                      f"{waiting.get('chain')} {waiting.get('mismatch_reason')}")
+    if status == 200:
+        failed.append(f"the restore asked of the hung controller was answered: {answer}")
+    return failed
+
+
+def judge_wrong_controller(retry: tuple[int, object], before: dict, after: dict,
+                           request_id: str) -> list[str]:
+    """A restore sent again to a controller it is not meant for: refused as for
+    another controller, and the controller's store holds no command of it and no
+    restored row."""
+    status, answer = retry
+    code = answer.get("reason_code") if isinstance(answer, dict) else None
+    failed = [] if (status, code) == (409, WRONG_CONTROLLER) else \
+        [f"the restore sent again answered {status} {answer}, not {WRONG_CONTROLLER}"]
+    if any(c["request_id"] == request_id for c in after.get("commands", [])):
+        failed.append(f"the controller carried request {request_id} out")
+    restored = [r["seq"] for r in after.get("chain", []) if r["kind"] == "restored"]
+    if restored != [r["seq"] for r in before.get("chain", []) if r["kind"] == "restored"]:
+        failed.append(f"the controller's chain took restored rows {restored}")
+    return failed
+
+
+def judge_unsettled(record: list[list[str]]) -> list[str]:
+    """The request's record after controllers it was not meant for refused it: still
+    sent, a refusal seen. Only its target settles it."""
+    if record != [["sent", "t"]]:
+        return [f"the Solution's record of the request is {record}, not sent with a "
+                "wrong controller seen"]
+    return []
+
+
 def judge_clone_refused(v: dict, restore: tuple[int, object], rows_before: int, rows_after: int) -> list[str]:
     """A cloned disk: the Solution reads the chain forked, not restorable, and the
     robot refuses a restore onto it, writing nothing."""
@@ -600,8 +691,8 @@ def run_retry(robot: Robot, token: Credential, admin: Credential, developer: Cre
 def run_clone(robot: Robot, token: Credential, admin: Credential) -> list[str]:
     """D10, last: the robot stops and a disk cloned from it while its chain held
     reports only starts in its place. Its rows fork from the Solution's chain, and
-    a restore asked onto it carries the Solution's row 1, which the clone holds:
-    the robot refuses it."""
+    a restore asked onto it is refused: the Solution reads no controller waiting
+    for one, or the robot finds it holds the chain the copy is of."""
     robot.stop()
     clone = SCRATCH / "data-clone"
     shutil.rmtree(clone, ignore_errors=True)
@@ -652,6 +743,62 @@ def run_restore(robot: Robot, token: Credential, admin: Credential) -> list[str]
     fresh.stop()
     robot.data = fresh.data
     return failed + judge_chain(next_s, next_v)
+
+
+def run_controllers(robot: Robot, token: Credential, admin: Credential) -> list[str]:
+    """D11: a restore reaches only the controller it is meant for.
+
+    Controller Y replaces the robot's and waits for a restore. The restore is asked
+    while Y hangs, so its answer is lost, and Y loses its power still hung: it never
+    carried the restore out, and the Solution does not know that. Then the same
+    request is sent again to each controller that replaces Y: an empty one, a copy
+    of Y's disk on another computer, and a copy on a computer reading no hardware
+    value. The Solution sends what it recorded for Y; each refuses it as meant for
+    another controller and writes nothing, and the request stays unsettled.
+    """
+    run = "controllers"
+    robot.stop()
+    y = Robot(SCRATCH / "data-y", robot.server, SCRATCH / run / "y", host_id=Y_HOST)
+    y.start(fresh=True)
+    time.sleep(COMMITTED_S)
+    y.stop()
+    y_disk = SCRATCH / "data-y-disk"
+    shutil.rmtree(y_disk, ignore_errors=True)
+    shutil.copytree(y.data, y_disk)
+    y.on_link()
+    waiting = wait_view(token, lambda v: bool(v.get("restorable")))
+    keep(run, "waiting", waiting)
+    request_id = str(uuid4())
+    y.pause()
+    try:
+        lost = call("POST", f"/robot-instances/{C1_ID}/counters/restore", admin,
+                    {"request_id": request_id})
+    finally:
+        y.kill()
+    keep(run, "lost", {"status": lost[0], "answer": lost[1], "request_id": request_id})
+    failed = judge_answer_lost(waiting, *lost)
+    after_y = [
+        ("empty", SCRATCH / "data-z", Z_HOST),
+        ("disk-copy", SCRATCH / "data-z-copy", OTHER_HOST),
+        ("disk-copy-no-host", SCRATCH / "data-z-copy-no-host", NO_HOST),
+    ]
+    for name, data, host in after_y:
+        shutil.rmtree(data, ignore_errors=True)
+        if name != "empty":
+            shutil.copytree(y_disk, data)
+        z = Robot(data, robot.server, SCRATCH / run / name, host_id=host)
+        z.on_link()
+        before = store(z.data)
+        retry = call("POST", f"/robot-instances/{C1_ID}/counters/restore", admin,
+                     {"request_id": request_id})
+        after = store(z.data)
+        z.stop()
+        keep(run, name, {"status": retry[0], "answer": retry[1], "before": before, "after": after})
+        failed += [f"{name}: {f}" for f in judge_wrong_controller(retry, before, after, request_id)]
+    record = sql(SOLUTION_DB, "SELECT outcome, wrong_controller_at IS NOT NULL "
+                              f"FROM robot_counter_restores WHERE request_id = '{request_id}'")
+    keep(run, "record", record)
+    return failed + judge_unsettled(record)
 
 
 def run_reboot(phase: str, server: Path, data: Path) -> list[str]:
@@ -711,7 +858,8 @@ def wait_ledger_copy(within: float = TAKEN_IN_S) -> list[list[str]]:
     return []
 
 
-RUNS = ["restart", "versions", "promotion", "move", "replace", "baseline", "retry", "restore", "clone"]
+RUNS = ["restart", "versions", "promotion", "move", "replace", "baseline", "retry", "restore",
+        "controllers", "clone"]
 
 
 def main() -> int:
@@ -752,6 +900,7 @@ def main() -> int:
                     "baseline": lambda: run_baseline(robot, token, admin, developer),
                     "retry": lambda: run_retry(robot, token, admin, developer),
                     "restore": lambda: run_restore(robot, token, admin),
+                    "controllers": lambda: run_controllers(robot, token, admin),
                     "clone": lambda: run_clone(robot, token, admin),
                 }[run]
                 found = [f"{run}: {f}" for f in scene()]
