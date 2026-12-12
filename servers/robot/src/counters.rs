@@ -323,7 +323,16 @@ impl RestoreCopy {
                 body.robot_id
             ));
         }
-        let mut from = RestoredFrom::new(self.seq, hash);
+        if self.continue_chain_id.is_empty() {
+            return Err("the restore names no chain identity to go on with".into());
+        }
+        let go_on = uuid::Uuid::parse_str(&self.continue_chain_id).map_err(|e| {
+            format!(
+                "the chain identity to go on with `{}` is not a UUID: {e}",
+                self.continue_chain_id
+            )
+        })?;
+        let mut from = RestoredFrom::new(self.seq, hash, *go_on.as_bytes());
         if let Some(first) = &self.first_hash {
             let first: [u8; 32] = first
                 .as_slice()
@@ -334,16 +343,6 @@ impl RestoreCopy {
         if let Some(id) = copy_chain_id(&self.copy_chain_id, &body.chain_id)? {
             from = from.chain_id(id);
         }
-        if self.continue_chain_id.is_empty() {
-            return Err("the restore names no chain identity to go on with".into());
-        }
-        let go_on = uuid::Uuid::parse_str(&self.continue_chain_id).map_err(|e| {
-            format!(
-                "the chain identity to go on with `{}` is not a UUID: {e}",
-                self.continue_chain_id
-            )
-        })?;
-        from = from.continue_chain_id(*go_on.as_bytes());
         let values = |values: &[pb::CounterValue]| {
             values
                 .iter()
@@ -2393,7 +2392,7 @@ mod tests {
         copy.copy_chain_id = named.to_string();
         let (_, from) = copy.read(robot).unwrap();
         assert_eq!(from.chain_id, Some(*named.as_bytes()));
-        assert_eq!(from.continue_chain_id, Some(*GO_ON.as_bytes()));
+        assert_eq!(from.continue_chain_id, *GO_ON.as_bytes());
         copy.copy_chain_id = String::new();
         assert_eq!(copy.read(robot).unwrap().1.chain_id, None);
         for wrong in ["", "not a uuid"] {

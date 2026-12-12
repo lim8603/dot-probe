@@ -437,10 +437,7 @@ impl SqliteStore {
             let link = ChainLink {
                 seq: from.seq + 1,
                 prev_hash: from.hash,
-                chain_id: from
-                    .continue_chain_id
-                    .or(from.chain_id)
-                    .unwrap_or_else(new_chain_id),
+                chain_id: from.continue_chain_id,
             };
             tx.execute(
                 "INSERT INTO chain_before_restore \

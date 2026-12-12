@@ -252,20 +252,20 @@ pub struct RestoredFrom {
     pub chain_id: Option<[u8; 16]>,
     /// The identity the restored row and the rows after it carry, picked by the
     /// one who asked for the restore, so a row of it is a row of this restore.
-    /// `None` = that chain's (`chain_id`), else a new one, never the store's own,
-    /// whose rows were seen as another chain's.
-    pub continue_chain_id: Option<[u8; 16]>,
+    pub continue_chain_id: [u8; 16],
 }
 
 impl RestoredFrom {
+    /// The copy's row `seq` of hash `hash`, the chain going on as
+    /// `continue_chain_id` after it.
     #[must_use]
-    pub fn new(seq: u64, hash: [u8; 32]) -> Self {
+    pub fn new(seq: u64, hash: [u8; 32], continue_chain_id: [u8; 16]) -> Self {
         Self {
             seq,
             hash,
             first_hash: None,
             chain_id: None,
-            continue_chain_id: None,
+            continue_chain_id,
         }
     }
 
@@ -273,13 +273,6 @@ impl RestoredFrom {
     #[must_use]
     pub fn chain_id(mut self, id: [u8; 16]) -> Self {
         self.chain_id = Some(id);
-        self
-    }
-
-    /// The identity the chain goes on with after the restore.
-    #[must_use]
-    pub fn continue_chain_id(mut self, id: [u8; 16]) -> Self {
-        self.continue_chain_id = Some(id);
         self
     }
 
