@@ -13,6 +13,7 @@ import { fs } from '../../theme/tokens';
 import { usePermission } from '../auth/usePermission';
 import { counterAmount, groupCounters, partHeading } from './counterFormat';
 import { BaselineDialog, PartReplacementDialog, RestoreDialog } from './CountersWriteDialogs';
+import { missingAmount, restoreFacts, type OverlapMissing } from './restoreFacts';
 
 type Counters = components['schemas']['RobotCountersView'];
 type CounterValue = components['schemas']['CounterValue'];
@@ -50,18 +51,58 @@ function Block({ title, rows }: { title: string; rows: CounterValue[] }) {
   );
 }
 
-/** Whether the rows this copy was built from hang together; words and a shape, never colour alone. */
+/**
+ * What each counter lost when a restore went ahead before the earlier one's result was known: an
+ * exact amount, a floor, or one that cannot be confirmed.
+ */
+function Missing({ missing }: { missing: OverlapMissing[] }) {
+  const { t, i18n } = useTranslation('solution');
+  const words = (m: OverlapMissing) => {
+    const amount = missingAmount(m, i18n.language);
+    if (amount.key === 'unknown') return t('robots.instances.counters.chain.missingUnknown');
+    const value = t(`robots.instances.counters.amount.${amount.amount.key}`, { ...amount.amount.values, defaultValue: '' });
+    return amount.key === 'atLeast' ? t('robots.instances.counters.chain.missingAtLeast', { amount: value }) : value;
+  };
+  return (
+    <Box data-testid="counters-overlap-missing" sx={{ mt: 1 }}>
+      <Typography variant="body2" sx={{ fontWeight: 700 }}>
+        {t('robots.instances.counters.chain.overlapMissing')}
+      </Typography>
+      <Box sx={{ display: 'grid', gridTemplateColumns: 'auto auto', columnGap: 2, justifyContent: 'start' }}>
+        {missing.map((m) => {
+          const name = t(`robots.instances.counters.item.${m.item}`, { defaultValue: m.item });
+          return (
+            <Box key={`${m.part ?? ''}:${m.item}`} sx={{ display: 'contents' }} data-testid={`counters-missing-${m.item}`}>
+              <Typography variant="body2">{m.part ? `${m.part} · ${name}` : name}</Typography>
+              <Typography variant="body2">{words(m)}</Typography>
+            </Box>
+          );
+        })}
+      </Box>
+    </Box>
+  );
+}
+
+/**
+ * Whether the rows this copy was built from hang together; words and a shape, never colour alone.
+ * A record that waits for a restore which cannot go just now says why.
+ */
 function Chain({ counters }: { counters: Counters }) {
   const { t } = useTranslation('solution');
   if (counters.chain === 'mismatch') {
     const code = counters.mismatch_reason ?? '';
+    const facts = restoreFacts(counters);
     return (
       <Alert severity="warning" data-testid="counters-mismatch" sx={{ mb: 2 }}>
-        {counters.restorable
+        {counters.restorable || facts.blocked
           ? t('robots.instances.counters.chain.restorable')
           : t('robots.instances.counters.chain.mismatch', {
               reason: t(`robots.instances.counters.chain.reason.${code}`, { defaultValue: code }),
             })}
+        {facts.blocked && (
+          <Box data-testid="counters-restore-blocked">{t(`robots.instances.counters.write.restoreBlocked.${facts.blocked}`)}</Box>
+        )}
+        {facts.missing.length > 0 && <Missing missing={facts.missing} />}
       </Alert>
     );
   }
@@ -89,7 +130,8 @@ function Chain({ counters }: { counters: Counters }) {
  *
  * Restoring is open only while the robot waits for it (`restorable`): a new controller that started
  * its record over. A replacement or a baseline recorded first ends that wait, so their windows say
- * so while it lasts.
+ * so while it lasts. A robot that waits but cannot be restored just now (not connected, or software
+ * that does not know a restore aimed at its controller) still shows the wait, with the reason.
  */
 export default function RobotCountersDialog({
   robot,
@@ -124,6 +166,7 @@ export default function RobotCountersDialog({
   }, [robot.id, attempt]);
 
   const reported = typeof counters?.reported === 'object' ? counters.reported : null;
+  const facts = counters ? restoreFacts(counters) : null;
   const title = t('robots.instances.counters.title', { serial: robot.serial_number });
 
   return (
@@ -183,7 +226,15 @@ export default function RobotCountersDialog({
           </Button>
         )}
         {reported && canRestore && counters && (
-          <Tooltip title={counters.restorable ? '' : t('robots.instances.counters.write.restoreUnavailable')}>
+          <Tooltip
+            title={
+              counters.restorable
+                ? ''
+                : facts?.blocked
+                  ? t(`robots.instances.counters.write.restoreBlocked.${facts.blocked}`)
+                  : t('robots.instances.counters.write.restoreUnavailable')
+            }
+          >
             <span>
               <Button
                 variant="outlined"
@@ -235,6 +286,7 @@ export default function RobotCountersDialog({
       {writing === 'restore' && (
         <RestoreDialog
           robotId={robot.id}
+          previousUnknown={facts?.previousUnknown ?? false}
           // Read again on closing: a restore left for a person to check is told by the counters.
           onClose={() => {
             setWriting(null);

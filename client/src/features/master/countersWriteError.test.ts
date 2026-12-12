@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import i18n from '../../i18n';
 import { ApiError } from '../../api/types';
-import { countersWriteError, isAppliedNeedsCheck, isOutcomeUnknown } from './countersWriteError';
+import { countersWriteError, isAppliedNeedsCheck, isOutcomeUnknown, isRequestEnded } from './countersWriteError';
 
 const t = i18n.getFixedT('ko', 'solution');
 
@@ -42,6 +42,9 @@ describe('isOutcomeUnknown', () => {
     expect(isOutcomeUnknown(conflict('robot_counters_no_fleet'))).toBe(false);
     expect(isOutcomeUnknown(conflict('robot_counters_no_copy'))).toBe(false);
     expect(isOutcomeUnknown(conflict('robot_counters_no_first_row'))).toBe(false);
+    expect(isOutcomeUnknown(conflict('robot_counters_restore_target_unsupported'))).toBe(false);
+    expect(isOutcomeUnknown(conflict('robot_counters_request_outdated'))).toBe(false);
+    expect(isOutcomeUnknown(conflict('robot_counters_wrong_controller'))).toBe(false);
     expect(isOutcomeUnknown(new ApiError(422, 'unknown part: wheel'))).toBe(false);
     expect(isOutcomeUnknown(new ApiError(403, 'forbidden'))).toBe(false);
   });
@@ -57,10 +60,54 @@ describe('isAppliedNeedsCheck', () => {
     expect(countersWriteError(t, stale)).toContain('누적 기록을 확인하세요');
   });
 
+  it('marks a write whose row the record refused as done, for a person to check, with the reason', () => {
+    const refused = new ApiError(409, 'row refused', {
+      reason_code: 'robot_counters_row_refused',
+      reason_params: { reason: 'prev_hash' },
+      retry_after_secs: 0,
+    });
+    expect(isAppliedNeedsCheck(refused)).toBe(true);
+    expect(isOutcomeUnknown(refused)).toBe(false);
+    expect(isRequestEnded(refused)).toBe(false);
+    expect(countersWriteError(t, refused)).toBe(
+      '로봇은 기록했지만, 그 기록이 서버의 누적 기록에 이어지지 않았습니다. 다시 보내도 같습니다. 누적 기록을 확인하세요. ' +
+        '사유: 앞 기록과 이어지지 않습니다.',
+    );
+  });
+
+  it('reads a reason this console does not know as the server named it', () => {
+    const refused = new ApiError(409, 'row refused', {
+      reason_code: 'robot_counters_row_refused',
+      reason_params: { reason: 'something_new' },
+    });
+    expect(countersWriteError(t, refused)).toContain('사유: something_new.');
+  });
+
   it('is nothing else', () => {
     expect(isAppliedNeedsCheck(new ApiError(409, 'x', { reason_code: 'robot_counters_failed' }))).toBe(false);
+    expect(isAppliedNeedsCheck(new ApiError(409, 'x', { reason_code: 'robot_counters_wrong_controller' }))).toBe(false);
     expect(isAppliedNeedsCheck(new ApiError(422, 'robot_counters_copy_stale'))).toBe(false);
     expect(isAppliedNeedsCheck(new TypeError('Failed to fetch'))).toBe(false);
+  });
+});
+
+describe('isRequestEnded', () => {
+  const conflict = (code: string) => new ApiError(409, code, { reason_code: code, retry_after_secs: 0 });
+
+  it('ends a request made the old way, and one the answering controller refused as not its own', () => {
+    expect(isRequestEnded(conflict('robot_counters_request_outdated'))).toBe(true);
+    expect(isRequestEnded(conflict('robot_counters_wrong_controller'))).toBe(true);
+    expect(countersWriteError(t, conflict('robot_counters_wrong_controller'))).toBe(
+      '응답한 제어기가 이 복구의 대상이 아니어서 적용하지 않았습니다. 지금 연결된 제어기로 새 요청을 보내세요.',
+    );
+  });
+
+  it('leaves every other answer to the request it was', () => {
+    expect(isRequestEnded(conflict('robot_counters_not_connected'))).toBe(false);
+    expect(isRequestEnded(conflict('robot_counters_restore_target_unsupported'))).toBe(false);
+    expect(isRequestEnded(conflict('robot_counters_copy_stale'))).toBe(false);
+    expect(isRequestEnded(new ApiError(422, 'robot_counters_request_outdated'))).toBe(false);
+    expect(isRequestEnded(new TypeError('Failed to fetch'))).toBe(false);
   });
 });
 
@@ -68,16 +115,22 @@ describe('isAppliedNeedsCheck', () => {
 describe('counters words', () => {
   const reasons = [
     'hash', 'body_unreadable', 'seq_differs', 'robot_differs', 'prev_hash', 'chain_restarted',
-    'decreased', 'value_invalid', 'part_changed', 'forked', 'copy_stale',
+    'decreased', 'value_invalid', 'part_changed', 'forked', 'copy_stale', 'restores_overlapped',
   ];
   const refusals = [
     'not_connected', 'unsupported', 'failed', 'no_fleet', 'answer_mismatch', 'no_copy', 'no_first_row', 'copy_stale',
+    'row_refused', 'request_outdated', 'wrong_controller', 'restore_target_unsupported',
+  ];
+  const restore = [
+    'write.restoreBlocked.not_connected', 'write.restoreBlocked.needs_update', 'write.previousRestoreUnknown',
+    'write.refusalReason', 'chain.overlapMissing', 'chain.missingAtLeast', 'chain.missingUnknown',
   ];
   for (const lng of ['ko', 'en', 'zh']) {
     it(`${lng} words every mismatch reason and write refusal`, () => {
       const missing = [
         ...reasons.map((r) => `robots.instances.counters.chain.reason.${r}`),
         ...refusals.map((r) => `robots.instances.counters.write.refusal.robot_counters_${r}`),
+        ...restore.map((k) => `robots.instances.counters.${k}`),
       ].filter((key) => !i18n.exists(key, { lng, ns: 'solution' }));
       expect(missing).toEqual([]);
     });
