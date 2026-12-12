@@ -180,6 +180,50 @@ fn a_failed_check_ends_the_charge_once_its_alarm_shows() {
     }
 }
 
+/// A failed check ends the charge at once, whether or not its alarm shows yet where
+/// the fleet link reads alarms: the stay set at the failure keeps the robot on the
+/// charger, and the alarm stands as it comes.
+#[test]
+fn a_failed_check_ends_the_charge_at_once_and_the_stay_keeps_the_robot_on_the_charger() {
+    for steering in [false, true] {
+        let (mut robot, step, link) = at_charger();
+        robot.failure_shows_after = None;
+        if steering {
+            robot.steer_answer = Some((REVERSED, 200));
+        } else {
+            robot.charge_aux = Aux::Disagrees;
+        }
+        let run = charge(&mut robot, &step, &link, |_, work, _| {
+            if steering {
+                work.check_steering_after_charge(STEER_LIMIT_MS);
+            } else {
+                work.check_contactor_after_charge();
+            }
+        });
+        assert_eq!(run.result, Ok(()), "steering {steering}");
+        assert_eq!(run.work.stopped(), None, "over, not stopped");
+        let failed = if steering {
+            let (at, found) = robot.steer_checks[0];
+            assert_eq!(found, REVERSED);
+            at
+        } else {
+            assert_eq!(robot.contactor_checks, [ContactorCheck::Failed]);
+            robot.contactor_failed_ms.unwrap()
+        };
+        assert!(
+            robot.ended_ms - failed <= CYCLE_MS,
+            "steering {steering}: ended {} ms after the failure",
+            robot.ended_ms - failed
+        );
+        assert_eq!(
+            robot.legs.len(),
+            1,
+            "steering {steering}: in only, it stays"
+        );
+        assert!(!robot.charge_closed);
+    }
+}
+
 /// An auxiliary contact that comes to agree only after the check's time fails the
 /// check all the same: a contactor that slow is a fault, whatever it reports later.
 #[test]
