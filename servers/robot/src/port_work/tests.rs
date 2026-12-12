@@ -1027,25 +1027,23 @@ fn a_cancel_goes_ahead_of_the_hold_and_lets_it_be_asked_for_again() {
     assert_eq!(sent(false, true, &mut held), ["HoldForWork(true)"]);
 }
 
-/// A path not taken up in time may still wait in the command queue: failing it
-/// stops it too, so it never starts once the work has given up on it.
+/// A path the runtime takes up late, as on a loaded host, is waited for: load
+/// makes the work slow, never failed. The runtime refuses a path it will not
+/// drive with an event of its own.
 #[test]
-fn a_path_not_taken_up_in_time_never_starts_late() {
+fn a_path_taken_up_late_is_waited_for_and_the_work_goes_on() {
     let [transfer, _, _] = seeded_bodies();
     let spec = port(transfer, true);
     let mut robot = SimRobot::new(&spec, false);
     robot.queue_ms = super::DRIVE_TAKE_UP_MS + 500;
-    // A path that started late would still be under way at the end.
-    robot.path_cycles = u32::MAX;
 
     let (result, _) = robot.run(&step(&spec, TransferDirection::Receive, 0));
 
-    assert_eq!(result.unwrap_err().cause, Some(HandshakeCause::RobotAction));
-    robot.settle();
+    assert!(result.is_ok(), "{result:?}");
     assert!(
-        robot.path.is_none() && robot.duty.task.is_none(),
-        "no path of the work runs: {:?}",
-        robot.path
+        robot.ended_ms > super::DRIVE_TAKE_UP_MS,
+        "ended at {} ms",
+        robot.ended_ms
     );
 }
 
