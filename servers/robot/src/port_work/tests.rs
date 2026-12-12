@@ -102,7 +102,7 @@ enum Aux {
     /// It says nothing.
     Silent,
     /// The whole bank falls silent as the contactor is asked open: its last report,
-    /// the contactor closed, stands until the safety loop finds it silent.
+    /// the contactor closed, stands.
     BankFallsSilent,
 }
 
@@ -408,16 +408,6 @@ impl SimRobot {
         }
     }
 
-    /// Whether the safety loop has found the contactor bank silent at `now`: some
-    /// cycles after it has said nothing for the time it may, as its alarm reaches
-    /// the work through the control loop and the bridge.
-    fn contactor_silent(&self, now: u64) -> bool {
-        matches!(self.charge_aux, Aux::BankFallsSilent)
-            && self.charge_opened_at.is_some_and(|at| {
-                now.saturating_sub(at) >= super::CONTACTOR_SILENT_MS + 3 * CYCLE_MS
-            })
-    }
-
     /// What a payload sensor reads of the port at `now`, if the robot has one there.
     fn layer(&self, fitted: bool, now: u64) -> Layer {
         if !fitted {
@@ -474,7 +464,6 @@ impl SimRobot {
             lift_mm: self.lift.map(|lift| lift.mm),
             charge_contactor: Some(self.charge_closed),
             charge_open: self.charge_open(now),
-            contactor_silent: self.contactor_silent(now),
             check_failure_shown: self
                 .failure_shows_after
                 .is_some_and(|after| self.contactor_failed_ms.is_some_and(|at| now >= at + after)),
@@ -1122,7 +1111,6 @@ fn without_a_tolerance_a_dropped_dock_path_is_no_completion_wherever_the_robot_r
             lift_mm: None,
             charge_contactor: None,
             charge_open: None,
-            contactor_silent: false,
             check_failure_shown: false,
             steer_failure_shown: false,
             stops_charge: None,

@@ -186,7 +186,7 @@ fn a_failed_check_ends_the_charge_once_its_alarm_shows() {
 fn a_charge_contactor_seen_open_too_late_fails_the_check() {
     let (mut robot, step, link) = at_charger();
     robot.charge_aux = Aux::Agrees {
-        after_ms: CONTACTOR_CHECK_MS + super::super::CONTACTOR_SILENT_MS / 2,
+        after_ms: CONTACTOR_CHECK_MS + 5 * CYCLE_MS,
     };
     let run = charge(&mut robot, &step, &link, |_, work, _| {
         work.check_contactor_after_charge();
@@ -236,21 +236,6 @@ fn a_protocol_without_an_undocking_waits_for_the_check_to_end() {
         robot.ended_ms > robot.contactor_checked_ms,
         "ended after the check"
     );
-}
-
-/// A bank that falls silent as the contactor opens leaves its last report, the
-/// contactor closed, standing: the check waits for the bank to be found silent and
-/// is unconfirmed, and the robot drives out.
-#[test]
-fn a_contactor_bank_fallen_silent_leaves_the_check_unconfirmed() {
-    let (mut robot, step, link) = at_charger();
-    robot.charge_aux = Aux::BankFallsSilent;
-    let run = charge(&mut robot, &step, &link, |_, work, _| {
-        work.check_contactor_after_charge();
-    });
-    assert_eq!(run.result, Ok(()));
-    assert_eq!(robot.contactor_checks, [ContactorCheck::Unconfirmed]);
-    assert_eq!(robot.legs.len(), 2, "in and out");
 }
 
 /// A bank that falls silent as the contactor opens leaves its last report, the
@@ -754,9 +739,9 @@ fn the_check_after_a_charge_shows_from_the_opening_until_it_finds() {
     assert_eq!(last.steps()[0].code, None);
 }
 
-/// A contactor not seen open runs on past the check's time while the bank may still
-/// be found silent, and fails with its alarm named; one whose contact says nothing
-/// is unconfirmed with its warning named.
+/// A contactor not seen open runs against the check's time, never longer, and fails
+/// with its alarm named; one whose contact says nothing is unconfirmed with its
+/// warning named.
 #[test]
 fn the_check_after_a_charge_names_the_alarm_it_ends_on() {
     use probe_robot::StepState;
@@ -777,8 +762,8 @@ fn the_check_after_a_charge_names_the_alarm_it_ends_on() {
         .max();
     assert_eq!(
         longest,
-        u32::try_from(CONTACTOR_CHECK_MS + super::super::CONTACTOR_SILENT_MS).ok(),
-        "waits for the bank to be found silent"
+        u32::try_from(CONTACTOR_CHECK_MS).ok(),
+        "runs against the check's time"
     );
     let (_, last) = robot.shown_checks.last().copied().unwrap();
     assert_eq!(
