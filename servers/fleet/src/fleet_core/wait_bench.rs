@@ -529,6 +529,8 @@ fn on_its_route(
             drive: None,
             hardware: None,
             software_features: Vec::new(),
+            counters_chain_id: String::new(),
+            host_id: String::new(),
         });
         core.releases.insert(
             *id,

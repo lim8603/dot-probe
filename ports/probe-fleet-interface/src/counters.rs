@@ -54,6 +54,25 @@ pub struct RobotCounters {
     pub hash: Vec<u8>,
 }
 
+/// The controller a command that writes is for: the chain its counters store
+/// goes on and its computer's hardware value, as its announcement names them
+/// ([`RobotAnnounce`](crate::RobotAnnounce)).
+///
+/// A robot carries such a command out only when both match its own, an empty
+/// value compared as a value; else it answers [`CountersAnswer::WrongController`]
+/// and writes nothing. A disk copied to another computer keeps the chain but not
+/// the hardware value, so it does not take a command meant for the computer it
+/// was copied from. See ADR-091.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CountersTarget {
+    /// The chain the controller's store goes on, lowercase and hyphenated. Never
+    /// empty: a command naming no chain is refused.
+    pub chain_id: String,
+    /// The controller's hardware value, lowercase and hyphenated; empty when it
+    /// reads none.
+    pub host_id: String,
+}
+
 /// A command on a robot's lifetime counters. The robot keeps the counters, so
 /// what the fleet or the Solution needs of them beyond the newest row it asks
 /// the robot for. See ADR-091.
@@ -72,23 +91,32 @@ pub enum CountersCommand {
     /// retries, so an answer lost on the way does not replace the part twice.
     ReplacePart {
         request_id: String,
+        target: CountersTarget,
         name: String,
         serial: Option<String>,
     },
     /// The values at this moment become the baseline, the factory's "since
     /// delivery". Carried out once per `request_id`, as [`Self::ReplacePart`] is.
-    SetBaseline { request_id: String },
-    /// The robot's counters as kept elsewhere before this controller: `head` is
-    /// the last row the Solution holds of the robot's chain before it, and
-    /// `first_hash` that chain's row 1 hash when held, `chain_id` that chain's
-    /// identity when the asker knows it (empty when not). A store whose own chain
-    /// is only its own start adds the copy to what it counted and goes on from
-    /// `head`. Carried out once per `request_id`, as [`Self::ReplacePart`] is.
+    SetBaseline {
+        request_id: String,
+        target: CountersTarget,
+    },
+    /// The robot's counters as kept elsewhere before this controller, given to
+    /// the controller `target` names: `head` is the last row the Solution holds
+    /// of the robot's chain before it, `first_hash` that chain's row 1 hash when
+    /// held, and `copy_chain_id` that chain's identity when the asker knows it
+    /// (empty when not). A store whose own chain is only its own start adds the
+    /// copy to what it counted and goes on from `head`, its rows from then on
+    /// carrying `continue_chain_id`, which the asker picks for this request: a
+    /// row of that identity is a row of this restore. Carried out once per
+    /// `request_id`, as [`Self::ReplacePart`] is.
     Restore {
         request_id: String,
+        target: CountersTarget,
         head: RobotCounters,
         first_hash: Option<Vec<u8>>,
-        chain_id: String,
+        copy_chain_id: String,
+        continue_chain_id: String,
     },
 }
 
@@ -100,8 +128,20 @@ impl CountersCommand {
         match self {
             Self::ChainAfter { .. } => None,
             Self::ReplacePart { request_id, .. }
-            | Self::SetBaseline { request_id }
+            | Self::SetBaseline { request_id, .. }
             | Self::Restore { request_id, .. } => Some(request_id),
+        }
+    }
+
+    /// The controller a command that writes is for; `None` for one that only
+    /// reads, which any controller of the robot answers from its own chain.
+    #[must_use]
+    pub fn target(&self) -> Option<&CountersTarget> {
+        match self {
+            Self::ChainAfter { .. } => None,
+            Self::ReplacePart { target, .. }
+            | Self::SetBaseline { target, .. }
+            | Self::Restore { target, .. } => Some(target),
         }
     }
 
@@ -113,7 +153,7 @@ impl CountersCommand {
             Self::ChainAfter { .. } => features::COUNTERS_CHAIN_AFTER,
             Self::ReplacePart { .. } => features::COUNTERS_REPLACE_PART,
             Self::SetBaseline { .. } => features::COUNTERS_SET_BASELINE,
-            Self::Restore { .. } => features::COUNTERS_RESTORE,
+            Self::Restore { .. } => features::COUNTERS_RESTORE_TARGET,
         }
     }
 }
@@ -138,4 +178,15 @@ pub enum CountersAnswer {
     /// The command cannot be carried out as given, and sent again it never will:
     /// a part the robot does not count, or the serial of the part already fitted.
     Refused(String),
+    /// The command is for another controller than the one that got it: its
+    /// [`CountersTarget`] names another chain or hardware value, or no chain.
+    /// Nothing was written. It proves only that the refusing controller is not
+    /// the target, not which controller is connected now: a refusal may arrive
+    /// after the robot connected again. `chain_id` and `host_id` are the refusing
+    /// controller's own.
+    WrongController {
+        reason: String,
+        chain_id: String,
+        host_id: String,
+    },
 }

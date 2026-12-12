@@ -371,6 +371,8 @@ mod tests {
                 drive: None,
                 hardware: None,
                 software_features: Vec::new(),
+                counters_chain_id: String::new(),
+                host_id: String::new(),
             }),
             announcement,
             report: HandoverReport::default(),

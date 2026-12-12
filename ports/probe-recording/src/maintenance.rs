@@ -246,11 +246,15 @@ pub struct RestoredFrom {
     /// The hash of that chain's row 1, when known: a store whose own row 1 has it
     /// began as that chain did, and is no fresh start.
     pub first_hash: Option<[u8; 32]>,
-    /// That chain's identity, when known: the restored row and the rows after it
-    /// carry it. A store that holds a row of it holds that chain already; a store
-    /// whose own row 1 carries another began a chain of its own. `None` = a new one
-    /// is picked, never the store's own, whose rows were seen as another chain's.
+    /// That chain's identity, when known. A store that holds a row of it holds
+    /// that chain already; a store whose own row 1 carries another began a chain
+    /// of its own.
     pub chain_id: Option<[u8; 16]>,
+    /// The identity the restored row and the rows after it carry, picked by the
+    /// one who asked for the restore, so a row of it is a row of this restore.
+    /// `None` = that chain's (`chain_id`), else a new one, never the store's own,
+    /// whose rows were seen as another chain's.
+    pub continue_chain_id: Option<[u8; 16]>,
 }
 
 impl RestoredFrom {
@@ -261,6 +265,7 @@ impl RestoredFrom {
             hash,
             first_hash: None,
             chain_id: None,
+            continue_chain_id: None,
         }
     }
 
@@ -268,6 +273,13 @@ impl RestoredFrom {
     #[must_use]
     pub fn chain_id(mut self, id: [u8; 16]) -> Self {
         self.chain_id = Some(id);
+        self
+    }
+
+    /// The identity the chain goes on with after the restore.
+    #[must_use]
+    pub fn continue_chain_id(mut self, id: [u8; 16]) -> Self {
+        self.continue_chain_id = Some(id);
         self
     }
 
@@ -564,6 +576,19 @@ pub trait MaintenanceStore: Send + Sync {
         body: Box<dyn FnOnce(ChainLink) -> Vec<u8> + Send>,
     ) -> Result<ChainRow, MaintenanceError> {
         let _ = (at_ms, body);
+        Err(MaintenanceError::Unsupported)
+    }
+
+    /// The identity of the chain the store's next row goes on: that of its newest
+    /// row that carries one, else one picked now and kept, which its next row
+    /// then carries. A store names it before it has written any row, so a new
+    /// controller can say which chain it is as soon as it connects, and the
+    /// answer stays the same until a restore gives the chain another.
+    ///
+    /// # Errors
+    /// [`MaintenanceError::Unsupported`] by default, for a store that keeps no chain;
+    /// [`MaintenanceError::Store`] if the backing store fails.
+    async fn chain_id(&self) -> Result<[u8; 16], MaintenanceError> {
         Err(MaintenanceError::Unsupported)
     }
 

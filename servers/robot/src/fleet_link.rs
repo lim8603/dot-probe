@@ -668,6 +668,8 @@ impl Link {
             // What the software answers for depends on what the process keeps,
             // which the link does not hold: the seat that announces adds it.
             software_features: Vec::new(),
+            counters_chain_id: String::new(),
+            host_id: String::new(),
         })
     }
 

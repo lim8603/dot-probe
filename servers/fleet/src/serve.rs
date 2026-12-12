@@ -3517,6 +3517,11 @@ impl RelayedCounters {
             Ok(CountersAnswer::Refused(why)) => {
                 (RobotCountersOutcome::Refused, why, Vec::new(), false)
             }
+            // TODO: relay WRONG_CONTROLLER with the refusing controller's chain
+            // and hardware value once the fleet contract carries them.
+            Ok(CountersAnswer::WrongController { reason, .. }) => {
+                (RobotCountersOutcome::Refused, reason, Vec::new(), false)
+            }
             Err(AdapterError::NotConnected(why)) => {
                 (RobotCountersOutcome::NotConnected, why, Vec::new(), false)
             }
@@ -3620,6 +3625,8 @@ impl FleetService for FleetGrpc {
                 robot,
                 probe_fleet_interface::CountersCommand::ReplacePart {
                     request_id,
+                    // TODO: relay the target the request names.
+                    target: probe_fleet_interface::CountersTarget::default(),
                     name: request.part,
                     serial: request.serial,
                 },
@@ -3648,6 +3655,9 @@ impl FleetService for FleetGrpc {
                 robot,
                 probe_fleet_interface::CountersCommand::Restore {
                     request_id,
+                    // TODO: relay the target and the identity to go on with that
+                    // the request names.
+                    target: probe_fleet_interface::CountersTarget::default(),
                     head: probe_fleet_interface::RobotCounters {
                         robot_id: robot,
                         seq: head.seq,
@@ -3656,7 +3666,8 @@ impl FleetService for FleetGrpc {
                         hash: head.hash,
                     },
                     first_hash: request.first_hash,
-                    chain_id: request.chain_id,
+                    copy_chain_id: request.chain_id,
+                    continue_chain_id: String::new(),
                 },
             )
             .await?;
@@ -3677,7 +3688,11 @@ impl FleetService for FleetGrpc {
         let answer = self
             .counters_command(
                 robot,
-                probe_fleet_interface::CountersCommand::SetBaseline { request_id },
+                probe_fleet_interface::CountersCommand::SetBaseline {
+                    request_id,
+                    // TODO: relay the target the request names.
+                    target: probe_fleet_interface::CountersTarget::default(),
+                },
             )
             .await?;
         Ok(Response::new(
@@ -9986,7 +10001,7 @@ mod counters_tests {
         let Ok(CountersCommand::Restore {
             head,
             first_hash,
-            chain_id: relayed,
+            copy_chain_id: relayed,
             ..
         }) = seen.await
         else {
@@ -10068,6 +10083,7 @@ mod counters_tests {
             ],
             request_id: "3f1c9a20-0000-4000-8000-000000000007".to_owned(),
             chain_id: "6d1f0c2e-0000-4000-8000-000000000008".to_owned(),
+            host_id: String::new(),
         };
         let read = fleet::CountersBody::decode(robot_side.encode_to_vec().as_slice())
             .expect("the robot's bytes decode");
