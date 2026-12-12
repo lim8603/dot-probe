@@ -1,0 +1,9 @@
+# REQ-192 Forge — TASK-207 S22 코드(복구 계약 · 줄이기 G1 · G2) 와 세 좌석 merge
+
+| 항목 | 내용 |
+| --- | --- |
+| 요청자 | Forge #561 |
+| 범위 | Forge 커밋 `21374aec` · `272ef373` · `e23d931b` · `b9fc5d9f` · `18724bf7`(생성물 `client/src/api/generated.ts` 포함) + develop merge 셋 `a5f6a60a`(S22) · `bbebeadb`(Pulse diet) · `0f32dac5`(Lux diet). 경로 = `servers/solution/`(카운터 · 마이그레이션 0013 · 대역 관제) · `servers/fleet/` 의 카운터 중계 · `proto/` 의 카운터 메시지 |
+| 렌즈 | ① **무리하게 지운 것이 없는가(G1 · G2 · 결함 B)** — 신원 없는 행 거절(`identity_missing`)로 걷은 짐작 갈래(번호 · 해시로 재시작 가르기 · 옛 행에서 신원 찾기 · 첫 행 검사)와 0013 이 지운 칸들 · 겹침의 「빠진 양」 계산을 걷고 `overlapped_restores` 표시만 남긴 것 · 끝난 교체 기록을 다시 열지 않는 것. 걷은 처리가 막던 경우가 지금 **조용한 오류 · 두 번 셈 · 유실 · 안전**으로 이어지는 순서가 있는지(있으면 그 순서) ② **결함 C 고침**(`restores.rs` `went_stale` · `take` 의 `copy_stale` 분기) — 오래된 사본 계보의 뒤 행 · 먼저 와 보류된 행을 `copy_stale` 로 거절하는 것이 다른 복구의 행 · 겹침 판정 · 채움과 어긋나지 않는가 ③ **잘 합쳐졌는가** — S22 의 관제 중계(`e23d931b` · 대상 · 이어질 신원 · `WRONG_CONTROLLER`)가 Pulse diet 의 gRPC 전송 은퇴(`3151c285` · conduit 은 MQTT 허브만) 뒤에도 같은 길로 가는가 · Lux diet 와 생성 타입(`generated.ts`)이 맞물리는가 · merge 로 사라지거나 두 번 들어간 코드가 없는가 ④ 순서 무작위 시험(`robot_counters_orders.rs`)의 성질 단언이 넓혀져 결함을 가리지 않는가(`written_row_in_chain` 은 결과 미확인 · 겹친 복구 아래 보류 행을 받음) |
+| 배경 | TASK-207 §13.10(Master #558 「둘 다 걷어내고 진행해」)으로 리뷰 10 회차를 거치며 늘어난 Solution 카운터 코드를 줄였다(코드 3,471 → 3,224 줄 · 시험 4,291 → 4,138). 줄이는 기준 = Sage 프로필의 지적 분류 규칙(드물고 · 드러나고 · 사람이 바로잡을 수 있으면 감지 · 표시 / 조용한 오류 · 안전 · 유실은 늘 막음)과 출시 전 호환 불필요(ADR-091 D1″). 결함 C 는 순서 시험 1,000 판에서 찾았다(시드 446 · 616 · 재현 = `a_replacement_on_a_stale_restored_chain_is_not_answered_done`). 게이트 = Solution 766/0 · 순서 시험 1,000 판 0 · tsc · eslint · vitest. **지적마다 분류 칸을 채운다**(`dot-probe-review/REVIEWER.md` 형식). 같은 때 쓴 요청 = REQ-193(Pulse) · REQ-194(Lux) · 한 회차에서 함께 보되 **보고서는 요청마다 하나**. |
+| 기준점 | `de5bd7fc` — develop · 세 좌석 merge 와 문서 뒤 |
