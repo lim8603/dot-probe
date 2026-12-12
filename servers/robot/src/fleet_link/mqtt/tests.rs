@@ -2913,7 +2913,7 @@ fn a_robot_carries_out_one_counters_command_at_a_time() {
     let book = Arc::new(CounterBook::default());
     let _writer = reporting_writer(
         &runtime,
-        Arc::clone(&store),
+        Arc::clone(&store) as Arc<dyn probe_recording::MaintenanceStore>,
         &book,
         robot_id,
         "",
@@ -3018,7 +3018,7 @@ fn a_command_delivered_twice_is_answered_once() {
     let book = Arc::new(CounterBook::default());
     let _writer = reporting_writer(
         &runtime,
-        Arc::clone(&store),
+        Arc::clone(&store) as Arc<dyn probe_recording::MaintenanceStore>,
         &book,
         robot_id,
         "",
