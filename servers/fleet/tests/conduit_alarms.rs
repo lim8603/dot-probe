@@ -1,10 +1,15 @@
 //! Robot alarm tracer from a conduit robot into the fleet (ADR-054).
 //!
-//! A conduit robot reports a graded alarm **with its recovery kind** over a real
-//! gRPC hop to its adapter. Folded into a `FleetCore`, that report raises a
-//! standing active alarm and the robot's roster grade; a later empty report
-//! clears it, and the fleet emits `AlarmCleared`. A system reset the robot
-//! refused rides the same hop to the fleet's timeline, as a note and no alarm.
+//! A conduit robot reports a graded alarm **with its recovery kind** over the
+//! fleet's own MQTT broker to its hub adapter. Folded into a `FleetCore`, that
+//! report raises a standing active alarm and the robot's roster grade; a later
+//! empty report clears it, and the fleet emits `AlarmCleared`. A system reset the
+//! robot refused rides the same hop to the fleet's timeline, as a note and no
+//! alarm.
+// Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]`
+// functions but not the fixture helpers they call, and a panic in setup *is*
+// this suite failing.
+#![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use probe_alarm::AlarmGrade;
 use probe_fleet_interface::state::AlarmRecovery;
@@ -13,7 +18,7 @@ use probe_fleet_interface::{
     FleetInterfacePort, RobotRunState, SystemResetRefusal, SystemResetRefusalReason,
 };
 use probe_fleet_interface_conduit::pb;
-use probe_fleet_interface_conduit::{ConduitAdapter, ConduitRobotServer};
+use probe_fleet_interface_conduit::{ConduitHub, MqttConduitRobot};
 use probe_fleet_server::fleet_core::{FleetCore, RobotInput, SYSTEM_RESET_REFUSED_CODE};
 use probe_fleet_server::snapshot::{BootRefusal, RobotSnapshot};
 
@@ -24,6 +29,25 @@ use probe_traffic_basic::BasicTrafficManager;
 use probe_world::RouteGraph;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
+
+#[path = "../../robot/tests/support/broker.rs"]
+mod broker;
+
+/// Starts a plaintext broker of this test process with the fleet's hub linked
+/// to it, the way the fleet links its own.
+fn start_broker() -> (u16, ConduitHub) {
+    broker::broker_with(|broker| ConduitHub::attach(broker).unwrap())
+}
+
+/// Brings `robot` up on the broker at `port`. The runtime drives the robot, so
+/// it has to outlive the exchange.
+fn robot_up(robot: MqttConduitRobot, port: u16) -> tokio::runtime::Runtime {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime
+        .block_on(robot.serve("127.0.0.1".to_owned(), port))
+        .expect("the robot connects to the broker");
+    runtime
+}
 
 fn core() -> FleetCore {
     FleetCore::new(
@@ -109,12 +133,11 @@ fn recv_matching(
 #[test]
 fn a_conduit_robot_alarm_raises_then_clears_through_the_fleet() {
     // 1. A conduit robot that reports one latched E-stop (Emergency, needs a
-    //    physical reset), reported before serving so the watch replays it first.
-    let boot = tokio::runtime::Runtime::new().unwrap();
+    //    physical reset), standing in every report it sends.
+    let (port, hub) = start_broker();
     let robot_id = Uuid::new_v4();
-    let addr = boot.block_on(async {
-        let server = ConduitRobotServer::new(robot_id);
-        server.report_alarms(vec![pb::Alarm {
+    let _robot = robot_up(
+        MqttConduitRobot::new(robot_id).with_alarms(vec![pb::Alarm {
             code: "INTERLOCK_ESTOP_INPUT".into(),
             grade: "Emergency".into(),
             message: "emergency stop pressed on the vehicle".into(),
@@ -122,11 +145,10 @@ fn a_conduit_robot_alarm_raises_then_clears_through_the_fleet() {
             blocks_work: None,
             category: pb::AlarmCategory::Unspecified.into(),
             params: std::collections::HashMap::new(),
-        }]);
-        server.serve("127.0.0.1:0".parse().unwrap()).await.unwrap()
-    });
-    let adapter = ConduitAdapter::connect(format!("http://{addr}"), robot_id, Capabilities::new())
-        .expect("adapter connects to the loopback conduit robot");
+        }]),
+        port,
+    );
+    let adapter = hub.adapter(robot_id, Capabilities::new()).unwrap();
     let states = adapter.subscribe_state();
 
     // 2. The wire carries the graded alarm WITH its recovery kind, which a flat
@@ -182,22 +204,19 @@ fn a_conduit_robot_alarm_raises_then_clears_through_the_fleet() {
 #[test]
 fn a_refused_system_reset_reaches_the_timeline_over_the_conduit() {
     // 1. A conduit robot that refused a system reset for want of an agent: one
-    //    frame carries it, over a real gRPC hop.
-    let boot = tokio::runtime::Runtime::new().unwrap();
+    //    frame carries it, over the fleet's broker. The channel is open before
+    //    the robot connects, so the frame that carries it is heard.
+    let (port, hub) = start_broker();
     let robot_id = Uuid::new_v4();
-    let (addr, boot_id) = boot.block_on(async {
-        let server = ConduitRobotServer::new(robot_id);
-        let boot_id = server.boot_id().to_owned();
-        server.report_system_reset_refusals(vec![pb::SystemResetRefusal {
+    let adapter = hub.adapter(robot_id, Capabilities::new()).unwrap();
+    let states = adapter.subscribe_state();
+    let robot =
+        MqttConduitRobot::new(robot_id).with_system_reset_refusals(vec![pb::SystemResetRefusal {
             seq: 1,
             reason: pb::SystemResetRefusalReason::NoAgent.into(),
         }]);
-        let addr = server.serve("127.0.0.1:0".parse().unwrap()).await.unwrap();
-        (addr, boot_id)
-    });
-    let adapter = ConduitAdapter::connect(format!("http://{addr}"), robot_id, Capabilities::new())
-        .expect("adapter connects to the loopback conduit robot");
-    let states = adapter.subscribe_state();
+    let boot_id = robot.boot_id().to_owned();
+    let _robot = robot_up(robot, port);
     let report = recv_matching(&states, "the refusal", |s| {
         !s.system_reset_refusals.is_empty()
     });

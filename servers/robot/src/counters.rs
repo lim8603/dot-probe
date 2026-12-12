@@ -280,18 +280,6 @@ pub struct RestoreCopy {
     pub continue_chain_id: String,
 }
 
-impl ChainWrite {
-    /// What the command asks, whole, for telling a request id used again for
-    /// another command: its kind and what it names, each quoted.
-    fn shape(&self) -> String {
-        match self {
-            Self::ReplacePart { name, serial } => format!("part_replaced {name:?} {serial:?}"),
-            Self::SetBaseline => "baseline".to_owned(),
-            Self::Restore(copy) => format!("restore {} {}", copy.seq, hex::encode(&copy.hash)),
-        }
-    }
-}
-
 impl RestoreCopy {
     /// The copy's values and the row the chain goes on from, once the copy is found
     /// sound: its body hashes to its hash, is readable, and names its row's number
@@ -323,7 +311,16 @@ impl RestoreCopy {
                 body.robot_id
             ));
         }
-        let mut from = RestoredFrom::new(self.seq, hash);
+        if self.continue_chain_id.is_empty() {
+            return Err("the restore names no chain identity to go on with".into());
+        }
+        let go_on = uuid::Uuid::parse_str(&self.continue_chain_id).map_err(|e| {
+            format!(
+                "the chain identity to go on with `{}` is not a UUID: {e}",
+                self.continue_chain_id
+            )
+        })?;
+        let mut from = RestoredFrom::new(self.seq, hash, *go_on.as_bytes());
         if let Some(first) = &self.first_hash {
             let first: [u8; 32] = first
                 .as_slice()
@@ -334,16 +331,6 @@ impl RestoreCopy {
         if let Some(id) = copy_chain_id(&self.copy_chain_id, &body.chain_id)? {
             from = from.chain_id(id);
         }
-        if self.continue_chain_id.is_empty() {
-            return Err("the restore names no chain identity to go on with".into());
-        }
-        let go_on = uuid::Uuid::parse_str(&self.continue_chain_id).map_err(|e| {
-            format!(
-                "the chain identity to go on with `{}` is not a UUID: {e}",
-                self.continue_chain_id
-            )
-        })?;
-        from = from.continue_chain_id(*go_on.as_bytes());
         let values = |values: &[pb::CounterValue]| {
             values
                 .iter()
@@ -1045,7 +1032,7 @@ async fn carry_out(
         Err(e) => return WriteAnswer::Failed(e.to_string()),
     };
     let at_ms = wall_ms();
-    let mut command = ChainCommand::new(job.request_id.clone(), at_ms).shaped(job.write.shape());
+    let mut command = ChainCommand::new(job.request_id.clone(), at_ms);
     if let Some(first) = made.first() {
         command = command.since(first.seq);
     }
@@ -1125,25 +1112,14 @@ async fn write_row(
 }
 
 /// How `job` is answered when its request id was carried out before: with the
-/// rows it made when it is the same command, refused when the id was used for
-/// another, as answering with that one's rows would report this one done. A
-/// command kept without a shape is taken as the same. `None` when the id is new.
+/// rows it made. The asker checks the rows answer what it asked, and refuses an
+/// id used again for another command before it is sent. `None` when the id is new.
 async fn carried_out_before(
     job: &WriteJob,
     store: &dyn MaintenanceStore,
 ) -> Result<Option<WriteAnswer>, MaintenanceError> {
     let rows = store.command_rows(&job.request_id).await?;
-    if rows.is_empty() {
-        return Ok(None);
-    }
-    let asked = job.write.shape();
-    Ok(Some(match store.command_shape(&job.request_id).await? {
-        Some(kept) if kept != asked => WriteAnswer::Refused(format!(
-            "request id {} was used for another command ({kept}), not {asked}",
-            job.request_id
-        )),
-        _ => WriteAnswer::Done(rows),
-    }))
+    Ok((!rows.is_empty()).then_some(WriteAnswer::Done(rows)))
 }
 
 /// `stored` with the part `name` replaced at `at_ms` by one of `serial`: the same
@@ -2003,37 +1979,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A request id carried out before and sent again with another command, another
-    /// part, serial or kind, is refused: answering with the first command's rows
-    /// would report as done a command that never was.
-    #[tokio::test]
-    async fn a_request_id_used_for_another_command_is_refused() {
-        let (dir, store, book, writer) = brake_writer().await;
-        book.count_parts(["brake".to_owned(), "contactor".to_owned()]);
-        let first = write_here(&book, "r1".into(), replace(Some("B2"))).await;
-        assert!(matches!(first, WriteAnswer::Done(_)), "{first:?}");
-        let others = [
-            replace(Some("B3")),
-            replace(None),
-            ChainWrite::ReplacePart {
-                name: "contactor".into(),
-                serial: Some("B2".into()),
-            },
-            ChainWrite::SetBaseline,
-        ];
-        for (i, other) in others.into_iter().enumerate() {
-            let answer = write_here(&book, "r1".into(), other).await;
-            assert!(matches!(answer, WriteAnswer::Refused(_)), "{i}: {answer:?}");
-        }
-        assert_eq!(rows(&store).await.len(), 2, "nothing written");
-        assert_eq!(
-            write_here(&book, "r1".into(), replace(Some("B2"))).await,
-            first
-        );
-        writer.join().await;
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
     /// A part never counted yet takes its replacement's serial in the book as in
     /// the store, so its first count is reported under the new serial, and the same
     /// serial fitted again under another request id is refused.
@@ -2318,8 +2263,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A restore is carried out once: the same request id and copy is answered with
-    /// its row, another copy under that id is refused, and a second restore too.
+    /// A restore is carried out once: its request id sent again is answered with its
+    /// row, whatever copy comes with it, and a second restore is refused.
     #[tokio::test]
     async fn a_restore_is_carried_out_once() {
         let (dir, store, book, writer) = brake_writer().await;
@@ -2331,13 +2276,13 @@ mod tests {
             write_here(&book, "x1".into(), ChainWrite::Restore(copy)).await,
             first
         );
-        for id in ["x1", "x2"] {
-            let answer = write_here(&book, id.into(), ChainWrite::Restore(other.clone())).await;
-            assert!(
-                matches!(answer, WriteAnswer::Refused(_)),
-                "{id}: {answer:?}"
-            );
-        }
+        assert_eq!(
+            write_here(&book, "x1".into(), ChainWrite::Restore(other.clone())).await,
+            first,
+            "the id carried out is answered with its rows, whatever is sent with it"
+        );
+        let second = write_here(&book, "x2".into(), ChainWrite::Restore(other)).await;
+        assert!(matches!(second, WriteAnswer::Refused(_)), "{second:?}");
         assert_eq!(rows(&store).await.len(), 1);
         writer.join().await;
         let _ = std::fs::remove_dir_all(&dir);
@@ -2393,7 +2338,7 @@ mod tests {
         copy.copy_chain_id = named.to_string();
         let (_, from) = copy.read(robot).unwrap();
         assert_eq!(from.chain_id, Some(*named.as_bytes()));
-        assert_eq!(from.continue_chain_id, Some(*GO_ON.as_bytes()));
+        assert_eq!(from.continue_chain_id, *GO_ON.as_bytes());
         copy.copy_chain_id = String::new();
         assert_eq!(copy.read(robot).unwrap().1.chain_id, None);
         for wrong in ["", "not a uuid"] {

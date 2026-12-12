@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 repository.workspace = true
-description = "conduit — Probe's native, full-fidelity robot interface adapter over gRPC and MQTT (ADR-052); the full-fidelity sibling of the VDA5050 adapter."
+description = "conduit — Probe's native, full-fidelity robot interface adapter over MQTT (ADR-052); the full-fidelity sibling of the VDA5050 adapter."
 
 # A real out-of-process conduit robot (ADR-053) — connects to the fleet's MQTT
 # broker and drives the fidelity round trip from a separate OS process, the
@@ -24,13 +24,9 @@ probe-handshake = { path = "../../../../core/probe-handshake" }
 probe-device = { path = "../../../../ports/probe-device" }
 serde_json = { workspace = true }
 uuid = { workspace = true }
-tonic = { workspace = true }
 prost = { workspace = true }
 tokio = { workspace = true }
-tokio-stream = { workspace = true, features = ["net", "sync", "time"] }
-# The production transport is protobuf over MQTT (ADR-052 §D6). The pb messages
-# tonic-build generates are prost types, so the same wire contract rides MQTT —
-# only the transport swaps.
+# The transport is protobuf over MQTT (ADR-052 §D6): prost-encoded `pb` messages.
 rumqttc = { workspace = true }
 # mTLS material for the MQTT transport (ADR-041). Only the `rustls::ClientConfig`
 # type appears in the library — the adapter takes a ready config a `probe-tls`
@@ -54,14 +50,15 @@ embedded-broker = ["dep:rumqttd"]
 [build-dependencies]
 tonic-build = { workspace = true }
 
-# NOTE: the generated `conduit` module (tonic-build output) is exempted from
+# tonic-build drives prost for the messages only; no gRPC service is generated.
+# NOTE: the generated `conduit` module is exempted from
 # clippy pedantic inline via `#[allow(...)]` in lib.rs; the hand-written adapter
 # code below it keeps the workspace lints.
 
 [dev-dependencies]
 probe-world = { path = "../../../../core/probe-world", features = ["seeded-protocols"] }
-# The embeddable MQTT broker the MQTT tests stand up in-process, the way the
-# gRPC tests stand up a loopback tonic server, built as a fleet builds its own.
+# The embeddable MQTT broker the MQTT tests stand up in-process, built as a
+# fleet builds its own.
 rumqttd = { workspace = true, features = ["validate-tenant-prefix"] }
 # The tests drive the hub, so they build this crate with its broker seat.
 probe-fleet-interface-conduit = { path = ".", features = ["embedded-broker"] }
