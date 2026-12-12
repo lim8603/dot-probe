@@ -110,8 +110,10 @@ use uuid::Uuid;
 pub const CYCLE_MS: u64 = 20;
 /// A PIO module whose read count stands still this long has fallen silent, in ms.
 pub const PIO_SILENT_MS: u64 = probe_runtime::process::DEVICE_STALE_MS as u64;
-/// How long the runtime may take to take up a path before the drive counts as
-/// refused, in ms.
+/// How long the runtime takes a path up within on a host that keeps up, in ms;
+/// past it the wait is logged, not ended. The runtime refuses a path it will not
+/// drive with an event of its own, and a command held behind a full ring is not
+/// lost, so a path not taken up is only late.
 pub const DRIVE_TAKE_UP_MS: u64 = 1_000;
 /// How long the transfer device, once it has taken up the run, may take to show it
 /// running before a stopped device is judged, in ms. A run whose sensor already reads
@@ -496,6 +498,8 @@ struct Drive {
     since: u64,
     /// The runtime has taken the path up.
     taken_up: bool,
+    /// The path's lateness past [`DRIVE_TAKE_UP_MS`] is logged.
+    late_told: bool,
     /// The path was sent and the runtime has not been seen to end it: it may run,
     /// or wait in the command queue to run later. Sending a path succeeds once it
     /// is queued, so a path not seen yet is no path not sent.
@@ -1294,6 +1298,7 @@ impl PortWork {
             path: Uuid::nil(),
             since: now,
             taken_up: false,
+            late_told: false,
             may_run: false,
             progress,
         };
@@ -1459,6 +1464,7 @@ impl PortWork {
             path,
             since: now,
             taken_up: false,
+            late_told: false,
             may_run: true,
             progress: Progress::Running,
         });
@@ -1551,12 +1557,21 @@ impl PortWork {
             } else {
                 Progress::Done
             }
-        } else if (drive.taken_up && sensed.duty.task != Some(drive.path))
-            || (!drive.taken_up && sensed.now_ms.saturating_sub(drive.since) >= DRIVE_TAKE_UP_MS)
-        {
-            // Dropped without completing, or never taken up.
+        } else if drive.taken_up && sensed.duty.task != Some(drive.path) {
+            // Dropped without completing.
             Progress::Failed(ActionFailure::Blocked)
         } else {
+            if !drive.taken_up
+                && !drive.late_told
+                && sensed.now_ms.saturating_sub(drive.since) >= DRIVE_TAKE_UP_MS
+            {
+                drive.late_told = true;
+                tracing::warn!(
+                    "port work: path {} not taken up by the runtime within {DRIVE_TAKE_UP_MS} ms, \
+                     still waiting",
+                    drive.path
+                );
+            }
             Progress::Running
         };
         if drive.to == DriveTo::Dock

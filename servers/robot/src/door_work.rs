@@ -105,6 +105,8 @@ struct Pass {
     since: u64,
     /// The runtime has taken `path` up.
     taken_up: bool,
+    /// `path`'s lateness past [`DRIVE_TAKE_UP_MS`] is logged.
+    late_told: bool,
     /// The waypoint of the route through the door the robot last drove toward.
     leg: usize,
     /// An emergency stop dropped the path; it is sent again once the robot may
@@ -206,6 +208,7 @@ impl DoorWork {
                         path,
                         since: now,
                         taken_up: false,
+                        late_told: false,
                         leg: 0,
                         stopped: false,
                         progress: Progress::Running,
@@ -287,6 +290,7 @@ impl DoorWork {
                     path,
                     since: now,
                     taken_up: false,
+                    late_told: false,
                     stopped: false,
                     may_run: true,
                     ..pass.clone()
@@ -294,10 +298,17 @@ impl DoorWork {
             }
             return;
         }
-        // Dropped without completing, or never taken up.
-        if pass.taken_up || now.saturating_sub(pass.since) >= DRIVE_TAKE_UP_MS {
+        if pass.taken_up {
+            // Dropped without completing.
             pass.progress = Progress::Failed(ActionFailure::Blocked);
             pass.may_run = false;
+        } else if !pass.late_told && now.saturating_sub(pass.since) >= DRIVE_TAKE_UP_MS {
+            pass.late_told = true;
+            tracing::warn!(
+                "door pass: path {} not taken up by the runtime within {DRIVE_TAKE_UP_MS} ms, \
+                 still waiting",
+                pass.path
+            );
         }
     }
 
