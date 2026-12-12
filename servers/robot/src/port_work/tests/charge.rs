@@ -253,6 +253,32 @@ fn a_contactor_bank_fallen_silent_leaves_the_check_unconfirmed() {
     assert_eq!(robot.legs.len(), 2, "in and out");
 }
 
+/// A bank that falls silent as the contactor opens leaves its last report, the
+/// contactor closed, standing: the contactor is not seen open, so the check fails
+/// by its time as any other does, and the robot stays on the charger. The bank's
+/// comm-loss alarm stands beside the failure; it is no reason to go on.
+#[test]
+fn a_contactor_bank_fallen_silent_fails_the_check_and_keeps_the_robot_on_the_charger() {
+    let (mut robot, step, link) = at_charger();
+    robot.charge_aux = Aux::BankFallsSilent;
+    let run = charge(&mut robot, &step, &link, |_, work, _| {
+        work.check_contactor_after_charge();
+    });
+    assert_eq!(run.result, Ok(()));
+    assert_eq!(robot.contactor_checks, [ContactorCheck::Failed]);
+    let opened = robot
+        .charge_opened_at
+        .expect("the contactor was asked open");
+    let failed = robot.contactor_failed_ms.expect("the check failed");
+    assert!(
+        failed - opened <= CONTACTOR_CHECK_MS + CYCLE_MS,
+        "failed {} ms after the opening, by the check's time",
+        failed - opened
+    );
+    assert_eq!(robot.legs.len(), 1, "in only: it stays");
+    assert!(!robot.charge_closed);
+}
+
 /// An auxiliary contact that says nothing leaves the check unconfirmed, and the
 /// robot drives out.
 #[test]
