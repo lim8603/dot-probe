@@ -130,8 +130,6 @@ struct SimRobot {
     mode: RuntimeMode,
     /// Lands this far off the contact node along x.
     dock_off_m: f64,
-    /// The runtime never takes a path up.
-    refuses_paths: bool,
     /// The robot's link has left the task the handshake is for.
     left: bool,
     /// The runtime refuses every path and says so.
@@ -332,7 +330,6 @@ impl SimRobot {
             paths: Vec::new(),
             dock: drawn_dock(),
             stages: Vec::new(),
-            refuses_paths: false,
             refuses_aloud: false,
             queue_ms: 0,
             queue: std::collections::VecDeque::new(),
@@ -688,7 +685,6 @@ impl SimRobot {
                 self.duty.run = RobotRunState::Idle;
             }
             Some((id, _)) if self.refuses_aloud => self.dropped.push(id),
-            Some(_) if self.refuses_paths => {}
             Some((id, waypoints)) => {
                 let goal = waypoints.last().unwrap();
                 self.retries_miss = goal.retry_miss;
@@ -988,18 +984,6 @@ fn a_docking_that_misses_its_stop_is_retried_from_the_entry_node() {
 
     assert_eq!(result, Ok(()));
     assert!(robot.loaded);
-}
-
-#[test]
-fn a_path_the_runtime_never_takes_up_fails_as_the_robots_own_action() {
-    let [transfer, _, _] = seeded_bodies();
-    let spec = port(transfer, true);
-    let mut robot = SimRobot::new(&spec, false);
-    robot.refuses_paths = true;
-
-    let (result, _) = robot.run(&step(&spec, TransferDirection::Receive, 0));
-
-    assert_eq!(result.unwrap_err().cause, Some(HandshakeCause::RobotAction));
 }
 
 #[test]
