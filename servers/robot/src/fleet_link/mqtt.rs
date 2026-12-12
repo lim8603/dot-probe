@@ -204,11 +204,9 @@ pub struct RobotFeed {
     /// Set once the robot takes a system reset and its process ends for it, by
     /// what ends the process: a reset that finds a stop already under way, such
     /// as an update's, is not why the robot goes silent. Every state frame from
-    /// then on says so.
+    /// then on says so, best effort: a frame lost with the end leaves the fleet
+    /// raising the robot's lost link, as it would without it.
     pub ending_for_system_reset: Arc<std::sync::atomic::AtomicBool>,
-    /// Set once the broker has a state frame saying so, for the process to wait on
-    /// before it ends.
-    pub ending_told: watch::Sender<bool>,
 }
 
 /// Counts into `book` a handshake at `step` that `ended` as a transfer when it ended
@@ -372,16 +370,6 @@ pub(super) fn path_commands(job: &Job) -> [Option<ControlCommand>; 2] {
     ]
 }
 
-/// The counters command under way, let go when dropped: a task that ends early,
-/// by a panic too, must not leave the robot refusing every command after it.
-struct CountersTurn(Arc<Mutex<Option<String>>>);
-
-impl Drop for CountersTurn {
-    fn drop(&mut self) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = None;
-    }
-}
-
 /// A row of the counters' report chain as conduit carries it: the body as stored,
 /// the bytes its hash covers.
 fn chain_row_to_pb(row: &probe_recording::ChainRow) -> pb::CounterChainRow {
@@ -441,9 +429,6 @@ struct Seat {
     /// The number of the counters' report chain row published last on this
     /// connection.
     counters_sent: Mutex<Option<u64>>,
-    /// The request id of the one counters command carried out at a time, while it
-    /// is; see [`on_counters`](Self::on_counters).
-    counters_turn: Arc<Mutex<Option<String>>>,
     /// The chain this connection last announced the counters store goes on.
     announced_chain: Mutex<String>,
     /// The state frame that last went out, by whichever report sent it: a look
@@ -464,47 +449,6 @@ struct Seat {
     /// path and starts it: a cancel decided first keeps the path from starting,
     /// and one decided after finds it driving and stops it.
     order: tokio::sync::Mutex<()>,
-    /// How far a connection's broker is known to have taken a frame saying the
-    /// robot ends for a system reset, with the connection it holds for.
-    ending: Mutex<EndingMark>,
-    /// Counts the connections to a broker, the event loop's at each one's start:
-    /// what holds for one connection holds for none after it, however late the
-    /// inputs' task handles the drop between them.
-    connection: std::sync::atomic::AtomicU64,
-}
-
-/// How far the broker the link is on has taken a state frame saying the robot ends
-/// for a system reset. A queued frame is not one it has: the process waits for the
-/// broker before it ends. See [`Seat::acknowledged`].
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-enum EndingMark {
-    /// No such frame queued yet.
-    #[default]
-    Unmarked,
-    /// One queued on the connection numbered, and behind it a subscription to
-    /// [`ending_topic`] as its mark.
-    Marked(u64),
-    /// The mark's subscription acknowledged on the connection numbered: its broker
-    /// has the frames before it, once none of them waits for its own
-    /// acknowledgement.
-    Answered(u64),
-}
-
-impl EndingMark {
-    /// Whether the connection numbered `now` holds a mark: one of an earlier
-    /// connection went with it.
-    fn holds_on(self, now: u64) -> bool {
-        matches!(self, Self::Marked(on) | Self::Answered(on) if on == now)
-    }
-}
-
-#[cfg(test)]
-thread_local! {
-    /// Run once by [`Seat::report`] between queuing a frame and marking it, for a
-    /// test to bring what may happen there about, such as the event loop on the
-    /// next broker.
-    static AFTER_QUEUED: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
-        const { std::cell::RefCell::new(None) };
 }
 
 /// The alarms the state frames answer for beyond those standing, which reach the
@@ -594,64 +538,6 @@ impl Seat {
 
     fn robot(&self) -> Uuid {
         self.link().robot_id()
-    }
-
-    /// Counts a new connection to a broker: the event loop's, as it starts.
-    fn connected(&self) {
-        self.connection
-            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-    }
-
-    /// The number of the connection the link is on.
-    fn connection(&self) -> u64 {
-        self.connection.load(std::sync::atomic::Ordering::Acquire)
-    }
-
-    /// Marks a frame saying the robot ends for a system reset, the first one queued
-    /// on this connection: a subscription to [`ending_topic`] behind it. The event
-    /// loop writes requests in the order they were queued and the broker answers a
-    /// connection's packets in the order they came, so the mark's acknowledgement
-    /// follows the frame's arrival. One that cannot be queued is tried again on the
-    /// next frame.
-    ///
-    /// `queued_on` is the connection numbered before the frame was queued, not as
-    /// it is marked: a new clean session in between drops the frame, and a mark
-    /// held for the new connection would let its broker answer for a frame it
-    /// never had. A mark for an earlier connection is never answered, and the new
-    /// connection's next frame is marked anew.
-    fn mark_ending(&self, robot: Uuid, queued_on: u64) {
-        let mut mark = lock(&self.ending);
-        if !mark.holds_on(queued_on)
-            && self
-                .client
-                .try_subscribe(ending_topic(robot), QoS::AtMostOnce)
-                .is_ok()
-        {
-            *mark = EndingMark::Marked(queued_on);
-        }
-    }
-
-    /// Takes an acknowledgement the broker sent, with `inflight` publishes still
-    /// waiting for theirs: once the ending's mark is acknowledged and none waits,
-    /// the broker has the frame saying the robot ends, and the process may end.
-    ///
-    /// The mark is told from the subscription every connection makes by its one
-    /// filter. The connection's own subscription has four.
-    fn acknowledged(&self, packet: &Packet, inflight: u16) {
-        let now = self.connection();
-        let mut mark = lock(&self.ending);
-        match packet {
-            Packet::SubAck(ack)
-                if *mark == EndingMark::Marked(now) && ack.return_codes.len() == 1 =>
-            {
-                *mark = EndingMark::Answered(now);
-            }
-            Packet::SubAck(_) | Packet::PubAck(_) => {}
-            _ => return,
-        }
-        if *mark == EndingMark::Answered(now) && inflight == 0 {
-            self.feed.ending_told.send_replace(true);
-        }
     }
 
     /// Publishes `msg` on `topic`, queued behind what went before: an answer or
@@ -776,61 +662,18 @@ impl Seat {
     /// Takes a command on the lifetime counters and answers it on a task of its
     /// own: reading the store must not hold back the dispatches and interrupts
     /// that come after it, and a command only reads, so its order against them
-    /// does not matter. See ADR-091.
-    ///
-    /// One command is carried out at a time. One that comes meanwhile is answered
-    /// at once as failed, to be asked again, rather than queued: commands piling up
-    /// on a slow store would hold its connection and the request queue the state
-    /// frames share. The fleet asks for no more than one at a time; the refusal goes
-    /// out only if the queue has room for it.
-    ///
-    /// The command under way delivered again, as the broker may deliver a command
-    /// twice, is dropped unanswered: its answer comes when it is carried out, and a
-    /// refusal under the same request id would take that answer's place with the
-    /// asker.
+    /// does not matter. The fleet asks one command at a time; the store's writer
+    /// carries writes out one by one, and a request id it carried out before is
+    /// answered from its rows, so a command the broker delivers twice gets the
+    /// same answer twice. See ADR-091.
     fn on_counters(self: &Arc<Self>, payload: &[u8]) {
         let Ok(msg) = pb::CountersCommand::decode(payload) else {
             tracing::warn!("fleet link: unreadable counters command");
             return;
         };
-        let under_way = {
-            let mut turn = self
-                .counters_turn
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            let under_way = turn.clone();
-            if under_way.is_none() {
-                *turn = Some(msg.request_id.clone());
-            }
-            under_way
-        };
-        if let Some(under_way) = under_way {
-            if under_way == msg.request_id {
-                tracing::debug!(
-                    request_id = %msg.request_id,
-                    "fleet link: a counters command under way came again; dropped"
-                );
-                return;
-            }
-            let reply = failed_reply(
-                msg.request_id,
-                "another counters command is under way; ask again once it is answered",
-            );
-            let _ = self.client.try_publish(
-                counters_reply_topic(self.robot()),
-                QoS::AtLeastOnce,
-                false,
-                reply.encode_to_vec(),
-            );
-            return;
-        }
-        let turn = CountersTurn(Arc::clone(&self.counters_turn));
         let seat = Arc::clone(self);
         tokio::spawn(async move {
             let reply = seat.answer_counters(&msg).await;
-            // Let go before the reply goes out: an asker that sends its next command
-            // as soon as it hears this one finds the turn free.
-            drop(turn);
             seat.send(counters_reply_topic(seat.robot()), &reply).await;
         });
     }
@@ -991,7 +834,6 @@ impl Seat {
                 on.map
             );
         }
-        let queued_on = self.connection();
         let sent = *self.up.borrow()
             && self
                 .client
@@ -1002,8 +844,6 @@ impl Seat {
                     frame.encode_to_vec(),
                 )
                 .is_ok();
-        #[cfg(test)]
-        AFTER_QUEUED.with_borrow_mut(|hook| hook.take().map(|hook| hook()));
         if sent {
             let now = Instant::now();
             let unsent = std::mem::replace(&mut held.unsent, ActiveAlarms::NONE);
@@ -1021,9 +861,6 @@ impl Seat {
             forget_confirmed(&mut held.refusals_sent, now);
             if !refusals.is_empty() {
                 held.refusals_sent.push_back((now, refusals));
-            }
-            if frame.ending_for_system_reset {
-                self.mark_ending(link.robot_id(), queued_on);
             }
             *lock(&self.last_sent) = Some(frame);
         }
@@ -1984,14 +1821,11 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
         tls: brokers.tls.clone(),
         alarms: Mutex::new(FrameAlarms::default()),
         counters_sent: Mutex::new(None),
-        counters_turn: Arc::new(Mutex::new(None)),
         announced_chain: Mutex::new(String::new()),
         last_sent: Mutex::new(None),
         up: up_seen.clone(),
         fetch_wake: watch::Sender::new(0),
         order: tokio::sync::Mutex::new(()),
-        ending: Mutex::new(EndingMark::default()),
-        connection: std::sync::atomic::AtomicU64::new(0),
     });
 
     let beating = Arc::clone(&seat);
@@ -2040,16 +1874,12 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
             match eventloop.poll().await {
                 Ok(Event::Incoming(Packet::ConnAck(_))) => {
                     tracing::info!("fleet link: connected");
-                    receiving.connected();
                     up.send_replace(true);
                     let _ = inbox.send(Inbound::Connected);
                 }
                 Ok(Event::Incoming(Packet::Publish(p))) => {
                     receiving.stop_on_receipt(&topics, &p.topic, &p.payload);
                     let _ = inbox.send(Inbound::Publish(p.topic, p.payload.to_vec()));
-                }
-                Ok(Event::Incoming(ack @ (Packet::SubAck(_) | Packet::PubAck(_)))) => {
-                    receiving.acknowledged(&ack, eventloop.state.inflight());
                 }
                 Ok(_) => {}
                 Err(e) => {
@@ -2067,12 +1897,6 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
         }
     });
     Ok(())
-}
-
-/// The topic a link subscribes to behind a frame saying the robot ends for a
-/// system reset, as that frame's mark: nothing is published on it.
-fn ending_topic(robot: Uuid) -> String {
-    format!("/tenants/{}/conduit/ending", tenant(robot))
 }
 
 /// Hands `seat` the runtime's events as they come, for as long as the runtime

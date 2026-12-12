@@ -434,7 +434,6 @@ async fn serve(
     robot.start().await?;
     let kept = robot.kept_work();
     let alarm_params = robot.alarm_params.clone();
-    let system_reset_told = robot.system_reset_told.take();
     let process = robot.process;
     let sender = process.async_handle.sender();
     tokio::spawn(rt_late::watch(
@@ -481,31 +480,17 @@ async fn serve(
     }
     tracing::info!("stopped cleanly");
     if system_reset.load(std::sync::atomic::Ordering::Acquire) {
-        told_ending(system_reset_told).await;
+        // A moment for the fleet link to send the frame saying so; best effort.
+        tokio::time::sleep(ENDING_FRAME_WAIT).await;
         return Err(SystemReset.into());
     }
     Ok(())
 }
 
-/// How long a process ending for a system reset waits for its fleet link's broker to
-/// have a frame that says so; a link off its broker sends none.
-const ENDING_TOLD_WAIT: Duration = Duration::from_secs(1);
-
-/// Waits up to [`ENDING_TOLD_WAIT`] for the fleet link's broker, when the robot has
-/// a link, to have a state frame saying the robot ends for a system reset, so the
-/// frame its fleet hears last tells why it went silent. Without it the fleet still raises
-/// the robot's lost link.
-async fn told_ending(told: Option<tokio::sync::watch::Receiver<bool>>) {
-    let Some(mut told) = told else {
-        return;
-    };
-    if tokio::time::timeout(ENDING_TOLD_WAIT, told.wait_for(|told| *told))
-        .await
-        .is_err()
-    {
-        tracing::warn!("fleet link: no frame told the fleet of the system reset before the end");
-    }
-}
+/// How long a process ending for a system reset leaves its fleet link to send the
+/// frame saying so before it ends. Without the frame the fleet still raises the
+/// robot's lost link.
+const ENDING_FRAME_WAIT: Duration = Duration::from_millis(300);
 
 /// The runtime stopped with nobody asking: joins its threads, which have already left
 /// their loops, and ends with [`RuntimeStopped`].

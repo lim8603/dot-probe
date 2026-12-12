@@ -29,8 +29,8 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use uuid::Uuid;
 
 use super::{
-    Brokers, Ending, EndingMark, FrameAlarms, RobotFeed, Seat, Topics, changed, count_transfer,
-    ending_level, init_topic, interrupt_topic, spawn,
+    Brokers, Ending, FrameAlarms, RobotFeed, Seat, Topics, changed, count_transfer, ending_level,
+    init_topic, interrupt_topic, spawn,
 };
 use crate::boot::Boot;
 use crate::counters::{CounterBook, items};
@@ -359,7 +359,6 @@ fn feed_of(process: &RobotProcess, keeps: Keeps) -> RobotFeed {
         work: tokio::sync::watch::Sender::new(None),
         link: None,
         ending_for_system_reset: Arc::default(),
-        ending_told: tokio::sync::watch::Sender::new(false),
     }
 }
 
@@ -1248,7 +1247,6 @@ fn every_frame_carries_a_danger_the_safety_loop_holds() {
         work: tokio::sync::watch::Sender::new(None),
         link: None,
         ending_for_system_reset: Arc::default(),
-        ending_told: tokio::sync::watch::Sender::new(false),
     };
     let code = codes::HOST_MEMORY_DANGER;
     // The bridge's task has run its first poll by then.
@@ -1509,14 +1507,11 @@ fn the_host_hears_a_task_taken_before_the_fleet_hears_its_answer() {
         tls: None,
         alarms: Mutex::new(FrameAlarms::default()),
         counters_sent: Mutex::new(None),
-        counters_turn: Arc::new(Mutex::new(None)),
         announced_chain: Mutex::new(String::new()),
         last_sent: Mutex::new(None),
         up: up_seen,
         fetch_wake: tokio::sync::watch::Sender::new(0),
         order: tokio::sync::Mutex::new(()),
-        ending: Mutex::new(EndingMark::default()),
-        connection: std::sync::atomic::AtomicU64::new(0),
     });
 
     let task = Uuid::new_v4().to_string();
@@ -1676,14 +1671,11 @@ fn seat_on(link: Link, feed: RobotFeed) -> Arc<Seat> {
         tls: None,
         alarms: Mutex::new(FrameAlarms::default()),
         counters_sent: Mutex::new(None),
-        counters_turn: Arc::new(Mutex::new(None)),
         announced_chain: Mutex::new(String::new()),
         last_sent: Mutex::new(None),
         up: up_seen,
         fetch_wake: tokio::sync::watch::Sender::new(0),
         order: tokio::sync::Mutex::new(()),
-        ending: Mutex::new(EndingMark::default()),
-        connection: std::sync::atomic::AtomicU64::new(0),
     })
 }
 
@@ -2191,14 +2183,11 @@ fn queued_seat(link: Link, process: &RobotProcess, room: usize) -> (Arc<Seat>, r
         tls: None,
         alarms: Mutex::new(FrameAlarms::default()),
         counters_sent: Mutex::new(None),
-        counters_turn: Arc::new(Mutex::new(None)),
         announced_chain: Mutex::new(String::new()),
         last_sent: Mutex::new(None),
         up: up_seen,
         fetch_wake: tokio::sync::watch::Sender::new(0),
         order: tokio::sync::Mutex::new(()),
-        ending: Mutex::new(EndingMark::default()),
-        connection: std::sync::atomic::AtomicU64::new(0),
     });
     (seat, eventloop)
 }
@@ -2255,7 +2244,6 @@ fn a_refused_system_reset_is_carried_again_after_a_drop_and_a_taken_one_on_every
     seat.report();
     assert_eq!(refusals(&published()), refused, "again after the drop");
 
-    assert!(!*seat.feed.ending_told.borrow());
     seat.feed
         .ending_for_system_reset
         .store(true, std::sync::atomic::Ordering::Release);
@@ -2271,146 +2259,10 @@ fn a_refused_system_reset_is_carried_again_after_a_drop_and_a_taken_one_on_every
     runtime.block_on(process.shutdown()).unwrap();
 }
 
-/// A frame saying the robot ends for a system reset frees the process to end only
-/// once the broker has it: queued, the event loop may not have written it yet. The
-/// first such frame on a connection is followed by a one-filter subscription as its
-/// mark; once that is acknowledged and no publish waits for its own, the broker has
-/// the frame. A link found down before then marks the next connection's frame anew.
+/// On a broker, a robot ending for a system reset says so on its frames, and the
+/// fleet hears it.
 #[test]
-fn a_frame_ending_for_a_system_reset_frees_the_end_once_the_broker_has_it() {
-    use rumqttc::{Packet, PubAck, QoS, Request, SubAck, SubscribeReasonCode};
-    let (runtime, robot_id, process, seat, mut eventloop) = queued_robot(64);
-    let state = super::state_topic(robot_id);
-    let mark = super::ending_topic(robot_id);
-    // What waits on the queue, in order: a state frame by whether it says the robot
-    // ends, a subscription by its filters.
-    let mut queued = || -> Vec<String> {
-        use prost::Message as _;
-        eventloop.clean();
-        eventloop
-            .pending
-            .drain(..)
-            .filter_map(|request| match request {
-                Request::Publish(p) if p.topic == state => {
-                    let frame = pb::RobotState::decode(p.payload.as_ref()).unwrap();
-                    Some(format!("frame ending={}", frame.ending_for_system_reset))
-                }
-                Request::Subscribe(s) => Some(format!(
-                    "subscribe {}",
-                    s.filters
-                        .iter()
-                        .map(|f| f.path.as_str())
-                        .collect::<Vec<_>>()
-                        .join(",")
-                )),
-                _ => None,
-            })
-            .collect()
-    };
-    let told = || *seat.feed.ending_told.borrow();
-    let four = || {
-        Packet::SubAck(SubAck::new(
-            1,
-            vec![SubscribeReasonCode::Success(QoS::AtLeastOnce); 4],
-        ))
-    };
-    let one = || {
-        Packet::SubAck(SubAck::new(
-            2,
-            vec![SubscribeReasonCode::Success(QoS::AtMostOnce)],
-        ))
-    };
-
-    seat.feed
-        .ending_for_system_reset
-        .store(true, std::sync::atomic::Ordering::Release);
-    seat.report();
-    seat.report();
-    assert_eq!(
-        queued(),
-        [
-            "frame ending=true".to_owned(),
-            format!("subscribe {mark}"),
-            "frame ending=true".to_owned(),
-        ],
-        "the first frame is marked, once"
-    );
-    assert!(!told(), "queued is not with the broker");
-
-    // The event loop is on the next broker before the inputs' task has handled
-    // the drop of the last one.
-    seat.connected();
-    seat.report();
-    assert_eq!(
-        queued(),
-        ["frame ending=true".to_owned(), format!("subscribe {mark}")],
-        "the next connection's frame is marked anew"
-    );
-    seat.link_dropped(Instant::now());
-    seat.report();
-    assert_eq!(
-        queued(),
-        ["frame ending=true".to_owned()],
-        "the last connection's drop, handled late, keeps this one's mark"
-    );
-    seat.acknowledged(&Packet::PubAck(PubAck::new(1)), 1);
-    seat.acknowledged(&four(), 1);
-    assert!(
-        !told(),
-        "a frame's ack and the connection's own subscription are not the mark"
-    );
-    seat.acknowledged(&one(), 1);
-    assert!(!told(), "a frame still waits for its ack");
-    seat.acknowledged(&Packet::PubAck(PubAck::new(3)), 0);
-    assert!(told(), "the broker has every frame up to the mark");
-    runtime.block_on(process.shutdown()).unwrap();
-}
-
-/// A frame ending for a system reset queued on one connection and marked once the
-/// event loop is on the next: a clean session drops what the last one had not
-/// written, so the next broker may answer the mark without ever having the frame.
-/// The mark holds for the connection the frame was queued on, and the next
-/// connection's frame is marked anew.
-#[test]
-fn a_frame_queued_before_a_new_connection_is_not_told_by_that_connections_mark() {
-    use rumqttc::{Packet, QoS, SubAck, SubscribeReasonCode};
-    let (runtime, robot_id, process, seat, mut eventloop) = queued_robot(64);
-    let told = || *seat.feed.ending_told.borrow();
-    let mark_answered = || {
-        Packet::SubAck(SubAck::new(
-            2,
-            vec![SubscribeReasonCode::Success(QoS::AtMostOnce)],
-        ))
-    };
-    seat.feed
-        .ending_for_system_reset
-        .store(true, std::sync::atomic::Ordering::Release);
-
-    let next = Arc::clone(&seat);
-    super::AFTER_QUEUED.with_borrow_mut(|hook| *hook = Some(Box::new(move || next.connected())));
-    seat.report();
-    // The new clean session drops the frame; the mark goes out on it all the same.
-    assert_eq!(published_frames(&mut eventloop, robot_id).len(), 1);
-    seat.acknowledged(&mark_answered(), 0);
-    assert!(
-        !told(),
-        "the next broker answered a mark for a frame it never had"
-    );
-
-    seat.report();
-    assert_eq!(published_frames(&mut eventloop, robot_id).len(), 1);
-    seat.acknowledged(&mark_answered(), 0);
-    assert!(
-        told(),
-        "the next connection's own frame is marked and answered"
-    );
-    runtime.block_on(process.shutdown()).unwrap();
-}
-
-/// On a broker, a robot ending for a system reset is freed to end once the broker
-/// has the frame saying so, and the fleet hears it.
-#[test]
-fn a_robot_ending_for_a_system_reset_is_freed_once_its_broker_has_the_frame() {
+fn a_robot_ending_for_a_system_reset_says_so_to_the_fleet() {
     let port = broker();
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let robot_id = Uuid::new_v4();
@@ -2420,7 +2272,6 @@ fn a_robot_ending_for_a_system_reset_is_freed_once_its_broker_has_the_frame() {
     };
     let feed = feed_of(&process, Keeps::default());
     let ending = Arc::clone(&feed.ending_for_system_reset);
-    let mut told = feed.ending_told.subscribe();
     {
         let _inside = runtime.enter();
         spawn(
@@ -2446,15 +2297,8 @@ fn a_robot_ending_for_a_system_reset_is_freed_once_its_broker_has_the_frame() {
         .block_on(process.send_command(ControlCommand::Initialize))
         .unwrap();
     started(&runtime, &process);
-    assert!(!*told.borrow());
 
     ending.store(true, std::sync::atomic::Ordering::Release);
-    runtime
-        .block_on(async {
-            tokio::time::timeout(Duration::from_secs(30), told.wait_for(|told| *told)).await
-        })
-        .expect("the broker took the frame saying the robot ends")
-        .unwrap();
     await_state(&states, "saying the robot ends", |s| {
         s.ending_for_system_reset
     });
@@ -2900,11 +2744,11 @@ impl probe_recording::MaintenanceStore for SlowChain {
     }
 }
 
-/// The robot carries out one counters command at a time: one that comes while
-/// another is under way is answered at once as failed, to be asked again, and the
-/// fleet's other commands go on being answered meanwhile.
+/// A counters command waiting on a slow store holds back none of the fleet's
+/// other commands: they go on being answered meanwhile, and it is answered once
+/// the store reads.
 #[test]
-fn a_robot_carries_out_one_counters_command_at_a_time() {
+fn a_counters_command_waiting_on_the_store_holds_back_no_other_command() {
     use prost::Message as _;
     let port = broker();
     let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -2945,18 +2789,8 @@ fn a_robot_carries_out_one_counters_command_at_a_time() {
     announced_features(&hearing, robot_id);
 
     let slow = send_counters(&runtime, &fleet, robot_id, Some(chain_after(0, 0)));
-    // The first command reaches the store before the second is sent: its reply
-    // would otherwise be the one refused.
+    // The command reaches the store before the interrupt is sent.
     std::thread::sleep(Duration::from_millis(300));
-    let refused = ask_counters(
-        &runtime,
-        &fleet,
-        &hearing,
-        robot_id,
-        Some(chain_after(0, 0)),
-    );
-    assert_eq!(refused.outcome(), pb::CountersOutcome::Failed);
-    assert!(refused.reason.contains("under way"), "{}", refused.reason);
 
     let pause = pb::InterruptRequest {
         request_id: Uuid::new_v4().to_string(),
@@ -2991,80 +2825,6 @@ fn a_robot_carries_out_one_counters_command_at_a_time() {
     store.go.notify_one();
     let done = counters_reply(&hearing, robot_id, &slow);
     assert_eq!(done.outcome(), pb::CountersOutcome::Done);
-    store.go.notify_one();
-    let after = ask_counters(
-        &runtime,
-        &fleet,
-        &hearing,
-        robot_id,
-        Some(chain_after(0, 0)),
-    );
-    assert_eq!(
-        after.outcome(),
-        pb::CountersOutcome::Done,
-        "the next command is taken once the first is answered"
-    );
-}
-
-/// A counters command the broker delivers twice while the robot is carrying it
-/// out is answered once, as carried out: a refusal for the second delivery would
-/// take the asker's place for the reply and the first one's would be lost.
-#[test]
-fn a_command_delivered_twice_is_answered_once() {
-    let port = broker();
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-    let robot_id = Uuid::new_v4();
-    let store = Arc::new(SlowChain::default());
-    let book = Arc::new(CounterBook::default());
-    let _writer = reporting_writer(
-        &runtime,
-        Arc::clone(&store) as Arc<dyn probe_recording::MaintenanceStore>,
-        &book,
-        robot_id,
-        "",
-        Duration::from_hours(1),
-    );
-    let hearing = overhear(
-        &runtime,
-        port,
-        &[
-            &probe_fleet_interface_conduit::announce_topic(robot_id),
-            &probe_fleet_interface_conduit::counters_reply_topic(robot_id),
-        ],
-    );
-    let _process = keeping_robot_on(
-        &runtime,
-        robot_id,
-        None,
-        port,
-        Keeps {
-            counters: Some(Arc::clone(&book)),
-            ..Keeps::default()
-        },
-    );
-    let fleet = fleet_client(&runtime, port);
-    announced_features(&hearing, robot_id);
-
-    let slow = send_counters(&runtime, &fleet, robot_id, Some(chain_after(0, 0)));
-    std::thread::sleep(Duration::from_millis(300));
-    send_counters_as(&runtime, &fleet, robot_id, &slow, Some(chain_after(0, 0)));
-    std::thread::sleep(Duration::from_millis(300));
-    store.go.notify_one();
-
-    let reply_topic = probe_fleet_interface_conduit::counters_reply_topic(robot_id);
-    let mut answers = Vec::new();
-    // Every reply that comes within the wall clock bound, not only the first.
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while let Ok((topic, payload)) =
-        hearing.recv_timeout(deadline.saturating_duration_since(Instant::now()))
-    {
-        use prost::Message as _;
-        let reply = pb::CountersReply::decode(payload.as_slice()).unwrap();
-        if topic == reply_topic && reply.request_id == slow {
-            answers.push(reply.outcome());
-        }
-    }
-    assert_eq!(answers, [pb::CountersOutcome::Done]);
 }
 
 /// A restore of `robot_id`'s row 40 of another chain, kept elsewhere, going on as
