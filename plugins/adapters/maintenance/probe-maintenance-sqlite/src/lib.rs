@@ -13,8 +13,8 @@
 //!   baseline, as a row naming the hash of the one before it
 //!   ([`SqliteStore::append_chain`]). Rows are never deleted: a reader that missed
 //!   some asks for them later ([`SqliteStore::chain_after`]). Each row also
-//!   carries its chain's identity, picked when the chain starts and taken from
-//!   the copy by a restore;
+//!   carries its chain's identity, picked before the store's first row
+//!   ([`SqliteStore::chain_id`]) and named by the asker of a restore;
 //! - a record of each **charge** ([`MaintenanceStore::save_charge`]), the newest
 //!   ones up to the number the robot keeps;
 //! - the host boot the computer's time-on base belongs to ([`PcBoot`]), written in
@@ -47,8 +47,9 @@ use sha2::{Digest, Sha256};
 /// The schema this build writes: 2 added the charge records, 3 the boot the
 /// time-on base belongs to, 4 the request ids of the commands that wrote chain rows,
 /// 5 the shape of each such command, 6 the rows of a fresh chain a restore set aside,
-/// 7 the identity of the chain each row belongs to.
-const SCHEMA_VERSION: i64 = 7;
+/// 7 the identity of the chain each row belongs to, 8 the identity picked before the
+/// first row of a chain.
+const SCHEMA_VERSION: i64 = 8;
 
 /// The lowest version able to read what this build writes. Raised only by a change
 /// an older reader would misread; an added table or column leaves it.
@@ -150,6 +151,10 @@ CREATE TABLE IF NOT EXISTS chain_before_restore (
     at_ms        INTEGER NOT NULL,
     restored_seq INTEGER NOT NULL,
     chain_id     BLOB
+);
+CREATE TABLE IF NOT EXISTS chain_start (
+    id       INTEGER PRIMARY KEY CHECK (id = 1),
+    chain_id BLOB    NOT NULL
 );";
 
 /// A [`MaintenanceStore`] backed by an embedded `SQLite` database.
@@ -427,7 +432,10 @@ impl SqliteStore {
             let link = ChainLink {
                 seq: from.seq + 1,
                 prev_hash: from.hash,
-                chain_id: from.chain_id.unwrap_or_else(new_chain_id),
+                chain_id: from
+                    .continue_chain_id
+                    .or(from.chain_id)
+                    .unwrap_or_else(new_chain_id),
             };
             tx.execute(
                 "INSERT INTO chain_before_restore \
@@ -437,6 +445,9 @@ impl SqliteStore {
             )
             .map_err(store_err)?;
             tx.execute("DELETE FROM chain", []).map_err(store_err)?;
+            // The restored row carries the chain's identity from now on.
+            tx.execute("DELETE FROM chain_start", [])
+                .map_err(store_err)?;
             let row = insert_row(tx, KIND_RESTORED, command.at_ms, link, body)?;
             keep_command(tx, &command, row.seq)?;
             Ok(row)
@@ -466,6 +477,17 @@ impl SqliteStore {
             .map_err(store_err)
         })
         .await
+    }
+
+    /// The identity of the chain the store's next row goes on: that of its newest
+    /// row carrying one, else the one picked before its first row, picked and kept
+    /// now when there is none. See [`MaintenanceStore::chain_id`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MaintenanceError::Store`] on a query failure.
+    pub async fn chain_id(&self) -> Result<[u8; 16], MaintenanceError> {
+        self.blocking(live_chain_id).await
     }
 
     /// The chain rows after `seq`, oldest first, at most `limit` of them.
@@ -726,10 +748,13 @@ fn add_chain_id(tx: &Transaction<'_>) -> Result<(), MaintenanceError> {
 
 /// The identity of the chain the next row goes on: that of the newest row that
 /// carries one. None does in a fresh store, in a store whose rows were all kept
-/// before identities, and after a restore an older build carried out; a new one
-/// is picked then, which the row written now records. A restore moves the rows of
-/// the chain before it aside, so they are never read here.
+/// before identities, and after a restore an older build carried out; the one
+/// kept in `chain_start` is taken then, picked and kept here when there is none,
+/// so the store names the same identity before its next row as the row records.
+/// A restore moves the rows of the chain before it aside, so they are never read
+/// here.
 fn live_chain_id(tx: &Transaction<'_>) -> Result<[u8; 16], MaintenanceError> {
+    let as_id = |id: Vec<u8>| <[u8; 16]>::try_from(id.as_slice()).ok();
     let newest: Option<Vec<u8>> = tx
         .query_row(
             "SELECT chain_id FROM chain WHERE chain_id IS NOT NULL ORDER BY seq DESC LIMIT 1",
@@ -738,9 +763,26 @@ fn live_chain_id(tx: &Transaction<'_>) -> Result<[u8; 16], MaintenanceError> {
         )
         .optional()
         .map_err(store_err)?;
-    Ok(newest
-        .and_then(|id| <[u8; 16]>::try_from(id.as_slice()).ok())
-        .unwrap_or_else(new_chain_id))
+    if let Some(id) = newest.and_then(as_id) {
+        return Ok(id);
+    }
+    let kept: Option<Vec<u8>> = tx
+        .query_row("SELECT chain_id FROM chain_start WHERE id = 1", [], |r| {
+            r.get(0)
+        })
+        .optional()
+        .map_err(store_err)?;
+    if let Some(id) = kept.and_then(as_id) {
+        return Ok(id);
+    }
+    let id = new_chain_id();
+    tx.execute(
+        "INSERT INTO chain_start (id, chain_id) VALUES (1, ?1) \
+         ON CONFLICT(id) DO UPDATE SET chain_id = excluded.chain_id",
+        [id.as_slice()],
+    )
+    .map_err(store_err)?;
+    Ok(id)
 }
 
 fn new_chain_id() -> [u8; 16] {
@@ -1071,6 +1113,10 @@ impl MaintenanceStore for SqliteStore {
     ) -> Result<ChainRow, MaintenanceError> {
         self.blocking(move |tx| append_row(tx, KIND_REPORT, at_ms, body))
             .await
+    }
+
+    async fn chain_id(&self) -> Result<[u8; 16], MaintenanceError> {
+        SqliteStore::chain_id(self).await
     }
 
     async fn chain_after(&self, seq: u64, limit: usize) -> Result<Vec<ChainRow>, MaintenanceError> {

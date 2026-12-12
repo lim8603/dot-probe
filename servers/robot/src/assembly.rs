@@ -496,8 +496,20 @@ pub async fn keep_lifetime(
             };
             let mut sampler = Sampler::new(Arc::clone(&lifetime.book), sources.read(), lifetime.pc)
                 .with_parts(sources.parts());
+            let host_id = probe_system::host::host_id();
+            if host_id.is_empty() {
+                tracing::warn!(
+                    "lifetime counters: this computer's hardware value cannot be read; \
+                     a copy of this disk on another computer is told by its chain alone \
+                     (run as root, or pass it in {})",
+                    probe_system::host::HOST_ID_ENV
+                );
+            } else {
+                tracing::info!(host_id = %host_id, "lifetime counters: this computer's hardware value");
+            }
             let reporting = Reporting {
                 robot_id,
+                host_id,
                 every: REPORT_INTERVAL,
             };
             let writer = counters::spawn_reporting(

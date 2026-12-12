@@ -7,7 +7,8 @@ use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
 use probe_fleet_interface::{
-    AdapterError, CounterRowKind, CountersAnswer, CountersCommand, CountersReceipt, RobotCounters,
+    AdapterError, CounterRowKind, CountersAnswer, CountersCommand, CountersReceipt, CountersTarget,
+    RobotCounters,
 };
 use prost::Message as _;
 use uuid::Uuid;
@@ -32,9 +33,11 @@ pub const CHAIN_REPLY_BYTES: usize = crate::MAX_PACKET_BYTES - PACKET_HEADROOM;
 const PACKET_HEADROOM: usize = 4 * 1024;
 
 /// The wire form of `command`, sent as `request_id`: the command's own id when
-/// it writes ([`CountersCommand::request_id`]), which the sender passes here.
+/// it writes ([`CountersCommand::request_id`]), which the sender passes here. A
+/// command that writes carries its target in the envelope.
 #[must_use]
 pub fn counters_command_to_pb(request_id: &str, command: &CountersCommand) -> pb::CountersCommand {
+    let target = command.target().cloned().unwrap_or_default();
     let command = match command {
         CountersCommand::ChainAfter { seq, limit } => {
             pb::counters_command::Command::ChainAfter(pb::ChainAfter {
@@ -54,25 +57,33 @@ pub fn counters_command_to_pb(request_id: &str, command: &CountersCommand) -> pb
         CountersCommand::Restore {
             head,
             first_hash,
-            chain_id,
+            continue_chain_id,
+            copy_chain_id,
             ..
-        } => pb::counters_command::Command::Restore(pb::RestoreCounters {
+        } => pb::counters_command::Command::RestoreTo(pb::RestoreCountersTo {
             head: Some(chain_row_to_pb(head)),
             first_hash: first_hash.clone(),
-            chain_id: chain_id.clone(),
+            continue_chain_id: continue_chain_id.clone(),
+            copy_chain_id: copy_chain_id.clone(),
         }),
     };
     pb::CountersCommand {
         request_id: request_id.to_owned(),
         command: Some(command),
+        for_chain_id: target.chain_id,
+        for_host_id: target.host_id,
     }
 }
 
 /// The command `msg` carries, a command that writes taking the message's request
-/// id as its own; `None` when it carries none this build knows, which the robot
-/// answers as unsupported.
+/// id as its own and the envelope's target; `None` when it carries none this
+/// build knows, which the robot answers as unsupported.
 #[must_use]
 pub fn counters_command_from_pb(msg: &pb::CountersCommand) -> Option<CountersCommand> {
+    let target = || CountersTarget {
+        chain_id: msg.for_chain_id.clone(),
+        host_id: msg.for_host_id.clone(),
+    };
     match msg.command.as_ref()? {
         pb::counters_command::Command::ChainAfter(chain) => Some(CountersCommand::ChainAfter {
             seq: chain.seq,
@@ -80,19 +91,23 @@ pub fn counters_command_from_pb(msg: &pb::CountersCommand) -> Option<CountersCom
         }),
         pb::counters_command::Command::ReplacePart(part) => Some(CountersCommand::ReplacePart {
             request_id: msg.request_id.clone(),
+            target: target(),
             name: part.name.clone(),
             serial: part.serial.clone(),
         }),
         pb::counters_command::Command::SetBaseline(_) => Some(CountersCommand::SetBaseline {
             request_id: msg.request_id.clone(),
+            target: target(),
         }),
         // The command names no robot: the head is taken as the nil robot's, and the
         // robot carrying it out checks the robot its body names.
-        pb::counters_command::Command::Restore(restore) => Some(CountersCommand::Restore {
+        pb::counters_command::Command::RestoreTo(restore) => Some(CountersCommand::Restore {
             request_id: msg.request_id.clone(),
+            target: target(),
             head: chain_row_from_pb(Uuid::nil(), restore.head.as_ref()?),
             first_hash: restore.first_hash.clone(),
-            chain_id: restore.chain_id.clone(),
+            continue_chain_id: restore.continue_chain_id.clone(),
+            copy_chain_id: restore.copy_chain_id.clone(),
         }),
     }
 }
@@ -112,6 +127,11 @@ pub fn counters_answer_from_pb(robot_id: Uuid, msg: &pb::CountersReply) -> Count
         },
         Ok(pb::CountersOutcome::Unsupported) => CountersAnswer::Unsupported(msg.reason.clone()),
         Ok(pb::CountersOutcome::Refused) => CountersAnswer::Refused(msg.reason.clone()),
+        Ok(pb::CountersOutcome::WrongController) => CountersAnswer::WrongController {
+            reason: msg.reason.clone(),
+            chain_id: msg.chain_id.clone(),
+            host_id: msg.host_id.clone(),
+        },
         Ok(pb::CountersOutcome::Failed | pb::CountersOutcome::Unspecified) | Err(_) => {
             let reason = if msg.reason.is_empty() {
                 format!(
@@ -126,8 +146,6 @@ pub fn counters_answer_from_pb(robot_id: Uuid, msg: &pb::CountersReply) -> Count
     }
 }
 
-/// One row of a robot's report chain as the port carries it, its body and hash
-/// as they came.
 /// One row of a robot's report chain as conduit carries it, its body and hash as
 /// they came: what a restore sends back to a robot.
 fn chain_row_to_pb(row: &RobotCounters) -> pb::CounterChainRow {
@@ -197,6 +215,7 @@ pub fn chain_reply(
         reason: String::new(),
         rows: Vec::with_capacity(fetched.len().min(allowed)),
         more: true,
+        ..Default::default()
     };
     let mut bytes = reply.encoded_len();
     for row in fetched {
@@ -250,6 +269,25 @@ pub fn refused_reply(request_id: String, reason: impl Into<String>) -> pb::Count
         request_id,
         outcome: pb::CountersOutcome::Refused.into(),
         reason: reason.into(),
+        ..Default::default()
+    }
+}
+
+/// A reply that the command is for another controller than this one, which goes
+/// on the chain `chain_id` on the hardware `host_id`: nothing was written.
+#[must_use]
+pub fn wrong_controller_reply(
+    request_id: String,
+    reason: impl Into<String>,
+    chain_id: String,
+    host_id: String,
+) -> pb::CountersReply {
+    pb::CountersReply {
+        request_id,
+        outcome: pb::CountersOutcome::WrongController.into(),
+        reason: reason.into(),
+        chain_id,
+        host_id,
         ..Default::default()
     }
 }
