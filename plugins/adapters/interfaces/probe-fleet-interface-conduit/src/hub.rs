@@ -112,7 +112,7 @@ impl ConduitHub {
     /// before this returns, so the robot's retained state reaches the adapter and
     /// no reply to a dispatch or interrupt that follows can be missed.
     ///
-    /// Like the dialing adapters, always declares
+    /// Like the dialing adapter, always declares
     /// [`capability::FULL_FIDELITY_STATE`] on top of `extra_caps`.
     ///
     /// # Errors
