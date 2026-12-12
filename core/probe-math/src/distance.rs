@@ -1,27 +1,11 @@
 //! Distance calculations between geometric primitives.
 
-use crate::epsilon::{LENGTH_EPSILON, SQUARED_LENGTH_EPSILON};
+use crate::epsilon::SQUARED_LENGTH_EPSILON;
 
 /// Euclidean distance between two points.
 #[must_use]
 pub fn point_to_point(x1: f64, y1: f64, x2: f64, y2: f64) -> f64 {
     ((x2 - x1).powi(2) + (y2 - y1).powi(2)).sqrt()
-}
-
-/// Perpendicular distance from point `(px, py)` to the infinite line
-/// passing through `(lx1, ly1)` and `(lx2, ly2)`.
-///
-/// Returns the signed distance (positive = left of line direction).
-#[must_use]
-pub fn point_to_line(px: f64, py: f64, lx1: f64, ly1: f64, lx2: f64, ly2: f64) -> f64 {
-    let dx = lx2 - lx1;
-    let dy = ly2 - ly1;
-    let len = (dx * dx + dy * dy).sqrt();
-    if len < LENGTH_EPSILON {
-        return point_to_point(px, py, lx1, ly1);
-    }
-    // Cross product of line direction × (point - line_start)
-    (dx * (py - ly1) - dy * (px - lx1)) / len
 }
 
 /// Distance from point `(px, py)` to the line segment from
@@ -57,26 +41,6 @@ mod tests {
     fn point_distance() {
         assert!((point_to_point(0.0, 0.0, 3.0, 4.0) - 5.0).abs() < TOL);
         assert!(point_to_point(1.0, 1.0, 1.0, 1.0).abs() < TOL);
-    }
-
-    #[test]
-    fn perpendicular_to_line() {
-        // Point (0, 1) to line y=0 (from (0,0) to (1,0))
-        let d = point_to_line(0.0, 1.0, 0.0, 0.0, 1.0, 0.0);
-        assert!((d - 1.0).abs() < TOL);
-    }
-
-    #[test]
-    fn point_on_line() {
-        let d = point_to_line(0.5, 0.0, 0.0, 0.0, 1.0, 0.0);
-        assert!(d.abs() < TOL);
-    }
-
-    #[test]
-    fn signed_distance() {
-        // Point below the line should be negative
-        let d = point_to_line(0.0, -1.0, 0.0, 0.0, 1.0, 0.0);
-        assert!((d - (-1.0)).abs() < TOL);
     }
 
     #[test]
