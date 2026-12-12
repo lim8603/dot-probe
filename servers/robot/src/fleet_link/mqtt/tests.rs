@@ -779,174 +779,6 @@ fn a_layout_the_handover_names_is_fetched_from_the_fleet_and_driven_on() {
     runtime.block_on(process.shutdown()).unwrap();
 }
 
-/// A layout the robot failed to fetch for a while is fetched as soon as the fleet
-/// names it again, from a fleet that took over say, not once the pause its
-/// failures grew has run out.
-#[test]
-fn a_layout_named_again_is_fetched_at_once_though_its_fetch_waits_out_a_long_pause() {
-    let port = broker();
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-    let robot_id = Uuid::new_v4();
-    let on = layout(2.0);
-    let gone = {
-        let held = runtime
-            .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
-            .unwrap();
-        held.local_addr().unwrap()
-    };
-    let files = runtime
-        .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
-        .unwrap();
-    let served = files.local_addr().unwrap();
-    runtime.spawn(serve_bundle(files, on.1.clone()));
-    let process = keeping_robot_on(&runtime, robot_id, None, port, Keeps::default());
-    let mut fleet =
-        MqttConduitAdapter::connect("127.0.0.1".to_owned(), port, robot_id, Capabilities::new())
-            .unwrap();
-    let states = fleet.subscribe_state();
-    let announced = fleet
-        .subscribe_announce()
-        .unwrap()
-        .recv_timeout(Duration::from_secs(10))
-        .expect("the robot's announcement");
-    let handover = |epoch: &str, at: std::net::SocketAddr| InitRobot {
-        robot_id,
-        boot_id: announced.boot_id.clone(),
-        fleet_epoch: epoch.into(),
-        reclaim: Vec::new(),
-        layout_current: Some(BundleNotice {
-            url: format!("http://{at}/files/v1/layout/{}", on.0.hash),
-            ..on.0.clone()
-        }),
-        layout_next: None,
-        emergency_stop: false,
-        paused: false,
-        fleet_clock_ms: 0,
-        not_ready: Vec::new(),
-        layout_generation: 0,
-        robot_settings: None,
-        robot_settings_generation: 0,
-    };
-
-    fleet.init(&handover("e1", gone)).unwrap();
-    // Failed at 0, 1, 3 and 7 s, the fetch now waits 8 s more.
-    std::thread::sleep(Duration::from_secs(8));
-    fleet.init(&handover("e2", served)).unwrap();
-    let named = std::time::Instant::now();
-    let planned = LayoutRef {
-        map: on.0.map.clone(),
-        hash: on.0.hash.clone(),
-    };
-    await_state(&states, "on the layout fetched", |s| {
-        s.handover.layout_active
-            == Some(LayoutSlot {
-                layout: Some(planned.clone()),
-            })
-    });
-    assert!(
-        named.elapsed() < Duration::from_secs(4),
-        "fetched {:?} after it was named again",
-        named.elapsed()
-    );
-    runtime.block_on(process.shutdown()).unwrap();
-}
-
-/// Serves no file: closes the first `refused` connections at once, then holds each
-/// later one for `held` before closing it, telling `holding` as it takes one.
-async fn serve_nothing(
-    files: tokio::net::TcpListener,
-    refused: usize,
-    held: Duration,
-    holding: std::sync::mpsc::Sender<()>,
-) {
-    let mut taken = 0;
-    loop {
-        let Ok((stream, _)) = files.accept().await else {
-            return;
-        };
-        taken += 1;
-        if taken > refused {
-            let _ = holding.send(());
-            tokio::time::sleep(held).await;
-        }
-        drop(stream);
-    }
-}
-
-/// A layout named again while a fetch of it is under way, waiting on a listener
-/// that has stopped answering, is fetched as soon as that fetch fails: the word
-/// that came meanwhile is not lost for the pause its failures grew.
-#[test]
-fn a_layout_named_again_during_a_fetch_is_fetched_once_that_fetch_fails() {
-    let port = broker();
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-    let robot_id = Uuid::new_v4();
-    let on = layout(2.0);
-    let (holding, held) = std::sync::mpsc::channel();
-    let dead = runtime
-        .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
-        .unwrap();
-    let silent = dead.local_addr().unwrap();
-    runtime.spawn(serve_nothing(dead, 3, Duration::from_secs(2), holding));
-    let files = runtime
-        .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
-        .unwrap();
-    let served = files.local_addr().unwrap();
-    runtime.spawn(serve_bundle(files, on.1.clone()));
-    let process = keeping_robot_on(&runtime, robot_id, None, port, Keeps::default());
-    let mut fleet =
-        MqttConduitAdapter::connect("127.0.0.1".to_owned(), port, robot_id, Capabilities::new())
-            .unwrap();
-    let states = fleet.subscribe_state();
-    let announced = fleet
-        .subscribe_announce()
-        .unwrap()
-        .recv_timeout(Duration::from_secs(10))
-        .expect("the robot's announcement");
-    let handover = |epoch: &str, at: std::net::SocketAddr| InitRobot {
-        robot_id,
-        boot_id: announced.boot_id.clone(),
-        fleet_epoch: epoch.into(),
-        reclaim: Vec::new(),
-        layout_current: Some(BundleNotice {
-            url: format!("http://{at}/files/v1/layout/{}", on.0.hash),
-            ..on.0.clone()
-        }),
-        layout_next: None,
-        emergency_stop: false,
-        paused: false,
-        fleet_clock_ms: 0,
-        not_ready: Vec::new(),
-        layout_generation: 0,
-        robot_settings: None,
-        robot_settings_generation: 0,
-    };
-
-    fleet.init(&handover("e1", silent)).unwrap();
-    // Failed at 0, 1 and 3 s, the fetch tries again at 7 s and waits on a listener
-    // that holds it 2 s; its next pause would be 8 s.
-    held.recv_timeout(Duration::from_secs(20))
-        .expect("the fourth fetch");
-    fleet.init(&handover("e2", served)).unwrap();
-    let named = std::time::Instant::now();
-    let planned = LayoutRef {
-        map: on.0.map.clone(),
-        hash: on.0.hash.clone(),
-    };
-    await_state(&states, "on the layout fetched", |s| {
-        s.handover.layout_active
-            == Some(LayoutSlot {
-                layout: Some(planned.clone()),
-            })
-    });
-    assert!(
-        named.elapsed() < Duration::from_secs(6),
-        "fetched {:?} after it was named again",
-        named.elapsed()
-    );
-    runtime.block_on(process.shutdown()).unwrap();
-}
-
 /// What `run` returns, and the top speed `motion` reported while it ran, sampled
 /// every 5 ms.
 fn top_speed_during<T>(
@@ -1510,7 +1342,6 @@ fn the_host_hears_a_task_taken_before_the_fleet_hears_its_answer() {
         announced_chain: Mutex::new(String::new()),
         last_sent: Mutex::new(None),
         up: up_seen,
-        fetch_wake: tokio::sync::watch::Sender::new(0),
         order: tokio::sync::Mutex::new(()),
     });
 
@@ -1674,7 +1505,6 @@ fn seat_on(link: Link, feed: RobotFeed) -> Arc<Seat> {
         announced_chain: Mutex::new(String::new()),
         last_sent: Mutex::new(None),
         up: up_seen,
-        fetch_wake: tokio::sync::watch::Sender::new(0),
         order: tokio::sync::Mutex::new(()),
     })
 }
@@ -2186,7 +2016,6 @@ fn queued_seat(link: Link, process: &RobotProcess, room: usize) -> (Arc<Seat>, r
         announced_chain: Mutex::new(String::new()),
         last_sent: Mutex::new(None),
         up: up_seen,
-        fetch_wake: tokio::sync::watch::Sender::new(0),
         order: tokio::sync::Mutex::new(()),
     });
     (seat, eventloop)

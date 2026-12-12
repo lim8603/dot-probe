@@ -89,9 +89,10 @@ const UNCONFIRMED: Duration = Duration::from_secs(15);
 const LINK_LOST_AFTER: Duration = Duration::from_secs(3);
 
 /// How long a failed fetch rests before the first try again; the rest doubles
-/// on every failure up to [`FETCH_PAUSE_MAX`].
+/// on every failure up to [`FETCH_PAUSE_MAX`], which bounds how late a fetch
+/// tries again once the fleet's bundle listener answers.
 const FETCH_PAUSE: Duration = Duration::from_secs(1);
-const FETCH_PAUSE_MAX: Duration = Duration::from_secs(30);
+const FETCH_PAUSE_MAX: Duration = Duration::from_secs(10);
 
 /// Where the fleet's brokers are and how to reach them.
 #[derive(Debug, Clone)]
@@ -438,12 +439,6 @@ struct Seat {
     /// Whether the link is on its broker: while it is not, no state frame is
     /// queued.
     up: watch::Receiver<bool>,
-    /// Wakes a fetch that waits out the pause its failures grew: the fleet named
-    /// its bundle again, or the link is back on its broker, and the listener may
-    /// answer now, a fleet that took over among them. A count of wakes rather
-    /// than a notification: a wake while a fetch is under way, not waiting yet,
-    /// is seen as it next waits.
-    fetch_wake: watch::Sender<u64>,
     /// Held while the fleet's cancel, stop or handover verdict is decided and its
     /// commands go to the runtime, and while a task's worker decides to start a
     /// path and starts it: a cancel decided first keeps the path from starting,
@@ -576,19 +571,10 @@ impl Seat {
         self.feed.kept.as_ref().map(|keeper| keeper.unsettled())
     }
 
-    /// Wakes every layout fetch that waits out its pause, and every one under way
-    /// as it next waits.
-    fn wake_fetches(&self) {
-        self.fetch_wake
-            .send_modify(|wakes| *wakes = wakes.wrapping_add(1));
-    }
-
     /// Announces this boot and reports the state: what the robot does on every
     /// connection.
     async fn introduce(&self) {
         let robot = self.robot();
-        // Back on the broker, the bundle listener may be back too.
-        self.wake_fetches();
         let _ = self
             .client
             .subscribe_many(command_filters(robot).to_vec())
@@ -972,9 +958,6 @@ impl Seat {
                 );
             } else if self.link().start_fetch(notice) {
                 tokio::spawn(Arc::clone(self).fetch(bundle_ref(notice)));
-            } else {
-                // Fetched already: named again, perhaps by a fleet that took over.
-                self.wake_fetches();
             }
         }
         self.report();
@@ -1133,15 +1116,11 @@ impl Seat {
         let mut bytes = Vec::new();
         let mut pause = FETCH_PAUSE;
         let mut failed = false;
-        let mut wake = self.fetch_wake.subscribe();
         loop {
             if failed {
-                tokio::select! {
-                    () = tokio::time::sleep(pause) => pause = (pause * 2).min(FETCH_PAUSE_MAX),
-                    _ = wake.changed() => pause = FETCH_PAUSE,
-                }
+                tokio::time::sleep(pause).await;
+                pause = (pause * 2).min(FETCH_PAUSE_MAX);
             }
-            wake.borrow_and_update();
             let Some(notice) = self.link().fetch_next(&bundle) else {
                 return;
             };
@@ -1824,7 +1803,6 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
         announced_chain: Mutex::new(String::new()),
         last_sent: Mutex::new(None),
         up: up_seen.clone(),
-        fetch_wake: watch::Sender::new(0),
         order: tokio::sync::Mutex::new(()),
     });
 
