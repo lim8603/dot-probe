@@ -704,6 +704,84 @@ impl Drop for ScratchDb {
     }
 }
 
+/// One server package with one release `version` and one build for `os`, seeded
+/// straight into the ledger. Returns `(release_id, artifact_id)`: approval picks
+/// a build by release, an install points at the artifact.
+///
+/// The upload path (multipart and Ed25519 signing) belongs to `ota.rs`; suites
+/// that only stand on a release skip it.
+pub async fn seed_release(pool: &PgPool, os: &str, version: &str) -> (Uuid, Uuid) {
+    let package_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO sw_packages (name, target_device_type) VALUES ($1, 'server') RETURNING id",
+    )
+    .bind(name("rel"))
+    .fetch_one(pool)
+    .await
+    .expect("seed package");
+    seed_release_in(pool, package_id, os, version).await
+}
+
+/// A release with a build for **this host's OS**; returns the release id.
+///
+/// Approval picks the build by `(release, OS the candidate reported)`, and a real
+/// agent reports `std::env::consts::OS`, so a hard-coded OS would fail on any
+/// other OS.
+pub async fn seed_host_release(pool: &PgPool) -> Uuid {
+    seed_release(pool, std::env::consts::OS, "1.0.0").await.0
+}
+
+/// One release `version` with one build for `os` under an existing package.
+/// Returns `(release_id, artifact_id)`.
+pub async fn seed_release_in(
+    pool: &PgPool,
+    package_id: Uuid,
+    os: &str,
+    version: &str,
+) -> (Uuid, Uuid) {
+    let release_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO sw_releases (package_id, version) VALUES ($1, $2) RETURNING id",
+    )
+    .bind(package_id)
+    .bind(version)
+    .fetch_one(pool)
+    .await
+    .expect("seed release");
+    let artifact_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO sw_release_artifacts (release_id, os, package_hash, signature, storage_path)
+         VALUES ($1, $2, $3, 'sig', '/dev/null') RETURNING id",
+    )
+    .bind(release_id)
+    .bind(os)
+    // `package_hash` is UNIQUE, so several seeds in one suite must not collide.
+    .bind(Uuid::new_v4().simple().to_string())
+    .fetch_one(pool)
+    .await
+    .expect("seed artifact");
+    (release_id, artifact_id)
+}
+
+/// One robot model with one instance. Returns `(instance_id, serial)`; signals
+/// and installs name the robot by serial.
+pub async fn seed_robot(pool: &PgPool) -> (Uuid, String) {
+    let model_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO robot_models (name, robot_type) VALUES ($1, 'amr') RETURNING id",
+    )
+    .bind(name("model"))
+    .fetch_one(pool)
+    .await
+    .expect("seed robot model");
+    let serial = name("amr");
+    let instance_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO robot_instances (model_id, serial_number) VALUES ($1, $2) RETURNING id",
+    )
+    .bind(model_id)
+    .bind(&serial)
+    .fetch_one(pool)
+    .await
+    .expect("seed robot instance");
+    (instance_id, serial)
+}
+
 /// One installed-software row (`sw_instances`), seeded through the four tiers
 /// the FKs require: package, release, artifact, install (an install points at an
 /// **artifact**).
@@ -712,33 +790,7 @@ impl Drop for ScratchDb {
 /// (ADR-070), so every suite that starts one needs this fixture even when
 /// simulators are not what it is testing.
 pub async fn seed_sw_instance(pool: &PgPool, label: &str) -> Uuid {
-    let package_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO sw_packages (name, target_device_type) VALUES ($1, 'server') RETURNING id",
-    )
-    .bind(name(label))
-    .fetch_one(pool)
-    .await
-    .expect("seed package");
-
-    let release_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO sw_releases (package_id, version) VALUES ($1, '1.0.0') RETURNING id",
-    )
-    .bind(package_id)
-    .fetch_one(pool)
-    .await
-    .expect("seed release");
-
-    let artifact_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO sw_release_artifacts (release_id, os, package_hash, signature, storage_path)
-         VALUES ($1, 'linux', $2, 'sig', '/dev/null') RETURNING id",
-    )
-    .bind(release_id)
-    // `package_hash` is UNIQUE, so several seeds in one suite must not collide.
-    .bind(Uuid::new_v4().simple().to_string())
-    .fetch_one(pool)
-    .await
-    .expect("seed artifact");
-
+    let (_, artifact_id) = seed_release(pool, "linux", "1.0.0").await;
     sqlx::query_scalar(
         "INSERT INTO sw_instances (artifact_id, host_name, host_address, state)
          VALUES ($1, $2, '127.0.0.1:1', 'Running') RETURNING id",

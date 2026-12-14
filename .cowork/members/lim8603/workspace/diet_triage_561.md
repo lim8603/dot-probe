@@ -26,6 +26,12 @@
 - C11 이벤트 변형 중 `InstructionDownloaded` · `InstructionStepReported` 만(`EmergencyTriggered` 는 비상정지 기록 경로 확인 전 남김 · 콘솔 `fleetSlice.test.ts` 는 Lux 에 알림).
 - A3 `probe-recording-influxdb` 크레이트(CON-004 개정 #543 으로 정함) · A2 `fleet_core_split.py`(git 이 기억한다) · A5 `purge-test-data.mjs`(README 줄 함께) · A6 에이전트 examples 둘 · A11 등록 파일의 토큰 이전 이행 경로(보안) · A12 `health.rs` 죽은 코드 · A16 의존성 세 줄 · A8 order-sim · robot-sim 의 토큰 검사기 · CORS 사본 합침 · A7 에이전트 시험 생성자.
 
+## #563 재검토 (2026-12-14 · 브랜치 `forge/diet-2`)
+
+- **끝남(검증 · 커밋)**: C1 · C3 · C5 · C15(#561 커밋 옮김 · 문서 목록 셋 손질) · C4(`33ee738a`) · probe-math wasm 해시(`a4a959a8`) · 묶음 1 의 S3(`fleet_client` 래퍼 둘) · S13(dev-dependencies 다섯) · S14(시험만 쓰던 `layout_svg` · `is_axis_aligned`) · S1 · S6 일부(`seed_release` · `seed_robot` · `seed_host_release` 를 `common` 으로 · 쓰는 시험 일곱).
+- **#561 WIP 에서 되돌린 것**: S7 `agent_enrollment.rs` 의 `spawn_agent` · `candidate` · `ROUND` — `agent_discovery.rs` 의 것과 본문이 달라 합치지 않는다(기준 그대로).
+- **아직 안 함(다음 세션 · 순서대로)**: 묶음 1 나머지 = S11 로컬 `send` · S2 + F11 · S5 + F16 · S9 · S15 · S8 · F1 · F3 · F12 · F13 · F2 · F5 · F6 · F18 · F10 · F15 · F17 · C27 · C24 · C17 · C19 · 생성물. 묶음 2 나머지 = C9 · C14 · C18 · C21 · C22 · C25 · C26 · C29 · C2 · C6 · C7 · C16 · C12 · C20 · C11 · A 줄 전부. 계약 · proto 를 바꾸는 것(S2 + F11 · S5 + F16 · C24 · C17 · C19 · C2 · C6)은 한 묶음으로 모아 생성물과 콘솔 tsc · vitest 를 한 번에.
+
 ## 2 차 다이어트로 넘김(S24 리뷰 · 드릴 뒤)
 
 - 결정 필요(Master · ADR): C-D1 쓰이지 않는 장치 포트 아홉(ADR-012) · C-D3 RunBundle · A1 MPPI 주행 · 통행 격자(TASK-032 Planned) · S4 `environment-profile` 엔드포인트 · A18 InfluxDB · Grafana 컨테이너(MS-014) · C23 = A17 `REJECTION_DUPLICATE_ORDER`(ADR-034 #225 개정이 일부러 남김 · 출시 전이라 옛 관제는 없다 → 지우자고 Master 에게).

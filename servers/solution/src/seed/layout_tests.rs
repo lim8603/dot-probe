@@ -8,7 +8,7 @@ use super::layout::{Params, PlacedKind, Site, lay_out};
 use super::net::{EdgeKind, dist, xy};
 use super::orders::{OrderRule, ScheduleFile, exit_loads, orders, with_transfers};
 use super::overlay::{LAYOUT_CHECKS, judge, overlay};
-use super::render::{Sheet, layout_svg, sheet_svg};
+use super::render::{Sheet, sheet_svg};
 use super::spec::SiteSpec;
 use crate::entities::gate_catalog::CheckStatus;
 
@@ -107,7 +107,11 @@ fn the_battery_spec_lays_out_a_site_the_gate_passes() {
             serde_json::to_string_pretty(&doc).unwrap(),
         )
         .unwrap();
-        std::fs::write(dir.join("layout.svg"), layout_svg(&site, "BATT-50")).unwrap();
+        std::fs::write(
+            dir.join("layout.svg"),
+            sheet_svg(&site, "BATT-50", Sheet::Layout, None),
+        )
+        .unwrap();
         std::fs::write(dir.join("background.dxf"), &background.dxf).unwrap();
         for (name, sheet) in [
             ("background.svg", Sheet::Background),
@@ -183,7 +187,10 @@ fn the_same_spec_lays_out_the_same_bytes() {
         serde_json::to_string(&overlay(&site)).unwrap(),
         serde_json::to_string(&overlay(&again)).unwrap()
     );
-    assert_eq!(layout_svg(&site, "a"), layout_svg(&again, "a"));
+    assert_eq!(
+        sheet_svg(&site, "a", Sheet::Layout, None),
+        sheet_svg(&again, "a", Sheet::Layout, None)
+    );
     let frame = Params::read(&spec).unwrap().frame();
     assert_eq!(
         draw(&site, frame).unwrap().dxf,

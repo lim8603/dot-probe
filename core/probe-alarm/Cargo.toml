@@ -5,11 +5,10 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 repository.workspace = true
-description = "Alarm management — active alarm tracking, timeouts, debounced state transitions"
+description = "Alarm management — active alarm tracking and raise/clear transitions"
 
 [dependencies]
 probe-robot = { path = "../probe-robot" }
-probe-filter = { path = "../probe-filter" }
 serde = { workspace = true }
 
 [dev-dependencies]

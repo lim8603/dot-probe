@@ -81,7 +81,7 @@ nav_ref v3.0a §1.5에서 정의한 7개 운영 레이어 중, TASK-115(Relocali
 
 ## 착수 시 논의 필요 사항
 
-- **ParticleFilter 구현 여부**: TASK-039 (MS-004) 에서 스무딩 필터만 구현하고 ParticleFilter 는 제외함. MS-012 진입 시 LIO 알고리즘에 ParticleFilter 가 실제로 필요한지, EKF/UKF/Factor Graph 등 대안과 비교하여 결정 필요. 필요 시 `core/probe-filter/` 에 추가하거나 별도 크레이트로 분리.
+- **ParticleFilter 구현 여부**: TASK-039 (MS-004) 에서 스무딩 필터만 구현하고 ParticleFilter 는 제외함. MS-012 진입 시 LIO 알고리즘에 ParticleFilter 가 실제로 필요한지, EKF/UKF/Factor Graph 등 대안과 비교하여 결정 필요. 필요 시 새 크레이트로 둔다(스무딩 필터 크레이트 `probe-filter` 는 쓰는 곳이 없어 #563 다이어트에서 걷었다).
 
 ---
 
