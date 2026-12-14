@@ -30,8 +30,9 @@ use super::{CYCLE_MS, ContactorCheck, DockingModel, IN_THE_DOCK, Layer, PortWork
 use crate::layout_store::Dock;
 use probe_fleet_interface::equipment::dock_refusal::{CANNOT_DRIVE_ENTRY, TRANSFER_SIDE_AWAY};
 
-/// Longer than any standard protocol's run, retries and all.
-const GIVE_UP_MS: u64 = 600_000;
+/// Longer than any standard protocol's run, retries and all, and than a docking
+/// step that times out followed by the drive back that times out after it.
+const GIVE_UP_MS: u64 = 1_200_000;
 /// The bound the simulated runtime reports for a steering check it takes, in ms: a
 /// start warning of 2 s and three turns of 1 s.
 const STEER_BOUND_MS: u64 = 5_000;
@@ -134,6 +135,8 @@ struct SimRobot {
     left: bool,
     /// The runtime refuses every path and says so.
     refuses_aloud: bool,
+    /// The runtime takes no path up and says nothing of it.
+    never_takes_paths: bool,
     /// Paths and cancels wait this long in the command queue, in order, before the
     /// runtime takes them, in ms.
     queue_ms: u64,
@@ -328,6 +331,7 @@ impl SimRobot {
             dock: drawn_dock(),
             stages: Vec::new(),
             refuses_aloud: false,
+            never_takes_paths: false,
             queue_ms: 0,
             queue: std::collections::VecDeque::new(),
             dropped: Vec::new(),
@@ -661,6 +665,7 @@ impl SimRobot {
                 self.duty.run = RobotRunState::Idle;
             }
             Some((id, _)) if self.refuses_aloud => self.dropped.push(id),
+            Some(_) if self.never_takes_paths => {}
             Some((id, waypoints)) => {
                 let goal = waypoints.last().unwrap();
                 self.retries_miss = goal.retry_miss;
@@ -1003,6 +1008,33 @@ fn a_path_taken_up_late_is_waited_for_and_the_work_goes_on() {
     assert!(
         robot.ended_ms > super::DRIVE_TAKE_UP_MS,
         "ended at {} ms",
+        robot.ended_ms
+    );
+}
+
+/// A path the runtime never takes up, and says nothing of, is waited for no
+/// longer than the step's own time: the step times out with its alarm, so the
+/// work never stands silent on it.
+#[test]
+fn a_path_never_taken_up_ends_by_its_steps_time_with_the_timeout_alarm() {
+    let [transfer, _, _] = seeded_bodies();
+    let spec = port(transfer, true);
+    let mut robot = SimRobot::new(&spec, false);
+    robot.never_takes_paths = true;
+
+    let (result, _) = robot.run(&step(&spec, TransferDirection::Receive, 0));
+
+    let failure = result.unwrap_err();
+    let stage = u16::try_from(failure.stage).unwrap();
+    assert_eq!(
+        robot.stage_timeouts,
+        [stage, stage],
+        "the docking step, then the drive back out of it"
+    );
+    assert!(robot.halted_in_dock, "left where it stands for a person");
+    assert!(
+        robot.ended_ms > super::DRIVE_TAKE_UP_MS,
+        "waited past the take-up time: ended at {} ms",
         robot.ended_ms
     );
 }
