@@ -26,11 +26,17 @@ export function liveAlarmCount(answers: ReadonlyArray<number | null>): number | 
 /**
  * A fleet's active alarm count, optionally without the ones the console calls warnings.
  *
- * The per-grade counts sum to the total.
+ * Warnings are taken off the total rather than the other grades added up, so an alarm whose grade
+ * the per-grade counts leave out, or that this console does not know, still counts: an alarm is
+ * never hidden by a gap in the breakdown.
  */
 export function statusAlarmCount(status: FleetRunStatus, excludeWarnings: boolean): number {
   if (!excludeWarnings) return status.active_alarms;
-  return Object.entries(status.active_alarms_by_grade).reduce((sum, [grade, n]) => (severityOfGrade(grade) === 'warning' ? sum : sum + n), 0);
+  const warnings = Object.entries(status.active_alarms_by_grade).reduce(
+    (sum, [grade, n]) => (severityOfGrade(grade) === 'warning' ? sum + n : sum),
+    0,
+  );
+  return Math.max(0, status.active_alarms - warnings);
 }
 
 /** Sum of the active alarms on every floor but the visible one; the "other floors" chip hides at 0. */
