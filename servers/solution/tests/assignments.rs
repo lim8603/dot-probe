@@ -12,12 +12,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 mod common;
-use common::fixture;
-
-async fn send(app: &Router, method: &str, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
-    let reply = common::admin_request(app, method, uri, body, None).await;
-    (reply.status, reply.body)
-}
+use common::{fixture, send};
 
 async fn create_model(app: &Router, tag: &str) -> String {
     let (status, model) = send(

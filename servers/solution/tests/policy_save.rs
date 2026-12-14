@@ -6,18 +6,12 @@
 //! Gated on `TEST_DATABASE_URL` like the other suites: unset ⇒ skip.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use axum::Router;
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 mod common;
-use common::fixture;
-
-async fn send(app: &Router, method: &str, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
-    let reply = common::admin_request(app, method, uri, body, None).await;
-    (reply.status, reply.body)
-}
+use common::{fixture, send};
 
 #[tokio::test]
 async fn a_policy_is_checked_when_it_is_saved() {

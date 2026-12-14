@@ -91,14 +91,6 @@ impl CrsParams {
         )
     }
 
-    /// Whether the scale/flip/rotate part of the transform preserves axis
-    /// alignment (multiples of 90°). A raster's extent is exact then; otherwise
-    /// it is the bounding box of the rotated picture.
-    #[must_use]
-    pub fn is_axis_aligned(&self) -> bool {
-        (self.rotation_deg % 90.0).abs() < 1e-9
-    }
-
     /// Reject parameters that would produce a degenerate or non-finite plane.
     ///
     /// # Errors
@@ -208,14 +200,6 @@ mod tests {
         assert!(
             (x - 10.0).abs() < 1e-9 && (y - 6.0).abs() < 1e-9,
             "({x}, {y})"
-        );
-        assert!(crs.is_axis_aligned());
-        assert!(
-            !CrsParams {
-                rotation_deg: 30.0,
-                ..crs
-            }
-            .is_axis_aligned()
         );
         assert!(
             CrsParams {

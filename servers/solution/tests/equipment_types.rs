@@ -11,12 +11,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 mod common;
-use common::router;
-
-async fn send(app: &Router, method: &str, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
-    let reply = common::admin_request(app, method, uri, body, None).await;
-    (reply.status, reply.body)
-}
+use common::{router, send};
 
 fn name(stem: &str) -> String {
     format!(

@@ -28,7 +28,7 @@ use serde_json::json;
 use uuid::Uuid;
 
 mod common;
-use common::{Fixture, fixture, name, send};
+use common::{Fixture, fixture, name, seed_host_release, send};
 
 /// A round enrolls every pending row in the database, so two tests running rounds at
 /// once would enroll each other's agents twice over. They take turns.
@@ -97,37 +97,8 @@ async fn candidate(fx: &Fixture, agent: &Agent) -> serde_json::Value {
         .unwrap_or_else(|| panic!("the agent did not answer: {body}"))
 }
 
-/// A release with a build for this OS, which approval picks from.
-async fn seed_release(fx: &Fixture) -> Uuid {
-    let package_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO sw_packages (name, target_device_type) VALUES ($1, 'server') RETURNING id",
-    )
-    .bind(name("agent-rel"))
-    .fetch_one(&fx.pool)
-    .await
-    .unwrap();
-    let release_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO sw_releases (package_id, version) VALUES ($1, '1.0.0') RETURNING id",
-    )
-    .bind(package_id)
-    .fetch_one(&fx.pool)
-    .await
-    .unwrap();
-    sqlx::query(
-        "INSERT INTO sw_release_artifacts (release_id, os, package_hash, signature, storage_path)
-         VALUES ($1, $2, $3, 'sig', '/dev/null')",
-    )
-    .bind(release_id)
-    .bind(std::env::consts::OS)
-    .bind(Uuid::new_v4().simple().to_string())
-    .execute(&fx.pool)
-    .await
-    .unwrap();
-    release_id
-}
-
 async fn approve(fx: &Fixture, agent_id: &str, take_over: bool) -> (StatusCode, serde_json::Value) {
-    let release_id = seed_release(fx).await;
+    let release_id = seed_host_release(&fx.pool).await;
     send(
         &fx.app,
         "POST",
@@ -251,13 +222,13 @@ async fn an_approval_that_fails_its_checks_leaves_the_agent_untouched() {
         "INSERT INTO sw_releases (package_id, version)
          SELECT package_id, '9.9.9' FROM sw_releases WHERE id = $1 RETURNING id",
     )
-    .bind(seed_release(&fx).await)
+    .bind(seed_host_release(&fx.pool).await)
     .fetch_one(&fx.pool)
     .await
     .unwrap();
     for body in [
         json!({ "release_id": no_build, "host_kind": "Server", "take_over": true }),
-        json!({ "release_id": seed_release(&fx).await, "host_kind": "Server",
+        json!({ "release_id": seed_host_release(&fx.pool).await, "host_kind": "Server",
                 "robot_instance_id": Uuid::new_v4(), "take_over": true }),
     ] {
         let (status, reply) = send(
@@ -294,7 +265,7 @@ async fn an_approval_that_fails_its_checks_leaves_the_agent_untouched() {
 async fn a_row_approved_before_enrollment_is_enrolled_on_the_next_round_and_let_go_on_delete() {
     let Some(fx) = fixture().await else { return };
     let agent = spawn_agent().await;
-    let release_id = seed_release(&fx).await;
+    let release_id = seed_host_release(&fx.pool).await;
     let artifact_id: Uuid =
         sqlx::query_scalar("SELECT id FROM sw_release_artifacts WHERE release_id = $1")
             .bind(release_id)
@@ -345,7 +316,7 @@ async fn a_row_approved_before_enrollment_is_enrolled_on_the_next_round_and_let_
 async fn a_round_does_not_enroll_another_agent_at_a_rows_address() {
     let Some(fx) = fixture().await else { return };
     let agent = spawn_agent().await;
-    let release_id = seed_release(&fx).await;
+    let release_id = seed_host_release(&fx.pool).await;
     let artifact_id: Uuid =
         sqlx::query_scalar("SELECT id FROM sw_release_artifacts WHERE release_id = $1")
             .bind(release_id)

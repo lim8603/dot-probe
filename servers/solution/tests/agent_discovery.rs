@@ -19,42 +19,7 @@ use probe_agent_server::identity::AgentIdentity;
 use probe_agent_server::net::serve_discovery_on;
 
 mod common;
-use common::{Fixture, fixture, name, send};
-
-/// Package, release and **a build for this host's OS**. Approval picks the build
-/// by `(release, OS the candidate reported)`, and the real agent reports
-/// `std::env::consts::OS`, so a hard-coded OS would fail on any other OS.
-async fn seed_release(fx: &Fixture) -> Uuid {
-    let package_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO sw_packages (name, target_device_type) VALUES ($1, 'server') RETURNING id",
-    )
-    .bind(name("agent-rel"))
-    .fetch_one(&fx.pool)
-    .await
-    .expect("seed package");
-
-    let release_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO sw_releases (package_id, version) VALUES ($1, '1.0.0') RETURNING id",
-    )
-    .bind(package_id)
-    .fetch_one(&fx.pool)
-    .await
-    .expect("seed release");
-
-    sqlx::query(
-        "INSERT INTO sw_release_artifacts
-            (release_id, os, package_hash, signature, storage_path)
-         VALUES ($1, $2, $3, 'sig', '/dev/null')",
-    )
-    .bind(release_id)
-    .bind(std::env::consts::OS)
-    .bind(Uuid::new_v4().simple().to_string())
-    .execute(&fx.pool)
-    .await
-    .expect("seed artifact");
-
-    release_id
-}
+use common::{Fixture, fixture, name, seed_host_release, send};
 
 /// Spawns a real discovery responder on a free port and returns the port.
 async fn spawn_agent(host_name: &str) -> u16 {
@@ -115,7 +80,7 @@ async fn a_discovered_host_reaches_the_ledger_only_through_approval() {
     assert_eq!(rows, 0, "a scan alone must not put a row on the ledger");
 
     // Approval.
-    let release_id = seed_release(&fx).await;
+    let release_id = seed_host_release(&fx.pool).await;
     let renamed = name("named-host");
     let (status, approved) = send(
         &fx.app,
@@ -184,7 +149,7 @@ async fn an_unknown_candidate_cannot_be_approved() {
         eprintln!("skipping: TEST_DATABASE_URL not set");
         return;
     };
-    let release_id = seed_release(&fx).await;
+    let release_id = seed_host_release(&fx.pool).await;
     let (status, _) = send(
         &fx.app,
         "POST",
@@ -225,7 +190,7 @@ async fn a_host_that_lost_its_identity_can_be_bound_back_to_its_ledger_row() {
         return;
     };
 
-    let release_id = seed_release(&fx).await;
+    let release_id = seed_host_release(&fx.pool).await;
     let artifact_id = artifact_of(&fx, release_id).await;
     let host = name("rebind-host");
 
@@ -247,7 +212,7 @@ async fn a_host_that_lost_its_identity_can_be_bound_back_to_its_ledger_row() {
     // Its build must differ from the supervisor's: `(host_name, artifact_id)` is
     // unique, since one host cannot install the same build twice. The real shape
     // is the same (an agent plus the software on it).
-    let other_release = seed_release(&fx).await;
+    let other_release = seed_host_release(&fx.pool).await;
     let child_artifact = artifact_of(&fx, other_release).await;
     let child: Uuid = sqlx::query_scalar(
         "INSERT INTO sw_instances (artifact_id, host_name, agent_instance_id, state)
