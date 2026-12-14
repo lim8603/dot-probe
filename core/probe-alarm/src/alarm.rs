@@ -6,8 +6,7 @@ use serde::{Deserialize, Serialize};
 /// Structured alarm code following the pattern:
 /// `{source}_{condition}` — e.g. `battery_low`, `scanner_disconnect`.
 ///
-/// Alarm codes are simple strings for flexibility.  Well-known codes
-/// are defined as constants on [`AlarmCode`].
+/// Alarm codes are simple strings for flexibility.
 ///
 /// The inner `String` is private so external callers cannot mutate an
 /// existing `AlarmCode` in place. Construct via [`AlarmCode::new`] or
@@ -28,25 +27,6 @@ impl AlarmCode {
     pub fn as_str(&self) -> &str {
         &self.0
     }
-
-    // ── Well-known codes ────────────────────────────────────────────
-
-    /// Battery level below caution threshold.
-    pub const BATTERY_LOW: &str = "battery_low";
-    /// Battery level below danger threshold.
-    pub const BATTERY_CRITICAL: &str = "battery_critical";
-    /// Emergency stop activated.
-    pub const ESTOP_ACTIVATED: &str = "estop_activated";
-    /// Scanner communication lost.
-    pub const SCANNER_DISCONNECT: &str = "scanner_disconnect";
-    /// IMU communication lost.
-    pub const IMU_DISCONNECT: &str = "imu_disconnect";
-    /// Sensor data stale beyond threshold.
-    pub const SENSOR_STALE: &str = "sensor_stale";
-    /// Motor overheated.
-    pub const MOTOR_OVERHEAT: &str = "motor_overheat";
-    /// Localization quality degraded.
-    pub const LOCALIZATION_DEGRADED: &str = "localization_degraded";
 }
 
 impl std::fmt::Display for AlarmCode {
@@ -122,9 +102,6 @@ pub struct Alarm {
     pub source: String,
     /// Timestamp when the alarm was raised (simulation time in ms).
     pub raised_at_ms: u64,
-    /// Optional timeout: if set, the alarm auto-clears after this
-    /// many ms without being refreshed.
-    pub timeout_ms: Option<u64>,
     /// How this alarm clears: what the operator must do. See ADR-054.
     /// `#[serde(default)]` keeps payloads written before this field valid.
     #[serde(default)]
@@ -162,7 +139,6 @@ impl Alarm {
             message: message.into(),
             source: source.into(),
             raised_at_ms,
-            timeout_ms: None,
             recovery: AlarmRecovery::Auto,
             origin: AlarmOrigin::Robot,
             params: std::collections::BTreeMap::new(),
@@ -184,13 +160,6 @@ impl Alarm {
         self
     }
 
-    /// Set an auto-clear timeout.
-    #[must_use]
-    pub fn with_timeout(mut self, timeout_ms: u64) -> Self {
-        self.timeout_ms = Some(timeout_ms);
-        self
-    }
-
     /// Set how this alarm clears. See ADR-054.
     #[must_use]
     pub fn with_recovery(mut self, recovery: AlarmRecovery) -> Self {
@@ -204,18 +173,6 @@ impl Alarm {
     pub fn with_origin(mut self, origin: AlarmOrigin) -> Self {
         self.origin = origin;
         self
-    }
-
-    /// Whether this alarm has expired at the given simulation time.
-    ///
-    /// Uses `>=` (inclusive) so an alarm raised at `t = 1000` with
-    /// `timeout_ms = 5000` expires at exactly `t = 6000`, not
-    /// `t = 6001`. Inclusive deadlines match the expectations of
-    /// timeout consumers that sample the clock on fixed ticks.
-    #[must_use]
-    pub fn is_expired(&self, now_ms: u64) -> bool {
-        self.timeout_ms
-            .is_some_and(|t| now_ms >= self.raised_at_ms + t)
     }
 }
 
@@ -231,21 +188,6 @@ mod tests {
     }
 
     #[test]
-    fn alarm_not_expired_without_timeout() {
-        let alarm = Alarm::new("test", AlarmGrade::Warning, "msg", "robot-1", 1000);
-        assert!(!alarm.is_expired(999_999));
-    }
-
-    #[test]
-    fn alarm_expired_with_timeout() {
-        let alarm =
-            Alarm::new("test", AlarmGrade::Warning, "msg", "robot-1", 1000).with_timeout(5000);
-        assert!(!alarm.is_expired(5999)); // 1000 + 5000 = 6000, not yet
-        assert!(alarm.is_expired(6000)); // exactly at deadline
-        assert!(alarm.is_expired(7000)); // past deadline
-    }
-
-    #[test]
     fn serde_roundtrip() {
         let alarm = Alarm::new(
             "battery_low",
@@ -253,12 +195,10 @@ mod tests {
             "Battery 18%",
             "R-01",
             500,
-        )
-        .with_timeout(10_000);
+        );
         let json = serde_json::to_string(&alarm).unwrap();
         let restored: Alarm = serde_json::from_str(&json).unwrap();
         assert_eq!(restored.code, alarm.code);
         assert_eq!(restored.grade, alarm.grade);
-        assert_eq!(restored.timeout_ms, Some(10_000));
     }
 }
