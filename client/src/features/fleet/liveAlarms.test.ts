@@ -15,6 +15,12 @@ describe('statusAlarmCount', () => {
   it('leaves out only the grade the console calls a warning', () => {
     expect(statusAlarmCount(status(8, grades), true)).toBe(4);
   });
+
+  it('keeps an alarm whose grade is not in the map counted when warnings are left out', () => {
+    expect(statusAlarmCount(status(2, {}), true)).toBe(2);
+    expect(statusAlarmCount(status(3, { Warning: 1 }), true)).toBe(2);
+    expect(statusAlarmCount(status(3, { Warning: 1, Unheard: 1 }), true)).toBe(2);
+  });
 });
 
 describe('liveAlarmCount', () => {

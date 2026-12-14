@@ -384,6 +384,24 @@ test("a save answered after another pair's edit began leaves that edit as it is"
     await expect(mainDb).toHaveValue('postgres://fleet:bthird@10.9.3.3/fleet');
     await page.getByRole('button', { name: '취소' }).click();
     expect((await stored(nameA))?.backup_db?.url).toBe('postgres://fleet:***@10.9.2.2/fleet');
+
+    // While A's save is on its way, A's edit cannot be opened again (its late answer would end it):
+    // the edit button stays, locked with the reason, until the answer lands.
+    await openEdit(nameA);
+    await backupDb.fill('postgres://fleet:afourth@10.9.2.4/fleet');
+    hold = (method) => method === 'PUT';
+    const late = page.waitForResponse((r) => r.request().method() === 'PUT');
+    await page.getByRole('button', { name: '저장' }).click();
+    await expect.poll(() => hold).toBeNull();
+    await openEdit(nameB);
+    await page.getByRole('button', { name: '취소' }).click();
+    await row(nameA).click();
+    await expect(detail).toContainText(nameA);
+    await expect(page.getByTestId('detail-edit-locked')).toBeVisible();
+    await expect(page.getByTestId('detail-edit')).toHaveCount(0);
+    release();
+    expect((await late).status()).toBe(200);
+    await expect(page.getByTestId('detail-edit')).toBeEnabled();
   } finally {
     await leftovers();
   }
