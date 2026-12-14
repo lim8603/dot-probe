@@ -377,18 +377,27 @@ fn placed(verdict: Verdict, own: bool) -> Verdict {
     }
 }
 
+/// Whether `verdict` refused a row for what it is on its own, whatever chain
+/// it would go on.
+const fn refused_on_its_own(verdict: &Verdict) -> bool {
+    matches!(
+        verdict,
+        Verdict::Refused(
+            Mismatch::Hash
+                | Mismatch::BodyUnreadable
+                | Mismatch::SeqDiffers
+                | Mismatch::RobotDiffers
+                | Mismatch::ValueInvalid,
+        )
+    )
+}
+
 /// `verdict` for a row whose body carries `identity`: one that carries none
 /// cannot be told to any chain and is refused, unless it was already refused
 /// for what it is on its own.
 fn identified(verdict: Verdict, identity: Option<&str>) -> Verdict {
     match verdict {
-        Verdict::Refused(
-            Mismatch::Hash
-            | Mismatch::BodyUnreadable
-            | Mismatch::SeqDiffers
-            | Mismatch::RobotDiffers
-            | Mismatch::ValueInvalid,
-        ) => verdict,
+        verdict if refused_on_its_own(&verdict) => verdict,
         _ if identity.is_none() => Verdict::Refused(Mismatch::IdentityMissing),
         verdict => verdict,
     }
@@ -879,6 +888,26 @@ async fn chain_mismatch(
     Ok(())
 }
 
+/// Spelled as [`chain_forked`] writes it, for queries that make a chain a fork.
+const FORKED_REASON: &str = "CASE WHEN mismatch_reason IS NULL
+                                  OR mismatch_reason = 'chain_restarted'
+                                THEN 'forked' ELSE mismatch_reason END";
+
+/// Makes the robot's chain a mismatch for a fork. A fork takes the place of
+/// a restart as the reason, since no restore answers it; any other reason
+/// found first is kept.
+async fn chain_forked(tx: &mut sqlx::PgConnection, robot: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query(&format!(
+        "UPDATE robot_counters
+            SET chain = 'mismatch', mismatch_reason = {FORKED_REASON}, updated_at = now()
+          WHERE robot_instance_id = $1"
+    ))
+    .bind(robot)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
 /// Where a fill asks the robot from: the number of the last row held with
 /// none missing before it, while rows after it up to the newest one taken in
 /// are missing; `None` when none are.
@@ -996,7 +1025,9 @@ async fn fill_row(pool: &PgPool, robot: Uuid, row: &RelayedRow) -> Result<bool, 
 /// The row is one the chain held left out, checked against the row before it
 /// as held: one that does not follow it makes the chain a mismatch, as does
 /// one numbered like a row held but with another hash. A row that carries no
-/// identity, or another chain's, is refused as [`take`] has it.
+/// identity, or another chain's, is refused as [`take`] has it. A row is
+/// checked on its own before it is read as a fork, so one that is not what it
+/// says opens no restart for the identity it names.
 async fn take_older(
     mut tx: sqlx::Transaction<'_, sqlx::Postgres>,
     robot: Uuid,
@@ -1027,20 +1058,21 @@ async fn take_older(
     .bind(seq)
     .fetch_one(&mut *tx)
     .await?;
-    let verdict = if forked {
+    let before = held_row(&mut tx, robot, seq - 1).await?;
+    let judged = judge(
+        robot,
+        before.as_ref(),
+        &Relayed {
+            seq: row.seq,
+            kind: &row.kind,
+            body: &row.body,
+            hash: &row.hash,
+        },
+    );
+    let verdict = if forked && !refused_on_its_own(&judged) {
         Verdict::Refused(Mismatch::ChainRestarted)
     } else {
-        let before = held_row(&mut tx, robot, seq - 1).await?;
-        judge(
-            robot,
-            before.as_ref(),
-            &Relayed {
-                seq: row.seq,
-                kind: &row.kind,
-                body: &row.body,
-                hash: &row.hash,
-            },
-        )
+        judged
     };
     let own = own_chain(held_identity.as_deref(), identity.as_deref());
     let verdict = identified(placed(verdict, own), identity.as_deref());
@@ -1076,6 +1108,19 @@ async fn take_older(
 /// A row as held: its id, number, kind, body, hash and verdict.
 type HeldRow = (i64, i64, String, Vec<u8>, Vec<u8>, String);
 
+/// The number of the newest restored row among `rows`, 0 when none is.
+///
+/// Rows before it are not the robot's to give, as in [`gap_start`]: a gap
+/// there is never filled, so [`settle_filled`] checks the rows after such a
+/// gap from the row past it on, and the chain stays unverified.
+fn newest_restored(rows: &[HeldRow]) -> i64 {
+    rows.iter()
+        .filter(|(_, _, kind, ..)| kind == KIND_RESTORED)
+        .map(|(_, seq, ..)| *seq)
+        .max()
+        .unwrap_or(0)
+}
+
 /// Checks again each row held unverified against the row before it, which a
 /// fill may have brought in, and makes the chain verified once every row from
 /// the first to the newest taken in is held and verified. A row that does not
@@ -1107,17 +1152,22 @@ async fn settle_filled(pool: &PgPool, robot: Uuid) -> Result<(), sqlx::Error> {
     .bind(robot)
     .fetch_all(&mut *tx)
     .await?;
+    let base = newest_restored(&rows);
     let mut before: Option<Head> = None;
     let mut unbroken = 0;
     let mut all_verified = true;
     for (id, seq, kind, body, hash, verdict) in rows {
         if seq == unbroken && unbroken > 0 {
-            chain_mismatch(&mut tx, robot, Mismatch::ChainRestarted).await?;
+            chain_mismatch(&mut tx, robot, Mismatch::Forked).await?;
             tracing::warn!(robot = %robot, seq, "a robot's counters chain holds two rows of one number");
             return tx.commit().await;
         }
         if seq != unbroken + 1 {
-            break;
+            if seq > base {
+                break;
+            }
+            all_verified = false;
+            before = None;
         }
         let relayed = Relayed {
             seq: u64::try_from(seq).unwrap_or(0),
@@ -1311,27 +1361,31 @@ impl FillFailures {
     }
 }
 
-/// Makes a mismatch every chain that holds two rows of one number, neither
-/// refused, and returns the robots it did. A fill refuses such a row as it
-/// comes; a chain verified with one already held was not, and nothing later
-/// looks at it again.
+/// Makes a fork every chain that holds two rows of one number, neither
+/// refused, or keeps apart two rows of one identity and number, and returns
+/// the robots it did. Rows refuse such a row as it comes; a server before they
+/// did could have left one, and nothing later looks at it again.
+///
+/// A refused row is not counted: it made the chain a mismatch when it came,
+/// and counting it again would undo a restore that has since answered it.
 ///
 /// # Errors
 /// The database's.
 pub async fn refuse_forked_chains(pool: &PgPool) -> Result<Vec<Uuid>, sqlx::Error> {
-    sqlx::query_scalar(
+    sqlx::query_scalar(&format!(
         "UPDATE robot_counters c
-            SET chain = 'mismatch',
-                mismatch_reason = COALESCE(c.mismatch_reason, $1),
-                updated_at = now()
-          WHERE c.chain <> 'mismatch'
-            AND EXISTS (SELECT 1 FROM robot_counter_rows r
-                         WHERE r.robot_instance_id = c.robot_instance_id
-                           AND r.verdict NOT IN ('mismatch', 'held')
-                         GROUP BY r.seq HAVING count(*) > 1)
-         RETURNING c.robot_instance_id",
-    )
-    .bind(Mismatch::ChainRestarted.as_str())
+            SET chain = 'mismatch', mismatch_reason = {FORKED_REASON}, updated_at = now()
+          WHERE (c.chain <> 'mismatch' OR c.mismatch_reason = 'chain_restarted')
+            AND (EXISTS (SELECT 1 FROM robot_counter_rows r
+                          WHERE r.robot_instance_id = c.robot_instance_id
+                            AND r.verdict NOT IN ('mismatch', 'held')
+                          GROUP BY r.seq HAVING count(*) > 1)
+                 OR EXISTS (SELECT 1 FROM robot_counter_rows r
+                             WHERE r.robot_instance_id = c.robot_instance_id
+                               AND r.verdict = 'held' AND r.chain_id IS NOT NULL
+                             GROUP BY r.chain_id, r.seq HAVING count(DISTINCT r.hash) > 1))
+         RETURNING c.robot_instance_id"
+    ))
     .fetch_all(pool)
     .await
 }
