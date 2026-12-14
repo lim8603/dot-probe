@@ -322,6 +322,30 @@ fn a_path_taken_up_late_is_waited_for_and_the_robot_drives_through() {
     assert!(!bench.door.is_open());
 }
 
+/// A path through the door the runtime never takes up, and says nothing of, is
+/// waited for no longer than the pass's own time: the stage times out with its
+/// alarm, so the pass never stands silent on it.
+#[test]
+fn a_path_never_taken_up_ends_by_the_pass_time_with_the_timeout_alarm() {
+    let mut work = start();
+    let mut bench = Bench::new(None);
+    bench.take_up_ms = LIMIT_MS;
+    let end = bench.run_until(&mut work, |_| false);
+
+    let failure = end.finished.unwrap().unwrap_err();
+    let timed_out: Vec<u16> = bench.seen.iter().filter_map(|c| c.stage_timeout).collect();
+    assert_eq!(timed_out, [u16::try_from(failure.stage).unwrap()]);
+    assert!(
+        bench.now > super::DRIVE_TAKE_UP_MS,
+        "waited past the take-up time"
+    );
+    assert!(
+        bench.now < LIMIT_MS,
+        "ended by the pass's time, at {} ms",
+        bench.now
+    );
+}
+
 #[test]
 fn a_path_the_runtime_gives_up_halts_the_robot_in_the_door() {
     let mut work = start();
