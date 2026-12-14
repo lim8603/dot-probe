@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) · solo(Forge/Lux/Sage/Pulse 겸임) |
 | 활성 Milestone | MS-007 Solution Client · MS-005 Fleet · MS-008 오더 · SW 축 · MS-015 교통 정책(#367) · MS-016 관제 계획 고도화(#434) — 현황 = [project_state.md](../../../06_evolution/project_state.md) §핵심 필드 |
-| 마지막 갱신일 | 2026-12-09 (#543) |
-| 참조 세션 로그 | session_2026-12-09_001.md (#543) · session_2026-12-08_005.md (#542) · session_2026-12-08_001.md (#538) · Pulse #539 = session_2026-12-08_002.md · Lux #540 = session_2026-12-08_003.md |
+| 마지막 갱신일 | 2026-12-14 (#563) |
+| 참조 세션 로그 | session_2026-12-14_001.md (#563) · session_2026-12-12_004.md (#561) · session_2026-12-11_001.md (#555) · Pulse #562 = session_2026-12-12_005.md · Lux #564 = session_2026-12-14_002.md |
 
 ---
 
@@ -22,7 +22,7 @@
 
 | 순서 | Task | 지금 |
 |---|---|---|
-| ⓪ | **TASK-207 S20 – S24 복구 계약 리팩토링**(ADR-091 Am.4) | REQ-190(설계 2 차) 처리 → S21 Pulse · S22 Forge(0013 · 교체 기록 열쇠 (신원, 하드웨어) · 순서 무작위 시험) → S23 Lux → S24 리뷰 · 드릴 D1 – D11 · 근거 = TASK-207 §13 |
+| ⓪ | **TASK-207 S24 뒤**(ADR-091 Am.4) | S20 – S23 · 리뷰 002 – 004 처리 끝(#563) → WSL 판정 → 드릴 D1 – D11 → B172 리뷰 다시 · 그 뒤 코드 다이어트 나머지(`diet_triage_561.md` §#563 재검토) · 근거 = TASK-207 §13 |
 | ⓪' | **TASK-258 되감기 메모리 방식**(ADR-111 Accepted) | S1 기준선 = 300c `rewind_probe`(닫힌 조각 177.8 – 297.2 ms · 라이브 꼬리 540 ms · 126.6 MB = 바이트 예산 밖 · `judge-300c.md`) + 콘솔 파싱 시간(Lux) → S2 설정 두 칸 |
 | ⓪''' | **관제 결함 이월 · 관찰** | B168(막다른 차선 마주 보기 · 비켜설 자리 = 대기 노드뿐) · estimate p99 409.6 ms(300c 다음 줄일 자리 1 순위) · `witness` 시험 흔들림 · 끊긴 로봇에 비켜서기 주문(침묵 판정 전 틈으로 봄 · 시각 미대조) |
 | ① | **TASK-251** 관제 몫(MS-005) | A1 – A4 · C1a · C1c Done #460 · E Done #472 · 남음 = C1b(약전계 알람 · 링크 설정 = 문턱 · 끊김 간격) · C2(ADR-110 D5 10 분 분석 · 히스토그램 표 · 보존 정리 · REST) |
@@ -42,12 +42,6 @@
 
 ## 참조 세션 로그
 
-- [session_2026-12-11_001.md](session_logs/session_2026-12-11_001.md) (#555) — 위생(storages 69 → 13 GB) · **TASK-207 S19 Done**(Solution · 리뷰 001 · 002 · 교체 기록 · 드릴 PASS 두 번) · S12 D6 원인 = JSON 소수 읽기 · 리뷰 003 → Master 「원인파악부터」 → 리팩토링 S20 – S24 · ADR-091 Am.4 · 설계 리뷰 004 처리(하드웨어 값 · 겹친 교체)
-- [session_2026-12-09_001.md](session_logs/session_2026-12-09_001.md) (#543) — TASK-260 신설(TASK-244 §6.7 A) · S1 안전(경로 번호 한 규칙 `said_next_for` · PIO · 문 = 부팅 신고) · REQ-177 → 리뷰 002(분리가 만든 결함 0 · 지적 아홉 배치) · 단계 번호 다시 매김 · S2(재시작 때 경로 없는 주행 = 다시 보냄) · **CON-004 개정**(로거 위임 · 운영 로봇 MCAP 최소선 · ADR-006 Am.3)
-- [session_2026-12-08_005.md](session_logs/session_2026-12-08_005.md) (#542) — Pulse 004 merge · **TASK-244 Done**(관제 코어 → 단위 24 파일 · 시험 584 이동 · 동작 불변 · Sage 001 지적 0) · S3 조사 = §6.7
-
-- 〔#545 · 2026-12-09〕 TASK-260 Done(S1 – S7 · 리뷰 002 – 005 · 남은 넷 = TASK-261) · TASK-207 S9 Done · 조각 번호 = 번호만(H11 · 25 Task) · 다음 = REQ-181 처리 → TASK-207 S10. 세션 로그 = session_2026-12-09_003.md.
-
-- 〔#547 · 2026-12-09〕 리뷰 006(REQ-181) 처리 = Forge 몫 R2 – R7 `fc1a646b` · R1 범위 넓음(MQTT 클라이언트 한도 = 브로커 한도) → Pulse 브랜치 끝 · S10 계약 초안 확인 · 다음 = R1 merge → S10. 세션 로그 = session_2026-12-09_005.md.
-
-- 〔#549 · 2026-12-10〕 TASK-207 S10 · S11 Done(콘솔 복구 단추만 Lux) · 리뷰 006 · 001 · 002 처리 · 003 미처리 · ADR-091 Am.2(복구 관문 넓힘 · Master) · ADR-045 개정(MIT OR Apache-2.0 · Master) · C5 · PickField merge · S12 계획서. 세션 로그 = session_2026-12-10_001.md
+- [session_2026-12-14_001.md](session_logs/session_2026-12-14_001.md) (#563) — 리뷰 002 처리(넷 · 빨간 시험 일곱 · `TOOK_OVER` · 잠금 안 기록 · 보류 계보 갈래 · 홀로 검사 먼저) · 003 · 004 merge · 다이어트 2 차 시작(`forge/diet-2`) · bench gzip · target 지움
+- [session_2026-12-12_004.md](session_logs/session_2026-12-12_004.md) (#561) — TASK-207 S22 마무리(결함 C) · S21 – S23 · 다이어트 merge · 리뷰 002 – 004 반입
+- [session_2026-12-11_001.md](session_logs/session_2026-12-11_001.md) (#555) — 위생 · TASK-207 S19 Done · 리팩토링 S20 – S24 · ADR-091 Am.4
