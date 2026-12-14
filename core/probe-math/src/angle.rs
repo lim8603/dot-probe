@@ -55,5 +55,4 @@ mod tests {
         let d = delta_theta(170.0_f64.to_radians(), (-170.0_f64).to_radians());
         assert!((d - 20.0_f64.to_radians()).abs() < 1e-6);
     }
-
 }
