@@ -329,7 +329,9 @@ export default function FleetPairsView() {
                 title={selected.name}
                 titleAdornment={<StandbyChip state={selected.standby_db} labelled />}
                 editing={editing}
-                onEdit={canWrite ? () => beginEdit(selected) : undefined}
+                // A pair whose save is on its way is not edited again: its late answer would end that edit.
+                onEdit={canWrite && !saving ? () => beginEdit(selected) : undefined}
+                editLocked={canWrite && saving && !editing ? tc('crud.saving') : undefined}
                 attributes={[
                   { label: t('fleetPairs.detail.holder'), value: <Holder pair={selected} last /> },
                   { label: t('fleetPairs.detail.generation'), value: String(selected.generation) },
