@@ -135,7 +135,9 @@ mod platform {
             return None;
         }
         let length = usize::try_from(u32::from_le_bytes(raw[4..8].try_into().ok()?)).ok()?;
-        let table = raw.get(HEADER..HEADER + length)?;
+        // The header's length is the firmware's word: a table it claims past what
+        // was written is no table, not one read on into the zeroed tail.
+        let table = raw[..written].get(HEADER..HEADER.checked_add(length)?)?;
         super::smbios_system_uuid(table, (raw[1], raw[2]))
     }
 }
