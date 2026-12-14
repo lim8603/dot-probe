@@ -1,5 +1,7 @@
 # 코드 다이어트 처리 목록 — Forge #561 (2026-12-12)
 
+> **#563 에 TASK-262 로 등재** — 남은 항목 · 조각 · 일정의 정본은 [TASK-262.md](../../../04_implementation/tasks/TASK-262.md). 이 파일은 입력(감사 번호 · 재검토 기록)으로 남는다.
+
 근거 = 감사 넷(`diet_audit_solution.md` · `diet_audit_fleet.md` · `diet_audit_core.md` · `diet_audit_agent_plugins_tools.md`, 같은 폴더). 항목 번호는 각 감사 보고의 표 번호다(`S#` = Solution · `F#` = 관제 · `C#` = core · `A#` = 에이전트/플러그인/도구).
 
 기준(Master #558): 죽은 코드 · 중복 · 출시 전 호환 경로(배포된 곳 없음 · ADR-091 D1″) · 리뷰로 자란 드문 순서 처리 중 「드물고 · 드러나고 · 사람이 바로잡을 수 있는」 것은 지운다. 조용한 오류 · 안전 · 오더 유실 · 되돌릴 수 없는 것을 막는 처리는 남긴다. ADR · 받아들인 결정을 뒤집거나 다른 좌석(Pulse = `servers/robot` · `core/probe-runtime` · `core/probe-robot` · 장치 · 드라이버 / Lux = `client/` 의 화면 코드)을 바꿔야 하는 것은 오늘 하지 않는다.
