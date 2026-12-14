@@ -66,9 +66,17 @@ export type PayloadSettleResult = 'settled' | 'held' | 'under_way' | 'refused';
 
 type PayloadSettleRefused = components['schemas']['PayloadSettleRefused'];
 
-/** Which work a 409 body names. */
+/**
+ * Which work a 409 body names. A body that is not the fleet's JSON (a proxy's page, an empty body)
+ * names none: the write was still refused, so it reads as a refusal rather than a failure.
+ */
 function refusalOf(body: string): PayloadSettleResult {
-  const { reason_code: code } = JSON.parse(body) as PayloadSettleRefused;
+  let code: unknown;
+  try {
+    code = (JSON.parse(body) as PayloadSettleRefused).reason_code;
+  } catch {
+    return 'refused';
+  }
   return code === 'held' || code === 'under_way' ? code : 'refused';
 }
 
