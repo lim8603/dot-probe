@@ -104,7 +104,7 @@
 |----|------|------|
 | Stop — 한국어 답 판정 | `~/.claude/hooks/korean_reply_check.py`(전역 · 저장소 밖) | 마지막 답의 산문(코드 · 경로 제외)에 한글이 거의 없으면 한 번 막고 다시 쓰게 한다. 판정 못 하면 통과(fail-open) |
 | PreToolUse(Bash) | `.claude/hooks/git_guard.py` | `commit --amend` · `rebase` 거부(다른 세션과 같은 작업 트리) · `git commit` 직전 최근 로그 · status 첨부 · `git push` 직전 head 마커(본문 포함) · 미푸시 · 코드 파일 수 |
-| PreToolUse(Edit · Write) | `.claude/hooks/comment_skill_gate.py` | 세션 첫 코드 편집인데 `probe-code-comments` 스킬을 안 불렀으면 한 번 막고 안내 |
+| PreToolUse(Edit · Write) | `.claude/hooks/comment_skill_gate.py` | 세션 첫 코드 편집인데 전역 `code-comments` 스킬을 안 불렀으면 한 번 막고 안내 |
 | SessionStart | `.claude/hooks/memory_hygiene.py` · `review.py pull` | 자동 메모리 폴더가 기준(파일 25 · 색인 6 KB · 색인 한 줄 200 B · 고아 파일 · 마지막 정리 뒤 32세션)을 넘을 때만 한 줄 · 리뷰 보고서 반입 |
 
 등록은 `.claude/settings.local.json`(git 제외)과 `~/.claude/settings.json` 에 있다. 다른 도구(Codex · Gemini)에는 같은 강제가 없으므로 규칙 본문은 진입점 · 기준 문서에 그대로 둔다.

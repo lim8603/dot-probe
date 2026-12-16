@@ -30,7 +30,7 @@
 
 ### 주석 규칙 (공통)
 
-정본 = 프로젝트 스킬 [`.claude/skills/probe-code-comments/SKILL.md`](../../.claude/skills/probe-code-comments/SKILL.md)(Master #213). 요지만 적는다.
+정본 = 전역 스킬 `code-comments`(모든 저장소 공통 · 원본 `lim8603/orca-extensions` 의 `skills/code-comments`) + Probe 덧붙임 [`.claude/skills/probe-code-comments/SKILL.md`](../../.claude/skills/probe-code-comments/SKILL.md)(Master #213 · 2026-12-16 공용화). 요지만 적는다.
 
 | 항목 | 규칙 |
 |------|------|
