@@ -1,9 +1,11 @@
 ---
-name: code-comments
+name: probe-code-comments
 description: Probe 저장소의 코드 주석 · 문서 주석(rustdoc `///` `//!` · TSDoc/JSDoc `/** */`)을 쓰거나 고치거나 검토할 때의 규칙과 절차. Rust · TypeScript · JavaScript · `.proto` 소스에 주석을 새로 달 때, 기존 주석을 정리할 때(TASK-190), 리뷰에서 주석을 판정할 때 먼저 읽는다.
 ---
 
 # 코드 주석 규칙 (Probe)
+
+> 전역 스킬 `code-comments`(모든 저장소 공통판)와 같은 뼈대에 Probe 전용 규칙을 더한 파일이다. Probe 에서는 이 파일이 우선한다 — 이 파일만으로 완결되게 유지한다(저장소 밖 스킬에 기대지 않는다).
 
 주석 규칙의 **정본은 이 파일**이다. `coding_convention.md` §주석 규칙과 네 진입점은 여기를 가리킨다.
 문서는 한국어로 적었지만, **주석은 영문으로만 쓴다.**

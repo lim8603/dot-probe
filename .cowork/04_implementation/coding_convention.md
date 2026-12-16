@@ -30,7 +30,7 @@
 
 ### 주석 규칙 (공통)
 
-정본 = 프로젝트 스킬 [`.claude/skills/code-comments/SKILL.md`](../../.claude/skills/code-comments/SKILL.md)(Master #213). 요지만 적는다.
+정본 = 프로젝트 스킬 [`.claude/skills/probe-code-comments/SKILL.md`](../../.claude/skills/probe-code-comments/SKILL.md)(Master #213). 요지만 적는다.
 
 | 항목 | 규칙 |
 |------|------|

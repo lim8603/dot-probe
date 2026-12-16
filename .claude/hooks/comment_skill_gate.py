@@ -1,6 +1,6 @@
-"""PreToolUse(Edit|Write) hook: asks for the code-comments skill before the first code edit.
+"""PreToolUse(Edit|Write) hook: asks for the probe-code-comments skill before the first code edit.
 
-The comment rules live in `.claude/skills/code-comments/SKILL.md` and must be
+The comment rules live in `.claude/skills/probe-code-comments/SKILL.md` and must be
 loaded before code is written. If this session has neither invoked the skill
 nor read that file, the first code edit is refused once with a pointer; the
 retry passes, so a session can never be wedged by this gate.
@@ -92,7 +92,7 @@ def check_anchor(data, target):
             "새 코드를 앵커 앞에 끼워 넣는데, 앵커 바로 위의 "
             + " · ".join(stolen[:3])
             + (" …" if len(stolen) > 3 else "")
-            + " 가 새 코드에 붙는다(code-comments §5). 새 코드를 그 줄들 위에 두거나 앵커를 그 줄부터 잡는다. "
+            + " 가 새 코드에 붙는다(probe-code-comments §5). 새 코드를 그 줄들 위에 두거나 앵커를 그 줄부터 잡는다. "
             "의도한 편집이면 같은 편집을 다시 시도하면 통과한다."
         )
         return True
@@ -111,7 +111,7 @@ def skill_loaded(transcript):
                 if b.get("type") != "tool_use":
                     continue
                 arg = json.dumps(b.get("input") or {})
-                if b.get("name") in ("Skill", "Read") and "code-comments" in arg:
+                if b.get("name") in ("Skill", "Read") and "probe-code-comments" in arg:
                     return True
     return False
 
@@ -130,8 +130,8 @@ def main():
         if not os.path.exists(marker):
             open(marker, "w").close()
             deny(
-                "코드 파일을 고치기 전에 code-comments 스킬을 먼저 불러온다(Skill: code-comments). "
-                "불러온 뒤 같은 편집을 다시 시도한다. 서브에이전트라면 .claude/skills/code-comments/SKILL.md 를 읽는다."
+                "코드 파일을 고치기 전에 probe-code-comments 스킬을 먼저 불러온다(Skill: probe-code-comments). "
+                "불러온 뒤 같은 편집을 다시 시도한다. 서브에이전트라면 .claude/skills/probe-code-comments/SKILL.md 를 읽는다."
             )
             return
     check_anchor(data, target)
