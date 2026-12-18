@@ -312,6 +312,43 @@ class Verdicts(unittest.TestCase):
         self.assertTrue(judged({**ran, "server_starts": 8.0}, 25.0))
         self.assertTrue(judged({**ran, "pc_on_boot_base_s": 1040.0}, 25.0))
 
+    def test_rows_the_solution_had_not_taken_come_from_the_fleet_after_the_controller_left(self):
+        made = {"head": {"seq": 30}}
+        waiting = {"chain": "mismatch", "mismatch_reason": "chain_restarted", "restorable": True,
+                   "reported": {"seq": 30}}
+
+        def judge(waiting_=waiting, held=(28, 29, 30)):
+            return drill.judge_untaken(made, waiting_, 27, list(held))
+
+        self.assertEqual(judge(), [])
+        self.assertTrue(judge(waiting_={**waiting, "reported": {"seq": 28}}),
+                        "the replaced controller's last rows lost with it")
+        self.assertTrue(judge(waiting_={**waiting, "restorable": False}))
+        # A fleet that kept only each robot's newest row gives the last one alone.
+        self.assertTrue(judge(held=(30,)), "the rows before the last lost with the controller")
+        self.assertTrue(judge(held=(28, 30)))
+
+    def test_rows_no_one_holds_any_more_show_as_left_by_a_replaced_controller(self):
+        waiting = {"chain": "mismatch", "mismatch_reason": "chain_restarted", "restorable": True}
+        after = {"chain": "unverified", "unverified_reason": "controller_replaced", "restorable": False}
+
+        waiting = {**waiting, "reported": {"seq": 33}}
+
+        def judge(waiting_=waiting, status=200, after_=after, missing=(31, 32), held=()):
+            return drill.judge_unfillable(waiting_, 33, status, after_, list(missing), list(held))
+
+        self.assertEqual(judge(), [])
+        self.assertTrue(judge(waiting_={**waiting, "restorable": False}))
+        self.assertTrue(judge(status=409))
+        self.assertTrue(judge(after_={**after, "chain": "verified", "unverified_reason": None}),
+                        "a gap read as whole")
+        self.assertTrue(judge(after_={**after, "unverified_reason": None}), "no reason given")
+        self.assertTrue(judge(after_={**after, "restorable": True}))
+        self.assertTrue(judge(missing=()), "no row was made off the fleet: the scene made no gap")
+        self.assertTrue(judge(held=(31,)), "a row made off the fleet reached the Solution")
+        self.assertTrue(judge(waiting_={**waiting, "reported": {"seq": 30}}),
+                        "the row past the gap never taken: no gap below the restore")
+
     def test_a_restore_onto_a_clone_is_refused_and_writes_nothing(self):
         forked = {"chain": "mismatch", "mismatch_reason": "prev_hash", "restorable": False}
         refused = (422, {"error": "this store's chain began as the copy's did"})
@@ -411,6 +448,13 @@ class Controllers(unittest.TestCase):
                          "none given = what the firmware gives")
         self.assertEqual(drill.robot_env(base, pathlib.Path("d"), drill.NO_HOST)["PROBE_HOST_ID"],
                          "none")
+
+    def test_a_controller_off_the_fleet_dials_a_port_no_broker_listens_on(self):
+        on = drill.robot_env({}, pathlib.Path("d"), None)
+        off = drill.robot_env({}, pathlib.Path("d"), None, offline=True)
+        self.assertEqual(on["CONDUIT_BROKER_PORT"], "1883")
+        self.assertEqual(off["CONDUIT_BROKER_PORT"], drill.OFFLINE_BROKER_PORT)
+        self.assertNotEqual(off["CONDUIT_BROKER_PORT"], on["CONDUIT_BROKER_PORT"])
 
     def test_a_start_is_read_as_brake_tested_once_its_log_says_so(self):
         with tempfile.TemporaryDirectory() as tmp:
