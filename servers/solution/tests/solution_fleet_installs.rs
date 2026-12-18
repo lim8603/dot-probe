@@ -65,6 +65,9 @@ async fn seed_fleet(fx: &Fixture, label: &str) -> (Uuid, String) {
     .fetch_one(&fx.pool)
     .await
     .expect("host name");
+    // The stand-in just bound this address: an earlier test's install still
+    // naming it is stale.
+    common::claim_address(&fx.pool, id).await;
     (id, host)
 }
 
