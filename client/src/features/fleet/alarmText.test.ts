@@ -21,13 +21,18 @@ describe('alarmSentence', () => {
 
   it('says the counters rows are from the last count that succeeded only when the fleet marks them stale', () => {
     const counts = { robots: '7', most: '4321', at_cap: '3' };
-    const t = tOf('ko');
-    const stale = alarmSentence(t, 'fleet_counters_untaken', { ...counts, stale: 'true' }, 'server text');
-    expect(stale).toContain('마지막으로 성공한 집계');
-    for (const n of Object.values(counts)) expect(stale).toContain(n);
-    for (const fresh of ['false', undefined]) {
-      const params = fresh === undefined ? counts : { ...counts, stale: fresh };
-      expect(alarmSentence(t, 'fleet_counters_untaken', params, 'server text')).not.toContain('마지막으로 성공한 집계');
+    const said = { ko: '마지막으로 성공한 집계', en: 'last count that succeeded', zh: '最后一次成功的统计' } as const;
+    for (const [lng, words] of Object.entries(said)) {
+      const t = tOf(lng);
+      const stale = alarmSentence(t, 'fleet_counters_untaken', { ...counts, stale: 'true' }, 'server text');
+      expect(stale, lng).toContain(words);
+      for (const n of Object.values(counts)) expect(stale, lng).toContain(n);
+      for (const fresh of ['false', undefined]) {
+        const params = fresh === undefined ? counts : { ...counts, stale: fresh };
+        const text = alarmSentence(t, 'fleet_counters_untaken', params, 'server text');
+        expect(text, lng).not.toBe('server text');
+        expect(text, lng).not.toContain(words);
+      }
     }
   });
 

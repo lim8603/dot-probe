@@ -100,8 +100,8 @@ describe('fleet alarm code reading', () => {
 });
 
 describe('fleet alarm variants', () => {
-  // A count that failed keeps the last counts that succeeded, and the alarm cannot clear until one
-  // succeeds again: the stale variant says so beside every count.
+  // A count that failed keeps the last counts that succeeded, and the alarm is judged on them until
+  // one succeeds again: the stale variant says so beside every count.
   it('words the counters alarm from a failed count as such, with every count', () => {
     const counts = { robots: '7', most: '4321', at_cap: '3' };
     const stale = { ko: '마지막으로 성공한 집계', en: 'last count that succeeded', zh: '最后一次成功的统计' } as const;

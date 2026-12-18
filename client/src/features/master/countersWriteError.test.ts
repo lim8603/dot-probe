@@ -181,9 +181,9 @@ describe('counters words', () => {
   // The reason stands as its own paragraph under the chain line, so it reads as whole sentences.
   // The server sends it for rows missing below a restored row, which no controller is asked for, and
   // while a controller other than the chain's writer is connected, whose rows are filled once the
-  // writer is back. Only what holds in both is said: the controller connected now cannot be asked,
-  // and the stretch stays unchecked while that lasts. Neither a replacement for good nor a remedy.
-  // The first case holds with the robot offline too, so no controller connected now is assumed.
+  // writer is back. Only what holds in both is said: the robot cannot be asked for them now, and the
+  // stretch stays unchecked while that lasts. Neither a replacement for good nor a remedy. The first
+  // case holds with the robot offline too, so no controller connected now is assumed.
   it('words why a chain cannot be completed as whole sentences true of both cases the server sends it for', () => {
     const key = 'robots.instances.counters.chain.unverifiedReason.controller_replaced';
     const words = {
