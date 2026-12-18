@@ -17,7 +17,7 @@
 5. **정돈** — 주석을 지워 생긴 빈 줄 · 어색한 배치는 소스까지 함께 정리한다.
 6. **i18n** — 사람이 읽는 화면 문구가 코드에 한국어로 박힌 곳을 다국어로 옮긴다.
 
-## 규칙 — 정본 = 스킬 [`.claude/skills/code-comments/SKILL.md`](../../../.claude/skills/code-comments/SKILL.md) (#213)
+## 규칙 — 정본 = 스킬 [`.claude/skills/code-comments/SKILL.md`](../../../.claude/skills/probe-code-comments/SKILL.md) (#213)
 
 > 아래 표는 계획 당시의 정리다. 규칙을 고칠 때는 **스킬을 고친다** — `coding_convention.md` §주석 규칙 · 네 진입점은 스킬을 가리킨다.
 
