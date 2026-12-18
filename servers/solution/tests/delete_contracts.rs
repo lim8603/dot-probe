@@ -24,12 +24,7 @@ use axum::http::StatusCode;
 use serde_json::{Value, json};
 
 mod common;
-use common::{fixture, name};
-
-async fn send(app: &Router, method: &str, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
-    let reply = common::admin_request(app, method, uri, body, None).await;
-    (reply.status, reply.body)
-}
+use common::{fixture, name, send};
 
 async fn create(app: &Router, uri: &str, body: Value) -> String {
     let (status, row) = send(app, "POST", uri, Some(body)).await;

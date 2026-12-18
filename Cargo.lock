@@ -2785,7 +2785,6 @@ dependencies = [
 name = "probe-alarm"
 version = "0.1.0"
 dependencies = [
- "probe-filter",
  "probe-robot",
  "serde",
  "serde_json",
@@ -2965,15 +2964,6 @@ dependencies = [
  "redis",
  "tokio",
  "tracing",
-]
-
-[[package]]
-name = "probe-filter"
-version = "0.1.0"
-dependencies = [
- "probe-math",
- "serde",
- "serde_json",
 ]
 
 [[package]]

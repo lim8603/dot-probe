@@ -845,64 +845,6 @@ pub enum UpdateOutcome<'a> {
     Cancelled,
 }
 
-/// Tell the fleet a robot's software update is installed, so it releases the
-/// hold and the robot returns to the assignment pool — the reverse of the
-/// readiness signal, riding the same channel the Solution already uses for
-/// `InitFleet` (the fleet is already this client's peer).
-///
-/// `Ok(true)` = the fleet released a held update; `Ok(false)` = nothing was held
-/// to close (a stale/duplicate report) or no fleet is configured. `Err` = the
-/// fleet was unreachable or refused the call.
-///
-/// # Errors
-/// The fleet's message when it is unreachable or the call fails.
-pub async fn report_software_update_installed(
-    pool: &PgPool,
-    robot_serial: &str,
-    release_id: &str,
-    ticket: Option<Uuid>,
-) -> Result<bool, String> {
-    deliver_update_outcome(
-        pool,
-        robot_serial,
-        release_id,
-        ticket,
-        UpdateOutcome::Installed,
-    )
-    .await
-    .map(|answer| answer.unwrap_or(false))
-}
-
-/// Tell the fleet a robot's software update ended short of an install: it
-/// failed (`SOFTWARE_UPDATE_OUTCOME_FAILED`, with the reason) or a person
-/// cancelled it (`SOFTWARE_UPDATE_OUTCOME_CANCELLED`).
-///
-/// `Ok(true)` = the fleet held the robot for this release and took the outcome
-/// in; `Ok(false)` = nothing was held for the pair, or no fleet is configured.
-/// `Err` = the fleet was unreachable or refused the call.
-///
-/// # Errors
-/// The fleet's message when it is unreachable or the call fails.
-pub async fn report_software_update_settled(
-    pool: &PgPool,
-    robot_serial: &str,
-    release_id: &str,
-    ticket: Option<Uuid>,
-    outcome: SoftwareUpdateOutcome,
-    reason: &str,
-) -> Result<bool, String> {
-    let outcome = match outcome {
-        SoftwareUpdateOutcome::Failed => UpdateOutcome::Failed(reason),
-        SoftwareUpdateOutcome::Cancelled => UpdateOutcome::Cancelled,
-        SoftwareUpdateOutcome::Unspecified => {
-            return Err("a software-update outcome must be FAILED or CANCELLED".to_owned());
-        }
-    };
-    deliver_update_outcome(pool, robot_serial, release_id, ticket, outcome)
-        .await
-        .map(|answer| answer.unwrap_or(false))
-}
-
 /// Sends a software update's outcome to every running fleet.
 ///
 /// `ticket` is the fleet's hold the outcome ends, carried in the envelope's

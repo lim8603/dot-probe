@@ -35,7 +35,7 @@ probe/                                     Workspace Root (ADR-016)
 │   ├── probe-clock/                         BC: Clock — Simulation Clock, RNG
 │   ├── probe-robot/                         BC: Robot — 위치인식·제어·안전·지시서 도메인
 │   ├── probe-runtime/                       RobotProcess/ControlRuntime/ModelConfig (프로세스 아키텍처)
-│   └── probe-math/ probe-filter/ probe-alarm/ probe-system/ probe-tests/
+│   └── probe-math/ probe-alarm/ probe-system/ probe-tests/
 │
 ├── ports/                                 R2: Port trait 계약만 (semver 안정면 — ADR-019 §4)
 │   ├── probe-fleet-interface/               BC: Adapter — FleetInterfacePort(구 RobotAdapter), Capabilities, TaskSpec

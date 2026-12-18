@@ -100,7 +100,7 @@ probe/
 │   ├─ probe-device/        (12 slot = 12 모듈, R4 단일 크레이트 기본값)
 │   └─ probe-fleet-interface/  probe-host-interface/  ...
 ├─ core/                    R2: 공유 커널만
-│   └─ probe-world/  probe-event/  probe-clock/  probe-math/  probe-filter/
+│   └─ probe-world/  probe-event/  probe-clock/  probe-math/
 ├─ plugins/                 R3: 종류로 1차 분류
 │   ├─ strategies/          localizations/  navigations/  perceptions/  kinematics/
 │   ├─ adapters/            vda5050/  ...

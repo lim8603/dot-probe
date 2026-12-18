@@ -135,15 +135,8 @@ probe-world = { path = "../../core/probe-world", features = ["seeded-protocols"]
 # Standing the real agent up is what catches the two sides drifting.
 probe-agent-server = { path = "../agent", features = ["serve"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync"] }
-bcrypt = { workspace = true }
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
-ed25519-dalek = { workspace = true }
-hex = { workspace = true }
-# Integration tests build their DXF and PNG fixtures in memory rather than
-# committing opaque binaries.
-dxf = { workspace = true }
-tiny-skia = { workspace = true }
 
 [lints]
 workspace = true

@@ -1,4 +1,4 @@
-"""주석 규칙 위반을 센다 (TASK-190 G5 · 규칙 정본 = `.claude/skills/code-comments/SKILL.md`).
+"""주석 규칙 위반을 센다 (TASK-190 G5 · 규칙 정본 = 전역 `code-comments` 스킬 + `.claude/skills/probe-code-comments/SKILL.md`).
 
 잡는 것 — 주석 안의
 - **한글**(주석은 영문만),

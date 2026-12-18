@@ -6,19 +6,13 @@
 //! Gated on `TEST_DATABASE_URL` like the other suites: unset ⇒ skip.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use axum::Router;
 use axum::http::StatusCode;
-use serde_json::{Value, json};
+use serde_json::json;
 use sqlx::PgPool;
 use uuid::Uuid;
 
 mod common;
-use common::fixture;
-
-async fn send(app: &Router, method: &str, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
-    let reply = common::admin_request(app, method, uri, body, None).await;
-    (reply.status, reply.body)
-}
+use common::{fixture, send};
 
 /// A map with `n` published versions, seeded straight into the tables — the
 /// publish pipeline (import → job → tiles) is its own suite.

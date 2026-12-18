@@ -86,6 +86,13 @@ describe('settleRobotPayload', () => {
     await expect(settleRobotPayload('r1', true, 'tok')).resolves.toBe('refused');
   });
 
+  it('answers refused on a 409 whose body is not JSON', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 409, text: async () => 'Conflict' }));
+    await expect(settleRobotPayload('r1', true, 'tok')).resolves.toBe('refused');
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 409, text: async () => '' }));
+    await expect(settleRobotPayload('r1', true, 'tok')).resolves.toBe('refused');
+  });
+
   it('throws the server reason on anything else', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 404, text: async () => 'no such robot' }));
     await expect(settleRobotPayload('r1', true, 'tok')).rejects.toThrow('no such robot');

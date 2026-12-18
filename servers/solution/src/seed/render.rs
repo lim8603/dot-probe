@@ -36,12 +36,6 @@ pub enum Sheet {
     Final,
 }
 
-/// The layout sheet of `site`, titled `title`.
-#[must_use]
-pub fn layout_svg(site: &Site, title: &str) -> String {
-    sheet_svg(site, title, Sheet::Layout, None)
-}
-
 /// Sheet `sheet` of `site`, titled `title`. The background's lines come from
 /// `background`; without it the background and final sheets draw none.
 #[must_use]

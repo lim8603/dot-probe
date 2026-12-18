@@ -64,6 +64,14 @@ const ASKED_COLUMNS: &str = "request_id, id, restart_id, target_chain_id, target
 const OUTCOME_SENT: &str = "sent";
 const OUTCOME_APPLIED: &str = "applied";
 
+/// Whether the restore `l` took the chain over: its restored row was taken
+/// in. One carried out from a stale copy, or refused for anything else, did
+/// not, and lacks nothing an earlier restore counted.
+const TOOK_OVER: &str = "EXISTS (SELECT 1 FROM robot_counter_rows t
+                         WHERE t.robot_instance_id = l.robot_instance_id
+                           AND t.chain_id = l.continue_chain_id AND t.kind = 'restored'
+                           AND t.verdict NOT IN ('mismatch', 'held'))";
+
 impl From<AskedRow> for Asked {
     fn from(row: AskedRow) -> Self {
         let (
@@ -117,8 +125,8 @@ impl Asked {
 ///
 /// # Errors
 /// The database's.
-pub async fn recorded(
-    pool: &PgPool,
+pub async fn recorded<'e>(
+    db: impl sqlx::PgExecutor<'e>,
     robot: Uuid,
     request_id: Uuid,
 ) -> Result<Option<Asked>, sqlx::Error> {
@@ -128,7 +136,7 @@ pub async fn recorded(
     ))
     .bind(robot)
     .bind(request_id)
-    .fetch_optional(pool)
+    .fetch_optional(db)
     .await?;
     Ok(row.map(Asked::from))
 }
@@ -236,7 +244,8 @@ pub enum AskRefusal {
 type HeldCopy = (Option<i64>, Option<Vec<u8>>, Option<String>);
 
 /// Records a new restore of `robot` under `request_id`, or returns the one
-/// already recorded under it, which is sent as it was first recorded.
+/// already recorded under it, which is sent as it was first recorded. The
+/// record is read under the robot's lock, so attempts at once record it once.
 ///
 /// A new one is meant for the controller connected now, goes on under a fresh
 /// identity, and copies the newest row held. The earlier restores whose
@@ -250,14 +259,14 @@ pub async fn ask(
     robot: Uuid,
     request_id: Uuid,
 ) -> Result<Result<Asked, AskRefusal>, sqlx::Error> {
-    if let Some(asked) = recorded(pool, robot, request_id).await? {
-        return Ok(Ok(asked));
-    }
     let mut tx = pool.begin().await?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))")
         .bind(robot)
         .execute(&mut *tx)
         .await?;
+    if let Some(asked) = recorded(&mut *tx, robot, request_id).await? {
+        return Ok(Ok(asked));
+    }
     let held: Option<HeldCopy> = sqlx::query_as(
         "SELECT seq, hash, chain_id FROM robot_counters WHERE robot_instance_id = $1",
     )
@@ -492,10 +501,11 @@ pub(super) async fn take(
     .bind(&asked.target_chain_id)
     .execute(&mut *tx)
     .await?;
-    let later: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM robot_counter_restores
-                         WHERE robot_instance_id = $1 AND id > $2 AND outcome = $3)",
-    )
+    let later: bool = sqlx::query_scalar(&format!(
+        "SELECT EXISTS (SELECT 1 FROM robot_counter_restores l
+                         WHERE l.robot_instance_id = $1 AND l.id > $2 AND l.outcome = $3
+                           AND {TOOK_OVER})"
+    ))
     .bind(robot)
     .bind(asked.id)
     .bind(OUTCOME_APPLIED)
@@ -660,11 +670,42 @@ pub(super) async fn take(
 }
 
 /// Keeps `row` apart from the held chain.
+///
+/// A row numbered like one of its identity already kept, with another hash, is
+/// a fork of the restored chain, as a disk cloned from its controller makes
+/// it: it is refused as one, and the chain held says so rather than reading as
+/// a controller waiting for a restore.
 async fn keep_apart(
     tx: &mut sqlx::PgConnection,
     robot: Uuid,
     row: &RelayedRow,
 ) -> Result<(), sqlx::Error> {
+    let identity = super::identity_of(&row.body);
+    let seq = i64::try_from(row.seq).unwrap_or(i64::MAX);
+    let forked: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM robot_counter_rows
+                         WHERE robot_instance_id = $1 AND chain_id = $2 AND seq = $3
+                           AND hash <> $4)",
+    )
+    .bind(robot)
+    .bind(identity.as_deref())
+    .bind(seq)
+    .bind(&row.hash)
+    .fetch_one(&mut *tx)
+    .await?;
+    if forked {
+        keep_row(
+            &mut *tx,
+            robot,
+            row,
+            Chain::Mismatch,
+            Some(Mismatch::Forked),
+            identity.as_deref(),
+            super::host_of(&row.body).as_deref(),
+        )
+        .await?;
+        return super::chain_forked(tx, robot).await;
+    }
     sqlx::query(
         "INSERT INTO robot_counter_rows
                 (robot_instance_id, seq, kind, body, hash, fleet_received_at, verdict, reason,
@@ -824,15 +865,20 @@ async fn promote(
     .await?;
     for (id, seq, kind, body, hash) in rows {
         let head = held_head(&mut *tx, robot).await?;
-        let verdict = judge(
-            robot,
-            head.as_ref(),
-            &Relayed {
-                seq: u64::try_from(seq).unwrap_or(0),
-                kind: &kind,
-                body: &body,
-                hash: &hash,
-            },
+        // The rows are of the held chain's identity now: one numbered like a
+        // row taken in is a fork of it, not another controller.
+        let verdict = super::placed(
+            judge(
+                robot,
+                head.as_ref(),
+                &Relayed {
+                    seq: u64::try_from(seq).unwrap_or(0),
+                    kind: &kind,
+                    body: &body,
+                    hash: &hash,
+                },
+            ),
+            true,
         );
         let (chain, reason) = match &verdict {
             Verdict::Taken(t) => (t.chain, None),
@@ -936,17 +982,17 @@ pub async fn shown(pool: &PgPool, robot: Uuid, restarted: bool) -> Result<Shown,
     } else {
         (false, None)
     };
-    // Each earlier restore found carried out that a later one carried out
-    // lacked: it was among those whose outcome was unknown when the later one
-    // was asked.
-    let overlapped_restores: Vec<Uuid> = sqlx::query_scalar(
+    // Each earlier restore found carried out that a later one which took the
+    // chain over lacked: it was among those whose outcome was unknown when the
+    // later one was asked.
+    let overlapped_restores: Vec<Uuid> = sqlx::query_scalar(&format!(
         "SELECT e.request_id FROM robot_counter_restores e
           WHERE e.robot_instance_id = $1 AND e.outcome = 'applied'
             AND EXISTS (SELECT 1 FROM robot_counter_restores l
                          WHERE l.robot_instance_id = $1 AND l.outcome = 'applied'
-                           AND e.request_id = ANY(l.unknown_before))
-          ORDER BY e.id",
-    )
+                           AND {TOOK_OVER} AND e.request_id = ANY(l.unknown_before))
+          ORDER BY e.id"
+    ))
     .bind(robot)
     .fetch_all(pool)
     .await?;

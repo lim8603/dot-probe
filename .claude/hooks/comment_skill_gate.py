@@ -1,9 +1,10 @@
-"""PreToolUse(Edit|Write) hook: asks for the code-comments skill before the first code edit.
+"""PreToolUse(Edit|Write) hook: asks for the shared code-comments skill before the first code edit.
 
-The comment rules live in `.claude/skills/code-comments/SKILL.md` and must be
-loaded before code is written. If this session has neither invoked the skill
-nor read that file, the first code edit is refused once with a pointer; the
-retry passes, so a session can never be wedged by this gate.
+The comment rules live in the shared `code-comments` skill, with Probe additions
+in `.claude/skills/probe-code-comments/SKILL.md`, and must be loaded before code is written.
+If this session has neither invoked the shared skill nor read its SKILL.md,
+the first code edit is refused once with a pointer; the retry passes, so a
+session can never be wedged by this gate.
 
 It also refuses once an edit that puts new code in front of an anchor sitting
 under attributes or a doc comment (`#[cfg]`, `#[allow]`, `///`, `/** */`,
@@ -110,8 +111,11 @@ def skill_loaded(transcript):
             for b in blocks if isinstance(blocks, list) else []:
                 if b.get("type") != "tool_use":
                     continue
-                arg = json.dumps(b.get("input") or {})
-                if b.get("name") in ("Skill", "Read") and "code-comments" in arg:
+                inp = b.get("input") or {}
+                if b.get("name") == "Skill" and inp.get("skill") == "code-comments":
+                    return True
+                read = str(inp.get("file_path") or "").replace("\\", "/")
+                if b.get("name") == "Read" and read.endswith("/code-comments/SKILL.md"):
                     return True
     return False
 
@@ -130,8 +134,9 @@ def main():
         if not os.path.exists(marker):
             open(marker, "w").close()
             deny(
-                "코드 파일을 고치기 전에 code-comments 스킬을 먼저 불러온다(Skill: code-comments). "
-                "불러온 뒤 같은 편집을 다시 시도한다. 서브에이전트라면 .claude/skills/code-comments/SKILL.md 를 읽는다."
+                "코드 파일을 고치기 전에 전역 code-comments 스킬을 먼저 불러오고(Skill: code-comments) "
+                "Probe 덧붙임 .claude/skills/probe-code-comments/SKILL.md 도 읽는다. 그 뒤 같은 편집을 다시 시도한다. "
+                "서브에이전트라면 ~/.agents/skills/code-comments/SKILL.md 와 그 덧붙임 파일을 읽는다."
             )
             return
     check_anchor(data, target)

@@ -1,5 +1,5 @@
-//! Stateful alarm manager — tracks active alarms, handles timeouts,
-//! and reports raise/clear transitions.
+//! Stateful alarm manager — tracks active alarms and reports raise/clear
+//! transitions.
 
 use std::collections::HashMap;
 
@@ -42,43 +42,12 @@ pub enum AlarmTransition {
         /// The current alarm after degradation.
         alarm: Alarm,
     },
-    /// An alarm was cleared (by source or by timeout).
+    /// An alarm was cleared.
     Cleared {
         code: AlarmCode,
         source: String,
         cleared_at_ms: u64,
     },
-}
-
-impl AlarmTransition {
-    /// The grade currently associated with this transition.
-    ///
-    /// Returns `None` for [`Cleared`](Self::Cleared) since the alarm is gone.
-    #[must_use]
-    pub fn current_grade(&self) -> Option<AlarmGrade> {
-        match self {
-            Self::Raised(a)
-            | Self::Escalated { alarm: a, .. }
-            | Self::Degraded { alarm: a, .. } => Some(a.grade),
-            Self::Cleared { .. } => None,
-        }
-    }
-}
-
-/// Per-key diagnostic counters.
-///
-/// Exposed via [`AlarmManager::stats`]. Callers use these to detect
-/// oscillation (rapid grade flipping at a boundary) and to implement
-/// hysteresis or debounce at the source layer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub struct AlarmStats {
-    /// Number of state transitions observed for this (code, source) —
-    /// includes `Raised`, `Escalated`, `Degraded`, and `Cleared`. Same-grade
-    /// refreshes are NOT counted.
-    pub transition_count: u32,
-    /// `raised_at_ms` (for Raised/Escalated/Degraded) or `cleared_at_ms`
-    /// (for Cleared) of the most recent transition.
-    pub last_transition_ms: u64,
 }
 
 /// Manages active alarms and produces transitions.
@@ -92,8 +61,8 @@ pub struct AlarmStats {
 /// every tick, and the set of simultaneously active alarms is sparse
 /// (typically well under 100 entries). `HashMap` gives O(1) average
 /// lookup versus `BTreeMap`'s O(log n); key ordering is never needed —
-/// `highest_grade` scans the values, and `active_alarms` exposes an
-/// iterator with no ordering guarantee. The key format
+/// `highest_grade_for_source` scans the values, and `active_alarms` exposes
+/// an iterator with no ordering guarantee. The key format
 /// `"{code}@{source}"` is chosen because both components are already
 /// `String`, and concatenation keeps the hash computation inline with
 /// the string's own `Hash` implementation.
@@ -108,18 +77,12 @@ pub struct AlarmStats {
 ///
 /// Hysteresis belongs at the **source** (e.g., [`SafetyMonitor`] latches
 /// battery and thermal bands with a dead band before re-classifying the
-/// grade). For observability, the manager records per-key transition
-/// counts via `AlarmStats`, accessible through [`stats`](Self::stats).
-/// Callers can inspect the count and timing to detect chatter before
-/// calling [`raise`](Self::raise) again.
+/// grade).
 ///
 /// [`SafetyMonitor`]: probe_robot::SafetyMonitor
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct AlarmManager {
     active: HashMap<String, Alarm>,
-    /// Diagnostic counters. Kept apart from `active` so stats survive
-    /// clear/re-raise cycles within a session.
-    stats: HashMap<String, AlarmStats>,
 }
 
 impl AlarmManager {
@@ -141,12 +104,12 @@ impl AlarmManager {
     /// - **No prior alarm** → [`AlarmTransition::Raised`].
     /// - **Same grade** → keep the original `raised_at_ms` (so "how long it has
     ///   stood" advances for a continuously-reported alarm) and refresh the rest
-    ///   (message/`timeout_ms`); returns `None` so consumers don't re-apply effects.
+    ///   (message, params); returns `None` so consumers don't re-apply effects.
     /// - **Higher grade** → [`AlarmTransition::Escalated`] with the prior grade.
     /// - **Lower grade** → [`AlarmTransition::Degraded`] with the prior grade.
     ///
     /// A degraded alarm is NOT cleared — it stays active at the new lower
-    /// grade. Only [`clear`](Self::clear) or [`expire`](Self::expire) removes it.
+    /// grade. Only [`clear`](Self::clear) removes it.
     pub fn raise(&mut self, alarm: Alarm) -> Option<AlarmTransition> {
         let key = Self::key(&alarm.code, &alarm.source);
 
@@ -179,11 +142,6 @@ impl AlarmManager {
             None => AlarmTransition::Raised(alarm.clone()),
         };
 
-        // Record the transition in per-key diagnostics before mutating `active`.
-        let stat = self.stats.entry(key.clone()).or_default();
-        stat.transition_count = stat.transition_count.saturating_add(1);
-        stat.last_transition_ms = alarm.raised_at_ms;
-
         self.active.insert(key, alarm);
         Some(transition)
     }
@@ -197,52 +155,12 @@ impl AlarmManager {
         source: &str,
         cleared_at_ms: u64,
     ) -> Option<AlarmTransition> {
-        // Build the key once for both the `active.remove` and the `stats.entry` lookup.
-        let key = Self::key(code, source);
-        self.active.remove(&key)?;
-        let stat = self.stats.entry(key).or_default();
-        stat.transition_count = stat.transition_count.saturating_add(1);
-        stat.last_transition_ms = cleared_at_ms;
+        self.active.remove(&Self::key(code, source))?;
         Some(AlarmTransition::Cleared {
             code: code.clone(),
             source: source.to_owned(),
             cleared_at_ms,
         })
-    }
-
-    /// Expire alarms whose timeout has elapsed.
-    ///
-    /// Returns all cleared transitions.
-    pub fn expire(&mut self, now_ms: u64) -> Vec<AlarmTransition> {
-        let expired: Vec<_> = self
-            .active
-            .values()
-            .filter(|alarm| alarm.is_expired(now_ms))
-            .map(|alarm| (alarm.code.clone(), alarm.source.clone()))
-            .collect();
-
-        expired
-            .into_iter()
-            .filter_map(|(code, source)| self.clear(&code, &source, now_ms))
-            .collect()
-    }
-
-    /// Highest active alarm grade, or `None` if no alarms are active.
-    #[must_use]
-    pub fn highest_grade(&self) -> Option<AlarmGrade> {
-        self.active.values().map(|a| a.grade).max()
-    }
-
-    /// Number of active alarms.
-    #[must_use]
-    pub fn active_count(&self) -> usize {
-        self.active.len()
-    }
-
-    /// Whether any alarm of the given grade or higher is active.
-    #[must_use]
-    pub fn has_grade_or_higher(&self, min_grade: AlarmGrade) -> bool {
-        self.active.values().any(|a| a.grade >= min_grade)
     }
 
     /// Iterate over active alarms.
@@ -255,42 +173,6 @@ impl AlarmManager {
     #[must_use]
     pub fn get(&self, code: &AlarmCode, source: &str) -> Option<&Alarm> {
         self.active.get(&Self::key(code, source))
-    }
-
-    /// Diagnostic stats for a (code, source) pair, if observed.
-    ///
-    /// Returns `None` if no transition has ever been emitted for this key.
-    /// See `AlarmStats` for details and the manager-level doc for the
-    /// hysteresis policy.
-    #[must_use]
-    pub fn stats_for(&self, code: &AlarmCode, source: &str) -> Option<AlarmStats> {
-        self.stats.get(&Self::key(code, source)).copied()
-    }
-
-    /// All diagnostic stats, keyed by `"{code}@{source}"`.
-    pub fn stats(&self) -> impl Iterator<Item = (&String, &AlarmStats)> {
-        self.stats.iter()
-    }
-
-    /// Reset diagnostic counters without touching active alarms.
-    ///
-    /// Useful at the start of a new test or a recovery window when the
-    /// previous session's oscillation history is no longer relevant.
-    pub fn reset_stats(&mut self) {
-        self.stats.clear();
-    }
-
-    /// Clear all active alarms.
-    pub fn clear_all(&mut self, cleared_at_ms: u64) -> Vec<AlarmTransition> {
-        let pairs: Vec<_> = self
-            .active
-            .values()
-            .map(|a| (a.code.clone(), a.source.clone()))
-            .collect();
-        pairs
-            .into_iter()
-            .filter_map(|(code, source)| self.clear(&code, &source, cleared_at_ms))
-            .collect()
     }
 
     /// Reconcile the full active-alarm set for **one source**. See ADR-054.
@@ -421,7 +303,7 @@ mod tests {
         );
         assert_eq!(t.len(), 2, "two new alarms raise two transitions");
         assert!(t.iter().all(|x| matches!(x, AlarmTransition::Raised(_))));
-        assert_eq!(mgr.active_count(), 3);
+        assert_eq!(mgr.active_alarms().count(), 3);
         assert_eq!(
             mgr.highest_grade_for_source("R-01"),
             Some(AlarmGrade::Warning)
@@ -460,7 +342,7 @@ mod tests {
         assert_eq!(t.len(), 1);
         assert!(matches!(t[0], AlarmTransition::Cleared { .. }));
         assert_eq!(mgr.highest_grade_for_source("R-01"), None);
-        assert_eq!(mgr.active_count(), 1, "only R-02 remains");
+        assert_eq!(mgr.active_alarms().count(), 1, "only R-02 remains");
     }
 
     #[test]
@@ -495,8 +377,11 @@ mod tests {
         let a = alarm("battery_low", AlarmGrade::Warning, "R-01", 1000);
         let t = mgr.raise(a.clone());
         assert!(matches!(t, Some(AlarmTransition::Raised(_))));
-        assert_eq!(mgr.active_count(), 1);
-        assert_eq!(mgr.highest_grade(), Some(AlarmGrade::Warning));
+        assert_eq!(mgr.active_alarms().count(), 1);
+        assert_eq!(
+            mgr.highest_grade_for_source("R-01"),
+            Some(AlarmGrade::Warning)
+        );
     }
 
     #[test]
@@ -505,7 +390,7 @@ mod tests {
         mgr.raise(alarm("battery_low", AlarmGrade::Warning, "R-01", 1000));
         let t = mgr.raise(alarm("battery_low", AlarmGrade::Warning, "R-01", 2000));
         assert!(t.is_none()); // same grade → no transition
-        assert_eq!(mgr.active_count(), 1);
+        assert_eq!(mgr.active_alarms().count(), 1);
         // The original raise time is kept so a re-reported alarm ages instead of
         // resetting: "how long it has stood" must advance.
         assert_eq!(
@@ -530,7 +415,10 @@ mod tests {
             }
             other => panic!("expected Escalated, got {other:?}"),
         }
-        assert_eq!(mgr.highest_grade(), Some(AlarmGrade::Danger));
+        assert_eq!(
+            mgr.highest_grade_for_source("R-01"),
+            Some(AlarmGrade::Danger)
+        );
     }
 
     #[test]
@@ -549,8 +437,11 @@ mod tests {
             other => panic!("expected Degraded, got {other:?}"),
         }
         // Alarm is still active at the lower grade.
-        assert_eq!(mgr.active_count(), 1);
-        assert_eq!(mgr.highest_grade(), Some(AlarmGrade::Warning));
+        assert_eq!(mgr.active_alarms().count(), 1);
+        assert_eq!(
+            mgr.highest_grade_for_source("R-01"),
+            Some(AlarmGrade::Warning)
+        );
     }
 
     #[test]
@@ -579,46 +470,12 @@ mod tests {
     }
 
     #[test]
-    fn current_grade_helper() {
-        let a = alarm("x", AlarmGrade::Warning, "R-01", 0);
-        assert_eq!(
-            AlarmTransition::Raised(a.clone()).current_grade(),
-            Some(AlarmGrade::Warning)
-        );
-        assert_eq!(
-            AlarmTransition::Escalated {
-                previous_grade: AlarmGrade::Caution,
-                alarm: a.clone(),
-            }
-            .current_grade(),
-            Some(AlarmGrade::Warning)
-        );
-        assert_eq!(
-            AlarmTransition::Degraded {
-                previous_grade: AlarmGrade::Danger,
-                alarm: a,
-            }
-            .current_grade(),
-            Some(AlarmGrade::Warning)
-        );
-        assert_eq!(
-            AlarmTransition::Cleared {
-                code: AlarmCode::new("x"),
-                source: "R-01".into(),
-                cleared_at_ms: 0,
-            }
-            .current_grade(),
-            None
-        );
-    }
-
-    #[test]
     fn clear_active_alarm() {
         let mut mgr = AlarmManager::new();
         mgr.raise(alarm("battery_low", AlarmGrade::Warning, "R-01", 1000));
         let t = mgr.clear(&AlarmCode::new("battery_low"), "R-01", 5000);
         assert!(matches!(t, Some(AlarmTransition::Cleared { .. })));
-        assert_eq!(mgr.active_count(), 0);
+        assert_eq!(mgr.active_alarms().count(), 0);
     }
 
     #[test]
@@ -626,20 +483,6 @@ mod tests {
         let mut mgr = AlarmManager::new();
         let t = mgr.clear(&AlarmCode::new("nonexistent"), "R-01", 5000);
         assert!(t.is_none());
-    }
-
-    #[test]
-    fn timeout_expiry() {
-        let mut mgr = AlarmManager::new();
-        let a = alarm("sensor_stale", AlarmGrade::Caution, "R-01", 1000).with_timeout(3000);
-        mgr.raise(a);
-
-        let expired = mgr.expire(3999);
-        assert!(expired.is_empty()); // not yet
-
-        let expired = mgr.expire(4000); // 1000 + 3000
-        assert_eq!(expired.len(), 1);
-        assert_eq!(mgr.active_count(), 0);
     }
 
     #[test]
@@ -657,10 +500,10 @@ mod tests {
             "scanner-rear",
             100,
         ));
-        assert_eq!(mgr.active_count(), 2);
+        assert_eq!(mgr.active_alarms().count(), 2);
 
         mgr.clear(&AlarmCode::new("scanner_disconnect"), "scanner-front", 200);
-        assert_eq!(mgr.active_count(), 1);
+        assert_eq!(mgr.active_alarms().count(), 1);
     }
 
     #[test]
@@ -669,7 +512,10 @@ mod tests {
         mgr.raise(alarm("a", AlarmGrade::Caution, "R-01", 100));
         mgr.raise(alarm("b", AlarmGrade::Emergency, "R-01", 100));
         mgr.raise(alarm("c", AlarmGrade::Warning, "R-01", 100));
-        assert_eq!(mgr.highest_grade(), Some(AlarmGrade::Emergency));
+        assert_eq!(
+            mgr.highest_grade_for_source("R-01"),
+            Some(AlarmGrade::Emergency)
+        );
     }
 
     #[test]
@@ -680,34 +526,17 @@ mod tests {
         let mut mgr = AlarmManager::new();
         mgr.raise(alarm("estop", AlarmGrade::Emergency, "R-01", 100));
         mgr.raise(alarm("encoder_fault", AlarmGrade::Critical, "R-01", 100));
-        assert_eq!(mgr.highest_grade(), Some(AlarmGrade::Critical));
-    }
-
-    #[test]
-    fn has_grade_or_higher() {
-        let mut mgr = AlarmManager::new();
-        mgr.raise(alarm("a", AlarmGrade::Warning, "R-01", 100));
-        assert!(mgr.has_grade_or_higher(AlarmGrade::Caution));
-        assert!(mgr.has_grade_or_higher(AlarmGrade::Warning));
-        assert!(!mgr.has_grade_or_higher(AlarmGrade::Danger));
-    }
-
-    #[test]
-    fn clear_all() {
-        let mut mgr = AlarmManager::new();
-        mgr.raise(alarm("a", AlarmGrade::Caution, "R-01", 100));
-        mgr.raise(alarm("b", AlarmGrade::Warning, "R-02", 100));
-        let cleared = mgr.clear_all(500);
-        assert_eq!(cleared.len(), 2);
-        assert_eq!(mgr.active_count(), 0);
+        assert_eq!(
+            mgr.highest_grade_for_source("R-01"),
+            Some(AlarmGrade::Critical)
+        );
     }
 
     #[test]
     fn empty_manager() {
         let mgr = AlarmManager::new();
-        assert_eq!(mgr.active_count(), 0);
-        assert!(mgr.highest_grade().is_none());
-        assert!(!mgr.has_grade_or_higher(AlarmGrade::Caution));
+        assert_eq!(mgr.active_alarms().count(), 0);
+        assert!(mgr.highest_grade_for_source("R-01").is_none());
     }
 
     #[test]
@@ -716,107 +545,10 @@ mod tests {
         mgr.raise(alarm("battery_low", AlarmGrade::Warning, "R-01", 1000));
         let json = serde_json::to_string(&mgr).unwrap();
         let restored: AlarmManager = serde_json::from_str(&json).unwrap();
-        assert_eq!(restored.active_count(), 1);
-        assert_eq!(restored.highest_grade(), Some(AlarmGrade::Warning));
-    }
-
-    // ── Transition stats / oscillation detection ──────────────────
-
-    #[test]
-    fn stats_track_each_emitted_transition() {
-        let mut mgr = AlarmManager::new();
-        let code = AlarmCode::new("battery_low");
-
-        // Raised
-        mgr.raise(alarm("battery_low", AlarmGrade::Caution, "R-01", 1000));
-        // Same-grade refresh → NOT counted
-        mgr.raise(alarm("battery_low", AlarmGrade::Caution, "R-01", 1500));
-        // Escalated
-        mgr.raise(alarm("battery_low", AlarmGrade::Warning, "R-01", 2000));
-        // Degraded
-        mgr.raise(alarm("battery_low", AlarmGrade::Caution, "R-01", 2500));
-        // Cleared
-        mgr.clear(&code, "R-01", 3000);
-
-        let stat = mgr.stats_for(&code, "R-01").expect("stats present");
-        assert_eq!(stat.transition_count, 4);
-        assert_eq!(stat.last_transition_ms, 3000);
-    }
-
-    #[test]
-    fn stats_isolate_sources() {
-        let mut mgr = AlarmManager::new();
-        mgr.raise(alarm(
-            "scanner_disconnect",
-            AlarmGrade::Warning,
-            "front",
-            100,
-        ));
-        mgr.raise(alarm(
-            "scanner_disconnect",
-            AlarmGrade::Warning,
-            "rear",
-            200,
-        ));
-        mgr.raise(alarm(
-            "scanner_disconnect",
-            AlarmGrade::Danger,
-            "front",
-            300,
-        ));
-
-        let code = AlarmCode::new("scanner_disconnect");
-        let front = mgr.stats_for(&code, "front").unwrap();
-        let rear = mgr.stats_for(&code, "rear").unwrap();
-        assert_eq!(front.transition_count, 2); // Raised + Escalated
-        assert_eq!(rear.transition_count, 1); // Raised
-    }
-
-    #[test]
-    fn stats_reveal_oscillation_pattern() {
-        // Simulated battery bouncing across the Warning threshold.
-        let mut mgr = AlarmManager::new();
-        let code = AlarmCode::new("battery_low");
-        mgr.raise(alarm("battery_low", AlarmGrade::Caution, "R-01", 1_000));
-        mgr.raise(alarm("battery_low", AlarmGrade::Warning, "R-01", 1_050));
-        mgr.raise(alarm("battery_low", AlarmGrade::Caution, "R-01", 1_100));
-        mgr.raise(alarm("battery_low", AlarmGrade::Warning, "R-01", 1_150));
-        mgr.raise(alarm("battery_low", AlarmGrade::Caution, "R-01", 1_200));
-
-        let stat = mgr.stats_for(&code, "R-01").unwrap();
-        // 5 transitions in a 200 ms window is clear chatter — callers can
-        // detect this via (transition_count, last_transition_ms) and apply
-        // hysteresis at the source.
-        assert_eq!(stat.transition_count, 5);
-    }
-
-    #[test]
-    fn reset_stats_keeps_active_state() {
-        let mut mgr = AlarmManager::new();
-        mgr.raise(alarm("battery_low", AlarmGrade::Warning, "R-01", 1_000));
-        assert!(
-            mgr.stats_for(&AlarmCode::new("battery_low"), "R-01")
-                .is_some()
+        assert_eq!(restored.active_alarms().count(), 1);
+        assert_eq!(
+            restored.highest_grade_for_source("R-01"),
+            Some(AlarmGrade::Warning)
         );
-        mgr.reset_stats();
-        assert!(
-            mgr.stats_for(&AlarmCode::new("battery_low"), "R-01")
-                .is_none()
-        );
-        // Active alarms are preserved.
-        assert_eq!(mgr.active_count(), 1);
-    }
-
-    #[test]
-    fn stats_survive_clear_and_re_raise() {
-        let mut mgr = AlarmManager::new();
-        let code = AlarmCode::new("battery_low");
-        mgr.raise(alarm("battery_low", AlarmGrade::Warning, "R-01", 1_000));
-        mgr.clear(&code, "R-01", 2_000);
-        mgr.raise(alarm("battery_low", AlarmGrade::Warning, "R-01", 3_000));
-
-        let stat = mgr.stats_for(&code, "R-01").unwrap();
-        assert_eq!(stat.transition_count, 3); // Raised + Cleared + Raised
-        assert_eq!(stat.last_transition_ms, 3_000);
     }
 }
