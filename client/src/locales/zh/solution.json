@@ -637,7 +637,7 @@
           "unverified": "未能核对",
           "unverifiedHint": "中间缺少上报，无法确认是否与之前的记录衔接。",
           "unverifiedReason": {
-            "controller_replaced": "控制器已变更，无法向当前连接的控制器索取缺失的上报。在此期间，该区间保持未核对。"
+            "controller_replaced": "控制器已变更，目前无法向机器人索取缺失的上报。在此期间，该区间保持未核对。"
           },
           "mismatch": "收到的记录互相不符 — {{reason}}",
           "restorable": "新控制器从头开始了记录。如已更换控制器，请恢复之前的累计值。",
