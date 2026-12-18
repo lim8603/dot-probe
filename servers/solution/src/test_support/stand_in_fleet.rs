@@ -114,9 +114,15 @@ pub struct StandIn {
     hold_shutdown: Arc<Mutex<bool>>,
     shutdown_held: Arc<tokio::sync::Notify>,
     shutdown_release: Arc<tokio::sync::Notify>,
-    /// The counters rows `ListRobotCounters` answers with; `None` answers
-    /// `UNIMPLEMENTED`, as a fleet older than the call does.
+    /// The counters rows `ListRobotCounters` answers with, held until a request
+    /// names them in `taken`; `None` answers `UNIMPLEMENTED`, as a fleet older
+    /// than the call does.
     counters: Arc<Mutex<Option<Vec<pb::RobotCountersRow>>>>,
+    /// How many rows one `ListRobotCounters` answer carries at most; `None` is
+    /// no limit. A fuller list answers `more`.
+    counters_page: Arc<Mutex<Option<usize>>>,
+    /// The `taken` of each `ListRobotCounters` request, in order.
+    counters_taken: Arc<Mutex<Vec<Vec<pb::RobotCountersTaken>>>>,
     /// Each robot's whole chain, as the robot keeps it: `RobotCountersAfter`
     /// answers from it. A robot with none is answered as not heard.
     chains: Arc<Mutex<std::collections::HashMap<String, Vec<pb::RobotCountersRow>>>>,
@@ -167,6 +173,17 @@ impl StandIn {
     /// asked for.
     pub fn hold_counters(&self, rows: Vec<pb::RobotCountersRow>) {
         *self.counters.lock().unwrap() = Some(rows);
+    }
+
+    /// Carry at most `rows` rows in one `ListRobotCounters` answer from now on.
+    pub fn hold_counters_page(&self, rows: usize) {
+        *self.counters_page.lock().unwrap() = Some(rows);
+    }
+
+    /// The rows each `ListRobotCounters` request named as taken, oldest
+    /// request first.
+    pub fn counters_taken(&self) -> Vec<Vec<pb::RobotCountersTaken>> {
+        self.counters_taken.lock().unwrap().clone()
     }
 
     /// Answer `RobotCountersAfter` for `robot` from `chain` from now on, as the
@@ -566,19 +583,39 @@ impl FleetService for StandIn {
         &self,
         request: Request<pb::ListRobotCountersRequest>,
     ) -> Result<Response<pb::ListRobotCountersResponse>, Status> {
-        let asked = request.into_inner().robot_ids;
-        let Some(rows) = self.counters.lock().unwrap().clone() else {
-            return Err(Status::unimplemented(
-                "stand-in fleet is older than counters",
-            ));
+        let request = request.into_inner();
+        let asked = request.robot_ids;
+        let rows = {
+            let mut held = self.counters.lock().unwrap();
+            let Some(held) = held.as_mut() else {
+                return Err(Status::unimplemented(
+                    "stand-in fleet is older than counters",
+                ));
+            };
+            // As the fleet does: a row named as taken is let go before the answer.
+            held.retain(|r| {
+                !request
+                    .taken
+                    .iter()
+                    .any(|t| t.robot_id == r.robot_id && t.seq == r.seq && t.hash == r.hash)
+            });
+            held.clone()
         };
+        self.counters_taken.lock().unwrap().push(request.taken);
+        let mut rows: Vec<pb::RobotCountersRow> = rows
+            .into_iter()
+            .filter(|r| asked.is_empty() || asked.contains(&r.robot_id))
+            .collect();
+        let page = *self.counters_page.lock().unwrap();
+        let more = page.is_some_and(|page| rows.len() > page);
+        if let Some(page) = page {
+            rows.truncate(page);
+        }
         let links = self.links.lock().unwrap().clone();
         Ok(Response::new(pb::ListRobotCountersResponse {
             envelope: None,
-            rows: rows
-                .into_iter()
-                .filter(|r| asked.is_empty() || asked.contains(&r.robot_id))
-                .collect(),
+            more,
+            rows,
             links: links
                 .into_iter()
                 .filter(|l| asked.is_empty() || asked.contains(&l.robot_id))

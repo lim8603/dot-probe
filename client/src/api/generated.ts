@@ -2051,6 +2051,14 @@ export interface components {
              * @description How many earlier restores' outcomes are unknown.
              */
             unknown_restores: number;
+            /**
+             * @description Why an `unverified` chain cannot be completed from the robot, while it
+             *     cannot: `controller_replaced` (rows are missing below a row restored
+             *     onto a replaced controller, or the controller connected now is not the
+             *     one that wrote the chain held, so the rows missing cannot be asked of
+             *     it). `null` otherwise, including while the missing rows can be asked.
+             */
+            unverified_reason?: string | null;
         };
         /**
          * @description Kind family: the axis that instance fields and drive options follow.

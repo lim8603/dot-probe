@@ -910,7 +910,7 @@ impl Ctx {
     async fn pull(&self, robot: Uuid, rows: Vec<pb::RobotCountersRow>) {
         self.list_link(robot);
         self.fleet.hold_counters(rows);
-        pull_fleet(&self.fx.pool, &self.url, &[robot])
+        pull_fleet(&self.fx.pool, &self.url, &[robot], &[])
             .await
             .expect("pulled");
         let announce = self.snapshot().announce();

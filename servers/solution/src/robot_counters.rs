@@ -211,8 +211,10 @@ pub enum Verdict {
 /// number and robot), then against the chain. Only a row that directly follows
 /// `head` is compared with it: its previous hash and its values, which never go
 /// down except for the part a `part_replaced` row starts again from zero. A row
-/// past a gap is taken in unchecked against `head` and leaves the chain
-/// unverified, since a replacement may sit in the rows between.
+/// past a gap is compared with `head` on the robot's own values only, which
+/// never go down: a lower one is refused as decreased. Its parts are not
+/// compared, since a replacement, under the same serial or another, may sit in
+/// the rows between; it is taken in and leaves the chain unverified.
 #[must_use]
 pub fn judge(robot: Uuid, head: Option<&Head>, row: &Relayed<'_>) -> Verdict {
     if head.is_some_and(|h| h.seq == row.seq && h.hash == row.hash) {
@@ -249,8 +251,15 @@ pub fn judge(robot: Uuid, head: Option<&Head>, row: &Relayed<'_>) -> Verdict {
             }
             Chain::Verified
         }
-        // A first row that is not the chain's first, or a row past a gap.
-        None | Some(_) => Chain::Unverified,
+        // A row past a gap: the robot's own values cannot have gone down.
+        Some(head) => {
+            if lowered(&head.values.robot, &values.robot) {
+                return Verdict::Refused(Mismatch::Decreased);
+            }
+            Chain::Unverified
+        }
+        // A first row that is not the chain's first.
+        None => Chain::Unverified,
     };
     Verdict::Taken(Taken {
         values,
@@ -789,36 +798,90 @@ async fn keep_head(
     Ok(())
 }
 
-/// Reads the fleet at `addresses`' rows for `robots` and takes each in.
-/// Returns how many changed the copy.
+/// How many pages one pull reads from a fleet at most, so a fleet holding more
+/// than that is read on over the next rounds rather than in one.
+const PULL_PAGES: usize = 20;
+
+/// What one pull of a fleet came to.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Pulled {
+    /// How many rows changed the copy.
+    pub changed: usize,
+    /// The rows of the last page read that Solution holds now, which the fleet
+    /// is not told of yet: the next pull names them so the fleet lets them go.
+    pub kept: Vec<probe_proto::fleet::RobotCountersTaken>,
+}
+
+/// Reads the fleet at `addresses`' rows for `robots` and takes each in,
+/// naming `taken` (rows kept from an earlier pull) so the fleet lets them go.
+///
+/// The fleet holds a row until it is named. Each page's rows that Solution
+/// holds after taking them in, whether newly or before, are named in the
+/// request for the next page; while the fleet answers that more are held, the
+/// next page is read at once, up to [`PULL_PAGES`], and reading stops at a page
+/// of which nothing is held. A row the database did not take is not named, so
+/// the fleet lists it again.
 ///
 /// # Errors
-/// The fleet call's message. A row the database does not take is logged and
+/// The fleet call's message for the first page. A later page that fails ends
+/// the pull with what was read. A row the database does not take is logged and
 /// the rest are still taken.
-pub async fn pull_fleet(pool: &PgPool, addresses: &str, robots: &[Uuid]) -> Result<usize, String> {
-    let listed = crate::fleet_client::list_robot_counters(addresses, robots).await?;
-    if let Err(e) = restores::keep_links(pool, robots, &listed.links).await {
-        tracing::warn!(error = %e, "could not keep which controller each robot is connected with");
-    }
-    let mut changed = 0;
-    for row in listed.rows {
-        // Only the robots asked for: the fleet answers with nothing else, and a
-        // row for another would not be this solution's to keep.
-        let Some(robot) = Uuid::parse_str(&row.robot_id)
-            .ok()
-            .filter(|r| robots.contains(r))
-        else {
-            continue;
-        };
-        match take(pool, robot, &RelayedRow::from(row)).await {
-            Ok(Some(_)) => changed += 1,
-            Ok(None) => {}
-            Err(e) => {
-                tracing::warn!(robot = %robot, error = %e, "could not keep a robot's counters");
+pub async fn pull_fleet(
+    pool: &PgPool,
+    addresses: &str,
+    robots: &[Uuid],
+    taken: &[probe_proto::fleet::RobotCountersTaken],
+) -> Result<Pulled, String> {
+    let mut pulled = Pulled {
+        changed: 0,
+        kept: taken.to_vec(),
+    };
+    for page in 0..PULL_PAGES {
+        let listed =
+            match crate::fleet_client::list_robot_counters(addresses, robots, &pulled.kept).await {
+                Ok(listed) => listed,
+                Err(e) if page == 0 => return Err(e),
+                Err(e) => {
+                    tracing::debug!(error = %e, "a later page of robot counters was not read");
+                    pulled.kept.clear();
+                    break;
+                }
+            };
+        if let Err(e) = restores::keep_links(pool, robots, &listed.links).await {
+            tracing::warn!(error = %e, "could not keep which controller each robot is connected with");
+        }
+        let mut kept = Vec::new();
+        for row in listed.rows {
+            // Only the robots asked for: the fleet answers with nothing else, and a
+            // row for another would not be this solution's to keep.
+            let Some(robot) = Uuid::parse_str(&row.robot_id)
+                .ok()
+                .filter(|r| robots.contains(r))
+            else {
+                continue;
+            };
+            let named = probe_proto::fleet::RobotCountersTaken {
+                robot_id: robot.to_string(),
+                seq: row.seq,
+                hash: row.hash.clone(),
+            };
+            match take(pool, robot, &RelayedRow::from(row)).await {
+                Ok(Some(_)) => {
+                    pulled.changed += 1;
+                    kept.push(named);
+                }
+                Ok(None) => kept.push(named),
+                Err(e) => {
+                    tracing::warn!(robot = %robot, error = %e, "could not keep a robot's counters");
+                }
             }
         }
+        pulled.kept = kept;
+        if !listed.more || pulled.kept.is_empty() {
+            break;
+        }
     }
-    Ok(changed)
+    Ok(pulled)
 }
 
 /// How many replies one fill asks a robot for at most. A reply is as many rows
@@ -932,17 +995,34 @@ async fn chain_mismatch(
     Ok(())
 }
 
-/// Where a fill asks the robot from: the number of the last row held with
-/// none missing before it, while rows after it up to the newest one taken in
-/// are missing; `None` when none are.
-///
-/// Rows before a restored row held are not the robot's to give: its controller
-/// began its chain from the copy, so a gap there stays a gap and is not asked
-/// for. While a restore's outcome is unknown and the controller it was meant
-/// for is connected, the chain is asked from the earliest such copy, so the
-/// restored row is found even with every number up to it held. Another
-/// controller's answer would prove nothing of it, so none is asked then.
-async fn gap_start(pool: &PgPool, robot: Uuid) -> Result<Option<u64>, sqlx::Error> {
+/// What is missing from a robot's chain as held, and who could give it.
+struct Gap {
+    /// The number of the newest row taken in.
+    newest: i64,
+    /// The number of the last row held with none missing before it, counting
+    /// from the newest restored row held.
+    unbroken: i64,
+    /// Rows are missing below a restored row held.
+    missing_below_restored: bool,
+    /// The robot is connected with a controller other than the one that wrote
+    /// the held chain.
+    other_controller: bool,
+}
+
+impl Gap {
+    /// Rows after the unbroken ones up to the newest are missing.
+    const fn above(&self) -> bool {
+        self.unbroken < self.newest
+    }
+
+    /// The rows after the unbroken ones can be asked of the controller
+    /// connected now.
+    const fn askable(&self) -> bool {
+        self.above() && !self.other_controller
+    }
+}
+
+async fn gap_of(pool: &PgPool, robot: Uuid) -> Result<Option<Gap>, sqlx::Error> {
     let stored: Option<Option<i64>> =
         sqlx::query_scalar("SELECT seq FROM robot_counters WHERE robot_instance_id = $1")
             .bind(robot)
@@ -974,13 +1054,63 @@ async fn gap_start(pool: &PgPool, robot: Uuid) -> Result<Option<u64>, sqlx::Erro
             break;
         }
     }
-    let gap = (unbroken < newest).then_some(unbroken);
+    let below = held.iter().filter(|(seq, _)| *seq <= base).count();
+    let other_controller: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM robot_counter_links l
+                          JOIN robot_counters c ON c.robot_instance_id = l.robot_instance_id
+                         WHERE l.robot_instance_id = $1 AND l.connected
+                           AND l.chain_id <> '' AND COALESCE(c.chain_id, '') <> ''
+                           AND lower(l.chain_id) <> lower(c.chain_id))",
+    )
+    .bind(robot)
+    .fetch_one(pool)
+    .await?;
+    Ok(Some(Gap {
+        newest,
+        unbroken,
+        missing_below_restored: i64::try_from(below).unwrap_or(i64::MAX) < base,
+        other_controller,
+    }))
+}
+
+/// Where a fill asks the robot from: the number of the last row held with
+/// none missing before it, while rows after it up to the newest one taken in
+/// are missing; `None` when none are.
+///
+/// Rows before a restored row held are not the robot's to give: its controller
+/// began its chain from the copy, so a gap there stays a gap and is not asked
+/// for. Rows after the held chain's last unbroken one are only the controller
+/// that wrote that chain's to give, so while the robot is connected with
+/// another one they are not asked for either: its answer would be another
+/// chain's, and the rows are asked once the first controller is connected
+/// again. While a restore's outcome is unknown and the controller it was meant
+/// for is connected, the chain is asked from the earliest such copy, so the
+/// restored row is found even with every number up to it held. Another
+/// controller's answer would prove nothing of it, so none is asked then.
+async fn gap_start(pool: &PgPool, robot: Uuid) -> Result<Option<u64>, sqlx::Error> {
+    let Some(gap) = gap_of(pool, robot).await? else {
+        return Ok(None);
+    };
     let awaited = restores::awaited_from(pool, robot).await?;
-    let from = match (gap, awaited) {
+    let from = match (gap.askable().then_some(gap.unbroken), awaited) {
         (Some(gap), Some(copy)) => Some(gap.min(copy)),
         (gap, copy) => gap.or(copy),
     };
     Ok(from.map(|seq| u64::try_from(seq).unwrap_or(0)))
+}
+
+/// Whether the chain, unverified, can be completed by none: rows are missing
+/// below a restored row held, or those after the unbroken ones are the
+/// controller that wrote the chain's to give and another is connected now.
+/// False while any can be asked, and while no rows are missing.
+async fn unfillable(pool: &PgPool, robot: Uuid) -> Result<bool, sqlx::Error> {
+    let Some(gap) = gap_of(pool, robot).await? else {
+        return Ok(false);
+    };
+    if gap.askable() || restores::awaited_from(pool, robot).await?.is_some() {
+        return Ok(false);
+    }
+    Ok(gap.missing_below_restored || (gap.above() && gap.other_controller))
 }
 
 /// The row `seq` as held, not refused, as the head the row after it is
@@ -1251,10 +1381,17 @@ async fn settle_filled(pool: &PgPool, robot: Uuid) -> Result<(), sqlx::Error> {
     tx.commit().await
 }
 
+/// The rows kept from each solution's fleet's last answer, not yet named to it.
+pub type NamedRows = std::collections::HashMap<Uuid, Vec<probe_proto::fleet::RobotCountersTaken>>;
+
 /// Reads every running solution's fleet for the counters of the robots the
 /// solution owns. One step of [`run`]. Returns the robots whose chains are
 /// left unverified, each with its fleet's addresses, for [`fill_gaps`].
-pub async fn pull(pool: &PgPool) -> Vec<(String, Uuid)> {
+///
+/// `named` holds, per solution, the rows kept from its fleet's last answer,
+/// which this pull names to the fleet. Losing them is harmless: the fleet
+/// lists those rows again and the copy already holds them.
+pub async fn pull(pool: &PgPool, named: &mut NamedRows) -> Vec<(String, Uuid)> {
     let mut gaps = Vec::new();
     let solutions: Vec<Uuid> = match sqlx::query_scalar(
         "SELECT id FROM solutions WHERE state LIKE 'Running%'",
@@ -1288,9 +1425,21 @@ pub async fn pull(pool: &PgPool) -> Vec<(String, Uuid)> {
         // A fleet that is down, has no ledger yet, or is older than the call
         // (UNIMPLEMENTED) is asked again next round; nothing is lost meanwhile,
         // since the robot keeps the chain.
-        if let Err(e) = pull_fleet(pool, &addresses, &robots).await {
-            tracing::debug!(solution = %solution, error = %e, "robot counters not read this round");
-            continue;
+        match pull_fleet(
+            pool,
+            &addresses,
+            &robots,
+            named.get(&solution).map_or(&[], Vec::as_slice),
+        )
+        .await
+        {
+            Ok(pulled) => {
+                named.insert(solution, pulled.kept);
+            }
+            Err(e) => {
+                tracing::debug!(solution = %solution, error = %e, "robot counters not read this round");
+                continue;
+            }
         }
         // One not filled now is tried next round.
         let unverified = match robots_to_fill(pool, &robots).await {
@@ -1455,9 +1604,10 @@ pub async fn run(pool: PgPool) {
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut round: Option<FillRound> = None;
     let mut failures = FillFailures::default();
+    let mut named = NamedRows::new();
     loop {
         ticker.tick().await;
-        let gaps = pull(&pool).await;
+        let gaps = pull(&pool, &mut named).await;
         if let Some(running) = round.as_mut()
             && !running.task.is_finished()
         {
@@ -1744,6 +1894,9 @@ pub enum Reported {
     Row(ReportedRow),
 }
 
+/// The stored spelling of an unverified chain no controller can complete.
+const UNVERIFIED_CONTROLLER_REPLACED: &str = "controller_replaced";
+
 /// One robot's lifetime counters as this server holds them.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct RobotCountersView {
@@ -1788,6 +1941,12 @@ pub struct RobotCountersView {
     /// held, for a person to read off those controllers. Oldest first; empty
     /// when none overlapped.
     pub overlapped_restores: Vec<Uuid>,
+    /// Why an `unverified` chain cannot be completed from the robot, while it
+    /// cannot: `controller_replaced` (rows are missing below a row restored
+    /// onto a replaced controller, or the controller connected now is not the
+    /// one that wrote the chain held, so the rows missing cannot be asked of
+    /// it). `null` otherwise, including while the missing rows can be asked.
+    pub unverified_reason: Option<String>,
 }
 
 type StoredView = (
@@ -1849,6 +2008,12 @@ pub async fn view(pool: &PgPool, robot: Uuid) -> Result<Option<RobotCountersView
         _ => Reported::Never(false),
     };
     let taken = matches!(reported, Reported::Row(_));
+    let unverified_reason =
+        if chain.as_deref() == Some(Chain::Unverified.as_str()) && unfillable(pool, robot).await? {
+            Some(UNVERIFIED_CONTROLLER_REPLACED.to_owned())
+        } else {
+            None
+        };
     Ok(Some(RobotCountersView {
         robot_instance_id: robot,
         serial_number,
@@ -1862,6 +2027,7 @@ pub async fn view(pool: &PgPool, robot: Uuid) -> Result<Option<RobotCountersView
         previous_restore_unknown: shown.previous_restore_unknown,
         unknown_restores: shown.unknown_restores,
         overlapped_restores: shown.overlapped_restores,
+        unverified_reason,
     }))
 }
 
@@ -2133,9 +2299,25 @@ mod tests {
     }
 
     #[test]
-    fn a_row_past_a_gap_is_taken_unverified_and_not_compared() {
+    fn a_row_past_a_gap_is_taken_unverified_and_its_parts_are_not_compared() {
         let head = head_of(&first());
-        // Lower than the head: a replacement may sit in the rows not seen.
+        // A part lower than the head's: a replacement may sit in the rows not seen.
+        let past = row(
+            5,
+            "report",
+            &[3; 32],
+            vec![counter("odometer", 10.0)],
+            vec![part("lift", vec![counter("strokes", 1.0)])],
+        );
+        assert_eq!(
+            chain_of(&judge(ROBOT, Some(&head), &past.relayed())),
+            Chain::Unverified
+        );
+    }
+
+    #[test]
+    fn a_row_past_a_gap_whose_robot_values_went_down_is_refused() {
+        let head = head_of(&first());
         let past = row(
             5,
             "report",
@@ -2144,8 +2326,8 @@ mod tests {
             vec![],
         );
         assert_eq!(
-            chain_of(&judge(ROBOT, Some(&head), &past.relayed())),
-            Chain::Unverified
+            judge(ROBOT, Some(&head), &past.relayed()),
+            Verdict::Refused(Mismatch::Decreased)
         );
     }
 
