@@ -2537,3 +2537,473 @@ async fn a_filled_gap_after_a_restore_without_the_first_rows_is_checked() {
         Some("decreased")
     );
 }
+
+/// A copy of `row` whose hash is not its body's.
+fn corrupted(row: &pb::RobotCountersRow) -> pb::RobotCountersRow {
+    let mut row = row.clone();
+    row.hash[0] ^= 1;
+    row
+}
+
+/// Whether a restart of `robot` is still open, its controller not restored.
+async fn a_restart_is_open(fx: &Fixture, robot: Uuid) -> bool {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM robot_counter_restarts
+                         WHERE robot_instance_id = $1 AND ended_at IS NULL)",
+    )
+    .bind(robot)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("read")
+}
+
+/// A restored row that is not what it says it is on its own, whose hash is not
+/// its body's, settles nothing: the restore stays unknown and the restart
+/// stays open, so the controller's real restored row can still end it.
+#[tokio::test]
+async fn a_restored_row_refused_on_its_own_settles_no_restore() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, fleet, url, _, _) = identified_robot(&fx).await;
+    replaced_by(&fx, &fleet, &url, robot, Uuid::new_v4()).await;
+    let manager = role_token(&fx, "counters-corrupt-restored-manager", "Manager").await;
+    let request_id = Uuid::new_v4();
+    let restored = restore_lost(&fx, &fleet, &manager, robot, request_id).await;
+
+    let corrupt = corrupted(&restored);
+    pull_row(&fx, &fleet, &url, robot, &corrupt).await;
+    assert_eq!(
+        verdict_of(&fx, robot, &corrupt).await,
+        ("mismatch".to_owned(), Some("hash".to_owned()))
+    );
+    assert_eq!(outcome_of(&fx, request_id).await, "sent");
+    assert!(a_restart_is_open(&fx, robot).await);
+
+    pull_row(&fx, &fleet, &url, robot, &restored).await;
+    assert_eq!(outcome_of(&fx, request_id).await, "applied");
+    assert!(!a_restart_is_open(&fx, robot).await);
+}
+
+/// A row of a restored chain kept apart is checked on its own first: one whose
+/// hash is not its body's is refused for that, not read as a fork of the row
+/// kept apart under its number.
+#[tokio::test]
+async fn a_row_kept_apart_is_checked_on_its_own_before_it_is_read_as_a_fork() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, fleet, url, _, _) = identified_robot(&fx).await;
+    replaced_by(&fx, &fleet, &url, robot, Uuid::new_v4()).await;
+    let manager = role_token(&fx, "counters-corrupt-apart-manager", "Manager").await;
+    let request_id = Uuid::new_v4();
+    let restored = restore_lost(&fx, &fleet, &manager, robot, request_id).await;
+    let continued = continuation_of(&fleet, request_id);
+    let fifth = chained(robot, 5, &restored.hash, 101.5, continued);
+    pull_row(&fx, &fleet, &url, robot, &fifth).await;
+    let corrupt = corrupted(&fifth);
+    pull_row(&fx, &fleet, &url, robot, &corrupt).await;
+    assert_eq!(
+        verdict_of(&fx, robot, &corrupt).await,
+        ("mismatch".to_owned(), Some("hash".to_owned()))
+    );
+    assert_ne!(counters_of(&fx, robot).await["mismatch_reason"], "forked");
+}
+
+/// A fork of the held chain found while another controller waits for a restore
+/// is the reason the chain shows: no restore answers it, so none is offered.
+#[tokio::test]
+async fn a_fork_found_while_a_controller_waits_replaces_the_restart_as_the_reason() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, fleet, url, [_, second, _], x) = identified_robot(&fx).await;
+    replaced_by(&fx, &fleet, &url, robot, Uuid::new_v4()).await;
+    assert_eq!(
+        counters_of(&fx, robot).await["mismatch_reason"],
+        "chain_restarted"
+    );
+    let clone = chained(robot, 3, &second.hash, 101.9, x);
+    pull_row(&fx, &fleet, &url, robot, &clone).await;
+    assert_eq!(
+        verdict_of(&fx, robot, &clone).await,
+        ("mismatch".to_owned(), Some("forked".to_owned()))
+    );
+    let body = counters_of(&fx, robot).await;
+    assert_eq!(body["mismatch_reason"], "forked", "{body}");
+    assert_eq!(body["restorable"], false);
+}
+
+/// Restores that overlapped never hide a reason a restore does not answer:
+/// a fork found before stays the chain's reason.
+#[tokio::test]
+async fn overlapped_restores_keep_a_fork_as_the_reason() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, fleet, url, _, _) = identified_robot(&fx).await;
+    let manager = role_token(&fx, "counters-overlap-fork-manager", "Manager").await;
+    let (first, second) = (Uuid::new_v4(), Uuid::new_v4());
+    replaced_by(&fx, &fleet, &url, robot, Uuid::new_v4()).await;
+    let first_row = restore_lost(&fx, &fleet, &manager, robot, first).await;
+    let first_chain = continuation_of(&fleet, first);
+    replaced_by(&fx, &fleet, &url, robot, Uuid::new_v4()).await;
+    let second_row = restore_lost(&fx, &fleet, &manager, robot, second).await;
+
+    let fifth = chained(robot, 5, &first_row.hash, 101.5, first_chain);
+    let clone = chained(robot, 5, &first_row.hash, 101.7, first_chain);
+    pull_row(&fx, &fleet, &url, robot, &fifth).await;
+    pull_row(&fx, &fleet, &url, robot, &clone).await;
+    assert_eq!(counters_of(&fx, robot).await["mismatch_reason"], "forked");
+    pull_row(&fx, &fleet, &url, robot, &second_row).await;
+    pull_row(&fx, &fleet, &url, robot, &first_row).await;
+    let body = counters_of(&fx, robot).await;
+    assert_eq!(body["mismatch_reason"], "forked", "{body}");
+}
+
+/// A restore that takes the chain over from an earlier one's lineage leaves
+/// that lineage's rows kept apart, so the later lineage's rows, filled in
+/// whatever order, are not read as forks of them.
+#[tokio::test]
+async fn a_restore_that_took_the_chain_over_demotes_the_earlier_lineage() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, fleet, url, _, _) = identified_robot(&fx).await;
+    let manager = role_token(&fx, "counters-takeover-demote-manager", "Manager").await;
+    let (first, second) = (Uuid::new_v4(), Uuid::new_v4());
+    replaced_by(&fx, &fleet, &url, robot, Uuid::new_v4()).await;
+    let u4 = restore_lost(&fx, &fleet, &manager, robot, first).await;
+    let u_chain = continuation_of(&fleet, first);
+    replaced_by(&fx, &fleet, &url, robot, Uuid::new_v4()).await;
+    let v4 = restore_lost(&fx, &fleet, &manager, robot, second).await;
+    let v_chain = continuation_of(&fleet, second);
+
+    let u5 = chained(robot, 5, &u4.hash, 101.5, u_chain);
+    for row in [&u4, &u5, &v4] {
+        pull_row(&fx, &fleet, &url, robot, row).await;
+    }
+    let v5 = chained(robot, 5, &v4.hash, 101.6, v_chain);
+    let v6 = chained(robot, 6, &v5.hash, 101.7, v_chain);
+    for row in [&v6, &v5] {
+        pull_row(&fx, &fleet, &url, robot, row).await;
+    }
+    for row in [&u4, &u5] {
+        assert_eq!(verdict_of(&fx, robot, row).await, ("held".to_owned(), None));
+    }
+    for row in [&v4, &v5, &v6] {
+        let (verdict, reason) = verdict_of(&fx, robot, row).await;
+        assert_ne!(verdict, "mismatch", "{row:?} refused for {reason:?}");
+    }
+    let body = counters_of(&fx, robot).await;
+    assert_eq!(body["mismatch_reason"], "restores_overlapped", "{body}");
+}
+
+/// A row of a restored chain kept apart numbered like the restored row, or
+/// below it, with another hash is a fork of that chain, found when the
+/// restored row comes in, not left held for good beside it.
+#[tokio::test]
+async fn a_row_kept_apart_where_the_restored_row_comes_is_a_fork() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, fleet, url, [_, _, third], _) = identified_robot(&fx).await;
+    replaced_by(&fx, &fleet, &url, robot, Uuid::new_v4()).await;
+    let manager = role_token(&fx, "counters-apart-first-number-manager", "Manager").await;
+    let request_id = Uuid::new_v4();
+    let restored = restore_lost(&fx, &fleet, &manager, robot, request_id).await;
+    let continued = continuation_of(&fleet, request_id);
+    let early = chained(robot, 4, &third.hash, 101.9, continued);
+    pull_row(&fx, &fleet, &url, robot, &early).await;
+    assert_eq!(
+        verdict_of(&fx, robot, &early).await,
+        ("held".to_owned(), None)
+    );
+
+    pull_row(&fx, &fleet, &url, robot, &restored).await;
+    assert_eq!(
+        verdict_of(&fx, robot, &early).await,
+        ("mismatch".to_owned(), Some("forked".to_owned()))
+    );
+    let body = counters_of(&fx, robot).await;
+    assert_eq!(body["mismatch_reason"], "forked", "{body}");
+    assert_eq!(body["restorable"], false);
+}
+
+/// A write whose row waits among the rows kept apart, since the rows before it
+/// were refused, did not go on the chain: it is not answered as done.
+#[tokio::test]
+async fn a_write_whose_row_is_left_kept_apart_is_not_answered_as_done() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, fleet, url, _, _) = identified_robot(&fx).await;
+    replaced_by(&fx, &fleet, &url, robot, Uuid::new_v4()).await;
+    let manager = role_token(&fx, "counters-apart-write-manager", "Manager").await;
+    let request_id = Uuid::new_v4();
+    let restored = restore_lost(&fx, &fleet, &manager, robot, request_id).await;
+    let continued = continuation_of(&fleet, request_id);
+    let fifth = chained(robot, 5, &[9; 32], 101.5, continued);
+    let write_id = Uuid::new_v4();
+    let replaced = in_chain(
+        made_row(
+            robot,
+            6,
+            &fifth.hash,
+            "part_replaced",
+            Some("L-2"),
+            write_id,
+        ),
+        continued,
+    );
+    pull_row(&fx, &fleet, &url, robot, &fifth).await;
+    pull_row(&fx, &fleet, &url, robot, &replaced).await;
+    pull_row(&fx, &fleet, &url, robot, &restored).await;
+    assert_eq!(
+        verdict_of(&fx, robot, &fifth).await,
+        ("mismatch".to_owned(), Some("prev_hash".to_owned()))
+    );
+    assert_eq!(
+        verdict_of(&fx, robot, &replaced).await,
+        ("mismatch".to_owned(), Some("prev_hash".to_owned()))
+    );
+
+    fleet.hold_write_answer(write_answer(
+        pb::RobotCountersOutcome::Done,
+        vec![replaced.clone()],
+    ));
+    let reply = post_as(
+        &fx,
+        &manager,
+        &format!("/api/v1/robot-instances/{robot}/counters/part-replacements"),
+        json!({ "part": "lift", "serial": "L-2", "request_id": write_id }),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::CONFLICT, "{}", reply.body);
+    assert_eq!(reply.body["reason_code"], "robot_counters_row_refused");
+}
+
+/// A row kept apart that clashes with a row of its chain taken in, left by a
+/// server before such rows were checked, is found when the worker starts.
+#[tokio::test]
+async fn a_row_kept_apart_clashing_with_one_taken_in_is_found_at_start() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, fleet, url, [_, _, third], _) = identified_robot(&fx).await;
+    replaced_by(&fx, &fleet, &url, robot, Uuid::new_v4()).await;
+    let manager = role_token(&fx, "counters-apart-clash-start-manager", "Manager").await;
+    let request_id = Uuid::new_v4();
+    let restored = restore_lost(&fx, &fleet, &manager, robot, request_id).await;
+    let continued = continuation_of(&fleet, request_id);
+    pull_row(&fx, &fleet, &url, robot, &restored).await;
+    assert_ne!(counters_of(&fx, robot).await["chain"], "mismatch");
+    let early = chained(robot, 4, &third.hash, 101.9, continued);
+    sqlx::query(
+        "INSERT INTO robot_counter_rows
+                (robot_instance_id, seq, kind, body, hash, fleet_received_at, verdict, chain_id)
+         VALUES ($1, 4, 'report', $2, $3, now(), 'held', $4)",
+    )
+    .bind(robot)
+    .bind(&early.body)
+    .bind(&early.hash)
+    .bind(continued.to_string())
+    .execute(&fx.pool)
+    .await
+    .expect("keep the clashing row apart");
+
+    let refused = refuse_forked_chains(&fx.pool).await.expect("refuse forks");
+    assert!(refused.contains(&robot), "{refused:?}");
+    assert_eq!(counters_of(&fx, robot).await["mismatch_reason"], "forked");
+}
+
+/// Whether a restore is recorded under `request_id`, on any robot.
+async fn restore_recorded(fx: &Fixture, request_id: Uuid) -> bool {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM robot_counter_restores WHERE request_id = $1)")
+        .bind(request_id)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("read")
+}
+
+/// A restore is recorded only under a request id no other write has: the
+/// check is the record's own, made under the request id's lock, not before it.
+#[tokio::test]
+async fn a_restore_is_not_recorded_under_an_id_another_write_has() {
+    use probe_solution_server::robot_counters::restores;
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, fleet, _url, _, _) = restarted_robot(&fx).await;
+    let manager = role_token(&fx, "counters-ask-used-id-manager", "Manager").await;
+    let request_id = Uuid::new_v4();
+    fleet.hold_write_answer(write_answer(pb::RobotCountersOutcome::Refused, Vec::new()));
+    let replaced = post_as(
+        &fx,
+        &manager,
+        &format!("/api/v1/robot-instances/{robot}/counters/part-replacements"),
+        json!({ "part": "lift", "request_id": request_id }),
+    )
+    .await;
+    assert_eq!(replaced.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let asked = restores::ask(&fx.pool, robot, request_id)
+        .await
+        .expect("no database error");
+    assert!(asked.is_err(), "{asked:?}");
+    assert!(!restore_recorded(&fx, request_id).await);
+}
+
+/// A request id is one write's on one robot: a write asked under an id a
+/// restore was recorded under is refused, so the restore's record stays the
+/// only one of it.
+#[tokio::test]
+async fn a_write_is_not_recorded_under_an_id_a_restore_has() {
+    use probe_solution_server::robot_counters::restores;
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, _fleet, _url, _, _) = restarted_robot(&fx).await;
+    let manager = role_token(&fx, "counters-write-restore-id-manager", "Manager").await;
+    let request_id = Uuid::new_v4();
+    restores::ask(&fx.pool, robot, request_id)
+        .await
+        .expect("no database error")
+        .expect("asked");
+
+    let replaced = post_as(
+        &fx,
+        &manager,
+        &format!("/api/v1/robot-instances/{robot}/counters/part-replacements"),
+        json!({ "part": "lift", "request_id": request_id }),
+    )
+    .await;
+    assert_eq!(
+        replaced.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{}",
+        replaced.body
+    );
+    assert!(audits_of(&fx, request_id).await.is_empty());
+}
+
+/// A request id used for restores of two robots at once is refused for one,
+/// not failed on the record's key.
+#[tokio::test]
+async fn attempts_at_once_for_two_robots_under_one_request_id_record_it_once() {
+    use probe_solution_server::robot_counters::restores;
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    for _ in 0..8 {
+        let (one, _, _, _, _) = restarted_robot(&fx).await;
+        let (two, _, _, _, _) = restarted_robot(&fx).await;
+        let request_id = Uuid::new_v4();
+        let (first, second) = tokio::join!(
+            restores::ask(&fx.pool, one, request_id),
+            restores::ask(&fx.pool, two, request_id),
+        );
+        let first = first.expect("no database error");
+        let second = second.expect("no database error");
+        assert_eq!(
+            [first.is_ok(), second.is_ok()]
+                .into_iter()
+                .filter(|ok| *ok)
+                .count(),
+            1,
+            "{first:?} {second:?}"
+        );
+    }
+}
+
+/// A row refused on its own that came first is no evidence of a fork: the real
+/// row of a restored chain, kept apart after it, is kept apart, not refused.
+#[tokio::test]
+async fn a_row_refused_on_its_own_is_no_fork_of_the_real_row_after_it() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, fleet, url, _, _) = identified_robot(&fx).await;
+    replaced_by(&fx, &fleet, &url, robot, Uuid::new_v4()).await;
+    let manager = role_token(&fx, "counters-corrupt-first-apart-manager", "Manager").await;
+    let request_id = Uuid::new_v4();
+    let restored = restore_lost(&fx, &fleet, &manager, robot, request_id).await;
+    let continued = continuation_of(&fleet, request_id);
+    let fifth = chained(robot, 5, &restored.hash, 101.5, continued);
+    pull_row(&fx, &fleet, &url, robot, &corrupted(&fifth)).await;
+    pull_row(&fx, &fleet, &url, robot, &fifth).await;
+    assert_eq!(
+        verdict_of(&fx, robot, &fifth).await,
+        ("held".to_owned(), None)
+    );
+    assert_ne!(counters_of(&fx, robot).await["mismatch_reason"], "forked");
+}
+
+/// The same for a new controller's first row: a corrupted one before it does
+/// not make its restart a fork that no restore answers.
+#[tokio::test]
+async fn a_row_refused_on_its_own_does_not_fork_the_restart_of_the_real_row() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, fleet, url, _, _) = identified_robot(&fx).await;
+    let y = Uuid::new_v4();
+    let first = chained(robot, 1, &[0; 32], 0.5, y);
+    link(&fleet, robot, y);
+    pull_row(&fx, &fleet, &url, robot, &corrupted(&first)).await;
+    pull_row(&fx, &fleet, &url, robot, &first).await;
+    let forked: bool = sqlx::query_scalar(
+        "SELECT forked FROM robot_counter_restarts
+          WHERE robot_instance_id = $1 AND new_chain_id = $2",
+    )
+    .bind(robot)
+    .bind(y.to_string())
+    .fetch_one(&fx.pool)
+    .await
+    .expect("the restart is recorded");
+    assert!(!forked);
+}
+
+/// A write whose row waits under a restore not settled has an outcome not yet
+/// known: it is answered as one to ask again, not as refused for good.
+#[tokio::test]
+async fn a_write_whose_row_waits_under_an_unsettled_restore_is_not_known_refused() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, fleet, url, _, _) = identified_robot(&fx).await;
+    replaced_by(&fx, &fleet, &url, robot, Uuid::new_v4()).await;
+    let manager = role_token(&fx, "counters-pending-write-manager", "Manager").await;
+    let request_id = Uuid::new_v4();
+    let restored = restore_lost(&fx, &fleet, &manager, robot, request_id).await;
+    let continued = continuation_of(&fleet, request_id);
+    let write_id = Uuid::new_v4();
+    let replaced = in_chain(
+        made_row(
+            robot,
+            5,
+            &restored.hash,
+            "part_replaced",
+            Some("L-2"),
+            write_id,
+        ),
+        continued,
+    );
+    fleet.hold_write_answer(write_answer(
+        pb::RobotCountersOutcome::Done,
+        vec![replaced.clone()],
+    ));
+    let reply = post_as(
+        &fx,
+        &manager,
+        &format!("/api/v1/robot-instances/{robot}/counters/part-replacements"),
+        json!({ "part": "lift", "serial": "L-2", "request_id": write_id }),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::CONFLICT, "{}", reply.body);
+    assert_eq!(reply.body["reason_code"], "robot_counters_failed");
+    assert_eq!(verdict_of(&fx, robot, &replaced).await.0, "held");
+
+    pull_row(&fx, &fleet, &url, robot, &restored).await;
+    assert_eq!(verdict_of(&fx, robot, &replaced).await.0, "verified");
+}

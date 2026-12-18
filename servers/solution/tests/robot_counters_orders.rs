@@ -1067,10 +1067,10 @@ impl Ctx {
         found
     }
 
-    /// A write the API answered done has its row in the chain held, or kept
-    /// apart under a restore whose outcome is unknown or that is shown as
-    /// overlapped: the robot carried it out, and the row joins the chain once
-    /// its restore's restored row comes, or stays apart for a person to see.
+    /// A write the API answered done has its row in the chain held. A row kept
+    /// apart under a restore whose outcome is unknown is neither done nor a
+    /// failure known as final: it may still join the chain, so the answer says
+    /// to ask again.
     async fn written(&self, robot: Uuid, reply: &common::Reply) -> Option<Broken> {
         assert!(
             reply.status == StatusCode::OK
@@ -1080,14 +1080,13 @@ impl Ctx {
             reply.status,
             reply.body
         );
-        if reply.status != StatusCode::OK {
-            return None;
-        }
         let Some(last) = self.snapshot().last_done.last().cloned() else {
-            return Some(broke(
-                "written_row_in_chain",
-                format!("answered 200 with no row carried out: {}", reply.body),
-            ));
+            return (reply.status == StatusCode::OK).then(|| {
+                broke(
+                    "written_row_in_chain",
+                    format!("answered 200 with no row carried out: {}", reply.body),
+                )
+            });
         };
         let verdict: Option<String> = sqlx::query_scalar(
             "SELECT verdict FROM robot_counter_rows
@@ -1098,33 +1097,36 @@ impl Ctx {
         .fetch_optional(&self.fx.pool)
         .await
         .expect("verdict");
-        let apart = if verdict.as_deref() == Some("held") {
-            let restore: Option<(Uuid, String)> = sqlx::query_as(
-                "SELECT r.request_id, r.outcome FROM robot_counter_rows w
-                   JOIN robot_counter_restores r
-                     ON r.robot_instance_id = w.robot_instance_id
-                    AND r.continue_chain_id = w.chain_id
-                  WHERE w.robot_instance_id = $1 AND w.hash = $2
-                  ORDER BY w.id LIMIT 1",
-            )
-            .bind(robot)
-            .bind(&last.hash)
-            .fetch_optional(&self.fx.pool)
-            .await
-            .expect("the restore the row is kept under");
-            let shown = view(&self.fx.pool, robot)
-                .await
-                .expect("view")
-                .expect("the robot");
-            restore.is_some_and(|(request, outcome)| {
-                outcome == "sent" || shown.overlapped_restores.contains(&request)
-            })
-        } else {
-            false
-        };
+        let pending: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM robot_counter_rows w
+                              JOIN robot_counter_restores r
+                                ON r.robot_instance_id = w.robot_instance_id
+                               AND r.continue_chain_id = w.chain_id
+                             WHERE w.robot_instance_id = $1 AND w.hash = $2
+                               AND w.verdict = 'held' AND r.outcome = 'sent')",
+        )
+        .bind(robot)
+        .bind(&last.hash)
+        .fetch_one(&self.fx.pool)
+        .await
+        .expect("the restore the row is kept under");
+        if pending
+            && (reply.status != StatusCode::CONFLICT
+                || reply.body["reason_code"] == "robot_counters_row_refused")
+        {
+            return Some(broke(
+                "written_pending_is_unknown",
+                format!(
+                    "its {} row {} waits under a restore not settled, answered {} {}",
+                    last.kind, last.seq, reply.status, reply.body
+                ),
+            ));
+        }
+        if reply.status != StatusCode::OK {
+            return None;
+        }
         match verdict.as_deref() {
             Some("verified" | "unverified") => None,
-            Some("held") if apart => None,
             other => Some(broke(
                 "written_row_in_chain",
                 format!(
@@ -1356,11 +1358,13 @@ impl Ctx {
                 continue;
             }
             for earlier in before.iter().filter(|e| world.applied.contains_key(e)) {
+                // The chain reads as overlapped, or by a reason no restore
+                // answers that was found first: overlap never replaces one.
                 let visible = match (settled.as_str(), outcome_of(earlier)) {
                     ("applied", Some("applied")) => {
                         overlapped.contains(earlier)
                             && chain == "mismatch"
-                            && reason.as_deref() == Some("restores_overlapped")
+                            && reason.as_deref().is_some_and(|r| r != "chain_restarted")
                     }
                     (_, Some("sent")) | ("sent", _) => shown.previous_restore_unknown,
                     _ => false,

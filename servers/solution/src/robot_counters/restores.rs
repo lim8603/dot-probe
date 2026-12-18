@@ -19,8 +19,8 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::{
-    Chain, Head, KIND_RESTORED, Mismatch, Relayed, RelayedRow, Values, Verdict, judge, keep_head,
-    keep_row, other_mismatch, values_of,
+    Chain, Head, KIND_RESTORED, Mismatch, Relayed, RelayedRow, Values, Verdict, chain_mismatch,
+    judge, keep_head, keep_row, other_mismatch, refused_on_its_own, values_of,
 };
 
 /// A restore request as first recorded: every attempt under its id sends
@@ -262,6 +262,8 @@ pub async fn keep_links(
 /// Why a new restore cannot be asked now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AskRefusal {
+    /// The request id is another write's, or another robot's restore.
+    RequestUsed,
     /// The robot's fleet does not list it connected.
     NotConnected,
     /// The connected controller does not carry restores aimed at it.
@@ -278,9 +280,35 @@ pub enum AskRefusal {
 /// identity.
 type HeldCopy = (Option<i64>, Option<Vec<u8>>, Option<String>);
 
+/// Whether `request_id` is first another write's, or another robot's restore.
+async fn request_used(
+    tx: &mut sqlx::PgConnection,
+    robot: Uuid,
+    request_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM (SELECT action, target_id FROM audit_log
+                                        WHERE action IN ('robot_counters.replace_part',
+                                                         'robot_counters.set_baseline',
+                                                         'robot_counters.restore')
+                                          AND detail ->> 'request_id' = $1
+                                        ORDER BY id LIMIT 1) first
+                         WHERE first.action <> 'robot_counters.restore' OR first.target_id <> $2)
+             OR EXISTS (SELECT 1 FROM robot_counter_restores
+                         WHERE request_id = $3 AND robot_instance_id <> $2)",
+    )
+    .bind(request_id.to_string())
+    .bind(robot)
+    .bind(request_id)
+    .fetch_one(tx)
+    .await
+}
+
 /// Records a new restore of `robot` under `request_id`, or returns the one
 /// already recorded under it, which is sent as it was first recorded. The
-/// record is read under the robot's lock, so attempts at once record it once.
+/// record is read under the request id's lock and then the robot's, so
+/// attempts at once record it once, and an id another write or another
+/// robot's restore has is refused.
 ///
 /// A new one is meant for the controller connected now, goes on under a fresh
 /// identity, and copies the newest row held. The earlier restores whose
@@ -295,10 +323,19 @@ pub async fn ask(
     request_id: Uuid,
 ) -> Result<Result<Asked, AskRefusal>, sqlx::Error> {
     let mut tx = pool.begin().await?;
+    // The request id's lock comes before the robot's, as every write records
+    // its request under it: what the id was used for is read under it.
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 1))")
+        .bind(request_id)
+        .execute(&mut *tx)
+        .await?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))")
         .bind(robot)
         .execute(&mut *tx)
         .await?;
+    if request_used(&mut tx, robot, request_id).await? {
+        return Ok(Err(AskRefusal::RequestUsed));
+    }
     if let Some(asked) = recorded(&mut *tx, robot, request_id).await? {
         return Ok(Ok(asked));
     }
@@ -491,6 +528,36 @@ pub(super) async fn take(
     if received {
         return Ok(None);
     }
+    // A row is what it says it is before anything else is read of it: one that
+    // is not settles no restore and is no fork of a row kept apart.
+    let alone = judge(
+        robot,
+        None,
+        &Relayed {
+            seq: row.seq,
+            kind: &row.kind,
+            body: &row.body,
+            hash: &row.hash,
+        },
+    );
+    if let Verdict::Refused(mismatch) = alone
+        && refused_on_its_own(&alone)
+    {
+        keep_row(
+            &mut tx,
+            robot,
+            row,
+            Chain::Mismatch,
+            Some(mismatch),
+            super::identity_of(&row.body).as_deref(),
+            super::host_of(&row.body).as_deref(),
+        )
+        .await?;
+        chain_mismatch(&mut tx, robot, mismatch).await?;
+        let state = chain_of(&mut tx, robot).await?;
+        tx.commit().await?;
+        return Ok(state);
+    }
     let body = probe_proto::fleet::CountersBody::decode(row.body.as_slice()).ok();
     let restored = body
         .as_ref()
@@ -550,7 +617,7 @@ pub(super) async fn take(
         // A later restore took the chain over from a copy that lacked what
         // this one's controller counted.
         keep_apart(&mut tx, robot, row).await?;
-        mark_overlapped(&mut tx, robot).await?;
+        chain_mismatch(&mut tx, robot, Mismatch::RestoresOverlapped).await?;
         let state = chain_of(&mut tx, robot).await?;
         tx.commit().await?;
         return Ok(state);
@@ -600,16 +667,10 @@ pub(super) async fn take(
         .bind(Mismatch::CopyStale.as_str())
         .execute(&mut *tx)
         .await?;
-        let reason: Option<String> = sqlx::query_scalar(
-            "SELECT mismatch_reason FROM robot_counters WHERE robot_instance_id = $1",
-        )
-        .bind(robot)
-        .fetch_optional(&mut *tx)
-        .await?
-        .flatten();
-        let reason = reason
-            .filter(|r| r != Mismatch::ChainRestarted.as_str())
-            .unwrap_or_else(|| Mismatch::CopyStale.as_str().to_owned());
+        let reason = super::reason_after(
+            kept_reason_after_restore(&mut tx, robot).await?,
+            Mismatch::CopyStale,
+        );
         keep_head(
             &mut tx,
             robot,
@@ -646,10 +707,10 @@ pub(super) async fn take(
                 host.as_deref(),
             )
             .await?;
-            let reason = if takes_over {
-                Some(Mismatch::RestoresOverlapped.as_str().to_owned())
-            } else if let Some(other) = other_mismatch(&mut tx, robot).await? {
+            let reason = if let Some(other) = other_mismatch(&mut tx, robot).await? {
                 Some(other)
+            } else if takes_over {
+                Some(Mismatch::RestoresOverlapped.as_str().to_owned())
             } else if another_restart_open(&mut tx, robot).await? {
                 Some(Mismatch::ChainRestarted.as_str().to_owned())
             } else {
@@ -671,6 +732,42 @@ pub(super) async fn take(
             )
             .await?;
             if let Some(identity) = identity.as_deref() {
+                // A row kept apart under a number the restored row takes, or
+                // below it, is another way the chain went.
+                let forked = sqlx::query(
+                    "UPDATE robot_counter_rows SET verdict = 'mismatch', reason = $5
+                      WHERE robot_instance_id = $1 AND chain_id = $2 AND verdict = 'held'
+                        AND seq <= $3 AND hash <> $4",
+                )
+                .bind(robot)
+                .bind(identity)
+                .bind(seq)
+                .bind(&row.hash)
+                .bind(Mismatch::Forked.as_str())
+                .execute(&mut *tx)
+                .await?
+                .rows_affected();
+                if forked > 0 {
+                    chain_mismatch(&mut tx, robot, Mismatch::Forked).await?;
+                }
+            }
+            if takes_over {
+                // The chain goes on from this restore's lineage: the earlier
+                // restores' rows are kept apart, as they are when they come
+                // after it, so no number is held twice.
+                sqlx::query(
+                    "UPDATE robot_counter_rows SET verdict = 'held'
+                      WHERE robot_instance_id = $1 AND verdict NOT IN ('mismatch', 'held')
+                        AND chain_id IN (SELECT continue_chain_id FROM robot_counter_restores
+                                          WHERE robot_instance_id = $1
+                                            AND request_id = ANY($2))",
+                )
+                .bind(robot)
+                .bind(&asked.unknown_before)
+                .execute(&mut *tx)
+                .await?;
+            }
+            if let Some(identity) = identity.as_deref() {
                 promote(&mut tx, robot, identity).await?;
             }
             chain_of(&mut tx, robot).await?.unwrap_or(after)
@@ -686,13 +783,15 @@ pub(super) async fn take(
                 host.as_deref(),
             )
             .await?;
+            let reason =
+                super::reason_after(kept_reason_after_restore(&mut tx, robot).await?, *mismatch);
             keep_head(
                 &mut tx,
                 robot,
                 row,
                 &verdict,
                 Chain::Mismatch,
-                Some(mismatch.as_str()),
+                Some(&reason),
                 None,
             )
             .await?;
@@ -702,6 +801,22 @@ pub(super) async fn take(
     };
     tx.commit().await?;
     Ok(Some(after))
+}
+
+/// The reason the held chain shows, as it stands once a restore was carried
+/// out: a restart is not one, since that restore ended its own.
+async fn kept_reason_after_restore(
+    tx: &mut sqlx::PgConnection,
+    robot: Uuid,
+) -> Result<Option<String>, sqlx::Error> {
+    let reason: Option<String> = sqlx::query_scalar(
+        "SELECT mismatch_reason FROM robot_counters WHERE robot_instance_id = $1",
+    )
+    .bind(robot)
+    .fetch_optional(tx)
+    .await?
+    .flatten();
+    Ok(reason.filter(|r| r != Mismatch::ChainRestarted.as_str()))
 }
 
 /// Keeps `row` apart from the held chain.
@@ -717,11 +832,12 @@ async fn keep_apart(
 ) -> Result<(), sqlx::Error> {
     let identity = super::identity_of(&row.body);
     let seq = i64::try_from(row.seq).unwrap_or(i64::MAX);
-    let forked: bool = sqlx::query_scalar(
+    let forked: bool = sqlx::query_scalar(&format!(
         "SELECT EXISTS (SELECT 1 FROM robot_counter_rows
                          WHERE robot_instance_id = $1 AND chain_id = $2 AND seq = $3
-                           AND hash <> $4)",
-    )
+                           AND hash <> $4 AND {})",
+        super::NOT_REFUSED_ON_ITS_OWN
+    ))
     .bind(robot)
     .bind(identity.as_deref())
     .bind(seq)
@@ -739,7 +855,7 @@ async fn keep_apart(
             super::host_of(&row.body).as_deref(),
         )
         .await?;
-        return super::chain_forked(tx, robot).await;
+        return chain_mismatch(tx, robot, Mismatch::Forked).await;
     }
     sqlx::query(
         "INSERT INTO robot_counter_rows
@@ -767,20 +883,6 @@ async fn chain_of(tx: &mut sqlx::PgConnection, robot: Uuid) -> Result<Option<Cha
             .fetch_optional(tx)
             .await?;
     Ok(chain.map(|c| Chain::parse(&c)))
-}
-
-/// Makes the held chain a mismatch for restores that overlapped.
-async fn mark_overlapped(tx: &mut sqlx::PgConnection, robot: Uuid) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "UPDATE robot_counters
-            SET chain = 'mismatch', mismatch_reason = $2, updated_at = now()
-          WHERE robot_instance_id = $1",
-    )
-    .bind(robot)
-    .bind(Mismatch::RestoresOverlapped.as_str())
-    .execute(tx)
-    .await?;
-    Ok(())
 }
 
 /// Whether the controller connected now is another one still waiting for a
@@ -933,8 +1035,9 @@ async fn promote(
         .fetch_one(&mut *tx)
         .await?;
         let after = Chain::parse(&before.0).max(chain);
-        let reason = match after {
-            Chain::Mismatch => before.1.or_else(|| reason.map(|m| m.as_str().to_owned())),
+        let reason = match (after, reason) {
+            (Chain::Mismatch, Some(new)) => Some(super::reason_after(before.1, new)),
+            (Chain::Mismatch, None) => before.1,
             _ => None,
         };
         let relayed = RelayedRow {
@@ -954,7 +1057,20 @@ async fn promote(
             Some(identity),
         )
         .await?;
-        if matches!(verdict, Verdict::Refused(_)) {
+        if let Verdict::Refused(mismatch) = &verdict {
+            // The rows after a refused one cannot follow it: they are refused
+            // with it, so none waits apart for good with no reason.
+            sqlx::query(
+                "UPDATE robot_counter_rows SET verdict = 'mismatch', reason = $4
+                  WHERE robot_instance_id = $1 AND chain_id = $2 AND verdict = 'held'
+                    AND seq > $3",
+            )
+            .bind(robot)
+            .bind(identity)
+            .bind(seq)
+            .bind(mismatch.as_str())
+            .execute(&mut *tx)
+            .await?;
             break;
         }
     }
