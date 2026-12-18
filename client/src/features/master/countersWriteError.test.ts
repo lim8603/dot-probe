@@ -177,4 +177,22 @@ describe('counters words', () => {
       expect(missing).toEqual([]);
     });
   }
+
+  // The reason stands as its own paragraph under the chain line, so it reads as whole sentences.
+  // It also holds while another controller is connected for a while, after which the rows are
+  // filled: it must not say the controller was replaced for good.
+  it('words why a chain cannot be completed as whole sentences true of a passing controller too', () => {
+    const key = 'robots.instances.counters.chain.unverifiedReason.controller_replaced';
+    const end = { ko: '.', en: '.', zh: '。' } as const;
+    for (const [lng, stop] of Object.entries(end)) {
+      const text = i18n.getFixedT(lng, 'solution')(key);
+      expect(text.endsWith(stop), `${lng}: ${text}`).toBe(true);
+      expect(text, lng).not.toContain(' · ');
+    }
+    const en = i18n.getFixedT('en', 'solution')(key);
+    expect(en[0]).toBe(en[0].toUpperCase());
+    expect(en).not.toMatch(/was replaced/);
+    expect(i18n.getFixedT('ko', 'solution')(key)).not.toMatch(/교체되어/);
+    expect(i18n.getFixedT('zh', 'solution')(key)).not.toMatch(/已更换/);
+  });
 });

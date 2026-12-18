@@ -99,8 +99,8 @@ test('robot counters - a robot refused from its first row says why, not only tha
 
 /**
  * A chain that cannot be checked any more says why in plain view: the reports missing were written
- * by a controller since replaced, so they cannot be asked of the robot. A reason this console does
- * not know reads as the server named it.
+ * by a controller other than the one connected now, so they cannot be asked of the robot. A reason
+ * this console does not know reads as the server named it, and as nothing more.
  */
 test('robot counters - an unchecked chain that cannot be completed says why', async ({ page }) => {
   let reason = 'controller_replaced';
@@ -118,7 +118,7 @@ test('robot counters - an unchecked chain that cannot be completed says why', as
 
   reason = 'something_new';
   const again = await openCounters(page);
-  await expect(again.getByTestId('counters-unverified-reason')).toContainText('something_new');
+  await expect(again.getByTestId('counters-unverified-reason')).toHaveText('something_new');
 });
 
 test('robot counters - a failed read says so and a retry reads again', async ({ page }) => {
