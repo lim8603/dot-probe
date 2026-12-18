@@ -96,7 +96,7 @@ async fn a_live_solution_owns_no_simulators() {
         "PUT",
         &format!("/api/v1/solutions/{live_id}"),
         Some(json!({
-            "name": "renamed",
+            "name": name("renamed"),
             "sim_order_sw_instance_id": order_sw,
         })),
     )
@@ -180,6 +180,7 @@ async fn a_simulation_start_needs_both_simulators() {
     assert_eq!(status, StatusCode::CREATED, "body = {sol}");
     let id = sol["id"].as_str().unwrap().to_owned();
 
+    common::retire_dead_live_addresses(&fx.pool).await;
     let (status, body) = send(
         &fx.app,
         "POST",
@@ -197,11 +198,12 @@ async fn a_simulation_start_needs_both_simulators() {
         &fx.app,
         "PUT",
         &format!("/api/v1/solutions/{id}"),
-        Some(json!({ "name": "half", "sim_order_sw_instance_id": order_sw })),
+        Some(json!({ "name": name("half"), "sim_order_sw_instance_id": order_sw })),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body = {body}");
 
+    common::retire_dead_live_addresses(&fx.pool).await;
     let (status, body) = send(
         &fx.app,
         "POST",
@@ -229,7 +231,7 @@ async fn a_simulation_start_needs_both_simulators() {
         "PUT",
         &format!("/api/v1/solutions/{id}"),
         Some(json!({
-            "name": "both",
+            "name": name("both"),
             "sim_order_sw_instance_id": order_sw,
             "sim_robot_sw_instance_id": robot_sw,
         })),
@@ -237,6 +239,7 @@ async fn a_simulation_start_needs_both_simulators() {
     .await;
     assert_eq!(status, StatusCode::OK, "body = {body}");
 
+    common::retire_dead_live_addresses(&fx.pool).await;
     let (status, body) = send(
         &fx.app,
         "POST",

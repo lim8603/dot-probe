@@ -160,7 +160,7 @@ async fn full_solution_lifecycle_flow() {
         "POST",
         &format!("{api}/solutions"),
         Some(json!({
-            "name": "e2e-solution",
+            "name": common::name("solution"),
             "map_id": map_id,
             "robot_assignments": [{ "model_id": model_id, "instances": [unit_id] }],
             "environment_profile": "LIVE"
@@ -173,6 +173,7 @@ async fn full_solution_lifecycle_flow() {
 
     // 5. Starting a LIVE-profile draft is refused (422) — promotion is the
     //    only path to Running(Live).
+    common::retire_dead_live_addresses(&fx.pool).await;
     let (status, refused) = send(
         &fx.app,
         "POST",
@@ -214,6 +215,7 @@ async fn full_solution_lifecycle_flow() {
     assert_eq!(outcome["solution"]["lifecycle"], "live");
 
     // 7. Now LIVE start succeeds, then stop.
+    common::retire_dead_live_addresses(&fx.pool).await;
     let (status, started) = send(
         &fx.app,
         "POST",
