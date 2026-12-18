@@ -280,6 +280,30 @@ pub enum AskRefusal {
 /// identity.
 type HeldCopy = (Option<i64>, Option<Vec<u8>>, Option<String>);
 
+/// Whether `request_id` is first another write's, or another robot's restore.
+async fn request_used(
+    tx: &mut sqlx::PgConnection,
+    robot: Uuid,
+    request_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM (SELECT action, target_id FROM audit_log
+                                        WHERE action IN ('robot_counters.replace_part',
+                                                         'robot_counters.set_baseline',
+                                                         'robot_counters.restore')
+                                          AND detail ->> 'request_id' = $1
+                                        ORDER BY id LIMIT 1) first
+                         WHERE first.action <> 'robot_counters.restore' OR first.target_id <> $2)
+             OR EXISTS (SELECT 1 FROM robot_counter_restores
+                         WHERE request_id = $3 AND robot_instance_id <> $2)",
+    )
+    .bind(request_id.to_string())
+    .bind(robot)
+    .bind(request_id)
+    .fetch_one(tx)
+    .await
+}
+
 /// Records a new restore of `robot` under `request_id`, or returns the one
 /// already recorded under it, which is sent as it was first recorded. The
 /// record is read under the request id's lock and then the robot's, so
@@ -309,23 +333,7 @@ pub async fn ask(
         .bind(robot)
         .execute(&mut *tx)
         .await?;
-    let used: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM (SELECT action, target_id FROM audit_log
-                                        WHERE action IN ('robot_counters.replace_part',
-                                                         'robot_counters.set_baseline',
-                                                         'robot_counters.restore')
-                                          AND detail ->> 'request_id' = $1
-                                        ORDER BY id LIMIT 1) first
-                         WHERE first.action <> 'robot_counters.restore' OR first.target_id <> $2)
-             OR EXISTS (SELECT 1 FROM robot_counter_restores
-                         WHERE request_id = $3 AND robot_instance_id <> $2)",
-    )
-    .bind(request_id.to_string())
-    .bind(robot)
-    .bind(request_id)
-    .fetch_one(&mut *tx)
-    .await?;
-    if used {
+    if request_used(&mut tx, robot, request_id).await? {
         return Ok(Err(AskRefusal::RequestUsed));
     }
     if let Some(asked) = recorded(&mut *tx, robot, request_id).await? {
