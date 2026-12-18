@@ -407,7 +407,8 @@ test("a save answered after another pair's edit began leaves that edit as it is"
     // Two saves on their way at once: B's save does not free A's edit while A's answer is still out.
     const putOf = (id: string) => (r: { request: () => { method: () => string }; url: () => string }) =>
       r.request().method() === 'PUT' && r.url().includes(`/fleet-pairs/${id}/databases`);
-    await openEdit(nameA);
+    // A is still the pair in view, and a row click toggles: edit it in place.
+    await detail.getByRole('button', { name: '편집' }).click();
     await backupDb.fill('postgres://fleet:afifth@10.9.2.5/fleet');
     hold = (method) => method === 'PUT';
     const answerA = page.waitForResponse(putOf(idA));

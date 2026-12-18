@@ -450,14 +450,14 @@ test('robot counters - overlapped and unknown earlier restores are shown, and th
 /** A write the robot took whose row the record would not take is done, for a person to check, with the reason. */
 test('robot counters - a write whose row is refused is left for a person to check, with the reason', async ({ page }) => {
   // The server marks the record before it refuses, so the counters read after the refusal disagree.
-  let reads = 0;
+  let refusedYet = false;
   const marked = { ...REPORTED, chain: 'mismatch', mismatch_reason: 'prev_hash' };
-  await page.route(COUNTERS, (route) => {
-    reads += 1;
-    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(reads === 1 ? REPORTED : marked) });
-  });
-  await page.route(REPLACE, (route) =>
-    route.fulfill({
+  await page.route(COUNTERS, (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(refusedYet ? marked : REPORTED) }),
+  );
+  await page.route(REPLACE, (route) => {
+    refusedYet = true;
+    return route.fulfill({
       status: 409,
       contentType: 'application/json',
       body: JSON.stringify({
@@ -466,9 +466,10 @@ test('robot counters - a write whose row is refused is left for a person to chec
         reason_params: { reason: 'prev_hash' },
         retry_after_secs: 0,
       }),
-    }),
-  );
+    });
+  });
   const dialog = await openCounters(page);
+  await expect(dialog.getByTestId('counters-chain')).toContainText('기록 대조됨');
   await dialog.getByTestId('counters-replace').click();
   const write = page.getByTestId('counters-replace-dialog');
   await write.getByTestId('counters-write-submit').click();
