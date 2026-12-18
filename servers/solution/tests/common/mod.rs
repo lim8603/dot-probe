@@ -333,6 +333,47 @@ pub async fn retire_dead_live_addresses(pool: &PgPool) {
     }
 }
 
+/// Makes `install_id` the only fleet install of a test solution at its address.
+///
+/// The test that just bound a stand-in fleet owns that address, whatever an
+/// earlier test left on it: a port the OS hands out again still answers, now
+/// through the new stand-in, so a TCP probe cannot tell the stale owner from
+/// the live one. Every other install of a live, running or stopping test
+/// solution at the same address moves to one no fleet can take.
+pub async fn claim_address(pool: &PgPool, install_id: Uuid) {
+    sqlx::query(
+        "UPDATE sw_instances SET service_url = 'http://gone-' || id::text || '.invalid:21061'
+          WHERE id <> $1
+            AND service_url = (SELECT service_url FROM sw_instances WHERE id = $1)
+            AND id IN (
+                SELECT i.id FROM solutions s
+                  JOIN sw_instances i
+                    ON i.id IN (s.fleet_sw_instance_id, s.fleet_backup_sw_instance_id)
+                 WHERE s.name LIKE 't-%'
+                   AND (s.lifecycle = 'live' OR s.state LIKE 'Running%' OR s.state = 'Stopping'))",
+    )
+    .bind(install_id)
+    .execute(pool)
+    .await
+    .expect("claim a stand-in address");
+}
+
+/// [`claim_address`] for each fleet install the solution names.
+pub async fn claim_solution_addresses(pool: &PgPool, solution_id: impl AsRef<str>) {
+    let installs: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT i FROM solutions s, LATERAL (VALUES (s.fleet_sw_instance_id),
+                (s.fleet_backup_sw_instance_id)) v(i)
+          WHERE s.id = $1::uuid AND i IS NOT NULL",
+    )
+    .bind(solution_id.as_ref())
+    .fetch_all(pool)
+    .await
+    .expect("read the solution's fleet installs");
+    for install in installs {
+        claim_address(pool, install).await;
+    }
+}
+
 /// The suite's solutions: by name, and any naming the suite's simulators or fleet
 /// installs — one a panicked test left behind would otherwise hold those installs.
 const SUITE_SOLUTIONS: &str = "SELECT id FROM solutions WHERE name LIKE $1 \

@@ -165,6 +165,7 @@ async fn start_stop_simulation_cycle() {
 
     // Start -> Running(Simulation).
     common::retire_dead_live_addresses(&fx.pool).await;
+    common::claim_solution_addresses(&fx.pool, id).await;
     let (status, started) = send(
         &fx.app,
         "POST",
@@ -177,6 +178,7 @@ async fn start_stop_simulation_cycle() {
 
     // Starting again while running -> 409.
     common::retire_dead_live_addresses(&fx.pool).await;
+    common::claim_solution_addresses(&fx.pool, id).await;
     let (status, _) = send(
         &fx.app,
         "POST",
@@ -347,6 +349,7 @@ async fn live_start_requires_live_lifecycle() {
     // A LIVE-profile draft cannot start — promotion is the only path to
     // Running(Live) (gate rows are audit records, not an authorization bit).
     common::retire_dead_live_addresses(&fx.pool).await;
+    common::claim_solution_addresses(&fx.pool, id).await;
     let (status, _) = send(
         &fx.app,
         "POST",
@@ -372,6 +375,7 @@ async fn live_start_requires_live_lifecycle() {
     .await;
     assert_eq!(status, StatusCode::CREATED);
     common::retire_dead_live_addresses(&fx.pool).await;
+    common::claim_solution_addresses(&fx.pool, id).await;
     let (status, _) = send(
         &fx.app,
         "POST",
@@ -393,6 +397,7 @@ async fn live_start_requires_live_lifecycle() {
     assert_eq!(status, StatusCode::OK, "body = {outcome}");
     assert_eq!(outcome["promoted"], true);
     common::retire_dead_live_addresses(&fx.pool).await;
+    common::claim_solution_addresses(&fx.pool, id).await;
     let (status, started) = send(
         &fx.app,
         "POST",
@@ -413,6 +418,7 @@ async fn live_start_requires_live_lifecycle() {
     .await;
     assert_eq!(status, StatusCode::OK, "body = {stopped}");
     common::retire_dead_live_addresses(&fx.pool).await;
+    common::claim_solution_addresses(&fx.pool, id).await;
     let (status, restarted) = send(
         &fx.app,
         "POST",
@@ -556,6 +562,7 @@ async fn promote_switches_the_single_live_solution() {
 
     // A retired solution cannot start...
     common::retire_dead_live_addresses(&fx.pool).await;
+    common::claim_solution_addresses(&fx.pool, &a).await;
     let (status, _) = send(
         &fx.app,
         "POST",
@@ -568,6 +575,7 @@ async fn promote_switches_the_single_live_solution() {
     // ...while B (the current live) is RUNNING, the switch is refused — a
     // running live must be stopped before it can be displaced.
     common::retire_dead_live_addresses(&fx.pool).await;
+    common::claim_solution_addresses(&fx.pool, &b).await;
     let (status, _) = send(
         &fx.app,
         "POST",
@@ -1266,6 +1274,7 @@ async fn history_records_lifecycle_transitions() {
     let id = &sol.id;
 
     common::retire_dead_live_addresses(&fx.pool).await;
+    common::claim_solution_addresses(&fx.pool, id).await;
     send(
         &fx.app,
         "POST",
@@ -2039,6 +2048,7 @@ async fn a_live_solution_without_a_world_pack_does_not_start() {
         .await
         .unwrap();
     common::retire_dead_live_addresses(&fx.pool).await;
+    common::claim_solution_addresses(&fx.pool, id).await;
     let (status, body) = send(
         &fx.app,
         "POST",

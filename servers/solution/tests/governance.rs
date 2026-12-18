@@ -243,6 +243,7 @@ async fn solution_operate_tier_and_transition_etag() {
     let id = created.body["id"].as_str().unwrap().to_owned();
 
     common::retire_dead_live_addresses(&fx.pool).await;
+    common::claim_solution_addresses(&fx.pool, &id).await;
     let denied = send_as(
         &fx.app,
         &operator,
@@ -261,6 +262,7 @@ async fn solution_operate_tier_and_transition_etag() {
     );
 
     common::retire_dead_live_addresses(&fx.pool).await;
+    common::claim_solution_addresses(&fx.pool, &id).await;
     let started = send_as(
         &fx.app,
         &manager,
