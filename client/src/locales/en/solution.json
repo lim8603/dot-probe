@@ -653,7 +653,8 @@
             "forked": "the record went two ways (a controller disk may have been cloned) · needs checking",
             "copy_stale": "late rows from the old controller came in after the restore, so the server's copy is stale · needs checking",
             "restores_overlapped": "a restore went ahead before the earlier one's result was known, so what the earlier controller counted may be missing · check that controller's record",
-            "identity_missing": "the robot's software does not name the record's identity, so its rows are not taken · update the robot's software first"
+            "identity_missing": "the robot's software does not name the record's identity, so its rows are not taken · update the robot's software first",
+            "held": "the row the robot wrote is kept aside until the restore it follows is confirmed · open the counters again to check rather than writing again"
           }
         },
         "group": {

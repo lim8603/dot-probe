@@ -86,6 +86,17 @@ describe('isAppliedNeedsCheck', () => {
     );
   });
 
+  it('words a row kept apart until the restore it follows is confirmed', () => {
+    const held = new ApiError(409, 'row refused', {
+      reason_code: 'robot_counters_row_refused',
+      reason_params: { reason: 'held' },
+      retry_after_secs: 0,
+    });
+    expect(isAppliedNeedsCheck(held)).toBe(true);
+    expect(countersWriteError(t, held)).toContain('사유: 앞선 복구가 확인될 때까지');
+    expect(countersWriteError(t, held)).not.toContain('held');
+  });
+
   it('reads a reason this console does not know as the server named it', () => {
     const refused = new ApiError(409, 'row refused', {
       reason_code: 'robot_counters_row_refused',
@@ -133,6 +144,8 @@ describe('counters words', () => {
   const reasons = [
     'hash', 'body_unreadable', 'seq_differs', 'robot_differs', 'prev_hash', 'chain_restarted',
     'decreased', 'value_invalid', 'part_changed', 'forked', 'copy_stale', 'restores_overlapped', 'identity_missing',
+    // Not a chain reason: a refused write's row the robot wrote, kept apart until its restore is confirmed.
+    'held',
   ];
   // Read from the server's write routes, so a code added there is worded and classed here too.
   const sent = [...new Set(writeSource.match(/"robot_counters_[a-z_]+"/g)?.map((c) => c.slice(1, -1)))];
