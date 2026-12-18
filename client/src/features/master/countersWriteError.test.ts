@@ -179,16 +179,26 @@ describe('counters words', () => {
   }
 
   // The reason stands as its own paragraph under the chain line, so it reads as whole sentences.
-  // It also holds while another controller is connected for a while, after which the rows are
-  // filled: it must not say the controller was replaced for good.
-  it('words why a chain cannot be completed as whole sentences true of a passing controller too', () => {
+  // The server sends it for rows missing below a restored row, which no controller is asked for, and
+  // while a controller other than the chain's writer is connected, whose rows are filled once the
+  // writer is back. Only what holds in both is said: the controller connected now cannot be asked,
+  // and the stretch stays unchecked while that lasts. Neither a replacement for good nor a remedy.
+  it('words why a chain cannot be completed as whole sentences true of both cases the server sends it for', () => {
     const key = 'robots.instances.counters.chain.unverifiedReason.controller_replaced';
-    const end = { ko: '.', en: '.', zh: '。' } as const;
-    for (const [lng, stop] of Object.entries(end)) {
+    const words = {
+      ko: { stop: '.', now: '지금 연결된 제어기' },
+      en: { stop: '.', now: 'controller connected now' },
+      zh: { stop: '。', now: '当前连接的控制器' },
+    } as const;
+    for (const [lng, { stop, now }] of Object.entries(words)) {
       const text = i18n.getFixedT(lng, 'solution')(key);
       expect(text.endsWith(stop), `${lng}: ${text}`).toBe(true);
       expect(text, lng).not.toContain(' · ');
+      expect(text, lng).toContain(now);
     }
+    expect(i18n.getFixedT('en', 'solution')(key)).not.toMatch(/connected again/);
+    expect(i18n.getFixedT('ko', 'solution')(key)).not.toMatch(/다시 연결/);
+    expect(i18n.getFixedT('zh', 'solution')(key)).not.toMatch(/重新连接/);
     const en = i18n.getFixedT('en', 'solution')(key);
     expect(en[0]).toBe(en[0].toUpperCase());
     expect(en).not.toMatch(/was replaced/);
