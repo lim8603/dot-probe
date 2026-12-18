@@ -165,6 +165,7 @@ describe('counters words', () => {
   const restore = [
     'write.restoreBlocked.not_connected', 'write.restoreBlocked.needs_update', 'write.previousRestoreUnknown',
     'write.refusalReason', 'chain.unknownRestores', 'chain.overlappedRestores',
+    'chain.unverifiedReason.controller_replaced',
   ];
   for (const lng of ['ko', 'en', 'zh']) {
     it(`${lng} words every mismatch reason and write refusal`, () => {

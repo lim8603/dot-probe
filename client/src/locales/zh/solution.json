@@ -636,6 +636,9 @@
           "verified": "记录已核对",
           "unverified": "未能核对",
           "unverifiedHint": "中间缺少上报，无法确认是否与之前的记录衔接。",
+          "unverifiedReason": {
+            "controller_replaced": "写入缺失上报的控制器已更换，无法再向机器人索取 · 该区间保持未核对"
+          },
           "mismatch": "收到的记录互相不符 — {{reason}}",
           "restorable": "新控制器从头开始了记录。如已更换控制器，请恢复之前的累计值。",
           "unknownRestores": "结果尚未知的恢复请求：{{count}} 个",
