@@ -116,17 +116,20 @@ async fn keep(
 }
 
 /// The backlog after a tick's count: [`backlog_of`] the counts [`held_after`]
-/// keeps, marked stale when they are not this tick's but carried over from an
-/// earlier count, whether this one failed or the ledger is gone.
+/// keeps, marked stale unless they are of now. A count that failed leaves them
+/// stale whatever was carried over: the ledger may hold rows no count saw. With
+/// no ledger, the waiting rows are all there is, and only counts carried over
+/// from an earlier ledger are stale.
 fn backlog_after<E: std::fmt::Display>(
     last: &mut HashMap<Uuid, usize>,
     counted: Option<Result<HashMap<Uuid, usize>, E>>,
     waiting: &HashMap<Uuid, VecDeque<RobotCounters>>,
 ) -> CountersBacklog {
-    let fresh = matches!(counted, Some(Ok(_)));
+    let failed = matches!(counted, Some(Err(_)));
+    let no_ledger = counted.is_none();
     let held = held_after(last, counted);
     CountersBacklog {
-        stale: !fresh && !held.is_empty(),
+        stale: failed || (no_ledger && !held.is_empty()),
         ..backlog_of(held, waiting)
     }
 }
@@ -312,11 +315,12 @@ mod tests {
         );
     }
 
-    /// Counts carried over from an earlier count are stale, whether this
-    /// tick's count failed or the ledger went away; counts of this tick, and
-    /// waiting rows alone with nothing carried over, are not.
+    /// Counts that are not of now are stale: whenever this tick's count
+    /// failed, and with no ledger when counts are carried over from an earlier
+    /// one. Counts of this tick, and waiting rows alone with no ledger and
+    /// nothing carried over, are not.
     #[test]
-    fn carried_over_counts_are_stale() {
+    fn counts_not_of_now_are_stale() {
         let a = Uuid::new_v4();
         let mut last = HashMap::new();
         let mut waiting = HashMap::new();
@@ -325,7 +329,14 @@ mod tests {
         assert_eq!(
             (none.robots, none.stale),
             (1, false),
-            "nothing carried over"
+            "no ledger, nothing carried over"
+        );
+        let first: Result<HashMap<Uuid, usize>, String> = Err("down".into());
+        let first = backlog_after(&mut last, Some(first), &waiting);
+        assert_eq!(
+            (first.robots, first.stale),
+            (1, true),
+            "a failed count with nothing carried over"
         );
 
         let counted: Result<_, String> = Ok(HashMap::from([(a, 1500)]));

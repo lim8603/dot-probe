@@ -32,6 +32,9 @@ async fn fleet_install(fx: &Fixture, url: &str) -> (Uuid, String) {
     .fetch_one(&fx.pool)
     .await
     .expect("fleet install");
+    // The stand-in at `url` was just bound: an earlier test's install still
+    // naming it is stale.
+    common::claim_address(&fx.pool, id).await;
     (id, host)
 }
 
