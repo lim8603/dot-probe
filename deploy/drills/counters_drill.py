@@ -9,7 +9,7 @@ minutes, when its link comes up and as it stops, and the Solution reads the
 fleets every minute, so the drill stops and starts the robot to have it report.
 
   --run restart    D1  killed, then stopped: the next start counts on, the chain goes on
-  --run versions   D3  an older build on the same data folder, then this one again
+  --run versions   D3  the oldest build released on the same data folder, then this one again
   --run promotion  D4  the fleet started again with no copy of the robot's counters
   --run move       D5  the Solution's copy dropped, as a site that never held it
   --run replace    D6  a part replaced
@@ -39,7 +39,8 @@ the new controller's folder, controllers asks a restore of a controller waiting
 for one, and clone, last, starts a copy of the folder the restart run kept while
 the chain held reports only. A clone first would leave the Solution's chain
 forked, which a person settles, and the restore would find nothing restorable.
-versions needs a build from before part replacements (--old-server).
+versions needs the oldest build released, the first whose rows carry their
+chain's identity (--old-server): an older one's rows are refused by design.
 
 The Solution sends a restore to the controller connected when the request is
 first made, with an identity of its own to go on under, and sends the same
@@ -404,6 +405,20 @@ def judge_replaced(status: int, store_after: dict, part: str, serial: str, count
     return failed
 
 
+def judge_versions(status: int, before: dict, older: dict, older_view: dict, after: dict,
+                   after_view: dict, counted_before: float, audit_rows: int) -> list[str]:
+    """The oldest build released on the same data folder, then this one again: the
+    older build carries out a part replacement, the counts go on across both
+    builds (each started twice), and the Solution holds each one's newest row."""
+    failed = [f"the older build: {f}" for f in
+              judge_replaced(status, older, "brake", "OLD-BUILD", counted_before,
+                             older.get("head") or {}, audit_rows)]
+    failed += [f"the older build: {f}" for f in
+               judge_counted_on(head_values(before), head_values(older), 2) + judge_chain(older, older_view)]
+    return failed + [f"this build again: {f}" for f in
+                     judge_counted_on(head_values(older), head_values(after), 2) + judge_chain(after, after_view)]
+
+
 def judge_baseline(status: int, denied_status: int, store_after: dict, audit_rows: int) -> list[str]:
     failed = [] if status == 200 else [f"the baseline answered {status}"]
     if denied_status != 403:
@@ -594,24 +609,24 @@ def run_restart(robot: Robot, token: Credential) -> list[str]:
 def run_versions(robot: Robot, token: Credential, old_server: Path, admin: Credential) -> list[str]:
     robot.stop()
     before = store(robot.data)
+    counted = sum((before.get("head") or {}).get("parts", {}).get("brake", {}).get("values", {}).values())
     old = Robot(robot.data, old_server, SCRATCH / "versions")
     old.start()
     time.sleep(COMMITTED_S)
+    request_id = str(uuid4())
     status, answer = call("POST", f"/robot-instances/{C1_ID}/counters/part-replacements", admin,
-                          {"part": "brake", "serial": "OLD-BUILD"})
-    keep("versions", "older-build-replacement", {"status": status, "answer": answer})
+                          {"part": "brake", "serial": "OLD-BUILD", "request_id": request_id})
+    keep("versions", "older-build-replacement", {"status": status, "answer": answer,
+                                                 "request_id": request_id})
     say(f"a replacement asked of the older build answered {status}")
+    # Its next start's release test engages the new brake: it counts from zero.
+    older, older_view = reported_now(old, token, "versions", "older")
     old.stop()
-    middle = store(robot.data)
     robot.start()
     time.sleep(COMMITTED_S)
-    after, v = reported_now(robot, token, "versions", "after")
-    failed = [] if status == 409 and "unsupported" in json.dumps(answer) else \
-        [f"the older build was asked a replacement: {status} {answer}"]
-    if any(p["serial"] == "OLD-BUILD" for p in after.get("parts", [])):
-        failed.append("the older build fitted the part it was not to be asked about")
-    failed += judge_counted_on(head_values(before), head_values(middle), 1)
-    return failed + judge_counted_on(head_values(middle), head_values(after), 2) + judge_chain(after, v)
+    after, after_view = reported_now(robot, token, "versions", "after")
+    return judge_versions(status, before, older, older_view, after, after_view, counted,
+                          audits(request_id))
 
 
 def run_promotion(robot: Robot, token: Credential, sw_instance_id: str | None) -> list[str]:
@@ -866,7 +881,8 @@ def main() -> int:
     global C1_ID
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--run", required=True, choices=RUNS + ["all", "reboot"])
-    parser.add_argument("--old-server", type=Path, help="versions: a robot-serve built before part replacements")
+    parser.add_argument("--old-server", type=Path,
+                        help="versions: the oldest robot-serve released, whose rows carry their chain's identity")
     parser.add_argument("--sw-instance-id", help="promotion: the fleet install the stack names")
     parser.add_argument("--phase", choices=["before", "after"], help="reboot: before or after the reboot")
     parser.add_argument("--server", type=Path, default=ROBOT_SERVER, help="reboot: the robot-serve to run")

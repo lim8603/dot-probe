@@ -191,6 +191,39 @@ class Verdicts(unittest.TestCase):
                                              7.0, head, 1))
         self.assertTrue(drill.judge_replaced(200, store_after, "brake", "B2", 7.0, head, 2))
 
+    def test_the_oldest_build_released_writes_and_counts_on_and_each_build_is_verified(self):
+        def built(seq, starts, serial, engagements):
+            head = {"seq": seq, "robot": {"server_starts": starts, "os_boots": 1.0},
+                    "parts": {"brake": {"serial": serial, "values": {"engagements": engagements}}}}
+            parts = [{"name": "brake", "serial": None, "retired_seq": 5},
+                     {"name": "brake", "serial": serial, "retired_seq": None}]
+            return {"head": head, "parts": parts, "problems": []}
+
+        def view(seq, chain="verified", reason=None):
+            return {"chain": chain, "mismatch_reason": reason, "reported": {"seq": seq}}
+
+        before = {"head": {"seq": 4, "robot": {"server_starts": 3.0, "os_boots": 1.0}}, "problems": []}
+        older = built(7, 5.0, "OLD-BUILD", 1.0)
+        after = built(9, 7.0, "OLD-BUILD", 3.0)
+
+        def judge(status=200, older_=older, older_view=view(7), after_=after, after_view=view(9),
+                  audit_rows=1):
+            return drill.judge_versions(status, before, older_, older_view, after_, after_view, 5.0,
+                                        audit_rows)
+
+        self.assertEqual(judge(), [])
+        # A build older than chain identities: its write refused, its rows refused.
+        self.assertTrue(judge(status=409))
+        self.assertTrue(judge(older_view=view(7, "mismatch", "identity_missing")))
+        self.assertTrue(judge(after_view=view(9, "mismatch", "identity_missing")))
+        self.assertTrue(judge(older_view=view(6)))
+        self.assertTrue(judge(audit_rows=0))
+        self.assertTrue(judge(audit_rows=2))
+        started_once = {**older["head"], "robot": {"server_starts": 4.0, "os_boots": 1.0}}
+        self.assertTrue(judge(older_={**older, "head": started_once}))
+        self.assertTrue(judge(older_=built(7, 5.0, "OLD-BUILD", 6.0)))
+        self.assertTrue(judge(after_=built(9, 8.0, "OLD-BUILD", 3.0)))
+
     def test_a_baseline_is_a_developers(self):
         s = {"head": {"kind": "baseline"}, "baseline_values": 6}
         self.assertEqual(drill.judge_baseline(200, 403, s, 1), [])
