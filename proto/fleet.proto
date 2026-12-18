@@ -57,10 +57,13 @@ service FleetService {
   rpc SoftwareUpdateSettled(SoftwareUpdateSettledRequest)
       returns (SoftwareUpdateSettledResponse);
 
-  // The fleet's copy of each robot's lifetime counters: the newest row of its
-  // report chain each robot sent (ADR-091). Solution reads it on a timer and
-  // checks the chain itself; the fleet judges nothing. Read-only, so not
-  // session-checked. Answered UNAVAILABLE while the fleet has no ledger to read
+  // The fleet's copy of each robot's lifetime counters: every row of its
+  // report chain the robot sent that Solution has not yet taken (ADR-091).
+  // Solution reads it on a timer, checks the chain itself and names in its next
+  // request the rows it kept, which the fleet then deletes; the fleet judges
+  // nothing. Not session-checked: a row deleted is one Solution already holds,
+  // and one named that the fleet does not hold is ignored. Answered UNAVAILABLE
+  // while the fleet has no ledger to read
   // (none configured, or not reached yet), and with no rows by a fleet that
   // keeps nothing (a development run without a ledger).
   rpc ListRobotCounters(ListRobotCountersRequest)
@@ -115,16 +118,33 @@ message ListRobotCountersRequest {
   // holds a row for. A robot the fleet holds nothing for is left out of the
   // answer. An id that is not a UUID refuses the call INVALID_ARGUMENT.
   repeated string robot_ids = 2;
+  // The rows the asker kept from an earlier answer: the fleet deletes each
+  // before it answers, so a row is held until it is taken. Any robot's, not
+  // only those asked for now; one the fleet does not hold is ignored. A robot
+  // id that is not a UUID refuses the call INVALID_ARGUMENT.
+  repeated RobotCountersTaken taken = 3;
 }
 
 message ListRobotCountersResponse {
   probe.common.MessageEnvelope envelope = 1;
+  // Every row not yet taken of the robots asked for, each robot's in the order
+  // the fleet received them, up to a limit for one answer.
   repeated RobotCountersRow rows = 2;
   // The controller each robot asked for is connected with now, as its
   // announce on this connection names it: what a restore is aimed at. A robot
   // the fleet does not hear, or that has not announced the boot it is on, is
   // left out. See ADR-091.
   repeated RobotCountersLink links = 3;
+  // More rows are held than one answer carries: ask again, naming the rows
+  // kept from this one.
+  bool more = 4;
+}
+
+// A row the asker kept, as the fleet listed it.
+message RobotCountersTaken {
+  string robot_id = 1;
+  uint64 seq = 2;
+  bytes hash = 3;
 }
 
 // The controller a robot is connected with now, by its announce.
@@ -148,7 +168,7 @@ message RobotCountersTarget {
   string host_id = 2;
 }
 
-// One robot's newest chain row, as the robot sent it.
+// One row of a robot's chain, as the robot sent it.
 message RobotCountersRow {
   string robot_id = 1;
   // The row's number in the robot's chain.
