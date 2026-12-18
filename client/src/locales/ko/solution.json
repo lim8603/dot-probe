@@ -618,7 +618,7 @@
           "newRequestHint": "앞 요청이 로봇에 닿았다면 두 번 기록됩니다.",
           "refusal": {
             "robot_counters_not_connected": "로봇과 연결되어 있지 않습니다.",
-            "robot_counters_unsupported": "이 로봇의 소프트웨어는 이 기록을 지원하지 않습니다.",
+            "robot_counters_unsupported": "이 로봇의 소프트웨어는 이 기록을 지원하지 않습니다. 먼저 소프트웨어를 업데이트하세요.",
             "robot_counters_failed": "로봇이 기록하지 못했습니다.",
             "robot_counters_no_fleet": "이 로봇을 가진 실행 중인 솔루션이 없습니다.",
             "robot_counters_answer_mismatch": "로봇이 다른 요청의 기록으로 답했습니다. 누적 기록을 다시 열어 확인하세요.",
@@ -627,8 +627,9 @@
             "robot_counters_copy_stale": "로봇은 복구했지만, 그사이 옛 제어기의 늦은 기록이 들어와 서버의 사본이 낡았습니다. 다시 보내도 같습니다. 누적 기록을 확인하세요.",
             "robot_counters_row_refused": "로봇은 기록했지만, 그 기록이 서버의 누적 기록에 이어지지 않았습니다. 다시 보내도 같습니다. 누적 기록을 확인하세요.",
             "robot_counters_request_outdated": "이전 방식으로 만든 요청이라 다시 보낼 수 없습니다. 새 요청으로 보내세요.",
-            "robot_counters_wrong_controller": "응답한 제어기는 이 복구의 대상이 아니어서 적용하지 않았습니다. 이 요청이 다른 제어기에 먼저 닿았는지는 아직 모릅니다. 다시 보내지 않으며, 복구는 새 요청으로 합니다.",
-            "robot_counters_restore_target_unsupported": "이 로봇의 소프트웨어는 제어기를 지정한 복구를 지원하지 않습니다. 먼저 소프트웨어를 업데이트하세요."
+            "robot_counters_wrong_controller": "응답한 제어기는 이 요청의 대상이 아니어서 적용하지 않았습니다. 이 요청이 다른 제어기에 먼저 닿았는지는 아직 모릅니다. 이 요청은 다시 보내지 않으니, 새 요청으로 보내세요.",
+            "robot_counters_restore_target_unsupported": "이 로봇의 소프트웨어는 제어기를 지정한 복구를 지원하지 않습니다. 먼저 소프트웨어를 업데이트하세요.",
+            "robot_counters_not_restorable": "지금 연결된 제어기는 복구를 기다리는 제어기가 아니어서 로봇에 보내지 않았습니다. 누적 기록을 다시 열어 확인하세요."
           }
         },
         "chain": {

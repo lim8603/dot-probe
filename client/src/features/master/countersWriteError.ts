@@ -28,7 +28,9 @@ export function countersWriteError(t: SolutionT, error: unknown): string {
 
 /**
  * Refusals that say for certain the robot was never asked, or refused the input: the write did not
- * happen, so the person may change it and send it as another write.
+ * happen, so the person may change it and send it as another write. A robot not heard
+ * (`robot_counters_not_connected`) is left out on purpose: the server asks it the same request again
+ * once it is heard, so that write stays held to its request.
  */
 const NOT_APPLIED_CONFLICTS = new Set([
   'robot_counters_unsupported',
@@ -36,6 +38,7 @@ const NOT_APPLIED_CONFLICTS = new Set([
   'robot_counters_no_copy',
   'robot_counters_no_first_row',
   'robot_counters_restore_target_unsupported',
+  'robot_counters_not_restorable',
 ]);
 
 /**
