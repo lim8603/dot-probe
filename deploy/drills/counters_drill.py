@@ -415,7 +415,8 @@ def judge_versions(status: int, before: dict, older: dict, older_view: dict, aft
                              older.get("head") or {}, audit_rows)]
     failed += [f"the older build: {f}" for f in
                judge_counted_on(head_values(before), head_values(older), 2) + judge_chain(older, older_view)]
-    return failed + judge_counted_on(head_values(older), head_values(after), 2) + judge_chain(after, after_view)
+    return failed + [f"this build again: {f}" for f in
+                     judge_counted_on(head_values(older), head_values(after), 2) + judge_chain(after, after_view)]
 
 
 def judge_baseline(status: int, denied_status: int, store_after: dict, audit_rows: int) -> list[str]:
