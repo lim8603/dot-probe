@@ -19,6 +19,18 @@ describe('alarmSentence', () => {
     }
   });
 
+  it('says the counters rows are from the last count that succeeded only when the fleet marks them stale', () => {
+    const counts = { robots: '7', most: '4321', at_cap: '3' };
+    const t = tOf('ko');
+    const stale = alarmSentence(t, 'fleet_counters_untaken', { ...counts, stale: 'true' }, 'server text');
+    expect(stale).toContain('마지막으로 성공한 집계');
+    for (const n of Object.values(counts)) expect(stale).toContain(n);
+    for (const fresh of ['false', undefined]) {
+      const params = fresh === undefined ? counts : { ...counts, stale: fresh };
+      expect(alarmSentence(t, 'fleet_counters_untaken', params, 'server text')).not.toContain('마지막으로 성공한 집계');
+    }
+  });
+
   it('words an alarm in the viewer’s language from its code and values', () => {
     expect(alarmSentence(tOf('ko'), 'off_graph', offGraph, 'server text')).toContain('경로망에서 3.2 m');
     expect(alarmSentence(tOf('en'), 'off_graph', offGraph, 'server text')).toContain('3.2 m off the route network');

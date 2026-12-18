@@ -154,10 +154,20 @@ const NONZERO_VARIANTS: Readonly<Record<string, string>> = {
   fleet_stop_waiting: 'held',
 };
 
+/**
+ * Codes with a worded variant for when a flag is `"true"`, named after that flag's key. The fleet
+ * sends the flag on every raise, `"false"` included, which keeps the code's own sentence.
+ */
+const FLAG_VARIANTS: Readonly<Record<string, string>> = {
+  fleet_counters_untaken: 'stale',
+};
+
 /** The worded variant `params` pick for `code`, as an i18next context. */
 function variantOf(code: string, params: Params): string | undefined {
   const count = NONZERO_VARIANTS[code];
   if (count) return Number(params?.[count]) > 0 ? count : undefined;
+  const flag = FLAG_VARIANTS[code];
+  if (flag) return params?.[flag] === 'true' ? flag : undefined;
   return params?.[VARIANT_KEYS[code] ?? 'variant'];
 }
 
@@ -167,9 +177,9 @@ function variantOf(code: string, params: Params): string | undefined {
  * here reads as the robot wrote it.
  *
  * `params.variant`, or the value `VARIANT_KEYS` names for the code, or a count `NONZERO_VARIANTS`
- * names being above zero, picks a worded variant of one code as an i18next context
- * (`order_payload_held_restart_suspect`); a variant without words reads
- * as the code's own sentence. Words that would leave a slot unfilled (an empty value counts as
+ * names being above zero, or a flag `FLAG_VARIANTS` names being `"true"`, picks a worded variant of
+ * one code as an i18next context (`order_payload_held_restart_suspect`); a variant without words
+ * reads as the code's own sentence. Words that would leave a slot unfilled (an empty value counts as
  * none), or put a percent sign after a value that is not a number, give way to `fallback`.
  * `robotName` gives the names of the robots the values name by id.
  */

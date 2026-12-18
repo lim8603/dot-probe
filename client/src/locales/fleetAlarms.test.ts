@@ -16,19 +16,23 @@ import zhFleet from './zh/fleet.json';
  * The sources are read as text: the `*_CODE` constants of every source, the sinks' one included and
  * however rustfmt wraps them, and the codes of the history sinks named in `HistorySink::code`. A code
  * added in either form fails here until it is worded, rather than reaching the operator as its bare
- * name. A code spelled anywhere else is not seen. A sink source whose `code` cannot be found throws
- * rather than reading no codes or the rest of the file. `managed.rs` is left out on purpose: its one
- * code names why a managed operation was refused, not an alarm.
+ * name. A code spelled anywhere else is not seen. A sink code is read from a one-line arm
+ * (`=> "…"`) or a block arm (`=> { "…" }`). `code` is looked for only inside `impl HistorySink`, up
+ * to its closing brace; a sink source where it cannot be found throws rather than reading no codes,
+ * another impl's or the rest of the file. `managed.rs` is left out on purpose: its one code names why
+ * a managed operation was refused, not an alarm.
  */
 function alarmCodes(sinks: string, ...sources: string[]): string[] {
   const constants = [sinks, ...sources].flatMap((s) =>
     [...s.matchAll(/const\s+[A-Z0-9_]+_CODE\s*:\s*&str\s*=\s*"([a-z0-9_]+)"/g)].map((m) => m[1]),
   );
   const impl = sinks.indexOf('impl HistorySink {');
-  const start = impl < 0 ? -1 : sinks.indexOf('pub fn code(self)', impl);
-  const end = start < 0 ? -1 : sinks.indexOf('\n    }\n', start);
-  if (end < 0) throw new Error('HistorySink::code not found in the sink source');
-  const sinkCodes = [...sinks.slice(start, end).matchAll(/=> "([a-z0-9_]+)"/g)].map((m) => m[1]);
+  const implEnd = impl < 0 ? -1 : sinks.indexOf('\n}\n', impl);
+  const start = implEnd < 0 ? -1 : sinks.indexOf('pub fn code(self)', impl);
+  const end = start < 0 || start > implEnd ? -1 : sinks.indexOf('\n    }\n', start);
+  if (end < 0 || end > implEnd) throw new Error('HistorySink::code not found in the sink source');
+  const arms = sinks.slice(start, end).matchAll(/=>\s*(?:\{\s*)?"([a-z0-9_]+)"/g);
+  const sinkCodes = [...arms].map((m) => m[1]);
   if (sinkCodes.length === 0) throw new Error('HistorySink::code names no codes');
   return [...new Set([...constants, ...sinkCodes])];
 }
@@ -76,8 +80,39 @@ describe('fleet alarm code reading', () => {
     expect(alarmCodes(sinks, wrapped).sort()).toEqual(['fleet_a', 'fleet_sink_foo', 'fleet_wrapped']);
   });
 
+  it('reads a sink code returned from a block arm beside one-line arms', () => {
+    const sinks = sink('            Self::A => "fleet_a",\n            Self::B => {\n                "fleet_b"\n            }\n');
+    expect(alarmCodes(sinks).sort()).toEqual(['fleet_a', 'fleet_b']);
+  });
+
   it('fails rather than reading on when the sink codes cannot be found', () => {
     expect(() => alarmCodes('pub fn code(self) -> &str { "fleet_a" }')).toThrow();
     expect(() => alarmCodes('struct Nothing;')).toThrow();
+  });
+
+  it('reads `code` only inside `impl HistorySink`, not from another impl after it', () => {
+    const elsewhere =
+      'impl HistorySink {\n    fn message(self) -> &\'static str {\n        "x"\n    }\n}\n\n' +
+      'impl Other {\n    pub fn code(self) -> &\'static str {\n        match self {\n' +
+      '            Self::A => "fleet_other",\n        }\n    }\n}\n';
+    expect(() => alarmCodes(elsewhere)).toThrow();
+  });
+});
+
+describe('fleet alarm variants', () => {
+  // A count that failed keeps the last counts that succeeded, and the alarm cannot clear until one
+  // succeeds again: the stale variant says so beside every count.
+  it('words the counters alarm from a failed count as such, with every count', () => {
+    const counts = { robots: '7', most: '4321', at_cap: '3' };
+    const stale = { ko: '마지막으로 성공한 집계', en: 'last count that succeeded', zh: '最后一次成功的统计' } as const;
+    for (const [lng, fleet] of [
+      ['ko', koFleet],
+      ['en', enFleet],
+      ['zh', zhFleet],
+    ] as const) {
+      const text = (fleet.alarm.message as Record<string, string>).fleet_counters_untaken_stale;
+      expect(text, lng).toContain(stale[lng]);
+      for (const key of Object.keys(counts)) expect(text, lng).toContain(`{{${key}}}`);
+    }
   });
 });
