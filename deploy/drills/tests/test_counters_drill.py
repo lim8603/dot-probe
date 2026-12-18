@@ -173,6 +173,15 @@ class Verdicts(unittest.TestCase):
         self.assertTrue(drill.judge_refused(500, "boom", "x"))
         self.assertTrue(drill.judge_refused(409, "", "x"))
 
+    def test_the_solution_is_read_once_it_holds_the_row_and_has_filled_below_it(self):
+        settled = drill.settled_at(27)
+        self.assertFalse(settled({"chain": "verified", "reported": {"seq": 26}}), "not yet the row")
+        self.assertFalse(settled({"chain": "unverified", "reported": {"seq": 27}}),
+                         "the row in, the gap below it not yet filled")
+        self.assertTrue(settled({"chain": "verified", "reported": {"seq": 27}}))
+        self.assertTrue(settled({"chain": "mismatch", "reported": {"seq": 27}}),
+                        "a mismatch is the Solution's word, for the judge")
+
     def test_the_chain_is_judged_by_the_store_and_the_solution(self):
         s = {"head": {"seq": 4}, "problems": []}
         self.assertEqual(drill.judge_chain(s, {"chain": "verified", "reported": {"seq": 4}}), [])
