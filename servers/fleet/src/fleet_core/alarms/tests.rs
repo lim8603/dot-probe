@@ -650,7 +650,7 @@ fn a_fleet_condition_stands_and_a_fleet_fact_is_only_noted() {
 /// `fleet_counters_untaken` with the counts, and it clears once none does.
 #[test]
 fn untaken_counters_rows_raise_and_clear_their_alarm() {
-    use crate::robot_counters::CountersBacklog;
+    use crate::fleet_core::CountersBacklog;
     let mut core = core_with_world();
     core.judge_counters_backlog(CountersBacklog::default());
     assert!(core.active_alarms().next().is_none(), "nothing piled up");

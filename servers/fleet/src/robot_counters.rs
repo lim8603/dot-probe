@@ -53,16 +53,7 @@ pub struct KeptCounters {
     pub received_at: chrono::DateTime<chrono::Utc>,
 }
 
-/// How many untaken rows robots hold, as far as the alarm is concerned.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct CountersBacklog {
-    /// Robots holding [`ALARM_AT`] untaken rows or more.
-    pub robots: usize,
-    /// The most untaken rows one robot holds, when any is at [`ALARM_AT`].
-    pub most: usize,
-    /// Robots at [`ROW_CAP`], whose oldest rows are being dropped.
-    pub at_cap: usize,
-}
+pub use crate::fleet_core::CountersBacklog;
 
 /// Keeps every row `rows` brings in the ledger `ledger` holds, from the moment
 /// it holds one, and publishes the untaken rows' count on `backlog`.

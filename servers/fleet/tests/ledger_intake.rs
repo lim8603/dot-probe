@@ -1287,8 +1287,12 @@ async fn the_fleet_service_lists_the_counters_the_ledger_keeps() {
     let Some((_, pool)) = ledger().await else {
         return;
     };
-    let ledger = Ledger::from_pool(pool);
-    let (one, two, silent) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    let ledger = Ledger::from_pool(pool.clone());
+    // An answer is one page in robot id order, and other tests fill the shared
+    // ledger with thousands of rows: ids with the high half zero sort first, so
+    // both robots are on the first page whatever else is held.
+    let first_page = || Uuid::from_u128(Uuid::new_v4().as_u128() >> 64);
+    let (one, two, silent) = (first_page(), first_page(), Uuid::new_v4());
     for (robot, seq) in [(one, 3_u64), (two, 9)] {
         ledger
             .record_robot_counters(&RobotCounters {
@@ -1347,6 +1351,11 @@ async fn the_fleet_service_lists_the_counters_the_ledger_keeps() {
             "no ids lists every robot"
         );
     }
+    sqlx::query("DELETE FROM ledger.robot_counter_rows WHERE robot_id = ANY($1)")
+        .bind(vec![one, two])
+        .execute(&pool)
+        .await
+        .unwrap();
 }
 
 /// Every row a robot reported between two of the Solution's reads is listed,

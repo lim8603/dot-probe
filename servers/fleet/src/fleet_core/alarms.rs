@@ -302,7 +302,7 @@ impl FleetCore {
     /// Raises [`COUNTERS_UNTAKEN_CODE`] while any robot holds counters rows the
     /// Solution has not taken in the thousands, and clears it once none does.
     /// The tick is its one owner, as with [`Self::judge_ledger`].
-    pub fn judge_counters_backlog(&mut self, backlog: crate::robot_counters::CountersBacklog) {
+    pub fn judge_counters_backlog(&mut self, backlog: crate::fleet_core::CountersBacklog) {
         let now_ms = self.clock.sim_time_ms();
         let transition = if backlog.robots > 0 {
             self.alarms.raise(

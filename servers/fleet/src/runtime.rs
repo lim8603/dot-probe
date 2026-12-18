@@ -890,8 +890,8 @@ pub struct FleetRuntime {
     /// Taken once by whoever keeps the fleet's copy of the counters.
     counters_rx: Option<mpsc::Receiver<probe_fleet_interface::RobotCounters>>,
     /// Written by whoever keeps the counters, read by the tick for the alarm.
-    counters_backlog_tx: Option<watch::Sender<crate::robot_counters::CountersBacklog>>,
-    counters_backlog_rx: watch::Receiver<crate::robot_counters::CountersBacklog>,
+    counters_backlog_tx: Option<watch::Sender<crate::fleet_core::CountersBacklog>>,
+    counters_backlog_rx: watch::Receiver<crate::fleet_core::CountersBacklog>,
     link_drops_tx: mpsc::Sender<crate::link_drops::LinkDrop>,
     /// Taken once by whoever keeps the link drops for the dead-spot map.
     link_drops_rx: Option<mpsc::Receiver<crate::link_drops::LinkDrop>>,
@@ -1444,7 +1444,7 @@ impl FleetRuntime {
         let (estop_tx, _) = broadcast::channel(SAFETY_BUFFER);
         let (counters_tx, counters_rx) = mpsc::channel(COUNTERS_BUFFER);
         let (counters_backlog_tx, counters_backlog_rx) =
-            watch::channel(crate::robot_counters::CountersBacklog::default());
+            watch::channel(crate::fleet_core::CountersBacklog::default());
         let (link_drops_tx, link_drops_rx) = mpsc::channel(LINK_DROPS_BUFFER);
         let estop_latch = Arc::new(EstopLatch::default());
         let fast_path = tokio::spawn(fast_path_loop(safety_rx, Arc::clone(&safety_log)));
@@ -3520,7 +3520,7 @@ impl FleetRuntime {
     /// taken once; the tick reads it for the `fleet_counters_untaken` alarm.
     pub fn take_counters_backlog_tx(
         &mut self,
-    ) -> Option<watch::Sender<crate::robot_counters::CountersBacklog>> {
+    ) -> Option<watch::Sender<crate::fleet_core::CountersBacklog>> {
         self.counters_backlog_tx.take()
     }
 
