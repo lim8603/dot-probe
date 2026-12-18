@@ -1444,11 +1444,34 @@ impl SafetyInputs {
     /// The alarms the safety loop and the control loop have standing as of their
     /// last cycles, read without taking them: a state frame carries them however
     /// many frames go out before the standing alarms come round through the bridge.
-    /// Wait-free.
+    ///
+    /// What the robot's work has reported stands here from the moment it is
+    /// reported, not from the safety loop's next cycle: a work that fails reports
+    /// and ends in the same control tick, and the frame saying it ended, and the
+    /// admission of the next work, must not read the robot as idle with nothing
+    /// standing. Those codes show here without the safety loop's debounce, the
+    /// side that holds work back sooner. Wait-free.
     pub fn standing_now(&self) -> ActiveAlarms {
         let mut alarms = self.safety_standing.load();
         alarms.union(&self.control_standing.load());
+        self.raise_reported_work(&mut alarms);
         alarms
+    }
+
+    /// Raises what the robot's work has reported and nothing a person has cleared
+    /// or the work has taken back: the alarms its paths keep standing, its faults,
+    /// its entry-node reports, a failed transfer and a failed store. It only
+    /// reads, so [`Self::standing_now`] and the safety loop raise the same.
+    fn raise_reported_work(&self, raw: &mut ActiveAlarms) {
+        self.raise_transfer_fault(raw);
+        self.raise_work_flags(raw);
+        self.raise_work_faults(raw);
+        for slot in 0..ENTRY_SLOTS {
+            if self.entry_report_standing(slot).is_some() {
+                raw.raise(entry_code(slot));
+            }
+        }
+        self.raise_data_store(raw);
     }
 
     /// Reports `fault`: its alarm stands until a person resets after the report,
@@ -1694,23 +1717,27 @@ impl SafetyInputs {
     /// Raises each entry-node alarm whose latest report neither a reset covers nor
     /// the robot has settled, and once any report it has not yet raised.
     fn raise_entry_reports(&self, raw: &mut ActiveAlarms) {
+        for slot in 0..ENTRY_SLOTS {
+            if let Some(reported) = self.entry_report_standing(slot) {
+                raw.raise(entry_code(slot));
+                self.entry_shown[slot].store(reported, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+    }
+
+    /// The latest report of entry-node alarm `slot` while it stands: no reset
+    /// covers it, and the robot has not settled it or the safety loop has not yet
+    /// raised it. Reads only.
+    fn entry_report_standing(&self, slot: usize) -> Option<u64> {
         let covered = self
             .work_cleared_through
             .load(std::sync::atomic::Ordering::Acquire);
         let settled = self
             .stage_settled_through
             .load(std::sync::atomic::Ordering::Acquire);
-        for (slot, reported) in self.entry_reports.iter().enumerate() {
-            let reported = reported.load(std::sync::atomic::Ordering::Acquire);
-            if reported <= covered {
-                continue;
-            }
-            let shown = &self.entry_shown[slot];
-            if reported > settled || reported > shown.load(std::sync::atomic::Ordering::Relaxed) {
-                raw.raise(entry_code(slot));
-                shown.store(reported, std::sync::atomic::Ordering::Relaxed);
-            }
-        }
+        let reported = self.entry_reports[slot].load(std::sync::atomic::Ordering::Acquire);
+        let shown = self.entry_shown[slot].load(std::sync::atomic::Ordering::Relaxed);
+        (reported > covered && (reported > settled || reported > shown)).then_some(reported)
     }
 
     /// Raises `ROBOT_DATA_STORE_FAILED` while one of the robot's stores has failed.
@@ -4322,6 +4349,63 @@ mod tests {
                 codes::STEER_CHECK_FAILED,
                 codes::PIO_HALTED_IN_DOOR,
             ]
+        );
+    }
+
+    /// What the robot's work reports stands in the alarms a state frame and the
+    /// next work's admission read from the moment it is reported, not a safety
+    /// cycle later: the work may end, and its frame go out, before that cycle.
+    #[test]
+    fn what_the_work_reports_stands_before_the_safety_loop_runs_again() {
+        let (inputs, _feeds) = SafetyInputs::new(1.0);
+        inputs.clear_estop();
+        assert!(inputs.standing_now().is_empty());
+
+        inputs.report_work_fault(WorkFault::ChargeContactorNotOpen);
+        inputs.report_work_fault(WorkFault::SteerCheckFailed);
+        inputs.report_stage_timeout(PioRun::Receive, 2);
+        inputs.report_payload_absent();
+        inputs.set_contactor_open_unconfirmed(true);
+        inputs.set_data_store_failed(DataStore::DockMarker, true);
+        inputs.store_pio_link(Some(PioLink::Connected));
+        inputs.set_transferring(true);
+        assert!(
+            !inputs.standing_now().contains(codes::PIO_TRANSFER_FAULT),
+            "a payload moving on a connected link is no fault"
+        );
+        inputs.report_transfer_fault();
+        let standing = inputs.standing_now();
+        for code in [
+            codes::CONTACTOR_AUX_FEEDBACK_MISMATCH,
+            codes::STEER_CHECK_FAILED,
+            entry_code(run_slot(PioRun::Receive) * PIO_STAGES + 2),
+            codes::PAYLOAD_ABSENT_AT_PORT,
+            codes::CONTACTOR_OPEN_UNCONFIRMED,
+            codes::ROBOT_DATA_STORE_FAILED,
+            codes::PIO_TRANSFER_FAULT,
+        ] {
+            assert!(
+                standing.contains(code),
+                "{code:?} not standing: {standing:?}"
+            );
+        }
+
+        inputs.settle_at_entry_node();
+        assert!(
+            inputs
+                .standing_now()
+                .contains(codes::PAYLOAD_ABSENT_AT_PORT),
+            "one the robot settled stands until the safety loop has raised it once"
+        );
+
+        inputs.set_transferring(false);
+        inputs.set_contactor_open_unconfirmed(false);
+        inputs.set_data_store_failed(DataStore::DockMarker, false);
+        inputs.clear_estop();
+        assert!(
+            inputs.standing_now().is_empty(),
+            "a reset and the work's own word take them down as the safety loop would: {:?}",
+            inputs.standing_now()
         );
     }
 

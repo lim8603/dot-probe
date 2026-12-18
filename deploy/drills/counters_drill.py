@@ -384,22 +384,37 @@ def judge_refused(status: int, answer: object, what: str) -> list[str]:
     return []
 
 
-def judge_replaced(status: int, store_after: dict, part: str, serial: str, counted_before: float,
-                   next_head: dict, audit_rows: int) -> list[str]:
-    """A part replacement: done, the old part retired and the new one fitted in the
-    robot's store, the next report counting the new one from zero, audited once."""
-    failed = [] if status == 200 else [f"the replacement answered {status}"]
-    fitted = [p for p in store_after.get("parts", []) if p["name"] == part]
+def judge_part_kept(store_: dict, part: str, serial: str) -> list[str]:
+    """`part` of `serial` is the one fitted in the robot's store and the part it
+    replaced is still there, retired."""
+    failed = []
+    fitted = [p for p in store_.get("parts", []) if p["name"] == part]
     if not any(p["serial"] == serial and p["retired_seq"] is None for p in fitted):
         failed.append(f"no {part} of serial {serial} fitted in the robot's store: {fitted}")
     if not any(p["retired_seq"] is not None for p in fitted):
         failed.append(f"no {part} retired in the robot's store: {fitted}")
+    return failed
+
+
+def judge_replaced(status: int, store_after: dict, part: str, serial: str, counted_before: float,
+                   next_head: dict, audit_rows: int, starts: int) -> list[str]:
+    """A part replacement: done, the old part retired and the new one fitted in the
+    robot's store, the next report counting the new one from zero, audited once.
+
+    The drill's robot releases its brakes and engages them again once in each start
+    and drives nothing, so a brake fitted `starts` starts ago counts at least one
+    engagement and at most `starts`, whatever the old one had counted
+    (`counted_before`, kept for the message).
+    """
+    failed = [] if status == 200 else [f"the replacement answered {status}"]
+    failed += judge_part_kept(store_after, part, serial)
     reported = (next_head.get("parts") or {}).get(part, {})
     if reported.get("serial") != serial:
         failed.append(f"the next report names {part} {reported.get('serial')}, not {serial}")
     counted = sum(reported.get("values", {}).values())
-    if counted >= counted_before > 0:
-        failed.append(f"the new {part} counts {counted}, not from zero (the old one had {counted_before})")
+    if not 0 < counted <= starts:
+        failed.append(f"the new {part} counts {counted}, not from zero by {starts} start(s) "
+                      f"(the old one had {counted_before})")
     if audit_rows != 1:
         failed.append(f"{audit_rows} audit rows for the replacement, not 1")
     return failed
@@ -409,14 +424,30 @@ def judge_versions(status: int, before: dict, older: dict, older_view: dict, aft
                    after_view: dict, counted_before: float, audit_rows: int) -> list[str]:
     """The oldest build released on the same data folder, then this one again: the
     older build carries out a part replacement, the counts go on across both
-    builds (each started twice), and the Solution holds each one's newest row."""
+    builds (each started twice), and the Solution holds each one's newest row.
+    This build again still has the part the older build fitted, the one it
+    replaced still retired, and the part's count gone up with its starts.
+
+    The older build was started once after the replacement; this build twice.
+    """
     failed = [f"the older build: {f}" for f in
               judge_replaced(status, older, "brake", "OLD-BUILD", counted_before,
-                             older.get("head") or {}, audit_rows)]
+                             older.get("head") or {}, audit_rows, 1)]
     failed += [f"the older build: {f}" for f in
                judge_counted_on(head_values(before), head_values(older), 2) + judge_chain(older, older_view)]
-    return failed + [f"this build again: {f}" for f in
-                     judge_counted_on(head_values(older), head_values(after), 2) + judge_chain(after, after_view)]
+    failed += [f"this build again: {f}" for f in
+               judge_counted_on(head_values(older), head_values(after), 2) + judge_chain(after, after_view)]
+    failed += [f"this build again: {f}" for f in judge_part_kept(after, "brake", "OLD-BUILD")]
+    kept = (after.get("head") or {}).get("parts", {}).get("brake") or {}
+    if kept.get("serial") != "OLD-BUILD":
+        failed.append(f"this build again: its newest row names brake {kept.get('serial')}, not OLD-BUILD")
+    engaged_before = sum(((older.get("head") or {}).get("parts", {}).get("brake") or {})
+                         .get("values", {}).values())
+    engaged = sum(kept.get("values", {}).values())
+    if engaged <= engaged_before:
+        failed.append(f"this build again: the brake's engagements {engaged_before} -> {engaged}, "
+                      "not counted on with its starts")
+    return failed
 
 
 def judge_baseline(status: int, denied_status: int, store_after: dict, audit_rows: int) -> list[str]:
@@ -508,7 +539,8 @@ def judge_wrong_controller(retry: tuple[int, object], before: dict, after: dict,
                            request_id: str) -> list[str]:
     """A restore sent again to a controller it is not meant for: refused as for
     another controller, and the controller's store holds no command of it and no
-    restored row."""
+    restored row, set no report aside, has no chain problem and no counter that
+    went down or started again."""
     status, answer = retry
     code = answer.get("reason_code") if isinstance(answer, dict) else None
     failed = [] if (status, code) == (409, WRONG_CONTROLLER) else \
@@ -518,6 +550,40 @@ def judge_wrong_controller(retry: tuple[int, object], before: dict, after: dict,
     restored = [r["seq"] for r in after.get("chain", []) if r["kind"] == "restored"]
     if restored != [r["seq"] for r in before.get("chain", []) if r["kind"] == "restored"]:
         failed.append(f"the controller's chain took restored rows {restored}")
+    if after.get("set_aside", []) != before.get("set_aside", []):
+        failed.append("the controller set reports aside")
+    failed += [f"the controller's chain: {p}" for p in after.get("problems", [])]
+    # No start between the two reads: its own commits only add time and the like.
+    failed += [f"the controller's counters: {f}"
+               for f in judge_counted_on(head_values(before), head_values(after), 0)]
+    return failed
+
+
+def judge_controller_identity(y_head: dict | None, name: str | None = None, z_head: dict | None = None,
+                              host_given: str | None = None) -> list[str]:
+    """The identity a controller of the controllers run writes into its rows. Y's
+    own head is read on its own (no `name`): a chain of its own and the host value
+    it was given. Another controller's head: an empty one starts a chain of its
+    own, a copy of Y's disk goes on in Y's chain; its host value is the one it was
+    given, or empty when `host_given` is NO_HOST (the value reads as none)."""
+    y_head = y_head or {}
+    if name is None:
+        failed = [] if y_head.get("chain_id") else ["controller y wrote no chain identity"]
+        if y_head.get("host_id") != Y_HOST:
+            failed.append(f"controller y wrote host {y_head.get('host_id')!r}, not {Y_HOST}")
+        return failed
+    if z_head is None:
+        return ["the controller wrote no row"]
+    failed = []
+    chain_id = z_head.get("chain_id")
+    if not chain_id:
+        failed.append("the controller wrote no chain identity")
+    elif (name == "empty") == (chain_id == y_head.get("chain_id")):
+        failed.append(f"the controller is of chain {chain_id!r}, controller y's is "
+                      f"{y_head.get('chain_id')!r}: expected {'another' if name == 'empty' else 'the same'}")
+    expect = "" if host_given == NO_HOST else host_given
+    if z_head.get("host_id") != expect:
+        failed.append(f"the controller wrote host {z_head.get('host_id')!r}, not {expect!r}")
     return failed
 
 
@@ -668,8 +734,9 @@ def run_replace(robot: Robot, token: Credential, admin: Credential) -> list[str]
     # The next start's release test engages the new brake: it counts from zero.
     after, v = reported_now(robot, token, "replace", "after")
     (SCRATCH / "replace" / "request_id").write_text(request_id, encoding="utf-8")
+    # One start since the replacement: the one reported_now made.
     return judge_replaced(status, after, "brake", "BRAKE-2", counted, after.get("head") or {},
-                          audits(request_id)) + judge_chain(after, v)
+                          audits(request_id), 1) + judge_chain(after, v)
 
 
 def run_baseline(robot: Robot, token: Credential, admin: Credential, developer: Credential) -> list[str]:
@@ -777,6 +844,7 @@ def run_controllers(robot: Robot, token: Credential, admin: Credential) -> list[
     y.start(fresh=True)
     time.sleep(COMMITTED_S)
     y.stop()
+    y_head = store(y.data).get("head")
     y_disk = SCRATCH / "data-y-disk"
     shutil.rmtree(y_disk, ignore_errors=True)
     shutil.copytree(y.data, y_disk)
@@ -791,7 +859,7 @@ def run_controllers(robot: Robot, token: Credential, admin: Credential) -> list[
     finally:
         y.kill()
     keep(run, "lost", {"status": lost[0], "answer": lost[1], "request_id": request_id})
-    failed = judge_answer_lost(waiting, *lost)
+    failed = judge_answer_lost(waiting, *lost) + judge_controller_identity(y_head)
     after_y = [
         ("empty", SCRATCH / "data-z", Z_HOST),
         ("disk-copy", SCRATCH / "data-z-copy", OTHER_HOST),
@@ -802,8 +870,18 @@ def run_controllers(robot: Robot, token: Credential, admin: Credential) -> list[
         if name != "empty":
             shutil.copytree(y_disk, data)
         z = Robot(data, robot.server, SCRATCH / run / name, host_id=host)
-        z.on_link()
-        before = store(z.data)
+        if name == "empty":
+            z.on_link()
+            before = store(z.data)
+        else:
+            # The copied disk already holds a store: read it once the controller has
+            # committed a row of its own past the copied head.
+            copied_head = head_seq(store(z.data))
+            before = started(z)
+            if head_seq(before) <= copied_head:
+                failed.append(f"{name}: the controller committed no row of its own past row {copied_head}")
+        failed += [f"{name}: {f}" for f in
+                   judge_controller_identity(y_head, name, before.get("head"), host)]
         retry = call("POST", f"/robot-instances/{C1_ID}/counters/restore", admin,
                      {"request_id": request_id})
         after = store(z.data)

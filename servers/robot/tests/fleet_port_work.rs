@@ -1270,8 +1270,9 @@ fn a_robot_checking_its_charge_contactor_drives_out_once_it_reads_open() {
 }
 
 /// A charge contactor whose auxiliary contact hangs fails the check after the
-/// charge: the charge is done, and its alarm comes and stands with the robot on the
-/// charger.
+/// charge: the charge is done, its alarm is up by the time the fleet hears so, and
+/// it stands with the robot on the charger. A frame that told the fleet the robot
+/// was idle with no alarm would let it take the next drive.
 #[test]
 fn a_charge_contactor_whose_aux_contact_hangs_keeps_the_robot_on_the_charger() {
     let mut linked = Linked::start("charge-hang", &checking_model("charge_aux_hangs = true"));
@@ -1282,6 +1283,7 @@ fn a_charge_contactor_whose_aux_contact_hangs_keeps_the_robot_on_the_charger() {
     };
     let charge = linked.work("charge", charge_step());
     let ended = linked.done(charge);
+    assert!(has(&ended), "up with the charge's end: {:?}", ended.alarms);
     assert_eq!(
         after_charge(&ended),
         (
@@ -1340,7 +1342,8 @@ after_charge = [\"steer\"]
 
 /// A simulated double-steer robot whose model fails its rear wheel turns that
 /// wheel the wrong way checking its steering after a charge: the check fails,
-/// and the robot stays on the charger.
+/// its alarm is up by the time the fleet hears the charge is done, and the robot
+/// stays on the charger.
 #[test]
 fn a_robot_whose_model_reverses_a_steering_wheel_fails_its_check_on_the_charger() {
     let model = format!(
@@ -1374,6 +1377,11 @@ after_charge = [\"steer\"]
             CheckStepState::Failed,
             Some("STEER_CHECK_FAILED")
         )
+    );
+    assert!(
+        ended.alarms.iter().any(|a| a.code == "STEER_CHECK_FAILED"),
+        "up with the charge's end: {:?}",
+        ended.alarms
     );
     assert!(ended.x > 0.3, "on the charger: {}", ended.x);
     std::thread::sleep(Duration::from_secs(2));
