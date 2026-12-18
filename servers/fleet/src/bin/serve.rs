@@ -1073,15 +1073,18 @@ fn spawn_retention_sweep(intake: &Intake, host: &QueuedHost) {
 /// chain and sends its newest row again to whichever fleet it connects to. See
 /// ADR-091.
 fn spawn_counters_copy(intake: &Intake, runtime: &mut FleetRuntime) {
-    let Some(rows) = runtime.take_counters_rx() else {
+    let (Some(rows), Some(backlog)) = (
+        runtime.take_counters_rx(),
+        runtime.take_counters_backlog_tx(),
+    ) else {
         return;
     };
     match intake {
         Intake::Ledger(ledger) => {
-            robot_counters::spawn(watch::channel(Some(ledger.clone())).1, rows);
+            robot_counters::spawn(watch::channel(Some(ledger.clone())).1, rows, backlog);
         }
         Intake::Connecting(opened) => {
-            robot_counters::spawn(opened.clone(), rows);
+            robot_counters::spawn(opened.clone(), rows, backlog);
         }
         Intake::Volatile | Intake::Unavailable => drop(rows),
     }

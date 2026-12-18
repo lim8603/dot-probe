@@ -120,7 +120,7 @@ async fn migrations_create_the_ledger_tables() {
             "order_events",
             "orders",
             "pruned_through",
-            "robot_counters",
+            "robot_counter_rows",
             "robot_payload"
         ]
     );

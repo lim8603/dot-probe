@@ -4,11 +4,11 @@
 use super::{
     Alarm, AlarmCode, AlarmGrade, AlarmOrigin, AlarmRecovery, AlarmTransition,
     BREAKER_TRIPPED_CODE, BTreeMap, CAPABILITY_MISSING_CODE, CLOCK_OFF_CODE, COMMS_LOST_CODE,
-    CONTRACT_UNSUPPORTED_CODE, ClockLevel, ESTOP_LATCH_NOT_SAVED_CODE, ESTOP_LATCH_UNREAD_CODE,
-    FleetCore, HashMap, HashSet, HistorySink, LEDGER_STALLED_CODE, MISMATCH_CODE,
-    PAYLOAD_MISMATCH_CODE, PayloadJudgement, ProbeEvent, Readiness, ReportedAlarm, RobotInput,
-    SYSTEM_RESET_CODE, SYSTEM_RESET_REFUSED_CODE, UTC_OFFSET_MISMATCH_CODE, Unready, Uuid,
-    WireAlarmCategory, WireAlarmGrade, WireAlarmRecovery, alarm_params, order_alarm,
+    CONTRACT_UNSUPPORTED_CODE, COUNTERS_UNTAKEN_CODE, ClockLevel, ESTOP_LATCH_NOT_SAVED_CODE,
+    ESTOP_LATCH_UNREAD_CODE, FleetCore, HashMap, HashSet, HistorySink, LEDGER_STALLED_CODE,
+    MISMATCH_CODE, PAYLOAD_MISMATCH_CODE, PayloadJudgement, ProbeEvent, Readiness, ReportedAlarm,
+    RobotInput, SYSTEM_RESET_CODE, SYSTEM_RESET_REFUSED_CODE, UTC_OFFSET_MISMATCH_CODE, Unready,
+    Uuid, WireAlarmCategory, WireAlarmGrade, WireAlarmRecovery, alarm_params, order_alarm,
 };
 
 /// How many system resets, refused and taken, the fleet remembers having noted,
@@ -296,6 +296,39 @@ impl FleetCore {
             if let Some(t) = transition {
                 self.emit_alarm_transition(t);
             }
+        }
+    }
+
+    /// Raises [`COUNTERS_UNTAKEN_CODE`] while any robot holds counters rows the
+    /// Solution has not taken in the thousands, and clears it once none does.
+    /// The tick is its one owner, as with [`Self::judge_ledger`].
+    pub fn judge_counters_backlog(&mut self, backlog: crate::robot_counters::CountersBacklog) {
+        let now_ms = self.clock.sim_time_ms();
+        let transition = if backlog.robots > 0 {
+            self.alarms.raise(
+                Alarm::new(
+                    COUNTERS_UNTAKEN_CODE,
+                    AlarmGrade::Warning,
+                    "robots' counters rows are piling up in the fleet database — the Solution is \
+                     not reading them; past the cap the oldest rows are deleted. It clears once \
+                     the rows are taken",
+                    "fleet",
+                    now_ms,
+                )
+                .with_recovery(AlarmRecovery::Auto)
+                .with_origin(AlarmOrigin::Control)
+                .with_params(alarm_params([
+                    ("robots", backlog.robots.to_string()),
+                    ("most", backlog.most.to_string()),
+                    ("at_cap", backlog.at_cap.to_string()),
+                ])),
+            )
+        } else {
+            self.alarms
+                .clear(&AlarmCode::new(COUNTERS_UNTAKEN_CODE), "fleet", now_ms)
+        };
+        if let Some(t) = transition {
+            self.emit_alarm_transition(t);
         }
     }
 

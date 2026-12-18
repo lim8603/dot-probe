@@ -43,6 +43,10 @@ use crate::runtime::{FleetRuntime, HeldAct};
 use crate::snapshot::RobotSnapshot;
 use crate::tick_times::{Lap, Phase};
 
+/// Counters rows one `ListRobotCounters` answer carries at most; the asker
+/// names what it kept and asks again for the rest.
+pub const COUNTERS_PAGE: usize = 1_000;
+
 const COMMAND_BUFFER: usize = 64;
 const UPDATE_BUFFER: usize = 256;
 /// Backpressure bound on the event-stream publisher channel. The tick loop
@@ -3744,20 +3748,30 @@ impl FleetService for FleetGrpc {
         ))
     }
 
-    /// The newest counters row of each robot asked for, as the ledger keeps it,
-    /// and the controller each is connected with now. Not session-checked: it
-    /// changes nothing. See ADR-091.
+    /// Deletes the counters rows the asker took, then lists the rows of each
+    /// robot asked for that it has not taken, and the controller each is
+    /// connected with now. Not session-checked: it deletes only rows the asker
+    /// names. See ADR-091.
     async fn list_robot_counters(
         &self,
         request: Request<ListRobotCountersRequest>,
     ) -> Result<Response<ListRobotCountersResponse>, Status> {
+        let request = request.into_inner();
         let robots = request
-            .into_inner()
             .robot_ids
             .iter()
             .map(|id| Uuid::parse_str(id.trim()))
             .collect::<Result<Vec<_>, _>>()
             .map_err(|_| Status::invalid_argument("robot_ids holds an id that is not a UUID"))?;
+        let taken = request
+            .taken
+            .iter()
+            .map(|t| {
+                let seq = i64::try_from(t.seq).unwrap_or(i64::MAX);
+                Uuid::parse_str(t.robot_id.trim()).map(|robot| (robot, seq, t.hash.clone()))
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| Status::invalid_argument("taken holds a robot id that is not a UUID"))?;
         // Without links the rows still go out, and Solution reads the robots as
         // not connected: it then asks no restore, the safe side.
         let (reply, links) = oneshot::channel();
@@ -3798,10 +3812,13 @@ impl FleetService for FleetGrpc {
                 ));
             }
         };
-        let kept = ledger.robots_counters(&robots).await.map_err(|e| {
-            tracing::warn!(error = %e, "could not read the robots' counters from the ledger");
-            Status::unavailable("the ledger did not answer")
-        })?;
+        let (kept, more) = ledger
+            .take_and_list_robot_counters(&taken, &robots, COUNTERS_PAGE)
+            .await
+            .map_err(|e| {
+                tracing::warn!(error = %e, "could not read the robots' counters from the ledger");
+                Status::unavailable("the ledger did not answer")
+            })?;
         Ok(Response::new(ListRobotCountersResponse {
             envelope: None,
             rows: kept
@@ -3816,6 +3833,7 @@ impl FleetService for FleetGrpc {
                 })
                 .collect(),
             links,
+            more,
         }))
     }
 
@@ -9937,6 +9955,7 @@ mod counters_tests {
         grpc.list_robot_counters(Request::new(ListRobotCountersRequest {
             envelope: None,
             robot_ids: ids.iter().map(|s| (*s).to_owned()).collect(),
+            ..Default::default()
         }))
         .await
         .map(Response::into_inner)

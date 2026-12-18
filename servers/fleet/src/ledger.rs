@@ -15,7 +15,7 @@ use sqlx::migrate::{MigrateError, Migrator};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use uuid::Uuid;
 
-use crate::robot_counters::{CountersKept, KeptCounters};
+use crate::robot_counters::{ALARM_AT, CountersBacklog, CountersKept, KeptCounters, ROW_CAP};
 
 /// Embedded ledger migrations (`migrations/`).
 ///
@@ -877,14 +877,16 @@ impl Ledger {
         insert_act(&mut conn, order_id, kind, body, actor).await
     }
 
-    /// Keeps `row` as the fleet's copy of its robot's counters, replacing the
-    /// row kept before. Returns what was replaced, or [`CountersKept::Same`] when
-    /// the kept row is this one already (MQTT delivers at least once, and a robot
-    /// sends its newest row again on connecting). See ADR-091.
+    /// Keeps `row` among the rows of its robot the Solution has not taken.
+    /// Returns [`CountersKept::Same`] when the ledger held it already (MQTT
+    /// delivers at least once, and a robot sends its newest row again on
+    /// connecting). See ADR-091.
     ///
-    /// The newest row to arrive is kept even when its number is lower: a robot
-    /// whose store started over counts from the start again, and judging that is
-    /// the Solution's, which checks the chain.
+    /// A row numbered below the highest the ledger holds for the robot is kept
+    /// and logged: a robot whose store started over counts from the start
+    /// again, and judging that is the Solution's, which checks the chain. A
+    /// robot holding more than [`ROW_CAP`] rows loses its oldest, with an error
+    /// logged.
     ///
     /// # Errors
     ///
@@ -894,72 +896,78 @@ impl Ledger {
         row: &probe_fleet_interface::RobotCounters,
     ) -> Result<CountersKept, sqlx::Error> {
         let seq = i64::try_from(row.seq).unwrap_or(i64::MAX);
-        // `before` reads the table as it stood when the statement began, so it
-        // names the row this one replaces.
-        let replaced: Option<(Option<i64>,)> = sqlx::query_as(
-            "WITH before AS (SELECT seq FROM ledger.robot_counters WHERE robot_id = $1) \
-             INSERT INTO ledger.robot_counters (robot_id, seq, kind, body, hash) \
-             VALUES ($1, $2, $3, $4, $5) \
-             ON CONFLICT (robot_id) DO UPDATE \
-                SET seq = EXCLUDED.seq, kind = EXCLUDED.kind, body = EXCLUDED.body, \
-                    hash = EXCLUDED.hash, received_at = now() \
-              WHERE (ledger.robot_counters.seq, ledger.robot_counters.hash) \
-                    IS DISTINCT FROM (EXCLUDED.seq, EXCLUDED.hash) \
-             RETURNING (SELECT seq FROM before)",
+        let mut tx = self.pool.begin().await?;
+        let highest: Option<i64> = sqlx::query_scalar(
+            "SELECT max(seq) FROM ledger.robot_counter_rows WHERE robot_id = $1",
+        )
+        .bind(row.robot_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        let inserted = sqlx::query(
+            "INSERT INTO ledger.robot_counter_rows (robot_id, seq, kind, body, hash) \
+             VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING",
         )
         .bind(row.robot_id)
         .bind(seq)
         .bind(row.kind.as_str().as_ref())
         .bind(&row.body)
         .bind(&row.hash)
-        .fetch_optional(&self.pool)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        if inserted == 0 {
+            tx.commit().await?;
+            return Ok(CountersKept::Same);
+        }
+        let cap = i64::try_from(ROW_CAP).unwrap_or(i64::MAX);
+        let dropped: (Option<i64>, Option<i64>, i64) = sqlx::query_as(
+            "WITH gone AS ( \
+               DELETE FROM ledger.robot_counter_rows \
+                WHERE (robot_id, seq, hash) IN ( \
+                      SELECT robot_id, seq, hash FROM ledger.robot_counter_rows \
+                       WHERE robot_id = $1 \
+                       ORDER BY received_at DESC, seq DESC OFFSET $2) \
+                RETURNING seq) \
+             SELECT min(seq), max(seq), count(*) FROM gone",
+        )
+        .bind(row.robot_id)
+        .bind(cap)
+        .fetch_one(&mut *tx)
         .await?;
-        Ok(match replaced {
-            None => CountersKept::Same,
-            Some((None,)) => CountersKept::First,
-            Some((Some(before),)) => CountersKept::Replaced {
-                before: u64::try_from(before).unwrap_or(0),
-            },
-        })
+        tx.commit().await?;
+        if let Some(highest) = highest
+            && seq < highest
+        {
+            tracing::warn!(
+                robot = %row.robot_id, seq = row.seq, highest,
+                "a robot's counters went back in its chain",
+            );
+        }
+        if let (Some(first), Some(last)) = (dropped.0, dropped.1) {
+            tracing::error!(
+                robot = %row.robot_id, first_seq = first, last_seq = last, rows = dropped.2,
+                "a robot's untaken counters rows passed the cap; the oldest were deleted",
+            );
+        }
+        Ok(CountersKept::New)
     }
 
-    /// The fleet's copy of `robot`'s counters: the newest row it reported, when
-    /// it reported one. See ADR-091.
+    /// Deletes the rows the Solution `taken` (ones not held are ignored), then
+    /// lists the rows it has not taken of `robots`, or of every robot when
+    /// `robots` is empty: by robot id, each robot's in the order received, at
+    /// most `limit` rows. The flag says rows remain beyond those listed. One
+    /// transaction, so a row is never gone without its taking having been
+    /// answered. See ADR-091.
     ///
     /// # Errors
     ///
     /// Any database error.
-    pub async fn robot_counters(&self, robot: Uuid) -> Result<Option<KeptCounters>, sqlx::Error> {
-        type Row = (i64, String, Vec<u8>, Vec<u8>, chrono::DateTime<chrono::Utc>);
-        let row: Option<Row> = sqlx::query_as(
-            "SELECT seq, kind, body, hash, received_at FROM ledger.robot_counters \
-                 WHERE robot_id = $1",
-        )
-        .bind(robot)
-        .fetch_optional(&self.pool)
-        .await?;
-        Ok(
-            row.map(|(seq, kind, body, hash, received_at)| KeptCounters {
-                seq: u64::try_from(seq).unwrap_or(0),
-                kind,
-                body,
-                hash,
-                received_at,
-            }),
-        )
-    }
-
-    /// The fleet's copies of the counters of `robots`, or of every robot when
-    /// `robots` is empty: each robot's newest row, by robot id. A robot that
-    /// reported nothing has no entry. See ADR-091.
-    ///
-    /// # Errors
-    ///
-    /// Any database error.
-    pub async fn robots_counters(
+    pub async fn take_and_list_robot_counters(
         &self,
+        taken: &[(Uuid, i64, Vec<u8>)],
         robots: &[Uuid],
-    ) -> Result<Vec<(Uuid, KeptCounters)>, sqlx::Error> {
+        limit: usize,
+    ) -> Result<(Vec<(Uuid, KeptCounters)>, bool), sqlx::Error> {
         type Row = (
             Uuid,
             i64,
@@ -968,15 +976,37 @@ impl Ledger {
             Vec<u8>,
             chrono::DateTime<chrono::Utc>,
         );
-        let rows: Vec<Row> = sqlx::query_as(
-            "SELECT robot_id, seq, kind, body, hash, received_at FROM ledger.robot_counters \
-                 WHERE cardinality($1::uuid[]) = 0 OR robot_id = ANY($1) \
-                 ORDER BY robot_id",
+        let mut tx = self.pool.begin().await?;
+        if !taken.is_empty() {
+            let ids: Vec<Uuid> = taken.iter().map(|t| t.0).collect();
+            let seqs: Vec<i64> = taken.iter().map(|t| t.1).collect();
+            let hashes: Vec<Vec<u8>> = taken.iter().map(|t| t.2.clone()).collect();
+            sqlx::query(
+                "DELETE FROM ledger.robot_counter_rows r \
+                  USING unnest($1::uuid[], $2::bigint[], $3::bytea[]) AS x(robot_id, seq, hash) \
+                  WHERE r.robot_id = x.robot_id AND r.seq = x.seq AND r.hash = x.hash",
+            )
+            .bind(ids)
+            .bind(seqs)
+            .bind(hashes)
+            .execute(&mut *tx)
+            .await?;
+        }
+        let ask = i64::try_from(limit).unwrap_or(i64::MAX).saturating_add(1);
+        let mut rows: Vec<Row> = sqlx::query_as(
+            "SELECT robot_id, seq, kind, body, hash, received_at \
+               FROM ledger.robot_counter_rows \
+              WHERE cardinality($1::uuid[]) = 0 OR robot_id = ANY($1) \
+              ORDER BY robot_id, received_at, seq LIMIT $2",
         )
         .bind(robots)
-        .fetch_all(&self.pool)
+        .bind(ask)
+        .fetch_all(&mut *tx)
         .await?;
-        Ok(rows
+        tx.commit().await?;
+        let more = rows.len() > limit;
+        rows.truncate(limit);
+        let rows = rows
             .into_iter()
             .map(|(robot, seq, kind, body, hash, received_at)| {
                 (
@@ -990,7 +1020,32 @@ impl Ledger {
                     },
                 )
             })
-            .collect())
+            .collect();
+        Ok((rows, more))
+    }
+
+    /// How many untaken rows robots hold, as far as the alarm is concerned.
+    ///
+    /// # Errors
+    ///
+    /// Any database error.
+    pub async fn counters_backlog(&self) -> Result<CountersBacklog, sqlx::Error> {
+        let held: Vec<(i64,)> = sqlx::query_as(
+            "SELECT count(*) FROM ledger.robot_counter_rows GROUP BY robot_id \
+             HAVING count(*) >= $1",
+        )
+        .bind(i64::try_from(ALARM_AT).unwrap_or(i64::MAX))
+        .fetch_all(&self.pool)
+        .await?;
+        let counts: Vec<usize> = held
+            .into_iter()
+            .map(|(n,)| usize::try_from(n).unwrap_or(0))
+            .collect();
+        Ok(CountersBacklog {
+            robots: counts.len(),
+            most: counts.iter().copied().max().unwrap_or(0),
+            at_cap: counts.iter().filter(|n| **n >= ROW_CAP).count(),
+        })
     }
 
     /// Records a gap in a robot's reports. See ADR-110.

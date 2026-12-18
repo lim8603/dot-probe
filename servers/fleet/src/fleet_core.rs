@@ -995,6 +995,10 @@ struct UpdateWatch {
 /// Alarm code of an order ledger that is not taking writes. See ADR-077.
 pub const LEDGER_STALLED_CODE: &str = "fleet_ledger_stalled";
 
+/// Alarm code of robots whose counters rows wait untaken in the ledger in the
+/// thousands: the Solution is not reading them. See ADR-091.
+pub const COUNTERS_UNTAKEN_CODE: &str = "fleet_counters_untaken";
+
 /// Alarm code of a stored emergency stop latch the fleet has not read past its
 /// grace: nothing is dispatched or resumed until it is. See ADR-088.
 pub const ESTOP_LATCH_UNREAD_CODE: &str = "fleet_estop_latch_unread";

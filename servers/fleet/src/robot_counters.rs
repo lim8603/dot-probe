@@ -1,12 +1,14 @@
-//! The fleet's copy of each robot's lifetime counters (ADR-091 D5).
+//! The fleet's copy of the counters rows each robot reported (ADR-091 D5).
 //!
-//! The robot counts and keeps the whole chain; the fleet keeps the newest row
-//! each robot reported, in the ledger, so a restart or a standby taking over
-//! still answers what the robot last said. Nothing the fleet decides reads the
-//! copy, so the rows go from the robot actors straight to [`spawn`], past the
-//! tick.
+//! The robot counts and keeps the whole chain; the fleet keeps every row a
+//! robot reported until the Solution has taken it, in the ledger, so a robot's
+//! PC replaced before the Solution's next read does not take the only copy of
+//! its newest rows with it. Nothing the fleet decides reads the rows, so they
+//! go from the robot actors straight to [`spawn`], past the tick. How many rows
+//! wait untaken goes to the tick as a [`CountersBacklog`], which raises the
+//! alarm.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::time::Duration;
 
 use probe_fleet_interface::RobotCounters;
@@ -15,21 +17,28 @@ use uuid::Uuid;
 
 use crate::ledger::Ledger;
 
-/// How often rows the ledger did not take are tried again.
+/// How often rows the ledger did not take are tried again, and untaken rows are
+/// counted.
 pub const RETRY_EVERY: Duration = Duration::from_secs(30);
 
-/// What keeping a row replaced.
+/// Rows kept for one robot at most, in the ledger and while waiting for it.
+/// Past it the oldest are dropped, with an error logged.
+pub const ROW_CAP: usize = 5_000;
+
+/// Untaken rows of one robot from which the fleet alarms that the Solution is
+/// not taking them.
+pub const ALARM_AT: usize = 1_000;
+
+/// What a row recorded in the ledger turned out to be.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CountersKept {
-    /// The first row kept for the robot.
-    First,
-    /// The row before, by its number in the robot's chain.
-    Replaced { before: u64 },
-    /// The kept row was this one already.
+    /// A row the ledger did not hold: now it does.
+    New,
+    /// The ledger held this row already.
     Same,
 }
 
-/// A robot's counters as the fleet keeps them.
+/// A counters row as the fleet keeps it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeptCounters {
     /// The row's number in the robot's chain.
@@ -44,65 +53,138 @@ pub struct KeptCounters {
     pub received_at: chrono::DateTime<chrono::Utc>,
 }
 
-/// Keeps every row `rows` brings in the ledger `ledger` holds, from the moment
-/// it holds one.
-///
-/// Rows the ledger cannot take yet (not reached, not migrated, not answering)
-/// wait, the newest of each robot only, and are tried again every
-/// [`RETRY_EVERY`]: a row is a robot's whole count, so a newer one makes an
-/// older one waiting worthless. Ends when every robot actor is gone.
-pub fn spawn(ledger: watch::Receiver<Option<Ledger>>, rows: mpsc::Receiver<RobotCounters>) {
-    tokio::spawn(keep(ledger, rows));
+/// How many untaken rows robots hold, as far as the alarm is concerned.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CountersBacklog {
+    /// Robots holding [`ALARM_AT`] untaken rows or more.
+    pub robots: usize,
+    /// The most untaken rows one robot holds, when any is at [`ALARM_AT`].
+    pub most: usize,
+    /// Robots at [`ROW_CAP`], whose oldest rows are being dropped.
+    pub at_cap: usize,
 }
 
-async fn keep(ledger: watch::Receiver<Option<Ledger>>, mut rows: mpsc::Receiver<RobotCounters>) {
-    let mut waiting: HashMap<Uuid, RobotCounters> = HashMap::new();
+/// Keeps every row `rows` brings in the ledger `ledger` holds, from the moment
+/// it holds one, and publishes the untaken rows' count on `backlog`.
+///
+/// Rows the ledger cannot take yet (not reached, not migrated, not answering)
+/// wait, every row of each robot in the order it came (at most [`ROW_CAP`] a
+/// robot), and are written in that order every [`RETRY_EVERY`]. Ends when every
+/// robot actor is gone.
+pub fn spawn(
+    ledger: watch::Receiver<Option<Ledger>>,
+    rows: mpsc::Receiver<RobotCounters>,
+    backlog: watch::Sender<CountersBacklog>,
+) {
+    tokio::spawn(keep(ledger, rows, backlog));
+}
+
+async fn keep(
+    ledger: watch::Receiver<Option<Ledger>>,
+    mut rows: mpsc::Receiver<RobotCounters>,
+    backlog: watch::Sender<CountersBacklog>,
+) {
+    let mut waiting: HashMap<Uuid, VecDeque<RobotCounters>> = HashMap::new();
     let mut retry = tokio::time::interval(RETRY_EVERY);
     retry.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
+        let mut count_due = false;
         tokio::select! {
             row = rows.recv() => match row {
-                Some(row) => {
-                    waiting.insert(row.robot_id, row);
-                }
+                Some(row) => wait(&mut waiting, row),
                 None => break,
             },
-            _ = retry.tick() => {}
+            _ = retry.tick() => count_due = true,
         }
         let Some(ledger) = ledger.borrow().clone() else {
             continue;
         };
-        let mut kept = Vec::new();
-        for row in waiting.values() {
-            match ledger.record_robot_counters(row).await {
-                Ok(outcome) => {
-                    note(row, outcome);
-                    kept.push(row.robot_id);
-                }
-                Err(e) => {
+        'robots: for queue in waiting.values_mut() {
+            while let Some(row) = queue.front() {
+                if let Err(e) = ledger.record_robot_counters(row).await {
                     tracing::warn!(
                         robot = %row.robot_id, seq = row.seq, error = %e,
                         "the ledger did not take a robot's counters; trying again",
                     );
-                    break;
+                    break 'robots;
                 }
+                queue.pop_front();
+                count_due = true;
             }
         }
-        for robot in kept {
-            waiting.remove(&robot);
+        waiting.retain(|_, queue| !queue.is_empty());
+        if count_due {
+            match ledger.counters_backlog().await {
+                Ok(now) => {
+                    backlog.send_replace(now);
+                }
+                Err(e) => tracing::warn!(
+                    error = %e, "could not count the counters rows the Solution has not taken",
+                ),
+            }
         }
     }
 }
 
-/// Logs a row that went back in the robot's chain: its store started over, or
-/// rows arrived out of order. Kept either way; the Solution judges the chain.
-fn note(row: &RobotCounters, outcome: CountersKept) {
-    if let CountersKept::Replaced { before } = outcome
-        && row.seq < before
-    {
-        tracing::warn!(
-            robot = %row.robot_id, seq = row.seq, before,
-            "a robot's counters went back in its chain",
+/// Queues `row` behind the rows its robot has waiting, dropping the oldest
+/// past [`ROW_CAP`].
+fn wait(waiting: &mut HashMap<Uuid, VecDeque<RobotCounters>>, row: RobotCounters) {
+    let queue = waiting.entry(row.robot_id).or_default();
+    queue.push_back(row);
+    let mut dropped = Vec::new();
+    while queue.len() > ROW_CAP {
+        dropped.extend(queue.pop_front());
+    }
+    if let (Some(first), Some(last)) = (dropped.first(), dropped.last()) {
+        tracing::error!(
+            robot = %first.robot_id, first_seq = first.seq, last_seq = last.seq,
+            rows = dropped.len(),
+            "the ledger is not taking a robot's counters and its waiting rows passed the cap; \
+             the oldest were dropped",
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use probe_fleet_interface::CounterRowKind;
+
+    fn row(robot: Uuid, seq: u64) -> RobotCounters {
+        RobotCounters {
+            robot_id: robot,
+            seq,
+            kind: CounterRowKind::Report,
+            body: vec![0x08],
+            hash: vec![0; 32],
+        }
+    }
+
+    /// Rows waiting for the ledger are all kept, in arrival order, per robot.
+    #[test]
+    fn waiting_rows_keep_every_row_in_arrival_order() {
+        let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut waiting = HashMap::new();
+        for (robot, seq) in [(a, 1), (b, 7), (a, 2), (a, 3)] {
+            wait(&mut waiting, row(robot, seq));
+        }
+        let seqs = |robot: Uuid| waiting[&robot].iter().map(|r| r.seq).collect::<Vec<_>>();
+        assert_eq!(seqs(a), vec![1, 2, 3]);
+        assert_eq!(seqs(b), vec![7]);
+    }
+
+    /// Past the cap the oldest waiting rows go, the newest stay.
+    #[test]
+    fn waiting_rows_drop_the_oldest_past_the_cap() {
+        let a = Uuid::new_v4();
+        let mut waiting = HashMap::new();
+        let last = ROW_CAP as u64 + 3;
+        for seq in 1..=last {
+            wait(&mut waiting, row(a, seq));
+        }
+        let queue = &waiting[&a];
+        assert_eq!(queue.len(), ROW_CAP);
+        assert_eq!(queue.front().map(|r| r.seq), Some(4));
+        assert_eq!(queue.back().map(|r| r.seq), Some(last));
     }
 }
