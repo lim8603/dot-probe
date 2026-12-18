@@ -1010,6 +1010,9 @@ pub struct CountersBacklog {
     pub most: usize,
     /// Robots at the cap, whose oldest rows are being dropped.
     pub at_cap: usize,
+    /// The ledger's last count failed: the counts are those of the last count
+    /// that succeeded, which may no longer hold.
+    pub stale: bool,
 }
 
 /// Alarm code of a stored emergency stop latch the fleet has not read past its

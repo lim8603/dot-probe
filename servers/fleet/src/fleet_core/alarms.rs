@@ -321,6 +321,7 @@ impl FleetCore {
                     ("robots", backlog.robots.to_string()),
                     ("most", backlog.most.to_string()),
                     ("at_cap", backlog.at_cap.to_string()),
+                    ("stale", backlog.stale.to_string()),
                 ])),
             )
         } else {

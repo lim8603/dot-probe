@@ -110,8 +110,12 @@ async fn keep(
                 Some(ledger) => Some(ledger.counters_by_robot().await),
                 None => None,
             };
+            let stale = matches!(counted, Some(Err(_)));
             let held = held_after(&mut last_held, counted);
-            backlog.send_replace(backlog_of(held, &waiting));
+            backlog.send_replace(CountersBacklog {
+                stale,
+                ..backlog_of(held, &waiting)
+            });
         }
     }
 }
@@ -165,6 +169,7 @@ pub(crate) fn backlog_from_counts(counts: impl IntoIterator<Item = usize>) -> Co
         robots: counts.len(),
         most: counts.iter().copied().max().unwrap_or(0),
         at_cap: counts.iter().filter(|n| **n >= ROW_CAP).count(),
+        stale: false,
     }
 }
 
@@ -286,6 +291,14 @@ mod tests {
 
         let no_ledger = held_after::<String>(&mut last, None);
         assert_eq!(backlog_of(no_ledger, &HashMap::new()).robots, 1);
+
+        let emptied: Result<_, String> = Ok(HashMap::new());
+        let held = held_after(&mut last, Some(emptied));
+        assert_eq!(
+            backlog_of(held, &HashMap::new()).robots,
+            0,
+            "the next count that succeeds stands, even an empty one"
+        );
     }
 
     /// A robot's count never passes the cap, whatever the ledger and the
