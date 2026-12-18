@@ -85,6 +85,18 @@ test('robot counters - records that disagree are called out with the reason', as
   await expect(dialog.getByTestId('counters-mismatch')).toContainText('누적값이 줄었습니다');
 });
 
+/**
+ * A robot whose first row was refused has no counters yet, but the refusal is still said: a robot
+ * on software too old to sign its rows reads as one to update, not as one that never reported.
+ */
+test('robot counters - a robot refused from its first row says why, not only that none came', async ({ page }) => {
+  const refused = { ...REPORTED, reported: false, chain: 'mismatch', mismatch_reason: 'identity_missing', robot: [], parts: [] };
+  await page.route(COUNTERS, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(refused) }));
+  const dialog = await openCounters(page);
+  await expect(dialog.getByTestId('counters-mismatch')).toContainText('먼저 로봇 소프트웨어를 업데이트하세요');
+  await expect(dialog.getByText('이 로봇에서 받은 누적 기록이 없습니다.')).toBeVisible();
+});
+
 test('robot counters - a failed read says so and a retry reads again', async ({ page }) => {
   let fail = true;
   await page.route(COUNTERS, (route) =>
@@ -177,7 +189,9 @@ test('robot counters - a new request after an unknown outcome is a deliberate st
   await serial.fill('BRK-3');
   await write.getByTestId('counters-write-submit').click();
   // Surely not applied: the input stays open and no new request is offered.
-  await expect(write.getByTestId('counters-write-failed')).toHaveText('이 로봇의 소프트웨어는 이 기록을 지원하지 않습니다.');
+  await expect(write.getByTestId('counters-write-failed')).toHaveText(
+    '이 로봇의 소프트웨어는 이 기록을 지원하지 않습니다. 먼저 소프트웨어를 업데이트하세요.',
+  );
   await expect(serial).toBeEnabled();
   await expect(write.getByTestId('counters-write-new-request')).toHaveCount(0);
   await write.getByTestId('counters-write-submit').click();
@@ -435,7 +449,13 @@ test('robot counters - overlapped and unknown earlier restores are shown, and th
 
 /** A write the robot took whose row the record would not take is done, for a person to check, with the reason. */
 test('robot counters - a write whose row is refused is left for a person to check, with the reason', async ({ page }) => {
-  await page.route(COUNTERS, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(REPORTED) }));
+  // The server marks the record before it refuses, so the counters read after the refusal disagree.
+  let reads = 0;
+  const marked = { ...REPORTED, chain: 'mismatch', mismatch_reason: 'prev_hash' };
+  await page.route(COUNTERS, (route) => {
+    reads += 1;
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(reads === 1 ? REPORTED : marked) });
+  });
   await page.route(REPLACE, (route) =>
     route.fulfill({
       status: 409,
@@ -457,6 +477,37 @@ test('robot counters - a write whose row is refused is left for a person to chec
       '사유: 앞 기록과 이어지지 않습니다.',
   );
   await expect(write.getByTestId('counters-write-submit')).toHaveCount(0);
+
+  // Closing it reads the counters again, so the record the person is told to check is the one now held.
+  await write.getByTestId('counters-write-close').click();
+  await expect(dialog.getByTestId('counters-mismatch')).toBeVisible();
+  await expect(dialog.getByTestId('counters-chain')).toHaveCount(0);
+});
+
+/**
+ * A restore refused because the controller connected no longer waits for one was never sent: it is
+ * not held to its request, and the words say what happened in the person's language.
+ */
+test('robot counters - a restore no longer waited for is refused as not sent, not as unknown', async ({ page }) => {
+  await page.route(COUNTERS, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(WAITING) }));
+  await page.route(RESTORE, (route) =>
+    route.fulfill({
+      status: 409,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        error: 'the controller connected is not one waiting for a restore',
+        reason_code: 'robot_counters_not_restorable',
+        retry_after_secs: 0,
+      }),
+    }),
+  );
+  const dialog = await openCounters(page);
+  await dialog.getByTestId('counters-restore').click();
+  const write = page.getByTestId('counters-restore-dialog');
+  await write.getByTestId('counters-write-submit').click();
+  await expect(write.getByTestId('counters-write-failed')).toContainText('복구를 기다리는 제어기가 아니어서 로봇에 보내지 않았습니다');
+  await expect(write.getByTestId('counters-write-unknown')).toHaveCount(0);
+  await expect(write.getByTestId('counters-write-new-request')).toHaveCount(0);
 });
 
 /**
@@ -478,7 +529,7 @@ test('robot counters - a restore refused by another controller goes again only a
   await dialog.getByTestId('counters-restore').click();
   const write = page.getByTestId('counters-restore-dialog');
   await write.getByTestId('counters-write-submit').click();
-  await expect(write.getByTestId('counters-write-failed')).toContainText('이 복구의 대상이 아니어서 적용하지 않았습니다');
+  await expect(write.getByTestId('counters-write-failed')).toContainText('이 요청의 대상이 아니어서 적용하지 않았습니다');
   await expect(write.getByTestId('counters-write-unknown')).toHaveCount(0);
   await expect(write.getByTestId('counters-write-new-request')).toHaveCount(0);
 

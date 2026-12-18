@@ -151,6 +151,11 @@ export default function RobotCountersDialog({
 
   const reported = typeof counters?.reported === 'object' ? counters.reported : null;
   const facts = counters ? restoreFacts(counters) : null;
+  // Read again on closing a write: one left for a person to check changed the record before it was refused.
+  const closeWrite = () => {
+    setWriting(null);
+    setAttempt((n) => n + 1);
+  };
   const title = t('robots.instances.counters.title', { serial: robot.serial_number });
 
   return (
@@ -172,7 +177,11 @@ export default function RobotCountersDialog({
         ) : !counters ? (
           <EmptyState variant="line" title={t('robots.instances.counters.loading')} />
         ) : !reported ? (
-          <EmptyState variant="line" title={t('robots.instances.counters.none')} />
+          // A robot whose first row was refused has none yet, but the refusal is said all the same.
+          <>
+            <Chain counters={counters} />
+            <EmptyState variant="line" title={t('robots.instances.counters.none')} />
+          </>
         ) : (
           <>
             {notice && (
@@ -252,7 +261,7 @@ export default function RobotCountersDialog({
           robotId={robot.id}
           parts={counters.parts}
           closesRestore={counters.restorable}
-          onClose={() => setWriting(null)}
+          onClose={closeWrite}
           onDone={(next, part) => {
             setCounters(next);
             setWriting(null);
@@ -264,7 +273,7 @@ export default function RobotCountersDialog({
         <BaselineDialog
           robotId={robot.id}
           closesRestore={counters.restorable}
-          onClose={() => setWriting(null)}
+          onClose={closeWrite}
           onDone={(next) => {
             setCounters(next);
             setWriting(null);
@@ -276,11 +285,7 @@ export default function RobotCountersDialog({
         <RestoreDialog
           robotId={robot.id}
           previousUnknown={facts?.previousUnknown ?? false}
-          // Read again on closing: a restore left for a person to check is told by the counters.
-          onClose={() => {
-            setWriting(null);
-            setAttempt((n) => n + 1);
-          }}
+          onClose={closeWrite}
           onDone={(next) => {
             setCounters(next);
             setWriting(null);
