@@ -2660,3 +2660,41 @@ async fn overlapped_restores_keep_a_fork_as_the_reason() {
     let body = counters_of(&fx, robot).await;
     assert_eq!(body["mismatch_reason"], "forked", "{body}");
 }
+
+/// A restore that takes the chain over from an earlier one's lineage leaves
+/// that lineage's rows kept apart, so the later lineage's rows, filled in
+/// whatever order, are not read as forks of them.
+#[tokio::test]
+async fn a_restore_that_took_the_chain_over_demotes_the_earlier_lineage() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, fleet, url, _, _) = identified_robot(&fx).await;
+    let manager = role_token(&fx, "counters-takeover-demote-manager", "Manager").await;
+    let (first, second) = (Uuid::new_v4(), Uuid::new_v4());
+    replaced_by(&fx, &fleet, &url, robot, Uuid::new_v4()).await;
+    let u4 = restore_lost(&fx, &fleet, &manager, robot, first).await;
+    let u_chain = continuation_of(&fleet, first);
+    replaced_by(&fx, &fleet, &url, robot, Uuid::new_v4()).await;
+    let v4 = restore_lost(&fx, &fleet, &manager, robot, second).await;
+    let v_chain = continuation_of(&fleet, second);
+
+    let u5 = chained(robot, 5, &u4.hash, 101.5, u_chain);
+    for row in [&u4, &u5, &v4] {
+        pull_row(&fx, &fleet, &url, robot, row).await;
+    }
+    let v5 = chained(robot, 5, &v4.hash, 101.6, v_chain);
+    let v6 = chained(robot, 6, &v5.hash, 101.7, v_chain);
+    for row in [&v6, &v5] {
+        pull_row(&fx, &fleet, &url, robot, row).await;
+    }
+    for row in [&u4, &u5] {
+        assert_eq!(verdict_of(&fx, robot, row).await, ("held".to_owned(), None));
+    }
+    for row in [&v4, &v5, &v6] {
+        let (verdict, reason) = verdict_of(&fx, robot, row).await;
+        assert_ne!(verdict, "mismatch", "{row:?} refused for {reason:?}");
+    }
+    let body = counters_of(&fx, robot).await;
+    assert_eq!(body["mismatch_reason"], "restores_overlapped", "{body}");
+}

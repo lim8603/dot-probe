@@ -700,6 +700,22 @@ pub(super) async fn take(
                 identity.as_deref(),
             )
             .await?;
+            if takes_over {
+                // The chain goes on from this restore's lineage: the earlier
+                // restores' rows are kept apart, as they are when they come
+                // after it, so no number is held twice.
+                sqlx::query(
+                    "UPDATE robot_counter_rows SET verdict = 'held'
+                      WHERE robot_instance_id = $1 AND verdict NOT IN ('mismatch', 'held')
+                        AND chain_id IN (SELECT continue_chain_id FROM robot_counter_restores
+                                          WHERE robot_instance_id = $1
+                                            AND request_id = ANY($2))",
+                )
+                .bind(robot)
+                .bind(&asked.unknown_before)
+                .execute(&mut *tx)
+                .await?;
+            }
             if let Some(identity) = identity.as_deref() {
                 promote(&mut tx, robot, identity).await?;
             }
