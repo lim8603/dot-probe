@@ -659,6 +659,7 @@ fn untaken_counters_rows_raise_and_clear_their_alarm() {
         robots: 2,
         most: 5_000,
         at_cap: 1,
+        stale: false,
     });
     let alarm = core
         .active_alarms()
@@ -701,12 +702,14 @@ fn a_standing_untaken_counters_alarm_takes_the_new_counts_without_a_new_event() 
         robots: 1,
         most: 1_000,
         at_cap: 0,
+        stale: false,
     });
     assert_eq!(raised(&core), 1);
     core.judge_counters_backlog(CountersBacklog {
         robots: 3,
         most: 5_000,
         at_cap: 2,
+        stale: false,
     });
     let alarm = core
         .active_alarms()
@@ -716,4 +719,30 @@ fn a_standing_untaken_counters_alarm_takes_the_new_counts_without_a_new_event() 
     assert_eq!(alarm.params.get("most").map(String::as_str), Some("5000"));
     assert_eq!(alarm.params.get("at_cap").map(String::as_str), Some("2"));
     assert_eq!(raised(&core), 1, "no second raise event");
+}
+
+/// Counts carried over from the last count that succeeded say so, so the
+/// console can tell them from counts of now.
+#[test]
+fn untaken_counters_counts_from_a_failed_count_are_marked_stale() {
+    use crate::fleet_core::CountersBacklog;
+    let mut core = core_with_world();
+    let stale_of = |core: &super::super::FleetCore| {
+        core.active_alarms()
+            .find(|a| a.code.as_str() == super::super::COUNTERS_UNTAKEN_CODE)
+            .and_then(|a| a.params.get("stale").cloned())
+    };
+    let backlog = CountersBacklog {
+        robots: 1,
+        most: 1_500,
+        at_cap: 0,
+        stale: false,
+    };
+    core.judge_counters_backlog(backlog);
+    assert_eq!(stale_of(&core).as_deref(), Some("false"));
+    core.judge_counters_backlog(CountersBacklog {
+        stale: true,
+        ..backlog
+    });
+    assert_eq!(stale_of(&core).as_deref(), Some("true"));
 }

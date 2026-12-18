@@ -174,6 +174,7 @@ async fn full_solution_lifecycle_flow() {
     // 5. Starting a LIVE-profile draft is refused (422) — promotion is the
     //    only path to Running(Live).
     common::retire_dead_live_addresses(&fx.pool).await;
+    common::claim_solution_addresses(&fx.pool, &solution_id).await;
     let (status, refused) = send(
         &fx.app,
         "POST",
@@ -216,6 +217,7 @@ async fn full_solution_lifecycle_flow() {
 
     // 7. Now LIVE start succeeds, then stop.
     common::retire_dead_live_addresses(&fx.pool).await;
+    common::claim_solution_addresses(&fx.pool, &solution_id).await;
     let (status, started) = send(
         &fx.app,
         "POST",

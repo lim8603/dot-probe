@@ -1260,6 +1260,75 @@ async fn a_running_test_solution_does_not_hold_a_dead_address() {
     }
 }
 
+/// An earlier test's install at the address a new stand-in fleet now answers on
+/// is a stale owner, not a live one: a TCP probe keeps it, so only the claim by
+/// the test that bound the stand-in lets its solution start.
+#[tokio::test]
+async fn claiming_an_address_retires_a_stale_install_that_still_answers() {
+    let Some((fx, _db)) = scratch_fixture().await else {
+        return;
+    };
+    let map_id = seed_map(&fx).await;
+    let sims = common::seed_simulators(&fx.pool).await;
+    let (own_install, _) = seed_fleet(&fx, "fleet-own").await;
+    let (stale_install, _) = seed_fleet(&fx, "fleet-stale").await;
+    let own_url: String = sqlx::query_scalar("SELECT service_url FROM sw_instances WHERE id = $1")
+        .bind(own_install)
+        .fetch_one(&fx.pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE sw_instances SET service_url = $2 WHERE id = $1")
+        .bind(stale_install)
+        .bind(&own_url)
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    let stale = created(&fx, body(map_id, sims, Some(stale_install), None)).await;
+    sqlx::query("UPDATE solutions SET state = 'Running(Live)' WHERE id = $1::uuid")
+        .bind(id_of(&stale))
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    let own = created(&fx, body(map_id, sims, Some(own_install), None)).await;
+
+    common::retire_dead_live_addresses(&fx.pool).await;
+    let (status, refused) = start(&fx, &own).await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "an answering address keeps the stale install: {refused}"
+    );
+
+    common::claim_address(&fx.pool, own_install).await;
+    let (status, started) = start(&fx, &own).await;
+    assert_eq!(status, StatusCode::OK, "body = {started}");
+    let url_of = |id: Uuid| {
+        let pool = fx.pool.clone();
+        async move {
+            sqlx::query_scalar::<_, String>("SELECT service_url FROM sw_instances WHERE id = $1")
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        }
+    };
+    assert_eq!(
+        url_of(own_install).await,
+        own_url,
+        "the claimant keeps its address"
+    );
+    assert!(
+        url_of(stale_install).await.contains(".invalid"),
+        "the stale install moved off the claimed address"
+    );
+    stop(&fx, &own).await;
+    sqlx::query("UPDATE solutions SET state = 'Stopped' WHERE id = $1::uuid")
+        .bind(id_of(&stale))
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+}
+
 /// Choosing fleet installs is a solution write (Administrator and above); a
 /// Manager, who may start a solution, may not.
 #[tokio::test]

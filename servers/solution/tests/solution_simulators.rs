@@ -181,6 +181,7 @@ async fn a_simulation_start_needs_both_simulators() {
     let id = sol["id"].as_str().unwrap().to_owned();
 
     common::retire_dead_live_addresses(&fx.pool).await;
+    common::claim_solution_addresses(&fx.pool, &id).await;
     let (status, body) = send(
         &fx.app,
         "POST",
@@ -204,6 +205,7 @@ async fn a_simulation_start_needs_both_simulators() {
     assert_eq!(status, StatusCode::OK, "body = {body}");
 
     common::retire_dead_live_addresses(&fx.pool).await;
+    common::claim_solution_addresses(&fx.pool, &id).await;
     let (status, body) = send(
         &fx.app,
         "POST",
@@ -240,6 +242,7 @@ async fn a_simulation_start_needs_both_simulators() {
     assert_eq!(status, StatusCode::OK, "body = {body}");
 
     common::retire_dead_live_addresses(&fx.pool).await;
+    common::claim_solution_addresses(&fx.pool, &id).await;
     let (status, body) = send(
         &fx.app,
         "POST",
