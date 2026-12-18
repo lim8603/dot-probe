@@ -327,9 +327,6 @@ jobs:
       - name: Build probe-world (WASM)
         run: wasm-pack build core/probe-world --target web --features wasm
 
-      - name: Build probe-event (WASM)
-        run: wasm-pack build core/probe-event --target web --features wasm
-
   # ── Client (Node.js) ��────���─────────────────────────────────────────
   client:
     name: Client (lint + build)
