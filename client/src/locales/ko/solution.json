@@ -636,6 +636,9 @@
           "verified": "기록 대조됨",
           "unverified": "대조하지 못함",
           "unverifiedHint": "중간 보고가 빠져 앞 기록과 이어지는지 확인하지 못했습니다.",
+          "unverifiedReason": {
+            "controller_replaced": "빠진 중간 보고를 쓴 제어기가 교체되어 로봇에 다시 물을 수 없습니다 · 이 구간은 대조하지 못한 채로 남습니다"
+          },
           "mismatch": "받은 기록이 서로 맞지 않습니다 — {{reason}}",
           "restorable": "새 제어기가 기록을 처음부터 시작했습니다. 제어기를 바꿨다면 이전 누적값을 복구하세요.",
           "unknownRestores": "결과를 아직 모르는 복구 요청: {{count}}건",

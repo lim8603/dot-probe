@@ -104,6 +104,21 @@ function Chain({ counters }: { counters: Counters }) {
 }
 
 /**
+ * Why an unchecked chain cannot be completed, in plain view rather than in a tooltip: it lasts, so a
+ * person reading the record has to see it. A reason this console does not know reads as named.
+ */
+function UnverifiedReason({ counters }: { counters: Counters }) {
+  const { t } = useTranslation('solution');
+  const code = counters.chain === 'unverified' ? counters.unverified_reason : null;
+  if (!code) return null;
+  return (
+    <Typography variant="caption" component="p" color="text.secondary" data-testid="counters-unverified-reason" sx={{ mt: -1, mb: 1.5 }}>
+      {t(`robots.instances.counters.chain.unverifiedReason.${code}`, { defaultValue: code })}
+    </Typography>
+  );
+}
+
+/**
  * A robot's lifetime counters as the server holds them. A robot that never reported has none, which
  * is shown as such rather than as zeros. Mount it per robot: it reads once on opening and on a retry.
  *
@@ -195,6 +210,7 @@ export default function RobotCountersDialog({
               </Typography>
               {counters.chain !== 'mismatch' && <Chain counters={counters} />}
             </Stack>
+            <UnverifiedReason counters={counters} />
             {counters.chain === 'mismatch' && <Chain counters={counters} />}
             {counters.chain !== 'mismatch' && facts && facts.unknownRestores > 0 && (
               <Alert severity="warning" sx={{ mb: 2 }}>

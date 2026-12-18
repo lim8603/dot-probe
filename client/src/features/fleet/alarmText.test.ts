@@ -10,6 +10,15 @@ const tOf = (lng: string) => i18n.getFixedT(lng, 'fleet') as unknown as FleetT;
 describe('alarmSentence', () => {
   const offGraph = { distance: '3.2', tolerance: '1.5', nearest: 'N-C3' };
 
+  it('words the counters rows piling up with every count the fleet sends', () => {
+    const counts = { robots: '2', most: '5000', at_cap: '1' };
+    for (const lng of ['ko', 'en', 'zh']) {
+      const text = alarmSentence(tOf(lng), 'fleet_counters_untaken', counts, 'server text');
+      expect(text).not.toBe('server text');
+      for (const n of ['2', '5000', '1']) expect(text).toContain(n);
+    }
+  });
+
   it('words an alarm in the viewer’s language from its code and values', () => {
     expect(alarmSentence(tOf('ko'), 'off_graph', offGraph, 'server text')).toContain('경로망에서 3.2 m');
     expect(alarmSentence(tOf('en'), 'off_graph', offGraph, 'server text')).toContain('3.2 m off the route network');
