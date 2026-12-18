@@ -184,12 +184,24 @@ class Verdicts(unittest.TestCase):
         store_after = {"parts": [{"name": "brake", "serial": None, "retired_seq": 5},
                                  {"name": "brake", "serial": "B2", "retired_seq": None}]}
         head = {"parts": {"brake": {"serial": "B2", "values": {"engagements": 1.0}}}}
-        self.assertEqual(drill.judge_replaced(200, store_after, "brake", "B2", 7.0, head, 1), [])
-        counted_on = {"parts": {"brake": {"serial": "B2", "values": {"engagements": 8.0}}}}
-        self.assertTrue(drill.judge_replaced(200, store_after, "brake", "B2", 7.0, counted_on, 1))
-        self.assertTrue(drill.judge_replaced(200, {"parts": store_after["parts"][1:]}, "brake", "B2",
-                                             7.0, head, 1))
-        self.assertTrue(drill.judge_replaced(200, store_after, "brake", "B2", 7.0, head, 2))
+        def judge(counted_before=7.0, engagements=1.0, starts=1, store_=store_after, audit_rows=1):
+            reported = {"parts": {"brake": {"serial": "B2", "values": {"engagements": engagements}}}}
+            return drill.judge_replaced(200, store_, "brake", "B2", counted_before, reported,
+                                        audit_rows, starts)
+
+        self.assertEqual(judge(), [])
+        self.assertTrue(judge(engagements=8.0))
+        self.assertTrue(judge(store_={"parts": store_after["parts"][1:]}))
+        self.assertTrue(judge(audit_rows=2))
+        # Each start engages the brake once: a new part counts at least one and no
+        # more than the starts since it was fitted, whatever the old one had.
+        self.assertTrue(judge(engagements=0.0), "a new part stuck at zero")
+        self.assertTrue(judge(counted_before=0.0, engagements=99.0), "no check switched off by a zero")
+        self.assertEqual(judge(counted_before=0.0, engagements=1.0), [])
+        self.assertEqual(judge(counted_before=1.0, engagements=1.0), [])
+        self.assertTrue(judge(counted_before=1.0, engagements=2.0))
+        self.assertEqual(judge(counted_before=1.0, engagements=2.0, starts=2), [])
+        self.assertTrue(judge(engagements=3.0, starts=2))
 
     def test_the_oldest_build_released_writes_and_counts_on_and_each_build_is_verified(self):
         def built(seq, starts, serial, engagements):
@@ -223,6 +235,17 @@ class Verdicts(unittest.TestCase):
         self.assertTrue(judge(older_={**older, "head": started_once}))
         self.assertTrue(judge(older_=built(7, 5.0, "OLD-BUILD", 6.0)))
         self.assertTrue(judge(after_=built(9, 8.0, "OLD-BUILD", 3.0)))
+        # This build again keeps the part the older build fitted and counts it on.
+        self.assertTrue(judge(after_=built(9, 7.0, None, 3.0)), "the serial lost")
+        self.assertTrue(judge(after_=built(9, 7.0, "OTHER", 3.0)), "another serial")
+        self.assertTrue(judge(after_=built(9, 7.0, "OLD-BUILD", 0.0)), "the part's count reset")
+        self.assertTrue(judge(after_=built(9, 7.0, "OLD-BUILD", 1.0)), "the part's count not on")
+        no_retired = {**after, "parts": after["parts"][1:]}
+        self.assertTrue(judge(after_=no_retired), "the retired row gone")
+        still_fitted = {**after, "parts": [{"name": "brake", "serial": "OLD-BUILD", "retired_seq": 8}]}
+        self.assertTrue(judge(after_=still_fitted), "the part retired again")
+        no_part = {**after, "head": {**after["head"], "parts": {}}}
+        self.assertTrue(judge(after_=no_part), "the head carries no brake")
 
     def test_a_baseline_is_a_developers(self):
         s = {"head": {"kind": "baseline"}, "baseline_values": 6}
@@ -309,6 +332,55 @@ class Controllers(unittest.TestCase):
         self.assertTrue(drill.judge_wrong_controller(refused, before, carried, self.REQUEST))
         restored = {**after, "chain": [{"seq": 41, "kind": "restored"}]}
         self.assertTrue(drill.judge_wrong_controller(refused, before, restored, self.REQUEST))
+
+    def test_a_refusing_controller_changes_nothing_else_in_its_store(self):
+        def stored(robot=None, **kw):
+            robot = robot or {"server_starts": 1.0, "os_boots": 1.0, "pc_on_s": 50.0}
+            return {"chain": [{"seq": 1, "kind": "report"}], "commands": [], "set_aside": [],
+                    "problems": [], "head": {"robot": robot}, **kw}
+
+        refused = (409, {"reason_code": drill.WRONG_CONTROLLER})
+        before = stored()
+        grown = stored({"server_starts": 1.0, "os_boots": 1.0, "pc_on_s": 80.0})
+        self.assertEqual(drill.judge_wrong_controller(refused, before, grown, self.REQUEST), [])
+        aside = stored(set_aside=[{"seq": 1, "kind": "report"}])
+        self.assertTrue(drill.judge_wrong_controller(refused, before, aside, self.REQUEST))
+        broken = stored(problems=["row 1: its body does not hash to its hash"])
+        self.assertTrue(drill.judge_wrong_controller(refused, before, broken, self.REQUEST))
+        down = stored({"server_starts": 1.0, "os_boots": 1.0, "pc_on_s": 10.0})
+        self.assertTrue(drill.judge_wrong_controller(refused, before, down, self.REQUEST))
+        started = stored({"server_starts": 2.0, "os_boots": 1.0, "pc_on_s": 80.0})
+        self.assertTrue(drill.judge_wrong_controller(refused, before, started, self.REQUEST))
+        # What it set aside before the request stays; a change is what fails.
+        kept = stored(set_aside=[{"seq": 1, "kind": "report"}])
+        self.assertEqual(drill.judge_wrong_controller(refused, kept, kept, self.REQUEST), [])
+
+    def test_each_controller_runs_under_the_identity_the_scene_gives_it(self):
+        y = {"chain_id": "chain-y", "host_id": drill.Y_HOST}
+        self.assertEqual(drill.judge_controller_identity(y), [])
+        self.assertTrue(drill.judge_controller_identity({**y, "chain_id": ""}))
+        self.assertTrue(drill.judge_controller_identity({**y, "host_id": drill.Z_HOST}))
+        self.assertTrue(drill.judge_controller_identity(None))
+
+        def judge(name, z, host):
+            return drill.judge_controller_identity(y, name, z, host)
+
+        empty = {"chain_id": "chain-z", "host_id": drill.Z_HOST}
+        self.assertEqual(judge("empty", empty, drill.Z_HOST), [])
+        self.assertTrue(judge("empty", {**empty, "chain_id": "chain-y"}, drill.Z_HOST), "not another chain")
+        self.assertTrue(judge("empty", {**empty, "chain_id": ""}, drill.Z_HOST))
+        self.assertTrue(judge("empty", {**empty, "host_id": drill.Y_HOST}, drill.Z_HOST))
+        copy = {"chain_id": "chain-y", "host_id": drill.OTHER_HOST}
+        self.assertEqual(judge("disk-copy", copy, drill.OTHER_HOST), [])
+        self.assertTrue(judge("disk-copy", {**copy, "chain_id": "chain-z"}, drill.OTHER_HOST))
+        self.assertTrue(judge("disk-copy", {**copy, "host_id": drill.Y_HOST}, drill.OTHER_HOST),
+                        "the copy still carrying the target's host value")
+        bare = {"chain_id": "chain-y", "host_id": ""}
+        self.assertEqual(judge("disk-copy-no-host", bare, drill.NO_HOST), [])
+        self.assertTrue(judge("disk-copy-no-host", {**bare, "host_id": drill.OTHER_HOST}, drill.NO_HOST),
+                        "a host value read where the firmware gives none")
+        self.assertTrue(judge("disk-copy-no-host", {**bare, "chain_id": "chain-z"}, drill.NO_HOST))
+        self.assertTrue(judge("disk-copy", None, drill.OTHER_HOST), "no row at all")
 
     def test_only_the_target_settles_the_request(self):
         self.assertEqual(drill.judge_unsettled([["sent", "t"]]), [])
