@@ -2537,3 +2537,75 @@ async fn a_filled_gap_after_a_restore_without_the_first_rows_is_checked() {
         Some("decreased")
     );
 }
+
+/// A copy of `row` whose hash is not its body's.
+fn corrupted(row: &pb::RobotCountersRow) -> pb::RobotCountersRow {
+    let mut row = row.clone();
+    row.hash[0] ^= 1;
+    row
+}
+
+/// Whether a restart of `robot` is still open, its controller not restored.
+async fn a_restart_is_open(fx: &Fixture, robot: Uuid) -> bool {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM robot_counter_restarts
+                         WHERE robot_instance_id = $1 AND ended_at IS NULL)",
+    )
+    .bind(robot)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("read")
+}
+
+/// A restored row that is not what it says it is on its own, whose hash is not
+/// its body's, settles nothing: the restore stays unknown and the restart
+/// stays open, so the controller's real restored row can still end it.
+#[tokio::test]
+async fn a_restored_row_refused_on_its_own_settles_no_restore() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, fleet, url, _, _) = identified_robot(&fx).await;
+    replaced_by(&fx, &fleet, &url, robot, Uuid::new_v4()).await;
+    let manager = role_token(&fx, "counters-corrupt-restored-manager", "Manager").await;
+    let request_id = Uuid::new_v4();
+    let restored = restore_lost(&fx, &fleet, &manager, robot, request_id).await;
+
+    let corrupt = corrupted(&restored);
+    pull_row(&fx, &fleet, &url, robot, &corrupt).await;
+    assert_eq!(
+        verdict_of(&fx, robot, &corrupt).await,
+        ("mismatch".to_owned(), Some("hash".to_owned()))
+    );
+    assert_eq!(outcome_of(&fx, request_id).await, "sent");
+    assert!(a_restart_is_open(&fx, robot).await);
+
+    pull_row(&fx, &fleet, &url, robot, &restored).await;
+    assert_eq!(outcome_of(&fx, request_id).await, "applied");
+    assert!(!a_restart_is_open(&fx, robot).await);
+}
+
+/// A row of a restored chain kept apart is checked on its own first: one whose
+/// hash is not its body's is refused for that, not read as a fork of the row
+/// kept apart under its number.
+#[tokio::test]
+async fn a_row_kept_apart_is_checked_on_its_own_before_it_is_read_as_a_fork() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, fleet, url, _, _) = identified_robot(&fx).await;
+    replaced_by(&fx, &fleet, &url, robot, Uuid::new_v4()).await;
+    let manager = role_token(&fx, "counters-corrupt-apart-manager", "Manager").await;
+    let request_id = Uuid::new_v4();
+    let restored = restore_lost(&fx, &fleet, &manager, robot, request_id).await;
+    let continued = continuation_of(&fleet, request_id);
+    let fifth = chained(robot, 5, &restored.hash, 101.5, continued);
+    pull_row(&fx, &fleet, &url, robot, &fifth).await;
+    let corrupt = corrupted(&fifth);
+    pull_row(&fx, &fleet, &url, robot, &corrupt).await;
+    assert_eq!(
+        verdict_of(&fx, robot, &corrupt).await,
+        ("mismatch".to_owned(), Some("hash".to_owned()))
+    );
+    assert_ne!(counters_of(&fx, robot).await["mismatch_reason"], "forked");
+}

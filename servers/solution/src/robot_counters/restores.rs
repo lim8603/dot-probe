@@ -19,8 +19,8 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::{
-    Chain, Head, KIND_RESTORED, Mismatch, Relayed, RelayedRow, Values, Verdict, judge, keep_head,
-    keep_row, other_mismatch, values_of,
+    Chain, Head, KIND_RESTORED, Mismatch, Relayed, RelayedRow, Values, Verdict, chain_mismatch,
+    judge, keep_head, keep_row, other_mismatch, refused_on_its_own, values_of,
 };
 
 /// A restore request as first recorded: every attempt under its id sends
@@ -490,6 +490,36 @@ pub(super) async fn take(
     .await?;
     if received {
         return Ok(None);
+    }
+    // A row is what it says it is before anything else is read of it: one that
+    // is not settles no restore and is no fork of a row kept apart.
+    let alone = judge(
+        robot,
+        None,
+        &Relayed {
+            seq: row.seq,
+            kind: &row.kind,
+            body: &row.body,
+            hash: &row.hash,
+        },
+    );
+    if let Verdict::Refused(mismatch) = alone
+        && refused_on_its_own(&alone)
+    {
+        keep_row(
+            &mut tx,
+            robot,
+            row,
+            Chain::Mismatch,
+            Some(mismatch),
+            super::identity_of(&row.body).as_deref(),
+            super::host_of(&row.body).as_deref(),
+        )
+        .await?;
+        chain_mismatch(&mut tx, robot, mismatch).await?;
+        let state = chain_of(&mut tx, robot).await?;
+        tx.commit().await?;
+        return Ok(state);
     }
     let body = probe_proto::fleet::CountersBody::decode(row.body.as_slice()).ok();
     let restored = body
