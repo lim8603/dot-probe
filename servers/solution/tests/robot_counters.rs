@@ -3385,3 +3385,158 @@ async fn a_row_numbered_zero_does_not_hide_that_rows_are_missing_below_a_restore
     assert_eq!(body["chain"], "unverified", "{body}");
     assert_eq!(body["unverified_reason"], "controller_replaced", "{body}");
 }
+
+/// `row` carrying an odometer of `odometer` metres, its hash taken again.
+fn with_odometer(mut row: pb::RobotCountersRow, odometer: f64) -> pb::RobotCountersRow {
+    let mut body = pb::CountersBody::decode(row.body.as_slice()).unwrap();
+    body.robot[0].value = odometer;
+    row.body = body.encode_to_vec();
+    row.hash = Sha256::digest(&row.body).to_vec();
+    row
+}
+
+/// A robot restored from its row 3 (101 m) once its new controller, of chain
+/// `y`, had counted 0.7 m in its rows 1 to 3, of which only row 1 was pulled
+/// before the restore: the restored row adds the copy to those 0.7 m, as the
+/// robot does. Returns the robot, its fleet, the fleet's url and the new
+/// controller's rows 1 to 3.
+async fn restored_before_its_rows_came(
+    fx: &Fixture,
+    manager: &str,
+) -> (Uuid, StandIn, String, [pb::RobotCountersRow; 3]) {
+    let (robot, fleet, url, [_, _, third], y) = restarted_robot(fx).await;
+    let new_first = chained(robot, 1, &[0; 32], 0.5, y);
+    let new_second = chained(robot, 2, &new_first.hash, 0.6, y);
+    let new_third = chained(robot, 3, &new_second.hash, 0.7, y);
+    let manager = role_token(fx, manager, "Manager").await;
+    let request_id = Uuid::new_v4();
+    restore_lost(fx, &fleet, &manager, robot, request_id).await;
+    let continued = continuation_of(&fleet, request_id);
+    let restored = with_odometer(
+        restored_in(robot, 4, &third.hash, request_id, continued),
+        101.7,
+    );
+    pull_row(fx, &fleet, &url, robot, &restored).await;
+    let body = counters_of(fx, robot).await;
+    assert_ne!(body["chain"], "mismatch", "{body}");
+    (robot, fleet, url, [new_first, new_second, new_third])
+}
+
+/// Rows the new controller wrote before its restore, coming only after it,
+/// were counted by that restore: they are kept as that controller's restart,
+/// and the chain stays restored.
+#[tokio::test]
+async fn rows_a_controller_wrote_before_its_restore_leave_the_chain_restored() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, fleet, url, [_, new_second, new_third]) =
+        restored_before_its_rows_came(&fx, "counters-late-rows-manager").await;
+    let before = counters_of(&fx, robot).await;
+    fleet.hold_counters(vec![new_second.clone(), new_third.clone()]);
+    pull_fleet(&fx.pool, &url, &[robot]).await.expect("pulled");
+    let after = counters_of(&fx, robot).await;
+    assert_eq!(after["chain"], before["chain"], "{after}");
+    assert_eq!(after["mismatch_reason"], Value::Null, "{after}");
+    assert_eq!(after["reported"]["seq"], 4, "{after}");
+    for row in [&new_second, &new_third] {
+        assert_eq!(
+            verdict_of(&fx, robot, row).await,
+            ("mismatch".to_owned(), Some("chain_restarted".to_owned()))
+        );
+    }
+}
+
+/// A row of a restored controller's own chain holding more than its restore
+/// counted was not written before it: it is a restart again.
+#[tokio::test]
+async fn a_row_past_what_a_restore_counted_is_a_restart() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, fleet, url, [_, _, new_third]) =
+        restored_before_its_rows_came(&fx, "counters-past-restore-manager").await;
+    let y = pb::CountersBody::decode(new_third.body.as_slice())
+        .unwrap()
+        .chain_id;
+    let later = chained(robot, 4, &new_third.hash, 5.0, Uuid::parse_str(&y).unwrap());
+    pull_row(&fx, &fleet, &url, robot, &later).await;
+    let body = counters_of(&fx, robot).await;
+    assert_eq!(body["chain"], "mismatch", "{body}");
+    assert_eq!(body["mismatch_reason"], "chain_restarted", "{body}");
+}
+
+/// A row past a gap above a restored row, below which rows are missing, is
+/// checked against the row before it once the fleet's copy fills that gap:
+/// one that does not follow it makes the chain a mismatch.
+#[tokio::test]
+async fn a_gap_above_a_restored_row_filled_from_the_fleet_is_checked() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, _) = seed_robot(&fx).await;
+    let (fleet, url) = common::stand_in_fleet::spawn_fleet().await;
+    running_solution_holding(&fx, robot, &url).await;
+    let third = chained(robot, 3, &[7; 32], 101.0, Uuid::new_v4());
+    pull_row(&fx, &fleet, &url, robot, &third).await;
+    replaced_by(&fx, &fleet, &url, robot, Uuid::new_v4()).await;
+    let manager = role_token(&fx, "counters-r1-1219-manager", "Manager").await;
+    let request_id = Uuid::new_v4();
+    fleet.restores(Restores::Applies);
+    let reply = ask_restore(&fx, &manager, robot, request_id).await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+    let restored = made_for(&fleet, request_id);
+    let continued = continuation_of(&fleet, request_id);
+    let fifth = chained(robot, 5, &restored.hash, 101.5, continued);
+    let sixth = chained(robot, 6, &[9; 32], 102.0, continued);
+    pull_row(&fx, &fleet, &url, robot, &sixth).await;
+    pull_row(&fx, &fleet, &url, robot, &fifth).await;
+    let body = counters_of(&fx, robot).await;
+    assert_eq!(body["chain"], "mismatch", "{body}");
+    assert_eq!(body["mismatch_reason"], "prev_hash", "{body}");
+}
+
+/// A row below the head that follows the row before it may still not exceed
+/// the nearest row held above it.
+#[tokio::test]
+async fn a_row_below_the_head_that_follows_may_not_exceed_the_row_above() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, fleet, url, [_, _, third], x) = identified_robot(&fx).await;
+    let seventh = chained(robot, 7, &[7; 32], 103.0, x);
+    pull_row(&fx, &fleet, &url, robot, &seventh).await;
+    let fourth = chained(robot, 4, &third.hash, 110.0, x);
+    pull_row(&fx, &fleet, &url, robot, &fourth).await;
+    let body = counters_of(&fx, robot).await;
+    assert_eq!(body["chain"], "mismatch", "{body}");
+    assert_eq!(body["mismatch_reason"], "decreased", "{body}");
+}
+
+/// A row below a restored row that does not follow the row held before it is
+/// found once the chain is settled, though rows further below are missing for
+/// good.
+#[tokio::test]
+async fn a_row_below_a_restored_row_is_checked_against_the_row_before_it() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, _) = seed_robot(&fx).await;
+    let (fleet, url) = common::stand_in_fleet::spawn_fleet().await;
+    running_solution_holding(&fx, robot, &url).await;
+    let x = Uuid::new_v4();
+    let first = chained(robot, 1, &[0; 32], 100.0, x);
+    let fourth = chained(robot, 4, &[9; 32], 102.0, x);
+    let third = chained(robot, 3, &[3; 32], 101.0, x);
+    for row in [&first, &fourth, &third] {
+        pull_row(&fx, &fleet, &url, robot, row).await;
+    }
+    replaced_by(&fx, &fleet, &url, robot, Uuid::new_v4()).await;
+    let manager = role_token(&fx, "counters-f1-1219-manager", "Manager").await;
+    let request_id = Uuid::new_v4();
+    let restored = restore_lost(&fx, &fleet, &manager, robot, request_id).await;
+    pull_row(&fx, &fleet, &url, robot, &restored).await;
+    let body = counters_of(&fx, robot).await;
+    assert_eq!(body["chain"], "mismatch", "{body}");
+    assert_eq!(body["mismatch_reason"], "prev_hash", "{body}");
+}

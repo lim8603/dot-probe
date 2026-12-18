@@ -19,8 +19,8 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::{
-    Chain, Head, KIND_RESTORED, Mismatch, Relayed, RelayedRow, Values, Verdict, chain_mismatch,
-    judge, keep_head, keep_row, other_mismatch, refused_on_its_own, values_of,
+    Chain, CounterValue, Head, KIND_RESTORED, Mismatch, Relayed, RelayedRow, Values, Verdict,
+    chain_mismatch, judge, keep_head, keep_row, other_mismatch, refused_on_its_own, values_of,
 };
 
 /// A restore request as first recorded: every attempt under its id sends
@@ -979,6 +979,74 @@ async fn copy_head(
         }))
 }
 
+/// Whether `row`, of the controller chain `identity` a restore was carried out
+/// for, is one that restore counted: written before it, it came after it.
+///
+/// A restored row adds the copy to what its controller had counted, so a row
+/// that controller wrote before it holds none of the robot's values above the
+/// restored row's less the copy's. A row holding more was written after the
+/// restore under the chain it left, and stays a restart.
+pub(super) async fn counted_by_restore(
+    tx: &mut sqlx::PgConnection,
+    robot: Uuid,
+    identity: &str,
+    row: &RelayedRow,
+) -> Result<bool, sqlx::Error> {
+    let Ok(body) = probe_proto::fleet::CountersBody::decode(row.body.as_slice()) else {
+        return Ok(false);
+    };
+    let late = values_of(&body).robot;
+    let carried_out: Vec<AskedRow> = sqlx::query_as(&format!(
+        "SELECT {ASKED_COLUMNS} FROM robot_counter_restores
+          WHERE robot_instance_id = $1 AND target_chain_id = $2 AND outcome = $3
+          ORDER BY id"
+    ))
+    .bind(robot)
+    .bind(identity)
+    .bind(OUTCOME_APPLIED)
+    .fetch_all(&mut *tx)
+    .await?;
+    for asked in carried_out.into_iter().map(Asked::from) {
+        let restored_body: Option<Vec<u8>> = sqlx::query_scalar(
+            "SELECT body FROM robot_counter_rows
+              WHERE robot_instance_id = $1 AND chain_id = $2 AND kind = $3 AND seq = $4
+              ORDER BY id LIMIT 1",
+        )
+        .bind(robot)
+        .bind(&asked.continue_chain_id)
+        .bind(KIND_RESTORED)
+        .bind(asked.copy_seq.saturating_add(1))
+        .fetch_optional(&mut *tx)
+        .await?;
+        let added = restored_body
+            .and_then(|b| probe_proto::fleet::CountersBody::decode(b.as_slice()).ok())
+            .map(|b| values_of(&b).robot);
+        let (Some(added), Some(copy)) = (added, copy_head(tx, robot, &asked).await?) else {
+            continue;
+        };
+        if within_added(&late, &added, &copy.values.robot) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Whether every value of `own` is at most what `restored` added to `copy`.
+fn within_added(own: &[CounterValue], restored: &[CounterValue], copy: &[CounterValue]) -> bool {
+    let value = |values: &[CounterValue], item: &str| {
+        values.iter().find(|v| v.item == item).map(|v| v.value)
+    };
+    !own.is_empty()
+        && own.iter().all(|v| {
+            let Some(total) = value(restored, &v.item) else {
+                return false;
+            };
+            let added = total - value(copy, &v.item).unwrap_or(0.0);
+            // The robot summed in floating point: allow its rounding.
+            v.value <= added + total.abs() * 1e-9
+        })
+}
+
 /// A row kept apart: its id, number, kind, body and hash.
 type ApartRow = (i64, i64, String, Vec<u8>, Vec<u8>);
 
@@ -1197,4 +1265,52 @@ pub(super) async fn awaited_from(pool: &PgPool, robot: Uuid) -> Result<Option<i6
     .bind(robot)
     .fetch_one(pool)
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CounterValue, within_added};
+
+    fn values(items: &[(&str, f64)]) -> Vec<CounterValue> {
+        items
+            .iter()
+            .map(|(item, value)| CounterValue {
+                item: (*item).to_owned(),
+                unit: "s".to_owned(),
+                source: "robot".to_owned(),
+                value: *value,
+            })
+            .collect()
+    }
+
+    /// The restored row adds the copy to what the controller counted, but its
+    /// boot base, which is the controller's base plus the copy's time on: a
+    /// row the controller wrote before is within it, a later one is not.
+    #[test]
+    fn a_row_before_a_restore_is_within_what_it_added() {
+        let copy = values(&[
+            ("odometer", 100.0),
+            ("pc_on_s", 1000.0),
+            ("pc_on_boot_base_s", 900.0),
+        ]);
+        let restored = values(&[
+            ("odometer", 100.7),
+            ("pc_on_s", 1050.0),
+            ("pc_on_boot_base_s", 1040.0),
+        ]);
+        let before = values(&[
+            ("odometer", 0.6),
+            ("pc_on_s", 45.0),
+            ("pc_on_boot_base_s", 40.0),
+        ]);
+        let after = values(&[
+            ("odometer", 0.8),
+            ("pc_on_s", 60.0),
+            ("pc_on_boot_base_s", 40.0),
+        ]);
+        assert!(within_added(&before, &restored, &copy));
+        assert!(!within_added(&after, &restored, &copy));
+        assert!(!within_added(&values(&[("lift_s", 1.0)]), &restored, &copy));
+        assert!(!within_added(&[], &restored, &copy));
+    }
 }
