@@ -57,7 +57,7 @@ class Assembles(unittest.TestCase):
         policy = {"solution": "s1", "policy": {"traffic": {}}, "ignored": []}
         out = rm.manifest(policy, {"id": "s1", "world_pack_hash": "abc"},
                           {"fleet": FLEET, "robot-sim": SIM}, ROSTER, "r0",
-                          lambda path: f"sha:{pathlib.PurePath(path).name}", "c0ffee", [" M deploy/x.py"])
+                          lambda path: f"sha:{pathlib.PureWindowsPath(path).name}", "c0ffee", [" M deploy/x.py"])
         self.assertEqual(out["policy"], policy)
         self.assertEqual(out["builds"], {"fleet": "release", "robot-sim": "debug"})
         self.assertEqual(out["commit"], {"head": "c0ffee", "dirty": True, "changes": [" M deploy/x.py"]})
