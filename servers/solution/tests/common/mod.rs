@@ -283,26 +283,28 @@ async fn reclaim(pool: &PgPool) {
     retire_dead_live_addresses(pool).await;
 }
 
-/// Moves each fleet install of a test's live solution off a loopback address
-/// nothing listens on any more, to one no fleet can take.
+/// Moves each fleet install of a test's live or running solution off a loopback
+/// address nothing listens on any more, to one no fleet can take.
 ///
 /// A stand-in fleet's port goes back to the OS when its binary ends, but the
-/// live solution a suite left on it stays until that suite runs again. A start
-/// guard keeps a draft off every install at a live fleet's host and port, so a
-/// later stand-in handed the same port would turn any suite's draft away. Only
+/// solution a suite left on it stays until that suite runs again: a live one by
+/// design, a running one when its test never stopped it. A start guard keeps a
+/// solution off every install at the host and port of one that is running, so a
+/// later stand-in handed the same port would turn any suite's start away. Only
 /// dead addresses move: a stand-in still answering belongs to a binary running
 /// now and is that suite's to keep.
-async fn retire_dead_live_addresses(pool: &PgPool) {
+pub async fn retire_dead_live_addresses(pool: &PgPool) {
     let installs: Vec<(Uuid, String)> = sqlx::query_as(
         "SELECT DISTINCT i.id, i.service_url FROM solutions s
            JOIN sw_instances i
              ON i.id IN (s.fleet_sw_instance_id, s.fleet_backup_sw_instance_id)
-          WHERE s.lifecycle = 'live' AND s.name LIKE 't-%'
+          WHERE s.name LIKE 't-%'
+            AND (s.lifecycle = 'live' OR s.state LIKE 'Running%' OR s.state = 'Stopping')
             AND i.service_url LIKE 'http://127.0.0.1:%'",
     )
     .fetch_all(pool)
     .await
-    .expect("read live test installs");
+    .expect("read live and running test installs");
     for (id, url) in installs {
         let Some(port) = url
             .strip_prefix("http://127.0.0.1:")

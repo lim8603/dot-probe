@@ -34,7 +34,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 mod common;
-use common::{Fixture, Opts, fixture, name, request, role_token, send};
+use common::{Fixture, Opts, fixture, name, request, role_token, scratch_fixture, send};
 use probe_solution_server::error::ApiError;
 use probe_solution_server::solution_fleets::{serving_elsewhere, start_refusal};
 
@@ -872,9 +872,15 @@ async fn a_second_solution_on_the_same_fleet_does_not_start() {
 /// A second solution does not start on an install at the same host and port as
 /// the one a running solution is on, nor on an install the server's fleet
 /// address reaches while a solution that names no install runs there.
+///
+/// Runs on a database of its own: a running solution that names no install is
+/// served by the server's fleet address, so one left in the shared database
+/// answers every other test's refusal.
 #[tokio::test]
 async fn two_installs_at_one_address_are_one_fleet() {
-    let Some(fx) = fixture().await else { return };
+    let Some((fx, _db)) = scratch_fixture().await else {
+        return;
+    };
     let map_id = seed_map(&fx).await;
     let sims = common::seed_simulators(&fx.pool).await;
     let (first_fleet, _) = seed_fleet(&fx, "fleet-x").await;
@@ -1016,9 +1022,15 @@ async fn solutions_on_different_fleets_start_together() {
 
 /// Rule 4 on the server's fleet address: solutions that name no install share the
 /// fleet there when it is configured, and share nothing when it is not.
+///
+/// Runs on a database of its own: a running solution that names no install is
+/// served by the server's fleet address, so one left in the shared database
+/// answers every other test's refusal.
 #[tokio::test]
 async fn solutions_without_a_fleet_install_share_the_servers_fleet_address() {
-    let Some(fx) = fixture().await else { return };
+    let Some((fx, _db)) = scratch_fixture().await else {
+        return;
+    };
     let map_id = seed_map(&fx).await;
     let sims = common::seed_simulators(&fx.pool).await;
     let (first_fleet, _) = seed_fleet(&fx, "fleet-a").await;
@@ -1084,9 +1096,15 @@ async fn solutions_without_a_fleet_install_share_the_servers_fleet_address() {
 /// whether or not the live solution runs: a simulation would run where real
 /// robots connect. Nor does it start while another solution runs on that install.
 /// The address is matched by host and port, whatever its scheme.
+///
+/// Runs on a database of its own: a running solution that names no install is
+/// served by the server's fleet address, so one left in the shared database
+/// answers every other test's refusal.
 #[tokio::test]
 async fn a_draft_does_not_take_a_live_fleet_through_the_servers_address() {
-    let Some(fx) = fixture().await else { return };
+    let Some((fx, _db)) = scratch_fixture().await else {
+        return;
+    };
     let map_id = seed_map(&fx).await;
     let sims = common::seed_simulators(&fx.pool).await;
     let (fleet, host) = seed_fleet(&fx, "fleet-live").await;
@@ -1115,8 +1133,8 @@ async fn a_draft_does_not_take_a_live_fleet_through_the_servers_address() {
     assert_eq!(refusal.code, "fleet_live_reserved", "{refusal:?}");
     assert_eq!(refusal.params["install"], fleet.to_string());
     assert_eq!(refusal.params["host"], host);
-    // Other tests may run a solution with no install meanwhile, which this
-    // address serves: only the live reservation is judged here.
+    // The database is this test's own, so no other solution runs on the server's
+    // address: only the live reservation is judged here.
     let elsewhere = start_refusal(&mut conn, draft_id, None, None, Some(SERVER_FLEET))
         .await
         .unwrap();
@@ -1172,6 +1190,72 @@ async fn a_draft_does_not_take_a_live_fleet_through_the_servers_address() {
         .execute(&fx.pool)
         .await
         .unwrap();
+}
+
+/// A test that leaves a solution running on a stand-in fleet must not turn away a
+/// later start once the OS hands that port to another stand-in: the suite's
+/// entry moves a dead address off the install, a running solution's as well as
+/// a live one's, and leaves an address that still answers.
+#[tokio::test]
+async fn a_running_test_solution_does_not_hold_a_dead_address() {
+    let Some(fx) = fixture().await else { return };
+    let map_id = seed_map(&fx).await;
+    let sims = common::seed_simulators(&fx.pool).await;
+    let (left_install, _) = seed_fleet(&fx, "fleet-left").await;
+    let (answering_install, _) = seed_fleet(&fx, "fleet-answering").await;
+    let answering_url: String =
+        sqlx::query_scalar("SELECT service_url FROM sw_instances WHERE id = $1")
+            .bind(answering_install)
+            .fetch_one(&fx.pool)
+            .await
+            .unwrap();
+    let freed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let dead_url = format!("http://127.0.0.1:{}", freed.local_addr().unwrap().port());
+    drop(freed);
+    sqlx::query("UPDATE sw_instances SET service_url = $2 WHERE id = $1")
+        .bind(left_install)
+        .bind(&dead_url)
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    let left = created(&fx, body(map_id, sims, Some(left_install), None)).await;
+    let kept = created(&fx, body(map_id, sims, Some(answering_install), None)).await;
+    for sol in [&left, &kept] {
+        sqlx::query("UPDATE solutions SET state = 'Running(Simulation)' WHERE id = $1::uuid")
+            .bind(id_of(sol))
+            .execute(&fx.pool)
+            .await
+            .unwrap();
+    }
+
+    common::retire_dead_live_addresses(&fx.pool).await;
+
+    let url_of = |id: Uuid| {
+        let pool = fx.pool.clone();
+        async move {
+            sqlx::query_scalar::<_, String>("SELECT service_url FROM sw_instances WHERE id = $1")
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        }
+    };
+    assert!(
+        url_of(left_install).await.contains(".invalid"),
+        "the dead address moved off the running solution's install"
+    );
+    assert_eq!(
+        url_of(answering_install).await,
+        answering_url,
+        "a stand-in that still answers keeps its install"
+    );
+    for sol in [&left, &kept] {
+        sqlx::query("UPDATE solutions SET state = 'Stopped' WHERE id = $1::uuid")
+            .bind(id_of(sol))
+            .execute(&fx.pool)
+            .await
+            .unwrap();
+    }
 }
 
 /// Choosing fleet installs is a solution write (Administrator and above); a
