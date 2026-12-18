@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import writeSource from '../../../../servers/solution/src/entities/robot_instances.rs?raw';
 import i18n from '../../i18n';
 import { ApiError } from '../../api/types';
 import { countersWriteError, isAppliedNeedsCheck, isOutcomeUnknown, isRequestEnded } from './countersWriteError';
@@ -6,6 +7,14 @@ import { countersWriteError, isAppliedNeedsCheck, isOutcomeUnknown, isRequestEnd
 const t = i18n.getFixedT('ko', 'solution');
 
 describe('countersWriteError', () => {
+  it('tells a robot too old for a write aimed at its controller to update its software first', () => {
+    const error = new ApiError(409, 'unsupported', { reason_code: 'robot_counters_unsupported', retry_after_secs: 0 });
+    const update = { ko: '업데이트', en: 'Update', zh: '更新' } as const;
+    for (const [lng, word] of Object.entries(update)) {
+      expect(countersWriteError(i18n.getFixedT(lng, 'solution'), error)).toContain(word);
+    }
+  });
+
   it('words a refusal and adds the wait before a retry', () => {
     const error = new ApiError(409, 'not connected', {
       reason_code: 'robot_counters_not_connected',
@@ -16,7 +25,7 @@ describe('countersWriteError', () => {
 
   it('leaves out the wait when the server gives none', () => {
     const error = new ApiError(409, 'unsupported', { reason_code: 'robot_counters_unsupported', retry_after_secs: 0 });
-    expect(countersWriteError(t, error)).toBe('이 로봇의 소프트웨어는 이 기록을 지원하지 않습니다.');
+    expect(countersWriteError(t, error)).not.toMatch(/초 뒤/);
   });
 
   it("reads a refusal of the input, or an unknown code, as the server wrote it", () => {
@@ -43,6 +52,8 @@ describe('isOutcomeUnknown', () => {
     expect(isOutcomeUnknown(conflict('robot_counters_no_copy'))).toBe(false);
     expect(isOutcomeUnknown(conflict('robot_counters_no_first_row'))).toBe(false);
     expect(isOutcomeUnknown(conflict('robot_counters_restore_target_unsupported'))).toBe(false);
+    // Refused before the request is recorded or sent: the connected controller waits for no restore.
+    expect(isOutcomeUnknown(conflict('robot_counters_not_restorable'))).toBe(false);
     expect(isOutcomeUnknown(conflict('robot_counters_request_outdated'))).toBe(false);
     expect(isOutcomeUnknown(conflict('robot_counters_wrong_controller'))).toBe(false);
     expect(isOutcomeUnknown(new ApiError(422, 'unknown part: wheel'))).toBe(false);
@@ -97,10 +108,15 @@ describe('isRequestEnded', () => {
   it('ends a request made the old way, and one the answering controller refused as not its own', () => {
     expect(isRequestEnded(conflict('robot_counters_request_outdated'))).toBe(true);
     expect(isRequestEnded(conflict('robot_counters_wrong_controller'))).toBe(true);
-    expect(countersWriteError(t, conflict('robot_counters_wrong_controller'))).toBe(
-      '응답한 제어기는 이 복구의 대상이 아니어서 적용하지 않았습니다. 이 요청이 다른 제어기에 먼저 닿았는지는 아직 모릅니다. ' +
-        '다시 보내지 않으며, 복구는 새 요청으로 합니다.',
-    );
+  });
+
+  // A part replacement and a baseline name their controller too, so the words fit any of the three writes.
+  it('words a write refused by the wrong controller for any write, not a restore alone', () => {
+    const restore = { ko: '복구', en: 'restore', zh: '恢复' } as const;
+    for (const [lng, word] of Object.entries(restore)) {
+      const said = countersWriteError(i18n.getFixedT(lng, 'solution'), conflict('robot_counters_wrong_controller'));
+      expect(said).not.toContain(word);
+    }
   });
 
   it('leaves every other answer to the request it was', () => {
@@ -118,10 +134,21 @@ describe('counters words', () => {
     'hash', 'body_unreadable', 'seq_differs', 'robot_differs', 'prev_hash', 'chain_restarted',
     'decreased', 'value_invalid', 'part_changed', 'forked', 'copy_stale', 'restores_overlapped', 'identity_missing',
   ];
-  const refusals = [
-    'not_connected', 'unsupported', 'failed', 'no_fleet', 'answer_mismatch', 'no_copy', 'no_first_row', 'copy_stale',
-    'row_refused', 'request_outdated', 'wrong_controller', 'restore_target_unsupported',
-  ];
+  // Read from the server's write routes, so a code added there is worded and classed here too.
+  const sent = [...new Set(writeSource.match(/"robot_counters_[a-z_]+"/g)?.map((c) => c.slice(1, -1)))];
+  const refusals = [...new Set([...sent.map((c) => c.replace('robot_counters_', '')), 'no_first_row'])];
+
+  it('finds the codes in the server source', () => {
+    expect(sent).toContain('robot_counters_not_restorable');
+    expect(sent.length).toBeGreaterThanOrEqual(12);
+  });
+
+  // Only these leave the result unknown: a new code is held to its request until it is classed here.
+  it('holds only a write the robot may have taken, of every code the server sends', () => {
+    const conflict = (code: string) => new ApiError(409, code, { reason_code: code });
+    const held = sent.filter((code) => isOutcomeUnknown(conflict(code))).sort();
+    expect(held).toEqual(['robot_counters_answer_mismatch', 'robot_counters_failed', 'robot_counters_not_connected']);
+  });
   const restore = [
     'write.restoreBlocked.not_connected', 'write.restoreBlocked.needs_update', 'write.previousRestoreUnknown',
     'write.refusalReason', 'chain.unknownRestores', 'chain.overlappedRestores',

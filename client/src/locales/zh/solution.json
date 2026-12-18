@@ -618,7 +618,7 @@
           "newRequestHint": "如果之前的请求已到达机器人，将被记录两次。",
           "refusal": {
             "robot_counters_not_connected": "机器人未连接。",
-            "robot_counters_unsupported": "该机器人的软件不支持此记录。",
+            "robot_counters_unsupported": "该机器人的软件不支持此记录。请先更新软件。",
             "robot_counters_failed": "机器人未能记录。",
             "robot_counters_no_fleet": "没有正在运行的方案持有该机器人。",
             "robot_counters_answer_mismatch": "机器人以另一请求的记录作答。请重新打开累计记录确认。",
@@ -627,8 +627,9 @@
             "robot_counters_copy_stale": "机器人已恢复，但期间旧控制器的迟到记录进入，服务器的副本已过时。重新发送结果相同。请确认累计记录。",
             "robot_counters_row_refused": "机器人已记录，但该记录未能接入服务器的累计记录。重新发送结果相同。请确认累计记录。",
             "robot_counters_request_outdated": "该请求按旧方式创建，无法重新发送。请作为新请求发送。",
-            "robot_counters_wrong_controller": "应答的控制器不是此次恢复的对象，因此未应用。尚不知道该请求是否先到达了其他控制器。不会重新发送；恢复需作为新请求进行。",
-            "robot_counters_restore_target_unsupported": "该机器人的软件不支持指定控制器的恢复。请先更新软件。"
+            "robot_counters_wrong_controller": "应答的控制器不是此请求的对象，因此未应用。尚不知道该请求是否先到达了其他控制器。此请求不会重新发送，请作为新请求发送。",
+            "robot_counters_restore_target_unsupported": "该机器人的软件不支持指定控制器的恢复。请先更新软件。",
+            "robot_counters_not_restorable": "当前连接的控制器不是等待恢复的控制器，因此未发送给机器人。请重新打开累计记录确认。"
           }
         },
         "chain": {
