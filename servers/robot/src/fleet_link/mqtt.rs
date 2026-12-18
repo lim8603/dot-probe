@@ -786,6 +786,26 @@ impl Seat {
         Some((row.seq, counters.encode_to_vec()))
     }
 
+    /// Sends the state as the robot ends, waiting for room in the request queue
+    /// rather than dropping it as [`Self::report`] does: the fleet's last frame,
+    /// the one that says the robot ends for a system reset. Says whether it was
+    /// queued.
+    async fn report_ending(&self) -> bool {
+        let (topic, frame) = {
+            let link = self.link();
+            let mut held = lock(&self.alarms);
+            let alarms = self.feed.reported_alarms(&mut held.unsent);
+            (
+                state_topic(link.robot_id()),
+                self.feed.frame(&link, &alarms).encode_to_vec(),
+            )
+        };
+        self.client
+            .publish(topic, QoS::AtLeastOnce, true, frame)
+            .await
+            .is_ok()
+    }
+
     /// Reports the state when it says something the frame that last went out did
     /// not. One that could not go out leaves the last as it was, so the next look
     /// tries again.
@@ -1785,8 +1805,9 @@ pub struct LinkEnding {
 enum Leaving {
     /// Not asked to leave, or still on its way.
     Not,
-    /// The broker answered the mark sent after the last word: it holds what went
-    /// before it on the connection.
+    /// The broker acknowledged the subscribe sent after the last word: it
+    /// acknowledges one connection's packets in order, so it had acknowledged
+    /// the two publishes before it.
     Heard,
     /// The leave went out.
     Left,
@@ -1794,18 +1815,17 @@ enum Leaving {
     Failed,
 }
 
-/// A topic the robot never subscribes to: unsubscribing from it is a mark the
-/// broker answers once it has handled everything sent before it.
-fn ending_mark_topic(robot: uuid::Uuid) -> String {
-    format!("probe/robot/{robot}/ending")
-}
-
 impl LinkEnding {
     /// Sends the state as the robot ends and the counters' newest row, then
     /// leaves the broker, and says whether the broker has them, within `within`.
-    /// A broker handles one connection's packets in order: its answer to the
-    /// unsubscribe sent after the two says it holds them, as a write to the
-    /// socket alone would not on a link that is going.
+    /// A broker acknowledges one connection's packets in order: its answer to a
+    /// subscribe sent after the two says it acknowledged them, as a write to the
+    /// socket alone would not on a link that is going. The subscribe is one the
+    /// robot already holds, inside its own topics: a broker answers every
+    /// subscribe it allows, and not an unsubscribe from a filter never held.
+    ///
+    /// From the call on, the link sends nothing else and hands on nothing it
+    /// hears: the runtime has ended, and an answer now could accept work.
     ///
     /// The process has stopped the robot and committed its counters before this:
     /// nothing here waits on the robot, only on the connection. Off its broker
@@ -1831,7 +1851,9 @@ impl LinkEnding {
             }
         };
         let leave = async {
-            seat.report();
+            if !seat.report_ending().await {
+                return false;
+            }
             if let Some((_, counters)) = seat.counters_head()
                 && seat
                     .client
@@ -1848,7 +1870,7 @@ impl LinkEnding {
             }
             if seat
                 .client
-                .unsubscribe(ending_mark_topic(seat.robot()))
+                .subscribe(counters_cmd_topic(seat.robot()), QoS::AtLeastOnce)
                 .await
                 .is_err()
                 || !reached(Leaving::Heard).await
@@ -1898,6 +1920,9 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<LinkEnding
         let mut beat = tokio::time::interval(STATE_HEARTBEAT);
         let mut poll = tokio::time::interval(CHANGE_POLL);
         loop {
+            if beating.closing.load(std::sync::atomic::Ordering::Acquire) {
+                return;
+            }
             tokio::select! {
                 _ = beat.tick() => beating.report(),
                 _ = poll.tick() => {
@@ -1911,22 +1936,8 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<LinkEnding
 
     tokio::spawn(hear(Arc::clone(&seat), seat.feed.events.resubscribe()));
 
-    // What the fleet sends is handled in order on a task of its own, so the
-    // event loop keeps polling while an answer waits for the request queue.
-    let (inbox, mut incoming) = mpsc::unbounded_channel::<Inbound>();
-    let handling = Arc::clone(&seat);
-    tokio::spawn(async move {
-        let topics = Topics::of(robot);
-        while let Some(inbound) = incoming.recv().await {
-            match inbound {
-                Inbound::Connected => handling.introduce().await,
-                Inbound::Dropped(at) => handling.link_dropped(at),
-                Inbound::Publish(topic, payload) => {
-                    handling.on_publish(&topics, &topic, &payload).await;
-                }
-            }
-        }
-    });
+    let (inbox, incoming) = mpsc::unbounded_channel::<Inbound>();
+    tokio::spawn(handle(Arc::clone(&seat), incoming));
 
     tokio::spawn(watch_link(up_seen, seat.feed.control.clone()));
 
@@ -1947,6 +1958,7 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<LinkEnding
                     up.send_replace(true);
                     let _ = inbox.send(Inbound::Connected);
                 }
+                Ok(Event::Incoming(Packet::Publish(_))) if closing => {}
                 Ok(Event::Incoming(Packet::Publish(p))) => {
                     receiving.stop_on_receipt(&topics, &p.topic, &p.payload);
                     let _ = inbox.send(Inbound::Publish(p.topic, p.payload.to_vec()));
@@ -1972,6 +1984,26 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<LinkEnding
     })
 }
 
+/// Handles what the fleet sends, in order: on a task of its own, so the event loop
+/// keeps polling while an answer waits for the request queue. Once the program
+/// asked the link to leave its broker, it drops what comes: the runtime has
+/// ended, and an answer could accept work it will never do.
+async fn handle(seat: Arc<Seat>, mut incoming: mpsc::UnboundedReceiver<Inbound>) {
+    let topics = Topics::of(seat.robot());
+    while let Some(inbound) = incoming.recv().await {
+        if seat.closing.load(std::sync::atomic::Ordering::Acquire) {
+            continue;
+        }
+        match inbound {
+            Inbound::Connected => seat.introduce().await,
+            Inbound::Dropped(at) => seat.link_dropped(at),
+            Inbound::Publish(topic, payload) => {
+                seat.on_publish(&topics, &topic, &payload).await;
+            }
+        }
+    }
+}
+
 /// Notes on `leaving` how far the link got in leaving its broker as `polled`
 /// says, while the program has asked it to (`closing`), and says whether the
 /// connection is done: the leave went out, or the connection failed while
@@ -1985,7 +2017,7 @@ fn note_leaving(
         return false;
     }
     match polled {
-        Ok(Event::Incoming(Packet::UnsubAck(_))) => {
+        Ok(Event::Incoming(Packet::SubAck(_))) => {
             let _ = leaving.send(Leaving::Heard);
             false
         }

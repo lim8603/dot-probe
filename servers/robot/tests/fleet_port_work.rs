@@ -53,6 +53,8 @@ struct Robot {
     child: Child,
     model: PathBuf,
     data: PathBuf,
+    /// Where the robot writes its log.
+    log: PathBuf,
 }
 
 impl Drop for Robot {
@@ -62,6 +64,7 @@ impl Drop for Robot {
         let _ = self.child.wait();
         let _ = std::fs::remove_file(&self.model);
         let _ = std::fs::remove_dir_all(&self.data);
+        let _ = std::fs::remove_file(&self.log);
         let _ = std::fs::remove_file(&self.data);
     }
 }
@@ -356,6 +359,7 @@ impl Linked {
         std::fs::write(&model_path, model).expect("write model");
         let peer = free_port();
         let data = std::env::temp_dir().join(format!("robot-serve-data-{robot_id}"));
+        let log = std::env::temp_dir().join(format!("robot-serve-{robot_id}.log"));
         if data_blocked {
             std::fs::write(&data, b"not a directory").expect("block the data directory");
         }
@@ -370,7 +374,7 @@ impl Linked {
             .env_remove("PROBE_TLS_CA")
             .env_remove("PROBE_TLS_CLIENT_CERT")
             .env_remove("PROBE_TLS_CLIENT_KEY")
-            .stdout(Stdio::null())
+            .stdout(std::fs::File::create(&log).expect("the robot's log"))
             .stderr(Stdio::null())
             .spawn()
             .expect("start robot-serve");
@@ -378,6 +382,7 @@ impl Linked {
             child,
             model: model_path,
             data,
+            log,
         };
 
         let mut fleet = MqttConduitAdapter::connect(
@@ -1724,7 +1729,9 @@ fn a_robot_stopped_right_after_its_link_came_up_has_its_stop_row_on_the_fleet() 
     let up = counters
         .recv_timeout(Duration::from_secs(20))
         .expect("the row its link coming up commits");
+    let asked = Instant::now();
     linked.stop();
+    let took = asked.elapsed();
 
     let store = probe_maintenance_sqlite::SqliteStore::open(linked.robot.data.join("robot.sqlite"))
         .expect("the robot's store");
@@ -1741,5 +1748,20 @@ fn a_robot_stopped_right_after_its_link_came_up_has_its_stop_row_on_the_fleet() 
     assert!(
         heard.contains(&stopped),
         "the stop's row {stopped} reached the fleet: heard {heard:?}"
+    );
+    // The broker acknowledged the last word, rather than the link giving up on
+    // it at the cap and the row going out by chance before the process ended.
+    let log = std::fs::read_to_string(&linked.robot.log).expect("the robot's log");
+    assert!(
+        log.contains("the last state and counters row reached the broker"),
+        "the link said the broker had the last word"
+    );
+    assert!(
+        !log.contains("did not go out before the end"),
+        "no last word given up on"
+    );
+    assert!(
+        took < Duration::from_millis(1_500),
+        "the stop did not wait out the link's cap: {took:?}"
     );
 }
