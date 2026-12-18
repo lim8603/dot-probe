@@ -90,6 +90,9 @@ pub struct AssembledRobot {
     /// Set once the robot takes a system reset and its process ends for it, which
     /// its fleet link reports on every state frame from then on.
     pub system_reset: Arc<std::sync::atomic::AtomicBool>,
+    /// What the program asks of the fleet link as it ends, once
+    /// [`start`](Self::start) started one.
+    link_ending: Arc<std::sync::OnceLock<crate::fleet_link::mqtt::LinkEnding>>,
 }
 
 impl AssembledRobot {
@@ -106,6 +109,15 @@ impl AssembledRobot {
     #[must_use]
     pub fn kept_work(&self) -> Option<Arc<FrontierKeeper>> {
         self.kept.clone()
+    }
+
+    /// What the program asks of the fleet link as it ends, set once
+    /// [`start`](Self::start) started one: taken before the robot is handed to
+    /// what serves it, so the program can close the link after the counters'
+    /// last commit.
+    #[must_use]
+    pub fn link_ending(&self) -> Arc<std::sync::OnceLock<crate::fleet_link::mqtt::LinkEnding>> {
+        Arc::clone(&self.link_ending)
     }
 
     /// The handle a simulation puts a way of failing the fleet's flow cap on this
@@ -179,7 +191,8 @@ impl AssembledRobot {
                 " in plaintext"
             }
         );
-        crate::fleet_link::mqtt::spawn(link, feed, fleet.brokers)?;
+        let ending = crate::fleet_link::mqtt::spawn(link, feed, fleet.brokers)?;
+        let _ = self.link_ending.set(ending);
         self.kept = kept_work;
         Ok(())
     }
@@ -262,6 +275,7 @@ pub async fn assemble(
         work: tokio::sync::watch::Sender::new(None),
         kept: None,
         system_reset: Arc::default(),
+        link_ending: Arc::default(),
     })
 }
 

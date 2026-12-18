@@ -1342,6 +1342,7 @@ fn the_host_hears_a_task_taken_before_the_fleet_hears_its_answer() {
         announced_chain: Mutex::new(String::new()),
         last_sent: Mutex::new(None),
         up: up_seen,
+        closing: std::sync::atomic::AtomicBool::new(false),
         order: tokio::sync::Mutex::new(()),
     });
 
@@ -1505,6 +1506,7 @@ fn seat_on(link: Link, feed: RobotFeed) -> Arc<Seat> {
         announced_chain: Mutex::new(String::new()),
         last_sent: Mutex::new(None),
         up: up_seen,
+        closing: std::sync::atomic::AtomicBool::new(false),
         order: tokio::sync::Mutex::new(()),
     })
 }
@@ -1968,6 +1970,7 @@ fn queued_seat(link: Link, process: &RobotProcess, room: usize) -> (Arc<Seat>, r
         announced_chain: Mutex::new(String::new()),
         last_sent: Mutex::new(None),
         up: up_seen,
+        closing: std::sync::atomic::AtomicBool::new(false),
         order: tokio::sync::Mutex::new(()),
     });
     (seat, eventloop)

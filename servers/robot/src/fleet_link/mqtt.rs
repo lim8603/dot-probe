@@ -54,7 +54,7 @@ use probe_runtime::pio_binding::{PioCommand, PioHandle};
 use probe_runtime::{ChargeContactor, ControlSender};
 use probe_world::BundleRef;
 use prost::Message as _;
-use rumqttc::{AsyncClient, Event, Packet, QoS};
+use rumqttc::{AsyncClient, Event, Outgoing, Packet, QoS};
 use tokio::sync::{broadcast, mpsc, watch};
 use tracing::Instrument as _;
 use uuid::Uuid;
@@ -439,6 +439,9 @@ struct Seat {
     /// Whether the link is on its broker: while it is not, no state frame is
     /// queued.
     up: watch::Receiver<bool>,
+    /// Set once the program asked the link to leave its broker as it ends: the
+    /// link no longer dials again.
+    closing: std::sync::atomic::AtomicBool,
     /// Held while the fleet's cancel, stop or handover verdict is decided and its
     /// commands go to the runtime, and while a task's worker decides to start a
     /// path and starts it: a cancel decided first keeps the path from starting,
@@ -750,32 +753,37 @@ impl Seat {
     /// now, or off the broker, goes out on a later call, and every connection
     /// publishes the newest again.
     fn publish_counters(&self, again: bool) {
-        let Some(row) = self
-            .feed
-            .counters
-            .as_ref()
-            .and_then(|book| book.head().borrow().clone())
-        else {
+        let Some((seq, counters)) = self.counters_head() else {
             return;
         };
         let mut sent = lock(&self.counters_sent);
-        if (!again && *sent == Some(row.seq)) || !*self.up.borrow() {
+        if (!again && *sent == Some(seq)) || !*self.up.borrow() {
             return;
         }
-        let robot = self.robot();
-        let counters = pb::RobotCounters {
-            robot_id: robot.to_string(),
-            head: Some(chain_row_to_pb(&row)),
-        };
         let published = self.client.try_publish(
-            counters_topic(robot),
+            counters_topic(self.robot()),
             QoS::AtLeastOnce,
             true,
-            counters.encode_to_vec(),
+            counters,
         );
         if published.is_ok() {
-            *sent = Some(row.seq);
+            *sent = Some(seq);
         }
+    }
+
+    /// The counters' newest report row, numbered and encoded as it is published;
+    /// `None` when the robot keeps no counters or has no row yet.
+    fn counters_head(&self) -> Option<(u64, Vec<u8>)> {
+        let row = self
+            .feed
+            .counters
+            .as_ref()
+            .and_then(|book| book.head().borrow().clone())?;
+        let counters = pb::RobotCounters {
+            robot_id: self.robot().to_string(),
+            head: Some(chain_row_to_pb(&row)),
+        };
+        Some((row.seq, counters.encode_to_vec()))
     }
 
     /// Reports the state when it says something the frame that last went out did
@@ -1765,12 +1773,101 @@ const TAKE_UP: Duration = Duration::from_secs(1);
 /// How long a path may be gone from the runtime before its ending is missed.
 const ENDING_GRACE: Duration = Duration::from_millis(500);
 
+/// What the program asks of the fleet link as it ends.
+pub struct LinkEnding {
+    seat: Arc<Seat>,
+    /// How far the link got in leaving its broker.
+    leaving: watch::Receiver<Leaving>,
+}
+
+/// How far the fleet link got in leaving its broker as the program ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Leaving {
+    /// Not asked to leave, or still on its way.
+    Not,
+    /// The broker answered the mark sent after the last word: it holds what went
+    /// before it on the connection.
+    Heard,
+    /// The leave went out.
+    Left,
+    /// The connection failed while the link was leaving.
+    Failed,
+}
+
+/// A topic the robot never subscribes to: unsubscribing from it is a mark the
+/// broker answers once it has handled everything sent before it.
+fn ending_mark_topic(robot: uuid::Uuid) -> String {
+    format!("probe/robot/{robot}/ending")
+}
+
+impl LinkEnding {
+    /// Sends the state as the robot ends and the counters' newest row, then
+    /// leaves the broker, and says whether the broker has them, within `within`.
+    /// A broker handles one connection's packets in order: its answer to the
+    /// unsubscribe sent after the two says it holds them, as a write to the
+    /// socket alone would not on a link that is going.
+    ///
+    /// The process has stopped the robot and committed its counters before this:
+    /// nothing here waits on the robot, only on the connection. Off its broker
+    /// the link sends nothing and says no; the row stays committed in the store,
+    /// and the store's next connection sends its newest row again.
+    pub async fn close(&self, within: Duration) -> bool {
+        let seat = &self.seat;
+        seat.closing
+            .store(true, std::sync::atomic::Ordering::Release);
+        if !*seat.up.borrow() {
+            return false;
+        }
+        let reached = |want: Leaving| {
+            let mut leaving = self.leaving.clone();
+            async move {
+                matches!(
+                    leaving
+                        .wait_for(|l| *l == want || *l == Leaving::Failed)
+                        .await
+                        .map(|l| *l),
+                    Ok(l) if l == want
+                )
+            }
+        };
+        let leave = async {
+            seat.report();
+            if let Some((_, counters)) = seat.counters_head()
+                && seat
+                    .client
+                    .publish(
+                        counters_topic(seat.robot()),
+                        QoS::AtLeastOnce,
+                        true,
+                        counters,
+                    )
+                    .await
+                    .is_err()
+            {
+                return false;
+            }
+            if seat
+                .client
+                .unsubscribe(ending_mark_topic(seat.robot()))
+                .await
+                .is_err()
+                || !reached(Leaving::Heard).await
+            {
+                return false;
+            }
+            seat.client.disconnect().await.is_ok() && reached(Leaving::Left).await
+        };
+        tokio::time::timeout(within, leave).await.unwrap_or(false)
+    }
+}
+
 /// Starts the link: it dials the first broker and keeps the robot connected
-/// for as long as the process runs.
+/// for as long as the process runs, until the program asks it to leave as it
+/// ends ([`LinkEnding::close`]).
 ///
 /// # Errors
 /// `brokers` names no broker.
-pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String> {
+pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<LinkEnding, String> {
     let robot = link.robot_id();
     let tls = brokers.tls.clone();
     let options = move |addr: &(String, u16)| robot_mqtt_options(robot, addr, tls.as_ref());
@@ -1791,8 +1888,10 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
         announced_chain: Mutex::new(String::new()),
         last_sent: Mutex::new(None),
         up: up_seen.clone(),
+        closing: std::sync::atomic::AtomicBool::new(false),
         order: tokio::sync::Mutex::new(()),
     });
+    let (leaving, left) = watch::channel(Leaving::Not);
 
     let beating = Arc::clone(&seat);
     tokio::spawn(async move {
@@ -1837,7 +1936,12 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
         let topics = Topics::of(robot);
         let mut next = 1 % addrs.len();
         loop {
-            match eventloop.poll().await {
+            let polled = eventloop.poll().await;
+            let closing = receiving.closing.load(std::sync::atomic::Ordering::Acquire);
+            if note_leaving(&polled, closing, &leaving) {
+                return;
+            }
+            match polled {
                 Ok(Event::Incoming(Packet::ConnAck(_))) => {
                     tracing::info!("fleet link: connected");
                     up.send_replace(true);
@@ -1862,7 +1966,39 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
             }
         }
     });
-    Ok(())
+    Ok(LinkEnding {
+        seat,
+        leaving: left,
+    })
+}
+
+/// Notes on `leaving` how far the link got in leaving its broker as `polled`
+/// says, while the program has asked it to (`closing`), and says whether the
+/// connection is done: the leave went out, or the connection failed while
+/// leaving and is not dialled again.
+fn note_leaving(
+    polled: &Result<Event, rumqttc::ConnectionError>,
+    closing: bool,
+    leaving: &watch::Sender<Leaving>,
+) -> bool {
+    if !closing {
+        return false;
+    }
+    match polled {
+        Ok(Event::Incoming(Packet::UnsubAck(_))) => {
+            let _ = leaving.send(Leaving::Heard);
+            false
+        }
+        Ok(Event::Outgoing(Outgoing::Disconnect)) => {
+            let _ = leaving.send(Leaving::Left);
+            true
+        }
+        Ok(_) => false,
+        Err(_) => {
+            let _ = leaving.send(Leaving::Failed);
+            true
+        }
+    }
 }
 
 /// Hands `seat` the runtime's events as they come, for as long as the runtime

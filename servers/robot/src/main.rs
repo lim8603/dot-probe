@@ -310,18 +310,44 @@ async fn port_demo_run(
 }
 
 /// [`serve`], then the lifetime counters' last commit once the process has shut down
-/// and nothing counts any more.
+/// and nothing counts any more, then the fleet link's last word: the state as the
+/// robot ends and that commit's row, sent before the link leaves its broker within
+/// what is left of the shutdown deadline. A row that cannot go out stays committed
+/// and goes out on the next start; without this it went out only then, and a
+/// controller replaced in between took it with it. See ADR-091.
 async fn serve_counted(
     mut robot: AssembledRobot,
     peer: SocketAddr,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let counter_writer = robot.counter_writer.take();
-    let served = Box::pin(serve(robot, peer)).await;
+    let link = robot.link_ending();
+    let ends_by = std::sync::Mutex::new(None);
+    let served = Box::pin(serve(robot, peer, &ends_by)).await;
     if let Some(writer) = counter_writer {
         writer.join().await;
     }
+    if let Some(link) = link.get() {
+        let ends_by = *ends_by
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let within = ends_by.map_or(LINK_CLOSE_LIMIT, |by| {
+            by.saturating_duration_since(tokio::time::Instant::now())
+                .min(LINK_CLOSE_LIMIT)
+        });
+        if !link.close(within).await {
+            tracing::warn!(
+                "fleet link: the last state and counters row did not go out before the end; \
+                 the row stays committed and goes out on the next start"
+            );
+        }
+    }
     served
 }
+
+/// The longest the fleet link's last word may hold the end of the process, within
+/// the shutdown deadline when there is one: a broker that answers takes a few
+/// milliseconds, and a link that is going should not hold a stop for long.
+const LINK_CLOSE_LIMIT: Duration = Duration::from_secs(2);
 
 /// `ROBOT_ID`: the robot's id in the fleet's roster, which names its broker
 /// tenant and topics; the brokers as [`Brokers::from_env`] reads them. Without
@@ -392,6 +418,7 @@ fn watch_system_reset(
 async fn serve(
     mut robot: AssembledRobot,
     peer: SocketAddr,
+    ends_by: &std::sync::Mutex<Option<tokio::time::Instant>>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     // ── 6. The agent's lower axis, then initialize ──
     // Bound before the robot initializes: the agent judges installs by `Alive`, and
@@ -455,6 +482,9 @@ async fn serve(
     });
     tracing::info!("shutting down (within {}s)", deadline.as_secs());
     let began = tokio::time::Instant::now();
+    *ends_by
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(began + deadline);
     match tokio::time::timeout(deadline, process.shutdown()).await {
         Ok(done) => done?,
         Err(_) => {
@@ -480,17 +510,11 @@ async fn serve(
     }
     tracing::info!("stopped cleanly");
     if system_reset.load(std::sync::atomic::Ordering::Acquire) {
-        // A moment for the fleet link to send the frame saying so; best effort.
-        tokio::time::sleep(ENDING_FRAME_WAIT).await;
+        // The fleet link's last word, sent as the program ends, says so.
         return Err(SystemReset.into());
     }
     Ok(())
 }
-
-/// How long a process ending for a system reset leaves its fleet link to send the
-/// frame saying so before it ends. Without the frame the fleet still raises the
-/// robot's lost link.
-const ENDING_FRAME_WAIT: Duration = Duration::from_millis(300);
 
 /// The runtime stopped with nobody asking: joins its threads, which have already left
 /// their loops, and ends with [`RuntimeStopped`].

@@ -895,7 +895,9 @@ def run_unfillable(robot: Robot, token: Credential, admin: Credential) -> list[s
     relayed = wait_row_relayed(past_gap)
     last.kill()
     keep("unfillable", "replaced-store", gone)
-    missing = list(range(on_fleet + 1, off_fleet + 1))
+    # As its link comes up the robot sends its newest row again, the last one made
+    # off the fleet: the fleet never had the ones before it.
+    missing = list(range(on_fleet + 1, off_fleet))
     fresh = Robot(SCRATCH / "data-unfillable-controller", robot.server, SCRATCH / "unfillable" / "new")
     fresh.start(fresh=True)
     time.sleep(COMMITTED_S)
@@ -911,7 +913,7 @@ def run_unfillable(robot: Robot, token: Credential, admin: Credential) -> list[s
     keep("unfillable", "after-solution", after)
     held = [int(r[0]) for r in sql(SOLUTION_DB, "SELECT DISTINCT seq FROM robot_counter_rows "
                                                 f"WHERE robot_instance_id = '{C1_ID}' "
-                                                f"AND seq BETWEEN {on_fleet + 1} AND {off_fleet}")] \
+                                                f"AND seq BETWEEN {on_fleet + 1} AND {off_fleet - 1}")] \
         if missing else []
     fresh.stop()
     robot.data = fresh.data
