@@ -4,6 +4,7 @@
 //! of every order the fleet took. The Solution database is never used for it,
 //! so a stopped Solution does not stop order intake. See ADR-077.
 
+use std::collections::HashMap;
 use std::str::FromStr as _;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -15,7 +16,9 @@ use sqlx::migrate::{MigrateError, Migrator};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use uuid::Uuid;
 
-use crate::robot_counters::{ALARM_AT, CountersBacklog, CountersKept, KeptCounters, ROW_CAP};
+use crate::robot_counters::{
+    CountersBacklog, CountersKept, KeptCounters, ROW_CAP, backlog_from_counts,
+};
 
 /// Embedded ledger migrations (`migrations/`).
 ///
@@ -926,7 +929,7 @@ impl Ledger {
                 WHERE (robot_id, seq, hash) IN ( \
                       SELECT robot_id, seq, hash FROM ledger.robot_counter_rows \
                        WHERE robot_id = $1 \
-                       ORDER BY received_at DESC, seq DESC OFFSET $2) \
+                       ORDER BY arrival DESC OFFSET $2) \
                 RETURNING seq) \
              SELECT min(seq), max(seq), count(*) FROM gone",
         )
@@ -954,8 +957,9 @@ impl Ledger {
 
     /// Deletes the rows the Solution `taken` (ones not held are ignored), then
     /// lists the rows it has not taken of `robots`, or of every robot when
-    /// `robots` is empty: by robot id, each robot's in the order received, at
-    /// most `limit` rows. The flag says rows remain beyond those listed. One
+    /// `robots` is empty: oldest arrival first across all of them, so one robot
+    /// holding many rows cannot keep the others off the page, at most `limit`
+    /// rows. The flag says rows remain beyond those listed. One
     /// transaction, so a row is never gone without its taking having been
     /// answered. See ADR-091.
     ///
@@ -993,16 +997,25 @@ impl Ledger {
             .await?;
         }
         let ask = i64::try_from(limit).unwrap_or(i64::MAX).saturating_add(1);
-        let mut rows: Vec<Row> = sqlx::query_as(
-            "SELECT robot_id, seq, kind, body, hash, received_at \
-               FROM ledger.robot_counter_rows \
-              WHERE cardinality($1::uuid[]) = 0 OR robot_id = ANY($1) \
-              ORDER BY robot_id, received_at, seq LIMIT $2",
-        )
-        .bind(robots)
-        .bind(ask)
-        .fetch_all(&mut *tx)
-        .await?;
+        let mut rows: Vec<Row> = if robots.is_empty() {
+            sqlx::query_as(
+                "SELECT robot_id, seq, kind, body, hash, received_at \
+                   FROM ledger.robot_counter_rows ORDER BY arrival LIMIT $1",
+            )
+            .bind(ask)
+            .fetch_all(&mut *tx)
+            .await?
+        } else {
+            sqlx::query_as(
+                "SELECT robot_id, seq, kind, body, hash, received_at \
+                   FROM ledger.robot_counter_rows WHERE robot_id = ANY($1) \
+                  ORDER BY arrival LIMIT $2",
+            )
+            .bind(robots)
+            .bind(ask)
+            .fetch_all(&mut *tx)
+            .await?
+        };
         tx.commit().await?;
         let more = rows.len() > limit;
         rows.truncate(limit);
@@ -1024,28 +1037,32 @@ impl Ledger {
         Ok((rows, more))
     }
 
+    /// How many untaken rows each robot holds. Robots holding none are absent.
+    ///
+    /// # Errors
+    ///
+    /// Any database error.
+    pub async fn counters_by_robot(&self) -> Result<HashMap<Uuid, usize>, sqlx::Error> {
+        let held: Vec<(Uuid, i64)> = sqlx::query_as(
+            "SELECT robot_id, count(*) FROM ledger.robot_counter_rows GROUP BY robot_id",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(held
+            .into_iter()
+            .map(|(robot, n)| (robot, usize::try_from(n).unwrap_or(0)))
+            .collect())
+    }
+
     /// How many untaken rows robots hold, as far as the alarm is concerned.
     ///
     /// # Errors
     ///
     /// Any database error.
     pub async fn counters_backlog(&self) -> Result<CountersBacklog, sqlx::Error> {
-        let held: Vec<(i64,)> = sqlx::query_as(
-            "SELECT count(*) FROM ledger.robot_counter_rows GROUP BY robot_id \
-             HAVING count(*) >= $1",
-        )
-        .bind(i64::try_from(ALARM_AT).unwrap_or(i64::MAX))
-        .fetch_all(&self.pool)
-        .await?;
-        let counts: Vec<usize> = held
-            .into_iter()
-            .map(|(n,)| usize::try_from(n).unwrap_or(0))
-            .collect();
-        Ok(CountersBacklog {
-            robots: counts.len(),
-            most: counts.iter().copied().max().unwrap_or(0),
-            at_cap: counts.iter().filter(|n| **n >= ROW_CAP).count(),
-        })
+        Ok(backlog_from_counts(
+            self.counters_by_robot().await?.into_values(),
+        ))
     }
 
     /// Records a gap in a robot's reports. See ADR-110.

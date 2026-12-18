@@ -775,8 +775,8 @@ impl RobotActor {
 
         for row in self.session.take_counters() {
             // A row dropped here is not lost: the robot keeps its whole chain
-            // and sends the newest row again on connecting (ADR-091). A closed
-            // channel is a fleet that keeps no copy.
+            // and the Solution reads what the fleet missed from it (ADR-091).
+            // A closed channel is a fleet that keeps no copy.
             if let Err(mpsc::error::TrySendError::Full(row)) = self.counters_tx.try_send(row) {
                 tracing::warn!(
                     robot = %robot_id, seq = row.seq,

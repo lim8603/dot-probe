@@ -1,8 +1,9 @@
 //! Each robot's lifetime counters as Solution keeps them: read from the fleet's
 //! copy, checked against the robot's report chain, and served to the console.
 //!
-//! The robot counts and keeps the whole chain; its fleet keeps only the newest
-//! row of each robot and judges nothing. Solution pulls those rows ([`run`]),
+//! The robot counts and keeps the whole chain; its fleet holds the rows the
+//! robot reported until Solution has taken them, and judges nothing. Solution
+//! pulls those rows ([`run`]),
 //! checks each against the last row it took in ([`judge`]) and keeps both the
 //! row and what checking found. The chain's state only worsens: rows it has not
 //! seen leave it `unverified` until they are filled in, and a `mismatch` stays
@@ -836,6 +837,9 @@ pub async fn pull_fleet(
         changed: 0,
         kept: taken.to_vec(),
     };
+    // Robots left unverified by rows taken in: the fleet's copy may have filled
+    // their gap, which only a settle finds.
+    let mut unsettled = std::collections::BTreeSet::new();
     for page in 0..PULL_PAGES {
         let listed =
             match crate::fleet_client::list_robot_counters(addresses, robots, &pulled.kept).await {
@@ -843,7 +847,6 @@ pub async fn pull_fleet(
                 Err(e) if page == 0 => return Err(e),
                 Err(e) => {
                     tracing::debug!(error = %e, "a later page of robot counters was not read");
-                    pulled.kept.clear();
                     break;
                 }
             };
@@ -866,8 +869,11 @@ pub async fn pull_fleet(
                 hash: row.hash.clone(),
             };
             match take(pool, robot, &RelayedRow::from(row)).await {
-                Ok(Some(_)) => {
+                Ok(Some(chain)) => {
                     pulled.changed += 1;
+                    if chain == Chain::Unverified {
+                        unsettled.insert(robot);
+                    }
                     kept.push(named);
                 }
                 Ok(None) => kept.push(named),
@@ -879,6 +885,21 @@ pub async fn pull_fleet(
         pulled.kept = kept;
         if !listed.more || pulled.kept.is_empty() {
             break;
+        }
+    }
+    for robot in unsettled {
+        // A chain no one can complete would be read whole on every row it
+        // takes in, to no end.
+        match unfillable(pool, robot).await {
+            Ok(true) => continue,
+            Ok(false) => {}
+            Err(e) => {
+                tracing::warn!(robot = %robot, error = %e, "could not tell whether a robot's counters gap can be filled");
+                continue;
+            }
+        }
+        if let Err(e) = settle_filled(pool, robot).await {
+            tracing::warn!(robot = %robot, error = %e, "could not settle a robot's counters chain after a pull");
         }
     }
     Ok(pulled)
@@ -936,9 +957,11 @@ pub async fn fill_gap(pool: &PgPool, addresses: &str, robot: Uuid) -> Result<usi
             break;
         }
     }
-    settle_filled(pool, robot)
-        .await
-        .map_err(|e| e.to_string())?;
+    if taken > 0 {
+        settle_filled(pool, robot)
+            .await
+            .map_err(|e| e.to_string())?;
+    }
     Ok(taken)
 }
 
@@ -1054,7 +1077,11 @@ async fn gap_of(pool: &PgPool, robot: Uuid) -> Result<Option<Gap>, sqlx::Error> 
             break;
         }
     }
-    let below = held.iter().filter(|(seq, _)| *seq <= base).count();
+    // Row numbers start at 1: a row numbered 0 is none of the chain's.
+    let below = held
+        .iter()
+        .filter(|(seq, _)| (1..=base).contains(seq))
+        .count();
     let other_controller: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM robot_counter_links l
                           JOIN robot_counters c ON c.robot_instance_id = l.robot_instance_id
@@ -1213,7 +1240,7 @@ async fn take_older(
     .fetch_one(&mut *tx)
     .await?;
     let before = held_row(&mut tx, robot, seq - 1).await?;
-    let judged = judge(
+    let mut judged = judge(
         robot,
         before.as_ref(),
         &Relayed {
@@ -1223,6 +1250,15 @@ async fn take_older(
             hash: &row.hash,
         },
     );
+    // Past a gap the row before is not held, yet the robot's own values never
+    // go down along the chain: they are compared with the nearest rows held on
+    // both sides.
+    if before.is_none()
+        && let Verdict::Taken(taken) = &judged
+        && out_of_order(&mut tx, robot, seq, &taken.values.robot).await?
+    {
+        judged = Verdict::Refused(Mismatch::Decreased);
+    }
     let verdict = if forked && !refused_on_its_own(&judged) {
         Verdict::Refused(Mismatch::ChainRestarted)
     } else {
@@ -1257,6 +1293,44 @@ async fn take_older(
             .await?;
     tx.commit().await?;
     Ok(Some(Chain::parse(&after)))
+}
+
+/// Whether the robot's own `values` of row `seq` are lower than those of the
+/// nearest row held below it, or higher than those of the nearest row held
+/// above it.
+async fn out_of_order(
+    tx: &mut sqlx::PgConnection,
+    robot: Uuid,
+    seq: i64,
+    values: &[CounterValue],
+) -> Result<bool, sqlx::Error> {
+    for (op, order, is_below) in [("<", "DESC", true), (">", "ASC", false)] {
+        let neighbour: Option<Vec<u8>> = sqlx::query_scalar(&format!(
+            "SELECT body FROM robot_counter_rows
+              WHERE robot_instance_id = $1 AND seq {op} $2 AND verdict NOT IN ('mismatch', 'held')
+              ORDER BY seq {order}, id DESC LIMIT 1"
+        ))
+        .bind(robot)
+        .bind(seq)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(neighbour) = neighbour.and_then(|body| {
+            probe_proto::fleet::CountersBody::decode(body.as_slice())
+                .ok()
+                .map(|body| values_of(&body).robot)
+        }) else {
+            continue;
+        };
+        let (lower, higher) = if is_below {
+            (neighbour.as_slice(), values)
+        } else {
+            (values, neighbour.as_slice())
+        };
+        if lowered(lower, higher) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// A row as held: its id, number, kind, body, hash and verdict.
@@ -1459,15 +1533,17 @@ pub async fn pull(pool: &PgPool, named: &mut NamedRows) -> Vec<(String, Uuid)> {
 }
 
 /// Those of `robots` whose chains are filled from the robot, which keeps the
-/// whole chain: one left unverified by rows not seen, and one whose open
+/// whole chain: one left unverified by rows not seen that someone can give
+/// (not one missing rows below a restored row, nor one only another controller
+/// than the connected one can give), and one whose open
 /// restart a restore was already asked for, whose restored row may have been
 /// missed while rows after it came in.
 ///
 /// # Errors
 /// The database's.
 pub async fn robots_to_fill(pool: &PgPool, robots: &[Uuid]) -> Result<Vec<Uuid>, sqlx::Error> {
-    sqlx::query_scalar(
-        "SELECT c.robot_instance_id FROM robot_counters c
+    let candidates: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT c.robot_instance_id, c.chain FROM robot_counters c
           WHERE c.robot_instance_id = ANY($1)
             AND (c.chain = 'unverified'
                  OR EXISTS (SELECT 1 FROM robot_counter_restores r
@@ -1479,7 +1555,16 @@ pub async fn robots_to_fill(pool: &PgPool, robots: &[Uuid]) -> Result<Vec<Uuid>,
     )
     .bind(robots)
     .fetch_all(pool)
-    .await
+    .await?;
+    let mut fill = Vec::with_capacity(candidates.len());
+    for (robot, chain) in candidates {
+        // A chain no one can complete would be read whole every round to no end.
+        if chain == Chain::Unverified.as_str() && unfillable(pool, robot).await? {
+            continue;
+        }
+        fill.push(robot);
+    }
+    Ok(fill)
 }
 
 /// How many robots one round of fills asks at once.
