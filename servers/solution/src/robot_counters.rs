@@ -39,6 +39,10 @@ const KIND_BASELINE: &str = "baseline";
 /// adding the copy to what its new store counted.
 const KIND_RESTORED: &str = "restored";
 
+/// The verdict of a row of a restored chain not on the chain held: it waits,
+/// or stays, apart from it.
+const KEPT_APART: &str = "held";
+
 /// How far the received chain can be trusted. Ordered from best to worst, and
 /// a robot's state is the worst any row brought it to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -1398,7 +1402,15 @@ pub async fn refuse_forked_chains(pool: &PgPool) -> Result<Vec<Uuid>, sqlx::Erro
                  OR EXISTS (SELECT 1 FROM robot_counter_rows r
                              WHERE r.robot_instance_id = c.robot_instance_id
                                AND r.verdict = 'held' AND r.chain_id IS NOT NULL
-                             GROUP BY r.chain_id, r.seq HAVING count(DISTINCT r.hash) > 1))
+                             GROUP BY r.chain_id, r.seq HAVING count(DISTINCT r.hash) > 1)
+                 OR EXISTS (SELECT 1 FROM robot_counter_rows r
+                              JOIN robot_counter_rows t
+                                ON t.robot_instance_id = r.robot_instance_id
+                               AND t.chain_id = r.chain_id AND t.seq = r.seq
+                               AND t.hash <> r.hash
+                               AND t.verdict NOT IN ('mismatch', 'held')
+                             WHERE r.robot_instance_id = c.robot_instance_id
+                               AND r.verdict = 'held' AND r.chain_id IS NOT NULL))
          RETURNING c.robot_instance_id"
     ))
     .fetch_all(pool)
@@ -1589,8 +1601,8 @@ pub async fn write(
     // The write's own row as kept, however it came in: a retry finds what
     // the first attempt's row was judged.
     if let Some(last) = last {
-        let reason: Option<String> = sqlx::query_scalar(
-            "SELECT reason FROM robot_counter_rows
+        let kept: Option<(String, Option<String>)> = sqlx::query_as(
+            "SELECT verdict, reason FROM robot_counter_rows
               WHERE robot_instance_id = $1 AND seq = $2 AND hash = $3
               ORDER BY id LIMIT 1",
         )
@@ -1599,8 +1611,24 @@ pub async fn write(
         .bind(&last.hash)
         .fetch_optional(pool)
         .await
-        .map_err(|e| WriteError::Database(e.to_string()))?
-        .flatten();
+        .map_err(|e| WriteError::Database(e.to_string()))?;
+        // A row left kept apart is not on the chain held, though nothing
+        // refused it: the chain's own reason says why, if it has one.
+        let reason = match kept {
+            Some((verdict, None)) if verdict == KEPT_APART => {
+                let chain_reason: Option<String> = sqlx::query_scalar(
+                    "SELECT mismatch_reason FROM robot_counters WHERE robot_instance_id = $1",
+                )
+                .bind(robot)
+                .fetch_optional(pool)
+                .await
+                .map_err(|e| WriteError::Database(e.to_string()))?
+                .flatten();
+                Some(chain_reason.unwrap_or_else(|| KEPT_APART.to_owned()))
+            }
+            Some((_, reason)) => reason,
+            None => None,
+        };
         if reason.as_deref() == Some(Mismatch::CopyStale.as_str()) {
             return Err(WriteError::CopyStale(format!(
                 "the robot's restored row {} goes on from a copy the chain held went past",

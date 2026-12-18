@@ -700,6 +700,26 @@ pub(super) async fn take(
                 identity.as_deref(),
             )
             .await?;
+            if let Some(identity) = identity.as_deref() {
+                // A row kept apart under a number the restored row takes, or
+                // below it, is another way the chain went.
+                let forked = sqlx::query(
+                    "UPDATE robot_counter_rows SET verdict = 'mismatch', reason = $5
+                      WHERE robot_instance_id = $1 AND chain_id = $2 AND verdict = 'held'
+                        AND seq <= $3 AND hash <> $4",
+                )
+                .bind(robot)
+                .bind(identity)
+                .bind(seq)
+                .bind(&row.hash)
+                .bind(Mismatch::Forked.as_str())
+                .execute(&mut *tx)
+                .await?
+                .rows_affected();
+                if forked > 0 {
+                    chain_mismatch(&mut tx, robot, Mismatch::Forked).await?;
+                }
+            }
             if takes_over {
                 // The chain goes on from this restore's lineage: the earlier
                 // restores' rows are kept apart, as they are when they come
