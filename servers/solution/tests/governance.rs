@@ -210,7 +210,7 @@ async fn solution_operate_tier_and_transition_etag() {
 
     // Manager cannot create a solution (definition write)...
     let body = json!({
-        "name": "gov-sol",
+        "name": common::name("sol"),
         "map_id": map_id,
         "sim_order_sw_instance_id": order_sw,
         "sim_robot_sw_instance_id": robot_sw,
@@ -242,6 +242,7 @@ async fn solution_operate_tier_and_transition_etag() {
     );
     let id = created.body["id"].as_str().unwrap().to_owned();
 
+    common::retire_dead_live_addresses(&fx.pool).await;
     let denied = send_as(
         &fx.app,
         &operator,
@@ -259,6 +260,7 @@ async fn solution_operate_tier_and_transition_etag() {
         denied.body
     );
 
+    common::retire_dead_live_addresses(&fx.pool).await;
     let started = send_as(
         &fx.app,
         &manager,

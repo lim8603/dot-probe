@@ -1198,7 +1198,9 @@ async fn a_draft_does_not_take_a_live_fleet_through_the_servers_address() {
 /// a live one's, and leaves an address that still answers.
 #[tokio::test]
 async fn a_running_test_solution_does_not_hold_a_dead_address() {
-    let Some(fx) = fixture().await else { return };
+    let Some((fx, _db)) = scratch_fixture().await else {
+        return;
+    };
     let map_id = seed_map(&fx).await;
     let sims = common::seed_simulators(&fx.pool).await;
     let (left_install, _) = seed_fleet(&fx, "fleet-left").await;

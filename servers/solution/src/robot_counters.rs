@@ -550,6 +550,12 @@ async fn take_locked(
         identity.as_deref(),
     );
     let verdict = restarted(&mut tx, robot, row, verdict, identity.as_deref()).await?;
+    if verdict == Verdict::Refused(Mismatch::ChainRestarted)
+        && let Some(identity) = identity.as_deref()
+        && restores::counted_by_restore(&mut tx, robot, identity, row).await?
+    {
+        return keep_counted_by_restore(tx, robot, row, identity, before).await;
+    }
     let (row_chain, reason) = match &verdict {
         Verdict::Seen => return Ok(None),
         Verdict::Taken(taken) => (taken.chain, None),
@@ -594,6 +600,30 @@ async fn take_locked(
         );
     }
     Ok(Some(after))
+}
+
+/// Keeps `row`, which its controller wrote before its restore and which came
+/// late, as that controller's restart, and commits `tx`. The restore counted
+/// it, so the chain stays as it was (`before`).
+async fn keep_counted_by_restore(
+    mut tx: sqlx::Transaction<'_, sqlx::Postgres>,
+    robot: Uuid,
+    row: &RelayedRow,
+    identity: &str,
+    before: Option<Chain>,
+) -> Result<Option<Chain>, sqlx::Error> {
+    keep_row(
+        &mut tx,
+        robot,
+        row,
+        Chain::Mismatch,
+        Some(Mismatch::ChainRestarted),
+        Some(identity),
+        host_of(&row.body).as_deref(),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(before)
 }
 
 /// Keeps `row` as received, with what checking found and the identity and
@@ -888,11 +918,12 @@ pub async fn pull_fleet(
         }
     }
     for robot in unsettled {
-        // A chain no one can complete would be read whole on every row it
-        // takes in, to no end.
-        match unfillable(pool, robot).await {
-            Ok(true) => continue,
-            Ok(false) => {}
+        // A settle reads the chain whole: only one that can change something
+        // runs, so a chain left unverified for good is not read on every row
+        // it takes in.
+        match gap_of(pool, robot).await {
+            Ok(Some(gap)) if gap.settleable() => {}
+            Ok(_) => continue,
             Err(e) => {
                 tracing::warn!(robot = %robot, error = %e, "could not tell whether a robot's counters gap can be filled");
                 continue;
@@ -1030,6 +1061,10 @@ struct Gap {
     /// The robot is connected with a controller other than the one that wrote
     /// the held chain.
     other_controller: bool,
+    /// A row held unverified is one [`settle_filled`] checks against the row
+    /// before it: that row is held, and no gap above the newest restored row
+    /// stops the walk before it.
+    unverified_checkable: bool,
 }
 
 impl Gap {
@@ -1043,6 +1078,12 @@ impl Gap {
     const fn askable(&self) -> bool {
         self.above() && !self.other_controller
     }
+
+    /// Whether [`settle_filled`] can change anything: a row it checks is held
+    /// unverified, or every row is held and the chain may be verified.
+    const fn settleable(&self) -> bool {
+        self.unverified_checkable || (!self.above() && !self.missing_below_restored)
+    }
 }
 
 async fn gap_of(pool: &PgPool, robot: Uuid) -> Result<Option<Gap>, sqlx::Error> {
@@ -1054,34 +1095,36 @@ async fn gap_of(pool: &PgPool, robot: Uuid) -> Result<Option<Gap>, sqlx::Error> 
     let Some(Some(newest)) = stored else {
         return Ok(None);
     };
-    let held: Vec<(i64, bool)> = sqlx::query_as(
-        "SELECT seq, bool_or(kind = $2) FROM robot_counter_rows
-          WHERE robot_instance_id = $1 AND verdict NOT IN ('mismatch', 'held')
-          GROUP BY seq ORDER BY seq",
-    )
-    .bind(robot)
-    .bind(KIND_RESTORED)
-    .fetch_all(pool)
-    .await?;
-    let base = held
-        .iter()
-        .filter(|(_, restored)| *restored)
-        .map(|(seq, _)| *seq)
-        .max()
-        .unwrap_or(0);
-    let mut unbroken = base;
-    for (seq, _) in held.iter().filter(|(seq, _)| *seq > base) {
-        if *seq == unbroken + 1 {
-            unbroken = *seq;
-        } else {
-            break;
-        }
-    }
-    // Row numbers start at 1: a row numbered 0 is none of the chain's.
-    let below = held
-        .iter()
-        .filter(|(seq, _)| (1..=base).contains(seq))
-        .count();
+    // Counted in the database: a chain's rows are many, and only these few
+    // numbers are needed of them. The unbroken run starts at the newest
+    // restored row (0 when none) and ends at the first number whose next is
+    // not held. Row numbers start at 1: a row numbered 0 is none of the
+    // chain's.
+    let (unbroken, missing_below_restored, unverified_checkable): (i64, bool, bool) =
+        sqlx::query_as(
+            "WITH h AS (SELECT seq, bool_or(kind = $2) AS restored,
+                               bool_or(verdict = 'unverified') AS unverified
+                          FROM robot_counter_rows
+                         WHERE robot_instance_id = $1 AND verdict NOT IN ('mismatch', 'held')
+                         GROUP BY seq),
+                  b AS (SELECT COALESCE(max(seq) FILTER (WHERE restored), 0) AS base FROM h),
+                  m AS (SELECT (SELECT count(*) FROM h WHERE h.seq BETWEEN 1 AND b.base) < b.base
+                                   AS missing
+                          FROM b),
+                  u AS (SELECT min(c.s) AS unbroken
+                          FROM (SELECT base AS s FROM b
+                                UNION ALL SELECT h.seq FROM h, b WHERE h.seq > b.base) c
+                         WHERE NOT EXISTS (SELECT 1 FROM h WHERE h.seq = c.s + 1))
+             SELECT u.unbroken, m.missing,
+                    EXISTS (SELECT 1 FROM h
+                             WHERE h.unverified AND h.seq <= u.unbroken
+                               AND EXISTS (SELECT 1 FROM h p WHERE p.seq = h.seq - 1))
+               FROM b, m, u",
+        )
+        .bind(robot)
+        .bind(KIND_RESTORED)
+        .fetch_one(pool)
+        .await?;
     let other_controller: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM robot_counter_links l
                           JOIN robot_counters c ON c.robot_instance_id = l.robot_instance_id
@@ -1095,8 +1138,9 @@ async fn gap_of(pool: &PgPool, robot: Uuid) -> Result<Option<Gap>, sqlx::Error> 
     Ok(Some(Gap {
         newest,
         unbroken,
-        missing_below_restored: i64::try_from(below).unwrap_or(i64::MAX) < base,
+        missing_below_restored,
         other_controller,
+        unverified_checkable,
     }))
 }
 
@@ -1250,11 +1294,10 @@ async fn take_older(
             hash: &row.hash,
         },
     );
-    // Past a gap the row before is not held, yet the robot's own values never
-    // go down along the chain: they are compared with the nearest rows held on
-    // both sides.
-    if before.is_none()
-        && let Verdict::Taken(taken) = &judged
+    // The robot's own values never go down along the chain: whether or not the
+    // row before is held, they are compared with the nearest rows held on both
+    // sides, since rows above may be held past a gap.
+    if let Verdict::Taken(taken) = &judged
         && out_of_order(&mut tx, robot, seq, &taken.values.robot).await?
     {
         judged = Verdict::Refused(Mismatch::Decreased);

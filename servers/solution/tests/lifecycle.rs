@@ -55,6 +55,7 @@ async fn seed_world_pack(pool: &PgPool) -> String {
 /// A created solution plus the seed it owns, so the test can tear everything down.
 struct Sol {
     id: String,
+    name: String,
     hash: String,
 }
 
@@ -85,6 +86,7 @@ async fn sol_row_version(fx: &Fixture, id: &str) -> serde_json::Value {
 }
 
 async fn create_solution(fx: &Fixture, profile: &str) -> Sol {
+    let name = common::name("sol");
     let hash = seed_world_pack(&fx.pool).await;
     let map_id: Uuid =
         sqlx::query_scalar("SELECT map_id FROM world_packs WHERE world_pack_hash = $1")
@@ -105,7 +107,7 @@ async fn create_solution(fx: &Fixture, profile: &str) -> Sol {
         "POST",
         "/api/v1/solutions",
         Some(json!({
-            "name": "lifecycle-sol",
+            "name": name,
             "map_id": map_id,
             "environment_profile": profile,
             "robot_assignments": common::seed_roster(&fx.pool).await,
@@ -121,7 +123,7 @@ async fn create_solution(fx: &Fixture, profile: &str) -> Sol {
     if profile == "LIVE" {
         common::ensure_live_fleet(&fx.pool, &id).await;
     }
-    Sol { id, hash }
+    Sol { id, name, hash }
 }
 
 /// Put solution `id` in `state` directly, as a stop leaves it while its fleet
@@ -162,6 +164,7 @@ async fn start_stop_simulation_cycle() {
     let id = &sol.id;
 
     // Start -> Running(Simulation).
+    common::retire_dead_live_addresses(&fx.pool).await;
     let (status, started) = send(
         &fx.app,
         "POST",
@@ -173,6 +176,7 @@ async fn start_stop_simulation_cycle() {
     assert_eq!(started["state"], "Running(Simulation)");
 
     // Starting again while running -> 409.
+    common::retire_dead_live_addresses(&fx.pool).await;
     let (status, _) = send(
         &fx.app,
         "POST",
@@ -342,6 +346,7 @@ async fn live_start_requires_live_lifecycle() {
 
     // A LIVE-profile draft cannot start — promotion is the only path to
     // Running(Live) (gate rows are audit records, not an authorization bit).
+    common::retire_dead_live_addresses(&fx.pool).await;
     let (status, _) = send(
         &fx.app,
         "POST",
@@ -366,6 +371,7 @@ async fn live_start_requires_live_lifecycle() {
     )
     .await;
     assert_eq!(status, StatusCode::CREATED);
+    common::retire_dead_live_addresses(&fx.pool).await;
     let (status, _) = send(
         &fx.app,
         "POST",
@@ -386,6 +392,7 @@ async fn live_start_requires_live_lifecycle() {
     .await;
     assert_eq!(status, StatusCode::OK, "body = {outcome}");
     assert_eq!(outcome["promoted"], true);
+    common::retire_dead_live_addresses(&fx.pool).await;
     let (status, started) = send(
         &fx.app,
         "POST",
@@ -405,6 +412,7 @@ async fn live_start_requires_live_lifecycle() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body = {stopped}");
+    common::retire_dead_live_addresses(&fx.pool).await;
     let (status, restarted) = send(
         &fx.app,
         "POST",
@@ -440,7 +448,7 @@ async fn create_solution_on(fx: &Fixture, hash: &str, name: &str) -> String {
         "POST",
         "/api/v1/solutions",
         Some(json!({
-            "name": name,
+            "name": common::name(name),
             "map_id": map_id,
             "robot_assignments": common::seed_roster(&fx.pool).await,
         })),
@@ -477,6 +485,10 @@ async fn sql_cleanup(pool: &PgPool, solution_ids: &[&str]) {
 }
 
 #[tokio::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one promotion walked through both solutions' starts in order"
+)]
 async fn promote_switches_the_single_live_solution() {
     let Some(fx) = fixture().await else {
         eprintln!("skipping: TEST_DATABASE_URL not set");
@@ -543,6 +555,7 @@ async fn promote_switches_the_single_live_solution() {
     assert_eq!(row_a["lifecycle"], "retired");
 
     // A retired solution cannot start...
+    common::retire_dead_live_addresses(&fx.pool).await;
     let (status, _) = send(
         &fx.app,
         "POST",
@@ -554,6 +567,7 @@ async fn promote_switches_the_single_live_solution() {
 
     // ...while B (the current live) is RUNNING, the switch is refused — a
     // running live must be stopped before it can be displaced.
+    common::retire_dead_live_addresses(&fx.pool).await;
     let (status, _) = send(
         &fx.app,
         "POST",
@@ -1211,7 +1225,7 @@ async fn live_definition_is_immutable_except_assignments() {
     // The artifact is not copied (ADR-067): a clone starts without one.
     assert!(copy["world_pack_hash"].is_null(), "{copy}");
     assert_eq!(copy["map_version_id"], sol_row_version(&fx, id).await);
-    assert_eq!(copy["name"], "lifecycle-sol (copy)");
+    assert_eq!(copy["name"], format!("{} (copy)", sol.name));
     let copy_id = copy["id"].as_str().unwrap().to_owned();
 
     // The clone carries the source's overlay, not an empty layout (ADR-020): a
@@ -1251,6 +1265,7 @@ async fn history_records_lifecycle_transitions() {
     let sol = create_solution(&fx, "SIMULATION").await;
     let id = &sol.id;
 
+    common::retire_dead_live_addresses(&fx.pool).await;
     send(
         &fx.app,
         "POST",
@@ -2023,6 +2038,7 @@ async fn a_live_solution_without_a_world_pack_does_not_start() {
         .execute(&fx.pool)
         .await
         .unwrap();
+    common::retire_dead_live_addresses(&fx.pool).await;
     let (status, body) = send(
         &fx.app,
         "POST",
