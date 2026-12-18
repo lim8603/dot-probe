@@ -270,13 +270,6 @@ async fn restore(
             retry_after_secs,
         }))
     };
-    // Refused before the restore is recorded: a record left behind would read
-    // as a restore whose outcome is unknown for good.
-    if used_for_another_write(&state, id, request_id, "robot_counters.restore").await? {
-        return Err(ApiError::Validation(
-            "request_id was already used for another counters write".to_owned(),
-        ));
-    }
     if restores::recorded(&state.pool, id, request_id)
         .await?
         .is_none()
@@ -288,8 +281,16 @@ async fn restore(
             0,
         ));
     }
+    // Refused before the restore is recorded, under the request id's lock: a
+    // record left behind would read as a restore whose outcome is unknown for
+    // good.
     let asked = match restores::ask(&state.pool, id, request_id).await? {
         Ok(asked) => asked,
+        Err(AskRefusal::RequestUsed) => {
+            return Err(ApiError::Validation(
+                "request_id was already used for another counters write".to_owned(),
+            ));
+        }
         Err(AskRefusal::NoCopy) => {
             return Err(refused(
                 "robot_counters_no_copy",
@@ -545,6 +546,21 @@ async fn record_request(
     .bind(request_id.to_string())
     .fetch_optional(&mut *tx)
     .await?;
+    // A restore recorded under the id is the id's first use, whichever robot
+    // it is on, until its own write is audited.
+    let restored: Option<Uuid> = sqlx::query_scalar(
+        "SELECT robot_instance_id FROM robot_counter_restores WHERE request_id = $1",
+    )
+    .bind(request_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if held.is_none()
+        && restored.is_some_and(|robot| robot != id || action != "robot_counters.restore")
+    {
+        return Err(ApiError::Validation(
+            "request_id was already used for another counters write".to_owned(),
+        ));
+    }
     match held {
         Some((held_action, held_robot, held_detail))
             if held_action == action && held_robot == id && same_write(&held_detail, detail) =>
@@ -569,27 +585,6 @@ async fn record_request(
             Ok(detail.clone())
         }
     }
-}
-
-/// Whether `request_id` was first recorded for a counters write other than
-/// `action` on robot `id`, which [`record_request`] refuses.
-async fn used_for_another_write(
-    state: &AppState,
-    id: Uuid,
-    request_id: Uuid,
-    action: &str,
-) -> ApiResult<bool> {
-    let first: Option<(String, Uuid)> = sqlx::query_as(
-        "SELECT action, target_id FROM audit_log
-          WHERE action IN ('robot_counters.replace_part', 'robot_counters.set_baseline',
-                           'robot_counters.restore')
-            AND detail ->> 'request_id' = $1
-          ORDER BY id LIMIT 1",
-    )
-    .bind(request_id.to_string())
-    .fetch_optional(&state.pool)
-    .await?;
-    Ok(first.is_some_and(|(held_action, held_robot)| held_action != action || held_robot != id))
 }
 
 /// Whether a counters write was recorded under `request_id`.

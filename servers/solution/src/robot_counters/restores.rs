@@ -262,6 +262,8 @@ pub async fn keep_links(
 /// Why a new restore cannot be asked now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AskRefusal {
+    /// The request id is another write's, or another robot's restore.
+    RequestUsed,
     /// The robot's fleet does not list it connected.
     NotConnected,
     /// The connected controller does not carry restores aimed at it.
@@ -280,7 +282,9 @@ type HeldCopy = (Option<i64>, Option<Vec<u8>>, Option<String>);
 
 /// Records a new restore of `robot` under `request_id`, or returns the one
 /// already recorded under it, which is sent as it was first recorded. The
-/// record is read under the robot's lock, so attempts at once record it once.
+/// record is read under the request id's lock and then the robot's, so
+/// attempts at once record it once, and an id another write or another
+/// robot's restore has is refused.
 ///
 /// A new one is meant for the controller connected now, goes on under a fresh
 /// identity, and copies the newest row held. The earlier restores whose
@@ -295,10 +299,35 @@ pub async fn ask(
     request_id: Uuid,
 ) -> Result<Result<Asked, AskRefusal>, sqlx::Error> {
     let mut tx = pool.begin().await?;
+    // The request id's lock comes before the robot's, as every write records
+    // its request under it: what the id was used for is read under it.
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 1))")
+        .bind(request_id)
+        .execute(&mut *tx)
+        .await?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))")
         .bind(robot)
         .execute(&mut *tx)
         .await?;
+    let used: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM (SELECT action, target_id FROM audit_log
+                                        WHERE action IN ('robot_counters.replace_part',
+                                                         'robot_counters.set_baseline',
+                                                         'robot_counters.restore')
+                                          AND detail ->> 'request_id' = $1
+                                        ORDER BY id LIMIT 1) first
+                         WHERE first.action <> 'robot_counters.restore' OR first.target_id <> $2)
+             OR EXISTS (SELECT 1 FROM robot_counter_restores
+                         WHERE request_id = $3 AND robot_instance_id <> $2)",
+    )
+    .bind(request_id.to_string())
+    .bind(robot)
+    .bind(request_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if used {
+        return Ok(Err(AskRefusal::RequestUsed));
+    }
     if let Some(asked) = recorded(&mut *tx, robot, request_id).await? {
         return Ok(Ok(asked));
     }

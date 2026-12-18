@@ -2816,3 +2816,102 @@ async fn a_row_kept_apart_clashing_with_one_taken_in_is_found_at_start() {
     assert!(refused.contains(&robot), "{refused:?}");
     assert_eq!(counters_of(&fx, robot).await["mismatch_reason"], "forked");
 }
+
+/// Whether a restore is recorded under `request_id`, on any robot.
+async fn restore_recorded(fx: &Fixture, request_id: Uuid) -> bool {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM robot_counter_restores WHERE request_id = $1)")
+        .bind(request_id)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("read")
+}
+
+/// A restore is recorded only under a request id no other write has: the
+/// check is the record's own, made under the request id's lock, not before it.
+#[tokio::test]
+async fn a_restore_is_not_recorded_under_an_id_another_write_has() {
+    use probe_solution_server::robot_counters::restores;
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, fleet, _url, _, _) = restarted_robot(&fx).await;
+    let manager = role_token(&fx, "counters-ask-used-id-manager", "Manager").await;
+    let request_id = Uuid::new_v4();
+    fleet.hold_write_answer(write_answer(pb::RobotCountersOutcome::Refused, Vec::new()));
+    let replaced = post_as(
+        &fx,
+        &manager,
+        &format!("/api/v1/robot-instances/{robot}/counters/part-replacements"),
+        json!({ "part": "lift", "request_id": request_id }),
+    )
+    .await;
+    assert_eq!(replaced.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let asked = restores::ask(&fx.pool, robot, request_id)
+        .await
+        .expect("no database error");
+    assert!(asked.is_err(), "{asked:?}");
+    assert!(!restore_recorded(&fx, request_id).await);
+}
+
+/// A request id is one write's on one robot: a write asked under an id a
+/// restore was recorded under is refused, so the restore's record stays the
+/// only one of it.
+#[tokio::test]
+async fn a_write_is_not_recorded_under_an_id_a_restore_has() {
+    use probe_solution_server::robot_counters::restores;
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, _fleet, _url, _, _) = restarted_robot(&fx).await;
+    let manager = role_token(&fx, "counters-write-restore-id-manager", "Manager").await;
+    let request_id = Uuid::new_v4();
+    restores::ask(&fx.pool, robot, request_id)
+        .await
+        .expect("no database error")
+        .expect("asked");
+
+    let replaced = post_as(
+        &fx,
+        &manager,
+        &format!("/api/v1/robot-instances/{robot}/counters/part-replacements"),
+        json!({ "part": "lift", "request_id": request_id }),
+    )
+    .await;
+    assert_eq!(
+        replaced.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{}",
+        replaced.body
+    );
+    assert!(audits_of(&fx, request_id).await.is_empty());
+}
+
+/// A request id used for restores of two robots at once is refused for one,
+/// not failed on the record's key.
+#[tokio::test]
+async fn attempts_at_once_for_two_robots_under_one_request_id_record_it_once() {
+    use probe_solution_server::robot_counters::restores;
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    for _ in 0..8 {
+        let (one, _, _, _, _) = restarted_robot(&fx).await;
+        let (two, _, _, _, _) = restarted_robot(&fx).await;
+        let request_id = Uuid::new_v4();
+        let (first, second) = tokio::join!(
+            restores::ask(&fx.pool, one, request_id),
+            restores::ask(&fx.pool, two, request_id),
+        );
+        let first = first.expect("no database error");
+        let second = second.expect("no database error");
+        assert_eq!(
+            [first.is_ok(), second.is_ok()]
+                .into_iter()
+                .filter(|ok| *ok)
+                .count(),
+            1,
+            "{first:?} {second:?}"
+        );
+    }
+}
