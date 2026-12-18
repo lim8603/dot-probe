@@ -1372,6 +1372,45 @@ async fn a_write_asked_while_the_robot_is_not_heard_can_be_retried_once_it_is() 
     assert_eq!(audits_of(&fx, request_id).await.len(), 1);
 }
 
+/// A write to a robot that is heard but whose software names no controller of
+/// its own is refused as unsupported, with no retry: asking again cannot help
+/// until the robot is updated. Once it is not heard, the answer is the
+/// retryable one again.
+#[tokio::test]
+async fn a_write_to_a_robot_too_old_to_name_its_controller_says_update_it_first() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, _) = seed_robot(&fx).await;
+    let (fleet, url) = common::stand_in_fleet::spawn_fleet().await;
+    running_solution_holding(&fx, robot, &url).await;
+    let first = chain_row(robot, 1, &[0; 32], 100.0, 7.0);
+    pull_row(&fx, &fleet, &url, robot, &first).await;
+    fleet.hold_link(robot, "", "hw-older", false);
+    pull_fleet(&fx.pool, &url, &[robot]).await.expect("pulled");
+    let manager = role_token(&fx, "counters-older-manager", "Manager").await;
+    let uri = format!("/api/v1/robot-instances/{robot}/counters/part-replacements");
+    let request_id = Uuid::new_v4();
+    let body = json!({ "part": "lift", "request_id": request_id });
+
+    let older = post_as(&fx, &manager, &uri, body.clone()).await;
+    assert_eq!(older.status, StatusCode::CONFLICT, "{}", older.body);
+    assert_eq!(older.body["reason_code"], "robot_counters_unsupported");
+    assert_eq!(older.body["retry_after_secs"], 0, "{}", older.body);
+    assert!(fleet.writes().is_empty(), "the robot is not asked");
+    assert!(
+        audits_of(&fx, request_id).await.is_empty(),
+        "nothing recorded"
+    );
+
+    fleet.drop_link(robot);
+    pull_fleet(&fx.pool, &url, &[robot]).await.expect("pulled");
+    let unheard = post_as(&fx, &manager, &uri, body).await;
+    assert_eq!(unheard.status, StatusCode::CONFLICT, "{}", unheard.body);
+    assert_eq!(unheard.body["reason_code"], "robot_counters_not_connected");
+    assert_eq!(unheard.body["retry_after_secs"], 5, "{}", unheard.body);
+}
+
 /// `row` as a robot that knows its chain's identity sends it: its body carries
 /// `chain`, and its hash is taken again.
 fn in_chain(mut row: pb::RobotCountersRow, chain: Uuid) -> pb::RobotCountersRow {

@@ -190,6 +190,41 @@ pub async fn link(pool: &PgPool, robot: Uuid) -> Result<Option<Link>, sqlx::Erro
     )
 }
 
+/// Why no controller can be named for a robot now, by its link.
+///
+/// The two differ in what helps: a robot not heard is heard again by itself,
+/// so asking again later can succeed; a robot heard whose software names no
+/// chain of its own never will until it is updated, so a retry hint there
+/// would leave the operator waiting on nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unnamed {
+    /// No link read yet, or the fleet lists the robot as not connected.
+    NotConnected,
+    /// Connected, but its software announces no chain identity.
+    NeedsUpdate,
+}
+
+impl Unnamed {
+    /// The reason as the counters view and the console spell it.
+    #[must_use]
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::NotConnected => "not_connected",
+            Self::NeedsUpdate => "needs_update",
+        }
+    }
+}
+
+/// Why `link` names no controller, or `None` when it names one.
+#[must_use]
+pub fn unnamed(link: Option<&Link>) -> Option<Unnamed> {
+    match link {
+        Some(l) if l.connected && !l.chain_id.is_empty() => None,
+        Some(l) if l.connected => Some(Unnamed::NeedsUpdate),
+        _ => Some(Unnamed::NotConnected),
+    }
+}
+
 /// Keeps the links a fleet listed for `robots`: each robot it left out is no
 /// longer connected through it.
 ///
@@ -1008,14 +1043,15 @@ pub async fn shown(pool: &PgPool, robot: Uuid, restarted: bool) -> Result<Shown,
 /// Whether a restore can be asked now of `robot`, whose chain waits for one,
 /// and why not when it cannot because of the controller connected.
 async fn waiting(pool: &PgPool, robot: Uuid) -> Result<(bool, Option<&'static str>), sqlx::Error> {
-    let Some(link) = link(pool, robot).await? else {
-        return Ok((false, Some("not_connected")));
-    };
-    if !link.connected {
-        return Ok((false, Some("not_connected")));
+    let link = link(pool, robot).await?;
+    if let Some(why) = unnamed(link.as_ref()) {
+        return Ok((false, Some(why.code())));
     }
-    if !link.restore_target || link.chain_id.is_empty() {
-        return Ok((false, Some("needs_update")));
+    let Some(link) = link else {
+        return Ok((false, Some(Unnamed::NotConnected.code())));
+    };
+    if !link.restore_target {
+        return Ok((false, Some(Unnamed::NeedsUpdate.code())));
     }
     let restorable: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM robot_counter_restarts rs

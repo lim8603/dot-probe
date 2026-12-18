@@ -395,6 +395,7 @@ async fn counters_write(
 ) -> ApiResult<Json<crate::robot_counters::RobotCountersView>> {
     use crate::fleet_client::CountersWrite;
     use crate::robot_counters::WriteError;
+    use crate::robot_counters::restores::{Unnamed, unnamed};
     let known: bool =
         sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM robot_instances WHERE id = $1)")
             .bind(id)
@@ -413,26 +414,37 @@ async fn counters_write(
     };
     let request_id = request_id.unwrap_or_else(Uuid::new_v4);
     let restore = matches!(write, CountersWrite::Restore { .. });
+    let mut why_unnamed = None;
     if let Value::Object(map) = &mut detail {
         map.insert("request_id".to_owned(), Value::from(request_id.to_string()));
         if !restore {
             let link = crate::robot_counters::restores::link(&state.pool, id).await?;
-            if let Some(link) = link.filter(|l| l.connected && !l.chain_id.is_empty()) {
+            why_unnamed = unnamed(link.as_ref());
+            if let (None, Some(link)) = (why_unnamed, link) {
                 map.insert("target_chain_id".to_owned(), Value::from(link.chain_id));
                 map.insert("target_host_id".to_owned(), Value::from(link.host_id));
             }
         }
     }
     // A first record names the controller the write is meant for, so one is
-    // not made while no controller is known: the same id is asked again once
-    // the robot is heard.
+    // not made while no controller is known. A robot not heard is asked the
+    // same id again once it is; one too old to name its controller is not
+    // retried, as no retry helps until it is updated.
     if !restore && target_of(&detail).is_none() && !write_recorded(state, request_id).await? {
-        return Err(refused(
-            "robot_counters_not_connected",
-            "the robot is not heard, so the controller the write is meant for is not known"
-                .to_owned(),
-            5,
-        ));
+        return Err(match why_unnamed {
+            Some(Unnamed::NeedsUpdate) => refused(
+                "robot_counters_unsupported",
+                "the robot's software is older than writes aimed at a controller: update it first"
+                    .to_owned(),
+                0,
+            ),
+            _ => refused(
+                "robot_counters_not_connected",
+                "the robot is not heard, so the controller the write is meant for is not known"
+                    .to_owned(),
+                5,
+            ),
+        });
     }
     let held = record_request(state, user, &ip, id, request_id, action, &detail).await?;
     if !restore {
