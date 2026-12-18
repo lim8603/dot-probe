@@ -1113,6 +1113,57 @@ async fn the_fleet_service_lists_the_counters_the_ledger_keeps() {
     }
 }
 
+/// Every row a robot reported between two of the Solution's reads is listed,
+/// not only the newest: the robot's PC may be replaced before the Solution
+/// asks it for the rows it missed, and then the fleet's copy is the only one
+/// left. See ADR-091.
+#[tokio::test]
+async fn the_fleet_service_lists_every_row_reported_since_the_last_read() {
+    use probe_fleet_interface::{CounterRowKind, RobotCounters};
+    use probe_fleet_server::serve::FleetGrpc;
+    use probe_proto::fleet::ListRobotCountersRequest;
+    use probe_proto::fleet::fleet_service_server::FleetService as _;
+    let Some((_, pool)) = ledger().await else {
+        return;
+    };
+    let ledger = Ledger::from_pool(pool);
+    let robot = Uuid::new_v4();
+    for (seq, kind) in [
+        (25_u64, CounterRowKind::Report),
+        (26, CounterRowKind::Report),
+        (27, CounterRowKind::Baseline),
+    ] {
+        ledger
+            .record_robot_counters(&RobotCounters {
+                robot_id: robot,
+                seq,
+                kind,
+                body: vec![0x08, u8::try_from(seq).unwrap()],
+                hash: vec![u8::try_from(seq).unwrap(); 32],
+            })
+            .await
+            .unwrap();
+    }
+    let grpc =
+        FleetGrpc::new(tokio::sync::mpsc::channel(1).0, None).with_counters(Intake::Ledger(ledger));
+
+    let rows = grpc
+        .list_robot_counters(Request::new(ListRobotCountersRequest {
+            envelope: None,
+            robot_ids: vec![robot.to_string()],
+        }))
+        .await
+        .expect("listed")
+        .into_inner()
+        .rows;
+    let seqs: Vec<u64> = rows.iter().map(|r| r.seq).collect();
+    assert_eq!(
+        seqs,
+        vec![25, 26, 27],
+        "every row not yet taken, oldest first"
+    );
+}
+
 /// A TCP forwarder to the database that can be cut and restored, or muted:
 /// connections stay open and the database's answers are dropped.
 struct Proxy {
