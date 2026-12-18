@@ -51,7 +51,7 @@
   - **「로봇이 버린 관제 자체 이동 재전송」**(`7620d973` → 지금 `progress.rs:364` `watch_lost_moves`) → 남김(경로가 지워진 경우 감시에서 빠질 수 있어 무언정지를 배제 못 함).
   - **F17** — `charging.rs:1115`(사람이 충전 중 로봇을 밀어낸 일을 알림)는 안전 쪽 → Pulse 확인 전 남김.
   - **A1** — MS-015 T11(Pulse)이 MPPI 주행 모듈 조립을 전제로 한다(감사에 없던 사실) → Master 질문에 함께. 곁가지: MS-004 Phase 3 표의 TASK-030 – 033 Planned → Done(원장과 맞춤).
-- **Master 결정 목록(하나씩)** — ① C23 = A17 `REJECTION_DUPLICATE_ORDER`(#565 질문 중) ② S10 · F7 카탈로그 기한 칸 8 ③ C-D1 장치 포트 아홉(ADR-012) ④ C-D3 RunBundle ⑤ A1 MPPI 주행 · 통행 격자 ⑥ S4 `environment-profile`(감사에 없던 소비처 `deploy/drills/estop_latch_drill.py:120` · ADR-070) ⑦ A18 InfluxDB · Grafana 컨테이너(MS-014) ⑧ `CONTACTOR_OPEN_UNCONFIRMED`(Pulse 질문). 좌석 몫 결정(C-D2 · F14 계약 판 사다리)은 Pulse 와.
+- **Master 결정 목록(하나씩)** — ① C23 = A17 `REJECTION_DUPLICATE_ORDER` = **지움(Master #565 「지운다」)** — proto 값 2 `reserved`(번호 · 이름) · 별칭 두 곳 · order-sim 변환 줄 · ADR-034 개정 한 줄 · S1 계약 묶음에서 ② S10 · F7 카탈로그 기한 칸 8 ③ C-D1 장치 포트 아홉(ADR-012) ④ C-D3 RunBundle ⑤ A1 MPPI 주행 · 통행 격자 ⑥ S4 `environment-profile`(감사에 없던 소비처 `deploy/drills/estop_latch_drill.py:120` · ADR-070) ⑦ A18 InfluxDB · Grafana 컨테이너(MS-014) ⑧ `CONTACTOR_OPEN_UNCONFIRMED`(Pulse 질문). 좌석 몫 결정(C-D2 · F14 계약 판 사다리)은 Pulse 와.
 
 ## 3. 조각과 일정
 
