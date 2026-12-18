@@ -310,17 +310,18 @@ test("a save answered after another pair's edit began leaves that edit as it is"
   await leftovers();
 
   try {
-    await create(nameA, ['e2e-left-a1', 'e2e-left-a2'], 'postgres://fleet:asecret@10.9.2.1/fleet');
+    const idA = await create(nameA, ['e2e-left-a1', 'e2e-left-a2'], 'postgres://fleet:asecret@10.9.2.1/fleet');
     const idB = await create(nameB, ['e2e-left-b1', 'e2e-left-b2'], 'postgres://fleet:bsecret@10.9.3.1/fleet');
 
-    // The next request `hold` matches waits until `release` lets it through.
+    // The next request `hold` matches waits until `release` lets every held one through.
     let hold: ((method: string, path: string) => boolean) | null = null;
-    let release = () => {};
+    const held: Array<() => void> = [];
+    const release = () => held.splice(0).forEach((go) => go());
     await page.route('**/api/v1/fleet-pairs**', async (route) => {
       const r = route.request();
       if (hold?.(r.method(), new URL(r.url()).pathname)) {
         hold = null;
-        await new Promise<void>((resolve) => (release = resolve));
+        await new Promise<void>((resolve) => held.push(resolve));
       }
       await route.continue();
     });
@@ -401,6 +402,30 @@ test("a save answered after another pair's edit began leaves that edit as it is"
     await expect(page.getByTestId('detail-edit')).toHaveCount(0);
     release();
     expect((await late).status()).toBe(200);
+    await expect(page.getByTestId('detail-edit')).toBeEnabled();
+
+    // Two saves on their way at once: B's save does not free A's edit while A's answer is still out.
+    const putOf = (id: string) => (r: { request: () => { method: () => string }; url: () => string }) =>
+      r.request().method() === 'PUT' && r.url().includes(`/fleet-pairs/${id}/databases`);
+    await openEdit(nameA);
+    await backupDb.fill('postgres://fleet:afifth@10.9.2.5/fleet');
+    hold = (method) => method === 'PUT';
+    const answerA = page.waitForResponse(putOf(idA));
+    await page.getByRole('button', { name: '저장' }).click();
+    await expect.poll(() => hold).toBeNull();
+    await openEdit(nameB);
+    await mainDb.fill('postgres://fleet:bfifth@10.9.3.5/fleet');
+    hold = (method) => method === 'PUT';
+    const answerB = page.waitForResponse(putOf(idB));
+    await page.getByRole('button', { name: '저장' }).click();
+    await expect.poll(() => hold).toBeNull();
+    await row(nameA).click();
+    await expect(detail).toContainText(nameA);
+    await expect(page.getByTestId('detail-edit-locked')).toBeVisible();
+    await expect(page.getByTestId('detail-edit')).toHaveCount(0);
+    release();
+    expect((await answerA).status()).toBe(200);
+    expect((await answerB).status()).toBe(200);
     await expect(page.getByTestId('detail-edit')).toBeEnabled();
   } finally {
     await leftovers();

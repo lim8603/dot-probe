@@ -111,9 +111,10 @@ export default function FleetPairsView() {
   const [editingFor, setEditingFor] = useState<string | null>(null);
   const [dbErrors, setDbErrors] = useState<Record<PairSide, boolean>>({ main: false, backup: false });
   const [refused, setRefused] = useState<Refusal | null>(null);
-  // The pair whose save is out, so an edit of another pair opened meanwhile is not held as saving.
-  const [savingFor, setSavingFor] = useState<string | null>(null);
-  const saving = !!selected && savingFor === selected.id;
+  // The pairs whose save is out: an edit of another pair opened meanwhile is not held as saving, and
+  // a second pair's save does not free the first one's edit before its answer comes.
+  const [savingFor, setSavingFor] = useState<ReadonlySet<string>>(() => new Set());
+  const saving = !!selected && savingFor.has(selected.id);
   const editing = !!selected && editingFor === selected.id && draft !== null;
   // The pair in view when a save is answered: a refusal of a pair out of view is said with its name.
   const shownRef = useRef(selectedId);
@@ -144,7 +145,7 @@ export default function FleetPairsView() {
       return;
     }
     const { id, name } = selected;
-    setSavingFor(id);
+    setSavingFor((prev) => new Set(prev).add(id));
     try {
       replace(await apiClient.put<FleetPair>(`/fleet-pairs/${id}/databases`, body));
       setRefused((prev) => (prev?.pairId === id ? null : prev));
@@ -169,7 +170,11 @@ export default function FleetPairsView() {
         dispatch(notificationEnqueued(tc('crud.failed', { detail }), 'error'));
       }
     } finally {
-      setSavingFor((prev) => (prev === id ? null : prev));
+      setSavingFor((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
     }
   };
   // The edit kept a mask around a new address (422), or the stored URL or the host's setting changed
