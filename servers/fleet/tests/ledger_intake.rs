@@ -1045,11 +1045,14 @@ async fn a_robots_counters_rows_are_all_kept_and_a_repeat_is_held_once() {
     );
 }
 
-/// Seeds `count` rows of `robot` numbered from 1, in one statement.
+/// Seeds `count` rows of `robot` numbered from 1, in one statement. The wall
+/// clock the rows carry runs backwards against their arrival, so only the
+/// arrival number says which row came last.
 async fn seed_counter_rows(pool: &PgPool, robot: Uuid, count: i64) {
     sqlx::query(
-        "INSERT INTO ledger.robot_counter_rows (robot_id, seq, kind, body, hash) \
-         SELECT $1, n, 'report', '\\x08'::bytea, decode(lpad(to_hex(n), 64, '0'), 'hex') \
+        "INSERT INTO ledger.robot_counter_rows (robot_id, seq, kind, body, hash, received_at) \
+         SELECT $1, n, 'report', '\\x08'::bytea, decode(lpad(to_hex(n), 64, '0'), 'hex'), \
+                now() - make_interval(secs => n) \
            FROM generate_series(1, $2::bigint) AS n",
     )
     .bind(robot)
@@ -1226,7 +1229,8 @@ async fn rows_beyond_one_answer_come_on_the_next_ask() {
     drop_counter_rows(&pool, robot).await;
 }
 
-/// Above the cap a robot loses its oldest rows, the newest stay.
+/// Above the cap a robot loses the rows that arrived first, the newest stay,
+/// whatever wall clock the rows carry.
 #[tokio::test]
 async fn a_robot_above_the_cap_loses_its_oldest_rows() {
     use probe_fleet_interface::{CounterRowKind, RobotCounters};
@@ -1261,19 +1265,64 @@ async fn a_robot_above_the_cap_loses_its_oldest_rows() {
     drop_counter_rows(&pool, robot).await;
 }
 
-/// The backlog counts the robots holding a thousand untaken rows or more.
+/// The backlog counts the robots holding a thousand untaken rows or more, and
+/// those at the cap; a robot one row short is left out.
 #[tokio::test]
 async fn the_backlog_counts_robots_holding_a_thousand_rows() {
-    use probe_fleet_server::robot_counters::ALARM_AT;
+    use probe_fleet_server::robot_counters::{ALARM_AT, ROW_CAP};
     let Some((_, pool)) = ledger().await else {
         return;
     };
-    let robot = Uuid::new_v4();
-    seed_counter_rows(&pool, robot, i64::try_from(ALARM_AT).unwrap()).await;
     let ledger = Ledger::from_pool(pool.clone());
+    let (short, at_alarm, at_cap) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    seed_counter_rows(&pool, short, i64::try_from(ALARM_AT - 1).unwrap()).await;
+    seed_counter_rows(&pool, at_alarm, i64::try_from(ALARM_AT).unwrap()).await;
+    seed_counter_rows(&pool, at_cap, i64::try_from(ROW_CAP).unwrap()).await;
+    // Other tests hold rows in the same ledger, so the counts are lower bounds;
+    // what is left out is checked on the per-robot counts and, exactly, by the
+    // unit test of `backlog_from_counts`.
+    let held = ledger.counters_by_robot().await.unwrap();
+    assert_eq!(held.get(&short), Some(&(ALARM_AT - 1)));
     let backlog = ledger.counters_backlog().await.unwrap();
-    assert!(backlog.robots >= 1 && backlog.most >= ALARM_AT);
-    drop_counter_rows(&pool, robot).await;
+    assert!(
+        backlog.robots >= 2,
+        "the robots at the threshold and the cap"
+    );
+    assert!(backlog.most >= ROW_CAP);
+    assert!(backlog.at_cap >= 1, "the robot at the cap is counted");
+    for robot in [short, at_alarm, at_cap] {
+        drop_counter_rows(&pool, robot).await;
+    }
+}
+
+/// A robot holding a whole page of later rows does not keep the rows another
+/// robot received earlier off the page, whichever robot id sorts first.
+#[tokio::test]
+async fn a_robot_with_many_rows_does_not_hide_the_rows_that_arrived_earlier() {
+    use probe_fleet_server::serve::COUNTERS_PAGE;
+    let Some((_, pool)) = ledger().await else {
+        return;
+    };
+    let ledger = Ledger::from_pool(pool.clone());
+    let (small, large) = (Uuid::from_u128(1), Uuid::from_u128(u128::MAX));
+    drop_counter_rows(&pool, small).await;
+    drop_counter_rows(&pool, large).await;
+    seed_counter_rows(&pool, large, 5).await;
+    seed_counter_rows(&pool, small, i64::try_from(COUNTERS_PAGE).unwrap()).await;
+    let (rows, more) = ledger
+        .take_and_list_robot_counters(&[], &[small, large], COUNTERS_PAGE)
+        .await
+        .unwrap();
+    let from_large = rows.iter().filter(|(robot, _)| *robot == large).count();
+    assert_eq!(
+        from_large, 5,
+        "the earlier rows of the larger id are listed"
+    );
+    assert_eq!(rows.len(), COUNTERS_PAGE);
+    assert!(more, "the small id's rows beyond the page remain");
+    assert_eq!(rows[0].0, large, "oldest arrival first");
+    drop_counter_rows(&pool, small).await;
+    drop_counter_rows(&pool, large).await;
 }
 
 /// `ListRobotCounters` answers the rows the ledger keeps of each robot asked
@@ -1281,18 +1330,14 @@ async fn the_backlog_counts_robots_holding_a_thousand_rows() {
 #[tokio::test]
 async fn the_fleet_service_lists_the_counters_the_ledger_keeps() {
     use probe_fleet_interface::{CounterRowKind, RobotCounters};
-    use probe_fleet_server::serve::FleetGrpc;
+    use probe_fleet_server::serve::{COUNTERS_PAGE, FleetGrpc};
     use probe_proto::fleet::ListRobotCountersRequest;
     use probe_proto::fleet::fleet_service_server::FleetService as _;
     let Some((_, pool)) = ledger().await else {
         return;
     };
     let ledger = Ledger::from_pool(pool.clone());
-    // An answer is one page in robot id order, and other tests fill the shared
-    // ledger with thousands of rows: ids with the high half zero sort first, so
-    // both robots are on the first page whatever else is held.
-    let first_page = || Uuid::from_u128(Uuid::new_v4().as_u128() >> 64);
-    let (one, two, silent) = (first_page(), first_page(), Uuid::new_v4());
+    let (one, two, silent) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
     for (robot, seq) in [(one, 3_u64), (two, 9)] {
         ledger
             .record_robot_counters(&RobotCounters {
@@ -1340,17 +1385,32 @@ async fn the_fleet_service_lists_the_counters_the_ledger_keeps() {
     );
     let age = chrono::Utc::now().timestamp_millis() - row.fleet_received_at_ms;
     assert!(
-        (0..60_000).contains(&age),
-        "received now, by the fleet's clock: {age} ms ago"
+        age.abs() < 60_000,
+        "received now, by the database host's clock (a few seconds apart from this one): {age} ms ago"
     );
 
+    // An answer is one page, oldest arrival first, and other tests fill the
+    // shared ledger with thousands of rows: only a page that is not full has to
+    // hold both robots.
     let every = list(Vec::new()).await.expect("listed").into_inner().rows;
-    for robot in [one, two] {
-        assert!(
-            every.iter().any(|r| r.robot_id == robot.to_string()),
-            "no ids lists every robot"
-        );
+    if every.len() < COUNTERS_PAGE {
+        for robot in [one, two] {
+            assert!(
+                every.iter().any(|r| r.robot_id == robot.to_string()),
+                "no ids lists every robot"
+            );
+        }
     }
+    let both = list(vec![one.to_string(), two.to_string()])
+        .await
+        .expect("listed")
+        .into_inner()
+        .rows;
+    assert_eq!(
+        both.len(),
+        2,
+        "robots named are listed whatever else is held"
+    );
     sqlx::query("DELETE FROM ledger.robot_counter_rows WHERE robot_id = ANY($1)")
         .bind(vec![one, two])
         .execute(&pool)

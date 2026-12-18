@@ -87,40 +87,79 @@ async fn keep(
             },
             _ = retry.tick() => count_due = true,
         }
-        let Some(ledger) = ledger.borrow().clone() else {
-            continue;
-        };
-        'robots: for queue in waiting.values_mut() {
-            while let Some(row) = queue.front() {
-                if let Err(e) = ledger.record_robot_counters(row).await {
-                    tracing::warn!(
-                        robot = %row.robot_id, seq = row.seq, error = %e,
-                        "the ledger did not take a robot's counters; trying again",
-                    );
-                    break 'robots;
+        let ledger = ledger.borrow().clone();
+        if let Some(ledger) = &ledger {
+            'robots: for queue in waiting.values_mut() {
+                while let Some(row) = queue.front() {
+                    if let Err(e) = ledger.record_robot_counters(row).await {
+                        tracing::warn!(
+                            robot = %row.robot_id, seq = row.seq, error = %e,
+                            "the ledger did not take a robot's counters; trying again",
+                        );
+                        break 'robots;
+                    }
+                    queue.pop_front();
                 }
-                queue.pop_front();
-                count_due = true;
             }
+            waiting.retain(|_, queue| !queue.is_empty());
         }
-        waiting.retain(|_, queue| !queue.is_empty());
+        // Counting groups the whole table, so it happens on the tick, not per row.
         if count_due {
-            match ledger.counters_backlog().await {
-                Ok(now) => {
-                    backlog.send_replace(now);
-                }
-                Err(e) => tracing::warn!(
-                    error = %e, "could not count the counters rows the Solution has not taken",
-                ),
-            }
+            let held = match &ledger {
+                Some(ledger) => match ledger.counters_by_robot().await {
+                    Ok(counts) => Some(counts),
+                    Err(e) => {
+                        tracing::warn!(
+                            error = %e,
+                            "could not count the counters rows the Solution has not taken",
+                        );
+                        None
+                    }
+                },
+                None => None,
+            };
+            backlog.send_replace(backlog_of(held.as_ref(), &waiting));
         }
     }
 }
 
+/// The backlog the alarm judges: per robot, the rows the ledger holds (`held`)
+/// plus the rows still waiting in memory, which the ledger does not hold yet.
+/// A robot counts from [`ALARM_AT`] rows and is at the cap from [`ROW_CAP`].
+/// When the ledger's count is not available (`held` is `None`: no ledger, or
+/// the count failed) the waiting rows alone are counted, so rows piling up
+/// while the ledger is out of reach still raise the alarm.
+#[must_use]
+fn backlog_of(
+    held: Option<&HashMap<Uuid, usize>>,
+    waiting: &HashMap<Uuid, VecDeque<RobotCounters>>,
+) -> CountersBacklog {
+    let mut totals: HashMap<Uuid, usize> = held.cloned().unwrap_or_default();
+    for (robot, queue) in waiting {
+        *totals.entry(*robot).or_default() += queue.len();
+    }
+    backlog_from_counts(totals.into_values())
+}
+
+/// The backlog of robots holding `counts` untaken rows each.
+#[must_use]
+pub(crate) fn backlog_from_counts(counts: impl IntoIterator<Item = usize>) -> CountersBacklog {
+    let counts: Vec<usize> = counts.into_iter().filter(|n| *n >= ALARM_AT).collect();
+    CountersBacklog {
+        robots: counts.len(),
+        most: counts.iter().copied().max().unwrap_or(0),
+        at_cap: counts.iter().filter(|n| **n >= ROW_CAP).count(),
+    }
+}
+
 /// Queues `row` behind the rows its robot has waiting, dropping the oldest
-/// past [`ROW_CAP`].
+/// past [`ROW_CAP`]. A row whose `(seq, hash)` its robot has waiting already
+/// is ignored, as the ledger would ignore it.
 fn wait(waiting: &mut HashMap<Uuid, VecDeque<RobotCounters>>, row: RobotCounters) {
     let queue = waiting.entry(row.robot_id).or_default();
+    if queue.iter().any(|q| q.seq == row.seq && q.hash == row.hash) {
+        return;
+    }
     queue.push_back(row);
     let mut dropped = Vec::new();
     while queue.len() > ROW_CAP {
@@ -177,5 +216,68 @@ mod tests {
         assert_eq!(queue.len(), ROW_CAP);
         assert_eq!(queue.front().map(|r| r.seq), Some(4));
         assert_eq!(queue.back().map(|r| r.seq), Some(last));
+    }
+
+    /// A row sent again while the ledger is out of reach is queued once, so
+    /// repeats do not push the robot's older rows past the cap.
+    #[test]
+    fn a_repeated_row_waits_once() {
+        let a = Uuid::new_v4();
+        let mut waiting = HashMap::new();
+        wait(&mut waiting, row(a, 1));
+        for _ in 0..=ROW_CAP {
+            wait(&mut waiting, row(a, 2));
+        }
+        let queue = &waiting[&a];
+        assert_eq!(queue.len(), 2);
+        assert_eq!(queue.front().map(|r| r.seq), Some(1));
+        // Same seq, another hash: a different row.
+        let mut other = row(a, 2);
+        other.hash = vec![1; 32];
+        wait(&mut waiting, other);
+        assert_eq!(waiting[&a].len(), 3);
+    }
+
+    /// A robot one row short of the threshold is left out; one at it counts,
+    /// one at the cap is also at the cap.
+    #[test]
+    fn the_backlog_leaves_out_a_robot_one_row_short_of_the_threshold() {
+        let short = backlog_from_counts([ALARM_AT - 1]);
+        assert_eq!((short.robots, short.most, short.at_cap), (0, 0, 0));
+        let all = backlog_from_counts([ALARM_AT - 1, ALARM_AT, ROW_CAP, ROW_CAP - 1]);
+        assert_eq!((all.robots, all.most, all.at_cap), (3, ROW_CAP, 1));
+    }
+
+    fn queue_of(robot: Uuid, rows: usize) -> VecDeque<RobotCounters> {
+        (1..=rows as u64).map(|seq| row(robot, seq)).collect()
+    }
+
+    /// Waiting rows count towards the backlog with the ledger's own, and alone
+    /// when the ledger's count is not available.
+    #[test]
+    fn the_backlog_counts_waiting_rows_with_the_ledgers() {
+        let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut waiting = HashMap::new();
+        waiting.insert(a, queue_of(a, 600));
+        waiting.insert(b, queue_of(b, ROW_CAP));
+        let held = HashMap::from([(a, 500), (Uuid::new_v4(), ALARM_AT - 1)]);
+
+        let with_ledger = backlog_of(Some(&held), &waiting);
+        assert_eq!(
+            (with_ledger.robots, with_ledger.most, with_ledger.at_cap),
+            (2, ROW_CAP, 1),
+            "a: 500 held + 600 waiting; b: 5000 waiting; the third is below the threshold"
+        );
+
+        let alone = backlog_of(None, &waiting);
+        assert_eq!((alone.robots, alone.most, alone.at_cap), (1, ROW_CAP, 1));
+
+        waiting.remove(&b);
+        let alone = backlog_of(None, &waiting);
+        assert_eq!(
+            (alone.robots, alone.most, alone.at_cap),
+            (0, 0, 0),
+            "600 waiting rows alone are below the threshold"
+        );
     }
 }

@@ -679,3 +679,41 @@ fn untaken_counters_rows_raise_and_clear_their_alarm() {
     );
     assert!(cleared(&core, super::super::COUNTERS_UNTAKEN_CODE));
 }
+
+/// While the alarm stands, new counts replace its params and raise no second
+/// event: the manager refreshes an alarm of the same grade without a
+/// transition.
+#[test]
+fn a_standing_untaken_counters_alarm_takes_the_new_counts_without_a_new_event() {
+    use crate::fleet_core::CountersBacklog;
+    let raised = |core: &super::super::FleetCore| {
+        core.event_log()
+            .events()
+            .iter()
+            .filter(|e| {
+                matches!(e, ProbeEvent::AlarmRaised { alarm_code, .. }
+                    if alarm_code == super::super::COUNTERS_UNTAKEN_CODE)
+            })
+            .count()
+    };
+    let mut core = core_with_world();
+    core.judge_counters_backlog(CountersBacklog {
+        robots: 1,
+        most: 1_000,
+        at_cap: 0,
+    });
+    assert_eq!(raised(&core), 1);
+    core.judge_counters_backlog(CountersBacklog {
+        robots: 3,
+        most: 5_000,
+        at_cap: 2,
+    });
+    let alarm = core
+        .active_alarms()
+        .find(|a| a.code.as_str() == super::super::COUNTERS_UNTAKEN_CODE)
+        .expect("still standing");
+    assert_eq!(alarm.params.get("robots").map(String::as_str), Some("3"));
+    assert_eq!(alarm.params.get("most").map(String::as_str), Some("5000"));
+    assert_eq!(alarm.params.get("at_cap").map(String::as_str), Some("2"));
+    assert_eq!(raised(&core), 1, "no second raise event");
+}
