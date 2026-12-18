@@ -110,13 +110,24 @@ async fn keep(
                 Some(ledger) => Some(ledger.counters_by_robot().await),
                 None => None,
             };
-            let stale = matches!(counted, Some(Err(_)));
-            let held = held_after(&mut last_held, counted);
-            backlog.send_replace(CountersBacklog {
-                stale,
-                ..backlog_of(held, &waiting)
-            });
+            backlog.send_replace(backlog_after(&mut last_held, counted, &waiting));
         }
+    }
+}
+
+/// The backlog after a tick's count: [`backlog_of`] the counts [`held_after`]
+/// keeps, marked stale when they are not this tick's but carried over from an
+/// earlier count, whether this one failed or the ledger is gone.
+fn backlog_after<E: std::fmt::Display>(
+    last: &mut HashMap<Uuid, usize>,
+    counted: Option<Result<HashMap<Uuid, usize>, E>>,
+    waiting: &HashMap<Uuid, VecDeque<RobotCounters>>,
+) -> CountersBacklog {
+    let fresh = matches!(counted, Some(Ok(_)));
+    let held = held_after(last, counted);
+    CountersBacklog {
+        stale: !fresh && !held.is_empty(),
+        ..backlog_of(held, waiting)
     }
 }
 
@@ -298,6 +309,35 @@ mod tests {
             backlog_of(held, &HashMap::new()).robots,
             0,
             "the next count that succeeds stands, even an empty one"
+        );
+    }
+
+    /// Counts carried over from an earlier count are stale, whether this
+    /// tick's count failed or the ledger went away; counts of this tick, and
+    /// waiting rows alone with nothing carried over, are not.
+    #[test]
+    fn carried_over_counts_are_stale() {
+        let a = Uuid::new_v4();
+        let mut last = HashMap::new();
+        let mut waiting = HashMap::new();
+        waiting.insert(a, queue_of(a, ALARM_AT));
+        let none = backlog_after::<String>(&mut last, None, &waiting);
+        assert_eq!(
+            (none.robots, none.stale),
+            (1, false),
+            "nothing carried over"
+        );
+
+        let counted: Result<_, String> = Ok(HashMap::from([(a, 1500)]));
+        assert!(!backlog_after(&mut last, Some(counted), &HashMap::new()).stale);
+        let failed: Result<HashMap<Uuid, usize>, String> = Err("down".into());
+        let failed = backlog_after(&mut last, Some(failed), &HashMap::new());
+        assert_eq!((failed.most, failed.stale), (1500, true));
+        let gone = backlog_after::<String>(&mut last, None, &HashMap::new());
+        assert_eq!(
+            (gone.most, gone.stale),
+            (1500, true),
+            "the ledger went away"
         );
     }
 
