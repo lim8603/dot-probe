@@ -106,6 +106,8 @@ OTHER_HOST = "d11a0000-0000-4000-8000-0000000000c3"
 # A value that is not a UUID reads as none: a computer whose firmware gives none.
 NO_HOST = "none"
 WRONG_CONTROLLER = "robot_counters_wrong_controller"
+# What the robot logs once a start's brake release test has engaged the brake again.
+BRAKE_TESTED = "brake release test passed"
 
 
 def say(text: str) -> None:
@@ -180,6 +182,20 @@ class Robot:
         if self.process is None or self.process.poll() is not None:
             self.start()
             time.sleep(CONNECTED_S)
+
+    def brake_tested(self, within: float = CONNECTED_S) -> bool:
+        """Waits until this start's brake release test has passed, as its log says.
+
+        The test engages the brake a moment after the link comes up; a robot stopped
+        before then counts no engagement for that start."""
+        log = self.logs / f"robot-boot-{self.boots}.log"
+        deadline = time.monotonic() + within
+        while True:
+            if log.exists() and BRAKE_TESTED in log.read_text(encoding="utf-8", errors="replace"):
+                return True
+            if time.monotonic() > deadline:
+                return False
+            time.sleep(0.2)
 
     def stop(self) -> None:
         """Stops it as an operator would: it commits and reports once more."""
@@ -399,12 +415,14 @@ def judge_part_kept(store_: dict, part: str, serial: str) -> list[str]:
 def judge_replaced(status: int, store_after: dict, part: str, serial: str, counted_before: float,
                    next_head: dict, audit_rows: int, starts: int) -> list[str]:
     """A part replacement: done, the old part retired and the new one fitted in the
-    robot's store, the next report counting the new one from zero, audited once.
+    robot's store, the new one counted from zero, audited once.
 
-    The drill's robot releases its brakes and engages them again once in each start
-    and drives nothing, so a brake fitted `starts` starts ago counts at least one
-    engagement and at most `starts`, whatever the old one had counted
-    (`counted_before`, kept for the message).
+    `next_head` is the row the robot committed as it stopped after `starts` starts
+    since the replacement. The drill's robot releases its brakes and engages them
+    again once in each start and drives nothing, so the new brake counts exactly
+    `starts`, whatever the old one had counted (`counted_before`, kept for the
+    message). The row its link commits as it comes up is no measure: it lands
+    before that start's release test.
     """
     failed = [] if status == 200 else [f"the replacement answered {status}"]
     failed += judge_part_kept(store_after, part, serial)
@@ -412,27 +430,28 @@ def judge_replaced(status: int, store_after: dict, part: str, serial: str, count
     if reported.get("serial") != serial:
         failed.append(f"the next report names {part} {reported.get('serial')}, not {serial}")
     counted = sum(reported.get("values", {}).values())
-    if not 0 < counted <= starts:
-        failed.append(f"the new {part} counts {counted}, not from zero by {starts} start(s) "
-                      f"(the old one had {counted_before})")
+    if counted != starts:
+        failed.append(f"the new {part} counts {counted} as the robot stopped, not one for each of "
+                      f"its {starts} start(s) since it was fitted (the old one had {counted_before})")
     if audit_rows != 1:
         failed.append(f"{audit_rows} audit rows for the replacement, not 1")
     return failed
 
 
-def judge_versions(status: int, before: dict, older: dict, older_view: dict, after: dict,
-                   after_view: dict, counted_before: float, audit_rows: int) -> list[str]:
+def judge_versions(status: int, before: dict, older: dict, older_view: dict, older_stopped: dict,
+                   after: dict, after_view: dict, counted_before: float, audit_rows: int) -> list[str]:
     """The oldest build released on the same data folder, then this one again: the
     older build carries out a part replacement, the counts go on across both
     builds (each started twice), and the Solution holds each one's newest row.
     This build again still has the part the older build fitted, the one it
     replaced still retired, and the part's count gone up with its starts.
 
-    The older build was started once after the replacement; this build twice.
+    The older build was started once after the replacement and then stopped
+    (`older_stopped`); this build was started twice.
     """
     failed = [f"the older build: {f}" for f in
-              judge_replaced(status, older, "brake", "OLD-BUILD", counted_before,
-                             older.get("head") or {}, audit_rows, 1)]
+              judge_replaced(status, older_stopped, "brake", "OLD-BUILD", counted_before,
+                             older_stopped.get("head") or {}, audit_rows, 1)]
     failed += [f"the older build: {f}" for f in
                judge_counted_on(head_values(before), head_values(older), 2) + judge_chain(older, older_view)]
     failed += [f"this build again: {f}" for f in
@@ -441,7 +460,7 @@ def judge_versions(status: int, before: dict, older: dict, older_view: dict, aft
     kept = (after.get("head") or {}).get("parts", {}).get("brake") or {}
     if kept.get("serial") != "OLD-BUILD":
         failed.append(f"this build again: its newest row names brake {kept.get('serial')}, not OLD-BUILD")
-    engaged_before = sum(((older.get("head") or {}).get("parts", {}).get("brake") or {})
+    engaged_before = sum(((older_stopped.get("head") or {}).get("parts", {}).get("brake") or {})
                          .get("values", {}).values())
     engaged = sum(kept.get("values", {}).values())
     if engaged <= engaged_before:
@@ -685,14 +704,18 @@ def run_versions(robot: Robot, token: Credential, old_server: Path, admin: Crede
     keep("versions", "older-build-replacement", {"status": status, "answer": answer,
                                                  "request_id": request_id})
     say(f"a replacement asked of the older build answered {status}")
-    # Its next start's release test engages the new brake: it counts from zero.
+    # Its next start's release test engages the new brake: the stop commits it.
     older, older_view = reported_now(old, token, "versions", "older")
+    tested = old.brake_tested()
     old.stop()
+    older_stopped = store(robot.data)
+    keep("versions", "older-stopped-store", older_stopped)
     robot.start()
     time.sleep(COMMITTED_S)
     after, after_view = reported_now(robot, token, "versions", "after")
-    return judge_versions(status, before, older, older_view, after, after_view, counted,
-                          audits(request_id))
+    failed = [] if tested else [f"the older build: no brake release test passed within {CONNECTED_S} s"]
+    return failed + judge_versions(status, before, older, older_view, older_stopped, after,
+                                   after_view, counted, audits(request_id))
 
 
 def run_promotion(robot: Robot, token: Credential, sw_instance_id: str | None) -> list[str]:
@@ -731,12 +754,17 @@ def run_replace(robot: Robot, token: Credential, admin: Credential) -> list[str]
     status, answer = call("POST", f"/robot-instances/{C1_ID}/counters/part-replacements", admin,
                           {"part": "brake", "serial": "BRAKE-2", "request_id": request_id})
     keep("replace", "answer", {"status": status, "answer": answer, "request_id": request_id})
-    # The next start's release test engages the new brake: it counts from zero.
+    # The next start's release test engages the new brake: the stop commits it.
     after, v = reported_now(robot, token, "replace", "after")
     (SCRATCH / "replace" / "request_id").write_text(request_id, encoding="utf-8")
+    tested = robot.brake_tested()
+    robot.stop()
+    stopped = store(robot.data)
+    keep("replace", "stopped-store", stopped)
+    failed = [] if tested else [f"no brake release test passed within {CONNECTED_S} s"]
     # One start since the replacement: the one reported_now made.
-    return judge_replaced(status, after, "brake", "BRAKE-2", counted, after.get("head") or {},
-                          audits(request_id), 1) + judge_chain(after, v)
+    return failed + judge_replaced(status, stopped, "brake", "BRAKE-2", counted,
+                                   stopped.get("head") or {}, audits(request_id), 1) + judge_chain(after, v)
 
 
 def run_baseline(robot: Robot, token: Credential, admin: Credential, developer: Credential) -> list[str]:
