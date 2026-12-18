@@ -78,10 +78,10 @@ MS-002에서 RobotRuntime의 골격(상태머신, 기본 플래너, Differential
 | Task | 제목 | 상태 |
 |------|------|------|
 | TASK-029 | TraversalGrid + Layered Architecture (Static/Dynamic/Inflation) | Done |
-| TASK-030 | A* Path Planner | Planned |
-| TASK-031 | 경로 보간 + Savitzky-Golay 스무딩 | Planned |
-| TASK-032 | MPPI Local Planner + Cost Function 시스템 | Planned |
-| TASK-033 | Node-Link 그래프 + 5-Node 슬라이딩 윈도우 | Planned |
+| TASK-030 | A* Path Planner | Done |
+| TASK-031 | 경로 보간 + Savitzky-Golay 스무딩 | Done |
+| TASK-032 | MPPI Local Planner + Cost Function 시스템 | Done |
+| TASK-033 | Node-Link 그래프 + 5-Node 슬라이딩 윈도우 | Done |
 
 ### Phase 4: 위치 추종 (TASK-034~036) — Done
 

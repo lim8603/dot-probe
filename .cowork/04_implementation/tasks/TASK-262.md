@@ -30,6 +30,29 @@
 - **Master 결정** — C-D1 쓰이지 않는 장치 포트 아홉(ADR-012) · C-D3 RunBundle · A1 MPPI 주행 · 통행 격자(TASK-032) · S4 `environment-profile` · A18 InfluxDB · Grafana 컨테이너(MS-014) · C23 = A17 `REJECTION_DUPLICATE_ORDER`(ADR-034) · `CONTACTOR_OPEN_UNCONFIRMED` 를 실패로 볼지(Pulse 질문).
 - **감사가 미확인으로 남긴 것** — S12 능력 object · C28 능력 어휘 · F4 가짜 포트 아홉 · S10 · F7 적재물 기한 이중 스냅샷 · A19 시더 둘 · 「로봇이 버린 관제 자체 이동 재전송」(`7620d973` · 정지 감시가 알람으로 드러내는지).
 
+## 2A. S0 재집계 (#565 · develop `ef88bc37`)
+
+근거 = `members/lim8603/workspace/diet_s0_{solution,fleet,core,agents}.md`(영역별 서브에이전트 · 읽기 전용) · Forge 가 계획을 바꾸는 주장은 코드로 다시 봄(아래 ✔).
+
+- **12-12 뒤 바뀐 것** — 감사 항목은 모두 그대로 있다. 예외 = S11(`4139c6ad` 에서 끝남 · 목록에서 뺌) · F9(Pulse `bbebeadb` 로 끝남) · A10 의 드릴 파일(#565 D3 · D11).
+- **분포** — Solution = 지움 6(S2 · S5 · S8 일부 · S9 · S12 · S15) · 결정 2(S4 · S10) / 관제 = 지움 14(F1 · F2 · F3 · F4 · F5 · F6 · F8 · F10 · F11 · F13 · F15 · F16 · F17 · F18) · 결정 1(F14) · 연결 1(F12) · F7 = S10 과 한 결정 / core = 지움 21(C2 · C6 · C7 · C9 · C11 · C12 · C14 · C17 · C19 · C20 · C21 · C22 · C24 · C25 · C26 · C27 · C29 일부) · Pulse 확인 3(C8 · C10 · C18) · 거절로 바꿔 지움 1(C16) · 남김 1(C28) · 결정 4(C-D1 · C-D2 · C-D3 · C23) / 에이전트 · 도구 = 지움 8(A2 · A3 · A5 · A6 · A11 · A12 · A15 · A16) · 합침 4(A4 · A7 · A8 · A9) · Pulse 확인 3(A10 · A13 · A14) · 남김 1(A19) · 결정 3(A1 · A17 = C23 · A18).
+- **계획이 바뀐 것**
+  - ✔ **S10 · F7** — 감사의 전제(관제가 카탈로그 기한을 읽는다)가 틀렸다: 관제는 기한 전용 메시지(`fleet.proto:594` · `serve.rs:3436`)만 읽고 카탈로그 칸 8(`fleet.proto:448`)은 읽는 곳이 없다. 감사 권고(관제가 카탈로그에서 읽게)는 동작이 바뀐다 → **카탈로그 칸 8 을 `reserved` 로 지움(동작 불변)** 을 권고 · Master 결정 목록에 넣는다.
+  - ✔ **C16 `anchors`** — 별칭만 지우면 옛 이름으로 쓴 지도가 오류 없이 포트가 빈 지도로 읽힌다(`core/probe-world/src/layer.rs:59` = `default` · 모르는 칸 거절 없음) = 조용한 오류 → **별칭을 지우고 그 이름을 분명히 거절**(S1).
+  - ✔ **F12 `StreamLag`** — 지울 것이 아니라 ADR-077 ⑤ 의 약속(헬스에 미발행 건수 · 가장 오래된 미발행 나이)이 `/status` 에 연결되지 않은 것 → **연결**(S2 · 결정 불필요).
+  - ✔ **F1** — 감사가 놓친 소비처 둘: `tests/e2e.rs` 의 동기 시험 다섯(`FleetServer` · 약 290 줄) · `runtime.rs:62` 의 `DEFAULT_CIRCUIT_BREAKER_THRESHOLD` → 상수는 옮기고 결정성 시험은 지우지 말고 `FleetCore` 구동으로 옮긴다.
+  - **C11** — `EmergencyTriggered` 를 만드는 곳이 없다 · 비상정지 기록 = `alarms.rs` `emit_alarm_transition` 의 `AlarmRaised`(Emergency) → 지움.
+  - **C27** — 지울 때 Solution `fleet_client.rs` `next_sync_order` 의 `unwrap_or(0)` 를 오류로 바꾼다(0 이 실패로 굳지 않게).
+  - **S12** — 능력 object 를 만드는 곳이 없다 → 지움 · 콘솔 `mergeCapabilities` 보존 분기는 Lux 에 알림.
+  - **C28** — 능력 어휘 다섯은 `GET /capabilities` 와 저장 검증이 쓰고 ADR-002 · 요구사항에 이름이 있다 → 남김.
+  - **A19** — 시더 둘을 합쳐도 약 50 줄 · 드릴 13 개가 지금 호출 방식을 쓴다 → 남김.
+  - **A11** — 지우면 9 월 이전 등록 파일이 읽기 실패로 거절된다(드러나는 실패 · 출시 전) → 지움 · `enrollment.rs:45` 의 빈 토큰 검사는 남긴다.
+  - **A15 · F15** — 은퇴한 환경 변수(`FLEET_PERSIST_PATH` 등) 거절을 지우면 그 변수가 조용히 무시된다 → **남김으로 바꾼다**(값싸고 조용한 오류를 막는 처리 · §0 「남긴다」).
+  - **「로봇이 버린 관제 자체 이동 재전송」**(`7620d973` → 지금 `progress.rs:364` `watch_lost_moves`) → 남김(경로가 지워진 경우 감시에서 빠질 수 있어 무언정지를 배제 못 함).
+  - **F17** — `charging.rs:1115`(사람이 충전 중 로봇을 밀어낸 일을 알림)는 안전 쪽 → Pulse 확인 전 남김.
+  - **A1** — MS-015 T11(Pulse)이 MPPI 주행 모듈 조립을 전제로 한다(감사에 없던 사실) → Master 질문에 함께. 곁가지: MS-004 Phase 3 표의 TASK-030 – 033 Planned → Done(원장과 맞춤).
+- **Master 결정 목록(하나씩)** — ① C23 = A17 `REJECTION_DUPLICATE_ORDER`(#565 질문 중) ② S10 · F7 카탈로그 기한 칸 8 ③ C-D1 장치 포트 아홉(ADR-012) ④ C-D3 RunBundle ⑤ A1 MPPI 주행 · 통행 격자 ⑥ S4 `environment-profile`(감사에 없던 소비처 `deploy/drills/estop_latch_drill.py:120` · ADR-070) ⑦ A18 InfluxDB · Grafana 컨테이너(MS-014) ⑧ `CONTACTOR_OPEN_UNCONFIRMED`(Pulse 질문). 좌석 몫 결정(C-D2 · F14 계약 판 사다리)은 Pulse 와.
+
 ## 3. 조각과 일정
 
 | 조각 | 내용 | 끝 게이트 | 일정 |
