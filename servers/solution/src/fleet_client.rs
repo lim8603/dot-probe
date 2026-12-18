@@ -486,7 +486,9 @@ async fn connect(addresses: &str) -> Result<FleetServiceClient<tonic::transport:
     let channel = probe_tls::grpc::connect_first(addresses, FLEET_CONNECT_TIMEOUT)
         .await
         .map_err(|e| format!("fleet at {addresses} is unreachable: {e:#}"))?;
-    Ok(FleetServiceClient::new(channel))
+    // Sized as the fleet serves: a full page of counters rows outgrows the 4 MiB default.
+    Ok(FleetServiceClient::new(channel)
+        .max_decoding_message_size(probe_proto::fleet::MAX_MESSAGE_BYTES))
 }
 
 /// An envelope for a request in `session` (ADR-084), with a fresh message id.

@@ -121,6 +121,9 @@ pub struct StandIn {
     /// How many rows one `ListRobotCounters` answer carries at most; `None` is
     /// no limit. A fuller list answers `more`.
     counters_page: Arc<Mutex<Option<usize>>>,
+    /// `ListRobotCounters` fails from this request on (counted from 0); `None`
+    /// never fails.
+    counters_fail_from: Arc<Mutex<Option<usize>>>,
     /// The `taken` of each `ListRobotCounters` request, in order.
     counters_taken: Arc<Mutex<Vec<Vec<pb::RobotCountersTaken>>>>,
     /// Each robot's whole chain, as the robot keeps it: `RobotCountersAfter`
@@ -178,6 +181,12 @@ impl StandIn {
     /// Carry at most `rows` rows in one `ListRobotCounters` answer from now on.
     pub fn hold_counters_page(&self, rows: usize) {
         *self.counters_page.lock().unwrap() = Some(rows);
+    }
+
+    /// Fail every `ListRobotCounters` request from the `request`th on, counted
+    /// from 0 over all requests so far.
+    pub fn fail_counters_from(&self, request: usize) {
+        *self.counters_fail_from.lock().unwrap() = Some(request);
     }
 
     /// The rows each `ListRobotCounters` request named as taken, oldest
@@ -585,6 +594,11 @@ impl FleetService for StandIn {
     ) -> Result<Response<pb::ListRobotCountersResponse>, Status> {
         let request = request.into_inner();
         let asked = request.robot_ids;
+        let failing = *self.counters_fail_from.lock().unwrap();
+        if failing.is_some_and(|from| self.counters_taken.lock().unwrap().len() >= from) {
+            self.counters_taken.lock().unwrap().push(request.taken);
+            return Err(Status::unavailable("stand-in fleet fails this page"));
+        }
         let rows = {
             let mut held = self.counters.lock().unwrap();
             let Some(held) = held.as_mut() else {
