@@ -983,13 +983,14 @@ async fn a_link_drop_is_written_with_its_place_and_last_link() {
     assert_eq!(attach.as_deref(), Some("AP2"));
 }
 
-/// The fleet keeps the newest counter row each robot reported, byte for byte,
-/// even one numbered lower than the row before; the same row again changes
-/// nothing (ADR-091).
+/// The fleet keeps every counters row a robot reported, byte for byte, even
+/// one numbered lower than the row before; the same row again is held once
+/// (ADR-091).
 #[tokio::test]
-async fn a_robots_counters_are_kept_as_its_newest_row() {
+async fn a_robots_counters_rows_are_all_kept_and_a_repeat_is_held_once() {
     use probe_fleet_interface::{CounterRowKind, RobotCounters};
     use probe_fleet_server::robot_counters::CountersKept;
+    use probe_fleet_server::serve::COUNTERS_PAGE;
     let Some((_, pool)) = ledger().await else {
         return;
     };
@@ -1002,47 +1003,281 @@ async fn a_robots_counters_are_kept_as_its_newest_row() {
         body: body.to_vec(),
         hash: vec![u8::try_from(seq).unwrap(); 32],
     };
-    assert_eq!(ledger.robot_counters(robot).await.unwrap(), None);
-
     let first = row(4, CounterRowKind::Report, b"\x08\x04body");
     assert_eq!(
         ledger.record_robot_counters(&first).await.unwrap(),
-        CountersKept::First
+        CountersKept::New
     );
     assert_eq!(
         ledger.record_robot_counters(&first).await.unwrap(),
         CountersKept::Same,
-        "a row delivered twice is kept once"
+        "a row delivered twice is held once"
     );
-    let replaced = row(5, CounterRowKind::PartReplaced, b"\x08\x05");
+    let second = row(5, CounterRowKind::PartReplaced, b"\x08\x05");
     assert_eq!(
-        ledger.record_robot_counters(&replaced).await.unwrap(),
-        CountersKept::Replaced { before: 4 }
+        ledger.record_robot_counters(&second).await.unwrap(),
+        CountersKept::New
     );
-    let kept = ledger.robot_counters(robot).await.unwrap().unwrap();
-    assert_eq!(
-        (
-            kept.seq,
-            kept.kind.as_str(),
-            kept.body.as_slice(),
-            kept.hash
-        ),
-        (5, "part_replaced", &b"\x08\x05"[..], vec![5; 32])
-    );
-
     // A store that started over counts from the start: kept, for the Solution
     // to judge.
     let again = row(1, CounterRowKind::Other(9), b"\x08\x01");
     assert_eq!(
         ledger.record_robot_counters(&again).await.unwrap(),
-        CountersKept::Replaced { before: 5 }
+        CountersKept::New
     );
-    let kept = ledger.robot_counters(robot).await.unwrap().unwrap();
-    assert_eq!((kept.seq, kept.kind.as_str()), (1, "kind_9"));
+    let (held, more) = ledger
+        .take_and_list_robot_counters(&[], &[robot], COUNTERS_PAGE)
+        .await
+        .unwrap();
+    assert!(!more);
+    let held: Vec<(u64, &str, &[u8], &[u8])> = held
+        .iter()
+        .map(|(_, r)| (r.seq, r.kind.as_str(), r.body.as_slice(), r.hash.as_slice()))
+        .collect();
+    assert_eq!(
+        held,
+        vec![
+            (4, "report", &b"\x08\x04body"[..], &[4; 32][..]),
+            (5, "part_replaced", &b"\x08\x05"[..], &[5; 32][..]),
+            (1, "kind_9", &b"\x08\x01"[..], &[1; 32][..]),
+        ],
+        "in the order received"
+    );
 }
 
-/// `ListRobotCounters` answers the ledger's newest row of each robot asked for,
-/// byte for byte, and every robot's when none is named (ADR-091).
+/// Seeds `count` rows of `robot` numbered from 1, in one statement.
+async fn seed_counter_rows(pool: &PgPool, robot: Uuid, count: i64) {
+    sqlx::query(
+        "INSERT INTO ledger.robot_counter_rows (robot_id, seq, kind, body, hash) \
+         SELECT $1, n, 'report', '\\x08'::bytea, decode(lpad(to_hex(n), 64, '0'), 'hex') \
+           FROM generate_series(1, $2::bigint) AS n",
+    )
+    .bind(robot)
+    .bind(count)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// Removes every row `robot` holds, so a test that seeded thousands leaves
+/// the shared database as it found it.
+async fn drop_counter_rows(pool: &PgPool, robot: Uuid) {
+    sqlx::query("DELETE FROM ledger.robot_counter_rows WHERE robot_id = $1")
+        .bind(robot)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+fn taken_of(
+    rows: &[probe_proto::fleet::RobotCountersRow],
+) -> Vec<probe_proto::fleet::RobotCountersTaken> {
+    rows.iter()
+        .map(|r| probe_proto::fleet::RobotCountersTaken {
+            robot_id: r.robot_id.clone(),
+            seq: r.seq,
+            hash: r.hash.clone(),
+        })
+        .collect()
+}
+
+/// A row the Solution names as taken is deleted and not listed again; other
+/// robots' rows and rows not named stay; a taken row the fleet does not hold
+/// is ignored.
+#[tokio::test]
+async fn a_taken_row_is_deleted_and_the_others_stay() {
+    use probe_fleet_interface::{CounterRowKind, RobotCounters};
+    use probe_fleet_server::serve::FleetGrpc;
+    use probe_proto::fleet::fleet_service_server::FleetService as _;
+    use probe_proto::fleet::{ListRobotCountersRequest, RobotCountersTaken};
+    let Some((_, pool)) = ledger().await else {
+        return;
+    };
+    let ledger = Ledger::from_pool(pool);
+    let (one, two) = (Uuid::new_v4(), Uuid::new_v4());
+    for (robot, seq) in [(one, 1_u64), (one, 2), (one, 3), (two, 1), (two, 2)] {
+        ledger
+            .record_robot_counters(&RobotCounters {
+                robot_id: robot,
+                seq,
+                kind: CounterRowKind::Report,
+                body: vec![0x08, u8::try_from(seq).unwrap()],
+                hash: vec![u8::try_from(seq).unwrap(); 32],
+            })
+            .await
+            .unwrap();
+    }
+    let grpc =
+        FleetGrpc::new(tokio::sync::mpsc::channel(1).0, None).with_counters(Intake::Ledger(ledger));
+    let ask = |robots: Vec<Uuid>, taken: Vec<RobotCountersTaken>| {
+        grpc.list_robot_counters(Request::new(ListRobotCountersRequest {
+            envelope: None,
+            robot_ids: robots.iter().map(ToString::to_string).collect(),
+            taken,
+        }))
+    };
+    let taken = |robot: Uuid, seq: u64, fill: u8| RobotCountersTaken {
+        robot_id: robot.to_string(),
+        seq,
+        hash: vec![fill; 32],
+    };
+
+    // Rows 1 and 2 of `one`, one row held by nobody, and a row of `two` named
+    // while only `one` is asked for.
+    let rows = ask(
+        vec![one],
+        vec![
+            taken(one, 1, 1),
+            taken(one, 2, 2),
+            taken(one, 99, 99),
+            taken(two, 1, 1),
+        ],
+    )
+    .await
+    .expect("answered")
+    .into_inner()
+    .rows;
+    assert_eq!(
+        rows.iter().map(|r| r.seq).collect::<Vec<_>>(),
+        vec![3],
+        "the taken rows are gone, the untaken one stays"
+    );
+    let rows = ask(vec![two], Vec::new())
+        .await
+        .expect("answered")
+        .into_inner()
+        .rows;
+    assert_eq!(
+        rows.iter().map(|r| r.seq).collect::<Vec<_>>(),
+        vec![2],
+        "a taking by id of another robot deletes that robot's row too"
+    );
+    // The same row named by a wrong hash is not the row.
+    let rows = ask(vec![one], vec![taken(one, 3, 7)])
+        .await
+        .expect("answered")
+        .into_inner()
+        .rows;
+    assert_eq!(rows.len(), 1, "a row is named by its seq and its hash");
+}
+
+/// A taken row naming a robot that is not a UUID is refused.
+#[tokio::test]
+async fn a_taken_row_of_a_robot_that_is_not_a_uuid_is_refused() {
+    use probe_fleet_server::serve::FleetGrpc;
+    use probe_proto::fleet::fleet_service_server::FleetService as _;
+    use probe_proto::fleet::{ListRobotCountersRequest, RobotCountersTaken};
+    let Some((_, pool)) = ledger().await else {
+        return;
+    };
+    let grpc = FleetGrpc::new(tokio::sync::mpsc::channel(1).0, None)
+        .with_counters(Intake::Ledger(Ledger::from_pool(pool)));
+    let status = grpc
+        .list_robot_counters(Request::new(ListRobotCountersRequest {
+            taken: vec![RobotCountersTaken {
+                robot_id: "not-a-uuid".into(),
+                seq: 1,
+                hash: vec![1; 32],
+            }],
+            ..Default::default()
+        }))
+        .await
+        .expect_err("refused");
+    assert_eq!(status.code(), tonic::Code::InvalidArgument);
+}
+
+/// More rows than one answer carries: `more` is true, and asking again with
+/// the first page named as taken returns the rest with `more` false.
+#[tokio::test]
+async fn rows_beyond_one_answer_come_on_the_next_ask() {
+    use probe_fleet_server::serve::{COUNTERS_PAGE, FleetGrpc};
+    use probe_proto::fleet::ListRobotCountersRequest;
+    use probe_proto::fleet::fleet_service_server::FleetService as _;
+    let Some((_, pool)) = ledger().await else {
+        return;
+    };
+    let robot = Uuid::new_v4();
+    let total = i64::try_from(COUNTERS_PAGE).unwrap() + 1;
+    seed_counter_rows(&pool, robot, total).await;
+    let grpc = FleetGrpc::new(tokio::sync::mpsc::channel(1).0, None)
+        .with_counters(Intake::Ledger(Ledger::from_pool(pool.clone())));
+    let ask = |taken| {
+        grpc.list_robot_counters(Request::new(ListRobotCountersRequest {
+            robot_ids: vec![robot.to_string()],
+            taken,
+            ..Default::default()
+        }))
+    };
+
+    let first = ask(Vec::new()).await.expect("answered").into_inner();
+    assert_eq!(first.rows.len(), COUNTERS_PAGE);
+    assert!(first.more, "a row remains beyond the page");
+    assert_eq!(first.rows[0].seq, 1, "in the order received");
+
+    let rest = ask(taken_of(&first.rows))
+        .await
+        .expect("answered")
+        .into_inner();
+    assert_eq!(
+        rest.rows.iter().map(|r| r.seq).collect::<Vec<_>>(),
+        vec![total.cast_unsigned()]
+    );
+    assert!(!rest.more);
+    drop_counter_rows(&pool, robot).await;
+}
+
+/// Above the cap a robot loses its oldest rows, the newest stay.
+#[tokio::test]
+async fn a_robot_above_the_cap_loses_its_oldest_rows() {
+    use probe_fleet_interface::{CounterRowKind, RobotCounters};
+    use probe_fleet_server::robot_counters::ROW_CAP;
+    let Some((_, pool)) = ledger().await else {
+        return;
+    };
+    let robot = Uuid::new_v4();
+    seed_counter_rows(&pool, robot, i64::try_from(ROW_CAP).unwrap()).await;
+    let ledger = Ledger::from_pool(pool.clone());
+    let newest = u64::try_from(ROW_CAP).unwrap() + 1;
+    ledger
+        .record_robot_counters(&RobotCounters {
+            robot_id: robot,
+            seq: newest,
+            kind: CounterRowKind::Report,
+            body: vec![0x08],
+            hash: vec![0xEE; 32],
+        })
+        .await
+        .unwrap();
+    let (count, oldest, highest): (i64, i64, i64) = sqlx::query_as(
+        "SELECT count(*), min(seq), max(seq) FROM ledger.robot_counter_rows WHERE robot_id = $1",
+    )
+    .bind(robot)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(count, i64::try_from(ROW_CAP).unwrap());
+    assert_eq!(oldest, 2, "the oldest row went");
+    assert_eq!(highest, i64::try_from(newest).unwrap(), "the newest stays");
+    drop_counter_rows(&pool, robot).await;
+}
+
+/// The backlog counts the robots holding a thousand untaken rows or more.
+#[tokio::test]
+async fn the_backlog_counts_robots_holding_a_thousand_rows() {
+    use probe_fleet_server::robot_counters::ALARM_AT;
+    let Some((_, pool)) = ledger().await else {
+        return;
+    };
+    let robot = Uuid::new_v4();
+    seed_counter_rows(&pool, robot, i64::try_from(ALARM_AT).unwrap()).await;
+    let ledger = Ledger::from_pool(pool.clone());
+    let backlog = ledger.counters_backlog().await.unwrap();
+    assert!(backlog.robots >= 1 && backlog.most >= ALARM_AT);
+    drop_counter_rows(&pool, robot).await;
+}
+
+/// `ListRobotCounters` answers the rows the ledger keeps of each robot asked
+/// for, byte for byte, and every robot's when none is named (ADR-091).
 #[tokio::test]
 async fn the_fleet_service_lists_the_counters_the_ledger_keeps() {
     use probe_fleet_interface::{CounterRowKind, RobotCounters};
@@ -1052,8 +1287,12 @@ async fn the_fleet_service_lists_the_counters_the_ledger_keeps() {
     let Some((_, pool)) = ledger().await else {
         return;
     };
-    let ledger = Ledger::from_pool(pool);
-    let (one, two, silent) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    let ledger = Ledger::from_pool(pool.clone());
+    // An answer is one page in robot id order, and other tests fill the shared
+    // ledger with thousands of rows: ids with the high half zero sort first, so
+    // both robots are on the first page whatever else is held.
+    let first_page = || Uuid::from_u128(Uuid::new_v4().as_u128() >> 64);
+    let (one, two, silent) = (first_page(), first_page(), Uuid::new_v4());
     for (robot, seq) in [(one, 3_u64), (two, 9)] {
         ledger
             .record_robot_counters(&RobotCounters {
@@ -1072,6 +1311,7 @@ async fn the_fleet_service_lists_the_counters_the_ledger_keeps() {
         grpc.list_robot_counters(Request::new(ListRobotCountersRequest {
             envelope: None,
             robot_ids: ids,
+            ..Default::default()
         }))
     };
 
@@ -1111,6 +1351,63 @@ async fn the_fleet_service_lists_the_counters_the_ledger_keeps() {
             "no ids lists every robot"
         );
     }
+    sqlx::query("DELETE FROM ledger.robot_counter_rows WHERE robot_id = ANY($1)")
+        .bind(vec![one, two])
+        .execute(&pool)
+        .await
+        .unwrap();
+}
+
+/// Every row a robot reported between two of the Solution's reads is listed,
+/// not only the newest: the robot's PC may be replaced before the Solution
+/// asks it for the rows it missed, and then the fleet's copy is the only one
+/// left. See ADR-091.
+#[tokio::test]
+async fn the_fleet_service_lists_every_row_reported_since_the_last_read() {
+    use probe_fleet_interface::{CounterRowKind, RobotCounters};
+    use probe_fleet_server::serve::FleetGrpc;
+    use probe_proto::fleet::ListRobotCountersRequest;
+    use probe_proto::fleet::fleet_service_server::FleetService as _;
+    let Some((_, pool)) = ledger().await else {
+        return;
+    };
+    let ledger = Ledger::from_pool(pool);
+    let robot = Uuid::new_v4();
+    for (seq, kind) in [
+        (25_u64, CounterRowKind::Report),
+        (26, CounterRowKind::Report),
+        (27, CounterRowKind::Baseline),
+    ] {
+        ledger
+            .record_robot_counters(&RobotCounters {
+                robot_id: robot,
+                seq,
+                kind,
+                body: vec![0x08, u8::try_from(seq).unwrap()],
+                hash: vec![u8::try_from(seq).unwrap(); 32],
+            })
+            .await
+            .unwrap();
+    }
+    let grpc =
+        FleetGrpc::new(tokio::sync::mpsc::channel(1).0, None).with_counters(Intake::Ledger(ledger));
+
+    let rows = grpc
+        .list_robot_counters(Request::new(ListRobotCountersRequest {
+            envelope: None,
+            robot_ids: vec![robot.to_string()],
+            ..Default::default()
+        }))
+        .await
+        .expect("listed")
+        .into_inner()
+        .rows;
+    let seqs: Vec<u64> = rows.iter().map(|r| r.seq).collect();
+    assert_eq!(
+        seqs,
+        vec![25, 26, 27],
+        "every row not yet taken, oldest first"
+    );
 }
 
 /// A TCP forwarder to the database that can be cut and restored, or muted:

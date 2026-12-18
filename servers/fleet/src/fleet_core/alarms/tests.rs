@@ -645,3 +645,37 @@ fn a_fleet_condition_stands_and_a_fleet_fact_is_only_noted() {
         ProbeEvent::AlarmRaised { alarm_code, standing: false, .. }
             if alarm_code == "fleet_unclean_stop")));
 }
+
+/// Robots holding counters rows the Solution has not taken raise
+/// `fleet_counters_untaken` with the counts, and it clears once none does.
+#[test]
+fn untaken_counters_rows_raise_and_clear_their_alarm() {
+    use crate::fleet_core::CountersBacklog;
+    let mut core = core_with_world();
+    core.judge_counters_backlog(CountersBacklog::default());
+    assert!(core.active_alarms().next().is_none(), "nothing piled up");
+
+    core.judge_counters_backlog(CountersBacklog {
+        robots: 2,
+        most: 5_000,
+        at_cap: 1,
+    });
+    let alarm = core
+        .active_alarms()
+        .find(|a| a.code.as_str() == super::super::COUNTERS_UNTAKEN_CODE)
+        .expect("raised");
+    assert_eq!(alarm.grade, AlarmGrade::Warning);
+    assert_eq!(alarm.origin, AlarmOrigin::Control);
+    assert_eq!(alarm.source, "fleet");
+    assert_eq!(alarm.params.get("robots").map(String::as_str), Some("2"));
+    assert_eq!(alarm.params.get("most").map(String::as_str), Some("5000"));
+    assert_eq!(alarm.params.get("at_cap").map(String::as_str), Some("1"));
+
+    core.judge_counters_backlog(CountersBacklog::default());
+    assert!(
+        core.active_alarms()
+            .all(|a| a.code.as_str() != super::super::COUNTERS_UNTAKEN_CODE),
+        "cleared"
+    );
+    assert!(cleared(&core, super::super::COUNTERS_UNTAKEN_CODE));
+}

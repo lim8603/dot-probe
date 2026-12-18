@@ -3865,6 +3865,13 @@
             "type": "integer",
             "format": "int64",
             "description": "How many earlier restores' outcomes are unknown."
+          },
+          "unverified_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why an `unverified` chain cannot be completed from the robot, while it\ncannot: `controller_replaced` (rows are missing below a row restored\nonto a replaced controller, or the controller connected now is not the\none that wrote the chain held, so the rows missing cannot be asked of\nit). `null` otherwise, including while the missing rows can be asked."
           }
         }
       },

@@ -995,6 +995,23 @@ struct UpdateWatch {
 /// Alarm code of an order ledger that is not taking writes. See ADR-077.
 pub const LEDGER_STALLED_CODE: &str = "fleet_ledger_stalled";
 
+/// Alarm code of robots whose counters rows wait untaken in the ledger in the
+/// thousands: the Solution is not reading them. See ADR-091.
+pub const COUNTERS_UNTAKEN_CODE: &str = "fleet_counters_untaken";
+
+/// How many counters rows the Solution has not taken robots hold, as far as
+/// [`COUNTERS_UNTAKEN_CODE`] is concerned. The keeper of the rows counts it;
+/// it lives here so the tick judges it in a build without the ledger.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CountersBacklog {
+    /// Robots holding at least the alarm's threshold of untaken rows.
+    pub robots: usize,
+    /// The most untaken rows one robot holds, when any is at the threshold.
+    pub most: usize,
+    /// Robots at the cap, whose oldest rows are being dropped.
+    pub at_cap: usize,
+}
+
 /// Alarm code of a stored emergency stop latch the fleet has not read past its
 /// grace: nothing is dispatched or resumed until it is. See ADR-088.
 pub const ESTOP_LATCH_UNREAD_CODE: &str = "fleet_estop_latch_unread";

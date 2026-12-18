@@ -1154,9 +1154,10 @@ pub async fn robot_counters_after(
         .unwrap_or_else(|| Err(format!("fleet at {addresses} did not answer in time")))
 }
 
-/// The fleet at `addresses`' copy of the counters of `robots`: each robot's
-/// newest chain row it holds, and the controller each is connected with now.
-/// See ADR-091.
+/// The fleet at `addresses`' rows of the counters of `robots` not yet taken,
+/// and the controller each is connected with now. `taken` names the rows kept
+/// from an earlier answer, which the fleet lets go. A `more` answer is asked
+/// again naming the rows kept from it. See ADR-091.
 ///
 /// # Errors
 /// The fleet is unreachable, does not answer within [`SYNC_DEADLINE`], or
@@ -1165,10 +1166,12 @@ pub async fn robot_counters_after(
 pub async fn list_robot_counters(
     addresses: &str,
     robots: &[Uuid],
+    taken: &[probe_proto::fleet::RobotCountersTaken],
 ) -> Result<probe_proto::fleet::ListRobotCountersResponse, String> {
     let request = probe_proto::fleet::ListRobotCountersRequest {
         envelope: Some(envelope(None)),
         robot_ids: robots.iter().map(Uuid::to_string).collect(),
+        taken: taken.to_vec(),
     };
     let call = async {
         let mut client = connect(addresses).await?;

@@ -889,6 +889,9 @@ pub struct FleetRuntime {
     counters_tx: mpsc::Sender<probe_fleet_interface::RobotCounters>,
     /// Taken once by whoever keeps the fleet's copy of the counters.
     counters_rx: Option<mpsc::Receiver<probe_fleet_interface::RobotCounters>>,
+    /// Written by whoever keeps the counters, read by the tick for the alarm.
+    counters_backlog_tx: Option<watch::Sender<crate::fleet_core::CountersBacklog>>,
+    counters_backlog_rx: watch::Receiver<crate::fleet_core::CountersBacklog>,
     link_drops_tx: mpsc::Sender<crate::link_drops::LinkDrop>,
     /// Taken once by whoever keeps the link drops for the dead-spot map.
     link_drops_rx: Option<mpsc::Receiver<crate::link_drops::LinkDrop>>,
@@ -1440,6 +1443,8 @@ impl FleetRuntime {
         let safety_log = Arc::new(Mutex::new(Vec::new()));
         let (estop_tx, _) = broadcast::channel(SAFETY_BUFFER);
         let (counters_tx, counters_rx) = mpsc::channel(COUNTERS_BUFFER);
+        let (counters_backlog_tx, counters_backlog_rx) =
+            watch::channel(crate::fleet_core::CountersBacklog::default());
         let (link_drops_tx, link_drops_rx) = mpsc::channel(LINK_DROPS_BUFFER);
         let estop_latch = Arc::new(EstopLatch::default());
         let fast_path = tokio::spawn(fast_path_loop(safety_rx, Arc::clone(&safety_log)));
@@ -1456,6 +1461,8 @@ impl FleetRuntime {
             safety_log,
             counters_tx,
             counters_rx: Some(counters_rx),
+            counters_backlog_tx: Some(counters_backlog_tx),
+            counters_backlog_rx,
             link_drops_tx,
             link_drops_rx: Some(link_drops_rx),
             estop_tx,
@@ -3509,6 +3516,14 @@ impl FleetRuntime {
         self.counters_rx.take()
     }
 
+    /// Where whoever keeps the counters publishes how many rows wait untaken,
+    /// taken once; the tick reads it for the `fleet_counters_untaken` alarm.
+    pub fn take_counters_backlog_tx(
+        &mut self,
+    ) -> Option<watch::Sender<crate::fleet_core::CountersBacklog>> {
+        self.counters_backlog_tx.take()
+    }
+
     /// The beat the fleet loop is to keep, taken once by the loop.
     #[cfg(feature = "serve")]
     pub fn take_loop_beat(&mut self) -> Option<crate::lease::LoopBeat> {
@@ -3891,6 +3906,8 @@ impl FleetRuntime {
             .is_some_and(|since| since.elapsed() >= self.dispatch_hold_grace);
         self.ledger_stalled = ledger_down || held_long;
         self.core.judge_ledger(self.ledger_stalled);
+        self.core
+            .judge_counters_backlog(*self.counters_backlog_rx.borrow());
         self.core.judge_estop_latch(
             self.estop_latch
                 .unread_for()

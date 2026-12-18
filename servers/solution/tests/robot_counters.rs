@@ -14,7 +14,9 @@
 
 use axum::http::StatusCode;
 use probe_proto::fleet as pb;
-use probe_solution_server::robot_counters::{fill_gap, pull_fleet, refuse_forked_chains};
+use probe_solution_server::robot_counters::{
+    fill_gap, pull_fleet as pull_naming, refuse_forked_chains,
+};
 use prost::Message as _;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
@@ -23,6 +25,18 @@ use uuid::Uuid;
 mod common;
 use common::stand_in_fleet::{Restores, StandIn};
 use common::{Fixture, Opts, fixture, name, request, role_token, send};
+
+/// One pull of the fleet that names nothing as taken: how many rows changed
+/// the copy.
+async fn pull_fleet(
+    pool: &sqlx::PgPool,
+    addresses: &str,
+    robots: &[Uuid],
+) -> Result<usize, String> {
+    pull_naming(pool, addresses, robots, &[])
+        .await
+        .map(|pulled| pulled.changed)
+}
 
 /// One robot instance of a fresh model; returns its id and serial.
 async fn seed_robot(fx: &Fixture) -> (Uuid, String) {
@@ -137,6 +151,7 @@ async fn a_robot_that_never_reported_has_no_counters_not_zero() {
             "previous_restore_unknown": false,
             "unknown_restores": 0,
             "overlapped_restores": [],
+            "unverified_reason": null,
         })
     );
 
@@ -3006,4 +3021,192 @@ async fn a_write_whose_row_waits_under_an_unsettled_restore_is_not_known_refused
 
     pull_row(&fx, &fleet, &url, robot, &restored).await;
     assert_eq!(verdict_of(&fx, robot, &replaced).await.0, "verified");
+}
+
+/// A row as the fleet lists it when it is named as taken.
+fn named(robot: Uuid, row: &pb::RobotCountersRow) -> pb::RobotCountersTaken {
+    pb::RobotCountersTaken {
+        robot_id: robot.to_string(),
+        seq: row.seq,
+        hash: row.hash.clone(),
+    }
+}
+
+/// The next pull names exactly the rows the last one kept, whether they were
+/// new or held already; a row the database did not take is not named, so the
+/// fleet lists it again.
+#[tokio::test]
+async fn the_next_pull_names_the_rows_the_last_one_kept() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, _) = seed_robot(&fx).await;
+    // A robot the database does not know: its row cannot be kept.
+    let stranger = Uuid::new_v4();
+    let (fleet, url) = common::stand_in_fleet::spawn_fleet().await;
+    let first = chain_row(robot, 1, &[0; 32], 100.0, 1.0);
+    let lost = chain_row(stranger, 1, &[0; 32], 5.0, 1.0);
+    fleet.hold_counters(vec![first.clone(), lost.clone()]);
+
+    let pulled = pull_naming(&fx.pool, &url, &[robot, stranger], &[])
+        .await
+        .expect("pulled");
+    assert_eq!(pulled.changed, 1);
+    assert_eq!(pulled.kept, vec![named(robot, &first)]);
+
+    let again = pull_naming(&fx.pool, &url, &[robot, stranger], &pulled.kept)
+        .await
+        .expect("pulled");
+    assert_eq!(again.changed, 0);
+    assert!(again.kept.is_empty(), "the first row was let go: {again:?}");
+    assert_eq!(
+        fleet.counters_taken(),
+        vec![vec![], vec![named(robot, &first)]],
+        "the row that could not be kept is never named"
+    );
+
+    // A row held already, listed again, is named as well.
+    fleet.hold_counters(vec![first.clone()]);
+    let held = pull_naming(&fx.pool, &url, &[robot], &[])
+        .await
+        .expect("pulled");
+    assert_eq!((held.changed, held.kept), (0, vec![named(robot, &first)]));
+}
+
+/// A fleet that answers a page at a time is read on at once: each request
+/// names the page before it, and every row is taken in one round.
+#[tokio::test]
+async fn a_fleet_holding_more_than_a_page_is_read_page_by_page() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, _) = seed_robot(&fx).await;
+    let (fleet, url) = common::stand_in_fleet::spawn_fleet().await;
+    let mut rows: Vec<pb::RobotCountersRow> = Vec::new();
+    for seq in 1..=5_u32 {
+        let prev = rows.last().map_or(vec![0; 32], |r| r.hash.clone());
+        rows.push(chain_row(
+            robot,
+            u64::from(seq),
+            &prev,
+            100.0 + f64::from(seq),
+            1.0,
+        ));
+    }
+    fleet.hold_counters(rows.clone());
+    fleet.hold_counters_page(2);
+
+    let pulled = pull_naming(&fx.pool, &url, &[robot], &[])
+        .await
+        .expect("pulled");
+    assert_eq!(pulled.changed, 5);
+    assert_eq!(counters_of(&fx, robot).await["reported"]["seq"], 5);
+    assert_eq!(counters_of(&fx, robot).await["chain"], "verified");
+    assert_eq!(
+        fleet.counters_taken(),
+        vec![
+            vec![],
+            vec![named(robot, &rows[0]), named(robot, &rows[1])],
+            vec![named(robot, &rows[2]), named(robot, &rows[3])],
+        ]
+    );
+    assert_eq!(pulled.kept, vec![named(robot, &rows[4])]);
+}
+
+/// Rows 4 to 6 of a chain were held back by the fleet while row 7 came first
+/// and left the chain unverified; the controller connected now is a new one.
+/// The rows are taken from the fleet, so the chain is whole again and the
+/// robot is not asked for them.
+#[tokio::test]
+async fn rows_the_fleet_held_back_complete_a_chain_without_asking_the_robot() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, fleet, url, [_, _, third], x) = identified_robot(&fx).await;
+    let fourth = chained(robot, 4, &third.hash, 101.5, x);
+    let fifth = chained(robot, 5, &fourth.hash, 102.0, x);
+    let sixth = chained(robot, 6, &fifth.hash, 102.5, x);
+    let seventh = chained(robot, 7, &sixth.hash, 103.0, x);
+    pull_row(&fx, &fleet, &url, robot, &seventh).await;
+    assert_eq!(counters_of(&fx, robot).await["chain"], "unverified");
+
+    link(&fleet, robot, Uuid::new_v4());
+    fleet.hold_counters(vec![fourth, fifth, sixth, seventh]);
+    pull_fleet(&fx.pool, &url, &[robot]).await.expect("pulled");
+    fill_gap(&fx.pool, &url, robot).await.expect("settled");
+    let body = counters_of(&fx, robot).await;
+    assert_eq!(body["chain"], "verified", "{body}");
+    assert_eq!(body["unverified_reason"], Value::Null);
+    assert!(fleet.chain_asks().is_empty(), "{:?}", fleet.chain_asks());
+}
+
+/// A gap in the held chain is asked of the controller that wrote the chain
+/// only: while another is connected the robot is not asked, and the view says
+/// why; once the first is connected again it is asked.
+#[tokio::test]
+async fn a_gap_is_asked_only_of_the_controller_that_wrote_the_chain() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, fleet, url, [_, _, third], x) = identified_robot(&fx).await;
+    let fourth = chained(robot, 4, &third.hash, 101.5, x);
+    let fifth = chained(robot, 5, &fourth.hash, 102.0, x);
+    let sixth = chained(robot, 6, &fifth.hash, 102.5, x);
+    pull_row(&fx, &fleet, &url, robot, &sixth).await;
+    assert_eq!(counters_of(&fx, robot).await["chain"], "unverified");
+    fleet.hold_chain(robot, vec![fourth.clone(), fifth, sixth.clone()]);
+
+    // No link read yet: asked as before, and the view shows no reason.
+    assert_eq!(
+        counters_of(&fx, robot).await["unverified_reason"],
+        Value::Null
+    );
+
+    let y = Uuid::new_v4();
+    relink(&fx, &fleet, &url, robot, y).await;
+    assert_eq!(
+        counters_of(&fx, robot).await["unverified_reason"],
+        "controller_replaced"
+    );
+    assert_eq!(fill_gap(&fx.pool, &url, robot).await, Ok(0));
+    assert!(fleet.chain_asks().is_empty(), "{:?}", fleet.chain_asks());
+    assert_eq!(counters_of(&fx, robot).await["chain"], "unverified");
+
+    relink(&fx, &fleet, &url, robot, x).await;
+    assert_eq!(
+        counters_of(&fx, robot).await["unverified_reason"],
+        Value::Null
+    );
+    assert_eq!(fill_gap(&fx.pool, &url, robot).await, Ok(2));
+    assert_eq!(fleet.chain_asks(), vec![3]);
+    let body = counters_of(&fx, robot).await;
+    assert_eq!(body["chain"], "verified", "{body}");
+    assert_eq!(body["unverified_reason"], Value::Null);
+}
+
+/// A chain left unverified because rows below a restored row were never held
+/// shows why: no controller can give them.
+#[tokio::test]
+async fn rows_missing_below_a_restored_row_show_the_controller_was_replaced() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, _) = seed_robot(&fx).await;
+    let (fleet, url) = common::stand_in_fleet::spawn_fleet().await;
+    running_solution_holding(&fx, robot, &url).await;
+    let third = chained(robot, 3, &[7; 32], 101.0, Uuid::new_v4());
+    pull_row(&fx, &fleet, &url, robot, &third).await;
+    replaced_by(&fx, &fleet, &url, robot, Uuid::new_v4()).await;
+    let manager = role_token(&fx, "counters-s4-manager", "Manager").await;
+    let request_id = Uuid::new_v4();
+    fleet.restores(Restores::Applies);
+    let reply = ask_restore(&fx, &manager, robot, request_id).await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+    fleet.hold_chain(robot, vec![made_for(&fleet, request_id)]);
+    for _ in 0..2 {
+        fill_gap(&fx.pool, &url, robot).await.expect("filled");
+    }
+    let body = counters_of(&fx, robot).await;
+    assert_eq!(body["chain"], "unverified", "{body}");
+    assert_eq!(body["unverified_reason"], "controller_replaced", "{body}");
 }
