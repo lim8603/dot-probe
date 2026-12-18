@@ -98,9 +98,9 @@ test('robot counters - a robot refused from its first row says why, not only tha
 });
 
 /**
- * A chain that cannot be checked any more says why in plain view: the reports missing were written
- * by a controller since replaced, so they cannot be asked of the robot. A reason this console does
- * not know reads as the server named it.
+ * A chain that cannot be checked for now says why in plain view: after a controller change, the
+ * reports missing cannot be asked of the controller connected now. A reason this console does not
+ * know reads as the server named it, and as nothing more.
  */
 test('robot counters - an unchecked chain that cannot be completed says why', async ({ page }) => {
   let reason = 'controller_replaced';
@@ -113,12 +113,12 @@ test('robot counters - an unchecked chain that cannot be completed says why', as
   );
   const dialog = await openCounters(page);
   await expect(dialog.getByTestId('counters-chain')).toContainText('대조하지 못함');
-  await expect(dialog.getByTestId('counters-unverified-reason')).toContainText('다시 물을 수 없습니다');
+  await expect(dialog.getByTestId('counters-unverified-reason')).toContainText('지금 연결된 제어기에 물을 수 없습니다');
   await page.keyboard.press('Escape');
 
   reason = 'something_new';
   const again = await openCounters(page);
-  await expect(again.getByTestId('counters-unverified-reason')).toContainText('something_new');
+  await expect(again.getByTestId('counters-unverified-reason')).toHaveText('something_new');
 });
 
 test('robot counters - a failed read says so and a retry reads again', async ({ page }) => {

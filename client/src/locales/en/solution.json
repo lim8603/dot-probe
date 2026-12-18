@@ -637,7 +637,7 @@
           "unverified": "Not checked",
           "unverifiedHint": "A report in between is missing, so the link to the earlier record could not be checked.",
           "unverifiedReason": {
-            "controller_replaced": "the controller that wrote the missing reports was replaced, so they cannot be asked of the robot · this stretch stays unchecked"
+            "controller_replaced": "After a controller change, the missing reports cannot be asked of the controller connected now. This stretch stays unchecked while that holds."
           },
           "mismatch": "The received records do not agree — {{reason}}",
           "restorable": "A new controller started the record over. If the controller was replaced, restore the earlier counters.",

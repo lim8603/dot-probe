@@ -46,6 +46,6 @@
 
 ## 배정
 
-- 지금 = 없음 · 대기(#564 마감 · 지시는 `project_state.md` 🖌 칸).
+- 지금 = 없음 · 대기(#567 마감 · 지시는 `project_state.md` 🖌 칸).
 - 예고 = TASK-262 S1 · S3 에서 서버가 옛 링크 방향 · `anchors` 별칭 · 이벤트 변형 둘을 지우면 콘솔이 보내거나 읽는 곳 점검(`overlayTypes.test.ts` · `fleetSlice.test.ts` · 메인이 알림).
-- 끝난 것(최근) = TASK-207 S23 콘솔 문구 merge `bf90a714` · 코드 다이어트 merge `0f32dac5` · 리뷰 2026-12-12 004 merge `ab463602`. 그 전 = TASK-247 · TASK-214 등(원장 · 세션 로그).
+- 끝난 것(최근) = TASK-207 S25 문구 merge `f89aeebd` · `held` 사유 문구 merge `2960421f` · 리뷰 2026-12-18 003 merge `3ddccfb5` · TASK-247 C5 는 #540 에서 이미 끝남을 확인(#567). 그 전 = TASK-207 S23 콘솔 문구 `bf90a714` · 코드 다이어트 `0f32dac5` · 리뷰 2026-12-12 004 `ab463602` 등(원장 · 세션 로그).

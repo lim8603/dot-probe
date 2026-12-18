@@ -10,11 +10,14 @@ import zhFleet from './zh/fleet.json';
  *
  * The robot sends an alarm as its code with an empty message and leaves the wording to the
  * console, so a code without a sentence reaches the operator as its bare name. The catalogue is
- * the robot's own source, read as text: a code added there fails here until it is worded.
+ * the robot's own source, read as text: a code added there fails here until it is worded. A source
+ * whose catalogue cannot be found throws rather than reading the rest of the file.
  */
 function catalogCodes(source: string): string[] {
   const start = source.indexOf('catalog! {');
-  const body = source.slice(start, source.indexOf('\n}\n', start));
+  const end = start < 0 ? -1 : source.indexOf('\n}\n', start);
+  if (end < 0) throw new Error('catalog! not found in the robot alarm source');
+  const body = source.slice(start, end);
   return [...body.matchAll(/^\s*([A-Z0-9_]+)\s*=\s*\w+,\s*\w+,\s*\w+/gm)].map((m) => m[1]);
 }
 
