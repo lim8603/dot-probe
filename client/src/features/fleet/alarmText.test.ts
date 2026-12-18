@@ -19,9 +19,9 @@ describe('alarmSentence', () => {
     }
   });
 
-  it('says the counters rows are from the last count that succeeded only when the fleet marks them stale', () => {
+  it('says the counters rows cannot be counted now only when the fleet marks them stale', () => {
     const counts = { robots: '7', most: '4321', at_cap: '3' };
-    const said = { ko: '마지막으로 성공한 집계', en: 'last count that succeeded', zh: '最后一次成功的统计' } as const;
+    const said = { ko: '셀 수 없어', en: 'cannot count the rows', zh: '无法统计' } as const;
     for (const [lng, words] of Object.entries(said)) {
       const t = tOf(lng);
       const stale = alarmSentence(t, 'fleet_counters_untaken', { ...counts, stale: 'true' }, 'server text');

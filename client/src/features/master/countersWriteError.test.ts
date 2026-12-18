@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import writeSource from '../../../../servers/solution/src/entities/robot_instances.rs?raw';
 import i18n from '../../i18n';
 import { ApiError } from '../../api/types';
+import { withoutComments } from '../../locales/rustSource';
 import { countersWriteError, isAppliedNeedsCheck, isOutcomeUnknown, isRequestEnded } from './countersWriteError';
 
 const t = i18n.getFixedT('ko', 'solution');
@@ -147,8 +148,9 @@ describe('counters words', () => {
     // Not a chain reason: a refused write's row the robot wrote, kept apart until its restore is confirmed.
     'held',
   ];
-  // Read from the server's write routes, so a code added there is worded and classed here too.
-  const sent = [...new Set(writeSource.match(/"robot_counters_[a-z_]+"/g)?.map((c) => c.slice(1, -1)))];
+  // Read from the server's write routes, without their comments, so a code added there is worded
+  // and classed here too, and one only in a comment is not asked for.
+  const sent = [...new Set(withoutComments(writeSource).match(/"robot_counters_[a-z_]+"/g)?.map((c) => c.slice(1, -1)))];
   const refusals = [...new Set([...sent.map((c) => c.replace('robot_counters_', '')), 'no_first_row'])];
 
   it('finds the codes in the server source', () => {
