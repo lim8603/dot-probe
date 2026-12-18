@@ -173,14 +173,14 @@ async fn full_solution_lifecycle_flow() {
 
     // 5. Starting a LIVE-profile draft is refused (422) — promotion is the
     //    only path to Running(Live).
-    let (status, _) = send(
+    let (status, refused) = send(
         &fx.app,
         "POST",
         &format!("{api}/solutions/{solution_id}/start"),
         None,
     )
     .await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "start: {refused}");
 
     // 5b. Save an overlay: the layout gate requires a structurally valid layout
     //     before the solution can go live, with a node for the one robot to stand on.
@@ -221,7 +221,7 @@ async fn full_solution_lifecycle_flow() {
         None,
     )
     .await;
-    assert_eq!(status, StatusCode::OK);
+    assert_eq!(status, StatusCode::OK, "start: {started}");
     assert_eq!(started["state"], "Running(Live)");
 
     let (status, stopped) = send(
@@ -231,7 +231,7 @@ async fn full_solution_lifecycle_flow() {
         None,
     )
     .await;
-    assert_eq!(status, StatusCode::OK);
+    assert_eq!(status, StatusCode::OK, "stop: {stopped}");
     assert_eq!(stopped["state"], "Stopped");
 
     // 8. OTA: upload a signed package and validate a deploy to the same type.
