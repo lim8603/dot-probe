@@ -88,6 +88,9 @@ class Body:
     request_id: str
     # Empty from a build that does not know chain identities.
     chain_id: str = ""
+    # The hardware value of the computer that wrote the row; empty when it read
+    # none or the build does not know it.
+    host_id: str = ""
 
 
 def body_of(raw: bytes) -> Body:
@@ -106,6 +109,7 @@ def body_of(raw: bytes) -> Body:
         parts=parts,
         request_id=_text(f, 7),
         chain_id=_text(f, 8),
+        host_id=_text(f, 9),
     )
 
 
@@ -216,6 +220,7 @@ def summary(store: Store, robot_id: str | None = None) -> dict:
             "hash": bytes(head.hash).hex(),
             "request_id": body.request_id,
             "chain_id": body.chain_id,
+            "host_id": body.host_id,
             "robot": body.robot,
             "parts": {name: {"serial": s, "values": v} for name, (s, v) in body.parts.items()},
         },
