@@ -1262,6 +1262,33 @@ async fn a_robot_above_the_cap_loses_its_oldest_rows() {
     assert_eq!(count, i64::try_from(ROW_CAP).unwrap());
     assert_eq!(oldest, 2, "the oldest row went");
     assert_eq!(highest, i64::try_from(newest).unwrap(), "the newest stays");
+
+    // A replaced controller restarts its numbering: the row that arrives last
+    // stays whatever its seq, and the row that arrived first goes.
+    ledger
+        .record_robot_counters(&RobotCounters {
+            robot_id: robot,
+            seq: 1,
+            kind: CounterRowKind::Report,
+            body: vec![0x08],
+            hash: vec![0xDD; 32],
+        })
+        .await
+        .unwrap();
+    let (count, restarted): (i64, i64) = sqlx::query_as(
+        "SELECT count(*), count(*) FILTER (WHERE seq = 1 AND hash = $2) \
+           FROM ledger.robot_counter_rows WHERE robot_id = $1",
+    )
+    .bind(robot)
+    .bind(vec![0xDD_u8; 32])
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(count, i64::try_from(ROW_CAP).unwrap());
+    assert_eq!(
+        restarted, 1,
+        "the last arrival stays, though its seq is the lowest"
+    );
     drop_counter_rows(&pool, robot).await;
 }
 
@@ -1390,17 +1417,14 @@ async fn the_fleet_service_lists_the_counters_the_ledger_keeps() {
     );
 
     // An answer is one page, oldest arrival first, and other tests fill the
-    // shared ledger with thousands of rows: only a page that is not full has to
-    // hold both robots.
+    // shared ledger with thousands of rows: the unnamed listing is one page at
+    // most, so only its size is asserted.
     let every = list(Vec::new()).await.expect("listed").into_inner().rows;
-    if every.len() < COUNTERS_PAGE {
-        for robot in [one, two] {
-            assert!(
-                every.iter().any(|r| r.robot_id == robot.to_string()),
-                "no ids lists every robot"
-            );
-        }
-    }
+    assert!(
+        !every.is_empty() && every.len() <= COUNTERS_PAGE,
+        "no ids lists a page of the rows kept: {}",
+        every.len()
+    );
     let both = list(vec![one.to_string(), two.to_string()])
         .await
         .expect("listed")

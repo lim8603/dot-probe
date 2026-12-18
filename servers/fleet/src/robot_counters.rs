@@ -76,6 +76,7 @@ async fn keep(
     backlog: watch::Sender<CountersBacklog>,
 ) {
     let mut waiting: HashMap<Uuid, VecDeque<RobotCounters>> = HashMap::new();
+    let mut last_held: HashMap<Uuid, usize> = HashMap::new();
     let mut retry = tokio::time::interval(RETRY_EVERY);
     retry.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
@@ -105,40 +106,55 @@ async fn keep(
         }
         // Counting groups the whole table, so it happens on the tick, not per row.
         if count_due {
-            let held = match &ledger {
-                Some(ledger) => match ledger.counters_by_robot().await {
-                    Ok(counts) => Some(counts),
-                    Err(e) => {
-                        tracing::warn!(
-                            error = %e,
-                            "could not count the counters rows the Solution has not taken",
-                        );
-                        None
-                    }
-                },
+            let counted = match &ledger {
+                Some(ledger) => Some(ledger.counters_by_robot().await),
                 None => None,
             };
-            backlog.send_replace(backlog_of(held.as_ref(), &waiting));
+            let held = held_after(&mut last_held, counted);
+            backlog.send_replace(backlog_of(held, &waiting));
         }
     }
 }
 
-/// The backlog the alarm judges: per robot, the rows the ledger holds (`held`)
-/// plus the rows still waiting in memory, which the ledger does not hold yet.
-/// A robot counts from [`ALARM_AT`] rows and is at the cap from [`ROW_CAP`].
-/// When the ledger's count is not available (`held` is `None`: no ledger, or
-/// the count failed) the waiting rows alone are counted, so rows piling up
-/// while the ledger is out of reach still raise the alarm.
+/// The ledger's per-robot counts as of the last tick that could count them.
+///
+/// A count that fails (or no ledger yet) keeps the last one that succeeded: an
+/// alarm raised on rows the ledger holds must not clear because the database
+/// cannot answer.
+fn held_after<E: std::fmt::Display>(
+    last: &mut HashMap<Uuid, usize>,
+    counted: Option<Result<HashMap<Uuid, usize>, E>>,
+) -> &HashMap<Uuid, usize> {
+    match counted {
+        Some(Ok(counts)) => *last = counts,
+        Some(Err(e)) => tracing::warn!(
+            error = %e,
+            "could not count the counters rows the Solution has not taken; \
+             the last count stands",
+        ),
+        None => {}
+    }
+    last
+}
+
+/// The backlog the alarm judges: per robot, the rows the ledger held at the
+/// last count (`held`) plus the rows still waiting in memory, capped at
+/// [`ROW_CAP`]. A robot counts from [`ALARM_AT`] rows and is at the cap from
+/// [`ROW_CAP`].
+///
+/// A waiting row the ledger holds already (its write succeeded but was not
+/// seen to) is counted twice, which would need a ledger query per tick to
+/// exclude; the cap bounds that over-count to the robot's own cap.
 #[must_use]
 fn backlog_of(
-    held: Option<&HashMap<Uuid, usize>>,
+    held: &HashMap<Uuid, usize>,
     waiting: &HashMap<Uuid, VecDeque<RobotCounters>>,
 ) -> CountersBacklog {
-    let mut totals: HashMap<Uuid, usize> = held.cloned().unwrap_or_default();
+    let mut totals: HashMap<Uuid, usize> = held.clone();
     for (robot, queue) in waiting {
         *totals.entry(*robot).or_default() += queue.len();
     }
-    backlog_from_counts(totals.into_values())
+    backlog_from_counts(totals.into_values().map(|n| n.min(ROW_CAP)))
 }
 
 /// The backlog of robots holding `counts` untaken rows each.
@@ -252,6 +268,41 @@ mod tests {
         (1..=rows as u64).map(|seq| row(robot, seq)).collect()
     }
 
+    /// A count that fails does not clear an alarm already raised: the last
+    /// count that succeeded stands in for it.
+    #[test]
+    fn a_failed_count_keeps_the_last_successful_one() {
+        let a = Uuid::new_v4();
+        let mut last = HashMap::new();
+        let ok: Result<_, String> = Ok(HashMap::from([(a, 1500)]));
+        held_after(&mut last, Some(ok));
+
+        let failed: Result<HashMap<Uuid, usize>, String> = Err("down".into());
+        let held = held_after(&mut last, Some(failed));
+        let mut waiting = HashMap::new();
+        waiting.insert(a, queue_of(a, 10));
+        let backlog = backlog_of(held, &waiting);
+        assert_eq!((backlog.robots, backlog.most), (1, 1510));
+
+        let no_ledger = held_after::<String>(&mut last, None);
+        assert_eq!(backlog_of(no_ledger, &HashMap::new()).robots, 1);
+    }
+
+    /// A robot's count never passes the cap, whatever the ledger and the
+    /// waiting rows add up to.
+    #[test]
+    fn a_robots_backlog_never_passes_the_cap() {
+        let a = Uuid::new_v4();
+        let held = HashMap::from([(a, ROW_CAP)]);
+        let mut waiting = HashMap::new();
+        waiting.insert(a, queue_of(a, 600));
+        let backlog = backlog_of(&held, &waiting);
+        assert_eq!(
+            (backlog.robots, backlog.most, backlog.at_cap),
+            (1, ROW_CAP, 1)
+        );
+    }
+
     /// Waiting rows count towards the backlog with the ledger's own, and alone
     /// when the ledger's count is not available.
     #[test]
@@ -262,18 +313,18 @@ mod tests {
         waiting.insert(b, queue_of(b, ROW_CAP));
         let held = HashMap::from([(a, 500), (Uuid::new_v4(), ALARM_AT - 1)]);
 
-        let with_ledger = backlog_of(Some(&held), &waiting);
+        let with_ledger = backlog_of(&held, &waiting);
         assert_eq!(
             (with_ledger.robots, with_ledger.most, with_ledger.at_cap),
             (2, ROW_CAP, 1),
             "a: 500 held + 600 waiting; b: 5000 waiting; the third is below the threshold"
         );
 
-        let alone = backlog_of(None, &waiting);
+        let alone = backlog_of(&HashMap::new(), &waiting);
         assert_eq!((alone.robots, alone.most, alone.at_cap), (1, ROW_CAP, 1));
 
         waiting.remove(&b);
-        let alone = backlog_of(None, &waiting);
+        let alone = backlog_of(&HashMap::new(), &waiting);
         assert_eq!(
             (alone.robots, alone.most, alone.at_cap),
             (0, 0, 0),
