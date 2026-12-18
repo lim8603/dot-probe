@@ -664,6 +664,7 @@ message RestoreCounters {
 - **계약(초안 · 구현 전 확정)** — `ListRobotCountersRequest` 에 `repeated RobotCountersTaken taken`(robot_id · seq · hash = 지난 수집에서 Solution 이 저장한 행) · 응답 `rows` = 그 로봇의 가져가지 않은 행 전부(오래된 순 · 한 번에 상한 · 남으면 `more`) · 관제 원장 새 표(`ledger.robot_counter_rows` · 열쇠 = robot_id · seq · hash) · 옛 표 `robot_counters` 는 머리 읽기 자리가 남으면 함께 두고 아니면 걷는다(출시 전 · 호환 불필요).
 - **쌓임** — 로봇당 상한(값 = 설계에서 · Solution 이 하루 끊겨도 넘지 않는 크기)과 상한에 다가가면 알람 · 넘을 때 조용히 버리지 않는다.
 - **Solution** — 수집이 여러 행을 받는다(지금은 로봇당 한 행) · 저장한 행을 다음 요청의 `taken` 으로 · 빈칸 너머 값 검사(`judge` 의 「a row past a gap」 갈래에 Solution 이 든 마지막 행과의 값 비교) · 끊긴 채 교체된 구간 = 사유 있는 표시 + 다시 채우지 않음.
+- **진행(#565)** — 빨간 시험 = 브랜치 `forge/task207-s25` `87a3593a` · `servers/fleet/tests/ledger_intake.rs` `the_fleet_service_lists_every_row_reported_since_the_last_read`(행 25 · 26 · 27 을 받은 관제가 `[27]` 만 돌려줌 → 실패 확인 · 기능 `serve` · `TEST_FLEET_DATABASE_URL`). 다음 = 관제 원장 새 표 · 가져감 확인 계약 · Solution 수집 · 값 검사 · 드릴 장면.
 - **시험 · 확인 (빨간 시험부터)** — ① 대역 관제를 실제 관제처럼(한 행만 듦) 두고 「수집 사이에 두 행 → 제어기 교체 → Solution 사슬」 = 지금 `unverified` 로 남는다(빨강) → 고친 뒤 `verified` ② 관제 원장 시험: 행이 가져감 확인 전에는 남고 확인 뒤 지워짐 · 상한 · 알람 ③ 빈칸 너머 값 감소 = 거절 ④ 드릴 장면(Pulse) · 순서 무작위 시험에 「수집 사이 여러 행 · 제어기 교체」 사건.
 
 ### 13.4 시험 — 사례가 아니라 성질로
