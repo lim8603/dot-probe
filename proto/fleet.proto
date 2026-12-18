@@ -693,8 +693,8 @@ message SyncFleetRequest {
   // reads the rows the snapshot carries, so a snapshot read later never carries
   // a smaller one. The fleet applies none at or below the last it applied for
   // that owner and scope, so a snapshot held up on the network cannot undo a
-  // newer one. 0 = unordered, applied as it comes (a sender older than this
-  // field). Not read for `overrides`, whose `OverrideSet.generation` orders it.
+  // newer one. Must be above 0 for every scope but `overrides`, whose
+  // `OverrideSet.generation` orders it and which does not read this.
   uint64 snapshot_order = 10;
 }
 

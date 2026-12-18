@@ -315,7 +315,6 @@ pub(crate) async fn stage_and_install(
         .stage(pb::StageCommand {
             envelope: None,
             release_id: artifact_id.to_string(),
-            download_url: String::new(),
             package_hash: String::new(),
             signature: String::new(),
             package_name: String::new(),

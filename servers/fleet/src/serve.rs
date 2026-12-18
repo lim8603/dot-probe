@@ -4114,12 +4114,16 @@ impl FleetService for FleetGrpc {
             crate::service_session::Gate::Ready,
         )?;
         let scope = scope.as_ref();
+        if order_key(&snapshot).is_some() && req.snapshot_order == 0 {
+            return Err(Status::invalid_argument(
+                "snapshot_order is required (> 0) for this scope — an unordered snapshot \
+                 held up on the network could undo a newer one",
+            ));
+        }
         // Held through the apply: two snapshots of a scope must be applied in
         // the order they were checked, or the older one could still land last.
         let mut orders = self.snapshot_orders.lock().await;
-        let ordered = order_key(&snapshot)
-            .filter(|_| req.snapshot_order > 0)
-            .map(|kind| (req.fleet_id.clone(), kind));
+        let ordered = order_key(&snapshot).map(|kind| (req.fleet_id.clone(), kind));
         if let Some(key) = &ordered
             && orders
                 .get(key)
@@ -7424,8 +7428,6 @@ mod order_stream_tests {
                 steps: Vec::new(),
                 template_id: "JT-01".to_owned(),
                 template_bindings: std::collections::HashMap::new(),
-                release_id: String::new(),
-                robots: Vec::new(),
                 robot: String::new(),
             })
         };
@@ -7461,8 +7463,6 @@ mod order_stream_tests {
                 steps: Vec::new(),
                 template_id: "JT-01".to_owned(),
                 template_bindings,
-                release_id: String::new(),
-                robots: Vec::new(),
                 robot: String::new(),
             }))
             .await
@@ -7564,8 +7564,6 @@ mod order_stream_tests {
                 steps: Vec::new(),
                 template_id: String::new(),
                 template_bindings: std::collections::HashMap::new(),
-                release_id: String::new(),
-                robots: Vec::new(),
                 robot: String::new(),
             }))
             .await;
@@ -7594,8 +7592,6 @@ mod order_stream_tests {
                 steps: Vec::new(),
                 template_id: String::new(),
                 template_bindings: std::collections::HashMap::new(),
-                release_id: "rel-42".to_owned(),
-                robots: vec!["AMR-1".to_owned()],
                 robot: String::new(),
             }))
             .await;
@@ -8153,6 +8149,12 @@ mod tests {
         }
     }
 
+    /// A rising order for a test snapshot: the fleet refuses an ordered scope without one.
+    fn next_test_order() -> u64 {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    }
+
     fn sync_request(
         apply_mode: ProtoApplyMode,
         snapshot: Option<ProtoSnapshot>,
@@ -8163,7 +8165,7 @@ mod tests {
             snapshot_hash: "h1".to_string(),
             apply_mode: apply_mode as i32,
             snapshot,
-            snapshot_order: 0,
+            snapshot_order: next_test_order(),
         }
     }
 
@@ -8544,13 +8546,12 @@ mod tests {
                     ..RobotConfig::default()
                 }],
             })),
-            snapshot_order: 0,
+            snapshot_order: next_test_order(),
         }
     }
 
     /// A roster read before another but held up on the network arrives after
-    /// it: the fleet keeps the newer one, and says it applied nothing. A sender
-    /// that orders nothing (0) is applied as it comes.
+    /// it: the fleet keeps the newer one, and says it applied nothing.
     #[tokio::test]
     async fn a_roster_held_up_behind_a_newer_one_does_not_undo_it() {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
@@ -8579,11 +8580,31 @@ mod tests {
             "the fleet no longer holds the newer roster"
         );
 
-        let unordered = grpc
-            .sync_fleet(sync("R-A", "hash-a", 0))
+        let unordered = grpc.sync_fleet(sync("R-A", "hash-a", 0)).await;
+        assert_eq!(
+            unordered.expect_err("no order").code(),
+            tonic::Code::InvalidArgument
+        );
+    }
+
+    /// A snapshot of an ordered scope with no order is refused: an unordered
+    /// snapshot held up on the network could undo a newer one.
+    #[tokio::test]
+    async fn an_ordered_scope_without_a_snapshot_order_is_refused() {
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
+        let grpc = FleetGrpc::new(handle.commands.clone(), None);
+        let mut request = roster_in("sol-1", None, "R-A", "hash-a");
+        request.snapshot_order = 0;
+        let err = grpc
+            .sync_fleet(Request::new(request))
             .await
-            .expect("unordered");
-        assert!(unordered.into_inner().applied);
+            .expect_err("snapshot_order 0 is not an order");
+        assert_eq!(err.code(), tonic::Code::InvalidArgument);
+        assert!(
+            err.message().contains("snapshot_order"),
+            "{}",
+            err.message()
+        );
     }
 
     /// The previous solution's stop, sent in its own session after another

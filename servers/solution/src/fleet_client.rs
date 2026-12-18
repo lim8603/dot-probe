@@ -1454,7 +1454,7 @@ async fn next_sync_order(pool: &PgPool) -> Result<u64, String> {
         .fetch_one(pool)
         .await
         .map_err(|e| format!("fleet sync order: {e}"))?;
-    Ok(u64::try_from(order).unwrap_or(0))
+    u64::try_from(order).map_err(|_| format!("fleet sync order {order} is not positive"))
 }
 
 /// Push one scope of this solution's master data to its running fleet.

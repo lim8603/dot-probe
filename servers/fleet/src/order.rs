@@ -115,7 +115,6 @@ pub enum RejectionReason {
     FleetNotReady,
     /// The upstream identifier already names an order the fleet took, with
     /// different content.
-    #[serde(alias = "DuplicateOrder")]
     ExternalIdConflict,
     /// Too many live orders already.
     QueueOverflow,
