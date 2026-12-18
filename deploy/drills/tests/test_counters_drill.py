@@ -193,14 +193,15 @@ class Verdicts(unittest.TestCase):
         self.assertTrue(judge(engagements=8.0))
         self.assertTrue(judge(store_={"parts": store_after["parts"][1:]}))
         self.assertTrue(judge(audit_rows=2))
-        # Each start engages the brake once: a new part counts at least one and no
-        # more than the starts since it was fitted, whatever the old one had.
+        # Each start engages the brake once and the stop commits it: a new part
+        # counts one for each start since it was fitted, whatever the old one had.
         self.assertTrue(judge(engagements=0.0), "a new part stuck at zero")
         self.assertTrue(judge(counted_before=0.0, engagements=99.0), "no check switched off by a zero")
         self.assertEqual(judge(counted_before=0.0, engagements=1.0), [])
         self.assertEqual(judge(counted_before=1.0, engagements=1.0), [])
-        self.assertTrue(judge(counted_before=1.0, engagements=2.0))
+        self.assertTrue(judge(counted_before=1.0, engagements=2.0), "counted twice in one start")
         self.assertEqual(judge(counted_before=1.0, engagements=2.0, starts=2), [])
+        self.assertTrue(judge(engagements=1.0, starts=2), "a start not counted")
         self.assertTrue(judge(engagements=3.0, starts=2))
 
     def test_the_oldest_build_released_writes_and_counts_on_and_each_build_is_verified(self):
@@ -215,31 +216,35 @@ class Verdicts(unittest.TestCase):
             return {"chain": chain, "mismatch_reason": reason, "reported": {"seq": seq}}
 
         before = {"head": {"seq": 4, "robot": {"server_starts": 3.0, "os_boots": 1.0}}, "problems": []}
-        older = built(7, 5.0, "OLD-BUILD", 1.0)
-        after = built(9, 7.0, "OLD-BUILD", 3.0)
+        # The row its link commits as the older build comes up lands before that
+        # start's release test; the stop's row counts it.
+        older = built(7, 5.0, "OLD-BUILD", 0.0)
+        stopped = built(8, 5.0, "OLD-BUILD", 1.0)
+        after = built(10, 7.0, "OLD-BUILD", 2.0)
 
-        def judge(status=200, older_=older, older_view=view(7), after_=after, after_view=view(9),
-                  audit_rows=1):
-            return drill.judge_versions(status, before, older_, older_view, after_, after_view, 5.0,
-                                        audit_rows)
+        def judge(status=200, older_=older, older_view=view(7), stopped_=stopped, after_=after,
+                  after_view=view(10), audit_rows=1):
+            return drill.judge_versions(status, before, older_, older_view, stopped_, after_,
+                                        after_view, 5.0, audit_rows)
 
         self.assertEqual(judge(), [])
         # A build older than chain identities: its write refused, its rows refused.
         self.assertTrue(judge(status=409))
         self.assertTrue(judge(older_view=view(7, "mismatch", "identity_missing")))
-        self.assertTrue(judge(after_view=view(9, "mismatch", "identity_missing")))
+        self.assertTrue(judge(after_view=view(10, "mismatch", "identity_missing")))
         self.assertTrue(judge(older_view=view(6)))
         self.assertTrue(judge(audit_rows=0))
         self.assertTrue(judge(audit_rows=2))
         started_once = {**older["head"], "robot": {"server_starts": 4.0, "os_boots": 1.0}}
         self.assertTrue(judge(older_={**older, "head": started_once}))
-        self.assertTrue(judge(older_=built(7, 5.0, "OLD-BUILD", 6.0)))
-        self.assertTrue(judge(after_=built(9, 8.0, "OLD-BUILD", 3.0)))
+        self.assertTrue(judge(stopped_=built(8, 5.0, "OLD-BUILD", 6.0)), "the old count carried over")
+        self.assertTrue(judge(stopped_=built(8, 5.0, "OLD-BUILD", 0.0)), "the start not counted")
+        self.assertTrue(judge(after_=built(10, 8.0, "OLD-BUILD", 2.0)))
         # This build again keeps the part the older build fitted and counts it on.
-        self.assertTrue(judge(after_=built(9, 7.0, None, 3.0)), "the serial lost")
-        self.assertTrue(judge(after_=built(9, 7.0, "OTHER", 3.0)), "another serial")
-        self.assertTrue(judge(after_=built(9, 7.0, "OLD-BUILD", 0.0)), "the part's count reset")
-        self.assertTrue(judge(after_=built(9, 7.0, "OLD-BUILD", 1.0)), "the part's count not on")
+        self.assertTrue(judge(after_=built(10, 7.0, None, 2.0)), "the serial lost")
+        self.assertTrue(judge(after_=built(10, 7.0, "OTHER", 2.0)), "another serial")
+        self.assertTrue(judge(after_=built(10, 7.0, "OLD-BUILD", 0.0)), "the part's count reset")
+        self.assertTrue(judge(after_=built(10, 7.0, "OLD-BUILD", 1.0)), "the part's count not on")
         no_retired = {**after, "parts": after["parts"][1:]}
         self.assertTrue(judge(after_=no_retired), "the retired row gone")
         still_fitted = {**after, "parts": [{"name": "brake", "serial": "OLD-BUILD", "retired_seq": 8}]}
@@ -397,6 +402,21 @@ class Controllers(unittest.TestCase):
                          "none given = what the firmware gives")
         self.assertEqual(drill.robot_env(base, pathlib.Path("d"), drill.NO_HOST)["PROBE_HOST_ID"],
                          "none")
+
+    def test_a_start_is_read_as_brake_tested_once_its_log_says_so(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            robot = drill.Robot(pathlib.Path(tmp) / "data", logs=pathlib.Path(tmp))
+            robot.boots = 2
+            log = pathlib.Path(tmp) / "robot-boot-2.log"
+            self.assertFalse(robot.brake_tested(within=0.3), "no log yet")
+            log.write_text("INFO fleet link: connected\n", encoding="utf-8")
+            self.assertFalse(robot.brake_tested(within=0.3), "the link up, the test not passed")
+            (pathlib.Path(tmp) / "robot-boot-1.log").write_text(
+                f"INFO SafetyThread: {drill.BRAKE_TESTED}: an earlier start\n", encoding="utf-8")
+            self.assertFalse(robot.brake_tested(within=0.3), "an earlier start's test is not this one's")
+            with log.open("a", encoding="utf-8") as f:
+                f.write(f"INFO SafetyThread: {drill.BRAKE_TESTED}: the brakes released and engaged again\n")
+            self.assertTrue(robot.brake_tested(within=0.3))
 
     def test_a_held_process_lets_go_and_can_be_killed(self):
         import subprocess
