@@ -631,15 +631,29 @@ def judge_controller_identity(y_head: dict | None, name: str | None = None, z_he
     return failed
 
 
-def judge_untaken(made: dict, waiting: dict, before: int, held: list[int]) -> list[str]:
+def judge_untaken(made: dict, waiting: dict, before: int, held: list[int],
+                  held_before_swap: list[int] = ()) -> list[str]:
     """A controller replaced right after rows the Solution had not taken: the
     controller that made them answers nothing any more, so the fleet's copy is
     where they come from. The Solution, waiting for a restore, holds the replaced
     controller's last row and every row it made past `before`; `held` are those
     of them it holds. A fleet that kept only the newest row would give the last
-    one alone."""
+    one alone, so the scene needs at least two new rows, and at least two of them
+    that the Solution did not hold yet when the controller was replaced
+    (`held_before_swap`): a round that took rows first leaves the fleet's copy
+    unproved. A scene short of that is inconclusive, which fails the drill."""
     failed = [] if waiting.get("restorable") else \
         [f"the Solution reads the new controller as not waiting for a restore: {waiting.get('chain')}"]
+    made_rows = list(range(before + 1, head_seq(made) + 1))
+    if len(made_rows) < 2:
+        failed.append(f"the replaced controller made {len(made_rows)} new row(s), fewer than 2: a fleet "
+                      "that kept only the newest row would pass")
+    else:
+        untaken = [seq for seq in made_rows if seq not in held_before_swap]
+        if len(untaken) < 2:
+            failed.append(f"inconclusive: the Solution already held rows {sorted(set(made_rows) - set(untaken))} "
+                          f"of the replaced controller's {made_rows} when it was replaced, leaving "
+                          f"{len(untaken)} only the fleet could give: run the scene again")
     if view_seq(waiting) != head_seq(made):
         failed.append(f"the Solution holds row {view_seq(waiting)}, the replaced controller's last is "
                       f"{head_seq(made)}: rows it had not taken were lost with the controller")
@@ -650,13 +664,19 @@ def judge_untaken(made: dict, waiting: dict, before: int, held: list[int]) -> li
 
 
 def judge_unfillable(waiting: dict, past_gap: int, status: int, after: dict, missing: list[int],
-                     held: list[int]) -> list[str]:
+                     held: list[int], late: list[int] = ()) -> list[str]:
     """Rows only the replaced controller's disk ever held, below the row a restore
     went on from: the restore is carried out, and the Solution reads the chain
     unverified because the controller that could give them is gone, not as whole
     and not with no reason. `missing` are the rows made off the fleet, `held`
     those of them the Solution holds, and `past_gap` the row the controller made
-    on the link past them, the one the restore is to go on from."""
+    on the link past them, the one the restore is to go on from.
+
+    The Solution must also hold the restored row, `past_gap + 1`: the same reason
+    reads of a gap above the chain's head, which says nothing of the restore.
+    `late` are the rows of the replaced chain's span that reached the Solution
+    after the restore was asked: the new controller can give none of them, so any
+    is a gap filled from the wrong controller, as the Solution asking it again."""
     failed = [] if waiting.get("restorable") else \
         [f"the Solution reads the new controller as not waiting for a restore: {waiting.get('chain')}"]
     if view_seq(waiting) != past_gap:
@@ -673,7 +693,37 @@ def judge_unfillable(waiting: dict, past_gap: int, status: int, after: dict, mis
                       f"({after.get('unverified_reason')}), not {UNVERIFIED} ({CONTROLLER_REPLACED})")
     if after.get("restorable"):
         failed.append("after the restore the Solution reads the robot as restorable again")
+    seq = view_seq(after)
+    kind = (after.get("reported") or {}).get("kind")
+    if seq is None or seq < past_gap + 1 or kind != "restored":
+        failed.append(f"after the restore the Solution holds row {seq} ({kind}), not the restored "
+                      f"row {past_gap + 1}")
+    if late:
+        failed.append(f"after the restore the Solution took rows {list(late)} below the restored row: "
+                      "it asked a controller for the gap again")
     return failed
+
+
+def judge_relayed(held_seq: int, in_ledger: list[int], taken: list[int]) -> list[str]:
+    """The new fleet relayed a new row of the robot. `held_seq` is the robot's last
+    row before the old fleet was killed, `in_ledger` the rows past it seen in the
+    fleet's own table and `taken` those the Solution took through the fleet.
+
+    The Solution stamps a row it fills from the robot itself as received now, so
+    what it holds cannot tell the fleet's relay from its own gap fill: only a row
+    seen in the fleet's table proves the relay, and the Solution must then take
+    it. Rows at or below `held_seq` are the old fleet's."""
+    new_ledger = [seq for seq in in_ledger if seq > held_seq]
+    new_taken = [seq for seq in taken if seq > held_seq]
+    if new_ledger and new_taken:
+        return []
+    if new_ledger:
+        return [f"the new fleet held row(s) {new_ledger} but the Solution took none past row {held_seq}"]
+    if new_taken:
+        return [f"inconclusive: the Solution holds row(s) {new_taken} past row {held_seq} but the new "
+                "fleet's table never showed one: a relay and the Solution's own fill from the robot "
+                "look alike, run the scene again"]
+    return [f"the new fleet relayed no row of the robot's past row {held_seq} after it connected"]
 
 
 def judge_unsettled(record: list[list[str]]) -> list[str]:
@@ -792,15 +842,31 @@ def run_versions(robot: Robot, token: Credential, old_server: Path, admin: Crede
 def run_promotion(robot: Robot, token: Credential, sw_instance_id: str | None) -> list[str]:
     robot.stop()
     held = store(robot.data)
+    held_seq = head_seq(held)
+    # The old fleet is dead from here: nothing it relays lands in the emptied
+    # table, and every row `since` marks is the new fleet's.
+    kill_fleet()
     sql(LEDGER_DB, f"DELETE FROM ledger.robot_counter_rows WHERE robot_id = '{C1_ID}'")
     since = sql(LEDGER_DB, "SELECT now()")[0][0]
-    restart_fleet(sw_instance_id)
+    start_fleet(sw_instance_id)
     robot.start()
-    relayed = wait_relayed(since)
-    keep("promotion", "relayed", relayed)
+    # The fleet deletes a row once the Solution has taken it, so its table is read
+    # from the robot's start on, before the Solution's minute round can empty it.
+    in_ledger = wait_ledger_row(held_seq)
+    taken = wait_relayed(since, held_seq)
+    keep("promotion", "relayed", {"held_seq": held_seq, "in_ledger": in_ledger, "taken": taken})
     after, v = reported_now(robot, token, "promotion", "after")
-    failed = [] if relayed else ["the new fleet relayed no row of the robot's counters after it connected"]
+    failed = judge_relayed(held_seq, in_ledger, taken)
     return failed + judge_counted_on(head_values(held), head_values(after), 2) + judge_chain(after, v)
+
+
+def solution_seqs(low: int, high: int, received_after: str | None = None) -> list[int]:
+    """The numbers of the robot's rows between `low` and `high` the Solution holds,
+    those it took in after `received_after` when that is given."""
+    since = f"AND received_at > '{received_after}' " if received_after else ""
+    return [int(r[0]) for r in sql(SOLUTION_DB, "SELECT DISTINCT seq FROM robot_counter_rows "
+                                                f"WHERE robot_instance_id = '{C1_ID}' {since}"
+                                                f"AND seq BETWEEN {low} AND {high} ORDER BY seq")]
 
 
 def run_move(robot: Robot, token: Credential) -> list[str]:
@@ -906,19 +972,24 @@ def run_unfillable(robot: Robot, token: Credential, admin: Credential) -> list[s
     waiting = wait_view(token, lambda v: bool(v.get("restorable")) and view_seq(v) == past_gap)
     keep("unfillable", "waiting", waiting)
     request_id = str(uuid4())
+    asked_at = sql(SOLUTION_DB, "SELECT now()")[0][0]
     status, answer = call("POST", f"/robot-instances/{C1_ID}/counters/restore", admin,
                           {"request_id": request_id})
     keep("unfillable", "answer", {"status": status, "answer": answer, "request_id": request_id})
-    after = wait_view(token, lambda v: v.get("unverified_reason") == CONTROLLER_REPLACED)
+    # The restored row is past the gap's row: wait for it, not for a reason that a
+    # gap above the chain's head gives as well.
+    after = wait_view(token, lambda v: v.get("unverified_reason") == CONTROLLER_REPLACED
+                      and (view_seq(v) or 0) >= past_gap + 1)
     keep("unfillable", "after-solution", after)
-    held = [int(r[0]) for r in sql(SOLUTION_DB, "SELECT DISTINCT seq FROM robot_counter_rows "
-                                                f"WHERE robot_instance_id = '{C1_ID}' "
-                                                f"AND seq BETWEEN {on_fleet + 1} AND {off_fleet - 1}")] \
-        if missing else []
+    held = solution_seqs(on_fleet + 1, off_fleet - 1) if missing else []
+    # The new controller's chain begins low and its restored row is past the gap:
+    # a row between the two taken after the restore came from no controller the
+    # Solution could rightly ask.
+    late = solution_seqs(on_fleet + 1, past_gap, received_after=asked_at)
     fresh.stop()
     robot.data = fresh.data
     failed = [] if relayed else [f"row {past_gap} did not reach the fleet within {CONNECTED_S} s"]
-    return failed + judge_unfillable(waiting, past_gap, status, after, missing, held)
+    return failed + judge_unfillable(waiting, past_gap, status, after, missing, held, late)
 
 
 def run_clone(robot: Robot, token: Credential, admin: Credential) -> list[str]:
@@ -954,6 +1025,10 @@ def run_restore(robot: Robot, token: Credential, admin: Credential) -> list[str]
     robot.stop()
     made = store(robot.data)
     keep("restore", "replaced-store", made)
+    # What the Solution holds of them with the controller stopped and no other
+    # started yet: what it took before the swap is no proof of the fleet's copy.
+    held_before_swap = solution_seqs(before + 1, head_seq(made))
+    keep("restore", "held-before-swap", held_before_swap)
     fresh = Robot(SCRATCH / "data-new-controller", robot.server, SCRATCH / "restore")
     fresh.start(fresh=True)
     time.sleep(COMMITTED_S)
@@ -976,10 +1051,8 @@ def run_restore(robot: Robot, token: Credential, admin: Credential) -> list[str]
     keep("restore", "after-store", after)
     restored_view = wait_view(token, lambda v: v.get("chain") == VERIFIED)
     again = call("POST", f"/robot-instances/{C1_ID}/counters/restore", admin, {})
-    held = [int(r[0]) for r in sql(SOLUTION_DB, "SELECT DISTINCT seq FROM robot_counter_rows "
-                                                f"WHERE robot_instance_id = '{C1_ID}' "
-                                                f"AND seq BETWEEN {before + 1} AND {head_seq(made)}")]
-    failed = judge_untaken(made, waiting, before, held) + judge_restored(
+    held = solution_seqs(before + 1, head_seq(made))
+    failed = judge_untaken(made, waiting, before, held, held_before_swap) + judge_restored(
         waiting, status, after, copy, fresh_rows, own, restored_view, again, audits(request_id), ran_s)
     next_s, next_v = reported_now(fresh, token, "restore", "next")
     fresh.stop()
@@ -1083,15 +1156,19 @@ def restart_command(sw_instance_id: str | None, robot_id: str) -> list[str]:
     return cmd
 
 
-def restart_fleet(sw_instance_id: str | None) -> None:
-    """Kills the fleet and starts it again on the same ledger, as the fleet restart
-    drill does."""
+def kill_fleet() -> None:
+    """Kills the fleet, as the fleet restart drill does."""
     pid = next((int(line.split()[0]) for line in (STACK / "stack.pids").read_text().splitlines()
                 if len(line.split()) == 2 and line.split()[1] == "fleet"), None)
     if pid is None:
         sys.exit("FAIL: no fleet pid in the stack's stack.pids: start the stack first")
     subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True, check=False)
     say(f"killed the fleet (pid {pid})")
+
+
+def start_fleet(sw_instance_id: str | None) -> None:
+    """Starts the fleet again on the same ledger: the stack script's restart finds
+    the fleet's pid gone, so it only launches."""
     cmd = restart_command(sw_instance_id, C1_ID)
     # The started fleet inherits the script's output handles: read through a pipe,
     # the output would not end until the new fleet does.
@@ -1113,19 +1190,30 @@ def wait_row_relayed(seq: int, within: float = CONNECTED_S) -> bool:
     return False
 
 
-def wait_relayed(since: str, within: float = TAKEN_IN_S) -> list[list[str]]:
-    """The robot's rows the Solution took through the fleet as it received them
-    after `since`, once there is one.
+def wait_ledger_row(held_seq: int, within: float = CONNECTED_S) -> list[int]:
+    """The robot's rows past `held_seq` in the fleet's own table, once there is
+    one. The fleet deletes a row as soon as the Solution has taken it, so this is
+    polled fast and from the robot's start."""
+    deadline = time.monotonic() + within
+    while time.monotonic() < deadline:
+        rows = sql(LEDGER_DB, "SELECT seq FROM ledger.robot_counter_rows "
+                              f"WHERE robot_id = '{C1_ID}' AND seq > {held_seq} ORDER BY seq")
+        if rows:
+            return [int(r[0]) for r in rows]
+        time.sleep(0.2)
+    return []
 
-    The fleet keeps a row only until the Solution has taken it, so its own table
-    may be empty again by the time it is read; what the Solution holds is the
-    proof the new fleet relayed the robot."""
+
+def wait_relayed(since: str, held_seq: int, within: float = TAKEN_IN_S) -> list[int]:
+    """The robot's rows past `held_seq` the Solution holds as received from the
+    fleet after `since`, once there is one."""
     deadline = time.monotonic() + within
     while time.monotonic() < deadline:
         rows = sql(SOLUTION_DB, "SELECT seq FROM robot_counter_rows "
-                                f"WHERE robot_instance_id = '{C1_ID}' AND fleet_received_at > '{since}'")
+                                f"WHERE robot_instance_id = '{C1_ID}' AND seq > {held_seq} "
+                                f"AND fleet_received_at > '{since}' ORDER BY seq")
         if rows:
-            return rows
+            return [int(r[0]) for r in rows]
         time.sleep(3)
     return []
 

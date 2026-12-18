@@ -29,6 +29,7 @@ import struct
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
@@ -317,8 +318,8 @@ class Verdicts(unittest.TestCase):
         waiting = {"chain": "mismatch", "mismatch_reason": "chain_restarted", "restorable": True,
                    "reported": {"seq": 30}}
 
-        def judge(waiting_=waiting, held=(28, 29, 30)):
-            return drill.judge_untaken(made, waiting_, 27, list(held))
+        def judge(waiting_=waiting, held=(28, 29, 30), before_swap=()):
+            return drill.judge_untaken(made, waiting_, 27, list(held), list(before_swap))
 
         self.assertEqual(judge(), [])
         self.assertTrue(judge(waiting_={**waiting, "reported": {"seq": 28}}),
@@ -328,14 +329,44 @@ class Verdicts(unittest.TestCase):
         self.assertTrue(judge(held=(30,)), "the rows before the last lost with the controller")
         self.assertTrue(judge(held=(28, 30)))
 
+    def test_the_scene_needs_two_new_rows_or_a_newest_only_fleet_passes_it(self):
+        # One new row: the fleet's newest-only copy gives it, so nothing is proved.
+        waiting = {"restorable": True, "reported": {"seq": 28}}
+        self.assertTrue(drill.judge_untaken({"head": {"seq": 28}}, waiting, 27, [28]))
+        self.assertTrue(drill.judge_untaken({"head": {"seq": 27}}, {**waiting, "reported": {"seq": 27}},
+                                            27, []), "no new row at all")
+        two = drill.judge_untaken({"head": {"seq": 29}}, {**waiting, "reported": {"seq": 29}},
+                                  27, [28, 29], [])
+        self.assertEqual(two, [])
+
+    def test_rows_the_solution_took_before_the_swap_prove_nothing_about_the_fleet(self):
+        made = {"head": {"seq": 30}}
+        waiting = {"restorable": True, "reported": {"seq": 30}}
+
+        def judge(before_swap):
+            return drill.judge_untaken(made, waiting, 27, [28, 29, 30], before_swap)
+
+        self.assertEqual(judge([]), [])
+        # One of three taken first: two came only from the fleet, which is enough
+        # to tell a newest-only copy from a whole one.
+        self.assertEqual(judge([28]), [])
+        # Two of three taken first: one row only the fleet could give.
+        taken_first = judge([28, 29])
+        self.assertTrue(taken_first and all("inconclusive" in f for f in taken_first), taken_first)
+        self.assertTrue(judge([28, 29, 30]), "the Solution held them all: the scene proved nothing")
+        # Rows outside the scene's range are no part of it.
+        self.assertEqual(judge([10, 11]), [])
+
     def test_rows_no_one_holds_any_more_show_as_left_by_a_replaced_controller(self):
         waiting = {"chain": "mismatch", "mismatch_reason": "chain_restarted", "restorable": True}
-        after = {"chain": "unverified", "unverified_reason": "controller_replaced", "restorable": False}
+        after = {"chain": "unverified", "unverified_reason": "controller_replaced", "restorable": False,
+                 "reported": {"seq": 34, "kind": "restored"}}
 
         waiting = {**waiting, "reported": {"seq": 33}}
 
-        def judge(waiting_=waiting, status=200, after_=after, missing=(31, 32), held=()):
-            return drill.judge_unfillable(waiting_, 33, status, after_, list(missing), list(held))
+        def judge(waiting_=waiting, status=200, after_=after, missing=(31, 32), held=(), late=()):
+            return drill.judge_unfillable(waiting_, 33, status, after_, list(missing), list(held),
+                                          list(late))
 
         self.assertEqual(judge(), [])
         self.assertTrue(judge(waiting_={**waiting, "restorable": False}))
@@ -348,6 +379,41 @@ class Verdicts(unittest.TestCase):
         self.assertTrue(judge(held=(31,)), "a row made off the fleet reached the Solution")
         self.assertTrue(judge(waiting_={**waiting, "reported": {"seq": 30}}),
                         "the row past the gap never taken: no gap below the restore")
+
+    def test_the_restored_row_must_be_in_the_solution_for_the_gap_to_be_read_as_left(self):
+        waiting = {"restorable": True, "reported": {"seq": 33}}
+        after = {"chain": "unverified", "unverified_reason": "controller_replaced", "restorable": False}
+
+        def judge(reported):
+            return drill.judge_unfillable(waiting, 33, 200, {**after, "reported": reported},
+                                          [31], [], [])
+
+        # The same reason comes from a gap above the chain's head: the restore not
+        # yet reflected must not pass.
+        self.assertTrue(judge({"seq": 33, "kind": "report"}), "the restored row 34 not in the Solution")
+        self.assertTrue(judge({"seq": 34, "kind": "report"}), "row 34 is not a restored row")
+        self.assertTrue(judge(None))
+        self.assertEqual(judge({"seq": 34, "kind": "restored"}), [])
+        self.assertEqual(judge({"seq": 35, "kind": "restored"}), [])
+
+    def test_the_reviews_own_reproductions_no_longer_pass(self):
+        # One new row passed as a whole scene.
+        self.assertTrue(drill.judge_untaken({"head": {"seq": 28}},
+                                            {"restorable": True, "reported": {"seq": 28}}, 27, [28]))
+        # The restored row 34 never reflected, and the verdict passed.
+        waiting = {"chain": "mismatch", "mismatch_reason": "chain_restarted", "restorable": True,
+                   "reported": {"seq": 33}}
+        after = {"chain": "unverified", "unverified_reason": "controller_replaced", "restorable": False,
+                 "reported": {"seq": 33, "kind": "report"}}
+        self.assertTrue(drill.judge_unfillable(waiting, 33, 200, after, [31], []))
+
+    def test_the_solution_taking_rows_below_the_restored_one_after_it_is_a_new_ask(self):
+        waiting = {"restorable": True, "reported": {"seq": 33}}
+        after = {"chain": "unverified", "unverified_reason": "controller_replaced", "restorable": False,
+                 "reported": {"seq": 34, "kind": "restored"}}
+        self.assertEqual(drill.judge_unfillable(waiting, 33, 200, after, [31], [], []), [])
+        late = drill.judge_unfillable(waiting, 33, 200, after, [31], [], [32])
+        self.assertTrue(late and "again" in late[0], late)
 
     def test_a_restore_onto_a_clone_is_refused_and_writes_nothing(self):
         forked = {"chain": "mismatch", "mismatch_reason": "prev_hash", "restorable": False}
@@ -530,6 +596,62 @@ class StackRobot(unittest.TestCase):
         self.assertNotIn("-SwInstanceId", cmd)
         cmd = drill.restart_command("sw", "b")
         self.assertEqual(cmd[cmd.index("-SwInstanceId") + 1], "sw")
+
+
+class Promotion(unittest.TestCase):
+    def test_a_row_passes_only_when_the_new_fleet_held_it_past_the_robots_last_row(self):
+        judge = drill.judge_relayed
+        self.assertEqual(judge(33, [34], [34]), [])
+        self.assertEqual(judge(33, [34, 35], [35]), [])
+        self.assertTrue(judge(33, [], []), "the new fleet relayed nothing")
+
+    def test_a_row_only_the_solution_holds_is_no_proof_of_the_fleet(self):
+        # The Solution stamps the rows it fills from the robot with its own clock.
+        failed = drill.judge_relayed(33, [], [34])
+        self.assertTrue(failed and all("inconclusive" in f for f in failed), failed)
+
+    def test_a_row_not_past_the_robots_last_is_the_old_fleets(self):
+        self.assertTrue(drill.judge_relayed(33, [33], [33]))
+        self.assertTrue(drill.judge_relayed(33, [30, 33], [34]))
+        self.assertTrue(drill.judge_relayed(33, [34], [30]), "the Solution took no row past the last")
+        self.assertTrue(drill.judge_relayed(33, [34], []))
+
+    def test_the_ledger_is_emptied_and_marked_between_the_old_fleet_and_the_new(self):
+        events = []
+
+        class FakeRobot:
+            data = "d"
+
+            def stop(self):
+                events.append("robot stop")
+
+            def start(self):
+                events.append("robot start")
+
+        def sql(db, query):
+            events.append("delete" if query.startswith("DELETE") else
+                          "since" if "now()" in query else "sql")
+            return [["2026-12-18 10:00:00+00"]]
+
+        patches = [
+            mock.patch.object(drill, "store", lambda data: {"head": {"seq": 33}}),
+            mock.patch.object(drill, "sql", sql),
+            mock.patch.object(drill, "kill_fleet", lambda: events.append("kill fleet")),
+            mock.patch.object(drill, "start_fleet", lambda sw: events.append("start fleet")),
+            mock.patch.object(drill, "wait_ledger_row", lambda held: events.append("ledger") or [34]),
+            mock.patch.object(drill, "wait_relayed", lambda since, held: events.append("taken") or [34]),
+            mock.patch.object(drill, "reported_now", lambda *a: ({"head": {"seq": 35}}, {})),
+            mock.patch.object(drill, "keep", lambda *a: None),
+            mock.patch.object(drill, "judge_counted_on", lambda *a: []),
+            mock.patch.object(drill, "judge_chain", lambda *a: []),
+        ]
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.assertEqual(drill.run_promotion(FakeRobot(), None, None), [])
+        order = [e for e in events if e != "sql"]
+        self.assertEqual(order, ["robot stop", "kill fleet", "delete", "since", "start fleet",
+                                 "robot start", "ledger", "taken"])
 
 
 class TokenRenewal(unittest.TestCase):

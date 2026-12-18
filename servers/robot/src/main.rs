@@ -334,7 +334,9 @@ async fn serve_counted(
             by.saturating_duration_since(tokio::time::Instant::now())
                 .min(LINK_CLOSE_LIMIT)
         });
-        if !link.close(within).await {
+        if link.close(within).await {
+            tracing::info!("fleet link: the last state and counters row reached the broker");
+        } else {
             tracing::warn!(
                 "fleet link: the last state and counters row did not go out before the end; \
                  the row stays committed and goes out on the next start"
