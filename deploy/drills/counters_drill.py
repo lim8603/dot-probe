@@ -99,6 +99,7 @@ CONNECTED_S = 20
 WRITE_ANSWERED_WITHIN_S = 30
 VERIFIED = "verified"
 MISMATCH = "mismatch"
+UNVERIFIED = "unverified"
 # The hardware values the controllers run's controllers announce.
 Y_HOST = "d11a0000-0000-4000-8000-0000000000a1"
 Z_HOST = "d11a0000-0000-4000-8000-0000000000b2"
@@ -308,6 +309,16 @@ def view(token: Credential) -> dict:
 def view_seq(v: dict) -> int | None:
     reported = v.get("reported")
     return reported.get("seq") if isinstance(reported, dict) else None
+
+
+def settled_at(seq: int):
+    """Whether the Solution's copy holds row `seq` and has settled the chain below
+    it: not unverified, the state of rows before it not yet received.
+
+    The Solution fills such a gap from the robot in its next round, a minute at
+    most; a copy read in between would judge the chain before it is, and a scene
+    that swaps the controller first leaves a gap no robot can fill any more."""
+    return lambda v: view_seq(v) == seq and v.get("chain") != UNVERIFIED
 
 
 def wait_view(token: Credential, holds, within: float = TAKEN_IN_S) -> dict:
@@ -663,11 +674,12 @@ def started(robot: Robot) -> dict:
 
 def reported_now(robot: Robot, token: Credential, run: str, name: str) -> tuple[dict, dict]:
     """Has the robot report what it committed (stopped, then started so its link
-    comes up again) and waits until the Solution holds the robot's newest row;
-    the store and the Solution's copy then, kept under `name`."""
+    comes up again) and waits until the Solution holds the robot's newest row and
+    has filled any gap below it; the store and the Solution's copy then, kept
+    under `name`."""
     robot.stop()
     s = started(robot)
-    v = wait_view(token, lambda v: view_seq(v) == head_seq(s))
+    v = wait_view(token, settled_at(head_seq(s)))
     keep(run, f"{name}-store", s)
     keep(run, f"{name}-solution", v)
     return s, v
@@ -776,7 +788,10 @@ def run_baseline(robot: Robot, token: Credential, admin: Credential, developer: 
     keep("baseline", "answer", {"status": status, "answer": answer, "denied": denied})
     s = store(robot.data)
     keep("baseline", "store", s)
-    v = wait_view(token, lambda v: view_seq(v) == (s.get("head") or {}).get("seq"))
+    # The baseline's row comes in with the answer, before the rows the start
+    # committed: the next round fills them, and the restore after this asks for
+    # a chain that holds every row.
+    v = wait_view(token, settled_at(head_seq(s)))
     return judge_baseline(status, denied, s, audits(request_id)) + judge_chain(s, v)
 
 
