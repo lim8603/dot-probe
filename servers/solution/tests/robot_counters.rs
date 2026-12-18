@@ -2609,3 +2609,54 @@ async fn a_row_kept_apart_is_checked_on_its_own_before_it_is_read_as_a_fork() {
     );
     assert_ne!(counters_of(&fx, robot).await["mismatch_reason"], "forked");
 }
+
+/// A fork of the held chain found while another controller waits for a restore
+/// is the reason the chain shows: no restore answers it, so none is offered.
+#[tokio::test]
+async fn a_fork_found_while_a_controller_waits_replaces_the_restart_as_the_reason() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, fleet, url, [_, second, _], x) = identified_robot(&fx).await;
+    replaced_by(&fx, &fleet, &url, robot, Uuid::new_v4()).await;
+    assert_eq!(
+        counters_of(&fx, robot).await["mismatch_reason"],
+        "chain_restarted"
+    );
+    let clone = chained(robot, 3, &second.hash, 101.9, x);
+    pull_row(&fx, &fleet, &url, robot, &clone).await;
+    assert_eq!(
+        verdict_of(&fx, robot, &clone).await,
+        ("mismatch".to_owned(), Some("forked".to_owned()))
+    );
+    let body = counters_of(&fx, robot).await;
+    assert_eq!(body["mismatch_reason"], "forked", "{body}");
+    assert_eq!(body["restorable"], false);
+}
+
+/// Restores that overlapped never hide a reason a restore does not answer:
+/// a fork found before stays the chain's reason.
+#[tokio::test]
+async fn overlapped_restores_keep_a_fork_as_the_reason() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, fleet, url, _, _) = identified_robot(&fx).await;
+    let manager = role_token(&fx, "counters-overlap-fork-manager", "Manager").await;
+    let (first, second) = (Uuid::new_v4(), Uuid::new_v4());
+    replaced_by(&fx, &fleet, &url, robot, Uuid::new_v4()).await;
+    let first_row = restore_lost(&fx, &fleet, &manager, robot, first).await;
+    let first_chain = continuation_of(&fleet, first);
+    replaced_by(&fx, &fleet, &url, robot, Uuid::new_v4()).await;
+    let second_row = restore_lost(&fx, &fleet, &manager, robot, second).await;
+
+    let fifth = chained(robot, 5, &first_row.hash, 101.5, first_chain);
+    let clone = chained(robot, 5, &first_row.hash, 101.7, first_chain);
+    pull_row(&fx, &fleet, &url, robot, &fifth).await;
+    pull_row(&fx, &fleet, &url, robot, &clone).await;
+    assert_eq!(counters_of(&fx, robot).await["mismatch_reason"], "forked");
+    pull_row(&fx, &fleet, &url, robot, &second_row).await;
+    pull_row(&fx, &fleet, &url, robot, &first_row).await;
+    let body = counters_of(&fx, robot).await;
+    assert_eq!(body["mismatch_reason"], "forked", "{body}");
+}

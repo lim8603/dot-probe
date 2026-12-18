@@ -1356,11 +1356,13 @@ impl Ctx {
                 continue;
             }
             for earlier in before.iter().filter(|e| world.applied.contains_key(e)) {
+                // The chain reads as overlapped, or by a reason no restore
+                // answers that was found first: overlap never replaces one.
                 let visible = match (settled.as_str(), outcome_of(earlier)) {
                     ("applied", Some("applied")) => {
                         overlapped.contains(earlier)
                             && chain == "mismatch"
-                            && reason.as_deref() == Some("restores_overlapped")
+                            && reason.as_deref().is_some_and(|r| r != "chain_restarted")
                     }
                     (_, Some("sent")) | ("sent", _) => shown.previous_restore_unknown,
                     _ => false,

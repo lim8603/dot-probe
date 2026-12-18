@@ -548,8 +548,9 @@ async fn take_locked(
     let after = before.map_or(row_chain, |b| b.max(row_chain));
     // The reason a chain became a mismatch is the one kept; later ones are on
     // their rows.
-    let mismatch_reason = match after {
-        Chain::Mismatch => kept_reason.or_else(|| reason.map(|m| m.as_str().to_owned())),
+    let mismatch_reason = match (after, reason) {
+        (Chain::Mismatch, Some(new)) => Some(reason_after(kept_reason, new)),
+        (Chain::Mismatch, None) => kept_reason,
         _ => None,
     };
     keep_head(
@@ -868,41 +869,54 @@ pub async fn fill_gap(pool: &PgPool, addresses: &str, robot: Uuid) -> Result<usi
     Ok(taken)
 }
 
-/// Makes the robot's chain a mismatch for `mismatch`, keeping the reason it
-/// first became one.
+/// The reason a chain shows once `new` is found, given the one `kept`: the
+/// first reason stays, except that one no restore answers takes the place of
+/// one a restore does. A fork replaces a restart and overlapped restores;
+/// overlapped restores replace a restart; never the other way round, so a
+/// restore offered or shown for a chain that went two ways is not possible.
+fn reason_after(kept: Option<String>, new: Mismatch) -> String {
+    let restart = Mismatch::ChainRestarted.as_str();
+    let overlapped = Mismatch::RestoresOverlapped.as_str();
+    let replaces = match (kept.as_deref(), new) {
+        (None, _) => true,
+        (Some(kept), Mismatch::Forked) => kept == restart || kept == overlapped,
+        (Some(kept), Mismatch::RestoresOverlapped) => kept == restart,
+        (Some(_), _) => false,
+    };
+    match kept {
+        Some(kept) if !replaces => kept,
+        _ => new.as_str().to_owned(),
+    }
+}
+
+/// [`reason_after`] as an expression of a query that binds `new` as `$2`.
+const REASON_AFTER: &str = "CASE WHEN mismatch_reason IS NULL THEN $2
+                                 WHEN $2 = 'forked'
+                                  AND mismatch_reason IN ('chain_restarted', 'restores_overlapped')
+                                   THEN $2
+                                 WHEN $2 = 'restores_overlapped'
+                                  AND mismatch_reason = 'chain_restarted' THEN $2
+                                 ELSE mismatch_reason END";
+
+/// [`REASON_AFTER`] for a fork, for the query that finds forks at start.
+const FORKED_REASON: &str = "CASE WHEN mismatch_reason IS NULL
+                                  OR mismatch_reason IN ('chain_restarted', 'restores_overlapped')
+                                THEN 'forked' ELSE mismatch_reason END";
+
+/// Makes the robot's chain a mismatch for `mismatch`, under the reason
+/// [`reason_after`] gives however the row that found it came in.
 async fn chain_mismatch(
     tx: &mut sqlx::PgConnection,
     robot: Uuid,
     mismatch: Mismatch,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "UPDATE robot_counters
-            SET chain = 'mismatch', mismatch_reason = COALESCE(mismatch_reason, $2),
-                updated_at = now()
-          WHERE robot_instance_id = $1",
-    )
-    .bind(robot)
-    .bind(mismatch.as_str())
-    .execute(tx)
-    .await?;
-    Ok(())
-}
-
-/// Spelled as [`chain_forked`] writes it, for queries that make a chain a fork.
-const FORKED_REASON: &str = "CASE WHEN mismatch_reason IS NULL
-                                  OR mismatch_reason = 'chain_restarted'
-                                THEN 'forked' ELSE mismatch_reason END";
-
-/// Makes the robot's chain a mismatch for a fork. A fork takes the place of
-/// a restart as the reason, since no restore answers it; any other reason
-/// found first is kept.
-async fn chain_forked(tx: &mut sqlx::PgConnection, robot: Uuid) -> Result<(), sqlx::Error> {
     sqlx::query(&format!(
         "UPDATE robot_counters
-            SET chain = 'mismatch', mismatch_reason = {FORKED_REASON}, updated_at = now()
+            SET chain = 'mismatch', mismatch_reason = {REASON_AFTER}, updated_at = now()
           WHERE robot_instance_id = $1"
     ))
     .bind(robot)
+    .bind(mismatch.as_str())
     .execute(tx)
     .await?;
     Ok(())
@@ -1375,7 +1389,8 @@ pub async fn refuse_forked_chains(pool: &PgPool) -> Result<Vec<Uuid>, sqlx::Erro
     sqlx::query_scalar(&format!(
         "UPDATE robot_counters c
             SET chain = 'mismatch', mismatch_reason = {FORKED_REASON}, updated_at = now()
-          WHERE (c.chain <> 'mismatch' OR c.mismatch_reason = 'chain_restarted')
+          WHERE (c.chain <> 'mismatch'
+                 OR c.mismatch_reason IN ('chain_restarted', 'restores_overlapped'))
             AND (EXISTS (SELECT 1 FROM robot_counter_rows r
                           WHERE r.robot_instance_id = c.robot_instance_id
                             AND r.verdict NOT IN ('mismatch', 'held')

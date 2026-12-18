@@ -580,7 +580,7 @@ pub(super) async fn take(
         // A later restore took the chain over from a copy that lacked what
         // this one's controller counted.
         keep_apart(&mut tx, robot, row).await?;
-        mark_overlapped(&mut tx, robot).await?;
+        chain_mismatch(&mut tx, robot, Mismatch::RestoresOverlapped).await?;
         let state = chain_of(&mut tx, robot).await?;
         tx.commit().await?;
         return Ok(state);
@@ -676,10 +676,10 @@ pub(super) async fn take(
                 host.as_deref(),
             )
             .await?;
-            let reason = if takes_over {
-                Some(Mismatch::RestoresOverlapped.as_str().to_owned())
-            } else if let Some(other) = other_mismatch(&mut tx, robot).await? {
+            let reason = if let Some(other) = other_mismatch(&mut tx, robot).await? {
                 Some(other)
+            } else if takes_over {
+                Some(Mismatch::RestoresOverlapped.as_str().to_owned())
             } else if another_restart_open(&mut tx, robot).await? {
                 Some(Mismatch::ChainRestarted.as_str().to_owned())
             } else {
@@ -769,7 +769,7 @@ async fn keep_apart(
             super::host_of(&row.body).as_deref(),
         )
         .await?;
-        return super::chain_forked(tx, robot).await;
+        return chain_mismatch(tx, robot, Mismatch::Forked).await;
     }
     sqlx::query(
         "INSERT INTO robot_counter_rows
@@ -797,20 +797,6 @@ async fn chain_of(tx: &mut sqlx::PgConnection, robot: Uuid) -> Result<Option<Cha
             .fetch_optional(tx)
             .await?;
     Ok(chain.map(|c| Chain::parse(&c)))
-}
-
-/// Makes the held chain a mismatch for restores that overlapped.
-async fn mark_overlapped(tx: &mut sqlx::PgConnection, robot: Uuid) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "UPDATE robot_counters
-            SET chain = 'mismatch', mismatch_reason = $2, updated_at = now()
-          WHERE robot_instance_id = $1",
-    )
-    .bind(robot)
-    .bind(Mismatch::RestoresOverlapped.as_str())
-    .execute(tx)
-    .await?;
-    Ok(())
 }
 
 /// Whether the controller connected now is another one still waiting for a
@@ -963,8 +949,9 @@ async fn promote(
         .fetch_one(&mut *tx)
         .await?;
         let after = Chain::parse(&before.0).max(chain);
-        let reason = match after {
-            Chain::Mismatch => before.1.or_else(|| reason.map(|m| m.as_str().to_owned())),
+        let reason = match (after, reason) {
+            (Chain::Mismatch, Some(new)) => Some(super::reason_after(before.1, new)),
+            (Chain::Mismatch, None) => before.1,
             _ => None,
         };
         let relayed = RelayedRow {
