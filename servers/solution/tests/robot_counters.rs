@@ -2765,7 +2765,7 @@ async fn a_write_whose_row_is_left_kept_apart_is_not_answered_as_done() {
     );
     assert_eq!(
         verdict_of(&fx, robot, &replaced).await,
-        ("held".to_owned(), None)
+        ("mismatch".to_owned(), Some("prev_hash".to_owned()))
     );
 
     fleet.hold_write_answer(write_answer(
@@ -2914,4 +2914,96 @@ async fn attempts_at_once_for_two_robots_under_one_request_id_record_it_once() {
             "{first:?} {second:?}"
         );
     }
+}
+
+/// A row refused on its own that came first is no evidence of a fork: the real
+/// row of a restored chain, kept apart after it, is kept apart, not refused.
+#[tokio::test]
+async fn a_row_refused_on_its_own_is_no_fork_of_the_real_row_after_it() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, fleet, url, _, _) = identified_robot(&fx).await;
+    replaced_by(&fx, &fleet, &url, robot, Uuid::new_v4()).await;
+    let manager = role_token(&fx, "counters-corrupt-first-apart-manager", "Manager").await;
+    let request_id = Uuid::new_v4();
+    let restored = restore_lost(&fx, &fleet, &manager, robot, request_id).await;
+    let continued = continuation_of(&fleet, request_id);
+    let fifth = chained(robot, 5, &restored.hash, 101.5, continued);
+    pull_row(&fx, &fleet, &url, robot, &corrupted(&fifth)).await;
+    pull_row(&fx, &fleet, &url, robot, &fifth).await;
+    assert_eq!(
+        verdict_of(&fx, robot, &fifth).await,
+        ("held".to_owned(), None)
+    );
+    assert_ne!(counters_of(&fx, robot).await["mismatch_reason"], "forked");
+}
+
+/// The same for a new controller's first row: a corrupted one before it does
+/// not make its restart a fork that no restore answers.
+#[tokio::test]
+async fn a_row_refused_on_its_own_does_not_fork_the_restart_of_the_real_row() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, fleet, url, _, _) = identified_robot(&fx).await;
+    let y = Uuid::new_v4();
+    let first = chained(robot, 1, &[0; 32], 0.5, y);
+    link(&fleet, robot, y);
+    pull_row(&fx, &fleet, &url, robot, &corrupted(&first)).await;
+    pull_row(&fx, &fleet, &url, robot, &first).await;
+    let forked: bool = sqlx::query_scalar(
+        "SELECT forked FROM robot_counter_restarts
+          WHERE robot_instance_id = $1 AND new_chain_id = $2",
+    )
+    .bind(robot)
+    .bind(y.to_string())
+    .fetch_one(&fx.pool)
+    .await
+    .expect("the restart is recorded");
+    assert!(!forked);
+}
+
+/// A write whose row waits under a restore not settled has an outcome not yet
+/// known: it is answered as one to ask again, not as refused for good.
+#[tokio::test]
+async fn a_write_whose_row_waits_under_an_unsettled_restore_is_not_known_refused() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (robot, fleet, url, _, _) = identified_robot(&fx).await;
+    replaced_by(&fx, &fleet, &url, robot, Uuid::new_v4()).await;
+    let manager = role_token(&fx, "counters-pending-write-manager", "Manager").await;
+    let request_id = Uuid::new_v4();
+    let restored = restore_lost(&fx, &fleet, &manager, robot, request_id).await;
+    let continued = continuation_of(&fleet, request_id);
+    let write_id = Uuid::new_v4();
+    let replaced = in_chain(
+        made_row(
+            robot,
+            5,
+            &restored.hash,
+            "part_replaced",
+            Some("L-2"),
+            write_id,
+        ),
+        continued,
+    );
+    fleet.hold_write_answer(write_answer(
+        pb::RobotCountersOutcome::Done,
+        vec![replaced.clone()],
+    ));
+    let reply = post_as(
+        &fx,
+        &manager,
+        &format!("/api/v1/robot-instances/{robot}/counters/part-replacements"),
+        json!({ "part": "lift", "serial": "L-2", "request_id": write_id }),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::CONFLICT, "{}", reply.body);
+    assert_eq!(reply.body["reason_code"], "robot_counters_failed");
+    assert_eq!(verdict_of(&fx, robot, &replaced).await.0, "held");
+
+    pull_row(&fx, &fleet, &url, robot, &restored).await;
+    assert_eq!(verdict_of(&fx, robot, &replaced).await.0, "verified");
 }

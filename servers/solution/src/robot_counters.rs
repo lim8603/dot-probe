@@ -396,6 +396,12 @@ const fn refused_on_its_own(verdict: &Verdict) -> bool {
     )
 }
 
+/// [`refused_on_its_own`] as a query's condition on the row it is read from:
+/// such a row is no evidence of a fork, whatever number and identity it names.
+const NOT_REFUSED_ON_ITS_OWN: &str = "NOT (verdict = 'mismatch'
+                           AND reason IN ('hash', 'body_unreadable', 'seq_differs',
+                                          'robot_differs', 'value_invalid'))";
+
 /// `verdict` for a row whose body carries `identity`: one that carries none
 /// cannot be told to any chain and is refused, unless it was already refused
 /// for what it is on its own.
@@ -669,14 +675,14 @@ async fn restarted(
     let (Verdict::Refused(Mismatch::ChainRestarted), Some(identity)) = (&verdict, identity) else {
         return Ok(verdict);
     };
-    let (forked, ended): (bool, bool) = sqlx::query_as(
+    let (forked, ended): (bool, bool) = sqlx::query_as(&format!(
         "SELECT EXISTS (SELECT 1 FROM robot_counter_rows
                          WHERE robot_instance_id = $1 AND seq = $2 AND hash <> $3
-                           AND chain_id = $4),
+                           AND chain_id = $4 AND {NOT_REFUSED_ON_ITS_OWN}),
                 EXISTS (SELECT 1 FROM robot_counter_restarts
                          WHERE robot_instance_id = $1 AND new_chain_id = $4
-                           AND ended_at IS NOT NULL)",
-    )
+                           AND ended_at IS NOT NULL)"
+    ))
     .bind(robot)
     .bind(i64::try_from(row.seq).unwrap_or(i64::MAX))
     .bind(&row.hash)
@@ -884,7 +890,7 @@ fn reason_after(kept: Option<String>, new: Mismatch) -> String {
     let replaces = match (kept.as_deref(), new) {
         (None, _) => true,
         (Some(kept), Mismatch::Forked) => kept == restart || kept == overlapped,
-        (Some(kept), Mismatch::RestoresOverlapped) => kept == restart,
+        (Some(kept), Mismatch::RestoresOverlapped | Mismatch::CopyStale) => kept == restart,
         (Some(_), _) => false,
     };
     match kept {
@@ -1601,10 +1607,14 @@ pub async fn write(
     // The write's own row as kept, however it came in: a retry finds what
     // the first attempt's row was judged.
     if let Some(last) = last {
-        let kept: Option<(String, Option<String>)> = sqlx::query_as(
-            "SELECT verdict, reason FROM robot_counter_rows
-              WHERE robot_instance_id = $1 AND seq = $2 AND hash = $3
-              ORDER BY id LIMIT 1",
+        let kept: Option<(String, Option<String>, Option<String>)> = sqlx::query_as(
+            "SELECT w.verdict, w.reason,
+                    (SELECT r.outcome FROM robot_counter_restores r
+                      WHERE r.robot_instance_id = w.robot_instance_id
+                        AND r.continue_chain_id = w.chain_id)
+               FROM robot_counter_rows w
+              WHERE w.robot_instance_id = $1 AND w.seq = $2 AND w.hash = $3
+              ORDER BY w.id LIMIT 1",
         )
         .bind(robot)
         .bind(i64::try_from(last.seq).unwrap_or(i64::MAX))
@@ -1612,10 +1622,17 @@ pub async fn write(
         .fetch_optional(pool)
         .await
         .map_err(|e| WriteError::Database(e.to_string()))?;
-        // A row left kept apart is not on the chain held, though nothing
-        // refused it: the chain's own reason says why, if it has one.
+        // A row kept apart, with no reason, is not on the chain held. Under a
+        // restore not settled it may still join, so the outcome is unknown;
+        // otherwise it stays apart for good, and the chain's reason says why.
         let reason = match kept {
-            Some((verdict, None)) if verdict == KEPT_APART => {
+            Some((verdict, None, restore)) if verdict == KEPT_APART => {
+                if restore.as_deref() == Some("sent") {
+                    return Err(WriteError::Failed(format!(
+                        "the robot's row {} waits for its restore's restored row: ask again",
+                        last.seq
+                    )));
+                }
                 let chain_reason: Option<String> = sqlx::query_scalar(
                     "SELECT mismatch_reason FROM robot_counters WHERE robot_instance_id = $1",
                 )
@@ -1624,9 +1641,12 @@ pub async fn write(
                 .await
                 .map_err(|e| WriteError::Database(e.to_string()))?
                 .flatten();
-                Some(chain_reason.unwrap_or_else(|| KEPT_APART.to_owned()))
+                Some(
+                    chain_reason
+                        .unwrap_or_else(|| Mismatch::RestoresOverlapped.as_str().to_owned()),
+                )
             }
-            Some((_, reason)) => reason,
+            Some((_, reason, _)) => reason,
             None => None,
         };
         if reason.as_deref() == Some(Mismatch::CopyStale.as_str()) {

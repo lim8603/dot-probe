@@ -667,16 +667,10 @@ pub(super) async fn take(
         .bind(Mismatch::CopyStale.as_str())
         .execute(&mut *tx)
         .await?;
-        let reason: Option<String> = sqlx::query_scalar(
-            "SELECT mismatch_reason FROM robot_counters WHERE robot_instance_id = $1",
-        )
-        .bind(robot)
-        .fetch_optional(&mut *tx)
-        .await?
-        .flatten();
-        let reason = reason
-            .filter(|r| r != Mismatch::ChainRestarted.as_str())
-            .unwrap_or_else(|| Mismatch::CopyStale.as_str().to_owned());
+        let reason = super::reason_after(
+            kept_reason_after_restore(&mut tx, robot).await?,
+            Mismatch::CopyStale,
+        );
         keep_head(
             &mut tx,
             robot,
@@ -789,13 +783,15 @@ pub(super) async fn take(
                 host.as_deref(),
             )
             .await?;
+            let reason =
+                super::reason_after(kept_reason_after_restore(&mut tx, robot).await?, *mismatch);
             keep_head(
                 &mut tx,
                 robot,
                 row,
                 &verdict,
                 Chain::Mismatch,
-                Some(mismatch.as_str()),
+                Some(&reason),
                 None,
             )
             .await?;
@@ -805,6 +801,22 @@ pub(super) async fn take(
     };
     tx.commit().await?;
     Ok(Some(after))
+}
+
+/// The reason the held chain shows, as it stands once a restore was carried
+/// out: a restart is not one, since that restore ended its own.
+async fn kept_reason_after_restore(
+    tx: &mut sqlx::PgConnection,
+    robot: Uuid,
+) -> Result<Option<String>, sqlx::Error> {
+    let reason: Option<String> = sqlx::query_scalar(
+        "SELECT mismatch_reason FROM robot_counters WHERE robot_instance_id = $1",
+    )
+    .bind(robot)
+    .fetch_optional(tx)
+    .await?
+    .flatten();
+    Ok(reason.filter(|r| r != Mismatch::ChainRestarted.as_str()))
 }
 
 /// Keeps `row` apart from the held chain.
@@ -820,11 +832,12 @@ async fn keep_apart(
 ) -> Result<(), sqlx::Error> {
     let identity = super::identity_of(&row.body);
     let seq = i64::try_from(row.seq).unwrap_or(i64::MAX);
-    let forked: bool = sqlx::query_scalar(
+    let forked: bool = sqlx::query_scalar(&format!(
         "SELECT EXISTS (SELECT 1 FROM robot_counter_rows
                          WHERE robot_instance_id = $1 AND chain_id = $2 AND seq = $3
-                           AND hash <> $4)",
-    )
+                           AND hash <> $4 AND {})",
+        super::NOT_REFUSED_ON_ITS_OWN
+    ))
     .bind(robot)
     .bind(identity.as_deref())
     .bind(seq)
@@ -1044,7 +1057,20 @@ async fn promote(
             Some(identity),
         )
         .await?;
-        if matches!(verdict, Verdict::Refused(_)) {
+        if let Verdict::Refused(mismatch) = &verdict {
+            // The rows after a refused one cannot follow it: they are refused
+            // with it, so none waits apart for good with no reason.
+            sqlx::query(
+                "UPDATE robot_counter_rows SET verdict = 'mismatch', reason = $4
+                  WHERE robot_instance_id = $1 AND chain_id = $2 AND verdict = 'held'
+                    AND seq > $3",
+            )
+            .bind(robot)
+            .bind(identity)
+            .bind(seq)
+            .bind(mismatch.as_str())
+            .execute(&mut *tx)
+            .await?;
             break;
         }
     }
