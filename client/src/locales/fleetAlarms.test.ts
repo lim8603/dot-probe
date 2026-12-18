@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import alarmsSource from '../../../servers/fleet/src/fleet_core/alarms.rs?raw';
 import coreSource from '../../../servers/fleet/src/fleet_core.rs?raw';
 import ledgerSource from '../../../servers/fleet/src/ledger.rs?raw';
 import ledgerRestoreSource from '../../../servers/fleet/src/ledger_restore.rs?raw';
@@ -10,24 +11,30 @@ import enFleet from './en/fleet.json';
 import zhFleet from './zh/fleet.json';
 
 /**
- * Every alarm code the fleet declares has a sentence in every language.
+ * The fleet alarm codes declared in these sources have a sentence in every language.
  *
- * The fleet's alarm codes are `*_CODE` constants in these sources, read as text, so a code added
- * there fails here until it is worded rather than reaching the operator as its bare name.
- * `managed.rs` is left out on purpose: its one code names why a managed operation was refused, not
- * an alarm.
+ * The sources are read as text: the `*_CODE` constants, and the codes of the history sinks named in
+ * `HistorySink::code`. A code added in either form fails here until it is worded, rather than
+ * reaching the operator as its bare name. A code spelled anywhere else is not seen. `managed.rs` is
+ * left out on purpose: its one code names why a managed operation was refused, not an alarm.
  */
-function alarmCodes(...sources: string[]): string[] {
-  const codes = sources.flatMap((s) => [...s.matchAll(/const [A-Z0-9_]+_CODE: &str = "([a-z0-9_]+)"/g)].map((m) => m[1]));
-  return [...new Set(codes)];
+function alarmCodes(sinks: string, ...sources: string[]): string[] {
+  const constants = sources.flatMap((s) =>
+    [...s.matchAll(/const [A-Z0-9_]+_CODE: &str = "([a-z0-9_]+)"/g)].map((m) => m[1]),
+  );
+  const start = sinks.indexOf('pub fn code(self)');
+  const body = start < 0 ? '' : sinks.slice(start, sinks.indexOf('\n    }\n', start));
+  const sinkCodes = [...body.matchAll(/=> "([a-z0-9_]+)"/g)].map((m) => m[1]);
+  return [...new Set([...constants, ...sinkCodes])];
 }
 
 describe('fleet alarm wording', () => {
-  const codes = alarmCodes(coreSource, ledgerSource, ledgerRestoreSource, replicationSource, runtimeSource);
+  const codes = alarmCodes(alarmsSource, coreSource, ledgerSource, ledgerRestoreSource, replicationSource, runtimeSource);
 
   it('reads the codes', () => {
     expect(codes.length).toBeGreaterThan(50);
     expect(codes).toContain('fleet_ledger_stalled');
+    expect(codes).toContain('fleet_recording_stalled');
   });
 
   for (const [lng, fleet] of [

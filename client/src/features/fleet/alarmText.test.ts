@@ -11,11 +11,11 @@ describe('alarmSentence', () => {
   const offGraph = { distance: '3.2', tolerance: '1.5', nearest: 'N-C3' };
 
   it('words the counters rows piling up with every count the fleet sends', () => {
-    const counts = { robots: '2', most: '5000', at_cap: '1' };
+    const counts = { robots: '7', most: '4321', at_cap: '3' };
     for (const lng of ['ko', 'en', 'zh']) {
       const text = alarmSentence(tOf(lng), 'fleet_counters_untaken', counts, 'server text');
       expect(text).not.toBe('server text');
-      for (const n of ['2', '5000', '1']) expect(text).toContain(n);
+      for (const n of Object.values(counts)) expect(text).toContain(n);
     }
   });
 
