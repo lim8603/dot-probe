@@ -1710,3 +1710,36 @@ fn a_door_is_passed_only_once_the_route_is_released_past_it() {
         done.x
     );
 }
+
+/// A robot stopped right after its link came up has the row its stop commits on
+/// the fleet before the process ends: a controller replaced after an orderly stop
+/// leaves no row that only its disk holds.
+#[test]
+fn a_robot_stopped_right_after_its_link_came_up_has_its_stop_row_on_the_fleet() {
+    let mut linked = Linked::start("stop-row", &model(400, "normal"));
+    let counters = linked
+        .fleet
+        .subscribe_counters()
+        .expect("the fleet hears counters");
+    let up = counters
+        .recv_timeout(Duration::from_secs(20))
+        .expect("the row its link coming up commits");
+    linked.stop();
+
+    let store = probe_maintenance_sqlite::SqliteStore::open(linked.robot.data.join("robot.sqlite"))
+        .expect("the robot's store");
+    let rows = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(store.chain_after(0, 1_000))
+        .expect("the robot's chain");
+    let stopped = rows.last().expect("a chain").seq;
+    assert!(stopped > up.seq, "the stop committed a row past {}", up.seq);
+    let mut heard = vec![up.seq];
+    while let Ok(row) = counters.recv_timeout(Duration::from_secs(3)) {
+        heard.push(row.seq);
+    }
+    assert!(
+        heard.contains(&stopped),
+        "the stop's row {stopped} reached the fleet: heard {heard:?}"
+    );
+}
