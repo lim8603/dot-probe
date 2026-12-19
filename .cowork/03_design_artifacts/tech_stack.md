@@ -47,7 +47,7 @@
 |------|------|----------|----------|------|
 | UI 프레임워크 | React + TypeScript | React 19+, TS 5+ | 최대 생태계, 맵/차트/편집기 라이브러리 풍부, 오픈소스 기여자 진입 장벽 최소 | |
 | 빌드 도구 | Vite | 최신 | 빠른 HMR, CSR/SPA에 최적화. SSR 불필요 (로그인 후 사용하는 웹 앱) | |
-| WASM 모듈 | wasm-pack → npm | 최신 | Rust 크레이트를 npm 패키지로 빌드, React에서 import. 서버-클라이언트 로직 공유 | probe-world, probe-event 등 |
+| WASM 모듈 | wasm-pack → npm | 최신 | Rust 크레이트를 npm 패키지로 빌드, React에서 import. 서버-클라이언트 로직 공유 · **같은 판정 = 같은 시뮬레이션(ADR-112)** — 콘솔과 서버가 같은 검출 · 평가 코드를 쓰게 하려고 WASM 으로 공유한다 · 콘솔에서 같은 판정을 따로 구현하지 않는다 · 콘솔이 아직 부르지 않는 바인딩도 설계의 일부 | probe-world, probe-event 등 |
 | PWA | vite-plugin-pwa | 최신 | PC 앱 설치(Chrome/Edge), 태블릿 홈 화면 추가, 네이티브 앱 없이 앱 경험 제공 | |
 | 맵 렌더링 (기본) | OpenLayers | 10.x | 비지리 미터 CRS 네이티브 + 커스텀 타일 피라미드 + 벡터/래스터 + 편집(Modify/Draw/Snap) 내장, BSD-2 | MapRenderer 인터페이스로 교체 가능. **ADR-023(#098): MapLibre 대체 — CAD 편집기+모니터링 단일 엔진** |
 | 맵 렌더링 (확장) | Three.js | 최신 | WebGL 기반 3D 씬, 필요 시 추가 | 창고/공장 3D 시각화, 다층 구조 |
