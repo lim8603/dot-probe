@@ -579,7 +579,7 @@ fn a_rounded_corner_keeps_to_its_links_and_its_radius() {
     let heading_in = 0.3;
     for degrees in [10.0_f64, 60.0, 90.0, 135.0, 178.0] {
         for side in [1.0_f64, -1.0] {
-            let heading_out = side.mul_add(degrees.to_radians(), heading_in);
+            let heading_out = float::mul_add(side, degrees.to_radians(), heading_in);
             let arc =
                 Nurbs::rounded_corner(corner, heading_in, heading_out, 2.0, 0.0).expect("a corner");
             for transition in [0.0, 1.0, 50.0] {
@@ -716,33 +716,40 @@ fn a_cusp_is_found_wherever_it_falls() {
         }
     };
     for _ in 0..1000 {
-        let r = next().mul_add(0.96, 0.02);
+        let r = float::mul_add(next(), 0.96, 0.02);
         let mut factor = || {
-            let (p, q) = (next().mul_add(20.0, -10.0), next().mul_add(20.0, -10.0));
+            let (p, q) = (
+                float::mul_add(next(), 20.0, -10.0),
+                float::mul_add(next(), 20.0, -10.0),
+            );
             // (u − r)(p·u + q) = p·u² + (q − r·p)·u − r·q
-            [p, r.mul_add(-p, q), -r * q]
+            [p, float::mul_add(r, -p, q), -r * q]
         };
         let (fx, fy) = (factor(), factor());
         let curve = cubic([fx, fy]);
-        let stops_there = |f: [f64; 3]| (f[0] * r).mul_add(r, f[1].mul_add(r, f[2])).abs();
+        let stops_there =
+            |f: [f64; 3]| float::mul_add(f[0] * r, r, float::mul_add(f[1], r, f[2])).abs();
         // `p·r + q` = `f[1] + 2r·f[0]` clear of zero on some axis: the derivative
         // changes sign at `r` rather than stopping twice there.
-        let past = |f: [f64; 3]| (2.0 * r).mul_add(f[0], f[1]).abs();
+        let past = |f: [f64; 3]| float::mul_add(2.0 * r, f[0], f[1]).abs();
         let leaves = past(fx) > 1e-3 || past(fy) > 1e-3;
         assert!(stops_there(fx) < 1e-9 && stops_there(fy) < 1e-9);
         if leaves {
             assert_eq!(curve.validate(), Err(NurbsError::Corner), "r = {r}");
         }
         // (u − r)² · (a, b): a stop with the heading kept.
-        let (a, b) = (next().mul_add(20.0, -10.0), next().mul_add(20.0, -10.0));
+        let (a, b) = (
+            float::mul_add(next(), 20.0, -10.0),
+            float::mul_add(next(), 20.0, -10.0),
+        );
         let pause = cubic([[a, -2.0 * a * r, a * r * r], [b, -2.0 * b * r, b * r * r]]);
         assert_eq!(pause.validate(), Ok(()), "r = {r}");
         // A rational cubic of random points and weights has no cusp but by chance.
         let mut point = || {
             ControlPoint::weighted(
-                next().mul_add(20.0, -10.0),
-                next().mul_add(20.0, -10.0),
-                next().mul_add(4.8, 0.2),
+                float::mul_add(next(), 20.0, -10.0),
+                float::mul_add(next(), 20.0, -10.0),
+                float::mul_add(next(), 4.8, 0.2),
             )
         };
         let mut random = cubic([[1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]);
@@ -756,8 +763,12 @@ fn a_cusp_is_found_wherever_it_falls() {
 /// `3 / (e²·h)` over a stretch far narrower than any sampling step.
 fn hairpin(t0: f64, e: f64, h: f64) -> Nurbs {
     // Bernstein coefficients of `a·t² + b·t + c`: c, c + b/2, a + b + c.
-    let bernstein = |a: f64, b: f64, c: f64| [c, b.mul_add(0.5, c), a + b + c];
-    let dx = bernstein(3.0 * h, -6.0 * h * t0, (3.0 * h * t0).mul_add(t0, e * h));
+    let bernstein = |a: f64, b: f64, c: f64| [c, float::mul_add(b, 0.5, c), a + b + c];
+    let dx = bernstein(
+        3.0 * h,
+        -6.0 * h * t0,
+        float::mul_add(3.0 * h * t0, t0, e * h),
+    );
     let dy = bernstein(0.0, -3.0 * h, 3.0 * h * t0);
     let mut points = vec![ControlPoint::new(0.0, 0.0)];
     for i in 0..3 {
@@ -807,7 +818,7 @@ fn an_arcs_tightest_bend_is_its_radius_on_any_stretch() {
     for (a, b) in [
         (u0, u1),
         (u0, f64::midpoint(u0, u1)),
-        (0.3_f64.mul_add(u1 - u0, u0), u1),
+        (float::mul_add(0.3_f64, u1 - u0, u0), u1),
     ] {
         let found = arc.max_curvature_between(a, b);
         assert!((found - 0.5).abs() < 1e-6, "{a}..{b}: {found}");
@@ -859,9 +870,9 @@ fn no_sampled_bend_is_tighter_than_the_one_found() {
         curve.control_points = (0..4)
             .map(|_| {
                 ControlPoint::weighted(
-                    next().mul_add(20.0, -10.0),
-                    next().mul_add(20.0, -10.0),
-                    next().mul_add(4.8, 0.2),
+                    float::mul_add(next(), 20.0, -10.0),
+                    float::mul_add(next(), 20.0, -10.0),
+                    float::mul_add(next(), 4.8, 0.2),
                 )
             })
             .collect();
@@ -878,9 +889,9 @@ fn no_sampled_bend_is_tighter_than_the_one_found() {
         );
 
         let (t0, e, h) = (
-            next().mul_add(0.8, 0.1),
-            float::powf(10f64, next().mul_add(-3.0, -1.0)),
-            next().mul_add(3.0, 0.1),
+            float::mul_add(next(), 0.8, 0.1),
+            float::powf(10f64, float::mul_add(next(), -3.0, -1.0)),
+            float::mul_add(next(), 3.0, 0.1),
         );
         let pin = hairpin(t0, e, h);
         let peak = 3.0 / (e * e * h);
@@ -903,14 +914,14 @@ fn a_bend_far_smaller_than_its_curve_is_found() {
         float::powi(2.0_f64, -20),
         float::powi(2.0_f64, -44),
     );
-    let a = r.mul_add(r, e);
+    let a = float::mul_add(r, r, e);
     let curve = Nurbs {
         degree: 3,
         knot_vector: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
         control_points: [
             [0.0, 0.0],
             [a / 3.0, d / 3.0],
-            [2.0_f64.mul_add(a, -r) / 3.0, 2.0 * d / 3.0],
+            [float::mul_add(2.0_f64, a, -r) / 3.0, 2.0 * d / 3.0],
             [a - r + 1.0 / 3.0, d],
         ]
         .map(|[x, y]| ControlPoint::new(x, y))
@@ -955,7 +966,8 @@ fn a_straight_curve_that_stops_bends_nowhere() {
     for k in 0..8 {
         let angle = small(k) * std::f64::consts::FRAC_PI_4;
         let (dx, dy) = (float::cos(angle), float::sin(angle));
-        let at = |s: f64| ControlPoint::new(s.mul_add(dx, 5.0), s.mul_add(dy, -3.0));
+        let at =
+            |s: f64| ControlPoint::new(float::mul_add(s, dx, 5.0), float::mul_add(s, dy, -3.0));
         let starts_still = Nurbs {
             degree: 2,
             knot_vector: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],

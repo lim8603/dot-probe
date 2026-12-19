@@ -7,9 +7,11 @@
 //! console's test compares the WASM results with the same baseline. See
 //! ADR-112.
 //!
-//! Inputs are written out here or built with `+ - * /` and `sqrt` only, which
-//! IEEE 754 rounds the same everywhere. A transcendental function never builds
-//! an input: it is the thing under test. Where a judgement flips at a
+//! Inputs are written out here or built with `+ - * /`, `sqrt` and
+//! `probe_math::float::mul_add`, which round the same everywhere. No
+//! transcendental function builds an input directly. A few cases take the
+//! curves the kernel itself builds (such as `Nurbs::arc`) as inputs, so those
+//! rely on the kernel's own functions already being identical. Where a judgement flips at a
 //! threshold, the input is stepped one ULP at a time across it and the case
 //! records how the run of answers came out, so a last-bit difference in one
 //! function shows up as a different count or fingerprint.
@@ -18,7 +20,7 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use probe_math::nurbs::{ControlPoint, Nurbs};
 use probe_math::{
-    OrientedRect, Quaternion, Transform3D, delta_theta, global_to_local, local_to_global,
+    OrientedRect, Quaternion, Transform3D, delta_theta, float, global_to_local, local_to_global,
     normalize_angle, point_to_point, point_to_segment,
 };
 use probe_motion::drive_limits::{Axes, Axis, Carried, LoadLimits, RobotModelLimits, Source};
@@ -146,9 +148,18 @@ fn small(n: usize) -> f64 {
     f64::from(u32::try_from(n).unwrap_or(u32::MAX))
 }
 
-/// `x` moved `k` ULPs away from zero (towards zero when `k` is negative).
+/// `x` moved `k` ULPs away from zero (towards zero when `k` is negative). A step
+/// that passes zero continues on the other side with the opposite sign.
 fn ulps(x: f64, k: i32) -> f64 {
-    f64::from_bits(x.to_bits().wrapping_add_signed(i64::from(k)))
+    const SIGN: u64 = 1 << 63;
+    let bits = x.to_bits();
+    let magnitude = i64::try_from(bits & !SIGN).unwrap_or(i64::MAX);
+    let moved = magnitude.saturating_add(i64::from(k));
+    if moved >= 0 {
+        f64::from_bits((bits & SIGN) | moved.unsigned_abs())
+    } else {
+        f64::from_bits(((bits & SIGN) ^ SIGN) | moved.unsigned_abs())
+    }
 }
 
 /// Uniform values in `[0, 1)` from a fixed linear congruential sequence.
@@ -205,7 +216,7 @@ fn directions() -> Vec<(f64, f64)> {
     ]
     .into_iter()
     .map(|t: f64| {
-        let d = t.mul_add(t, 1.0);
+        let d = float::mul_add(t, t, 1.0);
         ((1.0 - t * t) / d, 2.0 * t / d)
     })
     .collect()
@@ -308,7 +319,7 @@ fn distances(c: &mut Cases) {
 fn rectangles(c: &mut Cases) {
     for (i, a) in angles().into_iter().enumerate() {
         let rect = OrientedRect::in_frame(2.5, -1.5, a, -1.05, 1.05, -0.65, 0.65);
-        let probe = OrientedRect::in_frame(4.0, -0.5, 0.0, -1.05, 1.05, -0.65, 0.65);
+        let probe = OrientedRect::in_frame(4.4, -1.5, 0.0, -1.05, 1.05, -0.65, 0.65);
         c.num(format!("math.rect.cx[{i}]"), rect.cx);
         c.num(format!("math.rect.cy[{i}]"), rect.cy);
         c.num(
@@ -442,6 +453,23 @@ fn curves(c: &mut Cases) {
     }
     let line = Nurbs::bendable_line([0.0, 0.0], [7.0, 24.0]);
     curve_facts(c, "math.nurbs.bendable_line", &line);
+    // Cubics whose middle control points pull the curve into a loop, at four sizes.
+    for (i, reach) in [2.0, 6.0, 10.0, 16.0].into_iter().enumerate() {
+        let looped = Nurbs {
+            degree: 3,
+            knot_vector: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+            control_points: [
+                [0.0, 0.0],
+                [2.0 * reach, 10.0],
+                [-reach, 10.0],
+                [reach, 0.0],
+            ]
+            .into_iter()
+            .map(|[x, y]| ControlPoint { x, y, weight: 1.0 })
+            .collect(),
+        };
+        curve_facts(c, &format!("math.nurbs.loop[{i}]"), &looped);
+    }
 }
 
 /// Where a curve builder switches on an angle that is nearly nothing.
@@ -851,7 +879,7 @@ fn routing(c: &mut Cases) {
         );
     }
     for (i, a) in angles().into_iter().take(40).enumerate() {
-        let ends = exits(6.0, 2.0, a, 0.8);
+        let ends = exits(6.0, 0.3, a, 0.8);
         c.count(format!("world.route.departure.slope[{i}].len"), ends.len());
         for (j, end) in ends.iter().enumerate() {
             c.num(
@@ -1103,8 +1131,8 @@ fn interference_drives(c: &mut Cases) {
             let nodes = [
                 site("a", 0.0, 0.0),
                 site("b", 10.0, 10.0),
-                site("c", 13.0, 2.0),
-                site("d", 13.0, 20.0),
+                site("c", 11.5, 8.0),
+                site("d", 11.5, 20.0),
             ];
             let mut curved = site_link("a", "b", Some(&bend));
             curved.drive = drive;
@@ -1324,20 +1352,24 @@ fn routing_drives(c: &mut Cases) {
     }
 
     // A robot standing on those links, with each way of reading its facing.
-    for (i, (x, y)) in [
-        (5.0, 0.0),
-        (10.0, 5.0),
-        (5.0, 10.0),
-        (0.0, 5.0),
-        (14.0, 2.0),
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    // Each point is tried facing as its link says and turned away from it by
+    // steps that fall inside and outside the tolerance.
+    let mut stands = vec![
+        (5.0, 0.0, 0.3),
+        (10.0, 5.0, 1.0),
+        (5.0, 10.0, TAU),
+        (0.0, 5.0, -2.0),
+    ];
+    if let Some(arc) = Nurbs::arc([10.0, 0.0], 0.0, [20.0, 5.0]) {
+        let (u0, u1) = arc.domain();
+        let mid = arc.at(f64::midpoint(u0, u1));
+        stands.push((mid.x, mid.y, mid.heading + 0.5));
+    }
+    for (i, (x, y, facing)) in stands.into_iter().enumerate() {
         for (j, follows) in [true, false].into_iter().enumerate() {
-            for (k, theta) in [0.0, 0.3, 1.0, 1.57, PI, -2.0, 0.5].into_iter().enumerate() {
+            for (k, turn) in [0.0, 0.3, -0.3, 0.7, 1.5, PI].into_iter().enumerate() {
                 let tag = format!("world.drive_route.departure[{i}][{j}][{k}]");
-                match graph.departure(x, y, theta, 0.5, 0.4, follows) {
+                match graph.departure(x, y, facing + turn, 0.5, 0.8, follows) {
                     Some(Departure::OnLink(ends)) => {
                         c.count(format!("{tag}.len"), ends.len());
                         for (e, end) in ends.iter().enumerate() {

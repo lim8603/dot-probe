@@ -234,7 +234,7 @@ pub fn interfering_link_nodes(
                     // than that meet neither. The circle round the fields is
                     // the cheaper test, so it goes first.
                     let (dx, dy, r) = (node.x - cx, node.y - cy, node.reach + reach);
-                    if dx.mul_add(dx, dy * dy) > r * r
+                    if float::mul_add(dx, dx, dy * dy) > r * r
                         || cover.fields.distance_to(node.x, node.y) > node.reach
                     {
                         continue;
@@ -821,7 +821,7 @@ impl Shape {
             (Self::Rect(a), Self::Rect(b)) => {
                 let ((ax, ay, ar), (bx, by, br)) = (self.circle(), other.circle());
                 let (dx, dy, r) = (bx - ax, by - ay, ar + br);
-                dx.mul_add(dx, dy * dy) <= r * r && a.overlaps(b)
+                float::mul_add(dx, dx, dy * dy) <= r * r && a.overlaps(b)
             }
             (Self::Circle { x, y, r }, Self::Rect(rect))
             | (Self::Rect(rect), Self::Circle { x, y, r }) => rect_distance(rect, *x, *y) <= *r,
@@ -889,8 +889,8 @@ type MetAlong = ((usize, usize), (f64, f64));
 fn rect_distance(rect: &OrientedRect, x: f64, y: f64) -> f64 {
     let (sin, cos) = float::sin_cos(rect.heading);
     let (dx, dy) = (x - rect.cx, y - rect.cy);
-    let along = dx.mul_add(cos, dy * sin).abs() - rect.half_length;
-    let across = (-dx).mul_add(sin, dy * cos).abs() - rect.half_width;
+    let along = float::mul_add(dx, cos, dy * sin).abs() - rect.half_length;
+    let across = float::mul_add(-dx, sin, dy * cos).abs() - rect.half_width;
     float::hypot(along.max(0.0), across.max(0.0))
 }
 

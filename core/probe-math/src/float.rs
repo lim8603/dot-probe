@@ -60,9 +60,20 @@ pub fn powf(x: f64, y: f64) -> f64 {
     libm::pow(x, y)
 }
 
+/// `x * a + b` with a single rounding.
+///
+/// The standard `mul_add` calls the platform's `fma`, which is not guaranteed
+/// to round the same way on every target.
+#[inline]
+#[must_use]
+pub fn mul_add(x: f64, a: f64, b: f64) -> f64 {
+    libm::fma(x, a, b)
+}
+
 /// `x` raised to the integer power `n`, by repeated multiplication in a fixed
-/// order. The standard `powi` leaves the order to the backend, which differs
-/// between native and WASM builds.
+/// order. The standard `powi` leaves the multiplication order to the backend,
+/// so its result can differ between native and WASM builds. Intended for small
+/// `|n|`: the cost is O(|n|).
 #[must_use]
 pub fn powi(x: f64, n: i32) -> f64 {
     let product = (0..n.unsigned_abs()).fold(1.0, |acc, _| acc * x);

@@ -72,8 +72,8 @@ impl OrientedRect {
     pub fn distance_to(&self, x: f64, y: f64) -> f64 {
         let (sin, cos) = float::sin_cos(self.heading);
         let (dx, dy) = (x - self.cx, y - self.cy);
-        let along = dx.mul_add(cos, dy * sin).abs() - self.half_length;
-        let across = (-dx).mul_add(sin, dy * cos).abs() - self.half_width;
+        let along = float::mul_add(dx, cos, dy * sin).abs() - self.half_length;
+        let across = float::mul_add(-dx, sin, dy * cos).abs() - self.half_width;
         float::hypot(along.max(0.0), across.max(0.0))
     }
 }

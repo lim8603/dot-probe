@@ -60,13 +60,16 @@ impl LinkShape {
         for (i, w) in self.points.windows(2).enumerate() {
             let (start, end) = (w[0], w[1]);
             let (dx, dy) = (end[0] - start[0], end[1] - start[1]);
-            let len2 = dx.mul_add(dx, dy * dy);
+            let len2 = float::mul_add(dx, dx, dy * dy);
             let along = if len2 == 0.0 {
                 0.0
             } else {
-                ((x - start[0]).mul_add(dx, (y - start[1]) * dy) / len2).clamp(0.0, 1.0)
+                (float::mul_add(x - start[0], dx, (y - start[1]) * dy) / len2).clamp(0.0, 1.0)
             };
-            let at = [along.mul_add(dx, start[0]), along.mul_add(dy, start[1])];
+            let at = [
+                float::mul_add(along, dx, start[0]),
+                float::mul_add(along, dy, start[1]),
+            ];
             let gap = float::hypot(at[0] - x, at[1] - y);
             if gap < best.0 {
                 best = (gap, i, at);
@@ -107,14 +110,15 @@ impl LinkShape {
             let along = if piece == 0.0 {
                 0.0
             } else {
-                ((x - start[0]).mul_add(dx, (y - start[1]) * dy) / (piece * piece)).clamp(0.0, 1.0)
+                (float::mul_add(x - start[0], dx, (y - start[1]) * dy) / (piece * piece))
+                    .clamp(0.0, 1.0)
             };
             let gap = float::hypot(
-                along.mul_add(dx, start[0]) - x,
-                along.mul_add(dy, start[1]) - y,
+                float::mul_add(along, dx, start[0]) - x,
+                float::mul_add(along, dy, start[1]) - y,
             );
             if gap < best.gap && piece > 0.0 {
-                let travelled = along.mul_add(piece, before);
+                let travelled = float::mul_add(along, piece, before);
                 best = Spot {
                     gap,
                     heading: float::atan2(dy, dx),
@@ -222,7 +226,7 @@ impl TravelTime {
         if turned <= STRAIGHT_ON_RAD {
             0.0
         } else {
-            turned.mul_add(self.turn_s_per_rad, self.stop_s)
+            float::mul_add(turned, self.turn_s_per_rad, self.stop_s)
         }
     }
 }
@@ -862,7 +866,7 @@ impl RouteGraph {
         let leg = self.leg_between(way)?;
         let corner = travel.corner(facing, leg.leave);
         Some(if corner > 0.0 {
-            0.5f64.mul_add(-travel.stop_s, corner)
+            float::mul_add(0.5f64, -travel.stop_s, corner)
         } else {
             0.0
         })
