@@ -208,7 +208,7 @@ impl FleetCore {
         let mut assigned: Vec<Uuid> = self.charge_assignments.keys().copied().collect();
         assigned.sort_unstable();
         for robot_id in assigned {
-            // The runtime and `FleetServer` pass every registered robot each tick,
+            // The runtime passes every registered robot each tick,
             // so only a caller that drives the core directly (tests) omits one.
             // The cycle is held.
             let Some(input) = inputs.iter().find(|i| i.robot_id == robot_id) else {

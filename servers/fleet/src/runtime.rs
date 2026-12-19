@@ -1,8 +1,7 @@
 //! Fleet Runtime (asynchronous) — the Robot Session Actor model over tokio
 //! (ADR-015 §2–§5).
 //!
-//! Where [`FleetServer`](crate::server::FleetServer) drives the shared
-//! [`FleetCore`] from one thread, [`FleetRuntime`] gives every robot its own
+//! [`FleetRuntime`] drives the shared [`FleetCore`]. It gives every robot its own
 //! tokio task — a *Robot Session Actor* (Digital Twin, ADR-015 §2) — and lets
 //! the 5 Hz tick read from and write to those Actors over channels:
 //!
@@ -59,8 +58,10 @@ use crate::mission::Mission;
 use crate::robot_handover::{InitIntent, SettingsNotice, SettingsTracker};
 use crate::session::RobotSession;
 use crate::snapshot::RobotSnapshot;
-use crate::supervisor::DEFAULT_CIRCUIT_BREAKER_THRESHOLD;
 use crate::tick_times::{Lap, Phase, TickTimes};
+
+/// Default number of consecutive task failures at which a robot trips the circuit breaker.
+pub const DEFAULT_CIRCUIT_BREAKER_THRESHOLD: u32 = 3;
 
 /// Default Actor poll period — how often each Actor drains its port's sync
 /// channels and republishes (sub-tick: 5 polls per 200 ms tick).

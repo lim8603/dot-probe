@@ -1,10 +1,10 @@
-//! Fleet Server: the orchestration domain, its tick drivers, and the serve edges.
+//! Fleet Server: the orchestration domain, its tick driver, and the serve edges.
 //! See ADR-015 and ADR-016.
 //!
-//! The decision core ([`FleetCore`]) is pure domain logic. Around it sit two tick
-//! drivers, [`FleetServer`] (synchronous, one thread) and [`FleetRuntime`] (one Robot
-//! Session Actor per robot), and behind the `serve` feature the gRPC and WebSocket
-//! edges, the Live Rewind recorder, and the ops-history index.
+//! The decision core ([`FleetCore`]) is pure domain logic. Around it sits the tick
+//! driver, [`FleetRuntime`] (one Robot Session Actor per robot), and behind the
+//! `serve` feature the gRPC and WebSocket edges, the Live Rewind recorder, and the
+//! ops-history index.
 //!
 //! The orchestration aggregates:
 //!
@@ -91,13 +91,11 @@ pub mod robot_handover;
 pub mod runtime;
 #[cfg(feature = "serve")]
 pub mod serve;
-pub mod server;
 pub mod service_session;
 pub mod session;
 pub mod site_policy;
 pub mod snapshot;
 pub mod stamped;
-pub mod supervisor;
 pub mod sw_update_config;
 pub mod task;
 pub mod template;
@@ -124,10 +122,10 @@ pub use ids::{MissionId, OrderId, TaskId};
 pub use mission::{Mission, MissionSpec, MissionState};
 pub use order::{Order, OrderSource, OrderSpec, OrderState};
 pub use order_manager::{OrderManager, OrderOutcome, OrderRecord, PortMap, plan_missions};
-pub use runtime::{FleetRuntime, RobotActorHandle, SafetyEvent, SafetyKind};
-pub use server::FleetServer;
+pub use runtime::{
+    DEFAULT_CIRCUIT_BREAKER_THRESHOLD, FleetRuntime, RobotActorHandle, SafetyEvent, SafetyKind,
+};
 pub use session::RobotSession;
 pub use snapshot::RobotSnapshot;
-pub use supervisor::{DEFAULT_CIRCUIT_BREAKER_THRESHOLD, RobotSupervisor};
 pub use task::{Task, TaskDag, TaskState};
 pub use template::{JobTemplate, TemplateError, TemplateRegistry};
