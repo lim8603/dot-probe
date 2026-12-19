@@ -51,21 +51,21 @@ SideNav는 **운영 / 솔루션 / 시뮬레이션 / 기준정보** 4섹션이다
 ├─ 【운영】
 │  ├─ /fleet                          관제 (라이브 셀렉터 + 맵 + 운영현황)   🟢 Slice 0
 │  │  └─ /fleet/:solutionId/robot/:robotId   주행 뷰 (새 창)               ⛔TASK-061
-│  ├─ /rules                          규칙 (상시 자동화 — 솔루션 셀렉터 필수) ⚪
+│  ├─ ~~/rules~~                      규칙 — **지움 #580**(상시 주문 규칙 = 가상 주문 `Schedule` 로 구현됨 · 정책 보기는 솔루션 상세 정책 탭)
 │  └─ /analysis                       분석 (Replay · 이벤트 로그 · 트렌드)   🟡→TASK-062
 │
 ├─ 【솔루션】
 │  ├─ /solutions                      관리 (목록/상세)                     🟡→058E
 │  │  ├─ /solutions/:id               솔루션 상세 (탭: 구성/로봇배정/정책/**승격 게이트**/실행이력) 🟢058E
 │  │  └─ /solutions/:id/layout        레이아웃 편집기 (배경 핀 + 오버레이)   ⛔TASK-059
-│  ├─ /solutions/compare              비교 (Run Bundle 벤치마크 2~5)        ⚪
+│  ├─ /solutions/compare              비교 (Run Bundle 벤치마크 2~5)        ⚪ 공개 판 숨김 #580(공개 뒤 새 시드 · B60)
 │  │                                   ※ 승격 페이지는 **걷었다**(ADR-071) — 게이트는 상세 탭
-│  └─ /solutions/deploy               배포 (하이브리드: 전역 OTA + 솔루션 필터) ⛔후속(Agent 서버)
+│  └─ ~~/solutions/deploy~~           배포 — **지움 #580**(같은 일 = 소프트웨어 화면 · 관제 업데이트 탭 · 솔루션 상세)
 │
 ├─ 【시뮬레이션】  ← Developer/Administrator 만. 권한 없으면 섹션 자체가 부재
 │  ├─ /simulation/orders            가상 주문 (예약·최근 발행·대조)        🟢 ②-a
-│  ├─ /simulation/robots            가상 로봇 (대수·주행·고장)            🟡→MS-006
-│  └─ /simulation/environment       가상 환경 (설비 사용 불가·링크 차단)    🟡→이월 B21
+│  ├─ /simulation/robots            가상 로봇 (대수·주행·고장)            🟡→MS-006 · 공개 판 숨김 #580
+│  └─ /simulation/environment       가상 환경 (설비 사용 불가·링크 차단)    🟡→이월 B21 · 공개 판 숨김 #580
 │
 ├─ 【기준정보】
 │  ├─ /master/organizations           조직 (용도 중립 그룹 라벨)            ⚪
@@ -94,11 +94,11 @@ SideNav는 **운영 / 솔루션 / 시뮬레이션 / 기준정보** 4섹션이다
 | 섹션 | 항목 | 라우트(잠정) | i18n 키(잠정) | 비고 |
 |------|------|--------------|---------------|------|
 | **운영** | 관제 | `/fleet` | `nav.fleet` | 라이브 셀렉터 바 내장(뷰 내부) |
-| | 규칙 | `/rules` | `nav.rules` | **솔루션 셀렉터 필수**. 라벨 후보(규칙/스케줄/자동화)는 후속 확정 |
+| | ~~규칙~~ | ~~`/rules`~~ | — | **지움(#580 Master)** — 상시 주문 규칙(`OrderPattern`)은 가상 주문의 `Schedule`(`servers/order-sim/src/lib.rs`)로 구현되어 겹친다 · 관제가 쓰는 정책은 솔루션 상세 정책 탭이 저장값 · 적용값으로 보인다 |
 | | 분석 | `/analysis` | `nav.analysis` | 벤치마크 비교는 여기 아님(솔루션>비교, #086 §12) |
 | **솔루션** | 관리 | `/solutions` | `nav.solutions` | 목록 → 상세(탭) |
 | | 비교 | `/solutions/compare` | `nav.compare` | Run Bundle 벤치마크(2~5개) |
-| | 배포 | `/solutions/deploy` | `nav.deploy` | 하이브리드(#086 §12): 전역 OTA 골격 + 소속 솔루션 컬럼·필터 + "솔루션에서 채우기" |
+| | ~~배포~~ | ~~`/solutions/deploy`~~ | — | **지움(#580 Master)** — 같은 일 = 기준정보 소프트웨어 화면 · 관제 소프트웨어 업데이트 탭 · 솔루션 상세. 설계의 예약 배포 · 「솔루션에서 채우기」 · 소속 솔루션 열 · 단계 진행 표시는 소프트웨어 화면 몫(공개 뒤) |
 | **시뮬레이션** | 가상 주문 | `/simulation/orders` | `nav.orderSim` | 상위 시스템(MES/WMS) 대역. 어휘는 **"주문"**(#123 확정 — "주문" 쓰지 않는다). 라벨 = **"가상 X"**(#137 Master 확정 — 아래 근거) |
 | | 가상 로봇 | `/simulation/robots` | `nav.robotSim` | 하위 장비 대역 — MS-006 까지 Placeholder |
 | | 가상 환경 | `/simulation/environment` | `nav.environment` | 세계 조작(설비 사용 불가·링크 차단). **거부 5종을 확률이 아니라 원인으로** 만드는 자리(이월 B21) |
@@ -200,7 +200,7 @@ SideNav는 **운영 / 솔루션 / 시뮬레이션 / 기준정보** 4섹션이다
 |----|------|------|
 | ~~IA-Q1~~ | ~~사용자관리 admin-only 권한 키 표현~~ — **해소(#088 TASK-058 §B)**: `users:manage` 키 신설(rbac.ts, Developer/Administrator만) — 서버 `require_user_admin`과 1:1 대응. 규칙 권한 키(`rules:*`)는 규칙 뷰 구현 시 같은 방식으로 신설 | Resolved |
 | ~~IA-Q4~~ | ~~라우트 경로 확정~~ — **해소(#087 TASK-058 §A)**: `/master/*` 프리픽스 + `/rules` + `/solutions/{compare,promote,deploy}` 확정, App.tsx/navConfig 구현 | Resolved |
-| IA-Q5 | 규칙 노드 라벨 확정(규칙/스케줄/자동화) | 규칙 뷰 구현 전(저위험) |
+| ~~IA-Q5~~ | ~~규칙 노드 라벨 확정~~ — **닫음(#580)**: 규칙 메뉴를 지웠다 | — |
 | ~~IA-Q6~~ | ~~플릿 전역 작업 큐 노출 위치~~ — **해소 (#208, Master 결정)**: **관제 화면의 축을 흔들지 않는다.** 맵은 라이브 하나를 그대로 그리고, 라이브 셀렉터에 「전체」를 두지 않는다(배경이 여럿이라 그릴 수 없는 것을 억지로 그리게 된다). 맵을 넘은 임무는 현재 층 목록에 **섞지 않고** 「**중계임무**」라는 **별도 항목**으로 관리한다(Master 의견 — 섞으면 어느 층 것인지 목록이 말하지 못한다). ⚠ **지을 것은 아직 없다** — 크로스맵 미션은 계약에 없다(`mission.rs` 에 맵·층 축이 없고 ADR-022 가 *「맵 전환 조율은 구현 후속」* 이라 적었다). 이 결정은 **TASK-144 의 설계 입력**으로 간다. | **Resolved (#208)** |
 | IA-Q7 | 소프트웨어 라벨 재검토(실제 스코프 = 배포·에이전트·서버 구성 축) | 파킹(#084 §9.3) |
 | **IA-Q8** | **`Engineer` 역할 신설 여부** — 시안이 시뮬레이션 접근 축을 `Engineer · Developer` 로 적었으나 역할 4종(Developer/Administrator/Manager/Operator)에 Engineer 가 없다. #124 는 `simulation:read` 를 Developer/Administrator 에 부여해 열었다. 신설은 **서버·DB·JWT 클레임**이 함께 움직이는 일이라 별도 판단 | 실사용자에게 시운전 전용 역할이 필요해질 때 |

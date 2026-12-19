@@ -936,6 +936,8 @@ task 도메인은 설비를 참조하지 않는다. 지금 `"STK-01"` 은 **아�
 
 #### Aggregate: OrderPattern (상시 규칙 — 소유 이관 #084 §9.1, 구 §3.10 HostSim 소유)
 
+> **구현 위치(#580 확인):** 이 애그리거트는 가상 주문 서버의 `Schedule`(`servers/order-sim/src/lib.rs` — 출발지 · 목적지 · 운반물 종류 · 주기 · 흔들림)로 구현되었다. 솔루션 소유 · Run Bundle 핀은 아직 없다(공개 뒤 비교 화면 · 새 시드 몫 · 이월 B60). 운영 > 규칙 메뉴는 지웠다(#580).
+
 **Root Entity:** `OrderPattern`
 
 "조건/시각 → 주문 자동 생성" 상시 규칙 묶음. **데이터 소유 = Solution BC** — 규칙은 솔루션 구성물이며 Run Bundle에 핀된다(트래픽 정책과 동일 취급 → 라이브 시 활성·복사 시 따라옴·Replay 결정론). 메뉴 배치 = 운영 > 규칙(접근 패턴 축, ui_spec §3.5). 소비자 = HostSim Generator(시뮬 시나리오)와 관제(라이브 자동 주문).

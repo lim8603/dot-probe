@@ -73,7 +73,6 @@
 --- 운영 ---
 /fleet                            → 관제 뷰 (라이브 셀렉터 내장)
 /fleet/:solutionId/robot/:robotId → 주행 뷰 (새 창)
-/rules                            → 규칙 뷰 (솔루션 셀렉터 필수)
 /analysis                         → 분석 뷰
 --- 솔루션 ---
 /solutions                        → 솔루션 관리 (목록)
@@ -81,7 +80,6 @@
 /solutions/:id/layout             → 레이아웃 편집기 (배경 핀 + 오버레이)
 /solutions/compare                → 비교 (Run Bundle 벤치마크)
 /solutions/promote                → 승격 (게이트)
-/solutions/deploy                 → 배포 (하이브리드 OTA)
 --- 기준정보 ---
 /master/{organizations|users|backgrounds|robots|equipments|payloads|
          work-instructions|job-templates|sw-packages}
@@ -260,6 +258,8 @@ interface FleetState {
 
 #### 3.1.3 배포 — 하이브리드 (전역 OTA + 솔루션 필터)
 
+> **배포 메뉴 지움(#580 Master).** 같은 일은 기준정보 소프트웨어 화면 · 관제 소프트웨어 업데이트 탭 · 솔루션 상세가 한다. 아래 설계 가운데 아직 없는 것(예약 배포 · 「솔루션에서 채우기」 · 소속 솔루션 열 · 단계 진행 표시)은 소프트웨어 화면에 보탤 몫이다(공개 뒤).
+
 전역 OTA 골격을 유지하되 솔루션 컨텍스트를 1급으로 결합한다(#086 §12). 근거: 배포 동기 대부분 = 솔루션 롤아웃(버전 섞임 방지), 그러나 전사 보안 패치·관제 서버(인프라) 배포는 솔루션 무관 — 두 시나리오 모두 1급.
 
 | 화면 | 주요 구성 요소 |
@@ -268,7 +268,7 @@ interface FleetState {
 | 배포 실행 | 패키지 선택 → 대상 선택 → 배포 모드 (즉시/예약). **"솔루션에서 채우기"** 단축: 솔루션 선택 → Run Bundle이 핀한 SW 버전 자동 선택 + 배정 로봇 자동 체크 → 선택 요약 칩 |
 | 배포 진행 | Progress 표시 (Safety Check → Download → Install → Health Check → Complete), 실패 시 자동 롤백 캡션 |
 
-#### 3.1.4 (이동) Order 시뮬레이션 설정 → 규칙 뷰
+#### 3.1.4 (이동) Order 시뮬레이션 설정 → 규칙 뷰 (#580 규칙 뷰 지움 — §3.5 머리)
 
 구 "Order 패턴 편집기"는 상시 규칙(`OrderPattern`) 도메인으로 재정의되어 **운영 > 규칙 뷰(§3.5)**로 이동했다(#084 §9.1). 규칙 데이터 소유 = 솔루션 서버(Run Bundle에 핀), 저작은 솔루션 상세 정책 탭(Draft)에서도 가능.
 
@@ -476,6 +476,8 @@ interface FleetState {
 ---
 
 ### 3.5 규칙 뷰 (신규 — 운영 > 규칙, #084 §9.1)
+
+> **지움(#580 Master).** 아래 설계의 상시 주문 규칙은 가상 주문의 `Schedule`(`servers/order-sim/src/lib.rs` · 출발지 · 목적지 · 운반물 · 주기 · 흔들림)로 구현되어 주문 시뮬레이션 화면과 겹친다. 남는 몫 = 규칙을 실행 묶음(Run Bundle)에 고정해 재현하는 것 = 공개 뒤 비교 화면 · 새 시드와 함께(이월 B60). MES 없는 현장의 정기 순회 운반(실제 주문 생성)이 필요해지면 운영 기능으로 새로 등재한다. 아래는 기록.
 
 **서버:** 솔루션 관리 서버 (규칙 = 솔루션 구성물, Run Bundle에 핀 — 트래픽 정책과 동일 취급)
 **진입:** SideNav 운영 > 규칙. **솔루션 셀렉터 필수** (관제 라이브 셀렉터와 동형)
