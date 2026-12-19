@@ -52,7 +52,19 @@ cat > /etc/security/limits.d/99-realtime.conf <<'EOF'
 @realtime   -   memlock   unlimited
 EOF
 
-echo "== [4/4] boot entries"
-grep -E "menuentry '" /boot/grub/grub.cfg | sed -E "s/^\s*(menuentry '[^']*').*/\1/" | head -8
+echo "== [4/4] boot entries: the real-time kernel first"
+# GRUB_DEFAULT=0 boots the highest kernel version, and the generic flavour is
+# usually updated before the real-time one, so an apt upgrade would otherwise make
+# the generic kernel the default. grub-mkconfig sources this drop-in on every
+# update-grub (each kernel install runs one), so the newest installed real-time
+# kernel stays first; the generic one stays in the submenu as the fallback.
+cat > /etc/default/grub.d/91-probe-realtime-kernel.cfg <<'EOF'
+# Boot the newest installed real-time kernel by default (deploy/rt-target/setup-1-root.sh).
+GRUB_TOP_LEVEL="$(ls -1 /boot/vmlinuz-*-realtime 2> /dev/null | sort -V | tail -n 1)"
+EOF
+update-grub
+first=$(grep -m1 -E "^[[:space:]]+linux[[:space:]]" /boot/grub/grub.cfg)
+echo "default entry: $first"
+[[ $first == *-realtime* ]] || { echo "the default boot entry is not a real-time kernel" >&2; exit 1; }
 echo
 echo "Done. Reboot to start the realtime kernel:  sudo reboot"

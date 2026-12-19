@@ -210,9 +210,9 @@ ssh -t rtpc "sudo bash ~/setup-1-root.sh /dev/nvme0n1p1 /dev/nvme2n1p1"
 | 1 | 서브 디스크를 UUID 로 `/etc/fstab` 에 등록(`noatime` · `nofail`) → `/data/build` · `/data/db` 마운트 → 소유자를 실행한 사용자로. 기존 파일은 지우지 않고 목록만 찍는다 |
 | 2 | 설치 — RT 커널(`linux-image-realtime` · `linux-headers-realtime` · `linux-tools-realtime`) · 측정 도구(`rt-tests`(`cyclictest`) · `stress-ng` · `trace-cmd` · `perf`) · 빌드 도구(`build-essential` · `pkg-config` · `protobuf-compiler` · `git` · `curl` · `gdb` · `lldb`) |
 | 3 | `realtime` 그룹을 만들고 사용자를 넣는다 → `/etc/security/limits.d/99-realtime.conf` 로 그 그룹에 `rtprio 95` · `memlock unlimited` |
-| 4 | GRUB 메뉴 항목을 찍는다 — 재부팅 전에 RT 커널이 기본 항목인지 본다 |
+| 4 | RT 커널을 기본 부팅 항목으로 고정한다 — `/etc/default/grub.d/91-probe-realtime-kernel.cfg` 가 `update-grub` 때마다 설치된 가장 새 RT 커널을 `GRUB_TOP_LEVEL` 로 맨 앞에 둔다 → `update-grub` → 기본 항목의 커널이 `-realtime` 이 아니면 실패로 멈춘다 |
 
-- RT 커널은 **Ubuntu Pro 없이 기본 저장소(main)** 에 있다. 판도 generic 과 같이 따라간다(설치 시점 둘 다 7.0.0-38). `linux-image-realtime` 은 메타 패키지라 `apt upgrade` 가 RT 커널을 함께 올린다.
+- RT 커널은 **Ubuntu Pro 없이 기본 저장소(main)** 에 있다. `linux-image-realtime` 은 메타 패키지라 `apt upgrade` 가 RT 커널을 함께 올린다. **다만 판이 generic 보다 늦게 따라온다** — 설치 시점에는 둘 다 7.0.0-38 이었지만, 2026-12-14 `apt upgrade` 가 generic 만 7.0.0-48 로 올렸다(RT 는 7.0.0-44 가 최신). `GRUB_DEFAULT=0` 은 가장 높은 판을 띄우므로 12-16 부팅부터 generic 커널이 떴다. 4 단계의 drop-in 이 이를 막는다.
 - `rtprio` 95 = `probe-runtime` 의 실시간 스레드 우선순위(안전 80 · 장치 I/O 75 · 제어 70 — TASK-195 P2)보다 위, 커널의 최상위(99) 아래.
 - 그룹 · 한도는 **다시 로그인해야** 먹는다(재부팅이 그 일을 한다).
 - 부트 인자는 이 단계에서 건드리지 않는다 — 튜닝하지 않은 RT 커널의 기준선을 먼저 재야 튜닝의 효과를 숫자로 볼 수 있다.
@@ -236,7 +236,7 @@ RT 커널이 기본으로 뜨지 않으면 → GRUB 기본 항목을 RT 로 지�
 | 항목 | 결과 |
 |---|---|
 | 커널 | `7.0.0-38-realtime #38.1-Ubuntu SMP PREEMPT_RT` · `/sys/kernel/realtime` = 1 |
-| 기본 부팅 항목 | GRUB 을 건드리지 않았는데 RT 커널이 떴다(`GRUB_DEFAULT=0` — 같은 판이면 `realtime` 이 `generic` 보다 앞에 정렬된다). generic 커널은 고급 메뉴에 남아 비상용이 된다 |
+| 기본 부팅 항목 | GRUB 을 건드리지 않았는데 RT 커널이 떴다(`GRUB_DEFAULT=0` — 같은 판이면 `realtime` 이 `generic` 보다 앞에 정렬된다). generic 커널은 고급 메뉴에 남아 비상용이 된다. 〔2026-12-19〕 generic 판이 앞서면 generic 이 뜬다(§3 2 단계 아래) → 4 단계 drop-in 으로 고정 |
 | 한도 · 그룹 | `rtprio` 95 · `memlock` unlimited · `realtime` 그룹 |
 | 서브 디스크 | 둘 다 비어 있었다(`lost+found` 만) · 각 445 GB 여유. **재부팅 뒤 NVMe 번호가 바뀌었다** — 빌드 디스크가 `nvme0n1` → `nvme1n1`. UUID 로 등록했으므로 마운트는 맞다(§9) |
 | 도구 | `cyclictest` · `stress-ng` · `perf` · `trace-cmd` · `protoc` 3.21.12 · `gdb` 17.1 · `lldb` 21 |
