@@ -8,6 +8,7 @@ pub mod cell_array;
 pub mod entity;
 pub mod error;
 pub mod interference;
+pub mod kernel_identity;
 pub mod layer;
 pub mod layout_bundle;
 pub mod protocol;

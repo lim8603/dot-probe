@@ -387,6 +387,19 @@ export function driveLimits(robot, carried) {
     return takeFromExternrefTable0(ret[0]);
 }
 
+/**
+ * Every kernel identity case as `[{ name, bits }]`, to be compared with the
+ * native results. See ADR-112.
+ * @returns {any}
+ */
+export function kernelIdentity() {
+    const ret = wasm.kernelIdentity();
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
 function __wbg_get_imports() {
     const import0 = {
         __proto__: null,
