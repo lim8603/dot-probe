@@ -81,6 +81,7 @@ import { hasRobot, oldestHeldMinutes } from './heldText';
 import WorldSwapBand from './WorldSwapBand';
 import { fetchWorldStatus, withdrawWorld, type WorldSwapStatus } from './worldApi';
 import { fetchFleetRunStatus, releaseFleetEstop, type FleetRunStatus } from './fleetRunApi';
+import { notTakingOf, streamBehindOf, type StreamBehind } from './fleetRunState';
 import EstopLatchBand from './EstopLatchBand';
 import { servedElsewhere } from './servingGate';
 import { opsPanelCollapseToggled } from '../ui/uiSlice';
@@ -173,6 +174,8 @@ interface LiveOps {
    * value, so a mismatch once seen is not lifted by a lost response.
    */
   serving?: string | null;
+  /** Order events the event stream has not taken past the bound; null while none is shown. */
+  streamBehind?: StreamBehind | null;
 }
 
 /** Zone occupancy as drawn: the same kind and chip text need no repaint. */
@@ -545,6 +548,7 @@ export default function FleetView() {
   const runPhase = ops?.runPhase ?? null;
   const ledgerStalled = ops?.ledgerStalled === true;
   const estopLatched = ops?.estopLatched === true;
+  const streamBehind = ops?.streamBehind ?? null;
   // One round is open at a time: a new alarm or an act on the panel asks the poll for its next round
   // early (`refreshOpsSoon`) rather than reading beside it, so a slow server never gets the six reads
   // stacked. A round settles when all of its reads have. A round aborted because the poll restarted
@@ -585,9 +589,10 @@ export default function FleetView() {
             ledgerStalled: next.ledger_stalled,
             estopLatched: next.estop_latched,
             serving: next.serving_solution ?? null,
+            streamBehind: streamBehindOf(next),
           }),
         )
-        .catch(() => put({ runPhase: null, ledgerStalled: null })),
+        .catch(() => put({ runPhase: null, ledgerStalled: null, streamBehind: null })),
     ]);
   }, [opsBase, shownLiveId, rateWindow]);
   const opsPollRef = useRef<Poll | null>(null);
@@ -1203,16 +1208,13 @@ export default function FleetView() {
   const fleetStopping = Boolean(live) && !frame && connectionStatus === 'connected' && runPhase === 'stopping';
   // The fleet answers but takes no orders: it waits for its solution's handover, or it is the standby
   // of a redundant pair. A socket that connects says nothing about either, so the phase is read too.
-  const fleetNotTaking: 'awaiting' | 'standby' | null =
-    !live || frame || connectionStatus !== 'connected'
-      ? null
-      : runPhase === 'awaiting_handover'
-        ? 'awaiting'
-        : runPhase === 'standby' || runPhase === 'standby_incompatible' || runPhase === 'standby_manual'
-          ? 'standby'
-          : null;
+  const fleetNotTaking = !live || frame || connectionStatus !== 'connected' ? null : notTakingOf(runPhase);
   // The fleet's database is not taking writes: new orders are refused until it answers again.
   const fleetLedgerStalled = Boolean(live) && !frame && connectionStatus === 'connected' && ledgerStalled;
+  // Order events the event stream has not taken for a while. A stalled ledger is the larger matter
+  // and stands alone.
+  const fleetStreamBehind =
+    Boolean(live) && !frame && connectionStatus === 'connected' && !fleetLedgerStalled ? streamBehind : null;
   // No live stream: nothing on screen is current, so an order would be sent blind.
   const fleetDisconnected = Boolean(live) && !frame && connectionStatus !== 'connected';
   // The fleet holds its emergency stop: nothing is assigned or resumed until an administrator releases it.
@@ -1241,8 +1243,7 @@ export default function FleetView() {
     if (silentS !== null) return { dot: 'error.main', text: t('live.fleetSilent', { s: silentS }) };
     if (elsewhere) return { dot: 'warning.main', text: t('live.servingOtherShort') };
     if (fleetStopping) return { dot: 'warning.main', text: t('live.stopping') };
-    if (fleetNotTaking === 'awaiting') return { dot: 'warning.main', text: t('live.awaitingHandover') };
-    if (fleetNotTaking === 'standby') return { dot: 'warning.main', text: t('live.standby') };
+    if (fleetNotTaking) return { dot: 'warning.main', text: t(`live.${fleetNotTaking}`) };
     if (connectionStatus === 'connected') return null;
     return { dot: CONN_DOT[connectionStatus], text: t(`connection.${connectionStatus}`, { ns: 'common' }) };
   }, [switching, consoleKey, silentS, elsewhere, fleetStopping, fleetNotTaking, connectionStatus, liveName, t]);
@@ -1377,6 +1378,16 @@ export default function FleetView() {
           sx={{ flexShrink: 0 }}
         >
           {t('live.ledgerStalled')}
+        </Alert>
+      )}
+      {fleetStreamBehind && (
+        <Alert
+          data-stream-behind
+          severity="warning"
+          icon={<WarningAmberIcon fontSize="inherit" />}
+          sx={{ flexShrink: 0 }}
+        >
+          {t('live.streamBehind', { count: fleetStreamBehind.unsent, s: fleetStreamBehind.oldestS })}
         </Alert>
       )}
 
@@ -1525,13 +1536,11 @@ export default function FleetView() {
                   ? t('live.disconnectedNoOrders')
                   : fleetStopping
                     ? t('live.stoppingNoOrders')
-                    : fleetNotTaking === 'awaiting'
-                      ? t('live.awaitingHandoverNoOrders')
-                      : fleetNotTaking === 'standby'
-                        ? t('live.standbyNoOrders')
-                        : fleetLedgerStalled
-                          ? t('live.ledgerStalledNoOrders')
-                          : null
+                    : fleetNotTaking
+                      ? t(`live.${fleetNotTaking}NoOrders`)
+                      : fleetLedgerStalled
+                        ? t('live.ledgerStalledNoOrders')
+                        : null
             }
             countsKnown={Boolean(frame) || connectionStatus === 'connected'}
             rewindAt={playClock}
