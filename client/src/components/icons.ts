@@ -118,9 +118,7 @@ export {
   RedoOutlined as Redo,
   RefreshOutlined as Refresh, // icon-map `refresh`.
   RemoveOutlined as Remove,
-  RepeatOutlined as Repeat,
   RestoreOutlined as Restore,
-  RocketLaunchOutlined as RocketLaunch,
   ScheduleOutlined as Schedule,
   SearchOutlined as Search,
   SensorsOutlined as Sensors,

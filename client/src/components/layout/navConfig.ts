@@ -16,8 +16,6 @@ import {
   Monitor,
   Navigation,
   Public,
-  Repeat,
-  RocketLaunch,
   Settings,
   SmartToy,
   Protocol,
@@ -39,11 +37,9 @@ import type { Permission } from '../../features/auth/rbac';
 /** SideNav item key, 1:1 with the `common:nav.<key>` label (a literal union for type-safe `t()`). */
 export type NavKey =
   | 'fleet'
-  | 'rules'
   | 'analysis'
   | 'solutions'
   | 'compare'
-  | 'deploy'
   | 'orderSim'
   | 'robotSim'
   | 'environment'
@@ -69,6 +65,11 @@ export interface NavItem {
   permission?: Permission;
   /** Icon; the `components/icons` barrel is the only source (it picks the variant). */
   Icon: ComponentType<SvgIconProps>;
+  /**
+   * Kept out of this release: the menu leaves it out and its address sends a visitor to the main
+   * screen. The route and the screen stay, so dropping the flag brings the entry back.
+   */
+  unreleased?: true;
 }
 
 export interface NavSection {
@@ -82,7 +83,7 @@ export const NAV_SECTIONS: NavSection[] = [
     key: 'operations',
     items: [
       { key: 'fleet', path: '/fleet', permission: 'fleet:read', Icon: Monitor },
-      { key: 'rules', path: '/rules', permission: 'solution:read', Icon: Repeat },
+      // No rules entry: standing order rules are the order simulation's schedules.
       { key: 'analysis', path: '/analysis', permission: 'analysis:read', Icon: BarChart },
     ],
   },
@@ -95,10 +96,16 @@ export const NAV_SECTIONS: NavSection[] = [
         permission: 'solution:read',
         Icon: FormatListBulleted,
       },
-      { key: 'compare', path: '/solutions/compare', permission: 'solution:read', Icon: Compare },
+      {
+        key: 'compare',
+        path: '/solutions/compare',
+        permission: 'solution:read',
+        Icon: Compare,
+        unreleased: true,
+      },
       // No promote entry: promotion happens at the gate in solution detail, and a promotion request
-      // queue has nothing to hold without an approval workflow. See ADR-065.
-      { key: 'deploy', path: '/solutions/deploy', permission: 'solution:read', Icon: RocketLaunch },
+      // queue has nothing to hold without an approval workflow. See ADR-065. No deploy entry either:
+      // the software screen, the order dialog's update tab and solution detail already deploy.
     ],
   },
   {
@@ -120,12 +127,14 @@ export const NAV_SECTIONS: NavSection[] = [
         path: '/simulation/robots',
         permission: 'simulation:read',
         Icon: Navigation,
+        unreleased: true,
       },
       {
         key: 'environment',
         path: '/simulation/environment',
         permission: 'simulation:read',
         Icon: Public,
+        unreleased: true,
       },
     ],
   },
@@ -176,6 +185,15 @@ export const NAV_SECTIONS: NavSection[] = [
     ],
   },
 ];
+
+/** Whether `pathname` is an entry kept out of this release, or a page under one. */
+export function isUnreleasedPath(pathname: string): boolean {
+  return NAV_SECTIONS.some((section) =>
+    section.items.some(
+      (item) => item.unreleased && (pathname === item.path || pathname.startsWith(`${item.path}/`)),
+    ),
+  );
+}
 
 /** Icon of the menu entry with the longest path match, so a no-selection slot shows its own menu glyph. */
 export function navIconFor(pathname: string): ComponentType<SvgIconProps> | undefined {

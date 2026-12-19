@@ -142,7 +142,8 @@ export default function SideNav() {
       <Box sx={{ flex: 1, overflowY: 'auto', overflowX: 'hidden' }}>
         {NAV_SECTIONS.map((section) => {
           const items = section.items.filter(
-            (item) => !item.permission || hasPermission(role, item.permission),
+            (item) =>
+              !item.unreleased && (!item.permission || hasPermission(role, item.permission)),
           );
           if (items.length === 0) return null;
           // Each link in its own item: a list holds only items, so a reader can count the section.

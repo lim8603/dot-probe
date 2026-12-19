@@ -9,12 +9,12 @@ SVG다(형태 기준 Lucide, 굵기 2px, viewBox 0 0 24 24). 구현은 아래 MU
 | 섹션 | 라벨 | 시안 icon | MUI |
 | --- | --- | --- | --- |
 | 운영 | 관제 | `monitor` | `MonitorOutlined` |
-| 운영 | 규칙 | `repeat` | `RepeatOutlined` |
+| ~~운영~~ | ~~규칙~~ | ~~`repeat`~~ | **메뉴 항목 제거(2026-12-20 · B60 재검토)** — 상시 주문 규칙은 주문 시뮬레이션의 일정이 한다. 글리프 `RepeatOutlined` 는 배럴에서 뺐다 |
 | 운영 | 분석 | `chart` | `BarChartOutlined` |
 | 솔루션 | 관리 | `list` | `FormatListBulletedOutlined` |
 | 솔루션 | 비교 | `compare` | `CompareOutlined` |
 | ~~솔루션~~ | ~~승격~~ | ~~`verified`~~ | **메뉴 항목 제거(2026-09-15 #201 · ADR-071)** — 승격의 입구는 솔루션 상세 「승격 게이트」 탭 하나다. 글리프 `VerifiedUserOutlined` 는 배럴에서 쓰는 자리가 없어진다 |
-| 솔루션 | 배포 | `rocket` | `RocketLaunchOutlined` |
+| ~~솔루션~~ | ~~배포~~ | ~~`rocket`~~ | **메뉴 항목 제거(2026-12-20 · B60 재검토)** — 배포는 소프트웨어 화면 · 주문 창 업데이트 탭 · 솔루션 상세가 한다. 글리프 `RocketLaunchOutlined` 는 배럴에서 뺐다 |
 | 시뮬레이션 | 가상 주문 | `bolt` | `BoltOutlined` |
 | 시뮬레이션 | 가상 로봇 | `navigation` | `Navigation` (채움) |
 | 시뮬레이션 | 가상 환경 | `globe` | `PublicOutlined` |

@@ -1733,7 +1733,60 @@
       "unknownStored": "Keys that are no option: {{keys}} — the fleet does not read them",
       "unknownEditing": "Keys that are no option: {{keys}} — saving drops them",
       "raw": "JSON source",
-      "refused": "Could not save: {{reason}}"
+      "refused": "Could not save: {{reason}}",
+      "routeCost": {
+        "title": "Route cost",
+        "note": "Set by the fleet's deployment, not by a policy, so it is not changed here",
+        "by": {
+          "label": "Routes costed by",
+          "hint": "By time adds speed, corners and robots in the way and picks the quickest route; by distance picks the shortest",
+          "values": {
+            "time": "Time",
+            "metres": "Distance"
+          }
+        },
+        "pivots": {
+          "label": "Robots that turn on the spot",
+          "hint": "Differential and mecanum drives, and robots that do not report their drive"
+        },
+        "steers": {
+          "label": "Steering robots",
+          "hint": "Robots with a steered drive"
+        },
+        "drive": "{{cruise}} m/s · turn {{turn}} s/rad · corner stop {{stop}} s",
+        "driveHint": "Cruise speed, time to turn one radian, and what a corner costs beyond the turning. Work assignment uses them for expected times even when routes are costed by distance",
+        "busy": {
+          "title": "Congestion weights",
+          "standing_ms": {
+            "label": "Standing robot",
+            "hint": "What one robot standing on a node or link in the way adds"
+          },
+          "following_ms": {
+            "label": "Robot ahead",
+            "hint": "What one robot driving the same way ahead adds"
+          },
+          "opposing_ms": {
+            "label": "Oncoming robot",
+            "hint": "What one robot driving the other way adds"
+          },
+          "bound_ms": {
+            "label": "Robot bound for a node",
+            "hint": "What one robot on its way to that node adds"
+          },
+          "zone_turn_ms": {
+            "label": "Zone wait",
+            "hint": "What each turn waited for at a zone adds"
+          },
+          "cap_ms": {
+            "label": "Cap",
+            "hint": "The most one link or node adds"
+          },
+          "every_ms": {
+            "label": "Reading period",
+            "hint": "How long one reading of congestion is used"
+          }
+        }
+      }
     },
     "history": {
       "time": "Time",

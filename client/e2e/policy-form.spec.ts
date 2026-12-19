@@ -151,6 +151,22 @@ const FULL_DEFAULTS = {
   restart: { quarantine: 'on' },
 };
 
+/** The fleet's default route cost: by time, with the congestion weights. */
+const ROUTE_COST = {
+  by_time: true,
+  pivots: { cruise_mm_s: 1500, turn_ms_per_rad: 1260, stop_ms: 2680 },
+  steers: { cruise_mm_s: 1500, turn_ms_per_rad: 107, stop_ms: 1140 },
+  busy: {
+    every_ms: 3000,
+    standing_ms: 5000,
+    following_ms: 1000,
+    opposing_ms: 20000,
+    bound_ms: 500,
+    zone_turn_ms: 8000,
+    cap_ms: 60000,
+  },
+};
+
 test('policy form - a running solution sets the fleet values beside its own where they differ', async ({
   page,
   request,
@@ -167,7 +183,7 @@ test('policy form - a running solution sets the fleet values beside its own wher
     ignored: ['aging'],
     // The fleet runs on the defaults: the solution's laden setting has not reached it.
     policy: FULL_DEFAULTS,
-    route_cost: {},
+    route_cost: ROUTE_COST,
     solution: id,
     stop_unstarted: 'cancel',
   });
@@ -185,6 +201,17 @@ test('policy form - a running solution sets the fleet values beside its own wher
   await expect(bootNote).toContainText(words.options.restart.quarantine.values.off);
   await expect(bootNote).toContainText(words.bootFrom.policy);
   await expect(row(page, 'restart.quarantine').locator('[data-policy-note="applied"]')).toHaveCount(0);
+
+  // The deployment's route cost reads beside the policy; the congestion weights fold until opened.
+  const routeCost = page.locator('[data-policy-group="routeCost"]');
+  await expect(routeCost.locator('[data-route-cost-row="by"]')).toContainText(words.routeCost.by.values.time);
+  await expect(routeCost.locator('[data-route-cost-row="pivots"]')).toContainText('1.5 m/s');
+  await expect(routeCost.locator('[data-route-cost-row="pivots"]')).toContainText('2.68');
+  await expect(routeCost.locator('[data-route-cost-row="cap_ms"]')).toHaveCount(0);
+  await routeCost.getByRole('button', { name: words.routeCost.busy.title }).click();
+  await expect(routeCost.locator('[data-route-cost-row="cap_ms"]')).toContainText('60');
+  // Read only: nothing there takes input.
+  await expect(routeCost.locator('input')).toHaveCount(0);
 });
 
 test('policy form - with the main fleet down, the backup that took over is compared', async ({
@@ -204,7 +231,7 @@ test('policy form - with the main fleet down, the backup that took over is compa
       applied_at_ms: Date.UTC(2026, 10, 22, 4, 0),
       ignored: [],
       policy: FULL_DEFAULTS,
-      route_cost: {},
+      route_cost: ROUTE_COST,
       solution: id,
       stop_unstarted: 'cancel',
     },
@@ -227,7 +254,7 @@ test('policy form - a fleet running another solution is not compared', async ({ 
     applied_at_ms: null,
     ignored: [],
     policy: FULL_DEFAULTS,
-    route_cost: {},
+    route_cost: ROUTE_COST,
     solution: 'ffffffff-ffff-4fff-8fff-ffffffffffff',
     stop_unstarted: 'cancel',
   });
@@ -235,4 +262,5 @@ test('policy form - a fleet running another solution is not compared', async ({ 
 
   await expect(page.locator('[data-policy-status="other"]')).toHaveText(words.appliedOther);
   await expect(page.locator('[data-policy-note]')).toHaveCount(0);
+  await expect(page.locator('[data-policy-group="routeCost"]')).toHaveCount(0);
 });
