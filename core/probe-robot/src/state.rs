@@ -12,8 +12,9 @@
 //! The words match `ports/probe-fleet-interface` (ISO 3691-4, IEC 60204-1 §9.2.3.5; see
 //! `docs/safety/machine_safety_requirements.md`), but each layer owns its enums: the
 //! robot domain depending on the fleet port would invert the layer direction. The
-//! translation between the two lives in one place (`probe-tests::robot_fleet_axes`),
-//! guarded by an exhaustive test.
+//! words travel through the fleet link's wire contract: the robot server writes them
+//! and the conduit adapter reads them, and a test in the robot server's fleet link
+//! checks that every mode and run word reaches the fleet as the same word.
 //!
 //! # This layer is the source, not the receiver
 //!

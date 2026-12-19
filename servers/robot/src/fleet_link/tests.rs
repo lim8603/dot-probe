@@ -602,6 +602,68 @@ fn the_state_frame_says_what_the_robot_is_doing_and_which_alarms_keep_work_away(
     );
 }
 
+/// The robot and the fleet each own their mode and run words, and the link carries
+/// them over the wire; a word that drifted on the way would report a real robot
+/// wrongly and silently. So every word the robot can hold reaches the fleet as the
+/// same word, and the fleet's verdict on giving it work is the robot's own.
+#[test]
+fn every_mode_and_run_word_reaches_the_fleet_as_the_same_word() {
+    use probe_fleet_interface::state as fleet;
+    use probe_fleet_interface_conduit::{mode_from_pb, run_state_from_pb};
+
+    let link = link();
+    let modes = [
+        (
+            RobotModeState::Automatic,
+            Some(fleet::RobotModeState::Automatic),
+        ),
+        (
+            RobotModeState::SemiAutomatic,
+            Some(fleet::RobotModeState::SemiAutomatic),
+        ),
+        (RobotModeState::Manual, Some(fleet::RobotModeState::Manual)),
+        (
+            RobotModeState::Maintenance,
+            Some(fleet::RobotModeState::Maintenance),
+        ),
+        // Not reported: the fleet keeps its own default, Unknown.
+        (RobotModeState::Unknown, None),
+    ];
+    for (mode, want) in modes {
+        let duty = DutySample {
+            mode,
+            ..idle_automatic()
+        };
+        let read = mode_from_pb(frame(&link, duty, &ActiveAlarms::NONE).mode);
+        assert_eq!(read, want, "{mode}");
+        assert_eq!(
+            read.unwrap_or(fleet::RobotModeState::Unknown).is_automatic(),
+            mode.is_automatic(),
+            "the work verdict for {mode} changed on the way"
+        );
+    }
+
+    let runs = [
+        (
+            RobotRunState::Initializing,
+            fleet::RobotRunState::Initializing,
+        ),
+        (RobotRunState::Idle, fleet::RobotRunState::Idle),
+        (RobotRunState::Navigating, fleet::RobotRunState::Navigating),
+        // The fleet has no avoiding: to it an avoiding robot is driving.
+        (RobotRunState::Avoiding, fleet::RobotRunState::Navigating),
+        (RobotRunState::Working, fleet::RobotRunState::Working),
+    ];
+    for (run, want) in runs {
+        let duty = DutySample {
+            run,
+            ..idle_automatic()
+        };
+        let read = run_state_from_pb(frame(&link, duty, &ActiveAlarms::NONE).run_state);
+        assert_eq!(read, Some(want), "{run}");
+    }
+}
+
 #[test]
 fn before_the_first_tick_the_battery_is_not_reported() {
     let state = frame(&link(), DutySample::START, &ActiveAlarms::default());
