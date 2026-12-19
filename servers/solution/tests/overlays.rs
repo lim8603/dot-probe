@@ -321,7 +321,9 @@ async fn full_document_roundtrip_preserves_unknown_keys() {
             { "id": "l1", "from": "n1", "to": "n2", "speed_limit": 1.5, "cost": 40.0 }
         ],
         "ports": [
-            { "id": "p1", "label": "dock", "node_id": "n1" },
+            { "id": "p1", "label": "dock", "node_id": "n1",
+              "pose": { "x": 5.0, "y": 5.0, "theta": 2.5 },
+              "offset": { "x": 250, "y": 0, "z": 1200 } },
             { "id": "p1-2f", "label": "dock level 2", "node_id": "n1", "level": 2 }
         ],
         "equipments": [
@@ -335,6 +337,10 @@ async fn full_document_roundtrip_preserves_unknown_keys() {
     let (_, body, _) = send(&fx.app, "GET", &uri, None, None).await;
     assert_eq!(body["data"]["nodes"].as_array().unwrap().len(), 2);
     assert_eq!(body["data"]["links"][0]["to"], "n2");
+    // The overlay keeps a port's `pose` and `offset` as sent; only promotion drops
+    // them (`world_ir::a_ports_offset_travels_into_the_pack`).
+    assert_eq!(body["data"]["ports"][0]["pose"], data["ports"][0]["pose"]);
+    assert_eq!(body["data"]["ports"][0]["offset"], data["ports"][0]["offset"]);
     assert_eq!(
         body["data"]["ports"][1]["node_id"], "n1",
         "two ports sharing one node is the normal shape of a multi-level rack"
