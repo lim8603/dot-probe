@@ -19,7 +19,7 @@ import TypeSwapDialog, { type SwapOption } from '../../components/master/TypeSwa
 import { parseCellArray } from '../../components/master/cellArray';
 import { type EquipmentPort, portsOf } from '../../components/master/equipmentPortList';
 import { notificationEnqueued } from '../ui/uiSlice';
-import { asStringArray, mergeCapabilities, useCapabilityOptions } from './capabilityList';
+import { asStringArray, useCapabilityOptions } from './capabilityList';
 import { formatPortSummary } from './equipmentPorts';
 import { OrganizationSelect } from './OrganizationField';
 import { useOrganizationLabel, useOrganizations } from './useOrganizations';
@@ -184,7 +184,7 @@ export default function EquipmentUnitCard({
         name: values.name.trim(),
         type_id: unit.type_id,
         properties,
-        capabilities: mergeCapabilities(unit.capabilities, values.capabilities),
+        capabilities: normalizeChips(values.capabilities),
         organization_id: values.organization_id || null,
         ports: values.ports,
       };

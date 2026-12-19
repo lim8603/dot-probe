@@ -1724,7 +1724,6 @@
       "boot": "Decided at this boot: {{value}} — by {{from}}",
       "bootFrom": {
         "policy": "the last handover's policy",
-        "deployment": "the deployment",
         "default": "the default"
       },
       "appliedAt": "The fleet runs on this policy, taken over at {{time}}",

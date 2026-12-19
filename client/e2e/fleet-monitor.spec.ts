@@ -3472,6 +3472,65 @@ test('fleet database stalled - a banner says orders wait and adding an order is 
   await expect(page.locator('[data-primary-action]')).toBeDisabled();
 });
 
+/** Answers the fleet's `GET /status` with a serving run and `extra` over it. */
+async function stubRunStatus(page: Page, extra: Record<string, unknown>) {
+  await page.route(fleetRoute('status$'), (route) => {
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
+    return route.fulfill({
+      status: 200,
+      headers: CORS,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        epoch: 'e',
+        handover_overdue: false,
+        host: 'h',
+        phase: 'serving',
+        version: '0',
+        active_alarms: 0,
+        ledger_stalled: false,
+        estop_latched: false,
+        serving_solution: null,
+        ...extra,
+      }),
+    });
+  });
+}
+
+test('fleet event stream behind - a banner counts the order events not sent and their wait; none measured shows none', async ({
+  page,
+}) => {
+  await stubRunStatus(page, { unsent_order_events: 4, oldest_unsent_order_event_age_ms: 45_000 });
+  await mockFleetSocket(page, frame({ events: [] }));
+  await page.goto('/fleet');
+
+  // Said in words with an icon, not by colour alone; orders are still taken.
+  const banner = page.locator('[data-stream-behind]');
+  await expect(banner).toHaveText(ko.live.streamBehind.replace('{{count}}', '4').replace('{{s}}', '45'));
+  await expect(banner.locator('svg')).toBeVisible();
+  await expect(page.locator('[data-primary-action]')).toBeEnabled();
+});
+
+test('fleet event stream not measured - no banner and no count, as unknown is not zero', async ({ page }) => {
+  await stubRunStatus(page, { unsent_order_events: null, oldest_unsent_order_event_age_ms: null });
+  await mockFleetSocket(page, frame({ events: [] }));
+  await page.goto('/fleet');
+
+  await expect(page.locator('[data-primary-action]')).toBeEnabled();
+  await expect(page.locator('[data-stream-behind]')).toHaveCount(0);
+});
+
+test('fleet standby that cannot take over - the line says so apart from a standby that waits its turn', async ({
+  page,
+}) => {
+  await stubRunStatus(page, { phase: 'standby_incompatible' });
+  await mockFleetSocket(page, frame({ events: [] }));
+  await page.goto('/fleet');
+
+  const line = page.getByTestId('fleet-connection');
+  await expect(line).toContainText(ko.live.standbyIncompatible);
+  await expect(page.locator('[data-primary-action]')).toBeDisabled();
+});
+
 test('fleet emergency stop held - a banner says so, and an administrator releases it after confirming', async ({
   page,
 }) => {

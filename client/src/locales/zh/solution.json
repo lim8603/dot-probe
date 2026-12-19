@@ -1724,7 +1724,6 @@
       "boot": "本次启动时的判定：{{value}} — 依据{{from}}",
       "bootFrom": {
         "policy": "上次交接的策略",
-        "deployment": "部署设置",
         "default": "默认值"
       },
       "appliedAt": "管控正按 {{time}} 接收的策略运行",

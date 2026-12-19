@@ -44,7 +44,7 @@ import { useCrudEditDialog } from '../../hooks/useCrudEditDialog';
 import { useCrudGridModels } from '../../hooks/useCrudGridModels';
 import { useDebouncedCallback } from '../../hooks/useDebouncedCallback';
 import { useMasterDetailSelection } from '../../hooks/useMasterDetailSelection';
-import { asStringArray, mergeCapabilities, useCapabilityOptions } from './capabilityList';
+import { asStringArray, useCapabilityOptions } from './capabilityList';
 import { normalizeChips } from '../../components/chips';
 import { usePermission } from '../auth/usePermission';
 import { ApiError, type components } from '../../api/types';
@@ -300,9 +300,6 @@ export default function RobotsView() {
   const orgs = useOrganizations();
   const orgLabel = useOrganizationLabel(orgs.byId);
 
-  // Capability entries the form cannot edit (non-strings) are preserved from the original on save.
-  const [originalCapabilities, setOriginalCapabilities] = useState<unknown>(null);
-
   const resetForm = useCallback(
     (data: RobotModel | null) => {
       const params =
@@ -311,7 +308,6 @@ export default function RobotsView() {
         !Array.isArray(data.capability_params)
           ? data.capability_params
           : {};
-      setOriginalCapabilities(data?.capabilities ?? null);
       const str = (v: number | null | undefined) => (v == null ? '' : String(v));
       form.reset({
         name: data?.name ?? '',
@@ -409,7 +405,7 @@ export default function RobotsView() {
       // Drive only within the kind's allowed set; changing kind drops a drive outside it (fixed: none).
       drive: drivesFor(catalog, kind).includes(values.drive) ? values.drive : null,
       multi_load: values.multi_load,
-      capabilities: mergeCapabilities(originalCapabilities, values.capabilities),
+      capabilities: normalizeChips(values.capabilities),
       capability_params: values.capabilityParamsJson.trim()
         ? (JSON.parse(values.capabilityParamsJson) as Record<string, unknown>)
         : {},
