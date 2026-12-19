@@ -74,8 +74,7 @@ pub struct Overlay {
     /// zone; a node's list comes before its zone's, and none means every model (ADR-104).
     /// Coordinates are site metres and `theta` is radians; a link's `speed_limit` is
     /// m/s and `width` metres; a port's `contact_offset` is mm from its contact node.
-    /// A port has no position of its own: it sits at its contact node (ADR-094), and a
-    /// `pose` or retired `offset` sent on a port is dropped on save.
+    /// A port has no position of its own: it sits at its contact node (ADR-094).
     /// Node, link, port and equipment shapes follow `probe_world::entity`. A link goes
     /// one way, `from` -> `to` (ADR-072). Unknown top-level keys are kept.
     ///
@@ -1021,8 +1020,7 @@ const DERIVED_PORT_KEYS: [&str; 8] = [
 /// The protocol is stripped from **every** port: a physical-only port that
 /// references no unit has no place to carry one (the unit's port owns it), and a
 /// legacy placement's `direct_comm` goes too, so nothing an older editor sends
-/// survives in the stored copy. So do a port's `pose` and retired `offset`: a
-/// port sits at its contact node, at its offset from that node (ADR-094).
+/// survives in the stored copy.
 fn strip_derived(data: &mut Value) {
     if let Some(items) = data.get_mut("equipments").and_then(Value::as_array_mut) {
         for item in items.iter_mut() {
@@ -1042,8 +1040,6 @@ fn strip_derived(data: &mut Value) {
             let Some(obj) = item.as_object_mut() else {
                 continue;
             };
-            obj.remove("pose");
-            obj.remove("offset");
             if obj
                 .get("equipment_port_id")
                 .and_then(Value::as_str)
@@ -1103,9 +1099,7 @@ fn unit_placements(data: &Value) -> Vec<(String, Uuid)> {
 /// - A row pointing at unit port P (`equip_id` = the placement,
 ///   `equipment_port_id` = P) stays as it is (its contact node and enabled
 ///   override are what a person set). Otherwise a new row `{placement}-{P}` stands up
-///   without a contact node (the tray). A physical port already named
-///   `{placement}-{P}` by the older naming rule is **adopted** as the reference,
-///   so a contact assigned by hand is not lost.
+///   without a contact node (the tray).
 /// - A row pointing at a port the unit no longer has is dropped (removing the
 ///   port also releases the placement's contact). A port reference on a
 ///   placement that references no unit is a 422.
@@ -1171,27 +1165,15 @@ pub(crate) fn reconcile_unit_ports(data: &mut Value, units: &[UnitPorts]) -> Res
             if referenced {
                 continue;
             }
-            let legacy_id = format!("{placement}-{}", unit_port.id);
-            let adoptable = ports.iter_mut().find(|p| {
-                p.get("id").and_then(Value::as_str) == Some(legacy_id.as_str())
-                    && p.get("equipment_port_id").is_none_or(Value::is_null)
-                    && p.get("equip_id")
-                        .and_then(Value::as_str)
-                        .is_none_or(|e| e == placement)
-            });
-            if let Some(Value::Object(existing)) = adoptable {
-                existing.insert("equip_id".into(), json!(placement));
-                existing.insert("equipment_port_id".into(), json!(unit_port.id));
-                continue;
-            }
-            let mut id = legacy_id.clone();
+            let base_id = format!("{placement}-{}", unit_port.id);
+            let mut id = base_id.clone();
             let mut n = 1;
             while ports
                 .iter()
                 .any(|p| p.get("id").and_then(Value::as_str) == Some(id.as_str()))
             {
                 n += 1;
-                id = format!("{legacy_id}-{n}");
+                id = format!("{base_id}-{n}");
             }
             ports.push(json!({
                 "id": id,
@@ -1703,8 +1685,7 @@ mod tests {
     }
 
     /// Placing a unit stands its ports up as references (node-less), a re-save
-    /// changes nothing, a legacy `{placement}-{key}` port is adopted instead of
-    /// duplicated, and a port the unit no longer has is dropped. See ADR-066.
+    /// changes nothing, and a port the unit no longer has is dropped. See ADR-066.
     #[test]
     fn unit_ports_follow_the_placement_and_nothing_else_moves() {
         let unit_id = uuid::Uuid::from_u128(7);
@@ -1712,7 +1693,6 @@ mod tests {
             "nodes": [{ "id": "N1", "position": { "x": 0.0, "y": 0.0, "theta": 0.0 } }],
             "equipments": [{ "id": "pl-1", "equipment_id": unit_id, "pose": { "x": 0.0, "y": 0.0, "theta": 0.0 } }],
             "ports": [
-                { "id": "pl-1-A1", "node_id": "N1", "equip_id": "pl-1", "direction": "In" },
                 { "id": "free", "node_id": "N1" }
             ]
         });
@@ -1720,12 +1700,10 @@ mod tests {
         super::reconcile_unit_ports(&mut doc, &units).unwrap();
         let ports = doc["ports"].as_array().unwrap();
         assert_eq!(ports.len(), 3, "{ports:?}");
-        // The legacy port was adopted — its contact node and direction survive.
-        assert_eq!(ports[0]["equipment_port_id"], "A1");
-        assert_eq!(ports[0]["node_id"], "N1");
-        assert_eq!(ports[0]["direction"], "In");
-        // The free port is untouched; A2 stands up node-less.
-        assert!(ports[1].get("equipment_port_id").is_none());
+        // The free port is untouched; A1 and A2 stand up node-less.
+        assert!(ports[0].get("equipment_port_id").is_none());
+        assert_eq!(ports[1]["id"], "pl-1-A1");
+        assert_eq!(ports[1]["equipment_port_id"], "A1");
         assert_eq!(ports[2]["id"], "pl-1-A2");
         assert_eq!(ports[2]["equip_id"], "pl-1");
         assert!(ports[2].get("node_id").is_none());
@@ -1742,7 +1720,7 @@ mod tests {
             .iter()
             .map(|p| p["id"].as_str().unwrap())
             .collect();
-        assert_eq!(ids, ["pl-1-A1", "free"]);
+        assert_eq!(ids, ["free", "pl-1-A1"]);
 
         // A reference on a placement that carries no unit is a 422, not a guess.
         let mut bad = serde_json::json!({

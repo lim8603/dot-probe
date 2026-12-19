@@ -1351,8 +1351,7 @@ export interface components {
              *     zone; a node's list comes before its zone's, and none means every model (ADR-104).
              *     Coordinates are site metres and `theta` is radians; a link's `speed_limit` is
              *     m/s and `width` metres; a port's `contact_offset` is mm from its contact node.
-             *     A port has no position of its own: it sits at its contact node (ADR-094), and a
-             *     `pose` or retired `offset` sent on a port is dropped on save.
+             *     A port has no position of its own: it sits at its contact node (ADR-094).
              *     Node, link, port and equipment shapes follow `probe_world::entity`. A link goes
              *     one way, `from` -> `to` (ADR-072). Unknown top-level keys are kept.
              *
