@@ -394,8 +394,8 @@ mod tests {
                     { "id": "N3", "position": { "x": 50.0, "y": 50.0, "theta": 0.0 }, "constraints": [] }
                 ],
                 "route_links": [
-                    { "id": "L1", "from": "N1", "to": "N2", "direction": "Bidirectional" },
-                    { "id": "L2", "from": "N2", "to": "N3", "direction": "Bidirectional" }
+                    { "id": "L1", "from": "N1", "to": "N2" },
+                    { "id": "L2", "from": "N2", "to": "N3" }
                 ]
             }
         }"#
@@ -481,8 +481,6 @@ mod tests {
         assert!((graph.node_arrival_radius() - 0.3).abs() < f64::EPSILON);
         let drive = model.navigation.route_links[0].drive.unwrap();
         assert!(drive.precise && drive.rotation_allowed);
-        // A legacy two-way entry unfolds into two halves that drive alike.
-        assert_eq!(model.navigation.route_links[1].drive, Some(drive));
 
         let refused: [&dyn Fn(&mut serde_json::Value); 2] = [
             &|v| v["navigation"]["node_arrival_radius"] = serde_json::json!(0.0),

@@ -14,7 +14,6 @@ probe-clock = { path = "../probe-clock" }
 probe-fleet-interface = { path = "../../ports/probe-fleet-interface" }
 probe-robot = { path = "../probe-robot" }
 probe-device = { path = "../../ports/probe-device" }
-probe-attachment = { path = "../../ports/probe-attachment" }
 probe-recording = { path = "../../ports/probe-recording" }
 probe-runtime = { path = "../probe-runtime" }
 probe-localization = { path = "../../ports/probe-localization" }

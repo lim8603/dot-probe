@@ -5,40 +5,12 @@
 
 use probe_clock::{DeterminismLevel, SeededRng, SimClock};
 use probe_event::{EventEnvelope, EventLog, ProbeEvent, SimTime};
-use probe_world::{WorldPack, WorldPackManifest};
 
-fn test_world_pack() -> WorldPack {
-    WorldPack {
-        manifest: WorldPackManifest {
-            version: "1.0".into(),
-            layout_id: "det-test".into(),
-            created_at: "2026-04-04T00:00:00Z".into(),
-            description: None,
-        },
-        world_ir_json: r#"{
-            "geometry": {"structures":[],"obstacles":[],"walkable_areas":[]},
-            "semantic": {"zones":[],"equipments":[],"ports":[]},
-            "operational": {"state_variables":{},"initial_state":{},"reservations":[]},
-            "navigation": {
-                "route_nodes": [
-                    {"id":"A","position":{"x":0,"y":0,"theta":0},"constraints":[]},
-                    {"id":"B","position":{"x":10,"y":0,"theta":0},"constraints":[]},
-                    {"id":"C","position":{"x":10,"y":10,"theta":0},"constraints":[]}
-                ],
-                "route_links": [
-                    {"id":"L1","from":"A","to":"B","direction":"Bidirectional"},
-                    {"id":"L2","from":"B","to":"C","direction":"Bidirectional"}
-                ]
-            }
-        }"#
-        .into(),
-        meta_mapping_json: None,
-    }
-}
+use crate::fixtures::sample_world_pack;
 
 /// Run a deterministic simulation that uses RNG for robot behavior.
 fn deterministic_run(seed: u64) -> String {
-    let pack = test_world_pack();
+    let pack = sample_world_pack();
     let world = pack.load_world_model().unwrap();
 
     let mut clock = SimClock::new(DeterminismLevel::FullyDeterministic, 50);
@@ -66,7 +38,7 @@ fn deterministic_run(seed: u64) -> String {
         let event = match choice {
             0 => {
                 // Path query (deterministic).
-                let path = world.shortest_path("A", "C").unwrap();
+                let path = world.shortest_path("N-dock", "N-charger").unwrap();
                 ProbeEvent::RobotStateUpdated {
                     envelope: EventEnvelope::new(SimTime::from_ms(t), "adapter"),
                     robot_id: "R-01".into(),
@@ -80,7 +52,7 @@ fn deterministic_run(seed: u64) -> String {
             },
             _ => ProbeEvent::WorldStateChanged {
                 envelope: EventEnvelope::new(SimTime::from_ms(t), "world"),
-                changes: serde_json::json!({"rng_val": rng.next_f64()}),
+                changes: serde_json::json!({"rng_val": rng.next_u32_below(1000)}),
             },
         };
         log.append(event).unwrap();
@@ -193,7 +165,7 @@ fn rng_fork_determinism_across_runs() {
 
 #[test]
 fn world_pack_hash_deterministic() {
-    let pack1 = test_world_pack();
-    let pack2 = test_world_pack();
+    let pack1 = sample_world_pack();
+    let pack2 = sample_world_pack();
     assert_eq!(pack1.compute_hash(), pack2.compute_hash());
 }

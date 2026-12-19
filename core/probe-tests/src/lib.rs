@@ -10,6 +10,9 @@
 static ALLOC_GUARD: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
 
 #[cfg(test)]
+mod fixtures;
+
+#[cfg(test)]
 mod world_pipeline;
 
 #[cfg(test)]

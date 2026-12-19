@@ -17,7 +17,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::entity::{ContactOffset, PortDirection};
+use crate::entity::{ContactOffset, PortDirection, enabled_by_default, is_false};
 
 /// How a [`CellArray`]'s cells are addressed.
 ///
@@ -95,15 +95,6 @@ pub struct Cell {
     /// See ADR-086.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub payload_ids: Vec<uuid::Uuid>,
-}
-
-const fn enabled_by_default() -> bool {
-    true
-}
-
-#[allow(clippy::trivially_copy_pass_by_ref)]
-fn is_false(b: &bool) -> bool {
-    !*b
 }
 
 /// Why a [`CellArray`] was rejected.
