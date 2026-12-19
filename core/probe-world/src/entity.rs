@@ -437,7 +437,7 @@ impl<'de> Deserialize<'de> for RetiredDirection {
 #[derive(Deserialize)]
 struct RouteLinkEntry {
     #[serde(default)]
-    #[allow(dead_code)]
+    #[allow(dead_code, reason = "read only so that its presence is refused")]
     direction: Option<RetiredDirection>,
     #[serde(flatten)]
     link: RouteLink,

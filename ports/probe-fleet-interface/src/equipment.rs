@@ -259,7 +259,7 @@ mod tests {
     use crate::types::TaskSpec;
     use uuid::Uuid;
 
-    /// The new fields survive a round trip.
+    /// The equipment fields survive a round trip.
     #[test]
     fn the_equipment_fields_survive_a_round_trip() {
         let id = Uuid::nil();

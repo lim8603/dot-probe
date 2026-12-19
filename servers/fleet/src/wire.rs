@@ -1908,8 +1908,10 @@ pub enum BootPhase {
     /// One of a redundant pair waiting for the active lease: no robot, order or
     /// solution is served — only this status answers.
     Standby,
-    /// A standby too old to read the ledger: it will not take the lease, so
-    /// the pair has no working standby (ADR-077 Amendment 1).
+    /// A standby whose build and the ledger's schema do not match, either way:
+    /// the build is too old to read the ledger, or the ledger is too old for
+    /// the build to take the lease. It will not take the lease, so the pair
+    /// has no working standby (ADR-077 Amendment 1).
     StandbyIncompatible,
     /// A standby that will not take the lease on its own: the other fleet is
     /// silent and last called this host's database behind, or the witness
