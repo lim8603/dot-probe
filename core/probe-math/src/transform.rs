@@ -103,7 +103,9 @@ impl Quaternion {
             let pitch = std::f64::consts::FRAC_PI_2.copysign(sinp);
             let combined = 2.0 * float::atan2(self.x, self.w);
             let yaw = if sinp > 0.0 { -combined } else { combined };
-            return (0.0, pitch, yaw);
+            // Twice an angle in (-π, π] spans (-2π, 2π]; fold it back so `q` and
+            // `-q` give the same yaw, in the regular branch's range.
+            return (0.0, pitch, crate::normalize_angle(yaw));
         }
 
         // Roll (X)
@@ -289,9 +291,27 @@ impl Transform3D {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
+    use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 
     const TOL: f64 = 1e-10;
+
+    #[test]
+    fn gimbal_lock_yaw_stays_in_range_for_either_sign_of_the_quaternion() {
+        for pitch in [FRAC_PI_2, -FRAC_PI_2] {
+            for yaw in [-3.0, -1.2, 0.0, 2.5, 3.1] {
+                let q = Quaternion::from_euler(0.0, pitch, yaw);
+                let negated = Quaternion::new(-q.w, -q.x, -q.y, -q.z);
+                let (_, _, a) = q.to_euler();
+                let (_, _, b) = negated.to_euler();
+                assert!((-PI..=PI).contains(&a), "pitch {pitch} yaw {yaw}: {a}");
+                assert!(
+                    (-PI..=PI).contains(&b),
+                    "pitch {pitch} yaw {yaw}: -q gives {b}"
+                );
+                assert!((a - b).abs() < 1e-12, "pitch {pitch} yaw {yaw}: {a} vs {b}");
+            }
+        }
+    }
 
     // ── Quaternion tests ─────────────────────────────────────────
 

@@ -7,8 +7,8 @@
 //! seconds a tick on a site of a few thousand nodes and a few hundred robots.
 //!
 //! It finds the node [`RouteGraph::nearest_node`] finds, always: the same
-//! distance ([`Pose::distance_to`]), and of nodes at one distance the first in
-//! the graph's own order, which this takes when it is built. The graph must not
+//! distance ([`Pose::distance_to`]), and of nodes at one distance the one with
+//! the smallest id, as it orders them by id when it is built. The graph must not
 //! change after: it is built with the graph it reads and kept beside it. A
 //! point outside the nodes' bounds, or one that is not finite, is answered by
 //! reading every node, as such a point is rare and the grid's bounds say
@@ -16,11 +16,10 @@
 
 use probe_world::{Pose, RouteGraph};
 
-/// The grid: each cell lists the nodes in it by their place in the graph's
-/// order.
+/// The grid: each cell lists the nodes in it by their place in id order.
 #[derive(Debug, Clone, Default)]
 pub struct NodeGrid {
-    /// Each node's id and position, in the graph's order.
+    /// Each node's id and position, by id.
     nodes: Vec<(String, Pose)>,
     /// The lower corner of the nodes' bounds, m.
     origin: (f64, f64),
@@ -36,13 +35,14 @@ pub struct NodeGrid {
 }
 
 impl NodeGrid {
-    /// The grid over `graph`'s nodes, in the order it holds them now.
+    /// The grid over `graph`'s nodes.
     #[must_use]
     pub fn of(graph: &RouteGraph) -> Self {
-        let nodes: Vec<(String, Pose)> = graph
+        let mut nodes: Vec<(String, Pose)> = graph
             .nodes()
             .map(|n| (n.id.clone(), n.position.clone()))
             .collect();
+        nodes.sort_by(|a, b| a.0.cmp(&b.0));
         let finite = nodes
             .iter()
             .all(|(_, p)| p.x.is_finite() && p.y.is_finite());
@@ -136,7 +136,7 @@ impl NodeGrid {
     }
 
     /// `best`, or node `i` at `distance` if it is nearer, or as near and
-    /// earlier in the graph's order: the node a scan in that order keeps.
+    /// earlier by id: the node [`RouteGraph::nearest_node`] keeps.
     fn nearer(best: Option<(f64, usize)>, distance: f64, i: usize) -> (f64, usize) {
         match best {
             Some((d, j)) if d.total_cmp(&distance).then(j.cmp(&i)).is_le() => (d, j),
