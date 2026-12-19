@@ -512,23 +512,20 @@ impl Ledger {
         Ok(ids.iter().filter_map(|id| id.parse().ok()).collect())
     }
 
-    /// Whether this build can read the ledger. One from before the `compat`
-    /// table is read as readable.
+    /// Whether this build can read the ledger.
     ///
     /// # Errors
     ///
     /// Any database error.
     pub async fn compat(&self) -> Result<Compat, sqlx::Error> {
-        let needs: Option<i64> = sqlx::query_scalar(
-            "SELECT CASE WHEN to_regclass('ledger.compat') IS NULL THEN NULL \
-                    ELSE (SELECT min_reader FROM ledger.compat WHERE id = 1) END",
-        )
-        .fetch_one(&self.pool)
-        .await?;
+        let needs: i64 = sqlx::query_scalar("SELECT min_reader FROM ledger.compat WHERE id = 1")
+            .fetch_one(&self.pool)
+            .await?;
         let reads = reads_up_to();
-        Ok(match needs {
-            Some(needs) if needs > reads => Compat::TooOld { needs, reads },
-            _ => Compat::Readable,
+        Ok(if needs > reads {
+            Compat::TooOld { needs, reads }
+        } else {
+            Compat::Readable
         })
     }
 
