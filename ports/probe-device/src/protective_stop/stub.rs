@@ -6,7 +6,7 @@ use crate::device_info::DeviceInfo;
 use crate::types::{SensorHealth, SensorStatus};
 
 use super::port::ProtectiveStopPort;
-use super::types::{ProtectiveStopCapability, SafetyZone, SelfTest};
+use super::types::{ProtectiveStopCapability, SafetyZone};
 
 // ── StubProtectiveStop ─────────────────────────────────────
 
@@ -44,11 +44,7 @@ pub struct StubProtectiveStop {
     e_stop_active: bool,
     violated_zones: HashSet<SafetyZone>,
     warning_fields: Option<u16>,
-    selected_set: Option<u8>,
     active_set: Option<u8>,
-    confirms_sets: bool,
-    speed_tripped: bool,
-    self_test: SelfTest,
 }
 
 impl StubProtectiveStop {
@@ -69,11 +65,7 @@ impl StubProtectiveStop {
             e_stop_active: false,
             violated_zones: HashSet::new(),
             warning_fields: None,
-            selected_set: None,
             active_set: None,
-            confirms_sets: true,
-            speed_tripped: false,
-            self_test: SelfTest::NotReported,
         }
     }
 
@@ -147,14 +139,6 @@ impl ProtectiveStopPort for StubProtectiveStop {
         self.active_set
     }
 
-    fn speed_monitor_tripped(&self) -> bool {
-        self.speed_tripped
-    }
-
-    fn self_test(&self) -> SelfTest {
-        self.self_test
-    }
-
     fn select_field_set(&mut self, set: u8) {
         if !self
             .capabilities
@@ -162,9 +146,6 @@ impl ProtectiveStopPort for StubProtectiveStop {
         {
             return;
         }
-        self.selected_set = Some(set);
-        if self.confirms_sets {
-            self.active_set = Some(set);
-        }
+        self.active_set = Some(set);
     }
 }

@@ -604,8 +604,10 @@ fn the_state_frame_says_what_the_robot_is_doing_and_which_alarms_keep_work_away(
 
 /// The robot and the fleet each own their mode and run words, and the link carries
 /// them over the wire; a word that drifted on the way would report a real robot
-/// wrongly and silently. So every word the robot can hold reaches the fleet as the
-/// same word, and the fleet's verdict on giving it work is the robot's own.
+/// wrongly and silently. So each word listed here, every mode and run word the robot
+/// has, reaches the fleet as the same word, and the fleet's verdict on giving it work
+/// is the robot's own. The robot's enums are non-exhaustive outside their crate, so a
+/// word added there is not caught here: add it to these lists with it.
 #[test]
 fn every_mode_and_run_word_reaches_the_fleet_as_the_same_word() {
     use probe_fleet_interface::state as fleet;
