@@ -72,6 +72,17 @@
 - 측정 · 드릴 창 동안은 `.rs` 를 쓰지 않는다(진입점 규칙) — 조각은 창 밖에서.
 - 조각 크기가 세션 하나를 넘으면 쪼개고 번호를 다시 매긴다(위생 H11).
 
+## 3A. S4 계획 (#578 · 다음 세션 착수 · 문서만)
+
+- **목표** — 공개 전 최소선(TASK-256 §5B)의 계약 몫을 한 묶음으로: 관제 ↔ 로봇 계약 판을 **사다리 없는 한 판**으로 접는다. 원칙 = 공개 전까지는 판을 올릴 때 사다리(기능별 상수 · 관제 관문)를 쌓지 않고 `ACCEPTED_CONTRACTS` = 최신 하나(출시된 로봇 없음 · Pulse #576 확인 = 출시 바닥 뒤 모든 로봇 · robot-sim 이 7). 다른 판 거절은 남긴다(§4 조용한 오류 막기).
+- **① 계약 판 접기(C-D2 · F14)** — `ports/probe-fleet-interface/src/handover.rs` 의 `DOORS_CONTRACT` – `SPEED_CAP_CONTRACT` 다섯을 지우고 `CONTRACT_VERSION` 하나 · `ACCEPTED_CONTRACTS` = 그 하나. 관제 관문 지움 = `readiness.rs` 판 검사 · `traffic.rs` `drives_by_release` · `speed_cap.rs` 판 검사 · `alarms.rs` 판 갈래(약 105 참조 · 20 파일 · 대부분 시험). 로봇 `servers/robot/src/fleet_link.rs` = 상수 이름만(Pulse).
+- **② 조건 = conduit 대역 로봇(`plugins/adapters/interfaces/probe-fleet-interface-conduit/src/lib.rs` · 모델 `conduit-stand-in` · 지금 판 2)이 최신 판을 알리고 그 판의 모든 것을 받는다** — 지금 `Release` · `SpeedCap` 끼어들기를 「not taken by this robot」으로 거절(`:1286-1287`) → 경로를 달리지 않으므로 받고 응답만(속도 상한은 상태에 되비춤) · 문 있는 배차에서 관제가 문 보고를 기다려 멈추지 않는지 · 재합류 · 링크 보고(판 6) 칸이 비어도 관제가 「보고 없음」으로 바르게 읽는지. 빨간 시험 먼저(대역 로봇이 판 7 을 알렸을 때 관제 통합 시험이 무엇이 깨지는지부터 센다). 대역 로봇을 쓰는 곳 = 관제 통합 시험(demo_world · held_missions · witness · `wait_bench`) · 드릴 `fleet_bench_scene.py` · `seed_reference.py`.
+- **③ 같은 한 판에 넣을 계약 칸(공개 전 · 계약 모양)** — TASK-261(로봇 상태에 남은 허가 노드 · `TASK-261.md:25-26`) · TASK-134 T7(거리 기준 해제) · TASK-144(`Pose.z` · `map_id`). 모양만 넣고 동작은 각 Task. 칸마다 「옛 쪽이 모르면」이 아니라 「모든 쪽이 같은 판」이므로 칸의 뜻 · 기본값만 정한다. 이 셋의 설계가 S4 안에 끝나지 않으면 ①② 를 먼저 merge 하고 판을 한 번 더 올린다(공개 전이므로 사다리 없이).
+- **④ A8 토큰 검사기** — 공용 `Claims` 에 `iat`(있으면 정수)를 넣어 시뮬 둘을 관제와 같은 엄격함으로 → 한 곳(`core/probe-auth` 또는 관제와 시뮬이 함께 쓰는 자리)으로. 거절 쪽으로만 바뀐다(교차 검토 E).
+- **⑤ 곁가지** — `RobotTaskEvent::progress()` 소비 0(묶음 D 보고) · 지울지 판정.
+- **검증(Master #578 · 묶음 끝에 한 번)** — 조각마다 닿은 크레이트 clippy · 단위 시험만 · 끝에 Windows 서버 게이트 + WSL 전체 한 번 · 대역 로봇을 쓰는 드릴(`fleet_bench_scene`)은 같은 창에 한 번.
+- **위임 권고** — ①② = 관제 · conduit 묶음 하나(Sonnet · 판정 경로가 겹쳐 나누지 않음) · 교차 검토 = Fable(안전: 문 · 해제 창 · 속도 상한) · ③ 계약 모양 = Forge 설계 → Sage 리뷰 · ④ = Sonnet · 로봇 쪽 상수 이름 = Pulse.
+
 ## 4. 확인
 
 - 조각마다 동작 불변: 지운 것은 소비처 0 을 grep 이 아니라 컴파일 · 시험으로 확인(`cargo check --workspace --all-targets`) · wasm 커널 크레이트(`probe-world` · `probe-math` · `probe-event`)를 고치면 `gen:wasm` 을 같은 커밋에(훅이 막는다).
