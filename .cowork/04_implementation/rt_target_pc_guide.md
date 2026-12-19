@@ -371,6 +371,8 @@ ssh -t rtpc "sudo bash ~/src/dot-probe/deploy/rt-target/trace-latency.sh ~/src/d
 
 `probe-runtime` 은 실시간 스레드의 CPU 기본값을 커널 격리 CPU(`isolcpus`)에서 가져온다(TASK-195 P2).
 
+**현장 로봇의 모델은 `[realtime] mode = "required"` 를 쓴다** — 실시간 커널이 아니거나 설정이 하나라도 거부되면 시작하지 않는다. 기본값 `auto` 는 개발 · 시뮬레이션용이라 실시간 없이 경고 한 줄로 돈다. 로봇 설치 점검 `CERTIFY_MODEL=<설치 모델> certify.sh <out> --quick` 은 `required` 가 아닌 모델을 측정 전에 거절한다.
+
 ### 6-3. 격리 적용 ✅
 
 스크립트 = [`deploy/rt-target/setup-2-isolate.sh`](../../deploy/rt-target/setup-2-isolate.sh). `rt-cpus.py` 의 답으로 부트 인자를 만들어 `/etc/default/grub.d/90-probe-realtime.cfg` 에 둔다(배포판의 `/etc/default/grub` 는 건드리지 않는다) → `update-grub`.
