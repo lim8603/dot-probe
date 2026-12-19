@@ -171,6 +171,7 @@ impl Bot {
                 floor: 0,
                 doors: Vec::new(),
                 short_since: None,
+                route_hash: String::new(),
             },
         );
         self.drive = Some(Drive {
@@ -264,7 +265,9 @@ impl Bot {
                 let mut robot = handed_over(input(self.id, x, y, false), self.contract(), &[]);
                 robot.route_next = Some(drive.at + 1);
                 robot.reported_executing = Some(drive.task);
-                robot.released_until = Some(drive.released);
+                robot.release = Some(ReleaseHeld::dispatched(
+                    u32::try_from(drive.released).unwrap_or(u32::MAX),
+                ));
                 robot
             }
         };
@@ -774,6 +777,7 @@ impl Scene {
                     floor: 0,
                     doors: Vec::new(),
                     short_since: None,
+                    route_hash: String::new(),
                 },
             );
             bot.drive = Some(Drive {
@@ -1794,6 +1798,7 @@ fn a_wait_node_driven_past_is_no_robot_s_way_ahead() {
                     floor: 0,
                     doors: Vec::new(),
                     short_since: None,
+                    route_hash: String::new(),
                 },
             );
             let mut report = handed_over(
@@ -1805,7 +1810,9 @@ fn a_wait_node_driven_past_is_no_robot_s_way_ahead() {
                 report.route_next = Some(*until + 1);
                 report.reported_executing = Some(task);
             }
-            report.released_until = Some(*until);
+            report.release = Some(ReleaseHeld::dispatched(
+                u32::try_from(*until).unwrap_or(u32::MAX),
+            ));
             inputs.push(report);
         }
         for (waiting, node, holder) in [(a, "B0", b), (b, "C0", c), (c, "A0", a)] {
@@ -2188,6 +2195,7 @@ fn aside_through_the_waiter() {
                 floor: 0,
                 doors: Vec::new(),
                 short_since: None,
+                route_hash: String::new(),
             },
         );
         core.node_waits.insert(
@@ -2315,6 +2323,7 @@ fn a_robot_driving_to_the_end_of_its_release_is_sent_round_once_it_stands_there(
             floor: 0,
             doors: Vec::new(),
             short_since: None,
+            route_hash: String::new(),
         },
     );
     let (mission, standing) = nav_mission_to("E2");
@@ -2332,7 +2341,7 @@ fn a_robot_driving_to_the_end_of_its_release_is_sent_round_once_it_stands_there(
     let at = |x: f64| {
         let mut robot = handed_over(input(round, x, 0.0, false), CONTRACT_VERSION, &[]);
         robot.route_next = Some(1);
-        robot.released_until = Some(1);
+        robot.release = Some(ReleaseHeld::dispatched(1));
         robot
     };
     let cancel = Interrupt::CancelTask { task_id: task };
@@ -2437,6 +2446,7 @@ fn back_out_of_a_dock() {
             floor: 0,
             doors: Vec::new(),
             short_since: None,
+            route_hash: String::new(),
         },
     );
     let by = ["P", "E", "G"].map(str::to_owned);
@@ -2583,6 +2593,7 @@ fn a_charge_at_its_target_ends_once_the_entry_node_is_free() {
             floor: 0,
             doors: Vec::new(),
             short_since: None,
+            route_hash: String::new(),
         },
     );
     let mut by = handed_over(

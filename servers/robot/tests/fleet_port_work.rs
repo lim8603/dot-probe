@@ -923,6 +923,8 @@ fn a_dock_handshake_waits_until_the_route_is_released_to_the_contact_node() {
             attempt: task.attempt,
             revision: 1,
             released_until: 1,
+            released_beyond_mm: 0,
+            route_hash: String::new(),
         })
         .unwrap();
     let picked = linked.done(pick);
@@ -1688,6 +1690,8 @@ fn a_door_is_passed_only_once_the_route_is_released_past_it() {
                 attempt: task.attempt,
                 revision,
                 released_until: until,
+                released_beyond_mm: 0,
+                route_hash: String::new(),
             })
             .unwrap();
     };

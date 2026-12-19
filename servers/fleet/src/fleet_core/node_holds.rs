@@ -478,6 +478,7 @@ impl WorldContext {
             floor,
             doors,
             short_since: None,
+            route_hash: String::new(),
         }
     }
 

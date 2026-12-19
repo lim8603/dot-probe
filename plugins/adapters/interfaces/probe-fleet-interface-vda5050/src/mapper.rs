@@ -121,10 +121,12 @@ fn host_extra_parameters(task: &TaskSpec) -> Vec<ActionParameter> {
 
 /// Convert a Probe [`Interrupt`] into [`Vda5050InstantActions`].
 ///
-/// Returns `None` for a speed cap, which the caller refuses rather than sends.
-/// VDA5050 caps a vehicle by the `maximumSpeed` of the edges an order update
-/// releases, not by an instant action; paused in its place, the vehicle would
-/// stand while the fleet takes it to be driving. See ADR-103.
+/// Returns `None` for a speed cap, a release and a question about the route,
+/// which the caller refuses rather than sends. VDA5050 caps a vehicle by the
+/// `maximumSpeed` of the edges an order update releases, and releases the nodes
+/// and edges of its order itself, not by instant actions; paused in their place,
+/// the vehicle would stand while the fleet takes it to be driving. See ADR-103
+/// and ADR-113.
 #[must_use]
 pub fn interrupt_to_instant_actions(
     interrupt: &Interrupt,
@@ -136,7 +138,9 @@ pub fn interrupt_to_instant_actions(
     let nonce = Uuid::new_v4().simple().to_string();
     let nonce = &nonce[..8];
     let (action_type, action_id) = match interrupt {
-        Interrupt::SpeedCap { .. } => return None,
+        Interrupt::SpeedCap { .. } | Interrupt::Release { .. } | Interrupt::SayRoute => {
+            return None;
+        }
         Interrupt::CancelTask { task_id } => (
             "cancelOrder",
             format!("IA-cancel-{}-{nonce}", &task_id.to_string()[..8]),
@@ -287,7 +291,18 @@ pub fn state_to_robot_state_updated(state: &Vda5050State, robot_id: Uuid) -> Rob
         // route, so `lastNodeSequenceId` counts nothing the fleet's route does:
         // the fleet reads such a robot's way from its position.
         route_next: None,
-        released_until: None,
+        release: None,
+        // VDA5050 states none of these: the order the mapper sends names no route
+        // of the fleet's, `distanceSinceLastNode` counts from a node of its own
+        // order, and `agvPosition` has no height.
+        route_offset_mm: None,
+        held_route: None,
+        map_id: state
+            .agv_position
+            .as_ref()
+            .and_then(|p| p.map_id.clone())
+            .filter(|map| !map.is_empty()),
+        z: None,
         speed_cap: None,
         // No graded alarm list from VDA5050 (ADR-054 D4): the protocol carries only
         // two error levels (WARNING/FATAL) and no recovery kind, so it cannot express
@@ -531,6 +546,52 @@ mod tests {
             };
             assert!(interrupt_to_instant_actions(&cap, sample_header()).is_none());
         }
+    }
+
+    /// A release or a question about the route is not an instant action either:
+    /// the wildcard that pauses a vehicle for an interrupt this mapper does not
+    /// know must not take them.
+    #[test]
+    fn a_release_and_a_question_about_the_route_are_refused_rather_than_paused() {
+        let release = Interrupt::Release {
+            task_id: Uuid::new_v4(),
+            attempt: 1,
+            revision: 1,
+            released_until: 2,
+            released_beyond_mm: 0,
+            route_hash: "4277c6d141ae8379".to_owned(),
+        };
+        assert!(interrupt_to_instant_actions(&release, sample_header()).is_none());
+        assert!(interrupt_to_instant_actions(&Interrupt::SayRoute, sample_header()).is_none());
+    }
+
+    /// The map the vehicle names in its position is the map of the state; none,
+    /// or an empty name, is no map said.
+    #[test]
+    fn the_map_of_the_position_reaches_the_state() {
+        let mut state = sample_state();
+        state.agv_position = Some(AgvPosition {
+            x: 1.0,
+            y: 2.0,
+            theta: 0.0,
+            map_id: Some("floor-1".into()),
+            localized: true,
+        });
+        let said = state_to_robot_state_updated(&state, Uuid::new_v4());
+        assert_eq!(said.map_id.as_deref(), Some("floor-1"));
+        assert_eq!(said.z, None);
+        if let Some(position) = state.agv_position.as_mut() {
+            position.map_id = Some(String::new());
+        }
+        assert_eq!(
+            state_to_robot_state_updated(&state, Uuid::new_v4()).map_id,
+            None
+        );
+        state.agv_position = None;
+        assert_eq!(
+            state_to_robot_state_updated(&state, Uuid::new_v4()).map_id,
+            None
+        );
     }
 
     #[test]

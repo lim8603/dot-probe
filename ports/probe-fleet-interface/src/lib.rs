@@ -34,14 +34,16 @@ pub use handover::{
     CHARGE_STOPPED, CONTRACT_VERSION, DeviationLimits, DriveSettings, EMERGENCY_STOP, FAULT,
     HANDSHAKE, HandoverReport, INITIALIZING, InitCurrent, InitRobot, Kinematics, LAYOUT_MISMATCH,
     LayoutRef, LayoutSlot, NO_HANDOVER, NOT_AUTOMATIC, PATH_DROPPED, PATH_FAILED, PATH_REFUSED,
-    REJOIN_MAX_OFF_AXIS_RAD, REJOIN_NEEDS_TURN, REJOIN_OUT_OF_REACH, REJOIN_REACH_M, ReclaimAction,
-    ReclaimVerdict, RobotAnnounce, RobotSettings, SyncOrder, SyncRobot, SyncScope, alarm_refusal,
+    REJOIN_MAX_OFF_AXIS_RAD, REJOIN_NEEDS_TURN, REJOIN_OUT_OF_REACH, REJOIN_REACH_M, ROUTE_DIFFERS,
+    ReclaimAction, ReclaimVerdict, RobotAnnounce, RobotSettings, SyncOrder, SyncRobot, SyncScope,
+    alarm_refusal, route_hash,
 };
 pub use link_report::{LinkMedium, LinkSample};
 pub use self_check::{CheckItem, CheckOccasion, CheckStep, CheckStepState, SelfCheck};
 pub use state::{
-    AlarmCategory, AlarmGrade, AlarmRecovery, EmergencyStopRelease, ReportedAlarm, RobotFaultState,
-    RobotModeState, RobotRunState, RobotStateUpdated, RobotTaskEvent, SpeedCapHeld,
+    AlarmCategory, AlarmGrade, AlarmRecovery, EmergencyStopRelease, HeldRoute, HeldRouteReport,
+    ReleaseHeld, ReportedAlarm, RobotFaultState, RobotModeState, RobotRunState, RobotStateUpdated,
+    RobotTaskEvent, SpeedCapHeld,
 };
 pub use system_reset::{SystemResetRefusal, SystemResetRefusalReason};
 pub use types::{

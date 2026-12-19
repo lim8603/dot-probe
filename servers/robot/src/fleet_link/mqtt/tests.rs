@@ -54,6 +54,23 @@ fn a_frame_is_new_when_what_the_robot_does_changes_not_where_it_stands() {
         ..base.clone()
     };
     assert!(!changed(&base, &moved), "the heartbeat carries those");
+    // Where it stands on its link and how high are continuous as the pose is.
+    let along = pb::RobotState {
+        route_offset_mm: Some(1_250),
+        z: Some(3.5),
+        ..base.clone()
+    };
+    assert!(!changed(&base, &along), "the pose's own rhythm");
+    // The release it holds is what it does, so a new one goes out at once.
+    let released = pb::RobotState {
+        release: Some(pb::ReleaseHeld {
+            revision: 1,
+            until: 2,
+            beyond_mm: 0,
+        }),
+        ..base.clone()
+    };
+    assert!(changed(&base, &released));
     let limited = |value: f64, kind: pb::LimitSourceKind| pb::RobotState {
         drive_limits: Some(pb::DriveLimitsReport {
             speed_mps: Some(pb::AxisLimit {

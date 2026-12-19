@@ -162,9 +162,7 @@ fn robot_input(session: &RobotSession, task_events: Vec<RobotTaskEvent>) -> Robo
         reported_executing: snapshot.reported_executing,
         route_next: snapshot.route_next.and_then(|n| usize::try_from(n).ok()),
         drive: DriveNow::of(snapshot.velocity, snapshot.drive_limits.as_ref()),
-        released_until: snapshot
-            .released_until
-            .and_then(|n| usize::try_from(n).ok()),
+        release: snapshot.release,
         speed_cap: snapshot.speed_cap,
         theta: snapshot.theta,
         run_state: snapshot.run_state,

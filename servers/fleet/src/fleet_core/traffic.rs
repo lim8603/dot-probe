@@ -701,7 +701,7 @@ impl FleetCore {
             // knows; it says how many, so all it could reach within as many are
             // held for it.
             if self.drives_unheld_release(input)
-                && let (Some(next), Some(until)) = (input.route_next, input.released_until)
+                && let (Some(next), Some(until)) = (input.route_next, input.released_until())
                 && until >= next
             {
                 let reach = world.on_link_m();
@@ -957,12 +957,7 @@ impl FleetCore {
         release.short_since = None;
         Some(InterruptIntent {
             robot_id: step.robot,
-            interrupt: Interrupt::Release {
-                task_id: release.task,
-                attempt: release.attempt,
-                revision: release.revision,
-                released_until: u32::try_from(end).unwrap_or(u32::MAX),
-            },
+            interrupt: release.interrupt(),
         })
     }
 
@@ -988,7 +983,9 @@ impl FleetCore {
             let short = !input.silent
                 && release.revision > 0
                 && input.reported_executing == Some(release.task)
-                && input.released_until.is_none_or(|held| held < release.until);
+                && input.release.is_none_or(|held| {
+                    held.reach() < (u32::try_from(release.until).unwrap_or(u32::MAX), 0)
+                });
             if !short || just_sent {
                 release.short_since = None;
                 continue;
@@ -1000,12 +997,7 @@ impl FleetCore {
                     tracing::warn!(robot = %input.robot_id, until = release.until, "a robot holds less of its route than released: sent again");
                     again.push(InterruptIntent {
                         robot_id: input.robot_id,
-                        interrupt: Interrupt::Release {
-                            task_id: release.task,
-                            attempt: release.attempt,
-                            revision: release.revision,
-                            released_until: u32::try_from(release.until).unwrap_or(u32::MAX),
-                        },
+                        interrupt: release.interrupt(),
                     });
                 }
                 Some(_) => {}
@@ -1017,11 +1009,12 @@ impl FleetCore {
     /// Takes up, for a robot that drives by releases and has a route but no
     /// release the fleet knows of, as after a fleet restart, what the robot
     /// says it holds of that route's task: a release is never taken back, so
-    /// that much is the robot's. Numbering goes on from the index held, which
-    /// no earlier release number can exceed: each one moved the index on. An
-    /// index past the route's last node, read off a longer route than the one
-    /// taken back, is taken as the whole route: the fleet may hold more of
-    /// its nodes for the robot than it drives, never less.
+    /// that much is the robot's. Numbering goes on from the number the robot
+    /// says it holds, which it echoes with the release it took. An index past
+    /// the route's last node, read off a longer route than the one taken back,
+    /// is taken as the whole route: the fleet may hold more of its nodes for
+    /// the robot than it drives, never less. The release carries no route name
+    /// here: the fleet holds no dispatch to name it from. See ADR-113.
     fn recover_releases(&mut self, inputs: &[RobotInput]) {
         for input in inputs {
             if self.releases.contains_key(&input.robot_id) || !drives_by_release(input) {
@@ -1036,11 +1029,12 @@ impl FleetCore {
                 continue;
             };
             let Some(held) = input
-                .released_until
+                .release
                 .filter(|_| input.reported_executing == Some(task))
             else {
                 continue;
             };
+            let held_until = usize::try_from(held.until).unwrap_or(usize::MAX);
             // A move of the fleet's own goes out as a first attempt
             // (`TaskSpec`'s own 0); work of a mission carries its task's.
             let attempt = match self.find_task(task) {
@@ -1055,17 +1049,18 @@ impl FleetCore {
             let last = self
                 .routes
                 .get(&input.robot_id)
-                .map_or(held, |route| route.len().saturating_sub(1));
+                .map_or(held_until, |route| route.len().saturating_sub(1));
             self.releases.insert(
                 input.robot_id,
                 RouteRelease {
                     task,
                     attempt,
-                    until: held.min(last),
-                    revision: u32::try_from(held).unwrap_or(u32::MAX),
+                    until: held_until.min(last),
+                    revision: held.revision,
                     floor: 0,
                     doors,
                     short_since: None,
+                    route_hash: String::new(),
                 },
             );
         }
@@ -1234,7 +1229,7 @@ impl FleetCore {
                 self.task_robot.get(&task) == Some(&robot) || self.is_own_task(robot, task)
             })
             && drives_by_release(input)
-            && input.released_until.is_some()
+            && input.release.is_some()
     }
 
     /// Whether `input`'s robot drives restored work on a release with no route
@@ -1259,7 +1254,7 @@ impl FleetCore {
     pub(super) fn may_turn_here(&self, input: &RobotInput) -> bool {
         let at_release_end = input
             .route_next
-            .zip(input.released_until)
+            .zip(input.released_until())
             .is_some_and(|(next, until)| next > until);
         stands_still(input)
             && (at_release_end

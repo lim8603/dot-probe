@@ -11,7 +11,7 @@ use super::{
     ROBOT_PIO_MISSING_CODE, ROUTE_UNAVAILABLE_CODE, Reach, Refusal, RobotInput, RobotView,
     SOFTWARE_UPDATE, StepKind, TaskBinding, TaskId, TaskSpec, TaskState, TaskView,
     TransferDirection, Unworkable, UpdateReadySignal, UpdateWatch, Uuid, WorldContext,
-    alarm_params, drives_by_release, joins_links,
+    alarm_params, drives_by_release, joins_links, route_hash,
 };
 
 /// What planning a task's route came to (see
@@ -898,6 +898,16 @@ impl FleetCore {
         }
         // A robot refuses a route without the layout it was planned on. See ADR-087.
         spec.layout = self.layout_ref();
+        // Every release of this route names it, so the robot can tell it is for the
+        // route it holds. See ADR-113.
+        if let Some(release) = self.releases.get_mut(&robot_id) {
+            release.route_hash = route_hash(
+                spec.layout.as_ref(),
+                spec.starts_on_link,
+                spec.rejoin,
+                &spec.route,
+            );
+        }
         spec.parameters
             .insert("route".to_string(), serde_json::json!(waypoints));
         spec.parameters

@@ -162,6 +162,8 @@ body = {{ length_m = 1.45, width_m = 0.99 }}
                 attempt: 0,
                 revision,
                 released_until,
+                released_beyond_mm: 0,
+                route_hash: String::new(),
             })
             .unwrap();
     };

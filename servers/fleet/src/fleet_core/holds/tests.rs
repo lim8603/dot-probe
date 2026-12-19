@@ -20,6 +20,7 @@ use super::super::{
     UNREADABLE_ORDERS_CODE, UTC_OFFSET_MISMATCH_CODE, Uuid, order_alarm,
 };
 use super::super::{InterruptIntent, RouteGraph};
+use probe_fleet_interface::ReleaseHeld;
 use probe_fleet_interface::RobotTaskEvent;
 use probe_fleet_interface::capability;
 use probe_host_interface::{HostEndReason, HostPayloadLocation, HostSystem};
@@ -1577,7 +1578,7 @@ fn a_move_driven_with_no_route_held_is_sent_again() {
         reported_task: Some(task),
         reported_executing: Some(task),
         route_next: Some(1),
-        released_until: Some(1),
+        release: Some(ReleaseHeld::dispatched(1)),
         ..handed_over(full_fidelity(robot, 0.0), CONTRACT_VERSION, &[])
     };
     let first = tick(&mut core, std::slice::from_ref(&driving)).dispatches;
@@ -1612,7 +1613,7 @@ fn a_move_driven_with_no_route_held_is_sent_again() {
         reported_task: None,
         reported_executing: None,
         route_next: None,
-        released_until: None,
+        release: None,
         ..driving
     };
     let sent = tick(&mut core, std::slice::from_ref(&let_go)).dispatches;
@@ -1694,7 +1695,7 @@ fn a_robot_driving_by_releases_held_for_want_of_a_route_is_let_go() {
     let mut found = handed_over(driving(robot, x_of(&route[0]), task), CONTRACT_VERSION, &[]);
     found.paused = true;
     found.route_next = Some(1);
-    found.released_until = Some(0);
+    found.release = Some(ReleaseHeld::dispatched(0));
     found.reported_executing = Some(task);
 
     let called_off = core.begin_tick(std::slice::from_ref(&found));
@@ -1719,7 +1720,7 @@ fn a_robot_driving_by_releases_held_for_want_of_a_route_is_let_go() {
         reported_task: None,
         reported_executing: None,
         route_next: None,
-        released_until: None,
+        release: None,
         ..found.clone()
     };
     let mut resumes = 0;
@@ -1729,7 +1730,7 @@ fn a_robot_driving_by_releases_held_for_want_of_a_route_is_let_go() {
             reported_task: None,
             reported_executing: None,
             route_next: None,
-            released_until: None,
+            release: None,
             ..found
         },
     ] {
@@ -1760,7 +1761,7 @@ fn a_robot_driving_by_releases_still_held_after_its_resume_is_resumed_again() {
     let mut still = handed_over(driving(robot, x_of(&route[0]), task), CONTRACT_VERSION, &[]);
     still.paused = true;
     still.route_next = Some(1);
-    still.released_until = Some(0);
+    still.release = Some(ReleaseHeld::dispatched(0));
     still.reported_executing = Some(task);
     assert!(sent_to(
         &core.begin_tick(std::slice::from_ref(&still)),

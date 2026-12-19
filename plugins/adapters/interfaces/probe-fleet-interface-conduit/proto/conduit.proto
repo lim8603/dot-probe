@@ -26,7 +26,8 @@ package conduit;
 //   reply on interrupt_ack says whether the robot took the interrupt, not how
 //   it ended: a task the interrupt ends arrives on event, the hold on
 //   RobotState.paused.
-// - event (Robot -> Fleet): TaskFailed, a task that ended without completing.
+// - event (Robot -> Fleet): RobotEvent, one of TaskFailed, a task that ended
+//   without completing, or RouteReport, the answer to a SAY_ROUTE interrupt.
 //   Completion rides state (`completed_tasks`); an ending is an event, not
 //   state, so it is not re-announced on reconnect.
 // - announce (Robot -> Fleet, retained), init and sync (Fleet -> Robot): the
@@ -102,6 +103,11 @@ message DispatchRequest {
   // the node and turn off it. A robot refuses one it cannot drive without turning,
   // or from farther than the reach, as it takes it.
   bool rejoin = 17;
+  // How far past the node at `released_until` the robot may drive at first, along
+  // the link to the next route node, mm. 0 = it stops on the node. Not 0 only for a
+  // robot whose AnnouncedDrive says stops_on_links; a robot that does not stop
+  // between nodes refuses one (ADR-113).
+  uint32 released_beyond_mm = 18;
 }
 
 // A door on a task's route, resolved for the robot (ADR-102). The robot runs the
@@ -330,11 +336,10 @@ message RobotState {
   // frames does: an event, not state. Not a failure of the task, which goes on:
   // the fleet raises it against the door.
   repeated DoorLeftOpen doors_left_open = 27;
-  // How far along the executing task's route the robot holds a release: the index
-  // it may drive up to (ADR-103). The fleet reads it to know a release arrived and,
-  // after a restart, as what the robot holds. Absent on a robot that does not say,
-  // or with no route.
-  optional uint32 released_until = 28;
+  // Number 28 carried the release as a bare index; the release is the ReleaseHeld
+  // message now, field 35 (ADR-113).
+  reserved 28;
+  reserved "released_until";
   // How far past where its body front comes to rest, at most, the robot's
   // forward fields reach while it slows to stand on a node at the hardest it
   // slows carrying nothing, mm, rounded up. The fleet compares it with the
@@ -369,6 +374,93 @@ message RobotState {
   // a restart numbers its next cap on from it. Absent when the robot holds none
   // for its task, or on a robot that does not say. See ADR-103.
   SpeedCapHeld speed_cap = 34;
+  // The release the robot holds for its executing task: what its dispatch released
+  // or the last RELEASE it took (ADR-103). The fleet reads it to know a release
+  // arrived and, after a restart, as what the robot holds. Absent on a robot that
+  // does not say, or with no route.
+  ReleaseHeld release = 35;
+  // Where the robot stands on the link into `route_next`: the distance from the
+  // node before it, along the link as the layout draws it, mm. Absent while
+  // `route_next` is absent, 0 or the route's length, and on a robot that does not
+  // say. A continuous value like the pose, so it never makes a frame go out on its
+  // own (ADR-113).
+  optional uint32 route_offset_mm = 36;
+  // The route the robot holds for its executing task. Absent on a robot that does
+  // not say; present with no `route` inside when it says it holds none (ADR-113).
+  HeldRouteReport held_route = 37;
+  // The map the pose x, y and theta are in, by the name a layout carries
+  // (LayoutRef.map; VDA5050 agvPosition.mapId). Absent or empty on a robot that
+  // does not say (ADR-113).
+  optional string map_id = 38;
+  // The height in that map, m. Shown, never judged: the map names the floor. Absent
+  // on a robot that does not say (ADR-113).
+  optional double z = 39;
+}
+
+// The release a robot holds: the last RELEASE it took, or what its dispatch
+// released. Mirrors SpeedCapHeld (ADR-113).
+message ReleaseHeld {
+  // The number of that release within the try; 0 for what the dispatch released.
+  // The fleet reads it to know a release arrived and numbers its next one on from
+  // it after a restart. A robot does not drop a release for its revision.
+  uint32 revision = 1;
+  // The index in the dispatch's `route` of the last node released.
+  uint32 until = 2;
+  // How far past the node at `until` the robot holds the release, along the link
+  // to the next route node, mm. 0 = up to the node.
+  uint32 beyond_mm = 3;
+}
+
+// The route a robot says it holds. The message is there when the robot says it at
+// all; `route` absent inside it = the robot holds none (ADR-113).
+message HeldRouteReport {
+  HeldRoute route = 1;
+}
+
+// The route a robot holds, without its nodes: what the fleet recomputes `hash`
+// from, with the nodes of a RouteReport.
+message HeldRoute {
+  // The try of the task the route came with (DispatchRequest.attempt).
+  uint32 attempt = 1;
+  // The route's name: the first 16 hex digits (lowercase) of the SHA-256 of
+  //   1. the layout's hash (LayoutRef.hash) as UTF-8, behind its length in bytes
+  //      as a uint32 big-endian; length 0 when the route names no layout,
+  //   2. starts_on_link, one byte, 0x00 or 0x01,
+  //   3. rejoin, one byte, 0x00 or 0x01,
+  //   4. the number of route nodes, uint32 big-endian,
+  //   5. each node id as UTF-8, behind its length in bytes as a uint32 big-endian.
+  // Test vectors (layout.hash, starts_on_link, rejoin, route -> hash):
+  //   "00ff", false, false, [N1, N2, N3] -> 4277c6d141ae8379
+  //           (bytes 00000004 30306666 00 00 00000003 00000002 4e31 00000002 4e32
+  //            00000002 4e33)
+  //   none,   true,  false, [A, B]       -> ce6b404bb392c0d0
+  //   "00ff", false, true,  [N1]         -> c2d079569840bcbf
+  string hash = 2;
+  // The layout the route was planned on, as the dispatch carried it: not the one
+  // the robot has switched on. Absent for a dispatch that named none.
+  LayoutRef layout = 3;
+  bool starts_on_link = 4;  // DispatchRequest.starts_on_link
+  bool rejoin = 5;          // DispatchRequest.rejoin
+}
+
+// The robot's answer to SAY_ROUTE: the route it holds, with its nodes (ADR-113).
+message RouteReport {
+  // The task the route is held for; empty when the robot holds none.
+  string task_id = 1;
+  // Absent when the robot holds no route; then `nodes` is empty too.
+  HeldRoute route = 2;
+  // The route's node ids in order, as the dispatch carried them.
+  repeated string nodes = 3;
+}
+
+// What a robot publishes on the event topic, one per message.
+message RobotEvent {
+  oneof event {
+    TaskFailed task_failed = 1;
+    // An answer to SAY_ROUTE, once per question. Not retained, so a robot that
+    // reconnects does not repeat it.
+    RouteReport route_report = 2;
+  }
 }
 
 // A flow cap a robot holds: the SPEED_CAP it took last for its executing task.
@@ -651,6 +743,7 @@ message AnnouncedDrive {
   uint32 depart_mrad = 3;                   // how far off a link's axis it holds its heading
   bool follows_curves = 4;                  // drives a curved link along its curve; absent = no
   bool joins_links = 5;                     // starts a route on a link it stands on (starts_on_link); absent = no
+  bool stops_on_links = 6;                  // stands where a release ends between two nodes (released_beyond_mm); absent = no
 }
 
 // How a robot's wheels move it.
@@ -862,12 +955,21 @@ message InterruptRequest {
   // to. A robot drops one no further than it holds, so a lost or repeated release
   // does no harm: MQTT may drop or repeat one, and a release may overtake its own
   // dispatch there, since the two ride other topics. The fleet does not wait for
-  // the reply; it reads RobotState.released_until and sends the latest again while
-  // that is short of it.
+  // the reply; it reads RobotState.release and sends the latest again while that
+  // reaches less. "No further" is judged by (released_until, released_beyond_mm) in
+  // that order and never by `revision`: a fleet that numbers its releases from a
+  // stale reading must not have a farther one dropped (ADR-113).
   uint32 released_until = 6;
   // SPEED_CAP only: the speed the robot drives `task_id`'s route at most, mm/s.
   // 0 = stand on the path, slowing as it normally does. Absent = no cap.
   optional uint32 speed_cap_mmps = 7;
+  // RELEASE only: how far past the node at `released_until` the robot may drive,
+  // along the link to the next route node, mm. 0 = up to the node. Not 0 only for a
+  // robot whose AnnouncedDrive says stops_on_links.
+  uint32 released_beyond_mm = 8;
+  // RELEASE only: the route's name (HeldRoute.hash) of the route `released_until`
+  // counts in. A robot that holds another route for the task drops the release.
+  string route_hash = 9;
 }
 
 enum InterruptKind {
@@ -898,6 +1000,11 @@ enum InterruptKind {
   // RobotState.speed_cap and sends the latest again while that is older. Sent only
   // to a robot that announces contract 7 or later. See ADR-103.
   SPEED_CAP = 6;
+  // Answer with a RouteReport on the event topic: the route the robot holds for its
+  // executing task, with its nodes. Carries no task; the answer names it. Not
+  // waited for: the fleet asks again until the answer comes. Sent only to a robot
+  // whose state carries held_route (ADR-113).
+  SAY_ROUTE = 7;
 }
 
 message InterruptAck {

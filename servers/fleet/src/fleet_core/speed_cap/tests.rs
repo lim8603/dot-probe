@@ -1,3 +1,4 @@
+use probe_fleet_interface::ReleaseHeld;
 use probe_fleet_interface::{CONTRACT_VERSION, SpeedCapHeld};
 use probe_router_astar::AstarRouter;
 use probe_scheduler_greedy::GreedyScheduler;
@@ -109,13 +110,14 @@ fn driving(
             floor: 0,
             doors: Vec::new(),
             short_since: None,
+            route_hash: String::new(),
         },
     );
     RobotInput {
         reported_task: Some(task),
         reported_executing: Some(task),
         route_next: Some(next),
-        released_until: Some(until),
+        release: Some(ReleaseHeld::dispatched(u32::try_from(until).unwrap())),
         drive: DriveNow {
             speed,
             ..DriveNow::default()
@@ -505,7 +507,7 @@ fn with_the_speed_cap_off_a_tick_sends_what_it_did_without_one() {
 fn two_robots_facing_each_other_are_not_capped() {
     let (mut core, [a, b], mut inputs) = crossing_capped(-1.0);
     core.releases.get_mut(&a).unwrap().until = 1;
-    inputs[0].released_until = Some(1);
+    inputs[0].release = Some(ReleaseHeld::dispatched(1));
     inputs[0].position = (9.0, 0.0);
     inputs[0].drive.speed = 1.0;
     let d = core.begin_tick(&inputs);

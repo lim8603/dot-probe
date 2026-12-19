@@ -1014,7 +1014,7 @@ pub(super) fn sends_routeless_move_again(input: &RobotInput, task: Uuid) -> bool
     !input.silent
         && input.capabilities.has(capability::FULL_FIDELITY_STATE)
         && input.reported_executing == Some(task)
-        && input.released_until.is_some()
+        && input.release.is_some()
         && drives_by_release(input)
 }
 

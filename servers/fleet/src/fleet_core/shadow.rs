@@ -41,7 +41,7 @@ impl FleetCore {
                             self.releases
                                 .get(&robot)
                                 .map(|release| release.until)
-                                .or(input.released_until)
+                                .or(input.released_until())
                                 .unwrap_or(*next)
                         } else {
                             route.len().saturating_sub(1)

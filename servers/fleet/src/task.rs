@@ -222,6 +222,7 @@ impl Task {
         TaskSpec {
             doors: Vec::new(),
             released_until: None,
+            released_beyond_mm: 0,
             task_id: self.id.as_uuid(),
             task_type: self.task_type.clone(),
             target: self.target.as_deref().map(bind),

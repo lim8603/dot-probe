@@ -542,6 +542,7 @@ fn on_its_route(
                 floor: 0,
                 doors: Vec::new(),
                 short_since: None,
+                route_hash: String::new(),
             },
         );
     }
@@ -682,7 +683,10 @@ fn frame_inputs(
             if let RouteProgress::Next(next) = progress {
                 input.route_next = Some(next);
             }
-            input.released_until = core.releases.get(&id).map(|r| r.until);
+            input.release = core
+                .releases
+                .get(&id)
+                .map(|r| ReleaseHeld::dispatched(u32::try_from(r.until).unwrap_or(u32::MAX)));
             // Its word on how far it has got counts only for the task the route is for:
             // without it the robot is placed as if it did not say.
             let task = work.unwrap_or(id);

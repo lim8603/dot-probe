@@ -321,6 +321,7 @@ pub fn announce_to_pb(announce: &RobotAnnounce) -> pb::RobotAnnounce {
             depart_mrad: drive.depart_mrad,
             follows_curves: drive.follows_curves,
             joins_links: drive.joins_links,
+            stops_on_links: drive.stops_on_links,
         }),
         hardware: announce.hardware.map(|limits| pb::AnnouncedLimits {
             speed_mmps: limits.speed_mmps,
@@ -353,6 +354,7 @@ fn drive_from_pb(drive: &pb::AnnouncedDrive) -> Option<AnnouncedDrive> {
         depart_mrad: drive.depart_mrad,
         follows_curves: drive.follows_curves,
         joins_links: drive.joins_links,
+        stops_on_links: drive.stops_on_links,
     })
 }
 
@@ -621,6 +623,7 @@ mod tests {
                 depart_mrad: 87,
                 follows_curves: true,
                 joins_links: true,
+                stops_on_links: true,
             }),
             ..announce
         };
@@ -683,6 +686,7 @@ mod tests {
             depart_mrad: 87,
             follows_curves: false,
             joins_links: false,
+            stops_on_links: false,
         });
         assert_eq!(announce_from_pb(&msg).and_then(|a| a.drive), None);
         msg.drive.as_mut().expect("set").kinematics = 99;

@@ -39,9 +39,9 @@ use probe_fleet_interface::{
 use probe_fleet_interface_conduit::{
     STATE_HEARTBEAT, ack_topic, announce_topic, chain_fetch_limit, chain_reply, cmd_topic,
     command_filters, counters_cmd_topic, counters_command_from_pb, counters_reply_topic,
-    counters_topic, event_topic, failed_reply, init_topic, interrupt_ack_topic, interrupt_topic,
-    load_aboard_from_pb, pb, refused_reply, robot_mqtt_options, state_topic, sync_topic,
-    unsupported_reply, written_reply, wrong_controller_reply,
+    counters_topic, event_topic, failed_event, failed_reply, init_topic, interrupt_ack_topic,
+    interrupt_topic, load_aboard_from_pb, pb, refused_reply, robot_mqtt_options, state_topic,
+    sync_topic, unsupported_reply, written_reply, wrong_controller_reply,
 };
 
 use crate::counters::{ChainWrite, RestoreCopy, WriteAnswer};
@@ -978,7 +978,8 @@ impl Seat {
         }
         self.report();
         if let Some(ended) = orders.ended {
-            self.send(event_topic(self.robot()), &ended).await;
+            self.send(event_topic(self.robot()), &failed_event(ended))
+                .await;
         }
     }
 
@@ -1287,7 +1288,8 @@ impl Seat {
                 if let Some(ended) = ended {
                     self.report();
                     drop(unsettled);
-                    self.send(event_topic(self.robot()), &ended).await;
+                    self.send(event_topic(self.robot()), &failed_event(ended))
+                        .await;
                 }
             }
         }
@@ -2117,6 +2119,10 @@ fn changed(last: &pb::RobotState, now: &pb::RobotState) -> bool {
         wall_clock_ms: None,
         battery: None,
         link: None,
+        // Continuous values like the pose: they ride the next frame that goes out
+        // and never make one of their own (ADR-113).
+        route_offset_mm: None,
+        z: None,
         drive_limits: s.drive_limits.as_ref().map(sources_of),
         ..s.clone()
     };

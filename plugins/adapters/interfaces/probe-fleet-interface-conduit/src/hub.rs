@@ -236,9 +236,9 @@ impl Inner {
                 }
             }
             "event" => {
-                if let Some(event) = pb::TaskFailed::decode(payload)
+                if let Some(event) = pb::RobotEvent::decode(payload)
                     .ok()
-                    .and_then(|msg| route.failures.pass(route.robot_id, &msg))
+                    .and_then(|msg| route.failures.pass_event(route.robot_id, &msg))
                 {
                     let _ = route.event.send(event);
                 }

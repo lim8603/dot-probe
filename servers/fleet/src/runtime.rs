@@ -3685,10 +3685,7 @@ impl FleetRuntime {
                         report.snapshot.velocity,
                         report.snapshot.drive_limits.as_ref(),
                     ),
-                    released_until: report
-                        .snapshot
-                        .released_until
-                        .and_then(|n| usize::try_from(n).ok()),
+                    release: report.snapshot.release,
                     speed_cap: report.snapshot.speed_cap,
                     theta: report.snapshot.theta,
                     run_state: report.snapshot.run_state,
@@ -3782,6 +3779,12 @@ impl FleetRuntime {
             events_by_robot.entry(robot_id).or_default().push(event);
         }
         while let Ok((robot_id, event)) = self.events_rx.try_recv() {
+            // An answer about a route is about no task, and the fleet asks for none
+            // yet (ADR-113).
+            if matches!(event, RobotTaskEvent::RouteReport { .. }) {
+                tracing::debug!(%robot_id, "a route report is left: the fleet reads none yet");
+                continue;
+            }
             if let Some(waiting) = self.awaited.get_mut(&event.task_id()) {
                 waiting.reports.push((robot_id, event));
                 continue;
@@ -4793,7 +4796,7 @@ mod tests {
             reported_executing: None,
             route_next: None,
             drive: crate::drive_shadow::DriveNow::default(),
-            released_until: None,
+            release: None,
             speed_cap: None,
             theta: 0.0,
             run_state: RobotRunState::Idle,
@@ -4899,7 +4902,7 @@ mod tests {
             reported_executing: None,
             route_next: None,
             drive: crate::drive_shadow::DriveNow::default(),
-            released_until: None,
+            release: None,
             speed_cap: None,
             theta: 0.0,
             run_state: RobotRunState::Idle,

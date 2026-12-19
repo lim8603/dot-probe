@@ -11,6 +11,7 @@ use super::super::{
     RouteProgress, RouteRelease, SitePolicy, TaskBinding, TaskSpec, UNLIMITED_LINK_SPEED_MPS, Uuid,
     WaitKind, WorldContext, ZONE_BOX_SLACK_M, ZoneBox, ZoneTaxonomy, door_spans, node_constraint,
 };
+use probe_fleet_interface::ReleaseHeld;
 use probe_fleet_interface::capability;
 use probe_router_astar::AstarRouter;
 use probe_scheduler_greedy::GreedyScheduler;
@@ -378,6 +379,7 @@ fn each_tick_the_drive_shadow_reads_where_the_robots_are() {
             floor: 0,
             doors: Vec::new(),
             short_since: None,
+            route_hash: String::new(),
         },
     );
     let footprint = Some(crate::node_pairs::Footprint {
@@ -390,7 +392,7 @@ fn each_tick_the_drive_shadow_reads_where_the_robots_are() {
         reported_task: Some(wait),
         reported_executing: Some(wait),
         route_next: Some(2),
-        released_until: Some(3),
+        release: Some(ReleaseHeld::dispatched(3)),
         footprint,
         drive: DriveNow {
             speed: 1.0,
@@ -440,7 +442,7 @@ fn of_two_asking_at_once_across_each_other_one_is_let_on() {
     let (mut core, [a, b], inputs) = crossing(-6.0, false);
     core.releases.get_mut(&b).unwrap().until = 0;
     let mut inputs = inputs;
-    inputs[1].released_until = Some(0);
+    inputs[1].release = Some(ReleaseHeld::dispatched(0));
     inputs[1].position = (10.0, -10.0);
     let d = core.begin_tick(&inputs);
     assert_eq!(

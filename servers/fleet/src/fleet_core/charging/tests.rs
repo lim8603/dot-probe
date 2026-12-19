@@ -33,6 +33,7 @@ use super::super::{
 use crate::mission::{Mission, MissionSpec};
 use crate::task::{Task, TaskDag};
 use probe_charger::{ChargerStatus, StubCharger};
+use probe_fleet_interface::ReleaseHeld;
 use probe_fleet_interface::RobotTaskEvent;
 use probe_fleet_interface::capability;
 use probe_fleet_interface::equipment::TransferPhase;
@@ -2125,7 +2126,7 @@ fn a_robot_that_could_set_off_by_no_node_is_not_called_back() {
 fn two_robots_paused_for_each_other_stand_under_a_warning() {
     let (mut core, [a, b], mut inputs) = crossing(-1.0, false);
     core.releases.get_mut(&a).unwrap().until = 1;
-    inputs[0].released_until = Some(1);
+    inputs[0].release = Some(ReleaseHeld::dispatched(1));
     inputs[0].position = (9.0, 0.0);
     inputs[0].drive.speed = 1.0;
     inputs[0].serial_number = Some("R-A".to_owned());
@@ -3707,7 +3708,7 @@ fn a_robot_sent_to_charge_just_before_a_restart_is_let_drive_after_it() {
         reported_task: Some(nav),
         reported_executing: Some(nav),
         route_next: Some(0),
-        released_until: Some(0),
+        release: Some(ReleaseHeld::dispatched(0)),
         ..at(0.0, false)
     };
 
@@ -3748,7 +3749,11 @@ fn a_robot_driving_by_releases_to_charge_has_its_release_taken_up_across_a_resta
         reported_task: Some(nav),
         reported_executing: Some(nav),
         route_next: Some(1),
-        released_until: Some(released.until),
+        release: Some(ReleaseHeld {
+            revision: 7,
+            until: u32::try_from(released.until).unwrap(),
+            beyond_mm: 0,
+        }),
         paused: true,
         ..at(0.0, false)
     };
@@ -3764,6 +3769,10 @@ fn a_robot_driving_by_releases_to_charge_has_its_release_taken_up_across_a_resta
         (taken.task, taken.attempt),
         (released.task, released.attempt)
     );
+    // Numbering goes on from the number the robot echoes, never below it, and the
+    // fleet, which holds no dispatch of it, names no route.
+    assert!(taken.revision >= 7, "{}", taken.revision);
+    assert!(taken.route_hash.is_empty());
 }
 
 /// A robot that reports in full, driving by releases to charge when the
@@ -3791,7 +3800,9 @@ fn a_full_report_driving_to_charge_keeps_its_drive_across_a_restart() {
         reported_task: Some(nav),
         reported_executing: Some(nav),
         route_next: Some(1),
-        released_until: Some(released.until),
+        release: Some(ReleaseHeld::dispatched(
+            u32::try_from(released.until).unwrap(),
+        )),
         ..at(0.0, false)
     };
     before.begin_tick(std::slice::from_ref(&driving));
