@@ -1,11 +1,12 @@
 //! Distance calculations between geometric primitives.
 
 use crate::epsilon::SQUARED_LENGTH_EPSILON;
+use crate::float;
 
 /// Euclidean distance between two points.
 #[must_use]
 pub fn point_to_point(x1: f64, y1: f64, x2: f64, y2: f64) -> f64 {
-    ((x2 - x1).powi(2) + (y2 - y1).powi(2)).sqrt()
+    (float::powi(x2 - x1, 2) + float::powi(y2 - y1, 2)).sqrt()
 }
 
 /// Distance from point `(px, py)` to the line segment from

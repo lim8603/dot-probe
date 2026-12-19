@@ -1,3 +1,4 @@
+use probe_math::float;
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap, HashSet};
 
@@ -66,7 +67,7 @@ impl LinkShape {
                 ((x - start[0]).mul_add(dx, (y - start[1]) * dy) / len2).clamp(0.0, 1.0)
             };
             let at = [along.mul_add(dx, start[0]), along.mul_add(dy, start[1])];
-            let gap = (at[0] - x).hypot(at[1] - y);
+            let gap = float::hypot(at[0] - x, at[1] - y);
             if gap < best.0 {
                 best = (gap, i, at);
             }
@@ -96,24 +97,27 @@ impl LinkShape {
         let walked: f64 = self
             .points
             .windows(2)
-            .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
+            .map(|w| float::hypot(w[1][0] - w[0][0], w[1][1] - w[0][1]))
             .sum();
         let mut before = 0.0;
         for w in self.points.windows(2) {
             let (start, end) = (w[0], w[1]);
             let (dx, dy) = (end[0] - start[0], end[1] - start[1]);
-            let piece = dx.hypot(dy);
+            let piece = float::hypot(dx, dy);
             let along = if piece == 0.0 {
                 0.0
             } else {
                 ((x - start[0]).mul_add(dx, (y - start[1]) * dy) / (piece * piece)).clamp(0.0, 1.0)
             };
-            let gap = (along.mul_add(dx, start[0]) - x).hypot(along.mul_add(dy, start[1]) - y);
+            let gap = float::hypot(
+                along.mul_add(dx, start[0]) - x,
+                along.mul_add(dy, start[1]) - y,
+            );
             if gap < best.gap && piece > 0.0 {
                 let travelled = along.mul_add(piece, before);
                 best = Spot {
                     gap,
-                    heading: dy.atan2(dx),
+                    heading: float::atan2(dy, dx),
                     // The polyline is within tolerance of the curve, so its share
                     // left is the curve's.
                     left: if walked > 0.0 {
@@ -214,7 +218,7 @@ impl TravelTime {
     /// reaches it and leaves it with.
     fn corner(&self, arrive: f64, leave: f64) -> f64 {
         let off = leave - arrive;
-        let turned = off.sin().atan2(off.cos()).abs();
+        let turned = float::atan2(float::sin(off), float::cos(off)).abs();
         if turned <= STRAIGHT_ON_RAD {
             0.0
         } else {
@@ -267,7 +271,7 @@ struct Leg {
 
 impl Leg {
     fn of(link: &RouteLink, from: &Pose, to: &Pose, cost: f64) -> Self {
-        let straight = (to.y - from.y).atan2(to.x - from.x);
+        let straight = float::atan2(to.y - from.y, to.x - from.x);
         let (leave, arrive) = link
             .trajectory
             .as_ref()
@@ -1185,7 +1189,7 @@ impl RouteGraph {
         let to_nodes = self
             .nodes
             .values()
-            .map(|n| (n.position.x - x).hypot(n.position.y - y))
+            .map(|n| float::hypot(n.position.x - x, n.position.y - y))
             .min_by(f64::total_cmp)?;
         Some(
             self.shapes
@@ -1228,45 +1232,46 @@ impl RouteGraph {
         let radius = nearest
             .arrival_radius
             .unwrap_or_else(|| self.node_arrival_radius());
-        if (nearest.position.x - x).hypot(nearest.position.y - y) <= radius {
+        if float::hypot(nearest.position.x - x, nearest.position.y - y) <= radius {
             return Some(Departure::AtNode(nearest.id.clone()));
         }
-        let mut ends: Vec<LinkExit> =
-            self.links
-                .iter()
-                .filter(|link| link.enabled)
-                .filter(|link| {
-                    follows_from_mid_link
-                        || (link.trajectory.is_none()
-                            && link.drive.is_none_or(|d| {
-                                d.orientation_type == OrientationType::Tangential
-                                    && d.orientation.abs() <= heading_tolerance
-                            }))
-                })
-                .filter_map(|link| {
-                    let spot = self
-                        .shapes
-                        .get(&(link.from.clone(), link.to.clone()))?
-                        .locate(x, y);
-                    let drive = link.drive.unwrap_or_default();
-                    let facing = match drive.orientation_type {
-                        OrientationType::Tangential => spot.heading + drive.orientation,
-                        OrientationType::Global => drive.orientation,
-                    };
-                    let off = theta - facing;
-                    let reach = self
-                        .nodes
-                        .get(&link.to)
-                        .and_then(|n| n.arrival_radius)
-                        .unwrap_or(on_link);
-                    (spot.gap <= reach && off.sin().atan2(off.cos()).abs() <= heading_tolerance)
-                        .then(|| LinkExit {
-                            from: link.from.clone(),
-                            to: link.to.clone(),
-                            left: spot.left,
-                        })
-                })
-                .collect();
+        let mut ends: Vec<LinkExit> = self
+            .links
+            .iter()
+            .filter(|link| link.enabled)
+            .filter(|link| {
+                follows_from_mid_link
+                    || (link.trajectory.is_none()
+                        && link.drive.is_none_or(|d| {
+                            d.orientation_type == OrientationType::Tangential
+                                && d.orientation.abs() <= heading_tolerance
+                        }))
+            })
+            .filter_map(|link| {
+                let spot = self
+                    .shapes
+                    .get(&(link.from.clone(), link.to.clone()))?
+                    .locate(x, y);
+                let drive = link.drive.unwrap_or_default();
+                let facing = match drive.orientation_type {
+                    OrientationType::Tangential => spot.heading + drive.orientation,
+                    OrientationType::Global => drive.orientation,
+                };
+                let off = theta - facing;
+                let reach = self
+                    .nodes
+                    .get(&link.to)
+                    .and_then(|n| n.arrival_radius)
+                    .unwrap_or(on_link);
+                (spot.gap <= reach
+                    && float::atan2(float::sin(off), float::cos(off)).abs() <= heading_tolerance)
+                    .then(|| LinkExit {
+                        from: link.from.clone(),
+                        to: link.to.clone(),
+                        left: spot.left,
+                    })
+            })
+            .collect();
         ends.sort_by(|a, b| a.to.cmp(&b.to).then(a.left.total_cmp(&b.left)));
         ends.dedup_by(|later, first| later.to == first.to);
         Some(Departure::OnLink(ends))
@@ -1869,7 +1874,7 @@ mod tests {
         );
         let half = std::f64::consts::FRAC_PI_4;
         // Halfway round the quarter of radius 10 about (0, 10).
-        let (x, y) = (10.0 * half.sin(), 10.0 - 10.0 * half.cos());
+        let (x, y) = (10.0 * float::sin(half), 10.0 - 10.0 * float::cos(half));
         match graph.departure(x, y, half, 0.2, 2.0_f64.to_radians(), true) {
             Some(Departure::OnLink(ends)) => {
                 assert_eq!(ends.len(), 1, "{ends:?}");

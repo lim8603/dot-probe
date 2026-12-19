@@ -1,3 +1,4 @@
+use probe_math::float;
 use serde::{Deserialize, Serialize};
 
 /// 2D/2.5D position with orientation.
@@ -36,7 +37,7 @@ impl Pose {
     /// Euclidean distance to another pose (2D).
     #[must_use]
     pub fn distance_to(&self, other: &Self) -> f64 {
-        ((self.x - other.x).powi(2) + (self.y - other.y).powi(2)).sqrt()
+        (float::powi(self.x - other.x, 2) + float::powi(self.y - other.y, 2)).sqrt()
     }
 }
 
@@ -163,7 +164,7 @@ impl Polygon {
     pub fn entry_along_path(&self, points: &[[f64; 2]]) -> Option<f64> {
         let mut before = 0.0;
         for w in points.windows(2) {
-            let length = (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
+            let length = float::hypot(w[1][0] - w[0][0], w[1][1] - w[0][1]);
             if let Some(t) = self.entry_along(w[0], w[1]) {
                 return Some(t.mul_add(length, before));
             }

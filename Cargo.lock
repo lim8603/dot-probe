@@ -3130,6 +3130,7 @@ dependencies = [
 name = "probe-math"
 version = "0.1.0"
 dependencies = [
+ "libm",
  "serde",
  "serde_json",
 ]
@@ -3138,6 +3139,7 @@ dependencies = [
 name = "probe-motion"
 version = "0.1.0"
 dependencies = [
+ "probe-math",
  "serde",
  "serde_json",
  "thiserror 2.0.18",

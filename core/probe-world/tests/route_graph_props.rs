@@ -6,6 +6,7 @@
 //! charging-only node walked through) shows as a cost or a reachability the two
 //! disagree on.
 
+use probe_math::float;
 use std::collections::HashSet;
 
 use petgraph::algo::dijkstra;
@@ -110,7 +111,7 @@ fn case() -> impl Strategy<Value = Case> {
 fn cost_of(case: &Case, (from, to, cost): (usize, usize, Option<f64>)) -> f64 {
     cost.unwrap_or_else(|| {
         let (a, b) = (case.positions[from], case.positions[to]);
-        (a.0 - b.0).hypot(a.1 - b.1)
+        float::hypot(a.0 - b.0, a.1 - b.1)
     })
 }
 
@@ -360,11 +361,11 @@ fn quickest_reference(
     let heading = |i: usize| {
         let (from, to, _) = case.links[i];
         let (a, b) = (case.positions[from], case.positions[to]);
-        (b.1 - a.1).atan2(b.0 - a.0)
+        float::atan2(b.1 - a.1, b.0 - a.0)
     };
     let corner = |i: usize, j: usize| {
         let off = heading(j) - heading(i);
-        let turned = off.sin().atan2(off.cos()).abs();
+        let turned = float::atan2(float::sin(off), float::cos(off)).abs();
         if turned <= 0.05 {
             0.0
         } else {

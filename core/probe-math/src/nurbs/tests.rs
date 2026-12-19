@@ -3,6 +3,7 @@
     reason = "end points and weights are copied into the curve, not computed, so they compare exactly"
 )]
 
+use crate::float;
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 
 use super::*;
@@ -10,7 +11,7 @@ use super::*;
 const TOL: f64 = 1e-9;
 
 fn on_circle(p: [f64; 2], center: [f64; 2], radius: f64) -> f64 {
-    ((p[0] - center[0]).hypot(p[1] - center[1]) - radius).abs()
+    (float::hypot(p[0] - center[0], p[1] - center[1]) - radius).abs()
 }
 
 fn params(curve: &Nurbs, n: usize) -> impl Iterator<Item = f64> + '_ {
@@ -23,7 +24,7 @@ fn a_line_is_straight() {
     let line = Nurbs::line([0.0, 0.0], [3.0, 4.0]);
     assert_eq!(line.validate(), Ok(()));
     assert!((line.length() - 5.0).abs() < TOL);
-    assert!((line.start_heading() - 4.0_f64.atan2(3.0)).abs() < TOL);
+    assert!((line.start_heading() - float::atan2(4.0_f64, 3.0)).abs() < TOL);
     assert!((line.end_heading() - line.start_heading()).abs() < TOL);
     assert!(line.at(0.5).curvature.abs() < TOL);
     assert!(line.min_radius().is_infinite());
@@ -107,7 +108,7 @@ fn a_blend_leaves_and_arrives_straight() {
     );
     assert!(s.at(u1).curvature.abs() < TOL, "nor into the lane after");
     assert!(s.min_radius().is_finite());
-    assert!(s.length() > 10.0_f64.hypot(3.0));
+    assert!(s.length() > float::hypot(10.0_f64, 3.0));
     assert!(!s.crosses_itself(DEFAULT_POLYLINE_TOLERANCE_M));
 }
 
@@ -147,7 +148,10 @@ fn a_polyline_keeps_to_its_tolerance() {
 fn a_projection_finds_the_nearest_point_and_its_side() {
     let arc = Nurbs::arc([0.0, 0.0], 0.0, [2.0, 2.0]).expect("an arc");
     // Half a metre inside the arc, an eighth of a turn along it.
-    let inside = [1.5 * FRAC_PI_4.cos(), 2.0 - 1.5 * FRAC_PI_4.sin()];
+    let inside = [
+        1.5 * float::cos(FRAC_PI_4),
+        2.0 - 1.5 * float::sin(FRAC_PI_4),
+    ];
     let p = arc.project(inside[0], inside[1]);
     assert!(
         (p.offset - 0.5).abs() < 1e-6,
@@ -158,7 +162,10 @@ fn a_projection_finds_the_nearest_point_and_its_side() {
     assert!(on_circle([p.x, p.y], [0.0, 2.0], 2.0) < 1e-9);
     assert!((p.heading - FRAC_PI_4).abs() < 1e-6);
 
-    let outside = [2.5 * FRAC_PI_4.cos(), 2.0 - 2.5 * FRAC_PI_4.sin()];
+    let outside = [
+        2.5 * float::cos(FRAC_PI_4),
+        2.0 - 2.5 * float::sin(FRAC_PI_4),
+    ];
     assert!((arc.project(outside[0], outside[1]).offset + 0.5).abs() < 1e-6);
 
     let past_the_end = arc.project(5.0, 5.0);
@@ -337,8 +344,8 @@ fn an_accepted_curve_starts_and_ends_on_its_end_points() {
         let (u0, u1) = curve.domain();
         let (start, end) = (curve.point(u0), curve.point(u1));
         let (want_start, want_end) = (curve.start(), curve.end());
-        assert!((start[0] - want_start[0]).hypot(start[1] - want_start[1]) < TOL);
-        assert!((end[0] - want_end[0]).hypot(end[1] - want_end[1]) < TOL);
+        assert!(float::hypot(start[0] - want_start[0], start[1] - want_start[1]) < TOL);
+        assert!(float::hypot(end[0] - want_end[0], end[1] - want_end[1]) < TOL);
     }
 }
 
@@ -450,7 +457,7 @@ fn a_curve_that_stops_reads_the_heading_it_goes_on_with() {
         let degree = along.len() - 1;
         for k in 0..8 {
             let heading = f64::from(k) * FRAC_PI_4;
-            let (uy, ux) = heading.sin_cos();
+            let (uy, ux) = float::sin_cos(heading);
             let line = Nurbs {
                 degree,
                 knot_vector: [vec![0.0; degree + 1], vec![1.0; degree + 1]].concat(),
@@ -508,7 +515,10 @@ fn curvature_does_not_depend_on_the_knot_range() {
         );
         let near = scaled.project(1.5, 0.5);
         let want = original.project(1.5, 0.5);
-        assert!((near.x - want.x).hypot(near.y - want.y) < 1e-9, "x{scale}");
+        assert!(
+            float::hypot(near.x - want.x, near.y - want.y) < 1e-9,
+            "x{scale}"
+        );
     }
 }
 
@@ -588,16 +598,20 @@ fn a_rounded_corner_keeps_to_its_links_and_its_radius() {
                     d >= arc.setback - TOL,
                     "{label}: a transition sets the curve back"
                 );
-                let (hs, hc) = heading_in.sin_cos();
-                let (os, oc) = heading_out.sin_cos();
+                let (hs, hc) = float::sin_cos(heading_in);
+                let (os, oc) = float::sin_cos(heading_out);
                 let start = curve.start();
                 let end = curve.end();
                 assert!(
-                    (start[0] - (corner[0] - d * hc)).hypot(start[1] - (corner[1] - d * hs)) < TOL,
+                    float::hypot(
+                        start[0] - (corner[0] - d * hc),
+                        start[1] - (corner[1] - d * hs)
+                    ) < TOL,
                     "{label}"
                 );
                 assert!(
-                    (end[0] - (corner[0] + d * oc)).hypot(end[1] - (corner[1] + d * os)) < TOL,
+                    float::hypot(end[0] - (corner[0] + d * oc), end[1] - (corner[1] + d * os))
+                        < TOL,
                     "{label}"
                 );
                 assert!(
@@ -821,7 +835,7 @@ fn a_turn_back_between_two_close_stops_is_refused() {
         .map(|x| ControlPoint::new(x, 0.0))
         .to_vec(),
     };
-    let (a, b) = (2.0_f64.powi(-20), 2.0_f64.powi(-19));
+    let (a, b) = (float::powi(2.0_f64, -20), float::powi(2.0_f64, -19));
     assert!((curve.point(a)[0] - 0.625).abs() < 1e-6);
     assert!((curve.point(b)[0] - 0.5).abs() < 1e-6);
     assert!(!curve.crosses_itself(DEFAULT_POLYLINE_TOLERANCE_M));
@@ -865,7 +879,7 @@ fn no_sampled_bend_is_tighter_than_the_one_found() {
 
         let (t0, e, h) = (
             next().mul_add(0.8, 0.1),
-            10f64.powf(next().mul_add(-3.0, -1.0)),
+            float::powf(10f64, next().mul_add(-3.0, -1.0)),
             next().mul_add(3.0, 0.1),
         );
         let pin = hairpin(t0, e, h);
@@ -884,7 +898,11 @@ fn no_sampled_bend_is_tighter_than_the_one_found() {
 /// of its square.
 #[test]
 fn a_bend_far_smaller_than_its_curve_is_found() {
-    let (r, e, d) = (0.375_f64, 2.0_f64.powi(-20), 2.0_f64.powi(-44));
+    let (r, e, d) = (
+        0.375_f64,
+        float::powi(2.0_f64, -20),
+        float::powi(2.0_f64, -44),
+    );
     let a = r.mul_add(r, e);
     let curve = Nurbs {
         degree: 3,
@@ -936,7 +954,7 @@ fn the_tightest_bend_does_not_change_with_the_weights_scale() {
 fn a_straight_curve_that_stops_bends_nowhere() {
     for k in 0..8 {
         let angle = small(k) * std::f64::consts::FRAC_PI_4;
-        let (dx, dy) = (angle.cos(), angle.sin());
+        let (dx, dy) = (float::cos(angle), float::sin(angle));
         let at = |s: f64| ControlPoint::new(s.mul_add(dx, 5.0), s.mul_add(dy, -3.0));
         let starts_still = Nurbs {
             degree: 2,

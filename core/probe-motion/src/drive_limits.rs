@@ -18,6 +18,7 @@
 //! limits are the robot's own and narrow the result further at run time.
 //! See ADR-099.
 
+use probe_math::float;
 use serde::{Deserialize, Serialize};
 
 /// Standard gravity, m/s².
@@ -537,7 +538,7 @@ fn calculated(
             let corner_m = load
                 .length_mm
                 .zip(load.width_mm)
-                .map(|(length, width)| length.hypot(width) / 2.0 / 1000.0);
+                .map(|(length, width)| float::hypot(length, width) / 2.0 / 1000.0);
             let mut axes = Axes::<Option<Limit>>::default();
             let mut keep = |axis: Axis, value: f64, bound: &Bound| {
                 let slot = axes.get_mut(axis);
@@ -1238,7 +1239,7 @@ mod tests {
             assert!(close(value, tip), "{axis:?}: {value}");
             assert_eq!(source, calculated("bottle", Rule::LoadTipping));
         }
-        let corner = 300.0_f64.hypot(100.0) / 2.0 / 1000.0;
+        let corner = float::hypot(300.0_f64, 100.0) / 2.0 / 1000.0;
         let (angular, source) = limit(&limits, Axis::AngularAccel);
         assert!(close(angular, tip / corner));
         assert_eq!(source, calculated("bottle", Rule::LoadTipping));

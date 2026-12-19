@@ -4,6 +4,7 @@
 //! 2D AGV use is supported via convenience constructors that set z=0,
 //! roll=pitch=0.
 
+use crate::float;
 use std::ops::Mul;
 
 // ── Quaternion ───────────────────────────────────────────────────────
@@ -45,10 +46,10 @@ impl Quaternion {
     pub fn from_yaw(yaw: f64) -> Self {
         let half = yaw * 0.5;
         Self {
-            w: half.cos(),
+            w: float::cos(half),
             x: 0.0,
             y: 0.0,
-            z: half.sin(),
+            z: float::sin(half),
         }
     }
 
@@ -56,9 +57,9 @@ impl Quaternion {
     /// Rotation order: Z(yaw) * Y(pitch) * X(roll).
     #[must_use]
     pub fn from_euler(roll: f64, pitch: f64, yaw: f64) -> Self {
-        let (sr, cr) = (roll * 0.5).sin_cos();
-        let (sp, cp) = (pitch * 0.5).sin_cos();
-        let (sy, cy) = (yaw * 0.5).sin_cos();
+        let (sr, cr) = float::sin_cos(roll * 0.5);
+        let (sp, cp) = float::sin_cos(pitch * 0.5);
+        let (sy, cy) = float::sin_cos(yaw * 0.5);
 
         Self::new(
             cr * cp * cy + sr * sp * sy,
@@ -73,7 +74,7 @@ impl Quaternion {
     pub fn yaw(&self) -> f64 {
         let siny_cosp = 2.0 * (self.w * self.z + self.x * self.y);
         let cosy_cosp = 1.0 - 2.0 * (self.y * self.y + self.z * self.z);
-        siny_cosp.atan2(cosy_cosp)
+        float::atan2(siny_cosp, cosy_cosp)
     }
 
     /// Extract (roll, pitch, yaw) Euler angles in radians.
@@ -88,20 +89,20 @@ impl Quaternion {
         // Roll (X)
         let sinr_cosp = 2.0 * (self.w * self.x + self.y * self.z);
         let cosr_cosp = 1.0 - 2.0 * (self.x * self.x + self.y * self.y);
-        let roll = sinr_cosp.atan2(cosr_cosp);
+        let roll = float::atan2(sinr_cosp, cosr_cosp);
 
         // Pitch (Y) — clamp for gimbal lock
         let sinp = 2.0 * (self.w * self.y - self.z * self.x);
         let pitch = if sinp.abs() >= 1.0 {
             std::f64::consts::FRAC_PI_2.copysign(sinp)
         } else {
-            sinp.asin()
+            float::asin(sinp)
         };
 
         // Yaw (Z)
         let siny_cosp = 2.0 * (self.w * self.z + self.x * self.y);
         let cosy_cosp = 1.0 - 2.0 * (self.y * self.y + self.z * self.z);
-        let yaw = siny_cosp.atan2(cosy_cosp);
+        let yaw = float::atan2(siny_cosp, cosy_cosp);
 
         (roll, pitch, yaw)
     }
