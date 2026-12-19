@@ -178,8 +178,8 @@ fn reject_retired_persist_path(value: Option<&str>) -> Result<(), String> {
     }
 }
 
-/// `FLEET_STOP_UNSTARTED` and `FLEET_RESTART_QUARANTINE` are retired (TASK-252):
-/// the solution's policy is the only place for them. Refused rather than
+/// `FLEET_STOP_UNSTARTED` and `FLEET_RESTART_QUARANTINE` are retired: the
+/// solution's policy is the only place for them. Refused rather than
 /// ignored, so a deployment that still sets one learns it no longer decides.
 fn reject_retired_policy_env(name: &str, key: &str, value: Option<&str>) -> Result<(), String> {
     match value {

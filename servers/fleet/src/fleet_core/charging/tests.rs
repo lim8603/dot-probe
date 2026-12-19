@@ -2972,8 +2972,7 @@ fn a_robot_pulled_off_the_charger_is_noted_and_stands_as_no_alarm() {
     assert_eq!(noted[0]["charger"], "EQ-1");
 }
 
-/// A robot from before the moved-off cause reports a pull-off as docked outside
-/// its tolerance mid-charge. That is read as an ordinary failed charge now: the
+/// A docking tolerance missed mid-charge is an ordinary failed charge: the
 /// charge-failed alarm stands, and no pull-off note is made.
 #[test]
 fn a_tolerance_miss_mid_charge_is_an_ordinary_failed_charge() {
