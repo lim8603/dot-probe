@@ -27,14 +27,6 @@ enum Routed {
 }
 
 impl FleetCore {
-    /// Plan a route via the held planner plugin (Tier 1 routing).
-    ///
-    /// # Errors
-    /// Propagates [`PlanError`] from the planner.
-    pub fn plan_route(&mut self, req: &PlanRequest) -> Result<ExecutionPlan, PlanError> {
-        self.planner.plan(req)
-    }
-
     /// Calls off `input`'s restored drive `task`, kept no route of, to go out
     /// again on a route the robot is sent: the cancel to send. A robot standing
     /// paused stays so until its cancel is answered: let go before, it would
