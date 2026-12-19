@@ -1,6 +1,6 @@
 # TASK-262 S4 ③ — 판 7 에 모양만 미리 넣을 계약 칸 셋 (설계 초안)
 
-- 작성 = 설계 초안(Forge #580 · 2026-12-20 · 서브 에이전트 Fable 초안을 Forge 가 검수) · 결정 = [ADR-113](../adrs/ADR-113_One_Contract_Version_Before_Going_Public.md) · §4 의 Forge 결정 넷은 ADR-113 D6.
+- 작성 = 설계 초안(Forge #580 · 2026-12-20 · 서브 에이전트 Fable 초안을 Forge 가 검수) · 결정 = [ADR-113](../adrs/ADR-113_One_Contract_Version_Before_Going_Public.md) · §4 의 Forge 결정 넷은 ADR-113 D3 · D4 · D5. **Sage REQ-209 반영(§6)이 §1 – §3 의 해당 줄보다 앞선다.**
 - 범위 = 칸의 이름 · 타입 · 뜻 · 기본값 · 싣는 때 · 비었을 때 읽는 법. **동작은 각 Task 몫**(끝의 「Task 몫」).
 - 전제 = 관제 · 로봇 · 대역 로봇이 모두 같은 판이다. 「옛 쪽이 모르면」 갈래는 없다. 남는 빈 칸은 「칸을 못 채우는 로봇(VDA5050 제3자)」 하나뿐이다.
 - 이 문서의 기호: R2 · R4 · R5 · R6 = TASK-260 리뷰 005 의 남은 지적(TASK-261 §2) · S7 = TASK-260 의 조각 7(경로 없는 복원 주행의 지금 동작 · ADR-051 개정 6) · T7 = MS-015 의 조각 7(링크 진행률 · 거리 기준 해제).
@@ -244,7 +244,7 @@ proto: `optional string map_id` · `optional double z`. 빈 문자열은 어댑�
 - `map_id` = `state.agvPosition.mapId` 그대로. 어댑터 타입에는 이미 칸이 있고(`probe-fleet-interface-vda5050/src/types.rs:140`) 관제 쪽 `RobotStateUpdated` 에 받을 자리가 없어 버려지고 있다.
 - 아래로 = `nodePosition.mapId` — 어댑터가 지금 `None` 으로 보낸다(`mapper.rs:60` · `:442`). `TaskSpec.layout.map` 으로 채우면 된다(새 계약 칸 불필요 · TASK-144 몫).
 - `z` = 표준 `agvPosition` 에 없다 · 우리 확장. VDA5050 로봇은 `None`.
-- 맵 전환 자체는 VDA5050 2.1 의 `state.maps` · `enableMap` 과 우리 `layout_active` · `layout_ready`(ADR-087)가 같은 자리다.
+- 맵 전환 자체는 VDA5050 3.0 의 `state.maps` · `enableMap` 과 우리 `layout_active` · `layout_ready`(ADR-087)가 같은 자리다.
 
 ### 3.5 대안과 고른 이유
 - **`layout_active.map` 만으로 읽기(새 칸 없음)** — VDA5050 로봇에 자리가 없고 전환 중 어긋남을 못 본다. 버림.
@@ -265,7 +265,7 @@ proto: `optional string map_id` · `optional double z`. 빈 문자열은 어댑�
 
 ## 4. 결정 (Forge #580 검수 · ADR-113 D6)
 
-> 아래 넷은 초안의 권고대로 정했다: ① `Release.route_hash` 필수 ② 해시 16 글자 ③ `z` 넣음 ④ `stops_on_links` 넣음. §5 의 「배치 전환을 미션 중에 지시하는 아래쪽 칸」은 ADR-087 Am.4(관제 하나 = 월드 하나 · 켜기는 교체 순간)로 확인했다 — 같은 관제 안 층 넘기에는 그 칸이 실제로 없다 → TASK-144 설계 몫(0.x 판의 깨는 변경 허용 · ADR-113 D7).
+> 아래 넷은 초안의 권고대로 정했다: ① `Release.route_hash` 필수 ② 해시 16 글자 ③ `z` 넣음 ④ `stops_on_links` 넣음. §5 의 「배치 전환을 미션 중에 지시하는 아래쪽 칸」은 ADR-087 Am.4(관제 하나 = 월드 하나 · 켜기는 교체 순간)로 확인했다 — 같은 관제 안 층 넘기에는 그 칸이 실제로 없다 → TASK-144 설계 몫(0.x 판의 깨는 변경 허용 · ADR-113 D7). 넷 모두 Sage REQ-209 에서 타당 판정.
 
 ### 4.0 초안의 원문
 
@@ -286,3 +286,16 @@ Forge 가 판에 넣기 전에 정할 것(권고 포함):
 - **`dot-probe-s4` 트리의 판 접기 진행 상태** — 읽지 않았다. 위 줄 번호는 메인 트리 `develop`(`db403d45d`) 기준이다.
 - **`AnnouncedDrive` 의 지금 칸 구성** — `joins_links` 가 있다는 것만 `types.rs:447` 주석으로 확인했다.
 - ADR-051 개정 4 · 6, ADR-103 D2 · 후속 후보, ADR-022 결정과 #174 명료화는 읽었다. ADR-106 · ADR-087 본문은 읽지 않았다.
+
+## 6. Sage REQ-209 반영 (`review_2026-12-20_001.md` · #580)
+
+| 지적 | 고친 모양 (ADR-113) |
+|---|---|
+| R1 해제 번호 복원 불변식 | `released_until` → `release: Option<ReleaseHeld { revision, until, beyond_mm }>`(`SpeedCapHeld` 꼴) · 관제는 재시작 뒤 `revision` 다음부터 (D4) |
+| R2 해시 재계산 재료 | `HeldRoute` 에 `layout` · `starts_on_link` · `rejoin` · 원장 영속은 TASK-261 (D3) |
+| R3 0 과 말하지 않음 | `beyond_mm` 이 `Option` 묶음 안 (D4) |
+| R4 변화 감지 · retained | 노드는 상태 프레임에서 빼고 `SayRoute` 의 답 `RouteReport`(retained 아님) · `route_offset_mm` · `z` 는 변화 감지에서 뺌 (D3 · D8) |
+| R5 무언정지 갈래 | 「경로 미확인」 알람(답 없음 · 해시 계속 어긋남 · 실행 작업은 있는데 쥔 경로 없음) · 대역 로봇은 `held_route` · `release` 를 말하지 않음 (D8) |
+| R6 거리 허가 경계 | 문 앞 · 도크 진입 · 링크 길이 이상 · 둥글린 모서리 안쪽 = 로봇 거절 (D4) |
+| R7 프로토콜 함정 | 끝낸 작업은 `Held` · `route_differs` = 복원 진입 · `SayRoute` 인자 없음 · `awaits_ack` 없음 · VDA5050 매퍼는 보내지 않음 (D3 · D8) |
+| R8 공개 규격 · 표기 | 해시 바이트 규격 + 시험 벡터 고정 · `route_offset_mm` 은 `route_next` 가 있을 때만 · 3.0 표기 · 절 참조 고침 (D3 · D4) |
