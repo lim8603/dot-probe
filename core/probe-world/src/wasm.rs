@@ -288,6 +288,29 @@ pub fn drive_limits(robot: &JsValue, carried: &JsValue) -> Result<JsValue, JsErr
     serde_wasm_bindgen::to_value(&limits).map_err(|e| JsError::new(&e.to_string()))
 }
 
+/// One kernel judgement for the identity check: its name and the result's
+/// `f64` bits as 16 lowercase hex digits, so no JS number conversion touches
+/// them.
+#[derive(serde::Serialize)]
+struct IdentityBits {
+    name: String,
+    bits: String,
+}
+
+/// Every kernel identity case as `[{ name, bits }]`, to be compared with the
+/// native results. See ADR-112.
+#[wasm_bindgen(js_name = "kernelIdentity")]
+pub fn kernel_identity() -> Result<JsValue, JsError> {
+    let cases: Vec<IdentityBits> = crate::kernel_identity::kernel_identity_vectors()
+        .into_iter()
+        .map(|case| IdentityBits {
+            name: case.name,
+            bits: format!("{:016x}", case.value.to_bits()),
+        })
+        .collect();
+    serde_wasm_bindgen::to_value(&cases).map_err(|e| JsError::new(&e.to_string()))
+}
+
 /// Reads `value` through JSON text rather than `serde_wasm_bindgen`, which looks
 /// up only the fields a struct knows and so lets a misspelt key through that the
 /// robot and the server refuse. A `NaN` becomes `null` on the way.

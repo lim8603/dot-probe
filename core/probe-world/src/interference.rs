@@ -14,6 +14,7 @@
 //! spaces such nodes apart, or traffic holds them as one. The fleet and the
 //! promotion gate read this one table. See ADR-105.
 
+use probe_math::float;
 use std::collections::HashMap;
 use std::f64::consts::{PI, TAU};
 
@@ -45,7 +46,15 @@ impl ModelOutline {
     /// The radius of the circle its corners sweep turning on the spot.
     #[must_use]
     pub fn sweep_m(&self) -> f64 {
-        (0.5 * self.length_m).hypot(0.5 * self.width_m)
+        float::hypot(0.5 * self.length_m, 0.5 * self.width_m)
+    }
+
+    /// The farthest a corner of its side fields reaches from the centre.
+    fn side_field_reach_m(&self) -> f64 {
+        float::hypot(
+            0.5 * self.length_m + self.side_margin_m,
+            0.5 * self.width_m + self.side_margin_m,
+        )
     }
 }
 
@@ -170,7 +179,7 @@ pub fn interfering_link_nodes(
     let node_reach = outlines.iter().map(|o| o.reach).fold(0.0, f64::max);
     let field_reach = models
         .iter()
-        .map(|m| (0.5 * m.length_m + m.side_margin_m).hypot(0.5 * m.width_m + m.side_margin_m))
+        .map(ModelOutline::side_field_reach_m)
         .fold(0.0, f64::max);
     let cell = node_reach + field_reach;
     if cell <= 0.0 {
@@ -225,7 +234,7 @@ pub fn interfering_link_nodes(
                     // than that meet neither. The circle round the fields is
                     // the cheaper test, so it goes first.
                     let (dx, dy, r) = (node.x - cx, node.y - cy, node.reach + reach);
-                    if dx.mul_add(dx, dy * dy) > r * r
+                    if float::mul_add(dx, dx, dy * dy) > r * r
                         || cover.fields.distance_to(node.x, node.y) > node.reach
                     {
                         continue;
@@ -327,7 +336,7 @@ pub fn interfering_link_spans(
     let cell = 2.0
         * models
             .iter()
-            .map(|m| (0.5 * m.length_m + m.side_margin_m).hypot(0.5 * m.width_m + m.side_margin_m))
+            .map(ModelOutline::side_field_reach_m)
             .fold(0.0, f64::max);
     if cell <= 0.0 {
         return Vec::new();
@@ -567,18 +576,18 @@ fn link_samples(
         for (k, &(x, y, heading)) in poses.iter().enumerate() {
             if k > 0 {
                 let (px, py, _) = poses[k - 1];
-                s += (x - px).hypot(y - py);
+                s += float::hypot(x - px, y - py);
             }
             out.push((s, x, y, heading));
         }
         return (out, CURVE_STEP_M);
     }
     let (dx, dy) = (to.x - from.x, to.y - from.y);
-    let length = dx.hypot(dy);
+    let length = float::hypot(dx, dy);
     if length <= 1e-9 {
         return (Vec::new(), SPAN_STEP_M);
     }
-    let heading = dy.atan2(dx);
+    let heading = float::atan2(dy, dx);
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let steps = (length / SPAN_STEP_M).ceil().max(1.0) as usize;
     #[allow(clippy::cast_precision_loss)]
@@ -610,10 +619,10 @@ fn link_poses(link: &SiteLink<'_>, from: &SiteNode<'_>, to: &SiteNode<'_>) -> Ve
             .collect();
     }
     let (dx, dy) = (to.x - from.x, to.y - from.y);
-    if dx.hypot(dy) <= 1e-9 {
+    if float::hypot(dx, dy) <= 1e-9 {
         return Vec::new();
     }
-    let heading = dy.atan2(dx);
+    let heading = float::atan2(dy, dx);
     vec![(from.x, from.y, heading), (to.x, to.y, heading)]
 }
 
@@ -658,13 +667,13 @@ fn link_covers(
         ))
     };
     if let ([(x, y, travel), (x1, y1, _)], None) = (poses, link.curve) {
-        let (face, run) = (facing(*travel), (x1 - x).hypot(y1 - y));
+        let (face, run) = (facing(*travel), float::hypot(x1 - x, y1 - y));
         let off = angle_between(face, *travel).min(angle_between(face + PI, *travel));
         if off <= SAME_HEADING_RAD {
             // A body facing `off` its way reaches past its own width to the side
             // and past its own length ahead: the rectangle along the way is the
             // one that holds it.
-            let (sin, cos) = off.sin_cos();
+            let (sin, cos) = float::sin_cos(off);
             let along_way = |grow: f64, further: f64| {
                 let (half_length, half_width) = (l + grow, w + grow);
                 let (reach, aside) = (
@@ -712,7 +721,7 @@ fn link_covers(
     let mut s = 0.0;
     for (k, (x, y, _)) in poses.iter().enumerate() {
         if let Some((px, py, _)) = k.checked_sub(1).map(|j| poses[j]) {
-            s += (x - px).hypot(y - py);
+            s += float::hypot(x - px, y - py);
         }
         along.push(s);
     }
@@ -781,8 +790,8 @@ fn travel_headings(
         return Some((curve.start_heading(), curve.end_heading()));
     }
     let (dx, dy) = (to.x - from.x, to.y - from.y);
-    (dx.hypot(dy) > 1e-9).then(|| {
-        let heading = dy.atan2(dx);
+    (float::hypot(dx, dy) > 1e-9).then(|| {
+        let heading = float::atan2(dy, dx);
         (heading, heading)
     })
 }
@@ -812,7 +821,7 @@ impl Shape {
             (Self::Rect(a), Self::Rect(b)) => {
                 let ((ax, ay, ar), (bx, by, br)) = (self.circle(), other.circle());
                 let (dx, dy, r) = (bx - ax, by - ay, ar + br);
-                dx.mul_add(dx, dy * dy) <= r * r && a.overlaps(b)
+                float::mul_add(dx, dx, dy * dy) <= r * r && a.overlaps(b)
             }
             (Self::Circle { x, y, r }, Self::Rect(rect))
             | (Self::Rect(rect), Self::Circle { x, y, r }) => rect_distance(rect, *x, *y) <= *r,
@@ -823,14 +832,18 @@ impl Shape {
                     y: y2,
                     r: r2,
                 },
-            ) => (x2 - x).hypot(y2 - y) <= r + r2,
+            ) => float::hypot(x2 - x, y2 - y) <= r + r2,
         }
     }
 
     /// The circle it lies in, `(x, y, r)`.
     fn circle(&self) -> (f64, f64, f64) {
         match *self {
-            Self::Rect(rect) => (rect.cx, rect.cy, rect.half_length.hypot(rect.half_width)),
+            Self::Rect(rect) => (
+                rect.cx,
+                rect.cy,
+                float::hypot(rect.half_length, rect.half_width),
+            ),
             Self::Circle { x, y, r } => (x, y, r),
         }
     }
@@ -850,7 +863,7 @@ impl Shape {
     fn distance_to(&self, x: f64, y: f64) -> f64 {
         match self {
             Self::Rect(rect) => rect_distance(rect, x, y),
-            Self::Circle { x: cx, y: cy, r } => ((x - cx).hypot(y - cy) - r).max(0.0),
+            Self::Circle { x: cx, y: cy, r } => (float::hypot(x - cx, y - cy) - r).max(0.0),
         }
     }
 }
@@ -874,11 +887,11 @@ type MetAlong = ((usize, usize), (f64, f64));
 
 /// How far `(x, y)` lies from `rect`; 0 inside it.
 fn rect_distance(rect: &OrientedRect, x: f64, y: f64) -> f64 {
-    let (sin, cos) = rect.heading.sin_cos();
+    let (sin, cos) = float::sin_cos(rect.heading);
     let (dx, dy) = (x - rect.cx, y - rect.cy);
-    let along = dx.mul_add(cos, dy * sin).abs() - rect.half_length;
-    let across = (-dx).mul_add(sin, dy * cos).abs() - rect.half_width;
-    along.max(0.0).hypot(across.max(0.0))
+    let along = float::mul_add(dx, cos, dy * sin).abs() - rect.half_length;
+    let across = float::mul_add(-dx, sin, dy * cos).abs() - rect.half_width;
+    float::hypot(along.max(0.0), across.max(0.0))
 }
 
 /// The ways models are on one node.
@@ -993,7 +1006,7 @@ impl<'a> NodeOutline<'a> {
     /// one way are not centred on it.
     fn push(&mut self, cover: Cover) {
         let (cx, cy, r) = cover.fields.circle();
-        self.reach = self.reach.max((cx - self.x).hypot(cy - self.y) + r);
+        self.reach = self.reach.max(float::hypot(cx - self.x, cy - self.y) + r);
         self.covers.push(cover);
     }
 }
@@ -1002,7 +1015,7 @@ impl<'a> NodeOutline<'a> {
 /// left]` in its own frame, for fields grown by `by` the way a robot travels
 /// at `relative` to its heading: the side nearest that way.
 fn toward(relative: f64, by: f64) -> [f64; 4] {
-    let (sin, cos) = relative.sin_cos();
+    let (sin, cos) = float::sin_cos(relative);
     let mut reach = [0.0; 4];
     let side = if cos.abs() >= sin.abs() {
         usize::from(cos > 0.0)
@@ -1041,7 +1054,7 @@ fn pairs(outlines: &[NodeOutline<'_>]) -> Vec<InterferingPair> {
                     continue;
                 }
                 let b = &outlines[j];
-                let distance = (b.x - a.x).hypot(b.y - a.y);
+                let distance = float::hypot(b.x - a.x, b.y - a.y);
                 if distance > a.reach + b.reach {
                     continue;
                 }

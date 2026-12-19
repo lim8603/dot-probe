@@ -136,6 +136,12 @@ export function curveWithEnds(trajectory: any, from_x: number, from_y: number, t
  */
 export function driveLimits(robot: any, carried: any): any;
 
+/**
+ * Every kernel identity case as `[{ name, bits }]`, to be compared with the
+ * native results. See ADR-112.
+ */
+export function kernelIdentity(): any;
+
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
 
 export interface InitOutput {
@@ -151,6 +157,7 @@ export interface InitOutput {
     readonly curveRoundedCorner: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
     readonly curveWithEnds: (a: any, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly driveLimits: (a: any, b: any) => [number, number, number];
+    readonly kernelIdentity: () => [number, number, number];
     readonly wasmworldmodel_equipmentById: (a: number, b: number, c: number) => [number, number, number];
     readonly wasmworldmodel_equipmentsByType: (a: number, b: number, c: number) => [number, number, number];
     readonly wasmworldmodel_isObstacle: (a: number, b: number, c: number) => number;

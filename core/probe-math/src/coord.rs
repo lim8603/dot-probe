@@ -1,5 +1,7 @@
 //! Coordinate frame transformations (2D).
 
+use crate::float;
+
 /// Transform a point from global (world) frame to local (robot) frame.
 ///
 /// Given the robot pose `(rx, ry, rtheta)` in world frame, convert
@@ -10,8 +12,8 @@
 pub fn global_to_local(gx: f64, gy: f64, rx: f64, ry: f64, rtheta: f64) -> (f64, f64) {
     let dx = gx - rx;
     let dy = gy - ry;
-    let cos_t = rtheta.cos();
-    let sin_t = rtheta.sin();
+    let cos_t = float::cos(rtheta);
+    let sin_t = float::sin(rtheta);
     let lx = dx * cos_t + dy * sin_t;
     let ly = -dx * sin_t + dy * cos_t;
     (lx, ly)
@@ -25,8 +27,8 @@ pub fn global_to_local(gx: f64, gy: f64, rx: f64, ry: f64, rtheta: f64) -> (f64,
 /// Returns `(global_x, global_y)`.
 #[must_use]
 pub fn local_to_global(lx: f64, ly: f64, rx: f64, ry: f64, rtheta: f64) -> (f64, f64) {
-    let cos_t = rtheta.cos();
-    let sin_t = rtheta.sin();
+    let cos_t = float::cos(rtheta);
+    let sin_t = float::sin(rtheta);
     let gx = lx * cos_t - ly * sin_t + rx;
     let gy = lx * sin_t + ly * cos_t + ry;
     (gx, gy)

@@ -94,6 +94,11 @@ serde = { version = "1", features = ["derive"] }
 # gone down against the same count.
 serde_json = { version = "1", features = ["float_roundtrip"] }
 
+# Pure-Rust math so every target computes the same bits (ADR-112).
+# Pinned: a new version can change native and console WASM bits together, so re-bless the
+# kernel identity baseline and run `gen:wasm` in the same commit as any bump.
+libm = "=0.2.16"
+
 # Concurrency
 crossbeam-channel = "0.5"
 # Wait-free SPSC ring for the real-time queues (ADR-078).

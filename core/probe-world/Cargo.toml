@@ -14,7 +14,7 @@ crate-type = ["cdylib", "rlib"]
 
 [features]
 default = []
-wasm = ["wasm-bindgen", "serde-wasm-bindgen", "js-sys", "getrandom", "uuid/js", "dep:probe-motion"]
+wasm = ["wasm-bindgen", "serde-wasm-bindgen", "js-sys", "getrandom", "uuid/js"]
 # OpenAPI schemas for the types a server publishes in its API contract.
 openapi = ["dep:utoipa"]
 # The standard protocols as the Solution's migrations ship them, for tests.
@@ -22,6 +22,7 @@ seeded-protocols = []
 
 [dependencies]
 probe-math = { path = "../probe-math" }
+probe-motion = { path = "../probe-motion" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
@@ -35,8 +36,6 @@ wasm-bindgen = { workspace = true, optional = true }
 serde-wasm-bindgen = { workspace = true, optional = true }
 js-sys = { workspace = true, optional = true }
 getrandom = { workspace = true, optional = true }
-# The console's one wasm module also carries the motion rules the robot drives by.
-probe-motion = { path = "../probe-motion", optional = true }
 
 [dev-dependencies]
 proptest.workspace = true

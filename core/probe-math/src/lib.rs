@@ -6,6 +6,7 @@ pub mod angle;
 pub mod coord;
 pub mod distance;
 pub mod epsilon;
+pub mod float;
 pub mod geometry;
 pub mod nurbs;
 pub mod transform;

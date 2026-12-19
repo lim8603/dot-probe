@@ -11,6 +11,7 @@
 //! axis, counter-clockwise positive. A curve is clamped: it starts at its first
 //! control point and ends at its last.
 
+use crate::float;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -250,13 +251,13 @@ impl Nurbs {
     #[must_use]
     pub fn arc(start: [f64; 2], start_heading: f64, end: [f64; 2]) -> Option<Self> {
         let (cx, cy) = (end[0] - start[0], end[1] - start[1]);
-        let chord = cx.hypot(cy);
+        let chord = float::hypot(cx, cy);
         if chord <= crate::LENGTH_EPSILON {
             return None;
         }
-        let (hs, hc) = start_heading.sin_cos();
+        let (hs, hc) = float::sin_cos(start_heading);
         // Signed angle from the heading to the chord; the arc sweeps twice it.
-        let lean = (hc * cy - hs * cx).atan2(hc * cx + hs * cy);
+        let lean = float::atan2(hc * cy - hs * cx, hc * cx + hs * cy);
         if lean.abs() <= crate::ANGLE_EPSILON {
             return Some(Self::line(start, end));
         }
@@ -264,21 +265,21 @@ impl Nurbs {
             return None;
         }
         let sweep = 2.0 * lean;
-        let radius = chord / (2.0 * lean.sin().abs());
+        let radius = chord / (2.0 * float::sin(lean).abs());
         let side = lean.signum();
         let center = [start[0] - side * radius * hs, start[1] + side * radius * hc];
-        let from = (start[1] - center[1]).atan2(start[0] - center[0]);
+        let from = float::atan2(start[1] - center[1], start[0] - center[0]);
 
         let quarter = std::f64::consts::FRAC_PI_2;
         let pieces = (1..=4)
             .find(|&n| sweep.abs() / small(n) <= quarter + crate::ANGLE_EPSILON)
             .unwrap_or(4);
         let step = sweep / small(pieces);
-        let half = (step.abs() / 2.0).cos();
+        let half = float::cos(step.abs() / 2.0);
         let at = |angle: f64, reach: f64| {
             [
-                center[0] + reach * angle.cos(),
-                center[1] + reach * angle.sin(),
+                center[0] + reach * float::cos(angle),
+                center[1] + reach * float::sin(angle),
             ]
         };
 
@@ -323,8 +324,8 @@ impl Nurbs {
         reach_start: f64,
         reach_end: f64,
     ) -> Self {
-        let (ss, sc) = start_heading.sin_cos();
-        let (es, ec) = end_heading.sin_cos();
+        let (ss, sc) = float::sin_cos(start_heading);
+        let (es, ec) = float::sin_cos(end_heading);
         let out = |k: f64| {
             ControlPoint::new(
                 start[0] + k * reach_start * sc,
@@ -352,8 +353,12 @@ impl Nurbs {
     /// them.
     #[must_use]
     pub fn bendable_line(a: [f64; 2], b: [f64; 2]) -> Self {
-        let at =
-            |k: f64| ControlPoint::new(k.mul_add(b[0] - a[0], a[0]), k.mul_add(b[1] - a[1], a[1]));
+        let at = |k: f64| {
+            ControlPoint::new(
+                float::mul_add(k, b[0] - a[0], a[0]),
+                float::mul_add(k, b[1] - a[1], a[1]),
+            )
+        };
         Self {
             degree: 3,
             knot_vector: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
@@ -368,7 +373,7 @@ impl Nurbs {
     /// parallel lanes, and a smooth join between any two headings.
     #[must_use]
     pub fn joining(start: [f64; 2], start_heading: f64, end: [f64; 2], end_heading: f64) -> Self {
-        let reach = (end[0] - start[0]).hypot(end[1] - start[1]) / 4.0;
+        let reach = float::hypot(end[0] - start[0], end[1] - start[1]) / 4.0;
         Self::blend(start, start_heading, end, end_heading, reach, reach)
     }
 
@@ -413,14 +418,17 @@ impl Nurbs {
             .min(2.0 * radius * FRAC_PI_4);
         // Built turning left from the origin along +x, then placed.
         let (local, setback) = if spiral <= crate::LENGTH_EPSILON {
-            let setback = radius * (sweep / 2.0).tan();
-            let end = [setback * (1.0 + sweep.cos()), setback * sweep.sin()];
+            let setback = radius * float::tan(sweep / 2.0);
+            let end = [
+                setback * (1.0 + float::cos(sweep)),
+                setback * float::sin(sweep),
+            ];
             (Self::arc([0.0, 0.0], 0.0, end)?, setback)
         } else {
             transition_arc_transition(radius, sweep, spiral)?
         };
         let side = turn.signum();
-        let (hs, hc) = heading_in.sin_cos();
+        let (hs, hc) = float::sin_cos(heading_in);
         let origin = [corner[0] - setback * hc, corner[1] - setback * hs];
         let control_points = local
             .control_points
@@ -428,8 +436,8 @@ impl Nurbs {
             .map(|c| {
                 let y = side * c.y;
                 ControlPoint {
-                    x: origin[0] + hc.mul_add(c.x, -(hs * y)),
-                    y: origin[1] + hs.mul_add(c.x, hc * y),
+                    x: origin[0] + float::mul_add(hc, c.x, -(hs * y)),
+                    y: origin[1] + float::mul_add(hs, c.x, hc * y),
                     weight: c.weight,
                 }
             })
@@ -473,16 +481,16 @@ impl Nurbs {
         let (a, b) = (self.start(), self.end());
         let (ox, oy) = (b[0] - a[0], b[1] - a[1]);
         let (nx, ny) = (end[0] - start[0], end[1] - start[1]);
-        let old2 = ox.mul_add(ox, oy * oy);
+        let old2 = float::mul_add(ox, ox, oy * oy);
         if old2 <= crate::SQUARED_LENGTH_EPSILON
-            || nx.hypot(ny) <= crate::LENGTH_EPSILON
-            || ox.hypot(oy) <= crate::LENGTH_EPSILON
+            || float::hypot(nx, ny) <= crate::LENGTH_EPSILON
+            || float::hypot(ox, oy) <= crate::LENGTH_EPSILON
         {
             return None;
         }
         // The turn and scale as one complex factor: new chord / old chord.
-        let re = nx.mul_add(ox, ny * oy) / old2;
-        let im = ny.mul_add(ox, -(nx * oy)) / old2;
+        let re = float::mul_add(nx, ox, ny * oy) / old2;
+        let im = float::mul_add(ny, ox, -(nx * oy)) / old2;
         let last = self.control_points.len().saturating_sub(1);
         let control_points = self
             .control_points
@@ -494,8 +502,8 @@ impl Nurbs {
                     0 => start,
                     i if i == last => end,
                     _ => [
-                        start[0] + re.mul_add(px, -(im * py)),
-                        start[1] + im.mul_add(px, re * py),
+                        start[0] + float::mul_add(re, px, -(im * py)),
+                        start[1] + float::mul_add(im, px, re * py),
                     ],
                 };
                 ControlPoint { x, y, ..*c }
@@ -618,7 +626,10 @@ impl Nurbs {
             .fold(f64::INFINITY, f64::min);
         for (lo, hi) in self.spans() {
             let control = self.hodograph(lo, hi);
-            let scale = control.iter().map(|c| c[0].hypot(c[1])).fold(0.0, f64::max);
+            let scale = control
+                .iter()
+                .map(|c| float::hypot(c[0], c[1]))
+                .fold(0.0, f64::max);
             // Metres the curve can move per unit of `N` along a span parameter.
             let reach = (hi - lo) / (u1 - u0) / (lightest * lightest);
             let mut stretches = Vec::new();
@@ -650,7 +661,10 @@ impl Nurbs {
                 };
                 // A stretch at an end of the domain reads the end itself there,
                 // where nothing comes before or after to turn from.
-                let heading = |s: f64| self.at((hi - lo).mul_add(s, lo).clamp(u0, u1)).heading;
+                let heading = |s: f64| {
+                    self.at(float::mul_add(hi - lo, s, lo).clamp(u0, u1))
+                        .heading
+                };
                 let turn = crate::normalize_angle(heading(after) - heading(before));
                 if turn.abs() > STOP_TURN_RAD {
                     return true;
@@ -672,10 +686,16 @@ impl Nurbs {
         let samples: Vec<(f64, [f64; 2])> = (0..count)
             .map(|k| {
                 let s = (small(k) + 0.5) / small(count);
-                let u = (hi - lo).mul_add(s, lo);
+                let u = float::mul_add(hi - lo, s, lo);
                 let [ax, ay, w] = self.homogeneous(0, u);
                 let [dx, dy, dw] = self.homogeneous(1, u);
-                (s, [dx.mul_add(w, -(ax * dw)), dy.mul_add(w, -(ay * dw))])
+                (
+                    s,
+                    [
+                        float::mul_add(dx, w, -(ax * dw)),
+                        float::mul_add(dy, w, -(ay * dw)),
+                    ],
+                )
             })
             .collect();
         bernstein_through(&samples)
@@ -688,7 +708,10 @@ impl Nurbs {
         let samples: Vec<(f64, [f64; 2])> = (0..count)
             .map(|k| {
                 let s = (small(k) + 0.5) / small(count);
-                (s, [self.homogeneous(0, (hi - lo).mul_add(s, lo))[2], 0.0])
+                (
+                    s,
+                    [self.homogeneous(0, float::mul_add(hi - lo, s, lo))[2], 0.0],
+                )
             })
             .collect();
         bernstein_through(&samples)
@@ -706,12 +729,12 @@ impl Nurbs {
         let (before, here, after) = (c[at - 1], c[at], c[at + 1]);
         let (ax, ay) = (here.x - before.x, here.y - before.y);
         let (bx, by) = (after.x - here.x, after.y - here.y);
-        let (a, b) = (ax.hypot(ay), bx.hypot(by));
+        let (a, b) = (float::hypot(ax, ay), float::hypot(bx, by));
         if a <= crate::LENGTH_EPSILON || b <= crate::LENGTH_EPSILON {
             return false;
         }
-        let cross = ax.mul_add(by, -(ay * bx)) / (a * b);
-        let dot = ax.mul_add(bx, ay * by);
+        let cross = float::mul_add(ax, by, -(ay * bx)) / (a * b);
+        let dot = float::mul_add(ax, bx, ay * by);
         dot > 0.0 && cross.abs() <= crate::ANGLE_EPSILON
     }
 
@@ -755,13 +778,13 @@ impl Nurbs {
     #[must_use]
     pub fn at(&self, u: f64) -> CurvePoint {
         let (c, d1, d2) = self.unit_derivatives(u);
-        let speed2 = d1[0].mul_add(d1[0], d1[1] * d1[1]);
+        let speed2 = float::mul_add(d1[0], d1[0], d1[1] * d1[1]);
         let (heading, curvature) = if speed2 <= crate::SQUARED_LENGTH_EPSILON {
             (self.heading_from_stop(u, d2), 0.0)
         } else {
             (
-                d1[1].atan2(d1[0]),
-                d1[0].mul_add(d2[1], -(d1[1] * d2[0])) / (speed2 * speed2.sqrt()),
+                float::atan2(d1[1], d1[0]),
+                float::mul_add(d1[0], d2[1], -(d1[1] * d2[0])) / (speed2 * speed2.sqrt()),
             )
         };
         CurvePoint {
@@ -784,18 +807,19 @@ impl Nurbs {
         let (u0, u1) = self.domain();
         let u = u.clamp(u0, u1);
         let arriving = u >= u1;
-        let direction = if d2[0].mul_add(d2[0], d2[1] * d2[1]) > crate::SQUARED_LENGTH_EPSILON {
-            if arriving { [-d2[0], -d2[1]] } else { d2 }
-        } else {
-            let (lo, hi) = self
-                .spans()
-                .find(|&(lo, hi)| if arriving { hi >= u } else { lo <= u && u < hi })
-                .unwrap_or((u0, u1));
-            let reach = HODOGRAPH_REACH * (hi - lo);
-            self.unit_derivatives(if arriving { u - reach } else { u + reach })
-                .1
-        };
-        direction[1].atan2(direction[0])
+        let direction =
+            if float::mul_add(d2[0], d2[0], d2[1] * d2[1]) > crate::SQUARED_LENGTH_EPSILON {
+                if arriving { [-d2[0], -d2[1]] } else { d2 }
+            } else {
+                let (lo, hi) = self
+                    .spans()
+                    .find(|&(lo, hi)| if arriving { hi >= u } else { lo <= u && u < hi })
+                    .unwrap_or((u0, u1));
+                let reach = HODOGRAPH_REACH * (hi - lo);
+                self.unit_derivatives(if arriving { u - reach } else { u + reach })
+                    .1
+            };
+        float::atan2(direction[1], direction[0])
     }
 
     /// The heading the curve leaves its start with.
@@ -832,12 +856,12 @@ impl Nurbs {
             // well under a micrometre.
             for piece in 0..4 {
                 // The fraction first: the span times 4 may not fit an f64.
-                let pa = (hi - lo).mul_add(small(piece) / 4.0, lo);
-                let pb = (hi - lo).mul_add(small(piece + 1) / 4.0, lo);
+                let pa = float::mul_add(hi - lo, small(piece) / 4.0, lo);
+                let pb = float::mul_add(hi - lo, small(piece + 1) / 4.0, lo);
                 let (mid, half) = (f64::midpoint(pa, pb), (pb - pa) / 2.0);
                 for (node, weight) in GAUSS {
-                    let d1 = self.unit_derivatives(half.mul_add(node, mid)).1;
-                    total += weight * (half / range) * d1[0].hypot(d1[1]);
+                    let d1 = self.unit_derivatives(float::mul_add(half, node, mid)).1;
+                    total += weight * (half / range) * float::hypot(d1[0], d1[1]);
                 }
             }
         }
@@ -881,7 +905,7 @@ impl Nurbs {
             if hi <= lo || self.straight_span(j) {
                 continue;
             }
-            let at = |t: f64| self.at((hi - lo).mul_add(t, lo)).curvature.abs();
+            let at = |t: f64| self.at(float::mul_add(hi - lo, t, lo)).curvature.abs();
             best = best.max(at(0.0)).max(at(1.0));
             let mut pending = vec![(0.0, 1.0, self.hodograph(lo, hi), self.weights(lo, hi), 0)];
             let mut budget = CURVATURE_BUDGET;
@@ -965,17 +989,18 @@ impl Nurbs {
         for pair in line.windows(2) {
             let (from, to) = (pair[0], pair[1]);
             let (dx, dy) = (to.x - from.x, to.y - from.y);
-            let len2 = dx.mul_add(dx, dy * dy);
+            let len2 = float::mul_add(dx, dx, dy * dy);
             let along = if len2 <= crate::SQUARED_LENGTH_EPSILON {
                 0.0
             } else {
-                ((x - from.x).mul_add(dx, (y - from.y) * dy) / len2).clamp(0.0, 1.0)
+                (float::mul_add(x - from.x, dx, (y - from.y) * dy) / len2).clamp(0.0, 1.0)
             };
-            let gap = along
-                .mul_add(dx, from.x - x)
-                .hypot(along.mul_add(dy, from.y - y));
+            let gap = float::hypot(
+                float::mul_add(along, dx, from.x - x),
+                float::mul_add(along, dy, from.y - y),
+            );
             if gap < best.0 {
-                best = (gap, (to.u - from.u).mul_add(along, from.u));
+                best = (gap, float::mul_add(to.u - from.u, along, from.u));
             }
         }
         let mut u = best.1;
@@ -983,13 +1008,14 @@ impl Nurbs {
         for _ in 0..8 {
             let (point, d1, d2) = self.unit_derivatives(u);
             let (ex, ey) = (point[0] - x, point[1] - y);
-            let slope = ex.mul_add(d1[0], ey * d1[1]);
-            let bend = d1[0].mul_add(d1[0], d1[1] * d1[1]) + ex.mul_add(d2[0], ey * d2[1]);
+            let slope = float::mul_add(ex, d1[0], ey * d1[1]);
+            let bend =
+                float::mul_add(d1[0], d1[0], d1[1] * d1[1]) + float::mul_add(ex, d2[0], ey * d2[1]);
             if bend.abs() <= crate::ZERO_DENOMINATOR_EPSILON {
                 break;
             }
             let step = slope / bend;
-            let next = step.mul_add(-range, u).clamp(u0, u1);
+            let next = float::mul_add(step, -range, u).clamp(u0, u1);
             if step.abs() <= crate::ZERO_DENOMINATOR_EPSILON {
                 u = next;
                 break;
@@ -997,8 +1023,8 @@ impl Nurbs {
             u = next;
         }
         let here = self.at(u);
-        let (hs, hc) = here.heading.sin_cos();
-        let offset = hc.mul_add(y - here.y, -(hs * (x - here.x)));
+        let (hs, hc) = float::sin_cos(here.heading);
+        let offset = float::mul_add(hc, y - here.y, -(hs * (x - here.x)));
         Projection {
             u,
             s: self.length_between(u0, u),
@@ -1063,16 +1089,16 @@ impl Nurbs {
         let far = points
             .iter()
             .map(away)
-            .max_by(|a, b| a[0].hypot(a[1]).total_cmp(&b[0].hypot(b[1])))
+            .max_by(|a, b| float::hypot(a[0], a[1]).total_cmp(&float::hypot(b[0], b[1])))
             .unwrap_or([0.0, 0.0]);
-        let reach = far[0].hypot(far[1]);
+        let reach = float::hypot(far[0], far[1]);
         if reach <= rounding {
             return true;
         }
         points
             .iter()
             .map(away)
-            .all(|v| v[0].mul_add(far[1], -(v[1] * far[0])).abs() <= rounding * reach)
+            .all(|v| float::mul_add(v[0], far[1], -(v[1] * far[0])).abs() <= rounding * reach)
     }
 
     /// The point, first and second derivatives at `u`, in world coordinates,
@@ -1154,24 +1180,27 @@ impl Nurbs {
 fn transition_arc_transition(radius: f64, sweep: f64, spiral: f64) -> Option<(Nurbs, f64)> {
     let phi = spiral / (2.0 * radius);
     let tip = clothoid_end(radius, spiral);
-    let (sp, cp) = phi.sin_cos();
+    let (sp, cp) = float::sin_cos(phi);
     // The first three control points lie on +x, so the cubic starts straight;
     // the last two lie along the clothoid's end heading. The second one's
     // place then sets the curvature at the end to 1 / radius.
     let reach = tip[1] / sp;
-    let third = reach.mul_add(-cp, tip[0]);
+    let third = float::mul_add(reach, -cp, tip[0]);
     let second = third - 3.0 * reach * reach / (2.0 * radius * sp);
     if !(second > 0.0 && second < third) {
         return None;
     }
     let entry = [[0.0, 0.0], [second, 0.0], [third, 0.0], tip];
-    let center = [radius.mul_add(-sp, tip[0]), radius.mul_add(cp, tip[1])];
+    let center = [
+        float::mul_add(radius, -sp, tip[0]),
+        float::mul_add(radius, cp, tip[1]),
+    ];
     let turn_about = |p: [f64; 2], angle: f64| {
-        let (s, c) = angle.sin_cos();
+        let (s, c) = float::sin_cos(angle);
         let (dx, dy) = (p[0] - center[0], p[1] - center[1]);
         [
-            center[0] + c.mul_add(dx, -(s * dy)),
-            center[1] + s.mul_add(dx, c * dy),
+            center[0] + float::mul_add(c, dx, -(s * dy)),
+            center[1] + float::mul_add(s, dx, c * dy),
         ]
     };
     let arc_sweep = sweep - 2.0 * phi;
@@ -1185,10 +1214,10 @@ fn transition_arc_transition(radius: f64, sweep: f64, spiral: f64) -> Option<(Nu
     );
     let mirror = |p: [f64; 2]| {
         let (dx, dy) = (p[0] - center[0], p[1] - center[1]);
-        let along = 2.0 * dx.mul_add(ax, dy * ay);
+        let along = 2.0 * float::mul_add(dx, ax, dy * ay);
         [
-            center[0] + along.mul_add(ax, -dx),
-            center[1] + along.mul_add(ay, -dy),
+            center[0] + float::mul_add(along, ax, -dx),
+            center[1] + float::mul_add(along, ay, -dy),
         ]
     };
     let setback = center[0] - center[1] * ax / ay;
@@ -1205,13 +1234,13 @@ fn transition_arc_transition(radius: f64, sweep: f64, spiral: f64) -> Option<(Nu
             let pull = 2.0 * q1.weight;
             let k = 1.0 + pull;
             let near = ControlPoint::weighted(
-                pull.mul_add(q1.x, q0.x) / k,
-                pull.mul_add(q1.y, q0.y) / k,
+                float::mul_add(pull, q1.x, q0.x) / k,
+                float::mul_add(pull, q1.y, q0.y) / k,
                 k / 3.0,
             );
             let far = ControlPoint::weighted(
-                pull.mul_add(q1.x, q2.x) / k,
-                pull.mul_add(q1.y, q2.y) / k,
+                float::mul_add(pull, q1.x, q2.x) / k,
+                float::mul_add(pull, q1.y, q2.y) / k,
                 k / 3.0,
             );
             pieces.push(([q0, near, far, q2], radius * arc_sweep / small(count)));
@@ -1257,8 +1286,8 @@ fn clothoid_end(radius: f64, length: f64) -> [f64; 2] {
         let b = length * small(piece + 1) / small(PIECES);
         let (mid, half) = (f64::midpoint(a, b), (b - a) / 2.0);
         for (node, weight) in GAUSS {
-            let s = half.mul_add(node, mid);
-            let (sin, cos) = (s * s / (2.0 * radius * length)).sin_cos();
+            let s = float::mul_add(half, node, mid);
+            let (sin, cos) = float::sin_cos(s * s / (2.0 * radius * length));
             end[0] += weight * half * cos;
             end[1] += weight * half * sin;
         }
@@ -1326,7 +1355,10 @@ fn may_vanish(
     if in_open_half_plane(control, floor) {
         return;
     }
-    let longest = control.iter().map(|c| c[0].hypot(c[1])).fold(0.0, f64::max);
+    let longest = control
+        .iter()
+        .map(|c| float::hypot(c[0], c[1]))
+        .fold(0.0, f64::max);
     if longest <= floor || depth >= HODOGRAPH_DEPTH || *budget == 0 {
         out.push((range.0, range.1, (range.1 - range.0) * longest));
         return;
@@ -1345,10 +1377,10 @@ fn may_vanish(
 fn in_open_half_plane(vectors: &[[f64; 2]], floor: f64) -> bool {
     let mut angles = Vec::with_capacity(vectors.len());
     for v in vectors {
-        if v[0].hypot(v[1]) <= floor {
+        if float::hypot(v[0], v[1]) <= floor {
             return false;
         }
-        angles.push(v[1].atan2(v[0]));
+        angles.push(float::atan2(v[1], v[0]));
     }
     angles.sort_by(f64::total_cmp);
     let (Some(first), Some(last)) = (angles.first(), angles.last()) else {
@@ -1388,7 +1420,7 @@ const LINE_ROUNDING: f64 = 1e-14;
 fn curvature_bound(n: &[[f64; 2]], w: &[[f64; 1]], scale: f64) -> f64 {
     let longest = n
         .iter()
-        .fold(0.0, |most: f64, c| most.max(c[0].hypot(c[1])));
+        .fold(0.0, |most: f64, c| most.max(float::hypot(c[0], c[1])));
     if longest.is_nan() {
         return f64::INFINITY;
     }
@@ -1407,7 +1439,7 @@ fn curvature_bound(n: &[[f64; 2]], w: &[[f64; 1]], scale: f64) -> f64 {
         return f64::INFINITY;
     }
     let heaviest = w.iter().fold(0.0, |most: f64, c| most.max(c[0]));
-    let bound = (heaviest / longest) * heaviest * cross / (scale * shortest.powi(3));
+    let bound = (heaviest / longest) * heaviest * cross / (scale * float::powi(shortest, 3));
     // An overflow on the way is no bound at all.
     if bound.is_nan() { f64::INFINITY } else { bound }
 }
@@ -1420,14 +1452,14 @@ fn least_length(control: &[[f64; 2]]) -> f64 {
     let sum = control
         .iter()
         .fold([0.0, 0.0], |s, c| [s[0] + c[0], s[1] + c[1]]);
-    let size = sum[0].hypot(sum[1]);
+    let size = float::hypot(sum[0], sum[1]);
     if size.is_nan() || size <= 0.0 {
         return 0.0;
     }
     let toward = [sum[0] / size, sum[1] / size];
     control
         .iter()
-        .map(|c| c[0].mul_add(toward[0], c[1] * toward[1]))
+        .map(|c| float::mul_add(c[0], toward[0], c[1] * toward[1]))
         .fold(f64::INFINITY, f64::min)
         .max(0.0)
 }
@@ -1452,7 +1484,7 @@ fn cross_with_derivative(f: &[[f64; 2]]) -> Vec<f64> {
     let mut out = vec![0.0; m + n + 1];
     for (i, a) in f.iter().enumerate() {
         for (j, b) in derivative.iter().enumerate() {
-            out[i + j] += choose(m, i) * choose(n, j) * a[0].mul_add(b[1], -(a[1] * b[0]));
+            out[i + j] += choose(m, i) * choose(n, j) * float::mul_add(a[0], b[1], -(a[1] * b[0]));
         }
     }
     for (k, value) in out.iter_mut().enumerate() {
@@ -1493,7 +1525,11 @@ fn bernstein_through(samples: &[(f64, [f64; 2])]) -> Vec<[f64; 2]> {
         .iter()
         .map(|&(s, value)| {
             let mut row: Vec<f64> = (0..n)
-                .map(|i| choose(i) * s.powi(exponent(i)) * (1.0 - s).powi(exponent(degree - i)))
+                .map(|i| {
+                    choose(i)
+                        * float::powi(s, exponent(i))
+                        * float::powi(1.0 - s, exponent(degree - i))
+                })
                 .collect();
             row.extend(value);
             row
@@ -1513,7 +1549,7 @@ fn bernstein_through(samples: &[(f64, [f64; 2])]) -> Vec<[f64; 2]> {
             if row != col {
                 let factor = values[col] / head;
                 for (value, pivot) in values[col..].iter_mut().zip(&pivot_row[col..]) {
-                    *value = factor.mul_add(-pivot, *value);
+                    *value = float::mul_add(factor, -pivot, *value);
                 }
             }
         }
@@ -1544,7 +1580,7 @@ const fn exponent(n: usize) -> i32 {
 /// Whether segments `a1`–`a2` and `b1`–`b2` have a point in common.
 fn segments_touch(a1: [f64; 2], a2: [f64; 2], b1: [f64; 2], b2: [f64; 2]) -> bool {
     let side = |o: [f64; 2], a: [f64; 2], b: [f64; 2]| {
-        (a[0] - o[0]).mul_add(b[1] - o[1], -((a[1] - o[1]) * (b[0] - o[0])))
+        float::mul_add(a[0] - o[0], b[1] - o[1], -((a[1] - o[1]) * (b[0] - o[0])))
     };
     let within = |p: [f64; 2], q: [f64; 2], r: [f64; 2]| {
         r[0] >= p[0].min(q[0])
@@ -1592,7 +1628,7 @@ fn de_boor(degree: usize, knots: &[f64], ctrl: &[Homogeneous], param: f64) -> Ho
             };
             let before = work[j - 1];
             for (value, earlier) in work[j].iter_mut().zip(before) {
-                *value = (1.0 - alpha).mul_add(earlier, alpha * *value);
+                *value = float::mul_add(1.0 - alpha, earlier, alpha * *value);
             }
         }
     }

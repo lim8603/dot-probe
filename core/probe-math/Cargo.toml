@@ -8,6 +8,7 @@ repository.workspace = true
 description = "Geometry and math utilities for Probe — angles, coordinates, distances, intersections"
 
 [dependencies]
+libm = { workspace = true }
 serde = { workspace = true }
 
 [dev-dependencies]

@@ -1,5 +1,7 @@
 //! Oriented rectangles: distance to a point and overlap.
 
+use crate::float;
+
 /// A rectangle turned about its centre: `half_length` along `heading` (radians,
 /// counter-clockwise from +x), `half_width` across it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -16,7 +18,7 @@ impl OrientedRect {
     /// frame of a body at `(x, y)` heading `heading`.
     #[must_use]
     pub fn in_frame(x: f64, y: f64, heading: f64, x0: f64, x1: f64, y0: f64, y1: f64) -> Self {
-        let (sin, cos) = heading.sin_cos();
+        let (sin, cos) = float::sin_cos(heading);
         let (lx, ly) = (0.5 * (x0 + x1), 0.5 * (y0 + y1));
         Self {
             cx: x + lx * cos - ly * sin,
@@ -30,7 +32,7 @@ impl OrientedRect {
     /// Its corners, counter-clockwise.
     #[must_use]
     pub fn corners(&self) -> [(f64, f64); 4] {
-        let (sin, cos) = self.heading.sin_cos();
+        let (sin, cos) = float::sin_cos(self.heading);
         let (ax, ay) = (self.half_length * cos, self.half_length * sin);
         let (bx, by) = (-self.half_width * sin, self.half_width * cos);
         [
@@ -49,7 +51,7 @@ impl OrientedRect {
         [self.heading, other.heading]
             .into_iter()
             .flat_map(|h| {
-                let (sin, cos) = h.sin_cos();
+                let (sin, cos) = float::sin_cos(h);
                 [(cos, sin), (-sin, cos)]
             })
             .all(|axis| {
@@ -68,11 +70,11 @@ impl OrientedRect {
     /// How far `(x, y)` lies from it, m; 0 on or inside it.
     #[must_use]
     pub fn distance_to(&self, x: f64, y: f64) -> f64 {
-        let (sin, cos) = self.heading.sin_cos();
+        let (sin, cos) = float::sin_cos(self.heading);
         let (dx, dy) = (x - self.cx, y - self.cy);
-        let along = dx.mul_add(cos, dy * sin).abs() - self.half_length;
-        let across = (-dx).mul_add(sin, dy * cos).abs() - self.half_width;
-        along.max(0.0).hypot(across.max(0.0))
+        let along = float::mul_add(dx, cos, dy * sin).abs() - self.half_length;
+        let across = float::mul_add(-dx, sin, dy * cos).abs() - self.half_width;
+        float::hypot(along.max(0.0), across.max(0.0))
     }
 }
 

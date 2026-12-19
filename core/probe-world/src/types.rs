@@ -1,3 +1,4 @@
+use probe_math::float;
 use serde::{Deserialize, Serialize};
 
 /// 2D/2.5D position with orientation.
@@ -36,7 +37,7 @@ impl Pose {
     /// Euclidean distance to another pose (2D).
     #[must_use]
     pub fn distance_to(&self, other: &Self) -> f64 {
-        ((self.x - other.x).powi(2) + (self.y - other.y).powi(2)).sqrt()
+        (float::powi(self.x - other.x, 2) + float::powi(self.y - other.y, 2)).sqrt()
     }
 }
 
@@ -118,7 +119,7 @@ impl Polygon {
             return Some(0.0);
         }
         let dir = [to[0] - from[0], to[1] - from[1]];
-        let len2 = dir[0].mul_add(dir[0], dir[1] * dir[1]);
+        let len2 = float::mul_add(dir[0], dir[0], dir[1] * dir[1]);
         if len2 == 0.0 {
             return None;
         }
@@ -129,22 +130,22 @@ impl Polygon {
             let v1 = self.vertices[(i + 1) % n];
             let edge = [v1[0] - v0[0], v1[1] - v0[1]];
             let rel = [v0[0] - from[0], v0[1] - from[1]];
-            let denom = dir[0].mul_add(edge[1], -(dir[1] * edge[0]));
+            let denom = float::mul_add(dir[0], edge[1], -(dir[1] * edge[0]));
             let along = if denom.abs() < EPS {
                 // Parallel: only an edge on the segment's own line can touch it.
-                if rel[0].mul_add(dir[1], -(rel[1] * dir[0])).abs() > EPS {
+                if float::mul_add(rel[0], dir[1], -(rel[1] * dir[0])).abs() > EPS {
                     continue;
                 }
-                let t0 = rel[0].mul_add(dir[0], rel[1] * dir[1]) / len2;
-                let t1 = (v1[0] - from[0]).mul_add(dir[0], (v1[1] - from[1]) * dir[1]) / len2;
+                let t0 = float::mul_add(rel[0], dir[0], rel[1] * dir[1]) / len2;
+                let t1 = float::mul_add(v1[0] - from[0], dir[0], (v1[1] - from[1]) * dir[1]) / len2;
                 let (lo, hi) = (t0.min(t1), t0.max(t1));
                 if hi < 0.0 || lo > 1.0 {
                     continue;
                 }
                 lo.max(0.0)
             } else {
-                let along = rel[0].mul_add(edge[1], -(rel[1] * edge[0])) / denom;
-                let on_edge = rel[0].mul_add(dir[1], -(rel[1] * dir[0])) / denom;
+                let along = float::mul_add(rel[0], edge[1], -(rel[1] * edge[0])) / denom;
+                let on_edge = float::mul_add(rel[0], dir[1], -(rel[1] * dir[0])) / denom;
                 if !(0.0..=1.0).contains(&along) || !(0.0..=1.0).contains(&on_edge) {
                     continue;
                 }
@@ -163,9 +164,9 @@ impl Polygon {
     pub fn entry_along_path(&self, points: &[[f64; 2]]) -> Option<f64> {
         let mut before = 0.0;
         for w in points.windows(2) {
-            let length = (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
+            let length = float::hypot(w[1][0] - w[0][0], w[1][1] - w[0][1]);
             if let Some(t) = self.entry_along(w[0], w[1]) {
-                return Some(t.mul_add(length, before));
+                return Some(float::mul_add(t, length, before));
             }
             before += length;
         }

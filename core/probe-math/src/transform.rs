@@ -4,7 +4,11 @@
 //! 2D AGV use is supported via convenience constructors that set z=0,
 //! roll=pitch=0.
 
+use crate::float;
 use std::ops::Mul;
+
+/// How far below 1 `|sin(pitch)|` may fall and still count as gimbal lock.
+const GIMBAL_LOCK_MARGIN: f64 = 4.0 * f64::EPSILON;
 
 // ── Quaternion ───────────────────────────────────────────────────────
 
@@ -45,10 +49,10 @@ impl Quaternion {
     pub fn from_yaw(yaw: f64) -> Self {
         let half = yaw * 0.5;
         Self {
-            w: half.cos(),
+            w: float::cos(half),
             x: 0.0,
             y: 0.0,
-            z: half.sin(),
+            z: float::sin(half),
         }
     }
 
@@ -56,9 +60,9 @@ impl Quaternion {
     /// Rotation order: Z(yaw) * Y(pitch) * X(roll).
     #[must_use]
     pub fn from_euler(roll: f64, pitch: f64, yaw: f64) -> Self {
-        let (sr, cr) = (roll * 0.5).sin_cos();
-        let (sp, cp) = (pitch * 0.5).sin_cos();
-        let (sy, cy) = (yaw * 0.5).sin_cos();
+        let (sr, cr) = float::sin_cos(roll * 0.5);
+        let (sp, cp) = float::sin_cos(pitch * 0.5);
+        let (sy, cy) = float::sin_cos(yaw * 0.5);
 
         Self::new(
             cr * cp * cy + sr * sp * sy,
@@ -73,7 +77,7 @@ impl Quaternion {
     pub fn yaw(&self) -> f64 {
         let siny_cosp = 2.0 * (self.w * self.z + self.x * self.y);
         let cosy_cosp = 1.0 - 2.0 * (self.y * self.y + self.z * self.z);
-        siny_cosp.atan2(cosy_cosp)
+        float::atan2(siny_cosp, cosy_cosp)
     }
 
     /// Extract (roll, pitch, yaw) Euler angles in radians.
@@ -85,23 +89,33 @@ impl Quaternion {
     #[allow(clippy::similar_names)]
     #[must_use]
     pub fn to_euler(&self) -> (f64, f64, f64) {
+        // Pitch (Y)
+        let sinp = 2.0 * (self.w * self.y - self.z * self.x);
+
+        // Gimbal lock: roll and yaw turn about the same axis, so only their
+        // difference (pitch up) or sum (pitch down) is defined. Computing each
+        // with `atan2` would divide rounding noise by rounding noise; instead
+        // pin roll to 0 and take the combined angle from the half-angle
+        // quaternion components, which stay well-conditioned. The threshold
+        // is a few ULPs below 1, where `cos(pitch)` is about 3e-8 and the
+        // `atan2` arguments of the regular branch are still above noise.
+        if sinp.abs() >= 1.0 - GIMBAL_LOCK_MARGIN {
+            let pitch = std::f64::consts::FRAC_PI_2.copysign(sinp);
+            let combined = 2.0 * float::atan2(self.x, self.w);
+            let yaw = if sinp > 0.0 { -combined } else { combined };
+            return (0.0, pitch, yaw);
+        }
+
         // Roll (X)
         let sinr_cosp = 2.0 * (self.w * self.x + self.y * self.z);
         let cosr_cosp = 1.0 - 2.0 * (self.x * self.x + self.y * self.y);
-        let roll = sinr_cosp.atan2(cosr_cosp);
-
-        // Pitch (Y) — clamp for gimbal lock
-        let sinp = 2.0 * (self.w * self.y - self.z * self.x);
-        let pitch = if sinp.abs() >= 1.0 {
-            std::f64::consts::FRAC_PI_2.copysign(sinp)
-        } else {
-            sinp.asin()
-        };
+        let roll = float::atan2(sinr_cosp, cosr_cosp);
+        let pitch = float::asin(sinp);
 
         // Yaw (Z)
         let siny_cosp = 2.0 * (self.w * self.z + self.x * self.y);
         let cosy_cosp = 1.0 - 2.0 * (self.y * self.y + self.z * self.z);
-        let yaw = siny_cosp.atan2(cosy_cosp);
+        let yaw = float::atan2(siny_cosp, cosy_cosp);
 
         (roll, pitch, yaw)
     }
@@ -316,6 +330,27 @@ mod tests {
         assert!((r - r2).abs() < TOL, "roll: {r} vs {r2}");
         assert!((p - p2).abs() < TOL, "pitch: {p} vs {p2}");
         assert!((y - y2).abs() < TOL, "yaw: {y} vs {y2}");
+    }
+
+    #[test]
+    fn quaternion_euler_roundtrip_at_gimbal_lock() {
+        for pitch in [FRAC_PI_2, -FRAC_PI_2] {
+            let q = Quaternion::from_euler(0.3, pitch, -1.2);
+            let (r, p, y) = q.to_euler();
+            let back = Quaternion::from_euler(r, p, y);
+            // A quaternion and its negation are the same rotation.
+            let sign = if q.w * back.w + q.x * back.x + q.y * back.y + q.z * back.z < 0.0 {
+                -1.0
+            } else {
+                1.0
+            };
+            for (a, b) in [(q.w, back.w), (q.x, back.x), (q.y, back.y), (q.z, back.z)] {
+                assert!(
+                    (a - sign * b).abs() < 1e-12,
+                    "pitch {pitch}: {q:?} vs {back:?}"
+                );
+            }
+        }
     }
 
     #[test]
