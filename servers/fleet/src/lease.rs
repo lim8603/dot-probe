@@ -265,19 +265,12 @@ impl Ledger {
         ttl: Duration,
         seen: Option<i64>,
     ) -> Result<Option<i64>, sqlx::Error> {
-        let records_ttl = self.lease_records_ttl().await?;
         let Some(seen) = seen else {
-            let statement = if records_ttl {
-                "INSERT INTO ledger.fleet_lease (id, holder, host, generation, expires_at, ttl_ms) \
+            let statement = "INSERT INTO ledger.fleet_lease \
+                 (id, holder, host, generation, expires_at, ttl_ms) \
                  VALUES (1, $1, $2, 1, now() + $3 * interval '1 second', round($3 * 1000)) \
                  ON CONFLICT (id) DO NOTHING \
-                 RETURNING generation"
-            } else {
-                "INSERT INTO ledger.fleet_lease (id, holder, host, generation, expires_at) \
-                 VALUES (1, $1, $2, 1, now() + $3 * interval '1 second') \
-                 ON CONFLICT (id) DO NOTHING \
-                 RETURNING generation"
-            };
+                 RETURNING generation";
             return sqlx::query_scalar(statement)
                 .bind(holder)
                 .bind(host)
@@ -287,24 +280,18 @@ impl Ledger {
         };
         // Two contenders that read the same count: the second waits on the row
         // lock and re-reads the count the first moved on, so it updates nothing.
-        let statement = format!(
-            "UPDATE ledger.fleet_lease \
+        let statement = "UPDATE ledger.fleet_lease \
                 SET generation = generation + (holder <> $1)::int, \
                     acquired_at = CASE WHEN holder = $1 THEN acquired_at ELSE now() END, \
                     holder = $1, \
                     host = $2, \
                     renewals = renewals + 1, \
                     released = false, \
-                    expires_at = now() + $3 * interval '1 second'{} \
+                    expires_at = now() + $3 * interval '1 second', \
+                    ttl_ms = round($3 * 1000) \
               WHERE id = 1 AND renewals = $4 \
-             RETURNING generation",
-            if records_ttl {
-                ", ttl_ms = round($3 * 1000)"
-            } else {
-                ""
-            }
-        );
-        sqlx::query_scalar(&statement)
+             RETURNING generation";
+        sqlx::query_scalar(statement)
             .bind(holder)
             .bind(host)
             .bind(ttl.as_secs_f64())
@@ -320,18 +307,11 @@ impl Ledger {
     ///
     /// Any database error.
     pub async fn renew_lease(&self, holder: Uuid, ttl: Duration) -> Result<bool, sqlx::Error> {
-        let statement = if self.lease_records_ttl().await? {
-            "UPDATE ledger.fleet_lease \
+        let statement = "UPDATE ledger.fleet_lease \
                 SET expires_at = now() + $2 * interval '1 second', \
                     renewals = renewals + 1, \
                     ttl_ms = round($2 * 1000) \
-              WHERE id = 1 AND holder = $1 AND NOT released"
-        } else {
-            "UPDATE ledger.fleet_lease \
-                SET expires_at = now() + $2 * interval '1 second', \
-                    renewals = renewals + 1 \
-              WHERE id = 1 AND holder = $1 AND NOT released"
-        };
+              WHERE id = 1 AND holder = $1 AND NOT released";
         let renewed = sqlx::query(statement)
             .bind(holder)
             .bind(ttl.as_secs_f64())
@@ -365,13 +345,8 @@ impl Ledger {
     ///
     /// Any database error.
     pub async fn lease_holder(&self) -> Result<Option<LeaseHolder>, sqlx::Error> {
-        let statement = if self.lease_records_ttl().await? {
-            "SELECT holder, host, generation, renewals, released, ttl_ms \
-               FROM ledger.fleet_lease WHERE id = 1"
-        } else {
-            "SELECT holder, host, generation, renewals, released, NULL::bigint \
-               FROM ledger.fleet_lease WHERE id = 1"
-        };
+        let statement = "SELECT holder, host, generation, renewals, released, ttl_ms \
+               FROM ledger.fleet_lease WHERE id = 1";
         let row: Option<(Uuid, String, i64, i64, bool, Option<i64>)> = sqlx::query_as(statement)
             .fetch_optional(self.pool())
             .await?;

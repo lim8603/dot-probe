@@ -133,10 +133,6 @@ pub struct Ledger {
     retention_days: u32,
     /// Whether it takes writes now, shared by every clone.
     health: Arc<LedgerHealth>,
-    /// Set once the lease table is seen to record its holder's lease length
-    /// (`ttl_ms`); a column, once added, is never dropped, so it is not asked
-    /// again. See [`crate::lease`].
-    lease_records_ttl: Arc<AtomicBool>,
     /// The run whose lease an order or a withdrawal is written under, for a
     /// pair that shares this ledger. See [`Ledger::fenced_by`].
     fence: Option<Uuid>,
@@ -536,31 +532,8 @@ impl Ledger {
             pool,
             retention_days: DEFAULT_RETENTION_DAYS,
             health: Arc::default(),
-            lease_records_ttl: Arc::default(),
             fence: None,
         }
-    }
-
-    /// Whether the lease table has the `ttl_ms` column. A standby reaches the
-    /// ledger before it may migrate it, so the previous version's schema, without
-    /// the column, has to run the lease statements too.
-    ///
-    /// # Errors
-    ///
-    /// Any database error.
-    pub(crate) async fn lease_records_ttl(&self) -> Result<bool, sqlx::Error> {
-        if self.lease_records_ttl.load(Ordering::Relaxed) {
-            return Ok(true);
-        }
-        let has: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM information_schema.columns               WHERE table_schema = 'ledger' AND table_name = 'fleet_lease'                 AND column_name = 'ttl_ms')",
-        )
-        .fetch_one(&self.pool)
-        .await?;
-        if has {
-            self.lease_records_ttl.store(true, Ordering::Relaxed);
-        }
-        Ok(has)
     }
 
     /// Whether it takes writes now.
