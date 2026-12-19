@@ -337,10 +337,12 @@ async fn full_document_roundtrip_preserves_unknown_keys() {
     let (_, body, _) = send(&fx.app, "GET", &uri, None, None).await;
     assert_eq!(body["data"]["nodes"].as_array().unwrap().len(), 2);
     assert_eq!(body["data"]["links"][0]["to"], "n2");
-    assert!(
-        body["data"]["ports"][0].get("pose").is_none()
-            && body["data"]["ports"][0].get("offset").is_none(),
-        "a port sits at its contact node; a pose or retired offset sent is dropped"
+    // The overlay keeps a port's `pose` and `offset` as sent; only promotion drops
+    // them (`world_ir::a_ports_offset_travels_into_the_pack`).
+    assert_eq!(body["data"]["ports"][0]["pose"], data["ports"][0]["pose"]);
+    assert_eq!(
+        body["data"]["ports"][0]["offset"],
+        data["ports"][0]["offset"]
     );
     assert_eq!(
         body["data"]["ports"][1]["node_id"], "n1",

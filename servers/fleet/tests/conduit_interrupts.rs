@@ -10,6 +10,8 @@
 // this suite failing.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+mod common;
+
 use std::time::{Duration, Instant};
 
 use probe_fleet_interface::state::RobotFaultState;
@@ -17,97 +19,10 @@ use probe_fleet_interface::types::{Capabilities, capability};
 use probe_fleet_interface_conduit::{ConduitHub, MqttConduitRobot, pb};
 use probe_fleet_server::persist::FleetPersistSnapshot;
 use probe_fleet_server::runtime::DEFAULT_POLL_DT_MS;
-use probe_fleet_server::snapshot::RobotSnapshot;
-use probe_fleet_server::{FleetRuntime, Mission, MissionSpec, RobotSession, Task, TaskDag};
-use probe_router_astar::AstarRouter;
-use probe_scheduler_greedy::GreedyScheduler;
-use probe_traffic_basic::BasicTrafficManager;
-use probe_world::{Polygon, Pose, RouteGraph, RouteLink, RouteNode, Zone};
+use probe_fleet_server::{FleetRuntime, RobotSession};
 use uuid::Uuid;
 
-#[path = "../../robot/tests/support/broker.rs"]
-mod broker;
-
-/// Starts a plaintext broker of this test process on a free loopback port with
-/// the fleet's hub linked to it, the way the fleet links its own
-/// ([`broker::broker_with`]: a port another test process's broker took is not
-/// taken for this one).
-fn start_broker() -> (u16, ConduitHub) {
-    broker::broker_with(|broker| ConduitHub::attach(broker).unwrap())
-}
-
-fn node(id: &str, x: f64) -> RouteNode {
-    RouteNode {
-        enabled: true,
-        id: id.to_owned(),
-        label: None,
-        position: Pose::new(x, 0.0, 0.0),
-        constraints: vec![],
-        service_point: false,
-        wait_models: Vec::new(),
-        arrival_radius: None,
-    }
-}
-
-fn link(id: &str, from: &str, to: &str) -> [RouteLink; 2] {
-    let one_way = |id: String, from: &str, to: &str| RouteLink {
-        trajectory: None,
-        enabled: true,
-        id,
-        from: from.to_owned(),
-        to: to.to_owned(),
-        speed_limit: None,
-        cost: None,
-        drive: None,
-    };
-    [
-        one_way(id.to_owned(), from, to),
-        one_way(format!("{id}~r"), to, from),
-    ]
-}
-
-fn zone(id: &str, x0: f64, x1: f64) -> Zone {
-    Zone {
-        enabled: true,
-        id: id.to_owned(),
-        label: None,
-        polygon: Polygon::new(vec![[x0, -5.0], [x1, -5.0], [x1, 5.0], [x0, 5.0]]),
-        tags: vec![],
-        rules_ref: None,
-        work_instruction_ref: None,
-        wait_models: Vec::new(),
-    }
-}
-
-/// A line A(0)—M(10)—B(20), one zone per node: every route from A to B asks for
-/// ZM first.
-fn runtime() -> FleetRuntime {
-    let graph = RouteGraph::from_nodes_and_links(
-        vec![node("A", 0.0), node("M", 10.0), node("B", 20.0)],
-        &[link("AM", "A", "M"), link("MB", "M", "B")].concat(),
-    );
-    let zones = vec![
-        zone("ZA", -5.0, 5.0),
-        zone("ZM", 5.0, 15.0),
-        zone("ZB", 15.0, 25.0),
-    ];
-    FleetRuntime::new(
-        Box::new(GreedyScheduler::new()),
-        Box::new(AstarRouter::new(graph.clone())),
-        Box::new(BasicTrafficManager::new()),
-    )
-    .with_world(graph, zones)
-}
-
-/// A mission to drive to B, and the id of its one task.
-fn to_b() -> (Mission, Uuid) {
-    let task = Task::new("navigate")
-        .with_capability(capability::NAVIGATION)
-        .with_target("B");
-    let task_id = task.id().as_uuid();
-    let dag = TaskDag::new(vec![task]).unwrap();
-    (Mission::new(MissionSpec::new("to-b"), dag), task_id)
-}
+use common::conduit::{line_runtime, snapshot, start_broker, to_b};
 
 /// Brings robot `id` up on the broker, built by `build` from a fresh robot at A,
 /// and registers its channel with the runtime.
@@ -124,13 +39,6 @@ async fn attach(
     caps.add(capability::NAVIGATION);
     let adapter = hub.adapter(id, caps).unwrap();
     rt.register_robot(RobotSession::new(Box::new(adapter)));
-}
-
-fn snapshot(rt: &FleetRuntime, id: Uuid) -> RobotSnapshot {
-    rt.robot_snapshots()
-        .into_iter()
-        .find(|s| s.robot_id == id)
-        .unwrap()
 }
 
 /// Ticks the runtime a poll period apart until `done` holds or the budget runs
@@ -164,7 +72,7 @@ fn held_and_through(rt: &FleetRuntime, a: Uuid, b: Uuid) -> (Uuid, Uuid) {
 async fn a_held_conduit_robot_pauses_drops_its_cancelled_task_and_runs_on_past_another_robots_stop()
 {
     let (port, hub) = start_broker();
-    let mut rt = runtime();
+    let mut rt = line_runtime();
     let (r1, r2) = (Uuid::new_v4(), Uuid::new_v4());
     attach(&mut rt, &hub, port, r1, |r| r).await;
     attach(&mut rt, &hub, port, r2, |r| r).await;
@@ -236,7 +144,7 @@ async fn a_held_conduit_robot_pauses_drops_its_cancelled_task_and_runs_on_past_a
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_emergency_stop_does_not_wait_for_a_robot_slow_to_answer_its_dispatch() {
     let (port, hub) = start_broker();
-    let mut rt = runtime();
+    let mut rt = line_runtime();
     rt.begin_service("sol-1").expect("sol-1 starts");
     let slow = Uuid::new_v4();
     let (mut dispatches, mut interrupts) = (None, None);
@@ -271,7 +179,7 @@ async fn an_emergency_stop_does_not_wait_for_a_robot_slow_to_answer_its_dispatch
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_refused_pause_is_sent_again() {
     let (port, hub) = start_broker();
-    let mut rt = runtime();
+    let mut rt = line_runtime();
     let (r1, r2) = (Uuid::new_v4(), Uuid::new_v4());
     let mut counters = Vec::new();
     for id in [r1, r2] {
@@ -303,7 +211,7 @@ async fn a_refused_pause_is_sent_again() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn robots_driving_through_a_fleet_restart_are_not_let_into_one_zone() {
     let (port, hub) = start_broker();
-    let mut before = runtime();
+    let mut before = line_runtime();
     let (r1, r2) = (Uuid::new_v4(), Uuid::new_v4());
     attach(&mut before, &hub, port, r1, |r| r).await;
     attach(&mut before, &hub, port, r2, |r| r).await;
@@ -322,7 +230,7 @@ async fn robots_driving_through_a_fleet_restart_are_not_let_into_one_zone() {
         ..FleetPersistSnapshot::default()
     };
     before.shutdown().await;
-    let mut after = runtime();
+    let mut after = line_runtime();
     after.restore(restored);
     let mut caps = Capabilities::new();
     caps.add(capability::NAVIGATION);

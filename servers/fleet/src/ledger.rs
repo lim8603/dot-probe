@@ -41,6 +41,18 @@ pub fn reads_up_to() -> i64 {
     MIGRATOR.iter().map(|m| m.version).max().unwrap_or(0)
 }
 
+/// Whether `error` is the database saying a column or table this build asks for
+/// is not there: the ledger was migrated by a build older than this one needs.
+#[must_use]
+pub fn schema_too_old(error: &sqlx::Error) -> bool {
+    const UNDEFINED_COLUMN: &str = "42703";
+    const UNDEFINED_TABLE: &str = "42P01";
+    error
+        .as_database_error()
+        .and_then(sqlx::error::DatabaseError::code)
+        .is_some_and(|code| code == UNDEFINED_COLUMN || code == UNDEFINED_TABLE)
+}
+
 /// Whether this build can read a ledger.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Compat {
@@ -133,10 +145,6 @@ pub struct Ledger {
     retention_days: u32,
     /// Whether it takes writes now, shared by every clone.
     health: Arc<LedgerHealth>,
-    /// Set once the lease table is seen to record its holder's lease length
-    /// (`ttl_ms`); a column, once added, is never dropped, so it is not asked
-    /// again. See [`crate::lease`].
-    lease_records_ttl: Arc<AtomicBool>,
     /// The run whose lease an order or a withdrawal is written under, for a
     /// pair that shares this ledger. See [`Ledger::fenced_by`].
     fence: Option<Uuid>,
@@ -512,23 +520,20 @@ impl Ledger {
         Ok(ids.iter().filter_map(|id| id.parse().ok()).collect())
     }
 
-    /// Whether this build can read the ledger. One from before the `compat`
-    /// table is read as readable.
+    /// Whether this build can read the ledger.
     ///
     /// # Errors
     ///
     /// Any database error.
     pub async fn compat(&self) -> Result<Compat, sqlx::Error> {
-        let needs: Option<i64> = sqlx::query_scalar(
-            "SELECT CASE WHEN to_regclass('ledger.compat') IS NULL THEN NULL \
-                    ELSE (SELECT min_reader FROM ledger.compat WHERE id = 1) END",
-        )
-        .fetch_one(&self.pool)
-        .await?;
+        let needs: i64 = sqlx::query_scalar("SELECT min_reader FROM ledger.compat WHERE id = 1")
+            .fetch_one(&self.pool)
+            .await?;
         let reads = reads_up_to();
-        Ok(match needs {
-            Some(needs) if needs > reads => Compat::TooOld { needs, reads },
-            _ => Compat::Readable,
+        Ok(if needs > reads {
+            Compat::TooOld { needs, reads }
+        } else {
+            Compat::Readable
         })
     }
 
@@ -539,31 +544,8 @@ impl Ledger {
             pool,
             retention_days: DEFAULT_RETENTION_DAYS,
             health: Arc::default(),
-            lease_records_ttl: Arc::default(),
             fence: None,
         }
-    }
-
-    /// Whether the lease table has the `ttl_ms` column. A standby reaches the
-    /// ledger before it may migrate it, so the previous version's schema, without
-    /// the column, has to run the lease statements too.
-    ///
-    /// # Errors
-    ///
-    /// Any database error.
-    pub(crate) async fn lease_records_ttl(&self) -> Result<bool, sqlx::Error> {
-        if self.lease_records_ttl.load(Ordering::Relaxed) {
-            return Ok(true);
-        }
-        let has: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM information_schema.columns               WHERE table_schema = 'ledger' AND table_name = 'fleet_lease'                 AND column_name = 'ttl_ms')",
-        )
-        .fetch_one(&self.pool)
-        .await?;
-        if has {
-            self.lease_records_ttl.store(true, Ordering::Relaxed);
-        }
-        Ok(has)
     }
 
     /// Whether it takes writes now.
@@ -1816,8 +1798,7 @@ pub const RUN_BEAT: Duration = Duration::from_secs(5);
 /// Whether a boot quarantines what the runs before it kept dying with, by
 /// `restart.quarantine` of the policy the last hand-over brought (`last`, the
 /// text as it came). A policy that does not set it, or none recorded, leaves it
-/// to `FLEET_RESTART_QUARANTINE` (`off` turns it off) while that is still read,
-/// and otherwise on.
+/// on.
 #[must_use]
 pub fn restart_quarantine_on(last: Option<&str>) -> bool {
     restart_quarantine(last).on
@@ -1837,21 +1818,9 @@ pub fn restart_quarantine(last: Option<&str>) -> crate::wire::BootQuarantineBody
             from: QuarantineFrom::Policy,
         };
     }
-    match std::env::var("FLEET_RESTART_QUARANTINE") {
-        Ok(v) => {
-            eprintln!(
-                "FLEET_RESTART_QUARANTINE is read only while the solution's policy does not set \
-                 restart.quarantine; set it there"
-            );
-            BootQuarantineBody {
-                on: !v.trim().eq_ignore_ascii_case("off"),
-                from: QuarantineFrom::Deployment,
-            }
-        }
-        Err(_) => BootQuarantineBody {
-            on: true,
-            from: QuarantineFrom::Default,
-        },
+    BootQuarantineBody {
+        on: true,
+        from: QuarantineFrom::Default,
     }
 }
 

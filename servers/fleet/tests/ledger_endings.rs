@@ -10,35 +10,16 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 #![cfg(feature = "serve")]
 
+mod common;
+
 use probe_fleet_server::ledger::{
     ActCount, EVENT_PAYLOAD_RESUMED, EVENT_PAYLOAD_SETTLED, EndingCount, Ledger,
 };
 use uuid::Uuid;
 
-const PREFIX: &str = "t-endings-";
+use common::db::database_url;
 
-fn database_url() -> Option<String> {
-    let Ok(url) = std::env::var("TEST_FLEET_DATABASE_URL") else {
-        assert!(
-            std::env::var("PROBE_REQUIRE_DB").is_err(),
-            "PROBE_REQUIRE_DB is set but TEST_FLEET_DATABASE_URL is not — this test would \
-             have skipped and reported green"
-        );
-        eprintln!("skipping: TEST_FLEET_DATABASE_URL is not set");
-        return None;
-    };
-    let database = url
-        .rsplit('/')
-        .next()
-        .and_then(|tail| tail.split('?').next())
-        .unwrap_or_default();
-    assert!(
-        database.ends_with("_test"),
-        "TEST_FLEET_DATABASE_URL names `{database}`; the suite writes for real, so it must \
-         end in `_test`"
-    );
-    Some(url)
-}
+const PREFIX: &str = "t-endings-";
 
 /// A finished order row, `days_ago` days back.
 async fn finished(

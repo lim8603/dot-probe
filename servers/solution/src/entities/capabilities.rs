@@ -55,17 +55,20 @@ async fn list() -> Json<Vec<CapabilityEntry>> {
 /// Check a `capabilities` array against the catalogue for `subject`.
 ///
 /// # Errors
-/// [`ApiError::Validation`] if the value is not an array, or if a string entry
-/// is neither catalogued for this subject nor marked as a vendor's own
-/// (`x-` prefix).
+/// [`ApiError::Validation`] if the value is not an array, if an entry is not a
+/// string (the message names its position), or if a string entry is neither
+/// catalogued for this subject nor marked as a vendor's own (`x-` prefix).
 pub fn validate(value: &Value, subject: Subject) -> ApiResult<()> {
     let entries = value
         .as_array()
         .ok_or_else(|| ApiError::Validation("capabilities must be an array".to_owned()))?;
 
-    for entry in entries {
-        // Structured (object) entries predate the catalogue and are not checked here.
-        let Some(id) = entry.as_str() else { continue };
+    for (index, entry) in entries.iter().enumerate() {
+        let Some(id) = entry.as_str() else {
+            return Err(ApiError::Validation(format!(
+                "capabilities must be an array of strings (entry {index} is not a string)"
+            )));
+        };
         if capability::is_declarable(id, subject) {
             continue;
         }
@@ -145,9 +148,10 @@ mod tests {
     }
 
     #[test]
-    fn structured_entries_are_left_alone() {
+    fn structured_entries_are_refused() {
         let v = serde_json::json!([capability::NAVIGATION, {"id": "legacy", "param": 3}]);
-        assert!(validate(&v, Subject::Robot).is_ok());
+        let err = validate(&v, Subject::Robot).expect_err("an object entry");
+        assert!(format!("{err:?}").contains("strings"), "{err:?}");
     }
 
     #[test]

@@ -10,6 +10,8 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 #![cfg(feature = "serve")]
 
+mod common;
+
 use std::net::SocketAddr;
 use std::str::FromStr as _;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -28,35 +30,14 @@ use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use tokio::sync::watch;
 use uuid::Uuid;
 
+use common::db::database_url;
+
 const PREFIX: &str = "t-stream-";
 const WAIT: Duration = Duration::from_secs(20);
 const HOUR: Duration = Duration::from_hours(1);
 
 /// A relay takes every unsent row: one test at a time.
 static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
-fn database_url() -> Option<String> {
-    let Ok(url) = std::env::var("TEST_FLEET_DATABASE_URL") else {
-        assert!(
-            std::env::var("PROBE_REQUIRE_DB").is_err(),
-            "PROBE_REQUIRE_DB is set but TEST_FLEET_DATABASE_URL is not — this test would \
-             have skipped and reported green"
-        );
-        eprintln!("skipping: TEST_FLEET_DATABASE_URL is not set");
-        return None;
-    };
-    let database = url
-        .rsplit('/')
-        .next()
-        .and_then(|tail| tail.split('?').next())
-        .unwrap_or_default();
-    assert!(
-        database.ends_with("_test"),
-        "TEST_FLEET_DATABASE_URL names `{database}`; the suite writes for real, so it must \
-         end in `_test`"
-    );
-    Some(url)
-}
 
 async fn ledger() -> Option<(String, PgPool)> {
     let url = database_url()?;
@@ -258,7 +239,10 @@ async fn a_stream_outage_delays_the_copy_and_a_replay_does_not_double_it() {
     let (_, order_id) = recorded_order(&pool).await;
     let lag = relay(&pool, stream.clone());
 
-    wait_until("the unsent row to be counted", async || lag.unsent() >= 1).await;
+    wait_until("the unsent row to be counted", async || {
+        lag.unsent().is_some_and(|n| n >= 1)
+    })
+    .await;
     assert!(lag.oldest_unsent_age().is_some());
     assert!(stream_events(&stream, order_id).is_empty());
     assert!(

@@ -7,11 +7,15 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 #![cfg(feature = "serve")]
 
+mod common;
+
 use probe_fleet_server::ledger::Ledger;
 use sqlx::postgres::PgConnectOptions;
 use sqlx::{ConnectOptions as _, Connection as _};
 use std::str::FromStr as _;
 use uuid::Uuid;
+
+use common::db::database_url;
 
 /// A fresh database next to the test database, dropped when the test ends.
 struct Scratch {
@@ -22,15 +26,7 @@ struct Scratch {
 
 impl Scratch {
     async fn new() -> Option<Self> {
-        let Ok(url) = std::env::var("TEST_FLEET_DATABASE_URL") else {
-            assert!(
-                std::env::var("PROBE_REQUIRE_DB").is_err(),
-                "PROBE_REQUIRE_DB is set but TEST_FLEET_DATABASE_URL is not — this test would \
-                 have skipped and reported green"
-            );
-            eprintln!("skipping: TEST_FLEET_DATABASE_URL is not set");
-            return None;
-        };
+        let url = database_url()?;
         let admin = PgConnectOptions::from_str(&url).unwrap();
         let name = format!("probe_fleet_versions_{}_test", Uuid::new_v4().simple());
         let mut conn = admin.connect().await.unwrap();
@@ -188,76 +184,39 @@ async fn reaching_a_ledger_does_not_migrate_it() {
     assert!(migrated);
 }
 
-/// Applies this build's migrations up to `last` only: a ledger as the previous
-/// version left it.
-async fn migrate_through(url: &str, last: i64) {
-    use sqlx::migrate::Migrate as _;
-    let mut conn = sqlx::PgConnection::connect(url).await.unwrap();
-    conn.ensure_migrations_table().await.unwrap();
-    for migration in probe_fleet_server::ledger::MIGRATOR
-        .iter()
-        .filter(|m| m.version <= last)
-    {
-        conn.apply(migration).await.unwrap();
-    }
-    conn.close().await.unwrap();
-}
-
-/// A standby of this build reaches a ledger the previous version migrated, before it
-/// may migrate it: the lease statements run on that schema, so it takes the lease,
-/// whether no run ever took it or the previous holder let it go, and keeps it after
-/// migrating.
+/// A ledger from before the lease carried its length (migration 0011 and older)
+/// is not one this build can take the lease on: the standby says so once, by name,
+/// rather than waiting in silence, and takes over once the ledger is migrated.
 #[tokio::test]
-async fn a_standby_takes_the_lease_on_the_previous_versions_schema() {
-    use probe_fleet_server::lease;
-    use probe_fleet_server::ledger::Compat;
-    use std::time::Duration;
+async fn a_standby_on_a_ledger_too_old_for_the_lease_says_so_once() {
+    use probe_fleet_server::lease::{self, StandbyEvent};
 
-    for released_by_previous in [false, true] {
-        let Some(scratch) = Scratch::new().await else {
-            return;
-        };
-        migrate_through(&scratch.url, 11).await;
-        let ledger = Ledger::reach(&scratch.url).await.unwrap();
-        if released_by_previous {
-            // The previous version's own statements: no `ttl_ms` yet.
-            sqlx::query(
-                "INSERT INTO ledger.fleet_lease (id, holder, host, generation, expires_at) \
-                 VALUES (1, $1, 'old-host', 1, now() + interval '1 second')",
-            )
-            .bind(Uuid::new_v4())
-            .execute(ledger.pool())
-            .await
-            .unwrap();
-            sqlx::query(
-                "UPDATE ledger.fleet_lease \
-                    SET expires_at = now(), renewals = renewals + 1, released = true \
-                  WHERE id = 1",
-            )
-            .execute(ledger.pool())
-            .await
-            .unwrap();
-        }
-        let compat = ledger.compat().await.unwrap();
-        let read = ledger.lease_holder().await;
-        let me = Uuid::new_v4();
-        let taken = tokio::time::timeout(
-            Duration::from_secs(3),
-            lease::wait_for_lease(&ledger, me, "new-host", quick_terms(), |_| {}),
-        )
-        .await;
-        let migrated = ledger.migrate().await;
-        let renewed = ledger.renew_lease(me, Duration::from_secs(1)).await;
-        ledger.pool().close().await;
-        scratch.drop_now().await;
+    let Some(scratch) = Scratch::new().await else {
+        return;
+    };
+    let ledger = Ledger::connect(&scratch.url).await.unwrap();
+    // The lease table as 0011 left it.
+    sqlx::query("ALTER TABLE ledger.fleet_lease DROP COLUMN ttl_ms")
+        .execute(ledger.pool())
+        .await
+        .unwrap();
 
-        assert_eq!(compat, Compat::Readable, "released: {released_by_previous}");
-        assert!(read.is_ok(), "lease read on the previous schema: {read:?}");
-        assert!(
-            taken.is_ok(),
-            "taken before migrating (released: {released_by_previous})"
-        );
-        assert!(migrated.is_ok(), "{migrated:?}");
-        assert!(renewed.unwrap(), "renewed after migrating");
-    }
+    let mut told = 0;
+    let waited = tokio::time::timeout(
+        std::time::Duration::from_secs(3),
+        lease::wait_for_lease(&ledger, Uuid::new_v4(), "old", quick_terms(), |event| {
+            if matches!(event, StandbyEvent::LedgerTooOld) {
+                told += 1;
+            }
+        }),
+    )
+    .await;
+    ledger.pool().close().await;
+    scratch.drop_now().await;
+
+    assert!(
+        waited.is_err(),
+        "a standby that cannot ask for the lease waits"
+    );
+    assert_eq!(told, 1, "said once, not every ask");
 }

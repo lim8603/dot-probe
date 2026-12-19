@@ -1507,7 +1507,7 @@
           },
           "stop_unstarted": {
             "$ref": "#/components/schemas/UnstartedOnStop",
-            "description": "What a graceful stop does with unstarted work now: the policy's\n`stop.unstarted` where it says, the deployment's value where it does\nnot."
+            "description": "What a graceful stop does with unstarted work now: the policy's\n`stop.unstarted` where it says, the default where it does not."
           }
         }
       },
@@ -2283,6 +2283,15 @@
             "type": "boolean",
             "description": "The order ledger is not taking writes, or robot commands wait on it:\nnew orders are refused `FleetNotReady` until it clears."
           },
+          "oldest_unsent_order_event_age_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How long the oldest of them has waited, in ms. `null` when none is\nwaiting or no stream is copied to.",
+            "minimum": 0
+          },
           "phase": {
             "$ref": "#/components/schemas/BootPhase",
             "description": "Boot phase."
@@ -2293,6 +2302,15 @@
               "null"
             ],
             "description": "The solution it serves, once one has handed over: the solution's id as\nSolution handed it over, kept as given and not parsed. `null` before a\nhandover, after the fleet has let the solution go, and on a standby.\nWhile the fleet still drains a stopped solution, that solution's id."
+          },
+          "unsent_order_events": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Order events committed to the ledger and not yet on the event stream\n(ADR-077 ⑤), as last measured. `null` where nothing is measured: no stream\nis copied to (a standby, or a fleet without a ledger or a stream), the\nfirst measurement is not taken yet, or the ledger did not answer the last.",
+            "minimum": 0
           },
           "version": {
             "type": "string",
@@ -3131,7 +3149,6 @@
         "description": "What decided a boot's quarantine.",
         "enum": [
           "policy",
-          "deployment",
           "default"
         ]
       },

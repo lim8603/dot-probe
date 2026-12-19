@@ -7,12 +7,9 @@
 //! **no** channels — the caller gathers [`RobotInput`]s from wherever the
 //! sessions live and applies the resulting [`TickDecision`].
 //!
-//! Two callers share this core, so the decision logic lives in exactly one place:
-//!
-//! - [`FleetServer`](crate::server::FleetServer) — synchronous, single-threaded,
-//!   owns the sessions directly and drives the core from one thread.
-//! - [`FleetRuntime`](crate::runtime::FleetRuntime) — asynchronous, one tokio
-//!   actor per robot feeding the core over channels.
+//! The caller is [`FleetRuntime`](crate::runtime::FleetRuntime): asynchronous, one
+//! tokio actor per robot feeding the core over channels. Tests that script their
+//! robots by hand drive the core directly.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -26,7 +23,7 @@ use probe_charger::{ChargeCommand, ChargerId, ChargerPort};
 use probe_clock::{DeterminismLevel, SimClock};
 use probe_event::types::{EventEnvelope, SimTime};
 use probe_event::{EventLog, ProbeEvent};
-use probe_fleet_interface::equipment::{HandshakeCause, HandshakeFailure, TransferPhase};
+use probe_fleet_interface::equipment::{HandshakeCause, HandshakeFailure};
 use probe_fleet_interface::{
     AlarmCategory as WireAlarmCategory, AlarmGrade as WireAlarmGrade,
     AlarmRecovery as WireAlarmRecovery, Capabilities, CapabilityId, ContactOffset, DOORS_CONTRACT,

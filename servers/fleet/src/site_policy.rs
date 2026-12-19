@@ -75,8 +75,7 @@ impl SitePolicy {
 }
 
 /// A policy as a hand-over brought it: the document read, the options the core
-/// acts on, the keys dropped, and which options left to a deployment value the
-/// document set itself.
+/// acts on, the keys dropped, and whether the document set `stop.unstarted` itself.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AppliedPolicy {
     /// The document, every key filled in.
@@ -86,7 +85,7 @@ pub struct AppliedPolicy {
     /// Keys the document has that the fleet does not know, as dotted paths.
     pub ignored: Vec<String>,
     /// Whether the document sets `stop.unstarted`: one that does not leaves it
-    /// to the fleet's deployment value while that is still read.
+    /// to the default.
     pub sets_unstarted: bool,
     /// The text as the hand-over carried it. The run record keeps this, not
     /// the filled-in document, so the next boot can tell an option the policy

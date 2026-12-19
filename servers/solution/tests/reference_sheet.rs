@@ -134,8 +134,8 @@ async fn seed(fx: &Fixture) -> Seed {
                        { "id": "L1~r", "from": "N2", "to": "N1", "drive": { "precise": true } } ],
             "equipments": [ { "id": "pl-1", "equipment_id": unit_id, "pose": pose(1.0) } ],
             "ports": [
-                // Adopted as the unit's `A1` on save; alias and enabled are read from the unit.
-                { "id": "pl-1-A1", "node_id": "N1", "equip_id": "pl-1" },
+                // A reference to the unit's `A1`; alias and enabled are read from the unit.
+                { "id": "pl-1-A1", "node_id": "N1", "equip_id": "pl-1", "equipment_port_id": "A1" },
                 // A physical-only port of the placement (the unit has no `A2`).
                 { "id": "pl-1-A2", "node_id": "N2", "level": 0, "equip_id": "pl-1", "enabled": false }
             ]

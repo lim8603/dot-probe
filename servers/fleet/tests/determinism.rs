@@ -1,8 +1,9 @@
 //! Determinism regression gate.
 //!
-//! Runs the same scripted scenario repeatedly through the **sync** decision
-//! driver ([`FleetServer`]), the deterministic runtime path (ADR-015): no wall
-//! clock, no tokio, robots driven by a scripted port. Every run must produce an
+//! Runs the same scripted scenario repeatedly through the decision core
+//! (`FleetCore`, ADR-015), driven one thread at a time by
+//! `common::sync_fleet`: no wall clock, no tokio, robots driven by a scripted
+//! port. Every run must produce an
 //! **identical event log** (diff = 0) once the only intentionally random field,
 //! freshly minted `Uuid`s (`event_id`, mission/task ids), is normalized away by
 //! first-appearance aliasing. The aliasing preserves *referential* structure: a
@@ -15,7 +16,7 @@
 //! diff red.
 //!
 //! The async `FleetRuntime` path polls on wall-clock sleeps and is not covered
-//! here; the sync decision driver is the determinism boundary.
+//! here; the decision core is the determinism boundary.
 //!
 //! Structural limit: all runs share one process, so nondeterminism keyed on
 //! process-global state (a per-process hash seed, a `static`/`OnceLock`
@@ -29,220 +30,19 @@
 // this suite failing.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+mod common;
+
 use std::collections::HashMap;
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex};
 
 use probe_charger::StubCharger;
-use probe_event::{EventLog, ProbeEvent};
-use probe_fleet_interface::{
-    AdapterAck, AdapterError, Capabilities, FleetInterfacePort, Interrupt, RobotRunState,
-    RobotStateUpdated, RobotTaskEvent, TaskSpec, capability,
-};
-use probe_fleet_server::{FleetServer, Mission, MissionSpec, RobotSession, Task, TaskDag};
-use probe_router_astar::AstarRouter;
-use probe_scheduler_greedy::GreedyScheduler;
-use probe_traffic_basic::BasicTrafficManager;
-use probe_world::{Polygon, Pose, RouteGraph, RouteLink, RouteNode, Zone};
+use probe_event::EventLog;
+use probe_fleet_server::RobotSession;
 use serde_json::Value;
 use uuid::Uuid;
 
-// ───────────────────────── world ────────────────────────────────────────────
-
-fn node_at(id: &str, x: f64, y: f64) -> RouteNode {
-    RouteNode {
-        enabled: true,
-        id: id.to_string(),
-        label: None,
-        position: Pose::new(x, y, 0.0),
-        constraints: vec![],
-        service_point: false,
-        wait_models: Vec::new(),
-        arrival_radius: None,
-    }
-}
-
-/// A two-way corridor = two one-way links (ADR-072).
-fn link(id: &str, from: &str, to: &str) -> [RouteLink; 2] {
-    let one_way = |id: String, from: &str, to: &str| RouteLink {
-        trajectory: None,
-        enabled: true,
-        id,
-        from: from.to_string(),
-        to: to.to_string(),
-        speed_limit: None,
-        cost: None,
-        drive: None,
-    };
-    [
-        one_way(id.to_string(), from, to),
-        one_way(format!("{id}~r"), to, from),
-    ]
-}
-
-fn square_zone(id: &str, x0: f64, x1: f64) -> Zone {
-    Zone {
-        enabled: true,
-        id: id.to_string(),
-        label: None,
-        polygon: Polygon::new(vec![[x0, -5.0], [x1, -5.0], [x1, 5.0], [x0, 5.0]]),
-        tags: vec![],
-        rules_ref: None,
-        work_instruction_ref: None,
-        wait_models: Vec::new(),
-    }
-}
-
-/// Line world `A(0) — M(10) — B(20)` plus dock `D(10, 8)` off `M` (the same
-/// shape the E2E suite drives, kept local so the two suites stay independent).
-fn line_world() -> (RouteGraph, Vec<Zone>) {
-    let graph = RouteGraph::from_nodes_and_links(
-        vec![
-            node_at("A", 0.0, 0.0),
-            node_at("M", 10.0, 0.0),
-            node_at("B", 20.0, 0.0),
-            node_at("D", 10.0, 8.0),
-        ],
-        &[
-            link("AM", "A", "M"),
-            link("MB", "M", "B"),
-            link("MD", "M", "D"),
-        ]
-        .concat(),
-    );
-    let zones = vec![
-        square_zone("ZA", -5.0, 5.0),
-        square_zone("ZM", 5.0, 15.0),
-        square_zone("ZB", 15.0, 25.0),
-        Zone {
-            enabled: true,
-            id: "ZD".to_string(),
-            label: None,
-            polygon: Polygon::new(vec![[5.0, 5.0], [15.0, 5.0], [15.0, 11.0], [5.0, 11.0]]),
-            tags: vec![],
-            rules_ref: None,
-            work_instruction_ref: None,
-            wait_models: Vec::new(),
-        },
-    ];
-    (graph, zones)
-}
-
-fn nav_caps() -> Capabilities {
-    let mut caps = Capabilities::new();
-    caps.add(capability::NAVIGATION).add(capability::DOCKING);
-    caps
-}
-
-fn nav_mission(target: &str, tx: f64, ty: f64) -> Mission {
-    let task = Task::new("navigate")
-        .with_capability(capability::NAVIGATION)
-        .with_target(target)
-        .with_param("target_x", serde_json::json!(tx))
-        .with_param("target_y", serde_json::json!(ty));
-    let dag = TaskDag::new(vec![task]).expect("valid single-task dag");
-    Mission::new(MissionSpec::new("determinism-mission"), dag)
-}
-
-// ───────────────────────── scripted port (pinned ids) ───────────────────────
-
-/// Scripted robot interface with **pinned** adapter/robot ids so both runs
-/// start from byte-identical inputs (the E2E port mints random ids).
-struct ScriptedPort {
-    adapter_id: Uuid,
-    robot_id: Uuid,
-    caps: Capabilities,
-    state_rx: Mutex<Option<Receiver<RobotStateUpdated>>>,
-    event_rx: Mutex<Option<Receiver<RobotTaskEvent>>>,
-    dispatched: Arc<Mutex<Vec<TaskSpec>>>,
-}
-
-struct PortHandles {
-    state_tx: Sender<RobotStateUpdated>,
-    event_tx: Sender<RobotTaskEvent>,
-    dispatched: Arc<Mutex<Vec<TaskSpec>>>,
-}
-
-fn scripted_port(robot_id: Uuid, caps: Capabilities) -> (ScriptedPort, PortHandles) {
-    let (state_tx, state_rx) = mpsc::channel();
-    let (event_tx, event_rx) = mpsc::channel();
-    let dispatched = Arc::new(Mutex::new(Vec::new()));
-    let port = ScriptedPort {
-        // Derived, not random: the adapter id must match across runs.
-        adapter_id: Uuid::from_u128(robot_id.as_u128() ^ 0xFEED),
-        robot_id,
-        caps,
-        state_rx: Mutex::new(Some(state_rx)),
-        event_rx: Mutex::new(Some(event_rx)),
-        dispatched: Arc::clone(&dispatched),
-    };
-    let handles = PortHandles {
-        state_tx,
-        event_tx,
-        dispatched,
-    };
-    (port, handles)
-}
-
-impl FleetInterfacePort for ScriptedPort {
-    fn adapter_id(&self) -> Uuid {
-        self.adapter_id
-    }
-    fn robot_id(&self) -> Uuid {
-        self.robot_id
-    }
-    fn capabilities(&self) -> &Capabilities {
-        &self.caps
-    }
-    fn dispatch(&mut self, task: &TaskSpec) -> Result<AdapterAck, AdapterError> {
-        self.dispatched.lock().unwrap().push(task.clone());
-        Ok(AdapterAck::Accepted)
-    }
-    fn interrupt(&mut self, _interrupt: &Interrupt) -> Result<AdapterAck, AdapterError> {
-        Ok(AdapterAck::Accepted)
-    }
-    fn subscribe_state(&self) -> Receiver<RobotStateUpdated> {
-        self.state_rx
-            .lock()
-            .unwrap()
-            .take()
-            .expect("subscribe_state called twice (exactly-once contract)")
-    }
-    fn subscribe_events(&self) -> Receiver<RobotTaskEvent> {
-        self.event_rx
-            .lock()
-            .unwrap()
-            .take()
-            .expect("subscribe_events called twice (exactly-once contract)")
-    }
-}
-
-impl PortHandles {
-    fn state(&self, robot_id: Uuid, x: f64, y: f64, battery: f64) {
-        let mut state = RobotStateUpdated::new(robot_id, x, y, 0.0, RobotRunState::Idle);
-        state.set_battery(battery);
-        self.state_tx.send(state).unwrap();
-    }
-    fn started(&self, robot_id: Uuid, task_id: Uuid) {
-        self.event_tx
-            .send(RobotTaskEvent::TaskStarted { robot_id, task_id })
-            .unwrap();
-    }
-    fn completed(&self, robot_id: Uuid, task_id: Uuid) {
-        self.event_tx
-            .send(RobotTaskEvent::TaskCompleted { robot_id, task_id })
-            .unwrap();
-    }
-    /// The most recent task the server dispatched to this robot.
-    fn last_task(&self) -> Uuid {
-        self.dispatched
-            .lock()
-            .unwrap()
-            .last()
-            .expect("dispatched")
-            .task_id
-    }
-}
+use common::scripted::scripted_port;
+use common::sync_fleet::SyncFleet;
+use common::world::{event_names, line_world, nav_caps, nav_mission};
 
 // ───────────────────────── UUID normalization ───────────────────────────────
 
@@ -280,10 +80,6 @@ fn canonical_log(log: &EventLog) -> String {
     serde_json::to_string_pretty(&value).expect("re-serialize event log")
 }
 
-fn event_names(log: &EventLog) -> Vec<&'static str> {
-    log.events().iter().map(ProbeEvent::type_name).collect()
-}
-
 // ───────────────────────── the scenario ─────────────────────────────────────
 
 /// Outcome of one scripted run: the canonicalized event log, the event names
@@ -310,21 +106,20 @@ fn run_scenario() -> ScenarioRun {
     let (p2, h2) = scripted_port(r2, nav_caps());
     let (p3, h3) = scripted_port(r3, nav_caps());
 
-    let mut server = FleetServer::new(
-        Box::new(GreedyScheduler::new()),
-        Box::new(AstarRouter::new(graph.clone())),
-        Box::new(BasicTrafficManager::new()),
-    )
-    .with_world(graph, zones)
-    .with_charger(Box::new(StubCharger::new("dock-D1", (10.0, 8.0), 7_000.0)))
-    .with_charger(Box::new(StubCharger::new("dock-D2", (10.0, 8.0), 7_000.0)))
-    .with_energy_policy(0.25, 0.9);
+    let mut server = SyncFleet::new(graph, zones);
+    server
+        .core
+        .register_charger(Box::new(StubCharger::new("dock-D1", (10.0, 8.0), 7_000.0)));
+    server
+        .core
+        .register_charger(Box::new(StubCharger::new("dock-D2", (10.0, 8.0), 7_000.0)));
+    server.core.set_energy_policy(0.25, 0.9);
     server.register_robot(RobotSession::new(Box::new(p1)));
     server.register_robot(RobotSession::new(Box::new(p2)));
     server.register_robot(RobotSession::new(Box::new(p3)));
 
     let mut reports = Vec::new();
-    let mut tick = |server: &mut FleetServer| {
+    let mut tick = |server: &mut SyncFleet| {
         let report = server.tick();
         reports.push((
             report.allocations,
@@ -390,8 +185,8 @@ fn run_scenario() -> ScenarioRun {
     tick(&mut server);
 
     ScenarioRun {
-        canonical_log: canonical_log(server.event_log()),
-        names: event_names(server.event_log()),
+        canonical_log: canonical_log(server.core.event_log()),
+        names: event_names(server.core.event_log()),
         reports,
     }
 }

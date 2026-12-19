@@ -8,14 +8,13 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 #![cfg(feature = "serve")]
 
+mod common;
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
-use serde::Serialize;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::broadcast;
-use uuid::Uuid;
 
 use probe_fleet_server::fleet_core::ProcessOutcome;
 use probe_fleet_server::ids::OrderId;
@@ -23,7 +22,7 @@ use probe_fleet_server::ledger::Intake;
 use probe_fleet_server::serve::{ReplaySources, ServerCommand, ws_router};
 use probe_fleet_server::ws_auth::WsAuth;
 
-const SECRET: &[u8] = b"an-integration-test-secret-of-32-bytes-plus";
+use common::auth::{SECRET, token_as};
 
 const SOFTWARE_UPDATE: &str =
     r#"{"kind":"software_update","release_id":"rel-1","robots":["SIM-01"]}"#;
@@ -31,37 +30,6 @@ const TRANSPORT: &str =
     r#"{"kind":"transport","origin":"A","destination":"B","payload_type":"box"}"#;
 const MOVE: &str = r#"{"kind":"move","destination":"B"}"#;
 const JOB_TEMPLATE: &str = r#"{"kind":"job_template","template_id":"tpl-1"}"#;
-
-#[derive(Serialize)]
-struct Claims {
-    sub: Uuid,
-    role: String,
-    token_type: &'static str,
-    exp: i64,
-    iat: i64,
-}
-
-fn token_with_role(role: &str) -> String {
-    let iat = i64::try_from(
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("system clock after epoch")
-            .as_secs(),
-    )
-    .expect("timestamp fits i64");
-    encode(
-        &Header::new(Algorithm::HS256),
-        &Claims {
-            sub: Uuid::new_v4(),
-            role: role.to_owned(),
-            token_type: "fleet_access",
-            exp: iat + 900,
-            iat,
-        },
-        &EncodingKey::from_secret(SECRET),
-    )
-    .expect("encode")
-}
 
 /// Serve the router with a stand-in tick task that accepts every order it is
 /// handed, so a `200` means the request cleared the gate.
@@ -113,7 +81,7 @@ async fn post_order(port: u16, json: &str, role: &str) -> (u16, String) {
          Content-Type: application/json\r\nContent-Length: {}\r\n\
          Authorization: Bearer {}\r\n\r\n{json}",
         json.len(),
-        token_with_role(role)
+        token_as(role)
     );
     socket.write_all(request.as_bytes()).await.expect("write");
     let mut raw = Vec::new();

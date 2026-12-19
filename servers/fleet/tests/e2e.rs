@@ -1,18 +1,17 @@
 //! Fleet Server end-to-end tests.
 //!
 //! Drives the full orchestration stack (scheduler, A* planner, traffic gating,
-//! energy policy) through **both** runtime paths (ADR-015 Dual-Loop):
+//! energy policy) two ways:
 //!
 //! - **Async [`FleetRuntime`]** (production path, one tokio Actor per robot):
 //!   wired to in-process simulated robots ([`StubAdapter`]). The Actor calls the
 //!   port's `advance` hook each poll, so these tests exercise the *real*
 //!   physics end-to-end: robots actually move, charge, and finish missions.
-//! - **Sync [`FleetServer`]** (single-threaded decision driver): its tick does
-//!   not advance robots (real adapters are I/O-driven; `advance` is a no-op),
-//!   and it exposes no mutable session accessor, so the simulator cannot be
-//!   stepped through it. The sync tests therefore feed a **scripted port** that
-//!   injects state and events, exercising the decision logic (allocate →
-//!   dispatch → gate → cancel → energy reserve) without a sim.
+//! - **Scripted robots on [`FleetCore`]** (`common::sync_fleet`): a one-thread
+//!   driver that does not advance robots (real adapters are I/O-driven), so the
+//!   tests feed a **scripted port** that injects state and events, exercising
+//!   the decision logic (allocate → dispatch → gate → cancel → energy reserve)
+//!   without a sim.
 //!
 //! Scenarios: charge cycle, nav mission completion, mission and charge running
 //! together, multi-robot zone contention, mission cancellation, and the order
@@ -23,143 +22,26 @@
 // this suite failing.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex};
+mod common;
+
 use std::time::Duration;
 
 use probe_charger::{ChargerStatus, StubCharger};
-use probe_event::{EventLog, ProbeEvent};
-use probe_fleet_interface::{
-    AdapterAck, AdapterError, Capabilities, FleetInterfacePort, Interrupt, RobotRunState,
-    RobotStateUpdated, RobotTaskEvent, TaskSpec, capability,
-};
+use probe_fleet_interface::{Capabilities, Interrupt};
 use probe_fleet_interface_stub::{StubAdapter, StubAdapterConfig};
 use probe_fleet_server::runtime::DEFAULT_POLL_DT_MS;
 use probe_fleet_server::{
-    FleetRuntime, FleetServer, Mission, MissionSpec, MissionState, Order, OrderSource, OrderSpec,
-    OrderState, RobotSession, Task, TaskDag,
+    FleetRuntime, Mission, MissionState, Order, OrderSource, OrderSpec, OrderState, RobotSession,
 };
 use probe_router_astar::AstarRouter;
 use probe_scheduler_greedy::GreedyScheduler;
 use probe_traffic_basic::BasicTrafficManager;
-use probe_world::{Polygon, Pose, RouteGraph, RouteLink, RouteNode, Zone};
+use probe_world::{RouteGraph, Zone};
 use uuid::Uuid;
 
-// ───────────────────────── shared world + builders ─────────────────────────
-
-fn node(id: &str, x: f64) -> RouteNode {
-    node_at(id, x, 0.0)
-}
-
-fn node_at(id: &str, x: f64, y: f64) -> RouteNode {
-    RouteNode {
-        enabled: true,
-        id: id.to_string(),
-        label: None,
-        position: Pose::new(x, y, 0.0),
-        constraints: vec![],
-        service_point: false,
-        wait_models: Vec::new(),
-        arrival_radius: None,
-    }
-}
-
-/// A two-way corridor = two one-way links (ADR-072).
-fn link(id: &str, from: &str, to: &str) -> [RouteLink; 2] {
-    let one_way = |id: String, from: &str, to: &str| RouteLink {
-        trajectory: None,
-        enabled: true,
-        id,
-        from: from.to_string(),
-        to: to.to_string(),
-        speed_limit: None,
-        cost: None,
-        drive: None,
-    };
-    [
-        one_way(id.to_string(), from, to),
-        one_way(format!("{id}~r"), to, from),
-    ]
-}
-
-fn square_zone(id: &str, x0: f64, x1: f64) -> Zone {
-    Zone {
-        enabled: true,
-        id: id.to_string(),
-        label: None,
-        polygon: Polygon::new(vec![[x0, -5.0], [x1, -5.0], [x1, 5.0], [x0, 5.0]]),
-        tags: vec![],
-        rules_ref: None,
-        work_instruction_ref: None,
-        wait_models: Vec::new(),
-    }
-}
-
-/// Line world `A(0) — M(10) — B(20)` with a charge-dock branch `D(10, 8)` off
-/// `M`, one zone per node. The dock hangs off `M` so a robot driving to the dock
-/// (`A→M→D`) shares only `ZA`/`ZM` with a mission robot heading to `B` — they
-/// contend the middle zone but never the same destination zone.
-fn line_world() -> (RouteGraph, Vec<Zone>) {
-    let graph = RouteGraph::from_nodes_and_links(
-        vec![
-            node("A", 0.0),
-            node("M", 10.0),
-            node("B", 20.0),
-            node_at("D", 10.0, 8.0),
-        ],
-        &[
-            link("AM", "A", "M"),
-            link("MB", "M", "B"),
-            link("MD", "M", "D"),
-        ]
-        .concat(),
-    );
-    let zones = vec![
-        square_zone("ZA", -5.0, 5.0),
-        square_zone("ZM", 5.0, 15.0),
-        square_zone("ZB", 15.0, 25.0),
-        // Dock zone around D(10, 8) — above the main line's y∈[-5, 5] band.
-        Zone {
-            enabled: true,
-            id: "ZD".to_string(),
-            label: None,
-            polygon: Polygon::new(vec![[5.0, 5.0], [15.0, 5.0], [15.0, 11.0], [5.0, 11.0]]),
-            tags: vec![],
-            rules_ref: None,
-            work_instruction_ref: None,
-            wait_models: Vec::new(),
-        },
-    ];
-    (graph, zones)
-}
-
-fn nav_caps() -> Capabilities {
-    let mut caps = Capabilities::new();
-    caps.add(capability::NAVIGATION).add(capability::DOCKING);
-    caps
-}
-
-/// A mission to navigate to node `target` at world position `(tx, ty)`.
-fn nav_mission(target: &str, tx: f64, ty: f64) -> Mission {
-    let task = Task::new("navigate")
-        .with_capability(capability::NAVIGATION)
-        .with_target(target)
-        .with_param("target_x", serde_json::json!(tx))
-        .with_param("target_y", serde_json::json!(ty));
-    let dag = TaskDag::new(vec![task]).expect("valid single-task dag");
-    Mission::new(MissionSpec::new("e2e-mission"), dag)
-}
-
-fn event_names(log: &EventLog) -> Vec<&'static str> {
-    log.events().iter().map(ProbeEvent::type_name).collect()
-}
-
-fn count_event(log: &EventLog, name: &str) -> usize {
-    log.events()
-        .iter()
-        .filter(|e| ProbeEvent::type_name(e) == name)
-        .count()
-}
+use common::scripted::{PortHandles, scripted_port};
+use common::sync_fleet::SyncFleet;
+use common::world::{count_event, event_names, line_world, nav_caps, nav_mission};
 
 // ───────────────────────── async E2E (FleetRuntime + StubAdapter) ────────────
 
@@ -373,186 +255,138 @@ async fn async_cancel_mission_marks_cancelled() {
     rt.shutdown().await;
 }
 
-// ───────────────────────── sync E2E (FleetServer + scripted port) ───────────
+// ───────────────────────── scripted robots (SyncFleet) ──────────────────────
 
-/// A test-driven robot interface: the test holds the tx handles to inject state
-/// reports and task events, and shared logs of what the server dispatched and
-/// which interrupts it sent. Mirrors the production port contract without a sim
-/// (the sync server never advances adapters — see the module docs).
-struct ScriptedPort {
-    adapter_id: Uuid,
-    robot_id: Uuid,
-    caps: Capabilities,
-    state_rx: Mutex<Option<Receiver<RobotStateUpdated>>>,
-    event_rx: Mutex<Option<Receiver<RobotTaskEvent>>>,
-    dispatched: Arc<Mutex<Vec<TaskSpec>>>,
-    interrupts: Arc<Mutex<Vec<Interrupt>>>,
-}
-
-struct PortHandles {
-    state_tx: Sender<RobotStateUpdated>,
-    event_tx: Sender<RobotTaskEvent>,
-    dispatched: Arc<Mutex<Vec<TaskSpec>>>,
-    interrupts: Arc<Mutex<Vec<Interrupt>>>,
-}
-
-fn scripted_port(robot_id: Uuid, caps: Capabilities) -> (ScriptedPort, PortHandles) {
-    let (state_tx, state_rx) = mpsc::channel();
-    let (event_tx, event_rx) = mpsc::channel();
-    let dispatched = Arc::new(Mutex::new(Vec::new()));
-    let interrupts = Arc::new(Mutex::new(Vec::new()));
-    let port = ScriptedPort {
-        adapter_id: Uuid::new_v4(),
-        robot_id,
-        caps,
-        state_rx: Mutex::new(Some(state_rx)),
-        event_rx: Mutex::new(Some(event_rx)),
-        dispatched: Arc::clone(&dispatched),
-        interrupts: Arc::clone(&interrupts),
-    };
-    let handles = PortHandles {
-        state_tx,
-        event_tx,
-        dispatched,
-        interrupts,
-    };
-    (port, handles)
-}
-
-impl FleetInterfacePort for ScriptedPort {
-    fn adapter_id(&self) -> Uuid {
-        self.adapter_id
-    }
-    fn robot_id(&self) -> Uuid {
-        self.robot_id
-    }
-    fn capabilities(&self) -> &Capabilities {
-        &self.caps
-    }
-    fn dispatch(&mut self, task: &TaskSpec) -> Result<AdapterAck, AdapterError> {
-        self.dispatched.lock().unwrap().push(task.clone());
-        Ok(AdapterAck::Accepted)
-    }
-    fn interrupt(&mut self, interrupt: &Interrupt) -> Result<AdapterAck, AdapterError> {
-        self.interrupts.lock().unwrap().push(interrupt.clone());
-        Ok(AdapterAck::Accepted)
-    }
-    fn subscribe_state(&self) -> Receiver<RobotStateUpdated> {
-        self.state_rx
-            .lock()
-            .unwrap()
-            .take()
-            .expect("subscribe_state called twice (exactly-once contract)")
-    }
-    fn subscribe_events(&self) -> Receiver<RobotTaskEvent> {
-        self.event_rx
-            .lock()
-            .unwrap()
-            .take()
-            .expect("subscribe_events called twice (exactly-once contract)")
-    }
-}
-
-fn sync_server(graph: RouteGraph, zones: Vec<Zone>) -> FleetServer {
-    FleetServer::new(
-        Box::new(GreedyScheduler::new()),
-        Box::new(AstarRouter::new(graph.clone())),
-        Box::new(BasicTrafficManager::new()),
-    )
-    .with_world(graph, zones)
-}
-
-fn idle_at(robot_id: Uuid, x: f64, y: f64, battery: f64) -> RobotStateUpdated {
-    let mut state = RobotStateUpdated::new(robot_id, x, y, 0.0, RobotRunState::Idle);
-    state.set_battery(battery);
-    state
-}
-
-/// Register a scripted robot and report it idle at `(x, y)` with `battery`.
-fn scripted_robot(server: &mut FleetServer, x: f64, y: f64, battery: f64) -> (Uuid, PortHandles) {
+/// Register a scripted robot on `fleet` and report it idle at `(x, y)` with
+/// `battery`.
+fn scripted_robot(fleet: &mut SyncFleet, x: f64, y: f64, battery: f64) -> (Uuid, PortHandles) {
     let robot_id = Uuid::new_v4();
     let (port, handles) = scripted_port(robot_id, nav_caps());
-    server.register_robot(RobotSession::new(Box::new(port)));
-    handles
-        .state_tx
-        .send(idle_at(robot_id, x, y, battery))
-        .unwrap();
+    fleet.register_robot(RobotSession::new(Box::new(port)));
+    handles.state(robot_id, x, y, battery);
     (robot_id, handles)
-}
-
-impl PortHandles {
-    fn started(&self, robot_id: Uuid, task_id: Uuid) {
-        self.event_tx
-            .send(RobotTaskEvent::TaskStarted { robot_id, task_id })
-            .unwrap();
-    }
-    fn completed(&self, robot_id: Uuid, task_id: Uuid) {
-        self.event_tx
-            .send(RobotTaskEvent::TaskCompleted { robot_id, task_id })
-            .unwrap();
-    }
-    /// The first task the server dispatched to this robot.
-    fn first_dispatched(&self) -> TaskSpec {
-        self.dispatched.lock().unwrap()[0].clone()
-    }
-    fn pause_count(&self) -> usize {
-        self.interrupts
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|i| matches!(i, Interrupt::Pause))
-            .count()
-    }
 }
 
 #[test]
 fn sync_mission_completes_through_ticks() {
     let (graph, zones) = line_world();
-    let mut server = sync_server(graph, zones);
-    let (robot_id, handles) = scripted_robot(&mut server, 0.0, 0.0, 1.0);
+    let mut fleet = SyncFleet::new(graph, zones);
+    let (robot_id, handles) = scripted_robot(&mut fleet, 0.0, 0.0, 1.0);
 
     let mission = nav_mission("B", 20.0, 0.0);
     let mission_id = mission.id();
-    server.submit_mission(mission).expect("submit");
+    fleet.submit_mission(mission).expect("submit");
 
     // Tick 1: reconcile Idle → allocate → dispatch the nav task.
-    let report = server.tick();
+    let report = fleet.tick();
     assert_eq!(report.allocations, 1);
     assert_eq!(report.dispatched, 1);
     let task_uuid = handles.first_dispatched().task_id;
 
     // Robot reports it started then completed the task.
     handles.started(robot_id, task_uuid);
-    server.tick();
+    fleet.tick();
     handles.completed(robot_id, task_uuid);
-    let report = server.tick();
+    let report = fleet.tick();
     assert_eq!(report.missions_completed, 1);
 
-    let mission = server
+    let mission = fleet
+        .core
         .missions()
         .iter()
         .find(|m| m.id() == mission_id)
         .unwrap();
     assert_eq!(mission.state(), MissionState::Completed);
-    assert!(event_names(server.event_log()).contains(&"MissionCompleted"));
+    assert!(event_names(fleet.core.event_log()).contains(&"MissionCompleted"));
+}
+
+/// A robot that reports progress only on the state stream, as a conduit robot
+/// does, becomes assignable again once it lists its task as completed.
+#[test]
+fn sync_a_state_only_robot_is_reassigned_after_reporting_completion() {
+    let (graph, zones) = line_world();
+    let mut fleet = SyncFleet::new(graph, zones);
+    let (robot_id, handles) = scripted_robot(&mut fleet, 0.0, 0.0, 1.0);
+
+    fleet
+        .submit_mission(nav_mission("B", 20.0, 0.0))
+        .expect("first");
+    assert_eq!(fleet.tick().dispatched, 1);
+    let first_task = handles.first_dispatched().task_id;
+
+    handles.state_completed(robot_id, 20.0, 0.0, &[first_task]);
+    fleet.tick();
+
+    fleet
+        .submit_mission(nav_mission("A", 0.0, 0.0))
+        .expect("second");
+    fleet.tick();
+    let dispatched: Vec<Uuid> = handles
+        .dispatched
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|t| t.task_id)
+        .collect();
+    assert_eq!(
+        dispatched.len(),
+        2,
+        "the second mission reaches the same robot"
+    );
+    assert_eq!(dispatched[0], first_task);
+}
+
+#[test]
+fn sync_no_capable_robot_means_no_dispatch() {
+    let (graph, zones) = line_world();
+    let mut fleet = SyncFleet::new(graph, zones);
+    // The robot lacks the navigation capability the mission needs.
+    let robot_id = Uuid::new_v4();
+    let (port, handles) = scripted_port(robot_id, Capabilities::new());
+    fleet.register_robot(RobotSession::new(Box::new(port)));
+    handles.state(robot_id, 0.0, 0.0, 1.0);
+
+    fleet
+        .submit_mission(nav_mission("B", 20.0, 0.0))
+        .expect("submit");
+    let report = fleet.tick();
+    assert_eq!(report.allocations, 0);
+    assert_eq!(report.dispatched, 0);
+    assert!(handles.dispatched.lock().unwrap().is_empty());
+}
+
+#[test]
+fn sync_a_robot_never_heard_from_is_not_allocated() {
+    let (graph, zones) = line_world();
+    let mut fleet = SyncFleet::new(graph, zones);
+    // No state report: the robot stays offline and unavailable.
+    let (port, handles) = scripted_port(Uuid::new_v4(), nav_caps());
+    fleet.register_robot(RobotSession::new(Box::new(port)));
+
+    fleet
+        .submit_mission(nav_mission("B", 20.0, 0.0))
+        .expect("submit");
+    let report = fleet.tick();
+    assert_eq!(report.dispatched, 0);
+    assert!(handles.dispatched.lock().unwrap().is_empty());
 }
 
 #[test]
 fn sync_cancel_mission_interrupts_robot_and_marks_cancelled() {
     let (graph, zones) = line_world();
-    let mut server = sync_server(graph, zones);
-    let (robot_id, handles) = scripted_robot(&mut server, 0.0, 0.0, 1.0);
+    let mut fleet = SyncFleet::new(graph, zones);
+    let (robot_id, handles) = scripted_robot(&mut fleet, 0.0, 0.0, 1.0);
 
     let mission = nav_mission("B", 20.0, 0.0);
     let mission_id = mission.id();
-    server.submit_mission(mission).expect("submit");
+    fleet.submit_mission(mission).expect("submit");
 
     // Dispatch the task and mark it in-flight.
-    server.tick();
+    fleet.tick();
     handles.started(robot_id, handles.first_dispatched().task_id);
-    server.tick();
+    fleet.tick();
 
-    server.cancel_mission(mission_id.as_uuid()).expect("cancel");
+    fleet.cancel_mission(mission_id.as_uuid()).expect("cancel");
 
     // The executing robot received a CancelTask interrupt.
     assert!(
@@ -564,7 +398,8 @@ fn sync_cancel_mission_interrupts_robot_and_marks_cancelled() {
             .any(|i| matches!(i, Interrupt::CancelTask { .. })),
         "cancelled robot should get a CancelTask interrupt"
     );
-    let mission = server
+    let mission = fleet
+        .core
         .missions()
         .iter()
         .find(|m| m.id() == mission_id)
@@ -575,14 +410,16 @@ fn sync_cancel_mission_interrupts_robot_and_marks_cancelled() {
 #[test]
 fn sync_low_soc_robot_reserves_charger_and_is_dispatched() {
     let (graph, zones) = line_world();
-    let mut server = sync_server(graph, zones)
-        .with_charger(Box::new(StubCharger::new("dock-D", (10.0, 8.0), 7_000.0)))
-        .with_energy_policy(0.25, 0.9);
+    let mut fleet = SyncFleet::new(graph, zones);
+    fleet
+        .core
+        .register_charger(Box::new(StubCharger::new("dock-D", (10.0, 8.0), 7_000.0)));
+    fleet.core.set_energy_policy(0.25, 0.9);
 
     // Idle robot at A with 20% battery (< 0.25 low threshold) and no mission.
-    let (_, handles) = scripted_robot(&mut server, 0.0, 0.0, 0.2);
+    let (_, handles) = scripted_robot(&mut fleet, 0.0, 0.0, 0.2);
 
-    let report = server.tick();
+    let report = fleet.tick();
 
     // The energy policy reserved the charger and dispatched a nav-to-dock task.
     assert_eq!(
@@ -599,7 +436,7 @@ fn sync_low_soc_robot_reserves_charger_and_is_dispatched() {
         "should route to the dock node"
     );
     assert_eq!(
-        server.charger_readouts()[0].1.status,
+        fleet.core.charger_readouts()[0].1.status,
         ChargerStatus::Reserved,
         "charger should be reserved for the robot"
     );
@@ -608,18 +445,20 @@ fn sync_low_soc_robot_reserves_charger_and_is_dispatched() {
 #[test]
 fn sync_healthy_robot_is_not_sent_to_charge() {
     let (graph, zones) = line_world();
-    let mut server = sync_server(graph, zones)
-        .with_charger(Box::new(StubCharger::new("dock-D", (10.0, 8.0), 7_000.0)))
-        .with_energy_policy(0.25, 0.9);
+    let mut fleet = SyncFleet::new(graph, zones);
+    fleet
+        .core
+        .register_charger(Box::new(StubCharger::new("dock-D", (10.0, 8.0), 7_000.0)));
+    fleet.core.set_energy_policy(0.25, 0.9);
 
     // 80% battery — well above the low threshold, no mission.
-    let (_, handles) = scripted_robot(&mut server, 0.0, 0.0, 0.8);
+    let (_, handles) = scripted_robot(&mut fleet, 0.0, 0.0, 0.8);
 
-    let report = server.tick();
+    let report = fleet.tick();
     assert_eq!(report.dispatched, 0);
     assert!(handles.dispatched.lock().unwrap().is_empty());
     assert_eq!(
-        server.charger_readouts()[0].1.status,
+        fleet.core.charger_readouts()[0].1.status,
         ChargerStatus::Available
     );
 }
@@ -627,27 +466,27 @@ fn sync_healthy_robot_is_not_sent_to_charge() {
 #[test]
 fn sync_two_robots_contend_a_zone_one_waits() {
     let (graph, zones) = line_world();
-    let mut server = sync_server(graph, zones);
+    let mut fleet = SyncFleet::new(graph, zones);
 
     // Robot 1 at A heads A→M→B; robot 2 at B heads B→M→A. They contend ZM.
     // Each is given its work while the other is not free to take it: the robot
     // already at a place would be given the work there.
-    let (_, h1) = scripted_robot(&mut server, 0.0, 0.0, 1.0);
-    server
+    let (_, h1) = scripted_robot(&mut fleet, 0.0, 0.0, 1.0);
+    fleet
         .submit_mission(nav_mission("B", 20.0, 0.0))
         .expect("m1");
-    let d1 = server.tick();
+    let d1 = fleet.tick();
     assert_eq!(d1.dispatched, 1);
-    let (_, h2) = scripted_robot(&mut server, 20.0, 0.0, 1.0);
-    server
+    let (_, h2) = scripted_robot(&mut fleet, 20.0, 0.0, 1.0);
+    fleet
         .submit_mission(nav_mission("A", 0.0, 0.0))
         .expect("m2");
-    let d2 = server.tick();
+    let d2 = fleet.tick();
     assert_eq!(d2.dispatched, 1);
 
     // Both routed and want the middle zone ZM → the basic manager grants
     // robot 1, asked first, and pauses robot 2.
-    server.tick();
+    fleet.tick();
     assert_eq!(
         h1.pause_count(),
         0,
@@ -658,7 +497,7 @@ fn sync_two_robots_contend_a_zone_one_waits() {
         1,
         "waiting robot (r2) should be paused once"
     );
-    assert!(event_names(server.event_log()).contains(&"ZoneEntryGranted"));
+    assert!(event_names(fleet.core.event_log()).contains(&"ZoneEntryGranted"));
 }
 
 // ───────────────────────── order axis ───────────────────────────────────────

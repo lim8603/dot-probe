@@ -464,6 +464,9 @@ pub struct FleetServerHandle {
     /// The run's wall-to-sim clock, noted from every frame: where a rewind
     /// window's wall time falls in this run before its segments are sealed.
     pub clock: Arc<crate::replay::RunClock>,
+    /// How far the order-event stream is behind the ledger, when the run
+    /// copies one: `/status` shows it. See [`Self::with_stream_lag`].
+    pub stream_lag: Option<Arc<crate::ledger_stream::StreamLag>>,
 }
 
 /// Opens a conduit channel to one robot, addressed by its master-data id
@@ -494,6 +497,14 @@ impl FleetServerHandle {
     #[must_use]
     pub fn with_conduit(mut self, connector: ConduitConnector) -> Self {
         self.conduit = Some(connector);
+        self
+    }
+
+    /// Show on `/status` how far the order-event stream `lag` measures is behind
+    /// the ledger; `None` when the run copies no stream.
+    #[must_use]
+    pub fn with_stream_lag(mut self, lag: Option<Arc<crate::ledger_stream::StreamLag>>) -> Self {
+        self.stream_lag = lag;
         self
     }
 }
@@ -930,6 +941,7 @@ pub fn spawn_fleet_loop(
         estop_latch,
         reached_ms,
         clock,
+        stream_lag: None,
     }
 }
 
@@ -4237,6 +4249,9 @@ pub struct RunInfo {
     /// The run's wall-to-sim clock: which run and sim time a rewind window's
     /// wall time names.
     pub clock: Arc<crate::replay::RunClock>,
+    /// How far the order-event stream is behind the ledger, when the run copies
+    /// one: `/status`.
+    pub stream_lag: Option<Arc<crate::ledger_stream::StreamLag>>,
 }
 
 impl Default for RunInfo {
@@ -4254,6 +4269,7 @@ impl Default for RunInfo {
             estop_latch: Arc::default(),
             reached_ms: Arc::default(),
             clock: Arc::default(),
+            stream_lag: None,
         }
     }
 }
@@ -4443,6 +4459,13 @@ async fn status_handler(State(state): State<WsState>, headers: HeaderMap) -> Axu
             ledger_stalled: run.ledger_stalled,
             estop_latched: run.estop_latched,
             estop_latch_unread: run.estop_latch_unread,
+            unsent_order_events: state.run.stream_lag.as_ref().and_then(|lag| lag.unsent()),
+            oldest_unsent_order_event_age_ms: state
+                .run
+                .stream_lag
+                .as_ref()
+                .and_then(|lag| lag.oldest_unsent_age())
+                .map(|age| u64::try_from(age.as_millis()).unwrap_or(u64::MAX)),
         })
         .into_response(),
     )
@@ -7080,6 +7103,7 @@ pub async fn serve(
             estop_latch: Arc::clone(&handle.estop_latch),
             reached_ms: Arc::clone(&handle.reached_ms),
             clock: Arc::clone(&handle.clock),
+            stream_lag: handle.stream_lag.clone(),
         },
     );
 
@@ -7144,6 +7168,8 @@ pub async fn serve_standby_status(
                 ledger_stalled: false,
                 estop_latched: false,
                 estop_latch_unread: false,
+                unsent_order_events: None,
+                oldest_unsent_order_event_age_ms: None,
             })
             .into_response(),
         )

@@ -9,8 +9,8 @@ use super::{
     Interrupt, InterruptIntent, PULLED_OFF_CHARGER_CODE, ParkMove, PathResult, PlanError,
     ProbeEvent, Reach, RobotInput, RobotTaskEvent, RouteProgress, SOC_JUMP, SOC_JUMP_WINDOW_MS,
     TRIP_CHECK_MS, TRIP_SLACK, TRIP_SWITCH_GAIN_S, TRIP_SWITCH_SHARE, TaskBinding, TaskSpec,
-    TransferPhase, TripLate, TripWatch, Unworkable, Uuid, WorldContext, WorldError, alarm_params,
-    capability, dock_fit,
+    TripLate, TripWatch, Unworkable, Uuid, WorldContext, WorldError, alarm_params, capability,
+    dock_fit,
 };
 
 /// How near (m) a robot stands to a charger with no route node to be on it,
@@ -208,7 +208,7 @@ impl FleetCore {
         let mut assigned: Vec<Uuid> = self.charge_assignments.keys().copied().collect();
         assigned.sort_unstable();
         for robot_id in assigned {
-            // The runtime and `FleetServer` pass every registered robot each tick,
+            // The runtime passes every registered robot each tick,
             // so only a caller that drives the core directly (tests) omits one.
             // The cycle is held.
             let Some(input) = inputs.iter().find(|i| i.robot_id == robot_id) else {
@@ -1083,8 +1083,7 @@ impl FleetCore {
     /// holds the robot back from charging for a wait ([`CHARGE_STOPPED_CODE`]),
     /// in place of a wait an earlier failure set; a robot people moved off the
     /// charger is noted for the operator ([`PULLED_OFF_CHARGER_CODE`]) and sent
-    /// again at once, as people are handling it. A robot from before the
-    /// moved-off cause reports that as docked outside its tolerance mid-charge.
+    /// again at once, as people are handling it.
     fn note_charge_end(
         &mut self,
         robot_id: Uuid,
@@ -1110,11 +1109,7 @@ impl FleetCore {
             self.failed_charges.remove(&robot_id);
             return true;
         }
-        let moved_off = handshake.is_some_and(|h| match h.cause {
-            Some(HandshakeCause::MovedOff) => true,
-            Some(HandshakeCause::PoseTolerance) => h.phase == TransferPhase::During,
-            _ => false,
-        });
+        let moved_off = handshake.is_some_and(|h| h.cause == Some(HandshakeCause::MovedOff));
         if moved_off {
             tracing::warn!(robot = %robot_id, %charger, "people moved the robot off the charger mid-charge");
             self.note_event(

@@ -881,7 +881,7 @@ mod tests {
 
     /// The offset from the contact node travels into the pack: it is the height
     /// a robot lifts to. A port's pose and the retired offset from the equipment
-    /// origin do not, so an overlay saved before they went cannot bring them
+    /// origin do not, so an overlay that still carries them cannot bring them
     /// back. See ADR-094.
     #[test]
     fn a_ports_offset_travels_into_the_pack() {

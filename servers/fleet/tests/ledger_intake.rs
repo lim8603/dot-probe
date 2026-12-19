@@ -10,13 +10,14 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 #![cfg(feature = "serve")]
 
+mod common;
+
 use std::net::SocketAddr;
 use std::str::FromStr as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
 use probe_fleet_interface::{Capabilities, capability};
 use probe_fleet_interface_stub::{StubAdapter, StubAdapterConfig};
 use probe_fleet_server::host_queue::QueuedHost;
@@ -37,7 +38,7 @@ use probe_proto::order::{
 use probe_router_astar::AstarRouter;
 use probe_scheduler_greedy::GreedyScheduler;
 use probe_traffic_basic::BasicTrafficManager;
-use probe_world::{Polygon, Pose, RouteGraph, RouteLink, RouteNode, Zone};
+use probe_world::RouteGraph;
 use sqlx::PgPool;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -45,34 +46,13 @@ use tokio::sync::OnceCell;
 use tonic::Request;
 use uuid::Uuid;
 
+use common::auth::{SECRET, token};
+use common::db::database_url;
+use common::ledger::{WAIT, external_id, transport, wait_until};
+use common::world::{link, node, zone};
+
 const PREFIX: &str = "t-intake-";
-const SECRET: &[u8] = b"an-integration-test-secret-of-32-bytes-plus";
-const WAIT: Duration = Duration::from_secs(20);
-
 static RECLAIMED: OnceCell<()> = OnceCell::const_new();
-
-fn database_url() -> Option<String> {
-    let Ok(url) = std::env::var("TEST_FLEET_DATABASE_URL") else {
-        assert!(
-            std::env::var("PROBE_REQUIRE_DB").is_err(),
-            "PROBE_REQUIRE_DB is set but TEST_FLEET_DATABASE_URL is not — this test would \
-             have skipped and reported green"
-        );
-        eprintln!("skipping: TEST_FLEET_DATABASE_URL is not set");
-        return None;
-    };
-    let database = url
-        .rsplit('/')
-        .next()
-        .and_then(|tail| tail.split('?').next())
-        .unwrap_or_default();
-    assert!(
-        database.ends_with("_test"),
-        "TEST_FLEET_DATABASE_URL names `{database}`; the suite writes for real, so it must \
-         end in `_test`"
-    );
-    Some(url)
-}
 
 async fn ledger() -> Option<(String, PgPool)> {
     let url = database_url()?;
@@ -95,54 +75,7 @@ async fn ledger() -> Option<(String, PgPool)> {
     Some((url, pool))
 }
 
-fn external_id() -> String {
-    format!("{PREFIX}{}", Uuid::new_v4().simple())
-}
-
 // ───────────────────────── world and fleet ─────────────────────────
-
-fn node(id: &str, x: f64) -> RouteNode {
-    RouteNode {
-        enabled: true,
-        id: id.to_string(),
-        label: None,
-        position: Pose::new(x, 0.0, 0.0),
-        constraints: vec![],
-        service_point: false,
-        wait_models: Vec::new(),
-        arrival_radius: None,
-    }
-}
-
-fn link(id: &str, from: &str, to: &str) -> [RouteLink; 2] {
-    let one_way = |id: String, from: &str, to: &str| RouteLink {
-        trajectory: None,
-        enabled: true,
-        id,
-        from: from.to_string(),
-        to: to.to_string(),
-        speed_limit: None,
-        cost: None,
-        drive: None,
-    };
-    [
-        one_way(id.to_string(), from, to),
-        one_way(format!("{id}~r"), to, from),
-    ]
-}
-
-fn zone(id: &str, x0: f64, x1: f64) -> Zone {
-    Zone {
-        enabled: true,
-        id: id.to_string(),
-        label: None,
-        polygon: Polygon::new(vec![[x0, -5.0], [x1, -5.0], [x1, 5.0], [x0, 5.0]]),
-        tags: vec![],
-        rules_ref: None,
-        work_instruction_ref: None,
-        wait_models: Vec::new(),
-    }
-}
 
 /// `A(0) — M(10) — B(20)`, one zone per node.
 fn runtime(with_robot: bool) -> FleetRuntime {
@@ -207,35 +140,11 @@ fn fleet_with(pool: &PgPool, mut rt: FleetRuntime) -> Fleet {
     }
 }
 
-fn transport(external_id: &str, destination: &str) -> SubmitOrderRequest {
-    SubmitOrderRequest {
-        envelope: Some(MessageEnvelope {
-            correlation_id: external_id.to_owned(),
-            ..Default::default()
-        }),
-        kind: OrderKind::Transport as i32,
-        source_zone_id: "A".to_owned(),
-        dest_zone_id: destination.to_owned(),
-        payload_type: "tote".to_owned(),
-        ..Default::default()
-    }
-}
-
 async fn submit(grpc: &OrderGrpc, request: SubmitOrderRequest) -> SubmitOrderResponse {
     grpc.submit_order(Request::new(request))
         .await
         .expect("submit answers")
         .into_inner()
-}
-
-async fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
-    tokio::time::timeout(WAIT, async {
-        while !done() {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .unwrap_or_else(|_| panic!("timed out waiting for {what}"));
 }
 
 async fn orders_for(pool: &PgPool, external_id: &str) -> Vec<(Uuid, String)> {
@@ -273,7 +182,7 @@ async fn an_accepted_order_is_in_the_ledger_before_the_receipt() {
         host.clone(),
         Intake::Ledger(Ledger::from_pool(pool.clone())),
     );
-    let ext = external_id();
+    let ext = external_id(PREFIX);
 
     let receipt = submit(&grpc, transport(&ext, "B")).await;
     assert!(receipt.success, "{}", receipt.error_message);
@@ -316,7 +225,7 @@ async fn the_same_resubmission_gets_the_same_receipt_and_writes_nothing() {
         host.clone(),
         Intake::Ledger(Ledger::from_pool(pool.clone())),
     );
-    let ext = external_id();
+    let ext = external_id(PREFIX);
 
     let first = submit(&grpc, transport(&ext, "B")).await;
     let again = submit(&grpc, transport(&ext, "B")).await;
@@ -336,7 +245,7 @@ async fn a_resend_after_a_restart_gets_the_first_receipt() {
     let Some((_, pool)) = ledger().await else {
         return;
     };
-    let ext = external_id();
+    let ext = external_id(PREFIX);
     let run = |host: &QueuedHost| {
         OrderGrpc::new(
             host.clone(),
@@ -366,7 +275,7 @@ async fn a_different_order_under_a_live_id_is_refused_and_the_held_one_keeps_its
         return;
     };
     let fleet = fleet(&pool, true);
-    let ext = external_id();
+    let ext = external_id(PREFIX);
 
     assert!(submit(&fleet.grpc, transport(&ext, "B")).await.success);
     wait_until("the order to be under way", || {
@@ -405,7 +314,7 @@ async fn an_order_the_tick_refused_frees_its_external_id() {
     };
     // No robots: every order is refused `FleetNotReady`.
     let fleet = fleet(&pool, false);
-    let ext = external_id();
+    let ext = external_id(PREFIX);
 
     assert!(submit(&fleet.grpc, transport(&ext, "B")).await.success);
     wait_until("the refusal", || fleet.host.status_of(&ext).is_some()).await;
@@ -453,7 +362,7 @@ async fn a_withdrawal_of_no_order_is_answered_and_not_queued() {
         }))
     };
 
-    let answer = cancel(external_id()).await.unwrap().into_inner();
+    let answer = cancel(external_id(PREFIX)).await.unwrap().into_inner();
     assert!(
         answer.accepted,
         "an unknown id is not an error to the upstream"
@@ -461,7 +370,7 @@ async fn a_withdrawal_of_no_order_is_answered_and_not_queued() {
     let mut queue = host.clone();
     assert!(queue.poll_cancellations().unwrap().is_empty());
 
-    let ext = external_id();
+    let ext = external_id(PREFIX);
     let receipt = submit(&grpc, transport(&ext, "B")).await;
     assert!(receipt.success, "{}", receipt.error_message);
     cancel(ext.clone()).await.unwrap();
@@ -472,7 +381,7 @@ async fn a_withdrawal_of_no_order_is_answered_and_not_queued() {
 async fn without_a_ledger_an_order_is_refused_and_nothing_is_queued() {
     let host = QueuedHost::new("order-sim", HostSystem::Simulator);
     let grpc = OrderGrpc::new(host.clone(), Intake::Unavailable);
-    let receipt = submit(&grpc, transport(&external_id(), "B")).await;
+    let receipt = submit(&grpc, transport(&external_id(PREFIX), "B")).await;
     assert_not_ready(&receipt);
     assert_eq!(host.counts(), (0, 0));
 }
@@ -534,7 +443,7 @@ async fn an_unreachable_ledger_refuses_intake() {
         .unwrap();
     let host = QueuedHost::new("order-sim", HostSystem::Simulator);
     let grpc = OrderGrpc::new(host.clone(), Intake::Ledger(Ledger::from_pool(pool)));
-    let receipt = submit(&grpc, transport(&external_id(), "B")).await;
+    let receipt = submit(&grpc, transport(&external_id(PREFIX), "B")).await;
     assert_not_ready(&receipt);
     assert_eq!(host.counts(), (0, 0));
 }
@@ -552,7 +461,7 @@ async fn a_ledger_known_down_refuses_at_once() {
     let host = QueuedHost::new("order-sim", HostSystem::Simulator);
     let grpc = OrderGrpc::new(host.clone(), Intake::Ledger(ledger));
     let started = std::time::Instant::now();
-    let receipt = submit(&grpc, transport(&external_id(), "B")).await;
+    let receipt = submit(&grpc, transport(&external_id(PREFIX), "B")).await;
     assert_not_ready(&receipt);
     assert!(
         started.elapsed() < Duration::from_secs(1),
@@ -570,7 +479,7 @@ async fn a_full_lifecycle_is_written_in_order_and_published_after_commit() {
         return;
     };
     let fleet = fleet(&pool, true);
-    let ext = external_id();
+    let ext = external_id(PREFIX);
 
     assert!(submit(&fleet.grpc, transport(&ext, "B")).await.success);
     wait_until("completion", || {
@@ -635,7 +544,7 @@ async fn a_finished_order_is_answered_from_the_ledger_once_memory_lets_go() {
         return;
     };
     let fleet = fleet(&pool, true);
-    let ext = external_id();
+    let ext = external_id(PREFIX);
     assert!(submit(&fleet.grpc, transport(&ext, "B")).await.success);
     wait_until("completion", || {
         fleet
@@ -735,7 +644,7 @@ async fn a_stream_resumes_after_its_cursor() {
         return;
     };
     let fleet = fleet(&pool, true);
-    let ext = external_id();
+    let ext = external_id(PREFIX);
     assert!(submit(&fleet.grpc, transport(&ext, "B")).await.success);
     wait_until("completion", || {
         fleet
@@ -788,7 +697,7 @@ async fn a_lagging_stream_catches_up_from_the_ledger() {
         host.clone(),
         Intake::Ledger(Ledger::from_pool(pool.clone())),
     );
-    let ext = external_id();
+    let ext = external_id(PREFIX);
     let order_id = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO ledger.orders (order_id, host_system, external_id, source, state, record) \
@@ -846,7 +755,7 @@ async fn a_persons_act_on_an_order_is_written_with_who() {
         return;
     };
     let ledger = Ledger::from_pool(pool.clone());
-    let ext = external_id();
+    let ext = external_id(PREFIX);
     let order_id = Uuid::new_v4();
     let submitted =
         probe_host_interface::HostOrder::new(&ext, "A", "B", "tote").with_order_id(order_id);
@@ -1639,7 +1548,7 @@ async fn a_report_reaches_the_upstream_only_once_it_is_committed() {
         .connect_lazy_with(options.host("127.0.0.1").port(proxy.addr.port()));
     proxy.cut();
 
-    let ext = external_id();
+    let ext = external_id(PREFIX);
     let order_id = Uuid::new_v4();
     let submitted =
         probe_host_interface::HostOrder::new(&ext, "A", "B", "tote").with_order_id(order_id);
@@ -1713,7 +1622,7 @@ async fn a_persons_act_is_confirmed_only_once_it_is_committed() {
         .connect_lazy_with(options.host("127.0.0.1").port(proxy.addr.port()));
     proxy.cut();
 
-    let ext = external_id();
+    let ext = external_id(PREFIX);
     let order_id = Uuid::new_v4();
     Ledger::from_pool(pool.clone())
         .record_order(
@@ -1778,7 +1687,7 @@ async fn a_report_waits_for_its_ticks_snapshot() {
     let Some((_, pool)) = ledger().await else {
         return;
     };
-    let ext = external_id();
+    let ext = external_id(PREFIX);
     let order_id = Uuid::new_v4();
     let ledger = Ledger::from_pool(pool.clone());
     ledger
@@ -1839,37 +1748,6 @@ async fn a_report_waits_for_its_ticks_snapshot() {
 }
 
 // ───────────────────────── console ─────────────────────────
-
-#[derive(serde::Serialize)]
-struct Claims {
-    sub: Uuid,
-    role: String,
-    token_type: &'static str,
-    exp: i64,
-    iat: i64,
-}
-
-fn token(sub: Uuid, role: &str) -> String {
-    let iat = i64::try_from(
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs(),
-    )
-    .unwrap();
-    encode(
-        &Header::new(Algorithm::HS256),
-        &Claims {
-            sub,
-            role: role.to_owned(),
-            token_type: "fleet_access",
-            exp: iat + 900,
-            iat,
-        },
-        &EncodingKey::from_secret(SECRET),
-    )
-    .unwrap()
-}
 
 async fn post_order(port: u16, json: &str, bearer: &str) -> (u16, String) {
     let mut socket = tokio::net::TcpStream::connect(("127.0.0.1", port))
@@ -1988,7 +1866,7 @@ async fn an_order_the_tick_cannot_stand_up_is_closed_and_reported() {
             probe_fleet_server::JobTemplate::new(Vec::new()),
         )]));
     let fleet = fleet_with(&pool, rt);
-    let ext = external_id();
+    let ext = external_id(PREFIX);
     let request = SubmitOrderRequest {
         envelope: Some(MessageEnvelope {
             correlation_id: ext.clone(),
@@ -2040,7 +1918,7 @@ async fn intake_opens_once_a_ledger_unreachable_at_boot_answers() {
         ledger_outbox::spawn_when_connected(connecting.clone(), host.clone());
     let grpc = OrderGrpc::new(host.clone(), Intake::Connecting(connecting));
 
-    let ext = external_id();
+    let ext = external_id(PREFIX);
     let refused = submit(&grpc, transport(&ext, "B")).await;
     assert_not_ready(&refused);
     assert_eq!(host.counts(), (0, 0));
@@ -2104,7 +1982,7 @@ async fn a_task_reaches_a_robot_only_once_the_ledger_holds_it() {
         rt.tick_gated(Some(&mut outbox)).await;
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    let ext = external_id();
+    let ext = external_id(PREFIX);
     host.submit(probe_host_interface::HostOrder::new(&ext, "A", "B", "tote"));
 
     for _ in 0..10 {
@@ -2166,7 +2044,7 @@ async fn a_ledger_that_is_away_costs_the_tick_one_wait() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     host.submit(probe_host_interface::HostOrder::new(
-        external_id(),
+        external_id(PREFIX),
         "A",
         "B",
         "tote",
@@ -2313,7 +2191,7 @@ async fn a_database_lost_while_idle_stands_as_an_alarm_until_it_answers() {
     }
     assert!(stalled(&rt));
     let asked = std::time::Instant::now();
-    let refused = submit(&grpc, transport(&external_id(), "B")).await;
+    let refused = submit(&grpc, transport(&external_id(PREFIX), "B")).await;
     assert_not_ready(&refused);
     assert!(
         asked.elapsed() < Duration::from_millis(400),

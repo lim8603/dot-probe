@@ -23,7 +23,7 @@ use std::time::Duration;
 use tokio::time::Instant;
 use uuid::Uuid;
 
-use crate::ledger::{Compat, Ledger};
+use crate::ledger::{self, Compat, Ledger};
 
 /// `FLEET_HA`: whether this fleet is one of a redundant pair.
 pub const ENV_HA: &str = "FLEET_HA";
@@ -235,6 +235,10 @@ pub enum StandbyEvent<'a> {
     /// Whether this build can read the ledger, each time that changes. A
     /// standby that cannot does not take the lease.
     Compat(Compat),
+    /// The ledger's schema is too old for this build to take the lease: the
+    /// lease statements failed on a missing column or table. Said once until a
+    /// read works again; the standby keeps asking.
+    LedgerTooOld,
 }
 
 /// Why a holder gave its lease up.
@@ -255,6 +259,10 @@ impl Ledger {
     /// still `n`, so a renewal since then keeps it with its holder. Returns the
     /// generation, or `None` when it was not taken.
     ///
+    /// A standby runs this before it migrates the ledger, so these statements
+    /// must run on the previous build's lease schema too: a column added to the
+    /// lease table needs this build's tests re-run against the schema before it.
+    ///
     /// # Errors
     ///
     /// Any database error.
@@ -265,19 +273,12 @@ impl Ledger {
         ttl: Duration,
         seen: Option<i64>,
     ) -> Result<Option<i64>, sqlx::Error> {
-        let records_ttl = self.lease_records_ttl().await?;
         let Some(seen) = seen else {
-            let statement = if records_ttl {
-                "INSERT INTO ledger.fleet_lease (id, holder, host, generation, expires_at, ttl_ms) \
+            let statement = "INSERT INTO ledger.fleet_lease \
+                 (id, holder, host, generation, expires_at, ttl_ms) \
                  VALUES (1, $1, $2, 1, now() + $3 * interval '1 second', round($3 * 1000)) \
                  ON CONFLICT (id) DO NOTHING \
-                 RETURNING generation"
-            } else {
-                "INSERT INTO ledger.fleet_lease (id, holder, host, generation, expires_at) \
-                 VALUES (1, $1, $2, 1, now() + $3 * interval '1 second') \
-                 ON CONFLICT (id) DO NOTHING \
-                 RETURNING generation"
-            };
+                 RETURNING generation";
             return sqlx::query_scalar(statement)
                 .bind(holder)
                 .bind(host)
@@ -287,24 +288,18 @@ impl Ledger {
         };
         // Two contenders that read the same count: the second waits on the row
         // lock and re-reads the count the first moved on, so it updates nothing.
-        let statement = format!(
-            "UPDATE ledger.fleet_lease \
+        let statement = "UPDATE ledger.fleet_lease \
                 SET generation = generation + (holder <> $1)::int, \
                     acquired_at = CASE WHEN holder = $1 THEN acquired_at ELSE now() END, \
                     holder = $1, \
                     host = $2, \
                     renewals = renewals + 1, \
                     released = false, \
-                    expires_at = now() + $3 * interval '1 second'{} \
+                    expires_at = now() + $3 * interval '1 second', \
+                    ttl_ms = round($3 * 1000) \
               WHERE id = 1 AND renewals = $4 \
-             RETURNING generation",
-            if records_ttl {
-                ", ttl_ms = round($3 * 1000)"
-            } else {
-                ""
-            }
-        );
-        sqlx::query_scalar(&statement)
+             RETURNING generation";
+        sqlx::query_scalar(statement)
             .bind(holder)
             .bind(host)
             .bind(ttl.as_secs_f64())
@@ -320,18 +315,11 @@ impl Ledger {
     ///
     /// Any database error.
     pub async fn renew_lease(&self, holder: Uuid, ttl: Duration) -> Result<bool, sqlx::Error> {
-        let statement = if self.lease_records_ttl().await? {
-            "UPDATE ledger.fleet_lease \
+        let statement = "UPDATE ledger.fleet_lease \
                 SET expires_at = now() + $2 * interval '1 second', \
                     renewals = renewals + 1, \
                     ttl_ms = round($2 * 1000) \
-              WHERE id = 1 AND holder = $1 AND NOT released"
-        } else {
-            "UPDATE ledger.fleet_lease \
-                SET expires_at = now() + $2 * interval '1 second', \
-                    renewals = renewals + 1 \
-              WHERE id = 1 AND holder = $1 AND NOT released"
-        };
+              WHERE id = 1 AND holder = $1 AND NOT released";
         let renewed = sqlx::query(statement)
             .bind(holder)
             .bind(ttl.as_secs_f64())
@@ -365,13 +353,8 @@ impl Ledger {
     ///
     /// Any database error.
     pub async fn lease_holder(&self) -> Result<Option<LeaseHolder>, sqlx::Error> {
-        let statement = if self.lease_records_ttl().await? {
-            "SELECT holder, host, generation, renewals, released, ttl_ms \
-               FROM ledger.fleet_lease WHERE id = 1"
-        } else {
-            "SELECT holder, host, generation, renewals, released, NULL::bigint \
-               FROM ledger.fleet_lease WHERE id = 1"
-        };
+        let statement = "SELECT holder, host, generation, renewals, released, ttl_ms \
+               FROM ledger.fleet_lease WHERE id = 1";
         let row: Option<(Uuid, String, i64, i64, bool, Option<i64>)> = sqlx::query_as(statement)
             .fetch_optional(self.pool())
             .await?;
@@ -410,9 +393,11 @@ pub async fn wait_for_lease(
     let mut last_seen: Option<Option<(Uuid, bool)>> = None;
     let mut last_compat: Option<Compat> = None;
     let mut still: Option<(i64, Instant)> = None;
+    let mut told_too_old = false;
     loop {
         let began = Instant::now();
         let compat = ledger.compat().await;
+        let mut too_old = matches!(&compat, Err(e) if ledger::schema_too_old(e));
         if let Ok(compat) = compat
             && last_compat != Some(compat)
         {
@@ -447,7 +432,10 @@ pub async fn wait_for_lease(
                             };
                         }
                         Ok(None) => still = None,
-                        Err(e) => tracing::debug!("active lease: the ledger did not answer: {e}"),
+                        Err(e) => {
+                            too_old |= ledger::schema_too_old(&e);
+                            tracing::debug!("active lease: the ledger did not answer: {e}");
+                        }
                     }
                 }
                 let key = current.as_ref().map(|h| (h.holder, h.released));
@@ -456,7 +444,18 @@ pub async fn wait_for_lease(
                     last_seen = Some(key);
                 }
             }
-            Err(e) => tracing::debug!("active lease: the ledger did not answer: {e}"),
+            Err(e) => {
+                too_old |= ledger::schema_too_old(&e);
+                tracing::debug!("active lease: the ledger did not answer: {e}");
+            }
+        }
+        if too_old && !told_too_old {
+            on_event(StandbyEvent::LedgerTooOld);
+            told_too_old = true;
+            // The phase it set holds until the ledger reads again.
+            last_compat = None;
+        } else if !too_old {
+            told_too_old = false;
         }
         tokio::time::sleep_until(began + terms.renew_every).await;
     }

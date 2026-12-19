@@ -700,3 +700,28 @@ async fn robot_instance_duplicate_serial_is_409() {
     )
     .await;
 }
+
+#[tokio::test]
+async fn a_structured_capability_entry_is_refused_naming_its_position() {
+    let Some(app) = router().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/api/v1/robot-models",
+        Some(json!({
+            "name": "structured-capability",
+            "robot_type": "AMR",
+            "capabilities": ["navigation", { "id": "legacy", "param": 3 }],
+            "kinematics_model": "Differential"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "body = {body}");
+    let text = body.to_string();
+    assert!(text.contains("entry 1"), "the position is named: {text}");
+    assert!(text.contains("string"), "{text}");
+}

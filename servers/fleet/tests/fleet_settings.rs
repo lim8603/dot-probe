@@ -11,12 +11,13 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 #![cfg(feature = "serve")]
 
+mod common;
+
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
 use probe_fleet_server::clock_tolerance_config::ClockToleranceConfig;
 use probe_fleet_server::comms_config::CommsConfig;
 use probe_fleet_server::drive_stall_config::DriveStallConfig;
@@ -34,61 +35,8 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::sync::{broadcast, mpsc, watch};
 use uuid::Uuid;
 
-const SECRET: &[u8] = b"an-integration-test-secret-of-32-bytes-plus";
-
-fn database_url() -> Option<String> {
-    let Ok(url) = std::env::var("TEST_FLEET_DATABASE_URL") else {
-        assert!(
-            std::env::var("PROBE_REQUIRE_DB").is_err(),
-            "PROBE_REQUIRE_DB is set but TEST_FLEET_DATABASE_URL is not — this test would \
-             have skipped and reported green"
-        );
-        eprintln!("skipping: TEST_FLEET_DATABASE_URL is not set");
-        return None;
-    };
-    let database = url
-        .rsplit('/')
-        .next()
-        .and_then(|tail| tail.split('?').next())
-        .unwrap_or_default();
-    assert!(
-        database.ends_with("_test"),
-        "TEST_FLEET_DATABASE_URL names `{database}`; the suite writes for real, so it must \
-         end in `_test`"
-    );
-    Some(url)
-}
-
-#[derive(serde::Serialize)]
-struct Claims {
-    sub: Uuid,
-    role: String,
-    token_type: &'static str,
-    exp: i64,
-    iat: i64,
-}
-
-fn token(role: &str) -> String {
-    let iat = i64::try_from(
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs(),
-    )
-    .unwrap();
-    encode(
-        &Header::new(Algorithm::HS256),
-        &Claims {
-            sub: Uuid::new_v4(),
-            role: role.to_owned(),
-            token_type: "fleet_access",
-            exp: iat + 900,
-            iat,
-        },
-        &EncodingKey::from_secret(SECRET),
-    )
-    .unwrap()
-}
+use common::auth::{SECRET, token_as};
+use common::db::database_url;
 
 /// Serves the REST surface over `intake` with `comms` as the run's threshold.
 async fn serve(intake: Intake, comms: Arc<CommsConfig>) -> u16 {
@@ -174,7 +122,7 @@ async fn the_threshold_reads_for_anyone_and_changes_for_an_administrator() {
 
     let (status, _) = request(port, "GET", "", None).await;
     assert_eq!(status, 401);
-    let (status, body) = request(port, "GET", "", Some(&token("Operator"))).await;
+    let (status, body) = request(port, "GET", "", Some(&token_as("Operator"))).await;
     assert_eq!(status, 200);
     assert_eq!(threshold(&body), 10);
     assert!(body.contains("\"min_offline_after_secs\":3"), "{body}");
@@ -183,7 +131,7 @@ async fn the_threshold_reads_for_anyone_and_changes_for_an_administrator() {
         port,
         "PUT",
         r#"{"offline_after_secs":20}"#,
-        Some(&token("Manager")),
+        Some(&token_as("Manager")),
     )
     .await;
     assert_eq!(status, 403);
@@ -191,7 +139,7 @@ async fn the_threshold_reads_for_anyone_and_changes_for_an_administrator() {
         port,
         "PUT",
         r#"{"offline_after_secs":2}"#,
-        Some(&token("Administrator")),
+        Some(&token_as("Administrator")),
     )
     .await;
     assert_eq!(status, 400);
@@ -201,7 +149,7 @@ async fn the_threshold_reads_for_anyone_and_changes_for_an_administrator() {
         port,
         "PUT",
         r#"{"offline_after_secs":20}"#,
-        Some(&token("Administrator")),
+        Some(&token_as("Administrator")),
     )
     .await;
     assert_eq!(status, 200, "{body}");
@@ -216,7 +164,7 @@ async fn the_threshold_reads_for_anyone_and_changes_for_an_administrator() {
         port,
         "PUT",
         r#"{"offline_after_secs":20,"danger_after_mins":61}"#,
-        Some(&token("Administrator")),
+        Some(&token_as("Administrator")),
     )
     .await;
     assert_eq!(status, 400);
@@ -225,7 +173,7 @@ async fn the_threshold_reads_for_anyone_and_changes_for_an_administrator() {
         port,
         "PUT",
         r#"{"offline_after_secs":20,"danger_after_mins":15}"#,
-        Some(&token("Administrator")),
+        Some(&token_as("Administrator")),
     )
     .await;
     assert_eq!(status, 200, "{body}");
@@ -247,7 +195,7 @@ async fn the_update_time_limit_reads_for_anyone_and_changes_for_an_administrator
     )
     .await;
     let at = |method, json, role: Option<&str>| {
-        let bearer = role.map(token);
+        let bearer = role.map(token_as);
         async move { request_at(port, "/config/sw-update", method, json, bearer.as_deref()).await }
     };
 
@@ -289,7 +237,7 @@ async fn the_drive_stall_limit_reads_for_anyone_and_changes_for_an_administrator
     )
     .await;
     let at = |method, json, role: Option<&str>| {
-        let bearer = role.map(token);
+        let bearer = role.map(token_as);
         async move { request_at(port, "/config/drive-stall", method, json, bearer.as_deref()).await }
     };
 
@@ -338,7 +286,7 @@ async fn the_clock_tolerance_reads_for_anyone_and_changes_for_an_administrator()
     )
     .await;
     let at = |method, json: String, role: Option<&str>| {
-        let bearer = role.map(token);
+        let bearer = role.map(token_as);
         async move {
             request_at(
                 port,
@@ -395,7 +343,7 @@ async fn the_layout_rollout_reads_for_anyone_and_changes_for_an_administrator() 
     )
     .await;
     let at = |method, json: String, role: Option<&str>| {
-        let bearer = role.map(token);
+        let bearer = role.map(token_as);
         async move {
             request_at(
                 port,
@@ -472,7 +420,7 @@ async fn an_unreached_database_refuses_the_change() {
         port,
         "PUT",
         r#"{"offline_after_secs":20}"#,
-        Some(&token("Administrator")),
+        Some(&token_as("Administrator")),
     )
     .await;
     assert_eq!(status, 503);
@@ -505,7 +453,7 @@ async fn a_saved_change_is_applied_by_the_next_run() {
         port,
         "PUT",
         r#"{"offline_after_secs":25}"#,
-        Some(&token("Administrator")),
+        Some(&token_as("Administrator")),
     )
     .await;
     assert_eq!(status, 200);
@@ -529,7 +477,7 @@ async fn a_saved_change_is_applied_by_the_next_run() {
         },
     )
     .await;
-    let admin = token("Administrator");
+    let admin = token_as("Administrator");
     let (status, _) = request_at(
         port,
         "/config/sw-update",

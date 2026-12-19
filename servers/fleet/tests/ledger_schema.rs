@@ -11,41 +11,21 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 #![cfg(feature = "serve")]
 
+mod common;
+
 use probe_fleet_server::ledger::Ledger;
 use sqlx::PgPool;
 use tokio::sync::OnceCell;
 use uuid::Uuid;
 
+use common::db::database_url;
+
 const HOST_PREFIX: &str = "t-ledger-";
 
 static RECLAIMED: OnceCell<()> = OnceCell::const_new();
 
-/// The test database URL, or `None` to skip.
-fn require_database_url() -> Option<String> {
-    let Ok(url) = std::env::var("TEST_FLEET_DATABASE_URL") else {
-        assert!(
-            std::env::var("PROBE_REQUIRE_DB").is_err(),
-            "PROBE_REQUIRE_DB is set but TEST_FLEET_DATABASE_URL is not — this test would \
-             have skipped and reported green"
-        );
-        eprintln!("skipping: TEST_FLEET_DATABASE_URL is not set");
-        return None;
-    };
-    let database = url
-        .rsplit('/')
-        .next()
-        .and_then(|tail| tail.split('?').next())
-        .unwrap_or_default();
-    assert!(
-        database.ends_with("_test"),
-        "TEST_FLEET_DATABASE_URL names `{database}` — the suite writes for real, so the \
-         database must end in `_test` (e.g. probe_fleet_test), never the dev database"
-    );
-    Some(url)
-}
-
 async fn ledger() -> Option<PgPool> {
-    let url = require_database_url()?;
+    let url = database_url()?;
     let ledger = Ledger::connect(&url)
         .await
         .expect("connect + migrate test database");
