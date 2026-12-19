@@ -49,7 +49,7 @@ pub fn schema_too_old(error: &sqlx::Error) -> bool {
     const UNDEFINED_TABLE: &str = "42P01";
     error
         .as_database_error()
-        .and_then(|e| e.code())
+        .and_then(sqlx::error::DatabaseError::code)
         .is_some_and(|code| code == UNDEFINED_COLUMN || code == UNDEFINED_TABLE)
 }
 
