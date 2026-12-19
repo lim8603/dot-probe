@@ -24,9 +24,8 @@ use super::super::{
     PinnedProtocol, ProbeEvent, ProtocolExecutor, ROUTE_UNAVAILABLE_CODE, Reach, RejectionReason,
     ReportedAlarm, RobotInput, RouteGraph, SHADOW_HEAD_ON_CODE, SOC_FELL_CODE, STOP_WAITING_CODE,
     Settlement, SitePolicy, TRIP_CHECK_MS, TRIP_SLACK, TRIP_STALL_MS, TRIP_SWITCH_GAIN_S,
-    TRIP_SWITCH_SHARE, TaskBinding, TaskSpec, TransferPhase, Uuid, WaitTier, WireAlarmGrade,
-    WireAlarmRecovery, WorldContext, WorldParts, ZoneTaxonomy, congestion, node_constraint,
-    restart_state,
+    TRIP_SWITCH_SHARE, TaskBinding, TaskSpec, Uuid, WaitTier, WireAlarmGrade, WireAlarmRecovery,
+    WorldContext, WorldParts, ZoneTaxonomy, congestion, node_constraint, restart_state,
 };
 use super::super::{
     BTreeSet, ROUTE_WINDOW_CONTRACT, SW_UPDATE_FAILED_CODE, TaskState, UpdateOutcome, order_alarm,
@@ -36,6 +35,7 @@ use crate::task::{Task, TaskDag};
 use probe_charger::{ChargerStatus, StubCharger};
 use probe_fleet_interface::RobotTaskEvent;
 use probe_fleet_interface::capability;
+use probe_fleet_interface::equipment::TransferPhase;
 use probe_host_interface::{HostEndReason, HostPayloadLocation, HostRejectionReason, HostSystem};
 use probe_router_astar::AstarRouter;
 use probe_scheduler_greedy::GreedyScheduler;

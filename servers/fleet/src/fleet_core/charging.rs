@@ -9,8 +9,8 @@ use super::{
     Interrupt, InterruptIntent, PULLED_OFF_CHARGER_CODE, ParkMove, PathResult, PlanError,
     ProbeEvent, Reach, RobotInput, RobotTaskEvent, RouteProgress, SOC_JUMP, SOC_JUMP_WINDOW_MS,
     TRIP_CHECK_MS, TRIP_SLACK, TRIP_SWITCH_GAIN_S, TRIP_SWITCH_SHARE, TaskBinding, TaskSpec,
-    TransferPhase, TripLate, TripWatch, Unworkable, Uuid, WorldContext, WorldError, alarm_params,
-    capability, dock_fit,
+    TripLate, TripWatch, Unworkable, Uuid, WorldContext, WorldError, alarm_params, capability,
+    dock_fit,
 };
 
 /// How near (m) a robot stands to a charger with no route node to be on it,
