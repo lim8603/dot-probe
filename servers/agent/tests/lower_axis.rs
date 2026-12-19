@@ -189,9 +189,6 @@ fn linger_entry(
     outstanding: usize,
 ) -> ManagedEntry {
     ManagedEntry {
-        package_name: package_name.to_owned(),
-        version: "0.1.0".to_owned(),
-        executable: std::env::current_exe().expect("test binary path"),
         args: vec![
             "--ignored".to_owned(),
             "--exact".to_owned(),
@@ -205,16 +202,12 @@ fn linger_entry(
         ]
         .into_iter()
         .collect(),
-        working_dir: None,
         peer_port,
-        peer_host: "127.0.0.1".to_owned(),
-        peer_url: None,
-        stop_grace_secs: None,
-        restart: probe_agent_server::supervise::RestartPolicy::default(),
-        respawn_exit_codes: Vec::new(),
-        memory_protected: false,
-        sw_instance_id: None,
-        autostart: probe_agent_server::autostart::AutostartOptions::default(),
+        ..ManagedEntry::new(
+            package_name,
+            "0.1.0",
+            std::env::current_exe().expect("test binary path"),
+        )
     }
 }
 

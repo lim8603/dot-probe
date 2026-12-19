@@ -21,21 +21,10 @@ use uuid::Uuid;
 
 fn entry(package: &str, protected: bool, program: &str, args: &[&str]) -> ManagedEntry {
     ManagedEntry {
-        package_name: package.to_owned(),
-        version: "0.1.0".to_owned(),
-        executable: program.into(),
         args: args.iter().map(|a| (*a).to_owned()).collect(),
-        env: std::collections::BTreeMap::new(),
-        working_dir: None,
-        peer_port: 0,
-        peer_host: "127.0.0.1".to_owned(),
-        peer_url: None,
         stop_grace_secs: Some(1),
-        restart: RestartPolicy::default(),
-        respawn_exit_codes: Vec::new(),
         memory_protected: protected,
-        sw_instance_id: None,
-        autostart: probe_agent_server::autostart::AutostartOptions::default(),
+        ..ManagedEntry::new(package, "0.1.0", program)
     }
 }
 

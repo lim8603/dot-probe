@@ -40,9 +40,6 @@ fn die() {
 
 fn entry(package: &str, live_ms: u64, code: i32, restart: RestartPolicy) -> ManagedEntry {
     ManagedEntry {
-        package_name: package.to_owned(),
-        version: "0.1.0".to_owned(),
-        executable: std::env::current_exe().expect("test binary path"),
         args: vec![
             "--ignored".to_owned(),
             "--exact".to_owned(),
@@ -54,16 +51,12 @@ fn entry(package: &str, live_ms: u64, code: i32, restart: RestartPolicy) -> Mana
         ]
         .into_iter()
         .collect(),
-        working_dir: None,
-        peer_port: 0,
-        peer_host: "127.0.0.1".to_owned(),
-        peer_url: None,
-        stop_grace_secs: None,
         restart,
-        respawn_exit_codes: Vec::new(),
-        memory_protected: false,
-        sw_instance_id: None,
-        autostart: probe_agent_server::autostart::AutostartOptions::default(),
+        ..ManagedEntry::new(
+            package,
+            "0.1.0",
+            std::env::current_exe().expect("test binary path"),
+        )
     }
 }
 
