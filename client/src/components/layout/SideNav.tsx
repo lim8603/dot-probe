@@ -59,8 +59,8 @@ export default function SideNav() {
   const history = useViewHistory();
 
   /**
-   * Only the item with the longest match on the current path is selected (`/solutions` vs
-   * `/solutions/compare`).
+   * Only the item with the longest match on the current path is selected, when one item's path
+   * starts with another's (`/solutions` vs `/solutions/compare`, hidden or not).
    */
   const selectedPath = NAV_SECTIONS.flatMap((s) => s.items)
     .map((i) => i.path)

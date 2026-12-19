@@ -58,6 +58,7 @@ describe('route cost rows', () => {
     expect(fromMilli(2680)).toBe('2.68');
     expect(fromMilli(1500)).toBe('1.5');
     expect(fromMilli(1260)).toBe('1.26');
+    expect(fromMilli(107)).toBe('0.107');
     expect(fromMilli(0)).toBe('0');
     expect(fromMilli(30000)).toBe('30');
   });

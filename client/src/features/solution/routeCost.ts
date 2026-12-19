@@ -41,7 +41,10 @@ export function routeCostRows(cost: RouteCostBody): RouteCostRow[] {
   return rows;
 }
 
-/** A milli-unit value in its whole unit, at most two decimals: 2680 ms → `2.68` s, 1500 mm/s → `1.5` m/s. */
+/**
+ * A milli-unit value in its whole unit, exactly: 2680 ms → `2.68` s, 107 ms → `0.107` s, 1500 mm/s →
+ * `1.5` m/s. Rounding would show a steering robot's 107 ms turn as 110.
+ */
 export function fromMilli(value: number): string {
-  return String(Math.round(value / 10) / 100);
+  return String(value / 1000);
 }
