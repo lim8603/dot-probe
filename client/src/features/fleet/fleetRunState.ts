@@ -27,10 +27,10 @@ export function notTakingOf(phase: BootPhase | null | undefined): NotTaking | nu
 }
 
 /**
- * How long the oldest order event may wait for the event stream before the console says so: the
- * bound the fleet gives a failing ledger restore before it stands as an alarm, so a passing error is
- * not shown. Events normally go out within moments of their commit; a wait this long means the
- * stream is not taking them.
+ * How long the oldest order event may wait for the event stream before the console says so. The
+ * fleet sends events within a poll of their commit, retries a failing stream at most 10 s apart and
+ * measures the wait every 5 s; 30 s is three of its longest retries, so a passing stream error is
+ * not shown and a stream that is not taking events is.
  */
 export const STREAM_BEHIND_AFTER_MS = 30_000;
 
