@@ -13,9 +13,6 @@ pub enum ClockError {
     #[error("invalid rate: {0} (must be finite and > 0)")]
     InvalidRate(f64),
 
-    #[error("invalid tick interval: {0} (must be > 0)")]
-    InvalidTickInterval(u64),
-
     #[error("simulation time overflow")]
     Overflow,
 
@@ -37,10 +34,6 @@ mod tests {
         assert_eq!(
             ClockError::InvalidRate(-1.0).to_string(),
             "invalid rate: -1 (must be finite and > 0)"
-        );
-        assert_eq!(
-            ClockError::InvalidTickInterval(0).to_string(),
-            "invalid tick interval: 0 (must be > 0)"
         );
         assert_eq!(ClockError::Overflow.to_string(), "simulation time overflow");
         assert_eq!(

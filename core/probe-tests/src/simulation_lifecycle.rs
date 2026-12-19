@@ -4,41 +4,8 @@ use probe_clock::{DeterminismLevel, SeededRng, SimClock};
 use probe_event::{
     DeterminismInputSet, EventEnvelope, EventLog, KpiReport, ProbeEvent, RunBundle, SimTime,
 };
-use probe_world::{WorldPack, WorldPackManifest};
 
-fn sample_world_pack() -> WorldPack {
-    WorldPack {
-        manifest: WorldPackManifest {
-            version: "1.0".into(),
-            layout_id: "sim-test".into(),
-            created_at: "2026-04-04T00:00:00Z".into(),
-            description: None,
-        },
-        world_ir_json: r#"{
-            "geometry": {
-                "structures": [],
-                "obstacles": [],
-                "walkable_areas": [{"id":"wa","polygon":{"vertices":[[0,0],[100,0],[100,100],[0,100]]}}]
-            },
-            "semantic": {
-                "zones": [{"id":"zone-a","polygon":{"vertices":[[0,0],[50,0],[50,50],[0,50]]},"tags":["work"]}],
-                "equipments": [],
-                "ports": []
-            },
-            "operational": {"state_variables":{},"initial_state":{},"reservations":[]},
-            "navigation": {
-                "route_nodes": [
-                    {"id":"N1","position":{"x":10,"y":10,"theta":0},"constraints":[]},
-                    {"id":"N2","position":{"x":90,"y":90,"theta":0},"constraints":[]}
-                ],
-                "route_links": [
-                    {"id":"L1","from":"N1","to":"N2","direction":"Bidirectional"}
-                ]
-            }
-        }"#.into(),
-        meta_mapping_json: None,
-    }
-}
+use crate::fixtures::sample_world_pack;
 
 /// Simulate a minimal mission: start → robot moves → complete.
 fn run_simulation(seed: u64) -> (EventLog, u64) {
@@ -79,7 +46,7 @@ fn run_simulation(seed: u64) -> (EventLog, u64) {
     .unwrap();
 
     // 4. Robot moves — emit RobotStateUpdated at each tick.
-    let path = world.shortest_path("N1", "N2").unwrap();
+    let path = world.shortest_path("N-dock", "N-charger").unwrap();
     let move_ticks = rng.next_u32_below(5) + 3; // 3~7 ticks
     for _ in 0..move_ticks {
         clock.tick().unwrap();

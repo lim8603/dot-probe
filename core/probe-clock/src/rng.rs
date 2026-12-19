@@ -33,11 +33,6 @@ impl SeededRng {
         self.inner.random()
     }
 
-    /// Generate a random `f64` in `[0.0, 1.0)`.
-    pub fn next_f64(&mut self) -> f64 {
-        self.inner.random()
-    }
-
     /// Generate a random `u32` in `[0, max)`.
     ///
     /// # Panics
@@ -109,15 +104,6 @@ mod tests {
     }
 
     #[test]
-    fn f64_in_range() {
-        let mut rng = SeededRng::new(42);
-        for _ in 0..100 {
-            let v = rng.next_f64();
-            assert!((0.0..1.0).contains(&v));
-        }
-    }
-
-    #[test]
     fn seed_getter() {
         let rng = SeededRng::new(12345);
         assert_eq!(rng.seed(), 12345);
@@ -153,16 +139,6 @@ mod tests {
         let mut child_2 = parent.fork();
         // Different children should produce different sequences.
         assert_ne!(child_1.next_u64(), child_2.next_u64());
-    }
-
-    #[test]
-    fn f64_never_one() {
-        let mut rng = SeededRng::new(42);
-        for _ in 0..1000 {
-            let v = rng.next_f64();
-            assert!(v < 1.0, "next_f64() must be < 1.0, got {v}");
-            assert!(v >= 0.0, "next_f64() must be >= 0.0, got {v}");
-        }
     }
 
     #[test]
