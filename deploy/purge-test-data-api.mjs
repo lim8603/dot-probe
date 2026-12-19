@@ -1,12 +1,9 @@
 /**
  * Cleans test leftovers out of the development DB through the API.
  *
- * The sibling script `purge-test-data.mjs` deletes rows with psql inside the
- * container. It is fast but leaves disk assets behind: background tiles
+ * Deleting rows with psql would leave disk assets behind: background tiles
  * (`storages/map/maps/<id>`) and SW package uploads lose the row that points at them
- * and are never reclaimed.
- *
- * This script uses the test-only forced-delete API instead:
+ * and are never reclaimed. This script uses the test-only forced-delete API instead:
  *
  *   DELETE /api/v1/test-support/{entity}/{id}   (server `test-support` feature)
  *

@@ -34,9 +34,7 @@ pub struct Owner {
 struct Held {
     #[serde(flatten)]
     owner: Owner,
-    /// Hex SHA-256 of the owner's token. Empty in a file written before tokens: then the
-    /// owner's id enrolls again once to be handed one.
-    #[serde(default)]
+    /// Hex SHA-256 of the owner's token. A file without this field cannot be read.
     token_sha256: String,
 }
 
@@ -174,7 +172,6 @@ impl Enrollment {
             Some(h) if h.owner.server_id != to.server_id => {
                 return Ok(Verdict::HeldBy(h.owner.clone()));
             }
-            Some(h) if h.token_sha256.is_empty() => false,
             Some(h) if h.proven_by(token) => true,
             Some(h) => return Ok(Verdict::HeldBy(h.owner.clone())),
         };
@@ -331,7 +328,7 @@ mod tests {
     }
 
     #[test]
-    fn an_owner_from_before_tokens_is_handed_one_by_enrolling_again() {
+    fn a_file_without_a_token_is_unreadable_and_holds_the_host_until_taken_over() {
         let dir = std::env::temp_dir().join(format!("probe-enroll-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
@@ -340,16 +337,38 @@ mod tests {
         )
         .unwrap();
         let e = Enrollment::load(&dir);
-        assert_eq!(
-            e.check(None),
-            Err(owner("a")),
-            "it commands nothing until then"
+        assert!(
+            e.owner().is_some_and(|o| o.server_id.is_empty()),
+            "a file with no token is held by nobody known"
         );
-        assert_eq!(
-            e.enroll(owner("b"), false, None).unwrap(),
-            Verdict::HeldBy(owner("a"))
+        assert!(e.check(None).is_err(), "it commands nothing");
+        assert!(e.check(Some("")).is_err());
+        assert!(
+            matches!(
+                e.enroll(owner("a"), false, None).unwrap(),
+                Verdict::HeldBy(_)
+            ),
+            "the id it names is not enough to be handed a token"
         );
-        let a = token(e.enroll(owner("a"), false, None).unwrap());
-        assert_eq!(e.check(Some(&a)), Ok(()));
+        token(e.enroll(owner("a"), true, None).unwrap());
+        assert_eq!(Enrollment::load(&dir).owner(), Some(owner("a")));
+    }
+
+    #[test]
+    fn a_file_with_an_empty_token_proves_nobody() {
+        let dir = std::env::temp_dir().join(format!("probe-enroll-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("enrollment.json"),
+            br#"{"server_id":"a","server_name":"server a","token_sha256":""}"#,
+        )
+        .unwrap();
+        let e = Enrollment::load(&dir);
+        assert!(e.check(None).is_err());
+        assert!(e.check(Some("")).is_err());
+        assert!(matches!(
+            e.enroll(owner("a"), false, None).unwrap(),
+            Verdict::HeldBy(_)
+        ));
     }
 }

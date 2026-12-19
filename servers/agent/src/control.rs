@@ -1271,21 +1271,9 @@ mod tests {
         .unwrap();
         let version_dir = site.version_dir("2.0.0").unwrap();
         let entry = ManagedEntry {
-            package_name: "fleet".to_owned(),
-            version: "2.0.0".to_owned(),
-            executable: version_dir.join("fleet-serve"),
-            args: Vec::new(),
-            env: std::collections::BTreeMap::new(),
-            working_dir: Some(version_dir),
-            peer_port: 0,
-            peer_host: "127.0.0.1".to_owned(),
-            peer_url: None,
-            stop_grace_secs: None,
+            working_dir: Some(version_dir.clone()),
             restart: RestartPolicy::OnFailureRollback,
-            respawn_exit_codes: Vec::new(),
-            memory_protected: false,
-            sw_instance_id: None,
-            autostart: crate::autostart::AutostartOptions::default(),
+            ..ManagedEntry::new("fleet", "2.0.0", version_dir.join("fleet-serve"))
         };
         let registry = Registry::from_entries(vec![entry], std::path::Path::new("test")).unwrap();
         let identity = AgentIdentity::new(uuid::Uuid::new_v4(), "test-host".to_owned(), 47412);
