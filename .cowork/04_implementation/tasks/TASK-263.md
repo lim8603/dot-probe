@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#574)** — S0 · S1 merge develop `a5db749a`(동일성 4,848 사례 · Windows · Linux 네이티브 · WASM 같은 비트 · libm + `powi` 곱셈 + `fma` · clippy 차단) → S2 = Pulse RT PC 재측정 · 판 비교는 범위만 → S3 Sage 리뷰 · 근거 = [TASK-263.md](TASK-263.md) |
+| 상태 | **In Progress (#574)** — S0 · S1 merge develop `a5db749a`(동일성 4,848 사례 · Windows · Linux 네이티브 · WASM 같은 비트 · libm + `powi` 곱셈 + `fma` · clippy 차단) · S3 리뷰 끝(REQ-208 · 보고서 2026-12-19 007 · R1 짐벌 락 yaw 범위 · R2 최단 노드 동률 = id · 관제 격자 같은 규칙 · merge `f99b710b`) · 남음 = S2 Pulse RT PC 재측정(측정 창 = Master 가 열 때) · 판 비교는 범위만 · 근거 = [TASK-263.md](TASK-263.md) |
 | Milestone | MS-007 (콘솔과 서버의 판정 동일성) |
 | Intent | INT-005 |
 | 담당 | Forge(커널 · 시험) + Lux(콘솔 쪽 동일성 시험) + Pulse(`probe-motion` 로봇 실시간 경로 재측정) + Sage(리뷰) |
@@ -47,3 +47,4 @@
 - #574 — §3 판정(S1 이 움직인 네이티브 값 312 · 6 ULP 넘는 것 37): 1 ULP 208 · 2 ULP 44 · 나머지는 **식의 조건수** — 짐벌 락 오일러(위 결함 · 고침) · 정지점 곡률(1e28 – 1e30 대 · 「지날 수 없음」으로 같은 판정) · 0 근처 상쇄(`transform.inverse.y[21]` 768 ULP · 절대 크기 1e-16 대) · 문턱 스캔 한 걸음(`link_spans.lanes[13]`). libm 오차로 볼 큰 변화 없음 → 결함 아님 · 기준 다시 씀. 범위 밖으로 판정한 것 = 콘솔 편집기의 `Math.atan2`(만든 곡선이 저장되고 서버는 저장된 곡선을 판정).
 - #574 — S1 게이트: Windows 전체(`1b2bda1a` · fmt · clippy 셋 · Solution 808 · 에이전트 195 · 관제 1,513 · 작업 공간 5,582 · tsc · eslint · vitest 966 · probe-system 48 · wasm clippy 모두 0 실패) · WSL 전체(같은 머리 · 작업 공간 5,595 · 관제 1,512/1 → 아래 · Solution 808 · 에이전트 199 · vitest 966 · wasm clippy · wasm-pack · **Linux 네이티브 동일성 시험 통과 = Windows 기준과 같은 비트**). 관제 1 실패 = `ledger_restart` 쉼 시간 상한 5 s 를 부하로 넘음(7,758 ms · 커널 무관 · 단독 3/3) → 상한 60 s `3366278e`. merge `a5db749a`.
 - #574 — S2 판단: 로봇(`probe-robot`)은 곡선 · 운동학 · 좌표 변환에서 `probe-math` 를 제어 주기 안에서 부른다 → `fma` 가 소프트웨어(libm)로 바뀐 몫이 주기 비용을 움직일 수 있어 RT PC 재측정이 필요하다(Pulse · 📨). 판(200 · 300 대) 비교는 비트가 바뀌어 궤적이 갈리므로 옛 기준선과는 안정 기준의 범위로만 본다 — 새 판은 TASK-220 의 다음 판 창에서(이 Task 를 위해 따로 돌리지 않는다). 정확한 값을 단언하던 시험 = 깨진 것 0(기준값 다시 맞춤 = 동일성 기준 파일뿐).
+- #574 — S3 = Sage(Gemini) 보고서 2026-12-19 007(REQ-208): R1 중간 = 짐벌 락 분기 yaw 가 (-2π, 2π] · `q` 와 `-q` 가 2π 갈림(#574 가 넣은 분기) → `normalize_angle` · R2 낮음 = `nearest_node` 동률이 해시 순서 → id 로 가름 + 관제 `NodeGrid` 를 id 순으로(시험이 묶음) · 빨간 시험 둘 먼저 · 동일성 기준 이동 0 · 관제 1,513 · 작업 공간 5,584 통과 · merge `f99b710b`. S2 측정 창은 Master 가 미룸(dot-logger 작업 먼저) · 관련 이월 B174.
