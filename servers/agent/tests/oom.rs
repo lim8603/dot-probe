@@ -14,9 +14,7 @@
 use std::time::{Duration, Instant};
 
 use probe_agent_server::oom::{self, ORDINARY_OOM_SCORE_ADJ, PROTECTED_OOM_SCORE_ADJ};
-use probe_agent_server::supervise::{
-    ManagedEntry, Registry, RestartPolicy, SoftwareState, Supervisor,
-};
+use probe_agent_server::supervise::{ManagedEntry, Registry, SoftwareState, Supervisor};
 use uuid::Uuid;
 
 fn entry(package: &str, protected: bool, program: &str, args: &[&str]) -> ManagedEntry {
