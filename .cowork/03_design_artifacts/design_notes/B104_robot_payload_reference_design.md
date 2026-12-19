@@ -10,7 +10,7 @@
 | `Cell` | 로봇 슬롯과 설비 타입 포트가 **같은 타입**(id · 행 · 열 · 단 · 라벨 · 켬 · 방향 · 오프셋) | 운반물 칸 |
 | 운반물 종류 | `payloads`(무게 · 부피 · 치수 · `handling` 닫힌 어휘 ADR-074 · 라벨 규칙 · 최대 노출 시간) · **전역**(조직 칸 없음) · 솔루션 선언 = `solutions.payload_ids` | `name` UNIQUE 없음(개발 · 시험 DB 에 겹침 0) |
 | 주문 → 관제 | 운반 주문 `payload_type` = **이름 문자열** · 관제는 미션 이름 · 최대 노출 시간에만 씀 | 할당 · 검증에 안 씀 |
-| Solution → 관제 (운반물) | `InitFleet.payloads = 9` · `SyncFleet` `PayloadDeadlineSet` = **이름 + 최대 노출 시간**, 그 값이 있는 종류만(전역 · 선언 무관) | 무게 · 치수 · 유형 · 시간 없는 종류 |
+| Solution → 관제 (운반물) | `InitFleet.payloads = 9` · `SyncFleet` `PayloadDeadlineSet` = **이름 + 최대 노출 시간**, 그 값이 있는 종류만(전역 · 선언 무관) | 무게 · 치수 · 유형 · 시간 없는 종류 · **기한 목록은 TASK-262 S1(#570)에서 걷음 — 노출 시간은 카탈로그로** |
 | Solution → 관제 (로봇) | `RobotConfig` = 능력 문자열 · `capability_params`(늘 빈 맵) · 외곽 폭 · 깊이 | 슬롯 · 하중 · 받는 종류 |
 | 관제 할당 | Pick/Drop → `load_handling`(태스크 단위) · `mission_pio`(미션 단위 덧붙임 선례 · ADR-085) | 운반 주문의 첫 이동이 `load_handling` 을 안 봄(B103) |
 | 작업양식 | 스켈레톤 = 단계(`Primitive{action,target}` · `PackRef`) | 운반물 칸(시안에만 `payload` 자리 종류) |

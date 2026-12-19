@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Planned (#563)** — 착수 = 드릴 D1 – D11 · B172 리뷰 다시 올리기 뒤 · 300 대 판(TASK-220) 전 · 1 차 몫(#558 – #563 merge)은 §1 |
+| 상태 | **In Progress (#570)** — S0 끝(#565) · S1 진행(#570 · 브랜치 `forge/task262-s1`) · 착수 = 드릴 D1 – D11 · B172 리뷰 다시 올리기 뒤 · 300 대 판(TASK-220) 전 · 1 차 몫(#558 – #563 merge)은 §1 |
 | Milestone | MS-001 · MS-003 · MS-005 (가로지름 · 동작 불변 정리) |
 | Intent | INT-001 ~ INT-007 |
 | 담당 | Forge(서버 · core · 계약 · 도구) + Pulse(로봇 쪽 몫) + Lux(콘솔 알림 · 생성물 뒤 확인) + Sage(리뷰) |
@@ -76,3 +76,4 @@
 ## 5. 기록
 
 - #563 — 등재(Master 「응 새 TASK로 등재하고 스캐쥴 잡아줘」) · 1 차 몫 정리 = §1.
+- #570 — **S1 구현(브랜치 `forge/task262-s1` · 기준 develop `02ea0117`)** · Master 「응 S1 시작해」. 묶음 A `e10eec8b`(C24 · C17 · C19 · C23 · C27 · C16 — C23 옛 이름 행 = 관제 DB 다섯 곳 0 건 · `anchors` 지도 = 저장소 · DB 0 건 확인) · 묶음 B `df8bf178`(C11 · C2 · C6 · `ci.yml` 한 단계 · `Cargo.lock` · 콘솔 wasm 584 → 319 KB) · S10+F7 `4af16d4a`(관제가 노출 시간을 카탈로그에서 · 기한 목록 걷음 · ADR-086 끝 상태) · S2+F11 · S5+F16 · S15 `ce553dae`(티켓 · 세션 필수 · 저장소 안 송신자 전수 확인 = 관제 · Solution · 대역 관제뿐) · 교차 검토(Fable) 반영 `917c3855`. 위임 = 묶음 A · B · S10 · S2/S5 = 서브에이전트(Sonnet) · S10 교차 검토 = Fable · 검수 = Forge 가 diff · DB 직접. 줄 수(생성물 제외 · 시험 포함) = proto −45 · core −288 · Solution −204 · 에이전트 −14 · order-sim −5 · 포트 −8 · `.github` −3 · 관제 +36(시험에 세션 · 티켓을 붙인 몫이 지운 줄보다 큼). 남은 몫 = 콘솔 로캘의 지운 이벤트 키 셋(Lux) · `sw_update_signals.hold_ticket` NOT NULL 마이그레이션(S2) · `WorldModel` 질의 메서드(`probe-tests` 만 씀 · S3) · 교차 검토 F1(새 Solution ↔ 옛 관제 = 계약 판 사다리 F14 · Pulse) · F5(두 솔루션이 같은 종류 이름 · 전보다 나빠지지 않음).

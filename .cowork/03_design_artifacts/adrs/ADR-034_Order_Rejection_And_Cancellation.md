@@ -10,7 +10,7 @@
 Accepted
 **수용 시점 (2026-09-25 #217)** — 「큐에 넣음 = 수용」은 「원장에 적음 = 수용」으로 좁혀진다 → [ADR-077](ADR-077_Fleet_Order_Ledger_Never_Loses_An_Order.md) ②.
 **`CancelKind` 정정 철회 (2026-09-25 #217 · ADR-035 Amendment 1)** — ADR-035 승인 3 의 `CancelKind::Unknown` 은 추가하지 않는다. `CancelKind` 는 「할당 전 / 뒤」 단계만 말하고(`InFlight` = 로봇이 할당됨 · 운반물을 싣고 있다는 뜻이 아니다), 끝난 까닭은 `EndReason`, 운반물 위치는 `payload_location` 이 따로 말한다.
-**거절 사유 개정 (2026-09-27 #225 · Master 승인)** — `DuplicateOrder` 는 더 보내지 않는다. 같은 `external_id` 로 **같은 내용**이 다시 오면 거절이 아니라 첫 수락과 같은 응답이다 — 응답을 못 받은 상위의 재전송이고, [ADR-077](ADR-077_Fleet_Order_Ledger_Never_Loses_An_Order.md) 원장이 재시작 · 전환 뒤에도 그렇게 판정한다(이미 그렇게 동작하고 있었다). **다른 내용**이면 `ExternalIdConflict`(상위가 번호를 다시 썼다): 원장이 있으면 틱 앞의 접수 단계에서 `SubmitOrderResponse.rejection_reason = EXTERNAL_ID_CONFLICT` 와 `EXTERNAL_ID_CONFLICT: …` 문구로 답하고, 이미 받은 주문은 그대로 간다. proto 값 2(`REJECTION_DUPLICATE_ORDER`)는 옛 관제의 거절을 읽도록 번호만 남고, 원장에 저장된 옛 이름은 별칭으로 읽힌다.
+**거절 사유 개정 (2026-09-27 #225 · Master 승인)** — `DuplicateOrder` 는 더 보내지 않는다. 같은 `external_id` 로 **같은 내용**이 다시 오면 거절이 아니라 첫 수락과 같은 응답이다 — 응답을 못 받은 상위의 재전송이고, [ADR-077](ADR-077_Fleet_Order_Ledger_Never_Loses_An_Order.md) 원장이 재시작 · 전환 뒤에도 그렇게 판정한다(이미 그렇게 동작하고 있었다). **다른 내용**이면 `ExternalIdConflict`(상위가 번호를 다시 썼다): 원장이 있으면 틱 앞의 접수 단계에서 `SubmitOrderResponse.rejection_reason = EXTERNAL_ID_CONFLICT` 와 `EXTERNAL_ID_CONFLICT: …` 문구로 답하고, 이미 받은 주문은 그대로 간다. ~~proto 값 2(`REJECTION_DUPLICATE_ORDER`)는 옛 관제의 거절을 읽도록 번호만 남고, 원장에 저장된 옛 이름은 별칭으로 읽힌다.~~ → **TASK-262 S1(#570 · Master #565 「지운다」)**: 값 2 는 `reserved`(번호 · 이름) · 별칭 둘과 order-sim 변환 줄을 지웠다(출시 전 · 옛 관제 없음 · 개발 관제 DB 의 옛 이름 행 0 건 확인).
 
 ## 날짜
 2026-08-01
