@@ -1718,15 +1718,19 @@ mod tests {
             .unwrap()
     }
 
-    /// Waits until `store`'s chain holds `n` rows.
-    async fn until_rows(store: &probe_maintenance_sqlite::SqliteStore, n: usize) {
-        for _ in 0..400 {
-            if rows(store).await.len() >= n {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(5)).await;
+    /// Waits until `book`'s head is the chain row `seq` or a later one.
+    ///
+    /// The writer moves the head only after the row is in the store, so waiting
+    /// on the store's rows does not mean the head has moved yet.
+    async fn until_head(book: &CounterBook, seq: u64) {
+        let mut head = book.head();
+        let reached = head.wait_for(|h| h.as_ref().is_some_and(|row| row.seq >= seq));
+        if !matches!(
+            tokio::time::timeout(Duration::from_secs(2), reached).await,
+            Ok(Ok(_))
+        ) {
+            panic!("head {:?}, not {seq}", book.head_seq());
         }
-        panic!("{} rows, not {n}", rows(store).await.len());
     }
 
     /// The writer reports what it committed: at its first commit, then only values
@@ -1752,8 +1756,9 @@ mod tests {
             |_| {},
             || {},
         );
-        until_rows(&store, 1).await;
+        until_head(&book, 1).await;
         assert_eq!(book.head_seq(), Some(1), "reported at the first commit");
+        assert_eq!(rows(&store).await.len(), 1);
 
         book.ask_report();
         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -1771,8 +1776,9 @@ mod tests {
             "committed, within the interval"
         );
         book.ask_report();
-        until_rows(&store, 2).await;
+        until_head(&book, 2).await;
         assert_eq!(book.head_seq(), Some(2), "asked");
+        assert_eq!(rows(&store).await.len(), 2);
 
         book.add(items::SERVER_STARTS, 1.0);
         writer.join().await;
@@ -1871,7 +1877,7 @@ mod tests {
             |_| {},
             || {},
         );
-        until_rows(&store, 1).await;
+        until_head(&book, 1).await;
         (dir, store, book, writer)
     }
 
