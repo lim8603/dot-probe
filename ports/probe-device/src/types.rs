@@ -150,9 +150,8 @@ pub struct CameraIntrinsics {
 /// `X` forward, `Y` left, `Z` up; yaw is a positive rotation about the
 /// `Z` axis (CCW viewed from above).
 ///
-/// Use [`to_matrix`](Self::to_matrix) for the forward transform and
-/// [`transform_point`](Self::transform_point) to map a sensor-frame
-/// point into `base_link` without building the full matrix.
+/// Use [`transform_point`](Self::transform_point) to map a sensor-frame
+/// point into `base_link`.
 ///
 /// `#[non_exhaustive]`: semver-stable ports API (ADR-019 §4) — construct via
 /// [`new`](Self::new) / [`ORIGIN`](Self::ORIGIN).
@@ -182,22 +181,6 @@ impl MountingPosition {
         Self { x, y, z, yaw }
     }
 
-    /// Homogeneous 4×4 transform `T_base←sensor`.
-    ///
-    /// Row-major, suitable for direct use with column vectors in
-    /// `base_point = M · sensor_point`.
-    #[must_use]
-    pub fn to_matrix(&self) -> [[f64; 4]; 4] {
-        let c = self.yaw.cos();
-        let s = self.yaw.sin();
-        [
-            [c, -s, 0.0, self.x],
-            [s, c, 0.0, self.y],
-            [0.0, 0.0, 1.0, self.z],
-            [0.0, 0.0, 0.0, 1.0],
-        ]
-    }
-
     /// Transform a point from the sensor frame into the `base_link` frame.
     ///
     /// Applies `R_z(yaw) · p + (x, y, z)` — rotation first, then
@@ -211,19 +194,6 @@ impl MountingPosition {
             s * p_sensor[0] + c * p_sensor[1] + self.y,
             p_sensor[2] + self.z,
         ]
-    }
-
-    /// Inverse transform: map a point from `base_link` back to the
-    /// sensor frame.
-    ///
-    /// Equivalent to `R_z(-yaw) · (p - translation)`.
-    #[must_use]
-    pub fn inverse_transform_point(&self, p_base: [f64; 3]) -> [f64; 3] {
-        let c = self.yaw.cos();
-        let s = self.yaw.sin();
-        let dx = p_base[0] - self.x;
-        let dy = p_base[1] - self.y;
-        [c * dx + s * dy, -s * dx + c * dy, p_base[2] - self.z]
     }
 }
 

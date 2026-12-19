@@ -383,35 +383,6 @@ mod tests {
     }
 
     #[test]
-    fn mounting_to_matrix_identity() {
-        let m = MountingPosition::ORIGIN.to_matrix();
-        for (i, row) in m.iter().enumerate() {
-            for (j, &v) in row.iter().enumerate() {
-                let expected = if i == j { 1.0 } else { 0.0 };
-                assert!((v - expected).abs() < 1e-12, "m[{i}][{j}] = {v}");
-            }
-        }
-    }
-
-    #[test]
-    fn mounting_to_matrix_translation_only() {
-        let m = MountingPosition::new(1.0, 2.0, 3.0, 0.0).to_matrix();
-        assert!((m[0][3] - 1.0).abs() < 1e-12);
-        assert!((m[1][3] - 2.0).abs() < 1e-12);
-        assert!((m[2][3] - 3.0).abs() < 1e-12);
-    }
-
-    #[test]
-    fn mounting_to_matrix_rotation_only_quarter_turn_ccw() {
-        let m = MountingPosition::new(0.0, 0.0, 0.0, std::f64::consts::FRAC_PI_2).to_matrix();
-        // R_z(π/2): [[0, -1, 0, 0], [1, 0, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]
-        assert!(m[0][0].abs() < 1e-12);
-        assert!((m[0][1] - (-1.0)).abs() < 1e-12);
-        assert!((m[1][0] - 1.0).abs() < 1e-12);
-        assert!(m[1][1].abs() < 1e-12);
-    }
-
-    #[test]
     fn mounting_transform_point_rotation_then_translation() {
         // Sensor mounted at (1, 0, 0) in base_link, rotated π/2 CCW.
         let m = MountingPosition::new(1.0, 0.0, 0.0, std::f64::consts::FRAC_PI_2);
@@ -421,23 +392,6 @@ mod tests {
         assert!((p[0] - 1.0).abs() < 1e-12);
         assert!((p[1] - 1.0).abs() < 1e-12);
         assert!(p[2].abs() < 1e-12);
-    }
-
-    #[test]
-    fn mounting_transform_round_trip() {
-        let m = MountingPosition::new(1.5, -0.75, 0.3, 0.7);
-        for p in [[1.0, 2.0, 0.0], [-3.0, 0.5, 1.2], [0.0, 0.0, 0.0]] {
-            let base = m.transform_point(p);
-            let back = m.inverse_transform_point(base);
-            for i in 0..3 {
-                assert!(
-                    (back[i] - p[i]).abs() < 1e-12,
-                    "round-trip mismatch at index {i}: {} vs {}",
-                    back[i],
-                    p[i]
-                );
-            }
-        }
     }
 
     // ── Validation ────────────────────────────────────────────────────

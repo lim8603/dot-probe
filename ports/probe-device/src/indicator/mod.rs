@@ -12,7 +12,7 @@ pub mod stub;
 pub mod types;
 
 pub use port::IndicatorPort;
-pub use stub::{StubIndicator, StubIndicatorNone};
+pub use stub::StubIndicator;
 pub use types::{IndicatorCapability, IndicatorMode};
 
 #[cfg(test)]
@@ -141,16 +141,6 @@ mod tests {
             error_count: 1,
         });
         assert_eq!(stub.health().status, SensorStatus::Stale);
-    }
-
-    // ── StubIndicatorNone ──────────────────────────────────
-
-    #[test]
-    fn stub_none_ignores_set_mode() {
-        let mut stub = StubIndicatorNone::new("none");
-        stub.set_mode(IndicatorMode::Emergency);
-        assert_eq!(stub.current_mode(), IndicatorMode::Off);
-        assert_eq!(stub.capabilities(), IndicatorCapability::empty());
     }
 
     // ── Trait object safety ────────────────────────────────

@@ -62,12 +62,10 @@ pub use identification::{
     EntityId, IdSource, IdentificationCapability, IdentificationPort, StubIdentification,
     StubIdentificationNone,
 };
-pub use indicator::{
-    IndicatorCapability, IndicatorMode, IndicatorPort, StubIndicator, StubIndicatorNone,
-};
+pub use indicator::{IndicatorCapability, IndicatorMode, IndicatorPort, StubIndicator};
 pub use joystick::{
     JoyButtons, JoyStick, JoyTriggers, JoystickCapability, JoystickPort, JoystickState,
-    StubJoystick, StubJoystickNone, button,
+    StubJoystick, button,
 };
 pub use operating_switch::{OperatingSwitchPort, StubOperatingSwitch, SwitchPosition};
 pub use payload_sensor::{PayloadSensorPort, StubPayloadSensor};
@@ -82,6 +80,6 @@ pub use position_feedback::{
 pub use power_state::{PowerStateCapability, PowerStatePort, StubPowerState, StubPowerStateNone};
 pub use protective_stop::{
     DEFAULT_SELF_TEST_DEADLINE, ProtectiveStopCapability, ProtectiveStopPort, SafetyZone,
-    StubProtectiveStop, StubProtectiveStopNone,
+    StubProtectiveStop,
 };
 pub use system_panel::{StubSystemPanel, SystemPanelPort};
