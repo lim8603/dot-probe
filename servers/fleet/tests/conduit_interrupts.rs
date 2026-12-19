@@ -233,3 +233,59 @@ async fn a_conduit_robot_saying_its_release_back_is_not_sent_it_again_through_a_
 
     after.shutdown().await;
 }
+
+/// A stand-in robot standing on a link, off its nodes and facing along none of
+/// the links, is sent a rejoin as a robot of the contract is; it refuses it, as
+/// a robot out of reach does, and the fleet leaves it to a person under the
+/// alarm rather than send the rejoin again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_conduit_robot_refusing_its_rejoin_is_left_under_the_alarm_and_not_sent_it_again() {
+    let (port, hub) = start_broker();
+    let mut rt = line_runtime();
+    let robot = Uuid::new_v4();
+    let mut dispatches = None;
+    attach(&mut rt, &hub, port, robot, |r| {
+        // 0.57 m from A, off the link A-M by more than the arrival radius, its
+        // nose toward A at 45 degrees to the link: no link to set off on.
+        let r = r.at_pose(0.4, 0.4, std::f64::consts::FRAC_PI_4);
+        dispatches = Some(r.dispatch_receiver());
+        r
+    })
+    .await;
+    let mut dispatches = dispatches.unwrap();
+    let mut sent = 0;
+    let mut tick = async |rt: &mut FleetRuntime| {
+        tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS + 15)).await;
+        rt.tick().await;
+        if dispatches.has_changed().unwrap_or(false) {
+            let seen = dispatches.borrow_and_update().clone();
+            sent += usize::from(seen.is_some_and(|d| d.rejoin));
+        }
+        sent
+    };
+    let standing = |rt: &FleetRuntime| {
+        rt.active_alarms()
+            .any(|a| matches!(a.code.as_str(), "robot_stranded_on_link" | "off_graph"))
+    };
+
+    // The rejoin falls due once the key has been on automatic for a while.
+    let mut stranded = false;
+    for _ in 0..400 {
+        let sent = tick(&mut rt).await;
+        stranded = sent > 0 && standing(&rt);
+        if stranded {
+            break;
+        }
+    }
+    assert!(stranded, "the refused rejoin left no alarm standing");
+
+    // Well past the pace a rejoin is sent again at.
+    let mut sent = 0;
+    for _ in 0..60 {
+        sent = tick(&mut rt).await;
+    }
+    assert_eq!(sent, 1, "the refused rejoin was sent {sent} time(s)");
+    assert!(standing(&rt), "the alarm was cleared again");
+
+    rt.shutdown().await;
+}

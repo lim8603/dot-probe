@@ -2162,6 +2162,13 @@ impl Reactor {
             self.reject_reason
                 .clone()
                 .or_else(|| equipment::unreadable_equipment(&req))
+                // The stand-in never moves, so a rejoin is out of its reach as it is
+                // for a robot too far off the node; the fleet leaves it under the
+                // alarm instead of waiting on a drive that never comes.
+                .or_else(|| {
+                    req.rejoin
+                        .then(|| probe_fleet_interface::REJOIN_OUT_OF_REACH.to_owned())
+                })
                 .or_else(|| {
                     (req.released_beyond_mm > 0).then(|| {
                         "released_beyond_mm: this robot stands on nodes, not between them"
