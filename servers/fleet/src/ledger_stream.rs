@@ -74,7 +74,8 @@ impl StreamLag {
         }
     }
 
-    fn set(&self, unsent: u64, oldest: Option<Duration>) {
+    /// Note a measurement: `unsent` events waiting, the oldest for `oldest`.
+    pub fn set(&self, unsent: u64, oldest: Option<Duration>) {
         self.unsent.store(unsent, Ordering::Relaxed);
         self.oldest_ms.store(
             oldest.map_or(u64::MAX, |d| {

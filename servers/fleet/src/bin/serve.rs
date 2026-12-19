@@ -2360,17 +2360,16 @@ fn spawn_shutdown_sequence(
     finished
 }
 
-/// Copies committed order events from the ledger into the event stream.
+/// Copies committed order events from the ledger into the event stream, and
+/// returns how far behind it is for `/status`.
 fn spawn_ledger_copy(
     intake: &Intake,
     event_stream: Option<&Arc<dyn EventStream>>,
     retention: Duration,
-) {
-    if let Some(stream) = event_stream
-        && ledger_stream::spawn_for(intake, Arc::clone(stream), retention).is_some()
-    {
-        println!("event stream: order events are copied from the ledger once committed");
-    }
+) -> Option<Arc<ledger_stream::StreamLag>> {
+    let lag = ledger_stream::spawn_for(intake, Arc::clone(event_stream?), retention)?;
+    println!("event stream: order events are copied from the ledger once committed");
+    Some(lag)
 }
 
 /// The two ways into the shutdown sequence — an OS signal and the agent's
@@ -2537,7 +2536,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let stream_retention = stream_retention(segment_secs)?;
     let event_stream = event_stream(stream_retention);
     let live_since_wall_ms = live_since(event_stream.as_deref()).await;
-    spawn_ledger_copy(&intake, event_stream.as_ref(), stream_retention);
+    let stream_lag = spawn_ledger_copy(&intake, event_stream.as_ref(), stream_retention);
     let (recorder, rewind_dir, retention) = rewind_recorder(segment_secs)?;
     let ops_index = ops_history_index(rewind_dir.as_deref(), retention.as_ref());
     let first_segment_seq = recorder.as_ref().map_or(0, RecorderHandle::first_seq);
@@ -2552,6 +2551,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     );
     if let Some(connector) = conduit {
         handle = handle.with_conduit(connector);
+    }
+    if let Some(lag) = stream_lag {
+        handle = handle.with_stream_lag(lag);
     }
     spawn_replication_alarms(&handle);
     spawn_settings_restore(&intake, &handle, retention.as_ref());
