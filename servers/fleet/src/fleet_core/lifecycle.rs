@@ -2,10 +2,10 @@
 //! another server, and installing or swapping the world.
 
 use super::{
-    BundleRef, CancelKind, EndReason, Ending, Equipment, FleetCore, FleetPersistSnapshot, HashMap,
-    HashSet, HeldOnStop, HeldOutcome, HostOrder, Interrupt, LayoutBundle, Mission, MissionId,
-    OrderId, OrderSource, Port, ProbeEvent, ProcessOutcome, ReclaimOutcome, RecoveryPolicy,
-    ReservedWorld, RobotInput, RouteGraph, SwapBlockers, Task, TaskState, TaskView, UnclaimedWork,
+    BundleRef, CancelKind, EndReason, Ending, FleetCore, FleetPersistSnapshot, HashMap, HashSet,
+    HeldOnStop, HeldOutcome, HostOrder, Interrupt, LayoutBundle, Mission, MissionId, OrderId,
+    OrderSource, Port, ProbeEvent, ProcessOutcome, ReclaimOutcome, RecoveryPolicy, ReservedWorld,
+    RobotInput, RouteGraph, SwapBlockers, Task, TaskState, TaskView, UnclaimedWork,
     UnstartedOnStop, Uuid, WorldContext, WorldParts, Zone, recovery_policy_for,
 };
 
@@ -486,20 +486,6 @@ impl FleetCore {
     /// may name a port. See [`set_world`](Self::set_world).
     pub fn set_world_with_ports(&mut self, graph: RouteGraph, zones: Vec<Zone>, ports: &[Port]) {
         self.install_world(WorldContext::with_ports(graph, zones, ports));
-    }
-
-    /// Configure the topology including the placements the ports belong to.
-    /// See [`set_world_with_ports`](Self::set_world_with_ports).
-    pub fn set_world_with_ports_and_equipment(
-        &mut self,
-        graph: RouteGraph,
-        zones: Vec<Zone>,
-        ports: &[Port],
-        equipments: &[Equipment],
-    ) {
-        self.install_world(WorldContext::with_ports_and_equipment(
-            graph, zones, ports, equipments,
-        ));
     }
 
     /// Take a freshly built world and hand it the live layer already in force.

@@ -1935,21 +1935,6 @@ pub enum BootPhase {
     Stopping,
 }
 
-impl BootPhase {
-    /// Whether orders are taken.
-    #[must_use]
-    pub fn takes_orders(self) -> bool {
-        !matches!(
-            self,
-            Self::Standby
-                | Self::StandbyIncompatible
-                | Self::StandbyManual
-                | Self::AwaitingHandover
-                | Self::Stopping
-        )
-    }
-}
-
 /// `GET /status`: where this fleet run stands.
 #[derive(Clone, Debug, serde::Serialize, ToSchema)]
 #[allow(

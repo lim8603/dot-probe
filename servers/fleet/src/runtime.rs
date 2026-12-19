@@ -1885,36 +1885,6 @@ impl FleetRuntime {
         self
     }
 
-    /// Configure the topology **including the site's ports**, so an order may
-    /// name a port as its endpoint and the fleet resolves it to the port's contact
-    /// node. See [`with_world`](Self::with_world).
-    #[must_use]
-    pub fn with_world_and_ports(
-        mut self,
-        graph: probe_world::RouteGraph,
-        zones: Vec<probe_world::Zone>,
-        ports: &[probe_world::Port],
-    ) -> Self {
-        self.core.set_world_with_ports(graph, zones, ports);
-        self
-    }
-
-    /// Configure the topology including the equipment the ports belong to, so
-    /// equipment that is out of service takes its ports with it (ADR-068).
-    /// See [`with_world_and_ports`](Self::with_world_and_ports).
-    #[must_use]
-    pub fn with_world_ports_and_equipment(
-        mut self,
-        graph: probe_world::RouteGraph,
-        zones: Vec<probe_world::Zone>,
-        ports: &[probe_world::Port],
-        equipments: &[probe_world::Equipment],
-    ) -> Self {
-        self.core
-            .set_world_with_ports_and_equipment(graph, zones, ports, equipments);
-        self
-    }
-
     /// Install the live `enabled` layer in place (ADR-068) — the tick task's
     /// override handler calls this, and the derived world is rebuilt from it.
     /// Returns what the snapshot changed, which is what `SyncFleet` reports.
@@ -4294,18 +4264,6 @@ impl FleetRuntime {
             self.dispatch_held = holding;
         }
         held
-    }
-
-    /// Drive the tick at 5 Hz for `n` ticks, returning the final report.
-    pub async fn run_for_ticks(&mut self, n: usize) -> TickReport {
-        let mut interval = tokio::time::interval(Duration::from_millis(crate::DEFAULT_TICK_DT_MS));
-        interval.set_missed_tick_behavior(MissedTickBehavior::Skip);
-        let mut last = TickReport::default();
-        for _ in 0..n {
-            interval.tick().await;
-            last = self.tick().await;
-        }
-        last
     }
 
     /// Stop every Actor and wait for the tasks to finish.
