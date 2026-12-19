@@ -49,7 +49,7 @@ futures-util = { workspace = true, optional = true }
 # HS256 access tokens; Fleet issues none itself.
 jsonwebtoken = { workspace = true, optional = true }
 # Concrete plugins and logging the `serve` binary wires (the library itself stays
-# plugin-agnostic; these are also dev-dependencies for tests and examples).
+# plugin-agnostic; these are also dev-dependencies for tests).
 probe-scheduler-greedy = { path = "../../plugins/strategies/orchestration/probe-scheduler-greedy", optional = true }
 probe-router-astar = { path = "../../plugins/strategies/orchestration/probe-router-astar", optional = true }
 probe-traffic-basic = { path = "../../plugins/strategies/orchestration/probe-traffic-basic", optional = true }
