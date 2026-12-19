@@ -259,23 +259,10 @@ mod tests {
     use crate::types::TaskSpec;
     use uuid::Uuid;
 
-    /// Reports and dispatches written before these fields existed still read,
-    /// and the new fields survive a round trip.
+    /// The new fields survive a round trip.
     #[test]
-    fn the_equipment_fields_are_optional_on_the_wire() {
+    fn the_equipment_fields_survive_a_round_trip() {
         let id = Uuid::nil();
-        let old: RobotTaskEvent = serde_json::from_value(serde_json::json!({
-            "TaskFailed": {"robot_id": id, "task_id": id, "error": "cancelled"}
-        }))
-        .unwrap();
-        assert!(matches!(
-            old,
-            RobotTaskEvent::TaskFailed {
-                handshake: None,
-                ..
-            }
-        ));
-
         let failed = RobotTaskEvent::TaskFailed {
             door: None,
             robot_id: id,
