@@ -13,7 +13,7 @@ pub mod reflector_detector;
 pub mod reflector_matcher;
 pub mod reflector_types;
 
-pub use fusion::{FusionConfig, FusionPolicy, LocalizationFusion, SourceDiagnostic};
+pub use fusion::{FusionConfig, FusionPolicy, LocalizationFusion};
 pub use pose_solver::{compute_hdop, judge_quality, solve_pose, solve_pose_robust};
 pub use reflector::ReflectorLocalization;
 pub use reflector_detector::detect_reflectors;
