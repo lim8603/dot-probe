@@ -262,7 +262,7 @@ impl Bot {
         let mut robot = match &self.drive {
             None => input(self.id, x, y, true),
             Some(drive) => {
-                let mut robot = handed_over(input(self.id, x, y, false), self.contract(), &[]);
+                let mut robot = handed_over(input(self.id, x, y, false), CONTRACT_VERSION, &[]);
                 robot.route_next = Some(drive.at + 1);
                 robot.reported_executing = Some(drive.task);
                 robot.release = Some(ReleaseHeld::dispatched(
@@ -281,15 +281,6 @@ impl Bot {
             }
         }
         robot
-    }
-
-    /// The contract it speaks: one that takes a speed cap where it rolls.
-    const fn contract(&self) -> u32 {
-        if self.rolling.is_some() {
-            probe_fleet_interface::CONTRACT_VERSION
-        } else {
-            CONTRACT_VERSION
-        }
     }
 
     /// Whether it drives on this tick, unpaused: on a link, or at a node with
@@ -330,7 +321,7 @@ impl Bot {
     fn report_whole(&mut self, places: &HashMap<String, (f64, f64)>) -> RobotInput {
         let mut robot = self.report(places);
         if self.drive.is_none() {
-            robot = handed_over(robot, self.contract(), &[]);
+            robot = handed_over(robot, CONTRACT_VERSION, &[]);
         }
         robot.reported_task = self.drive.as_ref().map(|drive| drive.task);
         robot.run_state = if self.drive.is_some() {
