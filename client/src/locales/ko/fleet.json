@@ -848,11 +848,8 @@
     "TaskCompleted": "작업 완료",
     "TaskFailed": "작업 실패",
     "RobotStateUpdated": "로봇 상태 갱신",
-    "InstructionDownloaded": "작업지시서 수신",
-    "InstructionStepReported": "스텝 보고",
     "ZoneEntryGranted": "구역 진입 허가",
     "ZoneEntryDenied": "구역 진입 거부",
-    "EmergencyTriggered": "비상정지",
     "AlarmRaised": "알람 발생",
     "AlarmNoted": "사건 기록",
     "AlarmCleared": "알람 해제",
@@ -862,7 +859,8 @@
     "OrderReceived": "주문 접수",
     "OrderCompleted": "주문 완료",
     "OrderFailed": "주문 실패",
-    "OrderRejected": "주문 거부"
+    "OrderRejected": "주문 거부",
+    "OrderCancelled": "주문 취소"
   },
   "map": {
     "zoomIn": "확대",
