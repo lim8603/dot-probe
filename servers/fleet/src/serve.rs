@@ -501,10 +501,10 @@ impl FleetServerHandle {
     }
 
     /// Show on `/status` how far the order-event stream `lag` measures is behind
-    /// the ledger.
+    /// the ledger; `None` when the run copies no stream.
     #[must_use]
-    pub fn with_stream_lag(mut self, lag: Arc<crate::ledger_stream::StreamLag>) -> Self {
-        self.stream_lag = Some(lag);
+    pub fn with_stream_lag(mut self, lag: Option<Arc<crate::ledger_stream::StreamLag>>) -> Self {
+        self.stream_lag = lag;
         self
     }
 }

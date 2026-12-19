@@ -190,6 +190,18 @@ fn reject_retired_policy_env(name: &str, key: &str, value: Option<&str>) -> Resu
     }
 }
 
+/// Refuses to start while a retired variable is still set.
+fn reject_retired_settings() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    reject_retired_persist_path(std::env::var("FLEET_PERSIST_PATH").ok().as_deref())?;
+    for (name, key) in [
+        ("FLEET_STOP_UNSTARTED", "stop.unstarted"),
+        ("FLEET_RESTART_QUARANTINE", "restart.quarantine"),
+    ] {
+        reject_retired_policy_env(name, key, std::env::var(name).ok().as_deref())?;
+    }
+    Ok(())
+}
+
 /// Defaulted positive-integer env var; set-but-broken is a startup error.
 fn env_positive_u64(
     name: &str,
@@ -2458,13 +2470,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     if args.first().map(String::as_str) == Some("db-rejoin") {
         std::process::exit(probe_fleet_server::rejoin::cli(&args).await);
     }
-    reject_retired_persist_path(std::env::var("FLEET_PERSIST_PATH").ok().as_deref())?;
-    for (name, key) in [
-        ("FLEET_STOP_UNSTARTED", "stop.unstarted"),
-        ("FLEET_RESTART_QUARANTINE", "restart.quarantine"),
-    ] {
-        reject_retired_policy_env(name, key, std::env::var(name).ok().as_deref())?;
-    }
+    reject_retired_settings()?;
 
     // Resolved before anything is spawned: an unauthenticated fanout must not be
     // reachable even for the moment it takes to notice the misconfiguration.
@@ -2534,9 +2540,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     if let Some(connector) = conduit {
         handle = handle.with_conduit(connector);
     }
-    if let Some(lag) = stream_lag {
-        handle = handle.with_stream_lag(lag);
-    }
+    handle = handle.with_stream_lag(stream_lag);
     spawn_replication_alarms(&handle);
     spawn_settings_restore(&intake, &handle, retention.as_ref());
     if let Some(late) = late_ledger {
