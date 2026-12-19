@@ -7,11 +7,15 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 #![cfg(feature = "serve")]
 
+mod common;
+
 use probe_fleet_server::ledger::Ledger;
 use sqlx::postgres::PgConnectOptions;
 use sqlx::{ConnectOptions as _, Connection as _};
 use std::str::FromStr as _;
 use uuid::Uuid;
+
+use common::db::database_url;
 
 /// A fresh database next to the test database, dropped when the test ends.
 struct Scratch {
@@ -22,15 +26,7 @@ struct Scratch {
 
 impl Scratch {
     async fn new() -> Option<Self> {
-        let Ok(url) = std::env::var("TEST_FLEET_DATABASE_URL") else {
-            assert!(
-                std::env::var("PROBE_REQUIRE_DB").is_err(),
-                "PROBE_REQUIRE_DB is set but TEST_FLEET_DATABASE_URL is not — this test would \
-                 have skipped and reported green"
-            );
-            eprintln!("skipping: TEST_FLEET_DATABASE_URL is not set");
-            return None;
-        };
+        let url = database_url()?;
         let admin = PgConnectOptions::from_str(&url).unwrap();
         let name = format!("probe_fleet_versions_{}_test", Uuid::new_v4().simple());
         let mut conn = admin.connect().await.unwrap();

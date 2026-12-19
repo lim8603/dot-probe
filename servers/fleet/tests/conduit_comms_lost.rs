@@ -11,104 +11,18 @@
 // this suite failing.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+mod common;
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use probe_fleet_interface::types::{Capabilities, capability};
 use probe_fleet_interface_conduit::{ConduitHub, MqttConduitRobot};
-use probe_fleet_server::runtime::DEFAULT_POLL_DT_MS;
-use probe_fleet_server::snapshot::RobotSnapshot;
-use probe_fleet_server::{FleetRuntime, Mission, MissionSpec, RobotSession, Task, TaskDag};
-use probe_router_astar::AstarRouter;
-use probe_scheduler_greedy::GreedyScheduler;
-use probe_traffic_basic::BasicTrafficManager;
-use probe_world::{Polygon, Pose, RouteGraph, RouteLink, RouteNode, Zone};
+use probe_fleet_server::{FleetRuntime, RobotSession};
 use uuid::Uuid;
 
-#[path = "../../robot/tests/support/broker.rs"]
-mod broker;
-
-/// Starts a plaintext broker of this test process on a free loopback port with
-/// the fleet's hub linked to it, the way the fleet links its own
-/// ([`broker::broker_with`]: a port another test process's broker took is not
-/// taken for this one).
-fn start_broker() -> (u16, ConduitHub) {
-    broker::broker_with(|broker| ConduitHub::attach(broker).unwrap())
-}
-
-fn node(id: &str, x: f64) -> RouteNode {
-    RouteNode {
-        enabled: true,
-        id: id.to_owned(),
-        label: None,
-        position: Pose::new(x, 0.0, 0.0),
-        constraints: vec![],
-        service_point: false,
-        wait_models: Vec::new(),
-        arrival_radius: None,
-    }
-}
-
-fn link(id: &str, from: &str, to: &str) -> [RouteLink; 2] {
-    let one_way = |id: String, from: &str, to: &str| RouteLink {
-        trajectory: None,
-        enabled: true,
-        id,
-        from: from.to_owned(),
-        to: to.to_owned(),
-        speed_limit: None,
-        cost: None,
-        drive: None,
-    };
-    [
-        one_way(id.to_owned(), from, to),
-        one_way(format!("{id}~r"), to, from),
-    ]
-}
-
-fn zone(id: &str, x0: f64, x1: f64) -> Zone {
-    Zone {
-        enabled: true,
-        id: id.to_owned(),
-        label: None,
-        polygon: Polygon::new(vec![[x0, -5.0], [x1, -5.0], [x1, 5.0], [x0, 5.0]]),
-        tags: vec![],
-        rules_ref: None,
-        work_instruction_ref: None,
-        wait_models: Vec::new(),
-    }
-}
-
-/// A line A(0)—M(10)—B(20), one zone per node: every route from A to B asks for
-/// ZM first.
-fn runtime() -> FleetRuntime {
-    let graph = RouteGraph::from_nodes_and_links(
-        vec![node("A", 0.0), node("M", 10.0), node("B", 20.0)],
-        &[link("AM", "A", "M"), link("MB", "M", "B")].concat(),
-    );
-    let zones = vec![
-        zone("ZA", -5.0, 5.0),
-        zone("ZM", 5.0, 15.0),
-        zone("ZB", 15.0, 25.0),
-    ];
-    FleetRuntime::new(
-        Box::new(GreedyScheduler::new()),
-        Box::new(AstarRouter::new(graph.clone())),
-        Box::new(BasicTrafficManager::new()),
-    )
-    .with_world(graph, zones)
-}
-
-/// A mission to drive to B, and the id of its one task.
-fn to_b() -> (Mission, Uuid) {
-    let task = Task::new("navigate")
-        .with_capability(capability::NAVIGATION)
-        .with_target("B");
-    let task_id = task.id().as_uuid();
-    let dag = TaskDag::new(vec![task]).unwrap();
-    (Mission::new(MissionSpec::new("to-b"), dag), task_id)
-}
+use common::conduit::{drive_until, line_runtime, snapshot, start_broker, to_b};
 
 /// Brings robot `id` up at A on the broker and registers its channel; returns
 /// the switch that puts it in a radio shadow.
@@ -123,40 +37,15 @@ async fn attach(rt: &mut FleetRuntime, hub: &ConduitHub, port: u16, id: Uuid) ->
     shadow
 }
 
-fn snapshot(rt: &FleetRuntime, id: Uuid) -> RobotSnapshot {
-    rt.robot_snapshots()
-        .into_iter()
-        .find(|s| s.robot_id == id)
-        .unwrap()
-}
-
 fn comms_alarm(rt: &FleetRuntime, id: Uuid) -> bool {
     rt.active_alarms()
         .any(|a| a.code.as_str() == "robot_comms_lost" && a.source == id.to_string())
 }
 
-/// Ticks the runtime a poll period apart until `done` holds or `budget` runs
-/// out. Returns whether `done` was met.
-async fn drive_until(
-    rt: &mut FleetRuntime,
-    budget: Duration,
-    done: impl Fn(&FleetRuntime) -> bool,
-) -> bool {
-    let deadline = Instant::now() + budget;
-    while Instant::now() < deadline {
-        tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS + 15)).await;
-        rt.tick().await;
-        if done(rt) {
-            return true;
-        }
-    }
-    false
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_robot_in_a_radio_shadow_goes_offline_keeps_its_task_and_comes_back() {
     let (port, hub) = start_broker();
-    let mut rt = runtime();
+    let mut rt = line_runtime();
     rt.comms().apply_secs(3).unwrap();
 
     let carrier = Uuid::new_v4();

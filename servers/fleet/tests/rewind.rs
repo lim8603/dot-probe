@@ -12,10 +12,11 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 #![cfg(feature = "serve")]
 
+mod common;
+
 use std::sync::Arc;
 
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
-use serde::Serialize;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::broadcast;
 use uuid::Uuid;
@@ -25,38 +26,7 @@ use probe_fleet_server::serve::{ReplaySources, ws_router};
 use probe_fleet_server::wire::REWIND_FRAME_KIND;
 use probe_fleet_server::ws_auth::WsAuth;
 
-const SECRET: &[u8] = b"an-integration-test-secret-of-32-bytes-plus";
-
-#[derive(Serialize)]
-struct Claims {
-    sub: Uuid,
-    role: String,
-    token_type: &'static str,
-    exp: i64,
-    iat: i64,
-}
-
-fn access_token() -> String {
-    let iat = i64::try_from(
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("system clock after epoch")
-            .as_secs(),
-    )
-    .expect("timestamp fits i64");
-    encode(
-        &Header::new(Algorithm::HS256),
-        &Claims {
-            sub: Uuid::new_v4(),
-            role: "Operator".to_owned(),
-            token_type: "fleet_access",
-            exp: iat + 900,
-            iat,
-        },
-        &EncodingKey::from_secret(SECRET),
-    )
-    .expect("encode")
-}
+use common::auth::{Claims, SECRET, token_as};
 
 /// Serve the router on an ephemeral port with the given stream and segment
 /// directory.
@@ -197,7 +167,7 @@ async fn the_legacy_whole_history_read_is_gone() {
     let (status, _) = http_get(
         port,
         "/rewind?from_ms=0&to_ms=9007199254740991",
-        Some(&access_token()),
+        Some(&token_as("Operator")),
     )
     .await;
     assert_eq!(status, 404);
@@ -295,7 +265,7 @@ async fn the_manifest_lists_sealed_segments() {
     )
     .await;
 
-    let (status, body) = http_get(port, "/rewind/manifest", Some(&access_token())).await;
+    let (status, body) = http_get(port, "/rewind/manifest", Some(&token_as("Operator"))).await;
     assert_eq!(status, 200, "body: {body}");
     let parsed: serde_json::Value = serde_json::from_str(&body).expect("json body");
     let segments = parsed["segments"].as_array().expect("segments");
@@ -334,7 +304,7 @@ async fn a_window_reads_sealed_history_and_stitches_the_live_tail() {
         .await
         .expect("preload tail");
     let port = serve_router(Some(Arc::new(stream)), Some(segment_dir("window"))).await;
-    let token = access_token();
+    let token = token_as("Operator");
 
     // Head inside sealed history: [100.4 s, 102.4 s] — the joint is crossed,
     // the head bound holds, and the tail (from 103.5 s) stays out.
@@ -426,7 +396,7 @@ async fn the_live_tail_reads_this_run_only_and_no_ledger_copies() {
     let (status, body) = http_get(
         port,
         "/rewind/window?at_ms=102500&span_secs=2",
-        Some(&access_token()),
+        Some(&token_as("Operator")),
     )
     .await;
     assert_eq!(status, 200, "body: {body}");
@@ -467,7 +437,7 @@ async fn a_window_after_a_restart_is_this_runs_until_past_what_it_reached() {
         let (status, body) = http_get(
             port,
             &format!("/rewind/window?at_ms={at_ms}&span_secs=2"),
-            Some(&access_token()),
+            Some(&token_as("Operator")),
         )
         .await;
         assert_eq!(status, 200, "body: {body}");
@@ -532,7 +502,7 @@ async fn a_window_after_a_restart_is_this_runs_until_past_what_it_reached() {
 #[tokio::test]
 async fn no_recording_answers_service_unavailable_on_replay_routes() {
     let port = serve_router(Some(preloaded_stream().await), None).await;
-    let token = access_token();
+    let token = token_as("Operator");
     let (status, _) = http_get(port, "/rewind/manifest", Some(&token)).await;
     assert_eq!(status, 503);
     let (status, _) = http_get(port, "/rewind/window?at_ms=0", Some(&token)).await;
@@ -550,7 +520,7 @@ async fn no_recording_answers_service_unavailable_on_replay_routes() {
 async fn cross_origin_fetch_is_allowed() {
     let port = serve_router(Some(preloaded_stream().await), Some(segment_dir("cors"))).await;
 
-    let get = http_raw(port, "GET", "/rewind/manifest", Some(&access_token())).await;
+    let get = http_raw(port, "GET", "/rewind/manifest", Some(&token_as("Operator"))).await;
     assert!(
         get.to_ascii_lowercase()
             .contains("access-control-allow-origin: *"),
@@ -611,7 +581,7 @@ fn timeline_db_at(now: u64) -> std::path::PathBuf {
 async fn timeline_summary_needs_a_token_and_an_index() {
     // No index configured → 503, even with a valid token.
     let port = serve_full(None, None, None, None).await;
-    let (status, _) = http_get(port, "/timeline/summary", Some(&access_token())).await;
+    let (status, _) = http_get(port, "/timeline/summary", Some(&token_as("Operator"))).await;
     assert_eq!(status, 503, "no index configured");
 
     // No token → 401.
@@ -623,7 +593,7 @@ async fn timeline_summary_needs_a_token_and_an_index() {
 #[tokio::test]
 async fn timeline_summary_counts_todays_events_by_grade() {
     let port = serve_full(None, None, Some(timeline_db_with_rows()), None).await;
-    let (status, body) = http_get(port, "/timeline/summary", Some(&access_token())).await;
+    let (status, body) = http_get(port, "/timeline/summary", Some(&token_as("Operator"))).await;
     assert_eq!(status, 200, "body: {body}");
     // One Critical, one Warning alarm today, plus a Mission event.
     assert!(
@@ -637,7 +607,8 @@ async fn timeline_summary_counts_todays_events_by_grade() {
 #[tokio::test]
 async fn timeline_list_pages_newest_first() {
     let port = serve_full(None, None, Some(timeline_db_with_rows()), None).await;
-    let (status, body) = http_get(port, "/timeline/list?limit=2", Some(&access_token())).await;
+    let (status, body) =
+        http_get(port, "/timeline/list?limit=2", Some(&token_as("Operator"))).await;
     assert_eq!(status, 200, "body: {body}");
     assert!(body.contains("\"rows\""));
     // Rows are newest-first: the Mission event (offset 1_000, newest) then the
@@ -660,29 +631,6 @@ async fn timeline_list_pages_newest_first() {
 }
 
 // ── Retention settings (ADR-056) ──────────────────────────────────────────────
-
-/// An access token minted with an arbitrary role (the write gate reads it).
-fn token_with_role(role: &str) -> String {
-    let iat = i64::try_from(
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("system clock after epoch")
-            .as_secs(),
-    )
-    .expect("timestamp fits i64");
-    encode(
-        &Header::new(Algorithm::HS256),
-        &Claims {
-            sub: Uuid::new_v4(),
-            role: role.to_owned(),
-            token_type: "fleet_access",
-            exp: iat + 900,
-            iat,
-        },
-        &EncodingKey::from_secret(SECRET),
-    )
-    .expect("encode")
-}
 
 /// One HTTP/1.1 PUT with a JSON body over a raw socket; returns (status, body).
 async fn http_put_json(
@@ -731,7 +679,7 @@ fn retention_for(tag: &str) -> Arc<probe_fleet_server::retention_config::Retenti
 async fn retention_get_needs_token_and_config() {
     // No config wired → 503, even with a valid token.
     let port = serve_full(None, None, None, None).await;
-    let (status, _) = http_get(port, "/config/retention", Some(&access_token())).await;
+    let (status, _) = http_get(port, "/config/retention", Some(&token_as("Operator"))).await;
     assert_eq!(status, 503, "no retention config");
 
     // Config wired, no token → 401.
@@ -744,7 +692,7 @@ async fn retention_get_needs_token_and_config() {
 async fn retention_get_returns_both_axes_and_boundary() {
     let port = serve_full(None, None, None, Some(retention_for("get-ok"))).await;
     // An Operator, the lowest role, may read.
-    let (status, body) = http_get(port, "/config/retention", Some(&access_token())).await;
+    let (status, body) = http_get(port, "/config/retention", Some(&token_as("Operator"))).await;
     assert_eq!(status, 200, "body: {body}");
     assert!(body.contains("\"ops_history_retention_days\":30"), "{body}");
     assert!(body.contains("\"rewind_retention_hours\":24"), "{body}");
@@ -765,7 +713,7 @@ async fn retention_put_requires_administrator_and_persists() {
         port,
         "/config/retention",
         r#"{"ops_history_retention_days":7,"rewind_retention_hours":12}"#,
-        Some(&token_with_role("Operator")),
+        Some(&token_as("Operator")),
     )
     .await;
     assert_eq!(status, 403, "operator may not change retention");
@@ -776,7 +724,7 @@ async fn retention_put_requires_administrator_and_persists() {
         port,
         "/config/retention",
         r#"{"ops_history_retention_days":7,"rewind_retention_hours":12}"#,
-        Some(&token_with_role("Administrator")),
+        Some(&token_as("Administrator")),
     )
     .await;
     assert_eq!(status, 200, "admin may change retention: {body}");
@@ -792,7 +740,7 @@ async fn retention_put_rejects_zero() {
         port,
         "/config/retention",
         r#"{"ops_history_retention_days":0,"rewind_retention_hours":24}"#,
-        Some(&token_with_role("Administrator")),
+        Some(&token_as("Administrator")),
     )
     .await;
     assert_eq!(status, 400, "zero is rejected");
@@ -853,7 +801,7 @@ async fn a_wall_clock_window_names_its_run_and_reads_it() {
         let (status, body) = http_get(
             port,
             &format!("/rewind/window?{query}"),
-            Some(&access_token()),
+            Some(&token_as("Operator")),
         )
         .await;
         let parsed: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
@@ -887,7 +835,7 @@ async fn a_wall_clock_window_names_its_run_and_reads_it() {
 #[tokio::test]
 async fn the_manifest_places_segments_on_the_wall_clock() {
     let port = serve_router(None, Some(segment_dir("manifest-wall"))).await;
-    let (status, body) = http_get(port, "/rewind/manifest", Some(&access_token())).await;
+    let (status, body) = http_get(port, "/rewind/manifest", Some(&token_as("Operator"))).await;
     assert_eq!(status, 200, "body: {body}");
     let parsed: serde_json::Value = serde_json::from_str(&body).expect("json");
     let segments = parsed["segments"].as_array().expect("segments");
@@ -917,7 +865,7 @@ async fn the_marks_bucket_a_wall_clock_track() {
     let (status, body) = http_get(
         port,
         &format!("/rewind/marks?from_wall_ms={from}&to_wall_ms={now}&buckets=2"),
-        Some(&access_token()),
+        Some(&token_as("Operator")),
     )
     .await;
     assert_eq!(status, 200, "body: {body}");
@@ -957,7 +905,7 @@ async fn the_marks_bucket_a_wall_clock_track() {
     let (status, _) = http_get(
         port,
         &format!("/rewind/marks?from_wall_ms={now}&to_wall_ms={from}"),
-        Some(&access_token()),
+        Some(&token_as("Operator")),
     )
     .await;
     assert_eq!(status, 400, "a track that ends before it starts");

@@ -5,6 +5,11 @@ use probe_fleet_interface::{Capabilities, capability};
 use probe_fleet_server::{Mission, MissionSpec, Task, TaskDag};
 use probe_world::{Polygon, Pose, RouteGraph, RouteLink, RouteNode, Zone};
 
+/// A node on the x axis.
+pub fn node(id: &str, x: f64) -> RouteNode {
+    node_at(id, x, 0.0)
+}
+
 pub fn node_at(id: &str, x: f64, y: f64) -> RouteNode {
     RouteNode {
         enabled: true,
@@ -36,7 +41,7 @@ pub fn link(id: &str, from: &str, to: &str) -> [RouteLink; 2] {
     ]
 }
 
-pub fn square_zone(id: &str, x0: f64, x1: f64) -> Zone {
+pub fn zone(id: &str, x0: f64, x1: f64) -> Zone {
     Zone {
         enabled: true,
         id: id.to_string(),
@@ -69,9 +74,9 @@ pub fn line_world() -> (RouteGraph, Vec<Zone>) {
         .concat(),
     );
     let zones = vec![
-        square_zone("ZA", -5.0, 5.0),
-        square_zone("ZM", 5.0, 15.0),
-        square_zone("ZB", 15.0, 25.0),
+        zone("ZA", -5.0, 5.0),
+        zone("ZM", 5.0, 15.0),
+        zone("ZB", 15.0, 25.0),
         // Dock zone around D(10, 8) — above the main line's y∈[-5, 5] band.
         Zone {
             enabled: true,

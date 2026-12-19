@@ -10,6 +10,8 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 #![cfg(feature = "serve")]
 
+mod common;
+
 use std::time::Duration;
 
 use probe_fleet_server::fleet_core::OrderLedgerRow;
@@ -26,6 +28,9 @@ use sqlx::PgPool;
 use tokio::sync::{Mutex, OnceCell};
 use uuid::Uuid;
 
+use common::db::database_url;
+use common::ledger::external_id;
+
 const PREFIX: &str = "t-retain-";
 /// Rows left with an undelivered event are filed under their own upstream, so
 /// another suite's restart never announces them.
@@ -36,29 +41,6 @@ static RECLAIMED: OnceCell<()> = OnceCell::const_new();
 /// The sweep deletes every expired row, so the tests that age rows run one at
 /// a time.
 static SWEEP: Mutex<()> = Mutex::const_new(());
-
-fn database_url() -> Option<String> {
-    let Ok(url) = std::env::var("TEST_FLEET_DATABASE_URL") else {
-        assert!(
-            std::env::var("PROBE_REQUIRE_DB").is_err(),
-            "PROBE_REQUIRE_DB is set but TEST_FLEET_DATABASE_URL is not — this test would \
-             have skipped and reported green"
-        );
-        eprintln!("skipping: TEST_FLEET_DATABASE_URL is not set");
-        return None;
-    };
-    let database = url
-        .rsplit('/')
-        .next()
-        .and_then(|tail| tail.split('?').next())
-        .unwrap_or_default();
-    assert!(
-        database.ends_with("_test"),
-        "TEST_FLEET_DATABASE_URL names `{database}`; the suite writes for real, so it must \
-         end in `_test`"
-    );
-    Some(url)
-}
 
 async fn ledger() -> Option<PgPool> {
     let url = database_url()?;
@@ -77,10 +59,6 @@ async fn ledger() -> Option<PgPool> {
         })
         .await;
     Some(pool)
-}
-
-fn external_id() -> String {
-    format!("{PREFIX}{}", Uuid::new_v4().simple())
 }
 
 /// An order recorded as the intake does from `host_system`, under a fresh id.
@@ -183,7 +161,7 @@ async fn the_writer_hands_back_finished_orders_once_committed() {
         return;
     };
     let ledger = Ledger::from_pool(pool.clone());
-    let (live_ext, done_ext) = (external_id(), external_id());
+    let (live_ext, done_ext) = (external_id(PREFIX), external_id(PREFIX));
     let live = recorded(&ledger, &live_ext).await;
     let done = recorded(&ledger, &done_ext).await;
     let host = QueuedHost::new("order-sim", HostSystem::Simulator);
@@ -261,11 +239,11 @@ async fn the_sweep_removes_only_orders_finished_past_retention() {
     };
     let _one_at_a_time = SWEEP.lock().await;
     let ledger = Ledger::from_pool(pool.clone()).with_retention_days(90);
-    let expired_ext = external_id();
+    let expired_ext = external_id(PREFIX);
     let expired = finished_order(&pool, &expired_ext, 91, true).await;
-    let recent = finished_order(&pool, &external_id(), 89, true).await;
-    let unsent = finished_order(&pool, &external_id(), 200, false).await;
-    let old_live = recorded(&ledger, &external_id()).await;
+    let recent = finished_order(&pool, &external_id(PREFIX), 89, true).await;
+    let unsent = finished_order(&pool, &external_id(PREFIX), 200, false).await;
+    let old_live = recorded(&ledger, &external_id(PREFIX)).await;
     sqlx::query(
         "UPDATE ledger.orders SET received_at = now() - make_interval(days => 400) \
           WHERE order_id = $1",
@@ -326,7 +304,7 @@ async fn a_finished_order_is_answered_within_retention_only() {
         return;
     };
     let _one_at_a_time = SWEEP.lock().await;
-    let (old_ext, new_ext) = (external_id(), external_id());
+    let (old_ext, new_ext) = (external_id(PREFIX), external_id(PREFIX));
     finished_order(&pool, &old_ext, 40, true).await;
     let new_id = finished_order(&pool, &new_ext, 20, true).await;
     let month = Ledger::from_pool(pool.clone()).with_retention_days(30);
@@ -362,7 +340,7 @@ async fn the_ledger_says_how_far_back_it_holds_every_order() {
         return;
     };
     let _one_at_a_time = SWEEP.lock().await;
-    let order_id = finished_order(&pool, &external_id(), 10, true).await;
+    let order_id = finished_order(&pool, &external_id(PREFIX), 10, true).await;
     sqlx::query(
         "UPDATE ledger.orders SET received_at = now() - make_interval(days => 10) \
           WHERE order_id = $1",
@@ -412,8 +390,8 @@ async fn raising_the_retention_does_not_claim_what_a_sweep_took() {
     .fetch_optional(&pool)
     .await
     .unwrap();
-    let swept = finished_order(&pool, &external_id(), 8, true).await;
-    let open = recorded(&Ledger::from_pool(pool.clone()), &external_id()).await;
+    let swept = finished_order(&pool, &external_id(PREFIX), 8, true).await;
+    let open = recorded(&Ledger::from_pool(pool.clone()), &external_id(PREFIX)).await;
     sqlx::query(
         "UPDATE ledger.orders SET received_at = now() - make_interval(days => 15) \
           WHERE order_id = ANY($1)",
@@ -464,7 +442,7 @@ async fn a_resent_order_is_open_until_it_finishes() {
         return;
     };
     let ledger = Ledger::from_pool(pool.clone());
-    let external = external_id();
+    let external = external_id(PREFIX);
     let order_id = recorded(&ledger, &external).await;
     let copy = HostOrder::new(external.as_str(), "A", "B", "tote").with_order_id(Uuid::new_v4());
     let resend = || ledger.record_order(&copy, "simulator", "order_simulator", None);
@@ -501,7 +479,7 @@ async fn a_withdrawal_request_sent_again_is_recognised_by_its_message_id() {
         return;
     };
     let ledger = Ledger::from_pool(pool.clone());
-    let external = external_id();
+    let external = external_id(PREFIX);
     let order_id = recorded(&ledger, &external).await;
     let withdraw = |message_id: &'static str| {
         let (ledger, external) = (ledger.clone(), external.clone());

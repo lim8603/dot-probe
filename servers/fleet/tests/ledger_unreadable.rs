@@ -12,10 +12,11 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 #![cfg(feature = "serve")]
 
+mod common;
+
 use std::sync::Arc;
 use std::time::Duration;
 
-use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
 use probe_fleet_server::host_queue::QueuedHost;
 use probe_fleet_server::ledger::{Intake, Ledger};
 use probe_fleet_server::serve::{ReplaySources, spawn_fleet_loop, ws_router};
@@ -26,68 +27,20 @@ use probe_router_astar::AstarRouter;
 use probe_scheduler_greedy::GreedyScheduler;
 use probe_traffic_basic::BasicTrafficManager;
 use probe_world::RouteGraph;
-use serde::Serialize;
 use sqlx::PgPool;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
-const SECRET: &[u8] = b"an-integration-test-secret-of-32-bytes-plus";
+use common::auth::{SECRET, token_as};
+use common::db::clean_ledger as clean_ledger_of;
+
 const PREFIX: &str = "t-unreadable-";
 const WAIT: Duration = Duration::from_secs(20);
 
-#[derive(Serialize)]
-struct Claims {
-    sub: Uuid,
-    role: String,
-    token_type: &'static str,
-    exp: i64,
-    iat: i64,
-}
-
-fn token() -> String {
-    let iat = i64::try_from(
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("system clock after epoch")
-            .as_secs(),
-    )
-    .expect("timestamp fits i64");
-    encode(
-        &Header::new(Algorithm::HS256),
-        &Claims {
-            sub: Uuid::new_v4(),
-            role: "Operator".to_owned(),
-            token_type: "fleet_access",
-            exp: iat + 900,
-            iat,
-        },
-        &EncodingKey::from_secret(SECRET),
-    )
-    .expect("encode")
-}
-
 async fn clean_ledger() -> Option<(Ledger, PgPool)> {
-    let Ok(url) = std::env::var("TEST_FLEET_DATABASE_URL") else {
-        assert!(
-            std::env::var("PROBE_REQUIRE_DB").is_err(),
-            "PROBE_REQUIRE_DB is set but TEST_FLEET_DATABASE_URL is not — this test would \
-             have skipped and reported green"
-        );
-        eprintln!("skipping: TEST_FLEET_DATABASE_URL is not set");
-        return None;
-    };
-    assert!(
-        url.split('?').next().unwrap_or_default().ends_with("_test"),
-        "TEST_FLEET_DATABASE_URL must name a `_test` database: the suite writes for real"
-    );
-    let ledger = Ledger::connect(&url).await.expect("connect + migrate");
+    let (_, ledger) = clean_ledger_of(PREFIX).await?;
     let pool = ledger.pool().clone();
-    sqlx::query("DELETE FROM ledger.orders WHERE finished_at IS NULL OR external_id LIKE $1")
-        .bind(format!("{PREFIX}%"))
-        .execute(&pool)
-        .await
-        .expect("close out unfinished rows");
     Some((ledger, pool))
 }
 
@@ -245,7 +198,7 @@ async fn a_person_settles_an_order_the_fleet_cannot_read() {
     let (raced, _) = unreadable_row(&pool).await;
 
     let (port, host) = serve_fleet(&ledger).await;
-    let token = token();
+    let token = token_as("Operator");
     let settle = |id: Uuid| format!("/orders/{id}/settle-unreadable");
 
     assert_eq!(

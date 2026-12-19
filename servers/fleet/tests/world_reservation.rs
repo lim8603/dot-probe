@@ -8,11 +8,11 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 #![cfg(feature = "serve")]
 
+mod common;
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
-use serde::Serialize;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::broadcast;
 use uuid::Uuid;
@@ -22,38 +22,7 @@ use probe_fleet_server::runtime::WorldStatus;
 use probe_fleet_server::serve::{ReplaySources, ServerCommand, ws_router};
 use probe_fleet_server::ws_auth::WsAuth;
 
-const SECRET: &[u8] = b"an-integration-test-secret-of-32-bytes-plus";
-
-#[derive(Serialize)]
-struct Claims {
-    sub: Uuid,
-    role: String,
-    token_type: &'static str,
-    exp: i64,
-    iat: i64,
-}
-
-fn token_with_role(role: &str) -> String {
-    let iat = i64::try_from(
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("system clock after epoch")
-            .as_secs(),
-    )
-    .expect("timestamp fits i64");
-    encode(
-        &Header::new(Algorithm::HS256),
-        &Claims {
-            sub: Uuid::new_v4(),
-            role: role.to_owned(),
-            token_type: "fleet_access",
-            exp: iat + 900,
-            iat,
-        },
-        &EncodingKey::from_secret(SECRET),
-    )
-    .expect("encode")
-}
+use common::auth::{SECRET, token_as};
 
 /// Serve the router with a stand-in tick task holding one reserved swap that
 /// waits for one mission.
@@ -114,7 +83,7 @@ async fn call(port: u16, method: &str, path: &str, role: &str) -> (u16, String) 
     let request = format!(
         "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\
          Content-Length: 0\r\nAuthorization: Bearer {}\r\n\r\n",
-        token_with_role(role)
+        token_as(role)
     );
     socket.write_all(request.as_bytes()).await.expect("write");
     let mut raw = Vec::new();

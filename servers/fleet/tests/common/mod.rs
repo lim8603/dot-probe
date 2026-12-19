@@ -7,6 +7,13 @@
 // suite failing.
 #![allow(dead_code, clippy::expect_used, clippy::unwrap_used)]
 
+#[cfg(feature = "serve")]
+pub mod auth;
+pub mod conduit;
+#[cfg(feature = "serve")]
+pub mod db;
+#[cfg(feature = "serve")]
+pub mod ledger;
 pub mod scripted;
 pub mod sync_fleet;
 pub mod world;

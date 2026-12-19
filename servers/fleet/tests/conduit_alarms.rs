@@ -11,14 +11,16 @@
 // this suite failing.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+mod common;
+
 use probe_alarm::AlarmGrade;
 use probe_fleet_interface::state::AlarmRecovery;
 use probe_fleet_interface::types::Capabilities;
 use probe_fleet_interface::{
     FleetInterfacePort, RobotRunState, SystemResetRefusal, SystemResetRefusalReason,
 };
+use probe_fleet_interface_conduit::MqttConduitRobot;
 use probe_fleet_interface_conduit::pb;
-use probe_fleet_interface_conduit::{ConduitHub, MqttConduitRobot};
 use probe_fleet_server::fleet_core::{FleetCore, RobotInput, SYSTEM_RESET_REFUSED_CODE};
 use probe_fleet_server::snapshot::{BootRefusal, RobotSnapshot};
 
@@ -30,14 +32,7 @@ use probe_world::RouteGraph;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
-#[path = "../../robot/tests/support/broker.rs"]
-mod broker;
-
-/// Starts a plaintext broker of this test process with the fleet's hub linked
-/// to it, the way the fleet links its own.
-fn start_broker() -> (u16, ConduitHub) {
-    broker::broker_with(|broker| ConduitHub::attach(broker).unwrap())
-}
+use common::conduit::start_broker;
 
 /// Brings `robot` up on the broker at `port`. The runtime drives the robot, so
 /// it has to outlive the exchange.
