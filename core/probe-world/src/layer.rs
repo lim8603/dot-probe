@@ -47,17 +47,47 @@ pub struct WalkableArea {
 
 /// Semantic meaning: zones, equipment, and ports.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(try_from = "SemanticLayerWire")]
 pub struct SemanticLayer {
     #[serde(default)]
     pub zones: Vec<Zone>,
     #[serde(default)]
     pub equipments: Vec<Equipment>,
-    /// `alias` so a world written with `anchors` (before ports named a node) is
-    /// still *read* rather than silently dropped. It then fails loudly on the
-    /// missing `node_id`, which is the right outcome: an old anchor has no node
-    /// to point at and only the site can say which one it is.
-    #[serde(default, alias = "anchors")]
+    #[serde(default)]
     pub ports: Vec<Port>,
+}
+
+/// The wire shape of [`SemanticLayer`], which also catches the retired name
+/// `anchors`: a world written with it would otherwise load as a map with no ports.
+#[derive(Deserialize)]
+struct SemanticLayerWire {
+    #[serde(default)]
+    zones: Vec<Zone>,
+    #[serde(default)]
+    equipments: Vec<Equipment>,
+    #[serde(default)]
+    ports: Vec<Port>,
+    #[serde(default)]
+    anchors: Option<serde_json::Value>,
+}
+
+impl TryFrom<SemanticLayerWire> for SemanticLayer {
+    type Error = String;
+
+    fn try_from(wire: SemanticLayerWire) -> Result<Self, Self::Error> {
+        if wire.anchors.is_some() {
+            return Err(
+                "semantic layer uses the retired name `anchors`; rename it `ports` \
+                 and give every port the `node_id` it sits on"
+                    .to_owned(),
+            );
+        }
+        Ok(Self {
+            zones: wire.zones,
+            equipments: wire.equipments,
+            ports: wire.ports,
+        })
+    }
 }
 
 // ── Operational Layer ───────────────────────────────────────────────

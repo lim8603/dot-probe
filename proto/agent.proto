@@ -377,11 +377,9 @@ enum RestartPolicy {
 message StageCommand {
   probe.common.MessageEnvelope envelope = 1;
   string release_id = 2;
-  // Leave empty. The agent pulls bytes over `ReleaseDeliveryService`; downloading over
-  // HTTP would need a second authentication scheme (capability URLs, short-lived tokens)
-  // while the agent-to-Solution direction already runs on mTLS. The field is reserved
-  // for an external mirror; a non-empty value is rejected as unsupported.
-  string download_url = 3;
+  // The agent pulls bytes over `ReleaseDeliveryService`; there is no download URL.
+  reserved 3;
+  reserved "download_url";
   string package_hash = 4;  // SHA-256
   string signature = 5;     // Ed25519; the agent verifies it again itself before installing
   // What is being staged. Must match the ledger `package_name` so the install attaches

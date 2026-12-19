@@ -1801,7 +1801,17 @@ impl FleetRuntime {
         let declared = (!self.catalogs.is_empty()).then(|| {
             self.catalogs
                 .values()
-                .flat_map(|catalog| catalog.iter().map(|(name, p)| (name.clone(), p.weight_kg)))
+                .flat_map(|catalog| {
+                    catalog.iter().map(|(name, p)| {
+                        (
+                            name.clone(),
+                            crate::payload_fit::DeclaredPayload {
+                                weight_kg: p.weight_kg,
+                                max_exposure_secs: p.max_exposure_secs,
+                            },
+                        )
+                    })
+                })
                 .collect()
         });
         let carriers = self
@@ -1966,18 +1976,9 @@ impl FleetRuntime {
         true
     }
 
-    /// Install the payload exposure deadlines in place — the tick task's
-    /// `SetPayloadDeadlines` handler calls this. Returns whether the set changed.
-    pub fn set_payload_deadlines(
-        &mut self,
-        deadlines: crate::payload_deadlines::PayloadDeadlines,
-    ) -> bool {
-        self.core.set_payload_deadlines(deadlines)
-    }
-
     /// Release the hold on a robot whose software update Solution installed —
     /// the tick task's `SoftwareUpdateInstalled` handler calls this. `Ok(false)`
-    /// when nothing was held for that ticket, or (serial, release) without one.
+    /// when nothing was held for that ticket.
     ///
     /// # Errors
     /// The core's message if the matched hold task could not be released.
@@ -1985,7 +1986,7 @@ impl FleetRuntime {
         &mut self,
         robot_serial: &str,
         release_id: &str,
-        ticket: Option<Uuid>,
+        ticket: Uuid,
     ) -> Result<bool, String> {
         self.core
             .complete_software_update(robot_serial, release_id, ticket)
@@ -1993,12 +1994,12 @@ impl FleetRuntime {
 
     /// Take in how a held software update ended short of an install — the tick
     /// task's `SoftwareUpdateSettled` handler calls this. `false` when nothing is
-    /// held for that ticket, or (serial, release) without one.
+    /// held for that ticket.
     pub fn settle_software_update(
         &mut self,
         robot_serial: &str,
         release_id: &str,
-        ticket: Option<Uuid>,
+        ticket: Uuid,
         outcome: crate::fleet_core::UpdateOutcome,
     ) -> bool {
         self.core

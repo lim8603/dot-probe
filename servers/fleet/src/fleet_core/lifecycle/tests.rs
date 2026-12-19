@@ -4,10 +4,10 @@ use super::super::tests::{
 };
 use super::super::tests::{
     announcing, back_without, charge_core, charge_input, charging_core, core_at_port, core_on_line,
-    core_with_world, driving, ending_of, equipment_port, event_names, fake_wall, finished,
-    full_fidelity, handed_over, held_for_want_of_a_route, hold_release, input, line_graph,
-    line_route, line_world, loader, nav_caps, nav_mission_to, node, off_graph_alarm, on_boot,
-    on_its_way, order_state, parts_of, pinned, pinned_steps_order, push_core, refusal,
+    core_with_world, declare_pallet, driving, ending_of, equipment_port, event_names, fake_wall,
+    finished, full_fidelity, handed_over, held_for_want_of_a_route, hold_release, input,
+    line_graph, line_route, line_world, loader, nav_caps, nav_mission_to, node, off_graph_alarm,
+    on_boot, on_its_way, order_state, parts_of, pinned, pinned_steps_order, push_core, refusal,
     released_over, releasing, report, restarted_while_driving, rf_loader, routes_judged, sensing,
     sent_to, set_wall, square_zone, standing, steps_order, stop_sent, task_mismatch,
     through_the_ledger, tick_n, transport_past_the_pickup, two_way, with_serial, with_upstream,
@@ -18,11 +18,11 @@ use super::super::{
     CONTRACT_UNSUPPORTED_CODE, DEFAULT_DRIVE_STALL_TIMEOUT_MS, DEFAULT_TICK_DT_MS, FleetCore,
     FleetPersistSnapshot, GiveWay, HashMap, HostOrder, HostOrderState, Interrupt, LOST,
     MissionState, NodeWait, ORDER_BEHIND_IDLE_CODE, OrderIntent, OrderSource, OrderState,
-    Overrides, PAYLOAD_MISMATCH_CODE, ParkMove, PayloadDeadlines, Phase, ProbeEvent,
-    ProcessOutcome, ProtocolExecutor, ROBOT_PIO_MISSING_CODE, ROUTE_UNAVAILABLE_CODE,
-    ROUTE_WINDOW_CONTRACT, ReclaimAction, ReclaimOutcome, ReclaimVerdict, RejectionReason,
-    RobotInput, RouteGraph, RouteProgress, TaskBinding, TickTimes, TrafficTurn, UnstartedOnStop,
-    Uuid, WaitKind, WorldContext, WorldParts, node_constraint, order_alarm, stands_in,
+    Overrides, PAYLOAD_MISMATCH_CODE, ParkMove, Phase, ProbeEvent, ProcessOutcome,
+    ProtocolExecutor, ROBOT_PIO_MISSING_CODE, ROUTE_UNAVAILABLE_CODE, ROUTE_WINDOW_CONTRACT,
+    ReclaimAction, ReclaimOutcome, ReclaimVerdict, RejectionReason, RobotInput, RouteGraph,
+    RouteProgress, TaskBinding, TickTimes, TrafficTurn, UnstartedOnStop, Uuid, WaitKind,
+    WorldContext, WorldParts, node_constraint, order_alarm, stands_in,
 };
 use super::super::{
     CHARGE_HELD_LADEN_CODE, DRIVE_STALLED_CODE, STRANDED_ON_LINK_CODE, SW_UPDATE_FAILED_CODE,
@@ -2593,7 +2593,7 @@ fn a_restored_deadline_keeps_its_wall_instant() {
     let robot = Uuid::new_v4();
     let mut before = core_with_world();
     before.set_wall_clock(fake_wall);
-    before.set_payload_deadlines(PayloadDeadlines::from_pairs([("pallet".to_owned(), 10)]));
+    declare_pallet(&mut before, Some(10));
     let _host = with_upstream(&mut before, "MES-DLR");
     set_wall(START);
     before.begin_tick(&[input(robot, 0.0, 0.0, false)]);
@@ -2766,11 +2766,11 @@ fn whether_the_graph_knows_a_route_is_judged_at_each_way_in() {
 /// with an alarm naming the reason; the order stays open for a person.
 #[test]
 fn a_failed_install_keeps_the_robot_held_with_an_alarm() {
-    let (mut core, robot, _, signals) = held_for_update();
+    let (mut core, robot, hold, signals) = held_for_update();
     assert_eq!(signals.len(), 1, "readiness was signalled");
 
     let failed = UpdateOutcome::Failed("the host agent did not answer".to_owned());
-    assert!(core.settle_software_update("AMR-1", "rel-9", None, failed.clone()));
+    assert!(core.settle_software_update("AMR-1", "rel-9", hold, failed.clone()));
     let alarm = core
         .active_alarms()
         .find(|a| a.code.as_str() == SW_UPDATE_FAILED_CODE)
@@ -2781,7 +2781,7 @@ fn a_failed_install_keeps_the_robot_held_with_an_alarm() {
         Some("the host agent did not answer")
     );
     let events = core.event_log().events().len();
-    assert!(core.settle_software_update("AMR-1", "rel-9", None, failed));
+    assert!(core.settle_software_update("AMR-1", "rel-9", hold, failed));
     assert_eq!(
         core.event_log().events().len(),
         events,

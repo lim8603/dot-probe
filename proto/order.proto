@@ -59,10 +59,8 @@ enum OrderState {
 enum RejectionReason {
   REJECTION_UNSPECIFIED = 0;
   REJECTION_FLEET_NOT_READY = 1;
-  // No longer sent: a resend of an order the fleet took gets its first receipt again,
-  // and a different order under a taken id is EXTERNAL_ID_CONFLICT. Kept so a refusal
-  // from an older fleet still decodes.
-  REJECTION_DUPLICATE_ORDER = 2;
+  reserved 2;
+  reserved "REJECTION_DUPLICATE_ORDER";
   REJECTION_QUEUE_OVERFLOW = 3;
   REJECTION_DESTINATION_UNAVAILABLE = 4;
   REJECTION_NO_ROUTE = 5;
@@ -265,10 +263,8 @@ message SubmitOrderRequest {
   string template_id = 10;
   map<string, string> template_bindings = 11;
 
-  // Kept for wire compatibility; SOFTWARE_UPDATE is refused here, so nothing reads them.
-  // The console order carries the same pair (release, target serials).
-  string release_id = 12;
-  repeated string robots = 13;
+  reserved 12, 13;
+  reserved "release_id", "robots";
 
   // The robot to run the order, by serial, whatever its kind. Empty is the normal
   // case: the fleet decides who goes. A robot carrying a payload takes only orders

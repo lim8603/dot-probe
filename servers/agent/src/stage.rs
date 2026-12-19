@@ -244,16 +244,6 @@ pub async fn run_with(
     if release_id.is_empty() {
         return Err(StageError::Invalid("release_id is required".to_owned()));
     }
-    if !command.download_url.trim().is_empty() {
-        // The contract has the field but no path behind it. Ignoring it silently would make the
-        // operator believe the bytes came from that URL; the field is a placeholder for external
-        // mirrors.
-        return Err(StageError::Unsupported(format!(
-            "download_url `{}` is not implemented — the agent pulls bytes over \
-             ReleaseDeliveryService",
-            command.download_url.trim()
-        )));
-    }
 
     // Another command for the same release shares the staging slot: it waits its turn rather
     // than clearing or writing into this one's piece.
@@ -626,7 +616,6 @@ mod tests {
         pb::StageCommand {
             envelope: None,
             release_id: "rel-1".to_owned(),
-            download_url: String::new(),
             package_hash: hash.to_owned(),
             signature: signature.to_owned(),
             package_name: "probe-robot".to_owned(),

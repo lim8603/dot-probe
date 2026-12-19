@@ -1266,6 +1266,8 @@ CRUD, 명령, 조회. HTTP/1.1 + JSON. Axum HTTP 핸들러.
 | `probe-world` | `wasm32-unknown-unknown` | IR 파싱, 좌표 변환, Zone 질의, 충돌 검사 |
 | `probe-event` | `wasm32-unknown-unknown` | ProbeEvent 타입 공유, KPI 계산/표시 |
 
+**같은 판정 = 같은 시뮬레이션(ADR-112)** — 콘솔과 서버가 같은 검출 · 평가 코드를 쓰게 하려고 WASM 으로 공유한다 · 콘솔에서 같은 판정을 따로 구현하지 않는다 · 콘솔이 아직 부르지 않는 바인딩도 설계의 일부.
+
 ### 7.2 공개 함수 (wasm-bindgen)
 
 ```rust

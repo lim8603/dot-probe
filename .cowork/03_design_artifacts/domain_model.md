@@ -1229,6 +1229,8 @@ Installing → Failed → RollingBack
 | `probe-world` | `wasm32-unknown-unknown` | IR 파싱, 좌표 변환, Zone 질의, 충돌 검사 |
 | `probe-event` | `wasm32-unknown-unknown` | ProbeEvent 타입 공유, KPI 표시 |
 
+**같은 판정 = 같은 시뮬레이션(ADR-112)** — 콘솔과 서버가 같은 검출 · 평가 코드를 쓰게 하려고 WASM 으로 공유한다 · 콘솔에서 같은 판정을 따로 구현하지 않는다 · 콘솔이 아직 부르지 않는 바인딩도 설계의 일부.
+
 WASM 빌드 시 I/O, 네트워크, 파일 시스템 의존을 제거해야 한다. 크레이트 내부에서 `#[cfg(target_arch = "wasm32")]` 조건부 컴파일로 분리한다.
 
 ### 6.2 공유 타입 원칙

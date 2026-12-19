@@ -21,9 +21,9 @@ use futures_util::StreamExt as _;
 use probe_proto::fleet::fleet_service_client::FleetServiceClient;
 use probe_proto::fleet::{
     ApplyMode, InitFleetRequest, JobTemplateConfig, JobTemplateSet, ObjectOverride,
-    OpenSessionRequest, OverrideSet, PayloadDeadline, PayloadDeadlineSet, RobotConfig, RobotRoster,
-    ShutdownFleetRequest, SoftwareUpdateInstalledRequest, SoftwareUpdateOutcome,
-    SoftwareUpdateSettledRequest, StopMode, SyncFleetRequest, sync_fleet_request::Snapshot,
+    OpenSessionRequest, OverrideSet, RobotConfig, RobotRoster, ShutdownFleetRequest,
+    SoftwareUpdateInstalledRequest, SoftwareUpdateOutcome, SoftwareUpdateSettledRequest, StopMode,
+    SyncFleetRequest, sync_fleet_request::Snapshot,
 };
 use probe_proto::order::{OrderStep, StepKind};
 use serde_json::Value;
@@ -419,10 +419,9 @@ pub async fn shutdown_fleet(
         StopMode::Graceful
     };
     // The session is read with the state: a stop asked before the solution
-    // stopped and started again must not stop the new run. Without a session
-    // the stop still goes, the way it did before sessions: a stop must never
-    // wait on one.
-    let Some((session, stop_version)) = crate::fleet_session::stopping(pool, solution_id)
+    // stopped and started again must not stop the new run. A solution with no
+    // session is held by no fleet: there is nothing to stop.
+    let Some((Some(session), stop_version)) = crate::fleet_session::stopping(pool, solution_id)
         .await
         .map_err(|e| format!("could not read the fleet session: {e}"))?
     else {
@@ -433,7 +432,7 @@ pub async fn shutdown_fleet(
         Ok::<_, String>(
             client
                 .shutdown_fleet(ShutdownFleetRequest {
-                    envelope: Some(envelope(session)),
+                    envelope: Some(session_envelope(session)),
                     fleet_id: solution_id.to_string(),
                     mode: mode as i32,
                 })
@@ -491,13 +490,21 @@ async fn connect(addresses: &str) -> Result<FleetServiceClient<tonic::transport:
         .max_decoding_message_size(probe_proto::fleet::MAX_MESSAGE_BYTES))
 }
 
-/// An envelope for a request in `session` (ADR-084), with a fresh message id.
-fn envelope(session: Option<Uuid>) -> probe_proto::common::MessageEnvelope {
+/// An envelope for a request outside any session (opening one; the counters),
+/// with a fresh message id.
+fn envelope() -> probe_proto::common::MessageEnvelope {
     probe_proto::common::MessageEnvelope {
         message_id: Uuid::new_v4().to_string(),
         producer: "solution".to_owned(),
-        session_id: session.map(|s| s.to_string()).unwrap_or_default(),
         ..Default::default()
+    }
+}
+
+/// An envelope for a request in `session` (ADR-084), with a fresh message id.
+fn session_envelope(session: Uuid) -> probe_proto::common::MessageEnvelope {
+    probe_proto::common::MessageEnvelope {
+        session_id: session.to_string(),
+        ..envelope()
     }
 }
 
@@ -515,31 +522,24 @@ fn is_stale(status: &tonic::Status) -> bool {
 }
 
 /// Open a service session with the fleet and record it, not ready yet
-/// (ADR-084). `None` when the fleet is older than sessions (`UNIMPLEMENTED`):
-/// the solution then works with it as before.
+/// (ADR-084).
 async fn open_session(
     client: &mut FleetServiceClient<tonic::transport::Channel>,
     pool: &PgPool,
     solution_id: Uuid,
-) -> Result<Option<Uuid>, String> {
+) -> Result<Uuid, String> {
     let opened = tokio::time::timeout(
         COMMISSION_DEADLINE,
         client.open_session(OpenSessionRequest {
-            envelope: Some(envelope(None)),
+            envelope: Some(envelope()),
             solution_id: solution_id.to_string(),
         }),
     )
     .await
     .map_err(|_| format!("the fleet did not answer OpenSession within {COMMISSION_DEADLINE:?}"))?;
     let session = match opened {
-        Ok(response) => Some(
-            Uuid::parse_str(&response.into_inner().session_id)
-                .map_err(|e| format!("the fleet's session id is not a UUID: {e}"))?,
-        ),
-        Err(e) if e.code() == tonic::Code::Unimplemented => {
-            tracing::warn!(solution = %solution_id, "the fleet does not open sessions (older than ADR-084): working without one");
-            None
-        }
+        Ok(response) => Uuid::parse_str(&response.into_inner().session_id)
+            .map_err(|e| format!("the fleet's session id is not a UUID: {e}"))?,
         Err(e) => return Err(format!("fleet refused OpenSession: {}", e.message())),
     };
     crate::fleet_session::open(pool, solution_id, session)
@@ -556,10 +556,7 @@ enum SyncTarget {
     /// carries the data.
     NotReady,
     /// The fleet, and the session to send in.
-    Ready {
-        endpoint: String,
-        session: Option<Uuid>,
-    },
+    Ready { endpoint: String, session: Uuid },
 }
 
 async fn sync_target(pool: &PgPool, solution_id: Uuid) -> Result<SyncTarget, String> {
@@ -702,9 +699,8 @@ async fn commission_in_turn(pool: &PgPool, solution_id: Uuid) -> Result<Option<u
     let declared = robot_configs.len();
     // Job templates travel in the same handoff as the roster — no new direction.
     let job_templates = job_template_configs(pool, solution_id).await?;
-    // Payload deadlines travel in the same handoff too, and the declared
-    // payloads the robots drive by beside them.
-    let payloads = payload_deadline_configs(pool).await?;
+    // The declared payloads, with their exposure limits and the facts the robots
+    // drive by, travel in the same handoff too.
     let payload_catalog = crate::fleet_drive::payload_catalog(pool, solution_id).await?;
     // The live override layer travels in the same handoff (ADR-068). Bundling it
     // here is **restart recovery**: after the fleet restarts, equipment under
@@ -741,7 +737,6 @@ async fn commission_in_turn(pool: &PgPool, solution_id: Uuid) -> Result<Option<u
         profile: 0,
         robot_configs,
         job_templates,
-        payloads,
         overrides,
         overrides_generation: u64::try_from(overrides_generation).unwrap_or(0),
         payload_catalog: Some(payload_catalog),
@@ -751,7 +746,7 @@ async fn commission_in_turn(pool: &PgPool, solution_id: Uuid) -> Result<Option<u
     // it, and the fleet refuses whatever an earlier session still sends.
     let mut client = connect(&endpoint).await?;
     let session = open_session(&mut client, pool, solution_id).await?;
-    request.envelope = Some(envelope(session));
+    request.envelope = Some(session_envelope(session));
     match tokio::time::timeout(COMMISSION_DEADLINE, client.init_fleet(request)).await {
         Ok(Ok(_)) => {}
         Ok(Err(e)) => {
@@ -851,8 +846,7 @@ pub enum UpdateOutcome<'a> {
 ///
 /// `ticket` is the fleet's hold the outcome ends, carried in the envelope's
 /// `correlation_id` so the fleet settles that hold and no other of the same robot
-/// and release; `None` sends it without one, for a row a fleet signalled without
-/// a ticket. See ADR-084.
+/// and release. See ADR-084.
 ///
 /// Only the fleet that holds the robot has anything to settle; the others answer
 /// that nothing was held. So the outcome counts as heard once one fleet takes it
@@ -872,7 +866,7 @@ pub async fn deliver_update_outcome(
     pool: &PgPool,
     robot_serial: &str,
     release_id: &str,
-    ticket: Option<Uuid>,
+    ticket: Uuid,
     outcome: UpdateOutcome<'_>,
 ) -> Result<Option<bool>, String> {
     let fleets = running_fleets(pool).await?;
@@ -912,7 +906,7 @@ async fn send_outcome(
     endpoint: &str,
     robot_serial: &str,
     release_id: &str,
-    ticket: Option<Uuid>,
+    ticket: Uuid,
     outcome: UpdateOutcome<'_>,
 ) -> Result<bool, String> {
     within_deadline(async {
@@ -954,12 +948,10 @@ async fn send_outcome(
 }
 
 /// An envelope naming `ticket`'s hold, with a fresh message id per send.
-fn ticket_envelope(ticket: Option<Uuid>) -> probe_proto::common::MessageEnvelope {
+fn ticket_envelope(ticket: Uuid) -> probe_proto::common::MessageEnvelope {
     probe_proto::common::MessageEnvelope {
-        message_id: Uuid::new_v4().to_string(),
-        correlation_id: ticket.map(|t| t.to_string()).unwrap_or_default(),
-        producer: "solution".to_owned(),
-        ..Default::default()
+        correlation_id: ticket.to_string(),
+        ..envelope()
     }
 }
 
@@ -1065,7 +1057,7 @@ pub async fn robot_counters_write(
             } => {
                 client
                     .replace_robot_part(probe_proto::fleet::ReplaceRobotPartRequest {
-                        envelope: Some(envelope(None)),
+                        envelope: Some(envelope()),
                         robot_id: robot.to_string(),
                         request_id: request_id.to_string(),
                         part: part.clone(),
@@ -1077,7 +1069,7 @@ pub async fn robot_counters_write(
             CountersWrite::Baseline { target } => {
                 client
                     .set_robot_baseline(probe_proto::fleet::SetRobotBaselineRequest {
-                        envelope: Some(envelope(None)),
+                        envelope: Some(envelope()),
                         robot_id: robot.to_string(),
                         request_id: request_id.to_string(),
                         target: Some(target.to_pb()),
@@ -1093,7 +1085,7 @@ pub async fn robot_counters_write(
             } => {
                 client
                     .restore_robot_counters(probe_proto::fleet::RestoreRobotCountersRequest {
-                        envelope: Some(envelope(None)),
+                        envelope: Some(envelope()),
                         robot_id: robot.to_string(),
                         request_id: request_id.to_string(),
                         head: Some(head.clone()),
@@ -1132,7 +1124,7 @@ pub async fn robot_counters_after(
     after_seq: u64,
 ) -> Result<probe_proto::fleet::RobotCountersAfterResponse, String> {
     let request = probe_proto::fleet::RobotCountersAfterRequest {
-        envelope: Some(envelope(None)),
+        envelope: Some(envelope()),
         robot_id: robot.to_string(),
         after_seq,
         limit: 0,
@@ -1171,7 +1163,7 @@ pub async fn list_robot_counters(
     taken: &[probe_proto::fleet::RobotCountersTaken],
 ) -> Result<probe_proto::fleet::ListRobotCountersResponse, String> {
     let request = probe_proto::fleet::ListRobotCountersRequest {
-        envelope: Some(envelope(None)),
+        envelope: Some(envelope()),
         robot_ids: robots.iter().map(Uuid::to_string).collect(),
         taken: taken.to_vec(),
     };
@@ -1245,32 +1237,6 @@ async fn job_template_configs(
         .map(|(id, _, skeleton)| JobTemplateConfig {
             template_id: id.to_string(),
             steps: skeleton_steps(&skeleton),
-        })
-        .collect())
-}
-
-/// Read the payload types that declare a maximum exposure time, keyed by the
-/// `name` an order's `payload_type` joins on.
-///
-/// Unlimited types (NULL `max_exposure_secs`) are **omitted**, not sent as
-/// zero: the fleet stamps a deadline only for types present here, so absence is
-/// exactly "no limit". A stored value is `> 0` by the column's CHECK.
-async fn payload_deadline_configs(pool: &PgPool) -> Result<Vec<PayloadDeadline>, String> {
-    let rows: Vec<(String, i32)> = sqlx::query_as(
-        "SELECT name, max_exposure_secs FROM payloads
-         WHERE max_exposure_secs IS NOT NULL
-         ORDER BY name",
-    )
-    .fetch_all(pool)
-    .await
-    .map_err(|e| format!("could not read payload deadlines: {e}"))?;
-    Ok(rows
-        .into_iter()
-        .map(|(payload_type, secs)| PayloadDeadline {
-            payload_type,
-            // The column's CHECK keeps this `> 0`; a stray non-positive value is
-            // clamped to a 1s floor rather than wrapping to a huge u32.
-            max_exposure_secs: u32::try_from(secs).unwrap_or(1),
         })
         .collect())
 }
@@ -1437,9 +1403,8 @@ pub enum Scope {
     /// The job templates the solution runs: a draft's declared heads, a live
     /// solution's pinned versions.
     JobTemplates,
-    /// The payload types: their deadlines (`payloads.max_exposure_secs`, every
-    /// type) and the catalog the robots drive by (the solution's declared
-    /// types, their tags written out).
+    /// The payload catalog: the solution's declared types with their exposure
+    /// limits and the facts the robots drive by, their tags written out.
     Payloads,
 }
 
@@ -1454,7 +1419,7 @@ async fn next_sync_order(pool: &PgPool) -> Result<u64, String> {
         .fetch_one(pool)
         .await
         .map_err(|e| format!("fleet sync order: {e}"))?;
-    Ok(u64::try_from(order).unwrap_or(0))
+    u64::try_from(order).map_err(|_| format!("fleet sync order {order} is not positive"))
 }
 
 /// Push one scope of this solution's master data to its running fleet.
@@ -1462,9 +1427,7 @@ async fn next_sync_order(pool: &PgPool) -> Result<u64, String> {
 /// Job templates (the solution's own) and payloads are sent whole like the live
 /// layer: the fleet compares and answers `applied = false` when nothing moved —
 /// a live solution's pinned templates never move on a save. An order it already
-/// admitted keeps what it was admitted with. Payloads go as two snapshots, the
-/// deadlines then the catalog, because a fleet that predates the catalog still
-/// reads its deadlines from the first.
+/// admitted keeps what it was admitted with.
 ///
 /// `Ok(None)` when no fleet is configured, or the solution's start has not
 /// finished (the start carries the set).
@@ -1477,50 +1440,33 @@ pub async fn sync_scope(
     scope: Scope,
 ) -> Result<Option<SyncOutcome>, String> {
     // Each order is taken before the rows its snapshot reads.
-    let (order, snapshots) = match scope {
+    let (order, snapshot) = match scope {
         Scope::Robots => return sync_robots(pool, solution_id).await,
         Scope::JobTemplates => (
             next_sync_order(pool).await?,
-            vec![Snapshot::JobTemplates(JobTemplateSet {
+            Snapshot::JobTemplates(JobTemplateSet {
                 templates: job_template_configs(pool, solution_id).await?,
-            })],
+            }),
         ),
         Scope::Payloads => (
             next_sync_order(pool).await?,
-            vec![
-                Snapshot::Payloads(PayloadDeadlineSet {
-                    payloads: payload_deadline_configs(pool).await?,
-                }),
-                Snapshot::PayloadCatalog(
-                    crate::fleet_drive::payload_catalog(pool, solution_id).await?,
-                ),
-            ],
+            Snapshot::PayloadCatalog(crate::fleet_drive::payload_catalog(pool, solution_id).await?),
         ),
     };
     let SyncTarget::Ready { endpoint, session } = sync_target(pool, solution_id).await? else {
         return Ok(None);
     };
-    let mut outcome: Option<SyncOutcome> = None;
-    for snapshot in snapshots {
-        let sent = sync_call(
-            pool,
-            &endpoint,
-            solution_id,
-            session,
-            (String::new(), order),
-            snapshot,
-        )
-        .await
-        .map_err(|(_, e)| e)?;
-        outcome = Some(match outcome {
-            Some(before) => SyncOutcome {
-                applied: before.applied || sent.applied,
-                ..before
-            },
-            None => sent,
-        });
-    }
-    Ok(outcome)
+    let sent = sync_call(
+        pool,
+        &endpoint,
+        solution_id,
+        session,
+        (String::new(), order),
+        snapshot,
+    )
+    .await
+    .map_err(|(_, e)| e)?;
+    Ok(Some(sent))
 }
 
 /// One `SyncFleet` call in `session`, that also says whether the fleet was out
@@ -1534,7 +1480,7 @@ async fn sync_call(
     pool: &PgPool,
     endpoint: &str,
     solution_id: Uuid,
-    session: Option<Uuid>,
+    session: Uuid,
     (snapshot_hash, snapshot_order): (String, u64),
     snapshot: Snapshot,
 ) -> Result<SyncOutcome, (crate::override_delivery::Failure, String)> {
@@ -1577,7 +1523,7 @@ async fn sync_call_unbounded(
     pool: &PgPool,
     endpoint: &str,
     solution_id: Uuid,
-    session: Option<Uuid>,
+    session: Uuid,
     (snapshot_hash, snapshot_order): (String, u64),
     snapshot: Snapshot,
 ) -> Result<SyncOutcome, (crate::override_delivery::Failure, String)> {
@@ -1588,7 +1534,7 @@ async fn sync_call_unbounded(
         .map_err(|e| (Failure::Unreachable, e))?;
     let response = match client
         .sync_fleet(SyncFleetRequest {
-            envelope: Some(envelope(session)),
+            envelope: Some(session_envelope(session)),
             fleet_id: solution_id.to_string(),
             snapshot_hash,
             apply_mode: ApplyMode::ApplyDrain as i32,
@@ -1748,7 +1694,6 @@ mod tests {
                 })
                 .collect(),
             job_templates: Vec::new(),
-            payloads: Vec::new(),
             overrides: Vec::new(),
             overrides_generation: 0,
             payload_catalog: None,

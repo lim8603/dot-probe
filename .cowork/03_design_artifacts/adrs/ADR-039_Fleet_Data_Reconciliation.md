@@ -256,7 +256,7 @@ Master 결정: **운영 중에도 작업양식과 적재물 설정 변경은 동
 
 | 항목 | 결정 |
 |---|---|
-| `oneof snapshot` | `job_templates`(`JobTemplateSet`) · `payloads`(`PayloadDeadlineSet`) 를 더한다. `InitFleet` 이 싣는 것과 같은 세트이고, 플릿에서 같은 적용 경로(`SetTemplates` · `SetPayloadDeadlines`)로 들어간다 |
+| `oneof snapshot` | `job_templates`(`JobTemplateSet`) · `payloads`(`PayloadDeadlineSet`) 를 더한다. `InitFleet` 이 싣는 것과 같은 세트이고, 플릿에서 같은 적용 경로(`SetTemplates` · `SetPayloadDeadlines`)로 들어간다 · **`payloads`(기한 목록) 범위는 TASK-262 S1(#570)에서 걷음 — 노출 시간은 카탈로그 `PayloadConfig` 로(ADR-086 D2)** |
 | no-op 판정 | 해시 없이 **플릿이 비교**한다(live 층 `overrides` 와 같은 방식). 응답은 `applied` 만 말하고 개수 칸은 로스터의 것이다 |
 | 주인 | 두 세트는 **현장 전체**의 것이다(Solution 이 모든 작업양식의 head · 기한을 보낸다). `fleet_id` 는 필수로 두되, 교체는 주인별이 아니라 플릿 전체에 한 벌이다 — 한 DB 에서 나오므로 어느 솔루션이 보내도 같다. 작업양식 핀을 런타임 계약으로 삼을지는 이월 B85 |
 | 이미 받은 주문 | **받을 때의 양식 · 기한을 그대로 쓴다.** 새 세트는 이후 접수분부터 — 그래서 `deferred` 가 없고 `APPLY_QUIESCE` 도 필요 없다 |

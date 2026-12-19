@@ -124,7 +124,6 @@ fn command(release_id: Uuid, package: &str) -> pb::StageCommand {
     pb::StageCommand {
         envelope: None,
         release_id: release_id.to_string(),
-        download_url: String::new(),
         // Hash and signature are **left empty on purpose**: the point is that the
         // verdict comes from what the stream carries. The path with both filled is
         // covered by the unit tests of `stage::reconcile`.

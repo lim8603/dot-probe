@@ -557,9 +557,6 @@ fn submit_request(external_id: &str, due: &DueOrder) -> SubmitOrderRequest {
         // Transport only: no job template.
         template_id: String::new(),
         template_bindings: std::collections::HashMap::new(),
-        // Transport only: no software update.
-        release_id: String::new(),
-        robots: Vec::new(),
         // A reservation pins no robot: the fleet decides who goes.
         robot: String::new(),
     }
@@ -694,9 +691,7 @@ fn progress(state: i32) -> Option<OrderProgress> {
 fn rejection_reason(raw: i32) -> Option<RejectionReason> {
     match ProtoRejectionReason::try_from(raw).ok()? {
         ProtoRejectionReason::RejectionFleetNotReady => Some(RejectionReason::FleetNotReady),
-        // An older fleet names the same refusal `DUPLICATE_ORDER`.
-        ProtoRejectionReason::RejectionExternalIdConflict
-        | ProtoRejectionReason::RejectionDuplicateOrder => {
+        ProtoRejectionReason::RejectionExternalIdConflict => {
             Some(RejectionReason::ExternalIdConflict)
         }
         ProtoRejectionReason::RejectionQueueOverflow => Some(RejectionReason::QueueOverflow),

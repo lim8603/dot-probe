@@ -939,7 +939,7 @@ async fn overrides_wait_for_the_fleet_to_take_the_start() {
     run_without_fleet(&fx, &id).await;
     let (status, body) = put().await;
     assert_not_ready(status, &body);
-    probe_solution_server::fleet_session::open(&fx.pool, id.parse().unwrap(), Some(Uuid::new_v4()))
+    probe_solution_server::fleet_session::open(&fx.pool, id.parse().unwrap(), Uuid::new_v4())
         .await
         .unwrap();
     let (status, body) = put().await;
@@ -1092,26 +1092,6 @@ async fn a_send_refused_as_stale_is_not_delivery_and_ends_the_session() {
     assert_eq!(state["pending"], json!(false), "{state}");
     assert_eq!(state["fleet_ready"], json!(true), "{state}");
     assert_eq!(fleet.opened().len(), 2);
-}
-
-/// A fleet older than sessions (`OpenSession` unknown) is worked with as
-/// before: the start goes without a session, and so do the syncs.
-#[tokio::test]
-async fn a_fleet_older_than_sessions_is_worked_with_as_before() {
-    use common::stand_in_fleet::Sessions;
-
-    let Some((fx, _db)) = scratch_fixture().await else {
-        return;
-    };
-    let (id, fleet) = live_on_stand_in(&fx).await;
-    fleet.sessions(Sessions::Unknown);
-    run_without_fleet(&fx, &id).await;
-    commission(&fx, &id).await;
-    assert_eq!(session_row(&fx, &id).await, Some((None, true)));
-    cut_link(&fx, &id, &Uuid::new_v4().to_string()).await;
-    assert_eq!(fleet.sessions_of("init"), vec![String::new()]);
-    assert_eq!(fleet.sessions_of("sync"), vec![String::new()]);
-    assert_eq!(delivery_of(&fx, &id).await["pending"], json!(false));
 }
 
 /// A layout saved after the gate judged it stops the switch: otherwise the pack

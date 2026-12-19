@@ -331,8 +331,8 @@ impl AgentReportingService for AgentReporting {
 }
 
 /// Installs on this host where the agent reports holding another restart option, other start
-/// options, or not this install's id: `(install id, the ledger's restart option)`. An unstated
-/// option on the wire is no drift — an agent that predates it reports none; a missing id is.
+/// options, or not this install's id: `(install id, the ledger's restart option)`. An option the
+/// agent leaves out is drift, as a missing id is: an agent always reports them.
 ///
 /// # Errors
 ///
@@ -362,17 +362,13 @@ pub async fn option_drift(
         .into_iter()
         .filter_map(|row| {
             let reported = frame.managed.iter().find(|m| m.package_name == row.name)?;
-            let restart = reported.restart_policy != pb::RestartPolicy::Unspecified as i32
-                && reported.restart_policy
-                    != crate::entities::sw_operations::restart_policy_to_proto(&row.restart_policy)
-                        as i32;
+            let restart = reported.restart_policy
+                != crate::entities::sw_operations::restart_policy_to_proto(&row.restart_policy)
+                    as i32;
             let other_id = !reported
                 .sw_instance_id
                 .eq_ignore_ascii_case(&row.id.to_string());
-            let autostart = reported
-                .autostart
-                .as_ref()
-                .is_some_and(|held| *held != row.autostart());
+            let autostart = reported.autostart.as_ref() != Some(&row.autostart());
             (restart || other_id || autostart).then_some((row.id, row.restart_policy))
         })
         .collect())

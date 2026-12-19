@@ -1721,11 +1721,15 @@ pub(super) fn core_at_dock_with(
 /// Payload facts: `pallet` (500 kg) and `roll` declared, robot `R-ROLL`
 /// taking rolls only and `R-ANY` any payload.
 pub(super) fn payload_facts() -> crate::payload_fit::PayloadFacts {
-    use crate::payload_fit::{Carrier, PayloadFacts};
+    use crate::payload_fit::{Carrier, DeclaredPayload, PayloadFacts};
+    let weighing = |kg| DeclaredPayload {
+        weight_kg: Some(kg),
+        ..DeclaredPayload::default()
+    };
     PayloadFacts {
         declared: Some(BTreeMap::from([
-            ("pallet".to_owned(), Some(500.0)),
-            ("roll".to_owned(), Some(800.0)),
+            ("pallet".to_owned(), weighing(500.0)),
+            ("roll".to_owned(), weighing(800.0)),
         ])),
         carriers: HashMap::from([
             (
@@ -1738,6 +1742,22 @@ pub(super) fn payload_facts() -> crate::payload_fit::PayloadFacts {
             ("R-ANY".to_owned(), Carrier::default()),
         ]),
     }
+}
+
+/// The solution's declaration with `pallet` in it, the type `transport_order`
+/// carries, and `max_exposure_secs` as its exposure limit (`None` = no limit).
+pub(super) fn declare_pallet(core: &mut FleetCore, max_exposure_secs: Option<u64>) {
+    use crate::payload_fit::{DeclaredPayload, PayloadFacts};
+    core.set_payload_facts(PayloadFacts {
+        declared: Some(BTreeMap::from([(
+            "pallet".to_owned(),
+            DeclaredPayload {
+                max_exposure_secs,
+                ..DeclaredPayload::default()
+            },
+        )])),
+        ..PayloadFacts::default()
+    });
 }
 
 /// A robot at `x` known by `serial`.

@@ -60,7 +60,6 @@ fn stage_in_child() {
         let command = pb::StageCommand {
             envelope: None,
             release_id: RELEASE_ID.to_owned(),
-            download_url: String::new(),
             package_hash: String::new(),
             signature: String::new(),
             package_name: String::new(),

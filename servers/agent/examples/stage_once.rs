@@ -28,7 +28,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             envelope: None,
             release_id,
             // Left empty: the agent pulls the release over `ReleaseDeliveryService`.
-            download_url: String::new(),
             // Hash and signature are left empty too: the stream carries them from the ledger. When
             // both sides fill them, the agent compares and refuses a mismatch (`stage::reconcile`).
             package_hash: String::new(),

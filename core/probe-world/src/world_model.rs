@@ -589,10 +589,10 @@ mod tests {
         assert!(WorldModel::from_json(stacked_rack_json()).is_ok());
     }
 
-    /// A world written with `anchors` (before ports named a node) is read, not
-    /// silently emptied, and then rejected on the field only the site can fill.
+    /// A world written with the retired name `anchors` is refused by that name,
+    /// not loaded as a map without ports.
     #[test]
-    fn pre_port_anchors_fail_loudly_rather_than_vanish() {
+    fn retired_anchors_name_is_refused_rather_than_vanishing() {
         let json = r#"{
             "geometry": { "structures": [], "obstacles": [], "walkable_areas": [] },
             "semantic": {
@@ -604,8 +604,8 @@ mod tests {
         }"#;
         let err = WorldModel::from_json(json).unwrap_err();
         assert!(
-            matches!(err, WorldError::Json(_)),
-            "an old anchor has no node to point at; got {err}"
+            matches!(err, WorldError::Json(_)) && err.to_string().contains("anchors"),
+            "the retired name must be named in the error; got {err}"
         );
     }
 

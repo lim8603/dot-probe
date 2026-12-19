@@ -3,11 +3,11 @@ use super::super::tests::{
     routes_judged, square_zone, with_upstream, x_of,
 };
 use super::super::tests::{
-    cleared, clocked, comms_lost_alarm, core_at_port, core_with_world, dispatched_to, ending_of,
-    ends, equipment_port, fail_handover, full_fidelity, handed_over, handshake_report,
-    held_transport, input, loader, move_to, named_robot, nav_mission_to, order_alarm_on,
-    order_naming_a_robot, order_state, pinned, report, rf_loader, sent_to, silent, standing,
-    step_state, steps_order, takes_new_work, task_mismatch, through_the_ledger, tick,
+    cleared, clocked, comms_lost_alarm, core_at_port, core_with_world, declare_pallet,
+    dispatched_to, ending_of, ends, equipment_port, fail_handover, full_fidelity, handed_over,
+    handshake_report, held_transport, input, loader, move_to, named_robot, nav_mission_to,
+    order_alarm_on, order_naming_a_robot, order_state, pinned, report, rf_loader, sent_to, silent,
+    standing, step_state, steps_order, takes_new_work, task_mismatch, through_the_ledger, tick,
     transport_order, transport_past_the_pickup, withdrawn_mid, withdrawn_mid_step,
 };
 use super::super::{
@@ -15,9 +15,9 @@ use super::super::{
     ENDED_TASK_GRACE_MS, EndReason, ExceptionReport, FleetCore, HANDSHAKE_STOP_FALLBACK_MS,
     HANDSHAKE_STOP_MARGIN_MS, HOLD_RESEND_EVERY_MS, HeldOnStop, HeldOutcome, HoldError,
     HostOrderState, Interrupt, LONG_WAIT_AFTER_MS, MissionId, OrderSource, OrderState, ParkMove,
-    PayloadDeadlines, PayloadJudgement, PayloadPlace, ProbeEvent, ProtocolExecutor,
-    ROUTE_WINDOW_CONTRACT, RobotFaultState, RobotInput, STOP_WAITING_CODE, Settlement, SitePolicy,
-    TaskBinding, TaskState, UNREADABLE_ORDERS_CODE, UTC_OFFSET_MISMATCH_CODE, Uuid, order_alarm,
+    PayloadJudgement, PayloadPlace, ProbeEvent, ProtocolExecutor, ROUTE_WINDOW_CONTRACT,
+    RobotFaultState, RobotInput, STOP_WAITING_CODE, Settlement, SitePolicy, TaskBinding, TaskState,
+    UNREADABLE_ORDERS_CODE, UTC_OFFSET_MISMATCH_CODE, Uuid, order_alarm,
 };
 use super::super::{InterruptIntent, RouteGraph};
 use probe_fleet_interface::RobotTaskEvent;
@@ -1442,7 +1442,7 @@ fn a_settled_held_order_clears_its_alarm() {
 /// held mission.
 fn held_over_its_deadline() -> (FleetCore, Uuid, Uuid) {
     let mut core = core_with_world();
-    core.set_payload_deadlines(PayloadDeadlines::from_pairs([("pallet".to_owned(), 1)]));
+    declare_pallet(&mut core, Some(1));
     let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
     core.set_host(Box::new(host));
     core.submit_order(transport_order(), "MES-HD").unwrap();
@@ -1806,7 +1806,7 @@ fn a_carrier_that_came_back_without_its_delivery_is_held() {
 #[test]
 fn an_order_past_its_exposure_deadline_ends_as_deadline_exceeded() {
     let mut core = core_with_world();
-    core.set_payload_deadlines(PayloadDeadlines::from_pairs([("pallet".to_owned(), 1)]));
+    declare_pallet(&mut core, Some(1));
     let host = with_upstream(&mut core, "MES-DL");
     let robot = Uuid::new_v4();
 

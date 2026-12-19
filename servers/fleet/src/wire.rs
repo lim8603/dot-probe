@@ -810,23 +810,6 @@ impl FleetEvent {
                 frame.category = EventCategory::Robot;
                 frame.robot_id = Some(robot_id.clone());
             }
-            ProbeEvent::InstructionDownloaded {
-                robot_id, pack_id, ..
-            } => {
-                frame.category = EventCategory::Robot;
-                frame.robot_id = Some(robot_id.clone());
-                frame.detail = Some(pack_id.clone());
-            }
-            ProbeEvent::InstructionStepReported {
-                robot_id,
-                step_id,
-                status,
-                ..
-            } => {
-                frame.category = EventCategory::Robot;
-                frame.robot_id = Some(robot_id.clone());
-                frame.detail = Some(format!("{step_id}: {status}"));
-            }
 
             ProbeEvent::ZoneEntryGranted {
                 robot_id, zone_id, ..
@@ -846,14 +829,6 @@ impl FleetEvent {
                 frame.detail = Some(format!("{zone_id}: {reason}"));
             }
 
-            ProbeEvent::EmergencyTriggered {
-                robot_id, trigger, ..
-            } => {
-                frame.category = EventCategory::Alarm;
-                frame.robot_id = Some(robot_id.clone());
-                frame.severity = Some("Emergency".to_string());
-                frame.detail = Some(trigger.clone());
-            }
             ProbeEvent::AlarmRaised {
                 source,
                 alarm_code,

@@ -16,10 +16,6 @@ message MessageEnvelope {
 
 // ── Common Types ────────────────────────────────────────────────────
 
-message Uuid {
-  string value = 1;
-}
-
 message Pagination {
   int32 page = 1;       // 0-based
   int32 page_size = 2;  // default: 20, max: 100
@@ -29,27 +25,4 @@ message PaginatedResponse {
   int32 total_count = 1;
   int32 page = 2;
   int32 page_size = 3;
-}
-
-message Pose {
-  double x = 1;
-  double y = 2;
-  double theta = 3;           // rad, -π to π
-  optional double z = 4;
-  optional string map_id = 5;
-}
-
-message Timestamp {
-  string iso8601 = 1;  // YYYY-MM-DDTHH:mm:ss.fffZ
-}
-
-// ── Error ────────────────────────────────────────────────���──────────
-// gRPC: Status Code + ErrorDetail in trailing metadata
-// REST:  HTTP Status Code + JSON body
-// WS:    message-level error field
-
-message ErrorDetail {
-  string error_code = 1;              // DOMAIN.CATEGORY.DETAIL (e.g. SOL.LAYOUT.NOT_FOUND)
-  string message = 2;                 // Human-readable description
-  map<string, string> metadata = 3;   // Additional context
 }

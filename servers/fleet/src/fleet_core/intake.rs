@@ -52,7 +52,7 @@ impl FleetCore {
             .as_ref()
             .map_or_else(PortMap::default, |w| w.ports().clone());
         let missions = plan_missions(&order, &ports)?;
-        // Stamp the exposure deadline from the payload type's master data
+        // Stamp the exposure deadline from the declared payload type's limit
         // before the order moves into the manager. The arrival clock the deadline
         // is measured from is this fleet's own reading — the same instant
         // `OrderReceived` was appended above.
@@ -70,7 +70,7 @@ impl FleetCore {
     }
 
     /// The absolute sim-time by which `order` must finish, or `None` when its
-    /// payload type declares no exposure limit.
+    /// payload type is not declared or declares no exposure limit.
     ///
     /// Only transport orders carry a payload; the other kinds have nothing to
     /// over-expose, so they are never given a deadline. Measured from **now** —
@@ -79,7 +79,7 @@ impl FleetCore {
         let OrderIntent::Transport { payload_type, .. } = &order.spec().intent else {
             return None;
         };
-        let secs = self.payload_deadlines.max_exposure_secs(payload_type)?;
+        let secs = self.payload_facts.max_exposure_secs(payload_type)?;
         Some(
             self.clock
                 .sim_time_ms()

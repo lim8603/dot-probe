@@ -94,6 +94,8 @@ pub struct CatalogPayload {
     pub width_mm: Option<f64>,
     pub height_mm: Option<f64>,
     pub cog_height_mm: Option<f64>,
+    /// The longest it may stay exposed, seconds; `None` = no limit.
+    pub max_exposure_secs: Option<u64>,
     pub pinned: Declared,
     pub tags: Vec<Tag>,
 }
