@@ -183,3 +183,37 @@ async fn reaching_a_ledger_does_not_migrate_it() {
     assert!(blank, "reaching leaves a new ledger as it was");
     assert!(migrated);
 }
+
+/// A ledger from before the lease carried its length (migration 0011 and older)
+/// is not one this build can take the lease on: the standby says so once, by name,
+/// rather than waiting in silence, and takes over once the ledger is migrated.
+#[tokio::test]
+async fn a_standby_on_a_ledger_too_old_for_the_lease_says_so_once() {
+    use probe_fleet_server::lease::{self, StandbyEvent};
+
+    let Some(scratch) = Scratch::new().await else {
+        return;
+    };
+    let ledger = Ledger::connect(&scratch.url).await.unwrap();
+    // The lease table as 0011 left it.
+    sqlx::query("ALTER TABLE ledger.fleet_lease DROP COLUMN ttl_ms")
+        .execute(ledger.pool())
+        .await
+        .unwrap();
+
+    let mut told = 0;
+    let waited = tokio::time::timeout(
+        std::time::Duration::from_secs(3),
+        lease::wait_for_lease(&ledger, Uuid::new_v4(), "old", quick_terms(), |event| {
+            if matches!(event, StandbyEvent::LedgerTooOld) {
+                told += 1;
+            }
+        }),
+    )
+    .await;
+    ledger.pool().close().await;
+    scratch.drop_now().await;
+
+    assert!(waited.is_err(), "a standby that cannot ask for the lease waits");
+    assert_eq!(told, 1, "said once, not every ask");
+}

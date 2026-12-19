@@ -41,6 +41,18 @@ pub fn reads_up_to() -> i64 {
     MIGRATOR.iter().map(|m| m.version).max().unwrap_or(0)
 }
 
+/// Whether `error` is the database saying a column or table this build asks for
+/// is not there: the ledger was migrated by a build older than this one needs.
+#[must_use]
+pub fn schema_too_old(error: &sqlx::Error) -> bool {
+    const UNDEFINED_COLUMN: &str = "42703";
+    const UNDEFINED_TABLE: &str = "42P01";
+    error
+        .as_database_error()
+        .and_then(|e| e.code())
+        .is_some_and(|code| code == UNDEFINED_COLUMN || code == UNDEFINED_TABLE)
+}
+
 /// Whether this build can read a ledger.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Compat {

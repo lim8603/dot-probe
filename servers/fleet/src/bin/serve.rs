@@ -1555,6 +1555,10 @@ async fn take_lease(
                 lease::StandbyEvent::Compat(ledger::Compat::Readable) => {
                     status.send_modify(|s| s.phase = BootPhase::Standby);
                 }
+                lease::StandbyEvent::LedgerTooOld => {
+                    tell_ledger_too_old();
+                    status.send_modify(|s| s.phase = BootPhase::StandbyIncompatible);
+                }
             },
         )
         .await
@@ -1619,7 +1623,18 @@ async fn take_from_witness(
                 }
                 false
             }
-            Err(_) => false,
+            Err(e) => {
+                if ledger::schema_too_old(&e)
+                    && status.send_if_modified(|s| {
+                        let changed = s.phase != BootPhase::StandbyIncompatible;
+                        s.phase = BootPhase::StandbyIncompatible;
+                        changed
+                    })
+                {
+                    tell_ledger_too_old();
+                }
+                false
+            }
             };
                 if !readable && let Some(votes) = votes {
                     votes.end_claim();
@@ -1637,6 +1652,16 @@ async fn take_from_witness(
         },
     )
     .await
+}
+
+/// The error line for a ledger whose schema is older than the lease statements
+/// of this build can run on.
+fn tell_ledger_too_old() {
+    eprintln!(
+        "fleet: STANDBY CANNOT TAKE OVER — the ledger's schema is too old for this build to \
+         take the lease; open that ledger once with a build that has migrated it, then start \
+         this one (standby_incompatible)"
+    );
 }
 
 /// The log line for the witness refusing this standby's claim for `reason`.

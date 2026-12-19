@@ -23,7 +23,7 @@ use std::time::Duration;
 use tokio::time::Instant;
 use uuid::Uuid;
 
-use crate::ledger::{Compat, Ledger};
+use crate::ledger::{self, Compat, Ledger};
 
 /// `FLEET_HA`: whether this fleet is one of a redundant pair.
 pub const ENV_HA: &str = "FLEET_HA";
@@ -235,6 +235,10 @@ pub enum StandbyEvent<'a> {
     /// Whether this build can read the ledger, each time that changes. A
     /// standby that cannot does not take the lease.
     Compat(Compat),
+    /// The ledger's schema is too old for this build to take the lease: the
+    /// lease statements failed on a missing column or table. Said once until a
+    /// read works again; the standby keeps asking.
+    LedgerTooOld,
 }
 
 /// Why a holder gave its lease up.
@@ -254,6 +258,10 @@ impl Ledger {
     /// no run ever took it; with `seen = Some(n)` only when its renewal count is
     /// still `n`, so a renewal since then keeps it with its holder. Returns the
     /// generation, or `None` when it was not taken.
+    ///
+    /// A standby runs this before it migrates the ledger, so these statements
+    /// must run on the previous build's lease schema too: a column added to the
+    /// lease table needs this build's tests re-run against the schema before it.
     ///
     /// # Errors
     ///
@@ -385,9 +393,11 @@ pub async fn wait_for_lease(
     let mut last_seen: Option<Option<(Uuid, bool)>> = None;
     let mut last_compat: Option<Compat> = None;
     let mut still: Option<(i64, Instant)> = None;
+    let mut told_too_old = false;
     loop {
         let began = Instant::now();
         let compat = ledger.compat().await;
+        let mut too_old = matches!(&compat, Err(e) if ledger::schema_too_old(e));
         if let Ok(compat) = compat
             && last_compat != Some(compat)
         {
@@ -422,7 +432,10 @@ pub async fn wait_for_lease(
                             };
                         }
                         Ok(None) => still = None,
-                        Err(e) => tracing::debug!("active lease: the ledger did not answer: {e}"),
+                        Err(e) => {
+                            too_old |= ledger::schema_too_old(&e);
+                            tracing::debug!("active lease: the ledger did not answer: {e}");
+                        }
                     }
                 }
                 let key = current.as_ref().map(|h| (h.holder, h.released));
@@ -431,7 +444,18 @@ pub async fn wait_for_lease(
                     last_seen = Some(key);
                 }
             }
-            Err(e) => tracing::debug!("active lease: the ledger did not answer: {e}"),
+            Err(e) => {
+                too_old |= ledger::schema_too_old(&e);
+                tracing::debug!("active lease: the ledger did not answer: {e}");
+            }
+        }
+        if too_old && !told_too_old {
+            on_event(StandbyEvent::LedgerTooOld);
+            told_too_old = true;
+            // The phase it set holds until the ledger reads again.
+            last_compat = None;
+        } else if !too_old {
+            told_too_old = false;
         }
         tokio::time::sleep_until(began + terms.renew_every).await;
     }
