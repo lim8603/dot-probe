@@ -1684,6 +1684,28 @@ mod tests {
         }
     }
 
+    /// A port that already wears the id a stand-up row would take is left alone and
+    /// the new row takes the next free suffix, so ids stay unique.
+    #[test]
+    fn a_stand_up_row_takes_a_free_id_when_the_obvious_one_is_taken() {
+        let unit_id = uuid::Uuid::from_u128(7);
+        let mut doc = serde_json::json!({
+            "nodes": [{ "id": "N1", "position": { "x": 0.0, "y": 0.0, "theta": 0.0 } }],
+            "equipments": [{ "id": "pl-1", "equipment_id": unit_id, "pose": { "x": 0.0, "y": 0.0, "theta": 0.0 } }],
+            "ports": [
+                { "id": "pl-1-A1", "node_id": "N1" }
+            ]
+        });
+        super::reconcile_unit_ports(&mut doc, &[unit(7, &["A1"])]).unwrap();
+        let ports = doc["ports"].as_array().unwrap();
+        assert_eq!(ports.len(), 2, "{ports:?}");
+        assert_eq!(ports[0]["id"], "pl-1-A1");
+        assert!(ports[0].get("equipment_port_id").is_none());
+        assert_eq!(ports[1]["id"], "pl-1-A1-2");
+        assert_eq!(ports[1]["equipment_port_id"], "A1");
+        assert!(ports[1].get("node_id").is_none());
+    }
+
     /// Placing a unit stands its ports up as references (node-less), a re-save
     /// changes nothing, and a port the unit no longer has is dropped. See ADR-066.
     #[test]
