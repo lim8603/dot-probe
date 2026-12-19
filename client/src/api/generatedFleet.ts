@@ -1212,6 +1212,12 @@ export interface components {
              *     new orders are refused `FleetNotReady` until it clears.
              */
             ledger_stalled: boolean;
+            /**
+             * Format: int64
+             * @description How long the oldest of them has waited, in ms. `null` when none is
+             *     waiting or no stream is copied to.
+             */
+            oldest_unsent_order_event_age_ms?: number | null;
             /** @description Boot phase. */
             phase: components["schemas"]["BootPhase"];
             /**
@@ -1221,6 +1227,13 @@ export interface components {
              *     While the fleet still drains a stopped solution, that solution's id.
              */
             serving_solution?: string | null;
+            /**
+             * Format: int64
+             * @description Order events committed to the ledger and not yet on the event stream
+             *     (ADR-077 ⑤), as last measured. `null` where no stream is copied to: a
+             *     standby, or a fleet without a ledger or a stream.
+             */
+            unsent_order_events?: number | null;
             /** @description Fleet build version. */
             version: string;
         };
@@ -1727,7 +1740,7 @@ export interface components {
          * @description What decided a boot's quarantine.
          * @enum {string}
          */
-        QuarantineFrom: "policy" | "deployment" | "default";
+        QuarantineFrom: "policy" | "default";
         /** @description `POST /missions/{id}/redirect` body: where the payload goes instead. */
         RedirectHeldMission: {
             /**
