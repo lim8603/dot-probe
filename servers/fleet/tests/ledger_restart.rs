@@ -866,8 +866,11 @@ async fn a_run_that_ended_unclean_is_raised_on_the_next_boot() {
     // No run was alive from the stop to this start. The idle time is read on the
     // database's clock while the 300 ms sleep runs on this host's, and a database in a
     // VM can lag the host by tens of milliseconds, so the lower bound leaves room.
+    // The idle time ends when the start's transaction begins, which a loaded host
+    // can push seconds past the sleep; the upper bound only rules out a time read
+    // from some other row.
     let idle_ms = previous.as_ref().map_or(0, |p| p.idle_ms);
-    assert!((200..5_000).contains(&idle_ms), "{idle_ms} ms");
+    assert!((200..60_000).contains(&idle_ms), "{idle_ms} ms");
     assert!(probe_fleet_server::ledger::unclean_stop_alarm(previous.as_ref()).is_none());
 }
 
