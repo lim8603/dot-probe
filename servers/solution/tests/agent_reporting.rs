@@ -376,8 +376,8 @@ async fn a_version_the_agent_moved_to_and_a_crash_loop_land_on_the_row() {
 }
 
 /// The ledger owns the restart option and the install's id; an agent holding another option,
-/// or not this id, is found so they can be sent again. An unstated option on the wire is no
-/// drift.
+/// or not this id, is found so they can be sent again. An agent reports its options on every
+/// frame, so one it leaves out is drift too.
 #[tokio::test]
 async fn an_agent_holding_another_restart_option_is_a_drift() {
     let Some(fx) = fixture().await else {
@@ -395,6 +395,7 @@ async fn an_agent_holding_another_restart_option_is_a_drift() {
                 state: pb::SoftwareState::SoftwareRunning as i32,
                 restart_policy: policy as i32,
                 sw_instance_id: id,
+                autostart: Some(pb::AutostartOptions::default()),
                 ..Default::default()
             }],
         )
@@ -413,11 +414,12 @@ async fn an_agent_holding_another_restart_option_is_a_drift() {
             .unwrap()
             .is_empty()
     );
-    assert!(
+    assert_eq!(
         option_drift(&fx.pool, &holding(pb::RestartPolicy::Unspecified))
             .await
-            .unwrap()
-            .is_empty()
+            .unwrap(),
+        vec![(row, "on_failure".to_owned())],
+        "an agent that states no restart option holds none"
     );
     assert_eq!(
         option_drift(
@@ -582,9 +584,10 @@ async fn an_agent_holding_other_start_options_is_a_drift() {
     let drift = |f: pb::HealthReport| async move { option_drift(pool, &f).await.unwrap() };
 
     assert!(drift(holding(Some(wide))).await.is_empty());
-    assert!(
-        drift(holding(None)).await.is_empty(),
-        "an agent that predates the options"
+    assert_eq!(
+        drift(holding(None)).await,
+        vec![(row, "on_failure".to_owned())],
+        "an agent that leaves the options out holds none"
     );
     assert_eq!(
         drift(holding(Some(pb::AutostartOptions::default()))).await,

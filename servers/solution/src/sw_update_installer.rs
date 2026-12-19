@@ -237,8 +237,8 @@ struct Owed {
     status: String,
     failure_reason: Option<String>,
     completed_at: Option<DateTime<Utc>>,
-    /// The fleet's hold this outcome ends; `None` on a row signalled without one.
-    hold_ticket: Option<Uuid>,
+    /// The fleet's hold this outcome ends.
+    hold_ticket: Uuid,
 }
 
 /// The columns and the condition every resend reads.

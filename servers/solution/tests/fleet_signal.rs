@@ -81,7 +81,7 @@ async fn a_known_robot_is_recorded_and_a_phantom_is_refused() {
     // A known robot's readiness is taken in and stands in the ledger.
     let accepted = client
         .robot_ready_for_update(RobotReadyForUpdateRequest {
-            envelope: None,
+            envelope: Some(ticket_envelope(Uuid::new_v4())),
             robot_serial: serial.clone(),
             release_id: "rel-42".to_owned(),
         })
@@ -107,7 +107,7 @@ async fn a_known_robot_is_recorded_and_a_phantom_is_refused() {
     let ghost = name("ghost");
     let refused = client
         .robot_ready_for_update(RobotReadyForUpdateRequest {
-            envelope: None,
+            envelope: Some(ticket_envelope(Uuid::new_v4())),
             robot_serial: ghost.clone(),
             release_id: "rel-42".to_owned(),
         })
@@ -150,20 +150,6 @@ async fn seed_robot(pool: &PgPool) -> (Uuid, String) {
     .await
     .expect("seed robot instance");
     (instance_id, serial)
-}
-
-/// Sends one readiness signal and asserts it was taken in.
-async fn signal(client: &mut FleetSignalServiceClient<Channel>, serial: &str, release: &str) {
-    let answer = client
-        .robot_ready_for_update(RobotReadyForUpdateRequest {
-            envelope: None,
-            robot_serial: serial.to_owned(),
-            release_id: release.to_owned(),
-        })
-        .await
-        .expect("call succeeds")
-        .into_inner();
-    assert!(answer.accepted, "a known robot's repeat is still taken in");
 }
 
 /// The robot's rows, oldest first: `(id, status, fleet answered)`.
@@ -209,9 +195,10 @@ async fn a_repeated_signal_keeps_one_row_while_the_update_is_in_hand() {
     let pool = fx.pool.clone();
     let (robot, serial) = seed_robot(&pool).await;
     let mut client = client(pool.clone()).await;
+    let hold = Uuid::new_v4();
 
-    signal(&mut client, &serial, "rel-1").await;
-    signal(&mut client, &serial, "rel-1").await;
+    signal_for(&mut client, &serial, "rel-1", hold).await;
+    signal_for(&mut client, &serial, "rel-1", hold).await;
     let first = rows(&pool, robot).await;
     assert_eq!(first.len(), 1, "a repeat while pending is the same update");
 
@@ -221,20 +208,20 @@ async fn a_repeated_signal_keeps_one_row_while_the_update_is_in_hand() {
         .execute(&pool)
         .await
         .unwrap();
-    signal(&mut client, &serial, "rel-1").await;
+    signal_for(&mut client, &serial, "rel-1", hold).await;
     assert_eq!(rows(&pool, robot).await.len(), 1);
 
     // Settled, the outcome still on its way to the fleet: still the same update.
     for status in ["failed", "installed", "cancelled"] {
         settle(&pool, first[0].0, status, false).await;
-        signal(&mut client, &serial, "rel-1").await;
+        signal_for(&mut client, &serial, "rel-1", hold).await;
         let now = rows(&pool, robot).await;
         assert_eq!(now.len(), 1, "{status}, owed: {now:?}");
         assert_eq!(now[0].1, status, "the repeat leaves the row alone");
     }
 
     // A different release is a different update.
-    signal(&mut client, &serial, "rel-2").await;
+    signal_for(&mut client, &serial, "rel-2", Uuid::new_v4()).await;
     assert_eq!(rows(&pool, robot).await.len(), 2);
 }
 
@@ -246,11 +233,12 @@ async fn concurrent_signals_for_a_new_update_make_one_row() {
     let pool = fx.pool.clone();
     let (robot, serial) = seed_robot(&pool).await;
     let client = client(pool.clone()).await;
+    let hold = Uuid::new_v4();
 
     let sends = (0..8).map(|_| {
         let mut client = client.clone();
         let serial = serial.clone();
-        tokio::spawn(async move { signal(&mut client, &serial, "rel-race").await })
+        tokio::spawn(async move { signal_for(&mut client, &serial, "rel-race", hold).await })
     });
     for send in sends.collect::<Vec<_>>() {
         send.await.expect("signal task");
@@ -270,17 +258,27 @@ async fn a_failure_the_fleet_forgot_is_owed_again() {
     let pool = fx.pool.clone();
     let (robot, serial) = seed_robot(&pool).await;
     let mut client = client(pool.clone()).await;
+    let hold = Uuid::new_v4();
 
-    signal(&mut client, &serial, "rel-1").await;
+    signal_for(&mut client, &serial, "rel-1", hold).await;
     let id = rows(&pool, robot).await[0].0;
     settle(&pool, id, "failed", true).await;
 
     // The fleet restarted and signals again: it no longer knows of the failure.
-    signal(&mut client, &serial, "rel-1").await;
+    signal_for(&mut client, &serial, "rel-1", hold).await;
     let now = rows(&pool, robot).await;
     assert_eq!(now.len(), 1, "no second install without a person: {now:?}");
     assert_eq!(now[0].1, "failed");
     assert!(!now[0].2, "the failure is owed to the fleet again");
+}
+
+/// An envelope naming the hold `ticket`.
+fn ticket_envelope(ticket: Uuid) -> MessageEnvelope {
+    MessageEnvelope {
+        message_id: Uuid::new_v4().to_string(),
+        correlation_id: ticket.to_string(),
+        ..MessageEnvelope::default()
+    }
 }
 
 /// Sends one readiness signal for the hold `ticket` and asserts it was taken in.
@@ -292,11 +290,7 @@ async fn signal_for(
 ) {
     let answer = client
         .robot_ready_for_update(RobotReadyForUpdateRequest {
-            envelope: Some(MessageEnvelope {
-                message_id: Uuid::new_v4().to_string(),
-                correlation_id: ticket.to_string(),
-                ..MessageEnvelope::default()
-            }),
+            envelope: Some(ticket_envelope(ticket)),
             robot_serial: serial.to_owned(),
             release_id: release.to_owned(),
         })
@@ -403,11 +397,10 @@ async fn a_settled_hold_signalled_again_owes_its_outcome_again() {
     }
 }
 
-/// A signal without a ticket comes from a fleet older than tickets and keeps the
-/// robot-and-release rule: an install or cancellation the fleet answered for is over,
-/// so the next signal is a new update.
+/// A readiness signal with no hold ticket, or one that is not a UUID, is refused
+/// and records nothing.
 #[tokio::test]
-async fn a_signal_without_a_ticket_keeps_the_robot_and_release_rule() {
+async fn a_signal_without_a_ticket_is_refused() {
     let Some(fx) = fixture().await else {
         return; // TEST_DATABASE_URL unset — skip.
     };
@@ -415,48 +408,23 @@ async fn a_signal_without_a_ticket_keeps_the_robot_and_release_rule() {
     let (robot, serial) = seed_robot(&pool).await;
     let mut client = client(pool.clone()).await;
 
-    signal(&mut client, &serial, "rel-1").await;
-    let installed = rows(&pool, robot).await[0].0;
-    assert_eq!(ticket_of(&pool, installed).await, None);
-    settle(&pool, installed, "installed", true).await;
-    signal(&mut client, &serial, "rel-1").await;
-    let now = rows(&pool, robot).await;
-    assert_eq!(now.len(), 2, "an update the fleet closed is over: {now:?}");
-    assert_eq!(now[1].1, "pending");
-
-    settle(&pool, now[1].0, "cancelled", true).await;
-    signal(&mut client, &serial, "rel-1").await;
-    let now = rows(&pool, robot).await;
-    assert_eq!(now.len(), 3, "a cancelled update is over too: {now:?}");
-    assert_eq!(now[2].1, "pending");
-}
-
-/// A fleet that starts carrying tickets mid-update names an update Solution
-/// recorded without one: the row in hand takes the ticket, and no second
-/// install starts.
-#[tokio::test]
-async fn a_ticket_takes_over_the_ticketless_update_in_hand() {
-    let Some(fx) = fixture().await else {
-        return; // TEST_DATABASE_URL unset — skip.
-    };
-    let pool = fx.pool.clone();
-    let (robot, serial) = seed_robot(&pool).await;
-    let mut client = client(pool.clone()).await;
-
-    signal(&mut client, &serial, "rel-1").await;
-    let row = rows(&pool, robot).await[0].0;
-    let hold = Uuid::new_v4();
-    signal_for(&mut client, &serial, "rel-1", hold).await;
-    assert_eq!(rows(&pool, robot).await.len(), 1, "the same update");
-    assert_eq!(ticket_of(&pool, row).await, Some(hold));
-
-    // An update that was over is not taken over: the ticket is a new update.
-    settle(&pool, row, "installed", true).await;
-    signal(&mut client, &serial, "rel-2").await;
-    let legacy = rows(&pool, robot).await[1].0;
-    settle(&pool, legacy, "installed", true).await;
-    signal_for(&mut client, &serial, "rel-2", Uuid::new_v4()).await;
-    let now = rows(&pool, robot).await;
-    assert_eq!(now.len(), 3, "{now:?}");
-    assert_eq!(ticket_of(&pool, legacy).await, None);
+    for envelope in [
+        None,
+        Some(MessageEnvelope::default()),
+        Some(MessageEnvelope {
+            correlation_id: "hold-1".to_owned(),
+            ..MessageEnvelope::default()
+        }),
+    ] {
+        let refused = client
+            .robot_ready_for_update(RobotReadyForUpdateRequest {
+                envelope,
+                robot_serial: serial.clone(),
+                release_id: "rel-1".to_owned(),
+            })
+            .await
+            .expect_err("a signal needs its hold ticket");
+        assert_eq!(refused.code(), tonic::Code::InvalidArgument);
+    }
+    assert!(rows(&pool, robot).await.is_empty(), "nothing was recorded");
 }

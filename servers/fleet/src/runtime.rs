@@ -1978,7 +1978,7 @@ impl FleetRuntime {
 
     /// Release the hold on a robot whose software update Solution installed —
     /// the tick task's `SoftwareUpdateInstalled` handler calls this. `Ok(false)`
-    /// when nothing was held for that ticket, or (serial, release) without one.
+    /// when nothing was held for that ticket.
     ///
     /// # Errors
     /// The core's message if the matched hold task could not be released.
@@ -1986,7 +1986,7 @@ impl FleetRuntime {
         &mut self,
         robot_serial: &str,
         release_id: &str,
-        ticket: Option<Uuid>,
+        ticket: Uuid,
     ) -> Result<bool, String> {
         self.core
             .complete_software_update(robot_serial, release_id, ticket)
@@ -1994,12 +1994,12 @@ impl FleetRuntime {
 
     /// Take in how a held software update ended short of an install — the tick
     /// task's `SoftwareUpdateSettled` handler calls this. `false` when nothing is
-    /// held for that ticket, or (serial, release) without one.
+    /// held for that ticket.
     pub fn settle_software_update(
         &mut self,
         robot_serial: &str,
         release_id: &str,
-        ticket: Option<Uuid>,
+        ticket: Uuid,
         outcome: crate::fleet_core::UpdateOutcome,
     ) -> bool {
         self.core

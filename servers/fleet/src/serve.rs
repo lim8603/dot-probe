@@ -196,8 +196,8 @@ pub enum ServerCommand {
         robot_serial: String,
         /// The release that was installed.
         release_id: String,
-        /// The hold it ends; `None` from a Solution older than tickets.
-        ticket: Option<Uuid>,
+        /// The hold it ends.
+        ticket: Uuid,
         /// Replies whether a held update was found and released, or an error.
         reply: oneshot::Sender<Result<bool, String>>,
     },
@@ -208,8 +208,8 @@ pub enum ServerCommand {
         robot_serial: String,
         /// The release the update was for.
         release_id: String,
-        /// The hold it ends; `None` from a Solution older than tickets.
-        ticket: Option<Uuid>,
+        /// The hold it ends.
+        ticket: Uuid,
         /// Failed (with its reason) or cancelled.
         outcome: crate::fleet_core::UpdateOutcome,
         /// Replies whether a held update was found for the pair.
@@ -373,7 +373,7 @@ pub enum ServerCommand {
         /// The solution starting.
         owner: String,
         /// The session whose `InitFleet` this ends; its syncs are taken from here.
-        session: Option<Uuid>,
+        session: Uuid,
         /// `Err` names the solution still stopping.
         reply: oneshot::Sender<Result<(), String>>,
     },
@@ -1687,7 +1687,7 @@ fn apply_service_command(runtime: &mut FleetRuntime, command: ServerCommand) {
             reply,
         } => {
             let begun = runtime.begin_service(&owner);
-            if let (Ok(()), Some(session)) = (&begun, session) {
+            if begun.is_ok() {
                 runtime.mark_session_ready(session);
             }
             let _ = reply.send(begun);
@@ -2688,7 +2688,7 @@ impl FleetGrpc {
     /// checked by the caller, through the scope's apply path.
     async fn apply_snapshot(
         &self,
-        scope: Option<&SessionScope>,
+        scope: &SessionScope,
         fleet_id: String,
         snapshot_hash: String,
         snapshot: ProtoSnapshot,
@@ -2764,40 +2764,42 @@ impl FleetGrpc {
     }
 
     /// Send the command `make` builds to the tick task and wait for its reply.
-    /// With `scope` the tick applies it only if the session admits it, and a
-    /// refusal is answered `FAILED_PRECONDITION` with its token.
+    /// The tick applies it only if `scope`'s session admits it, and a refusal is
+    /// answered `FAILED_PRECONDITION` with its token.
     async fn call<T>(
         &self,
-        scope: Option<&SessionScope>,
+        scope: &SessionScope,
         make: impl FnOnce(oneshot::Sender<T>) -> ServerCommand,
     ) -> Result<T, Status> {
         let gone = || Status::unavailable("fleet loop is not running");
         let (tx, rx) = oneshot::channel();
-        let command = make(tx);
-        let (command, refused) = match scope {
-            None => (command, None),
-            Some(scope) => {
-                let (refused_tx, refused_rx) = oneshot::channel();
-                let command = ServerCommand::InSession {
-                    session: scope.id,
-                    owner: scope.owner.clone(),
-                    gate: scope.gate,
-                    command: Box::new(command),
-                    refused: refused_tx,
-                };
-                (command, Some(refused_rx))
-            }
+        let (refused_tx, refused_rx) = oneshot::channel();
+        let command = ServerCommand::InSession {
+            session: scope.id,
+            owner: scope.owner.clone(),
+            gate: scope.gate,
+            command: Box::new(make(tx)),
+            refused: refused_tx,
         };
         self.commands.send(command).await.map_err(|_| gone())?;
         match rx.await {
             Ok(reply) => Ok(reply),
-            Err(_) => match refused {
-                Some(refused) => Err(refused
-                    .await
-                    .map_or_else(|_| gone(), Status::failed_precondition)),
-                None => Err(gone()),
-            },
+            Err(_) => Err(refused_rx
+                .await
+                .map_or_else(|_| gone(), Status::failed_precondition)),
         }
+    }
+
+    /// Send the command `make` builds to the tick task and wait for its reply,
+    /// outside any session: only opening one is.
+    async fn call_outside_session<T>(
+        &self,
+        make: impl FnOnce(oneshot::Sender<T>) -> ServerCommand,
+    ) -> Result<T, Status> {
+        let gone = || Status::unavailable("fleet loop is not running");
+        let (tx, rx) = oneshot::channel();
+        self.commands.send(make(tx)).await.map_err(|_| gone())?;
+        rx.await.map_err(|_| gone())
     }
 
     /// The one path a roster takes into the fleet, whichever RPC carried it
@@ -2805,7 +2807,7 @@ impl FleetGrpc {
     /// every later one.
     async fn sync_robots(
         &self,
-        scope: Option<&SessionScope>,
+        scope: &SessionScope,
         owner: String,
         roster: Vec<crate::runtime::RobotDeclaration>,
         hash: Option<String>,
@@ -2823,7 +2825,7 @@ impl FleetGrpc {
     /// off the tick; the runtime only swaps them in.
     async fn install_world(
         &self,
-        scope: Option<&SessionScope>,
+        scope: &SessionScope,
         model: &probe_world::WorldModel,
         hash: String,
         map: &str,
@@ -2962,7 +2964,7 @@ impl FleetGrpc {
     /// discipline [`sync_robots`](Self::sync_robots) follows.
     async fn sync_templates(
         &self,
-        scope: Option<&SessionScope>,
+        scope: &SessionScope,
         templates: crate::template::TemplateRegistry,
     ) -> Result<bool, Status> {
         self.call(scope, |reply| ServerCommand::SetTemplates {
@@ -2979,7 +2981,7 @@ impl FleetGrpc {
     /// installed.
     async fn sync_overrides(
         &self,
-        scope: Option<&SessionScope>,
+        scope: &SessionScope,
         overrides: crate::overrides::Overrides,
         generation: u64,
         handover: bool,
@@ -2997,7 +2999,7 @@ impl FleetGrpc {
     /// late, older send is answered `applied = false` without being installed.
     async fn sync_override_set(
         &self,
-        scope: Option<&SessionScope>,
+        scope: &SessionScope,
         fleet_id: &str,
         set: &probe_proto::fleet::OverrideSet,
     ) -> Result<Response<SyncFleetResponse>, Status> {
@@ -3037,7 +3039,7 @@ impl FleetGrpc {
     /// one-path discipline [`sync_templates`](Self::sync_templates) follows.
     async fn sync_payload_catalog(
         &self,
-        scope: Option<&SessionScope>,
+        scope: &SessionScope,
         owner: String,
         catalog: crate::drive_settings::Catalog,
     ) -> Result<bool, Status> {
@@ -3069,33 +3071,28 @@ struct SessionScope {
     gate: crate::service_session::Gate,
 }
 
-/// The session `envelope` names for `owner`'s `rpc`, as a [`SessionScope`].
-/// `None` for an empty id: a Solution older than sessions, taken as before
-/// with a warning.
+/// The session `envelope` names for `owner`, as a [`SessionScope`].
 ///
 /// # Errors
-/// `INVALID_ARGUMENT` when the id is not a UUID.
+/// `INVALID_ARGUMENT` when the id is empty or not a UUID.
 fn session_scope(
     envelope: Option<&probe_proto::common::MessageEnvelope>,
-    rpc: &str,
     owner: &str,
     gate: crate::service_session::Gate,
-) -> Result<Option<SessionScope>, Status> {
-    match envelope.map_or("", |e| e.session_id.trim()) {
-        "" => {
-            tracing::warn!(solution = %owner, rpc, "a request carries no session id — taken as before sessions (a Solution older than sessions)");
-            Ok(None)
-        }
-        id => Uuid::parse_str(id)
-            .map(|id| {
-                Some(SessionScope {
-                    id,
-                    owner: owner.to_owned(),
-                    gate,
-                })
-            })
-            .map_err(|_| Status::invalid_argument("envelope.session_id is not a UUID")),
+) -> Result<SessionScope, Status> {
+    let id = envelope.map_or("", |e| e.session_id.trim());
+    if id.is_empty() {
+        return Err(Status::invalid_argument(
+            "envelope.session_id is required — open a session first",
+        ));
     }
+    Uuid::parse_str(id)
+        .map(|id| SessionScope {
+            id,
+            owner: owner.to_owned(),
+            gate,
+        })
+        .map_err(|_| Status::invalid_argument("envelope.session_id is not a UUID"))
 }
 
 /// The world an `InitFleet` carries, verified (ADR-039 Amendment 4). `None` when
@@ -3399,23 +3396,19 @@ fn overrides_from_wire(rows: &[probe_proto::fleet::ObjectOverride]) -> crate::ov
 }
 
 /// The hold a software update's outcome names, from its envelope's
-/// `correlation_id` (ADR-084). `None` when it names none: a Solution older than
-/// tickets, matched on (serial, release) instead.
+/// `correlation_id` (ADR-084).
 ///
 /// # Errors
-/// The parse error when the value is not a UUID.
-fn update_ticket(
-    envelope: Option<&probe_proto::common::MessageEnvelope>,
-    robot_serial: &str,
-    release_id: &str,
-) -> Result<Option<Uuid>, uuid::Error> {
-    match envelope.map_or("", |e| e.correlation_id.trim()) {
-        "" => {
-            tracing::warn!(robot = %robot_serial, release = %release_id, "a software update's outcome carries no hold ticket — matched on robot and release (a Solution older than tickets)");
-            Ok(None)
-        }
-        ticket => Uuid::parse_str(ticket).map(Some),
+/// `INVALID_ARGUMENT` when it names none or the value is not a UUID.
+fn update_ticket(envelope: Option<&probe_proto::common::MessageEnvelope>) -> Result<Uuid, Status> {
+    let ticket = envelope.map_or("", |e| e.correlation_id.trim());
+    if ticket.is_empty() {
+        return Err(Status::invalid_argument(
+            "correlation_id (the hold ticket) is required",
+        ));
     }
+    Uuid::parse_str(ticket)
+        .map_err(|_| Status::invalid_argument("correlation_id is not a hold ticket"))
 }
 
 /// The row kind the fleet contract spells `name`: the inverse of
@@ -3797,8 +3790,7 @@ impl FleetService for FleetGrpc {
                 "robot_serial and release_id are required",
             ));
         }
-        let ticket = update_ticket(req.envelope.as_ref(), &robot_serial, &release_id)
-            .map_err(|_| Status::invalid_argument("correlation_id is not a hold ticket"))?;
+        let ticket = update_ticket(req.envelope.as_ref())?;
         let (tx, rx) = oneshot::channel();
         self.commands
             .send(ServerCommand::SoftwareUpdateInstalled {
@@ -3839,8 +3831,7 @@ impl FleetService for FleetGrpc {
                 "robot_serial and release_id are required",
             ));
         }
-        let ticket = update_ticket(req.envelope.as_ref(), &robot_serial, &release_id)
-            .map_err(|_| Status::invalid_argument("correlation_id is not a hold ticket"))?;
+        let ticket = update_ticket(req.envelope.as_ref())?;
         let outcome = match SoftwareUpdateOutcome::try_from(req.outcome) {
             Ok(SoftwareUpdateOutcome::Failed) => UpdateOutcome::Failed(req.reason),
             Ok(SoftwareUpdateOutcome::Cancelled) => UpdateOutcome::Cancelled,
@@ -3890,7 +3881,7 @@ impl FleetService for FleetGrpc {
             ));
         }
         let session = self
-            .call(None, |reply| ServerCommand::OpenSession {
+            .call_outside_session(|reply| ServerCommand::OpenSession {
                 owner: owner.clone(),
                 reply,
             })
@@ -3947,11 +3938,10 @@ impl FleetService for FleetGrpc {
         // it: a session opened meanwhile refuses the rest of this one.
         let scope = session_scope(
             req.envelope.as_ref(),
-            "InitFleet",
             &req.solution_id,
             crate::service_session::Gate::Start,
         )?;
-        let scope = scope.as_ref();
+        let scope = &scope;
 
         // A fleet still letting the previous solution go takes no new one.
         self.call(scope, |reply| ServerCommand::ReadyForService { reply })
@@ -3998,7 +3988,7 @@ impl FleetService for FleetGrpc {
         // The session's syncs are taken from here too.
         self.call(scope, |reply| ServerCommand::BeginService {
             owner: req.solution_id.clone(),
-            session: scope.map(|s| s.id),
+            session: scope.id,
             reply,
         })
         .await?
@@ -4055,11 +4045,10 @@ impl FleetService for FleetGrpc {
         }
         let scope = session_scope(
             req.envelope.as_ref(),
-            "SyncFleet",
             &req.fleet_id,
             crate::service_session::Gate::Ready,
         )?;
-        let scope = scope.as_ref();
+        let scope = &scope;
         if order_key(&snapshot).is_some() && req.snapshot_order == 0 {
             return Err(Status::invalid_argument(
                 "snapshot_order is required (> 0) for this scope — an unordered snapshot \
@@ -4115,12 +4104,11 @@ impl FleetService for FleetGrpc {
             == Ok(probe_proto::fleet::StopMode::Immediate);
         let scope = session_scope(
             req.envelope.as_ref(),
-            "ShutdownFleet",
             &req.fleet_id,
             crate::service_session::Gate::Stop,
         )?;
         let outcome = self
-            .call(scope.as_ref(), |reply| ServerCommand::Shutdown {
+            .call(&scope, |reply| ServerCommand::Shutdown {
                 owner: req.fleet_id,
                 immediate,
                 reply,
@@ -7788,8 +7776,8 @@ mod tests {
     use crate::mission::MissionSpec;
     use crate::task::{Task, TaskDag};
 
-    /// An outcome's ticket is its envelope's `correlation_id`; none is the
-    /// pre-ticket match, and a value that is not a UUID is refused.
+    /// An outcome's ticket is its envelope's `correlation_id`; none, or a value
+    /// that is not a UUID, is refused.
     #[test]
     fn an_outcome_names_its_hold_by_the_envelope_ticket() {
         let with = |id: &str| probe_proto::common::MessageEnvelope {
@@ -7798,15 +7786,13 @@ mod tests {
         };
         let hold = uuid::Uuid::new_v4();
         assert_eq!(
-            update_ticket(Some(&with(&hold.to_string())), "AMR-1", "rel-9").ok(),
-            Some(Some(hold))
+            update_ticket(Some(&with(&hold.to_string()))).ok(),
+            Some(hold)
         );
-        assert_eq!(
-            update_ticket(Some(&with("")), "AMR-1", "rel-9").ok(),
-            Some(None)
-        );
-        assert_eq!(update_ticket(None, "AMR-1", "rel-9").ok(), Some(None));
-        assert!(update_ticket(Some(&with("hold-1")), "AMR-1", "rel-9").is_err());
+        for refused in [update_ticket(Some(&with(""))), update_ticket(None)] {
+            assert_eq!(refused.unwrap_err().code(), tonic::Code::InvalidArgument);
+        }
+        assert!(update_ticket(Some(&with("hold-1"))).is_err());
     }
 
     /// The declaration carries the model's longer side in metres; a model with no
@@ -8120,12 +8106,24 @@ mod tests {
         NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     }
 
+    thread_local! {
+        /// The session the last [`open_session`] of this test opened: the
+        /// request builders below carry it, as a Solution carries its own.
+        static TEST_SESSION: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+    }
+
+    /// The envelope of a request sent in the session this test opened (none
+    /// opened: an empty session id, which the fleet refuses).
+    fn test_envelope() -> probe_proto::common::MessageEnvelope {
+        in_session(&TEST_SESSION.with(|s| s.borrow().clone()))
+    }
+
     fn sync_request(
         apply_mode: ProtoApplyMode,
         snapshot: Option<ProtoSnapshot>,
     ) -> SyncFleetRequest {
         SyncFleetRequest {
-            envelope: None,
+            envelope: Some(test_envelope()),
             fleet_id: "sol-1".to_string(),
             snapshot_hash: "h1".to_string(),
             apply_mode: apply_mode as i32,
@@ -8225,7 +8223,7 @@ mod tests {
     /// An override snapshot the sender counted as `generation`.
     fn override_sync_at(rows: Vec<(&str, &str, bool)>, generation: u64) -> SyncFleetRequest {
         SyncFleetRequest {
-            envelope: None,
+            envelope: Some(test_envelope()),
             fleet_id: "sol-1".to_string(),
             snapshot_hash: String::new(),
             apply_mode: ProtoApplyMode::ApplyDrain as i32,
@@ -8248,7 +8246,7 @@ mod tests {
 
     fn init_with_overrides(rows: Vec<(&str, &str, bool)>) -> InitFleetRequest {
         InitFleetRequest {
-            envelope: None,
+            envelope: Some(test_envelope()),
             solution_id: "sol-1".to_string(),
             world_pack: Vec::new(),
             world_pack_hash: String::new(),
@@ -8278,6 +8276,7 @@ mod tests {
     async fn init_fleet_restores_the_live_layer() {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
         let grpc = FleetGrpc::new(handle.commands.clone(), None);
+        open_session(&grpc, "sol-1").await;
         grpc.init_fleet(Request::new(init_with_overrides(vec![
             ("equipment", "EQ1", false),
             ("robot", "R-down", false),
@@ -8308,6 +8307,7 @@ mod tests {
     async fn a_late_override_send_does_not_undo_a_later_one() {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
         let grpc = FleetGrpc::new(handle.commands.clone(), None);
+        open_session(&grpc, "sol-1").await;
         grpc.init_fleet(Request::new(init_with_overrides(Vec::new())))
             .await
             .expect("init ok");
@@ -8332,6 +8332,7 @@ mod tests {
         );
 
         // A hand-over installs whatever it carries and starts the count again.
+        open_session(&grpc, "sol-1").await;
         let mut init = init_with_overrides(Vec::new());
         init.overrides_generation = 1;
         grpc.init_fleet(Request::new(init)).await.expect("init ok");
@@ -8345,14 +8346,30 @@ mod tests {
 
     /// Open a session for `solution`; its id.
     async fn open_session(grpc: &FleetGrpc, solution: &str) -> String {
-        grpc.open_session(Request::new(OpenSessionRequest {
-            envelope: None,
-            solution_id: solution.to_owned(),
-        }))
-        .await
-        .expect("session opens")
-        .into_inner()
-        .session_id
+        let session = grpc
+            .open_session(Request::new(OpenSessionRequest {
+                envelope: None,
+                solution_id: solution.to_owned(),
+            }))
+            .await
+            .expect("session opens")
+            .into_inner()
+            .session_id;
+        TEST_SESSION.with(|s| s.borrow_mut().clone_from(&session));
+        session
+    }
+
+    /// Open a session for `solution` and finish its `InitFleet`, so syncs are
+    /// taken; the session's id.
+    async fn start_session(grpc: &FleetGrpc, solution: &str) -> String {
+        let session = open_session(grpc, solution).await;
+        let mut init = init_with_overrides(Vec::new());
+        init.envelope = Some(in_session(&session));
+        init.solution_id = solution.to_owned();
+        grpc.init_fleet(Request::new(init))
+            .await
+            .expect("the session's init");
+        session
     }
 
     fn in_session(session: &str) -> probe_proto::common::MessageEnvelope {
@@ -8488,11 +8505,10 @@ mod tests {
         assert!(!same.into_inner().applied, "the current layer stands");
     }
 
-    /// `owner`'s roster of one robot, hashed `hash`, as a sync in `session`
-    /// (`None` = no session).
-    fn roster_in(owner: &str, session: Option<&str>, serial: &str, hash: &str) -> SyncFleetRequest {
+    /// `owner`'s roster of one robot, hashed `hash`, as a sync in `session`.
+    fn roster_in(owner: &str, session: &str, serial: &str, hash: &str) -> SyncFleetRequest {
         SyncFleetRequest {
-            envelope: session.map(in_session),
+            envelope: Some(in_session(session)),
             fleet_id: owner.to_owned(),
             snapshot_hash: hash.to_owned(),
             apply_mode: ProtoApplyMode::ApplyDrain as i32,
@@ -8520,8 +8536,9 @@ mod tests {
     async fn a_roster_held_up_behind_a_newer_one_does_not_undo_it() {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
         let grpc = FleetGrpc::new(handle.commands.clone(), None);
+        let session = start_session(&grpc, "sol-1").await;
         let sync = |serial: &str, hash: &str, order: u64| {
-            let mut sync = roster_in("sol-1", None, serial, hash);
+            let mut sync = roster_in("sol-1", &session, serial, hash);
             sync.snapshot_order = order;
             Request::new(sync)
         };
@@ -8557,7 +8574,8 @@ mod tests {
     async fn an_ordered_scope_without_a_snapshot_order_is_refused() {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
         let grpc = FleetGrpc::new(handle.commands.clone(), None);
-        let mut request = roster_in("sol-1", None, "R-A", "hash-a");
+        let session = start_session(&grpc, "sol-1").await;
+        let mut request = roster_in("sol-1", &session, "R-A", "hash-a");
         request.snapshot_order = 0;
         let err = grpc
             .sync_fleet(Request::new(request))
@@ -8601,12 +8619,12 @@ mod tests {
         grpc.init_fleet(Request::new(init_in("sol-a", &first, Vec::new(), 1)))
             .await
             .expect("sol-a init");
-        assert!(applied(roster_in("sol-a", Some(&first), "SIM-A", "ha")).await);
+        assert!(applied(roster_in("sol-a", &first, "SIM-A", "ha")).await);
         let second = open_session(&grpc, "sol-b").await;
         grpc.init_fleet(Request::new(init_in("sol-b", &second, off(), 1)))
             .await
             .expect("sol-b init");
-        assert!(applied(roster_in("sol-b", Some(&second), "SIM-B", "hb")).await);
+        assert!(applied(roster_in("sol-b", &second, "SIM-B", "hb")).await);
 
         let late = grpc
             .shutdown_fleet(Request::new(stop("sol-a", &first)))
@@ -8615,11 +8633,7 @@ mod tests {
             .into_inner();
         assert!(late.released, "sol-a is let go");
         assert!(
-            applied(roster_in("sol-a", None, "SIM-A", "ha")).await,
-            "sol-a's roster was withdrawn, so declaring it again applies"
-        );
-        assert!(
-            !applied(roster_in("sol-b", Some(&second), "SIM-B", "hb")).await,
+            !applied(roster_in("sol-b", &second, "SIM-B", "hb")).await,
             "sol-b's roster stands, and its session still serves"
         );
         assert!(
@@ -8670,40 +8684,80 @@ mod tests {
         assert!(after.into_inner().applied);
     }
 
-    /// A Solution older than sessions sends no session id: taken as before,
-    /// even while a session is open (one release of mixed versions).
+    /// A request with no session id is refused out loud, even while a session is
+    /// open: it would otherwise skip the fence that keeps a second Solution from
+    /// driving the fleet.
     #[tokio::test]
-    async fn a_request_without_a_session_is_taken_as_before() {
+    async fn a_request_without_a_session_is_refused() {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
         let grpc = FleetGrpc::new(handle.commands.clone(), None);
-        let _session = open_session(&grpc, "sol-1").await;
-        grpc.init_fleet(Request::new(init_with_overrides(Vec::new())))
+        let session = open_session(&grpc, "sol-1").await;
+        grpc.init_fleet(Request::new(init_in("sol-1", &session, Vec::new(), 1)))
             .await
-            .expect("init without a session");
-        let sync = grpc
-            .sync_fleet(Request::new(override_sync_at(
-                vec![("link", "L1", false)],
-                1,
-            )))
-            .await
-            .expect("sync without a session");
-        assert!(sync.into_inner().applied);
+            .expect("init in its session");
+
+        let mut init = init_in("sol-1", &session, Vec::new(), 2);
+        init.envelope = None;
+        let mut sync = sync_in("sol-1", &session, vec![("link", "L1", false)], 1);
+        sync.envelope = None;
+        let mut stop = ShutdownFleetRequest {
+            envelope: Some(in_session("")),
+            fleet_id: "sol-1".to_owned(),
+            mode: 0,
+        };
+        assert_eq!(
+            grpc.init_fleet(Request::new(init))
+                .await
+                .unwrap_err()
+                .code(),
+            tonic::Code::InvalidArgument
+        );
+        assert_eq!(
+            grpc.sync_fleet(Request::new(sync))
+                .await
+                .unwrap_err()
+                .code(),
+            tonic::Code::InvalidArgument
+        );
+        assert_eq!(
+            grpc.shutdown_fleet(Request::new(stop.clone()))
+                .await
+                .unwrap_err()
+                .code(),
+            tonic::Code::InvalidArgument
+        );
+        stop.envelope = None;
+        assert_eq!(
+            grpc.shutdown_fleet(Request::new(stop))
+                .await
+                .unwrap_err()
+                .code(),
+            tonic::Code::InvalidArgument
+        );
     }
 
     /// A software update's outcome is named by its hold ticket, not by a
     /// session: it is answered with no session open and whatever session id it
-    /// carries.
+    /// carries; one with no ticket is refused.
     #[tokio::test]
     async fn a_software_update_outcome_is_not_session_checked() {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
         let grpc = FleetGrpc::new(handle.commands.clone(), None);
+        let ticket = uuid::Uuid::new_v4().to_string();
+        let envelope = |session: &str, ticket: &str| {
+            Some(probe_proto::common::MessageEnvelope {
+                session_id: session.to_owned(),
+                correlation_id: ticket.to_owned(),
+                ..Default::default()
+            })
+        };
         let installed = |envelope| SoftwareUpdateInstalledRequest {
             envelope,
             robot_serial: "AMR-1".to_owned(),
             release_id: "rel-1".to_owned(),
         };
         let answer = grpc
-            .software_update_installed(Request::new(installed(None)))
+            .software_update_installed(Request::new(installed(envelope("", &ticket))))
             .await
             .expect("answered with no session open");
         assert_eq!(answer.into_inner().reason, "no_held_update");
@@ -8711,21 +8765,33 @@ mod tests {
         let _current = open_session(&grpc, "sol-1").await;
         let stale = uuid::Uuid::new_v4().to_string();
         let answer = grpc
-            .software_update_installed(Request::new(installed(Some(in_session(&stale)))))
+            .software_update_installed(Request::new(installed(envelope(&stale, &ticket))))
             .await
             .expect("answered whatever session it names");
         assert_eq!(answer.into_inner().reason, "no_held_update");
-        let settled = grpc
-            .software_update_settled(Request::new(SoftwareUpdateSettledRequest {
-                envelope: Some(in_session(&stale)),
-                robot_serial: "AMR-1".to_owned(),
-                release_id: "rel-1".to_owned(),
-                outcome: SoftwareUpdateOutcome::Cancelled as i32,
-                reason: String::new(),
-            }))
+        let settled = |envelope| SoftwareUpdateSettledRequest {
+            envelope,
+            robot_serial: "AMR-1".to_owned(),
+            release_id: "rel-1".to_owned(),
+            outcome: SoftwareUpdateOutcome::Cancelled as i32,
+            reason: String::new(),
+        };
+        let answer = grpc
+            .software_update_settled(Request::new(settled(envelope(&stale, &ticket))))
             .await
             .expect("answered whatever session it names");
-        assert_eq!(settled.into_inner().reason, "no_held_update");
+        assert_eq!(answer.into_inner().reason, "no_held_update");
+
+        let refused = grpc
+            .software_update_installed(Request::new(installed(envelope(&stale, ""))))
+            .await
+            .expect_err("no ticket");
+        assert_eq!(refused.code(), tonic::Code::InvalidArgument);
+        let refused = grpc
+            .software_update_settled(Request::new(settled(None)))
+            .await
+            .expect_err("no ticket");
+        assert_eq!(refused.code(), tonic::Code::InvalidArgument);
     }
 
     /// The site's policy rides the hand-over: its payload-hold options are read,
@@ -8735,6 +8801,7 @@ mod tests {
     async fn init_fleet_reads_the_site_policy_and_refuses_a_bad_option() {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
         let grpc = FleetGrpc::new(handle.commands.clone(), None);
+        open_session(&grpc, "sol-1").await;
         let mut bad = init_with_overrides(vec![("equipment", "EQ1", false)]);
         bad.policy_json = r#"{"payload_hold": {"min_grade": "L9"}}"#.to_owned();
         let refused = grpc
@@ -8816,6 +8883,7 @@ mod tests {
     async fn init_fleet_installs_the_world_it_carries() {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
         let grpc = FleetGrpc::new(handle.commands.clone(), None);
+        open_session(&grpc, "sol-1").await;
         let (pack, hash) = demo_pack();
         grpc.init_fleet(Request::new(init_with_world(pack, hash.clone())))
             .await
@@ -8840,6 +8908,7 @@ mod tests {
     async fn a_world_that_does_not_match_its_hash_is_refused_and_nothing_applies() {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
         let grpc = FleetGrpc::new(handle.commands.clone(), None);
+        start_session(&grpc, "sol-1").await;
         let (pack, _) = demo_pack();
         let err = grpc
             .init_fleet(Request::new(init_with_world(pack, "0".repeat(64))))
@@ -8905,6 +8974,7 @@ mod tests {
     async fn job_templates_sync_while_running() {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
         let grpc = FleetGrpc::new(handle.commands.clone(), None);
+        start_session(&grpc, "sol-1").await;
         assert!(applied(&grpc, template_set("N-1")).await, "first delivery");
         assert!(
             !applied(&grpc, template_set("N-1")).await,
@@ -8917,6 +8987,7 @@ mod tests {
     async fn payload_exposure_limits_sync_while_running() {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
         let grpc = FleetGrpc::new(handle.commands.clone(), None);
+        start_session(&grpc, "sol-1").await;
         assert!(applied(&grpc, deadline_set(60)).await, "first delivery");
         assert!(!applied(&grpc, deadline_set(60)).await, "same set again");
         assert!(applied(&grpc, deadline_set(90)).await, "an edited deadline");
@@ -8954,6 +9025,7 @@ mod tests {
         runtime.set_host(Box::new(host.clone()));
         let handle = spawn_fleet_loop(runtime, Duration::from_millis(20), None, None, None, None);
         let grpc = FleetGrpc::new(handle.commands.clone(), None);
+        start_session(&grpc, "sol-1").await;
         grpc.sync_fleet(Request::new(sync_request(
             ProtoApplyMode::ApplyDrain,
             Some(ProtoSnapshot::JobTemplates(
@@ -9039,6 +9111,7 @@ mod tests {
             };
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
         let grpc = FleetGrpc::new(handle.commands.clone(), None);
+        open_session(&grpc, "sol-1").await;
         let ProtoSnapshot::JobTemplates(good) = template_set("N-1") else {
             unreachable!("built above");
         };
@@ -9066,6 +9139,7 @@ mod tests {
     async fn a_sync_repeating_what_init_delivered_is_free() {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
         let grpc = FleetGrpc::new(handle.commands.clone(), None);
+        open_session(&grpc, "sol-1").await;
         let mut init = init_with_overrides(Vec::new());
         let ProtoSnapshot::JobTemplates(templates) = template_set("N-1") else {
             unreachable!("built above");
@@ -9129,6 +9203,7 @@ mod tests {
                 as Box<dyn probe_fleet_interface::FleetInterfacePort>)
         });
         let grpc = FleetGrpc::new(handle.commands.clone(), Some(connector));
+        start_session(&grpc, "sol-1").await;
         let id = uuid::Uuid::new_v4();
         assert!(robot_ids(&grpc).await.is_empty());
 
@@ -9165,6 +9240,7 @@ mod tests {
                 as Box<dyn probe_fleet_interface::FleetInterfacePort>)
         });
         let grpc = Arc::new(FleetGrpc::new(handle.commands.clone(), Some(connector)));
+        start_session(&grpc, "sol-1").await;
         let id = uuid::Uuid::new_v4();
         let sync = |hash: &str| {
             let grpc = Arc::clone(&grpc);
@@ -9198,6 +9274,7 @@ mod tests {
     async fn a_conduit_robot_waits_when_the_fleet_has_no_broker() {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
         let grpc = FleetGrpc::new(handle.commands.clone(), None);
+        start_session(&grpc, "sol-1").await;
         grpc.sync_fleet(Request::new(conduit_roster(uuid::Uuid::new_v4())))
             .await
             .expect("the roster is still accepted");
@@ -9243,6 +9320,7 @@ mod tests {
         let handle = spawn_fleet_loop(runtime(), tick, None, None, None, None);
         let connector: ConduitConnector = Arc::new(|robot_id| Ok(stub_conduit(robot_id)));
         let grpc = FleetGrpc::new(handle.commands.clone(), Some(connector));
+        start_session(&grpc, "sol-1").await;
         let ids: Vec<_> = (0..ROBOTS).map(|_| uuid::Uuid::new_v4()).collect();
 
         let started = std::time::Instant::now();
@@ -9280,6 +9358,7 @@ mod tests {
             Ok(stub_conduit(robot_id))
         });
         let grpc = Arc::new(FleetGrpc::new(handle.commands.clone(), Some(connector)));
+        start_session(&grpc, "sol-1").await;
 
         let first = {
             let grpc = Arc::clone(&grpc);
@@ -9320,6 +9399,7 @@ mod tests {
     async fn the_overrides_scope_reports_what_it_changed() {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
         let grpc = FleetGrpc::new(handle.commands.clone(), None);
+        start_session(&grpc, "sol-1").await;
 
         let first = grpc
             .sync_fleet(Request::new(override_sync(vec![
@@ -9362,6 +9442,7 @@ mod tests {
     async fn an_unknown_override_kind_does_not_take_the_push_down() {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
         let grpc = FleetGrpc::new(handle.commands.clone(), None);
+        start_session(&grpc, "sol-1").await;
         let applied = grpc
             .sync_fleet(Request::new(override_sync(vec![
                 ("aisle", "A1", false),
@@ -9404,6 +9485,7 @@ mod tests {
     async fn the_same_hash_twice_reports_no_op() {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
         let grpc = FleetGrpc::new(handle.commands.clone(), None);
+        start_session(&grpc, "sol-1").await;
         let request = || {
             Request::new(sync_request(
                 ProtoApplyMode::ApplyDrain,

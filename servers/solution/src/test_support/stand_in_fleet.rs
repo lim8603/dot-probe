@@ -36,17 +36,6 @@ pub enum Answer {
     Mute,
 }
 
-/// Whether the stand-in opens service sessions (ADR-084).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[allow(dead_code, reason = "each test binary uses some of the modes")]
-pub enum Sessions {
-    /// It opens one per `OpenSession`.
-    #[default]
-    Opens,
-    /// A fleet older than sessions: `OpenSession` is `UNIMPLEMENTED`.
-    Unknown,
-}
-
 /// How the stand-in answers a software update's outcome.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[allow(dead_code, reason = "each test binary uses some of the modes")]
@@ -96,7 +85,6 @@ pub struct StandIn {
     answer: Arc<Mutex<Answer>>,
     updates: Arc<Mutex<Updates>>,
     tickets: Arc<Mutex<Vec<(String, String)>>>,
-    sessions: Arc<Mutex<Sessions>>,
     opened: Arc<Mutex<Vec<String>>>,
     carried: Arc<Mutex<Vec<(String, String)>>>,
     /// Signalled each time an outcome reaches a [`Updates::Mute`] fleet.
@@ -339,11 +327,6 @@ impl StandIn {
     /// Change how software-update outcomes are answered from now on.
     pub fn updates(&self, updates: Updates) {
         *self.updates.lock().unwrap() = updates;
-    }
-
-    /// Change whether the stand-in opens sessions from now on.
-    pub fn sessions(&self, sessions: Sessions) {
-        *self.sessions.lock().unwrap() = sessions;
     }
 
     /// The session ids opened, in order.
@@ -641,11 +624,6 @@ impl FleetService for StandIn {
         &self,
         request: Request<pb::OpenSessionRequest>,
     ) -> Result<Response<pb::OpenSessionResponse>, Status> {
-        if *self.sessions.lock().unwrap() == Sessions::Unknown {
-            return Err(Status::unimplemented(
-                "stand-in fleet is older than sessions",
-            ));
-        }
         let session = uuid::Uuid::new_v4().to_string();
         self.note("open", &request.into_inner().solution_id);
         self.opened.lock().unwrap().push(session.clone());
@@ -672,7 +650,7 @@ impl FleetService for StandIn {
                 .as_ref()
                 .map(|e| e.session_id.clone())
                 .unwrap_or_default();
-            if !carried.is_empty() && Some(&carried) != self.current.lock().unwrap().as_ref() {
+            if Some(&carried) != self.current.lock().unwrap().as_ref() {
                 return Err(Status::failed_precondition(
                     "stale_session: session is not the fleet's current session",
                 ));

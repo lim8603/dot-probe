@@ -212,16 +212,10 @@ impl FleetCore {
     /// arrived, `InProgress` once it reported the hold started. A robot that has
     /// not begun holding has nothing to settle.
     ///
-    /// With a `ticket` only the hold task of that id answers, and only while its
-    /// mission still names the same serial and release: an outcome for an earlier
-    /// hold of the same pair finds nothing. Without one (a Solution older than
-    /// tickets) any hold of the pair answers. See ADR-084.
-    fn held_update(
-        &self,
-        robot_serial: &str,
-        release_id: &str,
-        ticket: Option<Uuid>,
-    ) -> Option<Uuid> {
+    /// Only the hold task of `ticket`'s id answers, and only while its mission
+    /// still names the same serial and release: an outcome for an earlier hold of
+    /// the same pair finds nothing. See ADR-084.
+    fn held_update(&self, robot_serial: &str, release_id: &str, ticket: Uuid) -> Option<Uuid> {
         self.missions.iter().find_map(|m| {
             if m.state() != MissionState::Running {
                 return None;
@@ -239,14 +233,14 @@ impl FleetCore {
                 .find(|t| {
                     t.task_type() == SOFTWARE_UPDATE
                         && matches!(t.state(), TaskState::Dispatched | TaskState::InProgress)
-                        && ticket.is_none_or(|ticket| t.id().as_uuid() == ticket)
+                        && t.id().as_uuid() == ticket
                 })
                 .map(|t| t.id().as_uuid())
         })
     }
 
     /// Take in how a held software update ended short of an install. Matched on
-    /// the ticket, or (serial, release) without one, like
+    /// the ticket, like
     /// [`complete_software_update`](Self::complete_software_update); `false` when
     /// nothing is held for it.
     ///
@@ -260,7 +254,7 @@ impl FleetCore {
         &mut self,
         robot_serial: &str,
         release_id: &str,
-        ticket: Option<Uuid>,
+        ticket: Uuid,
         outcome: UpdateOutcome,
     ) -> bool {
         let Some(hold_id) = self.held_update(robot_serial, release_id, ticket) else {
@@ -486,8 +480,8 @@ impl FleetCore {
     /// returns to the dispatch pool.
     ///
     /// Matched on the ticket the signal carried (the hold task's id) and the
-    /// (serial, release) recorded in the park-and-hold mission's source; on the
-    /// pair alone when the outcome carries no ticket. `Ok(false)` when nothing is
+    /// (serial, release) recorded in the park-and-hold mission's source.
+    /// `Ok(false)` when nothing is
     /// held for it: a stale or duplicate loopback closes nothing rather than
     /// completing the wrong task.
     ///
@@ -499,7 +493,7 @@ impl FleetCore {
         &mut self,
         robot_serial: &str,
         release_id: &str,
-        ticket: Option<Uuid>,
+        ticket: Uuid,
     ) -> Result<bool, String> {
         let Some(hold_id) = self.held_update(robot_serial, release_id, ticket) else {
             return Ok(false);

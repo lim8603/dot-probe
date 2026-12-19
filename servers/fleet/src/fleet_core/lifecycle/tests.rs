@@ -2766,11 +2766,11 @@ fn whether_the_graph_knows_a_route_is_judged_at_each_way_in() {
 /// with an alarm naming the reason; the order stays open for a person.
 #[test]
 fn a_failed_install_keeps_the_robot_held_with_an_alarm() {
-    let (mut core, robot, _, signals) = held_for_update();
+    let (mut core, robot, hold, signals) = held_for_update();
     assert_eq!(signals.len(), 1, "readiness was signalled");
 
     let failed = UpdateOutcome::Failed("the host agent did not answer".to_owned());
-    assert!(core.settle_software_update("AMR-1", "rel-9", None, failed.clone()));
+    assert!(core.settle_software_update("AMR-1", "rel-9", hold, failed.clone()));
     let alarm = core
         .active_alarms()
         .find(|a| a.code.as_str() == SW_UPDATE_FAILED_CODE)
@@ -2781,7 +2781,7 @@ fn a_failed_install_keeps_the_robot_held_with_an_alarm() {
         Some("the host agent did not answer")
     );
     let events = core.event_log().events().len();
-    assert!(core.settle_software_update("AMR-1", "rel-9", None, failed));
+    assert!(core.settle_software_update("AMR-1", "rel-9", hold, failed));
     assert_eq!(
         core.event_log().events().len(),
         events,

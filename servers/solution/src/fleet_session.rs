@@ -7,9 +7,6 @@
 //! took the fleet over, changes nothing there. A solution whose session is not
 //! ready sends no sync and takes no override: its start carries them.
 //!
-//! `session_id` `None` = a fleet older than sessions answered the start, and the
-//! solution works with it as before sessions.
-//!
 //! The fleet decides which session is current by the order it opens them, so
 //! one solution's commissionings take turns ([`lock`]): a reply that comes back
 //! late cannot record an older session over a newer one. A row is removed only
@@ -36,11 +33,7 @@ pub async fn lock(conn: &mut PgConnection, solution_id: Uuid) -> Result<(), sqlx
 ///
 /// # Errors
 /// The database's.
-pub async fn open(
-    pool: &PgPool,
-    solution_id: Uuid,
-    session: Option<Uuid>,
-) -> Result<(), sqlx::Error> {
+pub async fn open(pool: &PgPool, solution_id: Uuid, session: Uuid) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO fleet_sessions (solution_id, session_id, opened_at, ready_at)
          VALUES ($1, $2, now(), NULL)
@@ -62,11 +55,11 @@ pub async fn open(
 pub async fn mark_ready(
     pool: &PgPool,
     solution_id: Uuid,
-    session: Option<Uuid>,
+    session: Uuid,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "UPDATE fleet_sessions SET ready_at = now()
-          WHERE solution_id = $1 AND session_id IS NOT DISTINCT FROM $2",
+          WHERE solution_id = $1 AND session_id = $2",
     )
     .bind(solution_id)
     .bind(session)
@@ -76,24 +69,24 @@ pub async fn mark_ready(
 }
 
 /// The session a running solution's syncs go in: `Some` once its start has
-/// finished (holding `None` for a fleet older than sessions), `None` while the
-/// solution is not running, has no session or its start has not finished.
+/// finished, `None` while the solution is not running, has no session or its
+/// start has not finished.
 ///
 /// # Errors
 /// The database's.
-pub async fn ready(pool: &PgPool, solution_id: Uuid) -> Result<Option<Option<Uuid>>, sqlx::Error> {
+pub async fn ready(pool: &PgPool, solution_id: Uuid) -> Result<Option<Uuid>, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT f.session_id FROM fleet_sessions f
            JOIN solutions s ON s.id = f.solution_id
-          WHERE f.solution_id = $1 AND f.ready_at IS NOT NULL AND s.state LIKE 'Running%'",
+          WHERE f.solution_id = $1 AND f.ready_at IS NOT NULL
+            AND f.session_id IS NOT NULL AND s.state LIKE 'Running%'",
     )
     .bind(solution_id)
     .fetch_optional(pool)
     .await
 }
 
-/// The session the solution holds, ready or not; `None` without one or with a
-/// fleet older than sessions.
+/// The session the solution holds, ready or not; `None` without one.
 ///
 /// # Errors
 /// The database's.
@@ -110,8 +103,8 @@ pub async fn current(pool: &PgPool, solution_id: Uuid) -> Result<Option<Uuid>, s
 /// The session a stopping solution's stop goes in, read with the state in one
 /// query: `None` when the solution is not stopping (a stop asked earlier must
 /// not reach the run started since). Otherwise the session (`None` when it
-/// holds none, or one with a fleet older than sessions) and the solution's
-/// `version`, which names this stop: every transition raises it.
+/// holds none) and the solution's `version`, which names this stop: every
+/// transition raises it.
 ///
 /// # Errors
 /// The database's.
@@ -134,22 +127,14 @@ pub async fn stopping(
 ///
 /// # Errors
 /// The database's.
-pub async fn released(
-    pool: &PgPool,
-    solution_id: Uuid,
-    session: Option<Uuid>,
-) -> Result<(), sqlx::Error> {
+pub async fn released(pool: &PgPool, solution_id: Uuid, session: Uuid) -> Result<(), sqlx::Error> {
     remove(pool, solution_id, session).await
 }
 
-async fn remove(
-    pool: &PgPool,
-    solution_id: Uuid,
-    session: Option<Uuid>,
-) -> Result<(), sqlx::Error> {
+async fn remove(pool: &PgPool, solution_id: Uuid, session: Uuid) -> Result<(), sqlx::Error> {
     sqlx::query(
         "DELETE FROM fleet_sessions
-          WHERE solution_id = $1 AND session_id IS NOT DISTINCT FROM $2",
+          WHERE solution_id = $1 AND session_id = $2",
     )
     .bind(solution_id)
     .bind(session)
@@ -160,7 +145,7 @@ async fn remove(
 
 /// The fleet refused session `session` as stale: it is over. A session opened
 /// since is left alone.
-pub async fn end(pool: &PgPool, solution_id: Uuid, session: Option<Uuid>) {
+pub async fn end(pool: &PgPool, solution_id: Uuid, session: Uuid) {
     match remove(pool, solution_id, session).await {
         Ok(()) => {
             tracing::info!(solution = %solution_id, ?session, "the fleet no longer serves this session: it is over");

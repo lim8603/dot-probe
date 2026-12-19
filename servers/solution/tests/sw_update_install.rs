@@ -88,15 +88,16 @@ async fn seed_release(pool: &PgPool, package_id: Uuid, version: &str) -> (Uuid, 
     (release_id, artifact_id)
 }
 
-/// Seeds one pending signal and returns its id.
+/// Seeds one pending signal, with a hold ticket of its own, and returns its id.
 async fn seed_signal(pool: &PgPool, serial: &str, robot_id: Uuid, release_id: &str) -> Uuid {
     sqlx::query_scalar(
-        "INSERT INTO sw_update_signals (robot_serial, robot_instance_id, release_id)
-         VALUES ($1, $2, $3) RETURNING id",
+        "INSERT INTO sw_update_signals (robot_serial, robot_instance_id, release_id, hold_ticket)
+         VALUES ($1, $2, $3, $4) RETURNING id",
     )
     .bind(serial)
     .bind(robot_id)
     .bind(release_id)
+    .bind(Uuid::new_v4())
     .fetch_one(pool)
     .await
     .expect("seed signal")
@@ -779,8 +780,7 @@ async fn set_ticket(pool: &PgPool, id: Uuid, ticket: Uuid) {
 }
 
 /// Every outcome names the fleet's hold it ends: the row's ticket rides in the
-/// envelope's `correlation_id`, and a row signalled without one goes out without
-/// one, for the fleet to match on robot and release.
+/// envelope's `correlation_id`.
 #[tokio::test]
 async fn an_outcome_carries_the_hold_ticket_it_ends() {
     let Some(fx) = fixture().await else {
@@ -798,10 +798,6 @@ async fn an_outcome_carries_the_hold_ticket_it_ends() {
     assert!(install_signal(&pool, failed).await);
     assert!(delivery(&pool, failed).await.2, "the fleet answered");
 
-    // A row from a fleet without tickets.
-    let legacy = seed_signal(&pool, &serial, robot_id, "not-a-release-either").await;
-    assert!(install_signal(&pool, legacy).await);
-
     // A cancelled update, sent by the worker.
     let cancelled_ticket = Uuid::new_v4();
     let cancelled = seed_signal(&pool, &serial, robot_id, "rel-cancelled").await;
@@ -817,11 +813,7 @@ async fn an_outcome_carries_the_hold_ticket_it_ends() {
 
     assert_eq!(
         fleet.tickets_for(&serial),
-        vec![
-            failed_ticket.to_string(),
-            String::new(),
-            cancelled_ticket.to_string()
-        ],
+        vec![failed_ticket.to_string(), cancelled_ticket.to_string()],
         "{:?}",
         heard_for(&fleet, &serial)
     );

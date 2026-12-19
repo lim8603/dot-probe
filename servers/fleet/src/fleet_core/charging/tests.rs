@@ -3617,12 +3617,12 @@ fn a_cancelled_update_cancels_its_order_and_returns_the_robot() {
     core.settle_software_update(
         "AMR-1",
         "rel-9",
-        None,
+        hold,
         UpdateOutcome::Failed("x".to_owned()),
     );
     let before = core.event_log().events().len();
 
-    assert!(core.settle_software_update("AMR-1", "rel-9", None, UpdateOutcome::Cancelled));
+    assert!(core.settle_software_update("AMR-1", "rel-9", hold, UpdateOutcome::Cancelled));
     core.finish_tick();
     core.begin_tick(&[cancelled_by_robot(robot, hold)]);
     core.finish_tick();
@@ -3647,7 +3647,7 @@ fn a_cancelled_update_cancels_its_order_and_returns_the_robot() {
     assert!(!alarm_on(&core, SW_UPDATE_FAILED_CODE, robot));
     assert!(takes_new_work(&mut core, robot));
     assert!(
-        !core.settle_software_update("AMR-1", "rel-9", None, UpdateOutcome::Cancelled),
+        !core.settle_software_update("AMR-1", "rel-9", hold, UpdateOutcome::Cancelled),
         "nothing is held any more"
     );
 }
