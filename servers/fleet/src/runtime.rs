@@ -4346,6 +4346,54 @@ mod tests {
     use crate::mission::MissionSpec;
     use crate::task::{Task, TaskDag};
 
+    /// The five identity and subscription methods of a [`FleetInterfacePort`] whose
+    /// `robot_id`, `caps`, `state_rx` and `event_rx` fields it owns, each receiver
+    /// handed out once.
+    macro_rules! own_channel_port {
+        () => {
+            fn adapter_id(&self) -> Uuid {
+                self.robot_id
+            }
+            fn robot_id(&self) -> Uuid {
+                self.robot_id
+            }
+            fn capabilities(&self) -> &Capabilities {
+                &self.caps
+            }
+            fn subscribe_state(
+                &self,
+            ) -> std::sync::mpsc::Receiver<probe_fleet_interface::RobotStateUpdated> {
+                self.state_rx.lock().unwrap().take().expect("taken once")
+            }
+            fn subscribe_events(&self) -> std::sync::mpsc::Receiver<RobotTaskEvent> {
+                self.event_rx.lock().unwrap().take().expect("taken once")
+            }
+        };
+    }
+
+    /// The same five methods for a port that wraps another in `inner`.
+    macro_rules! inner_port {
+        () => {
+            fn adapter_id(&self) -> Uuid {
+                self.inner.adapter_id()
+            }
+            fn robot_id(&self) -> Uuid {
+                self.inner.robot_id()
+            }
+            fn capabilities(&self) -> &Capabilities {
+                self.inner.capabilities()
+            }
+            fn subscribe_state(
+                &self,
+            ) -> std::sync::mpsc::Receiver<probe_fleet_interface::RobotStateUpdated> {
+                self.inner.subscribe_state()
+            }
+            fn subscribe_events(&self) -> std::sync::mpsc::Receiver<RobotTaskEvent> {
+                self.inner.subscribe_events()
+            }
+        };
+    }
+
     fn nav_caps() -> Capabilities {
         let mut c = Capabilities::new();
         c.add(capability::NAVIGATION);
@@ -5523,15 +5571,7 @@ mod tests {
     }
 
     impl FleetInterfacePort for WedgedPort {
-        fn adapter_id(&self) -> Uuid {
-            self.robot_id
-        }
-        fn robot_id(&self) -> Uuid {
-            self.robot_id
-        }
-        fn capabilities(&self) -> &Capabilities {
-            &self.caps
-        }
+        own_channel_port!();
         fn dispatch(
             &mut self,
             _task: &TaskSpec,
@@ -5548,14 +5588,6 @@ mod tests {
         ) -> Result<probe_fleet_interface::AdapterAck, probe_fleet_interface::AdapterError>
         {
             Ok(probe_fleet_interface::AdapterAck::Accepted)
-        }
-        fn subscribe_state(
-            &self,
-        ) -> std::sync::mpsc::Receiver<probe_fleet_interface::RobotStateUpdated> {
-            self.state_rx.lock().unwrap().take().expect("taken once")
-        }
-        fn subscribe_events(&self) -> std::sync::mpsc::Receiver<RobotTaskEvent> {
-            self.event_rx.lock().unwrap().take().expect("taken once")
         }
     }
 
@@ -5633,15 +5665,7 @@ mod tests {
     }
 
     impl FleetInterfacePort for SlowPort {
-        fn adapter_id(&self) -> Uuid {
-            self.robot_id
-        }
-        fn robot_id(&self) -> Uuid {
-            self.robot_id
-        }
-        fn capabilities(&self) -> &Capabilities {
-            &self.caps
-        }
+        own_channel_port!();
         fn dispatch(
             &mut self,
             _task: &TaskSpec,
@@ -5679,14 +5703,6 @@ mod tests {
                     .get_or_insert_with(Instant::now);
             }
             Ok(probe_fleet_interface::AdapterAck::Accepted)
-        }
-        fn subscribe_state(
-            &self,
-        ) -> std::sync::mpsc::Receiver<probe_fleet_interface::RobotStateUpdated> {
-            self.state_rx.lock().unwrap().take().expect("taken once")
-        }
-        fn subscribe_events(&self) -> std::sync::mpsc::Receiver<RobotTaskEvent> {
-            self.event_rx.lock().unwrap().take().expect("taken once")
         }
     }
 
@@ -5842,15 +5858,7 @@ mod tests {
     }
 
     impl FleetInterfacePort for HeldAnswerPort {
-        fn adapter_id(&self) -> Uuid {
-            self.robot_id
-        }
-        fn robot_id(&self) -> Uuid {
-            self.robot_id
-        }
-        fn capabilities(&self) -> &Capabilities {
-            &self.caps
-        }
+        own_channel_port!();
         fn dispatch(
             &mut self,
             _task: &TaskSpec,
@@ -5869,14 +5877,6 @@ mod tests {
         ) -> Result<probe_fleet_interface::AdapterAck, probe_fleet_interface::AdapterError>
         {
             Ok(probe_fleet_interface::AdapterAck::Accepted)
-        }
-        fn subscribe_state(
-            &self,
-        ) -> std::sync::mpsc::Receiver<probe_fleet_interface::RobotStateUpdated> {
-            self.state_rx.lock().unwrap().take().expect("taken once")
-        }
-        fn subscribe_events(&self) -> std::sync::mpsc::Receiver<RobotTaskEvent> {
-            self.event_rx.lock().unwrap().take().expect("taken once")
         }
     }
 
@@ -6826,15 +6826,7 @@ mod tests {
     }
 
     impl FleetInterfacePort for PanickingPort {
-        fn adapter_id(&self) -> Uuid {
-            self.robot_id
-        }
-        fn robot_id(&self) -> Uuid {
-            self.robot_id
-        }
-        fn capabilities(&self) -> &Capabilities {
-            &self.caps
-        }
+        own_channel_port!();
         fn dispatch(
             &mut self,
             _task: &TaskSpec,
@@ -6852,14 +6844,6 @@ mod tests {
         fn advance(&mut self, _dt_ms: u64) {
             let first = !std::mem::replace(&mut self.advanced, true);
             assert!(first || !self.panic_on_poll, "the adapter failed mid-poll");
-        }
-        fn subscribe_state(
-            &self,
-        ) -> std::sync::mpsc::Receiver<probe_fleet_interface::RobotStateUpdated> {
-            self.state_rx.lock().unwrap().take().unwrap()
-        }
-        fn subscribe_events(&self) -> std::sync::mpsc::Receiver<RobotTaskEvent> {
-            self.event_rx.lock().unwrap().take().unwrap()
         }
     }
 
@@ -7092,15 +7076,7 @@ mod tests {
     }
 
     impl FleetInterfacePort for DeafPort {
-        fn adapter_id(&self) -> Uuid {
-            self.robot_id
-        }
-        fn robot_id(&self) -> Uuid {
-            self.robot_id
-        }
-        fn capabilities(&self) -> &Capabilities {
-            &self.caps
-        }
+        own_channel_port!();
         fn dispatch(
             &mut self,
             _task: &TaskSpec,
@@ -7122,14 +7098,6 @@ mod tests {
         {
             self.sent.lock().unwrap().push(format!("{interrupt:?}"));
             Ok(probe_fleet_interface::AdapterAck::Accepted)
-        }
-        fn subscribe_state(
-            &self,
-        ) -> std::sync::mpsc::Receiver<probe_fleet_interface::RobotStateUpdated> {
-            self.state_rx.lock().unwrap().take().expect("taken once")
-        }
-        fn subscribe_events(&self) -> std::sync::mpsc::Receiver<RobotTaskEvent> {
-            self.event_rx.lock().unwrap().take().expect("taken once")
         }
     }
 
@@ -7405,15 +7373,7 @@ mod tests {
     }
 
     impl FleetInterfacePort for AnnouncingPort {
-        fn adapter_id(&self) -> Uuid {
-            self.robot_id
-        }
-        fn robot_id(&self) -> Uuid {
-            self.robot_id
-        }
-        fn capabilities(&self) -> &Capabilities {
-            &self.caps
-        }
+        own_channel_port!();
         fn dispatch(
             &mut self,
             _task: &TaskSpec,
@@ -7427,14 +7387,6 @@ mod tests {
         ) -> Result<probe_fleet_interface::AdapterAck, probe_fleet_interface::AdapterError>
         {
             Ok(probe_fleet_interface::AdapterAck::Accepted)
-        }
-        fn subscribe_state(
-            &self,
-        ) -> std::sync::mpsc::Receiver<probe_fleet_interface::RobotStateUpdated> {
-            self.state_rx.lock().unwrap().take().expect("taken once")
-        }
-        fn subscribe_events(&self) -> std::sync::mpsc::Receiver<RobotTaskEvent> {
-            self.event_rx.lock().unwrap().take().expect("taken once")
         }
         fn subscribe_announce(
             &self,
@@ -7458,15 +7410,7 @@ mod tests {
     }
 
     impl FleetInterfacePort for CountingPort {
-        fn adapter_id(&self) -> Uuid {
-            self.inner.adapter_id()
-        }
-        fn robot_id(&self) -> Uuid {
-            self.inner.robot_id()
-        }
-        fn capabilities(&self) -> &Capabilities {
-            self.inner.capabilities()
-        }
+        inner_port!();
         fn dispatch(
             &mut self,
             task: &TaskSpec,
@@ -7480,14 +7424,6 @@ mod tests {
         ) -> Result<probe_fleet_interface::AdapterAck, probe_fleet_interface::AdapterError>
         {
             self.inner.interrupt(interrupt)
-        }
-        fn subscribe_state(
-            &self,
-        ) -> std::sync::mpsc::Receiver<probe_fleet_interface::RobotStateUpdated> {
-            self.inner.subscribe_state()
-        }
-        fn subscribe_events(&self) -> std::sync::mpsc::Receiver<RobotTaskEvent> {
-            self.inner.subscribe_events()
         }
         fn subscribe_counters(
             &self,
@@ -7553,15 +7489,7 @@ mod tests {
     }
 
     impl FleetInterfacePort for ChainPort {
-        fn adapter_id(&self) -> Uuid {
-            self.inner.adapter_id()
-        }
-        fn robot_id(&self) -> Uuid {
-            self.inner.robot_id()
-        }
-        fn capabilities(&self) -> &Capabilities {
-            self.inner.capabilities()
-        }
+        inner_port!();
         fn dispatch(
             &mut self,
             task: &TaskSpec,
@@ -7575,14 +7503,6 @@ mod tests {
         ) -> Result<probe_fleet_interface::AdapterAck, probe_fleet_interface::AdapterError>
         {
             self.inner.interrupt(interrupt)
-        }
-        fn subscribe_state(
-            &self,
-        ) -> std::sync::mpsc::Receiver<probe_fleet_interface::RobotStateUpdated> {
-            self.inner.subscribe_state()
-        }
-        fn subscribe_events(&self) -> std::sync::mpsc::Receiver<RobotTaskEvent> {
-            self.inner.subscribe_events()
         }
         fn subscribe_announce(
             &self,
@@ -7970,15 +7890,7 @@ mod tests {
     }
 
     impl FleetInterfacePort for SettingsPort {
-        fn adapter_id(&self) -> Uuid {
-            self.inner.adapter_id()
-        }
-        fn robot_id(&self) -> Uuid {
-            self.inner.robot_id()
-        }
-        fn capabilities(&self) -> &Capabilities {
-            self.inner.capabilities()
-        }
+        inner_port!();
         fn dispatch(
             &mut self,
             task: &TaskSpec,
@@ -7992,14 +7904,6 @@ mod tests {
         ) -> Result<probe_fleet_interface::AdapterAck, probe_fleet_interface::AdapterError>
         {
             self.inner.interrupt(interrupt)
-        }
-        fn subscribe_state(
-            &self,
-        ) -> std::sync::mpsc::Receiver<probe_fleet_interface::RobotStateUpdated> {
-            self.inner.subscribe_state()
-        }
-        fn subscribe_events(&self) -> std::sync::mpsc::Receiver<RobotTaskEvent> {
-            self.inner.subscribe_events()
         }
         fn subscribe_announce(
             &self,
