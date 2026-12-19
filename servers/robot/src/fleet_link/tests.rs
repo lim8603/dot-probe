@@ -637,7 +637,8 @@ fn every_mode_and_run_word_reaches_the_fleet_as_the_same_word() {
         let read = mode_from_pb(frame(&link, duty, &ActiveAlarms::NONE).mode);
         assert_eq!(read, want, "{mode}");
         assert_eq!(
-            read.unwrap_or(fleet::RobotModeState::Unknown).is_automatic(),
+            read.unwrap_or(fleet::RobotModeState::Unknown)
+                .is_automatic(),
             mode.is_automatic(),
             "the work verdict for {mode} changed on the way"
         );
