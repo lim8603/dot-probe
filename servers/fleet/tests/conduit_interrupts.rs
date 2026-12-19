@@ -1,10 +1,11 @@
 //! Fleet interrupts reach conduit robots (ADR-052, ADR-053).
 //!
-//! Conduit robots on the fleet's own MQTT broker, driven by the async runtime: the
-//! traffic gate's Pause reaches the robot it holds back, a cancelled mission's
-//! robot drops the task and is free for work again, one robot's emergency stop
-//! stops the others, a Pause the robot did not take is sent again, and a fleet
-//! that restarts while its robots drive takes their traffic back.
+//! Conduit robots on the fleet's own MQTT broker, driven by the async runtime: a
+//! cancelled mission's robot drops the task and is free for work again, one
+//! robot's emergency stop stops no other, an emergency stop does not wait for a
+//! robot slow to answer its dispatch, a release the robot does not hold is sent
+//! again, and a fleet that restarts while its robot drives leaves its task
+//! running.
 // Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]`
 // functions but not the fixture helpers they call, and a panic in setup *is*
 // this suite failing.
@@ -58,49 +59,30 @@ async fn drive_until(
     false
 }
 
-/// The robot the traffic gate holds back is the one paused; returns it and the
-/// one let through.
-fn held_and_through(rt: &FleetRuntime, a: Uuid, b: Uuid) -> (Uuid, Uuid) {
-    if snapshot(rt, a).paused {
-        (a, b)
-    } else {
-        (b, a)
-    }
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_held_conduit_robot_pauses_drops_its_cancelled_task_and_runs_on_past_another_robots_stop()
-{
+async fn a_cancelled_conduit_robots_task_is_dropped_and_another_robots_stop_stops_only_itself() {
     let (port, hub) = start_broker();
     let mut rt = line_runtime();
-    let (r1, r2) = (Uuid::new_v4(), Uuid::new_v4());
-    attach(&mut rt, &hub, port, r1, |r| r).await;
-    attach(&mut rt, &hub, port, r2, |r| r).await;
-    let (m1, t1) = to_b();
-    let (m2, _) = to_b();
-    let (m1_id, m2_id) = (m1.id().as_uuid(), m2.id().as_uuid());
-    rt.submit_mission(m1).unwrap();
-    rt.submit_mission(m2).unwrap();
+    let robot = Uuid::new_v4();
+    attach(&mut rt, &hub, port, robot, |r| r).await;
+    let (mission, task) = to_b();
+    let mission_id = mission.id().as_uuid();
+    rt.submit_mission(mission).unwrap();
 
-    // Both start at A and ask for ZM: one goes through, the other is held, and it
-    // is the robot that says it is paused.
-    let held = drive_until(&mut rt, 50, |rt| {
-        snapshot(rt, r1).paused || snapshot(rt, r2).paused
+    let started = drive_until(&mut rt, 50, |rt| {
+        snapshot(rt, robot).current_task == Some(task)
     })
     .await;
-    assert!(held, "the Pause never reached a conduit robot");
-    let (held, through) = held_and_through(&rt, r1, r2);
-    assert!(!snapshot(&rt, through).paused);
+    assert!(started, "the robot never took its task");
+    assert!(
+        !snapshot(&rt, robot).paused,
+        "a robot that drives by releases is stopped at the end of its release, not paused"
+    );
 
-    // Cancelling the held robot's mission: the robot drops the task, and the fleet
-    // lets go of it instead of keeping it bound forever.
-    let task = snapshot(&rt, held)
-        .current_task
-        .expect("the held robot is on a task");
-    rt.cancel_mission(if task == t1 { m1_id } else { m2_id })
-        .await
-        .unwrap();
-    let freed = drive_until(&mut rt, 50, |rt| snapshot(rt, held).is_available()).await;
+    // Cancelling the mission: the robot drops the task, and the fleet lets go of
+    // it instead of keeping it bound forever.
+    rt.cancel_mission(mission_id).await.unwrap();
+    let freed = drive_until(&mut rt, 50, |rt| snapshot(rt, robot).is_available()).await;
     assert!(
         freed,
         "the cancelled conduit robot was never free for work again"
@@ -127,13 +109,11 @@ async fn a_held_conduit_robot_pauses_drops_its_cancelled_task_and_runs_on_past_a
     .await;
     assert!(seen, "the pressed robot never read as stopped");
     drive_until(&mut rt, 10, |_| false).await;
-    for robot in [held, through] {
-        assert_ne!(
-            snapshot(&rt, robot).fault,
-            RobotFaultState::EmergencyStop,
-            "one robot's emergency stop stopped another"
-        );
-    }
+    assert_ne!(
+        snapshot(&rt, robot).fault,
+        RobotFaultState::EmergencyStop,
+        "one robot's emergency stop stopped another"
+    );
     assert!(!rt.estop_latch().state().engaged);
 
     rt.shutdown().await;
@@ -174,57 +154,59 @@ async fn an_emergency_stop_does_not_wait_for_a_robot_slow_to_answer_its_dispatch
     rt.shutdown().await;
 }
 
-/// A Pause the robot refuses is not taken for done: the fleet sends it again
-/// until the robot takes it.
+/// A release the robot does not hold is not taken for done: the fleet sends it
+/// again while the robot's state frames say it holds less (ADR-103).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_refused_pause_is_sent_again() {
+async fn a_release_the_robot_does_not_hold_is_sent_again() {
     let (port, hub) = start_broker();
     let mut rt = line_runtime();
-    let (r1, r2) = (Uuid::new_v4(), Uuid::new_v4());
-    let mut counters = Vec::new();
-    for id in [r1, r2] {
-        attach(&mut rt, &hub, port, id, |r| {
-            let r = r.refusing_interrupts("held by an operator");
-            counters.push(r.interrupt_counter());
-            r
-        })
-        .await;
-    }
-    rt.submit_mission(to_b().0).unwrap();
+    let robot = Uuid::new_v4();
+    let mut counter = None;
+    attach(&mut rt, &hub, port, robot, |r| {
+        let r = r.refusing_interrupts("held by an operator");
+        counter = Some(r.interrupt_counter());
+        r
+    })
+    .await;
+    let counter = counter.unwrap();
     rt.submit_mission(to_b().0).unwrap();
 
-    let total =
-        |c: &[tokio::sync::watch::Receiver<u32>]| c.iter().map(|r| *r.borrow()).sum::<u32>();
-    let resent = drive_until(&mut rt, 50, |_| total(&counters) >= 3).await;
+    let resent = drive_until(&mut rt, 100, |_| *counter.borrow() >= 3).await;
     assert!(
         resent,
-        "a refused Pause went out {} time(s)",
-        total(&counters)
+        "a refused release went out {} time(s)",
+        *counter.borrow()
     );
 
     rt.shutdown().await;
 }
 
-/// A fleet that restarts while its robots drive takes their traffic back: a
-/// robot sent the same way afterwards is not let into a zone a restored robot
-/// is driving into, and the robot the old fleet held stays held.
+/// A conduit robot says back the release it holds, as a robot does, so the fleet
+/// does not send it again for as long as the task runs; a fleet that restarts
+/// meanwhile leaves the task running.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn robots_driving_through_a_fleet_restart_are_not_let_into_one_zone() {
+async fn a_conduit_robot_saying_its_release_back_is_not_sent_it_again_through_a_restart() {
     let (port, hub) = start_broker();
     let mut before = line_runtime();
-    let (r1, r2) = (Uuid::new_v4(), Uuid::new_v4());
-    attach(&mut before, &hub, port, r1, |r| r).await;
-    attach(&mut before, &hub, port, r2, |r| r).await;
-    before.submit_mission(to_b().0).unwrap();
-    before.submit_mission(to_b().0).unwrap();
-    let contested = drive_until(&mut before, 50, |rt| {
-        snapshot(rt, r1).paused || snapshot(rt, r2).paused
+    let robot = Uuid::new_v4();
+    let mut counter = None;
+    attach(&mut before, &hub, port, robot, |r| {
+        counter = Some(r.interrupt_counter());
+        r
     })
     .await;
-    assert!(contested, "the two robots never contested ZM");
+    let counter = counter.unwrap();
+    before.submit_mission(to_b().0).unwrap();
+    let released = drive_until(&mut before, 50, |_| *counter.borrow() >= 1).await;
+    assert!(released, "the robot was never let drive on");
+    // Past the pace the fleet sends a release again at, were the robot to say it
+    // holds less.
+    drive_until(&mut before, 50, |_| false).await;
+    assert_eq!(*counter.borrow(), 1, "the release was sent again");
+    assert!(!snapshot(&before, robot).paused);
+    assert_eq!(before.active_alarms().count(), 0);
 
-    // The fleet goes down; the robots keep their tasks and their Pause. The new
-    // one gets back the work in progress, not the traffic state.
+    // The fleet goes down; the robot keeps its task.
     let restored = FleetPersistSnapshot {
         missions: before.missions().to_vec(),
         ..FleetPersistSnapshot::default()
@@ -234,31 +216,20 @@ async fn robots_driving_through_a_fleet_restart_are_not_let_into_one_zone() {
     after.restore(restored);
     let mut caps = Capabilities::new();
     caps.add(capability::NAVIGATION);
-    for id in [r1, r2] {
-        let adapter = hub.adapter(id, caps.clone()).unwrap();
-        after.register_robot(RobotSession::new(Box::new(adapter)));
-    }
+    let adapter = hub.adapter(robot, caps).unwrap();
+    after.register_robot(RobotSession::new(Box::new(adapter)));
 
-    // A third robot sent the same way asks for ZM too.
-    let r3 = Uuid::new_v4();
-    attach(&mut after, &hub, port, r3, |r| r).await;
-    after.submit_mission(to_b().0).unwrap();
-    let sent = drive_until(&mut after, 50, |rt| snapshot(rt, r3).current_task.is_some()).await;
-    assert!(sent, "the third robot was never sent");
-    drive_until(&mut after, 10, |_| false).await;
-
-    let driving: Vec<Uuid> = [r1, r2, r3]
-        .into_iter()
-        .filter(|r| {
-            let s = snapshot(&after, *r);
-            s.current_task.is_some() && !s.paused
-        })
-        .collect();
-    assert_eq!(
-        driving.len(),
-        1,
-        "robots let into ZM after the restart: {driving:?}"
+    drive_until(&mut after, 40, |_| false).await;
+    let after_state = snapshot(&after, robot);
+    assert!(
+        after_state.current_task.is_some(),
+        "the restored fleet dropped the task"
     );
+    assert!(
+        !after_state.paused,
+        "the restored fleet held a robot it was let drive"
+    );
+    assert_eq!(after.active_alarms().count(), 0);
 
     after.shutdown().await;
 }

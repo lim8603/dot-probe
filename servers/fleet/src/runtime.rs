@@ -7535,7 +7535,7 @@ mod tests {
                 robot_id: robot,
                 boot_id: announced_boot.to_owned(),
                 software_version: "1.0.0".to_owned(),
-                contract_version: 2,
+                contract_version: probe_fleet_interface::CONTRACT_VERSION,
                 model: "m".to_owned(),
                 capabilities: vec![capability::NAVIGATION.to_owned()],
                 announced_at_ms: 0,

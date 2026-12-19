@@ -1097,7 +1097,7 @@ mod tests {
             robot_id: snap.robot_id,
             boot_id: "boot-1".into(),
             software_version: String::new(),
-            contract_version: 2,
+            contract_version: probe_fleet_interface::CONTRACT_VERSION,
             model: String::new(),
             capabilities: Vec::new(),
             announced_at_ms: 0,

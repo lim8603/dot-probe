@@ -1236,6 +1236,14 @@ struct Live {
     drive_left_ms: Option<u64>,
     /// The attempt of the dispatch the robot is on, given back when it ends it.
     attempt: u32,
+    /// How far the executing task's route is released: the window it was
+    /// dispatched with, grown by each release taken; `None` for a task
+    /// dispatched whole. The stand-in drives no route, so it only holds the
+    /// number and says it back, as a robot does, or the fleet would send the
+    /// latest release again for as long as the task runs.
+    released: Option<u32>,
+    /// The flow cap the fleet last set for the executing task.
+    speed_cap: Option<pb::SpeedCapHeld>,
     /// This boot.
     boot_id: String,
     /// The boot of the last handover the robot took.
@@ -1281,18 +1289,56 @@ impl Live {
                 self.paused = false;
                 Ok(None)
             }
-            // This stand-in robot drives no route, so it holds no release to grow
-            // and no cap to drive by.
-            Ok(pb::InterruptKind::Release) => Err("release not taken by this robot".to_owned()),
-            Ok(pb::InterruptKind::SpeedCap) => Err("speed cap not taken by this robot".to_owned()),
+            Ok(pb::InterruptKind::Release) => self.take_release(req).map(|()| None),
+            Ok(pb::InterruptKind::SpeedCap) => self.take_speed_cap(req).map(|()| None),
             Ok(pb::InterruptKind::Unspecified) | Err(_) => Err("unknown interrupt kind".to_owned()),
         }
+    }
+
+    /// Whether `req` is for the task and try the robot is on.
+    fn is_for_this_try(&self, req: &pb::InterruptRequest) -> bool {
+        !req.task_id.is_empty()
+            && self.frontier.executing_task == req.task_id
+            && req.attempt == self.attempt
+    }
+
+    /// Takes a release of more of the route; one no further than held is taken
+    /// and changes nothing, as a repeat is. A route dispatched whole has nothing
+    /// left to release.
+    fn take_release(&mut self, req: &pb::InterruptRequest) -> Result<(), String> {
+        if !self.is_for_this_try(req) {
+            return Err("release: not for the task and try the robot is on".to_owned());
+        }
+        if let Some(held) = &mut self.released {
+            *held = (*held).max(req.released_until);
+        }
+        Ok(())
+    }
+
+    /// Takes a flow cap. The stand-in drives no route, so it only holds the cap
+    /// and says it back; one numbered no higher than the cap held is dropped.
+    fn take_speed_cap(&mut self, req: &pb::InterruptRequest) -> Result<(), String> {
+        if !self.is_for_this_try(req) {
+            return Err("speed cap: not for the task and try the robot is on".to_owned());
+        }
+        if self
+            .speed_cap
+            .is_none_or(|held| req.revision > held.revision)
+        {
+            self.speed_cap = Some(pb::SpeedCapHeld {
+                revision: req.revision,
+                speed_mmps: req.speed_cap_mmps,
+            });
+        }
+        Ok(())
     }
 
     /// Leaves the task and its mission, back to idle, and names the task ended.
     fn abandon(&mut self, error: &str) -> pb::TaskFailed {
         self.work = None;
         self.drive_left_ms = None;
+        self.released = None;
+        self.speed_cap = None;
         pb::TaskFailed {
             task_id: std::mem::take(&mut self.frontier).executing_task,
             error: error.to_owned(),
@@ -1327,6 +1373,8 @@ impl Live {
                 .clone()
                 .map(|l| pb::LayoutSlot { layout: Some(l) }),
             system_reset_refusals: std::mem::take(&mut self.system_reset_refusals),
+            released_until: self.released,
+            speed_cap: self.speed_cap,
             ..Default::default()
         }
     }
@@ -1351,10 +1399,13 @@ impl Live {
     }
 
     /// Takes up an accepted task: its handshake when it carries one, else its
-    /// drive when the robot carries tasks out.
-    fn take_up(&mut self, work: Option<PortWork>) {
+    /// drive when the robot carries tasks out, and the release it was dispatched
+    /// with.
+    fn take_up(&mut self, work: Option<PortWork>, released: Option<u32>) {
         self.drive_left_ms = if work.is_none() { self.drive_ms } else { None };
         self.work = work;
+        self.released = released;
+        self.speed_cap = None;
     }
 
     /// Runs a cycle of the executing task's handshake or drive. Returns `None`
@@ -1396,6 +1447,8 @@ impl Live {
     fn complete(&mut self) -> Ended {
         let done = std::mem::take(&mut self.frontier.executing_task);
         self.frontier.completed_tasks.push(done);
+        self.released = None;
+        self.speed_cap = None;
         Ended::Completed
     }
 }
@@ -2074,6 +2127,7 @@ impl Reactor {
                 })
         };
         let attempt = req.attempt;
+        let released = req.released_until;
         // A protocol the executor cannot run is refused here, at the contact node,
         // before anything has moved.
         let mut work = None;
@@ -2125,7 +2179,7 @@ impl Reactor {
                 let mut live = self.live();
                 live.frontier.advance(task_id, mission_id);
                 live.attempt = attempt;
-                live.take_up(work);
+                live.take_up(work, released);
             }
             self.announce().await;
         }
@@ -4301,6 +4355,70 @@ mod interrupt_tracer {
             assert!(live.interrupt(&req).is_err(), "kind {kind}");
         }
         assert!(!live.paused);
+    }
+
+    /// The stand-in drives no route, so it holds the window it was dispatched
+    /// with and the cap it was set, and says them back: a release only grows it,
+    /// a cap goes only by a higher number, one for another task or try is
+    /// refused, and both end with the task.
+    #[test]
+    fn a_release_and_a_speed_cap_are_held_and_said_back_until_the_task_ends() {
+        let task = Uuid::new_v4().to_string();
+        let mut live = Live::default();
+        live.frontier
+            .advance(task.clone(), Uuid::new_v4().to_string());
+        live.attempt = 1;
+        live.take_up(None, Some(0));
+        let robot = Uuid::new_v4();
+        let said = |live: &mut Live| {
+            let report = live.report(robot, (0.0, 0.0, 0.0));
+            (report.released_until, report.speed_cap)
+        };
+        let release = |revision, released_until| pb::InterruptRequest {
+            kind: pb::InterruptKind::Release.into(),
+            task_id: task.clone(),
+            attempt: 1,
+            revision,
+            released_until,
+            ..Default::default()
+        };
+        let cap = |revision, speed_cap_mmps| pb::InterruptRequest {
+            kind: pb::InterruptKind::SpeedCap.into(),
+            task_id: task.clone(),
+            attempt: 1,
+            revision,
+            speed_cap_mmps,
+            ..Default::default()
+        };
+
+        assert_eq!(said(&mut live), (Some(0), None), "as dispatched");
+        assert!(live.interrupt(&release(1, 2)).is_ok());
+        assert_eq!(said(&mut live).0, Some(2));
+        assert!(live.interrupt(&release(2, 1)).is_ok());
+        assert_eq!(said(&mut live).0, Some(2), "never taken back");
+
+        assert!(live.interrupt(&cap(1, Some(600))).is_ok());
+        let held = |revision, speed_mmps| {
+            Some(pb::SpeedCapHeld {
+                revision,
+                speed_mmps,
+            })
+        };
+        assert_eq!(said(&mut live).1, held(1, Some(600)));
+        assert!(live.interrupt(&cap(1, Some(300))).is_ok());
+        assert_eq!(said(&mut live).1, held(1, Some(600)), "a number not above");
+        assert!(live.interrupt(&cap(2, None)).is_ok());
+        assert_eq!(said(&mut live).1, held(2, None), "lifted, and said so");
+
+        let mut other_try = release(3, 3);
+        other_try.attempt = 2;
+        assert!(live.interrupt(&other_try).is_err());
+        let mut other_task = cap(3, None);
+        other_task.task_id = Uuid::new_v4().to_string();
+        assert!(live.interrupt(&other_task).is_err());
+
+        assert!(matches!(live.complete(), Ended::Completed));
+        assert_eq!(said(&mut live), (None, None), "ends with the task");
     }
 }
 

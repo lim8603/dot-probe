@@ -1,18 +1,30 @@
 use super::super::tests::{announcing, door_world, input};
-use super::super::{DOORS_CONTRACT, Reach, Uuid};
+use super::super::{CONTRACT_VERSION, Reach, Uuid};
 use super::*;
 use probe_fleet_interface::capability;
 
-/// A robot reads the doors on its route from contract 3 on; one that
-/// speaks an older contract, or has not announced itself, reads none.
+/// A robot reads the doors on its route when it speaks the contract; one that
+/// speaks another, or has not announced itself, reads none.
 #[test]
-fn a_robot_passes_doors_from_the_contract_that_reads_them() {
+fn a_robot_passes_doors_when_it_speaks_the_contract() {
     let mut robot = input(Uuid::new_v4(), 0.0, 0.0, true);
     robot.capabilities.add(capability::PIO_RF);
     assert!(Reach::of(&robot).door_pios.is_empty(), "not announced");
     let mut robot = announcing(robot, "b1");
-    assert!(Reach::of(&robot).door_pios.is_empty(), "contract 2");
-    robot.handover.announce.as_mut().unwrap().contract_version = DOORS_CONTRACT;
+    robot.handover.announce.as_mut().unwrap().capabilities = vec![capability::PIO_RF.into()];
+    robot.handover.announce.as_mut().unwrap().contract_version = CONTRACT_VERSION - 1;
+    assert!(
+        Reach::of(&robot).door_pios.is_empty(),
+        "another contract, the module announced fitted"
+    );
+    robot.handover.announce.as_mut().unwrap().contract_version = CONTRACT_VERSION;
+    robot
+        .handover
+        .announce
+        .as_mut()
+        .unwrap()
+        .capabilities
+        .clear();
     assert!(
         Reach::of(&robot).door_pios.is_empty(),
         "the module on its roster, not announced fitted"

@@ -408,15 +408,14 @@ pub struct TaskSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub equipment: Option<EquipmentStep>,
     /// The doors on [`route`](Self::route), in the order the robot meets them.
-    /// Sent only to a robot that speaks
-    /// [`DOORS_CONTRACT`](crate::handover::DOORS_CONTRACT) or later. See ADR-102.
+    /// Sent only to a robot that speaks the contract
+    /// ([`CONTRACT_VERSION`](crate::handover::CONTRACT_VERSION)). See ADR-102.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub doors: Vec<DoorPass>,
     /// How far along [`route`](Self::route) the robot may drive at first: the
     /// index of the node it stops at until an [`Interrupt::Release`] lets it
-    /// on. `None` = the whole route, for a robot that speaks no
-    /// [`ROUTE_WINDOW_CONTRACT`](crate::handover::ROUTE_WINDOW_CONTRACT). See
-    /// ADR-103.
+    /// on. `None` = the whole route, for a robot that does not speak the contract
+    /// ([`CONTRACT_VERSION`](crate::handover::CONTRACT_VERSION)). See ADR-103.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub released_until: Option<u32>,
     /// Task-specific parameters.
@@ -451,8 +450,8 @@ pub struct TaskSpec {
     /// The robot stands off the route's one node, within
     /// [`REJOIN_REACH_M`](crate::handover::REJOIN_REACH_M) of it, and drives onto
     /// it from there without turning on the spot: the node is where it goes, not
-    /// where it starts. Sent only to a robot that announces
-    /// [`REJOIN_CONTRACT`](crate::handover::REJOIN_CONTRACT) or later. `false` =
+    /// where it starts. Sent only to a robot that speaks the contract
+    /// ([`CONTRACT_VERSION`](crate::handover::CONTRACT_VERSION)). `false` =
     /// the robot starts from the route's first node. See ADR-107.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub rejoin: bool,
@@ -636,8 +635,8 @@ pub enum Interrupt {
     /// another try of the task or one whose `revision` is not above the one it
     /// holds, and the fleet sends the latest again until the robot echoes it.
     /// mm/s in whole numbers so the enum keeps `Eq`. Sent only to a robot that
-    /// speaks [`SPEED_CAP_CONTRACT`](crate::handover::SPEED_CAP_CONTRACT). See
-    /// ADR-103.
+    /// speaks the contract ([`CONTRACT_VERSION`](crate::handover::CONTRACT_VERSION)).
+    /// See ADR-103.
     SpeedCap {
         task_id: Uuid,
         attempt: u32,

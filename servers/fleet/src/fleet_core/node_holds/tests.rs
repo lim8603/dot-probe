@@ -6,8 +6,8 @@ use super::super::tests::{
     with_drive_said, zone_band,
 };
 use super::super::{
-    DriveTimes, EvidenceGrade, FleetCore, GradeTimes, HOLD_RESEND_EVERY_MS, Interrupt, Lanes,
-    Overrides, ParkMove, RELEASE_LATENCY_MS, ROUTE_WINDOW_CONTRACT, RobotInput, RouteGraph,
+    CONTRACT_VERSION, DriveTimes, EvidenceGrade, FleetCore, GradeTimes, HOLD_RESEND_EVERY_MS,
+    Interrupt, Lanes, Overrides, ParkMove, RELEASE_LATENCY_MS, RobotInput, RouteGraph,
     RouteProgress, RouteRelease, SitePolicy, TaskBinding, TaskSpec, UNLIMITED_LINK_SPEED_MPS, Uuid,
     WaitKind, WorldContext, ZONE_BOX_SLACK_M, ZoneBox, ZoneTaxonomy, door_spans, node_constraint,
 };
@@ -397,7 +397,7 @@ fn each_tick_the_drive_shadow_reads_where_the_robots_are() {
             decel: Some(0.5),
             ..DriveNow::default()
         },
-        ..handed_over(input(robot, 6.0, 0.0, false), ROUTE_WINDOW_CONTRACT, &[])
+        ..handed_over(input(robot, 6.0, 0.0, false), CONTRACT_VERSION, &[])
     };
     let standing = RobotInput {
         footprint,
@@ -916,7 +916,7 @@ fn a_drive_back_over_a_door_node_is_released_by_the_pass_itself() {
         .announce
         .as_mut()
         .expect("announced")
-        .contract_version = ROUTE_WINDOW_CONTRACT;
+        .contract_version = CONTRACT_VERSION;
     robot.handover.announce.as_mut().unwrap().capabilities = vec![capability::PIO_RF.into()];
     let tick = core.begin_tick(&[robot]);
     let spec = &tick
@@ -951,7 +951,7 @@ fn a_drive_goes_out_released_short_of_the_partners_of_a_held_node() {
         let (mission, task) = nav_mission_to("N9");
         core.submit_mission(mission).unwrap();
         let mut robot = announcing(input(Uuid::new_v4(), 0.0, 0.0, true), "b1");
-        robot.handover.announce.as_mut().unwrap().contract_version = ROUTE_WINDOW_CONTRACT;
+        robot.handover.announce.as_mut().unwrap().contract_version = CONTRACT_VERSION;
         let mut idle = input(Uuid::new_v4(), 6.0, 0.0, false);
         robot.footprint = footprint;
         idle.footprint = footprint;

@@ -28,7 +28,7 @@ use super::super::{
     WorldContext, WorldParts, ZoneTaxonomy, congestion, node_constraint, restart_state,
 };
 use super::super::{
-    BTreeSet, ROUTE_WINDOW_CONTRACT, SW_UPDATE_FAILED_CODE, TaskState, UpdateOutcome, order_alarm,
+    BTreeSet, CONTRACT_VERSION, SW_UPDATE_FAILED_CODE, TaskState, UpdateOutcome, order_alarm,
 };
 use crate::mission::{Mission, MissionSpec};
 use crate::task::{Task, TaskDag};
@@ -3693,7 +3693,7 @@ fn a_robot_sent_to_charge_just_before_a_restart_is_let_drive_after_it() {
     let at = |x, available| {
         handed_over(
             charge_input(robot, x, 0.0, available, 0.2, vec![]),
-            ROUTE_WINDOW_CONTRACT,
+            CONTRACT_VERSION,
             &[],
         )
     };
@@ -3736,7 +3736,7 @@ fn a_robot_driving_by_releases_to_charge_has_its_release_taken_up_across_a_resta
     let at = |x, available| {
         handed_over(
             charge_input(robot, x, 0.0, available, 0.2, vec![]),
-            ROUTE_WINDOW_CONTRACT,
+            CONTRACT_VERSION,
             &[],
         )
     };
@@ -3777,7 +3777,7 @@ fn a_full_report_driving_to_charge_keeps_its_drive_across_a_restart() {
     let at = |x, available| {
         let mut input = handed_over(
             charge_input(robot, x, 0.0, available, 0.2, vec![]),
-            ROUTE_WINDOW_CONTRACT,
+            CONTRACT_VERSION,
             &[],
         );
         input.capabilities.add(capability::FULL_FIDELITY_STATE);

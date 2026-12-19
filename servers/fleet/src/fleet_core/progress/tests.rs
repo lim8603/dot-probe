@@ -4,8 +4,8 @@ use super::super::tests::{
     with_upstream,
 };
 use super::super::{
-    BTreeSet, CancelKind, FleetCore, Interrupt, OrderState, ParkMove, ProbeEvent,
-    REJOIN_AFTER_AUTO_MS, REJOIN_CONTRACT, STRANDED_ON_LINK_CODE, TaskId, TaskState, Uuid,
+    BTreeSet, CONTRACT_VERSION, CancelKind, FleetCore, Interrupt, OrderState, ParkMove, ProbeEvent,
+    REJOIN_AFTER_AUTO_MS, STRANDED_ON_LINK_CODE, TaskId, TaskState, Uuid,
 };
 use crate::mission::{Mission, MissionSpec};
 use crate::task::{Task, TaskDag};
@@ -527,7 +527,7 @@ fn a_route_ends_with_the_task_it_was_planned_for() {
 fn a_robot_off_a_node_within_reach_is_brought_back_onto_it() {
     let mut core = rejoin_core(None);
     let robot = Uuid::new_v4();
-    let at = facing_back(robot, (9.4, 0.0), REJOIN_CONTRACT);
+    let at = facing_back(robot, (9.4, 0.0), CONTRACT_VERSION);
     let first = tick(&mut core, std::slice::from_ref(&at));
     assert!(first.dispatches.is_empty(), "{first:?}");
     assert!(!alarm_on(&core, STRANDED_ON_LINK_CODE, robot));
@@ -562,7 +562,7 @@ fn a_robot_off_a_node_within_reach_is_brought_back_onto_it() {
     });
     assert!(core.rejoin_moves.is_empty());
     assert!(!core.routes.contains_key(&robot));
-    let on_b = facing_back(robot, (10.0, 0.0), REJOIN_CONTRACT);
+    let on_b = facing_back(robot, (10.0, 0.0), CONTRACT_VERSION);
     let after = tick(&mut core, std::slice::from_ref(&on_b));
     assert!(after.dispatches.is_empty(), "{after:?}");
     assert!(!alarm_on(&core, STRANDED_ON_LINK_CODE, robot));

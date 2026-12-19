@@ -4,8 +4,8 @@
 use super::congestion::STANDING_MPS;
 use super::{
     BTreeSet, ChargeStage, Cow, FleetCore, HOLD_RESEND_EVERY_MS, HashMap, HashSet, Held, Interrupt,
-    InterruptIntent, Lap, LinkShape, NodeHolds, NodeWait, Phase, ProbeEvent, ROUTE_WINDOW_CONTRACT,
-    ReleaseStep, RobotInput, RouteHead, RouteProgress, RouteRelease, Spot, TrafficContext,
+    InterruptIntent, Lap, LinkShape, NodeHolds, NodeWait, Phase, ProbeEvent, ReleaseStep,
+    RobotAnnounce, RobotInput, RouteHead, RouteProgress, RouteRelease, Spot, TrafficContext,
     TrafficDecision, TrafficTurn, UnheardWay, Uuid, WaitKind, WaitedFor, WorldContext,
     ZoneOccupancy, ZoneRequest, ZoneState, ZoneWait, distance, door_spans, first_shadowed,
     hold_let_on, robot_outline, whole_link,
@@ -1417,15 +1417,16 @@ pub(super) fn stands_still(input: &RobotInput) -> bool {
     input.drive.speed.abs() < STANDING_MPS
 }
 
-/// Whether `input`'s robot drives a route only as far as released
-/// ([`ROUTE_WINDOW_CONTRACT`]); one that has not announced itself is taken not
-/// to.
+/// Whether `input`'s robot speaks the contract: it drives a route only as far as
+/// released, takes a speed cap and reads the doors on its route. One that has
+/// not announced itself, or announced another version, is taken to do none of
+/// them.
 pub(super) fn drives_by_release(input: &RobotInput) -> bool {
     input
         .handover
         .announce
         .as_ref()
-        .is_some_and(|announce| announce.contract_version >= ROUTE_WINDOW_CONTRACT)
+        .is_some_and(RobotAnnounce::speaks_contract)
 }
 
 impl WaitKind {

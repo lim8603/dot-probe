@@ -1,7 +1,7 @@
 use chrono::FixedOffset;
 use probe_fleet_interface::equipment::{DoorPass, EquipmentStep, TransferDirection};
 use probe_fleet_interface::handover::BundleNotice;
-use probe_fleet_interface::handover::{AnnouncedLimits, SPEED_CAP_CONTRACT};
+use probe_fleet_interface::handover::{AnnouncedLimits, CONTRACT_VERSION};
 use probe_fleet_interface::{
     BUSY, CANCELLED, EMERGENCY_STOP, INITIALIZING, LAYOUT_MISMATCH, NO_HANDOVER, NOT_AUTOMATIC,
     PATH_FAILED, PATH_REFUSED,
@@ -402,7 +402,7 @@ fn the_announcement_names_this_boot_and_the_contract() {
     assert_eq!(announced.robot_id, ROBOT.to_string());
     assert_eq!(announced.boot_id, boot().id.to_string());
     assert_eq!(
-        announced.contract_version, SPEED_CAP_CONTRACT,
+        announced.contract_version, CONTRACT_VERSION,
         "it drives a route only as far as released, a rejoin, and the fleet's speed cap"
     );
     assert_eq!(announced.model, "virtual-amr");

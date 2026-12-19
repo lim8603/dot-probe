@@ -1,4 +1,4 @@
-use probe_fleet_interface::{LINK_CONTRACT, SPEED_CAP_CONTRACT, SpeedCapHeld};
+use probe_fleet_interface::{CONTRACT_VERSION, SpeedCapHeld};
 use probe_router_astar::AstarRouter;
 use probe_scheduler_greedy::GreedyScheduler;
 use probe_traffic_basic::BasicTrafficManager;
@@ -171,7 +171,7 @@ fn following_of(
             (7, 4),
             (14.0, 0.0),
             ahead_speed,
-            SPEED_CAP_CONTRACT,
+            CONTRACT_VERSION,
         ),
         driving(
             &mut core,
@@ -198,7 +198,7 @@ fn following_cap(ahead_speed: f64) -> u32 {
 /// that node go; the robot ahead, held by none, is not.
 #[test]
 fn a_robot_following_another_is_capped_to_reach_its_release_end_as_the_way_clears() {
-    let (mut core, [ahead, behind], inputs) = following(SPEED_CAP_CONTRACT, 0.5);
+    let (mut core, [ahead, behind], inputs) = following(CONTRACT_VERSION, 0.5);
     let d = core.begin_tick(&inputs);
     let wait = &core.node_waits[&behind];
     assert_eq!(
@@ -245,7 +245,7 @@ fn a_robot_held_short_of_a_node_another_crosses_is_capped() {
             (4, 2),
             (8.0, -2.0),
             1.0,
-            SPEED_CAP_CONTRACT,
+            CONTRACT_VERSION,
         ),
         driving(
             &mut core,
@@ -254,7 +254,7 @@ fn a_robot_held_short_of_a_node_another_crosses_is_capped() {
             (1, 1),
             (2.0, 0.0),
             1.0,
-            SPEED_CAP_CONTRACT,
+            CONTRACT_VERSION,
         ),
     ];
     let d = core.begin_tick(&inputs);
@@ -311,7 +311,7 @@ fn turning_at_crossing(
                 (3, next),
                 at,
                 speed,
-                SPEED_CAP_CONTRACT,
+                CONTRACT_VERSION,
             )
         },
         driving(
@@ -321,7 +321,7 @@ fn turning_at_crossing(
             (1, 1),
             (0.5, 0.0),
             1.0,
-            SPEED_CAP_CONTRACT,
+            CONTRACT_VERSION,
         ),
     ];
     (core, [turning, held], inputs)
@@ -395,7 +395,7 @@ fn a_robot_held_short_of_a_node_another_turns_in_place_on_is_capped() {
 }
 
 /// The crossing links of [`crossing`] with both robots speaking
-/// [`SPEED_CAP_CONTRACT`] and the site's speed cap on.
+/// [`CONTRACT_VERSION`] and the site's speed cap on.
 fn crossing_capped(b_y: f64) -> (FleetCore, [Uuid; 2], Vec<RobotInput>) {
     let (mut core, robots, mut inputs) = crossing(b_y, false);
     capping(&mut core, true);
@@ -405,7 +405,7 @@ fn crossing_capped(b_y: f64) -> (FleetCore, [Uuid; 2], Vec<RobotInput>) {
             .announce
             .as_mut()
             .expect("announced")
-            .contract_version = SPEED_CAP_CONTRACT;
+            .contract_version = CONTRACT_VERSION;
     }
     (core, robots, inputs)
 }
@@ -446,12 +446,12 @@ fn a_robot_held_short_of_a_link_another_passes_across_is_capped() {
 /// it does with no cap.
 #[test]
 fn a_robot_held_by_one_standing_or_silent_is_not_capped() {
-    let (mut core, [ahead, behind], inputs) = following(SPEED_CAP_CONTRACT, 0.0);
+    let (mut core, [ahead, behind], inputs) = following(CONTRACT_VERSION, 0.0);
     let d = core.begin_tick(&inputs);
     assert_eq!(core.node_waits[&behind].holders, [ahead]);
     assert!(!any_cap(&d), "{:?}", d.interrupts);
 
-    let (mut core, [ahead, behind], mut inputs) = following(SPEED_CAP_CONTRACT, 0.5);
+    let (mut core, [ahead, behind], mut inputs) = following(CONTRACT_VERSION, 0.5);
     inputs[0].silent = true;
     let d = core.begin_tick(&inputs);
     assert_eq!(core.node_waits[&behind].holders, [ahead]);
@@ -461,22 +461,20 @@ fn a_robot_held_by_one_standing_or_silent_is_not_capped() {
 /// A robot gone silent is sent no cap.
 #[test]
 fn a_silent_robot_is_sent_no_cap() {
-    let (mut core, [_, behind], mut inputs) = following(SPEED_CAP_CONTRACT, 0.5);
+    let (mut core, [_, behind], mut inputs) = following(CONTRACT_VERSION, 0.5);
     inputs[1].silent = true;
     let d = core.begin_tick(&inputs);
     assert!(caps(&d, behind).is_empty(), "{:?}", d.interrupts);
 }
 
-/// A robot that does not speak the speed cap contract is never sent a cap,
-/// and is let drive as one that does.
+/// A robot that does not speak the contract is never sent a cap.
 #[test]
-fn a_robot_of_an_older_contract_is_sent_no_cap() {
-    let (mut core, [_, behind], inputs) = following(LINK_CONTRACT, 0.5);
-    let older = core.begin_tick(&inputs);
-    assert!(!any_cap(&older), "{:?}", older.interrupts);
-    assert_eq!(core.releases[&behind].until, 2, "let drive all the same");
-    assert!(!takes_speed_cap(&inputs[1]));
-    assert!(takes_speed_cap(&inputs[0]));
+fn a_robot_of_another_contract_is_sent_no_cap() {
+    let (mut core, [_, _], inputs) = following(CONTRACT_VERSION - 1, 0.5);
+    let other = core.begin_tick(&inputs);
+    assert!(!any_cap(&other), "{:?}", other.interrupts);
+    assert!(!drives_by_release(&inputs[1]));
+    assert!(drives_by_release(&inputs[0]));
 }
 
 /// With the site's speed cap off, a tick sends what it sent before there was
@@ -489,8 +487,8 @@ fn with_the_speed_cap_off_a_tick_sends_what_it_did_without_one() {
         Uuid::new_v4(),
         Uuid::new_v4(),
     ];
-    let (mut on, _, inputs) = following_of(ids, SPEED_CAP_CONTRACT, 0.5);
-    let (mut off, _, _) = following_of(ids, SPEED_CAP_CONTRACT, 0.5);
+    let (mut on, _, inputs) = following_of(ids, CONTRACT_VERSION, 0.5);
+    let (mut off, _, _) = following_of(ids, CONTRACT_VERSION, 0.5);
     capping(&mut off, false);
     let with = on.begin_tick(&inputs);
     let without = off.begin_tick(&inputs);
@@ -525,7 +523,7 @@ fn two_robots_facing_each_other_are_not_capped() {
 /// more.
 #[test]
 fn a_cap_is_lifted_once_unneeded_for_two_seconds() {
-    let (mut core, [_, behind], mut inputs) = following(SPEED_CAP_CONTRACT, 0.5);
+    let (mut core, [_, behind], mut inputs) = following(CONTRACT_VERSION, 0.5);
     let d = core.begin_tick(&inputs);
     assert_eq!(caps(&d, behind), [(1, Some(following_cap(0.5)))]);
     inputs[1].speed_cap = Some(SpeedCapHeld {
@@ -562,7 +560,7 @@ fn a_cap_is_lifted_once_unneeded_for_two_seconds() {
 /// soonest; a change too small to matter not at all.
 #[test]
 fn a_cap_goes_down_at_once_and_up_once_a_second() {
-    let (mut core, [_, behind], mut inputs) = following(SPEED_CAP_CONTRACT, 0.5);
+    let (mut core, [_, behind], mut inputs) = following(CONTRACT_VERSION, 0.5);
     let d = core.begin_tick(&inputs);
     assert_eq!(caps(&d, behind), [(1, Some(following_cap(0.5)))]);
     let held = |inputs: &mut [RobotInput], revision, speed| {
@@ -600,7 +598,7 @@ fn a_cap_goes_down_at_once_and_up_once_a_second() {
 /// once it holds it, no more.
 #[test]
 fn a_cap_the_robot_did_not_get_is_sent_again() {
-    let (mut core, [_, behind], mut inputs) = following(SPEED_CAP_CONTRACT, 0.5);
+    let (mut core, [_, behind], mut inputs) = following(CONTRACT_VERSION, 0.5);
     let cap = following_cap(0.5);
     let d = core.begin_tick(&inputs);
     assert_eq!(caps(&d, behind), [(1, Some(cap))]);
@@ -641,12 +639,12 @@ fn a_restarted_fleet_numbers_on_from_the_cap_the_robot_holds() {
         revision: 4,
         speed_mmps: Some(900),
     });
-    let (mut core, [_, behind], mut inputs) = following(SPEED_CAP_CONTRACT, 0.5);
+    let (mut core, [_, behind], mut inputs) = following(CONTRACT_VERSION, 0.5);
     inputs[1].speed_cap = held;
     let d = core.begin_tick(&inputs);
     assert_eq!(caps(&d, behind), [(5, Some(following_cap(0.5)))]);
 
-    let (mut core, [_, behind], mut inputs) = following(SPEED_CAP_CONTRACT, 0.5);
+    let (mut core, [_, behind], mut inputs) = following(CONTRACT_VERSION, 0.5);
     capping(&mut core, false);
     inputs[1].speed_cap = held;
     for _ in 0..CAP_LIFT_AFTER_MS / DEFAULT_TICK_DT_MS {
@@ -659,7 +657,7 @@ fn a_restarted_fleet_numbers_on_from_the_cap_the_robot_holds() {
     // What a robot says it holds for another task is not taken up: the tick
     // reads the waits with no cap, then the cap step reads a robot that names
     // another task.
-    let (mut core, [_, behind], mut inputs) = following(SPEED_CAP_CONTRACT, 0.5);
+    let (mut core, [_, behind], mut inputs) = following(CONTRACT_VERSION, 0.5);
     capping(&mut core, false);
     core.begin_tick(&inputs);
     capping(&mut core, true);
@@ -683,7 +681,7 @@ fn a_restarted_fleet_numbers_on_from_the_cap_the_robot_holds() {
 /// numbering again with no cap.
 #[test]
 fn a_cap_goes_with_its_try() {
-    let (mut core, [_, behind], inputs) = following(SPEED_CAP_CONTRACT, 0.5);
+    let (mut core, [_, behind], inputs) = following(CONTRACT_VERSION, 0.5);
     core.begin_tick(&inputs);
     assert_eq!(core.speed_caps[&behind].revision, 1);
     core.releases.get_mut(&behind).expect("a release").attempt = 1;
@@ -717,7 +715,7 @@ const fn holding(revision: u32, speed_mmps: Option<u32>) -> SpeedCapHeld {
 /// and it is capped again.
 #[test]
 fn a_robot_that_does_not_say_it_holds_its_cap_is_alarmed_and_left_uncapped() {
-    let (mut core, [_, behind], mut inputs) = following(SPEED_CAP_CONTRACT, 0.5);
+    let (mut core, [_, behind], mut inputs) = following(CONTRACT_VERSION, 0.5);
     let cap = following_cap(0.5);
     let d = heard_tick(&mut core, &mut inputs);
     assert_eq!(caps(&d, behind), [(1, Some(cap))]);
@@ -759,7 +757,7 @@ fn a_robot_that_does_not_say_it_holds_its_cap_is_alarmed_and_left_uncapped() {
 /// it.
 #[test]
 fn a_robot_driving_over_the_cap_it_holds_is_alarmed_until_it_connects_anew() {
-    let (mut core, [_, behind], mut inputs) = following(SPEED_CAP_CONTRACT, 0.2);
+    let (mut core, [_, behind], mut inputs) = following(CONTRACT_VERSION, 0.2);
     let cap = following_cap(0.2);
     assert!(cap < 700, "well under the robot's 1 m/s: {cap}");
     heard_tick(&mut core, &mut inputs);
@@ -795,7 +793,7 @@ fn a_robot_driving_over_the_cap_it_holds_is_alarmed_until_it_connects_anew() {
 /// nor one the fleet does not hear while it has not said it holds its cap.
 #[test]
 fn a_robot_slowing_onto_its_cap_or_unheard_is_not_alarmed() {
-    let (mut core, [_, behind], mut inputs) = following(SPEED_CAP_CONTRACT, 0.2);
+    let (mut core, [_, behind], mut inputs) = following(CONTRACT_VERSION, 0.2);
     let cap = following_cap(0.2);
     heard_tick(&mut core, &mut inputs);
     inputs[1].speed_cap = Some(holding(1, Some(cap)));
@@ -809,7 +807,7 @@ fn a_robot_slowing_onto_its_cap_or_unheard_is_not_alarmed() {
         assert_eq!(unheeded(&core, behind), None);
     }
 
-    let (mut core, [_, behind], mut inputs) = following(SPEED_CAP_CONTRACT, 0.5);
+    let (mut core, [_, behind], mut inputs) = following(CONTRACT_VERSION, 0.5);
     heard_tick(&mut core, &mut inputs);
     let most = UNECHOED_AFTER_MS / DEFAULT_TICK_DT_MS;
     for silent in [false, true, false] {
@@ -828,7 +826,7 @@ fn a_robot_slowing_onto_its_cap_or_unheard_is_not_alarmed() {
 fn a_report_read_again_does_not_count_against_the_robot() {
     let quiet = 2 * REPORT_GAP_MS / DEFAULT_TICK_DT_MS;
     for echoes in [true, false] {
-        let (mut core, [_, behind], mut inputs) = following(SPEED_CAP_CONTRACT, 0.2);
+        let (mut core, [_, behind], mut inputs) = following(CONTRACT_VERSION, 0.2);
         heard_tick(&mut core, &mut inputs);
         if echoes {
             inputs[1].speed_cap = Some(holding(1, Some(following_cap(0.2))));
@@ -852,7 +850,7 @@ fn a_report_read_again_does_not_count_against_the_robot() {
 /// was quiet for the gap starts the counts again, however few ticks went by.
 #[test]
 fn a_gap_in_the_reports_is_measured_as_they_arrived() {
-    let (mut core, [_, behind], mut inputs) = following(SPEED_CAP_CONTRACT, 0.2);
+    let (mut core, [_, behind], mut inputs) = following(CONTRACT_VERSION, 0.2);
     let mut arrived = 0;
     let mut report = |core: &mut FleetCore, inputs: &mut [RobotInput], after: u64| {
         arrived += after;
@@ -882,7 +880,7 @@ fn a_gap_in_the_reports_is_measured_as_they_arrived() {
 #[test]
 fn a_robot_slowing_under_its_jerk_limit_is_not_alarmed() {
     const JERK: f64 = 0.2;
-    let (mut core, [_, behind], mut inputs) = following(SPEED_CAP_CONTRACT, 0.2);
+    let (mut core, [_, behind], mut inputs) = following(CONTRACT_VERSION, 0.2);
     let onto = f64::from(following_cap(0.2)) / 1_000.0;
     inputs[1].drive.decel = Some(0.8);
     inputs[1].drive.jerk = Some(JERK);
@@ -954,7 +952,7 @@ fn speed_caps_of_300_robots_in_lines() {
                 (1, 1),
                 (x, y),
                 0.5,
-                SPEED_CAP_CONTRACT,
+                CONTRACT_VERSION,
             ));
         }
     }

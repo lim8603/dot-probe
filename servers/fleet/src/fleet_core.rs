@@ -23,14 +23,15 @@ use probe_charger::{ChargeCommand, ChargerId, ChargerPort};
 use probe_clock::{DeterminismLevel, SimClock};
 use probe_event::types::{EventEnvelope, SimTime};
 use probe_event::{EventLog, ProbeEvent};
+#[cfg(test)]
+use probe_fleet_interface::CONTRACT_VERSION;
 use probe_fleet_interface::equipment::{HandshakeCause, HandshakeFailure};
 use probe_fleet_interface::{
     AlarmCategory as WireAlarmCategory, AlarmGrade as WireAlarmGrade,
-    AlarmRecovery as WireAlarmRecovery, Capabilities, CapabilityId, ContactOffset, DOORS_CONTRACT,
-    DoorPass, EquipmentStep, Interrupt, Kinematics, LoadAboard, REJOIN_CONTRACT,
-    REJOIN_MAX_OFF_AXIS_RAD, REJOIN_REACH_M, ROUTE_WINDOW_CONTRACT, ReclaimAction, ReclaimVerdict,
-    ReportedAlarm, RobotFaultState, RobotRunState, RobotTaskEvent, TaskBinding, TaskSpec,
-    TransferDirection, capability,
+    AlarmRecovery as WireAlarmRecovery, Capabilities, CapabilityId, ContactOffset, DoorPass,
+    EquipmentStep, Interrupt, Kinematics, LoadAboard, REJOIN_MAX_OFF_AXIS_RAD, REJOIN_REACH_M,
+    ReclaimAction, ReclaimVerdict, ReportedAlarm, RobotAnnounce, RobotFaultState, RobotRunState,
+    RobotTaskEvent, TaskBinding, TaskSpec, TransferDirection, capability,
 };
 use probe_host_interface::{
     HostEndReason, HostEquipmentFailure, HostInterfacePort, HostOrder, HostOrderState,

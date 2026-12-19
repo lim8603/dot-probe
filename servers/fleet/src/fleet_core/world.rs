@@ -2,15 +2,14 @@
 //! off, places, docks and wait nodes.
 
 use super::{
-    Arc, BTreeSet, Bound, BundleRef, Busy, Closed, ContactOffset, Cow, DOORS_CONTRACT, Departure,
-    Dock, DoorSpan, DriveGrade, DriveTimes, Equipment, EquipmentStep, Exit, GradeTimes, HashMap,
-    HashSet, KeepOut, Kinematics, Lanes, LayoutBundle, LegTimes, LinkBy, MissingProtocol,
-    NODE_AT_SLACK_M, ON_LINK_HEADING_TOLERANCE_RAD, ON_LINK_M, OverrideKind, Overrides, PathResult,
-    PinnedProtocol, Place, PlanRequest, Port, PortMap, ProtocolExecutor, Reach, RobotInput,
-    RouteCosts, RouteGraph, RouteNode, Spot, TargetNaming, TaskBinding, TransferDirection,
-    TravelTime, UNLIMITED_LINK_SPEED_MPS, Unworkable, Uuid, WaitTier, WorldContext, WorldDesign,
-    WorldError, Zone, ZoneBox, ZoneTaxonomy, capability, congestion, links_by_near,
-    node_constraint,
+    Arc, BTreeSet, Bound, BundleRef, Busy, Closed, ContactOffset, Cow, Departure, Dock, DoorSpan,
+    DriveGrade, DriveTimes, Equipment, EquipmentStep, Exit, GradeTimes, HashMap, HashSet, KeepOut,
+    Kinematics, Lanes, LayoutBundle, LegTimes, LinkBy, MissingProtocol, NODE_AT_SLACK_M,
+    ON_LINK_HEADING_TOLERANCE_RAD, ON_LINK_M, OverrideKind, Overrides, PathResult, PinnedProtocol,
+    Place, PlanRequest, Port, PortMap, ProtocolExecutor, Reach, RobotInput, RouteCosts, RouteGraph,
+    RouteNode, Spot, TargetNaming, TaskBinding, TransferDirection, TravelTime,
+    UNLIMITED_LINK_SPEED_MPS, Unworkable, Uuid, WaitTier, WorldContext, WorldDesign, WorldError,
+    Zone, ZoneBox, ZoneTaxonomy, capability, congestion, links_by_near, node_constraint,
 };
 /// How far off a node's centre a robot at the node still stands where node
 /// holds read it, in metres. One that stops at the centre, to turn on the spot
@@ -1590,14 +1589,14 @@ impl Reach {
     }
 
     /// What `input`'s robot may take. A robot passes a door when it reads the
-    /// doors on its route ([`DOORS_CONTRACT`]) and carries the PIO module the
+    /// doors on its route (it speaks the contract) and carries the PIO module the
     /// door's protocol speaks over: on its roster and announced fitted at its
     /// boot, as for any work (see ADR-088). One that has not announced itself
     /// is taken to read none.
     #[must_use]
     pub fn of(input: &RobotInput) -> Self {
         let door_pios = match input.handover.announce.as_ref() {
-            Some(announce) if announce.contract_version >= DOORS_CONTRACT => {
+            Some(announce) if announce.speaks_contract() => {
                 [capability::PIO_RF, capability::PIO_IR]
                     .into_iter()
                     .filter(|pio| {

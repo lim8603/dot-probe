@@ -283,9 +283,9 @@ impl Bot {
     /// The contract it speaks: one that takes a speed cap where it rolls.
     const fn contract(&self) -> u32 {
         if self.rolling.is_some() {
-            probe_fleet_interface::SPEED_CAP_CONTRACT
+            probe_fleet_interface::CONTRACT_VERSION
         } else {
-            ROUTE_WINDOW_CONTRACT
+            CONTRACT_VERSION
         }
     }
 
@@ -1798,7 +1798,7 @@ fn a_wait_node_driven_past_is_no_robot_s_way_ahead() {
             );
             let mut report = handed_over(
                 input(*robot, place.0, place.1, false),
-                ROUTE_WINDOW_CONTRACT,
+                CONTRACT_VERSION,
                 &[],
             );
             if says || *robot != b {
@@ -2200,13 +2200,13 @@ fn aside_through_the_waiter() {
         );
         let mut waiting = handed_over(
             input(held, on_the_way.0, on_the_way.1, false),
-            ROUTE_WINDOW_CONTRACT,
+            CONTRACT_VERSION,
             &[],
         );
         waiting.route_next = Some(1);
         let inputs = [
             waiting,
-            handed_over(input(idle, STEP, 0.0, true), ROUTE_WINDOW_CONTRACT, &[]),
+            handed_over(input(idle, STEP, 0.0, true), CONTRACT_VERSION, &[]),
         ];
         core.push_idle_blockers(&inputs, &HashSet::new());
         let Some(aside) = core.wait_moves.get(&idle).cloned() else {
@@ -2330,7 +2330,7 @@ fn a_robot_driving_to_the_end_of_its_release_is_sent_round_once_it_stands_there(
         },
     );
     let at = |x: f64| {
-        let mut robot = handed_over(input(round, x, 0.0, false), ROUTE_WINDOW_CONTRACT, &[]);
+        let mut robot = handed_over(input(round, x, 0.0, false), CONTRACT_VERSION, &[]);
         robot.route_next = Some(1);
         robot.released_until = Some(1);
         robot
@@ -2445,7 +2445,7 @@ fn back_out_of_a_dock() {
         ("at the contact node", (0.0, STEP), 2),
         ("on its way back out", (0.0, STEP / 2.0), 2),
     ] {
-        let mut robot = handed_over(input(docked, x, y, false), ROUTE_WINDOW_CONTRACT, &[]);
+        let mut robot = handed_over(input(docked, x, y, false), CONTRACT_VERSION, &[]);
         robot.route_next = Some(next);
         robot.reported_executing = Some(task);
         let progress: HashMap<Uuid, RouteProgress> = core
@@ -2587,7 +2587,7 @@ fn a_charge_at_its_target_ends_once_the_entry_node_is_free() {
     );
     let mut by = handed_over(
         input(passing, -STEP / 2.0, 0.0, false),
-        ROUTE_WINDOW_CONTRACT,
+        CONTRACT_VERSION,
         &[],
     );
     by.route_next = Some(1);

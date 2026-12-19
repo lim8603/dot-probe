@@ -15,11 +15,11 @@ use super::super::tests::{
 };
 use super::super::{
     AlarmGrade, AlarmRecovery, Arc, BTreeSet, CAPABILITY_MISSING_CODE, CHARGE_SOC_JUMP_CODE,
-    CONTRACT_UNSUPPORTED_CODE, DEFAULT_DRIVE_STALL_TIMEOUT_MS, DEFAULT_TICK_DT_MS, FleetCore,
-    FleetPersistSnapshot, GiveWay, HashMap, HostOrder, HostOrderState, Interrupt, LOST,
-    MissionState, NodeWait, ORDER_BEHIND_IDLE_CODE, OrderIntent, OrderSource, OrderState,
-    Overrides, PAYLOAD_MISMATCH_CODE, ParkMove, Phase, ProbeEvent, ProcessOutcome,
-    ProtocolExecutor, ROBOT_PIO_MISSING_CODE, ROUTE_UNAVAILABLE_CODE, ROUTE_WINDOW_CONTRACT,
+    CONTRACT_UNSUPPORTED_CODE, CONTRACT_VERSION, DEFAULT_DRIVE_STALL_TIMEOUT_MS,
+    DEFAULT_TICK_DT_MS, FleetCore, FleetPersistSnapshot, GiveWay, HashMap, HostOrder,
+    HostOrderState, Interrupt, LOST, MissionState, NodeWait, ORDER_BEHIND_IDLE_CODE, OrderIntent,
+    OrderSource, OrderState, Overrides, PAYLOAD_MISMATCH_CODE, ParkMove, Phase, ProbeEvent,
+    ProcessOutcome, ProtocolExecutor, ROBOT_PIO_MISSING_CODE, ROUTE_UNAVAILABLE_CODE,
     ReclaimAction, ReclaimOutcome, ReclaimVerdict, RejectionReason, RobotInput, RouteGraph,
     RouteProgress, TaskBinding, TickTimes, TrafficTurn, UnstartedOnStop, Uuid, WaitKind,
     WorldContext, WorldParts, node_constraint, order_alarm, stands_in,
@@ -1338,7 +1338,7 @@ fn a_payload_the_fleet_does_not_know_holds_the_robot_back() {
     use probe_host_interface::HostStepKind::{Drop, Pick};
     let mut core = core_with_world();
     let robot = Uuid::new_v4();
-    let at = || handed_over(sensing(robot, 0.0, Some(true)), 2, &[]);
+    let at = || handed_over(sensing(robot, 0.0, Some(true)), CONTRACT_VERSION, &[]);
     steps_order(&mut core, "MES-PICK", vec![(Pick, "M")]);
     let decision = core.begin_tick(&[at()]);
     core.finish_tick();
@@ -1726,11 +1726,7 @@ fn a_lost_resume_to_a_robot_driving_by_releases_is_sent_again() {
     core.find_task_mut(task)
         .unwrap()
         .record_route(route.clone());
-    let mut found = handed_over(
-        driving(robot, x_of(&route[0]), task),
-        ROUTE_WINDOW_CONTRACT,
-        &[],
-    );
+    let mut found = handed_over(driving(robot, x_of(&route[0]), task), CONTRACT_VERSION, &[]);
     found.paused = true;
     found.route_next = Some(1);
     found.released_until = Some(0);
@@ -2638,7 +2634,7 @@ fn a_robot_on_an_unsupported_contract_is_given_no_work() {
     let robots = [
         handed_over(
             input(newer, 0.0, 0.0, true),
-            probe_fleet_interface::ACCEPTED_CONTRACTS.end() + 1,
+            probe_fleet_interface::CONTRACT_VERSION + 1,
             &[],
         ),
         handed_over(input(current, 5.0, 0.0, true), CONTRACT_VERSION, &[]),
@@ -2658,7 +2654,7 @@ fn a_robot_on_an_unsupported_contract_is_given_no_work() {
     assert_eq!(alarm.grade, AlarmGrade::Warning);
     assert_eq!(
         alarm.params["contract"],
-        (probe_fleet_interface::ACCEPTED_CONTRACTS.end() + 1).to_string()
+        (probe_fleet_interface::CONTRACT_VERSION + 1).to_string()
     );
     assert!(standing(&core, CONTRACT_UNSUPPORTED_CODE, current).is_none());
 

@@ -63,8 +63,8 @@ use probe_fleet_interface::equipment::{
     DoorFailure, DoorLeftOpen, DoorPass, EquipmentStep, HandshakeFailure, TransferDirection,
 };
 use probe_fleet_interface::handover::{
-    AnnouncedLimits, BundleNotice, DeviationLimits, ReclaimAction, RobotAnnounce, RobotSettings,
-    SPEED_CAP_CONTRACT, SyncOrder, SyncScope,
+    AnnouncedLimits, BundleNotice, CONTRACT_VERSION, DeviationLimits, ReclaimAction, RobotAnnounce,
+    RobotSettings, SyncOrder, SyncScope,
 };
 use probe_fleet_interface::types::capability;
 use probe_fleet_interface::{
@@ -659,7 +659,7 @@ impl Link {
             robot_id: self.identity.robot_id,
             boot_id: self.boot.id.to_string(),
             software_version: env!("CARGO_PKG_VERSION").to_owned(),
-            contract_version: SPEED_CAP_CONTRACT,
+            contract_version: CONTRACT_VERSION,
             model: self.identity.model.clone(),
             capabilities: self.identity.capabilities.clone(),
             announced_at_ms: wall_ms,

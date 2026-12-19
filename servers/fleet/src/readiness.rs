@@ -8,9 +8,7 @@
 //! robot that does not report an input is not judged on it: a robot that never
 //! announced itself runs as before. See ADR-088.
 
-use probe_fleet_interface::{
-    ACCEPTED_CONTRACTS, Capabilities, LAYOUT_MISMATCH, capability::FITTED,
-};
+use probe_fleet_interface::{Capabilities, LAYOUT_MISMATCH, capability::FITTED};
 use probe_world::BundleRef;
 
 use crate::robot_handover::HandoverInput;
@@ -88,7 +86,7 @@ pub struct ClockFrame {
 /// A reason of the fleet's to give a robot no new work.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Unready {
-    /// It speaks this conduit contract version, outside [`ACCEPTED_CONTRACTS`].
+    /// It speaks this conduit contract version, not the one this fleet speaks.
     Contract(u32),
     /// It has switched on another layout than the fleet's current one, or none.
     Layout,
@@ -210,7 +208,7 @@ pub fn judge(
 ) -> Readiness {
     let mut readiness = Readiness::default();
     if let Some(announce) = &handover.announce {
-        if !ACCEPTED_CONTRACTS.contains(&announce.contract_version) {
+        if !announce.speaks_contract() {
             readiness
                 .unready
                 .push(Unready::Contract(announce.contract_version));
@@ -283,8 +281,7 @@ pub fn judge_payload(expected: Option<bool>, sensed: Option<bool>) -> Option<Unr
 #[cfg(test)]
 mod tests {
     use probe_fleet_interface::{
-        CONTRACT_VERSION, DOORS_CONTRACT, HandoverReport, LINK_CONTRACT, LayoutRef, LayoutSlot,
-        REJOIN_CONTRACT, ROUTE_WINDOW_CONTRACT, RobotAnnounce, SPEED_CAP_CONTRACT,
+        CONTRACT_VERSION, HandoverReport, LayoutRef, LayoutSlot, RobotAnnounce,
         capability::{LOAD_HANDLING, NAVIGATION, PIO_RF},
     };
     use uuid::Uuid;
@@ -364,21 +361,12 @@ mod tests {
         assert!(readiness.takes_work());
     }
 
-    /// Every contract from the handover's to the newest is taken; one past the
-    /// newest, or one before the handover existed, is not.
+    /// The one contract this build speaks is taken; any other, older or newer,
+    /// is not.
     #[test]
-    fn a_contract_outside_the_accepted_range_holds_the_robot_back() {
-        for version in [
-            CONTRACT_VERSION,
-            DOORS_CONTRACT,
-            ROUTE_WINDOW_CONTRACT,
-            REJOIN_CONTRACT,
-            LINK_CONTRACT,
-            SPEED_CAP_CONTRACT,
-        ] {
-            assert!(judged(&announced(version, &[])).takes_work(), "{version}");
-        }
-        for version in [1, SPEED_CAP_CONTRACT + 1] {
+    fn any_other_contract_holds_the_robot_back() {
+        assert!(judged(&announced(CONTRACT_VERSION, &[])).takes_work());
+        for version in [1, CONTRACT_VERSION - 1, CONTRACT_VERSION + 1] {
             let readiness = judged(&announced(version, &[]));
             assert_eq!(readiness.unready, [Unready::Contract(version)]);
             assert_eq!(readiness.unready[0].code(), CONTRACT_UNSUPPORTED);

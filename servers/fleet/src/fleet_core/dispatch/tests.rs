@@ -5,10 +5,11 @@ use super::super::tests::{
     with_serial, with_upstream,
 };
 use super::super::{
-    CancelKind, DEFAULT_MAX_LIVE_ORDERS, DEFAULT_TICK_DT_MS, DISPATCH_REFUSED_CODE, FleetCore,
-    HostOrderState, MissionState, OrderState, Overrides, ParkMove, REFUSAL_ALARM_AFTER_MS,
-    REFUSAL_RETRY_FIRST_MS, REFUSAL_RETRY_MAX_MS, REJOIN_AFTER_AUTO_MS, REJOIN_CONTRACT,
-    RobotInput, RouteGraph, STRANDED_ON_LINK_CODE, TaskBinding, TickDecision, Uuid,
+    CONTRACT_VERSION, CancelKind, DEFAULT_MAX_LIVE_ORDERS, DEFAULT_TICK_DT_MS,
+    DISPATCH_REFUSED_CODE, FleetCore, HostOrderState, MissionState, OrderState, Overrides,
+    ParkMove, REFUSAL_ALARM_AFTER_MS, REFUSAL_RETRY_FIRST_MS, REFUSAL_RETRY_MAX_MS,
+    REJOIN_AFTER_AUTO_MS, RobotInput, RouteGraph, STRANDED_ON_LINK_CODE, TaskBinding, TickDecision,
+    Uuid,
 };
 use probe_fleet_interface::RobotTaskEvent;
 use probe_fleet_interface::capability;
@@ -930,7 +931,7 @@ fn a_refused_rejoin_is_left_to_a_person() {
     for refused in [true, false] {
         let mut core = rejoin_core(None);
         let robot = Uuid::new_v4();
-        let at = facing_back(robot, (9.4, 0.0), REJOIN_CONTRACT);
+        let at = facing_back(robot, (9.4, 0.0), CONTRACT_VERSION);
         tick(&mut core, std::slice::from_ref(&at));
         core.clock.advance(REJOIN_AFTER_AUTO_MS).unwrap();
         let sent = tick(&mut core, std::slice::from_ref(&at));
@@ -954,7 +955,7 @@ fn a_refused_rejoin_is_left_to_a_person() {
         assert!(alarm_on(&core, STRANDED_ON_LINK_CODE, robot));
         assert!(!core.routes.contains_key(&robot));
 
-        let on_a = facing_back(robot, (0.0, 0.0), REJOIN_CONTRACT);
+        let on_a = facing_back(robot, (0.0, 0.0), CONTRACT_VERSION);
         tick(&mut core, std::slice::from_ref(&on_a));
         assert!(!alarm_on(&core, STRANDED_ON_LINK_CODE, robot));
         assert!(core.rejoin_refused.is_empty(), "set off again, it may be");
@@ -968,13 +969,13 @@ fn a_refused_rejoin_is_left_to_a_person() {
 fn a_rejoin_not_taken_is_not_sent_again_onto_a_held_node() {
     let mut core = rejoin_core(None);
     let (robot, other) = (Uuid::new_v4(), Uuid::new_v4());
-    let at = facing_back(robot, (9.4, 0.0), REJOIN_CONTRACT);
+    let at = facing_back(robot, (9.4, 0.0), CONTRACT_VERSION);
     tick(&mut core, std::slice::from_ref(&at));
     core.clock.advance(REJOIN_AFTER_AUTO_MS).unwrap();
     let sent = tick(&mut core, std::slice::from_ref(&at));
     let task = sent.dispatches[0].task_uuid;
     core.dispatch_not_taken(task, robot);
-    let holder = handed_over(input(other, 10.0, 0.0, true), REJOIN_CONTRACT, &[]);
+    let holder = handed_over(input(other, 10.0, 0.0, true), CONTRACT_VERSION, &[]);
     let robots = [at, holder];
     let again = tick(&mut core, &robots);
     assert_eq!(rejoins_to(&again, robot), 0, "{again:?}");

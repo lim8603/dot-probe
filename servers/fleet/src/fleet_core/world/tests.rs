@@ -16,13 +16,12 @@ use super::super::tests::{
     cleared, door_core_sent_to_b, door_port, door_protocol, full_fidelity, line_graph, two_way,
 };
 use super::super::{
-    AlarmGrade, Bound, CAPABILITY_MISSING_CODE, CHARGE_HELD_UNFIT_CODE, ContactOffset,
-    DEFAULT_TICK_DT_MS, DOORS_CONTRACT, FleetCore, FleetPersistSnapshot, GradeTimes,
-    HostOrderState, Interrupt, LoadAboard, Overrides, PAYLOAD_MISMATCH_CODE,
-    PORT_PROTOCOL_MISSING_CODE, PinnedProtocol, ProtocolExecutor, REJOIN_AFTER_AUTO_MS,
-    REJOIN_CONTRACT, ROUTE_UNAVAILABLE_CODE, ROUTE_WINDOW_CONTRACT, Reach, RobotInput, RouteGraph,
-    STRANDED_ON_LINK_CODE, SitePolicy, TargetNaming, TaskBinding, TransferDirection, Uuid,
-    WorldContext, ZoneTaxonomy, node_constraint,
+    AlarmGrade, Bound, CAPABILITY_MISSING_CODE, CHARGE_HELD_UNFIT_CODE, CONTRACT_VERSION,
+    ContactOffset, DEFAULT_TICK_DT_MS, FleetCore, FleetPersistSnapshot, GradeTimes, HostOrderState,
+    Interrupt, LoadAboard, Overrides, PAYLOAD_MISMATCH_CODE, PORT_PROTOCOL_MISSING_CODE,
+    PinnedProtocol, ProtocolExecutor, REJOIN_AFTER_AUTO_MS, ROUTE_UNAVAILABLE_CODE, Reach,
+    RobotInput, RouteGraph, STRANDED_ON_LINK_CODE, SitePolicy, TargetNaming, TaskBinding,
+    TransferDirection, Uuid, WorldContext, ZoneTaxonomy, node_constraint,
 };
 use super::super::{DOOR_LEFT_OPEN_CODE, DoorNotLeftOpen, HandshakeCause, MissionState, ParkMove};
 use probe_charger::{ChargerStatus, StubCharger};
@@ -1111,7 +1110,7 @@ fn a_software_update_reaches_a_robot_held_back_for_its_contract() {
         with_serial(
             handed_over(
                 input(robot, x, 0.0, true),
-                probe_fleet_interface::ACCEPTED_CONTRACTS.end() + 1,
+                probe_fleet_interface::CONTRACT_VERSION + 1,
                 &[],
             ),
             serial,
@@ -1877,7 +1876,7 @@ fn a_drive_through_a_door_goes_out_with_the_door() {
     let mut robot = input(Uuid::new_v4(), 0.0, 0.0, true);
     robot.capabilities.add(capability::PIO_RF);
     let mut robot = announcing(robot, "b1");
-    robot.handover.announce.as_mut().unwrap().contract_version = DOORS_CONTRACT;
+    robot.handover.announce.as_mut().unwrap().contract_version = CONTRACT_VERSION;
     robot.handover.announce.as_mut().unwrap().capabilities = vec![capability::PIO_RF.into()];
 
     let tick = core.begin_tick(&[robot]);
@@ -1951,7 +1950,7 @@ fn two_routes_meeting_at_a_node_are_not_both_released_to_it() {
         Uuid::new_v4(),
     );
     let on_side = |b_task| {
-        let mut b_at = handed_over(input(b, 4.0, -1.0, false), ROUTE_WINDOW_CONTRACT, &[]);
+        let mut b_at = handed_over(input(b, 4.0, -1.0, false), CONTRACT_VERSION, &[]);
         b_at.route_next = Some(1);
         b_at.reported_executing = Some(b_task);
         b_at
@@ -1992,7 +1991,7 @@ fn a_robot_that_drives_no_curve_is_asked_only_a_straight_rejoin() {
     for (case, follows_curves, at, brought_back) in cases {
         let mut core = rejoin_core(None);
         let robot = Uuid::new_v4();
-        let mut input = facing_back(robot, at, REJOIN_CONTRACT);
+        let mut input = facing_back(robot, at, CONTRACT_VERSION);
         input.handover.announce.as_mut().expect("announced").drive = Some(AnnouncedDrive {
             kinematics: Kinematics::Differential,
             transfer_sides_mrad: Vec::new(),
@@ -2029,7 +2028,7 @@ fn a_mecanum_robot_is_asked_a_rejoin_onto_a_node_beside_it() {
         let mut core = rejoin_core(None);
         let robot = Uuid::new_v4();
         // 0.6 m beside the node at B (10, 0), facing along the link.
-        let mut input = facing_back(robot, (10.0, -0.6), REJOIN_CONTRACT);
+        let mut input = facing_back(robot, (10.0, -0.6), CONTRACT_VERSION);
         input.handover.announce.as_mut().expect("announced").drive = Some(AnnouncedDrive {
             kinematics,
             transfer_sides_mrad: Vec::new(),
@@ -2067,8 +2066,8 @@ fn a_rejoin_is_not_let_onto_a_node_another_robot_stands_on() {
     let mut core = rejoin_core(None);
     let (robot, other) = (Uuid::new_v4(), Uuid::new_v4());
     let mut robots = [
-        facing_back(robot, (9.4, 0.0), REJOIN_CONTRACT),
-        handed_over(input(other, 10.0, 0.0, true), REJOIN_CONTRACT, &[]),
+        facing_back(robot, (9.4, 0.0), CONTRACT_VERSION),
+        handed_over(input(other, 10.0, 0.0, true), CONTRACT_VERSION, &[]),
     ];
     tick(&mut core, &robots);
     core.clock.advance(REJOIN_AFTER_AUTO_MS).unwrap();
@@ -2281,7 +2280,7 @@ fn a_robot_without_the_doors_pio_fitted_is_held_where_the_door_is_the_only_way()
     let mut robot = input(Uuid::new_v4(), 0.0, 0.0, true);
     robot.capabilities.add(capability::PIO_RF);
     let mut robot = announcing(robot, "b1");
-    robot.handover.announce.as_mut().unwrap().contract_version = DOORS_CONTRACT;
+    robot.handover.announce.as_mut().unwrap().contract_version = CONTRACT_VERSION;
 
     let held = core.begin_tick(std::slice::from_ref(&robot));
     core.finish_tick();
@@ -2363,7 +2362,7 @@ fn a_curve_let_on_holds_the_node_beside_it_within_the_tick() {
         field_front_margin_m: 0.3,
     };
     let driving = |robot, (x, y): (f64, f64), next, task| {
-        let mut robot = handed_over(input(robot, x, y, false), ROUTE_WINDOW_CONTRACT, &[]);
+        let mut robot = handed_over(input(robot, x, y, false), CONTRACT_VERSION, &[]);
         robot.handover.announce.as_mut().expect("announced").drive = Some(AnnouncedDrive {
             kinematics: Kinematics::Differential,
             transfer_sides_mrad: Vec::new(),
@@ -2447,7 +2446,7 @@ fn a_curve_and_a_node_its_bulge_reaches_are_held_as_one() {
         robot
     };
     let driving = |robot, (x, y): (f64, f64), next, task, footprint| {
-        let mut robot = handed_over(input(robot, x, y, false), ROUTE_WINDOW_CONTRACT, &[]);
+        let mut robot = handed_over(input(robot, x, y, false), CONTRACT_VERSION, &[]);
         robot.handover.announce.as_mut().expect("announced").drive = Some(AnnouncedDrive {
             kinematics: Kinematics::Differential,
             transfer_sides_mrad: Vec::new(),
@@ -2569,7 +2568,7 @@ fn a_robot_paused_on_a_curve_is_let_go_past_the_stretch_beside_a_robot() {
                 2.0f64.mul_add(sin, 7.0),
                 false,
             ),
-            ROUTE_WINDOW_CONTRACT,
+            CONTRACT_VERSION,
             &[],
         );
         on_curve
@@ -2609,29 +2608,35 @@ fn a_robot_paused_on_a_curve_is_let_go_past_the_stretch_beside_a_robot() {
 }
 
 /// Left to a person under the stranded alarm, with no rejoin: a robot that
-/// does not speak the rejoin contract, one beyond reach, one past half the
+/// does not speak the contract, one beyond reach, one past half the
 /// way from the node to its nearest other node, one with the node too far
 /// off its axis, and one not on automatic.
 #[test]
 fn a_robot_the_fleet_does_not_bring_back_waits_under_the_alarm() {
     let cases = [
         (
-            "an older contract",
+            "another contract",
             None,
             (9.4, 0.0),
-            REJOIN_CONTRACT - 1,
+            CONTRACT_VERSION - 1,
             true,
         ),
-        ("beyond reach", None, (8.8, 0.0), REJOIN_CONTRACT, true),
+        ("beyond reach", None, (8.8, 0.0), CONTRACT_VERSION, true),
         (
             "past half the way",
             Some((10.0, 1.0)),
             (9.4, 0.0),
-            REJOIN_CONTRACT,
+            CONTRACT_VERSION,
             true,
         ),
-        ("off its axis", None, (9.5, 0.4), REJOIN_CONTRACT, true),
-        ("not on automatic", None, (9.4, 0.0), REJOIN_CONTRACT, false),
+        ("off its axis", None, (9.5, 0.4), CONTRACT_VERSION, true),
+        (
+            "not on automatic",
+            None,
+            (9.4, 0.0),
+            CONTRACT_VERSION,
+            false,
+        ),
     ];
     for (case, c, at, contract, automatic) in cases {
         let mut core = rejoin_core(c);

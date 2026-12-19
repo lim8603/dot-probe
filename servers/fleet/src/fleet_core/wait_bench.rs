@@ -522,7 +522,7 @@ fn on_its_route(
             robot_id: *id,
             boot_id: "b".into(),
             software_version: "1".into(),
-            contract_version: ROUTE_WINDOW_CONTRACT,
+            contract_version: CONTRACT_VERSION,
             model: "m".into(),
             capabilities: Vec::new(),
             announced_at_ms: 0,

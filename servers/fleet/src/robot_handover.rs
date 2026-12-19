@@ -364,7 +364,7 @@ mod tests {
                 robot_id: Uuid::nil(),
                 boot_id: boot.into(),
                 software_version: "1".into(),
-                contract_version: 2,
+                contract_version: probe_fleet_interface::CONTRACT_VERSION,
                 model: "m".into(),
                 capabilities: Vec::new(),
                 announced_at_ms: 0,
