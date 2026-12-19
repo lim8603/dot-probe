@@ -1009,8 +1009,9 @@ pub struct CountersBacklog {
     pub most: usize,
     /// Robots at the cap, whose oldest rows are being dropped.
     pub at_cap: usize,
-    /// The ledger's last count failed: the counts are those of the last count
-    /// that succeeded, which may no longer hold.
+    /// The counts are not of now: the ledger's count failed (it may hold rows
+    /// no count saw), or the ledger is gone and the counts are carried over
+    /// from its last count.
     pub stale: bool,
 }
 
