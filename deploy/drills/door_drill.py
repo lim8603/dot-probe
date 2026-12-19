@@ -57,7 +57,7 @@ from datetime import datetime, timezone
 
 from drive_limits_drill import FLEET_HTTP, SOLUTION, http, token
 from pio_step_drill import Stream
-from robot_sim_orders import ENDED, STACK, grpc
+from robot_sim_orders import STACK, grpc, move, settle
 
 ROBOT_SIM = "http://127.0.0.1:21111"
 DOOR = "pl-8"
@@ -293,39 +293,6 @@ class WayRound:
                 return True
             time.sleep(0.5)
         return False
-
-
-def move(w: World, serial: str, node: str) -> str:
-    answer = grpc("SubmitOrder", {
-        "order_source": "MES", "envelope": {"message_id": str(uuid.uuid4())},
-        "kind": "ORDER_KIND_MOVE", "dest_zone_id": node, "robot": serial,
-    })
-    if not answer.get("success"):
-        sys.exit(f"FAIL: move {serial} -> {node} refused: {answer}")
-    w.say(f"{serial} -> {node}: order {answer['orderId']}")
-    return answer["orderId"]
-
-
-def settle(w: World, orders: dict[str, str], timeout_s: float, during=None) -> dict[str, str]:
-    """Pumps the frames until every order in `orders` (name -> id) ended; their states."""
-    ends: dict[str, str] = {}
-    deadline = time.monotonic() + timeout_s
-    while time.monotonic() < deadline and len(ends) < len(orders):
-        w.pump()
-        if during:
-            during()
-        for name, oid in orders.items():
-            if name not in ends:
-                state = grpc("GetOrderStatus", {"order_id": oid}).get("state")
-                if state in ENDED:
-                    ends[name] = state
-                    w.say(f"{name} {state}")
-        time.sleep(0.5)
-    for name in orders.keys() - ends.keys():
-        ends[name] = "OPEN"
-        grpc("CancelOrder", {"envelope": {"message_id": str(uuid.uuid4())}, "external_id": orders[name]})
-        w.say(f"{name} still open after {timeout_s:.0f} s: cancelled")
-    return ends
 
 
 def through_door(w: World, serial: str) -> bool:

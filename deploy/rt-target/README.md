@@ -32,6 +32,11 @@ lives here. The step-by-step guide with the measured results of each platform is
 | 9 | `setup-5-measure-sudo.sh` | sudo | no | lets the measuring user run a root-owned copy of `trace-latency.sh` without a password, for step 10 |
 | 10 | `certify.sh <out> [10m]` | user | — | the platform record: steps 2, 3 and 7 in one run, plus the drive server's own real-time threads, judged (`profile.md`) |
 
+`setup-4-docker.sh` (sudo, a new login after it) is not a step of the record: it installs
+Docker and the compose plugin, data on `/data/db`, for the data tier the Linux gate's
+suites run against on the target. Stop that tier before any measurement (`certify.sh`
+refuses while containers run).
+
 ### Certification and installation check
 
 `certify.sh` runs the measurements of a configured target in one go and judges them

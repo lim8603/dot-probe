@@ -56,8 +56,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import r11b_failover as base  # noqa: E402
+from drill_common import ota_public_key  # noqa: E402
 
-base.RUN = base.REPO / "storages" / "r11c"
+# The base drill's helpers read its run directory through `RUN` and the harness.
+base.RUN = base.H.run = base.REPO / "storages" / "r11c"
 API = "http://127.0.0.1:8080/api/v1"
 AGENT_DATA = base.RUN / "agent-a"
 AGENT_ADDR = "127.0.0.1:27612"
@@ -175,7 +177,7 @@ def agent_env() -> dict[str, str]:
         "PROBE_AGENT_CONTROL_ADDR": AGENT_ADDR,
         "PROBE_AGENT_DISCOVERY_PORT": str(DISCOVERY_PORT),
         "PROBE_AGENT_REPORT_URL": "http://127.0.0.1:27420",
-        "OTA_PUBLIC_KEY": base.ota_public_key(),
+        "OTA_PUBLIC_KEY": ota_public_key(),
         "RUST_LOG": "info",
     }
 

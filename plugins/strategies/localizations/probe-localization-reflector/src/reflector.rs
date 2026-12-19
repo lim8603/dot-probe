@@ -73,9 +73,10 @@ impl ReflectorLocalization {
         self.state
     }
 
-    /// Latest detailed result (for diagnostics/visualization).
+    /// Latest detailed result (tests only).
+    #[cfg(test)]
     #[must_use]
-    pub fn last_result(&self) -> &ReflectorLocalizationResult {
+    pub(crate) fn last_result(&self) -> &ReflectorLocalizationResult {
         &self.last_detailed
     }
 

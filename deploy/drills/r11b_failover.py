@@ -24,15 +24,13 @@ It builds plaintext binaries first. Logs and the report land in storages/r11b/.
 
 from __future__ import annotations
 
-import os
 import subprocess
 import sys
 import time
-from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[2]
+from drill_common import BIN, REPO, DbNodes, Harness, docker, solution_sql
+
 RUN = REPO / "storages" / "r11b"
-BIN = REPO / "target" / "debug"
 IMAGE = "timescale/timescaledb:2.30.1-pg16"
 NETWORK = "probe-r11b"
 DB = "probe_fleet"
@@ -48,63 +46,15 @@ PORTS = {
     "B": {"grpc": 21261, "http": 8281, "peer": 21262, "pair": 21263, "mqtt": 2083},
 }
 
-T0 = time.monotonic()
-RESULTS: list[tuple[str, bool, str]] = []
-PROCS: dict[str, subprocess.Popen] = {}
-
-
-def note(msg: str) -> None:
-    line = f"[{time.monotonic() - T0:7.1f}s] {msg}"
-    print(line, flush=True)
-    with open(RUN / "events.log", "a", encoding="utf-8") as f:
-        f.write(line + "\n")
-
-
-def check(step: str, ok: bool, detail: str) -> bool:
-    RESULTS.append((step, ok, detail))
-    note(f"{'PASS' if ok else 'FAIL'} {step} — {detail}")
-    return ok
-
-
-def wait(cond, within: float, every: float = 0.2):
-    end = time.monotonic() + within
-    while time.monotonic() < end:
-        got = cond()
-        if got:
-            return got
-        time.sleep(every)
-    return None
-
-
-def docker(*args: str, check_rc: bool = True) -> str:
-    out = subprocess.run(["docker", *args], capture_output=True, text=True,
-                         encoding="utf-8", errors="replace")
-    if check_rc and out.returncode != 0:
-        raise RuntimeError(f"docker {' '.join(args[:3])}: {out.stderr.strip()}")
-    return out.stdout.strip()
-
-
-def sql(node: str, query: str) -> str:
-    out = subprocess.run(["docker", "exec", NODES[node], "psql", "-U", "probe", "-d", DB,
-                          "-v", "ON_ERROR_STOP=1", "-tAc", query],
-                         capture_output=True, text=True, encoding="utf-8", errors="replace")
-    if out.returncode != 0:
-        raise RuntimeError(f"{node}: {query[:60]}: {out.stderr.strip()}")
-    return out.stdout.strip()
-
-
-def try_sql(node: str, query: str) -> str | None:
-    try:
-        return sql(node, query)
-    except RuntimeError:
-        return None
-
-
-def solution_sql(query: str) -> str:
-    out = subprocess.run(["docker", "exec", "probe-postgres", "psql", "-U", "probe", "-d",
-                          "probe_solution", "-tAc", query],
-                         capture_output=True, text=True, encoding="utf-8")
-    return out.stdout.strip()
+H = Harness(RUN, events_file=True, sep=" — ", ports=PORTS)
+RESULTS = H.results
+PROCS = H.procs
+note, check, wait = H.note, H.check, H.wait
+secret, launch, stop = H.secret, H.launch, H.stop
+log, saw, mark = H.log, H.saw, H.mark
+build, start_solution = H.build, H.start_solution
+DBN = DbNodes(NODES, DB)
+sql, try_sql, rows, tcp_ready = DBN.sql, DBN.try_sql, DBN.rows, DBN.tcp_ready
 
 
 def witness_standby(pair_id: str) -> str:
@@ -118,15 +68,6 @@ def replication(node: str) -> str:
 
 def names(node: str) -> str | None:
     return try_sql(node, "SHOW synchronous_standby_names")
-
-
-def rows(node: str) -> set[str]:
-    return set(filter(None, sql(node, "SELECT tag FROM drill").splitlines()))
-
-
-def tcp_ready(node: str) -> bool:
-    return subprocess.run(["docker", "exec", NODES[node], "pg_isready", "-h", "127.0.0.1",
-                           "-U", "probe"], capture_output=True).returncode == 0
 
 
 # --- databases -----------------------------------------------------------------------------------
@@ -180,67 +121,6 @@ def setup_dbs() -> None:
 
 # --- processes -----------------------------------------------------------------------------------
 
-def secret() -> str:
-    path = REPO / "storages" / "local-stack" / "jwt.secret"
-    if path.exists():
-        return path.read_text().strip()
-    path = RUN / "jwt.secret"
-    if not path.exists():
-        path.write_text(os.urandom(32).hex())
-    return path.read_text().strip()
-
-
-def ota_public_key() -> str:
-    key = REPO / "storages" / "local-stack" / "ota-signing.key"
-    sign = BIN / "solution-sign-package.exe"
-    if not key.exists():
-        key.parent.mkdir(parents=True, exist_ok=True)
-        subprocess.run([str(sign), "keygen", "--out", str(key)], check=True, capture_output=True)
-    return subprocess.run([str(sign), "public", "--key", str(key)], check=True,
-                          capture_output=True, text=True).stdout.strip()
-
-
-def launch(name: str, exe: Path, env: dict[str, str]) -> None:
-    log = open(RUN / f"{name}.log", "ab")
-    PROCS[name] = subprocess.Popen([str(exe)], env={**os.environ, **env}, cwd=REPO,
-                                   stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-                                   creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
-    note(f"started {name} (pid {PROCS[name].pid})")
-
-
-def stop(name: str) -> None:
-    proc = PROCS.pop(name, None)
-    if proc and proc.poll() is None:
-        proc.kill()
-        proc.wait()
-        note(f"killed {name}")
-
-
-def log(name: str) -> str:
-    path = RUN / f"{name}.log"
-    return path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
-
-
-def saw(name: str, text: str, after: int = 0) -> bool:
-    return text in log(name)[after:]
-
-
-def mark(name: str) -> int:
-    return len(log(name))
-
-
-def build() -> None:
-    cmd = ["cargo", "build", "-p", "probe-fleet-server", "--features",
-           "probe-fleet-server/serve,probe-fleet-server/insecure-plaintext", "--bin", "fleet-serve",
-           "-p", "probe-solution-server", "--features", "probe-solution-server/insecure-plaintext",
-           "--bin", "solution-serve", "--bin", "solution-sign-package"]
-    done = subprocess.run(cmd, cwd=REPO, capture_output=True, text=True, encoding="utf-8",
-                          errors="replace")
-    if done.returncode != 0:
-        raise RuntimeError(f"build failed: {done.stderr[-2000:]}")
-    note("plaintext binaries built")
-
-
 def fleet_env(side: str, key: str, pair_id: str) -> dict[str, str]:
     mine, other = PORTS[side], PORTS["B" if side == "A" else "A"]
     return {
@@ -264,20 +144,6 @@ def fleet_env(side: str, key: str, pair_id: str) -> dict[str, str]:
         "REWIND_DIR": str(RUN / f"rewind-{side.lower()}"),
         "RUST_LOG": "info",
     }
-
-
-def start_solution(key: str) -> None:
-    at = mark("solution")
-    launch("solution", BIN / "solution-serve.exe", {
-        "DATABASE_URL": "postgresql://probe:probe@localhost:5432/probe_solution",
-        "OTA_PUBLIC_KEY": ota_public_key(),
-        "OTA_STORAGE_ROOT": str(RUN / "ota-storage"),
-        "JWT_SECRET": key,
-        "FLEET_GRPC_URL": f"http://127.0.0.1:{PORTS['A']['grpc']},"
-                          f"http://127.0.0.1:{PORTS['B']['grpc']}",
-    })
-    if not wait(lambda: saw("solution", "27421", at), 60, 0.5):
-        raise RuntimeError("Solution did not open its fleet-signal port")
 
 
 # The log each side's fleet prints to, and how it is started and killed. R11c runs fleet A

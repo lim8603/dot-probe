@@ -6,7 +6,7 @@ use crate::device_info::DeviceInfo;
 use crate::types::{SensorHealth, SensorStatus};
 
 use super::port::ProtectiveStopPort;
-use super::types::{ProtectiveStopCapability, SafetyZone, SelfTest};
+use super::types::{ProtectiveStopCapability, SafetyZone};
 
 // ── StubProtectiveStop ─────────────────────────────────────
 
@@ -44,11 +44,7 @@ pub struct StubProtectiveStop {
     e_stop_active: bool,
     violated_zones: HashSet<SafetyZone>,
     warning_fields: Option<u16>,
-    selected_set: Option<u8>,
     active_set: Option<u8>,
-    confirms_sets: bool,
-    speed_tripped: bool,
-    self_test: SelfTest,
 }
 
 impl StubProtectiveStop {
@@ -69,40 +65,14 @@ impl StubProtectiveStop {
             e_stop_active: false,
             violated_zones: HashSet::new(),
             warning_fields: None,
-            selected_set: None,
             active_set: None,
-            confirms_sets: true,
-            speed_tripped: false,
-            self_test: SelfTest::NotReported,
         }
-    }
-
-    /// Sets whether the speed monitoring has cut the drive.
-    pub fn set_speed_monitor_tripped(&mut self, tripped: bool) {
-        self.speed_tripped = tripped;
-    }
-
-    /// Sets what the device's self test reports.
-    pub fn set_self_test(&mut self, result: SelfTest) {
-        self.self_test = result;
     }
 
     /// Sets the breached warning fields, bit `i` for field `i + 1`, in place of the
     /// single [`SafetyZone::Warning`] zone.
     pub fn set_warning_fields(&mut self, bits: u16) {
         self.warning_fields = Some(bits);
-    }
-
-    /// Whether a selected field set becomes the active one at once (the default)
-    /// or stays unconfirmed, as a device that failed to switch would leave it.
-    pub fn set_confirms_sets(&mut self, confirms: bool) {
-        self.confirms_sets = confirms;
-    }
-
-    /// The field set last asked for.
-    #[must_use]
-    pub fn selected_field_set(&self) -> Option<u8> {
-        self.selected_set
     }
 
     /// Sets the E-Stop active state.
@@ -169,14 +139,6 @@ impl ProtectiveStopPort for StubProtectiveStop {
         self.active_set
     }
 
-    fn speed_monitor_tripped(&self) -> bool {
-        self.speed_tripped
-    }
-
-    fn self_test(&self) -> SelfTest {
-        self.self_test
-    }
-
     fn select_field_set(&mut self, set: u8) {
         if !self
             .capabilities
@@ -184,62 +146,6 @@ impl ProtectiveStopPort for StubProtectiveStop {
         {
             return;
         }
-        self.selected_set = Some(set);
-        if self.confirms_sets {
-            self.active_set = Some(set);
-        }
-    }
-}
-
-// ── StubProtectiveStopNone ─────────────────────────────────
-
-/// Stub for robots with no protective stop hardware installed.
-///
-/// - `emergency_stop_active()` → always `false`
-/// - `is_zone_violated(_)` → always `false`
-/// - `capabilities()` → empty
-/// - `health()` → always `Ok`
-#[derive(Debug)]
-pub struct StubProtectiveStopNone {
-    id: String,
-}
-
-impl StubProtectiveStopNone {
-    /// Creates a no-op protective stop stub.
-    #[must_use]
-    pub fn new(id: impl Into<String>) -> Self {
-        Self { id: id.into() }
-    }
-}
-
-impl DeviceInfo for StubProtectiveStopNone {
-    fn device_id(&self) -> &str {
-        &self.id
-    }
-
-    fn update_rate_hz(&self) -> f64 {
-        0.0
-    }
-
-    fn health(&self) -> SensorHealth {
-        SensorHealth {
-            status: SensorStatus::Ok,
-            last_update_ms: 0,
-            error_count: 0,
-        }
-    }
-}
-
-impl ProtectiveStopPort for StubProtectiveStopNone {
-    fn capabilities(&self) -> ProtectiveStopCapability {
-        ProtectiveStopCapability::empty()
-    }
-
-    fn emergency_stop_active(&self) -> bool {
-        false
-    }
-
-    fn is_zone_violated(&self, _zone: SafetyZone) -> bool {
-        false
+        self.active_set = Some(set);
     }
 }

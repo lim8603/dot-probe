@@ -80,7 +80,8 @@ from collections import defaultdict
 from door_drill import RobotLog
 from drive_limits_drill import FLEET_HTTP, SOLUTION, http, token
 from pio_step_drill import Stream
-from robot_sim_orders import ENDED, grpc
+from robot_sim_orders import grpc, move
+from robot_sim_orders import settle as settle_orders
 
 ROBOT_SIM = "http://127.0.0.1:21111"
 NODES = {"N1": (14, 30), "N3": (14, 10), "CH": (19, 20), "N2": (18, 30), "N6": (18, 10),
@@ -291,17 +292,6 @@ class Link:
         return self.w.now() - self.faded_at if self.faded_at is not None else 0.0
 
 
-def move(w: World, serial: str, node: str) -> str:
-    answer = grpc("SubmitOrder", {
-        "order_source": "MES", "envelope": {"message_id": str(uuid.uuid4())},
-        "kind": "ORDER_KIND_MOVE", "dest_zone_id": node, "robot": serial,
-    })
-    if not answer.get("success"):
-        sys.exit(f"FAIL: move {serial} -> {node} refused: {answer}")
-    w.say(f"{serial} -> {node}: order {answer['orderId']}")
-    return answer["orderId"]
-
-
 def items(listing) -> list[dict]:
     return listing.get("items", []) if isinstance(listing, dict) else listing
 
@@ -346,25 +336,7 @@ def cancel(w: World, order: str) -> None:
 
 
 def settle(w: World, orders: dict[str, str], timeout_s: float, during=None) -> dict[str, str]:
-    """Pumps the frames until every order in `orders` (name -> id) ended; their states."""
-    ends: dict[str, str] = {}
-    deadline = time.monotonic() + timeout_s
-    while time.monotonic() < deadline and len(ends) < len(orders):
-        w.pump()
-        if during:
-            during()
-        for name, oid in orders.items():
-            if name not in ends:
-                state = grpc("GetOrderStatus", {"order_id": oid}).get("state")
-                if state in ENDED:
-                    ends[name] = state
-                    w.say(f"{name} {state}")
-        time.sleep(0.5)
-    for name in orders.keys() - ends.keys():
-        ends[name] = "OPEN"
-        cancel(w, orders[name])
-        w.say(f"{name} still open after {timeout_s:.0f} s: cancelled")
-    return ends
+    return settle_orders(w, orders, timeout_s, during, cancel=lambda order: cancel(w, order))
 
 
 def hold(w: World, seconds: float) -> None:

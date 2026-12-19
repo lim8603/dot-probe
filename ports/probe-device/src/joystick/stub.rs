@@ -3,8 +3,7 @@
 //! [`StubJoystick`] implements the full driver stack
 //! ([`JoystickPort`] + [`DeviceDriver`] + [`Connectable`]) so it can drive
 //! both the port-level unit tests and the runtime `JoystickThread`
-//! integration tests. [`StubJoystickNone`] is a minimal always-neutral
-//! stand-in.
+//! integration tests.
 
 use crate::device_info::DeviceInfo;
 use crate::driver::{Connectable, DeviceDriver, DeviceError};
@@ -141,96 +140,6 @@ impl Connectable for StubJoystick {
         self.fail_read = false;
         self.state = JoystickState::NEUTRAL;
         self.health.status = SensorStatus::Error;
-        Ok(())
-    }
-}
-
-// ── StubJoystickNone ───────────────────────────────────────
-
-/// Minimal stub that always reports a neutral, capability-less joystick.
-///
-/// Useful where a `JoystickPort` value is required but no manual input is
-/// modeled. `read()` always succeeds as a no-op; the state never leaves
-/// [`JoystickState::NEUTRAL`].
-#[derive(Debug)]
-pub struct StubJoystickNone {
-    id: String,
-    connected: bool,
-}
-
-impl StubJoystickNone {
-    /// Creates a new always-neutral stub (disconnected until `connect`).
-    #[must_use]
-    pub fn new(id: impl Into<String>) -> Self {
-        Self {
-            id: id.into(),
-            connected: false,
-        }
-    }
-}
-
-impl DeviceInfo for StubJoystickNone {
-    fn device_id(&self) -> &str {
-        &self.id
-    }
-
-    fn update_rate_hz(&self) -> f64 {
-        0.0
-    }
-
-    fn health(&self) -> SensorHealth {
-        SensorHealth {
-            status: if self.connected {
-                SensorStatus::Ok
-            } else {
-                SensorStatus::Error
-            },
-            last_update_ms: 0,
-            error_count: 0,
-        }
-    }
-}
-
-impl JoystickPort for StubJoystickNone {
-    fn capabilities(&self) -> JoystickCapability {
-        JoystickCapability::empty()
-    }
-
-    fn latest_state(&self) -> JoystickState {
-        JoystickState::NEUTRAL
-    }
-}
-
-impl DeviceDriver for StubJoystickNone {
-    fn read(&mut self) -> Result<(), DeviceError> {
-        if !self.connected {
-            return Err(DeviceError::NotConnected);
-        }
-        Ok(())
-    }
-
-    fn write(&mut self) -> Result<(), DeviceError> {
-        Ok(())
-    }
-}
-
-impl Connectable for StubJoystickNone {
-    fn connect(&mut self, _timeout: std::time::Duration) -> Result<(), DeviceError> {
-        self.connected = true;
-        Ok(())
-    }
-
-    fn disconnect(&mut self, _timeout: std::time::Duration) -> Result<(), DeviceError> {
-        self.connected = false;
-        Ok(())
-    }
-
-    fn is_connected(&self) -> bool {
-        self.connected
-    }
-
-    fn reset(&mut self) -> Result<(), DeviceError> {
-        self.connected = false;
         Ok(())
     }
 }
