@@ -138,9 +138,7 @@ pub enum RecordingError {
 
 /// A sink that durably records batches of [`RecordPoint`]s.
 ///
-/// Implementations: the `InfluxDB` line-protocol driver
-/// (`plugins/adapters/recording`) and the in-memory [`MemorySink`] used for
-/// tests.
+/// Implementations: the in-memory [`MemorySink`] used for tests.
 ///
 /// `write` SHOULD be batch-efficient: the runtime accumulates points and
 /// flushes a slice at a time.
