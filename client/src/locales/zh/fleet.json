@@ -848,11 +848,8 @@
     "TaskCompleted": "作业完成",
     "TaskFailed": "作业失败",
     "RobotStateUpdated": "机器人状态更新",
-    "InstructionDownloaded": "作业指导书已下载",
-    "InstructionStepReported": "步骤上报",
     "ZoneEntryGranted": "区域进入许可",
     "ZoneEntryDenied": "区域进入拒绝",
-    "EmergencyTriggered": "紧急停止",
     "AlarmRaised": "报警发生",
     "AlarmNoted": "事件记录",
     "AlarmCleared": "报警解除",
@@ -862,7 +859,8 @@
     "OrderReceived": "订单接收",
     "OrderCompleted": "订单完成",
     "OrderFailed": "订单失败",
-    "OrderRejected": "订单被拒绝"
+    "OrderRejected": "订单被拒绝",
+    "OrderCancelled": "订单取消"
   },
   "map": {
     "zoomIn": "放大",

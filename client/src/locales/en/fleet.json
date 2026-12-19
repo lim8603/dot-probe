@@ -848,11 +848,8 @@
     "TaskCompleted": "Task completed",
     "TaskFailed": "Task failed",
     "RobotStateUpdated": "Robot state updated",
-    "InstructionDownloaded": "Instruction pack downloaded",
-    "InstructionStepReported": "Step reported",
     "ZoneEntryGranted": "Zone entry granted",
     "ZoneEntryDenied": "Zone entry denied",
-    "EmergencyTriggered": "Emergency stop",
     "AlarmRaised": "Alarm raised",
     "AlarmNoted": "Event noted",
     "AlarmCleared": "Alarm cleared",
@@ -862,7 +859,8 @@
     "OrderReceived": "Order received",
     "OrderCompleted": "Order completed",
     "OrderFailed": "Order failed",
-    "OrderRejected": "Order rejected"
+    "OrderRejected": "Order rejected",
+    "OrderCancelled": "Order cancelled"
   },
   "map": {
     "zoomIn": "Zoom in",
