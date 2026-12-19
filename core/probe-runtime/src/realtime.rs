@@ -462,7 +462,7 @@ fn plan_with(config: &RealtimeConfig, os: &dyn Platform) -> Result<RealtimePlan,
         if required {
             return Err(RealtimeError::NotRealtimeKernel);
         }
-        tracing::info!("realtime: not a PREEMPT_RT kernel — running without real-time settings");
+        tracing::warn!("realtime: not a PREEMPT_RT kernel — running without real-time settings");
         return Ok(RealtimePlan::inactive());
     }
 
@@ -923,6 +923,80 @@ mod tests {
         let plan = plan_with(&config(RealtimeMode::Auto), &os).expect("auto");
         assert!(!plan.is_active());
         assert_eq!(os.calls(), ["kernel"]);
+    }
+
+    /// Records the level of every event emitted while it is the default.
+    #[derive(Default)]
+    struct Levels(std::sync::Mutex<Vec<tracing::Level>>);
+
+    impl tracing::Subscriber for Levels {
+        fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+            true
+        }
+        fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+        fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+        fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+        fn event(&self, event: &tracing::Event<'_>) {
+            if let Ok(mut levels) = self.0.lock() {
+                levels.push(*event.metadata().level());
+            }
+        }
+        fn enter(&self, _: &tracing::span::Id) {}
+        fn exit(&self, _: &tracing::span::Id) {}
+    }
+
+    /// A process that runs without the real-time settings it asked for must not
+    /// do so quietly, so every way `auto` falls back says so at the same level.
+    #[test]
+    fn every_auto_fallback_is_a_warning() {
+        let not_isolated = RealtimeConfig {
+            cpus: vec![1],
+            ..RealtimeConfig::default()
+        };
+        let cases = [
+            (
+                "ordinary kernel",
+                Fake {
+                    realtime: false,
+                    ..Fake::rt()
+                },
+                config(RealtimeMode::Auto),
+            ),
+            (
+                "memory locking refused",
+                Fake {
+                    lock: false,
+                    ..Fake::rt()
+                },
+                config(RealtimeMode::Auto),
+            ),
+            (
+                "scheduling refused",
+                Fake {
+                    probe: false,
+                    ..Fake::rt()
+                },
+                config(RealtimeMode::Auto),
+            ),
+            (
+                "CPUs not isolated",
+                Fake {
+                    isolated: vec![6, 7, 14, 15],
+                    ..Fake::rt()
+                },
+                not_isolated,
+            ),
+        ];
+        for (case, os, config) in cases {
+            let levels = std::sync::Arc::new(Levels::default());
+            tracing::subscriber::with_default(std::sync::Arc::clone(&levels), || {
+                plan_with(&config, &os).expect("auto runs");
+            });
+            let seen = levels.0.lock().expect("levels").clone();
+            assert_eq!(seen, [tracing::Level::WARN], "{case}");
+        }
     }
 
     #[test]
