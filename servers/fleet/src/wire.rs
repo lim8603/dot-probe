@@ -1760,8 +1760,6 @@ pub struct BootQuarantineBody {
 pub enum QuarantineFrom {
     /// `restart.quarantine` of the policy the last hand-over brought.
     Policy,
-    /// `FLEET_RESTART_QUARANTINE`, read while no policy sets it.
-    Deployment,
     /// Neither said: on.
     Default,
 }
@@ -1935,21 +1933,6 @@ pub enum BootPhase {
     Stopping,
 }
 
-impl BootPhase {
-    /// Whether orders are taken.
-    #[must_use]
-    pub fn takes_orders(self) -> bool {
-        !matches!(
-            self,
-            Self::Standby
-                | Self::StandbyIncompatible
-                | Self::StandbyManual
-                | Self::AwaitingHandover
-                | Self::Stopping
-        )
-    }
-}
-
 /// `GET /status`: where this fleet run stands.
 #[derive(Clone, Debug, serde::Serialize, ToSchema)]
 #[allow(
@@ -1995,6 +1978,13 @@ pub struct FleetRunStatus {
     /// no stop is sent. Past a grace it also stands as the alarm
     /// `fleet_estop_latch_unread`.
     pub estop_latch_unread: bool,
+    /// Order events committed to the ledger and not yet on the event stream
+    /// (ADR-077 ⑤), as last measured. `null` where no stream is copied to: a
+    /// standby, or a fleet without a ledger or a stream.
+    pub unsent_order_events: Option<u64>,
+    /// How long the oldest of them has waited, in ms. `null` when none is
+    /// waiting or no stream is copied to.
+    pub oldest_unsent_order_event_age_ms: Option<u64>,
 }
 
 /// `alarms` counted by grade, keyed by each grade's wire name, every grade

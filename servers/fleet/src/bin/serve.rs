@@ -178,6 +178,30 @@ fn reject_retired_persist_path(value: Option<&str>) -> Result<(), String> {
     }
 }
 
+/// `FLEET_STOP_UNSTARTED` and `FLEET_RESTART_QUARANTINE` are retired (TASK-252):
+/// the solution's policy is the only place for them. Refused rather than
+/// ignored, so a deployment that still sets one learns it no longer decides.
+fn reject_retired_policy_env(name: &str, key: &str, value: Option<&str>) -> Result<(), String> {
+    match value {
+        Some(value) => Err(format!(
+            "{name} (`{value}`) is retired: set `{key}` in the solution's policy and unset it"
+        )),
+        None => Ok(()),
+    }
+}
+
+/// Refuses to start while a retired variable is still set.
+fn reject_retired_settings() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    reject_retired_persist_path(std::env::var("FLEET_PERSIST_PATH").ok().as_deref())?;
+    for (name, key) in [
+        ("FLEET_STOP_UNSTARTED", "stop.unstarted"),
+        ("FLEET_RESTART_QUARANTINE", "restart.quarantine"),
+    ] {
+        reject_retired_policy_env(name, key, std::env::var(name).ok().as_deref())?;
+    }
+    Ok(())
+}
+
 /// Defaulted positive-integer env var; set-but-broken is a startup error.
 fn env_positive_u64(
     name: &str,
@@ -343,41 +367,6 @@ fn wire_off_graph(
          before a world swap idle robots move up to {park_limit} m onto the new network \
          (FLEET_WORLD_SWAP_PARK_LIMIT_M)"
     );
-    Ok(())
-}
-
-/// What a graceful stop does with work that has not started where the
-/// solution's policy (`stop.unstarted`) does not say: `cancel` (the default)
-/// cancels it and tells the upstream, `hold` keeps it unrun for the next
-/// solution. Upstream systems differ on which they want.
-fn wire_stop_policy(
-    runtime: &mut FleetRuntime,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    use probe_fleet_server::fleet_core::UnstartedOnStop;
-
-    let set = std::env::var("FLEET_STOP_UNSTARTED").ok();
-    if set.is_some() {
-        eprintln!(
-            "FLEET_STOP_UNSTARTED is read only while the solution's policy does not set \
-             stop.unstarted; set it there"
-        );
-    }
-    let raw = set.unwrap_or_else(|| "cancel".to_owned());
-    let policy = match raw.as_str() {
-        "cancel" => UnstartedOnStop::Cancel,
-        "hold" => UnstartedOnStop::Hold,
-        other => {
-            return Err(
-                format!("FLEET_STOP_UNSTARTED must be `cancel` or `hold`, got `{other}`").into(),
-            );
-        }
-    };
-    runtime.set_unstarted_on_stop(policy);
-    let verb = match policy {
-        UnstartedOnStop::Cancel => "cancelled and reported",
-        UnstartedOnStop::Hold => "held for the next solution",
-    };
-    println!("stop: work not yet started is {verb} on a graceful stop (FLEET_STOP_UNSTARTED)");
     Ok(())
 }
 
@@ -2360,17 +2349,16 @@ fn spawn_shutdown_sequence(
     finished
 }
 
-/// Copies committed order events from the ledger into the event stream.
+/// Copies committed order events from the ledger into the event stream, and
+/// returns how far behind it is for `/status`.
 fn spawn_ledger_copy(
     intake: &Intake,
     event_stream: Option<&Arc<dyn EventStream>>,
     retention: Duration,
-) {
-    if let Some(stream) = event_stream
-        && ledger_stream::spawn_for(intake, Arc::clone(stream), retention).is_some()
-    {
-        println!("event stream: order events are copied from the ledger once committed");
-    }
+) -> Option<Arc<ledger_stream::StreamLag>> {
+    let lag = ledger_stream::spawn_for(intake, Arc::clone(event_stream?), retention)?;
+    println!("event stream: order events are copied from the ledger once committed");
+    Some(lag)
 }
 
 /// The two ways into the shutdown sequence — an OS signal and the agent's
@@ -2449,15 +2437,14 @@ fn wire_tick_report(runtime: &mut FleetRuntime) {
 
 /// The fleet loop's options the environment sets, read once the ledger has
 /// restored the work: the live-order guard, the tick report, the off-graph
-/// judgement, the drive times and the stop policy.
+/// judgement and the drive times.
 fn wire_runtime_options(
     runtime: &mut FleetRuntime,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     wire_max_live_orders(runtime)?;
     wire_tick_report(runtime);
     wire_off_graph(runtime)?;
-    wire_drive_times(runtime)?;
-    wire_stop_policy(runtime)
+    wire_drive_times(runtime)
 }
 
 /// A replicated pair's active fleet raises its alarms: while it runs unprotected,
@@ -2483,7 +2470,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     if args.first().map(String::as_str) == Some("db-rejoin") {
         std::process::exit(probe_fleet_server::rejoin::cli(&args).await);
     }
-    reject_retired_persist_path(std::env::var("FLEET_PERSIST_PATH").ok().as_deref())?;
+    reject_retired_settings()?;
 
     // Resolved before anything is spawned: an unauthenticated fanout must not be
     // reachable even for the moment it takes to notice the misconfiguration.
@@ -2537,7 +2524,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let stream_retention = stream_retention(segment_secs)?;
     let event_stream = event_stream(stream_retention);
     let live_since_wall_ms = live_since(event_stream.as_deref()).await;
-    spawn_ledger_copy(&intake, event_stream.as_ref(), stream_retention);
+    let stream_lag = spawn_ledger_copy(&intake, event_stream.as_ref(), stream_retention);
     let (recorder, rewind_dir, retention) = rewind_recorder(segment_secs)?;
     let ops_index = ops_history_index(rewind_dir.as_deref(), retention.as_ref());
     let first_segment_seq = recorder.as_ref().map_or(0, RecorderHandle::first_seq);
@@ -2553,6 +2540,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     if let Some(connector) = conduit {
         handle = handle.with_conduit(connector);
     }
+    handle = handle.with_stream_lag(stream_lag);
     spawn_replication_alarms(&handle);
     spawn_settings_restore(&intake, &handle, retention.as_ref());
     if let Some(late) = late_ledger {
@@ -2789,6 +2777,27 @@ mod tests {
         #[test]
         fn unset_starts() {
             assert!(reject_retired_persist_path(None).is_ok());
+        }
+    }
+
+    mod reject_retired_policy_env {
+        use super::super::reject_retired_policy_env;
+
+        #[test]
+        fn a_set_variable_refuses_to_start_and_names_the_policy_key() {
+            let err =
+                reject_retired_policy_env("FLEET_STOP_UNSTARTED", "stop.unstarted", Some("hold"))
+                    .expect_err("retired");
+            assert!(err.contains("FLEET_STOP_UNSTARTED"), "{err}");
+            assert!(err.contains("stop.unstarted"), "{err}");
+        }
+
+        #[test]
+        fn unset_starts() {
+            assert!(
+                reject_retired_policy_env("FLEET_RESTART_QUARANTINE", "restart.quarantine", None)
+                    .is_ok()
+            );
         }
     }
 

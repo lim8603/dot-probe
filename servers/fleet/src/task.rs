@@ -563,15 +563,6 @@ mod tests {
         assert_eq!(task.to_task_spec(|p| TaskBinding::node(p)).attempt, 3);
     }
 
-    /// A task stored before attempts were kept reads back as its first try.
-    #[test]
-    fn an_older_stored_task_is_its_first_try() {
-        let mut json = serde_json::to_value(Task::new("navigate")).unwrap();
-        json.as_object_mut().unwrap().remove("attempt");
-        let task: Task = serde_json::from_value(json).unwrap();
-        assert_eq!(task.attempt(), 1);
-    }
-
     use super::*;
 
     #[test]

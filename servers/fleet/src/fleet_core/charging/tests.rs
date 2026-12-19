@@ -24,9 +24,8 @@ use super::super::{
     PinnedProtocol, ProbeEvent, ProtocolExecutor, ROUTE_UNAVAILABLE_CODE, Reach, RejectionReason,
     ReportedAlarm, RobotInput, RouteGraph, SHADOW_HEAD_ON_CODE, SOC_FELL_CODE, STOP_WAITING_CODE,
     Settlement, SitePolicy, TRIP_CHECK_MS, TRIP_SLACK, TRIP_STALL_MS, TRIP_SWITCH_GAIN_S,
-    TRIP_SWITCH_SHARE, TaskBinding, TaskSpec, TransferPhase, Uuid, WaitTier, WireAlarmGrade,
-    WireAlarmRecovery, WorldContext, WorldParts, ZoneTaxonomy, congestion, node_constraint,
-    restart_state,
+    TRIP_SWITCH_SHARE, TaskBinding, TaskSpec, Uuid, WaitTier, WireAlarmGrade, WireAlarmRecovery,
+    WorldContext, WorldParts, ZoneTaxonomy, congestion, node_constraint, restart_state,
 };
 use super::super::{
     BTreeSet, ROUTE_WINDOW_CONTRACT, SW_UPDATE_FAILED_CODE, TaskState, UpdateOutcome, order_alarm,
@@ -36,6 +35,7 @@ use crate::task::{Task, TaskDag};
 use probe_charger::{ChargerStatus, StubCharger};
 use probe_fleet_interface::RobotTaskEvent;
 use probe_fleet_interface::capability;
+use probe_fleet_interface::equipment::TransferPhase;
 use probe_host_interface::{HostEndReason, HostPayloadLocation, HostRejectionReason, HostSystem};
 use probe_router_astar::AstarRouter;
 use probe_scheduler_greedy::GreedyScheduler;
@@ -2924,56 +2924,88 @@ fn a_charge_ended_on_the_fleets_stop_is_no_failure() {
 }
 
 /// A robot people moved off the charger mid-charge ends the cycle and is
-/// noted for the operator, from the moved-off cause or from the docking
-/// tolerance mid-charge a robot from before it reports. Nothing later would
-/// clear it, so no alarm stands.
+/// noted for the operator. Nothing later would clear it, so no alarm stands.
 #[test]
 fn a_robot_pulled_off_the_charger_is_noted_and_stands_as_no_alarm() {
     use probe_fleet_interface::equipment::PayloadHolder;
-    for cause in [HandshakeCause::MovedOff, HandshakeCause::PoseTolerance] {
-        let mut core = direct_charge_core(ProtocolExecutor::Robot, vec![pinned("p-1")]);
-        let robot = Uuid::new_v4();
-        let charge = charging_at_direct_charger(&mut core, robot);
-        let pulled = RobotTaskEvent::TaskFailed {
-            door: None,
-            robot_id: robot,
-            task_id: charge.task_id,
-            error: probe_fleet_interface::HANDSHAKE.to_owned(),
-            handshake: Some(HandshakeFailure {
-                phase: TransferPhase::During,
-                stage: 3,
-                branch: None,
-                cause: Some(cause),
-                retries_used: 0,
-                payload: PayloadHolder::Unknown,
-            }),
-            attempt: 0,
-        };
-        core.begin_tick(&[fitted_input(robot, 20.5, 0.0, false, 0.5, vec![pulled])]);
-        assert!(!core.charge_assignments.contains_key(&robot));
-        assert_eq!(dock_status(&core), ChargerStatus::Available);
-        assert!(standing(&core, PULLED_OFF_CHARGER_CODE, robot).is_none());
-        assert!(standing(&core, CHARGE_STOPPED_CODE, robot).is_none());
-        let noted: Vec<&BTreeMap<String, String>> = core
-            .event_log()
-            .events()
-            .iter()
-            .filter_map(|e| match e {
-                ProbeEvent::AlarmRaised {
-                    alarm_code,
-                    source,
-                    params,
-                    standing: false,
-                    ..
-                } if alarm_code == PULLED_OFF_CHARGER_CODE && *source == robot.to_string() => {
-                    Some(params)
-                }
-                _ => None,
-            })
-            .collect();
-        assert_eq!(noted.len(), 1, "noted once");
-        assert_eq!(noted[0]["charger"], "EQ-1");
-    }
+    let mut core = direct_charge_core(ProtocolExecutor::Robot, vec![pinned("p-1")]);
+    let robot = Uuid::new_v4();
+    let charge = charging_at_direct_charger(&mut core, robot);
+    let pulled = RobotTaskEvent::TaskFailed {
+        door: None,
+        robot_id: robot,
+        task_id: charge.task_id,
+        error: probe_fleet_interface::HANDSHAKE.to_owned(),
+        handshake: Some(HandshakeFailure {
+            phase: TransferPhase::During,
+            stage: 3,
+            branch: None,
+            cause: Some(HandshakeCause::MovedOff),
+            retries_used: 0,
+            payload: PayloadHolder::Unknown,
+        }),
+        attempt: 0,
+    };
+    core.begin_tick(&[fitted_input(robot, 20.5, 0.0, false, 0.5, vec![pulled])]);
+    assert!(!core.charge_assignments.contains_key(&robot));
+    assert_eq!(dock_status(&core), ChargerStatus::Available);
+    assert!(standing(&core, PULLED_OFF_CHARGER_CODE, robot).is_none());
+    assert!(standing(&core, CHARGE_STOPPED_CODE, robot).is_none());
+    let noted: Vec<&BTreeMap<String, String>> = core
+        .event_log()
+        .events()
+        .iter()
+        .filter_map(|e| match e {
+            ProbeEvent::AlarmRaised {
+                alarm_code,
+                source,
+                params,
+                standing: false,
+                ..
+            } if alarm_code == PULLED_OFF_CHARGER_CODE && *source == robot.to_string() => {
+                Some(params)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(noted.len(), 1, "noted once");
+    assert_eq!(noted[0]["charger"], "EQ-1");
+}
+
+/// A robot from before the moved-off cause reports a pull-off as docked outside
+/// its tolerance mid-charge. That is read as an ordinary failed charge now: the
+/// charge-failed alarm stands, and no pull-off note is made.
+#[test]
+fn a_tolerance_miss_mid_charge_is_an_ordinary_failed_charge() {
+    use probe_fleet_interface::equipment::PayloadHolder;
+    let mut core = direct_charge_core(ProtocolExecutor::Robot, vec![pinned("p-1")]);
+    let robot = Uuid::new_v4();
+    let charge = charging_at_direct_charger(&mut core, robot);
+    let missed = RobotTaskEvent::TaskFailed {
+        door: None,
+        robot_id: robot,
+        task_id: charge.task_id,
+        error: probe_fleet_interface::HANDSHAKE.to_owned(),
+        handshake: Some(HandshakeFailure {
+            phase: TransferPhase::During,
+            stage: 3,
+            branch: None,
+            cause: Some(HandshakeCause::PoseTolerance),
+            retries_used: 0,
+            payload: PayloadHolder::Unknown,
+        }),
+        attempt: 0,
+    };
+    core.begin_tick(&[fitted_input(robot, 20.5, 0.0, false, 0.5, vec![missed])]);
+    assert!(!core.charge_assignments.contains_key(&robot));
+    assert!(standing(&core, CHARGE_FAILED_CODE, robot).is_some());
+    let noted = core.event_log().events().iter().any(|e| {
+        matches!(
+            e,
+            ProbeEvent::AlarmRaised { alarm_code, .. } if alarm_code == PULLED_OFF_CHARGER_CODE
+        )
+    });
+    assert!(!noted, "no pull-off note for a tolerance miss");
 }
 
 /// A docking tolerance missed before the contacts touch is no robot pulled

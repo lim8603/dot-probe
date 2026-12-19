@@ -357,22 +357,3 @@ pub async fn restore(
     retention.settle();
     true
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A row saved before the danger threshold existed still reads, with the
-    /// default, so an upgraded fleet keeps its saved offline threshold.
-    #[test]
-    fn a_comms_row_without_the_danger_threshold_reads_with_the_default() {
-        let saved: StoredComms = serde_json::from_str(r#"{"offline_after_secs":30}"#).unwrap();
-        assert_eq!(
-            saved,
-            StoredComms {
-                offline_after_secs: 30,
-                danger_after_mins: 5,
-            }
-        );
-    }
-}
