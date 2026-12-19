@@ -1141,7 +1141,8 @@ impl RouteGraph {
     /// The graph node whose position is closest to `(x, y)`, if any.
     ///
     /// Snaps a continuous robot pose onto the topological graph.
-    /// `None` only when the graph has no nodes.
+    /// `None` only when the graph has no nodes. Of nodes equally close, the one
+    /// with the smallest id, so the answer does not depend on hash order.
     #[must_use]
     pub fn nearest_node(&self, x: f64, y: f64) -> Option<&RouteNode> {
         let probe = Pose::new(x, y, 0.0);
@@ -1149,6 +1150,7 @@ impl RouteGraph {
             a.position
                 .distance_to(&probe)
                 .total_cmp(&b.position.distance_to(&probe))
+                .then_with(|| a.id.cmp(&b.id))
         })
     }
 
@@ -1703,6 +1705,21 @@ mod tests {
         assert_eq!(graph.nearest_node(9.0, 1.0).unwrap().id, "B");
         assert_eq!(graph.nearest_node(8.0, 9.0).unwrap().id, "C");
         assert!(RouteGraph::default().nearest_node(0.0, 0.0).is_none());
+    }
+
+    #[test]
+    fn nearest_node_breaks_a_tie_by_id_in_every_graph() {
+        // Each graph hashes its nodes with a fresh seed, so an order-dependent pick
+        // would come out differently across these builds.
+        for _ in 0..32 {
+            let nodes = vec![
+                make_node("B", 1.0, 0.0),
+                make_node("A", -1.0, 0.0),
+                make_node("C", 0.0, 1.0),
+            ];
+            let graph = RouteGraph::from_nodes_and_links(nodes, &[]);
+            assert_eq!(graph.nearest_node(0.0, 0.0).unwrap().id, "A");
+        }
     }
 
     fn sp_node(id: &str, x: f64, y: f64) -> RouteNode {
