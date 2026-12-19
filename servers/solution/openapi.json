@@ -2770,7 +2770,7 @@
               "null"
             ],
             "format": "int32",
-            "description": "Maximum time (seconds) this payload type may stay exposed before its\norder is judged overdue. `None` = no limit — unlimited types are\nomitted from the `InitFleet` delivery to the fleet."
+            "description": "Maximum time (seconds) this payload type may stay exposed before its\norder is judged overdue. `None` = no limit. The fleet reads it from the\npayload catalog of the solutions that declare the type."
           },
           "name": {
             "type": "string"

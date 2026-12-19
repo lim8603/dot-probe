@@ -1495,8 +1495,8 @@ export interface components {
             /**
              * Format: int32
              * @description Maximum time (seconds) this payload type may stay exposed before its
-             *     order is judged overdue. `None` = no limit — unlimited types are
-             *     omitted from the `InitFleet` delivery to the fleet.
+             *     order is judged overdue. `None` = no limit. The fleet reads it from the
+             *     payload catalog of the solutions that declare the type.
              */
             max_exposure_secs?: number | null;
             name: string;

@@ -8954,7 +8954,7 @@ mod tests {
         }
     }
 
-    fn deadline_set(secs: u32) -> ProtoSnapshot {
+    fn catalog_with_exposure(secs: u32) -> ProtoSnapshot {
         ProtoSnapshot::PayloadCatalog(exposure_catalog(secs))
     }
 
@@ -8988,9 +8988,9 @@ mod tests {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
         let grpc = FleetGrpc::new(handle.commands.clone(), None);
         start_session(&grpc, "sol-1").await;
-        assert!(applied(&grpc, deadline_set(60)).await, "first delivery");
-        assert!(!applied(&grpc, deadline_set(60)).await, "same set again");
-        assert!(applied(&grpc, deadline_set(90)).await, "an edited deadline");
+        assert!(applied(&grpc, catalog_with_exposure(60)).await, "first delivery");
+        assert!(!applied(&grpc, catalog_with_exposure(60)).await, "same set again");
+        assert!(applied(&grpc, catalog_with_exposure(90)).await, "an edited deadline");
     }
 
     /// A delivered job template with no steps is unusable master data: it is
@@ -9149,7 +9149,7 @@ mod tests {
         grpc.init_fleet(Request::new(init)).await.expect("init ok");
 
         assert!(!applied(&grpc, template_set("N-1")).await);
-        assert!(!applied(&grpc, deadline_set(60)).await);
+        assert!(!applied(&grpc, catalog_with_exposure(60)).await);
     }
 
     // ── Robots connected from their declared channel ───────────

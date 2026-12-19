@@ -119,8 +119,8 @@ pub struct Payload {
     pub label_rule: Option<String>,
     pub instance_tracking: bool,
     /// Maximum time (seconds) this payload type may stay exposed before its
-    /// order is judged overdue. `None` = no limit — unlimited types are
-    /// omitted from the `InitFleet` delivery to the fleet.
+    /// order is judged overdue. `None` = no limit. The fleet reads it from the
+    /// payload catalog of the solutions that declare the type.
     pub max_exposure_secs: Option<i32>,
     /// Seeded generic payload type (ADR-069): undeletable, never the target of a
     /// swap from a real type. Two are seeded — one instance-tracked, one not.
