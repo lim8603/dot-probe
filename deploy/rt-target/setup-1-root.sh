@@ -58,13 +58,23 @@ echo "== [4/4] boot entries: the real-time kernel first"
 # the generic kernel the default. grub-mkconfig sources this drop-in on every
 # update-grub (each kernel install runs one), so the newest installed real-time
 # kernel stays first; the generic one stays in the submenu as the fallback.
+mkdir -p /etc/default/grub.d
 cat > /etc/default/grub.d/91-probe-realtime-kernel.cfg <<'EOF'
 # Boot the newest installed real-time kernel by default (deploy/rt-target/setup-1-root.sh).
 GRUB_TOP_LEVEL="$(ls -1 /boot/vmlinuz-*-realtime 2> /dev/null | sort -V | tail -n 1)"
 EOF
+# The first entry is the default only while GRUB_DEFAULT is 0; read it the way
+# grub-mkconfig does, from the main file and then every drop-in.
+default=$(
+  set +u
+  . /etc/default/grub
+  for cfg in /etc/default/grub.d/*.cfg; do . "$cfg"; done
+  echo "${GRUB_DEFAULT:-0}"
+)
+[[ $default == 0 ]] || { echo "GRUB_DEFAULT is '$default', not 0: the first entry is not the one booted" >&2; exit 1; }
 update-grub
-first=$(grep -m1 -E "^[[:space:]]+linux[[:space:]]" /boot/grub/grub.cfg)
-echo "default entry: $first"
-[[ $first == *-realtime* ]] || { echo "the default boot entry is not a real-time kernel" >&2; exit 1; }
+kernel=$(awk '$1 == "linux" { print $2; exit }' /boot/grub/grub.cfg)
+echo "default entry's kernel: ${kernel:-none found}"
+[[ $kernel == *-realtime ]] || { echo "the default boot entry is not a real-time kernel" >&2; exit 1; }
 echo
 echo "Done. Reboot to start the realtime kernel:  sudo reboot"

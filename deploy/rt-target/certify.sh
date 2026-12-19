@@ -81,9 +81,9 @@ CERTIFY_MODEL=${CERTIFY_MODEL:-$REPO/servers/robot/models/virtual_safety_fields.
 # The [realtime] mode a model sets; what cannot be read counts as the default, auto.
 realtime_mode() {
   awk '
-    /^[[:space:]]*\[/ { section = ($0 ~ /^[[:space:]]*\[realtime\][[:space:]]*(#.*)?$/) }
+    /^[[:space:]]*\[/ { section = ($0 ~ /^[[:space:]]*\[[[:space:]]*realtime[[:space:]]*\][[:space:]]*(#.*)?$/) }
     section && /^[[:space:]]*mode[[:space:]]*=/ {
-      sub(/#.*/, ""); sub(/^[^=]*=/, ""); gsub(/[[:space:]"]/, ""); print; exit
+      sub(/#.*/, ""); sub(/^[^=]*=/, ""); gsub(/[[:space:]"\047]/, ""); print; exit
     }' "$1"
 }
 # A field robot's model sets mode = "required", so a robot booted without real time
@@ -151,11 +151,15 @@ if [[ -z $QUICK ]]; then
 fi
 
 # 3. The drive server's own threads.
-MODEL=$OUT/model.toml
-cp "$CERTIFY_MODEL" "$MODEL"
-# The installed model already requires real time (checked above); the platform's
-# model is a virtual one, made to require it here.
-if [[ -z $QUICK ]]; then
+# The installed model already requires real time (checked above) and runs where it
+# is installed, so paths it names relative to itself still resolve; the record keeps
+# a copy. The platform's model is a virtual one, made to require real time here.
+if [[ -n $QUICK ]]; then
+  MODEL=$CERTIFY_MODEL
+  cp "$CERTIFY_MODEL" "$OUT/model.toml"
+else
+  MODEL=$OUT/model.toml
+  cp "$CERTIFY_MODEL" "$MODEL"
   if grep -q '^\[realtime\]' "$MODEL"; then
     echo "the model sets [realtime] itself; certify.sh requires real time" >&2
     exit 1

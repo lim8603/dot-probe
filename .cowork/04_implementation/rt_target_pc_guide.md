@@ -229,7 +229,7 @@ ssh rtpc 'uname -v; cat /sys/kernel/realtime; ulimit -r; ulimit -l; id -nG; find
 
 기대값: `uname -v` 에 `PREEMPT_RT` · `/sys/kernel/realtime` = `1` · `ulimit -r` = 95 · `ulimit -l` = `unlimited` · 그룹에 `realtime` · 두 디스크 마운트.
 
-RT 커널이 기본으로 뜨지 않으면 → GRUB 기본 항목을 RT 로 지정한다.
+RT 커널이 기본으로 뜨지 않으면 → §3 4 단계의 drop-in(`/etc/default/grub.d/91-probe-realtime-kernel.cfg`)이 있는지 · `GRUB_DEFAULT` 가 0 인지 본다.
 
 **실측 (2026-10-03).** 기대값 모두 맞았다.
 
