@@ -1,6 +1,237 @@
 /* @ts-self-types="./probe_world.d.ts" */
 
 /**
+ * JS-facing wrapper around [`WorldModel`].
+ */
+export class WasmWorldModel {
+    static __wrap(ptr) {
+        ptr = ptr >>> 0;
+        const obj = Object.create(WasmWorldModel.prototype);
+        obj.__wbg_ptr = ptr;
+        WasmWorldModelFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        WasmWorldModelFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_wasmworldmodel_free(ptr, 0);
+    }
+    /**
+     * Find equipment by ID.
+     * @param {string} id
+     * @returns {any}
+     */
+    equipmentById(id) {
+        const ptr0 = passStringToWasm0(id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.wasmworldmodel_equipmentById(this.__wbg_ptr, ptr0, len0);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
+     * Find all equipment of a given type.
+     * @param {string} equipment_type
+     * @returns {any}
+     */
+    equipmentsByType(equipment_type) {
+        const ptr0 = passStringToWasm0(equipment_type, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.wasmworldmodel_equipmentsByType(this.__wbg_ptr, ptr0, len0);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
+     * Check if a point collides with any obstacle.
+     * @param {number} x
+     * @param {number} y
+     * @returns {boolean}
+     */
+    isObstacle(x, y) {
+        const ret = wasm.wasmworldmodel_isObstacle(this.__wbg_ptr, x, y);
+        return ret !== 0;
+    }
+    /**
+     * Check if a point is within any walkable area.
+     * @param {number} x
+     * @param {number} y
+     * @returns {boolean}
+     */
+    isWalkable(x, y) {
+        const ret = wasm.wasmworldmodel_isWalkable(this.__wbg_ptr, x, y);
+        return ret !== 0;
+    }
+    /**
+     * Parse a `world.ir.json` string and build internal indices.
+     * @param {string} json
+     */
+    constructor(json) {
+        const ptr0 = passStringToWasm0(json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.wasmworldmodel_new(ptr0, len0);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        this.__wbg_ptr = ret[0] >>> 0;
+        WasmWorldModelFinalization.register(this, this.__wbg_ptr, this);
+        return this;
+    }
+    /**
+     * Number of route nodes in the graph.
+     * @returns {number}
+     */
+    routeNodeCount() {
+        const ret = wasm.wasmworldmodel_routeNodeCount(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * A* shortest path. Returns `{ node_ids, link_ids, total_cost }`.
+     * @param {string} start
+     * @param {string} goal
+     * @returns {any}
+     */
+    shortestPath(start, goal) {
+        const ptr0 = passStringToWasm0(start, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passStringToWasm0(goal, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len1 = WASM_VECTOR_LEN;
+        const ret = wasm.wasmworldmodel_shortestPath(this.__wbg_ptr, ptr0, len0, ptr1, len1);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
+     * Serialize the full model back to JSON.
+     * @returns {string}
+     */
+    toJson() {
+        let deferred2_0;
+        let deferred2_1;
+        try {
+            const ret = wasm.wasmworldmodel_toJson(this.__wbg_ptr);
+            var ptr1 = ret[0];
+            var len1 = ret[1];
+            if (ret[3]) {
+                ptr1 = 0; len1 = 0;
+                throw takeFromExternrefTable0(ret[2]);
+            }
+            deferred2_0 = ptr1;
+            deferred2_1 = len1;
+            return getStringFromWasm0(ptr1, len1);
+        } finally {
+            wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
+        }
+    }
+    /**
+     * Find the zone containing a 2D point.
+     * @param {number} x
+     * @param {number} y
+     * @returns {any}
+     */
+    zoneAtPoint(x, y) {
+        const ret = wasm.wasmworldmodel_zoneAtPoint(this.__wbg_ptr, x, y);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
+     * Find a zone by ID. Returns the zone as a JS object, or `undefined`.
+     * @param {string} id
+     * @returns {any}
+     */
+    zoneById(id) {
+        const ptr0 = passStringToWasm0(id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.wasmworldmodel_zoneById(this.__wbg_ptr, ptr0, len0);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+}
+if (Symbol.dispose) WasmWorldModel.prototype[Symbol.dispose] = WasmWorldModel.prototype.free;
+
+/**
+ * JS-facing wrapper around [`WorldPack`].
+ */
+export class WasmWorldPack {
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        WasmWorldPackFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_wasmworldpack_free(ptr, 0);
+    }
+    /**
+     * Compute the SHA-256 hash.
+     * @returns {string}
+     */
+    computeHash() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.wasmworldpack_computeHash(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * Load the embedded world model.
+     * @returns {WasmWorldModel}
+     */
+    loadWorldModel() {
+        const ret = wasm.wasmworldpack_loadWorldModel(this.__wbg_ptr);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return WasmWorldModel.__wrap(ret[0]);
+    }
+    /**
+     * Get the manifest as a JS object.
+     * @returns {any}
+     */
+    get manifest() {
+        const ret = wasm.wasmworldpack_manifest(this.__wbg_ptr);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
+     * Parse a world pack JSON string.
+     * @param {string} json
+     */
+    constructor(json) {
+        const ptr0 = passStringToWasm0(json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.wasmworldpack_new(ptr0, len0);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        this.__wbg_ptr = ret[0] >>> 0;
+        WasmWorldPackFinalization.register(this, this.__wbg_ptr, this);
+        return this;
+    }
+}
+if (Symbol.dispose) WasmWorldPack.prototype[Symbol.dispose] = WasmWorldPack.prototype.free;
+
+/**
  * The straight line from `from` to `to` as a cubic whose two inner control
  * points can be moved: a straight link made ready to bend freely.
  * @param {number} from_x
@@ -209,6 +440,10 @@ function __wbg_get_imports() {
             const ret = typeof(val) === 'object' && val !== null;
             return ret;
         },
+        __wbg___wbindgen_is_string_b29b5c5a8065ba1a: function(arg0) {
+            const ret = typeof(arg0) === 'string';
+            return ret;
+        },
         __wbg___wbindgen_is_undefined_c0cca72b82b86f4d: function(arg0) {
             const ret = arg0 === undefined;
             return ret;
@@ -302,6 +537,10 @@ function __wbg_get_imports() {
             const ret = new Object();
             return ret;
         },
+        __wbg_new_99cabae501c0a8a0: function() {
+            const ret = new Map();
+            return ret;
+        },
         __wbg_new_a560378ea1240b14: function(arg0) {
             const ret = new Uint8Array(arg0);
             return ret;
@@ -320,6 +559,10 @@ function __wbg_get_imports() {
         }, arguments); },
         __wbg_prototypesetcall_3e05eb9545565046: function(arg0, arg1, arg2) {
             Uint8Array.prototype.set.call(getArrayU8FromWasm0(arg0, arg1), arg2);
+        },
+        __wbg_set_08463b1df38a7e29: function(arg0, arg1, arg2) {
+            const ret = arg0.set(arg1, arg2);
+            return ret;
         },
         __wbg_set_6be42768c690e380: function(arg0, arg1, arg2) {
             arg0[arg1] = arg2;
@@ -340,12 +583,17 @@ function __wbg_get_imports() {
             const ret = arg0;
             return ret;
         },
-        __wbindgen_cast_0000000000000002: function(arg0, arg1) {
+        __wbindgen_cast_0000000000000002: function(arg0) {
+            // Cast intrinsic for `I64 -> Externref`.
+            const ret = arg0;
+            return ret;
+        },
+        __wbindgen_cast_0000000000000003: function(arg0, arg1) {
             // Cast intrinsic for `Ref(String) -> Externref`.
             const ret = getStringFromWasm0(arg0, arg1);
             return ret;
         },
-        __wbindgen_cast_0000000000000003: function(arg0) {
+        __wbindgen_cast_0000000000000004: function(arg0) {
             // Cast intrinsic for `U64 -> Externref`.
             const ret = BigInt.asUintN(64, arg0);
             return ret;
@@ -365,6 +613,13 @@ function __wbg_get_imports() {
         "./probe_world_bg.js": import0,
     };
 }
+
+const WasmWorldModelFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_wasmworldmodel_free(ptr >>> 0, 1));
+const WasmWorldPackFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_wasmworldpack_free(ptr >>> 0, 1));
 
 function addToExternrefTable0(obj) {
     const idx = wasm.__externref_table_alloc();

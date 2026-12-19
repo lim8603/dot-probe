@@ -7,11 +7,26 @@ license.workspace = true
 publish.workspace = true
 repository.workspace = true
 
+# cdylib required by wasm-pack (wasm32-unknown-unknown); rlib kept so native
+# workspace crates can depend on this crate.
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = []
+wasm = ["wasm-bindgen", "serde-wasm-bindgen", "js-sys", "getrandom", "uuid/js"]
+
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 uuid = { version = "1", features = ["v4", "serde"] }
+
+# WASM (optional — activated by `wasm` feature)
+wasm-bindgen = { workspace = true, optional = true }
+serde-wasm-bindgen = { workspace = true, optional = true }
+js-sys = { workspace = true, optional = true }
+getrandom = { workspace = true, optional = true }
 
 [lints]
 workspace = true
