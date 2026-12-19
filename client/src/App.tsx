@@ -10,6 +10,7 @@ import { useAppSelector } from './app/hooks';
 import type { SupportedLanguage } from './i18n';
 import ErrorBoundary from './components/ErrorBoundary';
 import AppShell from './components/layout/AppShell';
+import ReleasedRoute from './components/layout/ReleasedRoute';
 import PlaceholderView from './components/PlaceholderView';
 import NotificationHost from './features/ui/NotificationHost';
 import LoginPage from './features/auth/LoginPage';
@@ -68,14 +69,6 @@ function AppRoutes() {
                 }
               />
               <Route
-                path="rules"
-                element={
-                  <ProtectedRoute permission="solution:read">
-                    <PlaceholderView titleKey="nav.rules" />
-                  </ProtectedRoute>
-                }
-              />
-              <Route
                 path="analysis"
                 element={
                   <ProtectedRoute permission="analysis:read">
@@ -109,17 +102,16 @@ function AppRoutes() {
                   </ProtectedRoute>
                 }
               />
-              {(['compare', 'deploy'] as const).map((sub) => (
-                <Route
-                  key={sub}
-                  path={`solutions/${sub}`}
-                  element={
+              <Route
+                path="solutions/compare"
+                element={
+                  <ReleasedRoute>
                     <ProtectedRoute permission="solution:read">
-                      <PlaceholderView titleKey={`nav.page.${sub}`} />
+                      <PlaceholderView titleKey="nav.page.compare" />
                     </ProtectedRoute>
-                  }
-                />
-              ))}
+                  </ReleasedRoute>
+                }
+              />
               {/* Simulation. The only section not readable by every role, because fault injection lives here. */}
               <Route
                 path="simulation/orders"
@@ -132,17 +124,21 @@ function AppRoutes() {
               <Route
                 path="simulation/robots"
                 element={
-                  <ProtectedRoute permission="simulation:read">
-                    <PlaceholderView titleKey="nav.robotSim" />
-                  </ProtectedRoute>
+                  <ReleasedRoute>
+                    <ProtectedRoute permission="simulation:read">
+                      <PlaceholderView titleKey="nav.robotSim" />
+                    </ProtectedRoute>
+                  </ReleasedRoute>
                 }
               />
               <Route
                 path="simulation/environment"
                 element={
-                  <ProtectedRoute permission="simulation:read">
-                    <PlaceholderView titleKey="nav.environment" />
-                  </ProtectedRoute>
+                  <ReleasedRoute>
+                    <ProtectedRoute permission="simulation:read">
+                      <PlaceholderView titleKey="nav.environment" />
+                    </ProtectedRoute>
+                  </ReleasedRoute>
                 }
               />
               {/* Master data under /master/*. */}

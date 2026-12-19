@@ -6,10 +6,10 @@ import { fs } from '../../theme/tokens';
 
 /**
  * Entries whose menu word differs from the screen name; their last segment is `nav.page.<key>`. The
- * solution section menu says "Manage / Compare / Deploy" while the screens are "Solution management /
- * Solution comparison / Solution deployment".
+ * solution section menu says "Manage / Compare" while the screens are "Solution management /
+ * Solution comparison".
  */
-const PAGE_TITLED = ['solutions', 'compare', 'deploy'] as const;
+const PAGE_TITLED = ['solutions', 'compare'] as const;
 type PageTitled = (typeof PAGE_TITLED)[number];
 const hasPageTitle = (key: NavKey): key is PageTitled =>
   (PAGE_TITLED as readonly string[]).includes(key);

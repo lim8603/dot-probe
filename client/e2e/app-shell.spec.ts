@@ -65,15 +65,35 @@ test('the breadcrumb follows section / screen', async ({ page }) => {
   await expect(crumb).toContainText(ko.nav.page.solutions);
   await expect(page.getByRole('heading', { name: ko.nav.page.solutions, exact: true })).toBeVisible();
 
-  // The remaining placeholder follows the same rule: menu "compare", title "solution compare".
-  await page.getByRole('link', { name: ko.nav.compare, exact: true }).click();
-  await page.waitForURL('**/solutions/compare');
-  await expect(crumb).toContainText(ko.nav.page.compare);
-  await expect(page.getByRole('heading', { name: ko.nav.page.compare, exact: true })).toBeVisible();
+  // There is no promotion item; the gate tab in the solution detail does promotion. No deploy item
+  // either: the software screen, the order dialog's update tab and the solution detail deploy. No
+  // rules item: standing order rules are the order simulation's schedules.
+  for (const removed of ['승격', '배포', '규칙']) {
+    await expect(page.getByRole('link', { name: removed, exact: true })).toHaveCount(0);
+  }
+  // The rules address is gone too; the global `*` route catches it.
+  await page.goto('/rules');
+  await page.waitForURL('**/fleet');
+});
 
-  // There is no promotion item; the gate tab in the solution detail does promotion. The old
-  // address was not kept either; the global `*` route catches it.
-  await expect(page.getByRole('link', { name: '승격', exact: true })).toHaveCount(0);
+test('screens kept out of this release: no menu entry, and their address opens the main screen', async ({ page }) => {
+  await page.goto('/fleet');
+  const desktopNav = page.locator('[data-nav="desktop"]');
+  // Positive control: the menu is drawn, so the zero counts below are not an empty scope.
+  await expect(desktopNav.getByRole('link', { name: ko.nav.fleet, exact: true })).toBeVisible();
+  for (const label of [ko.nav.compare, ko.nav.environment]) {
+    await expect(desktopNav.getByRole('link', { name: label, exact: true })).toHaveCount(0);
+  }
+  // Robots also appear under master data, so look only inside the simulation section.
+  await expect(
+    desktopNav.locator('[data-nav-section="simulation"]').getByRole('link', { name: ko.nav.robotSim, exact: true }),
+  ).toHaveCount(0);
+
+  for (const path of ['/solutions/compare', '/simulation/robots', '/simulation/environment']) {
+    await page.goto(path);
+    await page.waitForURL('**/fleet');
+    await expect(page.getByTestId('placeholder-coming-soon')).toHaveCount(0);
+  }
 });
 
 test('SideNav collapse: labels go but navigation stays through tooltips', async ({ page }) => {
@@ -97,7 +117,7 @@ test('SideNav collapse: labels go but navigation stays through tooltips', async 
   await expect(page.getByRole('link', { name: ko.nav.users, exact: true })).toBeVisible();
 });
 
-test('simulation is its own section: three items and their routes', async ({ page }) => {
+test('simulation is its own section, with the order simulation in it', async ({ page }) => {
   await page.goto('/fleet');
   const desktopNav = page.locator('[data-nav="desktop"]');
   await expect(desktopNav.getByText(ko.nav.section.simulation, { exact: true })).toBeVisible();
@@ -116,17 +136,10 @@ test('simulation is its own section: three items and their routes', async ({ pag
     ko.nav.section.system,
   ]);
 
-  // Robots also appear under master data, so pick only inside the simulation section.
   const simulationList = desktopNav.locator('[data-nav-section="simulation"]');
-  for (const [label, path] of [
-    [ko.nav.orderSim, '/simulation/orders'],
-    [ko.nav.robotSim, '/simulation/robots'],
-    [ko.nav.environment, '/simulation/environment'],
-  ] as const) {
-    await simulationList.getByRole('link', { name: label, exact: true }).click();
-    await page.waitForURL(`**${path}`);
-    await expect(page.getByLabel(ko.nav.breadcrumb)).toContainText(ko.nav.section.simulation);
-  }
+  await simulationList.getByRole('link', { name: ko.nav.orderSim, exact: true }).click();
+  await page.waitForURL('**/simulation/orders');
+  await expect(page.getByLabel(ko.nav.breadcrumb)).toContainText(ko.nav.section.simulation);
 });
 
 test('back and forward are disabled with nowhere to go', async ({ page }) => {

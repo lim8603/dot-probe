@@ -16,11 +16,9 @@
       "system": "System"
     },
     "fleet": "Fleet",
-    "rules": "Rules",
     "analysis": "Analysis",
     "solutions": "Manage",
     "compare": "Compare",
-    "deploy": "Deploy",
     "orderSim": "Orders",
     "robotSim": "Robots",
     "environment": "Environment",
@@ -44,8 +42,7 @@
     "forward": "Forward",
     "page": {
       "solutions": "Solution management",
-      "compare": "Solution comparison",
-      "deploy": "Solution deployment"
+      "compare": "Solution comparison"
     },
     "breadcrumb": "Breadcrumb"
   },
