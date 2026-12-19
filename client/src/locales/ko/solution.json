@@ -1724,7 +1724,6 @@
       "boot": "이번 기동 때 판정: {{value}} — {{from}}에 따름",
       "bootFrom": {
         "policy": "지난 인계 정책",
-        "deployment": "배포 설정",
         "default": "기본값"
       },
       "appliedAt": "관제가 {{time}}에 받은 정책으로 운영 중입니다",

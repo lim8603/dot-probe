@@ -19,7 +19,7 @@ import { useCrudResource } from '../../hooks/useCrudResource';
 import { useCrudEditDialog } from '../../hooks/useCrudEditDialog';
 import { useCrudGridModels } from '../../hooks/useCrudGridModels';
 import { useCountDrift } from '../../hooks/useCountDrift';
-import { asStringArray, mergeCapabilities } from './capabilityList';
+import { asStringArray } from './capabilityList';
 import { normalizeChips } from '../../components/chips';
 import { apiClient } from '../../api/client';
 import { fetchAllPages } from '../../api/pages';
@@ -314,10 +314,8 @@ export default function RobotInstancePanel({
     [swapFor, swapOptions, crud, dispatch, t, tc],
   );
 
-  // Preserve on save what the form does not edit: `capability_params_override` and the
-  // non-string entries of the capability override.
+  // Preserve on save what the form does not edit: `capability_params_override`.
   const [originalParamsOverride, setOriginalParamsOverride] = useState<unknown>(null);
-  const [originalOverride, setOriginalOverride] = useState<unknown>(null);
 
   const formSchema = useMemo(() => {
     const seedField = z
@@ -349,7 +347,6 @@ export default function RobotInstancePanel({
   const resetForm = useCallback(
     (data: RobotInstance | null) => {
       setOriginalParamsOverride(data?.capability_params_override ?? null);
-      setOriginalOverride(data?.capabilities_override ?? null);
       form.reset({
         serial_number: data?.serial_number ?? '',
         capabilities_override: asStringArray(data?.capabilities_override),
@@ -503,8 +500,8 @@ export default function RobotInstancePanel({
   );
 
   const onSubmit = form.handleSubmit(async (values) => {
-    // Store "inherit from model" (null) only when the merge, non-string entries included, is empty.
-    const merged = mergeCapabilities(originalOverride, values.capabilities_override);
+    // An empty override is stored as "inherit from model" (null).
+    const merged = normalizeChips(values.capabilities_override);
     const seedFilled = values.seed_x.trim() !== '';
     const body: UpsertRobotInstance = {
       model_id: model.id,

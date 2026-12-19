@@ -164,7 +164,7 @@ export default function PoliciesTab({
           >
             {t('detail.policies.boot', {
               value: format(option, bootValue),
-              from: t(`detail.policies.bootFrom.${boot.from}`),
+              from: t(`detail.policies.bootFrom.${boot.from}`, { defaultValue: boot.from }),
             })}
           </Typography>
         )}
