@@ -1,12 +1,13 @@
 use super::super::tests::{
-    back_without, core_with_service_points, core_with_world, event_names, fake_wall, finished,
-    input, order_state, refusal, released_over, report, set_wall, takes_new_work,
-    through_the_ledger, transport_order, transport_past_the_pickup, with_serial, with_upstream,
+    back_without, core_with_service_points, core_with_world, declare_pallet, event_names,
+    fake_wall, finished, input, order_state, refusal, released_over, report, set_wall,
+    takes_new_work, through_the_ledger, transport_order, transport_past_the_pickup, with_serial,
+    with_upstream,
 };
 use super::super::{
     EndReason, FleetCore, FleetPersistSnapshot, HostOrderState, Interrupt, MissionState,
-    OrderRecord, OrderSource, OrderState, PayloadDeadlines, PayloadJudgement, ProcessOutcome,
-    RejectionReason, TERMINAL_ORDER_RETENTION, TaskState, Uuid,
+    OrderRecord, OrderSource, OrderState, PayloadJudgement, ProcessOutcome, RejectionReason,
+    TERMINAL_ORDER_RETENTION, TaskState, Uuid,
 };
 use probe_fleet_interface::RobotTaskEvent;
 use probe_fleet_interface::capability;
@@ -715,7 +716,7 @@ fn a_completed_order_raises_no_alarm() {
 #[test]
 fn an_overdue_order_interrupts_the_robot_carrying_it() {
     let mut core = core_with_world();
-    core.set_payload_deadlines(PayloadDeadlines::from_pairs([("pallet".to_owned(), 1)]));
+    declare_pallet(&mut core, Some(1));
     let host = with_upstream(&mut core, "MES-DL2");
     let robot = Uuid::new_v4();
 
@@ -756,7 +757,7 @@ fn an_overdue_order_interrupts_the_robot_carrying_it() {
 fn an_order_before_its_deadline_is_left_running() {
     let mut core = core_with_world();
     // 10 s limit — far beyond the few ticks below.
-    core.set_payload_deadlines(PayloadDeadlines::from_pairs([("pallet".to_owned(), 10)]));
+    declare_pallet(&mut core, Some(10));
     let _host = with_upstream(&mut core, "MES-DL3");
     let robot = Uuid::new_v4();
 
@@ -771,11 +772,60 @@ fn an_order_before_its_deadline_is_left_running() {
     assert!(!event_names(&core).contains(&"OrderFailed"));
 }
 
+/// An order of a declared type takes its deadline from the limit the
+/// declaration carries: intake time plus that many seconds.
+#[test]
+fn an_order_of_a_declared_type_takes_its_deadline_from_the_declaration() {
+    let mut core = core_with_world();
+    declare_pallet(&mut core, Some(30));
+    let _host = with_upstream(&mut core, "MES-DLA");
+    core.begin_tick(&[input(Uuid::new_v4(), 0.0, 0.0, true)]);
+    let taken_in = core.sim_time_ms();
+    assert_eq!(core.orders()[0].deadline_ms(), Some(taken_in + 30_000));
+}
+
+/// A declared type that sets no limit gives its order no deadline.
+#[test]
+fn a_declared_type_without_a_limit_gives_its_order_no_deadline() {
+    let mut core = core_with_world();
+    declare_pallet(&mut core, None);
+    let _host = with_upstream(&mut core, "MES-DLB");
+    core.begin_tick(&[input(Uuid::new_v4(), 0.0, 0.0, true)]);
+    assert_eq!(core.orders().len(), 1);
+    assert_eq!(core.orders()[0].deadline_ms(), None);
+}
+
+/// An order of an undeclared type is refused at intake, before any deadline
+/// is stamped for it, whatever limit another type declares.
+#[test]
+fn an_order_of_an_undeclared_type_is_refused_before_any_deadline() {
+    use crate::payload_fit::{DeclaredPayload, PayloadFacts};
+    let mut core = core_with_world();
+    core.set_payload_facts(PayloadFacts {
+        declared: Some(std::collections::BTreeMap::from([(
+            "roll".to_owned(),
+            DeclaredPayload {
+                max_exposure_secs: Some(30),
+                ..DeclaredPayload::default()
+            },
+        )])),
+        ..PayloadFacts::default()
+    });
+    let host = with_upstream(&mut core, "MES-DLC");
+    core.begin_tick(&[input(Uuid::new_v4(), 0.0, 0.0, true)]);
+    assert_eq!(
+        refusal(&host, "MES-DLC"),
+        HostRejectionReason::UnknownPayloadType
+    );
+    assert!(core.orders().iter().all(|r| r.deadline_ms().is_none()));
+}
+
 /// A payload type with no declared limit is never expired — the common case.
 #[test]
 fn an_order_whose_payload_has_no_limit_is_never_expired() {
     let mut core = core_with_world();
-    // No deadlines delivered at all.
+    // Declared, but with no limit.
+    declare_pallet(&mut core, None);
     let _host = with_upstream(&mut core, "MES-DL4");
     let robot = Uuid::new_v4();
 
@@ -796,7 +846,7 @@ fn a_deadline_that_passed_during_the_downtime_ends_the_order_at_once() {
     let robot = Uuid::new_v4();
     let mut before = core_with_world();
     before.set_wall_clock(fake_wall);
-    before.set_payload_deadlines(PayloadDeadlines::from_pairs([("pallet".to_owned(), 1)]));
+    declare_pallet(&mut before, Some(1));
     let _host = with_upstream(&mut before, "MES-DLD");
     set_wall(5_000);
     before.begin_tick(&[input(robot, 0.0, 0.0, false)]);

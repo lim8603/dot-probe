@@ -165,14 +165,6 @@ pub enum ServerCommand {
         /// Whether it changed.
         reply: oneshot::Sender<bool>,
     },
-    /// Install the per-payload-type exposure deadlines. Lands from `InitFleet`
-    /// alongside the roster and templates and from `SyncFleet`; a whole-snapshot swap.
-    SetPayloadDeadlines {
-        /// The whole set of deadlines, not a delta.
-        deadlines: crate::payload_deadlines::PayloadDeadlines,
-        /// Whether the set changed.
-        reply: oneshot::Sender<bool>,
-    },
     /// Install the live `enabled` layer (ADR-068). Lands from `InitFleet`
     /// alongside the roster and from `SyncFleet` whenever the site switches
     /// something off; a whole-snapshot swap, the same discipline the roster
@@ -1481,23 +1473,6 @@ fn note_fleet_event(
     }
 }
 
-/// Install a live layer the tick task was handed, in send order.
-fn apply_payloads_command(runtime: &mut FleetRuntime, command: ServerCommand) {
-    match command {
-        ServerCommand::SetPayloadDeadlines { deadlines, reply } => {
-            let _ = reply.send(runtime.set_payload_deadlines(deadlines));
-        }
-        ServerCommand::SetPayloadCatalog {
-            owner,
-            catalog,
-            reply,
-        } => {
-            let _ = reply.send(runtime.set_payload_catalog(&owner, catalog));
-        }
-        _ => {}
-    }
-}
-
 /// The commands on robots' lifetime counters. See ADR-091.
 fn apply_counters_command(runtime: &FleetRuntime, command: ServerCommand) {
     match command {
@@ -1510,6 +1485,18 @@ fn apply_counters_command(runtime: &FleetRuntime, command: ServerCommand) {
             let _ = reply.send(runtime.counters_links(&robots));
         }
         _ => {}
+    }
+}
+
+/// Install the payload catalog the tick task was handed, in send order.
+fn apply_payloads_command(runtime: &mut FleetRuntime, command: ServerCommand) {
+    if let ServerCommand::SetPayloadCatalog {
+        owner,
+        catalog,
+        reply,
+    } = command
+    {
+        let _ = reply.send(runtime.set_payload_catalog(&owner, catalog));
     }
 }
 
@@ -1612,8 +1599,9 @@ async fn apply_command(
         ServerCommand::SetTemplates { templates, reply } => {
             let _ = reply.send(runtime.set_templates(templates));
         }
-        command @ (ServerCommand::SetPayloadDeadlines { .. }
-        | ServerCommand::SetPayloadCatalog { .. }) => apply_payloads_command(runtime, command),
+        command @ ServerCommand::SetPayloadCatalog { .. } => {
+            apply_payloads_command(runtime, command);
+        }
         command @ ServerCommand::SetOverrides { .. } => apply_overrides_command(runtime, command),
         ServerCommand::Restore { snapshot, reply } => {
             runtime.restore(*snapshot);
@@ -1783,7 +1771,6 @@ use probe_proto::fleet::{
     ListRunBundlesResponse,
     OpenSessionRequest,
     OpenSessionResponse,
-    PayloadDeadline,
     ReplaceRobotPartRequest,
     RestoreRobotCountersRequest,
     RobotConfig,
@@ -2755,13 +2742,6 @@ impl FleetGrpc {
                 tracing::info!(fleet = %fleet_id, held, changed, "SyncFleet job templates");
                 Ok(Response::new(set_applied(changed)))
             }
-            ProtoSnapshot::Payloads(set) => {
-                let deadlines = payloads_from_configs(set.payloads)?;
-                let held = deadlines.len();
-                let changed = self.sync_payload_deadlines(scope, deadlines).await?;
-                tracing::info!(fleet = %fleet_id, held, changed, "SyncFleet payload deadlines");
-                Ok(Response::new(set_applied(changed)))
-            }
             ProtoSnapshot::PayloadCatalog(catalog) => {
                 let catalog = catalog_from_wire(catalog)?;
                 let held = catalog.len();
@@ -3068,20 +3048,6 @@ impl FleetGrpc {
         })
         .await
     }
-
-    /// Deliver the payload exposure deadlines to the tick task — the same
-    /// one-path discipline [`sync_templates`](Self::sync_templates) follows.
-    async fn sync_payload_deadlines(
-        &self,
-        scope: Option<&SessionScope>,
-        deadlines: crate::payload_deadlines::PayloadDeadlines,
-    ) -> Result<bool, Status> {
-        self.call(scope, |reply| ServerCommand::SetPayloadDeadlines {
-            deadlines,
-            reply,
-        })
-        .await
-    }
 }
 
 /// The scope a `SyncFleet` snapshot is ordered within by
@@ -3091,7 +3057,6 @@ fn order_key(snapshot: &ProtoSnapshot) -> Option<&'static str> {
     match snapshot {
         ProtoSnapshot::Robots(_) => Some("robots"),
         ProtoSnapshot::JobTemplates(_) => Some("job_templates"),
-        ProtoSnapshot::Payloads(_) => Some("payloads"),
         ProtoSnapshot::PayloadCatalog(_) => Some("payload_catalog"),
         ProtoSnapshot::Overrides(_) => None,
     }
@@ -3281,6 +3246,14 @@ fn catalog_from_wire(
                 "payload name is required — it is the join key",
             ));
         }
+        // A stored limit is above zero and an unlimited type sends none, so a
+        // zero is a mistake — a payload that must finish in no time.
+        if payload.max_exposure_secs == Some(0) {
+            return Err(Status::invalid_argument(format!(
+                "payload `{}` has max_exposure_secs 0 — an unlimited type sends none",
+                payload.name,
+            )));
+        }
         out.insert(
             payload.name,
             crate::drive_settings::CatalogPayload {
@@ -3289,6 +3262,7 @@ fn catalog_from_wire(
                 width_mm: payload.width_mm.map(f64::from),
                 height_mm: payload.height_mm.map(f64::from),
                 cog_height_mm: payload.cog_height_mm.map(f64::from),
+                max_exposure_secs: payload.max_exposure_secs.map(u64::from),
                 pinned: declared_from_wire(payload.pinned.as_ref()),
                 tags: payload
                     .tags
@@ -3422,32 +3396,6 @@ fn overrides_from_wire(rows: &[probe_proto::fleet::ObjectOverride]) -> crate::ov
         rows.iter()
             .map(|r| (r.kind.as_str(), r.object_id.as_str(), r.enabled)),
     )
-}
-
-/// Read wire payload deadlines into a registry. A zero exposure is refused
-/// rather than stored: the wire omits unlimited types, so a zero is a mistake —
-/// a payload that must finish in no time — not "no limit".
-fn payloads_from_configs(
-    configs: Vec<PayloadDeadline>,
-) -> Result<crate::payload_deadlines::PayloadDeadlines, Status> {
-    let mut pairs = Vec::with_capacity(configs.len());
-    for config in configs {
-        if config.payload_type.is_empty() {
-            return Err(Status::invalid_argument(
-                "payload deadline payload_type is required — it is the join key",
-            ));
-        }
-        if config.max_exposure_secs == 0 {
-            return Err(Status::invalid_argument(format!(
-                "payload `{}` has max_exposure_secs 0 — an unlimited type is omitted, not sent as zero",
-                config.payload_type,
-            )));
-        }
-        pairs.push((config.payload_type, u64::from(config.max_exposure_secs)));
-    }
-    Ok(crate::payload_deadlines::PayloadDeadlines::from_pairs(
-        pairs,
-    ))
 }
 
 /// The hold a software update's outcome names, from its envelope's
@@ -3979,12 +3927,12 @@ impl FleetService for FleetGrpc {
         // Job templates come through the same handover as the roster.
         let templates = templates_from_configs(req.job_templates)?;
         let template_count = templates.len();
-        // Payload deadlines come through the same handover.
-        let payload_deadlines = payloads_from_configs(req.payloads)?;
-        let payload_count = payload_deadlines.len();
-        // The declared payloads the robots drive by come through it too; a
-        // Solution that predates them sends none.
+        // The declared payloads, with the exposure limits and the facts the robots
+        // drive by, come through it too.
         let payload_catalog = req.payload_catalog.map(catalog_from_wire).transpose()?;
+        let payload_count = payload_catalog
+            .as_ref()
+            .map_or(0, std::collections::BTreeMap::len);
         // The live layer comes through the same handover (ADR-068), and this is the
         // restart restore: the fleet may be a fresh process that remembers nothing,
         // and equipment under repair at that moment must come back still under repair.
@@ -4022,8 +3970,6 @@ impl FleetService for FleetGrpc {
             .await?;
         let connected = self.connect_declared_channels().await?;
         self.sync_templates(scope, templates).await?;
-        self.sync_payload_deadlines(scope, payload_deadlines)
-            .await?;
         if let Some(catalog) = payload_catalog {
             self.sync_payload_catalog(scope, req.solution_id.clone(), catalog)
                 .await?;
@@ -4046,7 +3992,7 @@ impl FleetService for FleetGrpc {
             templates = template_count,
             payloads = payload_count,
             overrides = override_count,
-            "InitFleet declared robots, job templates, payload deadlines and the live enabled layer"
+            "InitFleet declared robots, job templates, payload types and the live enabled layer"
         );
         // Orders are taken again only now, so none is judged on what came before.
         // The session's syncs are taken from here too.
@@ -7787,6 +7733,25 @@ mod tests {
         assert!(refused.message().contains("tote"), "{}", refused.message());
     }
 
+    /// A declared type's exposure limit is read off the wire; a limit of zero
+    /// is a mistake and refuses the catalog, naming the type.
+    #[test]
+    fn a_declared_type_carries_its_exposure_limit_and_zero_is_refused() {
+        let limited = |secs| probe_proto::fleet::PayloadCatalog {
+            payloads: vec![probe_proto::fleet::PayloadConfig {
+                max_exposure_secs: secs,
+                name: "tote".to_owned(),
+                ..probe_proto::fleet::PayloadConfig::default()
+            }],
+        };
+        let catalog = catalog_from_wire(limited(Some(90))).expect("read");
+        assert_eq!(catalog["tote"].max_exposure_secs, Some(90));
+        let catalog = catalog_from_wire(limited(None)).expect("read");
+        assert_eq!(catalog["tote"].max_exposure_secs, None);
+        let refused = catalog_from_wire(limited(Some(0))).expect_err("refused");
+        assert!(refused.message().contains("tote"), "{}", refused.message());
+    }
+
     /// A failed mission's event keeps the English line for old readers and carries the name's
     /// code, values and cause for the console.
     #[test]
@@ -8291,7 +8256,6 @@ mod tests {
             profile: 0,
             robot_configs: Vec::new(),
             job_templates: Vec::new(),
-            payloads: Vec::new(),
             payload_catalog: None,
             overrides: rows
                 .into_iter()
@@ -8897,7 +8861,7 @@ mod tests {
         assert!(echoed.applied, "the refused InitFleet applied nothing");
     }
 
-    // ── Job templates and payload deadlines while running ────────────────────
+    // ── Job templates and the payload catalog while running ────────────────────
 
     fn template_set(target: &str) -> ProtoSnapshot {
         ProtoSnapshot::JobTemplates(probe_proto::fleet::JobTemplateSet {
@@ -8911,13 +8875,18 @@ mod tests {
         })
     }
 
-    fn deadline_set(secs: u32) -> ProtoSnapshot {
-        ProtoSnapshot::Payloads(probe_proto::fleet::PayloadDeadlineSet {
-            payloads: vec![PayloadDeadline {
-                payload_type: "chilled".to_string(),
-                max_exposure_secs: secs,
+    fn exposure_catalog(secs: u32) -> probe_proto::fleet::PayloadCatalog {
+        probe_proto::fleet::PayloadCatalog {
+            payloads: vec![probe_proto::fleet::PayloadConfig {
+                name: "chilled".to_string(),
+                max_exposure_secs: Some(secs),
+                ..probe_proto::fleet::PayloadConfig::default()
             }],
-        })
+        }
+    }
+
+    fn deadline_set(secs: u32) -> ProtoSnapshot {
+        ProtoSnapshot::PayloadCatalog(exposure_catalog(secs))
     }
 
     async fn applied(grpc: &FleetGrpc, snapshot: ProtoSnapshot) -> bool {
@@ -8945,7 +8914,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn payload_deadlines_sync_while_running() {
+    async fn payload_exposure_limits_sync_while_running() {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
         let grpc = FleetGrpc::new(handle.commands.clone(), None);
         assert!(applied(&grpc, deadline_set(60)).await, "first delivery");
@@ -9098,13 +9067,11 @@ mod tests {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
         let grpc = FleetGrpc::new(handle.commands.clone(), None);
         let mut init = init_with_overrides(Vec::new());
-        let (ProtoSnapshot::JobTemplates(templates), ProtoSnapshot::Payloads(payloads)) =
-            (template_set("N-1"), deadline_set(60))
-        else {
+        let ProtoSnapshot::JobTemplates(templates) = template_set("N-1") else {
             unreachable!("built above");
         };
         init.job_templates = templates.templates;
-        init.payloads = payloads.payloads;
+        init.payload_catalog = Some(exposure_catalog(60));
         grpc.init_fleet(Request::new(init)).await.expect("init ok");
 
         assert!(!applied(&grpc, template_set("N-1")).await);

@@ -20,14 +20,23 @@ pub struct Carrier {
     pub max_payload_kg: Option<f64>,
 }
 
+/// What a declared payload type says about itself.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct DeclaredPayload {
+    /// Its weight, kg; `None` = not recorded, and weight is not judged.
+    pub weight_kg: Option<f64>,
+    /// The longest it may stay exposed, seconds; `None` = no limit.
+    pub max_exposure_secs: Option<u64>,
+}
+
 /// The payload facts the fleet judges by: what the serving solutions declare
 /// and what each robot carries.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PayloadFacts {
-    /// Declared payload types by name, each with its weight when recorded.
-    /// `None` = no solution has sent its declaration, and payload types are not
-    /// judged; an empty map = it declares none.
-    pub declared: Option<BTreeMap<String, Option<f64>>>,
+    /// Declared payload types by name. `None` = no solution has sent its
+    /// declaration, and payload types are not judged; an empty map = it
+    /// declares none.
+    pub declared: Option<BTreeMap<String, DeclaredPayload>>,
     /// Each robot's carrier facts, by serial.
     pub carriers: HashMap<String, Carrier>,
 }
@@ -40,6 +49,14 @@ impl PayloadFacts {
         self.declared
             .as_ref()
             .is_some_and(|declared| !declared.contains_key(payload))
+    }
+
+    /// The longest `payload` may stay exposed, seconds. `None` for a type that
+    /// sets no limit and for one not declared: only a declared type has a
+    /// deadline.
+    #[must_use]
+    pub fn max_exposure_secs(&self, payload: &str) -> Option<u64> {
+        self.declared.as_ref()?.get(payload)?.max_exposure_secs
     }
 
     /// Whether `payload` is judged when work goes to robots: a declared type.
@@ -57,7 +74,12 @@ impl PayloadFacts {
     /// one its roster does not describe is not judged, and carries it.
     #[must_use]
     pub fn carries(&self, serial: Option<&str>, payload: &str) -> bool {
-        let Some(weight) = self.declared.as_ref().and_then(|d| d.get(payload)) else {
+        let Some(weight) = self
+            .declared
+            .as_ref()
+            .and_then(|d| d.get(payload))
+            .map(|d| d.weight_kg)
+        else {
             return true;
         };
         let Some(carrier) = serial.and_then(|s| self.carriers.get(s)) else {
@@ -68,7 +90,7 @@ impl PayloadFacts {
             .as_ref()
             .is_none_or(|names| names.contains(payload));
         let bears = match (weight, carrier.max_payload_kg) {
-            (Some(weight), Some(rated)) => *weight <= rated,
+            (Some(weight), Some(rated)) => weight <= rated,
             _ => true,
         };
         takes && bears
@@ -79,12 +101,19 @@ impl PayloadFacts {
 mod tests {
     use super::*;
 
+    fn weighing(weight_kg: Option<f64>) -> DeclaredPayload {
+        DeclaredPayload {
+            weight_kg,
+            ..DeclaredPayload::default()
+        }
+    }
+
     fn facts() -> PayloadFacts {
         PayloadFacts {
             declared: Some(BTreeMap::from([
-                ("roll".to_owned(), Some(800.0)),
-                ("cart".to_owned(), Some(300.0)),
-                ("loose".to_owned(), None),
+                ("roll".to_owned(), weighing(Some(800.0))),
+                ("cart".to_owned(), weighing(Some(300.0))),
+                ("loose".to_owned(), weighing(None)),
             ])),
             carriers: HashMap::from([
                 (
@@ -147,5 +176,23 @@ mod tests {
             ..PayloadFacts::default()
         };
         assert!(declares_none.unknown("roll"));
+    }
+
+    /// A declared type's exposure limit reads back; one without a limit and one
+    /// not declared have none, and nothing declared means nothing is stamped.
+    #[test]
+    fn only_a_declared_type_has_an_exposure_limit() {
+        let mut facts = facts();
+        facts.declared.as_mut().unwrap().insert(
+            "wafer".to_owned(),
+            DeclaredPayload {
+                max_exposure_secs: Some(300),
+                ..DeclaredPayload::default()
+            },
+        );
+        assert_eq!(facts.max_exposure_secs("wafer"), Some(300));
+        assert_eq!(facts.max_exposure_secs("roll"), None, "declared, no limit");
+        assert_eq!(facts.max_exposure_secs("drum"), None, "not declared");
+        assert_eq!(PayloadFacts::default().max_exposure_secs("wafer"), None);
     }
 }

@@ -67,7 +67,6 @@ use crate::order_manager::{
     ClockReading, NAVIGATE, OrderManager, OrderOutcome, OrderRecord, PortMap, SOFTWARE_UPDATE,
     plan_missions,
 };
-use crate::payload_deadlines::PayloadDeadlines;
 use crate::payload_fit::{self, PayloadFacts};
 use crate::payload_hold::{
     EndReason, EvidenceGrade, HeldOutcome, Hold, HoldError, PayloadJudgement, PayloadPlace,
@@ -2409,11 +2408,6 @@ pub struct FleetCore {
     /// Delivered at `InitFleet` alongside the roster; empty until then, so a
     /// `JobTemplate` order arriving before delivery is refused, not misplanned.
     templates: TemplateRegistry,
-    /// Per-payload-type maximum exposure time. Delivered at `InitFleet`
-    /// alongside the roster and templates; empty until then, so an order whose
-    /// payload type is not (yet) delivered simply carries no deadline. A transport
-    /// order's deadline is stamped from this at intake.
-    payload_deadlines: PayloadDeadlines,
     /// The declared payload types and what each robot carries: who may take a
     /// transport's work. Empty until a solution sends its declaration, and then
     /// payload types are not judged. See ADR-086.

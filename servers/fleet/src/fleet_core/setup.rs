@@ -6,9 +6,9 @@ use super::{
     DEFAULT_OFF_GRAPH_SIZE_FACTOR, DEFAULT_OFF_GRAPH_TOLERANCE_M, DEFAULT_PARK_LIMIT_M,
     DEFAULT_SW_UPDATE_TIMEOUT_MS, DEFAULT_TARGET_SOC, DEFAULT_TICK_DT_MS, DeterminismLevel,
     EventLog, FleetCore, GradeTimes, HandoverTracker, HashMap, HashSet, HostInterfacePort, Mission,
-    MissionBook, OrderManager, PayloadDeadlines, PayloadFacts, PlannerPort, Retirement,
-    SchedulerPort, SimClock, SitePolicy, TemplateRegistry, TrafficPort, UnstartedOnStop, Uuid,
-    WORK_FROM_CHARGE_SOC, congestion,
+    MissionBook, OrderManager, PayloadFacts, PlannerPort, Retirement, SchedulerPort, SimClock,
+    SitePolicy, TemplateRegistry, TrafficPort, UnstartedOnStop, Uuid, WORK_FROM_CHARGE_SOC,
+    congestion,
 };
 
 impl FleetCore {
@@ -177,7 +177,6 @@ impl FleetCore {
             forgotten: Vec::new(),
             orders: OrderManager::new(),
             templates: TemplateRegistry::new(),
-            payload_deadlines: PayloadDeadlines::new(),
             payload_facts: PayloadFacts::default(),
             max_live_orders: DEFAULT_MAX_LIVE_ORDERS,
             host: None,
@@ -284,17 +283,9 @@ impl FleetCore {
         changed
     }
 
-    /// Install the per-payload-type exposure deadlines. Delivered at `InitFleet`
-    /// and by `SyncFleet`; a whole-snapshot swap, the same discipline the roster
-    /// follows. From here on, a transport order's deadline is stamped from this at
-    /// intake. Returns whether the set changed.
-    pub fn set_payload_deadlines(&mut self, deadlines: PayloadDeadlines) -> bool {
-        let changed = self.payload_deadlines != deadlines;
-        self.payload_deadlines = deadlines;
-        changed
-    }
-
     /// Install the declared payload types and what each robot carries in place.
+    /// A transport order's exposure deadline is stamped at intake from the
+    /// limit its declared type carries.
     /// Returns whether they changed.
     pub fn set_payload_facts(&mut self, facts: PayloadFacts) -> bool {
         let changed = self.payload_facts != facts;

@@ -430,11 +430,8 @@ message InitFleetRequest {
   // Job templates, delivered in the same hand-over as the roster. The fleet expands a
   // `JobTemplate` order into the steps of the matching template here.
   repeated JobTemplateConfig job_templates = 8;
-  // Maximum exposure time per payload type from master data, delivered in the same
-  // hand-over. When a transport order's `payload_type` is listed, the fleet stamps
-  // acceptance time plus that duration as the deadline and ends the order as
-  // `DeadlineExceeded` once it passes.
-  repeated PayloadDeadline payloads = 9;
+  reserved 9;
+  reserved "payloads";
   // Live layer of the effective `enabled` flag, delivered in the same hand-over
   // (ADR-068). Sending it at start is what restores state on restart: the fleet may be
   // a fresh process that remembers nothing, and equipment under repair must come back
@@ -444,9 +441,12 @@ message InitFleetRequest {
   // session's first hand-over installs the layer whatever came before, and the
   // count with it.
   uint64 overrides_generation = 11;
-  // The payload types this solution declares, delivered in the same hand-over.
-  // Absent = a Solution that does not send them: the fleet hands its robots no
-  // payloads to drive by. `payloads = 9` still carries the deadlines.
+  // The payload types this solution declares, delivered in the same hand-over,
+  // each with its maximum exposure time. When a transport order names a declared
+  // type that has one, the fleet stamps acceptance time plus that duration as the
+  // deadline and ends the order as `DeadlineExceeded` once it passes. Absent = a
+  // Solution that does not send them: the fleet hands its robots no payloads to
+  // drive by, and stamps no deadline.
   PayloadCatalog payload_catalog = 12;
 }
 
@@ -465,7 +465,7 @@ message PayloadConfig {
   optional uint32 width_mm = 5;
   optional uint32 height_mm = 6;
   string handling = 7;                    // handling code (ADR-074); empty = none recorded
-  optional uint32 max_exposure_secs = 8;  // absent = no limit
+  optional uint32 max_exposure_secs = 8;  // absent = no limit; never 0
   optional uint32 cog_height_mm = 9;      // above its base; absent = half its height
   // Limits and bands a person pinned on the payload; they stand above its tags.
   DriveDeclared pinned = 10;
@@ -605,15 +605,6 @@ message JobTemplateConfig {
   repeated probe.order.OrderStep steps = 2;
 }
 
-// Maximum exposure time for one payload type. `payload_type` is the string transport
-// orders carry; `max_exposure_secs` is how long (seconds) a payload of that type may
-// stay exposed before completion. 0 is never sent: a type without a limit is left
-// out of the list, and the fleet sets no deadline for an unlisted type.
-message PayloadDeadline {
-  string payload_type = 1;
-  uint32 max_exposure_secs = 2;
-}
-
 message InitFleetResponse {
   probe.common.MessageEnvelope envelope = 1;
   bool success = 2;
@@ -685,9 +676,10 @@ message SyncFleetRequest {
     // The same sets `InitFleet` carries, so an edit reaches a running fleet without a
     // restart. Orders already admitted keep what they were admitted with.
     JobTemplateSet job_templates = 7;
-    PayloadDeadlineSet payloads = 8;
     PayloadCatalog payload_catalog = 9;
   }
+  reserved 8;
+  reserved "payloads";
   // Where this snapshot stands among the sender's snapshots of the same scope
   // for the same owner: the sender takes it from one rising sequence before it
   // reads the rows the snapshot carries, so a snapshot read later never carries
@@ -700,10 +692,6 @@ message SyncFleetRequest {
 
 message JobTemplateSet {
   repeated JobTemplateConfig templates = 1;
-}
-
-message PayloadDeadlineSet {
-  repeated PayloadDeadline payloads = 1;
 }
 
 // A sync outside the current session is not answered here but refused

@@ -1801,7 +1801,17 @@ impl FleetRuntime {
         let declared = (!self.catalogs.is_empty()).then(|| {
             self.catalogs
                 .values()
-                .flat_map(|catalog| catalog.iter().map(|(name, p)| (name.clone(), p.weight_kg)))
+                .flat_map(|catalog| {
+                    catalog.iter().map(|(name, p)| {
+                        (
+                            name.clone(),
+                            crate::payload_fit::DeclaredPayload {
+                                weight_kg: p.weight_kg,
+                                max_exposure_secs: p.max_exposure_secs,
+                            },
+                        )
+                    })
+                })
                 .collect()
         });
         let carriers = self
@@ -1964,15 +1974,6 @@ impl FleetRuntime {
         self.catalogs.insert(owner.to_owned(), catalog);
         self.rebuild_settings();
         true
-    }
-
-    /// Install the payload exposure deadlines in place — the tick task's
-    /// `SetPayloadDeadlines` handler calls this. Returns whether the set changed.
-    pub fn set_payload_deadlines(
-        &mut self,
-        deadlines: crate::payload_deadlines::PayloadDeadlines,
-    ) -> bool {
-        self.core.set_payload_deadlines(deadlines)
     }
 
     /// Release the hold on a robot whose software update Solution installed —

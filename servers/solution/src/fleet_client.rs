@@ -21,9 +21,9 @@ use futures_util::StreamExt as _;
 use probe_proto::fleet::fleet_service_client::FleetServiceClient;
 use probe_proto::fleet::{
     ApplyMode, InitFleetRequest, JobTemplateConfig, JobTemplateSet, ObjectOverride,
-    OpenSessionRequest, OverrideSet, PayloadDeadline, PayloadDeadlineSet, RobotConfig, RobotRoster,
-    ShutdownFleetRequest, SoftwareUpdateInstalledRequest, SoftwareUpdateOutcome,
-    SoftwareUpdateSettledRequest, StopMode, SyncFleetRequest, sync_fleet_request::Snapshot,
+    OpenSessionRequest, OverrideSet, RobotConfig, RobotRoster, ShutdownFleetRequest,
+    SoftwareUpdateInstalledRequest, SoftwareUpdateOutcome, SoftwareUpdateSettledRequest, StopMode,
+    SyncFleetRequest, sync_fleet_request::Snapshot,
 };
 use probe_proto::order::{OrderStep, StepKind};
 use serde_json::Value;
@@ -702,9 +702,8 @@ async fn commission_in_turn(pool: &PgPool, solution_id: Uuid) -> Result<Option<u
     let declared = robot_configs.len();
     // Job templates travel in the same handoff as the roster — no new direction.
     let job_templates = job_template_configs(pool, solution_id).await?;
-    // Payload deadlines travel in the same handoff too, and the declared
-    // payloads the robots drive by beside them.
-    let payloads = payload_deadline_configs(pool).await?;
+    // The declared payloads, with their exposure limits and the facts the robots
+    // drive by, travel in the same handoff too.
     let payload_catalog = crate::fleet_drive::payload_catalog(pool, solution_id).await?;
     // The live override layer travels in the same handoff (ADR-068). Bundling it
     // here is **restart recovery**: after the fleet restarts, equipment under
@@ -741,7 +740,6 @@ async fn commission_in_turn(pool: &PgPool, solution_id: Uuid) -> Result<Option<u
         profile: 0,
         robot_configs,
         job_templates,
-        payloads,
         overrides,
         overrides_generation: u64::try_from(overrides_generation).unwrap_or(0),
         payload_catalog: Some(payload_catalog),
@@ -1249,32 +1247,6 @@ async fn job_template_configs(
         .collect())
 }
 
-/// Read the payload types that declare a maximum exposure time, keyed by the
-/// `name` an order's `payload_type` joins on.
-///
-/// Unlimited types (NULL `max_exposure_secs`) are **omitted**, not sent as
-/// zero: the fleet stamps a deadline only for types present here, so absence is
-/// exactly "no limit". A stored value is `> 0` by the column's CHECK.
-async fn payload_deadline_configs(pool: &PgPool) -> Result<Vec<PayloadDeadline>, String> {
-    let rows: Vec<(String, i32)> = sqlx::query_as(
-        "SELECT name, max_exposure_secs FROM payloads
-         WHERE max_exposure_secs IS NOT NULL
-         ORDER BY name",
-    )
-    .fetch_all(pool)
-    .await
-    .map_err(|e| format!("could not read payload deadlines: {e}"))?;
-    Ok(rows
-        .into_iter()
-        .map(|(payload_type, secs)| PayloadDeadline {
-            payload_type,
-            // The column's CHECK keeps this `> 0`; a stray non-positive value is
-            // clamped to a 1s floor rather than wrapping to a huge u32.
-            max_exposure_secs: u32::try_from(secs).unwrap_or(1),
-        })
-        .collect())
-}
-
 /// Map one `mission_skeleton` JSONB array to order steps. A step whose `kind`
 /// we cannot read is skipped, not delivered as a silent `Move`; a `Primitive`
 /// whose action the fleet does not run goes as an unspecified step, which the
@@ -1437,9 +1409,8 @@ pub enum Scope {
     /// The job templates the solution runs: a draft's declared heads, a live
     /// solution's pinned versions.
     JobTemplates,
-    /// The payload types: their deadlines (`payloads.max_exposure_secs`, every
-    /// type) and the catalog the robots drive by (the solution's declared
-    /// types, their tags written out).
+    /// The payload catalog: the solution's declared types with their exposure
+    /// limits and the facts the robots drive by, their tags written out.
     Payloads,
 }
 
@@ -1462,9 +1433,7 @@ async fn next_sync_order(pool: &PgPool) -> Result<u64, String> {
 /// Job templates (the solution's own) and payloads are sent whole like the live
 /// layer: the fleet compares and answers `applied = false` when nothing moved —
 /// a live solution's pinned templates never move on a save. An order it already
-/// admitted keeps what it was admitted with. Payloads go as two snapshots, the
-/// deadlines then the catalog, because a fleet that predates the catalog still
-/// reads its deadlines from the first.
+/// admitted keeps what it was admitted with.
 ///
 /// `Ok(None)` when no fleet is configured, or the solution's start has not
 /// finished (the start carries the set).
@@ -1477,50 +1446,33 @@ pub async fn sync_scope(
     scope: Scope,
 ) -> Result<Option<SyncOutcome>, String> {
     // Each order is taken before the rows its snapshot reads.
-    let (order, snapshots) = match scope {
+    let (order, snapshot) = match scope {
         Scope::Robots => return sync_robots(pool, solution_id).await,
         Scope::JobTemplates => (
             next_sync_order(pool).await?,
-            vec![Snapshot::JobTemplates(JobTemplateSet {
+            Snapshot::JobTemplates(JobTemplateSet {
                 templates: job_template_configs(pool, solution_id).await?,
-            })],
+            }),
         ),
         Scope::Payloads => (
             next_sync_order(pool).await?,
-            vec![
-                Snapshot::Payloads(PayloadDeadlineSet {
-                    payloads: payload_deadline_configs(pool).await?,
-                }),
-                Snapshot::PayloadCatalog(
-                    crate::fleet_drive::payload_catalog(pool, solution_id).await?,
-                ),
-            ],
+            Snapshot::PayloadCatalog(crate::fleet_drive::payload_catalog(pool, solution_id).await?),
         ),
     };
     let SyncTarget::Ready { endpoint, session } = sync_target(pool, solution_id).await? else {
         return Ok(None);
     };
-    let mut outcome: Option<SyncOutcome> = None;
-    for snapshot in snapshots {
-        let sent = sync_call(
-            pool,
-            &endpoint,
-            solution_id,
-            session,
-            (String::new(), order),
-            snapshot,
-        )
-        .await
-        .map_err(|(_, e)| e)?;
-        outcome = Some(match outcome {
-            Some(before) => SyncOutcome {
-                applied: before.applied || sent.applied,
-                ..before
-            },
-            None => sent,
-        });
-    }
-    Ok(outcome)
+    let sent = sync_call(
+        pool,
+        &endpoint,
+        solution_id,
+        session,
+        (String::new(), order),
+        snapshot,
+    )
+    .await
+    .map_err(|(_, e)| e)?;
+    Ok(Some(sent))
 }
 
 /// One `SyncFleet` call in `session`, that also says whether the fleet was out
@@ -1748,7 +1700,6 @@ mod tests {
                 })
                 .collect(),
             job_templates: Vec::new(),
-            payloads: Vec::new(),
             overrides: Vec::new(),
             overrides_generation: 0,
             payload_catalog: None,
