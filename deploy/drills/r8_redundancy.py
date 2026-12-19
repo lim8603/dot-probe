@@ -51,9 +51,9 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[2]
+from drill_common import BIN, REPO, Harness, ota_public_key
+
 RUN = REPO / "storages" / "r8"
-BIN = REPO / "target" / "debug"
 COMPOSE = ["docker", "compose", "-f", str(REPO / "deploy" / "docker-compose.execution.yml"),
            "--profile", "drill"]
 CONTAINER = "fleet-redundancy"
@@ -74,39 +74,15 @@ ROUTES = {21061: (21161, 21261), 8081: (8181, 8281), 1883: (1983, 2083)}
 STATUS_PORT = {"A": 8181, "B": 8281}
 AGENT_ADDR = {"A": "127.0.0.1:27412", "B": "127.0.0.1:27512"}
 
-T0 = time.monotonic()
-EVENTS: list[str] = []
-RESULTS: list[tuple[str, bool, str]] = []
-
-
-def now() -> float:
-    return time.monotonic() - T0
-
-
-def note(msg: str) -> None:
-    line = f"[{now():7.1f}s] {msg}"
-    EVENTS.append(line)
-    print(line, flush=True)
-
-
-def check(step: str, ok: bool, detail: str) -> bool:
-    RESULTS.append((step, ok, detail))
-    note(f"{'PASS' if ok else 'FAIL'} {step}: {detail}")
-    return ok
+H = Harness(RUN, events_file=False, sep=": ")
+EVENTS = H.events
+RESULTS = H.results
+PROCS = H.procs
+note, check, wait = H.note, H.check, H.wait_for
+secret, launch = H.secret, H.launch
 
 
 # --- tokens, status, ledger, agents ----------------------------------------------------------
-
-def secret() -> str:
-    path = REPO / "storages" / "local-stack" / "jwt.secret"
-    if path.exists():
-        return path.read_text().strip()
-    RUN.mkdir(parents=True, exist_ok=True)
-    path = RUN / "jwt.secret"
-    if not path.exists():
-        path.write_text(os.urandom(32).hex())
-    return path.read_text().strip()
-
 
 def token(key: str) -> str:
     def b64(raw: bytes) -> str:
@@ -169,17 +145,6 @@ def fleet_state(side: str) -> str:
         return f"error: {e}"
     rows = [m for m in status.get("managed", []) if m.get("packageName") == "fleet"]
     return rows[0].get("state", "?") if rows else "absent"
-
-
-def wait(what: str, cond, within: float, every: float = 0.2):
-    deadline = time.monotonic() + within
-    while time.monotonic() < deadline:
-        got = cond()
-        if got:
-            return got
-        time.sleep(every)
-    note(f"timed out after {within:.0f}s waiting for {what}")
-    return None
 
 
 # --- virtual address ---------------------------------------------------------------------------
@@ -256,17 +221,6 @@ class VirtualAddress:
 
 # --- processes ---------------------------------------------------------------------------------
 
-PROCS: dict[str, subprocess.Popen] = {}
-
-
-def launch(name: str, exe: Path, env: dict[str, str]) -> None:
-    log = open(RUN / f"{name}.log", "ab")
-    PROCS[name] = subprocess.Popen([str(exe)], env={**os.environ, **env}, cwd=REPO,
-                                   stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-                                   creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
-    note(f"started {name} (pid {PROCS[name].pid})")
-
-
 def pids_of(image: str) -> list[int]:
     out = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {image}", "/FO", "CSV", "/NH"],
                          capture_output=True, text=True).stdout
@@ -326,16 +280,6 @@ def write_managed(dir_: Path, executable: str, env: dict[str, str]) -> None:
         "restart": "on_failure",
         "respawn_exit_codes": [3],
     }], indent=2))
-
-
-def ota_public_key() -> str:
-    key = REPO / "storages" / "local-stack" / "ota-signing.key"
-    sign = BIN / "solution-sign-package.exe"
-    if not key.exists():
-        key.parent.mkdir(parents=True, exist_ok=True)
-        subprocess.run([str(sign), "keygen", "--out", str(key)], check=True, capture_output=True)
-    return subprocess.run([str(sign), "public", "--key", str(key)], check=True,
-                          capture_output=True, text=True).stdout.strip()
 
 
 def teardown() -> None:

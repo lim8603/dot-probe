@@ -30,9 +30,9 @@ from __future__ import annotations
 import subprocess
 import sys
 import time
-from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[2]
+from drill_common import REPO, DbNodes, Harness, docker
+
 RUN = REPO / "storages" / "r11"
 IMAGE = "timescale/timescaledb:2.30.1-pg16"
 NETWORK = "probe-r11"
@@ -43,60 +43,12 @@ SENDER_TIMEOUT = "5s"
 NODES = {"A": "fleet-db-a", "B": "fleet-db-b"}
 APP = {"A": "fleet_a", "B": "fleet_b"}
 
-T0 = time.monotonic()
-EVENTS: list[str] = []
-RESULTS: list[tuple[str, bool, str]] = []
-
-
-def now() -> float:
-    return time.monotonic() - T0
-
-
-def note(msg: str) -> None:
-    line = f"[{now():7.1f}s] {msg}"
-    EVENTS.append(line)
-    print(line, flush=True)
-
-
-def check(step: str, ok: bool, detail: str) -> bool:
-    RESULTS.append((step, ok, detail))
-    note(f"{'PASS' if ok else 'FAIL'} {step}: {detail}")
-    return ok
-
-
-def docker(*args: str, check_rc: bool = True) -> str:
-    out = subprocess.run(["docker", *args], capture_output=True, text=True,
-                         encoding="utf-8", errors="replace")
-    if check_rc and out.returncode != 0:
-        raise RuntimeError(f"docker {' '.join(args[:3])}: {out.stderr.strip()}")
-    return out.stdout.strip()
-
-
-def sql(node: str, query: str, db: str = DB) -> str:
-    out = subprocess.run(["docker", "exec", NODES[node], "psql", "-U", "probe", "-d", db,
-                          "-v", "ON_ERROR_STOP=1", "-tAc", query],
-                         capture_output=True, text=True, encoding="utf-8", errors="replace")
-    if out.returncode != 0:
-        raise RuntimeError(f"{node}: {query[:60]}: {out.stderr.strip()}")
-    return out.stdout.strip()
-
-
-def try_sql(node: str, query: str) -> str | None:
-    try:
-        return sql(node, query)
-    except RuntimeError:
-        return None
-
-
-def wait(what: str, cond, within: float, every: float = 0.2):
-    deadline = time.monotonic() + within
-    while time.monotonic() < deadline:
-        got = cond()
-        if got:
-            return got
-        time.sleep(every)
-    note(f"timed out after {within:.0f}s waiting for {what}")
-    return None
+H = Harness(RUN, events_file=False, sep=": ")
+EVENTS = H.events
+RESULTS = H.results
+note, check, wait = H.note, H.check, H.wait_for
+DBN = DbNodes(NODES, DB)
+sql, try_sql, rows, tcp_ready = DBN.sql, DBN.try_sql, DBN.rows, DBN.tcp_ready
 
 
 def start_insert(node: str, tag: str) -> subprocess.Popen:
@@ -104,16 +56,6 @@ def start_insert(node: str, tag: str) -> subprocess.Popen:
     return subprocess.Popen(["docker", "exec", NODES[node], "psql", "-U", "probe", "-d", DB,
                              "-tAc", f"INSERT INTO drill(tag) VALUES ('{tag}')"],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-
-
-def tcp_ready(node: str) -> bool:
-    """Up on TCP: the image's init runs a socket-only server first, then restarts."""
-    return subprocess.run(["docker", "exec", NODES[node], "pg_isready", "-h", "127.0.0.1",
-                           "-U", "probe"], capture_output=True).returncode == 0
-
-
-def rows(node: str) -> set[str]:
-    return set(filter(None, sql(node, "SELECT tag FROM drill").splitlines()))
 
 
 def replication(node: str) -> str:
