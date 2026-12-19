@@ -116,6 +116,32 @@ fn loopback() -> String {
 }
 
 impl ManagedEntry {
+    /// An entry with every optional field at the value an absent field deserializes to.
+    #[must_use]
+    pub fn new(
+        package_name: impl Into<String>,
+        version: impl Into<String>,
+        executable: impl Into<PathBuf>,
+    ) -> Self {
+        Self {
+            package_name: package_name.into(),
+            version: version.into(),
+            executable: executable.into(),
+            args: Vec::new(),
+            env: BTreeMap::new(),
+            working_dir: None,
+            peer_port: 0,
+            peer_host: loopback(),
+            peer_url: None,
+            stop_grace_secs: None,
+            restart: RestartPolicy::default(),
+            respawn_exit_codes: Vec::new(),
+            memory_protected: false,
+            sw_instance_id: None,
+            autostart: crate::autostart::AutostartOptions::default(),
+        }
+    }
+
     /// The environment the program starts with: the instance values, the exit codes
     /// it is started again on, and the install's ledger id once Solution has sent it.
     #[must_use]
@@ -948,21 +974,8 @@ mod tests {
 
     fn entry(name: &str, port: u16) -> ManagedEntry {
         ManagedEntry {
-            package_name: name.to_owned(),
-            version: "0.1.0".to_owned(),
-            executable: PathBuf::from("./x"),
-            args: Vec::new(),
-            working_dir: None,
             peer_port: port,
-            peer_host: loopback(),
-            peer_url: None,
-            stop_grace_secs: None,
-            restart: RestartPolicy::default(),
-            env: BTreeMap::new(),
-            respawn_exit_codes: Vec::new(),
-            memory_protected: false,
-            sw_instance_id: None,
-            autostart: crate::autostart::AutostartOptions::default(),
+            ..ManagedEntry::new(name, "0.1.0", "./x")
         }
     }
 

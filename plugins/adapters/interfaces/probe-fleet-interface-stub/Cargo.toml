@@ -10,7 +10,6 @@ description = "FleetInterfacePort test stub — lightweight in-process fake robo
 [dependencies]
 probe-fleet-interface = { path = "../../../../ports/probe-fleet-interface" }
 probe-clock = { path = "../../../../core/probe-clock" }
-serde = { workspace = true }
 serde_json = { workspace = true }
 uuid = { version = "1", features = ["v4", "serde"] }
 

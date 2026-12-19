@@ -161,19 +161,6 @@ impl SimClock {
         Ok(())
     }
 
-    /// Set the tick interval.
-    ///
-    /// # Errors
-    ///
-    /// Returns `ClockError::InvalidTickInterval` if `ms` is 0.
-    pub fn set_tick_interval(&mut self, ms: u64) -> Result<(), ClockError> {
-        if ms == 0 {
-            return Err(ClockError::InvalidTickInterval(ms));
-        }
-        self.tick_interval_ms = ms;
-        Ok(())
-    }
-
     /// Reset the clock to time 0.
     ///
     /// Preserves `tick_interval_ms` and `determinism` (construction-time config).
@@ -309,22 +296,6 @@ mod tests {
     fn determinism_level_getter() {
         let clock = SimClock::with_defaults(DeterminismLevel::SemiDeterministic);
         assert_eq!(clock.determinism(), DeterminismLevel::SemiDeterministic);
-    }
-
-    #[test]
-    fn set_tick_interval() {
-        let mut clock = SimClock::with_defaults(DeterminismLevel::FullyDeterministic);
-        assert_eq!(clock.tick_interval_ms(), 100);
-        clock.set_tick_interval(50).unwrap();
-        assert_eq!(clock.tick_interval_ms(), 50);
-        clock.tick().unwrap();
-        assert_eq!(clock.sim_time_ms(), 50);
-
-        // Zero interval is invalid.
-        assert_eq!(
-            clock.set_tick_interval(0),
-            Err(ClockError::InvalidTickInterval(0))
-        );
     }
 
     #[test]

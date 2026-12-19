@@ -15,7 +15,7 @@ pub mod stub;
 pub mod types;
 
 pub use port::{DEFAULT_SELF_TEST_DEADLINE, ProtectiveStopPort};
-pub use stub::{StubProtectiveStop, StubProtectiveStopNone};
+pub use stub::StubProtectiveStop;
 pub use types::{ProtectiveStopCapability, SafetyZone, SelfTest};
 
 #[cfg(test)]
@@ -261,26 +261,6 @@ mod tests {
         assert_eq!(stub.device_id(), "estop-front");
     }
 
-    // ── StubProtectiveStopNone ─────────────────────────────
-
-    #[test]
-    fn stub_none_always_safe() {
-        let stub = StubProtectiveStopNone::new("none");
-        assert!(!stub.emergency_stop_active());
-        assert!(!stub.is_zone_violated(SafetyZone::HardwareProtective));
-        assert!(!stub.is_zone_violated(SafetyZone::SoftwareProtective));
-        assert!(!stub.is_zone_violated(SafetyZone::Warning));
-        assert!(!stub.is_zone_violated(SafetyZone::Custom(255)));
-        assert_eq!(stub.capabilities(), ProtectiveStopCapability::empty());
-        assert_eq!(stub.health().status, SensorStatus::Ok);
-    }
-
-    #[test]
-    fn stub_none_device_info() {
-        let stub = StubProtectiveStopNone::new("no-estop");
-        assert_eq!(stub.device_id(), "no-estop");
-    }
-
     // ── Trait object safety ────────────────────────────────
 
     #[test]
@@ -293,14 +273,6 @@ mod tests {
         assert!(!port.emergency_stop_active());
         assert!(!port.is_zone_violated(SafetyZone::SoftwareProtective));
         assert_eq!(port.device_id(), "scanner-1");
-    }
-
-    #[test]
-    fn trait_object_none_dispatches() {
-        let stub = StubProtectiveStopNone::new("none");
-        let port: Box<dyn ProtectiveStopPort> = Box::new(stub);
-        assert!(!port.emergency_stop_active());
-        assert_eq!(port.capabilities(), ProtectiveStopCapability::empty());
     }
 
     // ── DeviceInfo upcasting (edition 2024 trait upcasting) ──

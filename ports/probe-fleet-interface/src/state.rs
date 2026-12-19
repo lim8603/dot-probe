@@ -277,7 +277,6 @@ pub struct RobotStateUpdated {
     ///
     /// Adapters that always know the ground truth (the simulator) report
     /// `true`, which is what [`RobotStateUpdated::new`] sets.
-    #[serde(default = "localized_default")]
     pub localized: bool,
     /// Operating mode: what the physical key says.
     ///
@@ -434,15 +433,6 @@ pub struct RobotStateUpdated {
     pub handover: crate::handover::HandoverReport,
 }
 
-/// Serde default for [`RobotStateUpdated::localized`].
-///
-/// `true`, so a payload written before the field existed still deserializes as
-/// "this pose means something" — the reading that every producer at the time
-/// intended.
-const fn localized_default() -> bool {
-    true
-}
-
 impl RobotStateUpdated {
     /// A healthy report from an automatic robot at a localized pose.
     ///
@@ -569,23 +559,13 @@ impl RobotTaskEvent {
 
     /// Progress ratio if this is a `TaskProgress` event, `None` otherwise.
     ///
-    /// The value should be in `[0.0, 1.0]` by convention. Use
-    /// [`progress_clamped`](Self::progress_clamped) for a guaranteed-range value.
+    /// The value should be in `[0.0, 1.0]` by convention.
     #[must_use]
     pub fn progress(&self) -> Option<f64> {
         match self {
             Self::TaskProgress { progress, .. } => Some(*progress),
             _ => None,
         }
-    }
-
-    /// Clamped progress ratio in `[0.0, 1.0]`, or `None` if not a progress event.
-    ///
-    /// A NaN progress carries no information and maps to `0.0`.
-    #[must_use]
-    pub fn progress_clamped(&self) -> Option<f64> {
-        self.progress()
-            .map(|p| if p.is_nan() { 0.0 } else { p.clamp(0.0, 1.0) })
     }
 
     #[must_use]
@@ -722,14 +702,15 @@ mod tests {
         assert!(state.localized);
     }
 
-    /// A payload written before the field existed must not read back as "not
-    /// localized" — every producer at the time meant the pose to count.
+    /// A payload that does not say whether the pose means anything is refused:
+    /// reading it as localized would turn "I don't know where I am" into a
+    /// place on the map.
     #[test]
-    fn missing_localized_deserializes_as_localized() {
+    fn a_payload_without_localized_is_refused() {
         let json = r#"{"robot_id":"00000000-0000-0000-0000-000000000000",
             "x":1.0,"y":2.0,"theta":0.0,"velocity":0.0,"battery":1.0,"run_state":"Idle"}"#;
-        let parsed: RobotStateUpdated = serde_json::from_str(json).unwrap();
-        assert!(parsed.localized);
+        let err = serde_json::from_str::<RobotStateUpdated>(json).unwrap_err();
+        assert!(err.to_string().contains("localized"), "{err}");
     }
 
     /// A payload that omits the mode reads back as `Unknown`, and an omitted
@@ -738,7 +719,8 @@ mod tests {
     #[test]
     fn missing_mode_deserializes_as_unknown() {
         let json = r#"{"robot_id":"00000000-0000-0000-0000-000000000000",
-            "x":0.0,"y":0.0,"theta":0.0,"velocity":0.0,"battery":1.0,"run_state":"Idle"}"#;
+            "x":0.0,"y":0.0,"theta":0.0,"velocity":0.0,"battery":1.0,"localized":true,
+            "run_state":"Idle"}"#;
         let parsed: RobotStateUpdated = serde_json::from_str(json).unwrap();
         assert_eq!(parsed.mode, RobotModeState::Unknown);
         assert!(parsed.fault.is_clear());
@@ -828,35 +810,6 @@ mod tests {
             assert_eq!(event.robot_id(), rid);
             assert_eq!(event.task_id(), tid);
         }
-    }
-
-    #[test]
-    fn progress_clamped_stays_in_unit_range_for_any_input() {
-        let event = |progress: f64| RobotTaskEvent::TaskProgress {
-            robot_id: Uuid::nil(),
-            task_id: Uuid::nil(),
-            progress,
-            message: None,
-        };
-        for (raw, expected) in [
-            (0.5, 0.5),
-            (-0.25, 0.0),
-            (1.5, 1.0),
-            (f64::NEG_INFINITY, 0.0),
-            (f64::INFINITY, 1.0),
-            (f64::NAN, 0.0),
-        ] {
-            let clamped = event(raw).progress_clamped().unwrap();
-            assert!(
-                (clamped - expected).abs() < f64::EPSILON,
-                "progress {raw} clamped to {clamped}, expected {expected}"
-            );
-        }
-        let started = RobotTaskEvent::TaskStarted {
-            robot_id: Uuid::nil(),
-            task_id: Uuid::nil(),
-        };
-        assert_eq!(started.progress_clamped(), None);
     }
 
     #[test]

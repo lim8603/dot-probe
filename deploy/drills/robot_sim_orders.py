@@ -93,6 +93,49 @@ def grpc(method: str, body: dict) -> dict:
     return json.loads(out.stdout)
 
 
+def move(w, serial: str, node: str) -> str:
+    """Orders `serial` to `node` and says so; the id of the order. `w` is the drill's world."""
+    answer = grpc("SubmitOrder", {
+        "order_source": "MES", "envelope": {"message_id": str(uuid.uuid4())},
+        "kind": "ORDER_KIND_MOVE", "dest_zone_id": node, "robot": serial,
+    })
+    if not answer.get("success"):
+        sys.exit(f"FAIL: move {serial} -> {node} refused: {answer}")
+    w.say(f"{serial} -> {node}: order {answer['orderId']}")
+    return answer["orderId"]
+
+
+def settle(w, orders: dict[str, str], timeout_s: float, during=None,
+           cancel=None) -> dict[str, str]:
+    """Pumps the frames until every order in `orders` (name -> id) ended; their states.
+
+    `w` is the drill's world (`pump`, `say`). An order still open at the timeout is
+    cancelled with `cancel(order_id)`, by default straight through the order service.
+    """
+    ends: dict[str, str] = {}
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline and len(ends) < len(orders):
+        w.pump()
+        if during:
+            during()
+        for name, oid in orders.items():
+            if name not in ends:
+                state = grpc("GetOrderStatus", {"order_id": oid}).get("state")
+                if state in ENDED:
+                    ends[name] = state
+                    w.say(f"{name} {state}")
+        time.sleep(0.5)
+    for name in orders.keys() - ends.keys():
+        ends[name] = "OPEN"
+        if cancel:
+            cancel(orders[name])
+        else:
+            grpc("CancelOrder", {"envelope": {"message_id": str(uuid.uuid4())},
+                                 "external_id": orders[name]})
+        w.say(f"{name} still open after {timeout_s:.0f} s: cancelled")
+    return ends
+
+
 def wait(what: str, done, timeout_s: float):
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:

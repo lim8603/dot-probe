@@ -306,7 +306,7 @@ impl RouteNode {
 /// serde helper — skip a `false` bool on serialize (there is no `Default`-based
 /// skip for scalars).
 #[allow(clippy::trivially_copy_pass_by_ref)]
-fn is_false(b: &bool) -> bool {
+pub(crate) fn is_false(b: &bool) -> bool {
     !*b
 }
 
@@ -317,7 +317,7 @@ fn is_true(b: &bool) -> bool {
     *b
 }
 
-const fn enabled_by_default() -> bool {
+pub(crate) const fn enabled_by_default() -> bool {
     true
 }
 
@@ -407,11 +407,9 @@ pub enum OrientationType {
     Global,
 }
 
-/// Id of the reverse half a retired `Bidirectional` link unfolds into
-/// (ADR-072). Deterministic on purpose: frozen world packs unfold on read and
-/// the Solution migration `0066_a_link_has_one_direction` unfolds stored
-/// overlays; both must name the reverse half alike, or a live override of the
-/// old link misses one side.
+/// Id suffix of the reverse half of a two-way connection: a link `L` and its
+/// opposite `L~r` (ADR-072). The Solution migration `0066_a_link_has_one_direction`
+/// names the reverse halves it made the same way.
 pub const REVERSE_LINK_SUFFIX: &str = "~r";
 
 /// How far a curved link's end may lie from its node, metres: a curve starts
@@ -419,84 +417,40 @@ pub const REVERSE_LINK_SUFFIX: &str = "~r";
 /// node without its curve. See ADR-096.
 pub const TRAJECTORY_END_TOLERANCE_M: f64 = 0.001;
 
-/// The retired `direction` field, still carried by frozen world packs and
-/// older IR files (ADR-072). Read, never written.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-enum LegacyDirection {
-    Forward,
-    Backward,
-    Bidirectional,
-}
+/// The retired link `direction` entry (ADR-072). It only exists to be refused:
+/// ignoring it would read a two-way link as one-way.
+struct RetiredDirection;
 
-/// A route link as it may arrive on the wire, the old shape included.
-#[derive(Debug, Deserialize)]
-struct WireRouteLink {
-    id: String,
-    from: String,
-    to: String,
-    #[serde(default)]
-    direction: Option<LegacyDirection>,
-    #[serde(default)]
-    speed_limit: Option<f64>,
-    #[serde(default)]
-    cost: Option<f64>,
-    #[serde(default)]
-    drive: Option<LinkDrive>,
-    #[serde(default)]
-    trajectory: Option<Nurbs>,
-    #[serde(default = "enabled_by_default")]
-    enabled: bool,
-}
-
-impl WireRouteLink {
-    /// The one-way links this entry meant: `Backward` turns around,
-    /// `Bidirectional` becomes two with the reverse named `{id}~r`. A link that
-    /// turns around drives its curve the other way.
-    fn unfold(self) -> Vec<RouteLink> {
-        let Self {
-            id,
-            from,
-            to,
-            direction,
-            speed_limit,
-            cost,
-            drive,
-            trajectory,
-            enabled,
-        } = self;
-        let back = trajectory.as_ref().map(Nurbs::reversed);
-        let link = |id: String, from: String, to: String, trajectory: Option<Nurbs>| RouteLink {
-            id,
-            from,
-            to,
-            speed_limit,
-            cost,
-            drive,
-            trajectory,
-            enabled,
-        };
-        match direction {
-            None | Some(LegacyDirection::Forward) => vec![link(id, from, to, trajectory)],
-            Some(LegacyDirection::Backward) => vec![link(id, to, from, back)],
-            Some(LegacyDirection::Bidirectional) => {
-                let reverse = format!("{id}{REVERSE_LINK_SUFFIX}");
-                vec![
-                    link(id, from.clone(), to.clone(), trajectory),
-                    link(reverse, to, from, back),
-                ]
-            }
-        }
+impl<'de> Deserialize<'de> for RetiredDirection {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        serde::de::IgnoredAny::deserialize(deserializer)?;
+        Err(serde::de::Error::custom(
+            "route link `direction` is retired (ADR-072): a link goes from -> to only; \
+             write a two-way connection as two links",
+        ))
     }
 }
 
-/// Read `route_links` in either shape (ADR-072). The one place links are read
-/// from data, so the one place the old shape is understood.
-pub(crate) fn unfold_route_links<'de, D>(deserializer: D) -> Result<Vec<RouteLink>, D::Error>
+#[derive(Deserialize)]
+struct RouteLinkEntry {
+    #[serde(default)]
+    #[allow(dead_code, reason = "read only so that its presence is refused")]
+    direction: Option<RetiredDirection>,
+    #[serde(flatten)]
+    link: RouteLink,
+}
+
+/// Read `route_links` from data, refusing a retired `direction` entry. The one
+/// place links are read from data.
+pub(crate) fn read_route_links<'de, D>(deserializer: D) -> Result<Vec<RouteLink>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
-    let wire = Vec::<WireRouteLink>::deserialize(deserializer)?;
-    Ok(wire.into_iter().flat_map(WireRouteLink::unfold).collect())
+    let entries = Vec::<RouteLinkEntry>::deserialize(deserializer)?;
+    Ok(entries.into_iter().map(|entry| entry.link).collect())
 }
 
 /// Well-known node constraint constants. The editor offers them, the overlay
@@ -751,37 +705,6 @@ mod tests {
         assert_eq!(parsed.constraints, vec!["charging-only"]);
     }
 
-    /// An old two-way link with a curve unfolds into two links that drive the
-    /// same curve in opposite ways. See ADR-072 · ADR-096.
-    #[test]
-    fn an_old_two_way_curve_unfolds_into_one_curve_each_way() {
-        let curve = Nurbs::arc([0.0, 0.0], 0.4, [2.0, 0.0]).unwrap();
-        // JSON text reads a float back to within its last bit, not exactly.
-        let same = |a: Option<&Nurbs>, b: &Nurbs| {
-            let a = a.unwrap();
-            a.degree == b.degree
-                && a.knot_vector == b.knot_vector
-                && a.control_points
-                    .iter()
-                    .zip(&b.control_points)
-                    .all(|(p, q)| {
-                        (p.x - q.x).abs() < 1e-12
-                            && (p.y - q.y).abs() < 1e-12
-                            && (p.weight - q.weight).abs() < 1e-12
-                    })
-        };
-        let wire = serde_json::json!([{
-            "id": "L", "from": "A", "to": "B", "direction": "Bidirectional",
-            "trajectory": serde_json::to_value(&curve).unwrap(),
-        }]);
-        let text = wire.to_string();
-        let mut de = serde_json::Deserializer::from_str(&text);
-        let links = unfold_route_links(&mut de).unwrap();
-        assert_eq!(links.len(), 2);
-        assert!(same(links[0].trajectory.as_ref(), &curve));
-        assert!(same(links[1].trajectory.as_ref(), &curve.reversed()));
-    }
-
     #[test]
     fn route_link_serde_with_optionals() {
         let link = RouteLink {
@@ -811,10 +734,8 @@ mod tests {
         assert!(node.enabled);
         assert_eq!(serde_json::to_value(&node).unwrap().get("enabled"), None);
 
-        let link: RouteLink = serde_json::from_str(
-            r#"{"id":"L","from":"A","to":"B","direction":"Forward","enabled":false}"#,
-        )
-        .unwrap();
+        let link: RouteLink =
+            serde_json::from_str(r#"{"id":"L","from":"A","to":"B","enabled":false}"#).unwrap();
         assert!(!link.enabled);
         assert_eq!(serde_json::to_value(&link).unwrap()["enabled"], false);
 

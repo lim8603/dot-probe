@@ -576,10 +576,8 @@ pub struct OrderStatusReport {
     /// the partial state names a problem the caller has no way to look into.
     pub mission_ids: Vec<Uuid>,
     /// Why it ended, once it has; see [`HostEndReason`].
-    #[serde(default)]
     pub end_reason: Option<HostEndReason>,
     /// Where its payload is, once it has ended.
-    #[serde(default)]
     pub payload_location: Option<HostPayloadLocation>,
     /// The equipment handshake it ended on, when a failed one ended it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -642,13 +640,6 @@ impl OrderStatusReport {
                 sim_time_ms,
             )
         }
-    }
-
-    /// Attach a detail string (failure cause).
-    #[must_use]
-    pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
-        self.detail = Some(detail.into());
-        self
     }
 
     /// Name the missions the order became.
@@ -826,7 +817,6 @@ mod tests {
             OrderStatusReport::new("MES-1", Uuid::new_v4(), HostOrderState::Completed, 12_000);
         assert_eq!(report.external_id, "MES-1");
         assert!(report.detail.is_none());
-        assert_eq!(report.with_detail("boom").detail.as_deref(), Some("boom"));
     }
 
     /// A refusal that does not say why is a refusal the upstream cannot act on,
@@ -861,9 +851,9 @@ mod tests {
         assert!(report.reason.is_none() && report.cancel_kind.is_none());
     }
 
-    /// A report stored before the two ending fields existed still reads.
+    /// What an order ended on and where its payload is survive the round trip.
     #[test]
-    fn a_report_without_an_ending_still_reads() {
+    fn a_report_with_an_ending_round_trips() {
         let report = OrderStatusReport::new("MES-1", Uuid::new_v4(), HostOrderState::Failed, 1)
             .with_ending(
                 Some(HostEndReason::EmergencyStop),
@@ -871,14 +861,9 @@ mod tests {
                     robot_id: Uuid::nil(),
                 }),
             );
-        let mut json = serde_json::to_value(&report).expect("serialize");
-        let parsed: OrderStatusReport = serde_json::from_value(json.clone()).expect("deserialize");
+        let json = serde_json::to_value(&report).expect("serialize");
+        let parsed: OrderStatusReport = serde_json::from_value(json).expect("deserialize");
         assert_eq!(parsed, report);
-        let object = json.as_object_mut().expect("an object");
-        object.remove("end_reason");
-        object.remove("payload_location");
-        let old: OrderStatusReport = serde_json::from_value(json).expect("deserialize");
-        assert_eq!((old.end_reason, old.payload_location), (None, None));
     }
 
     #[test]

@@ -75,7 +75,8 @@ struct SourceEntry {
 
 // ── Diagnostics ──────────────────────────────────────────────────────
 
-/// Per-source diagnostic snapshot.
+/// Per-source diagnostic snapshot, read by tests only.
+#[cfg(test)]
 #[derive(Debug, Clone)]
 pub struct SourceDiagnostic {
     /// Source name (from `LocalizationPort::name()`).
@@ -136,27 +137,31 @@ impl LocalizationFusion {
         }
     }
 
-    /// Number of sources.
+    /// Number of sources (tests only).
+    #[cfg(test)]
     #[must_use]
-    pub fn source_count(&self) -> usize {
+    pub(crate) fn source_count(&self) -> usize {
         self.sources.len()
     }
 
-    /// Index of the currently active source.
+    /// Index of the currently active source (tests only).
+    #[cfg(test)]
     #[must_use]
-    pub fn active_index(&self) -> usize {
+    pub(crate) fn active_index(&self) -> usize {
         self.active_idx
     }
 
-    /// Name of the currently active source.
+    /// Name of the currently active source (tests only).
+    #[cfg(test)]
     #[must_use]
-    pub fn active_name(&self) -> &str {
+    pub(crate) fn active_name(&self) -> &str {
         self.sources[self.active_idx].port.name()
     }
 
-    /// Diagnostic snapshot of all sources.
+    /// Diagnostic snapshot of all sources (tests only).
+    #[cfg(test)]
     #[must_use]
-    pub fn diagnostics(&self) -> Vec<SourceDiagnostic> {
+    pub(crate) fn diagnostics(&self) -> Vec<SourceDiagnostic> {
         self.sources
             .iter()
             .enumerate()
@@ -178,8 +183,9 @@ impl LocalizationFusion {
         }
     }
 
-    /// Changes the fusion policy at runtime (e.g. an operator override).
-    pub fn set_policy(&mut self, policy: FusionPolicy) {
+    /// Changes the fusion policy (tests only).
+    #[cfg(test)]
+    pub(crate) fn set_policy(&mut self, policy: FusionPolicy) {
         self.config.policy = policy;
     }
 

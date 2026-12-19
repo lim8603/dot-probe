@@ -506,13 +506,6 @@ impl SimDoor {
         self.seen.response_ms = response_ms;
     }
 
-    /// Opens in `open_ms` and closes in `close_ms`.
-    #[must_use]
-    pub fn with_timing(mut self, open_ms: u64, close_ms: u64) -> Self {
-        self.set_timing(open_ms, close_ms);
-        self
-    }
-
     /// Opens in `open_ms` and closes in `close_ms` from the next move of its leaf.
     pub fn set_timing(&mut self, open_ms: u64, close_ms: u64) {
         self.open_ms = open_ms;

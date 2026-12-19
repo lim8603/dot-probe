@@ -19,7 +19,7 @@ pub mod stub;
 pub mod types;
 
 pub use port::JoystickPort;
-pub use stub::{StubJoystick, StubJoystickNone};
+pub use stub::StubJoystick;
 pub use types::{JoyButtons, JoyStick, JoyTriggers, JoystickCapability, JoystickState, button};
 
 #[cfg(test)]
@@ -241,15 +241,6 @@ mod tests {
         stub.reset().unwrap();
         assert!(!stub.is_connected());
         assert_eq!(stub.latest_state(), JoystickState::NEUTRAL);
-    }
-
-    #[test]
-    fn stub_none_is_always_neutral() {
-        let mut none = StubJoystickNone::new("joy-none");
-        assert_eq!(none.capabilities(), JoystickCapability::empty());
-        none.connect(std::time::Duration::from_secs(1)).unwrap();
-        none.read().unwrap();
-        assert_eq!(none.latest_state(), JoystickState::NEUTRAL);
     }
 
     #[test]

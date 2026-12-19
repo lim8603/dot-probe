@@ -285,25 +285,11 @@ async fn wait_ready<L: Launcher + Sync>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::supervise::RestartPolicy;
 
     fn entry(name: &str, autostart: AutostartOptions) -> ManagedEntry {
         ManagedEntry {
-            package_name: name.to_owned(),
-            version: "1.0.0".to_owned(),
-            executable: "x".into(),
-            args: Vec::new(),
-            env: std::collections::BTreeMap::new(),
-            working_dir: None,
-            peer_port: 0,
-            peer_host: "127.0.0.1".to_owned(),
-            peer_url: None,
-            stop_grace_secs: None,
-            restart: RestartPolicy::default(),
-            respawn_exit_codes: Vec::new(),
-            memory_protected: false,
-            sw_instance_id: None,
             autostart,
+            ..ManagedEntry::new(name, "1.0.0", "x")
         }
     }
 

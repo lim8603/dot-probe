@@ -128,20 +128,8 @@ name = "delivery_tls"
 path = "tests/delivery_tls.rs"
 required-features = ["serve"]
 
-# Runs one `Stage` by hand. An example, so it never mixes into the shipped
-# binaries or competes with them for a name.
-[[example]]
-name = "stage_once"
-path = "examples/stage_once.rs"
-required-features = ["serve"]
-
-# Runs one `Install` by hand.
-[[example]]
-name = "install_once"
-path = "examples/install_once.rs"
-required-features = ["serve"]
-
-# Sends one start, stop or restart by hand.
+# Sends one start, stop or restart by hand. An example, so it never mixes into
+# the shipped binaries or competes with them for a name.
 [[example]]
 name = "control_once"
 path = "examples/control_once.rs"

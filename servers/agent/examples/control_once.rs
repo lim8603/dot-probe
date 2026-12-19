@@ -1,7 +1,7 @@
 //! Asks a running agent to start, stop or restart one managed program, for checking by hand.
 //!
-//! The counterpart of `install_once`. In operation Solution makes this call; a drill uses it to
-//! have a real agent start programs inside its own unit.
+//! In operation Solution makes this call; a drill uses it to have a real agent start programs
+//! inside its own unit.
 //!
 //! ```bash
 //! cargo run -p probe-agent-server --features serve,insecure-plaintext \

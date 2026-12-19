@@ -95,9 +95,10 @@ impl ReflectorMap {
         self.pairwise[i][j]
     }
 
-    /// Returns the indices of landmarks within `radius` of `(x, y)`.
+    /// Returns the indices of landmarks within `radius` of `(x, y)` (tests only).
+    #[cfg(test)]
     #[must_use]
-    pub fn within_radius(&self, x: f64, y: f64, radius: f64) -> Vec<usize> {
+    pub(crate) fn within_radius(&self, x: f64, y: f64, radius: f64) -> Vec<usize> {
         let r2 = radius * radius;
         self.landmarks
             .iter()

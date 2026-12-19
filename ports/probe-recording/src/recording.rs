@@ -3,8 +3,7 @@
 //! See ADR-006 §7. A [`RecordPoint`] is a single measurement sample (pose,
 //! velocity, a sensor reading) modelled directly on the `InfluxDB` data
 //! model: a `measurement` name, string `tags`, typed `fields`, and an
-//! optional millisecond `timestamp`. The production driver encodes these to
-//! `InfluxDB` line protocol; the runtime batches them through a
+//! optional millisecond `timestamp`. The runtime batches them through a
 //! [`RecordingSink`].
 
 use thiserror::Error;
@@ -138,9 +137,7 @@ pub enum RecordingError {
 
 /// A sink that durably records batches of [`RecordPoint`]s.
 ///
-/// Implementations: the `InfluxDB` line-protocol driver
-/// (`plugins/adapters/recording`) and the in-memory [`MemorySink`] used for
-/// tests.
+/// Implementations: the in-memory [`MemorySink`] used for tests.
 ///
 /// `write` SHOULD be batch-efficient: the runtime accumulates points and
 /// flushes a slice at a time.

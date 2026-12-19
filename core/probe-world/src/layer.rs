@@ -132,9 +132,8 @@ pub const DEFAULT_NODE_ARRIVAL_RADIUS_M: f64 = 0.20;
 pub struct NavigationLayer {
     #[serde(default)]
     pub route_nodes: Vec<RouteNode>,
-    /// Always one-way (ADR-072). A retired `Bidirectional` entry in a frozen
-    /// pack or an older IR file unfolds here into two.
-    #[serde(default, deserialize_with = "crate::entity::unfold_route_links")]
+    /// Always one-way (ADR-072); a retired `direction` entry is refused.
+    #[serde(default, deserialize_with = "crate::entity::read_route_links")]
     pub route_links: Vec<RouteLink>,
     /// Metres from a node within which a robot counts as having reached it,
     /// for every node that does not set its own
@@ -264,34 +263,37 @@ mod tests {
         assert_eq!(parsed.route_links.len(), 1);
     }
 
-    /// ADR-072: an old two-way entry unfolds into two one-way links that keep
-    /// its attributes; the reverse half is `{id}~r`, the name the solution
-    /// migration gives it too. Writing it back never brings `direction` back.
+    /// ADR-072: a link has one direction. A retired `direction` entry is
+    /// refused by name; ignoring it would read a two-way link as one-way.
     #[test]
-    fn a_legacy_bidirectional_link_unfolds_into_two() {
-        let json = r#"{"route_links":[
-            {"id":"L1","from":"N1","to":"N2","direction":"Bidirectional","speed_limit":1.5,"enabled":false},
-            {"id":"L2","from":"N2","to":"N3","direction":"Backward"},
-            {"id":"L3","from":"N3","to":"N4"}
-        ]}"#;
-        let layer: NavigationLayer = serde_json::from_str(json).unwrap();
-        let ends: Vec<(&str, &str, &str)> = layer
-            .route_links
-            .iter()
-            .map(|l| (l.id.as_str(), l.from.as_str(), l.to.as_str()))
-            .collect();
-        let reverse = format!("L1{REVERSE_LINK_SUFFIX}");
-        assert_eq!(
-            ends,
-            vec![
-                ("L1", "N1", "N2"),
-                (reverse.as_str(), "N2", "N1"),
-                ("L2", "N3", "N2"),
-                ("L3", "N3", "N4"),
-            ]
+    fn a_retired_direction_field_is_refused_by_name() {
+        for direction in ["Bidirectional", "Backward", "Forward"] {
+            let json = format!(
+                r#"{{"route_links":[{{"id":"L1","from":"N1","to":"N2","direction":"{direction}"}}]}}"#
+            );
+            let err = serde_json::from_str::<NavigationLayer>(&json).unwrap_err();
+            let message = err.to_string();
+            assert!(message.contains("`direction` is retired"), "{message}");
+        }
+    }
+
+    /// A pair of one-way links is how two-way travel is written (ADR-072); the
+    /// reverse half is `{id}~r`, the name the solution migration gives it.
+    /// Writing a layer back never brings `direction` back.
+    #[test]
+    fn a_two_way_connection_is_a_pair_of_links() {
+        let json = format!(
+            r#"{{"route_links":[
+                {{"id":"L1","from":"N1","to":"N2","speed_limit":1.5,"enabled":false}},
+                {{"id":"L1{REVERSE_LINK_SUFFIX}","from":"N2","to":"N1","cost":4.0}}
+            ]}}"#
         );
-        assert_eq!(layer.route_links[1].speed_limit, Some(1.5));
-        assert!(!layer.route_links[1].enabled);
+        let layer: NavigationLayer = serde_json::from_str(&json).unwrap();
+        assert_eq!(layer.route_links.len(), 2);
+        assert_eq!(layer.route_links[0].speed_limit, Some(1.5));
+        assert!(!layer.route_links[0].enabled);
+        assert_eq!(layer.route_links[1].cost, Some(4.0));
+        assert!(layer.route_links[1].enabled);
 
         let written = serde_json::to_string(&layer).unwrap();
         assert!(!written.contains("direction"), "{written}");

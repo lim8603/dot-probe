@@ -105,25 +105,12 @@ impl PeerBook {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
 
     fn entry(name: &str, port: u16) -> ManagedEntry {
         ManagedEntry {
-            package_name: name.to_owned(),
-            version: "1.0.0".to_owned(),
-            executable: PathBuf::from("./x"),
-            args: Vec::new(),
-            env: BTreeMap::new(),
-            working_dir: None,
             peer_port: port,
-            peer_host: "127.0.0.1".to_owned(),
-            peer_url: None,
-            stop_grace_secs: None,
-            restart: crate::supervise::RestartPolicy::default(),
-            respawn_exit_codes: Vec::new(),
-            memory_protected: false,
-            sw_instance_id: None,
-            autostart: crate::autostart::AutostartOptions::default(),
+            ..ManagedEntry::new(name, "1.0.0", "./x")
         }
     }
 

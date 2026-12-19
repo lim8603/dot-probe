@@ -38,8 +38,7 @@ members = [
     "plugins/adapters/interfaces/probe-fleet-interface-stub",
     "plugins/adapters/interfaces/probe-fleet-interface-vda5050",
     "plugins/adapters/interfaces/probe-fleet-interface-conduit",
-    # ADR-016 R3: plugins/adapters/ — recording/maintenance storage drivers
-    "plugins/adapters/recording/probe-recording-influxdb",
+    # ADR-016 R3: plugins/adapters/ — maintenance storage drivers
     "plugins/adapters/maintenance/probe-maintenance-sqlite",
     "plugins/adapters/eventstream/probe-event-stream-redis",
     # ADR-016 R3: plugins grouped by kind — strategies/ (policy-swap algorithms)

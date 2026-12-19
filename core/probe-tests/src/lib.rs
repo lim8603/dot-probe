@@ -10,6 +10,9 @@
 static ALLOC_GUARD: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
 
 #[cfg(test)]
+mod fixtures;
+
+#[cfg(test)]
 mod world_pipeline;
 
 #[cfg(test)]
@@ -23,10 +26,6 @@ mod determinism;
 
 #[cfg(test)]
 mod adapter_robot;
-
-/// Robot-layer to Fleet-axis translation. This is the only crate that sees both.
-#[cfg(test)]
-mod robot_fleet_axes;
 
 #[cfg(test)]
 mod vda5050_mapping;

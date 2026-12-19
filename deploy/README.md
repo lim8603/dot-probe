@@ -438,8 +438,9 @@ sibling suite's live fixtures mid-run.
 ### Cleaning up what already accumulated
 
 ```bash
-node deploy/purge-test-data.mjs            # dry run — prints what it would remove
-node deploy/purge-test-data.mjs --apply    # actually remove
+node deploy/purge-test-data-api.mjs            # dry run — prints what it would remove
+node deploy/purge-test-data-api.mjs --apply    # actually remove
+# both need a running `solution-serve-test`
 ```
 
 Name-pattern based, so it errs toward leaving rows alone. It is for the backlog
