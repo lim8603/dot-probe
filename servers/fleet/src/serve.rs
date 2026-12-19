@@ -8988,9 +8988,18 @@ mod tests {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
         let grpc = FleetGrpc::new(handle.commands.clone(), None);
         start_session(&grpc, "sol-1").await;
-        assert!(applied(&grpc, catalog_with_exposure(60)).await, "first delivery");
-        assert!(!applied(&grpc, catalog_with_exposure(60)).await, "same set again");
-        assert!(applied(&grpc, catalog_with_exposure(90)).await, "an edited deadline");
+        assert!(
+            applied(&grpc, catalog_with_exposure(60)).await,
+            "first delivery"
+        );
+        assert!(
+            !applied(&grpc, catalog_with_exposure(60)).await,
+            "same set again"
+        );
+        assert!(
+            applied(&grpc, catalog_with_exposure(90)).await,
+            "an edited deadline"
+        );
     }
 
     /// A delivered job template with no steps is unusable master data: it is
