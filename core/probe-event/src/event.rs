@@ -79,18 +79,6 @@ pub enum ProbeEvent {
         /// Serialized robot state snapshot.
         state: serde_json::Value,
     },
-    InstructionDownloaded {
-        envelope: EventEnvelope,
-        robot_id: String,
-        pack_id: String,
-    },
-    InstructionStepReported {
-        envelope: EventEnvelope,
-        robot_id: String,
-        step_id: String,
-        /// Step execution status (e.g. "ok", "failed", "skipped").
-        status: String,
-    },
 
     // ── Traffic ──────────────────────────────────────────────────────
     ZoneEntryGranted {
@@ -106,11 +94,6 @@ pub enum ProbeEvent {
     },
 
     // ── Safety / Alarm ────────────────────────────────────────────────
-    EmergencyTriggered {
-        envelope: EventEnvelope,
-        robot_id: String,
-        trigger: String,
-    },
     AlarmRaised {
         envelope: EventEnvelope,
         source: String,
@@ -223,11 +206,8 @@ impl ProbeEvent {
             | Self::TaskCompleted { envelope, .. }
             | Self::TaskFailed { envelope, .. }
             | Self::RobotStateUpdated { envelope, .. }
-            | Self::InstructionDownloaded { envelope, .. }
-            | Self::InstructionStepReported { envelope, .. }
             | Self::ZoneEntryGranted { envelope, .. }
             | Self::ZoneEntryDenied { envelope, .. }
-            | Self::EmergencyTriggered { envelope, .. }
             | Self::AlarmRaised { envelope, .. }
             | Self::AlarmCleared { envelope, .. }
             | Self::ChargingStarted { envelope, .. }
@@ -269,11 +249,8 @@ impl ProbeEvent {
             | Self::TaskCompleted { .. }
             | Self::TaskFailed { .. }
             | Self::RobotStateUpdated { .. }
-            | Self::InstructionDownloaded { .. }
-            | Self::InstructionStepReported { .. }
             | Self::ZoneEntryGranted { .. }
             | Self::ZoneEntryDenied { .. }
-            | Self::EmergencyTriggered { .. }
             | Self::AlarmRaised { .. }
             | Self::AlarmCleared { .. }
             | Self::ChargingStarted { .. }
@@ -308,11 +285,8 @@ impl ProbeEvent {
             Self::TaskCompleted { .. } => "TaskCompleted",
             Self::TaskFailed { .. } => "TaskFailed",
             Self::RobotStateUpdated { .. } => "RobotStateUpdated",
-            Self::InstructionDownloaded { .. } => "InstructionDownloaded",
-            Self::InstructionStepReported { .. } => "InstructionStepReported",
             Self::ZoneEntryGranted { .. } => "ZoneEntryGranted",
             Self::ZoneEntryDenied { .. } => "ZoneEntryDenied",
-            Self::EmergencyTriggered { .. } => "EmergencyTriggered",
             Self::AlarmRaised { .. } => "AlarmRaised",
             Self::AlarmCleared { .. } => "AlarmCleared",
             Self::ChargingStarted { .. } => "ChargingStarted",
@@ -400,17 +374,6 @@ mod tests {
                 robot_id: "R1".into(),
                 state: serde_json::json!({"battery": 85}),
             },
-            ProbeEvent::InstructionDownloaded {
-                envelope: env(),
-                robot_id: "R1".into(),
-                pack_id: "P1".into(),
-            },
-            ProbeEvent::InstructionStepReported {
-                envelope: env(),
-                robot_id: "R1".into(),
-                step_id: "S1".into(),
-                status: "ok".into(),
-            },
             ProbeEvent::ZoneEntryGranted {
                 envelope: env(),
                 robot_id: "R1".into(),
@@ -421,11 +384,6 @@ mod tests {
                 robot_id: "R1".into(),
                 zone_id: "Z1".into(),
                 reason: "occupied".into(),
-            },
-            ProbeEvent::EmergencyTriggered {
-                envelope: env(),
-                robot_id: "R1".into(),
-                trigger: "e-stop".into(),
             },
             ProbeEvent::AlarmRaised {
                 envelope: env(),
@@ -484,7 +442,7 @@ mod tests {
                 robot_id: Some("R1".into()),
             },
         ];
-        assert_eq!(events.len(), 24, "should cover all 24 variants");
+        assert_eq!(events.len(), 21, "should cover all 21 variants");
         for event in &events {
             let json = serde_json::to_string(event).unwrap();
             let parsed: ProbeEvent = serde_json::from_str(&json).unwrap();
@@ -549,17 +507,6 @@ mod tests {
                 robot_id: "r".into(),
                 state: serde_json::json!({}),
             },
-            ProbeEvent::InstructionDownloaded {
-                envelope: env(),
-                robot_id: "r".into(),
-                pack_id: "p".into(),
-            },
-            ProbeEvent::InstructionStepReported {
-                envelope: env(),
-                robot_id: "r".into(),
-                step_id: "s".into(),
-                status: "s".into(),
-            },
             ProbeEvent::ZoneEntryGranted {
                 envelope: env(),
                 robot_id: "r".into(),
@@ -570,11 +517,6 @@ mod tests {
                 robot_id: "r".into(),
                 zone_id: "z".into(),
                 reason: "r".into(),
-            },
-            ProbeEvent::EmergencyTriggered {
-                envelope: env(),
-                robot_id: "r".into(),
-                trigger: "t".into(),
             },
             ProbeEvent::AlarmRaised {
                 envelope: env(),
@@ -729,10 +671,10 @@ mod tests {
 
     #[test]
     fn envelope_accessor() {
-        let event = ProbeEvent::EmergencyTriggered {
+        let event = ProbeEvent::OrderReceived {
             envelope: EventEnvelope::new(SimTime::from_ms(999), "adapter"),
-            robot_id: "R-01".into(),
-            trigger: "e-stop".into(),
+            order_id: "O1".into(),
+            source: "WMS".into(),
         };
         assert_eq!(event.envelope().producer, "adapter");
     }
