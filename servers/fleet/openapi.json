@@ -1507,7 +1507,7 @@
           },
           "stop_unstarted": {
             "$ref": "#/components/schemas/UnstartedOnStop",
-            "description": "What a graceful stop does with unstarted work now: the policy's\n`stop.unstarted` where it says, the deployment's value where it does\nnot."
+            "description": "What a graceful stop does with unstarted work now: the policy's\n`stop.unstarted` where it says, the default where it does not."
           }
         }
       },
@@ -2309,7 +2309,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "Order events committed to the ledger and not yet on the event stream\n(ADR-077 ⑤), as last measured. `null` where no stream is copied to: a\nstandby, or a fleet without a ledger or a stream.",
+            "description": "Order events committed to the ledger and not yet on the event stream\n(ADR-077 ⑤), as last measured. `null` where nothing is measured: no stream\nis copied to (a standby, or a fleet without a ledger or a stream), the\nfirst measurement is not taken yet, or the ledger did not answer the last.",
             "minimum": 0
           },
           "version": {

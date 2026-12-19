@@ -239,7 +239,10 @@ async fn a_stream_outage_delays_the_copy_and_a_replay_does_not_double_it() {
     let (_, order_id) = recorded_order(&pool).await;
     let lag = relay(&pool, stream.clone());
 
-    wait_until("the unsent row to be counted", async || lag.unsent() >= 1).await;
+    wait_until("the unsent row to be counted", async || {
+        lag.unsent().is_some_and(|n| n >= 1)
+    })
+    .await;
     assert!(lag.oldest_unsent_age().is_some());
     assert!(stream_events(&stream, order_id).is_empty());
     assert!(

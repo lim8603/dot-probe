@@ -1733,8 +1733,7 @@ pub struct AppliedPolicyBody {
     /// Keys the policy holds that the fleet does not know, left unread.
     pub ignored: Vec<String>,
     /// What a graceful stop does with unstarted work now: the policy's
-    /// `stop.unstarted` where it says, the deployment's value where it does
-    /// not.
+    /// `stop.unstarted` where it says, the default where it does not.
     pub stop_unstarted: probe_fleet_interface::policy::UnstartedOnStop,
     /// The deployment's route-cost values (ADR-109), which no policy sets.
     pub route_cost: RouteCostBody,
@@ -1979,8 +1978,9 @@ pub struct FleetRunStatus {
     /// `fleet_estop_latch_unread`.
     pub estop_latch_unread: bool,
     /// Order events committed to the ledger and not yet on the event stream
-    /// (ADR-077 ⑤), as last measured. `null` where no stream is copied to: a
-    /// standby, or a fleet without a ledger or a stream.
+    /// (ADR-077 ⑤), as last measured. `null` where nothing is measured: no stream
+    /// is copied to (a standby, or a fleet without a ledger or a stream), the
+    /// first measurement is not taken yet, or the ledger did not answer the last.
     pub unsent_order_events: Option<u64>,
     /// How long the oldest of them has waited, in ms. `null` when none is
     /// waiting or no stream is copied to.

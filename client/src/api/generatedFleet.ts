@@ -720,8 +720,7 @@ export interface components {
             solution?: string | null;
             /**
              * @description What a graceful stop does with unstarted work now: the policy's
-             *     `stop.unstarted` where it says, the deployment's value where it does
-             *     not.
+             *     `stop.unstarted` where it says, the default where it does not.
              */
             stop_unstarted: components["schemas"]["UnstartedOnStop"];
         };
@@ -1230,8 +1229,9 @@ export interface components {
             /**
              * Format: int64
              * @description Order events committed to the ledger and not yet on the event stream
-             *     (ADR-077 ⑤), as last measured. `null` where no stream is copied to: a
-             *     standby, or a fleet without a ledger or a stream.
+             *     (ADR-077 ⑤), as last measured. `null` where nothing is measured: no stream
+             *     is copied to (a standby, or a fleet without a ledger or a stream), the
+             *     first measurement is not taken yet, or the ledger did not answer the last.
              */
             unsent_order_events?: number | null;
             /** @description Fleet build version. */

@@ -214,6 +214,9 @@ async fn a_standby_on_a_ledger_too_old_for_the_lease_says_so_once() {
     ledger.pool().close().await;
     scratch.drop_now().await;
 
-    assert!(waited.is_err(), "a standby that cannot ask for the lease waits");
+    assert!(
+        waited.is_err(),
+        "a standby that cannot ask for the lease waits"
+    );
     assert_eq!(told, 1, "said once, not every ask");
 }

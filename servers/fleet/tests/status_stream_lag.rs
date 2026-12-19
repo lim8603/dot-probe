@@ -93,18 +93,20 @@ async fn status(port: u16) -> serde_json::Value {
 }
 
 /// A relay behind the ledger shows its backlog on `/status`, and one that has
-/// caught up shows none.
+/// caught up shows none. One that has not measured yet shows neither: nothing is
+/// known, which is not "caught up".
 #[tokio::test]
 async fn status_shows_how_far_the_order_stream_is_behind() {
-    let lag = Arc::new(StreamLag::default());
-    let port = serve(Some(Arc::clone(&lag))).await;
+    let unmeasured = status(serve(Some(Arc::new(StreamLag::default()))).await).await;
+    assert!(unmeasured["unsent_order_events"].is_null(), "{unmeasured}");
+    assert!(unmeasured["oldest_unsent_order_event_age_ms"].is_null());
 
-    let caught_up = status(port).await;
+    let caught_up = status(serve(Some(Arc::new(StreamLag::measured(0, None)))).await).await;
     assert_eq!(caught_up["unsent_order_events"], 0);
     assert!(caught_up["oldest_unsent_order_event_age_ms"].is_null());
 
-    lag.set(3, Some(Duration::from_millis(2_500)));
-    let behind = status(port).await;
+    let lag = StreamLag::measured(3, Some(Duration::from_millis(2_500)));
+    let behind = status(serve(Some(Arc::new(lag))).await).await;
     assert_eq!(behind["unsent_order_events"], 3);
     assert_eq!(behind["oldest_unsent_order_event_age_ms"], 2_500);
 }

@@ -44,6 +44,8 @@ const MEASURE_EVERY: Duration = Duration::from_secs(5);
 /// That is "beyond retention", not a divergence.
 #[derive(Debug)]
 pub struct StreamLag {
+    /// Events unsent at the last measurement; `u64::MAX` = not measured (yet, or
+    /// the last measurement failed).
     unsent: AtomicU64,
     /// Age of the oldest unsent row in ms; `u64::MAX` = none unsent.
     oldest_ms: AtomicU64,
@@ -52,17 +54,36 @@ pub struct StreamLag {
 impl Default for StreamLag {
     fn default() -> Self {
         Self {
-            unsent: AtomicU64::new(0),
+            unsent: AtomicU64::new(u64::MAX),
             oldest_ms: AtomicU64::new(u64::MAX),
         }
     }
 }
 
 impl StreamLag {
-    /// Order events committed but not yet on the stream, as last measured.
+    /// A lag already measured: `unsent` events waiting, the oldest for `oldest`.
     #[must_use]
-    pub fn unsent(&self) -> u64 {
-        self.unsent.load(Ordering::Relaxed)
+    pub fn measured(unsent: u64, oldest: Option<Duration>) -> Self {
+        let lag = Self::default();
+        lag.set(unsent, oldest);
+        lag
+    }
+
+    /// Order events committed but not yet on the stream, as last measured;
+    /// `None` while nothing is measured: before the first measurement, or while
+    /// the ledger does not answer. Not the same as `Some(0)`, caught up.
+    #[must_use]
+    pub fn unsent(&self) -> Option<u64> {
+        match self.unsent.load(Ordering::Relaxed) {
+            u64::MAX => None,
+            n => Some(n),
+        }
+    }
+
+    /// Forget the measurement: the ledger did not answer.
+    fn clear(&self) {
+        self.unsent.store(u64::MAX, Ordering::Relaxed);
+        self.oldest_ms.store(u64::MAX, Ordering::Relaxed);
     }
 
     /// How long the oldest of them has waited, as last measured.
@@ -75,8 +96,9 @@ impl StreamLag {
     }
 
     /// Note a measurement: `unsent` events waiting, the oldest for `oldest`.
-    pub fn set(&self, unsent: u64, oldest: Option<Duration>) {
-        self.unsent.store(unsent, Ordering::Relaxed);
+    fn set(&self, unsent: u64, oldest: Option<Duration>) {
+        self.unsent
+            .store(unsent.min(u64::MAX - 1), Ordering::Relaxed);
         self.oldest_ms.store(
             oldest.map_or(u64::MAX, |d| {
                 u64::try_from(d.as_millis()).unwrap_or(u64::MAX - 1)
@@ -240,7 +262,11 @@ async fn run(pool: &PgPool, stream: &dyn EventStream, retention: Duration, lag: 
         }
 
         if measured.is_none_or(|at| at.elapsed() >= MEASURE_EVERY) {
-            if let Ok((unsent, oldest)) = measure(pool).await {
+            let measurement = measure(pool).await;
+            if measurement.is_err() {
+                lag.clear();
+            }
+            if let Ok((unsent, oldest)) = measurement {
                 lag.set(unsent, oldest);
                 let now_beyond = oldest.is_some_and(|age| age > retention);
                 if now_beyond && !beyond {
@@ -307,9 +333,13 @@ mod tests {
     #[test]
     fn lag_reads_back_what_was_measured() {
         let lag = StreamLag::default();
-        assert_eq!((lag.unsent(), lag.oldest_unsent_age()), (0, None));
+        assert_eq!((lag.unsent(), lag.oldest_unsent_age()), (None, None));
         lag.set(3, Some(Duration::from_secs(9)));
-        assert_eq!(lag.unsent(), 3);
+        assert_eq!(lag.unsent(), Some(3));
         assert_eq!(lag.oldest_unsent_age(), Some(Duration::from_secs(9)));
+        lag.clear();
+        assert_eq!((lag.unsent(), lag.oldest_unsent_age()), (None, None));
+        lag.set(0, None);
+        assert_eq!(lag.unsent(), Some(0), "caught up is a measurement");
     }
 }

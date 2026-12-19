@@ -4459,7 +4459,7 @@ async fn status_handler(State(state): State<WsState>, headers: HeaderMap) -> Axu
             ledger_stalled: run.ledger_stalled,
             estop_latched: run.estop_latched,
             estop_latch_unread: run.estop_latch_unread,
-            unsent_order_events: state.run.stream_lag.as_ref().map(|lag| lag.unsent()),
+            unsent_order_events: state.run.stream_lag.as_ref().and_then(|lag| lag.unsent()),
             oldest_unsent_order_event_age_ms: state
                 .run
                 .stream_lag
