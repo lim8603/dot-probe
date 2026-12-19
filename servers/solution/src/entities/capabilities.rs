@@ -56,18 +56,18 @@ async fn list() -> Json<Vec<CapabilityEntry>> {
 ///
 /// # Errors
 /// [`ApiError::Validation`] if the value is not an array, if an entry is not a
-/// string, or if a string entry is neither catalogued for this subject nor marked as a vendor's own
-/// (`x-` prefix).
+/// string (the message names its position), or if a string entry is neither
+/// catalogued for this subject nor marked as a vendor's own (`x-` prefix).
 pub fn validate(value: &Value, subject: Subject) -> ApiResult<()> {
     let entries = value
         .as_array()
         .ok_or_else(|| ApiError::Validation("capabilities must be an array".to_owned()))?;
 
-    for entry in entries {
+    for (index, entry) in entries.iter().enumerate() {
         let Some(id) = entry.as_str() else {
-            return Err(ApiError::Validation(
-                "capabilities must be an array of strings".to_owned(),
-            ));
+            return Err(ApiError::Validation(format!(
+                "capabilities must be an array of strings (entry {index} is not a string)"
+            )));
         };
         if capability::is_declarable(id, subject) {
             continue;
