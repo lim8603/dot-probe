@@ -1813,8 +1813,7 @@ pub const RUN_BEAT: Duration = Duration::from_secs(5);
 /// Whether a boot quarantines what the runs before it kept dying with, by
 /// `restart.quarantine` of the policy the last hand-over brought (`last`, the
 /// text as it came). A policy that does not set it, or none recorded, leaves it
-/// to `FLEET_RESTART_QUARANTINE` (`off` turns it off) while that is still read,
-/// and otherwise on.
+/// on.
 #[must_use]
 pub fn restart_quarantine_on(last: Option<&str>) -> bool {
     restart_quarantine(last).on
@@ -1834,21 +1833,9 @@ pub fn restart_quarantine(last: Option<&str>) -> crate::wire::BootQuarantineBody
             from: QuarantineFrom::Policy,
         };
     }
-    match std::env::var("FLEET_RESTART_QUARANTINE") {
-        Ok(v) => {
-            eprintln!(
-                "FLEET_RESTART_QUARANTINE is read only while the solution's policy does not set \
-                 restart.quarantine; set it there"
-            );
-            BootQuarantineBody {
-                on: !v.trim().eq_ignore_ascii_case("off"),
-                from: QuarantineFrom::Deployment,
-            }
-        }
-        Err(_) => BootQuarantineBody {
-            on: true,
-            from: QuarantineFrom::Default,
-        },
+    BootQuarantineBody {
+        on: true,
+        from: QuarantineFrom::Default,
     }
 }
 

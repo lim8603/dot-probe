@@ -1022,9 +1022,6 @@ pub struct FleetRuntime {
     /// This boot's crash-loop quarantine decision; `None` until a ledger
     /// answered.
     boot_quarantine: Option<crate::wire::BootQuarantineBody>,
-    /// What a graceful stop does with unstarted work where the policy does not
-    /// say: the deployment's value, read once at boot.
-    deployed_unstarted: UnstartedOnStop,
     /// Set while the boot waits for its solution's handover.
     handover: Option<HandoverWait>,
     /// The service session Solution works in (ADR-084). In memory only: a
@@ -1505,7 +1502,6 @@ impl FleetRuntime {
             applied_policy: None,
             policy_applied_at_ms: None,
             boot_quarantine: None,
-            deployed_unstarted: UnstartedOnStop::default(),
             handover: None,
             sessions: crate::service_session::Sessions::default(),
             #[cfg(feature = "serve")]
@@ -2041,20 +2037,6 @@ impl FleetRuntime {
             .settle_unreadable(order_id, external_id, settlement)
     }
 
-    /// What a graceful stop does with work that has not started, as the
-    /// deployment sets it: it holds until a hand-over's policy says otherwise,
-    /// and again after one that does not say. See
-    /// [`FleetCore::set_unstarted_on_stop`](crate::fleet_core::FleetCore::set_unstarted_on_stop).
-    pub fn set_unstarted_on_stop(&mut self, policy: UnstartedOnStop) {
-        self.deployed_unstarted = policy;
-        let applied = self
-            .applied_policy
-            .as_ref()
-            .filter(|applied| applied.sets_unstarted)
-            .map(|applied| applied.document.stop.unstarted);
-        self.core.set_unstarted_on_stop(applied.unwrap_or(policy));
-    }
-
     /// Resume a held mission on the same robot and clear that robot's circuit
     /// breaker. See [`FleetCore::resume_held`].
     ///
@@ -2190,7 +2172,7 @@ impl FleetRuntime {
 
     /// Apply the policy a hand-over brought: the options the core acts on, the
     /// charge thresholds, and what a graceful stop does with unstarted work —
-    /// the deployment's value where the policy does not say. Keys the fleet
+    /// the default where the policy does not say. Keys the fleet
     /// does not know raise [`POLICY_KEYS_IGNORED_CODE`]; a policy without any
     /// clears it.
     pub fn apply_policy(&mut self, applied: crate::site_policy::AppliedPolicy) {
@@ -2199,7 +2181,7 @@ impl FleetRuntime {
         let unstarted = if applied.sets_unstarted {
             applied.document.stop.unstarted
         } else {
-            self.deployed_unstarted
+            UnstartedOnStop::default()
         };
         self.core.set_unstarted_on_stop(unstarted);
         let text = (!applied.ignored.is_empty()).then(|| {
@@ -4550,7 +4532,7 @@ mod tests {
     /// A hand-over's policy is applied whole: keys the fleet does not know
     /// raise the alarm until a policy without them, what a graceful stop does
     /// with unstarted work follows the policy where it says and the
-    /// deployment's value where it does not, and the run record gets the text
+    /// default where it does not, and the run record gets the text
     /// as it came.
     #[tokio::test]
     async fn a_hand_over_applies_its_policy_and_names_what_it_ignored() {
@@ -4561,7 +4543,6 @@ mod tests {
                 .any(|a| a.code.as_str() == POLICY_KEYS_IGNORED_CODE)
         };
         let mut rt = runtime();
-        rt.set_unstarted_on_stop(UnstartedOnStop::Hold);
 
         let typo = r#"{"charge": {"lowsoc": 0.5}, "stop": {"unstarted": "cancel"}}"#;
         rt.apply_policy(AppliedPolicy::read(typo).unwrap());
@@ -4573,13 +4554,13 @@ mod tests {
         assert!(!ignored(&rt), "cleared by a policy without unknown keys");
         assert_eq!(
             rt.core.unstarted_on_stop(),
-            UnstartedOnStop::Hold,
-            "not set by the policy: the deployment's value"
+            UnstartedOnStop::Cancel,
+            "not set by the policy: the default"
         );
         let body = rt.policy_applied();
         assert!((body.policy.charge.low_soc - 0.5).abs() < 1e-12);
         assert!(body.ignored.is_empty());
-        assert_eq!(body.stop_unstarted, UnstartedOnStop::Hold);
+        assert_eq!(body.stop_unstarted, UnstartedOnStop::Cancel);
         assert!(body.applied_at_ms.is_some());
         assert!(body.route_cost.by_time, "the default costs routes by time");
         assert_eq!(body.boot_quarantine, None, "no ledger answered at boot");

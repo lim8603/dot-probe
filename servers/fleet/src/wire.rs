@@ -1760,8 +1760,6 @@ pub struct BootQuarantineBody {
 pub enum QuarantineFrom {
     /// `restart.quarantine` of the policy the last hand-over brought.
     Policy,
-    /// `FLEET_RESTART_QUARANTINE`, read while no policy sets it.
-    Deployment,
     /// Neither said: on.
     Default,
 }

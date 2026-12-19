@@ -178,6 +178,18 @@ fn reject_retired_persist_path(value: Option<&str>) -> Result<(), String> {
     }
 }
 
+/// `FLEET_STOP_UNSTARTED` and `FLEET_RESTART_QUARANTINE` are retired (TASK-252):
+/// the solution's policy is the only place for them. Refused rather than
+/// ignored, so a deployment that still sets one learns it no longer decides.
+fn reject_retired_policy_env(name: &str, key: &str, value: Option<&str>) -> Result<(), String> {
+    match value {
+        Some(value) => Err(format!(
+            "{name} (`{value}`) is retired: set `{key}` in the solution's policy and unset it"
+        )),
+        None => Ok(()),
+    }
+}
+
 /// Defaulted positive-integer env var; set-but-broken is a startup error.
 fn env_positive_u64(
     name: &str,
@@ -343,41 +355,6 @@ fn wire_off_graph(
          before a world swap idle robots move up to {park_limit} m onto the new network \
          (FLEET_WORLD_SWAP_PARK_LIMIT_M)"
     );
-    Ok(())
-}
-
-/// What a graceful stop does with work that has not started where the
-/// solution's policy (`stop.unstarted`) does not say: `cancel` (the default)
-/// cancels it and tells the upstream, `hold` keeps it unrun for the next
-/// solution. Upstream systems differ on which they want.
-fn wire_stop_policy(
-    runtime: &mut FleetRuntime,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    use probe_fleet_server::fleet_core::UnstartedOnStop;
-
-    let set = std::env::var("FLEET_STOP_UNSTARTED").ok();
-    if set.is_some() {
-        eprintln!(
-            "FLEET_STOP_UNSTARTED is read only while the solution's policy does not set \
-             stop.unstarted; set it there"
-        );
-    }
-    let raw = set.unwrap_or_else(|| "cancel".to_owned());
-    let policy = match raw.as_str() {
-        "cancel" => UnstartedOnStop::Cancel,
-        "hold" => UnstartedOnStop::Hold,
-        other => {
-            return Err(
-                format!("FLEET_STOP_UNSTARTED must be `cancel` or `hold`, got `{other}`").into(),
-            );
-        }
-    };
-    runtime.set_unstarted_on_stop(policy);
-    let verb = match policy {
-        UnstartedOnStop::Cancel => "cancelled and reported",
-        UnstartedOnStop::Hold => "held for the next solution",
-    };
-    println!("stop: work not yet started is {verb} on a graceful stop (FLEET_STOP_UNSTARTED)");
     Ok(())
 }
 
@@ -2448,15 +2425,14 @@ fn wire_tick_report(runtime: &mut FleetRuntime) {
 
 /// The fleet loop's options the environment sets, read once the ledger has
 /// restored the work: the live-order guard, the tick report, the off-graph
-/// judgement, the drive times and the stop policy.
+/// judgement and the drive times.
 fn wire_runtime_options(
     runtime: &mut FleetRuntime,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     wire_max_live_orders(runtime)?;
     wire_tick_report(runtime);
     wire_off_graph(runtime)?;
-    wire_drive_times(runtime)?;
-    wire_stop_policy(runtime)
+    wire_drive_times(runtime)
 }
 
 /// A replicated pair's active fleet raises its alarms: while it runs unprotected,
@@ -2483,6 +2459,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         std::process::exit(probe_fleet_server::rejoin::cli(&args).await);
     }
     reject_retired_persist_path(std::env::var("FLEET_PERSIST_PATH").ok().as_deref())?;
+    for (name, key) in [
+        ("FLEET_STOP_UNSTARTED", "stop.unstarted"),
+        ("FLEET_RESTART_QUARANTINE", "restart.quarantine"),
+    ] {
+        reject_retired_policy_env(name, key, std::env::var(name).ok().as_deref())?;
+    }
 
     // Resolved before anything is spawned: an unauthenticated fanout must not be
     // reachable even for the moment it takes to notice the misconfiguration.
@@ -2791,6 +2773,27 @@ mod tests {
         #[test]
         fn unset_starts() {
             assert!(reject_retired_persist_path(None).is_ok());
+        }
+    }
+
+    mod reject_retired_policy_env {
+        use super::super::reject_retired_policy_env;
+
+        #[test]
+        fn a_set_variable_refuses_to_start_and_names_the_policy_key() {
+            let err =
+                reject_retired_policy_env("FLEET_STOP_UNSTARTED", "stop.unstarted", Some("hold"))
+                    .expect_err("retired");
+            assert!(err.contains("FLEET_STOP_UNSTARTED"), "{err}");
+            assert!(err.contains("stop.unstarted"), "{err}");
+        }
+
+        #[test]
+        fn unset_starts() {
+            assert!(
+                reject_retired_policy_env("FLEET_RESTART_QUARANTINE", "restart.quarantine", None)
+                    .is_ok()
+            );
         }
     }
 
