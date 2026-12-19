@@ -27,7 +27,7 @@ mod common;
 use std::time::Duration;
 
 use probe_charger::{ChargerStatus, StubCharger};
-use probe_fleet_interface::Interrupt;
+use probe_fleet_interface::{Capabilities, Interrupt};
 use probe_fleet_interface_stub::{StubAdapter, StubAdapterConfig};
 use probe_fleet_server::runtime::DEFAULT_POLL_DT_MS;
 use probe_fleet_server::{
@@ -298,6 +298,77 @@ fn sync_mission_completes_through_ticks() {
         .unwrap();
     assert_eq!(mission.state(), MissionState::Completed);
     assert!(event_names(fleet.core.event_log()).contains(&"MissionCompleted"));
+}
+
+/// A robot that reports progress only on the state stream, as a conduit robot
+/// does, becomes assignable again once it lists its task as completed.
+#[test]
+fn sync_a_state_only_robot_is_reassigned_after_reporting_completion() {
+    let (graph, zones) = line_world();
+    let mut fleet = SyncFleet::new(graph, zones);
+    let (robot_id, handles) = scripted_robot(&mut fleet, 0.0, 0.0, 1.0);
+
+    fleet
+        .submit_mission(nav_mission("B", 20.0, 0.0))
+        .expect("first");
+    assert_eq!(fleet.tick().dispatched, 1);
+    let first_task = handles.first_dispatched().task_id;
+
+    handles.state_completed(robot_id, 20.0, 0.0, &[first_task]);
+    fleet.tick();
+
+    fleet
+        .submit_mission(nav_mission("A", 0.0, 0.0))
+        .expect("second");
+    fleet.tick();
+    let dispatched: Vec<Uuid> = handles
+        .dispatched
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|t| t.task_id)
+        .collect();
+    assert_eq!(
+        dispatched.len(),
+        2,
+        "the second mission reaches the same robot"
+    );
+    assert_eq!(dispatched[0], first_task);
+}
+
+#[test]
+fn sync_no_capable_robot_means_no_dispatch() {
+    let (graph, zones) = line_world();
+    let mut fleet = SyncFleet::new(graph, zones);
+    // The robot lacks the navigation capability the mission needs.
+    let robot_id = Uuid::new_v4();
+    let (port, handles) = scripted_port(robot_id, Capabilities::new());
+    fleet.register_robot(RobotSession::new(Box::new(port)));
+    handles.state(robot_id, 0.0, 0.0, 1.0);
+
+    fleet
+        .submit_mission(nav_mission("B", 20.0, 0.0))
+        .expect("submit");
+    let report = fleet.tick();
+    assert_eq!(report.allocations, 0);
+    assert_eq!(report.dispatched, 0);
+    assert!(handles.dispatched.lock().unwrap().is_empty());
+}
+
+#[test]
+fn sync_a_robot_never_heard_from_is_not_allocated() {
+    let (graph, zones) = line_world();
+    let mut fleet = SyncFleet::new(graph, zones);
+    // No state report: the robot stays offline and unavailable.
+    let (port, handles) = scripted_port(Uuid::new_v4(), nav_caps());
+    fleet.register_robot(RobotSession::new(Box::new(port)));
+
+    fleet
+        .submit_mission(nav_mission("B", 20.0, 0.0))
+        .expect("submit");
+    let report = fleet.tick();
+    assert_eq!(report.dispatched, 0);
+    assert!(handles.dispatched.lock().unwrap().is_empty());
 }
 
 #[test]

@@ -93,6 +93,14 @@ impl PortHandles {
         state.set_battery(battery);
         self.state_tx.send(state).unwrap();
     }
+    /// Report the robot idle at `(x, y)` listing `tasks` as completed, the only way
+    /// a robot that reports progress on the state stream alone ends a task.
+    pub fn state_completed(&self, robot_id: Uuid, x: f64, y: f64, tasks: &[Uuid]) {
+        let mut state = RobotStateUpdated::new(robot_id, x, y, 0.0, RobotRunState::Idle);
+        state.set_battery(1.0);
+        state.completed_tasks = tasks.to_vec();
+        self.state_tx.send(state).unwrap();
+    }
     pub fn started(&self, robot_id: Uuid, task_id: Uuid) {
         self.event_tx
             .send(RobotTaskEvent::TaskStarted { robot_id, task_id })
