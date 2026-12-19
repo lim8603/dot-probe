@@ -691,6 +691,26 @@ async fn promote_integrity_failure_persists_gate_and_allows_force() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
+    // The world pack is not an input any more (ADR-067): a client still sending
+    // the key, on update as on create, is refused at write time (422) rather than
+    // silently ignored.
+    let (status, _) = send(
+        &fx.app,
+        "PUT",
+        &format!("/api/v1/solutions/{id}"),
+        Some(json!({ "name": "integrity-mismatch", "world_pack_hash": "0".repeat(64) })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, _) = send(
+        &fx.app,
+        "POST",
+        "/api/v1/solutions",
+        Some(json!({ "name": "old-client", "map_id": map_id, "world_pack_hash": "0".repeat(64) })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
     // Force with a reason still cannot make a live solution without a world pack:
     // nothing assembled, so there is nothing for the fleet to run. The attempt
     // stays on record.

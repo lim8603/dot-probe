@@ -209,6 +209,13 @@ pub struct CreateSolution {
     /// map's newest published version *at creation time* (still a pin —
     /// later publishes do not move it).
     pub map_version_id: Option<Uuid>,
+    /// Retired input. The world pack is a promotion output; a client still
+    /// sending this key is running the old contract, so the request is refused (422)
+    /// rather than silently ignored. Not part of the schema: the key is gone, and this
+    /// only catches stragglers. See ADR-067.
+    #[serde(default)]
+    #[schema(ignore)]
+    pub world_pack_hash: Option<Value>,
     #[serde(default = "empty_array")]
     pub robot_assignments: Value,
     /// The site's options, shaped as `PolicyDocument`. Saving refuses a value
@@ -259,6 +266,11 @@ pub struct UpdateSolution {
     pub job_template_ids: Value,
     #[serde(default = "empty_array")]
     pub payload_ids: Value,
+    /// Retired input: re-pinning moves only the background version. A present key
+    /// is refused (422), as on `CreateSolution`. See ADR-067.
+    #[serde(default)]
+    #[schema(ignore)]
+    pub world_pack_hash: Option<Value>,
     /// Re-pin to another published version of the same map (a background update).
     /// Absent = keep.
     pub map_version_id: Option<Uuid>,
@@ -628,6 +640,7 @@ async fn create(
             body.environment_profile
         )));
     }
+    reject_world_pack_hash(body.world_pack_hash.as_ref())?;
     check_policy(body.policy_json.as_ref())?;
     reject_repeated_declarations(&[
         ("work_instruction_ids", &body.work_instruction_ids),
@@ -714,6 +727,20 @@ fn check_policy(policy: Option<&Value>) -> ApiResult<()> {
     probe_fleet_interface::policy::PolicyDocument::parse_strict(&policy.to_string())
         .map(drop)
         .map_err(|e| ApiError::Validation(e.to_string()))
+}
+
+/// The world pack is no longer an input. A request that still carries the key
+/// is an old client: refuse loudly instead of letting it run on a contract it
+/// does not have. See ADR-067.
+fn reject_world_pack_hash(present: Option<&Value>) -> ApiResult<()> {
+    match present {
+        None => Ok(()),
+        Some(_) => Err(ApiError::Validation(
+            "world_pack_hash is no longer an input — the world pack is produced at promotion \
+             (ADR-067); pin a background version with map_version_id instead"
+                .to_owned(),
+        )),
+    }
 }
 
 /// The pinned background version as the assembly check reads it
@@ -873,6 +900,7 @@ async fn update(
 ) -> ApiResult<Response> {
     require_solution_write(&user)?;
     let expected = expected_version(&headers)?;
+    reject_world_pack_hash(body.world_pack_hash.as_ref())?;
     check_policy(body.policy_json.as_ref())?;
     reject_repeated_declarations(&[
         ("work_instruction_ids", &body.work_instruction_ids),
