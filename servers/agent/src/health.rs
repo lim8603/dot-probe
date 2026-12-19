@@ -12,8 +12,6 @@
 
 use probe_system::{SystemMonitorPort, SystemSnapshot};
 
-use crate::supervise::SoftwareState;
-
 /// Host indicators that matter remotely.
 ///
 /// Not one-to-one with the proto: the totals stay here and do not travel on the upper axis.
@@ -78,26 +76,6 @@ impl HostIndicators {
         self.host_info_revision = revision.into();
         self
     }
-}
-
-/// Observed state of one managed program.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ManagedStatus {
-    /// Package name.
-    pub package_name: String,
-    /// Installed version.
-    pub version: String,
-    /// Current state.
-    pub state: SoftwareState,
-}
-
-/// One frame for one host.
-#[derive(Debug, Clone, PartialEq)]
-pub struct HealthFrame {
-    /// Host indicators.
-    pub host: HostIndicators,
-    /// Managed programs.
-    pub managed: Vec<ManagedStatus>,
 }
 
 /// Records the name in the missing list and falls back to the default, so the rule
