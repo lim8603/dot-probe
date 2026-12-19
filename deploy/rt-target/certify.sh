@@ -9,16 +9,18 @@
 # (trace-latency.sh), then the drive server itself: its real-time threads' timing
 # under the same load, and the CPU the housekeeping CPUs spend on it at rest.
 # --quick (a robot's installation, about five minutes): cyclictest and the drive
-# server under load only, 2m30s each unless a duration is given.
+# server under load only, 2m30s each unless a duration is given. It runs the model
+# the robot is installed with, named in $CERTIFY_MODEL, and refuses one that does
+# not set [realtime] mode = "required" before measuring anything.
 #
 # Runs as the normal user (the 'realtime' group from setup-1-root.sh), on a quiet
 # target (quiet-for-measure.sh). cyclictest and the drive server never run together:
 # cyclictest's priority 95 on every CPU would stand in front of the server's threads.
 # The drive server is the binary in $ROBOT_SERVE (default
 # /data/build/target/release/robot-serve), started on the model in $CERTIFY_MODEL
-# (default: the repository's virtual_safety_fields.toml, the virtual robot with the
-# most device threads) with real time required, so a target where real time does
-# not take hold fails to start instead of measuring ordinary threads.
+# (full runs default to the repository's virtual_safety_fields.toml, the virtual
+# robot with the most device threads) with real time required, so a target where
+# real time does not take hold fails to start instead of measuring ordinary threads.
 # certify-report.py then writes profile.md into <out-dir>. See ADR-078.
 set -euo pipefail
 
@@ -68,9 +70,32 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 ROBOT_SERVE=${ROBOT_SERVE:-/data/build/target/release/robot-serve}
+if [[ -n $QUICK && -z ${CERTIFY_MODEL:-} ]]; then
+  echo "--quick checks a robot's installation: set CERTIFY_MODEL to the model it runs" >&2
+  exit 1
+fi
 CERTIFY_MODEL=${CERTIFY_MODEL:-$REPO/servers/robot/models/virtual_safety_fields.toml}
 [[ -x $ROBOT_SERVE ]] || { echo "no drive server at $ROBOT_SERVE (set ROBOT_SERVE)" >&2; exit 1; }
 [[ -f $CERTIFY_MODEL ]] || { echo "no model at $CERTIFY_MODEL" >&2; exit 1; }
+
+# The [realtime] mode a model sets; what cannot be read counts as the default, auto.
+realtime_mode() {
+  awk '
+    /^[[:space:]]*\[/ { section = ($0 ~ /^[[:space:]]*\[[[:space:]]*realtime[[:space:]]*\][[:space:]]*(#.*)?$/) }
+    section && /^[[:space:]]*mode[[:space:]]*=/ {
+      sub(/#.*/, ""); sub(/^[^=]*=/, ""); gsub(/[[:space:]"\047]/, ""); print; exit
+    }' "$1"
+}
+# A field robot's model sets mode = "required", so a robot booted without real time
+# refuses to start. An installation left on auto would drive on an ordinary kernel
+# with only a warning, so the installation check does not pass it. See ADR-078.
+if [[ -n $QUICK ]]; then
+  mode=$(realtime_mode "$CERTIFY_MODEL")
+  if [[ $mode != required ]]; then
+    echo "the installed model $CERTIFY_MODEL sets [realtime] mode = \"${mode:-auto}\"; a field robot's model sets mode = \"required\"" >&2
+    exit 1
+  fi
+fi
 mkdir -p "$OUT"
 ONLINE=$(cat /sys/devices/system/cpu/online)
 ISOLATED=$(cat /sys/devices/system/cpu/isolated)
@@ -126,13 +151,21 @@ if [[ -z $QUICK ]]; then
 fi
 
 # 3. The drive server's own threads.
-MODEL=$OUT/model.toml
-cp "$CERTIFY_MODEL" "$MODEL"
-if grep -q '^\[realtime\]' "$MODEL"; then
-  echo "the model sets [realtime] itself; certify.sh requires real time" >&2
-  exit 1
+# The installed model already requires real time (checked above) and runs where it
+# is installed, so paths it names relative to itself still resolve; the record keeps
+# a copy. The platform's model is a virtual one, made to require real time here.
+if [[ -n $QUICK ]]; then
+  MODEL=$CERTIFY_MODEL
+  cp "$CERTIFY_MODEL" "$OUT/model.toml"
+else
+  MODEL=$OUT/model.toml
+  cp "$CERTIFY_MODEL" "$MODEL"
+  if grep -q '^\[realtime\]' "$MODEL"; then
+    echo "the model sets [realtime] itself; certify.sh requires real time" >&2
+    exit 1
+  fi
+  printf '\n[realtime]\nmode = "required"\n' >> "$MODEL"
 fi
-printf '\n[realtime]\nmode = "required"\n' >> "$MODEL"
 
 # Busy and total jiffies of each CPU, one line per CPU: "cpuN busy total".
 cpu_times() {

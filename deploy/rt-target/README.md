@@ -51,8 +51,12 @@ into `<out>/profile.md`, for the guide's platform section:
   stays within 500 us and the control thread's within 1 ms;
 - the drive server at rest, for how busy the housekeeping CPUs are (shown, not judged).
 
-`certify.sh <out> --quick` is a robot's installation check after the profile is
-applied: cyclictest and the drive server under load only, 2m30s each.
+`CERTIFY_MODEL=<installed model> certify.sh <out> --quick` is a robot's installation
+check after the profile is applied: cyclictest and the drive server under load only,
+2m30s each, on the model the robot runs. A field robot's model sets `[realtime] mode =
+"required"`, so a robot booted without real time refuses to start; the check refuses
+a model that does not (no model named, no `[realtime]`, or `auto` · `off`) before it
+measures anything (`tests/certify_model.sh`).
 
 It refuses to start while containers run (a gate's data tier loads the housekeeping
 CPUs); `CERTIFY_ALLOW_CONTAINERS=1` measures anyway and the record lists them.
@@ -95,4 +99,5 @@ timers until the next reboot, which is closer to a headless robot.
 | `platform-check.py <out>[=label] ...` | `measure-latency.sh` runs side by side with a verdict, for the platform profile |
 | `certify-report.py <out>` | judges a `certify.sh` run and prints its record (`certify.sh` writes it to `profile.md`) |
 | `tests/stop_tool.sh` | checks that a stopped script finishes its cleanup when its tool ignores INT and TERM (any bash, no root) |
+| `tests/certify_model.sh` | checks that `certify.sh --quick` refuses an installed model that does not require real time (any bash, no root) |
 | `tests/test_certify_report.py` | checks how `certify-report.py` reads rtla's auto analysis (samples in rtla's own format) |
