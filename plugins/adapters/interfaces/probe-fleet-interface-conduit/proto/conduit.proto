@@ -84,24 +84,22 @@ message DispatchRequest {
   // known, as from a fleet that does not say.
   LoadAboard load = 14;
   // The doors on the route, in the order the robot meets them (ADR-102). Sent
-  // only to a robot that announces contract 3 or later: an older one would
-  // ignore them and drive into a closed door. A robot refuses a dispatch whose
-  // doors it cannot run rather than drive through them unasked.
+  // only to a robot that speaks the contract, which reads them and so does not
+  // drive into a closed door. A robot refuses a dispatch whose doors it cannot
+  // run rather than drive through them unasked.
   repeated DoorPass doors = 15;
   // How far along `route` the robot may drive at first: the index of the node it
   // stops at, slowing to stand on it, until a RELEASE interrupt lets it on (ADR-103).
   // 0 = it waits at route[0]; at least 1 with starts_on_link. Never inside a door
   // pass or a dock approach: the robot starts a door's or a dock's handshake only
   // once the release covers the node past the door or the dock node, and refuses a
-  // dispatch whose release ends inside a door pass. Sent to a robot that announces
-  // contract 4 or later; absent = the whole route.
+  // dispatch whose release ends inside a door pass. Absent = the whole route.
   optional uint32 released_until = 16;
   // The robot stands off `route`'s one node, within the rejoin reach of it, and
   // drives onto it from there without turning on the spot: the node is where it
-  // goes, not where it starts (ADR-107). `released_until` is absent or 0. Sent only
-  // to a robot that announces contract 5 or later: an older one would start from
-  // the node and turn off it. A robot refuses one it cannot drive without turning,
-  // or from farther than the reach, as it takes it.
+  // goes, not where it starts (ADR-107). `released_until` is absent or 0. A robot
+  // refuses one it cannot drive without turning, or from farther than the reach,
+  // as it takes it.
   bool rejoin = 17;
   // How far past the node at `released_until` the robot may drive at first, along
   // the link to the next route node, mm. 0 = it stops on the node. Not 0 only for a
@@ -997,8 +995,8 @@ enum InterruptKind {
   // A cap for another try, or one whose revision is not above the one it holds,
   // is dropped as a release is. The robot keeps the last cap through a lost link
   // and lets it go with the task. The fleet does not wait for the reply; it reads
-  // RobotState.speed_cap and sends the latest again while that is older. Sent only
-  // to a robot that announces contract 7 or later. See ADR-103.
+  // RobotState.speed_cap and sends the latest again while that is older. See
+  // ADR-103.
   SPEED_CAP = 6;
   // Answer with a RouteReport on the event topic: the route the robot holds for its
   // executing task, with its nodes. Carries no task; the answer names it. Not
