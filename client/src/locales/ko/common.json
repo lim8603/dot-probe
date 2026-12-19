@@ -16,11 +16,9 @@
       "system": "시스템"
     },
     "fleet": "관제",
-    "rules": "규칙",
     "analysis": "분석",
     "solutions": "관리",
     "compare": "비교",
-    "deploy": "배포",
     "orderSim": "주문",
     "robotSim": "로봇",
     "environment": "환경",
@@ -44,8 +42,7 @@
     "forward": "앞으로 가기",
     "page": {
       "solutions": "솔루션 관리",
-      "compare": "솔루션 비교",
-      "deploy": "솔루션 배포"
+      "compare": "솔루션 비교"
     },
     "breadcrumb": "현재 위치"
   },

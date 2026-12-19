@@ -14,7 +14,7 @@ import { fs } from '../theme/tokens';
  */
 type NavTitleKey =
   | `nav.${NavKey | 'settings' | 'driving'}`
-  | `nav.page.${'solutions' | 'compare' | 'deploy'}`
+  | `nav.page.${'solutions' | 'compare'}`
   | `nav.section.${'operations' | 'solutions' | 'simulation' | 'master'}`;
 
 interface PlaceholderViewProps {

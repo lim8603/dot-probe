@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Box, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import type { components } from '../../api/generated';
@@ -20,6 +20,7 @@ import {
   type PolicyProblem,
   type PolicyValues,
 } from './policyForm';
+import { fromMilli, routeCostRows, type RouteCostBody, type RouteCostRow } from './routeCost';
 import type { AppliedPolicy } from './useAppliedPolicy';
 
 type Solution = components['schemas']['Solution'];
@@ -213,6 +214,7 @@ export default function PoliciesTab({
           {options.map(row)}
         </Stack>
       ))}
+      {applied.state === 'ok' && <RouteCostGroup cost={applied.body.route_cost} />}
       <Box>
         <AdvancedToggle open={rawOpen} label={t('detail.policies.raw')} onToggle={() => setRawOpen((o) => !o)} />
         {rawOpen && (
@@ -225,6 +227,64 @@ export default function PoliciesTab({
           </Box>
         )}
       </Box>
+    </Stack>
+  );
+}
+
+/**
+ * How the running fleet costs routes, read-only. No policy sets it: the fleet's deployment does, so
+ * a solution cannot change it, but it decides which way robots drive as much as the options above.
+ * The congestion weights fold, as only a route costed by time reads them. See ADR-109.
+ */
+function RouteCostGroup({ cost }: { cost: RouteCostBody }) {
+  const { t } = useTranslation('solution');
+  const [busyOpen, setBusyOpen] = useState(false);
+  const rows = routeCostRows(cost);
+  const base = 'detail.policies.routeCost';
+  const seconds = t('detail.policies.unit.seconds');
+
+  const line = (r: RouteCostRow, label: string, hint: ReactNode, value: string) => (
+    <Box key={r.key} data-route-cost-row={r.key}>
+      <CardRow labelWidth={LABEL_WIDTH} label={<HintLabel label={label} hint={hint} />}>
+        <CardValue dim={false}>{value}</CardValue>
+      </CardRow>
+    </Box>
+  );
+  const main: ReactNode[] = [];
+  const busy: ReactNode[] = [];
+  for (const r of rows) {
+    if (r.key === 'by') {
+      main.push(line(r, t(`${base}.by.label`), t(`${base}.by.hint`), t(`${base}.by.values.${r.by}`)));
+    } else if ('drive' in r) {
+      const hint = (
+        <>
+          {t(`${base}.${r.key}.hint`)}
+          <br />
+          {t(`${base}.driveHint`)}
+        </>
+      );
+      const value = t(`${base}.drive`, {
+        cruise: fromMilli(r.drive.cruise_mm_s),
+        turn: fromMilli(r.drive.turn_ms_per_rad),
+        stop: fromMilli(r.drive.stop_ms),
+      });
+      main.push(line(r, t(`${base}.${r.key}.label`), hint, value));
+    } else {
+      busy.push(line(r, t(`${base}.busy.${r.key}.label`), t(`${base}.busy.${r.key}.hint`), `${fromMilli(r.ms)} ${seconds}`));
+    }
+  }
+
+  return (
+    <Stack spacing={0.5} data-policy-group="routeCost">
+      <Typography variant="subtitle2">{t(`${base}.title`)}</Typography>
+      <Typography sx={{ fontSize: fs.help, color: 'text.secondary' }}>{t(`${base}.note`)}</Typography>
+      {main}
+      {busy.length > 0 && (
+        <Box>
+          <AdvancedToggle open={busyOpen} label={t(`${base}.busy.title`)} onToggle={() => setBusyOpen((o) => !o)} />
+          {busyOpen && busy}
+        </Box>
+      )}
     </Stack>
   );
 }

@@ -59,8 +59,8 @@ export default function SideNav() {
   const history = useViewHistory();
 
   /**
-   * Only the item with the longest match on the current path is selected (`/solutions` vs
-   * `/solutions/compare`).
+   * Only the item with the longest match on the current path is selected, when one item's path
+   * starts with another's (`/solutions` vs `/solutions/compare`, hidden or not).
    */
   const selectedPath = NAV_SECTIONS.flatMap((s) => s.items)
     .map((i) => i.path)
@@ -142,7 +142,8 @@ export default function SideNav() {
       <Box sx={{ flex: 1, overflowY: 'auto', overflowX: 'hidden' }}>
         {NAV_SECTIONS.map((section) => {
           const items = section.items.filter(
-            (item) => !item.permission || hasPermission(role, item.permission),
+            (item) =>
+              !item.unreleased && (!item.permission || hasPermission(role, item.permission)),
           );
           if (items.length === 0) return null;
           // Each link in its own item: a list holds only items, so a reader can count the section.

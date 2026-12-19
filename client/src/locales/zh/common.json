@@ -16,11 +16,9 @@
       "system": "系统"
     },
     "fleet": "管控",
-    "rules": "规则",
     "analysis": "分析",
     "solutions": "管理",
     "compare": "比较",
-    "deploy": "部署",
     "orderSim": "订单",
     "robotSim": "机器人",
     "environment": "环境",
@@ -44,8 +42,7 @@
     "forward": "前进",
     "page": {
       "solutions": "解决方案管理",
-      "compare": "解决方案比较",
-      "deploy": "解决方案部署"
+      "compare": "解决方案比较"
     },
     "breadcrumb": "当前位置"
   },

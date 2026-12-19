@@ -1733,7 +1733,60 @@
       "unknownStored": "不是选项的键：{{keys}} — 管控不读取",
       "unknownEditing": "不是选项的键：{{keys}} — 保存时会被移除",
       "raw": "JSON 原文",
-      "refused": "无法保存：{{reason}}"
+      "refused": "无法保存：{{reason}}",
+      "routeCost": {
+        "title": "路径代价",
+        "note": "由管控部署设置决定，不是策略，因此不在此处修改",
+        "by": {
+          "label": "路径代价方式",
+          "hint": "按时间会计入速度、转角和路上的机器人，选最快到达的路径；按距离选最短路径",
+          "values": {
+            "time": "按时间",
+            "metres": "按距离"
+          }
+        },
+        "pivots": {
+          "label": "原地转向机器人",
+          "hint": "差速、麦克纳姆驱动机器人及未报告驱动方式的机器人"
+        },
+        "steers": {
+          "label": "舵轮机器人",
+          "hint": "舵轮驱动机器人"
+        },
+        "drive": "{{cruise}} m/s · 转向 {{turn}} 秒/rad · 转角停顿 {{stop}} 秒",
+        "driveHint": "巡航速度、转一弧度的时间、每个转角在转向之外的耗时。按距离时任务分配也用它估算时间",
+        "busy": {
+          "title": "拥堵加权",
+          "standing_ms": {
+            "label": "停着的机器人",
+            "hint": "路上节点或链路上停着的一台机器人增加的时间"
+          },
+          "following_ms": {
+            "label": "前方同向机器人",
+            "hint": "同向在前行驶的一台机器人增加的时间"
+          },
+          "opposing_ms": {
+            "label": "对向机器人",
+            "hint": "反向驶来的一台机器人增加的时间"
+          },
+          "bound_ms": {
+            "label": "驶向节点的机器人",
+            "hint": "正驶向该节点的一台机器人增加的时间"
+          },
+          "zone_turn_ms": {
+            "label": "区域等待",
+            "hint": "在区域等待的每一轮增加的时间"
+          },
+          "cap_ms": {
+            "label": "上限",
+            "hint": "一条链路或一个节点最多增加的时间"
+          },
+          "every_ms": {
+            "label": "读取周期",
+            "hint": "一次拥堵读数的使用时长"
+          }
+        }
+      }
     },
     "history": {
       "time": "时间",
