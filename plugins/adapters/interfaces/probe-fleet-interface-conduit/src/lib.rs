@@ -1524,6 +1524,9 @@ pub struct MqttConduitRobot {
     reject_reason: Option<String>,
     /// When set, the robot refuses every interrupt with this reason.
     interrupt_refusal: Option<String>,
+    /// Whether the robot announces its boot; one that does not is heard as any
+    /// robot that speaks no conduit contract is ([`unannounced`](Self::unannounced)).
+    announces: bool,
     /// How long the robot takes to answer a dispatch. It goes on taking
     /// interrupts meanwhile.
     ack_delay: std::time::Duration,
@@ -1633,6 +1636,7 @@ impl MqttConduitRobot {
             robot_id,
             reject_reason: None,
             interrupt_refusal: None,
+            announces: true,
             ack_delay: std::time::Duration::ZERO,
             start_pose: (0.0, 0.0, 0.0),
             alarms: Vec::new(),
@@ -1750,6 +1754,15 @@ impl MqttConduitRobot {
     #[must_use]
     pub fn refusing_interrupts(mut self, reason: impl Into<String>) -> Self {
         self.interrupt_refusal = Some(reason.into());
+        self
+    }
+
+    /// Make this robot announce nothing, as a robot of no conduit contract does:
+    /// the fleet gets its state and no boot, so it does not drive it by releases
+    /// and holds it back with a Pause where traffic must.
+    #[must_use]
+    pub fn unannounced(mut self) -> Self {
+        self.announces = false;
         self
     }
 
@@ -1988,6 +2001,7 @@ impl MqttConduitRobot {
             syncs_seen: self.syncs_seen,
             reject_reason: self.reject_reason,
             interrupt_refusal: self.interrupt_refusal,
+            announces: self.announces,
             ack_delay: self.ack_delay,
             dispatch_seen: self.dispatch_seen,
             interrupts_seen: self.interrupts_seen,
@@ -2006,6 +2020,7 @@ struct Reactor {
     live: std::sync::Mutex<Live>,
     reject_reason: Option<String>,
     interrupt_refusal: Option<String>,
+    announces: bool,
     ack_delay: std::time::Duration,
     dispatch_seen: watch::Sender<Option<pb::DispatchRequest>>,
     interrupts_seen: watch::Sender<u32>,
@@ -2076,13 +2091,15 @@ impl Reactor {
     /// Announces this boot, retained, then the current state: what a robot does
     /// on every connection.
     async fn introduce(&self) {
-        let announcement = self.live().announcement(self.robot_id);
-        self.publish(
-            announce_topic(self.robot_id),
-            true,
-            announcement.encode_to_vec(),
-        )
-        .await;
+        if self.announces {
+            let announcement = self.live().announcement(self.robot_id);
+            self.publish(
+                announce_topic(self.robot_id),
+                true,
+                announcement.encode_to_vec(),
+            )
+            .await;
+        }
         self.announce().await;
     }
 

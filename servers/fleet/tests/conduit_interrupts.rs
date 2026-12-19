@@ -230,6 +230,34 @@ async fn a_conduit_robot_saying_its_release_back_is_not_sent_it_again_through_a_
         "the restored fleet held a robot it was let drive"
     );
     assert_eq!(after.active_alarms().count(), 0);
+    assert_eq!(
+        *counter.borrow(),
+        1,
+        "the restored fleet sent the release again"
+    );
+
+    // The restored fleet took the release back from what the robot says it holds:
+    // a robot sent the same way afterwards is let into no zone the first holds.
+    let third = Uuid::new_v4();
+    let mut third_counter = None;
+    attach(&mut after, &hub, port, third, |r| {
+        third_counter = Some(r.interrupt_counter());
+        r
+    })
+    .await;
+    let third_counter = third_counter.unwrap();
+    after.submit_mission(to_b().0).unwrap();
+    let sent = drive_until(&mut after, 50, |rt| {
+        snapshot(rt, third).current_task.is_some()
+    })
+    .await;
+    assert!(sent, "the third robot was never sent");
+    drive_until(&mut after, 30, |_| false).await;
+    assert_eq!(
+        *third_counter.borrow(),
+        0,
+        "the third robot was let drive on into a zone the restored robot holds"
+    );
 
     after.shutdown().await;
 }
@@ -288,4 +316,146 @@ async fn a_conduit_robot_refusing_its_rejoin_is_left_under_the_alarm_and_not_sen
     assert!(standing(&rt), "the alarm was cleared again");
 
     rt.shutdown().await;
+}
+
+/// The robot the traffic gate holds back is the one paused; returns it and the
+/// one let through.
+fn held_and_through(rt: &FleetRuntime, a: Uuid, b: Uuid) -> (Uuid, Uuid) {
+    if snapshot(rt, a).paused {
+        (a, b)
+    } else {
+        (b, a)
+    }
+}
+
+/// A robot that announces no contract, as any robot of the VDA5050 kind, is held
+/// back by a Pause where traffic must: the one held is paused, its cancelled
+/// task is dropped, and a robot at work is not stopped by another's emergency stop.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_held_conduit_robot_pauses_drops_its_cancelled_task_and_runs_on_past_another_robots_stop()
+{
+    let (port, hub) = start_broker();
+    let mut rt = line_runtime();
+    let (r1, r2) = (Uuid::new_v4(), Uuid::new_v4());
+    attach(&mut rt, &hub, port, r1, MqttConduitRobot::unannounced).await;
+    attach(&mut rt, &hub, port, r2, MqttConduitRobot::unannounced).await;
+    let (m1, t1) = to_b();
+    let (m2, _) = to_b();
+    let (m1_id, m2_id) = (m1.id().as_uuid(), m2.id().as_uuid());
+    rt.submit_mission(m1).unwrap();
+    rt.submit_mission(m2).unwrap();
+
+    // Both start at A and ask for ZM: one goes through, the other is held, and it
+    // is the robot that says it is paused.
+    let held = drive_until(&mut rt, 50, |rt| {
+        snapshot(rt, r1).paused || snapshot(rt, r2).paused
+    })
+    .await;
+    assert!(held, "the Pause never reached a conduit robot");
+    let (held, through) = held_and_through(&rt, r1, r2);
+    assert!(!snapshot(&rt, through).paused);
+
+    // Cancelling the held robot's mission: the robot drops the task, and the fleet
+    // lets go of it instead of keeping it bound forever.
+    let task = snapshot(&rt, held)
+        .current_task
+        .expect("the held robot is on a task");
+    rt.cancel_mission(if task == t1 { m1_id } else { m2_id })
+        .await
+        .unwrap();
+    let freed = drive_until(&mut rt, 50, |rt| snapshot(rt, held).is_available()).await;
+    assert!(
+        freed,
+        "the cancelled conduit robot was never free for work again"
+    );
+
+    // A robot that reports an emergency stop stops itself only: the conduit
+    // robots around it keep running.
+    let stopped = Uuid::new_v4();
+    attach(&mut rt, &hub, port, stopped, |r| {
+        r.at_pose(20.0, 0.0, 0.0).with_alarms(vec![pb::Alarm {
+            code: "INTERLOCK_ESTOP_INPUT".to_owned(),
+            grade: "Emergency".to_owned(),
+            message: "pressed on the vehicle".to_owned(),
+            recovery: "Manual".to_owned(),
+            blocks_work: None,
+            category: pb::AlarmCategory::Unspecified.into(),
+            params: std::collections::HashMap::new(),
+        }])
+    })
+    .await;
+    let seen = drive_until(&mut rt, 50, |rt| {
+        snapshot(rt, stopped).fault == RobotFaultState::EmergencyStop
+    })
+    .await;
+    assert!(seen, "the pressed robot never read as stopped");
+    drive_until(&mut rt, 10, |_| false).await;
+    for robot in [held, through] {
+        assert_ne!(
+            snapshot(&rt, robot).fault,
+            RobotFaultState::EmergencyStop,
+            "one robot's emergency stop stopped another"
+        );
+    }
+    assert!(!rt.estop_latch().state().engaged);
+
+    rt.shutdown().await;
+}
+
+/// A fleet that restarts while robots announcing no contract drive takes their
+/// traffic back: a robot sent the same way afterwards is not let into a zone a
+/// restored robot is driving into, and the robot the old fleet held stays held.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn robots_driving_through_a_fleet_restart_are_not_let_into_one_zone() {
+    let (port, hub) = start_broker();
+    let mut before = line_runtime();
+    let (r1, r2) = (Uuid::new_v4(), Uuid::new_v4());
+    attach(&mut before, &hub, port, r1, MqttConduitRobot::unannounced).await;
+    attach(&mut before, &hub, port, r2, MqttConduitRobot::unannounced).await;
+    before.submit_mission(to_b().0).unwrap();
+    before.submit_mission(to_b().0).unwrap();
+    let contested = drive_until(&mut before, 50, |rt| {
+        snapshot(rt, r1).paused || snapshot(rt, r2).paused
+    })
+    .await;
+    assert!(contested, "the two robots never contested ZM");
+
+    // The fleet goes down; the robots keep their tasks and their Pause. The new
+    // one gets back the work in progress, not the traffic state.
+    let restored = FleetPersistSnapshot {
+        missions: before.missions().to_vec(),
+        ..FleetPersistSnapshot::default()
+    };
+    before.shutdown().await;
+    let mut after = line_runtime();
+    after.restore(restored);
+    let mut caps = Capabilities::new();
+    caps.add(capability::NAVIGATION);
+    for id in [r1, r2] {
+        let adapter = hub.adapter(id, caps.clone()).unwrap();
+        after.register_robot(RobotSession::new(Box::new(adapter)));
+    }
+
+    // A third robot sent the same way asks for ZM too.
+    let r3 = Uuid::new_v4();
+    attach(&mut after, &hub, port, r3, MqttConduitRobot::unannounced).await;
+    after.submit_mission(to_b().0).unwrap();
+    let sent = drive_until(&mut after, 50, |rt| snapshot(rt, r3).current_task.is_some()).await;
+    assert!(sent, "the third robot was never sent");
+    drive_until(&mut after, 10, |_| false).await;
+
+    let driving: Vec<Uuid> = [r1, r2, r3]
+        .into_iter()
+        .filter(|r| {
+            let s = snapshot(&after, *r);
+            s.current_task.is_some() && !s.paused
+        })
+        .collect();
+    assert_eq!(
+        driving.len(),
+        1,
+        "robots let into ZM after the restart: {driving:?}"
+    );
+
+    after.shutdown().await;
 }
