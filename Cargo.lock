@@ -3470,7 +3470,6 @@ version = "0.1.0"
 dependencies = [
  "assert_no_alloc",
  "async-trait",
- "probe-attachment",
  "probe-attachment-lift-virtual",
  "probe-clock",
  "probe-device",
