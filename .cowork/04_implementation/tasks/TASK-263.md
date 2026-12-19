@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#574)** — S0 · S1 merge develop `a5db749a`(동일성 4,848 사례 · Windows · Linux 네이티브 · WASM 같은 비트 · libm + `powi` 곱셈 + `fma` · clippy 차단) · S3 리뷰 끝(REQ-208 · 보고서 2026-12-19 007 · R1 짐벌 락 yaw 범위 · R2 최단 노드 동률 = id · 관제 격자 같은 규칙 · merge `f99b710b`) · 남음 = S2 Pulse RT PC 재측정(측정 창 = Master 가 열 때) · 판 비교는 범위만 · 근거 = [TASK-263.md](TASK-263.md) |
+| 상태 | **Done (#574)** — S0 · S1 · S2 · S3 끝 · 콘솔 WASM · Windows · Linux 네이티브가 커널 판정 4,848 사례에서 같은 비트(libm · `powi` 곱셈 · `fma` · clippy 차단) · RT PC 재측정 통과(주기 넘침 0 · 코드 실행 시간 같음 · libm `sin_cos` 가 더 빠름 · `fma` 같음) · 판 비교는 TASK-220 의 다음 판 창에서 범위로 · 근거 = [TASK-263.md](TASK-263.md) |
 | Milestone | MS-007 (콘솔과 서버의 판정 동일성) |
 | Intent | INT-005 |
 | 담당 | Forge(커널 · 시험) + Lux(콘솔 쪽 동일성 시험) + Pulse(`probe-motion` 로봇 실시간 경로 재측정) + Sage(리뷰) |
@@ -48,3 +48,5 @@
 - #574 — S1 게이트: Windows 전체(`1b2bda1a` · fmt · clippy 셋 · Solution 808 · 에이전트 195 · 관제 1,513 · 작업 공간 5,582 · tsc · eslint · vitest 966 · probe-system 48 · wasm clippy 모두 0 실패) · WSL 전체(같은 머리 · 작업 공간 5,595 · 관제 1,512/1 → 아래 · Solution 808 · 에이전트 199 · vitest 966 · wasm clippy · wasm-pack · **Linux 네이티브 동일성 시험 통과 = Windows 기준과 같은 비트**). 관제 1 실패 = `ledger_restart` 쉼 시간 상한 5 s 를 부하로 넘음(7,758 ms · 커널 무관 · 단독 3/3) → 상한 60 s `3366278e`. merge `a5db749a`.
 - #574 — S2 판단: 로봇(`probe-robot`)은 곡선 · 운동학 · 좌표 변환에서 `probe-math` 를 제어 주기 안에서 부른다 → `fma` 가 소프트웨어(libm)로 바뀐 몫이 주기 비용을 움직일 수 있어 RT PC 재측정이 필요하다(Pulse · 📨). 판(200 · 300 대) 비교는 비트가 바뀌어 궤적이 갈리므로 옛 기준선과는 안정 기준의 범위로만 본다 — 새 판은 TASK-220 의 다음 판 창에서(이 Task 를 위해 따로 돌리지 않는다). 정확한 값을 단언하던 시험 = 깨진 것 0(기준값 다시 맞춤 = 동일성 기준 파일뿐).
 - #574 — S3 = Sage(Gemini) 보고서 2026-12-19 007(REQ-208): R1 중간 = 짐벌 락 분기 yaw 가 (-2π, 2π] · `q` 와 `-q` 가 2π 갈림(#574 가 넣은 분기) → `normalize_angle` · R2 낮음 = `nearest_node` 동률이 해시 순서 → id 로 가름 + 관제 `NodeGrid` 를 id 순으로(시험이 묶음) · 빨간 시험 둘 먼저 · 동일성 기준 이동 0 · 관제 1,513 · 작업 공간 5,584 통과 · merge `f99b710b`. S2 측정 창은 Master 가 미룸(dot-logger 작업 먼저) · 관련 이월 B174.
+- #574 — **S2 RT PC 재측정 = 통과**(Pulse #576 · 17:34 – 18:15 · GMKtec K12 · 7.0.0-44-realtime · 격리 6-7,14-15 · `required` · 부하 load.sh ≈ 20 · 전 `90684a08` ↔ 뒤 `a5db749a` 를 `certify.sh --quick` 5 분 × 4 번갈아). 안전 주기(10 ms) exec p99 15 – 17 µs · 최대 48 – 53 = 전후 같음 · 제어 주기(20 ms) exec p99 22 – 25 · 최대 38 – 43 = 같음 · 넘침 0 · C1 · C2 통과. 응답 꼬리(최대 125 – 244 µs)의 흔들림은 wake(스케줄 지연)에서 나오고 같은 뒤 바이너리가 다음 실행에서 전과 같은 범위 → 플랫폼 몫. 격리 CPU 커널 호출(중앙값 ns · 전 → 뒤): `Nurbs::at` 97 → 84 · `Nurbs::point` 44 → 32 · arc 1,941 → 1,679 · `Transform3D` 34 → 31 · `mul_add` 2.63 = `libm::fma` 2.63 · `sin_cos` glibc 8.6 – 8.9 → libm 6.7. 기록 = RT PC `~/src/dot-probe-records/rt-cert/2026-12-19-task263-*` · `~/src/dot-probe-temp/task263-s2/`. 같은 창에서 `a52ad590` 의 실시간 커널 고정이 `update-grub` 에서 동작함을 확인(PINNED).
+- #574 — **Done**. 남긴 것 = 판(200 · 300 대)은 비트가 바뀌어 궤적이 갈리므로 옛 기준선과 안정 기준의 범위로만 비교 · TASK-220 의 다음 판 창에서(이 Task 로 따로 돌리지 않음) · 이월 B174(기동 거절 로봇이 관제에 통신 끊김으로만 보임).
