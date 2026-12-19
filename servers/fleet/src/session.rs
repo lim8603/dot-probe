@@ -30,9 +30,8 @@ const ENDED_MEMORY: usize = 32;
 ///
 /// The session itself is synchronous. [`FleetRuntime`](crate::runtime::FleetRuntime)
 /// wraps each one in a Robot Session Actor, a tokio task that polls it and
-/// publishes a report over a `watch` channel;
-/// [`FleetServer`](crate::server::FleetServer) calls [`reconcile`](Self::reconcile)
-/// inline from its tick.
+/// publishes a report over a `watch` channel. A test that scripts a robot by hand
+/// calls [`reconcile`](Self::reconcile) inline from its own tick.
 pub struct RobotSession {
     port: Box<dyn FleetInterfacePort>,
     state_rx: Receiver<probe_fleet_interface::RobotStateUpdated>,
@@ -388,28 +387,6 @@ impl RobotSession {
             .unwrap_or_default()
     }
 
-    /// Dispatch a task to the robot. Returns whether the adapter accepted it.
-    ///
-    /// # Errors
-    /// As [`dispatch_answer`](Self::dispatch_answer).
-    pub fn dispatch(&mut self, spec: &TaskSpec) -> Result<bool, AdapterError> {
-        Ok(self.dispatch_answer(spec)?.is_accepted())
-    }
-
-    /// Dispatch a task to the robot and return its answer, which names the
-    /// reason when it refuses.
-    ///
-    /// On acceptance the snapshot's `current_task` is set, so the robot is not offered
-    /// work again until a `TaskCompleted` or `TaskFailed` event clears it, or a state
-    /// report lists the task as completed.
-    ///
-    /// # Errors
-    /// Propagates [`AdapterError`] from the underlying interface.
-    pub fn dispatch_answer(&mut self, spec: &TaskSpec) -> Result<AdapterAck, AdapterError> {
-        let answer = self.port.dispatch(spec);
-        self.take_dispatch_answer(spec, answer)
-    }
-
     /// Sends a task to the robot without waiting for its answer, which comes on
     /// the receipt. Hand the answer to
     /// [`take_dispatch_answer`](Self::take_dispatch_answer) once it is in.
@@ -444,8 +421,12 @@ impl RobotSession {
         }
     }
 
-    /// Takes the robot's answer to the dispatch of `spec`, as
-    /// [`dispatch_answer`](Self::dispatch_answer) does once it has it.
+    /// Takes the robot's answer to the dispatch of `spec`, which names the
+    /// reason when the robot refuses.
+    ///
+    /// On acceptance the snapshot's `current_task` is set, so the robot is not offered
+    /// work again until a `TaskCompleted` or `TaskFailed` event clears it, or a state
+    /// report lists the task as completed.
     ///
     /// The ending of a task can come before the acceptance, as reports and
     /// answers travel apart: such a task stays ended, not the robot's current
@@ -607,6 +588,14 @@ mod tests {
     use probe_fleet_interface::{AdapterAck, RobotStateUpdated};
 
     use super::*;
+
+    impl RobotSession {
+        /// Dispatches `spec` and takes the answer at once; whether the robot accepted.
+        fn dispatch(&mut self, spec: &TaskSpec) -> Result<bool, AdapterError> {
+            let answer = self.port.dispatch(spec);
+            Ok(self.take_dispatch_answer(spec, answer)?.is_accepted())
+        }
+    }
 
     /// A port that takes everything and lets the test say how each task ended.
     struct Port {

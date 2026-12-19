@@ -9,10 +9,11 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 #![cfg(feature = "serve")]
 
+mod common;
+
 use std::sync::Arc;
 use std::time::Duration;
 
-use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
 use probe_fleet_server::estop_latch::{
     EstopLatch, LatchCause, Releaser, await_stored, spawn_keeper,
 };
@@ -23,61 +24,8 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::sync::{broadcast, mpsc};
 use uuid::Uuid;
 
-const SECRET: &[u8] = b"an-integration-test-secret-of-32-bytes-plus";
-
-fn database_url() -> Option<String> {
-    let Ok(url) = std::env::var("TEST_FLEET_DATABASE_URL") else {
-        assert!(
-            std::env::var("PROBE_REQUIRE_DB").is_err(),
-            "PROBE_REQUIRE_DB is set but TEST_FLEET_DATABASE_URL is not — this test would \
-             have skipped and reported green"
-        );
-        eprintln!("skipping: TEST_FLEET_DATABASE_URL is not set");
-        return None;
-    };
-    let database = url
-        .rsplit('/')
-        .next()
-        .and_then(|tail| tail.split('?').next())
-        .unwrap_or_default();
-    assert!(
-        database.ends_with("_test"),
-        "TEST_FLEET_DATABASE_URL names `{database}`; the suite writes for real, so it must \
-         end in `_test`"
-    );
-    Some(url)
-}
-
-#[derive(serde::Serialize)]
-struct Claims {
-    sub: Uuid,
-    role: String,
-    token_type: &'static str,
-    exp: i64,
-    iat: i64,
-}
-
-fn token(sub: Uuid, role: &str) -> String {
-    let iat = i64::try_from(
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs(),
-    )
-    .unwrap();
-    encode(
-        &Header::new(Algorithm::HS256),
-        &Claims {
-            sub,
-            role: role.to_owned(),
-            token_type: "fleet_access",
-            exp: iat + 900,
-            iat,
-        },
-        &EncodingKey::from_secret(SECRET),
-    )
-    .unwrap()
-}
+use common::auth::{SECRET, token};
+use common::db::database_url;
 
 /// Serves the REST surface with `latch` as the run's latch.
 async fn serve(latch: Arc<EstopLatch>) -> u16 {

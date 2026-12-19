@@ -8,42 +8,21 @@
 // this suite failing.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use std::time::{Duration, Instant};
+mod common;
+
+use std::time::Duration;
 
 use probe_fleet_interface::types::{Capabilities, capability};
-use probe_fleet_interface_conduit::{ConduitHub, MqttConduitRobot};
-use probe_fleet_server::runtime::DEFAULT_POLL_DT_MS;
-use probe_fleet_server::snapshot::RobotSnapshot;
+use probe_fleet_interface_conduit::MqttConduitRobot;
 use probe_fleet_server::{FleetRuntime, RobotSession};
 use probe_router_astar::AstarRouter;
 use probe_scheduler_greedy::GreedyScheduler;
 use probe_traffic_basic::BasicTrafficManager;
-use probe_world::{Pose, RouteGraph, RouteLink, RouteNode};
+use probe_world::{RouteGraph, RouteLink};
 use uuid::Uuid;
 
-#[path = "../../robot/tests/support/broker.rs"]
-mod broker;
-
-/// Starts a plaintext broker of this test process on a free loopback port with
-/// the fleet's hub linked to it, the way the fleet links its own
-/// ([`broker::broker_with`]: a port another test process's broker took is not
-/// taken for this one).
-fn start_broker() -> (u16, ConduitHub) {
-    broker::broker_with(|broker| ConduitHub::attach(broker).unwrap())
-}
-
-fn node(id: &str, x: f64) -> RouteNode {
-    RouteNode {
-        enabled: true,
-        id: id.to_owned(),
-        label: None,
-        position: Pose::new(x, 0.0, 0.0),
-        constraints: vec![],
-        service_point: false,
-        wait_models: Vec::new(),
-        arrival_radius: None,
-    }
-}
+use common::conduit::{drive_until, snapshot, start_broker};
+use common::world::node;
 
 /// Two nodes, A and B, one link between them.
 fn runtime() -> FleetRuntime {
@@ -67,31 +46,6 @@ fn runtime() -> FleetRuntime {
         Box::new(BasicTrafficManager::new()),
     )
     .with_world(graph, Vec::new())
-}
-
-fn snapshot(rt: &FleetRuntime, id: Uuid) -> RobotSnapshot {
-    rt.robot_snapshots()
-        .into_iter()
-        .find(|s| s.robot_id == id)
-        .unwrap()
-}
-
-/// Ticks the runtime a poll period apart until `done` holds or `budget` runs
-/// out. Returns whether `done` was met.
-async fn drive_until(
-    rt: &mut FleetRuntime,
-    budget: Duration,
-    done: impl Fn(&FleetRuntime) -> bool,
-) -> bool {
-    let deadline = Instant::now() + budget;
-    while Instant::now() < deadline {
-        tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS + 15)).await;
-        rt.tick().await;
-        if done(rt) {
-            return true;
-        }
-    }
-    false
 }
 
 /// The robot's announcement is answered with the handover of its boot, the

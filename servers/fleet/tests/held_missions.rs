@@ -5,10 +5,10 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 #![cfg(feature = "serve")]
 
+mod common;
+
 use std::sync::Arc;
 
-use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
-use serde::Serialize;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::broadcast;
 use uuid::Uuid;
@@ -20,38 +20,7 @@ use probe_fleet_server::serve::{ReplaySources, ServerCommand, ws_router};
 use probe_fleet_server::wire::{HeldMission, PayloadPlaceWire};
 use probe_fleet_server::ws_auth::WsAuth;
 
-const SECRET: &[u8] = b"an-integration-test-secret-of-32-bytes-plus";
-
-#[derive(Serialize)]
-struct Claims {
-    sub: Uuid,
-    role: String,
-    token_type: &'static str,
-    exp: i64,
-    iat: i64,
-}
-
-fn token() -> String {
-    let iat = i64::try_from(
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("system clock after epoch")
-            .as_secs(),
-    )
-    .expect("timestamp fits i64");
-    encode(
-        &Header::new(Algorithm::HS256),
-        &Claims {
-            sub: Uuid::new_v4(),
-            role: "Operator".to_owned(),
-            token_type: "fleet_access",
-            exp: iat + 900,
-            iat,
-        },
-        &EncodingKey::from_secret(SECRET),
-    )
-    .expect("encode")
-}
+use common::auth::{SECRET, token_as};
 
 /// The orders the stand-in tick knows: one held after a failure, one held after
 /// the upstream withdrew it.
@@ -329,7 +298,14 @@ async fn every_path_needs_an_access_token() {
 #[tokio::test]
 async fn the_console_lists_held_missions() {
     let (port, known) = serve().await;
-    let (status, body) = call(port, "GET", "/missions/held", "", Some(&token())).await;
+    let (status, body) = call(
+        port,
+        "GET",
+        "/missions/held",
+        "",
+        Some(&token_as("Operator")),
+    )
+    .await;
     assert_eq!(status, 200, "{body}");
     let json: serde_json::Value = serde_json::from_str(&body).expect("json");
     assert_eq!(json[0]["mission_id"], known.failed.to_string());
@@ -341,7 +317,7 @@ async fn the_console_lists_held_missions() {
 #[tokio::test]
 async fn resuming_answers_the_robot_or_why_not() {
     let (port, known) = serve().await;
-    let token = token();
+    let token = token_as("Operator");
     let (status, body) = call(
         port,
         "POST",
@@ -380,13 +356,13 @@ async fn with_a_ledger_an_act_is_answered_once_the_ledger_holds_it() {
         || probe_fleet_server::ledger::Intake::Connecting(tokio::sync::watch::channel(None).1);
     let (port, known) = serve_with(ledger(), true).await;
     let path = format!("/missions/{}/resume", known.failed);
-    let (status, body) = call(port, "POST", &path, "", Some(&token())).await;
+    let (status, body) = call(port, "POST", &path, "", Some(&token_as("Operator"))).await;
     assert_eq!(status, 200, "{body}");
 
     let (port, known) = serve_with(ledger(), false).await;
     let path = format!("/missions/{}/resume", known.failed);
     let asked = std::time::Instant::now();
-    let (status, body) = call(port, "POST", &path, "", Some(&token())).await;
+    let (status, body) = call(port, "POST", &path, "", Some(&token_as("Operator"))).await;
     assert_eq!(status, 202, "carried out, not yet written: {body}");
     assert!(
         asked.elapsed() >= std::time::Duration::from_secs(4),
@@ -398,7 +374,7 @@ async fn with_a_ledger_an_act_is_answered_once_the_ledger_holds_it() {
 #[tokio::test]
 async fn settling_names_where_the_payload_went() {
     let (port, known) = serve().await;
-    let token = token();
+    let token = token_as("Operator");
     let path = format!("/missions/{}/settle", known.failed);
     let (status, body) = call(
         port,
@@ -431,7 +407,7 @@ async fn settling_names_where_the_payload_went() {
 #[tokio::test]
 async fn a_person_settles_the_payload_aboard_a_robot() {
     let (port, known) = serve().await;
-    let token = token();
+    let token = token_as("Operator");
     let path = format!("/robots/{}/payload", known.robot);
     let (status, body) = call(port, "POST", &path, r#"{"aboard":false}"#, Some(&token)).await;
     assert_eq!(status, 200, "{body}");
@@ -459,7 +435,7 @@ async fn a_person_settles_the_payload_aboard_a_robot() {
 #[tokio::test]
 async fn a_person_releases_a_tripped_robots_breaker() {
     let (port, known) = serve().await;
-    let token = token();
+    let token = token_as("Operator");
     let tripped = format!("/robots/{}/breaker/release", known.failed);
     let (status, body) = call(port, "POST", &tripped, "", Some(&token)).await;
     assert_eq!(status, 202, "{body}");
@@ -481,7 +457,7 @@ async fn a_person_releases_a_tripped_robots_breaker() {
 #[tokio::test]
 async fn the_console_reads_a_robots_drive_limits() {
     let (port, known) = serve().await;
-    let token = token();
+    let token = token_as("Operator");
     let path = format!("/robots/{}/drive-limits", known.robot);
     let (status, body) = call(port, "GET", &path, "", Some(&token)).await;
     assert_eq!(status, 200, "{body}");
@@ -521,7 +497,14 @@ async fn a_held_mission_is_sent_on_to_another_place() {
     let (port, known) = serve().await;
     let failed = known.failed;
     let path = format!("/missions/{failed}/redirect");
-    let (status, body) = call(port, "POST", &path, r#"{"place":"B"}"#, Some(&token())).await;
+    let (status, body) = call(
+        port,
+        "POST",
+        &path,
+        r#"{"place":"B"}"#,
+        Some(&token_as("Operator")),
+    )
+    .await;
     assert_eq!(status, 200, "{body}");
     let json: serde_json::Value = serde_json::from_str(&body).expect("json");
     assert_eq!(json["robot_id"], known.robot.to_string());
@@ -532,11 +515,18 @@ async fn a_held_mission_is_sent_on_to_another_place() {
         (r#"{"place":"NOWHERE"}"#, 400),
         (r#"{"place":"PICK-LEFT"}"#, 409),
     ] {
-        let (status, text) = call(port, "POST", &path, body, Some(&token())).await;
+        let (status, text) = call(port, "POST", &path, body, Some(&token_as("Operator"))).await;
         assert_eq!(status, expected, "{body}: {text}");
     }
     let unknown = format!("/missions/{}/redirect", Uuid::new_v4());
-    let (status, _) = call(port, "POST", &unknown, r#"{"place":"B"}"#, Some(&token())).await;
+    let (status, _) = call(
+        port,
+        "POST",
+        &unknown,
+        r#"{"place":"B"}"#,
+        Some(&token_as("Operator")),
+    )
+    .await;
     assert_eq!(status, 404);
 }
 
@@ -546,6 +536,13 @@ async fn the_endings_tally_needs_a_token_and_the_ledger() {
     let (status, _) = call(port, "GET", "/orders/endings", "", None).await;
     assert_eq!(status, 401);
     // This fleet runs without a ledger, and the tally is read from it.
-    let (status, body) = call(port, "GET", "/orders/endings?days=3", "", Some(&token())).await;
+    let (status, body) = call(
+        port,
+        "GET",
+        "/orders/endings?days=3",
+        "",
+        Some(&token_as("Operator")),
+    )
+    .await;
     assert_eq!(status, 503, "{body}");
 }

@@ -139,7 +139,7 @@ Robot Session Actor 의 생명주기를 관리하는 별도 서비스.
 
 - 로봇 등록/연결 시도/재연결/제거 관리
 - 연결 성공 → RobotSessionActor spawn
-- ~~연결 실패 3 회~~ **연속 태스크 실패 3 회**(#350 정정 — `supervisor.rs` `DEFAULT_CIRCUIT_BREAKER_THRESHOLD`) → Circuit Breaker 발동 (domain_model 의 CircuitBreakerService)
+- ~~연결 실패 3 회~~ **연속 태스크 실패 3 회**(#350 정정 — `runtime.rs` `DEFAULT_CIRCUIT_BREAKER_THRESHOLD`) → Circuit Breaker 발동 (domain_model 의 CircuitBreakerService)
 - ~~안정적으로 연결된 로봇만 Fleet Tick 순회 대상에 포함~~ **차단된(`tripped`) 로봇은 배차에서 빠지고 쥔 일은 실패로 끝난다**(#350 정정 — `fleet_core.rs` 배차 후보 `!input.tripped` · `fail_tripped_robots_work`)
 
 ### 5. Threading Model
@@ -150,7 +150,7 @@ Fleet Server Process
 │     probe-clock 기반, 배치 결정 + dispatch
 │
 ├── [Tokio Runtime]
-│   ├── RobotSupervisor (연결 관리)
+│   ├── FleetRuntime (로봇 세션 감독 · 서킷 브레이커)
 │   ├── RobotSessionActor × N (로봇당 1 task)
 │   ├── Safety Monitor (highest priority)
 │   ├── gRPC Server (SubmitMission, CancelMission 등)
@@ -290,7 +290,7 @@ Fleet 레벨에서 로봇 위치를 보간하는 기법. 로봇의 state 보고 
 **Amendment 2026-10-23 (#346 · TASK-232 S2 · Master 「권고대로」) — Fast Path 는 배차 응답 뒤에 줄 서지 않는다.**
 
 - **결함(리뷰 2026-10-23 002 R1)**: 액터는 `select!` 하나로 명령 · 폴링 · `estop_rx` 를 받는데, 배차는 포트의 `dispatch`(`&mut self`)가 로봇의 답을 받을 때까지 막힌다(conduit MQTT 최대 10 s). 그동안 그 로봇에게는 관제의 비상정지 · 인터럽트 · 상태 폴링이 닿지 않는다.
-- **결정 ①(포트)**: 배차를 「보내기」와 「답」으로 나눌 수 있게 한다 — `FleetInterfacePort::send_dispatch(&mut self, &TaskSpec) -> DispatchReceipt`. 영수증은 이미 온 답이거나, 답이 올 자리 + 마감이다. **기본 구현 = `dispatch` 를 불러 온 답**이라 곧바로 답하는 어댑터(시뮬레이터 · 시험 포트)는 그대로이고, 네트워크로 답을 기다리는 어댑터(conduit gRPC · MQTT · 내장 브로커)만 보내고 곧바로 돌아온다. `dispatch` 는 남는다(답을 기다릴 일만 있는 호출처 = 동기 `FleetServer`). 기본 구현이 있는 메서드 추가라 포트 API 의 호환 변경이다(ADR-019).
+- **결정 ①(포트)**: 배차를 「보내기」와 「답」으로 나눌 수 있게 한다 — `FleetInterfacePort::send_dispatch(&mut self, &TaskSpec) -> DispatchReceipt`. 영수증은 이미 온 답이거나, 답이 올 자리 + 마감이다. **기본 구현 = `dispatch` 를 불러 온 답**이라 곧바로 답하는 어댑터(시뮬레이터 · 시험 포트)는 그대로이고, 네트워크로 답을 기다리는 어댑터(conduit gRPC · MQTT · 내장 브로커)만 보내고 곧바로 돌아온다. `dispatch` 는 남는다(어댑터가 구현하는 메서드이고 `send_dispatch` 의 기본 구현이 부른다). 기본 구현이 있는 메서드 추가라 포트 API 의 호환 변경이다(ADR-019).
 - **결정 ②(액터)**: 액터는 배차를 보낸 뒤 답을 막혀 기다리지 않는다 — **관제의 비상정지(Fast Path)와 상태 폴링은 배차 답과 무관하게 바로 처리된다.** 다른 명령(인터럽트 · 인계 · 정리)은 지금처럼 그 답 뒤에서 순서를 지킨다: 교통 일시정지가 자기가 멈출 배차를 앞질러 로봇에 닿으면 안 되고(gRPC 는 요청을 나란히 보내 순서를 보장하지 않는다), 비상정지는 순서와 무관하게 로봇을 세운다. 답은 짧은 간격(5 ms)으로 영수증에서 거두어 틱에 넘기고(수락이면 그때 세션에 과제를 기록), 마감을 넘긴 영수증은 「답 없음」으로 넘긴다.
 - **결정 ③(틱 · TASK-232 S1)**: 틱은 그 틱의 배차를 모두 넘긴 뒤 답을 한 마감으로 함께 기다리고, 답을 기다리는 과제는 어느 로봇에게도 다시 보내지 않으며, 늦은 답도 코어에 넘긴다.
 - **어댑터 안 (conduit)**: MQTT · 내장 브로커는 배차 답을 과제 id 별로 기다리는 자리에 나눠 준다(여러 배차의 답이 서로를 집어 가지 않게) · gRPC 는 RPC 를 어댑터의 런타임에 띄운다. 비상정지 · 인터럽트는 이 Amendment 뒤에도 자기 답(`INTERRUPT_ACK_TIMEOUT`)을 기다린다 — 그것이 전하려는 일 자체다. 앞으로 오는 어댑터(VDA5050 등)도 로봇의 답을 네트워크로 기다리면 `send_dispatch` 를 구현한다 — 기본 구현에 맡기면 이 결함이 그 어댑터에서 되살아난다.
