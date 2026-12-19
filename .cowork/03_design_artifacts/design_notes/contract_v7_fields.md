@@ -263,7 +263,7 @@ proto: `optional string map_id` · `optional double z`. 빈 문자열은 어댑�
 
 ---
 
-## 4. 결정 (Forge #580 검수 · ADR-113 D6)
+## 4. 결정 (Forge #580 검수 · ADR-113 D3 · D4 · D5)
 
 > 아래 넷은 초안의 권고대로 정했다: ① `Release.route_hash` 필수 ② 해시 16 글자 ③ `z` 넣음 ④ `stops_on_links` 넣음. §5 의 「배치 전환을 미션 중에 지시하는 아래쪽 칸」은 ADR-087 Am.4(관제 하나 = 월드 하나 · 켜기는 교체 순간)로 확인했다 — 같은 관제 안 층 넘기에는 그 칸이 실제로 없다 → TASK-144 설계 몫(0.x 판의 깨는 변경 허용 · ADR-113 D7). 넷 모두 Sage REQ-209 에서 타당 판정.
 
@@ -299,3 +299,7 @@ Forge 가 판에 넣기 전에 정할 것(권고 포함):
 | R6 거리 허가 경계 | 문 앞 · 도크 진입 · 링크 길이 이상 · 둥글린 모서리 안쪽 = 로봇 거절 (D4) |
 | R7 프로토콜 함정 | 끝낸 작업은 `Held` · `route_differs` = 복원 진입 · `SayRoute` 인자 없음 · `awaits_ack` 없음 · VDA5050 매퍼는 보내지 않음 (D3 · D8) |
 | R8 공개 규격 · 표기 | 해시 바이트 규격 + 시험 벡터 고정 · `route_offset_mm` 은 `route_next` 가 있을 때만 · 3.0 표기 · 절 참조 고침 (D3 · D4) |
+| REQ-210 R1 `RouteReport` 모양 · 통로 · 대조 | `Option` 모양 · 이벤트 토픽 · `RobotTaskEvent` 새 갈래 · `(executing_task, attempt, hash)` 대조 · 말하지 않는 로봇엔 `SayRoute` 없음 (D3) |
+| REQ-210 R2 대역 로봇 | 실제 로봇처럼 해제 · 쥔 경로를 되말함(REQ-209 처리를 거꾸로 고침) (D2 · D8) |
+| REQ-210 R3 번호 복원 경합 | 로봇은 (`until`, `beyond_mm`) 로만 거름 · `revision` 거절 없음 · proto 28 reserved (D4) |
+| REQ-210 R4 해시 규격 | 배치 해시 = 소문자 hex · 길이(u32 BE) 접두 (D3) |
