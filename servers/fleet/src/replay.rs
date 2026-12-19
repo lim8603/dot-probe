@@ -35,7 +35,7 @@ pub struct SegmentMeta {
     pub file: String,
     /// Absolute path for reads.
     pub path: PathBuf,
-    /// Order among segments (from the file name; 0 for the older unnumbered ones).
+    /// Order among segments (from the file name).
     pub seq: u64,
     /// Wall-clock open time (from the file name).
     pub wall_start_ms: u64,

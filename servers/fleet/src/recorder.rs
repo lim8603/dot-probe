@@ -114,7 +114,7 @@ pub(crate) const CLOCK_SAMPLE_MS: u64 = 1_000;
 /// What a segment file's name says of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct SegmentName {
-    /// Order among segments; 0 for the older unnumbered ones.
+    /// Order among segments.
     pub seq: u64,
     /// Wall-clock ms the segment was opened, which retention ages it by.
     pub opened_ms: u64,
@@ -136,19 +136,13 @@ pub(crate) struct SealedSpan {
 
 /// A segment file's name: `rewind-<seq>-<opened>-r<run>-<wall from>-<wall
 /// to>.mcap` once sealed, `rewind-<seq>-<opened>.mcap` before this recorder
-/// named runs or for a crash leftover, or the older `rewind-<opened>.mcap`,
-/// read as sequence 0 (every such file predates the numbered ones).
+/// named runs or for a crash leftover.
 #[must_use]
 pub(crate) fn parse_segment_name(name: &str, suffix: &str) -> Option<SegmentName> {
     let stem = name.strip_prefix(SEGMENT_PREFIX)?.strip_suffix(suffix)?;
     let parts: Vec<&str> = stem.split('-').collect();
     let number = |s: &str| s.parse::<u64>().ok();
     match parts.as_slice() {
-        [opened] => Some(SegmentName {
-            seq: 0,
-            opened_ms: number(opened)?,
-            sealed: None,
-        }),
         [seq, opened] => Some(SegmentName {
             seq: number(seq)?,
             opened_ms: number(opened)?,
@@ -643,7 +637,7 @@ mod tests {
         let dir = scratch("retention");
         let rec = SegmentRecorder::new(cfg(&dir, 1_000, 10_000)).expect("new");
 
-        fs::write(dir.join("rewind-0000000001000.mcap"), b"old").expect("old");
+        fs::write(dir.join("rewind-0000000001-0000000001000.mcap"), b"old").expect("old");
         fs::write(dir.join("rewind-0000000002-0000000009000.mcap"), b"fresh").expect("fresh");
         // Not ours to delete: foreign name, unparseable stamp, open segment.
         fs::write(dir.join("notes.txt"), b"keep").expect("foreign");
@@ -716,12 +710,11 @@ mod tests {
         );
     }
 
-    /// Numbering carries on after a restart, past older unnumbered files.
+    /// Numbering carries on after a restart, past the highest numbered file.
     #[test]
     fn numbering_carries_on_across_a_restart() {
         let dir = scratch("renumber");
         fs::create_dir_all(&dir).expect("mkdir");
-        fs::write(dir.join("rewind-0000000001000.mcap"), b"legacy").expect("legacy");
         fs::write(dir.join("rewind-0000000007-0000000002000.mcap"), b"seven").expect("seven");
         let mut rec = SegmentRecorder::new(cfg(&dir, 1_000, u64::MAX)).expect("new");
         rec.append(&[entry(10, "Frame", "{}")], at(500))
@@ -729,11 +722,8 @@ mod tests {
         assert!(names(&dir).contains(&"rewind-0000000008-0000000000500.mcap.part".to_string()));
         assert_eq!(
             parse_segment_name("rewind-0000000001000.mcap", CLOSED_SUFFIX),
-            Some(SegmentName {
-                seq: 0,
-                opened_ms: 1_000,
-                sealed: None,
-            })
+            None,
+            "the unnumbered name is not a segment"
         );
     }
 
