@@ -22,8 +22,7 @@
 
 | 순서 | Task | 지금 |
 |---|---|---|
-| ⓪ | **TASK-263 libm**(ADR-112 D4) | Planned #570 · 다음 = S0 동일성 시험(네이티브 기준 비트 ↔ 콘솔 WASM · 빨강부터 · vitest 쪽 = Lux) → S1 libm + `disallowed_methods` → S2 기준값 · Pulse RT PC 재측정 → S3 리뷰 |
-| ⓪ₐ | **TASK-262 다이어트 2 차** | S0 · S1 끝(#570 merge `c485fa51` · C6 · C2 는 ADR-112 로 남김 · C9 남김) · Lux 가 S1 로캘 키 진행 중 → S2 서버 내부(`hold_ticket` NOT NULL 포함) → S3 → S4 → S5 · 위임 = `code-cleanup` + `probe-code-cleanup` 스킬부터 |
+| ⓪ | **TASK-262 다이어트 2 차** | S0 · S1 끝 · **S2 = #574 통합 브랜치 `forge/task262-s2`**(게이트 · merge 는 project_state §다음 시작점) · 콘솔 몫 = Lux(🖌) → S3 core · 에이전트 · 시뮬 · 도구 + 좌석 몫 → S4 → S5 · 위임 = `code-cleanup` + `probe-code-cleanup` 스킬부터 |
 | ⓪' | **TASK-258 되감기 메모리 방식**(ADR-111 Accepted) | S1 기준선 = 300c `rewind_probe`(닫힌 조각 177.8 – 297.2 ms · 라이브 꼬리 540 ms · 126.6 MB = 바이트 예산 밖 · `judge-300c.md`) + 콘솔 파싱 시간(Lux) → S2 설정 두 칸 |
 | ⓪''' | **관제 결함 이월 · 관찰** | B168(막다른 차선 마주 보기 · 비켜설 자리 = 대기 노드뿐) · estimate p99 409.6 ms(300c 다음 줄일 자리 1 순위) · `witness` 시험 흔들림 · 끊긴 로봇에 비켜서기 주문(침묵 판정 전 틈으로 봄 · 시각 미대조) |
 | ① | **TASK-251** 관제 몫(MS-005) | A1 – A4 · C1a · C1c Done #460 · E Done #472 · 남음 = C1b(약전계 알람 · 링크 설정 = 문턱 · 끊김 간격) · C2(ADR-110 D5 10 분 분석 · 히스토그램 표 · 보존 정리 · REST) |
@@ -43,9 +42,7 @@
 
 ## 참조 세션 로그
 
+- [session_2026-12-19_005.md](session_logs/session_2026-12-19_005.md) (#574) — TASK-263 S0 – S3 Done(동일성 4,848 사례 · libm · `powi` · `fma` · RT PC 재측정 통과) · RT PC 실시간 커널 고정 · REQ-208 처리 · TASK-262 S2(묶음 셋 · 교차 검토 셋 · S9 되돌림 · 무언정지 둘) · B174
 - [session_2026-12-19_003.md](session_logs/session_2026-12-19_003.md) (#570) — 리뷰 8 건(21 지적) 처리 · D9 Solution 고침 · 드릴 3 차 PASS 11/11 · S25 리뷰 왕복 닫힘 · TASK-262 S1 merge · ADR-112 · TASK-263 등재 · 정리 표준 스킬 · smart-work 위임 규칙
 - [session_2026-12-18_004.md](session_logs/session_2026-12-18_004.md) (#568) — S25 구현(계약 · 관제 · Solution · 문구 · 드릴 장면) · 리뷰 004 11 건 · 드릴 1 차가 로봇 멈춤 행 결함 드러냄 · 시험 격리 · 리뷰 005 – 007 반입
-- [session_2026-12-18_001.md](session_logs/session_2026-12-18_001.md) (#565) — 드릴 D1 – D11 PASS · B172 보고서 셋 14 건 처리(서브에이전트 구현 + 독립 검토) · 행 유실 「한계」 철회 → S25 등재(ADR-091 Am.5) · TASK-262 S0 끝 · 좌석 SmartWork 규칙.
-- [session_2026-12-14_001.md](session_logs/session_2026-12-14_001.md) (#563) — 리뷰 002 처리(넷 · 빨간 시험 일곱 · `TOOK_OVER` · 잠금 안 기록 · 보류 계보 갈래 · 홀로 검사 먼저) · 003 · 004 merge · 다이어트 2 차 시작(`forge/diet-2`) · bench gzip · target 지움
-- [session_2026-12-12_004.md](session_logs/session_2026-12-12_004.md) (#561) — TASK-207 S22 마무리(결함 C) · S21 – S23 · 다이어트 merge · 리뷰 002 – 004 반입
-- [session_2026-12-11_001.md](session_logs/session_2026-12-11_001.md) (#555) — 위생 · TASK-207 S19 Done · 리팩토링 S20 – S24 · ADR-091 Am.4
+- 그 이전 = [state_archive.md §세션 색인](../../../06_evolution/state_archive.md#세션-색인).
