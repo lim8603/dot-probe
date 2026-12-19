@@ -340,7 +340,10 @@ async fn full_document_roundtrip_preserves_unknown_keys() {
     // The overlay keeps a port's `pose` and `offset` as sent; only promotion drops
     // them (`world_ir::a_ports_offset_travels_into_the_pack`).
     assert_eq!(body["data"]["ports"][0]["pose"], data["ports"][0]["pose"]);
-    assert_eq!(body["data"]["ports"][0]["offset"], data["ports"][0]["offset"]);
+    assert_eq!(
+        body["data"]["ports"][0]["offset"],
+        data["ports"][0]["offset"]
+    );
     assert_eq!(
         body["data"]["ports"][1]["node_id"], "n1",
         "two ports sharing one node is the normal shape of a multi-level rack"
