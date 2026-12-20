@@ -444,9 +444,11 @@ pub struct RobotPlaces {
     pub let_on: Vec<Place>,
     /// The way it covers before it can stand, at the speed it drives.
     pub shadow: Vec<Place>,
-    /// The links, each whole, it may yet drive on a release of a route the
-    /// fleet does not hold, in no order: which of them it drives only the
-    /// robot knows, so all are kept from the others as `let_on` is.
+    /// The links, each whole and in no order, it may yet drive where the
+    /// fleet cannot tell how far along a way it is: on a release of a route
+    /// the fleet does not hold, not heard from, still moving with no route,
+    /// or not saying its place on its route. All are kept from the others as
+    /// `let_on` is.
     pub may_reach: Vec<Place>,
 }
 

@@ -221,8 +221,8 @@ impl FleetCore {
 
     /// What traffic is asked this tick, read on the world: the zones each
     /// robot stands in, with what a robot driving by releases holds and what
-    /// one on a release with no route held may reach (see
-    /// [`Self::unheld_reach`]); the turn
+    /// one the fleet reads from no route may yet drive (see
+    /// [`Self::may_reach`]); the turn
     /// each robot on a route takes, its release step or the zones of its next
     /// hop; and the robots on a route that ask for no zone ahead. `None` with
     /// no world.
@@ -242,10 +242,10 @@ impl FleetCore {
                 zone_id: (*zone_id).to_string(),
                 robot_id: input.robot_id,
             }));
-            // A release is never taken back, so the zones a robot may reach
-            // on one the fleet holds no route of are its own, as those a
-            // known release reaches into are.
-            let reach = self.unheld_reach(input, world);
+            // A release is never taken back, so the zones a robot may yet
+            // drive into on a way the fleet reads from no route are its own,
+            // as those a known release reaches into are.
+            let reach = self.may_reach(input, world);
             occupancy.extend(
                 world
                     .zones_along(&reach, &current)
@@ -738,13 +738,7 @@ impl FleetCore {
         if let Some(node) = spot.node.as_deref() {
             return world.reach(Vec::new(), &[node.to_owned()], until - next + 1);
         }
-        let on_link = world.on_link_m();
-        let under: Vec<LinkKey> = world
-            .links_of(&spot)
-            .iter()
-            .filter(|by| by.enabled && by.gap <= on_link)
-            .map(|by| by.link.clone())
-            .collect();
+        let under = links_under(world, &spot);
         let mut ends: Vec<String> = Vec::new();
         for end in under.iter().flat_map(|(from, to)| [from, to]) {
             if !ends.contains(end) {
@@ -752,6 +746,46 @@ impl FleetCore {
             }
         }
         world.reach(under, &ends, until - next)
+    }
+
+    /// The links `input`'s robot may yet drive that the fleet reads from no
+    /// route it holds for it; none for a robot on a route. Zones and the
+    /// drive shadow read them as the robot's, as node holds and lanes are
+    /// taken for each case, so that no judgement gives another robot what
+    /// this one may still drive:
+    ///
+    /// - on a release of a route the fleet does not hold, all it could reach
+    ///   (see [`Self::unheld_reach`]);
+    /// - not heard from when its task ended, the rest of the way it was let
+    ///   drive (see [`UnheardWay`]);
+    /// - still moving on a link, as one whose task was taken back mid-link
+    ///   and that drives on to stop, that link. Once it stands it holds only
+    ///   where it is: a robot left standing on a link for long would
+    ///   otherwise close every zone the link enters.
+    pub(super) fn may_reach(&self, input: &RobotInput, world: &WorldContext) -> Vec<LinkKey> {
+        let robot = input.robot_id;
+        if self.routes.contains_key(&robot) {
+            return Vec::new();
+        }
+        let mut links = self.unheld_reach(input, world);
+        if let Some(way) = self.unheard_ways.get(&robot) {
+            let from = said_next_for(input, way.task)
+                .map_or(0, |next| next.saturating_sub(1))
+                .min(way.until);
+            let kept = way.route.get(from..=way.until).unwrap_or_default();
+            links.extend(kept.windows(2).map(|hop| (hop[0].clone(), hop[1].clone())));
+        }
+        if !stands_still(input) {
+            let spot = self.spot_of(input, world);
+            if spot.node.is_none() {
+                for link in links_under(world, &spot) {
+                    if !links.contains(&link) {
+                        links.push(link);
+                    }
+                }
+            }
+        }
+        links
     }
 
     /// Whether `robot` stands charging at `node`, the contact node of the
@@ -1426,6 +1460,18 @@ impl FleetCore {
         }
         self.last_grant.remove(&robot_id);
     }
+}
+
+/// The enabled links a robot at `spot`, off every node, is on: those within
+/// [`WorldContext::on_link_m`] of it.
+fn links_under(world: &WorldContext, spot: &Spot) -> Vec<LinkKey> {
+    let on_link = world.on_link_m();
+    world
+        .links_of(spot)
+        .iter()
+        .filter(|by| by.enabled && by.gap <= on_link)
+        .map(|by| by.link.clone())
+        .collect()
 }
 
 /// The index of the node `input`'s robot says it drives to next, in the route

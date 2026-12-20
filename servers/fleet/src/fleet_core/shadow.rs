@@ -6,14 +6,14 @@ use super::{
     NodeHolds, NodeWait, Phase, Place, RELEASE_DECEL_MPS2, RELEASE_LATENCY_MS, RobotInput,
     RouteProgress, SHADOW_HEAD_ON_CODE, TrafficTurn, Uuid, WaitKind, WorldContext, alarm_params,
     drives_by_release, index_places, on_the_way, places, robot_outline, standing_off_route,
-    touching,
+    touching, whole_link,
 };
 
 impl FleetCore {
     /// Reads where each localized robot is on the network this tick, for the
     /// drive shadow: its body, the way it was let on, the way it covers
-    /// before it stands, and for a robot on a release with no route held,
-    /// the links it may reach (see [`Self::unheld_reach`]). None until the
+    /// before it stands, and the links it may yet drive that no route says
+    /// how far along it is on (see [`Self::may_reach`]). None until the
     /// world's link stretch table is in.
     ///
     /// A robot gone silent is placed where it was last heard: losing word of
@@ -70,7 +70,7 @@ impl FleetCore {
                 }
                 here.outline = robot_outline(input).and_then(|o| world.shadow.index_of(&o));
                 here.may_reach = self
-                    .unheld_reach(input, world)
+                    .may_reach(input, world)
                     .into_iter()
                     .filter_map(|link| {
                         let to_m = world.graph.shape(&link.0, &link.1)?.length;
@@ -81,6 +81,20 @@ impl FleetCore {
                         })
                     })
                     .collect();
+                // A robot let on that does not say how far along it is keeps
+                // its release from the route's start, as node holds read it:
+                // the links behind it are not told from those ahead.
+                if released
+                    && let (Some(route), Some(RouteProgress::Unsaid { .. }), Some(release)) = (
+                        self.routes.get(&robot),
+                        progress.get(&robot),
+                        self.releases.get(&robot),
+                    )
+                {
+                    here.may_reach.extend(
+                        (1..=release.until).filter_map(|i| whole_link(&world.graph, route, i)),
+                    );
+                }
                 placed.insert(robot, here);
             }
         }
