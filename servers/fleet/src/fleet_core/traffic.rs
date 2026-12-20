@@ -1302,10 +1302,13 @@ impl FleetCore {
     /// held, and is to be held where it is until it may turn there: not while
     /// it turns on a node, as paused partway through the turn it would face no
     /// way to set off on. A robot still asked for the route it holds is not
-    /// held: its answer gives the route. See ADR-051 Amendment 6.
+    /// held: its answer gives the route. Nor is one that says its route before
+    /// the solution's handover, when it is not judged yet. See ADR-051
+    /// Amendment 6.
     pub(super) fn held_for_restore(&self, input: &RobotInput) -> bool {
         self.drives_unheld_release(input)
             && !self.awaits_route_word(input)
+            && !self.route_word_waits_for_handover(input)
             && input
                 .reported_executing
                 .is_some_and(|task| self.task_robot.get(&task) == Some(&input.robot_id))

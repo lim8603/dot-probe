@@ -2,6 +2,7 @@
 //! a robot refuses it.
 
 use super::progress::sends_routeless_move_again;
+use super::route_word::holds_no_nodes;
 use super::{
     Alarm, AlarmCode, AlarmGrade, AlarmOrigin, AlarmRecovery, Allocation, AllocationContext,
     BTreeMap, BTreeSet, ChargeStage, DISPATCH_REFUSED_CODE, DispatchIntent, EquipmentStep,
@@ -77,7 +78,9 @@ impl FleetCore {
     /// robot's, and a drive whose route the fleet does not hold is neither
     /// held nor called off while the robot is asked for it (see
     /// [`Self::ask_routes`]). Only once the asking is given up is it handled
-    /// as a drive with none recorded. See ADR-051.
+    /// as a drive with none recorded. One that says it holds the route with no
+    /// nodes was sent work with no route: there is none to take back or plan.
+    /// See ADR-051.
     ///
     /// A robot that reports holding still is taken as held by traffic, so a later
     /// grant resumes it; one with no zone left to ask for is let go at once.
@@ -102,10 +105,13 @@ impl FleetCore {
                 continue;
             };
             // A robot that names a boot it has not announced is not judged
-            // until it does, while a release it says holds what it may reach;
+            // until it does, nor one that says its route before the solution's
+            // handover is in, while a release it says holds what it may reach;
             // one that says none is routed as before, for traffic to gate.
+            let unjudged = awaits_boot_announce(input) || self.route_word_waits_for_handover(input);
             if self.routes.contains_key(&robot_id)
-                || (awaits_boot_announce(input) && input.release.is_some())
+                || (unjudged && input.release.is_some())
+                || holds_no_nodes(input)
             {
                 continue;
             }
@@ -214,8 +220,13 @@ impl FleetCore {
             self.own_drive_to_take_back(input.robot_id, task)?
         };
         let attempt = self.attempt_of(task);
-        let recorded = match input.held_route.as_ref().map(|said| said.route.as_ref()) {
-            // It does not say: the recorded route is taken as the one it was sent.
+        let said = input
+            .held_route
+            .as_ref()
+            .filter(|_| !self.route_word_waits_for_handover(input));
+        let recorded = match said.map(|said| said.route.as_ref()) {
+            // It does not say, or its word is not judged yet: the recorded
+            // route is taken as the one it was sent.
             None => recorded,
             Some(Some(held)) if held.attempt == attempt && held.hash == sent.hash(&recorded) => {
                 recorded

@@ -71,6 +71,17 @@ fn covered_by_release(input: &RobotInput) -> bool {
     input.release.is_some() && (drives_by_release(input) || awaits_boot_announce(input))
 }
 
+/// Whether `input`'s robot says it holds the route with no nodes: work sent
+/// with no route. The fleet holds none for such work either, so there is
+/// nothing to take back, plan or ask for.
+pub(super) fn holds_no_nodes(input: &RobotInput) -> bool {
+    input
+        .held_route
+        .as_ref()
+        .and_then(|said| said.route.as_ref())
+        .is_some_and(|held| held.hash == sent_of(held).hash(&[]))
+}
+
 /// What `held` says the route was sent with.
 fn sent_of(held: &HeldRoute) -> RouteSent {
     RouteSent {
@@ -94,8 +105,9 @@ impl FleetCore {
     fn route_word(&self, input: &RobotInput) -> RouteWord {
         let robot = input.robot_id;
         // Before its boot is announced nothing of what a robot restored is
-        // judged, its route's name included.
-        let judged = input.heard && !awaits_boot_announce(input);
+        // judged, its route's name included; nor before the solution's
+        // handover, on the world the fleet booted with.
+        let judged = input.heard && !awaits_boot_announce(input) && !self.awaiting_handover;
         let Some(said) = input.held_route.as_ref().filter(|_| judged) else {
             return RouteWord::Settled;
         };
@@ -128,6 +140,16 @@ impl FleetCore {
         covered_by_release(input)
             && matches!(self.route_word(input),
                 RouteWord::Other(task) if !self.gave_up_asking(input.robot_id, task))
+    }
+
+    /// Whether `input`'s robot says something of the route it holds while the
+    /// fleet still waits for its solution's handover. The world the fleet
+    /// booted with may not be the one its routes were planned on, so until the
+    /// handover no route's name is judged, no robot asked and no answer read:
+    /// asked now, a robot's answer would be dropped for naming nodes the boot
+    /// world lacks.
+    pub(super) fn route_word_waits_for_handover(&self, input: &RobotInput) -> bool {
+        self.awaiting_handover && input.held_route.is_some()
     }
 
     /// Whether `task` is a move of the fleet's own to `robot` that still
