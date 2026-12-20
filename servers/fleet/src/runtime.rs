@@ -997,7 +997,7 @@ pub struct FleetRuntime {
     /// a fleet can hold several, and a whole-snapshot replacement must replace
     /// **its own** — otherwise one solution's empty roster recalls another's
     /// robots, which is precisely what the recall must not do.
-    rosters: HashMap<String, OwnedRoster>,
+    rosters: BTreeMap<String, OwnedRoster>,
     /// The payload types each owner declares, beside its roster. An owner whose
     /// Solution sends none has no entry, and its robots are handed no payloads.
     catalogs: BTreeMap<String, crate::drive_settings::Catalog>,
@@ -1493,7 +1493,7 @@ impl FleetRuntime {
             layout_rollout: LayoutRollout::default(),
             layout_plan: RolloutPlan::default(),
             layout_syncs: SettingsTracker::shown_after(LayoutRolloutConfig::default().take_limit()),
-            rosters: HashMap::new(),
+            rosters: BTreeMap::new(),
             catalogs: BTreeMap::new(),
             signal_tx: None,
             stop: None,
@@ -1793,10 +1793,19 @@ impl FleetRuntime {
     /// What the core judges a transport's robots by: the payload types every
     /// owner declares, by name, and each rostered robot's carrier facts.
     fn payload_facts(&self) -> crate::payload_fit::PayloadFacts {
+        // Where owners declare one name, the later one overrides: the served
+        // solution goes last.
+        let served = self.serving.as_deref();
         let declared = (!self.catalogs.is_empty()).then(|| {
             self.catalogs
-                .values()
-                .flat_map(|catalog| {
+                .iter()
+                .filter(|(owner, _)| Some(owner.as_str()) != served)
+                .chain(
+                    self.catalogs
+                        .iter()
+                        .filter(|(owner, _)| Some(owner.as_str()) == served),
+                )
+                .flat_map(|(_, catalog)| {
                     catalog.iter().map(|(name, p)| {
                         (
                             name.clone(),
@@ -2171,9 +2180,8 @@ impl FleetRuntime {
 
     /// Apply the policy a hand-over brought: the options the core acts on, the
     /// charge thresholds, and what a graceful stop does with unstarted work.
-    /// Keys the fleet
-    /// does not know raise [`POLICY_KEYS_IGNORED_CODE`]; a policy without any
-    /// clears it.
+    /// Keys the fleet does not know raise [`POLICY_KEYS_IGNORED_CODE`]; a
+    /// policy without any clears it.
     pub fn apply_policy(&mut self, applied: crate::site_policy::AppliedPolicy) {
         self.core.set_site_policy(applied.site);
         self.core.set_charge_policy(&applied.document.charge);
@@ -2780,6 +2788,7 @@ impl FleetRuntime {
         self.ready_for_service()?;
         self.stop = None;
         self.serving = Some(owner.to_owned());
+        self.core.set_payload_facts(self.payload_facts());
         self.core.resume_service();
         self.end_handover();
         Ok(())
@@ -5058,6 +5067,40 @@ mod tests {
         assert_eq!(
             rt.core.payload_facts().max_exposure_secs("wafer"),
             Some(300)
+        );
+    }
+
+    /// Two solutions that both declare one payload name: the one the fleet
+    /// serves is judged by, whichever sorts last, and the other's takes over
+    /// when the service moves to it.
+    #[tokio::test]
+    async fn the_served_solutions_payload_declaration_wins_a_name_clash() {
+        use crate::drive_settings::{Catalog, CatalogPayload};
+        let declares = |exposure: u64| {
+            Catalog::from([(
+                "wafer".to_owned(),
+                CatalogPayload {
+                    max_exposure_secs: Some(exposure),
+                    ..CatalogPayload::default()
+                },
+            )])
+        };
+        let mut rt = runtime();
+        rt.set_payload_catalog("sol-a", declares(60));
+        rt.begin_service("sol-a").expect("sol-a starts");
+        // The successor declares before the fleet lets sol-a go.
+        rt.set_payload_catalog("sol-b", declares(300));
+        assert_eq!(
+            rt.core.payload_facts().max_exposure_secs("wafer"),
+            Some(60),
+            "the served solution's limit applies"
+        );
+
+        rt.begin_service("sol-b").expect("sol-b starts");
+        assert_eq!(
+            rt.core.payload_facts().max_exposure_secs("wafer"),
+            Some(300),
+            "the limit follows the service"
         );
     }
 
