@@ -25,7 +25,8 @@ use std::sync::{Mutex, mpsc};
 use probe_fleet_interface::error::AdapterError;
 use probe_fleet_interface::state::{
     AlarmCategory, AlarmGrade, AlarmRecovery, EmergencyStopRelease, ReleaseHeld, ReportedAlarm,
-    RobotFaultState, RobotRunState, RobotStateUpdated, RobotTaskEvent, SpeedCapHeld,
+    RobotFaultState, RobotModeState, RobotRunState, RobotStateUpdated, RobotTaskEvent,
+    SpeedCapHeld,
 };
 use probe_fleet_interface::types::{
     AdapterAck, Capabilities, Interrupt, LoadAboard, TaskBinding, TaskSpec, capability,
@@ -200,8 +201,10 @@ pub fn target_from_pb(target: &pb::TaskTarget) -> Option<TaskBinding> {
 ///
 /// Empty or unparsable id strings map to `None` / nothing — an idle robot reports
 /// nothing to reconcile. The run state is the robot's own; a robot that does not
-/// report one reads as `Navigating` with an executing task, otherwise `Idle`.
-fn from_pb_state(msg: &pb::RobotState) -> RobotStateUpdated {
+/// report one reads as `Navigating` with an executing task, otherwise `Idle`. A
+/// robot that names no operating mode reads as `Unknown`, not as automatic.
+#[must_use]
+pub fn from_pb_state(msg: &pb::RobotState) -> RobotStateUpdated {
     // The robot alarm codes that are an emergency stop on the fault axis: the
     // wired E-Stop input and a software E-Stop request. Every other alarm that
     // stops a robot (a flat battery, a BMS trip, a path deviation) stops that
@@ -275,10 +278,10 @@ fn from_pb_state(msg: &pb::RobotState) -> RobotStateUpdated {
     state.system_reset_refusals =
         system_reset::system_reset_refusals_from_pb(&msg.system_reset_refusals);
     state.ending_for_system_reset = msg.ending_for_system_reset;
-    // A frame that does not say keeps the port's defaults, as before the handover.
-    if let Some(mode) = mode_from_pb(msg.mode) {
-        state.mode = mode;
-    }
+    // A frame that names no mode is a robot that has not said it is in automatic:
+    // it reads as Unknown, which keeps it out of work, not as the port
+    // constructor's automatic.
+    state.mode = mode_from_pb(msg.mode).unwrap_or(RobotModeState::Unknown);
     if let Some(battery) = msg.battery {
         state.battery = battery.clamp(0.0, 1.0);
     }
@@ -1420,6 +1423,8 @@ impl Live {
             system_reset_refusals: std::mem::take(&mut self.system_reset_refusals),
             release: self.release,
             speed_cap: self.speed_cap,
+            // A frame that names no mode reads as Unknown, out of work.
+            mode: pb::OperatingMode::Automatic.into(),
             ..Default::default()
         }
     }
@@ -2465,6 +2470,29 @@ mod tracer {
         ] {
             assert_eq!(with(other, "Emergency"), RobotFaultState::Fault, "{other}");
         }
+    }
+
+    /// A frame that does not name a mode is a robot that has not said it is in
+    /// automatic: it reads as `Unknown` and stays out of work, whatever the
+    /// port's constructor starts from.
+    #[test]
+    fn a_frame_that_names_no_mode_reads_as_unknown() {
+        for (said, want) in [
+            (pb::OperatingMode::Unspecified, RobotModeState::Unknown),
+            (pb::OperatingMode::Automatic, RobotModeState::Automatic),
+            (pb::OperatingMode::Manual, RobotModeState::Manual),
+        ] {
+            let state = from_pb_state(&pb::RobotState {
+                mode: said.into(),
+                ..Default::default()
+            });
+            assert_eq!(state.mode, want, "{said:?}");
+        }
+        assert!(
+            !from_pb_state(&pb::RobotState::default())
+                .mode
+                .is_automatic()
+        );
     }
 
     /// A protective field breached, software or hardware, reaches the fleet as a
