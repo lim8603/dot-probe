@@ -8658,8 +8658,8 @@ mod tests {
             .expect("another solution's late stop is answered")
             .into_inner();
         assert!(late.released, "sol-a is let go");
-        // sol-a asks for its roster straight at the loop (no session of its own now):
-        // loop: the same hash applies again only because the roster was withdrawn.
+        // sol-a asks for its roster straight at the loop (no session of its own
+        // now): the same hash applies again only because the roster was withdrawn.
         let (reply, outcome) = oneshot::channel();
         handle
             .commands
