@@ -10,7 +10,7 @@ Fleet 프로세스가 죽었다 다시 뜰 때 잃는 상태를 **세 부류로 
 않고 되묻는 것**을 기본으로 하되, 되물을 로봇이 없는 큐 오더만 영속을 선택지로 둔다.
 
 ## 상태
-**Accepted (#165 · Amendment 1 — 되찾지 않은 작업 2026-09-25 #216 · Amendment 2 — 재접속 대조의 「다를 때」 가지 2026-09-29 #232 · Amendment 3 — 교통 상태 재구성 2026-10-03 #242 · Amendment 4 — 경로 진행은 로봇이 말한다 2026-10-20 #330 · Amendment 5 — 관제가 정한 사실은 원장에 2026-11-22 #480)** — S0~S5 실증 완료: S3b durable 어댑터(SQLite+WAL) + S3 미션 재구성(로봇 보고 명시 진행도,
+**Accepted (#165 · Amendment 1 — 되찾지 않은 작업 2026-09-25 #216 · Amendment 2 — 재접속 대조의 「다를 때」 가지 2026-09-29 #232 · Amendment 3 — 교통 상태 재구성 2026-10-03 #242 · Amendment 4 — 경로 진행은 로봇이 말한다 2026-10-20 #330 · Amendment 5 — 관제가 정한 사실은 원장에 2026-11-22 #480 · Amendment 6 — 원장에 경로가 없는 복원 주행 2026-12-09 #545 · Amendment 7 — 복원은 로봇이 말한 경로로 2026-12-20 #583 · 초안 — Sage 리뷰 뒤 확정)** — S0~S5 실증 완료: S3b durable 어댑터(SQLite+WAL) + S3 미션 재구성(로봇 보고 명시 진행도,
 conduit 실 gRPC 왕복) + S5 **실 프로세스 재시작이 인플라이트 오더 12건을 복구**(order-sim→실 gRPC→Fleet admit→
 kill mid-flight→재시작 "restored 12 orders, 12 missions"). **전 mTLS+도커 3서버 드릴도 실증(#175)** — `run-local-stack.ps1`
 3프로세스(mTLS mutual=true)에서 Fleet 만 mid-flight kill→동일 store 재시작 "restored 136 orders, 140 missions", 상위
@@ -250,6 +250,26 @@ Am.5 의 「적힌 경로 → 없으면 재계획」에서 **재계획**이 틀�
 | 끝나지 않는 복원 주행 | 경로 없이 허가로 달리는 로봇은 주행 정체 감시에 든다 — 정체 한계를 넘도록 취소 조건에 이르지 못하거나 취소 응답이 없으면 `robot_drive_stalled` 갈래 `restored` 로 알린다. 점유는 풀지 않는다(리뷰 004 R3) |
 
 - 구현 = TASK-260 S4 · S6(리뷰 004 · 커밋은 TASK-260 §4). 시험 = `a_route_planned_anew_on_restore_does_not_take_the_robots_old_index` · `a_drive_restored_with_no_route_recorded_holds_what_its_release_may_reach` · `a_drive_restored_with_no_route_recorded_goes_out_again` · `a_move_driven_with_no_route_held_is_sent_again` · `a_bound_robot_that_did_not_announce_the_ports_pio_module_is_not_sent_the_pick`.
+
+## Amendment 7 — 복원은 로봇이 말한 경로로 (2026-12-20 #583, TASK-261 S4 · 리뷰 2026-12-09 005 R5 · AI 판단 · 초안)
+
+Am.6 은 「관제가 로봇이 받은 경로를 모른다」를 관제 쪽 처리(일시정지 → 선 뒤 취소 → 새 경로)로 메웠고, 리뷰를 돌 때마다 같은 자리에서 새 가장자리가 나왔다(리뷰 003 → 004 → 005). 뿌리는 「모른다」 하나이므로, 아는 쪽인 로봇에게 묻는다. 계약 모양은 [ADR-113](ADR-113_One_Contract_Version_Before_Going_Public.md) D3 · D8 이 이미 정했고(`held_route` · `SayRoute` · `RouteReport` · `route_hash`), 여기서 바뀌는 것은 복원 동작이다. **Am.6 의 일시정지 갈래는 쥔 경로를 말하지 않는 로봇과 「경로 미확인」 알람이 선 뒤로 좁아진다.**
+
+| 항목 | 결정 |
+|---|---|
+| 받은 경로인가 | 관제가 든 경로마다 그 경로의 이름(`route_hash` · 보낸 시도 · 배치 참조 · `starts_on_link` · `rejoin`)을 경로 머리에 둔다 — 디스패치 때는 보낸 값으로, 원장에서 되살릴 때는 원장 칸으로 다시 계산해, 되찾을 때는 로봇이 말한 값으로. **쥔 경로를 말하는 로봇**(`held_route` 가 있는 로봇)은 프레임의 (시도, 해시)가 관제 것과 같을 때만 받은 경로다(`RouteHead::is_the_robots`). 말하지 않는 로봇은 Am.6 의 `heard` 그대로 |
+| 모든 해제에 이름 | 해제(`Interrupt::Release`)는 언제나 그 경로의 이름을 싣는다 — 디스패치 뒤의 해제 · 재시작 뒤 로봇 보고로 되살린 해제 모두. 빈 이름을 싣는 자리는 없다(로봇은 쥔 경로의 이름이 아니면 해제를 버린다 · ADR-113 D3) |
+| 묻기 | 말하는 로봇이 관제가 살아 있다고 보는 작업이나 관제 자체 이동을 실행하는데 관제에 그 경로가 없거나 이름이 다르면 `SayRoute` 를 보내고, 맞는 답이 올 때까지 해제의 재전송과 같은 간격(1 s)으로 다시 보낸다. **일시정지 · 취소 · 새 경로 짜기를 하지 않는다** — 로봇은 쥔 허가 밖으로 가지 않고, 그 허가가 닿는 곳은 Am.6 의 넉넉한 점유(노드 · 링크 · 구역 · 양방향 통로 · 그림자)가 덮는다. 이름이 다른 관제 경로는 내려놓는다(그 경로에 로봇의 번호 · 허가를 읽지 않는다). 부팅 신고 전에는 묻지 않는다(Am.6 의 「신고 전에는 판단하지 않음」) |
+| 답 받기 · 되찾기 | `RouteReport` 는 작업 이벤트가 아니다 — 작업 대기와 섞지 않고 관제 코어로 넘긴다. 쓰는 조건 = 로봇의 지금 프레임과 (실행 작업, 시도, 해시)가 같음 · 노드로 다시 계산한 이름이 그 해시와 같음 · 시도가 관제가 든 작업의 시도와 같음 · 노드가 모두 관제 배치에 있음. 맞으면 그 노드가 경로가 되고, 허가는 프레임의 `release` 로(Am.3 의 규칙 그대로), 이름은 로봇이 말한 값으로 되찾는다. 임무 작업은 되찾은 경로를 원장에도 적는다. 지금 프레임과 다른 작업 · 시도 · 해시의 답(늦은 답)은 버리고, 지금 경로의 답인데 맞지 않으면 버리고 다시 묻는다 |
+| 수락 응답을 잃은 디스패치(R5) | 로봇이 같은 작업을 다른 경로로 쥐고 있어 `route_differs` 로 거절하면 일반 거절(백오프 재전송)로 읽지 않는다 — 로봇이 그 작업을 받은 것이므로 수락으로 치고, 이번 디스패치에 짠 경로는 내려놓고, 위 묻기로 들어간다. 아직 수락을 기다리던 관제 자체 이동도 로봇이 그 작업을 쥔 경로와 함께 보고하면 수락으로 친다 — 같은 ID 로 새 경로를 다시 보내지 않는다 |
+| 「경로 미확인」 알람 | 로봇 단위 `robot_route_unconfirmed`(Warning) · 유예 10 s(`ROUTE_WORD_GRACE_MS` — 신고 유예 `ANNOUNCE_GRACE_MS` 와 같은 값 · 통신이 끊긴 동안은 세지 않음) · 갈래 = `no_answer`(물었는데 맞는 답 없음) · `mismatch`(답이 이름과 맞지 않음 · 배치에 없는 노드 · 관제와 다른 시도) · `none_while_executing`(작업은 실행 중이라는데 쥔 경로가 없다고 말함). 로봇이 관제와 같은 경로를 쥐거나 작업을 놓으면 내려간다. **알람이 선 뒤에는 Am.6 의 동작**(일시정지 → 선 뒤 취소 → 같은 로봇에 새 경로)으로 넘어가고, 묻기는 계속한다(늦게라도 맞는 답이 오면 그 경로를 쓴다) |
+| 쥔 경로가 없다는 로봇 | `none_while_executing` 은 묻지 않는다(답할 것이 없다). 점유를 넓히지 않고 지금처럼 읽는다 — 원장에 경로가 있으면 그 경로를 위치로 판정하고(로봇의 번호 · 허가는 읽지 않음), 없으면 Am.6 의 동작. 작업 대조(`robot_task_mismatch`)와는 겹치지 않는다 — 그 알람은 관제가 살아 있다고 보지 않는 작업을 로봇이 보고할 때 서고, 이 갈래는 관제가 살아 있다고 보는 작업일 때만 선다 |
+| 원장 칸 | 임무 `Task` 와 관제 자체 이동 원장(`own_move`)에 경로를 보낸 값(`route_sent` = 배치 참조 · `starts_on_link` · `rejoin`)을 경로 옆에 남긴다 — JSON 본문의 추가 칸이라 표 · 마이그레이션은 그대로. 재시작 뒤 원장 경로의 이름을 다시 계산해 로봇의 첫 프레임과 맞으면 묻지 않는다. 칸이 없는 옛 행은 「배치 없음 · 첫 노드에서 시작」으로 읽혀 이름이 맞지 않을 수 있고, 그때는 물어서 되찾는다(질의 한 번) |
+| 말하지 않는 로봇 | `held_route` 가 없는 로봇(VDA5050 제3자 · 계약을 알리지 않는 로봇)에는 `SayRoute` 를 보내지 않고 Am.6 그대로 읽는다 — 그 갈래는 죽은 코드가 아니다 |
+
+- 구현 = TASK-261 S4(관제 `fleet_core/route_word.rs` · conduit 대역 로봇도 실제 로봇처럼 쥔 경로를 말하고 답한다 · ADR-113 D2). 로봇 쪽 = TASK-261 S2(보관 · 답 · `route_differs`) · S5(해제의 이름 대조 — S4 와 같은 merge 창).
+- 시험 = `a_restored_drive_whose_robot_says_its_route_is_asked_and_taken_back` · `an_answer_that_does_not_fit_the_frame_is_dropped_and_asked_again` · `a_robot_that_does_not_answer_stands_the_alarm_and_is_then_held_and_called_off` · `a_move_whose_acceptance_was_lost_is_not_routed_anew_under_its_id` · `a_dispatch_refused_as_another_route_leads_to_asking_not_to_offering_again` · `a_recorded_route_whose_name_fits_the_robots_is_taken_back_unasked` · `a_robot_that_does_not_say_its_route_is_never_asked` · 계약 왕복 `a_restarted_fleet_with_no_route_kept_asks_the_conduit_robot_and_takes_its_route_back`(conduit 대역 로봇 + 관제).
+- 수용한 위험: 답을 기다리는 한 왕복 동안 다른 로봇의 대기가 길어진다(넉넉한 점유) · 알람이 10 s 뒤에 선다 · 옛 행은 질의 한 번.
 
 ## 참조
 - **ADR-039** 플릿 데이터 정합(해시 no-op = 재동기화 공짜 · push 유지) · **ADR-038** 능력 관통(선언 vs 보고 truth 경계)
