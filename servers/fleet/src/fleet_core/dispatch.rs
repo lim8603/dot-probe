@@ -101,7 +101,12 @@ impl FleetCore {
             let Some(task_uuid) = input.reported_task else {
                 continue;
             };
-            if self.routes.contains_key(&robot_id) || awaits_boot_announce(input) {
+            // A robot that names a boot it has not announced is not judged
+            // until it does, while a release it says holds what it may reach;
+            // one that says none is routed as before, for traffic to gate.
+            if self.routes.contains_key(&robot_id)
+                || (awaits_boot_announce(input) && input.release.is_some())
+            {
                 continue;
             }
             let work = self.task_robot.get(&task_uuid) == Some(&robot_id);

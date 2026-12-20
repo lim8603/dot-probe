@@ -914,6 +914,25 @@ fn a_restored_drive_reported_before_its_boot_is_announced_is_not_routed_yet() {
     );
 }
 
+/// A restored drive whose robot has not announced its boot and says no
+/// release is routed where it stands as before: with no release to hold it
+/// by, waiting for the announcement would leave it driving past the traffic
+/// gate.
+#[test]
+fn a_restored_drive_saying_no_release_before_its_boot_is_announced_is_routed() {
+    let robot = Uuid::new_v4();
+    let (mut core, task, _) = restarted_while_driving(robot);
+    core.find_task_mut(task).unwrap().record_route(Vec::new());
+    let mut before = on_boot(driving(robot, 5.0, task), "b1", Some("b1"));
+    before.route_next = Some(1);
+    before.release = None;
+    before.reported_executing = Some(task);
+    before.drive.speed = 1.0;
+    core.begin_tick(std::slice::from_ref(&before));
+    core.finish_tick();
+    assert!(core.route_of(robot).is_some(), "routed for traffic to gate");
+}
+
 /// A restored drive that moves inside the radius of its target node is not at
 /// the end of its drive: it is held like any restored drive, and only one
 /// that stands there, as at a port, is routed where it stands.
