@@ -76,3 +76,22 @@ export async function askFleet<T>(
   if (foreign) return foreign;
   throw firstError ?? new Error('no fleet address');
 }
+
+/**
+ * Asks a floor's fleet at all of its addresses at once and returns the answer of the first address,
+ * in `urls` order, that gave one. Unlike {@link askFleet} no address waits on the one before it, so
+ * a main that hangs until the caller's deadline does not hide its backup's answer.
+ *
+ * @param urls - The floor's console WS URLs, main first.
+ * @throws When no address answers: the first address's failure.
+ */
+export async function askFleetTogether<T>(
+  urls: readonly string[],
+  ask: (base: string) => Promise<T>,
+): Promise<{ value: T; base: string }> {
+  const answers = await Promise.allSettled(urls.map((url) => ask(fleetHttpBase(url))));
+  for (const [i, answer] of answers.entries()) {
+    if (answer.status === 'fulfilled') return { value: answer.value, base: fleetHttpBase(urls[i]) };
+  }
+  throw answers.length > 0 ? (answers[0] as PromiseRejectedResult).reason : new Error('no fleet address');
+}

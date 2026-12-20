@@ -80,7 +80,12 @@ import { FleetRequestError } from './fleetRest';
 import { hasRobot, oldestHeldMinutes } from './heldText';
 import WorldSwapBand from './WorldSwapBand';
 import { fetchWorldStatus, withdrawWorld, type WorldSwapStatus } from './worldApi';
-import { fetchFleetRunStatus, releaseFleetEstop, type FleetRunStatus } from './fleetRunApi';
+import {
+  fetchAnyFleetRunStatus,
+  fetchFleetRunStatus,
+  releaseFleetEstop,
+  type FleetRunStatus,
+} from './fleetRunApi';
 import { notTakingOf, streamBehindOf, type StreamBehind } from './fleetRunState';
 import EstopLatchBand from './EstopLatchBand';
 import { servedElsewhere } from './servingGate';
@@ -217,6 +222,12 @@ export default function FleetView() {
   const dispatch = useAppDispatch();
   const robots = useAppSelector(robotsSelectors.selectAll);
   const connectionStatus = useAppSelector((s) => s.fleet.connectionStatus);
+  // Read by the status poll through a ref: a standby's socket fails again every few seconds, and a
+  // poll restarted on each change would never finish a round.
+  const socketOpenRef = useRef(false);
+  useEffect(() => {
+    socketOpenRef.current = connectionStatus === 'connected';
+  }, [connectionStatus]);
   const simTimeMs = useAppSelector((s) => s.fleet.simTimeMs);
   const wallTimeMs = useAppSelector((s) => s.fleet.wallTimeMs);
   const timeline = useAppSelector((s) => s.fleet.timeline);
@@ -582,7 +593,11 @@ export default function FleetView() {
       fetchWorldStatus(token, init)
         .then((next) => put({ world: next }))
         .catch(() => put({ world: null })),
-      fetchFleetRunStatus(token, undefined, init)
+      // With the socket open the phase is its fleet's; without it, a standby answers only here.
+      (socketOpenRef.current
+        ? fetchFleetRunStatus(token, undefined, init)
+        : fetchAnyFleetRunStatus(token, consoleKey === '' ? FLEET_WS_URLS : consoleKey.split('\n'), init)
+      )
         .then((next) =>
           put({
             runPhase: next.phase,
@@ -594,7 +609,7 @@ export default function FleetView() {
         )
         .catch(() => put({ runPhase: null, ledgerStalled: null, streamBehind: null })),
     ]);
-  }, [opsBase, shownLiveId, rateWindow]);
+  }, [opsBase, shownLiveId, rateWindow, consoleKey]);
   const opsPollRef = useRef<Poll | null>(null);
   useEffect(() => {
     if (!liveReady) return undefined;
@@ -1129,7 +1144,7 @@ export default function FleetView() {
     [dispatch],
   );
 
-  // ── Held missions (TASK-169) ───────────────────────────────────────
+  // ── Held missions ────────────────────────────────────────────────
   //
   // Resume and settle go to Fleet, then the list is read again at once (or as soon as the open read
   // lands): the row must leave the moment the act lands, not up to 15 s later.
@@ -1207,8 +1222,10 @@ export default function FleetView() {
   // before anyone meets the 503.
   const fleetStopping = Boolean(live) && !frame && connectionStatus === 'connected' && runPhase === 'stopping';
   // The fleet answers but takes no orders: it waits for its solution's handover, or it is the standby
-  // of a redundant pair. A socket that connects says nothing about either, so the phase is read too.
-  const fleetNotTaking = !live || frame || connectionStatus !== 'connected' ? null : notTakingOf(runPhase);
+  // of a redundant pair. Neither shows in the socket, so the phase is read from `/status`. A standby
+  // opens no socket at all, so the line does not wait for one: no socket plus a standby phase is how
+  // a standby looks, not a lost connection.
+  const fleetNotTaking = !live || frame ? null : notTakingOf(runPhase);
   // The fleet's database is not taking writes: new orders are refused until it answers again.
   const fleetLedgerStalled = Boolean(live) && !frame && connectionStatus === 'connected' && ledgerStalled;
   // Order events the event stream has not taken for a while. A stalled ledger is the larger matter
@@ -1532,12 +1549,12 @@ export default function FleetView() {
                 ? t(livesLoading || livesError ? 'live.unreadNoOrders' : 'live.none')
                 : elsewhere
                 ? t('live.servingOtherNoOrders')
-                : fleetDisconnected
-                  ? t('live.disconnectedNoOrders')
-                  : fleetStopping
-                    ? t('live.stoppingNoOrders')
-                    : fleetNotTaking
-                      ? t(`live.${fleetNotTaking}NoOrders`)
+                : fleetNotTaking
+                  ? t(`live.${fleetNotTaking}NoOrders`)
+                  : fleetDisconnected
+                    ? t('live.disconnectedNoOrders')
+                    : fleetStopping
+                      ? t('live.stoppingNoOrders')
                       : fleetLedgerStalled
                         ? t('live.ledgerStalledNoOrders')
                         : null
