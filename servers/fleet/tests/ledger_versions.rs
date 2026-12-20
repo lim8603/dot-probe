@@ -258,7 +258,7 @@ async fn a_standby_is_a_plain_one_again_once_the_ledger_is_migrated() {
     };
     let ledger = Ledger::connect(&scratch.url).await.unwrap();
     let terms = LeaseTerms {
-        ttl: Duration::from_secs(60),
+        ttl: Duration::from_mins(1),
         renew_every: Duration::from_millis(200),
         margin: Duration::from_secs(1),
     };

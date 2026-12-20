@@ -75,7 +75,7 @@ impl SitePolicy {
 }
 
 /// A policy as a hand-over brought it: the document read, the options the core
-/// acts on, the keys dropped, and whether the document set `stop.unstarted` itself.
+/// acts on, and the keys dropped.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AppliedPolicy {
     /// The document, every key filled in.
@@ -84,9 +84,6 @@ pub struct AppliedPolicy {
     pub site: SitePolicy,
     /// Keys the document has that the fleet does not know, as dotted paths.
     pub ignored: Vec<String>,
-    /// Whether the document sets `stop.unstarted`: one that does not leaves it
-    /// to the default.
-    pub sets_unstarted: bool,
     /// The text as the hand-over carried it. The run record keeps this, not
     /// the filled-in document, so the next boot can tell an option the policy
     /// set from one it left to its default.
@@ -105,7 +102,6 @@ impl AppliedPolicy {
             site: SitePolicy::from(&document),
             document,
             ignored,
-            sets_unstarted: sets(raw, "/stop/unstarted"),
             source: raw.to_owned(),
         })
     }
@@ -190,12 +186,14 @@ mod tests {
         );
         assert!((applied.document.charge.low_soc - 0.2).abs() < 1e-12);
         assert_eq!(applied.document.stop.unstarted, UnstartedOnStop::Hold);
-        assert!(applied.sets_unstarted);
         assert_eq!(
             applied.ignored,
             ["charge.lowsoc", "payload_hold.later", "planner"]
         );
-        assert!(!AppliedPolicy::read("{}").unwrap().sets_unstarted);
+        assert_eq!(
+            AppliedPolicy::read("{}").unwrap().document.stop.unstarted,
+            UnstartedOnStop::default()
+        );
     }
 
     #[test]

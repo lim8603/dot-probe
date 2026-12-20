@@ -49,9 +49,7 @@ use probe_orchestration::{PlannerPort, SchedulerPort, TrafficPort};
 use crate::bundle_shelf::BundleShelf;
 use crate::comms_config::CommsConfig;
 use crate::estop_latch::{EstopLatch, LatchCause};
-use crate::fleet_core::{
-    FleetCore, ProcessOutcome, RobotInput, TickReport, UnstartedOnStop, UpdateReadySignal,
-};
+use crate::fleet_core::{FleetCore, ProcessOutcome, RobotInput, TickReport, UpdateReadySignal};
 use crate::layout_rollout::{LayoutRollout, RobotLayouts, RolloutPlan};
 use crate::layout_rollout_config::LayoutRolloutConfig;
 use crate::mission::Mission;
@@ -2172,19 +2170,15 @@ impl FleetRuntime {
     }
 
     /// Apply the policy a hand-over brought: the options the core acts on, the
-    /// charge thresholds, and what a graceful stop does with unstarted work —
-    /// the default where the policy does not say. Keys the fleet
+    /// charge thresholds, and what a graceful stop does with unstarted work.
+    /// Keys the fleet
     /// does not know raise [`POLICY_KEYS_IGNORED_CODE`]; a policy without any
     /// clears it.
     pub fn apply_policy(&mut self, applied: crate::site_policy::AppliedPolicy) {
         self.core.set_site_policy(applied.site);
         self.core.set_charge_policy(&applied.document.charge);
-        let unstarted = if applied.sets_unstarted {
-            applied.document.stop.unstarted
-        } else {
-            UnstartedOnStop::default()
-        };
-        self.core.set_unstarted_on_stop(unstarted);
+        self.core
+            .set_unstarted_on_stop(applied.document.stop.unstarted);
         let text = (!applied.ignored.is_empty()).then(|| {
             let keys = applied.ignored.join(", ");
             tracing::warn!(%keys, "the solution's policy holds keys this fleet does not know: ignored");
@@ -4294,6 +4288,7 @@ async fn fast_path_loop(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fleet_core::UnstartedOnStop;
     use probe_fleet_interface::{Capabilities, FleetInterfacePort, RobotRunState, capability};
 
     fn ready(serial: &str, ticket: Uuid) -> FleetSignal {
