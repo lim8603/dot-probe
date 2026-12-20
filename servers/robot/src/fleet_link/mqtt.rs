@@ -40,8 +40,9 @@ use probe_fleet_interface_conduit::{
     STATE_HEARTBEAT, ack_topic, announce_topic, chain_fetch_limit, chain_reply, cmd_topic,
     command_filters, counters_cmd_topic, counters_command_from_pb, counters_reply_topic,
     counters_topic, event_topic, failed_event, failed_reply, init_topic, interrupt_ack_topic,
-    interrupt_topic, load_aboard_from_pb, pb, refused_reply, robot_mqtt_options, state_topic,
-    sync_topic, unsupported_reply, written_reply, wrong_controller_reply,
+    interrupt_topic, load_aboard_from_pb, pb, refused_reply, robot_mqtt_options,
+    route_report_event, state_topic, sync_topic, unsupported_reply, written_reply,
+    wrong_controller_reply,
 };
 
 use crate::counters::{ChainWrite, RestoreCopy, WriteAnswer};
@@ -979,6 +980,10 @@ impl Seat {
         self.report();
         if let Some(ended) = orders.ended {
             self.send(event_topic(self.robot()), &failed_event(ended))
+                .await;
+        }
+        if let Some(report) = orders.report {
+            self.send(event_topic(self.robot()), &route_report_event(*report))
                 .await;
         }
     }
