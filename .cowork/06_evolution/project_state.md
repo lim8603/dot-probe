@@ -20,13 +20,13 @@
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | **MS-007 Solution Client(In Progress) · MS-005 Fleet · MS-008 오더·SW 축 · MS-015 교통 정책(#367 신설) · MS-016 관제 계획 고도화(#434 In Progress) · MS-006 현장 시뮬레이션(TASK-220 · 213 등) · MS-010 후속(TASK-206 · 207)** — 병행. 현황 · 범위 = [milestone_registry.md](../04_implementation/milestone_registry.md) |
 | 활성 Task | **#580 = TASK-262 Done(S4 merge `91483e1e` · S5 merge `0d1dabb3` · 계약 판 7 한 판 · ADR-113 · 모드 없는 프레임 안전 결함 R1 고침) · 공개 전 화면 결정(배포 · 규칙 메뉴 지움 · 비교 · 가상 둘 숨김 · Lux merge `09c53b03`) · 다음 = TASK-256 §5B 남은 것(TASK-261 · 233 · 192 구현 · TASK-219 · 215 · 143 · B175 계약 모양 · TASK-223 · 229 · 146 거취)** · 〔앞 줄〕 **#574 마감 = TASK-263 Done · TASK-262 S2 merge `f8081532` · 다음 = TASK-262 S3** · 〔앞 줄〕 TASK-263 Done(S2 RT PC 재측정 통과 18:15) · 〔앞 줄〕 TASK-263 S0 · S1 merge(develop `a5db749a` · 콘솔 WASM · Windows · Linux 네이티브가 커널 판정 4,848 사례에서 같은 비트 · libm + `powi` 곱셈 + `fma` · clippy 차단) · 다음 = S2 Pulse RT PC 재측정 → S3 Sage 리뷰** · **#570(10:5x) = TASK-262 S1 merge(develop `c485fa51` · 계약 · proto 다이어트 · C6 · C2 는 Master 정정으로 되돌림 → ADR-112 「콘솔과 서버는 같은 판정 코드」) · TASK-263 등재(커널 초월함수 = 순수 Rust libm · ADR-112 D4) · 정리 표준 스킬 `code-cleanup` + `probe-code-cleanup` 신설 · smart-work 위임 규칙 셋** · 다음 = TASK-263 S0(동일성 시험) → S1 · TASK-262 S2 · 〔08:2x〕 TASK-207 S25 드릴 3 차 PASS 11/11(D9 늦은 행 실제 발생 · 복구 상태 유지) · 리뷰 005(7) · 007(4) · 2026-12-19 001(2) · 002(2) 처리 merge(develop `8384c508`) · 확인 리뷰 REQ-204 · 205 열림** · 다음 = REQ-204 · 205 처리 → TASK-262 S1 · 〔지난 판〕 #568 = TASK-207 S25 구현 · 리뷰 004(11 건) 처리 · 드릴 1 차 9/11(D9 = 로봇 결함 고침 · D12 = 판정 고침) · Solution 시험 격리 고침 · 리뷰 005 – 007 반입(처리 = 다음)** · 다음 = 리뷰 005(Forge) · 006(Pulse) · 007(Lux) 처리 → 드릴 다시 → S25 끝 → TASK-262 S1 · 〔지난 판〕 **#565 = TASK-207 S24 드릴 PASS · B172 리뷰 셋 처리(14 건) · S25 등재(관제가 가져갈 때까지 든다 · ADR-091 Am.5) · TASK-262 S0 끝(결정 받음)** · 다음 = TASK-207 S25 → TASK-262 S1 · 그 뒤 순서(Master #553) = 300 대 판(TASK-220) → 묵힌 앞쪽 Task 점검 → 공개 전 점검 → 공개 전환(TASK-256 S2) → 새 시드 |
-| 상태 | **Green — #570(2026-12-19 08:2x)**: Windows 서버 게이트 = fmt · clippy 둘 0 · Solution 810/0 · 관제 1,510/0 · 에이전트 195/0(07:2x) · Lux 클라이언트 tsc · eslint 0 · vitest 952/0 · e2e 23/0 · 드릴 3 차 11/11(07:43 – 08:02) · **WSL 전체 게이트 = 아직(#563 뒤)** · 열린 리뷰 = REQ-204 · 205 · 〔지난 판〕 **Green — #565(2026-12-18 21:1x)**: 12 월 CI 분 = 0 → 로컬 게이트 · develop `12b2bf7a` 이후 = 작업 공간 clippy `-D warnings` 0 · Solution 788/0(`--no-fail-fast` 두 번 · merge 뒤 첫 실행 흔들림 1 = 이름 미확인) · 순서 무작위 1,000 판 10/0 · 로봇 크레이트 Windows clippy 0 · Pulse RT PC 로봇 스위트 1,619/0 · 콘솔 tsc · eslint 0 · vitest 939/0 · Lux e2e 27/0 · 드릴 D1 – D11 PASS(메인 PC 열 장면 20:29 – 20:46 · D2 RT PC 17:53) · **WSL 전체 게이트 = 오늘 안 돌림(#563 `f3394a92` 뒤 코드 변경 = Solution 카운터 · 로봇 안전 · 콘솔 · 드릴)** · 열린 리뷰 = 없음 · 열린 결함 = TASK-207 S25(관제가 행을 덮어씀 · 빨간 시험 브랜치) |
+| 상태 | **Green — #580(2026-12-20 13:19)**: Windows Rust 게이트(S4 `832e52d0` · fmt · clippy 셋 0 · Solution 810 · agent 196 · fleet 1,517 · workspace 5,576 · 실패 0) · WSL 전체(develop S5 뒤 · Solution 811 · agent 200 · fleet 1,520 · workspace 5,595 · tsc · eslint 0 · vitest 981 · wasm · 실패 0) · r8 30/30 × 2 · Lux e2e 86 · 열린 리뷰 = 없음(001 – 003 처리) · develop 푸시 `f6c355a6` 〔앞 판〕 **Green — #570(2026-12-19 08:2x)**: Windows 서버 게이트 = fmt · clippy 둘 0 · Solution 810/0 · 관제 1,510/0 · 에이전트 195/0(07:2x) · Lux 클라이언트 tsc · eslint 0 · vitest 952/0 · e2e 23/0 · 드릴 3 차 11/11(07:43 – 08:02) · **WSL 전체 게이트 = 아직(#563 뒤)** · 열린 리뷰 = REQ-204 · 205 · 〔지난 판〕 **Green — #565(2026-12-18 21:1x)**: 12 월 CI 분 = 0 → 로컬 게이트 · develop `12b2bf7a` 이후 = 작업 공간 clippy `-D warnings` 0 · Solution 788/0(`--no-fail-fast` 두 번 · merge 뒤 첫 실행 흔들림 1 = 이름 미확인) · 순서 무작위 1,000 판 10/0 · 로봇 크레이트 Windows clippy 0 · Pulse RT PC 로봇 스위트 1,619/0 · 콘솔 tsc · eslint 0 · vitest 939/0 · Lux e2e 27/0 · 드릴 D1 – D11 PASS(메인 PC 열 장면 20:29 – 20:46 · D2 RT PC 17:53) · **WSL 전체 게이트 = 오늘 안 돌림(#563 `f3394a92` 뒤 코드 변경 = Solution 카운터 · 로봇 안전 · 콘솔 · 드릴)** · 열린 리뷰 = 없음 · 열린 결함 = TASK-207 S25(관제가 행을 덮어씀 · 빨간 시험 브랜치) |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-12-18 (#565 · [세션로그](../members/lim8603/workspace/session_logs/session_2026-12-18_001.md)) — 지난 세션 = [state_archive.md §세션 색인](state_archive.md#세션-색인) |
+| 마지막 갱신일 | 2026-12-20 (#580 · [세션로그](../members/lim8603/workspace/session_logs/session_2026-12-20_001.md)) — 지난 세션 = [state_archive.md §세션 색인](state_archive.md#세션-색인) |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-12-18_001.md (#565) · session_2026-12-14_001.md (#563) · session_2026-12-12_004.md (#561) |
+| 참조 세션 로그 | session_2026-12-20_001.md (#580) · session_2026-12-19_006.md (#578) · session_2026-12-19_005.md (#574) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
 - `프로젝트 유형`: `Greenfield(신규)` / `Brownfield(기존)`
@@ -43,15 +43,15 @@
 #### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase — #565(2026-12-18): TASK-207 S24 드릴 D1 – D11 PASS · B172 리뷰 셋 14 건 처리 · 드릴이 드러낸 행 유실(관제가 로봇마다 한 행만 덮어씀)을 「한계」로 두려다 철회 → S25 등재(ADR-091 Am.5) · TASK-262 S0 끝. 다음 = 새 Forge 세션에서 S25 → TASK-262 S1.**
+**Build Phase — #580(2026-12-20): TASK-262 Done(계약 판 7 한 판 · ADR-113 · 모드 없는 프레임 안전 결함 고침 · 토큰 검사기 하나) · 공개 전 화면 결정(배포 · 규칙 메뉴 지움) · 다음 = TASK-261. 〔앞 판〕 #565(2026-12-18): TASK-207 S24 드릴 D1 – D11 PASS · B172 리뷰 셋 14 건 처리 · 드릴이 드러낸 행 유실(관제가 로봇마다 한 행만 덮어씀)을 「한계」로 두려다 철회 → S25 등재(ADR-091 Am.5) · TASK-262 S0 끝. 다음 = 새 Forge 세션에서 S25 → TASK-262 S1.**
 
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
+- **#580** — 「프로젝트 브리핑」 → Lux 공개 전 화면(Master: 배포 · 규칙 메뉴 지움 · 비교 · 가상 둘 숨김 · 「상시 주문 규칙은 주문 시뮬레이터 역할 아닌가」 = 맞음 · Lux merge `09c53b03`) → TASK-262 S4(판 7 한 판 · ADR-113 설계 Fable → Sage REQ-209 · 210 · 새 칸 · 대역 로봇 · `core/probe-auth` · 교차 검토 둘 · Windows · WSL 게이트 · r8 30/30 × 2) → merge `91483e1e` → S5 Sage REQ-211(R1 = 모드 없는 프레임 `Automatic` 안전 결함) → merge `0d1dabb3` · `998dceb5` → **TASK-262 Done** → 「푸쉬푸쉬 베이베」(푸시 `f6c355a6`) → 「rm -rf 금지 규칙 빼자」 → 「세션 스위치 후 바로 시작하자」(TASK-261). 세션 로그 = session_2026-12-20_001.md.
 - **#578** — 인계(#574 → TASK-262 S3) → 묶음 D · E(Sonnet · 작업 트리 둘) · Pulse 몫 → Lux S2 콘솔 merge → 교차 검토 둘(Fable) → 드릴 창(Pulse · r8 빼고 PASS) → 「드릴이란 단어는?」(용어는 바꾸지 말고 풀어 주기) → 「기본기능 마무리하고 공개로 전환하고 싶은데」 → 「미완료 MS 와 TASK 를 표로」 → 「계약을 바꾸는 큰 일은 공개 전에」(Forge 판단 정정) → 「그렇게 하자 · 가장 빠른 길 · 최소한 해야 할 것은 다 하고」(TASK-256 §5B) → 「잦은 검증이 발목을 잡는다 · 모아서 처리」 → 통합 게이트 → S3 merge `52040118`. 세션 로그 = session_2026-12-19_006.md.
 - **#574** — 인계(#570 → TASK-263 S0) → S0 동일성 시험(4,758 → 4,848 사례 · 빨강 312) → S1 libm + `powi` 곱셈 + `fma` · clippy 차단 → Sage REQ-208(짐벌 락 yaw · 최단 노드 동률) → 「점심먹고왔어」 → RT PC 가 12-16 부터 일반 커널(apt) → 실시간 커널 고정(Pulse `pulse/rt-kernel-guard`) → 「재부팅하면서 측정 창도 같이 열자」 → S2 RT PC 재측정 통과 → **TASK-263 Done** → 「S2 진행하자」 → TASK-262 S2(묶음 셋 · 교차 검토 셋 · S9 되돌림 · 무언정지 둘 막음) → 「WSL 게이트 끝나면 세션스위치하자」. 세션 로그 = session_2026-12-19_005.md.
-- **#570** — 「프로젝트 브리핑」 → 「진행해」(리뷰 005 + D9 · Lux 007) → 드릴 3 차 PASS 11/11 → 리뷰 2026-12-19 001 – 006(마지막 둘 0 건) → 「다이어트 작업은 순조롭게?」 → 「S1 시작해」 → Master 「WASM으로 만든 이유가 … 같은 평가 능력이 있어야 시뮬레이션이 동일」(C6 · C2 되돌림 · ADR-112) → 「libm으로 통일하고 Task로 등재해」(TASK-263) → 「정리 스킬 만들어」 · 「smart-work에 반영해 · 코드 클린업도 표준화」 → S1 merge `c485fa51` → 세션 교체(컨텍스트 79.5 %). 원문 = session_2026-12-19_003.md.
 - 그 이전 = [state_archive.md §세션 색인](state_archive.md#세션-색인) (세션마다 한 줄 + 원문 위치).
 
 ---
@@ -90,6 +90,7 @@
 
 
 
+〔#580 마감 · 12-20 14:5x〕 **▶ 다음 시작점 = TASK-261 바로 착수(Master #580 「세션 스위치 후 바로 시작하자」)** — 재시작 때 관제가 로봇이 받은 경로를 되찾는다. 계약 모양은 판 7 에 이미 있다(ADR-113 D3 · `held_route` · `RouteReport` · `SayRoute` · `Release.route_hash`). 이 Task 몫 = 로봇의 경로 노드 · 해시 보관과 `held_route` · `RouteReport` 채우기 · 로봇 해시 대조(Pulse) · 관제 `SayRoute` 발송 · 되찾은 경로로 복원 · 「경로 미확인」 알람(Forge) · **로봇 해시 대조와 관제 복원 해시는 같은 변경으로**(지금 복원 해제의 `route_hash` = 빈 문자열 · `TASK-261.md` §3) · 리뷰 지적 R2 · R4 · R5 · R6 · 첫 단계 = 설계(조각 · ADR-051 개정 여부) → Pulse 몫 지시. 그 뒤 = TASK-256 §5B 남은 것(구현 TASK-233 · 192 · 계약 모양 TASK-219 · 215 · 143 · B175 · 거취 TASK-223 · 229 · 146). 좌석 = Pulse #582(TASK-259 착수 대기 · dot-logger TASK-053 미니PC 측정 ~16:20 KST · 그동안 미니PC 쓰지 않음) · Lux #581 대기 · Sage 대기. 작업 트리 `../dot-probe-s4` = 소스만 남음(target 125 GB 지움 · 브랜치 모두 merge) → 지울지 Master 에게 묻기. 작업 방식 = 무거운 검증은 묶음 끝에 한 번(Master #578). 〔지난 판 = state_archive §#580 하베스트 이관분〕
 
 
 
