@@ -1384,6 +1384,15 @@ impl Live {
             && req.attempt == self.attempt
     }
 
+    /// Whether the stand-in says what route it holds: one that announces its
+    /// boot does, as a robot of the contract. Not while it is on a task it was
+    /// seeded with and has taken no dispatch yet: it was given no route for that
+    /// task to say, and a robot of the contract never runs a task with none, so
+    /// it says nothing rather than that it holds none.
+    fn says_route(&self) -> bool {
+        self.announces && (self.route.is_some() || self.frontier.executing_task.is_empty())
+    }
+
     /// The route the stand-in holds: that of the dispatch it took, while it is on
     /// that dispatch's task. A task over, or one it was seeded with and never
     /// sent, holds none.
@@ -1416,8 +1425,10 @@ impl Live {
     /// by node and then by distance, is taken and changes nothing, as a repeat is,
     /// whatever its revision. One that ends between nodes is refused: the stand-in
     /// announces no robot that stops there. One that names another route than the
-    /// one held is refused: its index counts in a route the stand-in does not
-    /// drive. A route dispatched whole has nothing left to release.
+    /// one held is dropped without a word, as a robot drops it: its index counts
+    /// in a route the stand-in does not drive, and the frame goes on saying the
+    /// release held, so the fleet sends its own again. A route dispatched whole
+    /// has nothing left to release.
     fn take_release(&mut self, req: &pb::InterruptRequest) -> Result<(), String> {
         if !self.is_for_this_try(req) {
             return Err("release: not for the task and try the robot is on".to_owned());
@@ -1426,7 +1437,7 @@ impl Live {
             .held_route()
             .is_none_or(|taken| taken.route.hash != req.route_hash)
         {
-            return Err("release: not for the route the robot holds".to_owned());
+            return Ok(());
         }
         if req.released_beyond_mm > 0 {
             return Err("release: this robot stands on nodes, not between them".to_owned());
@@ -1507,7 +1518,7 @@ impl Live {
             system_reset_refusals: std::mem::take(&mut self.system_reset_refusals),
             release: self.release,
             speed_cap: self.speed_cap,
-            held_route: self.announces.then(|| pb::HeldRouteReport {
+            held_route: self.says_route().then(|| pb::HeldRouteReport {
                 route: self.held_route().map(|taken| taken.route.clone()),
             }),
             // A frame that names no mode reads as Unknown, out of work.
@@ -2400,9 +2411,11 @@ impl Reactor {
         let (accepted, reason) = match outcome {
             Ok(ended) => {
                 self.announce().await;
-                if asked && self.announces {
+                let report = Some(self.live())
+                    .filter(|live| asked && live.says_route())
+                    .map(|live| live.route_report());
+                if let Some(report) = report {
                     // Not retained: an answer is an event, not state.
-                    let report = self.live().route_report();
                     self.publish(
                         event_topic(self.robot_id),
                         false,
@@ -4881,11 +4894,39 @@ mod interrupt_tracer {
         assert_eq!(live.route_report(), pb::RouteReport::default());
     }
 
-    /// A release that names another route than the one held, or none, is refused
-    /// and moves nothing: its index counts in a route the stand-in does not
-    /// drive.
+    /// A stand-in seeded on a task, with no dispatch taken for it, says nothing
+    /// of its route: it was given none to say. Once it takes a dispatch it says
+    /// its route as a robot does, and that it holds none when the task is over.
     #[test]
-    fn a_release_naming_another_route_is_refused() {
+    fn a_stand_in_seeded_on_a_task_says_no_route_until_it_takes_a_dispatch() {
+        let robot = Uuid::new_v4();
+        let said = |live: &mut Live| live.report(robot, (0.0, 0.0, 0.0)).held_route;
+        let mut live = Live {
+            announces: true,
+            ..Live::default()
+        };
+        live.frontier
+            .advance(Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
+        assert_eq!(said(&mut live), None, "seeded: it does not say");
+
+        let task = Uuid::new_v4().to_string();
+        let sent = routed_dispatch(&task, &live.frontier.executing_mission.clone(), &["A", "B"]);
+        live.frontier
+            .advance(sent.task_id.clone(), sent.mission_id.clone());
+        live.route = Some(TakenRoute::of(&sent));
+        assert!(
+            said(&mut live).is_some_and(|said| said.route.is_some()),
+            "on a dispatch it took"
+        );
+        assert!(matches!(live.complete(), Ended::Completed));
+        assert_eq!(said(&mut live), Some(pb::HeldRouteReport { route: None }));
+    }
+
+    /// A release that names another route than the one held, or none, is taken
+    /// without a word and moves nothing, as a robot drops it: the frame still
+    /// says the release held, so the fleet sends its own again.
+    #[test]
+    fn a_release_naming_another_route_is_dropped_without_a_word() {
         let robot = Uuid::new_v4();
         let task = Uuid::new_v4().to_string();
         let sent = routed_dispatch(&task, &Uuid::new_v4().to_string(), &["A", "B", "C"]);
@@ -4901,8 +4942,8 @@ mod interrupt_tracer {
             ..Default::default()
         };
         let until = |live: &mut Live| live.report(robot, (0.0, 0.0, 0.0)).release.map(|r| r.until);
-        assert!(live.interrupt(&release("")).is_err(), "names no route");
-        assert!(live.interrupt(&release("0123456789abcdef")).is_err());
+        assert!(live.interrupt(&release("")).is_ok(), "names no route");
+        assert!(live.interrupt(&release("0123456789abcdef")).is_ok());
         assert_eq!(until(&mut live), Some(1), "neither moved the release");
         assert!(live.interrupt(&release(&name)).is_ok());
         assert_eq!(until(&mut live), Some(2));
