@@ -13,7 +13,7 @@ use probe_traffic_basic::BasicTrafficManager;
 use probe_world::RouteGraph;
 use uuid::Uuid;
 
-use super::world::{link, node, zone};
+use super::world::{link, node, node_at, zone};
 
 #[path = "../../../robot/tests/support/broker.rs"]
 mod broker;
@@ -32,6 +32,43 @@ pub fn line_runtime() -> FleetRuntime {
     let graph = RouteGraph::from_nodes_and_links(
         vec![node("A", 0.0), node("M", 10.0), node("B", 20.0)],
         &[link("AM", "A", "M"), link("MB", "M", "B")].concat(),
+    );
+    let zones = vec![
+        zone("ZA", -5.0, 5.0),
+        zone("ZM", 5.0, 15.0),
+        zone("ZB", 15.0, 25.0),
+    ];
+    FleetRuntime::new(
+        Box::new(GreedyScheduler::new()),
+        Box::new(AstarRouter::new(graph.clone())),
+        Box::new(BasicTrafficManager::new()),
+    )
+    .with_world(graph, zones)
+}
+
+/// [`line_runtime`]'s line with a branch node `P(10, 10)` off `M`, for a robot
+/// that stands by off the way from A to B.
+///
+/// A robot standing idle at a node of the line holds the whole corridor A–M–B
+/// both ways. A robot whose release along the line is extended only after that
+/// robot's first report waits for it, and once the wait outlasts the
+/// drive-stall timeout its drive is taken back and offered to the robot in the
+/// way (ADR-104). At `P` the standing robot holds only the branch, and the line
+/// stays the dispatched robot's alone.
+pub fn branch_runtime() -> FleetRuntime {
+    let graph = RouteGraph::from_nodes_and_links(
+        vec![
+            node("A", 0.0),
+            node("M", 10.0),
+            node("B", 20.0),
+            node_at("P", 10.0, 10.0),
+        ],
+        &[
+            link("AM", "A", "M"),
+            link("MB", "M", "B"),
+            link("MP", "M", "P"),
+        ]
+        .concat(),
     );
     let zones = vec![
         zone("ZA", -5.0, 5.0),
