@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#578)** — S0 끝(#565) · S1 끝(#570 · merge `c485fa51`) · S2 끝(#574 서버 `f8081532` · #578 Lux 콘솔 `e9d61e85`) · **S3 끝(#578 · merge `52040118`)** · 남음 = S4 결정 실행(C-D2 · F14 계약 판 접기 · A8) → S5 Sage 리뷰 · 공개 전 최소선(TASK-256 §5B) |
+| 상태 | **Done (#580)** — S0 – S5 끝 · S4 merge `91483e1e`(계약 판 7 한 판 · ADR-113 새 칸 · 대역 로봇 · `core/probe-auth`) · S5 = Sage 리뷰 `review_2026-12-20_003.md` 8 건 처리 merge `0d1dabb3` · `998dceb5` · 게이트 = Windows Rust · WSL 전체(develop `0d1dabb3` 이후 · 실패 0) · r8 30/30 × 2 · 남김 = B175(말하지 않은 배터리 · 공개 전) · TASK-261(복원 해시) · 〔옛 줄〕 S4 결정 실행(C-D2 · F14 계약 판 접기 · A8) → S5 Sage 리뷰 · 공개 전 최소선(TASK-256 §5B) |
 | Milestone | MS-005 (가로지름 · 동작 불변 정리 — 끝난 마일스톤의 코드도 다룬다) |
 | Intent | INT-001 ~ INT-007 |
 | 담당 | Forge(서버 · core · 계약 · 도구) + Pulse(로봇 쪽 몫) + Lux(콘솔 알림 · 생성물 뒤 확인) + Sage(리뷰) |
@@ -105,3 +105,4 @@
   - 게이트 @`d7d68424`: Windows 전체 = 실패 1(Solution 1 · Postgres `too many clients` · 두 게이트 동시 · 단독 통과) · 나머지 fmt · clippy 셋 · 에이전트 196 · 관제 1,513 · 작업 공간 5,549 · tsc · eslint · vitest 969 통과. WSL 전체 = clippy 빨강(묶음 E 의 리눅스 전용 시험 `oom.rs` 의 안 쓰는 import → `c1b99d57` 뒤 통과) · Solution 5(`too many clients` · 단독 통과) · 작업 공간 5,561/1 = `counters::tests::the_writer_reports_committed_values_that_changed`(머리 1/25 · develop 0/30 · S3 가 닿지 않는 파일 · 드문 경합 → Pulse) · 관제 1,513 · 에이전트 200 · vitest 969 · wasm clippy · wasm-pack 통과.
   - 줄 수(develop `06fe5f32` → `52040118` · 생성물 · 문서 · `Cargo.lock` 제외 · Lux S2 콘솔 몫 포함) = 88 파일 +922 / −2,707.
   - S4 로 넘긴 것 = C-D2 · F14 계약 판 접기(공개 전 최소선 · TASK-256 §5B · 한 판으로) · A8 · `RobotTaskEvent::progress()` 소비 0(묶음 D 보고).
+- #580 — **S4 · S5 · Done.** S4 = 판 접기 · 대역 로봇 `b8520fdb` · ADR-113 새 칸 `bdd76a3e`(설계 = Fable 초안 → Sage REQ-209 · 210 두 번 · 12 건 반영) · 교차 검토 처리 `77e9a242` – `c247e138` · A8 `bc408a1e` · ⑤ `832e52d0` · `e15d7cf8` → merge `91483e1e`. S5 = Sage REQ-211 `review_2026-12-20_003.md`(높음 3 · R1 = 모드 없는 프레임이 `Automatic` 으로 읽히던 안전 결함 · TASK-203 S1 부터) → 서버 `406f1933` – `ace319b8` merge `0d1dabb3` · Lux R3 merge `998dceb5`. 위임 = 구현 Sonnet 다섯 번 · 교차 검토 Fable 넷 · 설계 초안 Fable 하나 · 검수 = Forge 가 diff · 코드 직접. 줄 수(생성물 · `.cowork` 제외 · 시험 포함) — S4 = 계약 칸 · 시험을 더해 늘었다: 관제 +762 / −481 · conduit +685 / −48 · 포트 +346 / −84 · `core/probe-auth` +321 · 로봇 +159 / −26 · vda5050 +67 / −6 · order-sim +43 / −45 · robot-sim +37 / −36 · Solution +11 / −35 · S5 = 관제 +253 / −76 · 콘솔 +215 / −20(Lux) · Solution +37 / −3 · conduit +37 / −8 · world +26 / −4 · 로봇 +13 / −17. 게이트 = Windows Rust(S4 `832e52d0` 5,576/0 · S5 5,581/0 + 소켓 소진 1) · WSL 전체(`e15d7cf8` 5,590/0 · develop S5 뒤 5,595/0 · vitest 981) · r8 30/30 × 2(판 7 몫은 B148 때문에 드릴에서 안 닿음 · 통합 시험이 지킴). 남김 = B175 · TASK-261 복원 해시 · 판 7 로봇에 안 닿는 교통 일시정지 갈래(판을 알리지 않는 로봇의 길). 세션 로그 = session_2026-12-20_001.md.
