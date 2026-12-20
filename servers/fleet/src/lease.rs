@@ -232,8 +232,9 @@ pub struct HeldLease {
 pub enum StandbyEvent<'a> {
     /// Who holds the lease now; `None` when no run ever took it.
     Holder(Option<&'a LeaseHolder>),
-    /// Whether this build can read the ledger, each time that changes. A
-    /// standby that cannot does not take the lease.
+    /// Whether this build can read the ledger, each time that changes and once
+    /// more when a ledger too old to read becomes readable again. A standby
+    /// that cannot read it does not take the lease.
     Compat(Compat),
     /// The ledger's schema is too old for this build to take the lease: the
     /// lease statements failed on a missing column or table. Said once until a
@@ -376,7 +377,7 @@ impl Ledger {
 /// Wait in standby until run `holder` on `host` takes the lease, asking every
 /// `terms.renew_every`. `on_event` hears who holds it and whether this build
 /// can read the ledger, each time either changes. A build too old for the
-/// ledger never takes the lease (ADR-077 Amendment 1).
+/// ledger never takes the lease (ADR-077).
 ///
 /// It takes a lease no run ever took, one let go, or one whose renewal count
 /// has stood still since this run first read it for the longer of `terms.ttl`
@@ -395,6 +396,7 @@ pub async fn wait_for_lease(
     let mut still: Option<(i64, Instant)> = None;
     let mut told_too_old = false;
     loop {
+        let mut holder_read = false;
         let began = Instant::now();
         let compat = ledger.compat().await;
         let mut too_old = matches!(&compat, Err(e) if ledger::schema_too_old(e));
@@ -407,6 +409,7 @@ pub async fn wait_for_lease(
         let readable = matches!(compat, Ok(Compat::Readable));
         match ledger.lease_holder().await {
             Ok(current) => {
+                holder_read = true;
                 let read = Instant::now();
                 let due = match &current {
                     None => true,
@@ -452,9 +455,10 @@ pub async fn wait_for_lease(
         if too_old && !told_too_old {
             on_event(StandbyEvent::LedgerTooOld);
             told_too_old = true;
-        } else if !too_old {
-            // The phase `LedgerTooOld` set holds until the ledger reads again, and
-            // only then is the standby told it is a plain one.
+        } else if !too_old && holder_read {
+            // The phase `LedgerTooOld` set holds until the lease row reads again
+            // (a poll that fails for another reason proves nothing), and only
+            // then is the standby told it is a plain one.
             if told_too_old {
                 if readable {
                     on_event(StandbyEvent::Compat(Compat::Readable));
