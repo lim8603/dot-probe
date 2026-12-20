@@ -3,8 +3,8 @@ use super::super::tests::{
 };
 use super::super::tests::{
     announcing, cancels, carrier, core_on_line, core_with_detour_and_zones, core_with_world,
-    detour_core, dispatched_route, dispatched_route_from, door_graph, door_world, driving,
-    driving_to_c, event_names, handed_over, hold_release, input, lane_graph, line_graph,
+    crossing, detour_core, dispatched_route, dispatched_route_from, door_graph, door_world,
+    driving, driving_to_c, event_names, handed_over, hold_release, input, lane_graph, line_graph,
     line_route, link, moves_sent, nav_mission_to, node, on_its_way, push_core, refusal, released,
     releasing, restarted_while_driving, sent_across, sent_to, square_zone, standing_across,
     steps_order, through_the_ledger, two_way, zone_around_m,
@@ -626,6 +626,150 @@ fn a_drive_restored_with_no_route_recorded_holds_what_its_release_may_reach() {
             "{node} held"
         );
     }
+}
+
+/// `robot` at `(x, y)` driving its live work on a release the fleet holds no
+/// route of, as a restored drive the ledger kept no route of: it says it
+/// drives to node `next` of the route it was sent and holds it up to `until`.
+fn on_a_release_with_no_route(
+    core: &mut FleetCore,
+    robot: Uuid,
+    (x, y): (f64, f64),
+    (next, until): (usize, u32),
+) -> RobotInput {
+    let task = Uuid::new_v4();
+    core.task_robot.insert(task, robot);
+    let mut at = handed_over(input(robot, x, y, false), CONTRACT_VERSION, &[]);
+    at.reported_task = Some(task);
+    at.reported_executing = Some(task);
+    at.route_next = Some(next);
+    at.release = Some(ReleaseHeld::dispatched(until));
+    at.drive.speed = 1.0;
+    at
+}
+
+/// `at`'s robot come to stand with its drive called off: it reports no work
+/// and no release.
+fn stood_and_called_off(at: &RobotInput) -> RobotInput {
+    let mut stood = at.clone();
+    stood.reported_task = None;
+    stood.reported_executing = None;
+    stood.route_next = None;
+    stood.release = None;
+    stood.drive.speed = 0.0;
+    stood
+}
+
+/// `robot` at `(x, y)` driving `task` by releases toward the route node at
+/// `next`.
+fn releasing_at(robot: Uuid, (x, y): (f64, f64), next: usize, task: Uuid) -> RobotInput {
+    let mut at = handed_over(input(robot, x, y, false), CONTRACT_VERSION, &[]);
+    at.route_next = Some(next);
+    at.reported_executing = Some(task);
+    at
+}
+
+/// A zone the release of a restored drive with no route recorded may reach
+/// is that robot's, though it stands outside it: another robot crossing the
+/// zone on a link that shares no node with its way is not let in until the
+/// restored drive stands and is called off.
+#[test]
+fn a_zone_a_restored_drive_with_no_route_may_reach_is_not_given_to_another() {
+    let mut nodes: Vec<RouteNode> = (0..10)
+        .map(|i| node(&format!("N{i}"), f64::from(i), 0.0))
+        .collect();
+    nodes.extend([node("C0", 6.75, -7.0), node("C1", 6.75, 7.0)]);
+    let mut links: Vec<RouteLink> = (1..10)
+        .map(|i| link(&format!("L{i}"), &format!("N{}", i - 1), &format!("N{i}")))
+        .collect();
+    links.push(link("C", "C0", "C1"));
+    let graph = RouteGraph::from_nodes_and_links(nodes, &links);
+    let mut core = core_on_line(&graph, vec![square_zone("Z", 6.5, 7.5)]);
+    let (restored, other, task) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    let driving_on = on_a_release_with_no_route(&mut core, restored, (5.5, 0.0), (1, 2));
+    hold_release(&mut core, other, task, vec!["C0".into(), "C1".into()], 0);
+    let crossing = releasing_at(other, (6.75, -7.0), 1, task);
+
+    let verdicts = core.gate_traffic(&[driving_on.clone(), crossing.clone()]);
+    assert!(
+        released(&verdicts, other).is_empty(),
+        "not let into the zone the restored drive may reach: {verdicts:?}"
+    );
+
+    let verdicts = core.gate_traffic(&[stood_and_called_off(&driving_on), crossing]);
+    assert_eq!(
+        released(&verdicts, other),
+        [(1, 1)],
+        "let in once the restored drive stands"
+    );
+}
+
+/// A lane the release of a restored drive with no route recorded may reach
+/// is held for it both ways, as which way it drives there is not known: a
+/// robot at the lane's other end is not let in against it until the
+/// restored drive stands and is called off.
+#[test]
+fn a_lane_a_restored_drive_with_no_route_may_reach_is_not_entered_against_it() {
+    let lane = lane_graph();
+    let mut nodes: Vec<RouteNode> = lane.nodes().cloned().collect();
+    nodes.push(node("P", -1.0, 0.0));
+    let mut links: Vec<RouteLink> = lane.links().to_vec();
+    links.push(link("LP", "P", "N0"));
+    let graph = RouteGraph::from_nodes_and_links(nodes, &links);
+    let mut core = core_on_line(&graph, Vec::new());
+    let (restored, other, task) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    let driving_on = on_a_release_with_no_route(&mut core, restored, (-1.0, 0.0), (1, 2));
+    let back: Vec<String> = std::iter::once("S".to_owned())
+        .chain((0..13).rev().map(|i| format!("N{i}")))
+        .collect();
+    hold_release(&mut core, other, task, back, 0);
+    let at_the_end = releasing_at(other, (12.0, -1.0), 1, task);
+
+    let verdicts = core.gate_traffic(&[driving_on.clone(), at_the_end.clone()]);
+    assert!(
+        released(&verdicts, other).is_empty(),
+        "not let into the lane the restored drive may reach: {verdicts:?}"
+    );
+    let wait = core.node_waits.get(&other).expect("kept with the lane");
+    assert!(wait.kind.lane(), "{wait:?}");
+    assert!(wait.holders.contains(&restored));
+
+    let verdicts = core.gate_traffic(&[stood_and_called_off(&driving_on), at_the_end]);
+    assert!(
+        !released(&verdicts, other).is_empty(),
+        "let in once the restored drive stands: {verdicts:?}"
+    );
+}
+
+/// A link the release of a restored drive with no route recorded may reach
+/// is its way for the drive shadow: a robot whose link crosses it, with no
+/// node and no zone between them, is not let on across it until the
+/// restored drive stands and is called off.
+#[test]
+fn a_link_a_restored_drive_with_no_route_may_reach_is_not_crossed_by_another() {
+    let (mut core, [a, b], mut inputs) = crossing(-6.0, false);
+    core.routes.remove(&b);
+    core.route_heads.remove(&b);
+    core.route_known.remove(&b);
+    core.releases.remove(&b);
+    assert!(core.drives_unheld_release(&inputs[1]));
+
+    let verdicts = core.gate_traffic(&inputs);
+    assert!(
+        released(&verdicts, a).is_empty(),
+        "not let on across the link the restored drive may reach: {verdicts:?}"
+    );
+    let wait = core.node_waits.get(&a).expect("kept with the link");
+    assert!(matches!(wait.kind, WaitKind::Shadow(_)), "{wait:?}");
+    assert_eq!(wait.holders, [b]);
+
+    inputs[1] = stood_and_called_off(&inputs[1]);
+    let verdicts = core.gate_traffic(&inputs);
+    assert_eq!(
+        released(&verdicts, a),
+        [(2, 1)],
+        "let on once the restored drive stands short of the crossing"
+    );
 }
 
 /// A robot that carries a boot id and has not announced that boot is not

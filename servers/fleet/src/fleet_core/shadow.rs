@@ -3,16 +3,18 @@
 
 use super::{
     AlarmGrade, Along, BTreeMap, BTreeSet, FleetCore, HashMap, Interrupt, InterruptIntent, Lap,
-    NodeHolds, NodeWait, Phase, RELEASE_DECEL_MPS2, RELEASE_LATENCY_MS, RobotInput, RouteProgress,
-    SHADOW_HEAD_ON_CODE, TrafficTurn, Uuid, WaitKind, WorldContext, alarm_params,
+    NodeHolds, NodeWait, Phase, Place, RELEASE_DECEL_MPS2, RELEASE_LATENCY_MS, RobotInput,
+    RouteProgress, SHADOW_HEAD_ON_CODE, TrafficTurn, Uuid, WaitKind, WorldContext, alarm_params,
     drives_by_release, index_places, on_the_way, places, robot_outline, standing_off_route,
     touching,
 };
 
 impl FleetCore {
     /// Reads where each localized robot is on the network this tick, for the
-    /// drive shadow: its body, the way it was let on, and the way it covers
-    /// before it stands. None until the world's link stretch table is in.
+    /// drive shadow: its body, the way it was let on, the way it covers
+    /// before it stands, and for a robot on a release with no route held,
+    /// the links it may reach (see [`Self::unheld_reach`]). None until the
+    /// world's link stretch table is in.
     ///
     /// A robot gone silent is placed where it was last heard: losing word of
     /// it is no word that it moved, and dropping its body would read the way
@@ -67,6 +69,18 @@ impl FleetCore {
                         .collect();
                 }
                 here.outline = robot_outline(input).and_then(|o| world.shadow.index_of(&o));
+                here.may_reach = self
+                    .unheld_reach(input, world)
+                    .into_iter()
+                    .filter_map(|link| {
+                        let to_m = world.graph.shape(&link.0, &link.1)?.length;
+                        Some(Place {
+                            link,
+                            from_m: 0.0,
+                            to_m,
+                        })
+                    })
+                    .collect();
                 placed.insert(robot, here);
             }
         }
@@ -74,6 +88,7 @@ impl FleetCore {
             [
                 (*robot, at.outline, at.body.as_slice()),
                 (*robot, at.outline, at.let_on.as_slice()),
+                (*robot, at.outline, at.may_reach.as_slice()),
             ]
         }));
         self.robot_places = placed;

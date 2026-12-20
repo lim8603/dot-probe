@@ -52,8 +52,8 @@ use uuid::Uuid;
 
 use crate::dock_fit::{self, Dock};
 use crate::drive_shadow::{
-    Along, LinkBy, ON_LINK_M, Place, first_shadowed, index_places, links_by_near, on_the_way,
-    places, standing_off_route, touching, whole_link,
+    Along, LinkBy, LinkKey, ON_LINK_M, Place, first_shadowed, index_places, links_by_near,
+    on_the_way, places, standing_off_route, touching, whole_link,
 };
 use crate::ids::{MissionId, OrderId, TaskId};
 use crate::mission::{Mission, MissionSpec, MissionState};

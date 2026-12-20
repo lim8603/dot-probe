@@ -2,11 +2,11 @@
 //! release may reach along its route.
 
 use super::{
-    Arc, BTreeMap, BTreeSet, Cow, DoorSpan, Held, Lanes, LinkShape, NodeHolds, ReleaseStep,
-    RobotInput, RouteGraph, RouteNode, RouteProgress, RouteRelease, Spot, TaskSpec, TrafficTurn,
-    UNLIMITED_LINK_SPEED_MPS, Uuid, WaitKind, WorldContext, ZONE_BOX_SLACK_M, Zone, ZoneBox,
-    ZoneOccupancy, distance, door_spans, keep_out_of_doors, node_constraint, robot_outline,
-    stopping_way,
+    Arc, BTreeMap, BTreeSet, Cow, DoorSpan, Held, Lanes, LinkKey, LinkShape, NodeHolds,
+    ReleaseStep, RobotInput, RouteGraph, RouteNode, RouteProgress, RouteRelease, Spot, TaskSpec,
+    TrafficTurn, UNLIMITED_LINK_SPEED_MPS, Uuid, WaitKind, WorldContext, ZONE_BOX_SLACK_M, Zone,
+    ZoneBox, ZoneOccupancy, distance, door_spans, keep_out_of_doors, node_constraint,
+    robot_outline, stopping_way,
 };
 /// How close two zone entries along a robot's way are taken as one crossing,
 /// in metres: edges drawn to meet, apart only by rounding.
@@ -482,6 +482,62 @@ impl WorldContext {
         }
     }
 
+    /// `under` and every link within `depth` links on from the nodes `starts`,
+    /// each once: what a robot standing on `under`, or at `starts`, could
+    /// drive within as many nodes.
+    pub(super) fn reach(
+        &self,
+        under: Vec<LinkKey>,
+        starts: &[String],
+        depth: usize,
+    ) -> Vec<LinkKey> {
+        let mut links = under;
+        let mut frontier: Vec<String> = starts.to_vec();
+        let mut seen: BTreeSet<String> = frontier.iter().cloned().collect();
+        for _ in 0..depth {
+            let mut next = Vec::new();
+            for from in &frontier {
+                for link in self.graph.links().iter().filter(|l| l.from == *from) {
+                    let key = (link.from.clone(), link.to.clone());
+                    if !links.contains(&key) {
+                        links.push(key);
+                    }
+                    if seen.insert(link.to.clone()) {
+                        next.push(link.to.clone());
+                    }
+                }
+            }
+            frontier = next;
+        }
+        links
+    }
+
+    /// The zones the links `links` lie in or enter, each once, leaving out
+    /// those in `current`. A link is read along its shape, or straight where
+    /// the graph holds none for it.
+    pub(super) fn zones_along(&self, links: &[LinkKey], current: &[&str]) -> Vec<String> {
+        let mut zones: Vec<String> = Vec::new();
+        for (from, to) in links {
+            let (Some(a), Some(b)) = (self.graph.get_node(from), self.graph.get_node(to)) else {
+                continue;
+            };
+            let straight = [[a.position.x, a.position.y], [b.position.x, b.position.y]];
+            let way: &[[f64; 2]] = self
+                .graph
+                .shape(from, to)
+                .map_or(&straight, |shape| &shape.points);
+            for zone in self.zones_meeting(way) {
+                if !current.contains(&zone.id.as_str())
+                    && !zones.contains(&zone.id)
+                    && zone.polygon.entry_along_path(way).is_some()
+                {
+                    zones.push(zone.id.clone());
+                }
+            }
+        }
+        zones
+    }
+
     /// The top speed (m/s) of the link from `from` to `to`; links with none,
     /// and pairs the graph has no link for, are taken at
     /// [`UNLIMITED_LINK_SPEED_MPS`].
@@ -748,30 +804,17 @@ impl NodeHolds {
         }
     }
 
-    /// Takes for `robot` every node it could reach within `depth` links on from
-    /// `starts`, and those links: what a robot may drive whose way the fleet
-    /// does not know, taken whole so that none of it is given to another.
-    pub(super) fn take_reach(
-        &mut self,
-        starts: &[String],
-        depth: usize,
-        robot: Uuid,
-        world: &WorldContext,
-    ) {
-        let mut frontier: Vec<String> = starts.to_vec();
-        let mut seen: BTreeSet<String> = frontier.iter().cloned().collect();
-        for _ in 0..depth {
-            let mut next = Vec::new();
-            for from in &frontier {
-                for link in world.graph.links().iter().filter(|l| l.from == *from) {
-                    self.take(&link.to, robot);
-                    self.take_link(&link.from, &link.to, robot);
-                    if seen.insert(link.to.clone()) {
-                        next.push(link.to.clone());
-                    }
-                }
+    /// Takes for `robot` the links `reach`, the nodes they end at, and their
+    /// lanes both ways: what a robot may drive whose way the fleet does not
+    /// know (see [`FleetCore::unheld_reach`]), taken whole so that none of it
+    /// is given to another. Which way it drives a lane is not known either.
+    pub(super) fn take_reach(&mut self, reach: &[LinkKey], robot: Uuid, world: &WorldContext) {
+        for (from, to) in reach {
+            self.take(to, robot);
+            self.take_link(from, to, robot);
+            if let Some((lane, _)) = world.lanes.link(from, to) {
+                self.take_lane(lane, robot, None);
             }
-            frontier = next;
         }
     }
 

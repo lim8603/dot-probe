@@ -444,6 +444,10 @@ pub struct RobotPlaces {
     pub let_on: Vec<Place>,
     /// The way it covers before it can stand, at the speed it drives.
     pub shadow: Vec<Place>,
+    /// The links, each whole, it may yet drive on a release of a route the
+    /// fleet does not hold, in no order: which of them it drives only the
+    /// robot knows, so all are kept from the others as `let_on` is.
+    pub may_reach: Vec<Place>,
 }
 
 /// A robot's way along its route: `route[next]` the node it drives to next,
@@ -498,6 +502,7 @@ pub fn places(
         },
         shadow,
         body: if at_node { Vec::new() } else { vec![at] },
+        may_reach: Vec::new(),
     }
 }
 

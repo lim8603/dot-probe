@@ -4,7 +4,7 @@
 use super::congestion::STANDING_MPS;
 use super::{
     BTreeSet, ChargeStage, Cow, FleetCore, HOLD_RESEND_EVERY_MS, HashMap, HashSet, Held, Interrupt,
-    InterruptIntent, Lap, LinkShape, NodeHolds, NodeWait, Phase, ProbeEvent, ReleaseStep,
+    InterruptIntent, Lap, LinkKey, LinkShape, NodeHolds, NodeWait, Phase, ProbeEvent, ReleaseStep,
     RobotAnnounce, RobotInput, RouteHead, RouteProgress, RouteRelease, Spot, TrafficContext,
     TrafficDecision, TrafficTurn, UnheardWay, Uuid, WaitKind, WaitedFor, WorldContext,
     ZoneOccupancy, ZoneRequest, ZoneState, ZoneWait, distance, door_spans, first_shadowed,
@@ -220,7 +220,9 @@ impl FleetCore {
     }
 
     /// What traffic is asked this tick, read on the world: the zones each
-    /// robot stands in, with what a robot driving by releases holds; the turn
+    /// robot stands in, with what a robot driving by releases holds and what
+    /// one on a release with no route held may reach (see
+    /// [`Self::unheld_reach`]); the turn
     /// each robot on a route takes, its release step or the zones of its next
     /// hop; and the robots on a route that ask for no zone ahead. `None` with
     /// no world.
@@ -240,6 +242,19 @@ impl FleetCore {
                 zone_id: (*zone_id).to_string(),
                 robot_id: input.robot_id,
             }));
+            // A release is never taken back, so the zones a robot may reach
+            // on one the fleet holds no route of are its own, as those a
+            // known release reaches into are.
+            let reach = self.unheld_reach(input, world);
+            occupancy.extend(
+                world
+                    .zones_along(&reach, &current)
+                    .into_iter()
+                    .map(|zone_id| ZoneOccupancy {
+                        zone_id,
+                        robot_id: input.robot_id,
+                    }),
+            );
             if let (Some(route), Some(&progress), Some(release)) = (
                 self.routes.get(&input.robot_id),
                 progress.get(&input.robot_id),
@@ -694,33 +709,49 @@ impl FleetCore {
             if range.is_none() && at.is_none() {
                 holds.take_links_under(&spot, robot, world);
             }
-            // A robot driving a release of its live work or of the fleet's own
-            // move on a route the fleet does not hold, as a restored drive the
-            // ledger kept no route of, drives on to the end of that release
-            // before it stands. Which nodes those are only the robot
-            // knows; it says how many, so all it could reach within as many are
-            // held for it.
-            if self.drives_unheld_release(input)
-                && let (Some(next), Some(until)) = (input.route_next, input.released_until())
-                && until >= next
-            {
-                let reach = world.on_link_m();
-                let (starts, depth): (Vec<String>, usize) = match at {
-                    Some(node) => (vec![node.to_owned()], until - next + 1),
-                    None => (
-                        world
-                            .links_of(&spot)
-                            .iter()
-                            .filter(|by| by.enabled && by.gap <= reach)
-                            .flat_map(|by| [by.link.0.clone(), by.link.1.clone()])
-                            .collect(),
-                        until - next,
-                    ),
-                };
-                holds.take_reach(&starts, depth, robot, world);
-            }
+            holds.take_reach(&self.unheld_reach(input, world), robot, world);
         }
         holds
+    }
+
+    /// The links `input`'s robot may yet drive on a release of a route the
+    /// fleet does not hold (see [`Self::drives_unheld_release`]); none for
+    /// any other robot, and none once it stands at the end of that release.
+    ///
+    /// Such a robot drives on to the end of its release before it stands.
+    /// Which links those are only the robot knows; it says how many nodes it
+    /// holds, so every link it could reach within as many, and the link it is
+    /// on, are taken as its way. Node holds, zones, lanes and the drive shadow
+    /// all read this one reach, so that none of it is given to another robot
+    /// by any of them. See ADR-051 Amendment 6.
+    pub(super) fn unheld_reach(&self, input: &RobotInput, world: &WorldContext) -> Vec<LinkKey> {
+        if !self.drives_unheld_release(input) {
+            return Vec::new();
+        }
+        let (Some(next), Some(until)) = (input.route_next, input.released_until()) else {
+            return Vec::new();
+        };
+        if until < next {
+            return Vec::new();
+        }
+        let spot = self.spot_of(input, world);
+        if let Some(node) = spot.node.as_deref() {
+            return world.reach(Vec::new(), &[node.to_owned()], until - next + 1);
+        }
+        let on_link = world.on_link_m();
+        let under: Vec<LinkKey> = world
+            .links_of(&spot)
+            .iter()
+            .filter(|by| by.enabled && by.gap <= on_link)
+            .map(|by| by.link.clone())
+            .collect();
+        let mut ends: Vec<String> = Vec::new();
+        for end in under.iter().flat_map(|(from, to)| [from, to]) {
+            if !ends.contains(end) {
+                ends.push(end.clone());
+            }
+        }
+        world.reach(under, &ends, until - next)
     }
 
     /// Whether `robot` stands charging at `node`, the contact node of the
