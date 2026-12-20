@@ -288,6 +288,11 @@ async fn a_standby_is_a_plain_one_again_once_the_ledger_is_migrated() {
     let migrate = async {
         tokio::time::sleep(Duration::from_millis(1500)).await;
         assert!(told_incompatible.get(), "said so before the migration");
+        assert_eq!(
+            phase.get(),
+            BootPhase::StandbyIncompatible,
+            "later asks that still fail do not say the standby is fine"
+        );
         sqlx::query("ALTER TABLE ledger.fleet_lease ADD COLUMN ttl_ms bigint")
             .execute(ledger.pool())
             .await
