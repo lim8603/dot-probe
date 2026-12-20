@@ -21,7 +21,9 @@ use axum::response::Response;
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use chrono::Utc;
-use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation, decode, encode};
+use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
+use probe_auth::TokenVerifier;
+pub use probe_auth::{Claims, TokenType};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -196,32 +198,6 @@ async fn verify_password(plaintext: &str, hash: &str) -> bool {
 
 // --- JWT -------------------------------------------------------------------
 
-/// Which kind of token a set of claims represents.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TokenType {
-    /// Short-lived token authorizing API calls.
-    Access,
-    /// Long-lived token used only to mint fresh access tokens.
-    Refresh,
-    /// Short-lived token for the servers beside Solution (the fleet, the order
-    /// simulator). Solution refuses it: the console sends it to the fleet
-    /// address master data names, so whoever answers there must not be handed
-    /// a credential for Solution's own API. See ADR-029.
-    FleetAccess,
-}
-
-/// JWT payload. `sub` is the user id; `role` is carried so authorization checks
-/// need no database round-trip.
-#[derive(Debug, Serialize, Deserialize)]
-pub struct Claims {
-    pub sub: Uuid,
-    pub role: String,
-    pub token_type: TokenType,
-    pub exp: i64,
-    pub iat: i64,
-}
-
 /// Mint a signed token of `token_type` for `user_id`/`role`.
 fn encode_token(
     config: &AuthConfig,
@@ -260,17 +236,16 @@ pub(crate) fn decode_token(
     token: &str,
     expected: TokenType,
 ) -> ApiResult<Claims> {
-    let data = decode::<Claims>(
-        token,
-        &DecodingKey::from_secret(&config.secret),
-        &Validation::new(Algorithm::HS256),
-    )
-    .map_err(|e| ApiError::Unauthorized(format!("invalid token: {e}")))?;
+    // The issuer's own tokens always carry `iat`, so a token without it is not one of them.
+    let claims = TokenVerifier::from_secret(&config.secret)
+        .requiring_iat()
+        .decode(token)
+        .map_err(|e| ApiError::Unauthorized(format!("invalid token: {e}")))?;
 
-    if data.claims.token_type != expected {
+    if claims.token_type != expected {
         return Err(ApiError::Unauthorized("wrong token type".to_owned()));
     }
-    Ok(data.claims)
+    Ok(claims)
 }
 
 // --- AuthUser extractor ----------------------------------------------------

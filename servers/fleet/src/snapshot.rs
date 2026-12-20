@@ -2,8 +2,9 @@
 
 use probe_fleet_interface::{
     BUSY, DoorLeftOpen, DriveLimitsReport, EMERGENCY_STOP, EmergencyStopRelease, FAULT,
-    INITIALIZING, NO_HANDOVER, NOT_AUTOMATIC, ReportedAlarm, RobotFaultState, RobotModeState,
-    RobotRunState, RobotStateUpdated, SelfCheck, SpeedCapHeld, SystemResetRefusal, alarm_refusal,
+    INITIALIZING, NO_HANDOVER, NOT_AUTOMATIC, ReleaseHeld, ReportedAlarm, RobotFaultState,
+    RobotModeState, RobotRunState, RobotStateUpdated, SelfCheck, SpeedCapHeld, SystemResetRefusal,
+    alarm_refusal,
 };
 use std::time::{Duration, Instant};
 
@@ -152,10 +153,10 @@ pub struct RobotSnapshot {
     /// it drives to next. `None` when it does not say. See ADR-051.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub route_next: Option<u32>,
-    /// How far along that route the robot says it holds a release, replaced on
-    /// every fold. `None` when it does not say. See ADR-103.
+    /// The release the robot says it holds for that route, replaced on every
+    /// fold. `None` when it does not say. See ADR-103 and ADR-113.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub released_until: Option<u32>,
+    pub release: Option<ReleaseHeld>,
     /// The flow cap the robot says it holds for that task, replaced on every
     /// fold. `None` when it holds none or does not say. See ADR-103.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -266,7 +267,7 @@ impl RobotSnapshot {
             reported_executing: None,
             reported_completed: Vec::new(),
             route_next: None,
-            released_until: None,
+            release: None,
             speed_cap: None,
             reported_alarms: Vec::new(),
             frame_alarms: Vec::new(),
@@ -343,7 +344,7 @@ impl RobotSnapshot {
         self.reported_executing = state.executing_task;
         self.reported_completed.clone_from(&state.completed_tasks);
         self.route_next = state.route_next;
-        self.released_until = state.released_until;
+        self.release = state.release;
         self.speed_cap = state.speed_cap;
         self.load = state.load;
         self.self_check.clone_from(&state.self_check);
@@ -1097,7 +1098,7 @@ mod tests {
             robot_id: snap.robot_id,
             boot_id: "boot-1".into(),
             software_version: String::new(),
-            contract_version: 2,
+            contract_version: probe_fleet_interface::CONTRACT_VERSION,
             model: String::new(),
             capabilities: Vec::new(),
             announced_at_ms: 0,

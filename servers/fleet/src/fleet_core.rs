@@ -23,14 +23,16 @@ use probe_charger::{ChargeCommand, ChargerId, ChargerPort};
 use probe_clock::{DeterminismLevel, SimClock};
 use probe_event::types::{EventEnvelope, SimTime};
 use probe_event::{EventLog, ProbeEvent};
+#[cfg(test)]
+use probe_fleet_interface::CONTRACT_VERSION;
 use probe_fleet_interface::equipment::{HandshakeCause, HandshakeFailure};
 use probe_fleet_interface::{
     AlarmCategory as WireAlarmCategory, AlarmGrade as WireAlarmGrade,
-    AlarmRecovery as WireAlarmRecovery, Capabilities, CapabilityId, ContactOffset, DOORS_CONTRACT,
-    DoorPass, EquipmentStep, Interrupt, Kinematics, LoadAboard, REJOIN_CONTRACT,
-    REJOIN_MAX_OFF_AXIS_RAD, REJOIN_REACH_M, ROUTE_WINDOW_CONTRACT, ReclaimAction, ReclaimVerdict,
-    ReportedAlarm, RobotFaultState, RobotRunState, RobotTaskEvent, TaskBinding, TaskSpec,
-    TransferDirection, capability,
+    AlarmRecovery as WireAlarmRecovery, Capabilities, CapabilityId, ContactOffset, DoorPass,
+    EquipmentStep, Interrupt, Kinematics, LoadAboard, REJOIN_MAX_OFF_AXIS_RAD, REJOIN_REACH_M,
+    ReclaimAction, ReclaimVerdict, ReleaseHeld, ReportedAlarm, RobotAnnounce, RobotFaultState,
+    RobotRunState, RobotTaskEvent, TaskBinding, TaskSpec, TransferDirection, capability,
+    route_hash,
 };
 use probe_host_interface::{
     HostEndReason, HostEquipmentFailure, HostInterfacePort, HostOrder, HostOrderState,
@@ -386,8 +388,10 @@ enum RouteProgress {
 /// What the fleet has let a robot that drives by releases drive of its route:
 /// the try of the task it is for, the furthest route index let go, the number
 /// of the release that last moved it, the least it may hold, the door passes
-/// it must not stop inside, and since when (sim ms) the robot has said it holds
-/// less. It only ever grows. See ADR-103.
+/// it must not stop inside, since when (sim ms) the robot has said it holds
+/// less, and the name of the route the indices count in (empty where the fleet
+/// holds no dispatch to name it from, as for a release taken back from a robot's
+/// report). It only ever grows. See ADR-103 and ADR-113.
 #[derive(Debug, Clone)]
 struct RouteRelease {
     task: Uuid,
@@ -397,6 +401,23 @@ struct RouteRelease {
     floor: usize,
     doors: Vec<(usize, usize)>,
     short_since: Option<u64>,
+    route_hash: String,
+}
+
+impl RouteRelease {
+    /// The interrupt that lets the robot drive as far as this release says. The
+    /// fleet lets a robot drive up to a node, never between two: no robot says it
+    /// stops on a link yet. See ADR-113.
+    fn interrupt(&self) -> Interrupt {
+        Interrupt::Release {
+            task_id: self.task,
+            attempt: self.attempt,
+            revision: self.revision,
+            released_until: u32::try_from(self.until).unwrap_or(u32::MAX),
+            released_beyond_mm: 0,
+            route_hash: self.route_hash.clone(),
+        }
+    }
 }
 
 /// The way a robot not heard from was let drive of a route that ended while it
@@ -1354,10 +1375,10 @@ pub struct RobotInput {
     /// How the robot drives now: its speed and the limits it reports it
     /// drives by. The drive shadow reads how far it covers before it stands.
     pub drive: crate::drive_shadow::DriveNow,
-    /// How far along that route the robot says it holds a release: the index
-    /// of the node it may drive up to. `None` when it does not say. See
-    /// ADR-103.
-    pub released_until: Option<usize>,
+    /// The release the robot says it holds for that route: its number and how
+    /// far it lets the robot drive, the node and the distance past it. `None`
+    /// when it does not say. See ADR-103 and ADR-113.
+    pub release: Option<ReleaseHeld>,
     /// The flow cap the robot says it holds for that task. `None` when it
     /// holds none or does not say. See ADR-103.
     pub speed_cap: Option<probe_fleet_interface::SpeedCapHeld>,
@@ -1431,6 +1452,17 @@ pub struct RobotInput {
     pub model_id: Option<String>,
     /// The robot's side of the handover. See ADR-088.
     pub handover: HandoverInput,
+}
+
+impl RobotInput {
+    /// The index of the last route node the robot says it holds a release up to,
+    /// whatever distance it holds past it; `None` when it does not say. See
+    /// ADR-103.
+    #[must_use]
+    pub fn released_until(&self) -> Option<usize> {
+        self.release
+            .and_then(|held| usize::try_from(held.until).ok())
+    }
 }
 
 /// A task the core decided to dispatch this tick, for the I/O layer to deliver.

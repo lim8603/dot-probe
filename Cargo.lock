@@ -2810,6 +2810,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "probe-auth"
+version = "0.1.0"
+dependencies = [
+ "jsonwebtoken",
+ "serde",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
 name = "probe-charger"
 version = "0.1.0"
 dependencies = [
@@ -3029,6 +3039,7 @@ dependencies = [
  "jsonwebtoken",
  "mcap",
  "probe-alarm",
+ "probe-auth",
  "probe-charger",
  "probe-clock",
  "probe-event",
@@ -3189,6 +3200,7 @@ dependencies = [
  "async-trait",
  "axum 0.8.8",
  "jsonwebtoken",
+ "probe-auth",
  "probe-clock",
  "probe-proto",
  "probe-tls",
@@ -3323,6 +3335,7 @@ dependencies = [
  "axum 0.8.8",
  "http-body-util",
  "jsonwebtoken",
+ "probe-auth",
  "probe-device-link-virtual",
  "probe-device-safety-scanner-virtual",
  "probe-fleet-interface",
@@ -3409,6 +3422,7 @@ dependencies = [
  "jsonwebtoken",
  "mdns-sd",
  "probe-agent-server",
+ "probe-auth",
  "probe-fleet-interface",
  "probe-motion",
  "probe-proto",

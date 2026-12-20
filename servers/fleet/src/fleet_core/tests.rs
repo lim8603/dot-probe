@@ -152,7 +152,7 @@ pub(super) fn input(robot_id: Uuid, x: f64, y: f64, available: bool) -> RobotInp
         reported_executing: None,
         route_next: None,
         drive: crate::drive_shadow::DriveNow::default(),
-        released_until: None,
+        release: None,
         speed_cap: None,
         theta: 0.0,
         run_state: RobotRunState::Idle,
@@ -324,6 +324,7 @@ pub(super) fn announcing_drive(robot: RobotInput, follows_curves: bool) -> Robot
         depart_mrad: 87,
         follows_curves,
         joins_links: false,
+        stops_on_links: false,
     });
     robot
 }
@@ -540,7 +541,7 @@ pub(super) fn charge_input(
         reported_executing: None,
         route_next: None,
         drive: crate::drive_shadow::DriveNow::default(),
-        released_until: None,
+        release: None,
         speed_cap: None,
         theta: 0.0,
         run_state: RobotRunState::Idle,
@@ -753,19 +754,22 @@ pub(super) fn crossing_with(
                 floor: 0,
                 doors: Vec::new(),
                 short_since: None,
+                route_hash: String::new(),
             },
         );
         inputs.push(RobotInput {
             reported_task: Some(task),
             reported_executing: Some(task),
             route_next: Some(1),
-            released_until: Some(until),
+            release: Some(ReleaseHeld::dispatched(
+                u32::try_from(until).unwrap_or(u32::MAX),
+            )),
             footprint,
             drive: DriveNow {
                 speed: if robot == b { 1.0 } else { 0.0 },
                 ..DriveNow::default()
             },
-            ..handed_over(input(robot, x, y, false), ROUTE_WINDOW_CONTRACT, &[])
+            ..handed_over(input(robot, x, y, false), CONTRACT_VERSION, &[])
         });
     }
     (core, [a, b], inputs)
@@ -1449,7 +1453,7 @@ pub(super) fn announcing(mut robot: RobotInput, boot: &str) -> RobotInput {
         robot_id: robot.robot_id,
         boot_id: boot.into(),
         software_version: "1".into(),
-        contract_version: 2,
+        contract_version: CONTRACT_VERSION,
         model: "m".into(),
         capabilities: Vec::new(),
         announced_at_ms: 0,
@@ -2097,7 +2101,7 @@ pub(super) fn door_core_sent_to_b(graph: RouteGraph) -> (FleetCore, RobotInput, 
     let mut robot = input(Uuid::new_v4(), 0.0, 0.0, true);
     robot.capabilities.add(capability::PIO_RF);
     let mut robot = announcing(robot, "b1");
-    robot.handover.announce.as_mut().unwrap().contract_version = DOORS_CONTRACT;
+    robot.handover.announce.as_mut().unwrap().contract_version = CONTRACT_VERSION;
     robot.handover.announce.as_mut().unwrap().capabilities = vec![capability::PIO_RF.into()];
     let tick = core.begin_tick(std::slice::from_ref(&robot));
     assert!(tick.dispatches.iter().any(|d| d.task_uuid == task));
@@ -2139,7 +2143,7 @@ pub(super) fn core_on_line(graph: &RouteGraph, zones: Vec<Zone>) -> FleetCore {
 /// `robot` at `x` on the line, driving `task` by releases toward the route
 /// node at `next`.
 pub(super) fn releasing(robot: Uuid, x: f64, next: usize, task: Uuid) -> RobotInput {
-    let mut robot = handed_over(input(robot, x, 0.0, false), ROUTE_WINDOW_CONTRACT, &[]);
+    let mut robot = handed_over(input(robot, x, 0.0, false), CONTRACT_VERSION, &[]);
     robot.route_next = Some(next);
     robot.reported_executing = Some(task);
     robot
@@ -2164,6 +2168,7 @@ pub(super) fn hold_release(
             floor: 0,
             doors: Vec::new(),
             short_since: None,
+            route_hash: String::new(),
         },
     );
 }

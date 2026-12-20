@@ -2,7 +2,7 @@ use super::super::tests::{
     facing_back, handed_over, input, nav_mission_to, rejoin_core, rejoins_to, tick,
 };
 use super::super::{
-    Interrupt, REJOIN_AFTER_AUTO_MS, REJOIN_CONTRACT, RobotInput, RobotRunState, Uuid,
+    CONTRACT_VERSION, Interrupt, REJOIN_AFTER_AUTO_MS, RobotInput, RobotRunState, Uuid,
 };
 
 /// A robot turned back to automatic is moved only once it has been on
@@ -11,7 +11,7 @@ use super::super::{
 fn a_rejoin_waits_for_the_key_to_have_been_on_automatic() {
     let mut core = rejoin_core(None);
     let robot = Uuid::new_v4();
-    let mut at = facing_back(robot, (9.4, 0.0), REJOIN_CONTRACT);
+    let mut at = facing_back(robot, (9.4, 0.0), CONTRACT_VERSION);
     // Each tick moves the clock on by one interval before it judges.
     let step = core.clock.tick_interval_ms();
     tick(&mut core, std::slice::from_ref(&at));
@@ -40,8 +40,8 @@ fn two_rejoins_onto_one_node_are_not_sent_in_one_tick() {
     let mut core = rejoin_core(None);
     let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
     let robots = [
-        facing_back(a, (9.4, 0.3), REJOIN_CONTRACT),
-        facing_back(b, (9.4, -0.3), REJOIN_CONTRACT),
+        facing_back(a, (9.4, 0.3), CONTRACT_VERSION),
+        facing_back(b, (9.4, -0.3), CONTRACT_VERSION),
     ];
     tick(&mut core, &robots);
     core.clock.advance(REJOIN_AFTER_AUTO_MS).unwrap();
@@ -58,8 +58,8 @@ fn work_onto_a_rejoin_node_and_the_rejoin_are_not_both_let_reach_it() {
     let mut core = rejoin_core(None);
     let (robot, other) = (Uuid::new_v4(), Uuid::new_v4());
     let robots = [
-        facing_back(robot, (9.4, 0.0), REJOIN_CONTRACT),
-        handed_over(input(other, 0.0, 0.0, true), REJOIN_CONTRACT, &[]),
+        facing_back(robot, (9.4, 0.0), CONTRACT_VERSION),
+        handed_over(input(other, 0.0, 0.0, true), CONTRACT_VERSION, &[]),
     ];
     tick(&mut core, &robots);
     core.clock.advance(REJOIN_AFTER_AUTO_MS).unwrap();
@@ -106,7 +106,7 @@ fn work_onto_a_rejoin_node_and_the_rejoin_are_not_both_let_reach_it() {
 fn a_taken_rejoin_dropped_on_manual_is_stopped() {
     let mut core = rejoin_core(None);
     let robot = Uuid::new_v4();
-    let mut at = facing_back(robot, (9.4, 0.0), REJOIN_CONTRACT);
+    let mut at = facing_back(robot, (9.4, 0.0), CONTRACT_VERSION);
     tick(&mut core, std::slice::from_ref(&at));
     core.clock.advance(REJOIN_AFTER_AUTO_MS).unwrap();
     let sent = tick(&mut core, std::slice::from_ref(&at));
@@ -134,7 +134,7 @@ fn a_taken_rejoin_dropped_on_manual_is_stopped() {
 fn a_rejoin_waits_afresh_after_the_robot_was_unheard() {
     let mut core = rejoin_core(None);
     let robot = Uuid::new_v4();
-    let on_a = facing_back(robot, (0.0, 0.0), REJOIN_CONTRACT);
+    let on_a = facing_back(robot, (0.0, 0.0), CONTRACT_VERSION);
     tick(&mut core, std::slice::from_ref(&on_a));
     core.clock.advance(REJOIN_AFTER_AUTO_MS).unwrap();
     let unheard = RobotInput {
@@ -143,7 +143,7 @@ fn a_rejoin_waits_afresh_after_the_robot_was_unheard() {
         ..on_a
     };
     tick(&mut core, &[unheard]);
-    let back = facing_back(robot, (9.4, 0.0), REJOIN_CONTRACT);
+    let back = facing_back(robot, (9.4, 0.0), CONTRACT_VERSION);
     let first = tick(&mut core, std::slice::from_ref(&back));
     assert_eq!(rejoins_to(&first, robot), 0, "{first:?}");
     core.clock.advance(REJOIN_AFTER_AUTO_MS).unwrap();

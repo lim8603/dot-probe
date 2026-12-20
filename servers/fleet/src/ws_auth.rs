@@ -22,9 +22,8 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode};
-use serde::Deserialize;
-use uuid::Uuid;
+use probe_auth::TokenVerifier;
+pub use probe_auth::{CLOCK_LEEWAY_S, Claims, TokenType};
 
 /// The subprotocol the server speaks. The client must offer it and the server
 /// echoes it back; a browser fails the connection if it offered subprotocols and
@@ -38,43 +37,6 @@ pub const BEARER_PREFIX: &str = "bearer.";
 /// In the private range (4000–4999) so it cannot collide with a protocol code;
 /// the client reads it as "refresh and reconnect", not "the server is down".
 pub const CLOSE_TOKEN_EXPIRED: u16 = 4401;
-
-/// Which kind of token a set of claims represents. Mirrors the Solution
-/// Server's `TokenType` — same wire spelling, so the two must move together.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TokenType {
-    /// Short-lived token authorizing API calls.
-    Access,
-    /// Long-lived token used only to mint fresh access tokens.
-    Refresh,
-    /// The token Solution issues for the servers beside it; the one this
-    /// server takes.
-    FleetAccess,
-}
-
-/// The subset of the Solution Server's JWT payload Fleet needs. Unknown claims
-/// are ignored, so the issuer can add fields without breaking this verifier.
-#[derive(Debug, Deserialize)]
-pub struct WsClaims {
-    /// User id.
-    pub sub: Uuid,
-    /// The caller's role (a `ROLE_LADDER` rung), checked by the write gates.
-    pub role: String,
-    /// Which kind of token; only [`TokenType::FleetAccess`] gets through.
-    pub token_type: TokenType,
-    /// Expiry (Unix seconds).
-    pub exp: i64,
-    /// Issued at (Unix seconds), by the issuer's clock.
-    #[serde(default)]
-    pub iat: i64,
-}
-
-/// How far the issuer's clock (Solution) and this host's may differ before a
-/// token reads as expired or not yet issued. Stated here rather than left to
-/// the library default: two hosts' clocks are compared, and the gap is theirs
-/// to keep inside it (time synchronisation, TASK-194).
-pub const CLOCK_LEEWAY_S: u64 = 60;
 
 /// How far ahead of this host's clock the issuer's clock reads, when more than
 /// the leeway: a token issued in this host's future.
@@ -170,8 +132,7 @@ pub fn role_at_least_administrator(role: &str) -> bool {
 
 /// Verifier for `/ws` handshakes, built once from the shared HMAC secret.
 pub struct WsAuth {
-    key: DecodingKey,
-    validation: Validation,
+    verifier: TokenVerifier,
 }
 
 impl std::fmt::Debug for WsAuth {
@@ -185,11 +146,8 @@ impl WsAuth {
     /// Build a verifier for tokens signed with `secret` (HS256, `exp` required).
     #[must_use]
     pub fn from_secret(secret: &[u8]) -> Self {
-        let mut validation = Validation::new(Algorithm::HS256);
-        validation.leeway = CLOCK_LEEWAY_S;
         Self {
-            key: DecodingKey::from_secret(secret),
-            validation,
+            verifier: TokenVerifier::from_secret(secret),
         }
     }
 
@@ -199,7 +157,7 @@ impl WsAuth {
     ///
     /// [`WsAuthError`] when no credential is offered, the token fails
     /// signature/expiry validation, or it is not an access token.
-    pub fn authenticate(&self, protocols: Option<&str>) -> Result<WsClaims, WsAuthError> {
+    pub fn authenticate(&self, protocols: Option<&str>) -> Result<Claims, WsAuthError> {
         let token = bearer_token(protocols.unwrap_or_default()).ok_or(WsAuthError::MissingToken)?;
         self.verify(token)
     }
@@ -214,10 +172,7 @@ impl WsAuth {
     /// [`WsAuthError`] when the header is absent or not a bearer credential,
     /// the token fails signature/expiry validation, or it is not an access
     /// token.
-    pub fn authenticate_bearer(
-        &self,
-        authorization: Option<&str>,
-    ) -> Result<WsClaims, WsAuthError> {
+    pub fn authenticate_bearer(&self, authorization: Option<&str>) -> Result<Claims, WsAuthError> {
         let token = authorization
             .and_then(|h| h.strip_prefix("Bearer "))
             .map(str::trim)
@@ -230,10 +185,10 @@ impl WsAuth {
     /// this host's future, or refused as expired, is logged with the clock
     /// reading that decided it: when two hosts' clocks drift apart, every token
     /// fails at once and nothing else says why.
-    fn verify(&self, token: &str) -> Result<WsClaims, WsAuthError> {
+    fn verify(&self, token: &str) -> Result<Claims, WsAuthError> {
         let now = now_s();
-        let data = match decode::<WsClaims>(token, &self.key, &self.validation) {
-            Ok(data) => data,
+        let claims = match self.verifier.decode(token) {
+            Ok(claims) => claims,
             Err(e) => {
                 if matches!(e.kind(), jsonwebtoken::errors::ErrorKind::ExpiredSignature) {
                     self.explain_expiry(token, now);
@@ -241,7 +196,7 @@ impl WsAuth {
                 return Err(WsAuthError::InvalidToken);
             }
         };
-        if let Some(ahead) = issuer_clock_ahead_s(data.claims.iat, now) {
+        if let Some(ahead) = issuer_clock_ahead_s(claims.iat, now) {
             warn_about_clocks(
                 now,
                 format_args!(
@@ -250,22 +205,19 @@ impl WsAuth {
                 ),
             );
         }
-        if data.claims.token_type != TokenType::FleetAccess {
+        if claims.token_type != TokenType::FleetAccess {
             return Err(WsAuthError::WrongTokenType);
         }
-        Ok(data.claims)
+        Ok(claims)
     }
 }
 
 impl WsAuth {
     /// Log how old an expired token was by this host's clock.
     fn explain_expiry(&self, token: &str, now: i64) {
-        let mut lenient = self.validation.clone();
-        lenient.validate_exp = false;
-        let Ok(data) = decode::<WsClaims>(token, &self.key, &lenient) else {
+        let Ok(Claims { iat, exp, .. }) = self.verifier.decode_ignoring_expiry(token) else {
             return;
         };
-        let WsClaims { iat, exp, .. } = data.claims;
         warn_about_clocks(
             now,
             format_args!(

@@ -1878,6 +1878,8 @@ impl DockingModel {
             follows_curves: self.tuning.curve_lateral_accel.is_some(),
             // Every model drives a route on from the link it stands on.
             joins_links: true,
+            // It stands on nodes: a release that ends between two is refused.
+            stops_on_links: false,
         })
     }
 

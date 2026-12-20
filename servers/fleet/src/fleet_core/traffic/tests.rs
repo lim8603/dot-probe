@@ -14,10 +14,11 @@ use super::super::{
     RobotFaultState, RobotRunState, SWITCHED_OFF_PASSED_CODE, WireAlarmGrade, WireAlarmRecovery,
 };
 use super::super::{
-    Arc, BTreeSet, DOORS_CONTRACT, FleetCore, HOLD_RESEND_EVERY_MS, HashMap, Interrupt,
-    InterruptIntent, NodeHolds, NodeWait, Overrides, ParkMove, Phase, ROUTE_WINDOW_CONTRACT,
-    RobotInput, RouteGraph, RouteRelease, TickDecision, TickTimes, Uuid, WaitKind, ZoneTaxonomy,
+    Arc, BTreeSet, CONTRACT_VERSION, FleetCore, HOLD_RESEND_EVERY_MS, HashMap, Interrupt,
+    InterruptIntent, NodeHolds, NodeWait, Overrides, ParkMove, Phase, RobotInput, RouteGraph,
+    RouteRelease, TickDecision, TickTimes, Uuid, WaitKind, ZoneTaxonomy,
 };
+use probe_fleet_interface::ReleaseHeld;
 use probe_fleet_interface::RobotTaskEvent;
 use probe_fleet_interface::capability;
 use probe_host_interface::HostRejectionReason;
@@ -142,14 +143,15 @@ fn unheard_way_scene() -> (FleetCore, Uuid, RobotInput) {
             floor: 0,
             doors: Vec::new(),
             short_since: None,
+            route_hash: String::new(),
         },
     );
     let at = RobotInput {
         reported_task: Some(task),
         reported_executing: Some(task),
         route_next: Some(1),
-        released_until: Some(4),
-        ..handed_over(input(robot, 2.0, 0.0, false), ROUTE_WINDOW_CONTRACT, &[])
+        release: Some(ReleaseHeld::dispatched(4)),
+        ..handed_over(input(robot, 2.0, 0.0, false), CONTRACT_VERSION, &[])
     };
     (core, robot, at)
 }
@@ -213,7 +215,7 @@ fn a_robot_not_heard_from_keeps_the_way_it_was_let_drive_when_its_task_ends() {
     at.reported_task = None;
     at.reported_executing = None;
     at.route_next = None;
-    at.released_until = None;
+    at.release = None;
     at.position = (8.0, 0.0);
     core.keep_unheard_ways(std::slice::from_ref(&at));
     assert!(!holds_n4(&mut core, &at), "heard, off the task");
@@ -313,6 +315,7 @@ fn a_robot_called_back_stops_at_the_end_of_its_release() {
             floor: 0,
             doors: Vec::new(),
             short_since: None,
+            route_hash: String::new(),
         },
     );
     // Driving `wait` towards route node `next`, holding up to `held`.
@@ -320,8 +323,8 @@ fn a_robot_called_back_stops_at_the_end_of_its_release() {
         reported_task: Some(wait),
         reported_executing: Some(wait),
         route_next: Some(next),
-        released_until: Some(held),
-        ..handed_over(input(robot, x, 0.0, false), ROUTE_WINDOW_CONTRACT, &[])
+        release: Some(ReleaseHeld::dispatched(u32::try_from(held).unwrap())),
+        ..handed_over(input(robot, x, 0.0, false), CONTRACT_VERSION, &[])
     };
     let (mission, _) = nav_mission_to("N6");
     core.submit_mission(mission).unwrap();
@@ -436,9 +439,9 @@ fn a_restart_takes_back_the_route_the_robot_drives() {
     let (mut core, task, route) = restarted_while_driving(robot);
     assert_eq!(route, ["A", "M"]);
     assert_eq!(core.find_task_mut(task).unwrap().route(), route.as_slice());
-    let mut on_the_way = handed_over(driving(robot, 5.0, task), ROUTE_WINDOW_CONTRACT, &[]);
+    let mut on_the_way = handed_over(driving(robot, 5.0, task), CONTRACT_VERSION, &[]);
     on_the_way.route_next = Some(1);
-    on_the_way.released_until = Some(1);
+    on_the_way.release = Some(ReleaseHeld::dispatched(1));
     on_the_way.reported_executing = Some(task);
     let decision = core.begin_tick(std::slice::from_ref(&on_the_way));
     assert_eq!(core.route_of(robot), Some(route.as_slice()));
@@ -458,9 +461,9 @@ fn a_drive_restored_with_no_route_recorded_goes_out_again() {
     let robot = Uuid::new_v4();
     let (mut core, task, _) = restarted_while_driving(robot);
     core.find_task_mut(task).unwrap().record_route(Vec::new());
-    let mut driving_on = handed_over(driving(robot, 5.0, task), ROUTE_WINDOW_CONTRACT, &[]);
+    let mut driving_on = handed_over(driving(robot, 5.0, task), CONTRACT_VERSION, &[]);
     driving_on.route_next = Some(1);
-    driving_on.released_until = Some(1);
+    driving_on.release = Some(ReleaseHeld::dispatched(1));
     driving_on.reported_executing = Some(task);
     driving_on.drive.speed = 1.0;
     let moving = core.begin_tick(std::slice::from_ref(&driving_on));
@@ -498,7 +501,7 @@ fn a_drive_restored_with_no_route_recorded_goes_out_again() {
         reported_task: None,
         reported_executing: None,
         route_next: None,
-        released_until: None,
+        release: None,
         ..on_the_way.clone()
     };
     core.begin_tick(&[answered]);
@@ -512,7 +515,7 @@ fn a_drive_restored_with_no_route_recorded_goes_out_again() {
         reported_task: None,
         reported_executing: None,
         route_next: None,
-        released_until: None,
+        release: None,
         ..idle
     }]);
     let dispatch = resent
@@ -532,9 +535,9 @@ fn a_drive_restored_with_no_route_recorded_that_does_not_settle_stands_the_stall
     let (mut core, task, _) = restarted_while_driving(robot);
     core.find_task_mut(task).unwrap().record_route(Vec::new());
     core.set_drive_stall_timeout_ms(1_000);
-    let mut on_the_way = handed_over(driving(robot, 5.0, task), ROUTE_WINDOW_CONTRACT, &[]);
+    let mut on_the_way = handed_over(driving(robot, 5.0, task), CONTRACT_VERSION, &[]);
     on_the_way.route_next = Some(1);
-    on_the_way.released_until = Some(2);
+    on_the_way.release = Some(ReleaseHeld::dispatched(2));
     on_the_way.reported_executing = Some(task);
     on_the_way.drive.speed = 1.0;
     for _ in 0..10 {
@@ -560,10 +563,10 @@ fn the_handover_of_a_restored_drive_with_no_route_says_it_is_paused() {
     let robot = Uuid::new_v4();
     let (mut core, task, _) = restarted_while_driving(robot);
     core.find_task_mut(task).unwrap().record_route(Vec::new());
-    let mut fresh = handed_over(driving(robot, 5.0, task), ROUTE_WINDOW_CONTRACT, &[]);
+    let mut fresh = handed_over(driving(robot, 5.0, task), CONTRACT_VERSION, &[]);
     fresh.handover.report.handover_boot_id = None;
     fresh.route_next = Some(1);
-    fresh.released_until = Some(2);
+    fresh.release = Some(ReleaseHeld::dispatched(2));
     fresh.reported_executing = Some(task);
     fresh.drive.speed = 1.0;
     let first = core.begin_tick(std::slice::from_ref(&fresh));
@@ -585,10 +588,10 @@ fn a_restored_drive_with_no_route_turning_on_a_node_is_let_finish_the_turn() {
     let robot = Uuid::new_v4();
     let (mut core, task, _) = restarted_while_driving(robot);
     core.find_task_mut(task).unwrap().record_route(Vec::new());
-    let mut turning = handed_over(driving(robot, 0.0, task), ROUTE_WINDOW_CONTRACT, &[]);
+    let mut turning = handed_over(driving(robot, 0.0, task), CONTRACT_VERSION, &[]);
     turning.theta = std::f64::consts::FRAC_PI_4;
     turning.route_next = Some(1);
-    turning.released_until = Some(2);
+    turning.release = Some(ReleaseHeld::dispatched(2));
     turning.reported_executing = Some(task);
     let tick = core.begin_tick(std::slice::from_ref(&turning));
     core.finish_tick();
@@ -608,9 +611,9 @@ fn a_drive_restored_with_no_route_recorded_holds_what_its_release_may_reach() {
     let robot = Uuid::new_v4();
     let (mut core, task, _) = restarted_while_driving(robot);
     core.find_task_mut(task).unwrap().record_route(Vec::new());
-    let mut on_the_way = handed_over(driving(robot, 5.0, task), ROUTE_WINDOW_CONTRACT, &[]);
+    let mut on_the_way = handed_over(driving(robot, 5.0, task), CONTRACT_VERSION, &[]);
     on_the_way.route_next = Some(1);
-    on_the_way.released_until = Some(2);
+    on_the_way.release = Some(ReleaseHeld::dispatched(2));
     on_the_way.reported_executing = Some(task);
     on_the_way.drive.speed = 1.0;
     core.begin_tick(std::slice::from_ref(&on_the_way));
@@ -633,7 +636,7 @@ fn a_route_planned_anew_on_restore_does_not_take_the_robots_old_index() {
     let robot = Uuid::new_v4();
     let (mut core, task, _) = restarted_while_driving(robot);
     core.find_task_mut(task).unwrap().record_route(Vec::new());
-    let mut on_the_way = handed_over(driving(robot, 5.0, task), ROUTE_WINDOW_CONTRACT - 1, &[]);
+    let mut on_the_way = handed_over(driving(robot, 5.0, task), CONTRACT_VERSION - 1, &[]);
     on_the_way.route_next = Some(1);
     on_the_way.reported_executing = Some(task);
     core.begin_tick(std::slice::from_ref(&on_the_way));
@@ -653,7 +656,7 @@ fn a_route_planned_anew_on_restore_does_not_take_the_robots_old_index() {
 fn a_robot_not_let_onto_a_switched_off_link_is_turned_where_its_release_ends() {
     let mut core = detour_core();
     let robot = Uuid::new_v4();
-    let start = handed_over(input(robot, 0.0, 0.0, true), ROUTE_WINDOW_CONTRACT, &[]);
+    let start = handed_over(input(robot, 0.0, 0.0, true), CONTRACT_VERSION, &[]);
     let task = driving_to_c(&mut core, robot, &start);
     core.releases.get_mut(&robot).expect("released").until = 1;
     core.set_overrides(Overrides::from_wire([("link", "BC", false)]));
@@ -661,7 +664,7 @@ fn a_robot_not_let_onto_a_switched_off_link_is_turned_where_its_release_ends() {
     let at = |x: f64, next: usize| RobotInput {
         route_next: Some(next),
         reported_executing: Some(task),
-        ..handed_over(input(robot, x, 0.0, false), ROUTE_WINDOW_CONTRACT, &[])
+        ..handed_over(input(robot, x, 0.0, false), CONTRACT_VERSION, &[])
     };
     let decision = core.begin_tick(&[at(0.0, 1)]);
     assert!(!cancels(&decision, robot), "{:?}", decision.interrupts);
@@ -832,7 +835,7 @@ fn a_release_the_robot_did_not_get_is_sent_again() {
     hold_release(&mut core, robot, task, line_route(10), 7);
     core.releases.get_mut(&robot).expect("held").revision = 2;
     let mut short = releasing(robot, 0.5, 1, task);
-    short.released_until = Some(3);
+    short.release = Some(ReleaseHeld::dispatched(3));
 
     assert!(
         core.resend_releases(std::slice::from_ref(&short), &[])
@@ -856,14 +859,65 @@ fn a_release_the_robot_did_not_get_is_sent_again() {
     );
 
     let mut holding = short;
-    holding.released_until = Some(7);
+    holding.release = Some(ReleaseHeld::dispatched(7));
     core.clock.advance(HOLD_RESEND_EVERY_MS).unwrap();
     assert!(core.resend_releases(&[holding], &[]).is_empty());
 }
 
+/// A robot is held to have the release by how far it reaches, whatever number it
+/// echoes: one that echoes a higher number for less is sent the latest again,
+/// one that echoes an older number for all of it is not, and what is sent again
+/// names the route.
+#[test]
+fn a_release_is_held_by_its_reach_and_not_by_its_number() {
+    let graph = line_graph(10, None);
+    let mut core = core_on_line(&graph, Vec::new());
+    let (robot, task) = (Uuid::new_v4(), Uuid::new_v4());
+    hold_release(&mut core, robot, task, line_route(10), 7);
+    let sent = core.releases.get_mut(&robot).expect("held");
+    sent.revision = 2;
+    sent.route_hash = "4277c6d141ae8379".to_owned();
+    let echoing = |revision, until| {
+        let mut input = releasing(robot, 0.5, 1, task);
+        input.release = Some(ReleaseHeld {
+            revision,
+            until,
+            beyond_mm: 0,
+        });
+        input
+    };
+
+    let short = echoing(9, 3);
+    assert!(
+        core.resend_releases(std::slice::from_ref(&short), &[])
+            .is_empty()
+    );
+    core.clock.advance(HOLD_RESEND_EVERY_MS).unwrap();
+    let again = core.resend_releases(std::slice::from_ref(&short), &[]);
+    assert_eq!(
+        released(&again, robot),
+        [(2, 7)],
+        "a higher number held less"
+    );
+    assert!(
+        again.iter().all(|sent| matches!(
+            &sent.interrupt,
+            Interrupt::Release { released_beyond_mm: 0, route_hash, .. }
+                if route_hash == "4277c6d141ae8379"
+        )),
+        "{again:?}"
+    );
+
+    core.clock.advance(HOLD_RESEND_EVERY_MS).unwrap();
+    assert!(
+        core.resend_releases(&[echoing(0, 7)], &[]).is_empty(),
+        "an older number held all of it"
+    );
+}
+
 /// A drive to a robot that drives by releases goes out released only short
-/// of the first zone ahead, traffic not having judged it yet; to an older
-/// robot it goes out whole.
+/// of the first zone ahead, traffic not having judged it yet; a robot of
+/// another contract is given none.
 #[test]
 fn a_drive_goes_out_released_short_of_the_first_zone() {
     let dispatch_to = |contract: u32| {
@@ -882,16 +936,33 @@ fn a_drive_goes_out_released_short_of_the_first_zone() {
         robot.handover.announce.as_mut().unwrap().contract_version = contract;
         robot.handover.announce.as_mut().unwrap().capabilities = vec![capability::PIO_RF.into()];
         let tick = core.begin_tick(&[robot]);
+        let held_name = core.releases.values().next().map(|r| r.route_hash.clone());
         tick.dispatches
             .into_iter()
             .find(|d| d.task_uuid == task)
-            .expect("the drive goes out")
-            .spec
+            .map(|d| (d.spec, held_name))
     };
-    let spec = dispatch_to(ROUTE_WINDOW_CONTRACT);
+    let (spec, held_name) = dispatch_to(CONTRACT_VERSION).expect("the drive goes out");
     assert_eq!(spec.route, vec!["A", "D1", "D2", "B"]);
     assert_eq!(spec.released_until, Some(0), "short of the door's zone");
-    assert_eq!(dispatch_to(DOORS_CONTRACT).released_until, None, "whole");
+    assert_eq!(spec.released_beyond_mm, 0);
+    // Every release of the route names it as the dispatch's own bytes do.
+    let name = probe_fleet_interface::route_hash(
+        spec.layout.as_ref(),
+        spec.starts_on_link,
+        spec.rejoin,
+        &spec.route,
+    );
+    assert_eq!(name.len(), 16);
+    assert_eq!(
+        held_name,
+        Some(name),
+        "the release names the dispatched route"
+    );
+    assert!(
+        dispatch_to(CONTRACT_VERSION - 1).is_none(),
+        "a robot of another contract is given no work"
+    );
 }
 
 /// Outside any zone a release still stops at the node short of the nodes
@@ -1032,7 +1103,7 @@ fn a_robot_held_short_of_a_node_is_not_let_stand_beside_it() {
         .to_vec();
     let out: Vec<String> = ["N49", "N50", "N40"].map(str::to_owned).to_vec();
     let at = |robot, (x, y): (f64, f64), next, task| {
-        let mut input = handed_over(input(robot, x, y, false), ROUTE_WINDOW_CONTRACT, &[]);
+        let mut input = handed_over(input(robot, x, y, false), CONTRACT_VERSION, &[]);
         input.route_next = Some(next);
         input.reported_executing = Some(task);
         input
@@ -1090,7 +1161,7 @@ fn a_robot_held_short_of_a_node_is_not_let_stand_beside_it() {
         let (mission, task) = nav_mission_to("N59");
         core.submit_mission(mission).unwrap();
         let mut b_at = announcing(input(b, 8.0, 4.0, true), "b1");
-        b_at.handover.announce.as_mut().unwrap().contract_version = ROUTE_WINDOW_CONTRACT;
+        b_at.handover.announce.as_mut().unwrap().contract_version = CONTRACT_VERSION;
         let inputs = [sized(b_at), sized(input(a, 3.0, 0.0, false))];
         let spec = core
             .begin_tick(&inputs)
@@ -1413,7 +1484,7 @@ fn a_lane_is_driven_one_way_at_a_time() {
         (0..13).map(|i| format!("N{i}")).collect(),
         0,
     );
-    let mut b_at = handed_over(input(b, 12.0, -1.0, false), ROUTE_WINDOW_CONTRACT, &[]);
+    let mut b_at = handed_over(input(b, 12.0, -1.0, false), CONTRACT_VERSION, &[]);
     b_at.route_next = Some(1);
     b_at.reported_executing = Some(b_task);
 
@@ -1439,7 +1510,7 @@ fn a_lane_is_driven_one_way_at_a_time() {
 fn a_robot_braking_to_where_its_release_ends_is_not_noted_passing_a_switched_off_link() {
     let mut core = detour_core();
     let robot = Uuid::new_v4();
-    let start = handed_over(input(robot, 0.0, 0.0, true), ROUTE_WINDOW_CONTRACT, &[]);
+    let start = handed_over(input(robot, 0.0, 0.0, true), CONTRACT_VERSION, &[]);
     let task = driving_to_c(&mut core, robot, &start);
     core.releases.get_mut(&robot).expect("released").until = 2;
     core.set_overrides(Overrides::from_wire([("link", "BC", false)]));
@@ -1454,7 +1525,7 @@ fn a_robot_braking_to_where_its_release_ends_is_not_noted_passing_a_switched_off
             decel: Some(0.5),
             ..crate::drive_shadow::DriveNow::default()
         },
-        ..handed_over(input(robot, 19.5, 0.0, false), ROUTE_WINDOW_CONTRACT, &[])
+        ..handed_over(input(robot, 19.5, 0.0, false), CONTRACT_VERSION, &[])
     };
     let decision = core.begin_tick(std::slice::from_ref(&braking));
     assert!(!cancels(&decision, robot), "{:?}", decision.interrupts);
@@ -1470,7 +1541,7 @@ fn a_robot_braking_to_where_its_release_ends_is_not_noted_passing_a_switched_off
     let standing = RobotInput {
         route_next: Some(3),
         reported_executing: Some(task),
-        ..handed_over(input(robot, 20.0, 0.0, false), ROUTE_WINDOW_CONTRACT, &[])
+        ..handed_over(input(robot, 20.0, 0.0, false), CONTRACT_VERSION, &[])
     };
     let decision = core.begin_tick(std::slice::from_ref(&standing));
     assert!(cancels(&decision, robot), "{:?}", decision.interrupts);
@@ -1686,7 +1757,7 @@ fn a_door_left_open_stands_against_the_door_until_a_robot_closes_it() {
         let mut robot = input(robot_id, x, 0.0, true);
         robot.capabilities.add(capability::PIO_RF);
         let mut robot = announcing(robot, "b1");
-        robot.handover.announce.as_mut().unwrap().contract_version = DOORS_CONTRACT;
+        robot.handover.announce.as_mut().unwrap().contract_version = CONTRACT_VERSION;
         robot.handover.announce.as_mut().unwrap().capabilities = vec![capability::PIO_RF.into()];
         robot
     };

@@ -8,7 +8,7 @@
 //! own limits, and its release still ends where it stands. A cap that is wrong
 //! or lost leaves the robot no faster than it drives with none. See ADR-103.
 
-use probe_fleet_interface::{SPEED_CAP_CONTRACT, SpeedCapHeld};
+use probe_fleet_interface::SpeedCapHeld;
 
 use super::congestion::STANDING_MPS;
 use super::{
@@ -78,18 +78,6 @@ enum Unheeding {
 pub(super) struct Unheeded {
     announcement: u64,
     how: Unheeding,
-}
-
-/// Whether `input`'s robot takes a speed cap: it drives by releases and speaks
-/// [`SPEED_CAP_CONTRACT`]. Any other robot is sent none: an older one refuses
-/// the kind, and one that has not announced itself is taken not to.
-pub(super) fn takes_speed_cap(input: &RobotInput) -> bool {
-    drives_by_release(input)
-        && input
-            .handover
-            .announce
-            .as_ref()
-            .is_some_and(|announce| announce.contract_version >= SPEED_CAP_CONTRACT)
 }
 
 /// The cap the fleet holds a robot to for one try of its task, numbered apart
@@ -405,7 +393,7 @@ impl FleetCore {
         let mut out = Vec::new();
         for input in inputs {
             let robot = input.robot_id;
-            if input.silent || !takes_speed_cap(input) {
+            if input.silent || !drives_by_release(input) {
                 if let Some(cap) = self.speed_caps.get_mut(&robot) {
                     cap.unheard();
                 }

@@ -63,8 +63,8 @@ use probe_fleet_interface::equipment::{
     DoorFailure, DoorLeftOpen, DoorPass, EquipmentStep, HandshakeFailure, TransferDirection,
 };
 use probe_fleet_interface::handover::{
-    AnnouncedLimits, BundleNotice, DeviationLimits, ReclaimAction, RobotAnnounce, RobotSettings,
-    SPEED_CAP_CONTRACT, SyncOrder, SyncScope,
+    AnnouncedLimits, BundleNotice, CONTRACT_VERSION, DeviationLimits, ReclaimAction, RobotAnnounce,
+    RobotSettings, SyncOrder, SyncScope,
 };
 use probe_fleet_interface::types::capability;
 use probe_fleet_interface::{
@@ -417,6 +417,10 @@ fn released_count(route_of: &[u32], until: u32) -> usize {
     route_of.iter().take_while(|&&node| node <= until).count()
 }
 
+/// Why the robot takes no release that ends between two nodes: it stands on
+/// nodes and does not announce a stop on a link.
+const BEYOND_REFUSED: &str = "released_beyond_mm: this robot stops on nodes, not between them";
+
 /// Why the robot takes no release up to the route index `until` on a route of
 /// `nodes` nodes whose doors span the route indices `spans` (node before, node
 /// past): one past the route's end, or one that ends inside a door's pass, where
@@ -441,6 +445,9 @@ fn check_dispatch_release(
     msg: &pb::DispatchRequest,
     doors: &[(DoorPass, usize, usize)],
 ) -> Result<(), String> {
+    if msg.released_beyond_mm > 0 {
+        return Err(BEYOND_REFUSED.to_owned());
+    }
     let Some(until) = msg.released_until else {
         return Ok(());
     };
@@ -659,7 +666,7 @@ impl Link {
             robot_id: self.identity.robot_id,
             boot_id: self.boot.id.to_string(),
             software_version: env!("CARGO_PKG_VERSION").to_owned(),
-            contract_version: SPEED_CAP_CONTRACT,
+            contract_version: CONTRACT_VERSION,
             model: self.identity.model.clone(),
             capabilities: self.identity.capabilities.clone(),
             announced_at_ms: wall_ms,
@@ -678,10 +685,15 @@ impl Link {
     pub fn state(&self, seen: &Observed<'_>, wall_ms: i64) -> pb::RobotState {
         pb::RobotState {
             doors_left_open: doors_left_open_to_pb(&self.left_open),
-            released_until: self
+            // The robot stops on nodes only, so it holds no distance past one.
+            release: self
                 .released
                 .filter(|_| self.progress.as_ref().is_some_and(|p| self.on(p.run)))
-                .map(|released| released.until),
+                .map(|released| pb::ReleaseHeld {
+                    revision: released.revision,
+                    until: released.until,
+                    beyond_mm: 0,
+                }),
             robot_id: self.identity.robot_id.to_string(),
             x: seen.pose.x,
             y: seen.pose.y,
@@ -737,6 +749,12 @@ impl Link {
                     revision: held.revision,
                     speed_mmps: held.speed_mmps,
                 }),
+            // Not said yet: the route's nodes, the link offset and the map are
+            // kept by their own tasks (ADR-113: TASK-261, TASK-134, TASK-144).
+            route_offset_mm: None,
+            held_route: None,
+            map_id: None,
+            z: None,
         }
     }
 
@@ -1530,6 +1548,11 @@ impl Link {
             Ok(pb::InterruptKind::Resume) => orders.robot.push(RobotOrder::Hold(false)),
             Ok(pb::InterruptKind::Release) => return self.take_release(req),
             Ok(pb::InterruptKind::SpeedCap) => return self.take_speed_cap(req),
+            // The robot keeps no route's nodes yet, and says none in its state, so
+            // the fleet is not to ask (ADR-113, TASK-261).
+            Ok(pb::InterruptKind::SayRoute) => {
+                return Err("say_route: this robot keeps no route to say".to_owned());
+            }
             Ok(pb::InterruptKind::Unspecified) | Err(_) => {
                 return Err("unknown interrupt kind".to_owned());
             }
@@ -1574,13 +1597,15 @@ impl Link {
     /// Takes the fleet's release of more of the route, a RELEASE interrupt: the
     /// robot drives the piece it is on further, and later pieces start released as
     /// far. A release for another task or another try of this one is refused, so
-    /// a late one of an earlier try lets no new one on. One no further than the
-    /// robot holds is dropped without a word: MQTT may repeat a release, and the
-    /// fleet sends the latest again while the state frame says less. See ADR-103.
+    /// a late one of an earlier try lets no new one on. One that reaches no
+    /// further than the robot holds, by its node and then its distance, is dropped
+    /// without a word, whatever its number: MQTT may repeat a release, and the
+    /// fleet sends the latest again while the state frame says less. See ADR-103
+    /// and ADR-113.
     ///
     /// # Errors
-    /// The release is for a task or try the robot is not on, goes past the route's
-    /// end, or ends inside a door's pass.
+    /// The release is for a task or try the robot is not on, ends between two
+    /// nodes, goes past the route's end, or ends inside a door's pass.
     fn take_release(&mut self, req: &pb::InterruptRequest) -> Result<Orders, String> {
         let mut orders = Orders::default();
         if req.task_id.is_empty()
@@ -1589,11 +1614,18 @@ impl Link {
         {
             return Err("release: not for the task and try the robot is on".to_owned());
         }
+        // The robot stops on nodes: it does not announce a stop between them, so
+        // the fleet is not to ask for one.
+        if req.released_beyond_mm > 0 {
+            return Err(BEYOND_REFUSED.to_owned());
+        }
         // A route dispatched whole has nothing left to release.
         let Some(held) = self.released else {
             return Ok(orders);
         };
-        if req.released_until <= held.until || req.revision <= held.revision {
+        // By how far it reaches alone, never by its number: a fleet that numbers on
+        // from a stale reading must not have a release that goes farther dropped.
+        if (req.released_until, req.released_beyond_mm) <= (held.until, 0) {
             return Ok(orders);
         }
         let nodes = self.progress.as_ref().map_or(0, |p| p.nodes as usize);

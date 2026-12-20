@@ -89,6 +89,7 @@ rand = { workspace = true }
 sha2 = { workspace = true }
 hex = { workspace = true }
 jsonwebtoken = { workspace = true }
+probe-auth = { path = "../../core/probe-auth" }
 bcrypt = { workspace = true }
 ipnet = { workspace = true }
 utoipa = { workspace = true }

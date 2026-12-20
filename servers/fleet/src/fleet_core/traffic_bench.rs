@@ -171,6 +171,7 @@ impl Bot {
                 floor: 0,
                 doors: Vec::new(),
                 short_since: None,
+                route_hash: String::new(),
             },
         );
         self.drive = Some(Drive {
@@ -261,10 +262,12 @@ impl Bot {
         let mut robot = match &self.drive {
             None => input(self.id, x, y, true),
             Some(drive) => {
-                let mut robot = handed_over(input(self.id, x, y, false), self.contract(), &[]);
+                let mut robot = handed_over(input(self.id, x, y, false), CONTRACT_VERSION, &[]);
                 robot.route_next = Some(drive.at + 1);
                 robot.reported_executing = Some(drive.task);
-                robot.released_until = Some(drive.released);
+                robot.release = Some(ReleaseHeld::dispatched(
+                    u32::try_from(drive.released).unwrap_or(u32::MAX),
+                ));
                 robot
             }
         };
@@ -278,15 +281,6 @@ impl Bot {
             }
         }
         robot
-    }
-
-    /// The contract it speaks: one that takes a speed cap where it rolls.
-    const fn contract(&self) -> u32 {
-        if self.rolling.is_some() {
-            probe_fleet_interface::SPEED_CAP_CONTRACT
-        } else {
-            ROUTE_WINDOW_CONTRACT
-        }
     }
 
     /// Whether it drives on this tick, unpaused: on a link, or at a node with
@@ -327,7 +321,7 @@ impl Bot {
     fn report_whole(&mut self, places: &HashMap<String, (f64, f64)>) -> RobotInput {
         let mut robot = self.report(places);
         if self.drive.is_none() {
-            robot = handed_over(robot, self.contract(), &[]);
+            robot = handed_over(robot, CONTRACT_VERSION, &[]);
         }
         robot.reported_task = self.drive.as_ref().map(|drive| drive.task);
         robot.run_state = if self.drive.is_some() {
@@ -774,6 +768,7 @@ impl Scene {
                     floor: 0,
                     doors: Vec::new(),
                     short_since: None,
+                    route_hash: String::new(),
                 },
             );
             bot.drive = Some(Drive {
@@ -1794,18 +1789,21 @@ fn a_wait_node_driven_past_is_no_robot_s_way_ahead() {
                     floor: 0,
                     doors: Vec::new(),
                     short_since: None,
+                    route_hash: String::new(),
                 },
             );
             let mut report = handed_over(
                 input(*robot, place.0, place.1, false),
-                ROUTE_WINDOW_CONTRACT,
+                CONTRACT_VERSION,
                 &[],
             );
             if says || *robot != b {
                 report.route_next = Some(*until + 1);
                 report.reported_executing = Some(task);
             }
-            report.released_until = Some(*until);
+            report.release = Some(ReleaseHeld::dispatched(
+                u32::try_from(*until).unwrap_or(u32::MAX),
+            ));
             inputs.push(report);
         }
         for (waiting, node, holder) in [(a, "B0", b), (b, "C0", c), (c, "A0", a)] {
@@ -2188,6 +2186,7 @@ fn aside_through_the_waiter() {
                 floor: 0,
                 doors: Vec::new(),
                 short_since: None,
+                route_hash: String::new(),
             },
         );
         core.node_waits.insert(
@@ -2200,13 +2199,13 @@ fn aside_through_the_waiter() {
         );
         let mut waiting = handed_over(
             input(held, on_the_way.0, on_the_way.1, false),
-            ROUTE_WINDOW_CONTRACT,
+            CONTRACT_VERSION,
             &[],
         );
         waiting.route_next = Some(1);
         let inputs = [
             waiting,
-            handed_over(input(idle, STEP, 0.0, true), ROUTE_WINDOW_CONTRACT, &[]),
+            handed_over(input(idle, STEP, 0.0, true), CONTRACT_VERSION, &[]),
         ];
         core.push_idle_blockers(&inputs, &HashSet::new());
         let Some(aside) = core.wait_moves.get(&idle).cloned() else {
@@ -2315,6 +2314,7 @@ fn a_robot_driving_to_the_end_of_its_release_is_sent_round_once_it_stands_there(
             floor: 0,
             doors: Vec::new(),
             short_since: None,
+            route_hash: String::new(),
         },
     );
     let (mission, standing) = nav_mission_to("E2");
@@ -2330,9 +2330,9 @@ fn a_robot_driving_to_the_end_of_its_release_is_sent_round_once_it_stands_there(
         },
     );
     let at = |x: f64| {
-        let mut robot = handed_over(input(round, x, 0.0, false), ROUTE_WINDOW_CONTRACT, &[]);
+        let mut robot = handed_over(input(round, x, 0.0, false), CONTRACT_VERSION, &[]);
         robot.route_next = Some(1);
-        robot.released_until = Some(1);
+        robot.release = Some(ReleaseHeld::dispatched(1));
         robot
     };
     let cancel = Interrupt::CancelTask { task_id: task };
@@ -2437,6 +2437,7 @@ fn back_out_of_a_dock() {
             floor: 0,
             doors: Vec::new(),
             short_since: None,
+            route_hash: String::new(),
         },
     );
     let by = ["P", "E", "G"].map(str::to_owned);
@@ -2445,7 +2446,7 @@ fn back_out_of_a_dock() {
         ("at the contact node", (0.0, STEP), 2),
         ("on its way back out", (0.0, STEP / 2.0), 2),
     ] {
-        let mut robot = handed_over(input(docked, x, y, false), ROUTE_WINDOW_CONTRACT, &[]);
+        let mut robot = handed_over(input(docked, x, y, false), CONTRACT_VERSION, &[]);
         robot.route_next = Some(next);
         robot.reported_executing = Some(task);
         let progress: HashMap<Uuid, RouteProgress> = core
@@ -2583,11 +2584,12 @@ fn a_charge_at_its_target_ends_once_the_entry_node_is_free() {
             floor: 0,
             doors: Vec::new(),
             short_since: None,
+            route_hash: String::new(),
         },
     );
     let mut by = handed_over(
         input(passing, -STEP / 2.0, 0.0, false),
-        ROUTE_WINDOW_CONTRACT,
+        CONTRACT_VERSION,
         &[],
     );
     by.route_next = Some(1);

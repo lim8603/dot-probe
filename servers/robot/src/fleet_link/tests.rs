@@ -1,7 +1,7 @@
 use chrono::FixedOffset;
 use probe_fleet_interface::equipment::{DoorPass, EquipmentStep, TransferDirection};
 use probe_fleet_interface::handover::BundleNotice;
-use probe_fleet_interface::handover::{AnnouncedLimits, SPEED_CAP_CONTRACT};
+use probe_fleet_interface::handover::{AnnouncedLimits, CONTRACT_VERSION};
 use probe_fleet_interface::{
     BUSY, CANCELLED, EMERGENCY_STOP, INITIALIZING, LAYOUT_MISMATCH, NO_HANDOVER, NOT_AUTOMATIC,
     PATH_FAILED, PATH_REFUSED,
@@ -402,7 +402,7 @@ fn the_announcement_names_this_boot_and_the_contract() {
     assert_eq!(announced.robot_id, ROBOT.to_string());
     assert_eq!(announced.boot_id, boot().id.to_string());
     assert_eq!(
-        announced.contract_version, SPEED_CAP_CONTRACT,
+        announced.contract_version, CONTRACT_VERSION,
         "it drives a route only as far as released, a rejoin, and the fleet's speed cap"
     );
     assert_eq!(announced.model, "virtual-amr");
@@ -460,6 +460,7 @@ fn the_announced_drive_is_what_the_robot_judges_a_dock_by() {
         Some(AnnouncedDrive {
             follows_curves: false,
             joins_links: true,
+            stops_on_links: false,
             kinematics: Kinematics::Mecanum,
             transfer_sides_mrad: vec![3142, -1571],
             depart_mrad: 87,
@@ -3099,6 +3100,11 @@ fn release(task: &str, attempt: u32, revision: u32, until: u32) -> pb::Interrupt
     }
 }
 
+/// The release the state frame says the robot holds, as its number and node.
+fn held(link: &Link) -> Option<(u32, u32)> {
+    state(link).release.map(|held| (held.revision, held.until))
+}
+
 /// `msg` released up to the route's node `until`.
 fn released(msg: pb::DispatchRequest, until: u32) -> pb::DispatchRequest {
     pb::DispatchRequest {
@@ -3126,7 +3132,7 @@ fn a_windowed_dispatch_releases_its_first_piece_ahead_of_the_path() {
         matches!(path, Some(ControlCommand::StartNavigation { task_id, released: Some(3), .. }) if task_id == job.path_id),
         "up to C, on the path's start: {path:?}"
     );
-    assert_eq!(state(&link).released_until, Some(2));
+    assert_eq!(held(&link), Some((0, 2)));
 }
 
 /// A release lets the robot on only for the task and try it is on, only further
@@ -3151,7 +3157,7 @@ fn a_release_lets_the_robot_on_only_for_its_try_and_only_further() {
         link.take_interrupt(&release(&id, 1, 1, 3)).is_err(),
         "an earlier try"
     );
-    assert_eq!(state(&link).released_until, Some(1));
+    assert_eq!(held(&link), Some((0, 1)));
 
     let orders = link.take_interrupt(&release(&id, 2, 1, 3)).unwrap();
     assert_eq!(
@@ -3161,23 +3167,89 @@ fn a_release_lets_the_robot_on_only_for_its_try_and_only_further() {
             count: 4
         }]
     );
-    assert_eq!(state(&link).released_until, Some(3));
+    assert_eq!(held(&link), Some((1, 3)));
     assert!(link.released_through(3) && !link.released_through(4));
 
     for (again, why) in [
         (release(&id, 2, 1, 3), "a repeat"),
         (release(&id, 2, 2, 2), "a smaller one"),
-        (release(&id, 2, 1, 4), "an older number"),
+        (
+            release(&id, 2, 0, 3),
+            "an older number that reaches no further",
+        ),
     ] {
         let orders = link.take_interrupt(&again).unwrap();
         assert!(orders.robot.is_empty(), "{why} is dropped: {orders:?}");
     }
-    assert_eq!(state(&link).released_until, Some(3));
+    assert_eq!(held(&link), Some((1, 3)));
     assert!(
         link.take_interrupt(&release(&id, 2, 3, 5))
             .unwrap_err()
             .contains("past the route's last node")
     );
+}
+
+/// A release that goes further is taken whatever its number, and the state frame
+/// says the number it came with: a fleet that numbers on from a stale reading must
+/// not have a farther release dropped.
+#[test]
+fn a_farther_release_is_taken_whatever_its_number() {
+    let on = row("f1");
+    let mut link = ready(&on);
+    let route = ["A", "B", "C", "D", "E"];
+    job(
+        &mut link,
+        &released(navigate(&task(1), MISSION, &route, &on.0), 1),
+    );
+    let id = task(1);
+
+    assert!(link.take_interrupt(&release(&id, 2, 5, 2)).is_ok());
+    assert_eq!(held(&link), Some((5, 2)));
+    let orders = link.take_interrupt(&release(&id, 2, 1, 3)).unwrap();
+    assert!(!orders.robot.is_empty(), "a lower number, farther on");
+    assert_eq!(held(&link), Some((1, 3)));
+}
+
+/// The robot stops on nodes and does not announce a stop between them, so a
+/// release or a dispatch that asks for one is refused and changes nothing.
+#[test]
+fn a_release_between_two_nodes_is_refused() {
+    let on = row("f1");
+    let mut link = ready(&on);
+    let route = ["A", "B", "C", "D", "E"];
+    let dispatch = released(navigate(&task(1), MISSION, &route, &on.0), 1);
+    let beyond = pb::DispatchRequest {
+        released_beyond_mm: 300,
+        ..dispatch.clone()
+    };
+    assert!(refusal(&mut link, &beyond).contains("released_beyond_mm"));
+    job(&mut link, &dispatch);
+    let id = task(1);
+
+    let between = pb::InterruptRequest {
+        released_beyond_mm: 300,
+        ..release(&id, 2, 1, 2)
+    };
+    assert!(
+        link.take_interrupt(&between)
+            .unwrap_err()
+            .contains("released_beyond_mm")
+    );
+    assert_eq!(held(&link), Some((0, 1)), "nothing taken");
+}
+
+/// The robot keeps no route to say yet, so a question about it is refused rather
+/// than answered with nothing.
+#[test]
+fn a_question_about_the_route_is_refused() {
+    let on = row("f1");
+    let mut link = ready(&on);
+    assert!(
+        link.take_interrupt(&interrupt(pb::InterruptKind::SayRoute, ""))
+            .unwrap_err()
+            .contains("say_route")
+    );
+    assert_eq!(state(&link).held_route, None);
 }
 
 /// No release ends inside a door's pass, where the door would close on the robot;
@@ -3274,7 +3346,7 @@ fn a_route_dispatched_whole_takes_no_release() {
     assert_eq!(job.released, None);
     let orders = link.take_interrupt(&release(&task(1), 2, 1, 2)).unwrap();
     assert!(orders.robot.is_empty());
-    assert_eq!(state(&link).released_until, None);
+    assert_eq!(held(&link), None);
     assert!(link.released_through(2));
 }
 

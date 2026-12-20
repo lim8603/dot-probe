@@ -15,11 +15,11 @@ use super::super::tests::{
 };
 use super::super::{
     AlarmGrade, AlarmRecovery, Arc, BTreeSet, CAPABILITY_MISSING_CODE, CHARGE_SOC_JUMP_CODE,
-    CONTRACT_UNSUPPORTED_CODE, DEFAULT_DRIVE_STALL_TIMEOUT_MS, DEFAULT_TICK_DT_MS, FleetCore,
-    FleetPersistSnapshot, GiveWay, HashMap, HostOrder, HostOrderState, Interrupt, LOST,
-    MissionState, NodeWait, ORDER_BEHIND_IDLE_CODE, OrderIntent, OrderSource, OrderState,
-    Overrides, PAYLOAD_MISMATCH_CODE, ParkMove, Phase, ProbeEvent, ProcessOutcome,
-    ProtocolExecutor, ROBOT_PIO_MISSING_CODE, ROUTE_UNAVAILABLE_CODE, ROUTE_WINDOW_CONTRACT,
+    CONTRACT_UNSUPPORTED_CODE, CONTRACT_VERSION, DEFAULT_DRIVE_STALL_TIMEOUT_MS,
+    DEFAULT_TICK_DT_MS, FleetCore, FleetPersistSnapshot, GiveWay, HashMap, HostOrder,
+    HostOrderState, Interrupt, LOST, MissionState, NodeWait, ORDER_BEHIND_IDLE_CODE, OrderIntent,
+    OrderSource, OrderState, Overrides, PAYLOAD_MISMATCH_CODE, ParkMove, Phase, ProbeEvent,
+    ProcessOutcome, ProtocolExecutor, ROBOT_PIO_MISSING_CODE, ROUTE_UNAVAILABLE_CODE,
     ReclaimAction, ReclaimOutcome, ReclaimVerdict, RejectionReason, RobotInput, RouteGraph,
     RouteProgress, TaskBinding, TickTimes, TrafficTurn, UnstartedOnStop, Uuid, WaitKind,
     WorldContext, WorldParts, node_constraint, order_alarm, stands_in,
@@ -32,6 +32,7 @@ use super::super::{HoldError, PayloadPlace, Settlement};
 use crate::mission::{Mission, MissionSpec};
 use crate::readiness::ANNOUNCE_GRACE_MS;
 use crate::task::{Task, TaskDag};
+use probe_fleet_interface::ReleaseHeld;
 use probe_fleet_interface::RobotTaskEvent;
 use probe_fleet_interface::{Capabilities, capability};
 use probe_host_interface::{HostCancelKind, HostEndReason, HostRejectionReason, HostSystem};
@@ -1338,7 +1339,7 @@ fn a_payload_the_fleet_does_not_know_holds_the_robot_back() {
     use probe_host_interface::HostStepKind::{Drop, Pick};
     let mut core = core_with_world();
     let robot = Uuid::new_v4();
-    let at = || handed_over(sensing(robot, 0.0, Some(true)), 2, &[]);
+    let at = || handed_over(sensing(robot, 0.0, Some(true)), CONTRACT_VERSION, &[]);
     steps_order(&mut core, "MES-PICK", vec![(Pick, "M")]);
     let decision = core.begin_tick(&[at()]);
     core.finish_tick();
@@ -1726,14 +1727,10 @@ fn a_lost_resume_to_a_robot_driving_by_releases_is_sent_again() {
     core.find_task_mut(task)
         .unwrap()
         .record_route(route.clone());
-    let mut found = handed_over(
-        driving(robot, x_of(&route[0]), task),
-        ROUTE_WINDOW_CONTRACT,
-        &[],
-    );
+    let mut found = handed_over(driving(robot, x_of(&route[0]), task), CONTRACT_VERSION, &[]);
     found.paused = true;
     found.route_next = Some(1);
-    found.released_until = Some(0);
+    found.release = Some(ReleaseHeld::dispatched(0));
     found.reported_executing = Some(task);
     assert!(sent_to(
         &core.begin_tick(std::slice::from_ref(&found)),
@@ -2638,7 +2635,7 @@ fn a_robot_on_an_unsupported_contract_is_given_no_work() {
     let robots = [
         handed_over(
             input(newer, 0.0, 0.0, true),
-            probe_fleet_interface::ACCEPTED_CONTRACTS.end() + 1,
+            probe_fleet_interface::CONTRACT_VERSION + 1,
             &[],
         ),
         handed_over(input(current, 5.0, 0.0, true), CONTRACT_VERSION, &[]),
@@ -2658,7 +2655,7 @@ fn a_robot_on_an_unsupported_contract_is_given_no_work() {
     assert_eq!(alarm.grade, AlarmGrade::Warning);
     assert_eq!(
         alarm.params["contract"],
-        (probe_fleet_interface::ACCEPTED_CONTRACTS.end() + 1).to_string()
+        (probe_fleet_interface::CONTRACT_VERSION + 1).to_string()
     );
     assert!(standing(&core, CONTRACT_UNSUPPORTED_CODE, current).is_none());
 
@@ -3176,7 +3173,7 @@ fn a_held_order_stands_again_after_a_restart() {
 }
 
 /// After a fleet restart the fleet takes what the robot says it holds as
-/// released, numbers on past it, and only grows it.
+/// released, numbers on past the number it echoes, and only grows it.
 #[test]
 fn a_restarted_fleet_takes_up_what_the_robot_holds() {
     let graph = line_graph(10, None);
@@ -3187,7 +3184,7 @@ fn a_restarted_fleet_takes_up_what_the_robot_holds() {
     core.take_route(robot, task, line_route(10), (0.0, 0.0));
 
     let mut silent_on_it = releasing(robot, 2.5, 3, task);
-    silent_on_it.released_until = None;
+    silent_on_it.release = None;
     let verdicts = core.gate_traffic(&[silent_on_it]);
     assert!(
         released(&verdicts, robot).is_empty(),
@@ -3196,11 +3193,16 @@ fn a_restarted_fleet_takes_up_what_the_robot_holds() {
     assert!(!core.releases.contains_key(&robot));
 
     let mut holding = releasing(robot, 2.5, 3, task);
-    holding.released_until = Some(4);
+    // A number above the index held: the numbers no longer follow the indices.
+    holding.release = Some(ReleaseHeld {
+        revision: 6,
+        until: 4,
+        beyond_mm: 0,
+    });
     let verdicts = core.gate_traffic(&[holding]);
     assert_eq!(
         released(&verdicts, robot),
-        [(5, 9)],
-        "numbered past the index held"
+        [(7, 9)],
+        "numbered past the number held"
     );
 }

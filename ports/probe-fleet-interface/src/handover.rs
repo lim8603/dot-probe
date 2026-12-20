@@ -2,55 +2,17 @@
 //! itself, what the fleet hands it for that boot, and what changes while it runs.
 //! See ADR-088.
 
-use std::ops::RangeInclusive;
-
 use probe_motion::drive_limits as motion;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-/// The conduit contract version this build speaks. A robot announces the one it
-/// speaks; 2 is the first with the handover.
-pub const CONTRACT_VERSION: u32 = 2;
-
-/// The first conduit contract version whose robots read a dispatch's doors
-/// ([`TaskSpec::doors`](crate::TaskSpec::doors)). A robot that speaks an older
-/// one ignores them and would drive into a closed door, so the fleet routes it
-/// through none. See ADR-102.
-pub const DOORS_CONTRACT: u32 = 3;
-
-/// The first conduit contract version whose robots drive a route only as far
-/// as released ([`TaskSpec::released_until`](crate::TaskSpec::released_until))
-/// and take [`Interrupt::Release`](crate::Interrupt::Release) to go on. See
-/// ADR-103.
-pub const ROUTE_WINDOW_CONTRACT: u32 = 4;
-
-/// The first conduit contract version whose robots drive a rejoin
-/// ([`TaskSpec::rejoin`](crate::TaskSpec::rejoin)): from where they stand off a
-/// node onto it, without turning on the spot. An older robot reads the route's
-/// node as where it starts and would turn there, off the node, where the node
-/// spacing does not keep it clear of its neighbours; the fleet sends a rejoin to
-/// none. See ADR-107.
-pub const REJOIN_CONTRACT: u32 = 5;
-
-/// The first conduit contract version whose robots carry their last failed task
-/// in every state frame until their next dispatch, so a failure lost with a
-/// dropped link still reaches the fleet, and report their wireless link. An older
-/// robot's failures come by event alone, and its link goes unreported. See
-/// ADR-110.
-pub const LINK_CONTRACT: u32 = 6;
-
-/// The first conduit contract version whose robots take
-/// [`Interrupt::SpeedCap`](crate::Interrupt::SpeedCap) and echo the cap they
-/// hold ([`RobotStateUpdated::speed_cap`](crate::RobotStateUpdated::speed_cap)).
-/// An older robot refuses the kind as one it does not know, so the fleet sends
-/// it none and the robot drives as before. See ADR-103.
-pub const SPEED_CAP_CONTRACT: u32 = 7;
-
-/// The conduit contract versions a fleet of this build gives work to: from the
-/// first with the handover up to the newest it knows. A robot announcing
-/// another is not given work. See ADR-088.
-pub const ACCEPTED_CONTRACTS: RangeInclusive<u32> = 2..=SPEED_CAP_CONTRACT;
+/// The conduit contract version this build speaks, and the only one a fleet of
+/// it gives work to: a robot announcing another is not given work. One version
+/// carries the handover, the doors, the route window, the rejoin, the link report
+/// and the speed cap, so no robot is told apart by which of them it reads. See
+/// ADR-088.
+pub const CONTRACT_VERSION: u32 = 7;
 
 /// How far from the node a rejoin may start, m: the fleet asks for one no farther,
 /// and the robot refuses one farther from where it stands as it takes it
@@ -79,6 +41,11 @@ pub const REJOIN_NEEDS_TURN: &str = "rejoin_needs_turn";
 /// it has switched on, naming a route node its layout lacks, or naming no
 /// layout (ADR-087).
 pub const LAYOUT_MISMATCH: &str = "layout_mismatch";
+
+/// The reason a robot refuses a dispatch of the task it is executing whose route
+/// is not the one it holds: the same task and mission ids, another route. See
+/// ADR-113.
+pub const ROUTE_DIFFERS: &str = "route_differs";
 
 /// The reason a robot refuses a dispatch before it took the handover of its
 /// boot (ADR-088).
@@ -144,6 +111,50 @@ pub const CHARGE_STOPPED: &str = "charge_stopped";
 pub struct LayoutRef {
     pub map: String,
     pub hash: String,
+}
+
+/// The name of a route as the fleet and a robot agree on it: the first 16 hex
+/// digits (lowercase) of the SHA-256 of these bytes, in order.
+///
+/// 1. The layout's hash (`LayoutRef::hash`, lowercase hex) as UTF-8, with its
+///    length in bytes in front as a `u32` big-endian; length 0 when the route
+///    names no layout.
+/// 2. `starts_on_link`, one byte: 0x00 or 0x01.
+/// 3. `rejoin`, one byte: 0x00 or 0x01.
+/// 4. The number of nodes as a `u32` big-endian.
+/// 5. Each node id as UTF-8, with its length in bytes in front as a `u32`
+///    big-endian.
+///
+/// The two flags are in it because they change what the first node means, so
+/// the same nodes with another flag are another route. Doors are not: they come
+/// from the route and the layout. A robot and a fleet that compute another value
+/// for the same route disagree on every release, so the vectors in the tests
+/// (and in `conduit.proto`) are part of the contract. See ADR-113.
+#[must_use]
+pub fn route_hash(
+    layout: Option<&LayoutRef>,
+    starts_on_link: bool,
+    rejoin: bool,
+    nodes: &[String],
+) -> String {
+    fn put(hasher: &mut Sha256, text: &str) {
+        let len = u32::try_from(text.len()).unwrap_or(u32::MAX);
+        hasher.update(len.to_be_bytes());
+        hasher.update(text.as_bytes());
+    }
+    let mut hasher = Sha256::new();
+    put(
+        &mut hasher,
+        layout.map_or("", |layout| layout.hash.as_str()),
+    );
+    hasher.update([u8::from(starts_on_link), u8::from(rejoin)]);
+    hasher.update(u32::try_from(nodes.len()).unwrap_or(u32::MAX).to_be_bytes());
+    for node in nodes {
+        put(&mut hasher, node);
+    }
+    let mut hash = format!("{:x}", hasher.finalize());
+    hash.truncate(16);
+    hash
 }
 
 /// A layout slot as the robot reports it: the slot is reported, and `layout` is
@@ -234,6 +245,15 @@ pub mod features {
 }
 
 impl RobotAnnounce {
+    /// Whether the robot speaks [`CONTRACT_VERSION`], the one version a fleet of
+    /// this build gives work to: it reads doors, drives by releases, drives a
+    /// rejoin, reports its link and takes a speed cap. One that speaks another
+    /// is taken to do none of them.
+    #[must_use]
+    pub const fn speaks_contract(&self) -> bool {
+        self.contract_version == CONTRACT_VERSION
+    }
+
     /// Whether the robot names `feature` among its software features.
     #[must_use]
     pub fn carries(&self, feature: &str) -> bool {
@@ -268,6 +288,12 @@ pub struct AnnouncedDrive {
     /// One that does not, or does not say, is sent routes that start from a node.
     #[serde(default)]
     pub joins_links: bool,
+    /// Whether it stands where a release ends between two nodes
+    /// ([`TaskSpec::released_beyond_mm`](crate::types::TaskSpec::released_beyond_mm)).
+    /// One that does not, or does not say, is sent a release that ends on a node.
+    /// See ADR-113.
+    #[serde(default)]
+    pub stops_on_links: bool,
 }
 
 /// What a robot's hardware can do at all, axis by axis: the ceiling its drive
@@ -616,6 +642,79 @@ impl SyncOrder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The route hash's fixed vectors: the bytes of the first are written out,
+    /// and a robot of another language reproduces all three from the rule in
+    /// the doc comment alone. They are also printed in `conduit.proto`.
+    #[test]
+    fn the_route_hash_matches_its_published_vectors() {
+        let nodes = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>();
+        let layout = LayoutRef {
+            map: "hall".to_owned(),
+            hash: "00ff".to_owned(),
+        };
+        // 00000004 "00ff" | 00 | 00 | 00000003 | 00000002 "N1" | 00000002 "N2" | 00000002 "N3"
+        assert_eq!(
+            route_hash(Some(&layout), false, false, &nodes(&["N1", "N2", "N3"])),
+            "4277c6d141ae8379"
+        );
+        // 00000000 | 01 | 00 | 00000002 | 00000001 "A" | 00000001 "B"
+        assert_eq!(
+            route_hash(None, true, false, &nodes(&["A", "B"])),
+            "ce6b404bb392c0d0"
+        );
+        assert_eq!(
+            route_hash(Some(&layout), false, true, &nodes(&["N1"])),
+            "c2d079569840bcbf"
+        );
+    }
+
+    /// Nodes in another order, either flag and another layout each name another
+    /// route; the map's name, which the layout's hash already stands for, does
+    /// not.
+    #[test]
+    fn the_route_hash_follows_what_makes_a_route() {
+        let layout = |map: &str, hash: &str| LayoutRef {
+            map: map.to_owned(),
+            hash: hash.to_owned(),
+        };
+        let nodes: Vec<String> = ["N1", "N2", "N3"].map(str::to_owned).to_vec();
+        let base = route_hash(Some(&layout("hall", "00ff")), false, false, &nodes);
+        let reversed: Vec<String> = nodes.iter().rev().cloned().collect();
+        assert_ne!(
+            base,
+            route_hash(Some(&layout("hall", "00ff")), false, false, &reversed)
+        );
+        assert_ne!(
+            base,
+            route_hash(Some(&layout("hall", "00ff")), true, false, &nodes)
+        );
+        assert_ne!(
+            base,
+            route_hash(Some(&layout("hall", "00ff")), false, true, &nodes)
+        );
+        assert_ne!(
+            base,
+            route_hash(Some(&layout("hall", "00fe")), false, false, &nodes)
+        );
+        assert_ne!(base, route_hash(None, false, false, &nodes));
+        assert_eq!(
+            base,
+            route_hash(Some(&layout("annex", "00ff")), false, false, &nodes)
+        );
+        // Lengths are in the bytes, so a split of the same letters differs.
+        let joined = ["AB", "C"].map(str::to_owned).to_vec();
+        let split = ["A", "BC"].map(str::to_owned).to_vec();
+        assert_ne!(
+            route_hash(None, false, false, &joined),
+            route_hash(None, false, false, &split)
+        );
+        assert_eq!(base.len(), 16);
+        assert!(
+            base.chars()
+                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+        );
+    }
 
     /// A ceiling announced in thousandths reads back in the axes' own units;
     /// an axis with no positive, finite value is left unbounded.

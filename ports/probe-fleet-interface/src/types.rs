@@ -7,6 +7,15 @@ use uuid::Uuid;
 use crate::equipment::{DoorPass, EquipmentStep};
 pub use probe_world::TaskBinding;
 
+/// Whether a distance is 0, which serde leaves off the wire.
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde's skip_serializing_if passes a reference"
+)]
+const fn is_zero(value: &u32) -> bool {
+    *value == 0
+}
+
 // ── CapabilityId ────────────────────────────────────────────────────────
 
 /// Identifier for a robot capability (Well-Known constant or vendor extension).
@@ -408,17 +417,23 @@ pub struct TaskSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub equipment: Option<EquipmentStep>,
     /// The doors on [`route`](Self::route), in the order the robot meets them.
-    /// Sent only to a robot that speaks
-    /// [`DOORS_CONTRACT`](crate::handover::DOORS_CONTRACT) or later. See ADR-102.
+    /// Sent only to a robot that speaks the contract
+    /// ([`CONTRACT_VERSION`](crate::handover::CONTRACT_VERSION)). See ADR-102.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub doors: Vec<DoorPass>,
     /// How far along [`route`](Self::route) the robot may drive at first: the
     /// index of the node it stops at until an [`Interrupt::Release`] lets it
-    /// on. `None` = the whole route, for a robot that speaks no
-    /// [`ROUTE_WINDOW_CONTRACT`](crate::handover::ROUTE_WINDOW_CONTRACT). See
-    /// ADR-103.
+    /// on. `None` = the whole route, for a robot that does not speak the contract
+    /// ([`CONTRACT_VERSION`](crate::handover::CONTRACT_VERSION)). See ADR-103.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub released_until: Option<u32>,
+    /// How far past the node at [`released_until`](Self::released_until) the
+    /// robot may drive at first, along the link to the next route node, mm. 0 =
+    /// it stops on the node. Sent only as 0 to a robot that does not announce
+    /// [`AnnouncedDrive::stops_on_links`](crate::handover::AnnouncedDrive::stops_on_links).
+    /// See ADR-113.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub released_beyond_mm: u32,
     /// Task-specific parameters.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub parameters: HashMap<String, serde_json::Value>,
@@ -451,8 +466,8 @@ pub struct TaskSpec {
     /// The robot stands off the route's one node, within
     /// [`REJOIN_REACH_M`](crate::handover::REJOIN_REACH_M) of it, and drives onto
     /// it from there without turning on the spot: the node is where it goes, not
-    /// where it starts. Sent only to a robot that announces
-    /// [`REJOIN_CONTRACT`](crate::handover::REJOIN_CONTRACT) or later. `false` =
+    /// where it starts. Sent only to a robot that speaks the contract
+    /// ([`CONTRACT_VERSION`](crate::handover::CONTRACT_VERSION)). `false` =
     /// the robot starts from the route's first node. See ADR-107.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub rejoin: bool,
@@ -506,6 +521,7 @@ impl TaskSpec {
             equipment: None,
             doors: Vec::new(),
             released_until: None,
+            released_beyond_mm: 0,
             parameters: HashMap::new(),
             attempt: 0,
             route: Vec::new(),
@@ -617,16 +633,30 @@ pub enum Interrupt {
     Pause,
     Resume,
     /// Lets the robot drive `task_id`'s route on up to the node at index
-    /// `released_until`. It only ever grows: a robot drops a release for
-    /// another try of the task or one no further than it holds, so a lost or
-    /// repeated one does no harm and the fleet sends the latest again until
-    /// the robot reports it. See ADR-103.
+    /// `released_until`, and `released_beyond_mm` past it. It only ever grows: a
+    /// robot drops a release for another try of the task or one that reaches no
+    /// further than it holds (by `released_until`, then `released_beyond_mm`,
+    /// not by `revision`), so a lost or repeated one does no harm and the fleet
+    /// sends the latest again until the robot reports it. See ADR-103 and
+    /// ADR-113.
     Release {
         task_id: Uuid,
         attempt: u32,
         revision: u32,
         released_until: u32,
+        /// How far past the node at `released_until`, along the link to the next
+        /// route node, mm. 0 = up to the node.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        released_beyond_mm: u32,
+        /// [`route_hash`](crate::route_hash) of the route the index counts in. A
+        /// robot that holds another route drops the release.
+        route_hash: String,
     },
+    /// Asks the robot for the route it holds for its executing task: it answers
+    /// with a [`RobotTaskEvent::RouteReport`](crate::RobotTaskEvent::RouteReport).
+    /// Not waited for: the fleet asks again until the answer comes. Never sent to
+    /// a robot whose state does not say what route it holds. See ADR-113.
+    SayRoute,
     /// Holds the robot's speed to at most `speed_cap_mmps` while it drives
     /// `task_id`'s route; `None` lifts the cap, `Some(0)` stands it on the path,
     /// slowing as it normally does. A flow cap, not a stop: the robot keeps its
@@ -636,8 +666,8 @@ pub enum Interrupt {
     /// another try of the task or one whose `revision` is not above the one it
     /// holds, and the fleet sends the latest again until the robot echoes it.
     /// mm/s in whole numbers so the enum keeps `Eq`. Sent only to a robot that
-    /// speaks [`SPEED_CAP_CONTRACT`](crate::handover::SPEED_CAP_CONTRACT). See
-    /// ADR-103.
+    /// speaks the contract ([`CONTRACT_VERSION`](crate::handover::CONTRACT_VERSION)).
+    /// See ADR-103.
     SpeedCap {
         task_id: Uuid,
         attempt: u32,
@@ -895,12 +925,40 @@ mod tests {
             Interrupt::EmergencyStop,
             Interrupt::Pause,
             Interrupt::Resume,
+            Interrupt::SayRoute,
+            Interrupt::Release {
+                task_id: Uuid::new_v4(),
+                attempt: 2,
+                revision: 3,
+                released_until: 4,
+                released_beyond_mm: 250,
+                route_hash: "4277c6d141ae8379".to_owned(),
+            },
         ];
         for int in &variants {
             let json = serde_json::to_string(int).unwrap();
             let parsed: Interrupt = serde_json::from_str(&json).unwrap();
             assert_eq!(&parsed, int);
         }
+    }
+
+    /// A release to a node leaves the distance off the wire, and one without it
+    /// reads as to the node; the route hash is never left off.
+    #[test]
+    fn a_release_to_a_node_carries_no_distance() {
+        let release = Interrupt::Release {
+            task_id: Uuid::nil(),
+            attempt: 1,
+            revision: 1,
+            released_until: 2,
+            released_beyond_mm: 0,
+            route_hash: "h".to_owned(),
+        };
+        let json = serde_json::to_string(&release).unwrap();
+        assert!(!json.contains("released_beyond_mm"), "{json}");
+        assert_eq!(serde_json::from_str::<Interrupt>(&json).unwrap(), release);
+        let no_hash = json.replace(r#","route_hash":"h""#, "");
+        assert!(serde_json::from_str::<Interrupt>(&no_hash).is_err());
     }
 
     // ── Channels (PROP-003 D3) ──────────────────────────────────────

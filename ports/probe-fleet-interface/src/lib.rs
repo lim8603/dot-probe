@@ -30,20 +30,20 @@ pub use equipment::{
 };
 pub use error::AdapterError;
 pub use handover::{
-    ACCEPTED_CONTRACTS, ALARM_REFUSAL_PREFIX, AnnouncedDrive, AnnouncedLimits, BUSY, BundleNotice,
-    CANCELLED, CHARGE_STOPPED, CONTRACT_VERSION, DOORS_CONTRACT, DeviationLimits, DriveSettings,
-    EMERGENCY_STOP, FAULT, HANDSHAKE, HandoverReport, INITIALIZING, InitCurrent, InitRobot,
-    Kinematics, LAYOUT_MISMATCH, LINK_CONTRACT, LayoutRef, LayoutSlot, NO_HANDOVER, NOT_AUTOMATIC,
-    PATH_DROPPED, PATH_FAILED, PATH_REFUSED, REJOIN_CONTRACT, REJOIN_MAX_OFF_AXIS_RAD,
-    REJOIN_NEEDS_TURN, REJOIN_OUT_OF_REACH, REJOIN_REACH_M, ROUTE_WINDOW_CONTRACT, ReclaimAction,
-    ReclaimVerdict, RobotAnnounce, RobotSettings, SPEED_CAP_CONTRACT, SyncOrder, SyncRobot,
-    SyncScope, alarm_refusal,
+    ALARM_REFUSAL_PREFIX, AnnouncedDrive, AnnouncedLimits, BUSY, BundleNotice, CANCELLED,
+    CHARGE_STOPPED, CONTRACT_VERSION, DeviationLimits, DriveSettings, EMERGENCY_STOP, FAULT,
+    HANDSHAKE, HandoverReport, INITIALIZING, InitCurrent, InitRobot, Kinematics, LAYOUT_MISMATCH,
+    LayoutRef, LayoutSlot, NO_HANDOVER, NOT_AUTOMATIC, PATH_DROPPED, PATH_FAILED, PATH_REFUSED,
+    REJOIN_MAX_OFF_AXIS_RAD, REJOIN_NEEDS_TURN, REJOIN_OUT_OF_REACH, REJOIN_REACH_M, ROUTE_DIFFERS,
+    ReclaimAction, ReclaimVerdict, RobotAnnounce, RobotSettings, SyncOrder, SyncRobot, SyncScope,
+    alarm_refusal, route_hash,
 };
 pub use link_report::{LinkMedium, LinkSample};
 pub use self_check::{CheckItem, CheckOccasion, CheckStep, CheckStepState, SelfCheck};
 pub use state::{
-    AlarmCategory, AlarmGrade, AlarmRecovery, EmergencyStopRelease, ReportedAlarm, RobotFaultState,
-    RobotModeState, RobotRunState, RobotStateUpdated, RobotTaskEvent, SpeedCapHeld,
+    AlarmCategory, AlarmGrade, AlarmRecovery, EmergencyStopRelease, HeldRoute, HeldRouteReport,
+    ReleaseHeld, ReportedAlarm, RobotFaultState, RobotModeState, RobotRunState, RobotStateUpdated,
+    RobotTaskEvent, SpeedCapHeld,
 };
 pub use system_reset::{SystemResetRefusal, SystemResetRefusalReason};
 pub use types::{

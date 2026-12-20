@@ -6,11 +6,12 @@ use super::super::tests::{
     with_drive_said, zone_band,
 };
 use super::super::{
-    DriveTimes, EvidenceGrade, FleetCore, GradeTimes, HOLD_RESEND_EVERY_MS, Interrupt, Lanes,
-    Overrides, ParkMove, RELEASE_LATENCY_MS, ROUTE_WINDOW_CONTRACT, RobotInput, RouteGraph,
+    CONTRACT_VERSION, DriveTimes, EvidenceGrade, FleetCore, GradeTimes, HOLD_RESEND_EVERY_MS,
+    Interrupt, Lanes, Overrides, ParkMove, RELEASE_LATENCY_MS, RobotInput, RouteGraph,
     RouteProgress, RouteRelease, SitePolicy, TaskBinding, TaskSpec, UNLIMITED_LINK_SPEED_MPS, Uuid,
     WaitKind, WorldContext, ZONE_BOX_SLACK_M, ZoneBox, ZoneTaxonomy, door_spans, node_constraint,
 };
+use probe_fleet_interface::ReleaseHeld;
 use probe_fleet_interface::capability;
 use probe_router_astar::AstarRouter;
 use probe_scheduler_greedy::GreedyScheduler;
@@ -378,6 +379,7 @@ fn each_tick_the_drive_shadow_reads_where_the_robots_are() {
             floor: 0,
             doors: Vec::new(),
             short_since: None,
+            route_hash: String::new(),
         },
     );
     let footprint = Some(crate::node_pairs::Footprint {
@@ -390,14 +392,14 @@ fn each_tick_the_drive_shadow_reads_where_the_robots_are() {
         reported_task: Some(wait),
         reported_executing: Some(wait),
         route_next: Some(2),
-        released_until: Some(3),
+        release: Some(ReleaseHeld::dispatched(3)),
         footprint,
         drive: DriveNow {
             speed: 1.0,
             decel: Some(0.5),
             ..DriveNow::default()
         },
-        ..handed_over(input(robot, 6.0, 0.0, false), ROUTE_WINDOW_CONTRACT, &[])
+        ..handed_over(input(robot, 6.0, 0.0, false), CONTRACT_VERSION, &[])
     };
     let standing = RobotInput {
         footprint,
@@ -440,7 +442,7 @@ fn of_two_asking_at_once_across_each_other_one_is_let_on() {
     let (mut core, [a, b], inputs) = crossing(-6.0, false);
     core.releases.get_mut(&b).unwrap().until = 0;
     let mut inputs = inputs;
-    inputs[1].released_until = Some(0);
+    inputs[1].release = Some(ReleaseHeld::dispatched(0));
     inputs[1].position = (10.0, -10.0);
     let d = core.begin_tick(&inputs);
     assert_eq!(
@@ -916,7 +918,7 @@ fn a_drive_back_over_a_door_node_is_released_by_the_pass_itself() {
         .announce
         .as_mut()
         .expect("announced")
-        .contract_version = ROUTE_WINDOW_CONTRACT;
+        .contract_version = CONTRACT_VERSION;
     robot.handover.announce.as_mut().unwrap().capabilities = vec![capability::PIO_RF.into()];
     let tick = core.begin_tick(&[robot]);
     let spec = &tick
@@ -951,7 +953,7 @@ fn a_drive_goes_out_released_short_of_the_partners_of_a_held_node() {
         let (mission, task) = nav_mission_to("N9");
         core.submit_mission(mission).unwrap();
         let mut robot = announcing(input(Uuid::new_v4(), 0.0, 0.0, true), "b1");
-        robot.handover.announce.as_mut().unwrap().contract_version = ROUTE_WINDOW_CONTRACT;
+        robot.handover.announce.as_mut().unwrap().contract_version = CONTRACT_VERSION;
         let mut idle = input(Uuid::new_v4(), 6.0, 0.0, false);
         robot.footprint = footprint;
         idle.footprint = footprint;

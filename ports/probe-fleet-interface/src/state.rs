@@ -366,11 +366,31 @@ pub struct RobotStateUpdated {
     /// reports cannot tell a robot short of that node from one past it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub route_next: Option<u32>,
-    /// How far along that route the robot holds a release: the index of the
-    /// node it may drive up to. `None` on a robot that does not say. See
-    /// ADR-103.
+    /// The release the robot holds for that task: the last
+    /// [`Interrupt::Release`](crate::Interrupt::Release) it took, or what its
+    /// dispatch released. `None` on a robot that does not say. See ADR-103.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub released_until: Option<u32>,
+    pub release: Option<ReleaseHeld>,
+    /// Where the robot stands on the link into `route_next`: the distance from
+    /// the node before it, along the link as the layout draws it, mm. `None`
+    /// while `route_next` is absent, 0 or the route's length, or on a robot that
+    /// does not say. See ADR-113.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route_offset_mm: Option<u32>,
+    /// The route the robot holds for its executing task. `None` on a robot that
+    /// does not say; `Some` with no route when it says it holds none. See
+    /// ADR-113.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held_route: Option<HeldRouteReport>,
+    /// The map `x` / `y` / `theta` are in, by the name a layout carries
+    /// ([`LayoutRef::map`](crate::LayoutRef::map)). `None` on a robot that does
+    /// not say. See ADR-113.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub map_id: Option<String>,
+    /// Height in that map, m: shown, never judged, since the map names the floor.
+    /// `None` on a robot that does not say. See ADR-113.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub z: Option<f64>,
     /// The flow cap the robot holds for that task: the last
     /// [`Interrupt::SpeedCap`](crate::Interrupt::SpeedCap) it took. `None` when
     /// it holds none, or on a robot that does not say. See ADR-103.
@@ -462,7 +482,11 @@ impl RobotStateUpdated {
             executing_mission: None,
             completed_tasks: Vec::new(),
             route_next: None,
-            released_until: None,
+            release: None,
+            route_offset_mm: None,
+            held_route: None,
+            map_id: None,
+            z: None,
             speed_cap: None,
             alarms: Vec::new(),
             doors_left_open: Vec::new(),
@@ -498,6 +522,76 @@ pub struct SpeedCapHeld {
     /// mm/s. `None` = that revision lifted the cap.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speed_mmps: Option<u32>,
+}
+
+/// The release a robot holds for its executing task, as its state frame echoes
+/// it: how far its dispatch or the last [`Interrupt::Release`](crate::Interrupt::Release)
+/// it took lets it drive. See ADR-103 and ADR-113.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReleaseHeld {
+    /// The number of that release within the try; 0 for what the dispatch
+    /// released. It tells the fleet the release arrived and where to number on
+    /// after a restart; the robot does not drop a release for it.
+    pub revision: u32,
+    /// The index of the last route node released: the robot stands on it, or
+    /// `beyond_mm` past it, until more is released.
+    pub until: u32,
+    /// How far past the node at `until` the robot holds a release, along the link
+    /// to the next route node, mm. 0 = up to the node.
+    #[serde(default)]
+    pub beyond_mm: u32,
+}
+
+impl ReleaseHeld {
+    /// What a dispatch releases: up to the node at `until`, numbered 0, none
+    /// beyond it.
+    #[must_use]
+    pub const fn dispatched(until: u32) -> Self {
+        Self {
+            revision: 0,
+            until,
+            beyond_mm: 0,
+        }
+    }
+
+    /// How far the release reaches: the node and the distance past it. Releases
+    /// are ordered by it, and only ever grow.
+    #[must_use]
+    pub const fn reach(&self) -> (u32, u32) {
+        (self.until, self.beyond_mm)
+    }
+}
+
+/// The route a robot reports it holds, as a state frame carries it: what the
+/// robot said, so "not told" never reads as "none" (as
+/// [`LayoutSlot`](crate::LayoutSlot) does). See ADR-113.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct HeldRouteReport {
+    /// The route held; `None` = the robot says it holds none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route: Option<HeldRoute>,
+}
+
+/// A route a robot holds: what the fleet needs to recompute its
+/// [`route_hash`](crate::route_hash). The nodes are not in it: the robot gives
+/// them in a [`RobotTaskEvent::RouteReport`] when asked. See ADR-113.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HeldRoute {
+    /// The try of the task the route came with
+    /// ([`TaskSpec::attempt`](crate::TaskSpec::attempt)).
+    pub attempt: u32,
+    /// [`route_hash`](crate::route_hash) of the dispatch the robot took.
+    pub hash: String,
+    /// The layout the route was planned on, as the dispatch carried it: not the
+    /// one the robot has switched on. `None` for a dispatch that named none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout: Option<crate::handover::LayoutRef>,
+    /// The dispatch's [`TaskSpec::starts_on_link`](crate::TaskSpec::starts_on_link).
+    #[serde(default)]
+    pub starts_on_link: bool,
+    /// The dispatch's [`TaskSpec::rejoin`](crate::TaskSpec::rejoin).
+    #[serde(default)]
+    pub rejoin: bool,
 }
 
 // ── RobotTaskEvent ──────────────────────────────────────────────────────
@@ -544,6 +638,23 @@ pub enum RobotTaskEvent {
         #[serde(default)]
         attempt: u32,
     },
+    /// The robot's answer to an [`Interrupt::SayRoute`](crate::Interrupt::SayRoute):
+    /// the route it holds, with its nodes. An event, not state: it comes once per
+    /// question, and the fleet checks it against the robot's latest state frame
+    /// before it uses it. See ADR-113.
+    RouteReport {
+        robot_id: Uuid,
+        /// The task the route is held for; `None` when the robot holds none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        task_id: Option<Uuid>,
+        /// What the state frame says of the route; `None` when the robot holds
+        /// none. Boxed so the rare answer does not widen every task event.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        route: Option<Box<HeldRoute>>,
+        /// The route's node ids in order; empty when the robot holds none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        nodes: Vec<String>,
+    },
 }
 
 impl RobotTaskEvent {
@@ -553,21 +664,13 @@ impl RobotTaskEvent {
             Self::TaskStarted { robot_id, .. }
             | Self::TaskProgress { robot_id, .. }
             | Self::TaskCompleted { robot_id, .. }
-            | Self::TaskFailed { robot_id, .. } => *robot_id,
+            | Self::TaskFailed { robot_id, .. }
+            | Self::RouteReport { robot_id, .. } => *robot_id,
         }
     }
 
-    /// Progress ratio if this is a `TaskProgress` event, `None` otherwise.
-    ///
-    /// The value should be in `[0.0, 1.0]` by convention.
-    #[must_use]
-    pub fn progress(&self) -> Option<f64> {
-        match self {
-            Self::TaskProgress { progress, .. } => Some(*progress),
-            _ => None,
-        }
-    }
-
+    /// The task the event is about; nil for a [`RouteReport`](Self::RouteReport)
+    /// of a robot that holds no route, which is about no task.
     #[must_use]
     pub fn task_id(&self) -> Uuid {
         match self {
@@ -575,6 +678,7 @@ impl RobotTaskEvent {
             | Self::TaskProgress { task_id, .. }
             | Self::TaskCompleted { task_id, .. }
             | Self::TaskFailed { task_id, .. } => *task_id,
+            Self::RouteReport { task_id, .. } => task_id.unwrap_or_default(),
         }
     }
 }
@@ -597,6 +701,7 @@ mod tests {
                 RobotTaskEvent::TaskProgress { .. } => "TaskProgress",
                 RobotTaskEvent::TaskCompleted { .. } => "TaskCompleted",
                 RobotTaskEvent::TaskFailed { .. } => "TaskFailed",
+                RobotTaskEvent::RouteReport { .. } => "RouteReport",
             }
         }
         let sample = RobotTaskEvent::TaskStarted {

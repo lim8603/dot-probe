@@ -17,7 +17,7 @@ insecure-plaintext = ["probe-tls/insecure-plaintext"]
 
 [dependencies]
 axum = { workspace = true }
-jsonwebtoken = { workspace = true }
+probe-auth = { path = "../../core/probe-auth" }
 probe-device-link-virtual = { path = "../../plugins/devices/links/probe-device-link-virtual" }
 probe-device-safety-scanner-virtual = { path = "../../plugins/devices/scanners/probe-device-safety-scanner-virtual" }
 probe-fleet-interface-conduit = { path = "../../plugins/adapters/interfaces/probe-fleet-interface-conduit" }
@@ -35,6 +35,7 @@ toml = "0.8"
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
+jsonwebtoken = { workspace = true }
 # The fleet's side of the link, and a broker in the test process for both to reach.
 probe-fleet-interface = { path = "../../ports/probe-fleet-interface" }
 probe-fleet-interface-conduit = { path = "../../plugins/adapters/interfaces/probe-fleet-interface-conduit" }

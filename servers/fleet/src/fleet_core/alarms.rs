@@ -617,11 +617,7 @@ impl FleetCore {
                     ("contract", version.to_string()),
                     (
                         "accepted",
-                        format!(
-                            "{}-{}",
-                            probe_fleet_interface::ACCEPTED_CONTRACTS.start(),
-                            probe_fleet_interface::ACCEPTED_CONTRACTS.end()
-                        ),
+                        probe_fleet_interface::CONTRACT_VERSION.to_string(),
                     ),
                 ]))
             });

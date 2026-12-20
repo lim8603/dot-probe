@@ -24,8 +24,8 @@ use std::sync::{Mutex, mpsc};
 
 use probe_fleet_interface::error::AdapterError;
 use probe_fleet_interface::state::{
-    AlarmCategory, AlarmGrade, AlarmRecovery, EmergencyStopRelease, ReportedAlarm, RobotFaultState,
-    RobotRunState, RobotStateUpdated, RobotTaskEvent, SpeedCapHeld,
+    AlarmCategory, AlarmGrade, AlarmRecovery, EmergencyStopRelease, ReleaseHeld, ReportedAlarm,
+    RobotFaultState, RobotRunState, RobotStateUpdated, RobotTaskEvent, SpeedCapHeld,
 };
 use probe_fleet_interface::types::{
     AdapterAck, Capabilities, Interrupt, LoadAboard, TaskBinding, TaskSpec, capability,
@@ -79,6 +79,12 @@ pub use handover::{
 };
 mod port_work;
 use port_work::{Outcome, PortWork};
+mod route;
+pub use route::{
+    failed_event, held_route_from_pb, held_route_report_from_pb, held_route_report_to_pb,
+    held_route_to_pb, release_from_pb, release_to_pb, route_report_event, route_report_from_pb,
+    route_report_to_pb,
+};
 mod self_check;
 /// How the MQTT stand-in robot's simulated equipment behaves at a port.
 pub use probe_handshake::Scenario as EquipmentScenario;
@@ -124,6 +130,7 @@ fn to_pb_dispatch(task: &TaskSpec) -> pb::DispatchRequest {
         rejoin: task.rejoin,
         doors: equipment::doors_to_pb(&task.doors),
         released_until: task.released_until,
+        released_beyond_mm: task.released_beyond_mm,
         load: load_aboard_to_pb(&task.load),
     }
 }
@@ -215,7 +222,12 @@ fn from_pb_state(msg: &pb::RobotState) -> RobotStateUpdated {
         .filter_map(|s| Uuid::parse_str(s).ok())
         .collect();
     state.route_next = msg.route_next;
-    state.released_until = msg.released_until;
+    state.release = msg.release.as_ref().map(release_from_pb);
+    state.route_offset_mm = msg.route_offset_mm;
+    state.held_route = msg.held_route.as_ref().map(held_route_report_from_pb);
+    // An empty name is a robot that names no map.
+    state.map_id = msg.map_id.clone().filter(|map| !map.is_empty());
+    state.z = msg.z;
     state.speed_cap = msg.speed_cap.map(|held| SpeedCapHeld {
         revision: held.revision,
         speed_mmps: held.speed_mmps,
@@ -326,13 +338,18 @@ fn to_pb_interrupt(interrupt: &Interrupt) -> Option<pb::InterruptRequest> {
             attempt,
             revision,
             released_until,
+            released_beyond_mm,
+            route_hash,
         } => {
             req.task_id = task_id.to_string();
             req.attempt = *attempt;
             req.revision = *revision;
             req.released_until = *released_until;
+            req.released_beyond_mm = *released_beyond_mm;
+            req.route_hash.clone_from(route_hash);
             pb::InterruptKind::Release
         }
+        Interrupt::SayRoute => pb::InterruptKind::SayRoute,
         Interrupt::SpeedCap {
             task_id,
             attempt,
@@ -369,6 +386,19 @@ fn not_in_contract(interrupt: &Interrupt) -> AdapterAck {
 pub(crate) struct FailureGate(Mutex<Option<(String, u32)>>);
 
 impl FailureGate {
+    /// The port's event for what the robot published on its event topic: a task
+    /// failure goes through the gate, an answer about its route as it is.
+    pub(crate) fn pass_event(
+        &self,
+        robot_id: Uuid,
+        msg: &pb::RobotEvent,
+    ) -> Option<RobotTaskEvent> {
+        match msg.event.as_ref()? {
+            pb::robot_event::Event::TaskFailed(failed) => self.pass(robot_id, failed),
+            pb::robot_event::Event::RouteReport(report) => route_report_from_pb(robot_id, report),
+        }
+    }
+
     /// The port's event for `msg`, unless this failure was passed on already.
     pub(crate) fn pass(&self, robot_id: Uuid, msg: &pb::TaskFailed) -> Option<RobotTaskEvent> {
         let key = (msg.task_id.clone(), msg.attempt);
@@ -715,11 +745,12 @@ impl DispatchAcks {
 /// does not for a release or a speed cap: one goes out at every node a robot
 /// passes or each time the cap moves, and the robot's state frame says what it
 /// holds, so the fleet reads that and sends the latest again while the robot
-/// holds an older one (ADR-103).
+/// holds an older one (ADR-103). Nor for a question about its route: the answer
+/// is an event the fleet asks for again until it comes (ADR-113).
 fn awaits_ack(interrupt: &Interrupt) -> bool {
     !matches!(
         interrupt,
-        Interrupt::Release { .. } | Interrupt::SpeedCap { .. }
+        Interrupt::Release { .. } | Interrupt::SpeedCap { .. } | Interrupt::SayRoute
     )
 }
 
@@ -841,9 +872,9 @@ impl Inbound {
                 }
             }
             Some("event") => {
-                if let Some(event) = pb::TaskFailed::decode(payload)
+                if let Some(event) = pb::RobotEvent::decode(payload)
                     .ok()
-                    .and_then(|msg| self.failures.pass(self.robot_id, &msg))
+                    .and_then(|msg| self.failures.pass_event(self.robot_id, &msg))
                 {
                     let _ = self.event.send(event);
                 }
@@ -1236,6 +1267,14 @@ struct Live {
     drive_left_ms: Option<u64>,
     /// The attempt of the dispatch the robot is on, given back when it ends it.
     attempt: u32,
+    /// How far the executing task's route is released: the window it was
+    /// dispatched with, grown by each release taken; `None` for a task
+    /// dispatched whole. The stand-in drives no route, so it only holds the
+    /// number and says it back, as a robot does, or the fleet would send the
+    /// latest release again for as long as the task runs.
+    release: Option<pb::ReleaseHeld>,
+    /// The flow cap the fleet last set for the executing task.
+    speed_cap: Option<pb::SpeedCapHeld>,
     /// This boot.
     boot_id: String,
     /// The boot of the last handover the robot took.
@@ -1281,18 +1320,70 @@ impl Live {
                 self.paused = false;
                 Ok(None)
             }
-            // This stand-in robot drives no route, so it holds no release to grow
-            // and no cap to drive by.
-            Ok(pb::InterruptKind::Release) => Err("release not taken by this robot".to_owned()),
-            Ok(pb::InterruptKind::SpeedCap) => Err("speed cap not taken by this robot".to_owned()),
+            Ok(pb::InterruptKind::Release) => self.take_release(req).map(|()| None),
+            Ok(pb::InterruptKind::SpeedCap) => self.take_speed_cap(req).map(|()| None),
+            // The stand-in says no route (`held_route` is absent), so none is asked of it;
+            // an ask that comes anyway is taken and answered with nothing.
+            Ok(pb::InterruptKind::SayRoute) => Ok(None),
             Ok(pb::InterruptKind::Unspecified) | Err(_) => Err("unknown interrupt kind".to_owned()),
         }
+    }
+
+    /// Whether `req` is for the task and try the robot is on.
+    fn is_for_this_try(&self, req: &pb::InterruptRequest) -> bool {
+        !req.task_id.is_empty()
+            && self.frontier.executing_task == req.task_id
+            && req.attempt == self.attempt
+    }
+
+    /// Takes a release of more of the route; one that reaches no further than held,
+    /// by node and then by distance, is taken and changes nothing, as a repeat is,
+    /// whatever its revision. One that ends between nodes is refused: the stand-in
+    /// announces no robot that stops there. A route dispatched whole has nothing
+    /// left to release.
+    fn take_release(&mut self, req: &pb::InterruptRequest) -> Result<(), String> {
+        if !self.is_for_this_try(req) {
+            return Err("release: not for the task and try the robot is on".to_owned());
+        }
+        if req.released_beyond_mm > 0 {
+            return Err("release: this robot stands on nodes, not between them".to_owned());
+        }
+        if let Some(held) = &mut self.release
+            && req.released_until > held.until
+        {
+            *held = pb::ReleaseHeld {
+                revision: req.revision,
+                until: req.released_until,
+                beyond_mm: 0,
+            };
+        }
+        Ok(())
+    }
+
+    /// Takes a flow cap. The stand-in drives no route, so it only holds the cap
+    /// and says it back; one numbered no higher than the cap held is dropped.
+    fn take_speed_cap(&mut self, req: &pb::InterruptRequest) -> Result<(), String> {
+        if !self.is_for_this_try(req) {
+            return Err("speed cap: not for the task and try the robot is on".to_owned());
+        }
+        if self
+            .speed_cap
+            .is_none_or(|held| req.revision > held.revision)
+        {
+            self.speed_cap = Some(pb::SpeedCapHeld {
+                revision: req.revision,
+                speed_mmps: req.speed_cap_mmps,
+            });
+        }
+        Ok(())
     }
 
     /// Leaves the task and its mission, back to idle, and names the task ended.
     fn abandon(&mut self, error: &str) -> pb::TaskFailed {
         self.work = None;
         self.drive_left_ms = None;
+        self.release = None;
+        self.speed_cap = None;
         pb::TaskFailed {
             task_id: std::mem::take(&mut self.frontier).executing_task,
             error: error.to_owned(),
@@ -1327,6 +1418,8 @@ impl Live {
                 .clone()
                 .map(|l| pb::LayoutSlot { layout: Some(l) }),
             system_reset_refusals: std::mem::take(&mut self.system_reset_refusals),
+            release: self.release,
+            speed_cap: self.speed_cap,
             ..Default::default()
         }
     }
@@ -1351,10 +1444,13 @@ impl Live {
     }
 
     /// Takes up an accepted task: its handshake when it carries one, else its
-    /// drive when the robot carries tasks out.
-    fn take_up(&mut self, work: Option<PortWork>) {
+    /// drive when the robot carries tasks out, and the release it was dispatched
+    /// with.
+    fn take_up(&mut self, work: Option<PortWork>, released: Option<u32>) {
         self.drive_left_ms = if work.is_none() { self.drive_ms } else { None };
         self.work = work;
+        self.release = released.map(|until| release_to_pb(&ReleaseHeld::dispatched(until)));
+        self.speed_cap = None;
     }
 
     /// Runs a cycle of the executing task's handshake or drive. Returns `None`
@@ -1396,6 +1492,8 @@ impl Live {
     fn complete(&mut self) -> Ended {
         let done = std::mem::take(&mut self.frontier.executing_task);
         self.frontier.completed_tasks.push(done);
+        self.release = None;
+        self.speed_cap = None;
         Ended::Completed
     }
 }
@@ -1426,6 +1524,9 @@ pub struct MqttConduitRobot {
     reject_reason: Option<String>,
     /// When set, the robot refuses every interrupt with this reason.
     interrupt_refusal: Option<String>,
+    /// Whether the robot announces its boot; one that does not is heard as any
+    /// robot that speaks no conduit contract is ([`unannounced`](Self::unannounced)).
+    announces: bool,
     /// How long the robot takes to answer a dispatch. It goes on taking
     /// interrupts meanwhile.
     ack_delay: std::time::Duration,
@@ -1535,6 +1636,7 @@ impl MqttConduitRobot {
             robot_id,
             reject_reason: None,
             interrupt_refusal: None,
+            announces: true,
             ack_delay: std::time::Duration::ZERO,
             start_pose: (0.0, 0.0, 0.0),
             alarms: Vec::new(),
@@ -1652,6 +1754,15 @@ impl MqttConduitRobot {
     #[must_use]
     pub fn refusing_interrupts(mut self, reason: impl Into<String>) -> Self {
         self.interrupt_refusal = Some(reason.into());
+        self
+    }
+
+    /// Make this robot announce nothing, as a robot of no conduit contract does:
+    /// the fleet gets its state and no boot, so it does not drive it by releases
+    /// and holds it back with a Pause where traffic must.
+    #[must_use]
+    pub fn unannounced(mut self) -> Self {
+        self.announces = false;
         self
     }
 
@@ -1890,6 +2001,7 @@ impl MqttConduitRobot {
             syncs_seen: self.syncs_seen,
             reject_reason: self.reject_reason,
             interrupt_refusal: self.interrupt_refusal,
+            announces: self.announces,
             ack_delay: self.ack_delay,
             dispatch_seen: self.dispatch_seen,
             interrupts_seen: self.interrupts_seen,
@@ -1908,6 +2020,7 @@ struct Reactor {
     live: std::sync::Mutex<Live>,
     reject_reason: Option<String>,
     interrupt_refusal: Option<String>,
+    announces: bool,
     ack_delay: std::time::Duration,
     dispatch_seen: watch::Sender<Option<pb::DispatchRequest>>,
     interrupts_seen: watch::Sender<u32>,
@@ -1978,13 +2091,15 @@ impl Reactor {
     /// Announces this boot, retained, then the current state: what a robot does
     /// on every connection.
     async fn introduce(&self) {
-        let announcement = self.live().announcement(self.robot_id);
-        self.publish(
-            announce_topic(self.robot_id),
-            true,
-            announcement.encode_to_vec(),
-        )
-        .await;
+        if self.announces {
+            let announcement = self.live().announcement(self.robot_id);
+            self.publish(
+                announce_topic(self.robot_id),
+                true,
+                announcement.encode_to_vec(),
+            )
+            .await;
+        }
         self.announce().await;
     }
 
@@ -2064,6 +2179,19 @@ impl Reactor {
             self.reject_reason
                 .clone()
                 .or_else(|| equipment::unreadable_equipment(&req))
+                // The stand-in never moves, so a rejoin is out of its reach as it is
+                // for a robot too far off the node; the fleet leaves it under the
+                // alarm instead of waiting on a drive that never comes.
+                .or_else(|| {
+                    req.rejoin
+                        .then(|| probe_fleet_interface::REJOIN_OUT_OF_REACH.to_owned())
+                })
+                .or_else(|| {
+                    (req.released_beyond_mm > 0).then(|| {
+                        "released_beyond_mm: this robot stands on nodes, not between them"
+                            .to_owned()
+                    })
+                })
                 .or_else(|| {
                     let live = self.live();
                     live.layout
@@ -2074,6 +2202,7 @@ impl Reactor {
                 })
         };
         let attempt = req.attempt;
+        let released = req.released_until;
         // A protocol the executor cannot run is refused here, at the contact node,
         // before anything has moved.
         let mut work = None;
@@ -2125,7 +2254,7 @@ impl Reactor {
                 let mut live = self.live();
                 live.frontier.advance(task_id, mission_id);
                 live.attempt = attempt;
-                live.take_up(work);
+                live.take_up(work, released);
             }
             self.announce().await;
         }
@@ -2141,8 +2270,12 @@ impl Reactor {
         self.announce().await;
         if let Ended::Failed(ended) = ended {
             // Not retained: an ending is an event, not state.
-            self.publish(event_topic(self.robot_id), false, ended.encode_to_vec())
-                .await;
+            self.publish(
+                event_topic(self.robot_id),
+                false,
+                failed_event(ended).encode_to_vec(),
+            )
+            .await;
         }
     }
 
@@ -2168,8 +2301,12 @@ impl Reactor {
                 self.announce().await;
                 if let Some(ended) = ended {
                     // Not retained: an ending is an event, not state.
-                    self.publish(event_topic(self.robot_id), false, ended.encode_to_vec())
-                        .await;
+                    self.publish(
+                        event_topic(self.robot_id),
+                        false,
+                        failed_event(ended).encode_to_vec(),
+                    )
+                    .await;
                 }
                 (true, String::new())
             }
@@ -2231,9 +2368,9 @@ mod tracer {
 
         inbound.deliver(&topic("state"), &frame(1));
         inbound.deliver(&topic("state"), &frame(1));
-        inbound.deliver(&topic("event"), &failed(1).encode_to_vec());
+        inbound.deliver(&topic("event"), &failed_event(failed(1)).encode_to_vec());
         inbound.deliver(&topic("state"), &frame(2));
-        inbound.deliver(&topic("event"), &failed(2).encode_to_vec());
+        inbound.deliver(&topic("event"), &failed_event(failed(2)).encode_to_vec());
 
         let passed: Vec<_> = events.try_iter().collect();
         assert_eq!(passed.len(), 2, "one per attempt: {passed:?}");
@@ -2243,6 +2380,50 @@ mod tracer {
                 if *t == task_id && error == "path_failed"
         ));
         assert_eq!(states.try_iter().count(), 3, "every frame is still state");
+    }
+
+    /// A robot's answer about its route comes on the event topic beside its task
+    /// failures and reaches the fleet as it said it, once per answer.
+    #[test]
+    fn an_answer_about_the_route_comes_on_the_event_topic() {
+        let robot_id = Uuid::new_v4();
+        let task_id = Uuid::new_v4();
+        let (event, events) = mpsc::channel();
+        let inbound = Inbound {
+            robot_id,
+            state: mpsc::channel().0,
+            ack: DispatchAcks::default(),
+            interrupt_ack: mpsc::channel().0,
+            event,
+            failures: FailureGate::default(),
+            announce: mpsc::channel().0,
+            counters: mpsc::channel().0,
+            counters_replies: CountersReplies::default(),
+        };
+        let topic = format!("/tenants/{robot_id}/conduit/event");
+        let answer = route_report_event(pb::RouteReport {
+            task_id: task_id.to_string(),
+            route: Some(pb::HeldRoute {
+                attempt: 1,
+                hash: "4277c6d141ae8379".into(),
+                ..Default::default()
+            }),
+            nodes: vec!["N1".into(), "N2".into()],
+        })
+        .encode_to_vec();
+        inbound.deliver(&topic, &answer);
+        inbound.deliver(&topic, &answer);
+        // A payload that is no event is dropped, not read as an answer of nothing.
+        inbound.deliver(&topic, &[0xff, 0xff]);
+        inbound.deliver(&topic, &[]);
+        let passed: Vec<_> = events.try_iter().collect();
+        assert_eq!(passed.len(), 2, "each answer reaches the fleet: {passed:?}");
+        assert!(matches!(
+            &passed[0],
+            RobotTaskEvent::RouteReport { robot_id: r, task_id: Some(t), route: Some(route), nodes }
+                if *r == robot_id && *t == task_id && route.hash == "4277c6d141ae8379"
+                    && nodes == &["N1", "N2"]
+        ));
     }
 
     /// Only an alarm that stops the robot faults it: below a stop the robot still
@@ -2516,6 +2697,82 @@ mod tracer {
         }
         assert!(!awaits_ack(&cap(Some(600))));
         assert!(awaits_ack(&Interrupt::Pause));
+    }
+
+    /// A release goes out with how far past its node it reaches and the route it
+    /// counts in; a question about the route goes out with no task and is not
+    /// waited for.
+    #[test]
+    fn a_release_goes_out_with_its_distance_and_route_and_a_question_with_neither() {
+        let task_id = Uuid::new_v4();
+        let release = |released_beyond_mm| Interrupt::Release {
+            task_id,
+            attempt: 2,
+            revision: 5,
+            released_until: 3,
+            released_beyond_mm,
+            route_hash: "4277c6d141ae8379".to_owned(),
+        };
+        for beyond in [0, 250] {
+            let req = to_pb_interrupt(&release(beyond)).unwrap();
+            assert_eq!(req.kind(), pb::InterruptKind::Release);
+            assert_eq!(req.task_id, task_id.to_string());
+            assert_eq!((req.attempt, req.revision, req.released_until), (2, 5, 3));
+            assert_eq!(req.released_beyond_mm, beyond);
+            assert_eq!(req.route_hash, "4277c6d141ae8379");
+        }
+        assert!(!awaits_ack(&release(0)));
+
+        let ask = to_pb_interrupt(&Interrupt::SayRoute).unwrap();
+        assert_eq!(ask.kind(), pb::InterruptKind::SayRoute);
+        assert!(ask.task_id.is_empty());
+        assert!(!awaits_ack(&Interrupt::SayRoute));
+    }
+
+    /// What a robot says of its release, route, map and height reaches the fleet
+    /// as it said it; one that says none of it reads as none, an empty map name
+    /// as none, and a report with no route inside as a robot that holds none.
+    #[test]
+    fn the_new_fields_of_a_frame_reach_the_fleet_as_said() {
+        let silent = from_pb_state(&pb::RobotState::default());
+        assert_eq!(
+            (silent.release, silent.route_offset_mm, silent.held_route),
+            (None, None, None)
+        );
+        assert_eq!((silent.map_id, silent.z), (None, None));
+
+        let said = from_pb_state(&pb::RobotState {
+            release: Some(pb::ReleaseHeld {
+                revision: 4,
+                until: 2,
+                beyond_mm: 0,
+            }),
+            route_offset_mm: Some(1_250),
+            held_route: Some(pb::HeldRouteReport { route: None }),
+            map_id: Some("hall".to_owned()),
+            z: Some(3.5),
+            ..Default::default()
+        });
+        assert_eq!(
+            said.release,
+            Some(ReleaseHeld {
+                revision: 4,
+                until: 2,
+                beyond_mm: 0
+            })
+        );
+        assert_eq!(said.route_offset_mm, Some(1_250));
+        assert_eq!(
+            said.held_route,
+            Some(probe_fleet_interface::HeldRouteReport::default())
+        );
+        assert_eq!((said.map_id.as_deref(), said.z), (Some("hall"), Some(3.5)));
+
+        let empty_map = from_pb_state(&pb::RobotState {
+            map_id: Some(String::new()),
+            ..Default::default()
+        });
+        assert_eq!(empty_map.map_id, None);
     }
 
     /// The cap a robot echoes reaches the fleet as it said it: a lifted cap stays
@@ -4301,6 +4558,86 @@ mod interrupt_tracer {
             assert!(live.interrupt(&req).is_err(), "kind {kind}");
         }
         assert!(!live.paused);
+    }
+
+    /// The stand-in drives no route, so it holds the window it was dispatched
+    /// with and the cap it was set, and says them back: a release only grows it,
+    /// a cap goes only by a higher number, one for another task or try is
+    /// refused, and both end with the task.
+    #[test]
+    fn a_release_and_a_speed_cap_are_held_and_said_back_until_the_task_ends() {
+        let task = Uuid::new_v4().to_string();
+        let mut live = Live::default();
+        live.frontier
+            .advance(task.clone(), Uuid::new_v4().to_string());
+        live.attempt = 1;
+        live.take_up(None, Some(0));
+        let robot = Uuid::new_v4();
+        let said = |live: &mut Live| {
+            let report = live.report(robot, (0.0, 0.0, 0.0));
+            (report.release, report.speed_cap)
+        };
+        let release = |revision, released_until| pb::InterruptRequest {
+            kind: pb::InterruptKind::Release.into(),
+            task_id: task.clone(),
+            attempt: 1,
+            revision,
+            released_until,
+            ..Default::default()
+        };
+        let cap = |revision, speed_cap_mmps| pb::InterruptRequest {
+            kind: pb::InterruptKind::SpeedCap.into(),
+            task_id: task.clone(),
+            attempt: 1,
+            revision,
+            speed_cap_mmps,
+            ..Default::default()
+        };
+
+        let held_until = |revision, until| {
+            Some(pb::ReleaseHeld {
+                revision,
+                until,
+                beyond_mm: 0,
+            })
+        };
+        assert_eq!(said(&mut live), (held_until(0, 0), None), "as dispatched");
+        assert!(live.interrupt(&release(1, 2)).is_ok());
+        assert_eq!(said(&mut live).0, held_until(1, 2));
+        assert!(live.interrupt(&release(2, 1)).is_ok());
+        assert_eq!(said(&mut live).0, held_until(1, 2), "never taken back");
+        // Further is taken whatever its number: the fleet may number from a stale
+        // reading.
+        assert!(live.interrupt(&release(1, 3)).is_ok());
+        assert_eq!(said(&mut live).0, held_until(1, 3));
+        // A stop between nodes is not one this robot makes.
+        let mut between = release(4, 4);
+        between.released_beyond_mm = 300;
+        assert!(live.interrupt(&between).is_err());
+        assert_eq!(said(&mut live).0, held_until(1, 3));
+
+        assert!(live.interrupt(&cap(1, Some(600))).is_ok());
+        let held = |revision, speed_mmps| {
+            Some(pb::SpeedCapHeld {
+                revision,
+                speed_mmps,
+            })
+        };
+        assert_eq!(said(&mut live).1, held(1, Some(600)));
+        assert!(live.interrupt(&cap(1, Some(300))).is_ok());
+        assert_eq!(said(&mut live).1, held(1, Some(600)), "a number not above");
+        assert!(live.interrupt(&cap(2, None)).is_ok());
+        assert_eq!(said(&mut live).1, held(2, None), "lifted, and said so");
+
+        let mut other_try = release(3, 3);
+        other_try.attempt = 2;
+        assert!(live.interrupt(&other_try).is_err());
+        let mut other_task = cap(3, None);
+        other_task.task_id = Uuid::new_v4().to_string();
+        assert!(live.interrupt(&other_task).is_err());
+
+        assert!(matches!(live.complete(), Ended::Completed));
+        assert_eq!(said(&mut live), (None, None), "ends with the task");
     }
 }
 

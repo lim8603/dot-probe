@@ -4,7 +4,7 @@
 use super::{
     Alarm, AlarmCode, AlarmGrade, AlarmOrigin, AlarmRecovery, BTreeMap, BTreeSet, DispatchIntent,
     FleetCore, HashSet, Kinematics, OFF_GRAPH_CODE, ParkMove, REJOIN_AFTER_AUTO_MS,
-    REJOIN_CONTRACT, REJOIN_MAX_OFF_AXIS_RAD, REJOIN_REACH_M, RobotInput, RobotRunState,
+    REJOIN_MAX_OFF_AXIS_RAD, REJOIN_REACH_M, RobotAnnounce, RobotInput, RobotRunState,
     RobotTaskEvent, STRANDED_ON_LINK_CODE, TaskBinding, TaskSpec, Uuid, alarm_params,
 };
 
@@ -264,7 +264,7 @@ impl FleetCore {
     /// Where `input`'s robot is brought back onto the network: the node nearest
     /// it, if it is one the fleet brings back. Not one it holds a route for,
     /// that works, is `busy`, is not in service on automatic, can set off
-    /// where it stands, does not speak [`REJOIN_CONTRACT`] or was refused a
+    /// where it stands, does not speak the contract or was refused a
     /// rejoin; nor one farther from that node than [`REJOIN_REACH_M`] or than
     /// half the way to the node's nearest other node, so the node it goes to
     /// is never in doubt; nor one with the node more than
@@ -277,7 +277,7 @@ impl FleetCore {
     fn rejoin_to(&self, input: &RobotInput, busy: &HashSet<Uuid>) -> Option<RejoinTo> {
         let world = self.world.as_ref()?;
         let announce = input.handover.announce.as_ref();
-        let speaks = announce.is_some_and(|a| a.contract_version >= REJOIN_CONTRACT);
+        let speaks = announce.is_some_and(RobotAnnounce::speaks_contract);
         if !speaks
             || !input.localized
             || !input.automatic
