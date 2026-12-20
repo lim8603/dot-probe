@@ -1250,6 +1250,43 @@ impl Frontier {
     }
 }
 
+/// The route of a dispatch the stand-in took, as the fleet sent it: what it says
+/// it holds in every state frame and, with the nodes, when the fleet asks. The
+/// hash is the port's [`route_hash`](probe_fleet_interface::route_hash), so the
+/// stand-in and the fleet name the same route alike. See ADR-113.
+#[derive(Debug, Clone)]
+struct TakenRoute {
+    /// The task the route came with.
+    task: String,
+    route: pb::HeldRoute,
+    /// The route's node ids in order.
+    nodes: Vec<String>,
+}
+
+impl TakenRoute {
+    fn of(req: &pb::DispatchRequest) -> Self {
+        Self {
+            task: req.task_id.clone(),
+            route: pb::HeldRoute {
+                attempt: req.attempt,
+                hash: hash_of(req),
+                layout: req.layout.clone(),
+                starts_on_link: req.starts_on_link,
+                rejoin: req.rejoin,
+            },
+            nodes: req.route.clone(),
+        }
+    }
+}
+
+/// The port's [`route_hash`](probe_fleet_interface::route_hash) of the route
+/// `req` dispatches. A layout reference that names nothing counts as none, as
+/// the fleet reads it.
+fn hash_of(req: &pb::DispatchRequest) -> String {
+    let layout = req.layout.as_ref().and_then(layout_from_pb);
+    probe_fleet_interface::route_hash(layout.as_ref(), req.starts_on_link, req.rejoin, &req.route)
+}
+
 /// What the MQTT robot reports and re-announces on every reconnect: its execution
 /// frontier, whether a Pause holds it, and its standing alarms; and the handshake
 /// it is running at an equipment port, if any.
@@ -1278,6 +1315,14 @@ struct Live {
     release: Option<pb::ReleaseHeld>,
     /// The flow cap the fleet last set for the executing task.
     speed_cap: Option<pb::SpeedCapHeld>,
+    /// The route of the last dispatch taken; the stand-in holds it only while it
+    /// is on that dispatch's task ([`Self::held_route`]).
+    route: Option<TakenRoute>,
+    /// Whether the stand-in announces its boot, as a robot of the contract does.
+    /// One that does not stands in for a robot of no contract: its frames name
+    /// no boot and say nothing of the route it holds, so the fleet neither
+    /// waits for its announcement nor asks it for a route.
+    announces: bool,
     /// This boot.
     boot_id: String,
     /// The boot of the last handover the robot took.
@@ -1325,8 +1370,8 @@ impl Live {
             }
             Ok(pb::InterruptKind::Release) => self.take_release(req).map(|()| None),
             Ok(pb::InterruptKind::SpeedCap) => self.take_speed_cap(req).map(|()| None),
-            // The stand-in says no route (`held_route` is absent), so none is asked of it;
-            // an ask that comes anyway is taken and answered with nothing.
+            // Taken here; the answer goes out on the event topic
+            // ([`Self::route_report`]).
             Ok(pb::InterruptKind::SayRoute) => Ok(None),
             Ok(pb::InterruptKind::Unspecified) | Err(_) => Err("unknown interrupt kind".to_owned()),
         }
@@ -1339,14 +1384,49 @@ impl Live {
             && req.attempt == self.attempt
     }
 
+    /// The route the stand-in holds: that of the dispatch it took, while it is on
+    /// that dispatch's task. A task over, or one it was seeded with and never
+    /// sent, holds none.
+    fn held_route(&self) -> Option<&TakenRoute> {
+        self.route.as_ref().filter(|taken| {
+            !self.frontier.executing_task.is_empty() && taken.task == self.frontier.executing_task
+        })
+    }
+
+    /// Whether `req` dispatches the task under way with another route than the one
+    /// held. Taken as a copy, it would leave the stand-in on the old route while
+    /// the fleet reads the new one.
+    fn route_differs(&self, req: &pb::DispatchRequest) -> bool {
+        self.held_route()
+            .is_some_and(|taken| taken.task == req.task_id && taken.route.hash != hash_of(req))
+    }
+
+    /// The answer to a question about the route held: the task, what the state
+    /// frame says of the route, and its nodes; all empty when none is held.
+    fn route_report(&self) -> pb::RouteReport {
+        let taken = self.held_route();
+        pb::RouteReport {
+            task_id: taken.map(|t| t.task.clone()).unwrap_or_default(),
+            route: taken.map(|t| t.route.clone()),
+            nodes: taken.map(|t| t.nodes.clone()).unwrap_or_default(),
+        }
+    }
+
     /// Takes a release of more of the route; one that reaches no further than held,
     /// by node and then by distance, is taken and changes nothing, as a repeat is,
     /// whatever its revision. One that ends between nodes is refused: the stand-in
-    /// announces no robot that stops there. A route dispatched whole has nothing
-    /// left to release.
+    /// announces no robot that stops there. One that names another route than the
+    /// one held is refused: its index counts in a route the stand-in does not
+    /// drive. A route dispatched whole has nothing left to release.
     fn take_release(&mut self, req: &pb::InterruptRequest) -> Result<(), String> {
         if !self.is_for_this_try(req) {
             return Err("release: not for the task and try the robot is on".to_owned());
+        }
+        if self
+            .held_route()
+            .is_none_or(|taken| taken.route.hash != req.route_hash)
+        {
+            return Err("release: not for the route the robot holds".to_owned());
         }
         if req.released_beyond_mm > 0 {
             return Err("release: this robot stands on nodes, not between them".to_owned());
@@ -1413,7 +1493,11 @@ impl Live {
             alarms: self.alarms.clone(),
             paused: self.paused,
             load: load_to_pb(self.load).into(),
-            boot_id: self.boot_id.clone(),
+            boot_id: if self.announces {
+                self.boot_id.clone()
+            } else {
+                String::new()
+            },
             handover_boot_id: self.handover_boot.clone().unwrap_or_default(),
             wall_clock_ms: Some(wall_clock_ms()),
             layout_active: self
@@ -1423,6 +1507,9 @@ impl Live {
             system_reset_refusals: std::mem::take(&mut self.system_reset_refusals),
             release: self.release,
             speed_cap: self.speed_cap,
+            held_route: self.announces.then(|| pb::HeldRouteReport {
+                route: self.held_route().map(|taken| taken.route.clone()),
+            }),
             // A frame that names no mode reads as Unknown, out of work.
             mode: pb::OperatingMode::Automatic.into(),
             ..Default::default()
@@ -1764,7 +1851,9 @@ impl MqttConduitRobot {
 
     /// Make this robot announce nothing, as a robot of no conduit contract does:
     /// the fleet gets its state and no boot, so it does not drive it by releases
-    /// and holds it back with a Pause where traffic must.
+    /// and holds it back with a Pause where traffic must. Its state names no boot
+    /// and says nothing of the route it holds, so the fleet neither waits for an
+    /// announcement nor asks it for a route.
     #[must_use]
     pub fn unannounced(mut self) -> Self {
         self.announces = false;
@@ -1997,6 +2086,7 @@ impl MqttConduitRobot {
                     .drive
                     .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX)),
                 boot_id: self.boot_id,
+                announces: self.announces,
                 layout: self.layout,
                 counters_chain: self.counters_chain,
                 system_reset_refusals: self.system_reset_refusals,
@@ -2177,8 +2267,12 @@ impl Reactor {
         // carried.
         let task_id = req.task_id.clone();
         let mission_id = req.mission_id.clone();
-        let repeat = self.live().frontier.holds(&task_id, &mission_id);
-        let mut refusal = if repeat {
+        let differs = self.live().route_differs(&req);
+        let repeat = !differs && self.live().frontier.holds(&task_id, &mission_id);
+        let taken = TakenRoute::of(&req);
+        let mut refusal = if differs {
+            Some(probe_fleet_interface::ROUTE_DIFFERS.to_owned())
+        } else if repeat {
             None
         } else {
             self.reject_reason
@@ -2260,6 +2354,7 @@ impl Reactor {
                 live.frontier.advance(task_id, mission_id);
                 live.attempt = attempt;
                 live.take_up(work, released);
+                live.route = Some(taken);
             }
             self.announce().await;
         }
@@ -2301,9 +2396,20 @@ impl Reactor {
         } else {
             self.live().interrupt(&req)
         };
+        let asked = pb::InterruptKind::try_from(req.kind) == Ok(pb::InterruptKind::SayRoute);
         let (accepted, reason) = match outcome {
             Ok(ended) => {
                 self.announce().await;
+                if asked && self.announces {
+                    // Not retained: an answer is an event, not state.
+                    let report = self.live().route_report();
+                    self.publish(
+                        event_topic(self.robot_id),
+                        false,
+                        route_report_event(report).encode_to_vec(),
+                    )
+                    .await;
+                }
                 if let Some(ended) = ended {
                     // Not retained: an ending is an event, not state.
                     self.publish(
@@ -4600,6 +4706,14 @@ mod interrupt_tracer {
             .advance(task.clone(), Uuid::new_v4().to_string());
         live.attempt = 1;
         live.take_up(None, Some(0));
+        let taken = TakenRoute::of(&pb::DispatchRequest {
+            task_id: task.clone(),
+            attempt: 1,
+            route: ["A", "B", "C", "D", "E"].map(str::to_owned).to_vec(),
+            ..Default::default()
+        });
+        let route_hash = taken.route.hash.clone();
+        live.route = Some(taken);
         let robot = Uuid::new_v4();
         let said = |live: &mut Live| {
             let report = live.report(robot, (0.0, 0.0, 0.0));
@@ -4611,6 +4725,7 @@ mod interrupt_tracer {
             attempt: 1,
             revision,
             released_until,
+            route_hash: route_hash.clone(),
             ..Default::default()
         };
         let cap = |revision, speed_cap_mmps| pb::InterruptRequest {
@@ -4666,6 +4781,131 @@ mod interrupt_tracer {
 
         assert!(matches!(live.complete(), Ended::Completed));
         assert_eq!(said(&mut live), (None, None), "ends with the task");
+    }
+
+    /// A dispatch of `task` on its second try, along `route`, planned on a layout
+    /// and starting on a link.
+    fn routed_dispatch(task: &str, mission: &str, route: &[&str]) -> pb::DispatchRequest {
+        pb::DispatchRequest {
+            task_id: task.to_owned(),
+            mission_id: mission.to_owned(),
+            attempt: 2,
+            route: route.iter().map(|n| (*n).to_owned()).collect(),
+            layout: Some(pb::LayoutRef {
+                map: "plant".into(),
+                hash: "ab12".into(),
+            }),
+            starts_on_link: true,
+            released_until: Some(1),
+            ..Default::default()
+        }
+    }
+
+    /// A stand-in of the contract that took `sent`.
+    fn on_dispatch(sent: &pb::DispatchRequest) -> Live {
+        let mut live = Live {
+            announces: true,
+            ..Live::default()
+        };
+        live.frontier
+            .advance(sent.task_id.clone(), sent.mission_id.clone());
+        live.attempt = sent.attempt;
+        live.take_up(None, sent.released_until);
+        live.route = Some(TakenRoute::of(sent));
+        live
+    }
+
+    /// The stand-in keeps the route of the dispatch it took, as a robot does: it
+    /// says it in every frame while it is on that task and none otherwise, gives
+    /// the nodes when asked, and tells the same task sent with another route from
+    /// a copy. One that announces no boot says nothing of its route.
+    #[test]
+    fn the_route_taken_is_held_said_and_told_from_another() {
+        let robot = Uuid::new_v4();
+        let task = Uuid::new_v4().to_string();
+        let mission = Uuid::new_v4().to_string();
+        let said = |live: &mut Live| live.report(robot, (0.0, 0.0, 0.0)).held_route;
+        let mut idle = Live::default();
+        assert_eq!(said(&mut idle), None, "a robot of no contract says nothing");
+        idle.announces = true;
+        assert_eq!(said(&mut idle), Some(pb::HeldRouteReport { route: None }));
+        assert_eq!(idle.route_report(), pb::RouteReport::default());
+
+        let sent = routed_dispatch(&task, &mission, &["A", "B", "C"]);
+        assert!(!idle.route_differs(&sent), "nothing held to differ from");
+        let mut live = on_dispatch(&sent);
+        let held = pb::HeldRoute {
+            attempt: 2,
+            hash: probe_fleet_interface::route_hash(
+                sent.layout.as_ref().and_then(layout_from_pb).as_ref(),
+                true,
+                false,
+                &sent.route,
+            ),
+            layout: sent.layout.clone(),
+            starts_on_link: true,
+            rejoin: false,
+        };
+        assert_eq!(
+            said(&mut live),
+            Some(pb::HeldRouteReport {
+                route: Some(held.clone())
+            }),
+            "every frame names the route taken"
+        );
+        assert_eq!(
+            live.route_report(),
+            pb::RouteReport {
+                task_id: task.clone(),
+                route: Some(held),
+                nodes: sent.route.clone(),
+            },
+            "asked, it gives the nodes"
+        );
+
+        assert!(!live.route_differs(&sent), "a copy of the dispatch held");
+        let other_nodes = routed_dispatch(&task, &mission, &["A", "D", "C"]);
+        assert!(live.route_differs(&other_nodes));
+        let mut other_start = sent.clone();
+        other_start.starts_on_link = false;
+        assert!(live.route_differs(&other_start), "the same nodes");
+        let other_task = routed_dispatch(&Uuid::new_v4().to_string(), &mission, &["A", "D"]);
+        assert!(!live.route_differs(&other_task), "only the task under way");
+
+        assert!(matches!(live.complete(), Ended::Completed));
+        assert_eq!(
+            said(&mut live),
+            Some(pb::HeldRouteReport { route: None }),
+            "the task over, it holds none"
+        );
+        assert_eq!(live.route_report(), pb::RouteReport::default());
+    }
+
+    /// A release that names another route than the one held, or none, is refused
+    /// and moves nothing: its index counts in a route the stand-in does not
+    /// drive.
+    #[test]
+    fn a_release_naming_another_route_is_refused() {
+        let robot = Uuid::new_v4();
+        let task = Uuid::new_v4().to_string();
+        let sent = routed_dispatch(&task, &Uuid::new_v4().to_string(), &["A", "B", "C"]);
+        let mut live = on_dispatch(&sent);
+        let name = hash_of(&sent);
+        let release = |route_hash: &str| pb::InterruptRequest {
+            kind: pb::InterruptKind::Release.into(),
+            task_id: task.clone(),
+            attempt: 2,
+            revision: 1,
+            released_until: 2,
+            route_hash: route_hash.to_owned(),
+            ..Default::default()
+        };
+        let until = |live: &mut Live| live.report(robot, (0.0, 0.0, 0.0)).release.map(|r| r.until);
+        assert!(live.interrupt(&release("")).is_err(), "names no route");
+        assert!(live.interrupt(&release("0123456789abcdef")).is_err());
+        assert_eq!(until(&mut live), Some(1), "neither moved the release");
+        assert!(live.interrupt(&release(&name)).is_ok());
+        assert_eq!(until(&mut live), Some(2));
     }
 }
 
