@@ -669,17 +669,6 @@ impl RobotTaskEvent {
         }
     }
 
-    /// Progress ratio if this is a `TaskProgress` event, `None` otherwise.
-    ///
-    /// The value should be in `[0.0, 1.0]` by convention.
-    #[must_use]
-    pub fn progress(&self) -> Option<f64> {
-        match self {
-            Self::TaskProgress { progress, .. } => Some(*progress),
-            _ => None,
-        }
-    }
-
     /// The task the event is about; nil for a [`RouteReport`](Self::RouteReport)
     /// of a robot that holds no route, which is about no task.
     #[must_use]
