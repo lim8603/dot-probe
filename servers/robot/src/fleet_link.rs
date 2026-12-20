@@ -1664,11 +1664,12 @@ impl Link {
     /// Takes the fleet's release of more of the route, a RELEASE interrupt: the
     /// robot drives the piece it is on further, and later pieces start released as
     /// far. A release for another task or another try of this one is refused, so
-    /// a late one of an earlier try lets no new one on. One that reaches no
-    /// further than the robot holds, by its node and then its distance, is dropped
-    /// without a word, whatever its number: MQTT may repeat a release, and the
-    /// fleet sends the latest again while the state frame says less. See ADR-103
-    /// and ADR-113.
+    /// a late one of an earlier try lets no new one on. One whose `route_hash`
+    /// does not name the route the robot holds for the task is dropped without a
+    /// word: its index counts in another route. One that reaches no further than
+    /// the robot holds, by its node and then its distance, is dropped without a
+    /// word, whatever its number: MQTT may repeat a release, and the fleet sends
+    /// the latest again while the state frame says less. See ADR-103 and ADR-113.
     ///
     /// # Errors
     /// The release is for a task or try the robot is not on, ends between two
@@ -1680,6 +1681,15 @@ impl Link {
             || req.attempt != self.attempt
         {
             return Err("release: not for the task and try the robot is on".to_owned());
+        }
+        // Its index counts in another route, or in one it does not name: dropped
+        // without a word, so the frame still says the release held and the fleet
+        // sends the release again for the route it learns the robot holds.
+        if self
+            .held_route()
+            .is_none_or(|taken| taken.route.hash != req.route_hash)
+        {
+            return Ok(orders);
         }
         // The robot stops on nodes: it does not announce a stop between them, so
         // the fleet is not to ask for one.

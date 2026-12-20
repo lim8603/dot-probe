@@ -103,6 +103,17 @@ fn changes(log: &str) -> Vec<Change> {
         .collect()
 }
 
+/// The name the fleet gives the route `task` dispatches, which every release
+/// of it carries.
+fn route_hash_of(task: &TaskSpec) -> String {
+    probe_fleet_interface::route_hash(
+        task.layout.as_ref(),
+        task.starts_on_link,
+        task.rejoin,
+        &task.route,
+    )
+}
+
 #[test]
 fn a_robot_let_on_as_it_creeps_to_its_window_end_keeps_its_fast_set() {
     let port = broker();
@@ -152,9 +163,9 @@ body = {{ length_m = 1.45, width_m = 0.99 }}
     });
 
     let route = (0..NODES).map(node_id).collect();
-    let mut task = TaskSpec::new(Uuid::new_v4(), "navigate").with_route(route, seat.layout.clone());
-    task.released_until = Some(3);
-    let task = seat.work_on(&task);
+    let mut spec = TaskSpec::new(Uuid::new_v4(), "navigate").with_route(route, seat.layout.clone());
+    spec.released_until = Some(3);
+    let task = seat.work_on(&spec);
     let release = |seat: &mut Seat, revision, released_until| {
         seat.fleet
             .interrupt(&Interrupt::Release {
@@ -163,7 +174,7 @@ body = {{ length_m = 1.45, width_m = 0.99 }}
                 revision,
                 released_until,
                 released_beyond_mm: 0,
-                route_hash: String::new(),
+                route_hash: route_hash_of(&spec),
             })
             .unwrap();
     };
