@@ -100,6 +100,18 @@ describe('askFleetTogether', () => {
     await expect(answer).resolves.toEqual({ value: 'backup', base: 'http://backup:8081' });
   });
 
+  it('prefers an answer `preferred` accepts at any address, else the first answer', async () => {
+    const { ask } = asker({ 'http://main:8081': 'standby', 'http://backup:8081': 'serving' });
+    await expect(askFleetTogether([MAIN, BACKUP], ask, (v) => v !== 'standby')).resolves.toEqual({
+      value: 'serving',
+      base: 'http://backup:8081',
+    });
+    await expect(askFleetTogether([MAIN, BACKUP], ask, () => false)).resolves.toEqual({
+      value: 'standby',
+      base: 'http://main:8081',
+    });
+  });
+
   it('throws the main failure when no address answers', async () => {
     const down = new TypeError('Failed to fetch');
     const { ask } = asker({ 'http://main:8081': down, 'http://backup:8081': new FleetRequestError('x', 502) });

@@ -225,9 +225,7 @@ export default function FleetView() {
   // Read by the status poll through a ref: a standby's socket fails again every few seconds, and a
   // poll restarted on each change would never finish a round.
   const socketOpenRef = useRef(false);
-  useEffect(() => {
-    socketOpenRef.current = connectionStatus === 'connected';
-  }, [connectionStatus]);
+  const socketOpen = connectionStatus === 'connected';
   const simTimeMs = useAppSelector((s) => s.fleet.simTimeMs);
   const wallTimeMs = useAppSelector((s) => s.fleet.wallTimeMs);
   const timeline = useAppSelector((s) => s.fleet.timeline);
@@ -623,6 +621,14 @@ export default function FleetView() {
   }, [liveReady, refreshOpsCounts, dispatch]);
   // Off the live floor nothing is polled, and nothing read then would be shown.
   const refreshOpsSoon = useCallback(() => opsPollRef.current?.soon(), []);
+  // A socket that opens or closes changes whose phase speaks and may change the phase itself (a
+  // standby promoted, a serving fleet gone), so the next read comes now rather than leaving the line
+  // on the last one. Only an edge counts: a standby's socket failing again keeps it closed.
+  useEffect(() => {
+    if (socketOpenRef.current === socketOpen) return;
+    socketOpenRef.current = socketOpen;
+    refreshOpsSoon();
+  }, [socketOpen, refreshOpsSoon]);
   // A new alarm (unread count rising) brings the recount forward instead of waiting 15 s.
   const prevUnreadRef = useRef(0);
   useEffect(() => {

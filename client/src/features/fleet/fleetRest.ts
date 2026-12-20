@@ -78,9 +78,10 @@ export async function askFleet<T>(
 }
 
 /**
- * Asks a floor's fleet at all of its addresses at once and returns the answer of the first address,
- * in `urls` order, that gave one. Unlike {@link askFleet} no address waits on the one before it, so
- * a main that hangs until the caller's deadline does not hide its backup's answer.
+ * Asks a floor's fleet at all of its addresses at once and returns the first answer, in `urls`
+ * order, that `preferred` accepts, else the first answer at all. Unlike {@link askFleet} no address
+ * waits on the one before it, so a main that hangs until the caller's deadline does not hide its
+ * backup's answer.
  *
  * @param urls - The floor's console WS URLs, main first.
  * @throws When no address answers: the first address's failure.
@@ -88,10 +89,13 @@ export async function askFleet<T>(
 export async function askFleetTogether<T>(
   urls: readonly string[],
   ask: (base: string) => Promise<T>,
+  preferred: (value: T) => boolean = () => true,
 ): Promise<{ value: T; base: string }> {
   const answers = await Promise.allSettled(urls.map((url) => ask(fleetHttpBase(url))));
-  for (const [i, answer] of answers.entries()) {
-    if (answer.status === 'fulfilled') return { value: answer.value, base: fleetHttpBase(urls[i]) };
-  }
+  const answered = answers.flatMap((answer, i) =>
+    answer.status === 'fulfilled' ? [{ value: answer.value, base: fleetHttpBase(urls[i]) }] : [],
+  );
+  const chosen = answered.find((a) => preferred(a.value)) ?? answered[0];
+  if (chosen) return chosen;
   throw answers.length > 0 ? (answers[0] as PromiseRejectedResult).reason : new Error('no fleet address');
 }

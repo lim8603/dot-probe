@@ -21,6 +21,12 @@ export async function fetchFleetRunStatus(
   return (await (await fleetRequest('/status', token, init, base)).json()) as FleetRunStatus;
 }
 
+const STANDBY_PHASES: ReadonlySet<FleetRunStatus['phase']> = new Set([
+  'standby',
+  'standby_incompatible',
+  'standby_manual',
+]);
+
 /**
  * `GET /status` from a floor whose socket is not open: every address at once, the first in `urls`
  * order that answers.
@@ -28,6 +34,9 @@ export async function fetchFleetRunStatus(
  * A standby answers `/status` and opens no socket, so it is the normal case here rather than a fault:
  * with the main down, asking the socket's last address alone would never reach the standby that says
  * why the floor takes no orders. See ADR-082.
+ *
+ * A fleet that runs the floor is preferred to a standby at any address: after a takeover the old main
+ * comes back as the standby, and listed first it would otherwise speak for the backup that serves.
  *
  * @param urls - The floor's console WS URLs, main first.
  * @throws When no address answers: the first address's failure.
@@ -39,7 +48,7 @@ export async function fetchAnyFleetRunStatus(
 ): Promise<FleetRunStatus> {
   const ask = async (base: string) =>
     (await (await fleetRequest('/status', token, init, base)).json()) as FleetRunStatus;
-  return (await askFleetTogether(urls, ask)).value;
+  return (await askFleetTogether(urls, ask, (status) => !STANDBY_PHASES.has(status.phase))).value;
 }
 
 /**
