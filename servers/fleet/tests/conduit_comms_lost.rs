@@ -22,12 +22,18 @@ use probe_fleet_interface_conduit::{ConduitHub, MqttConduitRobot};
 use probe_fleet_server::{FleetRuntime, RobotSession};
 use uuid::Uuid;
 
-use common::conduit::{drive_until, line_runtime, snapshot, start_broker, to_b};
+use common::conduit::{branch_runtime, drive_until, snapshot, start_broker, to_b};
 
-/// Brings robot `id` up at A on the broker and registers its channel; returns
-/// the switch that puts it in a radio shadow.
-async fn attach(rt: &mut FleetRuntime, hub: &ConduitHub, port: u16, id: Uuid) -> Arc<AtomicBool> {
-    let robot = MqttConduitRobot::new(id).at_pose(0.0, 0.0, 0.0);
+/// Brings robot `id` up at `(x, y)` on the broker and registers its channel;
+/// returns the switch that puts it in a radio shadow.
+async fn attach(
+    rt: &mut FleetRuntime,
+    hub: &ConduitHub,
+    port: u16,
+    id: Uuid,
+    (x, y): (f64, f64),
+) -> Arc<AtomicBool> {
+    let robot = MqttConduitRobot::new(id).at_pose(x, y, 0.0);
     let shadow = robot.radio_shadow();
     robot.serve("127.0.0.1".to_owned(), port).await.unwrap();
     let mut caps = Capabilities::new();
@@ -45,11 +51,11 @@ fn comms_alarm(rt: &FleetRuntime, id: Uuid) -> bool {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_robot_in_a_radio_shadow_goes_offline_keeps_its_task_and_comes_back() {
     let (port, hub) = start_broker();
-    let mut rt = line_runtime();
+    let mut rt = branch_runtime();
     rt.comms().apply_secs(3).unwrap();
 
     let carrier = Uuid::new_v4();
-    let shadow = attach(&mut rt, &hub, port, carrier).await;
+    let shadow = attach(&mut rt, &hub, port, carrier, (0.0, 0.0)).await;
     let (mission, task) = to_b();
     rt.submit_mission(mission).unwrap();
     let taken = drive_until(&mut rt, Duration::from_secs(5), |rt| {
@@ -57,8 +63,10 @@ async fn a_robot_in_a_radio_shadow_goes_offline_keeps_its_task_and_comes_back() 
     })
     .await;
     assert!(taken, "the carrier never took the task");
+    // The spare stands by on the branch: on the line it would stand in the
+    // carrier's way, and the carrier's drive would go to it.
     let spare = Uuid::new_v4();
-    attach(&mut rt, &hub, port, spare).await;
+    attach(&mut rt, &hub, port, spare, (10.0, 10.0)).await;
 
     // Standing idle past the threshold is not silence: the spare robot beats.
     let idle_long = drive_until(&mut rt, Duration::from_secs(4), |_| false).await;
