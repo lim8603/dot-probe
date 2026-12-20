@@ -69,12 +69,13 @@ use probe_fleet_interface::handover::{
 use probe_fleet_interface::types::capability;
 use probe_fleet_interface::{
     BUSY, CANCELLED, EMERGENCY_STOP, FAULT, INITIALIZING, LAYOUT_MISMATCH, NO_HANDOVER,
-    NOT_AUTOMATIC, SystemResetRefusal, SystemResetRefusalReason, alarm_refusal,
+    NOT_AUTOMATIC, ROUTE_DIFFERS, SystemResetRefusal, SystemResetRefusalReason, alarm_refusal,
+    route_hash,
 };
 use probe_fleet_interface_conduit::{
     announce_to_pb, door_failure_to_pb, doors_from_pb, doors_left_open_to_pb, drive_limits_to_pb,
-    equipment_from_pb, handshake_to_pb, init_from_pb, load_to_pb, pb, self_check_to_pb,
-    sync_from_pb, system_reset_refusals_to_pb,
+    equipment_from_pb, handshake_to_pb, init_from_pb, layout_from_pb, load_to_pb, pb,
+    self_check_to_pb, sync_from_pb, system_reset_refusals_to_pb,
 };
 use probe_robot::admission::{self, Refusal};
 use probe_robot::alarm::PIO_STAGES;
@@ -183,6 +184,10 @@ pub struct Orders {
     /// The task the robot ended, to report after the state that no longer names
     /// it.
     pub ended: Option<pb::TaskFailed>,
+    /// The answer to the fleet's question about the route the robot holds, to
+    /// publish on the event topic after the state. Boxed so the rare answer does
+    /// not widen every order. See ADR-113.
+    pub report: Option<Box<pb::RouteReport>>,
     /// Layout bundles to fetch and hand to [`Link::receive_layout`].
     pub fetch: Vec<BundleNotice>,
     /// Settings the fleet set on the robot from its model, when they changed:
@@ -493,6 +498,42 @@ impl Frontier {
     }
 }
 
+/// The route of the dispatch the robot took, as the fleet sent it: what the
+/// robot says it holds in every state frame and, with the nodes, when the fleet
+/// asks. The hash is the port's [`route_hash`], never one of the robot's own, so
+/// the robot and the fleet name the same route alike. See ADR-113.
+#[derive(Debug, Clone)]
+struct TakenRoute {
+    /// The task the route came with.
+    task: String,
+    route: pb::HeldRoute,
+    /// The route's node ids in order.
+    nodes: Vec<String>,
+}
+
+impl TakenRoute {
+    fn of(msg: &pb::DispatchRequest) -> Self {
+        Self {
+            task: msg.task_id.clone(),
+            route: pb::HeldRoute {
+                attempt: msg.attempt,
+                hash: hash_of(msg),
+                layout: msg.layout.clone(),
+                starts_on_link: msg.starts_on_link,
+                rejoin: msg.rejoin,
+            },
+            nodes: msg.route.clone(),
+        }
+    }
+}
+
+/// The port's [`route_hash`] of the route `msg` dispatches. A layout reference
+/// that names nothing counts as none, as the fleet reads it.
+fn hash_of(msg: &pb::DispatchRequest) -> String {
+    let layout = msg.layout.as_ref().and_then(layout_from_pb);
+    route_hash(layout.as_ref(), msg.starts_on_link, msg.rejoin, &msg.route)
+}
+
 /// The robot's side of the conversation with its fleet. See the module
 /// documentation.
 #[derive(Debug)]
@@ -543,6 +584,9 @@ pub struct Link {
     pose: Option<Pose>,
     /// How far along the route of the last take the robot has got.
     progress: Option<RouteProgress>,
+    /// The route of the last dispatch taken; the robot holds it only while it is
+    /// on that dispatch's task ([`Self::held_route`]).
+    route: Option<TakenRoute>,
     /// The take passing a door now, and what the fleet's cancel sets to call the
     /// pass off.
     door: Option<(Run, std::sync::Arc<std::sync::atomic::AtomicBool>)>,
@@ -598,6 +642,7 @@ impl Link {
             load: None,
             pose: None,
             progress: None,
+            route: None,
             door: None,
             left_open: Vec::new(),
             reset_refusals: Vec::new(),
@@ -625,6 +670,14 @@ impl Link {
     #[must_use]
     pub fn executing(&self) -> Option<Uuid> {
         Uuid::parse_str(&self.frontier.task).ok()
+    }
+
+    /// The route the robot holds: that of the dispatch it took, while it is on
+    /// that dispatch's task. A task over, or one a restart left, holds none.
+    fn held_route(&self) -> Option<&TakenRoute> {
+        self.route
+            .as_ref()
+            .filter(|taken| !self.frontier.task.is_empty() && taken.task == self.frontier.task)
     }
 
     /// What of the robot's report on its work must outlive the program: the mission
@@ -749,10 +802,12 @@ impl Link {
                     revision: held.revision,
                     speed_mmps: held.speed_mmps,
                 }),
-            // Not said yet: the route's nodes, the link offset and the map are
-            // kept by their own tasks (ADR-113).
+            // Not said yet: the link offset and the map are kept by their own
+            // tasks (ADR-113).
             route_offset_mm: None,
-            held_route: None,
+            held_route: Some(pb::HeldRouteReport {
+                route: self.held_route().map(|taken| taken.route.clone()),
+            }),
             map_id: None,
             z: None,
         }
@@ -968,6 +1023,14 @@ impl Link {
         duty: &DutySample,
         alarms: &ActiveAlarms,
     ) -> Dispatch {
+        // Taken as a copy, another route of the task under way would leave the
+        // robot on the old route while the fleet reads the new one.
+        if self
+            .held_route()
+            .is_some_and(|taken| taken.task == msg.task_id && taken.route.hash != hash_of(msg))
+        {
+            return Dispatch::Refuse(ROUTE_DIFFERS.to_owned());
+        }
         if self.frontier.holds(&msg.task_id, &msg.mission_id) {
             return Dispatch::Held;
         }
@@ -980,6 +1043,7 @@ impl Link {
                 self.frontier
                     .take(msg.task_id.clone(), msg.mission_id.clone());
                 self.attempt = msg.attempt;
+                self.route = Some(TakenRoute::of(msg));
                 // The fleet gives work only to a robot it read as off its last
                 // task, from a frame that carried why it ended.
                 self.last_failure = None;
@@ -1548,10 +1612,13 @@ impl Link {
             Ok(pb::InterruptKind::Resume) => orders.robot.push(RobotOrder::Hold(false)),
             Ok(pb::InterruptKind::Release) => return self.take_release(req),
             Ok(pb::InterruptKind::SpeedCap) => return self.take_speed_cap(req),
-            // The robot keeps no route's nodes yet, and says none in its state, so
-            // the fleet is not to ask (ADR-113).
             Ok(pb::InterruptKind::SayRoute) => {
-                return Err("say_route: this robot keeps no route to say".to_owned());
+                let taken = self.held_route();
+                orders.report = Some(Box::new(pb::RouteReport {
+                    task_id: taken.map(|t| t.task.clone()).unwrap_or_default(),
+                    route: taken.map(|t| t.route.clone()),
+                    nodes: taken.map(|t| t.nodes.clone()).unwrap_or_default(),
+                }));
             }
             Ok(pb::InterruptKind::Unspecified) | Err(_) => {
                 return Err("unknown interrupt kind".to_owned());
@@ -1597,11 +1664,12 @@ impl Link {
     /// Takes the fleet's release of more of the route, a RELEASE interrupt: the
     /// robot drives the piece it is on further, and later pieces start released as
     /// far. A release for another task or another try of this one is refused, so
-    /// a late one of an earlier try lets no new one on. One that reaches no
-    /// further than the robot holds, by its node and then its distance, is dropped
-    /// without a word, whatever its number: MQTT may repeat a release, and the
-    /// fleet sends the latest again while the state frame says less. See ADR-103
-    /// and ADR-113.
+    /// a late one of an earlier try lets no new one on. One whose `route_hash`
+    /// does not name the route the robot holds for the task is dropped without a
+    /// word: its index counts in another route. One that reaches no further than
+    /// the robot holds, by its node and then its distance, is dropped without a
+    /// word, whatever its number: MQTT may repeat a release, and the fleet sends
+    /// the latest again while the state frame says less. See ADR-103 and ADR-113.
     ///
     /// # Errors
     /// The release is for a task or try the robot is not on, ends between two
@@ -1613,6 +1681,20 @@ impl Link {
             || req.attempt != self.attempt
         {
             return Err("release: not for the task and try the robot is on".to_owned());
+        }
+        // Its index counts in another route, or in one it does not name: dropped
+        // without a word, so the frame still says the release held and the fleet
+        // sends the release again for the route it learns the robot holds.
+        if self
+            .held_route()
+            .is_none_or(|taken| taken.route.hash != req.route_hash)
+        {
+            tracing::info!(
+                "fleet link: dropped a release of task {} for route {:?}, not the one held",
+                req.task_id,
+                req.route_hash
+            );
+            return Ok(orders);
         }
         // The robot stops on nodes: it does not announce a stop between them, so
         // the fleet is not to ask for one.

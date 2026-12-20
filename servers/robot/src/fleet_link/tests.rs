@@ -3086,14 +3086,56 @@ fn every_frame_after_a_system_reset_is_taken_says_the_robot_is_ending_for_it() {
 }
 
 /// A release of more of task `task`'s route, up to its node `until`, numbered
-/// `revision` within try `attempt`.
-fn release(task: &str, attempt: u32, revision: u32, until: u32) -> pb::InterruptRequest {
+/// `revision` within try `attempt`, naming the route `link` holds as the fleet
+/// names it.
+fn release(
+    link: &Link,
+    task: &str,
+    attempt: u32,
+    revision: u32,
+    until: u32,
+) -> pb::InterruptRequest {
+    let route_hash = state(link)
+        .held_route
+        .and_then(|held| held.route)
+        .map(|route| route.hash)
+        .unwrap_or_default();
     pb::InterruptRequest {
         attempt,
         revision,
         released_until: until,
+        route_hash,
         ..interrupt(pb::InterruptKind::Release, task)
     }
+}
+
+/// A release that names another route than the one the robot holds for the task
+/// is dropped: its index counts in a route the robot is not on. One that names
+/// none is dropped too. Neither is said back, so the fleet sends it again.
+#[test]
+fn a_release_for_another_route_is_dropped() {
+    let on = row("f1");
+    let mut link = ready(&on);
+    let route = ["A", "B", "C", "D", "E"];
+    job(
+        &mut link,
+        &released(navigate(&task(1), MISSION, &route, &on.0), 1),
+    );
+    let id = task(1);
+
+    for (hash, what) in [("0123456789abcdef", "another route"), ("", "no route")] {
+        let other = pb::InterruptRequest {
+            route_hash: hash.into(),
+            ..release(&link, &id, 2, 1, 3)
+        };
+        let orders = link.take_interrupt(&other).expect(what);
+        assert!(orders.robot.is_empty(), "{what}: nothing let on");
+        assert_eq!(held(&link), Some((0, 1)), "{what}: the release held stays");
+    }
+
+    let orders = link.take_interrupt(&release(&link, &id, 2, 1, 3)).unwrap();
+    assert!(!orders.robot.is_empty(), "the route held");
+    assert_eq!(held(&link), Some((1, 3)));
 }
 
 /// The release the state frame says the robot holds, as its number and node.
@@ -3146,16 +3188,17 @@ fn a_release_lets_the_robot_on_only_for_its_try_and_only_further() {
     let id = task(1);
 
     assert!(
-        link.take_interrupt(&release(&task(9), 2, 1, 3)).is_err(),
+        link.take_interrupt(&release(&link, &task(9), 2, 1, 3))
+            .is_err(),
         "another task"
     );
     assert!(
-        link.take_interrupt(&release(&id, 1, 1, 3)).is_err(),
+        link.take_interrupt(&release(&link, &id, 1, 1, 3)).is_err(),
         "an earlier try"
     );
     assert_eq!(held(&link), Some((0, 1)));
 
-    let orders = link.take_interrupt(&release(&id, 2, 1, 3)).unwrap();
+    let orders = link.take_interrupt(&release(&link, &id, 2, 1, 3)).unwrap();
     assert_eq!(
         orders.robot,
         [RobotOrder::Release {
@@ -3167,10 +3210,10 @@ fn a_release_lets_the_robot_on_only_for_its_try_and_only_further() {
     assert!(link.released_through(3) && !link.released_through(4));
 
     for (again, why) in [
-        (release(&id, 2, 1, 3), "a repeat"),
-        (release(&id, 2, 2, 2), "a smaller one"),
+        (release(&link, &id, 2, 1, 3), "a repeat"),
+        (release(&link, &id, 2, 2, 2), "a smaller one"),
         (
-            release(&id, 2, 0, 3),
+            release(&link, &id, 2, 0, 3),
             "an older number that reaches no further",
         ),
     ] {
@@ -3179,7 +3222,7 @@ fn a_release_lets_the_robot_on_only_for_its_try_and_only_further() {
     }
     assert_eq!(held(&link), Some((1, 3)));
     assert!(
-        link.take_interrupt(&release(&id, 2, 3, 5))
+        link.take_interrupt(&release(&link, &id, 2, 3, 5))
             .unwrap_err()
             .contains("past the route's last node")
     );
@@ -3199,9 +3242,9 @@ fn a_farther_release_is_taken_whatever_its_number() {
     );
     let id = task(1);
 
-    assert!(link.take_interrupt(&release(&id, 2, 5, 2)).is_ok());
+    assert!(link.take_interrupt(&release(&link, &id, 2, 5, 2)).is_ok());
     assert_eq!(held(&link), Some((5, 2)));
-    let orders = link.take_interrupt(&release(&id, 2, 1, 3)).unwrap();
+    let orders = link.take_interrupt(&release(&link, &id, 2, 1, 3)).unwrap();
     assert!(!orders.robot.is_empty(), "a lower number, farther on");
     assert_eq!(held(&link), Some((1, 3)));
 }
@@ -3224,7 +3267,7 @@ fn a_release_between_two_nodes_is_refused() {
 
     let between = pb::InterruptRequest {
         released_beyond_mm: 300,
-        ..release(&id, 2, 1, 2)
+        ..release(&link, &id, 2, 1, 2)
     };
     assert!(
         link.take_interrupt(&between)
@@ -3234,18 +3277,156 @@ fn a_release_between_two_nodes_is_refused() {
     assert_eq!(held(&link), Some((0, 1)), "nothing taken");
 }
 
-/// The robot keeps no route to say yet, so a question about it is refused rather
-/// than answered with nothing.
+/// The route the robot holds as its dispatch named it: the try, the layout the
+/// route was planned on, the two flags and the port's hash of them with the nodes.
+fn held_route_of(msg: &pb::DispatchRequest) -> pb::HeldRoute {
+    let layout = msg
+        .layout
+        .as_ref()
+        .and_then(probe_fleet_interface_conduit::layout_from_pb);
+    pb::HeldRoute {
+        attempt: msg.attempt,
+        hash: probe_fleet_interface::route_hash(
+            layout.as_ref(),
+            msg.starts_on_link,
+            msg.rejoin,
+            &msg.route,
+        ),
+        layout: msg.layout.clone(),
+        starts_on_link: msg.starts_on_link,
+        rejoin: msg.rejoin,
+    }
+}
+
+/// Every state frame says what route the robot holds: none while it is idle or
+/// once its task is over, and the route of the dispatch it took while it is on
+/// it. Not saying would read as a robot that does not speak of its route.
 #[test]
-fn a_question_about_the_route_is_refused() {
+fn the_state_frame_says_the_route_held_and_that_none_is_held() {
     let on = row("f1");
     let mut link = ready(&on);
-    assert!(
-        link.take_interrupt(&interrupt(pb::InterruptKind::SayRoute, ""))
-            .unwrap_err()
-            .contains("say_route")
+    let none = Some(pb::HeldRouteReport { route: None });
+    assert_eq!(state(&link).held_route, none, "idle");
+
+    let msg = navigate(&task(1), MISSION, &["A", "B", "C"], &on.0);
+    let run = take(&mut link, &msg);
+    assert_eq!(
+        state(&link).held_route,
+        Some(pb::HeldRouteReport {
+            route: Some(held_route_of(&msg)),
+        }),
+        "on the task"
     );
-    assert_eq!(state(&link).held_route, None);
+
+    assert!(link.completed(run));
+    assert_eq!(state(&link).held_route, none, "the task is over");
+}
+
+/// Asked, the robot says the route it holds with its nodes, as its state frame
+/// says it; holding none, it says so. The answer goes out on the event topic.
+#[test]
+fn a_question_about_the_route_is_answered_with_its_nodes() {
+    let on = row("f1");
+    let mut link = ready(&on);
+    let idle = link
+        .take_interrupt(&interrupt(pb::InterruptKind::SayRoute, ""))
+        .expect("answered while idle");
+    assert_eq!(
+        idle.report.as_deref(),
+        Some(&pb::RouteReport {
+            task_id: String::new(),
+            route: None,
+            nodes: Vec::new(),
+        })
+    );
+    assert!(idle.robot.is_empty(), "a question orders nothing");
+
+    let msg = navigate(&task(1), MISSION, &["A", "B", "C"], &on.0);
+    take(&mut link, &msg);
+    let on_it = link
+        .take_interrupt(&interrupt(pb::InterruptKind::SayRoute, ""))
+        .expect("answered on the task");
+    assert_eq!(
+        on_it.report.as_deref(),
+        Some(&pb::RouteReport {
+            task_id: task(1),
+            route: Some(held_route_of(&msg)),
+            nodes: vec!["A".into(), "B".into(), "C".into()],
+        })
+    );
+    assert_eq!(
+        on_it.report.and_then(|report| report.route),
+        state(&link).held_route.and_then(|held| held.route),
+        "the answer and the frame name the same route"
+    );
+}
+
+/// A dispatch of the task the robot is on that names another route is refused:
+/// taken as a copy, the robot would drive the old route while the fleet reads
+/// the new one. A copy of the same route is still a copy, and one of a task the
+/// robot finished is answered as it was.
+#[test]
+fn a_dispatch_of_the_task_under_way_with_another_route_is_refused() {
+    let on = row("f1");
+    let mut link = ready(&on);
+    let msg = navigate(&task(1), MISSION, &["A", "B", "C"], &on.0);
+    let run = take(&mut link, &msg);
+
+    let other = navigate(&task(1), MISSION, &["A", "B", "D"], &on.0);
+    assert_eq!(
+        refusal(&mut link, &other),
+        probe_fleet_interface::ROUTE_DIFFERS
+    );
+    assert_eq!(
+        state(&link).held_route.and_then(|held| held.route),
+        Some(held_route_of(&msg)),
+        "the route held is the first"
+    );
+    assert!(matches!(link.offer(&msg), Dispatch::Held), "a copy");
+
+    assert!(link.completed(run));
+    assert!(
+        matches!(link.offer(&other), Dispatch::Held),
+        "a task finished is answered as before"
+    );
+}
+
+/// A task the robot gave up holds no route: the frame and an answer say none.
+/// The next try of that task is new work, taken with the route it brings.
+#[test]
+fn a_task_given_up_holds_no_route_and_its_next_try_brings_its_own() {
+    let on = row("f1");
+    let mut link = ready(&on);
+    take(
+        &mut link,
+        &navigate(&task(1), MISSION, &["A", "B", "C"], &on.0),
+    );
+    let stopped = link
+        .take_interrupt(&interrupt(pb::InterruptKind::EmergencyStop, ""))
+        .unwrap();
+    assert!(stopped.ended.is_some(), "the task is given up");
+    assert_eq!(
+        state(&link).held_route,
+        Some(pb::HeldRouteReport { route: None })
+    );
+    let asked = link
+        .take_interrupt(&interrupt(pb::InterruptKind::SayRoute, ""))
+        .unwrap();
+    assert_eq!(
+        asked.report.as_deref(),
+        Some(&pb::RouteReport::default()),
+        "none held"
+    );
+
+    let next = pb::DispatchRequest {
+        attempt: 3,
+        ..navigate(&task(1), MISSION, &["A", "B", "C", "D"], &on.0)
+    };
+    take(&mut link, &next);
+    assert_eq!(
+        state(&link).held_route.and_then(|held| held.route),
+        Some(held_route_of(&next))
+    );
 }
 
 /// No release ends inside a door's pass, where the door would close on the robot;
@@ -3270,7 +3451,8 @@ fn a_release_never_ends_inside_a_door_pass() {
     );
     assert_eq!((job.doors[0].before, job.doors[0].after), (1, 2));
     assert!(!link.released_through(2), "the door's stages wait");
-    link.take_interrupt(&release(&task(1), 2, 1, 2)).unwrap();
+    link.take_interrupt(&release(&link, &task(1), 2, 1, 2))
+        .unwrap();
     assert!(link.released_through(2), "released past the door");
 }
 
@@ -3340,7 +3522,9 @@ fn a_route_dispatched_whole_takes_no_release() {
         &navigate(&task(1), MISSION, &["A", "B", "C"], &on.0),
     );
     assert_eq!(job.released, None);
-    let orders = link.take_interrupt(&release(&task(1), 2, 1, 2)).unwrap();
+    let orders = link
+        .take_interrupt(&release(&link, &task(1), 2, 1, 2))
+        .unwrap();
     assert!(orders.robot.is_empty());
     assert_eq!(held(&link), None);
     assert!(link.released_through(2));

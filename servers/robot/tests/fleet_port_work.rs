@@ -633,6 +633,17 @@ impl Linked {
     }
 }
 
+/// The name the fleet gives the route `task` dispatches, which every release
+/// of it carries.
+fn route_hash_of(task: &TaskSpec) -> String {
+    probe_fleet_interface::route_hash(
+        task.layout.as_ref(),
+        task.starts_on_link,
+        task.rejoin,
+        &task.route,
+    )
+}
+
 #[test]
 fn a_robot_with_a_pio_module_picks_a_payload_up_and_drops_it_off() {
     let [transfer, load, _] = seeded_bodies();
@@ -924,7 +935,7 @@ fn a_dock_handshake_waits_until_the_route_is_released_to_the_contact_node() {
             revision: 1,
             released_until: 1,
             released_beyond_mm: 0,
-            route_hash: String::new(),
+            route_hash: route_hash_of(&task),
         })
         .unwrap();
     let picked = linked.done(pick);
@@ -1682,6 +1693,7 @@ fn a_door_is_passed_only_once_the_route_is_released_past_it() {
         assert_eq!(state.run_state, RobotRunState::Navigating, "on its way");
         state
     };
+    let hash = route_hash_of(&task);
     let release = |linked: &mut Linked, revision: u32, until: u32| {
         linked
             .fleet
@@ -1691,7 +1703,7 @@ fn a_door_is_passed_only_once_the_route_is_released_past_it() {
                 revision,
                 released_until: until,
                 released_beyond_mm: 0,
-                route_hash: String::new(),
+                route_hash: hash.clone(),
             })
             .unwrap();
     };
