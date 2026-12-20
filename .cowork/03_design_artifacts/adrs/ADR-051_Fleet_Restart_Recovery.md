@@ -272,6 +272,8 @@ Am.6 은 「관제가 로봇이 받은 경로를 모른다」를 관제 쪽 처�
 - 시험 = `a_restored_drive_whose_robot_says_its_route_is_asked_and_taken_back` · `an_answer_that_does_not_fit_the_frame_is_dropped_and_asked_again` · `a_robot_that_does_not_answer_stands_the_alarm_and_is_then_held_and_called_off` · `a_move_whose_acceptance_was_lost_is_not_routed_anew_under_its_id` · `a_dispatch_refused_as_another_route_leads_to_asking_not_to_offering_again` · `a_recorded_route_whose_name_fits_the_robots_is_taken_back_unasked` · `a_robot_that_does_not_say_its_route_is_never_asked` · 계약 왕복 `a_restarted_fleet_with_no_route_kept_asks_the_conduit_robot_and_takes_its_route_back`(conduit 대역 로봇 + 관제).
 - 신고 전 판단 미루기(Am.6)는 **해제를 말하는 로봇에만** 적용한다(`abc4f558e`) — 해제를 말하지 않는 로봇은 넉넉한 점유가 서지 않으므로 신고 전에도 지금처럼 선 자리에서 경로를 짜 교통이 막게 한다.
 - 대역 로봇: 이름이 다른 해제는 실제 로봇처럼 말없이 버린다(되말하지 않으므로 관제가 다시 보낸다) · 디스패치 없이 작업만 쥔 채 띄운 대역 로봇은 경로를 말하지 않는다(말하지 않는 로봇으로 읽힌다).
+- Solution 인계 전(관제가 부팅 세계로 도는 동안 · `awaiting_handover`)에는 묻지도, 답을 읽지도, 원장 경로의 이름을 판정하지도 않는다 — 부팅 세계는 경로를 짠 배치가 아닐 수 있어 답을 「배치에 없는 노드」로 버리게 된다. 그동안 해제를 말하는 로봇은 넉넉한 점유로 두고(신고 전 미루기와 같은 꼴), 첫 핸드오버도 「일시정지」라고 말하지 않으며, 유예는 인계 뒤부터 센다(재시작 드릴 r584).
+- 노드가 없는 경로(경로 없이 나간 작업 · 포트 작업 등)를 쥐었다고 말하는 로봇은 되찾을 것이 없다 — 관제도 그 작업의 경로를 들지 않으므로 빈 경로의 이름(`route_hash(배치, 플래그, [])`)과 같으면 묻지 않고, 선 자리에서 경로를 짜지도 않는다(전에는 짠 경로와 이름이 어긋나 작업마다 한 번 물었다 · r584).
 - 수용한 위험: 답을 기다리는 한 왕복 동안 다른 로봇의 대기가 길어진다(넉넉한 점유) · 알람이 10 s 뒤에 선다 · 옛 행은 질의 한 번.
 
 ## 참조
