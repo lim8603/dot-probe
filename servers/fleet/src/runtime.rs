@@ -29,7 +29,7 @@
 //! robot, and an async-native push port removes the bridge entirely but changes
 //! the port contract (ADR-001/006).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -1002,7 +1002,7 @@ pub struct FleetRuntime {
     rosters: HashMap<String, OwnedRoster>,
     /// The payload types each owner declares, beside its roster. An owner whose
     /// Solution sends none has no entry, and its robots are handed no payloads.
-    catalogs: HashMap<String, crate::drive_settings::Catalog>,
+    catalogs: BTreeMap<String, crate::drive_settings::Catalog>,
     /// Where update-ready signals go on their way to Solution.
     /// Fire-and-forget and optional: a fleet with no Solution wired simply drops
     /// them, and a send never blocks the tick (the direction is a report, not a
@@ -1496,7 +1496,7 @@ impl FleetRuntime {
             layout_plan: RolloutPlan::default(),
             layout_syncs: SettingsTracker::shown_after(LayoutRolloutConfig::default().take_limit()),
             rosters: HashMap::new(),
-            catalogs: HashMap::new(),
+            catalogs: BTreeMap::new(),
             signal_tx: None,
             stop: None,
             serving: None,
@@ -2979,9 +2979,12 @@ impl FleetRuntime {
     /// Let go a solution the fleet does not serve: withdraw its roster, leave
     /// the work alone.
     fn let_go(&mut self, owner: &str) -> StopOutcome {
+        let declared = self.catalogs.remove(owner).is_some();
         if self.rosters.contains_key(owner) {
             self.apply_robot_roster(owner, Vec::new(), None);
             tracing::info!(solution = %owner, "a solution the fleet does not serve stopped: its roster is withdrawn");
+        } else if declared {
+            self.rebuild_settings();
         }
         StopOutcome {
             released: true,
@@ -3005,6 +3008,7 @@ impl FleetRuntime {
         if !self.core.stop_drained() {
             return;
         }
+        self.catalogs.remove(&owner);
         self.apply_robot_roster(&owner, Vec::new(), None);
         self.stop = Some(ServiceStop::Released);
         self.serving = None;
@@ -5018,6 +5022,48 @@ mod tests {
         let outcome = rt.stop_for_solution("sol-b", false).await;
         assert!(rt.core.is_stopping(), "the served solution stops the fleet");
         assert!(outcome.released, "nothing had started");
+    }
+
+    /// A solution the fleet has let go takes its payload declaration with it: what
+    /// it declared is not judged against, and its exposure limits are not applied
+    /// to the next solution's payloads.
+    #[tokio::test]
+    async fn a_solution_let_go_takes_its_payload_declaration_with_it() {
+        use crate::drive_settings::{Catalog, CatalogPayload};
+        let declares = |name: &str, exposure: u64| {
+            Catalog::from([(
+                name.to_owned(),
+                CatalogPayload {
+                    max_exposure_secs: Some(exposure),
+                    ..CatalogPayload::default()
+                },
+            )])
+        };
+        let mut rt = runtime();
+        rt.set_payload_catalog("sol-a", declares("wafer", 60));
+        rt.begin_service("sol-a").expect("sol-a starts");
+        rt.set_payload_catalog("sol-b", declares("tray", 30));
+        rt.begin_service("sol-b").expect("sol-b starts");
+        assert_eq!(rt.core.payload_facts().max_exposure_secs("wafer"), Some(60));
+
+        // A stop of a solution the fleet no longer serves lets it go.
+        assert!(rt.stop_for_solution("sol-a", false).await.released);
+        let facts = rt.core.payload_facts();
+        assert!(facts.unknown("wafer"), "sol-a's declaration is gone");
+        assert_eq!(facts.max_exposure_secs("tray"), Some(30));
+
+        // The served solution's stop settles, and its declaration goes too: no
+        // solution declares, so no payload type is judged.
+        assert!(rt.stop_for_solution("sol-b", false).await.released);
+        assert!(rt.core.payload_facts().declared.is_none());
+
+        // A later solution declaring the same name gets its own limit.
+        rt.set_payload_catalog("sol-c", declares("wafer", 300));
+        rt.begin_service("sol-c").expect("sol-c starts");
+        assert_eq!(
+            rt.core.payload_facts().max_exposure_secs("wafer"),
+            Some(300)
+        );
     }
 
     fn nav_mission() -> Mission {
