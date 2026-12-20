@@ -643,3 +643,102 @@ fn a_route_the_robot_names_otherwise_is_let_go_and_asked_for() {
     assert_eq!(core.route_of(robot), Some(theirs.as_slice()));
     assert_eq!(core.releases[&robot].until, 2);
 }
+
+/// `core` ticked `n` times on `at`: whether any tick asked the robot for its
+/// route, and whether any held or called it off.
+fn ticked(core: &mut FleetCore, at: &RobotInput, n: usize) -> (bool, bool) {
+    let (mut was_asked, mut handled) = (false, false);
+    for _ in 0..n {
+        let d = core.begin_tick(std::slice::from_ref(at));
+        core.finish_tick();
+        was_asked |= asked(&d, at.robot_id);
+        handled |= sent_to(&d, at.robot_id, &Interrupt::Pause) || cancels(&d, at.robot_id);
+    }
+    (was_asked, handled)
+}
+
+/// Before the solution's handover is in, the fleet runs on the world it
+/// booted with, which may not be the one its routes were planned on: a robot
+/// that says its route is neither asked nor has the recorded route's name
+/// judged, and an answer is not read. Once the handover is in, a recorded
+/// route whose name fits is taken back with no question.
+#[test]
+fn before_the_handover_a_recorded_route_is_not_judged_and_the_robot_not_asked() {
+    let robot = Uuid::new_v4();
+    let (mut core, task, route) = restarted_while_driving(robot);
+    core.await_handover();
+    let mut on_the_way = handed_over(driving(robot, 5.0, task), CONTRACT_VERSION, &[]);
+    on_the_way.route_next = Some(1);
+    on_the_way.release = Some(ReleaseHeld::dispatched(1));
+    on_the_way.reported_executing = Some(task);
+    on_the_way.drive.speed = 1.0;
+    let on_the_way = saying(on_the_way, Some(held(1, &route)));
+
+    let answer = answering(&on_the_way, task, held(1, &route), &route);
+    let (was_asked, handled) = ticked(&mut core, &answer, 3);
+    assert!(!was_asked, "not asked on the boot world");
+    assert!(
+        !handled,
+        "nor held or called off: its release holds its reach"
+    );
+    assert!(
+        core.route_of(robot).is_none(),
+        "nothing judged or taken yet"
+    );
+    assert!(!alarm_on(&core, UNCONFIRMED, robot));
+
+    core.end_handover();
+    let (was_asked, handled) = ticked(&mut core, &on_the_way, 2);
+    assert!(!was_asked && !handled, "the recorded route's name fits");
+    assert_eq!(core.route_of(robot), Some(route.as_slice()));
+}
+
+/// With no route recorded the question waits for the handover as well, and
+/// the wait does not count towards the grace.
+#[test]
+fn before_the_handover_a_drive_with_no_route_recorded_is_not_asked_for_it() {
+    let robot = Uuid::new_v4();
+    let (mut core, task, driving_on, route) = restored_with_no_route(robot);
+    core.await_handover();
+    // The robot takes a handover whole: one saying it is paused would hold it.
+    let mut fresh = driving_on.clone();
+    fresh.handover.report.handover_boot_id = None;
+    let first = core.begin_tick(std::slice::from_ref(&fresh));
+    core.finish_tick();
+    assert!(first.inits.iter().any(|i| i.robot_id == robot && !i.paused));
+    let ticks = usize::try_from(11_000 / DEFAULT_TICK_DT_MS).unwrap();
+    let (was_asked, handled) = ticked(&mut core, &driving_on, ticks);
+    assert!(!was_asked && !handled);
+    assert!(
+        !alarm_on(&core, UNCONFIRMED, robot),
+        "the grace has not begun"
+    );
+
+    core.end_handover();
+    let (was_asked, handled) = ticked(&mut core, &driving_on, 1);
+    assert!(was_asked && !handled);
+    core.begin_tick(&[answering(&driving_on, task, held(1, &route), &route)]);
+    core.finish_tick();
+    assert_eq!(core.route_of(robot), Some(route.as_slice()));
+}
+
+/// A robot on work that was sent with no route says it holds the route with
+/// no nodes. The fleet holds none for it either, so there is nothing to ask
+/// for, plan anew, hold or call off, whatever the task's target.
+#[test]
+fn a_robot_holding_the_route_with_no_nodes_is_not_asked_or_routed() {
+    let robot = Uuid::new_v4();
+    let (mut core, task, _) = restarted_while_driving(robot);
+    core.find_task_mut(task).unwrap().record_route(Vec::new());
+    let mut at_work = handed_over(driving(robot, 5.0, task), CONTRACT_VERSION, &[]);
+    at_work.reported_executing = Some(task);
+    let at_work = saying(at_work, Some(held(1, &[])));
+    let (was_asked, handled) = ticked(&mut core, &at_work, 5);
+    assert!(!was_asked, "the fleet holds no route for it either");
+    assert!(!handled);
+    assert!(
+        core.route_of(robot).is_none(),
+        "none planned where it stands"
+    );
+    assert!(!alarm_on(&core, UNCONFIRMED, robot));
+}
