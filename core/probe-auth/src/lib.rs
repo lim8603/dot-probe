@@ -12,8 +12,8 @@ use uuid::Uuid;
 
 /// How far the issuer's clock and the verifying host's may differ before a token reads
 /// as expired or not yet issued. Stated here rather than left to the library default:
-/// two hosts' clocks are compared, and the gap is theirs to keep inside it (time
-/// synchronisation, TASK-194).
+/// two hosts' clocks are compared, and the gap is theirs to keep inside it by time
+/// synchronisation.
 pub const CLOCK_LEEWAY_S: u64 = 60;
 
 /// Which kind of token a set of claims represents.
@@ -228,6 +228,20 @@ mod tests {
     }
 
     /// `iat` is optional, but when present it is a whole number of seconds.
+    #[test]
+    fn a_token_signed_with_another_algorithm_is_refused() {
+        let token = encode(
+            &Header::new(jsonwebtoken::Algorithm::HS384),
+            &payload(now() + 300, Some(json!(now()))),
+            &EncodingKey::from_secret(SECRET),
+        )
+        .expect("encode");
+        let refused = TokenVerifier::from_secret(SECRET)
+            .decode(&token)
+            .expect_err("refused");
+        assert!(matches!(refused.kind(), ErrorKind::InvalidAlgorithm));
+    }
+
     #[test]
     fn an_iat_that_is_not_an_integer_is_refused() {
         let verifier = TokenVerifier::from_secret(SECRET);

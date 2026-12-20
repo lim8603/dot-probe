@@ -45,8 +45,8 @@ probe-tls = { path = "../../core/probe-tls", default-features = false, features 
 # common error type to meet in.
 anyhow = { workspace = true, optional = true }
 futures-util = { workspace = true, optional = true }
-# `/ws` handshake authentication (ADR-029): verifies the Solution Server's
-# HS256 access tokens; Fleet issues none itself.
+# `/ws` handshake authentication (ADR-029): `probe-auth` verifies the Solution
+# Server's access tokens; `jsonwebtoken` is named only for its error kinds.
 jsonwebtoken = { workspace = true, optional = true }
 probe-auth = { path = "../../core/probe-auth", optional = true }
 # Concrete plugins and logging the `serve` binary wires (the library itself stays
