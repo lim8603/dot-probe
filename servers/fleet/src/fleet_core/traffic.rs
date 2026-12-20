@@ -1228,7 +1228,7 @@ impl FleetCore {
             && input.reported_executing.is_some_and(|task| {
                 self.task_robot.get(&task) == Some(&robot) || self.is_own_task(robot, task)
             })
-            && drives_by_release(input)
+            && (drives_by_release(input) || awaits_boot_announce(input))
             && input.release.is_some()
     }
 
@@ -1422,6 +1422,19 @@ pub(super) fn drives_by_release(input: &RobotInput) -> bool {
         .announce
         .as_ref()
         .is_some_and(RobotAnnounce::speaks_contract)
+}
+
+/// Whether `input`'s robot carries a boot id and has not announced that boot:
+/// what it speaks is not known yet, so nothing of what it restored is judged
+/// until the announcement comes. See ADR-051 Amendment 6.
+pub(super) fn awaits_boot_announce(input: &RobotInput) -> bool {
+    let handover = &input.handover;
+    handover.report.boot_id.as_deref().is_some_and(|boot| {
+        handover
+            .announce
+            .as_ref()
+            .is_none_or(|announce| announce.boot_id != boot)
+    })
 }
 
 impl WaitKind {

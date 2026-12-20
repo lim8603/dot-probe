@@ -1,5 +1,5 @@
 use super::super::tests::{
-    alarm_on, cleared, stall_core, stall_ticks, ticks_in_limit, with_serial,
+    alarm_on, cleared, on_boot, stall_core, stall_ticks, ticks_in_limit, with_serial, x_of,
 };
 use super::super::tests::{
     announcing, cancels, carrier, core_on_line, core_with_detour_and_zones, core_with_world,
@@ -626,6 +626,79 @@ fn a_drive_restored_with_no_route_recorded_holds_what_its_release_may_reach() {
             "{node} held"
         );
     }
+}
+
+/// A robot that carries a boot id and has not announced that boot is not
+/// judged on restore: no route is planned for it, and it is held as a drive
+/// on a release with no route, until its announcement comes.
+#[test]
+fn a_restored_drive_reported_before_its_boot_is_announced_is_not_routed_yet() {
+    let robot = Uuid::new_v4();
+    let (mut core, task, _) = restarted_while_driving(robot);
+    core.find_task_mut(task).unwrap().record_route(Vec::new());
+    let mut before = on_boot(driving(robot, 5.0, task), "b1", Some("b1"));
+    before.route_next = Some(1);
+    before.release = Some(ReleaseHeld::dispatched(2));
+    before.reported_executing = Some(task);
+    before.drive.speed = 1.0;
+    let tick = core.begin_tick(std::slice::from_ref(&before));
+    core.finish_tick();
+    assert!(core.route_of(robot).is_none(), "{:?}", core.route_of(robot));
+    assert!(!cancels(&tick, robot), "{:?}", tick.interrupts);
+    core.read_spots(std::slice::from_ref(&before));
+    let holds = core.node_holds(std::slice::from_ref(&before), &HashMap::new());
+    for node in ["M", "B"] {
+        assert!(
+            holds.nodes.get(node).is_some_and(|h| h.contains(&robot)),
+            "{node} held"
+        );
+    }
+
+    let mut announced = handed_over(before.clone(), CONTRACT_VERSION, &[]);
+    announced.handover.report.handover_boot_id = None;
+    let next = core.begin_tick(std::slice::from_ref(&announced));
+    core.finish_tick();
+    assert!(core.route_of(robot).is_none());
+    assert!(
+        sent_to(&next, robot, &Interrupt::Pause),
+        "judged once announced: {:?}",
+        next.interrupts
+    );
+}
+
+/// A restored drive that moves inside the radius of its target node is not at
+/// the end of its drive: it is held like any restored drive, and only one
+/// that stands there, as at a port, is routed where it stands.
+#[test]
+fn a_restored_drive_moving_within_its_target_node_is_not_at_the_end() {
+    let robot = Uuid::new_v4();
+    let (mut core, task, route) = restarted_while_driving(robot);
+    core.find_task_mut(task).unwrap().record_route(Vec::new());
+    let last = route.last().expect("a route");
+    let mut moving = handed_over(driving(robot, x_of(last), task), CONTRACT_VERSION, &[]);
+    moving.route_next = Some(route.len() - 1);
+    moving.release = Some(ReleaseHeld::dispatched(2));
+    moving.reported_executing = Some(task);
+    moving.drive.speed = 1.0;
+    let tick = core.begin_tick(std::slice::from_ref(&moving));
+    core.finish_tick();
+    assert!(core.route_of(robot).is_none(), "{:?}", core.route_of(robot));
+    assert!(
+        sent_to(&tick, robot, &Interrupt::Pause),
+        "{:?}",
+        tick.interrupts
+    );
+
+    let (mut core, task, _) = restarted_while_driving(robot);
+    core.find_task_mut(task).unwrap().record_route(Vec::new());
+    let mut standing = handed_over(driving(robot, x_of(last), task), CONTRACT_VERSION, &[]);
+    standing.route_next = Some(route.len() - 1);
+    standing.release = Some(ReleaseHeld::dispatched(2));
+    standing.reported_executing = Some(task);
+    standing.drive.speed = 0.0;
+    core.begin_tick(std::slice::from_ref(&standing));
+    core.finish_tick();
+    assert!(core.route_of(robot).is_some(), "routed where it stands");
 }
 
 /// A robot that drives the whole route it is sent is routed where it stands

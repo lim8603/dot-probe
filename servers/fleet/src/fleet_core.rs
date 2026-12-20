@@ -2555,7 +2555,7 @@ mod charging;
 use charging::{arrival_soc, charge_rate, clearly_sooner, fell_faster_than_drains};
 mod charge_watch;
 mod traffic;
-use traffic::drives_by_release;
+use traffic::{awaits_boot_announce, drives_by_release, stands_still};
 mod shadow;
 use shadow::{stopping_way, stopping_way_by};
 mod stalls;

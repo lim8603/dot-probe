@@ -11,8 +11,9 @@ use super::{
     ROBOT_PIO_MISSING_CODE, ROUTE_UNAVAILABLE_CODE, Reach, Refusal, RobotInput, RobotView,
     SOFTWARE_UPDATE, StepKind, TaskBinding, TaskId, TaskSpec, TaskState, TaskView,
     TransferDirection, Unworkable, UpdateReadySignal, UpdateWatch, Uuid, WorldContext,
-    alarm_params, drives_by_release, joins_links, route_hash,
+    alarm_params, awaits_boot_announce, drives_by_release, joins_links, route_hash, stands_still,
 };
+use probe_fleet_interface::{Capabilities, capability};
 
 /// What planning a task's route came to (see
 /// [`FleetCore::plan_route_round_idle`]).
@@ -92,7 +93,7 @@ impl FleetCore {
             let Some(task_uuid) = input.reported_task else {
                 continue;
             };
-            if self.routes.contains_key(&robot_id) {
+            if self.routes.contains_key(&robot_id) || awaits_boot_announce(input) {
                 continue;
             }
             let work = self.task_robot.get(&task_uuid) == Some(&robot_id);
@@ -113,11 +114,15 @@ impl FleetCore {
                 self.plan_from(input, task_uuid, &target)
             };
             let (x, y) = input.position;
+            // Its route index points into a route the fleet does not know, so
+            // only standing at the last node counts as the end.
             let at_end = |route: &[String]| {
-                self.world
-                    .as_ref()
-                    .and_then(|world| world.node_at(x, y))
-                    .is_some_and(|at| route.last().is_some_and(|end| end == at))
+                stands_still(input)
+                    && self
+                        .world
+                        .as_ref()
+                        .and_then(|world| world.node_at(x, y))
+                        .is_some_and(|at| route.last().is_some_and(|end| end == at))
             };
             let sent_again = !kept && drives_by_release(input);
             match route {
@@ -614,6 +619,50 @@ impl FleetCore {
         let pio = world.pio_capability_of(task.target()?)?;
         let robot = inputs.iter().find(|i| i.robot_id == allocation.robot_id)?;
         (!self.usable_capabilities(robot).has(pio)).then_some(pio)
+    }
+
+    /// Holds the work no robot was given for want of a PIO module that a robot
+    /// of the roster has not announced within [`ANNOUNCE_GRACE_MS`]: such work
+    /// has no robot for [`Self::pio_missing`] to judge. Work another robot
+    /// could take on what it may use now is not held.
+    ///
+    /// [`ANNOUNCE_GRACE_MS`]: crate::readiness::ANNOUNCE_GRACE_MS
+    pub(super) fn hold_for_unannounced_pio(
+        &self,
+        tasks: &[TaskView],
+        planned: &HashSet<Uuid>,
+        inputs: &[RobotInput],
+        held: &mut HeldBack,
+    ) {
+        for task in tasks.iter().filter(|t| !planned.contains(&t.task_id)) {
+            let asks = |cap: &str| task.required_capabilities.iter().any(|c| c.as_str() == cap);
+            let all = |caps: &Capabilities| {
+                task.required_capabilities
+                    .iter()
+                    .all(|c| caps.has(c.as_str()))
+            };
+            if inputs
+                .iter()
+                .any(|i| !i.silent && all(&self.usable_capabilities(i)))
+            {
+                continue;
+            }
+            let overdue = inputs.iter().any(|i| {
+                !i.silent
+                    && all(&i.capabilities)
+                    && self
+                        .readiness
+                        .get(&i.robot_id)
+                        .is_some_and(|r| r.unannounced)
+                    && !self.announcing_soon(i.robot_id)
+            });
+            let pio = [capability::PIO_RF, capability::PIO_IR]
+                .into_iter()
+                .find(|cap| asks(cap));
+            if let (true, Some(pio)) = (overdue, pio) {
+                held.unequipped.push((task.task_id, pio));
+            }
+        }
     }
 
     /// The tasks held after this tick: those `held` now, and those held before
