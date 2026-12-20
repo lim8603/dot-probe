@@ -3,10 +3,10 @@
 
 use super::{
     Arc, BTreeMap, BTreeSet, Cow, DoorSpan, Held, Lanes, LinkKey, LinkShape, NodeHolds,
-    ReleaseStep, RobotInput, RouteGraph, RouteNode, RouteProgress, RouteRelease, Spot, TaskSpec,
-    TrafficTurn, UNLIMITED_LINK_SPEED_MPS, Uuid, WaitKind, WorldContext, ZONE_BOX_SLACK_M, Zone,
-    ZoneBox, ZoneOccupancy, distance, door_spans, keep_out_of_doors, node_constraint,
-    robot_outline, stopping_way,
+    ReleaseStep, RobotInput, RouteGraph, RouteNode, RouteProgress, RouteRelease, RouteSent, Spot,
+    TaskSpec, TrafficTurn, UNLIMITED_LINK_SPEED_MPS, Uuid, WaitKind, WorldContext,
+    ZONE_BOX_SLACK_M, Zone, ZoneBox, ZoneOccupancy, distance, door_spans, keep_out_of_doors,
+    node_constraint, robot_outline, stopping_way,
 };
 /// How close two zone entries along a robot's way are taken as one crossing,
 /// in metres: edges drawn to meet, apart only by rounding.
@@ -478,7 +478,7 @@ impl WorldContext {
             floor,
             doors,
             short_since: None,
-            route_hash: String::new(),
+            route_hash: RouteSent::of(spec).hash(route),
         }
     }
 

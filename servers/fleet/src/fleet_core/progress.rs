@@ -360,7 +360,10 @@ impl FleetCore {
     /// only when a whole tick has not given it a route: this runs before the
     /// tick takes routes back ([`Self::restore_routes`]), and on a robot's first
     /// report after a restart that is what gives the move its kept route under
-    /// its own id, the robot's release with it.
+    /// its own id, the robot's release with it. Nor is it sent again while its
+    /// robot, which says what route it holds, is asked for that route (see
+    /// [`Self::ask_routes`]): the answer gives the move its route under its
+    /// own id.
     fn watch_lost_moves(&mut self, inputs: &[RobotInput]) {
         if self.awaiting_handover {
             return;
@@ -385,8 +388,9 @@ impl FleetCore {
             else {
                 continue;
             };
-            let routeless =
-                sends_routeless_move_again(input, task) && !self.routes.contains_key(&robot);
+            let routeless = sends_routeless_move_again(input, task)
+                && !self.routes.contains_key(&robot)
+                && !self.awaits_route_word(input);
             // Let go only once it stands, at the end of what it was let on:
             // stopped by it on a link, it may face no way it can set off on.
             if routeless {

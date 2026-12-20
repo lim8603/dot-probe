@@ -3693,6 +3693,8 @@ impl FleetRuntime {
                         report.snapshot.drive_limits.as_ref(),
                     ),
                     release: report.snapshot.release,
+                    held_route: report.snapshot.held_route.clone(),
+                    route_answers: Vec::new(),
                     speed_cap: report.snapshot.speed_cap,
                     theta: report.snapshot.theta,
                     run_state: report.snapshot.run_state,
@@ -3769,6 +3771,41 @@ impl FleetRuntime {
         self.tick_gated::<NoGate>(None).await
     }
 
+    /// The task events come since the last tick, by robot, and beside them the
+    /// robots' answers about the routes they hold. First the events held for a
+    /// dispatch's answer that has come, then the new ones; a report on a task
+    /// whose answer is still to come waits with it. An answer about a route is
+    /// about no task's progress: it waits on no dispatch's answer and goes to
+    /// the core apart from the task events. See ADR-113.
+    fn drain_events(
+        &mut self,
+    ) -> (
+        HashMap<Uuid, Vec<RobotTaskEvent>>,
+        HashMap<Uuid, Vec<crate::fleet_core::RouteAnswer>>,
+    ) {
+        let mut events_by_robot: HashMap<Uuid, Vec<RobotTaskEvent>> = HashMap::new();
+        for (robot_id, event) in std::mem::take(&mut self.answered_reports) {
+            events_by_robot.entry(robot_id).or_default().push(event);
+        }
+        let mut answers_by_robot: HashMap<Uuid, Vec<crate::fleet_core::RouteAnswer>> =
+            HashMap::new();
+        while let Ok((robot_id, event)) = self.events_rx.try_recv() {
+            let event = match crate::fleet_core::RouteAnswer::of(event) {
+                Ok(answer) => {
+                    answers_by_robot.entry(robot_id).or_default().push(answer);
+                    continue;
+                }
+                Err(event) => event,
+            };
+            if let Some(waiting) = self.awaited.get_mut(&event.task_id()) {
+                waiting.reports.push((robot_id, event));
+                continue;
+            }
+            events_by_robot.entry(robot_id).or_default().push(event);
+        }
+        (events_by_robot, answers_by_robot)
+    }
+
     /// [`tick`](Self::tick) with the ledger in front of the robots: a task of
     /// an order is sent only once `ledger` holds the tick's decision. A fleet
     /// that dies after sending then leaves no robot on work its successor does
@@ -3778,26 +3815,7 @@ impl FleetRuntime {
     /// order.
     pub async fn tick_gated<G: DispatchGate>(&mut self, ledger: Option<&mut G>) -> TickReport {
         let tick_lap = Lap::start(self.tick_times.as_ref());
-        // Drain task events accumulated since the last tick, grouped per robot:
-        // first those held for an answer that has come, then the new ones. A
-        // report on a task whose answer is still to come waits with it.
-        let mut events_by_robot: HashMap<Uuid, Vec<RobotTaskEvent>> = HashMap::new();
-        for (robot_id, event) in std::mem::take(&mut self.answered_reports) {
-            events_by_robot.entry(robot_id).or_default().push(event);
-        }
-        while let Ok((robot_id, event)) = self.events_rx.try_recv() {
-            // An answer about a route is about no task, and the fleet asks for none
-            // yet (ADR-113).
-            if matches!(event, RobotTaskEvent::RouteReport { .. }) {
-                tracing::debug!(%robot_id, "a route report is left: the fleet reads none yet");
-                continue;
-            }
-            if let Some(waiting) = self.awaited.get_mut(&event.task_id()) {
-                waiting.reports.push((robot_id, event));
-                continue;
-            }
-            events_by_robot.entry(robot_id).or_default().push(event);
-        }
+        let (mut events_by_robot, mut answers_by_robot) = self.drain_events();
 
         // Gather inputs from each Actor's latest report, then hand each robot
         // the task events drained above (the console order path reuses
@@ -3811,6 +3829,7 @@ impl FleetRuntime {
         let answering: HashSet<Uuid> = self.awaited.values().map(|w| w.robot_id).collect();
         for input in &mut inputs {
             input.task_events = events_by_robot.remove(&input.robot_id).unwrap_or_default();
+            input.route_answers = answers_by_robot.remove(&input.robot_id).unwrap_or_default();
             if answering.contains(&input.robot_id) {
                 input.available = false;
             }
@@ -4805,6 +4824,8 @@ mod tests {
             route_next: None,
             drive: crate::drive_shadow::DriveNow::default(),
             release: None,
+            held_route: None,
+            route_answers: Vec::new(),
             speed_cap: None,
             theta: 0.0,
             run_state: RobotRunState::Idle,
@@ -4911,6 +4932,8 @@ mod tests {
             route_next: None,
             drive: crate::drive_shadow::DriveNow::default(),
             release: None,
+            held_route: None,
+            route_answers: Vec::new(),
             speed_cap: None,
             theta: 0.0,
             run_state: RobotRunState::Idle,

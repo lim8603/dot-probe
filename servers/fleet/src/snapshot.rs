@@ -2,9 +2,9 @@
 
 use probe_fleet_interface::{
     BUSY, DoorLeftOpen, DriveLimitsReport, EMERGENCY_STOP, EmergencyStopRelease, FAULT,
-    INITIALIZING, NO_HANDOVER, NOT_AUTOMATIC, ReleaseHeld, ReportedAlarm, RobotFaultState,
-    RobotModeState, RobotRunState, RobotStateUpdated, SelfCheck, SpeedCapHeld, SystemResetRefusal,
-    alarm_refusal,
+    HeldRouteReport, INITIALIZING, NO_HANDOVER, NOT_AUTOMATIC, ReleaseHeld, ReportedAlarm,
+    RobotFaultState, RobotModeState, RobotRunState, RobotStateUpdated, SelfCheck, SpeedCapHeld,
+    SystemResetRefusal, alarm_refusal,
 };
 use std::time::{Duration, Instant};
 
@@ -157,6 +157,10 @@ pub struct RobotSnapshot {
     /// fold. `None` when it does not say. See ADR-103 and ADR-113.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release: Option<ReleaseHeld>,
+    /// What the robot says of the route it holds, replaced on every fold.
+    /// `None` when it does not say. See ADR-113.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held_route: Option<HeldRouteReport>,
     /// The flow cap the robot says it holds for that task, replaced on every
     /// fold. `None` when it holds none or does not say. See ADR-103.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -268,6 +272,7 @@ impl RobotSnapshot {
             reported_completed: Vec::new(),
             route_next: None,
             release: None,
+            held_route: None,
             speed_cap: None,
             reported_alarms: Vec::new(),
             frame_alarms: Vec::new(),
@@ -345,6 +350,7 @@ impl RobotSnapshot {
         self.reported_completed.clone_from(&state.completed_tasks);
         self.route_next = state.route_next;
         self.release = state.release;
+        self.held_route.clone_from(&state.held_route);
         self.speed_cap = state.speed_cap;
         self.load = state.load;
         self.self_check.clone_from(&state.self_check);

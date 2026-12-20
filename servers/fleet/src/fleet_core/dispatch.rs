@@ -11,9 +11,10 @@ use super::{
     ROBOT_PIO_MISSING_CODE, ROUTE_UNAVAILABLE_CODE, Reach, Refusal, RobotInput, RobotView,
     SOFTWARE_UPDATE, StepKind, TaskBinding, TaskId, TaskSpec, TaskState, TaskView,
     TransferDirection, Unworkable, UpdateReadySignal, UpdateWatch, Uuid, WorldContext,
-    alarm_params, awaits_boot_announce, drives_by_release, joins_links, route_hash, stands_still,
+    alarm_params, awaits_boot_announce, drives_by_release, joins_links, stands_still,
 };
-use probe_fleet_interface::{Capabilities, capability};
+use crate::task::RouteSent;
+use probe_fleet_interface::{Capabilities, ROUTE_DIFFERS, capability};
 
 /// What planning a task's route came to (see
 /// [`FleetCore::plan_route_round_idle`]).
@@ -71,6 +72,13 @@ impl FleetCore {
     /// A robot that speaks no route index or release has nothing to misread,
     /// and is routed where it stands.
     ///
+    /// A robot that says what route it holds is read by that word: a recorded
+    /// route is taken back only where the name the ledger gives it is the
+    /// robot's, and a drive whose route the fleet does not hold is neither
+    /// held nor called off while the robot is asked for it (see
+    /// [`Self::ask_routes`]). Only once the asking is given up is it handled
+    /// as a drive with none recorded. See ADR-051.
+    ///
     /// A robot that reports holding still is taken as held by traffic, so a later
     /// grant resumes it; one with no zone left to ask for is let go at once.
     /// The report cannot say who paused the robot: one paused at the vehicle is
@@ -97,15 +105,15 @@ impl FleetCore {
                 continue;
             }
             let work = self.task_robot.get(&task_uuid) == Some(&robot_id);
-            let drive = if work {
-                self.driving_task(task_uuid)
-            } else {
-                self.own_drive_to_take_back(robot_id, task_uuid)
-            };
-            let Some((target, recorded)) = drive else {
+            let Some((target, recorded, sent)) = self.drive_to_take_back(input, task_uuid, work)
+            else {
                 continue;
             };
+            let attempt = self.attempt_of(task_uuid);
             let kept = !recorded.is_empty();
+            if !kept && self.awaits_route_word(input) {
+                continue;
+            }
             let route = if kept {
                 Ok(recorded)
             } else if self.cancel_out(task_uuid) {
@@ -150,27 +158,18 @@ impl FleetCore {
                 Ok(route) => {
                     tracing::info!(robot = %robot_id, task = %task_uuid, "route taken back for a robot driving restored work");
                     if kept {
-                        self.take_route(robot_id, task_uuid, route, input.position);
+                        self.take_sent_route(
+                            robot_id,
+                            task_uuid,
+                            route,
+                            input.position,
+                            attempt,
+                            sent,
+                        );
                     } else {
                         self.take_unheard_route(robot_id, task_uuid, route, input.position);
                     }
-                    let (x, y) = input.position;
-                    let progress = self.route_progress(input);
-                    let zone_ahead = match (self.world.as_ref(), self.routes.get(&robot_id)) {
-                        (Some(world), Some(route)) => progress.is_some_and(|progress| {
-                            !world
-                                .next_hop_zones(route, x, y, &world.zones_of(x, y), progress)
-                                .is_empty()
-                        }),
-                        _ => false,
-                    };
-                    if input.paused {
-                        if zone_ahead {
-                            self.paused.insert(robot_id);
-                        } else {
-                            self.released.insert(robot_id);
-                        }
-                    }
+                    self.take_back_pause(input);
                 }
                 Err(why) => {
                     unroutable.push((task_uuid, why));
@@ -185,6 +184,67 @@ impl FleetCore {
         }
         self.drop_stale_own_routes();
         (pauses, unroutable)
+    }
+
+    /// The target of the drive `task` that `input`'s robot reports, the route
+    /// recorded for it and what that route was sent with: work of a mission
+    /// (`work`) or a move of the fleet's own. A robot that says what route it
+    /// holds drives that one, so a recorded route of another name, or of
+    /// another try, is not given: the drive then reads as one with none
+    /// recorded.
+    fn drive_to_take_back(
+        &mut self,
+        input: &RobotInput,
+        task: Uuid,
+        work: bool,
+    ) -> Option<(String, Vec<String>, RouteSent)> {
+        let (target, recorded, sent) = if work {
+            let (target, recorded) = self.driving_task(task)?;
+            let sent = self
+                .find_task(task)
+                .map(|found| found.route_sent().clone())
+                .unwrap_or_default();
+            (target, recorded, sent)
+        } else {
+            self.own_drive_to_take_back(input.robot_id, task)?
+        };
+        let attempt = self.attempt_of(task);
+        let said = input
+            .held_route
+            .as_ref()
+            .and_then(|said| said.route.as_ref());
+        let recorded = match said {
+            Some(held) if held.attempt != attempt || held.hash != sent.hash(&recorded) => {
+                Vec::new()
+            }
+            _ => recorded,
+        };
+        Some((target, recorded, sent))
+    }
+
+    /// Takes the Pause `input`'s robot reports holding, as its route is taken
+    /// back, as one of traffic's: kept while a zone lies ahead, so a later
+    /// grant resumes it, and let go at once where none does.
+    pub(super) fn take_back_pause(&mut self, input: &RobotInput) {
+        if !input.paused {
+            return;
+        }
+        let robot_id = input.robot_id;
+        let (x, y) = input.position;
+        let progress = self.route_progress(input);
+        let zone_ahead = match (self.world.as_ref(), self.routes.get(&robot_id)) {
+            (Some(world), Some(route)) => progress.is_some_and(|progress| {
+                !world
+                    .next_hop_zones(route, x, y, &world.zones_of(x, y), progress)
+                    .is_empty()
+            }),
+            _ => false,
+        };
+        if zone_ahead {
+            self.paused.insert(robot_id);
+        } else {
+            self.released.insert(robot_id);
+        }
     }
 
     /// The target and recorded route of a task under way, if it moves a robot
@@ -895,7 +955,19 @@ impl FleetCore {
         from: (f64, f64),
         inputs: &[RobotInput],
     ) -> TaskSpec {
-        self.take_route(robot_id, spec.task_id, waypoints.to_vec(), from);
+        // A robot refuses a route without the layout it was planned on. See ADR-087.
+        spec.layout = self.layout_ref();
+        // The route's head keeps the name the dispatch gives it, and every
+        // release of the route carries it, so the robot can tell it is for the
+        // route it holds. See ADR-113.
+        self.take_sent_route(
+            robot_id,
+            spec.task_id,
+            waypoints.to_vec(),
+            from,
+            spec.attempt,
+            RouteSent::of(&spec),
+        );
         if spec.starts_on_link
             && let Some(head) = self.route_heads.get_mut(&robot_id)
         {
@@ -963,18 +1035,6 @@ impl FleetCore {
         } else {
             self.releases.remove(&robot_id);
         }
-        // A robot refuses a route without the layout it was planned on. See ADR-087.
-        spec.layout = self.layout_ref();
-        // Every release of this route names it, so the robot can tell it is for the
-        // route it holds. See ADR-113.
-        if let Some(release) = self.releases.get_mut(&robot_id) {
-            release.route_hash = route_hash(
-                spec.layout.as_ref(),
-                spec.starts_on_link,
-                spec.rejoin,
-                &spec.route,
-            );
-        }
         spec.parameters
             .insert("route".to_string(), serde_json::json!(waypoints));
         spec.parameters
@@ -1037,20 +1097,16 @@ impl FleetCore {
         // on the task, a restart takes back the very route the robot drives, and
         // the robot's word on how far it has got reads the same nodes.
         let planned = self
-            .routes
+            .route_heads
             .get(&robot_id)
-            .filter(|_| {
-                self.route_heads
-                    .get(&robot_id)
-                    .is_some_and(|head| head.task == task_uuid)
-            })
-            .cloned();
+            .filter(|head| head.task == task_uuid)
+            .and_then(|head| Some((self.routes.get(&robot_id)?.clone(), head.sent.clone())));
         if let Some(task) = self.find_task_mut(task_uuid)
             && task.assign().is_ok()
         {
             let _ = task.dispatch();
-            if let Some(route) = planned.filter(|route| !route.is_empty()) {
-                task.record_route(route);
+            if let Some((route, sent)) = planned.filter(|(route, _)| !route.is_empty()) {
+                task.record_sent_route(route, sent);
             }
             self.task_robot.insert(task_uuid, robot_id);
             // First accepted dispatch binds the mission to this robot; later
@@ -1214,8 +1270,19 @@ impl FleetCore {
     ///
     /// A refused rejoin is not sent again: the robot judged it out of its reach
     /// or a turn away, and is left to a person. See ADR-107.
+    ///
+    /// A dispatch refused as another route than the one held
+    /// ([`ROUTE_DIFFERS`]) is no refusal of the work: the robot runs this very
+    /// task on a route it took before, with the answer lost. The work is taken
+    /// as accepted, the route planned for this dispatch let go, and the robot
+    /// asked for the route it holds (see [`Self::ask_routes`]). See ADR-113.
     pub fn refuse_dispatch(&mut self, task_uuid: Uuid, robot_id: Uuid, reason: &str) {
         self.dispatch_not_taken(task_uuid, robot_id);
+        if reason == ROUTE_DIFFERS {
+            tracing::warn!(robot = %robot_id, task = %task_uuid, "the robot runs the task on another route than the one sent: taken as accepted, its route is asked for");
+            self.confirm_dispatch(task_uuid, robot_id);
+            return;
+        }
         if self
             .rejoin_moves
             .get(&robot_id)

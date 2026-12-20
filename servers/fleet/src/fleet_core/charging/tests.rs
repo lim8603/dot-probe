@@ -3770,9 +3770,10 @@ fn a_robot_driving_by_releases_to_charge_has_its_release_taken_up_across_a_resta
         (released.task, released.attempt)
     );
     // Numbering goes on from the number the robot echoes, never below it, and the
-    // fleet, which holds no dispatch of it, names no route.
+    // release names the route as the dispatch did, from what the ledger kept of it.
     assert!(taken.revision >= 7, "{}", taken.revision);
-    assert!(taken.route_hash.is_empty());
+    assert!(!released.route_hash.is_empty());
+    assert_eq!(taken.route_hash, released.route_hash);
 }
 
 /// A robot that reports in full, driving by releases to charge when the

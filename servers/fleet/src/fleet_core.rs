@@ -29,10 +29,10 @@ use probe_fleet_interface::equipment::{HandshakeCause, HandshakeFailure};
 use probe_fleet_interface::{
     AlarmCategory as WireAlarmCategory, AlarmGrade as WireAlarmGrade,
     AlarmRecovery as WireAlarmRecovery, Capabilities, CapabilityId, ContactOffset, DoorPass,
-    EquipmentStep, Interrupt, Kinematics, LoadAboard, REJOIN_MAX_OFF_AXIS_RAD, REJOIN_REACH_M,
-    ReclaimAction, ReclaimVerdict, ReleaseHeld, ReportedAlarm, RobotAnnounce, RobotFaultState,
-    RobotRunState, RobotTaskEvent, TaskBinding, TaskSpec, TransferDirection, capability,
-    route_hash,
+    EquipmentStep, HeldRoute, HeldRouteReport, Interrupt, Kinematics, LoadAboard,
+    REJOIN_MAX_OFF_AXIS_RAD, REJOIN_REACH_M, ReclaimAction, ReclaimVerdict, ReleaseHeld,
+    ReportedAlarm, RobotAnnounce, RobotFaultState, RobotRunState, RobotTaskEvent, TaskBinding,
+    TaskSpec, TransferDirection, capability,
 };
 use probe_host_interface::{
     HostEndReason, HostEquipmentFailure, HostInterfacePort, HostOrder, HostOrderState,
@@ -78,7 +78,7 @@ use crate::site_policy::{
     ChargeDone, ExceptionReport, GiveWayTo, HeldOnStop, LadenYield, SitePolicy, TargetNaming,
     WorkDone,
 };
-use crate::task::{Task, TaskDag, TaskState};
+use crate::task::{RouteSent, Task, TaskDag, TaskState};
 use crate::template::{TemplateError, TemplateRegistry};
 use crate::tick_times::{Lap, Phase, TickTimes};
 
@@ -389,9 +389,8 @@ enum RouteProgress {
 /// the try of the task it is for, the furthest route index let go, the number
 /// of the release that last moved it, the least it may hold, the door passes
 /// it must not stop inside, since when (sim ms) the robot has said it holds
-/// less, and the name of the route the indices count in (empty where the fleet
-/// holds no dispatch to name it from, as for a release taken back from a robot's
-/// report). It only ever grows. See ADR-103 and ADR-113.
+/// less, and the name of the route the indices count in, as the route's head
+/// holds it. It only ever grows. See ADR-103 and ADR-113.
 #[derive(Debug, Clone)]
 struct RouteRelease {
     task: Uuid,
@@ -570,9 +569,9 @@ struct DriveWatch {
     since_ms: u64,
 }
 
-/// Whose a robot's route is and where the robot stood when given it, beside
-/// the route itself.
-#[derive(Debug, Clone, Copy)]
+/// Whose a robot's route is, what it was sent with and where the robot stood
+/// when given it, beside the route itself.
+#[derive(Debug, Clone)]
 struct RouteHead {
     /// The task the route was planned for: a robot's word on how far it has got
     /// counts only for that task, not for one it reports a frame late.
@@ -587,8 +586,33 @@ struct RouteHead {
     /// Whether this is the route the robot was sent. One the fleet planned
     /// afresh for a restored drive the ledger kept no route of is not: the
     /// robot drives the route it was sent, and the index and release it
-    /// reports point into that one, so they are not read into this.
+    /// reports point into that one, so they are not read into this. A robot
+    /// that says what route it holds is read by that instead (see
+    /// [`Self::is_the_robots`]).
     heard: bool,
+    /// The try of the task the route was sent on.
+    attempt: u32,
+    /// What the route was sent with beside its nodes.
+    sent: RouteSent,
+    /// The route's name ([`route_hash`](probe_fleet_interface::route_hash)): every release of the route carries
+    /// it, and a robot that holds the route gives it back. See ADR-113.
+    hash: String,
+}
+
+impl RouteHead {
+    /// Whether this is the route `input`'s robot drives, so that the index and
+    /// release it reports count in it. A robot that says what route it holds
+    /// holds this one when it names the same try and route; one that does not
+    /// say is taken to hold what it was sent. See ADR-113.
+    fn is_the_robots(&self, input: &RobotInput) -> bool {
+        match input.held_route.as_ref() {
+            None => self.heard,
+            Some(said) => said
+                .route
+                .as_ref()
+                .is_some_and(|held| held.attempt == self.attempt && held.hash == self.hash),
+        }
+    }
 }
 
 /// How far past a node's arrival radius a robot still stands at the node, in
@@ -801,6 +825,15 @@ pub const CAPABILITY_MISSING_CODE: &str = "robot_capability_missing";
 /// the announcement comes. A robot out of contact stands the comms alarm
 /// instead.
 pub const ROBOT_NOT_ANNOUNCED_CODE: &str = "robot_not_announced";
+
+/// Alarm code standing on a robot that reports a task of the fleet's and whose
+/// word on the route it holds for it the fleet could not settle within the
+/// grace. Its `variant` says how: `no_answer` (asked, no fitting answer came),
+/// `mismatch` (its answer did not hash to the name it gives, named a node the
+/// layout lacks, or was for another try than the fleet's) or
+/// `none_while_executing` (it says it holds no route). It clears once the
+/// robot holds the route the fleet does, or is off the task. See ADR-113.
+pub const ROUTE_UNCONFIRMED_CODE: &str = "robot_route_unconfirmed";
 
 /// A robot drove through a door and could not get it closed behind it. Raised
 /// against the door, not the robot, which drives on: the door is out of order,
@@ -1385,6 +1418,15 @@ pub struct RobotInput {
     /// far it lets the robot drive, the node and the distance past it. `None`
     /// when it does not say. See ADR-103 and ADR-113.
     pub release: Option<ReleaseHeld>,
+    /// What the robot says of the route it holds. `None` when it does not say:
+    /// such a robot is read by where it stands and is never asked for its
+    /// route. See ADR-113.
+    pub held_route: Option<HeldRouteReport>,
+    /// The robot's answers, come since the last tick, to the fleet's questions
+    /// about the route it holds. Not task events: they are about no task's
+    /// progress, and are checked against [`held_route`](Self::held_route)
+    /// before they are used. See ADR-113.
+    pub route_answers: Vec<RouteAnswer>,
     /// The flow cap the robot says it holds for that task. `None` when it
     /// holds none or does not say. See ADR-103.
     pub speed_cap: Option<probe_fleet_interface::SpeedCapHeld>,
@@ -1458,6 +1500,39 @@ pub struct RobotInput {
     pub model_id: Option<String>,
     /// The robot's side of the handover. See ADR-088.
     pub handover: HandoverInput,
+}
+
+/// A robot's answer to a question about the route it holds
+/// ([`RobotTaskEvent::RouteReport`]): the task the route is held for, what its
+/// state frame says of the route, and the route's nodes. All empty when it
+/// holds none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RouteAnswer {
+    pub task: Option<Uuid>,
+    pub route: Option<HeldRoute>,
+    pub nodes: Vec<String>,
+}
+
+impl RouteAnswer {
+    /// The answer `event` carries, or the event back when it is about a task.
+    ///
+    /// # Errors
+    /// Hands back an event that is no [`RobotTaskEvent::RouteReport`].
+    pub fn of(event: RobotTaskEvent) -> Result<Self, RobotTaskEvent> {
+        match event {
+            RobotTaskEvent::RouteReport {
+                task_id,
+                route,
+                nodes,
+                ..
+            } => Ok(Self {
+                task: task_id,
+                route: route.map(|route| *route),
+                nodes,
+            }),
+            event => Err(event),
+        }
+    }
 }
 
 impl RobotInput {
@@ -2292,7 +2367,10 @@ pub struct FleetCore {
     /// with its task: taken back once the robot reports that task, as
     /// [`Self::restore_routes`] takes back a mission's, since only then is it
     /// known where the robot stands on it.
-    restored_own_routes: HashMap<Uuid, (Uuid, Vec<String>)>,
+    restored_own_routes: HashMap<Uuid, (Uuid, Vec<String>, RouteSent)>,
+    /// The robots that say they hold a route the fleet does not: each is asked
+    /// for it until its answer fits. See [`route_word`].
+    route_asks: HashMap<Uuid, route_word::RouteAsk>,
     /// Where the fleet last changed each robot's course of its own accord:
     /// once the robot has turned there, the fleet changes its course there no
     /// more until it has reached another node, but for a robot that would
@@ -2587,6 +2665,7 @@ mod parking;
 mod progress;
 mod rejoin;
 mod restart_state;
+mod route_word;
 mod speed_cap;
 mod sw_update;
 mod tick;

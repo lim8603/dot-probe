@@ -697,6 +697,9 @@ fn frame_inputs(
                     from: [at.0, at.1],
                     past_first: true,
                     heard: true,
+                    attempt: 0,
+                    sent: RouteSent::default(),
+                    hash: String::new(),
                 },
             );
             if let Some(task) = work {

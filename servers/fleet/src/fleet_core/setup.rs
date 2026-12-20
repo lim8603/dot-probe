@@ -125,6 +125,7 @@ impl FleetCore {
             restored_cancels: HashMap::new(),
             passing_switched_off: HashSet::new(),
             restored_own_routes: HashMap::new(),
+            route_asks: HashMap::new(),
             changed_at: HashMap::new(),
             node_wait_since: HashMap::new(),
             speed_caps: HashMap::new(),

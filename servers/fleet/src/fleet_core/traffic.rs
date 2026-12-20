@@ -5,10 +5,10 @@ use super::congestion::STANDING_MPS;
 use super::{
     BTreeSet, ChargeStage, Cow, FleetCore, HOLD_RESEND_EVERY_MS, HashMap, HashSet, Held, Interrupt,
     InterruptIntent, Lap, LinkKey, LinkShape, NodeHolds, NodeWait, Phase, ProbeEvent, ReleaseStep,
-    RobotAnnounce, RobotInput, RouteHead, RouteProgress, RouteRelease, Spot, TrafficContext,
-    TrafficDecision, TrafficTurn, UnheardWay, Uuid, WaitKind, WaitedFor, WorldContext,
-    ZoneOccupancy, ZoneRequest, ZoneState, ZoneWait, distance, door_spans, first_shadowed,
-    hold_let_on, robot_outline, whole_link,
+    RobotAnnounce, RobotInput, RouteHead, RouteProgress, RouteRelease, RouteSent, Spot, Task,
+    TrafficContext, TrafficDecision, TrafficTurn, UnheardWay, Uuid, WaitKind, WaitedFor,
+    WorldContext, ZoneOccupancy, ZoneRequest, ZoneState, ZoneWait, distance, door_spans,
+    first_shadowed, hold_let_on, robot_outline, whole_link,
 };
 
 /// What a tick's traffic turns came to: the zones each robot asked for, those
@@ -1078,18 +1078,19 @@ impl FleetCore {
     /// says it holds, which it echoes with the release it took. An index past
     /// the route's last node, read off a longer route than the one taken back,
     /// is taken as the whole route: the fleet may hold more of its nodes for
-    /// the robot than it drives, never less. The release carries no route name
-    /// here: the fleet holds no dispatch to name it from. See ADR-113.
+    /// the robot than it drives, never less. The release names the route as its
+    /// head does: the one the ledger kept, or the one the robot gave when
+    /// asked. See ADR-113.
     fn recover_releases(&mut self, inputs: &[RobotInput]) {
         for input in inputs {
             if self.releases.contains_key(&input.robot_id) || !drives_by_release(input) {
                 continue;
             }
-            let Some(task) = self
+            let Some((task, route_hash)) = self
                 .route_heads
                 .get(&input.robot_id)
-                .filter(|head| head.heard)
-                .map(|head| head.task)
+                .filter(|head| head.is_the_robots(input))
+                .map(|head| (head.task, head.hash.clone()))
             else {
                 continue;
             };
@@ -1125,7 +1126,7 @@ impl FleetCore {
                     floor: 0,
                     doors,
                     short_since: None,
-                    route_hash: String::new(),
+                    route_hash,
                 },
             );
         }
@@ -1279,7 +1280,7 @@ impl FleetCore {
     /// its own word (see [`said_next_for`]); `None` for a robot with no route.
     pub(super) fn said_next(&self, input: &RobotInput) -> Option<usize> {
         let head = self.route_heads.get(&input.robot_id)?;
-        said_next_for(input, head.task).filter(|_| head.heard)
+        said_next_for(input, head.task).filter(|_| head.is_the_robots(input))
     }
 
     /// Whether `input`'s robot drives a release of its live work or of the
@@ -1300,9 +1301,11 @@ impl FleetCore {
     /// Whether `input`'s robot drives restored work on a release with no route
     /// held, and is to be held where it is until it may turn there: not while
     /// it turns on a node, as paused partway through the turn it would face no
-    /// way to set off on. See ADR-051 Amendment 6.
+    /// way to set off on. A robot still asked for the route it holds is not
+    /// held: its answer gives the route. See ADR-051 Amendment 6.
     pub(super) fn held_for_restore(&self, input: &RobotInput) -> bool {
         self.drives_unheld_release(input)
+            && !self.awaits_route_word(input)
             && input
                 .reported_executing
                 .is_some_and(|task| self.task_robot.get(&task) == Some(&input.robot_id))
@@ -1345,7 +1348,8 @@ impl FleetCore {
     }
 
     /// Store `route` as the one `robot_id` drives for `task`, given to it where
-    /// it stands at `from`.
+    /// it stands at `from`: sent on the task's present try, naming no layout
+    /// and starting at its first node.
     pub(super) fn take_route(
         &mut self,
         robot_id: Uuid,
@@ -1353,6 +1357,29 @@ impl FleetCore {
         route: Vec<String>,
         from: (f64, f64),
     ) {
+        let attempt = self.attempt_of(task);
+        self.take_sent_route(robot_id, task, route, from, attempt, RouteSent::default());
+    }
+
+    /// The try the fleet holds `task` on: a mission task's own, 0 for a move of
+    /// the fleet's own, which goes out as `TaskSpec`'s first.
+    pub(super) fn attempt_of(&self, task: Uuid) -> u32 {
+        self.find_task(task).map_or(0, Task::attempt)
+    }
+
+    /// Store `route` as the one `robot_id` drives for `task`, given to it where
+    /// it stands at `from`, sent on try `attempt` with `sent`: the route's head
+    /// keeps the name those give it.
+    pub(super) fn take_sent_route(
+        &mut self,
+        robot_id: Uuid,
+        task: Uuid,
+        route: Vec<String>,
+        from: (f64, f64),
+        attempt: u32,
+        sent: RouteSent,
+    ) {
+        let hash = sent.hash(&route);
         self.unheard_ways.remove(&robot_id);
         match self.world.as_ref() {
             Some(world) => self.route_known.insert(robot_id, world.knows(&route)),
@@ -1366,6 +1393,9 @@ impl FleetCore {
                 from: [from.0, from.1],
                 past_first: false,
                 heard: true,
+                attempt,
+                sent,
+                hash,
             },
         );
     }
@@ -1383,7 +1413,7 @@ impl FleetCore {
         let Some(head) = self.route_heads.get_mut(&input.robot_id) else {
             return Some(RouteProgress::Unsaid { approaching: false });
         };
-        if let Some(next) = said_next_for(input, head.task).filter(|_| head.heard) {
+        if let Some(next) = said_next_for(input, head.task).filter(|_| head.is_the_robots(input)) {
             return Some(RouteProgress::Next(next));
         }
         if !head.past_first {
