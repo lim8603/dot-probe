@@ -4722,7 +4722,7 @@ const ACT_RECORDED_WITHIN: Duration = Duration::from_secs(5);
 /// neither when this fleet keeps no ledger.
 fn act_record(
     intake: &crate::ledger::Intake,
-    claims: &crate::ws_auth::WsClaims,
+    claims: &crate::ws_auth::Claims,
 ) -> (Option<ActRecord>, Option<oneshot::Receiver<()>>) {
     if !matches!(
         intake,
@@ -5548,7 +5548,7 @@ fn console_not_ready() -> AxumResponse {
 async fn record_console_order(
     intake: &crate::ledger::Intake,
     order: probe_host_interface::HostOrder,
-    claims: &crate::ws_auth::WsClaims,
+    claims: &crate::ws_auth::Claims,
 ) -> Result<probe_host_interface::HostOrder, AxumResponse> {
     let ledger = match intake.current() {
         crate::ledger::Intake::Unavailable | crate::ledger::Intake::Connecting(_) => {

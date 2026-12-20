@@ -24,7 +24,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header::AUTHORIZATION};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
-use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode};
+use probe_auth::TokenType;
 use probe_robot_server::causes::{CAUSE_NAMES, Cause, CauseBoard, CauseError};
 use probe_robot_server::sim_doors::{DOOR_FAULT_NAMES, DoorFault, DoorFaultError, DoorWorld};
 use serde::Deserialize;
@@ -42,29 +42,6 @@ pub struct SimRobot {
     /// The name its model gives it.
     pub model: String,
     pub board: Arc<CauseBoard>,
-}
-
-/// Which kind of token. Same wire spelling as the Solution Server's; only the
-/// fleet's gets through.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum TokenType {
-    Access,
-    Refresh,
-    FleetAccess,
-}
-
-/// The claims this server needs, exactly order-sim's: a token that works there
-/// works here.
-#[derive(Debug, Deserialize)]
-struct Claims {
-    #[allow(dead_code)]
-    sub: uuid::Uuid,
-    role: String,
-    token_type: TokenType,
-    /// Checked by `Validation`.
-    #[allow(dead_code)]
-    exp: i64,
 }
 
 /// Why a request was turned away: who are you, or may you.
@@ -91,8 +68,7 @@ impl Denial {
 
 /// Verifier built once from the shared secret.
 pub struct TokenVerifier {
-    key: DecodingKey,
-    validation: Validation,
+    tokens: probe_auth::TokenVerifier,
 }
 
 impl std::fmt::Debug for TokenVerifier {
@@ -103,15 +79,12 @@ impl std::fmt::Debug for TokenVerifier {
 }
 
 impl TokenVerifier {
-    /// A verifier for tokens signed with `secret` (HS256, `exp` required, a minute
-    /// of leeway for the issuer's clock).
+    /// A verifier for tokens signed with `secret`. The claims and the checks are
+    /// `probe-auth`'s, the Fleet's and the issuer's too.
     #[must_use]
     pub fn from_secret(secret: &[u8]) -> Self {
-        let mut validation = Validation::new(Algorithm::HS256);
-        validation.leeway = 60;
         Self {
-            key: DecodingKey::from_secret(secret),
-            validation,
+            tokens: probe_auth::TokenVerifier::from_secret(secret),
         }
     }
 
@@ -125,8 +98,9 @@ impl TokenVerifier {
         else {
             return Err(Denial::Unauthenticated);
         };
-        let claims = decode::<Claims>(token.trim(), &self.key, &self.validation)
-            .map(|data| data.claims)
+        let claims = self
+            .tokens
+            .decode(token.trim())
             .map_err(|_| Denial::Unauthenticated)?;
         if claims.token_type != TokenType::FleetAccess {
             return Err(Denial::Unauthenticated);
@@ -512,7 +486,7 @@ mod tests {
     fn token(role: &str, token_type: &str) -> String {
         let exp = i64::try_from(now_ms() / 1000).unwrap() + 300;
         jsonwebtoken::encode(
-            &jsonwebtoken::Header::new(Algorithm::HS256),
+            &jsonwebtoken::Header::new(jsonwebtoken::Algorithm::HS256),
             &TestClaims {
                 sub: uuid::Uuid::new_v4(),
                 role,
@@ -603,6 +577,30 @@ mod tests {
             );
             let (status, _) = call(&app, method, uri, Some(&operator), "").await;
             assert_eq!(status, StatusCode::FORBIDDEN, "{method} {uri}");
+        }
+    }
+
+    /// `iat`, when present, is a whole number of seconds: the Fleet reads it so, and a token
+    /// it refuses must not work here.
+    #[tokio::test]
+    async fn a_token_whose_iat_is_not_an_integer_is_refused() {
+        let (app, _id, _robot) = app();
+        let exp = i64::try_from(now_ms() / 1000).unwrap() + 300;
+        for iat in [json!("1700000000"), json!(1.5)] {
+            let token = jsonwebtoken::encode(
+                &jsonwebtoken::Header::new(jsonwebtoken::Algorithm::HS256),
+                &json!({
+                    "sub": uuid::Uuid::new_v4(),
+                    "role": "Developer",
+                    "token_type": "fleet_access",
+                    "exp": exp,
+                    "iat": iat,
+                }),
+                &jsonwebtoken::EncodingKey::from_secret(SECRET),
+            )
+            .unwrap();
+            let (status, _) = call(&app, "GET", "/robots", Some(&token), "").await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED, "iat {iat}");
         }
     }
 

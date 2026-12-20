@@ -23,8 +23,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode, header::AUTHORIZATION};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode};
-use serde::Deserialize;
+use probe_auth::TokenType;
 
 use crate::SimSnapshot;
 
@@ -117,36 +116,6 @@ pub trait OrderWithdrawer: Send + Sync {
     async fn withdraw(&self, external_id: &str) -> Result<bool, String>;
 }
 
-/// Which kind of token. Same wire spelling as the Solution Server's `TokenType`;
-/// only the fleet's (`fleet_access`) gets through, as on the Fleet.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum TokenType {
-    Access,
-    Refresh,
-    FleetAccess,
-}
-
-/// The claims this server needs. Unknown ones are ignored.
-///
-/// `sub` is required but unused: it makes this verifier accept exactly the same token
-/// set as the Fleet's (`ws_auth.rs`), so a token that works on one works on the other.
-/// The Solution issues and the Fleet and this server verify; keeping the checks
-/// literally identical makes a later extraction a no-op rather than a merge.
-#[derive(Debug, Deserialize)]
-struct Claims {
-    #[allow(dead_code)]
-    sub: uuid::Uuid,
-    /// Carried by the issuer so authorization needs no round-trip to its DB —
-    /// which is the only reason this server can authorize at all (it has no
-    /// database, and no way to ask who this user is).
-    role: String,
-    token_type: TokenType,
-    /// Checked by `Validation` (`validate_exp` is on by default), not by us.
-    #[allow(dead_code)]
-    exp: i64,
-}
-
 /// Why a request was turned away. The two are different answers to different
 /// questions — *who are you* and *may you* — and collapsing them would tell an
 /// Operator with a perfectly good token to go and log in again.
@@ -176,8 +145,7 @@ impl Denial {
 
 /// Verifier built once from the shared secret.
 pub struct TokenVerifier {
-    key: DecodingKey,
-    validation: Validation,
+    tokens: probe_auth::TokenVerifier,
 }
 
 impl std::fmt::Debug for TokenVerifier {
@@ -188,16 +156,12 @@ impl std::fmt::Debug for TokenVerifier {
 }
 
 impl TokenVerifier {
-    /// Build a verifier for tokens signed with `secret` (HS256, `exp` required).
+    /// Build a verifier for tokens signed with `secret`. The claims and the checks are
+    /// `probe-auth`'s, the Fleet's and the issuer's too.
     #[must_use]
     pub fn from_secret(secret: &[u8]) -> Self {
-        // Stated, not left to the library default: the issuer's clock and this
-        // host's are compared (time synchronisation, TASK-194).
-        let mut validation = Validation::new(Algorithm::HS256);
-        validation.leeway = 60;
         Self {
-            key: DecodingKey::from_secret(secret),
-            validation,
+            tokens: probe_auth::TokenVerifier::from_secret(secret),
         }
     }
 
@@ -215,8 +179,9 @@ impl TokenVerifier {
         else {
             return Err(Denial::Unauthenticated);
         };
-        let claims = decode::<Claims>(token.trim(), &self.key, &self.validation)
-            .map(|data| data.claims)
+        let claims = self
+            .tokens
+            .decode(token.trim())
             .map_err(|_| Denial::Unauthenticated)?;
         if claims.token_type != TokenType::FleetAccess {
             return Err(Denial::Unauthenticated);
@@ -540,6 +505,36 @@ mod tests {
             verdict(SECRET, &format!("Bearer {}", token("fleet_access", -300))),
             Err(Denial::Unauthenticated)
         );
+    }
+
+    /// `iat`, when present, is a whole number of seconds: the Fleet reads it so, and a token
+    /// it refuses must not work here.
+    #[test]
+    fn a_token_whose_iat_is_not_an_integer_is_refused() {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("after epoch")
+            .as_secs()
+            .cast_signed();
+        for iat in [serde_json::json!("1700000000"), serde_json::json!(1.5)] {
+            let token = encode(
+                &Header::default(),
+                &serde_json::json!({
+                    "sub": "00000000-0000-0000-0000-000000000001",
+                    "role": "Developer",
+                    "token_type": "fleet_access",
+                    "exp": now + 300,
+                    "iat": iat,
+                }),
+                &EncodingKey::from_secret(SECRET),
+            )
+            .expect("encode");
+            assert_eq!(
+                verdict(SECRET, &format!("Bearer {token}")),
+                Err(Denial::Unauthenticated),
+                "iat {iat}"
+            );
+        }
     }
 
     /// A token minted with someone else's secret is not ours.

@@ -26,12 +26,15 @@ uuid = { workspace = true, optional = true }
 # `GET /state` — the console's read surface. Auth verifies the Solution
 # Server's HS256 access tokens, same contract as the Fleet's (ADR-029).
 axum = { workspace = true, optional = true }
-jsonwebtoken = { workspace = true, optional = true }
+probe-auth = { path = "../../core/probe-auth", optional = true }
 # `OrderWithdrawer` is a `dyn` trait with an async method — the HTTP layer must
 # stay free of tonic, so the runner supplies the gRPC half.
 async-trait = { workspace = true, optional = true }
 # Transport security for the `/state` surface (ADR-041).
 probe-tls = { path = "../../core/probe-tls", default-features = false, features = ["grpc"], optional = true }
+
+[dev-dependencies]
+jsonwebtoken = { workspace = true }
 
 [features]
 serve = [
@@ -42,7 +45,7 @@ serve = [
     "dep:tracing-subscriber",
     "dep:uuid",
     "dep:axum",
-    "dep:jsonwebtoken",
+    "dep:probe-auth",
     "dep:async-trait",
     "dep:probe-tls",
 ]

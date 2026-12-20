@@ -20,6 +20,8 @@ members = [
     # A crate of its own because four servers share the heavy rustls/rcgen stack and must
     # apply one TLS/mTLS policy (ADR-016 R4, ADR-041).
     "core/probe-tls",
+    # The access-token claims Solution mints and Fleet and both simulators verify (ADR-029).
+    "core/probe-auth",
     "core/probe-tests",
     # ports/ — Port trait contracts, separated from core/ (ADR-016 R2)
     "ports/probe-localization",
