@@ -186,10 +186,13 @@ async fn reaching_a_ledger_does_not_migrate_it() {
 
 /// A ledger from before the lease carried its length (migration 0011 and older)
 /// is not one this build can take the lease on: the standby says so once, by name,
-/// rather than waiting in silence, and takes over once the ledger is migrated.
+/// rather than waiting in silence, and its phase stays `standby_incompatible` on
+/// every later ask while the ledger stays that old.
 #[tokio::test]
 async fn a_standby_on_a_ledger_too_old_for_the_lease_says_so_once() {
     use probe_fleet_server::lease::{self, StandbyEvent};
+    use probe_fleet_server::ledger::Compat;
+    use probe_fleet_server::wire::BootPhase;
 
     let Some(scratch) = Scratch::new().await else {
         return;
@@ -202,13 +205,26 @@ async fn a_standby_on_a_ledger_too_old_for_the_lease_says_so_once() {
         .unwrap();
 
     let mut told = 0;
+    let mut phase = BootPhase::Standby;
     let waited = tokio::time::timeout(
         std::time::Duration::from_secs(3),
-        lease::wait_for_lease(&ledger, Uuid::new_v4(), "old", quick_terms(), |event| {
-            if matches!(event, StandbyEvent::LedgerTooOld) {
-                told += 1;
-            }
-        }),
+        lease::wait_for_lease(
+            &ledger,
+            Uuid::new_v4(),
+            "old",
+            quick_terms(),
+            |event| match event {
+                StandbyEvent::Compat(Compat::Readable) => phase = BootPhase::Standby,
+                StandbyEvent::Compat(Compat::TooOld { .. }) => {
+                    phase = BootPhase::StandbyIncompatible;
+                }
+                StandbyEvent::LedgerTooOld => {
+                    told += 1;
+                    phase = BootPhase::StandbyIncompatible;
+                }
+                StandbyEvent::Holder(_) => {}
+            },
+        ),
     )
     .await;
     ledger.pool().close().await;
@@ -219,4 +235,72 @@ async fn a_standby_on_a_ledger_too_old_for_the_lease_says_so_once() {
         "a standby that cannot ask for the lease waits"
     );
     assert_eq!(told, 1, "said once, not every ask");
+    assert_eq!(
+        phase,
+        BootPhase::StandbyIncompatible,
+        "a later ask that reads the ledger does not say the standby is fine"
+    );
+}
+
+/// The standby that said the ledger is too old is told the ledger reads again
+/// once it is migrated, while another fleet still holds the lease: its phase goes
+/// back to a plain standby rather than staying `standby_incompatible`.
+#[tokio::test]
+async fn a_standby_is_a_plain_one_again_once_the_ledger_is_migrated() {
+    use probe_fleet_server::lease::{self, LeaseTerms, StandbyEvent};
+    use probe_fleet_server::ledger::Compat;
+    use probe_fleet_server::wire::BootPhase;
+    use std::cell::Cell;
+    use std::time::Duration;
+
+    let Some(scratch) = Scratch::new().await else {
+        return;
+    };
+    let ledger = Ledger::connect(&scratch.url).await.unwrap();
+    let terms = LeaseTerms {
+        ttl: Duration::from_secs(60),
+        renew_every: Duration::from_millis(200),
+        margin: Duration::from_secs(1),
+    };
+    ledger
+        .try_take_lease(Uuid::new_v4(), "active", terms.ttl, None)
+        .await
+        .unwrap()
+        .expect("the active fleet takes the free lease");
+    sqlx::query("ALTER TABLE ledger.fleet_lease DROP COLUMN ttl_ms")
+        .execute(ledger.pool())
+        .await
+        .unwrap();
+
+    let phase = Cell::new(BootPhase::Standby);
+    let told_incompatible = Cell::new(false);
+    let waiting = tokio::time::timeout(
+        Duration::from_secs(4),
+        lease::wait_for_lease(&ledger, Uuid::new_v4(), "old", terms, |event| match event {
+            StandbyEvent::Compat(Compat::Readable) => phase.set(BootPhase::Standby),
+            StandbyEvent::LedgerTooOld => {
+                told_incompatible.set(true);
+                phase.set(BootPhase::StandbyIncompatible);
+            }
+            _ => {}
+        }),
+    );
+    let migrate = async {
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert!(told_incompatible.get(), "said so before the migration");
+        sqlx::query("ALTER TABLE ledger.fleet_lease ADD COLUMN ttl_ms bigint")
+            .execute(ledger.pool())
+            .await
+            .unwrap();
+    };
+    let (waited, ()) = tokio::join!(waiting, migrate);
+    ledger.pool().close().await;
+    scratch.drop_now().await;
+
+    assert!(waited.is_err(), "the lease is still the other fleet's");
+    assert_eq!(
+        phase.get(),
+        BootPhase::Standby,
+        "told the ledger reads again"
+    );
 }

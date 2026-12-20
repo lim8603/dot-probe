@@ -452,9 +452,17 @@ pub async fn wait_for_lease(
         if too_old && !told_too_old {
             on_event(StandbyEvent::LedgerTooOld);
             told_too_old = true;
-            // The phase it set holds until the ledger reads again.
-            last_compat = None;
         } else if !too_old {
+            // The phase `LedgerTooOld` set holds until the ledger reads again, and
+            // only then is the standby told it is a plain one.
+            if told_too_old {
+                if readable {
+                    on_event(StandbyEvent::Compat(Compat::Readable));
+                    last_compat = Some(Compat::Readable);
+                } else {
+                    last_compat = None;
+                }
+            }
             told_too_old = false;
         }
         tokio::time::sleep_until(began + terms.renew_every).await;
