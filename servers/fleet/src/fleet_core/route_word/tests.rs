@@ -132,6 +132,26 @@ fn the_handover_of_a_drive_asked_for_its_route_does_not_say_it_is_paused() {
     assert!(asked(&first, robot));
 }
 
+/// A robot asked for its route that says it holds a pause, one the fleet
+/// before the restart held it in, is named paused in the first handover: the
+/// fleet cannot yet judge what it may drive, and a handover that names no
+/// pause lets the robot go on.
+#[test]
+fn the_handover_of_a_drive_asked_for_its_route_keeps_the_pause_it_holds() {
+    let robot = Uuid::new_v4();
+    let (mut core, _, mut fresh, _) = restored_with_no_route(robot);
+    fresh.handover.report.handover_boot_id = None;
+    fresh.paused = true;
+    let first = core.begin_tick(std::slice::from_ref(&fresh));
+    let init = first
+        .inits
+        .iter()
+        .find(|i| i.robot_id == robot)
+        .expect("a handover");
+    assert!(init.paused, "{init:?}");
+    assert!(asked(&first, robot));
+}
+
 /// An answer that does not fit the robot's frame is dropped and the question
 /// asked again: nodes that do not hash to the name given, and a late answer
 /// about another task.

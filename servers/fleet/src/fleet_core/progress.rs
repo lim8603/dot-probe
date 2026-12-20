@@ -634,10 +634,15 @@ impl FleetCore {
                 boot_id: announce.boot_id.clone(),
                 reclaim,
                 // The robot takes the handover whole and lets go of a pause it
-                // does not name, so a pause of the drive shadow is named too.
+                // does not name, so a pause of the drive shadow is named too,
+                // and so is one it holds while the fleet cannot judge yet what
+                // it may drive: its route asked for, or the handover not in.
                 paused: self.paused.contains(&input.robot_id)
                     || self.shadow_paused.contains_key(&input.robot_id)
-                    || self.held_for_restore(input),
+                    || self.held_for_restore(input)
+                    || (input.paused
+                        && (self.awaits_route_word(input)
+                            || self.route_word_waits_for_handover(input))),
                 not_ready: self
                     .readiness
                     .get(&input.robot_id)
