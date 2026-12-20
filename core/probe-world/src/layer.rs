@@ -67,8 +67,17 @@ struct SemanticLayerWire {
     equipments: Vec<Equipment>,
     #[serde(default)]
     ports: Vec<Port>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present")]
     anchors: Option<serde_json::Value>,
+}
+
+/// A field that is there is `Some`, `null` included: `Option`'s own reading takes
+/// `null` for absent.
+fn present<'de, D>(deserializer: D) -> Result<Option<serde_json::Value>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    serde_json::Value::deserialize(deserializer).map(Some)
 }
 
 impl TryFrom<SemanticLayerWire> for SemanticLayer {
