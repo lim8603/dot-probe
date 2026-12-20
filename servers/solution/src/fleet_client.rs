@@ -582,7 +582,7 @@ async fn sync_target(pool: &PgPool, solution_id: Uuid) -> Result<SyncTarget, Str
 /// The database's message, or the fleet configuration's.
 pub async fn fleet_ready(pool: &PgPool, solution_id: Uuid) -> Result<bool, String> {
     let (running, ready): (bool, bool) = sqlx::query_as(
-        "SELECT s.state LIKE 'Running%', f.ready_at IS NOT NULL
+        "SELECT s.state LIKE 'Running%', f.ready_at IS NOT NULL AND f.session_id IS NOT NULL
            FROM solutions s
            LEFT JOIN fleet_sessions f ON f.solution_id = s.id
           WHERE s.id = $1",
@@ -1419,7 +1419,16 @@ async fn next_sync_order(pool: &PgPool) -> Result<u64, String> {
         .fetch_one(pool)
         .await
         .map_err(|e| format!("fleet sync order: {e}"))?;
-    u64::try_from(order).map_err(|_| format!("fleet sync order {order} is not positive"))
+    positive_order(order)
+}
+
+/// `order` as a snapshot order: the fleet refuses 0, and a sequence never goes
+/// below 1.
+fn positive_order(order: i64) -> Result<u64, String> {
+    u64::try_from(order)
+        .ok()
+        .filter(|order| *order > 0)
+        .ok_or_else(|| format!("fleet sync order {order} is not positive"))
 }
 
 /// Push one scope of this solution's master data to its running fleet.
@@ -1656,6 +1665,13 @@ pub async fn resync_running_solutions(pool: &PgPool, scope: Scope) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sync_order_is_positive() {
+        assert_eq!(positive_order(1), Ok(1));
+        assert!(positive_order(0).is_err());
+        assert!(positive_order(-3).is_err());
+    }
 
     #[test]
     fn a_console_url_is_the_installs_own_else_its_host_at_the_console_port() {

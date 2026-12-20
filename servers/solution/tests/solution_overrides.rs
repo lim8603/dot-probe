@@ -944,6 +944,20 @@ async fn overrides_wait_for_the_fleet_to_take_the_start() {
         .unwrap();
     let (status, body) = put().await;
     assert_not_ready(status, &body);
+    // A row an older build left, ready but with no session, is not a fleet that
+    // took the start: there is no session to send in.
+    sqlx::query("UPDATE fleet_sessions SET session_id = NULL, ready_at = now() WHERE solution_id = $1::uuid")
+        .bind(&id)
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    let (status, body) = put().await;
+    assert_not_ready(status, &body);
+    sqlx::query("UPDATE fleet_sessions SET ready_at = NULL WHERE solution_id = $1::uuid")
+        .bind(&id)
+        .execute(&fx.pool)
+        .await
+        .unwrap();
     // Nor does a retry send a layer it finds behind: the start carries it. (Its
     // own retry, not the worker's round, which reaches the other tests'
     // solutions as well.)
