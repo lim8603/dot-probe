@@ -50,6 +50,7 @@ if (!dir) throw new Error('usage: node album/build.ts <run folder> [title note] 
 /** Screen names as the console's own menu calls them. */
 const NAMES: Record<string, string> = {
   fleet: '관제',
+  'fleet-standby': '관제 · 넘겨받을 수 없는 대기 관제',
   'fleet-order-dialog': '관제 · 새 항목 추가',
   'fleet-robot-popup': '관제 · 로봇 팝업',
   'fleet-initial-pose': '관제 · 초기 위치 지정',

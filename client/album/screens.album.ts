@@ -5,7 +5,7 @@ import { type APIRequestContext, test, type Page } from '@playwright/test';
 import { apiToken, FLEET_WS_URL, genericRowByName, rowByName } from '../e2e/helpers';
 import { stubOrderSim } from '../e2e/orderSimStub';
 import { SEED } from '../e2e/seed-data';
-import { type MockRobot, mockDriveLimits, mockEndingsHeldFor, mockFleet, ROBOTS, SITE_SOLUTION, siteRobots } from './fleetMock';
+import { type MockRobot, mockDriveLimits, mockEndingsHeldFor, mockFleet, mockStandbyFleet, ROBOTS, SITE_SOLUTION, siteRobots } from './fleetMock';
 
 /**
  * One photograph per screen and theme, plus that screen's axe violations.
@@ -48,6 +48,8 @@ interface Shot {
   heldDays?: number;
   /** Robots report drive limits, one axis held down by an alarm grade. */
   driveLimits?: boolean;
+  /** The floor's fleet is a standby in this phase: it answers its status read and opens no socket. */
+  standby?: 'standby' | 'standby_incompatible' | 'standby_manual';
 }
 
 /**
@@ -271,6 +273,7 @@ async function mapId(page: Page): Promise<string> {
 
 const SHOTS: Shot[] = [
   { id: 'fleet', group: 'fleet', path: '/fleet', fleet: true },
+  { id: 'fleet-standby', group: 'fleet', path: '/fleet', standby: 'standby_incompatible' },
   { id: 'fleet-order-dialog', group: 'fleet', path: '/fleet', fleet: true, press: '[data-primary-action]' },
   {
     id: 'fleet-order-move',
@@ -502,6 +505,7 @@ for (const shot of SHOTS) {
       const misses: string[] = [];
       await page.addInitScript((mode) => localStorage.setItem('probe.themeMode', mode), theme);
       if (shot.orderSim) await stubOrderSim(page);
+      if (shot.standby) await mockStandbyFleet(page, shot.standby);
       if (shot.fleet) {
         if (shot.kinds) await ensureKindRobots(page);
         await mockFleet(page, shot.kinds ? KIND_ROBOTS : (SITE ?? undefined));

@@ -1,7 +1,14 @@
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { type APIRequestContext, type Page } from '@playwright/test';
-import { apiToken, FLEET_WS_URL, fleetRoute, standInFleetInstall } from './helpers';
+import {
+  apiToken,
+  DOWN_FLEET_WS_URL,
+  FLEET_WS_URL,
+  fleetRoute,
+  refuseDownFleet,
+  standInFleetInstall,
+} from './helpers';
 import { expect, forceDeletePath, test, type Cleanup } from './fixtures';
 import { SEED } from './seed-data';
 // UI copy is read from the bundle: hard-coding it would break the tests on every
@@ -2844,7 +2851,7 @@ test('monitor map - toolbar search finds by name and goes to that spot', async (
   await expect(popover.getByTestId('map-search-hit')).toHaveCount(0);
 });
 
-// ── Held missions (TASK-169) ────────────────────────────────────────────────────────────
+// ── Held missions ─────────────────────────────────────────────────────────────────────
 
 const NIL = '00000000-0000-0000-0000-000000000000';
 
@@ -3192,7 +3199,7 @@ test('held missions - a locked robot says so in the roster and its popup, and bo
   await expect(opsPanel.locator('[data-held]')).toHaveCount(3);
 });
 
-// ── World swap wait (ADR-039 Amendment 4) ───────────────────────────────────────────────
+// ── World swap wait (ADR-039) ────────────────────────────────────────────────────────────
 
 test('world swap - the band shows what it waits on, and withdrawing drops it', async ({ page }) => {
   const world = {
@@ -3519,15 +3526,37 @@ test('fleet event stream not measured - no banner and no count, as unknown is no
   await expect(page.locator('[data-stream-behind]')).toHaveCount(0);
 });
 
-test('fleet standby that cannot take over - the line says so apart from a standby that waits its turn', async ({
+test('fleet standby that cannot take over - with no socket, as a standby opens none, the line and the order button say why', async ({
   page,
 }) => {
+  // A standby serves `/status` and no `/ws`: the socket is left unrouted, so it fails as it does there.
   await stubRunStatus(page, { phase: 'standby_incompatible' });
-  await mockFleetSocket(page, frame({ events: [] }));
   await page.goto('/fleet');
 
   const line = page.getByTestId('fleet-connection');
   await expect(line).toContainText(ko.live.standbyIncompatible);
+  await expect(line).not.toContainText(common.connection.disconnected);
+  const add = page.locator('[data-primary-action]');
+  await expect(add).toBeDisabled();
+  await add.locator('..').hover();
+  await expect(page.getByRole('tooltip')).toHaveText(ko.live.standbyIncompatibleNoOrders);
+});
+
+test('fleet standby behind a main that is down - the standby is asked without a socket and says it waits for a person', async ({
+  page,
+}) => {
+  await refuseDownFleet(page);
+  await page.route(/\/api\/v1\/solutions\/[^/]+\/fleet-console$/, (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ urls: [DOWN_FLEET_WS_URL, FLEET_WS_URL] }),
+    }),
+  );
+  await stubRunStatus(page, { phase: 'standby_manual' });
+  await page.goto('/fleet');
+
+  await expect(page.getByTestId('fleet-connection')).toContainText(ko.live.standbyManual);
   await expect(page.locator('[data-primary-action]')).toBeDisabled();
 });
 

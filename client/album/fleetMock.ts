@@ -177,6 +177,35 @@ export async function mockDriveLimits(page: Page): Promise<void> {
 }
 
 /**
+ * Answers as a standby fleet does: its status read names the standby `phase`, and no console socket
+ * opens, as a standby serves `/status` alone.
+ */
+export async function mockStandbyFleet(
+  page: Page,
+  phase: 'standby' | 'standby_incompatible' | 'standby_manual',
+): Promise<void> {
+  await page.route(fleetRoute('status$'), (route) => {
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
+    return route.fulfill({
+      status: 200,
+      headers: CORS,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        epoch: 'e',
+        handover_overdue: false,
+        host: 'h',
+        phase,
+        version: '0',
+        active_alarms: 0,
+        ledger_stalled: false,
+        estop_latched: false,
+        serving_solution: null,
+      }),
+    });
+  });
+}
+
+/**
  * Answers the console socket as a serving fleet does, a frame every tick, and the fleet's status
  * read with a serving run. A socket that went quiet after one frame would put the fleet's
  * no-answer line on every shot. The events ride the first frame only, so the timeline does not

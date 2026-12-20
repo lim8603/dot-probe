@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { askFleet, FleetRequestError } from './fleetRest';
+import { askFleet, askFleetTogether, FleetRequestError } from './fleetRest';
 
 const MAIN = 'ws://main:8081/ws';
 const BACKUP = 'ws://backup:8081/ws';
@@ -60,5 +60,61 @@ describe('askFleet', () => {
     const ledgerOff = new FleetRequestError('the order ledger is not reached', 503);
     const { ask } = asker({ 'http://main:8081': new TypeError('Failed to fetch'), 'http://backup:8081': ledgerOff });
     await expect(askFleet([MAIN, BACKUP], ask)).rejects.toBe(ledgerOff);
+  });
+});
+
+describe('askFleetTogether', () => {
+  it('asks every address and prefers the main when both answer', async () => {
+    const { ask, asked } = asker({ 'http://main:8081': 'main', 'http://backup:8081': 'backup' });
+    await expect(askFleetTogether([MAIN, BACKUP], ask)).resolves.toEqual({ value: 'main', base: 'http://main:8081' });
+    expect(asked).toEqual(['http://main:8081', 'http://backup:8081']);
+  });
+
+  it('takes the backup when the main fails, whatever the failure', async () => {
+    for (const failure of [
+      new TypeError('Failed to fetch'),
+      new FleetRequestError('forbidden', 403),
+      new DOMException('aborted', 'AbortError'),
+    ]) {
+      const { ask } = asker({ 'http://main:8081': failure, 'http://backup:8081': 'backup' });
+      await expect(askFleetTogether([MAIN, BACKUP], ask)).resolves.toEqual({
+        value: 'backup',
+        base: 'http://backup:8081',
+      });
+    }
+  });
+
+  it('asks the backup while the main has not settled yet', async () => {
+    const asked: string[] = [];
+    let failMain: (error: Error) => void = () => {};
+    const ask = (base: string) => {
+      asked.push(base);
+      return base === 'http://main:8081'
+        ? new Promise<string>((_, reject) => (failMain = reject))
+        : Promise.resolve('backup');
+    };
+    const answer = askFleetTogether([MAIN, BACKUP], ask);
+    expect(asked).toEqual(['http://main:8081', 'http://backup:8081']);
+    // A main that hangs ends at the caller's deadline; then the backup's answer stands.
+    failMain(new DOMException('deadline', 'AbortError'));
+    await expect(answer).resolves.toEqual({ value: 'backup', base: 'http://backup:8081' });
+  });
+
+  it('prefers an answer `preferred` accepts at any address, else the first answer', async () => {
+    const { ask } = asker({ 'http://main:8081': 'standby', 'http://backup:8081': 'serving' });
+    await expect(askFleetTogether([MAIN, BACKUP], ask, (v) => v !== 'standby')).resolves.toEqual({
+      value: 'serving',
+      base: 'http://backup:8081',
+    });
+    await expect(askFleetTogether([MAIN, BACKUP], ask, () => false)).resolves.toEqual({
+      value: 'standby',
+      base: 'http://main:8081',
+    });
+  });
+
+  it('throws the main failure when no address answers', async () => {
+    const down = new TypeError('Failed to fetch');
+    const { ask } = asker({ 'http://main:8081': down, 'http://backup:8081': new FleetRequestError('x', 502) });
+    await expect(askFleetTogether([MAIN, BACKUP], ask)).rejects.toBe(down);
   });
 });
