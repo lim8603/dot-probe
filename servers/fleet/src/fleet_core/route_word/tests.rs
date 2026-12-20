@@ -1,6 +1,6 @@
 use super::super::tests::{
-    alarm_on, cancels, core_with_world, driving, handed_over, input, node, restarted_while_driving,
-    sent_to, through_the_ledger, two_way, with_upstream,
+    alarm_on, cancels, core_with_world, driving, handed_over, input, node, on_boot,
+    restarted_while_driving, sent_to, through_the_ledger, two_way, with_upstream,
 };
 use super::super::{
     CONTRACT_VERSION, FleetCore, HOLD_RESEND_EVERY_MS, HeldRoute, HeldRouteReport, Interrupt,
@@ -477,34 +477,144 @@ fn a_dispatch_refused_as_another_route_leads_to_asking_not_to_offering_again() {
     assert_eq!(core.route_of(robot), Some(sent.as_slice()));
 }
 
-/// A robot that reports a task and says it holds no route for it stands the
-/// alarm once the grace has passed, and is not asked: there is nothing to
-/// answer with.
-#[test]
-fn a_robot_on_a_task_that_says_it_holds_no_route_stands_the_alarm() {
-    let robot = Uuid::new_v4();
-    let (mut core, task, route) = restarted_while_driving(robot);
+/// A robot standing on `task` of a restarted fleet that says it holds no
+/// route for it stands the alarm at once and is not asked, as there is
+/// nothing to answer with; its drive is called off to go out again, which
+/// gives the robot a route. The alarm clears once it is off the task.
+fn says_no_route_and_is_called_off(mut core: FleetCore, robot: Uuid, task: Uuid) {
     let mut on_it = handed_over(driving(robot, 5.0, task), CONTRACT_VERSION, &[]);
     on_it.reported_executing = Some(task);
     let on_it = saying(on_it, None);
-    for _ in 0..=(10_000 / DEFAULT_TICK_DT_MS) {
-        let d = core.begin_tick(std::slice::from_ref(&on_it));
-        core.finish_tick();
-        assert!(!asked(&d, robot), "{:?}", d.interrupts);
-    }
+    let d = core.begin_tick(std::slice::from_ref(&on_it));
+    core.finish_tick();
+    assert!(!asked(&d, robot), "{:?}", d.interrupts);
     assert_eq!(
         variant(&core, robot).as_deref(),
-        Some("none_while_executing")
+        Some("none_while_executing"),
+        "with no grace: asking cannot settle it"
     );
-    assert_eq!(
-        core.route_of(robot),
-        Some(route.as_slice()),
-        "the recorded route is held as before"
+    assert!(core.route_of(robot).is_none(), "no route read as its own");
+    assert!(
+        sent_to(&d, robot, &Interrupt::CancelTask { task_id: task }),
+        "{:?}",
+        d.interrupts
     );
 
-    let holds_it = saying(on_it, Some(held(1, &route)));
-    core.begin_tick(std::slice::from_ref(&holds_it));
-    assert!(!alarm_on(&core, UNCONFIRMED, robot), "it holds the route");
+    let off_it = RobotInput {
+        reported_task: None,
+        reported_executing: None,
+        ..on_it
+    };
+    core.begin_tick(&[off_it]);
+    assert!(!alarm_on(&core, UNCONFIRMED, robot), "off the task");
+}
+
+/// A robot that says it holds no route for the task it reports is handled the
+/// same whether the ledger kept a route for the drive or not.
+#[test]
+fn a_robot_on_a_task_that_says_it_holds_no_route_is_called_off_with_a_route_recorded() {
+    let robot = Uuid::new_v4();
+    let (core, task, route) = restarted_while_driving(robot);
+    assert!(!route.is_empty());
+    says_no_route_and_is_called_off(core, robot, task);
+}
+
+#[test]
+fn a_robot_on_a_task_that_says_it_holds_no_route_is_called_off_with_none_recorded() {
+    let robot = Uuid::new_v4();
+    let (mut core, task, _) = restarted_while_driving(robot);
+    core.find_task_mut(task).unwrap().record_route(Vec::new());
+    says_no_route_and_is_called_off(core, robot, task);
+}
+
+/// A robot that says what route it holds and no release has nothing holding
+/// what it may reach while it is asked, so asking does not stand in for the
+/// handling of a drive with no route: it is asked and, standing, called off
+/// as a robot that does not say its route is.
+#[test]
+fn a_robot_saying_its_route_and_no_release_is_asked_and_still_called_off() {
+    let robot = Uuid::new_v4();
+    let (mut core, task, mut standing, _) = restored_with_no_route(robot);
+    standing.release = None;
+    standing.route_next = None;
+    standing.drive.speed = 0.0;
+    let d = core.begin_tick(std::slice::from_ref(&standing));
+    core.finish_tick();
+    assert!(asked(&d, robot), "{:?}", d.interrupts);
+    assert!(
+        sent_to(&d, robot, &Interrupt::CancelTask { task_id: task }),
+        "{:?}",
+        d.interrupts
+    );
+}
+
+/// A robot routed where it stood and held by traffic before its boot was
+/// announced keeps that route and that hold once the announcement comes,
+/// while it says no release: letting the route go would resume it with
+/// nothing holding what it may reach. It is asked for its route all the same.
+#[test]
+fn a_held_robot_saying_no_release_is_not_resumed_when_its_route_is_asked_for() {
+    let robot = Uuid::new_v4();
+    let (mut core, task, _) = restarted_while_driving(robot);
+    core.find_task_mut(task).unwrap().record_route(Vec::new());
+    let theirs = nodes(&["A", "M", "B"]);
+    let frame = |at: RobotInput| {
+        let mut at = saying(at, Some(held(1, &theirs)));
+        at.reported_executing = Some(task);
+        at.paused = true;
+        at
+    };
+    let unannounced = frame(on_boot(driving(robot, 2.0, task), "b1", Some("b1")));
+    // Another robot stands in the zone ahead, so traffic keeps the hold.
+    let in_the_zone = input(Uuid::new_v4(), 10.0, 0.0, false);
+    core.begin_tick(&[unannounced, in_the_zone.clone()]);
+    core.finish_tick();
+    let planned = core
+        .route_of(robot)
+        .expect("routed where it stands")
+        .to_vec();
+    assert!(core.paused.contains(&robot), "the hold it reports is kept");
+
+    let announced = frame(handed_over(
+        driving(robot, 2.0, task),
+        CONTRACT_VERSION,
+        &[],
+    ));
+    let mut asked_it = false;
+    for _ in 0..3 {
+        let d = core.begin_tick(&[announced.clone(), in_the_zone.clone()]);
+        core.finish_tick();
+        asked_it |= asked(&d, robot);
+        assert!(
+            !sent_to(&d, robot, &Interrupt::Resume),
+            "{:?}",
+            d.interrupts
+        );
+    }
+    assert!(asked_it);
+    assert_eq!(core.route_of(robot), Some(planned.as_slice()));
+    assert_eq!(
+        core.said_next(&announced),
+        None,
+        "judged by where it stands"
+    );
+}
+
+/// A robot whose answers keep naming another route than its frame does stands
+/// the alarm as a mismatch, not as one that gave no answer.
+#[test]
+fn answers_that_keep_naming_another_route_stand_the_alarm_as_a_mismatch() {
+    let robot = Uuid::new_v4();
+    let (mut core, task, driving_on, route) = restored_with_no_route(robot);
+    let other = nodes(&["A", "B"]);
+    let wrong = answering(&driving_on, task, held(1, &other), &other);
+    for _ in 0..=(10_000 / DEFAULT_TICK_DT_MS) {
+        core.begin_tick(std::slice::from_ref(&wrong));
+        core.finish_tick();
+        assert!(core.route_of(robot).is_none());
+    }
+    assert_eq!(variant(&core, robot).as_deref(), Some("mismatch"));
+    assert!(!route.is_empty());
 }
 
 /// A robot that holds another route of the task than the one the fleet

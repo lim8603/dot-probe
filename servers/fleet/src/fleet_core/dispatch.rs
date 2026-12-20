@@ -195,8 +195,8 @@ impl FleetCore {
     /// recorded for it and what that route was sent with: work of a mission
     /// (`work`) or a move of the fleet's own. A robot that says what route it
     /// holds drives that one, so a recorded route of another name, or of
-    /// another try, is not given: the drive then reads as one with none
-    /// recorded.
+    /// another try, is not given, nor any to a robot that says it holds none:
+    /// the drive then reads as one with none recorded.
     fn drive_to_take_back(
         &mut self,
         input: &RobotInput,
@@ -214,15 +214,14 @@ impl FleetCore {
             self.own_drive_to_take_back(input.robot_id, task)?
         };
         let attempt = self.attempt_of(task);
-        let said = input
-            .held_route
-            .as_ref()
-            .and_then(|said| said.route.as_ref());
-        let recorded = match said {
-            Some(held) if held.attempt != attempt || held.hash != sent.hash(&recorded) => {
-                Vec::new()
+        let recorded = match input.held_route.as_ref().map(|said| said.route.as_ref()) {
+            // It does not say: the recorded route is taken as the one it was sent.
+            None => recorded,
+            Some(Some(held)) if held.attempt == attempt && held.hash == sent.hash(&recorded) => {
+                recorded
             }
-            _ => recorded,
+            // It holds another route, or says it holds none.
+            Some(_) => Vec::new(),
         };
         Some((target, recorded, sent))
     }

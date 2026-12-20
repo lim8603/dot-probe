@@ -6,17 +6,18 @@
 //! acceptance was lost and that was planned again), it does not guess: a robot
 //! that says what route it holds is asked for its nodes, and its answer gives
 //! the fleet the route, the release the robot holds and the name every later
-//! release carries. Meanwhile the robot is neither held nor called off: it
-//! drives no further than its release, and what that release may reach is
-//! kept from others (see [`FleetCore::drives_unheld_release`]). A robot that
-//! gives no fitting answer stands [`ROUTE_UNCONFIRMED_CODE`] and is then
-//! handled as one that does not say its route. See ADR-051 and
-//! ADR-113.
+//! release carries. Meanwhile a robot that says a release is neither held nor
+//! called off: it drives no further than its release, and what that release
+//! may reach is kept from others (see [`FleetCore::drives_unheld_release`]).
+//! One that says no release has nothing holding what it may reach, so it is
+//! asked and handled as a robot that does not say its route at once. A robot
+//! that gives no fitting answer stands [`ROUTE_UNCONFIRMED_CODE`] and is then
+//! handled that way too. See ADR-051 and ADR-113.
 
 use super::{
     Alarm, AlarmGrade, ChargeStage, FleetCore, HOLD_RESEND_EVERY_MS, HeldRoute, Interrupt,
     InterruptIntent, ROUTE_UNCONFIRMED_CODE, RobotInput, RouteSent, Uuid, alarm_params,
-    awaits_boot_announce,
+    awaits_boot_announce, drives_by_release,
 };
 
 /// How long (sim ms) a robot's word on its route may stay unsettled before
@@ -61,6 +62,13 @@ enum RouteWord {
     /// It holds another route for this task than the fleet does, or one where
     /// the fleet holds none.
     Other(Uuid),
+}
+
+/// Whether `input`'s robot says a release the fleet reads: what it may reach
+/// with no route held is then kept from others (see
+/// [`FleetCore::drives_unheld_release`]).
+fn covered_by_release(input: &RobotInput) -> bool {
+    input.release.is_some() && (drives_by_release(input) || awaits_boot_announce(input))
 }
 
 /// What `held` says the route was sent with.
@@ -112,12 +120,14 @@ impl FleetCore {
     }
 
     /// Whether `input`'s robot holds a route for its task that the fleet does
-    /// not, and is still asked for it: until the answer comes or the asking is
-    /// given up, its drive is not held, called off, planned anew or sent
-    /// again.
+    /// not, is still asked for it, and says a release: until the answer comes
+    /// or the asking is given up, its drive is not held, called off, planned
+    /// anew or sent again. Only under a release: what it may reach is then
+    /// kept from others, and a robot that says none would drive unseen.
     pub(super) fn awaits_route_word(&self, input: &RobotInput) -> bool {
-        matches!(self.route_word(input),
-            RouteWord::Other(task) if !self.gave_up_asking(input.robot_id, task))
+        covered_by_release(input)
+            && matches!(self.route_word(input),
+                RouteWord::Other(task) if !self.gave_up_asking(input.robot_id, task))
     }
 
     /// Whether `task` is a move of the fleet's own to `robot` that still
@@ -168,6 +178,12 @@ impl FleetCore {
                         .is_some_and(|r| r.attempt == held.attempt && r.hash == held.hash);
                 if !about_frame {
                     tracing::debug!(%robot, %task, "a route answer about other work than the robot reports now is dropped");
+                    // About this task under another name than the frame's: late,
+                    // or a robot whose answers and frames disagree, which the
+                    // alarm then names.
+                    if answer.task == Some(task) && answer.route.is_some() {
+                        self.note_unfit_answer(robot, task, now);
+                    }
                     continue;
                 }
                 let fits = sent.hash(&answer.nodes) == held.hash
@@ -178,14 +194,7 @@ impl FleetCore {
                         .is_some_and(|world| world.knows(&answer.nodes));
                 if !fits {
                     tracing::warn!(%robot, %task, nodes = answer.nodes.len(), "a route answer does not fit the name the robot gives, the try the fleet holds or the layout: dropped, asked again");
-                    let ask = self
-                        .route_asks
-                        .entry(robot)
-                        .or_insert_with(|| RouteAsk::new(task, now));
-                    if ask.task != task {
-                        *ask = RouteAsk::new(task, now);
-                    }
-                    ask.unfit = true;
+                    self.note_unfit_answer(robot, task, now);
                     continue;
                 }
                 tracing::info!(%robot, %task, nodes = answer.nodes.len(), "route taken back from the robot that drives it");
@@ -207,6 +216,19 @@ impl FleetCore {
         }
     }
 
+    /// Notes that an answer of `robot` about `task` did not fit, for the alarm
+    /// to say so.
+    fn note_unfit_answer(&mut self, robot: Uuid, task: Uuid, now: u64) {
+        let ask = self
+            .route_asks
+            .entry(robot)
+            .or_insert_with(|| RouteAsk::new(task, now));
+        if ask.task != task {
+            *ask = RouteAsk::new(task, now);
+        }
+        ask.unfit = true;
+    }
+
     /// Settles each robot's word on the route it holds against what the fleet
     /// holds, after the routes a restart kept are taken back. Returns the
     /// questions to send.
@@ -215,9 +237,12 @@ impl FleetCore {
     /// one where the fleet holds none, is asked for it, again every
     /// [`HOLD_RESEND_EVERY_MS`] as a release is sent again, until its answer
     /// fits (see [`Self::take_route_answers`]). A route the fleet holds for
-    /// the task under another name is let go: the robot's index and release do
-    /// not count in it, and with no route held what the robot's release may
-    /// reach is kept from others. A move of the fleet's own still waiting for
+    /// the task under another name is let go where the robot says a release:
+    /// the robot's index and release do not count in it, and with no route
+    /// held what the robot's release may reach is kept from others. Where it
+    /// says none the route stays, read by where the robot stands: let go, a
+    /// robot traffic holds on it would be resumed with nothing holding its
+    /// way. A move of the fleet's own still waiting for
     /// its acceptance is taken as accepted: the robot runs it, so sending it
     /// again under its id would only plan another route for a drive under
     /// way.
@@ -227,9 +252,11 @@ impl FleetCore {
     /// one whose robot does not say its route (see [`Self::restore_routes`]).
     /// The asking goes on: a fitting answer still gives the route. A robot that
     /// says it holds no route for the task it reports is not asked, as there
-    /// is nothing to answer with; it is read as before, by where it stands,
-    /// and stands the alarm after the same grace. Time a robot is silent does
-    /// not count: its comms alarm says that.
+    /// is nothing to answer with: it stands the alarm at once, a route the
+    /// fleet took as its own is let go, and its drive is handled as one with
+    /// no route recorded, which calls it off to go out again on a route the
+    /// robot is sent. A silent robot is left as it stands, its alarm with it,
+    /// and the time it is silent does not count: its comms alarm says that.
     pub(super) fn ask_routes(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
         let now = self.clock.sim_time_ms();
         self.route_asks
@@ -238,6 +265,12 @@ impl FleetCore {
         for input in inputs {
             let robot = input.robot_id;
             let source = robot.to_string();
+            if input.silent {
+                if let Some(ask) = self.route_asks.get_mut(&robot).filter(|a| !a.gave_up) {
+                    ask.since_ms = now;
+                }
+                continue;
+            }
             let word = self.route_word(input);
             let (task, asked) = match word {
                 RouteWord::Settled => {
@@ -253,14 +286,19 @@ impl FleetCore {
                 self.confirm_dispatch(task, robot);
             }
             let gave_up = self.gave_up_asking(robot, task);
-            if asked
-                && !gave_up
-                && self
-                    .route_heads
-                    .get(&robot)
-                    .is_some_and(|head| head.task == task)
-            {
-                tracing::warn!(%robot, %task, "the robot holds another route for its task than the fleet: the fleet's is let go, the robot's asked for");
+            let lets_go = self
+                .route_heads
+                .get(&robot)
+                .filter(|head| head.task == task)
+                .is_some_and(|head| {
+                    if asked {
+                        !gave_up && covered_by_release(input)
+                    } else {
+                        head.heard
+                    }
+                });
+            if lets_go {
+                tracing::warn!(%robot, %task, "the robot does not hold the route the fleet holds for its task: the fleet's is let go");
                 self.clear_route(robot);
             }
             let ask = self
@@ -269,12 +307,6 @@ impl FleetCore {
                 .or_insert_with(|| RouteAsk::new(task, now));
             if ask.task != task {
                 *ask = RouteAsk::new(task, now);
-            }
-            if input.silent {
-                if !ask.gave_up {
-                    ask.since_ms = now;
-                }
-                continue;
             }
             if asked
                 && ask
@@ -287,7 +319,9 @@ impl FleetCore {
                     interrupt: Interrupt::SayRoute,
                 });
             }
-            if now.saturating_sub(ask.since_ms) >= ROUTE_WORD_GRACE_MS {
+            // The grace is for an answer to come: a robot that says it holds
+            // no route has none to give.
+            if !asked || now.saturating_sub(ask.since_ms) >= ROUTE_WORD_GRACE_MS {
                 ask.gave_up = true;
             }
             let variant = match (asked, ask.unfit) {
