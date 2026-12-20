@@ -983,6 +983,12 @@ impl Seat {
                 .await;
         }
         if let Some(report) = orders.report {
+            // Drills read this line to tell that the fleet asked, and for which task.
+            tracing::info!(
+                "fleet link: said the route held for task {} ({} nodes)",
+                report.task_id,
+                report.nodes.len()
+            );
             self.send(event_topic(self.robot()), &route_report_event(*report))
                 .await;
         }

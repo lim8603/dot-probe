@@ -82,6 +82,77 @@ class FleetLinesTest(unittest.TestCase):
         self.assertIsNotNone(drill.NOT_CLOSED.search(line))
 
 
+class RouteLinesTest(unittest.TestCase):
+    """The lines the route run counts, as robot-sim and the fleet log them."""
+
+    def test_an_answer_about_the_route_names_its_task_and_nodes(self):
+        line = (f"2026-12-20T07:00:01.000000Z  INFO probe_robot_server::fleet_link::mqtt: fleet link: "
+                f"said the route held for task {TASK} (4 nodes)")
+        self.assertEqual(drill.SAID_ROUTE.search(line).groups(), (TASK, "4"))
+
+    def test_an_answer_that_holds_no_route_names_no_task(self):
+        line = ("2026-12-20T07:00:01.000000Z  INFO probe_robot_server::fleet_link::mqtt: fleet link: "
+                "said the route held for task  (0 nodes)")
+        self.assertEqual(drill.SAID_ROUTE.search(line).groups(), ("", "0"))
+
+    def test_a_dropped_release_names_its_task(self):
+        line = (f"2026-12-20T07:00:01.000000Z  INFO probe_robot_server::fleet_link: fleet link: "
+                f'dropped a release of task {TASK} for route "", not the one held')
+        self.assertEqual(drill.DROPPED_RELEASE.search(line).group(1), TASK)
+
+    def test_a_release_sent_again_names_its_robot_once_coloured_fields_are_out(self):
+        line = (f"2026-12-20T07:00:01.000000Z \x1b[33m WARN\x1b[0m probe_fleet_server::fleet_core::traffic: "
+                f"a robot holds less of its route than released: sent again "
+                f"\x1b[3mrobot\x1b[0m\x1b[2m=\x1b[0m{C1_ID} \x1b[3muntil\x1b[0m\x1b[2m=\x1b[0m3")
+        self.assertEqual(drill.SENT_AGAIN.search(drill.ANSI.sub("", line)).group(1), C1_ID)
+
+    def test_the_route_is_taken_out_of_one_task_only(self):
+        query = drill.STRIP_ROUTE.format(task=drill.uuid.UUID(TASK))
+        self.assertIn("'{dag,tasks}'", query)
+        self.assertEqual(query.count(f"'{TASK}'"), 2)
+
+    def test_a_task_that_is_no_uuid_is_refused_before_any_query(self):
+        with self.assertRaises(ValueError):
+            drill.strip_route("x'; DROP TABLE ledger.orders; --")
+
+
+class RouteVerdictTest(unittest.TestCase):
+    ROUTE = ["N1", "N3", "P1"]
+
+    def verdict(self, strip=True, stripped=1, after=ROUTE, said=1, dropped=0, sent_again=0,
+                alarms=frozenset(), cancelled=False):
+        return drill.route_verdict(strip, stripped, self.ROUTE, after, said, dropped, sent_again,
+                                   set(alarms), cancelled)
+
+    def test_asked_and_held_the_route_sent_passes(self):
+        self.assertEqual(self.verdict(), ([], []))
+
+    def test_a_route_planned_anew_fails(self):
+        failures, _ = self.verdict(after=["N3", "P1"])
+        self.assertEqual(len(failures), 1)
+        self.assertIn("not the route sent", failures[0])
+
+    def test_never_asked_with_the_route_out_of_the_ledger_fails(self):
+        self.assertIn("never asked", self.verdict(said=0)[0][0])
+
+    def test_asked_for_a_route_the_ledger_held_fails(self):
+        self.assertIn("ledger held", self.verdict(strip=False, stripped=0, said=1)[0][0])
+
+    def test_with_the_route_in_the_ledger_and_not_asked_passes(self):
+        self.assertEqual(self.verdict(strip=False, stripped=0, said=0), ([], []))
+
+    def test_nothing_to_take_out_is_not_reached(self):
+        self.assertEqual(self.verdict(stripped=0)[1], ["the ledger held no route for the task to take out"])
+
+    def test_releases_lost_an_unconfirmed_alarm_or_a_cancel_each_fail(self):
+        failures, _ = self.verdict(dropped=1, sent_again=drill.SENT_AGAIN_MAX + 1,
+                                   alarms={drill.ROUTE_UNCONFIRMED}, cancelled=True)
+        self.assertEqual(len(failures), 4)
+
+    def test_a_release_sent_again_once_or_twice_passes(self):
+        self.assertEqual(self.verdict(sent_again=drill.SENT_AGAIN_MAX), ([], []))
+
+
 class ChargeFramesTest(unittest.TestCase):
     def robot(self, x: float, y: float, battery: float, status: str = "Charging", velocity: float = 0.0,
               task: str | None = TASK, route: list | None = None) -> dict:

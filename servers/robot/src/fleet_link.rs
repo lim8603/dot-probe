@@ -1689,6 +1689,11 @@ impl Link {
             .held_route()
             .is_none_or(|taken| taken.route.hash != req.route_hash)
         {
+            tracing::info!(
+                "fleet link: dropped a release of task {} for route {:?}, not the one held",
+                req.task_id,
+                req.route_hash
+            );
             return Ok(orders);
         }
         // The robot stops on nodes: it does not announce a stop between them, so

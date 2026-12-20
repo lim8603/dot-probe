@@ -36,6 +36,19 @@ traffic bench's facing_no_way_round (TC-12) has the two face and one give way,
 and a_cancel_to_give_way_answered_after_a_restart_is_not_a_failure has the new
 run read the robot's late answer as giving way and move it to its wait node.
 
+--run route, the curve seed again, the robots idle at their wait nodes: the
+fleet is killed with CONDUIT-01 driving cell 1's pick, past its first node, and
+started again on the same ledger (See ADR-051, ADR-113):
+
+  9 not in the ledger  the task's route is taken out of the ledger while the
+                fleet is down, as a kill between the dispatch and its commit
+                leaves it: the new run asks CONDUIT-01 for its route and holds
+                the very route it was sent, with no pause, no cancel, no
+                release CONDUIT-01 drops for another route and no
+                robot_route_unconfirmed
+  10 in the ledger     the same with the route left in: the new run holds it
+                from the ledger and does not ask
+
 --run charge, the charge seed with a wait node by each charger, CONDUIT-01 a
 robot that charges and checks itself at K1 and waits at W2, CONDUIT-02 one that
 never needs a charge, idle at W1 out of the work area all run:
@@ -94,6 +107,9 @@ on after the fleet's broker went with the fleet is what the scene shows).
   powershell -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol -ResetLedger -Signal deploy/robot-sim/signal-dev.toml -SwInstanceId <install id>
   python deploy/drills/fleet_restart_drill.py --run e --sw-instance-id <install id>
 
+  (the same seed and stack, with -ResetLedger again)
+  python deploy/drills/fleet_restart_drill.py --run route --sw-instance-id <install id>
+
   powershell -File deploy/seed-protocol-port.ps1 -Plaintext -Redraw -ChargeDrill -SecondWaitNode -WhenDone wait_node
   powershell -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol -ResetLedger -RobotModels dev-amr-charge.toml,dev-amr.toml -RobotStarts ",3:20" -SwInstanceId <install id>
   python deploy/drills/fleet_restart_drill.py --run charge --sw-instance-id <install id>
@@ -132,6 +148,7 @@ from link_loss_drill import (
     C1, C2, CELLS, HOME_ORDER, ROBOT_SIM, START_ORDER, Link, World, carry, collisions,
     declared_payload, home, hold, move, settle, took_twice,
 )
+from drill_common import psql
 from robot_sim_orders import REPO, STACK, grpc
 
 TASK_MISMATCH = "robot_task_mismatch"
@@ -192,6 +209,22 @@ DECIDE_S = 60.0
 RECLAIM_WATCH_S = 10.0
 # How long the fleet takes from deciding a move to the robot reporting it, s.
 ON_THE_MOVE_S = 5.0
+# The fleet's alarm for a route it could not take back from the robot within
+# its grace: what the route run must never see.
+# TODO: match the code the fleet raises once its route recovery lands.
+ROUTE_UNCONFIRMED = "robot_route_unconfirmed"
+# robot-sim's line for its answer to the fleet's question about its route.
+SAID_ROUTE = re.compile(r"fleet link: said the route held for task (\S*) \((\d+) nodes\)")
+# robot-sim's line for a release it dropped, naming another route than the one
+# it holds: one is a release lost until the fleet sends it again.
+DROPPED_RELEASE = re.compile(r"fleet link: dropped a release of task (\S+) for route")
+# The fleet's line for a release it sends again to a robot that says it holds
+# less: every second while the robot does not take it.
+SENT_AGAIN = re.compile(r"a robot holds less of its route than released: sent again robot=(\S+)")
+# How many sends again of a release the route run lets pass after a restart:
+# one or two are a release lost on the way, more a robot that drops what the
+# fleet sends.
+SENT_AGAIN_MAX = 2
 
 
 class RestartWorld(World):
@@ -236,14 +269,23 @@ class FleetLog:
         self.at = 0
 
     def find(self, pattern: re.Pattern) -> re.Match | None:
-        with self.path.open("rb") as f:
-            f.seek(self.at)
-            text = f.read().decode("utf-8", errors="replace")
-        for line in text.splitlines():
-            m = pattern.search(ANSI.sub("", line))
-            if m:
-                return m
-        return None
+        found = self.matches(pattern)
+        return found[0] if found else None
+
+    def matches(self, pattern: re.Pattern) -> list[re.Match]:
+        """Every line from the mark on that `pattern` matches, in order."""
+        return log_matches(self.path, self.at, pattern)
+
+
+def log_matches(path, at: int, pattern: re.Pattern) -> list[re.Match]:
+    """The lines of the log at `path` from byte `at` on that `pattern` matches,
+    colour codes taken out."""
+    if not path.exists():
+        return []
+    with path.open("rb") as f:
+        f.seek(at)
+        text = f.read().decode("utf-8", errors="replace")
+    return [m for m in (pattern.search(ANSI.sub("", line)) for line in text.splitlines()) if m]
 
 
 class Restarts:
@@ -263,8 +305,11 @@ class Restarts:
                 return int(parts[0])
         sys.exit("FAIL: no fleet pid in the stack's stack.pids: start the stack first")
 
-    def now(self) -> datetime:
-        """Kills the fleet, starts it again; the kill's UTC time, naive like the logs'."""
+    def now(self, while_down=None) -> datetime:
+        """Kills the fleet, starts it again; the kill's UTC time, naive like the logs'.
+
+        `while_down` runs between the two, with no fleet writing the ledger.
+        """
         pid = self.fleet_pid()
         killed = datetime.now(timezone.utc)
         self.killed_ms = int(killed.timestamp() * 1000)
@@ -275,6 +320,8 @@ class Restarts:
             if src.exists():
                 shutil.copy(src, STACK / name.replace("fleet", f"fleet-restart-{self.count}"))
         self.w.say(f"killed the fleet (pid {pid}): restart {self.count}")
+        if while_down:
+            while_down()
         cmd = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
                str(REPO / "deploy" / "run-local-stack.ps1"), "-RestartFleet", "-Plaintext", "-NoPatrol"]
         if self.sw_instance_id:
@@ -310,6 +357,8 @@ class AfterRestart:
         # held. The new run takes the world in a moment after it starts, and
         # its frames before that carry no route for any robot.
         self.routed: dict[str, set[str]] = {}
+        # The first route the new run held for each robot's task, by (robot, task).
+        self.first_route: dict[tuple[str, str], list[str]] = {}
         # The robots the new run's traffic held each robot for, named by its
         # drive-stall alarm.
         self.held_by: dict[str, set[str]] = {}
@@ -340,6 +389,7 @@ class AfterRestart:
             self.first_task.setdefault(serial, str(task))
             if r.get("route"):
                 self.routed.setdefault(serial, set()).add(str(task))
+                self.first_route.setdefault((serial, str(task)), list(r["route"]))
 
     def held_route(self, serial: str, task: str) -> bool:
         """Whether a frame of the new run showed `serial` on `task` with a route held."""
@@ -598,7 +648,7 @@ class Drill:
         self.touched_before = len(collisions(self.bearer))
         # Only the curve seed has a wait node for each robot; on the others the
         # robots stay at the nodes the stack starts them at.
-        self.homes = HOME_ORDER if args.run == "e" else START_ORDER
+        self.homes = HOME_ORDER if args.run in ("e", "route") else START_ORDER
         self.results: list[tuple[str, str, list[str]]] = []
 
     def scene(self, name: str, failures: list[str], gap: list[str] = ()) -> None:
@@ -618,9 +668,10 @@ class Drill:
         self.fleet_log.mark()
         return f
 
-    def restart(self, after_start=None) -> tuple[datetime, AfterRestart]:
-        """Restarts the fleet and watches the new run's first frames; `after_start` runs once it is up."""
-        killed_at = self.restarts.now()
+    def restart(self, after_start=None, while_down=None) -> tuple[datetime, AfterRestart]:
+        """Restarts the fleet and watches the new run's first frames; `while_down`
+        runs with the fleet down, `after_start` once it is up."""
+        killed_at = self.restarts.now(while_down)
         after = AfterRestart(self.w, self.restarts.killed_ms)
         self.w.after = after
         if after_start:
@@ -745,6 +796,111 @@ def run_e(d: Drill) -> int:
         gap = [] if took_after(scene_log, held, back_at[0]) else [
             f"the dispatch {held[:8]} the killed run held never reached {C1} once its link was back"]
         d.scene("4 unanswered", f, gap)
+    return d.finish(d.home())
+
+
+# Takes the route out of one task of an order's missions in the fleet's ledger,
+# the rest of each mission as it was: what a fleet killed between the dispatch
+# and its commit leaves. Returns the orders changed.
+STRIP_ROUTE = """
+UPDATE ledger.orders o SET missions = COALESCE((
+    SELECT jsonb_agg(jsonb_set(m, '{{dag,tasks}}', COALESCE((
+        SELECT jsonb_agg(CASE WHEN t->>'id' = '{task}' THEN t - 'route' ELSE t END)
+        FROM jsonb_array_elements(m->'dag'->'tasks') t), '[]'::jsonb)))
+    FROM jsonb_array_elements(o.missions) m), '[]'::jsonb)
+WHERE EXISTS (SELECT 1 FROM jsonb_array_elements(o.missions) m,
+              jsonb_array_elements(m->'dag'->'tasks') t
+              WHERE t->>'id' = '{task}' AND t ? 'route')
+RETURNING o.order_id
+"""
+
+
+def strip_route(task: str) -> int:
+    """Takes `task`'s route out of the stack's fleet ledger; the orders changed.
+    Only with the fleet down: a running fleet writes the route back."""
+    query = STRIP_ROUTE.format(task=uuid.UUID(task))
+    return len([line for line in psql("probe-timescale", "probe_fleet", query).splitlines() if line])
+
+
+def route_verdict(strip: bool, stripped: int, before: list[str], after: list[str] | None,
+                  said: int, dropped: int, sent_again: int, alarms: set[str],
+                  cancelled: bool) -> tuple[list[str], list[str]]:
+    """What a route scene found: the failures, and why it missed its gap.
+
+    With the route taken out of the ledger (`strip`) the new run is to ask the
+    robot and hold the very route it was sent; with the route left in, to hold
+    it from the ledger without asking. Either way the robot keeps its task, no
+    release is lost to a route the robot does not hold and no alarm says the
+    route could not be confirmed.
+    """
+    failures, gap = [], []
+    if strip and stripped == 0:
+        gap.append("the ledger held no route for the task to take out")
+    if strip and said == 0:
+        failures.append(f"the fleet never asked {C1} for its route")
+    if not strip and said:
+        failures.append(f"the fleet asked {C1} {said} time(s) for a route its ledger held")
+    if after is None:
+        failures.append("the new run held no route for the task")
+    elif after != before:
+        failures.append(f"the new run held {'-'.join(after)}, not the route sent ({'-'.join(before)})")
+    if dropped:
+        failures.append(f"{C1} dropped {dropped} release(s) for another route")
+    if sent_again > SENT_AGAIN_MAX:
+        failures.append(f"the fleet sent a release again {sent_again} times")
+    if ROUTE_UNCONFIRMED in alarms:
+        failures.append(f"{ROUTE_UNCONFIRMED} raised on {C1}")
+    if cancelled:
+        failures.append(f"{C1}'s task was cancelled across the restart")
+    return failures, gap
+
+
+def driving_routed(r: dict) -> bool:
+    """Whether a robot drives a task the fleet holds a route of two nodes or more for."""
+    return (bool(r.get("current_task")) and len(r.get("route") or []) >= 2
+            and r.get("run_state") == "Navigating")
+
+
+def run_route(d: Drill) -> int:
+    w = d.w
+    payload = declared_payload()
+    robot_sim_log = STACK / "robot-sim.log"
+    for name, strip in (("9 route not in the ledger", True), ("10 route in the ledger", False)):
+        f = d.home()
+        scene_log = RobotLog()
+        sim_at = robot_sim_log.stat().st_size if robot_sim_log.exists() else 0
+        order = carry_named(w, CELLS[C1], payload, C1)
+        if not settle_until(w, lambda: driving_routed(w.robot[C1]), DECIDE_S):
+            ends = d.settle({name: order})
+            d.scene(name, f + completed(ends),
+                    [f"{C1} was not seen driving a routed task within {DECIDE_S:.0f} s"])
+            continue
+        # Past its first node, so the route the new run holds is told from one
+        # planned anew from where the robot stands.
+        hold(w, 2.0)
+        w.pump()
+        task = str(w.robot[C1]["current_task"])
+        before = list(w.robot[C1].get("route") or [])
+        stripped: list[int] = []
+        _, after = d.restart(while_down=(lambda: stripped.append(strip_route(task))) if strip else None)
+        ends = d.settle({name: order})
+        f += after.failures() + completed(ends)
+        if after.first_task.get(C1) != task:
+            d.scene(name, f, [f"{C1} ended its task before the new run heard it"])
+            continue
+        robot = w.robot_id(C1)
+        said = sum(1 for m in log_matches(robot_sim_log, sim_at, SAID_ROUTE) if m.group(1) == task)
+        dropped = sum(1 for m in log_matches(robot_sim_log, sim_at, DROPPED_RELEASE)
+                      if m.group(1) == task)
+        sent_again = sum(1 for m in d.fleet_log.matches(SENT_AGAIN) if m.group(1) == robot)
+        alarms = {code for (who, code) in after.alarms_seen if who == C1}
+        cancelled = any(t == task and what == "cancelled" for _, t, what in scene_log.lines())
+        failures, gap = route_verdict(strip, stripped[0] if stripped else 0, before,
+                                      after.first_route.get((C1, task)), said, dropped,
+                                      sent_again, alarms, cancelled)
+        w.say(f"{name}: asked {said}, dropped {dropped}, sent again {sent_again}, "
+              f"route before {'-'.join(before)}, after {'-'.join(after.first_route.get((C1, task), []))}")
+        d.scene(name, f + failures, gap)
     return d.finish(d.home())
 
 
@@ -937,7 +1093,7 @@ def run_door_scene(d: Drill) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--run", choices=("e", "charge", "memory", "door"), required=True,
+    parser.add_argument("--run", choices=("e", "route", "charge", "memory", "door"), required=True,
                         help="which seed's scenes the stack is set up for")
     parser.add_argument("--timeout", type=float, default=300, help="for each scene's orders, s")
     parser.add_argument("--sw-instance-id", default="",
@@ -956,7 +1112,8 @@ def main() -> int:
     misplaced = resting_out_of_the_way(d.w, args.run)
     if misplaced:
         sys.exit(f"FAIL: {misplaced}")
-    return {"e": run_e, "charge": run_charge, "memory": run_memory, "door": run_door}[args.run](d)
+    return {"e": run_e, "route": run_route, "charge": run_charge, "memory": run_memory,
+            "door": run_door}[args.run](d)
 
 
 if __name__ == "__main__":
