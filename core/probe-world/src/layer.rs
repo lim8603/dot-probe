@@ -287,7 +287,7 @@ mod tests {
     }
 
     /// A pair of one-way links is how two-way travel is written (ADR-072); the
-    /// reverse half is `{id}~r`, the name the solution migration gives it.
+    /// reverse half is `{id}~r`.
     /// Writing a layer back never brings `direction` back.
     #[test]
     fn a_two_way_connection_is_a_pair_of_links() {

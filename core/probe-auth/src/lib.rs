@@ -227,7 +227,7 @@ mod tests {
         );
     }
 
-    /// `iat` is optional, but when present it is a whole number of seconds.
+    /// Only the algorithm the secret signs with is taken.
     #[test]
     fn a_token_signed_with_another_algorithm_is_refused() {
         let token = encode(
@@ -242,6 +242,7 @@ mod tests {
         assert!(matches!(refused.kind(), ErrorKind::InvalidAlgorithm));
     }
 
+    /// `iat` is optional, but when present it is a whole number of seconds.
     #[test]
     fn an_iat_that_is_not_an_integer_is_refused() {
         let verifier = TokenVerifier::from_secret(SECRET);
