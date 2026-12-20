@@ -8658,6 +8658,32 @@ mod tests {
             .expect("another solution's late stop is answered")
             .into_inner();
         assert!(late.released, "sol-a is let go");
+        // sol-a asks for its roster straight at the loop (no session of its own now):
+        // loop: the same hash applies again only because the roster was withdrawn.
+        let (reply, outcome) = oneshot::channel();
+        handle
+            .commands
+            .send(ServerCommand::SyncRobots {
+                owner: "sol-a".to_owned(),
+                roster: vec![crate::runtime::RobotDeclaration {
+                    serial_number: "SIM-A".to_owned(),
+                    robot_id: None,
+                    capabilities: probe_fleet_interface::Capabilities::new(),
+                    longer_side_m: None,
+                    deviation: None,
+                    drive: crate::drive_settings::ModelDrive::default(),
+                    model_id: None,
+                    footprint: None,
+                }],
+                hash: Some("ha".to_owned()),
+                reply,
+            })
+            .await
+            .expect("the loop takes it");
+        assert!(
+            outcome.await.expect("the loop answers").applied,
+            "sol-a's roster was withdrawn, so declaring it again applies"
+        );
         assert!(
             !applied(roster_in("sol-b", &second, "SIM-B", "hb")).await,
             "sol-b's roster stands, and its session still serves"
