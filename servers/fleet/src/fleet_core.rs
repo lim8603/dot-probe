@@ -796,6 +796,12 @@ pub const UTC_OFFSET_MISMATCH_CODE: &str = "robot_utc_offset_mismatch";
 /// robot is put right.
 pub const CAPABILITY_MISSING_CODE: &str = "robot_capability_missing";
 
+/// A robot that names its boot has not announced that boot within
+/// [`ANNOUNCE_GRACE_MS`](crate::readiness::ANNOUNCE_GRACE_MS). It clears once
+/// the announcement comes. A robot out of contact stands the comms alarm
+/// instead.
+pub const ROBOT_NOT_ANNOUNCED_CODE: &str = "robot_not_announced";
+
 /// A robot drove through a door and could not get it closed behind it. Raised
 /// against the door, not the robot, which drives on: the door is out of order,
 /// and the next robot through it still uses it, an open door answering as one

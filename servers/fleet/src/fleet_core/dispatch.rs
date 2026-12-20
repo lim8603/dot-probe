@@ -628,14 +628,29 @@ impl FleetCore {
     ///
     /// [`ANNOUNCE_GRACE_MS`]: crate::readiness::ANNOUNCE_GRACE_MS
     pub(super) fn hold_for_unannounced_pio(
-        &self,
+        &mut self,
         tasks: &[TaskView],
         planned: &HashSet<Uuid>,
         inputs: &[RobotInput],
         held: &mut HeldBack,
     ) {
+        let late: Vec<&RobotInput> = inputs
+            .iter()
+            .filter(|i| {
+                !i.silent
+                    && self
+                        .readiness
+                        .get(&i.robot_id)
+                        .is_some_and(|r| r.unannounced)
+                    && !self.announcing_soon(i.robot_id)
+            })
+            .collect();
         for task in tasks.iter().filter(|t| !planned.contains(&t.task_id)) {
-            let asks = |cap: &str| task.required_capabilities.iter().any(|c| c.as_str() == cap);
+            // Work held an earlier tick stands only while this tick holds it again.
+            self.unequipped.remove(&task.task_id);
+            if late.is_empty() {
+                continue;
+            }
             let all = |caps: &Capabilities| {
                 task.required_capabilities
                     .iter()
@@ -644,22 +659,18 @@ impl FleetCore {
             if inputs
                 .iter()
                 .any(|i| !i.silent && all(&self.usable_capabilities(i)))
+                || !late.iter().any(|i| all(&i.capabilities))
             {
                 continue;
             }
-            let overdue = inputs.iter().any(|i| {
-                !i.silent
-                    && all(&i.capabilities)
-                    && self
-                        .readiness
-                        .get(&i.robot_id)
-                        .is_some_and(|r| r.unannounced)
-                    && !self.announcing_soon(i.robot_id)
-            });
             let pio = [capability::PIO_RF, capability::PIO_IR]
                 .into_iter()
-                .find(|cap| asks(cap));
-            if let (true, Some(pio)) = (overdue, pio) {
+                .find(|cap| {
+                    task.required_capabilities
+                        .iter()
+                        .any(|c| c.as_str() == *cap)
+                });
+            if let Some(pio) = pio {
                 held.unequipped.push((task.task_id, pio));
             }
         }

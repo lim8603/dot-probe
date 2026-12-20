@@ -1428,13 +1428,7 @@ pub(super) fn drives_by_release(input: &RobotInput) -> bool {
 /// what it speaks is not known yet, so nothing of what it restored is judged
 /// until the announcement comes. See ADR-051 Amendment 6.
 pub(super) fn awaits_boot_announce(input: &RobotInput) -> bool {
-    let handover = &input.handover;
-    handover.report.boot_id.as_deref().is_some_and(|boot| {
-        handover
-            .announce
-            .as_ref()
-            .is_none_or(|announce| announce.boot_id != boot)
-    })
+    input.handover.awaits_announce()
 }
 
 impl WaitKind {

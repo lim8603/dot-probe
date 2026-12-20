@@ -69,6 +69,18 @@ impl HandoverInput {
         })
     }
 
+    /// Whether the robot reports a boot it has not announced: it names a boot
+    /// in its frame and the announcement held is of none or of another boot.
+    /// A robot that names no boot is never taken to await one.
+    #[must_use]
+    pub fn awaits_announce(&self) -> bool {
+        self.report.boot_id.as_deref().is_some_and(|boot| {
+            self.announce
+                .as_ref()
+                .is_none_or(|announce| announce.boot_id != boot)
+        })
+    }
+
     /// The boot the robot reports it runs: its frame's, else its announcement's.
     #[must_use]
     pub fn boot_id(&self) -> Option<&str> {
