@@ -42,12 +42,13 @@ started again on the same ledger (See ADR-051, ADR-113):
 
   9 not in the ledger  the task's route is taken out of the ledger while the
                 fleet is down, as a kill between the dispatch and its commit
-                leaves it: the new run asks CONDUIT-01 for its route and holds
-                the very route it was sent, with no pause, no cancel, no
-                release CONDUIT-01 drops for another route and no
+                leaves it: the new run asks CONDUIT-01 for its route, takes
+                it back from the answer and holds the very route it was sent,
+                with no pause, no cancel, no answer dropped, no release
+                CONDUIT-01 drops for another route and no
                 robot_route_unconfirmed
   10 in the ledger     the same with the route left in: the new run holds it
-                from the ledger and does not ask
+                from the ledger, neither asking nor taking it back
 
 --run charge, the charge seed with a wait node by each charger, CONDUIT-01 a
 robot that charges and checks itself at K1 and waits at W2, CONDUIT-02 one that
@@ -211,8 +212,15 @@ RECLAIM_WATCH_S = 10.0
 ON_THE_MOVE_S = 5.0
 # The fleet's alarm for a route it could not take back from the robot within
 # its grace: what the route run must never see.
-# TODO: match the code the fleet raises once its route recovery lands.
 ROUTE_UNCONFIRMED = "robot_route_unconfirmed"
+# The fleet's line for a route it took back from the robot's answer.
+TAKEN_BACK = re.compile(r"route taken back from the robot that drives it robot=(\S+) task=(\S+)")
+# The fleet's lines for an answer it dropped: one that does not fit the robot's
+# frame, and, logged only at debug, one about other work than the robot's now.
+ANSWER_DROPPED = re.compile(
+    r"a route answer (?:does not fit the name the robot gives, the try the fleet holds or the "
+    r"layout: dropped, asked again|about other work than the robot reports now is dropped) "
+    r"robot=(\S+) task=(\S+)")
 # robot-sim's line for its answer to the fleet's question about its route.
 SAID_ROUTE = re.compile(r"fleet link: said the route held for task (\S*) \((\d+) nodes\)")
 # robot-sim's line for a release it dropped, naming another route than the one
@@ -823,23 +831,30 @@ def strip_route(task: str) -> int:
 
 
 def route_verdict(strip: bool, stripped: int, before: list[str], after: list[str] | None,
-                  said: int, dropped: int, sent_again: int, alarms: set[str],
+                  said: int, taken_back: int, answers_dropped: int, dropped: int,
+                  sent_again: int, alarms: set[str],
                   cancelled: bool) -> tuple[list[str], list[str]]:
     """What a route scene found: the failures, and why it missed its gap.
 
     With the route taken out of the ledger (`strip`) the new run is to ask the
-    robot and hold the very route it was sent; with the route left in, to hold
-    it from the ledger without asking. Either way the robot keeps its task, no
-    release is lost to a route the robot does not hold and no alarm says the
-    route could not be confirmed.
+    robot, take its answer and hold the very route it was sent; with the route
+    left in, to hold it from the ledger without asking. Either way the robot
+    keeps its task, no answer of it is dropped, no release is lost to a route
+    the robot does not hold and no alarm says the route could not be confirmed.
     """
     failures, gap = [], []
     if strip and stripped == 0:
         gap.append("the ledger held no route for the task to take out")
     if strip and said == 0:
         failures.append(f"the fleet never asked {C1} for its route")
+    if strip and taken_back == 0:
+        failures.append(f"the fleet never took the route back from {C1}'s answer")
     if not strip and said:
         failures.append(f"the fleet asked {C1} {said} time(s) for a route its ledger held")
+    if not strip and taken_back:
+        failures.append(f"the fleet took back from {C1} a route its ledger held")
+    if answers_dropped:
+        failures.append(f"the fleet dropped {answers_dropped} answer(s) of {C1} about its route")
     if after is None:
         failures.append("the new run held no route for the task")
     elif after != before:
@@ -893,12 +908,15 @@ def run_route(d: Drill) -> int:
         dropped = sum(1 for m in log_matches(robot_sim_log, sim_at, DROPPED_RELEASE)
                       if m.group(1) == task)
         sent_again = sum(1 for m in d.fleet_log.matches(SENT_AGAIN) if m.group(1) == robot)
+        taken_back = sum(1 for m in d.fleet_log.matches(TAKEN_BACK) if m.groups() == (robot, task))
+        answers_dropped = sum(1 for m in d.fleet_log.matches(ANSWER_DROPPED) if m.group(1) == robot)
         alarms = {code for (who, code) in after.alarms_seen if who == C1}
         cancelled = any(t == task and what == "cancelled" for _, t, what in scene_log.lines())
         failures, gap = route_verdict(strip, stripped[0] if stripped else 0, before,
-                                      after.first_route.get((C1, task)), said, dropped,
-                                      sent_again, alarms, cancelled)
-        w.say(f"{name}: asked {said}, dropped {dropped}, sent again {sent_again}, "
+                                      after.first_route.get((C1, task)), said, taken_back,
+                                      answers_dropped, dropped, sent_again, alarms, cancelled)
+        w.say(f"{name}: asked {said}, taken back {taken_back}, answers dropped {answers_dropped}, "
+              f"releases dropped {dropped}, sent again {sent_again}, "
               f"route before {'-'.join(before)}, after {'-'.join(after.first_route.get((C1, task), []))}")
         d.scene(name, f + failures, gap)
     return d.finish(d.home())
