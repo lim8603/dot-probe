@@ -634,6 +634,9 @@ impl FleetCore {
         inputs: &[RobotInput],
         held: &mut HeldBack,
     ) {
+        let unequipped = &self.unequipped;
+        self.unannounced_pio
+            .retain(|task| unequipped.contains(task));
         let late: Vec<&RobotInput> = inputs
             .iter()
             .filter(|i| {
@@ -646,8 +649,11 @@ impl FleetCore {
             })
             .collect();
         for task in tasks.iter().filter(|t| !planned.contains(&t.task_id)) {
-            // Work held an earlier tick stands only while this tick holds it again.
-            self.unequipped.remove(&task.task_id);
+            // Work held so an earlier tick stands only while this tick holds it
+            // again; work held for its robot's want stays as that rule keeps it.
+            if self.unannounced_pio.remove(&task.task_id) {
+                self.unequipped.remove(&task.task_id);
+            }
             if late.is_empty() {
                 continue;
             }
@@ -671,6 +677,7 @@ impl FleetCore {
                         .any(|c| c.as_str() == *cap)
                 });
             if let Some(pio) = pio {
+                self.unannounced_pio.insert(task.task_id);
                 held.unequipped.push((task.task_id, pio));
             }
         }

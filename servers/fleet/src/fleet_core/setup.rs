@@ -160,6 +160,7 @@ impl FleetCore {
             refusals: BTreeMap::new(),
             refusing: BTreeSet::new(),
             unequipped: HashSet::new(),
+            unannounced_pio: HashSet::new(),
             lost_work: HashMap::new(),
             lost_moves: HashMap::new(),
             routeless_moves: HashMap::new(),

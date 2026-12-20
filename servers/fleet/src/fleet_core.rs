@@ -2385,6 +2385,9 @@ pub struct FleetCore {
     /// Picks and drops held back last tick because their robot lacks the PIO
     /// module the port asks for.
     unequipped: HashSet<Uuid>,
+    /// Of those, the work no robot was given for want of a module a robot has
+    /// not announced. See [`hold_for_unannounced_pio`](Self::hold_for_unannounced_pio).
+    unannounced_pio: HashSet<Uuid>,
     /// Missions whose robot reports none of their work, with the sim time that
     /// was first seen. See [`watch_lost_work`](Self::watch_lost_work).
     lost_work: HashMap<MissionId, u64>,
