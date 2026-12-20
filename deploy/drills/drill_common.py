@@ -1,4 +1,4 @@
-"""Helpers the redundancy and replication drills (r8, r10b, r11, r11b, r11c) share.
+"""Helpers the redundancy and replication drills share.
 
 `Harness` holds what one drill run keeps: the timeline, the PASS/FAIL results and the
 processes it started. A drill builds one next to its constants and binds the methods it

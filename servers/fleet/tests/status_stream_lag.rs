@@ -6,50 +6,18 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 #![cfg(feature = "serve")]
 
+mod common;
+
+use common::auth::{SECRET, token_as};
 use std::sync::Arc;
 use std::time::Duration;
 
-use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
 use probe_fleet_server::ledger::Intake;
 use probe_fleet_server::ledger_stream::StreamLag;
 use probe_fleet_server::serve::{ReplaySources, RunInfo, ws_router};
 use probe_fleet_server::ws_auth::WsAuth;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::sync::{broadcast, mpsc};
-use uuid::Uuid;
-
-const SECRET: &[u8] = b"an-integration-test-secret-of-32-bytes-plus";
-
-#[derive(serde::Serialize)]
-struct Claims {
-    sub: Uuid,
-    role: String,
-    token_type: &'static str,
-    exp: i64,
-    iat: i64,
-}
-
-fn token() -> String {
-    let iat = i64::try_from(
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs(),
-    )
-    .unwrap();
-    encode(
-        &Header::new(Algorithm::HS256),
-        &Claims {
-            sub: Uuid::new_v4(),
-            role: "viewer".to_owned(),
-            token_type: "fleet_access",
-            exp: iat + 900,
-            iat,
-        },
-        &EncodingKey::from_secret(SECRET),
-    )
-    .unwrap()
-}
 
 /// Serves the REST surface with `stream_lag` as the run's relay measurement.
 async fn serve(stream_lag: Option<Arc<StreamLag>>) -> u16 {
@@ -81,7 +49,7 @@ async fn status(port: u16) -> serde_json::Value {
     let request = format!(
         "GET /status HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\
          Authorization: Bearer {}\r\n\r\n",
-        token()
+        token_as("viewer")
     );
     socket.write_all(request.as_bytes()).await.unwrap();
     let mut raw = Vec::new();

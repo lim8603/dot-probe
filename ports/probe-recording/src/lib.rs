@@ -5,7 +5,7 @@
 //!
 //! - [`recording`]: real-time **time series** (pose, velocity, sensor
 //!   values) pushed to a [`RecordingSink`]. No production driver is wired:
-//!   robot records go to dot-logger (CON-004); tests use [`MemorySink`].
+//!   robot records go to dot-logger; tests use [`MemorySink`].
 //! - [`maintenance`]: cumulative **predictive-maintenance** aggregates
 //!   (operating hours, actuation cycles, lifetime errors) upserted to a
 //!   [`MaintenanceStore`]. The production driver writes the robot-local

@@ -29,7 +29,7 @@
 //! robot, and an async-native push port removes the bridge entirely but changes
 //! the port contract (ADR-001/006).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -49,9 +49,7 @@ use probe_orchestration::{PlannerPort, SchedulerPort, TrafficPort};
 use crate::bundle_shelf::BundleShelf;
 use crate::comms_config::CommsConfig;
 use crate::estop_latch::{EstopLatch, LatchCause};
-use crate::fleet_core::{
-    FleetCore, ProcessOutcome, RobotInput, TickReport, UnstartedOnStop, UpdateReadySignal,
-};
+use crate::fleet_core::{FleetCore, ProcessOutcome, RobotInput, TickReport, UpdateReadySignal};
 use crate::layout_rollout::{LayoutRollout, RobotLayouts, RolloutPlan};
 use crate::layout_rollout_config::LayoutRolloutConfig;
 use crate::mission::Mission;
@@ -999,10 +997,10 @@ pub struct FleetRuntime {
     /// a fleet can hold several, and a whole-snapshot replacement must replace
     /// **its own** — otherwise one solution's empty roster recalls another's
     /// robots, which is precisely what the recall must not do.
-    rosters: HashMap<String, OwnedRoster>,
+    rosters: BTreeMap<String, OwnedRoster>,
     /// The payload types each owner declares, beside its roster. An owner whose
     /// Solution sends none has no entry, and its robots are handed no payloads.
-    catalogs: HashMap<String, crate::drive_settings::Catalog>,
+    catalogs: BTreeMap<String, crate::drive_settings::Catalog>,
     /// Where update-ready signals go on their way to Solution.
     /// Fire-and-forget and optional: a fleet with no Solution wired simply drops
     /// them, and a send never blocks the tick (the direction is a report, not a
@@ -1495,8 +1493,8 @@ impl FleetRuntime {
             layout_rollout: LayoutRollout::default(),
             layout_plan: RolloutPlan::default(),
             layout_syncs: SettingsTracker::shown_after(LayoutRolloutConfig::default().take_limit()),
-            rosters: HashMap::new(),
-            catalogs: HashMap::new(),
+            rosters: BTreeMap::new(),
+            catalogs: BTreeMap::new(),
             signal_tx: None,
             stop: None,
             serving: None,
@@ -1795,10 +1793,19 @@ impl FleetRuntime {
     /// What the core judges a transport's robots by: the payload types every
     /// owner declares, by name, and each rostered robot's carrier facts.
     fn payload_facts(&self) -> crate::payload_fit::PayloadFacts {
+        // Where owners declare one name, the later one overrides: the served
+        // solution goes last.
+        let served = self.serving.as_deref();
         let declared = (!self.catalogs.is_empty()).then(|| {
             self.catalogs
-                .values()
-                .flat_map(|catalog| {
+                .iter()
+                .filter(|(owner, _)| Some(owner.as_str()) != served)
+                .chain(
+                    self.catalogs
+                        .iter()
+                        .filter(|(owner, _)| Some(owner.as_str()) == served),
+                )
+                .flat_map(|(_, catalog)| {
                     catalog.iter().map(|(name, p)| {
                         (
                             name.clone(),
@@ -2172,19 +2179,14 @@ impl FleetRuntime {
     }
 
     /// Apply the policy a hand-over brought: the options the core acts on, the
-    /// charge thresholds, and what a graceful stop does with unstarted work —
-    /// the default where the policy does not say. Keys the fleet
-    /// does not know raise [`POLICY_KEYS_IGNORED_CODE`]; a policy without any
-    /// clears it.
+    /// charge thresholds, and what a graceful stop does with unstarted work.
+    /// Keys the fleet does not know raise [`POLICY_KEYS_IGNORED_CODE`]; a
+    /// policy without any clears it.
     pub fn apply_policy(&mut self, applied: crate::site_policy::AppliedPolicy) {
         self.core.set_site_policy(applied.site);
         self.core.set_charge_policy(&applied.document.charge);
-        let unstarted = if applied.sets_unstarted {
-            applied.document.stop.unstarted
-        } else {
-            UnstartedOnStop::default()
-        };
-        self.core.set_unstarted_on_stop(unstarted);
+        self.core
+            .set_unstarted_on_stop(applied.document.stop.unstarted);
         let text = (!applied.ignored.is_empty()).then(|| {
             let keys = applied.ignored.join(", ");
             tracing::warn!(%keys, "the solution's policy holds keys this fleet does not know: ignored");
@@ -2786,6 +2788,7 @@ impl FleetRuntime {
         self.ready_for_service()?;
         self.stop = None;
         self.serving = Some(owner.to_owned());
+        self.core.set_payload_facts(self.payload_facts());
         self.core.resume_service();
         self.end_handover();
         Ok(())
@@ -2979,9 +2982,12 @@ impl FleetRuntime {
     /// Let go a solution the fleet does not serve: withdraw its roster, leave
     /// the work alone.
     fn let_go(&mut self, owner: &str) -> StopOutcome {
+        let declared = self.catalogs.remove(owner).is_some();
         if self.rosters.contains_key(owner) {
             self.apply_robot_roster(owner, Vec::new(), None);
             tracing::info!(solution = %owner, "a solution the fleet does not serve stopped: its roster is withdrawn");
+        } else if declared {
+            self.rebuild_settings();
         }
         StopOutcome {
             released: true,
@@ -3005,6 +3011,7 @@ impl FleetRuntime {
         if !self.core.stop_drained() {
             return;
         }
+        self.catalogs.remove(&owner);
         self.apply_robot_roster(&owner, Vec::new(), None);
         self.stop = Some(ServiceStop::Released);
         self.serving = None;
@@ -4290,6 +4297,7 @@ async fn fast_path_loop(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fleet_core::UnstartedOnStop;
     use probe_fleet_interface::{Capabilities, FleetInterfacePort, RobotRunState, capability};
 
     fn ready(serial: &str, ticket: Uuid) -> FleetSignal {
@@ -5018,6 +5026,82 @@ mod tests {
         let outcome = rt.stop_for_solution("sol-b", false).await;
         assert!(rt.core.is_stopping(), "the served solution stops the fleet");
         assert!(outcome.released, "nothing had started");
+    }
+
+    /// A solution the fleet has let go takes its payload declaration with it: what
+    /// it declared is not judged against, and its exposure limits are not applied
+    /// to the next solution's payloads.
+    #[tokio::test]
+    async fn a_solution_let_go_takes_its_payload_declaration_with_it() {
+        use crate::drive_settings::{Catalog, CatalogPayload};
+        let declares = |name: &str, exposure: u64| {
+            Catalog::from([(
+                name.to_owned(),
+                CatalogPayload {
+                    max_exposure_secs: Some(exposure),
+                    ..CatalogPayload::default()
+                },
+            )])
+        };
+        let mut rt = runtime();
+        rt.set_payload_catalog("sol-a", declares("wafer", 60));
+        rt.begin_service("sol-a").expect("sol-a starts");
+        rt.set_payload_catalog("sol-b", declares("tray", 30));
+        rt.begin_service("sol-b").expect("sol-b starts");
+        assert_eq!(rt.core.payload_facts().max_exposure_secs("wafer"), Some(60));
+
+        // A stop of a solution the fleet no longer serves lets it go.
+        assert!(rt.stop_for_solution("sol-a", false).await.released);
+        let facts = rt.core.payload_facts();
+        assert!(facts.unknown("wafer"), "sol-a's declaration is gone");
+        assert_eq!(facts.max_exposure_secs("tray"), Some(30));
+
+        // The served solution's stop settles, and its declaration goes too: no
+        // solution declares, so no payload type is judged.
+        assert!(rt.stop_for_solution("sol-b", false).await.released);
+        assert!(rt.core.payload_facts().declared.is_none());
+
+        // A later solution declaring the same name gets its own limit.
+        rt.set_payload_catalog("sol-c", declares("wafer", 300));
+        rt.begin_service("sol-c").expect("sol-c starts");
+        assert_eq!(
+            rt.core.payload_facts().max_exposure_secs("wafer"),
+            Some(300)
+        );
+    }
+
+    /// Two solutions that both declare one payload name: the one the fleet
+    /// serves is judged by, whichever sorts last, and the other's takes over
+    /// when the service moves to it.
+    #[tokio::test]
+    async fn the_served_solutions_payload_declaration_wins_a_name_clash() {
+        use crate::drive_settings::{Catalog, CatalogPayload};
+        let declares = |exposure: u64| {
+            Catalog::from([(
+                "wafer".to_owned(),
+                CatalogPayload {
+                    max_exposure_secs: Some(exposure),
+                    ..CatalogPayload::default()
+                },
+            )])
+        };
+        let mut rt = runtime();
+        rt.set_payload_catalog("sol-a", declares(60));
+        rt.begin_service("sol-a").expect("sol-a starts");
+        // The successor declares before the fleet lets sol-a go.
+        rt.set_payload_catalog("sol-b", declares(300));
+        assert_eq!(
+            rt.core.payload_facts().max_exposure_secs("wafer"),
+            Some(60),
+            "the served solution's limit applies"
+        );
+
+        rt.begin_service("sol-b").expect("sol-b starts");
+        assert_eq!(
+            rt.core.payload_facts().max_exposure_secs("wafer"),
+            Some(300),
+            "the limit follows the service"
+        );
     }
 
     fn nav_mission() -> Mission {

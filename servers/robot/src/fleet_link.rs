@@ -750,7 +750,7 @@ impl Link {
                     speed_mmps: held.speed_mmps,
                 }),
             // Not said yet: the route's nodes, the link offset and the map are
-            // kept by their own tasks (ADR-113: TASK-261, TASK-134, TASK-144).
+            // kept by their own tasks (ADR-113).
             route_offset_mm: None,
             held_route: None,
             map_id: None,
@@ -1549,7 +1549,7 @@ impl Link {
             Ok(pb::InterruptKind::Release) => return self.take_release(req),
             Ok(pb::InterruptKind::SpeedCap) => return self.take_speed_cap(req),
             // The robot keeps no route's nodes yet, and says none in its state, so
-            // the fleet is not to ask (ADR-113, TASK-261).
+            // the fleet is not to ask (ADR-113).
             Ok(pb::InterruptKind::SayRoute) => {
                 return Err("say_route: this robot keeps no route to say".to_owned());
             }

@@ -607,6 +607,20 @@ mod tests {
         );
     }
 
+    /// The retired name is refused whatever it holds: a world that writes
+    /// `"anchors": null` has not dropped it either.
+    #[test]
+    fn retired_anchors_name_is_refused_even_when_null() {
+        let json = r#"{
+            "geometry": { "structures": [], "obstacles": [], "walkable_areas": [] },
+            "semantic": { "zones": [], "equipments": [], "anchors": null },
+            "operational": { "state_variables": {}, "initial_state": {}, "reservations": [] },
+            "navigation": { "route_nodes": [], "route_links": [] }
+        }"#;
+        let err = WorldModel::from_json(json).unwrap_err();
+        assert!(err.to_string().contains("anchors"), "{err}");
+    }
+
     #[test]
     fn self_intersecting_zone_rejected() {
         let json = r#"{

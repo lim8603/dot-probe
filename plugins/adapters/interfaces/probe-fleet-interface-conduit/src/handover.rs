@@ -250,7 +250,8 @@ pub fn mode_to_pb(mode: RobotModeState) -> pb::OperatingMode {
     }
 }
 
-/// `None` when the frame does not say: the reader keeps its own default.
+/// `None` when the frame does not say; the reader decides what that means (the
+/// receiving side reads it as an unknown mode, which takes no work).
 #[must_use]
 pub fn mode_from_pb(mode: i32) -> Option<RobotModeState> {
     match pb::OperatingMode::try_from(mode) {

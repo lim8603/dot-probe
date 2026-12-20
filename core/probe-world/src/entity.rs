@@ -408,8 +408,7 @@ pub enum OrientationType {
 }
 
 /// Id suffix of the reverse half of a two-way connection: a link `L` and its
-/// opposite `L~r` (ADR-072). The Solution migration `0066_a_link_has_one_direction`
-/// names the reverse halves it made the same way.
+/// opposite `L~r` (ADR-072).
 pub const REVERSE_LINK_SUFFIX: &str = "~r";
 
 /// How far a curved link's end may lie from its node, metres: a curve starts

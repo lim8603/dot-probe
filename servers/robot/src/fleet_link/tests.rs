@@ -612,36 +612,32 @@ fn the_state_frame_says_what_the_robot_is_doing_and_which_alarms_keep_work_away(
 #[test]
 fn every_mode_and_run_word_reaches_the_fleet_as_the_same_word() {
     use probe_fleet_interface::state as fleet;
-    use probe_fleet_interface_conduit::{mode_from_pb, run_state_from_pb};
+    use probe_fleet_interface_conduit::from_pb_state;
 
     let link = link();
     let modes = [
-        (
-            RobotModeState::Automatic,
-            Some(fleet::RobotModeState::Automatic),
-        ),
+        (RobotModeState::Automatic, fleet::RobotModeState::Automatic),
         (
             RobotModeState::SemiAutomatic,
-            Some(fleet::RobotModeState::SemiAutomatic),
+            fleet::RobotModeState::SemiAutomatic,
         ),
-        (RobotModeState::Manual, Some(fleet::RobotModeState::Manual)),
+        (RobotModeState::Manual, fleet::RobotModeState::Manual),
         (
             RobotModeState::Maintenance,
-            Some(fleet::RobotModeState::Maintenance),
+            fleet::RobotModeState::Maintenance,
         ),
-        // Not reported: the fleet keeps its own default, Unknown.
-        (RobotModeState::Unknown, None),
+        // Not reported: the fleet reads it as Unknown, which keeps the robot out of work.
+        (RobotModeState::Unknown, fleet::RobotModeState::Unknown),
     ];
     for (mode, want) in modes {
         let duty = DutySample {
             mode,
             ..idle_automatic()
         };
-        let read = mode_from_pb(frame(&link, duty, &ActiveAlarms::NONE).mode);
+        let read = from_pb_state(&frame(&link, duty, &ActiveAlarms::NONE)).mode;
         assert_eq!(read, want, "{mode}");
         assert_eq!(
-            read.unwrap_or(fleet::RobotModeState::Unknown)
-                .is_automatic(),
+            read.is_automatic(),
             mode.is_automatic(),
             "the work verdict for {mode} changed on the way"
         );
@@ -663,8 +659,8 @@ fn every_mode_and_run_word_reaches_the_fleet_as_the_same_word() {
             run,
             ..idle_automatic()
         };
-        let read = run_state_from_pb(frame(&link, duty, &ActiveAlarms::NONE).run_state);
-        assert_eq!(read, Some(want), "{run}");
+        let read = from_pb_state(&frame(&link, duty, &ActiveAlarms::NONE)).run_state;
+        assert_eq!(read, want, "{run}");
     }
 }
 
