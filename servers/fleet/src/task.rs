@@ -2,7 +2,9 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use probe_fleet_interface::{CapabilityId, TaskBinding, TaskSpec, capability};
+use probe_fleet_interface::{
+    CapabilityId, LayoutRef, TaskBinding, TaskSpec, capability, route_hash,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -63,6 +65,53 @@ impl TaskState {
     }
 }
 
+/// What a route was sent with beside its nodes: the layout it was planned on
+/// and what its first node means. With the nodes it gives the route's name
+/// ([`route_hash`]), which a robot gives back for the route it holds. See
+/// ADR-113.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RouteSent {
+    /// The dispatch's [`TaskSpec::layout`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout: Option<LayoutRef>,
+    /// The dispatch's [`TaskSpec::starts_on_link`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub starts_on_link: bool,
+    /// The dispatch's [`TaskSpec::rejoin`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rejoin: bool,
+}
+
+impl RouteSent {
+    /// What `spec` sends its route with.
+    #[must_use]
+    pub fn of(spec: &TaskSpec) -> Self {
+        Self {
+            layout: spec.layout.clone(),
+            starts_on_link: spec.starts_on_link,
+            rejoin: spec.rejoin,
+        }
+    }
+
+    /// The name of the route `nodes` sent this way.
+    #[must_use]
+    pub fn hash(&self, nodes: &[String]) -> String {
+        route_hash(
+            self.layout.as_ref(),
+            self.starts_on_link,
+            self.rejoin,
+            nodes,
+        )
+    }
+
+    /// Whether this is a route that names no layout and starts at its first
+    /// node: what a route stored before this was kept reads back as.
+    #[must_use]
+    pub fn is_plain(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 /// The minimal unit of execution within a [`Mission`](crate::mission::Mission).
 ///
 /// A task carries *what* to do (`task_type`, `target`, required capabilities,
@@ -88,6 +137,11 @@ pub struct Task {
     /// with one. Absent from older stored tasks, which read back empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     route: Vec<String>,
+    /// What [`route`](Self::route) was sent with. Absent from older stored tasks,
+    /// which read back as a route that names no layout and starts at its first
+    /// node.
+    #[serde(default, skip_serializing_if = "RouteSent::is_plain")]
+    route_sent: RouteSent,
     /// Which try of this task the next dispatch is: 1 the first, raised each time
     /// the task goes out again after it went out once. Kept with the task, so a
     /// restart numbers on. Older stored tasks read back as their first try.
@@ -112,6 +166,7 @@ impl Task {
             depends_on: Vec::new(),
             state: TaskState::Pending,
             route: Vec::new(),
+            route_sent: RouteSent::default(),
             attempt: first_attempt(),
         }
     }
@@ -206,9 +261,23 @@ impl Task {
         &self.route
     }
 
-    /// Record the route the robot accepted with this task.
+    /// What [`route`](Self::route) was sent with.
+    #[must_use]
+    pub fn route_sent(&self) -> &RouteSent {
+        &self.route_sent
+    }
+
+    /// Record the route the robot accepted with this task, as one that names no
+    /// layout and starts at its first node.
     pub fn record_route(&mut self, route: Vec<String>) {
+        self.record_sent_route(route, RouteSent::default());
+    }
+
+    /// Record the route the robot accepted with this task and what it was sent
+    /// with, so a restart computes the name the robot gives for it.
+    pub fn record_sent_route(&mut self, route: Vec<String>, sent: RouteSent) {
         self.route = route;
+        self.route_sent = sent;
     }
 
     /// Build the dispatch payload sent to a robot adapter. See ADR-001.
@@ -631,6 +700,45 @@ mod tests {
         task.record_route(vec!["A".into(), "B".into()]);
         let stored = serde_json::to_value(&task).unwrap();
         assert_eq!(serde_json::from_value::<Task>(stored).unwrap(), task);
+    }
+
+    /// What a route was sent with is stored with it, and a task stored before
+    /// that reads back as a route that names no layout and starts at its first
+    /// node: the name computed for it may then not be the robot's, and the
+    /// robot is asked.
+    #[test]
+    fn what_a_route_was_sent_with_is_stored_and_an_older_task_reads_back_plain() {
+        let mut task = Task::new("navigate").with_target("B");
+        let nodes: Vec<String> = vec!["A".into(), "B".into()];
+        task.record_route(nodes.clone());
+        let older = serde_json::to_value(&task).unwrap();
+        assert!(
+            older.get("route_sent").is_none(),
+            "nothing written while plain"
+        );
+        let read = serde_json::from_value::<Task>(older).unwrap();
+        assert!(read.route_sent().is_plain());
+        assert_eq!(
+            read.route_sent().hash(&nodes),
+            route_hash(None, false, false, &nodes)
+        );
+
+        let sent = RouteSent {
+            layout: Some(LayoutRef {
+                map: "plant".into(),
+                hash: "ab12".into(),
+            }),
+            starts_on_link: true,
+            rejoin: false,
+        };
+        task.record_sent_route(nodes.clone(), sent.clone());
+        let stored = serde_json::to_value(&task).unwrap();
+        let read = serde_json::from_value::<Task>(stored).unwrap();
+        assert_eq!(read.route_sent(), &sent);
+        assert_eq!(
+            read.route_sent().hash(&nodes),
+            route_hash(sent.layout.as_ref(), true, false, &nodes)
+        );
     }
 
     #[test]

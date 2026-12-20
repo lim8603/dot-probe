@@ -232,6 +232,7 @@ impl FleetCore {
             &mut held,
         ));
         let planned: HashSet<Uuid> = allocations.iter().map(|a| a.task_id).collect();
+        self.hold_for_unannounced_pio(&free_tasks, &planned, inputs, &mut held);
         self.judge_held(&held, &planned, inputs);
         part.end(Phase::AllocateDispatch);
         let free = free_tasks

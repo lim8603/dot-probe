@@ -203,7 +203,9 @@ impl FleetCore {
         // Per-hop traffic gating for robots already moving along a route, after
         // the routes a restart lost are taken back.
         let lap = Lap::start(self.tick_times.as_ref());
+        self.take_route_answers(inputs);
         let (mut interrupts, unroutable) = self.restore_routes(inputs);
+        interrupts.extend(self.ask_routes(inputs));
         lap.end(Phase::CoreRoutes);
         let lap = Lap::start(self.tick_times.as_ref());
         interrupts.extend(self.traffic(inputs));

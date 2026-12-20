@@ -15,7 +15,7 @@ use probe_fleet_server::drive_shadow::DriveNow;
 use probe_fleet_server::session::LinkMarks;
 use probe_fleet_server::{
     DEFAULT_CIRCUIT_BREAKER_THRESHOLD, FleetCore, FleetDomainError, Mission, RobotInput,
-    RobotSession, TickReport,
+    RobotSession, RouteAnswer, TickReport,
 };
 use probe_router_astar::AstarRouter;
 use probe_scheduler_greedy::GreedyScheduler;
@@ -79,9 +79,19 @@ impl SyncFleet {
             .sessions
             .iter_mut()
             .map(|session| {
-                let task_events = session.reconcile();
+                let mut task_events = Vec::new();
+                let mut route_answers = Vec::new();
+                for event in session.reconcile() {
+                    match RouteAnswer::of(event) {
+                        Ok(answer) => route_answers.push(answer),
+                        Err(event) => task_events.push(event),
+                    }
+                }
                 session.judge_silence(Instant::now(), offline_after);
-                robot_input(session, task_events)
+                RobotInput {
+                    route_answers,
+                    ..robot_input(session, task_events)
+                }
             })
             .collect();
 
@@ -163,6 +173,8 @@ fn robot_input(session: &RobotSession, task_events: Vec<RobotTaskEvent>) -> Robo
         route_next: snapshot.route_next.and_then(|n| usize::try_from(n).ok()),
         drive: DriveNow::of(snapshot.velocity, snapshot.drive_limits.as_ref()),
         release: snapshot.release,
+        held_route: snapshot.held_route.clone(),
+        route_answers: Vec::new(),
         speed_cap: snapshot.speed_cap,
         theta: snapshot.theta,
         run_state: snapshot.run_state,

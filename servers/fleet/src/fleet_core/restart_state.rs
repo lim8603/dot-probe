@@ -20,6 +20,7 @@ use super::{
     GiveWay, ParkMove, SocJump, TaskState, TripWatch, UnheardWay,
 };
 use crate::persist::FleetStateRow;
+use crate::task::RouteSent;
 
 /// The kind of row holding a robot's [`OwnMoves`].
 pub(super) const OWN_MOVE: &str = "own_move";
@@ -165,6 +166,10 @@ struct OwnMoves {
     /// The route held for one of these moves, with the move's task.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     route: Option<(Uuid, Vec<String>)>,
+    /// What [`route`](Self::route) was sent with. Absent from older rows, which
+    /// read back as a route that names no layout and starts at its first node.
+    #[serde(default, skip_serializing_if = "RouteSent::is_plain")]
+    route_sent: RouteSent,
 }
 
 /// A charge cycle without its sim instants: the rate, rise and jump readings,
@@ -374,13 +379,23 @@ impl FleetCore {
                     .route_heads
                     .get(&robot)
                     .filter(|head| head.heard && self.is_own_task(robot, head.task))
-                    .and_then(|head| Some((head.task, self.routes.get(&robot)?.clone())))
+                    .and_then(|head| {
+                        Some((
+                            head.task,
+                            self.routes.get(&robot)?.clone(),
+                            head.sent.clone(),
+                        ))
+                    })
                     .or_else(|| {
                         self.restored_own_routes
                             .get(&robot)
-                            .filter(|(task, _)| self.own_drive(robot, *task).is_some())
+                            .filter(|(task, _, _)| self.own_drive(robot, *task).is_some())
                             .cloned()
                     });
+                let (route, route_sent) = match route {
+                    Some((task, nodes, sent)) => (Some((task, nodes)), sent),
+                    None => (None, RouteSent::default()),
+                };
                 let moves = OwnMoves {
                     charge: self.charge_assignments.get(&robot).map(KeptCharge::of),
                     park: self.park_moves.get(&robot).cloned(),
@@ -389,6 +404,7 @@ impl FleetCore {
                     giving_way: self.giving_way.get(&robot).copied(),
                     calling_back: self.calling_back.get(&robot).copied(),
                     route,
+                    route_sent,
                 };
                 (robot, moves)
             })
@@ -580,10 +596,11 @@ impl FleetCore {
         if let Some(task) = moves.calling_back {
             self.calling_back.entry(robot).or_insert(task);
         }
-        if let Some(route) = moves.route
+        if let Some((task, nodes)) = moves.route
             && !self.routes.contains_key(&robot)
         {
-            self.restored_own_routes.insert(robot, route);
+            self.restored_own_routes
+                .insert(robot, (task, nodes, moves.route_sent));
         }
     }
 
@@ -627,21 +644,21 @@ impl FleetCore {
 
     /// The target and kept route of the fleet's own move `task` that `robot`
     /// drives, for [`Self::restore_routes`] to take back: the route the ledger
-    /// kept for that very task, or none, to be planned from where the robot
-    /// stands.
+    /// kept for that very task with what it was sent with, or none, to be
+    /// planned from where the robot stands.
     pub(super) fn own_drive_to_take_back(
         &mut self,
         robot: Uuid,
         task: Uuid,
-    ) -> Option<(String, Vec<String>)> {
+    ) -> Option<(String, Vec<String>, RouteSent)> {
         let target = self.own_drive(robot, task)?;
-        let kept = self
+        let (kept, sent) = self
             .restored_own_routes
             .remove(&robot)
-            .filter(|(kept_task, _)| *kept_task == task)
-            .map(|(_, nodes)| nodes)
+            .filter(|(kept_task, _, _)| *kept_task == task)
+            .map(|(_, nodes, sent)| (nodes, sent))
             .unwrap_or_default();
-        Some((target, kept))
+        Some((target, kept, sent))
     }
 
     /// Let go of kept routes whose move is over: the robot never reported it
@@ -650,7 +667,7 @@ impl FleetCore {
         let stale: Vec<Uuid> = self
             .restored_own_routes
             .iter()
-            .filter(|(robot, (task, _))| self.own_drive(**robot, *task).is_none())
+            .filter(|(robot, (task, _, _))| self.own_drive(**robot, *task).is_none())
             .map(|(robot, _)| *robot)
             .collect();
         for robot in stale {
@@ -658,3 +675,6 @@ impl FleetCore {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

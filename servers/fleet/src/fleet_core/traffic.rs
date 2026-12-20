@@ -4,11 +4,11 @@
 use super::congestion::STANDING_MPS;
 use super::{
     BTreeSet, ChargeStage, Cow, FleetCore, HOLD_RESEND_EVERY_MS, HashMap, HashSet, Held, Interrupt,
-    InterruptIntent, Lap, LinkShape, NodeHolds, NodeWait, Phase, ProbeEvent, ReleaseStep,
-    RobotAnnounce, RobotInput, RouteHead, RouteProgress, RouteRelease, Spot, TrafficContext,
-    TrafficDecision, TrafficTurn, UnheardWay, Uuid, WaitKind, WaitedFor, WorldContext,
-    ZoneOccupancy, ZoneRequest, ZoneState, ZoneWait, distance, door_spans, first_shadowed,
-    hold_let_on, robot_outline, whole_link,
+    InterruptIntent, Lap, LinkKey, LinkShape, NodeHolds, NodeWait, Phase, ProbeEvent, ReleaseStep,
+    RobotAnnounce, RobotInput, RouteHead, RouteProgress, RouteRelease, RouteSent, Spot, Task,
+    TrafficContext, TrafficDecision, TrafficTurn, UnheardWay, Uuid, WaitKind, WaitedFor,
+    WorldContext, ZoneOccupancy, ZoneRequest, ZoneState, ZoneWait, distance, door_spans,
+    first_shadowed, hold_let_on, robot_outline, whole_link,
 };
 
 /// What a tick's traffic turns came to: the zones each robot asked for, those
@@ -220,7 +220,9 @@ impl FleetCore {
     }
 
     /// What traffic is asked this tick, read on the world: the zones each
-    /// robot stands in, with what a robot driving by releases holds; the turn
+    /// robot stands in, with what a robot driving by releases holds and what
+    /// one the fleet reads from no route may yet drive (see
+    /// [`Self::may_reach`]); the turn
     /// each robot on a route takes, its release step or the zones of its next
     /// hop; and the robots on a route that ask for no zone ahead. `None` with
     /// no world.
@@ -240,6 +242,19 @@ impl FleetCore {
                 zone_id: (*zone_id).to_string(),
                 robot_id: input.robot_id,
             }));
+            // A release is never taken back, so the zones a robot may yet
+            // drive into on a way the fleet reads from no route are its own,
+            // as those a known release reaches into are.
+            let reach = self.may_reach(input, world);
+            occupancy.extend(
+                world
+                    .zones_along(&reach, &current)
+                    .into_iter()
+                    .map(|zone_id| ZoneOccupancy {
+                        zone_id,
+                        robot_id: input.robot_id,
+                    }),
+            );
             if let (Some(route), Some(&progress), Some(release)) = (
                 self.routes.get(&input.robot_id),
                 progress.get(&input.robot_id),
@@ -694,33 +709,83 @@ impl FleetCore {
             if range.is_none() && at.is_none() {
                 holds.take_links_under(&spot, robot, world);
             }
-            // A robot driving a release of its live work or of the fleet's own
-            // move on a route the fleet does not hold, as a restored drive the
-            // ledger kept no route of, drives on to the end of that release
-            // before it stands. Which nodes those are only the robot
-            // knows; it says how many, so all it could reach within as many are
-            // held for it.
-            if self.drives_unheld_release(input)
-                && let (Some(next), Some(until)) = (input.route_next, input.released_until())
-                && until >= next
-            {
-                let reach = world.on_link_m();
-                let (starts, depth): (Vec<String>, usize) = match at {
-                    Some(node) => (vec![node.to_owned()], until - next + 1),
-                    None => (
-                        world
-                            .links_of(&spot)
-                            .iter()
-                            .filter(|by| by.enabled && by.gap <= reach)
-                            .flat_map(|by| [by.link.0.clone(), by.link.1.clone()])
-                            .collect(),
-                        until - next,
-                    ),
-                };
-                holds.take_reach(&starts, depth, robot, world);
-            }
+            holds.take_reach(&self.unheld_reach(input, world), robot, world);
         }
         holds
+    }
+
+    /// The links `input`'s robot may yet drive on a release of a route the
+    /// fleet does not hold (see [`Self::drives_unheld_release`]); none for
+    /// any other robot, and none once it stands at the end of that release.
+    ///
+    /// Such a robot drives on to the end of its release before it stands.
+    /// Which links those are only the robot knows; it says how many nodes it
+    /// holds, so every link it could reach within as many, and the link it is
+    /// on, are taken as its way. Node holds, zones, lanes and the drive shadow
+    /// all read this one reach, so that none of it is given to another robot
+    /// by any of them. See ADR-051 Amendment 6.
+    pub(super) fn unheld_reach(&self, input: &RobotInput, world: &WorldContext) -> Vec<LinkKey> {
+        if !self.drives_unheld_release(input) {
+            return Vec::new();
+        }
+        let (Some(next), Some(until)) = (input.route_next, input.released_until()) else {
+            return Vec::new();
+        };
+        if until < next {
+            return Vec::new();
+        }
+        let spot = self.spot_of(input, world);
+        if let Some(node) = spot.node.as_deref() {
+            return world.reach(Vec::new(), &[node.to_owned()], until - next + 1);
+        }
+        let under = links_under(world, &spot);
+        let mut ends: Vec<String> = Vec::new();
+        for end in under.iter().flat_map(|(from, to)| [from, to]) {
+            if !ends.contains(end) {
+                ends.push(end.clone());
+            }
+        }
+        world.reach(under, &ends, until - next)
+    }
+
+    /// The links `input`'s robot may yet drive that the fleet reads from no
+    /// route it holds for it; none for a robot on a route. Zones and the
+    /// drive shadow read them as the robot's, as node holds and lanes are
+    /// taken for each case, so that no judgement gives another robot what
+    /// this one may still drive:
+    ///
+    /// - on a release of a route the fleet does not hold, all it could reach
+    ///   (see [`Self::unheld_reach`]);
+    /// - not heard from when its task ended, the rest of the way it was let
+    ///   drive (see [`UnheardWay`]);
+    /// - still moving on a link, as one whose task was taken back mid-link
+    ///   and that drives on to stop, that link. Once it stands it holds only
+    ///   where it is: a robot left standing on a link for long would
+    ///   otherwise close every zone the link enters.
+    pub(super) fn may_reach(&self, input: &RobotInput, world: &WorldContext) -> Vec<LinkKey> {
+        let robot = input.robot_id;
+        if self.routes.contains_key(&robot) {
+            return Vec::new();
+        }
+        let mut links = self.unheld_reach(input, world);
+        if let Some(way) = self.unheard_ways.get(&robot) {
+            let from = said_next_for(input, way.task)
+                .map_or(0, |next| next.saturating_sub(1))
+                .min(way.until);
+            let kept = way.route.get(from..=way.until).unwrap_or_default();
+            links.extend(kept.windows(2).map(|hop| (hop[0].clone(), hop[1].clone())));
+        }
+        if !stands_still(input) {
+            let spot = self.spot_of(input, world);
+            if spot.node.is_none() {
+                for link in links_under(world, &spot) {
+                    if !links.contains(&link) {
+                        links.push(link);
+                    }
+                }
+            }
+        }
+        links
     }
 
     /// Whether `robot` stands charging at `node`, the contact node of the
@@ -1013,18 +1078,19 @@ impl FleetCore {
     /// says it holds, which it echoes with the release it took. An index past
     /// the route's last node, read off a longer route than the one taken back,
     /// is taken as the whole route: the fleet may hold more of its nodes for
-    /// the robot than it drives, never less. The release carries no route name
-    /// here: the fleet holds no dispatch to name it from. See ADR-113.
+    /// the robot than it drives, never less. The release names the route as its
+    /// head does: the one the ledger kept, or the one the robot gave when
+    /// asked. See ADR-113.
     fn recover_releases(&mut self, inputs: &[RobotInput]) {
         for input in inputs {
             if self.releases.contains_key(&input.robot_id) || !drives_by_release(input) {
                 continue;
             }
-            let Some(task) = self
+            let Some((task, route_hash)) = self
                 .route_heads
                 .get(&input.robot_id)
-                .filter(|head| head.heard)
-                .map(|head| head.task)
+                .filter(|head| head.is_the_robots(input))
+                .map(|head| (head.task, head.hash.clone()))
             else {
                 continue;
             };
@@ -1060,7 +1126,7 @@ impl FleetCore {
                     floor: 0,
                     doors,
                     short_since: None,
-                    route_hash: String::new(),
+                    route_hash,
                 },
             );
         }
@@ -1214,7 +1280,7 @@ impl FleetCore {
     /// its own word (see [`said_next_for`]); `None` for a robot with no route.
     pub(super) fn said_next(&self, input: &RobotInput) -> Option<usize> {
         let head = self.route_heads.get(&input.robot_id)?;
-        said_next_for(input, head.task).filter(|_| head.heard)
+        said_next_for(input, head.task).filter(|_| head.is_the_robots(input))
     }
 
     /// Whether `input`'s robot drives a release of its live work or of the
@@ -1228,16 +1294,18 @@ impl FleetCore {
             && input.reported_executing.is_some_and(|task| {
                 self.task_robot.get(&task) == Some(&robot) || self.is_own_task(robot, task)
             })
-            && drives_by_release(input)
+            && (drives_by_release(input) || awaits_boot_announce(input))
             && input.release.is_some()
     }
 
     /// Whether `input`'s robot drives restored work on a release with no route
     /// held, and is to be held where it is until it may turn there: not while
     /// it turns on a node, as paused partway through the turn it would face no
-    /// way to set off on. See ADR-051 Amendment 6.
+    /// way to set off on. A robot still asked for the route it holds is not
+    /// held: its answer gives the route. See ADR-051 Amendment 6.
     pub(super) fn held_for_restore(&self, input: &RobotInput) -> bool {
         self.drives_unheld_release(input)
+            && !self.awaits_route_word(input)
             && input
                 .reported_executing
                 .is_some_and(|task| self.task_robot.get(&task) == Some(&input.robot_id))
@@ -1280,7 +1348,8 @@ impl FleetCore {
     }
 
     /// Store `route` as the one `robot_id` drives for `task`, given to it where
-    /// it stands at `from`.
+    /// it stands at `from`: sent on the task's present try, naming no layout
+    /// and starting at its first node.
     pub(super) fn take_route(
         &mut self,
         robot_id: Uuid,
@@ -1288,6 +1357,29 @@ impl FleetCore {
         route: Vec<String>,
         from: (f64, f64),
     ) {
+        let attempt = self.attempt_of(task);
+        self.take_sent_route(robot_id, task, route, from, attempt, RouteSent::default());
+    }
+
+    /// The try the fleet holds `task` on: a mission task's own, 0 for a move of
+    /// the fleet's own, which goes out as `TaskSpec`'s first.
+    pub(super) fn attempt_of(&self, task: Uuid) -> u32 {
+        self.find_task(task).map_or(0, Task::attempt)
+    }
+
+    /// Store `route` as the one `robot_id` drives for `task`, given to it where
+    /// it stands at `from`, sent on try `attempt` with `sent`: the route's head
+    /// keeps the name those give it.
+    pub(super) fn take_sent_route(
+        &mut self,
+        robot_id: Uuid,
+        task: Uuid,
+        route: Vec<String>,
+        from: (f64, f64),
+        attempt: u32,
+        sent: RouteSent,
+    ) {
+        let hash = sent.hash(&route);
         self.unheard_ways.remove(&robot_id);
         match self.world.as_ref() {
             Some(world) => self.route_known.insert(robot_id, world.knows(&route)),
@@ -1301,6 +1393,9 @@ impl FleetCore {
                 from: [from.0, from.1],
                 past_first: false,
                 heard: true,
+                attempt,
+                sent,
+                hash,
             },
         );
     }
@@ -1318,7 +1413,7 @@ impl FleetCore {
         let Some(head) = self.route_heads.get_mut(&input.robot_id) else {
             return Some(RouteProgress::Unsaid { approaching: false });
         };
-        if let Some(next) = said_next_for(input, head.task).filter(|_| head.heard) {
+        if let Some(next) = said_next_for(input, head.task).filter(|_| head.is_the_robots(input)) {
             return Some(RouteProgress::Next(next));
         }
         if !head.past_first {
@@ -1397,6 +1492,18 @@ impl FleetCore {
     }
 }
 
+/// The enabled links a robot at `spot`, off every node, is on: those within
+/// [`WorldContext::on_link_m`] of it.
+fn links_under(world: &WorldContext, spot: &Spot) -> Vec<LinkKey> {
+    let on_link = world.on_link_m();
+    world
+        .links_of(spot)
+        .iter()
+        .filter(|by| by.enabled && by.gap <= on_link)
+        .map(|by| by.link.clone())
+        .collect()
+}
+
 /// The index of the node `input`'s robot says it drives to next, in the route
 /// of `task`. Its word counts only while it reports `task`: a robot still
 /// reporting another task gives an index into that task's route, and read
@@ -1422,6 +1529,13 @@ pub(super) fn drives_by_release(input: &RobotInput) -> bool {
         .announce
         .as_ref()
         .is_some_and(RobotAnnounce::speaks_contract)
+}
+
+/// Whether `input`'s robot carries a boot id and has not announced that boot:
+/// what it speaks is not known yet, so nothing of what it restored is judged
+/// until the announcement comes. See ADR-051 Amendment 6.
+pub(super) fn awaits_boot_announce(input: &RobotInput) -> bool {
+    input.handover.awaits_announce()
 }
 
 impl WaitKind {

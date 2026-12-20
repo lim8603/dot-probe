@@ -207,7 +207,8 @@ pub fn judge(
     tolerance: ClockTolerance,
 ) -> Readiness {
     let mut readiness = Readiness::default();
-    if let Some(announce) = &handover.announce {
+    let awaiting = handover.awaits_announce();
+    if let Some(announce) = handover.announce.as_ref().filter(|_| !awaiting) {
         if !announce.speaks_contract() {
             readiness
                 .unready
@@ -222,7 +223,7 @@ pub fn judge(
         readiness
             .unjudged
             .extend([Input::Contract, Input::Capabilities]);
-        readiness.unannounced = handover.report.boot_id.is_some();
+        readiness.unannounced = awaiting;
     }
     let report = &handover.report;
     if let (Some(fleet), Some(slot)) = (layout, &report.layout_active) {

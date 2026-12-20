@@ -20,7 +20,7 @@ use probe_fleet_interface::types::{Capabilities, capability};
 use probe_fleet_interface_conduit::{ConduitHub, MqttConduitRobot, pb};
 use probe_fleet_server::persist::FleetPersistSnapshot;
 use probe_fleet_server::runtime::DEFAULT_POLL_DT_MS;
-use probe_fleet_server::{FleetRuntime, RobotSession};
+use probe_fleet_server::{FleetRuntime, RobotSession, TaskId};
 use uuid::Uuid;
 
 use common::conduit::{line_runtime, snapshot, start_broker, to_b};
@@ -258,6 +258,85 @@ async fn a_conduit_robot_saying_its_release_back_is_not_sent_it_again_through_a_
         0,
         "the third robot was let drive on into a zone the restored robot holds"
     );
+
+    after.shutdown().await;
+}
+
+/// A fleet that restarts with no route kept for a drive asks the conduit
+/// robot, which says what route it holds, for that route and takes it back:
+/// the robot is neither paused nor called off, and once the route is back
+/// nothing more is asked or sent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_restarted_fleet_with_no_route_kept_asks_the_conduit_robot_and_takes_its_route_back() {
+    let (port, hub) = start_broker();
+    let mut before = line_runtime();
+    let robot = Uuid::new_v4();
+    let mut counter = None;
+    attach(&mut before, &hub, port, robot, |r| {
+        counter = Some(r.interrupt_counter());
+        r
+    })
+    .await;
+    let counter = counter.unwrap();
+    let (mission, task) = to_b();
+    before.submit_mission(mission).unwrap();
+    let started = drive_until(&mut before, 50, |rt| {
+        snapshot(rt, robot).current_task == Some(task) && *counter.borrow() >= 1
+    })
+    .await;
+    assert!(started, "the robot never took its task and its release");
+    drive_until(&mut before, 20, |_| false).await;
+    let route = before.route_of(robot).expect("a route").to_vec();
+    let said = snapshot(&before, robot)
+        .held_route
+        .and_then(|said| said.route)
+        .expect("the robot says what route it holds");
+    assert_eq!(
+        said.hash,
+        probe_fleet_interface::route_hash(
+            said.layout.as_ref(),
+            said.starts_on_link,
+            said.rejoin,
+            &route
+        ),
+        "the name the robot gives is the name of the route the fleet sent"
+    );
+    assert_eq!(*counter.borrow(), 1, "a release naming the route is taken");
+
+    // The fleet goes down; what it reads back kept no route for the drive.
+    let mut missions = before.missions().to_vec();
+    for mission in &mut missions {
+        if let Some(kept) = mission.dag_mut().task_mut(TaskId::from_uuid(task)) {
+            kept.record_route(Vec::new());
+        }
+    }
+    before.shutdown().await;
+    let mut after = line_runtime();
+    after.restore(FleetPersistSnapshot {
+        missions,
+        ..FleetPersistSnapshot::default()
+    });
+    let mut caps = Capabilities::new();
+    caps.add(capability::NAVIGATION);
+    let adapter = hub.adapter(robot, caps).unwrap();
+    after.register_robot(RobotSession::new(Box::new(adapter)));
+
+    let taken = drive_until(&mut after, 50, |rt| rt.route_of(robot).is_some()).await;
+    assert!(taken, "the route was never taken back");
+    assert_eq!(after.route_of(robot), Some(route.as_slice()));
+    assert!(*counter.borrow() >= 2, "the robot was not asked");
+    drive_until(&mut after, 15, |_| false).await;
+    let settled = *counter.borrow();
+    drive_until(&mut after, 40, |_| false).await;
+    assert_eq!(
+        *counter.borrow(),
+        settled,
+        "the robot went on being asked, or sent a release it does not take"
+    );
+    let state = snapshot(&after, robot);
+    assert_eq!(state.current_task, Some(task), "the task was called off");
+    assert!(!state.paused, "the robot was held");
+    assert_eq!(after.active_alarms().count(), 0);
 
     after.shutdown().await;
 }

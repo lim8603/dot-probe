@@ -6,9 +6,10 @@ use super::{
     BREAKER_TRIPPED_CODE, BTreeMap, CAPABILITY_MISSING_CODE, CLOCK_OFF_CODE, COMMS_LOST_CODE,
     CONTRACT_UNSUPPORTED_CODE, COUNTERS_UNTAKEN_CODE, ClockLevel, ESTOP_LATCH_NOT_SAVED_CODE,
     ESTOP_LATCH_UNREAD_CODE, FleetCore, HashMap, HashSet, HistorySink, LEDGER_STALLED_CODE,
-    MISMATCH_CODE, PAYLOAD_MISMATCH_CODE, PayloadJudgement, ProbeEvent, Readiness, ReportedAlarm,
-    RobotInput, SYSTEM_RESET_CODE, SYSTEM_RESET_REFUSED_CODE, UTC_OFFSET_MISMATCH_CODE, Unready,
-    Uuid, WireAlarmCategory, WireAlarmGrade, WireAlarmRecovery, alarm_params, order_alarm,
+    MISMATCH_CODE, PAYLOAD_MISMATCH_CODE, PayloadJudgement, ProbeEvent, ROBOT_NOT_ANNOUNCED_CODE,
+    Readiness, ReportedAlarm, RobotInput, SYSTEM_RESET_CODE, SYSTEM_RESET_REFUSED_CODE,
+    UTC_OFFSET_MISMATCH_CODE, Unready, Uuid, WireAlarmCategory, WireAlarmGrade, WireAlarmRecovery,
+    alarm_params, order_alarm,
 };
 
 /// How many system resets, refused and taken, the fleet remembers having noted,
@@ -462,7 +463,7 @@ impl FleetCore {
         self.unannounced_since.retain(|robot, _| {
             inputs
                 .iter()
-                .any(|i| i.robot_id == *robot && i.handover.announce.is_none())
+                .any(|i| i.robot_id == *robot && i.handover.awaits_announce())
         });
         let bound = self.bound_missions();
         self.readiness = inputs
@@ -656,6 +657,21 @@ impl FleetCore {
                 )]))
             });
             self.stand_alarm(CAPABILITY_MISSING_CODE, &source, alarm);
+
+            let alarm =
+                (readiness.unannounced && !self.announcing_soon(input.robot_id)).then(|| {
+                    Alarm::new(
+                        ROBOT_NOT_ANNOUNCED_CODE,
+                        AlarmGrade::Warning,
+                        "the robot has booted and has not announced itself in time, so the fleet \
+                     cannot tell what it speaks or has fitted — work that needs a fitted \
+                     capability waits, and what it restored is not judged. Check its agent \
+                     and its connection to the fleet",
+                        &source,
+                        now,
+                    )
+                });
+            self.stand_alarm(ROBOT_NOT_ANNOUNCED_CODE, &source, alarm);
 
             let expected = readiness.unready.iter().find_map(|u| match u {
                 Unready::Payload { expected } => Some(*expected),

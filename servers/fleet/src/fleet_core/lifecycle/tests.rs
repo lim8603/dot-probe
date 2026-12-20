@@ -19,10 +19,10 @@ use super::super::{
     DEFAULT_TICK_DT_MS, FleetCore, FleetPersistSnapshot, GiveWay, HashMap, HostOrder,
     HostOrderState, Interrupt, LOST, MissionState, NodeWait, ORDER_BEHIND_IDLE_CODE, OrderIntent,
     OrderSource, OrderState, Overrides, PAYLOAD_MISMATCH_CODE, ParkMove, Phase, ProbeEvent,
-    ProcessOutcome, ProtocolExecutor, ROBOT_PIO_MISSING_CODE, ROUTE_UNAVAILABLE_CODE,
-    ReclaimAction, ReclaimOutcome, ReclaimVerdict, RejectionReason, RobotInput, RouteGraph,
-    RouteProgress, TaskBinding, TickTimes, TrafficTurn, UnstartedOnStop, Uuid, WaitKind,
-    WorldContext, WorldParts, node_constraint, order_alarm, stands_in,
+    ProcessOutcome, ProtocolExecutor, ROBOT_NOT_ANNOUNCED_CODE, ROBOT_PIO_MISSING_CODE,
+    ROUTE_UNAVAILABLE_CODE, ReclaimAction, ReclaimOutcome, ReclaimVerdict, RejectionReason,
+    RobotInput, RouteGraph, RouteProgress, TaskBinding, TickTimes, TrafficTurn, UnstartedOnStop,
+    Uuid, WaitKind, WorldContext, WorldParts, node_constraint, order_alarm, stands_in,
 };
 use super::super::{
     CHARGE_HELD_LADEN_CODE, DRIVE_STALLED_CODE, STRANDED_ON_LINK_CODE, SW_UPDATE_FAILED_CODE,
@@ -865,6 +865,163 @@ fn a_bound_robot_that_did_not_announce_the_ports_pio_module_is_not_sent_the_pick
     assert_eq!(fitted.dispatches.len(), 1);
     core.finish_tick();
     assert!(!alarm_up(&core));
+}
+
+/// A pick no robot has been given yet, whose only candidate robot booted and
+/// has not announced the port's PIO module, stands the PIO alarm once the
+/// announcement is overdue, as a pick already bound to that robot does.
+#[test]
+fn an_unassigned_pick_stands_the_pio_alarm_on_a_robot_that_does_not_announce() {
+    use probe_host_interface::HostStepKind::Pick;
+    let mut core = core_at_port(equipment_port(ProtocolExecutor::Robot), vec![pinned("p-1")]);
+    steps_order(&mut core, "MES-UNBOUND-RF", vec![(Pick, "P-RACK")]);
+    let robot = Uuid::new_v4();
+    let alarm_up = |core: &FleetCore| {
+        core.active_alarms()
+            .any(|a| a.code.as_str() == ROBOT_PIO_MISSING_CODE)
+    };
+    let booted = || on_boot(rf_loader(robot, 0.0), "b1", Some("b1"));
+
+    let early = core.begin_tick(&[booted()]);
+    core.finish_tick();
+    assert!(early.dispatches.is_empty(), "{early:?}");
+    assert!(!alarm_up(&core), "no alarm before the announcement is due");
+
+    core.clock.advance(ANNOUNCE_GRACE_MS).unwrap();
+    let late = core.begin_tick(&[booted()]);
+    core.finish_tick();
+    assert!(late.dispatches.is_empty(), "{late:?}");
+    assert!(alarm_up(&core), "named once it has not announced in time");
+
+    let said = handed_over(
+        rf_loader(robot, 0.0),
+        CONTRACT_VERSION,
+        &[capability::LOAD_HANDLING, capability::PIO_RF],
+    );
+    let next = core.begin_tick(&[said]);
+    core.finish_tick();
+    assert_eq!(next.dispatches.len(), 1, "{next:?}");
+    assert!(!alarm_up(&core), "gone once the robot is given the work");
+}
+
+/// A robot that has not announced stands no PIO alarm for an unassigned pick
+/// another robot that announced the module takes.
+#[test]
+fn an_unassigned_pick_goes_to_a_robot_that_announced_the_module_with_no_alarm() {
+    use probe_host_interface::HostStepKind::Pick;
+    let mut core = core_at_port(equipment_port(ProtocolExecutor::Robot), vec![pinned("p-1")]);
+    steps_order(&mut core, "MES-UNBOUND-OTHER", vec![(Pick, "P-RACK")]);
+    let [silent, other] = [(); 2].map(|()| Uuid::new_v4());
+    let inputs = || {
+        [
+            on_boot(rf_loader(silent, 0.0), "b1", Some("b1")),
+            handed_over(
+                rf_loader(other, 0.0),
+                CONTRACT_VERSION,
+                &[capability::LOAD_HANDLING, capability::PIO_RF],
+            ),
+        ]
+    };
+    core.begin_tick(&inputs());
+    core.finish_tick();
+    core.clock.advance(ANNOUNCE_GRACE_MS).unwrap();
+    let tick = core.begin_tick(&inputs());
+    core.finish_tick();
+    assert!(
+        !core
+            .active_alarms()
+            .any(|a| a.code.as_str() == ROBOT_PIO_MISSING_CODE)
+    );
+    let sent: Vec<Uuid> = tick.dispatches.iter().map(|d| d.robot_id).collect();
+    assert!(!sent.contains(&silent), "{sent:?}");
+    assert_eq!(sent, [other]);
+}
+
+/// An unassigned pick another robot could take, if only it were free, is not
+/// held for a robot that has not announced: the work waits for that robot and
+/// stands no PIO alarm. The alarm of a pick held for the silent robot alone
+/// goes down once such a robot comes.
+#[test]
+fn the_pio_alarm_of_an_unassigned_pick_goes_down_when_another_robot_could_take_it() {
+    use probe_host_interface::HostStepKind::Pick;
+    let mut core = core_at_port(equipment_port(ProtocolExecutor::Robot), vec![pinned("p-1")]);
+    steps_order(&mut core, "MES-UNBOUND-BUSY", vec![(Pick, "P-RACK")]);
+    let [silent, other] = [(); 2].map(|()| Uuid::new_v4());
+    let alarm_up = |core: &FleetCore| {
+        core.active_alarms()
+            .any(|a| a.code.as_str() == ROBOT_PIO_MISSING_CODE)
+    };
+    let booted = || on_boot(rf_loader(silent, 0.0), "b1", Some("b1"));
+    let busy = || {
+        let mut robot = handed_over(
+            rf_loader(other, 20.0),
+            CONTRACT_VERSION,
+            &[capability::LOAD_HANDLING, capability::PIO_RF],
+        );
+        robot.available = false;
+        robot
+    };
+    core.begin_tick(&[booted()]);
+    core.finish_tick();
+    core.clock.advance(ANNOUNCE_GRACE_MS).unwrap();
+    core.begin_tick(&[booted()]);
+    core.finish_tick();
+    assert!(alarm_up(&core), "held for the silent robot alone");
+
+    let tick = core.begin_tick(&[booted(), busy()]);
+    core.finish_tick();
+    assert!(tick.dispatches.is_empty(), "{tick:?}");
+    assert!(!alarm_up(&core), "another robot could take it");
+}
+
+/// A robot that names its boot and has not announced it within the grace
+/// stands the not-announced alarm, which goes down once it announces.
+#[test]
+fn a_robot_that_does_not_announce_its_boot_in_time_stands_an_alarm() {
+    let robot = Uuid::new_v4();
+    let booted = || on_boot(input(robot, 0.0, 0.0, true), "b1", Some("b1"));
+    let mut core = core_with_world();
+    core.begin_tick(&[booted()]);
+    core.finish_tick();
+    assert!(standing(&core, ROBOT_NOT_ANNOUNCED_CODE, robot).is_none());
+
+    core.clock.advance(ANNOUNCE_GRACE_MS).unwrap();
+    core.begin_tick(&[booted()]);
+    core.finish_tick();
+    assert!(standing(&core, ROBOT_NOT_ANNOUNCED_CODE, robot).is_some());
+
+    core.begin_tick(&[handed_over(
+        input(robot, 0.0, 0.0, true),
+        CONTRACT_VERSION,
+        &[],
+    )]);
+    core.finish_tick();
+    assert!(standing(&core, ROBOT_NOT_ANNOUNCED_CODE, robot).is_none());
+}
+
+/// A robot that rebooted and still holds the announcement of its last boot
+/// has not announced this one: the alarm stands for it as well, and the fitted
+/// capabilities of the old announcement are not counted on meanwhile.
+#[test]
+fn a_robot_that_rebooted_and_announced_only_its_old_boot_stands_the_alarm() {
+    let robot = Uuid::new_v4();
+    let rebooted = || {
+        let mut robot = handed_over(
+            rf_loader(robot, 0.0),
+            CONTRACT_VERSION,
+            &[capability::LOAD_HANDLING, capability::PIO_RF],
+        );
+        robot.handover.report.boot_id = Some("b2".into());
+        robot
+    };
+    let mut core = core_with_world();
+    core.begin_tick(&[rebooted()]);
+    core.finish_tick();
+    assert!(standing(&core, ROBOT_NOT_ANNOUNCED_CODE, robot).is_none());
+    core.clock.advance(ANNOUNCE_GRACE_MS).unwrap();
+    core.begin_tick(&[rebooted()]);
+    core.finish_tick();
+    assert!(standing(&core, ROBOT_NOT_ANNOUNCED_CODE, robot).is_some());
 }
 
 /// A drive every route of which runs through an idle robot with no wait
