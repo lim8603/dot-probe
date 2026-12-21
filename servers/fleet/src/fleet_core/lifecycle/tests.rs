@@ -974,6 +974,42 @@ fn the_pio_alarm_of_an_unassigned_pick_goes_down_when_another_robot_could_take_i
     assert!(!alarm_up(&core), "another robot could take it");
 }
 
+/// A robot the site has switched off is no robot the work could go to: it does
+/// not take the PIO alarm of an unassigned pick down, whatever it has fitted.
+#[test]
+fn the_pio_alarm_of_an_unassigned_pick_stands_while_the_only_other_robot_is_out_of_service() {
+    use probe_host_interface::HostStepKind::Pick;
+    let mut core = core_at_port(equipment_port(ProtocolExecutor::Robot), vec![pinned("p-1")]);
+    steps_order(&mut core, "MES-UNBOUND-OFF", vec![(Pick, "P-RACK")]);
+    core.set_overrides(Overrides::from_wire([("robot", "AMR-OFF", false)]));
+    let [silent, off] = [(); 2].map(|()| Uuid::new_v4());
+    let alarm_up = |core: &FleetCore| {
+        core.active_alarms()
+            .any(|a| a.code.as_str() == ROBOT_PIO_MISSING_CODE)
+    };
+    let booted = || on_boot(rf_loader(silent, 0.0), "b1", Some("b1"));
+    let switched_off = || {
+        let mut robot = handed_over(
+            rf_loader(off, 20.0),
+            CONTRACT_VERSION,
+            &[capability::LOAD_HANDLING, capability::PIO_RF],
+        );
+        robot.serial_number = Some("AMR-OFF".to_owned());
+        robot
+    };
+    core.begin_tick(&[booted()]);
+    core.finish_tick();
+    core.clock.advance(ANNOUNCE_GRACE_MS).unwrap();
+    core.begin_tick(&[booted()]);
+    core.finish_tick();
+    assert!(alarm_up(&core), "held for the silent robot alone");
+
+    let tick = core.begin_tick(&[booted(), switched_off()]);
+    core.finish_tick();
+    assert!(tick.dispatches.is_empty(), "{tick:?}");
+    assert!(alarm_up(&core), "the other robot is out of service");
+}
+
 /// A robot that names its boot and has not announced it within the grace
 /// stands the not-announced alarm, which goes down once it announces.
 #[test]
