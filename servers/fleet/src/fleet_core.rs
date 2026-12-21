@@ -834,9 +834,10 @@ pub const ROBOT_NOT_ANNOUNCED_CODE: &str = "robot_not_announced";
 /// `none_while_executing` (it says it holds no route), for work of a mission,
 /// which is called off to go out again. On a move of the fleet's own it says
 /// what becomes of the move: `own_move_resent` (the fleet sends it again once
-/// the robot stands) or `own_move_left` (it does not: a person cancels the
-/// move or sees to the robot). It clears once the robot holds the route the
-/// fleet does, or is off the task. See ADR-113.
+/// the robot stands) or `own_move_left` (it does not: a person sees to the
+/// robot). Its `cause` says how in either case:
+/// `no_answer`, `mismatch` or `none`. It clears once the robot holds the route
+/// the fleet does, or is off the task. See ADR-113.
 pub const ROUTE_UNCONFIRMED_CODE: &str = "robot_route_unconfirmed";
 
 /// A robot drove through a door and could not get it closed behind it. Raised

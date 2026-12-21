@@ -92,6 +92,61 @@ fn sent_of(held: &HeldRoute) -> RouteSent {
     }
 }
 
+/// The alarm for a route of `task` the fleet could not confirm on `source`'s
+/// robot. `how` says whether the task is a move of the fleet's own, and then
+/// whether the fleet sends it again; whether the robot was asked; and whether
+/// an answer of its did not fit.
+fn route_unconfirmed_alarm(
+    source: &str,
+    now: u64,
+    task: Uuid,
+    (own_move, asked, unfit): (Option<bool>, bool, bool),
+) -> Alarm {
+    let cause = match (asked, unfit) {
+        (false, _) => "none",
+        (true, true) => "mismatch",
+        (true, false) => "no_answer",
+    };
+    let variant = match (own_move, asked, unfit) {
+        (Some(true), ..) => "own_move_resent",
+        (Some(false), ..) => "own_move_left",
+        (None, false, _) => "none_while_executing",
+        (None, true, true) => "mismatch",
+        (None, true, false) => "no_answer",
+    };
+    let words = match own_move {
+        None => {
+            "the fleet could not confirm the route the robot holds for its task — a \
+             drive whose route the fleet does not hold is held where it is, then \
+             called off to go out again; check the robot's agent and that the robot \
+             and the fleet hold the same layout"
+        }
+        Some(true) => {
+            "the fleet could not confirm the route the robot holds for a move of the \
+             fleet's own — the move is sent again once the robot stands at the end of \
+             what it was let drive; check the robot's agent and that the robot and \
+             the fleet hold the same layout"
+        }
+        Some(false) => {
+            "the fleet could not confirm the route the robot holds for a move of the \
+             fleet's own — the fleet does not send this move again; check the robot \
+             and its agent on site"
+        }
+    };
+    Alarm::new(
+        ROUTE_UNCONFIRMED_CODE,
+        AlarmGrade::Warning,
+        words,
+        source,
+        now,
+    )
+    .with_params(alarm_params([
+        ("variant", variant.to_owned()),
+        ("cause", cause.to_owned()),
+        ("task", task.to_string()),
+    ]))
+}
+
 impl FleetCore {
     /// Whether the route the fleet holds for `robot`'s `task` is the one
     /// `said` names. Where the fleet holds none, a route with no nodes is
@@ -305,7 +360,8 @@ impl FleetCore {
     /// robot is sent. The alarm on a move of the fleet's own says instead
     /// whether the fleet sends the move again (see
     /// [`FleetCore::watch_lost_moves`]): one that is not stays with its robot
-    /// until a person cancels it or the robot ends it. A silent robot is left
+    /// until the robot ends it or lets it go, for a person to see to. A silent
+    /// robot is left
     /// as it stands, its alarm with it,
     /// and the time it is silent does not count: its comms alarm says that.
     pub(super) fn ask_routes(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
@@ -380,29 +436,10 @@ impl FleetCore {
             if !asked || now.saturating_sub(ask.since_ms) >= ROUTE_WORD_GRACE_MS {
                 ask.gave_up = true;
             }
-            let variant = match (own_move, asked, ask.unfit) {
-                (Some(true), ..) => "own_move_resent",
-                (Some(false), ..) => "own_move_left",
-                (None, false, _) => "none_while_executing",
-                (None, true, true) => "mismatch",
-                (None, true, false) => "no_answer",
-            };
-            let alarm = ask.gave_up.then(|| {
-                Alarm::new(
-                    ROUTE_UNCONFIRMED_CODE,
-                    AlarmGrade::Warning,
-                    "the fleet could not confirm the route the robot holds for its task — a \
-                     drive whose route the fleet does not hold is held where it is, then \
-                     called off to go out again; check the robot's agent and that the robot \
-                     and the fleet hold the same layout",
-                    &source,
-                    now,
-                )
-                .with_params(alarm_params([
-                    ("variant", variant.to_owned()),
-                    ("task", task.to_string()),
-                ]))
-            });
+            let how = (own_move, asked, ask.unfit);
+            let alarm = ask
+                .gave_up
+                .then(|| route_unconfirmed_alarm(&source, now, task, how));
             self.stand_alarm(ROUTE_UNCONFIRMED_CODE, &source, alarm);
         }
         questions

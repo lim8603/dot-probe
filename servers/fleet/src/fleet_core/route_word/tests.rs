@@ -60,6 +60,12 @@ fn variant(core: &FleetCore, robot: Uuid) -> Option<String> {
         .map(|a| a.params.get("variant").cloned().unwrap_or_default())
 }
 
+fn cause(core: &FleetCore, robot: Uuid) -> Option<String> {
+    core.active_alarms()
+        .find(|a| a.code.as_str() == UNCONFIRMED && a.source == robot.to_string())
+        .and_then(|a| a.params.get("cause").cloned())
+}
+
 /// A robot driving `task` on from x = 5 by a release up to node 1, on a fleet
 /// restarted with no route recorded for the drive. It holds the route A → M
 /// it was sent and says so.
@@ -967,7 +973,8 @@ fn tick_twice(core: &mut FleetCore, frame: &RobotInput) {
 /// The alarm on a move of the fleet's own says whether the fleet sends the
 /// move again, since what the operator is to do differs: a robot heard in
 /// full that drives by releases has its move sent again once it stands; any
-/// other is left on the move, for a person to cancel it or see to the robot.
+/// other is left on the move, for a person to see to the robot. Either way
+/// the alarm keeps why the route could not be confirmed.
 #[test]
 fn the_alarm_on_a_move_of_the_fleets_own_says_whether_it_is_sent_again() {
     let robot = Uuid::new_v4();
@@ -977,6 +984,7 @@ fn the_alarm_on_a_move_of_the_fleets_own_says_whether_it_is_sent_again() {
         "own_move_left",
         "not heard in full: the move is not sent again"
     );
+    assert_eq!(cause(&core, robot).as_deref(), Some("no_answer"));
 
     let (mut core, wait, mut heard_in_full, _) = lost_acceptance(robot);
     heard_in_full
@@ -1011,6 +1019,7 @@ fn a_move_of_the_fleets_own_with_no_route_held_is_said_not_to_be_sent_again() {
     let d = core.begin_tick(std::slice::from_ref(&holds_none));
     core.finish_tick();
     assert_eq!(variant(&core, robot).as_deref(), Some("own_move_left"));
+    assert_eq!(cause(&core, robot).as_deref(), Some("none"));
     assert!(!cancels(&d, robot), "{:?}", d.interrupts);
     assert!(
         !d.dispatches.iter().any(|sent| sent.robot_id == robot),
