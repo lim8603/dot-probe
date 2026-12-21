@@ -185,6 +185,39 @@ impl FleetCore {
         again
     }
 
+    /// Whether a pause `input`'s robot holds is not to be lifted now: a cancel
+    /// the fleet sent for the task it reports is out, or the fleet cannot
+    /// judge yet what it may drive, its route asked for or the solution's
+    /// handover not in. Let go, it would drive on a release of the course
+    /// being called off, or of a route the fleet does not hold. The answer to
+    /// the cancel, or the route taken back, lets it go.
+    pub(super) fn pause_stands(&self, input: &RobotInput) -> bool {
+        [input.reported_executing, input.reported_task]
+            .into_iter()
+            .flatten()
+            .any(|task| self.cancel_out(task))
+            || self.awaits_route_word(input)
+            || self.route_word_waits_for_handover(input)
+    }
+
+    /// Drops from `interrupts` each Resume to a robot whose pause stands (see
+    /// [`Self::pause_stands`]). Every Resume of a tick passes here, so that no
+    /// one judgement of traffic lets such a robot go. One dropped is not
+    /// owed: a robot still holding a pause once its pause no longer stands is
+    /// resumed by [`Self::reassert_holds`].
+    pub(super) fn keep_standing_pauses(
+        &self,
+        inputs: &[RobotInput],
+        interrupts: &mut Vec<InterruptIntent>,
+    ) {
+        interrupts.retain(|intent| {
+            intent.interrupt != Interrupt::Resume
+                || !inputs
+                    .iter()
+                    .any(|input| input.robot_id == intent.robot_id && self.pause_stands(input))
+        });
+    }
+
     /// Forgets what traffic held each robot for last tick, zones and nodes
     /// alike: each tick keeps only its own.
     fn clear_traffic_waits(&mut self) {

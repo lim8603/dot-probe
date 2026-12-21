@@ -178,6 +178,12 @@ impl FleetCore {
     /// route and does not fit is noted, for the alarm to say so; any other is
     /// dropped. The release is taken back from the frame by the tick's
     /// traffic step, as for any route with none. See ADR-113.
+    ///
+    /// No answer is read while a cancel of the task is out: the drive is
+    /// already called off, and a route taken now would be driven by traffic,
+    /// which grows its release, though the robot's answer to the cancel ends
+    /// it. A cancel that never reached the robot is forgotten, and the asking
+    /// goes on, so the next answer is then taken.
     pub(super) fn take_route_answers(&mut self, inputs: &[RobotInput]) {
         let now = self.clock.sim_time_ms();
         for input in inputs {
@@ -188,6 +194,10 @@ impl FleetCore {
             let RouteWord::Other(task) = self.route_word(input) else {
                 continue;
             };
+            if self.cancel_out(task) {
+                tracing::debug!(%robot, %task, "a route answer for a drive already called off is dropped");
+                continue;
+            }
             let Some(held) = input.held_route.as_ref().and_then(|s| s.route.as_ref()) else {
                 continue;
             };
