@@ -627,7 +627,8 @@ impl FleetCore {
                 reclaim,
                 // The robot takes the handover whole and lets go of a pause it
                 // does not name, so a pause of the drive shadow is named too,
-                // and so is one it holds that is not to be lifted yet.
+                // and so is one it holds while letting it go would drive a
+                // route the fleet does not hold.
                 paused: self.paused.contains(&input.robot_id)
                     || self.shadow_paused.contains_key(&input.robot_id)
                     || self.held_for_restore(input)

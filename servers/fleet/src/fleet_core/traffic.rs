@@ -131,7 +131,8 @@ impl FleetCore {
     /// robot that drives by releases is only resumed again: traffic stops it
     /// at the end of its release, never by a Pause, and one that still holds
     /// still once let go stands on a Pause of the fleet's own that did not
-    /// lift. See ADR-103.
+    /// lift. A robot whose pause stands (see [`Self::pause_stands`]) is not
+    /// resumed for holding it. See ADR-103.
     fn reassert_holds(
         &mut self,
         inputs: &[RobotInput],
@@ -168,6 +169,10 @@ impl FleetCore {
                 }
                 Some(since) if now_ms.saturating_sub(*since) >= HOLD_RESEND_EVERY_MS => {
                     self.hold_mismatch_since.insert(robot, now_ms);
+                    if !held && self.pause_stands(input) {
+                        tracing::debug!(%robot, "a robot holds a pause the fleet does not, and is not resumed while its pause stands");
+                        continue;
+                    }
                     let interrupt = if held {
                         Interrupt::Pause
                     } else {
@@ -185,26 +190,32 @@ impl FleetCore {
         again
     }
 
-    /// Whether a pause `input`'s robot holds is not to be lifted now: a cancel
-    /// the fleet sent for the task it reports is out, or the fleet cannot
-    /// judge yet what it may drive, its route asked for or the solution's
-    /// handover not in. Let go, it would drive on a release of the course
-    /// being called off, or of a route the fleet does not hold. The answer to
-    /// the cancel, or the route taken back, lets it go.
+    /// Whether a pause `input`'s robot holds is not to be lifted now: let go,
+    /// it would drive a route the fleet does not hold. That is a robot whose
+    /// route is asked for, one that says its route before the solution's
+    /// handover is in, and one with no route held whose task has a cancel
+    /// out, as a restored drive called off. The route taken back, or the
+    /// answer to the cancel, lets it go.
+    ///
+    /// A cancel out on a route the fleet holds does not make a pause stand:
+    /// what traffic grants on that route is still good, and a robot stopped
+    /// partway through a turn ends the cancelled task only once it is let
+    /// finish the turn, so kept paused it would never answer.
     pub(super) fn pause_stands(&self, input: &RobotInput) -> bool {
-        [input.reported_executing, input.reported_task]
-            .into_iter()
-            .flatten()
-            .any(|task| self.cancel_out(task))
-            || self.awaits_route_word(input)
-            || self.route_word_waits_for_handover(input)
+        let called_off = !self.routes.contains_key(&input.robot_id)
+            && [input.reported_executing, input.reported_task]
+                .into_iter()
+                .flatten()
+                .any(|task| self.cancel_out(task));
+        called_off || self.awaits_route_word(input) || self.route_word_waits_for_handover(input)
     }
 
     /// Drops from `interrupts` each Resume to a robot whose pause stands (see
     /// [`Self::pause_stands`]). Every Resume of a tick passes here, so that no
-    /// one judgement of traffic lets such a robot go. One dropped is not
-    /// owed: a robot still holding a pause once its pause no longer stands is
-    /// resumed by [`Self::reassert_holds`].
+    /// one judgement of traffic lets such a robot go, whichever of them the
+    /// Resume came from. One dropped is not owed: a robot still holding a
+    /// pause once its pause no longer stands is resumed by
+    /// [`Self::reassert_holds`].
     pub(super) fn keep_standing_pauses(
         &self,
         inputs: &[RobotInput],
