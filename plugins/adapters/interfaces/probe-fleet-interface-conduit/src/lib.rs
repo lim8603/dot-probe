@@ -245,8 +245,8 @@ pub fn from_pb_state(msg: &pb::RobotState) -> RobotStateUpdated {
     // vehicle, or remotely when the recovery is automatic), as VDA5050
     // `activeEmergencyStop`; any other Emergency or a Critical is a fault of that
     // robot. Below a stop the robot still runs, slowed or paused: it is not
-    // faulted, and whether it takes work is each alarm's own word (ADR-079
-    // Amendment 8).
+    // faulted, and whether it takes work is each alarm's own word (see
+    // ADR-079).
     if let Some(estop) = state.alarms.iter().find(|a| {
         a.grade == AlarmGrade::Emergency && EMERGENCY_STOP_CODES.contains(&a.code.as_str())
     }) {

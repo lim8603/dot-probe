@@ -152,7 +152,7 @@ impl FleetCore {
                         && !at_end(planned) => {}
                 // The way it was let drive is not known: it is held where it
                 // is, what it may reach held for it meanwhile, and called off
-                // once it stands where it may turn (see ADR-051 Amendment 6).
+                // once it stands where it may turn (see ADR-051).
                 Ok(ref planned)
                     if sent_again && work && !at_end(planned) && !self.may_turn_here(input) =>
                 {
