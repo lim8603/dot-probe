@@ -1424,7 +1424,8 @@ impl Live {
     /// Takes a release of more of the route; one that reaches no further than held,
     /// by node and then by distance, is taken and changes nothing, as a repeat is,
     /// whatever its revision. One that ends between nodes is refused: the stand-in
-    /// announces no robot that stops there. One that names another route than the
+    /// announces no robot that stops there. So is one past the last node of the
+    /// route held, as a robot refuses it. One that names another route than the
     /// one held is dropped without a word, as a robot drops it: its index counts
     /// in a route the stand-in does not drive, and the frame goes on saying the
     /// release held, so the fleet sends its own again. A route dispatched whole
@@ -1433,11 +1434,17 @@ impl Live {
         if !self.is_for_this_try(req) {
             return Err("release: not for the task and try the robot is on".to_owned());
         }
-        if self
+        let Some(taken) = self
             .held_route()
-            .is_none_or(|taken| taken.route.hash != req.route_hash)
-        {
+            .filter(|taken| taken.route.hash == req.route_hash)
+        else {
             return Ok(());
+        };
+        if usize::try_from(req.released_until).map_or(true, |until| until >= taken.nodes.len()) {
+            return Err(format!(
+                "release: released_until {} is past the route's last node",
+                req.released_until
+            ));
         }
         if req.released_beyond_mm > 0 {
             return Err("release: this robot stands on nodes, not between them".to_owned());
@@ -4946,6 +4953,41 @@ mod interrupt_tracer {
         assert!(live.interrupt(&release("0123456789abcdef")).is_ok());
         assert_eq!(until(&mut live), Some(1), "neither moved the release");
         assert!(live.interrupt(&release(&name)).is_ok());
+        assert_eq!(until(&mut live), Some(2));
+    }
+
+    /// A release past the last node of the route held is refused and moves
+    /// nothing, as a robot refuses it, so a wrong release of the fleet is seen.
+    #[test]
+    fn a_release_past_the_last_node_of_the_route_is_refused() {
+        let robot = Uuid::new_v4();
+        let task = Uuid::new_v4().to_string();
+        let sent = routed_dispatch(&task, &Uuid::new_v4().to_string(), &["A", "B", "C"]);
+        let mut live = on_dispatch(&sent);
+        let release = |revision, released_until| pb::InterruptRequest {
+            kind: pb::InterruptKind::Release.into(),
+            task_id: task.clone(),
+            attempt: 2,
+            revision,
+            released_until,
+            route_hash: hash_of(&sent),
+            ..Default::default()
+        };
+        let until = |live: &mut Live| live.report(robot, (0.0, 0.0, 0.0)).release.map(|r| r.until);
+        assert_eq!(until(&mut live), Some(1));
+        assert!(
+            live.interrupt(&release(1, 3)).is_err(),
+            "past the last node"
+        );
+        assert_eq!(
+            until(&mut live),
+            Some(1),
+            "the refused release moved nothing"
+        );
+        assert!(
+            live.interrupt(&release(2, 2)).is_ok(),
+            "the last node itself"
+        );
         assert_eq!(until(&mut live), Some(2));
     }
 }
