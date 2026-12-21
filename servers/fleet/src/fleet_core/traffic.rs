@@ -279,15 +279,22 @@ impl FleetCore {
             // drive into on a way the fleet reads from no route are its own,
             // as those a known release reaches into are.
             let reach = self.may_reach(input, world);
-            occupancy.extend(
-                world
-                    .zones_along(&reach, &current)
-                    .into_iter()
-                    .map(|zone_id| ZoneOccupancy {
-                        zone_id,
-                        robot_id: input.robot_id,
-                    }),
-            );
+            let mut may_enter = world.zones_along(&reach, &current);
+            if let Some(entry) = self
+                .unheld_entry(input, world)
+                .and_then(|entry| world.graph.get_node(&entry))
+            {
+                let way = [[x, y], [entry.position.x, entry.position.y]];
+                for zone in world.zones_meeting(&way) {
+                    if !current.contains(&zone.id.as_str()) && !may_enter.contains(&zone.id) {
+                        may_enter.push(zone.id.clone());
+                    }
+                }
+            }
+            occupancy.extend(may_enter.into_iter().map(|zone_id| ZoneOccupancy {
+                zone_id,
+                robot_id: input.robot_id,
+            }));
             if let (Some(route), Some(&progress), Some(release)) = (
                 self.routes.get(&input.robot_id),
                 progress.get(&input.robot_id),
@@ -743,6 +750,10 @@ impl FleetCore {
                 holds.take_links_under(&spot, robot, world);
             }
             holds.take_reach(&self.unheld_reach(input, world), robot, world);
+            if let Some(entry) = self.unheld_entry(input, world) {
+                holds.take(&entry, robot);
+                holds.take_standing(&entry, robot, world);
+            }
         }
         holds
     }
@@ -778,7 +789,36 @@ impl FleetCore {
                 ends.push(end.clone());
             }
         }
+        ends.extend(self.unheld_entry(input, world));
         world.reach(under, &ends, until - next)
+    }
+
+    /// The node `input`'s robot comes onto the network at, while it drives a
+    /// release of a route the fleet does not hold (see
+    /// [`Self::drives_unheld_release`]) off every node and link; `None` for
+    /// any other robot, and once it stands at the end of that release.
+    ///
+    /// Such a robot is on no link to read its way from, so nothing of where
+    /// it stands says what it drives onto: a rejoin drives straight to its
+    /// route's one node from off the network. The node of the rejoin the
+    /// fleet sent it is that node; for any other drive the node nearest it is
+    /// taken. Node holds take it as the robot's, to stand at, and zones the
+    /// straight way to it. See ADR-107.
+    pub(super) fn unheld_entry(&self, input: &RobotInput, world: &WorldContext) -> Option<String> {
+        if !self.drives_unheld_release(input) {
+            return None;
+        }
+        let (next, until) = input.route_next.zip(input.released_until())?;
+        let spot = self.spot_of(input, world);
+        if until < next || spot.node.is_some() || !links_under(world, &spot).is_empty() {
+            return None;
+        }
+        let (x, y) = input.position;
+        self.rejoin_moves
+            .get(&input.robot_id)
+            .filter(|rejoin| input.reported_executing == Some(rejoin.task))
+            .map(|rejoin| rejoin.node.clone())
+            .or_else(|| world.nearest_node_id(x, y).map(str::to_owned))
     }
 
     /// The links `input`'s robot may yet drive that the fleet reads from no
