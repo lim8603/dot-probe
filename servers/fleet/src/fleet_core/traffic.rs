@@ -767,7 +767,7 @@ impl FleetCore {
     /// holds, so every link it could reach within as many, and the link it is
     /// on, are taken as its way. Node holds, zones, lanes and the drive shadow
     /// all read this one reach, so that none of it is given to another robot
-    /// by any of them. See ADR-051 Amendment 6.
+    /// by any of them. See ADR-051.
     pub(super) fn unheld_reach(&self, input: &RobotInput, world: &WorldContext) -> Vec<LinkKey> {
         if !self.drives_unheld_release(input) {
             return Vec::new();
@@ -1359,7 +1359,7 @@ impl FleetCore {
     /// Whether `input`'s robot drives a release of its live work or of the
     /// fleet's own move on a route the fleet does not hold, as a restored
     /// drive the ledger kept no route of: what it may still drive is known only
-    /// by how many nodes it says it holds. See ADR-051 Amendment 6.
+    /// by how many nodes it says it holds. See ADR-051.
     pub(super) fn drives_unheld_release(&self, input: &RobotInput) -> bool {
         let robot = input.robot_id;
         !self.routes.contains_key(&robot)
@@ -1376,8 +1376,7 @@ impl FleetCore {
     /// it turns on a node, as paused partway through the turn it would face no
     /// way to set off on. A robot still asked for the route it holds is not
     /// held: its answer gives the route. Nor is one that says its route before
-    /// the solution's handover, when it is not judged yet. See ADR-051
-    /// Amendment 6.
+    /// the solution's handover, when it is not judged yet. See ADR-051.
     pub(super) fn held_for_restore(&self, input: &RobotInput) -> bool {
         self.drives_unheld_release(input)
             && !self.awaits_route_word(input)
@@ -1609,7 +1608,7 @@ pub(super) fn drives_by_release(input: &RobotInput) -> bool {
 
 /// Whether `input`'s robot carries a boot id and has not announced that boot:
 /// what it speaks is not known yet, so nothing of what it restored is judged
-/// until the announcement comes. See ADR-051 Amendment 6.
+/// until the announcement comes. See ADR-051.
 pub(super) fn awaits_boot_announce(input: &RobotInput) -> bool {
     input.handover.awaits_announce()
 }
