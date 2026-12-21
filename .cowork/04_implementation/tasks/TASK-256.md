@@ -58,7 +58,7 @@ CI 를 2 주에 한 번밖에 못 돌린다(비공개 리포 · 월 2,000 분 ·
 - **원칙** — 계약(proto · 관제 ↔ 로봇 계약 판 · VDA5050 · REST · 저장 형식 · 상위 인터페이스)을 **깨는 변경은 공개 전**에 끝낸다. 정리 기준 「출시 전 호환 경로는 지운다」(TASK-262 §0 · ADR-091 D1″)는 출시 전에만 성립하고, 0.1.0 공개 뒤의 계약 변경은 옛 판을 읽는 호환 경로 · 계약 판 사다리를 다시 쌓게 한다. 큰 기능은 **계약 모양(칸 · 판 · 저장 키 · 칸의 뜻)만 공개 전에 확정**하고 동작 구현은 공개 뒤. 계약 판은 공개 전에 **한 판으로 접는다**(TASK-262 F14 + TASK-261 · TASK-134 T7 · TASK-144 의 칸).
 - **S2 착수 조건 = 아래 「공개 전」 모두 끝** — 표 원본 = `members/lim8603/workspace/public_scope_578.md` · 분류 근거 = `contract_scan_578.md`(Task 문서 · ADR 근거 · 착수 때 코드로 다시 확인).
   - 공개 전 · 구현: TASK-262(S3 – S5 · F14 접기 — **#580 S4 · S5 merge `91483e1e` · `0d1dabb3`**) · ~~TASK-207 S25~~(#578 Done) · TASK-261 · TASK-233 · TASK-192.
-  - 공개 전 · 계약 모양: TASK-219(다중 적재 · **깨는 변경 아님 — #586 정정**: 계약에 모델 슬롯 `PayloadSlot` · 여러 짐 `LoadAboard.payloads` 가 처음부터 있다 · 한 짐 가정은 관제 구현(`ledger.robot_payload` 있음/없음 · 할당 · 완료 보고 · 예외 대기) · 슬롯별 적재 보고 칸을 더하는 확장 · S0 에서 확정) · ~~TASK-134 T7(거리 기준 해제)~~ · ~~TASK-144(`Pose.z` · `map_id`)~~ — **#580 ADR-113 판 7 에 들어감** · TASK-215(`priority` 의 뜻) · TASK-143(`parameters` 의 뜻) · **B175 말하지 않은 배터리(#580 추가)**.
+  - 공개 전 · 계약 모양: TASK-219(다중 적재 · 확장 — 계약에 모델 슬롯 `PayloadSlot` · 여러 짐 `LoadAboard.payloads` 가 있고, 한 짐 가정은 관제 구현(`ledger.robot_payload` · 할당 · 완료 보고 · 예외 대기) · 슬롯별 적재 보고 칸을 더함 · S0 에서 확정) · ~~TASK-134 T7(거리 기준 해제)~~ · ~~TASK-144(`Pose.z` · `map_id`)~~ — **#580 ADR-113 판 7 에 들어감** · TASK-215(`priority` 의 뜻) · TASK-143(`parameters` 의 뜻) · **B175 말하지 않은 배터리(#580 추가)**.
   - 공개 전 · 점검(거취만 정함): TASK-223(`connector_type` · `supported_voltage_v`) · TASK-229(`wait_models`) · TASK-146(모르는 `StepKind` 거절).
 - **공개 뒤** — 나머지 79(교통 정책 남은 조각 · 시뮬 · 300 대 · dot-logger(TASK-259) · 자동차 공정 시드(B163) · MS-009 · 011 · 012 · 013 등). dot-logger 는 이미 공개 저장소라 순서에 걸리지 않는다.
 
