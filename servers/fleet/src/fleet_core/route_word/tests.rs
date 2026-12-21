@@ -1019,3 +1019,20 @@ fn a_move_of_the_fleets_own_with_no_route_held_is_said_not_to_be_sent_again() {
     );
     assert_eq!(core.wait_moves[&robot].task, wait, "left on the move");
 }
+
+/// A robot kept in its pause for a cancel that is never answered does not
+/// stand unseen: the Resume it is not sent for the hold mismatch does not
+/// count as letting it go, so the drive-stall watch runs on and its alarm
+/// stands.
+#[test]
+fn a_cancel_never_answered_after_a_restart_stands_the_stall_alarm() {
+    let robot = Uuid::new_v4();
+    let (before, task, stood, _) = called_off_past_the_grace(robot, 7.0);
+    let mut core = core_with_world();
+    core.restore(through_the_ledger(&before, std::slice::from_ref(&stood)));
+    core.set_drive_stall_timeout_ms(3_000);
+    let ticks = 6 * HOLD_RESEND_EVERY_MS / DEFAULT_TICK_DT_MS;
+    assert!(!resumed_within(&mut core, &stood, ticks));
+    assert!(core.cancel_out(task));
+    assert!(alarm_on(&core, "robot_drive_stalled", robot));
+}
