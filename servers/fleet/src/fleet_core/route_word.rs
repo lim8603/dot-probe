@@ -14,9 +14,10 @@
 //! that gives no fitting answer stands [`ROUTE_UNCONFIRMED_CODE`] and is then
 //! handled that way too. See ADR-051 and ADR-113.
 
+use super::progress::sends_routeless_move_again;
 use super::{
-    Alarm, AlarmGrade, ChargeStage, FleetCore, HOLD_RESEND_EVERY_MS, HeldRoute, Interrupt,
-    InterruptIntent, ROUTE_UNCONFIRMED_CODE, RobotInput, RouteSent, Uuid, alarm_params,
+    Alarm, AlarmGrade, ChargeAssignment, ChargeStage, FleetCore, HOLD_RESEND_EVERY_MS, HeldRoute,
+    Interrupt, InterruptIntent, ROUTE_UNCONFIRMED_CODE, RobotInput, RouteSent, Uuid, alarm_params,
     awaits_boot_announce, drives_by_release,
 };
 
@@ -248,6 +249,20 @@ impl FleetCore {
         }
     }
 
+    /// The task of the fleet's own move `robot` took and is to be on now: a
+    /// move to a wait node, before a swap or back onto the network once
+    /// accepted, or its charge cycle's task (see [`ChargeAssignment::out`]).
+    pub(super) fn own_move_taken(&self, robot: Uuid) -> Option<Uuid> {
+        [&self.wait_moves, &self.park_moves, &self.rejoin_moves]
+            .into_iter()
+            .find_map(|moves| moves.get(&robot).filter(|m| m.accepted).map(|m| m.task))
+            .or_else(|| {
+                self.charge_assignments
+                    .get(&robot)
+                    .and_then(ChargeAssignment::out)
+            })
+    }
+
     /// Notes that an answer of `robot` about `task` did not fit, for the alarm
     /// to say so.
     fn note_unfit_answer(&mut self, robot: Uuid, task: Uuid, now: u64) {
@@ -287,7 +302,11 @@ impl FleetCore {
     /// is nothing to answer with: it stands the alarm at once, a route the
     /// fleet took as its own is let go, and its drive is handled as one with
     /// no route recorded, which calls it off to go out again on a route the
-    /// robot is sent. A silent robot is left as it stands, its alarm with it,
+    /// robot is sent. The alarm on a move of the fleet's own says instead
+    /// whether the fleet sends the move again (see
+    /// [`FleetCore::watch_lost_moves`]): one that is not stays with its robot
+    /// until a person cancels it or the robot ends it. A silent robot is left
+    /// as it stands, its alarm with it,
     /// and the time it is silent does not count: its comms alarm says that.
     pub(super) fn ask_routes(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
         let now = self.clock.sim_time_ms();
@@ -333,6 +352,11 @@ impl FleetCore {
                 tracing::warn!(%robot, %task, "the robot does not hold the route the fleet holds for its task: the fleet's is let go");
                 self.clear_route(robot);
             }
+            // Whether a move of the fleet's own is sent again: what the
+            // alarm tells the operator to do turns on it.
+            let own_move = self.is_own_task(robot, task).then(|| {
+                self.own_move_taken(robot) == Some(task) && sends_routeless_move_again(input, task)
+            });
             let ask = self
                 .route_asks
                 .entry(robot)
@@ -356,10 +380,12 @@ impl FleetCore {
             if !asked || now.saturating_sub(ask.since_ms) >= ROUTE_WORD_GRACE_MS {
                 ask.gave_up = true;
             }
-            let variant = match (asked, ask.unfit) {
-                (false, _) => "none_while_executing",
-                (true, true) => "mismatch",
-                (true, false) => "no_answer",
+            let variant = match (own_move, asked, ask.unfit) {
+                (Some(true), ..) => "own_move_resent",
+                (Some(false), ..) => "own_move_left",
+                (None, false, _) => "none_while_executing",
+                (None, true, true) => "mismatch",
+                (None, true, false) => "no_answer",
             };
             let alarm = ask.gave_up.then(|| {
                 Alarm::new(

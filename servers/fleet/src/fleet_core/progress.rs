@@ -2,11 +2,11 @@
 //! work a robot lost.
 
 use super::{
-    Alarm, AlarmCode, AlarmGrade, AlarmOrigin, AlarmRecovery, ChargeAssignment, ChargeStage,
-    EndReason, EndedStop, FleetCore, HashMap, HashSet, InitIntent, Interrupt, InterruptIntent,
-    LOST, MissionId, ParkMove, ProbeEvent, ReclaimAction, ReclaimVerdict, ReportedAlarm,
-    RobotFaultState, RobotInput, RobotTaskEvent, TASK_MISMATCH_CODE, Task, TaskBinding, TaskId,
-    TaskState, Uuid, alarm_params, capability, drives_by_release,
+    Alarm, AlarmCode, AlarmGrade, AlarmOrigin, AlarmRecovery, ChargeStage, EndReason, EndedStop,
+    FleetCore, HashMap, HashSet, InitIntent, Interrupt, InterruptIntent, LOST, MissionId, ParkMove,
+    ProbeEvent, ReclaimAction, ReclaimVerdict, ReportedAlarm, RobotFaultState, RobotInput,
+    RobotTaskEvent, TASK_MISMATCH_CODE, Task, TaskBinding, TaskId, TaskState, Uuid, alarm_params,
+    capability, drives_by_release,
 };
 
 impl FleetCore {
@@ -377,15 +377,7 @@ impl FleetCore {
             .filter(|i| !i.silent && i.capabilities.has(capability::FULL_FIDELITY_STATE))
         {
             let robot = input.robot_id;
-            let Some(task) = [&self.wait_moves, &self.park_moves, &self.rejoin_moves]
-                .into_iter()
-                .find_map(|moves| moves.get(&robot).filter(|m| m.accepted).map(|m| m.task))
-                .or_else(|| {
-                    self.charge_assignments
-                        .get(&robot)
-                        .and_then(ChargeAssignment::out)
-                })
-            else {
+            let Some(task) = self.own_move_taken(robot) else {
                 continue;
             };
             let routeless = sends_routeless_move_again(input, task)

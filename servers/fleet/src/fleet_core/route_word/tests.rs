@@ -946,3 +946,76 @@ fn a_paused_robot_asked_for_its_route_is_not_let_go_meanwhile() {
         taken.interrupts
     );
 }
+
+/// The alarm's variant once `frame`, of a robot on the fleet's own move whose
+/// acceptance was lost, has gone unsettled past the grace.
+fn variant_of_an_own_move_past_the_grace(core: &mut FleetCore, frame: &RobotInput) -> String {
+    for _ in 0..(10_000 / DEFAULT_TICK_DT_MS) + 4 {
+        core.begin_tick(std::slice::from_ref(frame));
+        core.finish_tick();
+    }
+    variant(core, frame.robot_id).expect("the alarm stands")
+}
+
+fn tick_twice(core: &mut FleetCore, frame: &RobotInput) {
+    for _ in 0..2 {
+        core.begin_tick(std::slice::from_ref(frame));
+        core.finish_tick();
+    }
+}
+
+/// The alarm on a move of the fleet's own says whether the fleet sends the
+/// move again, since what the operator is to do differs: a robot heard in
+/// full that drives by releases has its move sent again once it stands; any
+/// other is left on the move, for a person to cancel it or see to the robot.
+#[test]
+fn the_alarm_on_a_move_of_the_fleets_own_says_whether_it_is_sent_again() {
+    let robot = Uuid::new_v4();
+    let (mut core, _, on_it, _) = lost_acceptance(robot);
+    assert_eq!(
+        variant_of_an_own_move_past_the_grace(&mut core, &on_it),
+        "own_move_left",
+        "not heard in full: the move is not sent again"
+    );
+
+    let (mut core, wait, mut heard_in_full, _) = lost_acceptance(robot);
+    heard_in_full
+        .capabilities
+        .add(probe_fleet_interface::capability::FULL_FIDELITY_STATE);
+    assert_eq!(
+        variant_of_an_own_move_past_the_grace(&mut core, &heard_in_full),
+        "own_move_resent"
+    );
+    let mut stood = heard_in_full;
+    stood.drive.speed = 0.0;
+    tick_twice(&mut core, &stood);
+    assert_ne!(
+        core.wait_moves[&robot].task, wait,
+        "as the alarm says: the move goes out again, under a new id"
+    );
+}
+
+/// A robot on a move of the fleet's own that says it holds no route for it
+/// stands the alarm as a move that is not sent again, not as a mission's
+/// drive that is called off to go out again.
+#[test]
+fn a_move_of_the_fleets_own_with_no_route_held_is_said_not_to_be_sent_again() {
+    let robot = Uuid::new_v4();
+    let (mut core, wait, on_it, _) = lost_acceptance(robot);
+    core.wait_moves.get_mut(&robot).unwrap().accepted = true;
+    let holds_none = RobotInput {
+        route_next: None,
+        release: None,
+        ..saying(on_it, None)
+    };
+    let d = core.begin_tick(std::slice::from_ref(&holds_none));
+    core.finish_tick();
+    assert_eq!(variant(&core, robot).as_deref(), Some("own_move_left"));
+    assert!(!cancels(&d, robot), "{:?}", d.interrupts);
+    assert!(
+        !d.dispatches.iter().any(|sent| sent.robot_id == robot),
+        "{:?}",
+        d.dispatches
+    );
+    assert_eq!(core.wait_moves[&robot].task, wait, "left on the move");
+}

@@ -831,8 +831,12 @@ pub const ROBOT_NOT_ANNOUNCED_CODE: &str = "robot_not_announced";
 /// grace. Its `variant` says how: `no_answer` (asked, no fitting answer came),
 /// `mismatch` (its answer did not hash to the name it gives, named a node the
 /// layout lacks, or was for another try than the fleet's) or
-/// `none_while_executing` (it says it holds no route). It clears once the
-/// robot holds the route the fleet does, or is off the task. See ADR-113.
+/// `none_while_executing` (it says it holds no route), for work of a mission,
+/// which is called off to go out again. On a move of the fleet's own it says
+/// what becomes of the move: `own_move_resent` (the fleet sends it again once
+/// the robot stands) or `own_move_left` (it does not: a person cancels the
+/// move or sees to the robot). It clears once the robot holds the route the
+/// fleet does, or is off the task. See ADR-113.
 pub const ROUTE_UNCONFIRMED_CODE: &str = "robot_route_unconfirmed";
 
 /// A robot drove through a door and could not get it closed behind it. Raised
