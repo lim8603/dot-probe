@@ -699,7 +699,8 @@ impl FleetCore {
     /// Holds the work no robot was given for want of a PIO module that a robot
     /// of the roster has not announced within [`ANNOUNCE_GRACE_MS`]: such work
     /// has no robot for [`Self::pio_missing`] to judge. Work another robot
-    /// could take on what it may use now is not held.
+    /// could take on what it may use now is not held; a robot the site has
+    /// taken out of service is no such robot, as allocation does not give it work.
     ///
     /// [`ANNOUNCE_GRACE_MS`]: crate::readiness::ANNOUNCE_GRACE_MS
     pub(super) fn hold_for_unannounced_pio(
@@ -739,7 +740,7 @@ impl FleetCore {
             };
             if inputs
                 .iter()
-                .any(|i| !i.silent && all(&self.usable_capabilities(i)))
+                .any(|i| !i.silent && self.robot_in_service(i) && all(&self.usable_capabilities(i)))
                 || !late.iter().any(|i| all(&i.capabilities))
             {
                 continue;
