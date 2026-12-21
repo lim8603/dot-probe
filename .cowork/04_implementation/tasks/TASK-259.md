@@ -6,6 +6,7 @@
 | Milestone | MS-010 Device & Attachment Framework 후속 · MS-005 |
 | Intent | INT-003 |
 | 담당 | Pulse(로봇 · 런타임 · 시뮬레이터) · 포트 개정 검토 = Forge · 검증 = Sage |
+| 착수 조건 | dot-logger 가 성능을 공개한 뒤(Master #586 「SSD 갉아먹으면서까지 테스트도 많이 돌리고 했으니까, 성능공개 후 여기 붙일꺼야」 · 지금 그쪽은 설계 처리량에 못 미치는 수치를 고치는 중) · Probe 공개(TASK-256) 뒤 |
 | 근거 | Master #485 결정(로봇 쪽에 반입 · 릴리즈 뒤 · Probe 는 InfluxDB 를 따로 만들지 않고 기다림) · Master #535 「dot-logger 가 완성되는대로 우리 프로젝트에 붙일 생각 · 관제말고 로봇에만 · 스케줄을 잡자」 |
 | 연결 | 이월 B162(원문) · ADR-006 §7 · ADR-016 · ADR-078 · ADR-041 · `ports/probe-recording` · `core/probe-runtime` `log_queue.rs` · `servers/robot` · `servers/robot-sim` · dot-logger 저장소 `D:\GitHub\lim8603\dot-logger`(그쪽 TASK-026 「dot-probe 실제 첫 적용과 화면 연동」) |
 
