@@ -572,3 +572,26 @@ fn a_robot_clearing_a_door_after_a_cancel_takes_no_work_until_it_is_done() {
         "the next work goes out once it is done"
     );
 }
+
+/// A cancel out on a route the fleet holds does not keep the robot in a
+/// pause of traffic's: its grants on that route stand, and a robot that
+/// must move on to end the cancelled task, as one stopped partway through a
+/// turn, would otherwise wait for a Resume that never comes.
+#[test]
+fn a_robot_on_a_held_route_with_a_cancel_out_is_resumed_as_its_zone_frees() {
+    let (mut core, r1, r2) = contended();
+    let task = core.route_heads[&r2].task;
+    core.switched_off_cancels.insert(task);
+    assert!(core.cancel_out(task) && core.route_of(r2).is_some());
+    let mut held = input(r2, 20.0, 0.0, false);
+    held.reported_task = Some(task);
+    held.reported_executing = Some(task);
+    held.paused = true;
+    let crossed = [input(r1, 20.0, 0.0, false), held];
+    let freed = core.begin_tick(&crossed);
+    assert!(
+        sent_to(&freed, r2, &Interrupt::Resume),
+        "{:?}",
+        freed.interrupts
+    );
+}

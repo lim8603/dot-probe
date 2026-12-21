@@ -211,6 +211,7 @@ impl FleetCore {
         interrupts.extend(self.traffic(inputs));
         lap.end(Phase::Traffic);
         interrupts.extend(self.release_ended_pauses());
+        self.keep_standing_pauses(inputs, &mut interrupts);
         interrupts.extend(report_stops);
         interrupts.extend(cancel_interrupts);
         interrupts.extend(deadline_interrupts);

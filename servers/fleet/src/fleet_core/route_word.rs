@@ -14,9 +14,10 @@
 //! that gives no fitting answer stands [`ROUTE_UNCONFIRMED_CODE`] and is then
 //! handled that way too. See ADR-051 and ADR-113.
 
+use super::progress::sends_routeless_move_again;
 use super::{
-    Alarm, AlarmGrade, ChargeStage, FleetCore, HOLD_RESEND_EVERY_MS, HeldRoute, Interrupt,
-    InterruptIntent, ROUTE_UNCONFIRMED_CODE, RobotInput, RouteSent, Uuid, alarm_params,
+    Alarm, AlarmGrade, ChargeAssignment, ChargeStage, FleetCore, HOLD_RESEND_EVERY_MS, HeldRoute,
+    Interrupt, InterruptIntent, ROUTE_UNCONFIRMED_CODE, RobotInput, RouteSent, Uuid, alarm_params,
     awaits_boot_announce, drives_by_release,
 };
 
@@ -89,6 +90,61 @@ fn sent_of(held: &HeldRoute) -> RouteSent {
         starts_on_link: held.starts_on_link,
         rejoin: held.rejoin,
     }
+}
+
+/// The alarm for a route of `task` the fleet could not confirm on `source`'s
+/// robot. `how` says whether the task is a move of the fleet's own, and then
+/// whether the fleet sends it again; whether the robot was asked; and whether
+/// an answer of its did not fit.
+fn route_unconfirmed_alarm(
+    source: &str,
+    now: u64,
+    task: Uuid,
+    (own_move, asked, unfit): (Option<bool>, bool, bool),
+) -> Alarm {
+    let cause = match (asked, unfit) {
+        (false, _) => "none",
+        (true, true) => "mismatch",
+        (true, false) => "no_answer",
+    };
+    let variant = match (own_move, asked, unfit) {
+        (Some(true), ..) => "own_move_resent",
+        (Some(false), ..) => "own_move_left",
+        (None, false, _) => "none_while_executing",
+        (None, true, true) => "mismatch",
+        (None, true, false) => "no_answer",
+    };
+    let words = match own_move {
+        None => {
+            "the fleet could not confirm the route the robot holds for its task — a \
+             drive whose route the fleet does not hold is held where it is, then \
+             called off to go out again; check the robot's agent and that the robot \
+             and the fleet hold the same layout"
+        }
+        Some(true) => {
+            "the fleet could not confirm the route the robot holds for a move of the \
+             fleet's own — the move is sent again once the robot stands at the end of \
+             what it was let drive; check the robot's agent and that the robot and \
+             the fleet hold the same layout"
+        }
+        Some(false) => {
+            "the fleet could not confirm the route the robot holds for a move of the \
+             fleet's own — the fleet does not send this move again; check the robot \
+             and its agent on site"
+        }
+    };
+    Alarm::new(
+        ROUTE_UNCONFIRMED_CODE,
+        AlarmGrade::Warning,
+        words,
+        source,
+        now,
+    )
+    .with_params(alarm_params([
+        ("variant", variant.to_owned()),
+        ("cause", cause.to_owned()),
+        ("task", task.to_string()),
+    ]))
 }
 
 impl FleetCore {
@@ -178,6 +234,12 @@ impl FleetCore {
     /// route and does not fit is noted, for the alarm to say so; any other is
     /// dropped. The release is taken back from the frame by the tick's
     /// traffic step, as for any route with none. See ADR-113.
+    ///
+    /// No answer is read while a cancel of the task is out: the drive is
+    /// already called off, and a route taken now would be driven by traffic,
+    /// which grows its release, though the robot's answer to the cancel ends
+    /// it. A cancel that never reached the robot is forgotten, and the asking
+    /// goes on, so the next answer is then taken.
     pub(super) fn take_route_answers(&mut self, inputs: &[RobotInput]) {
         let now = self.clock.sim_time_ms();
         for input in inputs {
@@ -188,6 +250,10 @@ impl FleetCore {
             let RouteWord::Other(task) = self.route_word(input) else {
                 continue;
             };
+            if self.cancel_out(task) {
+                tracing::debug!(%robot, %task, "a route answer for a drive already called off is dropped");
+                continue;
+            }
             let Some(held) = input.held_route.as_ref().and_then(|s| s.route.as_ref()) else {
                 continue;
             };
@@ -238,6 +304,20 @@ impl FleetCore {
         }
     }
 
+    /// The task of the fleet's own move `robot` took and is to be on now: a
+    /// move to a wait node, before a swap or back onto the network once
+    /// accepted, or its charge cycle's task (see [`ChargeAssignment::out`]).
+    pub(super) fn own_move_taken(&self, robot: Uuid) -> Option<Uuid> {
+        [&self.wait_moves, &self.park_moves, &self.rejoin_moves]
+            .into_iter()
+            .find_map(|moves| moves.get(&robot).filter(|m| m.accepted).map(|m| m.task))
+            .or_else(|| {
+                self.charge_assignments
+                    .get(&robot)
+                    .and_then(ChargeAssignment::out)
+            })
+    }
+
     /// Notes that an answer of `robot` about `task` did not fit, for the alarm
     /// to say so.
     fn note_unfit_answer(&mut self, robot: Uuid, task: Uuid, now: u64) {
@@ -277,7 +357,12 @@ impl FleetCore {
     /// is nothing to answer with: it stands the alarm at once, a route the
     /// fleet took as its own is let go, and its drive is handled as one with
     /// no route recorded, which calls it off to go out again on a route the
-    /// robot is sent. A silent robot is left as it stands, its alarm with it,
+    /// robot is sent. The alarm on a move of the fleet's own says instead
+    /// whether the fleet sends the move again (see
+    /// [`FleetCore::watch_lost_moves`]): one that is not stays with its robot
+    /// until the robot ends it or lets it go, for a person to see to. A silent
+    /// robot is left
+    /// as it stands, its alarm with it,
     /// and the time it is silent does not count: its comms alarm says that.
     pub(super) fn ask_routes(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
         let now = self.clock.sim_time_ms();
@@ -323,6 +408,11 @@ impl FleetCore {
                 tracing::warn!(%robot, %task, "the robot does not hold the route the fleet holds for its task: the fleet's is let go");
                 self.clear_route(robot);
             }
+            // Whether a move of the fleet's own is sent again: what the
+            // alarm tells the operator to do turns on it.
+            let own_move = self.is_own_task(robot, task).then(|| {
+                self.own_move_taken(robot) == Some(task) && sends_routeless_move_again(input, task)
+            });
             let ask = self
                 .route_asks
                 .entry(robot)
@@ -346,27 +436,10 @@ impl FleetCore {
             if !asked || now.saturating_sub(ask.since_ms) >= ROUTE_WORD_GRACE_MS {
                 ask.gave_up = true;
             }
-            let variant = match (asked, ask.unfit) {
-                (false, _) => "none_while_executing",
-                (true, true) => "mismatch",
-                (true, false) => "no_answer",
-            };
-            let alarm = ask.gave_up.then(|| {
-                Alarm::new(
-                    ROUTE_UNCONFIRMED_CODE,
-                    AlarmGrade::Warning,
-                    "the fleet could not confirm the route the robot holds for its task — a \
-                     drive whose route the fleet does not hold is held where it is, then \
-                     called off to go out again; check the robot's agent and that the robot \
-                     and the fleet hold the same layout",
-                    &source,
-                    now,
-                )
-                .with_params(alarm_params([
-                    ("variant", variant.to_owned()),
-                    ("task", task.to_string()),
-                ]))
-            });
+            let how = (own_move, asked, ask.unfit);
+            let alarm = ask
+                .gave_up
+                .then(|| route_unconfirmed_alarm(&source, now, task, how));
             self.stand_alarm(ROUTE_UNCONFIRMED_CODE, &source, alarm);
         }
         questions

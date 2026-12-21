@@ -336,6 +336,8 @@
       "robot_route_unconfirmed_no_answer": "The fleet asked the robot for the route it holds and no fitting answer came in time — the drive is held where it is and called off once the robot stands where it can set off, to go out again on a new route. Check the robot's agent and its connection to the fleet. Clears once the robot holds the route the fleet does, or lets the work go",
       "robot_route_unconfirmed_mismatch": "The route the robot answered with does not match the route name it gives, names a node the fleet's layout lacks, or is for another try than the fleet's — the drive is held where it is and called off once the robot stands where it can set off, to go out again on a new route. Check that the robot and the fleet hold the same layout. Clears once the robot holds the route the fleet does, or lets the work go",
       "robot_route_unconfirmed_none_while_executing": "The robot reports a task as executing and says it holds no route for it — it does not drive on this task. Once it stands where it can set off, the drive is called off to go out again on a new route. If it does not clear, check the robot on site. Clears once the robot holds a route, or lets the work go",
+      "robot_route_unconfirmed_own_move_resent": "The fleet could not confirm the route the robot holds for a move of the fleet's own, to a parking place, a waiting node, back to the route, or to a charger (cause: $t(alarm.routeCause.{{cause}})) — once the robot stands at the end of what it was let drive, the fleet ends that move and sends it again on a new route. If it does not clear, check the robot's agent and its layout. Clears once the robot holds the route the fleet does, or lets the move go",
+      "robot_route_unconfirmed_own_move_left": "The fleet could not confirm the route the robot holds for a move of the fleet's own, to a parking place, a waiting node, back to the route, or to a charger (cause: $t(alarm.routeCause.{{cause}})) — the fleet does not send this move again. Check the robot and its agent on site. Clears once the robot holds the route the fleet does, or ends the move or lets it go",
       "door_left_open": "Robot {{robot}} drove through the door and could not get it closed (stage {{stage}}) — the door stays open, and the next robot still drives through it. Check the door and its controller. Clears once a robot gets the door closed behind it",
       "fleet_policy_keys_ignored": "The solution policy has keys this fleet does not know, so it leaves them at their defaults: {{keys}} — check the key names for a typo, or whether the fleet software is older than the policy",
       "robot_settings_undelivered": "The robot has not taken the settings the fleet sends it, such as its path deviation limits — it keeps its work and runs on the values it holds. Check its connection and software version. Clears once the robot takes them",
@@ -406,6 +408,11 @@
     "subject": {
       "fleet": "Fleet",
       "order": "Order {{order}}"
+    },
+    "routeCause": {
+      "no_answer": "asked for its route, no fitting answer came in time",
+      "mismatch": "the route it answered with does not match the name it gives, the fleet's layout or the fleet's try",
+      "none": "the robot says it holds no route"
     },
     "tripDrain": {
       "one": "{{drive}}% an hour",

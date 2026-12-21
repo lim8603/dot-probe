@@ -230,6 +230,17 @@ describe('alarmSentence', () => {
     }
   });
 
+  it('says why the route of a move of the fleet’s own could not be confirmed, in every language', () => {
+    const said = { ko: '쥔 경로가 없다고', en: 'holds no route', zh: '未持有路径' } as const;
+    for (const [lng, words] of Object.entries(said)) {
+      for (const variant of ['own_move_resent', 'own_move_left']) {
+        const text = alarmSentence(tOf(lng), 'robot_route_unconfirmed', { variant, cause: 'none', task: 't' }, 'x')!;
+        expect(text, `${lng} ${variant}`).toContain(words);
+        expect(text, `${lng} ${variant}`).not.toContain('routeCause');
+      }
+    }
+  });
+
   it('words a robot kept from charging by why it waits, and reads an unknown reason as waiting alone', () => {
     const params = { battery: '14', waiting_s: '95' };
     for (const lng of ['ko', 'en', 'zh']) {

@@ -1,5 +1,5 @@
 use super::super::tests::{
-    alarm_on, cancels, core_with_world, driving, handed_over, input, node, on_boot,
+    alarm_on, cancels, core_with_world, driving, handed_over, input, node, on_boot, release_grew,
     restarted_while_driving, sent_to, through_the_ledger, two_way, with_upstream,
 };
 use super::super::{
@@ -58,6 +58,12 @@ fn variant(core: &FleetCore, robot: Uuid) -> Option<String> {
     core.active_alarms()
         .find(|a| a.code.as_str() == UNCONFIRMED && a.source == robot.to_string())
         .map(|a| a.params.get("variant").cloned().unwrap_or_default())
+}
+
+fn cause(core: &FleetCore, robot: Uuid) -> Option<String> {
+    core.active_alarms()
+        .find(|a| a.code.as_str() == UNCONFIRMED && a.source == robot.to_string())
+        .and_then(|a| a.params.get("cause").cloned())
 }
 
 /// A robot driving `task` on from x = 5 by a release up to node 1, on a fleet
@@ -761,4 +767,281 @@ fn a_robot_holding_the_route_with_no_nodes_is_not_asked_or_routed() {
         "none planned where it stands"
     );
     assert!(!alarm_on(&core, UNCONFIRMED, robot));
+}
+
+/// A robot at `x` past its grace, held and then called off as it stands:
+/// the core with its cancel out, the task, the robot standing paused and
+/// the route it holds.
+fn called_off_past_the_grace(robot: Uuid, x: f64) -> (FleetCore, Uuid, RobotInput, Vec<String>) {
+    let (mut core, task, mut driving_on, route) = restored_with_no_route(robot);
+    driving_on.position = (x, 0.0);
+    let mut held_there = false;
+    for _ in 0..(10_000 / DEFAULT_TICK_DT_MS) + 4 {
+        let d = core.begin_tick(std::slice::from_ref(&driving_on));
+        core.finish_tick();
+        held_there |= sent_to(&d, robot, &Interrupt::Pause);
+    }
+    assert!(held_there, "past the grace it is held where it is");
+    let mut stood = driving_on;
+    stood.drive.speed = 0.0;
+    stood.paused = true;
+    let d = core.begin_tick(std::slice::from_ref(&stood));
+    core.finish_tick();
+    assert!(sent_to(&d, robot, &Interrupt::CancelTask { task_id: task }));
+    assert!(core.cancel_out(task));
+    (core, task, stood, route)
+}
+
+/// Runs a fitting answer that comes after the drive was called off, and
+/// checks the robot is not let go before its cancel is answered, then let go
+/// and sent its drive again once it is.
+fn a_late_answer_keeps_the_pause(x: f64) {
+    let robot = Uuid::new_v4();
+    let (mut core, task, stood, route) = called_off_past_the_grace(robot, x);
+
+    let late = answering(&stood, task, held(1, &route), &route);
+    let d = core.begin_tick(std::slice::from_ref(&late));
+    core.finish_tick();
+    assert!(core.cancel_out(task), "the cancel is still out");
+    assert!(
+        !sent_to(&d, robot, &Interrupt::Resume),
+        "let go before its cancel is answered: {:?}",
+        d.interrupts
+    );
+    for tick in 0..=(2 * HOLD_RESEND_EVERY_MS / DEFAULT_TICK_DT_MS) {
+        let d = core.begin_tick(std::slice::from_ref(&stood));
+        core.finish_tick();
+        assert!(
+            !sent_to(&d, robot, &Interrupt::Resume),
+            "tick {tick}: let go before its cancel is answered: {:?}",
+            d.interrupts
+        );
+        assert!(!release_grew(&d, robot), "tick {tick}: {:?}", d.interrupts);
+    }
+    assert!(core.cancel_out(task));
+
+    let off_the_work = RobotInput {
+        reported_task: None,
+        reported_executing: None,
+        route_next: None,
+        release: None,
+        ..saying(stood, None)
+    };
+    let answered = RobotInput {
+        task_events: vec![RobotTaskEvent::TaskFailed {
+            door: None,
+            robot_id: robot,
+            task_id: task,
+            error: CANCELLED.to_owned(),
+            handshake: None,
+            attempt: 0,
+        }],
+        ..off_the_work.clone()
+    };
+    let idle = RobotInput {
+        available: true,
+        ..off_the_work
+    };
+    let mut resumes = 0;
+    let mut sent_again = false;
+    for input in [answered, idle.clone(), idle] {
+        let d = core.begin_tick(std::slice::from_ref(&input));
+        core.finish_tick();
+        resumes += d
+            .interrupts
+            .iter()
+            .filter(|i| i.robot_id == robot && i.interrupt == Interrupt::Resume)
+            .count();
+        sent_again |= d
+            .dispatches
+            .iter()
+            .any(|sent| sent.task_uuid == task && sent.robot_id == robot);
+    }
+    assert!(!core.cancel_out(task), "answered");
+    assert_eq!(resumes, 1, "let go once its cancel is answered");
+    assert!(sent_again, "the drive goes out again on a route it is sent");
+}
+
+/// A fitting answer that comes after the drive was called off does not let
+/// the robot go before its cancel is answered, where no zone lies ahead of
+/// it: the pause it holds is all that keeps it off its old release.
+#[test]
+fn a_late_answer_with_no_zone_ahead_does_not_let_a_called_off_robot_go() {
+    a_late_answer_keeps_the_pause(7.0);
+}
+
+/// Nor where a zone lies ahead of it.
+#[test]
+fn a_late_answer_with_a_zone_ahead_does_not_let_a_called_off_robot_go() {
+    a_late_answer_keeps_the_pause(2.0);
+}
+
+/// Whether any of `ticks` ticks on `frame` sends `robot` a Resume.
+fn resumed_within(core: &mut FleetCore, frame: &RobotInput, ticks: u64) -> bool {
+    let robot = frame.robot_id;
+    (0..ticks).any(|_| {
+        let d = core.begin_tick(std::slice::from_ref(frame));
+        core.finish_tick();
+        sent_to(&d, robot, &Interrupt::Resume)
+    })
+}
+
+/// A fleet restarted while its cancel of a restored drive is out holds the
+/// robot in no pause of its own, and the robot still says it holds one: it
+/// is not sent a Resume for the mismatch before the cancel is answered, and
+/// is sent it once it is.
+#[test]
+fn a_restart_with_the_cancel_out_does_not_let_the_paused_robot_go() {
+    let robot = Uuid::new_v4();
+    let (before, task, stood, _) = called_off_past_the_grace(robot, 7.0);
+    let mut core = core_with_world();
+    core.restore(through_the_ledger(&before, std::slice::from_ref(&stood)));
+    assert!(core.cancel_out(task), "the ledger keeps the cancel");
+    let ticks = 3 * HOLD_RESEND_EVERY_MS / DEFAULT_TICK_DT_MS;
+    assert!(!resumed_within(&mut core, &stood, ticks));
+    assert!(core.cancel_out(task));
+
+    let off_the_work = RobotInput {
+        reported_task: None,
+        reported_executing: None,
+        route_next: None,
+        release: None,
+        ..saying(stood, None)
+    };
+    let answered = RobotInput {
+        task_events: vec![RobotTaskEvent::TaskFailed {
+            door: None,
+            robot_id: robot,
+            task_id: task,
+            error: CANCELLED.to_owned(),
+            handshake: None,
+            attempt: 0,
+        }],
+        ..off_the_work.clone()
+    };
+    core.begin_tick(&[answered]);
+    core.finish_tick();
+    assert!(!core.cancel_out(task), "answered");
+    assert!(
+        resumed_within(&mut core, &off_the_work, ticks),
+        "let go once its cancel is answered"
+    );
+}
+
+/// A robot asked for its route that says it holds a pause, one the fleet
+/// before the restart held it in, is not sent a Resume for the mismatch
+/// while the fleet cannot judge yet what it may drive, and is let go as its
+/// route is taken back.
+#[test]
+fn a_paused_robot_asked_for_its_route_is_not_let_go_meanwhile() {
+    let robot = Uuid::new_v4();
+    let (mut core, task, mut asked_paused, route) = restored_with_no_route(robot);
+    asked_paused.position = (7.0, 0.0);
+    asked_paused.paused = true;
+    asked_paused.drive.speed = 0.0;
+    let ticks = 3 * HOLD_RESEND_EVERY_MS / DEFAULT_TICK_DT_MS;
+    assert!(!resumed_within(&mut core, &asked_paused, ticks));
+
+    let answer = answering(&asked_paused, task, held(1, &route), &route);
+    let taken = core.begin_tick(std::slice::from_ref(&answer));
+    core.finish_tick();
+    assert_eq!(core.route_of(robot), Some(route.as_slice()));
+    assert!(
+        sent_to(&taken, robot, &Interrupt::Resume),
+        "no zone lies ahead: {:?}",
+        taken.interrupts
+    );
+}
+
+/// The alarm's variant once `frame`, of a robot on the fleet's own move whose
+/// acceptance was lost, has gone unsettled past the grace.
+fn variant_of_an_own_move_past_the_grace(core: &mut FleetCore, frame: &RobotInput) -> String {
+    for _ in 0..(10_000 / DEFAULT_TICK_DT_MS) + 4 {
+        core.begin_tick(std::slice::from_ref(frame));
+        core.finish_tick();
+    }
+    variant(core, frame.robot_id).expect("the alarm stands")
+}
+
+fn tick_twice(core: &mut FleetCore, frame: &RobotInput) {
+    for _ in 0..2 {
+        core.begin_tick(std::slice::from_ref(frame));
+        core.finish_tick();
+    }
+}
+
+/// The alarm on a move of the fleet's own says whether the fleet sends the
+/// move again, since what the operator is to do differs: a robot heard in
+/// full that drives by releases has its move sent again once it stands; any
+/// other is left on the move, for a person to see to the robot. Either way
+/// the alarm keeps why the route could not be confirmed.
+#[test]
+fn the_alarm_on_a_move_of_the_fleets_own_says_whether_it_is_sent_again() {
+    let robot = Uuid::new_v4();
+    let (mut core, _, on_it, _) = lost_acceptance(robot);
+    assert_eq!(
+        variant_of_an_own_move_past_the_grace(&mut core, &on_it),
+        "own_move_left",
+        "not heard in full: the move is not sent again"
+    );
+    assert_eq!(cause(&core, robot).as_deref(), Some("no_answer"));
+
+    let (mut core, wait, mut heard_in_full, _) = lost_acceptance(robot);
+    heard_in_full
+        .capabilities
+        .add(probe_fleet_interface::capability::FULL_FIDELITY_STATE);
+    assert_eq!(
+        variant_of_an_own_move_past_the_grace(&mut core, &heard_in_full),
+        "own_move_resent"
+    );
+    let mut stood = heard_in_full;
+    stood.drive.speed = 0.0;
+    tick_twice(&mut core, &stood);
+    assert_ne!(
+        core.wait_moves[&robot].task, wait,
+        "as the alarm says: the move goes out again, under a new id"
+    );
+}
+
+/// A robot on a move of the fleet's own that says it holds no route for it
+/// stands the alarm as a move that is not sent again, not as a mission's
+/// drive that is called off to go out again.
+#[test]
+fn a_move_of_the_fleets_own_with_no_route_held_is_said_not_to_be_sent_again() {
+    let robot = Uuid::new_v4();
+    let (mut core, wait, on_it, _) = lost_acceptance(robot);
+    core.wait_moves.get_mut(&robot).unwrap().accepted = true;
+    let holds_none = RobotInput {
+        route_next: None,
+        release: None,
+        ..saying(on_it, None)
+    };
+    let d = core.begin_tick(std::slice::from_ref(&holds_none));
+    core.finish_tick();
+    assert_eq!(variant(&core, robot).as_deref(), Some("own_move_left"));
+    assert_eq!(cause(&core, robot).as_deref(), Some("none"));
+    assert!(!cancels(&d, robot), "{:?}", d.interrupts);
+    assert!(
+        !d.dispatches.iter().any(|sent| sent.robot_id == robot),
+        "{:?}",
+        d.dispatches
+    );
+    assert_eq!(core.wait_moves[&robot].task, wait, "left on the move");
+}
+
+/// A robot kept in its pause for a cancel that is never answered does not
+/// stand unseen: the Resume it is not sent for the hold mismatch does not
+/// count as letting it go, so the drive-stall watch runs on and its alarm
+/// stands.
+#[test]
+fn a_cancel_never_answered_after_a_restart_stands_the_stall_alarm() {
+    let robot = Uuid::new_v4();
+    let (before, task, stood, _) = called_off_past_the_grace(robot, 7.0);
+    let mut core = core_with_world();
+    core.restore(through_the_ledger(&before, std::slice::from_ref(&stood)));
+    core.set_drive_stall_timeout_ms(3_000);
+    let ticks = 6 * HOLD_RESEND_EVERY_MS / DEFAULT_TICK_DT_MS;
+    assert!(!resumed_within(&mut core, &stood, ticks));
+    assert!(core.cancel_out(task));
+    assert!(alarm_on(&core, "robot_drive_stalled", robot));
 }

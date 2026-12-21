@@ -3809,7 +3809,7 @@ impl FleetRuntime {
     /// [`tick`](Self::tick) with the ledger in front of the robots: a task of
     /// an order is sent only once `ledger` holds the tick's decision. A fleet
     /// that dies after sending then leaves no robot on work its successor does
-    /// not know (ADR-077 Amendment 2). What is held back is not confirmed, so
+    /// not know (see ADR-077). What is held back is not confirmed, so
     /// the core offers it again on a later tick. Traffic interrupts and the
     /// fleet's own tasks (charging, parking) do not wait: they carry out no
     /// order.
