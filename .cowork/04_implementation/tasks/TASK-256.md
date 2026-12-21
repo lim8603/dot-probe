@@ -27,7 +27,7 @@ CI 를 2 주에 한 번밖에 못 돌린다(비공개 리포 · 월 2,000 분 ·
 ## 4. 조각
 
 - **S1 지금 트리 정리(메인 · 일반 커밋)** — S0 목록의 트리 몫 · README(영문 · 「프리 릴리즈 · 현장 운용용 아님 · 안전 인증 없음」 첫머리) · `SECURITY.md` · 시험 전용 키 · 기본 계정 표시 · 알려진 한계(B57 등) 문서. 좌석은 평소처럼 일한다.
-- **S3 공개 · 운영 전환** — `--visibility public` · 0.1.0 태그 · 비공개 취약점 신고 · 비밀 스캔 · 푸시 차단 · Dependabot · 브랜치 보호(ADR-044) · CI 정책 개정(진입점 넷 · 메모리 · `[skip ci]` 규칙 걷음) · CLA 는 첫 외부 PR 전(ADR-045 항목 5).
+- **S3 공개 · 운영 전환** — `--visibility public` · `release/0.1.0` → `main` merge · 태그 `v0.1.0`(ADR-044 Am.1 · Gitflow) · 비공개 취약점 신고 · 비밀 스캔 · 푸시 차단 · Dependabot · 브랜치 보호(ADR-044) · CI 정책 개정(진입점 넷 · 메모리 · `[skip ci]` 규칙 걷음) · CLA 는 첫 외부 PR 전(ADR-045 항목 5).
 
 ## 5. 보안 최소선 (0.1.0 공개 전)
 
@@ -45,7 +45,7 @@ CI 를 2 주에 한 번밖에 못 돌린다(비공개 리포 · 월 2,000 분 ·
 | 공개 자료 속 회사명 | 같은 검색 | `sources.toml` S-0012 = 공개 기사 제목(배터리 공장 르포) · `representative_devices_survey.md:467` = 카메라 벤더 제품명 · `MS-009` = 다른 회사 공개 제품 | 둔다(벤더 · 공개 인용 = 대상 아님 · #149 판정) |
 | 기본 계정 · 시험 비밀 | `git grep` | 기본 계정 `admin/admin` · `developer/developer`(`BOOTSTRAP_*` 로 바꿈) · `deploy/.env.example` 개발 기본값 5 개 · JWT 비밀 · OTA 서명 키는 `run-local-stack.ps1` 이 생성(저장소에 없음) | S1 README 알려진 한계 · `.env.example` 머리에 개발 전용 표시 |
 | Actions secret · 변수 · 릴리즈 · 이슈 | `gh secret/variable/release/issue list` | 모두 0 | 재생성 때 옮길 것 없음 |
-| ADR-044 | 대조 | 유지 — 기본 브랜치 `develop` · `main` 은 1.0.0 을 위해 비워 둠 · 0.1.0 은 develop 위 태그 | S3 |
+| ADR-044 | 대조 | Am.1(#586) — 공개 뒤 SemVer + Gitflow · 기본 브랜치 `develop` · `main` 은 0.1.0 부터 릴리즈(`release/*` · `hotfix/*` → `main` · 태그) · `main` 브랜치 보호 | S3 |
 
 | 사람 이름 · 메일 · 로컬 경로 | `git grep` | 이름 · 메일 = `.cowork/README.md` · `COMMERCIAL-LICENSE.md` · `Cargo.toml` · `client/package.json`(저작권자 · 문의처 = 의도) · 로컬 경로 `C:/Users/user/…` · `D:\GitHub\…` ≈ 50 파일(개인 정보 없음 · 결정 5 와 같은 부류) | 둔다 |
 
