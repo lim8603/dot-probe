@@ -496,7 +496,16 @@ test('monitor view - no active alarms reads as "all clear"', async ({ page }) =>
 });
 
 test('monitor view - a deep link selects the robot by id, and a later pick stands', async ({ page }) => {
-  await tickingFleetSocket(page);
+  // The linked robot drives, so every frame changes it.
+  await page.routeWebSocket(WS_URL, (ws) => {
+    let tick = 0;
+    const timer = setInterval(() => {
+      tick += 1;
+      const driving = { ...READY_ROBOT, x: READY_ROBOT.x + tick * 0.1 };
+      ws.send(frame({ sim_time_ms: 4200 + tick * 200, wall_time_ms: Date.now(), robots: [driving, FAULT_ROBOT] }));
+    }, 200);
+    ws.onClose(() => clearInterval(timer));
+  });
   await page.goto(`/fleet?robot=${READY_ROBOT.robot_id}`);
 
   await page.locator('[data-chip="robot"]').click();
@@ -888,23 +897,20 @@ test.describe('monitor - override RBAC', () => {
   });
 });
 
-test('monitor - a robot renamed while selected keeps its popup, and its switch still names it by id', async ({
+test('monitor - a robot renamed while selected keeps its popup, and its switch still turns that robot off', async ({
   page,
   request,
   cleanup,
 }) => {
   const live = await seedLiveSolution(request, cleanup);
-  const placed = { ...READY_ROBOT, ...BELOW_MIDDLE };
+  const units = (await (
+    await request.get(`/api/v1/robot-instances?filter[serial_number]=${encodeURIComponent(SEED.robotSerial)}`, live.auth)
+  ).json()) as { items: Array<{ id: string }> };
+  const placed = { ...READY_ROBOT, ...BELOW_MIDDLE, robot_id: units.items[0].id, serial_number: SEED.robotSerial };
   let send: ((payload: string) => void) | undefined;
   await page.routeWebSocket(WS_URL, (ws) => {
     send = (payload) => ws.send(payload);
     ws.send(frame({ robots: [placed] }));
-  });
-  // The robot is not in master data, so the server's refusal is what the switch has to report.
-  const written: string[] = [];
-  await page.route('**/overrides/robot/*', (route) => {
-    written.push(new URL(route.request().url()).pathname.split('/').pop() ?? '');
-    return route.fulfill({ status: 422, json: { error: 'unknown robot' } });
   });
   await page.goto('/fleet');
   await pickLive(page, live.name);
@@ -913,12 +919,44 @@ test('monitor - a robot renamed while selected keeps its popup, and its switch s
   const head = page.locator('[data-popup-head]');
   await expect(head).toContainText(placed.serial_number);
 
+  // Only the frame carries the new name: the records on screen were read before the rename.
   send?.(frame({ sim_time_ms: 4400, robots: [{ ...placed, serial_number: 'E2E-RENAMED' }] }));
   await expect(head).toContainText('E2E-RENAMED');
 
+  await page.locator('[data-popup-details]').click();
+  await page.getByRole('switch', { name: ko.override.use }).click();
+  const badge = page.locator('[data-off-badge]');
+  await expect(badge).toHaveAttribute('data-off-badge', '1');
+  const rows = (await (
+    await request.get(`/api/v1/solutions/${live.solutionId}/overrides`, live.auth)
+  ).json()) as Array<{ kind: string; object_id: string; enabled: boolean }>;
+  expect(rows).toMatchObject([{ kind: 'robot', object_id: placed.robot_id, enabled: false }]);
+
+  // The list names the robot as the screen does now, and picking it opens its popup again.
+  await page.getByRole('button', { name: ko.popup.close }).click();
+  await expect(head).toHaveCount(0);
+  await badge.click();
+  await page.getByRole('listitem').getByRole('button', { name: 'E2E-RENAMED' }).click();
+  await expect(head).toContainText('E2E-RENAMED');
+});
+
+test('monitor - switching off a robot that is not in master data says why it was refused', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const live = await seedLiveSolution(request, cleanup);
+  await mockFleetSocket(page, frame({ robots: [{ ...READY_ROBOT, ...BELOW_MIDDLE, serial_number: null }] }));
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+  await page.locator('[data-chip="robot"]').click();
+  // Without a serial the robot goes by the head of its id.
+  await page.getByRole('option').filter({ hasText: READY_ROBOT.robot_id.slice(0, 8) }).click();
+  await page.locator('[data-popup-details]').click();
+
   await page.getByRole('switch', { name: ko.override.use }).click();
   await expect(page.getByText(ko.override.robotNotRegistered)).toBeVisible();
-  expect(written).toEqual([READY_ROBOT.robot_id]);
+  await expect(page.getByRole('switch', { name: ko.override.use })).toBeChecked();
 });
 
 test('monitor - a disabled robot stays listed with an "unavailable" chip beside its status', async ({
