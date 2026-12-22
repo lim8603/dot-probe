@@ -1,0 +1,73 @@
+# dev-amr-charge-memory.toml starting just above the fleet's low SoC (0.3), for the
+# update hold drill (deploy/drills/update_hold_drill.py --run low): the 13 m from
+# N1 to the wait node W2 take it below, so it arrives for its update low, with
+# enough left to reach the charger K1.
+
+[robot]
+name = "dev-amr-low-arrival"
+control_interval_ms = 20
+
+[self_test]
+brake = "none"
+brake_release_test = false
+main_contactor = "none"
+localization_motion = "none"
+
+# The pose is simulated and always found; the roster sets where each robot starts.
+[simulation]
+level = "localization"
+
+[algorithms.localization]
+type = "reflector"
+
+[algorithms.navigation]
+type = "stub"
+
+[algorithms.perception]
+type = "stub"
+
+# Front and rear steering wheels, each driven: it turns on the spot.
+[drive]
+kinematics = "DoubleSteer"
+
+# Each charge ends with the charge contactor asked open against its auxiliary
+# contact, then each steering wheel turned 10 degrees either way and back.
+[behavior_check]
+after_charge = ["contactor", "steer"]
+
+# A device cycle is 50 ms: driving flat out it loses 0.12 % a second, standing
+# 0.03 %. At a charger it gains 8.4 % a minute, below the rise the fleet takes for
+# a jump (10 % within a minute): to the fleet's target (0.9) in about seven minutes.
+[[devices]]
+id = "battery_main"
+type = "virtual_battery"
+initial_soc = 0.31
+drain_per_cycle = 0.00006
+idle_drain_per_cycle = 0.000015
+full_draw_mps = 1.5
+charge_per_cycle = 0.00007
+capacity_ah = 20.0
+
+# The contactor bank: main, precharge and charge, each reporting its auxiliary
+# contact, which the check after a charge reads.
+[[devices]]
+id = "contactor"
+type = "virtual_contactor"
+aux_feedback = true
+
+[[devices]]
+id = "pio"
+type = "virtual_pio"
+scenario = "normal"
+
+[attachment]
+id = "conveyor-1"
+type = "virtual_conveyor"
+transfer_ms = 2000
+
+[[transfer_sides]]
+angle_rad = 0.0
+
+[docking]
+tolerance_m = 0.005
+tolerance_rad = 0.01

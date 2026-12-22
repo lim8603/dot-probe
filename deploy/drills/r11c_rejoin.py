@@ -137,10 +137,15 @@ def signature_of(artifact: bytes) -> str:
 
 
 def register(package: str, version: str, artifact: bytes) -> tuple[str, str]:
-    """Registers `artifact` as the Windows build of `package` `version`: release and artifact ids."""
+    """Registers `artifact` as the Windows build of the new `package` `version`: release and artifact ids."""
     made = api("POST", "/sw-packages", {"name": package, "target_device_type": "server"})
-    body, kind = multipart({"package_id": made["id"], "version": version, "os": "windows",
-                            "signature": signature_of(artifact)}, f"{package}.zip", artifact)
+    return add_release(made["id"], version, artifact)
+
+
+def add_release(package_id: str, version: str, artifact: bytes) -> tuple[str, str]:
+    """Registers `artifact` as the Windows build of the package's `version`: release and artifact ids."""
+    body, kind = multipart({"package_id": package_id, "version": version, "os": "windows",
+                            "signature": signature_of(artifact)}, "release.zip", artifact)
     release = api("POST", "/sw-releases", raw=body, content_type=kind, timeout=300)
     return release["id"], release["artifacts"][0]["id"]
 
@@ -155,18 +160,19 @@ def ledger(query: str) -> str:
     return out.stdout.strip()
 
 
-def forget_earlier_runs() -> None:
-    """Drops what an earlier run left in Solution's ledger: its hosts, installs and releases."""
+def forget_earlier_runs(prefix: str = "r11c-drill-") -> None:
+    """Drops what an earlier run left in Solution's ledger under package names of `prefix`: its
+    hosts, installs and releases."""
     drill = ("SELECT a.id FROM sw_release_artifacts a JOIN sw_releases r ON r.id = a.release_id "
-             "JOIN sw_packages p ON p.id = r.package_id WHERE p.name LIKE 'r11c-drill-%'")
+             f"JOIN sw_packages p ON p.id = r.package_id WHERE p.name LIKE '{prefix}%'")
     ledger(f"DELETE FROM sw_instances WHERE agent_instance_id IS NOT NULL "
            f"AND artifact_id IN ({drill})")
     ledger(f"DELETE FROM sw_instances WHERE artifact_id IN ({drill})")
     releases = ("SELECT r.id FROM sw_releases r JOIN sw_packages p ON p.id = r.package_id "
-                "WHERE p.name LIKE 'r11c-drill-%'")
+                f"WHERE p.name LIKE '{prefix}%'")
     ledger(f"DELETE FROM sw_release_artifacts WHERE release_id IN ({releases})")
     ledger(f"DELETE FROM sw_releases WHERE id IN ({releases})")
-    ledger("DELETE FROM sw_packages WHERE name LIKE 'r11c-drill-%'")
+    ledger(f"DELETE FROM sw_packages WHERE name LIKE '{prefix}%'")
 
 
 # --- host A: the agent and the fleet install -----------------------------------------------------
@@ -192,11 +198,12 @@ def build_agent() -> None:
     base.note("plaintext agent built")
 
 
-def grpc_stream(method: str, body: dict, timeout: float) -> list[dict]:
+def grpc_stream(method: str, body: dict, timeout: float, addr: str = AGENT_ADDR) -> list[dict]:
+    """Calls the agent at `addr` that enrolled last; the frames it answered."""
     out = subprocess.run(["grpcurl", "-plaintext", "-max-time", str(int(timeout)),
                           "-H", f"probe-owner-token: {STATE['owner_token']}",
                           "-import-path", str(base.REPO / "proto"), "-proto", "agent.proto",
-                          "-d", json.dumps(body), AGENT_ADDR,
+                          "-d", json.dumps(body), addr,
                           f"probe.agent.AgentControlService/{method}"],
                          capture_output=True, text=True, timeout=timeout + 10)
     if out.returncode != 0:
