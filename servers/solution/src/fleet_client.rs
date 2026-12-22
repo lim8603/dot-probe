@@ -107,8 +107,9 @@ fn assigned_instances(assignments: &Value) -> Vec<Uuid> {
 /// Content hash of a roster — what lets the fleet answer "same as before" and
 /// makes re-sending free (ADR-039).
 ///
-/// Covers the serial, the capability ids, the footprint, the deviation limits,
-/// the drive facts and the model, in a fixed order. Position must not matter: two rosters
+/// Covers the robot id, the serial, the capability ids, the footprint, the
+/// deviation limits, the drive facts and the model, in a fixed order. Position
+/// must not matter: two rosters
 /// that declare the same thing have to hash the same, or the no-op never fires
 /// and every save re-applies. The drive facts come in query order (slots as the
 /// deck lists them, pair overrides by payload name), so their text is stable.
@@ -119,7 +120,8 @@ fn roster_hash(configs: &[RobotConfig]) -> String {
             let mut caps: Vec<&str> = c.capabilities.iter().map(String::as_str).collect();
             caps.sort_unstable();
             format!(
-                "{}\u{1f}{}\u{1f}{}x{}\u{1f}{}/{}\u{1f}{:?}\u{1f}{:?}\u{1f}{:?}\u{1f}{:?}\u{1f}{}\u{1f}{:?}\u{1f}{:?}",
+                "{}\u{1f}{}\u{1f}{}\u{1f}{}x{}\u{1f}{}/{}\u{1f}{:?}\u{1f}{:?}\u{1f}{:?}\u{1f}{:?}\u{1f}{}\u{1f}{:?}\u{1f}{:?}",
+                c.robot_id,
                 c.serial_number,
                 caps.join("\u{1e}"),
                 c.width_mm,
@@ -864,7 +866,7 @@ pub enum UpdateOutcome<'a> {
 /// unreachable or refused the call.
 pub async fn deliver_update_outcome(
     pool: &PgPool,
-    robot_serial: &str,
+    robot_id: Uuid,
     release_id: &str,
     ticket: Uuid,
     outcome: UpdateOutcome<'_>,
@@ -872,7 +874,7 @@ pub async fn deliver_update_outcome(
     let fleets = running_fleets(pool).await?;
     if fleets.is_empty() {
         tracing::debug!(
-            robot = %robot_serial,
+            robot = %robot_id,
             ?outcome,
             "no running solution has a fleet to reach — a software update's outcome waits for one"
         );
@@ -883,7 +885,7 @@ pub async fn deliver_update_outcome(
     let answers = futures_util::future::join_all(
         fleets
             .iter()
-            .map(|endpoint| send_outcome(endpoint, robot_serial, release_id, ticket, outcome)),
+            .map(|endpoint| send_outcome(endpoint, robot_id, release_id, ticket, outcome)),
     )
     .await;
     let mut taken = false;
@@ -904,7 +906,7 @@ pub async fn deliver_update_outcome(
 /// One that has not answered within [`SYNC_DEADLINE`] is an error.
 async fn send_outcome(
     endpoint: &str,
-    robot_serial: &str,
+    robot_id: Uuid,
     release_id: &str,
     ticket: Uuid,
     outcome: UpdateOutcome<'_>,
@@ -915,7 +917,7 @@ async fn send_outcome(
             UpdateOutcome::Installed => client
                 .software_update_installed(SoftwareUpdateInstalledRequest {
                     envelope: Some(ticket_envelope(ticket)),
-                    robot_serial: robot_serial.to_owned(),
+                    robot_id: robot_id.to_string(),
                     release_id: release_id.to_owned(),
                 })
                 .await
@@ -928,7 +930,7 @@ async fn send_outcome(
                 client
                     .software_update_settled(SoftwareUpdateSettledRequest {
                         envelope: Some(ticket_envelope(ticket)),
-                        robot_serial: robot_serial.to_owned(),
+                        robot_id: robot_id.to_string(),
                         release_id: release_id.to_owned(),
                         outcome: code.into(),
                         reason: reason.to_owned(),
@@ -1894,6 +1896,20 @@ mod tests {
             config("SIM-01", &["load_handling", "navigation"]),
         ];
         assert_eq!(roster_hash(&a), roster_hash(&b));
+    }
+
+    /// The fleet keeps what a robot declares under its id, so another unit of
+    /// the same name is another roster.
+    #[test]
+    fn changing_the_robot_id_changes_the_hash() {
+        let mut before = config("SIM-01", &["navigation"]);
+        before.robot_id = "00000000-0000-0000-0000-000000000001".to_owned();
+        let mut swapped = before.clone();
+        swapped.robot_id = "00000000-0000-0000-0000-000000000002".to_owned();
+        assert_ne!(
+            roster_hash(std::slice::from_ref(&before)),
+            roster_hash(&[swapped])
+        );
     }
 
     #[test]

@@ -335,13 +335,15 @@ message PartCounters {
 
 message SoftwareUpdateInstalledRequest {
   probe.common.MessageEnvelope envelope = 1;
-  // The robot whose software-update order is done, named by its master-data serial:
-  // the same name the fleet used in its readiness signal.
-  string robot_serial = 2;
-  // The release that was installed. With the serial it names the exact
+  reserved 2;
+  reserved "robot_serial";
+  // The release that was installed. With the robot it names the exact
   // park-and-hold mission to close (a robot can only hold one at a time, but
   // the release keeps the loopback honest against a stale message).
   string release_id = 3;
+  // The robot whose software-update order is done, by its instance id
+  // (`robot_instances.id`), as the fleet named it in its readiness signal.
+  string robot_id = 4;
 }
 
 message SoftwareUpdateInstalledResponse {
@@ -357,13 +359,16 @@ message SoftwareUpdateInstalledResponse {
 
 message SoftwareUpdateSettledRequest {
   probe.common.MessageEnvelope envelope = 1;
-  // The held robot, by its master-data serial, and the release: the same pair as
+  reserved 2;
+  reserved "robot_serial";
+  // The release the held robot (`robot_id`) is waiting to run: the same pair as
   // the readiness signal and `SoftwareUpdateInstalledRequest`.
-  string robot_serial = 2;
   string release_id = 3;
   SoftwareUpdateOutcome outcome = 4;
   // Why the install failed, for the person who settles it. Empty when cancelled.
   string reason = 5;
+  // The held robot's instance id (`robot_instances.id`).
+  string robot_id = 6;
 }
 
 message SoftwareUpdateSettledResponse {
@@ -544,6 +549,8 @@ message ObjectOverride {
   // kind it does not know; rejecting a whole push for one row would turn a
   // forward-compatible extension into an outage.
   string kind = 1;
+  // The object's id as the layout names it; for `robot`, the instance id
+  // (`robot_instances.id`). The fleet drops a robot row that is not a UUID.
   string object_id = 2;
   bool enabled = 3;
 }
@@ -561,8 +568,13 @@ message OverrideSet {
 }
 
 message RobotConfig {
+  // The robot's instance id (`robot_instances.id`): what the fleet keeps the
+  // declaration under and what everything else names the robot by. A roster
+  // entry without a UUID is refused.
   string robot_id = 1;
-  string serial_number = 2;          // MQTT topic identifier
+  // The serial the robot goes by: what people read and an order names it by.
+  // It can be corrected, and the next roster carries the new one.
+  string serial_number = 2;
   string manufacturer = 3;
   repeated string capabilities = 4;
   map<string, string> capability_params = 5;

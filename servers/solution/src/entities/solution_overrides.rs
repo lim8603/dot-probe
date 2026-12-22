@@ -16,7 +16,10 @@
 //! design, and "what is off right now" is this list.
 //!
 //! **Six kinds**: zone, node, link, port, equipment and robot. Only `robot` has no
-//! design layer; robots reach a solution by assignment, not by layout.
+//! design layer; robots reach a solution by assignment, not by layout. A robot is
+//! named by its instance id, so correcting its serial leaves it as it was set.
+//! Its row also outlives its removal from master data: it may still be connected,
+//! and must not come back into service by that.
 //!
 //! **Who and when**: Manager or above, live solutions only, while the fleet has
 //! taken the solution's start (ADR-084), and every write lands in `audit_log`.
@@ -40,7 +43,10 @@ use crate::error::{ApiError, ApiResult};
 
 /// The objects an override may name. Mirrored by the DB CHECK; the constraint is
 /// the backstop, this gives the 422 message.
-const KINDS: [&str; 6] = ["zone", "node", "link", "port", "equipment", "robot"];
+const KINDS: [&str; 6] = ["zone", "node", "link", "port", "equipment", ROBOT];
+
+/// The one kind that is not a layout object.
+const ROBOT: &str = "robot";
 
 /// One override, as the fleet console lists it.
 #[derive(Debug, Serialize, FromRow, ToSchema)]
@@ -53,10 +59,8 @@ pub struct SolutionOverride {
     /// For the five layout objects it is the **overlay object's id**: the uuid the editor
     /// stamps, which is what the fleet's world IR carries.
     ///
-    /// For a robot it is the **serial number**, not the instance uuid. The fleet drops
-    /// the declared instance id and joins its roster on the serial, so an override keyed
-    /// by uuid would be stored here and then match nothing. The serial is also the name
-    /// an order pins a robot by, so the two agree.
+    /// For a robot it is the **instance id** (`robot_instances.id`) in lower-case
+    /// hyphenated form. A write naming no robot is refused.
     pub object_id: String,
     /// The value that overrides the design one. Usually `false`, but a design
     /// value of `false` can be overridden back on.
@@ -150,7 +154,7 @@ async fn set(
 ) -> ApiResult<Json<SolutionOverride>> {
     require_override_write(&user)?;
     let kind = check_kind(&kind)?;
-    let object_id = check_object_id(&object_id)?;
+    let object_id = check_object_id(kind, &object_id)?;
     let send = require_live(&state, id).await?;
     let reason = body.reason.and_then(|r| {
         let trimmed = r.trim().to_owned();
@@ -158,6 +162,12 @@ async fn set(
     });
 
     let mut tx = state.pool.begin().await?;
+    let serial = robot_serial(&mut tx, kind, &object_id).await?;
+    if kind == ROBOT && serial.is_none() {
+        return Err(ApiError::Validation(format!(
+            "no robot has the id `{object_id}`"
+        )));
+    }
     sqlx::query(
         "INSERT INTO solution_overrides
             (solution_id, kind, object_id, enabled, reason, changed_by, changed_at)
@@ -182,12 +192,15 @@ async fn set(
         "solution.override.set",
         "solution",
         id,
-        serde_json::json!({
-            "kind": kind,
-            "object_id": object_id,
-            "enabled": body.enabled,
-            "reason": reason,
-        }),
+        with_serial(
+            serde_json::json!({
+                "kind": kind,
+                "object_id": object_id,
+                "enabled": body.enabled,
+                "reason": reason,
+            }),
+            serial,
+        ),
         ip.0.as_deref(),
     )
     .await?;
@@ -205,7 +218,8 @@ async fn set(
 /// Remove one override — the object goes back to its design value.
 ///
 /// Idempotent: clearing what is already clear is the state the caller asked
-/// for, so it answers 204 rather than 404.
+/// for, so it answers 204 rather than 404. A robot is named by its id here too,
+/// whether or not master data still has it.
 async fn clear(
     State(state): State<AppState>,
     Path((id, kind, object_id)): Path<(Uuid, String, String)>,
@@ -214,7 +228,7 @@ async fn clear(
 ) -> ApiResult<StatusCode> {
     require_override_write(&user)?;
     let kind = check_kind(&kind)?;
-    let object_id = check_object_id(&object_id)?;
+    let object_id = check_object_id(kind, &object_id)?;
     let send = require_live(&state, id).await?;
 
     let mut tx = state.pool.begin().await?;
@@ -231,13 +245,17 @@ async fn clear(
     // Only record what happened. An audit row for a no-op would make the log
     // say someone changed something when nobody did.
     if removed > 0 {
+        let serial = robot_serial(&mut tx, kind, &object_id).await?;
         audit::record(
             &mut *tx,
             user.user_id,
             "solution.override.clear",
             "solution",
             id,
-            serde_json::json!({ "kind": kind, "object_id": object_id }),
+            with_serial(
+                serde_json::json!({ "kind": kind, "object_id": object_id }),
+                serial,
+            ),
             ip.0.as_deref(),
         )
         .await?;
@@ -288,8 +306,11 @@ fn check_kind(kind: &str) -> ApiResult<&'static str> {
         })
 }
 
-/// The column is `VARCHAR(200)`; refusing here beats a 500 from the driver.
-fn check_object_id(object_id: &str) -> ApiResult<String> {
+/// The id a row is stored under. A robot is named by its instance id, kept in
+/// lower-case hyphenated form so that one robot has one row. Any other object's
+/// id is kept as sent; the column is `VARCHAR(200)`, and refusing a longer one
+/// here beats a 500 from the driver.
+fn check_object_id(kind: &str, object_id: &str) -> ApiResult<String> {
     let trimmed = object_id.trim();
     if trimmed.is_empty() {
         return Err(ApiError::Validation(
@@ -301,7 +322,41 @@ fn check_object_id(object_id: &str) -> ApiResult<String> {
             "object_id is longer than 200 characters".to_owned(),
         ));
     }
-    Ok(trimmed.to_owned())
+    if kind != ROBOT {
+        return Ok(trimmed.to_owned());
+    }
+    Uuid::parse_str(trimmed)
+        .map(|robot| robot.to_string())
+        .map_err(|_| {
+            ApiError::Validation(format!(
+                "a robot override names the robot by its id, and `{trimmed}` is not one"
+            ))
+        })
+}
+
+/// The serial the robot `object_id` goes by. `None` for another kind, or when
+/// master data has no such robot.
+async fn robot_serial(
+    conn: &mut sqlx::PgConnection,
+    kind: &str,
+    object_id: &str,
+) -> Result<Option<String>, sqlx::Error> {
+    if kind != ROBOT {
+        return Ok(None);
+    }
+    sqlx::query_scalar("SELECT serial_number FROM robot_instances WHERE id = $1::uuid")
+        .bind(object_id)
+        .fetch_optional(conn)
+        .await
+}
+
+/// An audit entry's `detail` with the robot's serial of the time, so the history
+/// reads without looking the id up.
+fn with_serial(mut detail: serde_json::Value, serial: Option<String>) -> serde_json::Value {
+    if let Some(serial) = serial {
+        detail["serial_number"] = serde_json::Value::String(serial);
+    }
+    detail
 }
 
 /// Overrides are an operating surface, so they exist only where operating
@@ -371,7 +426,8 @@ pub(crate) struct Carried {
 /// the type no longer declares, an unrelated lineage) is dropped here. A live
 /// drawing is frozen, so this is the one moment an object can vanish, and an "off"
 /// that points at nothing would only sit in the list as a bare id. Robots are not
-/// drawing objects (they are named by serial) and are kept regardless. See ADR-068.
+/// drawing objects (they are named by instance id) and are kept regardless. See
+/// ADR-068.
 ///
 /// # Errors
 ///
@@ -441,12 +497,29 @@ mod tests {
 
     #[test]
     fn object_ids_are_trimmed_and_bounded() {
-        assert_eq!(check_object_id("  n-1  ").expect("trimmed"), "n-1");
-        assert!(check_object_id("   ").is_err(), "empty after trimming");
+        assert_eq!(check_object_id("node", "  n-1  ").expect("trimmed"), "n-1");
         assert!(
-            check_object_id(&"x".repeat(201)).is_err(),
+            check_object_id("node", "   ").is_err(),
+            "empty after trimming"
+        );
+        assert!(
+            check_object_id("node", &"x".repeat(201)).is_err(),
             "over the column"
         );
-        assert!(check_object_id(&"x".repeat(200)).is_ok(), "at the column");
+        assert!(
+            check_object_id("node", &"x".repeat(200)).is_ok(),
+            "at the column"
+        );
+    }
+
+    #[test]
+    fn a_robot_object_id_is_a_uuid_in_one_spelling() {
+        let robot = Uuid::new_v4();
+        let spelled = format!(" {} ", robot.simple().to_string().to_uppercase());
+        assert_eq!(
+            check_object_id("robot", &spelled).expect("an id"),
+            robot.to_string()
+        );
+        assert!(check_object_id("robot", "AMR-07").is_err(), "a serial");
     }
 }

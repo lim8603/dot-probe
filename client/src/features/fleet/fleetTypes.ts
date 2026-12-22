@@ -153,8 +153,9 @@ export type LayoutRolloutSettingsUpdate = components['schemas']['LayoutRolloutSe
  * selector `displayPose` enforces "a measurement always wins" by construction.
  */
 export interface Robot {
+  /** Id of the robot instance in master data; the only key a robot is matched by. */
   robotId: string;
-  /** Master data join key (`robot_instances.serial_number`); set only when the server knows it. */
+  /** Display name, which may change while the robot runs; null when the server does not know it. */
   serialNumber: string | null;
   /**
    * Measured pose from the live stream; takes precedence.

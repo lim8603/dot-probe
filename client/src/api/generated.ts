@@ -2770,10 +2770,8 @@ export interface components {
              *     For the five layout objects it is the **overlay object's id**: the uuid the editor
              *     stamps, which is what the fleet's world IR carries.
              *
-             *     For a robot it is the **serial number**, not the instance uuid. The fleet drops
-             *     the declared instance id and joins its roster on the serial, so an override keyed
-             *     by uuid would be stored here and then match nothing. The serial is also the name
-             *     an order pins a robot by, so the two agree.
+             *     For a robot it is the **instance id** (`robot_instances.id`) in lower-case
+             *     hyphenated form. A write naming no robot is refused.
              */
             object_id: string;
             /**
@@ -3169,7 +3167,7 @@ export interface components {
             release_version?: string | null;
             /** Format: uuid */
             robot_instance_id: string;
-            /** @description The serial the Fleet named the robot by. */
+            /** @description The serial the robot went by when the signal was recorded. */
             robot_serial: string;
             /**
              * Format: date-time

@@ -713,7 +713,6 @@
         "createTitle": "Add unit — {{model}}",
         "editTitle": "Edit unit",
         "serial": "Serial number",
-        "serialChangeHint": "Do not change the serial of a robot with a mission under way",
         "override": "Capability override",
         "overrideHelp": "Leave empty to inherit the model's capabilities",
         "seedX": "x (m)",

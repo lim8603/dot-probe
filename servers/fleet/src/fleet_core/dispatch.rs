@@ -365,18 +365,13 @@ impl FleetCore {
             // re-appears as pending each tick.
             if spec.task_type == SOFTWARE_UPDATE
                 && self.signaled_holds.insert(allocation.task_id)
-                && let Some(signal) = Self::update_ready_signal(
-                    &spec,
-                    allocation.task_id,
-                    allocation.robot_id,
-                    inputs,
-                )
+                && let Some(signal) =
+                    Self::update_ready_signal(&spec, allocation.task_id, allocation.robot_id)
             {
                 let now_ms = self.clock.sim_time_ms();
                 self.sw_updates.insert(
                     allocation.task_id,
                     UpdateWatch {
-                        robot: allocation.robot_id,
                         signal: signal.clone(),
                         since_ms: now_ms,
                         signaled_ms: Some(now_ms),

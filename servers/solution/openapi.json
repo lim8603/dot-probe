@@ -5151,7 +5151,7 @@
           },
           "object_id": {
             "type": "string",
-            "description": "What the override names, and it differs by kind.\n\nFor the five layout objects it is the **overlay object's id**: the uuid the editor\nstamps, which is what the fleet's world IR carries.\n\nFor a robot it is the **serial number**, not the instance uuid. The fleet drops\nthe declared instance id and joins its roster on the serial, so an override keyed\nby uuid would be stored here and then match nothing. The serial is also the name\nan order pins a robot by, so the two agree."
+            "description": "What the override names, and it differs by kind.\n\nFor the five layout objects it is the **overlay object's id**: the uuid the editor\nstamps, which is what the fleet's world IR carries.\n\nFor a robot it is the **instance id** (`robot_instances.id`) in lower-case\nhyphenated form. A write naming no robot is refused."
           },
           "reason": {
             "type": [
@@ -5982,7 +5982,7 @@
           },
           "robot_serial": {
             "type": "string",
-            "description": "The serial the Fleet named the robot by."
+            "description": "The serial the robot went by when the signal was recorded."
           },
           "signaled_at": {
             "type": "string",

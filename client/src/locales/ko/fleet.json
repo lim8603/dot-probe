@@ -11,8 +11,7 @@
       "heading": "{{robot}} — 로봇이 바라보는 방향을 클릭하세요"
     },
     "error": {
-      "noSerial": "이 로봇은 시리얼 번호가 없어 초기 위치를 저장할 수 없습니다.",
-      "unregistered": "기준정보에 등록되지 않은 로봇입니다({{serial}}). 로봇을 먼저 등록해야 초기 위치가 저장됩니다.",
+      "unregistered": "기준정보에 등록되지 않은 로봇입니다({{robot}}). 로봇을 먼저 등록해야 초기 위치가 저장됩니다.",
       "saveFailed": "초기 위치를 저장하지 못했습니다."
     }
   },
@@ -944,7 +943,8 @@
     },
     "zoneTaxonomy": "분류: {{taxonomy}}",
     "portLevel": "{{level}}단",
-    "robotNeedsSerial": "시리얼이 없는 로봇은 끄고 켤 수 없습니다.",
+    "robotNotRegistered": "기준정보에 등록되지 않은 로봇이라 끄고 켤 수 없습니다. 로봇을 먼저 등록하세요.",
+    "writeFailed": "사용 여부를 바꾸지 못했습니다: {{detail}}",
     "waitingForFleet": "관제 준비를 기다리는 중입니다.",
     "unavailable": "비가용",
     "robotNote": "이미 내려간 주문은 막지 못합니다 — 새 작업 할당에서만 빠집니다.",

@@ -11,8 +11,7 @@
       "heading": "{{robot}} — 请点击机器人朝向"
     },
     "error": {
-      "noSerial": "该机器人没有序列号，无法保存初始位置。",
-      "unregistered": "基准信息中没有匹配 {{serial}} 的机器人。请先登记机器人。",
+      "unregistered": "基准信息中没有匹配 {{robot}} 的机器人。请先登记机器人。",
       "saveFailed": "初始位置保存失败。"
     }
   },
@@ -944,7 +943,8 @@
     },
     "zoneTaxonomy": "分类：{{taxonomy}}",
     "portLevel": "第 {{level}} 层",
-    "robotNeedsSerial": "没有序列号的机器人无法停用。",
+    "robotNotRegistered": "该机器人未在基准信息中登记，无法启用或停用。请先登记机器人。",
+    "writeFailed": "无法更改启用状态：{{detail}}",
     "waitingForFleet": "正在等待管控就绪。",
     "unavailable": "不可用",
     "robotNote": "已下发的订单不会撤回 —— 仅从新的任务分配中排除。",

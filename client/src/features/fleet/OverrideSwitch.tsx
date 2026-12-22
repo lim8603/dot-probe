@@ -33,7 +33,7 @@ export interface OverrideSwitchProps {
    * Why the switch cannot be used; defaults to the Manager-and-above message.
    *
    * Taken as a prop because there are two causes needing different action: missing permission, and
-   * nothing to name the override by (a robot connected without a serial number). See ADR-068.
+   * a Fleet that has not taken the solution's start. See ADR-084.
    */
   blockedReason?: string;
   /** A write for this object is in flight; locks only this toggle. */

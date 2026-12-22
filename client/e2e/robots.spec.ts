@@ -129,7 +129,8 @@ test('robot model to instance master-detail, cell array and batch add', async ({
   const first = rowByName(page, serials[0]);
   await expect(first.getByText('소프트웨어 미설치')).toBeVisible();
   await expect(first.getByText('미배치')).toBeVisible();
-  await expect(first.getByRole('link', { name: '운영' })).toBeVisible();
+  // The link names the robot by its instance id; the serial can change.
+  await expect(first.getByRole('link', { name: '운영' })).toHaveAttribute('href', /\/fleet\?robot=[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
   await expect(first.getByRole('link', { name: '소프트웨어에서 관리' })).toBeVisible();
 
   // Editing happens inside the card: the row has no edit icon, and the header edit button turns the card body into a form.

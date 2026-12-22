@@ -1726,8 +1726,27 @@ pub(super) fn core_at_dock_with(
     core
 }
 
-/// Payload facts: `pallet` (500 kg) and `roll` declared, robot `R-ROLL`
-/// taking rolls only and `R-ANY` any payload.
+const ROLL_ROBOT: Uuid = Uuid::from_u128(1);
+const ANY_ROBOT: Uuid = Uuid::from_u128(2);
+
+/// The [`payload_facts`] robot taking rolls only, serial `R-ROLL`, at `x`.
+pub(super) fn roll_robot(x: f64) -> RobotInput {
+    RobotInput {
+        robot_id: ROLL_ROBOT,
+        ..named("R-ROLL", x)
+    }
+}
+
+/// The [`payload_facts`] robot taking any payload, serial `R-ANY`, at `x`.
+pub(super) fn any_robot(x: f64) -> RobotInput {
+    RobotInput {
+        robot_id: ANY_ROBOT,
+        ..named("R-ANY", x)
+    }
+}
+
+/// Payload facts: `pallet` (500 kg) and `roll` declared, [`roll_robot`]
+/// taking rolls only and [`any_robot`] any payload.
 pub(super) fn payload_facts() -> crate::payload_fit::PayloadFacts {
     use crate::payload_fit::{Carrier, DeclaredPayload, PayloadFacts};
     let weighing = |kg| DeclaredPayload {
@@ -1741,13 +1760,13 @@ pub(super) fn payload_facts() -> crate::payload_fit::PayloadFacts {
         ])),
         carriers: HashMap::from([
             (
-                "R-ROLL".to_owned(),
+                ROLL_ROBOT,
                 Carrier {
                     accepts: Some(BTreeSet::from(["roll".to_owned()])),
                     max_payload_kg: Some(1500.0),
                 },
             ),
-            ("R-ANY".to_owned(), Carrier::default()),
+            (ANY_ROBOT, Carrier::default()),
         ]),
     }
 }

@@ -148,13 +148,10 @@ impl RobotSession {
         self.link
     }
 
-    /// Attach the master-data serial this robot was registered as.
+    /// Attach the master-data serial this robot registers under.
     ///
-    /// The runtime id is minted by the adapter, so it cannot be joined to
-    /// `robot_instances` on its own. The serial is the join key: the console links a
-    /// live robot to its master record by it, and `InitFleet` declarations match
-    /// robots by it. Only registration knows the pairing, so whoever registers the
-    /// robot supplies it.
+    /// The serial is what people and orders call the robot. A roster naming the
+    /// robot's id takes precedence over this one, at registration and afterwards.
     #[must_use]
     pub fn with_serial_number(mut self, serial_number: impl Into<String>) -> Self {
         self.serial_number = Some(serial_number.into());

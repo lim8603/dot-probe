@@ -941,16 +941,3 @@ export function filterRoster(robots: Robot[], statusFilter: string | null): Robo
   if (!statusFilter) return robots;
   return robots.filter((robot) => robot.status === statusFilter);
 }
-
-/**
- * Resolves a deep link target (`/fleet?robot=<value>`): links from master data carry the serial,
- * links inside monitoring the runtime id, so **both** are accepted.
- */
-export function matchRobot(robots: Robot[], key: string | null): Robot | null {
-  if (!key) return null;
-  return (
-    robots.find((r) => r.robotId === key) ??
-    robots.find((r) => r.serialNumber !== null && r.serialNumber === key) ??
-    null
-  );
-}

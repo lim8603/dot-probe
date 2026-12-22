@@ -47,6 +47,7 @@ import {
   overrideBlockKey,
   type OverrideKind,
   overrideOf,
+  overrideErrorText,
   useSolutionOverrides,
 } from './useSolutionOverrides';
 import MapObjectPopup, { type DoorCard, type MapObjectKind } from './MapObjectPopup';
@@ -71,7 +72,8 @@ import type { HeldMission } from './heldApi';
 import type { AlarmLive, Robot, ZoneLive } from './fleetTypes';
 import { doorHolders, doorLeftOpen, isDoor } from './doors';
 import { formatElapsed } from './alarmText';
-import { useAppSelector } from '../../app/hooks';
+import { useAppDispatch, useAppSelector } from '../../app/hooks';
+import { notificationEnqueued } from '../ui/uiSlice';
 import { useStableValue } from '../../hooks/useStableValue';
 
 export interface FleetMapProps {
@@ -83,6 +85,8 @@ export interface FleetMapProps {
   mapVersionId: string | null;
   robots: RobotMarker[];
   selectedRobotId: string | null;
+  /** Display name of a robot by id, also for one that is not on the map. */
+  robotName: (robotId: string) => string;
   /** Full state of the selected robot; the popup also shows battery and connection. */
   selectedRobot: Robot | null;
   /** The held mission locking the selected robot, if any. */
@@ -366,6 +370,7 @@ export default function FleetMap({
   mapVersionId,
   robots,
   selectedRobotId,
+  robotName,
   selectedRobot,
   selectedRobotAlarm = null,
   alarms = NO_ALARMS,
@@ -418,7 +423,13 @@ export default function FleetMap({
   if (docKey.doc !== doc) setDocKey({ doc, key: docKey.key + 1 });
   // Runtime override layer (ADR-068). The overlay is the **design source** and can draw disabled
   // objects; this list says what is disabled now.
-  const overrides = useSolutionOverrides(solutionId ?? undefined);
+  const dispatch = useAppDispatch();
+  const overrideFailed = useCallback(
+    (kind: OverrideKind, error: unknown) =>
+      dispatch(notificationEnqueued(overrideErrorText(t, kind, error), 'error')),
+    [dispatch, t],
+  );
+  const overrides = useSolutionOverrides(solutionId ?? undefined, overrideFailed);
   const [view, setView] = useState<MapViewApi | null>(null);
   const [visibility, setVisibility] = useState<Record<FleetLayerKey, boolean>>(DEFAULT_VISIBLE);
   const [layerMenuAt, setLayerMenuAt] = useState<HTMLElement | null>(null);
@@ -718,13 +729,13 @@ export default function FleetMap({
    * Display name of what an override row points at, for the "disabled right now" list.
    *
    * It lives here because the list carries only `{kind, object_id}` and names exist only in the
-   * overlay. Robots are not in the overlay; their **serial is the name**. Returns `null` when nothing
+   * overlay. Robots are not in the overlay and are named by `robotName`. Returns `null` when nothing
    * matches so the list shows the id instead; orphan rows carried across a promotion look like that,
    * and the operator can delete them. See ADR-068.
    */
   const overrideName = useCallback(
     (kind: OverrideKind, objectId: string): string | null => {
-      if (kind === 'robot') return objectId;
+      if (kind === 'robot') return robotName(objectId);
       if (!doc) return null;
       switch (kind) {
         case 'zone':
@@ -748,7 +759,7 @@ export default function FleetMap({
           return null;
       }
     },
-    [doc, ts],
+    [doc, ts, robotName],
   );
 
   const zoneLabel = useMemo(() => {
@@ -1057,39 +1068,17 @@ export default function FleetMap({
               onClearSeed={onClearSeed}
               hasSeed={hasSeed}
               seedBusy={seedBusy}
-              // A robot is named by its **serial** (ADR-068): monitoring drops the declared instance uuid and
-              // joins the roster by serial, so an override keyed by uuid would save and do nothing. A robot
-              // connected without a serial has **no name to disable it by**.
-              override={
-                selectedRobot.serialNumber
-                  ? overrideOf(overrides.map, 'robot', selectedRobot.serialNumber)
-                  : undefined
+              // Any robot can be switched, one without a serial too: the key is its id (ADR-068). One
+              // that is not in master data is refused by the server, and the toast says so.
+              override={overrideOf(overrides.map, 'robot', selectedRobot.robotId)}
+              canOverride={overrideBlock === null}
+              overrideBlockedReason={overrideBlock ? t(overrideBlock) : undefined}
+              overrideBusy={isOverridePending(overrides.pending, 'robot', selectedRobot.robotId)}
+              onToggleOverride={(next) => void overrides.set('robot', selectedRobot.robotId, next)}
+              onSetOverrideReason={(reason) =>
+                void overrides.set('robot', selectedRobot.robotId, selectedRobot.enabled !== false, reason)
               }
-              canOverride={overrideBlock === null && Boolean(selectedRobot.serialNumber)}
-              overrideBlockedReason={
-                !selectedRobot.serialNumber
-                  ? t('override.robotNeedsSerial')
-                  : overrideBlock
-                    ? t(overrideBlock)
-                    : undefined
-              }
-              overrideBusy={
-                selectedRobot.serialNumber
-                  ? isOverridePending(overrides.pending, 'robot', selectedRobot.serialNumber)
-                  : false
-              }
-              onToggleOverride={(next) => {
-                const serial = selectedRobot.serialNumber;
-                if (serial) void overrides.set('robot', serial, next);
-              }}
-              onSetOverrideReason={(reason) => {
-                const serial = selectedRobot.serialNumber;
-                if (serial) void overrides.set('robot', serial, selectedRobot.enabled !== false, reason);
-              }}
-              onRevertOverride={() => {
-                const serial = selectedRobot.serialNumber;
-                if (serial) void overrides.clear('robot', serial);
-              }}
+              onRevertOverride={() => void overrides.clear('robot', selectedRobot.robotId)}
             />
           ) : null
         }
@@ -1113,7 +1102,7 @@ export default function FleetMap({
           // Robots are not world objects and go to their own popup; opening it on the map from the list keeps
           // the "read paired" rule.
           if (kind === 'robot') {
-            const match = robots.find((r) => r.label === objectId);
+            const match = robots.find((r) => r.robotId === objectId);
             pickObject(null);
             onSelectRobot(match ? match.robotId : null);
             return;

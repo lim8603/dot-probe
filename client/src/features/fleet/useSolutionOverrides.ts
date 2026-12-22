@@ -12,6 +12,7 @@
  * when**, and the server notifies monitoring only after the write commits.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { TFunction } from 'i18next';
 
 import { apiClient } from '../../api/client';
 import type { components } from '../../api/generated';
@@ -145,6 +146,22 @@ export function isFleetNotReady(error: unknown): boolean {
   );
 }
 
+/**
+ * What to tell the user when an override write fails.
+ *
+ * The server takes a robot override only for a robot instance and answers 422 otherwise, which is
+ * how a robot connected for development, unknown to master data, is refused.
+ */
+export function overrideErrorText(t: TFunction<'fleet'>, kind: OverrideKind, error: unknown): string {
+  if (isFleetNotReady(error)) return t('override.waitingForFleet');
+  if (kind === 'robot' && error instanceof ApiError && error.status === 422) {
+    return t('override.robotNotRegistered');
+  }
+  return t('override.writeFailed', {
+    detail: error instanceof Error ? error.message : String(error),
+  });
+}
+
 /** Folds a `fleet_not_ready` refusal in: the switch waits until a read says Fleet is ready. */
 export function withFleetNotReady(read: DeliveryRead): DeliveryRead {
   return {
@@ -198,8 +215,6 @@ export interface SolutionOverridesState {
   loadError: string | null;
   /** Keys of objects with a write in flight; only their toggles are disabled. */
   pending: ReadonlySet<string>;
-  /** Last write failure; cleared by the next write attempt. */
-  writeError: string | null;
   /**
    * Whether Fleet has the saved overrides. While `pending`, the map draws what was saved but robots
    * still run on the previous layer, so the screen has to say so.
@@ -219,13 +234,20 @@ export interface SolutionOverridesState {
   reload: () => Promise<void>;
 }
 
-/** Loads a solution's runtime overrides and exposes set / clear; `undefined` yields no rows. */
-export function useSolutionOverrides(solutionId: string | undefined): SolutionOverridesState {
+/**
+ * Loads a solution's runtime overrides and exposes set / clear; `undefined` yields no rows.
+ *
+ * A caller that writes must pass `onWriteFailed` and tell the user: a refused write changes nothing
+ * on screen, so the switch would only fall back. Keep it stable between renders.
+ */
+export function useSolutionOverrides(
+  solutionId: string | undefined,
+  onWriteFailed?: (kind: OverrideKind, error: unknown) => void,
+): SolutionOverridesState {
   const [rows, setRows] = useState<readonly SolutionOverride[]>([]);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
-  const [writeError, setWriteError] = useState<string | null>(null);
   const [deliveryRead, setDeliveryRead] = useState<DeliveryRead>(NO_DELIVERY_READ);
 
   const fetchRows = useCallback(
@@ -297,7 +319,6 @@ export function useSolutionOverrides(solutionId: string | undefined): SolutionOv
     async (kind: OverrideKind, objectId: string, run: () => Promise<void>): Promise<boolean> => {
       if (!solutionId) return false;
       const key = keyOf(kind, objectId);
-      setWriteError(null);
       setPending((current) => new Set(current).add(key));
       try {
         await run();
@@ -306,7 +327,7 @@ export function useSolutionOverrides(solutionId: string | undefined): SolutionOv
         await Promise.all([fetchRows(), fetchDelivery()]);
         return true;
       } catch (e) {
-        setWriteError(e instanceof Error ? e.message : String(e));
+        onWriteFailed?.(kind, e);
         if (isFleetNotReady(e)) {
           setDeliveryRead(withFleetNotReady);
           void fetchDelivery();
@@ -320,7 +341,7 @@ export function useSolutionOverrides(solutionId: string | undefined): SolutionOv
         });
       }
     },
-    [solutionId, fetchRows, fetchDelivery],
+    [solutionId, fetchRows, fetchDelivery, onWriteFailed],
   );
 
   const set = useCallback(
@@ -357,7 +378,6 @@ export function useSolutionOverrides(solutionId: string | undefined): SolutionOv
     loading,
     loadError,
     pending,
-    writeError,
     delivery: deliveryRead.delivery,
     deliveryUnknown: deliveryRead.unknown,
     fleetReady: fleetReady(deliveryRead),

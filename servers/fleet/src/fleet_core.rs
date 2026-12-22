@@ -1042,7 +1042,6 @@ pub enum UpdateOutcome {
 /// waits on it.
 #[derive(Debug, Clone)]
 struct UpdateWatch {
-    robot: Uuid,
     signal: UpdateReadySignal,
     /// Fleet sim time (ms) the hold began, or the watch was taken up again after a
     /// restart.
@@ -1592,11 +1591,11 @@ pub enum PayloadBusy {
 /// Emitted once, when the robot's `software-update` hold task is first dispatched
 /// — that is the moment it has arrived at its service point and is held out of
 /// the pool. Carries only what the fleet knows and Solution needs: the robot's
-/// serial (Solution resolves by it) and the release the order asked for.
+/// id and the release the order asked for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UpdateReadySignal {
-    /// The robot's master-data serial — the stable name Solution resolves it by.
-    pub robot_serial: String,
+    /// The robot's instance id (`robot_instances.id`).
+    pub robot_id: Uuid,
     /// The release the order asked this robot to run.
     pub release_id: String,
     /// The hold this signal is for: the hold task's id. Every repeat carries it,

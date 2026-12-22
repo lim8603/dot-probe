@@ -380,49 +380,241 @@ async fn overrides_of(fx: &Fixture, id: &str) -> (Vec<(String, String, String)>,
     (rows, list)
 }
 
-/// A robot's override follows its serial when the serial is corrected: the fleet names the
-/// robot by it, and a robot taken out of service must not come back by a correction.
+/// A robot is turned off by its instance id, in whatever letters it was sent,
+/// and stays off through a serial correction. Anything that names no robot is
+/// refused: it would be stored and then turn nothing off.
 #[tokio::test]
-async fn a_robots_override_follows_a_corrected_serial() {
+async fn a_robots_override_names_it_by_id() {
     let Some((fx, _db)) = scratch_fixture().await else {
         return;
     };
-    let (_, id) = seed_solution(&fx, "ovr-serial").await;
+    let (_, id) = seed_solution(&fx, "ovr-robot").await;
     promote(&fx, &id).await;
     run_without_fleet(&fx, &id).await;
-    let model_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO robot_models (name, robot_type) VALUES ($1, 'amr') RETURNING id",
-    )
-    .bind(name("serial-model"))
-    .fetch_one(&fx.pool)
-    .await
-    .unwrap();
-    let old = name("SN-OLD");
-    let new = name("SN-NEW");
-    let robot: Uuid = sqlx::query_scalar(
-        "INSERT INTO robot_instances (model_id, serial_number) VALUES ($1, $2) RETURNING id",
-    )
-    .bind(model_id)
-    .bind(&old)
-    .fetch_one(&fx.pool)
-    .await
-    .unwrap();
-    turn_off(&fx, &id, "robot", &old, "drive repair").await;
-    // A row left on the new serial by a robot that is gone gives way.
-    turn_off(&fx, &id, "robot", &new, "stale").await;
+    let (model_id, robot, serial) = seed_robot(&fx, "SN-OLD").await;
 
+    for stranger in [serial.clone(), Uuid::new_v4().to_string()] {
+        let (status, body) = send(
+            &fx.app,
+            "PUT",
+            &uri(&id, "robot", &stranger),
+            Some(json!({ "enabled": false })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    }
+
+    turn_off(
+        &fx,
+        &id,
+        "robot",
+        &robot.to_string().to_uppercase(),
+        "drive repair",
+    )
+    .await;
+    let audited: Value = sqlx::query_scalar(
+        "SELECT detail FROM audit_log
+         WHERE action = 'solution.override.set' AND target_id = $1::uuid",
+    )
+    .bind(&id)
+    .fetch_one(&fx.pool)
+    .await
+    .unwrap();
+    assert_eq!(audited["serial_number"], json!(serial), "{audited}");
+
+    let corrected = name("SN-NEW");
     let (status, body) = send(
         &fx.app,
         "PUT",
         &format!("/api/v1/robot-instances/{robot}"),
-        Some(json!({ "model_id": model_id, "serial_number": new })),
+        Some(json!({ "model_id": model_id, "serial_number": corrected })),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let (rows, _) = overrides_of(&fx, &id).await;
     assert_eq!(
         rows,
-        vec![("robot".to_owned(), new.clone(), "drive repair".to_owned())]
+        vec![(
+            "robot".to_owned(),
+            robot.to_string(),
+            "drive repair".to_owned()
+        )]
+    );
+
+    // A robot taken out of master data keeps its row: it may still be connected.
+    // The row can still be cleared.
+    let (status, body) = send(
+        &fx.app,
+        "DELETE",
+        &format!("/api/v1/robot-instances/{robot}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert_eq!(overrides_of(&fx, &id).await.0.len(), 1);
+    let (status, body) = send(
+        &fx.app,
+        "DELETE",
+        &uri(&id, "robot", &robot.to_string().to_uppercase()),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert!(overrides_of(&fx, &id).await.0.is_empty());
+    let (status, body) = send(&fx.app, "DELETE", &uri(&id, "robot", &serial), None).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+}
+
+/// Seeds a robot: `(model_id, instance_id, serial)`.
+async fn seed_robot(fx: &Fixture, label: &str) -> (Uuid, Uuid, String) {
+    let model_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO robot_models (name, robot_type) VALUES ($1, 'amr') RETURNING id",
+    )
+    .bind(name(label))
+    .fetch_one(&fx.pool)
+    .await
+    .unwrap();
+    let serial = name(label);
+    let robot: Uuid = sqlx::query_scalar(
+        "INSERT INTO robot_instances (model_id, serial_number) VALUES ($1, $2) RETURNING id",
+    )
+    .bind(model_id)
+    .bind(&serial)
+    .fetch_one(&fx.pool)
+    .await
+    .unwrap();
+    (model_id, robot, serial)
+}
+
+/// Records that the fleet of `solution` has every change made so far.
+async fn mark_all_delivered(pool: &sqlx::PgPool, solution: &str) {
+    sqlx::query(
+        "INSERT INTO solution_override_delivery (solution_id, generation, delivered)
+         VALUES ($1::uuid, 4, 4)",
+    )
+    .bind(solution)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// The solutions whose fleet is to be sent the layer again, in id order.
+async fn solutions_behind(pool: &sqlx::PgPool) -> Vec<String> {
+    let mut behind: Vec<String> = sqlx::query_scalar(
+        "SELECT solution_id::text FROM solution_override_delivery WHERE generation > delivered",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    behind.sort();
+    behind
+}
+
+/// The robot rows an upgraded database holds: a serial becomes the robot's id,
+/// a serial row and an id row of one solution become one that stays off, a row
+/// naming no robot goes, and other kinds stand.
+#[tokio::test]
+async fn the_upgrade_moves_robot_overrides_from_serials_to_ids() {
+    let Some((fx, _db)) = scratch_fixture().await else {
+        return;
+    };
+    let (_, id) = seed_solution(&fx, "ovr-upgrade").await;
+    let (_, other) = seed_solution(&fx, "ovr-upgrade-2").await;
+    let mut robots = Vec::new();
+    let mut serials = Vec::new();
+    for _ in 0..3 {
+        let (_, robot, serial) = seed_robot(&fx, "upgrade").await;
+        robots.push(robot.to_string());
+        serials.push(serial);
+    }
+    for (solution, kind, object_id, enabled, reason) in [
+        (&id, "robot", serials[0].clone(), false, "serial row"),
+        // Both sides of a collision, off on either one.
+        (&id, "robot", serials[1].clone(), false, "off by serial"),
+        (&id, "robot", robots[1].clone(), true, "on by id"),
+        (&id, "robot", serials[2].clone(), true, "on by serial"),
+        (&id, "robot", robots[2].to_uppercase(), false, "off by id"),
+        (&id, "robot", "GONE".to_owned(), false, "no such robot"),
+        (
+            &id,
+            "robot",
+            Uuid::new_v4().to_string(),
+            false,
+            "no such id",
+        ),
+        (&id, "node", serials[0].clone(), false, "a node"),
+        (&other, "robot", serials[0].clone(), true, "elsewhere"),
+    ] {
+        sqlx::query(
+            "INSERT INTO solution_overrides (solution_id, kind, object_id, enabled, reason)
+             VALUES ($1::uuid, $2, $3, $4, $5)",
+        )
+        .bind(solution)
+        .bind(kind)
+        .bind(object_id)
+        .bind(enabled)
+        .bind(reason)
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    }
+
+    // The fleet of `id` has everything sent so far; `quiet` has no robot row.
+    let (_, quiet) = seed_solution(&fx, "ovr-upgrade-3").await;
+    for solution in [&id, &quiet] {
+        mark_all_delivered(&fx.pool, solution).await;
+    }
+
+    let upgrade = probe_solution_server::MIGRATOR
+        .iter()
+        .find(|m| m.version == 15)
+        .expect("migration 15");
+    sqlx::raw_sql(&upgrade.sql)
+        .execute(&fx.pool)
+        .await
+        .expect("apply");
+
+    let mut concerned = [id.clone(), other.clone()];
+    concerned.sort();
+    assert_eq!(
+        solutions_behind(&fx.pool).await,
+        concerned,
+        "their fleets are sent the layer again"
+    );
+
+    let row = |kind: &str, object_id: &str, enabled: bool, reason: &str| {
+        (
+            kind.to_owned(),
+            object_id.to_owned(),
+            enabled,
+            reason.to_owned(),
+        )
+    };
+    let rows_of = |solution: String| {
+        let pool = fx.pool.clone();
+        async move {
+            sqlx::query_as::<_, (String, String, bool, String)>(
+                "SELECT kind, object_id, enabled, reason FROM solution_overrides
+                 WHERE solution_id = $1::uuid ORDER BY reason",
+            )
+            .bind(solution)
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    assert_eq!(
+        rows_of(id).await,
+        vec![
+            row("node", &serials[0], false, "a node"),
+            row("robot", &robots[2], false, "off by id"),
+            row("robot", &robots[1], false, "off by serial"),
+            row("robot", &robots[0], false, "serial row"),
+        ]
+    );
+    assert_eq!(
+        rows_of(other).await,
+        vec![row("robot", &robots[0], true, "elsewhere")]
     );
 }
 
@@ -455,7 +647,9 @@ async fn overrides_follow_the_site_across_a_re_promotion() {
 
     turn_off(&fx, &first, "node", "N-keep", "repair").await;
     turn_off(&fx, &first, "node", "N-gone", "floor repair").await;
-    turn_off(&fx, &first, "robot", "SN-T1", "battery swap").await;
+    let (_, robot, _) = seed_robot(&fx, "SN-T1").await;
+    let robot = robot.to_string();
+    turn_off(&fx, &first, "robot", &robot, "battery swap").await;
     // Switching live needs the current live stopped.
     sqlx::query("UPDATE solutions SET state = 'Stopped' WHERE id = $1::uuid")
         .bind(&first)
@@ -494,11 +688,7 @@ async fn overrides_follow_the_site_across_a_re_promotion() {
         carried,
         vec![
             ("node".to_owned(), "N-keep".to_owned(), "repair".to_owned()),
-            (
-                "robot".to_owned(),
-                "SN-T1".to_owned(),
-                "battery swap".to_owned()
-            ),
+            ("robot".to_owned(), robot, "battery swap".to_owned()),
         ],
         "kept what still points at something, the why included: {list}"
     );

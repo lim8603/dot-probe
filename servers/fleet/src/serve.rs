@@ -192,8 +192,8 @@ pub enum ServerCommand {
     /// Release the hold on a robot whose software update Solution installed.
     /// Lands from `SoftwareUpdateInstalled`, the reverse of the readiness signal.
     SoftwareUpdateInstalled {
-        /// The robot's master-data serial (the fleet signalled ready with it).
-        robot_serial: String,
+        /// The robot's instance id, as the readiness signal named it.
+        robot_id: Uuid,
         /// The release that was installed.
         release_id: String,
         /// The hold it ends.
@@ -204,8 +204,8 @@ pub enum ServerCommand {
     /// Take in how a held software update ended short of an install. Lands from
     /// `SoftwareUpdateSettled`.
     SoftwareUpdateSettled {
-        /// The robot's master-data serial.
-        robot_serial: String,
+        /// The robot's instance id.
+        robot_id: Uuid,
         /// The release the update was for.
         release_id: String,
         /// The hold it ends.
@@ -1073,10 +1073,8 @@ pub(crate) fn build_update(
                 .robot_alarm_grade(snapshot.robot_id)
                 .map(|g| g.to_string());
             // A robot has no design layer, so without an override it is in service
-            // (ADR-068). A robot without a serial has no name to switch off by.
-            let in_service = serial
-                .as_deref()
-                .is_none_or(|s| runtime.overrides().robot_available(s));
+            // (ADR-068).
+            let in_service = runtime.overrides().robot_available(snapshot.robot_id);
             RobotLive::from_snapshot(&snapshot, serial, is_charging)
                 .with_route(route)
                 .with_alarm_grade(alarm_grade)
@@ -1406,27 +1404,22 @@ fn apply_settle_command(
 fn apply_software_update_command(runtime: &mut FleetRuntime, command: ServerCommand) {
     match command {
         ServerCommand::SoftwareUpdateInstalled {
-            robot_serial,
+            robot_id,
             release_id,
             ticket,
             reply,
         } => {
-            let _ =
-                reply.send(runtime.complete_software_update(&robot_serial, &release_id, ticket));
+            let _ = reply.send(runtime.complete_software_update(robot_id, &release_id, ticket));
         }
         ServerCommand::SoftwareUpdateSettled {
-            robot_serial,
+            robot_id,
             release_id,
             ticket,
             outcome,
             reply,
         } => {
-            let _ = reply.send(runtime.settle_software_update(
-                &robot_serial,
-                &release_id,
-                ticket,
-                outcome,
-            ));
+            let _ =
+                reply.send(runtime.settle_software_update(robot_id, &release_id, ticket, outcome));
         }
         _ => {}
     }
@@ -3154,9 +3147,15 @@ fn roster_from_configs(
     for config in configs {
         if config.serial_number.is_empty() {
             return Err(Status::invalid_argument(
-                "robot serial_number is required — it is the join key",
+                "robot serial_number is required — it is what people and orders call the robot",
             ));
         }
+        let robot_id = uuid::Uuid::parse_str(&config.robot_id).map_err(|_| {
+            Status::invalid_argument(format!(
+                "robot {}: robot_id `{}` is not a UUID — what the roster declares is kept under it",
+                config.serial_number, config.robot_id,
+            ))
+        })?;
         let mut capabilities = probe_fleet_interface::Capabilities::new();
         for id in &config.capabilities {
             if !capability::is_declarable(id, capability::Subject::Robot) {
@@ -3173,8 +3172,7 @@ fn roster_from_configs(
         let body = footprint(&config);
         roster.push(crate::runtime::RobotDeclaration {
             serial_number: config.serial_number,
-            // An id that is not a UUID addresses nothing; the robot stays declared.
-            robot_id: uuid::Uuid::parse_str(&config.robot_id).ok(),
+            robot_id,
             capabilities,
             longer_side_m: (longer_mm > 0).then(|| f64::from(longer_mm) / 1000.0),
             deviation: deviation_limits(config.path_deviation_mm, config.heading_deviation_deg),
@@ -3405,6 +3403,22 @@ fn overrides_from_wire(rows: &[probe_proto::fleet::ObjectOverride]) -> crate::ov
         rows.iter()
             .map(|r| (r.kind.as_str(), r.object_id.as_str(), r.enabled)),
     )
+}
+
+/// The robot and release a software update's outcome is for.
+///
+/// # Errors
+/// `INVALID_ARGUMENT` when either is missing or the robot id is not a UUID.
+fn update_target(robot_id: &str, release_id: &str) -> Result<(Uuid, String), Status> {
+    let (robot_id, release_id) = (robot_id.trim(), release_id.trim());
+    if robot_id.is_empty() || release_id.is_empty() {
+        return Err(Status::invalid_argument(
+            "robot_id and release_id are required",
+        ));
+    }
+    let robot_id = Uuid::parse_str(robot_id)
+        .map_err(|_| Status::invalid_argument("robot_id is not a UUID"))?;
+    Ok((robot_id, release_id.to_owned()))
 }
 
 /// The hold a software update's outcome names, from its envelope's
@@ -3795,18 +3809,12 @@ impl FleetService for FleetGrpc {
         request: Request<SoftwareUpdateInstalledRequest>,
     ) -> Result<Response<SoftwareUpdateInstalledResponse>, Status> {
         let req = request.into_inner();
-        let robot_serial = req.robot_serial.trim().to_owned();
-        let release_id = req.release_id.trim().to_owned();
-        if robot_serial.is_empty() || release_id.is_empty() {
-            return Err(Status::invalid_argument(
-                "robot_serial and release_id are required",
-            ));
-        }
+        let (robot_id, release_id) = update_target(&req.robot_id, &req.release_id)?;
         let ticket = update_ticket(req.envelope.as_ref())?;
         let (tx, rx) = oneshot::channel();
         self.commands
             .send(ServerCommand::SoftwareUpdateInstalled {
-                robot_serial,
+                robot_id,
                 release_id,
                 ticket,
                 reply: tx,
@@ -3817,7 +3825,7 @@ impl FleetService for FleetGrpc {
             .await
             .map_err(|_| Status::internal("no reply"))?
             .map_err(Status::internal)?;
-        // Nothing held for this (serial, release) is not an error — a stale or
+        // Nothing held for this (robot, release) is not an error — a stale or
         // duplicate loopback closes nothing. The caller reads `released`.
         Ok(Response::new(SoftwareUpdateInstalledResponse {
             envelope: None,
@@ -3836,13 +3844,7 @@ impl FleetService for FleetGrpc {
     ) -> Result<Response<SoftwareUpdateSettledResponse>, Status> {
         use crate::fleet_core::UpdateOutcome;
         let req = request.into_inner();
-        let robot_serial = req.robot_serial.trim().to_owned();
-        let release_id = req.release_id.trim().to_owned();
-        if robot_serial.is_empty() || release_id.is_empty() {
-            return Err(Status::invalid_argument(
-                "robot_serial and release_id are required",
-            ));
-        }
+        let (robot_id, release_id) = update_target(&req.robot_id, &req.release_id)?;
         let ticket = update_ticket(req.envelope.as_ref())?;
         let outcome = match SoftwareUpdateOutcome::try_from(req.outcome) {
             Ok(SoftwareUpdateOutcome::Failed) => UpdateOutcome::Failed(req.reason),
@@ -3858,7 +3860,7 @@ impl FleetService for FleetGrpc {
         let (tx, rx) = oneshot::channel();
         self.commands
             .send(ServerCommand::SoftwareUpdateSettled {
-                robot_serial,
+                robot_id,
                 release_id,
                 ticket,
                 outcome,
@@ -7821,11 +7823,28 @@ mod tests {
         assert!(update_ticket(Some(&with("hold-1"))).is_err());
     }
 
+    /// The robot id is what every declared fact is kept under, so a roster
+    /// naming a robot without one is refused.
+    #[test]
+    fn a_roster_robot_without_a_robot_id_is_refused() {
+        for robot_id in ["", "AMR-1"] {
+            let config = RobotConfig {
+                robot_id: robot_id.to_string(),
+                serial_number: "SIM-01".to_string(),
+                ..Default::default()
+            };
+            let refused = roster_from_configs(vec![config]).expect_err(robot_id);
+            assert_eq!(refused.code(), tonic::Code::InvalidArgument);
+            assert!(refused.message().contains("SIM-01"), "{refused:?}");
+        }
+    }
+
     /// The declaration carries the model's longer side in metres; a model with no
     /// size (0 on the wire) declares none.
     #[test]
     fn a_roster_declares_the_longer_side_of_the_model() {
         let config = |width_mm, depth_mm| RobotConfig {
+            robot_id: uuid::Uuid::new_v4().to_string(),
             serial_number: "SIM-01".to_string(),
             width_mm,
             depth_mm,
@@ -7844,6 +7863,7 @@ mod tests {
     #[test]
     fn a_roster_declares_the_deviation_limits_of_the_model() {
         let config = |path_deviation_mm, heading_deviation_deg| RobotConfig {
+            robot_id: uuid::Uuid::new_v4().to_string(),
             serial_number: "SIM-01".to_string(),
             path_deviation_mm,
             heading_deviation_deg,
@@ -7876,6 +7896,7 @@ mod tests {
     fn a_roster_declares_the_footprint_and_field_margins_of_the_model() {
         let config =
             |width_mm, depth_mm, field_side_margin_mm, field_front_margin_mm| RobotConfig {
+                robot_id: uuid::Uuid::new_v4().to_string(),
                 serial_number: "SIM-01".to_string(),
                 width_mm,
                 depth_mm,
@@ -8213,12 +8234,13 @@ mod tests {
     async fn a_sync_declaring_an_unknown_capability_is_refused() {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
         let grpc = FleetGrpc::new(handle.commands.clone(), None);
+        start_session(&grpc, "sol-1").await;
         let err = grpc
             .sync_fleet(Request::new(sync_request(
                 ProtoApplyMode::ApplyDrain,
                 Some(ProtoSnapshot::Robots(RobotRoster {
                     robots: vec![RobotConfig {
-                        robot_id: String::new(),
+                        robot_id: uuid::Uuid::new_v4().to_string(),
                         serial_number: "SIM-01".to_string(),
                         manufacturer: String::new(),
                         capabilities: vec!["navigatoin".to_string()],
@@ -8234,6 +8256,7 @@ mod tests {
             .await
             .expect_err("unknown capability");
         assert_eq!(err.code(), tonic::Code::InvalidArgument);
+        assert!(err.message().contains("navigatoin"), "{err:?}");
     }
 
     // ── The live layer arriving (ADR-068) ────────────────────────────────────
@@ -8303,9 +8326,10 @@ mod tests {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
         let grpc = FleetGrpc::new(handle.commands.clone(), None);
         open_session(&grpc, "sol-1").await;
+        let down = uuid::Uuid::new_v4().to_string();
         grpc.init_fleet(Request::new(init_with_overrides(vec![
             ("equipment", "EQ1", false),
-            ("robot", "R-down", false),
+            ("robot", &down, false),
         ])))
         .await
         .expect("init ok");
@@ -8314,7 +8338,7 @@ mod tests {
         let echoed = grpc
             .sync_fleet(Request::new(override_sync(vec![
                 ("equipment", "EQ1", false),
-                ("robot", "R-down", false),
+                ("robot", &down, false),
             ])))
             .await
             .expect("sync ok")
@@ -8540,7 +8564,7 @@ mod tests {
             apply_mode: ProtoApplyMode::ApplyDrain as i32,
             snapshot: Some(ProtoSnapshot::Robots(RobotRoster {
                 robots: vec![RobotConfig {
-                    robot_id: String::new(),
+                    robot_id: uuid::Uuid::new_v4().to_string(),
                     serial_number: serial.to_owned(),
                     manufacturer: String::new(),
                     capabilities: vec!["navigation".to_owned()],
@@ -8667,7 +8691,7 @@ mod tests {
                 owner: "sol-a".to_owned(),
                 roster: vec![crate::runtime::RobotDeclaration {
                     serial_number: "SIM-A".to_owned(),
-                    robot_id: None,
+                    robot_id: uuid::Uuid::new_v4(),
                     capabilities: probe_fleet_interface::Capabilities::new(),
                     longer_side_m: None,
                     deviation: None,
@@ -8803,9 +8827,10 @@ mod tests {
                 ..Default::default()
             })
         };
+        let robot = uuid::Uuid::new_v4().to_string();
         let installed = |envelope| SoftwareUpdateInstalledRequest {
             envelope,
-            robot_serial: "AMR-1".to_owned(),
+            robot_id: robot.clone(),
             release_id: "rel-1".to_owned(),
         };
         let answer = grpc
@@ -8823,7 +8848,7 @@ mod tests {
         assert_eq!(answer.into_inner().reason, "no_held_update");
         let settled = |envelope| SoftwareUpdateSettledRequest {
             envelope,
-            robot_serial: "AMR-1".to_owned(),
+            robot_id: robot.clone(),
             release_id: "rel-1".to_owned(),
             outcome: SoftwareUpdateOutcome::Cancelled as i32,
             reason: String::new(),
@@ -8843,6 +8868,25 @@ mod tests {
             .software_update_settled(Request::new(settled(None)))
             .await
             .expect_err("no ticket");
+        assert_eq!(refused.code(), tonic::Code::InvalidArgument);
+
+        let by_name = SoftwareUpdateInstalledRequest {
+            robot_id: "AMR-1".to_owned(),
+            ..installed(envelope("", &ticket))
+        };
+        let refused = grpc
+            .software_update_installed(Request::new(by_name))
+            .await
+            .expect_err("a name is not a robot id");
+        assert_eq!(refused.code(), tonic::Code::InvalidArgument);
+        let by_name = SoftwareUpdateSettledRequest {
+            robot_id: "AMR-1".to_owned(),
+            ..settled(envelope("", &ticket))
+        };
+        let refused = grpc
+            .software_update_settled(Request::new(by_name))
+            .await
+            .expect_err("a name is not a robot id");
         assert_eq!(refused.code(), tonic::Code::InvalidArgument);
     }
 
@@ -9547,12 +9591,13 @@ mod tests {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
         let grpc = FleetGrpc::new(handle.commands.clone(), None);
         start_session(&grpc, "sol-1").await;
+        let robot_id = uuid::Uuid::new_v4().to_string();
         let request = || {
             Request::new(sync_request(
                 ProtoApplyMode::ApplyDrain,
                 Some(ProtoSnapshot::Robots(RobotRoster {
                     robots: vec![RobotConfig {
-                        robot_id: String::new(),
+                        robot_id: robot_id.clone(),
                         serial_number: "SIM-01".to_string(),
                         manufacturer: String::new(),
                         capabilities: vec!["navigation".to_string()],

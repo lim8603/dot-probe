@@ -1,20 +1,27 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { apiClient } from '../../api/client';
 import { fetchAllPages } from '../../api/pages';
+import { ApiError } from '../../api/types';
 import type { components } from '../../api/generated';
 import type { Pose } from './fleetTypes';
 
 type RobotInstance = components['schemas']['RobotInstance'];
 type UpsertRobotInstance = components['schemas']['UpsertRobotInstance'];
 
-/** A robot instance's stored seed pose, keyed by serial number. */
+/** What monitoring takes from a robot instance: its stored seed pose, model and name. */
 export interface SeedPoseEntry {
-  instanceId: string;
   /** The instance's robot model, which gives the robot's kind on the map. */
   modelId: string;
+  /** Name of the instance when it was read; a robot on the stream may have been renamed since. */
   serialNumber: string;
   pose: Pose | null;
 }
+
+/**
+ * How a save ended. `unregistered` = the robot has no instance (simulator-made or not registered
+ * yet), so there is nowhere to store the seed.
+ */
+export type SeedSaveResult = 'saved' | 'unregistered' | 'saveFailed';
 
 /** Narrows `seed_pose`, which the contract types as `unknown` (utoipa emits only a description). */
 function toPose(value: unknown): Pose | null {
@@ -24,22 +31,35 @@ function toPose(value: unknown): Pose | null {
   return { x, y, theta };
 }
 
+type RobotRecord = Pick<RobotInstance, 'id' | 'model_id' | 'serial_number' | 'seed_pose'>;
+
+function toEntry(item: RobotRecord): SeedPoseEntry {
+  return {
+    modelId: item.model_id,
+    serialNumber: item.serial_number,
+    pose: toPose(item.seed_pose),
+  };
+}
+
+/** Indexes robot instances by id. */
+export function robotEntries(items: readonly RobotRecord[]): Map<string, SeedPoseEntry> {
+  return new Map(items.map((item) => [item.id, toEntry(item)]));
+}
+
 export interface SeedPoseStore {
-  /** Serial number to stored seed; empty until loaded. */
+  /** Robot instance id to its entry; empty until loaded. */
   entries: Map<string, SeedPoseEntry>;
-  /** Serial number being saved or cleared, used to lock its buttons. */
+  /** Id of the robot being saved or cleared, used to lock its buttons. */
   saving: string | null;
-  /** Last save failure; swallowing it would make a seed silently vanish on the next visit. */
-  error: string | null;
-  save: (serialNumber: string, pose: Pose | null) => Promise<boolean>;
+  /** The result must reach the user: a seed that was not stored vanishes on the next visit. */
+  save: (robotId: string, pose: Pose | null) => Promise<SeedSaveResult>;
 }
 
 /**
  * Persistent store of initial (seed) poses, linking the monitoring view to master data.
  *
- * Robots are matched by **serial number**: `robot_instances.serial_number` in master data and
- * `FleetUpdate.robots[].serial_number` on the live stream. The runtime `robot_id` is issued by
- * Fleet and does not exist in master data.
+ * Robots are matched by **id**: the frame's `robot_id` is `robot_instances.id`. The serial is a name
+ * that can change while the robot runs. See ADR-073.
  *
  * `UpsertRobotInstance` is a full replacement, not a PATCH: an omitted field is erased. Each save
  * therefore re-reads the latest instance, sends every other field back unchanged, and sends the
@@ -48,10 +68,6 @@ export interface SeedPoseStore {
 export function useSeedPoses(enabled: boolean): SeedPoseStore {
   const [entries, setEntries] = useState<Map<string, SeedPoseEntry>>(new Map());
   const [saving, setSaving] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  // Mirrors the latest entries so `save` stays stable and never re-reads the list.
-  const entriesRef = useRef(entries);
-  entriesRef.current = entries;
 
   useEffect(() => {
     if (!enabled) return undefined;
@@ -63,16 +79,7 @@ export function useSeedPoses(enabled: boolean): SeedPoseStore {
           {},
           controller.signal,
         );
-        const collected = new Map<string, SeedPoseEntry>();
-        for (const item of items) {
-          collected.set(item.serial_number, {
-            instanceId: item.id,
-            modelId: item.model_id,
-            serialNumber: item.serial_number,
-            pose: toPose(item.seed_pose),
-          });
-        }
-        setEntries(collected);
+        setEntries(robotEntries(items));
       } catch {
         // A failed load does not block the screen: seeds are just missing while monitoring runs
         // on live data. Unlike a save failure, it is not something the user just did.
@@ -81,21 +88,13 @@ export function useSeedPoses(enabled: boolean): SeedPoseStore {
     return () => controller.abort();
   }, [enabled]);
 
-  const save = useCallback(async (serialNumber: string, pose: Pose | null) => {
-    const entry = entriesRef.current.get(serialNumber);
-    if (!entry) {
-      // Live robot without a master data instance (simulator-made or not registered yet):
-      // there is nowhere to store the seed, so say so.
-      setError(`unregistered:${serialNumber}`);
-      return false;
-    }
-    setSaving(serialNumber);
-    setError(null);
+  const save = useCallback(async (robotId: string, pose: Pose | null): Promise<SeedSaveResult> => {
+    setSaving(robotId);
     try {
       // Re-read the latest state and ETag: PUT replaces the whole row, so sending back the copy
       // from list time would overwrite changes made since.
       const current = await apiClient.getWithMeta<RobotInstance>(
-        `/robot-instances/${entry.instanceId}`,
+        `/robot-instances/${robotId}`,
       );
       const body: UpsertRobotInstance = {
         model_id: current.data.model_id,
@@ -106,28 +105,22 @@ export function useSeedPoses(enabled: boolean): SeedPoseStore {
         seed_pose: pose,
       };
       const saved = await apiClient.putWithMeta<RobotInstance>(
-        `/robot-instances/${entry.instanceId}`,
+        `/robot-instances/${robotId}`,
         body,
         { ifMatch: current.etag ?? undefined },
       );
       setEntries((prev) => {
         const next = new Map(prev);
-        next.set(serialNumber, {
-          instanceId: saved.data.id,
-          modelId: saved.data.model_id,
-          serialNumber: saved.data.serial_number,
-          pose: toPose(saved.data.seed_pose),
-        });
+        next.set(robotId, toEntry(saved.data));
         return next;
       });
-      return true;
+      return 'saved';
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-      return false;
+      return err instanceof ApiError && err.status === 404 ? 'unregistered' : 'saveFailed';
     } finally {
       setSaving(null);
     }
   }, []);
 
-  return { entries, saving, error, save };
+  return { entries, saving, save };
 }

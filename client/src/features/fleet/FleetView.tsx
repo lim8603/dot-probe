@@ -34,7 +34,6 @@ import {
   liveViewChanged,
   servedElsewhereChanged,
   filterTimeline,
-  matchRobot,
   poseSource,
   rewindAdvanced,
   rewindEventMarksToggled,
@@ -123,6 +122,7 @@ import { storeWindow, storedWindow } from './throughputWindow';
 import { loadPickedLive, pickLive, savePickedLive, useLiveSolutions } from './useLiveSolutions';
 import RunningSolutionPicker from './RunningSolutionPicker';
 import { useSeedPoses } from './useSeedPoses';
+import { robotKind, robotNameOf, seedsToApply } from './robotRecords';
 import { robotTopAlarm } from './robotStatus';
 import { payloadMark, robotPayload, settleRobotPayload } from './payloadMemory';
 import { speedCapMark } from './speedCap';
@@ -245,8 +245,7 @@ export default function FleetView() {
   // Display source during rewind; null when live (the fanout as is).
   const frame = useAppSelector(rewindFrame);
 
-  // `/fleet?robot=<id|serial>` is where master data's "operations" deep link lands. Master data
-  // passes the serial, links inside monitoring pass the runtime id, so both are accepted.
+  // `/fleet?robot=<id>` selects that robot; master data's "operations" deep link lands here.
   const [searchParams] = useSearchParams();
   const focusKey = searchParams.get('robot');
 
@@ -301,43 +300,25 @@ export default function FleetView() {
     return connectFleetSocket(dispatch, consoleKey.split('\n'), currentFleetToken);
   }, [dispatch, liveId, consoleKey]);
 
-  // The deep link target resolves against arrived frames; null until the robot shows up.
-  const focusRobot = useMemo(() => matchRobot(robots, focusKey), [robots, focusKey]);
+  // The deep link target is selected once it appears in a frame, and only then: selecting it again on
+  // later frames would take the selection back from whatever the user picked since.
+  const focusRobotId = robots.some((r) => r.robotId === focusKey) ? focusKey : null;
   useEffect(() => {
-    if (focusRobot) dispatch(robotSelected(focusRobot.robotId));
-  }, [focusRobot, dispatch]);
+    if (focusRobotId) dispatch(robotSelected(focusRobotId));
+  }, [focusRobotId, dispatch]);
 
   // Loads stored initial poses, including seeds set in master data.
   const seedStore = useSeedPoses(Boolean(live));
 
-  // Serial → the robot's kind, joined through its master data model; it picks the marker's shape. A
-  // robot not in master data has none and keeps the plain arrow.
+  // The robot's kind comes through its master data model and picks the marker's shape. A robot not in
+  // master data has none and keeps the plain arrow.
   const models = useRobotModels();
-  const kindBySerial = useMemo(() => {
-    const kindOfModel = new Map(models.map((model) => [model.id, model.kind]));
-    const kinds = new Map<string, string>();
-    for (const entry of seedStore.entries.values()) {
-      const kind = kindOfModel.get(entry.modelId);
-      if (kind) kinds.set(entry.serialNumber, kind);
-    }
-    return kinds;
-  }, [models, seedStore.entries]);
+  const kindOfModel = useMemo(() => new Map(models.map((model) => [model.id, model.kind])), [models]);
 
-  // Joined by serial. Frames may arrive before seeds or after, so they are applied once both are
-  // present, and skipped when unchanged; dispatching on every 5 Hz frame would keep the store churning.
+  // Frames may arrive before seeds or after, so they are applied once both are present, and skipped
+  // when unchanged; dispatching on every 5 Hz frame would keep the store churning.
   useEffect(() => {
-    if (seedStore.entries.size === 0) return;
-    for (const robot of robots) {
-      const serial = robot.serialNumber;
-      if (!serial) continue;
-      const stored = seedStore.entries.get(serial)?.pose ?? null;
-      if (stored === null) continue;
-      const current = robot.seedPose;
-      if (current && current.x === stored.x && current.y === stored.y && current.theta === stored.theta) {
-        continue;
-      }
-      dispatch(seedPoseSet({ robotId: robot.robotId, pose: stored }));
-    }
+    for (const seed of seedsToApply(robots, seedStore.entries)) dispatch(seedPoseSet(seed));
   }, [robots, seedStore.entries, dispatch]);
 
   // ── Live Rewind ──────────────────────────────────────────────────
@@ -815,12 +796,12 @@ export default function FleetView() {
             inService: robot.enabled !== false,
             payloadHold: heldByRobot.has(robot.robotId),
             payload: payloadMark(robotPayload(robot, displayAlarms)),
-            kind: robot.serialNumber ? (kindBySerial.get(robot.serialNumber) ?? null) : null,
+            kind: robotKind(robot.robotId, seedStore.entries, kindOfModel),
             speedCap: speedCapMark(robot.speedCapMps),
           },
         ];
       }),
-    [displayRobots, heldByRobot, displayAlarms, kindBySerial],
+    [displayRobots, heldByRobot, displayAlarms, seedStore.entries, kindOfModel],
   );
 
   // Full state for the popup; markers carry only what drawing needs, so they lack battery and mode.
@@ -1022,26 +1003,19 @@ export default function FleetView() {
 
   const cancelSeeding = useCallback(() => setSeeding(null), []);
 
-  // Seeds are saved by serial, the only key linking master data's robot instance to the runtime
-  // robot. A robot without a serial has nowhere to store one.
+  const robotName = useCallback(
+    (robotId: string) => robotNameOf(robotId, displayRobots, seedStore.entries),
+    [displayRobots, seedStore.entries],
+  );
+
+  const saveSeed = seedStore.save;
   const persistSeed = useCallback(
     async (robotId: string, pose: Pose | null) => {
-      const robot = robots.find((r) => r.robotId === robotId);
-      const serial = robot?.serialNumber ?? null;
-      if (!serial) {
-        setSeedError(t('seed.error.noSerial'));
-        return;
-      }
-      const ok = await seedStore.save(serial, pose);
-      if (!ok) {
-        setSeedError(
-          seedStore.error?.startsWith('unregistered:')
-            ? t('seed.error.unregistered', { serial })
-            : t('seed.error.saveFailed'),
-        );
-      }
+      const result = await saveSeed(robotId, pose);
+      if (result === 'saved') return;
+      setSeedError(t(`seed.error.${result}`, { robot: robotName(robotId) }));
     },
-    [robots, seedStore, t],
+    [saveSeed, robotName, t],
   );
 
   const handleSeedPoint = useCallback(
@@ -1457,6 +1431,7 @@ export default function FleetView() {
             robotRequest={robotRequest}
             nowMs={stripNowMs}
             onSelectRobot={handleSelectRobot}
+            robotName={robotName}
             seeding={
               seeding ? { label: seeding.label, stage: seeding.anchor ? 'heading' : 'position' } : null
             }

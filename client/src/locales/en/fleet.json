@@ -11,8 +11,7 @@
       "heading": "{{robot}} — click the direction it faces"
     },
     "error": {
-      "noSerial": "This robot has no serial number, so its initial pose cannot be stored.",
-      "unregistered": "No baseline-data robot matches {{serial}}. Register the robot before setting an initial pose.",
+      "unregistered": "No baseline-data robot matches {{robot}}. Register the robot before setting an initial pose.",
       "saveFailed": "Could not save the initial pose."
     }
   },
@@ -944,7 +943,8 @@
     },
     "zoneTaxonomy": "Taxonomy: {{taxonomy}}",
     "portLevel": "Level {{level}}",
-    "robotNeedsSerial": "A robot with no serial number cannot be switched off.",
+    "robotNotRegistered": "This robot is not registered in the baseline data, so it cannot be switched on or off. Register the robot first.",
+    "writeFailed": "Could not change the use setting: {{detail}}",
     "waitingForFleet": "Waiting for Fleet to be ready.",
     "unavailable": "Unavailable",
     "robotNote": "Orders already published are not recalled — this excludes it from new assignments.",

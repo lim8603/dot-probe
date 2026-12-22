@@ -46,16 +46,16 @@ use probe_world::{Polygon, RouteNode, Zone};
 #[test]
 fn reloading_the_world_keeps_what_the_site_switched_off() {
     let mut core = core_with_world();
-    core.set_overrides(Overrides::from_wire([("robot", "AMR-07", false)]));
+    let robot = Uuid::new_v4();
+    let id = robot.to_string();
+    core.set_overrides(Overrides::from_wire([("robot", id.as_str(), false)]));
 
     let (graph, zones) = line_world();
     core.set_world(graph, zones);
 
     let (mission, _) = nav_mission_to("B");
     core.submit_mission(mission).unwrap();
-    let robot = Uuid::new_v4();
-    let mut reported = input(robot, 0.0, 0.0, true);
-    reported.serial_number = Some("AMR-07".to_string());
+    let reported = input(robot, 0.0, 0.0, true);
     let decision = core.begin_tick(std::slice::from_ref(&reported));
     assert!(
         decision.dispatches.is_empty(),
@@ -981,21 +981,20 @@ fn the_pio_alarm_of_an_unassigned_pick_stands_while_the_only_other_robot_is_out_
     use probe_host_interface::HostStepKind::Pick;
     let mut core = core_at_port(equipment_port(ProtocolExecutor::Robot), vec![pinned("p-1")]);
     steps_order(&mut core, "MES-UNBOUND-OFF", vec![(Pick, "P-RACK")]);
-    core.set_overrides(Overrides::from_wire([("robot", "AMR-OFF", false)]));
     let [silent, off] = [(); 2].map(|()| Uuid::new_v4());
+    let off_id = off.to_string();
+    core.set_overrides(Overrides::from_wire([("robot", off_id.as_str(), false)]));
     let alarm_up = |core: &FleetCore| {
         core.active_alarms()
             .any(|a| a.code.as_str() == ROBOT_PIO_MISSING_CODE)
     };
     let booted = || on_boot(rf_loader(silent, 0.0), "b1", Some("b1"));
     let switched_off = || {
-        let mut robot = handed_over(
+        handed_over(
             rf_loader(off, 20.0),
             CONTRACT_VERSION,
             &[capability::LOAD_HANDLING, capability::PIO_RF],
-        );
-        robot.serial_number = Some("AMR-OFF".to_owned());
-        robot
+        )
     };
     core.begin_tick(&[booted()]);
     core.finish_tick();
@@ -2960,7 +2959,7 @@ fn a_failed_install_keeps_the_robot_held_with_an_alarm() {
     assert_eq!(signals.len(), 1, "readiness was signalled");
 
     let failed = UpdateOutcome::Failed("the host agent did not answer".to_owned());
-    assert!(core.settle_software_update("AMR-1", "rel-9", hold, failed.clone()));
+    assert!(core.settle_software_update(robot, "rel-9", hold, failed.clone()));
     let alarm = core
         .active_alarms()
         .find(|a| a.code.as_str() == SW_UPDATE_FAILED_CODE)
@@ -2971,7 +2970,7 @@ fn a_failed_install_keeps_the_robot_held_with_an_alarm() {
         Some("the host agent did not answer")
     );
     let events = core.event_log().events().len();
-    assert!(core.settle_software_update("AMR-1", "rel-9", hold, failed));
+    assert!(core.settle_software_update(robot, "rel-9", hold, failed));
     assert_eq!(
         core.event_log().events().len(),
         events,

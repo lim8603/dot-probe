@@ -11,7 +11,6 @@ import reducer, {
   filterRoster,
   fleetReached,
   liveViewChanged,
-  matchRobot,
   poseSource,
   robotSelected,
   robotsSelectors,
@@ -527,17 +526,6 @@ describe('fleet slice — secondary filter (stat cells)', () => {
     ];
     expect(filterTimeline(lane, 'alarm')).toHaveLength(2);
     expect(filterTimeline(lane, 'alarm', 'info').map((e) => e.kind)).toEqual(['AlarmRaised']);
-  });
-});
-
-describe('fleet slice — deep link target resolution', () => {
-  it('resolves by runtime id and by serial', () => {
-    const state = reducer(initialState(), fleetUpdateReceived(update(1, 1, 0)));
-    const robots = robotsSelectors.selectAll({ fleet: state });
-    expect(matchRobot(robots, ROBOT)?.robotId).toBe(ROBOT);
-    expect(matchRobot(robots, 'AMR-001')?.robotId).toBe(ROBOT);
-    expect(matchRobot(robots, 'nope')).toBeNull();
-    expect(matchRobot(robots, null)).toBeNull();
   });
 });
 

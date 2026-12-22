@@ -12,9 +12,12 @@
 //!
 //! Robots are the one kind with no design layer: they reach a solution by
 //! assignment, not by layout, so `enabled` for a robot is the override or
-//! nothing — and "nothing" means available. See ADR-068.
+//! nothing — and "nothing" means available. A robot row names the robot by its
+//! instance id. See ADR-068.
 
 use std::collections::HashMap;
+
+use uuid::Uuid;
 
 /// The six objects an override may name, as the wire spells them. The
 /// Solution-side vocabulary and the DB CHECK constraint use the same six strings.
@@ -71,7 +74,8 @@ pub struct Overrides {
 
 impl Overrides {
     /// Build from the wire's `(kind, object_id, enabled)` triples. Rows naming
-    /// an unknown kind are skipped (see [`OverrideKind::parse`]).
+    /// an unknown kind are skipped (see [`OverrideKind::parse`]), and so is a
+    /// robot row whose `object_id` is not a UUID, with a warning.
     pub fn from_wire<I, S>(rows: I) -> Self
     where
         I: IntoIterator<Item = (S, S, bool)>,
@@ -80,10 +84,27 @@ impl Overrides {
         let set = rows
             .into_iter()
             .filter_map(|(kind, id, enabled)| {
-                OverrideKind::parse(kind.as_ref()).map(|k| ((k, id.as_ref().to_owned()), enabled))
+                let kind = OverrideKind::parse(kind.as_ref())?;
+                Some(((kind, Self::held_as(kind, id.as_ref())?), enabled))
             })
             .collect();
         Self { set }
+    }
+
+    /// The id a row is held under: a robot's in one spelling, any other object's
+    /// as sent.
+    fn held_as(kind: OverrideKind, id: &str) -> Option<String> {
+        if kind != OverrideKind::Robot {
+            return Some(id.to_owned());
+        }
+        let robot = Uuid::parse_str(id).ok();
+        if robot.is_none() {
+            tracing::warn!(
+                object_id = %id,
+                "a robot override does not name a robot id: the row is dropped"
+            );
+        }
+        robot.map(|robot| robot.to_string())
     }
 
     /// The effective value: the override if there is one, else the design value.
@@ -98,8 +119,8 @@ impl Overrides {
     /// Whether a robot may be given work. Robots have no design layer, so an
     /// absent override means available.
     #[must_use]
-    pub fn robot_available(&self, robot_id: &str) -> bool {
-        self.effective(OverrideKind::Robot, robot_id, true)
+    pub fn robot_available(&self, robot: Uuid) -> bool {
+        self.effective(OverrideKind::Robot, &robot.to_string(), true)
     }
 
     /// How many overrides are in force. The console's "currently off" count
@@ -220,11 +241,27 @@ mod tests {
     }
 
     #[test]
+    fn a_robot_row_that_names_no_id_is_dropped() {
+        let ov = Overrides::from_wire([("robot", "AMR-1", false), ("port", "P1", false)]);
+        assert_eq!(ov.len(), 1, "the other row survives");
+    }
+
+    #[test]
+    fn a_robot_id_counts_in_whatever_letters_it_is_spelled() {
+        let robot = Uuid::new_v4();
+        let spelled = robot.to_string().to_uppercase();
+        let ov = Overrides::from_wire([("robot", spelled.as_str(), false)]);
+        assert!(!ov.robot_available(robot));
+    }
+
+    #[test]
     fn a_robot_with_no_override_is_available() {
-        let ov = Overrides::from_wire([("robot", "R-down", false)]);
-        assert!(!ov.robot_available("R-down"));
+        let down = Uuid::new_v4();
+        let spelled = down.to_string();
+        let ov = Overrides::from_wire([("robot", spelled.as_str(), false)]);
+        assert!(!ov.robot_available(down));
         assert!(
-            ov.robot_available("R-fine"),
+            ov.robot_available(Uuid::new_v4()),
             "no design layer means available"
         );
     }
