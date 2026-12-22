@@ -106,10 +106,18 @@ powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit    
 powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -Plaintext  # cert-free dev loop
 ```
 
-| Robot | Starts at | World node |
-|---|---|---|
-| `11111111-1111-1111-1111-111111111111` | (14, 30) | `N-WH-N` |
-| `22222222-2222-2222-2222-222222222222` | (14, 10) | `N-WH-S` |
+| Robot | Id with no robot instance | Starts at | World node |
+|---|---|---|---|
+| `CONDUIT-01` | `11111111-1111-1111-1111-111111111111` | (14, 30) | `N-WH-N` |
+| `CONDUIT-02` | `22222222-2222-2222-2222-222222222222` | (14, 10) | `N-WH-S` |
+
+The fleet and Solution know a robot by its robot instance id. As it starts, the
+script looks each serial's instance up in the Solution database and runs the robot
+under that id, so the name, capabilities, settings and overrides Solution keeps
+reach it. A Solution with no such instance yet gives the ids above, on no roster:
+**start the stack again once a seed has made the instances** — the seed ends by
+saying so, and `deploy/drills/drill_preflight.py` stops on it. The ids in use are in
+`storages/local-stack/stack.robots`; `-RestartFleet` connects the same ones.
 
 Their model is `deploy/robot-sim/dev-amr.toml` (the virtual default with a PIO
 module, a conveyor and its transfer face). The script writes the simulator's
@@ -122,11 +130,11 @@ starts, its certificate — and each robot keeps its lifetime counters under
 requires a client certificate and keeps each robot to the topics of the robot its
 certificate names (`/tenants/<robot id>/…`). Each robot presents its own
 certificate, `deploy/certs/robot-<id without hyphens>.crt` — a service
-certificate names no robot and is refused. Issue them once under the existing CA:
+certificate names no robot and is refused. The script issues a missing one under
+the existing CA; by hand:
 
 ```powershell
-cargo run -p probe-tls --bin probe-cert-issue -- --out deploy/certs --robot 11111111-1111-1111-1111-111111111111
-cargo run -p probe-tls --bin probe-cert-issue -- --out deploy/certs --robot 22222222-2222-2222-2222-222222222222
+cargo run -p probe-tls --bin probe-cert-issue -- --out deploy/certs --robot <robot id>
 ```
 
 The fleet presents nothing: it reaches its own broker in-process, not through the
@@ -213,7 +221,8 @@ script stops first (an order left under way there keeps it stopping — cancel i
 and settle its mission, below). A robot server takes a new world only at its
 start, so restart the stack once the solution first goes live. A fleet started
 later picks this solution at its handover, because the install carries this
-host's name. The script prints an order per cell, a pick at its transfer port and
+host's name. The restart also gives the robots the ids of the instances the script
+made. The script prints an order per cell, a pick at its transfer port and
 a drop at its load port.
 
 A live solution is never drawn again, so a database seeded before the layout

@@ -590,11 +590,10 @@ class StackRobot(unittest.TestCase):
         finally:
             drill.store = kept
 
-    def test_a_fleet_restart_connects_the_robot_by_the_same_id(self):
-        cmd = drill.restart_command(None, "b")
-        self.assertEqual(cmd[cmd.index("-FirstRobotId") + 1], "b")
+    def test_a_fleet_restart_names_the_install_it_was_given(self):
+        cmd = drill.restart_command(None)
         self.assertNotIn("-SwInstanceId", cmd)
-        cmd = drill.restart_command("sw", "b")
+        cmd = drill.restart_command("sw")
         self.assertEqual(cmd[cmd.index("-SwInstanceId") + 1], "sw")
 
 

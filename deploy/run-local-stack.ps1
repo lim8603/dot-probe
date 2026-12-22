@@ -151,7 +151,6 @@ param(
     [string]$RobotModels = "", # (with -Conduit) a deploy/robot-sim model per robot in roster order, comma-separated
     [string]$RobotStarts = "", # (with -Conduit) where each robot starts in roster order, x:y in metres, comma-separated; an empty entry keeps the robot's own
     [switch]$FirstRobotOutside, # (with -Conduit) the fleet waits for the first robot but robot-sim does not run it: a drill runs it as a robot server of its own
-    [string]$FirstRobotId = "", # (with -FirstRobotOutside or -RestartFleet) the first dev robot's id instead of 1111...: its Solution robot instance id, which id-keyed data (counters) is filed under
     [string]$Roster = "",  # (with -Conduit) an outside roster ([[robots]] id, model, start, body) run instead of the two dev robots
     [string]$Signal = "",  # (with -Conduit) a wireless field (deploy/robot-sim/signal-*.toml) the robots read their link from; below its drop line a robot's link fades (ADR-110)
     [string]$SwInstanceId = "", # the fleet's install on Solution's ledger (PROBE_SW_INSTANCE_ID), for a host with more than one in use
@@ -176,9 +175,6 @@ if ($Roster -and -not $Conduit) { Write-Host "-Roster runs the drive simulator's
 if ($Signal -and -not $Conduit) { Write-Host "-Signal is read by the drive simulator's robots: add -Conduit" -ForegroundColor Red; exit 1 }
 if ($Signal -and -not (Test-Path $Signal)) { Write-Host "-Signal: no file $Signal" -ForegroundColor Red; exit 1 }
 if ($FirstRobotOutside -and ($Roster -or -not $Conduit)) { Write-Host "-FirstRobotOutside takes one of the two dev robots out of robot-sim: -Conduit without -Roster" -ForegroundColor Red; exit 1 }
-if ($FirstRobotId -and -not ($FirstRobotOutside -or $RestartFleet)) { Write-Host "-FirstRobotId names the robot a drill runs outside robot-sim: add -FirstRobotOutside (or -RestartFleet)" -ForegroundColor Red; exit 1 }
-if ($FirstRobotId -and $Roster) { Write-Host "-Roster names each robot's id: drop -FirstRobotId" -ForegroundColor Red; exit 1 }
-if ($FirstRobotId -and $FirstRobotId -notmatch '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$') { Write-Host "-FirstRobotId: '$FirstRobotId' is not a UUID" -ForegroundColor Red; exit 1 }
 if ($Roster -and ($Fork -or $RobotModels)) { Write-Host "-Roster names each robot's model: drop -Fork and -RobotModels" -ForegroundColor Red; exit 1 }
 # A comma list reaches -File as one string.
 $robotModelFiles = @($RobotModels -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
@@ -203,18 +199,16 @@ $robotStartLines = @(($RobotStarts -split ',') | ForEach-Object {
     }
 })
 
-# The two virtual robots: stable ids let the fleet name them in
-# CONDUIT_MQTT_ROBOTS and the crib reference them. Each starts on a world node
-# (see deploy/README.md) so its first route plans. A robot's own certificate is
-# named as `probe-cert-issue --robot` names it: the id without hyphens.
+# The two virtual robots. The fleet and Solution know a robot by its robot instance
+# id alone, so a full start runs each under the id of its serial's instance (see
+# "robot ids" below); the Id here is for a Solution that has no such instance yet.
+# Each starts on a world node (see deploy/README.md) so its first route plans. A
+# robot's own certificate is named as `probe-cert-issue --robot` names it: the id
+# without hyphens.
 $simRobots = @(
-    @{ Id = "11111111-1111-1111-1111-111111111111"; X = 14; Y = 30 },  # N-WH-N
-    @{ Id = "22222222-2222-2222-2222-222222222222"; X = 14; Y = 10 }   # N-WH-S
+    @{ Id = "11111111-1111-1111-1111-111111111111"; Serial = "CONDUIT-01"; X = 14; Y = 30 },  # N-WH-N
+    @{ Id = "22222222-2222-2222-2222-222222222222"; Serial = "CONDUIT-02"; X = 14; Y = 10 }   # N-WH-S
 )
-# The fleet files a robot's counters under the id it connects it by, and the
-# Solution asks for them by its robot instance id; a drill running the first robot
-# itself gives that instance id here so the two agree, as on a site. See ADR-091.
-if ($FirstRobotId) { $simRobots[0].Id = $FirstRobotId.ToLower() }
 $repo = Split-Path -Parent $PSScriptRoot
 foreach ($r in $simRobots) { $r.Model =Join-Path $repo "deploy\robot-sim\dev-amr.toml"; $r.Start = "start = { x = $($r.X).0, y = $($r.Y).0 }" }
 if ($robotStartLines.Count -gt $simRobots.Count) { Write-Host "-RobotStarts: $($robotStartLines.Count) starts for $($simRobots.Count) robots" -ForegroundColor Red; exit 1 }
@@ -250,7 +244,6 @@ if ($Roster) {
         if (-not $r.Model) { Write-Host "-Roster: robot $($r.Id) names model $name, found in neither $rosterDir nor deploy/robot-sim" -ForegroundColor Red; exit 1 }
     }
 }
-foreach ($r in $simRobots) { $r.Cert = "robot-" + $r.Id.Replace("-", "") }
 # The Fleet's order ledger (ADR-077): the dev database on the compose
 # probe-timescale service. -ResetLedger acts on this database and no other.
 $ledgerContainer = "probe-timescale"
@@ -258,6 +251,10 @@ $ledgerDb        = "probe_fleet"
 $ledgerUrl       = "postgresql://probe:probe@localhost:5433/$ledgerDb"
 $runtime = Join-Path $repo "storages\local-stack"   # gitignored (storages/)
 $pidFile = Join-Path $runtime "stack.pids"
+# The ids the running stack's fleet connects the two dev robots by, one a line in
+# roster order; empty with an outside roster. A fleet restart connects the same ones
+# whatever the robots are called by then, and the seed and the drills read them here.
+$robotsFile = Join-Path $runtime "stack.robots"
 
 function Info($m) { Write-Host $m -ForegroundColor Cyan }
 function Ok($m)   { Write-Host $m -ForegroundColor Green }
@@ -298,6 +295,23 @@ if ($ts -ne "healthy") {
     if ($ts -ne "healthy") { Die "timescale not healthy (got '$ts') — run: docker compose -f deploy/docker-compose.yml up -d timescale" }
 }
 Ok "data tier: postgres + redis + timescale healthy"
+
+# --- robot ids --------------------------------------------------------------
+if ($Conduit -and -not $Roster -and -not $RestartFleet) {
+    # Before Solution's first start there is no table to ask.
+    $table = docker exec probe-postgres psql -U probe -d probe_solution -tAc "SELECT to_regclass('public.robot_instances') IS NOT NULL" 2>$null
+    foreach ($r in $simRobots) {
+        $id = ""
+        if ("$table".Trim() -eq "t") {
+            $id = docker exec probe-postgres psql -U probe -d probe_solution -tAc "SELECT id FROM robot_instances WHERE serial_number = '$($r.Serial)'" 2>$null
+            if ($LASTEXITCODE -ne 0) { Die "could not read $($r.Serial)'s robot instance from probe_solution" }
+            $id = "$id".Trim()
+        }
+        if ($id) { $r.Id = $id; Ok "robot $($r.Serial) = robot instance $id" }
+        else { Warn "Solution has no robot instance $($r.Serial): it runs as $($r.Id), which no roster names. Once a seed has made the instance, start the stack again (-Stop, then this command)" }
+    }
+}
+foreach ($r in $simRobots) { $r.Cert = "robot-" + $r.Id.Replace("-", "") }
 
 # Redis must hold the event stream's whole retention: with noeviction a full
 # Redis refuses new entries and the Fleet stands under fleet_rewind_tail_stalled
@@ -489,8 +503,10 @@ function Get-FleetEnv {
         $e["CONDUIT_MQTT_LISTEN"] = "127.0.0.1:1883"
         # An outside roster's robots are Solution's: the fleet connects each one
         # its handed roster declares conduit for, under the serial Solution gave
-        # it, once the handed world is in. The two dev robots are on no roster.
-        if (-not $Roster) { $e["CONDUIT_MQTT_ROBOTS"] = ($simRobots | ForEach-Object { $_.Id }) -join "," }
+        # it, once the handed world is in. The two dev robots are connected from the
+        # start, whether a roster names them or not.
+        $connected = @(Get-Content $robotsFile | Where-Object { $_ })
+        if ($connected.Count -gt 0) { $e["CONDUIT_MQTT_ROBOTS"] = $connected -join "," }
         # The listener robots fetch their layout bundle from (ADR-087); the
         # handover names https://127.0.0.1:8443/files/v1/layout/<hash>.
         $e["CONDUIT_FILES_LISTEN"] = "127.0.0.1:8443"
@@ -519,6 +535,7 @@ if ($RestartFleet) {
         $Conduit = $true
         Info "detected conduit stack in $pidFile — relaunching the fleet with its embedded broker"
     }
+    if ($Conduit -and -not (Test-Path $robotsFile)) { Die "no $robotsFile to say which robots the fleet connects: -Stop the stack and start it again" }
     $fleetLine = $lines | Where-Object { $_ -match "\bfleet$" } | Select-Object -First 1
     if (-not $fleetLine) { Die "no fleet pid in $pidFile" }
     $fleetPid = [int](($fleetLine -split "\s+", 2)[0])
@@ -596,6 +613,8 @@ if ($ResetLedger) {
     }
 }
 Start-Sleep -Seconds 2
+if ($Conduit) { [IO.File]::WriteAllLines($robotsFile, [string[]]@(if (-not $Roster) { $simRobots | ForEach-Object { $_.Id } })) }
+elseif (Test-Path $robotsFile) { Remove-Item $robotsFile -Force }
 Launch "fleet" $fleetBin (Get-FleetEnv) (Join-Path $runtime "fleet.log") | Out-Null
 
 # --- 3) third process: conduit robot (conduit mode) or order-sim -------------
@@ -723,8 +742,8 @@ Write-Host "  Solution  $scheme`://127.0.0.1:8080"
 Write-Host "  Fleet     $scheme`://127.0.0.1:$FleetGrpcPort (gRPC) · $ws`://127.0.0.1:8081/ws"
 if ($Conduit) {
     foreach ($r in $simRobots | Select-Object -First 10) {
-        if ($r.Outside) { Write-Host "  robot $($r.Id) not in robot-sim: the fleet waits for it on broker 127.0.0.1:1883"; continue }
-        Write-Host "  robot $($r.Id) $(Split-Path -Leaf $r.Model) $($r.Start) → broker 127.0.0.1:1883 (fleet-embedded)"
+        if ($r.Outside) { Write-Host "  robot $($r.Serial) $($r.Id) not in robot-sim: the fleet waits for it on broker 127.0.0.1:1883"; continue }
+        Write-Host "  robot $("$($r.Serial) $($r.Id)".Trim()) $(Split-Path -Leaf $r.Model) $($r.Start) → broker 127.0.0.1:1883 (fleet-embedded)"
     }
     if ($simRobots.Count -gt 10) { Write-Host "  … and $($simRobots.Count - 10) more (roster: $runtime\robot-sim-roster.toml)" }
     Write-Host ""
