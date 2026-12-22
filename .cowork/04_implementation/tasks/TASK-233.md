@@ -49,7 +49,7 @@
 
 - **계약은 옆에 더하지 않고 바꾼다** — `robot_serial` 칸을 `reserved` 로 닫고 `robot_id` 를 새 번호로 둔다. 섞인 버전 판은 두지 않는다. 원안(「옆에 `robot_id` · 섞인 버전 한 판」)은 #578 결정(출시 전 호환 경로는 지운다 · 계약을 깨는 변경은 공개 전)으로 대신한다. 틀리면 드는 비용 = 관제와 Solution 을 따로 올린 곳에서 업데이트 신호가 거절됨. conduit 계약 판 7 은 건드리지 않는다.
 - **시리얼로 지정하는 주문 입구는 남긴다** — 상위 시스템이 아는 이름은 시리얼뿐이다. 이름을 고친 뒤 옛 이름으로 온 주문은 `UnknownRobot` 으로 거절한다(다른 로봇으로 돌리지 않음 · 지금 규칙 그대로).
-- **오버라이드 쓰기는 있는 로봇만 받는다** — kind = robot 의 `object_id` 는 `robot_instances` 에 있는 id 여야 하고 아니면 422. 관제는 UUID 가 아닌 로봇 행을 버리고 경고를 남긴다.
+- **오버라이드 쓰기는 있는 로봇만 받는다** — kind = robot 의 `object_id` 는 `robot_instances` 에 있는 id 여야 하고 아니면 422. 관제는 UUID 가 아닌 로봇 행이 하나라도 있으면 그 묶음을 통째로 거절한다(행만 버리면 Solution 이 전달 완료로 기록하는데 꺼 둔 로봇은 계속 일한다 · Sage 2026-12-22 001 R1).
 - **마이그레이션** — `solution_overrides` 의 robot 행을 시리얼 → id 로 옮기고, 맞는 로봇이 없는 행은 지운다(어느 로봇도 가리키지 않음). `move_robot_overrides`(#350)는 걷는다.
 - **시리얼 없이 붙은 로봇도 끌 수 있게 된다** — ADR-068 결정 10 을 개정(시리얼 → id)하고 ADR-039 의 「serial 기준」 문장을 같은 개정에서 고친다. 새 ADR 은 만들지 않는다(원칙은 ADR-073 · ADR-091 이 이미 정했다).
 - **개발용 로봇** — `CONDUIT_MQTT_ROBOTS` · `FLEET_STUB_ROBOTS` 가 만드는 `CONDUIT-01` · `SIM-01` 은 로스터에 없을 때만 쓰는 이름이 된다. 지금 시리얼로 짝이 맞던 도구(`deploy/seed-protocol-port.ps1` · `client/e2e/seed-data.ts`)는 id 로 맞추거나 `-Roster` 경로로 옮긴다. stub 로봇은 시험용 대역이라 기준정보와 짝을 맞추지 않는다(ADR-070 · 짝이 필요한 시뮬레이션 = robot-sim).
