@@ -40,6 +40,7 @@ import uuid
 from pathlib import Path
 
 from boot_check_drill import close
+from drill_common import stack_robot_id
 from drive_limits_drill import FLEET_HTTP, http, token
 from pio_step_drill import Stream, entry
 from robot_sim_orders import grpc
@@ -49,8 +50,6 @@ SCRATCH = REPO / "storages" / "panel-reset-drill"
 ROBOT_SERVER = REPO / "target" / "debug" / ("robot-serve.exe" if os.name == "nt" else "robot-serve")
 ROBOT_SIM = "http://127.0.0.1:21111"
 C1, C2 = "CONDUIT-01", "CONDUIT-02"
-# The first dev robot's id, as the stack lists it for the fleet.
-C1_ID = "11111111-1111-1111-1111-111111111111"
 REFUSED = "robot_system_reset_refused"
 TAKEN = "robot_system_reset"
 COMMS_LOST = "robot_comms_lost"
@@ -149,7 +148,7 @@ def run_robot_of_its_own() -> subprocess.Popen:
     data.mkdir(parents=True)
     env = {k: v for k, v in os.environ.items() if not k.startswith("PROBE_TLS_")}
     env.update({
-        "ROBOT_ID": C1_ID,
+        "ROBOT_ID": stack_robot_id(0),
         "CONDUIT_BROKER_HOST": "127.0.0.1",
         "CONDUIT_BROKER_PORT": "1883",
         "ROBOT_DATA_DIR": str(data),

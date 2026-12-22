@@ -29,12 +29,11 @@ fleets every minute, so the drill stops and starts the robot to have it report.
 Runs D1 and D3 - D12 need the plaintext dev stack with the first robot outside robot-sim,
 as the handover drill's run 2, and a robot-serve build. The Solution asks for a
 robot's counters by its robot instance id, and the fleet files them under the id
-it connects the robot by, so the stack connects CONDUIT-01 by its instance id, as
-a site's roster does; the drill reads that id from the Solution and runs the
-robot under it:
+it connects the robot by, which the stack looks up in the Solution as it starts;
+the drill runs the robot under the same id:
 
   cargo build -p probe-robot-server --bin robot-serve
-  powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol -FirstRobotOutside -FirstRobotId <CONDUIT-01's instance id> -SwInstanceId <id>
+  powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol -FirstRobotOutside -SwInstanceId <id>
   python deploy/drills/counters_drill.py --run restart
 
 The runs share one data folder and go in the order above: restore goes on with
@@ -75,6 +74,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import counters_store
+from drill_common import stack_robot_id
 
 REPO = Path(__file__).resolve().parents[2]
 STACK = REPO / "storages" / "local-stack"
@@ -1145,12 +1145,11 @@ def run_reboot(phase: str, server: Path, data: Path) -> list[str]:
     return failed
 
 
-def restart_command(sw_instance_id: str | None, robot_id: str) -> list[str]:
-    """The stack script's fleet restart, connecting the robot by the same id again:
-    without it the fleet would wait for the stack's default first robot instead."""
+def restart_command(sw_instance_id: str | None) -> list[str]:
+    """The stack script's fleet restart, which connects the robots by the ids the
+    stack started with."""
     cmd = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
-           str(REPO / "deploy" / "run-local-stack.ps1"), "-RestartFleet", "-Plaintext", "-NoPatrol",
-           "-FirstRobotId", robot_id]
+           str(REPO / "deploy" / "run-local-stack.ps1"), "-RestartFleet", "-Plaintext", "-NoPatrol"]
     if sw_instance_id:
         cmd += ["-SwInstanceId", sw_instance_id]
     return cmd
@@ -1169,7 +1168,7 @@ def kill_fleet() -> None:
 def start_fleet(sw_instance_id: str | None) -> None:
     """Starts the fleet again on the same ledger: the stack script's restart finds
     the fleet's pid gone, so it only launches."""
-    cmd = restart_command(sw_instance_id, C1_ID)
+    cmd = restart_command(sw_instance_id)
     # The started fleet inherits the script's output handles: read through a pipe,
     # the output would not end until the new fleet does.
     with open(SCRATCH / "fleet-restart.out", "wb") as out:
@@ -1242,8 +1241,11 @@ def main() -> int:
         token = admin = login("admin")
         developer = login("developer")
         C1_ID = instance_id(token, C1_SERIAL)
-        say(f"{C1_SERIAL} = robot instance {C1_ID}: the stack's fleet connects it by this id "
-            f"(run-local-stack.ps1 -FirstRobotId {C1_ID})")
+        connected = stack_robot_id(0)
+        if connected != C1_ID:
+            sys.exit(f"FAIL: the stack connects {C1_SERIAL} as {connected}, and its robot instance is "
+                     f"{C1_ID}: start the stack again")
+        say(f"{C1_SERIAL} = robot instance {C1_ID}")
         robot = Robot(DATA)
         runs = RUNS if args.run == "all" else [args.run]
         failed = []

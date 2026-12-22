@@ -17,6 +17,17 @@ REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "target" / "debug"
 
 
+def stack_robot_id(robot: int) -> str:
+    """The id the running stack's fleet connects its dev robot `robot` (0 or 1) by, as
+    run-local-stack.ps1 recorded it: the robot's Solution robot instance id."""
+    path = REPO / "storages" / "local-stack" / "stack.robots"
+    ids = path.read_text(encoding="utf-8").split() if path.exists() else []
+    if len(ids) <= robot:
+        raise SystemExit(f"FAIL: {path} names no robot {robot + 1}: start the stack with "
+                         "deploy/run-local-stack.ps1 -Conduit first")
+    return ids[robot]
+
+
 def psql(container: str, db: str, query: str) -> str:
     out = subprocess.run(["docker", "exec", container, "psql", "-U", "probe", "-d", db, "-tAc",
                           query], capture_output=True, text=True, encoding="utf-8")

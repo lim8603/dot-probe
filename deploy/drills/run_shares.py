@@ -132,7 +132,7 @@ for fr, nxt in zip(frames, frames[1:]):
             if variant == "traffic_ring":
                 key = (stalls[0].get("raised_at_ms"), (stalls[0].get("params") or {}).get("holders"))
                 ring_seen.setdefault(key, []).append(
-                    (fr["wall_time_ms"], r["serial_number"], r["x"], r["y"], zid, round(d, 1)))
+                    (fr["wall_time_ms"], r.get("serial_number") or r["robot_id"], r["x"], r["y"], zid, round(d, 1)))
         elif any(a.get("code") == "SAFETY_FIELD_SET_UNCONFIRMED" for a in alarms):
             share["unconfirmed"] += dt
         elif any(a.get("grade") in ("Danger", "Emergency", "Critical") for a in alarms):

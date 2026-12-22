@@ -12,6 +12,7 @@ that one.
 
 import importlib.util
 import pathlib
+import tempfile
 import unittest
 import unittest.mock
 
@@ -49,6 +50,31 @@ def check(rows: list[list[str]], solution_id: str | None = None) -> Recorded:
     with unittest.mock.patch.object(preflight, "sql", return_value=rows):
         preflight.solutions(report, "dev-robot-cells", solution_id=solution_id)
     return report
+
+
+class Robots(unittest.TestCase):
+    def check(self, recorded: str | None, rows: list[list[str]]) -> Recorded:
+        report = Recorded()
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder) / "stack.robots"
+            if recorded is not None:
+                path.write_text(recorded, encoding="utf-8")
+            with unittest.mock.patch.object(preflight, "sql", return_value=rows), \
+                    unittest.mock.patch.object(preflight, "STACK_ROBOTS", path):
+                preflight.robots(report)
+        return report
+
+    def test_the_stack_must_run_each_robot_under_its_instance_id(self):
+        rows = [["CONDUIT-02", "b"], ["CONDUIT-01", "a"]]
+        self.assertEqual([kind for kind, _, _ in self.check("a\nb\n", rows).lines], ["ok"])
+        for running, known in (("x\nb\n", rows), ("b\na\n", rows), ("a\nb\n", rows[:1])):
+            report = self.check(running, known)
+            self.assertEqual(report.stops, 1, (running, known))
+            self.assertIn("CONDUIT-01", report.lines[0][1])
+
+    def test_a_stack_of_an_outside_roster_is_not_judged(self):
+        self.assertEqual(self.check("", []).lines, [])
+        self.assertEqual(self.check(None, []).lines, [])
 
 
 class Solutions(unittest.TestCase):
