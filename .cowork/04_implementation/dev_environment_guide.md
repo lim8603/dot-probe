@@ -203,7 +203,7 @@ docker compose exec timescale psql -U probe -d postgres -c 'CREATE DATABASE prob
 | 자리 | 경로 | 2026-11-15 | 지침 |
 |---|---|---|---|
 | 메인 | `D:\GitHub\lim8603\dot-probe\target` | 68.3 GB | 60 GB(Master #305 · #319 — 넘으면 묻지 않고 지운 뒤 알린다) |
-| Pulse | `D:\GitHub\lim8603\dot-probe-rt\target` | 48.4 GB | 60 GB(메인과 같게 · Pulse 마감 때 잰다) |
+| Pulse | `D:\GitHub\lim8603\dot-probe-pulse\target` | 48.4 GB | 60 GB(메인과 같게 · Pulse 마감 때 잰다) |
 | Lux | `D:\GitHub\lim8603\dot-probe-lux\target` | 0 | 15 GB(`solution-serve-test` 하나) |
 | WSL 클론 | `~/…/target` | — | 20 GB(§3-3) |
 

@@ -127,7 +127,7 @@
 | 좌석 | 작업 공간 이름 | 폴더 | 세션을 띄울 때의 에이전트 |
 |------|----------------|------|---------------------------|
 | Forge (메인) | `forge` | `dot-probe` | Claude |
-| Pulse (로봇) | `pulse` | `dot-probe-rt` | Claude |
+| Pulse (로봇) | `pulse` | `dot-probe-pulse` | Claude |
 | Lux (프런트엔드) | `lux` | `dot-probe-lux` | Claude |
 | Sage (리뷰 클론 · PROP-006) | `sage` | `dot-probe-review` | **Codex**(Master #511 · 다른 회사 모델 · Master 가 다른 모델로 연 세션이 있으면 그 세션이 먼저) |
 

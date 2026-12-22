@@ -2,7 +2,7 @@
 
 The four seats are sibling checkouts of one parent folder, told apart by folder name:
   forge  dot-probe          the main session
-  pulse  dot-probe-rt       robot seat
+  pulse  dot-probe-pulse    robot seat
   lux    dot-probe-lux      frontend seat
   sage   dot-probe-review   review clone (another vendor's model)
 
@@ -46,7 +46,7 @@ import tempfile
 
 SEATS = {
     "forge": "dot-probe",
-    "pulse": "dot-probe-rt",
+    "pulse": "dot-probe-pulse",
     "lux": "dot-probe-lux",
     "sage": "dot-probe-review",
 }

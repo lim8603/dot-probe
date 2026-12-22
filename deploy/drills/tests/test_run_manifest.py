@@ -14,24 +14,24 @@ HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 import run_manifest as rm  # noqa: E402
 
-SIM = (r'"D:\GitHub\lim8603\dot-probe-rt\target\debug\robot-sim-serve.exe" --roster '
-       r'D:\GitHub\lim8603\dot-probe-rt\storages\local-stack\robot-sim-roster.toml --signal '
-       r'"D:\Git Hub\dot-probe-rt\deploy\robot-sim\signal-dev.toml"')
-FLEET = r'"D:\GitHub\lim8603\dot-probe-rt\target\release\fleet-serve.exe"'
+SIM = (r'"D:\GitHub\lim8603\dot-probe-pulse\target\debug\robot-sim-serve.exe" --roster '
+       r'D:\GitHub\lim8603\dot-probe-pulse\storages\local-stack\robot-sim-roster.toml --signal '
+       r'"D:\Git Hub\dot-probe-pulse\deploy\robot-sim\signal-dev.toml"')
+FLEET = r'"D:\GitHub\lim8603\dot-probe-pulse\target\release\fleet-serve.exe"'
 ROSTER = """data_dir = 'robot-sim-data'
 
 [[robots]]
 id = '11111111-1111-1111-1111-111111111111'
-model = "D:\\\\GitHub\\\\dot-probe-rt\\\\deploy\\\\robot-sim\\\\dev-amr-charge.toml"
+model = "D:\\\\GitHub\\\\dot-probe-pulse\\\\deploy\\\\robot-sim\\\\dev-amr-charge.toml"
 start = { x = 14.0, y = 30.0 }
 
 [[robots]]
 id = '22222222-2222-2222-2222-222222222222'
-model = "D:\\\\GitHub\\\\dot-probe-rt\\\\deploy\\\\robot-sim\\\\dev-amr-charge-hang.toml"
+model = "D:\\\\GitHub\\\\dot-probe-pulse\\\\deploy\\\\robot-sim\\\\dev-amr-charge-hang.toml"
 
 [[robots]]
 id = '33333333-3333-3333-3333-333333333333'
-model = "D:\\\\GitHub\\\\dot-probe-rt\\\\deploy\\\\robot-sim\\\\dev-amr-charge.toml"
+model = "D:\\\\GitHub\\\\dot-probe-pulse\\\\deploy\\\\robot-sim\\\\dev-amr-charge.toml"
 """
 
 
@@ -42,13 +42,13 @@ class ReadsTheStack(unittest.TestCase):
         self.assertEqual(rm.build_kind("powershell.exe -File x.ps1"), "unknown")
 
     def test_the_signal_is_robot_sims_signal_argument(self):
-        self.assertEqual(rm.signal_arg(SIM), "D:/Git Hub/dot-probe-rt/deploy/robot-sim/signal-dev.toml")
+        self.assertEqual(rm.signal_arg(SIM), "D:/Git Hub/dot-probe-pulse/deploy/robot-sim/signal-dev.toml")
         self.assertIsNone(rm.signal_arg(FLEET))
 
     def test_each_model_the_roster_names_once_in_order(self):
         self.assertEqual(rm.roster_models(ROSTER), [
-            "D:\\GitHub\\dot-probe-rt\\deploy\\robot-sim\\dev-amr-charge.toml",
-            "D:\\GitHub\\dot-probe-rt\\deploy\\robot-sim\\dev-amr-charge-hang.toml",
+            "D:\\GitHub\\dot-probe-pulse\\deploy\\robot-sim\\dev-amr-charge.toml",
+            "D:\\GitHub\\dot-probe-pulse\\deploy\\robot-sim\\dev-amr-charge-hang.toml",
         ])
 
 
@@ -64,7 +64,7 @@ class Assembles(unittest.TestCase):
         self.assertEqual(sorted(out["simulation"]["models"].values()),
                          ["sha:dev-amr-charge-hang.toml", "sha:dev-amr-charge.toml"])
         self.assertEqual(out["simulation"]["signal"],
-                         {"D:/Git Hub/dot-probe-rt/deploy/robot-sim/signal-dev.toml": "sha:signal-dev.toml"})
+                         {"D:/Git Hub/dot-probe-pulse/deploy/robot-sim/signal-dev.toml": "sha:signal-dev.toml"})
         self.assertEqual(out["simulation"]["roster"], "r0")
 
     def test_no_signal_and_a_clean_tree(self):
