@@ -6,7 +6,9 @@ An install passes only when another process runs the new version's program and
 the robot was asked twice and never refused. A silence is told with its grade
 and how long it stood, one before the scene left out. What the fleet sent is
 counted only within the time asked for, a release apart from a cancel. The packed
-model starts the robot at its wait node.
+model starts the robot at its wait node, and only the slow version waits after it is
+unpacked. An update of a robot that arrived low passes only once it charged to the
+target, and says nothing when the robot did not arrive low.
 """
 
 import io
@@ -57,12 +59,33 @@ class Release(unittest.TestCase):
     def test_the_robot_starts_at_its_wait_node(self):
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(drill, "BIN", pathlib.Path(folder)):
             (pathlib.Path(folder) / f"robot-serve{drill.EXE}").write_bytes(b"exe")
-            artifact = drill.RobotHost(None, "id").package("2.0")
+            host = drill.RobotHost(None, "id")
+            artifact, slow = host.package(host.new), host.package(host.slow)
         with zipfile.ZipFile(io.BytesIO(artifact)) as z:
             manifest = json.loads(z.read("probe-manifest.json"))
             self.assertIn(b"start = { x = 3.0, y = 23.0 }", z.read("robot.toml"))
             self.assertIn(manifest["executable"], z.namelist())
             self.assertIn(manifest["args"][0], z.namelist())
+            self.assertNotIn("post_install_script", manifest)
+        with zipfile.ZipFile(io.BytesIO(slow)) as z:
+            step = json.loads(z.read("probe-manifest.json"))["post_install_script"]
+            self.assertIn(step, z.namelist())
+
+
+class LowBattery(unittest.TestCase):
+    def test_only_a_charge_to_the_target_before_the_hold_passes(self):
+        judge = drill.judge_low
+        self.assertEqual(judge(0.29, 0.3, True, 0.9, 0.9), ([], None))
+        for charging, held_at in ((False, 0.29), (True, 0.5), (True, None)):
+            f, gap = judge(0.29, 0.3, charging, held_at, 0.9)
+            self.assertTrue(f, (charging, held_at))
+            self.assertIsNone(gap)
+
+    def test_a_robot_that_did_not_arrive_low_proves_nothing(self):
+        for arrived in (0.31, None):
+            f, gap = drill.judge_low(arrived, 0.3, False, 0.31, 0.9)
+            self.assertEqual(f, [])
+            self.assertTrue(gap)
 
 
 if __name__ == "__main__":

@@ -106,20 +106,15 @@ def fleet_status() -> dict:
     return http("GET", f"{FLEET_HTTP}/status", token())
 
 
-def prepare() -> list[str]:
-    bearer = login()
-    live = solution(bearer, LIVE_NAME, "live")
-    if live is None:
-        return [f"no live {LIVE_NAME}: seed it first"]
-    live_fleet = next(i for i in listing(bearer, "/sw-instances") if i["id"] == live["fleet_sw_instance_id"])
-    fleet = install(bearer, FLEET_HOST, live_fleet, f"http://127.0.0.1:{DRILL_GRPC_PORT}")
-    sims = [install(bearer, host, live_fleet, None) for host in SIM_HOSTS]
-    draft = solution(bearer, DRAFT_NAME, "draft")
+def make_draft(bearer: str, live: dict, name: str, fleet_id: str, sim_ids: list[str]) -> dict:
+    """The draft `name` cloned from the live solution, as a simulation on the fleet
+    install `fleet_id` with the order and robot simulators' installs `sim_ids`."""
+    draft = solution(bearer, name, "draft")
     if draft is None:
-        draft = http("POST", f"{API}/solutions/{live['id']}/clone", bearer, {"name": DRAFT_NAME})
+        draft = http("POST", f"{API}/solutions/{live['id']}/clone", bearer, {"name": name})
     http("PUT", f"{API}/solutions/{draft['id']}/environment-profile", bearer, {"profile": "SIMULATION"})
     http("PUT", f"{API}/solutions/{draft['id']}/fleet", bearer,
-         {"fleet_sw_instance_id": fleet["id"], "fleet_backup_sw_instance_id": None})
+         {"fleet_sw_instance_id": fleet_id, "fleet_backup_sw_instance_id": None})
     s = http("GET", f"{API}/solutions/{draft['id']}", bearer)
     http("PUT", f"{API}/solutions/{draft['id']}", bearer, {
         "name": s["name"],
@@ -130,9 +125,21 @@ def prepare() -> list[str]:
         "job_template_ids": s.get("job_template_ids") or [],
         "payload_ids": s.get("payload_ids") or [],
         "organization_id": s.get("organization_id"),
-        "sim_order_sw_instance_id": sims[0]["id"],
-        "sim_robot_sw_instance_id": sims[1]["id"],
+        "sim_order_sw_instance_id": sim_ids[0],
+        "sim_robot_sw_instance_id": sim_ids[1],
     })
+    return draft
+
+
+def prepare() -> list[str]:
+    bearer = login()
+    live = solution(bearer, LIVE_NAME, "live")
+    if live is None:
+        return [f"no live {LIVE_NAME}: seed it first"]
+    live_fleet = next(i for i in listing(bearer, "/sw-instances") if i["id"] == live["fleet_sw_instance_id"])
+    fleet = install(bearer, FLEET_HOST, live_fleet, f"http://127.0.0.1:{DRILL_GRPC_PORT}")
+    sims = [install(bearer, host, live_fleet, None) for host in SIM_HOSTS]
+    draft = make_draft(bearer, live, DRAFT_NAME, fleet["id"], [i["id"] for i in sims])
     print(f"draft {draft['id']} on the fleet install {fleet['id']}, simulators {[i['id'] for i in sims]}")
     if live["state"] != "Stopped":
         http("POST", f"{API}/solutions/{live['id']}/stop", bearer, {})

@@ -1,10 +1,12 @@
 """The update hold drill: a robot the fleet holds for a software update, through the real Solution, fleet, host agent and robot server.
 
 The fleet parks a robot at its service point and keeps it there itself, sending
-it nothing, until Solution says how the update ended (See ADR-048). CONDUIT-01
-runs here as a site's robot does: a robot server a host agent installed, started
-and restarts. Each scene holds it once, with an order for it left open meanwhile
-that it carries out once let go:
+it nothing, until Solution says how the update ended (See ADR-048). The scenes
+need three stacks, one run each.
+
+--run host: CONDUIT-01 runs as a site's robot does, a robot server a host agent
+installed, started and restarts. Each scene holds it once, with an order for it
+left open meanwhile that it carries out once let go:
 
   cancelled     the install fails; for 30 s the robot does not move, the fleet
                 sends it no dispatch and no interrupt, and it stays on its hold;
@@ -21,24 +23,59 @@ that it carries out once let go:
                 agent fetch it, the agent asks the robot twice whether it may be
                 stopped, stops it, starts the new version and hears it, and
                 only then the hold ends; robot_comms_lost is said as above
+  solution again  Solution is restarted while the agent installs a third version:
+                the update stays installing and cannot be cancelled (409), the
+                robot stays held, and it ends installed once the agent is done
+
+--run low: a robot of robot-sim's that arrives for its update low on battery
+
+  low battery   it is not held but sent to charge first, and held where the charge
+                ended, at the fleet's charge target; no readiness goes out before
+
+--run stopped: CONDUIT-01 on a host agent again, the fleet serving a simulation,
+the only solution that can be stopped at once
+
+  stopped at once  stopped while the agent installs: both robots stand in their
+                emergency stop at once, the solution stays Stopping and no other
+                starts on the fleet until the hold ended, by the install or, when
+                the stopped robot refused it, by the update cancelled; then the
+                next one starts
 
 In the first three the update names a release of software the robot does not run,
 so the install really fails and the robot stays held for a person. The success in
 `fleet again` the drill writes into Solution's update ledger; the last scene's is
-the install's own. Its two versions pack one executable under two numbers: that
-the new one runs is read from the path and the id of the process.
+the install's own. The versions pack one executable under several numbers: that a
+new one runs is read from the path and the id of the process. The version a
+server is restarted or stopped under has a post-install step that only waits, so
+the agent is still at it.
 
 Through the run no robot touches another, and none that holds a task stands a
 minute with no alarm on it.
 
-Needs the plaintext conduit stack without its first robot, its order ledger
-emptied, on the curve seed, and both binaries built:
+Needs plaintext conduit stacks, their order ledger emptied. The host run, on the
+curve seed, the stack without its first robot, with both binaries built:
 
   cargo build -p probe-robot-server --bin robot-serve
   cargo build -p probe-agent-server --features serve,insecure-plaintext --bin agent-serve
   powershell -File deploy/seed-protocol-port.ps1 -Plaintext -Redraw -CurveDrill -WorkDone stay -DriveLimits
   powershell -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol -ResetLedger -FirstRobotOutside -SwInstanceId <install id>
-  python deploy/drills/update_hold_drill.py --sw-instance-id <install id>
+  python deploy/drills/update_hold_drill.py --run host --sw-instance-id <install id>
+
+The low run, on the charge seed; start it as soon as the stack is up, for the
+robot loses charge standing:
+
+  powershell -File deploy/seed-protocol-port.ps1 -Plaintext -Redraw -ChargeDrill -SecondWaitNode -WhenDone wait_node -DriveLimits
+  powershell -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol -ResetLedger -RobotModels dev-amr-low-arrival.toml,dev-amr.toml -RobotStarts ",3:20" -SwInstanceId <install id>
+  python deploy/drills/update_hold_drill.py --run low
+
+The stopped run, on the curve seed, by the emergency stop drill's draft
+(deploy/drills/estop_latch_drill.py), whose `prepare` stops the live solution and
+prints the install to start the stack on; its `restore` starts the live one again
+once the stack runs on the live install:
+
+  python deploy/drills/estop_latch_drill.py prepare
+  powershell -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol -ResetLedger -FirstRobotOutside -SwInstanceId <the drill's install> -FleetGrpcPort 21069
+  python deploy/drills/update_hold_drill.py --run stopped
 
 However it ends, the drill stops its agent and its robot and takes its packages,
 releases and installs out of Solution's ledger again. The agent and the robot
@@ -54,19 +91,22 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.error
 from dataclasses import dataclass
 from pathlib import Path
 
+import estop_latch_drill as estop
 import r11c_rejoin as host_agent
 from drill_common import BIN, ota_public_key, solution_sql, stack_robot_id
-from drive_limits_drill import FLEET_HTTP, http, token
+from drive_limits_drill import FLEET_HTTP, SOLUTION, http, token
 from fleet_restart_drill import AfterRestart, log_matches, settle_until
-from handover_drill import Interrupts
+from handover_drill import Interrupts, emergency_on
 from link_loss_drill import C1, C2, COMMS_LOST, NODES, collisions, hold, move
 from rename_drill import (
     FAILED, HEARD_WITHIN_S, SETTLED_WITHIN_S, WAITS_AT, Drill, RenameWorld, cancel_update, put_back,
-    release, send_update, signalled, update_ended, write_installed,
+    release, send_update, signal_of, signalled, update_ended, write_installed,
 )
+from link_switch_off_drill import bearer
 from robot_sim_orders import REPO
 
 KEPT = REPO / "storages" / "update-hold-drill"
@@ -96,7 +136,23 @@ READY_WITHIN_S = 90.0
 INSTALLED_WITHIN_S = 180.0
 # The robot server's line for the agent's question whether it may be taken down.
 SAFETY_ASKED = re.compile(r"robot: safety asked(.*)")
-SCENES = ("cancelled", "fleet again", "robot again", "installed")
+SCENES = ("cancelled", "fleet again", "robot again", "installed", "solution again")
+# How long the slow version's post-install step waits, s: long enough to restart or
+# stop a server and look at what came of it while the agent is still at the install.
+SLOW_INSTALL_S = 45
+# How long after an install began the agent is surely at that step, s.
+AT_IT_S = 4.0
+# How long Solution may take to answer again after its restart, s.
+ANSWERS_WITHIN_S = 30.0
+# How long a robot may take to stand in its emergency stop, s.
+STOPPED_WITHIN_S = 10.0
+# How long the low robot may take from its order to the hold, s: the way there, the
+# way to the charger and seven minutes or so of charge.
+CHARGED_WITHIN_S = 720.0
+# How far below the fleet's charge target a charge may end, 0 - 1.
+FULL_SLACK = 0.01
+# The simulation started after the one stopped at once.
+NEXT_NAME = "drill-estop-latch-next"
 
 
 class Sent(Interrupts):
@@ -135,17 +191,25 @@ class RobotHost:
         self.w, self.rid = w, rid
         self.agent: subprocess.Popen | None = None
         self.releases: dict[str, tuple[str, str]] = {}
-        self.versions = [time.strftime(f"{n}.%Y%m%d.%H%M%S") for n in (1, 2)]
+        # The first install's, the plain update's and the slow one's.
+        self.first, self.new, self.slow = (time.strftime(f"{n}.%Y%m%d.%H%M%S") for n in (1, 2, 3))
 
     def package(self, version: str) -> bytes:
-        """A robot release: the server built here and a model that starts at the wait node."""
+        """A robot release: the server built here, a model that starts at the wait node and,
+        in the slow version, a post-install step that waits."""
         text = MODEL.read_text(encoding="utf-8")
         if MODEL_START not in text:
             sys.exit(f"FAIL: {MODEL} no longer reads `{MODEL_START}`: the drill cannot move its start")
         x, y = NODES[WAITS_AT[C1]]
         manifest = {"schema_version": 1, "package_name": ROBOT_PACKAGE, "executable": f"robot-serve{EXE}",
                     "args": ["robot.toml"], "peer_port": ROBOT_PEER_PORT, "stop_grace_secs": 10}
-        return host_agent.zipped({
+        step = {}
+        if version == self.slow:
+            manifest["post_install_script"], text_of_step = (
+                ("wait.cmd", f"@ping -n {SLOW_INSTALL_S + 1} 127.0.0.1 >nul\r\n") if os.name == "nt"
+                else ("wait.sh", f"#!/bin/sh\nsleep {SLOW_INSTALL_S}\n"))
+            step[manifest["post_install_script"]] = text_of_step.encode()
+        return host_agent.zipped(step | {
             "probe-manifest.json": json.dumps(manifest).encode(),
             f"robot-serve{EXE}": (BIN / f"robot-serve{EXE}").read_bytes(),
             "robot.toml": text.replace(MODEL_START, f"start = {{ x = {x:.1f}, y = {y:.1f} }}").encode(),
@@ -159,12 +223,13 @@ class RobotHost:
         AGENT_DATA.mkdir(parents=True)
         host_agent.base.RUN.mkdir(parents=True, exist_ok=True)
         host_agent.forget_earlier_runs(PREFIX)
-        first, second = self.versions
+        first = self.first
         self.releases[first] = host_agent.register(ROBOT_PACKAGE, first, self.package(first))
         package_id = solution_sql(f"SELECT id FROM sw_packages WHERE name = '{ROBOT_PACKAGE}'")
-        self.releases[second] = host_agent.add_release(package_id, second, self.package(second))
+        for version in (self.new, self.slow):
+            self.releases[version] = host_agent.add_release(package_id, version, self.package(version))
         agent_release, _ = host_agent.register(AGENT_PACKAGE, first, host_agent.zipped({"readme.txt": b"drill agent\n"}))
-        self.w.say(f"releases of {ROBOT_PACKAGE}: {first} and {second}")
+        self.w.say(f"releases of {ROBOT_PACKAGE}: {first}, {self.new} and {self.slow}")
 
         env = {k: v for k, v in os.environ.items() if not k.startswith("PROBE_TLS_")}
         env.update({
@@ -284,13 +349,28 @@ def judge_new_version(before: tuple[int | None, str], after: tuple[int | None, s
     return f
 
 
-class HoldDrill(Drill):
-    """The rename drill's run, CONDUIT-01 on a host of its own."""
+def status_of(held: Held) -> str:
+    return solution_sql(f"SELECT status FROM sw_update_signals WHERE id = '{held.signal}'")
 
-    def __init__(self, args):
-        super().__init__(args)
-        self.rid = self.id[C1]
-        self.host = RobotHost(self.w, self.rid)
+
+def reason_of(held: Held) -> str:
+    return solution_sql(f"SELECT failure_reason FROM sw_update_signals WHERE id = '{held.signal}'")
+
+
+def refusal(method: str, path: str, body: dict | None = None) -> int | None:
+    """The status Solution refuses the call with, `None` when it takes it."""
+    try:
+        http(method, f"{SOLUTION}/api/v1{path}", bearer(), body)
+        return None
+    except urllib.error.HTTPError as e:
+        return e.code
+
+
+class Holder:
+    """Puts CONDUIT-01 under an update and reads from the frames whether it stays held."""
+
+    def __init__(self, w: RenameWorld, rid: str):
+        self.w, self.rid = w, rid
 
     def on_hold(self, held: Held) -> bool:
         return self.w.live.get(self.rid, {}).get("current_task") == held.ticket
@@ -333,6 +413,32 @@ class HoldDrill(Drill):
         r = self.w.live[self.rid]
         return [f"the held robot is on {r.get('current_task')} at ({r['x']:.2f}, {r['y']:.2f}), "
                 f"held as {held.ticket} at ({x:.2f}, {y:.2f})"]
+
+    def watch_install(self, held: Held, timeout_s: float = INSTALLED_WITHIN_S) -> list[str]:
+        """Pumps the frames until the install ended; what went wrong with the hold meanwhile."""
+        since, early = self.w.now(), []
+
+        def ended() -> bool:
+            # The status after the frame: a hold gone by a frame before the install's end is
+            # one the fleet let go too early.
+            off = not self.on_hold(held)
+            now = status_of(held)
+            if off and now in ("pending", "installing") and not early:
+                early.append(self.w.now() - since)
+            return now in ("installed", "failed", "cancelled")
+
+        settle_until(self.w, ended, timeout_s)
+        self.w.say(f"the install is {status_of(held)} {reason_of(held)}")
+        return [f"the hold was gone {early[0]:.1f} s in, before the install ended"] if early else []
+
+
+class HoldDrill(Drill, Holder):
+    """The rename drill's run, with CONDUIT-01 to hold and, in the host run, its host."""
+
+    def __init__(self, args):
+        Drill.__init__(self, args)
+        Holder.__init__(self, self.w, self.id[C1])
+        self.host = RobotHost(self.w, self.rid)
 
     def let_go(self, held: Held, state: str, waiting: str) -> list[str]:
         """Waits for the update order to end `state`, the hold and its alarm gone and the
@@ -433,7 +539,7 @@ def scene_robot_again(d: HoldDrill) -> None:
 def scene_installed(d: HoldDrill) -> None:
     w, name = d.w, SCENES[3]
     f = d.home(C2, C1)
-    version = d.host.versions[1]
+    version = d.host.new
     before = (d.host.pid(), running_exe(d.host.pid()))
     log_at = AGENT_LOG.stat().st_size
     since = w.now()
@@ -441,30 +547,11 @@ def scene_installed(d: HoldDrill) -> None:
     if isinstance(held, str):
         return d.scene(name, f + [held])
     waiting = d.order(move(w, C1, "N1"))
-
-    def status() -> str:
-        return solution_sql(f"SELECT status FROM sw_update_signals WHERE id = '{held.signal}'")
-
-    early: list[float] = []
-
-    def ended() -> bool:
-        # The status after the frame: a hold gone by a frame before the install's end is
-        # one the fleet let go too early.
-        off = not d.on_hold(held)
-        now = status()
-        if off and now in ("pending", "installing") and not early:
-            early.append(w.now() - since)
-        return now in ("installed", "failed", "cancelled")
-
-    settle_until(w, ended, INSTALLED_WITHIN_S)
-    w.say(f"the install is {status()}")
-    if status() != "installed":
-        reason = solution_sql(f"SELECT failure_reason FROM sw_update_signals WHERE id = '{held.signal}'")
-        f.append(f"the install is {status()}: {reason}")
+    f += d.watch_install(held)
+    if status_of(held) != "installed":
+        f.append(f"the install is {status_of(held)}: {reason_of(held)}")
         cancel_update(held.signal)
         return d.scene(name, f)
-    if early:
-        f.append(f"the hold was gone {early[0]:.1f} s in, before the install ended")
     f += d.let_go(held, "completed", waiting)
     after = (d.host.pid(), running_exe(d.host.pid()))
     asked = [m.group(1).strip() for m in log_matches(AGENT_LOG, log_at, SAFETY_ASKED)]
@@ -474,9 +561,221 @@ def scene_installed(d: HoldDrill) -> None:
     d.scene(name, f)
 
 
+def restart_solution() -> None:
+    """Restarts the stack's Solution alone; the calls after wait until it answers."""
+    # The started server inherits the script's output handles: read through a pipe,
+    # the output would not end until the server does.
+    with (KEPT / "solution-restart.out").open("wb") as out:
+        subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                        str(REPO / "deploy" / "run-local-stack.ps1"), "-RestartSolution", "-Plaintext"],
+                       stdout=out, stderr=subprocess.STDOUT, check=True)
+
+
+def solution_answers() -> bool:
+    try:
+        bearer()
+        return True
+    except (OSError, urllib.error.URLError):
+        return False
+
+
+def scene_solution_again(d: HoldDrill) -> None:
+    w, name = d.w, SCENES[4]
+    f = d.home(C2, C1)
+    version = d.host.slow
+    before = (d.host.pid(), running_exe(d.host.pid()))
+    log_at = AGENT_LOG.stat().st_size
+    held = d.take(d.host.releases[version][0])
+    if isinstance(held, str):
+        return d.scene(name, f + [held])
+    waiting = d.order(move(w, C1, "N1"))
+    if not settle_until(w, lambda: status_of(held) == "installing", SETTLED_WITHIN_S):
+        f.append(f"the update never read installing: {status_of(held)}")
+    hold(w, AT_IT_S)
+    restart_solution()
+    if not settle_until(w, solution_answers, ANSWERS_WITHIN_S):
+        f.append(f"Solution did not answer within {ANSWERS_WITHIN_S:.0f} s of its restart")
+    # Past the new worker's first looks, which is when a row it gave up would fail.
+    hold(w, 12.0)
+    state = status_of(held)
+    refused = refusal("POST", f"/sw-update-signals/{held.signal}/cancel", {})
+    w.say(f"after the restart: {state}, a cancel answered {refused}")
+    if state != "installing" or status_of(held) != "installing":
+        f.append(f"the update reads {state}, not installing, while the agent is at it")
+    if refused != 409:
+        f.append(f"a cancel of the running install was answered {refused}, not 409")
+    f += d.watch_install(held)
+    if status_of(held) != "installed":
+        f.append(f"the install is {status_of(held)}: {reason_of(held)}")
+        cancel_update(held.signal)
+        return d.scene(name, f)
+    f += d.let_go(held, "completed", waiting)
+    after = (d.host.pid(), running_exe(d.host.pid()))
+    asked = [m.group(1).strip() for m in log_matches(AGENT_LOG, log_at, SAFETY_ASKED)]
+    f += judge_new_version(before, after, version, asked)
+    d.scene(name, f)
+
+
+def judge_low(arrived: float | None, low: float, charging: bool, held_at: float | None,
+              target: float) -> tuple[list[str], str | None]:
+    """What went wrong with an update of a robot that arrives low, and why it was not
+    reached: the SoC it arrived with, whether it was seen charging, and the SoC the
+    fleet signalled it held at."""
+    if arrived is None or arrived >= low:
+        return [], f"the robot arrived at {arrived}, not below the low SoC {low}"
+    if held_at is None:
+        return [f"the robot was never held, seen charging {charging}"], None
+    f = []
+    if not charging:
+        f.append("the robot was held without a charge")
+    if held_at < target - FULL_SLACK:
+        f.append(f"the robot was held at {held_at:.3f}, short of the charge target {target}")
+    return f, None
+
+
+def scene_low(d: HoldDrill) -> None:
+    w, rid, name = d.w, d.rid, "low battery"
+    charge = http("GET", f"{FLEET_HTTP}/policy/applied", token())["policy"]["charge"]
+    low, target = float(charge["low_soc"]), float(charge["target_soc"])
+    since = solution_sql("SELECT now()")
+    order = send_update(w, C1, release())
+    arrived: list[float] = []
+    charging: list[float] = []
+    signals: list[str] = []
+
+    def signalled_held() -> bool:
+        r = w.live[rid]
+        x, y = NODES[WAITS_AT[C1]]
+        if not arrived and math.hypot(r["x"] - x, r["y"] - y) < 0.35:
+            arrived.append(float(r["battery"]))
+            w.say(f"arrived at {r['battery']:.3f}")
+        if not charging and r.get("status") == "Charging":
+            charging.append(w.now())
+        found = signal_of(rid, since)
+        if found:
+            signals.append(found[0])
+        return bool(found)
+
+    settle_until(w, signalled_held, CHARGED_WITHIN_S)
+    held_at = float(w.live[rid]["battery"]) if signals else None
+    f, gap = judge_low(arrived[0] if arrived else None, low, bool(charging), held_at, target)
+    if not signals:
+        return d.scene(name, f, gap)
+    ticket = solution_sql(f"SELECT hold_ticket FROM sw_update_signals WHERE id = '{signals[0]}'")
+    held = Held(order, signals[0], ticket)
+    r = w.live[rid]
+    w.say(f"held at {held_at:.3f} at ({r['x']:.1f}, {r['y']:.1f})")
+    if not settle_until(w, lambda: d.on_hold(held) and FAILED in w.alarms_on(rid), SETTLED_WITHIN_S):
+        f.append(f"the robot is on {w.live[rid].get('current_task')} with {sorted(w.alarms_on(rid))}, "
+                 f"not on its hold {ticket} with {FAILED}")
+    waiting = d.order(move(w, C1, "N1"))
+    f += d.leaves_hold(held, STILL_S)
+    cancel_update(held.signal)
+    f += d.let_go(held, "cancelled", waiting)
+    d.scene(name, f, gap)
+
+
+def run_stopped(w: RenameWorld) -> tuple[list[str], str | None]:
+    """The run of a simulation stopped at once with a robot under an install; what failed
+    and why it was not reached."""
+    key = estop.login()
+    live = estop.solution(key, estop.LIVE_NAME, "live")
+    draft = estop.solution(key, estop.DRAFT_NAME, "draft")
+    if not live or not draft or live["state"] != "Stopped":
+        return [], "run estop_latch_drill.py prepare first: it stops the live solution and makes the draft"
+    draft = http("GET", f"{estop.API}/solutions/{draft['id']}", key)
+    following = estop.make_draft(key, live, NEXT_NAME, draft["fleet_sw_instance_id"],
+                                 [draft["sim_order_sw_instance_id"], draft["sim_robot_sw_instance_id"]])
+    robot = Holder(w, stack_robot_id(0))
+    host = RobotHost(w, robot.rid)
+
+    def state(of: dict) -> str:
+        return http("GET", f"{estop.API}/solutions/{of['id']}", estop.login())["state"]
+
+    def start(of: dict) -> int | None:
+        return refusal("POST", f"/solutions/{of['id']}/start", {})
+
+    held = None
+    f: list[str] = []
+    try:
+        host.set_up()
+        refused = start(draft)
+        if refused or not settle_until(w, lambda: state(draft) == "Running(Simulation)", estop.SETTLE_S):
+            return [], f"the simulation did not start: {refused} {state(draft)}"
+        if not settle_until(w, lambda: w.live.get(robot.rid, {}).get("status") == "Ready"
+                            and w.named(robot.rid) == C1 and w.robot.get(C2), READY_WITHIN_S):
+            return [], f"{C1} never stood ready: {w.live.get(robot.rid)}"
+        held = robot.take(host.releases[host.slow][0])
+        if isinstance(held, str):
+            return [held], None
+        settle_until(w, lambda: status_of(held) == "installing", SETTLED_WITHIN_S)
+        hold(w, AT_IT_S)
+        if status_of(held) != "installing":
+            return [], f"the install was {status_of(held)} before the stop: {reason_of(held)}"
+        http("POST", f"{estop.API}/solutions/{draft['id']}/stop", estop.login(), {"mode": "immediate"})
+        w.say("stopped at once")
+        if not settle_until(w, lambda: emergency_on(w, C1) and emergency_on(w, C2), STOPPED_WITHIN_S):
+            f.append(f"not both robots in their emergency stop within {STOPPED_WITHIN_S:.0f} s: "
+                     f"{C1} {emergency_on(w, C1)}, {C2} {emergency_on(w, C2)}")
+        refused = start(following)
+        w.say(f"while held: the solution {state(draft)}, a start of the next one answered {refused} "
+              f"and it is {state(following)}")
+        if state(following).startswith("Running"):
+            f.append("the next solution started while the robot was held")
+        f += robot.watch_install(held)
+        ended = status_of(held)
+        if ended == "failed":
+            # What a person is called for: the stop goes on waiting until they end the hold.
+            hold(w, HEARD_WITHIN_S)
+        if ended != "installed":
+            if state(draft) != "Stopping" or not robot.on_hold(held):
+                f.append(f"the install is {ended} and the solution {state(draft)}, held {robot.on_hold(held)}: "
+                         "the stop did not wait for a person")
+            cancel_update(held.signal)
+        expected = "completed" if ended == "installed" else "cancelled"
+        order = update_ended(w, held.order)
+        if order != expected:
+            f.append(f"the update order is {order}, not {expected}")
+        if not settle_until(w, lambda: state(draft) == "Stopped", estop.SETTLE_S):
+            f.append(f"the solution is {state(draft)} {estop.SETTLE_S} s after the hold ended")
+            return f, None
+        http("POST", f"{FLEET_HTTP}/estop/release", token(), {})
+        refused = start(following)
+        if refused or not settle_until(w, lambda: state(following) == "Running(Simulation)", estop.SETTLE_S):
+            f.append(f"the next solution did not start after the hold ended: {refused} {state(following)}")
+        return f, None
+    finally:
+        if isinstance(held, Held):
+            cancel_update(held.signal)
+        if estop.fleet_status().get("estop_latched"):
+            http("POST", f"{FLEET_HTTP}/estop/release", token(), {})
+        for each in (draft, following):
+            if state(each) != "Stopped":
+                refusal("POST", f"/solutions/{each['id']}/stop", {"mode": "immediate"})
+        if not settle_until(w, lambda: state(draft) == state(following) == "Stopped", estop.SETTLE_S):
+            w.say(f"left behind: {estop.DRAFT_NAME} {state(draft)}, {NEXT_NAME} {state(following)}")
+        # The second stop latches the fleet's emergency stop again.
+        if estop.fleet_status().get("estop_latched"):
+            http("POST", f"{FLEET_HTTP}/estop/release", token(), {})
+        host.stop()
+
+
+def report(w: RenameWorld, results: list[tuple[str, str, list[str]]]) -> int:
+    print("\n| scene | result | what went wrong |\n|---|---|---|")
+    for name, verdict, said in results:
+        print(f"| {name} | {verdict} | {'; '.join(said)} |")
+    print(f"alarms raised: {sorted({(who, code, grade) for _, who, code, grade in w.raised})}")
+    passed = all(verdict == "PASS" for _, verdict, _ in results)
+    print("PASS" if passed else "FAIL")
+    return 0 if passed else 1
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--scenes", default=",".join(SCENES), help=f"comma-separated, of: {', '.join(SCENES)}")
+    parser.add_argument("--run", choices=("host", "low", "stopped"), default="host",
+                        help="which stack's scenes to run")
+    parser.add_argument("--scenes", default=",".join(SCENES),
+                        help=f"the host run's, comma-separated, of: {', '.join(SCENES)}")
     parser.add_argument("--timeout", type=float, default=300, help="for each scene's orders, s")
     parser.add_argument("--sw-instance-id", default="",
                         help="the install the stack's fleet names (-SwInstanceId), if it was given one")
@@ -485,24 +784,30 @@ def main() -> int:
     scenes = [s.strip() for s in args.scenes.split(",")]
     if not set(scenes) <= set(SCENES):
         parser.error(f"--scenes takes {', '.join(SCENES)}")
-    for binary in ("robot-serve", "agent-serve"):
+    for binary in () if args.run == "low" else ("robot-serve", "agent-serve"):
         if not (BIN / f"{binary}{EXE}").exists():
             sys.exit(f"FAIL: no {BIN / binary}: build it first (see the drill's notes)")
     held = http("GET", f"{FLEET_HTTP}/missions/held", token()) or []
     if held:
         sys.exit(f"FAIL: {len(held)} mission(s) held from before: settle them first")
-    stack_robot_id(0)
+    if args.run == "stopped":
+        w = RenameWorld(still_s=60.0)
+        f, gap = run_stopped(w)
+        verdict = "FAIL" if f else "NOT REACHED" if gap else "PASS"
+        return report(w, [("stopped at once", verdict, f + ([f"not reached: {gap}"] if gap else []))])
     d = HoldDrill(args)
     w = d.w
     try:
-        d.host.set_up()
+        if args.run == "host":
+            d.host.set_up()
         if not settle_until(w, lambda: w.live.get(d.rid, {}).get("status") == "Ready"
                             and w.named(d.rid) == C1 and w.robot.get(C2), READY_WITHIN_S):
             sys.exit(f"FAIL: {C1} never stood ready: {w.live.get(d.rid)}")
         runs = {SCENES[0]: scene_cancelled, SCENES[1]: scene_fleet_again,
-                SCENES[2]: scene_robot_again, SCENES[3]: scene_installed}
+                SCENES[2]: scene_robot_again, SCENES[3]: scene_installed, SCENES[4]: scene_solution_again,
+                "low battery": scene_low}
         try:
-            for scene in scenes:
+            for scene in scenes if args.run == "host" else ["low battery"]:
                 runs[scene](d)
         finally:
             f = put_back(d)
@@ -514,14 +819,9 @@ def main() -> int:
         f += [f"restart {i + 1} printed no recovery banner" for i, b in enumerate(d.restarts.banners) if not b]
         d.scene("whole run", f)
     finally:
-        d.host.stop()
-    print("\n| scene | result | what went wrong |\n|---|---|---|")
-    for name, verdict, said in d.results:
-        print(f"| {name} | {verdict} | {'; '.join(said)} |")
-    print(f"alarms raised: {sorted({(who, code, grade) for _, who, code, grade in w.raised})}")
-    passed = all(verdict == "PASS" for _, verdict, _ in d.results)
-    print("PASS" if passed else "FAIL")
-    return 0 if passed else 1
+        if args.run == "host":
+            d.host.stop()
+    return report(w, d.results)
 
 
 if __name__ == "__main__":
