@@ -713,7 +713,6 @@
         "createTitle": "添加个体 — {{model}}",
         "editTitle": "编辑个体",
         "serial": "序列号",
-        "serialChangeHint": "有进行中任务的机器人请勿更改序列号",
         "override": "能力覆盖",
         "overrideHelp": "留空则继承型号能力",
         "seedX": "x (m)",

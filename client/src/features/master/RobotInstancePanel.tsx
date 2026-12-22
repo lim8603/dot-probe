@@ -486,7 +486,7 @@ export default function RobotInstancePanel({
         sortable: false,
         filterable: false,
         renderCell: (params) => (
-          <InstanceRuntimeLink to={`/fleet?robot=${encodeURIComponent(String(params.row.serial_number))}`} />
+          <InstanceRuntimeLink to={`/fleet?robot=${encodeURIComponent(String(params.row.id))}`} />
         ),
       },
     ],
@@ -604,12 +604,7 @@ export default function RobotInstancePanel({
               label={t('robots.instances.form.serial')}
               required
               error={!!fieldState.error}
-              helperText={
-                fieldState.error?.message ??
-                (editingRow && field.value.trim() !== editingRow.serial_number
-                  ? t('robots.instances.form.serialChangeHint')
-                  : undefined)
-              }
+              helperText={fieldState.error?.message}
               autoFocus
             />
           )}

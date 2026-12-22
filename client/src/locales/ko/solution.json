@@ -713,7 +713,6 @@
         "createTitle": "개체 추가 — {{model}}",
         "editTitle": "개체 편집",
         "serial": "시리얼 번호",
-        "serialChangeHint": "진행 중인 임무가 있는 로봇은 시리얼을 바꾸지 않습니다",
         "override": "능력 재정의",
         "overrideHelp": "비워 두면 모델 능력을 그대로 씁니다",
         "seedX": "x (m)",
