@@ -16,6 +16,7 @@ import {
   isFleetNotReady,
   isOverridePending,
   overrideBlockKey,
+  overrideErrorText,
   withFleetNotReady,
   NO_DELIVERY_READ,
   nextDeliveryRead,
@@ -35,6 +36,28 @@ function row(kind: string, objectId: string, enabled: boolean): SolutionOverride
     changed_at: '2026-09-13T00:00:00Z',
   };
 }
+
+describe('overrideErrorText', () => {
+  const t = ((key: string, params?: { detail?: string }) =>
+    params?.detail ? `${key}: ${params.detail}` : key) as unknown as Parameters<typeof overrideErrorText>[0];
+  const refused = new ApiError(422, 'unknown robot');
+
+  it('says a robot unknown to master data is not registered', () => {
+    expect(overrideErrorText(t, 'robot', refused)).toBe('override.robotNotRegistered');
+  });
+
+  it('gives the reason for any other failure', () => {
+    expect(overrideErrorText(t, 'zone', refused)).toBe('override.writeFailed: unknown robot');
+    expect(overrideErrorText(t, 'robot', new TypeError('Failed to fetch'))).toBe(
+      'override.writeFailed: Failed to fetch',
+    );
+  });
+
+  it('says it waits for Fleet when Fleet has not taken the start', () => {
+    const notReady = new ApiError(409, 'not ready', { reason_code: 'fleet_not_ready' });
+    expect(overrideErrorText(t, 'robot', notReady)).toBe('override.waitingForFleet');
+  });
+});
 
 describe('deliveryReasonKey', () => {
   it('says nothing while Fleet has the saved overrides', () => {
