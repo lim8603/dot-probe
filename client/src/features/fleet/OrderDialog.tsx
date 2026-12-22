@@ -31,6 +31,7 @@ import { useStableValue } from '../../hooks/useStableValue';
 import type { AlarmLive, Robot } from './fleetTypes';
 import { RobotCheckList, RobotPinList, type NamedRobot } from './orderRobotLists';
 import { submitOrder, submitSwUpdateOrder } from './orderApi';
+import { pickOf, resolveTarget, toggleTarget, type OrderTarget, type PickedRobot } from './orderTargets';
 import { rejectionSentence } from './alarmText';
 import { rememberTemplate, storedRecentTemplates } from './recentJobTemplates';
 import { fs } from '../../theme/tokens';
@@ -194,7 +195,10 @@ function LocationSelect({
 export interface OrderDialogProps {
   open: boolean;
   onClose: () => void;
-  /** Live roster used to pick targets, in the roster's own vocabulary (serial, mode, status). */
+  /**
+   * Roster used to pick targets, in the roster's own vocabulary (serial, mode, status). Always the
+   * live one, during rewind too: an order goes out now, under the serials robots have now.
+   */
   robots: Robot[];
   /** Live solution id; the location list (zones, equipment) comes from its overlay. */
   solutionId: string | null;
@@ -241,9 +245,9 @@ function OrderDialog({
   // Software update tab
   const [lineId, setLineId] = useState('');
   const [releaseId, setReleaseId] = useState('');
-  const [targets, setTargets] = useState<string[]>([]);
+  const [targets, setTargets] = useState<OrderTarget[]>([]);
   // Order tab: transport and move name one robot between them.
-  const [haulRobot, setHaulRobot] = useState(''); // '' = no robot named (Fleet assigns one)
+  const [haulRobot, setHaulRobot] = useState<PickedRobot | null>(null); // null = no robot named (Fleet assigns one)
   // Move
   const [moveDest, setMoveDest] = useState('');
   // Transport
@@ -253,7 +257,7 @@ function OrderDialog({
   // Job template tab
   const [jobTemplateId, setJobTemplateId] = useState('');
   const [jobBindings, setJobBindings] = useState<Record<string, string>>({});
-  const [jobRobot, setJobRobot] = useState(''); // '' = no robot named (Fleet assigns one)
+  const [jobRobot, setJobRobot] = useState<PickedRobot | null>(null); // null = no robot named (Fleet assigns one)
   // Shared
   const [rejects, setRejects] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
@@ -286,19 +290,20 @@ function OrderDialog({
     [locations],
   );
 
-  // Target candidates are robots with a known serial (the server joins on serial), in roster order.
+  // Target candidates are robots with a known serial (an order names them by it), in roster order.
   const rosterNow = useMemo(
     () => robots.filter((r): r is NamedRobot => r.serialNumber !== null),
     [robots],
   );
   const roster = useStableValue(rosterNow, sameRosterView);
-  const fleetSerials = useMemo(() => new Set(roster.map((r) => r.serialNumber)), [roster]);
-  const pickHaulRobot = useCallback((serial: string) => {
-    setHaulRobot(serial);
+  const resolved = useMemo(() => targets.map((target) => resolveTarget(target, roster)), [targets, roster]);
+  const checkedIds = useMemo(() => new Set(resolved.flatMap((r) => (r.robot ? [r.robot.robotId] : []))), [resolved]);
+  const pickHaulRobot = useCallback((robot: NamedRobot | null) => {
+    setHaulRobot(robot && pickOf(robot));
     setRejects([]);
   }, []);
-  const pickJobRobot = useCallback((serial: string) => {
-    setJobRobot(serial);
+  const pickJobRobot = useCallback((robot: NamedRobot | null) => {
+    setJobRobot(robot && pickOf(robot));
     setRejects([]);
   }, []);
 
@@ -309,13 +314,13 @@ function OrderDialog({
     setReleaseId('');
     setTargets([]);
     setMoveDest('');
-    setHaulRobot('');
+    setHaulRobot(null);
     setCarryOrigin('');
     setCarryDest('');
     setCarryPayload('');
     setJobTemplateId('');
     setJobBindings({});
-    setJobRobot('');
+    setJobRobot(null);
     setRejects([]);
   }, []);
 
@@ -366,7 +371,7 @@ function OrderDialog({
     if (canSw) {
       fetchAllPages<SwInstance>('/sw-instances', { sort: 'host_name:asc' })
         .then((rows) => {
-          if (alive) setRobotSw(rows.filter((r) => r.robot_serial_number));
+          if (alive) setRobotSw(rows.filter((r) => r.robot_instance_id));
         })
         .catch(() => {
           if (alive) setRobotSw([]);
@@ -394,19 +399,19 @@ function OrderDialog({
     if (!currentLine) return undefined;
     const on = new Map<string, string>();
     for (const row of robotSw) {
-      if (row.package_id === currentLine.id) on.set(row.robot_serial_number!, row.release_version);
+      if (row.package_id === currentLine.id) on.set(row.robot_instance_id!, row.release_version);
     }
     return on;
   }, [robotSw, currentLine]);
   const searchVersions = useMemo(() => {
     const words = new Map<string, string[]>();
     if (lineVersions) {
-      for (const [serial, version] of lineVersions) words.set(serial, [version]);
+      for (const [robotId, version] of lineVersions) words.set(robotId, [version]);
       return words;
     }
     for (const row of robotSw) {
-      const serial = row.robot_serial_number!;
-      words.set(serial, [...(words.get(serial) ?? []), row.release_version]);
+      const robotId = row.robot_instance_id!;
+      words.set(robotId, [...(words.get(robotId) ?? []), row.release_version]);
     }
     return words;
   }, [robotSw, lineVersions]);
@@ -419,7 +424,7 @@ function OrderDialog({
   const pickJobTemplate = useCallback((id: string) => {
     setJobTemplateId(id);
     setJobBindings({});
-    setJobRobot('');
+    setJobRobot(null);
     setRejects([]);
   }, []);
 
@@ -433,14 +438,17 @@ function OrderDialog({
     [currentJobTemplate],
   );
 
-  const toggleTarget = useCallback((id: string) => {
-    setRejects([]);
-    setTargets((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
-  }, []);
+  const toggleRobot = useCallback(
+    (robot: NamedRobot) => {
+      setRejects([]);
+      setTargets((cur) => toggleTarget(cur, robot, roster));
+    },
+    [roster],
+  );
 
   const addSerial = useCallback((raw: string) => {
     setRejects([]);
-    setTargets((cur) => (cur.includes(raw) ? cur : [...cur, raw]));
+    setTargets((cur) => (cur.some((x) => 'typed' in x && x.typed === raw) ? cur : [...cur, { typed: raw }]));
   }, []);
 
   // Transport with origin = destination is caught inline before submitting; it never reaches the server.
@@ -452,36 +460,51 @@ function OrderDialog({
 
     // Per-kind screen-side validation and wire body assembly.
     let body: Parameters<typeof submitOrder>[0] | null = null;
-    let sw: { line: ReleaseLine; version: string } | null = null;
+    let sw: { line: ReleaseLine; version: string; robots: string[] } | null = null;
+
+    // The serial the named robot goes by now; one that cannot be named now holds the order back.
+    const serialOf = (picked: PickedRobot | null): string | undefined => {
+      if (!picked) return undefined;
+      const { robot, label } = resolveTarget(picked, roster);
+      if (!robot) local.push(t('order.reject.pickGone', { serial: label }));
+      return robot?.serialNumber;
+    };
 
     if (what === 'sw') {
       const line = currentLine;
       if (!line || !releaseId) local.push(t('order.reject.releaseRequired'));
       if (targets.length === 0) local.push(t('order.reject.targetRequired'));
-      // Serials not in the fleet are known to the screen and caught per robot (typos in direct input).
-      for (const id of targets) {
-        if (!fleetSerials.has(id)) local.push(t('order.reject.unknownRobot', { serial: id }));
+      // Targets with no robot now are known to the screen and caught per target.
+      for (const { missing, label } of resolved) {
+        if (missing) local.push(t(`order.reject.${missing}`, { serial: label }));
       }
       if (local.length === 0 && line) {
-        sw = { line, version: line.versions.find((v) => v.releaseId === releaseId)?.version ?? '' };
+        sw = {
+          line,
+          version: line.versions.find((v) => v.releaseId === releaseId)?.version ?? '',
+          // A set: a typed serial may have come to a robot that is checked as well.
+          robots: [...new Set(resolved.flatMap((r) => (r.robot ? [r.robot.serialNumber] : [])))],
+        };
       }
     } else if (what === 'move') {
       if (!moveDest) local.push(t('order.reject.destRequired'));
+      const robot = serialOf(haulRobot);
       if (local.length === 0) {
-        body = { kind: 'move', destination: moveDest, robot: haulRobot || undefined };
+        body = { kind: 'move', destination: moveDest, robot };
       }
     } else if (what === 'carry') {
       if (!carryOrigin) local.push(t('order.reject.originRequired'));
       if (!carryDest) local.push(t('order.reject.destRequired'));
       if (!carryPayload) local.push(t('order.reject.payloadRequired'));
       if (carrySameLocation) local.push(t('order.reject.sameLocation'));
+      const robot = serialOf(haulRobot);
       if (local.length === 0) {
         body = {
           kind: 'transport',
           origin: carryOrigin,
           destination: carryDest,
           payload_type: carryPayload,
-          robot: haulRobot || undefined,
+          robot,
         };
       }
     } else if (what === 'job') {
@@ -492,6 +515,7 @@ function OrderDialog({
       }
       // Fleet refuses it as DropWithoutRobot; the screen already knows (ADR-035).
       if (currentJobTemplate?.starts_with_drop && !jobRobot) local.push(t('order.reject.dropWithoutRobot'));
+      const robot = serialOf(jobRobot);
       if (local.length === 0) {
         const filled: Record<string, string> = {};
         for (const name of jobPlaceholders) filled[name] = jobBindings[name].trim();
@@ -499,7 +523,7 @@ function OrderDialog({
           kind: 'job_template',
           template_id: jobTemplateId,
           bindings: filled,
-          robot: jobRobot || undefined,
+          robot,
         };
       }
     }
@@ -518,7 +542,7 @@ function OrderDialog({
     setSubmitting(true);
     try {
       const receipt = sw
-        ? await submitSwUpdateOrder({ releaseId, robots: targets }, token)
+        ? await submitSwUpdateOrder({ releaseId, robots: sw.robots }, token)
         : await submitOrder(body!, token);
       if (receipt.accepted) {
         if (sw) {
@@ -526,7 +550,7 @@ function OrderDialog({
             t('order.notice.sw', {
               line: sw.line.name,
               version: sw.version,
-              count: receipt.missionCount ?? targets.length,
+              count: receipt.missionCount ?? sw.robots.length,
             }),
           );
         } else if (what === 'move') {
@@ -554,7 +578,8 @@ function OrderDialog({
     currentLine,
     releaseId,
     targets,
-    fleetSerials,
+    resolved,
+    roster,
     moveDest,
     haulRobot,
     carryOrigin,
@@ -697,7 +722,7 @@ function OrderDialog({
           // Keyed apart from the job's list: what was typed in one is not carried to the other.
           key="haul"
           label={t('order.move.pin')}
-          value={haulRobot}
+          value={haulRobot?.robotId ?? ''}
           onChange={pickHaulRobot}
           roster={roster}
           alarms={alarms}
@@ -792,7 +817,7 @@ function OrderDialog({
           <RobotPinList
             key="job"
             label={t('order.move.pin')}
-            value={jobRobot}
+            value={jobRobot?.robotId ?? ''}
             onChange={pickJobRobot}
             roster={roster}
             alarms={alarms}
@@ -867,17 +892,19 @@ function OrderDialog({
             <Typography sx={{ fontSize: fs.caption, color: 'text.secondary' }}>{t('order.noTargets')}</Typography>
           ) : (
             <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75 }}>
-              {targets.map((id) => {
-                const unknown = !fleetSerials.has(id);
+              {resolved.map(({ key, label, missing }, i) => {
                 return (
                   <Chip
-                    key={id}
-                    data-order-target={id}
-                    label={id}
-                    // A serial typed in that the fleet does not report: a shape and words, not a colour alone.
-                    icon={unknown ? <WarnIcon /> : undefined}
-                    title={unknown ? t('order.reject.unknownRobot', { serial: id }) : undefined}
-                    onDelete={() => toggleTarget(id)}
+                    key={key}
+                    data-order-target={label}
+                    label={label}
+                    // A target with no robot to order now: a shape and words, not a colour alone.
+                    icon={missing ? <WarnIcon /> : undefined}
+                    title={missing ? t(`order.reject.${missing}`, { serial: label }) : undefined}
+                    onDelete={() => {
+                      setRejects([]);
+                      setTargets(targets.filter((_, at) => at !== i));
+                    }}
                     deleteIcon={<CloseSmIcon />}
                     variant="outlined"
                     sx={{ height: 24, fontSize: fs.tag, fontVariantNumeric: 'tabular-nums' }}
@@ -892,13 +919,13 @@ function OrderDialog({
         <FieldLabel text={t('order.roster')} />
         <RobotCheckList
           label={t('order.targets')}
-          selected={targets}
-          onToggle={toggleTarget}
+          selected={checkedIds}
+          onToggle={toggleRobot}
           onAdd={addSerial}
           roster={roster}
           alarms={alarms}
           versions={searchVersions}
-          lineVersions={currentLine && lineVersions ? { name: currentLine.name, bySerial: lineVersions } : undefined}
+          lineVersions={currentLine && lineVersions ? { name: currentLine.name, byRobot: lineVersions } : undefined}
         />
       </Column>
     </>

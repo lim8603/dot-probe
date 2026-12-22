@@ -300,11 +300,18 @@ export default function FleetView() {
     return connectFleetSocket(dispatch, consoleKey.split('\n'), currentFleetToken);
   }, [dispatch, liveId, consoleKey]);
 
-  // The deep link target is selected once it appears in a frame, and only then: selecting it again on
-  // later frames would take the selection back from whatever the user picked since.
+  // The deep link target is selected once, when it first appears in a frame. Selecting it again on a
+  // later frame, or when it drops out and comes back, would take the selection back from whatever the
+  // user picked since. Another link starts over.
   const focusRobotId = robots.some((r) => r.robotId === focusKey) ? focusKey : null;
+  const linkFollowed = useRef(false);
   useEffect(() => {
-    if (focusRobotId) dispatch(robotSelected(focusRobotId));
+    linkFollowed.current = false;
+  }, [focusKey]);
+  useEffect(() => {
+    if (!focusRobotId || linkFollowed.current) return;
+    linkFollowed.current = true;
+    dispatch(robotSelected(focusRobotId));
   }, [focusRobotId, dispatch]);
 
   // Loads stored initial poses, including seeds set in master data.
@@ -1626,10 +1633,10 @@ export default function FleetView() {
       <OrderDialog
         open={orderOpen}
         onClose={() => setOrderOpen(false)}
-        robots={displayRobots}
+        robots={robots}
         solutionId={live?.id ?? null}
         onSubmitted={(notice) => setOrderNotice(notice)}
-        alarms={displayAlarms}
+        alarms={liveAlarms}
       />
       <FleetSettings
         open={retentionOpen}
