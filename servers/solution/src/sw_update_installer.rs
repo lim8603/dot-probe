@@ -37,9 +37,9 @@
 //!   an install whose caller is gone, and a `failed` row is one a person may
 //!   cancel, which sends the robot back to work. So an install whose end this
 //!   worker did not hear (a restart, a lost stream) stays `installing` while the
-//!   agent names work on the software. Once it names none, the update is installed
-//!   if the agent runs the release, and failed if not. It is also failed when the
-//!   agent has not answered for [`AGENT_SILENT_LIMIT`].
+//!   agent it was sent to names work on the software. Once it names none, the
+//!   update is installed if the agent runs the release, and failed if not. It is
+//!   also failed when the agent has not answered for [`AGENT_SILENT_LIMIT`].
 //! - **A failed install waits for a person.** The Fleet keeps the robot held with
 //!   an alarm; a person installs again (the row goes back to `pending`) or
 //!   cancels the update (`cancelled`), see [`crate::entities::sw_update_signals`].
@@ -85,7 +85,7 @@ const END_UNKNOWN: &str = "no answer from the host agent, so whether the install
 
 /// The columns and the condition of the rows a [`Signal`] is read from when they
 /// are already `installing`.
-const INSTALLING: &str = "SELECT id, robot_serial, robot_instance_id, release_id
+const INSTALLING: &str = "SELECT id, robot_serial, robot_instance_id, release_id, agent_id
                             FROM sw_update_signals
                            WHERE status = 'installing'";
 
@@ -136,25 +136,41 @@ struct Signal {
     /// The release the Fleet asked this robot to run: a `sw_releases.id` by
     /// contract. The artifact to install is picked by this value + the host OS.
     release_id: String,
+    /// The host agent the install was sent to; `None` while nothing was sent.
+    agent_id: Option<String>,
 }
 
 /// The signal install worker. Picks up `pending` signals and installs them for
 /// as long as the process lives.
 ///
-/// Every tick first asks after the `installing` rows, then drains `pending`
-/// **until none is left**, oldest first, then resends the outcomes the Fleet has
-/// not answered for.
+/// Every tick asks after the `installing` rows, then drains `pending` **until
+/// none is left**, oldest first, asking again after each install. The outcomes
+/// the Fleet has not answered for are resent beside that: an install takes
+/// minutes, and a robot whose update ended is not to wait for another's.
 pub async fn run(pool: PgPool) {
+    tokio::join!(run_installs(&pool), run_reports(&pool));
+}
+
+async fn run_installs(pool: &PgPool) {
     let mut watch = InstallWatch::default();
     let mut ticker = tokio::time::interval(POLL_INTERVAL);
     loop {
         ticker.tick().await;
-        // Nothing is being driven here, so each `installing` row is one whose end
-        // was not heard: a driven row must not be judged by its agent, which names
-        // no work while it is only staging.
-        confirm_installs(&pool, &mut watch).await;
-        while install_one_pending(&pool, &mut watch).await {}
-        report_unreported(&pool).await;
+        // Nothing is being driven at either question, so each `installing` row is
+        // one whose end was not heard: a driven row must not be judged by its
+        // agent, which names no work while it is only staging.
+        confirm_installs(pool, &mut watch).await;
+        while install_one_pending(pool, &mut watch).await {
+            confirm_installs(pool, &mut watch).await;
+        }
+    }
+}
+
+async fn run_reports(pool: &PgPool) {
+    let mut ticker = tokio::time::interval(POLL_INTERVAL);
+    loop {
+        ticker.tick().await;
+        report_unreported(pool).await;
     }
 }
 
@@ -247,21 +263,23 @@ enum Answer {
     Installed,
     /// It names none and does not run the release.
     Idle,
-    /// No answer from the row's own agent.
+    /// No answer from the agent the install was sent to.
     Silent,
 }
 
-/// Asks the host agent of this row what it is doing with the software. Anything
-/// short of that agent's own answer is [`Answer::Silent`].
+/// Asks the host agent this row's install was sent to what it is doing with the
+/// software. Anything short of that agent's own answer is [`Answer::Silent`]. A
+/// row with none was sent to nobody: no agent works on it.
 async fn ask_agent(pool: &PgPool, signal: &Signal) -> Answer {
-    let Ok(Update {
-        version, target, ..
-    }) = target_of(pool, signal).await
+    let Some(agent_id) = &signal.agent_id else {
+        return Answer::Idle;
+    };
+    let Ok(Some((address, package_name, version))) = asked_after(pool, signal, agent_id).await
     else {
         return Answer::Silent;
     };
     let asked = tokio::time::timeout(AGENT_ASK_DEADLINE, async {
-        let mut client = crate::agent_client::connect(&target).await?;
+        let mut client = crate::agent_client::connect_to(&address, None).await?;
         client
             .get_status(pb::GetStatusRequest { envelope: None })
             .await
@@ -275,14 +293,14 @@ async fn ask_agent(pool: &PgPool, signal: &Signal) -> Answer {
     // The address may have passed to another host since the ledger learned it.
     if status
         .identity
-        .is_none_or(|who| !who.agent_id.eq_ignore_ascii_case(&target.agent_id))
+        .is_none_or(|who| !who.agent_id.eq_ignore_ascii_case(agent_id))
     {
         return Answer::Silent;
     }
     let software = status
         .managed
         .into_iter()
-        .find(|m| m.package_name == target.package_name);
+        .find(|m| m.package_name == package_name);
     match software {
         Some(m) if !m.busy_with.is_empty() => Answer::Working(m.busy_with),
         Some(m) if m.version == version && m.state() == pb::SoftwareState::SoftwareRunning => {
@@ -290,6 +308,25 @@ async fn ask_agent(pool: &PgPool, signal: &Signal) -> Answer {
         }
         _ => Answer::Idle,
     }
+}
+
+/// The address the agent `agent_id` is reached at now, and the package and version
+/// `signal`'s release is. `None` when the ledger no longer has either.
+async fn asked_after(
+    pool: &PgPool,
+    signal: &Signal,
+    agent_id: &str,
+) -> Result<Option<(String, String, String)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT ag.host_address, p.name, r.version
+           FROM sw_instances ag, sw_releases r
+           JOIN sw_packages p ON p.id = r.package_id
+          WHERE ag.agent_id = $1 AND ag.host_address IS NOT NULL AND r.id::text = lower($2)",
+    )
+    .bind(agent_id)
+    .bind(signal.release_id.trim())
+    .fetch_optional(pool)
+    .await
 }
 
 /// Keeps a row whose end was not heard `installing` or settles it, by what its
@@ -327,7 +364,7 @@ async fn judge(pool: &PgPool, signal: &Signal, answer: Answer, watch: &mut Insta
 async fn claim_next(pool: &PgPool) -> Result<Option<Signal>, sqlx::Error> {
     sqlx::query_as(
         "UPDATE sw_update_signals
-            SET status = 'installing', attempted_at = now()
+            SET status = 'installing', attempted_at = now(), agent_id = NULL
           WHERE id = (
               SELECT id FROM sw_update_signals
                WHERE status = 'pending'
@@ -335,7 +372,7 @@ async fn claim_next(pool: &PgPool) -> Result<Option<Signal>, sqlx::Error> {
                LIMIT 1
                FOR UPDATE SKIP LOCKED
           )
-        RETURNING id, robot_serial, robot_instance_id, release_id",
+        RETURNING id, robot_serial, robot_instance_id, release_id, agent_id",
     )
     .fetch_optional(pool)
     .await
@@ -346,9 +383,9 @@ async fn claim_next(pool: &PgPool) -> Result<Option<Signal>, sqlx::Error> {
 async fn claim_by_id(pool: &PgPool, id: Uuid) -> Result<Option<Signal>, sqlx::Error> {
     sqlx::query_as(
         "UPDATE sw_update_signals
-            SET status = 'installing', attempted_at = now()
+            SET status = 'installing', attempted_at = now(), agent_id = NULL
           WHERE id = $1 AND status = 'pending'
-        RETURNING id, robot_serial, robot_instance_id, release_id",
+        RETURNING id, robot_serial, robot_instance_id, release_id, agent_id",
     )
     .bind(id)
     .fetch_optional(pool)
@@ -356,9 +393,9 @@ async fn claim_by_id(pool: &PgPool, id: Uuid) -> Result<Option<Signal>, sqlx::Er
 }
 
 /// Drives one signal and, when the agent said how it ended, settles it.
-async fn process(pool: &PgPool, signal: Signal, watch: &mut InstallWatch) {
+async fn process(pool: &PgPool, mut signal: Signal, watch: &mut InstallWatch) {
     let id = signal.id;
-    match drive(pool, &signal).await {
+    match drive(pool, &mut signal).await {
         Ok(()) => {
             tracing::info!(%id, robot = %signal.robot_serial, "software update installed");
             conclude(pool, id, "installed", None, watch).await;
@@ -544,8 +581,6 @@ fn nothing_sent(reason: String) -> InstallBreak {
 /// What a signal resolves to.
 struct Update {
     release_id: Uuid,
-    /// The release's version, as an agent running it reports it.
-    version: String,
     /// The install it updates, with the host agent that serves it.
     target: Target,
 }
@@ -564,13 +599,13 @@ async fn target_of(pool: &PgPool, signal: &Signal) -> Result<Update, String> {
 
     // The release's family narrows down **which installation to update**. A
     // release missing from the catalog means the signal points at nothing.
-    let release: Option<(Uuid, String)> =
-        sqlx::query_as("SELECT package_id, version FROM sw_releases WHERE id = $1")
+    let package_id: Option<Uuid> =
+        sqlx::query_scalar("SELECT package_id FROM sw_releases WHERE id = $1")
             .bind(release_id)
             .fetch_optional(pool)
             .await
             .map_err(|e| internal("could not resolve the release", &e))?;
-    let Some((package_id, version)) = release else {
+    let Some(package_id) = package_id else {
         return Err(format!("release {release_id} is not in the catalog"));
     };
 
@@ -602,23 +637,18 @@ async fn target_of(pool: &PgPool, signal: &Signal) -> Result<Update, String> {
     let target = crate::agent_client::resolve(pool, target_instance)
         .await
         .map_err(|e| e.to_string())?;
-    Ok(Update {
-        release_id,
-        version,
-        target,
-    })
+    Ok(Update { release_id, target })
 }
 
-/// Drives one signal into an actual install. `Ok` = the agent said it completed.
+/// Drives one signal into an actual install, noting on it the agent it is sent to.
+/// `Ok` = the agent said it completed.
 ///
 /// # Errors
 ///
 /// [`InstallBreak`]: what the operator reads, and whether the agent may still be
 /// installing.
-async fn drive(pool: &PgPool, signal: &Signal) -> Result<(), InstallBreak> {
-    let Update {
-        release_id, target, ..
-    } = target_of(pool, signal).await.map_err(nothing_sent)?;
+async fn drive(pool: &PgPool, signal: &mut Signal) -> Result<(), InstallBreak> {
+    let Update { release_id, target } = target_of(pool, signal).await.map_err(nothing_sent)?;
 
     // The build to install is picked by **the host OS alone**. A missing build for
     // that OS is a fact, not a defect — an operator has to upload that build.
@@ -643,6 +673,15 @@ async fn drive(pool: &PgPool, signal: &Signal) -> Result<(), InstallBreak> {
             target.agent_address
         )));
     };
+
+    // Written before anything is sent: a restart from here on asks this agent.
+    sqlx::query("UPDATE sw_update_signals SET agent_id = $2 WHERE id = $1")
+        .bind(signal.id)
+        .bind(&target.agent_id)
+        .execute(pool)
+        .await
+        .map_err(|e| nothing_sent(internal("could not record the host agent", &e)))?;
+    signal.agent_id = Some(target.agent_id);
 
     // The safety basis is **the Fleet's** (it parked and holds the robot). No
     // per-instance values are sent: the host keeps the ones its first install set.

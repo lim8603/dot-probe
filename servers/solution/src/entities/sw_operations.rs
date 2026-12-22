@@ -335,7 +335,7 @@ impl From<InstallBreak> for ApiError {
 /// `Stage` only transfers bytes and does not install (it runs even while a robot works). Only
 /// `Install` requires the safety condition (ADR-048), and `safety_basis` says who established
 /// the control-plane part of it. Progress is not forwarded. An install counts only once the
-/// agent's frame says it completed.
+/// agent's frame says it completed, and does from then on, even when the stream breaks after it.
 ///
 /// # Errors
 ///
@@ -405,12 +405,12 @@ pub(crate) async fn stage_and_install(
         completed |= p.state == pb::InstallState::InstallCompleted as i32;
         install_failure(p)
     })
-    .await
-    .map_err(InstallBreak::Unheard)?;
+    .await;
     match failed {
-        Some(error) => Err(InstallBreak::Ended(error)),
-        None if completed => Ok(()),
-        None => Err(InstallBreak::Unheard(ApiError::Conflict(
+        Ok(Some(error)) => Err(InstallBreak::Ended(error)),
+        _ if completed => Ok(()),
+        Err(error) => Err(InstallBreak::Unheard(error)),
+        Ok(None) => Err(InstallBreak::Unheard(ApiError::Conflict(
             "the host agent ended the install without saying how it went".to_owned(),
         ))),
     }
