@@ -1756,6 +1756,11 @@ impl FleetRuntime {
                     .as_deref()
                     .is_some_and(|name| given.contains(name))
             {
+                tracing::warn!(
+                    robot = %handle.robot_id,
+                    name = handle.serial_number.as_deref().unwrap_or_default(),
+                    "a roster gives this connected robot's name to another robot: it goes by no name now"
+                );
                 handle.serial_number = None;
             }
         }
@@ -3379,8 +3384,7 @@ impl FleetRuntime {
         })
     }
 
-    /// Snapshots paired with the master-data serial each robot is called by —
-    /// the console's join key back to `robot_instances`.
+    /// Snapshots paired with the master-data serial each robot is called by.
     ///
     /// Kept separate from [`robot_snapshots`](Self::robot_snapshots) because the
     /// serial is master data, not reported state: folding it into the

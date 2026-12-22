@@ -150,9 +150,8 @@ impl RobotSession {
 
     /// Attach the master-data serial this robot registers under.
     ///
-    /// The serial is what people and orders call the robot, and the console links
-    /// a live robot to its master record by it. A roster naming the robot's id
-    /// takes precedence over this one, at registration and afterwards.
+    /// The serial is what people and orders call the robot. A roster naming the
+    /// robot's id takes precedence over this one, at registration and afterwards.
     #[must_use]
     pub fn with_serial_number(mut self, serial_number: impl Into<String>) -> Self {
         self.serial_number = Some(serial_number.into());

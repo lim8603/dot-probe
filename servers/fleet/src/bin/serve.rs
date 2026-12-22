@@ -850,8 +850,8 @@ fn wire_stub_robots(
         if world.is_some() && idx == 1 {
             config = config.with_initial_battery(0.25);
         }
-        // Serials the console can join to `robot_instances`, rather than an
-        // unjoinable random UUID.
+        // A name people and orders can call the robot by. Its id is its own, so
+        // no master record or declaration is matched to it.
         let session = RobotSession::new(Box::new(StubAdapter::new(config)))
             .with_serial_number(format!("SIM-{:02}", i + 1));
         runtime.register_robot(session);

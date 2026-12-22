@@ -2384,7 +2384,7 @@ mod tests {
     }
 
     #[test]
-    fn serial_number_rides_along_for_the_master_data_join() {
+    fn serial_number_rides_along_as_the_robots_name() {
         let snap = snapshot(RobotRunState::Idle, 0.9);
         let live = RobotLive::from_snapshot(&snap, Some("AMR-001".to_string()), false);
         assert_eq!(live.serial_number.as_deref(), Some("AMR-001"));
