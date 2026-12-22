@@ -2412,8 +2412,13 @@ impl FleetRuntime {
     ///
     /// A robot no roster declares is set nothing, and one still holding the
     /// settings of a roster that dropped it is sent that: it runs on its own
-    /// values like a robot never declared.
+    /// values like a robot never declared. Before the solution's handover no
+    /// roster is in, which says nothing of what a robot is declared: nothing is
+    /// sent, and a robot keeps the settings it holds.
     fn send_settings(&mut self) {
+        if self.core.awaiting_handover() {
+            return;
+        }
         let robots: HashSet<Uuid> = self.handles.iter().map(|h| h.robot_id).collect();
         let mut verdicts: Vec<(Uuid, bool)> = self
             .settings_syncs
@@ -8735,6 +8740,75 @@ mod tests {
         );
         ticks(&mut runtime).await;
         assert_eq!(syncs.lock().unwrap().len(), 1);
+
+        runtime.shutdown().await;
+    }
+
+    /// A restarted fleet has no roster until the solution hands over. A robot
+    /// that holds its settings keeps them meanwhile.
+    #[tokio::test]
+    async fn a_robot_keeps_its_settings_while_the_fleet_waits_for_the_handover() {
+        use probe_fleet_interface::{DeviationLimits, HandoverReport, RobotSettings};
+
+        let held = RobotSettings {
+            deviation: Some(DeviationLimits {
+                path_mm: 500,
+                heading_mrad: 785,
+            }),
+            drive: None,
+        };
+        let robot = Uuid::new_v4();
+        let syncs = Arc::new(Mutex::new(Vec::new()));
+        let mut runtime = runtime();
+        runtime.await_handover(Duration::from_secs(30), None);
+        let inner = AnnouncingPort::new(robot, Arc::new(Mutex::new(Vec::new())));
+        let state = inner.senders.0.clone();
+        runtime.register_robot(RobotSession::new(Box::new(SettingsPort {
+            inner,
+            syncs: Arc::clone(&syncs),
+        })));
+        let mut frame = probe_fleet_interface::RobotStateUpdated::new(
+            robot,
+            0.0,
+            0.0,
+            0.0,
+            probe_fleet_interface::RobotRunState::Idle,
+        );
+        frame.handover = HandoverReport {
+            boot_id: Some("boot-1".to_owned()),
+            handover_boot_id: Some("boot-1".to_owned()),
+            robot_settings_hash: Some(held.hash()),
+            ..HandoverReport::default()
+        };
+        state.send(frame).unwrap();
+
+        ticks(&mut runtime).await;
+        assert!(
+            syncs.lock().unwrap().is_empty(),
+            "{:?}",
+            syncs.lock().unwrap()
+        );
+
+        runtime.apply_robot_roster(
+            "sol-1",
+            vec![RobotDeclaration {
+                serial_number: "SIM-07".to_owned(),
+                robot_id: robot,
+                capabilities: nav_caps(),
+                longer_side_m: None,
+                deviation: held.deviation,
+                drive: crate::drive_settings::ModelDrive::default(),
+                model_id: None,
+                footprint: None,
+            }],
+            None,
+        );
+        runtime.begin_service("sol-1").expect("sol-1 starts");
+        ticks(&mut runtime).await;
+        assert!(
+            syncs.lock().unwrap().is_empty(),
+            "the robot holds what the roster declares"
+        );
 
         runtime.shutdown().await;
     }
