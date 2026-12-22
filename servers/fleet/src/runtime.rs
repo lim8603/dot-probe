@@ -8877,6 +8877,16 @@ mod tests {
             sent[0].generation > init.robot_settings_generation,
             "or the robot would leave it as an old one"
         );
+
+        let later = Uuid::new_v4();
+        let inits = Arc::new(Mutex::new(Vec::new()));
+        runtime.register_robot(RobotSession::new(Box::new(AnnouncingPort::new(
+            later,
+            Arc::clone(&inits),
+        ))));
+        ticks(&mut runtime).await;
+        let init = inits.lock().unwrap().first().cloned().expect("handed over");
+        assert_eq!(init.robot_settings, Some(RobotSettings::default()));
         runtime.shutdown().await;
     }
 
