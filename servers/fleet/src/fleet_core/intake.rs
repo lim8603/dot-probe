@@ -575,10 +575,7 @@ impl FleetCore {
             .any(|robot| {
                 needed.iter().all(|cap| robot.capabilities.has(cap))
                     && Self::drives_docks(robot, docks.iter())
-                    && payload.is_none_or(|p| {
-                        self.payload_facts
-                            .carries(robot.serial_number.as_deref(), p)
-                    })
+                    && payload.is_none_or(|p| self.payload_facts.carries(robot.robot_id, p))
             })
         {
             return Err(RejectionReason::NoCapableRobot);

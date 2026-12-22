@@ -523,7 +523,7 @@ fn nav_caps() -> Capabilities {
     let mut caps = Capabilities::new();
     caps.add(capability::NAVIGATION);
     // The demo fleet carries loads, so pick/drop steps are allocatable
-    // (ADR-037). An `InitFleet` declaration overrides this for the serial it names.
+    // (ADR-037). An `InitFleet` declaration overrides this for the robot it names.
     caps.add(capability::LOAD_HANDLING);
     caps
 }
@@ -850,8 +850,8 @@ fn wire_stub_robots(
         if world.is_some() && idx == 1 {
             config = config.with_initial_battery(0.25);
         }
-        // Serials the console can join to `robot_instances`, and the key `InitFleet`
-        // matches its roster on, rather than an unjoinable random UUID.
+        // Serials the console can join to `robot_instances`, rather than an
+        // unjoinable random UUID.
         let session = RobotSession::new(Box::new(StubAdapter::new(config)))
             .with_serial_number(format!("SIM-{:02}", i + 1));
         runtime.register_robot(session);

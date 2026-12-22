@@ -625,10 +625,7 @@ impl FleetCore {
             }
         }
         for (cap, payload) in payloads {
-            if self
-                .payload_facts
-                .carries(input.serial_number.as_deref(), payload)
-            {
+            if self.payload_facts.carries(input.robot_id, payload) {
                 capabilities.add(cap.clone());
             }
         }

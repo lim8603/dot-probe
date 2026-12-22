@@ -1,16 +1,17 @@
 use super::super::tests::{
-    alarm_on, announcing, announcing_drive, beside_the_link, charge_input, comms_lost_alarm,
-    core_at_dock, core_at_dock_with, core_at_port, core_on_line, core_with_a_bowed_link,
-    core_with_detour, core_with_detour_and_zones, core_with_ports, core_with_service_points,
-    core_with_world, dispatched_route, dispatched_route_from, dispatched_route_of, dispatched_to,
-    dock_status, door_graph, door_world, equipment, equipment_port, facing_back, fitted_input,
-    handed_over, hold_release, input, labelled_port, line_route, line_world, link, loader,
-    loads_sent, move_to, moves_sent, named, named_robot, nav_mission_to, node, off_graph_alarm,
-    on_its_way, order_naming_a_robot, parts_of, payload_facts, pinned, pinned_steps_order,
-    push_core, reach, refusal, rejoin_core, released, releasing, rf_loader, route_nodes,
-    run_dispatches, run_sensed_order, sensing, sent_to, silent, square_zone, standing, steps_order,
-    task_spec, through_the_ledger, tick, wait_core, with_drive_said, with_serial, with_upstream,
-    world_without_a, zone_around_m, zone_band,
+    alarm_on, announcing, announcing_drive, any_robot, beside_the_link, charge_input,
+    comms_lost_alarm, core_at_dock, core_at_dock_with, core_at_port, core_on_line,
+    core_with_a_bowed_link, core_with_detour, core_with_detour_and_zones, core_with_ports,
+    core_with_service_points, core_with_world, dispatched_route, dispatched_route_from,
+    dispatched_route_of, dispatched_to, dock_status, door_graph, door_world, equipment,
+    equipment_port, facing_back, fitted_input, handed_over, hold_release, input, labelled_port,
+    line_route, line_world, link, loader, loads_sent, move_to, moves_sent, named_robot,
+    nav_mission_to, node, off_graph_alarm, on_its_way, order_naming_a_robot, parts_of,
+    payload_facts, pinned, pinned_steps_order, push_core, reach, refusal, rejoin_core, released,
+    releasing, rf_loader, roll_robot, route_nodes, run_dispatches, run_sensed_order, sensing,
+    sent_to, silent, square_zone, standing, steps_order, task_spec, through_the_ledger, tick,
+    wait_core, with_drive_said, with_serial, with_upstream, world_without_a, zone_around_m,
+    zone_band,
 };
 use super::super::tests::{
     cleared, door_core_sent_to_b, door_port, door_protocol, full_fidelity, line_graph, two_way,
@@ -1420,7 +1421,7 @@ fn a_transport_of_an_undeclared_payload_type_is_refused() {
         "B",
         "drum",
     ));
-    core.begin_tick(&[named("R-ANY", 0.0)]);
+    core.begin_tick(&[any_robot(0.0)]);
     assert_eq!(
         refusal(&host, "MES-DRUM2"),
         HostRejectionReason::UnknownPayloadType
@@ -1428,7 +1429,7 @@ fn a_transport_of_an_undeclared_payload_type_is_refused() {
 
     let mut core = core_with_world();
     let host = with_upstream(&mut core, "MES-UNJUDGED");
-    core.begin_tick(&[named("R-ROLL", 0.0)]);
+    core.begin_tick(&[roll_robot(0.0)]);
     assert!(
         host.status_of("MES-UNJUDGED")
             .is_some_and(|r| r.state != HostOrderState::Rejected)

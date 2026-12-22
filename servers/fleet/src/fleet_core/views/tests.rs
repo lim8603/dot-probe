@@ -1,8 +1,9 @@
 use super::super::tests::{
-    charge_core, charge_input, core_with_world, ending_of, ends, event_names, fail_handover,
-    handshake_report, input, laden_core, link, loader, loads_sent, named, node, payload_facts,
-    pinned_steps_order, refusal, run_dispatches, square_zone, step_state, steps_order,
-    transport_order, with_serial, with_upstream, withdrawn_mid, work_wait_core,
+    any_robot, charge_core, charge_input, core_with_world, ending_of, ends, event_names,
+    fail_handover, handshake_report, input, laden_core, link, loader, loads_sent, node,
+    payload_facts, pinned_steps_order, refusal, roll_robot, run_dispatches, square_zone,
+    step_state, steps_order, transport_order, with_serial, with_upstream, withdrawn_mid,
+    work_wait_core,
 };
 use super::super::{
     FleetCore, FleetPersistSnapshot, HandshakeFailure, HostOrderState, Interrupt, InterruptIntent,
@@ -561,7 +562,7 @@ fn a_transport_goes_only_to_a_robot_that_carries_its_payload() {
     let mut core = core_with_world();
     core.set_payload_facts(payload_facts());
     let host = with_upstream(&mut core, "MES-PALLET");
-    core.begin_tick(&[named("R-ROLL", 0.0)]);
+    core.begin_tick(&[roll_robot(0.0)]);
     assert_eq!(
         refusal(&host, "MES-PALLET"),
         HostRejectionReason::NoCapableRobot
@@ -570,7 +571,7 @@ fn a_transport_goes_only_to_a_robot_that_carries_its_payload() {
     let mut core = core_with_world();
     core.set_payload_facts(payload_facts());
     let _host = with_upstream(&mut core, "MES-PALLET");
-    let (near, far) = (named("R-ROLL", 0.0), named("R-ANY", 19.0));
+    let (near, far) = (roll_robot(0.0), any_robot(19.0));
     let carrier = far.robot_id;
     let robots = [near, far];
     let mut decision = core.begin_tick(&robots);

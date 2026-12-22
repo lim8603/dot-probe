@@ -3154,9 +3154,15 @@ fn roster_from_configs(
     for config in configs {
         if config.serial_number.is_empty() {
             return Err(Status::invalid_argument(
-                "robot serial_number is required — it is the join key",
+                "robot serial_number is required — it is what people and orders call the robot",
             ));
         }
+        let robot_id = uuid::Uuid::parse_str(&config.robot_id).map_err(|_| {
+            Status::invalid_argument(format!(
+                "robot {}: robot_id `{}` is not a UUID — what the roster declares is kept under it",
+                config.serial_number, config.robot_id,
+            ))
+        })?;
         let mut capabilities = probe_fleet_interface::Capabilities::new();
         for id in &config.capabilities {
             if !capability::is_declarable(id, capability::Subject::Robot) {
@@ -3173,8 +3179,7 @@ fn roster_from_configs(
         let body = footprint(&config);
         roster.push(crate::runtime::RobotDeclaration {
             serial_number: config.serial_number,
-            // An id that is not a UUID addresses nothing; the robot stays declared.
-            robot_id: uuid::Uuid::parse_str(&config.robot_id).ok(),
+            robot_id,
             capabilities,
             longer_side_m: (longer_mm > 0).then(|| f64::from(longer_mm) / 1000.0),
             deviation: deviation_limits(config.path_deviation_mm, config.heading_deviation_deg),
@@ -7821,11 +7826,28 @@ mod tests {
         assert!(update_ticket(Some(&with("hold-1"))).is_err());
     }
 
+    /// The robot id is what every declared fact is kept under, so a roster
+    /// naming a robot without one is refused.
+    #[test]
+    fn a_roster_robot_without_a_robot_id_is_refused() {
+        for robot_id in ["", "AMR-1"] {
+            let config = RobotConfig {
+                robot_id: robot_id.to_string(),
+                serial_number: "SIM-01".to_string(),
+                ..Default::default()
+            };
+            let refused = roster_from_configs(vec![config]).expect_err(robot_id);
+            assert_eq!(refused.code(), tonic::Code::InvalidArgument);
+            assert!(refused.message().contains("SIM-01"), "{refused:?}");
+        }
+    }
+
     /// The declaration carries the model's longer side in metres; a model with no
     /// size (0 on the wire) declares none.
     #[test]
     fn a_roster_declares_the_longer_side_of_the_model() {
         let config = |width_mm, depth_mm| RobotConfig {
+            robot_id: uuid::Uuid::new_v4().to_string(),
             serial_number: "SIM-01".to_string(),
             width_mm,
             depth_mm,
@@ -7844,6 +7866,7 @@ mod tests {
     #[test]
     fn a_roster_declares_the_deviation_limits_of_the_model() {
         let config = |path_deviation_mm, heading_deviation_deg| RobotConfig {
+            robot_id: uuid::Uuid::new_v4().to_string(),
             serial_number: "SIM-01".to_string(),
             path_deviation_mm,
             heading_deviation_deg,
@@ -7876,6 +7899,7 @@ mod tests {
     fn a_roster_declares_the_footprint_and_field_margins_of_the_model() {
         let config =
             |width_mm, depth_mm, field_side_margin_mm, field_front_margin_mm| RobotConfig {
+                robot_id: uuid::Uuid::new_v4().to_string(),
                 serial_number: "SIM-01".to_string(),
                 width_mm,
                 depth_mm,
@@ -8213,12 +8237,13 @@ mod tests {
     async fn a_sync_declaring_an_unknown_capability_is_refused() {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
         let grpc = FleetGrpc::new(handle.commands.clone(), None);
+        start_session(&grpc, "sol-1").await;
         let err = grpc
             .sync_fleet(Request::new(sync_request(
                 ProtoApplyMode::ApplyDrain,
                 Some(ProtoSnapshot::Robots(RobotRoster {
                     robots: vec![RobotConfig {
-                        robot_id: String::new(),
+                        robot_id: uuid::Uuid::new_v4().to_string(),
                         serial_number: "SIM-01".to_string(),
                         manufacturer: String::new(),
                         capabilities: vec!["navigatoin".to_string()],
@@ -8234,6 +8259,7 @@ mod tests {
             .await
             .expect_err("unknown capability");
         assert_eq!(err.code(), tonic::Code::InvalidArgument);
+        assert!(err.message().contains("navigatoin"), "{err:?}");
     }
 
     // ── The live layer arriving (ADR-068) ────────────────────────────────────
@@ -8540,7 +8566,7 @@ mod tests {
             apply_mode: ProtoApplyMode::ApplyDrain as i32,
             snapshot: Some(ProtoSnapshot::Robots(RobotRoster {
                 robots: vec![RobotConfig {
-                    robot_id: String::new(),
+                    robot_id: uuid::Uuid::new_v4().to_string(),
                     serial_number: serial.to_owned(),
                     manufacturer: String::new(),
                     capabilities: vec!["navigation".to_owned()],
@@ -8667,7 +8693,7 @@ mod tests {
                 owner: "sol-a".to_owned(),
                 roster: vec![crate::runtime::RobotDeclaration {
                     serial_number: "SIM-A".to_owned(),
-                    robot_id: None,
+                    robot_id: uuid::Uuid::new_v4(),
                     capabilities: probe_fleet_interface::Capabilities::new(),
                     longer_side_m: None,
                     deviation: None,
@@ -9547,12 +9573,13 @@ mod tests {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
         let grpc = FleetGrpc::new(handle.commands.clone(), None);
         start_session(&grpc, "sol-1").await;
+        let robot_id = uuid::Uuid::new_v4().to_string();
         let request = || {
             Request::new(sync_request(
                 ProtoApplyMode::ApplyDrain,
                 Some(ProtoSnapshot::Robots(RobotRoster {
                     robots: vec![RobotConfig {
-                        robot_id: String::new(),
+                        robot_id: robot_id.clone(),
                         serial_number: "SIM-01".to_string(),
                         manufacturer: String::new(),
                         capabilities: vec!["navigation".to_string()],

@@ -335,7 +335,8 @@ impl RobotActorHandle {
         self.robot_id
     }
 
-    /// The master-data serial this robot was registered as, if any.
+    /// The master-data serial this robot is called by: the one the latest
+    /// roster naming it gave, else the one it registered with.
     #[must_use]
     pub fn serial_number(&self) -> Option<&str> {
         self.serial_number.as_deref()
@@ -955,7 +956,7 @@ pub struct FleetRuntime {
     /// past [`DISPATCH_HOLD_GRACE`]: the `fleet_ledger_stalled` alarm and
     /// `/status` read this.
     ledger_stalled: bool,
-    /// Capabilities master data declared, by serial number (ADR-038).
+    /// Capabilities master data declared, by robot id (ADR-038).
     ///
     /// Overrides what the adapter reports: the operator's declaration is the
     /// commissioned truth, and a vehicle that under-reports its factsheet must
@@ -963,23 +964,29 @@ pub struct FleetRuntime {
     /// delivers one, so a runner without Solution keeps its own registration.
     ///
     /// Derived — the union of [`rosters`](Self::rosters), rebuilt on every
-    /// apply. Kept flat because registration looks a robot up by serial and
-    /// does not care who declared it.
-    declared_capabilities: HashMap<String, Capabilities>,
-    /// Serial → the model's longer footprint side (m), for the robots whose model
-    /// has a size. Derived from [`rosters`](Self::rosters) like the capabilities.
-    declared_sizes: HashMap<String, f64>,
-    /// Serial → the robot's model id, which says where it may wait. Derived
+    /// apply. Kept flat because registration looks a robot up by id and does
+    /// not care who declared it.
+    declared_capabilities: HashMap<Uuid, Capabilities>,
+    /// Robot id → the serial the latest roster to name it gave. Not rebuilt
+    /// from [`rosters`](Self::rosters): a robot that leaves every roster keeps
+    /// its last name, and of two owners naming one robot the later word is the
+    /// current one.
+    declared_names: HashMap<Uuid, String>,
+    /// Robot id → the model's longer footprint side (m), for the robots whose
+    /// model has a size. Derived from [`rosters`](Self::rosters) like the
+    /// capabilities.
+    declared_sizes: HashMap<Uuid, f64>,
+    /// Robot id → the robot's model id, which says where it may wait. Derived
     /// from [`rosters`](Self::rosters) like the capabilities.
-    declared_models: HashMap<String, String>,
-    /// Serial → the model's body and field margin, for the robots whose model
+    declared_models: HashMap<Uuid, String>,
+    /// Robot id → the model's body and field margin, for the robots whose model
     /// has both sides. Derived from [`rosters`](Self::rosters) like the
     /// capabilities.
-    declared_footprints: HashMap<String, crate::node_pairs::Footprint>,
-    /// Serial → the settings the fleet sets on the robot from its model, for
+    declared_footprints: HashMap<Uuid, crate::node_pairs::Footprint>,
+    /// Robot id → the settings the fleet sets on the robot from its model, for
     /// every robot a roster declares. Derived from [`rosters`](Self::rosters)
     /// like the capabilities. A robot no roster declares is handed no settings.
-    declared_settings: HashMap<String, probe_fleet_interface::RobotSettings>,
+    declared_settings: HashMap<Uuid, probe_fleet_interface::RobotSettings>,
     /// The generation of the robot settings scope: raised whenever a roster
     /// changes any robot's settings, so a robot takes an update above the
     /// handover it holds and leaves a late one. See ADR-088.
@@ -1336,31 +1343,34 @@ struct OwnedRoster {
     /// nothing (ADR-039). Forgotten on restart, which is exactly right — the
     /// next sync then carries everything.
     hash: Option<String>,
-    declarations: HashMap<String, Capabilities>,
-    /// Serial → master-data robot id, for the robots the roster names one for.
-    ids: HashMap<String, Uuid>,
-    /// Serial → longer footprint side (m), for the robots whose model has a size.
-    sizes: HashMap<String, f64>,
-    /// Serial → the model's path deviation limits, for the robots whose model
+    /// Robot id → what the operator declared it can do.
+    declarations: HashMap<Uuid, Capabilities>,
+    /// Robot id → the serial the roster calls it by.
+    names: HashMap<Uuid, String>,
+    /// Robot id → longer footprint side (m), for the robots whose model has a
+    /// size.
+    sizes: HashMap<Uuid, f64>,
+    /// Robot id → the model's path deviation limits, for the robots whose model
     /// has them.
-    deviations: HashMap<String, probe_fleet_interface::DeviationLimits>,
-    /// Serial → the model's drive facts, for every robot declared.
-    drives: HashMap<String, crate::drive_settings::ModelDrive>,
-    /// Serial → the robot's model id, for the robots the roster names one for.
-    models: HashMap<String, String>,
-    /// Serial → the model's body and field margin, for the robots whose model
+    deviations: HashMap<Uuid, probe_fleet_interface::DeviationLimits>,
+    /// Robot id → the model's drive facts, for every robot declared.
+    drives: HashMap<Uuid, crate::drive_settings::ModelDrive>,
+    /// Robot id → the robot's model id, for the robots the roster names one for.
+    models: HashMap<Uuid, String>,
+    /// Robot id → the model's body and field margin, for the robots whose model
     /// has both sides entered.
-    footprints: HashMap<String, crate::node_pairs::Footprint>,
+    footprints: HashMap<Uuid, crate::node_pairs::Footprint>,
 }
 
 /// One robot's commissioned identity, as `InitFleet` delivers it (ADR-038).
 #[derive(Debug, Clone)]
 pub struct RobotDeclaration {
-    /// Master-data serial — the join key to a registered robot.
+    /// Master-data serial: what people and upstream orders call the robot.
     pub serial_number: String,
-    /// Master-data id of the robot instance: what a channel the fleet connects
-    /// addresses the robot by (the conduit topic key). `None` = not addressable.
-    pub robot_id: Option<Uuid>,
+    /// Master-data id of the robot instance: every declared fact is kept under
+    /// it, and a channel the fleet connects addresses the robot by it (the
+    /// conduit topic key).
+    pub robot_id: Uuid,
     /// What the operator declared this robot can do.
     pub capabilities: Capabilities,
     /// The model's longer footprint side (m); `None` when not entered.
@@ -1384,7 +1394,7 @@ pub struct RobotDeclaration {
 /// on a connect.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChannelRequest {
-    /// The serial the session registers under, so the declaration reaches it.
+    /// The serial the session registers under.
     pub serial_number: String,
     /// The robot's master-data id.
     pub robot_id: Uuid,
@@ -1397,11 +1407,11 @@ pub struct ChannelRequest {
 pub struct RosterOutcome {
     /// `false` = the hash matched and nothing was touched.
     pub applied: bool,
-    /// Serials the fleet had never been told about.
+    /// Robots the owner's roster did not name before.
     pub added: usize,
-    /// Serials whose declared capabilities changed.
+    /// Robots whose declared capabilities or serial changed.
     pub updated: usize,
-    /// Serials that left the roster — their declaration was withdrawn.
+    /// Robots that left the roster — their declaration was withdrawn.
     pub removed: usize,
     /// Registered robots the roster reached (the rest are declared but not
     /// yet connected).
@@ -1484,6 +1494,7 @@ impl FleetRuntime {
             commit_wait: CommitWait::Open,
             ledger_stalled: false,
             declared_capabilities: HashMap::new(),
+            declared_names: HashMap::new(),
             declared_sizes: HashMap::new(),
             declared_models: HashMap::new(),
             declared_footprints: HashMap::new(),
@@ -1641,56 +1652,59 @@ impl FleetRuntime {
             };
         }
 
-        let mut next: HashMap<String, Capabilities> = HashMap::with_capacity(roster.len());
-        let mut next_ids: HashMap<String, Uuid> = HashMap::new();
-        let mut next_sizes: HashMap<String, f64> = HashMap::new();
-        let mut next_deviations: HashMap<String, probe_fleet_interface::DeviationLimits> =
+        let mut next: HashMap<Uuid, Capabilities> = HashMap::with_capacity(roster.len());
+        let mut next_names: HashMap<Uuid, String> = HashMap::with_capacity(roster.len());
+        let mut next_sizes: HashMap<Uuid, f64> = HashMap::new();
+        let mut next_deviations: HashMap<Uuid, probe_fleet_interface::DeviationLimits> =
             HashMap::new();
-        let mut next_drives: HashMap<String, crate::drive_settings::ModelDrive> =
+        let mut next_drives: HashMap<Uuid, crate::drive_settings::ModelDrive> =
             HashMap::with_capacity(roster.len());
-        let mut next_models: HashMap<String, String> = HashMap::with_capacity(roster.len());
-        let mut next_footprints: HashMap<String, crate::node_pairs::Footprint> = HashMap::new();
+        let mut next_models: HashMap<Uuid, String> = HashMap::with_capacity(roster.len());
+        let mut next_footprints: HashMap<Uuid, crate::node_pairs::Footprint> = HashMap::new();
         let mut unsized_serials: Vec<String> = Vec::new();
         let mut outcome = RosterOutcome {
             applied: true,
             ..RosterOutcome::default()
         };
         for declaration in roster {
+            let id = declaration.robot_id;
             // The channel caps what the declaration can grant.
             let capabilities = capability::within_channel(declaration.capabilities);
-            match previous.declarations.get(&declaration.serial_number) {
-                Some(before) if *before == capabilities => {}
+            match previous.declarations.get(&id) {
+                Some(before)
+                    if *before == capabilities
+                        && previous.names.get(&id) == Some(&declaration.serial_number) => {}
                 Some(_) => outcome.updated += 1,
                 None => outcome.added += 1,
             }
-            if let Some(id) = declaration.robot_id {
-                next_ids.insert(declaration.serial_number.clone(), id);
-            }
             match declaration.longer_side_m {
                 Some(side) => {
-                    next_sizes.insert(declaration.serial_number.clone(), side);
+                    next_sizes.insert(id, side);
                 }
                 None => unsized_serials.push(declaration.serial_number.clone()),
             }
             if let Some(limits) = declaration.deviation {
-                next_deviations.insert(declaration.serial_number.clone(), limits);
+                next_deviations.insert(id, limits);
             }
-            next_drives.insert(declaration.serial_number.clone(), declaration.drive);
+            next_drives.insert(id, declaration.drive);
             if let Some(footprint) = declaration.footprint {
-                next_footprints.insert(declaration.serial_number.clone(), footprint);
+                next_footprints.insert(id, footprint);
             }
             if let Some(model) = declaration.model_id {
-                next_models.insert(declaration.serial_number.clone(), model);
+                next_models.insert(id, model);
             }
-            next.insert(declaration.serial_number, capabilities);
+            next_names.insert(id, declaration.serial_number);
+            next.insert(id, capabilities);
         }
         outcome.removed = previous
             .declarations
             .keys()
-            .filter(|serial| !next.contains_key(*serial))
+            .filter(|id| !next.contains_key(*id))
             .count();
+        self.declared_names
+            .extend(next_names.iter().map(|(id, name)| (*id, name.clone())));
         previous.declarations = next;
-        previous.ids = next_ids;
+        previous.names = next_names;
         previous.sizes = next_sizes;
         previous.deviations = next_deviations;
         previous.drives = next_drives;
@@ -1708,10 +1722,10 @@ impl FleetRuntime {
         self.rebuild_declared();
         self.rebuild_settings();
         for handle in &mut self.handles {
-            let Some(serial) = handle.serial_number.as_deref() else {
-                continue;
-            };
-            match self.declared_capabilities.get(serial) {
+            if let Some(name) = self.declared_names.get(&handle.robot_id) {
+                handle.serial_number = Some(name.clone());
+            }
+            match self.declared_capabilities.get(&handle.robot_id) {
                 Some(declared) => {
                     handle.capabilities =
                         Self::declared_on_channel(declared, &handle.reported_capabilities);
@@ -1725,10 +1739,10 @@ impl FleetRuntime {
         outcome
     }
 
-    /// Rebuilds the capabilities, sizes and models declared by serial from
+    /// Rebuilds the capabilities, sizes and models declared by robot id from
     /// every owner's roster.
     ///
-    /// A serial that left one roster is no longer that solution's to declare,
+    /// A robot that left one roster is no longer that solution's to declare,
     /// so its commissioned truth goes with it, unless another owner still
     /// declares it. It is *not* deregistered: a robot can be absent from every
     /// roster and still work here (a unit lent from another floor), so absence
@@ -1738,25 +1752,25 @@ impl FleetRuntime {
             .rosters
             .values()
             .flat_map(|r| r.declarations.iter())
-            .map(|(serial, caps)| (serial.clone(), caps.clone()))
+            .map(|(id, caps)| (*id, caps.clone()))
             .collect();
         self.declared_sizes = self
             .rosters
             .values()
             .flat_map(|r| r.sizes.iter())
-            .map(|(serial, side)| (serial.clone(), *side))
+            .map(|(id, side)| (*id, *side))
             .collect();
         self.declared_models = self
             .rosters
             .values()
             .flat_map(|r| r.models.iter())
-            .map(|(serial, model)| (serial.clone(), model.clone()))
+            .map(|(id, model)| (*id, model.clone()))
             .collect();
         self.declared_footprints = self
             .rosters
             .values()
             .flat_map(|r| r.footprints.iter())
-            .map(|(serial, footprint)| (serial.clone(), *footprint))
+            .map(|(id, footprint)| (*id, *footprint))
             .collect();
     }
 
@@ -1764,20 +1778,20 @@ impl FleetRuntime {
     /// the payloads their owners declare, and raises the scope's generation
     /// when any robot's settings changed.
     fn rebuild_settings(&mut self) {
-        let settings: HashMap<String, probe_fleet_interface::RobotSettings> = self
+        let settings: HashMap<Uuid, probe_fleet_interface::RobotSettings> = self
             .rosters
             .iter()
             .flat_map(|(owner, r)| {
                 let catalog = self.catalogs.get(owner);
-                r.declarations.keys().map(move |serial| {
-                    let deviation = r.deviations.get(serial).copied();
+                r.declarations.keys().map(move |id| {
+                    let deviation = r.deviations.get(id).copied();
                     let drive = r
                         .drives
-                        .get(serial)
+                        .get(id)
                         .and_then(|model| crate::drive_settings::settings_for(model, catalog))
                         .map(Box::new);
                     (
-                        serial.clone(),
+                        *id,
                         probe_fleet_interface::RobotSettings { deviation, drive },
                     )
                 })
@@ -1822,9 +1836,9 @@ impl FleetRuntime {
             .rosters
             .values()
             .flat_map(|r| r.drives.iter())
-            .map(|(serial, model)| {
+            .map(|(id, model)| {
                 (
-                    serial.clone(),
+                    *id,
                     crate::payload_fit::Carrier {
                         accepts: model.accepts.clone(),
                         max_payload_kg: model.max_payload_kg,
@@ -1836,25 +1850,22 @@ impl FleetRuntime {
     }
 
     /// Declared channels no registered robot answers for yet — what the serve
-    /// layer should connect. A robot declared without an id cannot
-    /// be addressed and is left out.
+    /// layer should connect.
     #[must_use]
     pub fn unconnected_channels(&self) -> Vec<ChannelRequest> {
         let mut out: Vec<ChannelRequest> = Vec::new();
         for roster in self.rosters.values() {
-            for (serial, caps) in &roster.declarations {
-                let (Some(channel), Some(&robot_id)) =
-                    (capability::declared_channel(caps), roster.ids.get(serial))
-                else {
+            for (&robot_id, caps) in &roster.declarations {
+                let (Some(channel), Some(serial)) = (
+                    capability::declared_channel(caps),
+                    self.declared_names.get(&robot_id),
+                ) else {
                     continue;
                 };
-                // By serial, or by id: a robot the env override registered under
-                // another serial is already on its channel, and a second one would
-                // take over its broker session.
-                let registered = self.handles.iter().any(|h| {
-                    h.serial_number.as_deref() == Some(serial.as_str()) || h.robot_id == robot_id
-                });
-                if registered || out.iter().any(|r| &r.serial_number == serial) {
+                // A robot already registered, under whatever serial, is on its
+                // channel: a second one would take over its broker session.
+                let registered = self.handles.iter().any(|h| h.robot_id == robot_id);
+                if registered || out.iter().any(|r| r.robot_id == robot_id) {
                     continue;
                 }
                 out.push(ChannelRequest {
@@ -2361,9 +2372,7 @@ impl FleetRuntime {
         &self,
         handle: &RobotActorHandle,
     ) -> Option<&probe_fleet_interface::RobotSettings> {
-        handle
-            .serial_number()
-            .and_then(|serial| self.declared_settings.get(serial))
+        self.declared_settings.get(&handle.robot_id)
     }
 
     /// Sends each robot that took its handover the settings it does not report
@@ -2392,9 +2401,9 @@ impl FleetRuntime {
             if report.snapshot.silent || !handover.handed_over() {
                 continue;
             }
-            let settings = handle
-                .serial_number()
-                .and_then(|serial| self.declared_settings.get(serial))
+            let settings = self
+                .declared_settings
+                .get(&handle.robot_id)
                 .cloned()
                 .unwrap_or_default();
             let want = settings.hash();
@@ -2587,18 +2596,18 @@ impl FleetRuntime {
             .map(|handle| {
                 let report = handle.latest_report();
                 let handover = &report.snapshot.handover;
-                let want = handle
-                    .serial_number()
-                    .and_then(|serial| self.declared_settings.get(serial))
+                let want = self
+                    .declared_settings
+                    .get(&handle.robot_id)
                     .cloned()
                     .unwrap_or_default()
                     .hash();
                 let settled = handover.handed_over()
                     && handover.report.robot_settings_hash.as_deref() == Some(want.as_str());
                 let reach = report.snapshot.field_stand_reach_m.filter(|_| settled);
-                let margin = handle
-                    .serial_number()
-                    .and_then(|serial| self.declared_footprints.get(serial))
+                let margin = self
+                    .declared_footprints
+                    .get(&handle.robot_id)
                     .map(|footprint| footprint.field_front_margin_m);
                 let beyond = reach
                     .zip(margin)
@@ -3130,15 +3139,16 @@ impl FleetRuntime {
             tracing::warn!(%robot_id, "robot is already registered — the second session is dropped");
             return robot_id;
         }
-        let serial_number = session.serial_number().map(str::to_string);
+        let serial_number = self
+            .declared_names
+            .get(&robot_id)
+            .cloned()
+            .or_else(|| session.serial_number().map(str::to_string));
         let reported_capabilities = session.capabilities().clone();
-        let capabilities = serial_number
-            .as_deref()
-            .and_then(|s| self.declared_capabilities.get(s))
-            .map_or_else(
-                || reported_capabilities.clone(),
-                |declared| Self::declared_on_channel(declared, &reported_capabilities),
-            );
+        let capabilities = self.declared_capabilities.get(&robot_id).map_or_else(
+            || reported_capabilities.clone(),
+            |declared| Self::declared_on_channel(declared, &reported_capabilities),
+        );
         let initial = RobotReport {
             snapshot: session.snapshot().clone(),
             consecutive_failures: session.consecutive_failures(),
@@ -3343,11 +3353,11 @@ impl FleetRuntime {
         })
     }
 
-    /// Snapshots paired with the master-data serial each robot was registered
-    /// as — the console's join key back to `robot_instances`.
+    /// Snapshots paired with the master-data serial each robot is called by —
+    /// the console's join key back to `robot_instances`.
     ///
     /// Kept separate from [`robot_snapshots`](Self::robot_snapshots) because the
-    /// serial is registration metadata, not reported state: folding it into the
+    /// serial is master data, not reported state: folding it into the
     /// digital twin would let a stale adapter report overwrite it.
     #[must_use]
     pub fn robot_snapshots_with_serial(&self) -> Vec<(RobotSnapshot, Option<String>)> {
@@ -3709,18 +3719,9 @@ impl FleetRuntime {
                     ending_for_system_reset: report.snapshot.ending_for_system_reset,
                     field_violation: report.snapshot.field_violation,
                     automatic: report.snapshot.mode.is_automatic(),
-                    longer_side_m: handle
-                        .serial_number()
-                        .and_then(|serial| self.declared_sizes.get(serial))
-                        .copied(),
-                    footprint: handle
-                        .serial_number()
-                        .and_then(|serial| self.declared_footprints.get(serial))
-                        .copied(),
-                    model_id: handle
-                        .serial_number()
-                        .and_then(|serial| self.declared_models.get(serial))
-                        .cloned(),
+                    longer_side_m: self.declared_sizes.get(&handle.robot_id).copied(),
+                    footprint: self.declared_footprints.get(&handle.robot_id).copied(),
+                    model_id: self.declared_models.get(&handle.robot_id).cloned(),
                     handover: report.snapshot.handover.clone(),
                 }
             })
@@ -4871,7 +4872,8 @@ mod tests {
     async fn a_stop_with_nothing_running_releases_the_solution_at_once() {
         let (tx, mut rx) = mpsc::unbounded_channel();
         let mut rt = runtime().with_signal_sink(tx);
-        let adapter = StubAdapter::new(StubAdapterConfig::new(Uuid::new_v4(), nav_caps(), 1));
+        let robot = Uuid::new_v4();
+        let adapter = StubAdapter::new(StubAdapterConfig::new(robot, nav_caps(), 1));
         rt.register_robot(RobotSession::new(Box::new(adapter)).with_serial_number("SIM-01"));
         let mut caps = nav_caps();
         caps.add(capability::LOAD_HANDLING);
@@ -4879,7 +4881,7 @@ mod tests {
             "sol-1",
             vec![RobotDeclaration {
                 serial_number: "SIM-01".to_string(),
-                robot_id: None,
+                robot_id: robot,
                 capabilities: caps,
                 longer_side_m: None,
                 deviation: None,
@@ -5002,14 +5004,15 @@ mod tests {
     async fn a_superseded_solution_stops_without_stopping_the_fleet() {
         let mut rt = runtime();
         rt.install_world(demo_world("h1"));
-        let adapter = StubAdapter::new(StubAdapterConfig::new(Uuid::new_v4(), nav_caps(), 1));
+        let (of_a, of_b) = (Uuid::new_v4(), Uuid::new_v4());
+        let adapter = StubAdapter::new(StubAdapterConfig::new(of_b, nav_caps(), 1));
         rt.register_robot(RobotSession::new(Box::new(adapter)).with_serial_number("SIM-01"));
-        let declare = |serial: &str| {
+        let declare = |robot_id: Uuid, serial: &str| {
             let mut caps = nav_caps();
             caps.add(capability::LOAD_HANDLING);
             vec![RobotDeclaration {
                 serial_number: serial.to_string(),
-                robot_id: None,
+                robot_id,
                 capabilities: caps,
                 longer_side_m: None,
                 deviation: None,
@@ -5018,9 +5021,9 @@ mod tests {
                 footprint: None,
             }]
         };
-        rt.apply_robot_roster("sol-a", declare("SIM-A"), None);
+        rt.apply_robot_roster("sol-a", declare(of_a, "SIM-A"), None);
         rt.begin_service("sol-a").expect("sol-a starts");
-        rt.apply_robot_roster("sol-b", declare("SIM-01"), None);
+        rt.apply_robot_roster("sol-b", declare(of_b, "SIM-01"), None);
         rt.begin_service("sol-b").expect("sol-b starts");
         let mission = nav_mission();
         let pending = mission.id();
@@ -5040,7 +5043,7 @@ mod tests {
                 .any(|m| m.id() == pending && !m.state().is_terminal()),
             "sol-b's work is not cancelled"
         );
-        assert!(!rt.rosters["sol-a"].declarations.contains_key("SIM-A"));
+        assert!(!rt.rosters["sol-a"].declarations.contains_key(&of_a));
         assert!(
             rt.handles[0].capabilities.has(capability::LOAD_HANDLING),
             "sol-b's declarations stay"
@@ -5137,13 +5140,14 @@ mod tests {
     /// orders — commissioning and connection have no fixed sequence (ADR-038).
     #[tokio::test]
     async fn declared_capabilities_override_what_the_adapter_reports() {
+        let id = Uuid::new_v4();
         let declaration = || {
             let mut caps = Capabilities::new();
             caps.add(capability::NAVIGATION);
             caps.add(capability::LOAD_HANDLING);
             vec![RobotDeclaration {
                 serial_number: "SIM-01".to_string(),
-                robot_id: None,
+                robot_id: id,
                 capabilities: caps,
                 longer_side_m: None,
                 deviation: None,
@@ -5153,7 +5157,7 @@ mod tests {
             }]
         };
         let session = || {
-            let adapter = StubAdapter::new(StubAdapterConfig::new(Uuid::new_v4(), nav_caps(), 1));
+            let adapter = StubAdapter::new(StubAdapterConfig::new(id, nav_caps(), 1));
             RobotSession::new(Box::new(adapter)).with_serial_number("SIM-01")
         };
 
@@ -5193,7 +5197,7 @@ mod tests {
         );
     }
 
-    fn declare(serial: &str, robot_id: Option<Uuid>, ids: &[&str]) -> Vec<RobotDeclaration> {
+    fn declare(serial: &str, robot_id: Uuid, ids: &[&str]) -> Vec<RobotDeclaration> {
         let mut capabilities = Capabilities::new();
         for id in ids {
             capabilities.add(*id);
@@ -5214,11 +5218,12 @@ mod tests {
     #[tokio::test]
     async fn a_robot_without_the_conduit_channel_does_not_get_the_conduit_tier() {
         let mut runtime = runtime();
-        let adapter = StubAdapter::new(StubAdapterConfig::new(Uuid::new_v4(), nav_caps(), 1));
+        let id = Uuid::new_v4();
+        let adapter = StubAdapter::new(StubAdapterConfig::new(id, nav_caps(), 1));
         runtime.register_robot(RobotSession::new(Box::new(adapter)).with_serial_number("SIM-01"));
 
         let over_vda = [capability::VDA5050, capability::DAG_EXECUTION];
-        runtime.apply_robot_roster("sol-1", declare("SIM-01", None, &over_vda), None);
+        runtime.apply_robot_roster("sol-1", declare("SIM-01", id, &over_vda), None);
         assert!(
             !runtime.handles[0]
                 .capabilities
@@ -5226,7 +5231,7 @@ mod tests {
         );
 
         let over_conduit = [capability::CONDUIT, capability::DAG_EXECUTION];
-        runtime.apply_robot_roster("sol-1", declare("SIM-01", None, &over_conduit), None);
+        runtime.apply_robot_roster("sol-1", declare("SIM-01", id, &over_conduit), None);
         assert!(
             runtime.handles[0]
                 .capabilities
@@ -5235,24 +5240,15 @@ mod tests {
     }
 
     /// A declared channel with no robot behind it yet is what the serve layer
-    /// connects; a robot the fleet cannot address (no id) is not listed.
+    /// connects; a robot declaring no channel is not listed.
     #[tokio::test]
     async fn declared_channels_without_a_robot_are_listed_for_connection() {
         use probe_fleet_interface::capability::Channel;
         let mut runtime = runtime();
         let id = Uuid::new_v4();
-        let mut roster = declare("R-conduit", Some(id), &[capability::CONDUIT]);
-        roster.extend(declare(
-            "R-vda",
-            Some(Uuid::new_v4()),
-            &[capability::VDA5050],
-        ));
-        roster.extend(declare(
-            "R-none",
-            Some(Uuid::new_v4()),
-            &[capability::NAVIGATION],
-        ));
-        roster.extend(declare("R-no-id", None, &[capability::CONDUIT]));
+        let mut roster = declare("R-conduit", id, &[capability::CONDUIT]);
+        roster.extend(declare("R-vda", Uuid::new_v4(), &[capability::VDA5050]));
+        roster.extend(declare("R-none", Uuid::new_v4(), &[capability::NAVIGATION]));
         runtime.apply_robot_roster("sol-1", roster, None);
 
         let mut listed = runtime.unconnected_channels();
@@ -5324,12 +5320,13 @@ mod tests {
     #[tokio::test]
     async fn a_declared_size_reaches_the_robot_input() {
         let mut runtime = runtime();
-        let adapter = StubAdapter::new(StubAdapterConfig::new(Uuid::new_v4(), nav_caps(), 1));
+        let id = Uuid::new_v4();
+        let adapter = StubAdapter::new(StubAdapterConfig::new(id, nav_caps(), 1));
         runtime.register_robot(RobotSession::new(Box::new(adapter)).with_serial_number("SIM-01"));
         let declare = |side| {
             vec![RobotDeclaration {
                 serial_number: "SIM-01".to_string(),
-                robot_id: None,
+                robot_id: id,
                 capabilities: nav_caps(),
                 longer_side_m: side,
                 deviation: None,
@@ -5346,11 +5343,13 @@ mod tests {
         assert_eq!(runtime.robot_states()[0].longer_side_m, None);
     }
 
-    /// A robot with no serial has no join key, so no declaration can reach it.
+    /// A robot that registered without a serial is reached by its id like any
+    /// other, and takes the roster's name.
     #[tokio::test]
-    async fn a_robot_without_a_serial_keeps_what_its_adapter_reports() {
+    async fn a_robot_registered_without_a_serial_is_reached_by_its_id() {
         let mut runtime = runtime();
-        let adapter = StubAdapter::new(StubAdapterConfig::new(Uuid::new_v4(), nav_caps(), 1));
+        let id = Uuid::new_v4();
+        let adapter = StubAdapter::new(StubAdapterConfig::new(id, nav_caps(), 1));
         runtime.register_robot(RobotSession::new(Box::new(adapter)));
 
         let mut caps = Capabilities::new();
@@ -5359,7 +5358,7 @@ mod tests {
             "sol-1",
             vec![RobotDeclaration {
                 serial_number: "SIM-01".to_string(),
-                robot_id: None,
+                robot_id: id,
                 capabilities: caps,
                 longer_side_m: None,
                 deviation: None,
@@ -5369,15 +5368,16 @@ mod tests {
             }],
             None,
         );
-        assert_eq!(outcome.reached, 0);
+        assert_eq!(outcome.reached, 1);
         assert!(
-            !runtime.handles[0]
+            runtime.handles[0]
                 .capabilities
                 .has(capability::LOAD_HANDLING)
         );
+        assert_eq!(runtime.handles[0].serial_number(), Some("SIM-01"));
     }
 
-    /// A roster is the whole set, so a serial that stops appearing has had its
+    /// A roster is the whole set, so a robot that stops appearing has had its
     /// declaration withdrawn — and the robot falls back to what its adapter
     /// reports, which is where it stood before anyone commissioned it.
     ///
@@ -5385,9 +5385,10 @@ mod tests {
     /// inability to work here are different facts (ADR-039 ③): a unit lent from
     /// another floor is absent and working.
     #[tokio::test]
-    async fn a_serial_that_leaves_the_roster_loses_its_declaration_not_its_registration() {
+    async fn a_robot_that_leaves_the_roster_loses_its_declaration_not_its_registration() {
         let mut runtime = runtime();
-        let adapter = StubAdapter::new(StubAdapterConfig::new(Uuid::new_v4(), nav_caps(), 1));
+        let id = Uuid::new_v4();
+        let adapter = StubAdapter::new(StubAdapterConfig::new(id, nav_caps(), 1));
         runtime.register_robot(RobotSession::new(Box::new(adapter)).with_serial_number("SIM-01"));
 
         // The adapter reports navigation; the operator declares more.
@@ -5397,7 +5398,7 @@ mod tests {
             "sol-1",
             vec![RobotDeclaration {
                 serial_number: "SIM-01".to_string(),
-                robot_id: None,
+                robot_id: id,
                 capabilities: declared_caps,
                 longer_side_m: None,
                 deviation: None,
@@ -5430,12 +5431,13 @@ mod tests {
     #[tokio::test]
     async fn the_same_snapshot_hash_is_a_no_op() {
         let mut runtime = runtime();
+        let id = Uuid::new_v4();
         let roster = || {
             let mut caps = Capabilities::new();
             caps.add(capability::NAVIGATION);
             vec![RobotDeclaration {
                 serial_number: "SIM-01".to_string(),
-                robot_id: None,
+                robot_id: id,
                 capabilities: caps,
                 longer_side_m: None,
                 deviation: None,
@@ -5465,10 +5467,11 @@ mod tests {
     #[tokio::test]
     async fn a_roster_without_a_hash_always_applies() {
         let mut runtime = runtime();
+        let id = Uuid::new_v4();
         let roster = || {
             vec![RobotDeclaration {
                 serial_number: "SIM-01".to_string(),
-                robot_id: None,
+                robot_id: id,
                 capabilities: Capabilities::new(),
                 longer_side_m: None,
                 deviation: None,
@@ -5497,6 +5500,7 @@ mod tests {
     #[tokio::test]
     async fn changed_declarations_count_as_updates_not_additions() {
         let mut runtime = runtime();
+        let id = Uuid::new_v4();
         let with = |ids: &[&str]| {
             let mut caps = Capabilities::new();
             for id in ids {
@@ -5504,7 +5508,7 @@ mod tests {
             }
             vec![RobotDeclaration {
                 serial_number: "SIM-01".to_string(),
-                robot_id: None,
+                robot_id: id,
                 capabilities: caps,
                 longer_side_m: None,
                 deviation: None,
@@ -5538,16 +5542,17 @@ mod tests {
     #[tokio::test]
     async fn one_owners_empty_roster_leaves_another_owners_robots_declared() {
         let mut runtime = runtime();
-        for serial in ["SIM-01", "SIM-02"] {
-            let adapter = StubAdapter::new(StubAdapterConfig::new(Uuid::new_v4(), nav_caps(), 1));
+        let (first, second) = (Uuid::new_v4(), Uuid::new_v4());
+        for (id, serial) in [(first, "SIM-01"), (second, "SIM-02")] {
+            let adapter = StubAdapter::new(StubAdapterConfig::new(id, nav_caps(), 1));
             runtime.register_robot(RobotSession::new(Box::new(adapter)).with_serial_number(serial));
         }
-        let declaring = |serial: &str| {
+        let declaring = |robot_id: Uuid, serial: &str| {
             let mut caps = nav_caps();
             caps.add(capability::LOAD_HANDLING);
             vec![RobotDeclaration {
                 serial_number: serial.to_string(),
-                robot_id: None,
+                robot_id,
                 capabilities: caps,
                 longer_side_m: None,
                 deviation: None,
@@ -5557,8 +5562,8 @@ mod tests {
             }]
         };
 
-        runtime.apply_robot_roster("sol-1", declaring("SIM-01"), None);
-        runtime.apply_robot_roster("sol-2", declaring("SIM-02"), None);
+        runtime.apply_robot_roster("sol-1", declaring(first, "SIM-01"), None);
+        runtime.apply_robot_roster("sol-2", declaring(second, "SIM-02"), None);
 
         // sol-2 gives up its last robot.
         let emptied = runtime.apply_robot_roster("sol-2", Vec::new(), None);
@@ -5578,6 +5583,164 @@ mod tests {
             "sol-1's declaration must survive sol-2's recall"
         );
         assert!(!of("SIM-02"));
+    }
+
+    /// A roster of the one robot `id`, named `serial`, declaring every fact a
+    /// roster carries.
+    fn described(id: Uuid, serial: &str) -> Vec<RobotDeclaration> {
+        let mut capabilities = nav_caps();
+        capabilities.add(capability::LOAD_HANDLING);
+        vec![RobotDeclaration {
+            serial_number: serial.to_owned(),
+            robot_id: id,
+            capabilities,
+            longer_side_m: Some(1.2),
+            deviation: Some(probe_fleet_interface::DeviationLimits {
+                path_mm: 500,
+                heading_mrad: 785,
+            }),
+            drive: crate::drive_settings::ModelDrive {
+                accepts: Some(std::collections::BTreeSet::from(["tote".to_owned()])),
+                ..crate::drive_settings::ModelDrive::default()
+            },
+            model_id: Some("model-1".to_owned()),
+            footprint: Some(crate::node_pairs::Footprint {
+                length_m: 1.2,
+                width_m: 0.8,
+                field_side_margin_m: 0.3,
+                field_front_margin_m: 0.5,
+            }),
+        }]
+    }
+
+    fn stub_session(id: Uuid, serial: &str) -> RobotSession {
+        let adapter = StubAdapter::new(StubAdapterConfig::new(id, nav_caps(), 1));
+        RobotSession::new(Box::new(adapter)).with_serial_number(serial)
+    }
+
+    /// Declares `tote`, which the robot [`described`] takes, and `drum`, which
+    /// it does not.
+    fn declare_tote_and_drum(runtime: &mut FleetRuntime) {
+        let payload = crate::drive_settings::CatalogPayload::default;
+        runtime.set_payload_catalog(
+            "sol-1",
+            crate::drive_settings::Catalog::from([
+                ("tote".to_owned(), payload()),
+                ("drum".to_owned(), payload()),
+            ]),
+        );
+    }
+
+    /// A rename changes what a robot is called, not which robot it is.
+    #[tokio::test]
+    async fn a_renamed_robot_keeps_what_its_roster_declares() {
+        let id = Uuid::new_v4();
+        let mut runtime = runtime();
+        declare_tote_and_drum(&mut runtime);
+        runtime.register_robot(stub_session(id, "AMR-1"));
+        runtime.apply_robot_roster("sol-1", described(id, "AMR-1"), None);
+        let declared = |runtime: &FleetRuntime| {
+            let input = runtime.robot_states().remove(0);
+            (
+                input.capabilities.has(capability::LOAD_HANDLING),
+                input.longer_side_m,
+                input.footprint,
+                input.model_id.clone(),
+                runtime.settings_of(&runtime.handles[0]).cloned(),
+                runtime.core.payload_facts().carries(input.robot_id, "drum"),
+            )
+        };
+        let before = declared(&runtime);
+        assert!(before.0 && before.4.is_some() && !before.5, "{before:?}");
+
+        runtime.apply_robot_roster("sol-1", described(id, "AMR-2"), None);
+
+        assert_eq!(declared(&runtime), before);
+    }
+
+    /// The roster names the robot it declares, connected before or after it,
+    /// and the last name stays once the robot leaves the roster.
+    #[tokio::test]
+    async fn a_roster_renames_the_robot_it_declares() {
+        let (connected, late) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut runtime = runtime();
+        runtime.register_robot(stub_session(connected, "AMR-1"));
+        runtime.apply_robot_roster("sol-1", described(connected, "AMR-1"), None);
+
+        let mut roster = described(connected, "AMR-2");
+        roster.extend(described(late, "AMR-9"));
+        let outcome = runtime.apply_robot_roster("sol-1", roster, None);
+        assert_eq!(runtime.handles[0].serial_number(), Some("AMR-2"));
+        assert_eq!((outcome.added, outcome.updated, outcome.removed), (1, 1, 0));
+
+        runtime.register_robot(stub_session(late, "AMR-OLD"));
+        assert_eq!(runtime.handles[1].serial_number(), Some("AMR-9"));
+
+        runtime.apply_robot_roster("sol-1", Vec::new(), None);
+        assert_eq!(runtime.handles[0].serial_number(), Some("AMR-2"));
+    }
+
+    /// An order names a robot as master data calls it now.
+    #[tokio::test]
+    async fn an_order_names_a_renamed_robot_by_its_new_serial() {
+        use crate::order::RejectionReason;
+        use probe_host_interface::{HostOrder, OrderIntent};
+        let id = Uuid::new_v4();
+        let mut runtime = runtime();
+        runtime.install_world(demo_world("h1"));
+        runtime.register_robot(stub_session(id, "AMR-1"));
+        runtime.apply_robot_roster("sol-1", described(id, "AMR-1"), None);
+        runtime.apply_robot_roster("sol-1", described(id, "AMR-2"), None);
+        ticks(&mut runtime).await;
+        let to = |external: &str, robot: &str| {
+            HostOrder::from_intent(
+                external,
+                OrderIntent::Move {
+                    destination: "N-WH-N".to_owned(),
+                    robot: Some(robot.to_owned()),
+                },
+            )
+        };
+
+        let old = runtime.submit_console_order(to("by-old", "AMR-1"));
+        assert!(
+            matches!(
+                old,
+                ProcessOutcome::Rejected {
+                    reason: RejectionReason::UnknownRobot,
+                    ..
+                }
+            ),
+            "{old:?}"
+        );
+        let new = runtime.submit_console_order(to("by-new", "AMR-2"));
+        assert!(matches!(new, ProcessOutcome::Accepted { .. }), "{new:?}");
+    }
+
+    /// The id is what a declaration is for: a robot that only shares the
+    /// serial gets none of it, and does not stand in for the declared one.
+    #[tokio::test]
+    async fn a_declaration_reaches_only_the_robot_whose_id_it_names() {
+        let (other, declared) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut runtime = runtime();
+        runtime.register_robot(stub_session(other, "AMR-1"));
+        let mut roster = described(declared, "AMR-1");
+        roster[0].capabilities.add(capability::CONDUIT);
+
+        let outcome = runtime.apply_robot_roster("sol-1", roster, None);
+
+        assert_eq!(outcome.reached, 0);
+        assert!(
+            !runtime.handles[0]
+                .capabilities
+                .has(capability::LOAD_HANDLING)
+        );
+        let listed: Vec<Uuid> = runtime
+            .unconnected_channels()
+            .iter()
+            .map(|r| r.robot_id)
+            .collect();
+        assert_eq!(listed, [declared]);
     }
 
     #[tokio::test]
@@ -6068,17 +6231,14 @@ mod tests {
         let mut reported = nav_caps();
         reported.add(capability::CONDUIT);
         reported.add(capability::FULL_FIDELITY_STATE);
+        let id = Uuid::new_v4();
         let mut runtime = runtime();
         runtime.apply_robot_roster(
             "sol-1",
-            declare(
-                "SL-002",
-                None,
-                &[capability::NAVIGATION, capability::CONDUIT],
-            ),
+            declare("SL-002", id, &[capability::NAVIGATION, capability::CONDUIT]),
             None,
         );
-        let adapter = StubAdapter::new(StubAdapterConfig::new(Uuid::new_v4(), reported, 1));
+        let adapter = StubAdapter::new(StubAdapterConfig::new(id, reported, 1));
         runtime.register_robot(RobotSession::new(Box::new(adapter)).with_serial_number("SL-002"));
         assert!(
             runtime.robot_states()[0]
@@ -6091,7 +6251,7 @@ mod tests {
             "sol-1",
             declare(
                 "SL-002",
-                None,
+                id,
                 &[
                     capability::NAVIGATION,
                     capability::CONDUIT,
@@ -6120,17 +6280,18 @@ mod tests {
     async fn a_declaration_without_the_channel_keeps_the_fidelity_the_adapter_reports() {
         let mut reported = nav_caps();
         reported.add(capability::FULL_FIDELITY_STATE);
+        let id = Uuid::new_v4();
         let mut runtime = runtime();
         runtime.apply_robot_roster(
             "sol-1",
             declare(
                 "SL-003",
-                None,
+                id,
                 &[capability::NAVIGATION, capability::DAG_EXECUTION],
             ),
             None,
         );
-        let adapter = StubAdapter::new(StubAdapterConfig::new(Uuid::new_v4(), reported, 1));
+        let adapter = StubAdapter::new(StubAdapterConfig::new(id, reported, 1));
         runtime.register_robot(RobotSession::new(Box::new(adapter)).with_serial_number("SL-003"));
 
         let input = &runtime.robot_states()[0];
@@ -8139,10 +8300,11 @@ mod tests {
             }),
             drive: None,
         };
+        let robot = Uuid::new_v4();
         let declare = |settings: &RobotSettings| {
             vec![RobotDeclaration {
                 serial_number: "SIM-07".to_owned(),
-                robot_id: None,
+                robot_id: robot,
                 capabilities: nav_caps(),
                 longer_side_m: None,
                 deviation: settings.deviation,
@@ -8153,7 +8315,6 @@ mod tests {
         };
         let inits = Arc::new(Mutex::new(Vec::new()));
         let syncs = Arc::new(Mutex::new(Vec::new()));
-        let robot = Uuid::new_v4();
         let mut runtime = runtime();
         runtime.apply_robot_roster("sol-1", declare(&limits(500, 785)), None);
         let inner = AnnouncingPort::new(robot, Arc::clone(&inits));
@@ -8223,12 +8384,13 @@ mod tests {
     #[tokio::test]
     async fn the_core_judges_payloads_by_the_rosters_and_declarations() {
         use crate::drive_settings::{CatalogPayload, ModelDrive};
+        let id = Uuid::new_v4();
         let mut runtime = runtime();
         runtime.apply_robot_roster(
             "sol-1",
             vec![RobotDeclaration {
                 serial_number: "SIM-08".to_owned(),
-                robot_id: None,
+                robot_id: id,
                 capabilities: nav_caps(),
                 longer_side_m: None,
                 deviation: None,
@@ -8243,7 +8405,7 @@ mod tests {
             None,
         );
         assert!(runtime.core.payload_facts().declared.is_none());
-        assert!(runtime.core.payload_facts().carries(Some("SIM-08"), "drum"));
+        assert!(runtime.core.payload_facts().carries(id, "drum"));
         runtime.set_payload_catalog(
             "sol-1",
             crate::drive_settings::Catalog::from([(
@@ -8255,7 +8417,7 @@ mod tests {
             )]),
         );
         let facts = runtime.core.payload_facts();
-        assert!(facts.carries(Some("SIM-08"), "tote"));
+        assert!(facts.carries(id, "tote"));
         assert!(facts.unknown("drum"));
     }
 
@@ -8306,7 +8468,7 @@ mod tests {
             "sol-1",
             vec![RobotDeclaration {
                 serial_number: "SIM-08".to_owned(),
-                robot_id: None,
+                robot_id: robot,
                 capabilities: nav_caps(),
                 longer_side_m: None,
                 deviation: None,
@@ -8404,10 +8566,11 @@ mod tests {
             }),
             drive: None,
         };
+        let robot = Uuid::new_v4();
         let declare = |settings: &RobotSettings| {
             vec![RobotDeclaration {
                 serial_number: "SIM-07".to_owned(),
-                robot_id: None,
+                robot_id: robot,
                 capabilities: nav_caps(),
                 longer_side_m: None,
                 deviation: settings.deviation,
@@ -8418,7 +8581,6 @@ mod tests {
         };
         let inits = Arc::new(Mutex::new(Vec::new()));
         let syncs = Arc::new(Mutex::new(Vec::new()));
-        let robot = Uuid::new_v4();
         let mut runtime = runtime();
         runtime.settings_syncs =
             SettingsTracker::with_pace(Duration::from_millis(20), Duration::from_millis(100));
@@ -8508,7 +8670,7 @@ mod tests {
             "sol-1",
             vec![RobotDeclaration {
                 serial_number: "SIM-07".to_owned(),
-                robot_id: None,
+                robot_id: robot,
                 capabilities: nav_caps(),
                 longer_side_m: None,
                 deviation: None,
@@ -8528,7 +8690,7 @@ mod tests {
         runtime.register_robot(RobotSession::new(Box::new(inner)).with_serial_number("SIM-07"));
         let held = runtime
             .declared_settings
-            .get("SIM-07")
+            .get(&robot)
             .cloned()
             .unwrap_or_default()
             .hash();
