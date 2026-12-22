@@ -14,7 +14,10 @@ again: the latch outlives the fleet's restart.
            with no address (no scenario is pushed), and the draft
            drill-estop-latch cloned from the live solution as a SIMULATION
            with them; the live solution is stopped (drained), for one fleet
-           serves one solution. The install is reached at gRPC port 21069:
+           serves one solution. A draft carries no world of its own and runs on
+           the one its fleet stands on, so the live solution's is written to
+           storages/estop-latch-drill/world.ir.json for the stack to boot
+           with. The install is reached at gRPC port 21069:
            Solution keeps a simulation off every address a live fleet is
            reached at, and the live installs name 21061. Prints the install id
            the stack starts with.
@@ -28,7 +31,7 @@ again: the latch outlives the fleet's restart.
            panel and stands out of its emergency stop.
 
   python deploy/drills/estop_latch_drill.py prepare
-  powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol -NoBuild -RobotModels panel-reset.toml,panel-reset.toml -SwInstanceId <the drill's install> -FleetGrpcPort 21069
+  powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol -NoBuild -RobotModels panel-reset.toml,panel-reset.toml -SwInstanceId <the drill's install> -FleetGrpcPort 21069 -BootWorld storages/estop-latch-drill/world.ir.json
   python deploy/drills/estop_latch_drill.py run
   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Stop
   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol -NoBuild -RobotModels panel-reset.toml,panel-reset.toml -SwInstanceId <the live install>
@@ -43,6 +46,7 @@ import argparse
 import sys
 import time
 
+from drill_common import REPO, solution_sql
 from drive_limits_drill import FLEET_HTTP, SOLUTION, http, token
 from handover_drill import C1, C2, ROBOT_SIM, emergency_on, until
 from link_loss_drill import World
@@ -55,6 +59,8 @@ SIM_HOSTS = ("drill-estop-latch-order-sim", "drill-estop-latch-robot-sim")
 # The drill fleet's gRPC port: Solution keeps a simulation off every address a live
 # fleet is reached at, so the stack's fleet runs on another for the drill.
 DRILL_GRPC_PORT = 21069
+# The live solution's world, which the drill's fleet boots with.
+WORLD_IR = REPO / "storages" / "estop-latch-drill" / "world.ir.json"
 # How long a solution is given to start, drain or stop, s.
 SETTLE_S = 120
 
@@ -140,6 +146,12 @@ def prepare() -> list[str]:
     fleet = install(bearer, FLEET_HOST, live_fleet, f"http://127.0.0.1:{DRILL_GRPC_PORT}")
     sims = [install(bearer, host, live_fleet, None) for host in SIM_HOSTS]
     draft = make_draft(bearer, live, DRAFT_NAME, fleet["id"], [i["id"] for i in sims])
+    world = solution_sql("SELECT p.world_ir FROM world_packs p JOIN solutions s USING (world_pack_hash) "
+                         f"WHERE s.id = '{live['id']}' LIMIT 1")
+    if not world:
+        return [f"the live {LIVE_NAME} has no world: promote it again"]
+    WORLD_IR.parent.mkdir(parents=True, exist_ok=True)
+    WORLD_IR.write_text(world, encoding="utf-8")
     print(f"draft {draft['id']} on the fleet install {fleet['id']}, simulators {[i['id'] for i in sims]}")
     if live["state"] != "Stopped":
         http("POST", f"{API}/solutions/{live['id']}/stop", bearer, {})
@@ -147,7 +159,8 @@ def prepare() -> list[str]:
         if state != "Stopped":
             return [f"the live {LIVE_NAME} did not stop within {SETTLE_S} s: {state}"]
         print(f"live {LIVE_NAME} {live['id']} stopped")
-    print(f"start the stack with -SwInstanceId {fleet['id']} -FleetGrpcPort {DRILL_GRPC_PORT}, then: run")
+    print(f"start the stack with -SwInstanceId {fleet['id']} -FleetGrpcPort {DRILL_GRPC_PORT} "
+          f"-BootWorld {WORLD_IR.relative_to(REPO).as_posix()}, then: run")
     return []
 
 

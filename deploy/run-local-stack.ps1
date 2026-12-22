@@ -162,6 +162,7 @@ param(
     [string]$Signal = "",  # (with -Conduit) a wireless field (deploy/robot-sim/signal-*.toml) the robots read their link from; below its drop line a robot's link fades (ADR-110)
     [string]$SwInstanceId = "", # the fleet's install on Solution's ledger (PROBE_SW_INSTANCE_ID), for a host with more than one in use
     [int]$FleetGrpcPort = 21061, # the fleet's gRPC port (FLEET_GRPC_ADDR): another one is another fleet address, as a simulation needs, for Solution keeps a simulation off a live fleet's
+    [string]$BootWorld = "", # a world IR file the fleet boots with instead of the demo site: a simulation runs on the world its fleet stands on
     [switch]$SolutionDriven, # ADR-070 shape: order-sim boots idle (no ORDER_SIM_SCHEDULE) and only a solution start makes it publish
     [int]$Rate = 10,      # ORDER_SIM_RATE (10 = 10x wall clock, a demo shows quickly)
     [string]$Seed = "42"  # ORDER_SIM_SEED (BR-004: same seed, same sequence)
@@ -178,6 +179,8 @@ if (($NoPatrol -or $RobotEquipment) -and -not $Conduit) {
 }
 if ($RestartFleet -and $RestartSolution) { Write-Host "-RestartFleet and -RestartSolution restart one server each: give one" -ForegroundColor Red; exit 1 }
 if ($ResetLedger -and ($RestartFleet -or $RestartSolution -or $Stop)) { Write-Host "-ResetLedger applies to a full start only" -ForegroundColor Red; exit 1 }
+if ($BootWorld -and -not (Test-Path $BootWorld)) { Write-Host "-BootWorld: no file $BootWorld" -ForegroundColor Red; exit 1 }
+$bootWorldPath = if ($BootWorld) { (Resolve-Path $BootWorld).Path } else { Join-Path (Split-Path -Parent $PSScriptRoot) "deploy\examples\demo-world.ir.json" }
 if ($Fork -and $RobotModels) { Write-Host "-Fork and -RobotModels both pick the first robot's model: give one" -ForegroundColor Red; exit 1 }
 if ($Roster -and -not $Conduit) { Write-Host "-Roster runs the drive simulator's robots: add -Conduit" -ForegroundColor Red; exit 1 }
 if ($Signal -and -not $Conduit) { Write-Host "-Signal is read by the drive simulator's robots: add -Conduit" -ForegroundColor Red; exit 1 }
@@ -485,7 +488,7 @@ $scheme = if ($Plaintext) { "http" } else { "https" }
 function Get-FleetEnv {
     $e = @{
         JWT_SECRET        = $jwt
-        WORLD_IR_PATH     = (Join-Path $repo "deploy\examples\demo-world.ir.json")
+        WORLD_IR_PATH     = $bootWorldPath
         REDIS_URL         = "redis://localhost:6379"
         # Order ledger (ADR-077); the ops-history URL defaults to the same instance.
         FLEET_LEDGER_DATABASE_URL = $ledgerUrl

@@ -74,7 +74,7 @@ prints the install to start the stack on; its `restore` starts the live one agai
 once the stack runs on the live install:
 
   python deploy/drills/estop_latch_drill.py prepare
-  powershell -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol -ResetLedger -FirstRobotOutside -SwInstanceId <the drill's install> -FleetGrpcPort 21069
+  powershell -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol -ResetLedger -FirstRobotOutside -SwInstanceId <the drill's install> -FleetGrpcPort 21069 -BootWorld storages/estop-latch-drill/world.ir.json
   python deploy/drills/update_hold_drill.py --run stopped
 
 However it ends, the drill stops its agent and its robot and takes its packages,
