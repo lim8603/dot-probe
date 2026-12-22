@@ -191,25 +191,27 @@ impl FleetCore {
     /// would hold it. The hold waits while the robot rolls or holds work (see
     /// [`Self::names_no_work`]), as readiness tells Solution the robot stands
     /// with nothing to drive, and while it has yet to charge (see
-    /// [`Self::waits_for_power`]). See ADR-048.
+    /// [`Self::waits_for_power`]). A stopping fleet takes none: readiness would
+    /// start an install the stop then waits for. See ADR-048.
     pub(super) fn take_update_hold(&mut self, task: Uuid, robot: Uuid, inputs: &[RobotInput]) {
         let mission = self.mission_of_task(task);
-        let stands = inputs.iter().any(|input| {
-            input.robot_id == robot
-                && stands_still(input)
-                && self.names_no_work(input, mission)
-                && !self.waits_for_power(input)
-        });
+        let stands = !self.stopping
+            && inputs.iter().any(|input| {
+                input.robot_id == robot
+                    && stands_still(input)
+                    && self.names_no_work(input, mission)
+                    && !self.waits_for_power(input)
+            });
         if stands {
             self.confirm_dispatch(task, robot);
         }
     }
 
     /// Whether the update hold waits for `input`'s robot to charge: an install
-    /// needs power, the robot is low and the site has a charger it can use. The
-    /// fleet sends no robot with a payload to charge, so one that carries, or
-    /// says it does, is held as it is: it refuses the install, which calls a
-    /// person.
+    /// needs power, the robot is low and the site has a charger it can use and
+    /// a route takes it to. The fleet sends no robot with a payload to charge, so
+    /// one that carries, or says it does, is held as it is: it refuses the
+    /// install, which calls a person.
     fn waits_for_power(&self, input: &RobotInput) -> bool {
         self.needs_charging(input)
             && input.reported_load != Some(true)
@@ -222,6 +224,7 @@ impl FleetCore {
                 step.is_ok_and(|step| {
                     self.charger_fits(input, step.as_ref())
                         && self.charger_open(charger.id(), step.as_ref())
+                        && self.reaches_charger(input, charger.id(), step.as_ref())
                 })
             })
     }
@@ -276,13 +279,19 @@ impl FleetCore {
         })
     }
 
+    /// Whether `mission` is an update with only its hold left, and not taken:
+    /// readiness has not gone out for it, so no install runs.
+    pub(super) fn awaits_hold(mission: &Mission) -> bool {
+        !mission.state().is_terminal()
+            && Self::only_hold_left(mission)
+            && !Self::stands_for_update(mission)
+    }
+
     /// The robots with an update that has only its hold left to take.
     pub(super) fn robots_awaiting_hold(&self) -> HashSet<Uuid> {
         self.missions
             .iter()
-            .filter(|m| {
-                !m.state().is_terminal() && Self::only_hold_left(m) && !Self::stands_for_update(m)
-            })
+            .filter(|m| Self::awaits_hold(m))
             .filter_map(|m| self.mission_robot.get(&m.id()).copied())
             .collect()
     }

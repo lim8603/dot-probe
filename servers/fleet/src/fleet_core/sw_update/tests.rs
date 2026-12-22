@@ -7,7 +7,7 @@ use super::super::{
     CHARGE_WAITING_AFTER_MS, CHARGE_WAITING_CODE, CONTRACT_VERSION, ChargeDone, FleetCore,
     HOLD_RESEND_EVERY_MS, HostOrderState, OrderState, ProbeEvent, REJOIN_AFTER_AUTO_MS, RobotInput,
     SW_UPDATE_FAILED_CODE, SW_UPDATE_OVERDUE_CODE, SW_UPDATE_RESIGNAL_MS, SitePolicy, TaskBinding,
-    TaskState, TickDecision, UpdateOutcome, UpdateReadySignal, Uuid, WorkDone,
+    TaskState, TickDecision, UnstartedOnStop, UpdateOutcome, UpdateReadySignal, Uuid, WorkDone,
 };
 use probe_charger::{ChargerPort, StubCharger};
 use probe_fleet_interface::{Interrupt, RobotTaskEvent, capability};
@@ -521,6 +521,27 @@ fn arrived_among(
     let arrival = core.begin_tick(&all);
     core.finish_tick();
     (core, robot, arrival)
+}
+
+/// A core whose `AMR-1` drives to SL for release `rel-9` (order `SW-OWN`): the
+/// core, the robot and the drive.
+fn driving_for_update(mut core: FleetCore) -> (FleetCore, Uuid, Uuid) {
+    use probe_host_interface::{HostOrder, OrderIntent};
+
+    let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+    core.set_host(Box::new(host.clone()));
+    host.submit(HostOrder::from_intent(
+        "SW-OWN",
+        OrderIntent::SoftwareUpdate {
+            release_id: "rel-9".to_owned(),
+            robots: vec!["AMR-1".to_owned()],
+        },
+    ));
+    let robot = Uuid::new_v4();
+    let start = with_serial(input(robot, 0.0, 0.0, true), "AMR-1");
+    let drive = core.begin_tick(&[start]).dispatches[0].task_uuid;
+    core.confirm_dispatch(drive, robot);
+    (core, robot, drive)
 }
 
 fn drive_done(robot: Uuid, task: Uuid) -> Vec<RobotTaskEvent> {
@@ -1331,4 +1352,120 @@ fn a_robot_that_says_it_carries_is_held_and_not_sent_to_charge() {
     assert!(arrival.dispatches.is_empty(), "{:?}", arrival.dispatches);
     assert_eq!(arrival.signals.len(), 1, "{:?}", arrival.signals);
     assert!(!core.charging_robots().contains(&robot));
+}
+
+/// The tick that takes the hold lifts no pause: a traffic pause the drive to
+/// the service point ended under is not resumed once the robot is held.
+#[test]
+fn the_tick_that_holds_a_robot_does_not_resume_it() {
+    let (mut core, robot, drive) = driving_for_update(core_with_service_points());
+    core.paused.insert(robot);
+    let mut arrived = idle_at_sl(robot, plain);
+    arrived.paused = true;
+    arrived.task_events = drive_done(robot, drive);
+
+    let arrival = core.begin_tick(&[arrived]);
+
+    assert_eq!(arrival.signals.len(), 1, "{:?}", arrival.signals);
+    assert!(
+        !arrival
+            .interrupts
+            .iter()
+            .any(|i| i.robot_id == robot && i.interrupt == Interrupt::Resume),
+        "{:?}",
+        arrival.interrupts
+    );
+}
+
+/// A graceful stop starts no install: an update whose robot waits for a
+/// charger ends, for the stop starts no charge either.
+#[test]
+fn a_graceful_stop_ends_an_update_that_waits_for_power() {
+    let other = Uuid::new_v4();
+    let (mut core, robot, arrival) = arrived_among(
+        update_world(false, false),
+        low_on_arrival,
+        &[on_the_charger(other)],
+    );
+    assert!(arrival.signals.is_empty(), "{:?}", arrival.signals);
+
+    assert!(core.begin_stop(false).is_empty());
+    core.finish_tick();
+
+    assert_eq!(order_state(&core, "SW-OWN"), OrderState::Cancelled);
+    assert!(core.stop_drained());
+    let next = core.begin_tick(&[idle_at_sl(robot, plain)]);
+    assert!(next.signals.is_empty(), "{:?}", next.signals);
+}
+
+/// An update whose drive a graceful stop let finish ends on arrival, low or
+/// not, with no readiness signalled.
+#[test]
+fn a_graceful_stop_ends_an_update_as_its_robot_arrives() {
+    for battery in [0.1, 1.0] {
+        let (mut core, robot, drive) = driving_for_update(update_world(false, false));
+        assert!(core.begin_stop(false).is_empty(), "the drive goes on");
+        assert!(!core.stop_drained());
+        let mut arrived = idle_at_sl(robot, plain);
+        arrived.battery = battery;
+        arrived.task_events = drive_done(robot, drive);
+
+        let arrival = core.begin_tick(&[arrived]);
+        core.finish_tick();
+
+        assert!(arrival.signals.is_empty(), "{:?}", arrival.signals);
+        assert_eq!(order_state(&core, "SW-OWN"), OrderState::Cancelled);
+        assert!(core.stop_drained(), "battery = {battery}");
+    }
+}
+
+/// Where a stop holds work not started, an update not held yet is kept with
+/// it: it does not hold the stop back, and goes on once the fleet serves
+/// again.
+#[test]
+fn a_stop_that_holds_unstarted_work_keeps_an_update_not_yet_held() {
+    let (mut core, robot, drive) = driving_for_update(core_with_service_points());
+    core.set_unstarted_on_stop(UnstartedOnStop::Hold);
+    assert!(core.begin_stop(false).is_empty());
+    let mut arrived = idle_at_sl(robot, plain);
+    arrived.task_events = drive_done(robot, drive);
+    let arrival = core.begin_tick(&[arrived]);
+    core.finish_tick();
+    assert!(arrival.signals.is_empty(), "{:?}", arrival.signals);
+    assert!(core.stop_drained());
+
+    core.resume_service();
+    let next = core.begin_tick(&[idle_at_sl(robot, plain)]);
+
+    assert_eq!(next.signals.len(), 1, "{:?}", next.signals);
+}
+
+/// A charger no route reaches is none to wait for: the robot is held as on a
+/// site with no charger.
+#[test]
+fn a_low_robot_no_route_takes_to_a_charger_is_held() {
+    let mut park = node("SL", -10.0, 0.0);
+    park.service_point = true;
+    let nodes = vec![park, node("A", 0.0, 0.0), node("FAR", 100.0, 0.0)];
+    let graph = RouteGraph::from_nodes_and_links(nodes, &two_way("SLA", "SL", "A"));
+    let core = FleetCore::new(
+        Box::new(GreedyScheduler::new()),
+        Box::new(AstarRouter::new(graph.clone())),
+        Box::new(BasicTrafficManager::new()),
+    )
+    .with_world(graph, Vec::new())
+    .with_charger(dock_at(100.0))
+    .with_energy_policy(0.3, 0.9);
+    let (mut core, robot, arrival) = arrived_for_update(core, low_on_arrival);
+
+    let mut low = idle_at_sl(robot, plain);
+    low.battery = 0.1;
+    let mut signals = arrival.signals;
+    for _ in 0..3 {
+        signals.extend(core.begin_tick(&[low.clone()]).signals);
+        core.finish_tick();
+    }
+
+    assert_eq!(signals.len(), 1, "{signals:?}");
+    assert!(core.update_hold_of(robot).is_some());
 }

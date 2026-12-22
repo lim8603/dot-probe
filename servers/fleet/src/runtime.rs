@@ -105,7 +105,7 @@ enum CommitWait {
 }
 
 /// What a tick waits on before it sends robot commands and update-ready
-/// signals: the ledger holding the tick's decision (ADR-077 Amendment 2).
+/// signals: the ledger holding the tick's decision. See ADR-077.
 pub trait DispatchGate: Send {
     /// Whether the ledger holds everything handed over before now.
     fn keeps_up(&self) -> bool;
@@ -1500,7 +1500,7 @@ impl FleetRuntime {
             declared_models: HashMap::new(),
             declared_footprints: HashMap::new(),
             declared_settings: HashMap::new(),
-            settings_generation: 0,
+            settings_generation: 1,
             settings_syncs: SettingsTracker::default(),
             layout_rollout: LayoutRollout::default(),
             layout_plan: RolloutPlan::default(),
@@ -2377,10 +2377,7 @@ impl FleetRuntime {
             let Some(handle) = self.handles.iter().find(|h| h.robot_id == intent.robot_id) else {
                 continue;
             };
-            let settings = SettingsNotice {
-                settings: self.settings_of(handle).cloned(),
-                generation: self.settings_generation,
-            };
+            let settings = self.settings_notice(handle);
             let init = intent.clone().into_init(
                 &self.fleet_epoch,
                 emergency_stop,
@@ -2394,13 +2391,27 @@ impl FleetRuntime {
         }
     }
 
-    /// The settings the fleet sets on the robot of `handle`; `None` for one no
+    /// The settings scope of the handover of `handle`'s robot. Before the
+    /// solution's handover no roster is in, so it leaves the settings open and
+    /// the robot keeps those it holds, under a generation below any the fleet
+    /// sends after. From then on it says them, set to nothing for a robot no
     /// roster declares.
-    fn settings_of(
-        &self,
-        handle: &RobotActorHandle,
-    ) -> Option<&probe_fleet_interface::RobotSettings> {
-        self.declared_settings.get(&handle.robot_id)
+    fn settings_notice(&self, handle: &RobotActorHandle) -> SettingsNotice {
+        if self.core.awaiting_handover() {
+            return SettingsNotice {
+                settings: None,
+                generation: 0,
+            };
+        }
+        SettingsNotice {
+            settings: Some(
+                self.declared_settings
+                    .get(&handle.robot_id)
+                    .cloned()
+                    .unwrap_or_default(),
+            ),
+            generation: self.settings_generation,
+        }
     }
 
     /// Sends each robot that took its handover the settings it does not report
@@ -5712,7 +5723,7 @@ mod tests {
                 input.longer_side_m,
                 input.footprint,
                 input.model_id.clone(),
-                runtime.settings_of(&runtime.handles[0]).cloned(),
+                runtime.declared_settings.get(&id).cloned(),
                 runtime.core.payload_facts().carries(input.robot_id, "drum"),
             )
         };
@@ -8810,6 +8821,62 @@ mod tests {
             "the robot holds what the roster declares"
         );
 
+        runtime.shutdown().await;
+    }
+
+    /// A robot that announces itself before the solution's handover is handed
+    /// over with its settings left open, not set to nothing; one no roster
+    /// declares is told so once the handover is in.
+    #[tokio::test]
+    async fn a_handover_before_the_solutions_says_nothing_of_the_settings() {
+        use probe_fleet_interface::{HandoverReport, RobotSettings, SyncScope};
+
+        let robot = Uuid::new_v4();
+        let inits = Arc::new(Mutex::new(Vec::new()));
+        let syncs = Arc::new(Mutex::new(Vec::new()));
+        let mut runtime = runtime();
+        runtime.await_handover(Duration::from_secs(30), None);
+        let inner = AnnouncingPort::new(robot, Arc::clone(&inits));
+        let state = inner.senders.0.clone();
+        runtime.register_robot(RobotSession::new(Box::new(SettingsPort {
+            inner,
+            syncs: Arc::clone(&syncs),
+        })));
+
+        ticks(&mut runtime).await;
+        let init = inits.lock().unwrap().first().cloned().expect("handed over");
+        assert_eq!(init.robot_settings, None);
+
+        let mut frame = probe_fleet_interface::RobotStateUpdated::new(
+            robot,
+            0.0,
+            0.0,
+            0.0,
+            probe_fleet_interface::RobotRunState::Idle,
+        );
+        frame.handover = HandoverReport {
+            boot_id: Some("boot-1".to_owned()),
+            handover_boot_id: Some("boot-1".to_owned()),
+            robot_settings_hash: Some("held".to_owned()),
+            ..HandoverReport::default()
+        };
+        state.send(frame).unwrap();
+        runtime.apply_robot_roster("sol-1", Vec::new(), None);
+        runtime.begin_service("sol-1").expect("sol-1 starts");
+        ticks(&mut runtime).await;
+
+        let sent = syncs.lock().unwrap().clone();
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert_eq!(
+            sent[0].scope,
+            SyncScope::RobotSettings {
+                settings: RobotSettings::default()
+            }
+        );
+        assert!(
+            sent[0].generation > init.robot_settings_generation,
+            "or the robot would leave it as an old one"
+        );
         runtime.shutdown().await;
     }
 

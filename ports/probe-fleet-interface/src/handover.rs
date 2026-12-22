@@ -541,7 +541,9 @@ pub struct InitRobot {
     pub not_ready: Vec<String>,
     /// The generation of the layout scope this handover carries.
     pub layout_generation: u64,
-    /// The robot settings scope; `None` from a fleet that sets none.
+    /// The robot settings scope. `None` = the fleet does not say, as before its
+    /// solution handed over: the robot keeps the settings it holds. A fleet that
+    /// sets none on the robot says so with settings that set nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub robot_settings: Option<RobotSettings>,
     /// The generation of the robot settings scope this handover carries.

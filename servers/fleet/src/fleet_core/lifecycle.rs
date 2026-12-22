@@ -3,10 +3,11 @@
 
 use super::{
     BundleRef, CancelKind, EndReason, Ending, FleetCore, FleetPersistSnapshot, HashMap, HashSet,
-    HeldOnStop, HeldOutcome, HostOrder, Interrupt, LayoutBundle, Mission, MissionId, OrderId,
-    OrderSource, Port, ProbeEvent, ProcessOutcome, ReclaimOutcome, RecoveryPolicy, ReservedWorld,
-    RobotInput, RouteGraph, SOFTWARE_UPDATE, SwapBlockers, Task, TaskState, TaskView,
-    UnclaimedWork, UnstartedOnStop, Uuid, WorldContext, WorldParts, Zone, recovery_policy_for,
+    HeldOnStop, HeldOutcome, HostOrder, Interrupt, InterruptIntent, LayoutBundle, Mission,
+    MissionId, OrderId, OrderSource, Port, ProbeEvent, ProcessOutcome, ReclaimOutcome,
+    RecoveryPolicy, ReservedWorld, RobotInput, RouteGraph, SOFTWARE_UPDATE, SwapBlockers, Task,
+    TaskState, TaskView, UnclaimedWork, UnstartedOnStop, Uuid, WorldContext, WorldParts, Zone,
+    recovery_policy_for,
 };
 
 /// Why restored work no robot reclaimed failed.
@@ -312,7 +313,9 @@ impl FleetCore {
     /// is taken (`FleetNotReady`), no new work or charge cycle starts, and a
     /// reserved world swap is withdrawn. Graceful: missions under way and charge
     /// cycles finish; work that has not started is cancelled and reported, or held
-    /// ([`UnstartedOnStop`]). Immediate: every mission is cancelled — the caller
+    /// ([`UnstartedOnStop`]). An update whose robot is not held yet counts as not
+    /// started, whatever it drove (see [`Self::end_updates_on_stop`]). Immediate:
+    /// every mission is cancelled — the caller
     /// also stops every robot — but one that holds a robot for its software
     /// update: an install may be running on it, so the stop waits for the
     /// install's outcome or a person. Returns the `(robot, task)` pairs to
@@ -330,11 +333,51 @@ impl FleetCore {
             .filter(|m| {
                 !m.state().is_terminal()
                     && !self.held.contains_key(&m.id())
-                    && (immediate || !Self::under_way(m))
+                    && (immediate || !Self::under_way(m) || Self::awaits_hold(m))
                     && !Self::stands_for_update(m)
             })
             .map(Mission::id)
             .collect();
+        let pairs = self.end_for_stop(&doomed);
+        tracing::info!(
+            immediate,
+            cancelled_missions = doomed.len(),
+            "the fleet is stopping"
+        );
+        pairs
+    }
+
+    /// Ends the updates a stopping fleet has yet to hold a robot for, as each
+    /// robot's drive ends: a stop starts no install, nor the charge a low robot
+    /// would need first, so it would wait for either without end. Nothing is
+    /// under way on such a robot, for readiness goes out only once it is held.
+    /// Under [`UnstartedOnStop::Hold`] they are kept instead, not held and not
+    /// in the stop's way.
+    pub(super) fn end_updates_on_stop(&mut self) -> Vec<InterruptIntent> {
+        if !self.stopping || self.unstarted_on_stop == UnstartedOnStop::Hold {
+            return Vec::new();
+        }
+        let doomed: HashSet<MissionId> = self
+            .missions
+            .iter()
+            .filter(|m| !self.held.contains_key(&m.id()) && Self::awaits_hold(m))
+            .map(Mission::id)
+            .collect();
+        if doomed.is_empty() {
+            return Vec::new();
+        }
+        self.end_for_stop(&doomed)
+            .into_iter()
+            .map(|(robot_id, task_id)| InterruptIntent {
+                robot_id,
+                interrupt: Interrupt::CancelTask { task_id },
+            })
+            .collect()
+    }
+
+    /// Cancels the missions `doomed` for the solution's stop. Returns the
+    /// `(robot, task)` pairs to interrupt.
+    fn end_for_stop(&mut self, doomed: &HashSet<MissionId>) -> Vec<(Uuid, Uuid)> {
         // An order whose every live mission goes is withdrawn as a whole, the way
         // an upstream cancellation is; the rest lose only their doomed missions.
         let withdrawn: Vec<(OrderId, String, Vec<MissionId>)> = self
@@ -386,11 +429,6 @@ impl FleetCore {
                 pairs.extend(cancelled);
             }
         }
-        tracing::info!(
-            immediate,
-            cancelled_missions = doomed.len(),
-            "the fleet is stopping"
-        );
         pairs
     }
 
@@ -673,6 +711,7 @@ impl FleetCore {
                 Self::under_way(m)
                     && !self.held.contains_key(&m.id())
                     && !self.waits_on_the_reserved_world(m)
+                    && (!self.stopping || !Self::awaits_hold(m))
             })
             .map(|m| m.id().as_uuid())
             .collect();
@@ -759,7 +798,7 @@ impl FleetCore {
         // Nothing of an update whose hold is still to take is out with a robot,
         // and one waiting for power is sent to charge only once no swap is
         // reserved.
-        if Self::only_hold_left(mission) && !Self::stands_for_update(mission) {
+        if Self::awaits_hold(mission) {
             return true;
         }
         let tasks = mission.dag().tasks();

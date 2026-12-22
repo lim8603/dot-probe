@@ -2784,6 +2784,53 @@ fn the_fleet_sets_the_robots_settings_and_reads_them_back() {
     );
 }
 
+/// The handover of a fleet restarted before its solution told it the settings
+/// leaves them open: the robot keeps the ones it holds, and takes what that
+/// fleet sends once it knows.
+#[test]
+fn a_handover_that_leaves_the_settings_open_keeps_the_ones_held() {
+    use probe_fleet_interface::{DeviationLimits, RobotSettings};
+
+    let held = RobotSettings {
+        deviation: Some(DeviationLimits {
+            path_mm: 500,
+            heading_mrad: 785,
+        }),
+        drive: None,
+    };
+    let mut link = link();
+    let _ = taken(link.take_init(&pb::InitRobot {
+        robot_settings: Some(probe_fleet_interface_conduit::settings_to_pb(&held)),
+        robot_settings_generation: 2,
+        ..this_boot()
+    }));
+
+    let orders = taken(link.take_init(&pb::InitRobot {
+        fleet_epoch: "the-restarted-fleet".to_owned(),
+        robot_settings: None,
+        robot_settings_generation: 0,
+        ..this_boot()
+    }));
+
+    assert_eq!(orders.settings, None);
+    assert_eq!(link.settings(), Some(&held));
+    assert_eq!(state(&link).robot_settings_hash, Some(held.hash()));
+
+    let orders = taken(link.take_init(&pb::InitRobot {
+        fleet_epoch: "the-restarted-fleet".to_owned(),
+        robot_settings: Some(probe_fleet_interface_conduit::settings_to_pb(
+            &RobotSettings::default(),
+        )),
+        robot_settings_generation: 1,
+        ..this_boot()
+    }));
+    assert_eq!(
+        orders.settings,
+        Some(RobotSettings::default()),
+        "set to nothing by a fleet that says so"
+    );
+}
+
 #[test]
 fn the_fleets_deviation_limits_reach_the_path_follower_in_its_units() {
     let deviation = super::leg_deviation(probe_fleet_interface::handover::DeviationLimits {
