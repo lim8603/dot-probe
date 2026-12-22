@@ -371,7 +371,7 @@ fn a_parked_robot_signals_solution_once() {
     assert_eq!(
         d2.signals,
         vec![UpdateReadySignal {
-            robot_serial: "AMR-1".to_owned(),
+            robot_id: r1,
             release_id: "rel-9".to_owned(),
             hold_ticket: d2.dispatches[0].task_uuid,
         }],

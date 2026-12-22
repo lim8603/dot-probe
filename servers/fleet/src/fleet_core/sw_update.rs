@@ -182,47 +182,41 @@ impl FleetCore {
     }
 
     /// Build the update-ready signal for a dispatched `software-update` hold
-    /// task: the robot's serial and the release the hold carries. `None` if the
-    /// robot has no serial (it cannot be named to Solution) or the task carries
-    /// no release id (it always should — the mission builder sets it).
+    /// task: the robot and the release the hold carries. `None` if the task
+    /// carries no release id (it always should — the mission builder sets it).
     pub(super) fn update_ready_signal(
         spec: &TaskSpec,
         hold: Uuid,
         robot_id: Uuid,
-        inputs: &[RobotInput],
     ) -> Option<UpdateReadySignal> {
-        let robot_serial = inputs
-            .iter()
-            .find(|i| i.robot_id == robot_id)?
-            .serial_number
-            .clone()?;
         let release_id = spec.parameters.get("release_id")?.as_str()?.to_owned();
         Some(UpdateReadySignal {
-            robot_serial,
+            robot_id,
             release_id,
             hold_ticket: hold,
         })
     }
 
-    /// The hold task of the software update parking `robot_serial` for
-    /// `release_id`, if one holds it now.
+    /// The hold task of the software update holding `robot` for `release_id`, if
+    /// one holds it now.
     ///
-    /// The mission source records the (serial, release) the park-and-hold was for;
-    /// the hold task is the one still occupying the robot: `Dispatched` once it
+    /// The hold task is the one still occupying the robot: `Dispatched` once it
     /// arrived, `InProgress` once it reported the hold started. A robot that has
     /// not begun holding has nothing to settle.
     ///
-    /// Only the hold task of `ticket`'s id answers, and only while its mission
-    /// still names the same serial and release: an outcome for an earlier hold of
+    /// Only the hold task of `ticket`'s id answers, and only while `robot` has it
+    /// under a mission for the same release: an outcome for an earlier hold of
     /// the same pair finds nothing. See ADR-084.
-    fn held_update(&self, robot_serial: &str, release_id: &str, ticket: Uuid) -> Option<Uuid> {
+    fn held_update(&self, robot: Uuid, release_id: &str, ticket: Uuid) -> Option<Uuid> {
+        if self.task_robot.get(&ticket) != Some(&robot) {
+            return None;
+        }
         self.missions.iter().find_map(|m| {
             if m.state() != MissionState::Running {
                 return None;
             }
             let src = &m.spec().source;
             let is_this = src.get("kind").and_then(|v| v.as_str()) == Some("software_update")
-                && src.get("robot").and_then(|v| v.as_str()) == Some(robot_serial)
                 && src.get("release_id").and_then(|v| v.as_str()) == Some(release_id);
             if !is_this {
                 return None;
@@ -252,25 +246,23 @@ impl FleetCore {
     /// repeat changes nothing.
     pub fn settle_software_update(
         &mut self,
-        robot_serial: &str,
+        robot: Uuid,
         release_id: &str,
         ticket: Uuid,
         outcome: UpdateOutcome,
     ) -> bool {
-        let Some(hold_id) = self.held_update(robot_serial, release_id, ticket) else {
+        let Some(hold_id) = self.held_update(robot, release_id, ticket) else {
             return false;
         };
         match outcome {
             UpdateOutcome::Failed(reason) => {
-                let robot = self.task_robot.get(&hold_id).copied();
                 let now_ms = self.clock.sim_time_ms();
                 let watch = self
                     .sw_updates
                     .entry(hold_id)
                     .or_insert_with(|| UpdateWatch {
-                        robot: robot.unwrap_or_default(),
                         signal: UpdateReadySignal {
-                            robot_serial: robot_serial.to_owned(),
+                            robot_id: robot,
                             release_id: release_id.to_owned(),
                             hold_ticket: hold_id,
                         },
@@ -279,8 +271,8 @@ impl FleetCore {
                         failure: None,
                     });
                 watch.failure = Some(reason.clone());
-                let source = watch.robot.to_string();
-                tracing::warn!(robot = %robot_serial, release = %release_id, %reason, "software update failed: the robot stays held for a person");
+                let source = robot.to_string();
+                tracing::warn!(%robot, release = %release_id, %reason, "software update failed: the robot stays held for a person");
                 let raised = self.alarms.raise(
                     Alarm::new(
                         SW_UPDATE_FAILED_CODE,
@@ -330,7 +322,7 @@ impl FleetCore {
             return;
         };
         let now_ms = self.clock.sim_time_ms();
-        let source = watch.robot.to_string();
+        let source = watch.signal.robot_id.to_string();
         for code in [SW_UPDATE_FAILED_CODE, SW_UPDATE_OVERDUE_CODE] {
             if let Some(t) = self.alarms.clear(&AlarmCode::new(code), &source, now_ms) {
                 self.emit_alarm_transition(t);
@@ -390,7 +382,7 @@ impl FleetCore {
                 resend.push(watch.signal.clone());
             }
             overdue.push((
-                watch.robot,
+                watch.signal.robot_id,
                 watch.signal.release_id.clone(),
                 now_ms.saturating_sub(watch.since_ms) >= self.sw_update_timeout_ms,
             ));
@@ -408,9 +400,6 @@ impl FleetCore {
             if source.get("kind").and_then(|v| v.as_str()) != Some("software_update") {
                 continue;
             }
-            let Some(serial) = source.get("robot").and_then(|v| v.as_str()) else {
-                continue;
-            };
             for task in mission.dag().tasks() {
                 let task_uuid = task.id().as_uuid();
                 if task.task_type() != SOFTWARE_UPDATE
@@ -428,9 +417,8 @@ impl FleetCore {
                 adopted.push((
                     task_uuid,
                     UpdateWatch {
-                        robot,
                         signal: UpdateReadySignal {
-                            robot_serial: serial.to_owned(),
+                            robot_id: robot,
                             release_id: release.to_owned(),
                             hold_ticket: task_uuid,
                         },
@@ -480,7 +468,7 @@ impl FleetCore {
     /// returns to the dispatch pool.
     ///
     /// Matched on the ticket the signal carried (the hold task's id) and the
-    /// (serial, release) recorded in the park-and-hold mission's source.
+    /// robot and release the hold is for.
     /// `Ok(false)` when nothing is
     /// held for it: a stale or duplicate loopback closes nothing rather than
     /// completing the wrong task.
@@ -491,11 +479,11 @@ impl FleetCore {
     /// task machine refused, which the caller surfaces rather than swallowing.
     pub fn complete_software_update(
         &mut self,
-        robot_serial: &str,
+        robot: Uuid,
         release_id: &str,
         ticket: Uuid,
     ) -> Result<bool, String> {
-        let Some(hold_id) = self.held_update(robot_serial, release_id, ticket) else {
+        let Some(hold_id) = self.held_update(robot, release_id, ticket) else {
             return Ok(false);
         };
 
@@ -506,7 +494,6 @@ impl FleetCore {
         // would have. The next `finish_tick` sees all tasks done, completes the
         // mission, and `release_mission` drops the pin — the robot is back in
         // the pool.
-        let robot = self.task_robot.get(&hold_id).copied();
         let task = self
             .find_task_mut(hold_id)
             .ok_or_else(|| "the hold task vanished before it could be released".to_owned())?;
@@ -518,19 +505,17 @@ impl FleetCore {
             self.append(ProbeEvent::TaskStarted {
                 envelope,
                 task_id: hold_id.to_string(),
-                robot_id: robot.map(|r| r.to_string()).unwrap_or_default(),
+                robot_id: robot.to_string(),
             });
         }
         self.task_robot.remove(&hold_id);
         self.end_update_watch(hold_id);
-        if let Some(robot) = robot {
-            self.clear_route(robot);
-        }
+        self.clear_route(robot);
         let envelope = self.envelope();
         self.append(ProbeEvent::TaskCompleted {
             envelope,
             task_id: hold_id.to_string(),
-            robot_id: robot.map(|r| r.to_string()).unwrap_or_default(),
+            robot_id: robot.to_string(),
         });
         Ok(true)
     }

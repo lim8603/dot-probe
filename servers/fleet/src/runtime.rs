@@ -336,7 +336,8 @@ impl RobotActorHandle {
     }
 
     /// The master-data serial this robot is called by: the one the latest
-    /// roster naming it gave, else the one it registered with.
+    /// roster naming it gave, else the one it registered with. `None` once a
+    /// roster gives that name to another robot.
     #[must_use]
     pub fn serial_number(&self) -> Option<&str> {
         self.serial_number.as_deref()
@@ -969,8 +970,8 @@ pub struct FleetRuntime {
     declared_capabilities: HashMap<Uuid, Capabilities>,
     /// Robot id → the serial the latest roster to name it gave. Not rebuilt
     /// from [`rosters`](Self::rosters): a robot that leaves every roster keeps
-    /// its last name, and of two owners naming one robot the later word is the
-    /// current one.
+    /// its last name until a roster gives it to another, and of two owners
+    /// naming one robot the later word is the current one.
     declared_names: HashMap<Uuid, String>,
     /// Robot id → the model's longer footprint side (m), for the robots whose
     /// model has a size. Derived from [`rosters`](Self::rosters) like the
@@ -1701,8 +1702,7 @@ impl FleetRuntime {
             .keys()
             .filter(|id| !next.contains_key(*id))
             .count();
-        self.declared_names
-            .extend(next_names.iter().map(|(id, name)| (*id, name.clone())));
+        Self::take_names(&mut self.declared_names, &mut self.handles, &next_names);
         previous.declarations = next;
         previous.names = next_names;
         previous.sizes = next_sizes;
@@ -1737,6 +1737,29 @@ impl FleetRuntime {
 
         outcome.deferred = self.active_mission_count();
         outcome
+    }
+
+    /// Records the names a roster gives, by robot id. A name is one robot's: a
+    /// robot outside this roster loses the name the roster gives to another, or
+    /// an order naming it could go to either.
+    fn take_names(
+        declared_names: &mut HashMap<Uuid, String>,
+        handles: &mut [RobotActorHandle],
+        names: &HashMap<Uuid, String>,
+    ) {
+        let given: HashSet<&str> = names.values().map(String::as_str).collect();
+        declared_names.retain(|id, name| names.contains_key(id) || !given.contains(name.as_str()));
+        for handle in handles {
+            if !names.contains_key(&handle.robot_id)
+                && handle
+                    .serial_number
+                    .as_deref()
+                    .is_some_and(|name| given.contains(name))
+            {
+                handle.serial_number = None;
+            }
+        }
+        declared_names.extend(names.iter().map(|(id, name)| (*id, name.clone())));
     }
 
     /// Rebuilds the capabilities, sizes and models declared by robot id from
@@ -1858,7 +1881,7 @@ impl FleetRuntime {
             for (&robot_id, caps) in &roster.declarations {
                 let (Some(channel), Some(serial)) = (
                     capability::declared_channel(caps),
-                    self.declared_names.get(&robot_id),
+                    roster.names.get(&robot_id),
                 ) else {
                     continue;
                 };
@@ -1969,12 +1992,12 @@ impl FleetRuntime {
     /// The core's message if the matched hold task could not be released.
     pub fn complete_software_update(
         &mut self,
-        robot_serial: &str,
+        robot_id: Uuid,
         release_id: &str,
         ticket: Uuid,
     ) -> Result<bool, String> {
         self.core
-            .complete_software_update(robot_serial, release_id, ticket)
+            .complete_software_update(robot_id, release_id, ticket)
     }
 
     /// Take in how a held software update ended short of an install — the tick
@@ -1982,13 +2005,13 @@ impl FleetRuntime {
     /// held for that ticket.
     pub fn settle_software_update(
         &mut self,
-        robot_serial: &str,
+        robot_id: Uuid,
         release_id: &str,
         ticket: Uuid,
         outcome: crate::fleet_core::UpdateOutcome,
     ) -> bool {
         self.core
-            .settle_software_update(robot_serial, release_id, ticket, outcome)
+            .settle_software_update(robot_id, release_id, ticket, outcome)
     }
 
     /// Register a charge station the energy policy can reserve.
@@ -3139,11 +3162,14 @@ impl FleetRuntime {
             tracing::warn!(%robot_id, "robot is already registered — the second session is dropped");
             return robot_id;
         }
-        let serial_number = self
-            .declared_names
-            .get(&robot_id)
-            .cloned()
-            .or_else(|| session.serial_number().map(str::to_string));
+        // The name a session brings is not taken when a roster gave it to
+        // another robot.
+        let serial_number = self.declared_names.get(&robot_id).cloned().or_else(|| {
+            session
+                .serial_number()
+                .filter(|own| !self.declared_names.values().any(|given| given == own))
+                .map(str::to_string)
+        });
         let reported_capabilities = session.capabilities().clone();
         let capabilities = self.declared_capabilities.get(&robot_id).map_or_else(
             || reported_capabilities.clone(),
@@ -4320,9 +4346,9 @@ mod tests {
     use crate::fleet_core::UnstartedOnStop;
     use probe_fleet_interface::{Capabilities, FleetInterfacePort, RobotRunState, capability};
 
-    fn ready(serial: &str, ticket: Uuid) -> FleetSignal {
+    fn ready(robot: u128, ticket: Uuid) -> FleetSignal {
         FleetSignal::UpdateReady(UpdateReadySignal {
-            robot_serial: serial.to_owned(),
+            robot_id: Uuid::from_u128(robot),
             release_id: "r1".to_owned(),
             hold_ticket: ticket,
         })
@@ -4337,17 +4363,17 @@ mod tests {
             solution_id: "s1".to_owned(),
         };
         let waiting = vec![
-            ready("a", t1),
-            ready("b", t2),
-            ready("a", t1),
+            ready(1, t1),
+            ready(2, t2),
+            ready(1, t1),
             released.clone(),
-            ready("a", t1),
+            ready(1, t1),
             released.clone(),
         ];
 
         assert_eq!(
             FleetSignal::coalesce(waiting),
-            vec![ready("b", t2), ready("a", t1), released]
+            vec![ready(2, t2), ready(1, t1), released]
         );
     }
     use probe_router_astar::AstarRouter;
@@ -5618,6 +5644,13 @@ mod tests {
         RobotSession::new(Box::new(adapter)).with_serial_number(serial)
     }
 
+    /// [`stub_session`] standing at (`x`, `y`): a robot off the route network
+    /// is given no work.
+    fn stub_at(id: Uuid, serial: &str, (x, y): (f64, f64)) -> RobotSession {
+        let config = StubAdapterConfig::new(id, nav_caps(), 1).with_position(x, y, 0.0);
+        RobotSession::new(Box::new(StubAdapter::new(config))).with_serial_number(serial)
+    }
+
     /// Declares `tote`, which the robot [`described`] takes, and `drum`, which
     /// it does not.
     fn declare_tote_and_drum(runtime: &mut FleetRuntime) {
@@ -5715,6 +5748,133 @@ mod tests {
         );
         let new = runtime.submit_console_order(to("by-new", "AMR-2"));
         assert!(matches!(new, ProcessOutcome::Accepted { .. }), "{new:?}");
+    }
+
+    /// A robot switched off stays off when its serial is corrected: it is off
+    /// by its id.
+    #[cfg(feature = "serve")]
+    #[tokio::test]
+    async fn a_switched_off_robot_stays_off_through_a_rename() {
+        use probe_host_interface::{HostOrder, OrderIntent};
+        let id = Uuid::new_v4();
+        let mut runtime = runtime();
+        runtime.install_world(demo_world("h1"));
+        runtime.register_robot(stub_at(id, "AMR-1", (30.0, 21.0)));
+        runtime.apply_robot_roster("sol-1", described(id, "AMR-1"), None);
+        let off = id.to_string();
+        let layer = || crate::overrides::Overrides::from_wire([("robot", off.as_str(), false)]);
+        runtime.set_overrides(layer());
+
+        runtime.apply_robot_roster("sol-1", described(id, "AMR-2"), None);
+        runtime.set_overrides(layer());
+        ticks(&mut runtime).await;
+        runtime.submit_console_order(HostOrder::from_intent(
+            "to-off",
+            OrderIntent::Move {
+                destination: "N-WH-N".to_owned(),
+                robot: Some("AMR-2".to_owned()),
+            },
+        ));
+        ticks(&mut runtime).await;
+
+        let frame = crate::serve::build_update(&runtime, 0, Vec::new());
+        assert_eq!(frame.robots[0].enabled, Some(false));
+        assert_eq!(frame.robots[0].serial_number.as_deref(), Some("AMR-2"));
+        assert_eq!(started_on(&mut runtime), Vec::<Uuid>::new(), "no new work");
+        runtime.set_overrides(crate::overrides::Overrides::default());
+        ticks(&mut runtime).await;
+        assert_eq!(
+            started_on(&mut runtime),
+            [id],
+            "switched on, it takes the work"
+        );
+        runtime.shutdown().await;
+    }
+
+    /// The robots the timeline says a task started on since the last call.
+    fn started_on(runtime: &mut FleetRuntime) -> Vec<Uuid> {
+        runtime
+            .take_events()
+            .iter()
+            .filter_map(|e| match e {
+                probe_event::ProbeEvent::TaskStarted { robot_id, .. } => {
+                    Uuid::parse_str(robot_id).ok()
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A name the roster passes to another robot is that robot's alone: an order
+    /// naming it goes there, not to the robot that held the name before.
+    #[tokio::test]
+    async fn a_name_passed_on_leaves_the_robot_that_held_it() {
+        use probe_host_interface::{HostOrder, OrderIntent};
+        let (gone, new, attached) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let mut runtime = runtime();
+        runtime.install_world(demo_world("h1"));
+        runtime.register_robot(stub_at(gone, "AMR-1", (52.0, 34.0)));
+        runtime.register_robot(stub_at(new, "AMR-9", (30.0, 21.0)));
+        runtime.register_robot(stub_at(attached, "AMR-7", (46.0, 8.0)));
+        runtime.apply_robot_roster("sol-1", described(gone, "AMR-1"), None);
+
+        let mut roster = described(new, "AMR-1");
+        roster.extend(described(Uuid::new_v4(), "AMR-7"));
+        runtime.apply_robot_roster("sol-1", roster, None);
+
+        ticks(&mut runtime).await;
+        runtime.submit_console_order(HostOrder::from_intent(
+            "by-name",
+            OrderIntent::Move {
+                destination: "N-WH-N".to_owned(),
+                robot: Some("AMR-1".to_owned()),
+            },
+        ));
+        ticks(&mut runtime).await;
+        assert_eq!(started_on(&mut runtime), [new]);
+        assert_eq!(runtime.handles[0].serial_number(), None, "left the roster");
+        assert_eq!(runtime.handles[1].serial_number(), Some("AMR-1"));
+        assert_eq!(
+            runtime.handles[2].serial_number(),
+            None,
+            "attached by itself"
+        );
+        runtime.shutdown().await;
+    }
+
+    /// A robot attaching with a name the roster has given another does not take
+    /// it.
+    #[tokio::test]
+    async fn an_attaching_robot_does_not_take_a_name_the_roster_gave() {
+        let (declared, attached) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut runtime = runtime();
+        runtime.apply_robot_roster("sol-1", described(declared, "AMR-1"), None);
+
+        runtime.register_robot(stub_session(attached, "AMR-1"));
+
+        assert_eq!(runtime.handles[0].serial_number(), None);
+        runtime.shutdown().await;
+    }
+
+    /// Two robots swapping names in one roster both take the other's.
+    #[tokio::test]
+    async fn two_robots_swap_names_in_one_roster() {
+        let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut runtime = runtime();
+        runtime.register_robot(stub_session(a, "AMR-1"));
+        runtime.register_robot(stub_session(b, "AMR-2"));
+        let roster = |first: &str, second: &str| {
+            let mut roster = described(a, first);
+            roster.extend(described(b, second));
+            roster
+        };
+        runtime.apply_robot_roster("sol-1", roster("AMR-1", "AMR-2"), None);
+
+        runtime.apply_robot_roster("sol-1", roster("AMR-2", "AMR-1"), None);
+
+        assert_eq!(runtime.handles[0].serial_number(), Some("AMR-2"));
+        assert_eq!(runtime.handles[1].serial_number(), Some("AMR-1"));
+        runtime.shutdown().await;
     }
 
     /// The id is what a declaration is for: a robot that only shares the

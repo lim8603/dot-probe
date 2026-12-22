@@ -585,12 +585,12 @@ fn an_installed_update_releases_the_hold_and_returns_the_robot() {
 
     // A loopback for a robot/release the fleet is not holding closes nothing.
     assert_eq!(
-        core.complete_software_update("AMR-1", "wrong-release", hold_task),
+        core.complete_software_update(r1, "wrong-release", hold_task),
         Ok(false),
         "a stale release matches no held update"
     );
     assert_eq!(
-        core.complete_software_update("GHOST", "rel-9", hold_task),
+        core.complete_software_update(Uuid::new_v4(), "rel-9", hold_task),
         Ok(false),
         "a robot the fleet is not holding matches nothing"
     );
@@ -602,7 +602,7 @@ fn an_installed_update_releases_the_hold_and_returns_the_robot() {
 
     // The real loopback releases the hold.
     assert_eq!(
-        core.complete_software_update("AMR-1", "rel-9", hold_task),
+        core.complete_software_update(r1, "rel-9", hold_task),
         Ok(true),
         "the held update is found and released"
     );

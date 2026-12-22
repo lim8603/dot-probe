@@ -8,8 +8,8 @@
 //! the Fleet how the update ended.
 //!
 //! It lives on **a different port from the agent surface (27420)** — its
-//! audience is the Fleet, not the agent. Serial → robot resolution happens here;
-//! which host's agent installs is resolved by the installer.
+//! audience is the Fleet, not the agent. The Fleet names a robot by its instance
+//! id; which host's agent installs is resolved by the installer.
 
 use probe_proto::fleetsignal as pb;
 use probe_proto::fleetsignal::fleet_signal_service_server::FleetSignalService;
@@ -123,28 +123,30 @@ impl FleetSignalService for FleetSignal {
         request: Request<pb::RobotReadyForUpdateRequest>,
     ) -> Result<Response<pb::RobotReadyForUpdateResponse>, Status> {
         let req = request.into_inner();
-        let serial = req.robot_serial.trim();
+        let robot_id = req.robot_id.trim();
         let release_id = req.release_id.trim();
-        if serial.is_empty() {
-            return Err(Status::invalid_argument("robot_serial is required"));
+        if robot_id.is_empty() {
+            return Err(Status::invalid_argument("robot_id is required"));
         }
         if release_id.is_empty() {
             return Err(Status::invalid_argument("release_id is required"));
         }
         let ticket = hold_ticket(req.envelope.as_ref()).map_err(Status::invalid_argument)?;
 
-        // Resolve the serial to a robot in the ledger; an unknown robot records no
-        // signal (`accepted = false`). The Fleet and the Solution disagreeing on the
+        // Look the robot up in the ledger; an unknown robot records no signal
+        // (`accepted = false`). The Fleet and the Solution disagreeing on the
         // roster is for an operator to fix, not a reason to record a signal about a
-        // ghost.
-        let instance_id: Option<uuid::Uuid> =
-            sqlx::query_scalar("SELECT id FROM robot_instances WHERE serial_number = $1")
-                .bind(serial)
+        // ghost. The row keeps the serial the robot goes by now, for people.
+        let robot: Option<(uuid::Uuid, String)> = match uuid::Uuid::parse_str(robot_id) {
+            Ok(id) => sqlx::query_as("SELECT id, serial_number FROM robot_instances WHERE id = $1")
+                .bind(id)
                 .fetch_optional(&self.pool)
                 .await
-                .map_err(|e| Status::internal(format!("could not resolve robot serial: {e}")))?;
+                .map_err(|e| Status::internal(format!("could not resolve the robot: {e}")))?,
+            Err(_) => None,
+        };
 
-        let Some(instance_id) = instance_id else {
+        let Some((instance_id, serial)) = robot else {
             return Ok(Response::new(pb::RobotReadyForUpdateResponse {
                 envelope: None,
                 accepted: false,
@@ -152,7 +154,7 @@ impl FleetSignalService for FleetSignal {
             }));
         };
 
-        let taken = take_signal(&self.pool, serial, instance_id, release_id, ticket)
+        let taken = take_signal(&self.pool, &serial, instance_id, release_id, ticket)
             .await
             .map_err(|e| Status::internal(format!("could not record the readiness signal: {e}")))?;
         tracing::info!(

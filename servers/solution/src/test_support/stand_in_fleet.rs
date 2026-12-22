@@ -393,8 +393,8 @@ impl StandIn {
         ));
     }
 
-    /// The software-update outcomes heard, as `installed <serial> <release>` or
-    /// `settled <serial> <release> <FAILED|CANCELLED> <reason>`.
+    /// The software-update outcomes heard, as `installed <robot id> <release>`
+    /// or `settled <robot id> <release> <FAILED|CANCELLED> <reason>`.
     pub fn outcomes(&self) -> Vec<String> {
         self.heard()
             .into_iter()
@@ -402,14 +402,14 @@ impl StandIn {
             .collect()
     }
 
-    /// The hold tickets the outcomes heard for `serial` carried, in order; empty
-    /// strings for outcomes sent without one.
-    pub fn tickets_for(&self, serial: &str) -> Vec<String> {
+    /// The hold tickets the outcomes heard for robot `robot_id` carried, in
+    /// order; empty strings for outcomes sent without one.
+    pub fn tickets_for(&self, robot_id: &str) -> Vec<String> {
         self.tickets
             .lock()
             .unwrap()
             .iter()
-            .filter(|(s, _)| s == serial)
+            .filter(|(robot, _)| robot == robot_id)
             .map(|(_, t)| t.clone())
             .collect()
     }
@@ -433,7 +433,7 @@ impl StandIn {
     fn take_update(
         &self,
         note: String,
-        serial: &str,
+        robot_id: &str,
         envelope: Option<&probe_proto::common::MessageEnvelope>,
     ) -> bool {
         if *self.updates.lock().unwrap() == Updates::Down {
@@ -441,7 +441,7 @@ impl StandIn {
         }
         self.heard.lock().unwrap().push(note);
         self.tickets.lock().unwrap().push((
-            serial.to_owned(),
+            robot_id.to_owned(),
             envelope
                 .map(|e| e.correlation_id.clone())
                 .unwrap_or_default(),
@@ -785,8 +785,8 @@ impl FleetService for StandIn {
         self.mute_if_asked().await;
         let r = request.into_inner();
         if !self.take_update(
-            format!("installed {} {}", r.robot_serial, r.release_id),
-            &r.robot_serial,
+            format!("installed {} {}", r.robot_id, r.release_id),
+            &r.robot_id,
             r.envelope.as_ref(),
         ) {
             return Err(Status::unavailable("stand-in fleet is down"));
@@ -811,9 +811,9 @@ impl FleetService for StandIn {
         };
         let note = format!(
             "settled {} {} {outcome} {}",
-            r.robot_serial, r.release_id, r.reason
+            r.robot_id, r.release_id, r.reason
         );
-        if !self.take_update(note, &r.robot_serial, r.envelope.as_ref()) {
+        if !self.take_update(note, &r.robot_id, r.envelope.as_ref()) {
             return Err(Status::unavailable("stand-in fleet is down"));
         }
         Ok(Response::new(pb::SoftwareUpdateSettledResponse {

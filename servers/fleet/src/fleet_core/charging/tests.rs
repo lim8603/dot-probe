@@ -62,19 +62,17 @@ fn an_off_graph_robot_starts_no_charge_cycle() {
     assert!(core.charging_robots().is_empty());
 }
 
-/// A robot switched off by serial drops out of the dispatch candidates. The
-/// name is the **serial**: a session id changes on every reconnect and could
-/// not hold what a person set.
+/// A robot switched off drops out of the dispatch candidates.
 #[test]
 fn a_robot_the_site_switched_off_is_not_given_new_work() {
     let mut core = core_with_world();
     let (mission, _) = nav_mission_to("B");
     core.submit_mission(mission).unwrap();
     let robot = Uuid::new_v4();
-    let mut reported = input(robot, 0.0, 0.0, true);
-    reported.serial_number = Some("AMR-07".to_string());
+    let reported = input(robot, 0.0, 0.0, true);
+    let id = robot.to_string();
 
-    core.set_overrides(Overrides::from_wire([("robot", "AMR-07", false)]));
+    core.set_overrides(Overrides::from_wire([("robot", id.as_str(), false)]));
     let decision = core.begin_tick(std::slice::from_ref(&reported));
     assert!(
         decision.dispatches.is_empty(),
@@ -82,7 +80,7 @@ fn a_robot_the_site_switched_off_is_not_given_new_work() {
     );
 
     // Switched back on, the same work goes out — it waited, it was not dropped.
-    core.set_overrides(Overrides::from_wire([("robot", "AMR-07", true)]));
+    core.set_overrides(Overrides::from_wire([("robot", id.as_str(), true)]));
     let decision = core.begin_tick(std::slice::from_ref(&reported));
     assert_eq!(
         decision.dispatches.len(),
@@ -91,38 +89,35 @@ fn a_robot_the_site_switched_off_is_not_given_new_work() {
     );
 }
 
-/// The same id in another kind does not switch a robot off. If switching off
-/// node `AMR-07` stopped robot `AMR-07`, the two namespaces would collapse
-/// into one.
+/// The same id in another kind does not switch a robot off: the kinds are
+/// namespaces of their own.
 #[test]
-fn switching_off_a_node_does_not_switch_off_a_robot_of_the_same_name() {
+fn switching_off_a_node_does_not_switch_off_a_robot_of_the_same_id() {
     let mut core = core_with_world();
     let (mission, _) = nav_mission_to("B");
     core.submit_mission(mission).unwrap();
     let robot = Uuid::new_v4();
-    let mut reported = input(robot, 0.0, 0.0, true);
-    reported.serial_number = Some("AMR-07".to_string());
+    let reported = input(robot, 0.0, 0.0, true);
+    let id = robot.to_string();
 
-    core.set_overrides(Overrides::from_wire([("node", "AMR-07", false)]));
+    core.set_overrides(Overrides::from_wire([("node", id.as_str(), false)]));
     let decision = core.begin_tick(std::slice::from_ref(&reported));
     assert_eq!(decision.dispatches.len(), 1, "a node is not a robot");
 }
 
-/// A robot that connected without a serial **has no name to switch off**, so
-/// it is always available. An empty string must not match by accident either.
+/// A robot that connected without a serial is switched off like any other: the
+/// override names its id.
 #[test]
-fn a_robot_with_no_serial_cannot_be_switched_off() {
+fn a_robot_with_no_serial_is_switched_off_by_its_id() {
     let mut core = core_with_world();
     let (mission, _) = nav_mission_to("B");
     core.submit_mission(mission).unwrap();
     let robot = Uuid::new_v4();
 
-    core.set_overrides(Overrides::from_wire([
-        ("robot", "", false),
-        ("robot", "AMR-07", false),
-    ]));
+    let id = robot.to_string();
+    core.set_overrides(Overrides::from_wire([("robot", id.as_str(), false)]));
     let decision = core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
-    assert_eq!(decision.dispatches.len(), 1, "no name, nothing to switch");
+    assert!(decision.dispatches.is_empty(), "{decision:?}");
 }
 
 #[test]
@@ -3646,15 +3641,10 @@ fn a_low_robot_with_work_out_is_not_sent_to_charge() {
 #[test]
 fn a_cancelled_update_cancels_its_order_and_returns_the_robot() {
     let (mut core, robot, hold, _) = held_for_update();
-    core.settle_software_update(
-        "AMR-1",
-        "rel-9",
-        hold,
-        UpdateOutcome::Failed("x".to_owned()),
-    );
+    core.settle_software_update(robot, "rel-9", hold, UpdateOutcome::Failed("x".to_owned()));
     let before = core.event_log().events().len();
 
-    assert!(core.settle_software_update("AMR-1", "rel-9", hold, UpdateOutcome::Cancelled));
+    assert!(core.settle_software_update(robot, "rel-9", hold, UpdateOutcome::Cancelled));
     core.finish_tick();
     core.begin_tick(&[cancelled_by_robot(robot, hold)]);
     core.finish_tick();
@@ -3679,7 +3669,7 @@ fn a_cancelled_update_cancels_its_order_and_returns_the_robot() {
     assert!(!alarm_on(&core, SW_UPDATE_FAILED_CODE, robot));
     assert!(takes_new_work(&mut core, robot));
     assert!(
-        !core.settle_software_update("AMR-1", "rel-9", hold, UpdateOutcome::Cancelled),
+        !core.settle_software_update(robot, "rel-9", hold, UpdateOutcome::Cancelled),
         "nothing is held any more"
     );
 }

@@ -583,11 +583,9 @@ impl FleetCore {
     /// Whether the site has this robot in service. See ADR-068.
     ///
     /// Robots are the one override kind with no design layer: `enabled` for a
-    /// robot is the override or nothing, and nothing means available. The name
-    /// is the **serial** — the stable site name an order pins by
-    /// ([`RobotInput::serial_number`]), not the ephemeral session id; the serial
-    /// is the only name the two sides share. A robot that connected without one
-    /// therefore cannot be switched off: there is no name to switch.
+    /// robot is the override or nothing, and nothing means available. The row
+    /// names the robot by its instance id, which a serial correction leaves
+    /// alone.
     ///
     /// Switching a robot off does **not** interrupt what it is carrying. It stops
     /// being given *new* work, the same shape as upstream, where an override
@@ -595,10 +593,7 @@ impl FleetCore {
     pub(super) fn robot_in_service(&self, input: &RobotInput) -> bool {
         !self.off_graph.contains(&input.robot_id)
             && !self.stranded.contains(&input.robot_id)
-            && input
-                .serial_number
-                .as_deref()
-                .is_none_or(|serial| self.overrides.robot_available(serial))
+            && self.overrides.robot_available(input.robot_id)
     }
 
     /// Whether the fleet has work out with `robot`: a task it accepted that
